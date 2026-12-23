@@ -28,6 +28,7 @@ forever. Never infer a cloud session from a GitHub error.
 | Works | Does not work |
 |---|---|
 | `gh api repos/{owner}/{repo}/…` (REST) for repositories attached to the session | GitHub GraphQL, so every `gh issue …`, `gh pr …`, `gh label list` and `gh repo view` (HTTP 403 `GitHub GraphQL is not available from Claude Code sessions; use the REST API`) |
+| `curl` of a file in a release of a public repository, and of `raw.githubusercontent.com`, for repositories not attached too (#896) | `gh release download` (HTTP 403, GraphQL) |
 | `gh api user` | `gh auth status` (the session's `GH_TOKEN` is a placeholder; the proxy injects the credential) |
 | `git fetch`, and `git push` of a branch, for attached repositories | pushing a tag, `gh api search/…`, and repositories not attached to the session (HTTP 403 `GitHub access to this repository is not enabled for this session`) |
 
@@ -59,6 +60,7 @@ its exit code, never by its output.
 | `gh label create NAME …` | `gh api repos/R/labels -X POST -f name=NAME -f color=… -f description=…` |
 | `gh issue close N --reason "not planned"`, only where the skill cleans up an issue it made itself | `gh api repos/R/issues/N -X PATCH -f state=closed -f state_reason=not_planned` |
 | `gh issue close N`, `gh issue reopen N`, only in `idd-close` | `scripts/lib/cloud-gh.sh` sends the PATCH (`state_reason` `completed`, `reopened`) and exits 1 unless GitHub answers with the new state; refused when nobody attends or the session has a `security` hold |
+| `gh release download TAG -p FILE`, public repository | `curl -fL -o FILE https://github.com/R/releases/download/TAG/FILE`, without a token |
 | `gh release view`, `gh release create`, `gh release upload` (attachments) | not verified in a cloud session; when one fails, say that the attachment was not uploaded |
 | `gh auth status` | `gh auth status \|\| gh api user --jq .login`: the first always fails in a cloud session, the second asks the API the run will use |
 
@@ -182,13 +184,18 @@ These stop and say why. Run them from a local session.
 | the tags `idd-N-baseline` and `idd-N-verified` | the proxy refuses tag pushes | the graceful-skip warning of the step |
 | `idd-close` in a session nobody attends | a closing summary cannot be called back, and its warnings need a person | `Close stopped: Step 0 — nobody attends this cloud session …` |
 | `idd-comment`, `idd-edit`, `idd-config`, `idd-reorganize` | not ported: outside the `/idd-all` path | their porcelain fails with GitHub's 403; what they send through `gh-egress.sh` works |
-| attachments of a private repository (`process-attachments.sh download`), uploads (`gh release upload`) | they authenticate with `gh auth token`, a placeholder there | not verified; a failed download is recorded in the manifest and reported |
+| attachments (`process-attachments.sh download`), uploads (`gh release upload`) | they authenticate with `gh auth token`, a placeholder there | not verified, for a public repository either: a release file downloads there without a token (#896), but the script sends the placeholder along. A failed download is recorded in the manifest and reported |
 
 ## Status
 
 Checked in a cloud container (2026-10): GraphQL and `gh auth status` fail while REST works; `gh-rest.sh` reads an issue,
 a repository and pull requests, and gives the hint for a repository that is not attached; an issue comment was posted
 through `gh-egress.sh`'s REST dispatch; plugins installed in the user scope load after a restart; tag pushes are refused.
+Checked on 2026-12-23 (#896; Ubuntu 24.04.5 on x86_64, the default network access "Limited"): `curl` without a token
+downloads release files of two public repositories that were not attached, with HTTP 200 and the published size, through
+`release-assets.githubusercontent.com`; `raw.githubusercontent.com` gives 200 as well; `gh release download` gives 403.
+There is `sha256sum` and no `swift`, and `~/.cache` can be written to. So `scripts/idd` gets its executable from the
+GitHub release with `curl`, and there is no second source.
 Not checked: a session started from the setup script below, `/idd-all` from start to end in a cloud session, and
 whether the proxy passes the `permissions` of a repository and the `minimized` field of a comment on. A run stops with a reason when either is
 missing.

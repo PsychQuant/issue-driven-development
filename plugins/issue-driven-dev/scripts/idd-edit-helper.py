@@ -68,6 +68,10 @@ import tempfile
 from collections import Counter
 import unicodedata
 
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "lib"))
+import mainworktree  # noqa: E402  (where the main working tree is, #865)
+
 # ── R4/R5 helpful messages (constants, must match bash reference substrings) ──
 R4_MSG = (
     "Refuse: --replace requires --scope whole-comment OR --section <heading> "
@@ -2015,9 +2019,9 @@ _CHECK_REASONS = {6: "protected", 1: "section-not-found", EXIT_PARSER: "parser-u
 
 def _archive_preflight():
     """Why the archive could not be written from here, or None."""
-    root = _main_worktree()
+    root, why = _main_worktree()
     if root is None:
-        return "the correction archive needs a git work tree; run from inside the repository clone"
+        return f"the correction archive is kept in the repository's main working tree, and {why}; run from inside that one"
     problem = _archive_path_problem(root) or _tracks_archive(root)
     if problem:
         return problem
@@ -3187,15 +3191,59 @@ def finish_subcmd(argv):
 
 
 def _main_worktree():
-    """The main worktree's root (parent of the common git dir), so that an
-    archive written from a linked worktree survives `git worktree remove`."""
-    proc = _git(["rev-parse", "--path-format=absolute", "--git-common-dir"])
+    """(the main working tree's root, None), so that an archive written from a
+    linked worktree survives `git worktree remove`; (None, why) when it cannot
+    be told. The archive is the only copy of the replaced text, so a linked
+    worktree is never used instead (#875)."""
+    try:
+        return mainworktree.find(os.getcwd(), mainworktree._git), None
+    except mainworktree.NoMain as why:
+        return None, str(why)
+    except OSError as e:
+        return None, f"the current directory cannot be read ({e.strerror})"
+
+
+def _old_places(main):
+    """The linked worktrees that hold an archive directory of their own. Before
+    #875 the helper wrote there when the common git directory was not named
+    `.git` (a submodule, a bare repository, a separate git directory). Only
+    restore reads them; nothing is written to them."""
+    proc = _git(["worktree", "list", "--porcelain"])
     if proc is None or proc.returncode != 0:
-        return None
-    common = proc.stdout.strip()
-    if os.path.basename(common.rstrip(os.sep)) == ".git":
-        return os.path.dirname(common.rstrip(os.sep))
-    return _git_toplevel()
+        return []
+    seen, places = {os.path.realpath(main)} if main else set(), []
+    for line in proc.stdout.split("\n"):
+        path = line[len("worktree "):] if line.startswith("worktree ") else ""
+        if path and os.path.realpath(path) not in seen and os.path.lexists(os.path.join(path, ARCHIVE_REL)):
+            seen.add(os.path.realpath(path))
+            places.append(path)
+    return places
+
+
+def _restore_places():
+    """(exit code when restore stops here or 0, the main work tree or None, the
+    work trees it looks in with the main one first, a note for "not found"). A
+    _place_problem of the main working tree stops the restore; an old place
+    with one is left out and named, so that one bad worktree does not shut off
+    the entries of the others."""
+    main, why = _main_worktree()
+    if main is None and _git_toplevel() is None:
+        err(f"Refuse: restore needs the git work tree that holds the archive: {why}.")
+        return 7, None, [], ""
+    problem = _place_problem(main) if main else None
+    if problem:
+        err(f"Refuse: {problem} (in {main}), so its entries are not this helper's; nothing was read and nothing is offered.")
+        return 2, main, [], ""
+    places, notes = [main] if main else [], []
+    if main is None:
+        notes.append(f"; only the linked worktrees were searched, because {why}")
+    for place in _old_places(main):
+        problem = _place_problem(place)
+        if problem:
+            notes.append(f"; {place} was left out: {problem}")
+        else:
+            places.append(place)
+    return 0, main, places, "".join(notes)
 
 
 # ───────────────────────────────────────────────────────────────────────
@@ -3217,8 +3265,11 @@ _MAX_COLLISIONS = 1000
 
 
 def _git(args, cwd=None):
+    """git about the repository of the directory, as lib/mainworktree.py asks: the ignore and tracked checks must be
+    about the repository the archive is written in, not one a GIT_DIR in the environment names (#875)."""
+    env = {k: v for k, v in os.environ.items() if k not in mainworktree.DROPPED}
     try:
-        return subprocess.run(["git"] + args, cwd=cwd, capture_output=True, text=True)
+        return subprocess.run(["git"] + args, cwd=cwd, capture_output=True, text=True, env=env)
     except FileNotFoundError:
         return None
 
@@ -3371,9 +3422,10 @@ def _archive_write(kind, target_id, data, repo):
     if now is None:
         return 2, None
 
-    root = _main_worktree()
+    root, why = _main_worktree()
     if root is None:
-        err("Refuse: the correction archive needs a git work tree; run from inside the repository clone (#351).")
+        err(f"Refuse: the correction archive is kept in the repository's main working tree, and {why}; run from inside "
+            "that one; nothing was written (#351, #875).")
         return 7, None
     problem = _archive_path_problem(root) or _tracks_archive(root)
     if problem:
@@ -3444,11 +3496,15 @@ def _archive_write(kind, target_id, data, repo):
     return 7, None
 
 
-def _archived_versions(target, repo):
-    """[(backup id, whether the target still carries its marker)] for every
-    archive entry this clone holds for the target and this repository, oldest
-    first, or None when the target cannot be read. The archive is the source,
-    not the markers: a --replace or a restore removes a correction's marker
+def _left_out(problems):
+    return "".join(f"; left out: {problem}" for problem in problems)
+
+
+def _archived_versions(target, repo, places, main):
+    """([(backup id, whether the target still carries its marker)], why entries
+    were left out): every archive entry of the target that `restore <id>` takes
+    (_holders), oldest first; (None, []) when the target cannot be read. The
+    archive is the source, not the markers: a --replace or a restore removes a correction's marker
     from GitHub while its archived text stays restorable (verify #351 round
     11). Nothing from GitHub reaches a shell; the markers only annotate."""
     kind, num = target.split(":", 1)
@@ -3456,7 +3512,7 @@ def _archived_versions(target, repo):
     try:
         body = os.path.join(work, "current.md")
         if not _fetch_body(_endpoint(kind, num, repo), body):
-            return None
+            return None, []
         with open(body, encoding="utf-8", errors="replace") as fh:
             text = fh.read()
     finally:
@@ -3464,33 +3520,86 @@ def _archived_versions(target, repo):
     marked = {found for m in CORRECT_MARKER_RE.finditer(text)
               for found in re.findall(r'backup-id="([^"]*)"', m.group(0))}
     want = f"comment-{num}" if kind == "comment" else f"issue-{num}-body"
-    edits = os.path.join(_main_worktree(), ARCHIVE_REL)
-    try:
-        names = sorted(os.listdir(edits))
-    except OSError:
-        names = []
-    versions = []
-    for name in names:
-        idm = BACKUP_ID_RE.fullmatch(name[:-3]) if name.endswith(".md") else None
-        if not idm or idm.group(1) != want:
-            continue
-        path = os.path.join(edits, name)
-        side = path[:-3] + ".repo"
-        if (os.path.islink(path) or not os.path.isfile(path)
-                or os.path.islink(side) or not os.path.isfile(side)):
-            continue
+    ids = set()   # one id in two places is one version (#875)
+    for place in places:
         try:
-            with open(side, encoding="utf-8") as fh:
-                if fh.read().strip() != repo:
-                    continue
+            names = os.listdir(os.path.join(place, ARCHIVE_REL))
         except OSError:
             continue
-        versions.append((name[:-3], name[:-3] in marked))
+        for name in names:
+            idm = BACKUP_ID_RE.fullmatch(name[:-3]) if name.endswith(".md") else None
+            if idm and idm.group(1) == want:
+                ids.add(name[:-3])
+    versions, problems = {}, []
+    for bid in sorted(ids):
+        good, bad = _holders(places, main, bid, repo)
+        problems += bad
+        if good:
+            versions[bid] = bid in marked
     # oldest first: the time, then the -N a same-second write got (round 12)
     def order(version):
         suffix = BACKUP_ID_RE.fullmatch(version[0]).group(2) or ""
         return (version[0][: len(version[0]) - len(suffix)], int(suffix[1:]) if suffix else 1)
-    return sorted(versions, key=order)
+    return sorted(versions.items(), key=order), problems
+
+
+def _place_problem(root):
+    """Why no entry of this work tree is this helper's, or None."""
+    return _archive_path_problem(root) or _tracks_archive(root)
+
+
+def _entry_problem(root, backup_id, repo):
+    """Why restore does not take this entry of a place that passed
+    _place_problem, or None. Only entries this helper wrote are restored: a
+    regular file, not a symlink, untracked, with a sidecar naming this repo. A
+    cloned repository can ship a tracked symlink here (verify #351 round 1)."""
+    rel = os.path.join(ARCHIVE_REL, backup_id + ".md")
+    path = os.path.join(root, rel)
+    if os.path.islink(path) or not os.path.isfile(path):
+        return f"{backup_id} in {root} is not a regular archive file"
+    side = path[:-3] + ".repo"
+    try:
+        if os.path.islink(side):
+            raise OSError("symlinked sidecar")
+        with open(side, "r", encoding="utf-8") as fh:
+            recorded = fh.read().strip()
+    except OSError:
+        recorded = ""
+    if recorded != repo:
+        return f"{backup_id} in {root} belongs to '{recorded or 'unknown'}', not '{repo}'"
+    return None
+
+
+def _holders(places, main, backup_id, repo):
+    """(the places whose entry of this id restore takes, why the others are
+    not taken). The one judgement behind `restore <id>` and the lookup. An old
+    place whose entry does not pass is left out; when the entry of the main
+    working tree is the one that does not pass, no other place answers for it."""
+    good, problems = [], []
+    for place in places:
+        if not os.path.lexists(os.path.join(place, ARCHIVE_REL, backup_id + ".md")):
+            continue
+        problem = _entry_problem(place, backup_id, repo)
+        if problem is None:
+            good.append(place)
+        elif place == main:
+            return [], [problem]
+        else:
+            problems.append(problem)
+    return good, problems
+
+
+def _entry_bytes(path):
+    """The archived bytes; the file is mode 0000 before and after. OSError when it cannot be read."""
+    try:
+        os.chmod(path, 0o400)
+        with open(path, "rb") as fh:
+            return fh.read()
+    finally:
+        try:
+            os.chmod(path, 0)
+        except OSError:
+            pass
 
 
 def restore_subcmd(argv):
@@ -3500,21 +3609,16 @@ def restore_subcmd(argv):
         if rest or not _TARGET_RE.fullmatch(target) or not repo or not _REPO_RE.fullmatch(repo) or ".." in repo:
             err("ERROR: restore requires --target comment:<id>|issue:<n> --repo <owner/repo>")
             return 2
-        root = _main_worktree()
-        if root is None:
-            err("Refuse: restore needs the git work tree that holds the archive.")
-            return 7
         # what restore <id> refuses, the lookup does not offer (round 12)
-        problem = _archive_path_problem(root) or _tracks_archive(root)
-        if problem:
-            err(f"Refuse: {problem}, so its entries are not this helper's; nothing is offered.")
-            return 2
-        versions = _archived_versions(target, repo)
+        code, main, places, note = _restore_places()
+        if code:
+            return code
+        versions, problems = _archived_versions(target, repo, places, main)
         if versions is None:
             err(f"✗ cannot read {target}; nothing was restored")
             return 1
         if not versions:
-            err(f"ERROR: this clone holds no archived version of {target} for {repo}")
+            err(f"ERROR: this clone holds no archived version of {target} for {repo}{note}{_left_out(problems)}")
             return 2
         # A lookup, never a write: the user confirms the version (verify #351
         # round 10). Each id puts back the text from before that correction.
@@ -3536,44 +3640,19 @@ def restore_subcmd(argv):
     if not _REPO_RE.fullmatch(repo) or ".." in repo:
         err(f"ERROR: --repo must be <owner>/<repo> (got: {repo})")
         return 2
-    root = _main_worktree()
-    if root is None:
-        err("Refuse: restore needs the git work tree that holds the archive.")
-        return 7
-    problem = _archive_path_problem(root)
-    if problem:
-        err(f"Refuse: {problem}, so this helper did not write the entry; nothing was read.")
-        return 2
+    code, main, places, note = _restore_places()
+    if code:
+        return code
     rel = os.path.join(ARCHIVE_REL, backup_id + ".md")
-    path = os.path.join(root, rel)
-    if not os.path.lexists(path):
-        err(f"ERROR: no archive entry named {backup_id}")
-        return 5
-    # Only entries this helper wrote are restored: a regular file, not a
-    # symlink, untracked, with a sidecar naming this repo. A cloned repository
-    # can ship a tracked symlink here (verify #351 round 1).
-    if os.path.islink(path) or not os.path.isfile(path):
-        err(f"Refuse: {backup_id} is not a regular archive file; nothing was read.")
+    holders, problems = _holders(places, main, backup_id, repo)
+    if not holders and problems:
+        err(f"Refuse: {'; '.join(problems)}; nothing was sent{note}.")
         return 2
-    tracked = _git(["ls-files", "--error-unmatch", "--", rel], cwd=root)
-    if tracked is not None and tracked.returncode == 0:
-        err(f"Refuse: {backup_id} is tracked by git, so this helper did not write it; nothing was read.")
-        return 2
-    tracked_problem = _tracks_archive(root)
-    if tracked_problem:
-        err(f"Refuse: {tracked_problem}, so its entries are not this helper's; nothing was read.")
-        return 2
-    side = path[:-3] + ".repo"
-    try:
-        if os.path.islink(side):
-            raise OSError("symlinked sidecar")
-        with open(side, "r", encoding="utf-8") as fh:
-            recorded = fh.read().strip()
-    except OSError:
-        recorded = ""
-    if recorded != repo:
-        err(f"Refuse: {backup_id} belongs to '{recorded or 'unknown'}', not '{repo}'; nothing was sent.")
-        return 2
+    if not holders:
+        err(f"ERROR: no archive entry named {backup_id}{note}")
+        return 2 if " was left out: " in note else 5
+    if problems:
+        err(f"note: restoring from {holders[0]}{_left_out(problems)}")
 
     target = m.group(1)
     num = re.search(r"[0-9]+", target).group(0)
@@ -3583,17 +3662,15 @@ def restore_subcmd(argv):
         endpoint = f"repos/{repo}/issues/{num}"
 
     try:
-        os.chmod(path, 0o400)
-        with open(path, "rb") as fh:
-            data = fh.read()
+        texts = [_entry_bytes(os.path.join(place, rel)) for place in holders]
     except OSError as e:
         err(f"ERROR: cannot read the archive entry: {e.strerror}")
         return 5
-    finally:
-        try:
-            os.chmod(path, 0)
-        except OSError:
-            pass
+    data = texts[0]
+    if any(text != data for text in texts):
+        err(f"Refuse: {backup_id} is kept in more than one folder with different texts ({', '.join(holders)}); a person "
+            "decides which one is right and moves the other away. Nothing was sent (#875).")
+        return 2
 
     try:
         proc = subprocess.run(

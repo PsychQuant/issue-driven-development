@@ -17,9 +17,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is posted. History that cannot be read is reported as not checked, not as "no commit". The distribution sync is left
   for a local session, with its commands in the closing summary. Step 4 now fails when the issue did not close after the
   summary was posted. `/idd-all` in the cloud still ends at verified. Changes `idd-779-idd-close-cloud` and `idd-779-fix1`.
+- **A place for the programs of the plugin that move to Swift, and nothing that uses it yet (#896).** `swift/` is one
+  package that makes one executable, `idd`; it has only `idd version`. `scripts/idd` starts the version that
+  `swift/release.txt` names: from the cache, by a download whose SHA-256 is the recorded one, or by a build on the
+  machine with Swift 6.1 or later, when the sources are those of that version; otherwise it exits 69 and says what to
+  do. The text layer `IDDText` splits lines, compares strings and matches patterns as Python does and refuses the
+  patterns for which it could not, with the sources of PCRE2 10.50 in the package. `scripts/port-parity.sh` runs an old
+  and a new program on the same cases and names what differs. `scripts/release-idd-binary.sh` builds, signs, tries and
+  publishes the executables; run its `check` before a release of the plugin. Change `idd-896-swift-skeleton`.
 
 ### Fixed
 
+- **`idd-close` no longer takes "the existing tests did not have to change" for a claim of test work (#874).** An issue
+  that changed only text was merged by `/idd-all` and then left open. `scripts/test-claims.py` now decides which ticked
+  items claim test work: an item that says only that the existing tests ran, passed or did not change is no claim, a
+  command or a path in backticks is one only when the item says that something there was added or changed, and
+  everything else with a test word is. A named test file that was only run gives no warning any more, and an item that
+  claims test work is now also checked for the other files it names. A run of the existing tests is written in the
+  `**Tests**:` line of the Implementation Complete, not as a ticked item. Changes `idd-874-test-claims` and
+  `idd-874-fix1`.
+- **A declared `no behaviour change` is reviewed with its definition (#876).** The reviewers were told only that any
+  behaviour change is HIGH, so an issue that changed nothing but a test got HIGH findings about the test. Their rules now
+  quote what counts as behaviour and the four exemptions from `references/spec-wrapper.md`, the one place they are
+  written, and say that the code of an application or a library counts too and that tests alone are reviewed as tests. When the text cannot be read, no rules are written. Change
+  `idd-876-exemption-definition`.
+- **A correction made in a linked worktree of a submodule keeps its earlier version (#875).** `/idd-edit --correct` found
+  the main working tree only when the common git directory is named `.git`; in a submodule it kept the replaced text in
+  the linked worktree, where `git worktree remove` deletes it without a word. It now asks `scripts/lib/mainworktree.py`,
+  and corrects nothing when that has no answer (a worktree of a bare repository, for one). `restore` also finds what
+  earlier versions left in a linked worktree, and leaves out what is there but is not its own. Known limit: in a
+  submodule inside a linked worktree of the superproject the text is kept in that checkout. Change `idd-875-archive-main-working-tree`.
 - **A probe of the cross-model seat that runs out of time no longer stops the run (#877).** When `codex-call` ended by
   itself in the moment its time was up, macOS refused the signal that ends it and `close-stage.py init` failed with
   `PermissionError`, so `/idd-all` stopped before it had begun; `verify-round.py probe` failed the same way. The answer is

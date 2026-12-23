@@ -115,7 +115,10 @@ Spectra 的 skill（`spectra-discuss`、`spectra-propose`、`spectra-apply`、`s
 
 ## 2. 決定這張 issue 留下什麼
 
-Preflight 回 `init-openspec` 或 `install-spectra` 時也先做這一步（#544）。先問一句：這張 issue 的改動，會不會讓 repo 裡任何 skill、script、hook、rule 的行為不同（印出或貼出的文字、結束碼、寫入或刪除的檔案、對外的呼叫、問的問題、跑的步驟）？
+Preflight 回 `init-openspec` 或 `install-spectra` 時也先做這一步（#544）。
+
+<!-- >>> no-behaviour-change：scripts/lib/reviewrules.py 把這兩行標記之間的文字逐字交給 reviewer，定義與四種豁免只寫在這裡（#876） -->
+先問一句：這張 issue 的改動，會不會讓 repo 裡任何 skill、script、hook、rule 的行為不同（印出或貼出的文字、結束碼、寫入或刪除的檔案、對外的呼叫、問的問題、跑的步驟）？
 
 - 會 → 寫規格（第 3 步起）。
 - 不會 → 宣告 `**Spec**: no behaviour change`，跳到第 6 步。只有這四種，不得依性質相似類推第五種：
@@ -123,6 +126,8 @@ Preflight 回 `init-openspec` 或 `install-spectra` 時也先做這一步（#544
   - (b) 一次性的分析：沒有呼叫者的 script 與它的報告。
   - (c) 只改測試或 CI 設定。
   - (d) 重構之後，上面列的每一種行為都沒有變。
+<!-- <<< no-behaviour-change -->
+
 - 做完但 repo 內沒有任何改動的 issue（工作在 repo 以外，例如清理這台機器的 worktree）用 (d)：沒有改動，每一種行為自然都沒有變。Implementation Complete 另外寫一行 `**Repository change**: none`（#866）；`idd-close` 靠它分辨「做完、沒有改動」與「放棄」，判定在 `scripts/no-repo-change.py`。
 
 宣告會被 `idd-verify` 的 Regression lens 審：範圍內有任何行為改動就是 HIGH。拿不準就寫規格。
@@ -173,6 +178,7 @@ Implementation Plan 留言（Plan tier 由 `idd-plan` 貼，Simple 由 `idd-impl
 - 兩者不能併用來省掉測試：第 5 步的 `links` 只在 requirement 底下**沒有任何** `##### Example:` 時才讀 `No executable check:` 那一行；只要有 Example，每個 Example 都要找得到標記，那一行不算數，檢查回 `missing`。第 4 步的 `delta-check` 會先列出寫在 Example 底下的那一行與重複的 Example 標題（#657）；留到封存之後才改，要另開一輪 `idd-<N>-fix<k>`。
 - 所有 Example 共用的定義（例如 fixture）新的 capability 放在 `## Purpose` 底下的 `###` 子段落；主規格已經有這個 capability 時寫進用到它的 requirement，因為封存保留原本的 Purpose，不採用 delta 的。`spectra archive` 只留 Purpose 與 Requirements，delta 裡其他的 `##` 段落會消失，沒有任何訊息（#557）。
 - tasks 裡每個 Example 對應一個測試 task，測試檔要帶標記 `spectra-scenario: <capability> / <Scenario 標題> / <Example title>`（Scenario 是 Example 所在的那一個）：第 5 步的連結檢查與 `spectra coverage` 都讀它（#795）。只寫 `spec-example: <capability> / <Example title>` 的舊測試在連結檢查照樣算數、不必改，但 `spectra coverage` 讀不到；`spectra-verify` 對這種測試回報沒有覆蓋時，以連結檢查為準。
+- 「跑過既有測試、沒有改」是事實，不是工作：不寫成 task，也不寫成打勾項目，寫在 Implementation Complete 的 `**Tests**:` 那一行（#874）。`/idd-close` 把提到測試的打勾項目當成宣稱改了測試，只改文件或規格的 issue 會因此停在沒有結案。要寫會失敗的測試、改測試的 task 照寫。
 - 合併之後才做得到的工作不寫進 `tasks.md`（#665）：封存在開 PR 之前，這種 task 勾不完，刪掉又會被 `spectra-verify` 判成沒做。包括合併本身、合併後的安裝或部署、要等別人確認才能做的關閉。proposal 也不承諾它們；寫在 Implementation Complete 的 `### After the merge`（第 6 步）。
 - 要替 requirement 改名時，照 Spectra 3.0.0 會套用的寫法（#617）：delta 的 `## RENAMED Requirements` 底下，名稱**不包反引號**，`TO:` 縮排兩格、接在 `FROM:` 那一項底下：
 

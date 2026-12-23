@@ -26,3 +26,7 @@ __pycache__/
 
 # IDD parallel worktree isolation (idd-worktree.sh #167) — not tracked in main tree
 .claude/worktrees/
+
+# Build products of the Swift package (#896)
+plugins/issue-driven-dev/swift/.build/
+plugins/issue-driven-dev/swift/.swiftpm/
