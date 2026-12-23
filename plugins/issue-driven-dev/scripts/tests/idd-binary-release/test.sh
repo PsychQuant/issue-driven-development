@@ -219,7 +219,7 @@ assert_exit "publish: exit 0" 0 "$RC"
 assert_grep "publish: the tag is on the commit that was built" "--target $(git -C "$T/repo" rev-parse HEAD)" "$LOGGED"
 assert_grep "publish: it does not become the latest release" "--latest=false" "$LOGGED"
 assert_eq "publish: each file is downloaded from where the launcher looks" \
-  "$(for p in $idd_platforms; do idd_addresses 0.2.0 "$p"; done | sed 's|.*/download/|curl |')" "$(printf '%s\n' "$LOGGED" | grep '^curl')"
+  "$(for p in $idd_platforms; do idd_address_of 0.2.0 "$p"; done | sed 's|.*/download/|curl |')" "$(printf '%s\n' "$LOGGED" | grep '^curl')"
 want="version 0.2.0"$'\n'"source $(env -i PATH="$PATH" TMPDIR="$TMPDIR" "$BASH" "$P/scripts/release-idd-binary.sh" source)"
 for p in $idd_platforms; do want="$want"$'\n'"$p $(idd_sha256 "$T/public/idd-bin-v0.2.0/idd-$p")"; done
 assert_eq "publish: the record names what is public" "$want" "$(cat "$P/swift/release.txt")"

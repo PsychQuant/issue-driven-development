@@ -1,6 +1,6 @@
 ## 1. 先驗證交付方式
 
-- [ ] 1.1 確認「下載來源」：雲端 session 對沒有掛上的 public repo 的 Release 檔案與 `raw.githubusercontent.com` 各下載一次，結果寫進 `plugins/issue-driven-dev/references/claude-code-remote-tools.md`，並決定要不要 `idd-binaries` 分支；驗證：該檔案寫明日期、HTTP 結果與採用的來源，內容審閱
+- [x] 1.1 確認「下載來源」：雲端 session 對沒有掛上的 public repo 的 Release 檔案與 `raw.githubusercontent.com` 各下載一次，結果寫進 `plugins/issue-driven-dev/references/claude-code-remote-tools.md`，並決定要不要 `idd-binaries` 分支；驗證：該檔案寫明日期、HTTP 結果與採用的來源，內容審閱
 
 ## 2. Package 與文字層
 

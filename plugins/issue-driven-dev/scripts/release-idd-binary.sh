@@ -213,11 +213,10 @@ record() { # <folder>
   state_read "$out"
   got=$(mktemp "$out/download.XXXXXX") || stop "$out cannot be written to"
   for name in $idd_platforms; do
-    while IFS= read -r address; do
-      idd_fetch "$address" "$got" || stop "$idd_why. The record is unchanged. Repeat this: $0 record --out $out"
-      [ "$(idd_sha256 "$got")" = "$(idd_sum_of "$name")" ] ||
-        stop "$address gives other bytes than were built. The record is unchanged"
-    done <<< "$(idd_addresses "$idd_version" "$name")"
+    address=$(idd_address_of "$idd_version" "$name")
+    idd_fetch "$address" "$got" || stop "$idd_why. The record is unchanged. Repeat this: $0 record --out $out"
+    [ "$(idd_sha256 "$got")" = "$(idd_sum_of "$name")" ] ||
+      stop "$address gives other bytes than were built. The record is unchanged"
   done
   rm -f "$got"
   cp "$out/release.txt" "$record_file" || stop "$record_file cannot be written"

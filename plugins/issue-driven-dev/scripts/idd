@@ -136,35 +136,24 @@ type -P sha256sum >/dev/null || type -P shasum >/dev/null ||
     "Install one of them and run this again."
 idd_make_folder
 idd_work=$(mktemp "$idd_folder/.idd.XXXXXX") || { idd_work=""; idd_stop "$idd_folder cannot be written to" "$idd_other_cache"; }
-idd_tried=""       # why each source failed
-idd_answered=no    # did any server answer?
-idd_installed=no
-while IFS= read -r idd_address; do
-  idd_fetch "$idd_address" "$idd_work"
-  case $? in
-    0)
-      idd_got=$(idd_sha256 "$idd_work") || idd_got="not known"
-      if [ "$idd_got" = "$idd_sum" ]; then
-        idd_install "$idd_work"
-        idd_work=""
-        idd_installed=yes
-        break
-      fi
-      # Another source or a build would hide that something else than the released file arrived.
+idd_address=$(idd_address_of "$idd_version" "$idd_platform")
+idd_fetch "$idd_address" "$idd_work"
+case $? in
+  0)
+    idd_got=$(idd_sha256 "$idd_work") || idd_got="not known"
+    # A build here would hide that something else than the released file arrived.
+    [ "$idd_got" = "$idd_sum" ] ||
       idd_stop "$idd_address did not give what was released: its SHA-256 is $idd_got, and the plugin records $idd_sum" \
         "Nothing was kept or run. Run this again later; when it stays so, report it at https://github.com/PsychQuant/issue-driven-development/issues."
-      ;;
-    1) ;;
-    *) idd_answered=yes ;;
-  esac
-  idd_tried="$idd_tried${idd_tried:+; }$idd_why"
-done <<< "$(idd_addresses "$idd_version" "$idd_platform")"
-# Only here: inside the loop stdin is the list of addresses, not the input of the caller.
-[ "$idd_installed" = no ] || exec "$idd_bin" "$@"
-
-[ "$idd_answered" = no ] || idd_stop "version $idd_version for $idd_machine could not be downloaded: $idd_tried" \
-  "Run this again later, or set IDD_BIN to an executable you built."
+    idd_install "$idd_work"
+    idd_work=""
+    exec "$idd_bin" "$@"
+    ;;
+  1) ;;   # the server could not be reached: a build on this machine may do
+  *) idd_stop "version $idd_version for $idd_machine could not be downloaded: $idd_why" \
+       "Run this again later, or set IDD_BIN to an executable you built." ;;
+esac
 rm -f "$idd_work"
 idd_work=""
-idd_build "$idd_tried"
+idd_build "$idd_why"
 exec "$idd_bin" "$@"

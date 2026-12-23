@@ -11,7 +11,8 @@ plugin 的程式約 36,500 行，都是 Python 與 bash（#864 的 Diagnosis）�
 | Linux x86_64 執行檔 | 在 Alpine 容器裡實跑成功 |
 | Swift 內建的正規式 | 不支援 lookbehind（現有程式有 13 個檔案在用）；`.`、`\w`、不分大小寫的結果與 Python 不同，而且不報錯 |
 | PCRE2 10.50 | 試過的每一項都與 Python 相同，macOS 與 Linux 都編得進去 |
-| 雲端 session 的網路（官方文件） | 沒有掛到 session 的 repo，API 與原始碼壓縮檔回 403；Release 檔案沒有寫；public repo 已提交的檔案可以從 `raw.githubusercontent.com` 取得 |
+| 雲端 session 的下載（實測，Ubuntu 24.04.5 x86_64，預設的 Limited 網路） | 沒有掛到 session 的兩個 public repo，Release 檔案用 `curl` 下載都是 HTTP 200，大小與公布的相同；`raw.githubusercontent.com` 也是 200；`gh release download` 回 403（GraphQL 被擋） |
+| 雲端 session 的環境（同一次實測） | 沒有 `swift`；有 `sha256sum`；`~/.cache` 寫得進去 |
 
 維護者 2026-12-23 定案的五項：執行檔有自己的版本號；放快取資料夾，每版一個子資料夾；核對不符就停下，不沿用舊版；先試雲端下載；骨架先單獨發一版。
 
@@ -68,12 +69,11 @@ linux-arm64 <SHA-256>
 
 ### 下載來源
 
-先試 GitHub Release。雲端 session 的實測決定要不要第二個來源：
+只有 GitHub Release 一個來源，用 `curl` 下載公開網址，不用 `gh`。
 
-- Release 下載得到：只用 Release。
-- 下載不到：發布程式把 Linux 執行檔另外提交到這個 repo 的 `idd-binaries` 分支，啟動程式在 Release 失敗後改從 `raw.githubusercontent.com` 拿同一個檔，核對同一個 SHA-256。
+依據是 2026-12-23 在雲端 session 的實測（見 Context 的表）：沒有掛到 session 的 public repo，`curl` 拿得到 Release 檔案，`gh release download` 則被擋。雲端沒有 Swift，所以在那裡下載是唯一的辦法。
 
-放獨立的分支而不放 `main`：放 `main` 的話，每個使用者更新 plugin 都要多下載歷次的執行檔。
+替代方案：把 Linux 執行檔另外提交到這個 repo 的 `idd-binaries` 分支，從 `raw.githubusercontent.com` 下載。否決：第一個來源在雲端就能用，第二個只會多一份要一起發布、一起核對的東西。
 
 ### 本機編譯
 
@@ -130,7 +130,7 @@ PCRE2 的原始碼（BSD 授權，約 2 MB，不含 JIT 與測試）放進 repo�
 
 ## Risks / Trade-offs
 
-- [雲端 session 下載不到 Release] → 先實測；下載不到就啟用 `idd-binaries` 分支，介面與核對方式不變
+- [雲端環境的網路設定比預設更嚴，下載不到 Release] → 那裡沒有 Swift，啟動程式以 69 結束並說明；使用者放寬網路設定，或用 `IDD_BIN` 指定執行檔
 - [PCRE2 與 Python 在沒列到的寫法上不同] → 之後每搬一支，把它用到的每個正規式加進 `make_python_text.py` 的表
 - [macOS 的 CI 常排不到機器] → Linux 是必過的那一份；macOS 的工作取消時重跑，或在維護者的電腦上跑同一組測試
 - [Swift 程式改了卻忘了發執行檔] → 發 plugin 新版前比對 `source`，不同就停
@@ -142,4 +142,4 @@ PCRE2 的原始碼（BSD 授權，約 2 MB，不含 JIT 與測試）放進 repo�
 
 ## Open Questions
 
-- 雲端 session 能不能下載沒有掛上的 repo 的 Release 檔案。任務 1.1 回答，答案只影響〈下載來源〉選哪一條。
+無。

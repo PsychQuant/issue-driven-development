@@ -76,9 +76,9 @@ idd_sum_of() {
 idd_tag_of() { printf 'idd-bin-v%s\n' "$1"; }
 idd_file_of() { printf 'idd-%s\n' "$1"; }
 
-# idd_addresses <version> <platform> — where the file can be fetched, one address per line, in the order to try them.
-# A second source is one more line here: the file of every source is checked against the same SHA-256.
-idd_addresses() {
+# idd_address_of <version> <platform> — where the file is fetched. It is fetched with curl, not with gh: in a cloud session
+# `gh release download` is refused, and this address is not.
+idd_address_of() {
   printf 'https://github.com/%s/releases/download/%s/%s\n' "$idd_repository" "$(idd_tag_of "$1")" "$(idd_file_of "$2")"
 }
 
