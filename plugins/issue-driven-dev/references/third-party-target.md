@@ -1,6 +1,6 @@
-# 別人的 repo：IDD 不留下自己的痕跡（#363、#364、#429）
+# 別人的 repo：IDD 不留下自己的痕跡（#363、#364、#429、#859）
 
-issue 開在使用者不擁有的 repo 時，IDD 自己的流程產物不寫進那個 repo，也不寫進目前所在的無關資料夾。本檔是這條規則的正本；`idd-issue`、`idd-clarify`、`idd-update` 與 [`dashboard-comment.md`](dashboard-comment.md) 引用本檔，判定一律交給 `scripts/target-place.py`，不靠模型記憶。
+issue 開在使用者不擁有的 repo 時，IDD 自己的流程產物不寫進那個 repo，也不寫進目前所在的無關資料夾。本檔是這條規則的正本；`idd-issue`、`idd-clarify`、`idd-update`、`idd-diagnose`、`idd-plan`、`idd-implement`、`idd-verify` 與 [`dashboard-comment.md`](dashboard-comment.md) 引用本檔，判定一律交給 `scripts/target-place.py`，不靠模型記憶。
 
 ## 兩個問題，分開判定
 
@@ -34,6 +34,9 @@ issue 開在使用者不擁有的 repo 時，IDD 自己的流程產物不寫進�
 | 6 | `access` 是 `third-party` | 貼或更新 dashboard comment | 不貼，也不另存 | [`dashboard-comment.md`](dashboard-comment.md)，`idd-diagnose`、`idd-implement`、`idd-verify`、`idd-close` |
 | 7 | `access` 是 `third-party` | 把 `### Linked-Context Siblings Filed` 寫進 issue 正文 | 寫進本機紀錄 `linked-context-siblings.md` | `idd-issue` Step 4.7 |
 | 8 | `access` 是 `third-party` | 在那個 repo 開 sibling issue | 列在 Step 5 的報告當建議（見〈sister sweep〉） | `idd-issue` Step 4.7 |
+| 9 | `access` 是 `third-party` | 在那個 repo 開 sister／follow-up issue | 列在該 skill 的輸出當建議（見〈sister sweep〉） | `idd-diagnose` Step 3.6、`idd-plan` Step 2.5、`idd-implement` Step 5.7、`idd-verify` Step 5b |
+| 10 | `access` 是 `third-party` | 把 `### Sister Concerns Filed`、`### Tangential Observations`、`### Sister Bugs Filed` 加進自己貼的 comment，或貼 follow-up 對照表留言 | 寫進本機紀錄 | 同上 |
+| 11 | `access` 是 `third-party` | 把 `## Clarification (added during diagnose)` 寫進 issue 正文 | 寫進本機紀錄 `clarification.md`，答案用在這次 diagnose | `idd-diagnose` Step 3.4 |
 
 第 1 項有一個例外，也只有這一個：目前的目錄是別人 repo 的 clone，使用者在 E-TP 選了「自己的 tracking repo」。那一格照 #192 寫回設定並寫 `.git/info/exclude`（`remember --tracking`），因為那份設定就是 #192 的目的，而且留在 clone 裡、不會被推送。目錄不在 git work tree 裡時，這個例外不適用。
 
@@ -41,7 +44,7 @@ issue 開在使用者不擁有的 repo 時，IDD 自己的流程產物不寫進�
 
 ## 照常做的事
 
-- 建立 issue 本身，以及給維護者看的內容：Diagnosis、Implementation Complete、verify 報告、PR。這些是使用者要對方讀的東西，仍然經 `gh-egress.sh` 與隱私審查送出。
+- 建立 issue 本身，以及給維護者看的內容：Diagnosis、Implementation Complete、verify 報告、PR。這些是使用者要對方讀的東西，仍然經 `gh-egress.sh` 與隱私審查送出。這四種以外、IDD 自己記帳用的區塊（上表第 2、5、6、7、10、11 項）是內部註記，即使附在 Diagnosis 這類留言裡也不寫。Diagnosis 裡的 `### Vagueness Pre-check` 是診斷內容的一部分，照常。
 - baseline tag：照 `idd-issue` Step 3.6 的 `baseline-tag.py place`（#645）。tag 打在 issue 所在的 repo；目前的目錄不是那個 repo 的 clone 時，不在這個目錄打 tag、不 push，改經 API 建立，沒有權限就印警告略過。
 - `idd-diagnose` 的 Clarity 閘門不為此改：正文沒有 `### Clarity Surface` 的 issue 照舊通過。
 
@@ -53,12 +56,19 @@ issue 開在使用者不擁有的 repo 時，IDD 自己的流程產物不寫進�
 |------|--------|------|
 | `current-status.md` | `idd-update` Step 5 | 本來要寫進正文的 `## Current Status` 區塊，每次整份取代 |
 | `linked-context-siblings.md` | `idd-issue` Step 4.7 | 本來要寫進正文的 `### Linked-Context Siblings Filed` 區塊：每個候選一行，寫明沒有開 issue，或使用者確認後開出的編號 |
+| `sister-concerns.md` | `idd-diagnose` Step 3.6 | 本來要加進 Diagnosis comment 的 `### Sister Concerns Filed` 區塊 |
+| `clarification.md` | `idd-diagnose` Step 3.4 | 本來要寫進正文的 `## Clarification` 問答 |
+| `tangential-observations.md` | `idd-plan` Step 2.5 | 本來要寫進 plan comment 的 `### Tangential Observations` 區塊 |
+| `sister-bugs.md` | `idd-implement` Step 5.7 | 本來要加進 Implementation Complete 的 `### Sister Bugs Filed` 區塊 |
+| `follow-up-findings.md` | `idd-verify` Step 5b | 沒有開 issue 的 `Follow-up` finding，每次整份取代 |
 
-寫入只經 `target-place.py record`，檔名是封閉清單，其他名稱會被拒絕。路徑上有 symbolic link 時不寫。這份紀錄目前沒有 skill 會讀：`idd-list` 與 `idd-update` 的 phase 仍然從 issue 的 comment 推導。
+寫入只經 `target-place.py record` 與 `sweep`（同一段程式），檔名是封閉清單，其他名稱會被拒絕。路徑上有 symbolic link 時不寫。這份紀錄目前沒有 skill 會讀：`idd-list` 與 `idd-update` 的 phase 仍然從 issue 的 comment 推導。
 
 Clarity Surface 不存本機紀錄：沒有寫入權的 issue 不會由使用者來 diagnose，存了也沒有人讀。
 
-## sister sweep（`idd-issue` Step 4.7，#429）
+## sister sweep（五個步驟，#429、#859）
+
+適用的只有這五步，不得類推：`idd-issue` Step 4.7、`idd-diagnose` Step 3.6、`idd-plan` Step 2.5、`idd-implement` Step 5.7、`idd-verify` Step 5b。後四步用同一個指令問，`target-place.py sweep`：最後一行是 `sweep: write`（照平常做）、`sweep: third-party` 或 `sweep: unattended`；後兩種時它已經把標準輸入的稽核區塊存進本機紀錄。沒有印出那一行（script 跑不起來，或檔案不在）當成 `sweep: third-party`。稽核區塊先用 Write 工具寫成檔案，再以 `< '<AUDIT_FILE>'` 接進去，不寫在指令裡的 here-document：內容可能引用 issue 或留言的原文，其中一行剛好等於結束符時，後面的文字會被 shell 當成指令執行。下面以 Step 4.7 為例，其餘四步的「正文」換成各自的 comment、「Step 5 的報告」換成該 skill 的輸出。
 
 對沒有寫入權的 repo，Step 4.7 預設不寫任何東西。IC_R011 的「預設直接開」在這裡不適用（[`ic-r011-checkpoint.md`](ic-r011-checkpoint.md) §1.3 第五列）。
 

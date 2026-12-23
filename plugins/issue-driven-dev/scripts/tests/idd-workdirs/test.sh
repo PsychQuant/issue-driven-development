@@ -92,26 +92,57 @@ assert_eq "list: no commit without a name on a branch" "loose=0" "$(col "$W1" 6)
 assert_grep "list: a detached HEAD says so in its branch column" "(detached HEAD " "$(col "$W4" 3)"
 assert_eq "list: a detached HEAD has no pull request to look for" "pr=-" "$(col "$W4" 4)"
 assert_eq "list: its commit that no branch or tag reaches is counted" "loose=1" "$(col "$W4" 6)"
-assert_grep "list: …and flagged" "DETACHED" "$(col "$W4" 7)"
-assert_grep "list: …with what removing the folder would do" "1 commit(s) on no branch or tag" "$(col "$W4" 7)"
+assert_grep "list: …and flagged" "DETACHED" "$(col "$W4" 8)"
+assert_grep "list: …with what removing the folder would do" "1 commit(s) on no branch or tag" "$(col "$W4" 8)"
 assert_eq "list: a detached HEAD on a commit a branch has counts none" "loose=0" "$(col "$W5" 6)"
-assert_grep "list: …and is still flagged as detached" "DETACHED" "$(col "$W5" 7)"
+assert_grep "list: …and is still flagged as detached" "DETACHED" "$(col "$W5" 8)"
 assert_eq "list: a worktree whose folder is gone keeps the branch git recorded" "gone/soon" "$(col "$W6" 3)"
 assert_eq "list: …its numbers are unknown, not 0" "changes=?+?" "$(col "$W6" 5)"
-assert_grep "list: …and it says the folder is missing" "folder-missing" "$(col "$W6" 7)"
+assert_grep "list: …and it says the folder is missing" "folder-missing" "$(col "$W6" 8)"
 assert_eq "list: the clone of idd-clone.py" clone "$(col "$C1" 1)"
 assert_eq "list: the directory of rest mode" rest "$(col "$C2" 1)"
 assert_eq "list: a clone under another name" other-clone "$(col "$C3" 1)"
 assert_eq "list: a clone counts the commits no remote-tracking ref reaches" "unpushed=1" "$(col "$C2" 6)"
 assert_eq "list: …and none when there is none" "unpushed=0" "$(col "$C3" 6)"
-assert_grep "list: the stash of a clone is noted" "stashes=1" "$(col "$C1" 7)"
-assert_eq "list: a number that could not be read is never shown as 0" "" "$(printf '%s\n' "$OUT" | awk -F'\t' '$7 ~ /folder-missing|unreadable/ && ($5 ~ /=0/ || $6 ~ /=0/)')"
+assert_grep "list: the stash of a clone is noted" "stashes=1" "$(col "$C1" 8)"
+assert_eq "list: a number that could not be read is never shown as 0" "" "$(printf '%s\n' "$OUT" | awk -F'\t' '$8 ~ /folder-missing|unreadable/ && ($5 ~ /=0/ || $6 ~ /=0/ || $7 ~ /=0/)')"
 
 # it only reads
 BEFORE="$(git -C "$M" for-each-ref | cksum; git -C "$M" worktree list --porcelain | cksum; ls -A "$M/.claude/worktrees" "$OUTSIDE" | cksum)"
 run list --repo-root "$M"
 assert_eq "list removes nothing and changes no ref" "$BEFORE" "$(git -C "$M" for-each-ref | cksum; git -C "$M" worktree list --porcelain | cksum; ls -A "$M/.claude/worktrees" "$OUTSIDE" | cksum)"
 assert_true "list leaves the detached commit where it was" "git -C '$W4' cat-file -e HEAD"
+
+# spec-example: idd-worktree-isolation / commits only a worktree's own records reach
+for w in "$W1" "$W3" "$W4" "$W5"; do assert_eq "own-log: none in $(basename "$w")" "own-log=0" "$(col "$w" 7)"; done
+assert_eq "own-log: unknown for a folder that is gone, not 0" "own-log=?" "$(col "$W6" 7)"
+assert_eq "own-log: not asked of a clone" "own-log=-" "$(col "$C1" 7)"
+echo l > "$W5/l.txt"; git -C "$W5" add l.txt; git -C "$W5" commit -qm "left in the reflog"; ORPHAN="$(git -C "$W5" rev-parse HEAD)"; git -C "$W5" reset -q --hard HEAD~1
+echo k > "$W3/k.txt"; git -C "$W3" add k.txt; git -C "$W3" commit -qm "before the amend"; git -C "$W3" commit -q --amend -m "after it"
+run list --repo-root "$M" --no-pr
+assert_eq "own-log: a commit reset away on a detached HEAD: loose stays 0" "loose=0" "$(col "$W5" 6)"
+assert_eq "own-log: …and own-log counts it" "own-log=1" "$(col "$W5" 7)"
+assert_grep "own-log: …the note says removing the worktree deletes the reflog" "only this worktree's own reflog reaches" "$(col "$W5" 8)"
+assert_eq "own-log: an amended commit is in the reflog of its branch too, which stays: not counted" "own-log=0" "$(col "$W3" 7)"
+# an entry that expired leaves its commit in the old column of the next one: git keeps the commit by that column
+LOGF="$(git -C "$W5" rev-parse --absolute-git-dir)/logs/HEAD"; grep -v "^[0-9a-f]* $ORPHAN " "$LOGF" > "$WORK/log"; cat "$WORK/log" > "$LOGF"
+rm -f "$(dirname "$(dirname "$LOGF")")/ORIG_HEAD"   # the reset above left the commit there as well
+assert_true "own-log: the fixture has the commit in the old column only" "grep -q '^$ORPHAN ' '$LOGF' && ! grep -q '^[0-9a-f]* $ORPHAN ' '$LOGF'"
+run list --repo-root "$M" --no-pr
+assert_eq "own-log: a commit only the old column of the reflog names is counted" "own-log=1" "$(col "$W5" 7)"
+BLOG="$M/.git/logs/refs/heads/feature/outside"; OLD="$(git -C "$W3" rev-parse 'HEAD@{1}')"; grep -v "^[0-9a-f]* $OLD " "$BLOG" > "$WORK/log"; cat "$WORK/log" > "$BLOG"
+run list --repo-root "$M" --no-pr
+assert_eq "own-log: …and one the old column of a shared reflog names stays: not counted" "own-log=0" "$(col "$W3" 7)"
+git -C "$M" worktree remove --force "$W5"
+assert_grep "own-log: what the count means: after the removal nothing reaches that commit" "$ORPHAN" "$(git -C "$M" fsck --unreachable --no-dangling 2>/dev/null)"
+git -C "$M" worktree add -q --detach "$W5" main
+
+# spec-example: idd-worktree-isolation / the working folders of a submodule checkout
+TOP="$WORK/top"; git_fixture_init "$TOP" -b main
+git -C "$TOP" -c protocol.file.allow=always submodule add -q "$O" sub > /dev/null 2>&1; SUB="$(git -C "$TOP/sub" rev-parse --show-toplevel)"
+git -C "$SUB" worktree add -q --detach "$SUB/.claude/worktrees/lane" main; git clone -q "$O" "$SUB/.claude/worktrees/rest-3"
+run list --repo-root "$SUB" --no-pr
+assert_eq "a submodule checkout: its worktree and its clone are listed" "rest worktree" "$(printf '%s\n' "$OUT" | cut -f1 | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
 
 # from a linked worktree and from a clone the answer is about the same repository
 run list --repo-root "$W3"
@@ -167,6 +198,8 @@ NOREPO="$(git_fixture_mktemp)" || exit 1; run list --repo-root "$NOREPO"; assert
 REF="$PLUGIN/references/worktree-isolation.md"; CHAIN="$PLUGIN/skills/idd-all-chain/SKILL.md"
 assert_output_grep "the reference names the command" 'scripts/idd-workdirs.py" list --repo-root' "$REF"
 assert_output_grep "…and says it removes nothing" "只列出，不刪" "$REF"
+assert_output_grep "…and that removing a worktree deletes its own reflog (#863)" "logs/HEAD" "$REF"
+refute_output_grep "…not that the reflog still has the commits afterwards" "就只剩 reflog 找得到" "$REF"
 # spec-example: idd-all-chain / where the cluster branch is isolated
 STEP05="$(awk '/^#### Step 0\.5: /{f=1; next} f && /^#{2,4} /{f=0} f' "$CHAIN")"
 assert_grep "idd-all-chain Step 0.5 makes the clone with idd-clone.py" 'scripts/idd-clone.py" create <lowest root> --repo-root "$CWD"' "$STEP05"

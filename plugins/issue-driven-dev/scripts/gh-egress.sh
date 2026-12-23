@@ -76,7 +76,7 @@
 #     comment  <issue|URL> --repo/-R --body/-b --body-file/-F
 #     edit     <issue|URL> --repo/-R --title/-t --body/-b --body-file/-F --add-label --remove-label
 #              --add-assignee --remove-assignee --milestone/-m --remove-milestone --allow-heading-loss (#345)
-#     edit-comment <comment-id> --repo/-R --body-file/-F, and nothing else
+#     edit-comment <comment-id> --repo/-R --body-file/-F --allow-heading-loss (#858), and nothing else
 #     pr-create --repo/-R --title/-t --body/-b --body-file/-F --base/-B --head/-H, all of title, body, base and head
 #     pr-edit  <number|URL> --repo/-R --title/-t --body/-b --body-file/-F, at least one of title and body
 #   pr-create answers with the URL of the pull request it opened, pr-edit with that of the one it changed. In a cloud
@@ -114,7 +114,8 @@
 #   18  an edit would drop a heading of the issue body (#345): the REST transport read the body it replaces, and a
 #       heading above its first `## Current Status` line (scripts/lib/heading_keep.py) is not in the new body. A body
 #       that cannot be read is not replaced either (gh's exit code). Explicit intent escape: --allow-heading-loss
-#       (edit only), which skips the read
+#       (edit and edit-comment only), which skips the read. edit-comment is held to the same rule for the comment it
+#       replaces, with every heading of that comment counted (#858)
 #   15  empty/near-empty body on the body channel (#275 — the signature of upstream
 #       composition failing silently; edit additionally floors at 10 stripped chars
 #       because its overwrite semantics turn an empty dispatch into data loss.
@@ -259,7 +260,7 @@ while [ $# -gt 0 ]; do
       fi
       ALLOW_EMPTY_BODY=1; shift; continue ;;
     --allow-heading-loss)
-      # #345: the transport's escape from the heading check (edit only; it refuses the flag for other verbs).
+      # #345, #858: the transport's escape from the heading check (edit and edit-comment only; it refuses the flag for other verbs).
       # Forwarded to the transport, which never passes it to gh; refused as a split token like the flags above.
       if [ -n "$next_is" ]; then
         echo "✗ gh-egress: malformed args — '--allow-heading-loss' found where a value for --body/--title/--body-file was expected." >&2

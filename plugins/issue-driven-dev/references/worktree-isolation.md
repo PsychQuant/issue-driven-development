@@ -213,12 +213,13 @@ clone 的位置與內容：
 
 **Spectra 的指令一律先 `cd "$CWD"` 再下。** Spectra CLI 沒有目錄選項，讀寫的是 shell 所在的 repo；`spec-change.py` 的子指令吃 `--cwd`，Spectra 不吃。在 clone 以外的目錄下 `spectra new change`、`spectra list`、`spectra archive`，狀態會寫進另一個 repo。
 
-**本機設定檔**。CI 閘門與 `project-test.py` 只從 repo 自己未追蹤的 `.claude/.idd/local.json` 讀指令，新的 clone 沒有這個檔。`create` 把主資料夾那一份整個複製過去（逐位元組，#843），所以在 clone 裡讀到的 `ci`、`project_tests`、`pr_policy`、`verify_stop`、`merged_branch` 與其他欄位都和主資料夾一樣。條件是下面四項都成立。這是封閉列舉，不得依性質相似類推；任何一項不成立就不複製，clone 裡的讀取端照一般新 clone 的方式找設定。
+**本機設定檔**。CI 閘門與 `project-test.py` 只從 repo 自己未追蹤的 `.claude/.idd/local.json` 讀指令，新的 clone 沒有這個檔。`create` 把主資料夾那一份整個複製過去（逐位元組，#843），所以在 clone 裡讀到的 `ci`、`project_tests`、`pr_policy`、`verify_stop`、`merged_branch` 與其他欄位都和主資料夾一樣。條件是下面五項都成立。這是封閉列舉，不得依性質相似類推；任何一項不成立就不複製，clone 裡的讀取端照一般新 clone 的方式找設定。
 
 1. 主資料夾的 `.claude`、`.claude/.idd`、`.claude/.idd/local.json` 都不是 symlink、屬於執行的使用者、group 與 others 不可寫。
 2. `local.json` 是一般檔案而且 git 沒有追蹤它；兩個資料夾裡沒有 `.git`，也不是 submodule。第 1、2 項由 `scripts/lib/configsource.py` 判定，與 CI 閘門問的是同一份檢查（#841）。
 3. 檔案不超過 1 MiB、讀得成 JSON 物件；有 `ci` 的話它是物件。
 4. clone 裡的 `.claude`、`.claude/.idd` 是一般資料夾或不存在，`local.json` 沒有被追蹤、也還不存在。
+5. git 在 clone 裡會忽略這個路徑（寫入前後各問一次）。repo 自己的 `.gitignore` 可以取消忽略，而且優先於 `.git/info/exclude`，設定就可能跟著改動一起被提交，所以那時不留下副本。
 
 helper 在 stderr 印一行說明結果，開頭只有四種：`config: copied`（後面列出檔案設了哪些最上層欄位，不印任何值）、`config: none`（主資料夾沒有這個檔）、`config: not copied`（附原因）、`config: kept`（沿用的 clone 已經有檔，不覆寫；舊版 helper 寫的只有 `ci` 的檔也一樣，要換成整份就先刪掉 clone 裡那個檔再跑一次 `create`）。
 
@@ -273,10 +274,12 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-workdirs.py" list --repo-root <dir> [
 | `pr=` | `#<n> open`／`merged`／`closed`（同一個 branch 有好幾個時先列 open 的，再列 merged 的，後面加 `(+k more)`）、`none`、`unknown`、`-`（不在任何 branch 上） |
 | `changes=` | `<有改動的檔案數>+<未追蹤的檔案數>`；被 git 忽略的檔案不算 |
 | `loose=`／`unpushed=` | worktree：HEAD 走得到、但沒有任何 branch、tag、remote-tracking ref 走得到的 commit 數。clone：HEAD 或本機 branch 上、沒有任何 remote-tracking ref 走得到的 commit 數（依上次 fetch） |
+| `own-log=` | worktree：只有這個 worktree 自己的紀錄（它的 HEAD reflog、`ORIG_HEAD`、`FETCH_HEAD`、它自己的 ref）走得到的 commit 數，與 `loose=` 分開算；多半是 amend 或 rebase 之前的版本（#863）。clone 寫 `-` |
 | 備註 | `DETACHED`、刪掉資料夾會失去名稱的 commit 數、clone 的 stash 數、`locked`、`prunable`、`folder-missing`、`unreadable` |
 
 - **只列出，不刪。** 它不 fetch、不改任何 ref、不移除任何資料夾，也沒有會刪除的選項。要不要刪由人逐一決定：linked worktree 用 `git worktree remove <路徑>`，`idd-clone.py` 的 clone 用 `idd-clone.py cleanup <N>`。
-- **detached HEAD 要先看。** linked worktree 共用 repo 的 ref，所以 `loose` 只會在 detached HEAD 上大於 0：那些 commit 沒有任何 branch 指著，刪掉 worktree 之後就只剩 reflog 找得到。
+- **detached HEAD 要先看。** linked worktree 共用 repo 的 ref，所以 `loose` 只會在 detached HEAD 上大於 0：那些 commit 沒有任何 branch 指著。
+- **刪掉 worktree 之後，它的 reflog 也不在了（#863）。** worktree 的 HEAD reflog 存在它自己的 admin 目錄（`.git/worktrees/<名稱>/logs/HEAD`），`git worktree remove` 會連它一起刪掉，主資料夾的 reflog 裡也找不到那些 commit。`loose=` 或 `own-log=` 大於 0 而要留的，先替它建 branch、tag 或自己的 ref 再刪。`loose=0` 不代表刪掉不會少任何 commit。
 - **PR 狀態只問一次 `gh pr list`**（最多 1000 筆）。`gh` 沒有回答、帶了 `--no-pr`、或清單到了上限而這個 branch 不在裡面，都寫 `unknown`，不寫 `none`；原因在 stderr 以 `note:` 開頭的一行。從 fork 來、head branch 同名的 PR 不算這個 branch 的。
 - 讀不到的數字寫 `?`，不寫 0。
 - 結束碼：`0` 已列出（沒有東西可列也是）；`2` 用法錯誤；`3` `<dir>` 不在 git 工作樹裡。

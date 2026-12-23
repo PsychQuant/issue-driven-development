@@ -144,6 +144,10 @@ refused "a config that is a symbolic link" "symbolic link"
 new_main; mkdir -p "$WORK/idd-elsewhere"; printf '{"ci":{"command":"true"}}' > "$WORK/idd-elsewhere/local.json"; mkdir -p "$M/.claude"
 ln -s "$WORK/idd-elsewhere" "$M/.claude/.idd"
 refused "a config folder that is a symbolic link" "symbolic link"
+# a rule in the repository's own .gitignore wins over the clone's exclude file (review of PR #869)
+new_main; put_ci '{"ci":{"command":"true"}}'; printf '!/.claude/\n!/.claude/.idd/\n!/.claude/.idd/local.json\n' > "$M/.gitignore"
+git -C "$M" add .gitignore; git -C "$M" commit -qm "un-ignore"; git -C "$M" push -q origin main
+refused "a repository that un-ignores the config" "git would not ignore .claude/.idd/local.json"
 new_main; put_ci 'not json'
 refused "a config that is not JSON" "cannot be read as a JSON object"
 new_main; put_ci '{"ci":"make test"}'

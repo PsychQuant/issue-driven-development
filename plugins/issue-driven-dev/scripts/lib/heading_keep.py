@@ -4,7 +4,9 @@
 `gh-egress.sh edit` overwrites the whole issue body. A body read that failed upstream left an empty variable, and
 "" plus the Current Status block passed the empty-body floor (#275) and replaced a whole issue (#345). Before the REST
 transport sends a new body, it reads the body it replaces and calls `lost(old, new)`; anything returned refuses the
-edit (exit 18) unless the caller passed `--allow-heading-loss`.
+edit (exit 18) unless the caller passed `--allow-heading-loss`. `edit-comment` overwrites a whole comment and is held to
+the same rule with `lost(old, new, whole=True)` (#858): a comment has no managed zone, so every heading of the old
+comment counts, `## Current Status` and what follows it included, and no block is left out.
 
 What counts as a heading — a closed list, nothing else counts:
   1. ATX: after any leading spaces, tabs and blockquote markers (`>`), one to six `#` followed by a space, a tab or
@@ -82,8 +84,9 @@ def kept_part(text):
     return _without_list(lines)
 
 
-def lost(old, new):
-    """Headings above Current Status in `old` that `new` no longer has, each as it reads (`## Problem`), in order."""
-    missing = headings(kept_part(old)) - headings(_lines(new))
+def lost(old, new, whole=False):
+    """Headings above Current Status in `old` (`whole`: all of them) that `new` no longer has, each as it reads
+    (`## Problem`), in order."""
+    missing = headings(_lines(old) if whole else kept_part(old)) - headings(_lines(new))
     return [("#" * level + " " + text).rstrip() if text or level else "" for (level, text), n in missing.items()
             for _ in range(n)]

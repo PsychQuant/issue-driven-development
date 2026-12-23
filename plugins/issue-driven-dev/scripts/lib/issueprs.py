@@ -2,7 +2,7 @@
 
 `idd-close` looked for an issue's pull requests only in the repository the issue lives in. With a separate code
 repository the pull request is opened in the code repository and cites the issue as `OWNER/REPO#N`. This module is
-the one lookup for that: scripts/issue-prs.py prints it for the skill, scripts/marketplace-members.py reads the files
+the one lookup for that: scripts/check-existing-work.sh asks it before work starts (#861), scripts/issue-prs.py prints it for the skill, scripts/marketplace-members.py reads the files
 of the merged ones, scripts/ic-stale.py reads their commits.
 
 Where the pull requests are looked for — `place(cwd, issue_repo)`, only these four, no fifth is inferred:
@@ -106,9 +106,11 @@ def issue_created(issue_repo, n):
     return created
 
 
-def find(repo, state, rx, since):
-    """(complete, [pull request]) of `repo` in `state` (open | merged) whose body matches rx and that were created
-    at `since` or later, newest first. Each: number, url, head, sha, merged_at, merge_sha, declared."""
+def listed(repo, state, since, heads=None):
+    """(complete, [pull request as GitHub answers it]) of `repo` in `state` (open | merged) created at `since` or later,
+    newest first. One read serves every issue asked about (#581, #861): `matching` picks an issue's own out of it.
+    `heads`, a set, gets the head commit of every merged pull request on the pages read, the ones created before `since`
+    among them: whether a branch is what a merge left behind does not depend on when an issue was opened."""
     rest = {"open": "open", "merged": "closed"}[state]
     found = []
     for page in range(1, MAX_PAGES + 1):
@@ -116,6 +118,9 @@ def find(repo, state, rx, since):
                     "the pull request list")
         if not isinstance(data, list):
             raise Unread("the pull request list is not a list")
+        if heads is not None:
+            heads.update(it["head"]["sha"] for it in data if isinstance(it, dict) and it.get("merged_at")
+                         and isinstance(it.get("head"), dict) and isinstance(it["head"].get("sha"), str))
         for it in data:
             created = it.get("created_at") if isinstance(it, dict) else None
             if not isinstance(created, str):
@@ -124,21 +129,37 @@ def find(repo, state, rx, since):
                 return True, found
             if state == "merged" and not it.get("merged_at"):
                 continue
-            body = it.get("body") if isinstance(it.get("body"), str) else ""
-            if not rx.search(body):
-                continue
-            number, head = it.get("number"), it.get("head") if isinstance(it.get("head"), dict) else {}
-            sha = head.get("sha")
-            if type(number) is not int or number < 1 or not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40,64}", sha):
-                raise Unread("a pull request has no number or head commit")
-            merge_sha = it.get("merge_commit_sha")
-            found.append({"number": number, "url": shown(it.get("html_url"), 300), "head": shown(head.get("ref"), 200),
-                          "sha": sha, "merged_at": it.get("merged_at") or "",
-                          "merge_sha": merge_sha if isinstance(merge_sha, str) and re.fullmatch(r"[0-9a-f]{40,64}", merge_sha) else "",
-                          "declared": declares(body, rx)})
+            found.append(it)
         if len(data) < PAGE:
             return True, found
     return False, found
+
+
+def matching(items, rx, since):
+    """The pull requests of `listed` whose body matches rx and that were created at `since` or later. Each: number, url,
+    head, sha, merged_at, merge_sha, declared."""
+    found = []
+    for it in items:
+        body = it.get("body") if isinstance(it.get("body"), str) else ""
+        if it["created_at"] < since or not rx.search(body):
+            continue
+        number, head = it.get("number"), it.get("head") if isinstance(it.get("head"), dict) else {}
+        sha = head.get("sha")
+        if type(number) is not int or number < 1 or not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40,64}", sha):
+            raise Unread("a pull request has no number or head commit")
+        merge_sha = it.get("merge_commit_sha")
+        found.append({"number": number, "url": shown(it.get("html_url"), 300), "head": shown(head.get("ref"), 200),
+                      "sha": sha, "merged_at": it.get("merged_at") or "",
+                      "merge_sha": merge_sha if isinstance(merge_sha, str) and re.fullmatch(r"[0-9a-f]{40,64}", merge_sha) else "",
+                      "declared": declares(body, rx)})
+    return found
+
+
+def find(repo, state, rx, since):
+    """(complete, [pull request]) of `repo` in `state` whose body matches rx and that were created at `since` or later,
+    newest first (`listed`, then `matching`)."""
+    complete, items = listed(repo, state, since)
+    return complete, matching(items, rx, since)
 
 
 def lookup(cwd, issue_repo, n, state):

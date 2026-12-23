@@ -180,7 +180,7 @@ idd-all 不取代 atomic skills,而是包它們。每個 phase 仍透過 `Skill(
 
    它印出這個 run 的 token（`token: ` 那一行），只印這一次：把值寫進 `rest_run` 的 task 描述（例如 `token=<值>`），之後每個指令前設 `TOKEN=<值>`。context 壓縮之後要靠 task 描述，shell 變數留不住。它把 path、`--review`、它向 GitHub 讀到的預設 branch、`$REST_ROOT` 的 `origin` URL 與 token 的 digest 存進 run 的狀態（token 本身不存）。之後每一張都從這個 URL clone：run 開始之後才改 `$REST_ROOT` 的 `origin`，不影響這個 run。
 
-   24 小時內有還沒結束的 run 時，`start` 以 4 結束、什麼都不改：那個 run 可能還有另一個 session 在跑。把它印的那一行告訴使用者，這一次的呼叫就此結束。只有使用者在這次對話裡說要接手那個 run，才用同樣的旗標加 `--take-over` 再跑一次 `start`（程式分不出另一個 session 還在不在跑，所以這不由模型自己判斷）：它接續那個 run（旗標相同），試過的 issue 不會再跑，並印出新的 token，舊的作廢，原本拿著舊 token 的 session 下一個指令就以 4 結束。接續時 `--review` 只能加上、不能拿掉（先前的 run 帶了、這次沒帶，照樣每一張停在 verified；它會印一行說明），要拿掉就讓那個 run 以報告結束。它不看 `$REST_ROOT` 的工作樹在哪個 branch、有沒有改動。git 還不會忽略 `.claude/worktrees/` 時，它把規則加進本機的 `.git/info/exclude`。以 3 結束時照下面「整個 run 停下」的第一列處理：path 是降級來的、或與接手的 run 不同、`--cwd` 不是 repo 的頂層、頂層的路徑有印不出原樣的字元、git 不會忽略 `.claude/.idd/state/`（上面那一行加不進去，例如 `info/exclude` 是 symbolic link；它會說明要在哪裡加）、執行的帳號沒有這個 repo 的寫入權、清單讀不到、環境裡設了指向 repo 位置的 git 變數或 `GIT_CONFIG`（見「這一節不做的事」）、`$REST_ROOT` 的 `origin`（fetch 或 push URL）不是 `$GITHUB_REPO`、`IDD_STOP_LOG` 指到這個工作樹裡，或它的輸出寫不出去（這時 run 的狀態照舊，先前的 token 仍然有效）。清單把本機已經有 `idd/N` branch、或先前的 run 留下資料夾的 candidate 另列一行：它們輪到時會被記為 existing work，不會跑。
+   24 小時內有還沒結束的 run 時，`start` 以 4 結束、什麼都不改：那個 run 可能還有另一個 session 在跑。把它印的那一行告訴使用者，這一次的呼叫就此結束。只有使用者在這次對話裡說要接手那個 run，才用同樣的旗標加 `--take-over` 再跑一次 `start`（程式分不出另一個 session 還在不在跑，所以這不由模型自己判斷）：它接續那個 run（旗標相同），試過的 issue 不會再跑，並印出新的 token，舊的作廢，原本拿著舊 token 的 session 下一個指令就以 4 結束。接續時 `--review` 只能加上、不能拿掉（先前的 run 帶了、這次沒帶，照樣每一張停在 verified；它會印一行說明），要拿掉就讓那個 run 以報告結束。它不看 `$REST_ROOT` 的工作樹在哪個 branch、有沒有改動。git 還不會忽略 `.claude/worktrees/` 時，它把規則加進本機的 `.git/info/exclude`。以 3 結束時照下面「整個 run 停下」的第一列處理：path 是降級來的、或與接手的 run 不同、`--cwd` 不是 repo 的頂層、頂層的路徑有印不出原樣的字元、git 不會忽略 `.claude/.idd/state/`（上面那一行加不進去，例如 `info/exclude` 是 symbolic link；它會說明要在哪裡加）、執行的帳號沒有這個 repo 的寫入權、清單讀不到、環境裡設了指向 repo 位置的 git 變數或 `GIT_CONFIG`（見「這一節不做的事」）、`$REST_ROOT` 的 `origin`（fetch 或 push URL）不是 `$GITHUB_REPO`、`IDD_STOP_LOG` 指到這個工作樹裡，本機 CI 閘門沒有設定或不能用（#856；它印出怎麼設定。attended 時照 Step 0.65 問指令，寫進 `$REST_ROOT` 再 `start`），或它的輸出寫不出去（這時 run 的狀態照舊，先前的 token 仍然有效）。清單把本機已經有 `idd/N` branch、或先前的 run 留下資料夾的 candidate 另列一行：它們輪到時會被記為 existing work，不會跑。
 
 3. 取下一張：
 
@@ -195,7 +195,7 @@ idd-all 不取代 atomic skills,而是包它們。每個 phase 仍透過 `Skill(
    | `{"next": null, "done": true}` | 做「結束」一節 |
    | `{"next": null, "stopped": "…"}` | 做「結束」一節 |
 
-   `next` 交出一張之前，自己問這一張有沒有既有的工作，有就不交出、記為 existing work，接著看下一張。它問三件事（封閉清單）：`$REST_ROOT` 的 repo 有沒有這一張的本機 branch（`idd/N` 或 `idd/N-…`）；這一張資料夾的位置上是不是已經有東西（先前的 run 留下的）；以及單張流程 Step 0.5.1 用的同一支 `scripts/check-existing-work.sh`（它在狀態資料夾裡自己的 repo `rest-check.git` 讀 `origin` 的 branch，`$REST_ROOT` 不 fetch）。最後一項只有回 `clear` 才交出：`resume`、`blocked` 是有人已經開始的工作；查不出來（`unknown`、查詢失敗）也不交出，因為查不出來不等於沒有。
+   `next` 交出一張之前，自己問這一張有沒有既有的工作，有就不交出、記為 existing work，接著看下一張。它問四件事（封閉清單）：`$REST_ROOT` 的 repo 有沒有這一張的本機 branch（`idd/N` 或 `idd/N-…`）；別的本機 `idd/` branch 上有沒有預設 branch 沒有、而且是這一張的 commit（subject 結尾 `(#N)`，或以 `Refs` 開頭的一行，#857）；這一張資料夾的位置上是不是已經有東西（先前的 run 留下的）；以及單張流程 Step 0.5.1 用的同一支 `scripts/check-existing-work.sh`（它在狀態資料夾裡自己的 repo `rest-check.git` 讀 `origin` 的 branch，`$REST_ROOT` 不 fetch）。最後一項只有回 `clear` 才交出：`resume`、`blocked` 是有人已經開始的工作；查不出來（`unknown`、查詢失敗）也不交出，因為查不出來不等於沒有。
 
    `next` 以 1 結束並要求先對某一張再呼叫一次 `record` 時，是那一張的 `record` 做到一半中斷了：對那一張再做一次第 5 步的 `record`（不必再給原因），再回到這一步。
 
@@ -863,7 +863,7 @@ fi
 | `$EW_VERDICT` | 行為 |
 |---|---|
 | `clear` | 繼續 |
-| `unknown` | 印出原因並繼續（重複實作可逆；壞掉的網路不該停掉整批）。unattended 時另在 Action items 加一行 |
+| `unknown` | 印出原因並繼續（重複實作可逆；壞掉的網路不該停掉整批）。證據裡有自家的 branch 時照 `resume` 設 `RESUME_BRANCH`（#861）。unattended 時另在 Action items 加一行 |
 | `resume` | 在該 PR／branch 上繼續：設 `RESUME_BRANCH` 為證據裡自家的 `idd/N-*` branch（`"local": true` 的那種只在這個 clone 裡：先前的 run 在 push 之前停下），下面的 branch setup 改為 checkout 它，不再從預設 branch 開新的 |
 | `blocked` | **attended**：用 **AskUserQuestion** 問三選一 —— (a) 接著在該 PR 上做、(b) 用 `idd-verify #N --pr P` 驗證它、(c) 忽略（在 issue body 加一行 `### Existing work: ignored #P by maintainer`）。選 (c) 才繼續往下；選 (a)(b) 不建 branch。**unattended**：**不**開始這張，印出 outcome，並把一行記進 `EXISTING_WORK_ITEMS`（Phase 6 會放進 `## Action items (require human review)`），然後結束這一張（批次繼續下一張） |
 

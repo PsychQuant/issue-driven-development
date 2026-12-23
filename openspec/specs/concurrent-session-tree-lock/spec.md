@@ -114,6 +114,7 @@ The helper SHALL copy the main folder's `.claude/.idd/local.json` into `.claude/
 2. `local.json` is a regular file that git does not track, and neither folder holds a `.git` entry or is a submodule. Conditions 1 and 2 are the answer of `scripts/lib/configsource.py`, the check the CI gate asks for `ci.command`.
 3. The file is at most 1 MiB and reads as a JSON object whose `ci`, when it has one, is an object.
 4. In the clone, `.claude` and `.claude/.idd` are plain folders or absent, and `local.json` is neither tracked nor already there.
+5. git ignores the path in the clone, asked there before the file is written and again after; a copy git would list SHALL be removed. A `.gitignore` of the repository that un-ignores the path wins over the clone's exclude file.
 
 The copy SHALL be written so that the gate accepts it: not writable by group or others, in folders that are not writable by group or others, and ignored by git in the clone. The helper SHALL print one line on stderr that begins `config:` and says which case applied: `config: copied`, followed by the names of the top-level fields the file sets and never by a value; `config: none` (the main folder has no such file); `config: not copied` with the reason; or `config: kept` (a reused clone that already has the file).
 
@@ -140,6 +141,7 @@ Exit codes of `create` (closed list): `0` done; `2` usage (an issue number that 
 | tracked by git | `config: not copied … tracked by git` | only the tracked file of the clone itself |
 | mode 664 | `config: not copied … writable by group or others` | absent |
 | a symbolic link, or `.claude/.idd` is one | `config: not copied … is a symbolic link` | absent |
+| any, in a repository whose tracked `.gitignore` un-ignores the path | `config: not copied … git would not ignore …` | absent |
 | not JSON, or a JSON list | `config: not copied … cannot be read as a JSON object` | absent |
 | `{"ci":"make test"}` | `config: not copied … ci is not an object` | absent |
 
@@ -167,15 +169,15 @@ Exit codes of `create` (closed list): `0` done; `2` usage (an issue number that 
 
 
 <!-- @trace
-source: idd-843-clone-carries-whole-config
-updated: 2026-12-21
+source: idd-856-fix1
+updated: 2026-12-22
 code:
-  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
+  - plugins/issue-driven-dev/scripts/lib/configcopy.py
+  - plugins/issue-driven-dev/scripts/rest-queue.py
   - plugins/issue-driven-dev/scripts/idd-clone.py
   - plugins/issue-driven-dev/CHANGELOG.md
-  - plugins/issue-driven-dev/references/working-tree-writers.md
-  - plugins/issue-driven-dev/references/worktree-isolation.md
 tests:
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
   - plugins/issue-driven-dev/scripts/tests/idd-clone/test.sh
 -->
 

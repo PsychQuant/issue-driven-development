@@ -167,6 +167,7 @@ When Step 6.5 finds nothing to sync, the `- **Detected**:` line of the `### Dist
 | --- | --- |
 | `not a distribution repo (skipped)` | the scan judged every entry it found, none is this repository, and there is no wrapper in `bin/` |
 | `no plugin touched (skipped)` | a marketplace host whose commits citing the issue touched no plugin, and there is no wrapper in `bin/` |
+| `no change in the repository (skipped)` | a plugin or a wrapper was detected, and `scripts/no-repo-change.py` answers that the issue was done without a change in the repository (capability `idd-close-routing-outcome`) |
 | `not determined: N marketplace entry/entries could not be judged (skipped)` | no entry is this repository and at least one entry was not judged |
 | `not determined: the marketplace check gave no answer (skipped)` | the scan did not run, or printed no `detected` row |
 | `not determined: a marketplace lists this repository but the plugin name could not be read (skipped)` | a candidate came back without a name |
@@ -198,16 +199,26 @@ The audit SHALL NOT read `not a distribution repo` when the scan did not judge. 
 - **AND** a host with a wrapper in `bin/` and an untouched plugin gives `cli`, and with the prompt switched off its audit has `- **Detected**: cli` and the `- **Commits read**:` bullet
 - **AND** the same host with an `npm` entry besides gives `plugin+cli` with the plugin's name, and its audit has the `- **Marketplace entries not judged**:` bullet and no `Commits read`
 
+##### Example: the audit of an issue that left no change
+
+- **GIVEN** the same block, a host with plugins, and a `no-repo-change.py` that answers `none` for issue 97
+- **WHEN** the block runs with the issue number 97
+- **THEN** the type is `n/a`, nothing is asked, and the audit has `- **Detected**: no change in the repository (skipped)`
+
 
 <!-- @trace
-source: idd-574-host-untouched-plugins
-updated: 2026-12-18
+source: idd-866-done-without-a-change
+updated: 2026-12-22
 code:
-  - plugins/issue-driven-dev/CHANGELOG.md
-  - plugins/issue-driven-dev/references/distribution-detection.md
-  - plugins/issue-driven-dev/scripts/marketplace-members.py
+  - plugins/issue-driven-dev/scripts/no-repo-change.py
   - plugins/issue-driven-dev/skills/idd-close/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
+  - plugins/issue-driven-dev/references/spec-wrapper.md
+  - plugins/issue-driven-dev/references/agent-routing.md
+  - plugins/issue-driven-dev/CHANGELOG.md
 tests:
+  - plugins/issue-driven-dev/scripts/tests/no-repo-change/test.sh
+  - plugins/issue-driven-dev/scripts/tests/close-routing-outcome/test.sh
   - plugins/issue-driven-dev/scripts/tests/marketplace-members/test.sh
 -->
 

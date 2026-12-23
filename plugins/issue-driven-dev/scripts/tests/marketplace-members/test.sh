@@ -704,6 +704,10 @@ printf '#!/bin/sh\ngh release download v1 --repo acme/tool\n' > "$W/e2e-mcp/tool
 # a plugin root without the scan; the audit still goes out through the wrapper (#483)
 mkdir -p "$W/empty-plugin-root/scripts"
 printf 'exec bash %q "$@"\n' "$PLUGIN/scripts/gh-egress.sh" > "$W/empty-plugin-root/scripts/gh-egress.sh"
+# a plugin root whose no-repo-change.py answers `none` (its own suite tests when it does), everything else as it is
+mkdir -p "$W/no-change-root/scripts"
+for f in gh-egress.sh marketplace-members.py lib; do ln -s "$PLUGIN/scripts/$f" "$W/no-change-root/scripts/$f"; done
+printf 'import sys\nsys.exit(0 if sys.argv[1:] and "97" in sys.argv else 1)\n' > "$W/no-change-root/scripts/no-repo-change.py"
 NOTE_NPM='- **Marketplace entries not judged**: pkg (source type npm names no repository to compare)'
 
 for shell in "${SHELLS[@]}"; do
@@ -779,6 +783,12 @@ NAME=alpha" "$OUT"
   step65 "$shell" "$H" NUMBER=64 CWD="$H/plugins/beta"
   assert_eq "$sh_name: host, #64 touched both, cwd in beta → plugin beta first" "TYPE=plugin
 NAME=beta" "$OUT"
+
+  # spec-example: distribution-detection / the audit of an issue that left no change
+  step65 "$shell" "$H" NUMBER=97 CLAUDE_PLUGIN_ROOT="$W/no-change-root"
+  assert_eq "$sh_name: host, #97 is done and left no change → n/a, nobody is asked" "TYPE=n/a
+NAME=" "$OUT"
+  assert_grep "$sh_name: host, #97 → the audit says so" "- **Detected**: no change in the repository (skipped)" "$BODY"
 
   # no commit cites the issue: as before
   step65 "$shell" "$H" NUMBER=97

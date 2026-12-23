@@ -484,6 +484,12 @@ AskUserQuestion(
 
 #### D.1 Choice handlers
 
+**沒有寫入權（#859）**：`## Clarification` 區塊寫進正文之前先跑下面的指令（`<AUDIT_FILE>`：先用 Write 工具把 Q／A 區塊寫進 repo 以外的暫存檔，內容不寫進指令）；不是 `sweep: write`（沒有那一行也算）時照 [`references/third-party-target.md`](../../references/third-party-target.md)〈sister sweep〉：不改正文，答案記在本機並用在這次 diagnose。
+
+```bash
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/target-place.py" sweep --repo '<owner/repo>' --number '<N>' --name clarification.md --cwd '<CWD>' < '<AUDIT_FILE>'
+```
+
 **`clarify now`**:
 1. AI 根據 V1 / V4 評分理由,挑出 1–3 個最不清楚的點。**對每個點套用 Choice-First Decision Rendering doctrine**（見 `MANIFESTO.md`「Choice-first decision rendering」/ spec capability `choice-first-decision-rendering`）—— 此處是該 doctrine 在 vagueness-clarification 情境的一個 instance,規則的 single source of truth 在 doctrine,本步不另立規則：
    - **可列舉** → 用 AskUserQuestion render 該點的候選詮釋（`1. X（推薦） 2. Y 3. Z`）。User *挑選*,不從白紙寫。
@@ -748,6 +754,12 @@ Diagnosis 完成 + Step 3.4 Vagueness Pre-check 結束後（`type=meeting` 已�
       || echo "⚠ spawn manifest: #$NEW_ISSUE was not recorded (manifest-append.sh exit $?, its message is above)" >&2
   fi
   ```
+
+**沒有寫入權（#859）**：開任何 issue 之前先跑（`<AUDIT_FILE>`：先用 Write 工具把稽核區塊寫進 repo 以外的暫存檔，內容不寫進指令；沒有候選就用 `/dev/null`）；不是 `sweep: write`（沒有那一行也算）時照 [`references/third-party-target.md`](../../references/third-party-target.md)〈sister sweep〉：不開、Diagnosis comment 不加區塊，候選列在本 skill 的輸出。
+
+```bash
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/target-place.py" sweep --repo '<owner/repo>' --number '<N>' --name sister-concerns.md --cwd '<CWD>' < '<AUDIT_FILE>'
+```
 
 **Audit trail target**: `### Sister Concerns Filed (mid-diagnose)` section (since v2.47.0; the heading itself carries no version or issue number, canonical §4.1) appended to the Diagnosis comment (Step 3 已 post) via `gh api PATCH /repos/$GITHUB_REPO/issues/comments/$COMMENT_ID`. Audit line formats per canonical §4.2. **`(category: audit-block-append, scope: "### Sister Concerns Filed")` per [`rules/append-vs-modify.md`](../../rules/append-vs-modify.md)** — adds new audit block to named section without modifying existing Diagnosis prose.
 

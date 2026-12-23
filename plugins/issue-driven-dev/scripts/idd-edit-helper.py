@@ -2207,7 +2207,9 @@ def _correct_write(work, state, endpoint, backup, body, backup_id):
     with open(new_file, "w", encoding="utf-8", newline="") as fh:
         fh.write(new_text)
     print(f"SCRUB={state['scrub']}")   # the tier the write goes out at
-    verb = ["edit-comment", num] if kind == "comment" else ["edit", num]
+    # A correction may drop a heading of the comment on purpose: the person saw both versions, and the bytes it replaces
+    # were just read and compared with the previewed ones, so the wrapper's own look (#858) has nothing to add.
+    verb = ["edit-comment", num, "--allow-heading-loss"] if kind == "comment" else ["edit", num]
     rc = _egress(verb + ["--repo", repo, "--body-file", new_file, "--scrub-attested", state["scrub"]]
                  + _mention_args(state["mentions"]))
     if rc >= 10:
@@ -3052,6 +3054,8 @@ def _edit_apply(real, meta, target, stage):
     print(f"SCRUB={tier}")   # the tier the write goes out at
     stage["writing"] = True
     args = ["--repo", meta["repo"], "--body-file", new, "--scrub-attested", tier] + _mention_args(st["mentions"])
+    if kind == "comment" and meta["mode"] == "--replace":   # rewriting is what it is for (#858); --append and --prepend-note keep the check
+        args.append("--allow-heading-loss")
     rc = _egress(["edit-comment", num] + args) if kind == "comment" else _egress(["edit", num] + args)
     if rc >= 10:
         # wrapper refusal band (#227): its own bucket, warn-continue (#273).

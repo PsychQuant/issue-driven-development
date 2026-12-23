@@ -87,6 +87,7 @@ if command -v idd-route &>/dev/null; then
   #   - the PR's state could not be read → write nothing (unreadable is not unmerged)
   #   - no PR, a commit on origin's default branch names the issue → merged (direct-commit path)
   #   - no PR, no such commit → abandoned (closed without a change, e.g. wontfix)
+  #   - ... and scripts/no-repo-change.py says the work is done and left no change (#866) → write nothing
   #   - no PR, origin's default branch could not be read → write nothing
   #   - no PR seen, but git log failed or the clone is shallow → write nothing
   #   - the lookup of merged PRs failed and no commit names the issue → write nothing

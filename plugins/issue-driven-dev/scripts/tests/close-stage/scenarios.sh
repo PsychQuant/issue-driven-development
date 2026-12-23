@@ -2719,6 +2719,25 @@ db_init --merged-branch later; assert_exit "init: --merged-branch later → usag
 assert_file_absent "init: … and no run state" "$STATE"
 db_init --merged-branch ""; assert_exit "init: an empty --merged-branch (a lost variable) → usage error" 64 $?
 
+# #877: the probe of the cross-model seat runs out of time and its call cannot be ended: the run starts all the same
+# spectra-scenario: idd-verify / The call cannot be ended when its time is up / a call that cannot be ended
+init_cannot_end() { # how ../verify-round/probe-end.py lets the signal fail
+  rm -f "$STATE"
+  out=$(python3 "$HERE/../verify-round/probe-end.py" "$1" "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch idd/7-x --default main --review no --in-chain no --stop none --merged-branch delete --rest-root none --rest-token none --codex-call "$S/probe-call" 2>&1)
+  assert_exit "init: the call of the probe cannot be ended ($1) → 0" 0 $?
+  assert_grep "init: … cannot tell" "cross-model probe: cannot tell (no answer in time)" "$out"
+  assert_eq "init: … the run state is written and does not say that the quota is used up" "False" "$([ ! -f "$STATE" ] || field cross_model_quota < "$STATE")"
+  kill $(cat "$S/probe-call.pid" 2>/dev/null) 2>/dev/null; rm -f "$S/probe-call.pid"
+}
+printf '#!/bin/sh\n' > "$S/probe-call"; chmod +x "$S/probe-call"
+init_cannot_end ended
+init_cannot_end eperm
+init_cannot_end esrch
+mkdir -p "$S/probe-tmp"   # what the call writes at the end stays there
+printf '#!/bin/sh\necho $$ > "%s"\nexec sleep 60\n' "$S/probe-call.pid" > "$S/probe-call"
+TMPDIR="$S/probe-tmp" init_cannot_end refused
+TMPDIR="$S/probe-tmp" init_cannot_end writes
+
 # spec-example: idd-pr-hitl-modes / delete-branch by the pull request and the two tips
 merged_run db-both; land_squash
 assert_true "delete-branch: both at the head: setup — the squash commit is on the remote's main and not yet in the clone" '[ "$(git -C "$S/o/r.git" rev-parse main)" != "$(git -C "$C" rev-parse main)" ]'

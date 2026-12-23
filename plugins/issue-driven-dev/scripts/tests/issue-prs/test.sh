@@ -169,6 +169,14 @@ done
 
 echo "issue-prs: the lines idd-close Step 1.5 adds, as written"
 # spec-example: idd-close-merge-completeness / Step 1.5 counts the open pull requests of origin's repository
+# spectra-scenario: idd-existing-work-lookup / Close with an open PR that only mentions the issue
+# The filter of Step 1.5, as written: E1 and E2 of the issue's own repository block; an entry of the code repository (#861)
+# is left to issue-prs.py, which reads the same pull request and names its repository.
+FILTER=$(sed -n "s/^ *'\(\[\.issues\[\$n\]\.evidence\[\] | select(.*headRefName: \.head}\]\)')$/\1/p" "$SKILL")
+require "the filter of Step 1.5 is found" test -n "$FILTER"
+assert_eq "Step 1.5 takes E1 and E2 of the issue's repository, and no entry of the code repository" "[3,4]" \
+  "$(printf '%s' '{"issues":{"7":{"evidence":[{"kind":"E1","pr":3},{"kind":"E2","pr":4},{"kind":"E4","branch":"idd/7"},{"kind":"E1","pr":9,"repo":"o/app"}]}}}' \
+     | jq -c --arg n 7 "$FILTER | map(.number)")"
 assert_eq "one '# >>> origin-open-prs' line in the skill" 1 "$(grep -c '^# >>> origin-open-prs$' "$SKILL")"
 awk '/^# <<< origin-open-prs$/{f=0} f{print} /^# >>> origin-open-prs$/{f=1}' "$SKILL" > "$W/block.sh"
 require "the block is not empty" test -s "$W/block.sh"

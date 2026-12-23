@@ -17,6 +17,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is posted. History that cannot be read is reported as not checked, not as "no commit". The distribution sync is left
   for a local session, with its commands in the closing summary. Step 4 now fails when the issue did not close after the
   summary was posted. `/idd-all` in the cloud still ends at verified. Changes `idd-779-idd-close-cloud` and `idd-779-fix1`.
+
+### Fixed
+
+- **A probe of the cross-model seat that runs out of time no longer stops the run (#877).** When `codex-call` ended by
+  itself in the moment its time was up, macOS refused the signal that ends it and `close-stage.py init` failed with
+  `PermissionError`, so `/idd-all` stopped before it had begun; `verify-round.py probe` failed the same way. The answer is
+  now "cannot tell", as for every probe without an answer in time, and a call that cannot be ended is waited for five more
+  seconds at most. A folder of the probe that cannot be removed is no error either; it is left. Changes
+  `idd-877-codexprobe-killpg`, `idd-877-fix1` and `idd-877-fix2`.
+
+## [7.1.0] - 2026-12-23
+
+Rest mode works again with a local CI gate; no breaking change.
+
+### Added
+
+- **An issue that is done and changed nothing in the repository is not recorded as abandoned (#866).** Its
+  Implementation Complete says so in one fixed line, `**Repository change**: none`. `idd-close` believes it only when
+  every item of the checklist is ticked and no commit and no pull request of the issue can be found
+  (`scripts/no-repo-change.py`): Step 4.5 then writes no routing outcome, and Step 6.5 offers no sync and says `no
+  change in the repository (skipped)`. Without the line both steps are as before. Such an issue declares `no behaviour
+  change`, case (d). Changes `idd-866-done-without-a-change` and `idd-866-fix1`.
+- **The checks before work starts see a pull request opened in a separate code repository (#861).** When `origin` of
+  the clone is another repository on github.com than the one of the issue, `check-existing-work.sh` also reads the
+  open and merged pull requests there that cite the issue as `OWNER/REPO#N`, once for all issues of a call, and judges
+  the branches by that repository's default branch and merged heads. Its two lists are read separately: when one could
+  not be read, what the other holds still counts, and a verdict that is not `blocked` is `unknown`. Changes
+  `idd-861-code-repo-pull-requests` and `idd-861-fix1`.
+- **`idd-diagnose`, `idd-plan`, `idd-implement` and `idd-verify` leave no trace of their own in a repository you
+  cannot write to (#859).** Their sweeps filed sister and follow-up issues there and wrote their audit blocks into the
+  issue. They now ask `target-place.py sweep` first; without write access nothing is filed, the block goes to the
+  local record, and the candidates are in the output. The block is handed over in a file, never inside a command,
+  because it can quote an issue. The Diagnosis, the Implementation Complete, the verify report and the pull request
+  are posted as before. Changes `idd-859-third-party-sweeps` and `idd-859-fix1`.
 - **Rest mode runs on the direct-commit path too, with a person present (#583).** `/idd-all` without an issue refused
   `--no-pr` and `pr_policy: never`. The whole run now takes the path that was chosen; the default stays the PR path,
   unattended, and a path that was only downgraded to direct-commit (no ralph-loop) still starts no run. Every issue
@@ -28,8 +62,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and not made again. A cloud session still takes the PR path. When
   `git push` fails, origin is read again: the commit can be there all the same; when origin cannot be read, the outcome
   stays open and its record is kept. Changes `idd-583-rest-direct-commit`, `idd-583-fix1` and `idd-583-fix2`.
+
 ### Fixed
 
+- **Rest mode works again in a repository with a local CI gate (#856).** Each issue runs in a clone of its own, and
+  the untracked `.claude/.idd/local.json` that holds `ci` was not in it, so every issue stopped at the CI gate. `next`
+  now takes the whole file along, under the conditions the gate sets, and keeps it out of the clone's git status. A
+  repository whose own `.gitignore` un-ignores the file gets no copy, here and in the clone of a second session
+  (`idd-clone.py`): the settings could be committed there. `next` asks the gate in the clone, about the file that was
+  copied, before it hands the issue out. `start` begins no run (exit 3) when the CI gate has no configuration for the
+  repository, or cannot use the one it has, and says how to set it. Changes `idd-856-rest-ci-configuration` and
+  `idd-856-fix1`.
+- **Rest mode does not hand out an issue whose commits are on another local `idd/` branch (#857).** A branch that holds the
+  work of several issues names only one of them. `next` and the list of `start` now read the commits those branches have
+  and the default branch does not: a subject that ends in `(#N)`, or a line that starts with `Refs` and names it. Changes
+  `idd-857-shared-branch-commits` and `idd-857-fix1`.
+- **`idd-worktree.sh` works in a submodule checkout (#865).** It took the git directory for the main working tree, so
+  `cleanup` never found a worktree and `create` made one inside `.git/modules/`. `scripts/lib/mainworktree.py` now answers
+  for it, `idd-workdirs.py` and `idd-clone.py`; without a main working tree (a bare repository) they stop and say so.
+  Change `idd-865-main-working-tree`.
+- **The list of working folders counts the commits only a worktree's own reflog reaches (#863).** `git worktree remove`
+  deletes that reflog with the folder, and `loose=0` said nothing of it. A new column `own-log=` holds the count, before
+  the notes, and the reference no longer says that the reflog still has those commits afterwards. Changes
+  `idd-863-own-reflog-commits` and `idd-863-fix1`.
+- **`gh-egress.sh edit-comment` refuses to drop a heading of the comment it replaces (#858).** As `edit` does for an issue
+  body since #345: it reads the comment first and exits 18 when a heading would be gone, or when the comment cannot be
+  read. `--allow-heading-loss` is for a rewrite on purpose; `/idd-edit --replace` and `--correct` pass it. Change
+  `idd-858-comment-heading-check`.
 - **`idd-close` Step 1.6 sees every file of the issue when their names differ only in Chinese characters (#532).** In the
   locale en_US.UTF-8 the `sort -u` of macOS takes such names for one, so of three files one was left and the check of
   the checklist did not know the others. Found by the first run of every suite with the bash 3.2 of a macOS runner, where

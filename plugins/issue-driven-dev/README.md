@@ -191,6 +191,7 @@ See `references/config-protocol.md` (in-plugin) for the full algorithm.
 
 | Version | Date | Changes |
 |---------|------|---------|
+| v7.1.0 | 2026-12-23 | **有本機 CI 設定的 repo，`/idd-all` 不帶 issue 又能一路跑到開 PR**（[#856](https://github.com/PsychQuant/issue-driven-development/issues/856)）— 每張 issue 的副本拿得到你的設定，而且確認 git 會忽略它才留下。另含：不帶 issue 時可以選擇直接推到預設分支（#583）、開工前也查另一個程式 repo 的 PR（#861）、沒有改檔案就完成的 issue 不記成放棄（#866）、更多步驟不在沒有寫入權的 repo 留下痕跡（#859）、整則改寫留言時不丟標題（#858）、結案檢查不漏看只差在中文字的檔名（#532） |
 | v7.0.0 | 2026-12-22 | **BREAKING：IDD 設定只套用在自己的 repo**（[#830](https://github.com/PsychQuant/issue-driven-development/issues/830)）— 放在一般上層資料夾、底下有好幾個 repo 的 `.claude/.idd/local.json` 不再套用到那些 repo；沒有自己設定的 repo 用它的 `origin`。另含：無人值守的 `/idd-all` 用 `auto` 權限模式並一路跑到開 PR（#341、#629、#782）、`/idd-issue last`（#775）、close stage 撐得過很長或被中斷的 run（#576、#517）、改寫 issue 正文時不丟標題（#345）、對沒有寫入權的 repo 不留 IDD 痕跡（#363、#364、#429）、skill 區塊在 zsh 與 bash 3.2 都能跑、位置參數不再被 skill 引數改寫（#362） |
 | v6.0.0 | 2026-12-07 | **BREAKING：`/idd-all` 不帶 issue（或單字 `rest`）會跑完可以跑的 open issue**（[#478](https://github.com/PsychQuant/issue-driven-development/issues/478)）— 不再問問題，直接一張一張走單張流程（PR path），每張在 `.claude/worktrees/` 底下自己的 clone 裡跑，啟動的工作樹不動；要人的、parked、blocked、已經有 PR 或 branch 的不跑，列進最後的總報告。規格 capability `idd-all-rest` |
 | v5.0.0 | 2026-12-05 | **BREAKING：`/idd-all` 在 PR 合併後刪掉這次 run 的 branch**（[#644](https://github.com/PsychQuant/issue-driven-development/issues/644)）— 遠端與本機各自判斷，tip 等於 PR 的 head 才刪，遠端那一條另外要沒有別的 open PR 用到；回報附還原指令；`--keep-branch` 或 config `merged_branch: keep` 保留。另含 #602、#603、#607、#598、#611、#623 |
