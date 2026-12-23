@@ -28,6 +28,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and corrects nothing when that has no answer (a worktree of a bare repository, for one). `restore` also finds what
   earlier versions left in a linked worktree, and leaves out what is there but is not its own. Known limit: in a
   submodule inside a linked worktree of the superproject the text is kept in that checkout. Change `idd-875-archive-main-working-tree`.
+- **A probe of the cross-model seat that runs out of time no longer stops the run (#877).** When `codex-call` ended by
+  itself in the moment its time was up, macOS refused the signal that ends it and `close-stage.py init` failed with
+  `PermissionError`, so `/idd-all` stopped before it had begun; `verify-round.py probe` failed the same way. The answer is
+  now "cannot tell", as for every probe without an answer in time, and a call that cannot be ended is waited for five more
+  seconds at most. A folder of the probe that cannot be removed is no error either; it is left. Changes
+  `idd-877-codexprobe-killpg`, `idd-877-fix1` and `idd-877-fix2`.
 
 ## [7.1.0] - 2026-12-23
 

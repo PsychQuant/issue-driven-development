@@ -5,15 +5,17 @@ minutes does not help, and every round until the reset would lack the seat); can
 timeout, a login that failed, no program). "Cannot tell" is usually over in a moment, so the seat is dispatched as usual.
 The request holds no text of the repository, is made once, and is ended after SECONDS.
 """
+import contextlib
 import datetime
 import os
 import re
+import shutil
 import signal
 import subprocess
 import tempfile
 
 SECONDS = 30        # codex-call's own limit for the request; GRACE more and the process is ended from here
-GRACE = 5
+GRACE = 5           # … and at most this long again for the process to be gone
 AVAILABLE, QUOTA, UNKNOWN = 0, 10, 11
 RESET_MAX = 60 * 86400   # a longer wait is not a number to repeat
 # codex-call prints the first 500 characters of the answer: a number the cut went through has nothing after it
@@ -41,8 +43,18 @@ def classify(code, said, answered):
     return UNKNOWN, f"cross-model probe: cannot tell ({why}); the seat is dispatched as usual"
 
 
+@contextlib.contextmanager
+def scratch():
+    """A folder for one call. A call that cannot be ended may still write there: what is left then is no error (#877)."""
+    d = tempfile.mkdtemp(prefix="idd-codex-probe-")
+    try:
+        yield d
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def probe(program, model, seconds):
-    with tempfile.TemporaryDirectory(prefix="idd-codex-probe-") as d:
+    with scratch() as d:
         out, err = os.path.join(d, "answer"), os.path.join(d, "stderr")
         cmd = [program, "--output", out, "--effort", "low", "--max-time", str(seconds)] + (["--model", model] if model else []) \
             + ["--instructions", "Reply with the two letters OK.", "ping"]
@@ -55,8 +67,13 @@ def probe(program, model, seconds):
             code = ran.wait(timeout=seconds + GRACE)
         except subprocess.TimeoutExpired:
             code = None
-            os.killpg(ran.pid, signal.SIGKILL)   # its own session, made above
-            ran.wait()
+            # #877: the call can end by itself between the wait and the signal. macOS then refuses the signal (EPERM: the
+            # group holds only a zombie). The answer is the same. A call that really cannot be ended is not waited for
+            # longer than GRACE.
+            with contextlib.suppress(PermissionError, ProcessLookupError):
+                os.killpg(ran.pid, signal.SIGKILL)   # its own session, made above
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                ran.wait(timeout=GRACE)
         with open(err, "rb") as fh:
             said = fh.read(65536).decode("utf-8", "replace")
         return classify(code, said, os.path.isfile(out) and os.path.getsize(out) > 0)
