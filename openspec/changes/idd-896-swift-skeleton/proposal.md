@@ -31,22 +31,27 @@
     - plugins/issue-driven-dev/swift/Package.swift
     - plugins/issue-driven-dev/swift/release.txt
     - plugins/issue-driven-dev/swift/Sources/idd/main.swift
+    - plugins/issue-driven-dev/swift/Sources/idd/Version.swift
     - plugins/issue-driven-dev/swift/Sources/IDDText/Text.swift
     - plugins/issue-driven-dev/swift/Sources/IDDText/Pattern.swift
+    - plugins/issue-driven-dev/swift/Sources/IDDText/PatternTranslator.swift
     - plugins/issue-driven-dev/swift/Sources/CPCRE2/include/pcre2.h
     - plugins/issue-driven-dev/swift/Tests/IDDTextTests/PythonTextTests.swift
     - plugins/issue-driven-dev/swift/Tests/fixtures/make_python_text.py
     - plugins/issue-driven-dev/swift/Tests/fixtures/python-text.json
     - plugins/issue-driven-dev/scripts/idd
+    - plugins/issue-driven-dev/scripts/lib/idd-binary.sh
     - plugins/issue-driven-dev/scripts/release-idd-binary.sh
     - plugins/issue-driven-dev/scripts/port-parity.sh
     - plugins/issue-driven-dev/scripts/tests/idd-launcher/test.sh
     - plugins/issue-driven-dev/scripts/tests/idd-binary-release/test.sh
+    - plugins/issue-driven-dev/scripts/tests/idd-binary-release/package-rules.py
     - plugins/issue-driven-dev/scripts/tests/port-parity/test.sh
   - Modified:
     - .github/workflows/tests.yml
     - .gitignore
     - plugins/issue-driven-dev/CHANGELOG.md
+    - plugins/issue-driven-dev/CLAUDE.md
     - plugins/issue-driven-dev/README.md
     - plugins/issue-driven-dev/references/claude-code-remote-tools.md
   - Removed: (none)

@@ -6,7 +6,7 @@ One compiled executable, `idd`, carries the plugin's programs that are written i
 
 ### Requirement: One record names the executable of a plugin
 
-`plugins/issue-driven-dev/swift/release.txt` SHALL be the only place that says which executable the plugin uses. Each line SHALL hold one name and one value, separated by one space: `version`, `source`, and one line per platform with the SHA-256 of its executable. The platforms are a closed list: `macos-universal`, `linux-x86_64`, `linux-arm64`. The version of the executable SHALL be independent of the version of the plugin, and `idd version` SHALL print it.
+`plugins/issue-driven-dev/swift/release.txt` SHALL be the only place that says which executable the plugin uses. Each line SHALL hold one name and one value, separated by one space: `version`, `source`, and one line per platform with the SHA-256 of its executable. Before the first executable is released the record SHALL hold only `version` and `source`. After that only the release program SHALL change the record, so a version that is raised in the sources does not reach the record before its files are public. The platforms are a closed list: `macos-universal`, `linux-x86_64`, `linux-arm64`. The version of the executable SHALL be independent of the version of the plugin, and `idd version` SHALL print it.
 
 #### Scenario: The executable says which version it is
 
@@ -21,7 +21,7 @@ One compiled executable, `idd`, carries the plugin's programs that are written i
 
 ### Requirement: The launcher runs exactly the named version
 
-`scripts/idd` SHALL look for the executable in this order and run the first one it finds: the absolute path in `IDD_BIN`; the cache, at `idd/bin/<version>/<platform>/idd` below `XDG_CACHE_HOME`, or below `~/.cache` when that is not set; a download, when the record holds a SHA-256 for the platform; a local build, when it does not. It SHALL NOT run an executable of another version, and SHALL NOT start one it finds on `PATH`. The arguments, stdin, stdout, stderr and the exit code SHALL pass unchanged.
+`scripts/idd` SHALL look for the executable in this order and run the first one it finds: the absolute path in `IDD_BIN`; the cache, at `idd/bin/<version>/<platform>/idd` below `XDG_CACHE_HOME`, or below `~/.cache` when that is not set; a download, when the record holds a SHA-256 for the platform; a local build, when it does not. An executable that was built SHALL be used only when `idd version` of it gives the version of the record. It SHALL NOT run an executable of another version, and SHALL NOT start one it finds on `PATH`. The arguments, stdin, stdout, stderr and the exit code SHALL pass unchanged.
 
 #### Scenario: Two plugins of different versions on one machine
 
@@ -65,7 +65,7 @@ The launcher SHALL write a download to a temporary file in the folder where the 
 
 ### Requirement: Without an executable the launcher stops and says what to do
 
-When no executable can be had, the launcher SHALL exit 69 with nothing on stdout, and say on stderr what it tried, why that did not work, and what the user can do. No other exit of the launcher itself SHALL use 69. It SHALL NOT fall back to a Python program. On macOS it SHALL NOT start `swift` when `xcode-select -p` fails, because that opens an installation dialog.
+When no executable can be had, the launcher SHALL exit 69 with nothing on stdout, and say on stderr what it tried, why that did not work, and what the user can do. Every failure of the launcher itself SHALL end this way, a record it cannot read included, and no program in the executable SHALL exit 69, so that a caller can tell the two apart. It SHALL NOT fall back to a Python program. On macOS it SHALL NOT start `swift` when `xcode-select -p` fails, because that opens an installation dialog.
 
 #### Scenario: A Mac without the developer tools and without a network
 
@@ -99,7 +99,7 @@ The package SHALL name every dependency by an exact version or revision. The exe
 
 ### Requirement: A release is made from main, tried, and never replaced
 
-The release program SHALL start only from a clean checkout whose commit is the tip of `origin/main` and only when the tag of the version does not exist. It SHALL build the three executables, sign and notarize the one for macOS, and run `idd version` with each of them before anything is uploaded. It SHALL stop before the upload until it is called again with the approval of the maintainer. After the upload it SHALL download each file from its public address, compare the SHA-256, and only then write the record. It SHALL NOT replace a file of an existing release.
+The release program SHALL start only from a clean checkout whose commit is the tip of `origin/main` and only when the tag of the version does not exist. It SHALL build the three executables, sign and notarize the one for macOS, and run `idd version` with each of them before anything is uploaded. It SHALL stop before the upload until it is called again with the version the maintainer approved. After the upload it SHALL download each file from its public address, compare the SHA-256, and only then write the record. It SHALL NOT replace a file of an existing release.
 
 #### Scenario: The tag of the version is there already
 
@@ -119,7 +119,7 @@ The release program SHALL start only from a clean checkout whose commit is the t
 
 ### Requirement: A changed package without a new executable is noticed
 
-The `source` line of the record SHALL be the SHA-256 over the tracked files of the package, the record itself left out. The release check of the plugin SHALL compare it with the files and SHALL fail when they differ.
+The `source` line of the record SHALL be the SHA-256 over the tracked files of the package, the record itself left out. The release check of the plugin SHALL compare it with the files and SHALL fail when they differ, and when the record names no executable for a platform of the list.
 
 #### Scenario: The package changed after the last executable
 
@@ -134,3 +134,4 @@ The `source` line of the record SHALL be the SHA-256 over the tracked files of t
 | nothing changed | 0 |
 | a file of the package changed | 1 |
 | only files outside the package changed | 0 |
+| no executable was released yet | 1 |

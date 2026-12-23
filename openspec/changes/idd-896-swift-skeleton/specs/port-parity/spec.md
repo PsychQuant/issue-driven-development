@@ -6,7 +6,7 @@ A program that moves from Python or bash to Swift has to behave as before. This 
 
 ### Requirement: Text is read the way the Python programs read it
 
-The package SHALL have one text layer that splits lines, compares strings and matches patterns with the results of Python. Lines SHALL be split at U+000A only. Two strings SHALL be equal only when their Unicode scalars are the same. The other targets of the package SHALL use this layer for text that comes from outside the program and SHALL NOT use the `Regex` of Swift; a test SHALL search the sources for it.
+The package SHALL have one text layer that splits lines, compares strings and matches patterns with the results of Python. Lines SHALL be split at U+000A only. Two strings SHALL be equal only when their Unicode scalars are the same. The other targets of the package SHALL use this layer for text that comes from outside the program and SHALL NOT use the `Regex` of Swift; a test SHALL search the sources for it, and for the ways of Swift to split lines.
 
 #### Scenario: Text with carriage returns and combining marks
 
@@ -23,7 +23,7 @@ The package SHALL have one text layer that splits lines, compares strings and ma
 
 ### Requirement: A pattern gives the matches Python gives
 
-A pattern SHALL give the same matches as `re` of Python 3.12, in the same places, for every row of the table `Tests/fixtures/python-text.json`. The table SHALL be made by a program that runs each row through `re`, and CI SHALL make it again and fail when it differs from the tracked one. When a helper moves to Swift, each pattern it uses SHALL be a row of the table.
+A pattern SHALL give the same matches as `re` of Python 3.12, in the same places, for every row of the table `Tests/fixtures/python-text.json`. The table SHALL be made by a program that runs each row through `re`, and CI SHALL make it again and fail when it differs from the tracked one. When a helper moves to Swift, each pattern it uses SHALL be a row of the table. A pattern in a form the text layer does not have SHALL be an error, not a pattern with another meaning.
 
 #### Scenario: Patterns where other engines differ
 

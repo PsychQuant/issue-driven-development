@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **A place for the programs of the plugin that move to Swift, and nothing that uses it yet (#896).** `swift/` is one
+  package that makes one executable, `idd`; it has only `idd version`. `scripts/idd` starts the version that
+  `swift/release.txt` names: from the cache, by a download whose SHA-256 is the recorded one, or by a build on the machine
+  with Swift 6.1 or later; otherwise it exits 69 and says what to do. The text layer `IDDText` splits lines, compares
+  strings and matches patterns as Python does, with the sources of PCRE2 10.50 in the package. `scripts/port-parity.sh`
+  runs an old and a new program on the same cases and names what differs. `scripts/release-idd-binary.sh` builds, signs,
+  tries and publishes the executables; run its `check` before a release of the plugin. Change `idd-896-swift-skeleton`.
+
 ### Fixed
 
 - **`idd-close` no longer takes "the existing tests did not have to change" for a claim of test work (#874).** An issue
