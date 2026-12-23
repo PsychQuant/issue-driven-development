@@ -1,0 +1,4 @@
+module CPCRE2 {
+    header "CPCRE2.h"
+    export *
+}

@@ -71,3 +71,57 @@ jobs:
             echo "::endgroup::"
           done
           exit "$rc"
+  # The Swift package (#896): built and tested on Linux and on macOS, apart from the suites so that it does not slow
+  # them down. The suites idd-launcher and idd-binary-release run with the others above and need no Swift; the second one
+  # makes the table of patterns again with the Python 3.12 of that job.
+  swift-linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The version the executables are released with
+          - image: swift:6.4.1-noble@sha256:6304481cf2717966b7ba175162e397ea2f2cc3161909f2b2a5cf40036079a0f7
+            static: true
+          # The oldest version the launcher builds with
+          - image: swift:6.1-noble@sha256:2f011429ef0f255f22fab7f0860c613a669b7d770ac69d2477c8d76df724288e
+            static: false
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: plugins/issue-driven-dev
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test
+        run: swift test --package-path swift
+      - name: The launcher builds the package and runs it
+        run: bash scripts/tests/idd-launcher/real-build.sh
+      - name: The static executables run and are 20 MB at most
+        if: matrix.static
+        run: |
+          set -eu
+          swift sdk install https://download.swift.org/swift-6.4.1-release/static-sdk/swift-6.4.1-RELEASE/swift-6.4.1-RELEASE_static-linux-0.1.0.artifactbundle.tar.gz \
+            --checksum cef5592d7430ed3c5ae1ddda479849c6f5252bd94a5723db1559f984caf38a7c
+          for machine in x86_64 aarch64; do
+            options=(-c release --product idd --package-path swift --scratch-path "$RUNNER_TEMP/$machine" --swift-sdk "$machine-swift-linux-musl" -Xlinker -s)
+            swift build "${options[@]}"
+            built="$(swift build "${options[@]}" --show-bin-path)/idd"
+            bash scripts/release-idd-binary.sh size "$built"
+            if [ "$machine" = "$(uname -m)" ]; then "$built" version; fi
+          done
+  swift-macos:
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    defaults:
+      run:
+        working-directory: plugins/issue-driven-dev
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test
+        run: swift test --package-path swift
+      - name: The launcher builds the package and runs it
+        run: bash scripts/tests/idd-launcher/real-build.sh
