@@ -79,6 +79,39 @@ left "a name with a line feed" "echo changed >> made; : > \$'x\\ny'" "only the n
 compare "$OLD" "$(other "exit 3" "[ ! -L link ] || ln -sf /elsewhere link; exit 3")"
 assert_eq "a link that points elsewhere: only the case with a link" "one case: files|" "$(cases_named)"
 
+echo "── files that cannot be read as they are left"
+same() { # <name> — and nothing of this test's stays in the folder for temporary files
+  assert_exit "$1: exit 0" 0 "$RC"
+  assert_eq "$1: nothing is named" "2 cases, 0 differ" "$OUT"
+}
+export TMPDIR="$T/tmp"; mkdir "$TMPDIR"
+closed="mkdir -p d/e; echo changed > d/e/f; chmod 000 d/e/f d/e d; : > made"
+compare "$(other "echo changed >> made" "$closed")" "$(other "echo changed >> made" "$closed")"; same "the same in closed folders"
+one=$(printf '%s\n' "$closed; exit 3" | program closed)
+two=$(printf '%s\n' "${closed/echo changed/echo Changed}; exit 3" | program closed-other)
+compare "$one" "$two"
+assert_exit "other bytes in a closed folder: exit 1" 1 "$RC"
+assert_grep "other bytes in a closed folder: the file is named" "./d/e/f: other bytes" "$OUT"
+two=$(printf '%s\n' "${closed/chmod/: > d/e/more; chmod}; exit 3" | program closed-more)
+compare "$one" "$two"
+assert_exit "a file more in a closed folder: exit 1" 1 "$RC"
+assert_grep "a file more in a closed folder: it is named" "only the new one leaves ./d/e/more" "$OUT"
+two=$(printf '%s\n' "$closed; chmod 100 d; exit 3" | program closed-mode)
+compare "$one" "$two"
+assert_exit "another mode of a closed folder: exit 1" 1 "$RC"
+assert_grep "another mode of a closed folder: both modes are shown" "./d: old d---------, new d--x------" "$OUT"
+one=$(printf 'echo x > f; chmod 000 f\n' | program archive)
+compare "$one" "$one"; same "the same file of mode 0000"
+two=$(printf 'echo x > f; chmod 000 .\n' | program root)
+compare "$two" "$two"; same "a closed working folder"
+# A `chmod` that fails stands for a file of another user.
+mkdir "$T/no-chmod"; printf '#!/bin/sh\nexit 1\n' > "$T/no-chmod/chmod"; chmod 755 "$T/no-chmod/chmod"
+one=$(printf 'echo x > f; /bin/chmod 000 f\n' | program archive-2)
+OUT=$(PATH="$T/no-chmod:$PATH" "$BASH" "$SCRIPTS/port-parity.sh" --old "$one" --new "$one" --cases "$T/cases" 2>&1); RC=$?
+assert_exit "a file that stays unreadable: exit 2" 2 "$RC"
+assert_grep "a file that stays unreadable: it is named" "cannot be made readable: ./f" "$OUT"
+assert_eq "no temporary folder stays" "" "$(ls -A "$TMPDIR")"
+
 echo "── each run starts anew"
 compare "$OLD" "$OLD"
 assert_exit "the second command does not see what the first one left" 0 "$RC"
