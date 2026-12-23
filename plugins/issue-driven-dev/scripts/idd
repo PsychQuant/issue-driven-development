@@ -5,37 +5,53 @@
 #
 # The arguments, stdin, stdout, stderr and the exit code are those of the executable. It is looked for in this order:
 #   1. IDD_BIN, the absolute path of an executable file (for tests and development); no other place is tried then
-#   2. the cache: <XDG_CACHE_HOME or ~/.cache>/idd/bin/<version>/<platform>/idd
-#   3. a download, when swift/release.txt holds a SHA-256 for the platform
-#   4. a build on this machine with Swift 6.1 or later, when it holds none, or when no server could be reached
-# An executable of another version is never run, and nothing named `idd` on PATH is.
+#   2. when swift/release.txt holds a SHA-256 for the platform: the released file, in the cache as
+#      <XDG_CACHE_HOME or ~/.cache>/idd/bin/<version>/<platform>/idd, otherwise by a download
+#   3. when it holds none, or when no server could be reached: a build on this machine, in the cache as
+#      <…>/idd/bin/<version>/<platform>-<source>/idd, otherwise made with Swift 6.1 or later
+# An executable of another version is never run, and nothing named `idd` on PATH is. A build is made only from the sources
+# that belong to the version: `source` in the record is the SHA-256 over them.
 #
 # Exit 69: there is no executable. stdout is empty then, and stderr says why and what to do. Every way in which this
 # program itself fails ends so, and `idd` never uses 69, so a caller can tell the two apart. There is no Python program
-# to fall back to.
+# to fall back to. After a signal the exit code is 128 and the number of the signal.
 #
 # Needs only bash 3.2. A file is checked once, when it is put into the cache: a SHA-256 at every start would take longer
 # than the program.
 set -u
+shopt -s execfail   # without it bash itself ends when `exec` fails, and with other codes than 69
 
 idd_stop() { # <why> <what to do>
   printf 'idd: %s. %s\n' "$1" "$2" >&2
   exit 69
 }
 
+idd_start() { # <file> <what to do when it cannot be started> <argument>...
+  local idd_file="$1" idd_todo="$2"
+  shift 2
+  exec "$idd_file" "$@"
+  idd_stop "the system cannot start $idd_file" "$idd_todo"
+}
+
+idd_start_cached() { # <file> <argument>... — comes back when there is no such file
+  local idd_file="$1"
+  shift
+  if [ -f "$idd_file" ] && [ -x "$idd_file" ]; then
+    idd_start "$idd_file" "Delete that file and run this again; if it stays so, set XDG_CACHE_HOME to another folder." "$@"
+  fi
+}
+
 # With the CDPATH of the user a relative path could lead to another folder.
 idd_scripts=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null && pwd) ||
   idd_stop "its own folder cannot be read" "Install the plugin again."
 idd_package="$idd_scripts/../swift"
-idd_work=""   # a file or folder of ours in the cache, removed on every way out
-trap '[ -z "$idd_work" ] || rm -rf "$idd_work"' EXIT
 
 if [ -n "${IDD_BIN+set}" ]; then
+  idd_todo="Correct IDD_BIN, or unset it to use the version of the plugin."
   case "$IDD_BIN" in
-    /*) if [ -f "$IDD_BIN" ] && [ -x "$IDD_BIN" ]; then exec "$IDD_BIN" "$@"; fi ;;
+    /*) if [ -f "$IDD_BIN" ] && [ -x "$IDD_BIN" ]; then idd_start "$IDD_BIN" "$idd_todo" "$@"; fi ;;
   esac
-  idd_stop "IDD_BIN is not the absolute path of an executable file: [$IDD_BIN]" \
-    "Correct it, or unset it to use the version of the plugin."
+  idd_stop "IDD_BIN is not the absolute path of an executable file: [$IDD_BIN]" "$idd_todo"
 fi
 
 [ -r "$idd_scripts/lib/idd-binary.sh" ] ||
@@ -58,26 +74,69 @@ case "${XDG_CACHE_HOME:-}" in
            "Set one of them." ;;
     esac ;;
 esac
-idd_folder="$idd_cache/idd/bin/$idd_version/$idd_platform"
-idd_bin="$idd_folder/idd"
-if [ -f "$idd_bin" ] && [ -x "$idd_bin" ]; then exec "$idd_bin" "$@"; fi
+idd_released="$idd_cache/idd/bin/$idd_version/$idd_platform"
+idd_made="$idd_released-$idd_source"
+if idd_sum=$(idd_sum_of "$idd_platform"); then
+  idd_start_cached "$idd_released/idd" "$@"
+else
+  idd_sum=""
+  idd_start_cached "$idd_made/idd" "$@"
+fi
 
 # ── nothing below runs once the executable is in the cache ──
 
 idd_other_cache="Free some space, or set XDG_CACHE_HOME to a folder you can write to."
+idd_work=""   # a folder of ours in the cache, removed on every way out
+trap '[ -z "$idd_work" ] || rm -rf "$idd_work"' EXIT
 
-idd_make_folder() {
-  if ! mkdir -p "$idd_folder" 2>/dev/null || [ ! -w "$idd_folder" ]; then
-    idd_stop "the folder $idd_folder cannot be written to" "$idd_other_cache"
+# What takes long runs in the background, and bash waits for it. So a signal is handled at once, and what was started has
+# ended before its files are removed. SwiftPM does not stop its compilers when it ends, so they are looked for; without
+# `ps` they end by themselves.
+idd_signal() { # <exit code>
+  trap '' HUP INT TERM
+  [ -z "$idd_child" ] || idd_kill "$idd_child" 2>/dev/null
+  exit "$1"
+}
+idd_kill() { # <process> — it and everything it started
+  local idd_all=" $1 " idd_before="" idd_table idd_word idd_process
+  kill -s STOP "$1"   # so that it starts nothing more
+  idd_table=$(ps -A -o pid= -o ppid=)
+  while [ "$idd_all" != "$idd_before" ]; do
+    idd_before="$idd_all" idd_process=""
+    for idd_word in $idd_table; do
+      if [ -z "$idd_process" ]; then idd_process="$idd_word"; continue; fi
+      case "$idd_all" in
+        *" $idd_process "*) ;;
+        *" $idd_word "*) idd_all="$idd_all$idd_process " ;;
+      esac
+      idd_process=""
+    done
+  done
+  # shellcheck disable=SC2086  # a list of numbers
+  kill -s KILL $idd_all
+  wait "$1"
+  # shellcheck disable=SC2086
+  for idd_word in 1 2 3 4 5 6 7 8 9 10; do kill -s 0 $idd_all || break; sleep 0.1; done
+}
+trap 'idd_signal 129' HUP
+trap 'idd_signal 130' INT
+trap 'idd_signal 143' TERM
+
+idd_make_work() { # <folder of the executable> — makes it, and a folder in it for what is not finished
+  if ! mkdir -p "$1" 2>/dev/null || ! idd_work=$(mktemp -d "$1/.work.XXXXXX" 2>/dev/null); then
+    idd_work=""
+    idd_stop "the folder $1 cannot be written to" "$idd_other_cache"
   fi
 }
 
-# Moves <file> to its place in one step, so that another session sees a whole file or none. The file is in the same
-# file system.
+# idd_install <file> <folder> — moves the file to <folder>/idd in one step, so that another session sees a whole file or
+# none. The file is in the same file system.
 idd_install() {
-  if [ -d "$idd_bin" ] || ! chmod 755 "$1" || ! mv -f "$1" "$idd_bin"; then
-    idd_stop "the executable cannot be put at $idd_bin" "Remove what is there. $idd_other_cache"
+  if [ -d "$2/idd" ] || ! chmod 755 "$1" || ! mv -f "$1" "$2/idd"; then
+    idd_stop "the executable cannot be put at $2/idd" "Remove what is there. $idd_other_cache"
   fi
+  rm -rf "$idd_work"
+  idd_work=""
 }
 
 # Is there a Swift that can build the package? Says why not in idd_why.
@@ -98,62 +157,73 @@ idd_has_swift() {
   fi
 }
 
-# Builds the package and installs the result. <why there is no download>
+# idd_build <why there is no download> <what is better than a build: nothing, or a sentence and a space> — builds the
+# package and installs the result.
 idd_build() {
-  local idd_made idd_said
+  local idd_new idd_said idd_own="set IDD_BIN to the absolute path of an executable you have"
   local -a idd_options
+  # main is what users install, so new sources reach them before the executable that is built from them is released.
+  idd_said=$(idd_source_of "$idd_package" 2>/dev/null) ||
+    idd_stop "$1, and the Swift sources of the plugin cannot be read" "${2}Install the plugin again, or $idd_own."
+  [ "$idd_said" = "$idd_source" ] ||
+    idd_stop "$1, and it cannot be built here: the Swift sources of this plugin are newer than its executable $idd_version" \
+      "${2}A later update of the plugin will bring the two together; until then you can $idd_own."
   idd_has_swift || idd_stop "$1, and it cannot be built here: $idd_why" \
-    "Swift 6.1 or later is needed for that: install it (https://www.swift.org/install) and run this again."
-  idd_make_folder
+    "${2}Swift 6.1 or later can build it: install it (https://www.swift.org/install) and run this again. Or $idd_own."
+  idd_make_work "$idd_made"
   printf 'idd: %s. Building version %s with Swift on this machine; this happens once and takes a few minutes.\n' \
     "$1" "$idd_version" >&2
-  idd_work=$(mktemp -d "$idd_folder/.build.XXXXXX") || { idd_work=""; idd_stop "$idd_folder cannot be written to" "$idd_other_cache"; }
   # The package has no plugin and no dependency, and the sandbox of SwiftPM cannot start inside another sandbox.
   idd_options=(-c release --product idd --disable-sandbox --scratch-path "$idd_work/build")
   # The executable must still run after the user updates Swift.
   case "$idd_machine" in Linux\ *) idd_options+=(--static-swift-stdlib) ;; esac
-  if ! (cd "$idd_package" >/dev/null && swift build "${idd_options[@]}") </dev/null >"$idd_work/log" 2>&1; then
+  (cd "$idd_package" >/dev/null && exec swift build "${idd_options[@]}") </dev/null >"$idd_work/log" 2>&1 &
+  idd_child=$!
+  if ! wait "$idd_child"; then
+    idd_child=""
     idd_said=$(grep -m 1 'error:' "$idd_work/log") || idd_said="it gave no message"
-    idd_stop "$1, and the build with Swift failed: $idd_said" \
-      "Correct that and run this again, or set IDD_BIN to an executable you built."
+    idd_stop "$1, and the build with Swift failed: $idd_said" "${2}Correct that and run this again, or $idd_own."
   fi
-  idd_made=$(cd "$idd_package" >/dev/null && swift build "${idd_options[@]}" --show-bin-path </dev/null 2>/dev/null)/idd
-  idd_said=$("$idd_made" version </dev/null 2>/dev/null) || idd_said=""
+  idd_child=""
+  idd_new=$(cd "$idd_package" >/dev/null && swift build "${idd_options[@]}" --show-bin-path </dev/null 2>/dev/null)/idd
+  idd_said=$("$idd_new" version </dev/null 2>/dev/null) || idd_said=""
   [ "$idd_said" = "$idd_version" ] ||
-    idd_stop "$1, and the build with Swift gave version [$idd_said] instead of $idd_version" "Install the plugin again."
-  idd_install "$idd_made"
-  rm -rf "$idd_work"
-  idd_work=""
+    idd_stop "$1, and the build with Swift gave version [$idd_said] instead of $idd_version" \
+      "${2}A later update of the plugin will correct this; until then you can $idd_own."
+  idd_install "$idd_new" "$idd_made"
 }
 
-if ! idd_sum=$(idd_sum_of "$idd_platform"); then
-  idd_build "version $idd_version has no released executable for $idd_machine"
-  exec "$idd_bin" "$@"
-fi
-
 type -P sha256sum >/dev/null || type -P shasum >/dev/null ||
-  idd_stop "a download cannot be checked: neither sha256sum nor shasum is installed" \
+  idd_stop "neither a download nor the sources can be checked: neither sha256sum nor shasum is installed" \
     "Install one of them and run this again."
-idd_make_folder
-idd_work=$(mktemp "$idd_folder/.idd.XXXXXX") || { idd_work=""; idd_stop "$idd_folder cannot be written to" "$idd_other_cache"; }
-idd_address=$(idd_address_of "$idd_version" "$idd_platform")
-idd_fetch "$idd_address" "$idd_work"
-case $? in
-  0)
-    idd_got=$(idd_sha256 "$idd_work") || idd_got="not known"
-    # A build here would hide that something else than the released file arrived.
-    [ "$idd_got" = "$idd_sum" ] ||
-      idd_stop "$idd_address did not give what was released: its SHA-256 is $idd_got, and the plugin records $idd_sum" \
-        "Nothing was kept or run. Run this again later; when it stays so, report it at https://github.com/PsychQuant/issue-driven-development/issues."
-    idd_install "$idd_work"
-    idd_work=""
-    exec "$idd_bin" "$@"
-    ;;
-  1) ;;   # the server could not be reached: a build on this machine may do
-  *) idd_stop "version $idd_version for $idd_machine could not be downloaded: $idd_why" \
-       "Run this again later, or set IDD_BIN to an executable you built." ;;
-esac
-rm -f "$idd_work"
-idd_work=""
-idd_build "$idd_why"
-exec "$idd_bin" "$@"
+
+if [ -n "$idd_sum" ]; then
+  idd_make_work "$idd_released"
+  idd_address=$(idd_address_of "$idd_version" "$idd_platform")
+  idd_fetch "$idd_address" "$idd_work/idd"
+  case $? in
+    0)
+      idd_got=$(idd_sha256 "$idd_work/idd") || idd_got="not known"
+      # A build here would hide that something else than the released file arrived.
+      [ "$idd_got" = "$idd_sum" ] ||
+        idd_stop "$idd_address did not give what was released: its SHA-256 is $idd_got, and the plugin records $idd_sum" \
+          "Nothing was kept or run. Run this again later; when it stays so, report it at https://github.com/PsychQuant/issue-driven-development/issues."
+      idd_install "$idd_work/idd" "$idd_released"
+      idd_start_cached "$idd_released/idd" "$@"
+      idd_stop "$idd_released/idd is gone again" "Run this again." ;;
+    1) ;;   # the server could not be reached: a build on this machine may do
+    *) idd_stop "version $idd_version for $idd_machine could not be downloaded: $idd_why" \
+         "Run this again later, or set IDD_BIN to an executable you built." ;;
+  esac
+  rm -rf "$idd_work"
+  idd_work=""
+  idd_start_cached "$idd_made/idd" "$@"
+  idd_better="Connect to the network and run this again. "
+  type -P curl >/dev/null || idd_better="Install curl and run this again. "
+else
+  idd_why="version $idd_version has no released executable for $idd_machine"
+  idd_better=""
+fi
+idd_build "$idd_why" "$idd_better"
+idd_start_cached "$idd_made/idd" "$@"
+idd_stop "$idd_made/idd is gone again" "Run this again."

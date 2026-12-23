@@ -12,6 +12,7 @@ set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPTS="$(cd "$HERE/../.." && pwd)"
 . "$SCRIPTS/lib/assert-helpers.sh"
+. "$SCRIPTS/lib/idd-binary.sh"
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/idd-launcher-XXXXXX") || { echo "FATAL: mktemp -d failed" >&2; exit 1; }
 trap 'rm -rf "$T"' EXIT
@@ -52,6 +53,7 @@ case "$FAKE_CURL" in
   after-redirect) printf 302; exit 6 ;;
   cut-off) head -c 20 "$FAKE_FILES/released" > "$out"; printf 200; exit 28 ;;
   refused-by-proxy) printf 000; exit 56 ;;
+  slow) echo "started by $PPID" >> "$LOG"; (sleep 2; mkdir -p "${out%/*}"; echo late > "$out"); echo ended >> "$LOG" ;;
   together)  # answers only when a second download has begun as well
     : > "$FAKE_FILES/begun.$$"
     n=0
@@ -71,6 +73,9 @@ for a in "$@"; do [ "$prev" = --scratch-path ] && scratch="$a"; [ "$a" = --show-
 [ "$show" = yes ] && { echo "$scratch/out"; exit 0; }
 echo "options $*" >> "$LOG"
 echo "Building"; echo "a note of the build" >&2
+[ "$FAKE_BUILD" = slow ] && {
+  echo "started by $PPID" >> "$LOG"; (sleep 2; mkdir -p "$scratch/out"; echo late > "$scratch/out/idd"); echo ended >> "$LOG"
+}
 [ "$FAKE_BUILD" = fails ] && { echo "main.swift:1: error: it does not compile"; exit 1; }
 mkdir -p "$scratch/out"
 sed "s/0\.1\.0/$FAKE_BUILD/" "$FAKE_FILES/released" > "$scratch/out/idd"; chmod 755 "$scratch/out/idd"
@@ -95,7 +100,7 @@ tools() {
   BIN="$T/bin"; rm -rf "$BIN"; mkdir "$BIN"
   ln -s "$BASH" "$BIN/bash"
   local t
-  for t in env dirname mkdir mktemp mv rm chmod cat grep head sed sleep tee; do ln -s "$(type -P "$t")" "$BIN/$t"; done
+  for t in env dirname mkdir mktemp mv rm chmod cat grep head sed sleep tee find sort tr xargs ps; do ln -s "$(type -P "$t")" "$BIN/$t"; done
   ln -s "$FAKES/uname" "$BIN/uname"; ln -s "$FAKES/idd" "$BIN/idd"
   for t in "$@"; do
     if [ "$t" = hash ]; then
@@ -107,11 +112,14 @@ tools() {
 plugin() { # <folder> <record line>... — a plugin with this record
   mkdir -p "$1/scripts/lib" "$1/swift"
   cp "$SCRIPTS/idd" "$1/scripts/idd"; cp "$SCRIPTS/lib/idd-binary.sh" "$1/scripts/lib/"
+  echo "the package" > "$1/swift/Package.swift"
   local d="$1"; shift
   printf '%s\n' "$@" > "$d/swift/release.txt"
 }
 
-SUM=$(sum "$T/released"); SOURCE=$(sum "$T/other-bytes")
+SUM=$(sum "$T/released"); OTHER=$(sum "$T/other-bytes")
+plugin "$T/first"; SOURCE=$(idd_source_of "$T/first/swift")
+RELEASED="./idd/bin/0.1.0/linux-x86_64/idd" MADE="./idd/bin/0.1.0/linux-x86_64-$SOURCE/idd"
 RECORD=("version 0.1.0" "source $SOURCE" "macos-universal $SUM" "linux-x86_64 $SUM" "linux-arm64 $SUM")
 
 # reset — a new plugin, an empty cache, every tool there, everything working
@@ -198,8 +206,45 @@ refute_grep "the output of the build is not shown" "a note of the build" "$ERR"
 assert_grep "the build runs in the folder of the package" "swift build in swift" "$LOGGED"
 assert_grep "on Linux the executable does not need the Swift of the user" "--static-swift-stdlib" "$LOGGED"
 refute_grep "the build is not given the input" "was given stdin" "$LOGGED"
-assert_eq "only the executable stays" "./idd/bin/0.1.0/linux-x86_64/idd" "$(cached)"
-assert_eq "nothing is written into the plugin" "release.txt" "$(ls -A "$T/plugin/swift")"
+assert_eq "only the executable stays, in a folder with the source" "$MADE" "$(cached)"
+assert_eq "nothing is written into the plugin" "Package.swift|release.txt|" "$(ls -A "$T/plugin/swift" | tr '\n' '|')"
+: > "$LOG"; run "${ARGS[@]}"; runs "built before" 0.1.0
+assert_eq "built before: nothing was started" "" "$LOGGED"
+assert_eq "built before: stderr is unchanged" "a warning" "$ERR"
+
+echo "── a build and the released file"
+# spec-example: swift-executable / the sources and the record
+newer() { echo "newer" >> "$T/plugin/swift/Package.swift"; }
+executable "$T/old build" 0.1.0-old
+reset; mkdir -p "$T/cache/idd/bin/0.1.0/linux-x86_64-$SOURCE"; cp "$T/old build" "$T/cache/$MADE"
+run "${ARGS[@]}"; runs "a build in the cache and a released file: the released one" 0.1.0
+assert_grep "a build in the cache and a released file: it is downloaded" "curl" "$LOGGED"
+reset; mkdir -p "$T/cache/idd/bin/0.1.0/linux-x86_64-$SOURCE"; cp "$T/old build" "$T/cache/$MADE"; CURL=no-connection
+run "${ARGS[@]}"; runs "a build in the cache and no connection: the build" 0.1.0-old
+refute_grep "a build in the cache and no connection: nothing is built" "swift" "$LOGGED"
+assert_eq "a build in the cache and no connection: the cache holds nothing else" "$MADE" "$(cached)"
+reset; mkdir -p "$T/cache/idd/bin/0.1.0/linux-x86_64-$OTHER"; cp "$T/old build" "$T/cache/idd/bin/0.1.0/linux-x86_64-$OTHER/idd"
+CURL=no-connection; run "${ARGS[@]}"; runs "a build from other sources in the cache: it is not used" 0.1.0
+
+reset; newer; run version
+assert_eq "newer sources and a released file: the released one" "0 0.1.0" "$RC $OUT"
+not_built() { # <name>
+  stops "$1"
+  assert_grep "$1: the message says why" "the Swift sources of this plugin are newer than its executable 0.1.0" "$ERR"
+  assert_grep "$1: and that an update corrects it" "A later update of the plugin" "$ERR"
+  refute_grep "$1: it does not send the user to install again" "nstall the plugin" "$ERR"
+  refute_grep "$1: swift is not started" "swift" "$LOGGED"
+}
+reset; newer; CURL=no-connection; run version; not_built "newer sources and no connection"
+assert_grep "newer sources and no connection: the message names the network first" ". Connect to the network and run this again. A later" "$ERR"
+reset; newer; tools swift hash; run version; not_built "newer sources and no curl"
+assert_grep "newer sources and no curl: the message names curl first" ". Install curl and run this again. A later" "$ERR"
+reset; newer; MACHINE="FreeBSD amd64"; run version; not_built "newer sources on a platform without a released file"
+refute_grep "newer sources on a platform without a released file: a network would not help" "network" "$ERR"
+reset; plugin "$T/plugin" "${RECORD[@]:0:2}"; newer; run version; not_built "newer sources before the first release"
+reset; mkdir "$T/plugin/swift/.build"; echo x > "$T/plugin/swift/.build/x"; echo x > "$T/plugin/swift/.DS_Store"
+CURL=no-connection; run version
+assert_eq "what a build or macOS leaves in the package is no source" "0 0.1.0" "$RC $OUT"
 
 reset; EXTRA=(XDG_CACHE_HOME=relative); run version
 assert_exit "a relative XDG_CACHE_HOME is ignored" 0 "$RC"
@@ -232,7 +277,7 @@ echo "── downloads that fail"
 # spec-example: swift-executable / downloads that fail
 reset; CURL=other-bytes; run version
 stops "other bytes"
-assert_grep "other bytes: the message has the SHA-256 that arrived" "$SOURCE" "$ERR"
+assert_grep "other bytes: the message has the SHA-256 that arrived" "$OTHER" "$ERR"
 assert_grep "other bytes: and the recorded one" "$SUM" "$ERR"
 refute_grep "other bytes: no build" "swift" "$LOGGED"
 for how in 404 cut-off refused-by-proxy; do
@@ -246,13 +291,19 @@ for how in no-connection no-address after-redirect; do
   reset; CURL="$how"; run "${ARGS[@]}"
   runs "$how, with Swift" 0.1.0
   assert_grep "$how, with Swift: stderr says so" "could not be reached" "$ERR"
-  assert_eq "$how, with Swift: only the executable stays" "./idd/bin/0.1.0/linux-x86_64/idd" "$(cached)"
+  assert_eq "$how, with Swift: only the executable stays" "$MADE" "$(cached)"
   reset; CURL="$how"; tools curl hash; run version
   stops "$how, without Swift"
   assert_grep "$how, without Swift: the message says so" "could not be reached" "$ERR"
+  assert_grep "$how, without Swift: the network is named first" ". Connect to the network and run this again. Swift 6.1 or later" "$ERR"
+  assert_grep "$how, without Swift: and IDD_BIN last" "set IDD_BIN to the absolute path" "$ERR"
 done
 reset; tools swift hash; run version
 assert_exit "no curl, with Swift: a build" 0 "$RC"
+reset; tools hash; run version
+stops "no curl, without Swift"
+assert_grep "no curl, without Swift: curl is named first" ". Install curl and run this again. Swift 6.1 or later" "$ERR"
+assert_grep "no curl, without Swift: and IDD_BIN last" "set IDD_BIN to the absolute path" "$ERR"
 reset; tools curl swift; run version
 stops "no program for a SHA-256"
 assert_eq "no program for a SHA-256: nothing was fetched" "" "$LOGGED"
@@ -263,6 +314,7 @@ reset; MACHINE="FreeBSD amd64"; tools curl hash; run version
 stops "FreeBSD"
 assert_grep "FreeBSD: the message names the platform" "FreeBSD amd64" "$ERR"
 assert_grep "FreeBSD: and the Swift that is needed" "Swift 6.1 or later" "$ERR"
+refute_grep "FreeBSD: a network would not help" "network" "$ERR"
 reset; MACHINE="FreeBSD amd64"; run version
 assert_eq "FreeBSD with Swift: a build" 0.1.0 "$OUT"
 
@@ -284,6 +336,48 @@ assert_grep "a build that fails: the message has its error" "it does not compile
 reset; CURL=no-connection BUILD=0.2.0; run version
 stops "a build of another version" 2
 assert_grep "a build of another version: the message names both" "[0.2.0] instead of 0.1.0" "$ERR"
+refute_grep "a build of another version: it does not send the user to install again" "nstall the plugin" "$ERR"
+
+echo "── files the system cannot start"
+# spec-example: swift-executable / files that cannot be started
+: > "$T/empty"; printf '\177ELF\0\0\0' > "$T/damaged"; printf '#!/no/such/program\n' > "$T/lost"
+chmod 755 "$T/empty" "$T/damaged" "$T/lost"
+for file in empty damaged lost; do
+  for where in IDD_BIN "the cache" "a build in the cache"; do
+    reset; CURL=no-connection; bad="$T/cache/${RELEASED#./}"
+    case "$where" in
+      IDD_BIN) bad="$T/$file"; EXTRA=(IDD_BIN="$bad") ;;
+      "a build in the cache") bad="$T/cache/${MADE#./}"; plugin "$T/plugin" "${RECORD[@]:0:2}" ;;
+    esac
+    [ "$bad" = "$T/$file" ] || { mkdir -p "${bad%/*}"; cp "$T/$file" "$bad"; }
+    run version
+    assert_exit "$file, $where: exit 69" 69 "$RC"
+    assert_eq "$file, $where: stdout is empty" "" "$OUT"
+    said=$(grep '^idd: ' "$T/err")
+    assert_grep "$file, $where: the message names the file" "cannot start $bad" "$said"
+    if [ "$where" = IDD_BIN ]; then assert_grep "$file, $where: and says what to do" "Correct IDD_BIN" "$said"
+    else assert_grep "$file, $where: and says what to do" "Delete that file" "$said"; fi
+  done
+done
+
+echo "── a signal"
+stopped() { # <name> <signal> <exit code> — the launcher alone gets it, when curl or swift has begun
+  local job by n=0
+  start "$T/plugin" version >"$T/out" 2>"$T/err" </dev/null & job=$!
+  until by=$(sed -n 's/^started by //p' "$LOG") && [ -n "$by" ]; do
+    n=$((n + 1)); [ "$n" -lt 600 ] || break; sleep 0.05
+  done
+  kill -s "$2" "$by"; wait "$job" 2>/dev/null
+  assert_exit "$1, $2: the exit code" "$3" $?
+  assert_eq "$1, $2: nothing stays in the cache" "" "$(cd "$T/cache" && find . -name '.?*' ! -path .)"
+  sleep 2.5
+  assert_eq "$1, $2: and nothing comes later" "" "$(cd "$T/cache" && find . -name '.?*' ! -path . ; cached)"
+  refute_grep "$1, $2: what was started was stopped" "ended" "$(cat "$LOG")"
+}
+for signal in "TERM 143" "HUP 129"; do
+  # shellcheck disable=SC2086
+  { reset; CURL=slow; stopped "a download" $signal; reset; CURL=no-connection BUILD=slow; stopped "a build" $signal; }
+done
 
 reset; mkdir -p "$T/cache/idd/bin/0.1.0/linux-x86_64/idd"; run version
 stops "a folder where the executable belongs"
@@ -311,8 +405,16 @@ bad "two spaces" "version  0.1.0" "${RECORD[@]:1}"
 bad "a carriage return" "version 0.1.0"$'\r' "${RECORD[@]:1}"
 reset; rm "$T/plugin/swift/release.txt"; run version; stops "no record"
 
+echo "── no temporary file of bash"
+# bash 3.2 writes a here-document or a here-string to a file. Without a folder for it, each start had more on stderr.
+assert_eq "no here-document in the launcher" "" "$(grep -n '<<' "$SCRIPTS/idd" "$SCRIPTS/lib/idd-binary.sh")"
+idd_sums="linux-x86_64 one"$'\n'"linux-arm64 two"$'\n'
+assert_eq "each platform has its own value" "one two" "$(idd_sum_of linux-x86_64) $(idd_sum_of linux-arm64)"
+for name in x86_64 linux linux-x86_64-more one ""; do
+  refute "[$name] has no value" idd_sum_of "$name"
+done
+
 echo "── the plugin's own record"
-. "$SCRIPTS/lib/idd-binary.sh"
 require "swift/release.txt can be read" idd_record_read "$SCRIPTS/../swift/release.txt"
 
 print_summary "idd-launcher"

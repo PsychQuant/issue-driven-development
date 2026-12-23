@@ -34,7 +34,13 @@ require "the licence of PCRE2 is with its sources" grep -q "BSD LICENCE\|BSD-3-C
 VERSION=$(sed -n 's/^let iddVersion = "\(.*\)"$/\1/p' "$PACKAGE/Sources/idd/Version.swift")
 require "the package has one version" idd_is_version "$VERSION"
 require "the record can be read" idd_record_read "$PACKAGE/release.txt"
-if [ "$("$BASH" "$SCRIPTS/release-idd-binary.sh" source)" = "$idd_source" ]; then
+SOURCE=$("$BASH" "$SCRIPTS/release-idd-binary.sh" source)
+summer=$(type -P sha256sum) || summer="$(type -P shasum) -a 256"
+# shellcheck disable=SC2086
+assert_eq "the source is taken over the files git has, without git" \
+  "$(cd "$PACKAGE" && git ls-files -z -- . ':(exclude)release.txt' | xargs -0 $summer | $summer | cut -d' ' -f1)" "$SOURCE"
+assert_eq "no file of the package has a name that begins with a dot" "" "$(cd "$PACKAGE" && git ls-files -- '.*' '*/.*')"
+if [ "$SOURCE" = "$idd_source" ]; then
   assert_eq "a record of this package names the version it builds" "$VERSION" "$idd_version"
 fi
 if [ -z "$idd_sums" ]; then
@@ -167,7 +173,7 @@ EOF
 chmod 755 "$FAKES"/*
 BIN="$T/bin"; mkdir "$BIN"
 ln -s "$BASH" "$BIN/bash"
-for tool in env git dirname mkdir mktemp mv rm cp cat grep sed wc tar xargs chmod head sha256sum shasum; do
+for tool in env git dirname mkdir mktemp mv rm cp cat grep sed wc tar find sort tr xargs chmod head sha256sum shasum; do
   found=$(type -P "$tool") && ln -s "$found" "$BIN/$tool"
 done
 for tool in container codesign ditto xcrun lipo file uname gh curl; do ln -s "$FAKES/$tool" "$BIN/$tool"; done

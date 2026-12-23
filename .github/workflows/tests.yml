@@ -96,8 +96,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Test
         run: swift test --package-path swift
-      - name: The launcher gives the version of the record
-        run: '[ "version $(XDG_CACHE_HOME="$RUNNER_TEMP/cache" bash scripts/idd version)" = "$(grep "^version " swift/release.txt)" ]'
+      - name: The launcher builds the package and runs it
+        run: bash scripts/tests/idd-launcher/real-build.sh
       - name: The static executables run and are 20 MB at most
         if: matrix.static
         run: |
@@ -123,5 +123,5 @@ jobs:
       - uses: actions/checkout@v4
       - name: Test
         run: swift test --package-path swift
-      - name: The launcher gives the version of the record
-        run: '[ "version $(XDG_CACHE_HOME="$RUNNER_TEMP/cache" bash scripts/idd version)" = "$(grep "^version " swift/release.txt)" ]'
+      - name: The launcher builds the package and runs it
+        run: bash scripts/tests/idd-launcher/real-build.sh

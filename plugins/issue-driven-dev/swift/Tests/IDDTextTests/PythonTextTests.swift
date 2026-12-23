@@ -102,6 +102,7 @@ struct PythonTextTests {
         #expect(expected.description.contains("1000"))
     }
 
+    // spec-example: port-parity / patterns that are an error
     @Test("Forms of Python this layer does not have are refused, not taken for something else", arguments: [
         "(?x)a b", "(?a)\\w", "(?L)a", "(?u)a", "(a)(?(1)b|c)", "\\N{DIGIT ONE}",
         // PCRE2 gives other matches for these
@@ -112,7 +113,7 @@ struct PythonTextTests {
         // `+` behind the quantifier of a group
         "(?:a+){2}+", "(a+){2,}+", "(?:\\w+){2}+", "(?:a|ab){2}+", "(?:(||[ab])a+|b)++",
         // Zero times, and a reference in a look-behind
-        "(?=(\\w|a){0}?)", "(a){,0}b", "(a)(?<=\\1)",
+        "(?=(\\w|a){0}?)", "(a){0}", "(a){,0}b", "(a)(?<=\\1)",
     ])
     func unsupported(pattern: String) {
         #expect(throws: PatternError.self) { try Pattern(pattern) }

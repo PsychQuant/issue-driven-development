@@ -41,21 +41,6 @@ swift_version=6.4.1
 swift="${IDD_RELEASE_SWIFT:-${HOME:-}/Library/Developer/Toolchains/swift-$swift_version-RELEASE.xctoolchain/usr/bin/swift}"
 size_limit=20000000
 
-# The SHA-256 over the name and the SHA-256 of every tracked file of the package, the record left out.
-source_sum() {
-  local list code
-  local -a summer
-  if type -P sha256sum >/dev/null; then summer=(sha256sum); else summer=(shasum -a 256); fi
-  list=$(mktemp "${TMPDIR:-/tmp}/idd-source-XXXXXX") || return 1
-  (
-    set -o pipefail
-    cd "$package" && git ls-files -z -- . ':(exclude)release.txt' | xargs -0 "${summer[@]}"
-  ) > "$list" && [ -s "$list" ] && idd_sha256 "$list"
-  code=$?
-  rm -f "$list"
-  return "$code"
-}
-
 # The version the package builds.
 package_version() {
   local found
@@ -96,7 +81,7 @@ check() {
   for name in $idd_platforms; do
     idd_sum_of "$name" >/dev/null || stop "there is no released executable $idd_version for $name yet; release one first"
   done
-  now=$(source_sum) || stop "the SHA-256 over the package cannot be taken"
+  now=$(idd_source_of "$package") || stop "the SHA-256 over the package cannot be taken"
   [ "$now" = "$idd_source" ] ||
     stop "the package changed after the executable $idd_version was released; raise its version and release a new one first"
   printf 'the package is the one that the executable %s was built from\n' "$idd_version"
@@ -132,7 +117,6 @@ build() { # <folder>
   tip=$(git -C "$package" ls-remote origin refs/heads/main) || stop "origin cannot be read"
   [ "${tip%%[[:space:]]*}" = "$commit" ] || stop "the checkout is not the tip of main of origin"
   tag_is_new "$(idd_tag_of "$version")"
-  sum=$(source_sum) || stop "the SHA-256 over the package cannot be taken"
   if [ -z "${DEVELOPER_ID:-}" ] || [ -z "${NOTARY_PROFILE:-}" ]; then
     stop "DEVELOPER_ID and NOTARY_PROFILE have to be set"
   fi
@@ -148,6 +132,7 @@ build() { # <folder>
   mkdir "$out/package"
   git -C "$package" archive --output "$out/package.tar" "$commit" . && tar -x -f "$out/package.tar" -C "$out/package" ||
     stop "the package cannot be copied"
+  sum=$(idd_source_of "$out/package") || stop "the SHA-256 over the package cannot be taken"
   built macos-universal --arch arm64 --arch x86_64
   built linux-x86_64 --swift-sdk x86_64-swift-linux-musl -Xlinker -s
   built linux-arm64 --swift-sdk aarch64-swift-linux-musl -Xlinker -s
@@ -247,7 +232,7 @@ while [ $# -gt 0 ]; do
 done
 case "$command" in
   check) check ;;
-  source) source_sum || stop "the SHA-256 over the package cannot be taken" ;;
+  source) idd_source_of "$package" || stop "the SHA-256 over the package cannot be taken" ;;
   *)
     [ -n "$folder" ] || wrong "$command needs --out <folder>"
     if [ "$command" = publish ]; then publish "$folder" "$approved"; else "$command" "$folder"; fi ;;
