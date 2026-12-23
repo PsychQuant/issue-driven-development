@@ -7,19 +7,25 @@
   eperm      the call is over and the system answers "not permitted", on every platform
   esrch      the call is over and the system answers "no such process group"
   refused    the system answers "not permitted" and the call goes on
+  writes     as refused, and the call writes a file into the folder of the probe in the moment that folder is removed
 
-Only the wait for the call (a program named probe-call) and the signal are replaced; everything else is the script as
-it is. The waiting time before the signal is left out, so that a case takes no 35 seconds.
+Only the wait for the call (a program named probe-call), the signal and, for writes, that moment are replaced; everything
+else is the script as it is. The waiting time before the signal is left out, so that a case takes no 35 seconds. A wait
+after the signal that is longer than the five seconds of the specification ends the script with an error: the limit is
+read, not timed.
 """
+import contextlib
 import os
 import runpy
+import shutil   # noqa: F401 — before os.rmdir is replaced: it looks at the functions of os when it is loaded
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 
 how, script = sys.argv[1:3]
-real_wait, real_killpg, timed_out = subprocess.Popen.wait, os.killpg, set()
+real_wait, real_killpg, real_rmdir, timed_out = subprocess.Popen.wait, os.killpg, os.rmdir, set()
 
 
 def collected_by_nobody(pid):
@@ -29,7 +35,11 @@ def collected_by_nobody(pid):
 
 def wait(self, timeout=None):
     ours = isinstance(self.args, list) and os.path.basename(str(self.args[0])) == "probe-call"
-    if not ours or self.pid in timed_out:
+    if not ours:
+        return real_wait(self, timeout)
+    if self.pid in timed_out:
+        if timeout is None or timeout > 5:
+            sys.exit(f"probe-end.py: the script waits again with the limit {timeout}, more than 5 s")
         return real_wait(self, timeout)
     timed_out.add(self.pid)
     end = time.monotonic() + 60
@@ -42,15 +52,23 @@ def wait(self, timeout=None):
 
 def killpg(pid, sig):
     if how in ("eperm", "esrch"):
-        real_killpg(pid, signal.SIGKILL)
+        with contextlib.suppress(PermissionError, ProcessLookupError):   # it may have ended by itself
+            real_killpg(pid, signal.SIGKILL)
     if how == "esrch":
         raise ProcessLookupError(3, "No such process")
-    if how in ("eperm", "refused"):
+    if how in ("eperm", "refused", "writes"):
         raise PermissionError(1, "Operation not permitted")
     return real_killpg(pid, sig)
 
 
-subprocess.Popen.wait, os.killpg = wait, killpg
+def rmdir(path, **where):
+    name = os.path.basename(path)
+    if how == "writes" and name.startswith("idd-codex-probe-"):
+        open(os.path.join(tempfile.gettempdir(), name, "late"), "w").close()
+    return real_rmdir(path, **where)
+
+
+subprocess.Popen.wait, os.killpg, os.rmdir = wait, killpg, rmdir
 sys.argv = [script] + sys.argv[3:]
 sys.path[0] = os.path.dirname(os.path.abspath(script))
 runpy.run_path(script, run_name="__main__")

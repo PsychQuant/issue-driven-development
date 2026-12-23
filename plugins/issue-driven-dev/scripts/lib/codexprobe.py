@@ -9,6 +9,7 @@ import contextlib
 import datetime
 import os
 import re
+import shutil
 import signal
 import subprocess
 import tempfile
@@ -42,8 +43,18 @@ def classify(code, said, answered):
     return UNKNOWN, f"cross-model probe: cannot tell ({why}); the seat is dispatched as usual"
 
 
+@contextlib.contextmanager
+def scratch():
+    """A folder for one call. A call that cannot be ended may still write there: what is left then is no error (#877)."""
+    d = tempfile.mkdtemp(prefix="idd-codex-probe-")
+    try:
+        yield d
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def probe(program, model, seconds):
-    with tempfile.TemporaryDirectory(prefix="idd-codex-probe-") as d:
+    with scratch() as d:
         out, err = os.path.join(d, "answer"), os.path.join(d, "stderr")
         cmd = [program, "--output", out, "--effort", "low", "--max-time", str(seconds)] + (["--model", model] if model else []) \
             + ["--instructions", "Reply with the two letters OK.", "ping"]

@@ -2732,6 +2732,11 @@ printf '#!/bin/sh\n' > "$S/probe-call"; chmod +x "$S/probe-call"
 init_cannot_end ended
 init_cannot_end eperm
 init_cannot_end esrch
+mkdir -p "$S/probe-tmp"   # what the call writes at the end stays there
+printf '#!/bin/sh\necho $$ >> "%s"\nexec sleep 60\n' "$S/probe-call.pid" > "$S/probe-call"
+TMPDIR="$S/probe-tmp" init_cannot_end refused
+TMPDIR="$S/probe-tmp" init_cannot_end writes
+kill $(cat "$S/probe-call.pid" 2>/dev/null) 2>/dev/null
 
 # spec-example: idd-pr-hitl-modes / delete-branch by the pull request and the two tips
 merged_run db-both; land_squash
