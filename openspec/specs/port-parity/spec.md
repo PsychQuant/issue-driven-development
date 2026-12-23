@@ -96,3 +96,299 @@ When the engine reports an error or reaches its limit, the text layer SHALL thro
 | leaves the same file of mode 0000 | 0 | nothing |
 | leaves a file that cannot be made readable | 2 | the file |
 | no case in the folder | 2 | no cases |
+
+---
+### Requirement: The suites of a moved program run for both versions
+
+Until the old version of a program is deleted, the suites that run it SHALL be able to run the new one with the same assertions. The environment variable `IDD_TEST_BIN` SHALL name the executable `idd` by its absolute path; without it a suite SHALL run the old version. A value that is no such executable SHALL stop the suite. With the variable, `scripts/run-all-tests.sh` SHALL run only the suites that can run the new version, and CI SHALL run them so on every pull request. A check that has to load the old program as a module SHALL be a test of the Swift package instead, and the suite SHALL print a `SKIP` line that names its file.
+
+#### Scenario: A suite is run with an executable
+
+- **WHEN** `IDD_TEST_BIN` names an executable `idd`
+- **THEN** the suite runs its subcommand wherever it would run the old program, in the blocks of a skill as well
+
+##### Example: the version a suite runs
+
+| `IDD_TEST_BIN` | What the suite runs as `scripts/spec-change.py declared` |
+| --- | --- |
+| not set | `scripts/spec-change.py` of the plugin |
+| the absolute path of an `idd` | `idd spec-change declared` |
+| `idd`, a relative path | nothing; the suite stops |
+| a file that does not exist | nothing; the suite stops |
+
+
+<!-- @trace
+source: idd-744-spec-change-swift
+updated: 2026-12-24
+code:
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/DeltaCheck.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSystem/JSONValue.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/Delta.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/ArchiveSettle.swift
+  - plugins/issue-driven-dev/swift/Tests/fixtures/python-text.json
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/Git.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSystem/Pipes.swift
+  - plugins/issue-driven-dev/swift/Tests/fixtures/python-library.json
+  - plugins/issue-driven-dev/scripts/lib/version-under-test.sh
+  - plugins/issue-driven-dev/swift/Sources/IDDSystem/JSONReader.swift
+  - plugins/issue-driven-dev/swift/Tests/IDDSystemTests/PythonLibraryTests.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/ScrubAuthors.swift
+  - plugins/issue-driven-dev/swift/Package.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDText/StrMethods.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/Requirements.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/Patterns.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/SpectraCommand.swift
+  - plugins/issue-driven-dev/swift/Tests/IDDSpecChangeTests/GitTests.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/Bootstrap.swift
+  - plugins/issue-driven-dev/swift/Tests/IDDSpecChangeTests/MarkerSearchTests.swift
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - .github/workflows/tests.yml
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/Changes.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSystem/Paths.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/Configuration.swift
+  - plugins/issue-driven-dev/swift/Tests/fixtures/make_python_text.py
+  - plugins/issue-driven-dev/swift/Sources/IDDSystem/Processes.swift
+  - plugins/issue-driven-dev/swift/Sources/idd/Version.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/Comments.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/Markers.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDText/StrCoding.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSystem/ShellQuote.swift
+  - plugins/issue-driven-dev/swift/Sources/idd/main.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDText/StrPattern.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSystem/JSONWriter.swift
+  - plugins/issue-driven-dev/swift/Tests/fixtures/make_python_library.py
+  - plugins/issue-driven-dev/swift/Sources/IDDSystem/CommentAuthor.swift
+  - plugins/issue-driven-dev/scripts/run-all-tests.sh
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/SpecDirectory.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/Declared.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/Markdown.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSystem/Failures.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSystem/Subprocess.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDText/StrRepr.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/Links.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/SpecChange.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSystem/Bytes.swift
+  - plugins/issue-driven-dev/swift/Tests/IDDSpecChangeTests/PatternTests.swift
+  - plugins/issue-driven-dev/swift/Tests/IDDSystemTests/CommandTests.swift
+  - plugins/issue-driven-dev/swift/Tests/IDDSystemTests/FilesTests.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/ArchiveRef.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/Submodules.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSystem/Program.swift
+  - plugins/issue-driven-dev/README.md
+  - plugins/issue-driven-dev/swift/Sources/IDDSystem/Files.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDText/Str.swift
+tests:
+  - plugins/issue-driven-dev/scripts/tests/idd-binary-release/test.sh
+  - plugins/issue-driven-dev/scripts/tests/linked-worktree-guidance/test.sh
+  - plugins/issue-driven-dev/scripts/tests/version-under-test/test.sh
+  - plugins/issue-driven-dev/scripts/tests/spec-change-parity/make-cases.py
+  - plugins/issue-driven-dev/scripts/tests/spec-wrapper-contract/test.sh
+  - plugins/issue-driven-dev/scripts/tests/spec-change-parity/timeout
+  - plugins/issue-driven-dev/scripts/tests/prepend-note-placement/test.sh
+  - plugins/issue-driven-dev/scripts/tests/comment-author-rule/test.sh
+  - plugins/issue-driven-dev/scripts/tests/spec-stage/test.sh
+  - plugins/issue-driven-dev/scripts/tests/spec-change-answers/test.sh
+  - plugins/issue-driven-dev/scripts/tests/spec-close-gate/test.sh
+  - plugins/issue-driven-dev/scripts/tests/spec-change/test.sh
+  - plugins/issue-driven-dev/scripts/tests/spec-archive-local/test.sh
+  - plugins/issue-driven-dev/scripts/tests/spec-change-open/test.sh
+  - plugins/issue-driven-dev/scripts/tests/spec-change-grep-records/test.sh
+  - plugins/issue-driven-dev/scripts/tests/spectra-install/test.sh
+  - plugins/issue-driven-dev/scripts/tests/spec-change-parity/test.sh
+  - plugins/issue-driven-dev/scripts/tests/run-all-tests-self/test.sh
+-->
+
+---
+### Requirement: Every subcommand of a moved program is compared
+
+A program that moved SHALL have a suite that runs `scripts/port-parity.sh` on cases for each of its subcommands, for calls with wrong options, and for input that is not UTF-8. The cases SHALL be made by a program with fixed names and dates, so that two runs on one version are the same.
+
+#### Scenario: The cases are run
+
+- **WHEN** the suite runs with `IDD_TEST_BIN`
+- **THEN** it compares the old version with the new one; without the variable it compares the old one with itself
+
+##### Example: spec-change in both versions
+
+- **GIVEN** cases for the 14 subcommands of `spec-change`
+- **WHEN** both versions run them
+- **THEN** `port-parity.sh` exits 0
+
+
+<!-- @trace
+source: idd-744-spec-change-swift
+updated: 2026-12-24
+code:
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/DeltaCheck.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSystem/JSONValue.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/Delta.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/ArchiveSettle.swift
+  - plugins/issue-driven-dev/swift/Tests/fixtures/python-text.json
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/Git.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSystem/Pipes.swift
+  - plugins/issue-driven-dev/swift/Tests/fixtures/python-library.json
+  - plugins/issue-driven-dev/scripts/lib/version-under-test.sh
+  - plugins/issue-driven-dev/swift/Sources/IDDSystem/JSONReader.swift
+  - plugins/issue-driven-dev/swift/Tests/IDDSystemTests/PythonLibraryTests.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/ScrubAuthors.swift
+  - plugins/issue-driven-dev/swift/Package.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDText/StrMethods.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/Requirements.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/Patterns.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/SpectraCommand.swift
+  - plugins/issue-driven-dev/swift/Tests/IDDSpecChangeTests/GitTests.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/Bootstrap.swift
+  - plugins/issue-driven-dev/swift/Tests/IDDSpecChangeTests/MarkerSearchTests.swift
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - .github/workflows/tests.yml
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/Changes.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSystem/Paths.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/Configuration.swift
+  - plugins/issue-driven-dev/swift/Tests/fixtures/make_python_text.py
+  - plugins/issue-driven-dev/swift/Sources/IDDSystem/Processes.swift
+  - plugins/issue-driven-dev/swift/Sources/idd/Version.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/Comments.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/Markers.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDText/StrCoding.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSystem/ShellQuote.swift
+  - plugins/issue-driven-dev/swift/Sources/idd/main.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDText/StrPattern.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSystem/JSONWriter.swift
+  - plugins/issue-driven-dev/swift/Tests/fixtures/make_python_library.py
+  - plugins/issue-driven-dev/swift/Sources/IDDSystem/CommentAuthor.swift
+  - plugins/issue-driven-dev/scripts/run-all-tests.sh
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/SpecDirectory.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/Declared.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/Markdown.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSystem/Failures.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSystem/Subprocess.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDText/StrRepr.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/Links.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/SpecChange.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSystem/Bytes.swift
+  - plugins/issue-driven-dev/swift/Tests/IDDSpecChangeTests/PatternTests.swift
+  - plugins/issue-driven-dev/swift/Tests/IDDSystemTests/CommandTests.swift
+  - plugins/issue-driven-dev/swift/Tests/IDDSystemTests/FilesTests.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/ArchiveRef.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/Submodules.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSystem/Program.swift
+  - plugins/issue-driven-dev/README.md
+  - plugins/issue-driven-dev/swift/Sources/IDDSystem/Files.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDText/Str.swift
+tests:
+  - plugins/issue-driven-dev/scripts/tests/idd-binary-release/test.sh
+  - plugins/issue-driven-dev/scripts/tests/linked-worktree-guidance/test.sh
+  - plugins/issue-driven-dev/scripts/tests/version-under-test/test.sh
+  - plugins/issue-driven-dev/scripts/tests/spec-change-parity/make-cases.py
+  - plugins/issue-driven-dev/scripts/tests/spec-wrapper-contract/test.sh
+  - plugins/issue-driven-dev/scripts/tests/spec-change-parity/timeout
+  - plugins/issue-driven-dev/scripts/tests/prepend-note-placement/test.sh
+  - plugins/issue-driven-dev/scripts/tests/comment-author-rule/test.sh
+  - plugins/issue-driven-dev/scripts/tests/spec-stage/test.sh
+  - plugins/issue-driven-dev/scripts/tests/spec-change-answers/test.sh
+  - plugins/issue-driven-dev/scripts/tests/spec-close-gate/test.sh
+  - plugins/issue-driven-dev/scripts/tests/spec-change/test.sh
+  - plugins/issue-driven-dev/scripts/tests/spec-archive-local/test.sh
+  - plugins/issue-driven-dev/scripts/tests/spec-change-open/test.sh
+  - plugins/issue-driven-dev/scripts/tests/spec-change-grep-records/test.sh
+  - plugins/issue-driven-dev/scripts/tests/spectra-install/test.sh
+  - plugins/issue-driven-dev/scripts/tests/spec-change-parity/test.sh
+  - plugins/issue-driven-dev/scripts/tests/run-all-tests-self/test.sh
+-->
+
+---
+### Requirement: Every pattern of a moved program is in the table
+
+A test SHALL read the patterns out of the source of a moved program and fail when one of them is not a row of `Tests/fixtures/python-text.json`.
+
+#### Scenario: A pattern is added to a program
+
+- **WHEN** a pattern stands in `Sources/IDDSpecChange/Patterns.swift`
+- **THEN** the table holds it, and its matches are those of Python
+
+##### Example: a pattern that is in no row
+
+- **GIVEN** a pattern in `Patterns.swift` that no row of the table has
+- **WHEN** the tests of the package run
+- **THEN** a test fails and names the pattern
+
+<!-- @trace
+source: idd-744-spec-change-swift
+updated: 2026-12-24
+code:
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/DeltaCheck.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSystem/JSONValue.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/Delta.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/ArchiveSettle.swift
+  - plugins/issue-driven-dev/swift/Tests/fixtures/python-text.json
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/Git.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSystem/Pipes.swift
+  - plugins/issue-driven-dev/swift/Tests/fixtures/python-library.json
+  - plugins/issue-driven-dev/scripts/lib/version-under-test.sh
+  - plugins/issue-driven-dev/swift/Sources/IDDSystem/JSONReader.swift
+  - plugins/issue-driven-dev/swift/Tests/IDDSystemTests/PythonLibraryTests.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/ScrubAuthors.swift
+  - plugins/issue-driven-dev/swift/Package.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDText/StrMethods.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/Requirements.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/Patterns.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/SpectraCommand.swift
+  - plugins/issue-driven-dev/swift/Tests/IDDSpecChangeTests/GitTests.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/Bootstrap.swift
+  - plugins/issue-driven-dev/swift/Tests/IDDSpecChangeTests/MarkerSearchTests.swift
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - .github/workflows/tests.yml
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/Changes.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSystem/Paths.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/Configuration.swift
+  - plugins/issue-driven-dev/swift/Tests/fixtures/make_python_text.py
+  - plugins/issue-driven-dev/swift/Sources/IDDSystem/Processes.swift
+  - plugins/issue-driven-dev/swift/Sources/idd/Version.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/Comments.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/Markers.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDText/StrCoding.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSystem/ShellQuote.swift
+  - plugins/issue-driven-dev/swift/Sources/idd/main.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDText/StrPattern.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSystem/JSONWriter.swift
+  - plugins/issue-driven-dev/swift/Tests/fixtures/make_python_library.py
+  - plugins/issue-driven-dev/swift/Sources/IDDSystem/CommentAuthor.swift
+  - plugins/issue-driven-dev/scripts/run-all-tests.sh
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/SpecDirectory.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/Declared.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/Markdown.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSystem/Failures.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSystem/Subprocess.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDText/StrRepr.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/Links.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/SpecChange.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSystem/Bytes.swift
+  - plugins/issue-driven-dev/swift/Tests/IDDSpecChangeTests/PatternTests.swift
+  - plugins/issue-driven-dev/swift/Tests/IDDSystemTests/CommandTests.swift
+  - plugins/issue-driven-dev/swift/Tests/IDDSystemTests/FilesTests.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/ArchiveRef.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/Submodules.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSystem/Program.swift
+  - plugins/issue-driven-dev/README.md
+  - plugins/issue-driven-dev/swift/Sources/IDDSystem/Files.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDText/Str.swift
+tests:
+  - plugins/issue-driven-dev/scripts/tests/idd-binary-release/test.sh
+  - plugins/issue-driven-dev/scripts/tests/linked-worktree-guidance/test.sh
+  - plugins/issue-driven-dev/scripts/tests/version-under-test/test.sh
+  - plugins/issue-driven-dev/scripts/tests/spec-change-parity/make-cases.py
+  - plugins/issue-driven-dev/scripts/tests/spec-wrapper-contract/test.sh
+  - plugins/issue-driven-dev/scripts/tests/spec-change-parity/timeout
+  - plugins/issue-driven-dev/scripts/tests/prepend-note-placement/test.sh
+  - plugins/issue-driven-dev/scripts/tests/comment-author-rule/test.sh
+  - plugins/issue-driven-dev/scripts/tests/spec-stage/test.sh
+  - plugins/issue-driven-dev/scripts/tests/spec-change-answers/test.sh
+  - plugins/issue-driven-dev/scripts/tests/spec-close-gate/test.sh
+  - plugins/issue-driven-dev/scripts/tests/spec-change/test.sh
+  - plugins/issue-driven-dev/scripts/tests/spec-archive-local/test.sh
+  - plugins/issue-driven-dev/scripts/tests/spec-change-open/test.sh
+  - plugins/issue-driven-dev/scripts/tests/spec-change-grep-records/test.sh
+  - plugins/issue-driven-dev/scripts/tests/spectra-install/test.sh
+  - plugins/issue-driven-dev/scripts/tests/spec-change-parity/test.sh
+  - plugins/issue-driven-dev/scripts/tests/run-all-tests-self/test.sh
+-->

@@ -13,10 +13,12 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLUGIN="$(cd "$HERE/../../.." && pwd)"
 . "$PLUGIN/scripts/lib/assert-helpers.sh"
 . "$PLUGIN/scripts/lib/git-fixture-helpers.sh"
+. "$PLUGIN/scripts/lib/version-under-test.sh"  # IDD_TEST_BIN: the Swift version (#744)
 git_fixture_setup
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.test GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.test
 W=$(git_fixture_mktemp) || exit 1
-SC="$PLUGIN/scripts/spec-change.py"
+RUN_ROOT="$(plugin_under_test "$PLUGIN" "$W")" || exit 1
+SC="$RUN_ROOT/scripts/spec-change.py"
 MARK='<!-- idd:comment type=implementation-complete -->'
 
 repo() { # → R, a new repository with one commit; B names it
@@ -45,6 +47,9 @@ assert_eq "archived answers error, not refuse" "error|2" "$(f .status)|$RC"
 assert_grep "… with a reason of its own" "not valid UTF-8" "$(f .reason)"
 
 echo "spec-change-answers: a git command that does not end (#558)"
+if [ -n "${IDD_TEST_BIN:-}" ]; then
+  echo "  - SKIP two rows load the Python program as a module; the Swift version has them in GitTests.swift"
+else
 mkdir -p "$W/slow"; printf '#!/bin/sh\nexec sleep 30\n' > "$W/slow/git"; python3 -c 'import os,sys; os.chmod(sys.argv[1], 0o755)' "$W/slow/git"
 OUT=$(PATH="$W/slow:$PATH" python3 - "$SC" "$R" <<'PY'
 import importlib.util, sys
@@ -59,6 +64,7 @@ PY
 )
 assert_grep "the main repository: a failure that says so" "did not end within" "$OUT"
 assert_grep "a submodule: one that could not be searched" "submodule: 128" "$OUT"
+fi
 
 echo "spec-change-answers: which comment is the Implementation Complete (#496)"
 # spec-example: spec-on-every-issue / choosing the Implementation Complete comment

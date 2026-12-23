@@ -10,8 +10,10 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLUGIN="$(cd "$HERE/../../.." && pwd)"
 SPEC="$PLUGIN/scripts/spec-change.py"
 . "$PLUGIN/scripts/lib/assert-helpers.sh"
+. "$PLUGIN/scripts/lib/version-under-test.sh"  # IDD_TEST_BIN: the Swift version (#744)
 
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
+RUN_ROOT="$(plugin_under_test "$PLUGIN" "$WORK")" || exit 1
 STUB="$WORK/bin"; mkdir -p "$STUB"
 # A gh that answers only `gh api user --jq .login`, from $ME_LOGIN; $ME_FAIL=1 makes it fail. Each call is logged.
 cat > "$STUB/gh" <<'GH'
@@ -34,7 +36,7 @@ sc() { local sub="$1" json="$2"; shift 2; local args=() envs=()
   [ "$#" -gt 0 ] && shift
   while [ "$#" -gt 0 ]; do envs+=("$1"); shift; done
   printf '%s' "$json" > "$WORK/c.json"; : > "$GH_LOG"
-  OUT=$(env PATH="$STUB:$PATH" ${envs[@]+"${envs[@]}"} python3 "$SPEC" "$sub" --comments "$WORK/c.json" ${args[@]+"${args[@]}"} 2>"$WORK/err"); RC=$?; }
+  OUT=$(env PATH="$STUB:$PATH" ${envs[@]+"${envs[@]}"} python3 "$RUN_ROOT/scripts/spec-change.py" "$sub" --comments "$WORK/c.json" ${args[@]+"${args[@]}"} 2>"$WORK/err"); RC=$?; }
 f() { printf '%s' "$OUT" | python3 -c 'import json,sys; print(json.load(sys.stdin).get(sys.argv[1]))' "$1"; }
 
 IC='## Implementation Complete\n\n**Spec**: no behaviour change (a)'

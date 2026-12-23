@@ -9,11 +9,13 @@
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLUGIN="$(cd "$HERE/../../.." && pwd)"
-SC="$PLUGIN/scripts/spec-change.py"
 . "$PLUGIN/scripts/lib/assert-helpers.sh"
 . "$PLUGIN/scripts/lib/git-fixture-helpers.sh"
+. "$PLUGIN/scripts/lib/version-under-test.sh"  # IDD_TEST_BIN: the Swift version (#744)
 git_fixture_setup
 WORK=$(git_fixture_mktemp) || exit 1
+RUN_ROOT="$(plugin_under_test "$PLUGIN" "$WORK")" || exit 1
+SC="$RUN_ROOT/scripts/spec-change.py"
 BIN="$WORK/bin"; mkdir -p "$BIN"
 # A stand-in spectra. Lists come from $FAKE_ACTIVE / $FAKE_PARKED (JSON items) or, raw, from $FAKE_RAW /
 # $FAKE_RAW_PARKED; $FAKE_FAIL names the call that fails (list | parked | unpark). `unpark NAME` moves

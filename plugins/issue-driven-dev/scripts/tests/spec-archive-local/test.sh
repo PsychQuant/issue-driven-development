@@ -14,10 +14,12 @@ set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/../../lib/assert-helpers.sh"
 . "$HERE/../../lib/git-fixture-helpers.sh"
+. "$HERE/../../lib/version-under-test.sh"  # IDD_TEST_BIN: the Swift version (#744)
 git_fixture_setup
 PLUGIN="$(cd "$HERE/../../.." && pwd)"
-SC="$PLUGIN/scripts/spec-change.py"
 WORK=$(git_fixture_mktemp) || exit 1
+RUN_ROOT="$(plugin_under_test "$PLUGIN" "$WORK")" || exit 1
+SC="$RUN_ROOT/scripts/spec-change.py"
 export HOME="$WORK"
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.test GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.test
 field() { python3 -c 'import json,sys; d=json.loads(sys.stdin.read() or "{}"); print(d.get(sys.argv[1], "<missing>"))' "$1"; }
@@ -411,11 +413,11 @@ refute_grep "step 5's JSON readers run isolated: no python3 -c without -I (idd-5
 mkdir -p "$WORK/ghok"; printf '#!/bin/sh\ncase "$1 $2" in "api repos/o/r") echo main ;; *) exit 1 ;; esac\n' > "$WORK/ghok/gh"
 python3 -c 'import os,sys; os.chmod(sys.argv[1], 0o755)' "$WORK/ghok/gh"
 printf '%s\n' "$STEP5" | awk '/^```bash$/{b=1; next} b && /^```$/{exit} b' > "$WORK/step5.sh"
-S5OUT=$(cd "$WORK/lb3/repo" && env HOME="$WORK" CWD="$WORK/lb3/repo" NUMBER=14 GITHUB_REPO=o/r CLAUDE_PLUGIN_ROOT="$PLUGIN" \
+S5OUT=$(cd "$WORK/lb3/repo" && env HOME="$WORK" CWD="$WORK/lb3/repo" NUMBER=14 GITHUB_REPO=o/r CLAUDE_PLUGIN_ROOT="$RUN_ROOT" \
   bash --norc --noprofile "$WORK/step5.sh" 2>&1 </dev/null)
 assert_grep "step 5, local mode, no base found → stops with the link-base reason" "link-base:" "$S5OUT"
 refute_grep "… without the failed-fetch message" "cannot find where this branch left" "$S5OUT"
-S5OK=$(cd "$WORK/lb2/repo" && env HOME="$WORK" CWD="$WORK/lb2/repo" NUMBER=14 GITHUB_REPO=o/r CLAUDE_PLUGIN_ROOT="$PLUGIN" \
+S5OK=$(cd "$WORK/lb2/repo" && env HOME="$WORK" CWD="$WORK/lb2/repo" NUMBER=14 GITHUB_REPO=o/r CLAUDE_PLUGIN_ROOT="$RUN_ROOT" \
   bash --norc --noprofile "$WORK/step5.sh" 2>&1 </dev/null)
 assert_grep "step 5, local mode with a base → runs the link check from it" "link check from" "$S5OK"
 # idd-547-fix4: step 5 on a repository with a fetchable origin and no entry → the fetch, merge-base and links path
@@ -423,20 +425,20 @@ RM="$WORK/rm"; git_fixture_init "$RM/o.git" --bare -b main; git clone -q "$RM/o.
 git -C "$RM/c" checkout -q -B main; mkdir -p "$RM/c/openspec/specs"; echo x > "$RM/c/openspec/specs/.keep"
 git -C "$RM/c" add -A; git -C "$RM/c" commit -q -m base; git -C "$RM/c" push -q origin main 2>/dev/null
 git -C "$RM/c" checkout -q -b feat; git -C "$RM/c" commit -q --allow-empty -m "work (#14)"
-S5RM=$(cd "$RM/c" && env HOME="$WORK" CWD="$RM/c" NUMBER=14 GITHUB_REPO=o/r CLAUDE_PLUGIN_ROOT="$PLUGIN" \
+S5RM=$(cd "$RM/c" && env HOME="$WORK" CWD="$RM/c" NUMBER=14 GITHUB_REPO=o/r CLAUDE_PLUGIN_ROOT="$RUN_ROOT" \
   PATH="$WORK/ghok:$PATH" bash --norc --noprofile "$WORK/step5.sh" 2>&1 </dev/null)
 assert_grep "step 5, a remote and no entry → runs links from the merge-base with the fetched default branch" '"status": "ok"' "$S5RM"
 refute_grep "… without saying the repository has no remote" "has no remote" "$S5RM"
 assert_eq "… the default branch was fetched" "$(git -C "$RM/o.git" rev-parse main)" "$(git -C "$RM/c" rev-parse -q --verify FETCH_HEAD 2>/dev/null)"
 git -C "$RM/c" remote set-url origin "$RM/nowhere.git"
-S5RF=$(cd "$RM/c" && env HOME="$WORK" CWD="$RM/c" NUMBER=14 GITHUB_REPO=o/r CLAUDE_PLUGIN_ROOT="$PLUGIN" \
+S5RF=$(cd "$RM/c" && env HOME="$WORK" CWD="$RM/c" NUMBER=14 GITHUB_REPO=o/r CLAUDE_PLUGIN_ROOT="$RUN_ROOT" \
   PATH="$WORK/ghok:$PATH" bash --norc --noprofile "$WORK/step5.sh" 2>&1 </dev/null)
 assert_grep "step 5, the fetch fails → stops with the failed-fetch message" "cannot find where this branch left" "$S5RF"
 assert_grep "… and link-base's reason" "link-base:" "$S5RF"
 # idd-547-fix3: no entry and no remote, a repository named origin inside it → no fetch, stops saying why
 git clone -q --bare "$WORK/none/sub" "$WORK/none/sub/origin" 2>/dev/null
 git -C "$WORK/none/sub/origin" branch -q main master   # fetchable: only has_remote keeps the fetch from running
-S5NR=$(cd "$WORK/none/sub" && env HOME="$WORK" CWD="$WORK/none/sub" NUMBER=14 GITHUB_REPO=o/r CLAUDE_PLUGIN_ROOT="$PLUGIN" \
+S5NR=$(cd "$WORK/none/sub" && env HOME="$WORK" CWD="$WORK/none/sub" NUMBER=14 GITHUB_REPO=o/r CLAUDE_PLUGIN_ROOT="$RUN_ROOT" \
   PATH="$WORK/ghok:$PATH" bash --norc --noprofile "$WORK/step5.sh" 2>&1 </dev/null)
 assert_grep "step 5, no remote and no entry → stops saying the repository has no remote" "has no remote" "$S5NR"
 assert_grep "… with the link-base label" "link-base:" "$S5NR"

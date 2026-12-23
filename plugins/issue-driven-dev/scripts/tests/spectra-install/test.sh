@@ -14,15 +14,17 @@ set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/../../lib/assert-helpers.sh"
 . "$HERE/../../lib/git-fixture-helpers.sh"
+. "$HERE/../../lib/version-under-test.sh"  # IDD_TEST_BIN: the Swift version (#744)
 git_fixture_setup
 PLUGIN="$(cd "$HERE/../../.." && pwd)"
-SC="$PLUGIN/scripts/spec-change.py"
 REF="$PLUGIN/references/spec-wrapper.md"
 ALL="$PLUGIN/skills/idd-all/SKILL.md"
 IMPL="$PLUGIN/skills/idd-implement/SKILL.md"
 PLAN="$PLUGIN/skills/idd-plan/SKILL.md"
 PY=$(command -v python3)
 W=$(git_fixture_mktemp) || exit 1
+RUN_ROOT="$(plugin_under_test "$PLUGIN" "$W")" || exit 1
+SC="$RUN_ROOT/scripts/spec-change.py"
 NPM_CMD='npm install -g @kaochenlong/spxa@latest'
 
 field() { # key — a field of the JSON line on stdin, or <none>
@@ -279,7 +281,7 @@ printf '#!/bin/sh\nexit 1\n' > "$W/sys/gh"; chmod +x "$W/sys/gh"
 ALIASED='cd "$2" && shopt -s expand_aliases && alias spectra=/nonexistent/spectra && . "$1"'
 s34() { # parked-json-items → S3 (step 3 line), S4 (unparked names), CALLS
   : > "$W/unpark.log"; : > "$W/calls.log"
-  S3=$(env -i HOME="$HOME" PATH="$W/spxa:$W/sys" NUMBER=7 GITHUB_REPO=o/r CLAUDE_PLUGIN_ROOT="$PLUGIN" \
+  S3=$(env -i HOME="$HOME" PATH="$W/spxa:$W/sys" NUMBER=7 GITHUB_REPO=o/r CLAUDE_PLUGIN_ROOT="$RUN_ROOT" \
        FAKE_PARKED="$1" CALL_LOG="$W/calls.log" bash --norc --noprofile -c "$ALIASED 2>/dev/null" _ "$W/step3.sh" "$REPO_SPEC" </dev/null)
   env -i HOME="$HOME" PATH="$W/spxa:$W/sys" FAKE_PARKED="$1" UNPARK_LOG="$W/unpark.log" CALL_LOG="$W/calls.log" \
     bash --norc --noprofile -c "$ALIASED >/dev/null 2>&1" _ "$W/step4.sh" "$REPO_SPEC" </dev/null
@@ -321,7 +323,7 @@ for p in sys.argv[1:]:
     os.chmod(p, 0o755)
 PYX
 PY3="$(command -v python3)"
-found() { PATH="$1:/usr/bin:/bin" "$PY3" "$PLUGIN/scripts/spec-change.py" open-change --cwd "$W" --issue 5 2>&1; }
+found() { PATH="$1:/usr/bin:/bin" "$PY3" "$SC" open-change --cwd "$W" --issue 5 2>&1; }
 assert_grep "open-change: falls back to spxa when spectra is not on PATH" '"change": "idd-5-from-spxa"' "$(found "$W/only-spxa")"
 assert_grep "open-change: prefers spectra when both are" '"change": "idd-5-from-spectra"' "$(found "$W/both-names")"
 chooses "contract step 4" "$(cat "$W/step4.sh")"

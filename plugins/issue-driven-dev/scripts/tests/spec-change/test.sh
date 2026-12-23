@@ -32,10 +32,12 @@ set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/../../lib/assert-helpers.sh"
 . "$HERE/../../lib/git-fixture-helpers.sh"
+. "$HERE/../../lib/version-under-test.sh"  # IDD_TEST_BIN: the Swift version (#744)
 git_fixture_setup
 # Every fixture lives under $WORK and the suite removes paths below it: without it the suite must not start.
 WORK=$(git_fixture_mktemp) || exit 1
-SC="$HERE/../../spec-change.py"
+RUN_ROOT="$(plugin_under_test "$(cd "$HERE/../../.." && pwd)" "$WORK")" || exit 1
+SC="$RUN_ROOT/scripts/spec-change.py"
 PY=$(command -v python3)
 GIT=$(command -v git)
 # The rows about submodules need git 2.45 or later: spec-change.py does not open a submodule with an older git.

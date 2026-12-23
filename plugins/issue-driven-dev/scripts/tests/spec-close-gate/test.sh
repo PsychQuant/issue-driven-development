@@ -14,11 +14,13 @@ set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/../../lib/assert-helpers.sh"
 . "$HERE/../../lib/git-fixture-helpers.sh"
+. "$HERE/../../lib/version-under-test.sh"  # IDD_TEST_BIN: the Swift version (#744)
 git_fixture_setup
 PLUGIN="$(cd "$HERE/../../.." && pwd)"
-SC="$PLUGIN/scripts/spec-change.py"
 CLOSE="$PLUGIN/skills/idd-close/SKILL.md"
 WORK=$(git_fixture_mktemp) || exit 1
+RUN_ROOT="$(plugin_under_test "$PLUGIN" "$WORK")" || exit 1
+SC="$RUN_ROOT/scripts/spec-change.py"
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.test GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.test
 MARK='<!-- idd:comment type=implementation-complete -->'
 field() { python3 -c 'import json,sys; d=json.loads(sys.stdin.read() or "{}"); print(d.get(sys.argv[1], "<missing>"))' "$1"; }
@@ -74,7 +76,7 @@ step157() { # comments-json fail(0|1) → STATUS, GRC
   printf '%s' "$1" > "$WORK/comments.json"
   local out
   out=$(cd "$C" && env PATH="$WORK/bin:$PATH" HOME="$WORK" FAKE_COMMENTS="$WORK/comments.json" FAKE_FAIL="$2" FAKE_VIEW_FAIL="${FAKE_VIEW_FAIL:-0}" \
-        GITHUB_REPO=o/r NUMBER=42 CWD="$C" CLAUDE_PLUGIN_ROOT="$PLUGIN" \
+        GITHUB_REPO=o/r NUMBER=42 CWD="$C" CLAUDE_PLUGIN_ROOT="$RUN_ROOT" \
         bash --norc --noprofile -c '. "$1"; printf "\nSTATUS=%s\nGRC=%s\nNA=%s\n" "$(printf "%s" "$GATE" | python3 -c "import json,sys; print(json.loads(sys.stdin.read()).get(\"status\"))")" "$GATE_RC" "$(printf "%s" "$GATE" | python3 -c "import json,sys; print(\" \".join(json.loads(sys.stdin.read()).get(\"not_archived\") or []))")"' _ "$BLOCK" 2>/dev/null </dev/null)
   STATUS=$(printf '%s\n' "$out" | sed -n 's/^STATUS=//p'); GRC=$(printf '%s\n' "$out" | sed -n 's/^GRC=//p'); NA=$(printf '%s\n' "$out" | sed -n 's/^NA=//p')
 }
@@ -144,7 +146,7 @@ git -C "$LR" add -A; git -C "$LR" commit -q -m base
 step157_in() { # dir comments-json → STATUS, GRC, OUTALL
   printf '%s' "$2" > "$WORK/comments.json"
   OUTALL=$(cd "$1" && env PATH="$WORK/bin:$PATH" HOME="$WORK" FAKE_COMMENTS="$WORK/comments.json" FAKE_FAIL=0 FAKE_VIEW_FAIL="${VIEW_FAIL_IN:-1}" \
-        GITHUB_REPO=o/r NUMBER=42 CWD="$1" CLAUDE_PLUGIN_ROOT="$PLUGIN" \
+        GITHUB_REPO=o/r NUMBER=42 CWD="$1" CLAUDE_PLUGIN_ROOT="$RUN_ROOT" \
         bash --norc --noprofile -c '. "$1"; printf "\nSTATUS=%s\nGRC=%s\nNA=%s\n" "$(printf "%s" "$GATE" | python3 -c "import json,sys; print(json.loads(sys.stdin.read()).get(\"status\"))")" "$GATE_RC" "$(printf "%s" "$GATE" | python3 -c "import json,sys; print(\" \".join(json.loads(sys.stdin.read()).get(\"not_archived\") or []))")"' _ "$BLOCK" 2>/dev/null </dev/null)
   STATUS=$(printf '%s\n' "$OUTALL" | sed -n 's/^STATUS=//p'); GRC=$(printf '%s\n' "$OUTALL" | sed -n 's/^GRC=//p'); NA=$(printf '%s\n' "$OUTALL" | sed -n 's/^NA=//p')
 }
@@ -182,7 +184,7 @@ step157_in "$LN/code" "$IC_OK"
 assert_eq "no remote and no spec_archive entry → stops with error" error "$STATUS"
 assert_eq "… exit 2" 2 "$GRC"
 GATE_REASON=$(cd "$LN/code" && env PATH="$WORK/bin:$PATH" HOME="$WORK" FAKE_COMMENTS="$WORK/comments.json" FAKE_FAIL=0 FAKE_VIEW_FAIL=0 \
-  GITHUB_REPO=o/r NUMBER=42 CWD="$LN/code" CLAUDE_PLUGIN_ROOT="$PLUGIN" \
+  GITHUB_REPO=o/r NUMBER=42 CWD="$LN/code" CLAUDE_PLUGIN_ROOT="$RUN_ROOT" \
   bash --norc --noprofile -c '. "$1"; printf "%s" "$GATE"' _ "$BLOCK" 2>/dev/null </dev/null)
 assert_grep "… and the reason includes why archive-ref answered remote" "spec_archive" "$GATE_REASON"
 assert_grep "… and still says the default branch could not be read (idd-547-fix2)" "default branch could not be read" "$GATE_REASON"
@@ -190,7 +192,7 @@ refute_grep_re "… without the configuration's absolute path (idd-547-fix2)" '/
 # idd-547-fix2: an error unrelated to spec_archive (the directory is not a git repository) is labelled archive-ref:
 mkdir -p "$WORK/notgit"
 NG_REASON=$(cd "$WORK/notgit" && env PATH="$WORK/bin:$PATH" HOME="$WORK" FAKE_COMMENTS="$WORK/comments.json" FAKE_FAIL=0 FAKE_VIEW_FAIL=0 \
-  GITHUB_REPO=o/r NUMBER=42 CWD="$WORK/notgit" CLAUDE_PLUGIN_ROOT="$PLUGIN" \
+  GITHUB_REPO=o/r NUMBER=42 CWD="$WORK/notgit" CLAUDE_PLUGIN_ROOT="$RUN_ROOT" \
   bash --norc --noprofile -c '. "$1"; printf "%s" "$GATE"' _ "$BLOCK" 2>/dev/null </dev/null)
 assert_grep "a directory that is not a git repository → the reason is labelled archive-ref:" "archive-ref:" "$NG_REASON"
 refute_grep "… not spec_archive:" "spec_archive:" "$NG_REASON"

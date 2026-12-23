@@ -28,6 +28,8 @@
 #   IDD_SUITE_SHARD    k/n, 1 <= k <= n <= 99: run only every n-th suite of the sorted list, starting at the k-th (#532).
 #                      The shards 1/n … n/n together run every suite once. Any other value stops with exit 2:
 #                      a value read as "all" or "none" would hide suites that did not run.
+#   IDD_TEST_BIN       the absolute path of an `idd` executable (#744): run only the suites that can run the Swift version
+#                      of their program, and run them with it. Those are the ones that load lib/version-under-test.sh.
 #
 # Logs: one <suite>.log per suite, in a directory made for this run under $TMPDIR. When a
 # suite failed, the summary's last line (`logs: <dir>`) names the directory and it is left
@@ -92,8 +94,11 @@ TOTAL=0; FAILED=0; SKIPPED=0
 declare -a ROWS=()
 declare -a SKIPS=()
 shopt -s nullglob
-INDEX=0
+INDEX=0; LEFT_OUT=0
 for t in "$TESTS_DIR"/*/test.sh; do
+  if [ -n "${IDD_TEST_BIN:-}" ] && ! grep -q '^\. .*/lib/version-under-test\.sh"' "$t"; then
+    LEFT_OUT=$((LEFT_OUT + 1)); continue
+  fi
   INDEX=$((INDEX + 1))
   [ $(( (INDEX - 1) % SHARD_N )) -eq $((SHARD_K - 1)) ] || continue
   name="$(basename "$(dirname "$t")")"
@@ -137,6 +142,7 @@ if [ "$SKIPPED" -gt 0 ]; then
 fi
 echo "───────────────────────────────────"
 echo "suites: $TOTAL, failed: $FAILED"
+[ "$LEFT_OUT" -eq 0 ] || echo "IDD_TEST_BIN: $LEFT_OUT other suites have no Swift version to run and did not run"
 [ "$SHARD_N" -eq 1 ] || echo "shard $SHARD_K/$SHARD_N: $TOTAL of $INDEX suites ran here"
 # The logs are kept when something failed, which is when they are read; a run where every
 # suite passed removes its own directory, so repeated runs do not pile directories up.

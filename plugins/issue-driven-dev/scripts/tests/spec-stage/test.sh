@@ -16,10 +16,12 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLUGIN="$(cd "$HERE/../../.." && pwd)"
 . "$PLUGIN/scripts/lib/assert-helpers.sh"
 . "$PLUGIN/scripts/lib/git-fixture-helpers.sh"
+. "$PLUGIN/scripts/lib/version-under-test.sh"  # IDD_TEST_BIN: the Swift version (#744)
 git_fixture_setup
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.test GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.test
 W=$(git_fixture_mktemp) || exit 1
-SC="$PLUGIN/scripts/spec-change.py"
+RUN_ROOT="$(plugin_under_test "$PLUGIN" "$W")" || exit 1
+SC="$RUN_ROOT/scripts/spec-change.py"
 REF="$PLUGIN/references/spec-wrapper.md"
 IMPL="$PLUGIN/skills/idd-implement/SKILL.md"
 ALL="$PLUGIN/skills/idd-all/SKILL.md"
@@ -230,8 +232,8 @@ LOOK="$(grep -F 'spec-change.py" plan --comments "$C_JSON"' "$IMPL" | sed 's/^> 
 printf '[]' > "$W/none.json"
 for sh in bash zsh; do
   shp="$(command -v "$sh")" || continue; nf=(); [ "$sh" = bash ] || nf=(-f)
-  OUT=$(CLAUDE_PLUGIN_ROOT="$PLUGIN" C_JSON="$W/none.json" SPEC_CHANGE=idd-7-x "$shp" ${nf[@]+"${nf[@]}"} -c "$LOOK" 2>&1); assert_eq "$sh: idd-implement hands the change name over" mismatch "$(f .form)"
-  OUT=$(CLAUDE_PLUGIN_ROOT="$PLUGIN" C_JSON="$W/none.json" SPEC_CHANGE= "$shp" ${nf[@]+"${nf[@]}"} -c "$LOOK" 2>&1); assert_eq "$sh: … and none when there is none" none "$(f .form)"
+  OUT=$(CLAUDE_PLUGIN_ROOT="$RUN_ROOT" C_JSON="$W/none.json" SPEC_CHANGE=idd-7-x "$shp" ${nf[@]+"${nf[@]}"} -c "$LOOK" 2>&1); assert_eq "$sh: idd-implement hands the change name over" mismatch "$(f .form)"
+  OUT=$(CLAUDE_PLUGIN_ROOT="$RUN_ROOT" C_JSON="$W/none.json" SPEC_CHANGE= "$shp" ${nf[@]+"${nf[@]}"} -c "$LOOK" 2>&1); assert_eq "$sh: … and none when there is none" none "$(f .form)"
 done
 
 echo "spec-stage: what the archive would lose, before it runs (#557, #617)"
