@@ -7,7 +7,7 @@ reading end of that gap: a hint, printed by idd-close after Step 0. It asks noth
 of Step 1.6 — under an orchestrated close (/idd-all) the lines go into the output and the close goes on.
 
 usage:
-  ic-stale.py --repo OWNER/REPO --issue N --cwd DIR
+  ic-stale.py --repo OWNER/REPO --issue N --cwd DIR [--also COMMIT]
 
 What counts as "after" — a closed list, nothing else is inferred:
   1. a verify report posted after it (a comment whose first visible line is `## Verify: #…` or `## Verify Report`,
@@ -260,7 +260,7 @@ def main(argv):
         except gh_rest.UsageError:
             ok = False
     if not ok:
-        print("ic-stale: usage: ic-stale.py --repo OWNER/REPO --issue N --cwd DIR", file=sys.stderr)
+        print("ic-stale: usage: ic-stale.py --repo OWNER/REPO --issue N --cwd DIR [--also COMMIT]", file=sys.stderr)
         return 2
     print("\n".join(run(opts["--repo"], opts["--issue"], opts["--cwd"], opts.get("--also"))))
     return 0

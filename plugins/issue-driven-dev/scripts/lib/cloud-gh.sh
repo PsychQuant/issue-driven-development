@@ -41,7 +41,7 @@
 
 # This file finds its own folder: Claude Code replaces ${CLAUDE_PLUGIN_ROOT} in the text of a skill, and the shell that runs
 # the block has no such variable (#401). In zsh a sourced file has its own path in $0.
-IDD_CLOUD_GH_LIB="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
+IDD_CLOUD_GH_LIB="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" >/dev/null && pwd)"
 . "$IDD_CLOUD_GH_LIB/cloud-session.sh"
 
 idd_cloud_fetch_commit() {

@@ -876,9 +876,9 @@ Step 0 的 structural gate 防 **honest forgetting**(`- [ ]` 沒打勾不能關)
 
 | # | Pattern (regex / keyword) | Semantic check | Skip 條件 |
 |---|---------------------------|----------------|----------|
-| 1 | 宣稱做了測試的項目:`scripts/test-claims.py` 印出來的那些(下方 `# >>> test-claims` 區塊;不看 backtick 裡的指令,也不算「既有測試通過、不必改」這種整句,#874)。不自己用關鍵字判斷。同一項點名的非測試檔另外照第 3 列查 | `git log --oneline -E --grep="$REF_RE" -- "${TEST_PATHSPECS[@]}"` 必須返回 ≥1 commit(`TEST_PATHSPECS` 定義在下方實作的 `# >>> test-file-pattern` 區塊;不分大小寫,所以 Swift 的 `Tests/<Target>Tests/<Name>Tests.swift`、Java 的 `src/test/…/FooTest.java` 都算,#577)。另外 `TEST_FILES_KEPT` 不得為空:本 issue 碰過的測試檔若全部是「本 issue 新增、之後本 issue 刪除」,等於沒有測試留下來,照樣警告(#324) | SDD path(spectra-apply 管 tasks.md;不重檢) |
+| 1 | 宣稱做了測試的項目:`scripts/test-claims.py` 印出來的那些(下方 `# >>> test-claims` 區塊;不看 backtick 裡的指令,也不算「既有測試通過、不必改」這種整句,#874)。不自己用關鍵字判斷。同一項點名的非測試檔另外照第 3 列查 | `git log --oneline -E --grep="$REF_RE" HEAD ${CLOUD_TIP:+"$CLOUD_TIP"} -- "${TEST_PATHSPECS[@]}"` 必須返回 ≥1 commit(`TEST_PATHSPECS` 定義在下方實作的 `# >>> test-file-pattern` 區塊;不分大小寫,所以 Swift 的 `Tests/<Target>Tests/<Name>Tests.swift`、Java 的 `src/test/…/FooTest.java` 都算,#577)。另外 `TEST_FILES_KEPT` 不得為空:本 issue 碰過的測試檔若全部是「本 issue 新增、之後本 issue 刪除」,等於沒有測試留下來,照樣警告(#324) | SDD path(spectra-apply 管 tasks.md;不重檢) |
 | 2 | `openspec/changes/[\w-]+/(?:proposal|design|tasks|spec)\.md` 或 backtick 包的 spec artifact path | 對應 file 存在 | — |
-| 3 | bullet 含 `` `path/like/this.ext` `` (backtick + 相對 path + 副檔名;`` `python3 -m pytest tests/x.py` `` 這種指令不是 path,#874) | 依序兩項:① 該 path 不在 `ADDED_THEN_DELETED_PATHS` 裡(本 issue 新增、之後本 issue 刪除的檔案,由下方 `# >>> added-then-deleted` 區塊算出;在裡面就警告,#324);② 該 path 出現在 `git log --oneline -E --grep="$REF_RE" --name-only` 輸出中 | 純 doc bullet (path 是 `README.md`,或是 `docs/` 之下的 `*.md`)、或只是跑過的測試檔(這一項不算第 1 列的宣稱、檔案在 repo 裡、本 issue 沒碰過,#874)**只免除**第 ② 項「不在 commit 裡」的警告;第 ① 項照查 |
+| 3 | bullet 含 `` `path/like/this.ext` `` (backtick + 相對 path + 副檔名;`` `python3 -m pytest tests/x.py` `` 這種指令不是 path,#874) | 依序兩項:① 該 path 不在 `ADDED_THEN_DELETED_PATHS` 裡(本 issue 新增、之後本 issue 刪除的檔案,由下方 `# >>> added-then-deleted` 區塊算出;在裡面就警告,#324);② 該 path 出現在 `git log --oneline -E --grep="$REF_RE" --name-only HEAD ${CLOUD_TIP:+"$CLOUD_TIP"} --` 輸出中 | 純 doc bullet (path 是 `README.md`,或是 `docs/` 之下的 `*.md`)、或只是跑過的測試檔(這一項不算第 1 列的宣稱、檔案在 repo 裡、本 issue 沒碰過,#874)**只免除**第 ② 項「不在 commit 裡」的警告;第 ① 項照查 |
 | _其他_ | (無命中)| skip,計入 "unchecked" 統計 | — |
 
 #### 實作
@@ -952,7 +952,7 @@ TEST_FILES_KEPT=$(printf '%s\n' "$TEST_FILES_CHANGED" | grep -vxF -e "$ADDED_THE
 # >>> test-claims
 TEST_CLAIMS=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/test-claims.py" --items '<FILE>') && TEST_CLAIMS_RC=0 || TEST_CLAIMS_RC=$?
 # 本 issue 的 commit 沒有碰、repo 裡存在的測試檔:只是跑過它的項目不因此警告(第 3 步)。查不出來就是空的,照舊警告。
-TEST_FILES_UNCHANGED=$(git -c core.quotepath=off ls-files --full-name ':/' 2>/dev/null | grep -iE -- "${TEST_FILE_RE:-^$}" | grep -vxF -e "$CHANGED_FILES" || true)
+TEST_FILES_UNCHANGED=$({ git -c core.quotepath=off ls-files --full-name ':/'; [ -z "${CLOUD_TIP:-}" ] || git -c core.quotepath=off ls-tree -r --name-only --full-tree "$CLOUD_TIP"; } 2>/dev/null | grep -iE -- "${TEST_FILE_RE:-^$}" | grep -vxF -e "$CHANGED_FILES" || true)
 # <<< test-claims
 
 # 3. 逐 bullet 套 pattern
@@ -1604,8 +1604,7 @@ patch_closing_comment_append() {
     local rc=$?
     echo "WARN: the closing comment was not updated (gh-egress exit $rc) — audit trail incomplete" >&2
     case "$rc" in 16|17)   # a cloud session that shows its texts first (#778): the exact text is kept, so it can be sent after the person agreed
-      . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/cloud-session.sh"
-      echo "Show the person the whole text of $PATCH_BODY. After they agree, send exactly that file: gh-egress.sh edit-comment $CLOSING_COMMENT_ID --repo $GITHUB_REPO --body-file '$PATCH_BODY' --shown $(idd_cloud_shown_sum /dev/null "$PATCH_BODY") --scrub-attested $SCRUB_LEVEL" >&2
+      echo "The text is kept in $PATCH_BODY. Only when the message above names a --shown value: show the person the whole text and, after they agree, send exactly that file: gh-egress.sh edit-comment $CLOSING_COMMENT_ID --repo $GITHUB_REPO --body-file '$PATCH_BODY' --shown THAT_VALUE --scrub-attested $SCRUB_LEVEL" >&2
       return 0 ;;
     esac
   }

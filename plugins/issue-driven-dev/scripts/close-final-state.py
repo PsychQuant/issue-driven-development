@@ -6,7 +6,7 @@ commit of the issue. A file that one commit of the issue added and a later
 commit of the same issue deleted was touched twice, so the item passed although
 the file was gone. This helper lists those files.
 
-    close-final-state.py --grep PATTERN [--cwd DIR]
+    close-final-state.py --grep PATTERN [--cwd DIR] [--also COMMIT]
 
 PATTERN goes to `git log -E --grep` unchanged, an extended regular expression: the
 caller passes the pattern of scripts/issue-ref.py that it uses for the issue's other
@@ -47,7 +47,7 @@ PLAIN_NAMES = ["-c", "core.quotepath=off"]
 
 
 def usage(msg):
-    sys.stderr.write("close-final-state.py: %s\nusage: close-final-state.py --grep PATTERN [--cwd DIR]\n" % msg)
+    sys.stderr.write("close-final-state.py: %s\nusage: close-final-state.py --grep PATTERN [--cwd DIR] [--also COMMIT]\n" % msg)
     sys.exit(2)
 
 
@@ -98,7 +98,9 @@ def git(cwd, args):
 
 def changes_newest_first(cwd, grep, also=None):
     """[(sha, status, path, is a merge)] in the order git log prints them (newest first)."""
-    out = git(cwd, PLAIN_NAMES + ["log", "-E", "--grep=" + grep, "--topo-order", "--no-renames", "--no-show-signature",
+    # two tips: --topo-order prints the whole chain of one before the other, so an old add could look newest (#779)
+    order = "--date-order" if also else "--topo-order"
+    out = git(cwd, PLAIN_NAMES + ["log", "-E", "--grep=" + grep, order, "--no-renames", "--no-show-signature",
                                   "--diff-merges=first-parent", "--name-status", "--format=@%h %p", "HEAD"] + ([also] if also else []) + ["--"])
     rows = []
     sha, merge = None, False

@@ -330,8 +330,9 @@ CID="$(st 'd["comments"]["7"][-1]["id"]')"
 patch() { printf '%s\n' "patch_closing_comment_append \"\$1\"" | cat "$W/patch.sh" - > "$W/patch2.sh"
   OUT="$(CLAUDE_CODE_REMOTE=true CLAUDE_CODE_SESSION_ATTENDED=1 GITHUB_REPO=o/r SCRUB_LEVEL=light CLOSING_COMMENT_ID="$CID" bash "$W/patch2.sh" "$1" 2>&1)"; }
 patch $'\n\n### Distribution Sync\n\nrun x'
-assert_grep "Step 6.5: refused, and says what to send after the person agreed" "Show the person the whole text of" "$OUT"
-CMD="$(printf '%s\n' "$OUT" | sed -n 's/.*send exactly that file: gh-egress.sh //p')"
+assert_grep "Step 6.5: refused, and says what to send after the person agreed" "show the person the whole text and, after they agree" "$OUT"
+SUM="$(printf '%s\n' "$OUT" | sed -n 's/.*send exactly this text again with --shown \([0-9a-f]\{64\}\)$/\1/p')"
+CMD="$(printf '%s\n' "$OUT" | sed -n 's/.*send exactly that file: gh-egress.sh //p' | sed "s/THAT_VALUE/$SUM/")"
 ( eval "set -- $CMD"; CLAUDE_CODE_REMOTE=true CLAUDE_CODE_SESSION_ATTENDED=1 bash "$PLUGIN/scripts/gh-egress.sh" "$@" >/dev/null 2>&1 )
 assert_eq "… that command puts the block into the summary" "True" "$(st '"### Distribution Sync" in d["comments"]["7"][-1]["body"]')"
 rm -f "$IDD_CLOUD_HOLD"; EGRESS_ROOT=""
@@ -351,6 +352,27 @@ for s in '--json state,title,body' 'gh issue close $NUMBER'; do
   PATH="$W/lbin:$PATH_WAS" REMOTE="" step "$W/c3" "$s"
   assert_eq "local, no CLAUDE_PLUGIN_ROOT in the environment: the block with '$s' runs, and calls gh itself" "0 1" "$RC $(calls | grep -cE '^LOCAL issue (view|close) 7 --repo o/r')"
 done
+
+# ── what the review of the last fixes found ─────────────────────────────────
+echo "close-cloud: two histories, the git proxy, a cd that prints"
+git_fixture_init "$W/two" -b main; t() { GIT_COMMITTER_DATE="$1" git -C "$W/two" commit -q --allow-empty --date "$1" -m "$2"; }
+t 2026-01-01T00:00:00Z base; git -C "$W/two" branch origin-side
+echo a > "$W/two/f"; git -C "$W/two" add f; t 2026-01-02T00:00:00Z "add f #7"; t 2026-01-09T00:00:00Z "later, local only"
+git -C "$W/two" checkout -q origin-side; echo a > "$W/two/f"; git -C "$W/two" add f; t 2026-01-03T00:00:00Z "squash #7"
+git -C "$W/two" rm -q f; echo t > "$W/two/new_test.sh"; git -C "$W/two" add new_test.sh; t 2026-01-04T00:00:00Z "drop f #7"
+TIP2="$(git -C "$W/two" rev-parse HEAD)"; git -C "$W/two" checkout -q main
+OUT="$(python3 -I "$PLUGIN/scripts/close-final-state.py" --grep '#7' --cwd "$W/two" --also "$TIP2" | cut -f2)"
+assert_eq "a file deleted on origin is reported although HEAD has a newer commit" f "$OUT"
+git -C "$W/two" remote add origin http://local_proxy@127.0.0.1:41234/git/o/r
+OUT="$(CLAUDE_CODE_REMOTE=true python3 -I "$PLUGIN/scripts/origin-repo.py" --cwd "$W/two" --repo o/r) $(CLAUDE_CODE_REMOTE=true python3 -I "$PLUGIN/scripts/origin-repo.py" --cwd "$W/two" --repo o/tracker)"
+assert_eq "the git proxy of a cloud session reads as github.com" "same other github.com/o/r" "$OUT"
+assert_eq "… and outside one as before" unknown "$(env -u CLAUDE_CODE_REMOTE python3 -I "$PLUGIN/scripts/origin-repo.py" --cwd "$W/two" --repo o/r)"
+OUT="$(LAYER="$PLUGIN/scripts/lib/cloud-gh.sh" bash -c 'cd() { builtin cd "$@" && ls; }; . "$LAYER" && idd_is_cloud_session; echo "rc=$?"' 2>&1)"
+assert_eq "a cd that prints does not keep the layer from loading" "rc=1" "$OUT"
+# the list of test files that were only run is also read at origin's tip
+sed -n '/^TEST_FILES_UNCHANGED=/p' "$SKILL" > "$W/unchanged.sh"
+OUT="$(cd "$W/two" && CLOUD_TIP="$TIP2" TEST_FILE_RE='_test[.]sh$' CHANGED_FILES=f bash -c '. "$0"; printf %s "$TEST_FILES_UNCHANGED"' "$W/unchanged.sh")"
+assert_eq "a test file that only origin has yet counts as there" new_test.sh "$OUT"
 
 # ── text ────────────────────────────────────────────────────────────────────
 echo "close-cloud: the text"
