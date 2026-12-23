@@ -16,7 +16,7 @@ PACKAGE="$(cd "$SCRIPTS/../swift" && pwd)"
 . "$SCRIPTS/lib/git-fixture-helpers.sh"
 . "$SCRIPTS/lib/idd-binary.sh"
 git_fixture_setup
-T=$(git_fixture_mktemp)
+T=$(git_fixture_mktemp) || exit 1
 
 rules() { OUT=$(python3 "$HERE/package-rules.py" "$@" 2>&1); RC=$?; }
 
