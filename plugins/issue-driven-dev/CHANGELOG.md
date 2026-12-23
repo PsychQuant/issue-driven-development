@@ -9,6 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`idd-close` no longer takes "the existing tests did not have to change" for a claim of test work (#874).** An issue
+  that changed only text was merged by `/idd-all` and then left open. `scripts/test-claims.py` now decides which ticked
+  items claim test work: an item that says only that the existing tests ran, passed or did not change is no claim, a
+  command or a path in backticks is one only when the item says that something there was added or changed, and
+  everything else with a test word is. A named test file that was only run gives no warning any more, and an item that
+  claims test work is now also checked for the other files it names. A run of the existing tests is written in the
+  `**Tests**:` line of the Implementation Complete, not as a ticked item. Changes `idd-874-test-claims` and
+  `idd-874-fix1`.
+- **A declared `no behaviour change` is reviewed with its definition (#876).** The reviewers were told only that any
+  behaviour change is HIGH, so an issue that changed nothing but a test got HIGH findings about the test. Their rules now
+  quote what counts as behaviour and the four exemptions from `references/spec-wrapper.md`, the one place they are
+  written, and say that the code of an application or a library counts too and that tests alone are reviewed as tests. When the text cannot be read, no rules are written. Change
+  `idd-876-exemption-definition`.
+- **A correction made in a linked worktree of a submodule keeps its earlier version (#875).** `/idd-edit --correct` found
+  the main working tree only when the common git directory is named `.git`; in a submodule it kept the replaced text in
+  the linked worktree, where `git worktree remove` deletes it without a word. It now asks `scripts/lib/mainworktree.py`,
+  and corrects nothing when that has no answer (a worktree of a bare repository, for one). `restore` also finds what
+  earlier versions left in a linked worktree, and leaves out what is there but is not its own. Known limit: in a
+  submodule inside a linked worktree of the superproject the text is kept in that checkout. Change `idd-875-archive-main-working-tree`.
 - **A probe of the cross-model seat that runs out of time no longer stops the run (#877).** When `codex-call` ended by
   itself in the moment its time was up, macOS refused the signal that ends it and `close-stage.py init` failed with
   `PermissionError`, so `/idd-all` stopped before it had begun; `verify-round.py probe` failed the same way. The answer is

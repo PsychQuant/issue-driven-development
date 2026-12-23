@@ -954,3 +954,57 @@ On 10 the round SHALL NOT start unnoticed. With `--accept-no-cross-model` the se
 | the system answers that it is not permitted | exit 11 | exit 0, the run state is written |
 | the system answers that there is no such process group | exit 11 | exit 0, the run state is written |
 | the system does not permit it and the call goes on, also when it still writes into the folder of the probe | exit 11, after waiting five seconds in all at most | exit 0, the run state is written, after waiting five seconds in all at most |
+
+<!-- @trace
+source: idd-629-probe-the-cross-model-seat
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/skills/idd-comment/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-update/SKILL.md
+  - plugins/issue-driven-dev/scripts/plugin-dirs.py
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
+  - plugins/issue-driven-dev/references/config-protocol.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/skill-arg-parsing/test.sh
+  - plugins/issue-driven-dev/scripts/tests/repo-current-name/test.sh
+  - plugins/issue-driven-dev/scripts/tests/reply-calibrate-header/test.sh
+  - plugins/issue-driven-dev/scripts/tests/check-plugin-presence/test.sh
+  - plugins/issue-driven-dev/scripts/tests/actionability-gate/test.sh
+-->
+
+---
+### Requirement: A declared exemption is reviewed with its definition
+
+When the issue declares `no behaviour change`, the rules of every seat SHALL hold, next to the rule that any behaviour change is HIGH, the definition of behaviour and the four cases (a) to (d) in which the declaration is right, word for word as step 2 of `references/spec-wrapper.md` has them. They SHALL be read from that file when the rules are written, from between its two `no-behaviour-change` markers, and SHALL NOT be kept a second time in the plugin. The definition names skills, scripts, hooks and rules; the rules SHALL add, in their own text, that any other code that runs, such as the code of an application or a library, counts as behaviour in the same way. The rules SHALL say that a change of one of the four cases is not reported as a behaviour change, and that a diff of only tests or CI settings is reviewed as tests: whether what they check is right, what they leave out, whether they can still fail.
+
+When the file cannot be read, a marker is missing, or the text between the markers does not begin with the definition (the line that starts with `先問一句：`) or does not hold the four cases, `verify-round.py rules` SHALL exit 2, name the file and write no rules file.
+
+#### Scenario: An issue that changes only tests
+
+- **GIVEN** an issue that declares `no behaviour change` under case (c)
+- **WHEN** the rules of the six seats are written
+- **THEN** each of them quotes the definition and the four cases and says how tests alone are reviewed
+
+##### Example: what a declared exemption is reviewed with
+
+| The contract | `rules` with `no-behaviour-change` |
+| --- | --- |
+| whole | exit 0; all six files quote the definition and (a) to (d) |
+| missing, without case (c), without the closing marker, or without the definition between the markers | exit 2, no rules file |
+
+<!-- @trace
+source: idd-874-fix1
+updated: 2026-12-23
+code:
+  - plugins/issue-driven-dev/scripts/test-claims.py
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/lib/reviewrules.py
+  - plugins/issue-driven-dev/scripts/idd-edit-helper.py
+  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/close-test-file-pattern/test.sh
+  - plugins/issue-driven-dev/scripts/tests/verify-round/rounds.sh
+  - plugins/issue-driven-dev/scripts/tests/close-semantic-final-state/test.sh
+  - plugins/issue-driven-dev/scripts/tests/correction-archive/test.sh
+-->

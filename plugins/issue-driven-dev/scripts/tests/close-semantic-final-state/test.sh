@@ -46,10 +46,10 @@ assert_true "block test-file-pattern found" '[ -n "$B2" ]'
 assert_true "block added-then-deleted found" '[ -n "$B3" ]'
 printf '%s\n%s\n%s\n' "$B1" "$B2" "$B3" > "$W/blocks.sh"
 
-# The three blocks stand in this order inside Step 1.6.
+# The three blocks stand in this order inside Step 1.6, before the one about the items (#874: close-test-file-pattern).
 S16="$(sed -n '/^### Step 1.6: /,/^### Step 2/p' "$SKILL")"
 order="$(printf '%s\n' "$S16" | grep '^# >>> ' | sed 's/^# >>> //' | tr '\n' ' ')"
-assert_eq "Step 1.6 holds the three blocks in order" "issue-commits test-file-pattern added-then-deleted " "$order"
+assert_eq "Step 1.6 holds the blocks in order" "issue-commits test-file-pattern added-then-deleted test-claims " "$order"
 assert_true "the added-then-deleted block calls the helper through the braced plugin root" \
   'printf "%s\n" "$B3" | grep -qF "\"\${CLAUDE_PLUGIN_ROOT}/scripts/close-final-state.py\""'
 # both read the bounded pattern the issue-commits block takes from scripts/issue-ref.py (#348)
@@ -334,11 +334,12 @@ assert_eq "helper: ...and prints no line" "" "$(cat "$W/h.out")"
 PSEUDO="$(printf '%s\n' "$S16" | sed -n '/^# 3\. /,/^# 4\. /p')"
 ln() { printf '%s\n' "$PSEUDO" | grep -nF -- "$1" | sed -n '1s/:.*//p'; }
 L_ATD="$(ln 'if path in ADDED_THEN_DELETED_PATHS')"
-L_DOC="$(ln 'elif path not in CHANGED_FILES and is_pure_doc(path)')"
-L_NOT="$(ln 'elif path not in CHANGED_FILES:')"
+L_DOC="$(ln 'if is_pure_doc(path): continue')"
+L_NOT="$(ln 'yield path')"
 assert_true "pseudo-code: the added-then-deleted check, the doc exemption and the not-in-commits check are all there" \
   '[ -n "$L_ATD" ] && [ -n "$L_DOC" ] && [ -n "$L_NOT" ]'
-assert_true "pseudo-code: added-then-deleted comes before the pure-doc exemption" '[ "${L_ATD:-0}" -lt "${L_DOC:-0}" ]'
+L_CALL="$(ln 'if missing_paths(bullet, claim=false)')"   # the exemptions are in missing_paths (#874)
+assert_true "pseudo-code: added-then-deleted comes before the pure-doc exemption is asked" '[ "${L_ATD:-9999}" -lt "${L_CALL:-0}" ]'
 assert_true "pseudo-code: the exemption comes before the not-in-commits warning" '[ "${L_DOC:-0}" -lt "${L_NOT:-0}" ]'
 # review of PR #809: an item that mentions a test AND names a file the issue added and then deleted took the
 # test branch only, and the deleted file was never looked at. The named paths are checked on their own, first.

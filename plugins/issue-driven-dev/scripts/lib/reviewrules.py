@@ -3,7 +3,16 @@
 They are IDD's own text, so they go into a seat's prompt, never into the files that hold text of the issue, the diff or
 the specs: those files tell the reader to treat their content as data. `verify-round.py rules` writes one file per seat
 from here, and every backend takes its prompt text from those files.
+
+What `no behaviour change` means is defined in one place, step 2 of references/spec-wrapper.md; `exemption()` quotes it
+into the rule, because a seat that answers in one message cannot open that file (#876).
 """
+import os
+import re
+
+CONTRACT = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "references", "spec-wrapper.md")
+DEFINITION = "先問一句："   # how the line starts that says what counts as behaviour
+QUOTE_FROM, QUOTE_TO = "<!-- >>> no-behaviour-change", "<!-- <<< no-behaviour-change"
 
 SEATS = ("requirements", "logic", "security", "regression", "devils-advocate", "codex")
 SPEC_FORMS = ("change", "no-behaviour-change", "third-party-clone", "legacy", "declined", "invalid", "unreadable")
@@ -23,7 +32,14 @@ UNSTATED = (
     "requirement states it).")
 FALSE_EXEMPTION = (
     "The issue declares `no behaviour change`: any behaviour change in the diff is a HIGH finding (the declared exemption "
-    "does not hold), a check that only stops the program earlier included.")
+    "does not hold), a check that only stops the program earlier included. What counts as behaviour, and the four cases (a) "
+    "to (d) in which the declaration is right, are quoted here word for word from IDD's contract "
+    "(references/spec-wrapper.md, step 2):\n\n{quote}\n\n"
+    "  The definition names skills, scripts, hooks and rules. Any other code that runs, such as the code of an application or a "
+    "library, counts as behaviour in the same way. A change that is one of the four cases is not a behaviour change: do not report it as one. When the diff changes only "
+    "tests or CI settings, case (c), review them as tests: whether what they check is right, what they leave out, whether "
+    "they can still fail. That a test now checks more or something else, or prepares or cleans up in another way, does not "
+    "make the exemption fail.")
 MARKERS = (
     "A test that carries a spec-example marker but does not exercise what its Example states is a finding of MEDIUM or above.")
 NO_CHECK = (
@@ -53,13 +69,35 @@ SETTLED = (
     "report it when it stands. A defect that is not in the list is reported as usual.")
 
 
+class NoContract(Exception):
+    """The definition could not be quoted. The rule is not given without it: that sentence alone was the defect (#876)."""
+
+
+def exemption():
+    """Step 2 of the contract between its two markers: the definition of behaviour and the four cases, word for word."""
+    try:
+        with open(CONTRACT, encoding="utf-8") as fh:
+            lines = fh.read().split("\n")
+    except (OSError, ValueError) as exc:
+        raise NoContract(f"references/spec-wrapper.md could not be read ({exc.__class__.__name__})")
+    start = [i for i, line in enumerate(lines) if line.startswith(QUOTE_FROM)]
+    end = [i for i, line in enumerate(lines) if line.startswith(QUOTE_TO)]
+    quote = lines[start[0] + 1:end[0]] if len(start) == len(end) == 1 else []
+    first = next((line for line in quote if line.strip()), "")
+    if not first.startswith(DEFINITION) or re.findall(r"(?m)^  - \(([a-z])\) ", "\n".join(quote)) != ["a", "b", "c", "d"]:
+        raise NoContract("references/spec-wrapper.md does not hold, between its two no-behaviour-change markers, first the "
+                         f"definition of behaviour (a line that starts with `{DEFINITION}`) and then the four cases (a) to (d)")
+    return "\n".join(f"  > {line}".rstrip() for line in quote).strip("\n")
+
+
 def rules(seat, profile, form, settled):
-    """The rules of one seat as text. `settled`: where the list of earlier rounds is, or "" when there is none."""
+    """The rules of one seat as text. `settled`: where the list of earlier rounds is, or "" when there is none.
+    Raises NoContract when the declared exemption cannot be reviewed with its definition."""
     out = []
     if profile == "code":
         if form not in NO_SPEC_RULES:
             if form == "no-behaviour-change":
-                out.append(FALSE_EXEMPTION)
+                out.append(FALSE_EXEMPTION.format(quote=exemption()))
             else:
                 out += [UNSTATED, STOPS_EARLIER]
             out += [MARKERS, NO_CHECK]

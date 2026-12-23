@@ -25,6 +25,39 @@ assert_grep "the devil's advocate checks a premise before it confirms" "check it
 rules code no-behaviour-change; R="$(flat "$D/rules_regression.md")"
 assert_grep "a declared exemption: any behaviour change is HIGH" "the declared exemption does not hold" "$R"
 refute_grep "… also a check that stops earlier" "MEDIUM instead of HIGH" "$R"
+# spectra-scenario: idd-verify / An issue that changes only tests / what a declared exemption is reviewed with
+# #876: the reviewer cannot open the contract, so the definition and the four cases are in its prompt, word for word
+CONTRACT="$PLUGIN/references/spec-wrapper.md"
+quoted() { grep -E '會不會讓 repo 裡任何 skill|^  - \([a-d]\) ' "$CONTRACT"; }
+assert_eq "the contract has one definition and four cases" 5 "$(quoted | wc -l | tr -d ' ')"
+for s in requirements logic security regression devils-advocate codex; do
+  while IFS= read -r line; do
+    line="${line#"${line%%[![:space:]]*}"}"
+    assert_grep "$s: the exemption rule quotes: ${line:0:24}" "$line" "$(cat "$D/rules_$s.md")"
+  done < <(quoted)
+  assert_grep "$s: the code of an application or a library counts too" "an application or a library" "$(flat "$D/rules_$s.md")"
+  assert_grep "$s: tests alone are reviewed as tests" "review them as tests" "$(flat "$D/rules_$s.md")"
+done
+rules code change; refute_grep "another declaration does not get the four cases" "(c) 只改測試" "$(flat "$D/rules_logic.md")"
+# without the definition the old one-sentence rule must not come back
+mkdir -p "$W/plug/references" "$W/plug/scripts"; cp "$PLUGIN"/scripts/*.py "$W/plug/scripts/"; cp -R "$PLUGIN/scripts/lib" "$W/plug/scripts/lib"
+VR_COPY="$W/plug/scripts/verify-round.py"
+bad_contract() { # label
+  rm -f "$D"/rules_*.md
+  python3 "$VR_COPY" rules --dir "$D" --profile code --spec-form no-behaviour-change > "$W/bc.out" 2> "$W/bc.err"; RC=$?
+  assert_exit "$1: the rules stop" 2 "$RC"
+  assert_output_grep "$1: … and name the file" "spec-wrapper.md" "$W/bc.err"
+  assert_true "$1: … no rules file is written" "[ ! -e '$D/rules_logic.md' ]"
+}
+bad_contract "the contract is missing"
+grep -v '^  - (c) ' "$CONTRACT" > "$W/plug/references/spec-wrapper.md"; bad_contract "a case is missing"
+# the definition moved out of the quoted part: the four cases alone are not the contract
+grep -v '^先問一句：' "$CONTRACT" > "$W/plug/references/spec-wrapper.md"; bad_contract "the definition is missing"
+awk '/^<!-- >>> no-behaviour-change/ { mark = $0; next } { print } /^先問一句：/ { print mark }' "$CONTRACT" > "$W/plug/references/spec-wrapper.md"
+bad_contract "the definition is before the marker"
+grep -v '^<!-- <<< no-behaviour-change' "$CONTRACT" > "$W/plug/references/spec-wrapper.md"; bad_contract "the quoted part has no end"
+cp "$CONTRACT" "$W/plug/references/spec-wrapper.md"
+python3 "$VR_COPY" rules --dir "$D" --profile code --spec-form no-behaviour-change > /dev/null 2>&1; assert_exit "… the whole contract: written" 0 $?
 for f in legacy third-party-clone declined; do
   rules code "$f"; refute_grep "$f: no rule about the specs" "requirement in the specs" "$(flat "$D/rules_regression.md")"
 done
