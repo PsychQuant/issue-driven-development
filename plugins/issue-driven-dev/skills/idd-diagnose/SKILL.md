@@ -61,7 +61,7 @@ Aggregate report 在最後輸出（每個 issue 的 complexity 判定 + comment 
 **在動任何事之前**先用 `TaskCreate` 為這個 stage 建 todo list:
 
 ```
-TaskCreate(name="read_issue", description="gh issue view #NNN 讀 title/body/labels/comments；跑 Step 1 的 Type 訊號區塊（#385）與本文 meeting 的採信判斷，照印出的 RESOLVED 決定 `### Type`")
+TaskCreate(name="read_issue", description="gh issue view #NNN 讀 title/body/labels/comments；跑 Step 1 的 Type 訊號區塊（#385）與本文 meeting 的採信判斷，照印出的 RESOLVED 決定 `### Type`；本文宣告 meeting 而查不到作者身分時停下（#397）")
 TaskCreate(name="clarity_gate_check", description="Step 0.5 (v2.71.0+, #135): grep issue body for ### Clarity Surface unresolved rows; refuse if any per IC clarity axis hard-refuse rule (类比 PR Gate Check / idd-all-chain #119); backward compat: silent proceed if block absent (legacy pre-v2.71.0 issue)")
 TaskCreate(name="existing_work", description="Step 1.6 (#366): 呼叫 scripts/check-existing-work.sh，把證據寫進 Diagnosis 的 `### Existing work`（含 unknown 與 (none)）;只報告，任何 verdict 都不停止")
 TaskCreate(name="download_attachments", description="偵測 issue body/comments 的 attachment URL 全部下載到 .claude/.idd/attachments/issue-NNN/,寫 _manifest.json,parse(MCP-first: che-word-mcp / che-pdf-mcp / Read for images)。依 rules/process-attachments.md。忽略附件 = 忽略來源,違反鐵律。")
@@ -161,7 +161,7 @@ gh issue view $NUMBER --repo $GITHUB_REPO --json title,body,labels,comments
 
 識別 issue type：bug / feature / refactor / docs / meeting。（`meeting` = 使用者驅動的審議 / 決策 issue —— 在 Step 3.5 routing 最優先分流走 meeting Strategy，不進 code 複雜度評估）
 
-**Type 解析順序（可機械判定；round-5 verify HIGH fix —— 支撐「type 是確定性欄位」的前提）**：`idd-issue` 建立時把 type 同時寫進 GitHub label（`--label <type>`）與 body 的 `## Type` heading。讀取優先序：(1) **GitHub label** 中的 type 值為主（`gh issue view --json labels`）——type label 都指向同一個 type 時才算（哪些名稱是 type label、哪些算同一個 type，見下方〈Type 訊號〉）；**兩個以上**（例如維護者在既有的 `bug` 上又加了 `meeting`）視同沒有 type label，走 (2)，並在 `### Root Cause / Analysis` 寫明哪幾個 label 衝突、請維護者移除其一（#383 verify r6）；(2) label 無 type 時讀 body `## Type` heading——**但本文寫的是 `meeting` 時，只有下方採信判斷印出 `BODY_MEETING_TRUSTED=yes` 才採用**；不採用時當作本文沒有 type 訊號，走 (4)，並在 Diagnosis 的 `### Root Cause / Analysis` 寫一句說明：採信判斷印的 association 是 `unknown`（查不到）時寫「本文宣告 meeting，但查不到 issue 作者的 association；重跑 `/idd-diagnose`，或由維護者加 `meeting` label」，其餘寫「本文宣告 meeting，但 issue 作者不是 repo 成員；要走 meeting，由維護者加 `meeting` label」；(3) 兩者衝突 → **label 勝**（label 是 idd-issue 的 canonical 寫入、且 filter/自動化以 label 為準）；(4) 兩者皆無 type 訊號 → 依內容推斷，**推斷永遠不得產生 `meeting`**（meeting 只來自 type label 或受信任作者的本文，避免把一般 issue 誤判成 meeting 而跳過複雜度評估）。
+**Type 解析順序（可機械判定；round-5 verify HIGH fix —— 支撐「type 是確定性欄位」的前提）**：`idd-issue` 建立時把 type 同時寫進 GitHub label（`--label <type>`）與 body 的 `## Type` heading。讀取優先序：(1) **GitHub label** 中的 type 值為主（`gh issue view --json labels`）——type label 都指向同一個 type 時才算（哪些名稱是 type label、哪些算同一個 type，見下方〈Type 訊號〉）；**兩個以上**（例如維護者在既有的 `bug` 上又加了 `meeting`）視同沒有 type label，走 (2)，並在 `### Root Cause / Analysis` 寫明哪幾個 label 衝突、請維護者移除其一（#383 verify r6）；(2) label 無 type 時讀 body `## Type` heading——**但本文寫的是 `meeting` 時，只有下方採信判斷印出 `BODY_MEETING_TRUSTED=yes` 才採用**；查不到作者的身分時停下，不寫 Diagnosis（#397，見採信條件）；作者不是 repo 成員時當作本文沒有 type 訊號，走 (4)，並在 Diagnosis 的 `### Root Cause / Analysis` 寫一句「本文宣告 meeting，但 issue 作者不是 repo 成員；要走 meeting，由維護者加 `meeting` label」；(3) 兩者衝突 → **label 勝**（label 是 idd-issue 的 canonical 寫入、且 filter/自動化以 label 為準）；(4) 兩者皆無 type 訊號 → 依內容推斷，**推斷永遠不得產生 `meeting`**（meeting 只來自 type label 或受信任作者的本文，避免把一般 issue 誤判成 meeting 而跳過複雜度評估）。
 
 **Type 訊號（#385）**：上面順序裡的 (1) 到 (3) 由下面的區塊判定，不用眼睛讀 label 與本文。區塊印一行 `#N type signals: LABEL=… LABEL_NAMES=… BODY=… DECLARES_MEETING=… RESOLVED=…`；每個欄位的值都出自封閉的集合，不含 issue 的原文。
 
@@ -191,7 +191,7 @@ IDD type label 是封閉列舉：只有下表七個名稱是 type label，不得
 | 區塊印出 | `### Type` |
 |---|---|
 | `RESOLVED=bug`、`feature`、`refactor`、`docs` 或 `meeting` | 那個值。`RESOLVED=meeting` 只會來自 `meeting` label |
-| `RESOLVED=body-meeting` | 本文宣告 meeting、沒有 type label 蓋過它：下方採信判斷印出 `BODY_MEETING_TRUSTED=yes` 才寫 `meeting`；否則依內容推斷，不得是 `meeting`，並照上面 (2) 寫說明 |
+| `RESOLVED=body-meeting` | 本文宣告 meeting、沒有 type label 蓋過它：下方採信判斷印出 `BODY_MEETING_TRUSTED=yes` 才寫 `meeting`；印出 `Diagnose stopped:` 時停下；否則依內容推斷，不得是 `meeting`，並照上面 (2) 寫說明 |
 | `RESOLVED=infer` | 沒有訊號：依內容推斷，寫 `bug`、`feature`、`refactor`、`docs` 之一，不得是 `meeting` |
 | 印出 `unavailable` 時 | 再跑一次這個區塊。仍然 `unavailable` 時不停止診斷：改用本 step 開頭 `gh issue view` 讀到的 labels 與本文，照上面那張表與這裡的前三列判讀（本文 meeting 仍要過採信判斷），並在 `### Root Cause / Analysis` 寫一句「type 訊號的區塊讀不到這張 issue，label 與本文是人工判讀的」 |
 
@@ -199,7 +199,9 @@ IDD type label 是封閉列舉：只有下表七個名稱是 type label，不得
 
 **`### Type` 那一行只寫採用的值**：可以在值後面加括號說明來源，但**不得以沒有採用的宣告開頭**——gate 只讀這一行開頭的字，寫成「meeting → feature（本文宣告 meeting，未採用）」會被讀成 meeting，等於把駁回的宣告又寫回去（#383 verify r6）。沒有採用的 meeting 寫在 `### Root Cause / Analysis`。
 
-**本文 meeting 的採信條件（#383 verify r5）**：`### Type` 寫 `meeting` 會讓 actionability gate 不評 Complexity 訊號，而 Diagnosis 是以維護者帳號貼出、通過作者過濾的。若照抄外部作者在本文寫的 `## Type: meeting`，作者改本文之後下一次 `/idd-all`（它每次都重跑本 skill）就能關掉 Complexity 訊號。所以本文的 `meeting` 只採信 issue 作者的 `author_association` 是 `OWNER`／`MEMBER`／`COLLABORATOR`（與受信任 Diagnosis 的過濾同一組）。type label 照舊信任：手動加 label 需要 triage 以上權限；issue form、template 或 workflow 自動加的 label 則是維護者事先設定的，等同維護者的意思。查不到 association 一律視同不受信任：不會因此寫出 meeting，但 type 改由內容推斷，可能得到 code 的 Complexity tier，unattended `/idd-all` 就會照 code 流程 implement（作者其實是維護者時，這是誤判；處理方式追蹤於 #397）。這條規則是本 skill 對模型的指示，不是程式強制；程式層的 backstop 也追蹤於 #397。
+**本文 meeting 的採信條件（#383 verify r5）**：`### Type` 寫 `meeting` 會讓 actionability gate 不評 Complexity 訊號，而 Diagnosis 是以維護者帳號貼出、通過作者過濾的。若照抄外部作者在本文寫的 `## Type: meeting`，作者改本文之後下一次 `/idd-all`（它每次都重跑本 skill）就能關掉 Complexity 訊號。所以本文的 `meeting` 只採信 issue 作者的 `author_association` 是 `OWNER`／`MEMBER`／`COLLABORATOR`（與受信任 Diagnosis 的過濾同一組）。type label 照舊信任：手動加 label 需要 triage 以上權限；issue form、template 或 workflow 自動加的 label 則是維護者事先設定的，等同維護者的意思。這條規則是本 skill 對模型的指示，不是程式強制。
+
+**查不到作者身分時停下（#397）**：一次 API 失敗若改由內容推斷 type，可能得到 code 的 Complexity tier，unattended `/idd-all` 就會把維護者的會議 issue 照 code 流程 implement。所以查詢失敗（或回答裡沒有這個欄位）時隔兩秒再查一次，只再一次；仍然查不到，而本文宣告 meeting、沒有 type label 蓋過它（`RESOLVED=body-meeting`）時，區塊印出 `Diagnose stopped: author lookup — …` 並以 1 結束。這時**停止本 skill**：不貼 Diagnosis、不跑後面任何一步（包含 phase 更新），回報的最後一行就是那一行；batch 模式把這一張標 `aborted`，繼續下一張。attended 與 unattended 都一樣，不提問。本文沒有宣告 meeting 的 issue 用不到這個結果，照常診斷。區塊連 issue 都讀不到、印出 `type signals: unavailable` 時由你判斷：前面的 Type 訊號區塊印過 `RESOLVED=body-meeting`，或你讀到的本文 `## Type` 是 `meeting` 而沒有 type label，就照同樣的方式停下，自己印那一行。
 
 ```bash
 # issue 號進 REST path 前先驗型；不是數字就不查、視同不受信任——不中止 diagnose（r6 #18：只有本文宣告 meeting 時才用得到這個結果）
@@ -207,11 +209,26 @@ IDD type label 是封閉列舉：只有下表七個名稱是 type label，不得
 ISSUE_AUTHOR_ASSOC=""; ISSUE_NUM="${NUMBER#\#}"
 case "$ISSUE_NUM" in
   ''|*[!0-9]*) ;;
-  *) ISSUE_AUTHOR_ASSOC=$(gh api "repos/$GITHUB_REPO/issues/$ISSUE_NUM" --jq '.author_association // ""' 2>/dev/null) || ISSUE_AUTHOR_ASSOC="" ;;
+  *) for LOOKUP in 1 2; do   # #397: 失敗或沒有這個欄位時再查一次，只再一次
+       ISSUE_AUTHOR_ASSOC=$(gh api "repos/$GITHUB_REPO/issues/$ISSUE_NUM" --jq '.author_association // ""' 2>/dev/null) || ISSUE_AUTHOR_ASSOC=""
+       if [ -n "$ISSUE_AUTHOR_ASSOC" ]; then break; fi
+       if [ "$LOOKUP" = 1 ]; then sleep 2; fi
+     done ;;
 esac
 case "$ISSUE_AUTHOR_ASSOC" in OWNER|MEMBER|COLLABORATOR) BODY_MEETING_TRUSTED=yes ;; *) BODY_MEETING_TRUSTED=no ;; esac
 # 行首帶 issue 號：batch 模式逐張跑時，不得把上一張的判定套到下一張（r6 #22）
 printf '#%s issue author association: %s → BODY_MEETING_TRUSTED=%s\n' "$ISSUE_NUM" "${ISSUE_AUTHOR_ASSOC:-unknown}" "$BODY_MEETING_TRUSTED"
+# #397: 兩次都查不到時，只有本文宣告 meeting、沒有 type label 蓋過它的 issue 才停；其他 issue 用不到這個結果
+if [ -z "$ISSUE_AUTHOR_ASSOC" ]; then
+  TS_LINE=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/issue-labels.py" type-signals --repo "$GITHUB_REPO" --issue "$ISSUE_NUM" 2>/dev/null) || TS_LINE=""
+  case "$TS_LINE" in
+    *" RESOLVED=body-meeting")
+      printf 'Diagnose stopped: author lookup — #%s declares meeting in its body, and two lookups did not say who its author is; no Diagnosis was written. Run /idd-diagnose #%s again, or a maintainer adds the meeting label.\n' "$ISSUE_NUM" "$ISSUE_NUM"
+      exit 1 ;;
+    *" RESOLVED="*) ;;
+    *) printf 'type signals: unavailable — check by hand whether the body declares meeting (#397)\n' ;;
+  esac
+fi
 ```
 
 ### Step 1.5: 下載 Attachment(強制)

@@ -51,6 +51,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that breaks lines there saw a `gate #77:` line at column 0, an early `>>>raw` and text after the block. The helper now
   shows each of the three as `␤`; Chinese and every other character are unchanged. In the rows of `/idd-list` the
   text of someone else now stands in double quotes. Change `idd-371-line-separators-in-raw-text`.
+- **One failed request no longer turns a maintainer's meeting issue into code work (#397).** `/idd-diagnose` looks up who
+  opened an issue whose body says `## Type: meeting`; when the lookup failed it guessed a type from the content, and an
+  unattended `/idd-all` could then implement and merge it. It now asks once more, and when there is still no answer it
+  stops with `Diagnose stopped: author lookup — …` and writes no Diagnosis. `/idd-all` ends the run of that issue there and
+  does not route on an older Diagnosis. Issues that do not declare a meeting are diagnosed as before. Change
+  `idd-397-author-lookup-fails-stops-diagnose`.
 - **A probe of the cross-model seat that runs out of time no longer stops the run (#877).** When `codex-call` ended by
   itself in the moment its time was up, macOS refused the signal that ends it and `close-stage.py init` failed with
   `PermissionError`, so `/idd-all` stopped before it had begun; `verify-round.py probe` failed the same way. The answer is

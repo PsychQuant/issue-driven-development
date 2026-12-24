@@ -1431,8 +1431,27 @@ ID_="$SKILLS/idd-diagnose/SKILL.md"
 block_after_in() { awk -v h="$1" 'index($0, h) == 1 { f = 1; next } f && /^```bash$/ { inb = 1; next } inb && /^```$/ { exit } inb { print }' "$2"; }
 DG_SRC=$(block_after_in '**本文 meeting 的採信條件' "$ID_")
 assert_true "idd-diagnose: the body-meeting trust block is extractable" "[ -n \"\$DG_SRC\" ]"
-dg_run() {   # $1 = issue number, $2 = author_association the stubbed gh returns (FAIL = the lookup fails)
-  ( NUMBER="$1" GITHUB_REPO=o/r DGA="$2" bash -c 'gh() { [ "$DGA" = FAIL ] && return 1; echo "$DGA"; }'$'\n'"$DG_SRC" 2>&1 )
+# gh is a program here, because the block's second question goes through scripts/issue-labels.py. It answers the author
+# lookup from the words of DGA, one word a call (FAIL = the call fails, NULL = an answer without the field; the last word
+# repeats), and the read of the issue from DG_ISSUE (empty = it fails). Every author lookup leaves a line in DG_LOG.
+DG_DIR=$(mktemp -d "${TMPDIR:-/tmp}/idd-dg.XXXXXX"); DG_LOG="$DG_DIR/log"; mkdir "$DG_DIR/bin"
+cat > "$DG_DIR/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+case "$*" in
+  *author_association*)
+    echo x >> "$DG_LOG"; at=$(grep -c x "$DG_LOG"); set -- $DGA; [ "$at" -le $# ] || at=$#
+    [ "$at" -eq 0 ] || shift $((at - 1))
+    case "${1:-}" in FAIL) echo "gh: HTTP 502" >&2; exit 1 ;; NULL) echo ;; *) echo "${1:-}" ;; esac ;;
+  *) [ -n "$DG_ISSUE" ] || { echo "gh: HTTP 502" >&2; exit 1; }; printf '%s\n' "$DG_ISSUE" ;;
+esac
+STUB
+printf '#!/usr/bin/env bash\necho "sleep $*" >> "$DG_LOG.sleep"\n' > "$DG_DIR/bin/sleep"
+chmod +x "$DG_DIR/bin/gh" "$DG_DIR/bin/sleep"
+DG_PLAIN='{"labels":[],"body":"no type here"}'
+dg_run() {   # $1 = issue number, $2 = what the author lookups answer, $3 = the issue as JSON (default: no type declared)
+  : > "$DG_LOG"; : > "$DG_LOG.sleep"
+  ( export NUMBER="$1" GITHUB_REPO=o/r DGA="$2" DG_ISSUE="${3-$DG_PLAIN}" DG_LOG CLAUDE_PLUGIN_ROOT="$ROOT/plugins/issue-driven-dev" PATH="$DG_DIR/bin:$PATH"
+    bash -c "$DG_SRC" 2>&1 )
 }
 # spectra-scenario: meeting-issue-type / an outside author's body declaration is not adopted
 for a_ in OWNER MEMBER COLLABORATOR; do
@@ -1442,20 +1461,53 @@ for a_ in NONE CONTRIBUTOR FIRST_TIME_CONTRIBUTOR FIRST_TIMER MANNEQUIN ''; do
   assert_grep "idd-diagnose (run): a '${a_:-empty}' author's body meeting is not adopted" 'BODY_MEETING_TRUSTED=no' "$(dg_run 7 "$a_")"
 done
 out=$(dg_run 7 FAIL); rc=$?
-assert_eq "idd-diagnose (run): a failed association lookup does not stop diagnosis" "0" "$rc"
+assert_eq "idd-diagnose (run): a failed association lookup does not stop the diagnosis of an issue that declares no meeting" "0" "$rc"
 assert_grep "idd-diagnose (run): ... and is not trusted (fail-safe)" 'unknown → BODY_MEETING_TRUSTED=no' "$out"
+# #397: an author the lookup cannot name, on an issue whose body says meeting. Going on would infer a type from the
+# content, and an unattended /idd-all would implement a deliberation issue because of one API error.
+# spectra-scenario: meeting-issue-type / the author of a declared meeting cannot be read / what a failed author lookup does
+MB_='{"labels":[],"body":"## Type\nmeeting\n"}'
+out=$(dg_run 7 "FAIL FAIL" "$MB_"); rc=$?
+assert_eq "idd-diagnose (run, #397): two failed lookups on a declared meeting stop" "1" "$rc"
+assert_eq "idd-diagnose (run, #397): ... after exactly two lookups" "2" "$(grep -c x "$DG_LOG")"
+assert_eq "idd-diagnose (run, #397): ... with one wait between them" "1" "$(grep -c sleep "$DG_LOG.sleep")"
+assert_grep "idd-diagnose (run, #397): ... and the last line says so, with the issue" 'Diagnose stopped: author lookup — #7 ' "$(printf '%s\n' "$out" | tail -n 1)"
+out=$(dg_run 7 "NULL NULL" "$MB_"); rc=$?
+assert_eq "idd-diagnose (run, #397): an answer without the field is no answer: it stops too" "1" "$rc"
+out=$(dg_run 7 "FAIL MEMBER" "$MB_"); rc=$?
+assert_eq "idd-diagnose (run, #397): the second lookup succeeds: it goes on" "0" "$rc"
+assert_grep "idd-diagnose (run, #397): ... with the answer of the second" 'MEMBER → BODY_MEETING_TRUSTED=yes' "$out"
+out=$(dg_run 7 "FAIL NONE" "$MB_"); rc=$?
+assert_eq "idd-diagnose (run, #397): the second lookup names an outside author: it goes on" "0|1" "$rc|$(printf '%s\n' "$out" | grep -c 'NONE → BODY_MEETING_TRUSTED=no')"
+out=$(dg_run 7 "NONE" "$MB_"); rc=$?
+assert_eq "idd-diagnose (run, #397): an outside author is an answer: one lookup, no stop" "0|1" "$rc|$(grep -c x "$DG_LOG")"
+out=$(dg_run 7 "FAIL FAIL" '{"labels":[{"name":"bug"}],"body":"## Type\nmeeting\n"}'); rc=$?
+assert_eq "idd-diagnose (run, #397): a type label decides, so the author is not needed: no stop" "0" "$rc"
+out=$(dg_run 7 "FAIL FAIL" '{"labels":[{"name":"bug"},{"name":"meeting"}],"body":"## Type\nmeeting\n"}'); rc=$?
+assert_eq "idd-diagnose (run, #397): two type labels count as none: it stops" "1" "$rc"
+out=$(dg_run 7 "FAIL FAIL" ""); rc=$?
+assert_eq "idd-diagnose (run, #397): the issue cannot be read either: the block cannot tell and does not stop by itself" "0" "$rc"
+assert_grep "idd-diagnose (run, #397): ... but says what to check" 'type signals: unavailable' "$out"
+assert_output_grep "idd-diagnose (#397): the skill says that the stop writes no Diagnosis" '不貼 Diagnosis、不跑後面任何一步' "$ID_"
+assert_output_grep "idd-diagnose (#397): ... and covers the case the block cannot tell" '印出 `type signals: unavailable` 時由你判斷' "$ID_"
+IA_P2=$(awk '/^### Phase 2: Diagnose/ { f = 1 } /^### Phase 3/ { f = 0 } f' "$SKILLS/idd-all/SKILL.md")
+assert_grep "idd-all (#397): Phase 2 knows the stop of idd-diagnose" 'Diagnose stopped:' "$IA_P2"
+assert_grep "idd-all (#397): ... ends the run and does not route on an older Diagnosis" '不跑下面的 gate，也不讀 issue 上原有的 Diagnosis' "$IA_P2"
+assert_true "idd-all (#397): ... and says so before the gate block" \
+  "[ \"\$(printf '%s\n' \"\$IA_P2\" | grep -n -m1 'Diagnose stopped:' | cut -d: -f1)\" -lt \"\$(printf '%s\n' \"\$IA_P2\" | grep -n -m1 'idd_actionability_verdict' | cut -d: -f1)\" ]"
 out=$( NUMBER='7/../x' GITHUB_REPO=o/r bash -c 'gh() { echo GH-CALLED; echo OWNER; }'$'\n'"$DG_SRC" 2>&1 ); rc=$?
 assert_eq "idd-diagnose (run): a non-numeric issue number does not stop diagnosis (r6 #18)" "0" "$rc"
 assert_grep "idd-diagnose (run): ... it is not trusted" 'BODY_MEETING_TRUSTED=no' "$out"
 refute_grep "idd-diagnose (run): ... and no gh call is made" 'GH-CALLED' "$out"
 assert_eq "idd-diagnose (run): the trust line names its issue (r6 #22)" "#7 issue author association: OWNER → BODY_MEETING_TRUSTED=yes" "$(dg_run 7 OWNER)"
 assert_eq "idd-diagnose (run): an issue number written as #7 is still looked up (PR #398 review)" "#7 issue author association: OWNER → BODY_MEETING_TRUSTED=yes" "$(dg_run '#7' OWNER)"
+rm -rf -- "$DG_DIR"
 assert_output_grep "idd-diagnose: a body meeting needs BODY_MEETING_TRUSTED=yes" '只有下方採信判斷印出 `BODY_MEETING_TRUSTED=yes` 才採用' "$ID_"
 assert_output_grep "idd-diagnose: inference never yields meeting"               '推斷永遠不得產生 `meeting`' "$ID_"
 refute_output_grep "idd-diagnose: no bare 'default non-meeting' that inference could override" '依內容推斷，**預設非 meeting**' "$ID_"
 assert_output_grep "idd-diagnose: the ### Type line never starts with a rejected declaration (r6 #19)" '**`### Type` 那一行只寫採用的值**' "$ID_"
 assert_output_grep "idd-diagnose: two or more IDD type labels count as none (r6 #21)" '**兩個以上**（例如維護者在既有的 `bug` 上又加了 `meeting`）視同沒有 type label' "$ID_"
-assert_output_grep "idd-diagnose: a failed lookup gets its own sentence (r6 #4)" '本文宣告 meeting，但查不到 issue 作者的 association' "$ID_"
+refute_output_grep "idd-diagnose: a failed lookup no longer goes on with a sentence in the Diagnosis (#397)" '本文宣告 meeting，但查不到 issue 作者的 association' "$ID_"
 
 # ── #445: a verify round that failed does not hold the next fix round ────────
 # spec-example: actionability-gate / what idd-update writes after a verify that failed
