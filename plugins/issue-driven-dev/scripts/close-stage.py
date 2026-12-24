@@ -50,7 +50,7 @@ Subcommands
         the command it would run now since this run began (#659); only in remote mode (exit 10)
         does it wait for the PR's remote checks: --ci-timeout, else ci.remote_wait_seconds as the gate reads it, else
         an hour (#811). When every remote check that did not pass is a job that GitHub never started (#888), and no earlier
-        run of a check that has not passed failed on this commit, the remote checks say nothing about the commit: with a
+        run of a check that has not passed, and no other job with the name of one that passed, failed on this commit, the remote checks say nothing about the commit: with a
         ci.command the local CI gate runs in their place (--mode local) and decides, and without one the stage stops and
         says how to run them again; nothing is recorded against the commit. A commit that failed the CI guardrail is
         checked again only with --retry yes, which a person asks for (#517).
@@ -2045,8 +2045,10 @@ def sort_failed(repo, sha, checks, known, seen):
     newest run of each check, and that run can hide the failure somebody ran the job again for. So a check that has
     neither passed nor is running now counts as failed when an earlier run of it on this commit failed
     (ghread.earlier_failures), when this stage itself recorded that it failed (`seen`: the results of the earlier
-    failures of the commit), and, for a job that never started, when the earlier runs cannot be read. `known` keeps what
-    was read, so that a wait asks GitHub once for each state of the checks."""
+    failures of the commit), and, for a job that never started, when the earlier runs cannot be read. A check that passed
+    can hide another job of the same name: a run of that name that failed or never started counts, unless the pass is shown
+    to be of the same job run again (ghread.not_cleared). `known` keeps what was read, so that a wait asks GitHub once for
+    each state of the checks."""
     ran, idle = [], []
     for c in checks:
         if c.get("bucket") in ("fail", "cancel"):
@@ -2058,25 +2060,25 @@ def sort_failed(repo, sha, checks, known, seen):
     if not idle:
         return ran, [], []
     names = {str(c.get("name")) for c in checks}
-    # Set aside: a name whose newest run passed (every one of them, when two workflows use the name), and one that is
-    # still running, which is judged when it ends.
-    aside = (names - {str(c.get("name")) for c in checks if c.get("bucket") != "pass"}) \
-        | {str(c.get("name")) for c in checks if c.get("bucket") == "pending"}
+    # Judged apart: a name of which everything listed passed, and one that is still running, which is judged when it ends.
+    passed = names - {str(c.get("name")) for c in checks if c.get("bucket") != "pass"}
+    running = {str(c.get("name")) for c in checks if c.get("bucket") == "pending"}
     state = tuple(sorted(tuple(str(c.get(k)) for k in ("name", "bucket", "link")) for c in checks))
-    earlier, going = known.get(state) or (None, [])
+    earlier, going, hidden = known.get(state) or (None, [], [])
     if earlier is None:
         try:
-            earlier, going = earlier_failures(repo, sha, aside, [job for _, _, _, job in idle], known)
+            earlier, going, hidden = earlier_failures(repo, sha, passed, running, [job for _, _, _, job in idle], known)
             if not going:   # with one still going this is not the last word: read again at the next look
-                known[state] = (earlier, going)
+                known[state] = (earlier, going, hidden)
         except Stop:
             earlier = dict.fromkeys((name for name, _, _, _ in idle), "")
-    for name in names - aside:
+    for name in names - passed - running:
         if any(re.search(rf"(?:^failed: |, ){re.escape(name)}(?:, | \(|$)", text) for text in seen):
             earlier.setdefault(name, "a failure that this run recorded")
-    ran += [f"{name} (an earlier run of it ended with {ended})" if ended else f"{name} (its earlier runs cannot be read)"
+    ran += [f"{name} ({'another run of that name' if name in passed else 'an earlier run of it'} ended with {ended})" if ended
+            else f"{name} (its earlier runs cannot be read)"
             for name, ended in sorted(earlier.items()) if name not in ran]
-    return ran, [i for i in idle if i[0] not in earlier], going
+    return ran, [i for i in idle + hidden if i[0] not in earlier], going
 
 
 def unknown_state(checks):
@@ -2480,11 +2482,11 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False, a
 
     def ci_check():
         if ci_guardrail(cwd, sha, st) == "pass":
-            return "pass", "local CI passed", False
+            return "pass", "local CI passed", []
         text, idle = wait_for_checks(repo, pr["number"], sha, expects_pr_checks(cwd, sha, default), remote_wait(cwd, timeout), grace, seen())
         if idle:   # #888: GitHub says nothing about the commit
-            return "pass", local_instead(cwd, repo, sha, st, text, idle), True
-        return "remote", text, False
+            return "pass", local_instead(cwd, repo, sha, st, text, idle), idle
+        return "remote", text, []
     local, ci, instead = ci_step(cwd, n, st, sha, retry, partial, ci_check)
 
     refs = gh_json(["pr", "view", str(pr["number"]), "--repo", repo, "--json", "closingIssuesReferences"],
@@ -2531,6 +2533,9 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False, a
     remote, again_first = {}, ""
     if local == "pass":
         failed, pending, changed, idle = remote_checks_once(repo, pr["number"], sha, seen())
+        again = [name for name, _, _, job in instead if job not in [i[3] for i in idle]]
+        if again and not changed:   # run again since: a job that needs one of them can still read as skipped, before its own new run is there
+            changed = "did not start then, and reads otherwise now: " + ", ".join(dict.fromkeys(again))
         if instead and changed:   # #888: run again on GitHub while the local gate ran; the next run of the stage reads the result
             partial["rerun"] = "anytime"
             raise Stop(f"guardrail 2 (CI checks) — {ci}, but the remote checks have changed since ({changed}) — not merging")

@@ -2596,13 +2596,20 @@ A failed or cancelled check that `gh pr checks` lists SHALL count as never start
 
 In every other case, including an answer that cannot be read, the check SHALL count as failed. A short duration and a cancellation SHALL NOT be evidence. Of the annotation only plain words of that sentence SHALL be passed on.
 
-`gh pr checks` lists only the newest run of each check, so a job that failed, was run again and then never started reads as never started alone. When a check never started, the close stage SHALL therefore read every check run of the commit (`repos/<repo>/commits/<sha>/check-runs` with `filter=all`, every page). A check whose newest run neither passed nor is still running, one that is skipped now or not listed any more included, SHALL count as failed when any of these holds (a closed list):
+`gh pr checks` lists one run of each check, the newest, so a job that failed, was run again and then never started reads as never started alone. When a check never started, the close stage SHALL therefore read every check run of the commit (`repos/<repo>/commits/<sha>/check-runs` with `filter=all`, every page). A check whose newest run neither passed nor is still running, one that is skipped now or not listed any more included, SHALL count as failed when any of these holds (a closed list):
 
 1. a check run of its name on this commit ended in any way other than `success`, `skipped` or `neutral`, and is not itself one that GitHub never started by the list above;
 2. the run state records that the close stage of this run saw it fail on this commit (`ci_failures`);
 3. it never started, and the list of the check runs cannot be read whole (a page fails, the number of runs is not the number GitHub gives, or the run of the check is not in it).
 
-An earlier run that has not ended SHALL be waited for like a pending check. A check whose newest run passed is judged by that run, as before.
+An earlier run that has not ended SHALL be waited for like a pending check.
+
+A name does not say which job it is: two jobs of a workflow, the jobs of a matrix and two workflow files can share one, and `gh pr checks` lists one entry for each name, workflow name and event. So for a check whose listed runs all passed, every other check run of its name on this commit SHALL be judged as well, unless a pass clears it. A pass clears a run only when the API shows that the same job was run again, by all of these (a closed list):
+
+1. in the newest attempt of a workflow run (`run_attempt` of `actions/jobs/<id>`) every job of the name ended in `success`, and they are at least as many as in the attempt of the run to clear;
+2. that attempt is a later one of the same workflow run, or belongs to another workflow run of the same workflow, event and branch with a higher number (`workflow_id`, `event`, `head_branch` and `run_number` of `actions/runs/<id>`).
+
+What cannot be read clears nothing. A run that no pass clears SHALL count as failed when it ended in any way other than `success`, `skipped` or `neutral`, as never started when GitHub never started it by the list above, and as pending when it has not ended. All this is read only when a listed check never started; without one the list of `gh pr checks` decides, as before.
 
 A job that needs one that never started is skipped, and GitHub does not say whether a job was skipped for that or by its own condition. The skipped checks of the workflow runs of the jobs that never started (and those whose link names no workflow run) SHALL be named with them, as skipped and perhaps because of that; they SHALL NOT count as failed for being skipped.
 
@@ -2610,7 +2617,7 @@ In remote mode (the gate exits 10):
 
 - one check that counts as failed SHALL stop the close stage as before, and the reason SHALL name the failed checks and, apart from them, the ones that never started;
 - when every check that did not pass never started, the close stage SHALL wait for the other checks as for a set without failures. It SHALL then ask the gate for local mode (`--mode local`, capability `local-ci-gate`). With a configured command the gate SHALL run on the same commit and its exit code decides: 0 passes the guardrail, anything else stops the close stage. A pass that the gate stored for this commit on an earlier try of this run SHALL count in place of running it (requirement "The close stage accepts the gate's stored pass for the same commit and command" of `local-ci-gate`). The result SHALL say in `ci` which checks did not start, with the reason, and that the local gate decided. Without a command the close stage SHALL stop, and the reason SHALL hold what GitHub says, the command that runs the jobs again, that a reason such as a failed payment has to be put right first, and how to set `ci.command`;
-- right before a merge that rests on that local gate the remote checks SHALL be read once more, and the close stage SHALL NOT merge when a check counts as failed, is pending or is in a state it does not know, or when the checks cannot be read or none is reported any more. The stage can then run again (`rerun` is `anytime`) and decides by what it reads;
+- right before a merge that rests on that local gate the remote checks SHALL be read once more, and the close stage SHALL NOT merge when a check counts as failed, is pending or is in a state it does not know, when a job that had not started is not among the jobs that did not start any more (it was run again, whatever came of it: a job that needs it can still read as skipped before its own new run is there), or when the checks cannot be read or none is reported any more. The stage can then run again (`rerun` is `anytime`) and decides by what it reads;
 - when GitHub refuses a merge that rests on that local gate, the reason SHALL hold the command that runs the jobs again, because a rule of the branch can require those checks.
 
 A stop because checks never started SHALL NOT be recorded as a CI failure of the commit. `idd-all` SHALL NOT run a job on GitHub again by itself.
@@ -2645,7 +2652,8 @@ In local mode the remote checks do not decide; an entry of `remote_ci_failed` fo
 | `bash32` cancelled by a person, or for a newer run | set | stopped: failed `bash32` | `person` |
 | `bash32` with no step, its annotations cannot be read | set | stopped: failed `bash32` | `person` |
 | `bash32` took two seconds, and its link is no job | set | stopped: failed `bash32` | `person` |
-| `bash32` never started, the gate passes, `bash32` was run again meanwhile and failed | set | stopped: the remote checks have changed | `anytime` |
+| `bash32` never started, the gate passes, `bash32` was run again meanwhile and failed, passed, or never started again | set | stopped: the remote checks have changed | `anytime` |
+| `setup` never started, the gate passes, `setup` was run again meanwhile and passed, `tests`, which needs it, still reads as skipped | set | stopped: the remote checks have changed | `anytime` |
 
 #### Scenario: A rerun that never started hides a failure
 
@@ -2661,11 +2669,34 @@ In local mode the remote checks do not decide; an entry of `remote_ci_failed` fo
 | `bash32` failed, timed out, or was cancelled by a person | `bash32` never started | stopped: failed `bash32` |
 | `bash32` never started, or passed, or was skipped | `bash32` never started | merged |
 | `deploy` failed | `bash32` never started, `deploy` skipped or not listed | stopped: failed `deploy` |
-| `suites` failed | `bash32` never started, `suites` passed | merged |
+| `suites` failed | `bash32` never started, `suites` passed in a later attempt of the same workflow run | merged |
 | `suites` failed | `bash32` never started, `suites` still running | waits for `suites`, whose new run decides |
 | `bash32` still running | `bash32` never started | waits; stopped at the time limit, `rerun` is `anytime` |
 | none listed, and this run recorded `failed: bash32` for the commit | `bash32` never started, `--retry yes` | stopped: failed `bash32` |
 | the list cannot be read whole | `bash32` never started | stopped: failed `bash32` |
+
+#### Scenario: A pass hides a job of the same name
+
+- **GIVEN** two jobs named `build` in one workflow run, of which one failed and the other, started later, passed, so `gh pr checks` lists only the pass
+- **AND** `bash32` never started
+- **WHEN** the close stage runs the CI guardrail
+- **THEN** it stops with `failed: build`, says that another run of that name failed, and does not run the local CI gate
+
+##### Example: what a pass of the same name clears
+
+`bash32` never started, `gh pr checks` lists `build` as passed, and `ci.command` is set and passes.
+
+| Other check runs of the name `build` | Close stage |
+| --- | --- |
+| failed, in the same attempt as the pass or in a later one | stopped: failed `build` |
+| failed, and the pass is of a later attempt of the same workflow run | merged |
+| two failed, and in the later attempt one passed and the other failed, was skipped or is not there | stopped: failed `build` |
+| two failed, and both passed in the later attempt | merged |
+| failed, in an older run of the same workflow, event and branch | merged |
+| failed, in a newer run of the workflow, or in a run of another workflow, event or branch | stopped: failed `build` |
+| failed, and one of the two jobs, or their workflow runs, cannot be read | stopped: failed `build` |
+| never started, in the same attempt as the pass | merged; `ci` names `build` as not started too |
+| still running | waits; stopped at the time limit |
 
 #### Scenario: The branch requires a check that never started
 
