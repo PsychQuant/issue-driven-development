@@ -1484,7 +1484,7 @@ assert_true "idd-diagnose: the body-meeting trust block is extractable" "[ -n \"
 # gh is a program here, because the block's second question goes through scripts/issue-labels.py. It answers the author
 # lookup from the words of DGA, one word a call (FAIL = the call fails, NULL = an answer without the field; the last word
 # repeats), and the read of the issue from DG_ISSUE (empty = it fails). Every author lookup leaves a line in DG_LOG.
-DG_DIR=$(mktemp -d "${TMPDIR:-/tmp}/idd-dg.XXXXXX"); DG_LOG="$DG_DIR/log"; mkdir "$DG_DIR/bin"
+DG_DIR=$(mktemp -d "${TMPDIR:-/tmp}/idd-dg.XXXXXX") || exit 1; DG_LOG="$DG_DIR/log"; mkdir "$DG_DIR/bin"
 cat > "$DG_DIR/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 case "$*" in
