@@ -1850,7 +1850,7 @@ DEFAULT_BRANCH=$(gh api "repos/$GITHUB_REPO" --jq .default_branch) && [ -n "$DEF
   && bash "${CLAUDE_PLUGIN_ROOT}/scripts/catch-up.sh" --cwd "$CWD" --issue "$N" --default "$DEFAULT_BRANCH"; echo "→ catch-up exited $?"
 ```
 
-`merged`：下面多了 `→ Changelog: …`（#897：期間發布了新版，分支的條目落進已發布的版本段落）時，先把它點名的條目移回 `[Unreleased]` 並 commit（訊息帶 `(#N)`），條目本來就屬於那個版本時不動。然後對新的 HEAD 跑一次 CI 閘門（`bash "${CLAUDE_PLUGIN_ROOT}/scripts/idd-ci-gate.sh" run --commit <HEAD> --cwd "$CWD"`），沒過（結束碼 1）就先修再 verify，其他結束碼照常往下，由 Phase 4.5 處理。`current`、`skipped`：照常 verify。`conflict`：照常 verify、開 PR，那一行寫進報告（close stage 不會合併落後的 branch）。以 4 結束才停下：合併做到一半、收不回來。其他結束碼照常 verify。
+`merged`：下面多了 `→ Changelog: …`（#897：期間發布了新版，分支的條目落進已發布的版本段落）時，先把它點名的條目移回 `[Unreleased]` 並 commit（訊息帶 `(#N)`），條目本來就屬於那個版本時不動；它寫出一段行號（`lines a-b`）時，裡面也可能有分支只改過字的舊條目，那些留在原處。然後對新的 HEAD 跑一次 CI 閘門（`bash "${CLAUDE_PLUGIN_ROOT}/scripts/idd-ci-gate.sh" run --commit <HEAD> --cwd "$CWD"`），沒過（結束碼 1）就先修再 verify，其他結束碼照常往下，由 Phase 4.5 處理。`current`、`skipped`：照常 verify。`conflict`：照常 verify、開 PR，那一行寫進報告（close stage 不會合併落後的 branch）。以 4 結束才停下：合併做到一半、收不回來。其他結束碼照常 verify。
 
 Args 構造同樣依 `INTERACTION` 軸條件化(Task 4.3, Requirement: "Attended interaction permits sub-skill questions"):
 

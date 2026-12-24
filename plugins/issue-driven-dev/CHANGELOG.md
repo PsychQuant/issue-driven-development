@@ -38,7 +38,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`/idd-all` says when a merge of the default branch put the issue's changelog entry below a released version (#897).**
   When a new version is released while a branch is open, git merges the entry of the branch into the section of that
   version, without a conflict. After such a merge `catch-up.sh` prints one more line, `→ Changelog: <path> line <n> is
-  below [<version>]`, for each `CHANGELOG.md` it finds this in, and the run moves the entry back to `[Unreleased]` before
+  below [<version>]`, for each `CHANGELOG.md` it finds this in, with every such place, and all the lines of a place where the
+  branch also corrected text. The run moves the entry back to `[Unreleased]` before
   the CI gate and the verify round. The script itself moves nothing. Change `idd-897-changelog-released-section`.
 
 ### Fixed

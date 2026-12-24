@@ -16,7 +16,8 @@
 #              git could not fetch or merge (its reason is on stderr), or a file that is here and not tracked stands
 #              where the default branch tracks one; the branch is as it was
 # After `merged`, one more line for each CHANGELOG.md where what the branch added is now below a version that the default
-# branch has released (#897): `→ Changelog: <path> line <n> is below [<version>] — …`. A release turned [Unreleased] into
+# branch has released (#897): `→ Changelog: <path> line <n> is below [<version>] — …`, with every such place, and
+# `lines <n>-<m> are below` where the branch replaced lines and added some in one place. A release turned [Unreleased] into
 # that version while the branch was open, and git merges such an entry without a conflict. It is advice: nothing is moved.
 # Exit: 0 for each of them — a run goes on to its verify round in any case · 2 usage · 4 a merge that failed could not
 # be taken back: stop, the working tree holds a half-made merge
@@ -35,8 +36,9 @@ case "$N" in ''|*[!0-9]*) echo "catch-up: --issue '$N' is not a number" >&2; exi
 CWD_ARG=$(git -C "$CWD_ARG" rev-parse --show-toplevel) || { echo "catch-up: --cwd is not a git working tree" >&2; exit 2; }
 g() { git -C "$CWD_ARG" "$@"; }
 say() { printf '→ Catch up: %s\n' "$*"; exit 0; }
-# #897: the first line with text that the merged file has over $NEW's and that stands below a version heading $NEW has too.
-# A hunk that adds no more lines than it takes away is a correction, not an entry. Where git or awk fails, no line.
+# #897: where the merged file has lines with text over $NEW's below a version heading $NEW has too. A hunk that adds no more
+# lines than it takes away is a correction, not an entry. One that only adds is named by its first line. One that also takes
+# lines away is named with all of its lines: git does not say which of them are the entry. Where git or awk fails, no line.
 changelog_note() {
   local f at
   while IFS= read -r -d '' f; do
@@ -44,14 +46,19 @@ changelog_note() {
       part == 1 { if ($0 ~ /^## +\[?v?[0-9]/) released[$0] = 1; next }
       part == 2 { if ($0 !~ /^@@ /) next
                   was = split($2, a, ",") > 1 ? a[2] + 0 : 1; now = split($3, b, ",") > 1 ? b[2] + 0 : 1
-                  if (now > was) for (i = 0; i < now; i++) added[substr(b[1], 2) + i] = 1
+                  if (now > was) for (i = 0; i < now; i++) added[substr(b[1], 2) + i] = was ? "mixed " NR : NR
                   next }
       /^## / { head = $0 }
       (FNR in added) && /[^ \t\r]/ && (head in released) {
-        sub(/^## +\[?/, "", head); sub(/[^0-9A-Za-z.+_-].*/, "", head); print "line " FNR " is below [" head "]"; exit }
+        if (added[FNR] head != place) { place = added[FNR] head; n++; from[n] = FNR; mixed[n] = added[FNR] ~ /^mixed/
+          ver[n] = head; sub(/^## +\[?/, "", ver[n]); sub(/[^0-9A-Za-z.+_-].*/, "", ver[n]) }
+        last[n] = FNR }
+      END { for (i = 1; i <= n; i++) { many = mixed[i] && last[i] > from[i]; any = any || many
+              printf "%s%s below [%s]", (i > 1 ? ", " : ""), many ? "lines " from[i] "-" last[i] " are" : "line " from[i] " is", ver[i] }
+            if (n) print (any ? " (a range can also hold text this branch only corrected)" : "") }
     ' part=1 <(g show "$NEW:$f") part=2 <(g diff --no-color --no-ext-diff --no-textconv -U0 --inter-hunk-context=0 "$NEW" HEAD -- ":(top,literal)$f") \
       part=3 <(g show "HEAD:$f") 2>/dev/null)
-    [ -z "$at" ] || printf '→ Changelog: %s %s — git merged an entry of this branch below a released version. Unless it belongs to that version, move it back to [Unreleased] and commit before the verify round\n' "$f" "$at"
+    [ -z "$at" ] || printf '→ Changelog: %s %s — git merged what this branch added below a released version. Unless an entry belongs to that version, move it back to [Unreleased] and commit before the verify round\n' "$f" "$at"
   done < <(g diff --name-only --no-renames --diff-filter=M -z "$NEW" HEAD -- ':(top,glob)**/CHANGELOG.md')
 }
 

@@ -77,6 +77,15 @@ export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=diff.interHunkContext GIT_CONFIG_VALU
 logcase CHANGELOG.md '/^- old fix/{print "- old fix, corrected"; next} {print} /^- frist/{print "- new fix (#7)"}' release
 assert_grep "with diff.interHunkContext set: the line named is the one of the entry" "line 14 is below [0.2.0]" "$(note)"
 unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
+# a corrected line with the entry directly below it, or above it, is one hunk: git does not say which line is which
+logcase CHANGELOG.md '/^- old fix/{print "- old fix, corrected"; print "- new fix (#7)"; next} {print}' release
+assert_grep "an entry directly below a corrected one: the lines of both are named" "CHANGELOG.md lines 9-10 are below [0.3.0]" "$(note)"
+assert_grep "… and it says that a line of a range can be a correction" "a range can also hold text this branch only corrected" "$(note)"
+logcase CHANGELOG.md '/^- old fix/{print "- new fix (#7)"; print "- old fix, corrected"; next} {print}' release
+assert_grep "… directly above it: the same" "lines 9-10 are below [0.3.0]" "$(note)"
+# a correction that became longer above the entry: the entry is named too
+logcase CHANGELOG.md '/^- old fix/{print "- old fix,"; print "  corrected"; next} {print} /^- frist/{print ""; print "- new fix (#7)"}' release
+assert_grep "each place is named" "lines 9-10 are below [0.3.0], line 16 is below [0.2.0]" "$(note)"; assert_eq "… in one line" 1 "$(note | grep -c .)"
 while IFS='|' read -r name prog lands; do
   logcase CHANGELOG.md "$prog" "$lands"; assert_eq "$name: merged, no line about the changelog" "0|merged|" "$RC|$(word)|$(note)"
 done <<'ROWS'
