@@ -49,10 +49,11 @@ Subcommands
         (idd-ci-gate.sh) on the verified commit, unless the gate stored a pass for that commit and
         the command it would run now since this run began (#659); only in remote mode (exit 10)
         does it wait for the PR's remote checks: --ci-timeout, else ci.remote_wait_seconds as the gate reads it, else
-        an hour (#811). When every remote check that did not pass is a job that GitHub never started (#888), the remote checks
-        say nothing about the commit: with a ci.command the local CI gate runs in their place (--mode local) and decides, and
-        without one the stage stops and says how to run them again; nothing is recorded against the commit. A commit that
-        failed the CI guardrail is checked again only with --retry yes, which a person asks for (#517).
+        an hour (#811). When every remote check that did not pass is a job that GitHub never started (#888), and no earlier
+        run of a check that has not passed failed on this commit, the remote checks say nothing about the commit: with a
+        ci.command the local CI gate runs in their place (--mode local) and decides, and without one the stage stops and
+        says how to run them again; nothing is recorded against the commit. A commit that failed the CI guardrail is
+        checked again only with --retry yes, which a person asks for (#517).
         --accept-report ID --max-severity LOW|MEDIUM merges the round of that report because a person decided to (#641, accepted_gate): the newest Decision comment after it approves that report and commit with the
         line approval-line prints, no unattended run is going on, and only the
         rules listed there are set aside; the result (merged_by_decision) and the squash message say which; the result says in `rerun` whether the stage can run again by itself (anytime: the checks had
@@ -180,8 +181,8 @@ import reststate  # noqa: E402  scripts/lib/reststate.py — what the state of a
 import codexprobe  # noqa: E402  scripts/lib/codexprobe.py — can the cross-model seat run? (#629)
 import workflows  # noqa: E402  scripts/lib/workflows.py — does a push to the default branch publish?
 import rendered  # noqa: E402  scripts/lib/rendered.py
-from ghread import (CI_GATE, CI_GATE_RESULTS, GH, GIT, SLEEP, TEST, Stop, comment_hidden, gh_json, git, issue_comments, issue_view, iso,  # noqa: E402
-                    local_ci, never_started, now, gh_paginated, origin_mismatch, parse_iso, run_cmd, session_login, stored_ci_pass, ts, first_line, html_root)
+from ghread import (CI_GATE, CI_GATE_RESULTS, GH, GIT, JOB_LINK_RE, SLEEP, TEST, Stop, comment_hidden, gh_json, git, issue_comments, issue_view, iso,  # noqa: E402
+                    earlier_failures, local_ci, never_started_once, now, gh_paginated, origin_mismatch, parse_iso, run_cmd, session_login, stored_ci_pass, ts, first_line, html_root)
 from intent import (check_intent, check_premise, check_issue_authors, check_meeting, check_others,  # noqa: E402
                     check_pr_people, is_decision, issue_meta)
 from stopmode import MODES, answered_fix, decide, fix_key, waiting_rows  # noqa: E402  scripts/lib/stopmode.py — when the fix loop stops (#595)
@@ -2037,44 +2038,74 @@ def remote_wait(cwd, asked):
     return float(found[0]) if rc == 10 and len(found) == 1 else float(REMOTE_WAIT)
 
 
-def sort_failed(repo, sha, checks, known):
-    """The failed and cancelled checks of a list of `gh pr checks`, in two lists (#888): the names of those that count as
-    failed, and [name, what GitHub says, workflow run] of those whose job never started (ghread.never_started). `known`
-    keeps what was read about a job, so that a wait asks GitHub once for each."""
+def sort_failed(repo, sha, checks, known, seen):
+    """The failed and cancelled checks of a list of `gh pr checks`, in three lists (#888): those that count as failed;
+    [name, what GitHub says, workflow run, job] of those whose job never started (ghread.never_started); and the names
+    of which an earlier run is still going. A list with a job that never started is not taken at its word: it holds the
+    newest run of each check, and that run can hide the failure somebody ran the job again for. So a check that has
+    neither passed nor is running now counts as failed when an earlier run of it on this commit failed
+    (ghread.earlier_failures), when this stage itself recorded that it failed (`seen`: the results of the earlier
+    failures of the commit), and, for a job that never started, when the earlier runs cannot be read. `known` keeps what
+    was read, so that a wait asks GitHub once for each state of the checks."""
     ran, idle = [], []
     for c in checks:
-        if c.get("bucket") not in ("fail", "cancel"):
-            continue
-        key = tuple(str(c.get(k)) for k in ("name", "bucket", "link"))
-        if key not in known:
-            known[key] = never_started(repo, sha, c)
-        if known[key]:
-            idle.append([str(c.get("name")), *known[key]])
-        else:
-            ran.append(str(c.get("name")))
-    return ran, idle
+        if c.get("bucket") in ("fail", "cancel"):
+            why = never_started_once(repo, sha, c, known)
+            if why:
+                idle.append([str(c.get("name")), *why])
+            else:
+                ran.append(str(c.get("name")))
+    if not idle:
+        return ran, [], []
+    names = {str(c.get("name")) for c in checks}
+    # Set aside: a name whose newest run passed (every one of them, when two workflows use the name), and one that is
+    # still running, which is judged when it ends.
+    aside = (names - {str(c.get("name")) for c in checks if c.get("bucket") != "pass"}) \
+        | {str(c.get("name")) for c in checks if c.get("bucket") == "pending"}
+    state = tuple(sorted(tuple(str(c.get(k)) for k in ("name", "bucket", "link")) for c in checks))
+    earlier, going = known.get(state) or (None, [])
+    if earlier is None:
+        try:
+            earlier, going = earlier_failures(repo, sha, aside, [job for _, _, _, job in idle], known)
+            if not going:   # with one still going this is not the last word: read again at the next look
+                known[state] = (earlier, going)
+        except Stop:
+            earlier = dict.fromkeys((name for name, _, _, _ in idle), "")
+    for name in names - aside:
+        if any(re.search(rf"(?:^failed: |, ){re.escape(name)}(?:, | \(|$)", text) for text in seen):
+            earlier.setdefault(name, "a failure that this run recorded")
+    ran += [f"{name} (an earlier run of it ended with {ended})" if ended else f"{name} (its earlier runs cannot be read)"
+            for name, ended in sorted(earlier.items()) if name not in ran]
+    return ran, [i for i in idle if i[0] not in earlier], going
 
 
 def unknown_state(checks):
     return [f"{c.get('name')} ({c.get('bucket')})" for c in checks if c.get("bucket") not in ("pass", "skipping", "pending", "fail", "cancel")]
 
 
-def idle_text(idle):
-    return "did not start: " + ", ".join(f"{name} (GitHub: {said})" for name, said, _ in idle)
+def idle_text(checks, idle):
+    """What is said of the jobs that never started, and of the skipped checks of the same workflow run: a job whose `needs`
+    did not start is skipped, and GitHub does not say whether a job was skipped for that or by its own `if`. A check whose
+    link names no workflow run is named too."""
+    runs = {run for _, _, run, _ in idle}
+    links = [(str(c.get("name")), JOB_LINK_RE.fullmatch(str(c.get("link") or ""))) for c in checks if c.get("bucket") == "skipping"]
+    skipped = [name for name, link in links if not link or link.group(2) in runs]
+    return ("did not start: " + ", ".join(f"{name} (GitHub: {said})" for name, said, _, _ in idle)
+            + (f"; skipped, perhaps because of that: {', '.join(skipped)}" if skipped else ""))
 
 
 def rerun_text(repo, idle):
     """How to have GitHub run the jobs of `idle` again. A job that GitHub refused to start (its reason follows "because",
     such as a failed payment) is refused again until that is put right."""
-    commands = "; ".join(f"gh run rerun {run} --failed --repo {repo}" for run in dict.fromkeys(run for _, _, run in idle))
-    first = "put right what GitHub names, then run them again" if any("started because" in said for _, said, _ in idle) else "run them again"
+    commands = "; ".join(f"gh run rerun {run} --failed --repo {repo}" for run in dict.fromkeys(run for _, _, run, _ in idle))
+    first = "put right what GitHub names, then run them again" if any("started because" in said for _, said, _, _ in idle) else "run them again"
     return f"{first}: {commands}"
 
 
-def wait_for_checks(repo, pr, sha, expect_pr_event, timeout, grace):
+def wait_for_checks(repo, pr, sha, expect_pr_event, timeout, grace, seen=()):
     """Accept only a check set that has not changed for `grace` seconds and holds no failed, pending or unknown check.
     Returns (what to report, the checks whose job never started, as sort_failed gives them): those are waited out like
-    passed ones, and are no pass: the caller decides (#888).
+    passed ones, and are no pass: the caller decides (#888). `seen`: as in sort_failed.
 
     Jobs that depend on other jobs (`needs:`) create their check runs only when
     the earlier job ends; a set that looks complete for one poll can still grow
@@ -2098,14 +2129,14 @@ def wait_for_checks(repo, pr, sha, expect_pr_event, timeout, grace):
                 raise Stop("guardrail 2 (CI checks) — unreadable gh output")
             else:
                 raise Stop(f"guardrail 2 (CI checks) — gh pr checks exited {rc}: {err.strip()[:200]}")
-        bad, idle = sort_failed(repo, sha, checks, known)
+        bad, idle, going = sort_failed(repo, sha, checks, known, seen)
         if bad:
-            raise CIStop(f"guardrail 2 (CI checks) — failed: {', '.join(bad)}" + (f"; {idle_text(idle)}" if idle else ""),
+            raise CIStop(f"guardrail 2 (CI checks) — failed: {', '.join(bad)}" + (f"; {idle_text(checks, idle)}" if idle else ""),
                          result=f"failed: {', '.join(bad)}")
         strange = unknown_state(checks)
         if strange:   # a state this stage does not know is not a pass (#481 r7 #26)
             raise CIStop(f"guardrail 2 (CI checks) — in a state the close stage does not know: {', '.join(strange)}")
-        pending = [str(c.get("name")) for c in checks if c.get("bucket") == "pending"]
+        pending = list(dict.fromkeys([str(c.get("name")) for c in checks if c.get("bucket") == "pending"] + going))
         pr_event = any(c.get("event") in ("pull_request", "pull_request_target") for c in checks)
         current = sorted((str(c.get("name")), str(c.get("bucket"))) for c in checks)
         t = now()
@@ -2113,7 +2144,7 @@ def wait_for_checks(repo, pr, sha, expect_pr_event, timeout, grace):
             last_set, stable_since = current, t
         if not pending and (t - stable_since) >= grace and (pr_event or not expect_pr_event):
             if idle:
-                return f"the remote checks {idle_text(idle)}", idle
+                return f"the remote checks {idle_text(checks, idle)}", idle
             return (f"{len(checks)} check(s) passed" if checks else "no checks reported and no workflow runs on every pull_request"), []
         if t - start >= timeout:
             if pending:
@@ -2123,14 +2154,19 @@ def wait_for_checks(repo, pr, sha, expect_pr_event, timeout, grace):
             else:
                 what = "the check set was still changing"
             raise CIStop(f"guardrail 2 (CI checks) — still waiting after {int(timeout // 60)} minute(s): {what}"
-                         + (f"; {idle_text(idle)}" if idle else ""), pending=pending)
+                         + (f"; {idle_text(checks, idle)}" if idle else ""), pending=pending)
         time.sleep(20 * SLEEP)
 
 
-def local_instead(cwd, repo, sha, text, idle):
+def local_instead(cwd, repo, sha, st, text, idle):
     """Guardrail 2 in remote mode when every remote check that did not pass never started (`idle`, #888): the local CI gate
-    decides for the same commit when a ci.command is configured. Returns what to report, or stops. Without a command, and
-    when the gate could not run, nothing is recorded against the commit: no check of it has failed."""
+    decides for the same commit when a ci.command is configured. A pass that it stored on an earlier try of this run
+    counts as in ci_guardrail (#659), so that a merge GitHub refused does not cost the whole gate again. Returns what to
+    report, or stops. Without a command, and when the gate could not run, nothing is recorded against the commit: no check
+    of it has failed."""
+    passed = f"{text}; the local CI gate decided in their place and passed"
+    if stored_pass(cwd, sha, st, "--mode", "local"):
+        return passed
     rc, out, err = run_cmd(CI_GATE + ["status", "--cwd", cwd, "--mode", "local"])
     if rc != 0:
         how = ("or set ci.command in .claude/.idd/local.json, and the local CI gate decides such a commit" if rc == 3 else
@@ -2143,41 +2179,47 @@ def local_instead(cwd, repo, sha, text, idle):
         raise CIStop(f"guardrail 2 (CI) — {text}; the local CI gate ran in their place and ended with {word} (exit {rc}) "
                      f"for {sha[:7]}; run scripts/idd-ci-gate.sh run --commit {sha[:7]} --mode local to see it",
                      result=word if rc in (1, 2) else None)
-    return f"{text}; the local CI gate decided in their place and passed"
+    return passed
 
 
-def remote_checks_once(repo, pr, sha):
+def remote_checks_once(repo, pr, sha, seen=()):
     """The PR's remote checks read once, without waiting: (failed, pending names, why the local CI gate cannot stand in for
-    them, "" when it can), or (None, None, a reason) when unreadable. An entry of `failed` is the name of a check, and says so
-    when its job never started. The third is for a merge that rests on local_instead (#888)."""
+    them, "" when it can, those whose job never started as sort_failed gives them), or (None, None, a reason, []) when
+    unreadable. An entry of `failed` is the name of a check, and says so when its job never started. The last two are for a
+    merge that rests on local_instead (#888). `seen`: as in sort_failed."""
     rc, out, err = run_cmd([GH, "pr", "checks", str(pr), "--repo", repo, "--json", "name,bucket,event,link"])
     if rc not in (0, 1, 8):   # 1: a check failed, 8: one is pending — gh still prints the list
-        return None, None, "they cannot be read"
+        return None, None, "they cannot be read", []
     try:
         checks = json.loads(out)
         assert isinstance(checks, list)
     except (ValueError, AssertionError):
-        return ([], [], "none is reported any more") if "no checks reported" in (err + out) else (None, None, "they cannot be read")
-    ran, idle = sort_failed(repo, sha, checks, {})
-    pending = [str(c.get("name")) for c in checks if c.get("bucket") == "pending"]
+        return ([], [], "none is reported any more", []) if "no checks reported" in (err + out) else (None, None, "they cannot be read", [])
+    ran, idle, going = sort_failed(repo, sha, checks, {}, seen)
+    pending = list(dict.fromkeys([str(c.get("name")) for c in checks if c.get("bucket") == "pending"] + going))
     changed = "; ".join(f"{word}: {', '.join(names)}" for word, names in
                         (("failed", ran), ("pending", pending), ("in a state the close stage does not know", unknown_state(checks))) if names)
-    return ran + [f"{name} (did not start; GitHub: {said})" for name, said, _ in idle], pending, changed
+    return ran + [f"{name} (did not start; GitHub: {said})" for name, said, _, _ in idle], pending, changed, idle
+
+
+def stored_pass(cwd, sha, st, *more):
+    """Whether the gate left a pass for this commit that this run may use (ghread.stored_ci_pass; `more` goes to the gate's
+    `status`). The place is the one this run's state recorded at init and is this clone's state directory; a run state
+    without it (written before #659) accepts nothing."""
+    try:
+        where, since, run_id = st.get("ci_results"), parse_iso(st["created_at"]), st.get("run_id")
+    except (KeyError, ValueError, TypeError):
+        return False
+    return bool(where) and where == state_dir(cwd) and stored_ci_pass(where, cwd, sha, since, run_id, *more)
 
 
 def ci_guardrail(cwd, sha, st):
     """Guardrail 2: the local CI gate decides (capability local-ci-gate, #465). Returns "pass" or "remote"; anything
     else stops. The gate runs here, in the process that merges or pushes: a result handed over from an earlier
     step could be another commit's. One earlier result is accepted in its place (#659): the pass the gate itself
-    stored beside the run state for this commit and the command it would run now, since this run began
-    (ghread.stored_ci_pass) — Phase 4.5 ran that check on this commit already. The place is the one this run's
-    state recorded at init and is this clone's state directory; a run state without it (written before #659) accepts
-    nothing."""
-    try:
-        where, since, run_id = st.get("ci_results"), parse_iso(st["created_at"]), st.get("run_id")
-    except (KeyError, ValueError, TypeError):
-        where = None
-    if where and where == state_dir(cwd) and stored_ci_pass(where, cwd, sha, since, run_id):
+    stored beside the run state for this commit and the command it would run now, since this run began (stored_pass)
+    — Phase 4.5 ran that check on this commit already."""
+    if stored_pass(cwd, sha, st):
         return "pass"
     rc = local_ci(cwd, sha)
     if rc == 0:
@@ -2433,12 +2475,15 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False, a
 
     # Local CI decides; remote checks are waited for only in remote mode. With a local pass they are read once,
     # right before the merge, and reported (capability local-ci-gate: they do not block the merge decision).
+    def seen():   # what the earlier tries of guardrail 2 on this commit recorded (ci_step puts it there before it calls)
+        return [str(f.get("result")) for f in partial.get("ci_earlier_failures") or []]
+
     def ci_check():
         if ci_guardrail(cwd, sha, st) == "pass":
             return "pass", "local CI passed", False
-        text, idle = wait_for_checks(repo, pr["number"], sha, expects_pr_checks(cwd, sha, default), remote_wait(cwd, timeout), grace)
+        text, idle = wait_for_checks(repo, pr["number"], sha, expects_pr_checks(cwd, sha, default), remote_wait(cwd, timeout), grace, seen())
         if idle:   # #888: GitHub says nothing about the commit
-            return "pass", local_instead(cwd, repo, sha, text, idle), True
+            return "pass", local_instead(cwd, repo, sha, st, text, idle), True
         return "remote", text, False
     local, ci, instead = ci_step(cwd, n, st, sha, retry, partial, ci_check)
 
@@ -2483,12 +2528,15 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False, a
     if st.get("rest_root") not in (None, "none"):   # the Diagnosis can have changed during the wait as well (#673)
         check_premise(comments)
     check_pr_people(repo, pr["number"], me)
-    remote = {}
+    remote, again_first = {}, ""
     if local == "pass":
-        failed, pending, changed = remote_checks_once(repo, pr["number"], sha)
+        failed, pending, changed, idle = remote_checks_once(repo, pr["number"], sha, seen())
         if instead and changed:   # #888: run again on GitHub while the local gate ran; the next run of the stage reads the result
             partial["rerun"] = "anytime"
             raise Stop(f"guardrail 2 (CI checks) — {ci}, but the remote checks have changed since ({changed}) — not merging")
+        if instead and idle:   # a rule of the branch can require them: said when GitHub refuses the merge
+            again_first = ("; this merge rests on the local CI gate: when the branch requires the checks that did not start, "
+                           f"{rerun_text(repo, idle)}, and run the close stage again when they have ended")
         remote = {"remote_ci_failed": "not readable" if failed is None else failed,
                   "remote_ci_pending": [] if pending is None else pending}
     if accept:   # the person's word, read again: the same comment, as it was
@@ -2521,7 +2569,7 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False, a
         if after != "MERGED":
             partial["merge_attempted"] = "refused" if after == "OPEN" else True
             raise Stop(f"merge — gh pr merge failed (PR #{pr['number']} reads {after}): {err.strip()[:300]}"
-                       + ("" if after == "OPEN" else " — it may have merged; check the PR"))
+                       + (again_first if after == "OPEN" else " — it may have merged; check the PR"))
     view, merge_sha = {}, ""
     for attempt in range(4):
         try:
@@ -2539,7 +2587,7 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False, a
             partial["merge_attempted"] = "refused"
             rc2, _, err2 = run_cmd([GH, "pr", "merge", str(pr["number"]), "--repo", repo, "--disable-auto"])
             note = "auto-merge disabled" if rc2 == 0 else f"could not disable auto-merge: {err2.strip()[:120]}"
-            raise Stop(f"merge — PR #{pr['number']} is still OPEN after gh pr merge ({note}); not closing — check the PR")
+            raise Stop(f"merge — PR #{pr['number']} is still OPEN after gh pr merge ({note}); not closing — check the PR{again_first}")
         raise Stop(f"merge — gh pr merge succeeded but PR #{pr['number']} reads {state} without a merge commit; "
                    "it may have merged — check the PR before running /idd-close")
     run_cmd([GIT, "-C", cwd, "fetch", "-q", "origin"])

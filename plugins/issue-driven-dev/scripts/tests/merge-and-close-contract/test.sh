@@ -192,6 +192,8 @@ assert_grep "with a local pass, failed remote checks are reported" "remote_ci_fa
 assert_grep "the run report says that a check did not start, with the reason, and not that it failed (#888)" 'did not start (${reason GitHub gives})' "$(section "$ALL" "### Phase 6")"
 assert_grep "… and that the local CI gate decided in its place" "the local CI gate decided instead and passed" "$(section "$ALL" "### Phase 6")"
 assert_grep "the CI guardrail says when the local CI gate stands in for remote checks" "idd-ci-gate.sh run --mode local" "$STAGE"
+assert_grep "… and that every check run of the commit is read, not only the newest of each check" "filter=all" "$STAGE"
+assert_grep "the run report names the jobs skipped beside one that did not start" "skipped, perhaps because of that" "$(section "$ALL" "### Phase 6")"
 assert_grep "the tier does not decide the merge" "tier 是哪一個" "$STAGE"
 refute_grep "no stop for an unattended Plan or Spectra run" "plan 或設計沒有人核准" "$ALL_TXT"
 assert_grep "Proposed Corrections do not stop the merge" "proposed_corrections" "$STAGE"

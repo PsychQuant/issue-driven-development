@@ -34,7 +34,7 @@
 
 ## 等遠端 check 的時間
 
-`ci.mode` 是 `remote` 時，等 `ci.remote_wait_seconds` 秒（[`config-protocol.md`](config-protocol.md) 的 `ci` 欄位），沒設是一小時；指令帶 `--ci-timeout` 時以它為準。
+`ci.mode` 是 `remote` 時，等 `ci.remote_wait_seconds` 秒（[`config-protocol.md`](config-protocol.md) 的 `ci` 欄位），沒設是一小時；指令帶 `--ci-timeout` 時以它為準。設定了 `ci.command` 時，最後可能還要跑一次本機閘門（〈遠端 check 沒有啟動〉），最久再加上 `ci.timeout_seconds`。
 
 ## 遠端 check 沒有啟動（#888）
 
@@ -49,11 +49,23 @@
 
 時間很短不算證據。被人取消、因為有較新的 run 而取消，註記不是這兩句，照舊算沒過。
 
+`gh pr checks` 只列每個 check 最新的一次。失敗的 job 重跑一次而沒有啟動，清單上就只剩「沒有啟動」。所以只要有 job 沒有啟動，就讀這個 commit 的每一次 check run（`commits/<sha>/check-runs?filter=all`，每一頁）。最新一次沒有通過、也不是還在跑的 check（包括現在被略過的，和清單上已經沒有的），下面任何一項成立就算失敗（封閉列舉，不得依性質相似類推）：
+
+1. 同名的 check run 有一次不是以 `success`、`skipped`、`neutral` 結束，而且照上面四項不是沒有啟動。
+2. 這次 run 記過它在這個 commit 上失敗（`ci_earlier_failures`）。加 `--retry yes` 也一樣，要等它在 GitHub 上真的跑完。
+3. 它沒有啟動，而這份清單讀不完整。
+
+先前的某一次還沒有結束時，和還在跑的 check 一樣等它。最新一次通過的 check 照舊以那一次為準。
+
+`needs` 的 job 沒有啟動時，後面的 job 會被略過，而 GitHub 不說明一個 job 是因為這樣，還是因為自己的條件而略過。同一個 workflow run 裡被略過的 check 只在 reason 與 `ci` 寫出名稱（`skipped, perhaps because of that`），不算失敗。
+
 | 沒過的 check | `ci.command` | close stage |
 |---|---|---|
 | 有一個真的失敗 | 有沒有都一樣 | 照舊停下，記成失敗；reason 另外列出沒有啟動的 |
-| 全部沒有啟動 | 有設定 | 等其他 check 跑完，在本機對同一個 commit 跑閘門（`idd-ci-gate.sh run --mode local`），由它決定；結果的 `ci` 寫明原因。合併前再讀一次遠端 check：有任何一個失敗、還在跑或讀不到就停 |
+| 全部沒有啟動 | 有設定 | 等其他 check 跑完，在本機對同一個 commit 跑閘門（`idd-ci-gate.sh run --mode local`），由它決定；這次 run 先前替這個 commit 留下的 pass 可以沿用，不再跑一次（#659 的條件，雜湊與 `status --mode local` 比對）。結果的 `ci` 寫明原因。合併前再讀一次遠端 check：有任何一個失敗、還在跑或讀不到就停 |
 | 全部沒有啟動 | 沒有設定 | 等其他 check 跑完後停下，reason 寫明原因、重跑的指令（`gh run rerun <run id> --failed`）與怎麼設定 `ci.command`。帳務問題要先處理好，重跑才有用 |
+
+branch 的規則要求那個 check 時，本機閘門通過了 GitHub 還是會拒絕合併。這時 reason 帶重跑的指令，不記成 CI 失敗；check 跑完之後再跑 5c.1 的區塊。helper 不先查規則：它不是每個帳號都讀得到。
 
 本機模式（`ci.mode` 不是 `remote`）不受影響：遠端 check 只回報，`remote_ci_failed` 裡沒有啟動的那一項會寫明 `did not start` 與原因。run 不自己在 GitHub 上重跑 job。
 

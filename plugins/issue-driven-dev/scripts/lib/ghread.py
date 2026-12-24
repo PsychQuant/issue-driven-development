@@ -290,7 +290,7 @@ def connection(obj, name, since, field, what):
 CI_STORED_SKEW = 300    # seconds a stored end time may lie ahead of this clock
 
 
-def stored_ci_pass(state_dir, cwd, sha, since, run_id):
+def stored_ci_pass(state_dir, cwd, sha, since, run_id, *more):
     """#659: whether the gate itself left a pass for this commit and for the command it would run now, since this run
     began. The gate writes that file beside the run state when it ends (idd-ci-gate.sh store_result); no path is
     taken from the caller. All of these must hold (a closed list), and anything unreadable or in doubt is "no", after
@@ -299,7 +299,7 @@ def stored_ci_pass(state_dir, cwd, sha, since, run_id):
     it names this commit; its result is pass; the run ids it carries (the runs whose state was there when the check
     started) include `run_id`, this run's — a check an earlier run started, ending after this run began, is not this
     run's; its end time is not before `since` and not in the future; and its command hash is the one the gate's
-    `status` prints now."""
+    `status` prints now (`more`: further arguments for it, `--mode local` when the gate would run with it, #888)."""
     path = os.path.join(state_dir, f"idd-ci-gate-{sha}.json")
     try:
         if not isinstance(run_id, str) or not run_id:
@@ -325,7 +325,7 @@ def stored_ci_pass(state_dir, cwd, sha, since, run_id):
         ended = parse_iso(data.get("ended_utc"))
         if ended < since or ended > now() + CI_STORED_SKEW:
             return False
-        rc, out, err = run_cmd(CI_GATE + ["status", "--cwd", cwd])
+        rc, out, err = run_cmd(CI_GATE + ["status", "--cwd", cwd, *more])
     except (OSError, ValueError, TypeError, Stop):
         return False
     return rc == 0 and [l for l in out.splitlines() if l.startswith("COMMAND_SHA256=")] == [f"COMMAND_SHA256={digest}"]
@@ -348,9 +348,9 @@ JOB_CONCLUSION = {"fail": "failure", "cancel": "cancelled"}   # the bucket of `g
 
 
 def never_started(repo, sha, check):
-    """(what GitHub says, the id of the workflow run) when the failed or cancelled `check` (an entry of `gh pr checks` with
-    name, bucket, event and link) is a job of GitHub Actions that never started; None when it ran, and in every doubt
-    (#888, #900). All of these must hold (a closed list): the check comes from a workflow run (a commit status has no
+    """(what GitHub says, the ids of the workflow run and of the job) when the failed or cancelled `check` (an entry of
+    `gh pr checks` with name, bucket, event and link) is a job of GitHub Actions that never started; None when it ran,
+    and in every doubt (#888, #900). All of these must hold (a closed list): the check comes from a workflow run (a commit status has no
     event) and links to a job of this repository; that job is the check's (its name, this commit, the run of the link,
     completed, the conclusion the check shows); it has no step at all; and an annotation of its check run says that it was
     not started. How long it took is no evidence. What cannot be read counts as a check that failed."""
@@ -373,5 +373,46 @@ def never_started(repo, sha, check):
     for message in said:
         found = NOT_STARTED_RE.match(message) if isinstance(message, str) else None
         if found:
-            return found.group(0).rstrip(" ,'-"), run
+            return found.group(0).rstrip(" ,'-"), run, job_id
     return None
+
+
+def never_started_once(repo, sha, check, known):
+    """never_started, asked of GitHub once for each state of a check: `known` keeps the answers."""
+    key = tuple(str(check.get(k)) for k in ("name", "bucket", "link"))
+    if key not in known:
+        known[key] = never_started(repo, sha, check)
+    return known[key]
+
+
+FOUND_NOTHING = ("success", "skipped", "neutral")   # how a check run ends that has nothing against the commit
+RUNS_JQ = "[.total_count] + (.check_runs | map({id, name, head_sha, status, conclusion, link: .details_url}))"
+
+
+def earlier_failures(repo, sha, aside, jobs, known):
+    """What `gh pr checks` does not show (#888): it lists the newest run of each check, so a job that failed, was run
+    again and then never started reads as never started alone. Every check run of the commit is read (`filter=all`; the
+    default of the REST API is the newest of each name as well), except those of the names in `aside`. Returns
+    ({name: how it ended} for the names with a run that ended in any way but FOUND_NOTHING and is not one that GitHub
+    never started, the names with a run that has not ended). `jobs`: ids of jobs of this commit; an answer without one
+    of them is not whole. Raises Stop when the list cannot be read whole."""
+    what = f"every check run of {sha[:7]}"
+    answer = gh_paginated(f"repos/{repo}/commits/{sha}/check-runs?filter=all&per_page=100", RUNS_JQ, what)
+    totals, runs = [x for x in answer if not isinstance(x, dict)], [x for x in answer if isinstance(x, dict)]
+    ids = {str(r.get("id")) for r in runs}
+    if not totals or any(t != len(runs) for t in totals) or len(ids) != len(runs) or not ids.issuperset(jobs) \
+            or any(r.get("head_sha") != sha or not isinstance(r.get("name"), str) for r in runs):
+        raise Stop(f"could not read {what}: the answer is not whole")
+    failed, going = {}, []
+    for run in runs:
+        name, ended = run["name"], run.get("conclusion")
+        if name in aside:
+            continue
+        if run.get("status") != "completed":
+            going.append(name)
+        elif ended not in FOUND_NOTHING:
+            link, bucket = JOB_LINK_RE.fullmatch(str(run.get("link") or "")), {"failure": "fail", "cancelled": "cancel"}.get(ended)
+            if not (link and bucket and link.group(3) == str(run["id"]) and never_started_once(
+                    repo, sha, {"name": name, "bucket": bucket, "event": "check run", "link": run["link"]}, known)):
+                failed.setdefault(name, str(ended))
+    return {name: ended for name, ended in failed.items() if name not in going}, list(dict.fromkeys(going))

@@ -208,9 +208,10 @@ def legacy_has_command(root):
     return isinstance(command, str) and bool(command.strip())
 
 
-def not_configured(root):
-    """Why the gate ran nothing, and what is at hand in this repository to set it up (a closed list of hints)."""
-    said = ['set ci.command in .claude/.idd/local.json, or ci.mode to "remote" to use remote CI']
+def not_configured(root, asked):
+    """Why the gate ran nothing, and what is at hand in this repository to set it up (a closed list of hints). A caller that
+    asked for local mode has remote CI already, and it did not run (#888): that way out is not offered."""
+    said = ['set ci.command in .claude/.idd/local.json' + ('' if asked else ', or ci.mode to "remote" to use remote CI')]
     # #570: a template is named by its fixed path only; it is never read as configuration
     if plain_file(os.path.join(root, *TEMPLATE_PARTS)):
         said.append(f'this repository has a template: copy {"/".join(TEMPLATE_PARTS)} to .claude/.idd/local.json and edit it')
@@ -681,7 +682,7 @@ def main(argv):
             print(f'REMOTE_WAIT_SECONDS={remote_wait}')
         finish('remote')
     if 'command' not in ci:
-        finish('not-configured', not_configured(root))
+        finish('not-configured', not_configured(root, asked))
     command = ci['command']
     if action == 'status':
         # #588: what a run would do, read by the same code a run uses, with nothing run and nothing written

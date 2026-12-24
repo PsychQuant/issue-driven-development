@@ -427,6 +427,7 @@ local_mode run --commit "$SHA"; expect "--mode local, run under remote" 0 pass; 
 run; expect "without --mode the mode is still remote" 10 remote; notrun "without --mode"
 repo; cfg '{"ci":{"mode":"remote","command":"false"}}'; local_mode run --commit "$SHA"; expect "--mode local, a failing command" 1 fail
 repo; cfg '{"ci":{"mode":"remote"}}'; local_mode status; expect "--mode local, status without a command" 3 not-configured
+grep -q 'set ci.command' "$W/err" && ! grep -q 'use remote CI' "$W/err" && ok || bad "--mode local: the way out is the remote CI that did not run: $(cat "$W/err")"
 local_mode run --commit "$SHA"; expect "--mode local, run without a command" 3 not-configured
 repo; printf '' > "$R/.gitignore"; cfg '{"ci":{"mode":"remote","command":"touch \"$MARK\""}}'; ci cfg; local_mode run --commit "$SHA"; expect "--mode local, a tracked config" 4 error; notrun "--mode local, a tracked config"
 repo; cfg '{"ci":{"mode":"cloud","command":"true"}}'; local_mode run --commit "$SHA"; expect "--mode local, a mode that is not known" 4 error
