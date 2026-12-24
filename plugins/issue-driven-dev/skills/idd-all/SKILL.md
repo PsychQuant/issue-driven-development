@@ -2072,7 +2072,7 @@ while True:
 
 每種模式在 gate 讀不出報告、或報告有 Rejected finding 時都停、不合併。報告有 `Needs decision` 的列時，沒有停止模式也一樣停（#676）：PR 照開，Phase 6 列進待辦，維護者回答之後重跑 `/idd-all #N`。停下時合併的是最後一輪審過的 commit，剩下的 In-scope fix 合成一張 follow-up issue，不再為它們改 branch；剩下的列裡有安全漏洞就 abort。這種合併跟乾淨的合併過同樣的 guardrail：覆蓋率行完整、reviewers 行完整、沒有降級、沒有嚴重的 Follow-up。`--review`、`--in-chain` 與 meeting 一樣從不合併。`STOP_REASON` 不跨 Bash 呼叫存活：Phase 5 與 Phase 6 需要它時，用 `close-stage.py gate … --read-only yes` 與 `close-stage.py next … --read-only yes` 讀回 Phase 4 的結果（reason 取自 `next` 的回答），不重跑上面那兩個會寫紀錄的區塊：重跑會把 Phase 4 之後才出現的報告記成最後一輪（verify r4 #2）。
 
-**雲端保留 commit（#416）**：沒 push 的 commit 會隨 container 消失。雲端的 run 不論以哪種方式在 Phase 5 的 push 之前結束（Phase 2 或 Phase 3 的 abort、Phase 4 停下、Phase 4.5 沒過、meeting unwind、Phase 5 在 push 之前停下），都先跑這同一步，再做 abort 的清理。它 push 這張 issue 的 branch、不開 PR；在本機它什麼都不做、也不印。沒有 branch 的 run（印 `→ Branch: none`，#662）不跑它：這個 run 沒有 commit，停在 `idd/N-*` 上時那是使用者的 branch。meeting unwind、Phase 4 的 type guard、Phase 4.5 與 Phase 5 的區塊自己呼叫它，其餘的停止由這一段呼叫：
+**雲端保留 commit（#416）**：沒 push 的 commit 會隨 container 消失。雲端的 run 不論以哪種方式在 Phase 5 的 push 之前結束（Phase 2 或 Phase 3 的 abort、Phase 4 停下、Phase 4.5 沒過、meeting unwind、Phase 5 在 push 之前停下），都先跑這同一步，再做 abort 的清理。它 push 這張 issue 的 branch、不開 PR；在本機它什麼都不做、也不印。沒有 branch 的 run（印 `→ Branch: none`，#662）沒有 commit，停在 `idd/N-*` 上時那是使用者的 branch：這一步自己認得，只印 `→ This run of #N made no branch`，不 push。meeting unwind、Phase 4 的 type guard、Phase 4.5 與 Phase 5 的區塊自己呼叫它，其餘的停止由這一段呼叫：
 
 ```bash
 # 由模型填：停下時 Blocking 或要修的 finding 裡有安全漏洞填 yes；最後一輪 verify 審過目前的 commit 而沒有安全漏洞填 no；
@@ -2845,7 +2845,7 @@ abort 時:
 - `close-stage.py reset --cwd "$CWD" --issue "$N"`（#392 — 不留這次 run 的 run-state 給下一次 run 讀；只用在指名 issue 的 run，rest mode 改用下一項帶 `--rest-token` 的指令）
 - rest mode 不做上面兩項，改用一個指令 `close-stage.py reset --cwd "$CWD" --issue "$N" --rest-token "$TOKEN" --finish yes`：它拿著 run 的鎖、先查 token，再刪 run-state、結果檔、gate 的答案檔並清掉標記；以 4 結束時什麼都沒刪（標記也還在），這一次的呼叫就此結束
 - 例外（#602 r2）：`stop_replaced`（gate 或 `next` 帶 `replaced: true`）不跑上面的清理。那時 run-state 與 unattended 旗標屬於取代它的那一次 run，刪掉會讓那一次 run 也停下；只回報 `Stopped:` 與原因
-- 雲端 session（#416）：清理之前先跑 Phase 4〈雲端保留 commit〉的那一步（停下的區塊已經自己呼叫過時不必再跑），把它印的那一行寫進回報
+- 雲端 session（#416）：清理之前先跑 Phase 4〈雲端保留 commit〉的那一步（停下的區塊已經自己呼叫過時不必再跑），把它印的那一行寫進回報。沒有 branch 的 run（#662）不 push，由那一步自己判斷
 - TaskList 標記當前 phase 為 in_progress(不要 mark completed)
 - 顯示「自己手動接手」的具體命令(例:`/idd-verify #19` 或 `gh pr create ...`)
 - 還沒合併的 run：branch 不刪除(保留進度,user 可繼續)。已經合併的 run 先跑完 5c.4 再做上面兩項清理：`reset` 會刪掉結果檔，先清理的話 5c.4 讀不到結果、不會處理 branch(#644)

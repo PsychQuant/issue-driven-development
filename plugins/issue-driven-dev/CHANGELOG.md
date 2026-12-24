@@ -60,7 +60,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`/idd-all` no longer asks for a clean working tree or makes a branch for an issue that is already diagnosed as a
   meeting (#662).** In PR mode it stopped at uncommitted changes, or on another branch, before it had read the type. It
   now reads the latest trusted Diagnosis first and leaves the tree and its branch alone when that says meeting, to the end
-  of the run and in a batch, also when an `idd/N-…` branch of the issue is checked out. When the new Diagnosis of the same
+  of the run and in a batch, also when an `idd/N-…` branch of the issue is checked out; a cloud run that stops does not push that branch. When the new Diagnosis of the same
   run says something else, or cannot be read, the run stops before the implementation, because it has no branch.
   The report of a meeting run that stopped at diagnosed says that `/idd-all #N --no-pr` writes the Meeting Plan. An
   attachment manifest that the diagnosis wrote stays uncommitted in the working tree. Change `idd-662-meeting-no-branch`.

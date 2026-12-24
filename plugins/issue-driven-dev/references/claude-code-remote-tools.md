@@ -94,7 +94,8 @@ changes, so one more GET; `edit` refuses a pull request. A login GitHub does not
   direct-commit.
 - **However it ends before Phase 5**, the run keeps its commits with one step, `scripts/keep-commits.sh`: it pushes the
   branch, without a pull request, unless a finding is a security finding or the commit check of #778 has a doubt: the
-  commits may hold a secret, so a person looks first. The line it prints goes into the report. A branch withheld that way is remembered in the clone and no later
+  commits may hold a secret, so a person looks first. A run whose branch setup made no branch (a meeting, #662) has nothing
+  to keep: the step says so and pushes nothing, also when the user has an `idd/N-…` branch checked out. The line it prints goes into the report. A branch withheld that way is remembered in the clone and no later
   push publishes it, until the person says that it may be published. A complete clean verify of the present commit clears
   it too, but a cloud verify is Claude-only and does not count as complete.
 - **Without a local CI command the remote CI decides.** A new container has no `.claude/.idd/local.json`, so
