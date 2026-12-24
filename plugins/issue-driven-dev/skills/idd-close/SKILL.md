@@ -90,6 +90,7 @@ rm -f "$MEETING_COMMENTS"
 | Step 3 confirm | **強制，無無人值守路徑**（round 12）—— 把 draft 給 user 確認再 post。以前這是「預設」，也就是可以被關掉的；而在 helper 交出許可權之後，人是唯一還能回答「這張 issue 到底有沒有摘要」的環節，關掉它等於沒有任何一層在判斷。confirm 仍**不是** verification —— cold-read + batch 容易 rubber-stamp，所以下方鐵律把誠實寫死進 draft，不靠 confirm 兜底。|
 | Step 3.5 follow-up 關鍵字 | **照常**（掃的是 draft，在 Step 4 貼出之前；這個模式一定有人在場，所以照常詢問。重建出來的摘要提到的後續事項可能早就開過 issue：開之前先查有沒有同一件事的 issue）|
 | Step 3.6 Residue | **照常**（Diagnosis 宣告過的 residue 因為 gate 被繞過，從來沒有人確認過；補寫摘要時是補上這一步的時機）|
+| Step 3.7 更正提議 | **照常**（結案時同樣沒有人列過；只列出，不問人）|
 | Step 4 publish + close | **publish comment，但跳過 `gh issue close`**（已關）。|
 | Step 4.5 idd-route outcome | **跳過** —— issue 是（可能幾週前）關的，現在補寫 `merged` / `abandoned` routing-stats record 會是錯的時間點 + 錯的因果歸因。|
 | Step 5 完成回報 | **照常**（回報貼出的是補寫的摘要，issue 的狀態沒有變）|
@@ -238,7 +239,7 @@ helper 的 `--issue N` 模式另外做了一件審計模式沒做的事：它用
 - **Residue 記為殘留**：這是 #392 Clarity Surface 第 4 列的決定（2026-10-14），與手動流程的預設（#304：開 follow-up issue）不同。residue 原文會出現在 idd-all 的回報裡，人看得到；要開 issue 就照回報手動開。
 - **6.3 不 commit**：merge 之後才加的 commit 沒有經過 verify，自動 merge 路徑不讓未經 verify 的改動進預設 branch。
 
-其餘步驟照常執行：〈Step 0 之前〉讀不到 issue type（#385）、Step 0 checklist gate、Step 1.5 PR gate 與 Step 1.57 spec archive gate 擋下時就是停下、不 close；Step 1.55 查不到已合併的 PR 或讀不到預設 branch（#375、#494）只印一行說明、照常往下；Step 3 的確認照「明確呼叫時可省略」處理（idd-all 不會帶 `--retroactive`）；Step 0 之後的清單過時提示（#817）不是停點，印出的行列進輸出、照常往下。
+其餘步驟照常執行：〈Step 0 之前〉讀不到 issue type（#385）、Step 0 checklist gate、Step 1.5 PR gate 與 Step 1.57 spec archive gate 擋下時就是停下、不 close；Step 1.55 查不到已合併的 PR 或讀不到預設 branch（#375、#494）只印一行說明、照常往下；Step 3 的確認照「明確呼叫時可省略」處理（idd-all 不會帶 `--retroactive`）；Step 0 之後的清單過時提示（#817）與 Step 3.7 還沒處理的更正提議（#377）不是停點，印出的行列進輸出、照常往下。
 
 停下而沒有 close 時，輸出的最後一行是 `Close stopped: <step> — <reason>`，idd-all 照抄進它的 `Stopped:`。
 
@@ -458,6 +459,7 @@ TaskCreate(name="draft_closing_comment", description="起草 closing summary：c
 TaskCreate(name="review_with_user", description="顯示 closing comment 給使用者確認。一般 close 在使用者已明確下 /idd-close 時可省略；**--retroactive 不得省略**——那條路徑上 helper 已經交出許可權，人是唯一還在判斷的一層")
 TaskCreate(name="closing_followup_keyword_scan", description="Step 3.5: scan drafted closing summary for trigger phrases (follow-up / deferred / future / 之後 / 順便 etc); orphan mentions without #NNN cross-link → AskUserQuestion 3-option per canonical references/ic-r011-checkpoint.md; PATCH closing summary inline + add `### Closing Follow-ups Filed` audit trail (advisory, non-blocking, per IC_R011 #527)")
 TaskCreate(name="residue_acknowledgement", description="Step 3.6 (v2.66.0+, #105): read latest ## Diagnosis ### Residue section; if non-empty (not `(none)`), AskUserQuestion 3-option (still residue / file follow-up / skip); silent skip when residue is `(none)` or section missing. Audit trail PATCH to closing summary. Non-blocking, IC_R011 rollback respected. Closes the F3 write-only loop from #103.")
+TaskCreate(name="open_corrections", description="Step 3.7 (#377): 跑 scripts/open-corrections.py，把還沒處理的 Proposed Corrections 列給使用者看，並在 closing summary 草稿加 ### 更正的狀態；不問人、不擋結案，orchestrated close 照跑並列進輸出")
 TaskCreate(name="publish_and_close", description="經 gh-egress.sh comment 派送 closing summary（#226，--scrub-attested）+ gh issue close")
 TaskCreate(name="auto_update_body", description="跑 /idd-update #NNN 把 issue body 的 Current Status phase 改 closed（Step 6，常被漏）")
 TaskCreate(name="doc_sync_sweep", description="Step 6.3 (v2.92+, #220): git ls-files case-insensitive 枚舉 README*/CLAUDE.md（含 localized 變體）→ per-file staleness 語意判定（以本 issue diff+summary 為據）→ 更新 commit 或 surface 到 closing summary「### Doc-sync 檢查」段；結果必留痕（N files checked 一行）")
@@ -1251,6 +1253,31 @@ The closing summary (Step 2 已 drafted but not yet posted, same pattern as Step
 **Why placed here (between Step 3.5 keyword scan and Step 4 publish+close)**: Step 3.5 already established the "scan drafted closing summary + AskUserQuestion before publish" pattern. Step 3.6 mirrors it — same drafting/scan/PATCH flow, different source (Residue section vs orphan keyword mentions). Both must run **before** Step 4 so the audit trail PATCH happens to the same in-memory draft, not a post-hoc edit.
 
 **Why use only the latest Diagnosis comment** (mirrors Step 0 supersession): re-diagnoses after clarification produce multiple `## Diagnosis` comments — only the latest reflects the issue's current state. Earlier drafts' residue is part of the issue's deliberation history, not its current acceptance contract. If user wants to surface older residue, they can manually file follow-up from comment history.
+
+### Step 3.7: 還沒處理的更正提議（#377）
+
+`idd-verify`、`idd-diagnose`、`idd-implement`、`idd-reorganize` 把已發表而寫錯的敘述列在自己留言的 `Proposed Corrections` 表裡，無人值守時只列不做。結案時列出還沒處理的，錯的原文才不會就這樣留著：
+
+```bash
+# >>> open-corrections
+NUMBER='<N>'; GITHUB_REPO='<OWNER/REPO>'   # this close's values (#414)
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" repo="$GITHUB_REPO" || exit 1
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/open-corrections.py" --repo "$GITHUB_REPO" --issue "$NUMBER" \
+  || echo "note: the proposed corrections of #$NUMBER could not be read (the helper did not run)"
+# <<< open-corrections
+```
+
+它從提議之後發生的事讀出狀態（封閉列舉在 `scripts/open-corrections.py` 開頭）：`applied` 已套用、`declined` 不採用、`open` 待處理、`not known` 目標不在這張 issue 或那一列讀不懂。印出的行原樣給使用者看。**這是列出，不是 gate**：不問人、不擋結案；`none` 與全部都處理過時什麼都不加。
+
+有 `open` 或 `not known` 時，在 closing summary 草稿加一節，一項一行，只有下面兩種寫法：
+
+```markdown
+### 更正的狀態
+- 待處理：<target> <section> — <提議那則留言的連結>
+- 不採用：<target> <section> — <理由>
+```
+
+「不採用」只在使用者這次說了才寫，理由用他的話；之後的 close 讀到這一行就不再列。使用者要現在套用時，照 [`idd-verify`](../idd-verify/SKILL.md) Step 3.5 的 attended 那一點執行，再跑一次上面的區塊。結案之後才套用也可以，不必 reopen（[`rules/issue-write-back.md`](../../rules/issue-write-back.md)）。
 
 ### Step 4: 發佈並關閉
 

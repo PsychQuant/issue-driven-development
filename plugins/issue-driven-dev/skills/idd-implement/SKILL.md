@@ -760,10 +760,14 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" comment $NUMBER --repo $GITHUB
 ### Scope Compliance
 {是否有超出範圍的改動，如有則說明}
 
+**與 Strategy 不同之處**：{實作時換了 Strategy 的做法才寫，一行：哪一項、改成什麼、為什麼；沒有就寫 (none)}
+
 ### Next: verification pending
 EOF
 )"
 ```
+
+**與 Strategy 不同之處（#377）**：做法是你換的，使用者沒有定案，所以只在 Implementation Complete 寫這一行，不改寫 Diagnosis 的 `### Strategy`。使用者定案的改變照 [`rules/issue-write-back.md`](../../rules/issue-write-back.md) 寫回。根因寫錯不是換做法，照下面 Step 5.2 列成提議。
 
 ### Step 5.2: Proposed Corrections（#379）
 
