@@ -64,6 +64,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   keeps, without making a branch or a tag. When that fails the note is as before and the close goes on. With an `origin`
   that is another repository than the issue's, only origin's own pull requests are fetched. Change
   `idd-898-fetch-pull-head`.
+- **A pull request that an issue names in its own Current Status is seen before work starts (#871).** The existing-work
+  check read pull requests, branches and commits, not the issue: with `**PR**: #327` under `## Current Status` and a pull
+  request that does not mention the issue it said `clear`, and a run could do the same work again. An open pull request
+  named there is now evidence (E7) and counts like one that declares the issue. When the issue's author cannot write to
+  the repository it is shown and decides nothing, since anyone can open an issue. `idd-close` is unchanged. Change
+  `idd-871-pr-in-current-status`.
 
 ## [7.1.0] - 2026-12-23
 

@@ -41,7 +41,8 @@ case "$path" in
     esac ;;
   repos/*/issues/*) n="${path##*/}"
     [ -f "$FX/issue_$n.json" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
-    jq '{created_at:.createdAt, state:(.state|ascii_downcase)}' "$FX/issue_$n.json" ;;
+    [ -f "$FX/fail_author" ] && [ "$(grep -c "issues/$n\$" "$FX/calls.log")" -gt 1 ] && { echo "boom" >&2; exit 1; }   # #871: the second read
+    jq '{created_at:.createdAt, state:(.state|ascii_downcase), body:.body, author_association:.assoc}' "$FX/issue_$n.json" ;;
   repos/*/*)
     [ -f "$FX/fail_repo_view" ] && { echo "boom" >&2; exit 1; }
     printf '{"full_name":"test/repo","default_branch":"%s"}\n' "$db" ;;
@@ -66,8 +67,8 @@ mkbr() { # name message → creates origin branch with one commit on top of main
 
 # ── fixture builders ────────────────────────────────────────────────────────
 reset_fx() { rm -f "$FX"/*; }
-issue() { # n state created
-  jq -n --arg c "$3" --arg s "$2" '{createdAt:$c,state:$s}' > "$FX/issue_$1.json"; }
+issue() { # n state created [author association] [body]
+  jq -n --arg c "$3" --arg s "$2" --arg a "${4:-OWNER}" --arg b "${5:-}" '{createdAt:$c,state:$s,assoc:$a,body:$b}' > "$FX/issue_$1.json"; }
 pr() { # state number head headOid created mergedAt body
   jq -n --argjson n "$2" --arg h "$3" --arg o "$4" --arg c "$5" --arg m "$6" --arg b "$7" \
      '{number:$n,headRefName:$h,headRefOid:$o,createdAt:$c,mergedAt:(if $m=="" then null else $m end),body:$b,url:("https://x/pull/"+($n|tostring))}' >> "$FX/pr_$1.jsonl"; }
@@ -166,6 +167,56 @@ pr open 31 "codex/258-x" ppp $NEWER "" 'Refs #258'
 OUT=$(run 258)
 # spectra-scenario: idd-existing-work-lookup / Own PR and a foreign declaring PR
 assert_eq "own PR plus a foreign declaring PR → blocked" "blocked" "$(verdict "$OUT" 258)"
+
+# ── 6b. E7: the issue's own Current Status names an open pull request (#871) ────────────────────────────────
+# spectra-scenario: idd-existing-work-lookup / The issue's Current Status names an open PR / an open PR named in Current Status
+# The body of PR 327 says nothing about the issue: before, nothing linked the two, and a run started the work again.
+status() { printf '## Problem\n\ntext\n\n---\n\n## Current Status\n\n**Phase**: diagnosed\n%s\n\n### Commits\n- none\n' "$1"; }
+e7() { # [author association] body → "<verdict> <kinds>" for issue 387
+  issue 387 OPEN $ISSUE_T "$1" "$2"; run 387 > "$W/e7.json"; local o; o=$(cat "$W/e7.json"); printf '%s %s' "$(verdict "$o" 387)" "$(kinds "$o" 387)"; }
+said() { field "$(cat "$W/e7.json")" "$1"; }   # of the last e7 call
+reset_fx
+pr open 327 "idd/266-scan" sss $OLDER "" 'Refs #266'
+pr open 328 "idd/387-scan" ttt $NEWER "" 'no reference'
+pr open 329 "codex/z" uuu $NEWER "" 'Refs #387'
+OPENS=$(cat "$FX/pr_open.jsonl"); jq -c 'select(.number != 329)' <<<"$OPENS" > "$FX/pr_open.jsonl"
+pr merged 330 "x/m" vvv $NEWER $NEWER 'nothing'
+for l in '**PR**: #327' '**PR**: #327 (draft)' '- **PR**：#327' '**PR**: test/repo#327' '**PR**: https://github.com/test/repo/pull/327' \
+         '**PR**: [#327](https://github.com/test/repo/pull/327)' '**PR**: #330, then #327'; do
+  assert_eq "E7: $l → blocked" "blocked ['E7']" "$(e7 OWNER "$(status "$l")")"
+done
+assert_eq "E7: … its ref, branch and address are there" "PR #327|idd/266-scan|https://x/pull/327" \
+  "$(said "'|'.join(d['issues']['387']['evidence'][0][k] for k in ('ref','head','url'))")"
+assert_grep "E7: … the reason names it" "PR #327 (E7)" "$(said "d['issues']['387']['reason']")"
+for a in MEMBER COLLABORATOR; do assert_eq "E7: an issue by a $a counts" "blocked ['E7']" "$(e7 $a "$(status '**PR**: #327')")"; done
+assert_eq "E7: a CRLF body" "blocked ['E7']" "$(e7 OWNER "$(status '**PR**: #327' | sed $'s/$/\r/')")"
+assert_eq "E7: the issue's own idd/N-* branch → resume" "resume ['E7']" "$(e7 OWNER "$(status '**PR**: #328')")"
+# anyone can open an issue, and its author can edit its body: shown, and it decides nothing
+for a in NONE CONTRIBUTOR; do
+  assert_eq "E7: an issue by a $a is shown only" "clear ['E7']" "$(e7 $a "$(status '**PR**: #327')")"
+  assert_eq "E7: … and says that it does not count" "False" "$(said "d['issues']['387']['evidence'][0]['trusted']")"
+done
+touch "$FX/fail_author"; : > "$FX/calls.log"
+assert_eq "E7: the author cannot be read → listed, and unknown, not clear" "unknown ['E7']" "$(e7 OWNER "$(status '**PR**: #327')")"
+assert_grep "E7: … the reason says so" "the author of issue #387 could not be read" "$(said "d['issues']['387']['reason']")"
+rm -f "$FX/fail_author"
+for l in '**PR**: #330' '**PR**: #999' '**PR**: other/repo#327' '**PR**: https://github.com/other/repo/pull/327' '**PR**: #3270' \
+         '**PRs**: #327' 'the PR is #327' '- `1a2b3c4` fix: x (#327)'; do
+  assert_eq "E7: $l → nothing" "clear []" "$(e7 OWNER "$(status "$l")")"
+done
+assert_eq "E7: the line outside Current Status → nothing" "clear []" "$(e7 OWNER $'## Problem\n\n**PR**: #327\n\n## Current Status\n\n**Phase**: x\n\n## Notes\n**PR**: #327')"
+assert_eq "E7: a quoted or fenced Current Status → nothing" "clear []" "$(e7 OWNER $'> ## Current Status\n**PR**: #327\n```\n## Current Status\n**PR**: #327\n```')"
+: > "$FX/calls.log"; e7 OWNER "$(status '**PR**: #330')" >/dev/null
+assert_eq "E7: with no open PR named, the issue is read once" 1 "$(grep -c 'issues/387$' "$FX/calls.log")"
+printf '%s\n' "$OPENS" > "$FX/pr_open.jsonl"
+assert_eq "E7: a PR that declares the issue is E1 alone, not listed twice" "blocked ['E1']" "$(e7 OWNER "$(status '**PR**: #329')")"
+# a listing has neither the author nor a body that was read for this: --issues-file does not look for E7
+issue 387 OPEN $ISSUE_T OWNER "$(status '**PR**: #327')"; jq -c 'select(.number != 329)' <<<"$OPENS" > "$FX/pr_open.jsonl"
+printf '[{"number":387,"state":"OPEN","createdAt":"%s","body":"## Current Status\\n**PR**: #327"}]' "$ISSUE_T" > "$W/list.json"
+OUT=$(PATH="$W/bin:$PATH" bash "$SCRIPT" --skip-branches --issues-file "$W/list.json" test/repo 2>/dev/null)
+assert_eq "E7: not looked for in an issue taken from --issues-file" "clear []" "$(verdict "$OUT" 387) $(kinds "$OUT" 387)"
+assert_grep "idd-all: the outcome text of a blocking E7" "E1 與 E7 → \`existing PR #P\`" "$(cat "$HERE/../../../skills/idd-all/SKILL.md")"
+assert_grep "idd-diagnose: the evidence kinds of the template hold E7" "E1/E2/E3/E4/E6/E7" "$(cat "$HERE/../../../skills/idd-diagnose/SKILL.md")"
 
 # ── 7. failure and truncation are unknown, never clear ──────────────────────
 reset_fx; issue 9 OPEN $ISSUE_T; touch "$FX/fail_pr_open"

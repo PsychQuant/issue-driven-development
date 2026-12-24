@@ -249,10 +249,10 @@ Exit code:
 ```bash
 EW_JSON=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/check-existing-work.sh" --cwd "$CWD" "$GITHUB_REPO" "$NUMBER") || EW_JSON='{}'   # 不是空字串：jq 收到空輸入什麼都不印，verdict 會變成空的
 printf '%s' "$EW_JSON" | jq -r --arg n "$NUMBER" '.issues[$n] // {verdict:"unknown",reason:"lookup produced no result",evidence:[]}
-  | "→ Existing work: verdict=\(.verdict) \(.reason)", (.evidence[] | "   \(.kind) \(.ref) \(.head // .branch // "")")'
+  | "→ Existing work: verdict=\(.verdict) \(.reason)", (.evidence[] | "   \(.kind) \(.ref) \(.head // .branch // "")\(if .trusted == false then " (shown only)" else "" end)")'
 ```
 
-把結果整理成 Diagnosis 的 `### Existing work`：逐條列出證據（種類、PR 或 branch、連結），`(none)` 與 `unknown`（連同原因）都要寫出來，不得省略成沒有這一節。E2 與 E6 只是脈絡，要明寫「只提及／只有 commit 引用，不代表有人在做」。
+把結果整理成 Diagnosis 的 `### Existing work`：逐條列出證據（種類、PR 或 branch、連結），`(none)` 與 `unknown`（連同原因）都要寫出來，不得省略成沒有這一節。E2 與 E6 只是脈絡，要明寫「只提及／只有 commit 引用，不代表有人在做」。E7 是 issue 自己的 Current Status 點名的 PR；帶 `"trusted": false` 的（作者沒有寫入權）同樣只是脈絡。
 
 ### Step 2: 依類型診斷
 
@@ -348,7 +348,7 @@ printf '%s' "$EW_JSON" | jq -r --arg n "$NUMBER" '.issues[$n] // {verdict:"unkno
 {refactor: current state + problems}
 
 ### Existing work
-{Step 1.6 的結果：每條證據一行（E1/E2/E3/E4/E6 + PR 或 branch + 連結）；沒有則寫 `(none)`；查詢失敗寫 `unknown` 與原因}
+{Step 1.6 的結果：每條證據一行（E1/E2/E3/E4/E6/E7 + PR 或 branch + 連結）；沒有則寫 `(none)`；查詢失敗寫 `unknown` 與原因}
 
 ### Premise
 - **Premise**: {1-6} — {一句理由，引用查到的證據；見 Step 2.5。meeting 不寫這一段}

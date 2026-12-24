@@ -31,6 +31,10 @@
 #   E4 remote branch idd/N or idd/N-* that is not a stale merged leftover; or such a branch that is only
 #      in --cwd, with a commit that is not on the default branch (`"local": true`, #416)                 → resume
 #   E6 commit not on the default branch with a line `Refs #N`, on a branch that is not stale-merged      → shown
+#   E7 open PR of <owner/repo>, not E1, that a `**PR**:` line under `## Current Status` of the issue's own body names
+#      (#871), by `#P`, `<owner/repo>#P` or its address                                                  → blocks
+#      (its head is the issue's own idd/N[-*] branch: a resume; the issue's author cannot write to the repository
+#      (`"trusted": false`): shown only, since anyone can open an issue)
 # Evidence of a separate code repository (#861). When `origin` of --cwd is another repository on github.com than <owner/repo>
 # (scripts/lib/issueprs.py, place), E1, E2 and E3 are also read there, and only the full form `<owner/repo>#N` counts;
 # such an entry has a "repo" key and its ref is `PR CODE-OWNER/CODE-REPO#n`. The branches are origin's, so the default
@@ -39,7 +43,9 @@
 # where a branch would say `resume`: an open pull request there may block. An origin on another host is not read; a note
 # says so. With --skip-branches --cwd is not looked at, and neither is its origin.
 # `#N` matches only when the char before it is not [A-Za-z0-9_/-] and the char after the digits is not a digit.
-# A PR created before the issue is never reported (pr-issue-matching.md, #305).
+# A PR created before the issue is never reported (pr-issue-matching.md, #305), except as E7: there the issue names the
+# PR, and that can be an older one. E7 is not looked for in an issue taken from --issues-file: a listing does not say
+# whether its author can write.
 # A PR list at its limit (100) makes the verdict `unknown`, with one exception (#471): the merged list, for an issue
 # created after the oldest merged PR that was read (the list is newest-created first, so no unread one qualifies).
 # stale-merged: the branch tip equals the head commit of a merged PR (decided by commit, not by name).
@@ -58,11 +64,12 @@ GH_REST = ["bash", os.environ["IDD_GH_REST"]]
 # This program arrives on stdin and has no file of its own, so the wrapper hands over the directory.
 sys.path.insert(0, os.environ["IDD_LIB"])
 try:
-    from issuerefs import COMMIT_REFS, declares, precise
+    from issuerefs import COMMIT_REFS, _outside_fences, declares, numbers, precise
+    from commentauthor import TRUSTED, association
     import gh_rest
     import issueprs
 except ImportError as e:
-    print(f"check-existing-work.sh: cannot load scripts/lib/issuerefs.py, gh_rest.py and issueprs.py ({e}); no result", file=sys.stderr)
+    print(f"check-existing-work.sh: cannot load scripts/lib/issuerefs.py, commentauthor.py, gh_rest.py and issueprs.py ({e}); no result", file=sys.stderr)
     sys.exit(1)
 
 LIMIT = 100
@@ -219,7 +226,7 @@ metas = {}
 
 def meta_of(n):
     if n not in metas:
-        metas[n] = listed.get(n) or gh_json(GH_REST + ["issue-view", str(n), "--repo", repo, "--json", "createdAt,state"], f"gh issue view {n}")
+        metas[n] = listed.get(n) or gh_json(GH_REST + ["issue-view", str(n), "--repo", repo, "--json", "createdAt,state,body"], f"gh issue view {n}")
     return metas[n]
 
 
@@ -298,6 +305,32 @@ def reopened_after(n, when):
     return any(t > when for t in times)
 
 
+# E7 (#871): the one line of the body that is read, and only in the section idd-update writes
+STATUS_PR = re.compile(r"\s*(?:[-*]\s+)?\*\*PR\*\*\s*[:：](.*)")
+OWN_FULL = re.compile(r"(?:https://github\.com/%s/pull/|(?<![A-Za-z0-9_./-])%s#)(?=\d)" % (re.escape(repo), re.escape(repo)), re.I)
+
+
+def status_prs(body):
+    """The numbers the `**PR**:` lines under `## Current Status` name. The section ends at the next `#` or `##` heading."""
+    here, found = False, []
+    for line in _outside_fences((body or "").replace("\r\n", "\n")):
+        if re.match(r"##?\s", line):
+            here = line.rstrip() == "## Current Status"
+        m = STATUS_PR.match(line) if here else None
+        if m:
+            found += numbers(OWN_FULL.sub(" #", m.group(1)))[1]
+    return found
+
+
+def author_can_write(n):
+    """True or False; None when GitHub did not say."""
+    try:
+        data = gh_rest.api(f"repos/{repo}/issues/{n}", None, "the issue's author")
+    except gh_rest.GhError:
+        return None
+    return association(data) in TRUSTED if isinstance(data, dict) else None
+
+
 out = {}
 for n in issues:
     meta = meta_of(n)
@@ -321,6 +354,15 @@ for n in issues:
                        "url": p.get("url"), "own": own(p["headRefName"], n)})
         else:
             ev.append({"kind": "E2", "ref": f"PR #{p['number']}", "pr": p["number"], "head": p["headRefName"], "url": p.get("url")})
+    declared, named = {e["pr"] for e in ev if e["kind"] == "E1"}, status_prs(meta.get("body"))
+    named = [p for p in open_prs if p["number"] in named and p["number"] not in declared]
+    if named:
+        trusted = author_can_write(n)
+        if trusted is None:
+            issue_errs.append(f"the author of issue #{n} could not be read; what its body names was not counted")
+        for p in named:
+            ev.append({"kind": "E7", "ref": f"PR #{p['number']}", "pr": p["number"], "head": p["headRefName"],
+                       "url": p.get("url"), "own": own(p["headRefName"], n), "trusted": bool(trusted)})
     if state == "OPEN":
         for p in merged_prs:
             if p["createdAt"] >= created and declares(p.get("body"), n):
@@ -356,8 +398,9 @@ for n in issues:
         if own(b, n) and local_only[b] not in merged_heads and unmerged(local_only[b]):
             ev.append({"kind": "E4", "ref": f"local branch {b}", "branch": b, "local": True})
 
-    blocking = [e for e in ev if (e["kind"] == "E1" and not e["own"]) or (e["kind"] == "E3" and not e["excused"])]
-    resume = [e for e in ev if (e["kind"] == "E1" and e["own"]) or e["kind"] == "E4"]
+    claims = [e for e in ev if e["kind"] == "E1" or (e["kind"] == "E7" and e["trusted"])]   # this PR addresses the issue
+    blocking = [e for e in ev if (e in claims and not e["own"]) or (e["kind"] == "E3" and not e["excused"])]
+    resume = [e for e in ev if (e in claims and e["own"]) or e["kind"] == "E4"]
     if blocking:
         verdict, reason = "blocked", "; ".join(f"{e['ref']} ({e['kind']})" for e in blocking)
     elif code and unread:   # a pull request that blocks may be among those not read (#861)
