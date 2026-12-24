@@ -1258,7 +1258,7 @@ ver "a downloaded file that is gone" url gone 1 "missing on disk"
 
 # spec-example: issue-attachments / git goes on ignoring a kept file
 ECFG='# >>> idd: attachments kept on this machine only (#420) >>>'
-staged() { git add -A && git diff --cached --name-only | grep -v 'gitignore$\|_manifest.json$' | tr '\n' ' '; }
+staged() { git add -A && git diff --cached --name-only | grep -vE '(gitignore|_manifest[.]json)$' | tr '\n' ' '; }
 for sub in . pkg; do
   lrepo; mkdir -p "$sub"; printf x > seed; git add seed && git commit -qm seed && git checkout -qb feature || exit 1
   bash "$SCRIPT" register-local 7 --cwd "$sub" --file ../photo.src --name photo.jpg --source x > /dev/null 2>&1
