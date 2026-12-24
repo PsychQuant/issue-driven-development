@@ -258,6 +258,7 @@ whole_run() { # shell name
   step 'run_init() {' 'REVIEW_YN=no'; assert_exit "Step 0.7, with the review value lost" 0 "$RC"
   assert_eq "… the run is recorded with review all the same" True "$(field review < .claude/.idd/state/idd-all-run-7.json)"
   step 'VERDICT=$(idd_actionability_verdict'; assert_grep "Phase 2: the gate reads the diagnosis, the labels and the body" "gate #7: VEXIT=0 TIER=Simple" "$OUT"
+  step '>>> no-branch-guard'; assert_eq "Phase 2: the run has a branch, so nothing stops it (#662)" "0 " "$RC $OUT"
   step '>>> cloud-premise'; assert_exit "Phase 2: a Diagnosis without a premise score goes on (#778)" 0 "$RC"
   step 'ISSUE_TITLE='; assert_exit "Step 3b.1" 0 "$RC"
   echo fix >> f.txt; git commit -q -am "fix: the login crash (#7)"; H=$(git rev-parse HEAD)
@@ -391,20 +392,61 @@ wip='git checkout -q -b wip; echo more >> f.txt; echo x > note.txt'
 meetsetup "a meeting, on another branch with changes" "$MEETING" 0 "$wip"; asitwas "main wip"
 assert_grep "… and the block says why" "→ Branch: none — #7 is a meeting" "$OUT"
 meetsetup "a meeting, on the branch an earlier run left, with changes" "$MEETING" 0 'git checkout -q -b idd/7-x; echo x > note.txt'; asitwas "idd/7-x main"
-assert_grep "… which stays the branch of the run" "→ Branch: idd/7-x — #7 is a meeting" "$OUT"
+assert_grep "… which is not taken for the branch of this run" "→ Branch: none — #7 is a meeting" "$OUT"
 meetsetup "a meeting, on a clean default branch" "$MEETING" 0; asitwas
 meetsetup "a bug, on another branch with changes" "$DIAG" 1 "$wip"; asitwas "main wip"
 meetsetup "not diagnosed yet" 'a comment' 0; assert_eq "… its branch is made" idd/7-fix-the-login-crash "$(git branch --show-current)"
 meetsetup "a meeting, and the comments cannot be read, with changes" "$MEETING" 1 'echo x > note.txt; echo repos/o/r/issues/7/comments > "$CLOUD_GH/fail"'; asitwas
 outsider='import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["comments"]["7"][0].update(user={"login": "x", "type": "User"}, author_association="NONE"); json.dump(d, open(p, "w"))'
 meetsetup "a meeting only by the Diagnosis of an outsider, with changes" "$MEETING" 1 'echo x > note.txt; python3 -I -c "$outsider" "$CLOUD_GH/state.json"'; asitwas
-# Phase 2 diagnoses again: with no branch, a Diagnosis that no longer says meeting must not go on to the implementation
-typechange() { # name, the Diagnosis, the branch checked out, the code the block ends with
-  DIAG_WAS="$DIAG"; DIAG="$2"; new "type-$1"; DIAG="$DIAG_WAS"; [ "$3" = main ] || git checkout -q -b "$3"
-  tuple PR unattended ""; step 'UW_TYPE='; assert_exit "$1: exit $4" "$4" "$RC"; }
-typechange "the type is no longer meeting, and there is no branch" "$DIAG" main 1; assert_grep "… saying what to do" "run /idd-all #7 again" "$OUT"
-typechange "a bug, on its branch" "$DIAG" idd/7-x 0
-typechange "still a meeting, without a branch" "$MEETING" main 0; assert_grep "… nothing to unwind" "nothing to unwind" "$OUT"
+# spectra-scenario: meeting-issue-type / the type changes when a run without a branch diagnoses again / what a run without a branch does after the diagnosis
+# The branch checked out is the user's, whatever its name is: nothing later may unwind it, delete it or implement on it
+echo "cloud-session: a run whose branch setup made no branch (#662)"
+retype() { python3 -I -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["comments"]["7"][0]["body"]=sys.argv[2]; json.dump(d, open(p,"w"))' "$CLOUD_GH/state.json" "$(printf '%b' "$1")"; }
+left='git checkout -q -b idd/7-x; echo more >> f.txt; echo x > note.txt'
+mkdir -p "$W/noloop/scripts"; ln -s "$PLUGIN/scripts/"* "$W/noloop/scripts/"; rm "$W/noloop/scripts/check-ralph-loop.sh"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$W/noloop/scripts/check-ralph-loop.sh"; chmod +x "$W/noloop/scripts/check-ralph-loop.sh"
+nobranch() { # name, shell code that makes the tree, no-loop → the branch setup of a meeting, and Step 0.6 when asked
+  meetsetup "$1" "$MEETING" 0 "$2"; [ "${3:-}" = no-loop ] || return 0
+  ROOT="$W/noloop"; step 'check-ralph-loop.sh'; unset ROOT
+  assert_eq "… without ralph-loop it goes on as direct-commit" "0 direct-commit" "$RC $(var PATH_AXIS)"; asitwas "${4:-main}"; }
+while IFS='|' read -r name tree loop branches type want; do
+  case "$tree" in wip) tree="$wip" ;; left) tree="$left" ;; esac
+  nobranch "$name" "$tree" "$loop" "$branches"
+  case "$type" in bug) retype "$DIAG" ;; none) retype 'a comment' ;; unread) echo repos/o/r/issues/7/comments > "$CLOUD_GH/fail" ;; esac
+  step '>>> no-branch-guard'; rm -f "$CLOUD_GH/fail"
+  assert_exit "… the Diagnosis is '$type' then: exit $want" "$want" "$RC"; asitwas "$branches"
+  [ "$want" = 0 ] || assert_grep "… saying what to do" "run /idd-all #7 again" "$OUT"
+done <<'ROWS'
+no branch, on main||loop|main|bug|1
+no branch, on another branch with changes|wip|loop|main wip|bug|1
+no branch, on idd/7-x with changes|left|loop|idd/7-x main|bug|1
+no branch, on idd/7-x with changes, degraded|left|no-loop|idd/7-x main|bug|1
+no branch, on another branch, degraded|wip|no-loop|main wip|bug|1
+no branch, no Diagnosis then|left|loop|idd/7-x main|none|1
+no branch, comments that cannot be read then|left|loop|idd/7-x main|unread|1
+no branch, still a meeting|left|loop|idd/7-x main|meeting|0
+no branch, still a meeting, degraded|left|no-loop|idd/7-x main|meeting|0
+ROWS
+for path in PR direct-commit; do
+  nobranch "unwind-$path" "$left"; [ "$path" = PR ] || tuple "$path" attended idd/7-x
+  step 'UW_TYPE='; assert_exit "the unwind of a run without a branch, $path: nothing to do" 0 "$RC"; asitwas "idd/7-x main"
+  assert_grep "… and it says so" "this run made no branch" "$OUT"
+done
+# the report of that run: a commit "(#7)" on the user's branch is not one of this run, and that branch holds no manifest of it
+nobranch report 'git checkout -q -b idd/7-x; git commit -q --allow-empty -m "fix: x (#7)"'; step 'ACTION_ITEMS=""'
+assert_grep "Phase 6: a run without a branch stopped at diagnosed" "#7: type=meeting" "$OUT"; refute_grep "… and implemented nothing" "implemented it as code work" "$OUT"
+refute_grep "… nor kept a manifest on the branch of the user" "holds the attachment manifest" "$OUT"
+# every other run passes, and an earlier run without a branch is forgotten when the next one begins
+new "guard-branch"; git checkout -q -b idd/7-x; tuple PR unattended idd/7-x; step '>>> no-branch-guard'; assert_eq "a run with a branch: exit 0, silently" "0 " "$RC $OUT"
+sed 's/^CWD=.*/CWD=/' "$W/vars" > "$W/v2"; mv "$W/v2" "$W/vars"; step '>>> no-branch-guard'
+assert_exit "… with CWD lost it cannot be told: stops" 1 "$RC"; assert_grep "… and says where CWD stands" "→ Working in:" "$OUT"
+nobranch "again-setup" ""; retype "$DIAG"; step 'PR-mode-only preconditions'; assert_exit "the next run, no meeting any more: its branch is made" 0 "$RC"
+step '>>> no-branch-guard'; assert_eq "… and it goes on" "0 " "$RC $OUT"
+nobranch "again-direct" ""; retype "$DIAG"; tuple direct-commit attended main; step 'the folder is settled'; step '>>> no-branch-guard'
+assert_eq "the next run, direct-commit: it goes on" "0 " "$RC $OUT"
+BATCH="$(awk '/^## Multi-issue batch mode/{f=1} /^## Rest mode/{f=0} f' "$ALL")"
+assert_grep "a batch leaves the branch of the user where it is after a run without a branch" '印 `→ Branch: none` 的那一張（#662）也不做這兩個動作' "$BATCH"
 
 # a branch name that would change the query or the jq program, and an existing pull request of it
 odd='idd/7-x&state=all#"]|1'; new oddname; git checkout -q -b "$odd"; git commit -q --allow-empty -m "fix: x (#7)"; tuple PR attended "$odd"

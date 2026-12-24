@@ -1201,6 +1201,7 @@ refute_grep "unwind (run): ... no gh call on direct-commit" 'GH-CALLED' "$out"
 mkdir "$UWD/g" && uw_repo "$UWD/g" && mkdir -p "$UWD/g/.claude/.idd/attachments/issue-7" \
   && printf '{"files": []}\n' > "$UWD/g/.claude/.idd/attachments/issue-7/_manifest.json" && out=$(uw_run "$UWD/g" meeting)
 assert_grep "unwind (run): the kept-branch line says what to do with it (r3 #3)" 'push it with a later PR' "$out"
+assert_grep "unwind (run): ... and does not say that the next run of a meeting takes that branch (#662)" 'goes on with this branch (#391) only when its Diagnosis no longer says meeting' "$out"
 # r5 #10: a lost CWD is loud for a meeting run, and harmless for a non-meeting one
 mkdir "$UWD/j" && uw_repo "$UWD/j"
 out=$( cd "$UWD/j" && UW_TYPE=meeting N=7 GITHUB_REPO=o/r CWD= PATH_AXIS=PR CLAUDE_PLUGIN_ROOT="$HERE/../../.." bash -c "$(rest_stub "$uw_stub")"$'\n'"$UW_SRC" 2>&1 ); rc=$?

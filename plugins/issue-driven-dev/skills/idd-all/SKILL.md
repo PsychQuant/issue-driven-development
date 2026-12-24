@@ -121,7 +121,7 @@ idd-all 不取代 atomic skills,而是包它們。每個 phase 仍透過 `Skill(
 1. 對每個 `#N` 讀最新 Diagnosis 的 `### Conflict Class`（emit 契約見 `idd-diagnose`）。缺 / 無法 parse → 預設 `D_diagnose_first` 並 **surface**（印出來），不靜默、不預設成 parallel class。
 2. 按 conflict-class discipline 排序處理順序：`E_verified_close`（cheap verify+close）與 `D_diagnose_first`（先 read-only diagnose、再 re-bucket）優先；`B_resource_serialize` / `C_shared_module_coord` 觸碰**同一具名資源**者相鄰序列化、不交錯；`A_parallel_safe` 之間順序不拘。同檔的 issue 視為一組（不拆開）。
 3. 逐一（sequential）跑 `/idd-all #N`。`A_parallel_safe` issue **可選**用 `scripts/idd-worktree.sh create <N>` 隔離工作樹，讓你**事後**能把這些 branch 手動並行推進；serialize-class 不隔離也安全（反正 sequential）。#480 起，spec preflight 在 linked worktree 裡對每一張 issue 都停下（Spectra 在那裡會寫進主工作樹），所以不要用這個選項；要隔離就改用 `python3 scripts/idd-clone.py create <N> --repo-root <dir>` 建的獨立 clone（#488）。
-4. 每張的終點與單張相同（#392）：verify 乾淨就 merge 並 close；停在 guardrail 的留在 verified；meeting 停在 diagnosed 或 planning。**PR mode** 的每一張結束後（不論有沒有 merge），先 `git -C "$CWD" checkout -q --no-overwrite-ignore <default> && git -C "$CWD" fetch -q origin <default> && git -C "$CWD" merge -q --ff-only --no-overwrite-ignore origin/<default>` 回到並更新預設 branch（不用 `git pull`：它不收這個旗標，會蓋掉 git 忽略的檔，#587），再開始下一張，任一步失敗就停止整批並回報是哪一張、哪一步。這一張在自己的 clone 裡跑時（`→ Working in:` 不是使用者開始時的目錄，#842）不做這兩個動作；每一張都從使用者開始時的目錄開始。**direct-commit** 的 batch 不切換 branch：每一張都留在使用者開始時的 branch（Phase 0.5 的契約）。
+4. 每張的終點與單張相同（#392）：verify 乾淨就 merge 並 close；停在 guardrail 的留在 verified；meeting 停在 diagnosed 或 planning。**PR mode** 的每一張結束後（不論有沒有 merge），先 `git -C "$CWD" checkout -q --no-overwrite-ignore <default> && git -C "$CWD" fetch -q origin <default> && git -C "$CWD" merge -q --ff-only --no-overwrite-ignore origin/<default>` 回到並更新預設 branch（不用 `git pull`：它不收這個旗標，會蓋掉 git 忽略的檔，#587），再開始下一張，任一步失敗就停止整批並回報是哪一張、哪一步。這一張在自己的 clone 裡跑時（`→ Working in:` 不是使用者開始時的目錄，#842）不做這兩個動作；印 `→ Branch: none` 的那一張（#662）也不做這兩個動作：它沒有離開使用者的 branch；每一張都從使用者開始時的目錄開始。**direct-commit** 的 batch 不切換 branch：每一張都留在使用者開始時的 branch（Phase 0.5 的契約）。
 
 不想自己列號碼時用下一節的 rest mode：它同樣依序跑，由程式挑選與排序。
 
@@ -801,6 +801,8 @@ if [ "$PATH_AXIS" = PR ] && [ -z "${IN_CHAIN:-}" ] && [ -z "${REST_ROOT:-}" ]; t
   esac
 fi
 echo "→ Working in: $CWD"   # every later step takes CWD from this line when the shell lost it
+# #662: what an earlier run of #N without a branch left. Every path does this, so it stops no run but its own
+[ -z "${N:-}" ] || { . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/no-branch-run.sh" && idd_no_branch_clear "$CWD" "$N"; } || { echo "Stopped: Step 0.5: the reason is above: nothing was made"; exit 3; }
 
 # Unattended signal (#123 — normative contract: references/unattended-contract.md)
 # State file 是 harness 內唯一跨 tool-call 可靠訊號（env var 不跨 fresh shell、
@@ -894,13 +896,15 @@ if [ "$PATH_AXIS" = "PR" ]; then
     fi
   fi
   # #662: a meeting writes no code. When the latest trusted Diagnosis says meeting already, the tree is not checked and no
-  # branch is made or changed. A type that is not known yet, or cannot be read, takes the way below as before.
+  # branch is made or changed, and a file says so to the later steps (scripts/lib/no-branch-run.sh): the branch that is
+  # checked out is the user's, whatever its name is. A type that is not known yet, or cannot be read, takes the way below.
+  . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/no-branch-run.sh" && idd_no_branch_clear "$CWD" "$N" || abort "the branch setup cannot go on (reason above)."
   if BS_PAGES=$(gh api "repos/$GITHUB_REPO/issues/$N/comments" --paginate --jq '[.[] | {body, author_association, login: .user.login}]') \
      && BS_LATEST=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/latest-diagnosis.py" <<<"$BS_PAGES") \
-     && . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/actionability.sh" && [ "$(idd_diagnosis_type "$BS_LATEST")" = meeting ]; then
-    CURRENT=$(git -C "$CWD" branch --show-current)
-    BRANCH=""; case "$CURRENT" in "idd/$N"|"idd/$N-"*) BRANCH="$CURRENT" ;; esac   # the branch an earlier run of #N left checked out
-    echo "→ Branch: ${BRANCH:-none} — #$N is a meeting by its latest trusted Diagnosis: the working tree was not checked and no branch was made (checked out: $CURRENT)"
+     && . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/actionability.sh" && [ "$(idd_diagnosis_type "$BS_LATEST")" = meeting ] \
+     && idd_no_branch_set "$CWD" "$N"; then
+    BRANCH=""
+    echo "→ Branch: none — #$N is a meeting by its latest trusted Diagnosis: the working tree was not checked and no branch was made (checked out: $(git -C "$CWD" branch --show-current))"
     exit 0
   fi
   # PR-mode-only preconditions
@@ -970,7 +974,7 @@ if [ "$PATH_AXIS" = "PR" ]; then
 fi
 ```
 
-**已經診斷成 meeting 的 issue（#662）**：上面的區塊印 `→ Branch: none — …` 時，它沒有動工作樹，也沒有建 branch，`BRANCH` 留空（本來就停在 `idd/N-*` 上時印的是那個 branch）。`BRANCH` 是空的時候 Step 0.7 會說 run-state 沒有記下，這是預期的（meeting 不 merge）；Phase 2 照常跑。重跑的 Diagnosis 不再是 meeting 時，Phase 2 的「meeting 分派前的 branch unwind」以 1 結束，照 abort 處理：不進 Phase 3。
+**已經診斷成 meeting 的 issue（#662）**：上面的區塊印 `→ Branch: none — …` 時，它沒有動工作樹，也沒有建 branch，`BRANCH` 留空，即使現在停在 `idd/N-*` 上：那是使用者的 branch，這個 run 不切換、不刪除、不 commit 在上面。這件事記在 git 目錄的一個檔裡（`scripts/lib/no-branch-run.sh`），之後的區塊自己讀，不靠模型記得。`BRANCH` 是空的時候 Step 0.7 會說 run-state 沒有記下，這是預期的（meeting 不 merge）；Phase 2 照常跑。重跑的 Diagnosis 不再是 meeting 時，Phase 2 的「沒有 branch 的 run」那一段停下：不進 Phase 3。
 
 **Chain-context mode**(`IN_CHAIN=1` set,v2.55+ #44):
 
@@ -1046,9 +1050,14 @@ if [ "$PATH_AXIS" = "PR" ] && [ "$INTERACTION" = "unattended" ]; then
     echo "  To restore (PR, unattended): claude plugin install ralph-loop@claude-plugins-official"
     echo ""
 
+    # #662: a run without a branch has nothing to unwind, and an idd/N-* that is checked out is the user's. It stays such a
+    # run after the degrade: only a meeting goes on past Phase 2. A lost N or CWD is no reason to skip what follows
+    NO_BRANCH=no; . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/no-branch-run.sh" || exit 1
+    [ -z "${N:-}" ] || ! idd_no_branch_run "$CWD" "$N" || { NO_BRANCH=yes; BRANCH=""; }
+
     # BRANCH is shell state too: lost while the branch of #N is checked out, the unwind below would be skipped and the
     # degrade would commit on it (#416). Rest mode runs this once before its start, with no N and no branch of its own.
-    case "${BRANCH:-}:$(git -C "$CWD" branch --show-current)" in
+    [ "$NO_BRANCH" = yes ] || case "${BRANCH:-}:$(git -C "$CWD" branch --show-current)" in
       ":idd/${N:-none}-"*) echo "FATAL: Step 0.6: BRANCH is empty, and the branch of #$N is checked out — set BRANCH to it and run this block again" >&2; exit 1 ;;
     esac
 
@@ -1079,7 +1088,7 @@ if [ "$PATH_AXIS" = "PR" ] && [ "$INTERACTION" = "unattended" ]; then
     REASON="$REASON + ralph-loop missing → graceful degrade (#28)"
     BRANCH=$(git -C "$CWD" branch --show-current)
     echo "→ Path: ${PATH_AXIS} (${INTERACTION}) — ${REASON}"
-    echo "→ Will commit to current branch: ${BRANCH}"
+    [ "$NO_BRANCH" = yes ] || echo "→ Will commit to current branch: ${BRANCH}"
   fi
 fi
 ```
@@ -1262,6 +1271,27 @@ printf 'gate #%s: VEXIT=%s TIER=%s REASONS=%s TYPE=%s\n' "$N" "$VEXIT" "${TIER:-
 printf 'raw<<<\n'; printf '%s\n%s\n' "${COMPLEXITY_ERR:-}" "${BLOCK_LINE:-}" | sed 's/^/  │ /'; printf '>>>raw\n'
 ```
 
+**沒有 branch 的 run（#662）**：gate 印出判定之後、照下表分派之前，每一張都先跑這一段。有 branch 的 run（以及 direct-commit）什麼都不印，照表走。以 1 結束就照 abort 處理：表上沒有一列可以走，不實作：
+
+```bash
+# >>> no-branch-guard
+# The branch setup made no branch because the Diagnosis said meeting then (#662). Work that is not a meeting would land on
+# whatever the user has checked out, on the PR path and after a degrade to direct-commit alike: only a meeting goes on.
+. "${CLAUDE_PLUGIN_ROOT}/scripts/lib/no-branch-run.sh" || { echo "FATAL: Phase 2: scripts/lib/no-branch-run.sh is missing" >&2; exit 1; }
+idd_no_branch_run "${CWD:-}" "${N:-}"
+case $? in
+  1) ;;
+  0) NB_TYPE="not readable"
+     if NB_PAGES=$(gh api "repos/$GITHUB_REPO/issues/$N/comments" --paginate --jq '[.[] | {body, author_association, login: .user.login}]') \
+        && NB_LATEST=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/latest-diagnosis.py" <<<"$NB_PAGES") \
+        && . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/actionability.sh"; then NB_TYPE=$(idd_diagnosis_type "$NB_LATEST"); fi
+     [ "$NB_TYPE" = meeting ] || { echo "FATAL: Phase 2: this run made no branch, because #$N was a meeting when it began, and the type of its latest trusted Diagnosis is now: $NB_TYPE — nothing was implemented and nothing was changed on the branch that is checked out; run /idd-all #$N again, which checks the working tree and makes the branch" >&2; exit 1; }
+     echo "→ #$N is still a meeting; this run has no branch: only the meeting row of the table applies" ;;
+  *) echo "FATAL: Phase 2: whether this run has a branch cannot be told (reason above) — set N and CWD and run this block again" >&2; exit 1 ;;
+esac
+# <<< no-branch-guard
+```
+
 Dispatch **先看 `$VEXIT`**(gate 判定),`0` 才依 `$TIER` 分派;**`$DIAG_TYPE` 是 `meeting` 時走第一列,不看 `$TIER`**(#383 — meeting 依規格不產生 tier,gate 對它不評 Complexity 訊號)。tier 只有四個(`SDD-warranted` 視同 `Spectra`);`### Complexity` 開頭以外的同行理由、裝飾、` via <來源>` 後綴都不影響 `$TIER`:
 
 | `VEXIT` · `CEXIT` · `TIER` | 下一步 |
@@ -1312,13 +1342,19 @@ fi
 
 #### meeting 分派前的 branch unwind(#383 verify r1, r2)
 
-還沒診斷過的 issue,Phase 0.5 在得知 type **之前**就建好 feature branch(PR 模式);開始時就已經診斷成 meeting 的沒有 branch(#662),這段只說沒有東西要收。meeting 不 implement,不收的話使用者會停在那個 branch 上。這段**在 code 裡**判斷 type——第一版只靠註解限定 meeting,模型由上往下照做時,非 meeting 的 PR run 也會把 branch 刪掉(verify r2 #4,已用行為測試釘住)。
+還沒診斷過的 issue,Phase 0.5 在得知 type **之前**就建好 feature branch(PR 模式);開始時就已經診斷成 meeting 的沒有 branch(#662),這段只說沒有東西要收,不碰現在的 branch 與工作樹。meeting 不 implement,不收的話使用者會停在那個 branch 上。這段**在 code 裡**判斷 type——第一版只靠註解限定 meeting,模型由上往下照做時,非 meeting 的 PR run 也會把 branch 刪掉(verify r2 #4,已用行為測試釘住)。
 
 diagnose 寫的 `.claude/.idd/attachments/issue-N/` 依 repo 慣例要追蹤(`rules/process-attachments.md`),一般 run 由 implement 的 commit 帶走;meeting 沒有 implement,不處理的話它會以 untracked 跟著 checkout 到預設 branch,下一次 PR 模式的 Phase 0.5 就因工作樹不乾淨而 abort(r2 #6)。所以先把它 commit 在 feature branch 上、保留那個 branch(不 push;雲端 session 裡會 push,見 Phase 4〈雲端保留 commit〉),再切回預設 branch;沒有任何東西要留時才刪掉空 branch。
 
 ```bash
 # N 進 gh 與 git pathspec 前先驗型（r3 #19）
 case "$N" in ''|*[!0-9]*) echo "FATAL: meeting unwind: issue number is not numeric: $N" >&2; exit 1 ;; esac
+# #662: the branch setup made no branch: whatever is checked out is the user's. CWD 遺失時由下面的檢查說明
+. "${CLAUDE_PLUGIN_ROOT}/scripts/lib/no-branch-run.sh" || { echo "FATAL: meeting unwind: scripts/lib/no-branch-run.sh is missing — branch left as is" >&2; exit 1; }
+if [ -n "${CWD:-}" ] && idd_no_branch_run "$CWD" "$N"; then
+  echo "→ type=meeting: this run made no branch — nothing to unwind; still on $(git -C "$CWD" branch --show-current), which is as it was; the attachment manifest written by diagnose, if any, stays uncommitted in the working tree"
+  exit 0
+fi
 # direct-commit 沒有 Phase 0.5 branch，也不必查 type（r3 #23）。diagnose 寫的 manifest 留在工作樹，
 # 跟下一個 commit 一起提交（r4 #26；direct-commit 的 Phase 0.5 不因工作樹不乾淨而 abort）
 if [ "${PATH_AXIS:-}" = "direct-commit" ]; then
@@ -1338,13 +1374,6 @@ UW_PAGES=$(gh api "repos/$GITHUB_REPO/issues/$N/comments" --paginate --jq '[.[] 
 UW_LATEST=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/latest-diagnosis.py" <<<"$UW_PAGES") \
   || { echo "⚠ meeting unwind: the comment list of #$N is not readable — branch left as is; if #$N is a meeting issue, commit .claude/.idd/attachments/issue-$N on the idd/$N-* branch and return to the default branch by hand"; exit 0; }
 UW_TYPE=$(idd_diagnosis_type "$UW_LATEST")
-# #662: the branch setup made no branch because the Diagnosis said meeting then. With another type now, code work would land
-# on whatever is checked out: stop. (Without CWD or the path this cannot be told, and the run goes on as before.)
-if [ "$UW_TYPE" != meeting ] && [ "${PATH_AXIS:-}" = PR ] && [ -n "${CWD:-}" ]; then
-  case "$(git -C "$CWD" branch --show-current)" in "idd/$N"|"idd/$N-"*) ;;
-    *) echo "FATAL: meeting unwind: the Diagnosis of #$N says '$UW_TYPE' now, and this run has no branch of #$N to work on — nothing was implemented; run /idd-all #$N again, which checks the working tree and makes the branch" >&2; exit 1 ;;
-  esac
-fi
 [ "$UW_TYPE" = meeting ] || { echo "→ #$N: the trusted Diagnosis says '$UW_TYPE', not meeting — no unwind"; exit 0; }
 # CWD 是 Phase 0.2 的 shell 狀態。空字串時 `git -C ""` 會讀 session 目錄，回報「nothing to unwind」——
 # 跟 r3 #2 修掉的 PATH_AXIS 同一種靜默略過（r5 #10）。只有確定是 meeting 才要求它
@@ -1375,7 +1404,7 @@ if [ "$AHEAD" = 0 ] && [ -z "$UPSTREAM" ]; then
 else
   # 說實際的狀態，不預設（r4 #17）：有 upstream 就不說「not pushed」，只有本次 commit 了 manifest 才提它
   if [ -n "$UPSTREAM" ]; then STATE="tracks $UPSTREAM"; else STATE="not pushed"; fi
-  echo "→ type=meeting: back on $DEFAULT; kept $CUR ($AHEAD commit(s) not on $DEFAULT${COMMITTED:+, including the attachment manifest written by diagnose}) — $STATE. To use the manifest in a later /idd-plan or /idd-close, check that branch out; push it with a later PR, or delete it with git branch -D $CUR if it is not needed. A later PR-mode /idd-all #$N goes on with this branch (#391)"
+  echo "→ type=meeting: back on $DEFAULT; kept $CUR ($AHEAD commit(s) not on $DEFAULT${COMMITTED:+, including the attachment manifest written by diagnose}) — $STATE. To use the manifest in a later /idd-plan or /idd-close, check that branch out; push it with a later PR, or delete it with git branch -D $CUR if it is not needed. A later PR-mode /idd-all #$N goes on with this branch (#391) only when its Diagnosis no longer says meeting"
 fi
 # the same question as the clean check of Phase 0.5, so that the warning says what that check will do (#904)
 REST=$(git -C "$CWD" status --porcelain --untracked-files=all -- ':(top)' ':(top,exclude,glob)**/.claude/.idd/state/**' \
@@ -2042,7 +2071,7 @@ while True:
 
 每種模式在 gate 讀不出報告、或報告有 Rejected finding 時都停、不合併。報告有 `Needs decision` 的列時，沒有停止模式也一樣停（#676）：PR 照開，Phase 6 列進待辦，維護者回答之後重跑 `/idd-all #N`。停下時合併的是最後一輪審過的 commit，剩下的 In-scope fix 合成一張 follow-up issue，不再為它們改 branch；剩下的列裡有安全漏洞就 abort。這種合併跟乾淨的合併過同樣的 guardrail：覆蓋率行完整、reviewers 行完整、沒有降級、沒有嚴重的 Follow-up。`--review`、`--in-chain` 與 meeting 一樣從不合併。`STOP_REASON` 不跨 Bash 呼叫存活：Phase 5 與 Phase 6 需要它時，用 `close-stage.py gate … --read-only yes` 與 `close-stage.py next … --read-only yes` 讀回 Phase 4 的結果（reason 取自 `next` 的回答），不重跑上面那兩個會寫紀錄的區塊：重跑會把 Phase 4 之後才出現的報告記成最後一輪（verify r4 #2）。
 
-**雲端保留 commit（#416）**：沒 push 的 commit 會隨 container 消失。雲端的 run 不論以哪種方式在 Phase 5 的 push 之前結束（Phase 2 或 Phase 3 的 abort、Phase 4 停下、Phase 4.5 沒過、meeting unwind、Phase 5 在 push 之前停下），都先跑這同一步，再做 abort 的清理。它 push 這張 issue 的 branch、不開 PR；在本機它什麼都不做、也不印。meeting unwind、Phase 4 的 type guard、Phase 4.5 與 Phase 5 的區塊自己呼叫它，其餘的停止由這一段呼叫：
+**雲端保留 commit（#416）**：沒 push 的 commit 會隨 container 消失。雲端的 run 不論以哪種方式在 Phase 5 的 push 之前結束（Phase 2 或 Phase 3 的 abort、Phase 4 停下、Phase 4.5 沒過、meeting unwind、Phase 5 在 push 之前停下），都先跑這同一步，再做 abort 的清理。它 push 這張 issue 的 branch、不開 PR；在本機它什麼都不做、也不印。沒有 branch 的 run（印 `→ Branch: none`，#662）不跑它：這個 run 沒有 commit，停在 `idd/N-*` 上時那是使用者的 branch。meeting unwind、Phase 4 的 type guard、Phase 4.5 與 Phase 5 的區塊自己呼叫它，其餘的停止由這一段呼叫：
 
 ```bash
 # 由模型填：停下時 Blocking 或要修的 finding 裡有安全漏洞填 yes；最後一輪 verify 審過目前的 commit 而沒有安全漏洞填 no；
@@ -2712,6 +2741,8 @@ ACTION_ITEMS+="${EXISTING_WORK_ITEMS:-}"
 # 是 shell 狀態，遺失時先問 unattended state file；仍不知道，而且確定是 meeting，才印「請手動確認」。
 RN="${ROOT_N:-$N}"
 case "$RN" in ''|*[!0-9]*) RN="" ;; esac
+# #662: a run without a branch implemented nothing, and the commits and the idd/N-* branch in this clone are not of this run
+NO_BRANCH=no; [ -z "$RN" ] || { . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/no-branch-run.sh" && idd_no_branch_run "${CWD:-}" "$RN" && NO_BRANCH=yes; } 2>/dev/null
 MODE="${INTERACTION:-}"
 if [ -z "$MODE" ] && [ -n "${CWD:-}" ] && . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh" 2>/dev/null && is_unattended "$CWD" 2>/dev/null; then
   MODE=unattended
@@ -2729,14 +2760,14 @@ elif [ -n "${GITHUB_REPO:-}" ] && . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/actionabi
   if [ "$(idd_diagnosis_type "$MT_LATEST")" = meeting ]; then
     if printf '%s\n' "${EXISTING_WORK_ITEMS:-}" | grep -qE "^- #${RN}: (existing PR #[0-9]+ declares it — not started|already merged in PR #[0-9]+)"; then
       :   # Step 0.5.1 stopped it before diagnose; its own line above says why
-    elif [ "$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/run-route.sh" --cwd "${CWD:-}" --repo "$GITHUB_REPO" --issue "$RN")" = code ]; then
+    elif [ "$NO_BRANCH" = no ] && [ "$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/run-route.sh" --cwd "${CWD:-}" --repo "$GITHUB_REPO" --issue "$RN")" = code ]; then
       # #384: the item goes by the route the run took, not by the type the Diagnosis has now
       ACTION_ITEMS+=$'\n'"- #${RN}: this run implemented it as code work, and its latest trusted Diagnosis now records meeting — re-run /idd-diagnose #${RN}, then decide"
     elif [ "$MODE" != unattended ]; then
       ACTION_ITEMS+=$'\n'"- #${RN}: type=meeting, but the interaction mode of this run was lost (shell state) — if it was unattended, it stopped at diagnosed; check it by hand"
     else
       KEPT=""
-      [ -n "${CWD:-}" ] && KEPT=$(git -C "$CWD" for-each-ref --format='%(refname:short)' "refs/heads/idd/${RN}-*" 2>/dev/null | head -1)
+      [ -n "${CWD:-}" ] && [ "$NO_BRANCH" = no ] && KEPT=$(git -C "$CWD" for-each-ref --format='%(refname:short)' "refs/heads/idd/${RN}-*" 2>/dev/null | head -1)
       NEXT="next: attended /idd-plan #${RN} for a Meeting Plan, or /idd-close #${RN} (a plan is optional — the close gate falls back to the Diagnosis Phase C); to write the Meeting Plan run /idd-all #${RN} --no-pr again${KEPT:+; local branch $KEPT holds the attachment manifest}"
       # phase 從 idd-update 管的 ## Current Status 區段讀（r5 #28）。這是慣例不是信任邊界：整份本文作者都改得到，
       # 這裡只決定兩種 Action item 措辭中的哪一種，兩種都帶同一個 NEXT（r6 #27、#29）
@@ -2788,6 +2819,7 @@ fi
 | Diagnosis 缺 `### Complexity` 區段(helper cexit=4) | Phase 2 abort,提示手動跑 idd-diagnose。**非 meeting;meeting 只在完全沒有受信任的 Diagnosis 時才 abort**——有 Diagnosis 的 meeting 走分派表的 meeting 列(#383 verify r2) |
 | Phase 4 type guard:issue 號不是數字、helper 缺失,或最新受信任 Diagnosis 記 meeting(Phase 2 之後 type 被改了)| Phase 4 abort,**不 verify、不 push**(雲端 session 照 Phase 4〈雲端保留 commit〉push branch);本次做過的 commits 原地保留,訊息提醒查 git log,沒有 commit 時去跑 meeting unwind;照下方 abort 職責 `clear_unattended`(#383 verify r5 #11、#12)。**`GITHUB_REPO` 遺失、comment fetch 或 jq 失敗不 abort**:讀不到 type 時照 Phase 2 選的 code 路線進 verify,只印警告(r6 #2、#14)|
 | Phase 5 type guard 失敗(PR 路徑):issue 號不是數字、helper 缺失、`GITHUB_REPO` 遺失、comment fetch 失敗、comment 清單無法用 jq 讀取,或最新受信任 Diagnosis 記 meeting | Phase 5 abort,**不 push、不開 PR**(雲端 session 照 Phase 4〈雲端保留 commit〉push branch、不開 PR);branch 與 commits 保留,照下方 abort 職責 `clear_unattended`。direct-commit / `--in-chain` 不跑這個 guard(#383 verify r2、r5) |
+| 開始時是 meeting、沒有 branch 的 run（#662），重跑的 Diagnosis 不再是 meeting 或讀不到 | Phase 2 abort，不實作；現在的 branch 與檔案不動。再跑一次 `/idd-all #N`，它會檢查工作樹並建 branch。降級成 direct-commit 的 run 也一樣 |
 | meeting unwind 失敗(helper、`CWD` 遺失、manifest commit、checkout 任一步) | Phase 2 abort,印出停在哪個 branch;不刪任何 branch(#383 verify r2、r5 #10)。**`GITHUB_REPO` 遺失、comment fetch 或 jq 失敗不 abort**:不知道 type 時 branch 原樣保留本來就是非 meeting run 該有的結果,只印警告,說明若是 meeting 要怎麼手動收(r5 #14)|
 | actionability gate 判 not-actionable(`VEXIT=1`:`### Complexity` 不可路由 exit 3/4/5、`parking-lot` label、`### Blocking` 非空)| Phase 2 abort,印出 `$REASONS` 與原文(`$COMPLEXITY_ERR` / label 名 / `$BLOCK_LINE`);不截斷、不降級成任何 tier;`complexity-deferral-marker` / `parking-lot-label` 是合法延期狀態,不要求「修正」|
 | spectra-discuss 沒 emit `Conclusion:` line(unattended hint 失敗)| Re-prompt 一次;再失敗 abort,branch 保留 |

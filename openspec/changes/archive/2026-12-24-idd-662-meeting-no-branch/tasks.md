@@ -1,7 +1,7 @@
 ## 1. 測試
 
 - [x] 1.1 Example「the branch setup by the type that is known at the start」：`cloud-session` 對每一列建一個 repo，跑建 branch 的區塊；驗證：改之前 type 是 meeting 而讀得到的那三列失敗，其餘各列前後相同
-- [x] 1.2 重跑的 Diagnosis 換了 type：`cloud-session` 跑 Phase 2 的區塊；驗證：改之前沒有 branch 也照常往下
+- [x] 1.2 Example「what a run without a branch does after the diagnosis」：`cloud-session` 跑建 branch、Step 0.6 與 Phase 2 的區塊；驗證：改之前沒有 branch 也照常往下，或切走、刪掉使用者的 branch
 - [x] 1.3 報告與 Action items 的那一句：`actionability-gate`；驗證：改之前沒有這一句
 
 ## 2. 實作
