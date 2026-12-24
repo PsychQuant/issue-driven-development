@@ -276,9 +276,11 @@ def default_signals():
 
 
 def run_group(argv, checkout, log_path, timeout, env, started=None, mode='wb'):
-    """Returns the program's exit code, or None on timeout. No process of its process group outlives this call;
-    a daemon that starts its own session (setsid) does, and so does a program that cannot be stopped: that is said on
-    stderr, and it is waited for no longer than GRACE_SECONDS after the last signal (#884)."""
+    """Returns the program's exit code, or None on timeout. Its process group is ended before this returns. What outlives
+    it: a daemon that starts its own session (setsid); a program that cannot be stopped, which is said on stderr and waited
+    for no longer than GRACE_SECONDS after the last signal (#884); and another process of the group that the signals do not
+    end, such as one of another user, without a word: only the program itself is looked at. A probe of the group would also
+    answer for processes that have ended and that nobody has collected."""
     with open(log_path, mode) as log:
         proc = subprocess.Popen(argv, cwd=checkout, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                                 start_new_session=True, env=env, preexec_fn=default_signals)

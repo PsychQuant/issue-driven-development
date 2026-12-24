@@ -62,8 +62,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The local CI gate no longer waits without a limit for a check that it cannot stop (#884).** When the time of a check
   was up and the system refused the signal that ends it, `scripts/idd-ci-gate.sh` waited until the check ended by itself,
   so `ci.timeout_seconds` had no effect. It now ends about ten seconds after that limit at the latest, still with exit 2
-  (timeout), and says on stderr which process group was not stopped and may still be running. Change
-  `idd-884-gate-bounded-wait`.
+  (timeout), and says on stderr which process group was not stopped and may still be running. Only
+  the process the gate started is looked at, and `idd-all` says so. Change `idd-884-gate-bounded-wait`.
 - **The test of the probe that cannot end its call also looks at the clock (#889).** It added up the limits of
   `Popen.wait` and `time.sleep`, so a program that waited in another way (`os.waitpid` in a loop, `select`) passed however
   long it took. `probe-end.py` now also fails when more than 30 seconds go by between the end of the time of the call and

@@ -240,6 +240,7 @@ assert_grep "Phase 4.5 forbids killing a process by its command line or by the g
 assert_grep "… says the gate stops its own check when it is stopped" "被停掉（SIGTERM、SIGHUP、Ctrl-C）" "$P45"
 assert_grep "… names the case the gate cannot cover" 'kill -9' "$P45"
 assert_grep "… and the check the system does not let it stop, with the gate's own words (#884)" 'process group <id> was not stopped' "$P45"
+assert_grep "… and a process of the group that outlives the check without a word (#884)" '同一組裡訊號停不掉的其他行程' "$P45"
 assert_grep "… and says another session's gate may be running the same command" "別的 session 的閘門" "$P45"
 assert_grep "… says the gate prints PGID= for telling its own check apart" 'PGID=' "$P45"
 assert_grep "… and that the record says when a signal ended the check" '被訊號終止' "$P45"
