@@ -16,7 +16,7 @@ Subcommands:
                                  a bot, or the gh user, unless
                                  --override-user-content is active. With mode
                                  --correct only the gh user's own content
-                                 passes (#351).
+                                 passes (#351), and no verify report (#538).
   section-replace <input-file> <heading-line> <replacement-file>
                                — Replace a named markdown section, level-aware,
                                  CRLF-safe. Emits modified body to stdout.
@@ -42,7 +42,8 @@ Exit codes:
   2  — usage error (missing/invalid args)
   3  — R4 gate refused (--replace missing --scope/--section)
   4  — R5 gate refused (author is neither OWNER, a bot, nor you; no
-       --override-user-content), or --correct on anyone else's content;
+       --override-user-content), or --correct on anyone else's content or
+       on a verify report (#538);
        correct-prepare / correct-apply: not done (RESULT= / REASON= say why)
   5  — --body-file unreadable / refused
   6  — check-correction refused a protected region
@@ -648,7 +649,7 @@ def _load_author_data(comment_id, repo, issue=False):
                     "api",
                     f"repos/{repo}/issues/{comment_id}" if issue else f"repos/{repo}/issues/comments/{comment_id}",
                     "--jq",
-                    "{login: .user.login, assoc: .author_association}",
+                    "{login: .user.login, assoc: .author_association, body: .body}",
                 ],
                 capture_output=True,
                 text=True,
@@ -689,6 +690,15 @@ def _current_gh_login():
     except FileNotFoundError:
         return ""
     return proc.stdout.strip() if proc.returncode == 0 else ""
+
+
+def _is_verify_report(body):
+    """True when the first line of a comment is `## Verify: #N`, blank lines and lines of one HTML comment (the
+    `<!-- idd:comment … -->` marker) left out, as `opening_line` in scripts/close-stage.py reads it."""
+    for line in str(body or "").lstrip("\ufeff").splitlines():
+        if line.strip() and not re.match(r"\s*<!--(?:(?!-->).)*-->\s*$", line):
+            return bool(re.match(r"## Verify: #[0-9]", line.lstrip()))
+    return False
 
 
 def validate_target_subcmd(argv):
@@ -753,6 +763,14 @@ def validate_target_subcmd(argv):
     # an OWNER-only gate made --correct unusable there (verify #351 round 1).
     me = _current_gh_login()
     if me and login == me:
+        if mode == "--correct" and not is_issue and _is_verify_report(data.get("body")):
+            # The gate that merges and closes reads only a report nobody changed (close-stage.py, judge_report).
+            err(
+                f"Refuse: {comment_id} is a verify report. A report that was edited after it was posted is not read "
+                "any more, and its verdict would need a whole new round of verify. Leave it as it is, add no note to "
+                "it, and post the correction with /idd-comment --type errata instead (#538)."
+            )
+            return 4
         err(f"✓ Own content: {login} ({assoc})")
         return 0
 

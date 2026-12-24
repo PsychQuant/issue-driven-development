@@ -70,6 +70,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   named there is now evidence (E7) and counts like one that declares the issue. When the issue's author cannot write to
   the repository it is shown and decides nothing, since anyone can open an issue. `idd-close` is unchanged. Change
   `idd-871-pr-in-current-status`.
+- **A verify report is not corrected in place any more (#538).** `/idd-comment --type errata` on a report the run had
+  posted itself edited it, and the verify gate reads only a report nobody edited: one corrected sentence turned a clean
+  report into `unparseable` and cost a whole round of verify. `/idd-edit --correct` now refuses a comment that opens with
+  `## Verify: #N`, whoever posted it, and `/idd-comment --type errata` posts an errata comment instead and puts no note
+  on the report. `--append`, `--replace` and `--prepend-note` still edit it after they asked. Change
+  `idd-538-verify-report-not-corrected`.
 
 ## [7.1.0] - 2026-12-23
 

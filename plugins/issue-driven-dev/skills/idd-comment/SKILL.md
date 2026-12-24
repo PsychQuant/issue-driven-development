@@ -55,7 +55,7 @@ idd-issue source.docx       # auto-trigger when source contains ≥2 findings
 | `question` | 開放性待決問題 | `--body` | ❓ |
 | `correction` | 修正外部 data / interpretation；也用於 issue 正文的錯誤 —— 正文不是你開的，或錯在不屬於任何標題的文字（`/idd-edit --correct` 改不到，`errata` 又需要 comment id，#351） | `--body` | 🔧 |
 | `link` | 交叉引用其他 issue | `--target`, `--body` | 🔗 |
-| `errata` | 更正既有 comment 的錯誤：你自己（目前登入的 gh 使用者）寫的就地更正（委派 idd-edit `--correct`），其他人（含 OWNER 與 bot）寫的另貼 errata | `--target-comment` ＋ 依作者（見 Step 2） | ⚠️ |
+| `errata` | 更正既有 comment 的錯誤：你自己（目前登入的 gh 使用者）寫的就地更正（委派 idd-edit `--correct`），其他人（含 OWNER 與 bot）寫的、以及 verify 報告，另貼 errata | `--target-comment` ＋ 依作者（見 Step 2） | ⚠️ |
 | `reply` | Human-facing 逐點回覆（給 review 提出者等人類 collaborator；v2.100.0+，#269） | `--points-from` | 🧑‍🏫 |
 
 ## Configuration
@@ -78,7 +78,7 @@ idd-issue source.docx       # auto-trigger when source contains ≥2 findings
 TaskCreate(name="parse_args", description="Parse #NNN + --type + --body / --quote / --source / --target / --target-comment / --correction-file / --deadline / --mention / --resume-spectra 等 options")
 TaskCreate(name="detect_spectra_context", description="Step 0.7: 偵測是否從 spectra-discuss 中斷進來（--resume-spectra flag / --source 含 spectra-discuss / .claude/.idd/state/bridge.json 的 active_spectra_session（legacy fallback: .claude/state/idd-bridge.json）；repo 裡有開著的 change 不算 — 詳見 rules/spectra-bridge.md")
 TaskCreate(name="validate_type_requirements", description="依 type 檢查必填欄位（decision 要 quote、note 要 source、link 要 target、errata 要 target-comment）")
-TaskCreate(name="route_errata", description="（errata 專屬）validate-target --correct 解析 target comment 作者：你自己 → 委派 /idd-edit --correct（更正內容取自 --correction-file）、不 post；其他作者（含 OWNER 與 bot）→ 只 post errata comment（Template: errata）")
+TaskCreate(name="route_errata", description="（errata 專屬）validate-target --correct 解析 target comment 作者：你自己 → 委派 /idd-edit --correct（更正內容取自 --correction-file）、不 post；其他作者（含 OWNER 與 bot）與 verify 報告（#538）→ 只 post errata comment（Template: errata）")
 TaskCreate(name="errata_pointer", description="（errata 專屬）就地更正被拒或寫入失敗（idd-edit exit 4）、改貼 errata 之後：提議 /idd-edit --prepend-note 指向 errata（走 idd-edit 的預覽與確認）；其他作者的 comment 不加")
 TaskCreate(name="resolve_mentions", description="Step 1.5: 若有 --mention 或 body 含 @xxx，強制走 rules/tagging-collaborators.md 協定（gh api 取 collaborators → fuzzy match → AskUserQuestion fallback → 用 @login 不用 display name）")
 TaskCreate(name="retain_attachments", description="Step 2.7（#415）：引用的外部訊息帶檔案時下載並交給 scripts/attach-upload.py；沒帶檔案直接標 completed")
@@ -179,7 +179,7 @@ Options (視 type 而定)：
 | question | `--body` 必存在 |
 | correction | `--body` 必存在 |
 | link | `--target` + `--body` 必存在 |
-| errata | `--target-comment` 必存在，再依作者分流（Template: `errata`）：你自己（目前登入的 gh 使用者） → `--scope whole-comment` 或 `--section` ＋ `--correction-file`（更正後內容；缺就問，不拿 `--body` 頂替）；其他作者 → `--body`（errata 說明） |
+| errata | `--target-comment` 必存在，再依作者分流（Template: `errata`）：你自己（目前登入的 gh 使用者） → `--scope whole-comment` 或 `--section` ＋ `--correction-file`（更正後內容；缺就問，不拿 `--body` 頂替）；其他作者與 verify 報告（#538） → `--body`（errata 說明） |
 | reply | `--points-from` 必存在（`--body` 選填：per-point 處理說明素材） |
 
 缺必填 → 用 AskUserQuestion 詢問。
@@ -334,8 +334,10 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-edit-helper.py" validate-target '<TAR
 | 結束碼 | 作者 | 路徑 |
 |---|---|---|
 | 0 | 目前登入的 gh 使用者本人 | 就地更正（下方「你自己」） |
-| 4 | 其他人，OWNER（由別人執行時）與 bot 也是 —— 別人的話是第三方原話（bot：#351 verify 第 2 輪；OWNER：2026-10-17 使用者決定） | 只貼 errata（下方「其他作者」） |
+| 4 | 其他人，OWNER（由別人執行時）與 bot 也是 —— 別人的話是第三方原話（bot：#351 verify 第 2 輪；OWNER：2026-10-17 使用者決定）；或你自己貼的 verify 報告（第一行是 `## Verify: #N`，#538） | 只貼 errata（下方「其他作者」） |
 | 其他（1 = 查不到目前的 gh 使用者、2 = 參數錯） | 無法判定 | 把 stderr 的原因告訴使用者，改貼 errata、不改原文：不猜是不是你的，但錯誤至少有一則指向正確內容的更正（#351 verify 第 4 輪） |
+
+**verify 報告不論是誰貼的都不就地更正（#538）**：`/idd-all` 的 verify gate 只讀貼出後沒有被編輯過的報告，改一個字就讀成 `unparseable`，要重跑整輪 verify。所以上面的 helper 對你自己貼的報告也回 4：照「其他作者」的路徑另貼 errata（說明取自 `--body`，缺就問），報告不動，也**不**在它頂端加指標（那一樣是編輯）。
 
 **你自己（目前登入的 gh 使用者） → 就地更正**（OWNER 不是你時，OWNER 寫的 comment 算其他作者；bot 也是；都走另貼 errata）：不 post 任何 comment（跳過 Step 2.5–4），委派 idd-edit；修改本身、預覽與回報（`--correct` 不問，#424）、歸檔舊版都由它執行。更正內容只取自 `--correction-file`；沒給就用 AskUserQuestion 要檔案路徑，**不得**拿 `--body` 當替換內容：
 
@@ -775,7 +777,7 @@ HTML comment 在 GitHub 不渲染，但可 parse：
 - **第一段必 prose**：`decision` / `note` / `correction` 三個長 body 的 types，body 必須以**至少一段完整論述段落（3+ 句）**開頭，解釋 context 與推論鏈條。之後才能接 tables / bullets 作 supporting evidence。**避免通篇 bullet-only**——bullets 容易把邏輯 gap 隱藏在排版底下，三個月後回讀無法重建脈絡。
 - **原文必 blockquote**：`decision` type 的 `--quote` 必用 `>` 包住
 - **Timestamp 必加**：所有 types 的 metadata marker 含 date
-- **errata 依作者分流**：你自己（目前登入的 gh 使用者）的 comment 委派 `/idd-edit --correct` 就地更正、不另貼；其他人（含 OWNER 與 bot）的只貼 errata、不改原文。就地更正沒成功而改貼 errata 時，才提議在你自己的原 comment 頂端加指標
+- **errata 依作者分流**：你自己（目前登入的 gh 使用者）的 comment 委派 `/idd-edit --correct` 就地更正、不另貼；其他人（含 OWNER 與 bot）的，以及 verify 報告（不論誰貼的，#538），只貼 errata、不改原文。就地更正沒成功而改貼 errata 時，才提議在你自己的原 comment 頂端加指標
 - **外部來源帶來的檔案要保留**（#415，Step 2.7）：留不下來時寫出檔案與原因，不只寫「只在 X 裡」。
 - **不走 phase detection**：idd-comment 是 ad-hoc，不觸發 phase 推斷（那是 idd-update 的事）
 - **Comment body 要自我解釋**：三個月後回來看，光看 comment 就知道 context。這是「第一段 prose」的動機。

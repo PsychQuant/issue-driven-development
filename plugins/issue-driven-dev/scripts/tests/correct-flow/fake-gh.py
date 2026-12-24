@@ -138,7 +138,7 @@ def main(argv):
         elif jq == ".issue_url":
             print(rec.get("issue_url", ""))
         elif jq and jq.startswith("{login"):
-            print(json.dumps({"login": rec["user"]["login"], "assoc": rec["author_association"]}))
+            print(json.dumps({"login": rec["user"]["login"], "assoc": rec["author_association"], "body": body}))
         else:
             print(json.dumps(rec))
         return 0

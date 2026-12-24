@@ -57,9 +57,10 @@ Issue 正文說「現在的問題是什麼」，Diagnosis comment 說「現在�
 
 寫回只改寫**呼叫者自己寫的內容**。判斷由 `/idd-edit --correct` 的作者閘門做（不必自己查）：`prepare` 拒絕時 `REASON=R5`。
 
-不是自己的內容，改用 comment 回應：
+不是自己的內容，或是 verify 報告，改用 comment 回應：
 
 - 別人寫的 comment → `/idd-comment #N --type errata --target-comment <id> --body <更正說明>`
+- 自己貼的 verify 報告（第一行是 `## Verify: #N`）→ 同上：報告貼出後不能改（#538），閘門也以 `REASON=R5` 拒絕
 - 別人開的 issue 正文 → `/idd-comment #N --type correction --body <更正說明>`
 - 正文裡不屬於任何標題的文字（自己開的 issue 也一樣，`--section` 搆不到）→ `/idd-comment #N --type correction --body <更正說明>`
 
