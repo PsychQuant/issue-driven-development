@@ -489,6 +489,7 @@ def cmd_history(a):
 
 
 FORBIDDEN_MAX, ENTRIES_MAX = 200, 50
+NAMES = (configsource.CONFIG_REL, ".claude/issue-driven-dev.local.json", ".claude/issue-driven-dev.local.md")   # find-idd-config.sh
 
 
 def config_above(start):
@@ -522,6 +523,17 @@ def same_repository(one, two):
     return top_of(one) == top_of(two) != "" or (names[0] == names[1] and names[0][1] != "")
 
 
+def submodule_of(folder, root):
+    """Whether `folder` is in a submodule and `root` in its superproject, whose configuration sets `submodules` to off: the
+    second case in which find-idd-config.sh takes a configuration above a repository."""
+    over = mainworktree._git(folder, "rev-parse", "--show-superproject-working-tree")[1].rstrip("\n")
+    if not over or os.path.realpath(over) != os.path.realpath(top_of(root)):
+        return False
+    said = [load(os.path.join(root, n)).get("submodules") for n in NAMES[:2]
+            if os.path.lexists(os.path.join(root, n))]
+    return next((x for x in said if x), None) == "off"
+
+
 def not_the_users(root, path):
     """Why the configuration `path` of the folder `root` is not the user's own untracked file, or "" when it is: the check of
     `ci.command` and `project_tests.test_command` (lib/configsource.py). In no repository nothing is tracked."""
@@ -534,39 +546,62 @@ def not_the_users(root, path):
     return ""
 
 
+def load(path):
+    """The one JSON object of a configuration file. A byte order mark is taken, as by find-idd-config.sh (jq)."""
+    try:
+        config = json.loads(read(path, "the configuration").removeprefix("\ufeff"))
+    except ValueError:
+        config = None
+    if not isinstance(config, dict):
+        raise Fail(2, f"{path} is not one JSON object, so it is not known what a reviewer must not run; no rules were written")
+    return config
+
+
+def nearest(start):
+    """The nearest configuration file of any name from `start` up, or None: where find-idd-config.sh has no answer, that is
+    the file which ended its search."""
+    home, folder = os.path.realpath(os.path.expanduser("~")), start
+    while True:
+        for name in NAMES:
+            if os.path.lexists(os.path.join(folder, name)):
+                return os.path.join(folder, name)
+        if folder in ("/", home):
+            return None
+        folder = os.path.dirname(folder)
+
+
 def forbidden(cwd):
     """(the entries of `verify_forbidden`, what to print about them) for the checkout `cwd` (#893). Only the user's own
     untracked file counts: the commit under review can hold a tracked one, and its author would write into the rules of the
-    reviewers. A linked worktree has the configuration of its main working tree, as for the CI gate. A file that does not
-    count and holds the field stops the round; without the field it is passed over, so that it hides no list above it. A
-    list that cannot be read, or that is not what references/config-protocol.md says, stops the round too."""
+    reviewers. A linked worktree has the configuration of its main working tree, as for the CI gate. A folder whose file does
+    not count stops the round when a configuration file in it names the field; without the field it is passed over, so that it
+    hides no list above it, in this repository or around it. A list that cannot be read, or that is not what
+    references/config-protocol.md says, stops the round too."""
     try:
         main = mainworktree.find(cwd, mainworktree._git)
     except mainworktree.NoMain:
         main = top_of(cwd)
-    first = start = os.path.realpath(cwd if main == top_of(cwd) else main)
+    near = start = os.path.realpath(cwd if main == top_of(cwd) else main)
     none = [], "verify_forbidden: no configuration that counts was found, so the rules name no command of this repository"
     while True:
-        path = config_above(start)
+        found = config_above(start)
+        path = found or nearest(start)
         root = path[:path.rindex("/.claude/")] or "/" if path else ""
-        if not path or (start != first and not same_repository(first, root)):
+        # what the helper finds from the reviewed folder is judged by it, the rest here
+        if not path or not (found and start == near or same_repository(near, root) or submodule_of(near, root)):
             return none
-        try:   # a byte order mark is taken, as by the reader above (jq)
-            config = json.loads(read(path, "the configuration").removeprefix("\ufeff"))
-        except ValueError:
-            config = None
-        if not isinstance(config, dict):
-            raise Fail(2, f"{path} is not one JSON object, so it is not known what a reviewer must not run; no rules were written")
+        config = load(path) if path.endswith(".json") else read(path, "the configuration")
         why = not_the_users(root, path)
         if not why:
             break
-        if "verify_forbidden" in config:
-            raise Fail(2, f"{path} holds verify_forbidden and does not count: {why}. Only the user's own untracked file does; no "
-                          "rules were written")
+        for f in (os.path.join(root, n) for n in NAMES):
+            if os.path.lexists(f) and "verify_forbidden" in (config if f == path else read(f, "the configuration")):
+                raise Fail(2, f"{f} holds verify_forbidden and does not count: {not_the_users(root, f)}. Only the user's own "
+                              "untracked file does; no rules were written")
         print(f"verify-round: {path} is not read for verify_forbidden: {why}", file=sys.stderr)
         if root == "/":
             return none
-        start = os.path.dirname(root)
+        near, start = root, os.path.dirname(root)
     entries = config.get("verify_forbidden", [])
     if not isinstance(entries, list) or len(entries) > ENTRIES_MAX or not all(map(readable, entries)):
         raise Fail(2, f"verify_forbidden in {path} is not a list of at most {ENTRIES_MAX} texts, each of one line and at most "

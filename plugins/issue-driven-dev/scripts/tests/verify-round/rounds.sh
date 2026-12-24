@@ -145,6 +145,26 @@ for own in "O/R yes" "other/repo no"; do set -- $own; C="$M/main/.claude/worktre
 counts "a clone whose commit tracks a file without the list" "$M/main/.claude/worktrees/c-yes"
 rm -f "$D"/rules_*.md; vr rules --dir "$D" --cwd "$M/main/.claude/worktrees/c-no" --profile prose; assert_exit "a clone of another repository" 0 "$RC"
 refute_output_grep "… does not get this one's list" "swift test" "$D/rules_logic.md"; assert_grep "… and says so" "no configuration that counts was found" "$OUT"
+# a legacy .md, which find-idd-config.sh never answers with, hides nothing above it either
+mds_in() { mkdir -p "$1/.claude"; printf -- '---\ngithub_repo: o/r\n---\n%s\n' "${2:-}" > "$1/.claude/issue-driven-dev.local.md"; git -C "$1" add -f .claude; git -C "$1" commit -q -m "a tracked legacy file"; }
+C="$M/main/.claude/worktrees/c-md"; mkdir -p "$C"; repo_at "$C" o/r; mds_in "$C"; counts "a clone whose commit tracks a file of the oldest name" "$C"
+assert_grep "… and that file is named" "c-md/.claude/issue-driven-dev.local.md is not read for verify_forbidden" "$ERR"
+mkdir "$C/sub"; mds_in "$C/sub"; counts "… and one more in the reviewed folder" "$C/sub"
+mds_in "$C" "verify_forbidden: [x]"; stops "one that names the field" "$C" "only .claude/.idd/local.json counts"
+mkdir -p "$M/main/pkg"; mds_in "$M/main/pkg"; C="$M/main/pkg/c"; mkdir "$C"; repo_at "$C" o/r; mds_in "$C"; counts "… and one between the clone and the list" "$C"
+C="$M/main/.claude/worktrees/c-yes"; printf '%s\n' "$USERS" > "$C/.claude/issue-driven-dev.local.json"
+stops "a tracked file without the field beside one of the old name with it" "$C" "issue-driven-dev.local.json holds verify_forbidden"
+# a submodule: the superproject's file counts when it sets submodules to off, whatever the submodule's commit tracks
+SUPER="$(git_fixture_mktemp)" || exit 1; repo_at "$SUPER/lib" o/lib; repo_at "$SUPER/top" o/top
+git -C "$SUPER/top" -c protocol.file.allow=always submodule --quiet add "$SUPER/lib" lib; git -C "$SUPER/top" commit -q -m sub
+git -C "$SUPER/top/lib" remote set-url origin https://github.com/o/lib.git
+OFF='{"github_repo": "o/top", "submodules": "off", "verify_forbidden": ["swift test"]}'
+config_in "$SUPER/top" "$OFF"; counts "a submodule, submodules off in the superproject" "$SUPER/top/lib"
+track_in "$SUPER/top/lib" '{"github_repo": "o/lib"}'; counts "… whose commit tracks a file without the list" "$SUPER/top/lib"
+assert_grep "… and that file is named" "lib/.claude/.idd/local.json is not read for verify_forbidden" "$ERR"
+git -C "$SUPER/top/lib" rm -q -r -f .claude; git -C "$SUPER/top/lib" commit -q -m gone; mds_in "$SUPER/top/lib"; counts "… or a file of the oldest name" "$SUPER/top/lib"
+config_in "$SUPER/top" "$USERS"; rm -f "$D"/rules_*.md; vr rules --dir "$D" --cwd "$SUPER/top/lib" --profile prose; assert_exit "submodules not off" 0 "$RC"
+assert_grep "… the superproject's list is not the submodule's, and a line says so" "no configuration that counts was found" "$OUT"
 never ""; assert_grep "no configuration: one line says so" "verify_forbidden: no configuration that counts was found" "$OUT"
 never '{"github_repo": "o/r"}'; assert_grep "a configuration without the field: it is named" "verify_forbidden is not set in" "$OUT"
 rm -f "$F/.claude/.idd/local.json"; printf '%s\n' "$USERS" > "$F/.claude/issue-driven-dev.local.json"

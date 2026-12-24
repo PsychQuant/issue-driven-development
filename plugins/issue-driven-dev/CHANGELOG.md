@@ -28,7 +28,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reach a person's data, a service in use or an API that costs money had no place to say so, and a reviewer ran them. Each
   entry is now copied into the rules in the prompt of the five seats that can run commands, on both backends, between two
   markers that say it is only a list. As for `ci.command`, only the user's own `.claude/.idd/local.json` counts, that of the
-  main working tree for a linked worktree; a file tracked by git that holds the field stops the round. In every
+  main working tree for a linked worktree; a file tracked by git that holds the field stops the round,
+  and one without it hides no list above it, in a second clone or in a submodule with `"submodules": "off"` either. In every
   repository these rules also say not to list all processes, their arguments or environment variables, where another
   program can hold a token. A field that does not read, or has more than 50 entries, stops the round before a reviewer is dispatched. The rules tell a
   reviewer the limit and do not enforce it; IDD does not yet prepare a copy without those tests. Change
