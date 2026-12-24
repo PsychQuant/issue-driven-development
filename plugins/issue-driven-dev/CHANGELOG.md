@@ -81,7 +81,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   posted itself edited it, and the verify gate reads only a report nobody edited: one corrected sentence turned a clean
   report into `unparseable` and cost a whole round of verify. `/idd-edit --correct` now refuses a comment that opens with
   `## Verify: #N`, whoever posted it, and `/idd-comment --type errata` posts an errata comment instead and puts no note
-  on the report. `--append`, `--replace` and `--prepend-note` still edit it after they asked. Change
+  on the report. The skills that propose corrections offer that errata comment for a verify report, not `--correct`.
+  `--append`, `--replace` and `--prepend-note` still edit it after they asked. Change
   `idd-538-verify-report-not-corrected`.
 
 ## [7.1.0] - 2026-12-23

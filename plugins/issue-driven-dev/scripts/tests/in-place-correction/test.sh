@@ -453,6 +453,10 @@ assert_eq "an issue body is no report" 0 "$(own_says issue:42 '## Verify: #42' -
 for f in "$SKILLS/idd-comment/SKILL.md" "$SKILLS/idd-edit/SKILL.md" "$SKILLS/idd-all/SKILL.md" "$PLUGIN/rules/append-vs-modify.md" "$PLUGIN/rules/issue-write-back.md"; do
   assert_output_grep "${f#"$PLUGIN"/} says that a verify report is not corrected in place" "#538" "$f"
 done
+for f in idd-verify idd-diagnose idd-reorganize; do   # the skills that write the Proposed Corrections offer the errata there too
+  assert_output_grep "$f proposes an errata, not --correct, for a verify report" \
+    '或目標是 verify 報告（第一行是 `## Verify: #N`，自己貼的也算，#538）→' "$SKILLS/$f/SKILL.md"
+done
 
 # F13. test mode never calls the real gh for the current user
 FAKEBIN="$WORK/fakebin"; mkdir -p "$FAKEBIN"
