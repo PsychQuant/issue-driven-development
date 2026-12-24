@@ -25,6 +25,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the next programs need: another program with a limit, files, paths and JSON as in Python, and the rule for comment
   authors. Change `idd-744-spec-change-swift`.
 
+### Changed
+
+- **A probe of the cross-model seat says when its call could not be ended (#885).** When the time of the probe was up and
+  the system refused the signal, `codex-call` went on until its own limit, and the line was that of any other timeout. The
+  line of `verify-round.py probe` and `close-stage.py init` now also says `the call (pid N) could not be ended`. The answer
+  is still "cannot tell", with the same exit code. Change `idd-885-probe-names-pid`.
+
 ### Fixed
 
 - **`idd-close` no longer takes "the existing tests did not have to change" for a claim of test work (#874).** An issue

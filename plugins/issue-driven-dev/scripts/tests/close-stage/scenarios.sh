@@ -2721,11 +2721,12 @@ db_init --merged-branch ""; assert_exit "init: an empty --merged-branch (a lost 
 
 # #877: the probe of the cross-model seat runs out of time and its call cannot be ended: the run starts all the same
 # spectra-scenario: idd-verify / The call cannot be ended when its time is up / a call that cannot be ended
-init_cannot_end() { # how ../verify-round/probe-end.py lets the signal fail
-  rm -f "$STATE"
+init_cannot_end() { # how ../verify-round/probe-end.py lets the signal fail, "left" when the call still runs afterwards
+  local left=""; rm -f "$STATE"
   out=$(python3 "$HERE/../verify-round/probe-end.py" "$1" "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch idd/7-x --default main --review no --in-chain no --stop none --merged-branch delete --rest-root none --rest-token none --codex-call "$S/probe-call" 2>&1)
   assert_exit "init: the call of the probe cannot be ended ($1) → 0" 0 $?
-  assert_grep "init: … cannot tell" "cross-model probe: cannot tell (no answer in time)" "$out"
+  [ -z "${2:-}" ] || left=" the call (pid $(cat "$S/probe-call.pid" 2>/dev/null)) could not be ended;"   # #885
+  assert_grep "init: … cannot tell${2:+, with the pid of the call that still runs}" "cross-model probe: cannot tell (no answer in time);$left the seat is dispatched as usual" "$out"
   assert_eq "init: … the run state is written and does not say that the quota is used up" "False" "$([ ! -f "$STATE" ] || field cross_model_quota < "$STATE")"
   kill $(cat "$S/probe-call.pid" 2>/dev/null) 2>/dev/null; rm -f "$S/probe-call.pid"
 }
@@ -2735,8 +2736,8 @@ init_cannot_end eperm
 init_cannot_end esrch
 mkdir -p "$S/probe-tmp"   # what the call writes at the end stays there
 printf '#!/bin/sh\necho $$ > "%s"\nexec sleep 60\n' "$S/probe-call.pid" > "$S/probe-call"
-TMPDIR="$S/probe-tmp" init_cannot_end refused
-TMPDIR="$S/probe-tmp" init_cannot_end writes
+TMPDIR="$S/probe-tmp" init_cannot_end refused left
+TMPDIR="$S/probe-tmp" init_cannot_end writes left
 
 # spec-example: idd-pr-hitl-modes / delete-branch by the pull request and the two tips
 merged_run db-both; land_squash

@@ -282,20 +282,21 @@ assert_exit "a call that does not end is ended from here, with what it started" 
 # #877: the call has run out of time and the signal that ends it fails. probe-end.py runs the script itself and replaces
 # only the wait and the signal.
 # spectra-scenario: idd-verify / The call cannot be ended when its time is up / a call that cannot be ended
-cannot_end() { # name, how probe-end.py lets the signal fail, seconds the call goes on
-  rm -f "$CALL_LOG.pid"
+cannot_end() { # name, how probe-end.py lets the signal fail, seconds the call goes on, "left" when it still runs afterwards
+  local left=""; rm -f "$CALL_LOG.pid"
   OUT=$(SLEEPS="$3" python3 "$HERE/probe-end.py" "$2" "$VR" probe --codex-call "$W/bin/probe-call" 2> "$W/err"); RC=$?
-  assert_exit "$1: cannot tell" 11 "$RC"; assert_grep "… and says so" "cannot tell (no answer in time); the seat is dispatched as usual" "$OUT"
+  assert_exit "$1: cannot tell" 11 "$RC"; [ -z "${4:-}" ] || left=" the call (pid $(head -1 "$CALL_LOG.pid" 2>/dev/null)) could not be ended;"   # #885
+  assert_eq "… and says so${4:+, with the pid of the call that still runs}" "cross-model probe: cannot tell (no answer in time);$left the seat is dispatched as usual" "$OUT"
   assert_eq "… without an error" "" "$(tail -1 "$W/err")"
 }
 cannot_end "the call ended just before the signal" ended ""
 cannot_end "the signal is not permitted" eperm 600
 cannot_end "there is no such process group" esrch 600
-cannot_end "the signal is not permitted and the call goes on" refused 60
+cannot_end "the signal is not permitted and the call goes on" refused 60 left
 kill $(cat "$CALL_LOG.pid" 2>/dev/null) 2>/dev/null
 # a folder of its own: what the call writes at the end stays there
 mkdir -p "$W/late-tmp"
-TMPDIR="$W/late-tmp" cannot_end "the call goes on and writes into the folder of the probe" writes 60
+TMPDIR="$W/late-tmp" cannot_end "the call goes on and writes into the folder of the probe" writes 60 left
 assert_true "… in the moment the folder is removed" "[ -f \"$W\"/late-tmp/idd-codex-probe-*/late ]"
 kill $(cat "$CALL_LOG.pid" 2>/dev/null) 2>/dev/null
 # spectra-scenario: idd-verify / The quota is used up and nobody can be asked / the three answers of the probe
