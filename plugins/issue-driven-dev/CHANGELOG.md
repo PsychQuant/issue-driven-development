@@ -68,6 +68,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Popen.wait` and `time.sleep`, so a program that waited in another way (`os.waitpid` in a loop, `select`) passed however
   long it took. `probe-end.py` now also fails when more than 30 seconds go by between the end of the time of the call and
   the removal of the folder of the probe, and when that folder is never removed. Test code only.
+- **A command that runs out of time in the `git-fixture-isolation` suite is reported as that (#879).** On macOS the signal
+  to a process group that holds only an ended, uncollected process is refused, and the suite ended with
+  `PermissionError` in place of `disposable fixture process timed out`. It also waited without a limit for a child in
+  another session that still held the output; that wait is now five seconds at most. Test code only.
 
 ## [7.1.0] - 2026-12-23
 

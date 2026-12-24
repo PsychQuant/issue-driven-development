@@ -19,8 +19,11 @@ import shutil
 import signal
 import site
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
+from unittest import mock
 
 SCRIPTS = Path(__file__).resolve().parents[2]
 HELPER = SCRIPTS / "lib/git-fixture-helpers.sh"
@@ -228,6 +231,13 @@ class IsolationTests(unittest.TestCase):
         self.git("add", "tracked")
         (self.caller / "tracked").write_text("unstaged caller work\n")
 
+    @staticmethod
+    def end_group(process):
+        try:   # macOS answers EPERM when all that is left of the group has ended and nobody has collected it
+            os.killpg(process.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+
     def run_cmd(self, argv, *, env=None, cwd=None, seconds=120):
         with subprocess.Popen(argv, cwd=cwd or self.caller, env=env or self.env,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -235,14 +245,32 @@ class IsolationTests(unittest.TestCase):
             try:
                 stdout, stderr = process.communicate(timeout=seconds)
             except subprocess.TimeoutExpired:
-                os.killpg(process.pid, signal.SIGKILL)
-                process.communicate()
+                self.end_group(process)
+                try:   # a child in a session of its own may hold the pipes: it is not waited for (#879)
+                    process.communicate(timeout=5)
+                except subprocess.TimeoutExpired:
+                    pass
                 self.fail("disposable fixture process timed out")
-            try:   # what it left in the background must not change files while they are compared
-                os.killpg(process.pid, signal.SIGKILL)
-            except (ProcessLookupError, PermissionError):
-                pass
+            self.end_group(process)   # what it left in the background must not change files while they are compared
             return subprocess.CompletedProcess(argv, process.returncode, stdout, stderr)
+
+    def test_a_command_out_of_time_is_reported_as_that(self):
+        # #879: the command has ended, and a child in a session of its own still holds the pipes of the output. macOS
+        # refuses the signal to a group that holds only a process nobody has collected; `refused` does so everywhere.
+        def refused(pgid, sig):
+            raise PermissionError(1, "Operation not permitted")
+        leave = ("import subprocess, sys; "
+                 "print(subprocess.Popen(['sleep', '60'], start_new_session=True).pid, file=open(sys.argv[1], 'w'))")
+        for name, killpg in (("sent", os.killpg), ("refused", refused)):
+            with self.subTest(signal=name):
+                pid, began = self.root / name, time.monotonic()
+                try:
+                    with mock.patch("os.killpg", killpg), \
+                            self.assertRaisesRegex(AssertionError, "disposable fixture process timed out"):
+                        self.run_cmd([sys.executable, "-c", leave, str(pid)], seconds=5)
+                    self.assertLess(time.monotonic() - began, 40, "it waited for the child that holds the pipes")
+                finally:
+                    os.kill(int(pid.read_text()), signal.SIGKILL)
 
     def git(self, *args, cwd=None):
         p = self.run_cmd(["git", "-c", "core.hooksPath=/dev/null",
