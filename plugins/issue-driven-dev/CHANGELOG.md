@@ -82,7 +82,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **On Linux the tree lock no longer depends on the wall clock to tell a live holder from a reused pid (#612).** The
   start time that `ps` prints there is computed from the boot time, which may move when the clock is stepped; the lock of a
   live session could then be taken for a stale one. Where `/proc/<pid>/stat` can be read, the lock now records its field
-  22 as `start=proc:<ticks>`; macOS goes on with `ps`. A value is compared only with the same source; an unknown one is
+  22 with the boot it counts from, `start=proc:<boot id>:<ticks>`; macOS goes on with `ps`. A value is compared only with the same source; an unknown one is
   left to the pid, as before. `pid_start=` stays empty beside the new line, so an earlier version of the plugin on the
   same machine goes by the pid and takes no live lock. Change `idd-612-proc-start-time`.
 

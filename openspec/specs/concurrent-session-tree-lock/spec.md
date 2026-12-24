@@ -8,7 +8,7 @@ Defines the **shared-working-tree lock + asymmetric escalation** (`scripts/idd-t
 
 ### Requirement: Shared-working-tree lock
 
-The system SHALL provide a lock over a repository's shared working tree at `.claude/.idd/tree-lock`, acquired and released by a helper (`scripts/idd-tree-lock.sh`). Acquisition SHALL be atomic so that two simultaneous starts cannot both win. The lock SHALL record the holder's session id, PID, a heartbeat timestamp, and the start time of the recorded PID, from one source: `start=proc:<ticks>`, field 22 of `/proc/<pid>/stat` counted after the last `)` of that file, where it can be read; otherwise `pid_start=`, as `ps -o lstart=` prints it with `LC_ALL=C` and `TZ=UTC0`, whitespace collapsed to single spaces and trimmed. The line of the source that was not used SHALL be empty, and both SHALL be empty when neither can be read. The value from `/proc` SHALL NOT be written into `pid_start=`: an earlier version of the helper compares that line with `ps` and would take the lock of a live holder. Both writers — the first acquire and the re-entrant refresh of a lock already held by the same id — SHALL write the same fields. Each field SHALL be its own `key=value` line, so that a reader that looks a field up by its line prefix is not affected by a field it does not know. The lock SHALL live under the gitignored `.claude/.idd/` namespace (tooling state), not under version control. Its local ignore rule SHALL be written through the canonical ignore-block writer to the common Git directory's `info/exclude`, never to tracked `.gitignore`. Existing host ignore rules, including exceptions for `local.json`, SHALL remain unchanged.
+The system SHALL provide a lock over a repository's shared working tree at `.claude/.idd/tree-lock`, acquired and released by a helper (`scripts/idd-tree-lock.sh`). Acquisition SHALL be atomic so that two simultaneous starts cannot both win. The lock SHALL record the holder's session id, PID, a heartbeat timestamp, and the start time of the recorded PID, from one source: `start=proc:<boot id>:<ticks>`, the content of `/proc/sys/kernel/random/boot_id` and field 22 of `/proc/<pid>/stat` counted after the last `)` of that file, where both can be read, since the ticks count from the boot; otherwise `pid_start=`, as `ps -o lstart=` prints it with `LC_ALL=C` and `TZ=UTC0`, whitespace collapsed to single spaces and trimmed. The line of the source that was not used SHALL be empty, and both SHALL be empty when neither can be read. The value from `/proc` SHALL NOT be written into `pid_start=`: an earlier version of the helper compares that line with `ps` and would take the lock of a live holder. Both writers — the first acquire and the re-entrant refresh of a lock already held by the same id — SHALL write the same fields. Each field SHALL be its own `key=value` line, so that a reader that looks a field up by its line prefix is not affected by a field it does not know. The lock SHALL live under the gitignored `.claude/.idd/` namespace (tooling state), not under version control. Its local ignore rule SHALL be written through the canonical ignore-block writer to the common Git directory's `info/exclude`, never to tracked `.gitignore`. Existing host ignore rules, including exceptions for `local.json`, SHALL remain unchanged.
 
 #### Scenario: two concurrent acquires yield exactly one winner
 
@@ -24,7 +24,7 @@ The system SHALL provide a lock over a repository's shared working tree at `.cla
 #### Scenario: the lock records the holder's start time
 
 - **WHEN** `acquire` writes the lock, first or as a re-entrant refresh
-- **THEN** the lock holds `start=proc:<ticks>` with an empty `pid_start=` where `/proc/<pid>/stat` can be read, and otherwise a `pid_start=` line with the normalized start time of the recorded PID, or an empty value when `ps` fails
+- **THEN** the lock holds `start=proc:<boot id>:<ticks>` with an empty `pid_start=` where `/proc/<pid>/stat` and the boot id can be read, and otherwise a `pid_start=` line with the normalized start time of the recorded PID, or an empty value when `ps` fails
 
 ##### Example: what pid_start holds
 
@@ -37,8 +37,9 @@ The system SHALL provide a lock over a repository's shared working tree at `.cla
 
 | `/proc/<pid>/stat` | `start=` | `pid_start=` |
 | --- | --- | --- |
-| field 22 is 4711; the command name is `claude`, `my tool (v2) S 1`, `a) b`, or holds a newline and a `)` | `proc:4711` | empty |
+| field 22 is 4711; the command name is `claude`, `my tool (v2) S 1`, `a) b`, or holds a newline and a `)` | `proc:<boot id>:4711` | empty |
 | holds fewer than 22 fields, no `)`, or nothing | empty | what `ps` prints |
+| field 22 is 4711; the boot id is missing, empty or no boot id | empty | what `ps` prints |
 
 
 <!-- @trace
@@ -284,9 +285,11 @@ The recorded PID SHALL be a **persistent process that represents the holder's li
 
 | The lock records | `/proc` reads now | `ps` reads now | `acquire` returns |
 | --- | --- | --- | --- |
-| `start=proc:4711` | 4711 | any | 3 |
-| `start=proc:4710` | 4711 | any | 0 (reclaimed) |
-| `start=proc:4710` | nothing | `Mon Jan  5 09:00:00 2026` | 3 |
+| `start=proc:<this boot>:4711` | 4711 | any | 3 |
+| `start=proc:<this boot>:4710` | 4711 | any | 0 (reclaimed) |
+| `start=proc:<another boot>:4711` | 4711 | any | 0 (reclaimed) |
+| `start=proc:<another boot>:4711` | 4711, and no boot id | any | 3 |
+| `start=proc:<this boot>:4710` | nothing | `Mon Jan  5 09:00:00 2026` | 3 |
 | `pid_start=Mon Jan 5 09:00:00 2026` | 4711 | `Mon Jan  5 09:00:00 2026` | 3 |
 | `pid_start=Sun Jan 4 08:00:00 2026` | 4711 | `Mon Jan  5 09:00:00 2026` | 0 (reclaimed) |
 | `pid_start=Sun Jan 4 08:00:00 2026` | 4711 | fails | 3 |

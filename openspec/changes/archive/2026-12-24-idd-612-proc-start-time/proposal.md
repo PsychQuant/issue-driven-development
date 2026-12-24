@@ -10,7 +10,7 @@ Linux 上 `ps -o lstart=` 的值由開機時間加上行程的 tick 數算出來
 
 ## Proposed Solution
 
-- 讀得到 `/proc/<pid>/stat` 時改用第 22 欄，記成 `start=proc:<tick 數>`；讀不到時照舊用 `ps`。
+- 讀得到 `/proc/<pid>/stat` 時改用第 22 欄，記成 `start=proc:<boot id>:<tick 數>`（tick 數從開機算起，所以連同是哪一次開機）；讀不到時照舊用 `ps`。
 - 比對只用鎖記的那一種來源；那個來源現在讀不到就是不明，照舊只看 PID。
 - 新的值不寫進 `pid_start=`：同一台機器上的舊版會拿那一行跟 `ps` 比，誤收活著的鎖。
 

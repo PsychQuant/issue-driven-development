@@ -59,7 +59,8 @@
 # and the boot time may move when the wall clock is stepped, so a live holder
 # could look like a reused pid. Where /proc/<pid>/stat can be read, the lock
 # records its field 22 instead (start time in ticks since boot), with the source
-# in the value: `start=proc:<ticks>`; elsewhere (macOS) `pid_start=` as above. A
+# and the boot the ticks count from (/proc/sys/kernel/random/boot_id) in the
+# value: `start=proc:<boot id>:<ticks>`; elsewhere (macOS) `pid_start=` as above. A
 # recorded value is compared only with one read now from the same source. The
 # value has a line of its own and `pid_start=` stays empty beside it, because an
 # earlier version of this helper compares `pid_start=` with ps, and would take a
@@ -124,13 +125,15 @@ valid_pid()  { printf '%s' "$1" | grep -qE '^[0-9]+$' && [ "$1" -gt 0 ] 2>/dev/n
 # two sessions with different LANG/TZ read the same string for the same process.
 pid_start()  { LC_ALL=C TZ=UTC0 ps -o lstart= -p "$1" 2>/dev/null | head -1 | awk '{$1=$1; print}'; }
 norm_ws()    { printf '%s\n' "$1" | awk '{$1=$1; print}'; }
-# Field 22 of /proc/<pid>/stat as `proc:<ticks>`; empty when it cannot be read. Counted after the LAST `)`: field 2 is
+# Field 22 of /proc/<pid>/stat as `proc:<boot id>:<ticks>`; empty when either cannot be read. Counted after the LAST `)`: field 2 is
 # the command name in parentheses and may hold spaces, parentheses and newlines. What follows it starts at field 3.
 proc_start() {
-  local stat; stat="$(cat "$PROC/$1/stat" 2>/dev/null)" || return 0
+  local stat boot; stat="$(cat "$PROC/$1/stat" 2>/dev/null)" || return 0
+  boot="$(cat "$PROC/sys/kernel/random/boot_id" 2>/dev/null)" || return 0
+  case "$boot" in ''|*[!0-9a-f-]*) return 0 ;; esac
   case "$stat" in *')'*) ;; *) return 0 ;; esac
   set -f; set -- ${stat##*)}; set +f
-  case "${20:-}" in ''|*[!0-9]*) ;; *) printf 'proc:%s\n' "${20}" ;; esac
+  case "${20:-}" in ''|*[!0-9]*) ;; *) printf 'proc:%s:%s\n' "$boot" "${20}" ;; esac
 }
 # The start time the lock records, with its source; empty when it records none.
 lock_start() { local s; s="$(field start)"; [ -n "$s" ] || s="$(field pid_start)"; norm_ws "$s"; }

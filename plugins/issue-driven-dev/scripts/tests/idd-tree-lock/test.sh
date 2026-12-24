@@ -269,42 +269,51 @@ kill "$HOLD" 2>/dev/null; wait "$HOLD" 2>/dev/null; rm -rf "$R"
 # ── Fixture 24 (#612): on Linux the start time is field 22 of /proc/<pid>/stat, which a step of the wall clock does
 #    not move. A stand-in /proc drives it on any host. A value is compared with the same source only. ──
 startline() { sed -n 's/^start=//p' "$1/.claude/.idd/tree-lock" | head -1; }
+boot() { mkdir -p "$PROCDIR/sys/kernel/random"; printf '%s\n' "$1" > "$PROCDIR/sys/kernel/random/boot_id"; }
+BOOT=0f1e2d3c-0000-4000-8000-00000000000a
 mk_stat() {   # pid name start-ticks — $PROCDIR/<pid>/stat: field 21 is 21, field 23 is 23
   mkdir -p "$PROCDIR/$1"
   printf '%s (%s) S 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 %s 23 24 25\n' "$1" "$2" "$3" > "$PROCDIR/$1/stat"
 }
 R="$(mk_repo)" || exit 1; SHIMDIR="$(git_fixture_mktemp)" || exit 1; PROCDIR="$(git_fixture_mktemp)" || exit 1; sleep 60 & HOLD=$!
 # spectra-scenario: concurrent-session-tree-lock / the lock records the holder's start time / what the lock records where /proc can be read
-mk_ps_shim "$SHIMDIR" 'Mon Jan  5 09:00:00 2026'
+mk_ps_shim "$SHIMDIR" 'Mon Jan  5 09:00:00 2026'; boot "$BOOT"
 for name in 'claude' 'my tool (v2) S 1' 'a) b' "two
 lines) *"; do
   rm -f "$R/.claude/.idd/tree-lock"; mk_stat "$HOLD" "$name" 4711
-  shim_acq "$SHIMDIR" "$R" A "$HOLD"; assert_eq "f24a field 22 after the last parenthesis ($name)" "proc:4711" "$(startline "$R")"
+  shim_acq "$SHIMDIR" "$R" A "$HOLD"; assert_eq "f24a field 22 after the last parenthesis ($name)" "proc:$BOOT:4711" "$(startline "$R")"
 done
 assert_eq "f24b pid_start stays empty beside it, so an earlier version goes by the pid" "" "$(lockstart "$R")"
-shim_acq "$SHIMDIR" "$R" A "$HOLD"; assert_eq "f24c the re-entrant refresh writes the same" "proc:4711|" "$(startline "$R")|$(lockstart "$R")"
+shim_acq "$SHIMDIR" "$R" A "$HOLD"; assert_eq "f24c the re-entrant refresh writes the same" "proc:$BOOT:4711|" "$(startline "$R")|$(lockstart "$R")"
 for bad in '4 (x) S 1 2' 'no parenthesis' ''; do
   rm -f "$R/.claude/.idd/tree-lock"; printf '%s\n' "$bad" > "$PROCDIR/$HOLD/stat"; shim_acq "$SHIMDIR" "$R" A "$HOLD"
   assert_eq "f24d a stat that cannot be read ('$bad'): ps instead" "|Mon Jan 5 09:00:00 2026" "$(startline "$R")|$(lockstart "$R")"
 done
-# spectra-scenario: concurrent-session-tree-lock / a reused PID does not keep a stale lock / acquire where the two sources differ
 mk_stat "$HOLD" claude 4711
+for bad in '' 'not a boot id' missing; do
+  rm -f "$R/.claude/.idd/tree-lock"; boot "$bad"; [ "$bad" = missing ] && rm "$PROCDIR/sys/kernel/random/boot_id"; shim_acq "$SHIMDIR" "$R" A "$HOLD"
+  assert_eq "f24n the ticks of a boot that has no name ('$bad') are no start time: ps instead" "|Mon Jan 5 09:00:00 2026" "$(startline "$R")|$(lockstart "$R")"
+done
+# spectra-scenario: concurrent-session-tree-lock / a reused PID does not keep a stale lock / acquire where the two sources differ
+boot "$BOOT"
 row() { plant "$R" "$HOLD" "$2"; shim_acq "$SHIMDIR" "$R" new "$$"; assert_exit "$1" "$3" $?; }
-row "f24e the same ticks -> held, whatever ps prints" "pid_start=${NL}start=proc:4711$NL" 3
-row "f24f other ticks -> reclaimed" "pid_start=${NL}start=proc:4710$NL" 0
+row "f24e the same ticks -> held, whatever ps prints" "pid_start=${NL}start=proc:$BOOT:4711$NL" 3
+row "f24o the same ticks of another boot -> reclaimed" "pid_start=${NL}start=proc:${BOOT%a}b:4711$NL" 0
+boot ''; row "f24p the boot cannot be read now: unknown -> held" "pid_start=${NL}start=proc:${BOOT%a}b:4711$NL" 3; boot "$BOOT"
+row "f24f other ticks -> reclaimed" "pid_start=${NL}start=proc:$BOOT:4710$NL" 0
 row "f24g a lock with a ps value goes by ps: the same -> held" "pid_start=Mon Jan 5 09:00:00 2026$NL" 3
 row "f24h … another -> reclaimed" "pid_start=Sun Jan 4 08:00:00 2026$NL" 0
 rm -rf "$PROCDIR/$HOLD"
-row "f24i a /proc value and no /proc now: unknown, not compared with ps -> held" "pid_start=${NL}start=proc:4710$NL" 3
+row "f24i a /proc value and no /proc now: unknown, not compared with ps -> held" "pid_start=${NL}start=proc:$BOOT:4710$NL" 3
 mk_stat "$HOLD" claude 4711; mk_ps_shim "$SHIMDIR" FAIL
 row "f24j a ps value and no ps now: unknown, not compared with /proc -> held" "pid_start=Sun Jan 4 08:00:00 2026$NL" 3
-plant "$R" "$HOLD" "pid_start=${NL}start=proc:4710$NL"; shim_run "$SHIMDIR" reclaim-stale --repo "$R"
+plant "$R" "$HOLD" "pid_start=${NL}start=proc:$BOOT:4710$NL"; shim_run "$SHIMDIR" reclaim-stale --repo "$R"
 refute "f24k reclaim-stale follows the same table" test -e "$R/.claude/.idd/tree-lock"
 unset PROCDIR; rm -rf "$SHIMDIR"
-if [ -r "/proc/$HOLD/stat" ]; then
+if [ -r "/proc/$HOLD/stat" ] && [ -r /proc/sys/kernel/random/boot_id ]; then
   acq "$R" A "$HOLD" >/dev/null 2>&1
   assert_eq "f24l the real /proc: the value python reads" \
-    "proc:$(python3 -c 'import sys; print(open("/proc/%s/stat" % sys.argv[1]).read().rpartition(")")[2].split()[19])' "$HOLD")" "$(startline "$R")"
+    "proc:$(cat /proc/sys/kernel/random/boot_id):$(python3 -c 'import sys; print(open("/proc/%s/stat" % sys.argv[1]).read().rpartition(")")[2].split()[19])' "$HOLD")" "$(startline "$R")"
   acq "$R" B "$$" >/dev/null 2>&1; assert_exit "f24m … and its holder is live" 3 $?
 fi
 kill "$HOLD" 2>/dev/null; wait "$HOLD" 2>/dev/null; rm -rf "$R"
