@@ -24,6 +24,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `run-all-tests.sh` runs only those suites, and CI does so on every pull request. The new target `IDDSystem` has what
   the next programs need: another program with a limit, files, paths and JSON as in Python, and the rule for comment
   authors. Change `idd-744-spec-change-swift`.
+- **`/idd-all` says when a merge of the default branch put the issue's changelog entry below a released version (#897).**
+  When a new version is released while a branch is open, git merges the entry of the branch into the section of that
+  version, without a conflict. After such a merge `catch-up.sh` prints one more line, `→ Changelog: <path> line <n> is
+  below [<version>]`, for each `CHANGELOG.md` it finds this in, and the run moves the entry back to `[Unreleased]` before
+  the CI gate and the verify round. The script itself moves nothing. Change `idd-897-changelog-released-section`.
 
 ### Fixed
 

@@ -7,7 +7,7 @@
 # the merged tree was never reviewed. Merging origin's default branch first makes the round review the tree that will
 # be merged. A merge commit, never a rebase or a force push.
 #
-# stdout: one line, `→ Catch up: <word> — …`. The words (closed list):
+# stdout: `→ Catch up: <word> — …`, one line. The words (closed list):
 #   current    nothing to bring in
 #   merged     origin's default branch was merged: run the CI gate on the new HEAD before the verify round
 #   conflict   the merge conflicts and was taken back; the branch is as it was. Verify goes on, and the close stage
@@ -15,6 +15,9 @@
 #   skipped    not asked: the working tree has uncommitted changes of tracked files, the branch is not the issue's, or
 #              git could not fetch or merge (its reason is on stderr), or a file that is here and not tracked stands
 #              where the default branch tracks one; the branch is as it was
+# After `merged`, one more line for each CHANGELOG.md where what the branch added is now below a version that the default
+# branch has released (#897): `→ Changelog: <path> line <n> is below [<version>] — …`. A release turned [Unreleased] into
+# that version while the branch was open, and git merges such an entry without a conflict. It is advice: nothing is moved.
 # Exit: 0 for each of them — a run goes on to its verify round in any case · 2 usage · 4 a merge that failed could not
 # be taken back: stop, the working tree holds a half-made merge
 set -u
@@ -32,6 +35,25 @@ case "$N" in ''|*[!0-9]*) echo "catch-up: --issue '$N' is not a number" >&2; exi
 CWD_ARG=$(git -C "$CWD_ARG" rev-parse --show-toplevel) || { echo "catch-up: --cwd is not a git working tree" >&2; exit 2; }
 g() { git -C "$CWD_ARG" "$@"; }
 say() { printf '→ Catch up: %s\n' "$*"; exit 0; }
+# #897: the first line with text that the merged file has over $NEW's and that stands below a version heading $NEW has too.
+# A hunk that adds no more lines than it takes away is a correction, not an entry. Where git or awk fails, no line.
+changelog_note() {
+  local f at
+  while IFS= read -r -d '' f; do
+    at=$(awk '
+      part == 1 { if ($0 ~ /^## +\[?v?[0-9]/) released[$0] = 1; next }
+      part == 2 { if ($0 !~ /^@@ /) next
+                  was = split($2, a, ",") > 1 ? a[2] + 0 : 1; now = split($3, b, ",") > 1 ? b[2] + 0 : 1
+                  if (now > was) for (i = 0; i < now; i++) added[substr(b[1], 2) + i] = 1
+                  next }
+      /^## / { head = $0 }
+      (FNR in added) && /[^ \t\r]/ && (head in released) {
+        sub(/^## +\[?/, "", head); sub(/[^0-9A-Za-z.+_-].*/, "", head); print "line " FNR " is below [" head "]"; exit }
+    ' part=1 <(g show "$NEW:$f") part=2 <(g diff --no-color --no-ext-diff --no-textconv -U0 "$NEW" HEAD -- ":(top,literal)$f") \
+      part=3 <(g show "HEAD:$f") 2>/dev/null)
+    [ -z "$at" ] || printf '→ Changelog: %s %s — git merged an entry of this branch below a released version. Unless it belongs to that version, move it back to [Unreleased] and commit before the verify round\n' "$f" "$at"
+  done < <(g diff --name-only --no-renames --diff-filter=M -z "$NEW" HEAD -- ':(top,glob)**/CHANGELOG.md')
+}
 
 BRANCH=$(g branch --show-current)
 case "$BRANCH" in "idd/$N"|"idd/$N-"*) ;; *) say "skipped — on '$BRANCH', not a branch of #$N" ;; esac
@@ -56,7 +78,8 @@ done < <(g diff --name-only --no-renames --diff-filter=A -z HEAD "$NEW")
 [ -z "$WAY" ] || say "skipped — $BASE tracks files that are here and not tracked: ${WAY}— move them away; put this line in the report"
 COUNT=$(g rev-list --count "HEAD..$NEW")
 if g merge -q --no-edit --no-overwrite-ignore -m "chore: merge $BASE before verify (#$N)" "$NEW" >&2; then
-  say "merged — $COUNT commit(s) of $BASE are in $BRANCH now ($BEFORE → $(g rev-parse HEAD))"
+  printf '→ Catch up: %s\n' "merged — $COUNT commit(s) of $BASE are in $BRANCH now ($BEFORE → $(g rev-parse HEAD))"
+  changelog_note; exit 0
 fi
 FILES=$(g diff --name-only --diff-filter=U | tr '\n' ' ')
 g merge --abort 2>/dev/null   # without a merge to take back it does nothing; the next lines check the result
