@@ -19,6 +19,8 @@
 | `rerun` | 停下的原因 | 怎麼再跑 |
 |---|---|---|
 | `anytime` | 等到時限 check 還沒跑完（`remote_ci_pending` 列出是哪幾個）、本機閘門沒設定指令或自己出錯 | check 跑完、設定補好之後，再跑 5c.1 的區塊 |
+| `anytime` | 沒過的遠端 check 都是 GitHub 沒有啟動的 job，也沒有設定 `ci.command`（見〈遠端 check 沒有啟動〉） | 照 reason 的指令在 GitHub 上重跑，跑完之後再跑 5c.1 的區塊 |
+| `anytime` | 本機閘門代替沒有啟動的 check 通過了，但合併前再讀時遠端 check 變了 | 等遠端的 check 有結果，再跑 5c.1 的區塊；那時照新的結果決定 |
 | `person` | 這個 commit 沒過檢查（本機 `fail`、`timeout`，或遠端 check 失敗） | 只在人明說要再跑一次時，5c.1 的指令加 `--retry yes` |
 | 沒有這一欄 | 停在別的一道 | 原因處理好之後再跑 5c.1 的區塊 |
 
@@ -33,6 +35,27 @@
 ## 等遠端 check 的時間
 
 `ci.mode` 是 `remote` 時，等 `ci.remote_wait_seconds` 秒（[`config-protocol.md`](config-protocol.md) 的 `ci` 欄位），沒設是一小時；指令帶 `--ci-timeout` 時以它為準。
+
+## 遠端 check 沒有啟動（#888）
+
+`ci.mode` 是 `remote` 時，GitHub 有兩種 job 一個步驟都沒有跑，卻以 `cancelled` 或 `failure` 結束：沒有分配到執行機器，以及帳務問題（付款失敗、額度用完）。它們沒有檢查過這個 commit，所以不記成這個 commit 的 CI 失敗。
+
+判斷要 GitHub 給的證據，下面全部成立（封閉列舉，不得依性質相似類推）；有一項不成立或讀不到，就當成失敗：
+
+1. check 來自 GitHub Actions 的 workflow run，連結是這個 repo 的一個 job。
+2. 那個 job 就是這個 check：名稱、commit、workflow run 與結論都相同，而且已經結束。
+3. job 的步驟是空的。
+4. 它的 check run 有一則註記，開頭是 `The job was not acquired by Runner of type …` 或 `The job was not started because …`。
+
+時間很短不算證據。被人取消、因為有較新的 run 而取消，註記不是這兩句，照舊算沒過。
+
+| 沒過的 check | `ci.command` | close stage |
+|---|---|---|
+| 有一個真的失敗 | 有沒有都一樣 | 照舊停下，記成失敗；reason 另外列出沒有啟動的 |
+| 全部沒有啟動 | 有設定 | 等其他 check 跑完，在本機對同一個 commit 跑閘門（`idd-ci-gate.sh run --mode local`），由它決定；結果的 `ci` 寫明原因。合併前再讀一次遠端 check：有任何一個失敗、還在跑或讀不到就停 |
+| 全部沒有啟動 | 沒有設定 | 等其他 check 跑完後停下，reason 寫明原因、重跑的指令（`gh run rerun <run id> --failed`）與怎麼設定 `ci.command`。帳務問題要先處理好，重跑才有用 |
+
+本機模式（`ci.mode` 不是 `remote`）不受影響：遠端 check 只回報，`remote_ci_failed` 裡沒有啟動的那一項會寫明 `did not start` 與原因。run 不自己在 GitHub 上重跑 job。
 
 ## 維護者決定合併一輪沒過的 verify（#641）
 

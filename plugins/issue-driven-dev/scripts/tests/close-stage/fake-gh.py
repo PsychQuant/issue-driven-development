@@ -29,6 +29,8 @@ Files read (all optional unless the call needs them):
   checks-<k>.json       `gh pr checks` answers in order (k = 1, 2, ...); the last repeats.
                         A missing checks-1.json means "no checks reported".
   checks.rc             exit code for gh pr checks (0 or 8)
+  job-<id>.json         `gh api repos/o/r/actions/jobs/<id>`, and annotations-<id>.json the annotations of its check run
+                        (#888); without the file gh fails with a 404
   refs.json             closingIssuesReferences
   commits.json          commits
   merge.rc              exit code of gh pr merge (default 0)
@@ -136,6 +138,15 @@ if argv[0] == "api" and "/rules/branches/" in argv[1]:   # like gh: the first pa
         if out.returncode:
             sys.stderr.write(out.stderr); sys.exit(1)
     sys.exit(0)
+job = re.match(r"^repos/o/r/(?:actions/jobs/(\d+)$|check-runs/(\d+)/annotations\?per_page=100$)", argv[1]) if argv[0] == "api" else None
+if job:
+    text = read(f"job-{job.group(1)}.json" if job.group(1) else f"annotations-{job.group(2)}.json")
+    if text is None:
+        sys.stderr.write("gh: Not Found (HTTP 404)\n"); sys.exit(1)
+    if "--jq" not in argv:
+        print(text); sys.exit(0)
+    out = subprocess.run(["jq", "-c", argv[argv.index("--jq") + 1]], input=text, capture_output=True, text=True)
+    sys.stdout.write(out.stdout); sys.exit(1 if out.returncode else 0)
 if argv[0] == "api" and argv[1].endswith("/protection"):
     if read("protection.json") is None and read("protection.err") is None:
         sys.stderr.write("gh: Branch not protected (HTTP 404)\n"); sys.exit(1)

@@ -331,8 +331,47 @@ def stored_ci_pass(state_dir, cwd, sha, since, run_id):
     return rc == 0 and [l for l in out.splitlines() if l.startswith("COMMAND_SHA256=")] == [f"COMMAND_SHA256={digest}"]
 
 
-def local_ci(cwd, sha):
+def local_ci(cwd, sha, *more):
     """Run the local CI gate on `sha` and return its exit code (capability local-ci-gate: 0 pass, 1 fail,
-    2 timeout, 3 not-configured, 4 error, 10 remote). The gate decides; nothing here reads its output as a verdict."""
-    rc, out, err = run_cmd(CI_GATE + ["run", "--commit", sha, "--cwd", cwd])
+    2 timeout, 3 not-configured, 4 error, 10 remote). The gate decides; nothing here reads its output as a verdict.
+    `more`: further arguments of the gate (`--mode local`, #888)."""
+    rc, out, err = run_cmd(CI_GATE + ["run", "--commit", sha, "--cwd", cwd, *more])
     return rc
+
+
+JOB_LINK_RE = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/actions/runs/([0-9]+)/job/([0-9]+)")
+# What GitHub writes on the check run of a job that it never started (#888, #900). A closed list: a run that a person or
+# a concurrency group cancelled is not on it. Only what matches is passed on: plain words, no link, mention or markup.
+NOT_STARTED_RE = re.compile(r"The job was not (?:acquired by Runner of type [A-Za-z0-9_-]+ even after multiple attempts"
+                            r"|started because [A-Za-z0-9 ,'-]{1,200})")
+JOB_CONCLUSION = {"fail": "failure", "cancel": "cancelled"}   # the bucket of `gh pr checks` and the job's own word
+
+
+def never_started(repo, sha, check):
+    """(what GitHub says, the id of the workflow run) when the failed or cancelled `check` (an entry of `gh pr checks` with
+    name, bucket, event and link) is a job of GitHub Actions that never started; None when it ran, and in every doubt
+    (#888, #900). All of these must hold (a closed list): the check comes from a workflow run (a commit status has no
+    event) and links to a job of this repository; that job is the check's (its name, this commit, the run of the link,
+    completed, the conclusion the check shows); it has no step at all; and an annotation of its check run says that it was
+    not started. How long it took is no evidence. What cannot be read counts as a check that failed."""
+    link = JOB_LINK_RE.fullmatch(str(check.get("link") or ""))
+    if not link or not check.get("event") or link.group(1).lower() != repo.lower():
+        return None
+    run, job_id = link.group(2), link.group(3)
+    try:
+        job = gh_json(["api", f"repos/{repo}/actions/jobs/{job_id}"], f"the job {job_id}")
+        if not isinstance(job, dict) or job.get("steps") != [] \
+                or [job.get(k) for k in ("name", "head_sha", "status")] != [check.get("name"), sha, "completed"] \
+                or [str(job.get(k)) for k in ("id", "run_id")] != [job_id, run] \
+                or job.get("conclusion") != JOB_CONCLUSION.get(check.get("bucket")) \
+                or not str(job.get("check_run_url")).endswith(f"/check-runs/{job_id}"):
+            return None
+        said = gh_paginated(f"repos/{repo}/check-runs/{job_id}/annotations?per_page=100", "map(.message)",
+                            f"the annotations of the job {job_id}")
+    except Stop:
+        return None
+    for message in said:
+        found = NOT_STARTED_RE.match(message) if isinstance(message, str) else None
+        if found:
+            return found.group(0).rstrip(" ,'-"), run
+    return None

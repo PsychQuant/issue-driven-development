@@ -31,6 +31,9 @@ export IDD_SPAWN_AUDIT="$WORK/spawn-audit.log" PYTHONPATH="$HERE/../spawn-audit$
 export IDD_CI_GATE="$HERE/fake-ci-gate.py"
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.test GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.test
 REPO=o/r; N=7
+# What GitHub writes on the check run of a job that it never started (#888)
+NOT_ACQUIRED="The job was not acquired by Runner of type hosted even after multiple attempts"
+BILLING="The job was not started because recent account payments have failed or your spending limit needs to be increased. Please check the 'Billing & plans' section in your settings"
 export FX="$HERE/fixtures"   # GitHub's rendering of fixtures/*.md (../verify-gate/render-fixtures.sh <paths>)
 
 # spec-example: idd-all-rest / every process the helpers start goes without GIT_CONFIG (row 1, this suite)
@@ -708,6 +711,142 @@ pr_scenario keep-stopped-nomerge; keep_reset --keep-stopped yes; assert_eq "a ru
 keep_reset; assert_eq "reset without the flag removes it" "" "$(kept_files)"
 pr_scenario keep-stopped-bad; keep_reset --keep-stopped no; assert_exit "--keep-stopped takes yes only" 64 "$RC"
 retry_stage --retry no; assert_exit "--retry takes yes only" 64 "$RC"
+# spec-example: idd-pr-hitl-modes / checks that never started
+# spectra-scenario: idd-pr-hitl-modes / GitHub never started the only check that did not pass / checks that never started
+# #888, #900: a check that GitHub never started is told apart from one that failed. fixtures/real-job-*.json are recorded
+# answers of this repository's CI (2026-12); the billing sentence is the one quoted in #888, recorded nowhere.
+job_answer() { # fixture check-name job-id [conclusion] [sentence] [python on j, the job, and a, its annotations] → what GitHub says about that job of commit $SHA
+  python3 - "$FX/real-job-$1.json" "$S/gh" "$SHA" "$2" "$3" "${4:-}" "${5:-}" "${6:-pass}" <<'EOF'
+import json, sys
+src, out, sha, name, jid, conclusion, said, change = sys.argv[1:9]
+d = json.load(open(src)); j, a = d["job"], d["annotations"]
+j.update(id=int(jid), run_id=600 + int(jid) % 10, name=name, head_sha=sha, check_run_url=f"https://api.github.com/repos/o/r/check-runs/{jid}")
+if conclusion:
+    j["conclusion"] = conclusion
+if said:
+    a[0]["message"] = said
+exec(change)
+json.dump(j, open(f"{out}/job-{jid}.json", "w")); json.dump(a, open(f"{out}/annotations-{jid}.json", "w"))
+EOF
+}
+checks() { # answer-number exit-code name:bucket[:job-id]… → one answer of `gh pr checks`; the run of job 51 is 601
+  python3 - "$S/gh" "$@" <<'EOF'
+import json, sys
+d, k, rc = sys.argv[1:4]
+rows = []
+for row in sys.argv[4:]:
+    name, bucket, jid = (row.split(":") + [""])[:3]
+    rows.append({"name": name, "bucket": bucket, "event": "pull_request",
+                 "link": f"https://github.com/o/r/actions/runs/{600 + int(jid) % 10}/job/{jid}" if jid else "https://example.test/x"})
+json.dump(rows, open(f"{d}/checks-{k}.json", "w")); open(f"{d}/checks.rc", "w").write(rc)
+EOF
+}
+local_gate() { echo "$1" > "$S/gh/ci-gate-local-status.rc"; echo "$2" > "$S/gh/ci-gate-local.rc"; }   # exit of `status` and of `run`, both with --mode local
+local_runs() { calls_with "\"ci-gate\", \"run\", \"--commit\", \"$SHA\", \"--cwd\", .*\"--mode\", \"local\""; }
+pr_scenario idle-no-command; job_answer not-acquired bash32 51; checks 1 1 suites:pass:52 bash32:cancel:51; run_stage
+stop_case "never started, no ci.command" "did not start: bash32 (GitHub: $NOT_ACQUIRED)"
+assert_grep "never started, no ci.command: how to run it again" "run them again: gh run rerun 601 --failed --repo o/r" "$(printf '%s' "$OUT" | field reason)"
+assert_grep "never started, no ci.command: how to let local CI decide" "set ci.command in .claude/.idd/local.json" "$(printf '%s' "$OUT" | field reason)"
+assert_eq "never started, no ci.command: not called failed" 0 "$(printf '%s' "$OUT" | field reason | grep -c 'failed: bash32')"
+assert_eq "never started, no ci.command: the stage can run again without a person's word" anytime "$(printf '%s' "$OUT" | field rerun)"
+assert_eq "never started, no ci.command: no failure is recorded for the commit" "[]" "$(state_val 'st.get("ci_failures") or []')"
+assert_eq "never started, no ci.command: the gate runs no command" 0 "$(local_runs)"
+checks 1 0 suites:pass:52 bash32:pass:53; rm -f "$S/gh/checks.count"; retry_stage
+merged_status "never started, run again on GitHub and passed: merged without --retry yes"
+pr_scenario idle-local-pass; job_answer not-acquired bash32 51; checks 1 1 suites:pass:52 bash32:cancel:51; local_gate 0 0; run_stage
+merged_status "never started, local CI passes"
+assert_eq "never started, local CI passes: it ran on the verified commit" 1 "$(local_runs)"
+assert_eq "never started, local CI passes: the result says why" "the remote checks did not start: bash32 (GitHub: $NOT_ACQUIRED); the local CI gate decided in their place and passed" "$(printf '%s' "$OUT" | field ci)"
+assert_eq "never started, local CI passes: the check is listed with the reason" "['bash32 (did not start; GitHub: $NOT_ACQUIRED)']" "$(printf '%s' "$OUT" | field remote_ci_failed)"
+assert_eq "never started, local CI passes: local_ci" pass "$(printf '%s' "$OUT" | field local_ci)"
+pr_scenario idle-billing; job_answer not-acquired test 51 failure "$BILLING"; job_answer not-acquired lint 52 failure "$BILLING"; checks 1 1 test:fail:51 lint:fail:52; run_stage
+stop_case "never started for a failed payment (failure, not cancelled)" "did not start: test (GitHub: The job was not started because recent account payments have failed or your spending limit needs to be increased), lint (GitHub: "
+assert_grep "a failed payment: put right first, then one command for each workflow run" "put right what GitHub names, then run them again: gh run rerun 601 --failed --repo o/r; gh run rerun 602 --failed --repo o/r; or set" "$(printf '%s' "$OUT" | field reason)"
+local_gate 0 0; rm -f "$S/gh/checks.count"; retry_stage; merged_status "a failed payment, local CI passes"
+for rc in 1 2 3 4 10; do
+  pr_scenario "idle-local-$rc"; job_answer not-acquired bash32 51; checks 1 1 bash32:cancel:51; local_gate 0 "$rc"; run_stage
+  stop_case "never started, the local CI gate exits $rc" "the local CI gate ran in their place and ended with"
+  assert_grep "never started, the local CI gate exits $rc: the command to see it" "run --commit ${SHA:0:7} --mode local" "$(printf '%s' "$OUT" | field reason)"
+  case "$rc" in 1|2) want=person ;; *) want=anytime ;; esac
+  assert_eq "never started, the local CI gate exits $rc: rerun" "$want" "$(printf '%s' "$OUT" | field rerun)"
+done
+pr_scenario idle-status-error; job_answer not-acquired bash32 51; checks 1 1 bash32:cancel:51; local_gate 4 0; run_stage
+stop_case "never started, the gate cannot read its configuration" "the local CI gate cannot take their place (error, exit 4)"
+pr_scenario idle-and-failed; job_answer not-acquired bash32 51; job_answer ran-and-failed suites 52; checks 1 1 bash32:cancel:51 suites:fail:52; local_gate 0 0; run_stage
+stop_case "one never started, one really failed" "failed: suites; did not start: bash32 (GitHub: $NOT_ACQUIRED)"
+assert_eq "one never started, one really failed: no fallback" 0 "$(local_runs)"
+assert_eq "one never started, one really failed: a person asks for another try" "person ['failed: suites']" "$(printf '%s' "$OUT" | field rerun) $(state_val '[c["result"] for c in st["ci_failures"]]')"
+pr_scenario idle-then-failed; job_answer not-acquired bash32 51; job_answer ran-and-failed suites 52; local_gate 0 0
+checks 1 8 bash32:cancel:51 suites:pending:52; checks 2 1 bash32:cancel:51 suites:fail:52; CI_TIMEOUT=60 run_stage
+stop_case "never started while another check is still running, which then fails" "failed: suites"
+assert_eq "still running, then fails: no fallback" 0 "$(local_runs)"
+assert_eq "still running, then fails: a job is read once" 1 "$(calls_with 'actions/jobs/51')"
+pr_scenario idle-pending; job_answer not-acquired bash32 51; checks 1 8 bash32:cancel:51 suites:pending:52; local_gate 0 0; run_stage
+stop_case "never started, and another check does not end" "pending: suites; did not start: bash32"
+assert_eq "another check does not end: no fallback" 0 "$(local_runs)"
+pr_scenario idle-strange; job_answer not-acquired bash32 51; checks 1 1 bash32:cancel:51 odd:stale:52; local_gate 0 0; run_stage
+stop_case "never started, and another check in an unknown state" "odd (stale)"
+# every doubt counts as a check that failed: name|fixture|conclusion|sentence|python on the job and its annotations
+while IFS='|' read -r what fixture conclusion said change <&3; do
+  pr_scenario "doubt-${what//[^a-z]/-}"; job_answer "$fixture" bash32 51 "$conclusion" "$said" "$change"; checks 1 1 bash32:cancel:51; local_gate 0 0; run_stage
+  stop_case "$what" "failed: bash32"
+  assert_eq "$what: no fallback" 0 "$(local_runs)"
+done 3<<'EOF'
+cancelled by a person while it ran|cancelled-by-a-person
+cancelled by a person before any step|not-acquired||The run was canceled by @someone.
+cancelled for a newer run before any step|not-acquired||Canceling since a higher priority waiting request for tests-7 exists
+no step and no annotation|not-acquired|||a.clear()
+the sentence in the middle of another|not-acquired||Error: The job was not started because of x
+a step ran although an annotation says not started|not-acquired|||j["steps"] = [{"name": "Set up job", "conclusion": "success"}]
+no steps field|not-acquired|||del j["steps"]
+steps is null|not-acquired|||j["steps"] = None
+a job of another commit|not-acquired|||j["head_sha"] = "0" * 40
+a job of another name|not-acquired|||j["name"] = "other"
+a job of another workflow run|not-acquired|||j["run_id"] = 7
+a job whose conclusion is not the one of the check|not-acquired|failure
+a job that has not ended|not-acquired|||j["status"] = "in_progress"
+a job with another check run|not-acquired|||j["check_run_url"] = "https://api.github.com/repos/o/r/check-runs/9"
+the job is no object|not-acquired|||j = [j]
+an annotation without text|not-acquired|||a[0]["message"] = None
+EOF
+pr_scenario doubt-no-annotations; job_answer not-acquired bash32 51; rm "$S/gh/annotations-51.json"; checks 1 1 bash32:cancel:51; local_gate 0 0; run_stage
+stop_case "annotations that cannot be read" "failed: bash32"; assert_eq "annotations that cannot be read: no fallback" 0 "$(local_runs)"
+pr_scenario doubt-no-job; job_answer not-acquired bash32 51; rm "$S/gh/job-51.json"; checks 1 1 bash32:cancel:51; local_gate 0 0; run_stage
+stop_case "a job that cannot be read" "failed: bash32"
+pr_scenario doubt-short; echo '[{"name": "test", "bucket": "fail", "event": "pull_request", "startedAt": "2026-12-23T00:00:00Z", "completedAt": "2026-12-23T00:00:02Z", "link": "https://example.test/x"}]' > "$S/gh/checks-1.json"; local_gate 0 0; run_stage
+stop_case "a check that took two seconds, and no job to look at" "failed: test"
+for link in "https://github.com/x/y/actions/runs/601/job/51" "https://github.com/o/r/actions/runs/601/job/51?x" "https://github.com/o/r/runs/51" "https://example.test/o/r/actions/runs/601/job/51"; do
+  pr_scenario "doubt-link-${link//[^a-z0-9]/-}"; job_answer not-acquired bash32 51; checks 1 1 bash32:cancel:51; local_gate 0 0
+  python3 -c 'import json,sys; p=sys.argv[1]; c=json.load(open(p)); c[0]["link"]=sys.argv[2]; json.dump(c, open(p,"w"))' "$S/gh/checks-1.json" "$link"; run_stage
+  stop_case "a check that links to $link" "failed: bash32"
+done
+pr_scenario doubt-status; job_answer not-acquired bash32 51; checks 1 1 bash32:cancel:51; local_gate 0 0
+python3 -c 'import json,sys; p=sys.argv[1]; c=json.load(open(p)); c[0]["event"]=""; json.dump(c, open(p,"w"))' "$S/gh/checks-1.json"; run_stage
+stop_case "a commit status that links to such a job" "failed: bash32"
+pr_scenario idle-said; job_answer not-acquired bash32 51 "" 'The job was not started because of @someone [x](https://example.test) closes #7'; checks 1 1 bash32:cancel:51; run_stage
+stop_case "only the plain words of an annotation are passed on" "(GitHub: The job was not started because of);"
+# what the remote checks say after the local gate ran in their place is read right before the merge
+while IFS='|' read -r what rc rows reason <&3; do
+  pr_scenario "idle-changed-${what//[^a-z]/-}"; job_answer not-acquired bash32 51; job_answer ran-and-failed bash32 53; checks 1 1 bash32:cancel:51; local_gate 0 0
+  checks 2 "$rc" $rows; run_stage
+  stop_case "never started, then $what" "$reason"
+  assert_grep "never started, then $what: local CI had passed" "decided in their place and passed, but the remote checks have changed since" "$(printf '%s' "$OUT" | field reason)"
+  assert_eq "never started, then $what: the stage can run again" anytime "$(printf '%s' "$OUT" | field rerun)"
+done 3<<'EOF'
+run again and failed|1|bash32:fail:53|(failed: bash32)
+run again and still going|8|bash32:pending:54|(pending: bash32)
+in an unknown state|1|bash32:stale:54|bash32 (stale)
+EOF
+pr_scenario idle-changed-unreadable; job_answer not-acquired bash32 51; checks 1 1 bash32:cancel:51; local_gate 0 0; echo 'not json' > "$S/gh/checks-2.json"; run_stage
+stop_case "never started, then the checks cannot be read" "(they cannot be read)"
+pr_scenario idle-changed-none; job_answer not-acquired bash32 51; checks 1 1 bash32:cancel:51; local_gate 0 0; printf 'rm "%s"\n' "$S/gh/checks-1.json" > "$S/gh/on-ci-gate-local.sh"; run_stage
+stop_case "never started, then no check is there any more" "(none is reported any more)"
+pr_scenario idle-changed-passed; job_answer not-acquired bash32 51; checks 1 1 bash32:cancel:51; checks 2 0 bash32:pass:54; local_gate 0 0; run_stage
+merged_status "never started, then run again and passed"
+pr_scenario idle-local-mode; ci_gate 0; job_answer not-acquired bash32 51; job_answer ran-and-failed suites 52; checks 1 1 bash32:cancel:51 suites:fail:52; run_stage
+merged_status "local mode: a check that never started and one that failed"
+assert_eq "local mode: only the one that never started says so" "['suites', 'bash32 (did not start; GitHub: $NOT_ACQUIRED)']" "$(printf '%s' "$OUT" | field remote_ci_failed)"
+assert_eq "local mode: the gate does not run a second time" "1 0" "$(gate_runs) $(local_runs)"
 # spec-example: idd-pr-hitl-modes / how long the close stage waits for remote checks
 wait_asked() { python3 - "$CS" "$C" "$@" <<'PY'
 import importlib.util, sys
