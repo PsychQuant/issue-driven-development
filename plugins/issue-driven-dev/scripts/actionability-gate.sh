@@ -7,6 +7,8 @@
 # The one place that puts the gate together: the latest trusted Diagnosis (scripts/latest-diagnosis.py), the three
 # signals and the verdict (scripts/lib/actionability.sh, which holds every rule). idd-implement, idd-plan, idd-all and
 # idd-list call it; before #370 each had its own copy. The contract is references/actionability-gate.md. It only reads.
+# One exception: scripts/rest-queue.py joins the same signals itself (GATE_SH), with the same library, over issues it has
+# already read, and prints none of this. The suite actionability-gate-script/ compares its groups with those of --listing.
 #
 # One issue. Two parts on stdout: the machine line, whose fields have closed vocabularies, then the raw text of the
 # issue as data, every line indented (first the Complexity message, then the ### Blocking line; either may be empty):
@@ -25,6 +27,8 @@
 # --listing. stdin is what `gh issue list --json number,state,labels,body,comments` printed (idd-list Step 2). Labels,
 #   body and comments come from it; GitHub is asked only for the comments of an issue that has 100 or more there, the
 #   point where the listing is cut. An issue that cannot be judged does not stop the others.
+#   A row needs number, state (OPEN or CLOSED), labels, body (a string or null) and comments (an array): without one of
+#   them it is not judged, because a missing body would read as "nothing blocks".
 #   stdout  `listing: K issues`, then one `gate #N:` line for each issue: the machine line with GROUP=actionable|blocked|
 #           parked|undiagnosed at its end, or only GROUP=skipped (not open) or GROUP=error (reason on stderr). Then, when
 #           something was withheld for a text, one raw block with a line `#N complexity: …` or `#N blocking: …` for it.
@@ -96,6 +100,12 @@ one() { # N
   printf '\nraw<<<\n'; printf '%s\n%s\n' "$COMPLEXITY_ERR" "$BLOCK_LINE" | sed 's/^/  │ /'; printf '>>>raw\n'
 }
 
+lacks() { # a row of the listing on stdin → the fields it does not have in the shape the gate reads, or nothing
+  jq -r '[ (if .state == "OPEN" or .state == "CLOSED" then empty else "state" end),
+           (if (.labels | type) == "array" and all(.labels[]; type == "object" and (.name | type) == "string") then empty else "labels" end),
+           (if has("body") and (.body == null or (.body | type) == "string") then empty else "body" end),
+           (if (.comments | type) == "array" then empty else "comments" end) ] | join(", ")'
+}
 listed() { # N ROW: one open issue of the listing
   local found latest parked body
   if [ "$(jq '.comments | length' <<<"$2" 2>/dev/null)" -ge 100 ] 2>/dev/null; then
@@ -115,7 +125,7 @@ raw_line() { # N FIELD, the value on stdin → one line of the raw block
     '"  │ " + $w + (split("\n") | join("␤") | if length > $max then .[:$max] + "…（cut: the first \($max) of \(length) characters）" else . end)'
 }
 listing() {
-  local rows row n raw="" total=0
+  local rows row n raw="" total=0 missing
   rows=$(jq -cs 'if length == 1 and (.[0] | type) == "array" then .[0][] else error("not one JSON array") end') \
     || { echo "FATAL: the listing on stdin cannot be read — no gate evaluated" >&2; return 1; }
   [ -z "$rows" ] || total=$(($(printf '%s\n' "$rows" | wc -l)))
@@ -124,8 +134,10 @@ listing() {
     [ -n "$row" ] || continue
     n=$(jq -r '.number' <<<"$row" 2>/dev/null)
     case "$n" in ''|*[!0-9]*) echo "⚠ non-numeric issue number in the listing: $n — gate not evaluated" >&2; echo "gate #?: GROUP=error"; continue ;; esac
+    missing=$(lacks <<<"$row" 2>/dev/null) || missing="shape"
+    [ -z "$missing" ] || { echo "⚠ #$n: the listing has no usable $missing — gate not evaluated" >&2; echo "gate #$n: GROUP=error"; continue; }
     # the state of this issue, not the --state of the listing: `--state all` holds open issues too
-    [ "$(jq -r '.state // ""' <<<"$row")" = OPEN ] || { echo "gate #$n: GROUP=skipped"; continue; }
+    [ "$(jq -r '.state' <<<"$row")" = OPEN ] || { echo "gate #$n: GROUP=skipped"; continue; }
     listed "$n" "$row" || { echo "⚠ #$n: $WHY" >&2; echo "gate #$n: GROUP=error"; continue; }
     machine_line "$n"; echo " GROUP=$GROUP"
     case "$REASONS" in *complexity-unparseable*|*complexity-deferral-marker*) raw="$raw$(printf '%s' "$COMPLEXITY_ERR" | raw_line "$n" complexity)"$'\n' ;; esac

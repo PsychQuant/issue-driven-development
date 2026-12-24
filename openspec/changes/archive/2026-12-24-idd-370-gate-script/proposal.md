@@ -18,7 +18,7 @@ actionability gate 的那一段（抓最新受信任的 Diagnosis、讀三個訊
 ## Non-Goals
 
 - 不改任何判定規則，也不改 `allowed-tools`（#341 的決定）。
-- 不改 `rest-queue.py`：它用自己已經讀到的資料問同一個 library，不印這兩段。
+- 不改 `rest-queue.py`：它用自己已經讀到的資料問同一個 library，不印這兩段；測試比對兩邊的分組與 type 相同。
 - 不改寫成 Swift（#864）。
 
 ## Success Criteria
@@ -31,4 +31,4 @@ actionability gate 的那一段（抓最新受信任的 Diagnosis、讀三個訊
 - Affected specs: `actionability-gate`
 - Affected code:
   - New: plugins/issue-driven-dev/scripts/actionability-gate.sh, plugins/issue-driven-dev/scripts/tests/actionability-gate-script/test.sh
-  - Modified: plugins/issue-driven-dev/skills/idd-implement/SKILL.md, plugins/issue-driven-dev/skills/idd-plan/SKILL.md, plugins/issue-driven-dev/skills/idd-all/SKILL.md, plugins/issue-driven-dev/skills/idd-list/SKILL.md, plugins/issue-driven-dev/references/actionability-gate.md, plugins/issue-driven-dev/scripts/lib/actionability.sh, plugins/issue-driven-dev/scripts/tests/actionability-gate/test.sh, plugins/issue-driven-dev/scripts/tests/idd-list-groups/test.sh, plugins/issue-driven-dev/scripts/tests/latest-diagnosis/test.sh, plugins/issue-driven-dev/scripts/tests/cloud-session/test.sh, plugins/issue-driven-dev/scripts/tests/cross-block-vars/limits.tsv, plugins/issue-driven-dev/CHANGELOG.md
+  - Modified: plugins/issue-driven-dev/skills/idd-implement/SKILL.md, plugins/issue-driven-dev/skills/idd-plan/SKILL.md, plugins/issue-driven-dev/skills/idd-all/SKILL.md, plugins/issue-driven-dev/skills/idd-list/SKILL.md, plugins/issue-driven-dev/references/actionability-gate.md, plugins/issue-driven-dev/scripts/lib/actionability.sh, plugins/issue-driven-dev/scripts/block-values.py, plugins/issue-driven-dev/scripts/tests/block-values/test.sh, plugins/issue-driven-dev/scripts/tests/idd-plan-cwd/test.sh, .github/workflows/tests.yml, plugins/issue-driven-dev/scripts/tests/actionability-gate/test.sh, plugins/issue-driven-dev/scripts/tests/idd-list-groups/test.sh, plugins/issue-driven-dev/scripts/tests/latest-diagnosis/test.sh, plugins/issue-driven-dev/scripts/tests/cloud-session/test.sh, plugins/issue-driven-dev/scripts/tests/cross-block-vars/limits.tsv, plugins/issue-driven-dev/CHANGELOG.md

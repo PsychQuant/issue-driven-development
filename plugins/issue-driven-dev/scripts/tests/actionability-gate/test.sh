@@ -780,7 +780,12 @@ assert_output_grep "reference: … and says which skills have no cluster path" '
 assert_output_grep "idd-plan: takes one issue" 'argument-hint: "#issue [--pr' "$SKILLS/idd-plan/SKILL.md"
 refute_output_grep "idd-implement: no prose-as-code re-run (echo only)" 're-running the Step 0.35 block (same helper, same shape)" >&2; }' "$IM"
 P="$SKILLS/idd-plan/SKILL.md"
-refute_output_grep "idd-plan: no 2-key routing row under the 3-key header" '| `0` · `Simple` |' "$P"
+# the tables are keyed on what the gate prints: VEXIT and TIER. CEXIT is not printed since #370, so no row can match on it
+for c in idd-plan idd-implement idd-all; do
+  assert_output_grep "$c: the routing table has the two keys of the machine line" '| `VEXIT` · `TIER` |' "$SKILLS/$c/SKILL.md"
+  assert_output_grep "$c: … a tier row uses both"           '| `0` · `Simple` |' "$SKILLS/$c/SKILL.md"
+  refute_grep_re     "$c: … and nothing names a third one"  'CEXIT|^\| `0` · `0` · ' "$(cat "$SKILLS/$c/SKILL.md")"
+done
 # reference + producer (9.1 / 9.2)
 assert_output_grep "reference: cites the 159-diagnosis corpus"     '159' "$REF"
 assert_output_grep "reference: five-value reason vocabulary"       'complexity-deferral-marker' "$REF"
@@ -1345,7 +1350,7 @@ assert_output_grep "idd-all: Action items run before clear_unattended (r6 #8)" '
 assert_output_grep "idd-all: Phase 6 has a meeting report"                        '✓ idd-all stopped (type=meeting)' "$IA_"
 # #392 replaced the terminal-phase rule with "Clean verify ends in merge and close"; the meeting exception moved with it
 assert_output_grep "idd-all: the end-of-run rule names its meeting exception" 'meeting issue 不跑 verify，停在 planning 或 diagnosed' "$IA_"
-n_tier_=$(grep -n '^| `0` · `0` · `Simple` |' "$IA_" | head -1 | cut -d: -f1)
+n_tier_=$(grep -n '^| `0` · `Simple` |' "$IA_" | head -1 | cut -d: -f1)
 n_meet_=$(grep -n -F '| `TYPE=meeting` · `VEXIT=0` |' "$IA_" | head -1 | cut -d: -f1)
 assert_true "idd-all: the meeting row precedes the first tier row (meeting@${n_meet_:-?} < Simple@${n_tier_:-?})" "[ -n '$n_meet_' ] && [ -n '$n_tier_' ] && [ '$n_meet_' -lt '$n_tier_' ]"
 assert_output_grep "idd-plan: a meeting row in the Step 1 gate table"             '| `TYPE=meeting` · `VEXIT=0` |' "$IP_"

@@ -278,7 +278,7 @@ CLUSTER_LEADER=lowest
 
 **Blocked 組只有一個來源**：body 的 `### Blocking` 區塊（reason `blocking-nonempty`）。`blocked` label 與「下一步屬等待類」不是訊號，3.1.0 起已退役（#337）：只有 `blocked` label、Blocking 為空的 issue 照另外兩個訊號歸組。要把一張 issue 移出可動清單，寫 `### Blocking` 或貼 `parking-lot` label。
 
-整份 listing 呼叫**一次** `scripts/actionability-gate.sh --listing`（#370），不逐張呼叫：labels、body 與 comments **直接取自 Step 2 的 `$ISSUES_JSON`**（Step 2.5 的反 N+1 規定），comments 只在 Step 2 抓回的陣列長度 ≥ 100（可能被截斷）時才由 script 分頁補抓那一張。一筆壞值或一次 API 失敗只影響那一張。`--state closed` / `--audit-closes` 語境下**不跑 gate**——對已關閉的 issue 問「現在可不可以動」沒有意義；`--state all` 裡非 OPEN 的 issue，script 自己略過：
+整份 listing 呼叫**一次** `scripts/actionability-gate.sh --listing`（#370），不逐張呼叫：labels、body 與 comments **直接取自 Step 2 的 `$ISSUES_JSON`**（Step 2.5 的反 N+1 規定），comments 只在 Step 2 抓回的陣列長度 ≥ 100（可能被截斷）時才由 script 分頁補抓那一張。一筆壞值、少一個欄位（`number`／`state`／`labels`／`body`／`comments`）或一次 API 失敗只影響那一張。`--state closed` / `--audit-closes` 語境下**不跑 gate**——對已關閉的 issue 問「現在可不可以動」沒有意義；`--state all` 裡非 OPEN 的 issue，script 自己略過：
 
 ```bash
 printf '%s' "$ISSUES_JSON" | bash "${CLAUDE_PLUGIN_ROOT}/scripts/actionability-gate.sh" --repo "$GITHUB_REPO" --listing \
@@ -480,7 +480,7 @@ Needs diagnosis (11):
 
 **`Needs diagnosis` 組（`group=undiagnosed`，#316 第 3 輪）**：reason 只有 `complexity-missing` 的 issue —— 也就是**還沒被 diagnose**。這是每一張 issue 的出生狀態，不是 parked；2026-09-07 實測當時的 14 個 open issue 有 11 個在這一組（該變更自己開出 follow-up 之前量的；2026-10-05 重量是 47 個裡 41 個），把它們放進 Parked 會讓 `--parked` 與 footer 的數字差一個數量級、並把 `→ /idd-diagnose #N` 這個唯一正確的 lifecycle 命令藏起來。本組**保留**該命令（與 `created` / `clarified` phase 的 matrix 一致）。本組非空時不印全 blocked banner（#568）：`/idd-diagnose #N` 是現在就能做的事。
 
-歸類規則（`idd_actionability_group`）：含 `parking-lot-label` / `complexity-deferral-marker` / `complexity-unparseable` 任一 → Parked；否則含 `blocking-nonempty` → Blocked（#84 逐字保留）；否則只有 `complexity-missing` → Needs diagnosis。Parked 與 Blocked 兩組每列印出 `$REASONS` 與原文（`$COMPLEXITY_ERR` / label 名 / `$BLOCK_LINE`），**不給任何 lifecycle 命令**（`complexity-unparseable` 附「修正 Diagnosis」提示）；Needs diagnosis 組**保留** `→ /idd-diagnose #N` —— `complexity-deferral-marker` 與 `parking-lot-label` 是合法狀態，不是要修的東西。`group=error` 該列標 `(gate error)`：Step 3.7 的錯誤出口都歸這組（整份 listing 讀不了、issue 號驗型、comment 抓取／篩選、diagnosis 解析、label／body 讀取失敗，以及 helper 誤用），原因已由 Step 3.7 寫到 stderr。
+歸類規則（`idd_actionability_group`）：含 `parking-lot-label` / `complexity-deferral-marker` / `complexity-unparseable` 任一 → Parked；否則含 `blocking-nonempty` → Blocked（#84 逐字保留）；否則只有 `complexity-missing` → Needs diagnosis。Parked 與 Blocked 兩組每列印出 `$REASONS` 與原文（`$COMPLEXITY_ERR` / label 名 / `$BLOCK_LINE`），**不給任何 lifecycle 命令**（`complexity-unparseable` 附「修正 Diagnosis」提示）；Needs diagnosis 組**保留** `→ /idd-diagnose #N` —— `complexity-deferral-marker` 與 `parking-lot-label` 是合法狀態，不是要修的東西。`group=error` 該列標 `(gate error)`：Step 3.7 的錯誤出口都歸這組（整份 listing 讀不了、issue 號驗型、該筆少了 gate 要讀的欄位、comment 抓取／篩選、diagnosis 解析、label／body 讀取失敗，以及 helper 誤用），原因已由 Step 3.7 寫到 stderr。
 
 **全 blocked banner**：當 Actionable now 為空、Needs diagnosis 為空、且 Blocked 非空（三個條件都要成立，#568；原本不看 Needs diagnosis，17 張待診斷時也印「所有可控事項已完成」）：
 

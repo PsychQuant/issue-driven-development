@@ -198,6 +198,15 @@ rows = [
     row("4?x", [c(diag("Plan"))]),
     row(42, [c(diag("Plan"))]),
 ]
+def without(n, *fields, **values):   # a row that would be actionable, with fields left out or replaced
+    r = dict(row(n, [c(diag("Plan"))]), **values)
+    return {k: v for k, v in r.items() if k not in fields}
+json.dump([
+    without(51, "body"), without(52, "comments"), without(53, "state"), without(54, "labels"),
+    without(55, body=["### Blocking"]), without(56, comments={"totalCount": 0}), without(57, state="open"),
+    without(58, labels=["parking-lot"]), without(59, "body", "comments", "state"),
+    without(60, "body", state="CLOSED"), without(61, "number"), without(62, body=None), without(63),
+], open(t + "/shape.json", "w"))
 json.dump(rows, open(t + "/listing.json", "w"))
 json.dump([row(1000 + i, [c(diag("Simple"))], blocking="- " + "y" * 20000) for i in range(47)], open(t + "/long.json", "w"))
 json.dump([row(1000 + i, [c(diag("Simple"))] if i < 6 else []) for i in range(47)], open(t + "/usual.json", "w"))
@@ -232,15 +241,44 @@ raw<<<
 >>>raw" "$RC|$OUT"
 assert_eq "GitHub is asked only for the comments of the two issues with 100 of them" "repos/o/r/issues/20/comments repos/o/r/issues/15/comments " "$CALLS"
 assert_grep "the reason of an issue that was not judged: its comments"  "⚠ #20: comment fetch failed — gate not evaluated" "$ERR"
-assert_grep "… its labels"                                             "⚠ #41: label read failed — gate not evaluated" "$ERR"
+assert_grep "… its labels"                                             "⚠ #41: the listing has no usable labels — gate not evaluated" "$ERR"
 assert_grep "… its number"                                             "⚠ non-numeric issue number in the listing: 4?x — gate not evaluated" "$ERR"
 UTF=$OUT; OUT=$(FX="$T/fx" PATH="$T/bin:$PATH" LC_ALL=C "$BASH" "$GATE" --repo o/r --listing < "$T/listing.json" 2> /dev/null)
 assert_eq "a value is cut between characters under LC_ALL=C too" "$(printf '%s\n' "$UTF" | grep '#39 blocking')" "$(printf '%s\n' "$OUT" | grep '#39 blocking')"
+# spectra-scenario: actionability-gate / A listing is judged in one call / a row that lacks a field
+gate --repo o/r --listing < "$T/shape.json"
+assert_eq "a row that lacks a field, or has it in another shape, is not judged; an empty body is a body" \
+"0|listing: 13 issues
+gate #51: GROUP=error
+gate #52: GROUP=error
+gate #53: GROUP=error
+gate #54: GROUP=error
+gate #55: GROUP=error
+gate #56: GROUP=error
+gate #57: GROUP=error
+gate #58: GROUP=error
+gate #59: GROUP=error
+gate #60: GROUP=error
+gate #?: GROUP=error
+gate #62: VEXIT=0 TIER=Plan REASONS= TYPE=bug GROUP=actionable
+gate #63: VEXIT=0 TIER=Plan REASONS= TYPE=bug GROUP=actionable" "$RC|$OUT"
+assert_eq "… each with the fields it lacks" \
+"⚠ #51: the listing has no usable body — gate not evaluated
+⚠ #52: the listing has no usable comments — gate not evaluated
+⚠ #53: the listing has no usable state — gate not evaluated
+⚠ #54: the listing has no usable labels — gate not evaluated
+⚠ #55: the listing has no usable body — gate not evaluated
+⚠ #56: the listing has no usable comments — gate not evaluated
+⚠ #57: the listing has no usable state — gate not evaluated
+⚠ #58: the listing has no usable labels — gate not evaluated
+⚠ #59: the listing has no usable state, body, comments — gate not evaluated
+⚠ #60: the listing has no usable body — gate not evaluated
+⚠ non-numeric issue number in the listing: null — gate not evaluated" "$ERR"
 # spectra-scenario: actionability-gate / A long backlog keeps its verdicts / the size of a listing of 47 issues
 gate --repo o/r --listing < "$T/usual.json"
 assert_eq "47 issues, 41 of them not diagnosed: 48 lines (235 before)" "0|48" "$RC|$(printf '%s\n' "$OUT" | wc -l | tr -d ' ')"
 gate --repo o/r --listing < "$T/long.json"
-assert_eq "47 blockers of 20,000 characters: every verdict stands in the first 5,000 bytes" "0|47" "$RC|$(printf '%s' "$OUT" | head -c 5000 | grep -c '^gate #10[0-9][0-9]: .*GROUP=blocked$')"
+assert_eq "47 blockers of 20,000 characters: every verdict stands in the first 5,000 bytes" "0|47" "$RC|$(printf '%s' "$OUT" | head -c 5000 | LC_ALL=C grep -c '^gate #10[0-9][0-9]: .*GROUP=blocked$')"
 assert_true "… and the whole output is below 25,000 bytes ($(printf '%s' "$OUT" | wc -c))" "[ $(printf '%s' "$OUT" | wc -c) -lt 25000 ]"
 printf '[]' > "$T/none.json"; gate --repo o/r --listing < "$T/none.json"
 assert_eq "an empty listing is a listing" "0|listing: 0 issues" "$RC|$OUT"
@@ -251,19 +289,71 @@ for bad in '' 'not json' '{"number": 1}' '[] []'; do
 done
 gate --repo '' --listing < "$T/none.json"; assert_eq "a listing without a repository: exit 1" "1|" "$RC|$OUT"
 
+# ── the one exception ───────────────────────────────────────────────────────
+# scripts/rest-queue.py joins the signals itself, over what it already read. The same issues, the same groups and types.
+gate --repo o/r --listing < "$T/listing.json"
+FX="$T/fx" PATH="$T/bin:$PATH" python3 -B - "$PLUGIN/scripts" "$T/listing.json" > "$T/rest.txt" <<'PY'
+import importlib.util, json, sys
+sys.path.insert(0, sys.argv[1] + "/lib")
+spec = importlib.util.spec_from_file_location("rest_queue", sys.argv[1] + "/rest-queue.py")
+rq = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(rq)
+rows = [r for r in json.load(open(sys.argv[2])) if r["number"] in (31, 32, 33, 34, 35, 36, 38, 39, 40)]
+nodes = [{"number": r["number"], "body": r["body"], "labels": {"nodes": r["labels"]}} for r in rows]
+said = {r["number"]: [{"assoc": c["authorAssociation"], "body": c["body"], "login": c["author"]["login"]} for c in r["comments"]] for r in rows}
+for n, (group, dtype) in rq.gate_groups(nodes, said).items():
+    print("#%d %s %s" % (n, dtype, group))
+PY
+assert_eq "rest mode puts the nine issues where the listing puts them" \
+  "$(printf '%s\n' "$OUT" | sed -nE 's/^gate (#(3[1-689]|40)): .* TYPE=([a-z]+) GROUP=([a-z]+)$/\1 \3 \4/p' | sort)" "$(sort "$T/rest.txt")"
+assert_eq "… all nine of them" 9 "$(grep -c '^#' "$T/rest.txt")"
+
 # ── the four skills call it, and nothing else ───────────────────────────────
 echo "the consumers"
-fenced() { # file → its bash blocks, without comment lines
-  awk '/^[[:space:]]*```bash/ { f = 1; next } f && /^[[:space:]]*```/ { f = 0 } f' "$1" | grep -v '^[[:space:]]*#'; }
+fenced() { # file → what stands in its fences, ``` or ~~~, with any info string, in a list or a quote; no comment lines
+  awk '{ line = $0; sub(/^[[:space:]>]*/, "", line); mark = "" }
+       match(line, /^(````*|~~~~*)/) { mark = substr(line, 1, RLENGTH); rest = substr(line, RLENGTH + 1) }
+       !open && mark != "" { open = mark; next }
+       open && mark != "" && index(mark, open) == 1 && rest !~ /[^[:space:]]/ { open = ""; next }
+       open { print }' "$1" | grep -v '^[[:space:]]*#'; }
+# A part of the gate in a skill: a call of its functions, a variable of its own for a signal or the verdict, a verdict
+# the skill prints. The lines of a printed example (`gate #16: …`, `raw<<<` at column 0) are not code. The functions are
+# looked for in the whole file as well: a model can run a block that has no fence.
+private_gate() { # file → the lines that are part of a gate
+  fenced "$1" | grep -vE '^(gate #[0-9]+: (VEXIT|GROUP)=.*|raw<<<|>>>raw)$' \
+    | grep -E 'idd_parse_complexity|idd_blocking_section|idd_actionability_(verdict|group)|raw<<<|gate #|(^|[^A-Za-z_])(VEXIT|VERDICT|TIER|REASONS|CEXIT|COMPLEXITY_ERR|BLOCKING|BLOCK_LINE|HAS_PARKING|LATEST_DIAGNOSIS|DIAG_TYPE)='
+  grep -E '[$][(]idd_(parse_complexity|blocking_section|actionability_(verdict|group))' "$1"
+}
+# the scan sees a copy whatever its fence is called; only ```bash was read at first (#370 review)
+while IFS='|' read -r what open close code; do
+  { cat "$PLUGIN/skills/idd-plan/SKILL.md"; printf '\n%s\n%s\n%s\n' "$open" "$code" "$close"; } > "$T/mutated.md"
+  assert_eq "the scan finds a private gate: $what" 1 "$(private_gate "$T/mutated.md" | sort -u | wc -l | tr -d ' ')"
+done <<'ROWS'
+the old block in a ```sh fence|```sh|```|if VERDICT=$(idd_actionability_verdict --complexity-exit 0 --parking-label no --blocking-section no); then VEXIT=0; fi
+the same in a ~~~ fence|~~~bash|~~~|if VERDICT=$(idd_actionability_verdict --complexity-exit 0 --parking-label no --blocking-section no); then VEXIT=0; fi
+the same without a fence|||if VERDICT=$(idd_actionability_verdict --complexity-exit 0 --parking-label no --blocking-section no); then VEXIT=0; fi
+a private tier parser|```bash|```|TIER=$(printf '%s' "$DIAGNOSIS" | grep -A2 '^### Complexity' | tail -n 1)
+… in a fence without a name, in a list|   ```|   ```|   TIER=$(sed -n '/^### Complexity/,$p' <<<"$DIAGNOSIS")
+a parking label the skill reads|```shell|```|HAS_PARKING=$(gh issue view 7 --json labels --jq '.labels')
+a Blocking section the skill reads, in a longer fence|````zsh|````|export BLOCKING=no
+reasons the skill sets|```bash title="x"|```|REASONS="complexity-missing"
+a verdict the skill prints|~~~|~~~|printf 'gate #%s: actionable' "$N"
+ROWS
 for c in idd-implement:2 idd-plan:1 idd-all:1 idd-list:1; do
   s="${c%%:*}"; code=$(fenced "$PLUGIN/skills/$s/SKILL.md")
   assert_eq "$s: calls the gate script, ${c##*:} time(s)" "${c##*:}" "$(printf '%s\n' "$code" | grep -c 'bash "${CLAUDE_PLUGIN_ROOT}/scripts/actionability-gate.sh" --repo ')"
-  refute_grep_re "$s: carries no part of the gate: no parser, no verdict, no group, no print of its own" \
-    'idd_parse_complexity|idd_blocking_section|idd_actionability_(verdict|group)|raw<<<|(gate #|VEXIT=)' "$code"
+  assert_eq "$s: carries no part of the gate: no parser, no signal, no verdict, no group, no print of its own" "" "$(private_gate "$PLUGIN/skills/$s/SKILL.md")"
 done
 REF="$PLUGIN/references/actionability-gate.md"
 assert_eq "the reference: documents the call for one issue and for a listing" 2 "$(fenced "$REF" | grep -c 'scripts/actionability-gate.sh" --repo ')"
-refute_grep_re "the reference: … and holds no copy" 'idd_parse_complexity|idd_actionability_verdict|printf .gate #' "$(fenced "$REF")"
+assert_eq "the reference: … and holds no copy" "" "$(private_gate "$REF")"
+# What each skill does when there is no verdict. The sentence is pinned whole: the word for the stop is the rule.
+no_verdict='不是以 0 結束就是**沒有判定**（stderr 的 `FATAL:` 行說明原因）：'
+for c in 'idd-plan:照 `VEXIT` 不是 0 一樣停下' 'idd-implement:照 `VEXIT` 不是 0 一樣停下' 'idd-all:abort'; do
+  s="${c%%:*}"
+  assert_eq "$s: without exit 0 there is no verdict, and it stops there" 1 \
+    "$(grep -cF -- "${no_verdict}${c#*:}，不得改用私有 regex，也不得從別處推 tier。" "$PLUGIN/skills/$s/SKILL.md")"
+done
 block() { # file, text the block holds, sed expressions… → the first such bash block, filled in, in $T/block.sh
   local file="$1" needle="$2" e args=(-e ''); shift 2
   for e in "$@"; do args+=(-e "$e"); done
@@ -282,5 +372,21 @@ run_block N=7 GITHUB_REPO=o/r; assert_eq "idd-all: the block prints the verdict"
 run_block; assert_eq "idd-all: … and stops when the number and the repository were lost" "1|0" "$RC|$(printf '%s\n' "$OUT" | grep -c '^gate #')"
 CLAUDE_PLUGIN_ROOT=/nonexistent "$BASH" "$T/block.sh" > "$T/out" 2>&1; RC=$?
 assert_true "idd-all: … and when the script is not there, with its path (exit $RC)" "[ $RC -ne 0 ] && grep -qF /nonexistent/scripts/actionability-gate.sh '$T/out'"
+
+# ── idd-all Step 3b.1 ───────────────────────────────────────────────────────
+# The gate prints a verdict and not the Diagnosis, so this step fetches it. A failed fetch is a stop, not an empty text.
+block "$PLUGIN/skills/idd-all/SKILL.md" 'ISSUE_TITLE='
+printf '%s\n' 'printf "WENT-ON<%s>\n" "$DIAGNOSIS"' >> "$T/block.sh"
+run_block N=15 GITHUB_REPO=o/r
+assert_eq "idd-all Step 3b.1: the latest Diagnosis, from the second page" "0|1|Plan" "$RC|$(printf '%s\n' "$OUT" | grep -c '^WENT-ON<## Diagnosis$')|$(printf '%s\n' "$OUT" | sed -n '/^### Complexity/{n;n;p;}')"
+while IFS='|' read -r n why reason; do
+  run_block N="$n" GITHUB_REPO=o/r
+  assert_eq "idd-all Step 3b.1: $why: exit 1, and it does not go on" "1|0" "$RC|$(printf '%s\n' "$OUT" | grep -c 'WENT-ON')"
+  assert_grep "… and says so" "FATAL: Step 3b.1: $reason" "$OUT"
+done <<'ROWS'
+20|the comments cannot be read|could not read the comments of #20
+21|a later page of the comments fails|could not read the comments of #21
+22|the comments are not JSON|the comments of #22 are not readable
+ROWS
 
 print_summary "actionability-gate-script"

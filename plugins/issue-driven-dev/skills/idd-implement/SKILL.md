@@ -478,19 +478,19 @@ helper 只取開頭的 tier：` via <來源>` 後綴（例如 `Plan via Layer V`
 
 Routing **先看 `$VEXIT`**（gate 判定），`0` 才依 `$TIER` 決定行為；**`VEXIT=0` 且 `$DIAG_TYPE` 是 `meeting` 時走第一列**（#383）。tier 只有四個：
 
-| `VEXIT` · `CEXIT` · `TIER` | 行為 |
+| `VEXIT` · `TIER` | 行為 |
 |-----------|------|
 | `TYPE=meeting` · `VEXIT=0` | 🛑 **停止實作（meeting）** — 印出「#N 是 type=meeting：meeting 不走 implement（meeting-issue-type 規格）。下一步：`/idd-plan #N` 寫 Meeting Plan（選填），或 `/idd-close #N`（沒有 plan 時 close gate 退回 Diagnosis 的 Phase C）」。這**不是**資料錯誤，Diagnosis 不必修；不建 branch、不 commit。機器行印 `TYPE=meeting` 但 `VEXIT=1`（被擱置或被擋）時照下面對應的列停止，並加一行「meeting 不走 implement」——那些列本來就不給 lifecycle 命令（#383 verify r1）。沒有受信任 Diagnosis 的 issue 印的是 `TYPE=none`，認不出是不是 meeting，照 `complexity-missing` 那列處理；不要另外從 label 或本文判斷 type（#383 verify r5） |
-| `0` · `0` · `Simple` | ✅ 本 step 啟動 TaskList 追蹤每個 checklist item |
-| `0` · `0` · `Plan`（原值可能是 `Plan via Layer V`）| ✅ 同 Simple — TaskList 啟動。**注意**：使用者通常透過 `/idd-plan #NNN` 呼叫進來，approval gate 已在 idd-plan 處理完，本 skill 直接走 TDD loop。若使用者直接呼叫 `/idd-implement` 而 Complexity=Plan，「要不要改走 `/idd-plan #NNN`」在 attended、直接呼叫、沒有開著的 change 時已在 Step 0.6、propose 之前問過；unattended 或由 `idd-all` 呼叫時不問（#480；選 continue 才會走到這裡），這裡不再問。`Plan via Layer V` 同樣行為(routing 一致),只是 verdict 標記提示這是 Layer V 觸發 |
-| `0` · `0` · `Spectra` | ⏭ 跳過本 step（由 `spectra-apply` 管 `openspec/changes/<name>/tasks.md`）；`idd-all` Step 3b.0 把 third-party clone 轉來時沒有 apply，照 Simple 建 TaskList |
-| `0` · `0` · `SDD-warranted` (legacy alias) | ⏭ 跳過本 step — 視同 `Spectra` 處理（v2.36.0+ backward compat）|
+| `0` · `Simple` | ✅ 本 step 啟動 TaskList 追蹤每個 checklist item |
+| `0` · `Plan`（原值可能是 `Plan via Layer V`）| ✅ 同 Simple — TaskList 啟動。**注意**：使用者通常透過 `/idd-plan #NNN` 呼叫進來，approval gate 已在 idd-plan 處理完，本 skill 直接走 TDD loop。若使用者直接呼叫 `/idd-implement` 而 Complexity=Plan，「要不要改走 `/idd-plan #NNN`」在 attended、直接呼叫、沒有開著的 change 時已在 Step 0.6、propose 之前問過；unattended 或由 `idd-all` 呼叫時不問（#480；選 continue 才會走到這裡），這裡不再問。`Plan via Layer V` 同樣行為(routing 一致),只是 verdict 標記提示這是 Layer V 觸發 |
+| `0` · `Spectra` | ⏭ 跳過本 step（由 `spectra-apply` 管 `openspec/changes/<name>/tasks.md`）；`idd-all` Step 3b.0 把 third-party clone 轉來時沒有 apply，照 Simple 建 TaskList |
+| `0` · `SDD-warranted` (legacy alias) | ⏭ 跳過本 step — 視同 `Spectra` 處理（v2.36.0+ backward compat）|
 | `VEXIT=1` · `$REASONS` 含 `complexity-deferral-marker`（如 `Simple when triggered`）或 `parking-lot-label` | 🛑 **停止實作（parked）** — 印出 `$REASONS` 與原文（`$COMPLEXITY_ERR` 的 `deferral-marker: <原值>`，或 label 名）。這是**合法的延期狀態，不是資料錯誤**；要動它，先由人移除 label 或重新 diagnose。**禁止**截斷成 tier 前綴、**禁止**降級成 `Simple` / `Plan` 或任何其他 tier、**禁止**沿用舊的「不確定就當 Simple」預設 |
 | `VEXIT=1` · `$REASONS` 含 `blocking-nonempty` | 🛑 **停止實作（blocked）** — 印出 `$BLOCK_LINE`；等 blocker 解除（`idd-update` 清 `### Blocking`）|
 | `VEXIT=1` · `complexity-unparseable`（值不以 tier 開頭）| 🛑 **停止實作** — 印出 `$COMPLEXITY_ERR` 的 `unparseable-complexity: <原值>`，要求 user 修正 Diagnosis（這才是資料錯誤）|
 | `VEXIT=1` · `complexity-missing`（無 `### Complexity` 區段，含完全沒有 `## Diagnosis` comment）| 🛑 **停止實作** — 印出 `missing-complexity`，提示先跑 `/idd-diagnose #$NUMBER` 判定 complexity。同樣不得代 user 挑一個 tier |
 
-> **為何不在此處自己解析（#298 → #316）**：本段原本規定就地取 `### Complexity` 標題底下那一行的原文，再以 ` via ` 分隔符切出前半當 canonical tier。那個做法對 `Simple when triggered` 這類**帶延期修飾語**的值會**成功產出**一個非 tier 字串——它對不上任何 routing 列，卻也不是「解析失敗」，只能落進舊表最後一列的 catch-all `_(missing / unclear)_ → 預設當 Simple`，把一個被人裁決延期的 issue 直接送進 TDD loop。「不確定就當 Simple」在 tier 已被寫壞時不是保守，是**代 user 挑了一個 tier**——契約明文禁止截斷、禁止降級、禁止靜默，所以該列已改為上表的 `3` / `4` 兩個停止列。修法不是把 parser 寫得更嚴——那只會讓第四份私有窄化加入既有的三方分歧——而是讓判定只剩一份實作：tier 前綴抽取（其後理由、裝飾、` via <來源>` 後綴皆合法）、延期語彙偵測、`### Blocking` 讀取、三訊號 gate、原值 surface 全在 `scripts/lib/actionability.sh`，由 `scripts/actionability-gate.sh` 接起來呼叫（#370），本 skill 只讀它印出的判定。**只換 parser 不呼叫 verdict 等於沒修**（PR #318 verify CRITICAL-1）。完整規定見 [`references/actionability-gate.md`](../../references/actionability-gate.md)。
+> **為何不在此處自己解析（#298 → #316）**：本段原本規定就地取 `### Complexity` 標題底下那一行的原文，再以 ` via ` 分隔符切出前半當 canonical tier。那個做法對 `Simple when triggered` 這類**帶延期修飾語**的值會**成功產出**一個非 tier 字串——它對不上任何 routing 列，卻也不是「解析失敗」，只能落進舊表最後一列的 catch-all `_(missing / unclear)_ → 預設當 Simple`，把一個被人裁決延期的 issue 直接送進 TDD loop。「不確定就當 Simple」在 tier 已被寫壞時不是保守，是**代 user 挑了一個 tier**——契約明文禁止截斷、禁止降級、禁止靜默，所以該列已改為上表 `VEXIT=1` 的停止列。修法不是把 parser 寫得更嚴——那只會讓第四份私有窄化加入既有的三方分歧——而是讓判定只剩一份實作：tier 前綴抽取（其後理由、裝飾、` via <來源>` 後綴皆合法）、延期語彙偵測、`### Blocking` 讀取、三訊號 gate、原值 surface 全在 `scripts/lib/actionability.sh`，由 `scripts/actionability-gate.sh` 接起來呼叫（#370），本 skill 只讀它印出的判定。**只換 parser 不呼叫 verdict 等於沒修**（PR #318 verify CRITICAL-1）。完整規定見 [`references/actionability-gate.md`](../../references/actionability-gate.md)。
 
 **Simple / Plan case 執行**：
 

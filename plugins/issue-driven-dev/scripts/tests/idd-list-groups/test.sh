@@ -15,7 +15,7 @@ SKILL="$PLUGIN_ROOT/skills/idd-list/SKILL.md"
 REF="$PLUGIN_ROOT/references/actionability-gate.md"
 . "$(cd "$HERE/../../lib" && pwd)/assert-helpers.sh"
 
-T=$(mktemp -d "${TMPDIR:-/tmp}/idd-list-groups.XXXXXX")
+T=$(mktemp -d "${TMPDIR:-/tmp}/idd-list-groups.XXXXXX") || exit 1
 trap 'rm -rf -- "$T"' EXIT
 mkdir -p "$T/bin"
 
@@ -65,6 +65,18 @@ assert_output_grep "#337: the label does not turn an undiagnosed issue into a bl
 assert_output_grep "#337: the label next to parking-lot leaves the issue parked"      'gate #4: VEXIT=1 TIER=Simple REASONS=parking-lot-label TYPE=bug GROUP=parked' "$OUT"
 assert_output_grep "the gate line of the label-only issue names no reason"            'gate #1: VEXIT=0 TIER=Simple REASONS= ' "$OUT"
 refute_output_grep "no gh call was needed" 'unexpected gh' "$T/err.txt"
+
+# #370: a gate that was not evaluated says so, with its reason, and the listing goes on. Silence would leave every issue
+# without a line and without a word why.
+no_gate() { # what, ISSUES_JSON, plugin root, the reason
+  ISSUES_JSON="$2" GITHUB_REPO=o/r CLAUDE_PLUGIN_ROOT="$3" PATH="$T/bin:$PATH" "$BASH" "$T/run.sh" > "$T/none.txt" 2> "$T/none.err"; RC=$?
+  assert_eq "#370: $1: the listing goes on, and no issue has a verdict" "0|0" "$RC|$(grep -c '^gate #' "$T/none.txt")"
+  assert_output_grep "#370: … the warning says what it means for the rows" '⚠ the gate was not evaluated for this listing (reason above) — every open row is (gate error)' "$T/none.err"
+  assert_output_grep "#370: … and the reason stands on stderr" "$4" "$T/none.err"
+}
+no_gate "the listing is not JSON" 'not json' "$PLUGIN_ROOT" 'FATAL: the listing on stdin cannot be read — no gate evaluated'
+no_gate "the listing was lost"    ''         "$PLUGIN_ROOT" 'FATAL: the listing on stdin cannot be read — no gate evaluated'
+no_gate "the script is not there" '[]'       /nonexistent   '/nonexistent/scripts/actionability-gate.sh'
 
 # ── #371: one issue's text cannot draw a verdict line for another issue ───────
 # U+2028, U+2029 and U+0085 are line breaks to a reader such as Python's splitlines(), not to `sed`: one raw line

@@ -71,7 +71,7 @@ Step 6 chain 到 `/idd-implement` 時,收到的 `--cwd` 原樣帶下去(見該�
 ```
 TaskCreate(name="resolve_pr_path", description="Phase 0.5: --pr/--no-pr flag → fork detection → pr_policy config → ask. 若 PR path: 建 feature branch")
 TaskCreate(name="privacy_scrub_gate", description="每次寫到 GitHub 之前：依 rules/privacy-scrubbing.md 解析 $SCRUB_LEVEL、對全文做語意自審，一律經 gh-egress.sh --scrub-attested 送出")
-TaskCreate(name="read_issue_and_diagnosis", description="gh issue view + 讀最新 diagnosis comment 的 Strategy;Complexity 值域判定一律走 scripts/lib/actionability.sh 的 idd_parse_complexity,不自行比對字串")
+TaskCreate(name="read_issue_and_diagnosis", description="gh issue view + 讀最新 diagnosis comment 的 Strategy;Complexity 值域判定一律走 scripts/actionability-gate.sh,不自行比對字串")
 TaskCreate(name="draft_implementation_plan", description="依 Strategy 起草 Implementation Plan（5 段：files + reasoning + tests + risks + sequence）並 comment 到 issue")
 TaskCreate(name="tangential_sweep", description="Step 2.5: review session log from Step 1 to here, identify mid-plan tangential discoveries (sister bugs / unrelated quality issues / user-mentioned sub-concerns); AskUserQuestion to file as follow-up issues; append filed list to plan body before ExitPlanMode (per IC_R011 #524)")
 TaskCreate(name="enter_plan_mode_for_approval", description="Step 4: EnterPlanMode → 呈現 full Implementation Plan → ExitPlanMode 等 user approve / revise / abort")
@@ -99,14 +99,14 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/actionability-gate.sh" --repo '<OWNER/REPO>'
 
 **先看 `$VEXIT`**（gate 判定），`0` 才依 `$TIER` 決定行為；**`$DIAG_TYPE` 是 `meeting` 時走第一列，不看 `$TIER`**（#383）。tier 只有四個；`### Complexity` 開頭以外的同行理由、裝飾、` via <來源>` 後綴都不影響 `$TIER`：
 
-| `VEXIT` · `CEXIT` · `TIER` | 行為 |
+| `VEXIT` · `TIER` | 行為 |
 |-----------|------|
 | `TYPE=meeting` · `VEXIT=0` | ✅ meeting（#383）— 繼續 Step 2，用 **meeting-adapted Plan body**（`## Meeting Plan: Issue #NNN`，Phase A/B/C），Step 6 skip-chain、不接 `/idd-implement`。meeting 依規格沒有 tier：**有受信任的 Diagnosis 時**，gate 不評 Complexity 訊號。**完全沒有 Diagnosis 的 meeting 仍是 `complexity-missing`**，照下面那一列 abort、先跑 `/idd-diagnose`（#383 verify r1）。meeting 的其他 `VEXIT=1`（`parking-lot-label` / `blocking-nonempty`）照下面的 parked／blocked 列處理 |
-| `0` · `0` · `Plan` | ✅ 預期 — 繼續 Step 2 |
-| `0` · `0` · `Plan`（原值 `Plan via Layer V`、`**Plan**(Layer P:…)` 等）| 同上 — helper 只取開頭的 tier,後綴與同行理由皆不影響,行為與 bare `Plan` 完全一致 |
-| `0` · `0` · `Simple` | ⚠️ 詢問 user：「Complexity 判定為 Simple，確定要走 Plan tier 多一道 approval gate 嗎？」（行為不變 — user 主動要 deliberate 是允許的）|
-| `0` · `0` · `Spectra` | ⛔ 提示「Spectra 應走 `/spectra-discuss`，Plan tier 只留下輕量形式的 change（不做 discuss、不寫 design）」，AskUserQuestion abort 或 continue（continue 等於 user 自願降級到 Plan tier）— 行為不變 |
-| `0` · `0` · `SDD-warranted`（legacy alias）| 視同 `Spectra` 處理 — 行為不變 |
+| `0` · `Plan` | ✅ 預期 — 繼續 Step 2 |
+| `0` · `Plan`（原值 `Plan via Layer V`、`**Plan**(Layer P:…)` 等）| 同上 — helper 只取開頭的 tier,後綴與同行理由皆不影響,行為與 bare `Plan` 完全一致 |
+| `0` · `Simple` | ⚠️ 詢問 user：「Complexity 判定為 Simple，確定要走 Plan tier 多一道 approval gate 嗎？」（行為不變 — user 主動要 deliberate 是允許的）|
+| `0` · `Spectra` | ⛔ 提示「Spectra 應走 `/spectra-discuss`，Plan tier 只留下輕量形式的 change（不做 discuss、不寫 design）」，AskUserQuestion abort 或 continue（continue 等於 user 自願降級到 Plan tier）— 行為不變 |
+| `0` · `SDD-warranted`（legacy alias）| 視同 `Spectra` 處理 — 行為不變 |
 | `VEXIT=1` · `$REASONS` 含 `complexity-deferral-marker`（如 `Plan when triggered`）或 `parking-lot-label` | ⛔ **abort（parked）** — 印出 `$REASONS` 與原文（`$COMPLEXITY_ERR` 的 `deferral-marker: <原值>`，或 label 名）。這是**合法的延期狀態，不是資料錯誤**；要動它，先由人移除 label 或重新 diagnose。**禁止**截斷成 tier 前綴、**禁止**降級成 `Plan` 或任何其他 tier、**禁止**因為前綴是 `Plan` 就放進 approval gate、**禁止**當成 `Simple` 問過 user 就繼續 |
 | `VEXIT=1` · `$REASONS` 含 `blocking-nonempty` | ⛔ **abort（blocked）** — 印出 `$BLOCK_LINE`；等 blocker 解除（`idd-update` 清 `### Blocking`）|
 | `VEXIT=1` · `complexity-unparseable`（值不以 tier 開頭）| ⛔ **abort** — 印出 `$COMPLEXITY_ERR` 的 `unparseable-complexity: <原值>`，要求 user 修正 Diagnosis（這才是資料錯誤）|

@@ -34,7 +34,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   verdict, the printed text and the exit codes are those of the block. `/idd-list` hands it the whole listing at once and
   prints less: one line for each issue with its group, every verdict before the first raw text, only the texts that
   withheld an issue, and none longer than 300 characters (a longer one is cut and says so). 47 open issues, 41 of them
-  not diagnosed, take 48 lines and not 235, and a long text can no longer push a verdict out of the output. Change `idd-370-gate-script`.
+  not diagnosed, take 48 lines and not 235, and a long text can no longer push a verdict out of the output. An issue whose row in the
+  listing lacks a field the gate reads (`state`, `labels`, `body`, `comments`) is a gate error; a missing body no longer
+  reads as "nothing blocks". `/idd-all` Step 3b.1 stops when the comments cannot be read, and does not hand
+  `spectra-discuss` an empty or an older Diagnosis. The routing tables of the three skills are keyed on `VEXIT` and `TIER`,
+  the fields that are printed. A repository whose owner has `_` in the name (GitHub Enterprise Managed Users) is accepted by
+  `scripts/block-values.py`. Change `idd-370-gate-script`.
 - **`/idd-update` writes "nothing blocks" one way (#336).** The actionability gate reads `### Blocking`, and earlier status
   blocks said "no blocker" in more than 35 spellings. The section is now exactly `- (none)`, with any explanation on the next
   line; before the body is sent, the gate's own helper checks it (`idd_blocking_written`), and a different spelling, a

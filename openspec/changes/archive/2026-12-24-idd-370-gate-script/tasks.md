@@ -14,3 +14,4 @@
 ## 3. 收尾
 
 - [x] 3.1 [after: 2.3] `references/actionability-gate.md` 改寫 Consumer contract，`CHANGELOG.md` 列出 change；驗證：改到的 suite 0 失敗
+- [x] 3.2 [after: 3.1] 獨立審查的補正：Example「a row that lacks a field」（`actionability-gate-script`），掃描所有種類的 fence，`idd-all` Step 3b.1 的抓取與挑選分開捕捉；驗證：每一項的檢查在改動前失敗

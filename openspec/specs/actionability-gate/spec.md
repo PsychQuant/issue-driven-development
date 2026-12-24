@@ -155,7 +155,7 @@ When a `### Complexity` value cannot be routed for any reason, the system SHALL 
 ---
 ### Requirement: Single shared implementation of parsing and verdict
 
-Complexity parsing and actionability verdict logic SHALL exist as one shared implementation. Every consumer that routes on `### Complexity` — `idd-list`, `idd-all`, `idd-implement`, and `idd-plan` — SHALL invoke that shared implementation rather than embedding its own parsing, and SHALL do so through one script, `scripts/actionability-gate.sh`, which reads the issue, joins the three signals, asks for the verdict and prints it; no skill and no reference SHALL carry a copy of those steps. The verdict reason vocabulary SHALL be the closed set `complexity-unparseable`, `complexity-missing`, `complexity-deferral-marker`, `parking-lot-label`, `blocking-nonempty`. When the script or the shared implementation it uses is unavailable, a consumer SHALL fail loudly and name the missing path rather than degrade to a private parsing path. Consumers SHALL agree on every input, including a diagnosed `meeting` issue, whose Complexity signal the shared implementation does not evaluate (see "Actionability gate evaluates three signals disjunctively").
+Complexity parsing and actionability verdict logic SHALL exist as one shared implementation. Every consumer that routes on `### Complexity` — `idd-list`, `idd-all`, `idd-implement`, and `idd-plan` — SHALL invoke that shared implementation rather than embedding its own parsing, and SHALL do so through one script, `scripts/actionability-gate.sh`, which reads the issue, joins the three signals, asks for the verdict and prints it; no skill and no reference SHALL carry a copy of those steps, or read one of the signals on its own. `scripts/rest-queue.py` is the one exception to the script, not to the shared implementation: it joins the same signals with the same functions over issues it has already read, and SHALL put every issue in the group and give it the type that the script does. The verdict reason vocabulary SHALL be the closed set `complexity-unparseable`, `complexity-missing`, `complexity-deferral-marker`, `parking-lot-label`, `blocking-nonempty`. When the script or the shared implementation it uses is unavailable, a consumer SHALL fail loudly and name the missing path rather than degrade to a private parsing path. Consumers SHALL agree on every input, including a diagnosed `meeting` issue, whose Complexity signal the shared implementation does not evaluate (see "Actionability gate evaluates three signals disjunctively").
 
 #### Scenario: All routing consumers agree on the same input
 
@@ -174,6 +174,11 @@ Complexity parsing and actionability verdict logic SHALL exist as one shared imp
 - **WHEN** a consumer invokes the shared implementation and the implementation file is absent
 - **THEN** the consumer reports an error naming the missing path
 - **AND** the consumer does not fall back to a private parsing path
+
+#### Scenario: Rest mode asks the same question
+
+- **WHEN** the same issues are read by rest mode and handed to the script as a listing
+- **THEN** each issue has the same group and the same Diagnosis type in both
 
 ---
 ### Requirement: Blocked-state output is preserved as a distinct display group
@@ -336,7 +341,7 @@ A comment SHALL count as a Diagnosis only when one of its lines is the heading `
 
 The rule SHALL have one definition, `scripts/lib/diagnosis.py`. Every reader of the latest Diagnosis SHALL use it: the actionability gate that `idd-list`, `idd-all`, `idd-implement` and `idd-plan` ask (`scripts/actionability-gate.sh`), the type reads of `idd-all` and `idd-close` (all of these through `scripts/latest-diagnosis.py`), the close stage and rest mode (`scripts/lib/ghread.py`, through `diagnosis.latest`), and `scripts/check-diagnosis-readiness.sh`, which takes only the heading rule from it and does not look at the author. No skill SHALL carry its own prefix match on the heading.
 
-`scripts/latest-diagnosis.py` SHALL read the comment pages from stdin, print the body of the newest trusted Diagnosis or nothing, and exit 0 in both cases. It SHALL exit 3 when stdin is not a sequence of arrays of comment objects, and a caller SHALL treat a non-zero exit as a Diagnosis that could not be read, never as an issue without a Diagnosis.
+`scripts/latest-diagnosis.py` SHALL read the comment pages from stdin, print the body of the newest trusted Diagnosis or nothing, and exit 0 in both cases. It SHALL exit 3 when stdin is not a sequence of arrays of comment objects, and a caller SHALL treat a non-zero exit as a Diagnosis that could not be read, never as an issue without a Diagnosis. A caller SHALL capture the fetch of the pages apart from the selection and treat a failed fetch the same way: in one pipe it ends with exit 0 and an empty or an older Diagnosis.
 
 #### Scenario: a later comment headed Diagnosis Decisions
 
@@ -829,7 +834,7 @@ A consumer SHALL treat every exit other than 0 as a stop, and SHALL NOT route on
 ---
 ### Requirement: A listing is judged in one call with a bounded output
 
-`scripts/actionability-gate.sh --repo OWNER/REPO --listing` SHALL judge every issue of the JSON that `gh issue list` printed, read from stdin, with the rules it uses for one issue. It SHALL take labels, body and comments from that JSON, and SHALL ask GitHub only for the comments of an issue that has 100 or more of them there. It SHALL print the number of issues, then exactly one `gate #N:` line for every issue: the machine line followed by the display group, `GROUP=skipped` for an issue that is not open, or `GROUP=error` for one that could not be judged, with the reason on stderr. An issue that could not be judged SHALL NOT stop the others. When the listing itself cannot be read, it SHALL exit 1 and judge nothing.
+`scripts/actionability-gate.sh --repo OWNER/REPO --listing` SHALL judge every issue of the JSON that `gh issue list` printed, read from stdin, with the rules it uses for one issue. It SHALL take labels, body and comments from that JSON, and SHALL ask GitHub only for the comments of an issue that has 100 or more of them there. It SHALL print the number of issues, then exactly one `gate #N:` line for every issue: the machine line followed by the display group, `GROUP=skipped` for an issue that is not open, or `GROUP=error` for one that could not be judged, with the reason on stderr. An issue that could not be judged SHALL NOT stop the others. A row SHALL have a number, a `state` that is `OPEN` or `CLOSED`, `labels` with their names, a `body` that is a string or null, and `comments` as an array; a row without one of them could not be judged, and the reason SHALL name the fields it lacks. When the listing itself cannot be read, it SHALL exit 1 and judge nothing; `idd-list` SHALL then say that the gate was not evaluated, keep the reason visible, and go on with every open issue as not judged.
 
 Every verdict SHALL stand before the first raw text. The raw texts SHALL stand together in one block after the last verdict, one line for a text that withheld its issue and none for any other, each named with its issue and its field. A value longer than 300 characters SHALL be cut and SHALL say so. `idd-list` SHALL treat an issue without a `gate #N:` line as not judged.
 
@@ -849,6 +854,17 @@ Every verdict SHALL stand before the first raw text. The raw texts SHALL stand t
 | no Diagnosis | `… GROUP=undiagnosed` | nothing |
 | closed | `gate #N: GROUP=skipped` | nothing |
 | 100 comments, and the rest cannot be read | `gate #N: GROUP=error` | nothing |
+
+##### Example: a row that lacks a field
+
+| The row, otherwise an actionable issue | Its line |
+| --- | --- |
+| without `body`, or with a `body` that is a list | `gate #N: GROUP=error`, and stderr names `body` |
+| without `comments`, or with an object in its place | `gate #N: GROUP=error`, and stderr names `comments` |
+| without `state`, or with `open` | `gate #N: GROUP=error`, and stderr names `state` |
+| without `labels`, or with labels that have no name | `gate #N: GROUP=error`, and stderr names `labels` |
+| without `number` | `gate #?: GROUP=error` |
+| `body` is null | `… GROUP=actionable` |
 
 #### Scenario: A long backlog keeps its verdicts
 
