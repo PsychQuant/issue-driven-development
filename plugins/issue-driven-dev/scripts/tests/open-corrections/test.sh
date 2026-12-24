@@ -62,6 +62,24 @@ assert_eq "... of a second one in the same second too" "$APPLIED" "$(state "$(wi
 assert_eq "a marker from before the proposal does not count" "$OPEN" "$(state "$(with "$BEFORE")")"
 assert_eq "a marker in another section does not count" "$OPEN" "$(state "$(with '' "$AFTER")")"
 assert_eq "a proposal for the whole comment: a marker anywhere in it counts" "$APPLIED" "$(state "$(with '' "$AFTER")" OWNER '（整則）')"
+# only the closed list names the whole text; any other cell that is no heading is not known, whatever markers there are
+UNKNOWN="0 applied, 0 declined, 0 open, 1 not known"
+for s in '' '（整則）' whole-comment '`whole-comment`'; do
+  assert_eq "Section '$s' is the whole text: applied by a marker anywhere, open without one" "$APPLIED|$OPEN" \
+    "$(state "$(with '' "$AFTER")" OWNER "$s")|$(state "$DIAG" OWNER "$s")"
+done
+for s in 'Root Cause / Analysis' '「### Root Cause」' 'whole comment' '-'; do
+  assert_eq "Section '$s' is neither a heading nor the whole text → not known" "$UNKNOWN" "$(state "$(with "$AFTER" "$AFTER")" OWNER "$s")"
+done
+assert_grep "... and is listed with what the cell says" "  - not known: comment:10 「### Root Cause」 (proposed: " \
+  "$(add 11 $T2 OWNER "$(table 'comment:10 | 「### Root Cause」')"; ask; printf '%s' "$OUT")"
+for s in '### Root Cause / Analysis' '### Root Cause` → the first line' '### Root Cause、### Nothing'; do
+  assert_eq "Section '$s' is a heading the target does not have → not known" "$UNKNOWN" "$(state "$(with "$AFTER")" OWNER "$s")"
+done
+TWO='### Root Cause、### Strategy'
+assert_eq "a row that names two headings: a marker in each → applied" "$APPLIED" "$(state "$(with "$AFTER" "$AFTER")" OWNER "$TWO")"
+assert_eq "... in one of them: open" "$OPEN" "$(state "$(with "$AFTER")" OWNER "$TWO")"
+assert_eq "... each in backticks" "$APPLIED" "$(state "$(with "$AFTER" "$AFTER")" OWNER '`### Root Cause`、`### Strategy`')"
 assert_eq "a marker in a code fence does not count" "$OPEN" "$(state "$(with $'```\n'"$AFTER"$'\n```')")"
 assert_eq "a marker in a comment by an account that cannot write does not count" "$OPEN" "$(state "$(with "$AFTER")" NONE)"
 assert_eq "CRLF line ends" "$APPLIED" "$(state "$(with "$AFTER" | sed $'s/$/\r/')")"
@@ -77,6 +95,34 @@ assert_eq "... of another section: open" "$OPEN" "$(then_ '- 不採用：comment
 assert_eq "... without the section: open" "$OPEN" "$(then_ '- 不採用：comment:10 — x' $T3)"
 assert_eq "... by an account that cannot write: open" "$OPEN" "$(then_ "$NO" $T3 NONE)"
 assert_eq "... from before the proposal: open" "$OPEN" "$(then_ "$NO" $T1)"
+no() { reset; add 10 $T1 OWNER "$DIAG"; add 11 $T2 OWNER "$(table "$@")"; add 12 $T3 OWNER "$LINE"; ask; printf '%s\n' "$OUT" | sed -n '1s/.* — //p'; }
+LINE='- 不採用：comment:10 ### Round 2 — cause — the text is right'
+assert_eq "a heading that holds ' — ' is declined by its line" "0 applied, 1 declined, 0 open, 0 not known" "$(no 'comment:10 | ### Round 2 — cause')"
+assert_eq "... and the shorter heading it begins with is not" "0 applied, 1 declined, 0 open, 1 not known" \
+  "$(no 'comment:10 | ### Round 2 — cause' 'comment:10 | ### Round 2')"
+LINE='- 不採用：comment:10 `### Root Cause` — x'
+assert_eq "a heading in backticks" "0 applied, 1 declined, 0 open, 0 not known" "$(no 'comment:10 | ### Root Cause')"
+for s in '' '（整則）' 'Root Cause'; do
+  LINE="- 不採用：comment:10 ${s:+$s }— x"
+  assert_eq "the line for Section '$s' as the step writes it" "0 applied, 1 declined, 0 open, 0 not known" "$(no "comment:10 | $s")"
+done
+
+# the text of an issue is corrected with a comment of its own when it cannot be corrected in place: that comment has no id of a target
+CORRECTION=$'## 🔧 Correction\n\n### 論述\nx\n\n<!-- idd:comment type=correction date=2026-10-03 -->'
+body_() { # section, the comment that follows, its time, association, the issue or pull request it is on
+  reset; issue $'## Expected\nwrong' NONE; add 11 $T2 OWNER "$(table "$1")"; add 12 "$3" "${4:-OWNER}" "$2" "${5:-5}"; ask; printf '%s\n' "$OUT" | sed -n '1s/.* — //p'; }
+assert_eq "a later correction comment on the issue → a proposal for the issue's text is applied" "$APPLIED" "$(body_ 'issue:5 | ## Expected' "$CORRECTION" $T3)"
+assert_eq "... from before the proposal: open" "$OPEN" "$(body_ 'issue:5 | ## Expected' "$CORRECTION" $T1)"
+assert_eq "... by an account that cannot write: open" "$OPEN" "$(body_ 'issue:5 | ## Expected' "$CORRECTION" $T3 NONE)"
+assert_eq "... a note comment: open" "$OPEN" "$(body_ 'issue:5 | ## Expected' "${CORRECTION/type=correction/type=note}" $T3)"
+assert_eq "... the marker quoted in a code fence: open" "$OPEN" "$(body_ 'issue:5 | ## Expected' $'```\n'"$CORRECTION"$'\n```' $T3)"
+assert_eq "... it says nothing about a comment" "$OPEN" "$(then_ "$CORRECTION" $T3)"
+reset; issue $'## Expected\nwrong' OWNER; add 11 $T2 OWNER "$(table 'issue:5 | ## Expected')"; add 13 $T2 OWNER $'## Verify (via PR #7)'; add 70 $T3 OWNER "$CORRECTION" 7; ask
+assert_grep "... one on a pull request is about that pull request: open" "0 applied, 0 declined, 1 open" "$OUT"
+# two limits, stated in the script and the spec (#377)
+assert_eq "limit: a correction of the whole comment does not settle a proposal for one section of it" "$OPEN" "$(state "$(with '' "$AFTER")")"
+reset; add 10 $T1 OWNER "$DIAG"; add 11 $T2 OWNER "$(table 'comment:10 | ### Root Cause' 'comment:10 | ### Strategy')"; add 12 $T3 OWNER "$ERRATA"; ask
+assert_grep "limit: one errata settles every proposal for its comment" "2 applied, 0 declined, 0 open" "$OUT"
 
 reset; add 11 $T2 OWNER "$(table 'issue:5 | ## Expected' 'issue:6 | ## Expected' 'comment:999 | ### X' 'the body | ## Y')"
 issue $'## Expected\nright\n\n'"$(mark issue-5-body-20261002T110000Z)" OWNER; ask
@@ -93,11 +139,21 @@ assert_eq "a table in a code fence or below another heading is not one" "propose
 reset; add 10 $T1 OWNER "$DIAG"; add 11 $T2 OWNER "$(table 'comment:10 | ### Root Cause' '`comment:10` | `### Strategy`')"; add 12 $T3 MEMBER "$(table 'comment:10 | ### Root Cause')"; ask
 assert_grep "the same target and section listed again is one proposal, the newest" "2 — 0 applied, 0 declined, 2 open, 0 not known" "$OUT"
 assert_grep "... named by the later comment" "### Root Cause (proposed: https://github.com/o/r/issues/5#issuecomment-12)" "$OUT"
+# the replacement text below the table can hold a table of its own
+reset; add 10 $T1 OWNER "$DIAG"
+add 11 $T2 OWNER "$(printf '### Proposed Corrections\nunattended: listed only\n\n| # | Target | Section | x |\n|---|---|---|---|\n| 1 | comment:10 | ### Root Cause | y |\n\n<details>\n\n| # | File | Lines | x |\n|---|---|---|---|\n| 1 | a.py | 10 | y |\n| 2 | comment:10 | ### Strategy | y |\n\n</details>')"; ask
+assert_grep "only the first table below the heading is read, not one in the replacement text" "proposed corrections of #5: 1 — 0 applied, 0 declined, 1 open, 0 not known" "$OUT"
 # a report on a pull request, which the issue points at
 reset; add 10 $T1 OWNER "$DIAG"; add 11 $T2 OWNER $'## Verify (via PR #7)\n\nsee there'; add 70 $T2 OWNER "$(table 'comment:10 | ### Root Cause')" 7; ask
 assert_grep "the report on the pull request the issue points at is read" "1 — 0 applied, 0 declined, 1 open, 0 not known" "$OUT"
 rm -f "$FX/repos_o_r_issues_7_comments"; ask
 assert_grep "... and when it cannot be read, that is said" "  - (the comments of pull request #7 could not be read)" "$OUT"
+# the pointer of a cluster verified without a pull request names the issue that has the report
+OTHER="  - (a verify pointer that names no pull request was not followed: https://github.com/o/r/issues/5#issuecomment-11)"
+reset; add 11 $T2 OWNER $'## Verify (via #7)\n**Result**: PASS'; ask
+assert_eq "a pointer to anything but a pull request is not followed, and that is said" "proposed corrections of #5: none"$'\n'"$OTHER" "$OUT"
+reset; add 11 $T2 NONE $'## Verify (via #7)'; add 12 $T2 OWNER $'## Verify (round 2)'; add 13 $T2 OWNER $'## Verify: #5'; ask
+assert_eq "... not for an account that cannot write, nor for a report" "proposed corrections of #5: none" "$OUT"
 
 echo "what cannot be read"
 reset; rm -f "$FX/repos_o_r_issues_5_comments"; ask
@@ -126,6 +182,9 @@ assert_eq "without the helper: a note" "note: the proposed corrections of #5 cou
 assert_output_grep "the step is in the task list" 'TaskCreate(name="open_corrections"' "$SK/idd-close/SKILL.md"
 S37=$(sed -n '/^### Step 3.7: /,/^### Step 4: /p' "$SK/idd-close/SKILL.md")
 assert_grep "the step gives the line the helper reads as declined" '- 不採用：<target> <section> — <理由>' "$S37"
+assert_grep "... and a line of its own for not known" '- 不知道：<target> <section> — <提議那則留言的連結>' "$S37"
+assert_grep "... that is written with the row's own text when it names no target" "Target 與 Section 兩格的原文" "$S37"
+assert_output_grep "the skill that writes the table says how the whole text is named" '`（整則）` 或 `whole-comment`' "$SK/idd-verify/SKILL.md"
 assert_grep "the step asks nothing and stops nothing" "不問人、不擋結案" "$S37"
 
 echo "the two rules beside it"

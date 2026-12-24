@@ -27,10 +27,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`idd-close` lists the proposed corrections nobody dealt with (#377).** Four skills list wrong statements in a
   `### Proposed Corrections` table, unattended runs apply none of them, and nothing read the tables afterwards. Step 3.7
   runs the new `scripts/open-corrections.py`, which reads the state of each proposal from what happened later (applied,
-  declined, open, not known), shows the open ones and has them written into the closing summary; it asks nothing and
-  stops nothing. A listed correction may be applied after the close without a reopen, with a note comment on the issue
-  (`rules/issue-write-back.md`), and an Implementation Complete now says on one line where it departs from the Strategy.
-  Change `idd-377-open-corrections`.
+  declined, open, not known), shows the open and the not known ones and has them written into the closing summary, each
+  under its own word; it asks nothing and stops nothing. A listed correction may be applied after the close without a
+  reopen, with a note comment on the issue (`rules/issue-write-back.md`), and an Implementation Complete now says on one
+  line where it departs from the Strategy. Change `idd-377-open-corrections`.
 
 ### Fixed
 

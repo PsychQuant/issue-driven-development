@@ -1267,15 +1267,18 @@ python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/open-corrections.py" --repo "$GITHUB_R
 # <<< open-corrections
 ```
 
-它從提議之後發生的事讀出狀態（封閉列舉在 `scripts/open-corrections.py` 開頭）：`applied` 已套用、`declined` 不採用、`open` 待處理、`not known` 目標不在這張 issue 或那一列讀不懂。印出的行原樣給使用者看。**這是列出，不是 gate**：不問人、不擋結案；`none` 與全部都處理過時什麼都不加。
+它從提議之後發生的事讀出狀態（封閉列舉在 `scripts/open-corrections.py` 開頭）：`applied` 已套用、`declined` 不採用、`open` 待處理、`not known` 不知道：目標不在這張 issue，或那一列讀不懂（沒有目標、Section 不是標題、標題在目標裡找不到）。印出的行原樣給使用者看。**這是列出，不是 gate**：不問人、不擋結案；`none` 與全部都處理過時什麼都不加。
 
-有 `open` 或 `not known` 時，在 closing summary 草稿加一節，一項一行，只有下面兩種寫法：
+有 `open` 或 `not known` 時，在 closing summary 草稿加一節，一項一行，只有下面三種寫法：`open` 寫待處理，`not known` 寫不知道，使用者說不採用的寫不採用：
 
 ```markdown
 ### 更正的狀態
 - 待處理：<target> <section> — <提議那則留言的連結>
+- 不知道：<target> <section> — <提議那則留言的連結>
 - 不採用：<target> <section> — <理由>
 ```
+
+`<target> <section>` 照區塊印出的那一行抄；`a row without a target` 沒有目標可抄，改寫那則留言裡那一列 Target 與 Section 兩格的原文。「不知道」不要寫成「待處理」：它可能早就處理過。
 
 「不採用」只在使用者這次說了才寫，理由用他的話；之後的 close 讀到這一行就不再列。使用者要現在套用時，照 [`idd-verify`](../idd-verify/SKILL.md) Step 3.5 的 attended 那一點執行，再跑一次上面的區塊。結案之後才套用也可以，不必 reopen（[`rules/issue-write-back.md`](../../rules/issue-write-back.md)）。
 
