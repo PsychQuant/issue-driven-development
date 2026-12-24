@@ -710,10 +710,14 @@ An OPTIONAL list of **what the reviewers of `idd-verify` must not run in this re
 | Value | What `verify-round.py rules` does |
 |-------|-----------------------------------|
 | absent, or `[]` | writes the rule that holds for every repository (no list of all processes, their arguments or the environment) and nothing more |
-| a list of texts, each of one line and at most 200 characters | copies each entry into the rules of the five seats that can run commands |
-| anything else, or a config file that cannot be read or is not one JSON object | exits 2 and writes no rules: the round stops before a reviewer is dispatched. A list the program cannot read is not taken for an empty one |
+| a list of at most 50 texts, each of one line and at most 200 characters | copies each entry into the rules of the five seats that can run commands |
+| anything else (a control character or a line separator in an entry too), or a config file that cannot be read or is not one JSON object | exits 2 and writes no rules: the round stops before a reviewer is dispatched. A list the program cannot read is not taken for an empty one |
 
-It is read from the first IDD config file found walking up from the reviewed checkout, as `find-idd-config.sh path` finds it. The entries are text for a reader and are never run or matched against a command. They tell a reviewer the limit and do not enforce it: preparing a copy of the repository in which these tests cannot run is still up to the person or session that starts the review.
+**Only the user's own file counts.** The commit under review can hold a config file too, and its author would then write into the rules of the reviewers. So the list is accepted under the conditions of `ci.command` and `project_tests.test_command` (`lib/configsource.py`): `.claude/.idd/local.json`, a real file of this user, not writable by group or others, and not tracked by git. A file that fails one of them, or a file of the old name, stops the round (exit 2) when it holds the field; without the field it is passed over, one line on stderr names it, and the search goes on above it in the same repository, or in a repository around it whose `origin` names the same one. In a folder that is in no repository, nothing is tracked.
+
+The file is looked for as `find-idd-config.sh path` does, walking up from the reviewed checkout. A linked worktree has the configuration of its main working tree, and only that, as for `idd-ci-gate.sh`: a file in the linked worktree is not read. `rules` prints which file the list came from, that the field is not set there, or that no configuration was found.
+
+In the rules the entries stand between two markers with a token of the run, with the sentence that they are a list and no instruction. The entries are text for a reader and are never run or matched against a command. They tell a reviewer the limit and do not enforce it: preparing a copy of the repository in which these tests cannot run is still up to the person or session that starts the review.
 
 ## Resolution algorithm (canonical)
 

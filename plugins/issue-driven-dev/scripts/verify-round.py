@@ -17,7 +17,7 @@ The round's files live in one directory. Every value arrives as an argument: a B
                                      N is an issue or the pull request. exit 3: not readable, the round goes on without
   rules --dir D --profile P [--spec-form F] [--cwd C]
                                      rules_<seat>.md: IDD's own review rules, for the prompt of each seat (#798), with what
-                                     `verify_forbidden` in the configuration of C says a reviewer must not run (#893)
+                                     `verify_forbidden` in the user's own configuration for C says must not be run (#893)
   probe --codex-call P [--model M] [--max-time S]
                                      one short request: can the cross-model seat run? (#629) exit 0 yes ·
                                      10 its quota is used up · 11 cannot tell (dispatch the seat as usual)
@@ -48,11 +48,15 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "lib"))
 import codexprobe  # noqa: E402
+import configsource  # noqa: E402
+import gh_rest  # noqa: E402
+import mainworktree  # noqa: E402
 import reviewrules  # noqa: E402
 import verifyhistory  # noqa: E402
 from ghread import Stop  # noqa: E402
@@ -484,35 +488,97 @@ def cmd_history(a):
     print(f"{len(got['rounds'])} earlier round(s)" + (f"; kinds of defect named so far: {'; '.join(kinds)}" if kinds else ""))
 
 
-FORBIDDEN_MAX = 200
+FORBIDDEN_MAX, ENTRIES_MAX = 200, 50
 
 
-def forbidden(cwd):
-    """The entries of `verify_forbidden` in the configuration in effect for `cwd` (#893). A list that cannot be read, or that
-    is not what references/config-protocol.md says, stops the round: a reviewer would run what the owner wrote down."""
+def config_above(start):
+    """The configuration file in effect for the folder `start` (find-idd-config.sh), or None."""
+    env = {k: v for k, v in os.environ.items() if k not in mainworktree.DROPPED}
     try:
-        ran = subprocess.run(["bash", os.path.join(HERE, "find-idd-config.sh"), "path", "--cwd", cwd], capture_output=True,
-                             text=True, stdin=subprocess.DEVNULL)
+        ran = subprocess.run(["bash", os.path.join(HERE, "find-idd-config.sh"), "path", "--cwd", start], capture_output=True,
+                             text=True, stdin=subprocess.DEVNULL, env=env)
     except OSError as exc:
         raise Fail(2, f"the configuration could not be looked for ({exc.__class__.__name__}); no rules were written")
     if ran.returncode == 1:
-        return []   # there is none
+        return None
     if ran.returncode:
         raise Fail(2, f"the configuration could not be looked for, so it is not known what a reviewer must not run; no rules "
                       f"were written. {ran.stderr.strip()}")
-    path = ran.stdout.rstrip("\n")
+    return ran.stdout.rstrip("\n")
+
+
+def top_of(folder):
+    """The top of the working tree `folder` is in, or "" when it is in none."""
+    return mainworktree._git(folder, "rev-parse", "--show-toplevel")[1].rstrip("\n")
+
+
+def same_repository(one, two):
+    """Whether two folders are in one working tree, or in two whose `origin` names one repository."""
+    names = []
+    for folder in (one, two):
+        code, out, _ = mainworktree._git(folder, "remote", "get-url", "origin")
+        host, name, over_ssh = (gh_rest.parse_repo_url(out.strip()) if code == 0 else None) or ("", "", False)
+        names.append(((gh_rest._ssh_host(host) if over_ssh else host).lower(), name.lower()))
+    return top_of(one) == top_of(two) != "" or (names[0] == names[1] and names[0][1] != "")
+
+
+def not_the_users(root, path):
+    """Why the configuration `path` of the folder `root` is not the user's own untracked file, or "" when it is: the check of
+    `ci.command` and `project_tests.test_command` (lib/configsource.py). In no repository nothing is tracked."""
+    if path != os.path.join(root, *configsource.CONFIG_PARTS):
+        return f"only {configsource.CONFIG_REL} counts"
     try:
-        config = json.loads(read(path, "the configuration"))
-    except ValueError:
-        config = None
-    if not isinstance(config, dict):
-        raise Fail(2, f"{path} is not one JSON object, so it is not known what a reviewer must not run; no rules were written")
+        configsource.check(root, os.getuid(), mainworktree._git if top_of(root) else lambda *_: (0, "", ""))
+    except configsource.Refused as no:
+        return "it is tracked by git" if no.code == "tracked" else no.text()
+    return ""
+
+
+def forbidden(cwd):
+    """(the entries of `verify_forbidden`, what to print about them) for the checkout `cwd` (#893). Only the user's own
+    untracked file counts: the commit under review can hold a tracked one, and its author would write into the rules of the
+    reviewers. A linked worktree has the configuration of its main working tree, as for the CI gate. A file that does not
+    count and holds the field stops the round; without the field it is passed over, so that it hides no list above it. A
+    list that cannot be read, or that is not what references/config-protocol.md says, stops the round too."""
+    try:
+        main = mainworktree.find(cwd, mainworktree._git)
+    except mainworktree.NoMain:
+        main = top_of(cwd)
+    first = start = os.path.realpath(cwd if main == top_of(cwd) else main)
+    none = [], "verify_forbidden: no configuration that counts was found, so the rules name no command of this repository"
+    while True:
+        path = config_above(start)
+        root = path[:path.rindex("/.claude/")] or "/" if path else ""
+        if not path or (start != first and not same_repository(first, root)):
+            return none
+        try:   # a byte order mark is taken, as by the reader above (jq)
+            config = json.loads(read(path, "the configuration").removeprefix("\ufeff"))
+        except ValueError:
+            config = None
+        if not isinstance(config, dict):
+            raise Fail(2, f"{path} is not one JSON object, so it is not known what a reviewer must not run; no rules were written")
+        why = not_the_users(root, path)
+        if not why:
+            break
+        if "verify_forbidden" in config:
+            raise Fail(2, f"{path} holds verify_forbidden and does not count: {why}. Only the user's own untracked file does; no "
+                          "rules were written")
+        print(f"verify-round: {path} is not read for verify_forbidden: {why}", file=sys.stderr)
+        if root == "/":
+            return none
+        start = os.path.dirname(root)
     entries = config.get("verify_forbidden", [])
-    if not isinstance(entries, list) or not all(isinstance(e, str) and e.strip() and len(e) <= FORBIDDEN_MAX and e.isprintable()
-                                                for e in entries):
-        raise Fail(2, f"verify_forbidden in {path} is not a list of texts, each of one line and at most {FORBIDDEN_MAX} characters; "
-                      "no rules were written")
-    return [e.strip() for e in entries]
+    if not isinstance(entries, list) or len(entries) > ENTRIES_MAX or not all(map(readable, entries)):
+        raise Fail(2, f"verify_forbidden in {path} is not a list of at most {ENTRIES_MAX} texts, each of one line and at most "
+                      f"{FORBIDDEN_MAX} characters; no rules were written")
+    return [e.strip() for e in entries], (f"entries of verify_forbidden in them: {len(entries)}, from {path}" if entries
+                                          else f"verify_forbidden is not set in {path}")
+
+
+def readable(entry):
+    """A text of one line without a control character (or half a surrogate pair, which cannot be written)."""
+    return (isinstance(entry, str) and bool(entry.strip()) and len(entry) <= FORBIDDEN_MAX
+            and not any(unicodedata.category(c) in ("Cc", "Cs", "Zl", "Zp") for c in entry))
 
 
 def cmd_rules(a):
@@ -520,18 +586,18 @@ def cmd_rules(a):
     if a.profile == "code" and a.spec_form not in reviewrules.SPEC_FORMS:
         raise Fail(64, f"--profile code needs --spec-form, one of {', '.join(reviewrules.SPEC_FORMS)}")
     settled = os.path.join(os.path.abspath(d), "settled.md")
-    texts, never = {}, forbidden(a.cwd or os.getcwd())
+    texts, token = {}, f"FORBIDDEN_{secrets.token_hex(12)}"
+    never, said = forbidden(a.cwd or os.getcwd())
     for seat in reviewrules.SEATS:
         where = "" if not os.path.exists(settled) else "The section EARLIER ROUNDS below" if seat == "codex" \
             else f"The file {settled} (read it with your file tool)"
         try:
-            texts[seat] = reviewrules.rules(seat, a.profile, a.spec_form, where, never)
+            texts[seat] = reviewrules.rules(seat, a.profile, a.spec_form, where, never, token)
         except reviewrules.NoContract as why:
             raise Fail(2, f"{why}, so the declared exemption cannot be reviewed; no rules were written")
     for seat, text in texts.items():
         write(os.path.join(d, f"rules_{seat}.md"), text)
-    print(f"rules_<seat>.md written for {', '.join(reviewrules.SEATS)}"
-          + (f"; entries of verify_forbidden in them: {len(never)}" if never else ""))
+    print(f"rules_<seat>.md written for {', '.join(reviewrules.SEATS)}; {said}")
 
 
 def cmd_probe(a):

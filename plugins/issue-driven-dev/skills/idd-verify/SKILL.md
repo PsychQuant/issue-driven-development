@@ -659,7 +659,7 @@ ${SPEC_BLOCK}"
 
 # ── 之前各輪（#596）與審查規則（#798）──
 # settled.md 是資料（之前各輪的 finding 怎麼處理、Decision）；rules_<席位>.md 是 IDD 自己寫的規則，走 prompt、不放進資料檔。
-# 規則裡也有 reviewer 不能跑的指令（#893）：固定的一條，加上設定檔的 verify_forbidden；那一欄讀不懂時 rules 停下，不派 reviewer
+# 規則裡也有 reviewer 不能跑的指令（#893）：固定的一條，加上使用者自己那份設定檔的 verify_forbidden；那一欄讀不懂、或寫在被 git 追蹤的檔裡時 rules 停下，不派 reviewer
 # 沒有 git 範圍的 profile 不跑 history；它以 3 結束（讀不到）時照常往下，報告會寫明沒有查。$PR 只有 PR mode 有
 [ -z "${BASE_SHA:-}" ] || python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" history --dir "$VERIFY_DIR" --repo "$GITHUB_REPO" --issues "$REFD_ISSUES ${PR:-}" --base "$BASE_SHA" --head "$FROZEN_SHA" --cwd "${CWD:-$PWD}"
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" rules --dir "$VERIFY_DIR" --profile "${VERIFY_PROFILE:-code}" ${SPEC_FORM:+--spec-form} ${SPEC_FORM:+"$SPEC_FORM"} --cwd "${CWD:-$PWD}" || exit 1

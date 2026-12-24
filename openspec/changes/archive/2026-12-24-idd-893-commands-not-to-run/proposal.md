@@ -11,7 +11,8 @@ reviewer 為了查證會自己跑指令，但提示詞沒有位置寫這個 repo
 ## Proposed Solution
 
 - 固定的一條，每個 repo、每個 profile 都有：不列出整份行程清單、行程參數或環境變數。
-- 設定檔欄位 `verify_forbidden`：字串的陣列，逐項寫進五席的規則。讀不懂就停下，不派 reviewer。
+- 設定檔欄位 `verify_forbidden`：字串的陣列，逐項寫進五席的規則，放在兩個標記之間。讀不懂就停下，不派 reviewer。
+- 只認使用者自己、沒有被 git 追蹤的設定檔，條件與 `ci.command` 相同；受審的 commit 不能寫進規則，也不能拿掉清單。
 - 放在規則檔裡，兩個 backend 的提示詞都會帶到。
 
 ## Non-Goals
@@ -22,7 +23,8 @@ reviewer 為了查證會自己跑指令，但提示詞沒有位置寫這個 repo
 ## Success Criteria
 
 - 五席的規則都有固定的一條，以及設定列出的每一項，逐字相同。
-- 設定讀不懂時沒有規則檔，結束碼是 2。
+- 設定讀不懂，或欄位寫在不算數的檔裡時，沒有規則檔，結束碼是 2。
+- linked worktree 用 main worktree 的設定檔；找不到時印一行說明。
 
 ## Impact
 
