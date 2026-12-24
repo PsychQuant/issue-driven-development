@@ -76,7 +76,7 @@ BRANCH="idd/cluster-{slug}"
 
 `{slug}` resolution priority:
 1. `--slug <name>` flag (per-invocation override)
-2. Common prefix of all issue titles, slugified, ≤40 chars
+2. Common prefix of all issue titles, slugified, ≤40 chars — when that slug is empty (titles in Chinese, no common prefix), use 3 (#935)
 3. Sorted issue numbers joined: `idd/cluster-34-36-38`
 
 ### Commits

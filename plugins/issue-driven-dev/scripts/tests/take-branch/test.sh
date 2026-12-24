@@ -23,7 +23,7 @@ if "/pulls" in path:
     out = [{"number": i + 1, "body": "", "merged_at": "2026-01-02T00:00:00Z", "created_at": "2026-01-01T00:00:00Z", "state": "closed",
             "html_url": "u", "head": {"ref": "x", "sha": h}, "base": {"ref": "main"}} for i, h in enumerate(heads)]
 elif "/issues/" in path:
-    out = {"title": "Weekly sync"}
+    out = {"title": open(os.path.join(d, "title"), encoding="utf-8").read() if os.path.exists(os.path.join(d, "title")) else "Weekly sync"}
 else:
     out = {"default_branch": "main"}
 text = json.dumps(out)
@@ -104,5 +104,27 @@ for sh in bash zsh; do f=""; [ "$sh" = bash ] || f=-f
   assert_eq "$sh: a file of the user does, as before" "1|main" "$RC|$(git -C "$R" branch --show-current)"
   new; git -C "$R" branch "$B"; ahead; git -C "$R" remote set-url origin "$W/none"; setup "$sh" unattended "" $f
   assert_exit "$sh: no answer from origin stops the block" 1 "$RC"
+done
+
+echo "take-branch: a title without an ASCII letter or digit (#935)"
+zh() { printf '%s' "${1:-修正匯出時的錯誤}" > "$GHD/title"; }
+where() { printf '%s|%s:%s' "$RC" "$(git -C "$R" branch --show-current)" "$(git -C "$R" rev-parse HEAD)"; }
+new; work idd/19-; ahead; echo "$WORKED" > "$GHD/merged"; B=idd/19-; take; row "the leftover of a merged pull request on idd/19-, the name before #935: the new branch is idd/19-2" 0 "idd/19-2" "idd/19-2:$MAIN"
+B=idd/19-weekly-sync
+for sh in bash zsh; do f=""; [ "$sh" = bash ] || f=-f
+  # spectra-scenario: idd-pr-hitl-modes / a title in Chinese gives a branch that can be pushed / the branch name of a title
+  new; ahead; zh; setup "$sh" unattended "" $f
+  assert_eq "$sh: a title in Chinese → idd/19, and no idd/19-" "0|idd/19:$MAIN" "$(where)"
+  assert_grep "$sh: … which is the line later phases read" "→ Branch: idd/19 (checked out: idd/19)" "$OUT"
+  new; ahead; zh "修正 PDF 匯出"; setup "$sh" unattended "" $f; assert_eq "$sh: a title of both → idd/19-pdf" "0|idd/19-pdf:$MAIN" "$(where)"
+  new; ahead; zh " "; setup "$sh" unattended "" $f; assert_eq "$sh: a blank title (it was not read) stops before a branch is made" "1|main||" "$RC|$(git -C "$R" branch --show-current)|$(git -C "$R" branch --list 'idd/*')|"
+  new; work idd/19; ahead; zh; setup "$sh" unattended "" $f; assert_eq "$sh: idd/19 is taken, with commits → the run goes on with it" "0|idd/19:$WORKED" "$(where)"
+  # spectra-scenario: idd-pr-hitl-modes / a run that began under the old name goes on / the branch of an earlier version
+  new; work idd/19-; ahead; zh; setup "$sh" unattended "idd/19-" $f; assert_eq "$sh: the existing-work check named idd/19- → the run goes on with it" "0|idd/19-:$WORKED" "$(where)"
+  new; work idd/19-; ahead; zh; setup "$sh" unattended "" $f; assert_eq "$sh: … also when RESUME_BRANCH was lost: it does not start over on idd/19" "0|idd/19-:$WORKED" "$(where)"
+  new; work idd/19-; ahead; zh; git -C "$R" checkout -q idd/19-; setup "$sh" unattended "" $f; assert_eq "$sh: … also when the folder is still on it" "0|idd/19-:$WORKED" "$(where)"
+  new; git -C "$R" branch idd/19-; ahead; zh; setup "$sh" unattended "" $f; assert_eq "$sh: an idd/19- without a commit of its own is not gone on with → idd/19" "0|idd/19:$MAIN" "$(where)"
+  new; work idd/19-; OLDW=$WORKED; git -C "$R" checkout -q -b idd/19 "$OLD"; git -C "$R" commit -q --allow-empty -m "v (#19)"; NOW=$(git -C "$R" rev-parse HEAD); git -C "$R" checkout -q main; ahead; echo "$OLDW" > "$GHD/merged"; zh; setup "$sh" unattended "" $f
+  assert_eq "$sh: both are there → idd/19, the present name" "0|idd/19:$NOW" "$(where)"
 done
 print_summary "take-branch"

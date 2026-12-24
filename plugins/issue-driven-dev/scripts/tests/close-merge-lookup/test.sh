@@ -134,6 +134,17 @@ for sh in $SHELLS; do
   assert_grep "$sh: no merged PR, no local branch → the direct-commit note" "$NO_PR" "$(out)"
   assert_eq   "$sh: ...and the helper is not called" 0 "$(helper_calls)"
 
+  # (c2) no merged pull request, and a local branch: the helper gets it. idd/778 has no slug: the title had no ASCII
+  # letter or digit (#935); idd/7780-z is another issue's
+  # spectra-scenario: idd-close-merge-completeness / the local branch has no slug
+  for b in idd/778 idd/778-z; do
+    git -C "$C" branch idd/7780-z main; git -C "$C" branch "$b" "$HEAD_ORPHAN"
+    run "$sh" 778
+    refute_grep "$sh: a local $b → the step does not say there is no branch" "$NO_PR" "$(out)"
+    assert_grep "$sh: ...and the helper gets that branch" "--branch $b " "$(cat "$WORK/helper.log")"
+    git -C "$C" branch -q -D "$b" idd/7780-z
+  done
+
   # (d) the pull request's head holds a commit that never reached main
   prs "[{\"number\":410,\"body\":\"Refs #777\",\"createdAt\":\"2026-02-01T00:00:00Z\",\"headRefOid\":\"$HEAD_ORPHAN\"}]"
   run "$sh" 777

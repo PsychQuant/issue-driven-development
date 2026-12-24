@@ -351,6 +351,7 @@ new ralph3; git checkout -q -b idd/7-x; echo repos/o/r > "$CLOUD_GH/fail"; ralph
 assert_exit "… when the default branch cannot be read it stops, and does not degrade onto the branch" 1 "$RC"
 refute_grep "… (no degrade)" "Path: direct-commit" "$OUT"
 export N=7; ralph PR unattended ""; assert_exit "Step 0.6 without BRANCH, on the branch of #7: stops" 1 "$RC"; refute_grep "… (no degrade)" "Path: direct-commit" "$OUT"
+git branch -q -m idd/7-x idd/7; ralph PR unattended ""; assert_grep "… also on idd/7, the branch of a title without a slug (#935)" "FATAL: Step 0.6: BRANCH is empty" "$OUT"; git branch -q -m idd/7 idd/7-x
 unset N; rm "$CLOUD_GH/fail"; ralph PR unattended ""
 assert_grep "Step 0.6 before the start of rest mode, from a tree on somebody's idd/ branch: degrades, so that start refuses" "→ Path: direct-commit (attended)" "$OUT"
 assert_eq "… and leaves that branch alone" "idd/7-x" "$(git branch --show-current)"

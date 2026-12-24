@@ -111,17 +111,12 @@ Add to `.claude/issue-driven-dev.local.json`:
 
 ```bash
 N=42  # issue number
-TITLE=$(gh issue view "$N" --repo "$GITHUB_REPO" --json title -q .title)
-# sed -E, not `\|` (BSD sed reads that literally); the last sed runs after the
-# cut, which can land on a separator and leave a new trailing `-` (#388).
-SLUG=$(printf '%s\n' "$TITLE" | tr '[:upper:]' '[:lower:]' \
-    | sed -E 's/[^a-z0-9]/-/g; s/-+/-/g; s/^-//; s/-$//' \
-    | cut -c1-40 \
-    | sed -E 's/-+$//')
-BRANCH="idd/${N}-${SLUG}"
+TITLE=$(gh issue view "$N" --repo "$GITHUB_REPO" --json title -q .title) || exit 1
+# the one place that makes the name (#935); it exits non-zero for a blank title, which was lost on the way
+BRANCH=$(printf '%s\n' "$TITLE" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/lib/branchname.py" make "$N") || exit 1
 ```
 
-Example: issue #42 titled "Fix login button race condition" → `idd/42-fix-login-button-race-condition`.
+Example: issue #42 titled "Fix login button race condition" → `idd/42-fix-login-button-race-condition`. The slug keeps ASCII letters and digits, at most 40 characters. A title without any (「修正匯出時的錯誤」) gives `idd/42`, without a `-`; 「修正 PDF 匯出」 gives `idd/42-pdf`. Every step that looks for the branch of an issue reads both forms. `idd/42-` is what such a title gave before #935; a run that is on it goes on, and its push is accepted.
 
 ### Branch creation
 

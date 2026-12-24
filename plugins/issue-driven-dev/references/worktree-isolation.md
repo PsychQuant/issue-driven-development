@@ -54,7 +54,7 @@ plugins/issue-driven-dev/scripts/idd-worktree.sh
 
 建 `.claude/worktrees/idd-<N>/`，check out 在 branch `idd/<N>-<slug>`，確保 `.claude/worktrees/` 已 gitignored，然後**把 worktree 的絕對路徑印到 stdout（且只印這個）** —— 這個值就是要餵給 `--cwd` 的東西。所有診斷訊息走 stderr，stdout 保持可被 caller / `--cwd` 直接 parse。
 
-- **Slug 來源**（高到低）：`--slug` flag → gh issue title slugified（lowercase、non-alnum runs → `-`、capped 40 chars）→ 無 title source 時 bare `idd/<N>`。
+- **Slug 來源**（高到低）：`--slug` flag → gh issue title slugified（lowercase、non-alnum runs → `-`、capped 40 chars，由 `scripts/lib/branchname.py` 算）→ 無 title source，或標題沒有英文字母與數字時 bare `idd/<N>`。
 - **Idempotent**：對已存在的 `<N>` 再跑一次 → 印既有路徑、exit 0，不會建第二個 worktree。
 - **Submodule**（#461）：worktree 裡有 `.gitmodules` 時，沒有內容的 submodule 會以 `git submodule update --init --recursive` 初始化（可能要連網；不跳密碼提示），已經有內容的不動。失敗時 exit 6、stdout 沒有路徑，這次建的 worktree 與 branch 會收回；原本就在的 worktree 與 branch 保留。設成 `update=none` 而被 git 跳過的 submodule 不算失敗，stderr 會列出來。
 - **Base branch**：預設從 `origin/HEAD` 的 target，否則本地 `main`/`master`，否則當前 HEAD。
@@ -87,7 +87,7 @@ echo "$WT"   # → /abs/path/to/repo/.claude/worktrees/idd-42
 | `1` | generic error |
 | `2` | usage error（壞 subcommand / N 非正整數或缺漏）|
 | `3` | target 不是 git repository（訊息會指名 `--repo-root`）|
-| `4` | branch-name conflict（`idd/<N>-*` 已 check out 在**另一個** worktree/path 上）|
+| `4` | branch-name conflict（`idd/<N>` 或 `idd/<N>-*` 已 check out 在**另一個** worktree/path 上）|
 | `5` | refuse-dirty（cleanup 被 uncommitted changes 擋住、未給 `--force`）|
 | `6` | create：submodule 初始化失敗（#461）；stdout 沒有路徑 |
 | `7` | cleanup：worktree 裡有 submodule，留著不刪（#461）；未給 `--force` |

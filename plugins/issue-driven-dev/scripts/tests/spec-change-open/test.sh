@@ -55,6 +55,10 @@ assert_grep "… both names" "idd-7-a" "$(f .reason)"; assert_grep "…" "idd-7-
 oc 7 FAKE_ACTIVE='{"name": "idd-7-a"}, {"name": "idd-7-c"}'; assert_eq "two active ones: error" error "$(f .status)"
 oc 7 FAKE_ACTIVE='{"name": "idd-70-x"}'; assert_eq "issue 7, only idd-70-x: none" none "$(f .status)"
 oc 70 FAKE_ACTIVE='{"name": "idd-7-x"}'; assert_eq "issue 70, only idd-7-x: none" none "$(f .status)"
+# spectra-scenario: spec-on-every-issue / a change of an issue with a title in Chinese is found again
+oc 7 FAKE_ACTIVE='{"name": "idd-7-change"}'; assert_eq "idd-7-change, the name for a title without a slug (#935): found" "open|idd-7-change" "$(f .status)|$(f .change)"
+oc 7 FAKE_ACTIVE='{"name": "idd-7"}'; assert_eq "… a bare idd-7 would not be: that is why the contract does not use it" none "$(f .status)"
+assert_output_grep "… and the contract writes that name" '名稱寫 `idd-<N>-change`' "$PLUGIN/references/spec-wrapper.md"
 for bad in FAKE_FAIL=list FAKE_FAIL=parked "FAKE_RAW=not json" "FAKE_RAW_PARKED=not json" 'FAKE_RAW=[]' 'FAKE_RAW={"changes": {}}' \
            'FAKE_RAW={"items": []}' 'FAKE_RAW={"changes": ["idd-7-x"]}' 'FAKE_RAW={"changes": [{"name": 7}]}' 'FAKE_RAW_PARKED={"parked": null}'; do
   oc 7 "$bad" FAKE_ACTIVE='{"name": "idd-7-x"}'

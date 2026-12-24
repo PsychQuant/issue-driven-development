@@ -451,7 +451,7 @@ TaskCreate(name="privacy_scrub_gate", description="每次寫到 GitHub 之前：
 TaskCreate(name="check_prerequisites", description="gh issue view 確認 OPEN + git log -E --grep（scripts/issue-ref.py 的有邊界 pattern，#348）確認有 commit 引用")
 TaskCreate(name="check_attachments", description="確認 closing comment 即將引用的 attachment 在 .claude/.idd/attachments/issue-NNN/ 仍存在(防止使用者搬檔造成失效引用);manifest 對照 issue 當下 attachment list,新增的不重新 fetch(那是 idd-diagnose 工作)。依 rules/process-attachments.md。")
 TaskCreate(name="check_open_prs", description="Step 1.5: gh pr list 找引用 #NNN 的 open PR；若有 unmerged PR → refuse close")
-TaskCreate(name="merge_completeness_gate", description="Step 1.55 (v2.84.0+, #184): resolve issue branch via merged-PR headRefOid (SHA — survives GitHub branch-delete-on-merge) → local idd/<N>-* → VISIBLE skip note; bash ${CLAUDE_PLUGIN_ROOT}/scripts/check-merge-completeness.sh --branch <sha> --baseline origin/<default> (clean at once when the tip has the head's content; else finds the commit where the branch landed, then checks each commit's effects there in place by two-way diffs; the commits it cannot place at a landing commit are checked at the tip by line presence, #399); rc=3 orphans → AskUserQuestion 3-option (close anyway / abort+land / mis-detection), warn-only; rc=4 (could not verify — reason from the helper's stderr) / no-branch print a note (never silent). Never hard-blocks.")
+TaskCreate(name="merge_completeness_gate", description="Step 1.55 (v2.84.0+, #184): resolve issue branch via merged-PR headRefOid (SHA — survives GitHub branch-delete-on-merge) → local idd/<N> or idd/<N>-* → VISIBLE skip note; bash ${CLAUDE_PLUGIN_ROOT}/scripts/check-merge-completeness.sh --branch <sha> --baseline origin/<default> (clean at once when the tip has the head's content; else finds the commit where the branch landed, then checks each commit's effects there in place by two-way diffs; the commits it cannot place at a landing commit are checked at the tip by line presence, #399); rc=3 orphans → AskUserQuestion 3-option (close anyway / abort+land / mis-detection), warn-only; rc=4 (could not verify — reason from the helper's stderr) / no-branch print a note (never silent). Never hard-blocks.")
 TaskCreate(name="spec_archive_gate", description="Step 1.57 (#480): 最新一則由有寫入權的帳號貼的 Implementation Complete → spec-change.py archived --ref origin/<default>（程式 repo 沒有 remote、設定 spec_archive 指到本機 branch 時改用本機 branch，#547）；pass 才往下，refuse / error 停下、不 close；沒有 Implementation Complete 的 issue 不受這一道檢查")
 TaskCreate(name="semantic_gate_check", description="Step 1.6: 對每個 - [x] bullet 做 keyword extraction → 驗證對應 artifact 真存在/有 commit。Warn-only。")
 TaskCreate(name="draft_closing_comment", description="起草 closing summary：code issue（bug/feature/refactor/docs）用 Problem / Root Cause / Solution / Verification / Changes 五段式；`type=meeting` 用 decision→action mapping（每個決策 → follow-up action + owner），不用五段式、不跑 ### Verification、不要求 /idd-verify TDD pass（見上方「Meeting close」段 + Step 2 meeting 變體）；type 以〈Step 0 之前〉印出的那一行為準（#385）")
@@ -587,7 +587,7 @@ else
   # 1. Resolve the issue's branch HEAD. PREFER the merged PR's headRefOid — a
   #    commit SHA that stays resolvable after GitHub auto-deletes the head branch
   #    on merge (a bare branch NAME does not; #184 DA-1). Fall back to a local
-  #    idd/<N>-* branch ref.
+  #    idd/<N> or idd/<N>-* branch ref.
   # #683: under a name the repository no longer has (renamed, transferred) a search answers zero results, no error
   CUR=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/repo-current.py" --repo "$GITHUB_REPO") && [ -n "$CUR" ] && GITHUB_REPO="$CUR"
   # #375: the lookup has three results, and a failed one is not "no merged PR". LOOKUP=failed when the issue's
@@ -647,7 +647,7 @@ else
 }$ORIGIN_CANDS"
   case "$(printf '%s\n' "$ORIGIN_ROWS" | head -1)" in *unread|*cut|*not-github) [ "$LOOKUP" != ok ] || LOOKUP=origin-unread ;; esac
   if [ -z "$CANDIDATES" ]; then
-      LOCAL_BRANCH=$(git -C "$WORKDIR" branch --list "idd/${NUMBER}-*" --format='%(refname:short)' | head -1)
+      LOCAL_BRANCH=$(git -C "$WORKDIR" branch --list "idd/${NUMBER}" "idd/${NUMBER}-*" --format='%(refname:short)' | head -1)
       [ -z "$LOCAL_BRANCH" ] || CANDIDATES="branch $LOCAL_BRANCH"
   fi
 

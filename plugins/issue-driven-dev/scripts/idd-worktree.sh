@@ -25,7 +25,7 @@
 #   2  usage error (bad subcommand / non-numeric or missing N)
 #   3  target is not a git repository, or its main working tree cannot be told
 #      (a linked worktree of a bare repository, for example; #865)
-#   4  branch-name conflict (idd/<N>-* already checked out on a DIFFERENT worktree)
+#   4  branch-name conflict (idd/<N> or idd/<N>-* already checked out on a DIFFERENT worktree)
 #   5  cleanup refused — worktree has uncommitted changes and --force not given
 #   6  create: the submodules could not be initialized (#461). No path on
 #      stdout. A worktree and branch made by this call are removed again; ones
@@ -131,13 +131,9 @@ default_base() {
   printf 'HEAD\n'
 }
 
-# slugify: lowercase, non-alnum runs → '-', trim, cap 40 chars.
+# slugify: lowercase, non-alnum runs → '-', trim, cap 40 chars; empty when nothing is left (#935: one implementation).
 slugify() {
-  printf '%s' "$1" \
-    | tr '[:upper:]' '[:lower:]' \
-    | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//' \
-    | cut -c1-40 \
-    | sed -E 's/-+$//'
+  printf '%s' "$1" | python3 -I "$(dirname "$GH_REST")/branchname.py" slug
 }
 
 # Resolve slug: --slug, else gh issue title (unless disabled / unavailable), else "".
@@ -268,7 +264,7 @@ cmd_create() {
   existing="$(worktree_for_issue)"
   if [ -n "$existing" ] && [ "$existing" != "$wt_dir" ]; then
     err "✗ issue #$N is already checked out on a worktree at: $existing"
-    err "  (a branch idd/$N-* is in use elsewhere). Use that worktree, or clean it up first."
+    err "  (a branch idd/$N or idd/$N-* is in use elsewhere). Use that worktree, or clean it up first."
     return 4
   fi
 
@@ -309,7 +305,7 @@ cmd_create() {
 }
 
 # Registered worktrees, other than idd-<N> itself, whose directory or branch
-# names issue <N>: a directory `idd-<N>-…`, or a branch `idd/<N>-…` or
+# names issue <N>: a directory `idd-<N>-…`, or a branch `idd/<N>`, `idd/<N>-…` or
 # `…idd-<N>-…`. One "<path>  [<branch>]" per line. Read-only.
 lookalike_worktrees() {
   git -C "$REPO_ROOT" worktree list --porcelain 2>/dev/null | awk -v n="$N" '
@@ -320,7 +316,7 @@ lookalike_worktrees() {
     function emit(   base) {
       if (path == "") return
       base = path; sub(/.*\//, "", base)
-      if (index(base, "idd-" n "-") == 1 || index(branch, "idd/" n "-") == 1 || index(branch, "idd-" n "-") > 0)
+      if (index(base, "idd-" n "-") == 1 || branch == "idd/" n || index(branch, "idd/" n "-") == 1 || index(branch, "idd-" n "-") > 0)
         printf "%s  [%s]\n", path, (branch == "" ? "detached" : branch)
       path = ""; branch = ""
     }

@@ -86,7 +86,8 @@ init() { # review [directory] [rest root] [token] → close-stage.py init for #5
   python3 "$CS" init --cwd "${2:-$(dir_of 5)}" --repo "$REPO" --issue 5 --path PR --requested-path PR --interaction unattended --branch idd/5-x --default main --review "$1" --in-chain no --stop none --merged-branch delete --rest-root "$rr" --rest-token "$tk"
 }
 init_on() { # path requested-path interaction → close-stage.py init for #5 in its directory, with the token of the run
-  python3 "$CS" init --cwd "$(dir_of 5)" --repo "$REPO" --issue 5 --path "$1" --requested-path "$2" --interaction "$3" --branch main --default main --review no --in-chain no --stop none --merged-branch delete --rest-root "$T" --rest-token "$(run_token)"
+  local b=main; [ "$1" != PR ] || b=idd/5-x   # on the PR path the branch is one of the issue (#935)
+  python3 "$CS" init --cwd "$(dir_of 5)" --repo "$REPO" --issue 5 --path "$1" --requested-path "$2" --interaction "$3" --branch "$b" --default main --review no --in-chain no --stop none --merged-branch delete --rest-root "$T" --rest-token "$(run_token)"
 }
 path_row() { # path-of-the-run path requested-path interaction exit → init for #5 with them, in the run of this scenario
   init_on "$2" "$3" "$4" > /dev/null 2>&1; assert_exit "a run on the $1 path: init with $2, requested $3, $4 exits $5" "$5" "$?"
@@ -2462,6 +2463,23 @@ python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch other --rest-tok
 assert_eq "push: a branch that is not the branch of #5: exits 64, and origin does not have it" "64|no" "$?|$(on_origin_ref refs/heads/other)"
 python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch idd/50-x --rest-token "$K" > /dev/null 2>&1
 assert_exit "push: the branch of another issue whose number begins with 5: exits 64" 64 "$?"
+# spectra-scenario: idd-all-rest / the branch of an issue whose title has no slug / the names push and init take
+for b in idd/5 idd/5-; do   # idd/5: a title in Chinese (#935). idd/5-: the same title in a run that began before that
+  new "push-bare$b" 5 9; begin; K=$(run_token); D=$(dir_of 5); git -C "$D" checkout -q -b "$b"; printf 'w\n' > "$D/w.txt"; git -C "$D" add w.txt; git -C "$D" -c user.email=t@example.test -c user.name=t commit -q -m "w (#5)"
+  python3 "$CS" init --cwd "$D" --repo "$REPO" --issue 5 --path PR --requested-path PR --interaction unattended --branch "$b" --default main --review no --in-chain no --stop none --merged-branch delete --rest-root "$T" --rest-token "$K" > /dev/null 2> "$S/err"
+  assert_eq "init: $b is a branch of #5: exits 0 and records it" "0|$b" "$?|$(jq -r .branch "$D/.claude/.idd/state/idd-all-run-5.json" 2> /dev/null)"
+  printf 't\n' > "$S/title"; printf 'b\n' > "$S/body"; : > "$G/calls.log"
+  python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch "$b" --rest-token "$K" --base main --pr-title-file "$S/title" --pr-body-file "$S/body" > "$S/out" 2> "$S/err"
+  assert_eq "push: $b: exits 0 and origin has it" "0|yes" "$?|$(on_origin_ref "refs/heads/$b")"
+  assert_true "push: $b: the pull request is opened from that name" 'grep "\"pr\", \"create\"" "$G/calls.log" | grep -qF "\"--head\", \"$b\""'
+done
+push_setup init-name; rm -f "$D/.claude/.idd/state/idd-all-run-5.json"
+for b in 'idd/5-修正' idd/50 other 'idd/5-x.lock'; do
+  python3 "$CS" init --cwd "$D" --repo "$REPO" --issue 5 --path PR --requested-path PR --interaction unattended --branch "$b" --default main --review no --in-chain no --stop none --merged-branch delete --rest-root "$T" --rest-token "$K" > /dev/null 2> "$S/err"; RC=$?
+  assert_eq "init: $b, which push would refuse at the end, is refused before the work: exits 64 and records nothing" "64|no" "$RC|$(runstate)"
+  assert_output_grep "init: … and it says which names are taken" "is not the branch of issue #5 (idd/5 or idd/5-<words>)" "$S/err"
+  python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch "$b" --rest-token "$K" > /dev/null 2>&1; assert_exit "push: $b: exits 64, the same rule" 64 "$?"
+done
 push_setup push-tags; git -C "$D" config push.followTags true; git -C "$D" -c user.email=t@example.test -c user.name=t tag -a -m t v-x
 python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch idd/5-x --rest-token "$K" > /dev/null 2>&1
 assert_eq "push: push.followTags and an annotated tag on the branch: exits 0, origin has the branch and not the tag" "0|yes|no" "$?|$(on_origin)|$(on_origin_ref refs/tags/v-x)"

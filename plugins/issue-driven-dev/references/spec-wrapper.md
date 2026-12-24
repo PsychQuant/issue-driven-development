@@ -134,7 +134,7 @@ Preflight 回 `init-openspec` 或 `install-spectra` 時也先做這一步（#544
 
 ## 3. Propose
 
-change 名稱是 `idd-<N>-<slug>`（slug 取 issue 標題，小寫英數與連字號）。在 propose 或貼任何留言之前，先看這張 issue 有沒有開著的 change（上一次 propose 之後中斷時會有），有的話讀最新的 Implementation Plan 怎麼說。「有沒有開著的 change」只有一個實作，`spec-change.py open-change`（#500）：它在 `--cwd` 裡呼叫 Spectra（Spectra 沒有目錄選項，在別的目錄呼叫會讀到別的 repo 的 change），issue 號不是十進位數字、清單讀不到、不是 JSON 或形狀不對時回 `error`，不讀成沒有 change。`idd-plan` Step 2 用同一個指令。
+change 名稱是 `idd-<N>-<slug>`（slug 取 issue 標題，小寫英數與連字號）。標題沒有英文字母或數字時 slug 是空的，名稱寫 `idd-<N>-change`：`idd-<N>-` 不是合法的 change 名稱，`idd-<N>` 則不會被 `open-change` 找到（#935）。在 propose 或貼任何留言之前，先看這張 issue 有沒有開著的 change（上一次 propose 之後中斷時會有），有的話讀最新的 Implementation Plan 怎麼說。「有沒有開著的 change」只有一個實作，`spec-change.py open-change`（#500）：它在 `--cwd` 裡呼叫 Spectra（Spectra 沒有目錄選項，在別的目錄呼叫會讀到別的 repo 的 change），issue 號不是十進位數字、清單讀不到、不是 JSON 或形狀不對時回 `error`，不讀成沒有 change。`idd-plan` Step 2 用同一個指令。
 
 ```bash
 SPEC_STEP3=""; EXISTING=""

@@ -100,6 +100,7 @@ cat > "$GHB/gh" <<'STUB'
 case "$2" in
   repos/o/r/issues/203) echo '{"number":203,"title":"On Another Host"}' ;;
   'repos/{owner}/{repo}/issues/201') echo '{"number":201,"title":"Fix Login Crash!"}' ;;
+  'repos/{owner}/{repo}/issues/205') echo '{"number":205,"title":"修正匯出時的錯誤"}' ;;
   *) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
 esac
 STUB
@@ -109,6 +110,9 @@ PATH="$GHB:$PATH" "$SCRIPT" create 201 --repo-root "$RT" >/dev/null 2>&1; RC=$?
 assert_exit "create with title from REST exits 0" 0 "$RC"
 assert_true "title slug → branch idd/201-fix-login-crash" \
   "git -C '$RT' show-ref --verify --quiet refs/heads/idd/201-fix-login-crash"
+# spectra-scenario: idd-worktree-isolation / The title has no slug
+PATH="$GHB:$PATH" "$SCRIPT" create 205 --repo-root "$RT" >/dev/null 2>&1
+assert_eq "a title in Chinese has no slug → bare branch idd/205 (#935)" "idd/205" "$(git -C "$RT" branch --list 'idd/205*' --format='%(refname:short)')"
 PATH="$GHB:$PATH" "$SCRIPT" create 202 --repo-root "$RT" >/dev/null 2>&1; RC=$?
 assert_exit "title lookup failing still creates (exit 0)" 0 "$RC"
 assert_true "title lookup failing → bare branch idd/202" \
@@ -186,6 +190,9 @@ assert_true "…names the idd-44-<slug> directory" \
 assert_true "…names a worktree whose branch is idd/44-…" \
   "printf '%s' \"\$LK_ERR\" | grep -q '/elsewhere  \\[idd/44-other\\]'"
 assert_true "…does not name issue 440's worktree" "! printf '%s' \"\$LK_ERR\" | grep -q 'idd-440'"
+git -C "$RH" worktree add -q -b idd/45 "$RH/.claude/worktrees/bare" >/dev/null 2>&1
+assert_grep "a worktree on the bare branch idd/45 is named for 45 (#935)" '/bare  [idd/45]' "$("$SCRIPT" cleanup 45 --repo-root "$RH" 2>&1 >/dev/null)"
+git -C "$RH" worktree remove "$RH/.claude/worktrees/bare"
 assert_eq "…and all three worktrees are still registered" "4" "$(git -C "$RH" worktree list | wc -l | tr -d ' ')"
 
 echo "== list =="
