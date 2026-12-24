@@ -13,10 +13,10 @@ How `idd-close` Step 1.55 finds the branch heads whose content must have landed 
 | result | when | what the step prints |
 | --- | --- | --- |
 | found | at least one merged pull request matches | nothing of its own; the helper's result decides |
-| none | the list was read and no pull request matches, and no local `idd/<N>-*` branch exists | one `note: Step 1.55 skipped — no merged PR / feature branch for #N …` line |
+| none | the list was read and no pull request matches, and no local `idd/<N>` or `idd/<N>-*` branch exists | one `note: Step 1.55 skipped — no merged PR / feature branch for #N …` line |
 | failed | the issue's creation time cannot be read, `gh pr list` fails, or its output is not JSON the filter can read | one `note: Step 1.55 could not look up the merged pull requests for #N …; close continues` line, and never the `no merged PR` line |
 
-A failed lookup SHALL NOT stop the close. When the lookup failed and a local `idd/<N>-*` branch exists, that branch SHALL still be checked. The bash block of the step SHALL be marked in the skill and SHALL be executed as written by a suite, under bash and zsh.
+A failed lookup SHALL NOT stop the close. When the lookup failed and a local `idd/<N>` or `idd/<N>-*` branch exists, that branch SHALL still be checked. The bash block of the step SHALL be marked in the skill and SHALL be executed as written by a suite, under bash and zsh.
 
 #### Scenario: a merged pull request exists
 
@@ -39,6 +39,12 @@ A failed lookup SHALL NOT stop the close. When the lookup failed and a local `id
 | `gh pr list` exits 1 | no | `could not look up the merged pull requests for #353` |
 | text that is not JSON | no | `could not look up the merged pull requests for #353` |
 | the issue's creation time cannot be read | no | `could not look up the merged pull requests for #353` |
+
+#### Scenario: the local branch has no slug
+
+- **GIVEN** no merged pull request mentions issue 778, and the clone has a local branch `idd/778` (its title has no ASCII letter or digit) and one of another issue, `idd/7780-z`
+- **WHEN** the step runs for 778
+- **THEN** `check-merge-completeness.sh` is called with the branch `idd/778`, and the step does not say that there is no feature branch
 
 <!-- @trace
 source: idd-375-merge-lookup-runs

@@ -884,9 +884,11 @@ The unattended marker of an issue is in the directory of that issue. Before `idd
 
 In rest mode on the PR path, `idd-all` SHALL push the branch of an issue (Phase 5) with `close-stage.py push --cwd D --repo O/R --issue N --branch B --rest-token K`, which holds the lock of the run, decides by the one decision (the token, the hand-out and its binding), checks every fetch and push URL of origin against the repository, and only then runs `git push`, all in one command: a change made to the clone after an earlier `here` is caught there, before the push. It exits 0 when it pushed, 4 when the decision refuses (the invocation ends) and 3 when a check or the push fails (the issue does not go on).
 
-`close-stage.py push` SHALL push only the branch of the issue: `--branch` is `idd/N` or `idd/N-<words>` for the issue `N` given, or it exits 64; it pushes `refs/heads/B:refs/heads/B` with `--no-follow-tags`, and no other ref. Given `--base`, `--pr-title-file` and `--pr-body-file` (all three, or it exits 64), it also writes the pull request of the branch in the same command, holding the same lock: the open pull request of this account from the branch is given the body, or one is opened with the title and the body on the base; it prints the URL on a line `pr: <url>`. In rest mode on the PR path `idd-all` SHALL write the pull request of an issue this way; on the direct-commit path there is no branch and no pull request, and only the close stage pushes. A run that has no token of a rest run (one that names the issue) SHALL push with `git push` as in any other folder; in a folder a rest run made it first runs `close-stage.py place` without a token, and ends the invocation when that exits 4. When the close stage answers merged with `closes` false, rest mode SHALL pass to `record` what `settle-merge` then answered and what a person does next (`settle-merge` again, then `/idd-close`), and no reason when the issue is closed already.
+`close-stage.py push` SHALL push only the branch of the issue: `--branch` is a branch of the issue `N` given, by the one rule of `scripts/lib/branchname.py` (`idd/N` or `idd/N-<words>`; the bare `idd/N-` of a run that began before that rule counts too), or it exits 64; it pushes `refs/heads/B:refs/heads/B` with `--no-follow-tags`, and no other ref. Given `--base`, `--pr-title-file` and `--pr-body-file` (all three, or it exits 64), it also writes the pull request of the branch in the same command, holding the same lock: the open pull request of this account from the branch is given the body, or one is opened with the title and the body on the base; it prints the URL on a line `pr: <url>`. In rest mode on the PR path `idd-all` SHALL write the pull request of an issue this way; on the direct-commit path there is no branch and no pull request, and only the close stage pushes. A run that has no token of a rest run (one that names the issue) SHALL push with `git push` as in any other folder; in a folder a rest run made it first runs `close-stage.py place` without a token, and ends the invocation when that exits 4. When the close stage answers merged with `closes` false, rest mode SHALL pass to `record` what `settle-merge` then answered and what a person does next (`settle-merge` again, then `/idd-close`), and no reason when the issue is closed already.
 
 `close-stage.py push` SHALL take the token of a rest run: without one (`none`, or the option left out) it exits 4 and pushes nothing. The token says whose directory it is; a write to the remote also needs the work to be going on (#669). Under the lock of the run, before it pushes, `push` SHALL require that the run has the issue in flight in this directory and was not stopped with `stop`; otherwise it SHALL exit with code 3, push nothing, and open or change no pull request: an issue the run recorded is finished for that run, whatever token is given. It SHALL push no submodule (`--recurse-submodules=no`), whatever the git configuration says. In a run that names the issue, Step 0.7 SHALL tell rest mode from the token and the rest root it was given, not from the path of the folder: an `init` that exits with a code other than 0, 3 and 4 there lets the run go on to a close stage that stops at verified (3: see the paragraph on Step 0.7).
+
+On the PR path `close-stage.py init`, which records the run of a rest issue in Step 0.7, SHALL ask the same rule about the branch it is given, after the token and the path were checked: for a name that `push` would refuse it SHALL exit with code 64, write no run state, and say which names are taken. The name is refused there, before the diagnosis, and not after implement and verify.
 
 #### Scenario: the loop ends with the report
 
@@ -1085,6 +1087,20 @@ In rest mode on the PR path, `idd-all` SHALL push the branch of an issue (Phase 
 - **GIVEN** a rest run at `T` in which #5 is in flight with `init` done in its directory, a merged result there answered to the session that had the run, #5 open on GitHub, and then a `start --take-over` that printed `L`
 - **WHEN** the block of Step 0.7 runs in the directory of #5 with `L`
 - **THEN** it exits 10, `settle-merge` answered `closes` true, and GitHub was asked for no merge
+
+#### Scenario: the branch of an issue whose title has no slug
+
+- **GIVEN** a rest run at `T` in which `next` handed out #5, whose title has no ASCII letter or digit
+- **WHEN** Step 0.7 records the run on the branch `idd/5`, and Phase 5 pushes it
+- **THEN** `init` and `push` exit 0, origin has `idd/5`, and the pull request is opened from it
+
+##### Example: the names push and init take
+
+| the branch checked out in the directory of #5 | `init --branch` it | `push --branch` it |
+| --- | --- | --- |
+| `idd/5` | 0, recorded | 0, origin has it, the pull request is opened from it |
+| `idd/5-` (made before #935) | 0, recorded | 0, origin has it, the pull request is opened from it |
+| `idd/5-修正`, `idd/50`, `other`, `idd/5-x.lock` | 64, nothing recorded | 64 |
 
 
 <!-- @trace
