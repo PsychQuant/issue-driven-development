@@ -14,14 +14,16 @@
 ## Proposed Solution
 
 - `idd-diagnose` 讀正文之前先取它的 digest（不含 `## Current Status`），診斷全部做完之後寫在 Diagnosis 的標題下面。
-- `idd-update` 在 `## Current Status` 的標題下留一行封記，之後讀得出那一塊還是不是它寫的樣子。
+- `idd-update` 在 `## Current Status` 的標題下留一行封記，之後讀得出那一塊還是不是它寫的樣子。封記對不上時，下一次 `idd-update` 換掉那一塊，並留一行記號，直到重新診斷過一次。
 - `scripts/diagnosis-resume.py check` 在 Phase 2 開始時回答能不能沿用。條件全部成立才沿用；不成立、讀不到、分不出來，都照以前重新診斷。
-- 沿用時印出那則 Diagnosis 與它之後的留言。gate、沒有 branch 的 run 的檢查、雲端的前提檢查照跑。
+- label 給的 type 與 Diagnosis 不同、之後結過案或被重新打開過，也重新診斷。
+- 沿用時印出那則 Diagnosis（有幾天、預設 branch 之後多了幾個 commit）、最新的 Verify 與其他受信任的留言；外人的留言只列數量、作者與網址。這個目錄沒有 issue 的附件時先下載，抓不到就重新診斷。gate、沒有 branch 的 run 的檢查、雲端的前提檢查照跑。
 
 ## Non-Goals
 
 - 不新增 skill 或旗標，不做「最近有動靜」的挑選。
-- 不因為 Diagnosis 之後的留言、標題或程式的改動而重新診斷：決定只看正文。
+- 不因為 Diagnosis 之後的其他留言、標題或程式的改動而重新診斷。
+- 封記沒有金鑰：認得出意外的改動，認不出刻意偽造。
 - `implemented` 之後再跑，仍然經過 Phase 3。
 
 ## Success Criteria
@@ -32,7 +34,7 @@
 
 ## Impact
 
-- Affected specs: `idd-pr-hitl-modes`, `append-vs-modify-discipline`
+- Affected specs: `idd-pr-hitl-modes`, `append-vs-modify-discipline`, `meeting-issue-type`
 - Affected code:
   - New: plugins/issue-driven-dev/scripts/diagnosis-resume.py, plugins/issue-driven-dev/scripts/tests/diagnosis-resume/test.sh
-  - Modified: plugins/issue-driven-dev/scripts/lib/current_status_splice.py, plugins/issue-driven-dev/skills/idd-all/SKILL.md, plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md, plugins/issue-driven-dev/skills/idd-update/SKILL.md, plugins/issue-driven-dev/references/pr-flow.md, plugins/issue-driven-dev/references/third-party-target.md, plugins/issue-driven-dev/scripts/tests/idd-update-splice/test.sh, plugins/issue-driven-dev/CHANGELOG.md
+  - Modified: plugins/issue-driven-dev/scripts/lib/current_status_splice.py, plugins/issue-driven-dev/skills/idd-all/SKILL.md, plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md, plugins/issue-driven-dev/skills/idd-update/SKILL.md, plugins/issue-driven-dev/references/pr-flow.md, plugins/issue-driven-dev/references/third-party-target.md, plugins/issue-driven-dev/references/actionability-gate.md, plugins/issue-driven-dev/references/idd-caller-registry.md, plugins/issue-driven-dev/rules/process-attachments.md, plugins/issue-driven-dev/scripts/tests/idd-update-splice/test.sh, plugins/issue-driven-dev/CHANGELOG.md

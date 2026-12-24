@@ -156,7 +156,7 @@ printf '%s\n' "$BODY" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/clarity-gate.p
 
 ### Step 1: 讀取 Issue
 
-讀正文**之前**先跑下面這一段，記下它印的 `#N diagnosed-body: <64 個字元>`（#350）。它是這時候的正文的 digest，不含 `idd-update` 管的 `## Current Status`；Step 5 把它寫進 Diagnosis，之後 `/idd-all #N` 才看得出正文有沒有變。順序不能反過來：先讀正文再算，中間的改動就看不出來。只跑這一次；讀不到就不記，Step 5 不寫，診斷照常做。
+讀正文**之前**先跑下面這一段，記下它印的 `#N diagnosed-body: <64 個字元>`（#350）。它是這時候的正文的 digest，不含 `idd-update` 管的 `## Current Status`（那一塊被別的東西改過時，digest 含「改過」這件事，所以那一塊也要讀；正文有 `<!-- idd:status-changed … -->` 那一行時，被換掉的字只在 GitHub 的編輯紀錄裡，讀得到就讀，讀不到就在 `### Root Cause / Analysis` 寫明）；Step 5 把它寫進 Diagnosis，之後 `/idd-all #N` 才看得出正文有沒有變。順序不能反過來：先讀正文再算，中間的改動就看不出來。只跑這一次；讀不到就不記，Step 5 不寫，診斷照常做。
 
 ```bash
 # >>> diagnosed-body

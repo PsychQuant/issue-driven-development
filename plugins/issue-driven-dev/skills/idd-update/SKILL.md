@@ -359,7 +359,8 @@ fi
 # block would not be such a heading of its own, or the kept part has HTML or a lone CR (where GitHub ends an HTML block
 # cannot be told from CommonMark), nothing is written: the one-line `<!-- idd:edit … -->` markers of
 # /idd-edit are fine. Below the heading it writes a seal, `<!-- idd:status sha256=… -->` (#350): /idd-all sees by it
-# whether something else changed the block since. Never write or copy that line yourself.
+# whether something else changed the block since. When the block it replaces was changed, a second line says so,
+# `<!-- idd:status-changed sha256=… -->`: a Diagnosis from before that change no longer holds. Never write or copy either line yourself.
 if ! UPDATED_BODY=$(printf '%s\n' "$BODY" | IDD_NEW_STATUS="$NEW_STATUS" python3 "${CLAUDE_PLUGIN_ROOT}/scripts/lib/current_status_splice.py"); then
   echo "✗ idd-update Step 5: the Current Status block could not be joined to the body of #$NUMBER (the reason is above: a code block or an HTML comment the body leaves open, HTML above Current Status, or a lone carriage return) — body not changed; a person looks at the body" >&2
   exit 1

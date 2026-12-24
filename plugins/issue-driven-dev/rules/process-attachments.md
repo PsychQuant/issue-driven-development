@@ -35,6 +35,7 @@ Repo 由 `scripts/find-idd-config.sh repo` 決定(規則見 [config-protocol](..
 |-------|--------|-----------------------|
 | `idd-issue` | 來源附帶素材 → 交給 `scripts/attach-upload.py`(私有 repo:上傳 release;公開 repo:先不上傳,問一次,#415;別人帳號底下而且沒有 release 的 repo:不自動建立,#430;沒有寫入權:不碰 release,#430。沒上傳的在 issue body 列檔名、大小、SHA-256)+ 下載到 attachment dir | `download` + `attach-upload.py` |
 | `idd-diagnose` | Step 1.5 fetch issue 全部 attachment | `download` |
+| `idd-all` | Phase 2 沿用既有的 Diagnosis、沒有重新診斷時(#350):檔案不在這個目錄(新的 clone、新的雲端容器)就補抓,抓不到就重新診斷 | `check` + `verify`,回 exit 1 時 `download` |
 | `idd-implement` | Step 1.2 確認 manifest;偵測 diagnose 後新增 | `check` |
 | `idd-verify` | 把 attachment 路徑塞進 reviewer agent prompt | `check` + 用 `attachments/issue-NNN/` 路徑 |
 | `idd-close` | 確認 closing comment 引用的檔案還在 disk | `verify` |
@@ -43,7 +44,7 @@ Repo 由 `scripts/find-idd-config.sh repo` 決定(規則見 [config-protocol](..
 | `idd-update` / `idd-edit` | 引用 attachment 時用相對 path,不主動 fetch | (不 call script) |
 | `idd-list` / `idd-config` | 不分析 issue 內容 | (不適用) |
 
-下游若發現 manifest 缺漏(`check` 回 exit 1) → **不 auto-fetch**,而是輸出警告引導使用者重跑 `idd-diagnose`。理由:下游補抓會 mask 上游 skill 的 bug,讓「忘了處理 attachment」這類錯誤晚被發現。
+下游若發現 manifest 缺漏(`check` 回 exit 1) → **不 auto-fetch**,而是輸出警告引導使用者重跑 `idd-diagnose`。理由:下游補抓會 mask 上游 skill 的 bug,讓「忘了處理 attachment」這類錯誤晚被發現。唯一的例外是上表 `idd-all` 那一列:它代替那一次沒有跑的 `idd-diagnose`,所以由它下載。
 
 ## 外部來源帶來的檔案（idd-issue、idd-comment 共用）
 

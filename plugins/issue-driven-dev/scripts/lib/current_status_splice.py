@@ -25,6 +25,15 @@ digest of the block. A block whose digest still agrees with its seal is what idd
 or has none, was written or changed by something else. `/idd-all` reads it (scripts/diagnosis-resume.py): what a person
 wrote below that heading is a change of the body, and an update by idd-update is not.
 
+The next idd-update writes a new block in place of the old one, and what a person wrote there goes. When the seal of the
+old block does not agree with it, a mark says so in the new one: `<!-- idd:status-changed sha256=… -->`, below the seal
+and covered by it, with a digest of the block that went. Later updates keep that mark. A diagnosis made from a body with
+the mark, or from the changed block itself, holds; one made before does not (body_digest there). A block without any
+seal, as an older idd-update wrote it, leaves no mark: nothing tells its text from a person's.
+
+The seal has no key. It shows that something else than idd-update changed the block; it does not show that nobody forged
+it: who may edit the body can compute it again.
+
 Exit: 0 printed · 3 the result would not hold the block as its own heading: nothing printed · 4 markdown-it-py is not
 installed · 64 IDD_NEW_STATUS is empty.
 """
@@ -38,6 +47,7 @@ import sys
 # Step 4.7), `Chain pre-flight` (idd-all-chain). The other audit blocks of IDD are written into comments.
 AUDIT_HEADINGS = ("Clarity Surface", "Linked-Context Siblings", "Chain pre-flight")
 SEAL_RE = re.compile(r"<!-- idd:status sha256=([0-9a-f]{64}) -->")
+MARK_RE = re.compile(r"<!-- idd:status-changed sha256=([0-9a-f]{64}) -->")
 ONE_LINE_COMMENT = re.compile(r"<!--(?!-?>)(?:(?!--)[^\n])*-->")
 
 
@@ -86,12 +96,37 @@ def text_digest(lines):
     return hashlib.sha256("\n".join(l.rstrip(" \t\r") for l in lines).rstrip("\n").encode("utf-8", "surrogatepass")).hexdigest()
 
 
-def sealed(status_lines, own):
-    """The status block with its seal right below the heading at `own`. The seal of an earlier block, copied along with
-    the text, goes."""
+def seal_line(line):
+    return SEAL_RE.fullmatch(line.strip()) or MARK_RE.fullmatch(line.strip())
+
+
+def status_block(tokens, plain, anchor):
+    """The lines of the Current Status block at `anchor`, without the audit blocks that stand in it."""
+    audits = audit_ranges(tokens, plain, anchor)
+    return [plain[k] for k in range(anchor, len(plain)) if not any(a <= k < b for a, b in audits)]
+
+
+def agrees(block):
+    """Whether a block has its seal right below its heading, and the seal is the one of the block."""
+    seal = SEAL_RE.fullmatch(block[1].strip()) if len(block) > 1 else None
+    return bool(seal) and seal.group(1) == text_digest(block[:1] + block[2:])
+
+
+def mark_for(block):
+    """The lines that say, in the block written in place of this one, that a change by something else went with it: the
+    mark this block has when its seal agrees, a new one when it has a seal or a mark that does not, else none."""
+    if agrees(block):
+        return block[2:3] if len(block) > 2 and MARK_RE.fullmatch(block[2].strip()) else []
+    return ["<!-- idd:status-changed sha256=%s -->" % text_digest(block)] if any(map(seal_line, block)) else []
+
+
+def sealed(status_lines, own, mark):
+    """The status block with its seal right below the heading at `own`, and `mark` below that. The seal and the mark of an
+    earlier block, copied along with the text, go."""
     head, rest = status_lines[:own + 1], status_lines[own + 1:]
-    while rest and SEAL_RE.fullmatch(rest[0].strip()):
+    while rest and seal_line(rest[0]):
         rest = rest[1:]
+    rest = mark + rest
     return head + ["<!-- idd:status sha256=%s -->" % text_digest(status_lines[own:own + 1] + rest)] + rest
 
 
@@ -105,10 +140,7 @@ def status_is_sealed(body):
     anchors = [line for line, tag in headings(tokens) if tag == "h2" and plain[line] == "## Current Status"]
     if len(anchors) != 1:
         return False if anchors else None
-    audits = audit_ranges(tokens, plain, anchors[0])
-    block = [plain[k] for k in range(anchors[0], len(plain)) if not any(a <= k < b for a, b in audits)]
-    seal = SEAL_RE.fullmatch(block[1].strip()) if len(block) > 1 else None
-    return bool(seal) and seal.group(1) == text_digest(block[:1] + block[2:])
+    return agrees(status_block(tokens, plain, anchors[0]))
 
 
 def main():
@@ -127,8 +159,9 @@ def main():
     return code
 
 
-def splice(body, status):
-    """(0, the new body), or (3, "") with the reason on stderr."""
+def splice(body, status, marked=True):
+    """(0, the new body), or (3, "") with the reason on stderr. `marked` False leaves out the mark of a change that goes
+    with the old block: for a comparison only (diagnosis-resume.py), never for a body that is written."""
     if "\r" in body.replace("\r\n", ""):
         # a CR that is not part of CRLF: the parser counts it as a line break and the lines below do not, so the two
         # would disagree on where the anchor is (#413 verify). Nothing is written; a person looks at the body.
@@ -150,6 +183,7 @@ def splice(body, status):
               "person looks at it", file=sys.stderr)
         return 3, ""
     m = anchors[0] if anchors else len(lines)
+    mark = mark_for(status_block(tokens, plain, m)) if anchors and marked else []
     if anchors and any(tok.type == "heading_open" and tok.level == 0 and tok.tag in ("h1", "h2") and tok.map
                        and tok.map[0] > m for tok in tokens):
         # the block idd-update writes holds `###` sections only: a top-level `#` or `##` heading after the anchor is a
@@ -194,7 +228,7 @@ def splice(body, status):
     status_lines = status.rstrip("\n").split("\n")
     own = next((i for i, l in enumerate(status_lines) if l.strip() == "## Current Status"), None)
     if own is not None:
-        status_lines = sealed(status_lines, own)
+        status_lines = sealed(status_lines, own, mark)
     result = head + ([""] if head else []) + status_lines
     at = [line for line, tag in headings(parse("\n".join(l[:-1] if l.endswith("\r") else l for l in result))) if tag == "h2"]
     if own is None or at != [len(head) + (1 if head else 0) + own]:
