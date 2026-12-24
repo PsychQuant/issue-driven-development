@@ -21,7 +21,9 @@
 | Value | Emitted by | Reads it | Semantic intent |
 |-------|-----------|----------|-----------------|
 | `idd-diagnose` | `skills/idd-diagnose/SKILL.md` Step 1.5（attachments `download`）| `scripts/process-attachments.sh` | manifest `fetched_by` audit trail |
-| `idd-implement` | `skills/idd-implement/SKILL.md` Step 1.2（attachments `check`）| 同上 | 同上 |
+| `idd-implement` | `skills/idd-implement/SKILL.md` Step 1.2（attachments `check`）、Step 5b（圖表只存本機時的 `register-local`，經 `scripts/attach-upload.py`，#420）| 同上 | 同上 |
+| `idd-issue` | `skills/idd-issue/SKILL.md` Step 4（附件只存本機時的 `register-local`，經 `scripts/attach-upload.py`，#420）| 同上 | 同上 |
+| `idd-comment` | `skills/idd-comment/SKILL.md` Step 2.7（同上，#420）| 同上 | 同上 |
 | `idd-verify` | `skills/idd-verify/SKILL.md` Step 0（attachments `check`）| 同上 | 同上 |
 | `idd-close` | `skills/idd-close/SKILL.md` Step 1.4（attachments `verify`）| 同上 | 同上 |
 | `idd-comment-errata` | `skills/idd-comment/SKILL.md` errata flow（#154，經 `/idd-edit` 委派）| 同上 | errata 委派鏈的 caller 身分（子 mode 形式首例）|

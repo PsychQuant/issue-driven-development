@@ -77,7 +77,7 @@ tests:
 ---
 ### Requirement: Worktree cleanup
 
-The `idd-worktree.sh cleanup <N>` helper SHALL remove the worktree at `.claude/worktrees/idd-<N>/`. When the worktree does not exist, cleanup SHALL exit 0 as a no-op (idempotent). When the worktree has uncommitted changes and `--force` is not given, cleanup SHALL refuse, exit 5, leave the worktree intact, and surface which worktree is dirty. When the worktree holds the repository of a submodule (its git directory has a `modules/` folder, or a submodule keeps its `.git` folder in its own place) and `--force` is not given, cleanup SHALL NOT remove it and SHALL NOT pass `--force` to git on its own judgement: it SHALL leave the worktree, print one line on stderr with the worktree's path, that it holds submodules, and the command that removes it once nothing in it is to be kept, and exit 7. This is checked before uncommitted changes, and exit 7 is not a failure. With `--force`, cleanup SHALL remove the worktree regardless of uncommitted changes. Cleanup SHALL leave the feature branch intact (an associated PR may still be open or merged independently).
+The `idd-worktree.sh cleanup <N>` helper SHALL remove the worktree at `.claude/worktrees/idd-<N>/`. When the worktree does not exist, cleanup SHALL exit 0 as a no-op (idempotent). When the worktree has uncommitted changes and `--force` is not given, cleanup SHALL refuse, exit 5, leave the worktree intact, and surface which worktree is dirty. When the worktree holds the repository of a submodule (its git directory has a `modules/` folder, or a submodule keeps its `.git` folder in its own place) and `--force` is not given, cleanup SHALL NOT remove it and SHALL NOT pass `--force` to git on its own judgement: it SHALL leave the worktree, print one line on stderr with the worktree's path, that it holds submodules, and the command that removes it once nothing in it is to be kept, and exit 7. This is checked before uncommitted changes, and exit 7 is not a failure. When the worktree holds files below a `.claude/.idd/attachments/` folder that git does not track, ignored or not, and `--force` is not given, cleanup SHALL NOT remove it: an attachment kept on this machine is ignored by git, which says nothing about it, and this can be its only copy. After the check for uncommitted changes it SHALL leave the worktree, name those files on stderr with the command that removes it, and exit 8, which is not a failure; a refusal with exit 5 or 7 SHALL name the files as well. With `--force`, cleanup SHALL remove the worktree regardless of uncommitted changes, submodules and such files. Cleanup SHALL leave the feature branch intact (an associated PR may still be open or merged independently).
 
 #### Scenario: Clean worktree removed
 
@@ -114,6 +114,22 @@ The `idd-worktree.sh cleanup <N>` helper SHALL remove the worktree at `.claude/w
 | a submodule with its `.git` folder in its own place | no | 7 | there |
 | any of these | yes | 0 | gone |
 | submodules that were never initialized | no | 0 | gone |
+
+#### Scenario: A worktree with an attachment kept on this machine is left in place
+
+- **GIVEN** `.claude/worktrees/idd-91/` has no uncommitted changes and holds `.claude/.idd/attachments/issue-7/photo.jpg`, which git ignores
+- **WHEN** `idd-worktree.sh cleanup 91` runs without `--force`
+- **THEN** the helper exits 8, the photo is still there, and stderr names it and the `--force` command
+
+##### Example: what cleanup does with kept attachments
+
+| Below `.claude/.idd/attachments/`, at the top or in a subdirectory | The rest of the worktree | `--force` | Exit | Worktree afterwards |
+| --- | --- | --- | --- | --- |
+| a file that git ignores | clean | no | 8 | there |
+| a file that git ignores | a changed file | no | 5, and the file is named | there |
+| an untracked file, while `status.showUntrackedFiles` is `no` | clean | no | 8 | there |
+| a file that git ignores | a changed file | yes | 0 | gone |
+| nothing but a committed `_manifest.json` | clean | no | 0 | gone |
 
 
 <!-- @trace
@@ -303,7 +319,7 @@ tests:
 ---
 ### Requirement: idd-close worktree garbage collection
 
-After `idd-close` closes issue `#N`, it SHALL attempt to remove the worktree at `.claude/worktrees/idd-<N>/` by invoking `idd-worktree.sh cleanup <N>`. The garbage collection SHALL be best-effort: if the helper is absent or cleanup refuses (dirty worktree), `idd-close` SHALL surface a one-line warning and still complete the close. When cleanup leaves a worktree with submodules in place (exit 7), `idd-close` SHALL keep the helper's line in its output, SHALL NOT call it a failure, and SHALL complete the close. Worktree GC SHALL NOT block or fail the close.
+After `idd-close` closes issue `#N`, it SHALL attempt to remove the worktree at `.claude/worktrees/idd-<N>/` by invoking `idd-worktree.sh cleanup <N>`. The garbage collection SHALL be best-effort: if the helper is absent or cleanup refuses (dirty worktree), `idd-close` SHALL surface a one-line warning and still complete the close. When cleanup leaves a worktree in place because of submodules (exit 7) or of attachments that git does not track (exit 8), `idd-close` SHALL keep what the helper printed in its output, SHALL NOT call it a failure, SHALL NOT pass `--force` by itself, and SHALL complete the close. Worktree GC SHALL NOT block or fail the close.
 
 #### Scenario: Worktree removed on close
 
@@ -329,6 +345,7 @@ After `idd-close` closes issue `#N`, it SHALL attempt to remove the worktree at 
 | Cleanup exits | What the step prints | Exit of the step |
 | ------------- | -------------------- | ---------------- |
 | 7 | the helper's line, and no failure | 0 |
+| 8 | the helper's lines with the files, and no failure | 0 |
 
 
 <!-- @trace

@@ -72,7 +72,8 @@ echo "$WT"   # → /abs/path/to/repo/.claude/worktrees/idd-42
 - 不存在 → exit 0（idempotent no-op），並在 stderr 印一行 `note: no worktree registered at … — nothing removed.`；若有名稱像這個 issue、但不是 `idd-<N>` 的 worktree（例如 harness 建的 `idd-<N>-<slug>`），一併列出，**不移除**（#323：exit 0 本身分不出「清掉了」與「沒東西可清」）。
 - 有 uncommitted changes 且未給 `--force` → **拒絕**、exit 5、worktree 保持原狀、stderr 指出哪個 worktree 是 dirty。
 - worktree 裡有初始化過的 submodule、且未給 `--force`（#461）→ **留著不刪**、exit 7，stderr 一行說明路徑與清除指令。submodule 的 repository 會跟著 worktree 一起消失，裡面的 commit 是不是別處也有，無法可靠判斷，所以由人確認後加 `--force`。這不是失敗，`idd-close` 照常結案。
-- 給 `--force` → 不管有沒有 uncommitted changes 都移除。
+- worktree 的 `.claude/.idd/attachments/` 底下（子目錄裡的也算）有 git 沒有追蹤的檔案、且未給 `--force`（#420）→ **留著不刪**、exit 8，stderr 列出那些檔案與清除指令。只存本機的附件被 git 忽略，`git status` 與 `git worktree remove` 都不會說，而這裡可能是唯一一份。重新下載得到的附件也算在內，因為這裡分不出來。這不是失敗，`idd-close` 照常結案。exit 5 與 7 的訊息也會列出這些檔案，因為它們也教人用 `--force`。
+- 給 `--force` → 不管有沒有 uncommitted changes、submodule 或附件都移除。
 - **Branch 永遠保留**（關聯的 PR 可能還開著或已 merge，與 worktree 生命週期解耦）。
 
 ### `list [--repo-root <path>]`
@@ -91,6 +92,7 @@ echo "$WT"   # → /abs/path/to/repo/.claude/worktrees/idd-42
 | `5` | refuse-dirty（cleanup 被 uncommitted changes 擋住、未給 `--force`）|
 | `6` | create：submodule 初始化失敗（#461）；stdout 沒有路徑 |
 | `7` | cleanup：worktree 裡有 submodule，留著不刪（#461）；未給 `--force` |
+| `8` | cleanup：worktree 裡有 git 沒有追蹤的附件，留著不刪（#420）；未給 `--force` |
 
 ### Env
 
@@ -123,7 +125,7 @@ bash plugins/issue-driven-dev/scripts/idd-worktree.sh create 42
 
 `idd-implement` 透過 **Phase 0.5 worktree-branch acceptance clause** 接住這個流程：當 `git branch --show-current` 命中 `idd/<N>-*`（正在被 implement 的 issue 號），就把它當成 feature branch、跳過「必須從 default branch 起步」的 precondition。acceptance 是 **slug-agnostic** 的（`idd/<N>-` 後面接什麼 slug 都算），所以 helper 建的 slug 和人預期的不一致也沒關係。
 
-`idd-close #N` 完成 close 後會呼叫 `idd-worktree.sh cleanup <N>` 自動 GC：clean tree → worktree 消失；dirty tree → 印一行 warning、worktree 留著等手動處理。GC 是 **best-effort** —— helper 不存在（舊版 plugin）或 cleanup 拒絕，`idd-close` 只 surface warning，**永遠不擋 / 不 fail close**。
+`idd-close #N` 完成 close 後會呼叫 `idd-worktree.sh cleanup <N>` 自動 GC：clean tree → worktree 消失；dirty tree → 印一行 warning、worktree 留著等手動處理；有 submodule 或沒有進 git 的附件 → worktree 留著，helper 說明原因。GC 是 **best-effort** —— helper 不存在（舊版 plugin）或 cleanup 拒絕，`idd-close` 只 surface warning，**永遠不擋 / 不 fail close**。
 
 ## Convergence Model
 
@@ -280,6 +282,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-workdirs.py" list --repo-root <dir> [
 - **只列出，不刪。** 它不 fetch、不改任何 ref、不移除任何資料夾，也沒有會刪除的選項。要不要刪由人逐一決定：linked worktree 用 `git worktree remove <路徑>`，`idd-clone.py` 的 clone 用 `idd-clone.py cleanup <N>`。
 - **detached HEAD 要先看。** linked worktree 共用 repo 的 ref，所以 `loose` 只會在 detached HEAD 上大於 0：那些 commit 沒有任何 branch 指著。
 - **刪掉 worktree 之後，它的 reflog 也不在了（#863）。** worktree 的 HEAD reflog 存在它自己的 admin 目錄（`.git/worktrees/<名稱>/logs/HEAD`），`git worktree remove` 會連它一起刪掉，主資料夾的 reflog 裡也找不到那些 commit。`loose=` 或 `own-log=` 大於 0 而要留的，先替它建 branch、tag 或自己的 ref 再刪。`loose=0` 不代表刪掉不會少任何 commit。
+- **只存本機的附件不在 `changes=` 裡（#420）。** git 忽略它們，`git worktree remove <路徑>` 會不說一聲就刪掉。手動刪之前先跑 `git -C <路徑> ls-files --others -- ':(top,glob)**/.claude/.idd/attachments/**'`，有列出檔案就先複製出來。
 - **PR 狀態只問一次 `gh pr list`**（最多 1000 筆）。`gh` 沒有回答、帶了 `--no-pr`、或清單到了上限而這個 branch 不在裡面，都寫 `unknown`，不寫 `none`；原因在 stderr 以 `note:` 開頭的一行。從 fork 來、head branch 同名的 PR 不算這個 branch 的。
 - 讀不到的數字寫 `?`，不寫 0。
 - 結束碼：`0` 已列出（沒有東西可列也是）；`2` 用法錯誤；`3` `<dir>` 不在 git 工作樹裡。

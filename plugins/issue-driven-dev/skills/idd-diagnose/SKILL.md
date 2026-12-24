@@ -226,7 +226,7 @@ IDD_CALLER=idd-diagnose bash "${CLAUDE_PLUGIN_ROOT}/scripts/process-attachments.
 Exit code:
 - `0` — 下載完成(或 issue 無 attachment:不寫 manifest,#404)
 - `1` — 部分檔案下載失敗(error 條目已寫進 manifest,警告 surface 給使用者)
-- `2` — usage / repo resolution 失敗
+- `2` — usage / repo resolution 失敗,或 manifest 損毀而裡面有只存本機的條目(#420:不覆寫,請使用者手動修)
 
 下載完成後 **必須** 用 MCP-first parser 讀檔案內容(由 Claude 而非 script 處理):
 
@@ -239,6 +239,8 @@ Exit code:
 把 attachment 摘要納入 diagnosis 的 source-of-truth,在 Diagnosis Report 引用時用相對 path:`.claude/.idd/attachments/issue-NNN/檔名`。
 
 **沒有 attachment** → script 印 `has no attachments` 後 exit 0,不留 manifest,Diagnosis Report 標明「issue 無 attachment」。
+
+**只存本機的附件(#420)** → issue 的 `### Local attachments（僅存本機的附件）` 表格列的檔案從來沒有上傳,下載拿不到。這個工作樹裡有檔案就照上表讀;stderr 寫出主工作目錄有的,讀那個路徑;其餘 stderr 說「這個工作目錄沒有」或「never uploaded」的,Report 標明「attachment X 沒有上傳,也不在這個工作樹裡,未讀取」。
 
 **有 attachment 但 fetch 失敗** → script 把 error 條目寫進 manifest,Report 標明「attachment X 未能讀取,後續分析可能不完整」(禁止靜默)。
 

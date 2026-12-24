@@ -367,6 +367,44 @@ PATH="$SHIM:$PATH" "$SCRIPT" create 77 --slug s --repo-root "$R0" >/dev/null 2>&
 assert_exit "a repo without .gitmodules: exit 0" 0 "$RC"
 assert_true "and git submodule was not called" "[ ! -e '$SHIM/log' ]"
 
+echo "== files that are kept in the worktree only (#420) =="
+# spec-example: idd-worktree-isolation / what cleanup does with kept attachments
+RL="$(new_repo)" || exit 1; track "$RL"
+ATT=.claude/.idd/attachments/issue-7
+keep() { # N where: a worktree with a photo that git ignores in <where>, and everything else committed
+  WL="$("$SCRIPT" create "$1" --slug s --repo-root "$RL" 2>/dev/null)" && mkdir -p "$WL/$2" && printf 'photo bytes' > "$WL/$2/photo.jpg" || exit 1
+  printf '{"files": []}\n' > "$WL/$2/_manifest.json"
+  printf '.claude/.idd/attachments/*/*\n!.claude/.idd/attachments/*/_manifest.json\n' > "$WL/${2%%.claude/*}.gitignore"
+  git -C "$WL" add -A && git -C "$WL" commit -qm "keep $1" || exit 1
+}
+for where in "$ATT" "pkg/$ATT"; do
+  case "$where" in pkg/*) n=92 ;; *) n=91 ;; esac
+  keep "$n" "$where"
+  assert_eq "kept file, idd-$n: git status shows nothing" "" "$(git -C "$WL" status --porcelain)"
+  ERR="$("$SCRIPT" cleanup "$n" --repo-root "$RL" 2>&1)"; RC=$?
+  assert_exit "kept file, idd-$n: cleanup exits 8" 8 "$RC"
+  assert_eq "kept file, idd-$n: the file is as it was" "photo bytes" "$(cat "$WL/$where/photo.jpg" 2>/dev/null)"
+  assert_grep "kept file, idd-$n: it names the file" "$where/photo.jpg" "$ERR"
+  assert_grep "kept file, idd-$n: and the command that removes it" "cleanup $n --force" "$ERR"
+done
+printf 'edit' >> "$RL/.claude/worktrees/idd-91/seed.txt"
+ERR="$("$SCRIPT" cleanup 91 --repo-root "$RL" 2>&1)"; RC=$?
+assert_exit "kept file in a dirty worktree: exit 5 as before" 5 "$RC"
+assert_grep "...which speaks of --force, so it names the file as well" "$ATT/photo.jpg" "$ERR"
+"$SCRIPT" cleanup 91 --force --repo-root "$RL" >/dev/null 2>&1; RC=$?
+assert_eq "kept file, --force: removed" "0|gone" "$RC|$([ -e "$RL/.claude/worktrees/idd-91" ] && echo there || echo gone)"
+rm "$RL/.claude/worktrees/idd-92/pkg/$ATT/photo.jpg"; "$SCRIPT" cleanup 92 --repo-root "$RL" >/dev/null 2>&1; RC=$?
+assert_eq "only the committed manifest is there: removed" "0|gone" "$RC|$([ -e "$RL/.claude/worktrees/idd-92" ] && echo there || echo gone)"
+# untracked, not ignored, in a repository that tells git not to show untracked files: git status calls it clean
+WL="$("$SCRIPT" create 93 --slug s --repo-root "$RL" 2>/dev/null)" || exit 1; mkdir -p "$WL/$ATT"; printf x > "$WL/$ATT/photo.jpg"
+git -C "$RL" config status.showUntrackedFiles no; ERR="$("$SCRIPT" cleanup 93 --repo-root "$RL" 2>&1)"; RC=$?
+assert_eq "kept file git status is told not to show: exit 8, still there" "8|x" "$RC|$(cat "$WL/$ATT/photo.jpg" 2>/dev/null)"
+awk '/^WT_HELPER=/{f=1} f&&/^```/{exit} f' "$HERE/../../../skills/idd-close/SKILL.md" > "$RL/gc.sh"
+CLAUDE_PLUGIN_ROOT="$HERE/../../.." NUMBER=93 CWD="$RL" bash "$RL/gc.sh" >"$RL/gc.out" 2>&1; RC=$?
+assert_eq "the cleanup step of idd-close: exit 0, the worktree stays" "0|there" "$RC|$([ -e "$WL" ] && echo there || echo gone)"
+assert_grep "...it shows the helper's line" "$ATT/photo.jpg" "$(cat "$RL/gc.out")"
+refute_grep "...and does not call it a failure" "GC failed" "$(cat "$RL/gc.out")"
+
 echo "== a submodule checkout (#865) =="
 # spec-example: idd-worktree-isolation / the main working tree of each kind of repository
 R9="$(new_repo)" || exit 1; track "$R9"; TOP="$(new_repo)" || exit 1; track "$TOP"

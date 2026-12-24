@@ -392,7 +392,7 @@ IDD_CALLER=idd-implement bash "${CLAUDE_PLUGIN_ROOT}/scripts/process-attachments
 
 Exit code:
 - `0` — manifest up-to-date,可繼續實作
-- `1` — manifest missing 或 issue 有新 attachment 未抓 → **不 auto-repair**,警告使用者重跑 `/idd-diagnose #$NUMBER`
+- `1` — manifest missing 或 issue 有新 attachment 未抓 → **不 auto-repair**,警告使用者重跑 `/idd-diagnose #$NUMBER`。stderr 說「never uploaded」的是只存在別台機器的檔案(#420),重跑也拿不到,照實轉告
 - `2` — gh/jq fetch 失敗(#186)或 manifest 損毀/格式錯(0-byte / 非 JSON object / 缺 `files` array,#189)→ 資料層失敗,重跑 `/idd-diagnose #$NUMBER` 重建 manifest
 
 下游 skill 看到 exit 1 時:**warn 但不 abort**(讓使用者決定要不要先 refresh 再 implement)。實作期引用 attachment 一律用 repo 相對 path(`.claude/.idd/attachments/issue-NNN/檔名`),不重複 paste 全文。
@@ -693,14 +693,18 @@ Pre-flight（同 Step 3 的 dual pre-flight 契約，缺席 fail-fast）：
 **如果有產出圖表**，交給 `scripts/attach-upload.py`，規則與附件相同：[`rules/process-attachments.md`](../../rules/process-attachments.md)〈公開 repo：先不上傳，問一次〉與下一節。互動時先加 `--check` 跑一次，印出 `ask` 才問；無人值守時不問、不上傳、不停下：
 
 ```bash
+CWD='<CWD>'   # 這次實作的 clone：設定 attachments_mode 從這裡讀，只存本機的檔案放這裡（#420）
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" dir="$CWD" || exit 1
+# --no-upload：使用者說這次不上傳就填 yes，否則 no。沒填好 script 會停下，不上傳
 FIG_LIST=$(mktemp)   # $SCRUB_LEVEL 照 rules/privacy-scrubbing.md 解析；PUBLIC_POLICY=upload、CREATE_RELEASE=yes 只在使用者同意時設
-python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/attach-upload.py" --repo "$GITHUB_REPO" --issue "$NUMBER" --scrub-level "$SCRUB_LEVEL" \
+IDD_CALLER=idd-implement python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/attach-upload.py" --repo "$GITHUB_REPO" --issue "$NUMBER" --scrub-level "$SCRUB_LEVEL" \
+  --no-upload '<yes|no>' --cwd "$CWD" \
   --public-policy "${PUBLIC_POLICY:-skip}" --create-release "${CREATE_RELEASE:-own}" --release "${ATTACHMENTS_RELEASE:-attachments}" \
   --record-file "$FIG_LIST" --file "<圖檔路徑>" --desc "<ASCII 描述>"
 FIG_RC=$?; cat "$FIG_LIST"; [ "$FIG_RC" -eq 0 ] || echo "✗ 圖表沒有上傳（exit $FIG_RC）" >&2
 ```
 
-`uploaded` 行的 URL 是圖片連結；印出清單（沒有上傳）時，把它原樣放進下面 comment 的 `### Figures`，圖的說明照寫。上傳失敗（exit 1）就在同一處寫明，實作照常往下。
+`uploaded` 行的 URL 是圖片連結；印出清單（沒有上傳，或只存本機）時，把它原樣放進下面 comment 的 `### Figures`，圖的說明照寫。上傳失敗（exit 1）就在同一處寫明，實作照常往下。
 
 **Comment 實作摘要到 issue**（含圖片）：
 

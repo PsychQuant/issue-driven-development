@@ -462,7 +462,7 @@ TaskCreate(name="publish_and_close", description="經 gh-egress.sh comment 派�
 TaskCreate(name="auto_update_body", description="跑 /idd-update #NNN 把 issue body 的 Current Status phase 改 closed（Step 6，常被漏）")
 TaskCreate(name="doc_sync_sweep", description="Step 6.3 (v2.92+, #220): git ls-files case-insensitive 枚舉 README*/CLAUDE.md（含 localized 變體）→ per-file staleness 語意判定（以本 issue diff+summary 為據）→ 更新 commit 或 surface 到 closing summary「### Doc-sync 檢查」段；結果必留痕（N files checked 一行）")
 TaskCreate(name="distribution_sync_chain_detection", description="Step 6.5 (v2.56.0+, #45): infer_distribution_type detection per references/distribution-detection.md; if hit → AskUserQuestion 3-option (chain to plugin-update/mcp-deploy/cli-deploy / skip — manual later / not applicable); patch closing comment with ### Distribution Sync section. Silent skip for non-distribution repos. IDD_DISTRIBUTION_SYNC_PROMPT=false env var bypasses prompt entirely (still 1-line audit).")
-TaskCreate(name="worktree_gc", description="Step 6.7 (v2.75.0+, #167): best-effort worktree GC — bash ${CLAUDE_PLUGIN_ROOT}/scripts/idd-worktree.sh cleanup <N>; absent helper or dirty-refuse (exit 5) → one-line warning; worktree with submodules (exit 7) is left in place, the helper says so + close still completes; never blocks close")
+TaskCreate(name="worktree_gc", description="Step 6.7 (v2.75.0+, #167): best-effort worktree GC — bash ${CLAUDE_PLUGIN_ROOT}/scripts/idd-worktree.sh cleanup <N>; absent helper or dirty-refuse (exit 5) → one-line warning; worktree with submodules (exit 7) or with attachments git does not track (exit 8, #420) is left in place, the helper says so + close still completes; never blocks close")
 TaskCreate(name="release_tree_lock", description="Step 6.8 (v2.85.0+, #183): best-effort release of the shared working-tree lock from idd-implement Step 0.4 — bash ${CLAUDE_PLUGIN_ROOT}/scripts/idd-tree-lock.sh release --repo <cwd> --session-of <PPID>; holder-scoped + idempotent; show released / already-free / different-holder outcomes and warn on absent helper or removal failure; stale lock otherwise auto-reclaimed by next acquire via PID liveness. Never blocks close")
 TaskCreate(name="report_result", description="輸出關閉後的 issue URL 與 commits chain")
 ```
@@ -503,10 +503,10 @@ IDD_CALLER=idd-close bash "${CLAUDE_PLUGIN_ROOT}/scripts/process-attachments.sh"
 ```
 
 Exit code:
-- `0` — manifest 列出的檔案在 disk 上都還在(closing comment 的 path 引用安全)
-- `1` — 至少一個檔案被搬走 / 刪掉 → 警告使用者(closing comment 寫到失效引用)。**不 abort close**,讓使用者決定是否搬回或修改 closing comment 引用
+- `0` — manifest 列出的檔案在 disk 上都還在,內容也跟 manifest 的 SHA-256 相同(closing comment 的 path 引用安全)。stderr 有「僅存本機、這個工作目錄沒有」時(#420):那些檔案從來沒有上傳,不在這個工作樹裡,不擋結案(主工作目錄有的話 stderr 會寫路徑);closing comment 引用它們時照寫路徑,並註明只存本機
+- `1` — 至少一個檔案被搬走 / 刪掉,或內容跟 manifest 的 SHA-256 不同(#420) → 警告使用者(closing comment 寫到失效引用)。**不 abort close**,讓使用者決定是否搬回或修改 closing comment 引用
 - `2` — verify 無法判讀,**不可當成 exit 0「全在」放行**。同一個 exit code 有兩種情況,看 stderr 印的那一行分辨(#550):
-  - `✗ Manifest is corrupt or malformed …` — manifest 損毀/格式錯(0-byte / 非 JSON object / 缺 `files` array,#189)→ 引導使用者重跑 `download` 重建 manifest。修正前 #189 此情況會 false-PASS exit 0,讓 close gate 漏判
+  - `✗ Manifest is corrupt or malformed …` — manifest 損毀/格式錯(0-byte / 非 JSON object / 缺 `files` array,#189)→ 引導使用者重跑 `download` 重建 manifest(裡面有只存本機的條目時 `download` 會停下,請使用者手動修,#420)。修正前 #189 此情況會 false-PASS exit 0,讓 close gate 漏判
   - `✗ Cannot resolve target repo …` — script 沒拿到 target repo,manifest 還沒被讀到,**不是 manifest 損毀,不要重建它**。確認 `$GITHUB_REPO` 有值、指令有帶 `--repo` 後重跑 verify
 
 無 manifest(issue 從未處理 attachment)→ 跳過此 step,exit 0。
@@ -1850,6 +1850,8 @@ else
     echo "⚠️  worktree GC refused: .claude/worktrees/idd-$NUMBER/ 有未提交變更,已保留。手動處理:commit/stash 後 idd-worktree.sh cleanup $NUMBER,或 idd-worktree.sh cleanup $NUMBER --force 強制刪除。" >&2
   elif [ "$WT_RC" -eq 7 ]; then
     :   # Exit 7 = worktree 裡有 submodule,helper 不自己刪,已在 stderr 印一行路徑與清除指令(#461)。不是失敗,原樣留在輸出裡。
+  elif [ "$WT_RC" -eq 8 ]; then
+    :   # Exit 8 = worktree 裡有 git 沒有追蹤的附件,可能是唯一一份(#420)。helper 沒有刪,已在 stderr 列出檔案。不是失敗,原樣留在輸出裡。
   elif [ "$WT_RC" -ne 0 ]; then
     # 其他非零(generic / not-git / usage)— 同樣 warn-only,不影響已完成的 close。
     echo "⚠️  worktree GC failed (exit $WT_RC): .claude/worktrees/idd-$NUMBER/ 可能殘留。手動跑 idd-worktree.sh cleanup $NUMBER 查看。" >&2
@@ -1884,6 +1886,7 @@ helper 只在 clone 裡的東西都在 origin 上、而且沒有人在裡面工�
 | 沒有 `idd-<N>` worktree 可清(no-op) | `0`,stderr 一行 `note:` | ℹ️ **可見的 skip**(#323):helper 印 `note: no worktree registered at …`;若有其他機制建的 `idd-<N>-<slug>` worktree,一併列出並保留。close 已完成;回報時照 note 講,不說「已清理」 |
 | Dirty-refuse(未提交變更,無 `--force`) | `5` | 🟡 一行 warning(保留 worktree + 提示 commit/stash 或 `--force`),close 已完成 |
 | 裡面有 submodule(無 `--force`,#461) | `7`,stderr 一行 `note:` | ℹ️ worktree 留著,不是失敗;回報時照 note 講路徑與清除指令,close 已完成 |
+| 裡面有 git 沒有追蹤的附件(無 `--force`,#420) | `8`,stderr 列出檔案 | ℹ️ worktree 留著,不是失敗。那可能是只存本機的附件的唯一一份:回報時列出檔案,請使用者先複製到主工作目錄再刪;不替使用者加 `--force` |
 | 其他錯誤(generic / not-git / usage) | `1`/`2`/`3`/`4` | 🟡 一行 warning,close 已完成 |
 
 **為什麼 best-effort 而非 hard gate**:issue 已經關了(Step 4)。worktree 殘留只是磁碟上的暫存目錄,`idd-worktree.sh list` 隨時能 surface 出 orphan 讓使用者手動 `cleanup`。為了一個清理動作去 fail 一個已完成的 close,會把 audit trail 弄得不一致(issue closed 但 skill 報 error)。Dirty-refuse 尤其要尊重——使用者可能還沒 commit 的工作不該被靜默刪掉。

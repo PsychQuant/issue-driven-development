@@ -58,6 +58,8 @@ idd-issue source.docx       # auto-trigger when source contains ≥2 findings
 | `errata` | 更正既有 comment 的錯誤：你自己（目前登入的 gh 使用者）寫的就地更正（委派 idd-edit `--correct`），其他人（含 OWNER 與 bot）寫的另貼 errata | `--target-comment` ＋ 依作者（見 Step 2） | ⚠️ |
 | `reply` | Human-facing 逐點回覆（給 review 提出者等人類 collaborator；v2.100.0+，#269） | `--points-from` | 🧑‍🏫 |
 
+每個 type 都可以加 `--no-upload`：引用的外部訊息帶檔案時，檔案只留在這台機器，不上傳（Step 2.7，#420）。
+
 ## Configuration
 
 按 [config-protocol](../../references/config-protocol.md) 解析 target repo:
@@ -75,7 +77,7 @@ idd-issue source.docx       # auto-trigger when source contains ≥2 findings
 **在動任何事之前**先用 `TaskCreate` 為這個 stage 建 todo list,確保每個 sub-step 都被追蹤:
 
 ```
-TaskCreate(name="parse_args", description="Parse #NNN + --type + --body / --quote / --source / --target / --target-comment / --correction-file / --deadline / --mention / --resume-spectra 等 options")
+TaskCreate(name="parse_args", description="Parse #NNN + --type + --body / --quote / --source / --target / --target-comment / --correction-file / --deadline / --mention / --no-upload / --resume-spectra 等 options")
 TaskCreate(name="detect_spectra_context", description="Step 0.7: 偵測是否從 spectra-discuss 中斷進來（--resume-spectra flag / --source 含 spectra-discuss / .claude/.idd/state/bridge.json 的 active_spectra_session（legacy fallback: .claude/state/idd-bridge.json）；repo 裡有開著的 change 不算 — 詳見 rules/spectra-bridge.md")
 TaskCreate(name="validate_type_requirements", description="依 type 檢查必填欄位（decision 要 quote、note 要 source、link 要 target、errata 要 target-comment）")
 TaskCreate(name="route_errata", description="（errata 專屬）validate-target --correct 解析 target comment 作者：你自己 → 委派 /idd-edit --correct（更正內容取自 --correction-file）、不 post；其他作者（含 OWNER 與 bot）→ 只 post errata comment（Template: errata）")
@@ -208,12 +210,15 @@ gh api "repos/$GITHUB_REPO/collaborators" --paginate --jq 'map("\(.login)\t\(.na
 引用的外部訊息帶檔案時才做，不看 type。照 [`rules/process-attachments.md`](../../rules/process-attachments.md)〈外部來源帶來的檔案〉下載到 session 暫存，再呼叫：
 
 ```bash
+CWD='<CWD>'   # issue 所在 repo 的 clone：設定 attachments_mode 從這裡讀，只存本機的檔案放這裡（#420）
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" dir="$CWD" || exit 1
 RECORD_FILE=$(mktemp)   # $SCRUB_LEVEL 照 Step 4 解出；空的當成沒有寫入權
-python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/attach-upload.py" --repo "$GITHUB_REPO" --issue "$NUMBER" --scrub-level "$SCRUB_LEVEL" \
-  --public-policy skip --record-file "$RECORD_FILE" --file "<下載回來的 path>" --desc "<ASCII 描述>"
+# --no-upload：使用者這次帶了 --no-upload 就填 yes，否則 no。沒填好 script 會停下，不上傳
+IDD_CALLER=idd-comment python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/attach-upload.py" --repo "$GITHUB_REPO" --issue "$NUMBER" --scrub-level "$SCRUB_LEVEL" \
+  --no-upload '<yes|no>' --cwd "$CWD" --public-policy skip --record-file "$RECORD_FILE" --file "<下載回來的 path>" --desc "<ASCII 描述>"
 ```
 
-`uploaded` 行的 URL 寫進留言；`$RECORD_FILE` 有內容（未上傳）就原樣放進留言。
+`uploaded` 行的 URL 寫進留言；`$RECORD_FILE` 有內容（未上傳，或只存本機）就原樣放進留言，標題與表格都不改寫；原因是公開 repo、或不知道這個 repo 的 `attachments_mode`（執行的資料夾不是它的 clone，#420）時，回報寫明使用者可以要求上傳。印出 `local` 行時（設定 `attachments_mode` 是 `local`，或帶了 `--no-upload`，#420），回報寫明檔案只在這台機器、git 不會備份，請使用者 commit `.gitignore` 與 manifest。exit 不是 0 就把 stderr 轉給使用者，不要拿掉旗標重跑。
 
 ### Step 3: Build comment body
 
