@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   value for statistics, in which `Simple` can also mean "no usable tier", and which must not be read as the verdict of the
   actionability gate. It also says what the binary should write instead, `unknown`; the pinned v0.3.0 does not do that yet.
   Change `idd-338-backfill-complexity-not-a-verdict`.
+- **The wrapper installs the version the plugin names or nothing (PsychQuant/issue-driven-development#463).** When that release was missing it took `releases/latest` without a word and still recorded the named version; now nothing is installed, an older binary goes on with a warning, and no version is recorded. An HTTP error page is no longer saved as the binary (`curl -f`, https only). The asset has a fixed address, so `gh` and the API are not asked any more.
+
+### Added
+- **A SHA-256 for the binary (PsychQuant/issue-driven-development#463).** With `binaries.idd-route.sha256` in `plugin.json` the wrapper compares the download before it makes it executable; a file that is not the recorded one is not installed and nothing is run. No value is recorded for v0.3.0 yet: the wrapper installs it as before and says that it was not checked. Change `idd-463-route-binary-check`.
 
 ## [0.2.0] - 2026-05-02
 

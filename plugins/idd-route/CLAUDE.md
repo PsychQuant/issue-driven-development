@@ -22,7 +22,13 @@ Recommends the best agent (Codex GPT-5.5 xhigh / Claude Opus 4.7 / Sonnet 4.6 / 
 
 Source: [`PsychQuant/idd-route-swift`](https://github.com/PsychQuant/idd-route-swift) — universal arm64+x86_64 macOS Swift binary.
 
-Distribution: `bin/idd-route-wrapper.sh` reads `binaries.idd-route.version` from `plugin.json`, compares against `~/bin/.idd-route.version` sidecar, atomic-downloads from GH release if stale. Mirrors `che-word-mcp-wrapper.sh` pattern. Uses `gh api` if available (auth'd, high rate limit), falls back to plain `curl` (60/hr unauth limit).
+Distribution: `bin/idd-route-wrapper.sh` reads `binaries.idd-route.version` from `plugin.json`, compares against `~/bin/.idd-route.version` sidecar, atomic-downloads from GH release if stale. It downloads the asset of that version with `curl -f` from its fixed address, and no other release: when it is missing, nothing is installed and no version is recorded (#463).
+
+**SHA-256.** Before the file is made executable it is compared with `binaries.idd-route.sha256` of `plugin.json`. Another file is not installed and nothing is run. While the field is missing, the file is installed and one line says that it was not checked. Record it whenever `binaries.idd-route.version` changes, in the same commit, from the release the maintainer built:
+
+```bash
+curl -fsSL https://github.com/PsychQuant/idd-route-swift/releases/download/v<version>/idd-route | shasum -a 256
+```
 
 Current pinned version: **v0.2.0** (record / recommend / stats / summarize commands; v0.3.0 will add update-outcome + backfill).
 
