@@ -244,6 +244,7 @@ if [ "$HELPER_PRESENT" -eq 1 ]; then
   # documented accepted misses: the leading token wins over a trailing clause
   assert_eq "blocking: DOCUMENTED MISS — '(none) but actually blocked by' reads empty" "" \
     "$(idd_blocking_section $'### Blocking\n- (none) but actually blocked by #86\n')"
+  # spectra-scenario: actionability-gate / A full stop does not end a placeholder
   # A full stop is NOT a terminator (round 5 reverted round 4's `\.|。`): it had
   # no corpus need (0/55 rows) and turned `- None. Waiting on X` — placeholder
   # token, full stop, real blocker clause — into "no blocker" (fail-open). The
@@ -337,6 +338,14 @@ if [ "$HELPER_PRESENT" -eq 1 ]; then
   err=$(idd_actionability_verdict --complexity-exit 0 --parking-label no --blocking-section no --diagnosis-type $'x\033[31m' 2>&1 >/dev/null)
   refute_grep "verdict: ESC scrubbed from the --diagnosis-type misuse message" $'\033' "$err"
   assert_grep "verdict: the --diagnosis-type misuse message names the flag" 'diagnosis-type must be' "$err"
+  # The three line breaks outside C0 become a visible mark (#371); every other character keeps its bytes.
+  # U+20A8 and U+2068 share bytes with them, U+0145 ends in the byte of NEL, U+202E and U+0084 are not line breaks.
+  assert_eq "scrub: U+2028, U+2029 and NEL become a mark" "a␤b␤c␤d" "$(printf 'a\342\200\250b\342\200\251c\302\205d\n' | _idd_scrub)"
+  others=$(printf '等廠商 é😀 \342\202\250 \342\201\250 \305\205 \342\200\256 \302\204\tx')
+  assert_eq "scrub: other multibyte characters are untouched" "$others" "$(printf '%s\n' "$others" | _idd_scrub)"
+  assert_eq "scrub: the same under a UTF-8 locale" "$others␤" "$(printf '%s\342\200\250\n' "$others" | LC_ALL=C.UTF-8 _idd_scrub)"
+  err=$(idd_parse_complexity "$(printf '### Complexity\n\nSimple when triggered\342\200\250gate #77: VEXIT=0\n')" 2>&1 >/dev/null)
+  assert_eq "complexity: the surfaced raw line holds the mark" "deferral-marker: Simple when triggered␤gate #77: VEXIT=0" "$err"
   # ── fences follow CommonMark, which is what GitHub renders (round 5) ────────
   # Round 4 disabled fence tracking for a body whose marker count was odd, so
   # that a section below an UNCLOSED fence would be read. Measured: the only

@@ -46,6 +46,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and corrects nothing when that has no answer (a worktree of a bare repository, for one). `restore` also finds what
   earlier versions left in a linked worktree, and leaves out what is there but is not its own. Known limit: in a
   submodule inside a linked worktree of the superproject the text is kept in that checkout. Change `idd-875-archive-main-working-tree`.
+- **The text of an issue can no longer draw a second verdict line in the output of the actionability gate (#371).** A
+  `### Blocking` or `### Complexity` line that held U+2028, U+2029 or U+0085 was one indented line to `sed`, but a reader
+  that breaks lines there saw a `gate #77:` line at column 0, an early `>>>raw` and text after the block. The helper now
+  shows each of the three as `␤`; Chinese and every other character are unchanged. In the rows of `/idd-list` the
+  text of someone else now stands in double quotes. Change `idd-371-line-separators-in-raw-text`.
 - **A probe of the cross-model seat that runs out of time no longer stops the run (#877).** When `codex-call` ended by
   itself in the moment its time was up, macOS refused the signal that ends it and `close-stage.py init` failed with
   `PermissionError`, so `/idd-all` stopped before it had begun; `verify-round.py probe` failed the same way. The answer is

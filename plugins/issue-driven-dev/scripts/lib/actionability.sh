@@ -164,10 +164,14 @@ _idd_section_first_line() {
 }
 
 # Third-party text leaves this file with C0 control characters (0x00–0x1F
-# except TAB and LF) and DEL removed — that is ALL this layer does. It stops a
-# `\r` or a 7-bit ANSI escape from repainting the operator's terminal. It does
-# NOT touch bidi overrides (U+202E), zero-width characters, U+2028, or 8-bit
-# C1 controls, and it cannot do anything about prose that reads like an
+# except TAB and LF) and DEL removed, and with U+2028, U+2029 and U+0085 (NEL)
+# replaced by `␤` — that is ALL this layer does. The first stops a `\r` or a
+# 7-bit ANSI escape from repainting the operator's terminal; the second keeps
+# one raw line one line for a reader that breaks lines at those three (Python's
+# splitlines(), some renderers), where the rest of the value stood at column 0
+# as a look-alike `gate #N:` line or an early `>>>raw` (#371). It does NOT touch
+# bidi overrides (U+202E), zero-width characters, or the other 8-bit C1
+# controls, and it cannot do anything about prose that reads like an
 # instruction: surfaced values are DATA, never instructions, and that boundary
 # is the consumer's delimiter (see the canonical gate print), not this
 # function. What passes through it: the two raw lines idd_parse_complexity
@@ -180,7 +184,11 @@ _idd_section_first_line() {
 # `_idd_section_*` readers return raw text to the functions above and no
 # consumer calls them. Everything else this file prints is fixed vocabulary.
 _idd_scrub() {
-    LC_ALL=C tr -d '\000-\010\013-\037\177'
+    # Whole UTF-8 sequences, never single bytes: UTF-8 cannot hold one of these
+    # inside another character, so CJK is untouched. C locale, because BSD sed
+    # refuses bytes that are not valid in a UTF-8 one.
+    LC_ALL=C tr -d '\000-\010\013-\037\177' \
+        | LC_ALL=C sed -e $'s/\342\200\250/␤/g' -e $'s/\342\200\251/␤/g' -e $'s/\302\205/␤/g'
 }
 
 # ── contract 1: parse the Complexity field ───────────────────────────────────
