@@ -186,6 +186,7 @@ echo '[]' > "$S/events.json"; is "opened again, and no event says when" 1 closed
 echo repos/o/r/issues/7/events > "$S/fail"; is "the events cannot be read" 3 ""
 diagnosed; jq 'del(.state_reason)' "$S/issue.json" > "$S/i2" && mv "$S/i2" "$S/issue.json"; is "a server that gives no reason, and no such event" 0 unchanged
 diagnosed; issue_is '{"state": "closed", "state_reason": "completed"}'; is "closed now" 1 closed-before
+issue_is '{"state_reason": null}'; is "… and GitHub gives no reason" 1 closed-before
 diagnosed $'## Problem\n\nx\n\n### Clarity Surface\n\n| Type | Source | Question for you | Status |\n|---|---|---|---|\n| ambiguity | "x" | which? | surfaced |'
 is "a question of the body is open" 1 clarity-open
 mkdir -p "$W/.claude/worktrees/rest-7"; diagnosed; is "a rest run, which names no issue" 1 rest "$W/.claude/worktrees/rest-7"
