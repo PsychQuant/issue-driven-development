@@ -330,19 +330,21 @@ if [[ "$CURRENT" =~ ^idd/${NUMBER}(-|$) ]]; then
     # idd/<N>-<slug>. Any slug after idd/<N>- (and bare idd/<N>) for THIS issue is
     # accepted, bypassing the default-branch precondition.
     echo "→ On feature branch $CURRENT of #$NUMBER, continuing."
-elif [ "$CURRENT" = "$DEFAULT_BRANCH" ]; then
-    # #935: the name is made in this block, by the one place that makes it. A title without a-z or 0-9 gives idd/<N>
-    TITLE=$(gh api "repos/$GITHUB_REPO/issues/$NUMBER" --jq .title) || abort "Could not read the title of #$NUMBER (gh's reason is above)."
-    EXPECTED=$(printf '%s\n' "$TITLE" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/lib/branchname.py" make "$NUMBER") || abort "No branch name for #$NUMBER (the reason is above)."
-    # such an issue was idd/<N>- before #935: that branch is the prior run the paragraph below asks about
-    if [ "$EXPECTED" = "idd/$NUMBER" ] && git show-ref --verify --quiet "refs/heads/idd/$NUMBER-"; then EXPECTED="idd/$NUMBER-"; fi
-    git checkout --no-overwrite-ignore -b "$EXPECTED" || abort "Could not make $EXPECTED (git's reason is above)."
 else
-    abort "PR path requires starting from $DEFAULT_BRANCH (currently on $CURRENT)."
+    DEFAULT_BRANCH=$(gh api "repos/$GITHUB_REPO" --jq .default_branch) && [ -n "$DEFAULT_BRANCH" ] || abort "Could not read the default branch of $GITHUB_REPO (gh's reason is above)."
+    [ "$CURRENT" = "$DEFAULT_BRANCH" ] || abort "PR path requires starting from $DEFAULT_BRANCH (currently on ${CURRENT:-a commit, no branch})."
+    # #935: the name is made in this block, by the one place that makes it. A title without a-z or 0-9 gives idd/<N>, or
+    # idd/<N>- (its name before #935) when only that one, here or on origin, has commits of its own: a prior run
+    TITLE=$(gh api "repos/$GITHUB_REPO/issues/$NUMBER" --jq .title) || abort "Could not read the title of #$NUMBER (gh's reason is above)."
+    EXPECTED=$(printf '%s\n' "$TITLE" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/lib/branchname.py" pick "$NUMBER" "$PWD" "$DEFAULT_BRANCH") || abort "No branch to work on for #$NUMBER (the reason is above)."
+    case "$EXPECTED" in "idd/$NUMBER"|"idd/$NUMBER-")   # git would make a second branch of that name from here
+        git show-ref --verify --quiet "refs/heads/$EXPECTED" || ! git show-ref --verify --quiet "refs/remotes/origin/$EXPECTED" || abort "$EXPECTED is on origin already." ;;
+    esac
+    git checkout --no-overwrite-ignore -b "$EXPECTED" || abort "Could not make $EXPECTED (git's reason is above)."
 fi
 ```
 
-If branch already exists from a prior aborted run: AskUserQuestion (checkout / `${EXPECTED}-2` suffix（`idd/<N>-` 的是 `idd/<N>-2`）/ abort).
+If branch already exists from a prior aborted run, here or on origin: AskUserQuestion (checkout / `${EXPECTED}-2` suffix（`idd/<N>-` 的是 `idd/<N>-2`）/ abort). `idd/<N>` 與 `idd/<N>-` 都有自己的 commit 時區塊停下並列出兩個名稱：不替人挑，問要接著哪一條（checkout 那一條）或 abort（#935）。
 
 > **Concurrent-session isolation (#947)**: the `abort` branch above is the floor — it refuses rather than yanking when the tree is on another branch. A session that needs a folder of its own works in a **standalone clone** (`scripts/idd-clone.py create <N>`, the one Step 0.4 makes when the tree lock is held; set `CWD` to it), not in a git linked worktree: the spec preflight of Step 0.6 stops there (#480, #839). And **never** manually `git stash` / `git checkout` a shared tree that may hold another session's WIP to "make room" — that is the silent-data-loss path reproduced in #941↔#942 (the yank was an agentic manual action, not this documented flow). Full rule: [`references/pr-flow.md`](../../references/pr-flow.md) → "Concurrent-session isolation".
 

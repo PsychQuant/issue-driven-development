@@ -864,7 +864,7 @@ fi
 |---|---|
 | `clear` | 繼續 |
 | `unknown` | 印出原因並繼續（重複實作可逆；壞掉的網路不該停掉整批）。證據裡有自家的 branch 時照 `resume` 設 `RESUME_BRANCH`（#861）。unattended 時另在 Action items 加一行 |
-| `resume` | 在該 PR／branch 上繼續：設 `RESUME_BRANCH` 為證據裡自家的 `idd/N` 或 `idd/N-*` branch（`"local": true` 的那種只在這個 clone 裡：先前的 run 在 push 之前停下），下面的 branch setup 改為 checkout 它，不再從預設 branch 開新的 |
+| `resume` | 在該 PR／branch 上繼續：設 `RESUME_BRANCH` 為證據裡自家的 `idd/N` 或 `idd/N-*` branch（`"local": true` 的那種只在這個 clone 裡：先前的 run 在 push 之前停下），下面的 branch setup 改為 checkout 它，不再從預設 branch 開新的。證據裡 `idd/N` 與 `idd/N-` 兩個都有時不挑：不設 `RESUME_BRANCH`，branch setup 會停下並說明（#935） |
 | `blocked` | **attended**：用 **AskUserQuestion** 問三選一 —— (a) 接著在該 PR 上做、(b) 用 `idd-verify #N --pr P` 驗證它、(c) 忽略（在 issue body 加一行 `### Existing work: ignored #P by maintainer`）。選 (c) 才繼續往下；選 (a)(b) 不建 branch。**unattended**：**不**開始這張，印出 outcome，並把一行記進 `EXISTING_WORK_ITEMS`（Phase 6 會放進 `## Action items (require human review)`），然後結束這一張（批次繼續下一張） |
 
 blocked 的 outcome 文字：E1 → `existing PR #P`；E3 → `already merged in PR #P -> /idd-close #N`。Action items 的一行：`- #N: existing PR #P declares it — not started; review it (/idd-verify #N --pr P) or run /idd-all #N interactively`（E3：`- #N: already merged in PR #P — run /idd-close #N`）。
@@ -917,13 +917,11 @@ if [ "$PATH_AXIS" = "PR" ]; then
 
   # Build feature branch name
   TITLE=$(gh api "repos/$GITHUB_REPO/issues/$N" --jq .title) || abort "Could not read the title of #$N (gh's reason is above)."
-  # #935: the one place that makes the name, with the rule close-stage.py checks. A title without a-z or 0-9 gives idd/N
-  BRANCH=$(printf '%s\n' "$TITLE" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/lib/branchname.py" make "$N") || abort "No branch name for #$N (the reason is above)."
-  # such an issue was idd/N- before #935: a run that stopped there goes on with its commits, it does not start over on idd/N
-  if [ "$BRANCH" = "idd/$N" ] && ! git -C "$CWD" show-ref --verify --quiet "refs/heads/idd/$N" \
-     && [ -n "$(git -C "$CWD" rev-list -n 1 "refs/heads/idd/$N-" --not "refs/remotes/origin/$DEFAULT" 2>/dev/null)" ]; then BRANCH="idd/$N-"; fi
   # #366: resume — 證據裡自家的 idd/N、idd/N-* branch 取代新 branch 名
-  [ -n "${RESUME_BRANCH:-}" ] && BRANCH="$RESUME_BRANCH"
+  BRANCH="${RESUME_BRANCH:-}"
+  # #935: the one place that makes the name, with the rule close-stage.py checks. A title without a-z or 0-9 gives idd/N;
+  # it was idd/N- before, and a run that stopped there, here or on origin, goes on with its commits. Both have some: it stops
+  [ -n "$BRANCH" ] || BRANCH=$(printf '%s\n' "$TITLE" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/lib/branchname.py" pick "$N" "$CWD" "$DEFAULT") || abort "No branch to work on for #$N (the reason is above). Nothing was lost."
 
   if git -C "$CWD" show-ref --verify --quiet "refs/heads/$BRANCH" && [ -n "${RESUME_BRANCH:-}" ]; then
     # the branch of a run that stopped here: go on with it, and take in what origin has on top of it
@@ -2679,9 +2677,9 @@ elif [ -n "${GITHUB_REPO:-}" ] && . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/actionabi
     elif [ "$MODE" != unattended ]; then
       ACTION_ITEMS+=$'\n'"- #${RN}: type=meeting, but the interaction mode of this run was lost (shell state) — if it was unattended, it stopped at diagnosed; check it by hand"
     else
-      KEPT=""
-      [ -n "${CWD:-}" ] && KEPT=$(git -C "$CWD" for-each-ref --format='%(refname:short)' "refs/heads/idd/${RN}" "refs/heads/idd/${RN}-*" 2>/dev/null | head -1)
-      NEXT="next: attended /idd-plan #${RN} for a Meeting Plan, or /idd-close #${RN} (a plan is optional — the close gate falls back to the Diagnosis Phase C)${KEPT:+; local branch $KEPT holds the attachment manifest}"
+      KEPT=""   # every local branch of the issue: an empty idd/N sorts first and may not be the one (#935)
+      [ -n "${CWD:-}" ] && KEPT=$(git -C "$CWD" for-each-ref --format='%(refname:short)' "refs/heads/idd/${RN}" "refs/heads/idd/${RN}-*" 2>/dev/null | awk '{ s = (NR > 1 ? s ", " : "") $0 } END { k = (NR > 1 ? "one of the local branches " : "local branch "); if (NR) print k s }')
+      NEXT="next: attended /idd-plan #${RN} for a Meeting Plan, or /idd-close #${RN} (a plan is optional — the close gate falls back to the Diagnosis Phase C)${KEPT:+; $KEPT holds the attachment manifest}"
       # phase 從 idd-update 管的 ## Current Status 區段讀（r5 #28）。這是慣例不是信任邊界：整份本文作者都改得到，
       # 這裡只決定兩種 Action item 措辭中的哪一種，兩種都帶同一個 NEXT（r6 #27、#29）
       if MT_BODY=$(gh api "repos/$GITHUB_REPO/issues/$RN" --jq '.body // ""'); then

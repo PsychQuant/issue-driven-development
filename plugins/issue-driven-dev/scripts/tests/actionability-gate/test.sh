@@ -1291,8 +1291,11 @@ assert_grep "phase 6 (run): ... naming both next steps" 'next: attended /idd-pla
 # #935: a title without an ASCII letter or digit has a branch without a slug (p6_stub's git answers nothing: the real one here)
 P6R=$(git_fixture_mktemp) || exit 1; mkdir "$P6R/r"; uw_repo "$P6R/r"; git -C "$P6R/r" branch -q -m idd/7-x idd/7
 p6_was="$p6_stub"; p6_stub="${p6_stub%; git() *}"
-out=$(p6_run meeting '## Problem\n\n---\n\n## Current Status\n\n**Phase**: diagnosed\n' ok '' unattended 7 "$P6R/r"); p6_stub="$p6_was"
+out=$(p6_run meeting '## Problem\n\n---\n\n## Current Status\n\n**Phase**: diagnosed\n' ok '' unattended 7 "$P6R/r")
 assert_grep "phase 6 (run): the item names the branch idd/7 that holds the manifest (#935)" 'local branch idd/7 holds the attachment manifest' "$out"
+git -C "$P6R/r" branch idd/7-x; git -C "$P6R/r" branch idd/70
+out=$(p6_run meeting '## Problem\n\n---\n\n## Current Status\n\n**Phase**: diagnosed\n' ok '' unattended 7 "$P6R/r"); p6_stub="$p6_was"
+assert_grep "phase 6 (run): with two branches of #7 the item names both (#935)" '; one of the local branches idd/7, idd/7-x holds the attachment manifest' "$out"
 out=$(p6_run meeting '## Problem\n\n---\n\n## Current Status\n\n**Phase**: created\n')
 refute_grep "phase 6 (run): a meeting root that never reached diagnosed gets no stopped-at-diagnosed item (r3 #21)" 'stopped at diagnosed' "$out"
 assert_grep "phase 6 (run): ... but it is told that the body is not at diagnosed (r4 #16)" 'does not show phase diagnosed' "$out"

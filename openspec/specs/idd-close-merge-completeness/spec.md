@@ -16,7 +16,7 @@ How `idd-close` Step 1.55 finds the branch heads whose content must have landed 
 | none | the list was read and no pull request matches, and no local `idd/<N>` or `idd/<N>-*` branch exists | one `note: Step 1.55 skipped — no merged PR / feature branch for #N …` line |
 | failed | the issue's creation time cannot be read, `gh pr list` fails, or its output is not JSON the filter can read | one `note: Step 1.55 could not look up the merged pull requests for #N …; close continues` line, and never the `no merged PR` line |
 
-A failed lookup SHALL NOT stop the close. When the lookup failed and a local `idd/<N>` or `idd/<N>-*` branch exists, that branch SHALL still be checked. The bash block of the step SHALL be marked in the skill and SHALL be executed as written by a suite, under bash and zsh.
+A failed lookup SHALL NOT stop the close. When no pull request matches or the lookup failed, and there are local `idd/<N>` or `idd/<N>-*` branches, every one of them SHALL be checked, not only the first: `idd/<N>` sorts first, and `idd-worktree.sh` makes an empty one when gh is not available. The step SHALL name them when there are several, and SHALL name the branch whose commits did not land. The bash block of the step SHALL be marked in the skill and SHALL be executed as written by a suite, under bash and zsh.
 
 #### Scenario: a merged pull request exists
 
@@ -45,6 +45,12 @@ A failed lookup SHALL NOT stop the close. When the lookup failed and a local `id
 - **GIVEN** no merged pull request mentions issue 778, and the clone has a local branch `idd/778` (its title has no ASCII letter or digit) and one of another issue, `idd/7780-z`
 - **WHEN** the step runs for 778
 - **THEN** `check-merge-completeness.sh` is called with the branch `idd/778`, and the step does not say that there is no feature branch
+
+#### Scenario: an empty local branch beside one with work
+
+- **GIVEN** no merged pull request mentions issue 778, and the clone has `idd/778` without a commit of its own and `idd/778-z` with a commit that never landed
+- **WHEN** the step runs for 778
+- **THEN** both are checked, and the step reports the commit of `idd/778-z` as not landed
 
 <!-- @trace
 source: idd-375-merge-lookup-runs

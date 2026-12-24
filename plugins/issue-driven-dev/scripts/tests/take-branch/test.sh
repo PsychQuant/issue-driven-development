@@ -111,6 +111,7 @@ zh() { printf '%s' "${1:-修正匯出時的錯誤}" > "$GHD/title"; }
 where() { printf '%s|%s:%s' "$RC" "$(git -C "$R" branch --show-current)" "$(git -C "$R" rev-parse HEAD)"; }
 new; work idd/19-; ahead; echo "$WORKED" > "$GHD/merged"; B=idd/19-; take; row "the leftover of a merged pull request on idd/19-, the name before #935: the new branch is idd/19-2" 0 "idd/19-2" "idd/19-2:$MAIN"
 B=idd/19-weekly-sync
+gone() { git -C "$R" push -q origin "$1"; git -C "$R" branch -q -D "$1"; git -C "$R" update-ref -d "refs/remotes/origin/$1"; }   # the branch is on origin only, and the clone does not know it
 for sh in bash zsh; do f=""; [ "$sh" = bash ] || f=-f
   # spectra-scenario: idd-pr-hitl-modes / a title in Chinese gives a branch that can be pushed / the branch name of a title
   new; ahead; zh; setup "$sh" unattended "" $f
@@ -124,7 +125,19 @@ for sh in bash zsh; do f=""; [ "$sh" = bash ] || f=-f
   new; work idd/19-; ahead; zh; setup "$sh" unattended "" $f; assert_eq "$sh: … also when RESUME_BRANCH was lost: it does not start over on idd/19" "0|idd/19-:$WORKED" "$(where)"
   new; work idd/19-; ahead; zh; git -C "$R" checkout -q idd/19-; setup "$sh" unattended "" $f; assert_eq "$sh: … also when the folder is still on it" "0|idd/19-:$WORKED" "$(where)"
   new; git -C "$R" branch idd/19-; ahead; zh; setup "$sh" unattended "" $f; assert_eq "$sh: an idd/19- without a commit of its own is not gone on with → idd/19" "0|idd/19:$MAIN" "$(where)"
-  new; work idd/19-; OLDW=$WORKED; git -C "$R" checkout -q -b idd/19 "$OLD"; git -C "$R" commit -q --allow-empty -m "v (#19)"; NOW=$(git -C "$R" rev-parse HEAD); git -C "$R" checkout -q main; ahead; echo "$OLDW" > "$GHD/merged"; zh; setup "$sh" unattended "" $f
-  assert_eq "$sh: both are there → idd/19, the present name" "0|idd/19:$NOW" "$(where)"
+  new; work idd/19-; ahead; zh; gone idd/19-; setup "$sh" unattended "" $f; assert_eq "$sh: idd/19- with a commit that never landed is only on origin, and this clone has not fetched it → the run goes on with it" "0|idd/19-:$WORKED" "$(where)"
+  new; work idd/19-; ahead; zh; git -C "$R" branch idd/19 "$OLD"; setup "$sh" unattended "" $f; assert_eq "$sh: an empty idd/19 beside it does not hide the work" "0|idd/19-:$WORKED" "$(where)"
+  new; work idd/19-; ahead; zh; gone idd/19-; git -C "$R" branch idd/19 "$OLD"; setup "$sh" unattended "" $f; assert_eq "$sh: … also when the work is only on origin" "0|idd/19-:$WORKED" "$(where)"
+  new; git -C "$R" branch idd/19 "$OLD"; ahead; zh; git -C "$R" branch idd/19- "$OLD"; setup "$sh" unattended "" $f; assert_eq "$sh: both without a commit of their own → idd/19" "0|idd/19:$MAIN" "$(where)"
+  new; work idd/19-; ahead; zh; git -C "$R" push -q origin idd/19-:main 2> /dev/null || { git -C "$R" checkout -q idd/19-; git -C "$R" merge -q --no-edit main; git -C "$R" push -q origin idd/19-:main; git -C "$R" checkout -q main; }
+  NEWEST=$(git -C "$O" rev-parse main); git -C "$R" update-ref refs/remotes/origin/main "$MAIN"; setup "$sh" unattended "" $f
+  assert_eq "$sh: the work of idd/19- landed, and the clone's origin/main does not show it yet → idd/19, from the newest default branch" "0|idd/19:$NEWEST" "$(where)"
+  new; work idd/19-; ahead; zh; gone idd/19-; git -C "$R" fetch -q origin; git -C "$O" update-ref -d refs/heads/idd/19-; setup "$sh" unattended "" $f; assert_eq "$sh: idd/19- was deleted on origin and only the tracking ref is left → idd/19" "0|idd/19:$MAIN" "$(where)"
+  both() { new; work idd/19-; OLDW=$WORKED; git -C "$R" checkout -q -b idd/19 "$OLD"; git -C "$R" commit -q --allow-empty -m "v (#19)"; NOW=$(git -C "$R" rev-parse HEAD); git -C "$R" checkout -q main; ahead; zh; }
+  both; setup "$sh" unattended "" $f
+  assert_eq "$sh: both have commits of their own → stop on the default branch, and both are as they were" "1|main:$MAIN|$NOW|$OLDW" "$(where)|$(git -C "$R" rev-parse idd/19)|$(git -C "$R" rev-parse idd/19-)"
+  assert_grep "$sh: … and it names both and says what to do" "idd/19 and idd/19- both have commits that are not on origin/main" "$OUT"
+  both; gone idd/19-; setup "$sh" unattended "" $f; assert_eq "$sh: … also when one of them is only on origin" "1|main:$MAIN" "$(where)"
+  both; setup "$sh" unattended idd/19 $f; assert_eq "$sh: both, and the existing-work check named idd/19 → the run goes on with it" "0|idd/19:$NOW" "$(where)"
 done
 print_summary "take-branch"

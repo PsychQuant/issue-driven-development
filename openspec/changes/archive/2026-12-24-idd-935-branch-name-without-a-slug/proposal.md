@@ -14,6 +14,9 @@
 - `scripts/lib/branchname.py` 是產生名稱與判斷名稱的唯一一處，slug 是空的時候給 `idd/<N>`；標題讀不到時停下，不建 branch。
 - rest mode 的 `close-stage.py init` 用 `push` 的同一個判斷，在診斷之前就停。
 - 舊版的 `idd/<N>-` 仍然算這張 issue 的 branch，進行中的 run 接著做、推得出去。
+- 標題沒有 slug 時接著哪一條，idd-all 與 idd-implement 都問 `branchname.py pick`：先問 origin，看 `idd/<N>-` 與 `idd/<N>` 誰有自己的 commit；兩條都有就停下。
+- `idd-close` Step 1.55 檢查這張 issue 的每一條本機 branch，不只第一條。
+- `idd-worktree.sh create` 的 `--slug` 給了而是空白時以 2 停下。
 - 只認 `idd/<N>-*` 的五個地方也認 `idd/<N>`。
 - slug 是空的時候，Spectra change 的名稱是 `idd-<N>-change`。
 

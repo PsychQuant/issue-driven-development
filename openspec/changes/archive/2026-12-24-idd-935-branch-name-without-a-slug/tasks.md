@@ -11,6 +11,8 @@
 - [x] 2.2 [after: 1.3] `close-stage.py` 的 `init` 與 `push` 用同一個判斷；驗證：1.3 通過
 - [x] 2.3 [after: 1.2, 1.4] 接續舊名稱，五處補認 `idd/<N>`，change 名稱的規則；驗證：1.2、1.4 通過
 
+- [x] 2.4 [after: 2.3] 獨立審查之後：`branchname.py pick`、Step 1.55 與 Phase 6 列出每一條 branch、`idd-implement` 自己讀預設 branch、空白的 `--slug`；驗證：`take-branch`、`branch-slug`、`close-merge-lookup`、`actionability-gate`、`idd-worktree` 的新檢查在改動之前失敗
+
 ## 3. 收尾
 
 - [x] 3.1 [after: 2.1, 2.2, 2.3] `CHANGELOG.md` 列出 change；驗證：改到的 suite 除了缺 zsh 的項目以外 0 失敗

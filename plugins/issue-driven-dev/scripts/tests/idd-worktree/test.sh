@@ -101,6 +101,7 @@ case "$2" in
   repos/o/r/issues/203) echo '{"number":203,"title":"On Another Host"}' ;;
   'repos/{owner}/{repo}/issues/201') echo '{"number":201,"title":"Fix Login Crash!"}' ;;
   'repos/{owner}/{repo}/issues/205') echo '{"number":205,"title":"修正匯出時的錯誤"}' ;;
+  'repos/{owner}/{repo}/issues/207') echo '{"number":207,"title":" "}' ;;
   *) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
 esac
 STUB
@@ -113,6 +114,18 @@ assert_true "title slug → branch idd/201-fix-login-crash" \
 # spectra-scenario: idd-worktree-isolation / The title has no slug
 PATH="$GHB:$PATH" "$SCRIPT" create 205 --repo-root "$RT" >/dev/null 2>&1
 assert_eq "a title in Chinese has no slug → bare branch idd/205 (#935)" "idd/205" "$(git -C "$RT" branch --list 'idd/205*' --format='%(refname:short)')"
+# spectra-scenario: idd-worktree-isolation / A slug that is given and blank / what the slug is made from
+for s in "" " " "　"; do
+  OUT=$(PATH="$GHB:$PATH" "$SCRIPT" create 206 --slug "$s" --repo-root "$RT" 2> "$GHB/err"); RC=$?
+  assert_eq "--slug [$s] is given and blank → exit 2, no path, no branch, no worktree (#935)" "2|||none" "$RC|$OUT|$(git -C "$RT" branch --list 'idd/206*')|$([ -e "$RT/.claude/worktrees/idd-206" ] && echo there || echo none)"
+  assert_output_grep "… and it says why" "--slug was given without a value" "$GHB/err"
+done
+"$SCRIPT" create 206 --repo-root "$RT" --slug > /dev/null 2>&1; assert_exit "--slug as the last word → exit 2" 2 "$?"
+"$SCRIPT" create 206 --slug= --repo-root "$RT" > /dev/null 2>&1; assert_exit "--slug= → exit 2" 2 "$?"
+"$SCRIPT" create 206 --slug 中文 --repo-root "$RT" > /dev/null 2>&1
+assert_eq "--slug 中文 is not blank and has no slug → idd/206" "idd/206" "$(git -C "$RT" branch --list 'idd/206*' --format='%(refname:short)')"
+ERR=$(PATH="$GHB:$PATH" "$SCRIPT" create 207 --repo-root "$RT" 2>&1 > /dev/null); RC=$?
+assert_eq "a blank title is no title source → idd/207, without an error" "0|idd/207|" "$RC|$(git -C "$RT" branch --list 'idd/207*' --format='%(refname:short)')|$ERR"
 PATH="$GHB:$PATH" "$SCRIPT" create 202 --repo-root "$RT" >/dev/null 2>&1; RC=$?
 assert_exit "title lookup failing still creates (exit 0)" 0 "$RC"
 assert_true "title lookup failing → bare branch idd/202" \

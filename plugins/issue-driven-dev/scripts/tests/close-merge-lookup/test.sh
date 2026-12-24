@@ -144,6 +144,17 @@ for sh in $SHELLS; do
     assert_grep "$sh: ...and the helper gets that branch" "--branch $b " "$(cat "$WORK/helper.log")"
     git -C "$C" branch -q -D "$b" idd/7780-z
   done
+  # several local branches: every one is checked. idd/778 is empty (idd-worktree.sh makes it when gh is not available)
+  # and comes first; the commit that never landed is on the other one
+  # spectra-scenario: idd-close-merge-completeness / an empty local branch beside one with work
+  git -C "$C" branch idd/778 main; git -C "$C" branch idd/778-z "$HEAD_ORPHAN"
+  run "$sh" 778
+  assert_eq   "$sh: two local branches → the helper runs once for each" 2 "$(helper_calls)"
+  assert_grep "$sh: ...the step names them, and does not call them pull requests" "Step 1.55: 2 local branches are named for #778 — each one is checked: idd/778 idd/778-z" "$(out)"
+  refute_grep "$sh: ...nor speaks of pull requests" "merged pull requests mention" "$(out)"
+  assert_grep "$sh: ...the commit that never landed is reported, with its branch" "did NOT land in origin/main — local branch idd/778-z:" "$(out)"
+  refute_grep "$sh: ...and the empty one is not" "local branch idd/778:" "$(out)"
+  git -C "$C" branch -q -D idd/778 idd/778-z
 
   # (d) the pull request's head holds a commit that never reached main
   prs "[{\"number\":410,\"body\":\"Refs #777\",\"createdAt\":\"2026-02-01T00:00:00Z\",\"headRefOid\":\"$HEAD_ORPHAN\"}]"

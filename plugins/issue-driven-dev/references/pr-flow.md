@@ -116,7 +116,7 @@ TITLE=$(gh issue view "$N" --repo "$GITHUB_REPO" --json title -q .title) || exit
 BRANCH=$(printf '%s\n' "$TITLE" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/lib/branchname.py" make "$N") || exit 1
 ```
 
-Example: issue #42 titled "Fix login button race condition" → `idd/42-fix-login-button-race-condition`. The slug keeps ASCII letters and digits, at most 40 characters. A title without any (「修正匯出時的錯誤」) gives `idd/42`, without a `-`; 「修正 PDF 匯出」 gives `idd/42-pdf`. Every step that looks for the branch of an issue reads both forms. `idd/42-` is what such a title gave before #935; a run that is on it goes on, and its push is accepted.
+Example: issue #42 titled "Fix login button race condition" → `idd/42-fix-login-button-race-condition`. The slug keeps ASCII letters and digits, at most 40 characters. A title without any (「修正匯出時的錯誤」) gives `idd/42`, without a `-`; 「修正 PDF 匯出」 gives `idd/42-pdf`. Every step that looks for the branch of an issue reads both forms. `idd/42-` is what such a title gave before #935; a run that is on it goes on, and its push is accepted. `idd-all` and `idd-implement` ask `branchname.py pick` for the name: the same one, or `idd/42-` when the title has no slug and only that branch, here or on origin, has commits of its own; when `idd/42` has some too it stops, and a person says which one is gone on with.
 
 ### Branch creation
 
