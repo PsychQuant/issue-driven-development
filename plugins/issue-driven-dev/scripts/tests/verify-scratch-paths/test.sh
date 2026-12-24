@@ -455,16 +455,12 @@ assert_grep "...and a failed pointer makes the run refuse, not report done" \
 # ── the reviewers' probes (#590) ─────────────────────────────────────────────
 # A reviewer that tests a claim about deep paths or long names makes them somewhere. Left below ~/.cache, they broke a
 # Time Machine backup (#590). Every reviewer is told where they go: $VERIFY_DIR/probe, a link verify-round.py new
-# points into the system's temporary folder and remove deletes. Counted per prompt, as the external-writes block is.
+# points into the system's temporary folder and remove deletes. The prompts of the manual fan-out are written by
+# verify-round.py lens-prompt (#887); suite verify-round builds them and reads the line in each of the five.
 VMD=$(cat "$PLUGIN/skills/idd-verify/SKILL.md")
-NO_PROBE=$(printf '%s\n' "$VMD" | awk '
-  /Diff path: \$VERIFY_DIR\/diff\.patch/ { n++; armed = 1; found[n] = 0; next }
-  armed && /\$VERIFY_DIR\/probe/ { found[n] = 1; armed = 0 }
-  armed && /OUTPUT \(mandatory\)/ { armed = 0 }
-  END { for (i = 1; i <= n; i++) if (!found[i]) miss++; print (miss ? miss : 0) }')
-LENSES=$(printf '%s\n' "$VMD" | grep -c 'Diff path: \$VERIFY_DIR/diff\.patch')
-require "there are at least five manual lens prompts (guards a vacuous zero)" bash -c '[ "$0" -ge 5 ]' "$LENSES"
-assert_eq "every manual lens prompt names the probe folder, counted per prompt" "0" "$NO_PROBE"
+assert_grep "the skill has the prompts of the manual fan-out built by the program" 'verify-round.py" lens-prompt --dir "$VERIFY_DIR"' "$VMD"
+refute_grep "… and holds none of its own" 'Diff path: $VERIFY_DIR/diff.patch' "$VMD"
+assert_output_grep "… which names the probe folder in it" 'reviewrules.PROBE.format(folder=os.path.join(d, PROBE))' "$PLUGIN/scripts/verify-round.py"
 # The workflow engine wraps contextBlock as untrusted data, so the line is not put there: it goes into the focus of
 # every lens and of the Devil's Advocate, the part of the engine's prompt that is an instruction.
 assert_grep "the probe note names the folder" 'PROBE_NOTE=" Probe dir: $VERIFY_DIR/probe' "$VMD"

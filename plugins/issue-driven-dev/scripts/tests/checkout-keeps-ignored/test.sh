@@ -114,11 +114,22 @@ for sh in bash zsh; do f=(); [ "$sh" = bash ] || f=(-f)
   new; git -C "$R" push -q "$U" main; HEAD_PR=$(git -C "$R" rev-parse main)
   git --git-dir "$U" update-ref refs/pull/9/head "$HEAD_PR"
   git -C "$R" remote add origin "$W/a-fork.git"; git -C "$R" remote add upstream "$U"   # the clone of a fork
-  OUT=$(cd "$R" && PR=9 GITHUB_REPO=o/r "$sh" ${f[@]+"${f[@]}"} "$W/pr.sh" 2>&1); rc=$?
+  OUT=$(cd "$R" && PATH="$W/bin:$PATH" PR=9 GITHUB_REPO=o/r "$sh" ${f[@]+"${f[@]}"} "$W/pr.sh" 2>&1); rc=$?
   assert_eq "$sh: a file git ignores that the pull request tracks: it stops, and the file is as it was" "1|MINE|idd/5-x" "$rc|$(cat "$R/conf")|$(git -C "$R" branch --show-current)"
-  rm -f "$R/conf"; OUT=$(cd "$R" && PR=9 GITHUB_REPO=o/r "$sh" ${f[@]+"${f[@]}"} "$W/pr.sh" 2>&1); rc=$?
+  rm -f "$R/conf"; OUT=$(cd "$R" && PATH="$W/bin:$PATH" PR=9 GITHUB_REPO=o/r "$sh" ${f[@]+"${f[@]}"} "$W/pr.sh" 2>&1); rc=$?
   assert_eq "$sh: without it the head is checked out, from the remote that is the repository" "0|$HEAD_PR|ORIGINAL=idd/5-x" "$rc|$(git -C "$R" rev-parse HEAD)|$(printf '%s\n' "$OUT" | tail -1)"
   (cd "$R" && ORIGINAL_BRANCH=idd/5-x "$sh" ${f[@]+"${f[@]}"} "$W/back.sh" > /dev/null 2>&1)
   assert_eq "$sh: … and the branch is restored" "idd/5-x" "$(git -C "$R" branch --show-current)"
+  # a pull request on top of another one: its diff starts at the branch below it, so BASE_SHA does too (#887)
+  git -C "$R" checkout -q -b lower main; echo l > "$R/lower"; git -C "$R" add lower; git -C "$R" commit -qm lower; LOWER=$(git -C "$R" rev-parse HEAD)
+  git -C "$R" checkout -q -b upper; echo u > "$R/upper"; git -C "$R" add upper; git -C "$R" commit -qm upper; UPPER=$(git -C "$R" rev-parse HEAD)
+  git -C "$R" checkout -q lower; echo l2 > "$R/lower"; git -C "$R" commit -qam "lower goes on"; git -C "$R" push -q "$U" lower; git -C "$R" push -q "$U" upper:refs/pull/9/head -f
+  git -C "$R" checkout -q idd/5-x; rm -f "$R/conf"; git -C "$R" branch -q -D lower upper
+  printf '#!/bin/sh\ncase "$*" in *baseRefName*) echo "$PR_ON" ;; esac\n' > "$W/bin/gh"
+  OUT=$(cd "$R" && PATH="$W/bin:$PATH" PR_ON=lower PR=9 GITHUB_REPO=o/r "$sh" ${f[@]+"${f[@]}"} "$W/pr.sh" 2>&1); rc=$?
+  assert_eq "$sh: a stacked pull request: the base is where it left the branch below it" "0|BASE_SHA=$LOWER FROZEN_SHA=$UPPER" "$rc|$(printf '%s\n' "$OUT" | grep '^BASE_SHA=')"
+  git -C "$R" checkout -q idd/5-x; OUT=$(cd "$R" && PATH="$W/bin:$PATH" PR_ON=none PR=9 GITHUB_REPO=o/r "$sh" ${f[@]+"${f[@]}"} "$W/pr.sh" 2>&1); rc=$?
+  assert_eq "$sh: … a base that cannot be fetched stops it, on the branch it was on" "1|idd/5-x" "$rc|$(git -C "$R" branch --show-current)"
+  printf '#!/bin/sh\necho main\n' > "$W/bin/gh"
 done
 print_summary "checkout-keeps-ignored"

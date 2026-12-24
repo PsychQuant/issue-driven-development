@@ -113,8 +113,7 @@ assert_grep "verify stages the spec context to a file" '"$VERIFY_DIR/spec-block.
 assert_grep "the spec context joins the shared context block" '${SPEC_BLOCK}' "$V_TXT"
 assert_true "the spec context is built after the external-writes block is staged" \
   "[ $(line_of "$VERIFY" '> "$VERIFY_DIR/ew-block.md"') -lt $(line_of "$VERIFY" '> "$VERIFY_DIR/spec-block.md"') ]"
-assert_eq "every manual reviewer prompt is told to read the spec context" \
-  "$(grep -cF 'External-writes context: $VERIFY_DIR/ew-block.md' "$VERIFY")" "$(grep -cF 'Spec context: $VERIFY_DIR/spec-block.md' "$VERIFY")"
+# that the prompt of every seat holds this file: suite verify-round builds the six and reads them (#887)
 RULES_TXT="$(read_file "$PLUGIN/scripts/lib/reviewrules.py")"   # the rules are IDD's own text, apart from the data (#798)
 assert_grep "the regression rule: behaviour no requirement states is HIGH" "no requirement" "$RULES_TXT"
 assert_grep "the regression rule: a false no-behaviour-change declaration is HIGH" "no-behaviour-change" "$V_TXT"
