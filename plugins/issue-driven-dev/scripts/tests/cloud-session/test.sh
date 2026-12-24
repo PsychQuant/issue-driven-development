@@ -480,6 +480,12 @@ cleancheck "a local.json and another untracked file" 1 'echo "{}" > $LJ; echo x 
 cleancheck "a tracked local.json that was changed" 1 'echo "{}" > $LJ; git add -f $LJ; git commit -q -m c; git push -q origin main 2>/dev/null; echo "{ }" > $LJ'
 cleancheck "a local.json in the index" 1 'echo "{}" > $LJ; git add -f $LJ'
 cleancheck "another file of IDD in that folder" 1 'echo "{}" > $LJ.example'
+# what the diagnosis of a meeting downloaded stays untracked: nothing commits it (#662)
+ATT=.claude/.idd/attachments
+cleancheck "attachments of an issue, as IDD downloads them" 0 'mkdir -p "$ATT/issue-7"; echo "{}" > $ATT/issue-7/_manifest.json; echo x > "$ATT/issue-7/a é.pdf"'
+cleancheck "… and another untracked file" 1 'mkdir -p $ATT/issue-7; echo "{}" > $ATT/issue-7/_manifest.json; echo x > note.txt'
+cleancheck "a tracked attachment that was changed" 1 'mkdir -p $ATT/issue-7; echo "{}" > $ATT/issue-7/_manifest.json; git add -f $ATT; git commit -q -m c; git push -q origin main 2>/dev/null; echo "{ }" > $ATT/issue-7/_manifest.json'
+cleancheck "a file in the folder of the attachments, of no issue" 1 'mkdir -p $ATT/other; echo x > $ATT/other/note.txt'
 cleancheck "a file whose name only ends the same" 1 'mkdir x.claude x.claude/.idd; echo "{}" > x$LJ'
 
 # an issue number that is a pull request's
@@ -524,6 +530,7 @@ unwindleft() { # shell code that makes the tree → runs the unwind of a meeting
 unwindleft "only an untracked local.json" :; refute_grep "… says nothing about it" "not clean" "$OUT"
 unwindleft "another untracked file" 'echo x > note.txt'; assert_grep "… warns" "not clean after the meeting unwind" "$OUT"
 assert_grep "… naming the file" "?? note.txt" "$OUT"; refute_grep "… and not local.json" "local.json" "$OUT"
+unwindleft "attachments of another issue" 'mkdir -p .claude/.idd/attachments/issue-8; echo "{}" > .claude/.idd/attachments/issue-8/_manifest.json'; refute_grep "… says nothing about them" "not clean" "$OUT"
 assert_eq "… and the clone is back on main" main "$(git branch --show-current)"
 new notconf; git checkout -q -b idd/7-x; rm .claude/.idd/local.json; tuple PR unattended idd/7-x; step 'GATE_RECORD='
 assert_grep "Phase 4.5, local, not configured: as before" "go to Phase 6" "$OUT"

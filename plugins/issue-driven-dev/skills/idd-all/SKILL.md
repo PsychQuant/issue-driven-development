@@ -910,9 +910,10 @@ if [ "$PATH_AXIS" = "PR" ]; then
   # PR-mode-only preconditions
   # IDD's own state does not count: a .gitignore of the repository can show it whatever info/exclude says (#404).
   # Neither does an untracked .claude/.idd/local.json (`?? `): the CI gate asks for that file and takes no tracked one
-  # (#904). One that git tracks, or that was added to the index, counts like any other file.
+  # (#904). Nor do untracked files below .claude/.idd/attachments/issue-N/, where IDD keeps what a diagnosis downloaded:
+  # a run without a branch leaves them there (#662). One that git tracks, or that was added to the index, counts.
   if git -C "$CWD" status --porcelain --untracked-files=all -- ':(top)' ':(top,exclude,glob)**/.claude/.idd/state/**' \
-      | grep -qvE '^\?\? "?(.*/)?\.claude/\.idd/local\.json"?$'; then
+      | grep -qvE '^\?\? "?(.*/)?\.claude/\.idd/(local\.json|attachments/issue-[0-9]+/.+)"?$'; then
     echo "Uncommitted changes detected in $CWD. PR mode needs a clean working tree."
     git -C "$CWD" status --short
     abort "Run 'git -C $CWD stash' or commit first, then run the same /idd-all command again, with the flags you used."
@@ -1344,7 +1345,7 @@ fi
 
 還沒診斷過的 issue,Phase 0.5 在得知 type **之前**就建好 feature branch(PR 模式);開始時就已經診斷成 meeting 的沒有 branch(#662),這段只說沒有東西要收,不碰現在的 branch 與工作樹。meeting 不 implement,不收的話使用者會停在那個 branch 上。這段**在 code 裡**判斷 type——第一版只靠註解限定 meeting,模型由上往下照做時,非 meeting 的 PR run 也會把 branch 刪掉(verify r2 #4,已用行為測試釘住)。
 
-diagnose 寫的 `.claude/.idd/attachments/issue-N/` 依 repo 慣例要追蹤(`rules/process-attachments.md`),一般 run 由 implement 的 commit 帶走;meeting 沒有 implement,不處理的話它會以 untracked 跟著 checkout 到預設 branch,下一次 PR 模式的 Phase 0.5 就因工作樹不乾淨而 abort(r2 #6)。所以先把它 commit 在 feature branch 上、保留那個 branch(不 push;雲端 session 裡會 push,見 Phase 4〈雲端保留 commit〉),再切回預設 branch;沒有任何東西要留時才刪掉空 branch。
+diagnose 寫的 `.claude/.idd/attachments/issue-N/` 依 repo 慣例要追蹤(`rules/process-attachments.md`),一般 run 由 implement 的 commit 帶走;meeting 沒有 implement,不處理的話它會以 untracked 跟著 checkout 到預設 branch,那時下一次 PR 模式的 Phase 0.5 就因工作樹不乾淨而 abort(r2 #6;現在那道檢查不算未追蹤的附件,#904,但附件仍只留在這一個工作樹裡)。所以先把它 commit 在 feature branch 上、保留那個 branch(不 push;雲端 session 裡會 push,見 Phase 4〈雲端保留 commit〉),再切回預設 branch;沒有任何東西要留時才刪掉空 branch。
 
 ```bash
 # N 進 gh 與 git pathspec 前先驗型（r3 #19）
@@ -1408,7 +1409,7 @@ else
 fi
 # the same question as the clean check of Phase 0.5, so that the warning says what that check will do (#904)
 REST=$(git -C "$CWD" status --porcelain --untracked-files=all -- ':(top)' ':(top,exclude,glob)**/.claude/.idd/state/**' \
-    | grep -vE '^\?\? "?(.*/)?\.claude/\.idd/local\.json"?$') || :
+    | grep -vE '^\?\? "?(.*/)?\.claude/\.idd/(local\.json|attachments/issue-[0-9]+/.+)"?$') || :
 [ -z "$REST" ] || printf '⚠ working tree not clean after the meeting unwind — the next PR-mode run will stop at Phase 0.5:\n%s\n' "$REST"
 ```
 

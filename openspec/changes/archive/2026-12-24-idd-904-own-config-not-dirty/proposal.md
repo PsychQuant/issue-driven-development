@@ -12,6 +12,7 @@
 ## Proposed Solution
 
 - 這道檢查略過**未追蹤**的 `.claude/.idd/local.json`（repo 頂層或子資料夾裡的都算）。已追蹤而有改動的、已加入索引的，照樣停下。
+- 同一道檢查也略過 `.claude/.idd/attachments/issue-<N>/` 底下**未追蹤**的檔：沒有 branch 的 meeting run（#662）不 commit 它們，否則會擋住下一次 run。
 - meeting 收尾之後那一行「下一次 PR mode 會停下」的警告，用同一個判斷。
 
 ## Non-Goals
