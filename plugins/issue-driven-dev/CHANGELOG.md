@@ -71,7 +71,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A command that runs out of time in the `git-fixture-isolation` suite is reported as that (#879).** On macOS the signal
   to a process group that holds only an ended, uncollected process is refused, and the suite ended with
   `PermissionError` in place of `disposable fixture process timed out`. It also waited without a limit for a child in
-  another session that still held the output; that wait is now five seconds at most. Test code only.
+  another session that still held the output, and for a command it could not end; that wait is now five seconds at most. Test code only.
 - **The verify gate and the report templates say what a report without a finding looks like (#906).** `verify-gate.py`
   refuses a report that has no findings table, also when there was nothing to put in it, and neither its message nor the
   report templates of `idd-verify` said so. The message now ends with `with no findings, keep the table with its header

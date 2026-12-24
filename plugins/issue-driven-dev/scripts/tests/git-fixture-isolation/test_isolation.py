@@ -239,20 +239,22 @@ class IsolationTests(unittest.TestCase):
             pass
 
     def run_cmd(self, argv, *, env=None, cwd=None, seconds=120):
-        with subprocess.Popen(argv, cwd=cwd or self.caller, env=env or self.env,
-                              stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                              start_new_session=True) as process:
-            try:
-                stdout, stderr = process.communicate(timeout=seconds)
+        # not `with`: its end waits for the command without a limit, also when the command could not be ended (#879)
+        process = subprocess.Popen(argv, cwd=cwd or self.caller, env=env or self.env,
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                   start_new_session=True)
+        try:
+            stdout, stderr = process.communicate(timeout=seconds)
+        except subprocess.TimeoutExpired:
+            self.end_group(process)
+            try:   # a child in a session of its own may hold the pipes: it is not waited for (#879)
+                process.communicate(timeout=5)
             except subprocess.TimeoutExpired:
-                self.end_group(process)
-                try:   # a child in a session of its own may hold the pipes: it is not waited for (#879)
-                    process.communicate(timeout=5)
-                except subprocess.TimeoutExpired:
-                    pass
-                self.fail("disposable fixture process timed out")
-            self.end_group(process)   # what it left in the background must not change files while they are compared
-            return subprocess.CompletedProcess(argv, process.returncode, stdout, stderr)
+                process.stdout.close()
+                process.stderr.close()
+            self.fail("disposable fixture process timed out")
+        self.end_group(process)   # what it left in the background must not change files while they are compared
+        return subprocess.CompletedProcess(argv, process.returncode, stdout, stderr)
 
     def test_a_command_out_of_time_is_reported_as_that(self):
         # #879: the command has ended, and a child in a session of its own still holds the pipes of the output. macOS
@@ -261,14 +263,15 @@ class IsolationTests(unittest.TestCase):
             raise PermissionError(1, "Operation not permitted")
         leave = ("import subprocess, sys; "
                  "print(subprocess.Popen(['sleep', '60'], start_new_session=True).pid, file=open(sys.argv[1], 'w'))")
-        for name, killpg in (("sent", os.killpg), ("refused", refused)):
+        stay = "import os, sys, time; print(os.getpid(), file=open(sys.argv[1], 'w'), flush=True); time.sleep(60)"
+        for name, killpg, code in (("sent", os.killpg, leave), ("refused", refused, leave), ("refused-and-running", refused, stay)):
             with self.subTest(signal=name):
                 pid, began = self.root / name, time.monotonic()
                 try:
                     with mock.patch("os.killpg", killpg), \
                             self.assertRaisesRegex(AssertionError, "disposable fixture process timed out"):
-                        self.run_cmd([sys.executable, "-c", leave, str(pid)], seconds=5)
-                    self.assertLess(time.monotonic() - began, 40, "it waited for the child that holds the pipes")
+                        self.run_cmd([sys.executable, "-c", code, str(pid)], seconds=5)
+                    self.assertLess(time.monotonic() - began, 40, "it waited for a process it could not end")
                 finally:
                     os.kill(int(pid.read_text()), signal.SIGKILL)
 
