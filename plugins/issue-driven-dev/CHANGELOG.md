@@ -52,6 +52,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   now "cannot tell", as for every probe without an answer in time, and a call that cannot be ended is waited for five more
   seconds at most. A folder of the probe that cannot be removed is no error either; it is left. Changes
   `idd-877-codexprobe-killpg`, `idd-877-fix1` and `idd-877-fix2`.
+- **A rest run goes on with the issue it was working on after the computer was restarted (#933).** The run knows the
+  directory of an issue by its device number and inode, and on macOS a volume can have another device number after a
+  restart: `where` and `here` then said that the untouched directory was not the one the run recorded, and the issue had
+  to be recorded as stopped. A directory with the recorded inode on the volume of the run's working tree is now that
+  directory; a copy, another clone, or a folder of another volume put in its place is refused as before. It holds for a
+  run that is in progress, since the state is written as before. `verify-round.py remove` had the same fault with the
+  probe folder of a round, which it left behind. Change `idd-933-device-number-after-reboot`.
 
 ## [7.1.0] - 2026-12-23
 
