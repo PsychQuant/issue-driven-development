@@ -191,4 +191,67 @@ assert_eq "#744: and it got the executable" "bin is [/some/idd]" "$(cat "$W/ran-
 IDD_TEST_BIN='' IDD_TESTS_DIR="$W/tests" bash "$AGG" > "$W/o744" 2>&1
 assert_grep "#744: without it the three suites ran" "suites: 3, failed: 0" "$(cat "$W/o744")"
 
+# #466: suites run at the same time, except one with a file `alone`. The stand-ins write down when they start and end;
+# `meet` waits until two suites have started, so it can only pass when a second one runs beside it.
+J="$W/t466"; mkdir -p "$J"; export J
+mk466() { mkdir -p "$J/tests/$1"; printf '#!/usr/bin/env bash\necho "start %s" >> "$J/log"\n%s\nrc=$?\necho "end %s" >> "$J/log"\nexit "$rc"\n' "$1" "$2" "$1" > "$J/tests/$1/test.sh"; }
+MEET='n=0; while [ "$(grep -c "^start" "$J/log")" -lt 2 ] && [ "$n" -lt 200 ]; do sleep 0.1; n=$((n + 1)); done; [ "$n" -lt 200 ]'
+run466() { : > "$J/log"; IDD_TESTS_DIR="$J/tests" bash "$AGG" > "$J/out" 2>&1; }
+most466() { awk '$1 == "start" { n++; if (n > m) m = n } $1 == "end" { n-- } END { print m + 0 }' "$J/log"; }   # the most that ran at once
+mk466 b-meet "$MEET"; mk466 c-meet "$MEET"
+IDD_SUITE_JOBS=2 run466
+assert_exit "#466: with 2 jobs two suites run at the same time → 0" 0 $?
+assert_grep "#466: the summary says so" "jobs: up to 2 suites at the same time, 0 of them alone" "$(cat "$J/out")"
+mk466 b-meet 'sleep 0.5'; mk466 c-meet 'sleep 0.5'; mk466 d 'sleep 0.5'; mk466 e 'echo "[${IDD_SUITE_JOBS-unset}]" > "$J/jobs"; echo tail-of-e; (exit 3)'
+mk466 a-solo 'sleep 0.5'; echo "a reason" > "$J/tests/a-solo/alone"
+mk466 f-solo 'sleep 0.5'; echo "a reason" > "$J/tests/f-solo/alone"
+IDD_SUITE_JOBS=2 run466
+assert_exit "#466: a failing suite among them → 1" 1 $?
+assert_eq "#466: never more than IDD_SUITE_JOBS at once" "2" "$(most466)"
+assert_eq "#466: the suites do not inherit the variable" "[unset]" "$(cat "$J/jobs")"
+assert_eq "#466: a suite with a file alone runs after the others, with nothing beside it" \
+  "start a-solo|end a-solo|start f-solo|end f-solo|" "$(tail -4 "$J/log" | tr '\n' '|')"
+assert_eq "#466: the table is in the order of the names, whatever ended first" "a-solo PASS|b-meet PASS|c-meet PASS|d PASS|e FAIL(rc=3)|f-solo PASS|" \
+  "$(sed -nE 's/^([a-f][a-z-]*) +(PASS|FAIL\(rc=[0-9]+\)) +[0-9]+s$/\1 \2/p' "$J/out" | tr '\n' '|')"
+assert_eq "#466: the end of the failed suite's output is printed once, before the table" "── e output tail ──|start-of-table" \
+  "$(sed -n -e '/^── e output tail/p' -e 's/^══════ run-all-tests summary ══════$/start-of-table/p' "$J/out" | tr '\n' '|' | sed 's/|$//')"
+IDD_SUITE_JOBS=1 run466
+assert_eq "#466: with 1 job one after another" "1" "$(most466)"
+refute_grep "#466: ...and no line about jobs" "jobs: up to" "$(cat "$J/out")"
+for bad in '' 0 100 -1 two '2 ' 02; do
+  IDD_SUITE_JOBS="$bad" run466
+  assert_exit "#466: jobs [$bad] is refused → 2" 2 $?
+  assert_eq "#466: ...and no suite ran" "" "$(cat "$J/log")"
+done
+# the default: the number of cores, at most 8, and 1 when nothing gives it
+default466() { printf '#!/bin/sh\n%s\n' "$1" > "$J/bin/getconf"; chmod +x "$J/bin/getconf"; : > "$J/log"
+  PATH="$J/bin:$PATH" IDD_TESTS_DIR="$J/tests" bash "$AGG" 2>&1 | sed -n 's/^jobs: up to \([0-9]*\) .*/\1/p'; }
+mkdir -p "$J/bin"; rm -rf "$J/tests"; mk466 a 'exit 0'
+assert_eq "#466: without the variable, the number of cores" "3" "$(default466 'echo 3')"
+assert_eq "#466: ...but not more than 8" "8" "$(default466 'echo 64')"
+assert_eq "#466: ...and one after another when it cannot be read" "" "$(default466 'exit 1')"
+# the runner's process for a suite is killed: a failed suite, and the run still ends
+rm -rf "$J/tests"; mk466 a 'exit 0'
+mk466 b 'p=$(ps -o ppid= -p $$ | tr -d " "); p=$(ps -o ppid= -p "$p" | tr -d " "); kill -KILL "$p"'
+if command -v timeout > /dev/null 2>&1; then   # without it the process is this suite's parent, not its grandparent
+  IDD_SUITE_JOBS=2 run466
+  assert_exit "#466: a suite that left no result → 1" 1 $?
+  assert_grep_re "#466: ...is listed as failed" "^b +FAIL\(rc=none\) +\?s$" "$(cat "$J/out")"
+fi
+# a signal to the runner ends the suites that run
+rm -rf "$J/tests"; for n in a b; do mk466 $n 'echo $$ >> "$J/pids"; exec sleep 60'; done
+: > "$J/log"; : > "$J/pids"
+IDD_SUITE_JOBS=2 IDD_TESTS_DIR="$J/tests" bash "$AGG" > "$J/out" 2>&1 & RUNNER=$!
+n=0; while [ "$(wc -l < "$J/pids")" -lt 2 ] && [ "$n" -lt 200 ]; do sleep 0.1; n=$((n + 1)); done
+kill -TERM "$RUNNER"; wait "$RUNNER" 2>/dev/null
+assert_exit "#466: the runner ends on TERM → 143" 143 $?
+still=0; while read -r p; do n=0; while kill -0 "$p" 2>/dev/null && [ "$n" -lt 50 ]; do sleep 0.1; n=$((n + 1)); done; kill -0 "$p" 2>/dev/null && still=$((still + 1)); done < "$J/pids"
+assert_eq "#466: ...and both suites that ran have ended" "2 0" "$(wc -l < "$J/pids" | tr -d ' ') $still"
+# the suites that put a file into the real checkout for a moment are marked: one that scans it at that time reads the file
+for t in "$HERE"/../*/test.sh; do
+  d="$(dirname "$t")"; [ "$d" = "$HERE/../run-all-tests-self" ] && continue
+  grep -qE '="\$(PLUGIN|SCOPE_DIR|SCOPE_ROOT)/[^"]*canary|="\$HERE/\.[a-z]' "$t" || continue
+  assert_true "#466: $(basename "$d") writes into the checkout and has a file alone" "[ -s '$d/alone' ]"
+done
+
 print_summary "run-all-tests-self"

@@ -1,0 +1,1 @@
+It puts a script into its own folder for a moment, which a suite that scans the plugin would find (#466).

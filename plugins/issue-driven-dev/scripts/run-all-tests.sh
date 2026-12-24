@@ -6,6 +6,11 @@
 #
 # Behavior:
 #   - runs EVERY suite (no fail-fast) and prints a per-suite summary table
+#   - runs several suites at the same time (#466, IDD_SUITE_JOBS). The result does not depend on it: the table stays in
+#     the order of the names, and the end of a failed suite's output is printed in one piece when that suite ends.
+#   - a suite with a file `alone` next to its test.sh runs when no other suite does, after the rest, one at a time
+#     (#466). The file says why. Two reasons so far: the suite puts a file into the real checkout for a moment, which
+#     another suite that scans the checkout would read; or it already uses every core itself.
 #   - per-suite timeout (default 180s, IDD_SUITE_TIMEOUT to override) so a
 #     hung suite (FIFO writer class, #117 incident) cannot wedge CI. A suite that
 #     needs longer puts the seconds in a `timeout` file next to its test.sh; the
@@ -28,6 +33,8 @@
 #   IDD_SUITE_SHARD    k/n, 1 <= k <= n <= 99: run only every n-th suite of the sorted list, starting at the k-th (#532).
 #                      The shards 1/n … n/n together run every suite once. Any other value stops with exit 2:
 #                      a value read as "all" or "none" would hide suites that did not run.
+#   IDD_SUITE_JOBS     how many suites run at the same time, 1 to 99 (#466); 1 is one after another. Without it: the number
+#                      of cores, 8 at most, and 1 when that number cannot be read. Any other value stops with exit 2.
 #   IDD_TEST_BIN       the absolute path of an `idd` executable (#744): run only the suites that can run the Swift version
 #                      of their program, and run them with it. Those are the ones that load lib/version-under-test.sh.
 #
@@ -61,10 +68,28 @@ fi
 # Not for the suites: one of them runs this script on a directory of its own.
 unset IDD_SUITE_SHARD
 
+if [ -n "${IDD_SUITE_JOBS+set}" ]; then
+  if [[ "$IDD_SUITE_JOBS" =~ ^[1-9][0-9]?$ ]]; then
+    JOBS="$IDD_SUITE_JOBS"
+  else
+    echo "✗ IDD_SUITE_JOBS is a number from 1 to 99, got: [$IDD_SUITE_JOBS]" >&2
+    exit 2
+  fi
+else
+  JOBS="$(getconf _NPROCESSORS_ONLN 2>/dev/null)"
+  [[ "$JOBS" =~ ^[1-9][0-9]*$ ]] || JOBS=1
+  [ "$JOBS" -le 8 ] || JOBS=8
+fi
+unset IDD_SUITE_JOBS   # not for the suites, as above
+
+KIDS=""   # the processes of the suite this shell runs, for the TERM trap of start_suite
 run_with_timeout() { # seconds cmd... — portable watchdog (macOS has no coreutils timeout)
   local secs="$1"; shift
+  # In the background in both branches: bash runs a trap only when no foreground command is running
   if command -v timeout >/dev/null 2>&1; then
-    timeout "$secs" "$@"
+    timeout "$secs" "$@" &
+    KIDS=$!
+    wait "$KIDS"
     return $?
   fi
   "$@" &
@@ -78,6 +103,7 @@ run_with_timeout() { # seconds cmd... — portable watchdog (macOS has no coreut
     sleep "$secs" & s=$!
     wait "$s" && kill -TERM "$pid" 2>/dev/null ) &
   local wd=$!
+  KIDS="$pid $wd"
   wait "$pid" 2>/dev/null
   local rc=$?
   kill -TERM "$wd" 2>/dev/null; wait "$wd" 2>/dev/null
@@ -93,6 +119,8 @@ LOG_DIR="$(mktemp -d "${TMPDIR:-/tmp}/idd-suites.XXXXXX")" || { echo "✗ could 
 TOTAL=0; FAILED=0; SKIPPED=0
 declare -a ROWS=()
 declare -a SKIPS=()
+declare -a SUITES=() NAMES=() LIMITS=() PIDS=()   # by the number of the suite in this run, 0 is the first by name
+declare -a FIRST=() THEN=() ALONE=() RUNNING=()   # numbers of suites
 shopt -s nullglob
 INDEX=0; LEFT_OUT=0
 for t in "$TESTS_DIR"/*/test.sh; do
@@ -101,21 +129,84 @@ for t in "$TESTS_DIR"/*/test.sh; do
   fi
   INDEX=$((INDEX + 1))
   [ $(( (INDEX - 1) % SHARD_N )) -eq $((SHARD_K - 1)) ] || continue
-  name="$(basename "$(dirname "$t")")"
-  TOTAL=$((TOTAL + 1))
+  dir="$(dirname "$t")"
   secs="$SUITE_TIMEOUT"
-  if [ -f "$(dirname "$t")/timeout" ]; then
-    own="$(tr -cd '0-9' < "$(dirname "$t")/timeout")"
+  if [ -f "$dir/timeout" ]; then
+    own="$(tr -cd '0-9' < "$dir/timeout")"
     [ -n "$own" ] && [ "$own" -gt "$secs" ] && secs="$own"
   fi
-  start=$(date +%s)
-  if run_with_timeout "$secs" bash "$t" > "$LOG_DIR/$name.log" 2>&1; then
-    rc=0; verdict="PASS"
+  SUITES[TOTAL]="$t"; NAMES[TOTAL]="$(basename "$dir")"; LIMITS[TOTAL]="$secs"
+  # A suite with a limit of its own is a long one: it starts first, so that it is not the last one still running.
+  if [ -e "$dir/alone" ]; then ALONE+=("$TOTAL")
+  elif [ -f "$dir/timeout" ]; then FIRST+=("$TOTAL")
+  else THEN+=("$TOTAL"); fi
+  TOTAL=$((TOTAL + 1))
+done
+shopt -u nullglob
+
+start_suite() { # number — in the background; <name>.log is its output, <name>.rc its exit code and seconds, written last
+  (
+    trap 'kill -TERM $KIDS 2>/dev/null; exit 143' TERM
+    start=$(date +%s)
+    run_with_timeout "${LIMITS[$1]}" bash "${SUITES[$1]}" > "$LOG_DIR/${NAMES[$1]}.log" 2>&1
+    rc=$?
+    echo "$rc $(( $(date +%s) - start ))" > "$LOG_DIR/${NAMES[$1]}.rc"
+  ) &
+  PIDS[$1]=$!
+  RUNNING+=("$1")
+}
+
+result_of() { # number → rc, dur. Without a result file the runner's own process for the suite was killed: a failure.
+  rc=""; dur=""
+  read -r rc dur 2>/dev/null < "$LOG_DIR/${NAMES[$1]}.rc"
+  [ -n "$dur" ] || { rc="none"; dur="?"; }
+}
+
+wait_until_below() { # n — until fewer than n suites run. bash 3.2 has no `wait -n`, so it looks at the list of jobs.
+  local n="$1" i alive nl=$'\n'
+  local -a still
+  while :; do
+    alive="$nl$(jobs -rp)$nl"
+    still=()
+    for i in ${RUNNING[@]+"${RUNNING[@]}"}; do
+      case "$alive" in *"$nl${PIDS[$i]}$nl"*) still+=("$i"); continue ;; esac
+      # surface the tail of failing suites immediately (CI log ergonomics)
+      result_of "$i"
+      [ "$rc" = 0 ] || { echo "── ${NAMES[$i]} output tail ──"; tail -15 "$LOG_DIR/${NAMES[$i]}.log"; echo; }
+    done
+    RUNNING=(${still[@]+"${still[@]}"})
+    [ "${#RUNNING[@]}" -ge "$n" ] || return 0
+    sleep 0.2
+  done
+}
+
+stop_all() { # exit code — a signal ends this script: stop the suites that still run too
+  local i
+  trap '' INT TERM HUP
+  for i in ${RUNNING[@]+"${RUNNING[@]}"}; do kill -TERM "${PIDS[$i]}" 2>/dev/null; done
+  wait
+  echo "✗ stopped by a signal; logs: $LOG_DIR" >&2
+  exit "$1"
+}
+trap 'stop_all 130' INT
+trap 'stop_all 143' TERM
+trap 'stop_all 129' HUP
+
+BEGAN=$(date +%s)
+for i in ${FIRST[@]+"${FIRST[@]}"} ${THEN[@]+"${THEN[@]}"}; do wait_until_below "$JOBS"; start_suite "$i"; done
+for i in ${ALONE[@]+"${ALONE[@]}"}; do wait_until_below 1; start_suite "$i"; done
+wait_until_below 1
+TOOK=$(( $(date +%s) - BEGAN ))
+
+i=0
+while [ "$i" -lt "$TOTAL" ]; do
+  name="${NAMES[$i]}"
+  result_of "$i"
+  if [ "$rc" = 0 ]; then verdict="PASS"
   else
-    rc=$?; FAILED=$((FAILED + 1))
-    if [ "$rc" -ge 124 ]; then verdict="TIMEOUT(${secs}s)"; else verdict="FAIL(rc=$rc)"; fi
+    FAILED=$((FAILED + 1))
+    if [ "$rc" != none ] && [ "$rc" -ge 124 ]; then verdict="TIMEOUT(${LIMITS[$i]}s)"; else verdict="FAIL(rc=$rc)"; fi
   fi
-  dur=$(( $(date +%s) - start ))
   # A check a suite skipped (#361). Suites announce one with a line that starts with SKIP,
   # after optional indentation or a list dash, e.g. the live schema check of
   # blocked-by-mutation without IDD_LIVE_GH=1. The log of a passing suite is never shown,
@@ -129,10 +220,8 @@ for t in "$TESTS_DIR"/*/test.sh; do
   note=""
   [ "$nskip" -gt 0 ] && note="  ($nskip skipped)"
   ROWS+=("$(printf '%-32s %-14s %3ss%s' "$name" "$verdict" "$dur" "$note")")
-  # surface the tail of failing suites immediately (CI log ergonomics)
-  [ "$rc" -ne 0 ] && { echo "── $name output tail ──"; tail -15 "$LOG_DIR/$name.log"; echo; }
+  i=$((i + 1))
 done
-shopt -u nullglob
 
 echo "══════ run-all-tests summary ══════"
 printf '%s\n' "${ROWS[@]:-"(no suites found)"}"
@@ -143,11 +232,12 @@ fi
 echo "───────────────────────────────────"
 echo "suites: $TOTAL, failed: $FAILED"
 [ "$LEFT_OUT" -eq 0 ] || echo "IDD_TEST_BIN: $LEFT_OUT other suites have no Swift version to run and did not run"
+[ "$JOBS" -eq 1 ] || echo "jobs: up to $JOBS suites at the same time, ${#ALONE[@]} of them alone; $TOOK s from start to end"
 [ "$SHARD_N" -eq 1 ] || echo "shard $SHARD_K/$SHARD_N: $TOTAL of $INDEX suites ran here"
 # The logs are kept when something failed, which is when they are read; a run where every
 # suite passed removes its own directory, so repeated runs do not pile directories up.
 if [ "$TOTAL" -gt 0 ] && [ "$FAILED" -eq 0 ]; then
-  rm -f "$LOG_DIR"/*.log 2>/dev/null; rmdir "$LOG_DIR" 2>/dev/null
+  rm -f "$LOG_DIR"/*.log "$LOG_DIR"/*.rc 2>/dev/null; rmdir "$LOG_DIR" 2>/dev/null
   echo "logs: removed (every suite passed)"
 else
   echo "logs: $LOG_DIR"
