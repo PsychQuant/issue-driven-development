@@ -152,14 +152,29 @@ def mark(row, commits, left=()):
 
 
 def dropped(last, rows):
-    """The rows of the round `last` that its fix plan left `not fixed` and that no Blocking or In-scope fix row of the new
-    report, `rows`, holds (#894). Without them the new report would count nothing to fix, the run would merge, and nobody
-    would file them. Compared by letters and digits: the text may stand among other words."""
+    """The rows of the round `last` that its fix plan left `not fixed` and that have no Blocking or In-scope fix row of their
+    own in the new report, `rows` (#894). Without them the new report would count nothing to fix, the run would merge, and
+    nobody would file them. Compared by letters and digits: the text may stand among other words. One row of the report
+    stands for one row that was left; a row is missing only when no way to give them out leaves it one."""
     def plain(text):
         return re.sub(r"\W+", "", text).casefold()
     now, left = [plain(r["finding"]) for r in rows if r["action"] in ("Blocking", "In-scope fix")], last.get("left") or {}
-    return [x for x in last["rows"] if mark(x, (), left) == "not fixed" and plain(x["finding"])
-            and not any(plain(x["finding"]) in text for text in now)]
+    kept = [x for x in last["rows"] if mark(x, (), left) == "not fixed" and plain(x["finding"])]
+    owner = {}   # a row of the report → the row that was left which it holds
+    for k, x in enumerate(kept):   # first the rows that are there word for word: when one has to be missing, it is another
+        j = next((j for j, text in enumerate(now) if j not in owner and text == plain(x["finding"])), None)
+        if j is not None:
+            owner[j] = k
+
+    def give(k, tried):   # an augmenting path: a row of the report changes hands when its owner can take another
+        for j, text in enumerate(now):
+            if j not in tried and plain(kept[k]["finding"]) in text:
+                tried.add(j)
+                if j not in owner or give(owner[j], tried):
+                    owner[j] = k
+                    return True
+        return False
+    return [x for k, x in enumerate(kept) if k not in owner.values() and not give(k, set())]
 
 
 def cut(text, limit):

@@ -76,7 +76,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `**Not fixed**: row <n>, <reason>`, one row a line. A LOW, INFO or P3 In-scope fix is then marked `not fixed`, with the
   reason, and a reviewer does not report it again unless the reason does not hold; a Blocking row or a higher one is marked
   `open` and is still reported. The coordinator copies a `not fixed` row into the new report, and `check` refuses a report
-  without it, so that it still counts and `/idd-all` still files it. Change `idd-894-not-fixed`.
+  in which such a row has no row of its own, so that it still counts and `/idd-all` still files it. Change `idd-894-not-fixed`.
 
 ## [7.1.0] - 2026-12-23
 

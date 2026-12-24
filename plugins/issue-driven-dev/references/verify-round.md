@@ -33,7 +33,7 @@
 - 只算審過的 head 是目前 head 的祖先、而且還沒有在 base 裡的報告。審別的做法、或審的 commit 已經不存在的報告，在這裡不算已定。同一個 head 有兩份時用後面那一份；審的就是目前 head 的不算之前的輪。
 - 每一列標四種之一：`fix claimed`（Blocking 或 In-scope fix，而且那一輪之後有 commit：是待核對的主張，沒修好要再報）、`not fixed`（LOW、INFO 或 P3 的 In-scope fix，修正輪的 plan 寫明沒有修與原因：除非原因不成立，reviewer 不必再報，由 coordinator 抄進新的報告，#894）、`left out of this issue`（LOW 或 MEDIUM 的 Follow-up）、`open`（其餘全部，包括 `Rejected`、嚴重的 Follow-up、沒有後續 commit 的）。`Rejected` 是寫程式的同一個 coordinator 判的，不能當成已定。
 - `not fixed` 從修正輪 plan 的 `**Not fixed**: row <n>, <原因>` 讀，寫法見 [`fix-rounds.md`](fix-rounds.md)。引用與 code block 裡的不算。plan 說的是它之前最近的那一份報告；那一份報告不算之前的輪時，那則 plan 也不改變任何標記。同一份報告有兩則 plan 時，以後面那一則為準。Blocking 與高於 LOW 的 In-scope fix 寫了這一行，標記是 `open`：它們擋得住合併，不能因為 plan 的一句話就不再被報。讀不出列號、沒有原因、或用刪除線劃掉的行不改變標記。
-- 前一輪標成 `not fixed` 的每一列，coordinator 抄進這一輪報告的 Findings 表：等級與 Action 不變，列號重編。reviewer 不再報它，不抄的話這一列就從報告消失：`in_scope` 少算，`exhaustive-all` 會以為全部修完而合併，其他情況 `/idd-all` 也不會替它開 follow-up issue。`check` 會擋下少了這種列的報告；有一列 Blocking 或 In-scope fix 的 Finding 含有原來那一列的文字就算有。GitHub 沒有渲染報告時不查這一項。
+- 前一輪標成 `not fixed` 的每一列，coordinator 抄進這一輪報告的 Findings 表：等級與 Action 不變，列號重編。reviewer 不再報它，不抄的話這一列就從報告消失：`in_scope` 少算，`exhaustive-all` 會以為全部修完而合併，其他情況 `/idd-all` 也不會替它開 follow-up issue。`check` 會擋下少了這種列的報告；有一列 Blocking 或 In-scope fix 的 Finding 含有原來那一列的文字就算有；新報告的一列只抵一列，兩列文字相同、或一列的文字包含另一列時，也各要有自己的一列。GitHub 沒有渲染報告時不查這一項。
 - 讀不到時以 3 結束：這一輪照跑，reviewer 沒有清單，報告寫 `Convergence: not checked`。
 
 ## 額度用完時（#629、#634）

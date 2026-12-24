@@ -364,6 +364,23 @@ assert_exit "with the row, under a new number: posted" 0 "$RC"; assert_grep "…
 next_report '**FAIL** — 1 blocking, 0 in-scope fix, 0 follow-up' '| 1 | HIGH | worse now: the `help` text \| says so | logic | Blocking |'
 refute_grep "a reviewer reported it as worse: the same row holds it" "left as it is" "$ERR"
 
+# one row of the report stands for one row that was left, also when the text of one is part of another's
+lost() { # name, the rows named as missing, the rows of round 1 (`;` between them), those of the new report
+  assert_eq "$1" "$2" "$(python3 - "$PLUGIN/scripts/lib" "$3" "$4" <<'PY'
+import sys; sys.path.insert(0, sys.argv[1]); import verifyhistory as v
+last, now = ([{"row": str(n), "severity": "LOW", "action": "In-scope fix", "finding": t} for n, t in enumerate(a.split(";"), 1)]
+             for a in sys.argv[2:])
+print(" ".join(x["row"] for x in v.dropped({"rows": last, "left": {x["row"]: "why" for x in last}}, now)))
+PY
+)"; }
+FOUR="README.md:12 typo;docs/README.md:12 typo;unused import;unused import"
+lost "two of four rows are in the report: the other two are named" "1 4" "$FOUR" "docs/README.md:12 typo;unused import"
+lost "all four are" "" "$FOUR" "unused import;docs/README.md:12 typo;unused import;README.md:12 typo"
+lost "… with other words around them" "" "$FOUR" "docs/README.md:12 typo (row 2);README.md:12 typo (row 1);unused import (row 4);unused import (row 3)"
+lost "a row that fits two is given to the one that has no other" "" "typo;typo in b" "typo in b, still;typo in a"
+lost "… in the other order too" "" "typo in b;typo" "typo in b, still;typo in a"
+lost "the one with its own words is the one that is there" "1" "typo;typo in b" "typo in b"
+
 assert_grep "the step that merges the findings says who copies the row" '都抄進這一輪的 Findings 表' "$(sed -n '/^### Step 3: /,/^### Step 3.5/p' "$V")"
 
 # a file the change deleted is not at the reviewed commit
