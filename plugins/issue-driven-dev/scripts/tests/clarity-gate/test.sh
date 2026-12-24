@@ -322,14 +322,15 @@ awk '/^```bash$/ { buf = ""; on = 1; next }
      on { buf = buf $0 "\n" }' "$DIAGNOSE" > "$TMP/block.sh"
 require "G1 the block was found" test -s "$TMP/block.sh"
 G_SAFE=1
-[ "$(grep -c . "$TMP/block.sh")" -le 8 ] || G_SAFE=0
-if grep -qE '(^|[^[:alnum:]_])(git|rm|curl|eval)([^[:alnum:]_]|$)' "$TMP/block.sh"; then G_SAFE=0; fi
-assert_eq "G2 the block is short and runs only gh and the reader (safe to run)" "1" "$G_SAFE"
+[ "$(grep -c . "$TMP/block.sh")" -le 16 ] || G_SAFE=0
+if sed 's/git rev-parse --show-toplevel//' "$TMP/block.sh" | grep -qE '(^|[^[:alnum:]_])(git|rm|curl|eval)([^[:alnum:]_]|$)'; then G_SAFE=0; fi
+assert_eq "G2 the block is short and runs only gh, the name of the folder and the readers (safe to run)" "1" "$G_SAFE"
 if [ "$G_SAFE" = 1 ]; then
   { printf '%s\n' 'gh() { [ -f "$GH_BODY" ] || { echo "gh: boom" >&2; return 1; }; cat "$GH_BODY"; }'; sed -e "s|'<N>'|'42'|" -e "s|'<OWNER/REPO>'|'o/r'|" "$TMP/block.sh"; } > "$TMP/step05.sh"
   step() { # body file (missing → gh fails) → $OUT (both streams), $RC
     # #414: the block carries its own values; the placeholders are filled in above, nothing comes from the environment
-    OUT=$(GH_BODY="$1" CLAUDE_PLUGIN_ROOT="$PLUGIN" bash "$TMP/step05.sh" 2>&1); RC=$?; }
+    # Nobody is there to ask: the cases with a person are in the suite clarity-rows (#422).
+    OUT=$(GH_BODY="$1" IDD_ALL_UNATTENDED=1 CLAUDE_PLUGIN_ROOT="$PLUGIN" bash "$TMP/step05.sh" 2>&1); RC=$?; }
   step "$TMP/absent"
   assert_exit "G3 a failed read → the step stops" 1 "$RC"
   assert_grep "G4 … and says the gate was not evaluated" "the Clarity Surface gate was not evaluated" "$OUT"

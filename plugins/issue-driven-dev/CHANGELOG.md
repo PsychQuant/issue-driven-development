@@ -24,6 +24,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `run-all-tests.sh` runs only those suites, and CI does so on every pull request. The new target `IDDSystem` has what
   the next programs need: another program with a limit, files, paths and JSON as in Python, and the rule for comment
   authors. Change `idd-744-spec-change-swift`.
+- **The open questions of an issue are asked in an option box, not answered by typing commands (#422).** With a person
+  present, `/idd-clarify` asks every unanswered `### Clarity Surface` row right after its scan, also when `/idd-issue`
+  runs it on the issue it just made, and `/idd-diagnose` asks before it refuses: one question for each row, at most four
+  a round, each with a choice `later`. `later` leaves the row unanswered, and `/idd-diagnose` still refuses while one is
+  left: its gate judges the issue again after the answers are written. All answers are written at once by the new
+  `scripts/clarity-rows.py`, or none when a row changed in the meantime. `--status` stays for scripts; it may now be given
+  several times (only the last one counted before), and it reaches the rows of a second scan. Unattended runs, and issues in a
+  repository you cannot write to, are as before. An agent that runs `/idd-diagnose` for somebody else has to set the
+  unattended signal; otherwise nobody answers and it stops (`references/unattended-contract.md`). Change
+  `idd-422-ask-unanswered-rows`.
 
 ### Fixed
 

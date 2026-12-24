@@ -23,7 +23,7 @@ trap 'rm -rf "$TMP"' EXIT
 # A stand-in plugin root: the real shape check and reader, a lookup that answers "clear" for every issue.
 ROOT="$TMP/root"; mkdir -p "$ROOT/scripts/lib" "$TMP/work"
 cp "$PLUGIN/scripts/block-values.py" "$PLUGIN/scripts/clarity-gate.py" "$ROOT/scripts/"
-cp "$PLUGIN/scripts/lib/clarity.py" "$ROOT/scripts/lib/"
+cp "$PLUGIN/scripts/lib/clarity.py" "$PLUGIN/scripts/lib/unattended-state.sh" "$ROOT/scripts/lib/"
 cat > "$ROOT/scripts/check-existing-work.sh" <<'STUB'
 #!/usr/bin/env bash
 # args: --cwd DIR REPO N…  → {"issues":{"N":{"verdict":"clear","reason":"stub DIR REPO"}}}

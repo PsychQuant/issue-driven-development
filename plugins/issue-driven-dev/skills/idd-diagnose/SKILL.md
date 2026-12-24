@@ -62,7 +62,7 @@ Aggregate report 在最後輸出（每個 issue 的 complexity 判定 + comment 
 
 ```
 TaskCreate(name="read_issue", description="gh issue view #NNN 讀 title/body/labels/comments；跑 Step 1 的 Type 訊號區塊（#385）與本文 meeting 的採信判斷，照印出的 RESOLVED 決定 `### Type`")
-TaskCreate(name="clarity_gate_check", description="Step 0.5 (v2.71.0+, #135): grep issue body for ### Clarity Surface unresolved rows; refuse if any per IC clarity axis hard-refuse rule (类比 PR Gate Check / idd-all-chain #119); backward compat: silent proceed if block absent (legacy pre-v2.71.0 issue)")
+TaskCreate(name="clarity_gate_check", description="Step 0.5 (v2.71.0+, #135): read the issue body for ### Clarity Surface unresolved rows; with a person present ask them first (AskUserQuestion, references/clarity-questions.md, #422), refuse if any is left per IC clarity axis hard-refuse rule (类比 PR Gate Check / idd-all-chain #119); backward compat: silent proceed if block absent (legacy pre-v2.71.0 issue)")
 TaskCreate(name="existing_work", description="Step 1.6 (#366): 呼叫 scripts/check-existing-work.sh，把證據寫進 Diagnosis 的 `### Existing work`（含 unknown 與 (none)）;只報告，任何 verdict 都不停止")
 TaskCreate(name="download_attachments", description="偵測 issue body/comments 的 attachment URL 全部下載到 .claude/.idd/attachments/issue-NNN/,寫 _manifest.json,parse(MCP-first: che-word-mcp / che-pdf-mcp / Read for images)。依 rules/process-attachments.md。忽略附件 = 忽略來源,違反鐵律。")
 TaskCreate(name="diagnose_by_type", description="依 issue type 做診斷: bug→RCA / feature→需求分析 / refactor→現狀分析 / docs→敘述性審查 / meeting→Phase A/B/C 審議 Strategy（見 Step 3 meeting-adapted Diagnosis）")
@@ -111,8 +111,31 @@ python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" repo=
 # Read the issue body. A read that fails is not "no block": the step stops (#322).
 BODY=$(gh issue view "$NUMBER" --repo "$GITHUB_REPO" --json body --jq '.body') \
   || { echo "✗ Step 0.5: could not read issue #$NUMBER — the Clarity Surface gate was not evaluated" >&2; exit 1; }
-# The reader prints one `clarity #N: VERDICT=…` line and exits 1 on refuse, with the reason on stderr.
-printf '%s\n' "$BODY" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/clarity-gate.py" --issue "$NUMBER" || exit 1
+. "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh"
+if is_unattended "$(git rev-parse --show-toplevel 2>/dev/null || pwd)" \
+   || [ "$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/target-place.py" access --repo "$GITHUB_REPO")" != write ]; then
+  # Nobody to ask, or nowhere to write an answer. The reader prints one `clarity #N: VERDICT=…` line and exits 1 on refuse.
+  printf '%s\n' "$BODY" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/clarity-gate.py" --issue "$NUMBER" || exit 1
+else
+  # A person is here (#422): the same reader's verdict, but where it would refuse, the rows to ask now, with exit 10.
+  printf '%s\n' "$BODY" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/clarity-rows.py" list --issue "$NUMBER" || exit $?
+fi
+```
+
+**只有結束碼 0 才往下走。** 結束碼 1 是拒絕，停在這裡。**結束碼 10 是還沒有判定，不是通過**：現在就照 [`references/clarity-questions.md`](../../references/clarity-questions.md) 用 `AskUserQuestion` 問印出的每一列，每列一題、每輪最多 4 題、每題都有「稍後」；不把列抄成散文請使用者打字，也不改請他自己打 `--status` 指令。沒有人回答的列記成「稍後」。答案檔寫好之後跑下面這一段：它一次寫回，再用同一個閘門判一次，還有未回答的列（包含選「稍後」的）就以 1 結束，不 diagnose。呼叫者帶了 `UNATTENDED MODE` directive 時不問，結束碼 10 就當作拒絕。
+
+```bash
+NUMBER='<N>'; GITHUB_REPO='<OWNER/REPO>'; ANSWERS='<FILE>'; SCRUB_LEVEL='<SCRUB>'   # 區塊自己帶值（#414）；等級依 rules/privacy-scrubbing.md
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" repo="$GITHUB_REPO" file="$ANSWERS" scrub="$SCRUB_LEVEL" || exit 1
+abort() { printf 'ABORT: Step 0.5: %s; the answers are still in %s\n' "${1}" "$ANSWERS" >&2; exit 1; }
+BODY=$(gh api "repos/$GITHUB_REPO/issues/$NUMBER" --jq '.body // ""') || abort "could not read issue #$NUMBER"
+NEW_BODY=$(printf '%s' "$BODY" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/clarity-rows.py" apply --answers "$ANSWERS") || abort "no answer was written"
+if [ "$NEW_BODY" != "$BODY" ]; then   # 全部選「稍後」時沒有東西要寫
+  [ "$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/target-place.py" access --repo "$GITHUB_REPO")" = write ] || abort "no write access to $GITHUB_REPO"
+  bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit "$NUMBER" --repo "$GITHUB_REPO" --body "$NEW_BODY" --scrub-attested "$SCRUB_LEVEL" \
+    || abort "gh-egress.sh edit did not write them (see above)"
+fi
+printf '%s\n' "$NEW_BODY" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/clarity-gate.py" --issue "$NUMBER" || exit 1
 ```
 
 讀取規則都在 `scripts/clarity-gate.py`（檔頭有完整說明），這裡只列會影響判定的幾條：
@@ -125,6 +148,7 @@ printf '%s\n' "$BODY" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/clarity-gate.p
 
 | Body state | Step 0.5 action |
 |---|---|
+| Any of the REFUSE rows below, a person present and write access to the repo (#422) | ASK first (exit 10), write the answers back, judge again; REFUSE when a row is still unanswered |
 | Has block with ≥1 `surfaced` row | REFUSE + actionable message |
 | Has block with ≥1 `deferred` row (no reason / legacy reason / non-registry-cited reason) | REFUSE + retry hint message (clarify-failed / manual defer cases) |
 | Has block with ≥1 `deferred` row reason = `unattended-auto-Step-4.6-deferred` (v2.74.0+, #137) | PROCEED-with-warn (emit audit line to stderr; `/idd-all` Phase 6 Action items section surfaces for human review) |
@@ -138,13 +162,14 @@ printf '%s\n' "$BODY" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/clarity-gate.p
 - 同 `idd-all-chain` #119 reasoning:「fail-fast 強制 explicit choice,消除 silent partial-success」
 - Warn-continue 會讓 `### Clarity Surface` annotation 被 silently ignored = 整個 `/idd-clarify` skill 沒用,違反 codify 初衷
 - Dismiss 是 1-step 操作(`/idd-clarify #N --status dismissed=<idx>,<reason>`),refuse + easy-dismiss 等價於 explicit choice — 不擾人
+- 有人在場時「先問」（#422）不改這個方向：沒有回答、選「稍後」、問不了，閘門照樣拒絕
 
 **Unattended mode contract (v2.74.0+, #137)**:
 
 `#137` 收斂為 Option D — reuse existing `deferred` enum + registry-cited reason literal `unattended-auto-Step-4.6-deferred`(see `rules/append-vs-modify.md` § Reason pattern registry)。
 
 - `/idd-clarify` Step 4.8.A unattended detection → 寫 `deferred` rows with reason literal
-- `/idd-diagnose` Step 0.5 gate(本 step)→ per-row reason scan,registry-cited → PROCEED-with-warn,non-registry → REFUSE(legacy backward-compat 保留)
+- `/idd-diagnose` Step 0.5 gate(本 step)→ 不問（#422 的發問只在有人在場時）;per-row reason scan,registry-cited → PROCEED-with-warn,non-registry → REFUSE(legacy backward-compat 保留)
 - `/idd-all` Phase 6 final report → surface auto-deferred rows 到「Action items」section(per #137 Strategy)
 
 完整 lifecycle 見 #137 closing summary;reason literal 集中 source 在 [Reason pattern registry](../../rules/append-vs-modify.md#reason-pattern-registry)。
