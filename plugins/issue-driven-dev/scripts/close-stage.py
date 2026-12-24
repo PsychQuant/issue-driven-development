@@ -774,33 +774,42 @@ def init_by_place(a, cwd, n, root):
     return write_record(a, cwd, root)
 
 
+def earlier_result_stays(cwd, n, token):
+    """Why init may not replace the run of issue n and the result of an earlier close stage at --cwd, or "" (#761: one
+    rule for the two looks of write_record)."""
+    kind = result_kind(cwd, n)[0]
+    if kind == "merged" and not removable(cwd, n, token):
+        return (f"close-stage: init writes no run state: #{n} was merged and its close was answered to another "
+                f"session, which closes it; its run and its result are kept for that session — run close-stage.py settle-merge "
+                f"here, which hands the close to the session that took the run over, or says whose it is; when that session "
+                f"has ended and #{n} is still open, run /idd-close #{n}")
+    if push_left_open(cwd, n):
+        return (f"close-stage: init writes no run state: a push of #{n} was started here and it is not known whether it "
+                "landed; its run and its result are kept — run close-stage.py run here (with the token of the rest run while it "
+                "goes on, without one after it ended), which reads origin and settles it")
+    if kind in ("pending", "unreadable"):
+        return (f"close-stage: init writes no run state: the result here may record a merge of #{n} "
+                f"(merge-unconfirmed, or a result that cannot be read), and the run it goes with is kept with it — settle it "
+                f"first: run close-stage.py settle-merge here (with the token of the rest run while that run goes on, without one "
+                f"after it ended), which reads the pull request; then init again")
+    return ""
+
+
 def write_record(a, cwd, root):
     """Write the run of the issue that init records, and remove the result of an earlier close stage. A result that
     may not be removed — one that may record a merge (pending, unreadable), or a merge answered to another session —
     keeps the run of the issue it goes with too, and init writes nothing and exits 3 (r16 #8, r17 #2): the two are
-    kept together until `run` settles the merge, or the session it was answered to closes the issue."""
+    kept together until `run` settles the merge, or the session it was answered to closes the issue. Asked twice, before
+    init takes the lock of the issue and under it, where the run is written and the result removed (#761); the second
+    answer is the one that counts."""
     try:
         spath, rpath = state_path(cwd, a["--issue"]), result_path(cwd, a["--issue"])
     except Stop as exc:
         print(f"close-stage: {exc}", file=sys.stderr)
         return 3
-    kind = result_kind(cwd, a["--issue"])[0]
-    if kind == "merged" and not removable(cwd, a["--issue"], a.get("--rest-token")):
-        print(f"close-stage: init writes no run state: #{a['--issue']} was merged and its close was answered to another "
-              f"session, which closes it; its run and its result are kept for that session — run close-stage.py settle-merge "
-              f"here, which hands the close to the session that took the run over, or says whose it is; when that session "
-              f"has ended and #{a['--issue']} is still open, run /idd-close #{a['--issue']}", file=sys.stderr)
-        return 3
-    if push_left_open(cwd, a["--issue"]):
-        print(f"close-stage: init writes no run state: a push of #{a['--issue']} was started here and it is not known whether it "
-              "landed; its run and its result are kept — run close-stage.py run here (with the token of the rest run while it "
-              "goes on, without one after it ended), which reads origin and settles it", file=sys.stderr)
-        return 3
-    if kind in ("pending", "unreadable"):
-        print(f"close-stage: init writes no run state: the result here may record a merge of #{a['--issue']} "
-              f"(merge-unconfirmed, or a result that cannot be read), and the run it goes with is kept with it — settle it "
-              f"first: run close-stage.py settle-merge here (with the token of the rest run while that run goes on, without one "
-              f"after it ended), which reads the pull request; then init again", file=sys.stderr)
+    held_back = earlier_result_stays(cwd, a["--issue"], a.get("--rest-token"))
+    if held_back:
+        print(held_back, file=sys.stderr)
         return 3
     state = {
         "repo": a["--repo"], "issue": int(a["--issue"]), "path": a["--path"],
@@ -824,14 +833,18 @@ def write_record(a, cwd, root):
     try:
         make_state_dir(cwd)   # inside: a folder that cannot be made is a run state that was not written (#620)
         with state_lock(cwd, a["--issue"]):
+            held_back = earlier_result_stays(cwd, a["--issue"], a.get("--rest-token"))
+            if held_back:   # #761: written since the look above, by the close stage of the run that is there
+                print(held_back, file=sys.stderr)
+                return 3
             write_state(cwd, a["--issue"], state)
+            if os.path.lexists(rpath):
+                os.unlink(rpath)
             if os.path.lexists(os.path.join(state_dir(cwd), f"idd-all-gate-{a['--issue']}.json")):
                 invalidate_gate_answer(cwd, a["--issue"])   # #639: it is of the run this one replaces
     except (Stop, OSError) as exc:
         print(f"close-stage: init failed: {exc}", file=sys.stderr)
         return 3
-    if os.path.exists(rpath) and removable(cwd, a["--issue"], a.get("--rest-token")):
-        os.unlink(rpath)
     if cloudsession.is_cloud() and a["--review"] == "no":   # #416: whatever the caller passed, so that a lost flag cannot merge
         print("close-stage: cloud session — the run is recorded as with --review: it stops at verified and never merges or "
               "closes", file=sys.stderr)

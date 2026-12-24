@@ -3430,6 +3430,30 @@ assert_eq "reset, a merge started after its first look: the result is kept" "Tru
 assert_true "reset, a merge started after its first look: and the run it goes with" '[ -f "$C/.claude/.idd/state/idd-all-run-7.json" ]'
 assert_grep "reset, a merge started after its first look: says why" "the result may record a merge" "$(cat "$S/err")"
 
+# init: its first look finds a stop without a merge call; the close stage of the run it would replace writes that a merge
+# may have happened after init asked for the lock and before it has it. init looks again under the lock
+merged_run init-looks-again
+python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["status"]="stopped"; d["reason"]="CI failed"; json.dump(d, open(p,"w"))' "$RESULT"
+printf '{"old": true}\n' > "$C/.claude/.idd/state/idd-all-gate-7.json"; RID=$(state_val 'st["run_id"]')
+IL=$(python3 - "$CS" "$C" "$REPO" "$N" "$HERE" 2> "$S/err" <<'PY'
+import contextlib, importlib.util, io, sys
+cs, cwd, repo, n, here = sys.argv[1:]
+sys.dont_write_bytecode = True; sys.path.insert(0, here); import lock_holder
+spec = importlib.util.spec_from_file_location("cs", cs); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+out = io.StringIO()
+with lock_holder.held(m, cwd, n, change={"merge_attempted": True}, into=m.result_path(cwd, n)) as seen, contextlib.redirect_stdout(out):
+    rc = m.cmd_init(["--cwd", cwd, "--repo", repo, "--issue", n, "--path", "PR", "--requested-path", "PR", "--interaction", "unattended",
+                     "--branch", "idd/7-x", "--default", "main", "--review", "no", "--in-chain", "no", "--stop", "none",
+                     "--merged-branch", "delete", "--rest-root", "none", "--rest-token", "none"])
+print(*seen, rc, repr(out.getvalue()))
+PY
+)
+assert_eq "init, a merge started after its first look: exit 3, and it prints no run_id" "waited 3 ''" "$IL"
+assert_eq "init, a merge started after its first look: the result is kept" "True" "$(field merge_attempted < "$RESULT" 2>/dev/null)"
+assert_eq "init, a merge started after its first look: and the run it goes with, with the gate's answer" "$RID yes" \
+  "$(state_val 'st["run_id"]') $([ -e "$C/.claude/.idd/state/idd-all-gate-7.json" ] && echo yes || echo no)"
+assert_grep "init, a merge started after its first look: says why" "may record a merge of #7" "$(cat "$S/err")"
+
 # delete-branch: the lock of the issue is held from before its first write until another command has written a result there
 merged_run db-result-under-lock; land_squash
 cat > "$S/holder.py" <<'PY'

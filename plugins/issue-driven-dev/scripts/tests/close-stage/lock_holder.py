@@ -9,8 +9,8 @@ order. A writer that does not take the lock never asks, whatever the load is.
   seen == ["waited"]    it asked for the lock while the child held it, and got it after the child had let go
   seen == []            it never asked
 
-change={"run_id": "x"}: the child writes these keys into the run state right before it lets go, that is after the call
-asked for the lock and before it has it.
+change={"run_id": "x"}: the child writes these keys into the run state, or into the JSON file `into` when one is given,
+right before it lets go, that is after the call asked for the lock and before it has it.
 """
 import contextlib
 import fcntl
@@ -35,11 +35,11 @@ def wait_for(path):
 
 
 @contextlib.contextmanager
-def held(m, cwd, n, change=None):
+def held(m, cwd, n, change=None, into=None):
     d = tempfile.mkdtemp(prefix="lock-holder-")
     asked, let_go = os.path.join(d, "asked"), os.path.join(d, "let-go")
-    child = subprocess.Popen([sys.executable, os.path.abspath(__file__), m.lock_path(cwd, n), d, m.state_path(cwd, n),
-                              json.dumps(change or {})])
+    child = subprocess.Popen([sys.executable, os.path.abspath(__file__), m.lock_path(cwd, n), d,
+                              into or m.state_path(cwd, n), json.dumps(change or {})])
     seen, real = [], fcntl.flock
 
     def flock(fd, op):
@@ -61,16 +61,16 @@ def held(m, cwd, n, change=None):
         shutil.rmtree(d, ignore_errors=True)
 
 
-def main(lock, d, state, change):
+def main(lock, d, into, change):
     fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)
     fcntl.flock(fd, fcntl.LOCK_EX)
     open(os.path.join(d, "held"), "w").close()
     wait_for(os.path.join(d, "asked"))
     if json.loads(change):
-        with open(state, encoding="utf-8") as fh:
+        with open(into, encoding="utf-8") as fh:
             st = json.load(fh)
         st.update(json.loads(change))
-        with open(state, "w", encoding="utf-8") as fh:
+        with open(into, "w", encoding="utf-8") as fh:
             json.dump(st, fh)
     open(os.path.join(d, "let-go"), "w").close()   # and the lock goes with this process
 
