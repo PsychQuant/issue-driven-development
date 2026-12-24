@@ -523,6 +523,7 @@ stopcase "Phase 4.5, the gate cannot run" 'GATE_RECORD=' cierror
 stopcase "Phase 5, the issue became a meeting" 'PRC_DIR=' meeting
 stopcase "Phase 5, the comments cannot be read" 'PRC_DIR=' comments
 stopcase "the meeting unwind, with its manifest commit" 'UW_TYPE=' unwind
+assert_eq "… and the clone is back on main" main "$(git branch --show-current)"
 # #904: the unwind warns of what the clean check of the next run stops at, and of nothing else
 unwindleft() { # shell code that makes the tree → runs the unwind of a meeting on its empty branch
   DIAG_WAS="$DIAG"; DIAG="$MEETING"; new "left-$1"; DIAG="$DIAG_WAS"; : > .git/info/exclude; git checkout -q -b idd/7-x; eval "$2"
@@ -531,7 +532,6 @@ unwindleft "only an untracked local.json" :; refute_grep "… says nothing about
 unwindleft "another untracked file" 'echo x > note.txt'; assert_grep "… warns" "not clean after the meeting unwind" "$OUT"
 assert_grep "… naming the file" "?? note.txt" "$OUT"; refute_grep "… and not local.json" "local.json" "$OUT"
 unwindleft "attachments of another issue" 'mkdir -p .claude/.idd/attachments/issue-8; echo "{}" > .claude/.idd/attachments/issue-8/_manifest.json'; refute_grep "… says nothing about them" "not clean" "$OUT"
-assert_eq "… and the clone is back on main" main "$(git branch --show-current)"
 new notconf; git checkout -q -b idd/7-x; rm .claude/.idd/local.json; tuple PR unattended idd/7-x; step 'GATE_RECORD='
 assert_grep "Phase 4.5, local, not configured: as before" "go to Phase 6" "$OUT"
 KC="$PLUGIN/scripts/keep-commits.sh"
