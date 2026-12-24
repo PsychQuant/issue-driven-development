@@ -48,6 +48,14 @@ public enum Program {
 
     /// Call this once, before anything else.
     public static func prepare() {
+        // A file that is opened gets the lowest number that is free. If the caller closed one of the first three, a pipe
+        // or a file would take its place. Nothing can be written to this one, so `print` still fails.
+        while true {
+            let file = open("/dev/null", O_RDONLY | O_CLOEXEC)
+            if file > STDERR_FILENO { close(file) }
+            if file < 0 || file > STDERR_FILENO { break }
+        }
+        Interrupts.prepare()
         // A write to a pipe without a reader is an error to handle, as in Python, and not the end of the process.
         signal(SIGPIPE, SIG_IGN)
         #if !canImport(Darwin)

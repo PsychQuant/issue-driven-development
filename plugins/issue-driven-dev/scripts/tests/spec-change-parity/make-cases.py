@@ -40,6 +40,8 @@ It SHALL be so as well.
 
 No executable check: a reader decides
 """
+# In a line with this many blanks a pattern that tries again from each of them would reach the limit of the Swift version.
+BLANKS = " " * 6000
 TRACE = "<!-- @trace\nsource: idd-7-x\nupdated: 2026-01-01\ncode:\n  - other.py\n-->"
 
 
@@ -90,6 +92,7 @@ case("declared-twice", *declared, files={"ic.md": MARKER + "**Spec**: change a\n
 case("declared-unknown", *declared, files={"ic.md": MARKER + "**Spec**: it's \"new\" \u2028 中\x85\t\x7f\n"})
 case("declared-not-utf8", *declared, files={"ic.md": MARKER.encode() + b"**Spec**: change \xff\n"})
 case("declared-no-file", *declared)
+case("declared-blanks", *declared, files={"ic.md": MARKER + " " * 5_000_000 + "x\n**Spec**: change idd-7-x\n"})
 case("declared-surrogate", "declared", "--file", "no\udcff file")
 
 # archived
@@ -109,6 +112,10 @@ case("links-new-and-gone", *links, commits=[
     ("a", {"openspec/specs/cap/spec.md": SPEC}),
     ("b", {"openspec/specs/cap/spec.md": SPEC.replace("Alpha", "Beta"), "openspec/specs/能力/spec.md": SPEC}),
 ])
+twice = SPEC.replace("| a | b |\n", "| a | b |\n\n#### Scenario: second\n\n- **WHEN** asked again\n\n##### Example: one\n\n| c | d |\n")
+case("links-title-twice", *links, commits=[("a", {}), ("b", {"openspec/specs/cap/spec.md": twice, **test})])
+wide = {"openspec/specs/cap/spec.md": SPEC.replace("Alpha", f"Al{BLANKS}pha")}
+case("links-blanks", *links, commits=[("a", {}), ("b", {**wide, "a.sh": f"# spec-example: cap / one{BLANKS}x\n"})])
 case("links-bad-heading", *links, commits=[("a", {}), ("b", {"openspec/specs/cap/spec.md": SPEC + "\n###Requirement x\n"})])
 case("links-not-utf8", *links, commits=[("a", {}), ("b", {"openspec/specs/cap/spec.md": SPEC.encode() + b"\xff\n"})])
 case("links-no-base", "links", "--base", "none", "--cwd", ".", commits=[("a", {"openspec/specs/cap/spec.md": SPEC})])
@@ -117,6 +124,7 @@ case("links-other-directory", *links, commits=[
 
 # ic and plan
 case("ic-newest", "ic", "--comments", "c.json", files={"c.json": comments("x", MARKER + "**Spec**: 一", MARKER + "**Spec**: 二", "y")})
+case("ic-blanks", "ic", "--comments", "c.json", files={"c.json": comments(" " * 12_000_000 + "x", MARKER + "y")})
 case("ic-none", "ic", "--comments", "c.json", files={"c.json": comments("x")})
 case("ic-not-json", "ic", "--comments", "c.json", files={"c.json": '[{"body": "a}'})
 case("ic-not-comments", "ic", "--comments", "c.json", files={"c.json": '{"a": 1}'})
@@ -146,6 +154,8 @@ meta = "openspec/changes/idd-7-x/.openspec.yaml"
 root = case("scrub-authors", "scrub-authors", "--cwd", ".", commits=[("a", {"a": "1"})], files={
     meta: "schema: x\r\ncreated_by: A Name <a@example.test>\r\n", "openspec/changes/é/.openspec.yaml": "archived_by: <a@b>"})
 os.chmod(root / meta, 0o640)
+case("scrub-authors-blanks", "scrub-authors", "--cwd", ".", commits=[("a", {})], files={
+    meta: f"created_by:{BLANKS}A{BLANKS}Name{BLANKS}<a@example.test>{BLANKS}\n"})
 case("scrub-authors-not-utf8", "scrub-authors", "--cwd", ".", commits=[("a", {})], files={meta: b"created_by: \xff <a@b>\n"})
 
 # delta-check and archive-settle
@@ -155,6 +165,8 @@ validate = {"spectra": 'case "$1" in validate) echo "a line"; exit %d ;; esac\n'
 check = ("delta-check", "--cwd", ".", "--change", "idd-7-x")
 for name, text, code in (
     ("ok", delta, 0), ("invalid", delta, 1), ("mismatch", delta.replace("Alpha", "Omega"), 0),
+    ("blanks", delta.replace("Alpha", f"Al{BLANKS}pha"), 0),
+    ("rename-blanks", f"## RENAMED Requirements{BLANKS}\n\n- FROM: a{BLANKS}b\n- TO:{BLANKS}c{BLANKS}d\n", 0),
     ("rename", "## RENAMED Requirements\n\n- FROM: `### Requirement: Alpha`\n- TO: `### Requirement: Beta`\n", 0),
     ("examples", "## ADDED Requirements\n\n### Requirement: New\n\nIt SHALL.\n\n##### Example:\n\n## Other\n", 0),
 ):
@@ -196,6 +208,8 @@ for name, active, parked in (("active", one, other), ("parked", other, one), ("n
 tasks = "- [ ] 1.1 do\n- [x] é \n* [~] c\n\n- [ ]\n"
 case("tasks", "tasks", "--cwd", ".", "--change", "idd-7-x", commits=[("a", {})],
      files={"openspec/changes/idd-7-x/tasks.md": tasks}, programs={"spectra": lists % (one, "")})
+case("tasks-blanks", "tasks", "--cwd", ".", "--change", "idd-7-x", commits=[("a", {})],
+     files={"openspec/changes/idd-7-x/tasks.md": f"- [ ] a{BLANKS}x\n- [ ]{BLANKS}\n"}, programs={"spectra": lists % (one, "")})
 case("tasks-cannot-unpark", "tasks", "--cwd", ".", "--change", "idd-7-x", commits=[("a", {})],
      programs={"spectra": lists % ("", one)})
 

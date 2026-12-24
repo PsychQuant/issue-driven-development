@@ -10,20 +10,33 @@ import Glibc
 
 enum Processes {
     /// Waits for the end of a process of ours: its exit code, or the negative number of the signal that ended it. nil
-    /// when the deadline comes first.
-    static func wait(_ process: pid_t, until deadline: Double?) -> Int32? {
+    /// when the deadline comes first. Throws `Interrupted` at a SIGINT.
+    static func wait(_ process: pid_t, until deadline: Double?) throws -> Int32? {
         var status: Int32 = 0
         var pause: UInt32 = 500
         while true {
-            let ended = uninterrupted { waitpid(process, &status, deadline == nil ? 0 : WNOHANG) }
+            let ended = uninterrupted { waitpid(process, &status, WNOHANG) }
             if ended == process { break }
             if ended < 0 { return 0 }  // somebody else took it; Python says 0 then
+            if Interrupts.isPending { throw Interrupted() }
             if let deadline, Clock.now() >= deadline { return nil }
             usleep(pause)
             pause = min(pause * 2, 50_000)
         }
         let signal = status & 0x7F
         return signal == 0 ? (status >> 8) & 0xFF : -signal
+    }
+
+    /// What Python does with a program it runs when a SIGINT comes: the program can have got the signal as well, so it
+    /// has a quarter of a second to end by itself, and what it started is left alone.
+    static func endAfterInterrupt(_ process: pid_t) {
+        let end = Clock.now() + 0.25
+        while Clock.now() < end {
+            if uninterrupted({ waitpid(process, nil, WNOHANG) }) != 0 { return }
+            usleep(5_000)
+        }
+        kill(process, SIGKILL)
+        _ = uninterrupted { waitpid(process, nil, 0) }
     }
 
     /// Ends a process of ours and everything it started, and waits for it.
@@ -43,7 +56,7 @@ enum Processes {
             next += 1
         }
         for process in all { kill(process, SIGKILL) }
-        _ = wait(process, until: nil)
+        _ = uninterrupted { waitpid(process, nil, 0) }
     }
 
     #if canImport(Darwin)

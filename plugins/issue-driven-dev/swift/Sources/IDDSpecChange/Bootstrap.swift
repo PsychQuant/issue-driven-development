@@ -69,18 +69,20 @@ enum Bootstrap {
         let dirty = try Git.dirtyPaths(top)
         let own = try shared.filter(dirty.contains).map { ($0, try Git.bytes(of: Paths.join(top, $0))) }
 
-        let result = Result {
-            try Command(
-                [try SpectraCommand.path(), "init"] + (hasSkills ? [] : ["--tools", "claude"]), in: top, limit: 300
-            ).run()
-        }
-        // The settings of Claude Code are not Spectra's to change: a spec directory does not need them.
-        if try Git.bytes(of: settings) != before {
-            if let before { try Files.write(settings, before) } else { try Files.remove(settings) }
-        }
         let run: Command.Result
         do {
-            run = try result.get()
+            run = try Interrupts.hold {
+                let result = Result {
+                    try Command(
+                        [try SpectraCommand.path(), "init"] + (hasSkills ? [] : ["--tools", "claude"]), in: top, limit: 300
+                    ).run()
+                }
+                // The settings of Claude Code are not Spectra's to change: a spec directory does not need them.
+                if try Git.bytes(of: settings) != before {
+                    if let before { try Files.write(settings, before) } else { try Files.remove(settings) }
+                }
+                return try result.get()
+            }
         } catch let failure as TimeoutFailure {
             throw Fail("`\(command) init` could not be run: \(failure.message)")
         }

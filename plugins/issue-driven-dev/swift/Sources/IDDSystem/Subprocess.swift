@@ -44,8 +44,11 @@ public struct Command: Sendable {
         }
     }
 
-    /// Runs it to its end. Throws `SystemFailure` when it cannot be started and `TimeoutFailure` at the limit.
-    public func run() throws -> Result {
+    /// Runs it to its end. Throws `SystemFailure` when it cannot be started and `TimeoutFailure` at the limit. A SIGINT
+    /// ends it, and then this program; see `Interrupts`.
+    public func run() throws -> Result { try Interrupts.hold { try runHeld() } }
+
+    private func runHeld() throws -> Result {
         let deadline = limit.map { Clock.now() + $0 }
         var pipes = try Pipes(withInput: input != nil)
         defer { pipes.closeAll() }
@@ -53,8 +56,11 @@ public struct Command: Sendable {
         pipes.closeFarEnds()
         do {
             let (output, errors) = try pipes.exchange(input ?? [], until: deadline)
-            guard let code = Processes.wait(process, until: deadline) else { throw DeadlinePassed() }
+            guard let code = try Processes.wait(process, until: deadline) else { throw DeadlinePassed() }
             return Result(code: code, output: output, errors: errors)
+        } catch let interrupted as Interrupted {
+            Processes.endAfterInterrupt(process)
+            throw interrupted
         } catch {
             Processes.killTree(process)
             if error is DeadlinePassed { throw TimeoutFailure(command: arguments, seconds: limit!) }
@@ -66,8 +72,14 @@ public struct Command: Sendable {
 
     private func start(_ pipes: Pipes) throws -> pid_t {
         let program = arguments[0]
-        if let directory, !Files.isDirectory(directory) {
-            throw SystemFailure(Files.isThere(directory) ? ENOTDIR : ENOENT, directory)
+        // The start would fail as well, and not say whether the directory or the program is the reason.
+        if let directory {
+            if directory.isEmpty { throw SystemFailure(ENOENT, directory) }
+            do {
+                _ = try Files.status(Paths.join(directory, "."))  // needs what `chdir` needs
+            } catch let failure as SystemFailure {
+                throw SystemFailure(failure.number, directory)
+            }
         }
         var values = try arguments.map { strdup(try $0.systemBytes()) } + [nil]
         defer { values.forEach { free($0) } }

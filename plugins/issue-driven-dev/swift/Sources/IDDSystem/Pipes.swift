@@ -8,11 +8,17 @@ import Glibc
 
 struct DeadlinePassed: Error {}
 
-/// A clock that no change of the time of day moves, in seconds.
+/// `time.monotonic()`: a clock that no change of the time of day moves, in seconds. It stands still while the computer
+/// sleeps, so that a command does not reach its limit then. On macOS that is not CLOCK_MONOTONIC.
 enum Clock {
     static func now() -> Double {
+        #if canImport(Darwin)
+        let clock = CLOCK_UPTIME_RAW
+        #else
+        let clock = CLOCK_MONOTONIC
+        #endif
         var time = timespec()
-        clock_gettime(CLOCK_MONOTONIC, &time)
+        clock_gettime(clock, &time)
         return Double(time.tv_sec) + Double(time.tv_nsec) / 1e9
     }
 }
@@ -78,7 +84,7 @@ struct Pipes {
         errors.closeRead()
     }
 
-    /// Writes the input and reads both outputs until all three are done.
+    /// Writes the input and reads both outputs until all three are done. Throws `Interrupted` at a SIGINT.
     mutating func exchange(_ data: [UInt8], until deadline: Double?) throws -> (output: [UInt8], errors: [UInt8]) {
         var (sent, output, errors) = (0, [UInt8](), [UInt8]())
         if let file = input?.write {
@@ -90,6 +96,7 @@ struct Pipes {
                 pollfd(fd: self.output.read, events: Int16(POLLIN), revents: 0),
                 pollfd(fd: self.errors.read, events: Int16(POLLIN), revents: 0),
                 pollfd(fd: input?.write ?? -1, events: Int16(POLLOUT), revents: 0),
+                pollfd(fd: Interrupts.sign, events: Int16(POLLIN), revents: 0),
             ]
             var wait: Int32 = -1
             if let deadline {
@@ -101,6 +108,7 @@ struct Pipes {
                 if errno == EINTR { continue }
                 throw SystemFailure(errno)
             }
+            if files[3].revents != 0 { throw Interrupted() }
             if files[0].revents != 0, try !Self.receive(self.output.read, &output) { self.output.closeRead() }
             if files[1].revents != 0, try !Self.receive(self.errors.read, &errors) { self.errors.closeRead() }
             if files[2].revents != 0 {

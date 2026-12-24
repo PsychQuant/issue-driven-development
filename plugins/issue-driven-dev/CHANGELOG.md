@@ -19,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   publishes the executables; run its `check` before a release of the plugin. Change `idd-896-swift-skeleton`.
 - **`idd spec-change`, the Swift version of `scripts/spec-change.py`, which nothing calls yet (#744).** It has all 14
   subcommands, with the same stdout, stderr, exit codes and files; where the Python version ends with a traceback, this one
-  prints its last line. The spec lists every difference. Skills, hooks and scripts still run the Python version. With
+  prints its last line. Ctrl-C during `init` puts `.claude/settings.json` back, as there. The spec lists every difference. Skills, hooks and scripts still run the Python version. With
   `IDD_TEST_BIN=<path of an idd executable>` the suites of `spec-change` run the Swift version with the same assertions,
   `run-all-tests.sh` runs only those suites, and CI does so on every pull request. The new target `IDDSystem` has what
   the next programs need: another program with a limit, files, paths and JSON as in Python, and the rule for comment

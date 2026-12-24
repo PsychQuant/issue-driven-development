@@ -80,16 +80,14 @@ struct ScrubAuthors {
 
     /// Opens every directory below changes/, so that one that cannot be read is an error.
     private func walk(_ directory: Str) throws {
-        let names: [Str]
+        let entries: [(name: Str, isDirectory: Bool)]
         do {
-            names = try Files.list(directory)
+            entries = try Files.entries(directory)
         } catch let failure as SystemFailure {
             throw Fail(
                 "cannot read \(try Paths.relative(directory, to: top)) under \(specs)/changes: \(failure.reason)")
         }
-        for path in names.map({ Paths.join(directory, $0) }) where Files.isDirectory(path) && !Files.isLink(path) {
-            try walk(path)
-        }
+        for entry in entries where entry.isDirectory { try walk(Paths.join(directory, entry.name)) }
     }
 
     /// Is every directory from changes/ down to this one a real directory, not a symlink? One that is missing is not;

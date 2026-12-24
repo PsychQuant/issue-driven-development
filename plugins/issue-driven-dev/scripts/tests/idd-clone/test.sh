@@ -11,9 +11,11 @@ PLUGIN="$(cd "$HERE/../../.." && pwd)"
 SCRIPT="$PLUGIN/scripts/idd-clone.py"
 . "$HERE/../../lib/assert-helpers.sh"
 . "$HERE/../../lib/git-fixture-helpers.sh"
+. "$PLUGIN/scripts/lib/version-under-test.sh"
 git_fixture_setup
 trap 'git_fixture_cleanup' EXIT
 WORK=$(git_fixture_mktemp) || exit 1
+RUN_ROOT="$(plugin_under_test "$PLUGIN" "$WORK")" || exit 1
 
 echo "idd-clone: the standalone clone of a second session"
 
@@ -271,8 +273,9 @@ for sh in $SHELLS; do
   step04 "$sh" 3 "$M"
   assert_eq "$sh: lock held → the session works in the clone" "$M/.claude/worktrees/clone-31" "$S04"
   assert_grep "$sh: ...and the helper's config line is shown" "config: none" "$S04_OUT"
-  SPEC_OUT="$(python3 "$PLUGIN/scripts/spec-change.py" preflight --cwd "$S04" --can-write yes 2>&1)"
-  refute_grep "$sh: ...where the spec preflight does not answer linked-worktree" "linked-worktree" "$SPEC_OUT"
+  SPEC_OUT="$(python3 "$RUN_ROOT/scripts/spec-change.py" preflight --cwd "$S04" --can-write yes 2>&1)"
+  assert_grep "$sh: ...where the spec preflight answers" '"status": "' "$SPEC_OUT"
+  refute_grep "$sh: ...and does not answer linked-worktree" "linked-worktree" "$SPEC_OUT"
   new_main; git -C "$M" remote remove origin; step04 "$sh" 3 "$M"
   assert_eq "$sh: lock held, no origin → the session stays in the main folder" "$M" "$S04"
   assert_grep "$sh: ...after a warning" "clone escalation failed" "$S04_OUT"

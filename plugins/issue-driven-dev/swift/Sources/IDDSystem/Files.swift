@@ -59,20 +59,30 @@ public enum Files {
     }
 
     /// `os.listdir(path)`, in the order of the system
-    public static func list(_ path: Str) throws -> [Str] {
+    public static func list(_ path: Str) throws -> [Str] { try entries(path).map(\.name) }
+
+    /// `os.scandir(path)`: the names, and which are directories. A link to one is none. The kind is part of the entry, so
+    /// it is known in a directory that can be listed and not entered.
+    public static func entries(_ path: Str) throws -> [(name: Str, isDirectory: Bool)] {
         guard let folder = opendir(try path.systemBytes()) else { throw SystemFailure(errno, path) }
         defer { closedir(folder) }
-        var names: [Str] = []
+        var found: [(name: Str, isDirectory: Bool)] = []
         while true {
             errno = 0
             guard let entry = readdir(folder) else {
                 if errno != 0 { throw SystemFailure(errno, path) }
-                return names
+                return found
             }
-            // The place of the field and not a copy of it: the name can be longer than the type says.
+            // The places of the fields and not a copy of the entry: the name can be longer than the type says.
             let field = UnsafeRawPointer(entry) + MemoryLayout<dirent>.offset(of: \.d_name)!
             let name = Array(UnsafeRawBufferPointer(start: field, count: strlen(field.assumingMemoryBound(to: CChar.self))))
-            if name != [0x2E] && name != [0x2E, 0x2E] { names.append(Str(fileSystem: name)) }
+            if name == [0x2E] || name == [0x2E, 0x2E] { continue }
+            let kind = (UnsafeRawPointer(entry) + MemoryLayout<dirent>.offset(of: \.d_type)!).load(as: UInt8.self)
+            let text = Str(fileSystem: name)
+            let isUnknown = kind == UInt8(DT_UNKNOWN)  // some file systems do not say it
+            let isDirectory = isUnknown
+                ? (try? status(Paths.join(path, text), followLinks: false))?.kind == .directory : kind == UInt8(DT_DIR)
+            found.append((text, isDirectory))
         }
     }
 
@@ -126,17 +136,19 @@ public enum Files {
     /// file or the new one. A hard link to the old one keeps the old content. The work is done in a file next to it whose
     /// name begins with `prefix`; it is gone when this fails.
     public static func replace(_ path: Str, with data: [UInt8], permissions: UInt32, prefix: Str) throws {
-        let (file, name) = try makeTemporary(in: Paths.directory(path), prefix: prefix)
-        do {
+        try Interrupts.hold {
+            let (file, name) = try makeTemporary(in: Paths.directory(path), prefix: prefix)
             do {
-                defer { close(file) }
-                try writeAll(file, data)
+                do {
+                    defer { close(file) }
+                    try writeAll(file, data)
+                }
+                guard chmod(try name.systemBytes(), mode_t(permissions)) == 0 else { throw SystemFailure(errno, name) }
+                guard rename(try name.systemBytes(), try path.systemBytes()) == 0 else { throw SystemFailure(errno, name) }
+            } catch {
+                try? remove(name)
+                throw error
             }
-            guard chmod(try name.systemBytes(), mode_t(permissions)) == 0 else { throw SystemFailure(errno, name) }
-            guard rename(try name.systemBytes(), try path.systemBytes()) == 0 else { throw SystemFailure(errno, name) }
-        } catch {
-            try? remove(name)
-            throw error
         }
     }
 

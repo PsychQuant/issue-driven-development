@@ -3,6 +3,7 @@
 
   make_python_text.py                write python-text.json next to this file
   make_python_text.py --check FILE   exit 1 when FILE is not what this program would write
+Both exit 1 when a pattern of REWRITTEN does not match the same as the one it stands for.
 
 The Swift tests read the JSON and ask the text layer the same questions. When a helper moves to Swift, every pattern it
 uses becomes a row here.
@@ -11,6 +12,7 @@ The JSON must not depend on the Python that runs this. CI uses 3.12, and a row b
 versions agree on it: no `\\B` on an empty text (3.14 changed it), no `\\z` (new in 3.14), no code point that Unicode 15.0
 does not have.
 """
+import itertools
 import json
 import re
 import sys
@@ -186,7 +188,8 @@ LINES = (
     "* FROM: ### Requirement: `Alpha`", "  TO: ### Requirement: Beta ", "TO: ### Requirement: Beta", "+ FROM: x", "FROM:",
     "spec_dir: docs", "spec_dir:", " spec_dir: docs", "C:x", "c:/x", "7:x", "- [ ] 1.1 do ", "  * [~]\t\u4e2d ", "- [ ] ", "- [y] a",
     "created_by: A <a@example.test>", "archived_by:\t<a@b> \t", "created_by: A <x> <a@b>", "created_by: A <a>", "by: <a@b>",
-    "created_by: A <a@b> c", "created_by: <a\u2028@b>\n",
+    "created_by: A <a@b> c", "created_by: <a\u2028@b>\n", "- [ ]  a \u3000 b\x1c ", "- [ ] a\n ", "- [ ] a\n b", "##  a \t b \t",
+    "### Requirement:  a \u3000 b \x1c", " - TO:  a  b  ", "created_by:  A  B  <a@b@c>  ", "created_by:  <x@y> \t <a@b>",
 )
 ENDS = ("", " ", " -->", "\t*/ ", " --> x", "-->*/", "\n", "\u3000", "  # a", "# a", " #", " #\n", " #a\nb")
 COMMENTS = (
@@ -214,20 +217,20 @@ SPEC_CHANGE = [
     *(("fullmatch", r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", t) for t in ("o/r", "o/r\n", "o/r/x", "o", "a.b-c_/9", "\u00e9/r")),
     ("finditer", r"\r\n|\r|\n", "a\r\nb\rc\nd\u2028e\x85f\n\r"),
     *(("match", p, t) for t in LINES for p in (
-        r"^\s*(`{3,}|~{3,})(.*)$", r"^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$", r"^#{1,6} ", r"^ {0,3}#{1,3} ",
-        r"^ {0,3}##[ \t]+(.*?)[ \t]*$", r"^ {0,3}### Requirement:\s*(.*?)\s*$", r"^ {0,3}###\s*Requirement\b",
-        r"^##### Example:(.*)$", r"^#### Scenario:(.*)$", r"^\s*No executable check:(.*)$", r"^ {0,3}\*\*Spec\*\*:(.*)$",
+        r"^\s*+(`{3,}|~{3,})(.*)$", r"^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$", r"^#{1,6} ", r"^ {0,3}#{1,3} ",
+        r"^ {0,3}##[ \t]++((?:.*[^ \t\n])?)[ \t]*$", r"^ {0,3}### Requirement:\s*+((?:.*\S)?)\s*$", r"^ {0,3}###\s*Requirement\b",
+        r"^##### Example:(.*)$", r"^#### Scenario:(.*)$", r"^\s*+No executable check:(.*)$", r"^ {0,3}\*\*Spec\*\*:(.*)$",
         r"^ {0,3}\*\*Spec plan\*\*:(.*)$", r"(?i)^(ADDED|MODIFIED|REMOVED|RENAMED) Requirements$",
-        r"^\s*(?:[-*]\s+)?(FROM|TO):\s*(.*?)\s*$", r"^###\s*Requirement:\s*", r"^[-*] FROM: ### Requirement: [^`]+$",
-        r"^\s+TO: ### Requirement: [^`]+$", r"^spec_dir:(.*)$", r"^[A-Za-z]:", r"^\s*[-*] \[[ xX~]\]\s+(\S.*?)\s*$",
-        r"^(created_by|archived_by):[ \t]*(.*?)[ \t]*<[^<>\r\n]*@[^<>\r\n]*>[ \t]*$",
+        r"^\s*+(?:[-*]\s++)?(FROM|TO):\s*+((?:.*\S)?)\s*$", r"^###\s*Requirement:\s*", r"^[-*] FROM: ### Requirement: [^`]+$",
+        r"^\s+TO: ### Requirement: [^`]+$", r"^spec_dir:(.*)$", r"^[A-Za-z]:", r"^\s*+[-*] \[[ xX~]\]\s++(\S(?:.*\S)?)\s*$",
+        r"^(created_by|archived_by):[ \t]*+((?:.*[^ \t\n])?)[ \t]*<[^<>@\r\n]*+@[^<>\r\n]*+>[ \t]*$",
     )),
-    *(("fullmatch", p, t) for t in ENDS for p in (r"\s*(?:-->|\*/)?\s*", r"\s*|\s+#.*")),
+    *(("fullmatch", p, t) for t in ENDS for p in (r"\s*+(?:-->|\*/)?\s*+", r"\s*|\s+#.*")),
     *(("match", r"[^/]+/spec\.md$", t) for t in ("cap/spec.md", "cap/spec.md\n", "a/b/spec.md", "/spec.md", "\u4e2d\n/spec.md")),
     *(("match", r"^\d{4}-\d{2}-\d{2}-", t) for t in ("2026-11-10-idd-7-x", "\u0662026-11-10-x", "2026-1-10-x", "2026-11-10")),
     *(("match", p, t) for t in COMMENTS for p in (
-        r"\s*(?:<!-- idd:comment type=implementation-complete -->|## Implementation Complete(?![A-Za-z0-9_-]))",
-        r"\s*## Implementation Plan(?=[ \t(\r\n]|$)", r"\s*## Implementation Plan \(Plan tier\)[ \t]*\r?(?:\n|$)",
+        r"\s*+(?:<!-- idd:comment type=implementation-complete -->|## Implementation Complete(?![A-Za-z0-9_-]))",
+        r"\s*+## Implementation Plan(?=[ \t(\r\n]|$)", r"\s*+## Implementation Plan \(Plan tier\)[ \t]*+\r?(?:\n|$)",
     )),
     *(("match", p, t) for t in FORMS for p in (
         r"^no behaviour change( \([a-d]\))?$", r"^proposed \(change ([a-z0-9]+(?:-[a-z0-9]+)*)\)$",
@@ -244,6 +247,50 @@ SPEC_CHANGE = [
     )),
 ]
 ROWS += SPEC_CHANGE
+
+
+# The patterns that Patterns.swift writes in another way than spec-change.py, because PCRE2 would reach its match limit in
+# a long run of blanks: (the new one, the one of Python, how each text begins, the parts a text is made of besides
+# blanks, a letter and a line end).
+REWRITTEN = (
+    (r"^\s*+(`{3,}|~{3,})(.*)$",
+     r"^\s*(`{3,}|~{3,})(.*)$", "", ("`", "`" * 3, "~~~")),
+    (r"^ {0,3}##[ \t]++((?:.*[^ \t\n])?)[ \t]*$",
+     r"^ {0,3}##[ \t]+(.*?)[ \t]*$", "##", ("#",)),
+    (r"^ {0,3}### Requirement:\s*+((?:.*\S)?)\s*$",
+     r"^ {0,3}### Requirement:\s*(.*?)\s*$", "### Requirement:", ()),
+    (r"^\s*+No executable check:(.*)$",
+     r"^\s*No executable check:(.*)$", "", ("No executable check:",)),
+    (r"\s*+(?:-->|\*/)?\s*+",
+     r"\s*(?:-->|\*/)?\s*", "", ("-->", "*/", "*")),
+    (r"\s*+(?:<!-- idd:comment type=implementation-complete -->|## Implementation Complete(?![A-Za-z0-9_-]))",
+     r"\s*(?:<!-- idd:comment type=implementation-complete -->|## Implementation Complete(?![A-Za-z0-9_-]))", "", (MARKER, "## Implementation Complete", "-")),
+    (r"\s*+## Implementation Plan(?=[ \t(\r\n]|$)",
+     r"\s*## Implementation Plan(?=[ \t(\r\n]|$)", "", ("## Implementation Plan", "(")),
+    (r"\s*+## Implementation Plan \(Plan tier\)[ \t]*+\r?(?:\n|$)",
+     r"\s*## Implementation Plan \(Plan tier\)[ \t]*\r?(?:\n|$)", "", ("## Implementation Plan (Plan tier)", "\r")),
+    (r"^\s*+(?:[-*]\s++)?(FROM|TO):\s*+((?:.*\S)?)\s*$",
+     r"^\s*(?:[-*]\s+)?(FROM|TO):\s*(.*?)\s*$", "", ("-", "* ", "FROM:", "TO:")),
+    (r"^\s*+[-*] \[[ xX~]\]\s++(\S(?:.*\S)?)\s*$",
+     r"^\s*[-*] \[[ xX~]\]\s+(\S.*?)\s*$", "", ("- [ ]", "* [x]", "-")),
+    (r"^(created_by|archived_by):[ \t]*+((?:.*[^ \t\n])?)[ \t]*<[^<>@\r\n]*+@[^<>\r\n]*+>[ \t]*$",
+     r"^(created_by|archived_by):[ \t]*(.*?)[ \t]*<[^<>\r\n]*@[^<>\r\n]*>[ \t]*$", "created_by:", ("<", ">", "@")),
+)
+
+
+def differing(new, old, start, parts, most=6):
+    """A text for which a rewritten pattern does not give the groups of the old one, or None: every text of up to `most`
+    parts behind the start is tried."""
+    pieces = (" ", "\t", "\x1c", "x", "\n", *parts)
+    new, old = re.compile(new), re.compile(old)
+    for count in range(most + 1 if len(pieces) < 8 else most):
+        for chosen in itertools.product(pieces, repeat=count):
+            text = start + "".join(chosen)
+            for operation in ("match", "fullmatch"):
+                one, other = (getattr(pattern, operation)(text) for pattern in (new, old))
+                if (one and one.regs) != (other and other.regs):
+                    return text
+    return None
 
 
 def answer(operation, pattern, text):
@@ -269,6 +316,11 @@ def table():
 
 
 def main(arguments):
+    for new, old, start, parts in REWRITTEN:
+        text = differing(new, old, start, parts)
+        if text is not None:
+            print(f"{new} does not match the same as {old}: {text!r}", file=sys.stderr)
+            return 1
     if not arguments:
         OUTPUT.write_text(table(), encoding="ascii", newline="\n")
         return 0
