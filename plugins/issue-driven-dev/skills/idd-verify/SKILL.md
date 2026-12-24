@@ -1,5 +1,6 @@
 ---
 name: idd-verify
+user-invocable: false
 description: |
   驗證 uncommitted/committed/PR code 是否滿足 Issue 的所有要求。
   預設用 5 個 general-purpose Agents（Claude reviewers 互相挑戰）+ Codex CLI（gpt-5.x）平行驗證。

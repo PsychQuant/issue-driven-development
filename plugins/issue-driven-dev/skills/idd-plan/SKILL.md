@@ -1,5 +1,6 @@
 ---
 name: idd-plan
+user-invocable: false
 description: |
   Plan-mode 實作。在 idd-implement 的 TDD loop 之前，先用 Claude Plan Mode 把 Implementation Plan 呈現給使用者審查、approve 後才動手。
   介於 Simple（直接 implement）和 Spectra（完整 spec/proposal/tasks artifacts）之間的中間層。
@@ -141,7 +142,7 @@ printf 'raw<<<\n'; printf '%s\n%s\n' "${COMPLEXITY_ERR:-}" "${BLOCK_LINE:-}" | s
 
 | `VEXIT` · `CEXIT` · `TIER` | 行為 |
 |-----------|------|
-| `TYPE=meeting` · `VEXIT=0` | ✅ meeting（#383）— 繼續 Step 2，用 **meeting-adapted Plan body**（`## Meeting Plan: Issue #NNN`，Phase A/B/C），Step 6 skip-chain、不接 `/idd-implement`。meeting 依規格沒有 tier：**有受信任的 Diagnosis 時**，gate 不評 Complexity 訊號。**完全沒有 Diagnosis 的 meeting 仍是 `complexity-missing`**，照下面那一列 abort、先跑 `/idd-diagnose`（#383 verify r1）。meeting 的其他 `VEXIT=1`（`parking-lot-label` / `blocking-nonempty`）照下面的 parked／blocked 列處理 |
+| `TYPE=meeting` · `VEXIT=0` | ✅ meeting（#383）— **先同步再決定**（#457）：跑一次 `Skill(skill="issue-driven-dev:idd-update", args="#NNN")`（收到 `--cwd` 就一起帶），它印的 phase 是 `planning` 代表受信任的 Meeting Plan 已經在 issue 上：停下，不寫第二份，說明下一步是 `/idd-close #NNN`；使用者明說要重寫才繼續。其他 phase → 繼續 Step 2，用 **meeting-adapted Plan body**（`## Meeting Plan: Issue #NNN`，Phase A/B/C），Step 6 skip-chain、不接 `/idd-implement`。meeting 依規格沒有 tier：**有受信任的 Diagnosis 時**，gate 不評 Complexity 訊號。**完全沒有 Diagnosis 的 meeting 仍是 `complexity-missing`**，照下面那一列 abort、先跑 `/idd-diagnose`（#383 verify r1）。meeting 的其他 `VEXIT=1`（`parking-lot-label` / `blocking-nonempty`）照下面的 parked／blocked 列處理 |
 | `0` · `0` · `Plan` | ✅ 預期 — 繼續 Step 2 |
 | `0` · `0` · `Plan`（原值 `Plan via Layer V`、`**Plan**(Layer P:…)` 等）| 同上 — helper 只取開頭的 tier,後綴與同行理由皆不影響,行為與 bare `Plan` 完全一致 |
 | `0` · `0` · `Simple` | ⚠️ 詢問 user：「Complexity 判定為 Simple，確定要走 Plan tier 多一道 approval gate 嗎？」（行為不變 — user 主動要 deliberate 是允許的）|

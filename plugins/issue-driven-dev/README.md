@@ -84,6 +84,23 @@ idd-issue → idd-diagnose → idd-implement → idd-verify → idd-close
     ①            ②              ③              ④            ⑤
 ```
 
+### Four commands to type (#457)
+
+You type four commands: `/idd-issue`, `/idd-all`, `/idd-list` and `/idd-close`. The other skills are not in the `/`
+menu (`user-invocable: false`). Claude and the other skills still run them, and `/loop` can too. For one of them, say
+what you want:
+
+| You want | Say, for example |
+|---|---|
+| One step only | "just diagnose #42", "verify PR #123 for #42" |
+| A comment, a correction, the current status | "note on #42 that the client agreed", "sync the status of #42" |
+| A question about the history | "why did we decide X?" |
+| The first setup | "set up the IDD config here" |
+
+Text of the plugin, `/idd-list` included, still names the next step as a command, such as `/idd-verify #42`. At the
+start of a message Claude Code does not run it and says that only Claude can use that skill. Put it in a sentence
+instead ("please run /idd-verify #42"), with its flags if you need them.
+
 > 上圖是最常見的 P-atomic 主幹。完整 **36 條 sanctioned path** 的選擇導航（何時走 Plan / Spectra / cluster / chain / batch…）見 wiki **[Path Map](https://github.com/PsychQuant/issue-driven-development/wiki/Path-Map)**（流程圖 + 分類表；source = `docs/workflows.md`，generator 防 drift，#276）。
 
 | Skill | Purpose |
@@ -251,13 +268,14 @@ See `references/config-protocol.md` (in-plugin) for the full algorithm.
 /plugin marketplace add https://github.com/PsychQuant/issue-driven-development
 /plugin install issue-driven-dev@issue-driven-development
 
-# Use (auto-completion: type "idd-" to see all skills)
+# Use (type "/idd-" to see the four commands)
 /idd-issue "upload button doesn't work on mobile"
-/idd-diagnose #42
-/idd-implement #42
-/idd-verify #42
-/idd-close #42
+/idd-all #42      # diagnose, implement, verify; after a clean verify it merges and closes (--review: stops at verified)
+/idd-list         # what is open, and the next step of each issue
+/idd-close #42    # close by hand, for a run that stopped at verified
 ```
+
+To go step by step, say so: "just diagnose #42", then "implement #42", then "verify #42".
 
 ## Configuration
 

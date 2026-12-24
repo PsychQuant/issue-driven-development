@@ -1,5 +1,6 @@
 ---
 name: idd-comment
+user-invocable: false
 description: |
   加 template-guided comment 到 GitHub issue。
   支援 decision/note/question/correction/link/errata/reply 7 個 types，強制 blockquote 原文、加 timestamp 與 metadata marker。
@@ -614,7 +615,7 @@ errata 的就地更正路徑沒有新 comment → 改報 idd-edit 的結果（�
 Skill(skill="issue-driven-dev:idd-update", args="#NNN")
 ```
 
-或等價手動執行 `/idd-update #NNN`。
+由本 skill 自己呼叫，不要叫使用者去跑（#457）。
 
 **為何強制**：`idd-comment` post 的 decision / correction / question 會改變 issue 的 Current Status；不同步 body 會導致 `gh issue view` 與 `idd-list` 看到舊 phase。歷史上 idd-close 2.18.0 同樣把 Report + Auto-update 合在一個 Step，造成大量漏跑（見 idd-close 2.18.1 fix）。
 

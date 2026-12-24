@@ -36,6 +36,10 @@ skill source tree；既有 `SKILL.md` 可以繼續使用 Claude-native tool cont
 
 ## Skills
 
+**人只打四個命令（#457，封閉列舉，不得依性質類推第五個）**：`/idd-issue`、`/idd-all`、`/idd-list`、`/idd-close`。其他 skill 的 frontmatter 都有 `user-invocable: false`：不在 `/` 選單，人在訊息開頭打 `/name` 不會執行，Claude 與其他 skill 照常呼叫。不設 `disable-model-invocation`，設了連 Claude 都不能呼叫。新增 skill 時預設要有這一行；入口有增減時，同一個變更改本段、`README.md`、`references/usecase-routing.md` 與 `skill-description-contract` suite。
+
+不叫使用者自己跑 `/idd-update`：需要同步現況的 skill 自己呼叫它。
+
 **流程 skills（主 workflow）**：
 | Skill | 防止的失敗 | 用途 |
 |-------|-----------|------|
