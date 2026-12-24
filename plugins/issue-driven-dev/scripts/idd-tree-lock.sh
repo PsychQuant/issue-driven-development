@@ -54,12 +54,23 @@
 # recorded one is a reused pid -> stale. When either side has no start time (an
 # old-format lock, or `ps` fails or prints nothing) the pid alone decides, as
 # before: unknown never counts as "different" (fail closed).
+#
+# Linux (#612): `lstart` there is the boot time plus the process's start ticks,
+# and the boot time may move when the wall clock is stepped, so a live holder
+# could look like a reused pid. Where /proc/<pid>/stat can be read, the lock
+# records its field 22 instead (start time in ticks since boot), with the source
+# in the value: `start=proc:<ticks>`; elsewhere (macOS) `pid_start=` as above. A
+# recorded value is compared only with one read now from the same source. The
+# value has a line of its own and `pid_start=` stays empty beside it, because an
+# earlier version of this helper compares `pid_start=` with ps, and would take a
+# live holder's lock; an empty one it leaves to the pid.
 set -u
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/runtime-ignore.sh"
 
 SUB="${1:-}"; shift 2>/dev/null || true
 REPO="" ; ID="${IDD_SESSION_ID:-tree-$PPID}" ; PID="$PPID"
 TTL="${IDD_TREE_LOCK_TTL:-1800}"   # staleness window (s) when the pid is unverifiable
+PROC="${IDD_TREE_LOCK_PROC:-/proc}"  # where /proc is; the tests put a stand-in here (#612)
 SESSION_OF=""
 usage() { echo "usage: idd-tree-lock.sh <acquire|release|holder|reclaim-stale> [--repo <root>] [--id <id>] [--pid <pid>] | --session-of <pid>" >&2; exit 2; }
 
@@ -113,6 +124,18 @@ valid_pid()  { printf '%s' "$1" | grep -qE '^[0-9]+$' && [ "$1" -gt 0 ] 2>/dev/n
 # two sessions with different LANG/TZ read the same string for the same process.
 pid_start()  { LC_ALL=C TZ=UTC0 ps -o lstart= -p "$1" 2>/dev/null | head -1 | awk '{$1=$1; print}'; }
 norm_ws()    { printf '%s\n' "$1" | awk '{$1=$1; print}'; }
+# Field 22 of /proc/<pid>/stat as `proc:<ticks>`; empty when it cannot be read. Counted after the LAST `)`: field 2 is
+# the command name in parentheses and may hold spaces, parentheses and newlines. What follows it starts at field 3.
+proc_start() {
+  local stat; stat="$(cat "$PROC/$1/stat" 2>/dev/null)" || return 0
+  case "$stat" in *')'*) ;; *) return 0 ;; esac
+  set -f; set -- ${stat##*)}; set +f
+  case "${20:-}" in ''|*[!0-9]*) ;; *) printf 'proc:%s\n' "${20}" ;; esac
+}
+# The start time the lock records, with its source; empty when it records none.
+lock_start() { local s; s="$(field start)"; [ -n "$s" ] || s="$(field pid_start)"; norm_ws "$s"; }
+# The start time of pid $1 now, read from the source of the recorded value $2: never the other one.
+start_now()  { case "$2" in proc:*) proc_start "$1" ;; *) pid_start "$1" ;; esac; }
 
 # Is the recorded holder still LIVE? pid liveness is primary; an unverifiable pid
 # (missing / non-numeric / 0, incl. the brief atomic-create window) falls back to
@@ -120,8 +143,8 @@ norm_ws()    { printf '%s\n' "$1" | awk '{$1=$1; print}'; }
 # no usable pid is treated as held (someone mid-acquire), a STALE one as reclaimable.
 # With a valid pid the decision is this closed table (#540; no other rows):
 #   pid dead                                     -> stale
-#   pid alive, lock has no or empty pid_start    -> live (old format)
-#   pid alive, ps fails or prints nothing now    -> live (fail closed)
+#   pid alive, lock records no start time        -> live (old format)
+#   pid alive, its source gives nothing now      -> live (fail closed)
 #   pid alive, same start time                   -> live
 #   pid alive, different start time              -> stale (pid reused)
 holder_is_live() {
@@ -129,9 +152,9 @@ holder_is_live() {
   hpid="$(field pid)"
   if valid_pid "$hpid"; then
     kill -0 "$hpid" 2>/dev/null || return 1
-    hstart="$(norm_ws "$(field pid_start)")"
+    hstart="$(lock_start)"
     [ -n "$hstart" ] || return 0
-    cur="$(pid_start "$hpid")"
+    cur="$(start_now "$hpid" "$hstart")"
     [ -n "$cur" ] || return 0
     [ "$cur" = "$hstart" ] && return 0 || return 1
   fi
@@ -153,8 +176,8 @@ lock_is_mine() {
   [ "$(field holder)" = "$ID" ] && return 0
   [ -n "$SESSION_OF" ] && [ -z "${IDD_SESSION_ID:-}" ] && [ "$(field pid)" = "$PID" ] || return 1
   [ -n "$PID" ] || return 1
-  hstart="$(norm_ws "$(field pid_start)")"
-  [ -n "$hstart" ] && [ "$hstart" = "$(pid_start "$PID")" ]
+  hstart="$(lock_start)"
+  [ -n "$hstart" ] && [ "$hstart" = "$(start_now "$PID" "$hstart")" ]
 }
 
 ensure_parent() { mkdir -p "$LOCK_PARENT" 2>/dev/null; }
@@ -165,11 +188,14 @@ ensure_ignored() {
     echo "⚠ could not install local runtime excludes for $REPO; check untracked state before staging" >&2
 }
 
-# The lock content, one definition for both writers. pid_start is the start time
-# of the RECORDED pid ($PID), not of this helper; empty when ps cannot read it.
+# The lock content, one definition for both writers. start and pid_start are the
+# start time of the RECORDED pid ($PID), not of this helper: one of them at most,
+# from /proc or else from ps; both empty when neither can be read.
 lock_info() {
-  printf 'holder=%s\npid=%s\nheartbeat=%s\nepoch=%s\npid_start=%s\n' \
-    "$ID" "$PID" "$(now_iso)" "$(now_epoch)" "$(pid_start "$PID")"
+  local pstart="" start; start="$(proc_start "$PID")"
+  [ -n "$start" ] || pstart="$(pid_start "$PID")"
+  printf 'holder=%s\npid=%s\nheartbeat=%s\nepoch=%s\npid_start=%s\nstart=%s\n' \
+    "$ID" "$PID" "$(now_iso)" "$(now_epoch)" "$pstart" "$start"
 }
 
 # Atomic create-with-content. `set -C` makes `>` fail if the file exists, so the

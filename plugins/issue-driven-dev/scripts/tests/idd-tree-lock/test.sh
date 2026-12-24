@@ -192,11 +192,12 @@ rm -rf "$R" "$SHIMDIR"
 #    also records the holder's start time (`pid_start=`, from `ps -o lstart=`), and
 #    acquire compares it. The decision table (closed list, 5 rows):
 #      pid dead                                     -> stale
-#      pid alive, lock has no or empty pid_start    -> live (old format)
-#      pid alive, ps fails or prints nothing now    -> live (fail closed)
+#      pid alive, lock records no start time        -> live (old format)
+#      pid alive, its source gives nothing now      -> live (fail closed)
 #      pid alive, same start time                   -> live
 #      pid alive, different start time              -> stale (pid reused)
 #    A `ps` shim on PATH drives each row; the holder pid is a real sleep process. ──
+NOPROC=/nonexistent-idd-proc   # these fixtures are about ps: no /proc for the helper, also on Linux (#612)
 lockstart() { sed -n 's/^pid_start=//p' "$1/.claude/.idd/tree-lock" | head -1; }
 mk_ps_shim() {   # dir output|FAIL — a ps that prints a fixed start time, or fails
   if [ "$2" = FAIL ]; then printf '#!/bin/sh\nexit 1\n' > "$1/ps"
@@ -207,7 +208,7 @@ plant() {   # repo pid start-line — an existing lock held by "ghost"
   mkdir -p "$1/.claude/.idd"
   printf 'holder=ghost\npid=%s\nheartbeat=z\nepoch=%s\n%s' "$2" "$(date +%s)" "$3" > "$1/.claude/.idd/tree-lock"
 }
-shim_run() { ( PATH="$1:$PATH"; export PATH; shift; bash "$HELPER" "$@" ) >/dev/null 2>&1; }
+shim_run() { ( PATH="$1:$PATH"; IDD_TREE_LOCK_PROC="${PROCDIR:-$NOPROC}"; export PATH IDD_TREE_LOCK_PROC; shift; bash "$HELPER" "$@" ) >/dev/null 2>&1; }
 shim_acq() { shim_run "$1" acquire --repo "$2" --id "$3" --pid "$4"; }
 NL='
 '
@@ -255,13 +256,57 @@ kill "$HOLD" 2>/dev/null; wait "$HOLD" 2>/dev/null; rm -rf "$R" "$SHIMDIR"
 
 # ── Fixture 22 (#540): round trip with the real ps — the recorded start time
 #    matches on re-read (held), and a rewritten one is treated as a reused pid. ──
-R="$(mk_repo)" || exit 1; sleep 60 & HOLD=$!
+R="$(mk_repo)" || exit 1; sleep 60 & HOLD=$!; export IDD_TREE_LOCK_PROC="$NOPROC"
 acq "$R" A "$HOLD" >/dev/null 2>&1
 require "f22a real ps: acquire recorded a start time" test -n "$(lockstart "$R")"
 acq "$R" B "$$" >/dev/null 2>&1; assert_exit "f22b real ps: same live holder -> held" 3 $?
 sed 's/^pid_start=.*/pid_start=Thu Jan 1 00:00:00 1970/' "$R/.claude/.idd/tree-lock" > "$R/lock.new"
 mv "$R/lock.new" "$R/.claude/.idd/tree-lock"
 acq "$R" B "$$" >/dev/null 2>&1; assert_exit "f22c real ps: start time differs -> reclaimed" 0 $?
+unset IDD_TREE_LOCK_PROC
+kill "$HOLD" 2>/dev/null; wait "$HOLD" 2>/dev/null; rm -rf "$R"
+
+# ── Fixture 24 (#612): on Linux the start time is field 22 of /proc/<pid>/stat, which a step of the wall clock does
+#    not move. A stand-in /proc drives it on any host. A value is compared with the same source only. ──
+startline() { sed -n 's/^start=//p' "$1/.claude/.idd/tree-lock" | head -1; }
+mk_stat() {   # pid name start-ticks — $PROCDIR/<pid>/stat: field 21 is 21, field 23 is 23
+  mkdir -p "$PROCDIR/$1"
+  printf '%s (%s) S 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 %s 23 24 25\n' "$1" "$2" "$3" > "$PROCDIR/$1/stat"
+}
+R="$(mk_repo)" || exit 1; SHIMDIR="$(git_fixture_mktemp)" || exit 1; PROCDIR="$(git_fixture_mktemp)" || exit 1; sleep 60 & HOLD=$!
+# spectra-scenario: concurrent-session-tree-lock / the lock records the holder's start time / what the lock records where /proc can be read
+mk_ps_shim "$SHIMDIR" 'Mon Jan  5 09:00:00 2026'
+for name in 'claude' 'my tool (v2) S 1' 'a) b' "two
+lines) *"; do
+  rm -f "$R/.claude/.idd/tree-lock"; mk_stat "$HOLD" "$name" 4711
+  shim_acq "$SHIMDIR" "$R" A "$HOLD"; assert_eq "f24a field 22 after the last parenthesis ($name)" "proc:4711" "$(startline "$R")"
+done
+assert_eq "f24b pid_start stays empty beside it, so an earlier version goes by the pid" "" "$(lockstart "$R")"
+shim_acq "$SHIMDIR" "$R" A "$HOLD"; assert_eq "f24c the re-entrant refresh writes the same" "proc:4711|" "$(startline "$R")|$(lockstart "$R")"
+for bad in '4 (x) S 1 2' 'no parenthesis' ''; do
+  rm -f "$R/.claude/.idd/tree-lock"; printf '%s\n' "$bad" > "$PROCDIR/$HOLD/stat"; shim_acq "$SHIMDIR" "$R" A "$HOLD"
+  assert_eq "f24d a stat that cannot be read ('$bad'): ps instead" "|Mon Jan 5 09:00:00 2026" "$(startline "$R")|$(lockstart "$R")"
+done
+# spectra-scenario: concurrent-session-tree-lock / a reused PID does not keep a stale lock / acquire where the two sources differ
+mk_stat "$HOLD" claude 4711
+row() { plant "$R" "$HOLD" "$2"; shim_acq "$SHIMDIR" "$R" new "$$"; assert_exit "$1" "$3" $?; }
+row "f24e the same ticks -> held, whatever ps prints" "pid_start=${NL}start=proc:4711$NL" 3
+row "f24f other ticks -> reclaimed" "pid_start=${NL}start=proc:4710$NL" 0
+row "f24g a lock with a ps value goes by ps: the same -> held" "pid_start=Mon Jan 5 09:00:00 2026$NL" 3
+row "f24h … another -> reclaimed" "pid_start=Sun Jan 4 08:00:00 2026$NL" 0
+rm -rf "$PROCDIR/$HOLD"
+row "f24i a /proc value and no /proc now: unknown, not compared with ps -> held" "pid_start=${NL}start=proc:4710$NL" 3
+mk_stat "$HOLD" claude 4711; mk_ps_shim "$SHIMDIR" FAIL
+row "f24j a ps value and no ps now: unknown, not compared with /proc -> held" "pid_start=Sun Jan 4 08:00:00 2026$NL" 3
+plant "$R" "$HOLD" "pid_start=${NL}start=proc:4710$NL"; shim_run "$SHIMDIR" reclaim-stale --repo "$R"
+refute "f24k reclaim-stale follows the same table" test -e "$R/.claude/.idd/tree-lock"
+unset PROCDIR; rm -rf "$SHIMDIR"
+if [ -r "/proc/$HOLD/stat" ]; then
+  acq "$R" A "$HOLD" >/dev/null 2>&1
+  assert_eq "f24l the real /proc: the value python reads" \
+    "proc:$(python3 -c 'import sys; print(open("/proc/%s/stat" % sys.argv[1]).read().rpartition(")")[2].split()[19])' "$HOLD")" "$(startline "$R")"
+  acq "$R" B "$$" >/dev/null 2>&1; assert_exit "f24m … and its holder is live" 3 $?
+fi
 kill "$HOLD" 2>/dev/null; wait "$HOLD" 2>/dev/null; rm -rf "$R"
 
 # ── Fixture 23 (#680): --session-of names a session the same way whatever shell the block runs in. ──

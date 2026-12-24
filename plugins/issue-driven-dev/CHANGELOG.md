@@ -79,6 +79,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the rule since #613, #648 and #513: follow the text that Spectra's command prints, in the clone the run works in. The
   two calls that `idd-implement` writes itself (propose and apply) did not name it, so a session without those skills
   could still end at `Unknown skill`. No new skill and no wrapper. Change `idd-560-implement-names-the-rule`.
+- **On Linux the tree lock no longer depends on the wall clock to tell a live holder from a reused pid (#612).** The
+  start time that `ps` prints there is computed from the boot time, which may move when the clock is stepped; the lock of a
+  live session could then be taken for a stale one. Where `/proc/<pid>/stat` can be read, the lock now records its field
+  22 as `start=proc:<ticks>`; macOS goes on with `ps`. A value is compared only with the same source; an unknown one is
+  left to the pid, as before. `pid_start=` stays empty beside the new line, so an earlier version of the plugin on the
+  same machine goes by the pid and takes no live lock. Change `idd-612-proc-start-time`.
 
 ## [7.1.0] - 2026-12-23
 
