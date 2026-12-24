@@ -1021,6 +1021,8 @@ fi
 > **為什麼 direct-commit 不強制 clean tree / default branch**: HITL 場景下 user 可能在自己的 wip branch 上工作、可能有未 commit 的 staging — idd-all 不該擾動這些 user state。Trade-off: user 自負「commit 落在哪個 branch」的責任。
 >
 > **為什麼 PR mode 仍從 default branch 起跳**: PR 是給人 review 的;從 feature-on-feature 起跳的 PR diff 會包含上層 feature 的所有 commit,review noise 太大 — 應 abort 讓 user 想清楚。
+>
+> **下一張依賴一個暫時不能合併的 PR（#907）**：本 skill 不疊分支。要先做下一張時照 [pr-flow.md](../../references/pr-flow.md#the-next-issue-needs-a-pull-request-that-cannot-be-merged-yet-907)：手動從前一張的分支開始、做到 implement 為止；前一張合併、`git rebase --onto` 之後才 verify 與 push，在那之前不對那一張跑 `/idd-all`。
 
 ---
 

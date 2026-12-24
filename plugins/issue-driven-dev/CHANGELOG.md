@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **How to go on with an issue that needs a pull request which is verified but cannot be merged yet is written down
+  (#907).** `references/pr-flow.md` says how to start its branch at that of the first issue, that the work stops after the
+  implementation, and which `git rebase --onto` takes the first issue's commits out after the merge; before that rebase
+  there is no verify, no push and no pull request. `/idd-all` points there and, as before, stacks no branch itself.
+  Change `idd-907-stacked-issue-docs`.
 - **A place for the programs of the plugin that move to Swift, and nothing that uses it yet (#896).** `swift/` is one
   package that makes one executable, `idd`; it has only `idd version`. `scripts/idd` starts the version that
   `swift/release.txt` names: from the cache, by a download whose SHA-256 is the recorded one, or by a build on the

@@ -161,6 +161,26 @@ The shared working tree is single-occupant. When two `/idd` sessions run against
 
 3. **Single-occupant fallback.** Where no clone can be made, the documented clean-tree/on-default abort stands: refuse rather than yank.
 
+### The next issue needs a pull request that cannot be merged yet (#907)
+
+The pull request of #M is verified and has to wait (merges are paused for a release, or a gate waits for a person), and #N builds on it. `/idd-all` makes every branch from the default branch and does not stack one on another. #N can be done up to its implementation by hand, in this order; when the wait is short, waiting is simpler.
+
+1. Start the branch of #N at the branch of #M, and keep the commit id it prints. #M may get more commits later; this one stays the right one.
+   ```bash
+   git checkout --no-overwrite-ignore -b 'idd/<N>-<slug>' 'idd/<M>-<slug>' && echo "start: $(git rev-parse HEAD)"
+   ```
+2. `/idd-diagnose #N`, then `/idd-implement #N --pr --pr-by-caller`: it commits on this branch, and does not push or open a pull request.
+3. Stop there. **Before the rebase, no verify, no push, no pull request and no `/idd-all #N`**: they all measure from the default branch, so the changes of #M would be reviewed as those of #N, and the close stage refuses commits that do not cite `#N`.
+4. When the pull request of #M is merged, take its commits out. It was merged as one new commit, so merging the default branch into this one does not do it.
+   ```bash
+   git fetch -q origin '<default>' && git rebase --onto 'origin/<default>' '<START>' 'idd/<N>-<slug>' \
+     && git log --format='%h %s' 'origin/<default>..HEAD'
+   ```
+   `<START>` is the commit id of step 1. The list must hold only commits of #N, each citing `(#N)`. On a conflict, solve it and `git rebase --continue`, or go back with `git rebase --abort`. `git rebase` has no `--no-overwrite-ignore`: it writes over a file git ignores here when the default branch now tracks it.
+5. Go on from verify: `/idd-verify #N --branch idd/<N>-<slug>`, then the push and the pull request as below. `/idd-all #N` also goes on with this branch, but diagnoses again first.
+
+When the pull request of #M is closed without a merge, #N loses what it was built on: diagnose #N again before anything else. Not in a Claude Code cloud session: the commits of step 2 are only local, and the container disappears. Several issues that may share one pull request are `/idd-all-chain`'s case, not this one.
+
 ### PR creation (after verify PASS)
 
 ```bash
