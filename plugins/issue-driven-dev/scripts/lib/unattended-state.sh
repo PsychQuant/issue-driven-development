@@ -20,6 +20,10 @@
 #   clear_unattended <repo_root>         remove it (Phase 6 + all abort paths)
 #   is_unattended <repo_root>            exit 0 iff active AND fresh (<24h)
 #                                        stale file → exit 1 + warning + auto-clear
+#   is_unattended_for <folder>           the same question for a skill that works in <folder> (its --cwd, else the current
+#                                        folder) and may have been started from another one: exit 0 when is_unattended
+#                                        holds for <folder>, the top of its repository, the current folder, or the top of
+#                                        that one (#422)
 #   record_not_sent <repo_root> <what> <why>   one line for a post an unattended run did not send because it needs a
 #                                        person (#483; references/unattended-contract.md § Not sent). <what> names the
 #                                        action and its target, never the text of the post
@@ -75,6 +79,15 @@ is_unattended() { # repo_root
   # Each place is judged by itself: a fresh flag in one is not hidden, or removed, by an old one in the other.
   for f in "$root/$STATE_REL" "$(_idd_unattended_fallback "$root")"; do
     [ -n "$f" ] && [ -f "$f" ] && _idd_flag_is_fresh "$f" && return 0
+  done
+  return 1
+}
+
+is_unattended_for() { # folder
+  local d
+  for d in "$1" "$PWD"; do
+    is_unattended "$d" && return 0
+    d="$(git -C "$d" rev-parse --show-toplevel 2>/dev/null)" && [ -n "$d" ] && is_unattended "$d" && return 0
   done
   return 1
 }

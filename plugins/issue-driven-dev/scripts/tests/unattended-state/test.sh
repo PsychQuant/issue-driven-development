@@ -100,6 +100,18 @@ clear_unattended "$G/ro"; ( unset IDD_ALL_UNATTENDED; is_unattended "$G/ro" ); a
   is_unattended "$G/neg"; assert_exit "a .gitignore that shows the state folder: the run is marked" 0 $?
   assert_eq "… and git status shows nothing" "" "$(git -C "$G/neg" status --porcelain)"
   exit "$FAIL" ) || fail "the two places of the flag" "see above"
+# #422: a skill that works in one folder and was started from another
+( unset IDD_ALL_UNATTENDED; FAIL=0
+  tree work; mkdir "$G/work/sub"; tree here; mkdir "$G/here/sub"
+  asked() { (cd "$G/here/sub" && is_unattended_for "$1" 2>/dev/null); echo $?; }
+  assert_eq "is_unattended_for: no flag anywhere → attended" 1 "$(asked "$G/work/sub")"
+  for at in work/sub work here/sub here; do
+    mark_unattended "$G/$at" idd-all
+    assert_eq "… a flag in $at, the work in work/sub, the session in here/sub → unattended" 0 "$(asked "$G/work/sub")"
+    clear_unattended "$G/$at"
+  done
+  assert_eq "… all cleared → attended" 1 "$(asked "$G/work/sub")"
+  exit "$FAIL" ) || fail "is_unattended_for" "see above"
 NOGIT="$(git_fixture_mktemp)" || exit 1; touch "$NOGIT/.claude"; mark_unattended "$NOGIT" idd-all 2> "$G/err"; rc=$?
 assert_exit "neither can be written: mark_unattended says so with its exit code" 1 "$rc"
 assert_grep "… and one line that names the file" "could not be written ($NOGIT/.claude/.idd/state/unattended.json)" "$(cat "$G/err")"

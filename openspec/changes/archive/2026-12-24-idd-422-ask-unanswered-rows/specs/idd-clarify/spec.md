@@ -78,7 +78,7 @@ With a person present the delegated `/idd-clarify` SHALL ask the unanswered rows
 
 Rows SHALL be numbered from 1 over the whole body: the data rows of the first table of the first `### Clarity Surface` block, then those of every further table with a Status column, in that block and in later ones. A second scan adds a second block and the gate reads both, so a row of either has a number.
 
-`list --issue N` SHALL take the verdict from `scripts/clarity-gate.py`. When the gate proceeds, or refuses and no row can be asked, it SHALL print what the gate printed and exit as the gate did (0 or 1). Otherwise it SHALL exit 10 and print `clarity #N: ASK=a OTHER=b` and one JSON object for each row the gate counts as unresolved and that has a Status cell: its round (at most four rows each), number, identifier, type, source, question and status. A row deferred with the registered reason does not stop the gate and SHALL NOT be listed. Exit 10 is not a pass. Text of the issue SHALL be printed without control characters.
+`list --issue N` SHALL take the verdict from `scripts/clarity-gate.py`. When the gate proceeds, or refuses and no row can be asked, it SHALL print what the gate printed and exit as the gate did (0 or 1). Otherwise it SHALL exit 10 and print `clarity #N: ASK=a OTHER=b` and one JSON object for each row the gate counts as unresolved and that has a Status cell: its round (at most four rows each), number, identifier, type, source, question and status. In a block whose header has no `Question for you` column (written before #294) the question is the cell of the `Suggested canonical` column. A row deferred with the registered reason does not stop the gate and SHALL NOT be listed. Exit 10 is not a pass. Text of the issue SHALL be printed without control characters.
 
 `apply` SHALL take either `--status action=row[,reason]`, once or several times, or `--answers FILE`, a JSON list of entries with row, identifier, action (`resolved`, `dismissed` or `later`) and, except for `later`, a reason. It SHALL print the new body, in which only the Status cells of the rows that were answered differ; `later` SHALL leave its row as it is. It SHALL be all or nothing: when one entry is refused, no body is printed. It SHALL exit 2 on usage or a file of another form, 3 without a block, 4 for a row that does not exist, and 5 when the identifier is not that of the row as it now stands, so that an answer lands neither on another row nor on one that was answered in the meantime.
 
@@ -97,6 +97,7 @@ Rows SHALL be numbered from 1 over the whole body: the data rows of the first ta
 | only a row deferred with the registered reason | 0 | the output of the gate |
 | a table without a Status column | 1 | the refusal of the gate |
 | a row without a Status cell and a `surfaced` one | 10 | the second, with `OTHER=1` |
+| a `surfaced` row under the older header `Type \| Source \| Suggested canonical \| Status` | 10 | the row, with the suggested word as its question |
 
 ##### Example: what the helper writes
 
@@ -113,9 +114,9 @@ The first body of the example above.
 
 ### Requirement: The unanswered rows are asked where a person can answer
 
-After scan mode wrote its block, `/idd-clarify` SHALL run Step 6.5, whether it was invoked by the user or delegated by `/idd-issue`. When `is_unattended` of `scripts/lib/unattended-state.sh` holds, or the caller passed the `UNATTENDED MODE` directive, it SHALL ask nothing and read nothing. It SHALL ask nothing either when the user cannot write to the repository, because an answer would have no place.
+After scan mode wrote its block, `/idd-clarify` SHALL run Step 6.5, whether it was invoked by the user or delegated by `/idd-issue`. When `is_unattended_for` of `scripts/lib/unattended-state.sh` holds for the folder the run works in (the `--cwd` of the call, else the current folder), when that function cannot be loaded, or when the caller passed the `UNATTENDED MODE` directive, it SHALL ask nothing and read nothing. It SHALL ask nothing either when the user cannot write to the repository, because an answer would have no place; the block of the step checks that before it reads the body. An unattended `/idd-all` SHALL pass the directive to `/idd-issue` and `/idd-diagnose`, and `/idd-issue` SHALL hand it on to the `/idd-clarify` it delegates to, which is not told the folder of the run.
 
-Otherwise it SHALL ask every row that `scripts/clarity-rows.py list` prints, with `AskUserQuestion`: one question for each row, at most four a round, each with a choice `later`. The choices for each type are in `references/clarity-questions.md`, the one text on how the rows are asked; when no plausible answer can be named, the question SHALL say why, and the answer is typed. A question that was dismissed, that nobody answered, or that could not be asked counts as `later`. The answers of all rounds SHALL be written in one write, through `scripts/gh-egress.sh`.
+Otherwise it SHALL ask every row that `scripts/clarity-rows.py list` prints, with `AskUserQuestion`: one question for each row, at most four a round, each with a choice `later`. The choices for each type are in `references/clarity-questions.md`, the one text on how the rows are asked; when no plausible answer can be named, the question SHALL say why, and the answer is typed. A question that was dismissed, that nobody answered, or that could not be asked counts as `later`. The answers of all rounds SHALL be written in one write, through `scripts/gh-egress.sh`, which is told the logins the body mentioned when it was read, and no other.
 
 `later` SHALL leave the row unanswered: it is no new status, and the gate of `/idd-diagnose` keeps refusing. Rows left for later SHALL NOT make `/idd-clarify` fail. When the write is refused or fails, the step SHALL say so and name the file that still holds the answers.
 
@@ -133,6 +134,23 @@ Both blocks of Step 6.5 run as written, with stand-ins for `gh` and `gh-egress.s
 | --- | --- | --- |
 | a person is present, two unanswered rows | 10, both listed | not yet |
 | `IDD_ALL_UNATTENDED=1` | 0, nothing read or listed | no |
+| the marker of an unattended run is in the clone, the session elsewhere | 0, nothing read or listed | no |
+| no write access | 0, the body is not read, nothing listed | no |
+| the detector cannot be loaded | 0, nothing listed | no |
 | the first `later`, the second `resolved` | 0 | the second |
 | both `later` | 0 | no |
 | both answered, the write is refused | 1, names the answers file | no |
+| both answered, the body has an `@login` of its own | 0 | both |
+
+#### Scenario: An unattended run hands its signal on
+
+- **WHEN** an unattended `/idd-all` calls `/idd-issue` or `/idd-diagnose`, or an `/idd-issue` that got the directive delegates to `/idd-clarify`
+- **THEN** the arguments of the call end with the `UNATTENDED MODE` line
+
+##### Example: the calls that carry the directive
+
+| text | says that the line is added |
+| --- | --- |
+| `idd-all` Phase 1 | yes, when unattended |
+| `idd-all` Phase 2 | yes, when unattended |
+| `idd-issue` Step 4.6 | yes, when its caller passed it |

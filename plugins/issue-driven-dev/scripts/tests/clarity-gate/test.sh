@@ -58,7 +58,7 @@ gate "$H4
 | a | x | ? | resolved |
 | b | x | ? | open |"
 assert_eq "A10 a resolved row does not cancel an unrecognised one" "$(line refuse yes 0 0 0 1)" "$OUT"
-assert_grep "A11 … and the row is numbered by its place in the table" 'row 2: Status "open"' "$ERR"
+assert_grep "A11 … and the row is numbered" 'row 2: Status "open"' "$ERR"
 gate "### Clarity Surface
 
 | Type | Source | Question for you | State |
@@ -78,6 +78,7 @@ gate "$H4
 | a | x | ? | surfaced |
 | b | x | ? | resolved @ 2026-09-08T09:00:00Z |
 | c | x | ? | dismissed @ 2026-09-08T09:00:00Z (reason: not a term here) |"
+# spectra-scenario: idd-diagnose-clarity-gate / Mixed surfaced and resolved triggers refuse
 assert_eq "B4 surfaced with resolved and dismissed → refuse on the one" "$(line refuse yes 1 0 0 0)" "$OUT"
 gate "$H4
 | a | x | ? | resolved @ 2026-11-11T13:57:58Z (reason: detect the plan; [decision](https://example.test/1)) |
@@ -101,6 +102,7 @@ assert_eq "C2 … counted as auto" "$(line proceed yes 0 0 1 0)" "$OUT"
 assert_grep "C3 … with the warn line" "[Step 0.5] 1 row(s) auto-deferred under unattended mode (reason: $AUTO) — proceeding with warn" "$ERR"
 gate "$H4
 | (deferred) | /idd-clarify invocation failed | run it | deferred |"
+# spectra-scenario: idd-diagnose-clarity-gate / Deferred row with no Reason field (legacy schema)
 assert_eq "C4 deferred in the four-column table (no Reason) → refuse" "$(line refuse yes 0 1 0 0)" "$OUT"
 gate "$H5
 | a | x | ? | deferred | clarify-failed-network |"
@@ -323,10 +325,10 @@ awk '/^```bash$/ { buf = ""; on = 1; next }
 require "G1 the block was found" test -s "$TMP/block.sh"
 G_SAFE=1
 [ "$(grep -c . "$TMP/block.sh")" -le 16 ] || G_SAFE=0
-if sed 's/git rev-parse --show-toplevel//' "$TMP/block.sh" | grep -qE '(^|[^[:alnum:]_])(git|rm|curl|eval)([^[:alnum:]_]|$)'; then G_SAFE=0; fi
+if sed 's/git -C "$CWD" rev-parse --show-toplevel//' "$TMP/block.sh" | grep -qE '(^|[^[:alnum:]_])(git|rm|curl|eval)([^[:alnum:]_]|$)'; then G_SAFE=0; fi
 assert_eq "G2 the block is short and runs only gh, the name of the folder and the readers (safe to run)" "1" "$G_SAFE"
 if [ "$G_SAFE" = 1 ]; then
-  { printf '%s\n' 'gh() { [ -f "$GH_BODY" ] || { echo "gh: boom" >&2; return 1; }; cat "$GH_BODY"; }'; sed -e "s|'<N>'|'42'|" -e "s|'<OWNER/REPO>'|'o/r'|" "$TMP/block.sh"; } > "$TMP/step05.sh"
+  { printf '%s\n' 'gh() { [ -f "$GH_BODY" ] || { echo "gh: boom" >&2; return 1; }; cat "$GH_BODY"; }'; sed -e "s|'<N>'|'42'|" -e "s|'<OWNER/REPO>'|'o/r'|" -e "s|'<CWD>'|'$TMP'|" "$TMP/block.sh"; } > "$TMP/step05.sh"
   step() { # body file (missing → gh fails) → $OUT (both streams), $RC
     # #414: the block carries its own values; the placeholders are filled in above, nothing comes from the environment
     # Nobody is there to ask: the cases with a person are in the suite clarity-rows (#422).

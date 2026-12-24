@@ -142,6 +142,11 @@ def cell(row, name, default=""):
     return row["cells"][at] if at is not None and at < len(row["cells"]) else default
 
 
+def question_of(row):
+    """The question of the row. A block from before #294 has no such column: what it suggests instead of the term."""
+    return cell(row, "question for you" if "question for you" in row["names"] else "suggested canonical")
+
+
 def unanswered(row):
     """As the gate counts it: surfaced, deferred without the registered reason, or none of the five values."""
     if not row["judged"] or row["column"] >= len(row["cells"]):
@@ -182,7 +187,7 @@ def list_rows(issue, raw):
     out = [f"clarity #{issue}: ASK={len(ask)} OTHER={other}"]
     for i, (n, r) in enumerate(ask):
         out.append(json.dumps({"round": i // PER_ROUND + 1, "row": n, "id": row_id(r), "type": shown(cell(r, "type")),
-                               "source": shown(cell(r, "source")), "question": shown(cell(r, "question for you")),
+                               "source": shown(cell(r, "source")), "question": shown(question_of(r)),
                                "status": shown(r["cells"][r["column"]])}, ensure_ascii=False))
     sys.stdout.buffer.write(("\n".join(out) + "\n").encode("utf-8"))
     print("→ not a pass: ask these rows with AskUserQuestion, one question for each row and at most four a round, each with "

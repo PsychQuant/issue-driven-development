@@ -14,7 +14,7 @@
 | 角色 | 責任 | 載體 |
 |------|------|------|
 | **Setter** | `INTERACTION=unattended` 解析成立時 `mark_unattended`；對 subprocess 呼叫在命令列前綴 env var | `idd-all` Phase 0.5（chain 模式由 `idd-all-chain` Phase 0 代行）|
-| **Detector** | 一律經 `scripts/lib/unattended-state.sh` 的 `is_unattended <repo_root>`（env var 先、file 次、TTL 防呆內建）；不得自行 grep 檔案或檢查 TTY | `idd-clarify` Step 4.8.A 與 Step 6.5、`idd-diagnose` Step 0.5（#422）、`idd-issue` Stage 4.5、`references/spec-wrapper.md` 第 3 步（#480）、IC_R011 checkpoint、（跨 plugin）plugin-tools Phase 0.5 讀 env var 即可 |
+| **Detector** | 一律經 `scripts/lib/unattended-state.sh` 的 `is_unattended <repo_root>`（env var 先、file 次、TTL 防呆內建）；不得自行 grep 檔案或檢查 TTY。skill 可能從別的資料夾啟動時用 `is_unattended_for <這次工作的資料夾>`：那個資料夾、它所在 repo 的頂層、目前的資料夾與它的頂層，任何一處有訊號就算（#422） | `idd-clarify` Step 4.8.A 與 Step 6.5、`idd-diagnose` Step 0.5（#422）、`idd-issue` Stage 4.5、`references/spec-wrapper.md` 第 3 步（#480）、IC_R011 checkpoint、（跨 plugin）plugin-tools Phase 0.5 讀 env var 即可 |
 | **Cleanup** | Phase 6 terminal report 前 + **每一條 abort path** `clear_unattended` | `idd-all` / `idd-all-chain` |
 
 ## Helper API（`scripts/lib/unattended-state.sh`）
@@ -23,6 +23,7 @@
 . "$CLAUDE_PLUGIN_ROOT/scripts/lib/unattended-state.sh"
 mark_unattended "$CWD" "idd-all"    # setter
 is_unattended "$CWD" && echo un     # detector（exit 0 = unattended）
+is_unattended_for "$CWD" && echo un # 同一個判定，session 可能在別的資料夾（#422）
 clear_unattended "$CWD"             # cleanup
 ```
 

@@ -47,8 +47,8 @@ fence_after "$SK/idd-all-chain/SKILL.md" '##### proceed-anyway audit trail PATCH
 # The gate block carries its own values (#414): the placeholders get this run's, as a model would write them.
 cp "$PLUGIN/scripts/block-values.py" "$W/root/scripts/"
 fence_after "$SK/idd-diagnose/SKILL.md" '### Step 0.5: Clarity Surface PR Gate' \
-  | sed -e "s|'<N>'|'5'|" -e "s|'<OWNER/REPO>'|'o/r'|" > "$W/gate.sh"
-require "the gate block has no placeholder left" bash -c '! grep -q "<N>\|<OWNER/REPO>" "$1"' _ "$W/gate.sh"
+  | sed -e "s|'<N>'|'5'|" -e "s|'<OWNER/REPO>'|'o/r'|" -e "s|'<CWD>'|'$W'|" > "$W/gate.sh"
+require "the gate block has no placeholder left" bash -c '! grep -q "<N>\|<OWNER/REPO>\|<CWD>" "$1"' _ "$W/gate.sh"
 for f in chain clarify gate; do require "the $f block was found" grep -q 'python3 -I' "$W/$f.sh"; done
 
 run() { # shell, block, NAME=value… -> RC; the body written is in $SENT

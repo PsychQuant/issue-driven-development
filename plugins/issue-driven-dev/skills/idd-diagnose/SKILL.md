@@ -106,15 +106,14 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/tracker-check.py" check --repo "$GITHUB_R
 `(category: state-field-update, scope: gate condition relaxation per #150 Path C pattern + #137 reason-pattern accept)` per [`rules/append-vs-modify.md`](../../rules/append-vs-modify.md)。 Reason literal cited from [Reason pattern registry](../../rules/append-vs-modify.md#reason-pattern-registry) — strict literal `unattended-auto-Step-4.6-deferred`(dot-escaped regex `^unattended-auto-Step-4\.6-deferred$`,case-sensitive)。
 
 ```bash
-NUMBER='<N>'; GITHUB_REPO='<OWNER/REPO>'   # 區塊自己帶值（#414）：換成這次的 issue 號與 repo，保留單引號
-python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" repo="$GITHUB_REPO" || exit 1
+NUMBER='<N>'; GITHUB_REPO='<OWNER/REPO>'; CWD='<CWD>'   # 區塊自己帶值（#414），保留單引號；CWD 是 `--cwd` 的資料夾，沒有帶就是目前的資料夾，寫絕對路徑
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" repo="$GITHUB_REPO" dir="$CWD" || exit 1
 # Read the issue body. A read that fails is not "no block": the step stops (#322).
 BODY=$(gh issue view "$NUMBER" --repo "$GITHUB_REPO" --json body --jq '.body') \
   || { echo "✗ Step 0.5: could not read issue #$NUMBER — the Clarity Surface gate was not evaluated" >&2; exit 1; }
-. "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh"
-if is_unattended "$(git rev-parse --show-toplevel 2>/dev/null || pwd)" \
+if ! . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh" || ! type is_unattended_for >/dev/null 2>&1 || is_unattended_for "$CWD" \
    || [ "$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/target-place.py" access --repo "$GITHUB_REPO")" != write ]; then
-  # Nobody to ask, or nowhere to write an answer. The reader prints one `clarity #N: VERDICT=…` line and exits 1 on refuse.
+  # Nobody to ask, no way to tell, or nowhere to write an answer. The reader prints one `clarity #N: VERDICT=…` line and exits 1 on refuse.
   printf '%s\n' "$BODY" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/clarity-gate.py" --issue "$NUMBER" || exit 1
 else
   # A person is here (#422): the same reader's verdict, but where it would refuse, the rows to ask now, with exit 10.
@@ -132,11 +131,16 @@ BODY=$(gh api "repos/$GITHUB_REPO/issues/$NUMBER" --jq '.body // ""') || abort "
 NEW_BODY=$(printf '%s' "$BODY" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/clarity-rows.py" apply --answers "$ANSWERS") || abort "no answer was written"
 if [ "$NEW_BODY" != "$BODY" ]; then   # 全部選「稍後」時沒有東西要寫
   [ "$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/target-place.py" access --repo "$GITHUB_REPO")" = write ] || abort "no write access to $GITHUB_REPO"
-  bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit "$NUMBER" --repo "$GITHUB_REPO" --body "$NEW_BODY" --scrub-attested "$SCRUB_LEVEL" \
-    || abort "gh-egress.sh edit did not write them (see above)"
+  # 正文原本就有的 @login 已經發布過，再寫一次不會多通知人；答案新加的不列進去，照樣被擋
+  OLD=$(mktemp) || abort "no temporary file"
+  printf '%s' "$BODY" > "$OLD"; KNOWN=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-edit-helper.py" existing-mentions "$OLD"); rm -f "$OLD"
+  bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit "$NUMBER" --repo "$GITHUB_REPO" --body "$NEW_BODY" --scrub-attested "$SCRUB_LEVEL" ${KNOWN:+--mention-attested="$KNOWN"} \
+    || abort "gh-egress.sh edit did not write them (exit $?, see above)"
 fi
 printf '%s\n' "$NEW_BODY" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/clarity-gate.py" --issue "$NUMBER" || exit 1
 ```
+
+寫回被拒、訊息是 `exit 11` 時，擋下的是答案裡的 `@login`（正文原本就有的不擋）：照 [`references/clarity-questions.md`](../../references/clarity-questions.md)〈怎麼記〉改答案檔，重跑同一個區塊。
 
 讀取規則都在 `scripts/clarity-gate.py`（檔頭有完整說明），這裡只列會影響判定的幾條：
 

@@ -333,19 +333,24 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit "$NUMBER" --repo "$GITHUB
 
 ### Step 6.5: 有人在場時，問還沒回答的列（#422，只有 scan mode）
 
-Step 6 寫回之後（不是只顯示：沒有寫入權時跳過本步）跑下面這一段。`--status`（update mode）不跑本步。呼叫者帶了 `UNATTENDED MODE` directive 時也不跑。
+Step 6 寫回之後跑下面這一段。沒有寫入權時它不問：答案沒有地方寫。`--status`（update mode）不跑本步。呼叫者帶了 `UNATTENDED MODE` directive 時也不跑。
 
 ```bash
-NUMBER='<N>'; GITHUB_REPO='<OWNER/REPO>'   # 區塊自己帶值（#414）：換成這次的 issue 號與 repo，保留單引號
-python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" repo="$GITHUB_REPO" || exit 1
-. "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh"
-if is_unattended "$(git rev-parse --show-toplevel 2>/dev/null || pwd)"; then echo "→ Step 6.5: unattended, no row is asked"; exit 0; fi
+NUMBER='<N>'; GITHUB_REPO='<OWNER/REPO>'; CWD='<CWD>'   # 區塊自己帶值（#414），保留單引號；CWD 是 `--cwd` 的資料夾，沒有帶就是目前的資料夾，寫絕對路徑
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" repo="$GITHUB_REPO" dir="$CWD" || exit 1
+if ! . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh" || ! type is_unattended_for >/dev/null 2>&1; then
+  echo "→ Step 6.5: cannot tell whether a person is here, no row is asked"; exit 0
+fi
+if is_unattended_for "$CWD"; then echo "→ Step 6.5: unattended, no row is asked"; exit 0; fi
+if [ "$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/target-place.py" access --repo "$GITHUB_REPO")" != write ]; then
+  echo "→ Step 6.5: no write access to $GITHUB_REPO, no row is asked"; exit 0
+fi
 BODY=$(gh api "repos/$GITHUB_REPO/issues/$NUMBER" --jq '.body // ""') \
   || { echo "✗ Step 6.5: could not read issue #$NUMBER — no row was asked" >&2; exit 1; }
 printf '%s' "$BODY" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/clarity-rows.py" list --issue "$NUMBER"
 ```
 
-結束碼 0：沒有要問的列，到 Step 7。結束碼 10：**現在就問**，照 [`references/clarity-questions.md`](../../references/clarity-questions.md) 用 `AskUserQuestion`，每列一題、每輪最多 4 題、每題都有「稍後」；不把列抄成散文請使用者打字，也不改印 `--status` 指令。答案寫進答案檔之後跑下面這一段，一次寫回：
+結束碼 0：沒有要問的列，或這裡不能問（印出原因），到 Step 7。結束碼 1：沒有問任何一列，因為讀不到正文、區塊的值沒有填好，或還沒解決的列沒有 Status 格可以寫答案（印出閘門的拒絕）；到 Step 7，把印出的原因寫進報告。結束碼 10：**現在就問**，照 [`references/clarity-questions.md`](../../references/clarity-questions.md) 用 `AskUserQuestion`，每列一題、每輪最多 4 題、每題都有「稍後」；不把列抄成散文請使用者打字，也不改印 `--status` 指令。答案寫進答案檔之後跑下面這一段，一次寫回：
 
 ```bash
 NUMBER='<N>'; GITHUB_REPO='<OWNER/REPO>'; ANSWERS='<FILE>'; SCRUB_LEVEL='<SCRUB>'   # 區塊自己帶值（#414）；等級依 rules/privacy-scrubbing.md
@@ -355,11 +360,16 @@ BODY=$(gh api "repos/$GITHUB_REPO/issues/$NUMBER" --jq '.body // ""') || abort "
 NEW_BODY=$(printf '%s' "$BODY" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/clarity-rows.py" apply --answers "$ANSWERS") || abort "no answer was written"
 if [ "$NEW_BODY" != "$BODY" ]; then   # 全部選「稍後」時沒有東西要寫
   [ "$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/target-place.py" access --repo "$GITHUB_REPO")" = write ] || abort "no write access to $GITHUB_REPO"
-  bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit "$NUMBER" --repo "$GITHUB_REPO" --body "$NEW_BODY" --scrub-attested "$SCRUB_LEVEL" \
-    || abort "gh-egress.sh edit did not write them (see above, and Failure modes)"
+  # 正文原本就有的 @login 已經發布過，再寫一次不會多通知人；答案新加的不列進去，照樣被擋
+  OLD=$(mktemp) || abort "no temporary file"
+  printf '%s' "$BODY" > "$OLD"; KNOWN=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-edit-helper.py" existing-mentions "$OLD"); rm -f "$OLD"
+  bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit "$NUMBER" --repo "$GITHUB_REPO" --body "$NEW_BODY" --scrub-attested "$SCRUB_LEVEL" ${KNOWN:+--mention-attested="$KNOWN"} \
+    || abort "gh-egress.sh edit did not write them (exit $?, see above and Failure modes)"
 fi
 printf '%s\n' "$NEW_BODY" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/clarity-gate.py" --issue "$NUMBER" 2>/dev/null || true   # 只為了 Step 7 的報告：還剩幾列
 ```
+
+寫回被拒、訊息是 `exit 11` 時，擋下的是答案裡的 `@login`（正文原本就有的不擋）：照 [`references/clarity-questions.md`](../../references/clarity-questions.md)〈怎麼記〉改答案檔，重跑同一個區塊。
 
 選「稍後」的列維持未回答，`/idd-diagnose` 照樣擋。掃描的區塊在 Step 6 已經寫好，所以本步沒有問成、沒有人回答、或答案沒有寫回，都**不是** `/idd-clarify` 失敗：在 Step 7 的報告寫明，`/idd-issue` 不因此加 deferred placeholder。
 
@@ -400,6 +410,7 @@ Next:
 | `--status` action invalid | abort with `resolved|dismissed` 二選一錯誤 |
 | 帶多個 `--status`，其中一個不對 | abort，全部不寫 |
 | Step 6.5 的答案對不上列（`clarity-rows.py apply` 結束碼 5：列出之後正文被改過） | 什麼都沒有寫，答案檔還在；重跑 `list` 再對一次（`references/clarity-questions.md`） |
+| Step 6.5 寫回答案時 `gh-egress.sh edit` 以 11 結束 | 什麼都沒有寫，答案檔還在。擋下的是答案裡的 `@login`，正文原本就有的已經帶在 `--mention-attested`；把答案檔裡那個 `@` 拿掉再重跑（`references/clarity-questions.md`） |
 | `gh-egress.sh edit` 結束碼不是 0 | abort，正文未變更。10：整份正文（含別人寫的部分）有家目錄的絕對路徑；11：有未確認的 `@login`；13：`$SCRUB_LEVEL` 沒有解析；15：`$NEW_BODY` 是空的（跨工具呼叫遺失）；低於 10：gh 自己失敗。修掉原因後重跑 |
 | Already-resolved row + same action | idempotent — overwrite reason / no-op,exit 0 |
 | Race condition(body 改變)| acceptable — last-write-wins（edit 是整份覆寫）|

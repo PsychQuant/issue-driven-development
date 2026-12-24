@@ -128,6 +128,13 @@ $H4
 refute_grep "A16 a control character of the issue does not reach the terminal" "$(printf '\033')" "$OUT$ERR"
 refute_grep "A17 … nor in another spelling" 'u001b' "$OUT"
 assert_true "A18 a long question is cut" "[ $(printf '%s' "$(field question)" | wc -c) -lt 700 ]"
+OLDER="### Clarity Surface
+
+| Type | Source | Suggested canonical | Status |
+|---|---|---|---|
+| terminology | \"a\" | distinguishing variable | surfaced |"
+list "$OLDER"
+assert_eq "A20 an older block has no question column: what it suggests is listed in its place" "10|distinguishing variable" "$RC|$(field question)"
 printf x | python3 -I "$ROWS" list --issue abc >/dev/null 2>&1; assert_exit "A19 a non-numeric issue → 2" 2 $?
 
 echo "B. the listed rows are the ones the gate refuses: answer them, and it proceeds"
@@ -174,9 +181,50 @@ $H5
 EOT
 assert_eq "B5 all four bodies were tried" 4 "$n"
 
+# spectra-scenario: idd-diagnose-clarity-gate / A row of a second block with Status open / the number the message gives
+NUMBERS="### Clarity Surface
+
+$H4
+| ambiguity | \"a\" | ? | resolved |
+| ambiguity | \"b\" | ? | done |
+
+| Type | Source | Question for you | State |
+|---|---|---|---|
+| ambiguity | \"c\" | ? | open |
+
+$H4
+| ambiguity | \"d\" | ? | todo |
+
+### Clarity Surface
+
+$H4
+| ambiguity | \"e\" | ? | pending |"
+printf '%s' "$NUMBERS" | python3 -I "$GATE" --issue 42 > "$W/g.out" 2> "$W/g.err"
+assert_eq "B6 the gate counts the rows over the whole body" 'row 2: Status "done"|row 3: Status "todo"|row 4: Status "pending"|' "$(sed -n 's/^  \(row .*\)/\1/p' "$W/g.err" | tr '\n' '|')"
+for w in 2:done 3:todo 4:pending; do
+  apply "$NUMBERS" --status "resolved=${w%%:*},x"
+  refute_grep "B7 … so --status with the number it gives reaches that row (${w#*:})" "| ${w#*:} |" "$(cat "$W/new")"
+done
+list "$NUMBERS"; assert_eq "B8 … and list gives the same numbers" "2 3 4" "$(field row)"
+STATE='| Type | Source | Question for you | State |
+|---|---|---|---|'
+NONUMBER="### Clarity Surface
+
+$STATE
+| ambiguity | \"a\" | ? | open |
+
+### Clarity Surface
+
+$STATE
+| ambiguity | \"b\" | ? | open |"
+printf '%s' "$NONUMBER" | python3 -I "$GATE" --issue 42 > "$W/g.out" 2> "$W/g.err"
+assert_eq "B9 a table --status cannot reach gets no number" 'row 1: (the table has no Status column)|a row of a later block: (the table has no Status column)|' "$(sed -n 's/^  \(a* *row .*\)/\1/p' "$W/g.err" | tr '\n' '|')"
+assert_grep "B10 … and the refusal says how the rows are counted" "rows are counted over the whole issue body" "$(cat "$W/g.err")"
+
 echo "C. apply"
 apply "$SIX" --status 'resolved=1,the canonical word' --status dismissed=6
 assert_exit "C1 two --status in one call → 0" 0 "$RC"
+# spectra-scenario: idd-clarify / Update mode does not affect other rows
 assert_eq "C2 the Status cells of the two rows change, in both blocks, and nothing else" \
   '| terminology | "a" | one? | resolved @ T (reason: the canonical word) |
 | ambiguity | "f" | six? | dismissed @ T |' "$(changed "$SIX")"
@@ -231,9 +279,10 @@ apply "$CRLF" --status resolved=5,x
 assert_eq "C15 CRLF line ends stay" "1" "$(printf '%s' "$CRLF" | diff - "$W/new" | grep -c '^>.*'"$(printf '\r')"'$')"
 
 # ── the blocks, as written, with stand-ins for gh and gh-egress.sh ──
-mkdir -p "$W/bin" "$W/root" "$W/home"
+mkdir -p "$W/bin" "$W/root" "$W/home" "$W/clone/sub"
+git -C "$W/clone" init -q || exit 1
 mkdir -p "$W/root/scripts/lib"
-cp "$ROWS" "$GATE" "$PLUGIN/scripts/target-place.py" "$PLUGIN/scripts/block-values.py" "$W/root/scripts/"
+cp "$ROWS" "$GATE" "$PLUGIN/scripts/target-place.py" "$PLUGIN/scripts/block-values.py" "$PLUGIN/scripts/idd-edit-helper.py" "$W/root/scripts/"
 cp "$PLUGIN/scripts/lib/"*.py "$PLUGIN/scripts/lib/unattended-state.sh" "$W/root/scripts/lib/"
 cat > "$W/bin/gh" <<'STUB'
 #!/usr/bin/env bash
@@ -247,6 +296,7 @@ echo "gh: unexpected call: $*" >&2; exit 1
 STUB
 cat > "$W/root/scripts/gh-egress.sh" <<'STUB'
 [ -z "${EGRESS_RC:-}" ] || exit "$EGRESS_RC"
+[ -z "${REAL_NET:-}" ] || { shift 4; bash "$REAL_NET" check "$@" || exit; set -- "$@"; }   # the verb, the number and --repo are left out
 while [ $# -gt 0 ]; do case "$1" in --body) printf '%s' "$2" > "$SENT"; shift 2 ;; *) printf '%s ' "$1" >> "$SENT.args"; shift ;; esac; done
 STUB
 chmod +x "$W/bin/gh"
@@ -254,16 +304,21 @@ export SENT="$W/sent" BODY_FILE="$W/body" GH_LOG="$W/gh.log"
 cut_block() { # skill, heading, n → the n-th bash block below the heading, its placeholders filled in
   awk -v h="$2" -v n="$3" 'index($0, h) == 1 { on = 1; next } on && /^### / { exit }
     on && /^```bash$/ { c++; f = (c == n); next } /^```$/ { f = 0 } on && f' "$SK/$1/SKILL.md" \
-    | sed -e "s|'<N>'|'42'|" -e "s|'<OWNER/REPO>'|'o/r'|" -e "s|'<FILE>'|'$W/answers.json'|" -e "s|'<SCRUB>'|'warn'|"
+    | sed -e "s|'<N>'|'42'|" -e "s|'<OWNER/REPO>'|'o/r'|" -e "s|'<FILE>'|'$W/answers.json'|" -e "s|'<SCRUB>'|'warn'|" \
+      -e "s|'<CWD>'|'${CWD_VALUE:-$W/clone}'|"
 }
 cut_block idd-diagnose '### Step 0.5: Clarity Surface PR Gate' 1 > "$W/gate.sh"
+CWD_VALUE="$W/clone/sub" cut_block idd-diagnose '### Step 0.5: Clarity Surface PR Gate' 1 > "$W/gate-sub.sh"
+CWD_VALUE="$W/gone" cut_block idd-diagnose '### Step 0.5: Clarity Surface PR Gate' 1 > "$W/gate-gone.sh"
 cut_block idd-diagnose '### Step 0.5: Clarity Surface PR Gate' 2 > "$W/gate-answers.sh"
 cut_block idd-clarify '### Step 6.5: ' 1 > "$W/ask.sh"
+CWD_VALUE="$W/gone" cut_block idd-clarify '### Step 6.5: ' 1 > "$W/ask-gone.sh"
 cut_block idd-clarify '### Step 6.5: ' 2 > "$W/ask-answers.sh"
 for f in gate:clarity-gate.py gate:clarity-rows.py gate-answers:gh-egress.sh ask:clarity-rows.py ask-answers:gh-egress.sh; do
   require "the block ${f%%:*} was found (${f#*:})" grep -q "${f#*:}" "$W/${f%%:*}.sh"
 done
-run() { # shell, block, NAME=value… → $RC, $OUT, $ERR; what was sent is in $SENT. The folder is no git repository.
+run() { # shell, block, NAME=value… → $RC, $OUT, $ERR; what was sent is in $SENT. The folder is no git repository,
+  # and not the one the skill works on: that is $W/clone.
   local sh="$1" block="$2"; shift 2; rm -f "$SENT" "$SENT.args"; : > "$GH_LOG"
   if [ "$sh" = zsh ]; then set -- "$@" zsh -f; else set -- "$@" "$sh"; fi
   (cd "$W/home" && env PATH="$W/bin:$PATH" HOME="$W/home" GIT_CEILING_DIRECTORIES="$W" CLAUDE_PLUGIN_ROOT="$W/root" "$@" "$W/$block.sh") > "$W/out" 2> "$W/err"; RC=$?
@@ -286,6 +341,13 @@ TWO="## Problem
 $H4
 | ambiguity | \"\\nu\" | which \\nu? | surfaced |
 | terminology | \"b\" | what? | surfaced |"
+MENTIONED="## Problem
+
+cc @alice, @bob-2 and \`@code\`
+
+${TWO#*Problem??}"
+state() { # mark|clear, folder: the marker of an unattended run
+  (. "$PLUGIN/scripts/lib/unattended-state.sh"; "${1}_unattended" "$2" idd-all) 2>/dev/null; }
 ONE_AUTO="### Clarity Surface
 
 $H5
@@ -347,7 +409,31 @@ for sh in $SHELLS; do
   mv "$W/root/scripts/clarity-rows.py" "$W/rows.away"; run "$sh" gate; mv "$W/rows.away" "$W/root/scripts/clarity-rows.py"
   assert_true "D23 the helper cannot run → the gate does not pass (exit $RC)" "[ $RC -ne 0 ]"
   mv "$W/root/scripts/lib/unattended-state.sh" "$W/lib.away"; run "$sh" gate; mv "$W/lib.away" "$W/root/scripts/lib/unattended-state.sh"
-  assert_true "D24 the detector is missing → the gate does not pass (exit $RC)" "[ $RC -ne 0 ]"
+  assert_eq "D24 the detector is missing → nobody is asked, the gate refuses" "1|" "$RC|$(field row)"
+
+  # spectra-scenario: idd-diagnose-clarity-gate / The run works on another clone / where the marker is looked for
+  state mark "$W/clone"
+  run "$sh" gate; assert_eq "D25 the marker is in the clone, the session elsewhere: nobody is asked, refused" "1||VERDICT=refuse" "$RC|$(field row)|$(printf '%s' "$OUT" | grep -o 'VERDICT=refuse')"
+  run "$sh" gate-sub; assert_eq "D26 … also when the run works in a folder of that clone" "1|" "$RC|$(field row)"
+  state clear "$W/clone"; state mark "$W/clone/sub"
+  run "$sh" gate-sub; assert_eq "D27 … or the marker is in that folder" "1|" "$RC|$(field row)"
+  state clear "$W/clone/sub"
+  state mark "$W/home"; run "$sh" gate; state clear "$W/home"
+  assert_eq "D28 … or where the session is: not asked either" "1|" "$RC|$(field row)"
+  run "$sh" gate-gone; assert_eq "D29 the folder does not exist → stops, nothing read or asked" "1||0" "$RC|$(field row)|$(grep -c . "$GH_LOG")"
+
+  # spectra-scenario: idd-diagnose-clarity-gate / The body already mentions somebody / which logins are attested
+  printf '%s' "$MENTIONED" > "$BODY_FILE"; answers resolved resolved
+  run "$sh" gate-answers REAL_NET="$PLUGIN/scripts/gh-egress.sh"
+  assert_eq "D30 a body with @login of its own: the answers are written" "0|yes" "$RC|$(sent)"
+  assert_grep "D31 … with exactly those logins attested" "--mention-attested=alice,bob-2 " "$(cat "$SENT.args" 2>/dev/null)"
+  sed 's/chosen/ask @carol/' "$W/answers.json" > "$W/x" && mv "$W/x" "$W/answers.json"
+  run "$sh" gate-answers REAL_NET="$PLUGIN/scripts/gh-egress.sh"
+  assert_eq "D32 a login the answer adds is not attested: refused, nothing sent" "1|no" "$RC|$(sent)"
+  assert_grep "D33 … and named" "token(s): @carol" "$ERR"
+  assert_grep "D34 … and the answers are kept" "the answers are still in $W/answers.json" "$ERR"
+  printf '%s' "$TWO" > "$BODY_FILE"; answers resolved resolved; run "$sh" gate-answers
+  refute_grep "D35 a body without a mention: no attestation" "--mention-attested" "$(cat "$SENT.args" 2>/dev/null)"
 
   echo "E. idd-clarify Step 6.5 ($sh)"
   # spectra-scenario: idd-clarify / The rows of a scan are asked / after a scan
@@ -361,6 +447,17 @@ for sh in $SHELLS; do
   answers later later; run "$sh" ask-answers; assert_eq "E5 all later → nothing written, 0" "0|no" "$RC|$(sent)"
   answers resolved resolved; run "$sh" ask-answers EGRESS_RC=11
   assert_exit "E6 a refused write is said" 1 "$RC"; assert_grep "E7 … with the file of the answers" "the answers are still in" "$ERR"
+  run "$sh" ask PUSH=false
+  assert_eq "E9 no write access: nothing is asked, and the body is not read" "0||1" "$RC|$(field row)|$(grep -c . "$GH_LOG")"
+  assert_grep "E10 … and it says so" "no write access to o/r" "$OUT"
+  state mark "$W/clone"; run "$sh" ask; state clear "$W/clone"
+  assert_eq "E11 the marker is in the clone, the session elsewhere: nothing is asked or read" "0||0" "$RC|$(field row)|$(grep -c . "$GH_LOG")"
+  mv "$W/root/scripts/lib/unattended-state.sh" "$W/lib.away"; run "$sh" ask; mv "$W/lib.away" "$W/root/scripts/lib/unattended-state.sh"
+  assert_eq "E12 the detector is missing: nothing is asked" "0|" "$RC|$(field row)"
+  run "$sh" ask-gone; assert_eq "E13 the folder does not exist → stops, nothing asked" "1|" "$RC|$(field row)"
+  printf '%s' "$MENTIONED" > "$BODY_FILE"; answers resolved resolved
+  run "$sh" ask-answers REAL_NET="$PLUGIN/scripts/gh-egress.sh"
+  assert_eq "E14 a body with @login of its own: the answers are written" "0|yes" "$RC|$(sent)"
   printf '%s' "$DONE" > "$BODY_FILE"; run "$sh" ask; assert_exit "E8 no unanswered row → 0" 0 "$RC"
 done
 
@@ -381,6 +478,17 @@ for t in terminology ambiguity missing-context; do assert_output_grep "F7 the te
 # the example of an answers file in the text is one the helper reads: its ids are not those of the body, so 5 and not 2
 awk '/^```json$/ { f = 1; next } /^```$/ { f = 0 } f' "$REF" > "$W/example.json"
 apply "$SIX" --answers "$W/example.json"; assert_exit "F8 the answers file shown in the text has the form the helper reads" 5 "$RC"
+# spectra-scenario: idd-clarify / An unattended run hands its signal on / the calls that carry the directive
+ALL="$SK/idd-all/SKILL.md"
+section() { awk -v h="$1" 'index($0, h) == 1 { on = 1; next } on && /^### / { exit } on' "$ALL"; }
+for ph in 'Phase 1: ' 'Phase 2: '; do
+  assert_grep "F11 idd-all ${ph%%:*} passes the directive in an unattended run" 'UNATTENDED MODE — called by /idd-all orchestrator. Suppress AskUserQuestion.' "$(section "### $ph")"
+done
+assert_grep "F12 idd-issue Step 4.6 hands it on to idd-clarify" 'args 末尾照樣附上那一行' "$(part idd-issue '### Step 4.6: ')"
+for place in 'idd-diagnose:### Step 0.5: ' 'idd-clarify:### Step 6.5: ' 'idd-clarify:## Failure modes'; do
+  assert_grep "F13 ${place%%:*} says what to do with a refused @login (${place#*:})" '答案裡的 `@login`' "$(awk -v h="${place#*:}" 'index($0, h) == 1 { on = 1; next } on && /^##+ / { exit } on' "$SK/${place%%:*}/SKILL.md")"
+done
+assert_grep "F14 idd-clarify Step 6.5 says what exit 1 of the list means" '結束碼 1：' "$(part idd-clarify '### Step 6.5: ')"
 assert_output_grep "F9 the contract says who is there when nobody set a signal" '判成有人在場，但沒有人能回答' "$PLUGIN/references/unattended-contract.md"
 assert_eq "F10 the registered reason is the one the gate knows" "$(sed -n 's/^AUTO_REASON = "\([^"]*\)".*/\1/p' "$GATE")" "$(sed -n 's/^AUTO_REASON = "\([^"]*\)".*/\1/p' "$ROWS")"
 
