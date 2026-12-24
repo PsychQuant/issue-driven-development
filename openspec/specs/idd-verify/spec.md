@@ -680,7 +680,7 @@ code:
 ---
 ### Requirement: The review rules reach a seat in its prompt
 
-The rules IDD gives the reviewers SHALL be IDD's own text, written by `scripts/verify-round.py rules` as one file for each of the six seats (the four lenses, the devil's advocate, the cross-model seat), and SHALL reach a seat through its prompt: the lens focus and the devil's-advocate focus on the workflow backend, the body of the prompt on the manual fan-out, and the text before the first marker of the cross-model prompt on both. The files that hold the issue, the diff, the specs and the comments SHALL hold no rule: they tell the reader to treat their content as data. Under the `code` profile the rules about the specs are left out when the issue's declaration is legacy, `third-party clone` or `declined by the repository owner`.
+The rules IDD gives the reviewers SHALL be IDD's own text, written by `scripts/verify-round.py rules` as one file for each of the six seats (the four lenses, the devil's advocate, the cross-model seat), and SHALL reach a seat through its prompt: the lens focus and the devil's-advocate focus on the workflow backend, the prompt file `verify-round.py lens-prompt` writes for the seat on the manual fan-out, which the message that dispatches the seat names as its prompt, and the text before the first marker of the cross-model prompt on both. The files that hold the issue, the diff, the specs and the comments SHALL hold no rule: they tell the reader to treat their content as data. Under the `code` profile the rules about the specs are left out when the issue's declaration is legacy, `third-party clone` or `declined by the repository owner`.
 
 #### Scenario: The spec context no longer reads as an injected instruction
 
@@ -694,6 +694,7 @@ The rules IDD gives the reviewers SHALL be IDD's own text, written by `scripts/v
 | --- | --- |
 | `spec-block.md` | no: its last line is the closing marker |
 | `rules_regression.md` | yes |
+| `prompt_regression.md` | yes, before the first marker |
 | `codex-prompt.md` | yes, before the first marker |
 
 ##### Example: which rules a seat gets
@@ -1116,3 +1117,68 @@ The documents of an archived change (`changes/archive/<date>-<name>/` in the spe
 | `code`, `change` | an archived document that does not agree is no finding; the same error in the main spec is one, reported there |
 | `code`, `no-behaviour-change` | the same |
 | `code`, `legacy`, `third-party-clone` or `declined` | nothing about archived changes |
+
+---
+### Requirement: A program writes the prompt of each Claude seat
+
+On the manual fan-out the prompt of each of the five Claude seats (the four lenses and the devil's advocate) SHALL be a file `prompt_<seat>.md` that `scripts/verify-round.py lens-prompt` builds from the round's directory. The coordinator SHALL dispatch a seat, dispatch it again and review in its place with the path of that file, and SHALL NOT write, paste or shorten a prompt; the skill SHALL hold no text of a prompt but the one message that names the file.
+
+The file SHALL hold, before any data: the number of its lines and that all of them are read, what the seat is and does, its review rules, the one folder for its probes, and that the report is returned as text with the closing `FINDING` lines; then the checkout, the two commits under review and whether the head is checked out there, and the path of the diff. The devil's advocate SHALL also get the path of the report of every lens. The requirements, the list of earlier rounds, the record of writes outside the diff and the spec checks SHALL be put in by the same code as in the cross-model prompt, so that their text is the same for all six seats; the files kept as attachments of the issues in the checkout under review, or in its main working tree, SHALL be listed by path, with the sentence that one the diff adds or changes is part of the change and no requirement. Text of others (an issue, a comment, a spec, the name of an attachment) SHALL stand only between two markers with a token of the run; a file the prompt names by its path (the diff, a report, an attachment) SHALL be said to be data. The commits SHALL be those `verify-round.py history` was given, which it records in `history.json`; a review of files, which has none, SHALL say `--no-range`.
+
+An input that is missing, empty or unreadable, or that does not go with the others, SHALL stop the program with exit 2 and the name of what is wrong; no prompt for the seat is left, one of an earlier call included, and the skill SHALL dispatch no reviewer. Nothing SHALL be left out of a prompt without a word. Earlier rounds that could not be read from GitHub do not stop it: the prompt says that there is no list.
+
+Under a built-in profile other than `code` the program SHALL take the text of the four lenses, in the order of their table, and the devil's-advocate focus from `references/verify-profiles.md`, word for word. For a profile of the configuration `--focus-file` gives the text of a seat, and a call without it SHALL be refused; the devil's advocate then waits for the seats that have a prompt.
+
+#### Scenario: The coordinator gives a path
+
+- **GIVEN** a round of the manual fan-out whose directory holds what the steps before it wrote
+- **WHEN** the skill's command builds the prompts of the four lenses and the reviewers are dispatched
+- **THEN** each reviewer is given one path, and the file there holds everything else the seat needs
+
+##### Example: what the prompt of a Claude seat holds
+
+| Part | In the prompt of a lens | In that of the devil's advocate |
+| --- | --- | --- |
+| the task, the rules, the probe folder, how to report | before the first marker | before the first marker |
+| the commits under review and the checkout | yes | yes |
+| the diff | its path | its path |
+| the title and the body of an issue, the earlier rounds, the writes outside the diff, the spec checks | between markers, byte for byte as in the cross-model prompt | the same |
+| the attachments of the issues under review | their paths, between markers | the same |
+| the files kept for an issue number that only the text of an issue names | no | no |
+| the reports of the four lenses | no | their paths |
+
+#### Scenario: An input of the round is missing
+
+- **GIVEN** a round whose `ew-block.md` was not written, and a `prompt_logic.md` of an earlier call
+- **WHEN** the prompt of the logic lens is built
+- **THEN** the program exits 2 and names the external-writes record, and no `prompt_logic.md` is there
+
+##### Example: what stops a prompt
+
+| The round | Result |
+| --- | --- |
+| one of the diff, the requirements, the record of external writes, the spec checks or the rules of the seat is missing, empty or no text | exit 2 |
+| `history.json` is missing or names no commits, or one of them is not in the checkout | exit 2 |
+| `history.json` has earlier rounds and `settled.md` is missing or empty | exit 2 |
+| the rules were written before `settled.md` | exit 2 |
+| the spec checks are those of another profile | exit 2 |
+| `--no-range`, and `history.json` names commits | exit 2 |
+| the devil's advocate, and the report of a lens is not saved | exit 2; with `--reports-in-message` the prompt says that it is in the message |
+| the earlier rounds could not be read from GitHub | a prompt that says so |
+| the round's directory is gone | exit 4 |
+
+#### Scenario: A document is reviewed
+
+- **GIVEN** a round of the `prose` profile on a file
+- **WHEN** the prompts are built with `--no-range`
+- **THEN** the four lens seats get the four lenses of the profile, and no text of the `code` lenses
+
+##### Example: which text a seat gets under another profile
+
+| Profile | Seat | Its text |
+| --- | --- | --- |
+| `prose`, `academic` | requirements, logic, security, regression | the first, second, third and fourth lens of the table |
+| `prose`, `academic` | devil's advocate | the DA focus of that profile |
+| one of the configuration, with `--focus-file` | any | that of the file |
+| one of the configuration, without it; a built-in one with it | any | refused, exit 64 |
+| `prose`, when the table does not hold four lenses | any | none, exit 2 |
