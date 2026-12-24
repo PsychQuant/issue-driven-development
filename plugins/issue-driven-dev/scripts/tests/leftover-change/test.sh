@@ -93,6 +93,16 @@ mkdir -p "$R/.git/hooks"; printf '#!/bin/sh\necho no >&2\nexit 1\n' > "$R/.git/h
 run discard --cwd "$R" --issue 7
 assert_eq "the commit is refused: a stop, and the change is back as it was" "stop|1|" "$(f .status)|$RC|$(state)"
 require "… its files too" test -f "$R/openspec/changes/idd-7-x/proposal.md"
+repo globhook "doc[s]"; change "$R/doc[s]/changes/idd-7-x"; change "$R/docs/changes/idd-7-x"; git -C "$R" add -A; git -C "$R" commit -q -m "propose (#7)"
+mv "$R/docs" "$WORK/globhook.docs"   # a path that `doc[s]` matches as a pattern: not this change's
+mkdir -p "$R/.git/hooks"; printf '#!/bin/sh\ngit ls-files -- "READ*" | grep -q README || { echo "the glob of the hook matched nothing" >&2; exit 1; }\n[ -z "${GIT_CONFIG_PARAMETERS:-}" ] || { echo "a setting of the script reached the hook" >&2; exit 1; }\n' > "$R/.git/hooks/pre-commit"; chmod +x "$R/.git/hooks/pre-commit"; git -C "$R" config core.hooksPath "$R/.git/hooks"
+run discard --cwd "$R" --issue 7
+assert_eq "a hook that uses a glob pathspec finds its files, as in any other commit" "ok|" "$(f .status)|$(f '.reason // ""')"
+assert_eq "… and the path of the change is still no pattern" "" "$(git -C "$R" show --name-only --format= HEAD | grep -v '^doc\[s\]/')"
+repo linked; git -C "$R" worktree add -q -b side "$WORK/linked.wt"; MAINR="$R"; R="$WORK/linked.wt"; change "$R/openspec/changes/idd-7-x"
+run discard --cwd "$R" --issue 7; git -C "$MAINR" worktree remove --force "$R"
+assert_true "in a linked worktree: the copy is in the git directory of the repository, so it outlives the worktree" \
+  "kept_ok && case '$(f .kept)' in */linked/.git/idd-discarded-changes/idd-7-x-*Z) true ;; *) false ;; esac"
 # spectra-scenario: spec-on-every-issue / the open change is discarded / when nothing is discarded
 repo nested; change "$R/openspec/changes/idd-7-x"; git -C "$R" add -A; git -C "$R" commit -q -m "propose (#7)"
 mkdir -p "$R/.git/hooks"; printf '#!/bin/sh\nmkdir -p openspec/changes/idd-7-x\necho no >&2\nexit 1\n' > "$R/.git/hooks/pre-commit"; chmod +x "$R/.git/hooks/pre-commit"; git -C "$R" config core.hooksPath "$R/.git/hooks"
@@ -172,6 +182,26 @@ OUT=$(block ask3.sh); assert_eq "the third block shows" "ok|yes" "$(f .status)|$
 OUT=$(block ask2.sh); assert_eq "the second block discards" "ok|" "$(f .status)|$(state)"
 repo other; change "$R/openspec/changes/idd-7-x"; bash "$LOCK" acquire --repo "$R" --id other --pid "$OTHER"
 assert_grep "the lock is held by another live session: Aborted before the question" "→ idd-plan: Aborted: another live session holds the tree lock of $R" "$(block ask1.sh)"
+
+# spectra-scenario: spec-on-every-issue / the run ends before it posts a plan / which lock is given back
+# The first block says `taken` or `held`; the closing block then runs with LOCK_TAKEN as the skill says to fill it in.
+gives_back() { # → what the first block said, and who holds the lock after the closing block
+  local said; said="$(block ask1.sh)"; TAKEN=no; [ "$said" != "→ tree lock: taken" ] || TAKEN=yes
+  block ask5.sh >/dev/null; printf '%s|%s' "${said%% (*}" "$(sed -n 's/^holder=//p' "$R/.claude/.idd/tree-lock" 2>/dev/null)"; }
+repo back; mkdir -p "$R/.claude/.idd"; L="$R/.claude/.idd/tree-lock"
+assert_eq "no lock before: taken, and given back" "→ tree lock: taken|" "$(gives_back)"
+printf 'holder=ghost\npid=999999\nheartbeat=z\nepoch=100\n' > "$L"
+assert_eq "the lock of a session that is gone: taken over, and given back" "→ tree lock: taken|" "$(gives_back)"
+printf 'holder=ghost\npid=\nheartbeat=z\nepoch=100\n' > "$L"
+assert_eq "… also one without a pid that is too old" "→ tree lock: taken|" "$(gives_back)"
+bash "$LOCK" acquire --repo "$R" --session-of "$$"
+assert_eq "this session's own, from before: it stays" "→ tree lock: held|me" "$(gives_back)"
+rm -f "$L"; bash "$LOCK" acquire --repo "$R" --id other --pid "$OTHER"
+assert_grep "another live session's: Aborted before the question" "→ idd-plan: Aborted: another live session" "$(gives_back)"
+assert_eq "… and it stays" "other" "$(sed -n 's/^holder=//p' "$L")"
+TAKEN=yes
+STEP5="$(grep -F '| Aborted | phase' "$PLAN")"
+assert_grep "Step 5 releases with the directory filled in, not with a variable of another call" "idd-tree-lock.sh\" release --repo '<CWD>' --session-of" "$STEP5"
 
 # spectra-scenario: spec-on-every-issue / the run ends before it posts a plan / what the closing block says
 printf '#!/bin/sh\n[ "$1 $2" = "api user" ] && { echo runner; exit 0; }\n[ -f "$FAKE_COMMENTS" ] || exit 1\ncat "$FAKE_COMMENTS"\n' > "$BIN/gh"; chmod +x "$BIN/gh"

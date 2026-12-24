@@ -468,10 +468,13 @@ mkdir -p "$W2/lbin"
 printf '#!/bin/sh\necho "spectra $*" >> "$CALL_LOG"\ncase "$1 $2" in\n  "list --json") [ "${FAKE_FAIL:-}" = list ] && { echo "Not initialized" >&2; exit 1; }\n    if [ "${FAKE_RAW+set}" = set ]; then printf "%%s" "$FAKE_RAW"; else printf "{\\"changes\\": [%%s]}" "${FAKE_ACTIVE:-}"; fi ;;\n  "list --parked") [ "${FAKE_FAIL:-}" = parked ] && { echo "boom" >&2; exit 1; }\n    if [ "${FAKE_RAW_PARKED+set}" = set ]; then printf "%%s" "$FAKE_RAW_PARKED"; else printf "{\\"parked\\": [%%s]}" "${FAKE_PARKED:-}"; fi ;;\n  *) exit 1 ;;\nesac\n' > "$W2/lbin/spectra"
 printf '#!/bin/sh\necho "gh $*" >> "$CALL_LOG"\nexit 1\n' > "$W2/lbin/gh"
 chmod +x "$W2/lbin/spectra" "$W2/lbin/gh"
+lfill() { # value for '<N>', value for '<CWD>' → the block as the skill has it filled in, in plook.sh
+  python3 -I -c 'import sys; s = open(sys.argv[1], encoding="utf-8").read(); print(s.replace("<N>", sys.argv[2]).replace("<CWD>", sys.argv[3]), end="")' "$W2/plookup.sh" "$1" "$2" > "$W2/plook.sh"
+}
 plook() { # issue-number [VAR=value …] → what the block prints after the prefix; its output is left in plook.out, its calls in plook.log
-  local n="$1"; shift; : > "$W2/plook.log"
-  env -i HOME="$HOME" PATH="$W2/lbin:$W2/base:/usr/bin:/bin" CALL_LOG="$W2/plook.log" CLAUDE_PLUGIN_ROOT="$RUN_ROOT" NUMBER="$n" "$@" \
-    bash --norc --noprofile -c '. "$1" 2>/dev/null' _ "$W2/plookup.sh" </dev/null > "$W2/plook.out"
+  lfill "$1" "${LOOK_CWD:-$W2}"; shift; : > "$W2/plook.log"
+  env -i HOME="$HOME" PATH="$W2/lbin:$W2/base:/usr/bin:/bin" CALL_LOG="$W2/plook.log" CLAUDE_PLUGIN_ROOT="$RUN_ROOT" "$@" \
+    bash --norc --noprofile -c '. "$1" 2>/dev/null' _ "$W2/plook.sh" </dev/null > "$W2/plook.out"
   wc -l < "$W2/plook.out" | tr -d ' ' >> "$W2/plook.lines"; cat "$W2/plook.log" >> "$W2/plook.calls"
   sed -n 's/^→ idd-plan change lookup: //p' "$W2/plook.out"
 }
@@ -495,26 +498,35 @@ plook 7 FAKE_ACTIVE='{"name": "idd-7-x"}' >/dev/null
 assert_eq "lookup: the block prints exactly one line" 1 "$(wc -l < "$W2/plook.out" | tr -d ' ')"
 assert_eq "lookup: it runs the two list commands and nothing else (no gh, no plan check)" "spectra list --json|spectra list --parked --json" "$(paste -s -d '|' "$W2/plook.log")"
 refute_grep "idd-plan's block does not run the plan check" 'spec-change.py" plan' "$(cat "$W2/plookup.sh")"
-# The last six rows of the Example (#499, verify round 1): NUMBER is what the block filters the names with, and each
-# Bash call starts a new shell. Without it the filter matches nothing and the block would report `new`; with `.*` it
-# would name another issue's change. The block has to stop, and to look nothing up.
-plook_env() { # [VAR=value …] → like plook, but NUMBER is only what the caller passes; calls are appended to plook.all
-  : > "$W2/plook.log"
-  env -i HOME="$HOME" PATH="$W2/lbin:$W2/base:/usr/bin:/bin" CALL_LOG="$W2/plook.log" CLAUDE_PLUGIN_ROOT="$RUN_ROOT" "$@" \
-    bash --norc --noprofile -c '. "$1" 2>/dev/null' _ "$W2/plookup.sh" </dev/null > "$W2/plook.out"
+# The last eight rows of the Example (#499, verify round 1; #497): the block carries the number and the directory as
+# values of its own. Without the number the filter matches nothing and the block would report `new`; with `.*` it would
+# name another issue's change; without the directory it would read the tree the shell happens to be in. The block has to
+# stop, and to look nothing up. NUMBER and CWD in the environment do not count: no other call can hand them over.
+plook_bad() { # value for '<N>', value for '<CWD>' → like plook, with idd-7-x open; calls are appended to plook.all
+  lfill "$1" "$2"; : > "$W2/plook.log"
+  env -i HOME="$HOME" PATH="$W2/lbin:$W2/base:/usr/bin:/bin" CALL_LOG="$W2/plook.log" CLAUDE_PLUGIN_ROOT="$RUN_ROOT" \
+    NUMBER=7 CWD="$W2" FAKE_ACTIVE='{"name": "idd-7-x"}' \
+    bash --norc --noprofile -c '. "$1" 2>/dev/null' _ "$W2/plook.sh" </dev/null > "$W2/plook.out"
   cat "$W2/plook.log" >> "$W2/plook.all"; wc -l < "$W2/plook.out" | tr -d ' ' >> "$W2/plook.lines6"
   sed -n 's/^→ idd-plan change lookup: //p' "$W2/plook.out"
 }
 : > "$W2/plook.all"; : > "$W2/plook.lines6"
-v=$(plook_env FAKE_ACTIVE='{"name": "idd-7-x"}'); assert_eq "lookup: NUMBER not set, idd-7-x open → a stop, not new" "stop:" "${v%% *}"
+v=$(plook_bad '<N>' "$W2"); assert_eq "lookup: the number not filled in, idd-7-x open → a stop, not new" "stop:" "${v%% *}"
 assert_eq "… on exactly one line" 1 "$(wc -l < "$W2/plook.out" | tr -d ' ')"
-v=$(plook_env NUMBER= FAKE_ACTIVE='{"name": "idd-7-x"}'); assert_eq "lookup: NUMBER empty, idd-7-x open → a stop" "stop:" "${v%% *}"
-v=$(plook_env NUMBER=abc FAKE_ACTIVE='{"name": "idd-7-x"}'); assert_eq "lookup: NUMBER is abc → a stop" "stop:" "${v%% *}"
-v=$(plook_env 'NUMBER=#7' FAKE_ACTIVE='{"name": "idd-7-x"}'); assert_eq "lookup: NUMBER is #7 → a stop" "stop:" "${v%% *}"
-v=$(plook_env 'NUMBER=.*' FAKE_ACTIVE='{"name": "idd-7-x"}'); assert_eq "lookup: NUMBER is .* → a stop, not another issue's change" "stop:" "${v%% *}"
-v=$(plook_env NUMBER=07 FAKE_ACTIVE='{"name": "idd-7-x"}'); assert_eq "lookup: NUMBER is 07 → a stop, not new (idd-07- matches nothing)" "stop:" "${v%% *}"
-assert_eq "lookup: in those six cases no list command runs" "" "$(cat "$W2/plook.all")"
-assert_eq "… and each prints exactly one line (#510)" "6 1" "$(sort "$W2/plook.lines6" | uniq -c | tr -s ' ' | sed 's/^ //')"
+v=$(plook_bad '' "$W2"); assert_eq "lookup: NUMBER empty, idd-7-x open → a stop" "stop:" "${v%% *}"
+v=$(plook_bad abc "$W2"); assert_eq "lookup: NUMBER is abc → a stop" "stop:" "${v%% *}"
+v=$(plook_bad '#7' "$W2"); assert_eq "lookup: NUMBER is #7 → a stop" "stop:" "${v%% *}"
+v=$(plook_bad '.*' "$W2"); assert_eq "lookup: NUMBER is .* → a stop, not another issue's change" "stop:" "${v%% *}"
+v=$(plook_bad 07 "$W2"); assert_eq "lookup: NUMBER is 07 → a stop, not new (idd-07- matches nothing)" "stop:" "${v%% *}"
+v=$(plook_bad 7 '<CWD>'); assert_eq "lookup: the directory not filled in → a stop, not the tree the shell is in (#497)" "stop:" "${v%% *}"
+v=$(plook_bad 7 "$W2/no-such-directory"); assert_eq "lookup: the directory does not exist → a stop" "stop:" "${v%% *}"
+assert_eq "lookup: in those eight cases no list command runs" "" "$(cat "$W2/plook.all")"
+assert_eq "… and each prints exactly one line (#510)" "8 1" "$(sort "$W2/plook.lines6" | uniq -c | tr -s ' ' | sed 's/^ //')"
+# with --cwd the tree of the target is read, whatever directory the shell is in (#497)
+mkdir -p "$W2/elsewhere"; sed 's/echo "spectra \$\*"/echo "$(basename "$PWD") $*"/' "$W2/lbin/spectra" > "$W2/lbin/spectra.at" && mv "$W2/lbin/spectra" "$W2/lbin/spectra.plain" && mv "$W2/lbin/spectra.at" "$W2/lbin/spectra" && chmod +x "$W2/lbin/spectra"
+LOOK_CWD="$W2/elsewhere" plook 7 >/dev/null
+assert_eq "lookup: Spectra is asked in the directory of the block, not in that of the shell (#497)" "elsewhere list --json|elsewhere list --parked --json" "$(paste -s -d '|' "$W2/plook.log")"
+mv "$W2/lbin/spectra.plain" "$W2/lbin/spectra"
 # The same lookup is run by the contract's step 3 (idd-implement). Since #500 both call one implementation,
 # `spec-change.py open-change`; the two call lines are compared, so neither block grows a lookup of its own.
 lookup_lines() { # file → the line that calls the lookup, and the line that reads its status
@@ -522,7 +534,8 @@ lookup_lines() { # file → the line that calls the lookup, and the line that re
 }
 awk '/^## 3\. /{f=1} /^## 4\. /{f=0} f' "$REF" > "$W2/step3.md"
 assert_eq "the contract's step 3 lookup is the call and the read of its status" 2 "$(lookup_lines "$W2/step3.md" | wc -l | tr -d ' ')"
-assert_eq "idd-plan's lookup lines are those of the contract's step 3" "$(lookup_lines "$W2/step3.md")" "$(lookup_lines "$W2/plookup.sh")"
+# The contract's block reads NUMBER and CWD from the text around it; idd-plan's carries both, so it needs no default (#497).
+assert_eq "idd-plan's lookup lines are those of the contract's step 3" "$(lookup_lines "$W2/step3.md" | sed 's/"\${CWD:-\.}"/"$CWD"/; s/"\${NUMBER:-0}"/"$NUMBER"/')" "$(lookup_lines "$W2/plookup.sh")"
 refute_grep "the contract's step 3 calls Spectra's list no longer itself" '"$SPECTRA" list' "$(awk '/^```bash$/{b=1; next} /^```$/{b=0} b' "$W2/step3.md" | sed -n '/^SPEC_STEP3=""/,/^printf/p')"
 refute_grep "idd-plan's block calls Spectra's list no longer itself" 'list --json' "$(cat "$W2/plookup.sh")"
 STOP_REF="$(grep -o 'stop: the change list could not be read[^"]*' "$W2/step3.md" | sed -n '1p')"

@@ -176,13 +176,13 @@ Case A 落地時會用的 harness primitive：**`Agent(isolation:"worktree")`** 
 
 **PR mode 的 `/idd-all` 在建 branch 之前就要鎖（#842）**：`idd-implement` 才要的話，別的 session 的資料夾已經被換了 branch。Step 0.5 呼叫 `scripts/claim-tree.sh`，別的 session 持有鎖時整個 run 從第一步起就在這張 issue 的 clone 裡，`idd-implement` Step 0.4 隨後拿到的是 clone 的鎖。結束碼見該 script 的開頭。
 
-**`/idd-plan` 遇到開著的 change 時，問人之前也要鎖（#497）**：那個 change 可能是別的 session 正在實作的。別的 session 持有鎖時它以 Aborted 結束，不移進 clone：開著的 change 在這個工作樹裡，clone 裡沒有。`scripts/leftover-change.py` 動手之前自己再要一次。
+**`/idd-plan` 遇到開著的 change 時，問人之前也要鎖（#497）**：那個 change 可能是別的 session 正在實作的。別的 session 持有鎖時它以 Aborted 結束，不移進 clone：開著的 change 在這個工作樹裡，clone 裡沒有。`scripts/leftover-change.py` 動手之前自己再要一次。以 Aborted 結束時只還這次拿到的鎖。
 
 **Lock 契約**（`scripts/idd-tree-lock.sh`）：
 
 - Lock = 檔案 `.claude/.idd/tree-lock`（`set -C` atomic），記錄 holder / pid / heartbeat / epoch / pid_start 或 start（pid 的啟動時間：Linux 是 `start=proc:<boot id>:<tick 數>`，其他平台是 `ps` 印的 `pid_start`，#540、#612）；透過 common Git directory 的 `info/exclude` 排除，不改 tracked `.gitignore`。
 - **Scope = cross-terminal；anchor = `$PPID`**：lock 記錄的是 **`$PPID`（harness shell，持久跨 instance 的 Bash calls、instance 結束才死）**，不是 helper 自己的 `$$`（subprocess，一返回就死 → 會讓 lock 變 no-op，#183 verify B1）。所以 isolation 對「**分開 terminal / 分開 `claude` instance**」的並行（就是 ai_martech ~3 個並行 session 的真實情境）生效。`$PPID` 唯一分不出的——**同一 instance 內** sub-agent 共用 `$PPID`——正是 already-deferred 的 Case A（見上節），刻意 out of scope。
-- **身分由 `--session-of "$PPID"` 決定（#680）**：skill 的 acquire 與 release 都用它。區塊包在自己的 shell 裡跑（`bash <<EOF`、script 檔）時 `$PPID` 是那個 shell，同一個 session 的第二次 acquire 就會被自己的鎖擋下。所以 id 依序取 `IDD_SESSION_ID`、`session-$CLAUDE_CODE_SESSION_ID`、`tree-<pid>`；pid 取還活著的 `$CLAUDE_PID`，沒有才用傳進來的那一個。鎖記的 pid 與啟動時間都跟自己相同時也算自己的（設了 `IDD_SESSION_ID` 時只比 id）。
+- **身分由 `--session-of "$PPID"` 決定（#680）**：skill 的 acquire 與 release 都用它。區塊包在自己的 shell 裡跑（`bash <<EOF`、script 檔）時 `$PPID` 是那個 shell，同一個 session 的第二次 acquire 就會被自己的鎖擋下。所以 id 依序取 `IDD_SESSION_ID`、`session-$CLAUDE_CODE_SESSION_ID`、`tree-<pid>`；pid 取還活著的 `$CLAUDE_PID`，沒有才用傳進來的那一個。鎖記的 pid 與啟動時間都跟自己相同時也算自己的（設了 `IDD_SESSION_ID` 時只比 id）。`mine --session-of "$PPID"` 只回答鎖是不是自己的（`0` 是，`1` 不是或沒有鎖），什麼都不改；`/idd-plan` 用它分辨之前就拿著的鎖與這次才拿到的鎖，持有者已經不在而被它接手的也算這次拿到的（#497）。
 - **Liveness, never doneness**：acquire 撞到既有 lock 時，用 **PID liveness**（`kill -0` recorded `$PPID`）判定 holder 是否還活著——dead → 自動 reclaim、alive → exit 3。PID 活著但現在的啟動時間與 lock 記的不同，表示 PID 已被別的行程重用 → 當成 stale reclaim（#540）；比的是同一種來源：`start=proc:…` 比 `/proc/<pid>/stat` 第 22 欄與它從哪一次開機算起（`/proc/sys/kernel/random/boot_id`），`pid_start=` 比 `ps -o lstart=`，不同來源不互相比較（#612）。lock 沒有記啟動時間（舊格式）或那個來源現在讀不到時只看 PID，照舊當成 alive。**永不**問「holder 做完沒」。PID 不可驗時（含 atomic-create 的短暫窗）用 heartbeat / mtime-TTL（`IDD_TREE_LOCK_TTL`，預設 1800s）作 backup：fresh lock 視為 held、stale 才 reclaim。
 - **Atomicity**：lock 是用 `set -C`（noclobber）原子建立的**檔案**（create + 寫 content 一步到位，無 mkdir-then-write 窗），stale reclaim 先取得 `mkdir` mutex，再檢查 liveness 並重建，避免晚到的 reclaimer 抹掉別人剛拿到的新鎖。
 - **Asymmetric**：first-comer 免費持 tree（不預測未來）；later-comer 偵測 lock 自己隔離。沒有 session 會 retroactively 搬 tree。
@@ -240,9 +240,9 @@ helper 在 stderr 印一行說明結果，開頭只有四種：`config: copied`�
 1. 位置是主資料夾的 `.claude/worktrees/clone-<N>`，路上沒有 symlink；它是有自己 git 目錄的資料夾，git 目錄裡的 mark 寫的是這張 issue 與這個主資料夾，origin 與主資料夾相同。不符合時以 `4` 結束：不是這支 helper 建的東西它不判斷、不刪。
 2. `--repo-root` 與下指令時所在的目錄都不在這個 clone 裡，而且 cleanup 自己拿到它的 tree lock（`idd-tree-lock.sh acquire`，持有者是 cleanup 這個行程；持有者已經不在的鎖會被收掉），一直拿到刪掉或決定留著為止：這段時間裡要在 clone 裡開始工作的 session 拿不到鎖。還活著的 session 持有、或鎖拿不到，就留著。整條 run 都跑在 clone 裡的 close 因此不會刪自己站著的資料夾：Step 6.8 與之後的回報還要用它，要之後從主資料夾再下一次 `cleanup`。
 3. HEAD 在一個 branch 上（不是 detached）；沒有進行到一半的 merge、rebase、cherry-pick、revert、bisect；沒有 stash；clone 沒有自己的 linked worktree，也沒有取出過的 submodule（submodule 裡的 commit 別處有沒有，不判斷，與 `idd-worktree.sh` 的 exit 7 相同）。
-4. `git status` 沒有改動、沒有未追蹤的檔案。被 git 忽略的檔案不算（建置產物），它們跟著資料夾一起消失；`.claude/` 底下例外：`.claude/worktrees` 要是空的，`.claude/.idd` 只能有下面這幾樣（封閉列舉，不得類推），因為 IDD 放在那裡的其他東西（`/idd-edit --correct` 的更正歸檔、附件、run state、紀錄）只存在這個資料夾：與主資料夾那一份逐位元組相同的 `local.json`、`tree-lock*`、`verify-engine/`（`verify-round.py engine-copy` 會再做一份）、`state/` 底下檔名是 `idd-ci-gate-<完整 commit id>.json` 的 CI 閘門結果。
+4. `git status` 沒有改動、沒有未追蹤的檔案。被 git 忽略的檔案不算（建置產物），它們跟著資料夾一起消失；`.claude/` 底下例外：`.claude/worktrees` 要是空的，`.claude/.idd` 只能有下面這幾樣（封閉列舉，不得類推），因為 IDD 放在那裡的其他東西（`/idd-edit --correct` 的更正歸檔、附件、run state、紀錄）只存在這個資料夾：與主資料夾那一份逐位元組相同的 `local.json`、`tree-lock*`、`verify-engine/`（`verify-round.py engine-copy` 會再做一份）、`state/` 底下檔名是 `idd-ci-gate-<完整 commit id>.json` 的 CI 閘門結果。clone 的 git 目錄裡 `idd-discarded-changes/` 要不存在或是空的：`idd-plan` 丟掉的 change 只留在那裡（#497），原因會寫出它的名稱。
 5. 把 origin 的 branch 與 tag fetch 進這次執行自己的 namespace（`refs/idd-clone-cleanup/<run>/`，不 prune、不跟 tag、不用 remote-tracking 的 refspec：clone 原有的 ref 一個都不刪、不移、不覆寫，不管 `fetch.prune`、`fetch.pruneTags` 怎麼設），`git ls-remote origin` 也成功，而且 clone 裡 origin 的 remote-tracking ref 以外的每一個 ref（branch、tag、其他）都在 origin 上：origin 在本機上有的某個 ref 走得到它，或 origin 有一個 ref 正指著同一個 commit。後者涵蓋 squash merge 之後遠端 branch 已刪的情形：GitHub 留著 `refs/pull/<n>/head`。只看本機上次 fetch 的結果不算數；origin 連不上就留著。namespace 之後刪掉。
-6. 第 5 項之後再讀一次 HEAD、所有 ref 與 stash、index、`git status`、`.claude/.idd` 與 `.claude/worktrees` 底下的東西，要與第 3 項之前讀到的相同；有任何不同就留著，原因寫「changed while it was checked」。查 origin 要花時間，這段時間裡有人在 clone 裡寫了東西，就不刪。
+6. 第 5 項之後再讀一次 HEAD、所有 ref 與 stash、index、`git status`、`.claude/.idd`、`.claude/worktrees` 與 git 目錄的 `idd-discarded-changes/` 底下的東西，要與第 3 項之前讀到的相同；有任何不同就留著，原因寫「changed while it was checked」。查 origin 要花時間，這段時間裡有人在 clone 裡寫了東西，就不刪。
 
 不檢查的：只有 reflog 走得到的 commit（reset 或 amend 之前的）。
 

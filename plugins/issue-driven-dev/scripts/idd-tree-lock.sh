@@ -20,12 +20,14 @@
 #             (caller fails open) / 2 usage.
 #   release   release the lock IF held by --id; report outcome on stderr.
 #             exit 0 released / already free / not ours, 4 removal failed.
-#   holder    print holder info (exit 0 if held, 1 if free).
+#   holder    print holder info (exit 0 if held, 1 if free). A lock whose holder is gone is printed too.
+#   mine      exit 0 when the lock belongs to the caller, as acquire and release judge it, 1 otherwise (free, or
+#             another holder, live or gone). Changes nothing (#497).
 #   reclaim-stale  drop the lock iff the recorded holder is not live. exit 0.
 #
 # Flags: --repo <root> (default git toplevel) --id <session>
 #        (default $IDD_SESSION_ID or tree-$PPID) --pid <pid> (default $PPID).
-#        --session-of <pid>  the skills' form of acquire and release (#680); <pid>
+#        --session-of <pid>  the skills' form of acquire, release and mine (#680); <pid>
 #        is the caller's $PPID. It replaces --id and --pid.
 #
 # --session-of (#680): a block run through a shell of its own (`bash <<EOF`, a
@@ -73,7 +75,7 @@ REPO="" ; ID="${IDD_SESSION_ID:-tree-$PPID}" ; PID="$PPID"
 TTL="${IDD_TREE_LOCK_TTL:-1800}"   # staleness window (s) when the pid is unverifiable
 PROC="${IDD_TREE_LOCK_PROC:-/proc}"  # where /proc is; the tests put a stand-in here (#612)
 SESSION_OF=""
-usage() { echo "usage: idd-tree-lock.sh <acquire|release|holder|reclaim-stale> [--repo <root>] [--id <id>] [--pid <pid>] | --session-of <pid>" >&2; exit 2; }
+usage() { echo "usage: idd-tree-lock.sh <acquire|release|holder|mine|reclaim-stale> [--repo <root>] [--id <id>] [--pid <pid>] | --session-of <pid>" >&2; exit 2; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -269,6 +271,10 @@ case "$SUB" in
     [ -f "$LOCK" ] || exit 1
     cat "$LOCK" 2>/dev/null
     exit 0
+    ;;
+  mine)
+    [ -f "$LOCK" ] && lock_is_mine && exit 0
+    exit 1
     ;;
   reclaim-stale)
     [ -f "$LOCK" ] || exit 0

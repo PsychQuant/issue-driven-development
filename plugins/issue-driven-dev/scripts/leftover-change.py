@@ -17,8 +17,8 @@ Which change it is: the one `spec-change.py open-change` names, and no other. A 
           written both go on, as idd-implement does.
 show      writes the text of a comment to FILE: every .md file of the change (the proposal, the spec delta, the tasks),
           each in a code fence that nothing in it can end. Changes nothing else. `.openspec.yaml` is left out.
-discard   moves the directory of the change to `idd-discarded-changes/<change>-<time>/` in the git directory, where it is no
-          longer open and can still be read. When HEAD holds files of it, their removal is committed on the current
+discard   moves the directory of the change to `idd-discarded-changes/<change>-<time>/` in the git directory of the
+          repository (of a linked worktree: the common one), where it is no longer open and can still be read. When HEAD holds files of it, their removal is committed on the current
           branch, however long the hooks take; when that commit fails, the change is put back. Nothing else of the working
           tree or the index changes. A staged version of a file that is neither in HEAD nor in the working tree would be
           lost, so that is a stop. When this script is itself killed during the commit, the change stays in the git
@@ -50,10 +50,14 @@ class Stop(Exception):
     pass
 
 
-def run(cmd, cwd, check=None, limit=True):
-    """The finished process. check: what to say when it did not end with 0 (None: the caller looks)."""
+def run(cmd, cwd, check=None, limit=True, literal=True):
+    """The finished process. check: what to say when it did not end with 0 (None: the caller looks). literal: git takes
+    every pathspec as a path; what git starts, a hook for one, inherits that."""
+    env = {k: v for k, v in os.environ.items() if k != "GIT_LITERAL_PATHSPECS"}
+    if literal:
+        env["GIT_LITERAL_PATHSPECS"] = "1"
     try:
-        p = subprocess.run(cmd, cwd=cwd, capture_output=True, timeout=TIMEOUT if limit else None, env=dict(os.environ, GIT_LITERAL_PATHSPECS="1"))
+        p = subprocess.run(cmd, cwd=cwd, capture_output=True, timeout=TIMEOUT if limit else None, env=env)
     except (OSError, subprocess.SubprocessError) as exc:
         raise Stop(f"{check or cmd[0]}: {exc}")
     if check and p.returncode != 0:
@@ -176,7 +180,8 @@ def discard(top, name, where, issue):
                    "be lost; commit it, or stage the file as it is now, and run again")
     in_head = git(top, "ls-tree", "-r", "--name-only", "HEAD", "--", rel).stdout != b""
     in_index = git(top, "ls-files", "--", rel, check="the index cannot be read").stdout != b""
-    git_dir = line(git(top, "rev-parse", "--absolute-git-dir", check="the git directory cannot be read"))
+    # the common one: the git directory of a linked worktree is deleted with it. A relative answer is relative to top
+    git_dir = os.path.realpath(os.path.join(top, line(git(top, "rev-parse", "--git-common-dir", check="the git directory cannot be read"))))
     kept = os.path.join(git_dir, "idd-discarded-changes", name + "-" + time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()))
     if os.path.lexists(kept):
         raise Stop(f"{kept} is already there")
@@ -185,8 +190,10 @@ def discard(top, name, where, issue):
     sha = ""
     try:
         if in_head:
-            git(top, "commit", "-q", "-m", f"chore: discard the unfinished change {name} (#{issue})", "--", rel,
-                check=f"the removal of {rel} could not be committed", limit=False)
+            # the hooks of the repository see this call's environment: no setting of this script, or their own
+            # pathspecs would be read as paths
+            run(["git", "commit", "-q", "-m", f"chore: discard the unfinished change {name} (#{issue})", "--",
+                 f":(top,literal){rel}"], top, f"the removal of {rel} could not be committed", limit=False, literal=False)
             sha = line(git(top, "rev-parse", "HEAD"))
         elif in_index:
             git(top, "rm", "-r", "-q", "--cached", "--", rel, check=f"{rel} could not be taken out of the index",

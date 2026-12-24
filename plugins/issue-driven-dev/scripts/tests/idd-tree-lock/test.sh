@@ -335,7 +335,13 @@ in_session "$CLA" s1 "" acquire; assert_exit "f23d the same session from another
 in_session "$CLB" s2 "" acquire; assert_exit "f23e another live session -> held" 3 $?
 in_session "$CLA" s9 "" acquire; assert_exit "f23f the same process after a change of session id -> its own lock" 0 $?
 in_session "$CLB" s2 "" release; require "f23g another session does not release it" test -e "$L"
+# `mine` asks the same question and changes nothing (#497): idd-plan gives back only a lock it took itself
+BEFORE="$(cat "$L")"
+in_session "$CLA" s1 "" mine; assert_exit "f23g1 mine: the session's own lock" 0 $?
+in_session "$CLB" s2 "" mine; assert_exit "f23g2 mine: another session's" 1 $?
+assert_eq "f23g3 the lock is as it was" "$BEFORE" "$(cat "$L")"
 in_session "$CLA" s1 "" release; refute "f23h the same process releases it" test -e "$L"
+in_session "$CLA" s1 "" mine; assert_exit "f23h1 mine: no lock" 1 $?
 bash "$HELPER" acquire --repo "$R" --id "tree-$CLA" --pid "$CLA" >/dev/null 2>&1
 in_session "$CLA" s1 "" acquire; assert_exit "f23i a lock an earlier version wrote as tree-<pid> -> its own lock" 0 $?
 rm -f "$L"; bash "$HELPER" acquire --repo "$R" --id A --pid "$CLA" >/dev/null 2>&1

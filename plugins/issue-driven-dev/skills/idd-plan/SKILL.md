@@ -181,11 +181,13 @@ case "$DIAG_URL" in https://*"#issuecomment-"*) echo "→ Diagnosis: $DIAG_URL" 
 
 > **code issue 先寫規格（#480，非 meeting）**：照 [`references/spec-wrapper.md`](../../references/spec-wrapper.md) 第 1、2 步：先跑 preflight（停下的情況照契約；回 `init-openspec` 時本 skill 不建規格目錄，也不跑下面的查詢，直接取新名；目錄留給 `idd-implement` 在 issue 的 branch 上建，#503），再決定這張 issue 留下什麼。本 skill 不 propose，plan mode 核准的是這份 Implementation Plan；核准後由 `idd-implement` 照契約第 3 到 6 步用輕量形式 propose、apply、收尾，與 Simple tier 相同（2026-11-11 決定；上次中斷留下的 change 例外：先問，貼出來看過才沿用，#497）。要寫規格時，下面的 Implementation Plan 加一行 `**Spec plan**: proposed (change idd-<N>-<slug>)`（進 plan mode 之前貼；核准後改成 `change <名稱>`，見 Step 5），`### Files & Changes` 照常列要改的檔案；plan 行的 change 名稱由這段說明下面的 bash 區塊決定，它印一行 `→ idd-plan change lookup: …`：印出名稱（這張 issue 有開著的 change，上次核准後 propose 到一半中斷）就停下來問，照下面〈開著的 change 先問〉，不直接寫進 plan；印 `new` 就取新名 `idd-<N>-<slug>`（丟掉過的名稱不再用，見契約第 3 步）；印 `stop: …` 就停下，把那一行轉給人，不貼 plan。宣告 `no behaviour change` 或 `third-party clone` 時，照下面原本的寫法，並加一行 `**Spec plan**: no behaviour change (<a|b|c|d>)` 或 `**Spec plan**: third-party clone`；preflight 回 `declined` 時寫 `**Spec plan**: declined by the repository owner`。
 
-要寫規格時先跑這一段（宣告豁免時不跑）。`NUMBER` 要在同一次 Bash 呼叫裡設成這張 issue 的號碼，每次呼叫都是新的 shell：
+要寫規格時先跑這一段（宣告豁免時不跑）。`<CWD>` 是這次 run 的工作樹，有 `--cwd` 時就是它，不是 session 所在的目錄：
 
 ```bash
+NUMBER='<N>'; CWD='<CWD>'
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" dir="$CWD" || { echo "→ idd-plan change lookup: stop: the issue number or the directory of this block is not usable; fill both in and run again"; exit 1; }
 PLAN_LOOKUP=""
-OPEN=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" open-change --cwd "${CWD:-.}" --issue "${NUMBER:-0}")
+OPEN=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" open-change --cwd "$CWD" --issue "$NUMBER")
 case "$(printf '%s' "$OPEN" | jq -r '.status // "error"' 2>/dev/null)" in
   open) PLAN_LOOKUP=$(printf '%s' "$OPEN" | jq -r '.change') ;;
   none) PLAN_LOOKUP="new" ;;
@@ -194,23 +196,24 @@ esac
 printf '→ idd-plan change lookup: %s\n' "$PLAN_LOOKUP"
 ```
 
-查詢與契約第 3 步用同一個指令（`spec-change.py open-change`，#500），本 skill 不跑契約在那之後的 plan 檢查。issue 號（`NUMBER`）沒設、是空字串、以 0 開頭或不是十進位數字，清單讀不到、不是 JSON 或形狀不對時，指令回 `error`、不查清單，區塊印 `stop:`，不把開著的 change 讀成沒有（#499）。同時有兩個以上 `idd-<N>-` change 時也回 `error`、列出它們，區塊印 `stop:`（#496）：留一個，其他封存或刪掉之後再跑。
+查詢與契約第 3 步用同一個指令（`spec-change.py open-change`，#500），本 skill 不跑契約在那之後的 plan 檢查。issue 號或目錄沒填、issue 號以 0 開頭或不是十進位數字、目錄不存在時，區塊不查清單，印 `stop:`（#499、#497）；清單讀不到、不是 JSON 或形狀不對時，指令回 `error`，區塊也印 `stop:`，不把開著的 change 讀成沒有。同時有兩個以上 `idd-<N>-` change 時也回 `error`、列出它們，區塊印 `stop:`（#496）：留一個，其他封存或刪掉之後再跑。
 
 **開著的 change 先問（#497）**：查詢印出名稱時，那個 change 的 proposal 與規格修改還沒有人看過，不能核准了 plan 就直接 apply。它也可能不是中斷留下的，而是另一個終端機的 session 正在實作的那一個，所以問之前先拿這個工作樹的 tree lock，與 `idd-implement` Step 0.4 同一個：
 
 ```bash
 NUMBER='<N>'; CWD='<CWD>'
 python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" dir="$CWD" || exit 1
-HAD=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/idd-tree-lock.sh" holder --repo "$CWD")   # a lock that was there before is not this run's to give back
+HAD=no   # this session's own lock from before is not this run's to give back; one of a session that is gone is taken over
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/idd-tree-lock.sh" mine --repo "$CWD" --session-of "$PPID" && HAD=yes
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/idd-tree-lock.sh" acquire --repo "$CWD" --session-of "$PPID"; LOCK_RC=$?
 case "$LOCK_RC" in
-  0) if [ -n "$HAD" ]; then echo "→ tree lock: held (it was there before)"; else echo "→ tree lock: taken"; fi ;;
+  0) if [ "$HAD" = yes ]; then echo "→ tree lock: held (it was there before)"; else echo "→ tree lock: taken"; fi ;;
   3) echo "→ idd-plan: Aborted: another live session holds the tree lock of $CWD and may be working on the open change of #$NUMBER; go on in that session, or run /idd-plan #$NUMBER again after it has ended" ;;
   *) echo "⚠ tree lock: not available (exit $LOCK_RC); going on without it" ;;
 esac
 ```
 
-印 `→ idd-plan: Aborted:` 就把那一行轉給人，以 Aborted 結束，不問、不動 change。其他情況往下問；拿到的 lock 留著，核准之後 `idd-implement` 在同一個 session 沿用它，由 `idd-close` 釋放。這次以 Aborted 結束時，印的是 `→ tree lock: taken` 才由〈還沒貼 plan 就 Aborted〉或 Step 5 釋放。用 AskUserQuestion 問一次，選項是封閉列舉，只有這兩個，不得依性質相似類推：
+印 `→ idd-plan: Aborted:` 就把那一行轉給人，以 Aborted 結束，不問、不動 change。其他情況往下問；拿到的 lock 留著，核准之後 `idd-implement` 在同一個 session 沿用它，由 `idd-close` 釋放。這次以 Aborted 結束時，印的是 `→ tree lock: taken` 才由〈還沒貼 plan 就 Aborted〉或 Step 5 釋放；`held` 是這個 session 之前就拿著的，留著。用 AskUserQuestion 問一次，選項是封閉列舉，只有這兩個，不得依性質相似類推：
 
 - **丟掉它，核准計畫後重新 propose**：說明寫明 change 會搬進 `.git` 裡留一份；已經 commit 過的，會在目前的 branch 加一個移除它的 commit；已經 commit 的程式不動。
 - **先把內容貼到 issue 上看**：說明寫明會貼出它的 proposal、規格修改與 tasks，核准 plan 就是連同它們一起核准。
@@ -407,7 +410,7 @@ python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/target-place.py" sweep --repo '<owner/
 |---------------|------|
 | Approved | code issue 要寫規格時，先把這則 Implementation Plan 留言的 `**Spec plan**: proposed (change <名稱>)` 改成 `**Spec plan**: change <名稱>`（改自己的留言；這一行才是核准的紀錄），再進 Step 6 — chain to `/idd-implement` |
 | Revised (with feedback) | 修改 Implementation Plan comment（用 `gh api PATCH` 更新原 comment 而非新 comment 避免散亂），再次 `EnterPlanMode` 呈現新版 |
-| Aborted | phase 留在 `diagnosed`，不改成 `needs-fix`：`needs-fix` 只表示 verify 沒過，`idd-list` 與 `idd-update` 都這樣讀，寫上去會讓清單建議去查 verify 的失敗（#500）。順序是先貼、後同步：**先** post 一個以 `## Plan Aborted` 為標題的 comment（`idd-update` 與 `idd-list` 看到它，就不再把前面那則計畫算成 `planning`），貼成功之後**再**跑 `/idd-update #NNN` 同步 Current Status；反過來的話，同步當下還看不到中止說明，phase 會被寫成 `planning`。session 還在 plan mode、寫入被 runtime 拒絕時不重試，也不跑 `/idd-update`：告訴使用者中止說明還沒貼、issue 仍顯示 `planning`，離開 plan mode 後再貼、再同步。comment 的內文說明「Plan tier deliberation 中止：{reason}；建議重新 `/idd-diagnose #NNN` 或調整 Complexity」。〈開著的 change 先問〉印過 `→ tree lock: taken` 時，用 `bash "${CLAUDE_PLUGIN_ROOT}/scripts/idd-tree-lock.sh" release --repo "$CWD" --session-of "$PPID"` 釋放（#497）。要寫規格的 code issue，plan 行留在 `proposed`（#480）。這張 issue 有開著的 `idd-<N>-` change 時，之後的 `idd-implement` 照契約第 3 步停下，不 propose、不 apply，要人重跑 `/idd-plan`；沒有開著的 change 時（中止之後通常如此）這一行不擋任何 run，之後的 `idd-implement` 照它的 Step 0.6 重新決定，可能直接 propose、apply（要不要擋住未核准的 plan 在 #496）。**type=meeting 改說**「Meeting Plan 中止：{reason}；調整議程後重跑 `/idd-plan #NNN`，或直接 `/idd-close #NNN`（close gate 退回 Diagnosis 的 Phase C）」——meeting 沒有 Complexity 可調（#383 verify r2） |
+| Aborted | phase 留在 `diagnosed`，不改成 `needs-fix`：`needs-fix` 只表示 verify 沒過，`idd-list` 與 `idd-update` 都這樣讀，寫上去會讓清單建議去查 verify 的失敗（#500）。順序是先貼、後同步：**先** post 一個以 `## Plan Aborted` 為標題的 comment（`idd-update` 與 `idd-list` 看到它，就不再把前面那則計畫算成 `planning`），貼成功之後**再**跑 `/idd-update #NNN` 同步 Current Status；反過來的話，同步當下還看不到中止說明，phase 會被寫成 `planning`。session 還在 plan mode、寫入被 runtime 拒絕時不重試，也不跑 `/idd-update`：告訴使用者中止說明還沒貼、issue 仍顯示 `planning`，離開 plan mode 後再貼、再同步。comment 的內文說明「Plan tier deliberation 中止：{reason}；建議重新 `/idd-diagnose #NNN` 或調整 Complexity」。〈開著的 change 先問〉印過 `→ tree lock: taken` 時，用 `bash "${CLAUDE_PLUGIN_ROOT}/scripts/idd-tree-lock.sh" release --repo '<CWD>' --session-of "$PPID"` 釋放，`<CWD>` 填同一個工作樹（#497）。要寫規格的 code issue，plan 行留在 `proposed`（#480）。這張 issue 有開著的 `idd-<N>-` change 時，之後的 `idd-implement` 照契約第 3 步停下，不 propose、不 apply，要人重跑 `/idd-plan`；沒有開著的 change 時（中止之後通常如此）這一行不擋任何 run，之後的 `idd-implement` 照它的 Step 0.6 重新決定，可能直接 propose、apply（要不要擋住未核准的 plan 在 #496）。**type=meeting 改說**「Meeting Plan 中止：{reason}；調整議程後重跑 `/idd-plan #NNN`，或直接 `/idd-close #NNN`（close gate 退回 Diagnosis 的 Phase C）」——meeting 沒有 Complexity 可調（#383 verify r2） |
 
 ### Step 6: Chain to /idd-implement
 
