@@ -381,7 +381,8 @@ def recorded_folder(attempt):
     """True when what is at the place of the directory of `attempt` is the folder next recorded there (its `ident`, the
     device and the inode): a copy put back in its place is another. The state is below the working tree R of the run and
     so is the place, R/.claude/worktrees/rest-<N> (belongs), so a device number that changed with the volume, as after a
-    restart (#933), is another one for both; a folder of another volume mounted at the place is not the folder."""
+    restart (#933), is another one for both; a folder of another volume mounted at the place is not the folder. When
+    .claude/worktrees was a mount of its own from the start, nothing says that its number changed: it is refused."""
     d = attempt["dir"]
     return folderid.recorded(attempt["ident"], d, os.path.dirname(os.path.dirname(os.path.dirname(d))))
 

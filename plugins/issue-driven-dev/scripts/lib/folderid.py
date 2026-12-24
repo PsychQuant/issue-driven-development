@@ -12,8 +12,8 @@ import os
 
 def recorded(ident, path, beside):
     """True when the folder at `path` is the one recorded as `ident`, [device, inode]: both numbers are the same; or the
-    inode is, and the folder is on the volume of `beside`, a folder that was on the same volume as the recorded one when
-    it was recorded. Then the volume got another device number, and both show it. An inode means nothing on
+    inode is, and the folder is on the volume of `beside`, a folder that the caller expects on the same volume (when it is
+    on another one, only both numbers do). Then the volume got another device number, and both show it. An inode means nothing on
     another volume, so a folder of one that is mounted at `path` is not the folder, whatever its inode. False when either
     cannot be read."""
     try:
