@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`/idd-all #N` on an issue that is half done goes on from its diagnosis and does not make it again (#350).** It keeps
+  the newest Diagnosis when an author who counts wrote it, `idd-diagnose` finished it, and the issue body has not changed
+  since; the branch of the issue was already gone on with. `idd-diagnose` now leaves a digest of the body it read in the
+  Diagnosis, and `idd-update` a digest of the block it wrote below `## Current Status`, both as an HTML comment that
+  GitHub does not show, so its own updates are told from what a person wrote, there too. On any doubt the issue is
+  diagnosed again, once also for a Diagnosis from before this version. The newest trusted comment says which phase the
+  issue is in, not the Phase field of the body. Every check after the diagnosis runs as before, and so does `/idd-all`
+  without an issue number. Only the body is looked at: to diagnose again after a new comment, run `/idd-diagnose #N`.
+  Change `idd-350-idd-all-resume`.
 - **How to go on with an issue that needs a pull request which is verified but cannot be merged yet is written down
   (#907).** `references/pr-flow.md` says how to start its branch at that of the first issue, that the work stops after the
   implementation, and which `git rebase --onto` takes the first issue's commits out after the merge; before that rebase

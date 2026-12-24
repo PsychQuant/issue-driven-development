@@ -177,7 +177,7 @@ The pull request of #M is verified and has to wait (merges are paused for a rele
      && git log --format='%h %s' 'origin/<default>..HEAD'
    ```
    `<START>` is the commit id of step 1. The list must hold only commits of #N, each citing `(#N)`. On a conflict, solve it and `git rebase --continue`, or go back with `git rebase --abort`. `git rebase` has no `--no-overwrite-ignore`: it writes over a file git ignores here when the default branch now tracks it.
-5. Go on from verify: `/idd-verify #N --branch idd/<N>-<slug>`, then the push and the pull request as below. `/idd-all #N` also goes on with this branch, but diagnoses again first.
+5. Go on from verify: `/idd-verify #N --branch idd/<N>-<slug>`, then the push and the pull request as below. `/idd-all #N` also goes on with this branch; it diagnoses again first only when the body of the issue changed after its Diagnosis (#350).
 
 When the pull request of #M is closed without a merge, #N loses what it was built on: diagnose #N again before anything else. Not in a Claude Code cloud session: the commits of step 2 are only local, and the container disappears. Several issues that may share one pull request are `/idd-all-chain`'s case, not this one.
 

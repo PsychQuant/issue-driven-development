@@ -147,7 +147,8 @@ CHAIN=$'### Chain pre-flight: diagnosis bypassed\n\n- **User choice**: proceed a
 OLD=$'---\n\n## Current Status\n\nold status\n\n### Key Decisions\n- d'
 audit_out() { # $1 = label, $2 = body, $3 = the exact text expected above the new status
   local out; out="$(splice "$2")"; out="${out%<END>}"
-  assert_eq "$1" "$3"$'\n\n'"$NEW_STATUS" "$out"
+  # the seal below the heading (#350) is the splice's own; tests/diagnosis-resume looks at it
+  assert_eq "$1" "$3"$'\n\n'"$NEW_STATUS" "$(printf '%s\n' "$out" | grep -v '^<!-- idd:status sha256=[0-9a-f]\{64\} -->$')"
 }
 audit_out "a Clarity Surface below Current Status is kept, above the new block" $'Problem.\n\n'"$OLD"$'\n\n'"$CLAR" $'Problem.\n\n'"$CLAR"
 audit_out "two audit blocks below it keep their order" $'Problem.\n\n'"$OLD"$'\n\n'"$CLAR"$'\n\n---\n\n'"$SIBS" $'Problem.\n\n'"$CLAR"$'\n\n'"$SIBS"
