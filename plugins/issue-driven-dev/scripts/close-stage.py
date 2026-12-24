@@ -79,9 +79,9 @@ Subcommands
   gate and next take --rest-token K as well: for an issue of a rest run they write the round record and the
         fix answer only with the token of that run (without it gate is unparseable and next answers stop).
   reset --cwd C --issue N [--rest-token K] [--run-id R] [--finish yes] [--keep-stopped yes]
-        Abort duty: remove this issue's run-state and result files. (init does the
-        same for the run it records.) With --finish yes it also removes the gate's answer
-        file (#603, through invalidate_gate_answer) and clears the unattended marker
+        Abort duty: remove this issue's run-state and result files and the gate's answer
+        file (#603, #639, through invalidate_gate_answer; also when the other two are kept).
+        (init does the same for the run it records.) With --finish yes it also clears the unattended marker
         (lib/unattended-state.sh; --run-id R: only the record of that run, else exit 4), under the same locks: the whole clean-up of an issue
         in one command, which rest mode uses, and Phase 6 of a run that names its issue (#620): with --keep-stopped yes the
         run and the result of a run that stopped without a merge stay (stopped_to_resume). In the directory of an issue that a rest
@@ -295,11 +295,11 @@ def close_dir(dfd):
 
 
 def entry_at(dfd, name):
-    """What is at `name` in the open directory `dfd`, a link not followed; None when nothing is, or when it cannot
-    be read (as os.path.islink and os.path.lexists answer)."""
+    """What is at `name` in the open directory `dfd`, a link not followed; None when nothing is. An entry that cannot be
+    looked at is not "nothing" (#639): the OSError goes to the caller, which then treats the write as failed."""
     try:
         return os.lstat(name, dir_fd=dfd)
-    except OSError:
+    except FileNotFoundError:
         return None
 
 
@@ -345,8 +345,16 @@ def write_gate_answer(cwd, n, result):
                     os.replace(tmp, name, src_dir_fd=dfd, dst_dir_fd=dfd)
                     # r11: the move goes by name, so the entry now at the name must be the file written above;
                     # another one put at the temporary name in between is not published as this round's answer
-                    there = os.lstat(name, dir_fd=dfd)
-                    if (there.st_dev, there.st_ino) != (written.st_dev, written.st_ino):
+                    ours, why = False, "is not the file the gate wrote: the state directory was changed"
+                    try:
+                        there = os.lstat(name, dir_fd=dfd)
+                        ours = (there.st_dev, there.st_ino) == (written.st_dev, written.st_ino)
+                    except OSError as err:   # #639: not looked at, so not known to be that file; the second look is for
+                        why = f"could not be looked at after the move ({err.strerror or err})"     # what is removed below
+                        there = entry_at(dfd, name)
+                    if there is None:
+                        raise Stop(f"{name} {why}")
+                    if not ours:
                         # r13: removed by name whatever it is (a link is removed, not followed), so that it neither
                         # passes for this round's answer nor, as a link, blocks the next gate's write
                         if stat.S_ISDIR(there.st_mode):
@@ -365,9 +373,13 @@ def write_gate_answer(cwd, n, result):
                                 # against what was seen here (r17), without removing it by name again (r18)
                                 seen = there
                                 removing = f"not removed: {err.strerror or err}"
-                        raise Stop(f"{name} is not the file the gate wrote: the state directory was changed")
+                        raise Stop(f"{name} {why}")
             except BaseException:
-                if entry_at(dfd, tmp) is not None:
+                try:
+                    left = entry_at(dfd, tmp) is not None
+                except OSError:
+                    left = True
+                if left:
                     os.unlink(tmp, dir_fd=dfd)
                 raise
         except Exception as exc:
@@ -811,6 +823,8 @@ def write_record(a, cwd, root):
         make_state_dir(cwd)   # inside: a folder that cannot be made is a run state that was not written (#620)
         with state_lock(cwd, a["--issue"]):
             write_state(cwd, a["--issue"], state)
+            if os.path.lexists(os.path.join(state_dir(cwd), f"idd-all-gate-{a['--issue']}.json")):
+                invalidate_gate_answer(cwd, a["--issue"])   # #639: it is of the run this one replaces
     except (Stop, OSError) as exc:
         print(f"close-stage: init failed: {exc}", file=sys.stderr)
         return 3
@@ -1060,7 +1074,7 @@ def cmd_reset(argv):
     if a is None or not a.get("--cwd") or not os.path.isdir(a["--cwd"]) or not re.match(r"^[0-9]+$", a.get("--issue", "")) \
             or a.get("--finish", "yes") != "yes" or a.get("--keep-stopped", "yes") != "yes":
         return usage("reset needs --cwd <dir> --issue <digits> [--rest-token K] [--run-id R] [--finish yes] [--keep-stopped yes]")
-    finish = "--finish" in a   # also the gate's answer and the unattended marker: the whole clean-up of the issue, in one command
+    finish = "--finish" in a   # also the unattended marker: the whole clean-up of the issue, in one command
     cwd, n = os.path.realpath(a["--cwd"]), int(a["--issue"])
     root = rest_root_of(cwd, n)
     try:
@@ -1075,8 +1089,9 @@ def cmd_reset(argv):
                       file=sys.stderr)
                 return 4
             paths, kept = reset_files(cwd, a["--issue"], a.get("--rest-token"), "--keep-stopped" in a)
-            if finish and os.path.isdir(state_dir(a["--cwd"])):
-                paths.append(None)   # the gate's answer and the marker are removed below, under the same locks
+            answer_there = os.path.lexists(os.path.join(state_dir(cwd), f"idd-all-gate-{a['--issue']}.json"))
+            if answer_there or (finish and os.path.isdir(state_dir(cwd))):
+                paths.append(None)   # the gate's answer (#639) and the marker are removed below, under the same locks
             if TEST and os.environ.get("IDD_RESET_PAUSE"):   # another run can take the issue over here (#634)
                 open(os.environ["IDD_RESET_PAUSE"] + ".checked", "w").close()
                 while not os.path.exists(os.environ["IDD_RESET_PAUSE"] + ".go"):
@@ -1114,8 +1129,9 @@ def cmd_reset(argv):
                 for path in paths:
                     if os.path.lexists(path):
                         os.unlink(path)
-                if finish:   # the function the gate removes its answer with (#623), and the marker's own clear (#123)
+                if finish or answer_there:   # the function the gate removes its answer with (#623)
                     invalidate_gate_answer(a["--cwd"], a["--issue"])
+                if finish:   # the marker's own clear (#123)
                     clear_marker(cwd)
             finally:
                 if lock is not None:

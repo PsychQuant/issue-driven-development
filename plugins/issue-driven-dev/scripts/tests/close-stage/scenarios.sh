@@ -1791,6 +1791,36 @@ if how == "no-lstat":   # #623 r11: the move fails, and the earlier answer's sta
             raise PermissionError(13, "permission denied")
         return real_lstat(path, *a, **k)
     os.lstat = no_lstat
+if how in ("no-first-lstat", "look-after-move", "look-after-move-link", "look-after-move-stuck", "look-after-move-blind"):
+    # #639: only a look at the name inside the write fails: the one before the move (no-first-lstat), with a link there that
+    # nothing may replace, or the first one after a move that succeeded (look-after-move…), which left there: the gate's
+    # own file; a link (-link); a link that cannot be removed (-stuck); something no look can tell (-blind)
+    import traceback
+    real_lstat_m, looks, moved_in = os.lstat, [], []
+    def lstat_failing(path, *a, **k):
+        if gate_file(path) and any(f.name == "write_gate_answer" for f in traceback.extract_stack()):
+            looks.append(path)
+            if how == "no-first-lstat" and len(looks) == 1:
+                os.symlink(os.environ["TWIN"], sd(path))    # what was there "before the check"
+                raise PermissionError(13, "permission denied")
+            if how != "no-first-lstat" and moved_in and (how == "look-after-move-blind" or len(looks) == moved_in[0] + 1):
+                raise PermissionError(13, "permission denied")
+        return real_lstat_m(path, *a, **k)
+    os.lstat = lstat_failing
+    def move_counting(src, dst, *a, **k):
+        if gate_file(dst) and how in ("look-after-move-link", "look-after-move-stuck"):
+            os.symlink(os.environ["TWIN"], sd("swap.tmp"))
+            os.rename(sd("swap.tmp"), sd(src))
+        real_replace(src, dst, *a, **k)
+        if gate_file(dst):
+            moved_in.append(len(looks))
+    os.replace = move_counting
+    if how == "look-after-move-stuck":
+        def no_unlink_after(path, *a, **k):
+            if gate_file(path):
+                raise PermissionError(13, "read-only directory")
+            return real_unlink(path, *a, **k)
+        os.unlink = no_unlink_after
 if how == "no-dir-fd":  # #623 r21: a platform that cannot do these steps relative to an open directory (before
     os.supports_dir_fd = set()      # r21, r11: the state directory opened but not entered): nothing is written or removed
 if how in ("no-O_NOFOLLOW", "no-O_NONBLOCK", "no-O_DIRECTORY"):    # #623 r22: a platform without one of the flags the
@@ -2069,6 +2099,29 @@ assert_eq "… the file put there in between is left as it is" '{"second": true}
 assert_grep "… and the warning gives why the first removal failed" "not removed: Permission denied" "$(cat "$S/gerr")"
 rm -f "$GF"
 rm -f "$GF" "$S/steps.json"
+# spectra-scenario: idd-pr-hitl-modes / one look at the answer file fails / a look at the name that fails
+rm -f "$GF" "$S/outside"; printf '{"outside": true}\n' > "$S/outside"
+G=$(TWIN="$S/outside" gate_failing no-first-lstat 2>"$S/gerr"); RC=$?
+assert_eq "the look before the write fails: same stdout and exit code" "$G0|$RC0" "$G|$RC"
+assert_grep "… it warns that the answer was not written" "answer was not written" "$(cat "$S/gerr")"
+assert_true "… and the link that was there is not replaced" '[ -L "$GF" ]'
+assert_eq "… nor written through" '{"outside": true}' "$(cat "$S/outside")"
+assert_eq "… and no temporary file is left" 0 "$(ls "$C/.claude/.idd/state" | grep -c 'gate-7.json\..*tmp')"
+rm -f "$GF"; G=$(TWIN="$S/outside" gate_failing look-after-move 2>"$S/gerr"); RC=$?
+assert_eq "the first look after the move fails: same stdout and exit code" "$G0|$RC0" "$G|$RC"
+assert_grep "… it warns that the name could not be looked at after the move" "could not be looked at after the move" "$(cat "$S/gerr")"
+assert_eq "… and leaves nothing at the name" no "$([ -e "$GF" ] || [ -L "$GF" ] && echo yes || echo no)"
+rm -f "$GF"; G=$(TWIN="$S/outside" gate_failing look-after-move-link 2>"$S/gerr"); RC=$?
+assert_eq "the first look after the move fails, with a link at the name: same stdout and exit code" "$G0|$RC0" "$G|$RC"
+assert_eq "… the link is removed" no "$([ -L "$GF" ] && echo yes || echo no)"
+assert_eq "… and what it led to is as it was" '{"outside": true}' "$(cat "$S/outside")"
+rm -f "$GF"; G=$(TWIN="$S/outside" gate_failing look-after-move-stuck 2>"$S/gerr"); RC=$?
+assert_eq "… with a link that cannot be removed: same stdout and exit code" "$G0|$RC0" "$G|$RC"
+assert_grep "… the warning names the link and why it stays" "idd-all-gate-7.json is a symbolic link that could not be removed (read-only directory)" "$(cat "$S/gerr")"
+rm -f "$GF"; G=$(TWIN="$S/outside" gate_failing look-after-move-blind 2>"$S/gerr"); RC=$?
+assert_eq "no look after the move works: same stdout and exit code" "$G0|$RC0" "$G|$RC"
+assert_grep "… and the warning says the previous answer may still be there" "may still be there" "$(cat "$S/gerr")"
+rm -f "$GF"
 # #623 r19: a gate that ends before its write (interrupted) leaves no earlier answer for the next block
 rm -f "$GF"; printf '{"old": true}\n' > "$GF"
 G=$(gate_failing interrupted 2>"$S/gerr"); RC=$?
@@ -2129,8 +2182,22 @@ assert_eq "… and leaves no temporary file" 0 "$(ls "$C/.claude/.idd/state" | g
 # the runs as a command (the counts change with the cases above)
 assert_eq "no gate run of this Example changed its working directory" 0 "$(grep -c '^MOVED' "$WATCH_LOG")"
 assert_eq "… the gate runs as a command were watched" 12 "$(grep -c '^kept command gate$' "$WATCH_LOG")"
-assert_eq "… and the runs through the failing stand-ins" 27 "$(grep -c '^kept harness ' "$WATCH_LOG")"
+assert_eq "… and the runs through the failing stand-ins" 32 "$(grep -c '^kept harness ' "$WATCH_LOG")"
 CS="$WATCHED_CS"
+# spectra-scenario: idd-pr-hitl-modes / the answer file goes with the run / reset and init remove the answer file
+gate_file_of() { echo "$C/.claude/.idd/state/idd-all-gate-7.json"; }
+pr_scenario gate-file-goes; printf '{"old": true}\n' > "$(gate_file_of)"
+python3 "$CS" reset --cwd "$C" --issue $N; assert_exit "reset with the gate's answer there: exit 0" 0 $?
+assert_eq "reset: the run and the gate's answer are gone" "no no" "$([ -e "$C/.claude/.idd/state/idd-all-run-7.json" ] && echo yes || echo no) $([ -e "$(gate_file_of)" ] && echo yes || echo no)"
+pr_scenario gate-file-goes-kept; printf '{"old": true}\n' > "$(gate_file_of)"
+python3 "$CS" reset --cwd "$C" --issue $N --keep-stopped yes 2>/dev/null; assert_exit "reset --keep-stopped of a stopped run: exit 0" 0 $?
+assert_eq "reset --keep-stopped: the run stays, the gate's answer is gone" "yes no" "$([ -e "$C/.claude/.idd/state/idd-all-run-7.json" ] && echo yes || echo no) $([ -e "$(gate_file_of)" ] && echo yes || echo no)"
+pr_scenario gate-file-other-run; printf '{"old": true}\n' > "$(gate_file_of)"
+python3 "$CS" reset --cwd "$C" --issue $N --run-id fedcba9876543210 2>/dev/null; assert_exit "reset for another run: exit 4" 4 $?
+assert_true "reset for another run: the gate's answer stays" '[ -e "$(gate_file_of)" ]'
+init_state PR PR no no unattended; assert_true "init over an earlier run: its gate's answer is gone" '[ ! -e "$(gate_file_of)" ]'
+new_scenario gate-file-nothing; python3 "$CS" reset --cwd "$C" --issue $N; assert_exit "reset with nothing there: exit 0" 0 $?
+assert_true "reset with nothing there: no state folder is made" '[ ! -e "$C/.claude/.idd/state" ]'
 
 # spec: the same report read twice is one round
 pr_scenario stop-gate-rounds; init_state PR PR no no unattended early

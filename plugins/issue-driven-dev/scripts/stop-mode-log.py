@@ -103,7 +103,7 @@ def gate_answer(a):
                 fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,     # r22: open_state_dir has checked both exist
                              dir_fd=dfd)
             finally:
-                os.close(dfd)
+                cs.close_dir(dfd)   # #639: a close that fails only warns, so the answer just opened is read and closed
             try:
                 mode = os.fstat(fd).st_mode
             except BaseException:
@@ -158,8 +158,9 @@ def cmd_append(argv):
         # a missing line is better than one under another run's key; next's answer is not asked again
         print(f"stop-mode-log: {why}; the record is not written (the run goes on as next answered)", file=sys.stderr)
         return 0
-    if "round" in gate and "round" in answer and gate["round"] != answer["round"]:
-        print(f"stop-mode-log: the gate's answer is from round {gate['round']}, next's from round {answer['round']}; "
+    if "round" in gate and gate["round"] != answer.get("round"):   # #639: also a next answer that names no round
+        theirs = "names no round" if "round" not in answer else f"is from round {shown(answer['round'])}"
+        print(f"stop-mode-log: the gate's answer is from round {shown(gate['round'])}, next's {theirs}; "
               "the record is not written", file=sys.stderr)
         return 0
     # #603 r1: after a replaced gate, next reads the new run's state and its answer carries no flag
@@ -224,6 +225,11 @@ def well_formed(rec):
             and (rec.get("reason") is None or isinstance(rec.get("reason"), str)))
 
 
+def shown(value):
+    """A value read from a JSON answer as it can be printed: as JSON, with everything but ASCII escaped (#639)."""
+    return json.dumps(value, ensure_ascii=True)[:120]
+
+
 def printable(text):
     """Stored text that cannot drive the terminal: control characters (C0 and C1) are shown escaped."""
     return "".join(c if c.isprintable() else c.encode("unicode_escape").decode("ascii") for c in str(text))
@@ -249,7 +255,9 @@ def cmd_summary(argv):
         reason = rec.get("reason") or "(none)"
         m["reasons"][reason] = m["reasons"].get(reason, 0) + 1
     if argv == ["--json"]:
-        print(json.dumps({"record": path, "unreadable_lines": bad, "modes": modes}, ensure_ascii=False))
+        out = json.dumps({"record": path, "unreadable_lines": bad, "modes": modes}, ensure_ascii=False)
+        # #639: json.dumps escapes C0 only; C1, DEL, bidi controls and the like become \u…, which reads back the same
+        print("".join(c if c.isprintable() else json.dumps(c)[1:-1] for c in out))
         return 0
     print(f"stop-mode record: {path} ({len(records)} run(s){f', {bad} unreadable line(s)' if bad else ''})")
     for mode in sorted(modes):
