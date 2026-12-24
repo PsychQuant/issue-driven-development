@@ -498,14 +498,14 @@ idd_blocking_section() {
 
 # idd_blocking_branch_issue <issue-body>
 #   stdout : the number M of the first `### Blocking` bullet that begins `工作在 #M 的分支上` (#755), without the `#`;
-#            empty when no bullet begins so
+#            empty when no bullet begins so. A checkbox and `**` may stand before the words
 #   exit 0 : always
 #
 # idd-diagnose and idd-update write that bullet when the work of an issue is to finish the branch another issue has. The
 # verdict does not read it: such a bullet blocks as any other. Only digits leave this function, never the author's words.
 idd_blocking_branch_issue() {
     _idd_section_lines "${1-}" Blocking \
-        | LC_ALL=C sed -nE 's/^[[:space:]]*[-*][[:space:]]+工作在[[:space:]]*#([1-9][0-9]*)[[:space:]]*的分支上.*$/\1/p' \
+        | LC_ALL=C sed -nE 's/^[[:space:]]*[-*][[:space:]]+(\[[ xX]\][[:space:]]+)?(\*\*)?工作在[[:space:]]*#([1-9][0-9]*)[[:space:]]*的分支上.*$/\3/p' \
         | awk 'NR == 1'
     return 0
 }

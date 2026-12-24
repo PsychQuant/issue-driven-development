@@ -720,7 +720,7 @@ tests:
 
 When the solution of an issue is to finish and merge the branch that another open issue #M has, `idd-diagnose` SHALL write one line that begins `工作在 #M 的分支上` into the `### Existing work` of the Diagnosis, and `idd-update` SHALL carry it into the `### Blocking` of the issue body.
 
-When `/idd-all #N` stops because `### Blocking` is not empty and one of its bullets begins `工作在 #M 的分支上` with a number other than N, it SHALL print one more line that says to run `/idd-all #M` first and to look at #N again afterwards, and its report SHALL hold that line under `Stopped:`. For any other blocker it SHALL print no such line. The verdict of the gate SHALL NOT change, `/idd-all` SHALL NOT start the run of #M by itself, and nothing but the number SHALL be taken from the bullet. When the body cannot be read at that point the line is left out; the run has stopped already.
+When `/idd-all #N` stops because `### Blocking` is not empty and one of its bullets begins `工作在 #M 的分支上`, also after a checkbox or in bold, with a number other than N, it SHALL print one more line that says to run `/idd-all #M` first and to look at #N again afterwards, and its report SHALL hold that line under `Stopped:`. For any other blocker it SHALL print no such line. The verdict of the gate SHALL NOT change, `/idd-all` SHALL NOT start the run of #M by itself, and nothing but the number SHALL be taken from the bullet. When the body cannot be read at that point the line is left out; the run has stopped already.
 
 The check before a merge that every commit names the issue of the run SHALL stay as it is: a branch whose commits name several issues still stops at verified.
 
@@ -737,6 +737,9 @@ The check before a merge that every commit names the issue of the run SHALL stay
 | `- 工作在 #12 的分支上` | `/idd-all #12` |
 | `- 工作在 #12 的分支上（idd/12-x，還沒合併）` | `/idd-all #12` |
 | `- 等維護者回答 Q1`, then `- 工作在 #12 的分支上` | `/idd-all #12` |
+| `- **工作在 #12 的分支上**` | `/idd-all #12` |
+| `- [ ] 工作在 #12 的分支上` | `/idd-all #12` |
+| `- [x] **工作在 #12 的分支上**（idd/12-x）` | `/idd-all #12` |
 | `- 等 #12 合併` | no line |
 | `- 等 #3；工作在 #12 的分支上` | no line |
 | `- 工作在 #7 的分支上` | no line |
