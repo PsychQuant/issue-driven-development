@@ -182,7 +182,9 @@ pr open 329 "codex/z" uuu $NEWER "" 'Refs #387'
 OPENS=$(cat "$FX/pr_open.jsonl"); jq -c 'select(.number != 329)' <<<"$OPENS" > "$FX/pr_open.jsonl"
 pr merged 330 "x/m" vvv $NEWER $NEWER 'nothing'
 for l in '**PR**: #327' '**PR**: #327 (draft)' '- **PR**：#327' '**PR**: test/repo#327' '**PR**: https://github.com/test/repo/pull/327' \
-         '**PR**: [#327](https://github.com/test/repo/pull/327)' '**PR**: #330, then #327'; do
+         '**PR**: [#327](https://github.com/test/repo/pull/327)' '**PR**: #330, #327' '**PR**: #330、#327' \
+         '**PR**: [PR #327](https://github.com/test/repo/pull/327), draft' '**PR**: <https://github.com/test/repo/pull/327>' '**PR**: **#327**' \
+         '**PR**: https://github.com/test/repo/pull/327/files' '**PR**: ~~#330~~ #327' '**PR**: ~~#330~~, #327' '**PR**: <!-- open --> #327'; do
   assert_eq "E7: $l → blocked" "blocked ['E7']" "$(e7 OWNER "$(status "$l")")"
 done
 assert_eq "E7: … its ref, branch and address are there" "PR #327|idd/266-scan|https://x/pull/327" \
@@ -190,15 +192,25 @@ assert_eq "E7: … its ref, branch and address are there" "PR #327|idd/266-scan|
 assert_grep "E7: … the reason names it" "PR #327 (E7)" "$(said "d['issues']['387']['reason']")"
 for a in MEMBER COLLABORATOR; do assert_eq "E7: an issue by a $a counts" "blocked ['E7']" "$(e7 $a "$(status '**PR**: #327')")"; done
 assert_eq "E7: a CRLF body" "blocked ['E7']" "$(e7 OWNER "$(status '**PR**: #327' | sed $'s/$/\r/')")"
+# only the references the value starts with are read: a number further on is about something else
+for l in '**PR**: none yet, wait for #327 to merge' '**PR**: (none) <!-- not #327 -->' '**PR**: ~~#327~~ (superseded)' '**PR**: ~#327~' \
+         '**PR**: <!-- #327 -->' '**PR**: #330 (stacked on #327)' '**PR**: #330 (after a review), #327' '**PR**: #330, then #327' '**PR**: [see](https://github.com/other/repo/pull/327)' '**PR**:'; do
+  assert_eq "E7: $l → nothing" "clear []" "$(e7 OWNER "$(status "$l")")"
+done
+assert_eq "E7: the issue's own PR, stacked on another → resume with its own alone" "resume ['E7'] PR #328" \
+  "$(e7 OWNER "$(status '**PR**: #328 (stacked on #327)')") $(said "d['issues']['387']['evidence'][0]['ref']")"
 assert_eq "E7: the issue's own idd/N-* branch → resume" "resume ['E7']" "$(e7 OWNER "$(status '**PR**: #328')")"
 # anyone can open an issue, and its author can edit its body: shown, and it decides nothing
 for a in NONE CONTRIBUTOR; do
   assert_eq "E7: an issue by a $a is shown only" "clear ['E7']" "$(e7 $a "$(status '**PR**: #327')")"
   assert_eq "E7: … and says that it does not count" "False" "$(said "d['issues']['387']['evidence'][0]['trusted']")"
+  # three callers print the verdict and the reason alone
+  assert_eq "E7: … the reason names the PR, so that a caller shows it" \
+    "PR #327 (E7, shown only: the author of issue #387 cannot write to the repository)" "$(said "d['issues']['387']['reason']")"
 done
 touch "$FX/fail_author"; : > "$FX/calls.log"
 assert_eq "E7: the author cannot be read → listed, and unknown, not clear" "unknown ['E7']" "$(e7 OWNER "$(status '**PR**: #327')")"
-assert_grep "E7: … the reason says so" "the author of issue #387 could not be read" "$(said "d['issues']['387']['reason']")"
+assert_grep "E7: … the reason says so" "the author of issue #387 could not be read; what its body names (PR #327) was not counted" "$(said "d['issues']['387']['reason']")"
 rm -f "$FX/fail_author"
 for l in '**PR**: #330' '**PR**: #999' '**PR**: other/repo#327' '**PR**: https://github.com/other/repo/pull/327' '**PR**: #3270' \
          '**PRs**: #327' 'the PR is #327' '- `1a2b3c4` fix: x (#327)'; do

@@ -34,7 +34,9 @@
 #   E7 open PR of <owner/repo>, not E1, that a `**PR**:` line under `## Current Status` of the issue's own body names
 #      (#871), by `#P`, `<owner/repo>#P` or its address                                                  → blocks
 #      (its head is the issue's own idd/N[-*] branch: a resume; the issue's author cannot write to the repository
-#      (`"trusted": false`): shown only, since anyone can open an issue)
+#      (`"trusted": false`): shown only, since anyone can open an issue; a verdict that is not `blocked` has it in "reason",
+#      which is all that some callers print). Only the references the value starts with are read, with `,` or `、` between
+#      them, up to the first other word; one that is struck out or in an HTML comment is not there
 # Evidence of a separate code repository (#861). When `origin` of --cwd is another repository on github.com than <owner/repo>
 # (scripts/lib/issueprs.py, place), E1, E2 and E3 are also read there, and only the full form `<owner/repo>#N` counts;
 # such an entry has a "repo" key and its ref is `PR CODE-OWNER/CODE-REPO#n`. The branches are origin's, so the default
@@ -310,6 +312,22 @@ STATUS_PR = re.compile(r"\s*(?:[-*]\s+)?\*\*PR\*\*\s*[:：](.*)")
 OWN_FULL = re.compile(r"(?:https://github\.com/%s/pull/|(?<![A-Za-z0-9_./-])%s#)(?=\d)" % (re.escape(repo), re.escape(repo)), re.I)
 
 
+NOT_THERE = re.compile(r"<!--.*?(?:-->|$)|(~~?)(?!~)[^~]+\1")   # an HTML comment; struck-out text
+LEADING_PR = re.compile(r"\s*(?:\[[^\]]*\]\(|[<*]*)\s*(#[0-9]+)\S*\s*")   # `#P`, also bold, in <> or as the address of a link
+
+
+def leading(value):
+    """The numbers of the references `value` starts with, separated by commas. `#328 (stacked on #327)` names 328 alone."""
+    found = []
+    for item in re.split("[,，、]", value):
+        m = LEADING_PR.match(item)
+        if m:
+            found += numbers(m.group(1))[1]
+        if item.strip() and not (m and m.end() == len(item)):
+            break
+    return found
+
+
 def status_prs(body):
     """The numbers the `**PR**:` lines under `## Current Status` name. The section ends at the next `#` or `##` heading."""
     here, found = False, []
@@ -318,7 +336,7 @@ def status_prs(body):
             here = line.rstrip() == "## Current Status"
         m = STATUS_PR.match(line) if here else None
         if m:
-            found += numbers(OWN_FULL.sub(" #", m.group(1)))[1]
+            found += leading(OWN_FULL.sub(" #", NOT_THERE.sub(" ", m.group(1))))
     return found
 
 
@@ -354,15 +372,19 @@ for n in issues:
                        "url": p.get("url"), "own": own(p["headRefName"], n)})
         else:
             ev.append({"kind": "E2", "ref": f"PR #{p['number']}", "pr": p["number"], "head": p["headRefName"], "url": p.get("url")})
+    shown_only = []
     declared, named = {e["pr"] for e in ev if e["kind"] == "E1"}, status_prs(meta.get("body"))
     named = [p for p in open_prs if p["number"] in named and p["number"] not in declared]
     if named:
         trusted = author_can_write(n)
         if trusted is None:
-            issue_errs.append(f"the author of issue #{n} could not be read; what its body names was not counted")
+            issue_errs.append(f"the author of issue #{n} could not be read; what its body names "
+                              f"({', '.join('PR #%d' % p['number'] for p in named)}) was not counted")
         for p in named:
             ev.append({"kind": "E7", "ref": f"PR #{p['number']}", "pr": p["number"], "head": p["headRefName"],
                        "url": p.get("url"), "own": own(p["headRefName"], n), "trusted": bool(trusted)})
+            if trusted is False:
+                shown_only.append(f"PR #{p['number']} (E7, shown only: the author of issue #{n} cannot write to the repository)")
     if state == "OPEN":
         for p in merged_prs:
             if p["createdAt"] >= created and declares(p.get("body"), n):
@@ -411,6 +433,8 @@ for n in issues:
         verdict, reason = "unknown", "; ".join(errors + issue_errs)
     else:
         verdict, reason = "clear", ""
+    if verdict != "blocked":
+        reason = "; ".join(x for x in [reason] + shown_only if x)
     out[str(n)] = {"verdict": verdict, "reason": reason, "evidence": ev}
 
 if merged_cut_matters:
