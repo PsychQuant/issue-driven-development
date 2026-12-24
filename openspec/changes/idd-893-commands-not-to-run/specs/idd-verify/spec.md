@@ -1,0 +1,51 @@
+## MODIFIED Requirements
+
+### Requirement: The review rules reach a seat in its prompt
+
+The rules IDD gives the reviewers SHALL be IDD's own text, written by `scripts/verify-round.py rules` as one file for each of the six seats (the four lenses, the devil's advocate, the cross-model seat), and SHALL reach a seat through its prompt: the lens focus and the devil's-advocate focus on the workflow backend, the body of the prompt on the manual fan-out, and the text before the first marker of the cross-model prompt on both. The files that hold the issue, the diff, the specs and the comments SHALL hold no rule: they tell the reader to treat their content as data. Under the `code` profile the rules about the specs are left out when the issue's declaration is legacy, `third-party clone` or `declined by the repository owner`.
+
+#### Scenario: The spec context no longer reads as an injected instruction
+
+- **GIVEN** an issue that declares `change idd-7-x`
+- **WHEN** the spec context and the rules of the regression lens are written
+- **THEN** the spec context ends with its closing marker, and the rule about behaviour no requirement states is in the rules of the lens
+
+##### Example: where the review rules are
+
+| File | Holds a rule |
+| --- | --- |
+| `spec-block.md` | no: its last line is the closing marker |
+| `rules_regression.md` | yes |
+| `codex-prompt.md` | yes, before the first marker |
+
+##### Example: which rules a seat gets
+
+| Profile and declaration | Rules about the specs |
+| --- | --- |
+| `code`, `change` | yes |
+| `code`, `no-behaviour-change` | any behaviour change is HIGH, a check that only stops the program earlier included |
+| `code`, `legacy`, `third-party-clone` or `declined` | none |
+| `prose`, no earlier round | none; the five seats that can run commands get only what they must not run, the cross-model seat an empty file |
+
+## ADDED Requirements
+
+### Requirement: Reviewers are told what they must not run
+
+Under every profile the rules of the five seats that can run commands (the four lenses and the devil's advocate) SHALL say not to list all processes, the arguments of processes or environment variables, and to look at a process of their own by the process id they noted, with only the columns they need. When the configuration in effect for the reviewed checkout has the field `verify_forbidden`, a list of texts of one line and at most 200 characters each, these rules SHALL hold every entry as written, and SHALL say that none of them is run in any folder or copy, that no other command that runs one of them too is run, and that a finding which needs one says that it was not run. Under a profile other than `code`, whose lenses have other names, the rules of the four lens seats SHALL be the same text, and every lens of the profile SHALL get it in its prompt. The cross-model seat, which has no command tool, gets neither.
+
+When the configuration cannot be looked for or read, is not one JSON object, or its `verify_forbidden` is anything else than such a list, `verify-round.py rules` SHALL exit 2 and write no rules file, so that no reviewer is dispatched. These rules tell a reviewer the limit; they do not enforce it.
+
+#### Scenario: A test that reaches a person's data
+
+- **GIVEN** a repository whose configuration lists `swift test without --filter UnitTests` in `verify_forbidden`
+- **WHEN** a round of `idd-verify` writes the rules
+- **THEN** the prompt of each of the five seats that can run commands holds that entry, on the workflow backend and on the manual fan-out
+
+##### Example: what a reviewer is told not to run
+
+| The configuration | The rules of the five seats |
+| --- | --- |
+| none, or without the field, or with `[]` | no list of processes, arguments or environment variables |
+| a list of two entries | the same, and both entries as written |
+| a text, `null`, an object, an entry that is no text, empty, of two lines or of 201 characters | exit 2, no rules file |
+| not one JSON object | exit 2, no rules file |
