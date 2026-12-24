@@ -424,9 +424,23 @@ refute_grep "no unqualified 'both backends' claim survives" \
 # what a reviewer reads: suite verify-round builds the five and compares this part with the codex prompt, byte for byte.
 assert_grep "the prompts of the manual lenses are built by the program" 'verify-round.py" lens-prompt --dir "$VERIFY_DIR"' "$MD"
 refute_grep "...and no template is left that names the block by hand" 'External-writes context: $VERIFY_DIR/ew-block.md' "$MD"
-assert_eq "...one place reads the staged block for all six seats" "1" "$(grep -c '"ew-block.md"' "$PLUGIN/scripts/verify-round.py")"
-# A missing file must not read as "nothing was written outside the diff": without it no lens prompt is written.
-assert_output_grep "...and a block that cannot be read stops the lens prompts" '*data_parts(d, gone)' "$PLUGIN/scripts/verify-round.py"
+# The six are built here from a round's directory, for a review of files, which needs no commits: the staged block is in
+# each of them, and without the file no lens prompt is written, so a missing file does not read as "nothing was written".
+ROUND=$(mktemp -d "${TMPDIR:-/tmp}/ew-round-XXXXXX") || exit 1
+SIX() { # → how many of the five prompt files of this round hold the block, and whether the codex prompt does
+  local r n=0; rm -f "$ROUND"/prompt_*.md
+  for r in requirements logic security regression devils-advocate; do
+    python3 "$PLUGIN/scripts/verify-round.py" lens-prompt --dir "$ROUND" --role "$r" --profile prose --cwd "$ROUND" --no-range > /dev/null 2>&1
+    echo "NO FINDINGS" > "$ROUND/findings_$r.md"
+    ! grep -q STAGED-BLOCK-MARK "$ROUND/prompt_$r.md" 2>/dev/null || n=$((n + 1))
+  done
+  python3 "$PLUGIN/scripts/verify-round.py" codex-prompt --dir "$ROUND" > /dev/null 2>&1; echo "$n $(grep -c STAGED-BLOCK-MARK "$ROUND/codex-prompt.md")"; }
+echo "=== FILE: a.md ===" > "$ROUND/diff.patch"; echo "SPEC CONTEXT: not used under the prose profile." > "$ROUND/spec-block.md"
+python3 "$PLUGIN/scripts/verify-round.py" context --dir "$ROUND" --issues "" > /dev/null; python3 "$PLUGIN/scripts/verify-round.py" rules --dir "$ROUND" --profile prose --cwd "$ROUND" > /dev/null 2>&1
+echo STAGED-BLOCK-MARK > "$ROUND/ew-block.md"; assert_eq "...and the staged block is in the prompts of all six seats" "5 1" "$(SIX)"
+rm "$ROUND/ew-block.md"; assert_eq "...a block that is not there: no prompt for the five" "0 0" "$(SIX)"
+assert_true "...not one of them is written" "! ls '$ROUND'/prompt_*.md > /dev/null 2>&1"
+rm -rf "$ROUND"
 # The codex prompt holds CONTENT rather than a path, so a file that cannot be read must be said to be missing.
 assert_output_grep "the codex prompt says so when the block is unreadable" \
   'UNAVAILABLE: {missing} could not be read' "$PLUGIN/scripts/verify-round.py"

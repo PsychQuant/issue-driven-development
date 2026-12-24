@@ -15,6 +15,7 @@
 - 需求、之前各輪、diff 外的寫入、規格對照由與 `codex-prompt` 共用的同一段程式放進去。
 - 少了任何一個輸入，或輸入彼此對不上時，停下，不留下 prompt。
 - 受審的兩個 commit 由 `history` 記在 `history.json`。
+- 獨立審查之後補上：diff 與那兩個 commit 逐檔比對；PR 的起點取自它自己的 base branch，`--branch` 的 head 取自那條 branch；舊 diff 的報告移到旁邊；受審的改動帶進來的附件另外列；Devil's Advocate 等齊所有 lens。
 
 ## Non-Goals
 
@@ -32,5 +33,5 @@
 
 - Affected specs: `idd-verify`
 - Affected code:
-  - Modified: plugins/issue-driven-dev/scripts/verify-round.py, plugins/issue-driven-dev/scripts/lib/reviewrules.py, plugins/issue-driven-dev/skills/idd-verify/SKILL.md, plugins/issue-driven-dev/references/verify-round.md, plugins/issue-driven-dev/references/verify-profiles.md, plugins/issue-driven-dev/scripts/tests/verify-round/test.sh, plugins/issue-driven-dev/scripts/tests/verify-round/rounds.sh, plugins/issue-driven-dev/scripts/tests/verify-scratch-paths/test.sh, plugins/issue-driven-dev/scripts/tests/verify-external-writes/test.sh, plugins/issue-driven-dev/scripts/tests/spec-wrapper-contract/test.sh, plugins/issue-driven-dev/CHANGELOG.md
+  - Modified: plugins/issue-driven-dev/scripts/verify-round.py, plugins/issue-driven-dev/scripts/lib/reviewrules.py, plugins/issue-driven-dev/skills/idd-verify/SKILL.md, plugins/issue-driven-dev/references/verify-round.md, plugins/issue-driven-dev/references/verify-profiles.md, plugins/issue-driven-dev/scripts/tests/verify-round/test.sh, plugins/issue-driven-dev/scripts/tests/verify-round/rounds.sh, plugins/issue-driven-dev/scripts/tests/verify-scratch-paths/test.sh, plugins/issue-driven-dev/scripts/tests/verify-external-writes/test.sh, plugins/issue-driven-dev/scripts/tests/spec-wrapper-contract/test.sh, plugins/issue-driven-dev/scripts/tests/verify-diff-freshness/test.sh, plugins/issue-driven-dev/scripts/tests/checkout-keeps-ignored/test.sh, plugins/issue-driven-dev/CHANGELOG.md, docs/commands.md
   - New: plugins/issue-driven-dev/scripts/tests/verify-round/prompts.sh

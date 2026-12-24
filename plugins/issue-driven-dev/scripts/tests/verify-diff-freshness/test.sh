@@ -47,4 +47,21 @@ assert_output_grep "fixes accumulate to round end"                "累積到 rou
 # ── provenance: the gate cites its motivating incident ──
 assert_output_grep "gate cites DA-CRIT-1 incident (#228)"         "DA-CRIT-1"         "$VERIFY"
 
+# ── the gate reads the reviewed branch again, not what happens to be checked out (#887 review) ──
+. "$HERE/../../lib/git-fixture-helpers.sh"
+git_fixture_setup; trap 'git_fixture_cleanup' EXIT
+R="$(git_fixture_mktemp)" || exit 1
+awk '/^# >>> freshness-gate/{f=1;next} /^# <<< freshness-gate/{f=0} f' "$VERIFY" > "$R/../gate-$$.sh"; GATE="$R/../gate-$$.sh"
+require "the gate's block was found in the skill" test -s "$GATE"
+git_fixture_init "$R" -b main; echo a > "$R/a"; git -C "$R" add a; git -C "$R" commit -qm a
+git -C "$R" checkout -q -b topic; echo b > "$R/a"; git -C "$R" commit -qam b; FROZEN=$(git -C "$R" rev-parse HEAD); git -C "$R" checkout -q main
+gate() { (cd "$R" && INPUT_SOURCE="$1" BRANCH="$2" FROZEN_SHA="$3" bash "$GATE" 2>&1); }
+assert_eq "--branch, another branch is checked out: nothing moved" "" "$(gate branch topic "$FROZEN")"
+assert_eq "a local range: HEAD" "" "$(gate commits "" "$(git -C "$R" rev-parse HEAD)")"
+git -C "$R" checkout -q topic; echo c > "$R/a"; git -C "$R" commit -qam c; git -C "$R" checkout -q main
+OUT="$(gate branch topic "$FROZEN")"; assert_grep "the reviewed branch got a commit: refused" "拒絕 aggregate" "$OUT"
+for step in BASE_SHA FROZEN_SHA spec-block.md history rules lens-prompt codex-prompt; do assert_grep "… and the re-freeze names $step" "$step" "$OUT"; done
+assert_grep "a branch that is gone is not taken for an unmoved one" "拒絕 aggregate" "$(gate branch gone "$FROZEN")"
+rm -f "$GATE"
+
 print_summary "verify-diff-freshness (#228)"

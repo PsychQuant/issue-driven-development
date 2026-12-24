@@ -777,7 +777,7 @@ TaskCreate(name="resolve_input_source", description="Step 0.5: 解析 --pr / --c
 TaskCreate(name="gate_pr_correspondence", description="Step 0.7: PR mode 下強制檢查 issue↔PR 對應 — gh pr view --json body 抓 Refs #N，跟 user 指定的 issue 比對；PR 沒任何 Refs 或 user issue 不在 set 內 → abort 並告訴使用者怎麼修")
 TaskCreate(name="scan_pr_body_and_commits_trailers", description="Step 0.8: PR mode 下兩 source 偵測 auto-close trap — (1) gh pr view --json closingIssuesReferences 查 PR body 是否 linked-to-auto-close（GitHub 權威解析、所有 trailer 形式），(2) gh pr view --json commits 對每個 commit messageBody 跑 trap regex（補上 GitHub 不預計算的 commit-body channel — squash 後字串 land 在 main 觸發 auto-close）。任一非空則 warn — bypass /idd-close gate。Warn-only，不 abort")
 TaskCreate(name="resolve_scratch_dir", description="Step 0.4 (#288, #743): VERIFY_DIR=$(python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py\" new --issue \"$NUMBER\" --cwd \"${CWD:-$PWD}\") — 一次解析、之後所有 diff / prompt / findings / codex 檔全部掛在它底下。**必須在任何寫檔或 spawn 之前**；沒有 issue 時不帶 --issue。放在使用者的 cache 目錄而不是系統暫存目錄：一輪可能跨好幾天，暫存目錄會被系統清掉。固定名稱不可用：同一個 issue 號在不同 repo 的兩個 session 會共用檔名，前一輪的殘檔會被當成這一輪的 findings 讀進來")
-TaskCreate(name="get_diff_and_issue", description="依 input source 取 diff（gh pr diff / git diff HEAD~N / git diff origin/<default>...<branch>） + gh issue view,存 diff 到 $VERIFY_DIR/diff.patch 供 agents 讀取,並記 FROZEN_SHA=$(git rev-parse HEAD)（PR mode 記 PR head oid — #228 freshness 錨點）；PR mode 額外做 gh pr checkout 並記住原 branch")
+TaskCreate(name="get_diff_and_issue", description="依 input source 取 diff（gh pr diff，其餘用 Step 1 的 frozen-diff 那一段） + gh issue view,存 diff 到 $VERIFY_DIR/diff.patch 供 agents 讀取,並記 FROZEN_SHA 與 BASE_SHA（照 Step 1 的表：PR mode 記 PR head oid，--branch 記那條 branch 的 head，其餘記 HEAD — #228 freshness 錨點）；PR mode 額外做 gh pr checkout 並記住原 branch")
 TaskCreate(name="check_attachments", description="確認 .claude/.idd/attachments/issue-NNN/ 存在,attachment 路徑由 lens-prompt 列進每一席的 prompt 檔（#887）。manifest 缺漏 → 警告繼續(reviewer 仍跑,但 verification 完整度受限)。依 rules/process-attachments.md。")
 TaskCreate(name="collect_external_writes", description="#315: 用 REST --paginate 抓每個 refd issue 的**全部** comment **以及 issue body**(`Linked-Context Siblings Filed` 是 PATCH 進 body 的,只掃 comment 會讓那一類永遠回報 UNKNOWN),掃 $EW_SECTIONS 列出的 audit-trail heading(它們散在不同 comment 裡),組成 $EW_BLOCK。**不要**用 gh issue view --json comments —— 那是只回最舊 100 則的 connection,而要找的紀錄通常較新。$EW_BLOCK 兩個 backend 共用(Tier 1 併進 CONTEXT_BLOCK、manual fan-out 由 verify-round.py 放進每一席的 prompt_<席位>.md + codex-prompt.md)。**沒有紀錄時報 UNKNOWN,不報「沒有外部寫入」** —— 漏跑的 sweep 與跑了沒找到的 sweep 痕跡一樣")
 TaskCreate(name="resolve_dispatch_model", description="解析 $AGENT_MODEL — IDD_AGENT_MODEL 未設 → opus；非法值 → abort with usage error（#205；兩個 backend 共用，Workflow args 傳 agentModel、manual 模板填 model）；#264 同步解析 codex 治理（check-plugin-presence.sh codex-pro codex-pro → CP defaults.json + profile.yaml 兩層 → CODEX_MODEL/EFFORT/MAX_TIME，缺席 fail-fast）")
@@ -891,7 +891,11 @@ ORIGINAL_BRANCH=$(git branch --show-current); [ -n "$ORIGINAL_BRANCH" ] || ORIGI
 # git ignores here when the PR tracks it; this one stops and names the file (#587)
 PR_REMOTE="https://github.com/$GITHUB_REPO"   # in a clone of a fork, origin does not have the pull request
 while IFS= read -r r; do case "$(git remote get-url "$r" 2>/dev/null)" in *[:/]"$GITHUB_REPO"|*[:/]"$GITHUB_REPO".git) PR_REMOTE="$r"; break ;; esac; done <<< "$(git remote)"
+# where this PR's diff starts (Step 1): from the branch the PR names as its base; for a stacked PR that is not the default branch (#887)
+PR_BASE=$(gh pr view "$PR" --repo "$GITHUB_REPO" --json baseRefName -q .baseRefName) && [ -n "$PR_BASE" ] && git fetch -q "$PR_REMOTE" "refs/heads/$PR_BASE" \
+  && PR_BASE_TIP=$(git rev-parse FETCH_HEAD) || { echo "The base branch of PR #$PR was not fetched (the reason is above) — abort"; exit 1; }
 git fetch -q "$PR_REMOTE" "pull/$PR/head" && git checkout -q --no-overwrite-ignore --detach FETCH_HEAD || { echo "The head of PR #$PR was not checked out (git's reason is above) — abort"; exit 1; }
+BASE_SHA=$(git merge-base "$PR_BASE_TIP" HEAD); FROZEN_SHA=$(git rev-parse HEAD); echo "BASE_SHA=$BASE_SHA FROZEN_SHA=$FROZEN_SHA"
 ```
 
 ### Step 0.7: PR ↔ issue 對應強制（PR mode only，v2.37.0+）
@@ -1041,35 +1045,39 @@ fi
 
 ### Step 1: 取得 diff 和 issue
 
-依 Step 0.5 resolved source。同時記下這份 diff 的起點 `BASE_SHA`（完整 40 字元），報告的 `**Reviewed**` 那一行要用（#392）：
+依 Step 0.5 resolved source。同時記下這份 diff 的起點 `BASE_SHA` 與受審的 head `FROZEN_SHA`（都是完整 40 字元），報告的 `**Reviewed**` 那一行要用（#392）。兩個要與 `diff.patch` 是同一個改動：`lens-prompt` 會核對，對不上就停（#887）。
 
-| source | `BASE_SHA` |
-|---|---|
-| PR mode | `git merge-base origin/$DEFAULT_BRANCH HEAD`（PR head 已 checkout） |
-| `--branch <name>` | `git merge-base origin/$DEFAULT_BRANCH <name>` |
-| `--commits N` | `git rev-parse HEAD~N` |
-| `--since <ref>` | `git rev-parse <ref>` |
-| uncommitted | `git rev-parse HEAD`（範圍是工作樹，`/idd-all` 不會用這種報告 merge） |
+| source | `BASE_SHA` | `FROZEN_SHA` |
+|---|---|---|
+| PR mode | Step 0.5 印出的：PR 自己的 base branch 與 head 的 merge-base。疊在另一個 PR 上的 PR，base 不是預設 branch | `git rev-parse HEAD`（PR head 已 checkout） |
+| `--branch <name>` | `git merge-base origin/$DEFAULT_BRANCH <name>` | `git rev-parse "<name>^{commit}"`，不是 `HEAD`：checkout 的可能是別的 branch |
+| `--commits N` | `git rev-parse HEAD~N` | `git rev-parse HEAD` |
+| `--since <ref>` | `git rev-parse "<ref>^{commit}"` | `git rev-parse HEAD` |
+| uncommitted | `git rev-parse HEAD`（範圍是工作樹，`/idd-all` 不會用這種報告 merge） | 同左 |
 
 ```bash
 # PR mode
-git diff --stat origin/$DEFAULT_BRANCH...HEAD          # PR head 已 checkout
+git diff --stat "$BASE_SHA" "$FROZEN_SHA"
 gh pr diff $PR --repo $GITHUB_REPO > "$VERIFY_DIR/diff.patch"
+```
 
-# 本地 mode
-git diff --stat                                         # uncommitted
-git diff --stat HEAD~$COMMITS                           # explicit --commits
-git diff --stat $SINCE_REF                              # explicit --since
+本地與 branch mode（`--commits`、`--since`、`--branch`、auto-detect）的 diff 就是那兩個 commit 之間的，不含還沒 commit 的改動：
 
-# branch mode
-git diff --stat origin/$DEFAULT_BRANCH...$BRANCH
+```bash
+# >>> frozen-diff
+git -C "${CWD:-$PWD}" diff --no-ext-diff --no-color --submodule=short --ignore-submodules=none "$BASE_SHA" "$FROZEN_SHA" > "$VERIFY_DIR/diff.patch"
+# <<< frozen-diff
+```
 
+uncommitted 是工作樹對 `HEAD` 的全部改動（已經 `git add` 的也算）：`git -C "${CWD:-$PWD}" diff --no-ext-diff --no-color --submodule=short HEAD > "$VERIFY_DIR/diff.patch"`。
+
+```bash
 # 取 issue（每個 ref'd issue 都要抓；$(…) 是為了 zsh：它不切開沒加引號的變數）
 for I in $(printf '%s' "$REFD_ISSUES"); do
   gh issue view $I --repo $GITHUB_REPO --json title,body > "$VERIFY_DIR/issue_$I.json"
 done
 
-# reviewer 讀的需求（#561、#349）：`## Current Status` 那一段留在外面；沒有 issue 的審查傳空字串
+# reviewer 讀的需求（#561、#349）：`## Current Status` 那一段留在外面；沒有 issue 的審查傳空字串。這一輪是為某張 issue 建的（new --issue）而號碼裡沒有它時，以 2 結束
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" context --dir "$VERIFY_DIR" --issues "$REFD_ISSUES"
 ```
 
@@ -1087,7 +1095,7 @@ Exit code:
 - `1` — manifest 缺漏或有新增 attachment → 警告但繼續(reviewer 仍跑,但 verification 完整度受限,在 final report 註明)
 - `2` — gh/jq fetch 失敗(#186)或 manifest 損毀/格式錯(0-byte / 非 JSON object / 缺 `files` array,#189)→ 資料層失敗,引導使用者重跑 `/idd-diagnose #NNN` 重建 manifest
 
-附件是 source-of-truth context(尤其 requirements reviewer 需要原始需求文件),每一席都要拿到**具體 path**：看不到 path 等於沒附件。manual fan-out 的 prompt 檔由 `lens-prompt` 列出這些檔(#887)：每張 issue 的 `.claude/.idd/attachments/issue-NNN/`,受審的 checkout 與它的主工作目錄都找,不必手填。它列的是磁碟上有的檔；沒有抓到的照上面的結束碼在 final report 註明。
+附件是 source-of-truth context(尤其 requirements reviewer 需要原始需求文件),每一席都要拿到**具體 path**：看不到 path 等於沒附件。manual fan-out 的 prompt 檔由 `lens-prompt` 列出這些檔(#887)：每張 issue 的 `.claude/.idd/attachments/issue-NNN/`,受審的 checkout 與它的主工作目錄都找,不必手填；同名而內容不同的兩份都列，受審的改動自己帶進來的另外列，並說明它不是需求。它列的是磁碟上有的檔；沒有抓到的照上面的結束碼在 final report 註明。
 
 ### Step 2: 平行啟動 5 Reviewer Agents + Codex (v2.59.0+, #52)
 
@@ -1135,11 +1143,11 @@ done
 # <<< lens-prompts
 ```
 
-- 結束碼不是 0 時**不派任何 reviewer**：印出的那一行說缺了什麼（diff、需求、diff 外的寫入、規格對照、規則、受審的 commit、之前各輪的清單），補好那一步再跑。不要手寫一份代替。
+- 結束碼不是 0 時**不派任何 reviewer**：印出的那一行說缺了什麼（diff、需求、diff 外的寫入、規格對照、規則、受審的 commit、之前各輪的清單），或哪兩份不是同一個改動的（diff 與 commit、規格對照與 commit），補好那一步再跑。不要手寫一份代替。
 - 受審的 commit 取自 `history` 寫的 `history.json`。輸入是 `--file`／`--dir` 時沒有 commit，加 `--no-range`。
-- `prose`、`academic`：四個 lens 依表格順序放進這四席，文字由程式從 [`references/verify-profiles.md`](../../references/verify-profiles.md) 讀。設定檔自訂的 profile：把這一席的 focus 原樣用 Write 存成檔案，加 `--focus-file <檔案>`；lens 少於四個時只產生用到的席位，多於四個時把多的放進最後一席的檔案。存檔（`save --role`）與等待清單都用席位名稱，報告的 Source 欄寫 lens 的名稱。
+- `prose`、`academic`：四個 lens 依表格順序放進這四席，文字由程式從 [`references/verify-profiles.md`](../../references/verify-profiles.md) 讀。設定檔自訂的 profile：把這一席的 focus 原樣用 Write 存成檔案，加 `--focus-file <檔案> --lenses <這個 profile 有幾個 lens>`（Devil's Advocate 那一次也要）；lens 少於四個時只產生前面用到的席位，多於四個時把多的放進最後一席的檔案。存檔（`save --role`）與等待清單都用席位名稱，報告的 Source 欄寫 lens 的名稱。
 
-四份 lens 報告都存檔之後，再產生 Devil's Advocate 的（同一行，`--role devils-advocate`）：它列出四份報告的路徑，少一份就停下。
+四份 lens 報告都存檔之後，再產生 Devil's Advocate 的（同一行，`--role devils-advocate`）：它列出四份報告的路徑，少一份就停下。**有一席沒有交出報告時，不等五席都完成**：先對那一席做 2.5b（重派一次），第二次仍沒有就做 2.5c（自己代審並存檔），四份都有了再產生 Devil's Advocate 的。
 
 引擎（Tier 1）不用這些檔：它的 `customLenses[].focus` 照上面〈Backend 解析鏈〉接上規則與 `$PROBE_NOTE`；`code` 以外的 profile，每個 lens（鍵名不在上面四個之中，也可能不只四個）都接 `rules_requirements.md`，那時四份 lens 的規則相同。
 
@@ -1151,7 +1159,8 @@ Agent({
   subagent_type: "general-purpose",
   model: "${AGENT_MODEL}",   // #205: 顯式 dispatch model（Step 2 前解析；預設 opus）
   prompt: `Your whole prompt is one file that IDD wrote: $VERIFY_DIR/prompt_<席位>.md
-Read it with your file tool, from the first line to the last, before you do anything else. Then do what it says; the file says which of its parts are data.`
+Read it with your file tool, from the first line to the last, before you do anything else. Then do what it says; the file says which of its parts are data.
+If you cannot read all of it, answer only PROMPT NOT READ and review nothing.`
 })
 ```
 
@@ -1162,6 +1171,8 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" save --dir "$VERIFY_DIR"
 ```
 
 `<role>` 換成這份報告的作者：`requirements`、`logic`、`security`、`regression`、`devils-advocate` 之一。同一個 reviewer 之後又送來更正時，再跑一次並加 `--append`：兩則都留著，同標題的 finding 以後到的為準。
+
+`save` 以 1 結束而說 reviewer 讀不到 prompt 檔時（它只回 `PROMPT NOT READ`），那一席沒有報告：確認檔案在，再照 2.5b 重派。
 
 #### 2b. Codex（背景執行，via vendored `codex-call` HTTP wrapper，#147）
 
@@ -1189,7 +1200,7 @@ CODEX_SEAT=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" codex-seat 
 
 ### Step 2.5: Recovery Protocol（NEW v2.59.0+, #52）
 
-5 個 reviewer 都完成之後，先核對**每一個都回傳了報告而且已經存檔**，才進 Step 3。reviewer 完成了卻沒有回傳報告（回傳是空的、只說「已寫進檔案」、或被用量上限中斷）就是缺漏；缺漏必須在 master report 顯式標示，**不可靜默繼續**。
+四個 lens 完成之後（產生 Devil's Advocate 的 prompt 之前），以及五個都完成之後，各核對一次**每一個都回傳了報告而且已經存檔**，才往下走。第一次核對時 Devil's Advocate 還沒派，它那一行不算。reviewer 完成了卻沒有回傳報告（回傳是空的、只說「已寫進檔案」、只回 `PROMPT NOT READ`、或被用量上限中斷）就是缺漏；缺漏必須在 master report 顯式標示，**不可靜默繼續**。
 
 #### 2.5a — 誰沒有回傳報告
 
@@ -1234,18 +1245,25 @@ Step 4 master report **必須** 標示 process gap：
 Merge / aggregate **之前**，驗證 ensemble 審的 snapshot 仍是出貨的 snapshot。動機（DA-CRIT-1，2026-07-06 live incident）：4 lens 審了 `59e4123` 的凍結 patch，+100 行的 R1-fix commit 於 17 分鐘後 mid-review 落地 — 凍結 diff 與 HEAD 靜默分歧，aggregate PASS 差點轉貼到沒人審過的 code，靠 DA 以 mtime/行數證據碰巧抓到。本 gate 把「碰巧抓到」升級為機械檢查。
 
 ```bash
-# FROZEN_SHA 在 get_diff_and_issue 凍結 diff 時記錄（PR mode 用 PR head oid）
-CURRENT_SHA=$([ "$INPUT_SOURCE" = "pr" ] \
-  && gh pr view "$PR" --repo "$GITHUB_REPO" --json headRefOid -q .headRefOid \
-  || git rev-parse HEAD)
+# >>> freshness-gate
+# FROZEN_SHA 在 get_diff_and_issue 凍結 diff 時記錄；這裡從同一個來源再讀一次（Step 1 的表）
+case "$INPUT_SOURCE" in
+  pr) CURRENT_SHA=$(gh pr view "$PR" --repo "$GITHUB_REPO" --json headRefOid -q .headRefOid) ;;
+  branch) CURRENT_SHA=$(git rev-parse --verify "$BRANCH^{commit}") ;;   # 不是 HEAD：checkout 的可能是別的 branch（#887）
+  *) CURRENT_SHA=$(git rev-parse HEAD) ;;
+esac
 
 if [ "$CURRENT_SHA" != "$FROZEN_SHA" ]; then
   echo "✗ Diff-freshness gate: HEAD 已從 ${FROZEN_SHA:0:7} 移到 ${CURRENT_SHA:0:7} — ensemble verdicts 描述的是舊 snapshot。"
-  echo "  拒絕 aggregate。補救：re-freeze diff（重跑 get_diff_and_issue）+ 對 delta 補審一輪（R2 round），"
+  echo "  拒絕 aggregate。補救：re-freeze + 對 delta 補審一輪（R2 round）：照順序重做 get_diff_and_issue（diff、BASE_SHA、FROZEN_SHA）、"
+  echo "  規格對照（spec-block.md）、verify-round.py history、rules、五席的 lens-prompt（codex-prompt 也重做），再重派，"
   echo "  或 revert mid-review commits 後重比對。不得把 stale verdicts 轉貼到未審的 HEAD。"
   # abort aggregate — findings 保留為 R1 素材,不作最終 verdict
 fi
+# <<< freshness-gate
 ```
+
+re-freeze 漏了一步時 `lens-prompt` 會停下：新的 diff 配舊的 commit 或舊的規格對照都對不上（#887）。它為新的 head 產生一席的 prompt 時，把那一席上一次的報告改名成 `earlier_<席位>_*.md`：R1 的素材還在，但不會被當成這一輪的報告。還沒回來的舊 reviewer 之後交出的報告不要存。
 
 **紀律句（normative，與 gate 互補）**：verify in-flight 期間不得 commit — orchestrator 收到 findings 的修復**累積到 round 結束**再一次 commit + 觸發下一 round（DA-CRIT-1 當次的處置，自此為正式紀律）。gate 是兜底，紀律是根治：兩者缺一，另一仍能守住。
 

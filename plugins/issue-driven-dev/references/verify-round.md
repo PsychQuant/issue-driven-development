@@ -79,11 +79,14 @@ manual fan-out 的五份 prompt 由 `lens-prompt --role <席位>` 從這一輪�
 - **別人寫的文字只在標記之間**，或只在 prompt 指到的檔案裡（diff、其他席位的報告、附件）；prompt 對這些檔案說明內容是資料。issue 的標題只在需求那一段的標記裡，不在任務那一句。附件的檔名取自 issue 裡的網址，所以也放在標記之間。
 - **diff 只給路徑**：這五席有檔案工具，diff 可以很大。讀檔工具會把長的檔分頁，所以第一行寫明總行數，任務、規則與交報告的格式都排在資料前面。
 - **受審的 commit 不用再打一次**：`history` 把 `--base` 與 `--head` 記在 `history.json`。`lens-prompt` 確認兩個 commit 都在 `--cwd` 的 checkout 裡，並寫明 head 是不是目前 checkout 的那一個。沒有 commit 的審查（`--file`、`--dir`）要明說 `--no-range`。
-- **附件**：列出每張 issue 的 `.claude/.idd/attachments/issue-<N>/` 裡磁碟上有的檔。linked worktree 裡沒有未追蹤的檔，所以主工作目錄也找；同名時用受審 checkout 的那一份。受審的改動自己帶進來的檔不是需求，prompt 會說明。
-- **少了什麼就停，不漏掉**：diff、需求、diff 外的寫入、規格對照、規則是空的或讀不到；commit 不明或不在 checkout 裡；`history.json` 記著之前的輪而 `settled.md` 不見；規則與 `settled.md` 對不上（`rules` 在 `history` 之前跑）；`spec-block.md` 是別的 profile 的；Devil's Advocate 要讀的報告少一份。以 2 結束，說明少了哪一項，舊的那一份 prompt 也刪掉，不會被誤派。跨模型那一席照舊寫 `UNAVAILABLE`：引擎也用它的 prompt，那條路不經過 `lens-prompt`。
+- **diff 與 commit 要是同一個改動**：`lens-prompt` 把 `diff.patch` 與 `git diff <base> <head>` 比對：改到的檔相同，每個檔改動前後的內容也相同（比 `index` 行的 blob，所以只多一個 commit、改的是同一個檔也看得出來）。改名、引號、前綴的寫法不影響。兩個 commit 相同時是還沒 commit 的改動，與工作樹比；沒有被追蹤的新檔可以在 diff 裡。對不上時列出是哪些檔。常見的原因：re-freeze 只重取了 diff；`--branch` 指的不是目前 checkout 的 branch 而 `FROZEN_SHA` 取了 `HEAD`；疊在別的 PR 上的 PR，起點卻從預設 branch 算。
+- **附件**：列出每張 issue 的 `.claude/.idd/attachments/issue-<N>/` 裡磁碟上有的檔。linked worktree 裡沒有未追蹤的檔，所以主工作目錄也找；同名而內容相同的只列一次，內容不同時兩份都列並說明。受審的改動自己帶進來的檔（或把那個資料夾換成 link）不是需求：另外列一段，不會取代主工作目錄裡同名的那一份。
+- **少了什麼就停，不漏掉**：diff、需求、diff 外的寫入、規格對照、規則是空的或讀不到；commit 不明、不在 checkout 裡，或與 diff 不是同一個改動；這一輪是為某張 issue 建的而 `context.md` 沒有它（`context` 自己也會拒絕）；`history.json` 記著之前的輪而 `settled.md` 不見；規則與 `settled.md` 對不上（`rules` 在 `history` 之前跑）；`spec-block.md` 是別的 profile 或別的 commit 的；Devil's Advocate 要讀的報告少一份。以 2 結束，說明少了哪一項，舊的那一份 prompt 也刪掉，不會被誤派。跨模型那一席照舊寫 `UNAVAILABLE`：引擎也用它的 prompt，那條路不經過 `lens-prompt`。
 - 之前各輪讀不到（`history` 以 3 結束）時照常產生，prompt 寫明這次沒有清單。
+- **報告跟著它審的那一份 diff**：`reviewed_<席位>` 記著 prompt 是為哪一份 diff 與 commit 產生的。為另一份產生 prompt 時，那一席原來的報告改名成 `earlier_<席位>_*.md`，留著但不再算；有一席的 prompt 還是舊的，就不產生 Devil's Advocate 的。
+- **reviewer 讀不到 prompt 檔**時只回 `PROMPT NOT READ`。`save` 以 1 結束、不存檔，那一席照沒有報告處理。
 
-`code` 以外的 profile 用同樣的五個席位名稱。`prose` 與 `academic` 的 lens 與 DA focus 由程式從 [`verify-profiles.md`](verify-profiles.md) 讀；設定檔自訂的用 `--focus-file` 給。
+`code` 以外的 profile 用同樣的五個席位名稱。`prose` 與 `academic` 的 lens 與 DA focus 由程式從 [`verify-profiles.md`](verify-profiles.md) 讀；這兩個與 `code` 一樣，Devil's Advocate 一定等四席。設定檔自訂的用 `--focus-file` 給文字、`--lenses` 給 lens 的數目，兩個都要；Devil's Advocate 等前面那幾席，不看哪些 prompt 檔在不在。
 
 ## 跨模型那一席（#349、#632）
 

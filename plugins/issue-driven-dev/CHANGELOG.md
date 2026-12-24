@@ -40,10 +40,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the reviewer is given only the path of that file. The requirements, the earlier rounds, the writes outside the diff and
   the spec checks are put in by the code that builds the cross-model prompt, each between its markers; the title of an issue
   is no longer part of an instruction. New in the prompt are the checkout and the commits under review, the list of earlier
-  rounds itself and the paths of the attachments. A missing or empty input, or one that does not go with the others, stops
-  before a reviewer is dispatched; until now a reviewer was told to report it as unknown. `history` records the commits in
-  `history.json`, a review of files says `--no-range`, and the built-in profiles `prose` and `academic` work the same way. The
-  workflow engine and the cross-model prompt are as before. Change `idd-887-lens-prompt`.
+  rounds itself and the paths of the attachments; a file the change itself brings at the place of an attachment is listed
+  apart. A missing or empty input, or one that does not go with the others, stops before a reviewer is dispatched; until now a
+  reviewer was told to report it as unknown. The diff is compared with the commits under review, file by file, so a diff that
+  was taken again without the steps after it stops too. For this the start of a pull request's range is taken from its own
+  base branch, and the head of `--branch` from that branch, not from what is checked out. A report of an earlier diff is kept
+  aside and does not reach the devil's advocate, who waits for all lenses. A reviewer that cannot read its file answers
+  `PROMPT NOT READ`, which is no report. `context` refuses issue numbers without the issue the round was made for. `history`
+  records the commits in `history.json`, a review of files says `--no-range`, and the built-in profiles `prose` and
+  `academic` work the same way; a profile of the configuration says how many lenses it has (`--lenses`). The workflow engine
+  and the cross-model prompt are as before. Change `idd-887-lens-prompt`.
 
 ### Fixed
 
