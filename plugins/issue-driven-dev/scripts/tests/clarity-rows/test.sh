@@ -15,9 +15,10 @@ set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLUGIN="$(cd "$HERE/../../.." && pwd)"
 . "$PLUGIN/scripts/lib/assert-helpers.sh"
+. "$PLUGIN/scripts/lib/git-fixture-helpers.sh"
 ROWS="$PLUGIN/scripts/clarity-rows.py"; GATE="$PLUGIN/scripts/clarity-gate.py"; SK="$PLUGIN/skills"
-W=$(mktemp -d) || { echo "FATAL: mktemp -d failed" >&2; exit 1; }
-trap 'rm -rf "$W"' EXIT
+git_fixture_setup; trap 'git_fixture_cleanup' EXIT
+W=$(git_fixture_mktemp) || exit 1
 unset IDD_ALL_UNATTENDED IDD_GH_BIN
 
 H4='| Type | Source | Question for you | Status |
@@ -280,7 +281,7 @@ assert_eq "C15 CRLF line ends stay" "1" "$(printf '%s' "$CRLF" | diff - "$W/new"
 
 # ── the blocks, as written, with stand-ins for gh and gh-egress.sh ──
 mkdir -p "$W/bin" "$W/root" "$W/home" "$W/clone/sub"
-git -C "$W/clone" init -q || exit 1
+git_fixture_init "$W/clone"
 mkdir -p "$W/root/scripts/lib"
 cp "$ROWS" "$GATE" "$PLUGIN/scripts/target-place.py" "$PLUGIN/scripts/block-values.py" "$PLUGIN/scripts/idd-edit-helper.py" "$W/root/scripts/"
 cp "$PLUGIN/scripts/lib/"*.py "$PLUGIN/scripts/lib/unattended-state.sh" "$W/root/scripts/lib/"
