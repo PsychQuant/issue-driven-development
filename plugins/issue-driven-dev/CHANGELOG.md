@@ -52,6 +52,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   now "cannot tell", as for every probe without an answer in time, and a call that cannot be ended is waited for five more
   seconds at most. A folder of the probe that cannot be removed is no error either; it is left. Changes
   `idd-877-codexprobe-killpg`, `idd-877-fix1` and `idd-877-fix2`.
+- **`/idd-all` no longer lets the shell read the text it writes for a pull request (#892).** The summary and the related
+  issues stood in a heredoc that expands, and the title in double quotes: a code span the model had not escaped was run as
+  a command, and the pull request lost that part. Each of the three now has a heredoc of its own that expands nothing, on
+  every path that opens or refreshes the pull request, so the model escapes nothing. Change `idd-892-pr-text-no-expansion`.
 
 ## [7.1.0] - 2026-12-23
 

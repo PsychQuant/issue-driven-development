@@ -633,6 +633,59 @@ assert_eq "… nor by Phase 5's push" "0 kept 1 " "$RC $(keptrow) $(git -C "$O" 
 assert_eq "Phase 5 pushes the branch without tags and submodules" 1 \
   "$(grep -cF 'git -C "$CWD" push --no-follow-tags --recurse-submodules=no -u origin "$BRANCH"' "$ALL")"
 
+# spectra-scenario: gh-egress-call-sites / The summary of a pull request holds code spans / the text the model writes reaches the pull request as it stands
+# #892: the three texts of Phase 5 the model fills in, filled in with what a shell would run or replace. A marker file
+# says that something ran; the pull request says whether every character arrived.
+echo "cloud-session: the text of the pull request the model writes (#892)"
+cat > "$W/model-summary" <<'MODEL'
+- `touch ran1` replaces "$(touch ran2)", ${HOME} and $PATH_AXIS; it doesn't touch \`x\` or C:\new (one parenthesis
+- a second line with 100% of `$N`
+MODEL
+printf '%s\n' '#8 `touch ran3` $(touch ran4)' > "$W/model-related"; printf '%s\n' 'Crash in `touch ran5` of $(touch ran6) "x"' > "$W/model-title"
+python3 -I - "$ALL" "$W/filled.md" "$W/model-summary" "$W/model-related" "$W/model-title" <<'PY'
+import sys
+text = open(sys.argv[1], encoding="utf-8").read()
+for mark, path in zip(("{從 issue title + diagnosis 的 Strategy 摘要}", "{若有 follow-up issues,列出 #N #M ...}", "{issue 的標題}"), sys.argv[3:]):
+    if text.count(mark) != 1:
+        sys.exit("the placeholder is not there once: " + mark)
+    text = text.replace(mark, open(path, encoding="utf-8").read().rstrip("\n"))
+open(sys.argv[2], "w", encoding="utf-8").write(text)
+PY
+assert_exit "the three placeholders of Phase 5 are there, once each" 0 $?
+mkdir -p "$W/eg/scripts"; ln -s "$PLUGIN/scripts/"* "$W/eg/scripts/"; rm "$W/eg/scripts/gh-egress.sh"
+# a local run writes through the gh porcelain, which the stand-in refuses: what the wrapper was given is read instead
+cat > "$W/eg/scripts/gh-egress.sh" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$@" > "$W/egress-args"
+echo https://github.com/o/r/pull/78
+EOF
+sent() { # cloud|local text → yes when that text of the model is in the pull request, every character of it
+  python3 -I - "$1" "$W/model-$2" "$CLOUD_GH/state.json" "$W/egress-args" <<'PY'
+import json, sys
+where, text, state, args = sys.argv[1:]
+if where == "cloud":
+    got = "".join(p["title"] + "\n" + p["body"] for p in json.load(open(state, encoding="utf-8"))["pulls"])
+else:
+    got = open(args, encoding="utf-8").read()
+want = open(text, encoding="utf-8").read().rstrip("\n") + (" (#7)" if text.endswith("title") else "")   # the block adds the number
+print("yes" if want in got else "no")
+PY
+}
+modeltext() { # cloud|local shell → runs Phase 5 with the texts filled in
+  local all_was="$ALL" t; new "text-$1-${2%% *}"; : > "$W/egress-args"
+  git checkout -q -b idd/7-x; git commit -q --allow-empty -m "fix: x (#7)"; tuple PR unattended idd/7-x
+  ALL="$W/filled.md"; SH="$2"; [ "$1" = cloud ] || ROOT="$W/eg"
+  step 'PRC_DIR=' "$([ "$1" = local ] || echo 'export CLAUDE_CODE_REMOTE=true')"
+  ALL="$all_was"; SH=bash; unset ROOT
+  assert_exit "$1, $2: Phase 5 opens the pull request" 0 "$RC"
+  assert_eq "$1, $2: nothing in the texts ran" "" "$(find "$C" -name 'ran[0-9]' | sort | tr '\n' ' ')"
+  for t in summary related title; do assert_eq "$1, $2: the $t arrives as it was written" yes "$(sent "$1" "$t")"; done
+}
+for sh in bash "zsh -f"; do
+  command -v "${sh%% *}" > /dev/null 2>&1 || continue
+  modeltext cloud "$sh"; modeltext local "$sh"
+done
+
 # spec-example: cloud-session-runtime / what a cloud run checks at the start
 echo "cloud-session: the start of a cloud run (#778)"
 startcase() { # attended|unattended [value of CLAUDE_CODE_REMOTE] → runs the block
