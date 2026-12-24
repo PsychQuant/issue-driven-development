@@ -172,9 +172,9 @@ stops "the field in a file of the old name" "$F" "only .claude/.idd/local.json c
 mkdir "$W/plain"; config_in "$W/plain" "$USERS"; counts "a folder in no repository: nothing in it is tracked" "$W/plain"
 # both backends take the rules of a seat into its prompt, and the skill reads the configuration of the reviewed checkout
 V="$PLUGIN/skills/idd-verify/SKILL.md"
-for s in $SEATS5; do assert_eq "the hand-made prompt of $s holds its rules file" 1 "$(grep -c "^\${rules_$s.md 的全文}\$" "$V")"; done
+# the manual fan-out: prompts.sh reads the rules in each prompt that lens-prompt writes (#887)
 for s in REQUIREMENTS LOGIC SECURITY REGRESSION DA; do assert_output_grep "the engine's focus of $s does too" "+ \$RULES_$s + \$PROBE_NOTE" "$V"; done
-assert_grep "the lenses of another profile get the rules too: the skill" '每個 lens（鍵名不在上面四個之中，也可能不只四個）都貼 `rules_requirements.md`' "$(cat "$V")"
+assert_grep "the lenses of another profile get the rules too: the skill" '每個 lens（鍵名不在上面四個之中，也可能不只四個）都接 `rules_requirements.md`' "$(cat "$V")"
 assert_grep "… and the profiles" '每個 lens 都用 `rules_requirements.md`' "$(cat "$PLUGIN/references/verify-profiles.md")"
 assert_grep "the skill names the reviewed checkout" '--cwd "${CWD:-$PWD}" || exit 1' "$(grep 'verify-round.py" rules ' "$V")"
 rules code change; echo DIFFMARK > "$D/diff.patch"; echo CTX > "$D/context.md"; vr codex-prompt --dir "$D"

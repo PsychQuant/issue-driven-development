@@ -34,6 +34,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   program can hold a token. A field that does not read, or has more than 50 entries, stops the round before a reviewer is dispatched. The rules tell a
   reviewer the limit and do not enforce it; IDD does not yet prepare a copy without those tests. Change
   `idd-893-commands-not-to-run`.
+- **A program writes the prompts of the five Claude reviewers on the manual fan-out (#887).** The session filled five
+  templates of the skill by hand in every round, and nothing noticed a part it left out or a wrong value.
+  `scripts/verify-round.py lens-prompt --role <seat>` now builds the whole prompt of a seat from the round's directory, and
+  the reviewer is given only the path of that file. The requirements, the earlier rounds, the writes outside the diff and
+  the spec checks are put in by the code that builds the cross-model prompt, each between its markers; the title of an issue
+  is no longer part of an instruction. New in the prompt are the checkout and the commits under review, the list of earlier
+  rounds itself and the paths of the attachments. A missing or empty input, or one that does not go with the others, stops
+  before a reviewer is dispatched; until now a reviewer was told to report it as unknown. `history` records the commits in
+  `history.json`, a review of files says `--no-range`, and the built-in profiles `prose` and `academic` work the same way. The
+  workflow engine and the cross-model prompt are as before. Change `idd-887-lens-prompt`.
 
 ### Fixed
 
