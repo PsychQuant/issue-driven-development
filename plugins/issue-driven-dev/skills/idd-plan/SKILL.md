@@ -175,10 +175,33 @@ printf '→ idd-plan change lookup: %s\n' "$PLAN_LOOKUP"
 
 查詢與契約第 3 步用同一個指令（`spec-change.py open-change`，#500），本 skill 不跑契約在那之後的 plan 檢查。issue 號（`NUMBER`）沒設、是空字串、以 0 開頭或不是十進位數字，清單讀不到、不是 JSON 或形狀不對時，指令回 `error`、不查清單，區塊印 `stop:`，不把開著的 change 讀成沒有（#499）。同時有兩個以上 `idd-<N>-` change 時也回 `error`、列出它們，區塊印 `stop:`（#496）：留一個，其他封存或刪掉之後再跑。
 
+**方向在哪裡定案（#443，非 meeting）**：superpowers 要求進 plan mode 之前先 brainstorm，已經做過就不必。IDD 的 Diagnosis 就是做這件事的地方，所以 Implementation Plan 要有剛好一行 `Brainstorm:` 記下來，貼留言時就寫好，在 `EnterPlanMode` 之前。先判斷是哪一種（封閉列舉，不得依性質相似類推第四種）：
+
+| 最新受信任的 Diagnosis | 做什麼 |
+|---|---|
+| 方向有過選擇，已經在 Diagnosis 選定（Strategy 或 Decisions 寫明選哪一個） | 寫 `Brainstorm: 方向已在 Diagnosis 定案（<連結>）`，連結用下面的區塊印的 |
+| 沒有方向要選，例如只有一種合理的做法 | 寫 `Brainstorm: 不需要（<理由>）` |
+| 還有沒回答的問題，答案會改變要做什麼（範圍、使用者看到的行為） | 方向未定：不貼 plan、不進 plan mode，印 `→ idd-plan: Aborted: the direction is not decided in the Diagnosis; run /idd-diagnose #<N>` 並列出那些問題，以 Aborted 結束（還沒有貼 plan，所以不貼 `## Plan Aborted` 留言；`/idd-all` 也停在這裡）。`/idd-diagnose` 照它現有的方式問清楚、寫進新的 Diagnosis，再重跑本 skill |
+
+實作方式的取捨（用哪個 helper、先改哪個檔）不是方向未定，照舊在下面的 `### Decision Points` 選定。
+
+```bash
+NUMBER='<N>'; GITHUB_REPO='<OWNER/REPO>'
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" repo="$GITHUB_REPO" || exit 1
+# the same choice as Step 1 (scripts/latest-diagnosis.py); the address goes last in each body, so it comes out last
+DIAG_URL=$(gh api "repos/$GITHUB_REPO/issues/$NUMBER/comments" --paginate --jq '[.[] | {body: ((.body // "") + "\n\n" + .html_url), author_association, login: .user.login}]' \
+  | python3 "${CLAUDE_PLUGIN_ROOT}/scripts/latest-diagnosis.py" | tail -n 1)
+case "$DIAG_URL" in https://*"#issuecomment-"*) echo "→ Diagnosis: $DIAG_URL" ;; *) echo "✗ idd-plan: the address of the Diagnosis could not be read; stopping" >&2 ;; esac
+```
+
+印 `✗ idd-plan:` 就停下，不寫沒有連結的定案行。
+
 格式：
 
 ```markdown
 ## Implementation Plan (Plan tier)
+
+Brainstorm: {方向已在 Diagnosis 定案（<連結>） | 不需要（<理由>）}
 
 ### Files & Changes
 - [ ] `path/to/file1.ext` — {改什麼 + 為什麼這樣改}
@@ -280,6 +303,8 @@ python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/target-place.py" sweep --repo '<owner/
 呼叫 `EnterPlanMode` 工具進入 plan mode（read-only tool set 鎖定）。然後在 plan-mode 的視窗呈現完整 Implementation Plan markdown，並透過 `ExitPlanMode` 提交給 user approve。
 
 > **重要**: 在 plan mode 期間 **不能呼叫任何 stateful tool**（Edit / Write / Bash with mutations / gh commenting / etc.）— runtime 會 reject。所以 Implementation Plan comment 必須在 Step 2 就 post 完，Step 4 只用 `EnterPlanMode` / `ExitPlanMode` 這兩個 mode-control tool。
+
+> **進 plan mode 之前先 brainstorm 的規則（#443）**：貼出的 plan 裡那一行 `Brainstorm:` 就是「已經做過」或「不需要」的紀錄，superpowers 的這個前置條件由它滿足，不再呼叫它的 brainstorming skill：那個 skill 的終點是另寫一份計畫，會與這份 Implementation Plan 並存。沒有這一行就不呼叫 `EnterPlanMode`，回 Step 2 補上。
 
 `ExitPlanMode` 的 plan 內容：
 

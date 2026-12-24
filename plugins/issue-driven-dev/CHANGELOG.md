@@ -24,6 +24,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `run-all-tests.sh` runs only those suites, and CI does so on every pull request. The new target `IDDSystem` has what
   the next programs need: another program with a limit, files, paths and JSON as in Python, and the rule for comment
   authors. Change `idd-744-spec-change-swift`.
+- **The Implementation Plan says where the direction was decided, so plan mode no longer collides with "brainstorm first"
+  (#443).** superpowers asks for a brainstorm before plan mode unless there has been one, and every `/idd-plan` enters
+  plan mode. The plan now has one line before that: `Brainstorm: 方向已在 Diagnosis 定案（<link>）` or
+  `Brainstorm: 不需要（<reason>）`. With the direction still open, `idd-plan` posts no plan and sends you back to
+  `/idd-diagnose`; a run of `/idd-all` ends there. No superpowers skill is called while planning, as before (#111). Change `idd-443-plan-brainstorm-line`.
 
 ### Fixed
 

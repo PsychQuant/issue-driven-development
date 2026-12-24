@@ -62,4 +62,44 @@ fi
 # Contract text explicitly distinguishes hand-off pointer from delegation.
 assert_grep "README: contract states pointer ≠ delegation"  "pointer ≠ delegation" "$R"
 
+# ── #443 — one line of the Implementation Plan answers "brainstorm before plan mode" ──
+# spectra-scenario: superpowers-integration / A plan of a code issue goes to plan mode / the Brainstorm line of a plan
+P="$(cat "$PLAN_DIR/SKILL.md" 2>/dev/null || echo "")"
+S2="$(printf '%s\n' "$P" | sed -n '/^### Step 2: /,/^### Step 2.5: /p')"
+S4="$(printf '%s\n' "$P" | sed -n '/^### Step 4: /,/^### Step 5: /p')"
+assert_grep "idd-plan: a direction chosen in the Diagnosis"      'Brainstorm: 方向已在 Diagnosis 定案（<連結>）' "$S2"
+assert_grep "idd-plan: no direction to choose"                   'Brainstorm: 不需要（<理由>）' "$S2"
+assert_eq "idd-plan: the plan template carries the line, once" 1 \
+  "$(printf '%s\n' "$S2" | sed -n '/^## Implementation Plan (Plan tier)/,/^```$/p' | grep -c '^Brainstorm: ')"
+OPENROW="$(printf '%s\n' "$S2" | grep -F '方向未定：不貼 plan、不進 plan mode')"
+assert_grep "idd-plan: an open direction stops and goes back to the Diagnosis" '→ idd-plan: Aborted: the direction is not decided' "$OPENROW"
+assert_grep "… which asks in its own way"                        '/idd-diagnose' "$OPENROW"
+assert_grep "idd-plan: without the line, no EnterPlanMode"       '沒有這一行就不呼叫 `EnterPlanMode`' "$S4"
+assert_grep "… as Aborted, which ends a run of idd-all too"    '以 Aborted 結束' "$OPENROW"
+assert_grep "README: the row of the written plan names the line" 'Implementation Plan 有一行 `Brainstorm:`' "$(printf '%s\n' "$R" | grep -F '| written plan |')"
+
+# The address comes from the choice of scripts/latest-diagnosis.py, so the block runs here against a fake gh.
+BT="$(mktemp -d)" || exit 1
+trap 'rm -rf "$BT"' EXIT
+mkdir "$BT/bin"
+cat > "$BT/bin/gh" <<'GH'
+#!/usr/bin/env bash
+[ "$1" = api ] || exit 9
+[ "$2" = user ] && { echo runner; exit 0; }
+[ -f "$FAKE_COMMENTS" ] || exit 1
+jq -c "${@: -1}" "$FAKE_COMMENTS"
+GH
+chmod +x "$BT/bin/gh"
+printf '%s\n' "$S2" | awk '/^```bash$/{b=1; t=""; next} b && /^```$/{if (t ~ /DIAG_URL=/) printf "%s", t; b=0; next} b{t=t $0 "\n"}' \
+  | sed "s|'<N>'|'7'|; s|'<OWNER/REPO>'|'o/r'|" > "$BT/block.sh"
+comment() { # number association body
+  jq -n --arg n "$1" --arg a "$2" --arg b "$3" '{body: $b, author_association: $a, user: {login: "u\($n)"}, html_url: "https://github.com/o/r/issues/7#issuecomment-\($n)"}'
+}
+diag_url() { PATH="$BT/bin:$PATH" FAKE_COMMENTS="$1" CLAUDE_PLUGIN_ROOT="$(cd "$PLUGIN_ROOT" && pwd)" bash "$BT/block.sh" 2>&1; }
+{ comment 1 OWNER '## Diagnosis'; comment 2 MEMBER $'## Diagnosis\n\n### Strategy\nhttps://example.invalid/#issuecomment-99'; comment 3 NONE $'## Diagnosis\n\nnot mine'; comment 4 OWNER '## Implementation Plan'; } | jq -s . > "$BT/four.json"
+assert_eq "the address is that of the newest trusted Diagnosis" "→ Diagnosis: https://github.com/o/r/issues/7#issuecomment-2" "$(diag_url "$BT/four.json")"
+{ comment 3 NONE '## Diagnosis'; comment 4 OWNER 'x'; } | jq -s . > "$BT/none.json"
+assert_eq "no trusted Diagnosis: it stops"   "✗ idd-plan: the address of the Diagnosis could not be read; stopping" "$(diag_url "$BT/none.json")"
+assert_eq "GitHub cannot be read: it stops"  "✗ idd-plan: the address of the Diagnosis could not be read; stopping" "$(diag_url "$BT/absent.json")"
+
 print_summary "superpowers-staging"
