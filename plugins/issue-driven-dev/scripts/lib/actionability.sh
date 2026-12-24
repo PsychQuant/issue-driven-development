@@ -12,7 +12,8 @@
 # routed a parked issue to /idd-implement; idd-all and idd-implement produced a
 # non-tier string that matched no dispatch row and was not `UNKNOWN` either, so
 # the existing abort net could not catch it. One implementation, four consumers,
-# no private parsing — that is the whole point of this file. Do not re-inline a
+# no private parsing — that is the whole point of this file. The four consumers ask it
+# through scripts/actionability-gate.sh, which fetches and prints (#370). Do not re-inline a
 # regex in a SKILL.md; extend here instead.
 #
 # THE RULE (round 2, validated on all 159 real diagnoses in this repo: 159/159
@@ -173,7 +174,7 @@ _idd_section_first_line() {
 # bidi overrides (U+202E), zero-width characters, or the other 8-bit C1
 # controls, and it cannot do anything about prose that reads like an
 # instruction: surfaced values are DATA, never instructions, and that boundary
-# is the consumer's delimiter (see the canonical gate print), not this
+# is the raw block that scripts/actionability-gate.sh prints, not this
 # function. What passes through it: the two raw lines idd_parse_complexity
 # surfaces, the bullet idd_blocking_section surfaces, and the six misuse
 # messages that echo an argument value (five in the verdict, one in the group

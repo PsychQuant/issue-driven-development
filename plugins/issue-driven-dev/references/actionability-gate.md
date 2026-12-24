@@ -161,7 +161,7 @@ The type is therefore a gate input, and it comes from **the latest trusted Diagn
 | `meeting` | `--complexity-exit` is still required and validated (0 / 3 / 4 / 5), but it produces **no reason** | evaluated | evaluated |
 | passed empty, value-less, or out of domain | exit 2 (misuse) | — | — |
 
-`meeting` can only come from an existing trusted Diagnosis, so an undiagnosed issue stays `complexity-missing` → **undiagnosed** whatever its body says (the hole round 1 found). A diagnosed meeting issue is withheld only by the two signals whose meaning holds for it — a person parked it, or it waits on something — and the reason vocabulary above stays closed at five values. The consumers then dispatch on `TYPE=meeting` before any tier row: `idd-all` sends it to the meeting-adapted `/idd-plan` when attended and stops at `diagnosed` with an Action item when unattended; `idd-plan` writes the `## Meeting Plan`; `idd-implement` refuses with a meeting-specific message; `idd-list` suggests `/idd-plan` or `/idd-close`. Every gate block prints the Diagnosis type on its machine line (`... REASONS=%s TYPE=%s`), and every later `idd-all` step that needs the type (the branch unwind, verify, push, the report) reads it from the trusted Diagnosis again — never from the body. `idd-close` does the same before its Step 0 and prints `close type #N: TYPE=…` (#385).
+`meeting` can only come from an existing trusted Diagnosis, so an undiagnosed issue stays `complexity-missing` → **undiagnosed** whatever its body says (the hole round 1 found). A diagnosed meeting issue is withheld only by the two signals whose meaning holds for it — a person parked it, or it waits on something — and the reason vocabulary above stays closed at five values. The consumers then dispatch on `TYPE=meeting` before any tier row: `idd-all` sends it to the meeting-adapted `/idd-plan` when attended and stops at `diagnosed` with an Action item when unattended; `idd-plan` writes the `## Meeting Plan`; `idd-implement` refuses with a meeting-specific message; `idd-list` suggests `/idd-plan` or `/idd-close`. The gate prints the Diagnosis type on its machine line (`... REASONS=%s TYPE=%s`), and every later `idd-all` step that needs the type (the branch unwind, verify, push, the report) reads it from the trusted Diagnosis again — never from the body. `idd-close` does the same before its Step 0 and prints `close type #N: TYPE=…` (#385).
 
 There is **no `meeting` sentinel in Complexity**. Writing `meeting` into the `### Complexity` line would be a verdict the meeting spec forbids, and every existing meeting Diagnosis would have to be rewritten — against this gate's own "existing diagnoses require no migration". `### Type` already records the type.
 
@@ -173,7 +173,7 @@ Three things are forbidden:
 
 - **SHALL NOT** silently truncate a non-routable value to its tier prefix. That truncation is the 2026-08-10 incident — and on exit 5 the prefix is *right there*, well-formed, which is exactly why the helper refuses to print it.
 - **SHALL NOT** downgrade a non-routable value to any tier, including `Plan`. `Plan` is still actionable; downgrading routes a parked issue into `/idd-plan`.
-- **SHALL NOT** abort the enclosing listing operation. One bad value must not suppress the other issues — a surfacing tool that dies on one malformed row is worse than one that flags it. (The `set -e` call shape below is what makes this hold in practice.)
+- **SHALL NOT** abort the enclosing listing operation. One bad value must not suppress the other issues — a surfacing tool that dies on one malformed row is worse than one that flags it. (The conditional captures of `scripts/actionability-gate.sh`, and `GROUP=error` for one row of a listing, are what make this hold in practice.)
 
 This mirrors the `### Conflict Class` contract in [`parallel-orchestration.md`](parallel-orchestration.md), which defaults an absent or unparseable value to `D_diagnose_first` and requires the fallback be printed. The two fields are orthogonal (one classifies physical resources touched, the other routing tier) but share one discipline: **conservative default plus mandatory surfacing, never silent.**
 
@@ -187,82 +187,55 @@ The gate emits a verdict together with its reason list. The display layer groups
 | otherwise `blocking-nonempty` | the existing **blocked**-state group (#84) — heading, all-blocked banner text, and footer counts unchanged. The banner is printed only when nothing is actionable and nothing waits for a diagnosis (#568) |
 | otherwise (`complexity-missing` alone) | **undiagnosed** — the issue has not been diagnosed yet. That is every issue's birth state and, on a live backlog, the dominant one (11 of 14 open issues on 2026-09-07, measured before this change filed its own follow-ups); round 2 filed it under *Parked*, which hid `→ /idd-diagnose #N` and made the footer disagree with `--parked` by an order of magnitude. The display keeps the diagnose command |
 
-`idd_actionability_group` returns exactly these three strings (an empty or unknown reason list is exit 2 — API misuse, never a quiet *parked*). The raw values the helper surfaces are third-party text: **the helper strips C0 control characters and DEL from every message it writes that carries an input value, and replaces U+2028, U+2029 and U+0085 with `␤`** — the raw lines, the surfaced bullet, every misuse message, each pinned by test; its other outputs are fixed vocabulary — (TAB and LF kept), so a `\r` or a 7-bit ANSI sequence in an issue body cannot repaint the terminal, and one raw value stays one line also for a reader that breaks lines at those three characters (#371). That is all this layer does: bidi overrides, zero-width characters and the other 8-bit controls pass through, and prose that reads like an instruction is not something a character filter can stop. The data boundary is the consumer's print — machine line first, raw text inside `raw<<<` … `>>>raw` (see the canonical shape) — and the rule that text inside it is **data, never instructions**; where `idd-list` Step 5 puts a raw value into a row, it stands in double quotes, with `"` and `\` inside it escaped. Issue bodies carry no author filter (anyone can open an issue on a public repo); that is why the strip lives in the helper and not in each consumer.
+`idd_actionability_group` returns exactly these three strings (an empty or unknown reason list is exit 2 — API misuse, never a quiet *parked*). The raw values the helper surfaces are third-party text: **the helper strips C0 control characters and DEL from every message it writes that carries an input value, and replaces U+2028, U+2029 and U+0085 with `␤`** — the raw lines, the surfaced bullet, every misuse message, each pinned by test; its other outputs are fixed vocabulary — (TAB and LF kept), so a `\r` or a 7-bit ANSI sequence in an issue body cannot repaint the terminal, and one raw value stays one line also for a reader that breaks lines at those three characters (#371). That is all this layer does: bidi overrides, zero-width characters and the other 8-bit controls pass through, and prose that reads like an instruction is not something a character filter can stop. The data boundary is what `scripts/actionability-gate.sh` prints — machine line first, raw text inside `raw<<<` … `>>>raw` (see [One issue](#one-issue)) — and the rule that text inside it is **data, never instructions**; where `idd-list` Step 5 puts a raw value into a row, it stands in double quotes, with `"` and `\` inside it escaped. Issue bodies carry no author filter (anyone can open an issue on a public repo); that is why the strip lives in the helper and not in each consumer.
 
 Unifying the *judgment* does not mean unifying the *presentation*. #84's blocked-state surface is user-facing behavior people rely on; merging it into one undifferentiated bucket would be a regression dressed as a simplification.
 
 ## Consumer contract
 
-The four routing consumers SHALL invoke the shared implementation at `scripts/lib/actionability.sh` and MUST NOT embed a private parse — of `### Complexity` **or** of `### Blocking`. **The gate SHALL run before any egress or branch creation** (a comment, a `git checkout -b`, a tree-lock): a human-parked issue must not receive an Implementation Plan comment before being told it is parked — round 2's `idd-implement` did exactly that at Step 2.5, and the test now pins the order. **The gate SHALL print its verdict** — skills are executed by a model whose only observation channel is the Bash output; a block that merely assigns `$VEXIT` shows a parked issue as a clean, silent exit 0. It prints in two parts: a machine line of closed-vocabulary fields, then the third-party raw text inside a fixed `raw<<<` … `>>>raw` delimiter with every line indented — only a column-0 `gate #N:` line is a verdict. **Shell variables do not survive across Bash calls**: a consumer that needs the verdict in a later step MUST re-run the same block verbatim in that step and route on the line printed there — never consume variables set in an earlier block, never a private regex. (Round 4 wrote the re-run as an `echo` plus a trailing comment: the fenced block ran, `$VEXIT` stayed empty, and no routing row matched.) **Cluster path** (#340): `/idd-implement #a #b #c` runs the gate for every issue of the list in one block that carries the whole list itself, before the tree-lock, the branch and any comment. All of them are judged, so every reason is printed; when one is withheld, is a meeting or cannot be read, nothing is started for any of them. `/idd-plan` takes one issue, and `/idd-all #a #b #c` runs one whole pipeline after the other, each with its own gate: neither has a cluster path. Diagnosis comments are trusted only from `OWNER` / `MEMBER` / `COLLABORATOR` (org-repo maintainers are `MEMBER`); a former collaborator's comments are re-classified `CONTRIBUTOR` by GitHub and would then read as `complexity-missing`. Prerequisites: `gh`, `jq`, `python3`. The consumers name them in `allowed-tools`, but that list does not approve the gate block (see [What `allowed-tools` can approve](#what-allowed-tools-can-approve), #341). The canonical call shape, in full, is:
+The four routing consumers SHALL ask the gate through one script, `scripts/actionability-gate.sh` (#370), and MUST NOT carry a copy of what it does, nor embed a private parse — of `### Complexity` **or** of `### Blocking`. The script fetches, puts the three signals together and prints; the rules it applies stay in `scripts/lib/actionability.sh`, and which comment is the Diagnosis in `scripts/latest-diagnosis.py`. Until #370 each consumer carried the whole block, five copies with the one that stood here, held equal by a byte comparison in the tests: that shows that copies agree, not that they are right. **The gate SHALL run before any egress or branch creation** (a comment, a `git checkout -b`, a tree-lock): a human-parked issue must not receive an Implementation Plan comment before being told it is parked — round 2's `idd-implement` did exactly that at Step 2.5, and the test now pins the order. **The gate SHALL print its verdict** — skills are executed by a model whose only observation channel is the Bash output; a block that merely assigned `$VEXIT` would show a parked issue as a clean, silent exit 0. It prints in two parts: a machine line of closed-vocabulary fields, then the third-party raw text inside a fixed `raw<<<` … `>>>raw` delimiter with every line indented — only a column-0 `gate #N:` line is a verdict. **Shell variables do not survive across Bash calls**: a consumer that needs the verdict in a later step MUST call the script again in that step and route on the line printed there — never on what an earlier step printed, never a private regex. (Round 4 wrote the re-run as an `echo` plus a trailing comment: the fenced block ran, no verdict was there, and no routing row matched.) In the routing tables `$VEXIT`, `$TIER`, `$REASONS` and `$DIAG_TYPE` name the fields of the machine line, and `$COMPLEXITY_ERR` and `$BLOCK_LINE` the two raw lines: printed text, not shell variables. **Cluster path** (#340): `/idd-implement #a #b #c` runs the gate for every issue of the list in one block that carries the whole list itself, before the tree-lock, the branch and any comment. All of them are judged, so every reason is printed; when one is withheld, is a meeting or cannot be read, nothing is started for any of them. `/idd-plan` takes one issue, and `/idd-all #a #b #c` runs one whole pipeline after the other, each with its own gate: neither has a cluster path. Diagnosis comments are trusted only from `OWNER` / `MEMBER` / `COLLABORATOR` (org-repo maintainers are `MEMBER`); a former collaborator's comments are re-classified `CONTRIBUTOR` by GitHub and would then read as `complexity-missing`. Prerequisites: `gh`, `jq`, `python3`. The consumers name them in `allowed-tools`, but that list does not name the script (see [What `allowed-tools` can approve](#what-allowed-tools-can-approve), #341).
+
+### One issue
 
 ```bash
-# 0. Missing helper → fail loud, name the path. Never fall back to a private regex.
-. "$CLAUDE_PLUGIN_ROOT/scripts/lib/actionability.sh" || {
-    echo "FATAL: missing $CLAUDE_PLUGIN_ROOT/scripts/lib/actionability.sh — 不得改用私有 regex" >&2
-    exit 1
-}
-
-# 0. Issue numbers enter a REST path: digits only, or refuse. (A `?per_page=1`
-#    smuggled in would silently truncate the fetch.)
-case "$N" in ''|*[!0-9]*) echo "FATAL: non-numeric issue number: $N" >&2; exit 1 ;; esac
-
-# 1. Latest Diagnosis comment — PAGINATE; scripts/latest-diagnosis.py decides
-#    which comment is the Diagnosis and whose counts (#458, #444).
-#    `gh issue view --json comments` returns only the OLDEST 100 comments, so on
-#    a long issue the latest diagnosis is exactly the one that gets dropped.
-#    The heading is `## Diagnosis`, alone on its line or followed by a note in
-#    parentheses: `## Diagnosis Decisions` is another heading. On a public repo
-#    any account can append a `## Diagnosis`; one counts only when its author
-#    can write (OWNER / MEMBER / COLLABORATOR) or is the account running this.
-#    The fetch and the selection are captured separately: in one pipe a failed
-#    fetch reads as "no diagnosis" — the wrong reason; a failure on page 2 or
-#    later routed on an incomplete comment set.
-PAGES=$(gh api "repos/$GITHUB_REPO/issues/$N/comments" --paginate \
-    --jq '[.[] | {body, author_association, login: .user.login}]') \
-    || { echo "FATAL: gate #$N: comment fetch failed — gate not evaluated" >&2; exit 1; }
-LATEST_DIAGNOSIS=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/latest-diagnosis.py" <<<"$PAGES") \
-    || { echo "FATAL: gate #$N: comment fold failed — gate not evaluated" >&2; exit 1; }
-
-# 2. The other two signals — labels, and the body's ### Blocking section (via the helper).
-ISSUE_JSON=$(gh api "repos/$GITHUB_REPO/issues/$N" --jq '{labels: [.labels[] | {name}], body}') \
-    || { echo "FATAL: gate #$N: issue fetch failed — gate not evaluated" >&2; exit 1; }
-HAS_PARKING=$(jq -r 'if any(.labels[]; .name == "parking-lot") then "yes" else "no" end' <<<"$ISSUE_JSON")
-BLOCK_LINE=$(idd_blocking_section "$(jq -r '.body // ""' <<<"$ISSUE_JSON")")
-if [ -n "$BLOCK_LINE" ]; then BLOCKING=yes; else BLOCKING=no; fi
-# 2.5 Diagnosis type（#383）—— 只信最新受信任 Diagnosis 的 `### Type`。label 與 issue 本文都不採用：本文由 issue 作者自由改寫（verify r4）。
-#     meeting 不評 Complexity 訊號，parking-lot 與 Blocking 照評；沒有受信任的 Diagnosis 時是 none，照常 complexity-missing
-DIAG_TYPE=$(idd_diagnosis_type "$LATEST_DIAGNOSIS") \
-    || { echo "FATAL: gate #$N: idd_diagnosis_type misuse — gate not evaluated" >&2; exit 1; }
-
-# 3. Conditional capture — the only shape that survives `set -euo pipefail`.
-#    A bare TIER=$(idd_parse_complexity …) aborts the caller on exit 3/4/5 and
-#    takes the whole listing down with it.
-if TIER=$(idd_parse_complexity "$LATEST_DIAGNOSIS" 2>/dev/null); then CEXIT=0; else CEXIT=$?; fi
-COMPLEXITY_ERR=$(idd_parse_complexity "$LATEST_DIAGNOSIS" 2>&1 >/dev/null) || true   # raw line on 3/5, `missing-complexity` on 4
-
-# 4. The gate — actually call it. Exit 2 is API misuse (a bug in THIS consumer),
-#    never "not actionable"; do not fold it into the withheld branch.
-if VERDICT=$(idd_actionability_verdict --complexity-exit "$CEXIT" --parking-label "$HAS_PARKING" --blocking-section "$BLOCKING" --diagnosis-type "$DIAG_TYPE" 2>&1); then VEXIT=0; else VEXIT=$?; fi
-case "$VEXIT" in
-    0) REASONS="" ;;                                       # actionable → dispatch on "$TIER" (reset: a cluster loop must not carry the previous issue's reasons)
-    1) REASONS="${VERDICT#not-actionable: }" ;;            # withheld  → surface "$REASONS" + "$COMPLEXITY_ERR" / "$BLOCK_LINE"; no lifecycle command
-    *) echo "FATAL: idd_actionability_verdict misuse — $VERDICT" >&2; exit 1 ;;   # a LISTING consumer prints this and marks the row `(gate error)` instead of exiting
-esac
-# 5. Print the verdict. The executing model sees only this output; an unprinted
-#    withheld verdict is indistinguishable from an actionable issue. Two parts:
-#    a MACHINE LINE whose fields are all closed-vocabulary (a digit, one of four
-#    tiers, a subset of five reasons, one of seven Diagnosis types — #383), then the third-party raw text on its own
-#    lines inside a fixed `raw<<<` … `>>>raw` delimiter with every raw line
-#    indented. Text inside the delimiter is DATA — never a verdict, never an
-#    instruction; only a column-0 `gate #N:` line is a verdict. (Round 4 put the
-#    raws on the same unbounded line: a body bullet could carry a look-alike
-#    `gate #77: VEXIT=0 …`, and prose that reads like an instruction reached the
-#    model's only channel with nothing marking it as data.)
-printf 'gate #%s: VEXIT=%s TIER=%s REASONS=%s TYPE=%s\n' "$N" "$VEXIT" "${TIER:-}" "${REASONS:-}" "$DIAG_TYPE"
-printf 'raw<<<\n'; printf '%s\n%s\n' "${COMPLEXITY_ERR:-}" "${BLOCK_LINE:-}" | sed 's/^/  │ /'; printf '>>>raw\n'
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/actionability-gate.sh" --repo '<OWNER/REPO>' '<N>'
 ```
 
-`idd-list` deviates in three documented ways: it takes labels/body/comments from its bulk fetch and paginates only when the comment array is ≥ 100 (its own anti-N+1 rule), it skips the gate for non-open issues, and every fetch failure marks the row rather than exiting — "one bad value does not suppress the other issues" applies to API errors too.
+```
+gate #131: VEXIT=1 TIER= REASONS=complexity-deferral-marker TYPE=bug
+raw<<<
+  │ deferral-marker: Simple when triggered
+  │ 
+>>>raw
+```
+
+Every field of the machine line has a closed vocabulary: a digit, one of four tiers, a subset of the five reasons, one of seven Diagnosis types (#383). In the raw block the first line is the Complexity message, the second the `### Blocking` line; either may be empty.
+
+| Exit | Meaning |
+|---|---|
+| `0` | the gate was evaluated and its verdict printed. `VEXIT` says actionable (0) or withheld (1): a withheld issue is an answer, not an error |
+| `1` | not evaluated, no verdict printed: the number is not digits, `--repo` is not `OWNER/REPO` (a placeholder left as it is ends here), a fetch or a read failed, a helper is missing. A `FATAL:` line on stderr says which. A consumer stops as it does on a withheld issue |
+| `2` | usage |
+| `3` | only with `--implementable` (`idd-implement` Step 0.35, for each issue of a cluster): the verdict was printed, and the issue is withheld or a meeting |
+
+What it takes care of, so that no consumer has to:
+
+- the comments are fetched page by page: `gh issue view --json comments` returns only the oldest 100, and on a long issue the latest Diagnosis is the one that is dropped (#295);
+- the fetch and the selection are captured apart: in one pipe a failed fetch reads as "no diagnosis", the wrong reason, and a failure on page 2 routes on part of the comments;
+- exit 3 / 4 / 5 of the parser are data, and exit 2 of the verdict is a mistake in the script, never "withheld";
+- the raw text stands apart, delimited and indented. (Round 4 put it on the machine line: a body bullet could carry a look-alike `gate #77: VEXIT=0 …`, and prose that reads like an instruction reached the model's only channel with nothing marking it as data.)
+
+### A listing (`idd-list`)
+
+```bash
+printf '%s' "$ISSUES_JSON" | bash "${CLAUDE_PLUGIN_ROOT}/scripts/actionability-gate.sh" --repo "$GITHUB_REPO" --listing
+```
+
+`$ISSUES_JSON` is what `gh issue list --json number,state,labels,body,comments` printed. The same judgment, with these differences: labels, body and comments come from that JSON, and only an issue with 100 or more comments there costs a request (the anti-N+1 rule of `idd-list`); an issue that is not open is not judged (`GROUP=skipped`); an issue that cannot be judged gets `GROUP=error` and its reason on stderr, and the listing goes on — "one bad value does not suppress the other issues" applies to API errors too. Exit 1 means that the listing itself could not be read.
+
+**The output is bounded** (#370: five lines for every open issue before, the raw values at any length). It begins with `listing: K issues`; then every issue has exactly one `gate #N:` line, ending in its [display group](#display-grouping--the-gate-is-unified-the-display-is-not); all of them stand before the raw text. The one raw block after them holds a line only for a text that withheld its issue, `#N complexity: …` or `#N blocking: …`, and a value longer than 300 characters is cut and says so. The longest value of the two frozen corpora has 226. The call for one issue prints a value whole. Fewer `gate #` lines than K means that the output was cut on its way: the missing issues are not actionable, they are not known.
+
+### The functions behind it
 
 | Function | stdout | exit |
 |---|---|---|
@@ -286,7 +259,7 @@ Per [`.claude/rules/attribute-assessment.md`](../../../.claude/rules/attribute-a
 | Lens | Risk | Mitigation |
 |---|---|---|
 | **Scoundrel** | Smuggle deferral vocabulary after the ` via ` separator (`Simple via when triggered`) so a suffix-stripping parser yields a legal tier | The scan covers the whole line; the suffix is not an escape hatch (fixture row 906). And in the other direction — a scoundrel who wants an issue *actionable* has simply declared it so under their own name in the audit trail; the label, which the gate reads independently, is the human's veto |
-| **Lazy Developer** | Skip a signal argument and let the gate assume "clear"; or read `$TIER` and skip the verdict | Every argument is required and validated; missing or non-boolean input returns exit 2 with a named cause. The consumer contract above makes the verdict call part of the canonical shape, and the #318 verify history is the reminder of what happens without it |
+| **Lazy Developer** | Skip a signal argument and let the gate assume "clear"; or read `$TIER` and skip the verdict | Every argument is required and validated; missing or non-boolean input returns exit 2 with a named cause. The consumer contract above has one script make the verdict call, and the #318 verify history is the reminder of what happens without it |
 | **Confused Developer** | Answer "does this issue block others?" when asked "is this issue blocked?"; or treat exit 5 as a value to correct | The flag is named `--blocking-section`, pointing at the artifact section being read rather than at a relationship. The three complexity reasons are distinct precisely so that `complexity-deferral-marker` reads as "parked", not "broken" |
 
 ## Out of scope
@@ -315,8 +288,8 @@ Measured with Claude Code 2.1.353 on 2026-12-19, by running a skill of a plugin 
 | a plain assignment followed by another command (`N=1; gh …`), or a variable set from a command and then used (`X=$(jq …); echo "$X"`) | denied | approved |
 | `for`, `while`, `case`, a function, `{ … }` or `( … )` | denied | approved |
 | `. file` together with any other command | denied | approved |
-| the gate block of this file, as the four consumers carry it | denied, with today's lists too | approved |
+| the gate block, as the four consumers carried it until #370 (sourcing the library, assignments, `case`) | denied, with today's lists too | approved |
 
-So no list of command prefixes makes these blocks run in `dontAsk` mode: only `Bash` without a pattern does, or moving a block into a script that is called in one command without an assignment in front. In `auto` mode the gate block ran with today's list, because a classifier judges what no rule covers. Narrowing the lists is therefore not what decides whether an unattended run reaches its pull request.
+So no list of command prefixes makes these blocks run in `dontAsk` mode: only `Bash` without a pattern does, or moving a block into a script that is called in one command without an assignment in front. Since #370 the gate is such a script, called in one command (`idd-list` pipes into it, `idd-implement` Step 0.35 calls it in a loop); the lists do not name it, by the decision below, and the call has not been measured again. In `auto` mode the gate block ran with today's list, because a classifier judges what no rule covers. Narrowing the lists is therefore not what decides whether an unattended run reaches its pull request.
 
 **Decision (2026-12-21, #341): an unattended run is run in `auto` mode.** The lists stay as they are: they are neither narrowed to the commands used nor widened to `Bash` without a pattern. A skill cannot read the session's permission mode, a hook can: `hooks/permission-mode-note.py` adds one line of context when `/idd-all` starts (typed, or invoked through the Skill tool) in a session whose mode is not `auto` or `bypassPermissions`, and `/idd-all` prints that line before its first tool call, and puts it in the report of an unattended run. The hook never blocks: an attended run in a mode that asks answers its prompts as before. Moving the blocks into scripts, so that a rule can name them, is tracked in #781.

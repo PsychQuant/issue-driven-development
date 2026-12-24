@@ -27,6 +27,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The actionability gate is one script that the skills call, not a block each of them carries (#370).** The steps around
+  the gate's rules (fetch the latest trusted Diagnosis, read the three signals, ask for the verdict, print it) stood in
+  `idd-implement` twice, in `idd-plan`, in `idd-all` and in the reference, and as a variant in `idd-list`; a test held four
+  of them equal, which does not show that they are right. `scripts/actionability-gate.sh` does it now. For one issue the
+  verdict, the printed text and the exit codes are those of the block. `/idd-list` hands it the whole listing at once and
+  prints less: one line for each issue with its group, every verdict before the first raw text, only the texts that
+  withheld an issue, and none longer than 300 characters (a longer one is cut and says so). 47 open issues, 41 of them
+  not diagnosed, take 48 lines and not 235, and a long text can no longer push a verdict out of the output. Change `idd-370-gate-script`.
 - **`/idd-update` writes "nothing blocks" one way (#336).** The actionability gate reads `### Blocking`, and earlier status
   blocks said "no blocker" in more than 35 spellings. The section is now exactly `- (none)`, with any explanation on the next
   line; before the body is sent, the gate's own helper checks it (`idd_blocking_written`), and a different spelling, a
