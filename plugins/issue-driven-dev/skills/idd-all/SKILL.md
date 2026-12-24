@@ -1192,13 +1192,13 @@ elif [ from-issue mode ]:
 
 ### Phase 2: Diagnose
 
+`INTERACTION=unattended` 時 args 末尾加一行 `UNATTENDED MODE — called by /idd-all orchestrator. Suppress AskUserQuestion.`（#422）：idd-diagnose 的 Step 0.5 才不會去問不在場的人。`attended` 時不加，子 skill 照原本的方式問。`INTERACTION` 遺失時從 Step 0.5 印的 `→ Path:` 那一行取回。
+
 idd-all 必須把 `--cwd "$CWD"` 傳給 idd-diagnose,否則 sub-skill 會在 Claude Code session 的 default cwd 跑(可能是錯的 repo):
 
 ```
-Skill(skill="issue-driven-dev:idd-diagnose", args="#$N --cwd $CWD")   # unattended: + the directive line below
+Skill(skill="issue-driven-dev:idd-diagnose", args="#$N --cwd $CWD")   # unattended: + the directive line above
 ```
-
-`INTERACTION=unattended` 時 args 末尾加一行 `UNATTENDED MODE — called by /idd-all orchestrator. Suppress AskUserQuestion.`（#422）：idd-diagnose 的 Step 0.5 才不會去問不在場的人。`attended` 時不加，子 skill 照原本的方式問。`INTERACTION` 遺失時從 Step 0.5 印的 `→ Path:` 那一行取回。
 
 **讀回 complexity 並過 actionability gate**:idd-diagnose 結束後抓最新 `## Diagnosis` comment、labels 與 body 的 `### Blocking`,**tier 抽取與可動性判定都不在此處自行寫**,改呼叫 [`references/actionability-gate.md`](../../references/actionability-gate.md) 契約下的共用實作:
 
