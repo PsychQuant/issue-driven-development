@@ -283,4 +283,55 @@ for sh in $SHELLS; do
   refute_grep "$sh: ...and not 'no merged PR'" "$NO_PR" "$(out)"
 done
 
+# (#898) The head of a squash-merged pull request whose branch was deleted is in no other clone; GitHub keeps
+# refs/pull/<N>/head, and the step fetches it when the commit is not there.
+# spectra-scenario: idd-close-merge-completeness / the issue is closed in another clone / a head commit the clone does not have
+git -C "$C" push -q origin "$HEAD_OK:refs/pull/400/head" "$HEAD_ORPHAN:refs/pull/410/head" "$HEAD_ORPHAN:refs/tags/on-the-orphan"
+# git as the step calls it: a fetch of a pull request is on record, and reads its standard input to the end, as ssh does
+REAL_GIT=$(command -v git); GITSTUB="$WORK/gitbin"; mkdir -p "$GITSTUB"
+cat > "$GITSTUB/git" <<GITWRAP
+#!/usr/bin/env bash
+case "\$*" in *refs/pull/*) printf '%s\n' "\$*" >> "$WORK/pull.log"; cat > /dev/null ;; esac
+exec "$REAL_GIT" "\$@"
+GITWRAP
+chmod +x "$GITSTUB/git"
+F="$WORK/other-clone"
+other_clone() { # a clone that never had the branches: only main
+  rm -rf "$F"; : > "$WORK/pull.log"; git_fixture_init "$F" -b main; git -C "$F" remote add origin "$O"
+  git -C "$F" fetch -q --no-tags origin main; git -C "$F" reset -q --hard FETCH_HEAD; REFS_BEFORE=$(git -C "$F" for-each-ref)
+}
+in_other() { local PATH="$GITSTUB:$PATH" C="$F"; run "$@"; }   # run(), in that clone and with that git
+pr_row() { printf '{"number":%s,"body":"Refs #777","createdAt":"2026-02-01T00:00:00Z","headRefOid":"%s"}' "$1" "$2"; }
+for sh in $SHELLS; do
+  other_clone; prs "[$(pr_row 410 "$HEAD_ORPHAN")]"
+  refute "$sh: the other clone does not have the head commit" git -C "$F" cat-file -e "$HEAD_ORPHAN^{commit}"
+  in_other "$sh" 777
+  assert_grep "$sh: ...it is fetched, and its commit that never landed is reported" "did NOT land in origin/main — PR #410:" "$(out)"
+  refute_grep "$sh: ...and nothing says that it could not be verified" "could not verify" "$(out)"
+  assert_eq   "$sh: ...no branch, tag or other ref was made" "$REFS_BEFORE" "$(git -C "$F" for-each-ref | grep -v ' refs/remotes/origin/main$')"
+  # two heads that are not there: the first fetch does not eat the rest of the list
+  other_clone; prs "[$(pr_row 400 "$HEAD_OK"),$(pr_row 410 "$HEAD_ORPHAN")]"
+  in_other "$sh" 777
+  assert_eq   "$sh: two heads that are not there → both are fetched" 2 "$(grep -c . "$WORK/pull.log")"
+  assert_eq   "$sh: ...and both are checked" 2 "$(helper_calls)"
+  refute_grep "$sh: ...the one that landed is clean" "PR #400" "$(out)"
+  assert_grep "$sh: ...the other one is reported" "did NOT land in origin/main — PR #410:" "$(out)"
+  # a second run: the commits are there now
+  : > "$WORK/pull.log"; in_other "$sh" 777
+  assert_eq   "$sh: a head that is there is not fetched" "" "$(cat "$WORK/pull.log")"
+  # origin does not have the ref
+  other_clone; prs "[$(pr_row 411 "$HEAD_ORPHAN")]"
+  in_other "$sh" 777
+  assert_grep "$sh: origin has no refs/pull/411/head → could not verify, and the close continues" \
+    "note: Step 1.55 skipped for PR #411 '$HEAD_ORPHAN' — could not verify (cannot resolve branch" "$(out)"
+  assert_grep "$sh: ...it was asked for" "refs/pull/411/head" "$(cat "$WORK/pull.log")"
+  refute_grep "$sh: ...and git's own message is not shown" "fatal:" "$(cat "$WORK/out.txt" "$WORK/err.txt")"
+  # the issue lives in x/issues: PR 400 there is not PR 400 of origin; o/r#410 is origin's own
+  other_clone; prs "[$(pr_row 400 "$HEAD_OK")]"; origin_pr 410 'Refs x/issues#777' "$HEAD_ORPHAN"
+  STAGE=1 REPO=x/issues ORIGIN_PRS="$WORK/origin-prs.json" in_other "$sh" 777
+  assert_grep "$sh: origin is another repository → its own pull request's head is fetched" "did NOT land in origin/main — PR o/r#410:" "$(out)"
+  refute_grep "$sh: ...not its pull request of the same number" "refs/pull/400/head" "$(cat "$WORK/pull.log")"
+  assert_grep "$sh: ...and the pull request of the issue's repository is said not to be verified" "skipped for PR #400" "$(out)"
+done
+
 print_summary close-merge-lookup

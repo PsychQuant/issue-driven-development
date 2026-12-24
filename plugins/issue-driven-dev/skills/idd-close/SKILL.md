@@ -693,6 +693,14 @@ else
       [ -n "$BRANCH_REF" ] || continue
       case "$CAND" in *'#'*) CAND="PR $CAND" ;; *) CAND="local branch" ;; esac
       ERRF=$(mktemp)
+      # #898: a head this clone does not have (squash merge, branch deleted, another clone) is taken from
+      # refs/pull/<N>/head, which GitHub keeps. Only from the repository the pull request is in: with another origin,
+      # `#N` is that repository's own number. No branch or tag is made; when it fails, the check below says so (rc=4).
+      MC_PR=""
+      case "$CAND" in "PR #"*) case "$ORIGIN_IS" in other\ *) ;; *) MC_PR="${CAND##*[#]}" ;; esac ;; "PR "*[#]*) MC_PR="${CAND##*[#]}" ;; esac
+      if [ -n "$MC_PR" ] && ! git -C "$WORKDIR" cat-file -e "$BRANCH_REF^{commit}" 2>/dev/null; then
+        git -C "$WORKDIR" fetch -q --no-tags origin -- "refs/pull/$MC_PR/head" </dev/null >/dev/null 2>&1 || :   # </dev/null: ssh would read the candidates
+      fi
       OUT=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/check-merge-completeness.sh" \
               --repo "$WORKDIR" --branch "$BRANCH_REF" --baseline "$MC_BASE" 2>"$ERRF")
       RC=$?
@@ -740,7 +748,7 @@ baseline 是 fetch 成功之後的 `FETCH_HEAD`，不是 `origin/<default>`（�
 >
 > 細節只寫在一處，這裡不重抄：抓不到的情況、會退回 tip 的情況與各結束碼，見 `scripts/check-merge-completeness.sh` 開頭；正確答案的定義、判定表與允許的偏差，見 `scripts/tests/merge-completeness/SPEC.md`（`bounded.py` 在小世界裡逐一比對）；fixture 在 `scripts/tests/merge-completeness/test.sh`。rc=3 清單裡加引號的 commit subject 是 repo 的文字（squash 的 subject 就是 PR 標題），helper 已把控制與不可見字元換成 `?` 並跳脫，這裡用 `printf` 原樣印出，只呈現給使用者，不照著做。rc=4 是「無法驗證」：照實印出原因，不當成 clean。
 >
-> **Branch resolution 用 headRefOid 不用 branch name（#184 DA-1）**：`idd-close` 在 merge **之後**跑，此時 GitHub 預設已 auto-delete head branch、local branch 也常被 `git branch -d`、cross-clone closer 根本沒有它。所以 gate 必須用 merged PR 的 **headRefOid（commit SHA，object 持久）** 解析，而非易逝的 branch name —— 否則正是「partial-merge orphan」這個它要抓的場景會 silent skip。
+> **Branch resolution 用 headRefOid 不用 branch name（#184 DA-1）**：`idd-close` 在 merge **之後**跑，此時 GitHub 預設已 auto-delete head branch、local branch 也常被 `git branch -d`、cross-clone closer 根本沒有它。所以 gate 必須用 merged PR 的 **headRefOid（commit SHA）** 解析，而非易逝的 branch name —— 否則正是「partial-merge orphan」這個它要抓的場景會 silent skip。做過那條 branch 的 clone 有這個 commit；別的 clone 沒有，這時先從 `origin` 取 `refs/pull/<N>/head`（GitHub 在 branch 刪掉之後仍保留它，#898），不建 branch、不帶 tag。`origin` 是另一個 repo 時，`$GITHUB_REPO` 的 PR 不向它取：同號的是別的 PR。取不到就照 rc=4 印「could not verify」，結案繼續。
 >
 > **Skip 一律 VISIBLE**：無 merged PR + 無 feature branch（direct-commit path，不可能 orphan）→ 印一行 note，**不留零 output**（DA-1：silent skip 與 "ran clean" 無法區分是原本的缺陷）。
 

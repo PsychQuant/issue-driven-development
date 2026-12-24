@@ -58,6 +58,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   labels hold neither. Both commands now ask `scripts/issue-labels.py` first, as `idd-issue` does: the issue is created
   with the labels the repository has, and stderr names the ones left out. A type becomes a label by the same table, so
   `feature` is `enhancement` where only that exists. Change `idd-881-follow-up-labels`.
+- **`idd-close` checks a merged pull request also in a clone that never had its branch (#898).** Step 1.55 asks whether
+  every commit of the branch landed, and the head of a squash-merged pull request whose branch was deleted is in no other
+  clone: there it only said "could not verify". It now fetches `refs/pull/<N>/head` from `origin` first, which GitHub
+  keeps, without making a branch or a tag. When that fails the note is as before and the close goes on. With an `origin`
+  that is another repository than the issue's, only origin's own pull requests are fetched. Change
+  `idd-898-fetch-pull-head`.
 
 ## [7.1.0] - 2026-12-23
 
