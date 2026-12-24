@@ -3375,6 +3375,18 @@ rest_stage() { # [token] → OUT, RC of close-stage.py run in the directory of #
 retoken() { python3 -c 'import hashlib,json,sys; p=sys.argv[1]; s=json.load(open(p)); s["token_digest"]=hashlib.sha256(sys.argv[2].encode()).hexdigest(); json.dump(s, open(p,"w"))' "$RR/.claude/.idd/state/idd-all-rest.json" "$1"; }
 rest_scenario rest-happy; rest_stage
 assert_eq "rest: with the token of the run, the issue is merged" "merged" "$(printf '%s' "$OUT" | field status)"
+# spectra-scenario: idd-all-rest / an issue in flight for more than a day is still the run's / the close stage of an issue in flight for 25 hours
+idle_run() { # [on] → the rest run last wrote its state 25 hours ago, and so says its file; with on, its review flag is on (#911)
+  python3 -c 'import json,os,sys,time; p=sys.argv[1]; t=time.time()-25*3600; s=json.load(open(p))
+s["started_at"]=s["updated_at"]=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t)); s["review"]=sys.argv[2]=="on"
+json.dump(s, open(p,"w")); os.utime(p,(t,t))' "$RR/.claude/.idd/state/idd-all-rest.json" "${1:-off}"
+}
+rest_scenario rest-idle; idle_run; rest_stage
+assert_eq "rest: the run last wrote its state 25 hours ago, with its token: merged (#911)" "merged" "$(printf '%s' "$OUT" | field status)"
+rest_scenario rest-idle-review; idle_run on; rest_stage
+stop_case "rest: the run last wrote its state 25 hours ago and has --review" "the rest run has --review"
+rest_scenario rest-idle-other; idle_run; retoken "$OTHER"; rest_stage
+stop_case "rest: the run last wrote its state 25 hours ago, with an earlier token" "another session has taken the rest run over"
 # spec-example: idd-all-rest / a rest run does not merge an issue whose premise is gone
 premise_row() { # score — not a `for` at the start of a line: run_parallel.py would begin a block of its own there
   rest_scenario "rest-premise-$1"; set_premise "- **Premise**: $1 — src/thing.py was looked at"; rest_stage

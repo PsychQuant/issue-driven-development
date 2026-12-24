@@ -27,6 +27,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **An issue of a rest run that takes longer than 24 hours can be merged (#911).** Nothing writes the state of a rest
+  run while one issue is in flight, and after 24 hours the close stage no longer found the run: `rest-review` printed
+  `unreadable`, and the issue stopped at verified although the session still held the run. For an issue whose record
+  names its rest run the close stage now reads the run however long ago it last wrote, as the check of the token does.
+  The checks right before the merge or the push are the same as before. A new `start` still replaces a run that has
+  written nothing for 24 hours. Change `idd-911-idle-rest-run`.
 - **`idd-close` no longer takes "the existing tests did not have to change" for a claim of test work (#874).** An issue
   that changed only text was merged by `/idd-all` and then left open. `scripts/test-claims.py` now decides which ticked
   items claim test work: an item that says only that the existing tests ran, passed or did not change is no claim, a

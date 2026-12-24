@@ -491,7 +491,8 @@ def common_ok(a):
 # ── init ───────────────────────────────────────────────────────────────────
 
 def rest_state(root):
-    """The rest run whose working tree is `root`, by its state file: ("off", None) when there is no file or the
+    """The rest run whose working tree is `root`, by its state file, for a --cwd whose issue names no rest run
+    (by_place; by_record does not look at the time, #911): ("off", None) when there is no file or the
     run has written nothing for 24 hours; ("unreadable", None) when a file changed in the last 24 hours is there
     and is not a state rest-queue.py can use for that working tree (scripts/lib/reststate.py decides that for both; a
     symbolic link is never followed, and a state that names paths of another working tree is not usable); ("ok", the
@@ -526,12 +527,11 @@ def by_record(cwd, n, root):
     """(word, the rest state) for an issue whose run names the rest root `root`: on or off when the run at `root` has n
     in flight in exactly this directory, bound to it; unreadable otherwise (the run cannot be read, has ended, or does
     not have n there). This directory is then the place of n below `root`: the state names only paths of the working
-    tree that holds it (reststate.belongs), and the directory of n is recorded as this one (at_dir)."""
-    try:
-        word, rest = rest_state(root)
-    except Stop:
-        return "unreadable", None
-    flight = flight_of(rest, n) if word == "ok" else None
+    tree that holds it (reststate.belongs), and the directory of n is recorded as this one (at_dir). How long ago the
+    run last wrote does not matter (#911): one issue in flight for more than 24 hours writes nothing, and the run is
+    there until its report ends it or a new start replaces it (reststate.run_at, as for the token)."""
+    rest = reststate.run_at(root)
+    flight = flight_of(rest, n) if rest else None
     if not flight or not at_dir(flight, cwd):
         return "unreadable", None
     return ("on" if rest["review"] else "off"), rest
@@ -594,8 +594,8 @@ def rest_reading(cwd, n):
       elsewhere   the record names none (or there is none), and a rest run has n in flight in a directory of its own
                   that this --cwd is not, read as given: this --cwd is that run's working tree, or its place shows the run
       unreadable  the record names R whose run cannot be read, has ended or does not have n in flight here, bound to it,
-                  or this --cwd is not the place of n below R; or a state file of a rest run that was changed in the
-                  last 24 hours is not a usable state"""
+                  or this --cwd is not the place of n below R; or the record names none (or there is none) and a state
+                  file of a rest run that was changed in the last 24 hours is not a usable state"""
     rec = the_record(cwd, n)
     root = rec.get("rest_root") if rec else None
     if isinstance(root, str) and root != "none":

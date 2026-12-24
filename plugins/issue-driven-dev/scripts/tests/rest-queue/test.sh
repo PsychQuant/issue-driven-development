@@ -2082,13 +2082,7 @@ for row in "holds goes" "taken refused" "recorded refused" "stopped refused" "re
     else
       refute_grep_re "taken over ($what): $c with the token of the run is not refused for it" "$REFUSED_RE" "$(cat "$S/out" "$S/err")"
       case "$c" in   # the commands whose outcome needs nothing from GitHub: they are done, not only not refused (r17 #11)
-        here|place|reset|next|where|stop) assert_exit "taken over ($what): $c with the token of the run exits 0" 0 "$rc" ;;
-        init) if [ "$what" != idle ]; then assert_exit "taken over ($what): init with the token of the run exits 0" 0 "$rc"
-              else   # idle: the review flag of a run quiet for 24 hours is not read (requirement "A rest run keeps its review flag")
-                assert_exit "taken over (idle): init with the token of the run exits 64 (#670, #681)" 64 "$rc"
-                assert_grep "taken over (idle): and says that the run does not have #5 in flight (#670)" "does not have #5 in flight" "$(cat "$S/err")"
-                assert_eq "taken over (idle): and writes nothing (#670)" "$before" "$(fp)"
-              fi ;;
+        here|place|reset|next|where|stop|init) assert_exit "taken over ($what): $c with the token of the run exits 0" 0 "$rc" ;;
       esac
       [ "$c" != reset ] || assert_true "taken over ($what): reset with the token of the run removes the result of #5" '[ ! -e "$SD/idd-all-result-5.json" ]'
       case "$c" in   # #670: the commands that need GitHub are done too, with the answers of the fake gh
@@ -3156,9 +3150,13 @@ assert_eq "rest-review: review no, #5 in flight, recorded with the rest root: of
 assert_eq "rest-review: the same run asked where it was started: elsewhere" "elsewhere" "$(rest_review "$T")"
 flight5 rr-norecord no bare
 assert_eq "rest-review: #5 in flight and no record in its directory: elsewhere" "elsewhere" "$(rest_review)"
-flight5 rr-old yes bare; init yes > /dev/null 2>&1
-set_state 's["updated_at"] = "2020-01-01T00:00:00Z"'; age "$(state_file)" 25
-assert_eq "rest-review: the named run wrote nothing for 25 hours: unreadable" "unreadable" "$(rest_review)"
+# #911: an issue in flight for longer than a day writes nothing, and the run is there all the same
+for flag in yes:on no:off; do
+  flight5 "rr-old-${flag%:*}" "${flag%:*}" bare; init "${flag%:*}" > /dev/null 2>&1
+  set_state 's["updated_at"] = "2020-01-01T00:00:00Z"'; age "$(state_file)" 25
+  assert_eq "rest-review: review ${flag%:*}, the named run wrote nothing for 25 hours: ${flag#*:}" "${flag#*:}" "$(rest_review)"
+  assert_eq "rest-review: the same run asked where it was started, where no issue names it: off" "off" "$(rest_review "$T")"
+done
 for lacks in version path default; do
   flight5 "rr-lacks-$lacks" no
   set_state "s.pop('$lacks')"
