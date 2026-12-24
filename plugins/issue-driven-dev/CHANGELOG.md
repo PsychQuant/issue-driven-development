@@ -75,6 +75,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   already exists" and a run without a person ended there. Step 5 now has a block that moves the snapshot aside, without
   deleting it, when the change is back under `changes/`, is not in the archive and the main specs are those of HEAD;
   otherwise it stops and says why. Change `idd-902-archive-again`.
+- **`idd-implement` says how a Spectra skill is run when the session does not have it (#560).** The spec contract has
+  the rule since #613, #648 and #513: follow the text that Spectra's command prints, in the clone the run works in. The
+  two calls that `idd-implement` writes itself (propose and apply) did not name it, so a session without those skills
+  could still end at `Unknown skill`. No new skill and no wrapper. Change `idd-560-implement-names-the-rule`.
 
 ## [7.1.0] - 2026-12-23
 

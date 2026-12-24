@@ -86,7 +86,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" init --cwd "$CWD" --issue
 
 ### 呼叫 Spectra 的 skill（#613、#648、#513）
 
-第 3 到 5 步與 `idd-all` Phase 3b 寫的 `Skill(skill="spectra-<名稱>", …)` 有兩種跑法，呼叫之前在一次沒有先 `cd` 的 Bash 呼叫裡跑這一段決定：
+第 3 到 5 步、`idd-implement` 與 `idd-all` Phase 3b 寫的 `Skill(skill="spectra-<名稱>", …)` 有兩種跑法，呼叫之前在一次沒有先 `cd` 的 Bash 呼叫裡跑這一段決定：
 
 ```bash
 HERE_TOP=$(git rev-parse --show-toplevel 2>/dev/null); RUN_TOP=$([ -n "${CWD:-}" ] && git -C "$CWD" rev-parse --show-toplevel 2>/dev/null)

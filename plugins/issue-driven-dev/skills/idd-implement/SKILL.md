@@ -440,7 +440,7 @@ idd-implement 是 **orchestration**（issue tracking、plan、checklist、body s
 
 > **要寫規格時（Step 0.6 決定 `change`，#480）**：plan 行要在 propose 之前就在 issue 上，中途斷掉的 run 重跑時，契約第 3 步才找得到點名這個 change 的 plan。誰貼 plan、要不要 propose，只有下面三種：
 >
-> - 本 skill 自己貼 plan、change 不存在 → 先貼下面的 Implementation Plan（含剛好一行 `**Spec plan**: change <名稱>`），再 `Skill(skill="spectra-propose", args="<change 名稱>：<需求>。輕量形式：不做 discuss、不寫 design。…")`，args 的寫法照契約第 3 步（寫得出檢查的 requirement 有 Example、測試帶標記；寫不出的不寫 Example，只寫一行 `No executable check:` 加理由；無人值守時附上那一段 UNATTENDED MODE）。
+> - 本 skill 自己貼 plan、change 不存在 → 先貼下面的 Implementation Plan（含剛好一行 `**Spec plan**: change <名稱>`），再 `Skill(skill="spectra-propose", args="<change 名稱>：<需求>。輕量形式：不做 discuss、不寫 design。…")`，args 的寫法照契約第 3 步（寫得出檢查的 requirement 有 Example、測試帶標記；寫不出的不寫 Example，只寫一行 `No executable check:` 加理由；無人值守時附上那一段 UNATTENDED MODE）。呼叫之前照契約第 1 步的「呼叫 Spectra 的 skill」選跑法：session 沒有這個 skill、或 run 在另一個 clone 時照它的內文做，不停下（#560）。
 > - issue 上已有核准過的 plan（從 `idd-plan` 來或之後直接呼叫；下面那段印 `"approved_plan": true`，#500）→ 不另貼 plan，照它的 plan 行做：`change <名稱>` 就用這個名稱以輕量形式 propose（args 同上一項），`no-behaviour-change`、`third-party-clone`、`declined` 不 propose。args 的 `--spec-change <名稱>` 設成 `SPEC_CHANGE`；那段的結束碼不是 0（含不同名的 `mismatch`）就停下，不貼、不 propose。
 > - change 已經開著（上次 propose 之後中斷，且最新的 plan 寫著同名的 `change`）→ 不再 propose，直接用它。
 >
@@ -586,7 +586,7 @@ Routing **先看 `$VEXIT`**（gate 判定），`0` 才依 `$TIER` 決定行為�
 
 **適用範圍（#209 R1 verify F8）**：pre-flight 針對會走 TDD delegation 的 code 變更項；若本次變更清單**全部**屬下方「IDD 專屬路由例外」（純 prose / `with_skill`），此 pre-flight 可跳過 — 該路由本來就不 invoke superpowers。**注意（F10 → #212 已解）**：pre-flight 現亦查 enabled 狀態 — disabled 會在 pre-flight 即 exit 3 並印 enable 指令；CLI 缺席時 graceful degrade 回磁碟檢查。
 
-> **有 change 時（#480）**：pre-flight 照常跑（superpowers 的 TDD 紀律不變），然後照契約第 4 步：change 被 park 時先 `spectra unpark`，再照契約第 4 步跑 `spec-change.py scrub-authors`（park 會把 change 移出工作樹，#611），然後 `Skill(skill="spectra-apply", args="<change 名稱>")`（無人值守時 args 附上契約第 3 步那一段）逐項做 `tasks.md`：每個 Example 的測試先寫、先看到它失敗，測試檔帶 `spectra-scenario: <capability> / <Scenario 標題> / <Example title>` 標記（契約第 3 步，#795）。下面的逐項流程用在沒有 change 的 issue（宣告 `no behaviour change`、`third-party clone`）。
+> **有 change 時（#480）**：pre-flight 照常跑（superpowers 的 TDD 紀律不變），然後照契約第 4 步：change 被 park 時先 `spectra unpark`，再照契約第 4 步跑 `spec-change.py scrub-authors`（park 會把 change 移出工作樹，#611），然後 `Skill(skill="spectra-apply", args="<change 名稱>")`（無人值守時 args 附上契約第 3 步那一段；跑法與 propose 相同，照契約第 1 步的「呼叫 Spectra 的 skill」選，#560）逐項做 `tasks.md`：每個 Example 的測試先寫、先看到它失敗，測試檔帶 `spectra-scenario: <capability> / <Scenario 標題> / <Example title>` 標記（契約第 3 步，#795）。下面的逐項流程用在沒有 change 的 issue（宣告 `no behaviour change`、`third-party clone`）。
 
 每個變更項依序執行：
 
