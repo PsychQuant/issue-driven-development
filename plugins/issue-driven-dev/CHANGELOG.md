@@ -61,8 +61,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `idd-877-codexprobe-killpg`, `idd-877-fix1` and `idd-877-fix2`.
 - **The cross-model seat no longer reports IDD's own sentences as an injected instruction (#872).** `verify-round.py
   codex-prompt` put a second pair of markers around files that already had one, so the explanation of the inner pair was
-  data of the outer one. A file that is as the step that writes it leaves it is now taken as it stands; anything else is
-  marked as before. In the record of writes outside the diff, only what was found and its state stand between the
+  data of the outer one. A file that is as the step that writes it leaves it, word for word up to its first marker, is now
+  taken as it stands; anything else is marked as before. In the record of writes outside the diff, only what was found and its state stand between the
   markers; how to read a state is said before them, for every seat. Change `idd-872-single-fence`.
 - **Reviewers no longer report that an archived change does not agree with the code (#901).** The documents of an archived
   change are never rewritten, but the rules of the reviewers did not say so, and a row nobody may fix came back in every

@@ -423,7 +423,7 @@ tests:
 ---
 ### Requirement: The cross-model seat gets everything in one message
 
-`codex-call` has no file tool, so everything the cross-model seat needs SHALL be in the one prompt file `scripts/verify-round.py codex-prompt` assembles: the requirements of the issues, the record of writes outside the diff, the spec context and the diff, the text of others in each between one pair of markers and no more, with a token generated for this run, an occurrence of the token inside the text neutralised. Every sentence IDD writes to a reviewer, what the markers mean and how to read what is between them included, SHALL be outside every pair. A file whose data the step that wrote it has already marked goes in as it stands; one that does not begin with the words of that step, or has a marker of another name, a marker that is not closed or text of others after a marker, SHALL be marked as a whole. The prompt SHALL NOT ask for a file to be read. A part that cannot be read SHALL be named as unavailable and unknown. The instructions given on the command line SHALL be fixed text: no title, body or other text of an issue is in the command. Both backends send this file. A prompt too large to send is not split or summarised: the call fails and the seat is `not completed`.
+`codex-call` has no file tool, so everything the cross-model seat needs SHALL be in the one prompt file `scripts/verify-round.py codex-prompt` assembles: the requirements of the issues, the record of writes outside the diff, the spec context and the diff, the text of others in each between one pair of markers and no more, with a token generated for this run, an occurrence of the token inside the text neutralised. Every sentence IDD writes to a reviewer, what the markers mean and how to read what is between them included, SHALL be outside every pair. A file whose data the step that wrote it has already marked goes in as it stands; one whose text before the first marker is not word for word that of the step, or that has a marker of another name, a marker that is not closed or text of others after a marker, SHALL be marked as a whole. The prompt SHALL NOT ask for a file to be read. A part that cannot be read SHALL be named as unavailable and unknown. The instructions given on the command line SHALL be fixed text: no title, body or other text of an issue is in the command. Both backends send this file. A prompt too large to send is not split or summarised: the call fails and the seat is `not completed`.
 
 #### Scenario: Shell syntax in an issue body
 
@@ -455,7 +455,7 @@ tests:
 | as its step writes it, two issues in one file included | as it stands; each part has one pair |
 | the same, with text of another person that looks like a marker | as it stands; that text stays data |
 | one sentence of IDD and no data (no issue, a profile without the spec checks) | as it stands, without markers |
-| no marker, a marker that is not closed, of another name or a fixed word, other words before it, text after it | marked as a whole |
+| no marker, a marker that is not closed, of another name or a fixed word, other words before it (also after the first words of the step), text after it | marked as a whole |
 | a record of external writes that found nothing | the state between the markers, how to read it before them |
 
 <!-- @trace

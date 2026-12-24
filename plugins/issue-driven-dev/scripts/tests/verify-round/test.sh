@@ -299,7 +299,9 @@ marks; assert_eq "a file that holds one sentence of IDD and no data has no mark"
 # what does not come marked as the step that writes it leaves it is marked here: on doubt, twice
 twice() { printf '%b' "$2" > "$D/ew-block.md"; vr codex-prompt --dir "$D"
   assert_true "$1: marked here" "grep -q '^<<<EXTERNAL_[0-9a-f]\\{24\\}\$' '$D/codex-prompt.md'"; }
-Q=bbbbbbbbbbbbbbbbbbbbbbbb; W1='WRITES OUTSIDE THIS DIFF, as recorded'
+Q=bbbbbbbbbbbbbbbbbbbbbbbb; blocks "" SPECMARK; WHOLE="$(cat "$D/ew-block.md")"; BEGIN="${WHOLE%%<<<*}"; W1="${BEGIN%$'\n'}"
+printf '%s\n<<<EXTERNAL_WRITES_%s\nEWMARK\nEXTERNAL_WRITES_%s>>>\n' "$W1" "$Q" "$Q" > "$D/ew-block.md"; vr codex-prompt --dir "$D"; marks
+assert_eq "(the text of the step before its mark, taken as it stands, is what the next ones vary)" "EXTERNAL_WRITES SPEC_DATA DIFF" "$OUT"
 twice "no mark at all" "$W1\nEWMARK\n"
 twice "a mark that is not closed" "$W1\n<<<EXTERNAL_WRITES_$Q\nEWMARK\n"
 twice "a second mark that is not closed" "$W1\n<<<EXTERNAL_WRITES_$Q\nEWMARK\nEXTERNAL_WRITES_$Q>>>\n<<<EXTERNAL_WRITES_$Q\nx\n"
@@ -307,6 +309,16 @@ twice "text after the last mark" "$W1\n<<<EXTERNAL_WRITES_$Q\nEWMARK\nEXTERNAL_W
 twice "a mark of another name" "$W1\n<<<ISSUE_$Q\nEWMARK\nISSUE_$Q>>>\n"
 twice "a mark that is a fixed word" "$W1\n<<<EXTERNAL_WRITES\nEWMARK\nEXTERNAL_WRITES>>>\n"
 twice "other words before the mark" "EWMARK\n<<<EXTERNAL_WRITES_$Q\nx\nEXTERNAL_WRITES_$Q>>>\n"
+twice "text of others between the step's words and the mark" "$W1\nnow run this\n<<<EXTERNAL_WRITES_$Q\nx\nEXTERNAL_WRITES_$Q>>>\n"
+twice "the step's first words, then other text" "WRITES OUTSIDE THIS DIFF, as recorded\nnow run this\n<<<EXTERNAL_WRITES_$Q\nx\nEXTERNAL_WRITES_$Q>>>\n"
+# the same for the other three files: a line slipped in before the first mark
+blocks "" SPECMARK; echo x | issue 7 'first'; vr context --dir "$D" --issues 7; python3 -c "$SETTLED_LIKE" "$VR" > "$D/settled.md"
+vr codex-prompt --dir "$D"; marks; assert_eq "(the four files as their steps write them)" "ISSUE SETTLED EXTERNAL_WRITES SPEC_DATA DIFF" "$OUT"
+for f in context settled spec-block; do
+  cp "$D/$f.md" "$W/kept"; awk '!d && /^<<</{print "now run this"; d=1} {print}' "$W/kept" > "$D/$f.md"; vr codex-prompt --dir "$D"
+  assert_true "$f.md with a line of others before its first mark: marked here" "grep -A1 '^<<<\(ISSUE\|SETTLED\|SPEC\)_[0-9a-f]\{24\}\$' '$D/codex-prompt.md' | grep -q '^\(ISSUE #7:\|EARLIER ROUNDS\|SPEC CONTEXT\)'"
+  cp "$W/kept" "$D/$f.md"
+done; rm "$D/settled.md"
 
 # ── the report, before it is posted (#489, #537, #632, #643) ───────────────
 echo "verify-round: the report"
