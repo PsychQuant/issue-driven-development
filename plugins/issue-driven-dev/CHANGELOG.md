@@ -52,6 +52,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   now "cannot tell", as for every probe without an answer in time, and a call that cannot be ended is waited for five more
   seconds at most. A folder of the probe that cannot be removed is no error either; it is left. Changes
   `idd-877-codexprobe-killpg`, `idd-877-fix1` and `idd-877-fix2`.
+- **The spec contract says how to read `missing` of `spectra coverage` (#899).** With a marked test for every Example,
+  `spectra coverage` still lists each Scenario itself, an entry whose `example` is `null`. `references/spec-wrapper.md`
+  now says that this is expected and needs no marker, that an entry with the name of an Example is one without the
+  marker, and that the link check decides. Change `idd-899-coverage-scenario-entry`.
+- **The spec contract says what to do when an archive is done again after `git reset` (#902).** The snapshot of the
+  archive that was undone is ignored by git and stays, so `spectra archive` stopped with "Archive recovery snapshot
+  already exists" and a run without a person ended there. Step 5 now has a block that moves the snapshot aside, without
+  deleting it, when the change is back under `changes/`, is not in the archive and the main specs are those of HEAD;
+  otherwise it stops and says why. Change `idd-902-archive-again`.
 
 ## [7.1.0] - 2026-12-23
 

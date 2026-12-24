@@ -742,4 +742,50 @@ assert_grep "contract step 6 gives it a section of its own" '`### After the merg
 assert_grep "… without checkboxes, which /idd-close would hold" '不帶 checkbox' "$S6M"
 assert_grep "idd-plan's template lists those steps apart" '### After the merge' "$(sed -n '/^## Implementation Plan (Plan tier)/,/^```$/p' "$PLUGIN/skills/idd-plan/SKILL.md")"
 
+echo "spec-wrapper-contract: a Scenario that spectra coverage lists as missing (#899)"
+# spectra-scenario: spec-on-every-issue / every Example is marked and spectra coverage is not at zero / how the contract reads an entry of spectra coverage
+COV="$(printf '%s\n' "$S3M" | grep -F '（#899）')"
+assert_grep "contract step 3: the entry whose example is null is the Scenario itself" '`example` 是 `null` 的那一筆是 Scenario 本身，屬於預期' "$COV"
+assert_grep "… and an entry that names an Example is that Example without the marker" '`example` 有名字的那一筆，是那個 Example 沒有 `spectra-scenario:` 標記' "$COV"
+assert_grep "… and the link check decides" '一律以第 5 步的連結檢查為準' "$COV"
+S5M="$(sed -n '/^## 5\. /,/^## 6\. /p' "$REF")"
+assert_grep "contract step 5 points there where spectra-verify runs" '照第 3 步說的分辨（#899）' "$(printf '%s\n' "$S5M" | grep -F 'args="<change 名稱>")`，跑法照')"
+
+echo "spec-wrapper-contract: an archive that is done again after git reset (#902)"
+# spectra-scenario: spec-on-every-issue / the earlier archive was undone with git reset / when the snapshot is moved aside
+assert_grep "contract step 5 names Spectra's message" 'Archive recovery snapshot already exists' "$S5M"
+assert_grep "… and an archive that was pushed is not undone" '封存的 commit 已經推送時不退回：照第 7 步另建一個 change' "$S5M"
+printf '%s\n' "$S5M" | awk '/Archive recovery snapshot already exists/{f=1} f && /^   ```bash$/{b=1; next} b && /^   ```$/{exit} b{sub(/^   /, ""); print}' \
+  | sed 's/^CHANGE=.*/CHANGE=idd-1-x/' > "$W2/rearchive.sh"
+assert_grep "the block is in the contract" 'snapshots-set-aside' "$(cat "$W2/rearchive.sh")"
+rearchive() { # name [shell command run in the fixture]… → "<printed line> | <snapshots left> | <snapshots set aside>"
+  local r="$W2/re-$1" out; shift
+  mkdir -p "$r/openspec/specs/cap" "$r/openspec/changes/idd-1-x" "$r/openspec/changes/archive/2026-01-01-idd-1-x-more" \
+    "$r/.spectra/snapshots/2026-01-02-idd-1-x" "$r/.spectra/snapshots/2026-01-02-idd-1-x-more" "$r/.spectra/snapshots/2026-01-02-more-idd-1-x" || { printf 'setup-failed'; return; }
+  git_fixture_init "$r"
+  printf '.spectra/\n' > "$r/.gitignore"; printf 'x\n' > "$r/openspec/specs/cap/spec.md"; printf 'x\n' > "$r/openspec/changes/idd-1-x/tasks.md"
+  printf 'x\n' > "$r/openspec/changes/archive/2026-01-01-idd-1-x-more/tasks.md"; printf 'kept\n' > "$r/.spectra/snapshots/2026-01-02-idd-1-x/spec.md"
+  git -C "$r" add -A && git -C "$r" -c user.name=t -c user.email=t@example.invalid commit -q -m base || { printf 'setup-failed'; return; }
+  for c in "$@"; do (cd "$r" && eval "$c") || { printf 'setup-failed'; return; }; done
+  out=$(CWD="$r/openspec" bash "$W2/rearchive.sh" 2>/dev/null | sed 's|[^ ]*/snapshots-set-aside/[0-9T-]*|T|')
+  printf '%s | %s | %s' "$out" "$(cd "$r/.spectra/snapshots" 2>/dev/null && LC_ALL=C ls | tr '\n' ' ' | sed 's| $||')" "$(cd "$r/.spectra/snapshots-set-aside" 2>/dev/null && cat ./*/2026-01-02-idd-1-x/spec.md)"
+}
+OTHERS='2026-01-02-idd-1-x-more 2026-01-02-more-idd-1-x'
+assert_eq "undone: this change's snapshot moves, whole, and no other" \
+  "→ spec re-archive: moved the snapshot to T; archive again | $OTHERS | kept" "$(rearchive undone)"
+assert_eq "… also when the delta was changed since" \
+  "→ spec re-archive: moved the snapshot to T; archive again | $OTHERS | kept" "$(rearchive edited 'printf y >> openspec/changes/idd-1-x/tasks.md')"
+assert_eq "the main spec differs from HEAD: nothing moves" \
+  "✗ spec re-archive: openspec/specs differs from HEAD, so the earlier archive is not undone; stopping | 2026-01-02-idd-1-x $OTHERS | " "$(rearchive dirty 'printf y >> openspec/specs/cap/spec.md')"
+assert_eq "a new main spec that is not committed: nothing moves" \
+  "✗ spec re-archive: openspec/specs differs from HEAD, so the earlier archive is not undone; stopping | 2026-01-02-idd-1-x $OTHERS | " "$(rearchive new-spec 'mkdir openspec/specs/two && printf y > openspec/specs/two/spec.md')"
+assert_eq "the change is still archived: nothing moves" \
+  "✗ spec re-archive: idd-1-x is still under openspec/changes/archive; stopping | 2026-01-02-idd-1-x $OTHERS | " "$(rearchive archived 'mkdir openspec/changes/archive/2026-01-02-idd-1-x')"
+assert_eq "the change is not under changes/: nothing moves" \
+  "✗ spec re-archive: openspec/changes/idd-1-x is not in the working tree; stopping | 2026-01-02-idd-1-x $OTHERS | " "$(rearchive gone 'rm -r openspec/changes/idd-1-x')"
+assert_eq "no snapshot of this change: it says so" \
+  "✗ spec re-archive: no snapshot of idd-1-x under .spectra/snapshots; stopping | $OTHERS | " "$(rearchive none 'rm -r .spectra/snapshots/2026-01-02-idd-1-x')"
+assert_eq "the snapshot cannot be moved: it says so" \
+  "✗ spec re-archive: the snapshot could not be moved; stopping | 2026-01-02-idd-1-x $OTHERS | " "$(rearchive blocked 'printf x > .spectra/snapshots-set-aside')"
+
 print_summary spec-wrapper-contract
