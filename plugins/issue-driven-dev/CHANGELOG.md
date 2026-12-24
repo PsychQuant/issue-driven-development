@@ -72,6 +72,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to a process group that holds only an ended, uncollected process is refused, and the suite ended with
   `PermissionError` in place of `disposable fixture process timed out`. It also waited without a limit for a child in
   another session that still held the output; that wait is now five seconds at most. Test code only.
+- **The verify gate and the report templates say what a report without a finding looks like (#906).** `verify-gate.py`
+  refuses a report that has no findings table, also when there was nothing to put in it, and neither its message nor the
+  report templates of `idd-verify` said so. The message now ends with `with no findings, keep the table with its header
+  row only`, and Step 4 says it in both templates and in the rules below them. What the gate accepts is the same. Change
+  `idd-906-zero-finding-table`.
 
 ## [7.1.0] - 2026-12-23
 
