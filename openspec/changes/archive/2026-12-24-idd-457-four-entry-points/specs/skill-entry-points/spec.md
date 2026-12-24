@@ -1,3 +1,7 @@
+## Purpose
+
+Which skills a person types as a command and which ones only Claude calls, and how the texts of the plugin name them.
+
 ## ADDED Requirements
 
 ### Requirement: A person types four commands
