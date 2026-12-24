@@ -1509,6 +1509,29 @@ assert_output_grep "idd-diagnose: the ### Type line never starts with a rejected
 assert_output_grep "idd-diagnose: two or more IDD type labels count as none (r6 #21)" '**兩個以上**（例如維護者在既有的 `bug` 上又加了 `meeting`）視同沒有 type label' "$ID_"
 refute_output_grep "idd-diagnose: a failed lookup no longer goes on with a sentence in the Diagnosis (#397)" '本文宣告 meeting，但查不到 issue 作者的 association' "$ID_"
 
+# ── #336: the producer writes "nothing blocks" one way; the reader keeps its rule ────────
+# spectra-scenario: actionability-gate / The producer writes an empty blocking section / what idd-update may write
+bw() { idd_blocking_written "$(printf '%s\n' '## Current Status' '' '### Blocking' "$@" '' '### Commits' '- (none)')" 2>/dev/null; echo "$?"; }
+assert_eq "#336: '- (none)' alone is the one way to say that nothing blocks" "0" "$(bw '- (none)')"
+assert_eq "#336: … with the explanation on the next line"  "0" "$(bw '- (none)' '  PR merged, waiting for nobody')"
+assert_eq "#336: a blocker is written as it is"            "0" "$(bw '- waits for #12')"
+assert_eq "#336: … several, too"                           "0" "$(bw '- waits for #12' '- which of the two names? (maintainer)')"
+for w_ in '- (none — closed)' '- (none) — diagnosed, awaiting pickup' '- none' '（無）' '- 無' '-' '* (none)' '- **(none)**'; do
+  assert_eq "#336: '$w_' reads as no blocker and is not the way to write it" "1" "$(bw "$w_")"
+done
+assert_eq "#336: a second bullet that says none again is refused" "1" "$(bw '- (none)' '- (none — closed)')"
+assert_eq "#336: a list item the reader would not judge is refused below '- (none)'" "1" "$(bw '- (none)' '1. waits for #12')"
+assert_eq "#336: an empty section is refused"              "1" "$(bw '')"
+assert_eq "#336: a status block without the section is refused" "1" "$(idd_blocking_written $'## Current Status\n\n**Phase**: diagnosed\n' 2>/dev/null; echo $?)"
+assert_grep "#336: the refusal names the line and the way to write it" "write exactly '- (none)'" "$(idd_blocking_written $'### Blocking\n- (none — closed)\n' 2>&1)"
+refute_grep "#336: … with control characters removed" $'\033' "$(idd_blocking_written $'### Blocking\n- (none — \033[31mclosed)\n' 2>&1)"
+# The reader did not get stricter: the frozen corpus above pins its 55 verdicts; this is the shape the decision is about.
+assert_eq "#336: the reader still reads an annotated placeholder that is already there as empty" "" "$(idd_blocking_section $'### Blocking\n- (none — closed)\n')"
+assert_eq "#336: … and the written form with its explanation" "" "$(idd_blocking_section $'### Blocking\n- (none)\n  PR merged, waiting for nobody\n')"
+assert_output_grep "reference: the decision on ### Blocking is recorded (#336)" 'The producer contract (#336' "$REF"
+assert_output_grep "reference: … with the rejected alternative" 'Rejected: model judgement' "$REF"
+refute_output_grep "reference: the question is no longer open" 'Whether this field should be regex-read at all' "$REF"
+
 # ── #445: a verify round that failed does not hold the next fix round ────────
 # spec-example: actionability-gate / what idd-update writes after a verify that failed
 UPDATE="$HERE/../../../skills/idd-update/SKILL.md"

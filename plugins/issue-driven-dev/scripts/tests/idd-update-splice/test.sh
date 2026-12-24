@@ -43,6 +43,7 @@ chmod +x "$TMP/bin/gh"
 # the block also sends the result (gh-egress edit) in the same call; the stub records what would be sent
 mkdir -p "$TMP/root/scripts/lib"; cp "$PLUGIN/scripts/lib/"*.py "$TMP/root/scripts/lib/"
 cp "$PLUGIN/scripts/target-place.py" "$TMP/root/scripts/"
+cp "$PLUGIN/scripts/lib/actionability.sh" "$TMP/root/scripts/lib/"
 # the local record of a third-party issue is below the home folder (#364): never the real one
 export HOME="$TMP/home" IDD_GH_BIN="$TMP/bin/gh"; mkdir -p "$HOME"
 cat > "$TMP/root/scripts/gh-egress.sh" <<'STUB'
@@ -165,6 +166,24 @@ assert_eq "a second update gives the same body" "$AFTER<END>" "$(splice "$AFTER"
 # what is sent is exactly the spliced body
 : > "$SENT"; OUT="$(splice $'Text\n')"; OUT="${OUT%<END>}"
 assert_eq "the body sent through gh-egress is the spliced body" "$OUT" "$(cat "$SENT")"
+
+# #336: "nothing blocks" is written one way; the block does not send another one, and says how to write it
+for w_ in '- (none — closed)' '- none' '1. (none)'; do
+  : > "$SENT"
+  OUT="$(PATH="$TMP/bin:$PATH" STUB_BODY=x NUMBER=7 GITHUB_REPO=o/r CLAUDE_PLUGIN_ROOT="$TMP/root" SCRUB_LEVEL=warn NEW_STATUS="${NEW_STATUS%- (none)}$w_" bash -c "$SPLICE" 2>&1)"; RC=$?
+  case "$w_" in
+    1.*) assert_exit "a first line the gate reads as a blocker is sent as it is ('$w_')" 0 "$RC" ;;
+    *) assert_exit "a Blocking section written as '$w_' stops the splice" 1 "$RC"
+       assert_grep "…and the message says what to write ('$w_')" "write exactly '- (none)'" "$OUT"
+       assert_eq "…and nothing is sent ('$w_')" "" "$(cat "$SENT")" ;;
+  esac
+done
+: > "$SENT"; OLD_STATUS=$'Text\n\n---\n\n## Current Status\n\n**Phase**: diagnosed\n\n### Blocking\n- (none — ready for /idd-implement)'
+splice "$OLD_STATUS" > /dev/null
+assert_eq "the next write replaces an annotated value of an open issue" $'Text\n\n'"$NEW_STATUS" "$(cat "$SENT")"
+OUT="$(PATH="$TMP/bin:$PATH" STUB_BODY=x NUMBER=7 GITHUB_REPO=o/r CLAUDE_PLUGIN_ROOT="$TMP/nowhere" SCRUB_LEVEL=warn NEW_STATUS="$NEW_STATUS" bash -c "$SPLICE" 2>&1)"; RC=$?
+assert_exit "a missing helper stops the splice" 1 "$RC"
+assert_grep "…and names its path" "$TMP/nowhere/scripts/lib/actionability.sh" "$OUT"
 
 # the block refuses to write when its inputs are missing or the body cannot be read (shell state lost, #414)
 OUT="$(PATH="$TMP/bin:$PATH" STUB_BODY=x NUMBER=7 GITHUB_REPO=o/r NEW_STATUS="" bash -c "$SPLICE" 2>&1)"; RC=$?

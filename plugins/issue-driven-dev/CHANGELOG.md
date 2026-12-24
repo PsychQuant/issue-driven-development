@@ -25,6 +25,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the next programs need: another program with a limit, files, paths and JSON as in Python, and the rule for comment
   authors. Change `idd-744-spec-change-swift`.
 
+### Changed
+
+- **`/idd-update` writes "nothing blocks" one way (#336).** The actionability gate reads `### Blocking`, and earlier status
+  blocks said "no blocker" in more than 35 spellings. The section is now exactly `- (none)`, with any explanation on the next
+  line; before the body is sent, the gate's own helper checks it (`idd_blocking_written`), and a different spelling, a
+  list item under `- (none)` or an empty section is not sent. The reader is unchanged: what is already in a body is judged as
+  before and is replaced by the next update. `references/actionability-gate.md` records the decision and the rejected
+  alternative. Change `idd-336-blocking-producer-contract`.
+
 ### Fixed
 
 - **`idd-close` no longer takes "the existing tests did not have to change" for a claim of test work (#874).** An issue
