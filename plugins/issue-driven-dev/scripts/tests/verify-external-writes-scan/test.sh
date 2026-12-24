@@ -150,14 +150,14 @@ refute_grep "...and is not shown as a source" 'example.invalid' "$OUT"
 refute_grep "no marker line leaks into the output" 'EW_COMMENT_S' "$OUT"
 
 echo "── #342: a record under one issue that mentions another"
-NONE='(no audit-trail record found. That is a statement about RECORDS, not about writes: if the implementation wrote to another issue and did not record it, this scan cannot see it. Treat the blast radius as unconfirmed, not empty.)'
+NONE='(no audit-trail record found.)'
 assert_grep "the fixture uses the skill's own no-record line" "$NONE" "$MD"
 EW=$(printf '%s\n' '' \
   '--- #404 ---' '### Sister Concerns Filed' '| 1 | posted a note on #333 |' '| 2 | filed o/other#333 and #3331 |' '| 3 | see [#600](x) and #404 |' \
   '--- #333 ---' "$NONE" \
   '--- #600 ---' '### Sister Bugs Filed' '- OWN-600 row' \
   '--- #700 ---' "$NONE" \
-  '--- #800 ---' '(UNKNOWN — the comment scan for this issue FAILED. Nothing is established about' 'external writes on #800; do not read this as "none".)')
+  '--- #800 ---' '(UNKNOWN — the comment scan for this issue FAILED.)')
 OUT=$(printf '%s\n' "$EW" | awk -v refd="404 333 600 700 800" "$CROSS_PROG")
 blk() { printf '%s\n' "$OUT" | awk -v m="--- #$1 ---" '$0 == m { f = 1; next } /^--- #[0-9]+ ---$/ { f = 0 } f { print }'; }
 assert_grep "#333 gets the row recorded under #404" '[recorded under #404] | 1 | posted a note on #333 |' "$(blk 333)"

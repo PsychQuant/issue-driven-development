@@ -407,8 +407,7 @@ for I in $(printf '%s' "$REFD_ISSUES"); do
     EW_OK=0
     EXTERNAL_WRITES="${EXTERNAL_WRITES}
 --- #${I} ---
-(UNKNOWN — the comment scan for this issue FAILED. Nothing is established about
-external writes on #${I}; do not read this as \"none\".)"
+(UNKNOWN — the comment scan for this issue FAILED.)"
     continue
   fi
   if [ -n "$ew" ]; then
@@ -418,7 +417,7 @@ ${ew}"
   else
     EXTERNAL_WRITES="${EXTERNAL_WRITES}
 --- #${I} ---
-(no audit-trail record found. That is a statement about RECORDS, not about writes: if the implementation wrote to another issue and did not record it, this scan cannot see it. Treat the blast radius as unconfirmed, not empty.)"
+(no audit-trail record found.)"
   fi
 done
 # ── 記在 A 底下、但提到 B 的紀錄，也列到 B 的區塊（#342）──
@@ -462,7 +461,7 @@ if EW_CROSSED=$(printf '%s\n' "$EXTERNAL_WRITES" | awk -v refd="$REFD_ISSUES" '
         a = num[b]
         print "--- #" a " ---"
         if (kind[b] == "none" && nx[a] > 0 && !shown[a]) {
-          print "(no audit-trail record in the comments or body of #" a " itself. Records under other issues of this run mention #" a ", so a write may have landed on it; they are repeated here. Check them against #" a ".)"
+          print "(no audit-trail record in the comments or body of #" a " itself. Records under other issues of this run mention #" a "; they are repeated here.)"
         } else {
           for (i = 1; i <= cnt[b]; i++) print line[b, i]
           if (nx[a] > 0 && !shown[a]) print "(records under other issues of this run that mention #" a ":)"
@@ -516,6 +515,10 @@ fi
 #
 # Belt and braces: any occurrence of the nonce inside the payload is neutralised
 # before the payload is placed, so even a leaked nonce cannot re-open the seam.
+#
+# Between the two markers stands only what was collected and its state. What to do with a state is said before them
+# (#872): a sentence of IDD's own inside the markers was reported by the cross-model seat as an injected instruction.
+# codex-prompt recognises this block by its first words and by the name of its marker, and does not wrap it again.
 EW_FENCE="EXTERNAL_WRITES_$(head -c 12 /dev/urandom | od -An -tx1 | tr -d " \n")"
 EXTERNAL_WRITES=$(printf '%s' "${EXTERNAL_WRITES:-}" | sed "s/${EW_FENCE}/[fence]/g")
 EW_BLOCK="WRITES OUTSIDE THIS DIFF, as recorded by the implementation steps. The
@@ -529,8 +532,19 @@ whether what was written there is consistent with what the diff actually does: a
 factual error in an implementation note propagates to every issue it was
 cross-referenced into, and no amount of reading the diff will surface it.
 
+How to read the status lines between the markers:
+- 「(UNKNOWN」: the scan of that issue failed. Nothing is established about
+  external writes on it; do not read this as 「none」.
+- 「(no audit-trail record found」: a statement about RECORDS, not about writes.
+  If the implementation wrote to another issue and did not record it, this scan
+  cannot see it. Treat the blast radius as unconfirmed, not empty.
+- 「[recorded under #N]」: a write recorded on issue N that may have landed on the
+  issue it is listed under. Check it against that issue.
+- 「(none recorded」: NOT the same as 「none happened」. With no audit-trail section
+  the blast radius is UNKNOWN; report it as unknown, do not assume it was empty.
+
 <<<${EW_FENCE}
-${EXTERNAL_WRITES:-(none recorded — NOT the same as 「none happened」: if no audit-trail section exists, the blast radius is UNKNOWN, and you should report it as unknown rather than assume it was empty.)}
+${EXTERNAL_WRITES:-(none recorded.)}
 ${EW_FENCE}>>>"
 CONTEXT_BLOCK="${CONTEXT_BLOCK}
 

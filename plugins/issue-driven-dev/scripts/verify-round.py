@@ -329,6 +329,35 @@ def fenced(label, text):
     return f"{GUARD.format(f=token)}\n<<<{token}\n{text.replace(token, '[fence]')}\n{token}>>>"
 
 
+# How the files the reviewers read begin, and the name of their marker, as the step that writes each of them leaves them:
+# `context` and `history` below, and the external-writes and spec blocks of skills/idd-verify/SKILL.md.
+WRITTEN = {"ISSUE": ("ISSUE #", "ISSUE"), "SETTLED": ("EARLIER ROUNDS of this review", "SETTLED"),
+           "EXTERNAL": ("WRITES OUTSIDE THIS DIFF, as recorded", "EXTERNAL_WRITES"), "SPEC": ("SPEC CONTEXT", "SPEC_DATA")}
+NO_ISSUE = "(This review has no issue.)"
+NO_DATA_RE = re.compile(re.escape(NO_ISSUE) + r"|SPEC CONTEXT: not used under the [A-Za-z0-9_-]+ profile\.")
+AFTER_RE = re.compile("|".join(["", r"ISSUE #[0-9]+:", re.escape(GUARD).replace(re.escape("{f}"), "ISSUE_[0-9a-f]{24}"),
+                                re.escape(STATUS_KEPT), re.escape(STATUS_NOTE).replace(re.escape("{phase}"), r"(?: \(phase: [a-z -]+\))?")]))
+
+
+def as_written(label, text):
+    """Whether `text` already is as the step that writes it leaves it (#872): it begins with that step's words, all its data
+    is between that step's markers, and nothing but IDD's own lines follows a marker. Then it is not marked again: IDD's
+    explanation of the inner markers would be data of the outer ones, and a reviewer reports it as an injected instruction.
+    Anything else is not told apart from data, and is marked by the caller."""
+    if NO_DATA_RE.fullmatch(text):
+        return True
+    begins, name = WRITTEN[label]
+    token, seen = None, False
+    for line in text.split("\n"):
+        if token:
+            token = None if line == token + ">>>" else token
+        elif re.fullmatch(rf"<<<{name}_[0-9a-f]{{24}}", line):
+            token, seen = line[3:], True
+        elif seen and not AFTER_RE.fullmatch(line):
+            return False
+    return seen and token is None and text.startswith(begins)
+
+
 def requirements_part(body):
     """The body without the block idd-update maintains. Where its end cannot be told, the body stays whole: a reviewer
     never gets less than the requirements."""
@@ -367,7 +396,7 @@ def cmd_context(a):
             raise Fail(2, f"issue_{n}.json is not an issue with a title and a body")
         kept, note = requirements_part(body)
         parts.append("\n".join([f"ISSUE #{n}:", fenced("ISSUE", f"{title}\n\n{kept}")] + ([note] if note else [])))
-    write(os.path.join(d, "context.md"), ("\n\n".join(parts) or "(This review has no issue.)") + "\n")
+    write(os.path.join(d, "context.md"), ("\n\n".join(parts) or NO_ISSUE) + "\n")
     print(os.path.join(d, "context.md"))
 
 
@@ -468,7 +497,7 @@ def cmd_codex_prompt(a):
             text = read(os.path.join(d, name), title).strip()
         except Fail:
             text = ""
-        out += [f"## {title}", fenced(label, text) if text
+        out += [f"## {title}", (text if as_written(label, text) else fenced(label, text)) if text
                 else f"UNAVAILABLE: {missing} could not be read. Report this as UNKNOWN; it does not mean there is nothing."]
     out += ["## THE DIFF UNDER REVIEW", fenced("DIFF", diff) if diff.strip() else "(the diff is empty)"]
     write(os.path.join(d, "codex-prompt.md"), "\n\n".join(out) + "\n")

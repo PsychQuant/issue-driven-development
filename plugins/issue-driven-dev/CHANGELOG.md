@@ -52,6 +52,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   now "cannot tell", as for every probe without an answer in time, and a call that cannot be ended is waited for five more
   seconds at most. A folder of the probe that cannot be removed is no error either; it is left. Changes
   `idd-877-codexprobe-killpg`, `idd-877-fix1` and `idd-877-fix2`.
+- **The cross-model seat no longer reports IDD's own sentences as an injected instruction (#872).** `verify-round.py
+  codex-prompt` put a second pair of markers around files that already had one, so the explanation of the inner pair was
+  data of the outer one. A file that is as the step that writes it leaves it is now taken as it stands; anything else is
+  marked as before. In the record of writes outside the diff, only what was found and its state stand between the
+  markers; how to read a state is said before them, for every seat. Change `idd-872-single-fence`.
 
 ## [7.1.0] - 2026-12-23
 
