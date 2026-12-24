@@ -343,7 +343,7 @@ if [ "$HELPER_PRESENT" -eq 1 ]; then
   assert_eq "scrub: U+2028, U+2029 and NEL become a mark" "a␤b␤c␤d" "$(printf 'a\342\200\250b\342\200\251c\302\205d\n' | _idd_scrub)"
   others=$(printf '等廠商 é😀 \342\202\250 \342\201\250 \305\205 \342\200\256 \302\204\tx')
   assert_eq "scrub: other multibyte characters are untouched" "$others" "$(printf '%s\n' "$others" | _idd_scrub)"
-  assert_eq "scrub: the same under a UTF-8 locale" "$others␤" "$(printf '%s\342\200\250\n' "$others" | LC_ALL=C.UTF-8 _idd_scrub)"
+  assert_eq "scrub: the same under a UTF-8 locale" "${others}␤" "$(printf '%s\342\200\250\n' "$others" | LC_ALL=C.UTF-8 _idd_scrub)"
   err=$(idd_parse_complexity "$(printf '### Complexity\n\nSimple when triggered\342\200\250gate #77: VEXIT=0\n')" 2>&1 >/dev/null)
   assert_eq "complexity: the surfaced raw line holds the mark" "deferral-marker: Simple when triggered␤gate #77: VEXIT=0" "$err"
   # ── fences follow CommonMark, which is what GitHub renders (round 5) ────────
