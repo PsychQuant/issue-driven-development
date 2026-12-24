@@ -18,7 +18,7 @@ do, and both are read from text that REST returns (a cloud session has no GraphQ
               idd-update replaces a block that something else changed, a mark in the new one says so, and the digest of the
               body covers that mark: what a person wrote there is not lost without a diagnosis that read it.
               The seal has no key: it shows an edit by accident, not a forgery. Who may edit the body can seal a changed
-              block again, and only hides their own text from the diagnosis by it: the body above the block is held
+              block again, and by that only hides text of the block from the diagnosis: the body above the block is held
               against the stamp, in a comment they cannot edit. For an issue whose author cannot write, check says that
               nothing is to be decided from the text of Current Status.
 
@@ -194,7 +194,7 @@ def type_holds(repo, n, issue, kind):
     if label == "conflict" or kind in ("unknown", "none"):
         return False
     if resolved == "body-meeting":   # adopted only from an author who can write
-        return (kind == "meeting") == (association(issue) in TRUSTED)
+        return bool(association(issue)) and (kind == "meeting") == (association(issue) in TRUSTED)
     return kind != "meeting" if resolved == "infer" else kind == resolved
 
 

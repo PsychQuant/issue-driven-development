@@ -169,6 +169,7 @@ SAYS_MEETING="$(swap "$ORIGINAL" 'Type\nbug' 'Type\nmeeting')"
 diagnosed "$SAYS_MEETING" "$MEET"; is "the body says meeting, and its author can write" 0 unchanged
 issue_is '{"author_association": "NONE"}'; is "… and cannot" 1 type-differs
 diagnosed "$SAYS_MEETING"; issue_is '{"author_association": "NONE"}'; is "… and was diagnosed as a bug" 0 unchanged
+issue_is '{"author_association": null}'; is "… and who its author is cannot be told" 1 type-differs
 NO_TYPE=$'## Problem\n\nThe login crashes.'; diagnosed "$NO_TYPE"; is "no signal, a bug" 0 unchanged
 diagnosed "$NO_TYPE" "$MEET"; is "no signal, a meeting" 1 type-differs
 diagnosed "" "$(swap "$REPORT" '### Type\nbug\n\n' '')"; is "a Diagnosis without a type" 1 type-differs
