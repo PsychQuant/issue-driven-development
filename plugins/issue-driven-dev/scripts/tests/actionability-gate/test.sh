@@ -1498,10 +1498,15 @@ STUB
 printf '#!/usr/bin/env bash\necho "sleep $*" >> "$DG_LOG.sleep"\n' > "$DG_DIR/bin/sleep"
 chmod +x "$DG_DIR/bin/gh" "$DG_DIR/bin/sleep"
 DG_PLAIN='{"labels":[],"body":"no type here"}'
-dg_run() {   # $1 = issue number, $2 = what the author lookups answer, $3 = the issue as JSON (default: no type declared)
-  : > "$DG_LOG"; : > "$DG_LOG.sleep"
-  ( export NUMBER="$1" GITHUB_REPO=o/r DGA="$2" DG_ISSUE="${3-$DG_PLAIN}" DG_LOG CLAUDE_PLUGIN_ROOT="$ROOT/plugins/issue-driven-dev" PATH="$DG_DIR/bin:$PATH"
-    bash -c "$DG_SRC" 2>&1 )
+dg_exec() {   # $1 = the block, $2 = what the author lookups answer, $3 = the issue as JSON (default: no type declared)
+  : > "$DG_LOG"; : > "$DG_LOG.sleep"   # in a shell that knows neither NUMBER nor GITHUB_REPO, as a new Bash call does (#414)
+  ( unset NUMBER GITHUB_REPO; export DGA="$2" DG_ISSUE="${3-$DG_PLAIN}" DG_LOG CLAUDE_PLUGIN_ROOT="$ROOT/plugins/issue-driven-dev" PATH="$DG_DIR/bin:$PATH"
+    bash -c "$1" 2>&1 )
+}
+dg_run() {   # $1 = issue number, put in place of the block's placeholder; $2 and $3 as for dg_exec
+  local src="$DG_SRC" n="<N>" repo="<OWNER/REPO>" num="$1" name="o/r"
+  src="${src//$n/$num}"; src="${src//$repo/$name}"; shift
+  dg_exec "$src" "$@"
 }
 # spectra-scenario: meeting-issue-type / an outside author's body declaration is not adopted
 for a_ in OWNER MEMBER COLLABORATOR; do
@@ -1545,10 +1550,17 @@ assert_grep "idd-all (#397): Phase 2 knows the stop of idd-diagnose" 'Diagnose s
 assert_grep "idd-all (#397): ... ends the run and does not route on an older Diagnosis" '不跑下面的 gate，也不讀 issue 上原有的 Diagnosis' "$IA_P2"
 assert_true "idd-all (#397): ... and says so before the gate block" \
   "[ \"\$(printf '%s\n' \"\$IA_P2\" | grep -n -m1 'Diagnose stopped:' | cut -d: -f1)\" -lt \"\$(printf '%s\n' \"\$IA_P2\" | grep -n -m1 'idd_actionability_verdict' | cut -d: -f1)\" ]"
-out=$( NUMBER='7/../x' GITHUB_REPO=o/r bash -c 'gh() { echo GH-CALLED; echo OWNER; }'$'\n'"$DG_SRC" 2>&1 ); rc=$?
-assert_eq "idd-diagnose (run): a non-numeric issue number does not stop diagnosis (r6 #18)" "0" "$rc"
-assert_grep "idd-diagnose (run): ... it is not trusted" 'BODY_MEETING_TRUSTED=no' "$out"
-refute_grep "idd-diagnose (run): ... and no gh call is made" 'GH-CALLED' "$out"
+# A value that was not filled in is not a lookup that found no author (#397): the block says which of the two it is, asks
+# GitHub nothing and does not print the line that ends the run of a meeting issue. NUMBER='<N>' is what the skill has.
+for v_ in placeholder '7/../x'; do
+  if [ "$v_" = placeholder ]; then out=$(dg_exec "$DG_SRC" "FAIL FAIL" "$MB_"); rc=$?; else out=$(dg_run "$v_" "FAIL FAIL" "$MB_"); rc=$?; fi
+  assert_eq "idd-diagnose (run, #397): the issue number is $v_: the block stops" "1" "$rc"
+  assert_grep "idd-diagnose (run, #397): ... and says that the value is wrong" 'block-values: issue' "$out"
+  assert_eq "idd-diagnose (run, #397): ... with no author lookup" "" "$(cat "$DG_LOG")"
+  refute_grep "idd-diagnose (run, #397): ... it judges no author" 'BODY_MEETING_TRUSTED' "$out"
+  refute_grep "idd-diagnose (run, #397): ... and gives no reason that is not true" 'Diagnose stopped' "$out"
+done
+assert_output_grep "idd-diagnose (#397): the skill says that a refused value is no failed lookup" '印出 `block-values:` 開頭的行時' "$ID_"
 assert_eq "idd-diagnose (run): the trust line names its issue (r6 #22)" "#7 issue author association: OWNER → BODY_MEETING_TRUSTED=yes" "$(dg_run 7 OWNER)"
 assert_eq "idd-diagnose (run): an issue number written as #7 is still looked up (PR #398 review)" "#7 issue author association: OWNER → BODY_MEETING_TRUSTED=yes" "$(dg_run '#7' OWNER)"
 rm -rf -- "$DG_DIR"

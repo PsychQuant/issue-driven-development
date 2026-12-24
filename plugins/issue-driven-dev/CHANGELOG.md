@@ -64,8 +64,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   opened an issue whose body says `## Type: meeting`; when the lookup failed it guessed a type from the content, and an
   unattended `/idd-all` could then implement and merge it. It now asks once more, and when there is still no answer it
   stops with `Diagnose stopped: author lookup — …` and writes no Diagnosis. `/idd-all` ends the run of that issue there and
-  does not route on an older Diagnosis. Issues that do not declare a meeting are diagnosed as before. Change
-  `idd-397-author-lookup-fails-stops-diagnose`.
+  does not route on an older Diagnosis. The block of the lookup carries the issue number and the repository itself, so a
+  value that was not filled in is reported as that and not as an author who could not be found. Issues that do not declare
+  a meeting are diagnosed as before. Change `idd-397-author-lookup-fails-stops-diagnose`.
 - **`/idd-implement #a #b #c` asks the actionability gate about every issue, not only the first (#340).** A parked or blocked
   issue further down the list got a place on the shared branch and an Implementation Plan. The gate now judges the whole
   list before the tree-lock, the branch and any comment, prints every verdict, and starts nothing when one issue is

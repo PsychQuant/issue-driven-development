@@ -201,20 +201,19 @@ IDD type label 是封閉列舉：只有下表七個名稱是 type label，不得
 
 **本文 meeting 的採信條件（#383 verify r5）**：`### Type` 寫 `meeting` 會讓 actionability gate 不評 Complexity 訊號，而 Diagnosis 是以維護者帳號貼出、通過作者過濾的。若照抄外部作者在本文寫的 `## Type: meeting`，作者改本文之後下一次 `/idd-all`（它每次都重跑本 skill）就能關掉 Complexity 訊號。所以本文的 `meeting` 只採信 issue 作者的 `author_association` 是 `OWNER`／`MEMBER`／`COLLABORATOR`（與受信任 Diagnosis 的過濾同一組）。type label 照舊信任：手動加 label 需要 triage 以上權限；issue form、template 或 workflow 自動加的 label 則是維護者事先設定的，等同維護者的意思。這條規則是本 skill 對模型的指示，不是程式強制。
 
-**查不到作者身分時停下（#397）**：一次 API 失敗若改由內容推斷 type，可能得到 code 的 Complexity tier，unattended `/idd-all` 就會把維護者的會議 issue 照 code 流程 implement。所以查詢失敗（或回答裡沒有這個欄位）時隔兩秒再查一次，只再一次；仍然查不到，而本文宣告 meeting、沒有 type label 蓋過它（`RESOLVED=body-meeting`）時，區塊印出 `Diagnose stopped: author lookup — …` 並以 1 結束。這時**停止本 skill**：不貼 Diagnosis、不跑後面任何一步（包含 phase 更新），回報的最後一行就是那一行；batch 模式把這一張標 `aborted`，繼續下一張。attended 與 unattended 都一樣，不提問。本文沒有宣告 meeting 的 issue 用不到這個結果，照常診斷。區塊連 issue 都讀不到、印出 `type signals: unavailable` 時由你判斷：前面的 Type 訊號區塊印過 `RESOLVED=body-meeting`，或你讀到的本文 `## Type` 是 `meeting` 而沒有 type label，就照同樣的方式停下，自己印那一行。
+**查不到作者身分時停下（#397）**：一次 API 失敗若改由內容推斷 type，可能得到 code 的 Complexity tier，unattended `/idd-all` 就會把維護者的會議 issue 照 code 流程 implement。所以查詢失敗（或回答裡沒有這個欄位）時隔兩秒再查一次，只再一次；仍然查不到，而本文宣告 meeting、沒有 type label 蓋過它（`RESOLVED=body-meeting`）時，區塊印出 `Diagnose stopped: author lookup — …` 並以 1 結束。這時**停止本 skill**：不貼 Diagnosis、不跑後面任何一步（包含 phase 更新），回報的最後一行就是那一行；batch 模式把這一張標 `aborted`，繼續下一張。attended 與 unattended 都一樣，不提問。本文沒有宣告 meeting 的 issue 用不到這個結果，照常診斷。區塊連 issue 都讀不到、印出 `type signals: unavailable` 時由你判斷：前面的 Type 訊號區塊印過 `RESOLVED=body-meeting`，或你讀到的本文 `## Type` 是 `meeting` 而沒有 type label，就照同樣的方式停下，自己印那一行。印出 `block-values:` 開頭的行時，是區塊裡的 issue 號或 repo 沒有換成這次的值，還沒有查過作者：填好再跑這個區塊，不要因此停止診斷，也不要印 `Diagnose stopped:`。
 
 ```bash
-# issue 號進 REST path 前先驗型；不是數字就不查、視同不受信任——不中止 diagnose（r6 #18：只有本文宣告 meeting 時才用得到這個結果）
-# 先剝掉開頭的 `#`（`/idd-diagnose #7` 的寫法），否則維護者本文的 meeting 會被當成不受信任（PR #398 review）
+NUMBER='<N>'; GITHUB_REPO='<OWNER/REPO>'   # 區塊自己帶值（#414）：換成這次的 issue 號與 repo，保留單引號
+# 值沒有換掉或不是 issue 號時停在這裡、什麼都不查，才不會把「沒填值」當成「查不到作者」（#397）
+# 先剝掉開頭的 `#`（`/idd-diagnose #7` 的寫法），那也是有效的 issue 號（PR #398 review）
 ISSUE_AUTHOR_ASSOC=""; ISSUE_NUM="${NUMBER#\#}"
-case "$ISSUE_NUM" in
-  ''|*[!0-9]*) ;;
-  *) for LOOKUP in 1 2; do   # #397: 失敗或沒有這個欄位時再查一次，只再一次
-       ISSUE_AUTHOR_ASSOC=$(gh api "repos/$GITHUB_REPO/issues/$ISSUE_NUM" --jq '.author_association // ""' 2>/dev/null) || ISSUE_AUTHOR_ASSOC=""
-       if [ -n "$ISSUE_AUTHOR_ASSOC" ]; then break; fi
-       if [ "$LOOKUP" = 1 ]; then sleep 2; fi
-     done ;;
-esac
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$ISSUE_NUM" repo="$GITHUB_REPO" || exit 1
+for LOOKUP in 1 2; do   # #397: 失敗或沒有這個欄位時再查一次，只再一次
+  ISSUE_AUTHOR_ASSOC=$(gh api "repos/$GITHUB_REPO/issues/$ISSUE_NUM" --jq '.author_association // ""' 2>/dev/null) || ISSUE_AUTHOR_ASSOC=""
+  if [ -n "$ISSUE_AUTHOR_ASSOC" ]; then break; fi
+  if [ "$LOOKUP" = 1 ]; then sleep 2; fi
+done
 case "$ISSUE_AUTHOR_ASSOC" in OWNER|MEMBER|COLLABORATOR) BODY_MEETING_TRUSTED=yes ;; *) BODY_MEETING_TRUSTED=no ;; esac
 # 行首帶 issue 號：batch 模式逐張跑時，不得把上一張的判定套到下一張（r6 #22）
 printf '#%s issue author association: %s → BODY_MEETING_TRUSTED=%s\n' "$ISSUE_NUM" "${ISSUE_AUTHOR_ASSOC:-unknown}" "$BODY_MEETING_TRUSTED"
