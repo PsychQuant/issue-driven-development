@@ -46,6 +46,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and corrects nothing when that has no answer (a worktree of a bare repository, for one). `restore` also finds what
   earlier versions left in a linked worktree, and leaves out what is there but is not its own. Known limit: in a
   submodule inside a linked worktree of the superproject the text is kept in that checkout. Change `idd-875-archive-main-working-tree`.
+- **`/idd-all` no longer stops at the configuration file the CI gate told you to write (#904).** In a repository that does
+  not ignore `.claude/.idd/`, writing `ci.command` into `.claude/.idd/local.json` made the next PR-mode run stop at "PR
+  mode needs a clean working tree". That check, and the warning after a meeting run that foretells it, now leave out an
+  **untracked** `.claude/.idd/local.json`. One that git tracks and that was changed, or that was added to the index, still
+  stops the run. Change `idd-904-own-config-not-dirty`.
 - **A probe of the cross-model seat that runs out of time no longer stops the run (#877).** When `codex-call` ended by
   itself in the moment its time was up, macOS refused the signal that ends it and `close-stage.py init` failed with
   `PermissionError`, so `/idd-all` stopped before it had begun; `verify-round.py probe` failed the same way. The answer is

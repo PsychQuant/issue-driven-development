@@ -395,6 +395,24 @@ git checkout -q main; git push -q origin "$(git commit-tree -p main -m other 'ma
 git fetch -q origin; step 'PR-mode-only preconditions' 'RESUME_BRANCH=idd/7-earlier'
 assert_exit "… one that went another way on origin: stops" 1 "$RC"; assert_grep "… saying so" "have different commits" "$OUT"
 
+# spectra-scenario: idd-pr-hitl-modes / The user has just configured the local CI gate / what the clean check of the branch setup counts
+# #904: the CI gate tells the user to write .claude/.idd/local.json and takes only an untracked one, so that file is no reason to stop
+echo "cloud-session: the user's own IDD configuration and the clean check (#904)"
+cleancheck() { # name, the exit code wanted, shell code that makes the tree → runs the branch setup
+  new "clean-$1"; : > .git/info/exclude; rm -rf .claude; mkdir -p .claude/.idd; eval "$3"; tuple PR attended ""; step 'PR-mode-only preconditions'
+  assert_exit "$1: exit $2" "$2" "$RC"
+  if [ "$2" = 0 ]; then assert_eq "… on the branch of the issue" idd/7-fix-the-login-crash "$(git branch --show-current)"
+  else assert_eq "… and no branch was made" main "$(git branch --show-current)"; assert_grep "… because of the changes" "PR mode needs a clean working tree" "$OUT"; fi; }
+LJ=.claude/.idd/local.json
+cleancheck "only an untracked local.json" 0 'echo "{}" > $LJ'
+assert_eq "… the file is still there, and still untracked" "?? $LJ" "$(git status --porcelain --untracked-files=all)"
+cleancheck "one in a folder of the repository" 0 'mkdir -p "pkg é/.claude/.idd"; echo "{}" > "pkg é/$LJ"'
+cleancheck "a local.json and another untracked file" 1 'echo "{}" > $LJ; echo x > note.txt'
+cleancheck "a tracked local.json that was changed" 1 'echo "{}" > $LJ; git add -f $LJ; git commit -q -m c; git push -q origin main 2>/dev/null; echo "{ }" > $LJ'
+cleancheck "a local.json in the index" 1 'echo "{}" > $LJ; git add -f $LJ'
+cleancheck "another file of IDD in that folder" 1 'echo "{}" > $LJ.example'
+cleancheck "a file whose name only ends the same" 1 'mkdir x.claude x.claude/.idd; echo "{}" > x$LJ'
+
 # an issue number that is a pull request's
 expr="$(grep -o "if .pull_request then \"pull request\" else .state end" "$ALL" | head -1)"
 assert_eq "Step 0.4: an issue answers its state, a pull request says so" "open|pull request" \
@@ -430,6 +448,13 @@ stopcase "Phase 4.5, the gate cannot run" 'GATE_RECORD=' cierror
 stopcase "Phase 5, the issue became a meeting" 'PRC_DIR=' meeting
 stopcase "Phase 5, the comments cannot be read" 'PRC_DIR=' comments
 stopcase "the meeting unwind, with its manifest commit" 'UW_TYPE=' unwind
+# #904: the unwind warns of what the clean check of the next run stops at, and of nothing else
+unwindleft() { # shell code that makes the tree → runs the unwind of a meeting on its empty branch
+  DIAG_WAS="$DIAG"; DIAG="$MEETING"; new "left-$1"; DIAG="$DIAG_WAS"; : > .git/info/exclude; git checkout -q -b idd/7-x; eval "$2"
+  tuple PR attended idd/7-x; step 'UW_TYPE='; assert_eq "the unwind, $1: back on main" "0 main" "$RC $(git branch --show-current)"; }
+unwindleft "only an untracked local.json" :; refute_grep "… says nothing about it" "not clean" "$OUT"
+unwindleft "another untracked file" 'echo x > note.txt'; assert_grep "… warns" "not clean after the meeting unwind" "$OUT"
+assert_grep "… naming the file" "?? note.txt" "$OUT"; refute_grep "… and not local.json" "local.json" "$OUT"
 assert_eq "… and the clone is back on main" main "$(git branch --show-current)"
 new notconf; git checkout -q -b idd/7-x; rm .claude/.idd/local.json; tuple PR unattended idd/7-x; step 'GATE_RECORD='
 assert_grep "Phase 4.5, local, not configured: as before" "go to Phase 6" "$OUT"

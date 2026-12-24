@@ -126,7 +126,7 @@ Example: issue #42 titled "Fix login button race condition" → `idd/42-fix-logi
 ### Branch creation
 
 Pre-conditions:
-- Working tree clean (`git status --porcelain` empty)
+- Working tree clean (`git status --porcelain` empty). `/idd-all` leaves two things of IDD out: `.claude/.idd/state/`, and a `.claude/.idd/local.json` that git does not track (#904)
 - On default branch (`gh repo view --json defaultBranchRef -q .defaultBranchRef.name`)
 
 If branch already exists:

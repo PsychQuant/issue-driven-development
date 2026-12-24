@@ -894,8 +894,11 @@ if [ "$PATH_AXIS" = "PR" ]; then
     fi
   fi
   # PR-mode-only preconditions
-  # IDD's own state does not count: a .gitignore of the repository can show it whatever info/exclude says (#404)
-  if [ -n "$(git -C "$CWD" status --porcelain --untracked-files=all -- ':(top)' ':(top,exclude,glob)**/.claude/.idd/state/**')" ]; then
+  # IDD's own state does not count: a .gitignore of the repository can show it whatever info/exclude says (#404).
+  # Neither does an untracked .claude/.idd/local.json (`?? `): the CI gate asks for that file and takes no tracked one
+  # (#904). One that git tracks, or that was added to the index, counts like any other file.
+  if git -C "$CWD" status --porcelain --untracked-files=all -- ':(top)' ':(top,exclude,glob)**/.claude/.idd/state/**' \
+      | grep -qvE '^\?\? "?(.*/)?\.claude/\.idd/local\.json"?$'; then
     echo "Uncommitted changes detected in $CWD. PR mode needs a clean working tree."
     git -C "$CWD" status --short
     abort "Run 'git -C $CWD stash' or commit first, then run the same /idd-all command again, with the flags you used."
@@ -1340,7 +1343,9 @@ else
   if [ -n "$UPSTREAM" ]; then STATE="tracks $UPSTREAM"; else STATE="not pushed"; fi
   echo "→ type=meeting: back on $DEFAULT; kept $CUR ($AHEAD commit(s) not on $DEFAULT${COMMITTED:+, including the attachment manifest written by diagnose}) — $STATE. To use the manifest in a later /idd-plan or /idd-close, check that branch out; push it with a later PR, or delete it with git branch -D $CUR if it is not needed. A later PR-mode /idd-all #$N goes on with this branch (#391)"
 fi
-REST=$(git -C "$CWD" status --porcelain)
+# the same question as the clean check of Phase 0.5, so that the warning says what that check will do (#904)
+REST=$(git -C "$CWD" status --porcelain --untracked-files=all -- ':(top)' ':(top,exclude,glob)**/.claude/.idd/state/**' \
+    | grep -vE '^\?\? "?(.*/)?\.claude/\.idd/local\.json"?$') || :
 [ -z "$REST" ] || printf '⚠ working tree not clean after the meeting unwind — the next PR-mode run will stop at Phase 0.5:\n%s\n' "$REST"
 ```
 
