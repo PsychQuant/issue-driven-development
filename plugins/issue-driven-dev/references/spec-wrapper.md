@@ -169,7 +169,7 @@ Implementation Plan 留言（Plan tier 由 `idd-plan` 貼，Simple 由 `idd-impl
 |---|---|
 | `propose` | 往下 propose（下一段） |
 | `go on with <名稱>` | 不再 propose；先跑下面那段 `scrub-authors`（拿掉作者 email），再到第 4 步 |
-| `stop: …` | 停下，把那一行轉給人，不 apply。清單讀不到時先修好再跑；其餘的 `stop:` 都是開著的 change 沒有核准過的 plan 點名它（`proposed`、沒有 plan 點名它、最新的 plan 點名別的 change），要重跑 `/idd-plan`：它把 Implementation Plan 再呈現給人核准，核准後 plan 行寫上這個 change |
+| `stop: …` | 停下，把那一行轉給人，不 apply。清單讀不到時先修好再跑；其餘的 `stop:` 都是開著的 change 沒有核准過的 plan 點名它（`proposed`、沒有 plan 點名它、最新的 plan 點名別的 change），要重跑 `/idd-plan`：它先問要丟掉這個 change，還是先貼出它的內容（#497），再呈現 Implementation Plan 給人核准；貼出來看過、核准後，plan 行才寫上這個 change |
 
 沒有 → 呼叫 `Skill(skill="spectra-propose", args="<change 名稱>：<需求，取自 Diagnosis 的 Strategy>。輕量形式：不做 discuss、不寫 design。")`，並在 args 寫明：
 

@@ -158,7 +158,7 @@ printf 'raw<<<\n'; printf '%s\n%s\n' "${COMPLEXITY_ERR:-}" "${BLOCK_LINE:-}" | s
 
 依 Strategy 起草詳細的 Implementation Plan。**比 idd-implement Step 2 的 plan 更詳盡**，因為這份 plan 是要過 user 在 plan mode UI 審查的，是 deliberation tier 的核心 artifact。
 
-> **code issue 先寫規格（#480，非 meeting）**：照 [`references/spec-wrapper.md`](../../references/spec-wrapper.md) 第 1、2 步：先跑 preflight（停下的情況照契約；回 `init-openspec` 時本 skill 不建規格目錄，也不跑下面的查詢，直接取新名；目錄留給 `idd-implement` 在 issue 的 branch 上建，#503），再決定這張 issue 留下什麼。本 skill 不 propose，plan mode 核准的是這份 Implementation Plan；核准後由 `idd-implement` 照契約第 3 到 6 步用輕量形式 propose、apply、收尾，與 Simple tier 相同（2026-11-11 決定；在 plan mode 核准 Spectra 的 proposal 本身另案處理，#497）。要寫規格時，下面的 Implementation Plan 加一行 `**Spec plan**: proposed (change idd-<N>-<slug>)`（進 plan mode 之前貼；核准後改成 `change <名稱>`，見 Step 5），`### Files & Changes` 照常列要改的檔案；plan 行的 change 名稱由這段說明下面的 bash 區塊決定，它印一行 `→ idd-plan change lookup: …`：印出名稱（這張 issue 有開著的 change，上次核准後 propose 到一半中斷）就寫那個名稱，不另取名；印 `new` 就取新名 `idd-<N>-<slug>`；印 `stop: …` 就停下，把那一行轉給人，不貼 plan。宣告 `no behaviour change` 或 `third-party clone` 時，照下面原本的寫法，並加一行 `**Spec plan**: no behaviour change (<a|b|c|d>)` 或 `**Spec plan**: third-party clone`；preflight 回 `declined` 時寫 `**Spec plan**: declined by the repository owner`。
+> **code issue 先寫規格（#480，非 meeting）**：照 [`references/spec-wrapper.md`](../../references/spec-wrapper.md) 第 1、2 步：先跑 preflight（停下的情況照契約；回 `init-openspec` 時本 skill 不建規格目錄，也不跑下面的查詢，直接取新名；目錄留給 `idd-implement` 在 issue 的 branch 上建，#503），再決定這張 issue 留下什麼。本 skill 不 propose，plan mode 核准的是這份 Implementation Plan；核准後由 `idd-implement` 照契約第 3 到 6 步用輕量形式 propose、apply、收尾，與 Simple tier 相同（2026-11-11 決定；上次中斷留下的 change 例外：先問，貼出來看過才沿用，#497）。要寫規格時，下面的 Implementation Plan 加一行 `**Spec plan**: proposed (change idd-<N>-<slug>)`（進 plan mode 之前貼；核准後改成 `change <名稱>`，見 Step 5），`### Files & Changes` 照常列要改的檔案；plan 行的 change 名稱由這段說明下面的 bash 區塊決定，它印一行 `→ idd-plan change lookup: …`：印出名稱（這張 issue 有開著的 change，上次核准後 propose 到一半中斷）就停下來問，照下面〈開著的 change 先問〉，不直接寫進 plan；印 `new` 就取新名 `idd-<N>-<slug>`；印 `stop: …` 就停下，把那一行轉給人，不貼 plan。宣告 `no behaviour change` 或 `third-party clone` 時，照下面原本的寫法，並加一行 `**Spec plan**: no behaviour change (<a|b|c|d>)` 或 `**Spec plan**: third-party clone`；preflight 回 `declined` 時寫 `**Spec plan**: declined by the repository owner`。
 
 要寫規格時先跑這一段（宣告豁免時不跑）。`NUMBER` 要在同一次 Bash 呼叫裡設成這張 issue 的號碼，每次呼叫都是新的 shell：
 
@@ -174,6 +174,42 @@ printf '→ idd-plan change lookup: %s\n' "$PLAN_LOOKUP"
 ```
 
 查詢與契約第 3 步用同一個指令（`spec-change.py open-change`，#500），本 skill 不跑契約在那之後的 plan 檢查。issue 號（`NUMBER`）沒設、是空字串、以 0 開頭或不是十進位數字，清單讀不到、不是 JSON 或形狀不對時，指令回 `error`、不查清單，區塊印 `stop:`，不把開著的 change 讀成沒有（#499）。同時有兩個以上 `idd-<N>-` change 時也回 `error`、列出它們，區塊印 `stop:`（#496）：留一個，其他封存或刪掉之後再跑。
+
+**開著的 change 先問（#497）**：查詢印出名稱時，那個 change 的 proposal 與規格修改還沒有人看過，不能核准了 plan 就直接 apply。用 AskUserQuestion 問一次，選項是封閉列舉，只有這兩個，不得依性質相似類推：
+
+- **丟掉它，核准計畫後重新 propose**：說明寫明 change 會搬進 `.git` 裡留一份；已經 commit 過的，會在目前的 branch 加一個移除它的 commit；已經 commit 的程式不動。
+- **先把內容貼到 issue 上看**：說明寫明會貼出它的 proposal、規格修改與 tasks，核准 plan 就是連同它們一起核准。
+
+問不到人、沒有回答、或人兩個都不選 → 以 Aborted 結束：不貼 plan、不進 plan mode、change 原封不動；還沒有貼 plan，所以不貼 `## Plan Aborted` 留言。
+
+選丟掉就跑這一段：
+
+```bash
+NUMBER='<N>'; CWD='<CWD>'
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" dir="$CWD" || exit 1
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/leftover-change.py" discard --cwd "$CWD" --issue "$NUMBER"
+```
+
+印 `"status": "ok"` 就告訴使用者留的那一份在哪裡（`kept`）、有沒有 commit（`commit`、`branch`），再跑一次上面的查詢：印 `new` 才往下，取新名 `idd-<N>-<slug>`。其他結果就停下，把 `reason` 轉給人。
+
+選先看就跑這一段：
+
+```bash
+NUMBER='<N>'; CWD='<CWD>'
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" dir="$CWD" || exit 1
+SHOWN=$(mktemp -d) && python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/leftover-change.py" show --cwd "$CWD" --issue "$NUMBER" --out "$SHOWN/open-change.md"
+```
+
+印 `"status": "ok"` 時，用 Read 讀 `out` 那個檔做隱私自審，然後貼出去（`'<FILE>'` 是 `out` 的路徑）：
+
+```bash
+NUMBER='<N>'; GITHUB_REPO='<OWNER/REPO>'; SHOWN_FILE='<FILE>'; SCRUB_LEVEL='<SCRUB>'
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" repo="$GITHUB_REPO" file="$SHOWN_FILE" scrub="$SCRUB_LEVEL" || exit 1
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" comment "$NUMBER" --repo "$GITHUB_REPO" --body-file "$SHOWN_FILE" --scrub-attested "$SCRUB_LEVEL" \
+  || { echo "✗ open change 的內容沒有貼出（gh-egress 結束碼 $?）：停在這裡，不進 Plan Mode" >&2; exit 1; }
+```
+
+貼出之後 plan 行寫 `**Spec plan**: proposed (change <那個名稱>)`，plan 裡附上那則留言的連結；Step 4 呈現的 plan 後面附上同一份內容。內容要改、或看過之後決定丟掉：以 Aborted 結束，重跑本 skill 選丟掉。`"status": "stop"`（例如內容超過一則留言的長度）或沒有貼成功就停下，把 `reason` 轉給人，不把名稱寫進 plan。
 
 **方向在哪裡定案（#443，非 meeting）**：superpowers 要求進 plan mode 之前先 brainstorm，已經做過就不必。IDD 的 Diagnosis 就是做這件事的地方，所以 Implementation Plan 要有剛好一行 `Brainstorm:` 記下來，貼留言時就寫好，在 `EnterPlanMode` 之前。先判斷是哪一種（封閉列舉，不得依性質相似類推第四種）：
 
@@ -313,6 +349,7 @@ python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/target-place.py" sweep --repo '<owner/
 
 (貼上 Step 2 起草的完整 Implementation Plan markdown)
 
+(沿用開著的 change 時：接著附上 Step 2 貼出的 `## Open change` 全文，核准包含它，#497)
 
 ---
 

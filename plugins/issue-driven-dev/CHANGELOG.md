@@ -30,6 +30,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Brainstorm: 不需要（<reason>）`. With the direction still open, `idd-plan` posts no plan and sends you back to
   `/idd-diagnose`; a run of `/idd-all` ends there. No superpowers skill is called while planning, as before (#111). Change `idd-443-plan-brainstorm-line`.
 
+### Changed
+
+- **`/idd-plan` asks before it goes on with a change that an interrupted run left behind (#497).** It used to put the
+  name of that change into the plan, and `idd-implement` applied it after the approval, although nobody had seen its
+  proposal and its spec delta. `idd-plan` now stops and asks: discard it and propose anew after the approval, or post its
+  proposal, spec delta and tasks on the issue first, so that approving the plan approves them too. No answer changes
+  nothing. A discarded change is kept in the git directory, and when it was committed its removal is a commit of its
+  own. The new `scripts/leftover-change.py` does both. Change `idd-497-open-change-choice`.
+
 ### Fixed
 
 - **`idd-close` no longer takes "the existing tests did not have to change" for a claim of test work (#874).** An issue
