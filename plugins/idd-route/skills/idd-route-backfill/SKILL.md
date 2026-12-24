@@ -59,17 +59,27 @@ ${CLAUDE_PLUGIN_ROOT}/bin/idd-route-wrapper.sh backfill \
 
 跑完建議跟 `/idd-route:stats` 確認 bucket 看起來合理。
 
+回報結果時附這一行：`回填的 Complexity 是對照值；其中的 Simple 可能是沒有 tier 的診斷`。
+
 ## 解析規則
 
 binary 用 regex 從 verify comment 抓：
 
 - **Agent**: 從 commit author 推斷（codex-* prefix → codex-xhigh；其他 → claude-opus-4.7 預設）
-- **Complexity**: 從 diagnosis comment 的 `### Complexity` 區段（v2.36.0+）；找不到 fall back Simple
+- **Complexity**: 從 diagnosis comment 的 `### Complexity` 區段（v2.36.0+）。盡力而為的對照值，不是 gate 的判定，見下方〈Complexity 欄的意思〉
 - **Round trips**: 數 verify comments 跟 implementation commits 的 interleave
 - **Blocking / Medium / Low**: 解 verify report 的 findings 表
 - **Outcome**: PR merged → `merged`；issue closed without merge → `abandoned`
 
 詳細 regex 見 `Sources/IDDRoute/Logic/BackfillParser.swift` in `PsychQuant/idd-route-swift`。
+
+## Complexity 欄的意思（issue-driven-development#338）
+
+binary 自己讀這個欄位，不經過 issue-driven-dev 的 `idd_parse_complexity`（`scripts/lib/actionability.sh`）。目前釘住的 binary（v0.3.0）讀不出 tier 時寫 `Simple`，所以回填紀錄的 `Simple` 有兩種可能：Diagnosis 寫的就是 `Simple`，或 Diagnosis 沒有可用的 tier。兩種在紀錄裡分不出來。
+
+- 這一欄只供統計，不得用它判斷 issue 能不能動、該走哪個 skill。那只看 gate 的判定（issue-driven-dev 的 `references/actionability-gate.md`）。
+- binary 應有的行為：`idd_parse_complexity` 給不出 tier 的三種結果（exit 3、4、5）寫 `unknown`，不寫 `Simple`。釘住的 binary 做到這一點之前，上面的限制都成立。
+- `idd-verify` 即時寫入的紀錄不受影響：它經過 `idd_parse_complexity`，讀不出 tier 就不寫紀錄。
 
 ## 鐵律
 

@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`/idd-route:backfill` no longer presents a guessed `Simple` as a parsing rule (#338).** The skill said that a diagnosis
+  without a tier falls back to `Simple`. It now says what the Complexity column of backfilled records is: a best-effort
+  value for statistics, in which `Simple` can also mean "no usable tier", and which must not be read as the verdict of the
+  actionability gate. It also says what the binary should write instead, `unknown`; the pinned v0.3.0 does not do that yet.
+  Change `idd-338-backfill-complexity-not-a-verdict`.
+
 ## [0.2.0] - 2026-05-02
 
 ### Changed
