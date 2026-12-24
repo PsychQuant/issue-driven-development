@@ -11,6 +11,7 @@ set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/../../lib/assert-helpers.sh"
 . "$HERE/../../lib/git-fixture-helpers.sh"
+. "$HERE/../../lib/version-under-test.sh"  # IDD_TEST_BIN: the Swift version (#744)
 git_fixture_setup
 PLUGIN="$(cd "$HERE/../../.." && pwd)"
 REF="$PLUGIN/references/spec-wrapper.md"
@@ -189,6 +190,7 @@ echo "spec-wrapper-contract: the preflight call, run (idd-480-fix2)"
 # The bash of contract step 1 and of idd-all Step 3b.0 is run as written, with a stand-in gh that reports
 # $FAKE_PERM and a PATH that has or lacks a stand-in spectra. Both copies must give the same status.
 W2=$(git_fixture_mktemp) || exit 1
+RUN_ROOT="$(plugin_under_test "$PLUGIN" "$W2")" || exit 1
 # env -i drops what git_fixture_setup exported, and HOME stays the real one: these hand it on.
 GITENV=(GIT_CONFIG_GLOBAL="$GIT_CONFIG_GLOBAL" GIT_CONFIG_NOSYSTEM=1 GIT_ATTR_NOSYSTEM=1 XDG_CONFIG_HOME="$XDG_CONFIG_HOME"
   GIT_CEILING_DIRECTORIES="$GIT_CEILING_DIRECTORIES" TMPDIR="$TMPDIR")
@@ -214,12 +216,12 @@ awk '/^## 1\. /{f=1} f && /^```bash$/{b=1; next} b && /^```$/{exit} b' "$REF" > 
 awk '/^#### Step 3b.0: Spec preflight/{f=1} f && /^```bash$/{b=1; next} b && /^```$/{exit} b' "$ALL" > "$W2/all.sh"
 pf_status() { # block perm spectra(yes|no) specdir(present|absent) → printed status
   local p="$W2/base:/usr/bin:/bin"; [ "$3" = yes ] && p="$W2/withspectra:$p"
-  env -i HOME="$HOME" PATH="$p" FAKE_PERM="$2" GITHUB_REPO=o/r CWD="$W2/$4" CLAUDE_PLUGIN_ROOT="$PLUGIN" \
+  env -i HOME="$HOME" PATH="$p" FAKE_PERM="$2" GITHUB_REPO=o/r CWD="$W2/$4" CLAUDE_PLUGIN_ROOT="$RUN_ROOT" \
     "${GITENV[@]}" bash --norc --noprofile -c '. "$1" >/dev/null 2>&1; printf "%s" "$PF" | python3 -c "import json,sys; print(json.loads(sys.stdin.read() or \"{}\").get(\"status\", \"none\"))"' _ "$W2/$1" </dev/null
 }
 pf_rc() { # block perm spectra specdir → PF_RC the block leaves
   local p="$W2/base:/usr/bin:/bin"; [ "$3" = yes ] && p="$W2/withspectra:$p"
-  env -i HOME="$HOME" PATH="$p" FAKE_PERM="$2" GITHUB_REPO=o/r CWD="$W2/$4" CLAUDE_PLUGIN_ROOT="$PLUGIN" \
+  env -i HOME="$HOME" PATH="$p" FAKE_PERM="$2" GITHUB_REPO=o/r CWD="$W2/$4" CLAUDE_PLUGIN_ROOT="$RUN_ROOT" \
     "${GITENV[@]}" bash --norc --noprofile -c '. "$1" >/dev/null 2>&1; printf "%s" "${PF_RC:-unset}"' _ "$W2/$1" </dev/null
 }
 for row in "WRITE yes present ready" "ADMIN no present install-spectra" "READ no absent third-party" \
@@ -277,7 +279,7 @@ VH=$(git -C "$W2/vrepo" rev-parse HEAD)
 printf '[{"author_association":"OWNER","body":"%s\\n**Spec**: %s injected"}]' "$MARK" "$TOKEN" > "$W2/comments.json"
 specctx() { # profile base head → OUT (SPEC_BLOCK set?|CONTEXT_BLOCK|DA_FOCUS_SUFFIX), spec-block.md in $W2/vdir
   rm -rf "$W2/vdir"; mkdir -p "$W2/vdir"
-  OUT=$(env -i HOME="$HOME" PATH="$W2/vbin:/usr/bin:/bin" VERIFY_DIR="$W2/vdir" CLAUDE_PLUGIN_ROOT="$PLUGIN" \
+  OUT=$(env -i HOME="$HOME" PATH="$W2/vbin:/usr/bin:/bin" VERIFY_DIR="$W2/vdir" CLAUDE_PLUGIN_ROOT="$RUN_ROOT" \
         VERIFY_PROFILE="$1" BASE_SHA="$2" FROZEN_SHA="$3" CWD="$W2/vrepo" GITHUB_REPO=o/r NUMBER=1 FAKE_COMMENTS="$W2/comments.json" \
         "${GITENV[@]}" \
         bash --norc --noprofile -c 'CONTEXT_BLOCK="ctx"; DA_FOCUS_SUFFIX="base"; . "$1" >/dev/null 2>&1; S1=$(grep -n "^DA_FOCUS_SUFFIX=" "$2" | tail -1 | cut -d: -f1); eval "$(sed -n "$((S1 + 1))p" "$2")"; printf "%s|%s|%s" "$([ -n "$SPEC_BLOCK" ] && echo set || echo EMPTY)" "${CONTEXT_BLOCK%%$'"'"'\n'"'"'*}" "$DA_FOCUS_SUFFIX"' _ "$W2/specctx.sh" "$VERIFY" </dev/null)
@@ -322,7 +324,7 @@ step34() { # unattended(1|-) parked-json-items → S3 printed word, S4 unparked 
   rm -f "$W2/unpark.log"; : > "$W2/unpark.log"
   # ${ua[@]+…}: bash before 4.4 (the /bin/bash 3.2 of macOS) takes an empty "${ua[@]}" for unset under set -u (#532)
   local ua=(); [ "$1" = 1 ] && ua=(IDD_ALL_UNATTENDED=1)
-  S3=$(env -i HOME="$HOME" PATH="$W2/base:/usr/bin:/bin" ${ua[@]+"${ua[@]}"} CWD="$W2/s3cwd" CLAUDE_PLUGIN_ROOT="$PLUGIN" \
+  S3=$(env -i HOME="$HOME" PATH="$W2/base:/usr/bin:/bin" ${ua[@]+"${ua[@]}"} CWD="$W2/s3cwd" CLAUDE_PLUGIN_ROOT="$RUN_ROOT" \
        bash --norc --noprofile -c '. "$1" 2>/dev/null' _ "$W2/step3.sh" </dev/null | sed -n 's/^→ spec wrapper: //p')
   env -i HOME="$HOME" PATH="$W2/sbin:$W2/base:/usr/bin:/bin" FAKE_PARKED="$2" UNPARK_LOG="$W2/unpark.log" \
        bash --norc --noprofile -c '. "$1" >/dev/null 2>&1' _ "$W2/step4.sh" </dev/null
@@ -362,7 +364,7 @@ printf '#!/bin/sh\ncase "$1" in api) cat "$FAKE_COMMENTS" ;; *) exit 1 ;; esac\n
 chmod +x "$W2/ebin/spectra" "$W2/ebin/gh"
 exist_run() { # list-mode(x|none|fail|garbage) comments-json → the "→ spec step 3:" verdict
   printf '%s' "$2" > "$W2/ec.json"
-  env -i HOME="$HOME" PATH="$W2/ebin:$W2/base:/usr/bin:/bin" FAKE_LIST="$1" FAKE_COMMENTS="$W2/ec.json" GITHUB_REPO=o/r NUMBER=7 CLAUDE_PLUGIN_ROOT="$PLUGIN" \
+  env -i HOME="$HOME" PATH="$W2/ebin:$W2/base:/usr/bin:/bin" FAKE_LIST="$1" FAKE_COMMENTS="$W2/ec.json" GITHUB_REPO=o/r NUMBER=7 CLAUDE_PLUGIN_ROOT="$RUN_ROOT" \
     bash --norc --noprofile -c '. "$1" 2>/dev/null' _ "$W2/exist.sh" </dev/null | sed -n 's/^→ spec step 3: //p'
 }
 pl() { printf '[{"author_association":"OWNER","body":"## Implementation Plan (Plan tier)\\n\\n**Spec plan**: %s"}]' "$1"; }
@@ -468,7 +470,7 @@ printf '#!/bin/sh\necho "gh $*" >> "$CALL_LOG"\nexit 1\n' > "$W2/lbin/gh"
 chmod +x "$W2/lbin/spectra" "$W2/lbin/gh"
 plook() { # issue-number [VAR=value …] → what the block prints after the prefix; its output is left in plook.out, its calls in plook.log
   local n="$1"; shift; : > "$W2/plook.log"
-  env -i HOME="$HOME" PATH="$W2/lbin:$W2/base:/usr/bin:/bin" CALL_LOG="$W2/plook.log" CLAUDE_PLUGIN_ROOT="$PLUGIN" NUMBER="$n" "$@" \
+  env -i HOME="$HOME" PATH="$W2/lbin:$W2/base:/usr/bin:/bin" CALL_LOG="$W2/plook.log" CLAUDE_PLUGIN_ROOT="$RUN_ROOT" NUMBER="$n" "$@" \
     bash --norc --noprofile -c '. "$1" 2>/dev/null' _ "$W2/plookup.sh" </dev/null > "$W2/plook.out"
   wc -l < "$W2/plook.out" | tr -d ' ' >> "$W2/plook.lines"; cat "$W2/plook.log" >> "$W2/plook.calls"
   sed -n 's/^→ idd-plan change lookup: //p' "$W2/plook.out"
@@ -498,7 +500,7 @@ refute_grep "idd-plan's block does not run the plan check" 'spec-change.py" plan
 # would name another issue's change. The block has to stop, and to look nothing up.
 plook_env() { # [VAR=value …] → like plook, but NUMBER is only what the caller passes; calls are appended to plook.all
   : > "$W2/plook.log"
-  env -i HOME="$HOME" PATH="$W2/lbin:$W2/base:/usr/bin:/bin" CALL_LOG="$W2/plook.log" CLAUDE_PLUGIN_ROOT="$PLUGIN" "$@" \
+  env -i HOME="$HOME" PATH="$W2/lbin:$W2/base:/usr/bin:/bin" CALL_LOG="$W2/plook.log" CLAUDE_PLUGIN_ROOT="$RUN_ROOT" "$@" \
     bash --norc --noprofile -c '. "$1" 2>/dev/null' _ "$W2/plookup.sh" </dev/null > "$W2/plook.out"
   cat "$W2/plook.log" >> "$W2/plook.all"; wc -l < "$W2/plook.out" | tr -d ' ' >> "$W2/plook.lines6"
   sed -n 's/^→ idd-plan change lookup: //p' "$W2/plook.out"
@@ -703,7 +705,7 @@ links_status() { # body lines of requirement Alpha… — prints the status `lin
   local base; base=$(git -C "$r" rev-parse HEAD)
   { printf '\n### Requirement: Alpha\n\nThe system SHALL do Alpha.\n\n#### Scenario: s\n\n- **WHEN** a\n- **THEN** b\n'; for l in "$@"; do printf '\n%s\n' "$l"; done; } >> "$r/openspec/specs/cap/spec.md"
   git -C "$r" add -A && git -C "$r" -c user.name=t -c user.email=t@example.invalid commit -q -m head || { printf 'setup-failed'; return; }
-  python3 "$PLUGIN/scripts/spec-change.py" links --cwd "$r" --base "$base" 2>/dev/null \
+  python3 "$RUN_ROOT/scripts/spec-change.py" links --cwd "$r" --base "$base" 2>/dev/null \
     | python3 -c 'import json,sys; print(json.loads(sys.stdin.read() or "{}").get("status", "no-output"))'
 }
 assert_eq "links: no Example, the line with a reason" ok "$(links_status alone 'No executable check: a model carries this out.')"

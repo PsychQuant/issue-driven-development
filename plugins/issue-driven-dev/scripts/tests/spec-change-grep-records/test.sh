@@ -18,10 +18,12 @@ set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/../../lib/assert-helpers.sh"
 . "$HERE/../../lib/git-fixture-helpers.sh"
+. "$HERE/../../lib/version-under-test.sh"  # IDD_TEST_BIN: the Swift version (#744)
 git_fixture_setup
-SC="$HERE/../../spec-change.py"
 PY="${PYTHON:-python3}"
 W=$(git_fixture_mktemp) || exit 1
+RUN_ROOT="$(plugin_under_test "$(cd "$HERE/../../.." && pwd)" "$W")" || exit 1
+SC="$RUN_ROOT/scripts/spec-change.py"
 G() { git -C "$REPO" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false "$@"; }
 
 REQ_TAIL='\n\n#### Scenario: s\n\n- **WHEN** a\n- **THEN** b\n'
@@ -74,6 +76,9 @@ fixture bin-and-test && marker_in scripts/tests/x/blob.bin '\0\0' && marker_in s
 assert_eq "a binary file next to a test with the marker does not hide the test" ok "$(status)"
 
 echo "spec-change-grep-records: the reader of the records"
+if [ -n "${IDD_TEST_BIN:-}" ]; then
+  echo "  - SKIP this row loads the Python program as a module; the Swift version has it in MarkerSearchTests.swift"
+else
 REC="$("$PY" - "$SC" <<'PYEOF'
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location("spec_change", sys.argv[1])
@@ -94,5 +99,6 @@ print("ok" if not bad else "wrong: " + ", ".join(bad))
 PYEOF
 )"
 assert_eq "grep_records reads six shapes of output" ok "$REC"
+fi
 
 print_summary spec-change-grep-records

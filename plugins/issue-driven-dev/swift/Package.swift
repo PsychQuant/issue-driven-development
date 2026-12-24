@@ -21,7 +21,12 @@ let package = Package(
             ]
         ),
         .target(name: "IDDText", dependencies: ["CPCRE2"]),
-        .executableTarget(name: "idd", dependencies: ["IDDText"]),
+        // What a program needs from Python's standard library: files, paths, processes, JSON.
+        .target(name: "IDDSystem", dependencies: ["IDDText"]),
+        .target(name: "IDDSpecChange", dependencies: ["IDDText", "IDDSystem"]),
+        .executableTarget(name: "idd", dependencies: ["IDDText", "IDDSystem", "IDDSpecChange"]),
         .testTarget(name: "IDDTextTests", dependencies: ["IDDText"]),
+        .testTarget(name: "IDDSystemTests", dependencies: ["IDDText", "IDDSystem"]),
+        .testTarget(name: "IDDSpecChangeTests", dependencies: ["IDDText", "IDDSystem", "IDDSpecChange"]),
     ]
 )

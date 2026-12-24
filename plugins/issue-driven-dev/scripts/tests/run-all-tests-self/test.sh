@@ -177,4 +177,18 @@ assert_eq "#532: ...and no suite ran" "0" "$(find "$W" -maxdepth 1 -name 'ran-*'
 IDD_SUITE_SHARD=3/3 IDD_TESTS_DIR="$W/t361" bash "$AGG" > "$W/o532-empty" 2>&1
 assert_exit "#532: a shard with no suite in it fails, it does not pass on nothing → 1" 1 $?
 
+# #744: with IDD_TEST_BIN only the suites that can run the Swift version of their program run; without it all do.
+rm -rf "$W/tests"
+mk_suite python-only 'exit 0'
+mk_suite both '. "$LIB/lib/version-under-test.sh" && echo "bin is [${IDD_TEST_BIN:-}]" > "$W/ran-both"'
+mk_suite names-it 'echo lib/version-under-test.sh'
+export W LIB="$HERE/../.."
+IDD_TEST_BIN=/some/idd IDD_TESTS_DIR="$W/tests" bash "$AGG" > "$W/o744" 2>&1
+assert_exit "#744: with IDD_TEST_BIN → 0" 0 $?
+assert_grep "#744: one of the three suites ran" "suites: 1, failed: 0" "$(cat "$W/o744")"
+assert_grep "#744: it says how many did not run" "2 other suites have no Swift version to run and did not run" "$(cat "$W/o744")"
+assert_eq "#744: and it got the executable" "bin is [/some/idd]" "$(cat "$W/ran-both")"
+IDD_TEST_BIN='' IDD_TESTS_DIR="$W/tests" bash "$AGG" > "$W/o744" 2>&1
+assert_grep "#744: without it the three suites ran" "suites: 3, failed: 0" "$(cat "$W/o744")"
+
 print_summary "run-all-tests-self"

@@ -3,6 +3,7 @@
 
   make_python_text.py                write python-text.json next to this file
   make_python_text.py --check FILE   exit 1 when FILE is not what this program would write
+Both exit 1 when a pattern of REWRITTEN does not match the same as the one it stands for.
 
 The Swift tests read the JSON and ask the text layer the same questions. When a helper moves to Swift, every pattern it
 uses becomes a row here.
@@ -11,6 +12,7 @@ The JSON must not depend on the Python that runs this. CI uses 3.12, and a row b
 versions agree on it: no `\\B` on an empty text (3.14 changed it), no `\\z` (new in 3.14), no code point that Unicode 15.0
 does not have.
 """
+import itertools
 import json
 import re
 import sys
@@ -167,6 +169,130 @@ ROWS = [
 ]
 
 
+# The patterns of `idd spec-change` (#744): those of Sources/IDDSpecChange/Patterns.swift, and an example of each one
+# that is made while the program runs. The suite SpecChangePatternTests checks that none is missing here.
+MARKER = "<!-- idd:comment type=implementation-complete -->"
+NAMES = (
+    "idd-7-x", "idd-7-x\n", "idd-7-x\n\n", "Idd-7", "a--b", "-a", "a-", "\u0131dd-7", "7", "07", "70", "0", "7\n", "\u0667",
+    "a" * 40, "0" * 40 + "\n", "1f" * 32, "1f" * 31, "1F" * 20,
+)
+LINES = (
+    "a\r\nb\rc\nd\u2028e", "```", "   ````sh ", "\u00a0~~~ `x`", "``", "`` ```", "- ```", "---", " - - -\t", "_ _ _ x", "    ***",
+    "-*-", "# a", "###### a", "####### a", "  ### a", "    # a", "### \n", "## Notes  \t", "##Notes", "##\t\u00a0Notes\u00a0", "   ##  ",
+    "### Requirement: Alpha  ", "### Requirement:\u3000Alpha\u3000", "   ### Requirement:", "    ### Requirement: a",
+    "### Requirement: a\n", "### Requirement: a\nb", "###Requirement x", "### Requirements", "### Requirement\u00e9",
+    "##### Example: one", "##### Example:", "#### Scenario: first \r", "#### Scenario", "  No executable check: a reason",
+    "\x1cNo executable check:", "No executable check", "**Spec**: change idd-7-x", "   **Spec**:", "    **Spec**: x",
+    "**Spec plan**: no behaviour change (b)", "**Spec Plan**:", "ADDED Requirements", "added requirement\u017f",
+    "Rena\u0301med Requirements", "RENAMED Requirements\n", "MODIFIED Requirements ", "- FROM: ### Requirement: Alpha",
+    "* FROM: ### Requirement: `Alpha`", "  TO: ### Requirement: Beta ", "TO: ### Requirement: Beta", "+ FROM: x", "FROM:",
+    "spec_dir: docs", "spec_dir:", " spec_dir: docs", "C:x", "c:/x", "7:x", "- [ ] 1.1 do ", "  * [~]\t\u4e2d ", "- [ ] ", "- [y] a",
+    "created_by: A <a@example.test>", "archived_by:\t<a@b> \t", "created_by: A <x> <a@b>", "created_by: A <a>", "by: <a@b>",
+    "created_by: A <a@b> c", "created_by: <a\u2028@b>\n", "- [ ]  a \u3000 b\x1c ", "- [ ] a\n ", "- [ ] a\n b", "##  a \t b \t",
+    "### Requirement:  a \u3000 b \x1c", " - TO:  a  b  ", "created_by:  A  B  <a@b@c>  ", "created_by:  <x@y> \t <a@b>",
+)
+ENDS = ("", " ", " -->", "\t*/ ", " --> x", "-->*/", "\n", "\u3000", "  # a", "# a", " #", " #\n", " #a\nb")
+COMMENTS = (
+    MARKER + "\nx", "\n " + MARKER, "## Implementation Complete", "## Implementation Completeness", "## Implementation Complete-x",
+    "## Implementation Complete\u00e9", "## Implementation Plan", "\u2028## Implementation Plan(x", "## Implementation Planning",
+    "## Implementation Plan (Plan tier)", "## Implementation Plan (Plan tier) \t\r\nx", "## Implementation Plan (Plan tier)\rx",
+    "## Implementation Plan (Plan tier) x", "## Implementation Plan\n",
+)
+FORMS = (
+    "no behaviour change", "no behaviour change (a)", "no behaviour change (e)", "no behaviour change (d)\n",
+    "proposed (change idd-7-x)", "proposed (change idd-7-x)\n", "proposed (change A)",
+)
+TRACES = (
+    "a\n<!-- @trace\nsource: x\ncode:\n  - a.py\n-->\nb", "<!-- @trace\n\n-->", "<!-- @trace\n-->", "<!-- @trace\nx-->\n-->",
+    "<!-- @trace\r\nx\r\n-->", "<!-- @trace\na\n--><!-- @trace\nb\n-->", "<!-- @trace\na",
+)
+REFERENCES = (
+    "fix (#14)", "#142", "x#14", "\u00e9#14", "-#14", "o/r#14", "O/R#14", "a/o/r#14", "o/r#14\u0661", "#14\n#14", "\u212a/r#14", "k/r#14",
+)
+SPEC_CHANGE = [
+    *(("match", p, t) for t in NAMES for p in (
+        r"^[a-z0-9]+(?:-[a-z0-9]+)*$", r"^[1-9][0-9]*$", r"^[0-9a-f]{40}([0-9a-f]{24})?$",
+    )),
+    *(("fullmatch", r"v?(\d+)\.(\d+)\.(\d+)\s*", t) for t in ("v22.14.0\n", "22.14.0", "v22.14", "v\u0662.1.0", "v1.2.3 x", "vv1.2.3")),
+    *(("fullmatch", r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", t) for t in ("o/r", "o/r\n", "o/r/x", "o", "a.b-c_/9", "\u00e9/r")),
+    ("finditer", r"\r\n|\r|\n", "a\r\nb\rc\nd\u2028e\x85f\n\r"),
+    *(("match", p, t) for t in LINES for p in (
+        r"^\s*+(`{3,}|~{3,})(.*)$", r"^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$", r"^#{1,6} ", r"^ {0,3}#{1,3} ",
+        r"^ {0,3}##[ \t]++((?:.*[^ \t\n])?)[ \t]*$", r"^ {0,3}### Requirement:\s*+((?:.*\S)?)\s*$", r"^ {0,3}###\s*Requirement\b",
+        r"^##### Example:(.*)$", r"^#### Scenario:(.*)$", r"^\s*+No executable check:(.*)$", r"^ {0,3}\*\*Spec\*\*:(.*)$",
+        r"^ {0,3}\*\*Spec plan\*\*:(.*)$", r"(?i)^(ADDED|MODIFIED|REMOVED|RENAMED) Requirements$",
+        r"^\s*+(?:[-*]\s++)?(FROM|TO):\s*+((?:.*\S)?)\s*$", r"^###\s*Requirement:\s*", r"^[-*] FROM: ### Requirement: [^`]+$",
+        r"^\s+TO: ### Requirement: [^`]+$", r"^spec_dir:(.*)$", r"^[A-Za-z]:", r"^\s*+[-*] \[[ xX~]\]\s++(\S(?:.*\S)?)\s*$",
+        r"^(created_by|archived_by):[ \t]*+((?:.*[^ \t\n])?)[ \t]*<[^<>@\r\n]*+@[^<>\r\n]*+>[ \t]*$",
+    )),
+    *(("fullmatch", p, t) for t in ENDS for p in (r"\s*+(?:-->|\*/)?\s*+", r"\s*|\s+#.*")),
+    *(("match", r"[^/]+/spec\.md$", t) for t in ("cap/spec.md", "cap/spec.md\n", "a/b/spec.md", "/spec.md", "\u4e2d\n/spec.md")),
+    *(("match", r"^\d{4}-\d{2}-\d{2}-", t) for t in ("2026-11-10-idd-7-x", "\u0662026-11-10-x", "2026-1-10-x", "2026-11-10")),
+    *(("match", p, t) for t in COMMENTS for p in (
+        r"\s*+(?:<!-- idd:comment type=implementation-complete -->|## Implementation Complete(?![A-Za-z0-9_-]))",
+        r"\s*+## Implementation Plan(?=[ \t(\r\n]|$)", r"\s*+## Implementation Plan \(Plan tier\)[ \t]*+\r?(?:\n|$)",
+    )),
+    *(("match", p, t) for t in FORMS for p in (
+        r"^no behaviour change( \([a-d]\))?$", r"^proposed \(change ([a-z0-9]+(?:-[a-z0-9]+)*)\)$",
+    )),
+    ("search", r"declares \d+ \w+ operation\(s\) but \d+ applied", "x: declares 2 MODIFIED operation(s) but 1 applied."),
+    ("search", r"declares \d+ \w+ operation\(s\) but \d+ applied", "declares two MODIFIED operation(s) but 1 applied"),
+    *(("finditer", p, t) for t in TRACES for p in (r"(?s)<!-- @trace\n(.*?)\n-->", r"(?s)<!-- @trace\n.*?-->")),
+    # An issue in a commit message, with and without the name of the repository
+    *(("finditer", p, t) for t in REFERENCES for p in (
+        r"(?i)(?:(?<![A-Za-z0-9_/-])#14(?![0-9]))",
+        r"(?i)(?:(?<![A-Za-z0-9_/-])#14(?![0-9]))|(?:(?<![A-Za-z0-9_./-])o/r#14(?![0-9]))",
+        r"(?i)(?<![A-Za-z0-9_./-])k/r#14(?![0-9])",
+        r"(?i)(?<![A-Za-z0-9_./-])a\.b\-c/r_9#14(?![0-9])",
+    )),
+]
+ROWS += SPEC_CHANGE
+
+
+# The patterns that Patterns.swift writes in another way than spec-change.py, because PCRE2 would reach its match limit in
+# a long run of blanks: (the new one, the one of Python, how each text begins, the parts a text is made of besides
+# blanks, a letter and a line end).
+REWRITTEN = (
+    (r"^\s*+(`{3,}|~{3,})(.*)$",
+     r"^\s*(`{3,}|~{3,})(.*)$", "", ("`", "`" * 3, "~~~")),
+    (r"^ {0,3}##[ \t]++((?:.*[^ \t\n])?)[ \t]*$",
+     r"^ {0,3}##[ \t]+(.*?)[ \t]*$", "##", ("#",)),
+    (r"^ {0,3}### Requirement:\s*+((?:.*\S)?)\s*$",
+     r"^ {0,3}### Requirement:\s*(.*?)\s*$", "### Requirement:", ()),
+    (r"^\s*+No executable check:(.*)$",
+     r"^\s*No executable check:(.*)$", "", ("No executable check:",)),
+    (r"\s*+(?:-->|\*/)?\s*+",
+     r"\s*(?:-->|\*/)?\s*", "", ("-->", "*/", "*")),
+    (r"\s*+(?:<!-- idd:comment type=implementation-complete -->|## Implementation Complete(?![A-Za-z0-9_-]))",
+     r"\s*(?:<!-- idd:comment type=implementation-complete -->|## Implementation Complete(?![A-Za-z0-9_-]))", "", (MARKER, "## Implementation Complete", "-")),
+    (r"\s*+## Implementation Plan(?=[ \t(\r\n]|$)",
+     r"\s*## Implementation Plan(?=[ \t(\r\n]|$)", "", ("## Implementation Plan", "(")),
+    (r"\s*+## Implementation Plan \(Plan tier\)[ \t]*+\r?(?:\n|$)",
+     r"\s*## Implementation Plan \(Plan tier\)[ \t]*\r?(?:\n|$)", "", ("## Implementation Plan (Plan tier)", "\r")),
+    (r"^\s*+(?:[-*]\s++)?(FROM|TO):\s*+((?:.*\S)?)\s*$",
+     r"^\s*(?:[-*]\s+)?(FROM|TO):\s*(.*?)\s*$", "", ("-", "* ", "FROM:", "TO:")),
+    (r"^\s*+[-*] \[[ xX~]\]\s++(\S(?:.*\S)?)\s*$",
+     r"^\s*[-*] \[[ xX~]\]\s+(\S.*?)\s*$", "", ("- [ ]", "* [x]", "-")),
+    (r"^(created_by|archived_by):[ \t]*+((?:.*[^ \t\n])?)[ \t]*<[^<>@\r\n]*+@[^<>\r\n]*+>[ \t]*$",
+     r"^(created_by|archived_by):[ \t]*(.*?)[ \t]*<[^<>\r\n]*@[^<>\r\n]*>[ \t]*$", "created_by:", ("<", ">", "@")),
+)
+
+
+def differing(new, old, start, parts, most=6):
+    """A text for which a rewritten pattern does not give the groups of the old one, or None: every text of up to `most`
+    parts behind the start is tried."""
+    pieces = (" ", "\t", "\x1c", "x", "\n", *parts)
+    new, old = re.compile(new), re.compile(old)
+    for count in range(most + 1 if len(pieces) < 8 else most):
+        for chosen in itertools.product(pieces, repeat=count):
+            text = start + "".join(chosen)
+            for operation in ("match", "fullmatch"):
+                one, other = (getattr(pattern, operation)(text) for pattern in (new, old))
+                if (one and one.regs) != (other and other.regs):
+                    return text
+    return None
+
+
 def answer(operation, pattern, text):
     """The spans of every group of every match, or None when Python refuses the pattern."""
     try:
@@ -190,6 +316,11 @@ def table():
 
 
 def main(arguments):
+    for new, old, start, parts in REWRITTEN:
+        text = differing(new, old, start, parts)
+        if text is not None:
+            print(f"{new} does not match the same as {old}: {text!r}", file=sys.stderr)
+            return 1
     if not arguments:
         OUTPUT.write_text(table(), encoding="ascii", newline="\n")
         return 0

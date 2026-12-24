@@ -14,9 +14,11 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLUGIN="$(cd "$HERE/../../.." && pwd)"
 . "$HERE/../../lib/assert-helpers.sh"
 . "$HERE/../../lib/git-fixture-helpers.sh"
+. "$HERE/../../lib/version-under-test.sh"  # IDD_TEST_BIN: the Swift version (#744)
 git_fixture_setup
 trap 'git_fixture_cleanup' EXIT
 WORK=$(git_fixture_mktemp) || exit 1
+RUN_ROOT="$(plugin_under_test "$PLUGIN" "$WORK")" || exit 1
 
 echo "linked-worktree-guidance: what the preflight answers in a linked worktree"
 M="$WORK/main"; git_fixture_init "$M" -b main
@@ -24,7 +26,7 @@ git -C "$M" config user.email dev@example.test; git -C "$M" config user.name "De
 mkdir -p "$M/openspec/specs"; echo seed > "$M/seed.txt"; : > "$M/openspec/specs/.gitkeep"
 git -C "$M" add -A; git -C "$M" commit -qm seed
 WT="$WORK/wt"; git -C "$M" worktree add -q -b idd/7-x "$WT" main
-status() { python3 "$PLUGIN/scripts/spec-change.py" preflight --cwd "$1" --can-write "$2" 2>/dev/null \
+status() { python3 "$RUN_ROOT/scripts/spec-change.py" preflight --cwd "$1" --can-write "$2" 2>/dev/null \
   | python3 -c 'import json,sys; print(json.load(sys.stdin).get("status"))'; }
 # spec-example: idd-worktree-isolation / what the spec preflight answers in a linked worktree
 assert_eq "an account that can write, a repository that keeps specs: the preflight stops" linked-worktree "$(status "$WT" yes)"
