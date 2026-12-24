@@ -711,7 +711,7 @@ tests:
 ---
 ### Requirement: Merge guardrails gate every automatic merge
 
-Before an automatic merge, `idd-all` SHALL check, in order: the PR's branch is not behind the default branch and does not change `.github/workflows` or `.github/actions`; the newest verify comment this account posted on the issue since the run began is a `## Verify: #<N>` report that was not edited after it was posted and is not hidden, the gate reports `clean` for it with no `Rejected` finding, no Follow-up finding of severity CRITICAL, HIGH, P0 or P1, and no sign of a degraded verify (`process_gaps`), and its reviewed range runs from the merge base of the default branch and the PR head to the PR head; every commit in that range references the issue as `#<N>` or brings nothing of its own into the squash (requirement "Commits whose changes are already on the default branch do not stop the merge"); after the CI wait and right before the merge, the default branch SHALL be fetched again and the branch, publishing, CI-edit, merge-queue and verify-gate checks SHALL run again; the local CI gate (`idd-ci-gate.sh run --commit <verified head>`, capability `local-ci-gate`) exits 0, or it exits 10 (remote mode) and every check reported by `gh pr checks` has succeeded, waiting for pending checks at most as long as `ci.remote_wait_seconds` says (an hour when it is not set; `--ci-timeout` of the call wins) and naming those still pending in the result as `remote_ci_pending`, accepting a result only after the set of checks has stayed unchanged for a 90-second grace period, requiring at least one `pull_request` check when a workflow runs on every pull request, and treating a PR with no checks as passing only when no such workflow exists; any other exit code of the gate (1 fail, 2 timeout, 3 not configured, 4 error, or a code outside the list) SHALL stop the close stage; when the gate exits 0, the close stage SHALL read the PR's remote checks once without waiting, SHALL put the names of failed or cancelled ones in its result as `remote_ci_failed` and of pending ones as `remote_ci_pending` (`remote_ci_failed` reads `not readable` when the checks could not be read), and SHALL NOT stop on any of them; the PR body has no closing reference and no commit subject or body (read from local git over the reviewed range, not from a capped list) carries a `close`, `fix`, or `resolve` keyword before an issue reference (`#<digits>`, `owner/repo#<digits>`, or an issue or pull-request URL, a preceding hyphen or slash included); and the squash subject and body that `idd-all` composes reference the issue only as `Refs #<N>` and pass the same scan. The PR SHALL come from this repository (not a fork) and the default branch SHALL have no merge queue. The merge SHALL be pinned to the verified head commit (`--match-head-commit`), and `idd-all` SHALL confirm that the PR is `MERGED` with a merge commit before invoking `/idd-close`; a PR still open after the merge call SHALL have auto-merge disabled and the run SHALL stop, and a merge it cannot confirm SHALL be reported as possibly merged. If any check fails, `idd-all` SHALL NOT merge, SHALL stop at verified, and SHALL name the failed guardrail in the run report.
+Before an automatic merge, `idd-all` SHALL check, in order: the PR's branch is not behind the default branch and does not change `.github/workflows` or `.github/actions`; the newest verify comment this account posted on the issue since the run began is a `## Verify: #<N>` report that was not edited after it was posted and is not hidden, the gate reports `clean` for it with no `Rejected` finding, no Follow-up finding of severity CRITICAL, HIGH, P0 or P1, and no sign of a degraded verify (`process_gaps`), and its reviewed range runs from the merge base of the default branch and the PR head to the PR head; every commit in that range references the issue as `#<N>` or brings nothing of its own into the squash (requirement "Commits whose changes are already on the default branch do not stop the merge"); after the CI wait and right before the merge, the default branch SHALL be fetched again and the branch, publishing, CI-edit, merge-queue and verify-gate checks SHALL run again; the local CI gate (`idd-ci-gate.sh run --commit <verified head>`, capability `local-ci-gate`) exits 0, or it exits 10 (remote mode) and every check reported by `gh pr checks` has succeeded (or the local CI gate stands in for checks that GitHub never started, requirement "A remote check that never started is not a failed check"), waiting for pending checks at most as long as `ci.remote_wait_seconds` says (an hour when it is not set; `--ci-timeout` of the call wins) and naming those still pending in the result as `remote_ci_pending`, accepting a result only after the set of checks has stayed unchanged for a 90-second grace period, requiring at least one `pull_request` check when a workflow runs on every pull request, and treating a PR with no checks as passing only when no such workflow exists; any other exit code of the gate (1 fail, 2 timeout, 3 not configured, 4 error, or a code outside the list) SHALL stop the close stage; when the gate exits 0, the close stage SHALL read the PR's remote checks once without waiting, SHALL put the names of failed or cancelled ones in its result as `remote_ci_failed` (with the reason GitHub gives for one that never started) and of pending ones as `remote_ci_pending` (`remote_ci_failed` reads `not readable` when the checks could not be read), and SHALL NOT stop on any of them; the PR body has no closing reference and no commit subject or body (read from local git over the reviewed range, not from a capped list) carries a `close`, `fix`, or `resolve` keyword before an issue reference (`#<digits>`, `owner/repo#<digits>`, or an issue or pull-request URL, a preceding hyphen or slash included); and the squash subject and body that `idd-all` composes reference the issue only as `Refs #<N>` and pass the same scan. The PR SHALL come from this repository (not a fork) and the default branch SHALL have no merge queue. The merge SHALL be pinned to the verified head commit (`--match-head-commit`), and `idd-all` SHALL confirm that the PR is `MERGED` with a merge commit before invoking `/idd-close`; a PR still open after the merge call SHALL have auto-merge disabled and the run SHALL stop, and a merge it cannot confirm SHALL be reported as possibly merged. If any check fails, `idd-all` SHALL NOT merge, SHALL stop at verified, and SHALL name the failed guardrail in the run report.
 
 #### Scenario: A CI check fails in remote mode
 
@@ -736,6 +736,7 @@ Before an automatic merge, `idd-all` SHALL check, in order: the PR's branch is n
 | 0 (pass) | `test` still pending | passes, without waiting | empty (`remote_ci_pending` holds `test`) |
 | 10 (remote) | all passed | passes | not reported |
 | 10 (remote) | `test` failed | stops | not reported |
+| 10 (remote) | `test` never started, everything else passed | the local CI gate decides when `ci.command` is set, else stops | with the local gate: `test`, with the reason it did not start |
 | 1 (fail) | any | stops | not reported |
 | 2 (timeout) | any | stops | not reported |
 | 3 (not configured) | any | stops | not reported |
@@ -805,6 +806,8 @@ Before an automatic merge, `idd-all` SHALL check, in order: the PR's branch is n
 - **AND** one commit body on the branch contains a close keyword adjacent to the issue reference
 - **WHEN** the guardrails run
 - **THEN** `idd-all` does not merge and the run report names the auto-close trap guardrail and the commit
+
+---
 
 
 <!-- @trace
@@ -970,7 +973,7 @@ tests:
 ---
 ### Requirement: Run report states what was done and how to undo it
 
-When `idd-all` merges, pushes, or closes, its Phase 6 report SHALL start with `Done:` and list the actual merge commit or pushed commits, the closed issue with a link to its closing summary, the number of changed files with added and deleted lines, the follow-up issues filed, the recorded residue, the outcome of distribution sync, and which verify reviewers ran and which were missing. It SHALL also state, each only when it is not zero or empty: the number of LOW In-scope fix findings the merge did not wait for (`low_in_scope`) with the follow-up issue that lists them, the number of comments whose Proposed Corrections were not applied (`proposed_corrections`), and the remote checks that failed, are still running or could not be read while local CI passed (`remote_ci_failed`, `remote_ci_pending`). It SHALL end with an `Undo:` section containing `gh issue reopen <N>` and `git revert <sha>`. When the run stops before closing, the report SHALL list only the steps actually done and add a `Stopped:` line naming the guardrail or close stop point and its verbatim reason.
+When `idd-all` merges, pushes, or closes, its Phase 6 report SHALL start with `Done:` and list the actual merge commit or pushed commits, the closed issue with a link to its closing summary, the number of changed files with added and deleted lines, the follow-up issues filed, the recorded residue, the outcome of distribution sync, and which verify reviewers ran and which were missing. It SHALL also state, each only when it is not zero or empty: the number of LOW In-scope fix findings the merge did not wait for (`low_in_scope`) with the follow-up issue that lists them, the number of comments whose Proposed Corrections were not applied (`proposed_corrections`), and the remote checks that failed, are still running or could not be read while local CI passed (`remote_ci_failed`, `remote_ci_pending`). An entry of `remote_ci_failed` that says the check did not start SHALL be reported as not started, with its reason, and not as failed; when the local CI gate decided in place of such checks (the `ci` field of the result says so), the report SHALL say that too. It SHALL end with an `Undo:` section containing `gh issue reopen <N>` and `git revert <sha>`. When the run stops before closing, the report SHALL list only the steps actually done and add a `Stopped:` line naming the guardrail or close stop point and its verbatim reason.
 
 #### Scenario: Successful run report
 
@@ -981,6 +984,11 @@ When `idd-all` merges, pushes, or closes, its Phase 6 report SHALL start with `D
 
 - **WHEN** a run merges with `low_in_scope` 2, `proposed_corrections` 0 and `remote_ci_failed` naming `lint`
 - **THEN** the report says two LOW in-scope findings were not fixed and names the follow-up issue that lists them, says the remote check `lint` failed while local CI passed, and has no line about Proposed Corrections
+
+#### Scenario: A merge past a check that never started
+
+- **WHEN** a run merges in remote mode because the local CI gate stood in for the check `bash32`, which GitHub never started
+- **THEN** the report says that `bash32` did not start, with the reason GitHub gives, that the local CI gate decided instead, and does not say that it failed
 
 #### Scenario: Run stopped at a guardrail
 
@@ -2182,7 +2190,7 @@ tests:
 
 At the end of a run Phase 6 SHALL keep the run-state record and the result of a run that names its issue, carries neither `--review` nor `--in-chain`, and merged or pushed nothing; it SHALL remove them otherwise, and the next `/idd-all` of the issue SHALL remove them when it starts. While the record is not too old, `close-stage.py run` SHALL be able to run again on it: every check SHALL be made again, the verify report of the run still counts, and no new verify round is needed while the head of the branch is the reviewed commit.
 
-When the CI guardrail fails on a commit (the local gate ends with fail or timeout, or a remote check failed), the close stage SHALL record the failure for that commit in the run state, and SHALL NOT check that commit again unless `run` carries `--retry yes`, which `idd-all` SHALL pass only when a person asked for another try. The person's word SHALL hold until the next failure of that commit: an attempt that ended only because the checks had not finished goes on without `--retry yes`. Only one close stage SHALL run for an issue in a clone at a time: a second call SHALL stop, change nothing and write no result. Right before the merge or the push the close stage SHALL read the record again and SHALL stop when it holds a failure of the commit that was not there when the stage looked. A stop that says nothing about the commit (the checks had not ended, the gate has no command, the gate could not run) SHALL NOT be recorded as a failure, and the stage can run again without a person's word. The result SHALL say which it is (`rerun`: `person` or `anytime`), which attempt on the commit it was (`ci_attempt`), and the earlier failures (`ci_earlier_failures`); the closing summary SHALL list every attempt.
+When the CI guardrail fails on a commit (the local gate ends with fail or timeout, or a remote check failed), the close stage SHALL record the failure for that commit in the run state, and SHALL NOT check that commit again unless `run` carries `--retry yes`, which `idd-all` SHALL pass only when a person asked for another try. The person's word SHALL hold until the next failure of that commit: an attempt that ended only because the checks had not finished goes on without `--retry yes`. Only one close stage SHALL run for an issue in a clone at a time: a second call SHALL stop, change nothing and write no result. Right before the merge or the push the close stage SHALL read the record again and SHALL stop when it holds a failure of the commit that was not there when the stage looked. A stop that says nothing about the commit (the checks had not ended, GitHub never started those that did not pass, the gate has no command, the gate could not run) SHALL NOT be recorded as a failure, and the stage can run again without a person's word. The result SHALL say which it is (`rerun`: `person` or `anytime`), which attempt on the commit it was (`ci_attempt`), and the earlier failures (`ci_earlier_failures`); the closing summary SHALL list every attempt.
 
 #### Scenario: A flaky test fails the close stage once
 
@@ -2198,12 +2206,15 @@ When the CI guardrail fails on a commit (the local gate ends with fail or timeou
 | the local gate fails | `run --retry yes`, the gate passes | merged, `ci_attempt` 2 |
 | a remote check failed | — | `rerun` is `person` |
 | a remote check still pending | `run` after it passed | merged |
+| the only check that did not pass never started, no `ci.command` | `run` after it was run again on GitHub and passed | merged, without `--retry yes` |
 | the local gate fails, `run --retry yes` ends while a check is pending | `run` after it passed | merged |
 | the local gate fails, `run --retry yes` fails too | `run` | stopped: a person asks for it |
 | a failure is recorded by something else during the CI wait | — | stopped |
 | the stage is waiting for CI | a second `run` | the second stops, one merge |
 | the gate has no command | — | `rerun` is `anytime` |
 | the local gate fails, then a new commit with its own report | `run` | merged |
+
+---
 
 
 <!-- @trace
@@ -2576,3 +2587,56 @@ tests:
   - plugins/issue-driven-dev/scripts/tests/verify-gate/fixtures/br-in-emphasis.html
   - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
 -->
+
+---
+### Requirement: A remote check that never started is not a failed check
+
+A failed or cancelled check that `gh pr checks` lists SHALL count as never started only when GitHub itself shows it, by all of these (a closed list):
+
+1. the check comes from a workflow run (it has an event) and its link is a job of GitHub Actions in this repository;
+2. that job is the check's: the same name, the commit about to be merged, the workflow run of the link, completed, and the conclusion the check shows;
+3. the job has no step (its list of steps is there and empty);
+4. an annotation of the job's check run begins with `The job was not acquired by Runner of type <type> even after multiple attempts` or with `The job was not started because <reason>`.
+
+In every other case, including an answer that cannot be read, the check SHALL count as failed. A short duration and a cancellation SHALL NOT be evidence. Of the annotation only plain words of that sentence SHALL be passed on.
+
+In remote mode (the gate exits 10):
+
+- one check that counts as failed SHALL stop the close stage as before, and the reason SHALL name the failed checks and, apart from them, the ones that never started;
+- when every check that did not pass never started, the close stage SHALL wait for the other checks as for a set without failures. It SHALL then ask the gate for local mode (`--mode local`, capability `local-ci-gate`). With a configured command the gate SHALL run on the same commit and its exit code decides: 0 passes the guardrail, anything else stops the close stage. The result SHALL say in `ci` which checks did not start, with the reason, and that the local gate decided. Without a command the close stage SHALL stop, and the reason SHALL hold what GitHub says, the command that runs the jobs again, that a reason such as a failed payment has to be put right first, and how to set `ci.command`;
+- right before a merge that rests on that local gate the remote checks SHALL be read once more, and the close stage SHALL NOT merge when a check counts as failed, is pending or is in a state it does not know, or when the checks cannot be read or none is reported any more. The stage can then run again (`rerun` is `anytime`) and decides by what it reads.
+
+A stop because checks never started SHALL NOT be recorded as a CI failure of the commit. `idd-all` SHALL NOT run a job on GitHub again by itself.
+
+In local mode the remote checks do not decide; an entry of `remote_ci_failed` for a check that never started SHALL say so, with the reason.
+
+#### Scenario: GitHub never started the only check that did not pass
+
+- **GIVEN** `ci.mode` is `remote`, `ci.command` is set, and the job of the check `bash32` ended as cancelled with no step and the annotation that no runner acquired it
+- **AND** every other check passed
+- **WHEN** the close stage runs the CI guardrail
+- **THEN** the local CI gate runs on the same commit and decides, and the result says that `bash32` did not start and why
+
+#### Scenario: One check never started and one failed
+
+- **GIVEN** the same, and a check `suites` whose job ran and failed
+- **WHEN** the close stage runs the CI guardrail
+- **THEN** it stops with `failed: suites`, names `bash32` as not started, and does not run the local CI gate
+
+##### Example: checks that never started
+
+| Checks that did not pass (`ci.mode` is `remote`) | `ci.command` | Close stage | `rerun` |
+| --- | --- | --- | --- |
+| `bash32` never started | set, the gate passes | merged; `ci` and `remote_ci_failed` say that it did not start | — |
+| `bash32` never started | set, the gate fails or times out | stopped | `person` |
+| `bash32` never started | set, the gate ends with an error | stopped | `anytime` |
+| `bash32` never started | not set | stopped: did not start, with `gh run rerun <run> --failed` | `anytime` |
+| two jobs not started because a payment failed | not set | stopped: did not start; put it right first, then run again | `anytime` |
+| `bash32` never started, `suites` failed | set | stopped: failed `suites`; the local gate does not run | `person` |
+| `bash32` never started, `suites` still running and then failed | set | stopped: failed `suites`; the local gate does not run | `person` |
+| `bash32` cancelled by a person, or for a newer run | set | stopped: failed `bash32` | `person` |
+| `bash32` with no step, its annotations cannot be read | set | stopped: failed `bash32` | `person` |
+| `bash32` took two seconds, and its link is no job | set | stopped: failed `bash32` | `person` |
+| `bash32` never started, the gate passes, `bash32` was run again meanwhile and failed | set | stopped: the remote checks have changed | `anytime` |
+
+---

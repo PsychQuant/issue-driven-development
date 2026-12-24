@@ -8,7 +8,7 @@ Defines how IDD decides whether a commit passes CI using a command configured on
 
 ### Requirement: Local mode is the default
 
-The gate SHALL treat a missing `ci` object or missing `ci.mode` as `local` in every repository. A `ci.mode` of `remote` SHALL exit 10 without running any command. Any other mode value SHALL exit 4.
+The gate SHALL treat a missing `ci` object or missing `ci.mode` as `local` in every repository. A `ci.mode` of `remote` SHALL exit 10 without running any command, unless the call asks for local mode (requirement "The gate can be asked for local mode"). Any other mode value SHALL exit 4.
 
 #### Scenario: No ci configuration and no command
 
@@ -19,6 +19,8 @@ The gate SHALL treat a missing `ci` object or missing `ci.mode` as `local` in ev
 
 - **WHEN** `ci.mode` is `remote`
 - **THEN** it exits 10 with `RESULT=remote` and runs nothing
+
+---
 
 
 <!-- @trace
@@ -414,7 +416,7 @@ tests:
 ---
 ### Requirement: status answers without running anything
 
-`idd-ci-gate.sh status [--cwd <clone>]` SHALL read the configuration with the same checks as `run` and SHALL NOT run the command, make a worktree, write a record or a log, or print `PGID=`, `RECORD=` or `LOG=`. It takes no `--commit`. Its results are a closed list:
+`idd-ci-gate.sh status [--cwd <clone>] [--mode local]` SHALL read the configuration with the same checks as `run` and SHALL NOT run the command, make a worktree, write a record or a log, or print `PGID=`, `RECORD=` or `LOG=`. It takes no `--commit`. Its results are a closed list (with `--mode local` the row of `remote` does not apply):
 
 | Configuration | Exit | Stdout |
 | ------------- | ---- | ------ |
@@ -913,3 +915,27 @@ tests:
   - plugins/issue-driven-dev/scripts/tests/idd-ci-gate/test.sh
   - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
 -->
+
+---
+### Requirement: The gate can be asked for local mode
+
+`run` and `status` SHALL accept `--mode local`. With it a `ci.mode` of `remote` SHALL be treated as `local` for that call: `run` runs `ci.command` and `status` answers for it, with every check of the configuration as before and the same exit codes, and 10 is not among them. `--mode` with any other value SHALL exit 4. Without `--mode` nothing changes. The close stage uses it when GitHub never started the remote checks of a commit (capability `idd-pr-hitl-modes`); Phase 4.5 of `idd-all` SHALL NOT.
+
+#### Scenario: The remote checks of a commit never started
+
+- **WHEN** `ci.mode` is `remote`, `ci.command` is set, and the gate runs with `--mode local`
+- **THEN** the command runs on the commit and its exit code gives the result
+
+##### Example: the gate asked for local mode
+
+| `ci` | Call | Exit | RESULT |
+| ---- | ---- | ---- | ------ |
+| remote, a command that passes | `run --mode local` | 0 | pass |
+| remote, a command that fails | `run --mode local` | 1 | fail |
+| remote, a command | `status --mode local` | 0 | configured, nothing is run |
+| remote, no command | `run` or `status` with `--mode local` | 3 | not-configured |
+| remote, a command, the file is tracked | `run --mode local` | 4 | error, nothing is run |
+| remote, a command | `run` | 10 | remote, nothing is run |
+| a command | `run --mode remote` | 4 | error, nothing is run |
+
+---
