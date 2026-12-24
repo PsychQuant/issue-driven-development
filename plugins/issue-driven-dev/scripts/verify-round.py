@@ -15,8 +15,9 @@ The round's files live in one directory. Every value arrives as an argument: a B
   history --dir D --repo O/R --issues "N M" --base S --head S [--cwd C]
                                      history.json and settled.md: the earlier rounds and how their items stand (#596);
                                      N is an issue or the pull request. exit 3: not readable, the round goes on without
-  rules --dir D --profile P [--spec-form F]
-                                     rules_<seat>.md: IDD's own review rules, for the prompt of each seat (#798)
+  rules --dir D --profile P [--spec-form F] [--cwd C]
+                                     rules_<seat>.md: IDD's own review rules, for the prompt of each seat (#798), with what
+                                     `verify_forbidden` in the configuration of C says a reviewer must not run (#893)
   probe --codex-call P [--model M] [--max-time S]
                                      one short request: can the cross-model seat run? (#629) exit 0 yes ·
                                      10 its quota is used up · 11 cannot tell (dispatch the seat as usual)
@@ -454,22 +455,54 @@ def cmd_history(a):
     print(f"{len(got['rounds'])} earlier round(s)" + (f"; kinds of defect named so far: {'; '.join(kinds)}" if kinds else ""))
 
 
+FORBIDDEN_MAX = 200
+
+
+def forbidden(cwd):
+    """The entries of `verify_forbidden` in the configuration in effect for `cwd` (#893). A list that cannot be read, or that
+    is not what references/config-protocol.md says, stops the round: a reviewer would run what the owner wrote down."""
+    try:
+        ran = subprocess.run(["bash", os.path.join(HERE, "find-idd-config.sh"), "path", "--cwd", cwd], capture_output=True,
+                             text=True, stdin=subprocess.DEVNULL)
+    except OSError as exc:
+        raise Fail(2, f"the configuration could not be looked for ({exc.__class__.__name__}); no rules were written")
+    if ran.returncode == 1:
+        return []   # there is none
+    if ran.returncode:
+        raise Fail(2, f"the configuration could not be looked for, so it is not known what a reviewer must not run; no rules "
+                      f"were written. {ran.stderr.strip()}")
+    path = ran.stdout.rstrip("\n")
+    try:
+        config = json.loads(read(path, "the configuration"))
+    except ValueError:
+        config = None
+    if not isinstance(config, dict):
+        raise Fail(2, f"{path} is not one JSON object, so it is not known what a reviewer must not run; no rules were written")
+    entries = config.get("verify_forbidden", [])
+    if not isinstance(entries, list) or not all(isinstance(e, str) and e.strip() and len(e) <= FORBIDDEN_MAX and e.isprintable()
+                                                for e in entries):
+        raise Fail(2, f"verify_forbidden in {path} is not a list of texts, each of one line and at most {FORBIDDEN_MAX} characters; "
+                      "no rules were written")
+    return [e.strip() for e in entries]
+
+
 def cmd_rules(a):
     d = round_dir(a.dir)
     if a.profile == "code" and a.spec_form not in reviewrules.SPEC_FORMS:
         raise Fail(64, f"--profile code needs --spec-form, one of {', '.join(reviewrules.SPEC_FORMS)}")
     settled = os.path.join(os.path.abspath(d), "settled.md")
-    texts = {}
+    texts, never = {}, forbidden(a.cwd or os.getcwd())
     for seat in reviewrules.SEATS:
         where = "" if not os.path.exists(settled) else "The section EARLIER ROUNDS below" if seat == "codex" \
             else f"The file {settled} (read it with your file tool)"
         try:
-            texts[seat] = reviewrules.rules(seat, a.profile, a.spec_form, where)
+            texts[seat] = reviewrules.rules(seat, a.profile, a.spec_form, where, never)
         except reviewrules.NoContract as why:
             raise Fail(2, f"{why}, so the declared exemption cannot be reviewed; no rules were written")
     for seat, text in texts.items():
         write(os.path.join(d, f"rules_{seat}.md"), text)
-    print(f"rules_<seat>.md written for {', '.join(reviewrules.SEATS)}")
+    print(f"rules_<seat>.md written for {', '.join(reviewrules.SEATS)}"
+          + (f"; entries of verify_forbidden in them: {len(never)}" if never else ""))
 
 
 def cmd_probe(a):
@@ -872,7 +905,7 @@ def main(argv):
     add("context", dir=req, issues={"default": ""})
     add("save", dir=req, role={"required": True, "choices": ROLES}, file={}, transcript={}, append={"action": "store_true"})
     add("history", dir=req, repo=req, issues=req, base=req, head=req, cwd={})
-    add("rules", dir=req, profile=req, spec_form={})
+    add("rules", dir=req, profile=req, spec_form={}, cwd={})
     add("probe", codex_call=req, model={}, max_time={"type": int, "default": codexprobe.SECONDS})
     add("codex-prompt", dir=req)
     add("codex-seat", dir=req, codex_call=req)

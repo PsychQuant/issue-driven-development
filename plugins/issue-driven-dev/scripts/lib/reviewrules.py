@@ -78,6 +78,20 @@ SETTLED = (
     "list is reported as usual.")
 
 
+# for the seats that can run a command, in every profile (#893)
+PRIVATE = (
+    "Do not list all processes, the arguments of processes, or environment variables (`ps aux`, `ps -ef`, `env`, `printenv`, "
+    "`/proc/<pid>/environ` and the like): another program of this machine can hold a token there, and what a command prints "
+    "is kept in your transcript. For a process you started, use the process id you noted and print only the columns you need, "
+    "for example `ps -o pid=,stat= -p <pid>`.")
+FORBIDDEN = (
+    "The configuration of this repository (`verify_forbidden`) lists what a reviewer must not run, because it can reach "
+    "something real, such as a person's data, a service in use or an API that costs money. The list:\n\n{entries}\n\n"
+    "  Run none of them, in no folder and in no copy of the repository, and no other command that runs one of them too, such as "
+    "a script, a make target, or the whole test suite without the filter that leaves it out. When you cannot tell whether a "
+    "command does, do not run it. When a finding needs one of them, write in the finding that it was not run, and why.")
+
+
 class NoContract(Exception):
     """The definition could not be quoted. The rule is not given without it: that sentence alone was the defect (#876)."""
 
@@ -99,8 +113,9 @@ def exemption():
     return "\n".join(f"  > {line}".rstrip() for line in quote).strip("\n")
 
 
-def rules(seat, profile, form, settled):
+def rules(seat, profile, form, settled, forbidden=()):
     """The rules of one seat as text. `settled`: where the list of earlier rounds is, or "" when there is none.
+    `forbidden`: the entries of `verify_forbidden`. The cross-model seat has no command tool and gets neither them nor PRIVATE.
     Raises NoContract when the declared exemption cannot be reviewed with its definition."""
     out = []
     if profile == "code":
@@ -113,6 +128,10 @@ def rules(seat, profile, form, settled):
         out.append(CODEX_REACHED if seat == "codex" else REACHED)
         if seat == "devils-advocate":
             out.append(DA_REACHED)
+    if seat != "codex":
+        out.append(PRIVATE)
+        if forbidden:
+            out.append(FORBIDDEN.format(entries="\n".join(f"  - {e}" for e in forbidden)))
     if settled:
         out.append(SETTLED.format(where=settled))
     return "\n".join([INTRO] + [f"- {r}" for r in out]) + "\n" if out else ""

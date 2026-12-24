@@ -24,6 +24,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `run-all-tests.sh` runs only those suites, and CI does so on every pull request. The new target `IDDSystem` has what
   the next programs need: another program with a limit, files, paths and JSON as in Python, and the rule for comment
   authors. Change `idd-744-spec-change-swift`.
+- **`verify_forbidden` in the configuration: what a reviewer of `idd-verify` must not run (#893).** A repository whose tests
+  reach a person's data, a service in use or an API that costs money had no place to say so, and a reviewer ran them. Each
+  entry is now copied into the rules in the prompt of the five seats that can run commands, on both backends. In every
+  repository these rules also say not to list all processes, their arguments or environment variables, where another
+  program can hold a token. A field that does not read stops the round before a reviewer is dispatched. The rules tell a
+  reviewer the limit and do not enforce it; IDD does not yet prepare a copy without those tests. Change
+  `idd-893-commands-not-to-run`.
 
 ### Fixed
 

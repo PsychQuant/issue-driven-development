@@ -659,9 +659,10 @@ ${SPEC_BLOCK}"
 
 # ── 之前各輪（#596）與審查規則（#798）──
 # settled.md 是資料（之前各輪的 finding 怎麼處理、Decision）；rules_<席位>.md 是 IDD 自己寫的規則，走 prompt、不放進資料檔。
+# 規則裡也有 reviewer 不能跑的指令（#893）：固定的一條，加上設定檔的 verify_forbidden；那一欄讀不懂時 rules 停下，不派 reviewer
 # 沒有 git 範圍的 profile 不跑 history；它以 3 結束（讀不到）時照常往下，報告會寫明沒有查。$PR 只有 PR mode 有
 [ -z "${BASE_SHA:-}" ] || python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" history --dir "$VERIFY_DIR" --repo "$GITHUB_REPO" --issues "$REFD_ISSUES ${PR:-}" --base "$BASE_SHA" --head "$FROZEN_SHA" --cwd "${CWD:-$PWD}"
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" rules --dir "$VERIFY_DIR" --profile "${VERIFY_PROFILE:-code}" ${SPEC_FORM:+--spec-form} ${SPEC_FORM:+"$SPEC_FORM"} || exit 1
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" rules --dir "$VERIFY_DIR" --profile "${VERIFY_PROFILE:-code}" ${SPEC_FORM:+--spec-form} ${SPEC_FORM:+"$SPEC_FORM"} --cwd "${CWD:-$PWD}" || exit 1
 [ ! -s "$VERIFY_DIR/settled.md" ] || CONTEXT_BLOCK="${CONTEXT_BLOCK}
 
 $(cat "$VERIFY_DIR/settled.md")"
@@ -1142,9 +1143,9 @@ Exit code:
 >
 > Do this once per verify invocation. The 5 prompt files and 5 findings files all live in `$VERIFY_DIR`, so nothing collides — not across issues, not across repos, not across two concurrent runs of the same issue.
 
-**審查規則（#798）**：每個 prompt 裡的 `${rules_<role>.md 的全文}` 換成 `$VERIFY_DIR/rules_<role>.md` 的內容（空的就不放），寫進 prompt 本身，不只給路徑：它是 IDD 的規則，其他檔案是資料。有 `$VERIFY_DIR/settled.md` 時規則會說怎麼用它（#596）。Codex 的那一份由 `codex-prompt` 放進去。
+**審查規則（#798）**：每個 prompt 裡的 `${rules_<role>.md 的全文}` 換成 `$VERIFY_DIR/rules_<role>.md` 的內容，寫進 prompt 本身，不只給路徑：它是 IDD 的規則，其他檔案是資料。reviewer 不能跑的指令只寫在這裡（#893）：不印出整份行程清單、行程參數與環境變數，以及設定檔 `verify_forbidden` 列的；所以每個 profile 的五份都有內容，少貼就是 reviewer 不知道界線。`code` 以外的 profile，每個 lens（鍵名不在上面四個之中，也可能不只四個）都貼 `rules_requirements.md`：那時四份 lens 的內容相同；引擎的 `customLenses[].focus` 也一樣接上它與 `$PROBE_NOTE`。coordinator 自己做某一席的審查時同樣遵守。有 `$VERIFY_DIR/settled.md` 時規則會說怎麼用它（#596）。Codex 的那一份由 `codex-prompt` 放進去。
 
-**Prompt template 強制要素**（每個 reviewer 都必含，違反 = process gap）：`Probe dir:` 那一行（#590，見 [`references/verify-round.md`](../../references/verify-round.md)）；用最後一則訊息的文字回傳完整報告、不寫檔；結尾每項 finding 一行 `FINDING <嚴重度>: <標題>`，沒有就一行 `NO FINDINGS`。貼報告前的檢查靠這些行核對嚴重度（Step 4，#537）。
+**Prompt template 強制要素**（每個 reviewer 都必含，違反 = process gap）：規則檔的全文（上一段）；`Probe dir:` 那一行（#590，見 [`references/verify-round.md`](../../references/verify-round.md)）；用最後一則訊息的文字回傳完整報告、不寫檔；結尾每項 finding 一行 `FINDING <嚴重度>: <標題>`，沒有就一行 `NO FINDINGS`。貼報告前的檢查靠這些行核對嚴重度（Step 4，#537）。
 
 **收報告（coordinator）**：reviewer 的完成通知到了就存檔，內容原樣，不摘要、不重打。把回傳的文字用 Write 存進 `$VERIFY_DIR/returned.txt` 再 `--file`；有那個 agent 的輸出檔時用 `--transcript <輸出檔>` 直接取最後一則文字（印錯誤就改用前一種）：
 

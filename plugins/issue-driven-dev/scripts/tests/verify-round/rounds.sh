@@ -45,7 +45,7 @@ for s in requirements logic security regression devils-advocate codex; do
 done
 rules code change; refute_grep "another declaration does not get the four cases" "(c) 只改測試" "$(flat "$D/rules_logic.md")"
 # without the definition the old one-sentence rule must not come back
-mkdir -p "$W/plug/references" "$W/plug/scripts"; cp "$PLUGIN"/scripts/*.py "$W/plug/scripts/"; cp -R "$PLUGIN/scripts/lib" "$W/plug/scripts/lib"
+mkdir -p "$W/plug/references" "$W/plug/scripts"; cp "$PLUGIN"/scripts/*.py "$PLUGIN/scripts/find-idd-config.sh" "$W/plug/scripts/"; cp -R "$PLUGIN/scripts/lib" "$W/plug/scripts/lib"
 VR_COPY="$W/plug/scripts/verify-round.py"
 bad_contract() { # label
   rm -f "$D"/rules_*.md
@@ -67,7 +67,53 @@ for f in legacy third-party-clone declined; do
   rules code "$f"; refute_grep "$f: no rule about the specs" "requirement in the specs" "$(flat "$D/rules_regression.md")"
   refute_grep "$f: … nor about archived changes" "archived change" "$(flat "$D/rules_regression.md")"
 done
-rules prose ""; assert_eq "another profile without earlier rounds: no rules" "" "$(cat "$D/rules_logic.md")"
+rules prose ""; refute_grep "another profile without earlier rounds: no rule about specs or code" "requirement" "$(cat "$D/rules_logic.md")"
+assert_eq "… for a seat without a command tool: no rules" "" "$(cat "$D/rules_codex.md")"
+
+# spectra-scenario: idd-verify / A test that reaches a person's data / what a reviewer is told not to run
+SEATS5="requirements logic security regression devils-advocate"
+F="$(git_fixture_mktemp)" || exit 1; git_fixture_init "$F"; mkdir -p "$F/.claude/.idd" "$F/sub"
+never() { # the configuration, or "" for none; then the profile
+  rm -f "$F/.claude/.idd/local.json" "$D"/rules_*.md; [ -z "$1" ] || printf '%s\n' "$1" > "$F/.claude/.idd/local.json"
+  set -- "${2:-code}"; [ "$1" != code ] || set -- code --spec-form change
+  vr rules --dir "$D" --cwd "$F/sub" --profile "$@"; }
+for profile in code prose; do
+  never "" "$profile"; assert_exit "$profile, no configuration" 0 "$RC"
+  for s in $SEATS5; do
+    R="$(flat "$D/rules_$s.md")"
+    assert_grep "$profile, $s: no list of all processes, arguments or environment variables" "Do not list all processes, the arguments of processes, or environment variables" "$R"
+    assert_grep "$profile, $s: … how to look at a process of its own" "use the process id you noted and print only the columns you need" "$R"
+    refute_grep "$profile, $s: … and no list of the repository" "verify_forbidden" "$R"
+  done
+  never '{"github_repo": "o/r", "verify_forbidden": ["swift test without --filter UnitTests", "測試 target `AppE2E` {x} %s"]}' "$profile"
+  assert_exit "$profile, a list" 0 "$RC"; assert_grep "$profile: … the number of its entries is printed" "entries of verify_forbidden in them: 2" "$OUT"
+  for s in $SEATS5; do
+    R="$(cat "$D/rules_$s.md")"
+    assert_grep "$profile, $s: the first entry, as written" "  - swift test without --filter UnitTests" "$R"
+    assert_grep "$profile, $s: the second one" '  - 測試 target `AppE2E` {x} %s' "$R"
+    assert_grep "$profile, $s: … not in a copy either" "in no copy of the repository" "$(flat "$D/rules_$s.md")"
+  done
+  [ "$profile" = code ] || for s in logic security regression; do   # a profile with other lenses gives each of them this one file
+    assert_true "$profile: the rules of $s are those of requirements" "cmp -s '$D/rules_requirements.md' '$D/rules_$s.md'"; done
+  refute_output_grep "$profile, codex: neither, it runs nothing" "swift test" "$D/rules_codex.md"; refute_output_grep "… $profile" "Do not list all processes" "$D/rules_codex.md"
+done
+never '{"github_repo": "o/r", "verify_forbidden": []}'; assert_exit "an empty list" 0 "$RC"; refute_output_grep "… is as no list" "verify_forbidden" "$D/rules_logic.md"
+LONG="$(printf 'x%.0s' $(seq 1 201))"
+for bad in '"swift test"' 'null' '{"a": 1}' '["ok", 3]' '["ok", "  "]' '["two\nlines"]' "[\"$LONG\"]"; do
+  never "{\"github_repo\": \"o/r\", \"verify_forbidden\": $bad}"
+  assert_exit "verify_forbidden is ${bad:0:20}: the round stops" 2 "$RC"; assert_grep "… and says which field" "verify_forbidden in " "$ERR"
+  assert_file_absent "… no rules are written" "$D/rules_logic.md"
+done
+for bad in '{' '[]' '{} {}'; do
+  never "$bad"; assert_exit "a configuration that is $bad: the round stops" 2 "$RC"; assert_file_absent "… no rules are written" "$D/rules_logic.md"
+done
+# both backends take the rules of a seat into its prompt, and the skill reads the configuration of the reviewed checkout
+V="$PLUGIN/skills/idd-verify/SKILL.md"
+for s in $SEATS5; do assert_eq "the hand-made prompt of $s holds its rules file" 1 "$(grep -c "^\${rules_$s.md 的全文}\$" "$V")"; done
+for s in REQUIREMENTS LOGIC SECURITY REGRESSION DA; do assert_output_grep "the engine's focus of $s does too" "+ \$RULES_$s + \$PROBE_NOTE" "$V"; done
+assert_grep "the lenses of another profile get the rules too: the skill" '每個 lens（鍵名不在上面四個之中，也可能不只四個）都貼 `rules_requirements.md`' "$(cat "$V")"
+assert_grep "… and the profiles" '每個 lens 都用 `rules_requirements.md`' "$(cat "$PLUGIN/references/verify-profiles.md")"
+assert_grep "the skill names the reviewed checkout" '--cwd "${CWD:-$PWD}" || exit 1' "$(grep 'verify-round.py" rules ' "$V")"
 rules code change; echo DIFFMARK > "$D/diff.patch"; echo CTX > "$D/context.md"; vr codex-prompt --dir "$D"
 assert_true "the cross-model prompt holds its rules before any data" \
   "[ \$(grep -n 'MEDIUM instead of HIGH' '$D/codex-prompt.md' | cut -d: -f1) -lt \$(grep -n '^<<<' '$D/codex-prompt.md' | head -1 | cut -d: -f1) ]"

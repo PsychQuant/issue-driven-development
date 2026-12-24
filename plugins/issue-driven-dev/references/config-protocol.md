@@ -694,6 +694,27 @@ An OPTIONAL object registering **repo-local custom verification profiles** for `
 | schema 不合（`lenses` 空 / 缺 `da_focus` / `input` ∉ {`file`,`git`}） | 該 entry 忽略 + warning（absent-safe，不 abort） |
 | `--profile <name>` 內建與 config 都查無 | **abort** + 可用 profile 清單（fail-loud — 顯式 per-invocation 意圖，typo 靜默跑錯 profile 比失敗更糟） |
 
+### `verify_forbidden` field
+
+An OPTIONAL list of **what the reviewers of `idd-verify` must not run in this repository** (#893): commands or test targets that reach something real, such as a person's data, a service in use or an API that costs money.
+
+```json
+{
+  "verify_forbidden": [
+    "swift test without --filter UnitTests",
+    "the test target AppE2ETests, also through make test"
+  ]
+}
+```
+
+| Value | What `verify-round.py rules` does |
+|-------|-----------------------------------|
+| absent, or `[]` | writes the rule that holds for every repository (no list of all processes, their arguments or the environment) and nothing more |
+| a list of texts, each of one line and at most 200 characters | copies each entry into the rules of the five seats that can run commands |
+| anything else, or a config file that cannot be read or is not one JSON object | exits 2 and writes no rules: the round stops before a reviewer is dispatched. A list the program cannot read is not taken for an empty one |
+
+It is read from the first IDD config file found walking up from the reviewed checkout, as `find-idd-config.sh path` finds it. The entries are text for a reader and are never run or matched against a command. They tell a reviewer the limit and do not enforce it: preparing a copy of the repository in which these tests cannot run is still up to the person or session that starts the review.
+
 ## Resolution algorithm (canonical)
 
 ```

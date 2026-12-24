@@ -16,6 +16,15 @@
 
 封存了的 change 文件（規格目錄的 `changes/archive/<日期>-<名稱>/`）是當時的紀錄，只增不改（[`append-vs-modify.md`](../rules/append-vs-modify.md)）。它與程式、測試或規格不一致，不是 finding：那一列沒有人能修，每一輪都會再被報一次。主規格也寫錯時才報，報在主規格上。這一條與其他規格規則同一組，宣告是 legacy、`third-party clone` 或 `declined by the repository owner` 時不放（#901）。
 
+## reviewer 不能跑的指令（#893）
+
+`rules` 也寫這兩項，每個 profile 都有。跨模型那一席沒有命令工具，不放。
+
+- **固定的一條**：不列出整份行程清單、行程參數或環境變數。同一台機器上別的程式可能把 token 放在那裡，印出來就留在對話與紀錄檔。要查自己啟動的行程，用自己記下的 PID，只印需要的欄位。
+- **設定檔的 `verify_forbidden`**（[`config-protocol.md`](config-protocol.md)）：這個 repo 有哪些指令或測試 target 會碰到真實的資料、服務或要付費的 API。逐項照抄，並寫明在複本裡也不能跑、會連帶跑到它的指令也不能跑、需要它才能確認時在 finding 裡寫沒有跑。欄位格式不對、設定檔讀不懂或找不到答案時，`rules` 以 2 結束，不寫任何規則檔，這一輪停下。
+
+這只是寫給 reviewer 的規則，擋不住不照做的那一席。還沒有做的是由程式準備一份跑不到那些測試的複本；有這種測試的 repo，仍要自己先準備好複本再派 reviewer。
+
 ## 之前各輪已定的結論（#596）
 
 `history` 讀這張 issue（與 PR）上由有寫入權的帳號貼的 verify 報告、`## Implementation Plan (fix round k)`、decision 留言，寫成 `settled.md`（給 reviewer 的資料）與 `history.json`（給 `check`）。第一輪沒有之前的報告，就沒有 `settled.md`。
