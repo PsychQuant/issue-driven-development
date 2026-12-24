@@ -184,7 +184,10 @@ pr merged 330 "x/m" vvv $NEWER $NEWER 'nothing'
 for l in '**PR**: #327' '**PR**: #327 (draft)' '- **PR**：#327' '**PR**: test/repo#327' '**PR**: https://github.com/test/repo/pull/327' \
          '**PR**: [#327](https://github.com/test/repo/pull/327)' '**PR**: #330, #327' '**PR**: #330、#327' \
          '**PR**: [PR #327](https://github.com/test/repo/pull/327), draft' '**PR**: <https://github.com/test/repo/pull/327>' '**PR**: **#327**' \
-         '**PR**: https://github.com/test/repo/pull/327/files' '**PR**: ~~#330~~ #327' '**PR**: ~~#330~~, #327' '**PR**: <!-- open --> #327'; do
+         '**PR**: https://github.com/test/repo/pull/327/files' '**PR**: ~~#330~~ #327' '**PR**: ~~#330~~, #327' '**PR**: <!-- open --> #327' \
+         '**PR**: PR #327' '**PR**: PR: #327' '**PR**: draft #327' '**PR**: Draft PR #327' '**PR**: open #327' '**PR**: `#327`' '**PR**: (#327)' \
+         '**PR**: （#327）' '**PR**: [#327]' '**PR**: __#327__' '**PR**: _#327_, draft' '**PR**: __test/repo#327__' '**PR**: `test/repo#327`' \
+         '**PR**: draft (https://github.com/test/repo/pull/327)' '**PR**: PR #330, PR #327' '**PR**: (#330), (#327)'; do
   assert_eq "E7: $l → blocked" "blocked ['E7']" "$(e7 OWNER "$(status "$l")")"
 done
 assert_eq "E7: … its ref, branch and address are there" "PR #327|idd/266-scan|https://x/pull/327" \
@@ -192,13 +195,24 @@ assert_eq "E7: … its ref, branch and address are there" "PR #327|idd/266-scan|
 assert_grep "E7: … the reason names it" "PR #327 (E7)" "$(said "d['issues']['387']['reason']")"
 for a in MEMBER COLLABORATOR; do assert_eq "E7: an issue by a $a counts" "blocked ['E7']" "$(e7 $a "$(status '**PR**: #327')")"; done
 assert_eq "E7: a CRLF body" "blocked ['E7']" "$(e7 OWNER "$(status '**PR**: #327' | sed $'s/$/\r/')")"
-# only the references the value starts with are read: a number further on is about something else
+# only the references the value starts with are read: a number further on is about something else. When it is an open pull
+# request, the reason says that it was not counted; nobody is left to find that out from a second pull request
+LEFT="PR #327 (on the **PR** line of issue #387, not counted: the line does not start with it)"
 for l in '**PR**: none yet, wait for #327 to merge' '**PR**: (none) <!-- not #327 -->' '**PR**: ~~#327~~ (superseded)' '**PR**: ~#327~' \
-         '**PR**: <!-- #327 -->' '**PR**: #330 (stacked on #327)' '**PR**: #330 (after a review), #327' '**PR**: #330, then #327' '**PR**: [see](https://github.com/other/repo/pull/327)' '**PR**:'; do
+         '**PR**: <!-- #327 -->' '**PR**: #330 (stacked on #327)' '**PR**: #330 (after a review), #327' '**PR**: #330, then #327' '**PR**: [see](https://github.com/other/repo/pull/327)' '**PR**:' \
+         '**PR**: opened after #327' '**PR**: PRs #327' '**PR**: draft of https://github.com/test/repo/pull/327' '**PR**: [#327](https://github.com/other/repo/pull/327)' '**PR**: [#327](https://git.example/test/repo/pull/327)' \
+         '**PR**: `other/repo#327`' '**PR**: test/repo_#327' '**PR**: other/_test/repo#327' '**PR**: (none, #327 is next)'; do
   assert_eq "E7: $l → nothing" "clear []" "$(e7 OWNER "$(status "$l")")"
+  case "$l" in *'to merge'|*'on #327)'|*'), #327'|*'then #327'|*'after #327'|*'PRs #327'|*'draft of '*|*'is next)') want="$LEFT" ;; *) want="" ;; esac
+  assert_eq "E7: … $([ -n "$want" ] && echo "and the reason names it" || echo "and no reason")" "$want" "$(said "d['issues']['387']['reason']")"
 done
+assert_eq "E7: a line of nested brackets is read in no time (anyone can write one)" "clear []" \
+  "$(issue 387 OPEN $ISSUE_T NONE "$(status "**PR**: $(printf '[[](%.0s' $(seq 1 60))")"; OUT=$(PATH="$W/bin:$PATH" timeout 60 bash "$SCRIPT" --cwd "$W/work" test/repo 387 2>/dev/null); printf '%s %s' "$(verdict "$OUT" 387)" "$(kinds "$OUT" 387)")"
+: > "$FX/calls.log"; e7 OWNER "$(status '**PR**: none yet, wait for #327')" >/dev/null
+assert_eq "E7: … a pull request that is not counted costs no second read of the issue" 1 "$(grep -c 'issues/387$' "$FX/calls.log")"
 assert_eq "E7: the issue's own PR, stacked on another → resume with its own alone" "resume ['E7'] PR #328" \
   "$(e7 OWNER "$(status '**PR**: #328 (stacked on #327)')") $(said "d['issues']['387']['evidence'][0]['ref']")"
+assert_eq "E7: … the reason names both, and which one was not counted" "PR #328 (E7); $LEFT" "$(said "d['issues']['387']['reason']")"
 assert_eq "E7: the issue's own idd/N-* branch → resume" "resume ['E7']" "$(e7 OWNER "$(status '**PR**: #328')")"
 # anyone can open an issue, and its author can edit its body: shown, and it decides nothing
 for a in NONE CONTRIBUTOR; do
@@ -221,6 +235,7 @@ assert_eq "E7: a quoted or fenced Current Status → nothing" "clear []" "$(e7 O
 : > "$FX/calls.log"; e7 OWNER "$(status '**PR**: #330')" >/dev/null
 assert_eq "E7: with no open PR named, the issue is read once" 1 "$(grep -c 'issues/387$' "$FX/calls.log")"
 printf '%s\n' "$OPENS" > "$FX/pr_open.jsonl"
+assert_eq "E7: a PR that declares the issue and is further on the line: E1 alone, nothing about the line" "blocked ['E1']" "$(e7 OWNER "$(status '**PR**: none yet, see #329')")"
 assert_eq "E7: a PR that declares the issue is E1 alone, not listed twice" "blocked ['E1']" "$(e7 OWNER "$(status '**PR**: #329')")"
 # a listing has neither the author nor a body that was read for this: --issues-file does not look for E7
 issue 387 OPEN $ISSUE_T OWNER "$(status '**PR**: #327')"; jq -c 'select(.number != 329)' <<<"$OPENS" > "$FX/pr_open.jsonl"

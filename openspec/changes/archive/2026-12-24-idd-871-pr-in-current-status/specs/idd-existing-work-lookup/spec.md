@@ -9,7 +9,7 @@ The helper SHALL report only these kinds of evidence, and no other. A PR or bran
 - **E3**: a merged PR that satisfies E1 for an issue that is still OPEN.
 - **E4**: a remote branch named `idd/N` or `idd/N-*` that is not a stale merged leftover; or a branch of that name that exists only in the clone, is no stale merged leftover and has a commit that is not on the default branch. The second form carries `"local": true` and is what a run leaves that stopped before its push.
 - **E6**: a commit that is not on the default branch and whose message contains `Refs #N`, on a branch that is not a stale merged leftover.
-- **E7**: an open PR of the issue's repository that is not E1 and that the issue's own body names on a line `**PR**:` (a list marker before it and a full-width colon are allowed) below the heading `## Current Status`, outside a fenced code block and before the next `#` or `##` heading. The PR is named by `#P`, by `OWNER/REPO#P` of that repository or by its address there, also as a link to that address or in bold, and in no other form. Only the references the line's value starts with SHALL count, with `,` (or `，`) or `、` between them: reading stops at the first other word, and text that is struck out or in an HTML comment SHALL be read as absent. It is reported whenever it was created, also before the issue. The entry carries `trusted`: `true` when the issue's author has the association OWNER, MEMBER or COLLABORATOR, else `false`, because anyone can open an issue and edit its body. The association SHALL be asked for only when such a PR was found; when it cannot be read, `trusted` is `false`, the lookup of that issue counts as failed, and the reason names the PR.
+- **E7**: an open PR of the issue's repository that is not E1 and that the issue's own body names on a line `**PR**:` (a list marker before it and a full-width colon are allowed) below the heading `## Current Status`, outside a fenced code block and before the next `#` or `##` heading. The PR is named by `#P`, by `OWNER/REPO#P` of that repository or by its address there, also as a link to that address or in bold, and in no other form. Only the references the line's value starts with SHALL count, with `,` (or `，`) or `、` between them: reading stops at the first other word, and text that is struck out or in an HTML comment SHALL be read as absent. Before a reference only these MAY stand (closed list): the words `PR`, `draft` and `open` in any letter case, each with or without a colon after it, an opening bracket (`(`, `（`, `[`, `<`), backticks, and the marks of bold and italic text. An open PR that the value names further on SHALL NOT be reported as E7. It is reported whenever it was created, also before the issue. The entry carries `trusted`: `true` when the issue's author has the association OWNER, MEMBER or COLLABORATOR, else `false`, because anyone can open an issue and edit its body. The association SHALL be asked for only when such a PR was found; when it cannot be read, `trusted` is `false`, the lookup of that issue counts as failed, and the reason names the PR.
 
 `#N` SHALL match only when the character before `#` is not one of `A-Za-z0-9_/-` and the character after the digits is not a digit, so that `codex-pro#7`, `owner/repo#7` and `#70` do not match `#7`.
 
@@ -75,9 +75,11 @@ PR 327 is open on the branch `idd/266-scan` and older than issue 387; 328 is ope
 
 | Current Status of issue 387 | issue's author | verdict and evidence |
 | --- | --- | --- |
-| `none yet, wait for #327 to merge`, `(none) <!-- not #327 -->`, `~~#327~~ (superseded)`, `#330 (stacked on #327)` or `#330, then #327` after `**PR**:` | OWNER | `clear`, none |
+| `none yet, wait for #327 to merge`, `#330 (stacked on #327)` or `#330, then #327` after `**PR**:` | OWNER | `clear`, none; the reason names PR 327 as not counted |
+| `(none) <!-- not #327 -->` or `~~#327~~ (superseded)` after `**PR**:` | OWNER | `clear`, none, and no reason |
 | `**PR**: #330, #327`; `**PR**: ~~#330~~ #327` | OWNER | `blocked`, E7 |
-| `**PR**: #328 (stacked on #327)` | OWNER | `resume`, E7 of 328 alone |
+| `PR #327`, `draft #327`, `open #327`, `` `#327` ``, `(#327)`, `（#327）` or `__#327__` after `**PR**:` | OWNER | `blocked`, E7 |
+| `**PR**: #328 (stacked on #327)` | OWNER | `resume`, E7 of 328 alone; the reason names PR 327 as not counted |
 | `**PR**: #327`, also with text after it, as a list item, with `：`, as `test/repo#327` or as the PR's address in `test/repo` | OWNER, MEMBER, COLLABORATOR | `blocked`, E7 |
 | `**PR**: #327` | NONE, CONTRIBUTOR | `clear`, E7 with `trusted` `false`; the reason names PR 327 |
 | `**PR**: #327` | cannot be read | `unknown`, E7 with `trusted` `false` |
@@ -88,7 +90,7 @@ PR 327 is open on the branch `idd/266-scan` and older than issue 387; 328 is ope
 
 ### Requirement: An issue SHALL get exactly one verdict
 
-The helper SHALL assign each issue one of `blocked`, `resume`, `unknown` or `clear`, and SHALL list all evidence regardless of the verdict. When the verdict is not `blocked`, its reason SHALL also name every E7 whose issue's author cannot write to the repository, because a caller may print the verdict and the reason alone; a reason with the verdict `clear` SHALL NOT stop a caller.
+The helper SHALL assign each issue one of `blocked`, `resume`, `unknown` or `clear`, and SHALL list all evidence regardless of the verdict. When the verdict is not `blocked`, its reason SHALL also name every E7 whose issue's author cannot write to the repository, and every open PR that is not E1 and stands on such a `**PR**:` line where E7 does not count it, because a caller may print the verdict and the reason alone; a reason with the verdict `clear` SHALL NOT stop a caller.
 
 - `blocked`: at least one E1, or E7 with `trusted` `true`, whose head branch is not `idd/N` or `idd/N-*`, or at least one E3 that is not excused by a reopen.
 - `resume`: no blocking evidence, and an E1, or E7 with `trusted` `true`, whose head branch is `idd/N` or `idd/N-*`, or an E4.

@@ -35,8 +35,10 @@
 #      (#871), by `#P`, `<owner/repo>#P` or its address                                                  → blocks
 #      (its head is the issue's own idd/N[-*] branch: a resume; the issue's author cannot write to the repository
 #      (`"trusted": false`): shown only, since anyone can open an issue; a verdict that is not `blocked` has it in "reason",
-#      which is all that some callers print). Only the references the value starts with are read, with `,` or `、` between
-#      them, up to the first other word; one that is struck out or in an HTML comment is not there
+#      which is all that some callers print). Only the references the value starts with count, with `,` or `、` between
+#      them, up to the first other word; the words PR, draft and open, brackets, backticks and emphasis may stand before
+#      one. One that is struck out or in an HTML comment is not there. An open PR further on in the line is no evidence,
+#      and "reason" names it in the same way
 # Evidence of a separate code repository (#861). When `origin` of --cwd is another repository on github.com than <owner/repo>
 # (scripts/lib/issueprs.py, place), E1, E2 and E3 are also read there, and only the full form `<owner/repo>#N` counts;
 # such an entry has a "repo" key and its ref is `PR CODE-OWNER/CODE-REPO#n`. The branches are origin's, so the default
@@ -313,7 +315,10 @@ OWN_FULL = re.compile(r"(?:https://github\.com/%s/pull/|(?<![A-Za-z0-9_./-])%s#)
 
 
 NOT_THERE = re.compile(r"<!--.*?(?:-->|$)|(~~?)(?!~)[^~]+\1")   # an HTML comment; struck-out text
-LEADING_PR = re.compile(r"\s*(?:\[[^\]]*\]\(|[<*]*)\s*(#[0-9]+)\S*\s*")   # `#P`, also bold, in <> or as the address of a link
+MARKUP = re.compile(r"[`*]+|(?<![A-Za-z0-9_./-])_+")   # backticks and emphasis; the `_` of `a_b` and `a/_b` is part of a name
+FOREIGN = re.compile(r"\[[^\[\]]*\]\((?![\s<]*#[0-9])[^)]*\)")   # after OWN_FULL: a link to anything but a PR here, whatever its text says
+# `#P`; before it, in any order: PR, draft, open, an opening bracket, the text of a link whose address it is. Closed list
+LEADING_PR = re.compile(r"(?:\s|(?:PR|draft|open)\b[:：]?|[<(（]|\[[^\[\]]*\]\(|\[)*(#[0-9]+)\S*\s*", re.I)
 
 
 def leading(value):
@@ -329,15 +334,18 @@ def leading(value):
 
 
 def status_prs(body):
-    """The numbers the `**PR**:` lines under `## Current Status` name. The section ends at the next `#` or `##` heading."""
-    here, found = False, []
+    """(the numbers the `**PR**:` lines under `## Current Status` start with, all numbers on those lines). The section
+    ends at the next `#` or `##` heading."""
+    here, found, on_line = False, [], []
     for line in _outside_fences((body or "").replace("\r\n", "\n")):
         if re.match(r"##?\s", line):
             here = line.rstrip() == "## Current Status"
         m = STATUS_PR.match(line) if here else None
         if m:
-            found += leading(OWN_FULL.sub(" #", NOT_THERE.sub(" ", m.group(1))))
-    return found
+            value = FOREIGN.sub(" (a link) ", OWN_FULL.sub(" #", MARKUP.sub(" ", NOT_THERE.sub(" ", m.group(1)))))
+            found += leading(value)
+            on_line += numbers(value)[1]
+    return found, on_line
 
 
 def author_can_write(n):
@@ -373,8 +381,10 @@ for n in issues:
         else:
             ev.append({"kind": "E2", "ref": f"PR #{p['number']}", "pr": p["number"], "head": p["headRefName"], "url": p.get("url")})
     shown_only = []
-    declared, named = {e["pr"] for e in ev if e["kind"] == "E1"}, status_prs(meta.get("body"))
-    named = [p for p in open_prs if p["number"] in named and p["number"] not in declared]
+    declared, (starts, on_line) = {e["pr"] for e in ev if e["kind"] == "E1"}, status_prs(meta.get("body"))
+    passed_by = [f"PR #{p['number']} (on the **PR** line of issue #{n}, not counted: the line does not start with it)"
+                 for p in open_prs if p["number"] in on_line and p["number"] not in declared.union(starts)]
+    named = [p for p in open_prs if p["number"] in starts and p["number"] not in declared]
     if named:
         trusted = author_can_write(n)
         if trusted is None:
@@ -434,7 +444,7 @@ for n in issues:
     else:
         verdict, reason = "clear", ""
     if verdict != "blocked":
-        reason = "; ".join(x for x in [reason] + shown_only if x)
+        reason = "; ".join(x for x in [reason] + shown_only + passed_by if x)
     out[str(n)] = {"verdict": verdict, "reason": reason, "evidence": ev}
 
 if merged_cut_matters:
