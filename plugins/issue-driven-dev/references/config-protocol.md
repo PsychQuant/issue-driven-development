@@ -76,7 +76,7 @@ A single config can list multiple candidate repos. When `ask_each_time: true`, t
 
 **Behavior**:
 - If `candidates` exists AND `ask_each_time: true`, use AskUserQuestion to let user pick
-- Each candidate inherits unset fields (`github_owner`, `attachments_release`) from the top-level config if not provided
+- Each candidate inherits unset fields (`github_owner`, `attachments_release`, `attachments_mode`) from the top-level config if not provided
 - The chosen candidate's fields are used for that invocation only — config is NOT modified
 
 If `ask_each_time` is `false` or missing, the top-level `github_repo` wins by default. Candidates are ignored unless the user supplies `--target` matching a candidate label or repo.
@@ -396,6 +396,7 @@ If a group's `when` matches AND a candidate's `when` matches, **groups take prec
   "github_repo": "owner/repo",                  // REQUIRED. Default target (fallback when no predicate matches).
   "github_owner": "owner",                      // OPTIONAL. Derived from github_repo if missing.
   "attachments_release": "attachments",         // OPTIONAL. Default "attachments".
+  "attachments_mode": "release",                // OPTIONAL. "release" (default) or "local": keep attachments on this machine (#420).
   "tracking_upstream": "upstream/repo",         // OPTIONAL. Set when fork-aware detection chose Both mode.
 
   "candidates": [                                // OPTIONAL. Multi-target list.
@@ -404,6 +405,7 @@ If a group's `when` matches AND a candidate's `when` matches, **groups take prec
       "github_repo": "owner/repo",
       "github_owner": "owner",                   // Optional, derives from github_repo
       "attachments_release": "attachments",      // Optional, defaults to top-level
+      "attachments_mode": "release",             // Optional, defaults to top-level (#420)
       "when": {                                  // OPTIONAL (Phase 2A). Predicates for auto-selection.
         "path_contains": "creative/music"
         // or "path_matches", "git_remote_matches", "title_matches",
@@ -444,6 +446,17 @@ If a group's `when` matches AND a candidate's `when` matches, **groups take prec
 ```
 
 **Backward compatibility**: configs without `candidates` / `groups` / `ask_each_time` / `pr_policy` / `collaborators` work exactly as before — they're plain single-target configs. All new fields are additive.
+
+### `attachments_mode` field (#420)
+
+What `idd-issue`, `idd-comment` and `idd-implement` (figures) do with the files they attach. Read by `scripts/attach-upload.py` itself, from the configuration in effect in the target clone; no skill passes it on.
+
+| Value | Behavior |
+|-------|----------|
+| `release` (default) | Uploaded to the `attachments_release` release, with the questions for a public repository and for a release that is missing. |
+| `local` | Nothing is uploaded. The files are copied to `.claude/.idd/attachments/issue-<N>/`, git ignores them and tracks `_manifest.json` only, and the issue gets a table with path and SHA-256. |
+
+`--no-upload` on `/idd-issue` and `/idd-comment` does the same for one run; no flag turns `local` back into an upload. Any other value stops the script before it does anything. A public repository does not switch to `local` by itself. Rules and limits: [`rules/process-attachments.md`](../rules/process-attachments.md)〈只存本機的附件〉.
 
 ### `pr_policy` field
 

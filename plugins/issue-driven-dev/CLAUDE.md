@@ -95,7 +95,7 @@ Issue body / comments 含 attachment(docx / pdf / 圖片)時,**忽略附件 = �
 | 下游(`idd-implement`, `idd-verify`, `idd-close`, `idd-report`) | 檢查 manifest 涵蓋當下 attachment list,缺漏警告但不 auto-fetch(回上游修) |
 | 不適用 | `idd-list`、`idd-config`(不分析 issue 內容) |
 
-引用 attachment 一律用 repo 相對 path,禁止只貼 URL(會 expire / private 看不到)。
+引用 attachment 一律用 repo 相對 path,禁止只貼 URL(會 expire / private 看不到)。不上傳、只存本機的附件(`attachments_mode: local`、`--no-upload`,#420)見同一份規則。
 
 ## Namespace Migration(v2.35.0+)
 

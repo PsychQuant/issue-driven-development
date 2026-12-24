@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""attach-upload.py — what happens to the files a source brings along (#430, #415).
+"""attach-upload.py — what happens to the files a source brings along (#430, #415, #420).
 
 usage:
   attach-upload.py --repo OWNER/REPO --issue N --scrub-level LEVEL
                    [--release NAME] [--public-policy upload|skip] [--create-release own|yes]
                    [--record-file PATH] [--mention-attested LOGINS]
                    [--email-attested ADDRESSES]
+                   [--no-upload yes|no] [--cwd DIR]
                    [--check] [--file PATH [--desc TEXT]]...
 
 Each --file is one attachment; the --desc after it is the short description that goes into the asset name
@@ -14,11 +15,11 @@ the file's own name can say what nobody meant to publish, so it is never used.
 
 --mention-attested and --email-attested are handed to gh-egress.sh as they are, for the edit of the issue body.
 
-The script decides before it calls gh. Only these three outcomes, no fourth is inferred:
+The script decides before it calls gh. Only these four outcomes, no fifth is inferred:
 
   nothing to do   no --file was given. gh is not called. Exit 0.
   uploaded        every file is uploaded to the release NAME (default `attachments`) of the repository; the
-                  release is created when it is missing (but see 3. below). A name that an asset already has is changed, never
+                  release is created when it is missing (but see 4. below). A name that an asset already has is changed, never
                   overwritten; when the assets cannot be listed, nothing more is uploaded (exit 1). stdout, one line a file:  uploaded<TAB>asset name<TAB>URL
                   The URL names the host gh uploaded to: HOST of --repo, else GH_HOST, else github.com (#831).
   not uploaded    nothing is created or uploaded. The files are listed (asset name, bytes, SHA-256; never a local
@@ -26,29 +27,46 @@ The script decides before it calls gh. Only these three outcomes, no fourth is i
                   --record-file, written to that file for the caller to put into its own comment.
                   stdout, one line a file:  not-uploaded<TAB>asset name<TAB>bytes<TAB>SHA-256
                   stderr: one line with the reason, then where each file is on this machine.
+  kept here       nothing is created or uploaded. Each file is copied to .claude/.idd/attachments/issue-<N>/ of the
+                  working tree, where git ignores it and tracks only the manifest (`process-attachments.sh
+                  register-local`, #420), and the table of lib/local_attachments.py goes where the list of `not
+                  uploaded` goes; rows that are there already stay.
+                  stdout, one line a file:  local<TAB>asset name<TAB>path<TAB>bytes<TAB>SHA-256
 
-Files are not uploaded in exactly these three cases, looked at in this order:
+No upload is wanted when `--no-upload yes` was given, or when the IDD configuration in effect in DIR (--cwd, else the
+current directory; find-idd-config.sh) sets `attachments_mode` to `local`: in the candidate whose github_repo is
+OWNER/REPO, else at its top. The script reads the setting itself: a caller that does not know it cannot upload by
+mistake, and neither --public-policy upload nor --create-release yes lifts it. The files are then kept here, but in
+cases 1 and 2 below.
+
+Files are neither uploaded nor kept here in exactly these four cases, looked at in this order:
   1. no write access   LEVEL is anything but `warn` or `light` (so `enforce`, an empty value and an unknown
                        value all count). Checked first; the repository is not asked.
-  2. public repository --public-policy skip was given and the repository is not known to be private (it is
+  2. another repository  no upload is wanted, and DIR is not of OWNER/REPO (`find-idd-config.sh repo` names another one,
+                       or none). The folder has only the number of the issue in its name: the files would stand under
+                       an issue of the other repository.
+  3. public repository --public-policy skip was given and the repository is not known to be private (it is
                        public, or it could not be read). Read over REST (`gh-rest.sh repo-view`).
-  3. no release        the release is not there, and the repository does not belong to the account that runs this
+  4. no release        the release is not there, and the repository does not belong to the account that runs this
                        (the OWNER part is not the login of `gh api user`, letter case aside, or the login could not
                        be read). Creating a release notifies the watchers of somebody's repository. Allowed with
                        --create-release yes. A release that is there is used, whoever owns the repository.
 
 --check answers what the same call without it would do, writes nothing, and prints one line,
-`plan<TAB>WORD<TAB>REASONS`. WORD is one of these four and no other:
+`plan<TAB>WORD<TAB>REASONS`. WORD is one of these five and no other:
   nothing        no --file was given; gh is not called
   upload         every file would be uploaded
-  not-uploaded   no write access: there is nothing a person could allow
+  local          every file would be kept here
+  not-uploaded   REASONS is no-write-access or other-repo: there is nothing a person could allow
   ask            REASONS (separated by commas) are what a person can allow; while nobody does, nothing is uploaded.
                    public-repo   allowed with --public-policy upload
                    new-release   allowed with --create-release yes
 The caller asks once about all of them and then makes one call without --check (rules/process-attachments.md).
 
-Exit 0: one of the three outcomes above, or an answer of --check. Exit 1: an upload failed, or the list could not be written to the
-issue body (then nothing says where the files went, so this is a failure). Exit 2: a wrong call; nothing was done.
+Exit 0: one of the four outcomes above, or an answer of --check. Exit 1: an upload or a copy failed, or the list could not be written to the
+issue body (then nothing says where the files went, so this is a failure; the same call made again adds no second copy).
+Exit 2: a wrong call, or a configuration that cannot be read or sets attachments_mode to anything but release and local;
+nothing was done.
 """
 import hashlib
 import json
@@ -62,17 +80,20 @@ import tempfile
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, os.path.join(HERE, "lib"))
 import gh_rest  # noqa: E402
+import local_attachments as local  # noqa: E402
 
 MARK_OPEN = "<!-- idd:attachments-not-uploaded -->"
 MARK_CLOSE = "<!-- /idd:attachments-not-uploaded -->"
-REASONS = {   # closed: the three cases of the docstring
+REASONS = {   # closed: the four cases of the docstring
     "no-write-access": "沒有這個 repo 的寫入權，未上傳（no write access to this repository: the files were not uploaded）。",
+    "other-repo": "設定不上傳，而執行時的資料夾不屬於這個 repo，檔案沒有上傳，也沒有複製到資料夾"
+                  "（not uploaded by configuration or by request, and not kept: the working tree is of another repository）。",
     "public-repo": "公開 repo，未上傳（public repository: the files were not uploaded）。",
     "new-release": "這個 repo 沒有放附件的 release，而且不在執行者的帳號底下，沒有自動建立，檔案未上傳"
                    "（no release for attachments here, and the repository belongs to another account: none was created）。",
 }
 VALUE_FLAGS = ("--repo", "--issue", "--scrub-level", "--release", "--public-policy", "--create-release", "--record-file",
-               "--mention-attested", "--email-attested")
+               "--mention-attested", "--email-attested", "--no-upload", "--cwd")
 
 
 UPLOAD_TRIES = 5   # turns for one file when its name is taken between the list and the upload
@@ -132,6 +153,12 @@ def parse(argv):
     opts.setdefault("--create-release", "own")
     if opts["--create-release"] not in ("own", "yes"):
         raise Usage("--create-release is own or yes")
+    opts.setdefault("--no-upload", "no")
+    if opts["--no-upload"] not in ("yes", "no"):   # a placeholder that was not filled in, or an empty variable
+        raise Usage("--no-upload is yes or no")
+    opts.setdefault("--cwd", ".")
+    if not os.path.isdir(opts["--cwd"]):
+        raise Usage(f"--cwd is not a directory: {opts['--cwd']}")
     for f in files:
         if not os.path.isfile(f["path"]):
             raise Usage(f"not a file: {f['path']}")
@@ -164,6 +191,64 @@ def describe(files, number):
 
 def run(cmd, **kw):
     return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **kw)
+
+
+def find_config(what, cwd):
+    """The answer of find-idd-config.sh for `cwd`, None when there is none. Raises Usage when it cannot be told."""
+    p = run(["bash", os.path.join(HERE, "find-idd-config.sh"), what, "--cwd", cwd])
+    if p.returncode == 1:
+        # The legacy .md is read for its github_repo only. A mode written there must not end as an upload.
+        old = re.search(r"^ℹ (.*/issue-driven-dev\.local\.md) is the legacy form", p.stderr.decode("utf-8", "replace"), re.M)
+        if old:
+            with open(old.group(1), "rb") as fh:
+                if b"attachments_mode" in fh.read():
+                    raise Usage(f"attachments_mode is not read from {old.group(1)}: write it in .claude/.idd/local.json")
+        return None
+    if p.returncode != 0:
+        sys.stderr.write(p.stderr.decode("utf-8", "replace"))
+        raise Usage("the IDD configuration could not be read, so it is not known whether the files may be uploaded")
+    return p.stdout.decode("utf-8", "replace").rstrip("\n")
+
+
+def same_repo(a, b):
+    return a.split("/")[-2:] == b.split("/")[-2:]
+
+
+def no_upload_wanted(opts):
+    """--no-upload yes, or attachments_mode of the configuration (#420). Raises Usage when it cannot be told."""
+    if opts["--no-upload"] == "yes":
+        return True
+    path = find_config("path", opts["--cwd"])
+    if path is None:
+        return False   # find_config refused a mode in the legacy .md, which nothing reads
+    try:
+        with open(path, encoding="utf-8-sig") as fh:
+            conf = json.load(fh)
+        repo = opts["--repo"].lower()
+        places = [c for c in conf.get("candidates") or [] if "attachments_mode" in c
+                  and same_repo(str(c.get("github_repo", "")).lower(), repo)] or [conf]
+        modes = {place.get("attachments_mode", "release") for place in places}
+    except (OSError, ValueError, AttributeError, TypeError) as exc:
+        raise Usage(f"the IDD configuration {path} could not be read ({type(exc).__name__})")
+    if not modes <= {"release", "local"}:
+        raise Usage(f"attachments_mode in {path} is release or local")
+    return "local" in modes
+
+
+def keep_here(opts, files):
+    """Each file into the folder of the issue, through the one place that writes there. True when all of them are."""
+    for f in files:
+        p = run(["bash", os.path.join(HERE, "process-attachments.sh"), "register-local", opts["--issue"],
+                 "--cwd", opts["--cwd"], "--file", os.path.abspath(f["path"]), "--name", f["name"],
+                 "--source", f["desc"] or f["name"]])
+        sys.stderr.write(p.stderr.decode("utf-8", "replace"))
+        said = p.stdout.decode("utf-8", "replace").rstrip("\n").split("\t")
+        if p.returncode != 0 or len(said) != 5 or said[0] != "local" or said[4] != f["sha"]:
+            print(f"✗ {f['path']} was not kept, and nothing was uploaded. The files before it were copied; "
+                  "the same call made again goes on from here.", file=sys.stderr)
+            return False
+        f.update(name=said[1], kept=said[2])
+    return True
 
 
 def is_private(repo):
@@ -246,11 +331,15 @@ def upload(opts, files):
 
 
 def blockers(opts):
-    """Why the files may not be uploaded, the reasons of the docstring in their order. Empty: upload.
+    """Why the files may not be uploaded, the reasons of the docstring in their order. Empty: upload, or keep here.
     Without --check the first one is enough, and a public repository is not asked about its releases."""
     repo, why = opts["--repo"], []
     if opts["--scrub-level"] not in ("warn", "light"):
         return ["no-write-access"]
+    if opts["no upload"]:
+        here = find_config("repo", opts["--cwd"])
+        ours = here and same_repo(here.lower(), repo.lower()) and host_of(here) == host_of(repo)
+        return [] if ours else ["other-repo"]
     if opts["--public-policy"] == "skip" and not is_private(repo):
         why.append("public-repo")
     if (not why or opts.get("--check")) and not has_release(repo, opts["--release"]) and not may_create(opts):
@@ -264,7 +353,8 @@ def block(files, reason):
             f"| File | Bytes | SHA-256 |\n|---|---|---|\n{rows}\n{MARK_CLOSE}")
 
 
-def record_in_body(opts, text):
+def record_in_body(opts, make, marks):
+    """make(body) is the text for the body; an earlier one, between the marks, is replaced."""
     repo, number = opts["--repo"], opts["--issue"]
     got = run(["bash", os.path.join(HERE, "lib", "gh-rest.sh"), "issue-view", number, "--repo", repo, "--json", "body"])
     if got.returncode != 0:
@@ -274,9 +364,10 @@ def record_in_body(opts, text):
         body = json.loads(got.stdout.decode("utf-8")).get("body") or ""
     except (ValueError, AttributeError):
         return False
-    a, b = body.find(MARK_OPEN), body.find(MARK_CLOSE)
+    text = make(body)
+    a, b = body.find(marks[0]), body.find(marks[1])
     if 0 <= a < b:   # a list from an earlier run of this step: replaced, not repeated
-        new = body[:a] + text + body[b + len(MARK_CLOSE):]
+        new = body[:a] + text + body[b + len(marks[1]):]
     else:
         new = body.rstrip("\n") + "\n\n" + text + "\n"
     level = opts["--scrub-level"] if opts["--scrub-level"] in ("warn", "light") else "enforce"
@@ -299,19 +390,42 @@ def record_in_body(opts, text):
     return True
 
 
+def record(opts, make, marks):
+    """The list or the table where the caller wants it. Where it is, for the message; None when the body was not changed."""
+    if opts.get("--record-file"):
+        with open(opts["--record-file"], "w", encoding="utf-8") as fh:
+            fh.write(make("") + "\n")
+        return f"the list is in {opts['--record-file']}"
+    if record_in_body(opts, make, marks):
+        return f"the list was added to the body of #{opts['--issue']}"
+    return None
+
+
+def table(files, number):
+    """The table of the files kept here, with the rows the body has already."""
+    new = list(dict.fromkeys((f["name"], f["sha"]) for f in files))
+
+    def make(body):
+        a, b = body.find(local.MARK_OPEN), body.find(local.MARK_CLOSE)
+        old = local.read(body[a:b], number)[0] if 0 <= a < b else []
+        return local.block([row for row in dict.fromkeys(old) if row not in new] + new, number)
+    return make
+
+
 def main(argv):
     try:
         opts, files = parse(argv)
+        opts["no upload"] = bool(files) and no_upload_wanted(opts)
+        why = blockers(opts) if files else []
     except Usage as exc:
         print(f"attach-upload: {exc}. Nothing was done.\n"
               "usage: attach-upload.py --repo OWNER/REPO --issue N --scrub-level LEVEL [--release NAME] "
               "[--public-policy upload|skip] [--create-release own|yes] [--record-file PATH] [--mention-attested LOGINS] "
-              "[--email-attested ADDRESSES] [--check] [--file PATH [--desc TEXT]]...", file=sys.stderr)
+              "[--email-attested ADDRESSES] [--no-upload yes|no] [--cwd DIR] [--check] [--file PATH [--desc TEXT]]...", file=sys.stderr)
         return 2
     if opts.get("--check"):
-        why = blockers(opts) if files else []
-        word = ("nothing" if not files else "upload" if not why
-                else "not-uploaded" if why == ["no-write-access"] else "ask")
+        word = ("nothing" if not files else "local" if not why and opts["no upload"] else "upload" if not why
+                else "not-uploaded" if why[0] in ("no-write-access", "other-repo") else "ask")
         print(f"plan\t{word}\t{','.join(why)}")
         return 0
     if not files:
@@ -319,25 +433,34 @@ def main(argv):
         return 0
     describe(files, opts["--issue"])
 
-    why = blockers(opts)
+    if not why and opts["no upload"]:
+        if not keep_here(opts, files):
+            return 1
+        where = record(opts, table(files, opts["--issue"]), (local.MARK_OPEN, local.MARK_CLOSE))
+        if where is None:
+            print(f"✗ the files were kept in {local.folder(opts['--issue'])}, and the table could not be written to the body of "
+                  f"#{opts['--issue']} on {opts['--repo']}. Nothing on the issue says the files exist. "
+                  "The same call made again adds no second copy.", file=sys.stderr)
+            return 1
+        print(f"ℹ {len(files)} attachment(s) kept in {local.folder(opts['--issue'])}, not uploaded to {opts['--repo']}; "
+              f"{where}. No release was touched.", file=sys.stderr)
+        for f in files:
+            print(f"local\t{f['name']}\t{f['kept']}\t{f['size']}\t{f['sha']}")
+        return 0
+
     reason = why[0] if why else upload(opts, files)
     if reason not in REASONS:
         return reason
 
-    text = block(files, reason)
-    if opts.get("--record-file"):
-        with open(opts["--record-file"], "w", encoding="utf-8") as fh:
-            fh.write(text + "\n")
-        where = f"the list is in {opts['--record-file']}"
-    elif record_in_body(opts, text):
-        where = f"the list was added to the body of #{opts['--issue']}"
-    else:
+    where = record(opts, lambda body: block(files, reason), (MARK_OPEN, MARK_CLOSE))
+    if where is None:
         print(f"✗ the files were not uploaded, and the list could not be written to the body of "
               f"#{opts['--issue']} on {opts['--repo']}. Nothing on the issue says the files exist.", file=sys.stderr)
         for f in files:
             print(f"   {f['name']}  ←  {f['path']}", file=sys.stderr)
         return 1
     why = {"no-write-access": "no write access to the repository (scrub level is not warn or light)",
+           "other-repo": "no upload is wanted, and the working directory is not of that repository",
            "public-repo": "the repository is public or could not be read, and --public-policy is skip",
            "new-release": f"it has no release {opts['--release']!r} and does not belong to this account, and "
                           "--create-release is own"}[reason]

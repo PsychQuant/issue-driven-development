@@ -4,7 +4,7 @@ description: |
   建立 well-documented GitHub Issue。每個改動的起點。
   Use when: 報 bug、追蹤需求、任何需要正式記錄的工作。
   防止的失敗：改了東西卻沒有文件記錄「為什麼改」。
-argument-hint: "[description or path to .docx] [--target owner/repo] [--from-discussion url|number]"
+argument-hint: "[description or path to .docx] [--target owner/repo] [--from-discussion url|number] [--no-upload]"
 allowed-tools:
   - Bash(gh:*)
   - Bash(cp:*)
@@ -379,7 +379,7 @@ privacy scrubbing 是疊在上面的新語意層。
 >
 > 來源中**所有可擷取的素材都要保留**：擷取下來，交給 Step 4 上傳到 attachments release，或列成清單。**不問要不要保留，預設全保留**，除非擷取技術上失敗（MCP tool 不存在、檔案損毀、權限不足）才回退到「請使用者明確存到 path X」的 fallback。
 >
-> 不上傳的情況是封閉列舉，不得依性質相似類推：(1) 對 target repo 沒有寫入權（`$SCRUB_LEVEL` 是 `enforce`，或沒有傳值，#430）；(2) target 是公開 repo（或讀不到是否公開），而使用者沒有明說要上傳（#415）；(3) repo 的 owner 不是執行者的帳號、上面又沒有 attachments release，而使用者沒有同意建立（#430）。這時 Step 4 不碰那個 repo 的 release，改在 issue body 列出每個檔案的名稱、大小與 SHA-256。素材仍然要全部擷取、全部列出，不能因此少列。
+> 不上傳的情況是封閉列舉，不得依性質相似類推：(1) 對 target repo 沒有寫入權（`$SCRUB_LEVEL` 是 `enforce`，或沒有傳值，#430）；(2) target 是公開 repo（或讀不到是否公開），而使用者沒有明說要上傳（#415）；(3) repo 的 owner 不是執行者的帳號、上面又沒有 attachments release，而使用者沒有同意建立（#430）；(4) 設定 `attachments_mode` 是 `local`，或使用者帶了 `--no-upload`（#420）。這時 Step 4 不碰那個 repo 的 release，改在 issue body 列出每個檔案的名稱、大小與 SHA-256；第 (4) 種把檔案留在 `.claude/.idd/attachments/issue-N/`（git 忽略），列出的是路徑與 SHA-256。素材仍然要全部擷取、全部列出，不能因此少列。
 >
 > 理由：issue 是審計軌跡。三個月後回來看 issue 應該能還原當時所有 context — 文字、圖、附件、原始連結都在。「先問使用者要不要附」會把保留責任推給人，AI 偷懶第一個跳過的就是這步。歷史上 SNQ issue（kiki830621/collaboration_gukai#5）的 PDF + 兩張時程圖就是因為這個 gap 被漏掉，後來才補。
 
@@ -1369,7 +1369,7 @@ fi
 ### Step 4: 附加所有原始素材（鐵律：預設全保留）
 
 > 引用 Step 1 的「資料保留鐵律」：來源中**任何附件都要全部交給這一步**，不論張數、不論格式。
-> 不問「要不要附」。只有兩件事要問，合成一題：公開 repo 上要不要上傳、別人帳號底下的 repo 上要不要建立 release。照 [`rules/process-attachments.md`](../../rules/process-attachments.md)〈公開 repo：先不上傳，問一次〉與下一節。
+> 不問「要不要附」。設定 `attachments_mode` 是 `local`、或使用者帶了 `--no-upload` 時（同一份規則的〈只存本機的附件〉，#420）什麼都不問，檔案留在本機。其他時候只有兩件事要問，合成一題：公開 repo 上要不要上傳、別人帳號底下的 repo 上要不要建立 release。照 [`rules/process-attachments.md`](../../rules/process-attachments.md)〈公開 repo：先不上傳，問一次〉與下一節。
 
 **沒有附件就跳過這一步**（不呼叫 script，也不建立 release）。有附件時，每個附件一組 `--file <路徑> --desc <簡短描述>`。互動時先把下面這一行加上 `--check` 跑一次，印出 `plan<TAB>ask<TAB>…` 就照上面那一節問一次；無人值守時不問，直接跑：
 
@@ -1377,7 +1377,10 @@ fi
 # $SCRUB_LEVEL 是 Step 0.6 解析出來的值。變數不跨 Bash 呼叫：這裡是空的時候 script 當成 enforce（不上傳）。
 # $EMAIL_ATTESTED 是使用者確認過可以貼出的 email 地址（建 issue 時帶過 --email-attested 的那一份），沒有就不帶。
 # PUBLIC_POLICY=upload 只在使用者明說要上傳到這個公開 repo 時設，CREATE_RELEASE=yes 只在使用者同意建立 release 時設。
-python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/attach-upload.py" \
+CWD='<CWD>'   # 這次執行的 clone：設定 attachments_mode 從這裡讀，只存本機的檔案放這裡（#420）
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" dir="$CWD" || exit 1
+# --no-upload：使用者這次帶了 --no-upload 就填 yes，否則 no。沒填好 script 會停下，不上傳
+IDD_CALLER=idd-issue python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/attach-upload.py" --no-upload '<yes|no>' --cwd "$CWD" \
   --repo "$GITHUB_REPO" --issue "$NUMBER" --scrub-level "$SCRUB_LEVEL" --public-policy "${PUBLIC_POLICY:-skip}" \
   --create-release "${CREATE_RELEASE:-own}" --release "${ATTACHMENTS_RELEASE:-attachments}" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"} \
   ${EMAIL_ATTESTED:+--email-attested="$EMAIL_ATTESTED"} \
@@ -1385,15 +1388,16 @@ python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/attach-upload.py" \
   --file "/tmp/idd-issue-attachments/proposal.pdf" --desc "snq_example_113A272"
 ```
 
-`scripts/attach-upload.py` 的結果只有下面三種（封閉列舉，檔頭有完整說明）：
+`scripts/attach-upload.py` 的結果只有下面四種（封閉列舉，檔頭有完整說明）：
 
 | 情況 | script 做的事 | stdout（一個檔一行） | 你接著做 |
 |---|---|---|---|
 | 沒有 `--file` | 不呼叫 gh | （無） | 無 |
-| 下一列的三種都不成立 | release 不存在就建立；每個檔以 ASCII 檔名上傳，撞名就換名、不覆蓋（#286） | `uploaded<TAB>檔名<TAB>URL` | 用 `gh-egress.sh edit` 把每個 URL 寫進 issue body：圖片（`.png`/`.jpg`/`.gif`）寫 `![desc](url)`，其他寫 `[desc](url)`。正文有先前留下的「未上傳」清單時，同一次刪掉那兩個 `idd:attachments-not-uploaded` 標記與中間那一段 |
-| 沒有寫入權（`enforce`、空的、不認得的值）；公開 repo 而使用者沒有說要上傳；或 owner 不是執行者的帳號、沒有 release 而使用者沒有同意建立 | 不建立 release、不上傳；經 `gh-egress.sh` 在 issue body 加一段「未上傳」清單（檔名、大小、SHA-256，不含本機路徑）；stderr 一行說明原因與檔案在本機的位置 | `not-uploaded<TAB>檔名<TAB>bytes<TAB>SHA-256` | Step 5 的報告寫明哪些附件沒有上傳、原因，以及 stderr 列的本機位置 |
+| 下面兩列都不成立 | release 不存在就建立；每個檔以 ASCII 檔名上傳，撞名就換名、不覆蓋（#286） | `uploaded<TAB>檔名<TAB>URL` | 用 `gh-egress.sh edit` 把每個 URL 寫進 issue body：圖片（`.png`/`.jpg`/`.gif`）寫 `![desc](url)`，其他寫 `[desc](url)`。正文有先前留下的「未上傳」清單時，同一次刪掉那兩個 `idd:attachments-not-uploaded` 標記與中間那一段 |
+| 設定 `attachments_mode` 是 `local`，或 `--no-upload yes`（#420） | 不建立 release、不上傳；檔案複製到 `.claude/.idd/attachments/issue-N/`（git 忽略，只追蹤 `_manifest.json`），經 `gh-egress.sh` 在 issue body 加 `### Local attachments（僅存本機的附件）` 表格（檔名、相對路徑、SHA-256） | `local<TAB>檔名<TAB>路徑<TAB>bytes<TAB>SHA-256` | Step 5 的報告寫明哪些附件只存在這台機器、別人讀不到、git 不會備份，請使用者把 `.gitignore`（有改動時）與 manifest commit；stderr 有 `⚠`（雲端 session）就轉告要另外存檔 |
+| 沒有寫入權（`enforce`、空的、不認得的值）；不上傳而執行目錄不屬於 issue 所在的 repo（#420）；公開 repo 而使用者沒有說要上傳；或 owner 不是執行者的帳號、沒有 release 而使用者沒有同意建立 | 不建立 release、不上傳；經 `gh-egress.sh` 在 issue body 加一段「未上傳」清單（檔名、大小、SHA-256，不含本機路徑）；stderr 一行說明原因與檔案在本機的位置 | `not-uploaded<TAB>檔名<TAB>bytes<TAB>SHA-256` | Step 5 的報告寫明哪些附件沒有上傳、原因，以及 stderr 列的本機位置 |
 
-exit 0 是上面三種之一；exit 1 是上傳失敗，或「未上傳」清單寫不進 issue body（這時 issue 上沒有任何附件的紀錄，照實回報）；exit 2 是呼叫方式錯了，什麼都沒做。
+exit 0 是上面四種之一；exit 1 是上傳或複製失敗，或「未上傳」清單寫不進 issue body（這時 issue 上沒有任何附件的紀錄，照實回報）；exit 2 是呼叫方式錯了、設定讀不出來或 `attachments_mode` 不是 `release` 或 `local`，什麼都沒做：把 stderr 轉給使用者，不要拿掉旗標重跑。
 
 #### 命名規則
 
@@ -1408,8 +1412,8 @@ exit 0 是上面三種之一；exit 1 是上傳失敗，或「未上傳」清單
 
 跑完 Step 4 後**必須**確認以下都成立，否則回頭補：
 
-- [ ] Step 1 列出的每個附件都有一行 stdout（`uploaded` 或 `not-uploaded`），行數 = 附件總數
-- [ ] 每個 `uploaded` 的 URL 都已寫入 issue body（`![]()` 或 `[]()`）；`not-uploaded` 的由 script 寫進 body，不必再寫
+- [ ] Step 1 列出的每個附件都有一行 stdout（`uploaded`、`local` 或 `not-uploaded`），行數 = 附件總數
+- [ ] 每個 `uploaded` 的 URL 都已寫入 issue body（`![]()` 或 `[]()`）；`local` 與 `not-uploaded` 的由 script 寫進 body，不必再寫
 - [ ] 沒有以「使用者沒明說要附」為由跳過任何素材
 - [ ] Telegram 附件先用 `download_message_media` 下載；呼叫失敗時有走 fallback 提示（含失敗原因），不是靜默略過
 
@@ -2617,7 +2621,7 @@ if BUNDLE_MODE_FLAG_SET AND multi_finding_triggered:
 | `idd-issue --multi-finding "text"` | **Force multi-finding mode** |
 | `idd-issue --no-multi-finding source.docx` | Force single-issue,whole source 變 1 issue body |
 | `idd-issue --bundle-mode ordered "..." source.docx (multi)` | **Refuse mutual exclusive** |
-| 任何既有 flag(`--target` / `--mention` / `--parent` / `--blocked-by`) | unchanged |
+| 任何既有 flag(`--target` / `--mention` / `--parent` / `--blocked-by` / `--no-upload`) | unchanged |
 
 ### Step 0 Bootstrap Stage Task List 條件 task
 

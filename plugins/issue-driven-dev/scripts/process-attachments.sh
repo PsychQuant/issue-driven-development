@@ -4,7 +4,9 @@
 # Mechanical work for attachment processing:
 #   - download: fetch all attachment URLs in issue body/comments to .claude/.idd/attachments/issue-NNN/
 #   - check:    verify manifest covers current issue attachment list (downstream skills)
-#   - verify:   confirm manifest-listed files still exist on disk (idd-close)
+#   - verify:   confirm manifest-listed files still exist on disk, with the content the manifest records (idd-close)
+#   - register-local: keep a file on this machine instead of uploading it (#420): copy it to the folder of the issue,
+#               make sure git ignores the copy, and add it to the manifest as a local entry
 #
 # Parsing (docx -> text, pdf -> text) is NOT this script's job — Claude uses
 # MCP tools (che-word-mcp, che-pdf-mcp) or Read tool on the downloaded files.
@@ -13,6 +15,12 @@
 #   process-attachments.sh download <issue-number> [--repo owner/repo]
 #   process-attachments.sh check    <issue-number> [--repo owner/repo]
 #   process-attachments.sh verify   <issue-number> [--repo owner/repo]
+#   process-attachments.sh register-local <issue-number> --file <path> --name <stored name> --source <text>
+#
+# register-local prints `local<TAB>NAME<TAB>PATH<TAB>BYTES<TAB>SHA-256`. It reads nothing from GitHub. NAME differs from
+# --name when another file has that name. --source says where the file came from; the manifest is committed, so it holds
+# nothing private. scripts/attach-upload.py is the caller: it decides, picks the name and writes the table on the issue.
+# A file on another machine: `check`, `download` and `verify` say so, and it blocks nothing.
 #
 # Target repo without --repo (references/config-protocol.md): the answer
 # of scripts/find-idd-config.sh: the github_repo of this repository's IDD
@@ -24,12 +32,13 @@
 #
 # Exit codes:
 #   0 — success / no attachments / up-to-date
-#   1 — manifest missing / new attachments detected / files missing on disk
+#   1 — manifest missing / new attachments detected / files missing on disk or changed since the manifest was written
 #       / download incomplete (download_failed or unsafe_filename in manifest)
+#       / register-local: git does not ignore the copy, or it could not be written (then the manifest is as it was)
 #   2 — usage error / cannot resolve repo / attachment-list fetch failure
 #       (gh/jq — network, auth, malformed JSON; detect_urls returns 2, #186)
 #       / corrupt or malformed _manifest.json (not a JSON object with a 'files'
-#       array — incl. 0-byte/truncated; check/verify, #189)
+#       array — incl. 0-byte/truncated; check/verify, #189; download, when it names local entries, #420)
 
 set -euo pipefail
 
@@ -44,6 +53,7 @@ GH_REST="$SCRIPT_LIB/gh-rest.sh"
 # resolved "$CWD" here; a skill's own `git -C` / `gh -R` rule does not reach
 # inside this script.
 WORK_DIR=""
+LOCAL_FILE=""; LOCAL_NAME=""; LOCAL_SOURCE=""   # register-local
 
 # Shift positional args, then parse flags
 if [ $# -ge 2 ]; then shift 2; fi
@@ -53,6 +63,10 @@ while [ $# -gt 0 ]; do
     --cwd)
       [ $# -ge 2 ] && [ -n "$2" ] || { echo "✗ --cwd needs a path" >&2; exit 2; }
       WORK_DIR="$2"; shift 2 ;;
+    --file|--name|--source)
+      [ "$CMD" = register-local ] && [ $# -ge 2 ] && [ -n "$2" ] || { echo "✗ $1 needs a value and belongs to register-local" >&2; exit 2; }
+      case "$1" in --file) LOCAL_FILE="$2" ;; --name) LOCAL_NAME="$2" ;; *) LOCAL_SOURCE="$2" ;; esac
+      shift 2 ;;
     *) echo "Unknown flag: $1" >&2; exit 2 ;;
   esac
 done
@@ -60,13 +74,18 @@ done
 if [ -z "$CMD" ] || [ -z "$NUMBER" ]; then
   cat >&2 <<EOF
 Usage: $0 {download|check|verify} <issue-number> [--repo owner/repo] [--cwd path]
+       $0 register-local <issue-number> --file path --name name --source text [--cwd path]
 
   download  Fetch attachments from issue body/comments to .claude/.idd/attachments/issue-N/
   check     Verify manifest covers current issue attachment list (downstream skills)
-  verify    Confirm manifest-listed files still exist on disk (idd-close)
+  verify    Confirm manifest-listed files still exist on disk and are unchanged (idd-close)
+  register-local  Keep a file in .claude/.idd/attachments/issue-N/ on this machine, ignored by git, and list it in the manifest
 EOF
   exit 2
 fi
+
+# From the caller's directory, before --cwd moves away from it
+case "$LOCAL_FILE" in ''|/*) ;; *) LOCAL_FILE="$PWD/$LOCAL_FILE" ;; esac
 
 if [ -n "$WORK_DIR" ]; then
   # Before anything is looked up or written. A path that cannot be entered is
@@ -122,14 +141,24 @@ say_unread() {
 
 # no_attachments TEXT: the line for "none", or what is true when there are links that were not read.
 no_attachments() {
-  if [ -n "$UNREAD" ]; then echo "ℹ Issue #$NUMBER: no attachment that can be fetched here; the links that were not read are listed on stderr."
+  if [ -n "$LOCAL_ROWS" ]; then echo "ℹ Issue #$NUMBER: no attachment to fetch; the files it lists are kept on one machine only."
+  elif [ -n "$UNREAD" ]; then echo "ℹ Issue #$NUMBER: no attachment that can be fetched here; the links that were not read are listed on stderr."
   else echo "ℹ Issue #$NUMBER has no attachments$1"; fi
 }
 
 # read_urls: sets LINKS (one line each, `get URL` or `unsafe URL`: the verdict stays on the line of its URL), URLS (the
-# URLs of LINKS) and UNREAD (look like attachments, not fetched here).
+# URLs of LINKS), UNREAD (look like attachments, not fetched here) and LOCAL_ROWS (`NAME<TAB>SHA-256`: the files the
+# issue lists as kept on one machine, #420).
 read_urls() {
-  local all; all=$(detect_urls) || return 2
+  local all rows refused
+  # Read through lib/gh-rest.sh (REST, porcelain field names): the porcelain issue read is
+  # GraphQL, which Claude Code cloud sessions block (#416).
+  ISSUE_JSON=$(bash "$GH_REST" issue-view "$NUMBER" --repo "$REPO" --json body,comments) || return 2
+  rows=$(printf '%s\n' "$ISSUE_JSON" | python3 -I "$SCRIPT_LIB/local_attachments.py" rows "$NUMBER") || return 2
+  LOCAL_ROWS=$(printf '%s\n' "$rows" | sed -n "s/^row$TAB//p")
+  refused=$(printf '%s\n' "$rows" | sed -n "s/^refused$TAB//p")
+  [ -z "$refused" ] || echo "⚠ Issue #$NUMBER: $refused row(s) under 'Local attachments' do not have the fixed form and were not read." >&2
+  all=$(detect_urls) || return 2
   UNREAD=$(printf '%s\n' "$all" | sed -n 's/^unread //p')
   LINKS=$(printf '%s\n' "$all" | sed '/^unread /d')
   URLS=$(printf '%s\n' "$LINKS" | sed 's/^[a-z]* //')
@@ -164,13 +193,54 @@ detect_urls() { # one line a link: `get URL`, `unsafe URL` or `unread URL` (lib/
   # function runs inside `$(...)` whose subshell does NOT inherit errexit by
   # default (bash `inherit_errexit` is opt-in since 4.4) — relying on set -e
   # here silently downgrades a gh outage into "no attachments".
-  local raw content
-  # Read through lib/gh-rest.sh (REST, porcelain field names): the porcelain issue read is
-  # GraphQL, which Claude Code cloud sessions block (#416).
-  raw=$(bash "$GH_REST" issue-view "$NUMBER" --repo "$REPO" --json body,comments) || return 2
-  content=$(printf '%s\n' "$raw" | jq -r '.body, .comments[].body') || return 2
+  # The fetch is in read_urls, its only caller, for the table of local files as well (#420).
+  local content
+  content=$(printf '%s\n' "$ISSUE_JSON" | jq -r '.body, .comments[].body') || return 2
   # Which links count, and which are never requested: scripts/lib/attachment_links.py. The text is written by anyone.
   printf '%s\n' "$content" | python3 -I "$SCRIPT_LIB/attachment_links.py" "$ISSUE_HOST" || return 2
+}
+
+# local_entries -> the local entries of the manifest as a JSON array, [] without a manifest (#420). They have no URL:
+# a download cannot bring them back, so it must not write a manifest without them. A manifest that cannot be read and
+# names local entries is not overwritten; any other broken one is rebuilt, as before.
+local_entries() {
+  [ -s "$MANIFEST" ] || { echo '[]'; return 0; }
+  jq -ce 'if type=="object" and (.files|type)=="array" then [.files[] | select(type=="object" and .storage == "local")]
+          else error("no manifest") end' "$MANIFEST" 2>/dev/null && return 0
+  grep -q '"storage"' "$MANIFEST" || { echo '[]'; return 0; }
+  echo "✗ Manifest is corrupt and names files that are kept only here: $MANIFEST" >&2
+  echo "   Nothing was fetched or written. Repair it by hand: these entries cannot be fetched again." >&2
+  return 2
+}
+
+# write_manifest TEXT: in one step, so that a run that ends in the middle leaves the old one
+write_manifest() {
+  printf '%s\n' "$1" > "$MANIFEST.tmp.$$" && mv -f "$MANIFEST.tmp.$$" "$MANIFEST"
+}
+
+# unregistered -> the rows of the issue's table (`NAME<TAB>SHA-256`) that have no local entry in the manifest
+unregistered() {
+  local name sha
+  while IFS="$TAB" read -r name sha; do
+    [ -n "$name" ] || continue
+    if [ -f "$MANIFEST" ] && jq -e --arg f "$name" --arg s "$sha" \
+         'any(.files[]; .storage == "local" and .filename == $f and .sha256 == $s)' "$MANIFEST" >/dev/null 2>&1; then continue; fi
+    printf '%s\t%s\n' "$name" "$sha"
+  done <<< "$LOCAL_ROWS"
+}
+say_unregistered() { # rows
+  echo "⚠ Issue #$NUMBER lists files that are kept on one machine only, and the manifest here does not have them:" >&2
+  printf '%s\n' "$1" | sed "s|^|   $ATTACH_DIR/|; s|$TAB|  SHA-256 |" >&2
+  echo "   They were never uploaded, so no download brings them. Commit $MANIFEST on the machine that has them." >&2
+}
+
+# say_absent: local entries whose file is not on this machine. Not a failure: they were never meant to be everywhere.
+say_absent() {
+  local name
+  while IFS= read -r name; do
+    [ -n "$name" ] && [ ! -f "$ATTACH_DIR/$name" ] || continue
+    echo "⚠ $name is kept on one machine only, and not on this one (僅存本機、這台沒有): do not count on reading it here." >&2
+  done < <(jq -r '.files[] | select(.storage == "local" and .filename != null) | .filename' "$MANIFEST" 2>/dev/null)
 }
 
 assert_manifest_valid() {
@@ -323,6 +393,95 @@ file_size() {
   if stat -f%z "$1" >/dev/null 2>&1; then stat -f%z "$1"; else stat -c%s "$1"; fi
 }
 
+TAB=$(printf '\t')
+
+# --- register-local (#420) --------------------------------------------------
+# Before anything asks GitHub: this command needs no repository, no host and no token.
+
+# git_ignores PATH -> 0 git ignores it, or there is no git repository here · 1 it does not · 2 it cannot be told
+git_ignores() {
+  local said rc=0
+  said=$(LC_ALL=C git rev-parse --is-inside-work-tree 2>&1) || rc=$?
+  if [ "$rc" -ne 0 ]; then case "$said" in *"not a git repository"*) return 0 ;; *) return 2 ;; esac; fi
+  git check-ignore -q -- "$1" 2>/dev/null || rc=$?
+  [ "$rc" -le 1 ] || rc=2
+  return "$rc"
+}
+
+register_local() {
+  local dir manifest name base ext n sha size entry seen target files rc=0
+  [ -n "$LOCAL_FILE" ] && [ -n "$LOCAL_NAME" ] && [ -n "$LOCAL_SOURCE" ] \
+    || { echo "✗ register-local needs --file, --name and --source. Nothing was written." >&2; return 2; }
+  [[ "$NUMBER" =~ ^[1-9][0-9]*$ ]] || { echo "✗ '$NUMBER' is not an issue number. Nothing was written." >&2; return 2; }
+  [ -f "$LOCAL_FILE" ] && [ -r "$LOCAL_FILE" ] || { echo "✗ not a file that can be read: $LOCAL_FILE. Nothing was written." >&2; return 2; }
+  python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import local_attachments as l; sys.exit(not l.valid_name(sys.argv[2]))' \
+    "$SCRIPT_LIB" "$LOCAL_NAME" || { echo "✗ --name holds ASCII letters, digits, '.', '_' and '-' only, and is not a reserved name. Nothing was written." >&2; return 2; }
+  dir=".claude/.idd/attachments/issue-$NUMBER"; manifest="$dir/_manifest.json"
+  ATTACH_DIR="$dir"; MANIFEST="$manifest"
+  [ ! -e "$manifest" ] || assert_manifest_valid "$manifest"
+  unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR   # a git hook hands these down; the directory decides
+
+  sha=$(shasum -a 256 < "$LOCAL_FILE" | cut -d' ' -f1); size=$(file_size "$LOCAL_FILE")
+  [ "${#sha}" -eq 64 ] || { echo "✗ the SHA-256 of the file could not be read. Nothing was written." >&2; return 1; }
+  # A name that another file has is changed, never overwritten. The same file under the same name is the same entry, so
+  # a call that is made again, after it was interrupted for one, adds nothing.
+  name="$LOCAL_NAME"; n=0
+  case "$name" in ?*.*) base="${name%.*}"; ext=".${name##*.}" ;; *) base="$name"; ext="" ;; esac
+  while :; do
+    entry=none
+    [ ! -f "$manifest" ] || entry=$(jq -r --arg f "$name" --arg s "$sha" '
+      [.files[] | select((.filename // "" | ascii_downcase) == ($f | ascii_downcase))]
+      | if length == 0 then "none" elif all(.[]; .storage == "local" and .filename == $f and .sha256 == $s) then "same" else "other" end' "$manifest" 2>/dev/null) \
+      || { echo "✗ the entries of $manifest could not be read. Nothing was written." >&2; return 1; }
+    seen=""
+    if [ -e "$dir/$name" ] || [ -L "$dir/$name" ]; then seen=$(shasum -a 256 "$dir/$name" 2>/dev/null | cut -d' ' -f1) || seen=unread; [ -n "$seen" ] || seen=unread; fi
+    if [ "$entry" != other ] && { [ -z "$seen" ] || [ "$seen" = "$sha" ]; }; then break; fi
+    n=$((n + 1)); [ "$n" -le 999 ] || { echo "✗ no free name for $LOCAL_NAME in $dir. Nothing was written." >&2; return 1; }
+    name="${base}_$(printf '%03d' "$n")$ext"
+  done
+  target="$dir/$name"
+
+  # Before the copy: a file that git does not ignore goes out with the next commit of the folder, which is an upload.
+  git_ignores "$target" || rc=$?
+  if [ "$rc" -eq 1 ]; then
+    bash "$SCRIPT_LIB/../git-ignore-block.sh" --target ./.gitignore --marker "idd: attachments kept on this machine only (#420)" \
+      --direction exclude -- '.claude/.idd/attachments/*/*' '!.claude/.idd/attachments/*/_manifest.json' || rc=2
+    [ "$rc" -eq 2 ] || { rc=0; git_ignores "$target" || rc=$?; }
+    [ "$rc" -ne 0 ] || echo "ℹ added to .gitignore: the attachments of issues, all but _manifest.json. Commit .gitignore with the manifest." >&2
+  fi
+  if [ "$rc" -ne 0 ]; then
+    echo "✗ git does not ignore $target, or it could not be told (a later rule of .gitignore, a tracked file, a link). The file was not copied: it would go out with a commit." >&2
+    return 1
+  fi
+
+  mkdir -p "$dir" || return 1
+  if [ -z "$seen" ]; then
+    if ! { cp "$LOCAL_FILE" "$target.tmp.$$" && [ "$(shasum -a 256 "$target.tmp.$$" | cut -d' ' -f1)" = "$sha" ] && mv -f "$target.tmp.$$" "$target"; }; then
+      rm -f "$target.tmp.$$"; echo "✗ the file could not be copied to $target. The manifest was not changed." >&2; return 1
+    fi
+  fi
+  if [ "$entry" = none ]; then
+    if [ -f "$manifest" ]; then files=$(cat "$manifest")
+    else files=$(jq -n --argjson n "$NUMBER" --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg by "${IDD_CALLER:-idd-skill}" \
+                   '{issue: $n, fetched_at: $ts, fetched_by: $by, files: []}'); fi
+    files=$([ -n "$files" ] && printf '%s' "$files" | jq --arg f "$name" --arg s "$sha" --argjson b "$size" --arg src "$LOCAL_SOURCE" \
+      '.files += [{storage: "local", filename: $f, sha256: $s, size_bytes: $b, source: $src}]') && write_manifest "$files" \
+      || { echo "✗ $target is there, and $manifest could not be written. Run the same call again." >&2; return 1; }
+  fi
+  if git rev-parse --is-inside-work-tree >/dev/null 2>&1 && git check-ignore -q -- "$manifest" 2>/dev/null; then
+    echo "ℹ git ignores $manifest too: on another machine nothing says that this file exists, but the issue." >&2
+  fi
+  if [ "${CLAUDE_CODE_REMOTE:-}" = true ]; then
+    echo "⚠ This is a cloud session: its working tree is gone when the session ends, and git ignores the file. Save $target elsewhere before that." >&2
+  fi
+  printf 'local\t%s\t%s\t%s\t%s\n' "$name" "$target" "$size" "$sha"
+}
+
+if [ "$CMD" = register-local ]; then
+  rc=0; register_local || rc=$?
+  exit "$rc"
+fi
+
 # --- resolve repo -----------------------------------------------------------
 
 if ! REPO=$(resolve_repo); then
@@ -331,7 +490,7 @@ if ! REPO=$(resolve_repo); then
 fi
 
 ISSUE_HOST=$(issue_host) || exit 2
-UNREAD=""; LINKS=""
+UNREAD=""; LINKS=""; ISSUE_JSON=""; LOCAL_ROWS=""
 
 ATTACH_DIR=".claude/.idd/attachments/issue-${NUMBER}"
 MANIFEST="$ATTACH_DIR/_manifest.json"
@@ -345,6 +504,9 @@ case "$CMD" in
 
     TS=$(date -u +%Y-%m-%dT%H:%M:%SZ)
     BY="${IDD_CALLER:-idd-skill}"
+    KEPT=$(local_entries) || exit 2
+    MISSED=$(unregistered)
+    [ -z "$MISSED" ] || say_unregistered "$MISSED"
 
     if [ -z "$URLS" ]; then
       # #404: no manifest for an issue without attachments. `check` and `verify` need none then, and an empty one
@@ -353,9 +515,12 @@ case "$CMD" in
         no_attachments ". (no manifest needed)"
         exit 0
       fi
-      jq -n --argjson n "$NUMBER" --arg ts "$TS" --arg by "$BY" \
-        '{issue: $n, fetched_at: $ts, fetched_by: $by, files: []}' > "$MANIFEST"
-      no_attachments ". (empty manifest written)"
+      NEW_MANIFEST=$(jq -n --argjson n "$NUMBER" --arg ts "$TS" --arg by "$BY" --argjson files "$KEPT" \
+        '{issue: $n, fetched_at: $ts, fetched_by: $by, files: $files}')
+      write_manifest "$NEW_MANIFEST"
+      say_absent
+      if [ "$KEPT" = '[]' ]; then no_attachments ". (empty manifest written)"
+      else echo "ℹ Issue #$NUMBER: no attachment to fetch; its files that are kept on one machine stay in $MANIFEST."; fi
       exit 0
     fi
 
@@ -363,7 +528,7 @@ case "$CMD" in
     GH_COM_TOKEN=$(token_of github.com)
     ISSUE_TOKEN=$GH_COM_TOKEN
     [ "$ISSUE_HOST" = github.com ] || ISSUE_TOKEN=$(token_of "$ISSUE_HOST")
-    FILES_JSON="[]"
+    FILES_JSON="$KEPT"
 
     while IFS=' ' read -r verdict url; do
       [ -n "$verdict$url" ] || continue
@@ -407,10 +572,12 @@ case "$CMD" in
       # legitimate and the caller asked for both. The suffix is derived from the
       # URL, so re-running produces the same name, and it is inserted before the
       # extension so the file still opens with the right application.
+      # A local entry keeps its name whether or not its file is on this machine, in any letter case (#420).
       asset_name="$filename"   # before any de-collision suffix: the name the release knows it by
-      if [ -e "$ATTACH_DIR/$filename" ] \
+      if [ "$(printf '%s' "$FILES_JSON" | jq -r --arg f "$filename" '[.[] | select(.storage == "local" and (.filename // "" | ascii_downcase) == ($f | ascii_downcase))] | length')" != "0" ] \
+         || { [ -e "$ATTACH_DIR/$filename" ] \
          && [ "$(printf '%s' "$FILES_JSON" | jq -r --arg f "$filename" --arg u "$url" \
-                  '[.[] | select(.filename == $f and .url != $u)] | length')" != "0" ]; then
+                  '[.[] | select(.filename == $f and .url != $u)] | length')" != "0" ]; }; then
         sfx=$(printf '%s' "$url" | shasum -a 256 | cut -c1-8)
         case "$filename" in
           *.*) filename="${filename%.*}-${sfx}.${filename##*.}" ;;
@@ -450,15 +617,16 @@ case "$CMD" in
       fi
     done <<< "$LINKS"
 
-    jq -n \
+    NEW_MANIFEST=$(jq -n \
       --argjson n "$NUMBER" \
       --arg ts "$TS" \
       --arg by "$BY" \
       --argjson files "$FILES_JSON" \
-      '{issue: $n, fetched_at: $ts, fetched_by: $by, files: $files}' \
-      > "$MANIFEST"
+      '{issue: $n, fetched_at: $ts, fetched_by: $by, files: $files}')
+    write_manifest "$NEW_MANIFEST"
 
     echo "✓ Manifest: $MANIFEST"
+    say_absent
     FAILED_COUNT=$(jq '[.files[] | select(.error != null)] | length' "$MANIFEST")
     if [ "$FAILED_COUNT" -gt 0 ]; then
       echo "⚠ $FAILED_COUNT attachment(s) failed or refused; see $MANIFEST" >&2
@@ -474,13 +642,15 @@ case "$CMD" in
         echo "   Run: bash \$CLAUDE_PLUGIN_ROOT/scripts/process-attachments.sh download $NUMBER" >&2
         exit 1
       fi
+      MISSED=$(unregistered)
+      if [ -n "$MISSED" ]; then say_unregistered "$MISSED"; exit 1; fi
       no_attachments " (no manifest needed)."
       exit 0
     fi
 
     assert_manifest_valid "$MANIFEST"   # #189 — corrupt manifest must loud-fail, not false "up-to-date"
     read_urls; CURRENT=$URLS
-    KNOWN=$(jq -r '.files[].url' "$MANIFEST" 2>/dev/null | LC_ALL=C sort -u || true)
+    KNOWN=$(jq -r '.files[].url // empty' "$MANIFEST" 2>/dev/null | LC_ALL=C sort -u || true)
     # comm needs one order on both sides, whatever the locale (attachment_links.py sorts by code point)
     NEW=$(LC_ALL=C comm -23 <(printf '%s\n' "$CURRENT" | LC_ALL=C sort -u) <(echo "$KNOWN") | grep -v '^$' || true)
 
@@ -490,6 +660,9 @@ case "$CMD" in
       echo "   Run: bash \$CLAUDE_PLUGIN_ROOT/scripts/process-attachments.sh download $NUMBER" >&2
       exit 1
     fi
+
+    MISSED=$(unregistered)
+    if [ -n "$MISSED" ]; then say_unregistered "$MISSED"; exit 1; fi
 
     # A refused entry keeps its URL, so it counts as KNOWN and `check` used to
     # print a bare "up-to-date" over an attachment that is not on disk and never
@@ -501,6 +674,7 @@ case "$CMD" in
       echo "⚠ $REFUSED attachment(s) refused for an unsafe filename — permanently unavailable, not re-fetchable." >&2
       jq -r '.files[] | select(.error == "unsafe_filename") | "   refused: \(.url)"' "$MANIFEST" >&2
     fi
+    say_absent
     ;;
 
   verify)
@@ -524,14 +698,28 @@ case "$CMD" in
     # (or merely dash-leading) attachment URL made this exit 1 forever, and this
     # is idd-close Step 1.4. A gate with no remediation path does not gate, it
     # bricks. So a refusal is reported and does not block; only drift blocks.
-    MISSING=0
-    while IFS= read -r filename; do
+    #
+    # A local entry (#420) was never uploaded, and only the machine that made it has the file. Elsewhere it is reported
+    # and does not block: nothing there can bring it back.
+    # A file that is there is compared with the SHA-256 the manifest has for it, whatever kind of entry it is (#420).
+    MISSING=0; CHANGED=0; ABSENT=0
+    while IFS="$TAB" read -r storage sha filename; do
       [ -z "$filename" ] && continue
-      if [ ! -f "$ATTACH_DIR/$filename" ]; then
+      if [ -f "$ATTACH_DIR/$filename" ]; then
+        [ "$sha" != - ] || continue
+        if [ "$(shasum -a 256 "$ATTACH_DIR/$filename" 2>/dev/null | cut -d' ' -f1)" != "$sha" ]; then
+          echo "⚠ $filename is not the file the manifest records: its SHA-256 differs." >&2
+          CHANGED=$((CHANGED + 1))
+        fi
+      elif [ "$storage" = local ]; then
+        ABSENT=$((ABSENT + 1))
+      else
         echo "⚠ Manifest references $filename but file missing on disk." >&2
         MISSING=$((MISSING + 1))
       fi
-    done < <(jq -r '.files[] | select(.filename != null) | .filename' "$MANIFEST" 2>/dev/null)
+    done < <(jq -r '.files[] | select(.filename != null) | 
+      def word: if type == "string" and . != "" then . else "-" end; "\(.storage | word)\t\(.sha256 | word)\t\(.filename)"' "$MANIFEST" 2>/dev/null)
+    say_absent
 
     REFUSED=$(jq '[.files[] | select(.error == "unsafe_filename")] | length' "$MANIFEST" 2>/dev/null || echo 0)
     if [ "${REFUSED:-0}" -gt 0 ]; then
@@ -542,15 +730,19 @@ case "$CMD" in
 
     if [ "$MISSING" -gt 0 ]; then
       echo "⚠ $MISSING attachment(s) missing — closing comment may have broken references." >&2
-      exit 1
     fi
+    if [ "$CHANGED" -gt 0 ]; then
+      echo "⚠ $CHANGED attachment(s) changed since the manifest was written — a reference to them no longer shows what was read." >&2
+    fi
+    [ $((MISSING + CHANGED)) -eq 0 ] || exit 1
 
-    echo "✓ All attachments present for #$NUMBER"
+    if [ "$ABSENT" -gt 0 ]; then echo "✓ Attachments of #$NUMBER verified; $ABSENT kept on another machine only, not checked here"
+    else echo "✓ All attachments present for #$NUMBER"; fi
     ;;
 
   *)
     echo "Unknown command: $CMD" >&2
-    echo "Usage: $0 {download|check|verify} <issue-number> [--repo owner/repo]" >&2
+    echo "Usage: $0 {download|check|verify|register-local} <issue-number> [--repo owner/repo]" >&2
     exit 2
     ;;
 esac

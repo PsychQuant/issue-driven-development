@@ -23,6 +23,8 @@ bash $CLAUDE_PLUGIN_ROOT/scripts/process-attachments.sh check <NUMBER>
 bash $CLAUDE_PLUGIN_ROOT/scripts/process-attachments.sh verify <NUMBER>
 ```
 
+第四個指令 `register-local` 把檔案留在這台機器、不上傳(#420,見下方〈只存本機的附件〉)。skill 不直接呼叫它:由 `scripts/attach-upload.py` 決定並呼叫。
+
 Repo 由 `scripts/find-idd-config.sh repo` 決定(規則見 [config-protocol](../references/config-protocol.md) mechanism 4、5):這個 repo 自己的設定寫的 `github_repo`,沒有就是它的 `origin`;不讀上層別的 repo 或資料夾的設定(#636、#321、#830)。`origin` 要能讀成主機加恰好兩段路徑,而且主機是 gh 對不帶主機的 `OWNER/REPO` 會問的那一台(`GH_HOST`,沒設就是 `github.com`),否則回 exit 2。可用 `--repo owner/repo` 顯式 override。`IDD_CALLER` 環境變數記錄到 manifest `fetched_by` 欄位。
 
 附件網址認兩台主機:`github.com` 與 issue 所在的主機(`--repo HOST/OWNER/REPO` 的主機,沒有就是 `GH_HOST`);每個請求只帶那一台主機的 token。別的主機上看起來是附件的連結不會抓,逐一印在 stderr(`⚠ … links files that this script does not fetch`):那不是「沒有附件」,要告訴使用者,或用對的 `GH_HOST` 重跑(#831)。
@@ -33,11 +35,11 @@ Repo 由 `scripts/find-idd-config.sh repo` 決定(規則見 [config-protocol](..
 
 | Skill | Action | 用 script 哪個 command |
 |-------|--------|-----------------------|
-| `idd-issue` | 來源附帶素材 → 交給 `scripts/attach-upload.py`(私有 repo:上傳 release;公開 repo:先不上傳,問一次,#415;別人帳號底下而且沒有 release 的 repo:不自動建立,#430;沒有寫入權:不碰 release,#430。沒上傳的在 issue body 列檔名、大小、SHA-256)+ 下載到 attachment dir | `download` + `attach-upload.py` |
+| `idd-issue` | 來源附帶素材 → 交給 `scripts/attach-upload.py`(私有 repo:上傳 release;公開 repo:先不上傳,問一次,#415;別人帳號底下而且沒有 release 的 repo:不自動建立,#430;沒有寫入權:不碰 release,#430;設定或使用者說不上傳:只存本機,#420。沒上傳的在 issue body 列檔名、大小、SHA-256)+ 下載到 attachment dir | `download` + `attach-upload.py` |
 | `idd-diagnose` | Step 1.5 fetch issue 全部 attachment | `download` |
 | `idd-implement` | Step 1.2 確認 manifest;偵測 diagnose 後新增 | `check` |
 | `idd-verify` | 把 attachment 路徑塞進 reviewer agent prompt | `check` + 用 `attachments/issue-NNN/` 路徑 |
-| `idd-close` | 確認 closing comment 引用的檔案還在 disk | `verify` |
+| `idd-close` | 確認 closing comment 引用的檔案還在 disk,內容也沒有變(SHA-256) | `verify` |
 | `idd-report` | 報告引用 attachment 用相對 path | `check` |
 | `idd-comment` | issue 上已有的 attachment:引用時用相對 path,不主動 fetch。留言引用的外部訊息帶檔案:照下方〈外部來源帶來的檔案〉保留(#415) | `attach-upload.py`(只在外部訊息帶檔案時) |
 | `idd-update` / `idd-edit` | 引用 attachment 時用相對 path,不主動 fetch | (不 call script) |
@@ -67,6 +69,7 @@ Telegram 用 `mcp__plugin_che-telegram-mcp_telegram-all__download_message_media`
 | `idd-issue` Step 4 | `--public-policy skip`，不帶 `--record-file` | 私有 repo：上傳到 attachments release，URL 寫進 issue body。公開 repo（或讀不到是否公開）、或沒有寫入權：不上傳，script 把同一段清單寫進 issue body |
 | `idd-comment` | `--public-policy skip --record-file <暫存檔>` | 私有 repo：上傳到 attachments release，stdout 的 URL 寫進留言。公開 repo（或讀不到是否公開）、或沒有寫入權：不上傳，`--record-file` 裡是一段清單（檔名、大小、SHA-256）與原因（公開 repo 時是「公開 repo，未上傳」），把那一段原樣放進留言 |
 | `idd-implement` Step 5b（實作產出的圖表，不是外部來源，上傳規則相同） | `--public-policy skip --record-file <暫存檔>` | 同 `idd-comment`，寫進 Implementation Complete 的 `### Figures`；互動時照下一節問一次 |
+| 每一個 skill，設定 `attachments_mode` 是 `local`，或使用者帶了 `--no-upload` | 同一個呼叫；使用者帶了 `--no-upload` 時 `--no-upload yes` | 不上傳：複製到 `issue-N/`，表格寫進 issue body 或 `--record-file`。照下方〈只存本機的附件〉 |
 | 每一個 skill，使用者在這次對話明說要上傳到公開 repo（先前已經說了，或是回答下一節的問題） | `--public-policy upload` | 有寫入權就上傳 |
 
 ### 公開 repo：先不上傳，問一次
@@ -87,6 +90,39 @@ repo 的 owner 不是執行者的帳號時（組織的 repo 也算），`attachm
 - **無人值守**：不問、不建立、不停下，留清單。
 
 檔案只在 session 暫存裡：私有 repo 的上傳要在同一個 session 做完。
+
+### 只存本機的附件（#420）
+
+照片、名牌、第三方私訊這類檔案，即使是私有 repo 也可能不該放上 GitHub。這時檔案留在 repo 的工作樹裡，由 git 忽略，issue 只寫 repo 相對路徑與 SHA-256。
+
+**什麼時候**（封閉列舉，只有這兩種）：
+
+1. 設定裡 `attachments_mode` 是 `local`（預設 `release`，見 [config-protocol](../references/config-protocol.md)）。由 `scripts/attach-upload.py` 自己讀，skill 不必傳。
+2. 使用者這一次帶了 `--no-upload`：呼叫時帶 `--no-upload yes`，沒帶就是 `--no-upload no`。空的或沒填好的值會停下，不當成「可以上傳」。
+
+這時不問公開 repo 與建立 release 那兩題（`--check` 印 `plan<TAB>local<TAB>`），`--public-policy upload` 與 `--create-release yes` 也不會讓檔案上傳。公開 repo 不會自動切成 `local`：沒有設定時照上面兩節。
+
+**script 做的事**：複製到 `.claude/.idd/attachments/issue-N/`，檔名與上傳時的規則相同（`issue_<N>_<描述>.<副檔名>`，撞名就換名）；在 manifest 加一筆本機條目；把下面這個表格寫進 issue body，或寫進 `--record-file` 交給 skill 放進留言（原樣放，不改寫）：
+
+```markdown
+### Local attachments（僅存本機的附件）
+
+| File | Path | SHA-256 |
+|---|---|---|
+| `issue_7_photo.jpg` | `.claude/.idd/attachments/issue-7/issue_7_photo.jpg` | `2ae0236747…（64 個字元）` |
+```
+
+`check` 只認這個標題下、照這個寫法、路徑正好是這張 issue 資料夾的列；issue 與留言是別人也能寫的，不合的列只在 stderr 報數量。
+
+**git 忽略**：複製之前先確定 git 會忽略那個檔。不會的話，在執行目錄的 `.gitignore` 加下方〈.gitignore guidance〉那兩行（只追蹤 `_manifest.json`）；加了還是不忽略（後面有規則把它收回來、檔案已被追蹤、路徑經過連結）就停下，什麼都不複製，因為下一次 commit 就等於上傳。`.gitignore` 與 manifest 的改動要一起 commit，別台機器才知道有這些檔案。
+
+**限制**，回報時要告訴使用者：
+
+- 只有工作樹裡有這些檔案的機器讀得到（自己同步資料夾也算）；其他人只看得到路徑與 SHA-256。
+- 沒有備份。雲端 session（`CLAUDE_CODE_REMOTE=true`）結束後工作樹就不在了，script 會印 `⚠`，要在那之前把檔案另外存。
+- manifest 會進 git，條目的來源用的是 `--desc`，所以描述不寫私人內容。
+
+**不複製也不上傳**：沒有寫入權（`.gitignore` 與 manifest 不寫進別人的 repo），或執行目錄不屬於 issue 所在的 repo（資料夾名稱只有 issue 編號，會跟這個 repo 的同號 issue 混在一起）。兩種都照「未上傳」的清單列出，stderr 寫檔案現在在哪裡，要告訴使用者。
 
 **留不下來時要說原因**：下載失敗而使用者也沒有另外存檔時，留言寫出是哪個檔案、為什麼沒有留下（工具回傳的原因）。不要只寫「檔案只在 Telegram 裡」這種看起來像刻意決定的句子。
 
@@ -124,6 +160,14 @@ repo 的 owner 不是執行者的帳號時（組織的 repo 也算），`attachm
 ```json
 { "filename": "...", "url": "...", "error": "download_failed" }
 ```
+
+只存本機的條目(#420,沒有 `url`;`source` 是檔案從哪裡來的簡短描述):
+
+```json
+{ "storage": "local", "filename": "issue_7_photo.jpg", "sha256": "2ae0236747...", "size_bytes": 16363, "source": "photo" }
+```
+
+`download` 重寫 manifest 時保留這些條目,因為重新下載拿不回來;manifest 損毀而裡面有這種條目時,`download` 停下(exit 2),不覆寫。`verify` 對每一個有 `sha256` 的條目比對檔案內容,不同就 exit 1;本機條目的檔案不在這台機器上時,只警告「僅存本機、這台沒有」,不擋。
 
 檔名被拒絕的條目(不下載、`filename` 為 `null`):
 
@@ -171,7 +215,7 @@ Script 只下載 + 寫 manifest,**parse 不是 script 的工作**。Skill 在 do
 
 ## .gitignore guidance
 
-`.claude/.idd/attachments/` 含 binary,**預設 commit 進 repo**(因為 attachment 是 issue 審計軌跡的一部分)。
+`.claude/.idd/attachments/` 含 binary,**預設 commit 進 repo**(因為 attachment 是 issue 審計軌跡的一部分)。只存本機的附件例外:script 會先加上下面這兩行才複製(#420)。這兩行也會讓之後下載的附件不進 git。
 
 若 attachment 含敏感資料(受試者個資 / 未發表資料 / 私人文件),使用者可在 `.gitignore` 加:
 
@@ -195,6 +239,7 @@ Script 只下載 + 寫 manifest,**parse 不是 script 的工作**。Skill 在 do
 ## Iron rules
 
 - **下載 = mandatory for upstream**: idd-diagnose / idd-issue 偵測到 attachment URL 必須 call `download`,不可「我覺得不重要就跳過」
+- **不上傳就是不上傳**: `attachments_mode: local` 或 `--no-upload` 時,skill 不得用別的方式(`gh release upload`、貼進留言、commit)把檔案送上 GitHub(#420)
 - **Reference by path, never by URL**: comment / report 引用 attachment 用 repo 相對 path
 - **Failure must be visible**: script `download` 失敗會把 `error` 條目寫進 manifest;skill 必須把警告 surface 給使用者,禁止靜默
 - **Downstream never auto-repairs upstream**: 下游 `check` 回 exit 1 → 警告 + 引導回上游,不 silent fallback 到自己 download
