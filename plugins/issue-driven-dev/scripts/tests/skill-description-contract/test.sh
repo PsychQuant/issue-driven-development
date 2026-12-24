@@ -167,6 +167,10 @@ refute_output_grep "E6 idd-list: no line sends a person to idd-update" '先跑 `
 MEETING=$(grep -F '| `TYPE=meeting` · `VEXIT=0` |' "$SKILLS_DIR/idd-plan/SKILL.md")
 assert_grep "E6 idd-plan: a meeting is synchronised before a plan is written" '先同步再決定' "$MEETING"
 assert_grep "E6 idd-plan: … and a plan that is there is not written twice" '停下，不寫第二份' "$MEETING"
+# docs/commands.md may explain what idd-update does; it does not send a person to it (its own section documents the skill)
+SENDS=$(awk '/^### `\/idd-update`/ { off = 1; next } /^### / { off = 0 } !off' "$DOCS" | grep -nE "(through|run|with|先跑) \`/idd-update" | cut -c1-120)
+assert_eq "E6 docs/commands.md: no line sends a person to /idd-update" "" "$SENDS"
+assert_eq "E6 docs/commands.md: every text on a blocked issue says that Claude clears it" 3 "$(grep -c 'Claude clears `### Blocking` through `idd-update`' "$DOCS")"
 for n in 17 31; do
   ROW=$(grep -E "^\| \*\*$n\*\* \|" "$ROUTING")
   assert_eq "E6 usecase-routing row $n is there, once" 1 "$(printf '%s\n' "$ROW" | grep -c .)"

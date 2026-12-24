@@ -32,7 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the other skills call them as before, and `/loop` can. Say what you want ("just diagnose #42"), or put the command
   in a sentence ("please run /idd-verify #42"); the README has examples. Nothing asks you to run `/idd-update` any more:
   `/idd-all` synchronises a meeting issue before it lists what is left for you, `/idd-plan` does so before it writes a
-  Meeting Plan and stops when there is one already, and reopening an issue relies on `idd-comment`. `/idd-list` shows an
+  Meeting Plan and stops when somebody who can write to the repository posted one that was not aborted since, and reopening an issue relies on `idd-comment`. `/idd-list` shows an
   issue without a phase as `(no phase)` and suggests no command for it. The next step of `/idd-list` and other skills is
   still written as a command. Change `idd-457-four-entry-points`.
 

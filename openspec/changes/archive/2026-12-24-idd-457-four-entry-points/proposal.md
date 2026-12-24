@@ -14,7 +14,7 @@
 照 2026-12-17 的決定，只做兩個 PR 中的第一個：
 
 - 人打的命令只有 `idd-issue`、`idd-all`、`idd-list`、`idd-close`。其他 skill 設 `user-invocable: false`，不設 `disable-model-invocation`。
-- `idd-all` 列出 meeting 的 action item 之前先自己同步；`idd-plan` 寫 Meeting Plan 之前先同步，已經有計畫就停下；重開 issue 時由 `idd-comment` 同步。
+- `idd-all` 列出 meeting 的 action item 之前先自己同步；`idd-plan` 寫 Meeting Plan 之前先同步，再看 comment 本身，已經有受信任、沒有中止的 Meeting Plan 就停下（不看 phase 的字）；重開 issue 時由 `idd-comment` 同步。
 - `idd-list` 對沒有 phase 的 issue 只顯示 `(no phase)`，不給命令，也不改正文。
 
 ## Non-Goals

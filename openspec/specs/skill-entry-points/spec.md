@@ -31,7 +31,7 @@ The plugin README, the plugin `CLAUDE.md`, `references/usecase-routing.md` and `
 No skill and no row of `references/usecase-routing.md` SHALL tell a person to run `/idd-update`. A skill that needs the `## Current Status` of an issue to be up to date SHALL call `idd-update` itself:
 
 - an unattended `/idd-all` run on a meeting issue calls it before it prints the Action items; when the body still does not show the phase `diagnosed`, the item says that the synchronisation of this run did not reach the body, if the run diagnosed it, and names the next step all the same;
-- `/idd-plan` on a meeting issue calls it before it drafts a plan; when the phase it reports is `planning`, a trusted Meeting Plan is on the issue already, and `/idd-plan` SHALL stop without a second one, unless the user says that the plan is to be written again;
+- `/idd-plan` on a meeting issue calls it before it drafts a plan, and then looks for a Meeting Plan itself, with `scripts/meeting-deliverable.py`: the latest `## Meeting Plan` comment by an OWNER, MEMBER or COLLABORATOR, with no `## Plan Aborted` comment by such an author after it. When there is one, `/idd-plan` SHALL stop without a second one, unless the user says that the plan is to be written again. The phase SHALL NOT decide this: `planning` is written for an `## Implementation Plan` of any author too. When the comments cannot be read, `/idd-plan` SHALL stop;
 - the way back from a closed issue relies on `idd-comment`, which synchronises after its note.
 
 `idd-list` SHALL NOT synchronise: it changes no issue.
@@ -52,3 +52,23 @@ No skill and no row of `references/usecase-routing.md` SHALL tell a person to ru
 | `idd-all`, the Action item of a meeting | run `/idd-update` first | the run synchronises before it prints the item |
 | `idd-diagnose` and `idd-comment`, last step | or run it by hand | the skill calls it |
 | `usecase-routing.md`, rows 17 and 31 | the command | said in words, called by Claude |
+| `docs/commands.md`, a blocked issue | clear `### Blocking` through `/idd-update` | the person says that the blocker is gone, Claude clears it |
+
+#### Scenario: A meeting has an Implementation Plan of a stranger
+
+- **WHEN** `/idd-plan` runs on a meeting issue on which an account without write access posted `## Implementation Plan` or `## Meeting Plan`
+- **THEN** neither comment stops it: the Meeting Plan is drafted
+
+##### Example: what stops a second Meeting Plan
+
+The block of `idd-plan` Step 1 runs as written, with a stand-in for `gh`. A trusted author is an OWNER, MEMBER or COLLABORATOR.
+
+| comments after the Diagnosis | exit | `/idd-plan` |
+| --- | --- | --- |
+| `## Implementation Plan`, of any author | 0 | goes on |
+| `## Meeting Plan` of a stranger | 0 | goes on |
+| `## Meeting Plan` of a trusted author | 3, names the comment | stops |
+| the same, then `## Plan Aborted` of a trusted author | 0 | goes on |
+| the same, then `## Plan Aborted` of a stranger | 3 | stops |
+| the same, aborted by a trusted author, then a new `## Meeting Plan` of one | 3, names the new one | stops |
+| cannot be read | 1 | stops |

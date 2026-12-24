@@ -13,8 +13,13 @@ This script makes the choice mechanical and filters by author: only a comment
 whose `author_association` is OWNER, MEMBER or COLLABORATOR can be the
 deliverable. That is the "can write" half of the rule in lib/commentauthor.py.
 The other half, a comment by the account running the pipeline (#444, #840), is
-not applied here: only the close gate of a meeting issue reads this script, and
-closing needs write access, so the account that closes is a writer already.
+not applied here: the close gate of a meeting issue reads this script, and closing
+needs write access, so the account that closes is a writer already.
+
+`/idd-plan` reads it too (#457): a Meeting Plan that is still in force stops it from
+writing a second one. `plan_aborted` is for that: true when a trusted
+`## Plan Aborted` comment (#500) came after the chosen Meeting Plan. It changes
+neither the choice nor the exit status, and the close gate does not read it.
 
 Usage:
     meeting-deliverable.py --comments-file FILE
@@ -27,7 +32,7 @@ names (`authorAssociation`, `createdAt`) are both read.
 stdout — one JSON object:
     {"source": "meeting-plan" | "strategy" | "none",
      "comment_id": <id or null>, "created_at": "...", "author": "...",
-     "body": "...",
+     "body": "...", "plan_aborted": true | false,
      "ignored_untrusted": {"meeting_plan": N, "strategy": M}}
 
 Exit status:
@@ -53,6 +58,7 @@ from commentauthor import Rule  # noqa: E402
 WRITERS = Rule(None)   # writers only: see the note on the author above
 PLAN_PREFIX = "## Meeting Plan"
 STRATEGY_PREFIX = "### Strategy (meeting deliberation)"
+ABORT_PREFIX = "## Plan Aborted"
 
 
 def load_comments(path):
@@ -97,6 +103,7 @@ def load_comments(path):
 # between them and the words drift.
 HEADINGS = {
     PLAN_PREFIX: re.compile(r"^ {0,3}#{1,6}[^\w(]*meeting plan", re.IGNORECASE),
+    ABORT_PREFIX: re.compile(r"^ {0,3}#{1,6}[^\w(]*plan aborted", re.IGNORECASE),
     STRATEGY_PREFIX: re.compile(r"^ {0,3}#{1,6}[^\w(]*strategy\s*\(meeting deliberation\)", re.IGNORECASE),
 }
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
@@ -133,14 +140,14 @@ def author_of(comment):
     return ""
 
 
+def when(candidate):
+    index, comment = candidate
+    return (str(field(comment, "created_at", "createdAt") or ""), index)
+
+
 def latest(candidates):
     # Latest by creation time; among equal times, the one listed last.
-    best = None
-    for index, comment in candidates:
-        key = (str(field(comment, "created_at", "createdAt") or ""), index)
-        if best is None or key >= best[0]:
-            best = (key, comment)
-    return None if best is None else best[1]
+    return max(candidates, key=when)[1] if candidates else None
 
 
 def main(argv):
@@ -157,7 +164,7 @@ def main(argv):
         print("✗ meeting-deliverable: %s" % exc, file=sys.stderr)
         return 65
 
-    plans, strategies = [], []
+    plans, strategies, aborts = [], [], []
     ignored = {"meeting_plan": 0, "strategy": 0}
     for index, comment in enumerate(comments):
         body = comment.get("body")
@@ -165,6 +172,8 @@ def main(argv):
             continue
         is_plan = has_heading(body, PLAN_PREFIX)
         is_strategy = has_heading(body, STRATEGY_PREFIX)
+        if has_heading(body, ABORT_PREFIX) and WRITERS.counts(comment):
+            aborts.append((index, comment))
         if not (is_plan or is_strategy):
             continue
         trusted = WRITERS.counts(comment)
@@ -199,6 +208,7 @@ def main(argv):
         "created_at": "" if chosen is None else str(field(chosen, "created_at", "createdAt") or ""),
         "author": "" if chosen is None else author_of(chosen),
         "body": "" if chosen is None else chosen["body"],
+        "plan_aborted": bool(plans and aborts and max(map(when, aborts)) >= max(map(when, plans))),
         "ignored_untrusted": ignored,
     }
     json.dump(result, sys.stdout, ensure_ascii=False)
