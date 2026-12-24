@@ -10,8 +10,10 @@
 # - Downloads the version that plugin.json names and no other: without a readable version, or when
 #   that release does not have the file, nothing is installed and no version is recorded (#463)
 # - Checks the file against `binaries.idd-route.sha256` before it is made executable. A file that is
-#   not the recorded one is not installed, and nothing is run. Without a recorded value the file is
-#   installed and one line says that it was not checked.
+#   not the recorded one is not installed, and nothing is run. The installed file is compared on every
+#   run: another file is downloaded again, and not run when that fails. Without a recorded value the
+#   file is installed and one line says that it was not checked.
+# - Removes its temporary file when it is interrupted
 #
 # Source repo: https://github.com/PsychQuant/idd-route-swift
 # Asset name: literal `idd-route` (universal arm64+x86_64 macOS binary)
@@ -71,17 +73,6 @@ case "$DESIRED_VERSION" in *[!0-9A-Za-z.+-]*) DESIRED_VERSION="" ;; esac
 INSTALLED_VERSION=""
 [[ -f "$VERSION_FILE" ]] && INSTALLED_VERSION=$(tr -d '[:space:]' < "$VERSION_FILE" 2>/dev/null || true)
 
-# Decide whether to download.
-NEED_DOWNLOAD=false
-REASON=""
-if [[ ! -x "$BINARY" ]]; then
-    NEED_DOWNLOAD=true
-    REASON="binary not installed"
-elif [[ -n "$DESIRED_VERSION" ]] && [[ "$INSTALLED_VERSION" != "$DESIRED_VERSION" ]]; then
-    NEED_DOWNLOAD=true
-    REASON="plugin wants v${DESIRED_VERSION}, installed is v${INSTALLED_VERSION:-unknown}"
-fi
-
 # The SHA-256 of a file; fails when it cannot be taken.
 sha256_of() {
     local out
@@ -91,14 +82,58 @@ sha256_of() {
     printf '%s\n' "${out%% *}"
 }
 
+# Is the installed file one that may be run? Without a recorded SHA-256 any executable is.
+installed_is_recorded() {
+    [[ -z "$DESIRED_SHA256" ]] || [[ "$(sha256_of "$BINARY")" == "$DESIRED_SHA256" ]]
+}
+
+# Decide whether to download.
+NEED_DOWNLOAD=false
+REASON=""
+if [[ ! -x "$BINARY" ]]; then
+    NEED_DOWNLOAD=true
+    REASON="binary not installed"
+elif [[ -n "$DESIRED_VERSION" ]] && [[ "$INSTALLED_VERSION" != "$DESIRED_VERSION" ]]; then
+    NEED_DOWNLOAD=true
+    REASON="plugin wants v${DESIRED_VERSION}, installed is v${INSTALLED_VERSION:-unknown}"
+elif ! installed_is_recorded; then
+    NEED_DOWNLOAD=true
+    REASON="the installed file was not confirmed as the recorded one (SHA-256)"
+fi
+
 # Nothing new was installed: go on with the binary that is there, or stop.
 keep_or_stop() {
-    if [[ -x "$BINARY" ]]; then
+    if [[ -x "$BINARY" ]] && ! installed_is_recorded; then
+        echo "$BINARY_NAME: ERROR — $1, and the file at $BINARY was not confirmed as the recorded one (SHA-256), so it is not run" >&2
+        exit 1
+    elif [[ -x "$BINARY" ]]; then
         echo "$BINARY_NAME: WARNING — $1, keeping existing binary" >&2
     else
         echo "$BINARY_NAME: ERROR — $1. Install manually: https://github.com/$REPO/releases" >&2
         exit 1
     fi
+}
+
+# An interrupted run leaves no temporary file and no download behind. curl runs in the background, because bash
+# handles a signal only after a foreground command has ended.
+TMP=""
+CURL_PID=""
+clean_up() {
+    [[ -z "$CURL_PID" ]] || { kill "$CURL_PID"; wait "$CURL_PID"; } 2>/dev/null
+    [[ -z "$TMP" ]] || rm -f "$TMP"
+}
+trap clean_up EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+fetch() { # url file
+    local rc
+    curl -fsSL --proto '=https' --proto-redir '=https' --max-time 300 "$1" -o "$2" 2>/dev/null &
+    CURL_PID=$!
+    wait "$CURL_PID"
+    rc=$?
+    CURL_PID=""
+    return "$rc"
 }
 
 if $NEED_DOWNLOAD; then
@@ -112,7 +147,7 @@ if $NEED_DOWNLOAD; then
         TMP=$(mktemp "$BINARY.tmp.XXXXXX") || TMP=""
         if [[ -z "$TMP" ]]; then
             keep_or_stop "cannot write to $INSTALL_DIR"
-        elif ! curl -fsSL --proto '=https' --proto-redir '=https' --max-time 300 "$URL" -o "$TMP" 2>/dev/null || [[ ! -s "$TMP" ]]; then
+        elif ! fetch "$URL" "$TMP" || [[ ! -s "$TMP" ]]; then
             rm -f "$TMP"
             keep_or_stop "download of v$DESIRED_VERSION failed ($URL)"
         else

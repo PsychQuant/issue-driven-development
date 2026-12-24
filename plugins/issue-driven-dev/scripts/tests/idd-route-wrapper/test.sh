@@ -3,6 +3,9 @@
 # the recorded one (#463). It took releases/latest when the named release was missing and recorded the named version
 # anyway, saved an HTTP error page as the binary (`curl` without -f), and compared nothing.
 #
+# With a recorded SHA-256 the installed file is compared too, not only a new download, and a run that is interrupted
+# leaves no temporary file (found by the review of #463).
+#
 # A stand-in curl serves the "releases" from a directory; HOME is a new one for every case.
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -23,6 +26,7 @@ while [ $# -gt 0 ]; do case "$1" in
 echo "$url" >> "$CURL_LOG"
 case "$url" in https://github.com/PsychQuant/idd-route-swift/releases/download/v*/idd-route) v="${url%/idd-route}"; v="${v##*/v}" ;;
   *) v=none ;; esac
+if [ "${SLOW:-}" = yes ]; then printf 'part' > "$out"; exec sleep 60; fi # a download that does not end by itself
 if [ -f "$WWW/$v" ]; then cat "$WWW/$v" > "$out"; exit 0; fi
 [ "$fail" = yes ] && exit 22
 printf '<html>Not Found</html>\n' > "${out:-/dev/stdout}"
@@ -66,6 +70,51 @@ home; manifest 0.3.0 "$SUM"; mkdir "$W/few"; for t in bash cat mkdir mktemp awk 
 ln -s "$W/bin/curl" "$W/few/curl"; TOOLS="$W/few" run
 assert_eq "no program for the SHA-256: the same" "1||" "$RC|$OUT|$(left)"; assert_grep "… with the reason" "could not be taken" "$ERR"
 
+echo "idd-route-wrapper: the installed file is compared too"
+swapped() { mkdir -p "$H/bin"; bin_of swapped > "$H/bin/idd-route"; chmod +x "$H/bin/idd-route"; echo "$1" > "$H/bin/.idd-route.version"; }
+home; swapped 0.3.0; manifest 0.3.0 "$SUM"; run
+assert_eq "another file under the named version: downloaded again and replaced" "0|idd-route 0.3.0: stats .|0.3.0" "$RC|$OUT|$(ver)"
+assert_grep "… with the reason" "the installed file was not confirmed as the recorded one" "$ERR"
+home; swapped 0.4.0; manifest 0.4.0 "$SUM"; run
+assert_eq "… and when the download fails it is not run" "1|" "$RC|$OUT"; assert_grep "… with the reason" "was not confirmed as the recorded one (SHA-256), so it is not run" "$ERR"
+home; old; manifest 0.4.0 "$SUM"; run
+assert_eq "an older version is not the recorded file either" "1||0.2.0" "$RC|$OUT|$(ver)"
+home; swapped 0.3.0; cp "$W/www/0.3.0" "$H/bin/idd-route"; echo 0.2.0 > "$H/bin/.idd-route.version"; manifest 0.4.0 "$SUM"; run
+assert_eq "the recorded file goes on when the download fails, whatever version was noted" "0|idd-route 0.3.0: stats ." "$RC|$OUT"
+home; swapped 0.3.0; manifest 0.3.0; run
+assert_eq "without a recorded value the installed file is run as before, and nothing is asked" "0|idd-route swapped: stats .|" "$RC|$OUT|$(cat "$CURL_LOG")"
+
+echo "idd-route-wrapper: interrupted while it downloads"
+# python starts it, because a background job of this shell would ignore INT
+interrupted() { # signal name → "<exit> <files left in ~/bin>" (exit is negative when the signal itself ended the wrapper)
+  env HOME="$H" PATH="$W/bin:$PATH" SLOW=yes python3 -I - "$1" "$W/plugin/bin/idd-route-wrapper.sh" "$H/bin" <<'P'
+import os, signal, subprocess, sys, time
+name, wrapper, where = sys.argv[1:]
+def parts():
+    return [f for f in (os.listdir(where) if os.path.isdir(where) else []) if ".tmp." in f and os.path.getsize(os.path.join(where, f))]
+p = subprocess.Popen(["bash", wrapper, "stats"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+end = time.time() + 20
+while not parts() and time.time() < end:
+    time.sleep(0.05)
+started = bool(parts())
+p.send_signal(getattr(signal, name))
+try:
+    rc = p.wait(timeout=20)
+except subprocess.TimeoutExpired:
+    rc = "still running"
+try:
+    os.killpg(p.pid, signal.SIGKILL)
+    alive = " and the download goes on"
+except ProcessLookupError:
+    alive = ""
+print("%s %s%s" % (rc if started else "never started", " ".join(sorted(os.listdir(where))), alive))
+P
+}
+for s in TERM:143 INT:130; do
+  home; old; manifest 0.3.0 "$SUM"
+  assert_eq "${s%:*}: ends at once with ${s#*:}, and leaves neither a temporary file nor the download" "${s#*:} .idd-route.version idd-route" "$(interrupted "SIG${s%:*}")"
+done
+
 echo "idd-route-wrapper: no recorded SHA-256"
 home; manifest 0.3.0; run
 assert_eq "installed and run, as before" "0|idd-route 0.3.0: stats .|0.3.0" "$RC|$OUT|$(ver)"
@@ -85,6 +134,7 @@ home; manifest '0.3.0/../../x'; run; assert_eq "a value that is no version is no
 echo "idd-route-wrapper: the plugin's own record"
 PIN="$(jq -r '.binaries["idd-route"] | if has("sha256") then .sha256 else "none" end' "$ROUTE/.claude-plugin/plugin.json")"
 assert_true "binaries.idd-route.sha256 is absent or 64 hexadecimal digits" "printf '%s' '$PIN' | grep -qE '^(none|[0-9a-f]{64})$'"
+refute_grep "CLAUDE.md repeats no pinned version: plugin.json has it" 'pinned version: **v' "$(cat "$ROUTE/CLAUDE.md")"
 assert_grep "CLAUDE.md says how to record it" 'binaries.idd-route.sha256' "$(cat "$ROUTE/CLAUDE.md")"
 
 print_summary "idd-route-wrapper"
