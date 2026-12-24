@@ -25,7 +25,7 @@ Three commands, each prints one JSON line:
         pending: every row that is recorded and has no issue yet, as {"id", "marker"};
         the marker is the line to put into the body of the issue filed for it.
         reason: with ok it is empty, or it names the rows for which an entry of `new` gives an
-        issue or an outcome that was not taken, and the key it belongs in (#895).
+        issue, an outcome or a reason that was not taken, and the key it belongs in (#895).
 
     pending --repo O/R --issue N [--comments FILE]
         {"status": "ok" | "error", "rows": [{"id", "marker", "found", "issues", "reason"}], "reason"}
@@ -646,9 +646,22 @@ def not_taken(item, row, number, named):
 
     Such an entry changes nothing in the row but the round it was last seen. That is right for a report that is applied
     again: the entry is written as it was the first time (pending, or not filed), and the row has moved on since. It is a
-    mistake when the entry gives a result that the row did not get: the caller wrote it here in place of `filed` or
-    `not_filed`, and would take the "ok" for a yes. `named`: the rows other keys of these decisions gave a result."""
-    if item["issue"] is None:
+    mistake when the entry gives a result that the row did not get: the caller wrote it here in place of `filed`,
+    `not_filed` or `pending`, and would take the "ok" for a yes. `named`: the rows other keys of these decisions gave a result."""
+    if row["issue"] is None and row["outcome"] != PENDING and item["issue"] is None:
+        # a row that is not filed. An entry that says pending is as it was written when the filing was refused since; a
+        # skipped row was never pending in this report. A later round, or retitle, may have changed what the entry gave.
+        if number < row["last"] or row["id"] in named:
+            return ""
+        if item["outcome"] == PENDING:
+            if row["outcome"] != "skipped-a":
+                return ""
+            do = f"put {json.dumps(row['id'])} into pending"
+        elif item["outcome"] != row["outcome"] or (item["reason"] != row["reason"] and row["titled"] is None):
+            do = f"it keeps the outcome {row['outcome']} and its reason (retitle changes a reason)"
+        else:
+            return ""
+    elif item["issue"] is None:
         # not filed: only a row that still waits lacks this, and not one a later round has recorded since
         if item["outcome"] == PENDING or row["outcome"] != PENDING or number < row["intent"] or row["id"] in named:
             return ""

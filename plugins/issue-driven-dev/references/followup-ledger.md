@@ -12,7 +12,7 @@
 
 1. **記下。** decisions 裡，要建立 issue 的 finding 寫成 pending：新的 finding 在 `new` 寫 `"issue": null, "outcome": "pending"`（不寫 `reason`）；對到一列沒有 issue 的既有列（`skipped-a`、`not-filed`）的，把那一列的編號寫進 `"pending": ["F2"]`。跑 `apply`，把它寫出的留言貼出去。
 2. **建立。** 對照表貼成功之後才建立 issue。`apply` 印出的 `pending` 列出每一列的 `marker`（`<!-- idd:followup-key v1 <被驗證的 issue 號>-<列編號> -->`）；把它原樣、獨立一行放在那一張 issue 正文的最後。一列一張 issue、一個 `marker`。
-3. **補上號碼。** 在同一份 decisions 加上結果（見下一節），用同一個 `--report-id` 再跑一次 `apply`，再貼一次。第一步寫的 `new` 與 `pending` 留著不必刪：同一輪、同一個 `key` 的 `new` 會認回原本那一列，`pending` 對已經有 issue 的列沒有作用。結果只寫在 `filed` 或 `not_filed`，不要改 `new` 的那一筆：`new` 不改既有的列，寫在那裡的號碼或原因不會被採用，`apply` 的 `reason` 會以 `not taken from new` 開頭指出是哪一列、該寫進哪裡，結束碼仍是 0（#895）。
+3. **補上號碼。** 在同一份 decisions 加上結果（見下一節），用同一個 `--report-id` 再跑一次 `apply`，再貼一次。第一步寫的 `new` 與 `pending` 留著不必刪：同一輪、同一個 `key` 的 `new` 會認回原本那一列，`pending` 對已經有 issue 的列沒有作用。結果只寫在 `filed` 或 `not_filed`，先前略過、現在要開的寫進 `pending`，沒開的原因改在 `retitle`，不要改 `new` 的那一筆：`new` 不改既有的列，寫在那裡的號碼、結果或原因不會被採用，`apply` 的 `reason` 會以 `not taken from new` 開頭指出是哪一列、該寫進哪裡，結束碼仍是 0（#895）。
 4. **沒有要建立的 issue 時**（全部對到既有的列、略過，或沒有 `Follow-up` finding）只有第 1 步，跑一次 `apply`、貼一次。
 
 第 1 步的 `apply` 失敗，或對照表貼不出去：不建立任何 issue。這一張 issue 的 finding 留在報告裡，在輸出寫 `⚠`。

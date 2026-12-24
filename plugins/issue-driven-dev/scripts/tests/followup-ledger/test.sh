@@ -691,6 +691,28 @@ cp "$T/out.md" "$T/later1.md" 2>/dev/null; mkc "$T/later1.json" 20 alice OWNER 2
 apply "$T/later1.json" 7724000002 '{"matched": [], "pending": ["F1"], "new": [], "bypass": null}'
 cp "$T/out.md" "$T/later2.md" 2>/dev/null; mkc "$T/later2.json" 20 alice OWNER 2026-12-01T00:00:00Z "$T/later2.md"
 not_taken "an entry that was not filed, for a row a later round recorded" "$T/later2.json" "$T/later2.md" "$(entry null skipped-a 'seen once')" ""
+# the row was recorded as not filed, and its entry of new says something else since
+apply "$T/empty.json" 7724000001 "$(entry null skipped-a 'seen once')"
+cp "$T/out.md" "$T/skip.md" 2>/dev/null; mkc "$T/skip.json" 20 alice OWNER 2026-12-01T00:00:00Z "$T/skip.md"
+apply "$T/empty.json" 7724000001 "$(entry null not-filed 'refused')"
+cp "$T/out.md" "$T/refu.md" 2>/dev/null; mkc "$T/refu.json" 20 alice OWNER 2026-12-01T00:00:00Z "$T/refu.md"
+not_taken "a skipped row that new says is to be filed" "$T/skip.json" "$T/skip.md" "$(entry null pending)" 'not taken from new: '"$TAKEN"': put "F1" into pending'
+KEEPS="it keeps the outcome skipped-a and its reason (retitle changes a reason)"
+not_taken "a skipped row that new says was not filed" "$T/skip.json" "$T/skip.md" "$(entry null not-filed 'refused')" "not taken from new: $TAKEN: $KEEPS"
+not_taken "a skipped row with another reason in new" "$T/skip.json" "$T/skip.md" "$(entry null skipped-a 'a new reason')" "not taken from new: $TAKEN: $KEEPS"
+not_taken "a row whose filing was refused, with another reason in new" "$T/refu.json" "$T/refu.md" "$(entry null not-filed 'another reason')" \
+  "not taken from new: $TAKEN: ${KEEPS/skipped-a/not-filed}"
+not_taken "a skipped row, the entry as it was recorded" "$T/skip.json" "$T/skip.md" "$(entry null skipped-a 'seen once')" ""
+not_taken "a row whose filing was refused after it was recorded, the entry as it was recorded" "$T/refu.json" "$T/refu.md" "$PLAN" ""
+apply "$T/skip.json" 7724000001 "$(entry null pending '' ', "pending": ["F1"]')"
+assert_eq "apply · a skipped row in pending, as the reason says: it waits for its issue" '"" ["F1"]' "$(printf '%s' "$APPLY_OUT" | jget 'd["reason"]') $(printf '%s' "$APPLY_OUT" | jget '[p["id"] for p in d["pending"]]')"
+apply "$T/skip.json" 7724000001 "$(entry null skipped-a 'seen once' ', "retitle": {"F1": {"reason": "a new reason"}}')"
+assert_eq "apply · another reason through retitle: no reason" '""' "$(printf '%s' "$APPLY_OUT" | jget 'd["reason"]')"
+cp "$T/out.md" "$T/ret.md" 2>/dev/null; mkc "$T/ret.json" 20 alice OWNER 2026-12-01T00:00:00Z "$T/ret.md"
+not_taken "… and the entry as it was recorded, after that" "$T/ret.json" "$T/ret.md" "$(entry null skipped-a 'seen once')" ""
+apply "$T/skip.json" 7724000002 '{"matched": ["F1"], "new": [], "bypass": null}'
+cp "$T/out.md" "$T/again.md" 2>/dev/null; mkc "$T/again.json" 20 alice OWNER 2026-12-01T00:00:00Z "$T/again.md"
+not_taken "a row a later round has seen since" "$T/again.json" "$T/again.md" "$(entry null pending)" ""
 # two rows: one line names both
 apply "$T/empty.json" 7724000001 '{"matched": [], "new": [{"key": "1", "severity": "LOW", "title": "a", "issue": null, "outcome": "pending"}, {"key": "2", "severity": "LOW", "title": "b", "issue": null, "outcome": "pending"}], "bypass": null}'
 cp "$T/out.md" "$T/two.md" 2>/dev/null; mkc "$T/two.json" 20 alice OWNER 2026-12-01T00:00:00Z "$T/two.md"

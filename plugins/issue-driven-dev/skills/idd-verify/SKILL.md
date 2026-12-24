@@ -1742,7 +1742,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/followup-ledger.py" read --repo '<owner/r
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/followup-ledger.py" apply --repo '<owner/repo>' --issue '<N>' --report-id '<REPORT_ID>' --decisions '<VERIFY_DIR>/ledger-<N>.json' --out '<VERIFY_DIR>/ledger-<N>.md'
 ```
 
-它把新的留言全文寫進 `--out`，印出 `action` 與 `comment_id`，自己不貼文。結束碼是 0 而 `reason` 以 `not taken from new` 開頭時，`new` 裡有給既有列的結果，沒有被採用（`new` 不改既有的列）：先照那一行把它寫進 `filed` 或 `not_filed`，並把 `new` 的那一筆改回上一次的寫法，用同一個 `<REPORT_ID>` 再跑一次 `apply`，再貼文；那一行說某一列保留它原有的 issue 時，把 `new` 的那一筆改回來就好（#895）。照平常的隱私自審讀過 `<VERIFY_DIR>/ledger-<N>.md`，再依 `action` 貼出：
+它把新的留言全文寫進 `--out`，印出 `action` 與 `comment_id`，自己不貼文。結束碼是 0 而 `reason` 以 `not taken from new` 開頭時，`new` 裡有給既有列的結果，沒有被採用（`new` 不改既有的列）：先照那一行把它寫進 `filed`、`not_filed` 或 `pending`，並把 `new` 的那一筆改回上一次的寫法，用同一個 `<REPORT_ID>` 再跑一次 `apply`，再貼文；那一行說某一列保留它原有的 issue 或結果時，把 `new` 的那一筆改回來就好（#895）；要換的是沒開的原因，寫進 `retitle`。照平常的隱私自審讀過 `<VERIFY_DIR>/ledger-<N>.md`，再依 `action` 貼出：
 
 ```bash
 # action 是 create：沒有對照表，或現行的對照表是別的帳號貼的（新留言帶著所有既有的列，舊的那一則不動）
