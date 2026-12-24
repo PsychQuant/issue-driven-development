@@ -48,12 +48,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and cover the second looks under that lock. Change `idd-620-run-state-tests`.
 - **The error paths of the gate's answer file, and what is left of it after a run (#639).** When the gate cannot look at
   the name of its answer file it no longer takes that for "nothing there": before the move it writes nothing, and after
-  the move it removes what is at the name, or names it. `close-stage.py reset` and `init` now remove the answer file of
-  the run they remove or replace, so Phase 6 of `idd-all` has no file left to delete by hand. The stop-mode record is not
+  the move it removes what is at the name, or names it, and the warning gives the cause of the failed look.
+  `close-stage.py reset` and `init` now remove the answer file of the run they remove or replace, also one written while
+  `reset` waited for the lock, so Phase 6 of `idd-all` has no file left to delete by hand. The stop-mode record is not
   written when the gate's answer names a round and `next`'s names none; it is written when only closing the state folder
   fails. Values from the answer file are escaped in the messages, and `stop-mode-log.py summary --json` escapes C1 and
-  bidi controls.
-  Change `idd-639-gate-answer-error-paths`.
+  bidi controls. Change `idd-639-gate-answer-error-paths`.
 - **`idd-close` no longer takes "the existing tests did not have to change" for a claim of test work (#874).** An issue
   that changed only text was merged by `/idd-all` and then left open. `scripts/test-claims.py` now decides which ticked
   items claim test work: an item that says only that the existing tests ran, passed or did not change is no claim, a

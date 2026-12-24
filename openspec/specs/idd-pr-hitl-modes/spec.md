@@ -1381,7 +1381,7 @@ When `/idd-all` runs with a stop mode and `close-stage.py next` answers anything
 | the first one after the move | the file the gate wrote | warns that the name could not be looked at after the move | nothing is at the name |
 | the first one after the move | a symbolic link to a file outside | warns the same way | the link is gone, and the file outside is as it was |
 | the first one after the move | a symbolic link that cannot be removed | warns, names the link and says why it stays | the link is there |
-| every one after the move | the file the gate wrote | warns that the previous answer may still be there | not said |
+| every one after the move, that for the temporary file included | the file the gate wrote | warns that the previous answer may still be there, and gives the error of the look as the cause | not said |
 
 - **GIVEN** a run state for issue 7 and a gate run with `--write-answer yes`
 - **WHEN** the look of the first column reports an error other than that nothing is there
@@ -1403,6 +1403,7 @@ When `/idd-all` runs with a stop mode and `close-stage.py next` answers anything
 | the command, with a run and a gate's answer of issue 7 there | the run | the gate's answer |
 | --- | --- | --- |
 | `reset` | removed | removed |
+| `reset`, and the gate writes its answer after the first look and before `reset` has the lock | removed | removed |
 | `reset --keep-stopped yes`, the run stopped without a merge | kept | removed |
 | `reset --run-id` of another run | kept, exit 4 | kept |
 | `init` | replaced | removed |

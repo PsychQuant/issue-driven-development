@@ -380,7 +380,8 @@ def write_gate_answer(cwd, n, result):
                 except OSError:
                     left = True
                 if left:
-                    os.unlink(tmp, dir_fd=dfd)
+                    with contextlib.suppress(FileNotFoundError):    # #639: moved already, and only the look failed
+                        os.unlink(tmp, dir_fd=dfd)
                 raise
         except Exception as exc:
             warn(exc, stuck or clear_old_gate_answer(dfd, name, seen, removing))
@@ -1089,8 +1090,8 @@ def cmd_reset(argv):
                       file=sys.stderr)
                 return 4
             paths, kept = reset_files(cwd, a["--issue"], a.get("--rest-token"), "--keep-stopped" in a)
-            answer_there = os.path.lexists(os.path.join(state_dir(cwd), f"idd-all-gate-{a['--issue']}.json"))
-            if answer_there or (finish and os.path.isdir(state_dir(cwd))):
+            answer = os.path.join(state_dir(cwd), f"idd-all-gate-{a['--issue']}.json")
+            if os.path.lexists(answer) or (finish and os.path.isdir(state_dir(cwd))):
                 paths.append(None)   # the gate's answer (#639) and the marker are removed below, under the same locks
             if TEST and os.environ.get("IDD_RESET_PAUSE"):   # another run can take the issue over here (#634)
                 open(os.environ["IDD_RESET_PAUSE"] + ".checked", "w").close()
@@ -1129,7 +1130,7 @@ def cmd_reset(argv):
                 for path in paths:
                     if os.path.lexists(path):
                         os.unlink(path)
-                if finish or answer_there:   # the function the gate removes its answer with (#623)
+                if finish or os.path.lexists(answer):   # #639: looked at again under the lock; removed as the gate does (#623)
                     invalidate_gate_answer(a["--cwd"], a["--issue"])
                 if finish:   # the marker's own clear (#123)
                     clear_marker(cwd)

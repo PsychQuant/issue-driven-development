@@ -1798,6 +1798,8 @@ if how in ("no-first-lstat", "look-after-move", "look-after-move-link", "look-af
     import traceback
     real_lstat_m, looks, moved_in = os.lstat, [], []
     def lstat_failing(path, *a, **k):
+        if how == "look-after-move-blind" and moved_in and str(path).startswith(f"idd-all-gate-{n}.json."):
+            raise PermissionError(13, "permission denied")      # every look: the one for the temporary file as well
         if gate_file(path) and any(f.name == "write_gate_answer" for f in traceback.extract_stack()):
             looks.append(path)
             if how == "no-first-lstat" and len(looks) == 1:
@@ -2121,6 +2123,8 @@ assert_grep "… the warning names the link and why it stays" "idd-all-gate-7.js
 rm -f "$GF"; G=$(TWIN="$S/outside" gate_failing look-after-move-blind 2>"$S/gerr"); RC=$?
 assert_eq "no look after the move works: same stdout and exit code" "$G0|$RC0" "$G|$RC"
 assert_grep "… and the warning says the previous answer may still be there" "may still be there" "$(cat "$S/gerr")"
+assert_grep "… and why the look failed" "PermissionError: [Errno 13] permission denied" "$(cat "$S/gerr")"
+refute_grep "… not that the temporary file, which was moved, is not there" "FileNotFoundError" "$(cat "$S/gerr")"
 rm -f "$GF"
 # #623 r19: a gate that ends before its write (interrupted) leaves no earlier answer for the next block
 rm -f "$GF"; printf '{"old": true}\n' > "$GF"
@@ -2192,6 +2196,10 @@ assert_eq "reset: the run and the gate's answer are gone" "no no" "$([ -e "$C/.c
 pr_scenario gate-file-goes-kept; printf '{"old": true}\n' > "$(gate_file_of)"
 python3 "$CS" reset --cwd "$C" --issue $N --keep-stopped yes 2>/dev/null; assert_exit "reset --keep-stopped of a stopped run: exit 0" 0 $?
 assert_eq "reset --keep-stopped: the run stays, the gate's answer is gone" "yes no" "$([ -e "$C/.claude/.idd/state/idd-all-run-7.json" ] && echo yes || echo no) $([ -e "$(gate_file_of)" ] && echo yes || echo no)"
+pr_scenario gate-file-late; P="$S/pause"   # the gate writes its answer after the first look of reset, before it has the lock
+IDD_RESET_PAUSE="$P" python3 "$CS" reset --cwd "$C" --issue $N 2> "$S/err" & RP=$!
+wait_for "$P.checked"; printf '{"late": true}\n' > "$(gate_file_of)"; : > "$P.go"; wait "$RP"; assert_exit "reset, an answer written after its first look: exit 0" 0 $?
+assert_eq "reset, an answer written after its first look: the run and that answer are gone" "no no" "$([ -e "$C/.claude/.idd/state/idd-all-run-7.json" ] && echo yes || echo no) $([ -e "$(gate_file_of)" ] && echo yes || echo no)"
 pr_scenario gate-file-other-run; printf '{"old": true}\n' > "$(gate_file_of)"
 python3 "$CS" reset --cwd "$C" --issue $N --run-id fedcba9876543210 2>/dev/null; assert_exit "reset for another run: exit 4" 4 $?
 assert_true "reset for another run: the gate's answer stays" '[ -e "$(gate_file_of)" ]'
