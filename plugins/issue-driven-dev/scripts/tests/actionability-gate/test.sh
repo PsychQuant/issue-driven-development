@@ -1283,6 +1283,7 @@ assert_eq "phase 6 (run): a non-meeting unattended run prints no Action items (r
 out=$(p6_run meeting '## Problem\n\n---\n\n## Current Status\n\n**Phase**: diagnosed\n')
 assert_grep "phase 6 (run): a diagnosed meeting root gets its item, numbered from \$N" '#7: type=meeting — stopped at diagnosed' "$out"
 assert_grep "phase 6 (run): ... naming both next steps" 'next: attended /idd-plan #7 for a Meeting Plan, or /idd-close #7' "$out"
+assert_grep "phase 6 (run): ... and how to run /idd-all again for the plan (#662)" 'to write the Meeting Plan run /idd-all #7 --no-pr again' "$out"
 out=$(p6_run meeting '## Problem\n\n---\n\n## Current Status\n\n**Phase**: created\n')
 refute_grep "phase 6 (run): a meeting root that never reached diagnosed gets no stopped-at-diagnosed item (r3 #21)" 'stopped at diagnosed' "$out"
 assert_grep "phase 6 (run): ... but it is told that the body is not at diagnosed (r4 #16)" 'does not show phase diagnosed' "$out"
@@ -1384,6 +1385,7 @@ assert_output_grep "idd-all: a type change during the run is a warning line, not
 assert_output_grep "idd-all: Action items run before clear_unattended (r6 #8)" '**順序:先跑 Action items 區塊,再清理**' "$IA_"
 # r1 (#6, #8, #14): Phase 6 has a meeting report that claims no verify / PR
 assert_output_grep "idd-all: Phase 6 has a meeting report"                        '✓ idd-all stopped (type=meeting)' "$IA_"
+assert_output_grep "idd-all: ... which says how to run it again for the plan (#662)" 'unattended → to write the Meeting Plan, run /idd-all #${N} --no-pr again' "$IA_"
 # #392 replaced the terminal-phase rule with "Clean verify ends in merge and close"; the meeting exception moved with it
 assert_output_grep "idd-all: the end-of-run rule names its meeting exception" 'meeting issue 不跑 verify，停在 planning 或 diagnosed' "$IA_"
 n_tier_=$(grep -n '^| `0` · `0` · `Simple` |' "$IA_" | head -1 | cut -d: -f1)

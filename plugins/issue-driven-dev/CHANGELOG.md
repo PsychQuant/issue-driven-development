@@ -45,6 +45,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   quote what counts as behaviour and the four exemptions from `references/spec-wrapper.md`, the one place they are
   written, and say that the code of an application or a library counts too and that tests alone are reviewed as tests. When the text cannot be read, no rules are written. Change
   `idd-876-exemption-definition`.
+- **`/idd-all` no longer asks for a clean working tree or makes a branch for an issue that is already diagnosed as a
+  meeting (#662).** In PR mode it stopped at uncommitted changes, or on another branch, before it had read the type. It
+  now reads the latest trusted Diagnosis first and leaves the tree and its branch alone when that says meeting. When the
+  new Diagnosis of the same run says something else, the run stops before the implementation, because it has no branch.
+  The report of a meeting run that stopped at diagnosed says that `/idd-all #N --no-pr` writes the Meeting Plan. An
+  attachment manifest that the diagnosis wrote stays uncommitted in the working tree. Change `idd-662-meeting-no-branch`.
 - **A correction made in a linked worktree of a submodule keeps its earlier version (#875).** `/idd-edit --correct` found
   the main working tree only when the common git directory is named `.git`; in a submodule it kept the replaced text in
   the linked worktree, where `git worktree remove` deletes it without a word. It now asks `scripts/lib/mainworktree.py`,

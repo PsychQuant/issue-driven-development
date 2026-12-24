@@ -379,6 +379,33 @@ for where in true ""; do
   if [ "$where" = true ]; then assert_exit "Phase 5, cloud, direct-commit: refused" 1 "$RC"; assert_grep "… with what to do" "Set PATH_AXIS=PR" "$OUT"
   else assert_exit "Phase 5, local, direct-commit: nothing to do, as before" 0 "$RC"; fi
 done
+# spectra-scenario: meeting-issue-type / a diagnosed meeting needs no clean tree and no branch / the branch setup by the type that is known at the start
+# #662: a meeting writes no code. A type that is known at the start is read before the tree is looked at
+echo "cloud-session: a diagnosed meeting and the branch setup (#662)"
+MEETING='## Diagnosis\n\n### Type\nmeeting\n\n### Complexity\n\nSimple\n'
+meetsetup() { # name, the Diagnosis, the code the block ends with, shell code that makes the tree → runs the branch setup
+  DIAG_WAS="$DIAG"; DIAG="$2"; new "meet-$1"; DIAG="$DIAG_WAS"; eval "${4:-:}"; BEFORE="$(git branch --show-current)|$(git status --porcelain)"
+  tuple PR unattended ""; step 'PR-mode-only preconditions'; rm -f "$CLOUD_GH/fail"; assert_exit "$1: exit $3" "$3" "$RC"; }
+asitwas() { assert_eq "… the checked-out branch, the files and the branches are as they were" "$BEFORE||${1:-main}" "$(git branch --show-current)|$(git status --porcelain)||$(git branch --format='%(refname:short)' | tr '\n' ' ' | sed 's/ $//')"; }
+wip='git checkout -q -b wip; echo more >> f.txt; echo x > note.txt'
+meetsetup "a meeting, on another branch with changes" "$MEETING" 0 "$wip"; asitwas "main wip"
+assert_grep "… and the block says why" "→ Branch: none — #7 is a meeting" "$OUT"
+meetsetup "a meeting, on the branch an earlier run left, with changes" "$MEETING" 0 'git checkout -q -b idd/7-x; echo x > note.txt'; asitwas "idd/7-x main"
+assert_grep "… which stays the branch of the run" "→ Branch: idd/7-x — #7 is a meeting" "$OUT"
+meetsetup "a meeting, on a clean default branch" "$MEETING" 0; asitwas
+meetsetup "a bug, on another branch with changes" "$DIAG" 1 "$wip"; asitwas "main wip"
+meetsetup "not diagnosed yet" 'a comment' 0; assert_eq "… its branch is made" idd/7-fix-the-login-crash "$(git branch --show-current)"
+meetsetup "a meeting, and the comments cannot be read, with changes" "$MEETING" 1 'echo x > note.txt; echo repos/o/r/issues/7/comments > "$CLOUD_GH/fail"'; asitwas
+outsider='import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["comments"]["7"][0].update(user={"login": "x", "type": "User"}, author_association="NONE"); json.dump(d, open(p, "w"))'
+meetsetup "a meeting only by the Diagnosis of an outsider, with changes" "$MEETING" 1 'echo x > note.txt; python3 -I -c "$outsider" "$CLOUD_GH/state.json"'; asitwas
+# Phase 2 diagnoses again: with no branch, a Diagnosis that no longer says meeting must not go on to the implementation
+typechange() { # name, the Diagnosis, the branch checked out, the code the block ends with
+  DIAG_WAS="$DIAG"; DIAG="$2"; new "type-$1"; DIAG="$DIAG_WAS"; [ "$3" = main ] || git checkout -q -b "$3"
+  tuple PR unattended ""; step 'UW_TYPE='; assert_exit "$1: exit $4" "$4" "$RC"; }
+typechange "the type is no longer meeting, and there is no branch" "$DIAG" main 1; assert_grep "… saying what to do" "run /idd-all #7 again" "$OUT"
+typechange "a bug, on its branch" "$DIAG" idd/7-x 0
+typechange "still a meeting, without a branch" "$MEETING" main 0; assert_grep "… nothing to unwind" "nothing to unwind" "$OUT"
+
 # a branch name that would change the query or the jq program, and an existing pull request of it
 odd='idd/7-x&state=all#"]|1'; new oddname; git checkout -q -b "$odd"; git commit -q --allow-empty -m "fix: x (#7)"; tuple PR attended "$odd"
 step 'PRC_DIR='; assert_exit "Phase 5 with a branch named $odd" 0 "$RC"

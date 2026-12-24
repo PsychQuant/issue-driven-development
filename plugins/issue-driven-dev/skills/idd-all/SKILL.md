@@ -893,6 +893,16 @@ if [ "$PATH_AXIS" = "PR" ]; then
       CWD="$CLAIMED"; echo "→ Working in: $CWD"
     fi
   fi
+  # #662: a meeting writes no code. When the latest trusted Diagnosis says meeting already, the tree is not checked and no
+  # branch is made or changed. A type that is not known yet, or cannot be read, takes the way below as before.
+  if BS_PAGES=$(gh api "repos/$GITHUB_REPO/issues/$N/comments" --paginate --jq '[.[] | {body, author_association, login: .user.login}]') \
+     && BS_LATEST=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/latest-diagnosis.py" <<<"$BS_PAGES") \
+     && . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/actionability.sh" && [ "$(idd_diagnosis_type "$BS_LATEST")" = meeting ]; then
+    CURRENT=$(git -C "$CWD" branch --show-current)
+    BRANCH=""; case "$CURRENT" in "idd/$N"|"idd/$N-"*) BRANCH="$CURRENT" ;; esac   # the branch an earlier run of #N left checked out
+    echo "→ Branch: ${BRANCH:-none} — #$N is a meeting by its latest trusted Diagnosis: the working tree was not checked and no branch was made (checked out: $CURRENT)"
+    exit 0
+  fi
   # PR-mode-only preconditions
   # IDD's own state does not count: a .gitignore of the repository can show it whatever info/exclude says (#404).
   # Neither does an untracked .claude/.idd/local.json (`?? `): the CI gate asks for that file and takes no tracked one
@@ -959,6 +969,8 @@ if [ "$PATH_AXIS" = "PR" ]; then
   echo "→ Branch: $BRANCH (checked out: $(git -C "$CWD" branch --show-current))"   # Phase 3 to 5 take BRANCH from this line when the shell lost it
 fi
 ```
+
+**已經診斷成 meeting 的 issue（#662）**：上面的區塊印 `→ Branch: none — …` 時，它沒有動工作樹，也沒有建 branch，`BRANCH` 留空（本來就停在 `idd/N-*` 上時印的是那個 branch）。`BRANCH` 是空的時候 Step 0.7 會說 run-state 沒有記下，這是預期的（meeting 不 merge）；Phase 2 照常跑。重跑的 Diagnosis 不再是 meeting 時，Phase 2 的「meeting 分派前的 branch unwind」以 1 結束，照 abort 處理：不進 Phase 3。
 
 **Chain-context mode**(`IN_CHAIN=1` set,v2.55+ #44):
 
@@ -1285,7 +1297,7 @@ fi
 
 #### meeting 分派前的 branch unwind(#383 verify r1, r2)
 
-Phase 0.5 在得知 type **之前**就建好 feature branch(PR 模式)。meeting 不 implement,不收的話使用者會停在那個 branch 上。這段**在 code 裡**判斷 type——第一版只靠註解限定 meeting,模型由上往下照做時,非 meeting 的 PR run 也會把 branch 刪掉(verify r2 #4,已用行為測試釘住)。
+還沒診斷過的 issue,Phase 0.5 在得知 type **之前**就建好 feature branch(PR 模式);開始時就已經診斷成 meeting 的沒有 branch(#662),這段只說沒有東西要收。meeting 不 implement,不收的話使用者會停在那個 branch 上。這段**在 code 裡**判斷 type——第一版只靠註解限定 meeting,模型由上往下照做時,非 meeting 的 PR run 也會把 branch 刪掉(verify r2 #4,已用行為測試釘住)。
 
 diagnose 寫的 `.claude/.idd/attachments/issue-N/` 依 repo 慣例要追蹤(`rules/process-attachments.md`),一般 run 由 implement 的 commit 帶走;meeting 沒有 implement,不處理的話它會以 untracked 跟著 checkout 到預設 branch,下一次 PR 模式的 Phase 0.5 就因工作樹不乾淨而 abort(r2 #6)。所以先把它 commit 在 feature branch 上、保留那個 branch(不 push;雲端 session 裡會 push,見 Phase 4〈雲端保留 commit〉),再切回預設 branch;沒有任何東西要留時才刪掉空 branch。
 
@@ -1311,13 +1323,20 @@ UW_PAGES=$(gh api "repos/$GITHUB_REPO/issues/$N/comments" --paginate --jq '[.[] 
 UW_LATEST=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/latest-diagnosis.py" <<<"$UW_PAGES") \
   || { echo "⚠ meeting unwind: the comment list of #$N is not readable — branch left as is; if #$N is a meeting issue, commit .claude/.idd/attachments/issue-$N on the idd/$N-* branch and return to the default branch by hand"; exit 0; }
 UW_TYPE=$(idd_diagnosis_type "$UW_LATEST")
+# #662: the branch setup made no branch because the Diagnosis said meeting then. With another type now, code work would land
+# on whatever is checked out: stop. (Without CWD or the path this cannot be told, and the run goes on as before.)
+if [ "$UW_TYPE" != meeting ] && [ "${PATH_AXIS:-}" = PR ] && [ -n "${CWD:-}" ]; then
+  case "$(git -C "$CWD" branch --show-current)" in "idd/$N"|"idd/$N-"*) ;;
+    *) echo "FATAL: meeting unwind: the Diagnosis of #$N says '$UW_TYPE' now, and this run has no branch of #$N to work on — nothing was implemented; run /idd-all #$N again, which checks the working tree and makes the branch" >&2; exit 1 ;;
+  esac
+fi
 [ "$UW_TYPE" = meeting ] || { echo "→ #$N: the trusted Diagnosis says '$UW_TYPE', not meeting — no unwind"; exit 0; }
 # CWD 是 Phase 0.2 的 shell 狀態。空字串時 `git -C ""` 會讀 session 目錄，回報「nothing to unwind」——
 # 跟 r3 #2 修掉的 PATH_AXIS 同一種靜默略過（r5 #10）。只有確定是 meeting 才要求它
 [ -n "${CWD:-}" ] || { echo "FATAL: meeting unwind: CWD is empty — the Phase 0.2 shell state was lost; re-run its resolution. Branch left as is" >&2; exit 1; }
 # 要收的 branch 由 git 判斷，不信任 $BRANCH：只收「現在所在、名為 idd/N-*」的那個（r3 #2、#10）
 CUR=$(git -C "$CWD" branch --show-current) || { echo "FATAL: meeting unwind: cannot read the current branch" >&2; exit 1; }
-case "$CUR" in "idd/$N-"*) ;; *) echo "→ on '$CUR', not the Phase 0.5 branch of #$N — nothing to unwind"; exit 0 ;; esac
+case "$CUR" in "idd/$N-"*) ;; *) echo "→ on '$CUR', not the Phase 0.5 branch of #$N — nothing to unwind; the attachment manifest written by diagnose, if any, stays uncommitted in the working tree"; exit 0 ;; esac
 # PATH_AXIS 是 Phase 0.5 的 shell 狀態，不跨 Bash 呼叫。只有確定是 meeting 才要求它；遺失時明講，
 # 不能當成「沒有 branch」悄悄略過（r3 #2）。放在 type 之後：非 meeting 的 run 不因此 abort（r4 #3／#8）
 [ "${PATH_AXIS:-}" = "PR" ] || { echo "FATAL: meeting unwind: PATH_AXIS is '${PATH_AXIS:-}' — the Phase 0.5 shell state was lost; re-run its mode resolution. Branch left as is" >&2; exit 1; }
@@ -2514,7 +2533,7 @@ Phase 2 走 meeting 列的 run 不印 Run report 樣板——那些樣板宣稱�
   Branch:       ${UNWIND_LINE}   (照抄 meeting unwind 實際印出的那一行;沒跑 unwind 就寫目前的 branch)
 
   Next: attended → /idd-close #${N} once the Meeting Plan's Phase C is done
-        unattended → see Action items (an attended /idd-plan, or /idd-close)
+        unattended → to write the Meeting Plan, run /idd-all #${N} --no-pr again; or /idd-close #${N} (see Action items)
 ```
 
 報告由模型照實填寫(Plan 填 `/idd-plan` 貼出的 Meeting Plan comment URL,unattended 時用預設文字)。之後照常附上「Phase 6 Action items surface」那一節的 Action items。**順序:先跑 Action items 區塊,再清理**——INTERACTION 遺失時,那個區塊要靠 unattended state file 回推,清掉之後就讀不到(r6 #8、#11)。meeting report 印出後同樣 `clear_unattended "$CWD"`(#123)，PR path 再跑 `bash "${CLAUDE_PLUGIN_ROOT}/scripts/idd-tree-lock.sh" release --repo "$CWD" --session-of "$PPID"`(meeting 不經過 `idd-close`，#842)——跳過 Run report 樣板不代表跳過這個清理(verify r2 #9)。rest mode 不在這裡清：這一張的標記由 `## Rest mode` 第 5 步的 `reset --finish yes` 清掉，meeting 也一樣，不另外 `clear_unattended`。
@@ -2703,7 +2722,7 @@ elif [ -n "${GITHUB_REPO:-}" ] && . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/actionabi
     else
       KEPT=""
       [ -n "${CWD:-}" ] && KEPT=$(git -C "$CWD" for-each-ref --format='%(refname:short)' "refs/heads/idd/${RN}-*" 2>/dev/null | head -1)
-      NEXT="next: attended /idd-plan #${RN} for a Meeting Plan, or /idd-close #${RN} (a plan is optional — the close gate falls back to the Diagnosis Phase C)${KEPT:+; local branch $KEPT holds the attachment manifest}"
+      NEXT="next: attended /idd-plan #${RN} for a Meeting Plan, or /idd-close #${RN} (a plan is optional — the close gate falls back to the Diagnosis Phase C); to write the Meeting Plan run /idd-all #${RN} --no-pr again${KEPT:+; local branch $KEPT holds the attachment manifest}"
       # phase 從 idd-update 管的 ## Current Status 區段讀（r5 #28）。這是慣例不是信任邊界：整份本文作者都改得到，
       # 這裡只決定兩種 Action item 措辭中的哪一種，兩種都帶同一個 NEXT（r6 #27、#29）
       if MT_BODY=$(gh api "repos/$GITHUB_REPO/issues/$RN" --jq '.body // ""'); then
@@ -2992,6 +3011,6 @@ merge 與 close 都完成時沒有下一步:Phase 6 的 `Done:` 是給人事後�
 
 ### meeting run(#383)
 
-最新受信任 Diagnosis 的 `### Type` 是 meeting 時,沒有 PR、沒有 implementation commit 可 review:attended run 寫完 Meeting Plan,做完 Phase C 的行動項後跑 `/idd-close #N`;unattended run 停在 diagnosed,照 Action items 在有人在場時跑 `/idd-plan #N` 或 `/idd-close #N`。PR 模式若保留了只帶 attachment manifest 的 `idd/N-*` branch,先決定 push 或刪除。
+最新受信任 Diagnosis 的 `### Type` 是 meeting 時,沒有 PR、沒有 implementation commit 可 review:attended run 寫完 Meeting Plan,做完 Phase C 的行動項後跑 `/idd-close #N`;unattended run 停在 diagnosed:要寫會議計畫請用 `/idd-all #N --no-pr` 重跑,否則照 Action items 在有人在場時跑 `/idd-plan #N` 或 `/idd-close #N`。PR 模式若保留了只帶 attachment manifest 的 `idd/N-*` branch,先決定 push 或刪除。
 
 `/idd-close` 仍是人可以直接呼叫的入口:手動結案的流程與問題都不變,只有 idd-all 帶 `ORCHESTRATED BY /idd-all` 指示呼叫時才取預設。
