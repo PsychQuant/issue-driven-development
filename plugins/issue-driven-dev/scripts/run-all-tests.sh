@@ -82,7 +82,7 @@ else
 fi
 unset IDD_SUITE_JOBS   # not for the suites, as above
 
-KIDS=""   # the processes of the suite this shell runs, for the TERM trap of start_suite
+KIDS=""   # the processes of the suite this shell runs (-N: the group N), for the TERM trap of start_suite
 run_with_timeout() { # seconds cmd... — portable watchdog (macOS has no coreutils timeout)
   local secs="$1"; shift
   # In the background in both branches: bash runs a trap only when no foreground command is running
@@ -92,8 +92,12 @@ run_with_timeout() { # seconds cmd... — portable watchdog (macOS has no coreut
     wait "$KIDS"
     return $?
   fi
-  "$@" &
+  # Its own process group, as `timeout` makes one, so that what a suite started ends with it (#466). `set -m` gives a
+  # background job a group; without `set -m` its stdin would be /dev/null, so that is said here.
+  set -m
+  "$@" < /dev/null &
   local pid=$!
+  set +m
   # The watchdog keeps its sleep as a child it can stop (#527): a TERM to a subshell that
   # runs `sleep` in the foreground ends the subshell and leaves the sleep running to its
   # limit — one stray process per suite, an hour for the longest. Here the sleep runs in
@@ -101,9 +105,9 @@ run_with_timeout() { # seconds cmd... — portable watchdog (macOS has no coreut
   ( s=""
     trap '[ -n "$s" ] && kill "$s" 2>/dev/null; exit 0' TERM
     sleep "$secs" & s=$!
-    wait "$s" && kill -TERM "$pid" 2>/dev/null ) &
+    wait "$s" && kill -TERM -- "-$pid" 2>/dev/null ) &
   local wd=$!
-  KIDS="$pid $wd"
+  KIDS="-$pid $wd"
   wait "$pid" 2>/dev/null
   local rc=$?
   kill -TERM "$wd" 2>/dev/null; wait "$wd" 2>/dev/null
@@ -146,7 +150,7 @@ shopt -u nullglob
 
 start_suite() { # number — in the background; <name>.log is its output, <name>.rc its exit code and seconds, written last
   (
-    trap 'kill -TERM $KIDS 2>/dev/null; exit 143' TERM
+    trap 'kill -TERM -- $KIDS 2>/dev/null; exit 143' TERM
     start=$(date +%s)
     run_with_timeout "${LIMITS[$1]}" bash "${SUITES[$1]}" > "$LOG_DIR/${NAMES[$1]}.log" 2>&1
     rc=$?

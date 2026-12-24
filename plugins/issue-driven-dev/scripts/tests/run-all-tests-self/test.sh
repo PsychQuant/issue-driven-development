@@ -247,6 +247,21 @@ kill -TERM "$RUNNER"; wait "$RUNNER" 2>/dev/null
 assert_exit "#466: the runner ends on TERM → 143" 143 $?
 still=0; while read -r p; do n=0; while kill -0 "$p" 2>/dev/null && [ "$n" -lt 50 ]; do sleep 0.1; n=$((n + 1)); done; kill -0 "$p" 2>/dev/null && still=$((still + 1)); done < "$J/pids"
 assert_eq "#466: ...and both suites that ran have ended" "2 0" "$(wc -l < "$J/pids" | tr -d ' ') $still"
+# what a suite started goes with it: a program that is its child, with a `timeout` command and without one, when a signal
+# ends the run and when the limit of the suite ends it
+gone466() { local p n=0; read -r p < "$J/pids"; while kill -0 "$p" 2>/dev/null && [ "$n" -lt 50 ]; do sleep 0.1; n=$((n + 1)); done
+  if [ -n "$p" ] && ! kill -0 "$p" 2>/dev/null; then echo gone; else echo "still there"; kill "$p" 2>/dev/null; fi; }
+rm -rf "$J/tests"; mk466 a 'sleep 97 & echo $! > "$J/pids"; wait; exit 0'
+for bin in "$PATH" "$NT"; do
+  what="with a timeout command"; [ "$bin" != "$NT" ] || what="without one"
+  : > "$J/log"; : > "$J/pids"
+  PATH="$bin" IDD_SUITE_JOBS=2 IDD_TESTS_DIR="$J/tests" bash "$AGG" > "$J/out" 2>&1 & RUNNER=$!
+  n=0; while [ ! -s "$J/pids" ] && [ "$n" -lt 200 ]; do sleep 0.1; n=$((n + 1)); done
+  kill -TERM "$RUNNER"; wait "$RUNNER" 2>/dev/null
+  assert_eq "#466: $what, a signal to the runner: 143, and the child of the suite has ended" "143 gone" "$? $(gone466)"
+  : > "$J/pids"; PATH="$bin" IDD_SUITE_TIMEOUT=2 IDD_TESTS_DIR="$J/tests" bash "$AGG" > "$J/out" 2>&1
+  assert_eq "#466: $what, the limit of the suite: 1, and the child of the suite has ended" "1 gone" "$? $(gone466)"
+done
 # the suites that put a file into the real checkout for a moment are marked: one that scans it at that time reads the file
 for t in "$HERE"/../*/test.sh; do
   d="$(dirname "$t")"; [ "$d" = "$HERE/../run-all-tests-self" ] && continue
