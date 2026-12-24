@@ -52,6 +52,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   now "cannot tell", as for every probe without an answer in time, and a call that cannot be ended is waited for five more
   seconds at most. A folder of the probe that cannot be removed is no error either; it is left. Changes
   `idd-877-codexprobe-killpg`, `idd-877-fix1` and `idd-877-fix2`.
+- **The local CI gate no longer waits without a limit for a check that it cannot stop (#884).** When the time of a check
+  was up and the system refused the signal that ends it, `scripts/idd-ci-gate.sh` waited until the check ended by itself,
+  so `ci.timeout_seconds` had no effect. It now ends about ten seconds after that limit at the latest, still with exit 2
+  (timeout), and says on stderr which process group was not stopped and may still be running. Change
+  `idd-884-gate-bounded-wait`.
 
 ## [7.1.0] - 2026-12-23
 

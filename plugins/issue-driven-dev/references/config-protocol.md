@@ -488,7 +488,7 @@ Which check decides that a commit passes CI. Read only from the repository's own
 
 Exit codes of `idd-ci-gate.sh run --commit <sha> [--cwd <clone>]`: `0` pass, `1` fail, `2` timeout, `3` not-configured, `4` error (never counts as passing), `10` remote.
 
-Stdout of a run: `PGID=<id>` when the command starts (the process group it runs in, also written to a `pgid` file beside the log; #541), then `RECORD=<file>` and `LOG=<file>` when it has ended, then `RESULT=<name>`. A record whose exit code is negative says which signal ended the check: another process ended it, and the commit did not fail a test.
+Stdout of a run: `PGID=<id>` when the command starts (the process group it runs in, also written to a `pgid` file beside the log; #541), then `RECORD=<file>` and `LOG=<file>` when it has ended, then `RESULT=<name>`. A record whose exit code is negative says which signal ended the check: another process ended it, and the commit did not fail a test. A check that is out of time and cannot be stopped (the system refuses the signal, or it has no effect) does not hold the gate: it ends with `2` about ten seconds after `timeout_seconds` at the latest and says on stderr `process group <id> was not stopped` (#884).
 
 `idd-ci-gate.sh status [--cwd <clone>]` (#588) reads the configuration with the same checks and runs nothing: `0` configured (it prints `COMMAND_SHA256=<hash of the command>`), `3` not-configured, `4` error, `10` remote (it prints `REMOTE_WAIT_SECONDS=<ci.remote_wait_seconds>`). `idd-all` asks it before the work, through `scripts/ci-preflight.sh`: at Step 0.65 as a notice, and at Phase 2.9 to stop code work that could not pass Phase 4.5 before anything is implemented or verified.
 
