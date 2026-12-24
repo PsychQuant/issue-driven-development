@@ -252,13 +252,14 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" delta-check --cwd "$CWD" 
    TOP=$(git -C "$CWD" rev-parse --show-toplevel 2>/dev/null); REDO_STOP=""; DAY='[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'
    if [ -z "$TOP" ] || [ ! -d "$TOP/$SPEC_DIR/changes/$CHANGE" ]; then REDO_STOP="$SPEC_DIR/changes/$CHANGE is not in the working tree"
    elif [ -n "$(find "$TOP/$SPEC_DIR/changes" -maxdepth 2 -path "*/archive/$DAY-$CHANGE")" ]; then REDO_STOP="$CHANGE is still under $SPEC_DIR/changes/archive"
-   elif ! DIRTY=$(git -C "$TOP" --literal-pathspecs status --porcelain -- "$SPEC_DIR/specs") || [ -n "$DIRTY" ]; then REDO_STOP="$SPEC_DIR/specs differs from HEAD, so the earlier archive is not undone"
+   elif ! DIRTY=$(git -C "$TOP" --literal-pathspecs status --porcelain --untracked-files=all -- "$SPEC_DIR/specs") || [ -n "$DIRTY" ]; then REDO_STOP="$SPEC_DIR/specs differs from HEAD, so the earlier archive is not undone"
    fi
    SNAPS=$([ -n "$REDO_STOP" ] || find "$TOP/.spectra/snapshots" -mindepth 1 -maxdepth 1 -type d -name "$DAY-$CHANGE" 2>/dev/null)
    [ -n "$REDO_STOP$SNAPS" ] || REDO_STOP="no snapshot of $CHANGE under .spectra/snapshots"
    if [ -z "$REDO_STOP" ]; then
      ASIDE="$TOP/.spectra/snapshots-set-aside/$(date +%Y%m%dT%H%M%S)-$$"
-     mkdir -p "$ASIDE" && printf '%s\n' "$SNAPS" | while IFS= read -r SNAP; do mv "$SNAP" "$ASIDE/" || exit 1; done || REDO_STOP="the snapshot could not be moved"
+     # ( … ): zsh runs the last part of a pipeline in this shell, where the exit would end the block without a word
+     mkdir -p "$ASIDE" && printf '%s\n' "$SNAPS" | ( while IFS= read -r SNAP; do mv "$SNAP" "$ASIDE/" || exit 1; done ) || REDO_STOP="the snapshot could not be moved"
    fi
    if [ -n "$REDO_STOP" ]; then echo "✗ spec re-archive: $REDO_STOP; stopping"; else echo "→ spec re-archive: moved the snapshot to $ASIDE; archive again"; fi
    ```

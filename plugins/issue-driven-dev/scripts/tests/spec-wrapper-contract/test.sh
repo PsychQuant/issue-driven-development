@@ -767,7 +767,7 @@ rearchive() { # name [shell command run in the fixture]… → "<printed line> |
   printf 'x\n' > "$r/openspec/changes/archive/2026-01-01-idd-1-x-more/tasks.md"; printf 'kept\n' > "$r/.spectra/snapshots/2026-01-02-idd-1-x/spec.md"
   git -C "$r" add -A && git -C "$r" -c user.name=t -c user.email=t@example.invalid commit -q -m base || { printf 'setup-failed'; return; }
   for c in "$@"; do (cd "$r" && eval "$c") || { printf 'setup-failed'; return; }; done
-  out=$(CWD="$r/openspec" bash "$W2/rearchive.sh" 2>/dev/null | sed 's|[^ ]*/snapshots-set-aside/[0-9T-]*|T|')
+  out=$(CWD="$r/openspec" bash ${RESHELL:-} "$W2/rearchive.sh" 2>/dev/null | sed 's|[^ ]*/snapshots-set-aside/[0-9T-]*|T|')
   printf '%s | %s | %s' "$out" "$(cd "$r/.spectra/snapshots" 2>/dev/null && LC_ALL=C ls | tr '\n' ' ' | sed 's| $||')" "$(cd "$r/.spectra/snapshots-set-aside" 2>/dev/null && cat ./*/2026-01-02-idd-1-x/spec.md)"
 }
 OTHERS='2026-01-02-idd-1-x-more 2026-01-02-more-idd-1-x'
@@ -779,6 +779,9 @@ assert_eq "the main spec differs from HEAD: nothing moves" \
   "✗ spec re-archive: openspec/specs differs from HEAD, so the earlier archive is not undone; stopping | 2026-01-02-idd-1-x $OTHERS | " "$(rearchive dirty 'printf y >> openspec/specs/cap/spec.md')"
 assert_eq "a new main spec that is not committed: nothing moves" \
   "✗ spec re-archive: openspec/specs differs from HEAD, so the earlier archive is not undone; stopping | 2026-01-02-idd-1-x $OTHERS | " "$(rearchive new-spec 'mkdir openspec/specs/two && printf y > openspec/specs/two/spec.md')"
+assert_eq "… also where git is set to leave untracked files out" \
+  "✗ spec re-archive: openspec/specs differs from HEAD, so the earlier archive is not undone; stopping | 2026-01-02-idd-1-x $OTHERS | " \
+  "$(rearchive untracked-off 'git config status.showUntrackedFiles no && mkdir openspec/specs/two && printf y > openspec/specs/two/spec.md')"
 assert_eq "the change is still archived: nothing moves" \
   "✗ spec re-archive: idd-1-x is still under openspec/changes/archive; stopping | 2026-01-02-idd-1-x $OTHERS | " "$(rearchive archived 'mkdir openspec/changes/archive/2026-01-02-idd-1-x')"
 assert_eq "the change is not under changes/: nothing moves" \
@@ -787,5 +790,12 @@ assert_eq "no snapshot of this change: it says so" \
   "✗ spec re-archive: no snapshot of idd-1-x under .spectra/snapshots; stopping | $OTHERS | " "$(rearchive none 'rm -r .spectra/snapshots/2026-01-02-idd-1-x')"
 assert_eq "the snapshot cannot be moved: it says so" \
   "✗ spec re-archive: the snapshot could not be moved; stopping | 2026-01-02-idd-1-x $OTHERS | " "$(rearchive blocked 'printf x > .spectra/snapshots-set-aside')"
+# zsh runs the last part of a pipeline in the shell of the block; bash 4.2 and later does the same with lastpipe
+if bash -O lastpipe -c : 2>/dev/null; then
+  mkdir "$W2/mvbin"; printf '#!/bin/sh\nexit 1\n' > "$W2/mvbin/mv"; chmod +x "$W2/mvbin/mv"; RESHELL="-O lastpipe"
+  assert_eq "a move that fails, in a shell that runs the loop itself: it says so too" \
+    "✗ spec re-archive: the snapshot could not be moved; stopping | 2026-01-02-idd-1-x $OTHERS | " "$(PATH="$W2/mvbin:$PATH" rearchive lastpipe)"
+  RESHELL=""
+fi
 
 print_summary spec-wrapper-contract
