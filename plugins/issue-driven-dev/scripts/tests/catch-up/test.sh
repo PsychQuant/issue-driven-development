@@ -72,6 +72,11 @@ assert_eq "… and the file is left as git merged it" "" "$(git -C "$R" status -
 logcase pkg/CHANGELOG.md "$ENTRY" release;  assert_grep "a changelog in a folder is named with its path" "pkg/CHANGELOG.md line 10 is below [0.3.0]" "$(note)"
 logcase CHANGELOG.md '{print} /^- old fix/{print ""; print "- new fix (#7)"; print "  second line"}' release
 assert_grep "the line named is the first one with text" "line 11 is below [0.3.0]" "$(note)"
+# a setting of the user that joins hunks: a corrected line above the entry is not the entry
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=diff.interHunkContext GIT_CONFIG_VALUE_0=20
+logcase CHANGELOG.md '/^- old fix/{print "- old fix, corrected"; next} {print} /^- frist/{print "- new fix (#7)"}' release
+assert_grep "with diff.interHunkContext set: the line named is the one of the entry" "line 14 is below [0.2.0]" "$(note)"
+unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
 while IFS='|' read -r name prog lands; do
   logcase CHANGELOG.md "$prog" "$lands"; assert_eq "$name: merged, no line about the changelog" "0|merged|" "$RC|$(word)|$(note)"
 done <<'ROWS'

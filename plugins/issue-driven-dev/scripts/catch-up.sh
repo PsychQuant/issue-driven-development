@@ -49,7 +49,7 @@ changelog_note() {
       /^## / { head = $0 }
       (FNR in added) && /[^ \t\r]/ && (head in released) {
         sub(/^## +\[?/, "", head); sub(/[^0-9A-Za-z.+_-].*/, "", head); print "line " FNR " is below [" head "]"; exit }
-    ' part=1 <(g show "$NEW:$f") part=2 <(g diff --no-color --no-ext-diff --no-textconv -U0 "$NEW" HEAD -- ":(top,literal)$f") \
+    ' part=1 <(g show "$NEW:$f") part=2 <(g diff --no-color --no-ext-diff --no-textconv -U0 --inter-hunk-context=0 "$NEW" HEAD -- ":(top,literal)$f") \
       part=3 <(g show "HEAD:$f") 2>/dev/null)
     [ -z "$at" ] || printf '→ Changelog: %s %s — git merged an entry of this branch below a released version. Unless it belongs to that version, move it back to [Unreleased] and commit before the verify round\n' "$f" "$at"
   done < <(g diff --name-only --no-renames --diff-filter=M -z "$NEW" HEAD -- ':(top,glob)**/CHANGELOG.md')

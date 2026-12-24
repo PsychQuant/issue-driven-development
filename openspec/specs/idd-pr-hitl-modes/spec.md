@@ -2580,7 +2580,7 @@ tests:
 ---
 ### Requirement: A changelog entry that a merge put below a released version is named
 
-After `scripts/catch-up.sh` merged the default branch, it SHALL look at each `CHANGELOG.md` of the repository, in any folder, that the merged tree and the merged commit both have. When the merged file has more lines than the file of the merged commit in one place, and a line with text there stands below a level-two heading that is a version number and that the merged commit already has, the helper SHALL print one more line after the one of the merge: `→ Changelog: <path> line <n> is below [<version>]`, with what to do. It SHALL print at most one such line for a file. The line is advice: the helper SHALL NOT change a file, and the word of the merge and the exit code SHALL stay as they are. When git or awk fails here, nothing more SHALL be printed.
+After `scripts/catch-up.sh` merged the default branch, it SHALL look at each `CHANGELOG.md` of the repository, in any folder, that the merged tree and the merged commit both have. When the merged file has more lines than the file of the merged commit in one place, and a line with text there stands below a level-two heading that is a version number and that the merged commit already has, the helper SHALL print one more line after the one of the merge: `→ Changelog: <path> line <n> is below [<version>]`, with what to do. It SHALL print at most one such line for a file. A git setting of the user that joins the hunks of a diff SHALL NOT change the line that is named. The line is advice: the helper SHALL NOT change a file, and the word of the merge and the exit code SHALL stay as they are. When git or awk fails here, nothing more SHALL be printed.
 
 When that line is printed, `idd-all` SHALL move the entry back to `[Unreleased]` and commit it before it runs the CI gate and the verify round, unless the entry belongs to that version.
 
@@ -2597,6 +2597,7 @@ When that line is printed, `idd-all` SHALL move the entry back to `[Unreleased]`
 | added an entry to `CHANGELOG.md` | the release of 0.3.0 | `CHANGELOG.md line 10 is below [0.3.0]` |
 | added an entry to `pkg/CHANGELOG.md` | the release of 0.3.0 | `pkg/CHANGELOG.md line 10 is below [0.3.0]` |
 | added an empty line and an entry of two lines | the release of 0.3.0 | `CHANGELOG.md line 11 is below [0.3.0]` |
+| corrected `old fix` and added an entry below `[0.2.0]`, with `diff.interHunkContext` set to 20 | the release of 0.3.0 | `CHANGELOG.md line 14 is below [0.2.0]` |
 | added an entry to `CHANGELOG.md` | another file | none |
 | did not touch `CHANGELOG.md` | the release of 0.3.0 | none |
 | corrected a word below a released version | another file | none |
