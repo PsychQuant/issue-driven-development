@@ -24,6 +24,8 @@ Three commands, each prints one JSON line:
         exit: ok 0 · error 3 (the output file is not written)
         pending: every row that is recorded and has no issue yet, as {"id", "marker"};
         the marker is the line to put into the body of the issue filed for it.
+        reason: with ok it is empty, or it names the rows for which an entry of `new` gives an
+        issue or an outcome that was not taken, and the key it belongs in (#895).
 
     pending --repo O/R --issue N [--comments FILE]
         {"status": "ok" | "error", "rows": [{"id", "marker", "found", "issues", "reason"}], "reason"}
@@ -639,6 +641,30 @@ def cmd_read(opts):
     return dict(head, status="found" if ledger else "none", rounds=rounds, rows=rows, legacy=legacy, reason=note), 0
 
 
+def not_taken(item, row, number, named):
+    """What to say about an entry of `new` whose row was recorded before, or "" (#895).
+
+    Such an entry changes nothing in the row but the round it was last seen. That is right for a report that is applied
+    again: the entry is written as it was the first time (pending, or not filed), and the row has moved on since. It is a
+    mistake when the entry gives a result that the row did not get: the caller wrote it here in place of `filed` or
+    `not_filed`, and would take the "ok" for a yes. `named`: the rows other keys of these decisions gave a result."""
+    if item["issue"] is None:
+        # not filed: only a row that still waits lacks this, and not one a later round has recorded since
+        if item["outcome"] == PENDING or row["outcome"] != PENDING or number < row["intent"] or row["id"] in named:
+            return ""
+        do = f"put {json.dumps({row['id']: item['reason']}, ensure_ascii=False)} into not_filed"
+    elif row["issue"] is not None:
+        if (item["issue"], item["outcome"]) == (row["issue"], row["outcome"]):
+            return ""
+        do = f"it keeps issue #{row['issue']} with the outcome {row['outcome']}"
+    else:
+        entry = {"id": row["id"], "issue": item["issue"]}
+        if item["outcome"] != "filed":
+            entry["outcome"] = item["outcome"]
+        do = f"put {json.dumps(entry)} into filed, and write its entry of new as it was"    # one issue in both is refused
+    return f"{row['id']} is recorded already, so new changes nothing in it: {do}"
+
+
 def cmd_apply(opts):
     comments = load_comments(opts)
     me = session(opts)      # apply needs the account: it decides between create and edit
@@ -735,7 +761,8 @@ def cmd_apply(opts):
         if seen_rows.get(key, row["id"]) != row["id"]:
             raise Fail(f"the finding {key!r} of this report was matched to {seen_rows[key]} before; it cannot move to {row['id']}")
         seen_rows[key] = row["id"]
-    assigned = []
+    assigned, ignored = [], []
+    named = set(dec["pending"]) | set(dec["not_filed"])
     by_key = {r["key"]: r for r in rows if r["first"] == number and r["key"]}
     for item in dec["new"]:
         # The row an earlier run of this report wrote for this finding: same round, same key. The title, the
@@ -745,6 +772,7 @@ def cmd_apply(opts):
             if row["id"] in dec["refuted"]:
                 raise Fail(f"{row['id']} is refuted and also found again through new; it is one or the other")
             seen_again(row)
+            ignored.append(not_taken(item, row, number, named))
             continue
         if item["key"] in seen_rows:
             raise Fail(f"the finding {item['key']!r} of this report was matched to {seen_rows[item['key']]} before; it cannot also be new")
@@ -774,10 +802,11 @@ def cmd_apply(opts):
     except OSError as exc:
         raise Fail(f"could not write the output file: {exc.strerror or exc}")
     edit = ledger is not None and ledger["login"] == me
+    ignored = [said for said in ignored if said]
     return {"status": "ok", "action": "edit" if edit else "create", "comment_id": ledger["id"] if edit else None,
             "round": number, "assigned": assigned, "imported": legacy,
             "pending": [{"id": r["id"], "marker": key_marker(opts["--issue"], r["id"])} for r in rows if r["outcome"] == PENDING],
-            "reason": ""}, 0
+            "reason": "not taken from new: " + "; ".join(ignored) if ignored else ""}, 0
 
 
 def current_name(repo):

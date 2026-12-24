@@ -654,6 +654,54 @@ apply "$T/plan.json" 7724000001 '{"matched": [], "new": [], "not_filed": {"F1": 
 assert_output_grep "apply · filing refused: the row keeps the reason" '| F1 | MEDIUM | lost update | — | R1 | R1 | not filed: the wrapper refused the body |' "$T/out.md"
 assert_eq "apply · filing refused: the audit line" 'Not filed: lost update — the wrapper refused the body' "$(audit_lines "$T/out.md" 2>/dev/null)"
 
+# spectra-scenario: verify-followup-ledger / A result is written into new for a row that is recorded already / what apply says about an entry it does not take
+# #895: the entry of new matches the row by its key, so its issue and its outcome change nothing. apply says so.
+entry() { # issue outcome [reason] [other keys of the decisions] — the decisions with this entry for F1
+  printf '{"matched": [], "new": [{"key": "5", "severity": "MEDIUM", "title": "lost update", "issue": %s, "outcome": "%s"%s}]%s, "bypass": null}' "$1" "$2" "${3:+, \"reason\": \"$3\"}" "${4:-}"; }
+not_taken() { # name, comments file, the ledger it holds, decisions, the reason
+  apply "$2" 7724000001 "$4"
+  assert_eq "apply · $1: status and exit stay ok" '"ok" 0' "$(printf '%s' "$APPLY_OUT" | jget 'd["status"]') $APPLY_RC"
+  assert_eq "apply · $1: the reason" "$5" "$(printf '%s' "$APPLY_OUT" | python3 -c 'import json, sys; print(json.load(sys.stdin)["reason"])')"
+  require "apply · $1: the ledger is what it was" cmp -s "$3" "$T/out.md"
+}
+TAKEN="F1 is recorded already, so new changes nothing in it"
+not_taken "an issue in new for a pending row" "$T/plan.json" "$T/plan.md" "$(entry 27 filed)" \
+  "not taken from new: $TAKEN: put {\"id\": \"F1\", \"issue\": 27} into filed, and write its entry of new as it was"
+not_taken "a parked issue in new for a pending row" "$T/plan.json" "$T/plan.md" "$(entry 27 parked-b)" \
+  "not taken from new: $TAKEN: put {\"id\": \"F1\", \"issue\": 27, \"outcome\": \"parked-b\"} into filed, and write its entry of new as it was"
+not_taken "a refused filing in new for a pending row" "$T/plan.json" "$T/plan.md" "$(entry null not-filed 'the wrapper refused it')" \
+  "not taken from new: $TAKEN: put {\"F1\": \"the wrapper refused it\"} into not_filed"
+not_taken "another issue in new for a row that has one" "$T/fill.json" "$T/fill.md" "$(entry 27 filed)" \
+  "not taken from new: $TAKEN: it keeps issue #801 with the outcome filed"
+not_taken "another outcome in new for a row that has an issue" "$T/fill.json" "$T/fill.md" "$(entry 801 parked-c)" \
+  "not taken from new: $TAKEN: it keeps issue #801 with the outcome filed"
+# the report applied again as it was written: the row has moved on since, and there is nothing to say
+not_taken "the entry as it was recorded, for a pending row" "$T/plan.json" "$T/plan.md" "$PLAN" ""
+not_taken "the entry as it was recorded, for a row that has its issue by now" "$T/fill.json" "$T/fill.md" "$PLAN" ""
+not_taken "an entry that was not filed, for a row that has its issue by now" "$T/fill.json" "$T/fill.md" "$(entry null skipped-a 'seen once')" ""
+apply "$T/plan.json" 7724000001 "$FILL"
+assert_eq "apply · the number in filed, as Step 5b says: no reason" '""' "$(printf '%s' "$APPLY_OUT" | jget 'd["reason"]')"
+apply "$T/plan.json" 7724000001 "$(entry null not-filed 'refused' ', "not_filed": {"F1": "refused"}')"
+assert_eq "apply · the entry also changed, with not_filed as Step 5b says: no reason" '""' "$(printf '%s' "$APPLY_OUT" | jget 'd["reason"]')"
+apply "$T/plan.json" 7724000001 "$(entry null skipped-a 'seen once' ', "pending": ["F1"]')"
+assert_eq "apply · an entry that was not filed, for a row pending names: no reason" '""' "$(printf '%s' "$APPLY_OUT" | jget 'd["reason"]')"
+# round 1 did not file it, round 2 records it as about to be filed, and the report of round 1 is applied again
+apply "$T/empty.json" 7724000001 "$(entry null skipped-a 'seen once')"
+cp "$T/out.md" "$T/later1.md" 2>/dev/null; mkc "$T/later1.json" 20 alice OWNER 2026-12-01T00:00:00Z "$T/later1.md"
+apply "$T/later1.json" 7724000002 '{"matched": [], "pending": ["F1"], "new": [], "bypass": null}'
+cp "$T/out.md" "$T/later2.md" 2>/dev/null; mkc "$T/later2.json" 20 alice OWNER 2026-12-01T00:00:00Z "$T/later2.md"
+not_taken "an entry that was not filed, for a row a later round recorded" "$T/later2.json" "$T/later2.md" "$(entry null skipped-a 'seen once')" ""
+# two rows: one line names both
+apply "$T/empty.json" 7724000001 '{"matched": [], "new": [{"key": "1", "severity": "LOW", "title": "a", "issue": null, "outcome": "pending"}, {"key": "2", "severity": "LOW", "title": "b", "issue": null, "outcome": "pending"}], "bypass": null}'
+cp "$T/out.md" "$T/two.md" 2>/dev/null; mkc "$T/two.json" 20 alice OWNER 2026-12-01T00:00:00Z "$T/two.md"
+apply "$T/two.json" 7724000001 '{"matched": [], "new": [{"key": "1", "severity": "LOW", "title": "a", "issue": 27, "outcome": "filed"}, {"key": "2", "severity": "LOW", "title": "b", "issue": 28, "outcome": "filed"}], "bypass": null}'
+assert_eq "apply · two entries that are not taken: one line names both rows" \
+  'not taken from new: F1 is recorded already, so new changes nothing in it: put {"id": "F1", "issue": 27} into filed, and write its entry of new as it was; F2 is recorded already, so new changes nothing in it: put {"id": "F2", "issue": 28} into filed, and write its entry of new as it was' \
+  "$(printf '%s' "$APPLY_OUT" | python3 -c 'import json, sys; print(json.load(sys.stdin)["reason"])')"
+STEP5B="$(sed -n '/^#### Step 5b: /,/^#### Step 5c: /p' "$PLUGIN/skills/idd-verify/SKILL.md")"
+assert_grep "Step 5b says what to do when apply did not take an entry" 'not taken from new' "$STEP5B"
+assert_grep "… and so does the reference" 'not taken from new' "$(cat "$PLUGIN/references/followup-ledger.md")"
+
 # spec-example: verify-followup-ledger / a row without an issue is recorded before it is filed
 PEND2='{"matched": [], "pending": ["F2"], "new": [], "bypass": null}'
 apply "$T/sev.json" 7724000001 "$PEND2"

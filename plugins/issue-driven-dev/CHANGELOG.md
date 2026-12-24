@@ -77,6 +77,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   report templates of `idd-verify` said so. The message now ends with `with no findings, keep the table with its header
   row only`, and Step 4 says it in both templates and in the rules below them. What the gate accepts is the same. Change
   `idd-906-zero-finding-table`.
+- **`followup-ledger.py apply` says when it did not take a result from `new` (#895).** An entry of `new` for a row that is
+  recorded already changes nothing in it. Written there in place of `filed`, the number of a new issue was dropped, and
+  the answer was `ok` with an empty `reason`. `reason` now names each such row and what to put into `filed` or
+  `not_filed`; the status, the exit code and the ledger are the same. Step 5b of `idd-verify` says to correct the
+  decisions and to run `apply` again before it posts. Change `idd-895-ledger-not-taken`.
 
 ## [7.1.0] - 2026-12-23
 
