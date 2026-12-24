@@ -66,6 +66,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   stops with `Diagnose stopped: author lookup — …` and writes no Diagnosis. `/idd-all` ends the run of that issue there and
   does not route on an older Diagnosis. Issues that do not declare a meeting are diagnosed as before. Change
   `idd-397-author-lookup-fails-stops-diagnose`.
+- **`/idd-implement #a #b #c` asks the actionability gate about every issue, not only the first (#340).** A parked or blocked
+  issue further down the list got a place on the shared branch and an Implementation Plan. The gate now judges the whole
+  list before the tree-lock, the branch and any comment, prints every verdict, and starts nothing when one issue is
+  withheld, is a meeting or cannot be read. `/idd-plan` takes one issue and `/idd-all` runs its issues one after the other,
+  each with its own gate; they are unchanged. Change `idd-340-gate-every-cluster-issue`.
 - **A probe of the cross-model seat that runs out of time no longer stops the run (#877).** When `codex-call` ended by
   itself in the moment its time was up, macOS refused the signal that ends it and `close-stage.py init` failed with
   `PermissionError`, so `/idd-all` stopped before it had begun; `verify-round.py probe` failed the same way. The answer is

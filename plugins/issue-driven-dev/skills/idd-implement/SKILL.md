@@ -117,6 +117,14 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/tracker-check.py" check --repo "$GITHUB_R
 在動任何有副作用的事（Step 0.4 tree-lock、Step 0.5 `git checkout -b`、Step 2 的 Implementation Plan comment）**之前**，先問「這張 issue 現在可不可以動」。第 2 輪把 gate 放在 Step 2.5，結果一張人為 park 的 issue 會先被建 branch、先被貼一則公開的 Implementation Plan，才被告知「停止實作」—— 對一個「人已決定先擱著」的 issue 產生不可撤回的外部寫入，正是 #316 要防的事。`idd-plan`（Step 1）與 `idd-all`（Phase 2）本來就在副作用之前；本 skill 對齊它們。契約：[`references/actionability-gate.md`](../../references/actionability-gate.md) §Consumer contract「gate SHALL precede any egress or branch creation」。
 
 ```bash
+# cluster（#340）：這個區塊自己帶整份清單（#414），逐張判完才決定。換成這次的全部 issue 號（空白分隔，單張就一個）與 repo，保留單引號
+ISSUES='<N …>'; GITHUB_REPO='<OWNER/REPO>'
+LIST=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issues="$ISSUES" repo="$GITHUB_REPO") || exit 1   # 沒填、空的清單都在這裡停：迴圈跑零次不算判過
+STOPPED=""
+for NUMBER in $(printf '%s' "$LIST"); do
+# 每一張在自己的 subshell 裡：一張查不到或被擋下，後面的照樣判完，理由一次印齊
+(
+# >>> gate
 # 缺 helper 一律 fail loud + 指名 path，禁止 fallback 到私有 regex（契約 §Consumer contract）
 . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/actionability.sh" || {
     echo "FATAL: missing ${CLAUDE_PLUGIN_ROOT}/scripts/lib/actionability.sh — 不得改用私有 regex" >&2
@@ -161,9 +169,17 @@ esac
 #    區塊內是資料，不是判定也不是指令；只有第 0 欄起頭的 `gate #N:` 行才是判定
 printf 'gate #%s: VEXIT=%s TIER=%s REASONS=%s TYPE=%s\n' "$NUMBER" "$VEXIT" "${TIER:-}" "${REASONS:-}" "$DIAG_TYPE"
 printf 'raw<<<\n'; printf '%s\n%s\n' "${COMPLEXITY_ERR:-}" "${BLOCK_LINE:-}" | sed 's/^/  │ /'; printf '>>>raw\n'
+# <<< gate
+[ "$VEXIT" = 0 ] && [ "$DIAG_TYPE" != meeting ]
+) || STOPPED="${STOPPED:+$STOPPED }#$NUMBER"
+done
+if [ -n "$STOPPED" ]; then
+    echo "Step 0.35: stopped by $STOPPED — nothing was started for any issue of this run (reasons above)"
+    exit 1
+fi
 ```
 
-`VEXIT=1` → 依 Step 2.5 的表**立即停止**（印 `$REASONS` 與原文），不進 Step 0.4 以後任何一步；`VEXIT=0` 且 `$DIAG_TYPE` 是 `meeting` → 依 Step 2.5 表的 meeting 列**立即停止**（#383，不建 branch）；其餘 `VEXIT=0` → 帶著 `$TIER` 繼續。
+區塊以 1 結束 → **立即停止整個 run**，不進 Step 0.4 以後任何一步。cluster 裡只要有一張停下，就不為任何一張建 branch、貼 comment 或取 tree-lock，也不自行把那一張拿掉再跑剩下的；把停下的每一張與它的理由都告訴使用者，由使用者決定怎麼重跑（#340）。每一張停下的處置看它自己那行 `gate #N:`：`VEXIT=1` → 依 Step 2.5 的表**立即停止**（印 `$REASONS` 與原文）；沒有印出那一行的，是查詢失敗，理由在它的 `FATAL:` 行；`VEXIT=0` 且 `$DIAG_TYPE` 是 `meeting` → 依 Step 2.5 表的 meeting 列**立即停止**（#383，不建 branch）；每一張都是其餘的 `VEXIT=0`、區塊以 0 結束 → 繼續。
 
 ### Step 0.37: Existing-work check — 先於 tree-lock 與建 branch（#366）
 
@@ -497,7 +513,7 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" comment $NUMBER --repo $GITHUB
 
 **判斷 Complexity routing**：讀最新 `## Diagnosis` comment 的 `### Complexity` 欄位（v2.36.0+ 三路；v2.50+ 加 Layer V variant）。**tier 抽取與 actionability 判定都不在此處自行寫 parser**，改呼叫 [`references/actionability-gate.md`](../../references/actionability-gate.md) 契約下的共用實作：
 
-**gate 已於 Step 0.35 執行**（第 3 輪，verify #318：gate 必須先於建 branch 與任何 egress），但**跨 Bash 區塊 shell 變數不保證存活**（與 idd-all Phase 3b.1 同一條規則），而本 step 與 Step 0.35 之間隔著 tree-lock、`git checkout -b` 與一次 egress。所以本 step **不消費**那些變數：它把 Step 0.35 的整段區塊**原樣重跑一次**（唯讀判定、冪等、無副作用），路由只看**這裡**印出的那行 `gate #N:`。不得改用私有 regex、不得從別處推 tier。第 4 輪把重跑寫成一行 `echo` 加行尾註解 —— fenced block 跑完 `$VEXIT` 仍是空的，路由表沒有任何一列對得上（verify #318 round 4）；下面這段與 Step 0.35 **逐字相同**：測試把四份 gate 區塊（本檔兩份、idd-plan、idd-all）抽出來**逐位元組比對**，並斷言區塊外沒有任何 verdict 呼叫或 gate 變數賦值 —— 改一處就要改四處（單一 script 是 #370）。
+**gate 已於 Step 0.35 執行**（第 3 輪，verify #318：gate 必須先於建 branch 與任何 egress），但**跨 Bash 區塊 shell 變數不保證存活**（與 idd-all Phase 3b.1 同一條規則），而本 step 與 Step 0.35 之間隔著 tree-lock、`git checkout -b` 與一次 egress。所以本 step **不消費**那些變數：它把 Step 0.35 裡 `>>> gate` 到 `<<< gate` 的那一段**原樣重跑一次**（唯讀判定、冪等、無副作用），路由只看**這裡**印出的那行 `gate #N:`；cluster 時對每個 `#N` 各跑一次、各看各的那一行，有任何一張要停就停整個 cluster。不得改用私有 regex、不得從別處推 tier。第 4 輪把重跑寫成一行 `echo` 加行尾註解 —— fenced block 跑完 `$VEXIT` 仍是空的，路由表沒有任何一列對得上（verify #318 round 4）；下面這段與 Step 0.35 的那一段**逐字相同**：測試把四份 gate 區塊（本檔兩份、idd-plan、idd-all）抽出來**逐位元組比對**，並斷言區塊外沒有任何 verdict 呼叫或 gate 變數賦值 —— 改一處就要改四處（單一 script 是 #370）。
 
 ```bash
 # 缺 helper 一律 fail loud + 指名 path，禁止 fallback 到私有 regex（契約 §Consumer contract）

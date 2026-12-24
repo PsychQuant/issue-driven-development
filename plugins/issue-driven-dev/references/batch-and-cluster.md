@@ -119,6 +119,7 @@ PR title: `cluster: {slug}` (e.g., `cluster: sanitizer-hardening`) so reviewers 
 
 ### Failure handling in cluster mode
 
+- **Actionability gate withholds one issue** (`idd-implement` Step 0.35: parked, blocked, not diagnosed, a meeting, or not readable): the whole cluster stops before the tree-lock, the branch and any comment, with the verdict of every issue printed. Take the issue out of the list, or clear its reason, and run it again.
 - **Implement phase abort** (e.g., one issue's strategy needs human input): stop. Branch + commits already made stay; user finishes manually or restarts cluster.
 - **Verify blocking findings**: same as single-issue (auto-fix loop max 2 rounds), but findings span all cluster issues — fix touches the shared branch.
 - **Close gate fail on one cluster issue**: refuse close on entire cluster (don't half-close). User edits the failing issue's checklist or fixes the unticked work, then re-runs `idd-close --cluster`.

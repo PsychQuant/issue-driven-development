@@ -753,6 +753,12 @@ gate_blocks() {   # every fenced bash block that calls the verdict, each termina
 impl_blocks=$(gate_blocks "$IM")
 assert_eq "idd-implement carries exactly two gate blocks (Step 0.35, Step 2.5)" "2" "$(printf '%s' "$impl_blocks" | tr -cd '\036' | wc -c | tr -d ' ')"
 gb_035=${impl_blocks%%$'\036'*}; gb_rest=${impl_blocks#*$'\036'}; gb_25=${gb_rest%%$'\036'*}
+# #340: the Step 0.35 block judges every issue of a cluster; the copy that is compared stands between its two marker lines
+gb_loop=$gb_035
+gb_035=$(printf '%s\n' "$gb_loop" | awk '$0 == "# >>> gate" { f = 1; next } $0 == "# <<< gate" { f = 0 } f')$'\n'
+assert_eq "idd-implement: Step 0.35 has one gate between its markers" "1|1" "$(printf '%s\n' "$gb_loop" | grep -c '^# >>> gate$')|$(printf '%s\n' "$gb_loop" | grep -c '^# <<< gate$')"
+refute_grep_re "idd-implement: … and the loop around it assigns no gate variable" '(^|[^A-Za-z_])(VEXIT|TIER|REASONS|CEXIT|BLOCKING|HAS_PARKING|LATEST_DIAGNOSIS|BLOCK_LINE|DIAG_TYPE)=' \
+  "$(printf '%s\n' "$gb_loop" | awk '$0 == "# >>> gate" { f = 1 } !f { print } $0 == "# <<< gate" { f = 0 }')"
 assert_eq "idd-implement: the Step 2.5 gate block is byte-identical to Step 0.35" "$gb_035" "$gb_25"
 gb_plan=$(gate_blocks "$SKILLS/idd-plan/SKILL.md"); gb_plan=${gb_plan%%$'\036'*}
 assert_eq "idd-plan: the gate block is byte-identical to idd-implement's" "$gb_035" "$gb_plan"
@@ -822,7 +828,52 @@ assert_grep_re "gate block (run): a diagnosed meeting issue is actionable and sa
 out=$(run_block bodyflip); rc=$?
 assert_eq "gate block (run): a body flipped to meeting exits 0 (block ran)" "0" "$rc"
 assert_grep_re "gate block (run): the body cannot release the gate — TYPE comes from the Diagnosis (#383 r4)" '^gate #316: VEXIT=1 TIER= REASONS=complexity-deferral-marker TYPE=bug$' "$out"
+# #340: a cluster is judged as a whole, before anything is started. The block of Step 0.35 runs as it stands in the file.
+# spectra-scenario: actionability-gate / One issue of a cluster is withheld / what Step 0.35 answers for a cluster
+printf '%s' "$gb_loop" > "$GB_RUN/loop.sh"
+CL_STUB='gh() {
+  local n=${2#repos/o/r/issues/}; n=${n%%/*}; echo "$n" >> asked
+  local tier=Simple type=bug label="" blocking="- (none)"
+  case "$n" in 36) label="{\"name\":\"parking-lot\"}" ;; 38) blocking="- waits for #99" ;; 40) type=meeting ;; 42) echo "gh: HTTP 502" >&2; return 1 ;; esac
+  case "$2" in
+    */comments) printf "[{\"author_association\":\"OWNER\",\"body\":\"## Diagnosis\\\\n\\\\n### Type\\\\n%s\\\\n\\\\n### Complexity\\\\n%s\\\\n\"}]\n" "$type" "$tier" ;;
+    *) printf "{\"labels\":[%s],\"body\":\"### Blocking\\\\n%s\\\\n\"}\n" "$label" "$blocking" ;;
+  esac
+}'
+run_cluster() { # the issue numbers as the skill's reader fills them in → the output in $out, the code in $rc
+  : > "$GB_RUN/asked"
+  sed -e "s|'<N …>'|'$1'|" -e "s|'<OWNER/REPO>'|'o/r'|" "$GB_RUN/loop.sh" > "$GB_RUN/filled.sh"
+  out=$( cd "$GB_RUN" && CLAUDE_PLUGIN_ROOT="$HERE/../../.." bash -c "$CL_STUB"$'\n'"$(cat filled.sh)"$'\n''echo WENT-ON' 2>&1 ); rc=$?
+}
+run_cluster "34 35"
+assert_eq "cluster (run): every issue is actionable: the step goes on" "0|2|1" "$rc|$(printf '%s\n' "$out" | grep -c '^gate #3[45]: VEXIT=0 TIER=Simple')|$(printf '%s\n' "$out" | grep -c WENT-ON)"
+run_cluster "34 36 38"
+assert_eq "cluster (run): one withheld issue stops the run" "1|0" "$rc|$(printf '%s\n' "$out" | grep -c WENT-ON)"
+assert_grep "cluster (run): … the first is judged"           'gate #34: VEXIT=0' "$out"
+assert_grep "cluster (run): … the parked one, with its reason" 'gate #36: VEXIT=1 TIER=Simple REASONS=parking-lot-label' "$out"
+assert_grep "cluster (run): … and the one after it, too"     'gate #38: VEXIT=1 TIER=Simple REASONS=blocking-nonempty' "$out"
+assert_grep "cluster (run): … the last line names all that stopped it" 'Step 0.35: stopped by #36 #38 ' "$(printf '%s\n' "$out" | tail -n 1)"
+run_cluster "34 40"
+assert_eq "cluster (run): a meeting in it stops the run" "1|1" "$rc|$(printf '%s\n' "$out" | grep -c 'stopped by #40 ')"
+run_cluster "42 34"
+assert_eq "cluster (run): an issue that cannot be read stops the run, and the next is still judged" "1|1|1" "$rc|$(printf '%s\n' "$out" | grep -c 'stopped by #42 ')|$(printf '%s\n' "$out" | grep -c '^gate #34: VEXIT=0')"
+run_cluster "36"
+assert_eq "cluster (run): one issue alone is judged the same way" "1|1" "$rc|$(printf '%s\n' "$out" | grep -c 'stopped by #36 ')"
+run_cluster "34 34"
+assert_eq "cluster (run): a number given twice is judged once" "0|1" "$rc|$(printf '%s\n' "$out" | grep -c '^gate #34:')"
+run_cluster "<N …>"
+assert_eq "cluster (run): the placeholder left as it is stops before any read" "1|0" "$rc|$(grep -c . "$GB_RUN/asked")"
+run_cluster ""
+assert_eq "cluster (run): an empty list stops: no issue judged is not a pass" "1|0" "$rc|$(printf '%s\n' "$out" | grep -c WENT-ON)"
 rm -rf "$GB_RUN"
+# … and that block stands before the first thing the skill starts for a cluster
+at_im() { grep -n -m1 -F -- "$1" "$IM" | cut -d: -f1; }
+for w_ in 'bash "$TREE_LOCK" acquire' 'declare -A SEEN_ISSUES' '### Step 2: '; do
+  assert_true "idd-implement: the whole list is judged before '$w_'" "[ '$(at_im "ISSUES='<N …>'; GITHUB_REPO='<OWNER/REPO>'")' -lt '$(at_im "$w_")' ]"
+done
+refute_output_grep "reference: the gap of the cluster path is closed (#340)" 'gate the *first* issue' "$REF"
+assert_output_grep "reference: … and says which skills have no cluster path" 'neither has a cluster path' "$REF"
+assert_output_grep "idd-plan: takes one issue" 'argument-hint: "#issue [--pr' "$SKILLS/idd-plan/SKILL.md"
 assert_output_grep "reference: canonical shape guards the comment fetch" 'comment fetch failed' "$REF"
 refute_output_grep "idd-implement: Step 2.5 prose no longer describes the superseded occurrence-count guard" 'drift guard 斷言兩處都含 verdict 呼叫與機器行' "$IM"
 assert_output_grep "idd-implement: Step 2.5 prose names the byte compare" '逐位元組' "$IM"
@@ -844,7 +895,6 @@ refute_output_grep "sdd-integration: no parallel Complexity parse narrative" '�
 assert_output_grep "reference: signal-3 risk posture present"     'Signal 3 (`### Blocking`)' "$REF"
 refute_output_grep "reference: no 'parked group == --parked set' claim" 'exactly the set `idd-list --parked` reviews' "$REF"
 assert_output_grep "reference: corpus scope stated (54 of 55 CLOSED)" '54 of the 55' "$REF"
-assert_output_grep "reference: cluster-path coverage gap stated"    'cluster' "$REF"
 assert_output_grep "reference: undiagnosed group documented"      'undiagnosed' "$REF"
 
 # ── task 8.2 / spec R8: full-corpus regression. Every diagnosed issue in this
