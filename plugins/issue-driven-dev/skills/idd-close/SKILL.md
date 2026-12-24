@@ -1198,12 +1198,23 @@ When `RESIDUE_TRIGGER == "true"`, AskUserQuestion per IC_R011 canonical pattern.
 ```bash
 # Loop per-item: if residue has multiple distinct items (decided via inline AskUserQuestion for picker)
 for item in $(printf '%s' "$selected_items"); do
+  # （#881）每個 label 先對 repo 檢查，只帶存在的：少一個 label，整個 create 就被拒絕。沒帶上的寫在 stderr，列進完成回報。
+  LABEL_ARGS=()
+  if LABELS=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-labels.py" resolve --repo "$GITHUB_REPO" \
+      --type "<type>" --label confidence:confirmed --label priority:P3); then :; else
+    echo "⚠ labels could not be checked (issue-labels.py exit $?) — creating the issue without labels" >&2; LABELS=""
+  fi
+  while IFS= read -r LABEL_LINE; do
+    [ -z "$LABEL_LINE" ] || LABEL_ARGS+=(--label "$LABEL_LINE")
+  done <<LABELS_EOF
+$LABELS
+LABELS_EOF
   # （#427）經 gh-egress.sh 建立：內文先過 rules/privacy-scrubbing.md 的自審，$SCRUB_LEVEL 與 Step 4 相同，
   # 與這一行放在同一次工具呼叫。被拒或失敗的那一項不是 Filed：audit 記 Not filed，不拿空的 issue 號往下用。
   NEW_ISSUE_URL=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" create --repo "$GITHUB_REPO" \
     --title "[<type>] <description> (residue from #${NUMBER})" \
     --body "$BODY_WITH_RESIDUE_QUOTE_AND_SOURCE_LINK" \
-    --label "<type>,confidence:confirmed,priority:P3" \
+    ${LABEL_ARGS[@]+"${LABEL_ARGS[@]}"} \
     --scrub-attested "$SCRUB_LEVEL") || echo "Not filed: <description> — gh-egress exit $?" >&2
 done
 ```

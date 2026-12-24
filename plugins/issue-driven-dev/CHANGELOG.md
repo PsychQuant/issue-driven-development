@@ -52,6 +52,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   now "cannot tell", as for every probe without an answer in time, and a call that cannot be ended is waited for five more
   seconds at most. A folder of the probe that cannot be removed is no error either; it is left. Changes
   `idd-877-codexprobe-killpg`, `idd-877-fix1` and `idd-877-fix2`.
+- **A follow-up issue is filed also when the repository lacks the labels `confidence:confirmed` and `priority:P3`
+  (#881).** The filing command that five skills follow (`references/ic-r011-checkpoint.md` section 1.2) and the one for a
+  residue in `idd-close` always passed both, and a label that does not exist refuses the whole create; GitHub's default
+  labels hold neither. Both commands now ask `scripts/issue-labels.py` first, as `idd-issue` does: the issue is created
+  with the labels the repository has, and stderr names the ones left out. A type becomes a label by the same table, so
+  `feature` is `enhancement` where only that exists. Change `idd-881-follow-up-labels`.
 
 ## [7.1.0] - 2026-12-23
 
