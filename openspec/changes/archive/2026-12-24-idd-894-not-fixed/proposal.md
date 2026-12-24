@@ -13,6 +13,7 @@
 - 修正輪的 plan 可以寫 `**Not fixed**: row <n>, <原因>`，一列一行。
 - LOW、INFO、P3 的 In-scope fix 標成 `not fixed` 並附原因；Blocking 與高於 LOW 的標成 `open`，也附原因。
 - reviewer 的規則寫明 `not fixed` 除非原因不成立，不必再報。
+- coordinator 把 `not fixed` 的列抄進下一份報告，`check` 擋下少了這種列的報告：它仍算數，也仍會被開成 issue。
 
 ## Non-Goals
 
@@ -23,9 +24,10 @@
 
 - plan 留著不修的 LOW 列標成 `not fixed`，其他列照舊標成 `fix claimed`。
 - 沒有一種寫法能讓高於 LOW 的列不再被報。
+- 留著不修的列不會從下一份報告消失。
 
 ## Impact
 
 - Affected specs: `idd-verify`
 - Affected code:
-  - Modified: plugins/issue-driven-dev/scripts/lib/verifyhistory.py, plugins/issue-driven-dev/scripts/lib/reviewrules.py, plugins/issue-driven-dev/references/verify-round.md, plugins/issue-driven-dev/references/fix-rounds.md, plugins/issue-driven-dev/references/spec-wrapper.md, plugins/issue-driven-dev/scripts/tests/verify-round/rounds.sh, plugins/issue-driven-dev/CHANGELOG.md
+  - Modified: plugins/issue-driven-dev/scripts/lib/verifyhistory.py, plugins/issue-driven-dev/scripts/lib/reviewrules.py, plugins/issue-driven-dev/scripts/verify-round.py, plugins/issue-driven-dev/skills/idd-verify/SKILL.md, plugins/issue-driven-dev/references/verify-round.md, plugins/issue-driven-dev/references/fix-rounds.md, plugins/issue-driven-dev/references/spec-wrapper.md, plugins/issue-driven-dev/scripts/tests/verify-round/rounds.sh, plugins/issue-driven-dev/CHANGELOG.md

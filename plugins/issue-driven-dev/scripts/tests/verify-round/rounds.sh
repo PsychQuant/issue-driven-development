@@ -180,7 +180,7 @@ for i in range(0, len(specs), 4):
     body = open(path, encoding="utf-8").read()
     out.append({"id": int(n), "node_id": "x", "html_url": f"https://github.com/o/r/issues/7#issuecomment-{n}", "login": login,
                 "type": "User", "assoc": assoc, "created_at": f"2026-01-01T00:00:{int(n):02d}Z", "updated_at": "", "body": body,
-                "body_html": MarkdownIt("commonmark").enable("table").render(body)})
+                "body_html": MarkdownIt("commonmark").enable(["table", "strikethrough"]).render(body).replace("<s>", "<del>").replace("</s>", "</del>")})
 print(json.dumps(out))
 PY
 cat > "$W/bin/gh" <<'SH2'
@@ -245,6 +245,8 @@ nplan "$W/np" '**Not fixed**: row 2, goes with o/r#12' '**Not fixed**: row 1, to
 python3 "$W/comment.py" 1 me OWNER "$W/n1" 2 me OWNER "$W/np" > "$COMMENTS"; left_list
 stands "a LOW In-scope fix row the plan leaves: not fixed" "not fixed" 2
 assert_grep "… with the reason" "n-two [the fix plan says it was not fixed: goes with o/r#12]" "$T"
+assert_grep "… and that it stays in the next report" "goes with o/r#12] [the row stays in the next report]" "$T"
+assert_eq "… said of no other row" 1 "$(printf '%s\n' "$T" | grep -c 'stays in the next report')"
 stands "the other LOW row: a claim to check, as before" "fix claimed" 3
 stands "a Blocking row the plan leaves: open, not a claimed fix" "open" 1; assert_grep "… with the reason" "n-one [the fix plan says it was not fixed: too much work]" "$T"
 stands "a MEDIUM In-scope fix row the plan leaves holds the next round too: open" "open" 4
@@ -253,6 +255,10 @@ assert_grep "… with the reason; full-width punctuation reads the same" "n-five
 nplan "$W/np2" '**Not fixed**: row 2' '**Not fixed**: the third row, later' '> **Not fixed**: row 3, quoted' '' '```' '**Not fixed**: row 6, in a code block' '```'
 python3 "$W/comment.py" 1 me OWNER "$W/n1" 2 me OWNER "$W/np2" > "$COMMENTS"; left_list
 for n in 2 3 6; do stands "no reason, no row, a quote, a code block: row $n stays a claim to check" "fix claimed" $n; done
+nplan "$W/np4" '~~**Not fixed**: row 2, taken back~~' '' '**Not fixed**: row 3, ~~later~~' '' '**Not fixed**: row 6, ~~no~~ it goes with #12'
+python3 "$W/comment.py" 1 me OWNER "$W/n1" 2 me OWNER "$W/np4" > "$COMMENTS"; left_list
+stands "a line that was struck out says nothing" "fix claimed" 2; stands "… nor one whose reason was" "fix claimed" 3
+stands "… and what stands beside struck text counts" "not fixed" 6; assert_grep "… without that text" "n-six [the fix plan says it was not fixed: it goes with #12]" "$T"
 nplan "$W/np3" 'all fixed after all'; python3 "$W/comment.py" 1 me OWNER "$W/n1" 2 me OWNER "$W/np" 3 me OWNER "$W/np3" > "$COMMENTS"; left_list
 stands "two plans about one report: the later one counts" "fix claimed" 2
 python3 "$W/comment.py" 1 me OWNER "$W/n1" 2 outsider COLLABORATOR "$W/np" > "$COMMENTS"; left_list; stands "a plan of an account without write access says nothing" "fix claimed" 2
@@ -344,6 +350,21 @@ old_report "$W/r2" "$S0" "$S2" '| 1 | HIGH | again | logic | Blocking |'
 python3 "$W/comment.py" 1 me OWNER "$W/r1" 2 me OWNER "$W/r2" > "$COMMENTS"; hist "$S3"
 mine '{"1": {"at": "a.sh:4", "kind": "quoting"}}'
 assert_output_grep "a round whose report gives no places" "Convergence: not checked (the report of round 2 does not say" "$D/master.md"
+
+# spectra-scenario: idd-verify / A row left for another issue / the next report keeps a row that was not fixed
+old_report "$W/k1" "$S0" "$S1" '| 1 | HIGH | gone | logic | Blocking |' '| 4 | LOW | the `help` text \| says so | logic | In-scope fix |'
+nplan "$W/np5" '**Not fixed**: row 4, goes with o/r#12'
+python3 "$W/comment.py" 1 me OWNER "$W/k1" 2 me OWNER "$W/np5" > "$COMMENTS"; hist "$S3"; echo '{}' > "$D/places.json"
+next_report() { report "$@"; ranged; check_here; }
+next_report '**PASS** — 0 blocking, 0 in-scope fix, 0 follow-up'; assert_exit "a report without the row that was not fixed: not posted" 1 "$RC"
+assert_grep "… and it says which row is missing" "row 4 of the last round was left as it is and is in no In-scope fix row of this report: the help text | says so" "$ERR"
+next_report '**PASS** — 0 blocking, 0 in-scope fix, 1 follow-up' '| 1 | LOW | the `help` text \| says so | logic | Follow-up |'; assert_exit "… nor as a Follow-up" 1 "$RC"
+next_report '**PASS** — 0 blocking, 1 in-scope fix, 0 follow-up' '| 1 | LOW | the `help` text \| says so (round 1, row 4) | logic | In-scope fix |'
+assert_exit "with the row, under a new number: posted" 0 "$RC"; assert_grep "… and the gate counts it" '"low_in_scope": 1' "$OUT"
+next_report '**FAIL** — 1 blocking, 0 in-scope fix, 0 follow-up' '| 1 | HIGH | worse now: the `help` text \| says so | logic | Blocking |'
+refute_grep "a reviewer reported it as worse: the same row holds it" "left as it is" "$ERR"
+
+assert_grep "the step that merges the findings says who copies the row" '都抄進這一輪的 Findings 表' "$(sed -n '/^### Step 3: /,/^### Step 3.5/p' "$V")"
 
 # a file the change deleted is not at the reviewed commit
 H="$(git_fixture_mktemp)" || exit 1; git_fixture_init "$H"

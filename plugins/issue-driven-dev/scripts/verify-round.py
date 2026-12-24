@@ -940,6 +940,19 @@ def rounds_section(a, d, rows):
     return "\n" + "\n".join(lines) + "\n"
 
 
+def dropped_rows(d, html):
+    """One problem for each row the last fix plan left `not fixed` that no row to fix of this report holds (#894)."""
+    path = os.path.join(d, "history.json")
+    try:
+        rounds = json.loads(read(path, "the earlier rounds"))["rounds"] if os.path.exists(path) else []
+    except (ValueError, KeyError, TypeError):
+        return []   # rounds_section says so
+    now = verifyhistory.read_report({"body_html": html}) if rounds else None
+    return [f"row {x['row']} of the last round was left as it is and is in no In-scope fix row of this report: {x['finding']} — copy "
+            f"it, with its severity ({x['severity']}) and its Action, under a number of this report"
+            for x in (verifyhistory.dropped(rounds[-1], now["rows"]) if now else [])]
+
+
 def check_report(a, d, text):
     numbers, problems, written = finding_rows(text)
     refuse(problems)
@@ -953,7 +966,7 @@ def check_report(a, d, text):
             refuse([f"GitHub draws {len(rows)} findings row(s) and the markdown has {len(numbers)}: write every findings "
                     "table as a plain markdown table, not indented, not in HTML or a quote"])
         severity, problems = severity_check(d, rows, a.rows)
-        refuse(problems)
+        refuse(problems + dropped_rows(d, html))
         section = rounds_section(a, d, rows)
     state, detail = seat_state(d)
     stamped = with_round_check(text, f"Round check: cross-model {state}{f' ({detail})' if detail else ''}; {severity}")

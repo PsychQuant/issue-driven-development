@@ -23,6 +23,7 @@ REPORT_RE = re.compile(r"^## Verify(?:: #[0-9]+| Report\b)")
 POINTER_RE = re.compile(r"^## Verify \(via PR #([0-9]+)\)")   # idd-verify's pointer on an issue to a report on a PR
 PLAN_RE = re.compile(r"^## Implementation Plan \(fix round", re.MULTILINE)
 LEFT_RE = re.compile(r"^Not fixed ?: ?row #?([0-9A-Za-z]+) ?[,:] ?(\S.*)$")   # **Not fixed**: row 4, <why>, as drawn (#894)
+STRUCK = ("del", "s", "strike")
 DECISION_RE = re.compile(r"^\s*<!-- idd:comment type=decision\b")
 CLASS_WORD_RE = re.compile(r"^\W*(?:blocking|in-scope|follow-?up|rejected|needs? decision)", re.IGNORECASE)
 
@@ -74,13 +75,21 @@ def read_report(comment):
             "head": found[0].group(2), "rows": rows, "places": places}
 
 
+def standing(node):
+    """The text of an element, or of a run of them, without what is struck out."""
+    if isinstance(node, str):
+        return node
+    return "" if getattr(node, "tag", "") in STRUCK else "".join(map(standing, getattr(node, "children", node)))
+
+
 def left_rows(comment):
     """{row: why} of the `**Not fixed**: row <n>, <why>` lines of a fix plan as GitHub draws it (#894): in no quote and in no
-    code block. A line without a row or without a reason is none: the row stays a claim to check."""
+    code block, and without what is struck out. A line without a row or without a reason is none: the row stays a claim to
+    check."""
     out = {}
     for el, run, _ in rendered.lines(rendered.parse(comment.get("body_html") or "")):
-        if el.tag != "blockquote" and rendered.ancestor(el, {"blockquote"}) is None:
-            found = [LEFT_RE.match(line) for line in rendered.raw_line_texts(run)]
+        if el.tag != "blockquote" and rendered.ancestor(el, {"blockquote", *STRUCK}) is None:
+            found = [LEFT_RE.match(line) for line in rendered.raw_line_texts([standing(run)])]
             out.update({m.group(1): m.group(2) for m in found if m})
     return out
 
@@ -129,8 +138,9 @@ def collect(cwd, repo, numbers, base, head):
 def mark(row, commits, left=()):
     """How an item of an earlier round stands. Nothing here says that a defect is gone: a fix is a claim to check, and
     what only the coordinator set aside (Rejected, a serious finding filed for later) stays open. `left`: the rows the fix
-    plan says were not fixed (#894). Only an In-scope fix row that does not hold a merge can be left so; any other one is
-    open, because no plan may keep it out of the next report."""
+    plan says were not fixed (#894). Only an In-scope fix row that does not hold a merge can be left so: a reviewer does not
+    report it again, and the coordinator copies it into the next report, which `dropped` checks. Any other one is open, so
+    that the reviewers report it again."""
     if row["action"] in ("Blocking", "In-scope fix"):
         if row["row"] in left:
             return "not fixed" if row["action"] == "In-scope fix" and row["severity"] in LOW else "open"
@@ -139,6 +149,17 @@ def mark(row, commits, left=()):
     if row["action"] == "Follow-up" and row["severity"] not in HIGH:
         return "left out of this issue"
     return "open"
+
+
+def dropped(last, rows):
+    """The rows of the round `last` that its fix plan left `not fixed` and that no Blocking or In-scope fix row of the new
+    report, `rows`, holds (#894). Without them the new report would count nothing to fix, the run would merge, and nobody
+    would file them. Compared by letters and digits: the text may stand among other words."""
+    def plain(text):
+        return re.sub(r"\W+", "", text).casefold()
+    now, left = [plain(r["finding"]) for r in rows if r["action"] in ("Blocking", "In-scope fix")], last.get("left") or {}
+    return [x for x in last["rows"] if mark(x, (), left) == "not fixed" and plain(x["finding"])
+            and not any(plain(x["finding"]) in text for text in now)]
 
 
 def cut(text, limit):
@@ -153,9 +174,12 @@ def settled_text(cwd, got, head):
         out.append(f"## Round {k}: {r['url']}\nreviewed up to {r['head']}; commits after it, up to the next round: "
                    + ("; ".join(log[:COMMITS_MAX]) + ("; …" if len(log) > COMMITS_MAX else "") if log else "none"))
         left = r.get("left") or {}
-        out += [f"- row {x['row']}, {x['severity']}, {x['action']} — {mark(x, log, left)}: {cut(x['finding'], FINDING_MAX)}"
-                + (f" [the fix plan says it was not fixed: {cut(left[x['row']], FINDING_MAX)}]" if x["row"] in left else "")
-                for x in r["rows"]] or ["- no finding"]
+        for x in r["rows"]:
+            stands = mark(x, log, left)
+            out.append(f"- row {x['row']}, {x['severity']}, {x['action']} — {stands}: {cut(x['finding'], FINDING_MAX)}"
+                       + (f" [the fix plan says it was not fixed: {cut(left[x['row']], FINDING_MAX)}]" if x["row"] in left else "")
+                       + (" [the row stays in the next report]" if stands == "not fixed" else ""))
+        out += [] if r["rows"] else ["- no finding"]
     for title, items in (("The plans of the fix rounds", got["plans"]), ("Decisions on the issue", got["decisions"])):
         if items:
             out.append(f"## {title}")

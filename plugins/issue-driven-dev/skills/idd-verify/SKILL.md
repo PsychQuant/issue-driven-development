@@ -1410,6 +1410,7 @@ fi
 3. **去重**：相同檔案 + 相似描述 → 合併，標註來源 `[agents:logic+codex]`
 4. **severity 以最高為準**：如果 logic 說 P2 但 codex 說 P1 → P1；不得低於任何一個 reviewer 給的（Step 4 的 `check` 逐項核對，#537）
 5. Devil's Advocate 的反駁如果成立 → 升級 severity
+   **上一輪留著不修的列（#894）**：`$VERIFY_DIR/settled.md` 裡最後一輪標成 `not fixed` 的每一列都抄進這一輪的 Findings 表，等級與 Action（`In-scope fix`）不變，列號重編，判定行的筆數也算它。reviewer 照規則不再報它；不抄，它就從報告消失，`exhaustive-all` 會當成沒有東西要修而合併，`/idd-all` 也不會替它開 follow-up issue。有 reviewer 又報了同一列時寫成一列，Finding 裡保留原來的文字。`settled.md` 把長的文字截短了就照上一份報告抄。Step 4 的 `check` 會擋下少了這種列的報告
 6. **規格對照（#480，code profile）**：讀 `$VERIFY_DIR/spec-block.md`。下列每一種各寫成 Findings 表的一列，Severity `HIGH`、Source `spec-change.py`、Action `Blocking`：links 不是 `ok`（每一項缺漏一列；`error` 或沒有印出 JSON 也算）、archived 不是 `pass`（`refuse`、`error`、沒有執行或沒有印出 JSON 都算）、宣告的形式是 `unreadable` 或 `invalid`。宣告是 `legacy`、`third-party-clone` 或 `declined` 時不加這些列。links 因為 submodule 沒有取出而回 `error` 時（在另外的 clone 或 worktree 跑時常見；reason 會點名 submodule，#554）：信任這條 branch 與它記錄的 commit，就跑 `git -C "${CWD:-$PWD}" submodule update --init --recursive -- <reason 點名的路徑>`（不帶路徑會把其他 submodule 也移回記錄的 commit）再重做規格對照；外部的 PR 不自動取出（會連到它的 `.gitmodules` 指定的位址），照樣寫 Blocking 列並寫明原因。條件見 [`references/spec-wrapper.md`](../../references/spec-wrapper.md)「標記也可以在 submodule」那一段。
 7. **分類之前（#514、#647，code profile）**：MEDIUM 以上、只靠讀碼（寫著 `read only, not traced from the entry point`，或沒寫怎麼知道）而主張某段程式會跑到的 finding，先自己從進入點追一次呼叫鏈或跑一次，在 Finding 欄寫明做了哪一種、結果是什麼。被指出的那一行或那一句先查是不是這次改動加的（`git blame`）：base 就有、沒有這次改動也一樣錯的，歸 `Follow-up`；這次改動讓它變錯的不算。
 8. **專案測試的跑法（#467）**：coordinator 或 reviewer 這一輪跑了專案測試時，指令照 [`references/project-tests.md`](../../references/project-tests.md)（`scripts/project-test.py plan`；pytest 與 `swift test` 預設平行），並在 `### Scope Check` 加一行 `Tests: <plan 的 report>`。只在平行下失敗、序列重跑通過的測試（`classify` exit 2）不算通過：把它的 `report` 原樣寫在同一行，交給人看。
@@ -1452,7 +1453,7 @@ fi
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" sources --dir "$VERIFY_DIR"
 ```
 
-下面每個貼報告的區塊都以 `check` 開頭。它核對表格、嚴重度、判定行與筆數，並把 `Round check:` 那一行（`/idd-all` 靠它決定能不能合併）與 `### Rounds so far` 一節（改動有多大、各輪的問題在哪裡、有沒有在打轉）寫進報告，**不要自己寫或改它們**。嚴重度對不上時改報告：照 reviewer 給的最高等級寫；認為不成立就保留等級、Action 填 `Rejected`。不是 git 範圍的審查（`--file`／`--dir`）兩個 `--expect-*` 給空字串。它查什麼、那一行的格式：[`references/verify-round.md`](../../references/verify-round.md)。
+下面每個貼報告的區塊都以 `check` 開頭。它核對表格、嚴重度、判定行、筆數與上一輪留著不修的列，並把 `Round check:` 那一行（`/idd-all` 靠它決定能不能合併）與 `### Rounds so far` 一節（改動有多大、各輪的問題在哪裡、有沒有在打轉）寫進報告，**不要自己寫或改它們**。嚴重度對不上時改報告：照 reviewer 給的最高等級寫；認為不成立就保留等級、Action 填 `Rejected`。不是 git 範圍的審查（`--file`／`--dir`）兩個 `--expect-*` 給空字串。它查什麼、那一行的格式：[`references/verify-round.md`](../../references/verify-round.md)。
 
 #### PR mode（v2.37.0+）
 

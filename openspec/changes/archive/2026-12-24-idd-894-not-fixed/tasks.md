@@ -6,6 +6,7 @@
 
 - [x] 2.1 [after: 1.1] requirement「Reviewers are told what earlier rounds settled」：`verifyhistory.py` 讀 `**Not fixed**:` 行並標記；驗證：`verify-round` suite 0 失敗
 - [x] 2.2 `reviewrules.py` 寫明 `not fixed` 與附原因的 `open` 怎麼處理；驗證：同上
+- [x] 2.3 [after: 2.1] `verify-round.py check` 擋下少了 `not fixed` 列的報告，`SKILL.md` 寫明由 coordinator 抄列；驗證：Example「the next report keeps a row that was not fixed」
 
 ## 3. 收尾
 
