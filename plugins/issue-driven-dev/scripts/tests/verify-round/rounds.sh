@@ -144,6 +144,36 @@ rules code change; R="$(cat "$D/rules_logic.md")"
 assert_grep "the rules name the file" "$D/settled.md" "$R"; assert_grep "… and say that a claim is checked" "is not settled by the claim" "$R"
 echo x > "$D/diff.patch"; vr codex-prompt --dir "$D"
 assert_output_grep "the cross-model prompt holds the list itself" "DECIDEDLIMIT" "$D/codex-prompt.md"; refute_output_grep "… and no path" "$D" "$D/codex-prompt.md"
+assert_grep "… and what to do with a row left on purpose" "marked \`not fixed\` was left as it is on purpose" "$R"
+
+# spectra-scenario: idd-verify / A row left for another issue / what a fix plan says was not fixed
+old_report "$W/n1" "$S0" "$S1" '| 1 | HIGH | n-one | logic | Blocking |' '| 2 | LOW | n-two | logic | In-scope fix |' '| 3 | LOW | n-three | logic | In-scope fix |' \
+  '| 4 | MEDIUM | n-four | da | In-scope fix |' '| 5 | LOW | n-five | da | Follow-up |' '| 6 | INFO | n-six | da | In-scope fix |'
+nplan() { local f="$1"; shift; { printf '## Implementation Plan (fix round 1)\n\n**Spec plan**: no behaviour change (c)\n\n'; printf '%s\n' "$@"; } > "$f"; }
+left_list() { hist "${1:-$S2}"; T="$(cat "$D/settled.md")"; }
+stands() { assert_eq "$1" "$2" "$(printf '%s\n' "$T" | sed -n "s/^- row $3, [A-Z]*, [A-Za-z -]* — \([a-z ]*\): n-.*/\1/p" | tr '\n' ' ' | sed 's/ $//')"; }
+nplan "$W/np" '**Not fixed**: row 2, goes with o/r#12' '**Not fixed**: row 1, too much work' '' '- **Not fixed**: row #4, later' '- **Not fixed**：row 5，filed'
+python3 "$W/comment.py" 1 me OWNER "$W/n1" 2 me OWNER "$W/np" > "$COMMENTS"; left_list
+stands "a LOW In-scope fix row the plan leaves: not fixed" "not fixed" 2
+assert_grep "… with the reason" "n-two [the fix plan says it was not fixed: goes with o/r#12]" "$T"
+stands "the other LOW row: a claim to check, as before" "fix claimed" 3
+stands "a Blocking row the plan leaves: open, not a claimed fix" "open" 1; assert_grep "… with the reason" "n-one [the fix plan says it was not fixed: too much work]" "$T"
+stands "a MEDIUM In-scope fix row the plan leaves holds the next round too: open" "open" 4
+stands "a LOW Follow-up row: left out, as before" "left out of this issue" 5
+assert_grep "… with the reason; full-width punctuation reads the same" "n-five [the fix plan says it was not fixed: filed]" "$T"
+nplan "$W/np2" '**Not fixed**: row 2' '**Not fixed**: the third row, later' '> **Not fixed**: row 3, quoted' '' '```' '**Not fixed**: row 6, in a code block' '```'
+python3 "$W/comment.py" 1 me OWNER "$W/n1" 2 me OWNER "$W/np2" > "$COMMENTS"; left_list
+for n in 2 3 6; do stands "no reason, no row, a quote, a code block: row $n stays a claim to check" "fix claimed" $n; done
+nplan "$W/np3" 'all fixed after all'; python3 "$W/comment.py" 1 me OWNER "$W/n1" 2 me OWNER "$W/np" 3 me OWNER "$W/np3" > "$COMMENTS"; left_list
+stands "two plans about one report: the later one counts" "fix claimed" 2
+python3 "$W/comment.py" 1 me OWNER "$W/n1" 2 outsider COLLABORATOR "$W/np" > "$COMMENTS"; left_list; stands "a plan of an account without write access says nothing" "fix claimed" 2
+old_report "$W/n2" "$S0" "$S2" '| 2 | LOW | n-second | logic | In-scope fix |'
+python3 "$W/comment.py" 1 me OWNER "$W/n1" 2 me OWNER "$W/n2" 3 me OWNER "$W/np" > "$COMMENTS"; left_list "$S3"
+stands "a plan is about the report before it, not about an earlier one" "fix claimed not fixed" 2
+python3 "$W/comment.py" 1 me OWNER "$W/n1" 2 me OWNER "$W/rg" 3 me OWNER "$W/np" > "$COMMENTS"; left_list
+stands "… also when that report does not count" "fix claimed" 2
+python3 "$W/comment.py" 1 me OWNER "$W/r1" 2 me OWNER "$W/rx" 3 me OWNER "$W/rg" 4 outsider COLLABORATOR "$W/ro" \
+  5 me OWNER "$W/plan" 6 me OWNER "$W/dec" 7 me OWNER "$W/chat" > "$COMMENTS"
 hist "$S1"; assert_grep "a report on the commit under review is not an earlier round" "0 earlier round(s)" "$OUT"
 assert_file_absent "… and leaves no list" "$D/settled.md"
 # spec-example: idd-verify / which earlier rounds count, and in what order

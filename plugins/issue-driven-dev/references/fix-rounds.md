@@ -8,6 +8,13 @@
 2. **規格的保證只寫到程式真的做到的程度。** 寫得比實作強，下一輪被擋的就是那一句。
 3. **只改被指出、而且是這次改動帶進來的東西。** base 就有的歸 Follow-up，不在這一輪修。
 4. **看 `Size of the change` 那一行**（`check` 寫進報告的 `### Rounds so far`，不含 `openspec/changes`）。它說變大了，就回頭看這一輪加了什麼、能不能刪掉。只把說法改得更精確，也是多了一句可以被否證的話。
+5. **決定不修的列要寫下來（#894）。** 只有 LOW、INFO、P3 的 In-scope fix 可以留著不修。在這一輪的 `## Implementation Plan (fix round <k>)` 裡一列寫一行：
+
+   ```
+   **Not fixed**: row <報告裡的列號>, <原因，以及留到哪裡，例如另一張開著的 issue>
+   ```
+
+   下一輪的 reviewer 會看到這一列沒有修與原因，不再當成聲稱已修的東西去核對。沒寫的話，那一輪之後只要有 commit，它就被標成 `fix claimed`。Blocking 與高於 LOW 的 In-scope fix 寫了這一行也照樣會再被報。這一輪本來不必貼 plan 時，為這幾行貼一則，並照契約帶剛好一行 `**Spec plan**:`（這一輪不建 change 就照抄上一則 plan 的那一行）。
 
 ## 報告寫 `Convergence: going round` 時
 

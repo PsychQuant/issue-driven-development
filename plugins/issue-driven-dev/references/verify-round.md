@@ -22,7 +22,8 @@
 
 - issue 上的指標（`## Verify (via PR #P)`）指到的 PR，它的留言也一起讀。各輪依審過的 commit 先後排列，不依留言時間。
 - 只算審過的 head 是目前 head 的祖先、而且還沒有在 base 裡的報告。審別的做法、或審的 commit 已經不存在的報告，在這裡不算已定。同一個 head 有兩份時用後面那一份；審的就是目前 head 的不算之前的輪。
-- 每一列標三種之一：`fix claimed`（Blocking 或 In-scope fix，而且那一輪之後有 commit：是待核對的主張，沒修好要再報）、`left out of this issue`（LOW 或 MEDIUM 的 Follow-up）、`open`（其餘全部，包括 `Rejected`、嚴重的 Follow-up、沒有後續 commit 的）。`Rejected` 是寫程式的同一個 coordinator 判的，不能當成已定。
+- 每一列標四種之一：`fix claimed`（Blocking 或 In-scope fix，而且那一輪之後有 commit：是待核對的主張，沒修好要再報）、`not fixed`（LOW、INFO 或 P3 的 In-scope fix，修正輪的 plan 寫明沒有修與原因：除非原因不成立，不必再報，#894）、`left out of this issue`（LOW 或 MEDIUM 的 Follow-up）、`open`（其餘全部，包括 `Rejected`、嚴重的 Follow-up、沒有後續 commit 的）。`Rejected` 是寫程式的同一個 coordinator 判的，不能當成已定。
+- `not fixed` 從修正輪 plan 的 `**Not fixed**: row <n>, <原因>` 讀，寫法見 [`fix-rounds.md`](fix-rounds.md)。引用與 code block 裡的不算。plan 說的是它之前最近的那一份報告；那一份報告不算之前的輪時，那則 plan 也不改變任何標記。同一份報告有兩則 plan 時，以後面那一則為準。Blocking 與高於 LOW 的 In-scope fix 寫了這一行，標記是 `open`：它們擋得住合併，不能因為 plan 的一句話就不再被報。讀不出列號或沒有原因的行不改變標記。
 - 讀不到時以 3 結束：這一輪照跑，reviewer 沒有清單，報告寫 `Convergence: not checked`。
 
 ## 額度用完時（#629、#634）

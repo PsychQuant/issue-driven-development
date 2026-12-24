@@ -61,6 +61,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   change are never rewritten, but the rules of the reviewers did not say so, and a row nobody may fix came back in every
   round or ended as a follow-up issue without work. The rules of every seat now say that such a document is no finding,
   and that the same error in a main spec is one, reported on the main spec. Change `idd-901-archived-documents`.
+- **A row that was left unfixed on purpose is no longer shown to the reviewers as a claimed fix (#894).** From the second
+  round on, `verify-round.py history` marked every In-scope fix row `fix claimed` as soon as a commit followed, so the
+  seats checked a fix nobody had claimed and reported the row again. The plan of a fix round can now say
+  `**Not fixed**: row <n>, <reason>`, one row a line. A LOW, INFO or P3 In-scope fix is then marked `not fixed`, with the
+  reason, and is not reported again unless the reason does not hold; a Blocking row or a higher one is marked `open` and
+  is still reported. Change `idd-894-not-fixed`.
 
 ## [7.1.0] - 2026-12-23
 
