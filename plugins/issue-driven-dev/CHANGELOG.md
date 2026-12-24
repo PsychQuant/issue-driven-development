@@ -64,6 +64,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   so `ci.timeout_seconds` had no effect. It now ends about ten seconds after that limit at the latest, still with exit 2
   (timeout), and says on stderr which process group was not stopped and may still be running. Change
   `idd-884-gate-bounded-wait`.
+- **The test of the probe that cannot end its call also looks at the clock (#889).** It added up the limits of
+  `Popen.wait` and `time.sleep`, so a program that waited in another way (`os.waitpid` in a loop, `select`) passed however
+  long it took. `probe-end.py` now also fails when more than 30 seconds go by between the end of the time of the call and
+  the removal of the folder of the probe, and when that folder is never removed. Test code only.
 
 ## [7.1.0] - 2026-12-23
 
