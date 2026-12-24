@@ -695,7 +695,7 @@ for k in 4 5 6; do
   assert_eq "recheck (premise $k of 6): exits 1" "1" "$(recheck_premise "s$k" "diag=premise$k")"
   assert_grep "recheck (premise $k of 6): its line gives the score and the reason" "may no longer hold ($k of 6: src/old.py of the body (line 3) is read)" "$(cat "$WORK/premise-s$k/err")"
 done
-for spec in "none|" "unsaid|diag=Simple"; do
+for spec in "none|" "unsaid|diag=Simple" "hidden|diag=premisehidden"; do
   assert_eq "recheck (premise, ${spec%%|*}): exits 1" "1" "$(recheck_premise "${spec%%|*}" "${spec#*|}")"
   assert_grep "recheck (premise, ${spec%%|*}): its line says the Diagnosis does not say" "does not say whether the premise" "$(cat "$WORK/premise-${spec%%|*}/err")"
 done
@@ -715,6 +715,19 @@ PREMISE_PY
 OUT=$(python3 "$WORK/premise.py" "$PLUGIN/scripts/lib")
 assert_eq "premise: read from the newest trusted Diagnosis, one section outside a fence, score and reason both there" \
   "(2, 'ok')|(2, 'ok')|None|None|None|None|None|None|None|None|None|None|None|None|None|(5, 'gone')" "$OUT"
+# #761: an HTML comment is not drawn, so what it holds is no section, no line of one, and no fence
+cat > "$WORK/premise-hidden.py" <<'HIDDEN_PY'
+import sys
+sys.path.insert(0, sys.argv[1]); import intent
+D = "## Diagnosis\n\n### Type\nbug\n\n"; L = "- **Premise**: 2 — ok\n"; P = "### Premise\n"
+def said(body):
+    return intent.premise([{"assoc": "OWNER", "body": body}])
+print(said(D + "<!--\n" + P + L + "-->\n"), said(D + "  <!-- a\n\n" + P + L), said(D + "<!--\n" + P + "- **Premise**: 1 — x\n-->\n" + P + "- **Premise**: 5 — gone\n"),
+      said(D + P + "<!-- why -->\n" + L), said(D + "<!--\n```\n-->\n" + P + L), said(D + "```\n<!--\n```\n" + P + L),
+      said(D + "`<!--` is text\n\n" + P + L), said(D + "    <!--\n\n" + P + L), sep="|")
+HIDDEN_PY
+assert_eq "premise: what stands in an HTML comment is not read, and one inside a code fence hides nothing (#761)" \
+  "None|None|(5, 'gone')|(2, 'ok')|(2, 'ok')|(2, 'ok')|(2, 'ok')|(2, 'ok')" "$(python3 "$WORK/premise-hidden.py" "$PLUGIN/scripts/lib")"
 DIAG_SKILL="$PLUGIN/skills/idd-diagnose/SKILL.md"
 S25=$(awk '/^### Step 2.5: Premise check/{f=1; next} f&&/^### /{exit} f' "$DIAG_SKILL")
 assert_eq "skill: idd-diagnose Step 2.5 has one row for each score, 1 to 6" "1 2 3 4 5 6" "$(printf '%s\n' "$S25" | sed -n 's/^| \([0-9]\) |.*| .*|$/\1/p' | tr '\n' ' ' | sed 's/ $//')"
@@ -2510,22 +2523,25 @@ assert_true "push of an issue the run recorded, in a run that was then stopped: 
 if [ "$(id -u)" = 0 ]; then
   echo "  (skipped as root: a folder without search permission can still be searched — a state folder that cannot be looked at)"
 else
-  for c in init reset gate run place "settle-merge" "init-K" "reset-K" "gate-K" "run-K" "settle-merge-K" "push-K"; do
-    row_setup "noperm-$c" holds; restore "noperm-$c"; WD="$D"; case "$c" in run*|settle*) unconfirmed_merge ;; esac
-    find "$D" -path '*/.claude/.idd/state/*' -type f | LC_ALL=C sort | while IFS= read -r f; do printf '%s ' "$f"; shasum < "$f"; done > "$S/d-before"
-    chmod 000 "$T/.claude/.idd"
-    case "$c" in
-      init|reset|gate|run|place) without "$c" ;;
-      init-K) init no "$D" "$T" "$K" ;;
-      push*) TOK=(); [ "$c" = push ] || TOK=(--rest-token "$K"); python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch idd/5-x ${TOK[@]+"${TOK[@]}"} ;;
-      *) sub=${c%-K}; TOK=(); [ "$c" = "$sub" ] || TOK=(--rest-token "$K"); REPO_ARG=(--repo "$REPO"); [ "$sub" != reset ] || REPO_ARG=()
-         [ "$sub" != gate ] || REPO_ARG+=(--sha "$SHA40"); python3 "$CS" "$sub" --cwd "$D" --issue 5 ${REPO_ARG[@]+"${REPO_ARG[@]}"} ${TOK[@]+"${TOK[@]}"} ;;
-    esac > "$S/out" 2> "$S/err"; rc=$?
-    chmod 755 "$T/.claude/.idd"
-    find "$D" -path '*/.claude/.idd/state/*' -type f | LC_ALL=C sort | while IFS= read -r f; do printf '%s ' "$f"; shasum < "$f"; done > "$S/d-after"
-    assert_true "the state folder of the run cannot be looked at: $c (-K: with the token) exits with a code other than 0 (#669)" '[ "$rc" != 0 ]'
-    case "$c" in push-K|init-K) ;; *) assert_grep "the state folder of the run cannot be looked at: $c says so" "cannot be looked at" "$(cat "$S/out" "$S/err")" ;; esac
-    assert_true "the state folder of the run cannot be looked at: $c changes nothing in the state folder of the directory of #5" 'cmp -s "$S/d-before" "$S/d-after"'
+  for NOPERM in .claude/.idd .claude/.idd/state; do   # the folder above the state folder, and that folder alone (#761)
+    SAYS="cannot be looked at"; [ "$NOPERM" = .claude/.idd ] || SAYS="$SAYS|the lock of the rest run cannot be taken"   # the lock is a file in it
+    for c in init reset gate run place "settle-merge" "init-K" "reset-K" "gate-K" "run-K" "settle-merge-K" "push-K"; do
+      row_setup "noperm-${NOPERM##*/}-$c" holds; restore "noperm-${NOPERM##*/}-$c"; WD="$D"; case "$c" in run*|settle*) unconfirmed_merge ;; esac
+      find "$D" -path '*/.claude/.idd/state/*' -type f | LC_ALL=C sort | while IFS= read -r f; do printf '%s ' "$f"; shasum < "$f"; done > "$S/d-before"
+      chmod 000 "$T/$NOPERM"
+      case "$c" in
+        init|reset|gate|run|place) without "$c" ;;
+        init-K) init no "$D" "$T" "$K" ;;
+        push*) TOK=(); [ "$c" = push ] || TOK=(--rest-token "$K"); python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch idd/5-x ${TOK[@]+"${TOK[@]}"} ;;
+        *) sub=${c%-K}; TOK=(); [ "$c" = "$sub" ] || TOK=(--rest-token "$K"); REPO_ARG=(--repo "$REPO"); [ "$sub" != reset ] || REPO_ARG=()
+           [ "$sub" != gate ] || REPO_ARG+=(--sha "$SHA40"); python3 "$CS" "$sub" --cwd "$D" --issue 5 ${REPO_ARG[@]+"${REPO_ARG[@]}"} ${TOK[@]+"${TOK[@]}"} ;;
+      esac > "$S/out" 2> "$S/err"; rc=$?
+      chmod 755 "$T/$NOPERM"
+      find "$D" -path '*/.claude/.idd/state/*' -type f | LC_ALL=C sort | while IFS= read -r f; do printf '%s ' "$f"; shasum < "$f"; done > "$S/d-after"
+      assert_true "$NOPERM of the run cannot be looked at: $c (-K: with the token) exits with a code other than 0 (#669)" '[ "$rc" != 0 ]'
+      case "$c" in push-K|init-K) ;; *) assert_grep_re "$NOPERM of the run cannot be looked at: $c says so" "$SAYS" "$(cat "$S/out" "$S/err")" ;; esac
+      assert_true "$NOPERM of the run cannot be looked at: $c changes nothing in the state folder of the directory of #5" 'cmp -s "$S/d-before" "$S/d-after"'
+    done
   done
 fi
 assert_grep "skill: a merge whose claim could not be written is not handed to another session" '`claim` 是 `unwritten` 時傳 Phase 6 的那一行 `Stopped:`' "$(cat "$SKILL")"

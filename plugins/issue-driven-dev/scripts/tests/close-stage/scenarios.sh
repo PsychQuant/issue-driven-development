@@ -3210,6 +3210,39 @@ delete_branch
 db_expect "second call: a local branch created after a first call that found none is handled" deleted deleted main
 assert_eq "second call: a local branch created after a first call that found none: it is gone" none "$(local_tip idd/7-x)"
 
+# spectra-scenario: idd-pr-hitl-modes / another command writes the result meanwhile / the result changes while a command waits for the lock of the issue
+# reset: its first look finds nothing that may record a merge; a close stage writes that a merge may have happened before
+# reset takes the lock (IDD_RESET_PAUSE stops it there). reset looks again under the lock (#761)
+merged_run reset-looks-again; P="$S/pause"
+python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["status"]="stopped"; d["reason"]="CI failed"; json.dump(d, open(p,"w"))' "$RESULT"
+IDD_RESET_PAUSE="$P" python3 "$CS" reset --cwd "$C" --issue $N --finish yes 2> "$S/err" & RP=$!
+wait_for "$P.checked"
+python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["merge_attempted"]=True; json.dump(d, open(p,"w"))' "$RESULT"
+: > "$P.go"; wait "$RP"; assert_exit "reset, a merge started after its first look: exit 0" 0 $?
+assert_eq "reset, a merge started after its first look: the result is kept" "True" "$(field merge_attempted < "$RESULT" 2>/dev/null)"
+assert_true "reset, a merge started after its first look: and the run it goes with" '[ -f "$C/.claude/.idd/state/idd-all-run-7.json" ]'
+assert_grep "reset, a merge started after its first look: says why" "the result may record a merge" "$(cat "$S/err")"
+
+# delete-branch: the lock of the issue is held from before its first write until another command has written a result there
+merged_run db-result-under-lock; land_squash
+cat > "$S/holder.py" <<'PY'
+import fcntl, json, os, sys, time
+lock, result, held, done = sys.argv[1:]
+f = open(lock, "a"); fcntl.flock(f, fcntl.LOCK_EX); open(held, "w").close()
+end = time.time() + 5   # a delete-branch that does not wait for the lock ends before this
+while not os.path.exists(done) and time.time() < end:
+    time.sleep(0.05)
+d = json.load(open(result)); d["run_id"] = "another run"; json.dump(d, open(result, "w"))
+PY
+printf 'python3 "%s" "%s" "%s" "%s" "%s" < /dev/null > /dev/null 2>&1 &\ni=0; while [ ! -e "%s" ] && [ $i -le 6000 ]; do i=$((i + 1)); sleep 0.05; done\n' \
+  "$S/holder.py" "$C/.claude/.idd/state/idd-all-run-7.lock" "$RESULT" "$S/held" "$S/db-done" "$S/held" > "$S/gh/on-pr-list.sh"
+delete_branch; : > "$S/db-done"
+assert_true "delete-branch, the lock of the issue held: it was held" '[ -e "$S/held" ]'
+assert_eq "delete-branch, another command wrote the result before it had the lock: both branches are kept" "kept kept" "$(printf '%s' "$DB" | field remote) $(printf '%s' "$DB" | field local)"
+assert_grep "delete-branch, another command wrote the result before it had the lock: says so" "the result record changed" "$(printf '%s' "$DB" | field remote_reason)"
+assert_eq "delete-branch, another command wrote the result before it had the lock: the remote branch is there" "$HEAD_SHA" "$(remote_tip idd/7-x)"
+assert_eq "delete-branch, another command wrote the result before it had the lock: that result is as it was written" "another run <missing>" "$(field run_id < "$RESULT") $(bc remote)"
+
 # fix round 2 of #644: a branch an earlier call recorded as deleting
 merged_run db-again-deleting-remote
 git -C "$S/o/r.git" update-ref -d refs/heads/idd/7-x

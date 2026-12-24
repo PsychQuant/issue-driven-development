@@ -1033,6 +1033,24 @@ def stopped_to_resume(cwd, n):
     return kind == "none" or (kind == "other" and r.get("status") == "stopped" and r.get("push_attempted") is not True)
 
 
+def reset_files(cwd, n, token, keep_stopped):
+    """(the files of issue n that reset removes, what it says about the ones it keeps): the run and the result that are
+    there, by the one rule of removal (removable). Asked twice, before reset takes the lock of the issue and under it
+    (#761); the second answer is the one that counts."""
+    if os.path.lexists(result_path(cwd, n)) and not removable(cwd, n, token):
+        # it may record a merge, or it is the merge another session closes: kept, and the run record with it —
+        # settling it or closing the issue needs both (r15 #2, #7)
+        return [], ("close-stage: reset kept the result and the run of the issue: the result may record a merge "
+                    "(merge-unconfirmed), or another session closes the merge it records")
+    if push_left_open(cwd, n):   # #583: the only record by which a push that may have landed can be settled
+        return [], (f"close-stage: reset kept the result and the run of #{n}: a push was started and it is not known whether it "
+                    "landed; close-stage.py run settles it")
+    if keep_stopped and stopped_to_resume(cwd, n):
+        return [], (f"close-stage: reset kept the run of #{n} and its result: nothing was merged, and the close stage can run "
+                    "again for the same commit while the run is not older than 24 hours (counted from its last verify round)")
+    return [p for p in (state_path(cwd, n), result_path(cwd, n)) if os.path.lexists(p)], ""
+
+
 def cmd_reset(argv):
     a = parse(argv, {"--cwd": "value", "--issue": "value", "--rest-token": "value", "--finish": "value",
                      "--keep-stopped": "value", "--run-id": "value"})
@@ -1054,23 +1072,7 @@ def cmd_reset(argv):
                 print(f"close-stage: the run state of #{n} is of another /idd-all (this run was {mine}) — nothing is removed",
                       file=sys.stderr)
                 return 4
-            paths = [p for p in (state_path(a["--cwd"], a["--issue"]), result_path(a["--cwd"], a["--issue"]))
-                     if os.path.lexists(p)]
-            if os.path.lexists(result_path(a["--cwd"], a["--issue"])) and not removable(a["--cwd"], a["--issue"], a.get("--rest-token")):
-                # it may record a merge, or it is the merge another session closes: kept, and the run record with it —
-                # settling it or closing the issue needs both (r15 #2, #7)
-                paths = [p for p in paths if p not in (result_path(a["--cwd"], a["--issue"]), state_path(a["--cwd"], a["--issue"]))]
-                print("close-stage: reset kept the result and the run of the issue: the result may record a merge "
-                      "(merge-unconfirmed), or another session closes the merge it records", file=sys.stderr)
-            if push_left_open(cwd, n):   # #583: the only record by which a push that may have landed can be settled
-                paths = []
-                print(f"close-stage: reset kept the result and the run of #{n}: a push was started and it is not known whether it "
-                      "landed; close-stage.py run settles it", file=sys.stderr)
-            if "--keep-stopped" in a and stopped_to_resume(cwd, n):
-                paths = []
-                print(f"close-stage: reset kept the run of #{n} and its result: nothing was merged, and the close stage can run "
-                      "again for the same commit while the run is not older than 24 hours (counted from its last verify round)",
-                      file=sys.stderr)
+            paths, kept = reset_files(cwd, a["--issue"], a.get("--rest-token"), "--keep-stopped" in a)
             if finish and os.path.isdir(state_dir(a["--cwd"])):
                 paths.append(None)   # the gate's answer and the marker are removed below, under the same locks
             if TEST and os.environ.get("IDD_RESET_PAUSE"):   # another run can take the issue over here (#634)
@@ -1078,6 +1080,8 @@ def cmd_reset(argv):
                 while not os.path.exists(os.environ["IDD_RESET_PAUSE"] + ".go"):
                     time.sleep(0.05)
             if not paths:
+                if kept:
+                    print(kept, file=sys.stderr)
                 return 0           # #602 r2: nothing to delete — no state directory and no lock file are created
             try:
                 lock = state_lock(a["--cwd"], a["--issue"])     # #602 r1: a gate holding the lock cannot write it back
@@ -1098,8 +1102,13 @@ def cmd_reset(argv):
                     print(f"close-stage: the run state of #{n} is of another /idd-all (this run was {mine}) — nothing is "
                           "removed", file=sys.stderr)
                     return 4
+                # #761: decided again under the lock — a close stage that wrote a result since the look above may have
+                # merged, and that result is kept
+                paths, kept = reset_files(cwd, a["--issue"], a.get("--rest-token"), "--keep-stopped" in a)
+                if kept:
+                    print(kept, file=sys.stderr)
                 for path in paths:
-                    if path is not None and os.path.lexists(path):
+                    if os.path.lexists(path):
                         os.unlink(path)
                 if finish:   # the function the gate removes its answer with (#623), and the marker's own clear (#123)
                     invalidate_gate_answer(a["--cwd"], a["--issue"])
@@ -3309,14 +3318,16 @@ def cmd_delete_branch(argv):
     known = dict(out, **{side: "deleted" for side in done})   # what the record says when the next deletion starts
 
     def record(cleanup):
-        """Write `cleanup` as branch_cleanup, only into this run's merged result record."""
-        with open(result_path(cwd, n), encoding="utf-8") as fh:
-            current = json.load(fh)
-        if not isinstance(current, dict) or current.get("status") != "merged" \
-                or (current.get("pr"), current.get("verified_sha"), current.get("run_id")) != (pr, sha, run_id):
-            raise Stop("the result record changed while the branches were handled")
-        current["branch_cleanup"] = cleanup
-        write_result_atomic(cwd, n, current)
+        """Write `cleanup` as branch_cleanup, only into this run's merged result record. It is read again and written
+        under the lock of the issue, as every other write of a result, so that none written meanwhile is lost (#761)."""
+        with state_lock(cwd, n):
+            with open(result_path(cwd, n), encoding="utf-8") as fh:
+                current = json.load(fh)
+            if not isinstance(current, dict) or current.get("status") != "merged" \
+                    or (current.get("pr"), current.get("verified_sha"), current.get("run_id")) != (pr, sha, run_id):
+                raise Stop("the result record changed while the branches were handled")
+            current["branch_cleanup"] = cleanup
+            write_result_atomic(cwd, n, current)
 
     def mark(side):
         pending = dict(known, **{side: "deleting"})
