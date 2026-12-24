@@ -1271,9 +1271,22 @@ Dispatch **先看 `$VEXIT`**(gate 判定),`0` 才依 `$TIER` 分派;**`$DIAG_TYP
 | `0` · `0` · `Spectra` | Phase 3b: spectra-discuss → spectra-propose → spectra-apply(unattended → 一輪收斂;attended → multi-turn 對話自然進行) |
 | `0` · `0` · `SDD-warranted` (legacy alias) | 視同 `Spectra` 處理(v2.36.0+ backward compat) |
 | `VEXIT=1` · `$REASONS` 含 `complexity-deferral-marker`(如 `Simple when triggered`、`**Spectra**(… if/when triggered)`)或 `parking-lot-label` | **abort(parked)** — 印出 `$REASONS` 與原文(`$COMPLEXITY_ERR` 的 `deferral-marker: <原值>`,或 label 名)。這是**合法的延期狀態,不是資料錯誤**:不要求 user「修正」Diagnosis;要動它,先由人移除 label 或重新 diagnose。**禁止**截斷成 tier 前綴、**禁止**降級成任何 tier、**禁止**因為 tier 前綴合法就分派 |
-| `VEXIT=1` · `$REASONS` 含 `blocking-nonempty` | **abort(blocked)** — 印出 `$BLOCK_LINE`;等 blocker 解除(`idd-update` 清 `### Blocking`)|
+| `VEXIT=1` · `$REASONS` 含 `blocking-nonempty` | **abort(blocked)** — 印出 `$BLOCK_LINE`;等 blocker 解除(`idd-update` 清 `### Blocking`)。再跑下面「工作在別張 issue 的分支上」的區塊,它印了一行就照抄進報告的 `Stopped:` |
 | `VEXIT=1` · `complexity-unparseable`(值不以 tier 開頭,如 `移入 discussion list`)| **abort** — 印出 `$COMPLEXITY_ERR` 的 `unparseable-complexity: <原值>`,要求 user 修正 Diagnosis(這才是資料錯誤)|
 | `VEXIT=1` · `complexity-missing`(無 `### Complexity` 區段,含完全沒有 `## Diagnosis` comment)| **abort** — diagnose 沒判定 complexity,user 需手動釐清(即舊表的 `UNKNOWN` 列,語意不變)|
+
+**工作在別張 issue 的分支上（#755）**：因 `blocking-nonempty` 停下時跑這一段。`### Blocking` 有一條「工作在 #M 的分支上」時，它說出下一步；其他的阻擋什麼都不印。這個 run 照樣停下，不自己轉去跑 #M：
+
+```bash
+. "${CLAUDE_PLUGIN_ROOT}/scripts/lib/actionability.sh" || { echo "FATAL: missing ${CLAUDE_PLUGIN_ROOT}/scripts/lib/actionability.sh" >&2; exit 1; }
+WB_BODY=$(gh api "repos/$GITHUB_REPO/issues/$N" --jq '.body // ""') || WB_BODY=""   # already stopped: what cannot be read is only not said
+WB_M=$(idd_blocking_branch_issue "$WB_BODY")
+if [ -n "$WB_M" ] && [ "$WB_M" != "$N" ]; then
+  echo "→ Blocked: the work of #$N is on the branch of #$WB_M — run /idd-all #$WB_M first: it goes on with that branch, verifies it and merges it. Then look at #$N again: close it, or run /idd-all #$N for what is left"
+fi
+```
+
+那條分支上的 commit 若分屬多張 issue，`/idd-all #M` 會因為引用別張的 commit 停在 verified（Phase 5c 的歸屬檢查不放寬），要由人處理。
 
 **雲端：前提（#778）**：`VEXIT=0`、不是 meeting 時，雲端的 run 在進 Phase 3 之前讀 Diagnosis 的 `### Premise`（`idd-diagnose` Step 2.5）。4 分以上表示這張的前提可能已經不成立：停在 diagnosed，attended 把理由告訴人、他說還是要做才進 Phase 3；unattended 照 abort 處理（〈雲端保留 commit〉、`clear_unattended`），Phase 6 寫 `Stopped:`。本機的 run 不在這裡停（它在 Phase 5c 的 close stage 擋 merge）：
 

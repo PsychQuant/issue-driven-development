@@ -17,6 +17,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   patterns for which it could not, with the sources of PCRE2 10.50 in the package. `scripts/port-parity.sh` runs an old
   and a new program on the same cases and names what differs. `scripts/release-idd-binary.sh` builds, signs, tries and
   publishes the executables; run its `check` before a release of the plugin. Change `idd-896-swift-skeleton`.
+- **An issue whose work is on the branch of another issue says so, and `/idd-all` names the command to run first (#755).**
+  When the solution is to finish and merge the branch of #M, `idd-diagnose` writes `工作在 #M 的分支上` in the Diagnosis and
+  `idd-update` puts it into `### Blocking` of the body. `/idd-all #N` stopped there before too; it now adds that
+  `/idd-all #M` comes first and that #N is looked at again afterwards. The check that every commit names the issue is as
+  strict as before, so a branch with commits of several issues still stops at verified. Change
+  `idd-755-work-on-another-branch`.
 - **`idd spec-change`, the Swift version of `scripts/spec-change.py`, which nothing calls yet (#744).** It has all 14
   subcommands, with the same stdout, stderr, exit codes and files; where the Python version ends with a traceback, this one
   prints its last line. Ctrl-C during `init` puts `.claude/settings.json` back, as there. The spec lists every difference. Skills, hooks and scripts still run the Python version. With
