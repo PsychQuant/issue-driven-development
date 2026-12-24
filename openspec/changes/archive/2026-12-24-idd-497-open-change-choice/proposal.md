@@ -32,4 +32,4 @@
 - Affected specs: `spec-on-every-issue`
 - Affected code:
   - New: plugins/issue-driven-dev/scripts/leftover-change.py, plugins/issue-driven-dev/scripts/tests/leftover-change/test.sh
-  - Modified: plugins/issue-driven-dev/skills/idd-plan/SKILL.md, plugins/issue-driven-dev/skills/idd-implement/SKILL.md, plugins/issue-driven-dev/references/spec-wrapper.md, plugins/issue-driven-dev/CHANGELOG.md
+  - Modified: plugins/issue-driven-dev/skills/idd-plan/SKILL.md, plugins/issue-driven-dev/skills/idd-implement/SKILL.md, plugins/issue-driven-dev/skills/idd-all/SKILL.md, plugins/issue-driven-dev/references/spec-wrapper.md, plugins/issue-driven-dev/references/worktree-isolation.md, plugins/issue-driven-dev/references/working-tree-writers.md, plugins/issue-driven-dev/CHANGELOG.md

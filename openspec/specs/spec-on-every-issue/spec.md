@@ -1790,12 +1790,12 @@ tests:
 ---
 ### Requirement: An open change is shown or discarded before a plan names it
 
-When `idd-plan` finds an open change of the issue, which an interrupted run left behind, it SHALL stop before it posts a plan and ask the person once, with a closed list of two choices:
+When `idd-plan` finds an open change of the issue, which an interrupted run left behind, it SHALL stop before it posts a plan and ask the person once, with a closed list of two choices. Before it asks, it SHALL have found the direction decided (capability `superpowers-integration`, requirement "The Implementation Plan records where the direction was decided"), and SHALL acquire the shared tree lock with `--session-of`, as `idd-implement` does: another live session that holds it may be implementing this very change, so `idd-plan` SHALL then end as Aborted without asking. `scripts/leftover-change.py` SHALL acquire the same lock before it unparks, shows or discards, and SHALL answer `stop` when another live session holds it; without a lock that can be written both go on, as `idd-implement` does. The lock is kept for `idd-implement`; when `idd-plan` ends as Aborted it SHALL release a lock that it took itself, and only such a one. The choices are:
 
-1. **Discard it.** `scripts/leftover-change.py discard` SHALL take the change out of the working tree and keep it, whole, in the git directory under `idd-discarded-changes/`. When HEAD holds files of the change, their removal SHALL be one commit on the current branch that holds nothing else and has `(#<N>)` at the end of its subject; when that commit fails, the change SHALL be back where it was. Commits with code stay. `idd-plan` then looks the open change up again, goes on only when there is none, and names a new change, which is proposed after the approval.
+1. **Discard it.** `scripts/leftover-change.py discard` SHALL take the change out of the working tree and keep it, whole, in the git directory under `idd-discarded-changes/`. When HEAD holds files of the change, their removal SHALL be one commit on the current branch that holds nothing else and has `(#<N>)` at the end of its subject; the commit SHALL have no time limit of the script, since a git that is killed leaves its `index.lock`. When that commit fails, the change SHALL be back where it was; when its directory is there again meanwhile, or the move back fails, the change SHALL stay in the git directory and the reason SHALL name that place. When a file of the change has a staged version that is neither in HEAD nor in the working tree, nothing SHALL be discarded. Commits with code stay. `idd-plan` then looks the open change up again, goes on only when there is none, and names a new change, which is proposed after the approval. The new name SHALL differ from that of every discarded change of the issue, in this run and in later ones, because the `## Spec tasks` comment is posted once per name; `discard` prints one as `next_name`.
 2. **See it first.** `scripts/leftover-change.py show` SHALL write one comment with the text of every `.md` file of the change: the proposal, the spec delta and the tasks. `idd-plan` SHALL post it through `gh-egress.sh`, and only then name the change in its plan as `proposed (change <name>)`; the plan presented in plan mode SHALL hold the same text, so that the approval covers it. A change to the text, or a discard after seeing it, goes through a new run of `idd-plan`.
 
-When nobody can be asked, or neither is chosen, `idd-plan` SHALL end as Aborted, with no plan and the change as it was. The script SHALL act only on the one change that `spec-change.py open-change` names, SHALL unpark it first when it is parked, SHALL leave out `.openspec.yaml`, which holds the author's address, and SHALL answer `stop` with a reason, and exit 1, when there is no such change or more than one, when its directory is not found exactly once, when it cannot be unparked, and when its text is too long for one comment; it never shows a part.
+When nobody can be asked, or neither is chosen, `idd-plan` SHALL end as Aborted, with no plan and the change as it was. Any `stop` of the script, and a comment that was not posted, end it as Aborted too. Wherever `idd-plan` ends as Aborted before it posts a plan, it SHALL post no `## Plan Aborted` comment, and a fixed block SHALL read the newest plan: an earlier approved one stays in force, so when it names the open change the person SHALL be told that `/idd-implement` would still apply that change, and when this cannot be read, that it could not. The script SHALL act only on the one change that `spec-change.py open-change` names, SHALL unpark it first when it is parked and then take the author's address out of its `.openspec.yaml` with `spec-change.py scrub-authors`, SHALL leave that file out of the comment, and SHALL answer `stop` with a reason, and exit 1, when there is no such change or more than one, when its directory is not found exactly once, when it cannot be unparked, and when its text is too long for one comment; it never shows a part.
 
 Nothing compares the text that was shown with the files that are applied later (the decision on #497 leaves such a binding out).
 
@@ -1810,7 +1810,7 @@ Nothing compares the text that was shown with the files that are applied later (
 | the change | `show` |
 | --- | --- |
 | in the working tree, with a proposal, a delta, tasks and `.openspec.yaml` | the first three, in this order, each in a fence longer than any run of tildes in it; no address |
-| parked, with `spec_dir: docs/spectra` | unparked, then shown |
+| parked, with `spec_dir: docs/spectra` | unparked, its `.openspec.yaml` without the address, then shown |
 | parked, and the unpark fails | `stop`, no file |
 | 60000 characters or more | `stop`, no file |
 
@@ -1821,6 +1821,23 @@ Nothing compares the text that was shown with the files that are applied later (
 | discard it | `proposed (change <a new name>)` | in the git directory |
 | see it first | `proposed (change idd-7-x)`, after it was posted | open |
 | none | no plan is posted | open, as it was |
+| not asked: another live session holds the tree lock | no plan is posted | open, as it was |
+
+#### Scenario: the run ends before it posts a plan
+
+- **GIVEN** the open change `idd-7-x`, and an earlier plan, approved, that names it
+- **WHEN** `/idd-plan #7` ends as Aborted because the person chose neither
+- **THEN** the person is told that `/idd-implement #7` would still apply `idd-7-x`
+
+##### Example: what the closing block says
+
+| the newest plan | the change it names | said |
+| --- | --- | --- |
+| `change idd-7-x` | open | `/idd-implement #7` would still apply it |
+| `proposed (change idd-7-x)` | open | no earlier plan names an open change |
+| `change idd-7-old` | not open | the same |
+| `change idd-7-x` | the list of changes cannot be read | whether it is open could not be read |
+| cannot be read | | that it could not be read |
 
 #### Scenario: the open change is discarded
 
@@ -1836,6 +1853,15 @@ Nothing compares the text that was shown with the files that are applied later (
 | staged only | none | the same, and out of the index |
 | committed, with an edit since | one, its removal alone | the same; the edit is kept too |
 | committed, and a hook refuses the commit | none | back where it was, `stop` |
+
+##### Example: when nothing is discarded
+
+| case | answer |
+| --- | --- |
+| a hook makes the directory again and refuses the commit | `stop`; nothing is put into that directory, and the reason names the kept copy |
+| a file staged and then edited, not in HEAD | `stop`, naming the file; nothing moves |
+| a hook that takes longer than the limit of the script's other calls | `ok`: it is waited for, and no `index.lock` is left |
+| another live session holds the tree lock | `stop`; a parked change stays parked |
 
 ---
 ### Requirement: An archive undone before the push can be done again

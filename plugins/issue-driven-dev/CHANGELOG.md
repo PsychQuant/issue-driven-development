@@ -36,8 +36,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   name of that change into the plan, and `idd-implement` applied it after the approval, although nobody had seen its
   proposal and its spec delta. `idd-plan` now stops and asks: discard it and propose anew after the approval, or post its
   proposal, spec delta and tasks on the issue first, so that approving the plan approves them too. No answer changes
-  nothing. A discarded change is kept in the git directory, and when it was committed its removal is a commit of its
-  own. The new `scripts/leftover-change.py` does both. Change `idd-497-open-change-choice`.
+  nothing. A discarded change is kept in the git directory, when it was committed its removal is a commit of its own,
+  and its name is not used again. While another live session holds the tree lock it asks nothing and ends as Aborted: the
+  change may be the one that session is implementing. When a run ends before it posted a plan and an earlier approved
+  one still names the open change, it says that `/idd-implement` would apply it. The new `scripts/leftover-change.py`
+  shows and discards. Change `idd-497-open-change-choice`.
 
 ### Fixed
 

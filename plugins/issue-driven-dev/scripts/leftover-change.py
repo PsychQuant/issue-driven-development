@@ -6,22 +6,30 @@ nobody had seen its proposal and its spec delta. idd-plan now asks which of two 
 does them.
 
 usage:
-  leftover-change.py show    --cwd DIR --issue N --out FILE
-  leftover-change.py discard --cwd DIR --issue N
+  leftover-change.py show    --cwd DIR --issue N --out FILE --session-of PID
+  leftover-change.py discard --cwd DIR --issue N --session-of PID
 
-Which change it is: the one `spec-change.py open-change` names, and no other. A parked change is unparked first.
+Which change it is: the one `spec-change.py open-change` names, and no other. A parked change is unparked first, and
+`spec-change.py scrub-authors` then takes the author's address out of its `.openspec.yaml`, as after every unpark (#611).
 
+--session-of  the caller's $PPID, as for idd-tree-lock.sh: the tree lock of DIR is taken first, and kept. Another live
+          session that holds it may be implementing this very change, so that is a stop. Without a lock that can be
+          written both go on, as idd-implement does.
 show      writes the text of a comment to FILE: every .md file of the change (the proposal, the spec delta, the tasks),
-          each in a code fence that nothing in it can end. Changes nothing else. `.openspec.yaml` is left out, since it
-          holds the author's address.
+          each in a code fence that nothing in it can end. Changes nothing else. `.openspec.yaml` is left out.
 discard   moves the directory of the change to `idd-discarded-changes/<change>-<time>/` in the git directory, where it is no
           longer open and can still be read. When HEAD holds files of it, their removal is committed on the current
-          branch; when that commit fails, the change is put back. Nothing else of the working tree or the index changes.
+          branch, however long the hooks take; when that commit fails, the change is put back. Nothing else of the working
+          tree or the index changes. A staged version of a file that is neither in HEAD nor in the working tree would be
+          lost, so that is a stop. When this script is itself killed during the commit, the change stays in the git
+          directory. `next_name` is a name for the change that comes instead: the `## Spec tasks` comment of a change is
+          posted once per name, so the name of a discarded one is not used again.
 
 stdout — one line of JSON:
   {"status": "ok", "change": NAME, "dir": PATH, "files": […], "out": FILE}               show
-  {"status": "ok", "change": NAME, "kept": PATH, "commit": "<sha>" or "", "branch": …}   discard
-  {"status": "stop", "reason": "…"}   anything else, no open change included; the change is as it was, unparked perhaps
+  {"status": "ok", "change": NAME, "kept": PATH, "commit": "<sha>" or "", "branch": …, "next_name": NAME}   discard
+  {"status": "stop", "reason": "…"}   anything else, no open change included; the change is as it was, unparked perhaps,
+                                      or in the place that the reason names
 Exit: 0 ok · 1 stop · 64 usage.
 """
 import json
@@ -34,7 +42,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LIMIT = 60000        # GitHub takes 65536 characters in a comment
-TIMEOUT = 120
+TIMEOUT = 120        # seconds, for a call that writes nothing; a git that is killed while it writes leaves its index.lock
 SKIP = (".git", ".claude", ".spectra", "node_modules")
 
 
@@ -42,10 +50,10 @@ class Stop(Exception):
     pass
 
 
-def run(cmd, cwd, check=None):
+def run(cmd, cwd, check=None, limit=True):
     """The finished process. check: what to say when it did not end with 0 (None: the caller looks)."""
     try:
-        p = subprocess.run(cmd, cwd=cwd, capture_output=True, timeout=TIMEOUT, env=dict(os.environ, GIT_LITERAL_PATHSPECS="1"))
+        p = subprocess.run(cmd, cwd=cwd, capture_output=True, timeout=TIMEOUT if limit else None, env=dict(os.environ, GIT_LITERAL_PATHSPECS="1"))
     except (OSError, subprocess.SubprocessError) as exc:
         raise Stop(f"{check or cmd[0]}: {exc}")
     if check and p.returncode != 0:
@@ -53,8 +61,8 @@ def run(cmd, cwd, check=None):
     return p
 
 
-def git(top, *args, check=None):
-    return run(["git", "-c", "core.quotePath=false", *args], top, check)
+def git(top, *args, check=None, limit=True):
+    return run(["git", "-c", "core.quotePath=false", *args], top, check, limit)
 
 
 def line(p):
@@ -62,17 +70,34 @@ def line(p):
     return out[:-1] if out.endswith("\n") else out
 
 
-def find(cwd, issue):
-    """(top of the working tree, name of the change, its directory), the change unparked."""
-    if not os.path.isdir(cwd):
-        raise Stop(f"{cwd} is not a directory")
-    top = line(git(cwd, "rev-parse", "--show-toplevel", check="the repository cannot be read"))
-    p = run([sys.executable, os.path.join(HERE, "spec-change.py"), "open-change", "--cwd", top, "--issue", issue], top)
+def answer(verb, cwd, *args):
+    """What spec-change.py answers, or {} when that is no JSON object."""
+    p = run([sys.executable, os.path.join(HERE, "spec-change.py"), verb, "--cwd", cwd, *args], cwd)
     try:
         got = json.loads(p.stdout.decode("utf-8"))
-        status, name = got["status"], got["change"]
-    except (ValueError, KeyError, TypeError):
+    except ValueError:
+        return {}
+    return got if isinstance(got, dict) else {}
+
+
+def lock(cwd, session):
+    p = run(["bash", os.path.join(HERE, "idd-tree-lock.sh"), "acquire", "--repo", cwd, "--session-of", session], cwd)
+    if p.returncode == 3:
+        raise Stop(f"another live session holds the tree lock of {cwd} and may be working on this change")
+    if p.returncode not in (0, 4):   # 4: no lock can be written, or this session cannot be named, and nobody holds it
+        raise Stop(f"the tree lock could not be asked for: {p.stderr.decode('utf-8', 'replace').strip()[:200]}")
+
+
+def find(cwd, issue, session):
+    """(top of the working tree, name of the change, its directory), the tree lock taken and the change unparked."""
+    if not os.path.isdir(cwd):
+        raise Stop(f"{cwd} is not a directory")
+    lock(cwd, session)
+    top = line(git(cwd, "rev-parse", "--show-toplevel", check="the repository cannot be read"))
+    got = answer("open-change", top, "--issue", issue)
+    if "status" not in got or "change" not in got:
         raise Stop("the lookup of the open change gave no answer")
+    status, name = got["status"], got["change"]
     if status == "none":
         raise Stop(f"issue {issue} has no open change")
     if status != "open" or not name:
@@ -82,6 +107,10 @@ def find(cwd, issue):
         if exe is None:
             raise Stop("Spectra's command (spectra or spxa) is not on PATH")
         run([exe, "unpark", name], top, f"`spectra unpark {name}` failed")
+        got = answer("scrub-authors", top)
+        if got.get("status") != "ok":
+            raise Stop(f"{name} was unparked, and the author's address could not be taken out of its .openspec.yaml: "
+                       f"{got.get('reason') or 'no answer'}")
     found = []
     for root, dirs, _ in os.walk(top):
         if os.path.basename(root) == "changes" and name in dirs and not os.path.islink(os.path.join(root, name)):
@@ -124,8 +153,27 @@ def show(top, name, where, out):
     return {"status": "ok", "change": name, "dir": os.path.relpath(where, top), "files": shown, "out": out}
 
 
+def next_name(name, place):
+    """name with the first number that no change in place, the directory of the discarded ones, had."""
+    had = {re.sub(r"-[0-9]{8}T[0-9]{6}Z$", "", d) for d in os.listdir(place)} | {name}
+    numbered = re.match(r"(.+)-[0-9]+$", name)
+    stem = numbered.group(1) if numbered and numbered.group(1) in had else name
+    n = 2
+    while f"{stem}-{n}" in had:
+        n += 1
+    return f"{stem}-{n}"
+
+
 def discard(top, name, where, issue):
     rel = os.path.relpath(where, top)
+    # XY of git status: X is the index against HEAD, Y the working tree against the index; with both, a version is
+    # in the index only
+    entries = git(top, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=no", "--", rel,
+                  check="the state of the change cannot be read").stdout.split(b"\0")
+    staged_only = [os.fsdecode(e[3:]) for e in entries if e and b" " not in e[:2]]
+    if staged_only:
+        raise Stop(f"the staged version of {', '.join(staged_only)} is neither in HEAD nor in the working tree and would "
+                   "be lost; commit it, or stage the file as it is now, and run again")
     in_head = git(top, "ls-tree", "-r", "--name-only", "HEAD", "--", rel).stdout != b""
     in_index = git(top, "ls-files", "--", rel, check="the index cannot be read").stdout != b""
     git_dir = line(git(top, "rev-parse", "--absolute-git-dir", check="the git directory cannot be read"))
@@ -138,25 +186,32 @@ def discard(top, name, where, issue):
     try:
         if in_head:
             git(top, "commit", "-q", "-m", f"chore: discard the unfinished change {name} (#{issue})", "--", rel,
-                check=f"the removal of {rel} could not be committed")
+                check=f"the removal of {rel} could not be committed", limit=False)
             sha = line(git(top, "rev-parse", "HEAD"))
         elif in_index:
-            git(top, "rm", "-r", "-q", "--cached", "--", rel, check=f"{rel} could not be taken out of the index")
-    except Stop:
-        shutil.move(kept, where)
+            git(top, "rm", "-r", "-q", "--cached", "--", rel, check=f"{rel} could not be taken out of the index",
+                limit=False)
+    except Stop as exc:
+        if os.path.lexists(where):   # a move would put the change into the directory that is there now
+            raise Stop(f"{exc}; {rel} is there again, so the change was not put back: it is in {kept}")
+        try:
+            shutil.move(kept, where)
+        except (OSError, shutil.Error) as again:
+            raise Stop(f"{exc}; the change could not be put back ({again}): it is in {kept}")
         raise
     return {"status": "ok", "change": name, "kept": kept, "commit": sha,
-            "branch": line(git(top, "rev-parse", "--abbrev-ref", "HEAD"))}
+            "branch": line(git(top, "rev-parse", "--abbrev-ref", "HEAD")), "next_name": next_name(name, os.path.dirname(kept))}
 
 
 def main(argv):
-    flags = {"show": ("--cwd", "--issue", "--out"), "discard": ("--cwd", "--issue")}.get(argv[0] if argv else "")
+    flags = {"show": ("--cwd", "--issue", "--out", "--session-of"), "discard": ("--cwd", "--issue", "--session-of")}.get(argv[0] if argv else "")
     given = dict(zip(argv[1::2], argv[2::2]))
     if flags is None or len(argv) != 1 + 2 * len(flags) or set(given) != set(flags):
-        sys.stderr.write("usage: leftover-change.py show --cwd DIR --issue N --out FILE | discard --cwd DIR --issue N\n")
+        sys.stderr.write("usage: leftover-change.py show --cwd DIR --issue N --out FILE --session-of PID"
+                         " | discard --cwd DIR --issue N --session-of PID\n")
         return 64
     try:
-        top, name, where = find(given["--cwd"], given["--issue"])
+        top, name, where = find(given["--cwd"], given["--issue"], given["--session-of"])
         got = show(top, name, where, given["--out"]) if argv[0] == "show" else discard(top, name, where, given["--issue"])
     except (Stop, OSError, shutil.Error) as exc:
         print(json.dumps({"status": "stop", "reason": str(exc)}, ensure_ascii=False))

@@ -176,6 +176,8 @@ Case A 落地時會用的 harness primitive：**`Agent(isolation:"worktree")`** 
 
 **PR mode 的 `/idd-all` 在建 branch 之前就要鎖（#842）**：`idd-implement` 才要的話，別的 session 的資料夾已經被換了 branch。Step 0.5 呼叫 `scripts/claim-tree.sh`，別的 session 持有鎖時整個 run 從第一步起就在這張 issue 的 clone 裡，`idd-implement` Step 0.4 隨後拿到的是 clone 的鎖。結束碼見該 script 的開頭。
 
+**`/idd-plan` 遇到開著的 change 時，問人之前也要鎖（#497）**：那個 change 可能是別的 session 正在實作的。別的 session 持有鎖時它以 Aborted 結束，不移進 clone：開著的 change 在這個工作樹裡，clone 裡沒有。`scripts/leftover-change.py` 動手之前自己再要一次。
+
 **Lock 契約**（`scripts/idd-tree-lock.sh`）：
 
 - Lock = 檔案 `.claude/.idd/tree-lock`（`set -C` atomic），記錄 holder / pid / heartbeat / epoch / pid_start 或 start（pid 的啟動時間：Linux 是 `start=proc:<boot id>:<tick 數>`，其他平台是 `ps` 印的 `pid_start`，#540、#612）；透過 common Git directory 的 `info/exclude` 排除，不改 tracked `.gitignore`。
