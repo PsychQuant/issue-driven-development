@@ -1590,6 +1590,8 @@ refute_grep "#336: … with control characters removed" $'\033' "$(idd_blocking_
 # The reader did not get stricter: the frozen corpus above pins its 55 verdicts; this is the shape the decision is about.
 assert_eq "#336: the reader still reads an annotated placeholder that is already there as empty" "" "$(idd_blocking_section $'### Blocking\n- (none — closed)\n')"
 assert_eq "#336: … and the written form with its explanation" "" "$(idd_blocking_section $'### Blocking\n- (none)\n  PR merged, waiting for nobody\n')"
+assert_output_grep "reference: ... and says what the unchanged reader still reads as empty (#336)" 'a value such as `- (none — …)` therefore still reads as empty' "$REF"
+refute_output_grep "reference: ... and claims no direction that the reader does not have (#336)" 'On doubt the direction is to withhold.' "$REF"
 assert_output_grep "reference: the decision on ### Blocking is recorded (#336)" 'The producer contract (#336' "$REF"
 assert_output_grep "reference: … with the rejected alternative" 'Rejected: model judgement' "$REF"
 refute_output_grep "reference: the question is no longer open" 'Whether this field should be regex-read at all' "$REF"
