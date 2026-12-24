@@ -82,7 +82,8 @@ Subcommands
         Abort duty: remove this issue's run-state and result files and the gate's answer
         file (#603, #639, through invalidate_gate_answer; also when the other two are kept).
         (init does the same for the run it records.) With --finish yes it also clears the unattended marker
-        (lib/unattended-state.sh; --run-id R: only the record of that run, else exit 4), under the same locks: the whole clean-up of an issue
+        (lib/unattended-state.sh; --run-id R: only the record of that run, else exit 4; 4 as well when another run made
+        the state folder since the first look), under the same locks: the whole clean-up of an issue
         in one command, which rest mode uses, and Phase 6 of a run that names its issue (#620): with --keep-stopped yes the
         run and the result of a run that stopped without a merge stay (stopped_to_resume). In the directory of an issue that a rest
         run made, K must be the token of that run, and a token given where that run can
@@ -1098,6 +1099,9 @@ def cmd_reset(argv):
                 while not os.path.exists(os.environ["IDD_RESET_PAUSE"] + ".go"):
                     time.sleep(0.05)
             if finish and not paths:   # #620: no state folder, but the marker can be in the git directory (#404)
+                if os.path.isdir(state_dir(cwd)):   # there now: another run made it, and what is in it is that run's
+                    print(f"close-stage: another /idd-all made the state folder of {cwd} meanwhile — nothing is removed", file=sys.stderr)
+                    return 4
                 clear_marker(cwd)
             if not paths:
                 if kept:

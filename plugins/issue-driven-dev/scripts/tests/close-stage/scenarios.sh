@@ -723,11 +723,32 @@ assert_eq "Phase 6 after a person removed the record: the marker goes" "0 " "$RC
 new_scenario p6-gitdir; echo '{"by": "x"}' > "$C/.git/idd-unattended.json"; keep_reset --finish yes --keep-stopped yes
 assert_eq "Phase 6 where .claude could not be written (#404): the marker in the git directory goes, and no state folder is made" "0 no no" \
   "$RC $([ -e "$C/.git/idd-unattended.json" ] && echo yes || echo no) $([ -e "$C/.claude/.idd/state" ] && echo yes || echo no)"
+for how in with without; do   # another /idd-all makes the state folder, its run and its marker after the first look (#620)
+  new_scenario "p6-gitdir-$how"; P="$S/pause"; ID=(); [ "$how" = without ] || ID=(--run-id fedcba9876543210)
+  IDD_RESET_PAUSE="$P" python3 "$CS" reset --cwd "$C" --issue $N ${ID[@]+"${ID[@]}"} --finish yes --keep-stopped yes 2> "$S/err" & RP=$!
+  wait_for "$P.checked"; init_state PR; echo '{"by": "other"}' > "$C/.claude/.idd/state/unattended.json"
+  : > "$P.go"; wait "$RP"; RC=$?
+  assert_eq "Phase 6, no state folder at first, $how a run id: the run and the marker another /idd-all put there meanwhile stay" \
+    "4 idd-all-run-7.json unattended.json " "$RC $(left)"
+  assert_grep "… and it says so ($how)" "nothing is removed" "$(cat "$S/err")"
+done
 SKILL_ALL="$HERE/../../../skills/idd-all/SKILL.md"
 assert_eq "skill: Phase 6 names that command once, with the run id" 1 \
   "$(grep -c '^\*\*清理\*\*.*close-stage.py" reset --cwd "$CWD" --issue "$N" --run-id <Step 0.7 印出的 run_id> --finish yes --keep-stopped yes' "$SKILL_ALL")"
 assert_eq "skill: and the resets of Phase 6 are that one and the one of a rest run, with its token" "--rest-token,--run-id," \
   "$(awk '/^### Phase 6/{f=1} /^## /{f=0} f' "$SKILL_ALL" | grep -o 'reset --cwd "$CWD" --issue "$N" --[a-z-]*' | sed 's/.* //' | LC_ALL=C sort | tr '\n' ',')"
+# spectra-scenario: idd-pr-hitl-modes / A run stops before it has a record / the clean-up of a run that never reached Step 0.7
+pr_scenario p6-no-record; SKILL_ALL="$HERE/../../../skills/idd-all/SKILL.md"; CLEAN_P6=$(grep '^\*\*清理\*\*' "$SKILL_ALL")
+echo '{"by": "idd-all"}' > "$C/.claude/.idd/state/unattended.json"; echo '{}' > "$C/.claude/.idd/state/idd-all-gate-7.json"
+EARLY=$(printf '%s\n' "$CLEAN_P6" | sed -n 's/.*還沒跑到 Step 0\.7 就停下的 run[^`]*`blocked`[^`]*`reset`[^`]*`→ Working in: not settled`[^`]*`\([^`]*\)`.*/\1/p')
+CWD="$C" CLAUDE_PLUGIN_ROOT="$HERE/../../.." bash -c "${EARLY:-exit 9}"; RC=$?
+assert_eq "skill: a run that stopped before Step 0.7 clears its marker, and leaves the files of the other run of the issue" \
+  "0 idd-all-gate-7.json idd-all-run-7.json " "$RC $(left)"
+assert_grep "skill: it leaves --run-id out only when Step 0.7 ran and printed none" '只有 Step 0.7 跑過而沒有印出 `run_id` 時才不帶 `--run-id`' "$CLEAN_P6"
+assert_grep "skill: the abort duty calls no reset for such a run either" '還沒跑到 Step 0.7 的 run 不跑這一項' \
+  "$(grep -F -- '- `close-stage.py reset --cwd "$CWD" --issue "$N"`' "$SKILL_ALL")"
+assert_eq "skill: Phase 6 clears the marker by itself for such a run only, not for a meeting run" 0 \
+  "$(awk '/^### Phase 6/{f=1} /^## /{f=0} f' "$SKILL_ALL" | grep -v '^\*\*清理\*\*' | grep -c 'clear_unattended "\$CWD"')"
 pr_scenario keep-stopped-bad; keep_reset --keep-stopped no; assert_exit "--keep-stopped takes yes only" 64 "$RC"
 retry_stage --retry no; assert_exit "--retry takes yes only" 64 "$RC"
 # spec-example: idd-pr-hitl-modes / how long the close stage waits for remote checks

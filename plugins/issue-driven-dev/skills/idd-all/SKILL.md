@@ -2500,7 +2500,7 @@ Phase 2 走 meeting 列的 run 不印 Run report 樣板——那些樣板宣稱�
         unattended → see Action items (an attended /idd-plan, or /idd-close)
 ```
 
-報告由模型照實填寫(Plan 填 `/idd-plan` 貼出的 Meeting Plan comment URL,unattended 時用預設文字)。之後照常附上「Phase 6 Action items surface」那一節的 Action items。**順序:先跑 Action items 區塊,再清理**——INTERACTION 遺失時,那個區塊要靠 unattended state file 回推,清掉之後就讀不到(r6 #8、#11)。meeting report 印出後同樣 `clear_unattended "$CWD"`(#123)，PR path 再跑 `bash "${CLAUDE_PLUGIN_ROOT}/scripts/idd-tree-lock.sh" release --repo "$CWD" --session-of "$PPID"`(meeting 不經過 `idd-close`，#842)——跳過 Run report 樣板不代表跳過這個清理(verify r2 #9)。rest mode 不在這裡清：這一張的標記由 `## Rest mode` 第 5 步的 `reset --finish yes` 清掉，meeting 也一樣，不另外 `clear_unattended`。
+報告由模型照實填寫(Plan 填 `/idd-plan` 貼出的 Meeting Plan comment URL,unattended 時用預設文字)。之後照常附上「Phase 6 Action items surface」那一節的 Action items。**順序:先跑 Action items 區塊,再清理**——INTERACTION 遺失時,那個區塊要靠 unattended state file 回推,清掉之後就讀不到(r6 #8、#11)。meeting report 印出後同樣跑下面〈清理〉的那一個指令(#123、#620；帶這次 run 的 `run_id`，標記由它清，run-state 照它的規則留到下一次 `/idd-all #N`)，不另外 `clear_unattended`；PR path 再跑 `bash "${CLAUDE_PLUGIN_ROOT}/scripts/idd-tree-lock.sh" release --repo "$CWD" --session-of "$PPID"`(meeting 不經過 `idd-close`，#842)——跳過 Run report 樣板不代表跳過這個清理(verify r2 #9)。rest mode 不在這裡清：這一張的標記由 `## Rest mode` 第 5 步的 `reset --finish yes` 清掉，meeting 也一樣，不另外 `clear_unattended`。
 
 #### 遠端 CI 紅燈（#465）
 
@@ -2559,7 +2559,7 @@ Undo:                                                   (only when something was
 
 這行 `Next:` 是 Phase 6 要人接手的地方；merge 與 close 都完成、又不是 Spectra tier 時沒有 `Next:`。PR 已經合併而 `/idd-close` 停下、5c.4 又刪了本機的 branch 時，`Next:` 照 `branch_cleanup` 的 `now_on` 與 `default_updated` 寫：clone 在預設 branch 上而 `default_updated` 是 `true` 時，寫明 clone 已經在預設 branch，之後的 `/idd-close #N` 讀到的是那裡的 squash commit；不是這樣時（快轉沒成功、clone 不在任何 branch 上，或在別的 branch 上），先給 `git -C ${CWD} checkout --no-overwrite-ignore ${DEFAULT} && git -C ${CWD} fetch origin && git -C ${CWD} merge --ff-only --no-overwrite-ignore origin/${DEFAULT}`，再給 `/idd-close #N`；本機的預設 branch 與 `origin` 分岔時這一步會失敗，`Next:` 寫明那些是這次 run 以外的本機 commit，要先由人處理。兩種情況都寫明這次 run 的 commit 在 PR 的 head（`git log <verified sha>`）。
 
-**清理**：指名 issue 的 run 在下面 Cleanup 那一步，用一個指令 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" reset --cwd "$CWD" --issue "$N" --run-id <Step 0.7 印出的 run_id> --finish yes --keep-stopped yes`（#620；Step 0.7 沒有印出 `run_id` 時不帶 `--run-id`）刪掉 `$CWD/.claude/.idd/state/idd-all-run-$N.json`、`idd-all-result-$N.json` 與 Phase 4 gate 區塊寫的 `idd-all-gate-$N.json`（#603、#639），並清掉 unattended 標記，下一次 run 不會讀到這次的值。停下而沒有 merge 或 push 的 run（不帶 `--review`、`--in-chain`），`--keep-stopped` 讓前兩個檔留著，close stage 可以再跑（#517）；gate 的那個檔照刪。以 4 結束時，那裡的紀錄是另一個 `/idd-all` 的（它取代了這次 run）：什麼都沒刪，標記也是它的，不要用別的方式再清一次。rest mode 不在這裡 reset：改在下面 Cleanup 那一步，用一個指令 `reset --cwd "$CWD" --issue "$N" --rest-token "$TOKEN" --finish yes` 刪掉這三個檔並清掉 unattended 標記（它拿著 run 的鎖、先查 token）。以 4 結束時，這一張已經是另一個 session 的：什麼都不刪，這一次的呼叫就此結束。
+**清理**：指名 issue 的 run 在下面 Cleanup 那一步，用一個指令 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" reset --cwd "$CWD" --issue "$N" --run-id <Step 0.7 印出的 run_id> --finish yes --keep-stopped yes`（#620）刪掉 `$CWD/.claude/.idd/state/idd-all-run-$N.json`、`idd-all-result-$N.json` 與 Phase 4 gate 區塊寫的 `idd-all-gate-$N.json`（#603、#639），並清掉 unattended 標記，下一次 run 不會讀到這次的值。停下而沒有 merge 或 push 的 run（不帶 `--review`、`--in-chain`），`--keep-stopped` 讓前兩個檔留著，close stage 可以再跑（#517）；gate 的那個檔照刪。以 4 結束時，那裡的紀錄是另一個 `/idd-all` 的（它取代了這次 run）：什麼都沒刪，標記也是它的，不要用別的方式再清一次。只有 Step 0.7 跑過而沒有印出 `run_id` 時才不帶 `--run-id`（`init` 失敗，或那個區塊以 10 結束、由這次呼叫替先前的 run 結案）。還沒跑到 Step 0.7 就停下的 run（例如 Step 0.5.1 的 `blocked`）沒有自己的紀錄，那張 issue 的檔是別的 run 的，所以不呼叫 `reset`；它在 Step 0.5 寫過標記時（unattended，而且那個區塊印的不是 `→ Working in: not settled`）只跑 `. "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh" && clear_unattended "$CWD"`，沒有寫過就什麼都不清。rest mode 不在這裡 reset：改在下面 Cleanup 那一步，用一個指令 `reset --cwd "$CWD" --issue "$N" --rest-token "$TOKEN" --finish yes` 刪掉這三個檔並清掉 unattended 標記（它拿著 run 的鎖、先查 token）。以 4 結束時，這一張已經是另一個 session 的：什麼都不刪，這一次的呼叫就此結束。
 
 #### `--review` report
 
@@ -2600,7 +2600,7 @@ Next: review last ${COMMIT_COUNT} commits (git log -${COMMIT_COUNT}), then run /
 
 **Not sent（#483）**：清理之前印出 `. "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh" && list_not_sent "$CWD"` 的每一行（無人值守時因為要先問人而沒送出的貼文，`references/unattended-contract.md`〈Not sent〉）；沒有就不印。
 
-**Cleanup（#123）**：terminal report 與下一節的 Action items 都印出後，才跑上面〈清理〉的那一個指令（rest mode 是它自己的那一個），不另外 `clear_unattended` — unattended flag 的生命週期 = 本次 orchestration。Action items 區塊在 INTERACTION 遺失時要靠這個 state file 回推，所以不能先清（#383 verify r6 #8、#11）。
+**Cleanup（#123）**：terminal report 與下一節的 Action items 都印出後，才跑上面〈清理〉的那一個指令（rest mode 是它自己的那一個；還沒跑到 Step 0.7 的 run 只清標記），不另外 `clear_unattended` — unattended flag 的生命週期 = 本次 orchestration。Action items 區塊在 INTERACTION 遺失時要靠這個 state file 回推，所以不能先清（#383 verify r6 #8、#11）。
 
 **STOP**。Phase 6 之後 idd-all 不再做任何事：merge 與 close 已在 Phase 5c 做完或停下並寫明原因。`--review` 是 **orchestrator-scope** opt-in：它讓 run 停在 verified，不做 merge 與 close，Phase 6 改用「awaiting human acceptance」措辭（per #108 DA3: orchestrator-scope qualifier matters — humans/CI downstream may react to the changed text differently）。
 
@@ -2758,7 +2758,7 @@ fi
 
 abort 時:
 - `clear_unattended "$CWD"`（#123 — 絕不留 stale unattended flag 誤導下一個 attended session；只用在指名 issue 的 run，rest mode 改用下面第三項）
-- `close-stage.py reset --cwd "$CWD" --issue "$N"`（#392 — 不留這次 run 的 run-state 給下一次 run 讀；只用在指名 issue 的 run，rest mode 改用下一項帶 `--rest-token` 的指令）
+- `close-stage.py reset --cwd "$CWD" --issue "$N"`（#392 — 不留這次 run 的 run-state 給下一次 run 讀；只用在指名 issue 的 run，rest mode 改用下一項帶 `--rest-token` 的指令；還沒跑到 Step 0.7 的 run 不跑這一項：它沒有自己的紀錄，那裡的檔是別的 run 的，#620）
 - rest mode 不做上面兩項，改用一個指令 `close-stage.py reset --cwd "$CWD" --issue "$N" --rest-token "$TOKEN" --finish yes`：它拿著 run 的鎖、先查 token，再刪 run-state、結果檔、gate 的答案檔並清掉標記；以 4 結束時什麼都沒刪（標記也還在），這一次的呼叫就此結束
 - 例外（#602 r2）：`stop_replaced`（gate 或 `next` 帶 `replaced: true`）不跑上面的清理。那時 run-state 與 unattended 旗標屬於取代它的那一次 run，刪掉會讓那一次 run 也停下；只回報 `Stopped:` 與原因。Phase 6 的〈清理〉照跑：它帶這次 run 的 `run_id`，紀錄是取代者的就以 4 結束、什麼都不刪；紀錄已經不在（例如有人手動 `reset`）時只清標記（#620）
 - 雲端 session（#416）：清理之前先跑 Phase 4〈雲端保留 commit〉的那一步（停下的區塊已經自己呼叫過時不必再跑），把它印的那一行寫進回報

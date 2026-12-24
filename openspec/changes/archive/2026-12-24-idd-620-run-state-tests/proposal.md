@@ -14,7 +14,7 @@
 
 ## Proposed Solution
 
-- `reset` 可以同時給 `--finish yes` 與 `--keep-stopped yes`。Phase 6 改成一個指令，帶 Step 0.7 印出的 `run_id`：紀錄是別的 run 的就以 4 結束、什麼都不刪。
+- `reset` 可以同時給 `--finish yes` 與 `--keep-stopped yes`。Phase 6 改成一個指令，帶 Step 0.7 印出的 `run_id`：紀錄是別的 run 的就以 4 結束、什麼都不刪。meeting run 用同一個指令；還沒跑到 Step 0.7 的 run 沒有紀錄，只清自己寫的標記。
 - 等鎖的測試由另一個程序拿著鎖，等到被測的程式要鎖了才放，看的是先後順序。同一個工具也用來測「比對要在拿到鎖之後做」。
 - `init` 建不了 state 資料夾時也以 3 結束，並說明原因。
 - 補上紀錄被刪掉、有停止模式時漏記一輪的測試。
@@ -24,7 +24,7 @@
 - 少記一輪就不自動合併（第 7、8 列）：照舊，輪數上限無法證明有守住時，停在安全的一邊。
 - issue 的鎖不設時限（第 13 列）：照舊，拿著鎖的人只讀寫本機的檔，程序結束鎖就放掉。
 - 第 9 列已經由 #564 做掉。
-- meeting run 與 abort 的清理不變。
+- 有紀錄的 run 在 abort 時的清理不變。
 
 ## Success Criteria
 

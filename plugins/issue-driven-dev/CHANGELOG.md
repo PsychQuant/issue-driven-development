@@ -43,9 +43,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   over, the first run still removed that run's state and the unattended marker once it had printed its report, and the
   other run then stopped at verified. Phase 6 now cleans up with one command that carries the run id of Step 0.7:
   `close-stage.py reset --run-id … --finish yes --keep-stopped yes`, two options that can now be given together. It
-  exits 4 and removes nothing when the record is another run's. `init` exits 3 with a reason, not with a traceback, when
-  it cannot make its state folder. The tests of the lock of an issue go by the order of what happens, not by seconds,
-  and cover the second looks under that lock. Change `idd-620-run-state-tests`.
+  exits 4 and removes nothing when the record is another run's, or when another run makes the state folder meanwhile. A
+  meeting run cleans up with the same command. A run that stops before Step 0.7 has no record of its own: it clears only
+  the marker it wrote, and leaves the files of that issue to the run they belong to. `init` exits 3 with a reason, not
+  with a traceback, when it cannot make its state folder. The tests of the lock of an issue go by the order of what
+  happens, not by seconds, and cover the second looks under that lock. Change `idd-620-run-state-tests`.
 - **The error paths of the gate's answer file, and what is left of it after a run (#639).** When the gate cannot look at
   the name of its answer file it no longer takes that for "nothing there": before the move it writes nothing, and after
   the move it removes what is at the name, or names it, and the warning gives the cause of the failed look.

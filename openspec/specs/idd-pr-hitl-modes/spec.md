@@ -2106,7 +2106,9 @@ tests:
 
 `close-stage.py reset` with `--run-id` SHALL remove the run state of the issue only when the record carries that run id, looked at again under the lock that the removal holds; another run's record SHALL stay, with exit 4 and a message that says whose it is. Without a record there is nothing to remove, and it exits 0. The clean-up of a run that `idd-verify` ended at the probe SHALL pass its own run id with `--finish yes`, so that the record and the unattended marker go in one command under that lock, and on exit 4 neither is removed.
 
-The clean-up of Phase 6 of a run that names its issue SHALL be one command as well (#620): `reset` with the run id that Step 0.7 printed, `--finish yes` and `--keep-stopped yes`, after the report and the Action items. The two options SHALL be allowed together: the gate's answer and the unattended marker go, and the run state and the result of a run that stopped without a merge or a push stay. A run that another one replaced therefore removes nothing of that other run, the marker included; when the record is gone (a person ran `reset`), the marker goes. Where the state folder does not exist, `reset --finish yes` SHALL still clear a marker that is in the git directory, and SHALL make no state folder.
+The clean-up of Phase 6 of a run that names its issue SHALL be one command as well (#620): `reset` with the run id that Step 0.7 printed, `--finish yes` and `--keep-stopped yes`, after the report and the Action items. The two options SHALL be allowed together: the gate's answer and the unattended marker go, and the run state and the result of a run that stopped without a merge or a push stay. A run that another one replaced therefore removes nothing of that other run, the marker included; when the record is gone (a person ran `reset`), the marker goes. Where the state folder does not exist, `reset --finish yes` SHALL still clear a marker that is in the git directory, and SHALL make no state folder; when the folder is there by the time the marker would go, another run made it, and `reset` SHALL remove nothing and exit 4.
+
+A meeting run SHALL clean up with that same command. The run id SHALL be left out only when Step 0.7 ran and printed none. A run that stops before Step 0.7 (Step 0.5.1 found existing work, for one) has no record, and the files of that issue are another run's: it SHALL NOT call `reset`, in Phase 6 or as an abort duty, and SHALL clear the marker with `clear_unattended` only when it wrote one in Step 0.5.
 
 #### Scenario: Another run took the issue over
 
@@ -2137,10 +2139,22 @@ The clean-up of Phase 6 of a run that names its issue SHALL be one command as we
 | replaced by another `/idd-all` | 4 | those of the other run stay | stay |
 | its record removed by a person | 0 | none | removed |
 | no state folder, the marker in the git directory | 0 | none | removed, and no state folder is made |
+| no state folder at the first look, and another `/idd-all` makes one with its run and its marker before the marker goes | 4 | those of the other run stay | the marker of the other run stays |
 
-- **GIVEN** a clone in the state of the row, with a marker and, where there is a state folder, a gate's answer
-- **WHEN** the clean-up runs with the run id that Step 0.7 printed (in the last row no run id was printed, and none is given)
+- **GIVEN** a clone in the state of the row, with a marker and, where there is a state folder at the start, a gate's answer
+- **WHEN** the clean-up runs with the run id that Step 0.7 printed (in the row before the last no run id was printed, and none is given; in the last row either way)
 - **THEN** the outcome is that of the row
+
+#### Scenario: A run stops before it has a record
+
+- **WHEN** a run that names issue 7 stops before Step 0.7
+- **THEN** it removes no run state, result or gate's answer of that issue, and leaves no marker of its own
+
+##### Example: the clean-up of a run that never reached Step 0.7
+
+- **GIVEN** the run state and the gate's answer that another run of issue 7 left in the state folder, and the marker that this run wrote in Step 0.5
+- **WHEN** the command runs that the clean-up of Phase 6 gives for a run that stopped before Step 0.7
+- **THEN** the marker is gone, and the run state and the gate's answer are as they were
 
 
 <!-- @trace
