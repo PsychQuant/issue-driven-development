@@ -39,6 +39,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `branch_cleanup` without the lock; it now reads and writes the result under it, and keeps a branch whose deletion it
   could not record. The reader of the premise score also skips HTML comments, which GitHub does not draw: a score that
   stood only in a comment let a rest run implement and merge the issue. Change `idd-761-second-looks`.
+- **The clean-up of Phase 6 removes only what belongs to its own run (#620).** When another `/idd-all` took the issue
+  over, the first run still removed that run's state and the unattended marker once it had printed its report, and the
+  other run then stopped at verified. Phase 6 now cleans up with one command that carries the run id of Step 0.7:
+  `close-stage.py reset --run-id … --finish yes --keep-stopped yes`, two options that can now be given together. It
+  exits 4 and removes nothing when the record is another run's. `init` exits 3 with a reason, not with a traceback, when
+  it cannot make its state folder. The tests of the lock of an issue go by the order of what happens, not by seconds,
+  and cover the second looks under that lock. Change `idd-620-run-state-tests`.
 - **`idd-close` no longer takes "the existing tests did not have to change" for a claim of test work (#874).** An issue
   that changed only text was merged by `/idd-all` and then left open. `scripts/test-claims.py` now decides which ticked
   items claim test work: an item that says only that the existing tests ran, passed or did not change is no claim, a

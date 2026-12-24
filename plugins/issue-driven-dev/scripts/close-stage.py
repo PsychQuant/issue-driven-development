@@ -78,12 +78,13 @@ Subcommands
         it writes the unattended marker of a run.
   gate and next take --rest-token K as well: for an issue of a rest run they write the round record and the
         fix answer only with the token of that run (without it gate is unparseable and next answers stop).
-  reset --cwd C --issue N [--rest-token K] [--finish yes | --keep-stopped yes]
+  reset --cwd C --issue N [--rest-token K] [--run-id R] [--finish yes] [--keep-stopped yes]
         Abort duty: remove this issue's run-state and result files. (init does the
         same for the run it records.) With --finish yes it also removes the gate's answer
         file (#603, through invalidate_gate_answer) and clears the unattended marker
         (lib/unattended-state.sh; --run-id R: only the record of that run, else exit 4), under the same locks: the whole clean-up of an issue
-        in one command, which rest mode uses. In the directory of an issue that a rest
+        in one command, which rest mode uses, and Phase 6 of a run that names its issue (#620): with --keep-stopped yes the
+        run and the result of a run that stopped without a merge stay (stopped_to_resume). In the directory of an issue that a rest
         run made, K must be the token of that run, and a token given where that run can
         no longer be found is refused too (exit 4 otherwise: nothing is removed). run likewise writes nothing for such an issue without that token. Every write for an issue of a
         rest run (init's record, run's removal and its result, reset's removals) is made holding the lock of that run,
@@ -449,7 +450,9 @@ def lock_path(cwd, n):
 def state_lock(cwd, n):
     """One exclusive lock per issue around every write of its run state (#602): init, the gate's round record and
     next's fix answer. A lock held on an open file is released when the process ends, even on a crash; the file's
-    existence is never the lock. O_NOFOLLOW: a planted symlink is not followed."""
+    existence is never the lock. O_NOFOLLOW: a planted symlink is not followed. It waits without a limit, on purpose
+    (#620): who holds it only reads and writes files of this machine and asks nobody, and a writer that gave up would
+    leave a round unrecorded, which stops the merge of the run."""
     path = lock_path(cwd, n)
     make_state_dir(cwd)
     fd = os.open(path, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
@@ -804,8 +807,8 @@ def write_record(a, cwd, root):
         code, line = codexprobe.probe(a["--codex-call"], "", codexprobe.SECONDS)
         state["cross_model_quota"] = code == codexprobe.QUOTA
         print(line)
-    make_state_dir(cwd)
     try:
+        make_state_dir(cwd)   # inside: a folder that cannot be made is a run state that was not written (#620)
         with state_lock(cwd, a["--issue"]):
             write_state(cwd, a["--issue"], state)
     except (Stop, OSError) as exc:
@@ -1055,9 +1058,8 @@ def cmd_reset(argv):
     a = parse(argv, {"--cwd": "value", "--issue": "value", "--rest-token": "value", "--finish": "value",
                      "--keep-stopped": "value", "--run-id": "value"})
     if a is None or not a.get("--cwd") or not os.path.isdir(a["--cwd"]) or not re.match(r"^[0-9]+$", a.get("--issue", "")) \
-            or a.get("--finish", "yes") != "yes" or a.get("--keep-stopped", "yes") != "yes" \
-            or ("--finish" in a and "--keep-stopped" in a):
-        return usage("reset needs --cwd <dir> --issue <digits> [--rest-token K] [--finish yes | --keep-stopped yes]")
+            or a.get("--finish", "yes") != "yes" or a.get("--keep-stopped", "yes") != "yes":
+        return usage("reset needs --cwd <dir> --issue <digits> [--rest-token K] [--run-id R] [--finish yes] [--keep-stopped yes]")
     finish = "--finish" in a   # also the gate's answer and the unattended marker: the whole clean-up of the issue, in one command
     cwd, n = os.path.realpath(a["--cwd"]), int(a["--issue"])
     root = rest_root_of(cwd, n)
@@ -1079,6 +1081,8 @@ def cmd_reset(argv):
                 open(os.environ["IDD_RESET_PAUSE"] + ".checked", "w").close()
                 while not os.path.exists(os.environ["IDD_RESET_PAUSE"] + ".go"):
                     time.sleep(0.05)
+            if finish and not paths:   # #620: no state folder, but the marker can be in the git directory (#404)
+                clear_marker(cwd)
             if not paths:
                 if kept:
                     print(kept, file=sys.stderr)
@@ -1641,8 +1645,10 @@ def cmd_next(argv):
 
 def ledger_check(gate, rounds):
     """#602 r2: every verify report of this run is a round of the record. One that is not is a round the gate could
-    not record, so the record undercounts the rounds: such a run is not merged, with or without a stop mode. Run
-    after the checks on the newest report, which name the more specific cause."""
+    not record, so the record undercounts the rounds: such a run is not merged, with or without a stop mode, also
+    when only one read of the gate failed and a later one passed (#620: the limit of rounds cannot be shown to have
+    held; a person merges, or runs the command again). Run after the checks on the newest report, which name the more
+    specific cause."""
     ids = gate.get("reports_since")
     if not isinstance(ids, list):
         raise Stop("guardrail 1 (verify rounds) — the gate did not list this run's verify reports")
