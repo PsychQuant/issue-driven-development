@@ -149,7 +149,10 @@ for doc in references/spec-wrapper.md skills/idd-implement/SKILL.md; do
 done
 STEP2="$(sed -n '/^### Step 2: /,/^### Step 2.5: /p' "$PLAN")"
 at() { printf '%s\n' "$STEP2" | grep -nF -- "$1" | sed -n '1s/:.*//p'; }
+assert_true "the direction is judged before the open change is asked about (#443): a run that ends there touches no change" \
+  "[ '$(at '**方向在哪裡定案（#443')' -lt '$(at '**開著的 change 先問（#497）**')' ] && [ '$(at 'DIAG_URL=$(gh api')' -lt '$(at 'leftover-change.py" discard')' ]"
 assert_true "… and the tree lock is asked for before the question" "[ '$(at 'idd-tree-lock.sh" acquire')' -lt '$(at '用 AskUserQuestion 問一次')' ]"
+refute_grep "no plan of this run is not the same as no plan" '還沒有貼 plan，所以不貼' "$STEP2"
 assert_grep "every Aborted of Step 2 ends with the closing block" "Step 2 裡以 Aborted 結束的每一處都跑這一段" "$ASK"
 ALLP="$(grep -F '沒做完就回來（#500）' "$PLUGIN/skills/idd-all/SKILL.md")"
 assert_grep "idd-all ends at every Aborted of /idd-plan, not only at one in plan mode" '回報 Aborted，不論原因' "$ALLP"

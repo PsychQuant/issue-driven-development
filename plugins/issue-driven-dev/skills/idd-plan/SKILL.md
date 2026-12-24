@@ -158,6 +158,27 @@ printf 'raw<<<\n'; printf '%s\n%s\n' "${COMPLEXITY_ERR:-}" "${BLOCK_LINE:-}" | s
 
 依 Strategy 起草詳細的 Implementation Plan。**比 idd-implement Step 2 的 plan 更詳盡**，因為這份 plan 是要過 user 在 plan mode UI 審查的，是 deliberation tier 的核心 artifact。
 
+**方向在哪裡定案（#443，非 meeting）**：superpowers 要求進 plan mode 之前先 brainstorm，已經做過就不必。IDD 的 Diagnosis 就是做這件事的地方，所以 Implementation Plan 要有剛好一行 `Brainstorm:` 記下來，貼留言時就寫好，在 `EnterPlanMode` 之前。這一步在下面的查詢與〈開著的 change 先問〉之前做：方向未定時這次 run 就結束，不能先問人、先丟掉或先貼出 change。先判斷是哪一種（封閉列舉，不得依性質相似類推第四種）：
+
+| 最新受信任的 Diagnosis | 做什麼 |
+|---|---|
+| 方向有過選擇，已經在 Diagnosis 選定（Strategy 或 Decisions 寫明選哪一個） | 寫 `Brainstorm: 方向已在 Diagnosis 定案（<連結>）`，連結用下面的區塊印的 |
+| 沒有方向要選，例如只有一種合理的做法 | 寫 `Brainstorm: 不需要（<理由>）` |
+| 還有沒回答的問題，答案會改變要做什麼（範圍、使用者看到的行為） | 方向未定：不貼 plan、不進 plan mode，印 `→ idd-plan: Aborted: the direction is not decided in the Diagnosis; run /idd-diagnose #<N>` 並列出那些問題，以 Aborted 結束，照下面〈還沒貼 plan 就 Aborted〉收尾（`/idd-all` 也停在這裡）。`/idd-diagnose` 照它現有的方式問清楚、寫進新的 Diagnosis，再重跑本 skill |
+
+實作方式的取捨（用哪個 helper、先改哪個檔）不是方向未定，照舊在下面的 `### Decision Points` 選定。
+
+```bash
+NUMBER='<N>'; GITHUB_REPO='<OWNER/REPO>'
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" repo="$GITHUB_REPO" || exit 1
+# the same choice as Step 1 (scripts/latest-diagnosis.py); the address goes last in each body, so it comes out last
+DIAG_URL=$(gh api "repos/$GITHUB_REPO/issues/$NUMBER/comments" --paginate --jq '[.[] | {body: ((.body // "") + "\n\n" + .html_url), author_association, login: .user.login}]' \
+  | python3 "${CLAUDE_PLUGIN_ROOT}/scripts/latest-diagnosis.py" | tail -n 1)
+case "$DIAG_URL" in https://*"#issuecomment-"*) echo "→ Diagnosis: $DIAG_URL" ;; *) echo "✗ idd-plan: the address of the Diagnosis could not be read; stopping" >&2 ;; esac
+```
+
+印 `✗ idd-plan:` 就以 Aborted 結束，照下面〈還沒貼 plan 就 Aborted〉收尾，不寫沒有連結的定案行。
+
 > **code issue 先寫規格（#480，非 meeting）**：照 [`references/spec-wrapper.md`](../../references/spec-wrapper.md) 第 1、2 步：先跑 preflight（停下的情況照契約；回 `init-openspec` 時本 skill 不建規格目錄，也不跑下面的查詢，直接取新名；目錄留給 `idd-implement` 在 issue 的 branch 上建，#503），再決定這張 issue 留下什麼。本 skill 不 propose，plan mode 核准的是這份 Implementation Plan；核准後由 `idd-implement` 照契約第 3 到 6 步用輕量形式 propose、apply、收尾，與 Simple tier 相同（2026-11-11 決定；上次中斷留下的 change 例外：先問，貼出來看過才沿用，#497）。要寫規格時，下面的 Implementation Plan 加一行 `**Spec plan**: proposed (change idd-<N>-<slug>)`（進 plan mode 之前貼；核准後改成 `change <名稱>`，見 Step 5），`### Files & Changes` 照常列要改的檔案；plan 行的 change 名稱由這段說明下面的 bash 區塊決定，它印一行 `→ idd-plan change lookup: …`：印出名稱（這張 issue 有開著的 change，上次核准後 propose 到一半中斷）就停下來問，照下面〈開著的 change 先問〉，不直接寫進 plan；印 `new` 就取新名 `idd-<N>-<slug>`（丟掉過的名稱不再用，見契約第 3 步）；印 `stop: …` 就停下，把那一行轉給人，不貼 plan。宣告 `no behaviour change` 或 `third-party clone` 時，照下面原本的寫法，並加一行 `**Spec plan**: no behaviour change (<a|b|c|d>)` 或 `**Spec plan**: third-party clone`；preflight 回 `declined` 時寫 `**Spec plan**: declined by the repository owner`。
 
 要寫規格時先跑這一段（宣告豁免時不跑）。`NUMBER` 要在同一次 Bash 呼叫裡設成這張 issue 的號碼，每次呼叫都是新的 shell：
@@ -250,27 +271,6 @@ esac
 ```
 
 印 `⚠` 開頭的行就原樣轉給人，寫在說 Aborted 的那一行後面。
-
-**方向在哪裡定案（#443，非 meeting）**：superpowers 要求進 plan mode 之前先 brainstorm，已經做過就不必。IDD 的 Diagnosis 就是做這件事的地方，所以 Implementation Plan 要有剛好一行 `Brainstorm:` 記下來，貼留言時就寫好，在 `EnterPlanMode` 之前。先判斷是哪一種（封閉列舉，不得依性質相似類推第四種）：
-
-| 最新受信任的 Diagnosis | 做什麼 |
-|---|---|
-| 方向有過選擇，已經在 Diagnosis 選定（Strategy 或 Decisions 寫明選哪一個） | 寫 `Brainstorm: 方向已在 Diagnosis 定案（<連結>）`，連結用下面的區塊印的 |
-| 沒有方向要選，例如只有一種合理的做法 | 寫 `Brainstorm: 不需要（<理由>）` |
-| 還有沒回答的問題，答案會改變要做什麼（範圍、使用者看到的行為） | 方向未定：不貼 plan、不進 plan mode，印 `→ idd-plan: Aborted: the direction is not decided in the Diagnosis; run /idd-diagnose #<N>` 並列出那些問題，以 Aborted 結束（還沒有貼 plan，所以不貼 `## Plan Aborted` 留言；`/idd-all` 也停在這裡）。`/idd-diagnose` 照它現有的方式問清楚、寫進新的 Diagnosis，再重跑本 skill |
-
-實作方式的取捨（用哪個 helper、先改哪個檔）不是方向未定，照舊在下面的 `### Decision Points` 選定。
-
-```bash
-NUMBER='<N>'; GITHUB_REPO='<OWNER/REPO>'
-python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" repo="$GITHUB_REPO" || exit 1
-# the same choice as Step 1 (scripts/latest-diagnosis.py); the address goes last in each body, so it comes out last
-DIAG_URL=$(gh api "repos/$GITHUB_REPO/issues/$NUMBER/comments" --paginate --jq '[.[] | {body: ((.body // "") + "\n\n" + .html_url), author_association, login: .user.login}]' \
-  | python3 "${CLAUDE_PLUGIN_ROOT}/scripts/latest-diagnosis.py" | tail -n 1)
-case "$DIAG_URL" in https://*"#issuecomment-"*) echo "→ Diagnosis: $DIAG_URL" ;; *) echo "✗ idd-plan: the address of the Diagnosis could not be read; stopping" >&2 ;; esac
-```
-
-印 `✗ idd-plan:` 就停下，不寫沒有連結的定案行。
 
 格式：
 
