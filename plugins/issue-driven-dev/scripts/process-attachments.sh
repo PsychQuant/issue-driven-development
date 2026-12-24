@@ -20,7 +20,11 @@
 # register-local prints `local<TAB>NAME<TAB>PATH<TAB>BYTES<TAB>SHA-256`. It reads nothing from GitHub. NAME differs from
 # --name when another file has that name. --source says where the file came from; the manifest is committed, so it holds
 # nothing private. scripts/attach-upload.py is the caller: it decides, picks the name and writes the table on the issue.
-# A file on another machine: `check`, `download` and `verify` say so, and it blocks nothing.
+# A file that is not in this working tree: `check`, `download` and `verify` say so, and it blocks nothing.
+#
+# download writes over a file on disk only when that file is what the manifest records for the same URL (its SHA-256):
+# anything else that is there can be the only copy of a file that was kept here. A manifest and its folder have
+# one writer at a time (lock_folder); a run that waited too long for the other one writes nothing and exits 1.
 #
 # Target repo without --repo (references/config-protocol.md): the answer
 # of scripts/find-idd-config.sh: the github_repo of this repository's IDD
@@ -29,12 +33,14 @@
 # Env:
 #   IDD_CALLER — name of calling skill (recorded in manifest fetched_by);
 #                allowed values + semantics: references/idd-caller-registry.md (#161)
+#   IDD_ATTACHMENTS_LOCK_WAIT — seconds to wait for another run that writes the same manifest (default 60)
 #
 # Exit codes:
 #   0 — success / no attachments / up-to-date
 #   1 — manifest missing / new attachments detected / files missing on disk or changed since the manifest was written
 #       / download incomplete (download_failed or unsafe_filename in manifest)
 #       / register-local: git does not ignore the copy, or it could not be written (then the manifest is as it was)
+#       / register-local, download: another run held the folder for the whole wait (nothing is written)
 #   2 — usage error / cannot resolve repo / attachment-list fetch failure
 #       (gh/jq — network, auth, malformed JSON; detect_urls returns 2, #186)
 #       / corrupt or malformed _manifest.json (not a JSON object with a 'files'
@@ -218,6 +224,60 @@ write_manifest() {
   printf '%s\n' "$1" > "$MANIFEST.tmp.$$" && mv -f "$MANIFEST.tmp.$$" "$MANIFEST"
 }
 
+# lock_folder DIR: from here to the end of this (sub)shell no other run of this script holds DIR, which has to be there.
+# The lock is on the open folder (file descriptor 9): it leaves no file behind, and it goes with the process, however that
+# ends, so no lock is ever stale. 1, with a message, when another run held it for the whole wait.
+lock_folder() {
+  local rc=0
+  exec 9< "$1" || return 1
+  python3 -I -c '
+import errno, fcntl, sys, time
+end = time.monotonic() + (float(sys.argv[1]) if sys.argv[1].isdigit() else 60)
+while True:
+    try:
+        fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        sys.exit(0)
+    except OSError as exc:
+        if exc.errno not in (errno.EWOULDBLOCK, errno.EAGAIN, errno.EACCES, errno.EINTR):
+            sys.exit(4)
+    if time.monotonic() >= end:
+        sys.exit(5)
+    time.sleep(0.05)' "${IDD_ATTACHMENTS_LOCK_WAIT:-60}" || rc=$?
+  case "$rc" in
+    0) return 0 ;;
+    4) echo "⚠ this file system has no locks: do not let two sessions write the attachments of #$NUMBER at the same time." >&2; return 0 ;;
+    5) echo "✗ another session goes on writing in $1. Nothing was written; run the same call again." >&2; return 1 ;;
+    *) echo "✗ $1 could not be locked. Nothing was written." >&2; return 1 ;;
+  esac
+}
+
+# put_file FROM SHA-256 TARGET: in one step, and only the bytes that were looked at
+put_file() {
+  local part="$ATTACH_DIR/.idd-part.$$"
+  if cp "$1" "$part" && [ "$(shasum -a 256 < "$part" | cut -d' ' -f1)" = "$2" ] && mv -f "$part" "$3"; then return 0; fi
+  rm -f "$part"; return 1
+}
+
+# name_taken NAME URL SHA-256 -> 0 when a download of URL must not be stored as NAME, in any letter case (#420):
+#   - a local entry, a row of the issue's table, or another URL of this run has it; or
+#   - a file with that name is there, and it is neither what was fetched (SHA-256; empty: nothing was) nor what the
+#     manifest records for this URL. It can be the only copy of a file that was kept here on another branch, where the
+#     manifest of that branch is not in the working tree; and anyone can post a URL that ends in its name.
+# What cannot be told counts as taken. Reads $FILES_JSON (the entries of this run so far), $OLD (the URL entries there were).
+name_taken() {
+  local rc=0 is
+  printf '%s' "$FILES_JSON" | jq -e --arg f "$1" --arg u "$2" --arg rows "$LOCAL_ROWS" '($f | ascii_downcase) as $n
+    | any(.[]; (.filename // "" | ascii_downcase) == $n and (.storage == "local" or .url != $u))
+      or any($rows | split("\n")[] | select(. != "") | split("\t")[0]; ascii_downcase == $n)' >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] || return 0
+  [ -e "$ATTACH_DIR/$1" ] || [ -L "$ATTACH_DIR/$1" ] || return 1
+  [ -f "$ATTACH_DIR/$1" ] && is=$(shasum -a 256 < "$ATTACH_DIR/$1" 2>/dev/null | cut -d' ' -f1) && [ "${#is}" -eq 64 ] || return 0
+  [ "$is" != "$3" ] || return 1
+  printf '%s' "$OLD" | jq -e --arg f "$1" --arg u "$2" --arg s "$is" \
+    'any(.[]; (.filename // "" | ascii_downcase) == ($f | ascii_downcase) and .url == $u and .sha256 == $s)' >/dev/null 2>&1 && return 1
+  return 0
+}
+
 # unregistered -> the rows of the issue's table (`NAME<TAB>SHA-256`) that have no local entry in the manifest
 unregistered() {
   local name sha
@@ -234,13 +294,27 @@ say_unregistered() { # rows
   echo "   They were never uploaded, so no download brings them. Commit $MANIFEST on the machine that has them." >&2
 }
 
-# say_absent: local entries whose file is not on this machine. Not a failure: they were never meant to be everywhere.
+# in_main_tree NAME SHA-256 -> the path of that file in the main working tree, when it is there with these bytes
+in_main_tree() {
+  local top prefix path
+  top=$(python3 -I "$SCRIPT_LIB/mainworktree.py" . 2>/dev/null) || return 1
+  prefix=$(env -u GIT_DIR -u GIT_WORK_TREE git rev-parse --show-prefix 2>/dev/null) || return 1
+  path="$top/$prefix$ATTACH_DIR/$1"
+  [ -f "$path" ] && [ "$(shasum -a 256 < "$path" | cut -d' ' -f1)" = "$2" ] && printf '%s\n' "$path"
+}
+
+# say_absent: local entries whose file is not in this working tree. Not a failure: they were never meant to be
+# everywhere. Whether another clone on this machine has one cannot be told; the main working tree is looked at.
 say_absent() {
-  local name
-  while IFS= read -r name; do
+  local name sha there
+  while IFS="$TAB" read -r sha name; do
     [ -n "$name" ] && [ ! -f "$ATTACH_DIR/$name" ] || continue
-    echo "⚠ $name is kept on one machine only, and not on this one (僅存本機、這台沒有): do not count on reading it here." >&2
-  done < <(jq -r '.files[] | select(.storage == "local" and .filename != null) | .filename' "$MANIFEST" 2>/dev/null)
+    if there=$(in_main_tree "$name" "$sha"); then
+      echo "⚠ $name was never uploaded, and is not in this working tree (僅存本機、這個工作目錄沒有). The main working tree has it: $there" >&2
+    else
+      echo "⚠ $name was never uploaded, and is not in this working tree (僅存本機、這個工作目錄沒有): do not count on reading it here." >&2
+    fi
+  done < <(jq -r '.files[] | select(.storage == "local" and .filename != null) | "\(.sha256 // "-")\t\(.filename)"' "$MANIFEST" 2>/dev/null)
 }
 
 assert_manifest_valid() {
@@ -394,22 +468,62 @@ file_size() {
 }
 
 TAB=$(printf '\t')
+NL=$'\n'
 
 # --- register-local (#420) --------------------------------------------------
 # Before anything asks GitHub: this command needs no repository, no host and no token.
 
+# tree_of DIR -> the top of the git working tree DIR is in, `none` when it is in none; 1 when that cannot be told
+tree_of() {
+  local said
+  if said=$(LC_ALL=C git -C "$1" rev-parse --show-toplevel 2>&1); then printf '%s\n' "$said"; return 0; fi
+  case "$said" in *"not a git repository (or any"*) echo none ;; *) return 1 ;; esac
+}
+
 # git_ignores PATH -> 0 git ignores it, or there is no git repository here · 1 it does not · 2 it cannot be told
+# Asked for the deepest folder of PATH that is there: when that is in a repository of its own (a .claude that is one),
+# the rules written here do not reach the file, and that repository would commit it (#420).
 git_ignores() {
-  local said rc=0
-  said=$(LC_ALL=C git rev-parse --is-inside-work-tree 2>&1) || rc=$?
-  if [ "$rc" -ne 0 ]; then case "$said" in *"not a git repository"*) return 0 ;; *) return 2 ;; esac; fi
+  local rc=0 top there dir
+  dir=$(dirname -- "$1")
+  while [ ! -d "$dir" ]; do [ ! -L "$dir" ] || return 2; dir=$(dirname -- "$dir"); done
+  top=$(tree_of .) && there=$(tree_of "$dir") || return 2
+  if [ "$top" != "$there" ]; then echo "✗ $dir is in a git repository of its own, not in the one of this folder." >&2; return 2; fi
+  [ "$top" != none ] || return 0
   git check-ignore -q -- "$1" 2>/dev/null || rc=$?
   [ "$rc" -le 1 ] || rc=2
   return "$rc"
 }
 
+# keep_out_of_git PATH: git ignores PATH afterwards, on this branch and on every other one. 1 when that is not so.
+# .gitignore is what a repository carries along, for other clones. It is a tracked file: on a branch without that
+# commit, or after `git stash`, it is not there, and `git add -A` would take the file. So the rule goes to info/exclude
+# of the git directory as well, which every branch and every linked worktree of this clone uses.
+IGNORE_MARK="idd: attachments kept on this machine only (#420)"
+# One run at a time, in a subshell: git-ignore-block.sh does not write in one step.
+keep_out_of_git() (
+  rc=0
+  if [ "$(tree_of .)" != none ]; then lock_folder "$(git rev-parse --git-common-dir)" || return 1; fi
+  git_ignores "$1" || rc=$?
+  [ "$rc" -ne 2 ] || return 1
+  if [ "$rc" -eq 1 ]; then
+    bash "$SCRIPT_LIB/../git-ignore-block.sh" --target ./.gitignore --marker "$IGNORE_MARK" \
+      --direction exclude -- '.claude/.idd/attachments/*/*' '!.claude/.idd/attachments/*/_manifest.json' || return 1
+  fi
+  if [ "$(tree_of .)" != none ]; then
+    ( . "$SCRIPT_LIB/runtime-ignore.sh" && idd_exclude_lines . "$IGNORE_MARK" \
+        '**/.claude/.idd/attachments/*/*' '!**/.claude/.idd/attachments/*/_manifest.json' ) || return 1
+  fi
+  git_ignores "$1" || return 1
+  [ "$rc" -eq 0 ] || echo "ℹ added to .gitignore: the attachments of issues, all but _manifest.json. Commit .gitignore with the manifest." >&2
+)
+
+say_not_ignored() { # path
+  echo "✗ git does not ignore $1, or it could not be told (a later rule of .gitignore, a tracked file, a link, a repository inside this one, a git directory that cannot be written). The file was not copied: it would go out with a commit." >&2
+}
+
 register_local() {
-  local dir manifest name base ext n sha size entry seen target files rc=0
+  local dir manifest name base ext n sha size entry seen target files
   [ -n "$LOCAL_FILE" ] && [ -n "$LOCAL_NAME" ] && [ -n "$LOCAL_SOURCE" ] \
     || { echo "✗ register-local needs --file, --name and --source. Nothing was written." >&2; return 2; }
   [[ "$NUMBER" =~ ^[1-9][0-9]*$ ]] || { echo "✗ '$NUMBER' is not an issue number. Nothing was written." >&2; return 2; }
@@ -418,11 +532,17 @@ register_local() {
     "$SCRIPT_LIB" "$LOCAL_NAME" || { echo "✗ --name holds ASCII letters, digits, '.', '_' and '-' only, and is not a reserved name. Nothing was written." >&2; return 2; }
   dir=".claude/.idd/attachments/issue-$NUMBER"; manifest="$dir/_manifest.json"
   ATTACH_DIR="$dir"; MANIFEST="$manifest"
-  [ ! -e "$manifest" ] || assert_manifest_valid "$manifest"
+  [ ! -e "$manifest" ] || assert_manifest_valid "$manifest"   # before anything is written; again below, under the lock
   unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR   # a git hook hands these down; the directory decides
 
   sha=$(shasum -a 256 < "$LOCAL_FILE" | cut -d' ' -f1); size=$(file_size "$LOCAL_FILE")
   [ "${#sha}" -eq 64 ] || { echo "✗ the SHA-256 of the file could not be read. Nothing was written." >&2; return 1; }
+
+  # Before the copy: a file that git does not ignore goes out with the next commit of the folder, which is an upload.
+  if ! keep_out_of_git "$dir/$LOCAL_NAME"; then say_not_ignored "$dir/$LOCAL_NAME"; return 1; fi
+  mkdir -p "$dir" && lock_folder "$dir" || return 1
+  [ ! -e "$manifest" ] || assert_manifest_valid "$manifest"
+
   # A name that another file has is changed, never overwritten. The same file under the same name is the same entry, so
   # a call that is made again, after it was interrupted for one, adds nothing.
   name="$LOCAL_NAME"; n=0
@@ -441,24 +561,9 @@ register_local() {
   done
   target="$dir/$name"
 
-  # Before the copy: a file that git does not ignore goes out with the next commit of the folder, which is an upload.
-  git_ignores "$target" || rc=$?
-  if [ "$rc" -eq 1 ]; then
-    bash "$SCRIPT_LIB/../git-ignore-block.sh" --target ./.gitignore --marker "idd: attachments kept on this machine only (#420)" \
-      --direction exclude -- '.claude/.idd/attachments/*/*' '!.claude/.idd/attachments/*/_manifest.json' || rc=2
-    [ "$rc" -eq 2 ] || { rc=0; git_ignores "$target" || rc=$?; }
-    [ "$rc" -ne 0 ] || echo "ℹ added to .gitignore: the attachments of issues, all but _manifest.json. Commit .gitignore with the manifest." >&2
-  fi
-  if [ "$rc" -ne 0 ]; then
-    echo "✗ git does not ignore $target, or it could not be told (a later rule of .gitignore, a tracked file, a link). The file was not copied: it would go out with a commit." >&2
-    return 1
-  fi
-
-  mkdir -p "$dir" || return 1
-  if [ -z "$seen" ]; then
-    if ! { cp "$LOCAL_FILE" "$target.tmp.$$" && [ "$(shasum -a 256 "$target.tmp.$$" | cut -d' ' -f1)" = "$sha" ] && mv -f "$target.tmp.$$" "$target"; }; then
-      rm -f "$target.tmp.$$"; echo "✗ the file could not be copied to $target. The manifest was not changed." >&2; return 1
-    fi
+  if ! git_ignores "$target"; then say_not_ignored "$target"; return 1; fi   # the name that was taken, not the one asked for
+  if [ -z "$seen" ] && ! put_file "$LOCAL_FILE" "$sha" "$target"; then
+    echo "✗ the file could not be copied to $target. The manifest was not changed." >&2; return 1
   fi
   if [ "$entry" = none ]; then
     if [ -f "$manifest" ]; then files=$(cat "$manifest")
@@ -504,7 +609,7 @@ case "$CMD" in
 
     TS=$(date -u +%Y-%m-%dT%H:%M:%SZ)
     BY="${IDD_CALLER:-idd-skill}"
-    KEPT=$(local_entries) || exit 2
+    KEPT=$(local_entries) || exit 2   # read again below, under the lock: a register-local can come in between
     MISSED=$(unregistered)
     [ -z "$MISSED" ] || say_unregistered "$MISSED"
 
@@ -515,6 +620,8 @@ case "$CMD" in
         no_attachments ". (no manifest needed)"
         exit 0
       fi
+      lock_folder "$ATTACH_DIR" || exit 1
+      KEPT=$(local_entries) || exit 2
       NEW_MANIFEST=$(jq -n --argjson n "$NUMBER" --arg ts "$TS" --arg by "$BY" --argjson files "$KEPT" \
         '{issue: $n, fetched_at: $ts, fetched_by: $by, files: $files}')
       write_manifest "$NEW_MANIFEST"
@@ -524,19 +631,22 @@ case "$CMD" in
       exit 0
     fi
 
-    mkdir -p "$ATTACH_DIR"
     GH_COM_TOKEN=$(token_of github.com)
     ISSUE_TOKEN=$GH_COM_TOKEN
     [ "$ISSUE_HOST" = github.com ] || ISSUE_TOKEN=$(token_of "$ISSUE_HOST")
-    FILES_JSON="$KEPT"
+    # Everything is fetched into a folder of this run first, without the lock (a fetch can take minutes). Where a file
+    # goes is decided afterwards, when what is there and what the manifest says do not change any more (#420).
+    STAGE=$(mktemp -d "${TMPDIR:-/tmp}/idd-attachments.XXXXXX") || exit 1
+    trap 'rm -rf "$STAGE"' EXIT
+    FETCHED=""; COUNT=0   # one line a link: verdict, URL, number of the file in $STAGE, name (last: it can hold spaces)
 
     while IFS=' ' read -r verdict url; do
       [ -n "$verdict$url" ] || continue
+      COUNT=$((COUNT + 1))
       # Only the word `get` leads to a request. Any other word, and a line without one, is refused and recorded.
       if [ "$verdict" != get ] || [ -z "$url" ]; then
         echo "⚠ refusing an unsafe attachment URL (its path holds '.', '..' or an encoded separator), not requested: $url" >&2
-        FILES_JSON=$(printf '%s' "$FILES_JSON" | jq \
-          --arg url "$url" '. += [{filename: null, url: $url, error: "unsafe_filename"}]')
+        FETCHED="${FETCHED}unsafe$TAB${url:--}$TAB$COUNT$TAB-$NL"
         continue
       fi
       # An explicit refusal must be recorded and skipped, not left to errexit.
@@ -552,15 +662,55 @@ case "$CMD" in
       filename=$(decode_filename "$url") || df_rc=$?
       if [ "$df_rc" -eq 3 ]; then
         echo "⚠ refusing a reserved attachment filename (.gitignore / .gitattributes / _manifest.json) derived from: $url" >&2
-        FILES_JSON=$(printf '%s' "$FILES_JSON" | jq \
-          --arg url "$url" '. += [{filename: null, url: $url, error: "unsafe_filename", reason: "reserved_name"}]')
+        FETCHED="${FETCHED}reserved$TAB$url$TAB$COUNT$TAB-$NL"
         continue
       elif [ "$df_rc" -ne 0 ]; then
         echo "⚠ refusing an unsafe attachment filename derived from: $url" >&2
-        FILES_JSON=$(printf '%s' "$FILES_JSON" | jq \
-          --arg url "$url" '. += [{filename: null, url: $url, error: "unsafe_filename"}]')
+        FETCHED="${FETCHED}unsafe$TAB$url$TAB$COUNT$TAB-$NL"
         continue
       fi
+      part="$STAGE/$COUNT"
+
+      # A release asset goes through the API asset endpoint first (#382): the
+      # browser URL 404s on a private repo even with a token. If the asset
+      # cannot be looked up or that fetch fails, the URL itself is tried, so a
+      # public repo this token cannot query through the API still downloads.
+      fetched=0
+      case "$url" in https://"$ISSUE_HOST"/*) TOKEN=$ISSUE_TOKEN ;; *) TOKEN=$GH_COM_TOKEN ;; esac
+      if api_url=$(release_asset_api_url "$url" "$filename"); then
+        if fetch "$part" "$api_url" "$TOKEN" -H "Accept: application/octet-stream"; then
+          fetched=1
+        fi
+      fi
+      if [ "$fetched" = 0 ] && fetch "$part" "$url" "$TOKEN"; then
+        fetched=1
+      fi
+      if [ "$fetched" = 1 ] && [ -f "$part" ]; then FETCHED="${FETCHED}ok$TAB$url$TAB$COUNT$TAB$filename$NL"
+      else
+        echo "⚠ Failed to download $url" >&2
+        FETCHED="${FETCHED}failed$TAB$url$TAB$COUNT$TAB$filename$NL"
+      fi
+    done <<< "$LINKS"
+
+    mkdir -p "$ATTACH_DIR" && lock_folder "$ATTACH_DIR" || exit 1
+    KEPT=$(local_entries) || exit 2
+    OLD=$(jq -c '[.files[] | select(type == "object" and .storage != "local" and .url != null)]' "$MANIFEST" 2>/dev/null) || OLD='[]'
+    [ -n "$OLD" ] || OLD='[]'
+    FILES_JSON="$KEPT"
+
+    while IFS="$TAB" read -r verdict url count wanted; do
+      case "$verdict" in
+        '') continue ;;
+        unsafe)
+          [ "$url" != - ] || url=""
+          FILES_JSON=$(printf '%s' "$FILES_JSON" | jq --arg url "$url" '. += [{filename: null, url: $url, error: "unsafe_filename"}]')
+          continue ;;
+        reserved)
+          FILES_JSON=$(printf '%s' "$FILES_JSON" | jq --arg url "$url" '. += [{filename: null, url: $url, error: "unsafe_filename", reason: "reserved_name"}]')
+          continue ;;
+      esac
+      part="$STAGE/$count"; sha=""
+      if [ "$verdict" = ok ]; then sha=$(shasum -a 256 < "$part" | cut -d' ' -f1); fi
       # The name comes from the URL's LAST SEGMENT, which is not unique: two
       # perfectly legitimate attachments on one issue can both be `report.pdf`
       # from different repos. `curl -o` then wrote the second over the first,
@@ -572,50 +722,35 @@ case "$CMD" in
       # legitimate and the caller asked for both. The suffix is derived from the
       # URL, so re-running produces the same name, and it is inserted before the
       # extension so the file still opens with the right application.
-      # A local entry keeps its name whether or not its file is on this machine, in any letter case (#420).
-      asset_name="$filename"   # before any de-collision suffix: the name the release knows it by
-      if [ "$(printf '%s' "$FILES_JSON" | jq -r --arg f "$filename" '[.[] | select(.storage == "local" and (.filename // "" | ascii_downcase) == ($f | ascii_downcase))] | length')" != "0" ] \
-         || { [ -e "$ATTACH_DIR/$filename" ] \
-         && [ "$(printf '%s' "$FILES_JSON" | jq -r --arg f "$filename" --arg u "$url" \
-                  '[.[] | select(.filename == $f and .url != $u)] | length')" != "0" ]; }; then
-        sfx=$(printf '%s' "$url" | shasum -a 256 | cut -c1-8)
-        case "$filename" in
-          *.*) filename="${filename%.*}-${sfx}.${filename##*.}" ;;
-          *)   filename="${filename}-${sfx}" ;;
+      # The name of a file that is kept here is taken as well (name_taken, #420).
+      filename="$wanted"; try=0
+      while name_taken "$filename" "$url" "$sha"; do
+        try=$((try + 1))
+        [ "$try" -le 9 ] || { echo "✗ no free name for $wanted in $ATTACH_DIR. The manifest was not changed." >&2; exit 1; }
+        sfx=$(printf '%s' "$url" | shasum -a 256 | cut -c1-8); [ "$try" -eq 1 ] || sfx="$sfx-$try"
+        case "$wanted" in
+          *.*) filename="${wanted%.*}-${sfx}.${wanted##*.}" ;;
+          *)   filename="${wanted}-${sfx}" ;;
         esac
-        echo "ℹ two attachments share the basename — the second is stored as $filename" >&2
-      fi
+      done
+      [ "$filename" = "$wanted" ] || echo "ℹ $wanted is the name of another attachment or of a file that was here — this one is stored as $filename" >&2
       target="$ATTACH_DIR/$filename"
 
-      # A release asset goes through the API asset endpoint first (#382): the
-      # browser URL 404s on a private repo even with a token. If the asset
-      # cannot be looked up or that fetch fails, the URL itself is tried, so a
-      # public repo this token cannot query through the API still downloads.
-      fetched=0
-      case "$url" in https://"$ISSUE_HOST"/*) TOKEN=$ISSUE_TOKEN ;; *) TOKEN=$GH_COM_TOKEN ;; esac
-      if api_url=$(release_asset_api_url "$url" "$asset_name"); then
-        if fetch "$target" "$api_url" "$TOKEN" -H "Accept: application/octet-stream"; then
-          fetched=1
+      if [ "$verdict" = ok ]; then
+        if [ -L "$target" ] || [ ! -f "$target" ] || [ "$(shasum -a 256 < "$target" | cut -d' ' -f1)" != "$sha" ]; then
+          put_file "$part" "$sha" "$target" || { echo "✗ $filename could not be written to $ATTACH_DIR. The manifest was not changed." >&2; exit 1; }
         fi
-      fi
-      if [ "$fetched" = 0 ] && fetch "$target" "$url" "$TOKEN"; then
-        fetched=1
-      fi
-
-      if [ "$fetched" = 1 ]; then
-        sha=$(shasum -a 256 "$target" | cut -d' ' -f1)
         size=$(file_size "$target")
         FILES_JSON=$(echo "$FILES_JSON" | jq \
           --arg fn "$filename" --arg url "$url" --arg sha "$sha" --argjson size "$size" \
           '. += [{filename: $fn, url: $url, sha256: $sha, size_bytes: $size}]')
         echo "✓ $filename ($size bytes)"
       else
-        echo "⚠ Failed to download $url" >&2
         FILES_JSON=$(echo "$FILES_JSON" | jq \
           --arg fn "$filename" --arg url "$url" \
           '. += [{filename: $fn, url: $url, error: "download_failed"}]')
       fi
-    done <<< "$LINKS"
+    done <<< "$FETCHED"
 
     NEW_MANIFEST=$(jq -n \
       --argjson n "$NUMBER" \
@@ -699,7 +834,7 @@ case "$CMD" in
     # is idd-close Step 1.4. A gate with no remediation path does not gate, it
     # bricks. So a refusal is reported and does not block; only drift blocks.
     #
-    # A local entry (#420) was never uploaded, and only the machine that made it has the file. Elsewhere it is reported
+    # A local entry (#420) was never uploaded, and only the working tree it was made in has the file. Elsewhere it is reported
     # and does not block: nothing there can bring it back.
     # A file that is there is compared with the SHA-256 the manifest has for it, whatever kind of entry it is (#420).
     MISSING=0; CHANGED=0; ABSENT=0
@@ -736,7 +871,7 @@ case "$CMD" in
     fi
     [ $((MISSING + CHANGED)) -eq 0 ] || exit 1
 
-    if [ "$ABSENT" -gt 0 ]; then echo "✓ Attachments of #$NUMBER verified; $ABSENT kept on another machine only, not checked here"
+    if [ "$ABSENT" -gt 0 ]; then echo "✓ Attachments of #$NUMBER verified; $ABSENT that were never uploaded are not in this working tree and were not checked"
     else echo "✓ All attachments present for #$NUMBER"; fi
     ;;
 

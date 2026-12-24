@@ -1076,10 +1076,10 @@ IDD_CALLER=idd-verify bash "${CLAUDE_PLUGIN_ROOT}/scripts/process-attachments.sh
 
 Exit code:
 - `0` — manifest 完整,reviewer prompt 可引用 `.claude/.idd/attachments/issue-NNN/` 下檔案
-- `1` — manifest 缺漏或有新增 attachment → 警告但繼續(reviewer 仍跑,但 verification 完整度受限,在 final report 註明)。stderr 說「never uploaded」的是只存在別台機器的檔案(#420)
+- `1` — manifest 缺漏或有新增 attachment → 警告但繼續(reviewer 仍跑,但 verification 完整度受限,在 final report 註明)。stderr 說「never uploaded」的是沒有上傳、不在這個工作樹裡的檔案(#420)
 - `2` — gh/jq fetch 失敗(#186)或 manifest 損毀/格式錯(0-byte / 非 JSON object / 缺 `files` array,#189)→ 資料層失敗,引導使用者重跑 `/idd-diagnose #NNN` 重建 manifest
 
-把 attachment 路徑列入 Step 2 的 reviewer prompt 作為 source-of-truth context(尤其 requirements reviewer 需要原始需求文件)。stderr 標「這台沒有」的檔案(#420)不列路徑,改寫明 reviewer 讀不到哪一個。**禁止**只在 prompt 寫「issue 有附件」而不給具體 path — reviewer agents 看不到 path 等於沒附件。
+把 attachment 路徑列入 Step 2 的 reviewer prompt 作為 source-of-truth context(尤其 requirements reviewer 需要原始需求文件)。stderr 標「這個工作目錄沒有」的檔案(#420)不列路徑;stderr 寫出主工作目錄有的,列那個路徑,其餘寫明 reviewer 讀不到哪一個。**禁止**只在 prompt 寫「issue 有附件」而不給具體 path — reviewer agents 看不到 path 等於沒附件。
 
 ### Step 2: 平行啟動 5 Reviewer Agents + Codex (v2.59.0+, #52)
 

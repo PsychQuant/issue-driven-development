@@ -456,7 +456,9 @@ What `idd-issue`, `idd-comment` and `idd-implement` (figures) do with the files 
 | `release` (default) | Uploaded to the `attachments_release` release, with the questions for a public repository and for a release that is missing. |
 | `local` | Nothing is uploaded. The files are copied to `.claude/.idd/attachments/issue-<N>/`, git ignores them and tracks `_manifest.json` only, and the issue gets a table with path and SHA-256. |
 
-`--no-upload` on `/idd-issue` and `/idd-comment` does the same for one run; no flag turns `local` back into an upload. Any other value stops the script before it does anything. A public repository does not switch to `local` by itself. Rules and limits: [`rules/process-attachments.md`](../rules/process-attachments.md)〈只存本機的附件〉.
+`--no-upload` on `/idd-issue` and `/idd-comment` does the same for one run; no flag turns `local` back into an upload. Any other value stops the script before it does anything, and so does a setting nothing reads, because it must not end as an upload: a misspelt key (`attachment_mode`, `attachments-mode`, `attachmentsMode`, `no_upload` and the like), the key anywhere but at the top or in an entry of `candidates`, and the key in a file that ranks below the one in effect (`issue-driven-dev.local.json`, `.local.md`) while the top of that one does not have it.
+
+The setting is the one of the clone the skill runs for (`--cwd`). When that folder is no clone of the issue's repository and its configuration does not name that repository (`github_repo` or `tracking_upstream`, wherever in the file), it is not known what that repository wants: nothing is uploaded until the user says so (`--check` answers `ask`, `mode-unknown`). A public repository does not switch to `local` by itself. Rules and limits: [`rules/process-attachments.md`](../rules/process-attachments.md)〈只存本機的附件〉.
 
 ### `pr_policy` field
 

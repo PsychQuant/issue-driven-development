@@ -1236,8 +1236,8 @@ done
 printf 'plain\n' > "$W/body"; J=$(jq -n --arg c "$(lrow photo.jpg "$S" | ltable)" '{body: "```\nnot closed", comments: [{body: $c}]}')
 assert_eq "g30 a table in a comment is read, whatever the body leaves open" "row	photo.jpg	$S" "$(printf '%s' "$J" | python3 -I "$HERE/../../lib/local_attachments.py" rows 7)"
 printf '[]' | python3 -I "$HERE/../../lib/local_attachments.py" rows 7 > /dev/null 2>&1; assert_exit "g31 an issue that cannot be read is no empty table → 2" 2 $?
-rm "$D/photo.jpg"; lrow photo.jpg "$S" | ltable | chk "the file is on another machine" yes 0
-assert_grep "g32 ...and the reader is told not to count on it" "這台沒有" "$(cat "$W/err")"
+rm "$D/photo.jpg"; lrow photo.jpg "$S" | ltable | chk "the file is not in this working tree" yes 0
+assert_grep "g32 ...and the reader is told not to count on it" "這個工作目錄沒有" "$(cat "$W/err")"
 
 # spec-example: issue-attachments / verify compares the content
 ver() { # what, storage (local|url), state of the file (same|changed|gone), exit, word on stderr or stdout
@@ -1250,11 +1250,89 @@ ver() { # what, storage (local|url), state of the file (same|changed|gone), exit
 }
 ver "a local file, unchanged" local same 0 "All attachments present"
 ver "a local file, changed" local changed 1 "SHA-256 differs"
-ver "a local file that is on another machine" local gone 0 "僅存本機、這台沒有"
+ver "a local file that is not here" local gone 0 "僅存本機、這個工作目錄沒有"
 refute_grep "g35 ...and it does not say that all are present" "All attachments present" "$(cat "$W/out")"
 ver "a downloaded file, unchanged" url same 0 "All attachments present"
 ver "a downloaded file, changed" url changed 1 "SHA-256 differs"
 ver "a downloaded file that is gone" url gone 1 "missing on disk"
+
+# spec-example: issue-attachments / git goes on ignoring a kept file
+ECFG='# >>> idd: attachments kept on this machine only (#420) >>>'
+staged() { git add -A && git diff --cached --name-only | grep -v 'gitignore$\|_manifest.json$' | tr '\n' ' '; }
+for sub in . pkg; do
+  lrepo; mkdir -p "$sub"; printf x > seed; git add seed && git commit -qm seed && git checkout -qb feature || exit 1
+  bash "$SCRIPT" register-local 7 --cwd "$sub" --file ../photo.src --name photo.jpg --source x > /dev/null 2>&1
+  git add -A && git commit -qm "manifest and .gitignore" && git checkout -q main || exit 1
+  assert_eq "g36 [$sub] a branch without the commit of .gitignore: the file is there, git add -A does not take it" "photo bytes|no|" "$(cat "$sub/$D/photo.jpg")|$([ -e "$sub/.gitignore" ] && echo yes || echo no)|$(staged)"
+done
+lrepo; printf x > seed; git add seed && git commit -qm seed || exit 1; reg; git add -A && git stash -q || exit 1
+assert_eq "g37 git stash takes the .gitignore away: the same" "photo bytes|" "$(cat "$D/photo.jpg")|$(staged)"
+reg; assert_eq "g38 the call made again there: the entry is back, and .gitignore is not written a second time" "0|1|no" "$RC|$(jq '.files | length' "$M")|$([ -e .gitignore ] && echo yes || echo no)"
+lrepo; printf '.claude/\n' > .gitignore; reg; rm .gitignore
+assert_eq "g39 a rule of the repository ignored it already: the rule in the git directory is written all the same" "0||1" "$RC|$(staged)|$(grep -cF "$ECFG" .git/info/exclude)"
+lrepo; printf x > seed; git add seed && git commit -qm seed && git worktree add -q ../w -b w || exit 1; cd ../w || exit 1; reg; rm .gitignore
+assert_eq "g40 a linked worktree: the rule is in the git directory they share" "0||1" "$RC|$(staged)|$(grep -cF "$ECFG" ../r/.git/info/exclude)"
+for how in exclude info; do
+  lrepo; mkdir ../dst; case "$how" in exclude) rm -f .git/info/exclude; ln -s "$W/dst/rules" .git/info/exclude ;; info) rm -rf .git/info; ln -s "$W/dst" .git/info ;; esac
+  reg; assert_eq "g41 [$how] the git directory cannot take the rule: exit 1, no copy, no manifest" "1||" "$RC|$(find "$W" -name '*.jpg' -o -name _manifest.json)|$(cat "$W/out" 2>/dev/null)"
+done
+# a repository of its own below this one: the rules here do not reach the file, and that repository would commit it
+for how in inside alone; do
+  lrepo; [ "$how" = inside ] || { rm -rf .git; }
+  git_fixture_init "$W/r/.claude" -b main; mkdir -p .claude/.idd; reg
+  assert_eq "g42 [$how] .claude is a git repository of its own: exit 1, no copy" "1||" "$RC|$(find "$W" -name '*.jpg' -o -name _manifest.json)|$(cat "$W/out")"
+  assert_grep "g43 [$how] ...it says so" "git repository of its own" "$(cat "$W/err")"
+done
+
+# spec-example: issue-attachments / a download writes over no file that is kept here
+url() { printf 'https://github.com/user-attachments/files/%s/%s\n' "$1" "$2"; }
+names() { jq -r '.files[] | "\(.storage // "url"):\(.filename)"' "$M" | tr '\n' ' '; }
+lrepo; reg; S=$(sha_of ../photo.src); mv "$M" ../m1; url 9 photo.jpg > "$W/body"; pa download
+SFX=$(printf '%s' "$(url 9 photo.jpg)" | shasum -a 256 | cut -c1-8)
+assert_eq "g44 the manifest is on another branch: the file stays, the fetched one gets another name" "0|photo bytes|url:photo-$SFX.jpg |there" "$RC|$(cat "$D/photo.jpg")|$(names)|$([ -s "$D/photo-$SFX.jpg" ] && echo there)"
+pa download; assert_eq "g45 ...and the same name the next time" "0|photo bytes|url:photo-$SFX.jpg |3" "$RC|$(cat "$D/photo.jpg")|$(names)|$(ls "$D" | wc -l | tr -d ' ')"
+jq -n --arg u "$(url 9 photo.jpg)" --arg s "$Z" '{issue: 7, files: [{filename: "photo.jpg", url: $u, sha256: $s, size_bytes: 1}]}' > "$M"; pa download
+assert_eq "g46 the manifest gives the name to a URL, with other content than the file has: it stays" "0|photo bytes|url:photo-$SFX.jpg " "$RC|$(cat "$D/photo.jpg")|$(names)"
+rm -r "$D"; { url 9 Photo.JPG; echo; lrow photo.jpg "$S" | ltable; } > "$W/body"; pa download
+assert_eq "g47 a name in the table of the issue is taken, in any letter case, without an entry and without the file" "0|0" "$RC|$(names | grep -ic ':photo\.jpg ')"
+rm -r "$D"; url 9 spec.pdf > "$W/body"; pa download; rm "$M"; pa download
+assert_eq "g48 the same bytes are there already: the name stays, no second copy" "0|url:spec.pdf |2" "$RC|$(names)|$(ls "$D" | wc -l | tr -d ' ')"
+rm -r "$D"; mkdir -p "$D"; ln -s "$W/victim" "$D/spec.pdf"; pa download
+assert_eq "g49 a link that leads nowhere is not written through" "0|no" "$RC|$([ -e "$W/victim" ] && echo yes || echo no)"
+rm -r "$D"; mkdir -p "$D"; printf 'mine' > "$D/spec.pdf"; CURL_STUB_MODE=all_fail pa download
+assert_eq "g50 a fetch that fails does not name the file that is there as its own" "1|mine|1" "$RC|$(cat "$D/spec.pdf")|$(pa verify; echo "$RC")"
+
+lrepo; url 9 report.pdf > "$W/body"; pa download; cp "$D/report.pdf" ../first; { url 1 report.pdf; url 9 report.pdf; } > "$W/body"; pa download
+assert_eq "g50b a second URL with that name does not write over the download of the first, whatever their order" "0|same|2" "$RC|$(cmp -s "$D/report.pdf" ../first && echo same)|$(jq '.files | length' "$M")"
+
+# spec-example: issue-attachments / two writers of one manifest
+lrepo; for i in 1 2 3 4 5 6 7 8 9 10 11 12; do printf 'photo %s' "$i" > "../p$i"; done
+for i in 1 2 3 4 5 6 7 8 9 10 11 12; do bash "$SCRIPT" register-local 7 --file "../p$i" --name photo.jpg --source "$i" > /dev/null 2> "$W/err.$i" & done; wait
+assert_eq "g51 twelve files at once under one name: twelve entries, each with its file" "12 12" "$(jq '.files | length' "$M") $(jq -r '.files[] | "\(.sha256)  \(.filename)"' "$M" | (cd "$D" && shasum -a 256 -c 2>/dev/null) | grep -c ': OK')"
+lrepo; for i in 1 2 3 4 5 6 7 8; do { bash "$SCRIPT" register-local "$i" --file ../photo.src --name photo.jpg --source x > /dev/null 2>&1; echo "$?" > "../rc.$i"; } & done; wait
+assert_eq "g51b eight issues at once: each has its file, and each rule is written once" "0 0 0 0 0 0 0 0 |1 1" "$(cat ../rc.* | tr '\n' ' ')|$(grep -cF "$ECFG" .gitignore) $(grep -cF "$ECFG" .git/info/exclude)"
+# another session registers a file while the download is under way: the curl of this run does it, before it fetches
+lrepo; mkdir ../hook; printf '#!/usr/bin/env bash\ncd "%s" && bash "%s" register-local 7 --file ../photo.src --name photo.jpg --source x >/dev/null 2>&1\nexec "%s" "$@"\n' "$W/r" "$SCRIPT" "$STUB/curl" > ../hook/curl; chmod +x ../hook/curl
+{ url 8 other.pdf; url 9 photo.jpg; } > "$W/body"; PATH="$W/hook:$PATH" pa download
+assert_eq "g52 a file registered during a download keeps its entry and its bytes" "0|photo bytes|local:photo.jpg url:other.pdf url:photo-$SFX.jpg " "$RC|$(cat "$D/photo.jpg")|$(names)"
+cp "$M" ../m1
+python3 -I -c 'import fcntl, os, sys, time; fd = os.open(sys.argv[1], os.O_RDONLY); fcntl.flock(fd, fcntl.LOCK_EX); open(sys.argv[2], "w").close(); time.sleep(60)' "$D" "$W/held" & HOLDER=$!
+n=0; while [ ! -e "$W/held" ] && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
+printf 'more' > ../photo.src; IDD_ATTACHMENTS_LOCK_WAIT=1 reg
+assert_eq "g53 another session goes on writing: exit 1 after the wait, nothing written" "1||same" "$RC|$(cat "$W/out")|$(cmp -s "$M" ../m1 && echo same)"
+IDD_ATTACHMENTS_LOCK_WAIT=1 pa download; assert_eq "g54 ...a download as well" "1|same" "$RC|$(cmp -s "$M" ../m1 && echo same)"
+kill -9 "$HOLDER"; wait "$HOLDER" 2>/dev/null; IDD_ATTACHMENTS_LOCK_WAIT=1 reg
+assert_eq "g55 ...a session that was killed holds nothing" "0|photo_001.jpg" "$RC|$(cut -f2 "$W/out")"
+
+# spec-example: issue-attachments / where a kept file is not
+lrepo; printf x > seed; git add seed && git commit -qm seed || exit 1; reg; git add -A && git commit -qm m && git worktree add -q ../w -b w || exit 1
+cd ../w || exit 1; for c in verify check; do
+  : > "$W/body"; pa "$c"; assert_exit "g56 $c in a worktree without the file: exit 0" 0 "$RC"
+  assert_grep "g57 $c: it names the file in the main working tree" "$W/r/$D/photo.jpg" "$(cat "$W/err")"
+  refute_grep_re "g58 $c: and does not speak of another machine" "這台沒有|another machine" "$(cat "$W/err" "$W/out")"
+done
+printf 'other' > "../r/$D/photo.jpg"; pa verify; refute_grep "g59 other bytes under that name there are not the file" "$W/r/" "$(cat "$W/err")"
+assert_grep "g60 ...it says what it knows: not in this working tree" "這個工作目錄沒有" "$(cat "$W/err")"
 cd /; rm -rf "$W"
 
 rm -rf "$STUB"

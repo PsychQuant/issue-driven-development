@@ -60,6 +60,7 @@ Paths are relative to the directory the skill runs in (`--cwd`, which in rest mo
 | `.claude/.idd/cloud-hold` | `scripts/lib/cloud-session.sh` (`idd_cloud_hold_set`), called by `/idd-all` in a cloud session, `keep-commits.sh --security yes` and `idd-verify` (#778) | not in the working tree | Below `$HOME` (or `$IDD_CLOUD_HOLD`), not the repository: one hold per cloud session, read by `gh-egress.sh` and `publish-gate.sh`; rest mode does not run in a cloud session |
 | `.gitignore` at the top | `idd-issue` (the carve-out for run logs, after the user chose it) | in the directory | |
 | `.gitignore` in the directory of the run (`--cwd`) | `process-attachments.sh register-local` (#420): the rule that keeps attachments out of git, but not `_manifest.json`; only when git does not ignore the file yet | in the directory | |
+| `info/exclude` of the git directory (every branch and every linked worktree uses it) | `process-attachments.sh register-local` (#420): the same rule, always, because a branch can be without the commit of `.gitignore` | not in the working tree | |
 | Files that the issue's own commands write and git ignores (a build, a test run) | The issue's own commands | in the directory | |
 | The branch `idd/<N>-<slug>` | `idd-all` Step 0.5, before diagnose, from `origin/<default>` | in the directory | Pushed when the issue reaches its pull request |
 | A stash, a second working tree | The issue's own commands | in the directory | |

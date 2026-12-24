@@ -84,7 +84,10 @@ fresh() { # a new state directory and log
   unset GH_CREATE_RC GH_UPLOAD_RC GH_PATCH_RC GH_PRIVATE GH_LIST_RC GH_RACE GH_LOGIN GH_GONE
   OUT="$GH_STATE/out"; ERR="$GH_STATE/err"
 }
-run() { python3 -I "$SCRIPT" "$@" > "$OUT" 2> "$ERR"; RC=$?; }
+# from a clone of o/r, unless --cwd says otherwise: that is where the setting attachments_mode comes from (#420)
+CLONE="$(git_fixture_mktemp)" || exit 1
+git_fixture_init "$CLONE" -b main; git -C "$CLONE" remote add origin https://github.com/o/r.git || exit 1
+run() { (cd "$CLONE" && python3 -I "$SCRIPT" "$@") > "$OUT" 2> "$ERR"; RC=$?; }
 release_calls() { grep -cE '^release |/releases' "$GH_LOG" || true; }
 patched_body() { jq -r '.body' "$GH_STATE/patch.json" 2>/dev/null; }
 TAB="$(printf '\t')"
@@ -426,5 +429,56 @@ assert_eq   "l30 ...again: one copy, one entry" "0|issue_7_shot.png |1" "$RC|$(k
 work "$LOCAL_CFG"; printf '# >>> idd: attachments kept on this machine only (#420) >>>\n' > "$R/.gitignore"
 fresh; : > "$GH_STATE/release"; run --repo o/r --issue 7 --scrub-level warn --cwd "$R" --file "$SRC/shot one.png" --desc shot
 assert_eq   "l31 .gitignore cannot be written: exit 1, nothing copied, gh is not called" "1||" "$RC|$(kept)|$(cat "$GH_LOG")"
+
+echo "── (m) where the setting is, and whether it can be told (#420) ──"
+# spec-example: issue-attachments / whose setting it is
+SHOT="$SRC/shot one.png"
+two() { run --check "$@" --file "$SHOT"; CHECKED="$RC|$(cat "$OUT")"; run "$@" --file "$SHOT" --desc shot; }
+for how in "no clone" "another repository" "another repository, another mode"; do
+  case "$how" in "no clone") R="$(git_fixture_mktemp)" || exit 1 ;; "another repository") work '{"github_repo": "o/r"}' ;; *) work '{"github_repo": "o/r", "attachments_mode": "release"}' ;; esac
+  fresh; : > "$GH_STATE/release"; export GH_PRIVATE=true
+  two --repo o/elsewhere --issue 7 --scrub-level warn --public-policy skip --cwd "$R"
+  assert_eq "m1 [$how] nothing here names the repository: --check asks" "0|plan${TAB}ask${TAB}mode-unknown" "$CHECKED"
+  assert_eq "m2 [$how] ...without an answer nothing is uploaded, the list says why" "0|not-uploaded${TAB}issue_7_shot.png|1|" "$RC|$(cut -f1,2 "$OUT")|$(patched_body | grep -c 'not known whether')|$(grep -c 'release upload' "$GH_LOG" | grep -v '^0$')"
+  run --repo o/elsewhere --issue 7 --scrub-level warn --public-policy upload --cwd "$R" --file "$SHOT" --desc shot
+  assert_eq "m3 [$how] ...the person said upload: uploaded" "0|uploaded${TAB}issue_7_shot.png" "$RC|$(cut -f1,2 "$OUT")"
+done
+fresh; export GH_PRIVATE=false; run --check --repo o/elsewhere --issue 7 --scrub-level warn --public-policy skip --cwd "$R" --file "$SHOT"
+assert_eq "m4 on a public repository both reasons are in the one question" "plan${TAB}ask${TAB}mode-unknown,public-repo" "$(cat "$OUT")"
+named() { # what, configuration
+  work "$2"; fresh; : > "$GH_STATE/release"; export GH_PRIVATE=true
+  run --check --repo o/elsewhere --issue 7 --scrub-level warn --public-policy skip --cwd "$R" --file "$SHOT"; assert_eq "m5 $1: its setting counts, no question" "0|plan${TAB}upload${TAB}" "$RC|$(cat "$OUT")"; }
+named "a candidate" '{"github_repo": "o/r", "candidates": [{"label": "a", "github_repo": "O/Elsewhere"}]}'
+named "a repository of a group" '{"github_repo": "o/r", "groups": [{"label": "g", "repos": [{"github_repo": "o/elsewhere", "role": "primary"}]}]}'
+named "the upstream it tracks" '{"github_repo": "o/r", "tracking_upstream": "o/elsewhere"}'
+work '{"github_repo": "o/tracker"}'; fresh; : > "$GH_STATE/release"; export GH_PRIVATE=true
+run --check --repo o/r --issue 7 --scrub-level warn --public-policy skip --cwd "$R" --file "$SHOT"
+assert_eq "m6 the clone of the repository, configured for another one: its setting counts" "0|plan${TAB}upload${TAB}" "$RC|$(cat "$OUT")"
+
+# spec-example: issue-attachments / a mode that would not be read
+stops() { # what, words on stderr
+  run --repo o/r --issue 7 --scrub-level warn --cwd "$R" --file "$SHOT" --desc shot
+  assert_eq "m7 $1: exit 2, gh is not called" "2|" "$RC|$(cat "$GH_LOG")"; assert_grep "m8 ...it names $2" "$2" "$(cat "$ERR")"; }
+OLDJ=.claude/issue-driven-dev.local.json; OLDM=.claude/issue-driven-dev.local.md
+again() { work "${1:-}"; fresh; : > "$GH_STATE/release"; }
+again '{"github_repo": "o/r"}'; printf '{"attachments_mode": "local"}\n' > "$R/$OLDJ"; stops "a mode in the older JSON, below local.json" "$OLDJ"
+again '{"github_repo": "o/r"}'; printf -- '---\nattachments_mode: local\n---\n' > "$R/$OLDM"; stops "a mode in the legacy .md, below local.json" "$OLDM"
+again; mkdir -p "$R/.claude"; printf '{"github_repo": "o/r"}\n' > "$R/$OLDJ"; printf -- '---\nattachments_mode: local\n---\n' > "$R/$OLDM"; stops "a mode in the legacy .md, below the older JSON" "$OLDM"
+again '{"github_repo": "o/r"}'; mkdir -p "$R/pkg/.claude"; printf -- '---\nattachments_mode: local\n---\n' > "$R/pkg/$OLDM"; R="$R/pkg"; stops "a mode in a .md that is nearer than the JSON" "$OLDM"
+again '{"github_repo": "o/r"}'; mkdir -p "$R/$OLDJ"; stops "an older file that cannot be read" "$OLDJ"
+for key in attachment_mode attachments-mode attachmentsMode Attachments_Mode attachements_mode no_upload; do
+  again "{\"github_repo\": \"o/r\", \"$key\": \"local\"}"; stops "the key $key" "$key"
+done
+again '{"github_repo": "o/r", "candidates": [{"github_repo": "o/r", "attachment_mode": "local"}]}'; stops "a misspelt key in a candidate" attachment_mode
+again '{"github_repo": "o/r", "groups": [{"attachments_mode": "local", "repos": []}]}'; stops "the key in a group, where nothing reads it" attachments_mode
+again '{"github_repo": "o/r", "attachments_mode": "release", "attachments_release": "files"}'; printf '{"attachments_mode": "local"}\n' > "$R/$OLDJ"
+run --repo o/r --issue 7 --scrub-level warn --cwd "$R" --file "$SHOT" --desc shot
+assert_eq "m9 local.json names a mode itself: the first file that does decides" "0|uploaded" "$RC|$(cut -f1 "$OUT")"
+# what the lookup says about a configuration it does not use reaches the caller
+R="$(git_fixture_mktemp)" || exit 1; mkdir -p "$R/.claude/.idd"; printf '%s\n' "$LOCAL_CFG" > "$R/.claude/.idd/local.json"
+git_fixture_init "$R/in" -b main; git -C "$R/in" remote add origin https://github.com/o/r.git || exit 1
+fresh; : > "$GH_STATE/release"; run --repo o/r --issue 7 --scrub-level warn --cwd "$R/in" --file "$SHOT" --desc shot
+assert_eq "m10 a configuration above the repository is not used" "0|uploaded" "$RC|$(cut -f1 "$OUT")"
+assert_grep "m11 ...and stderr says so" "is not used" "$(cat "$ERR")"
 
 print_summary "attach-upload"

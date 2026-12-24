@@ -218,7 +218,7 @@ IDD_CALLER=idd-comment python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/attach-upload.p
   --no-upload '<yes|no>' --cwd "$CWD" --public-policy skip --record-file "$RECORD_FILE" --file "<下載回來的 path>" --desc "<ASCII 描述>"
 ```
 
-`uploaded` 行的 URL 寫進留言；`$RECORD_FILE` 有內容（未上傳，或只存本機）就原樣放進留言，標題與表格都不改寫。印出 `local` 行時（設定 `attachments_mode` 是 `local`，或帶了 `--no-upload`，#420），回報寫明檔案只在這台機器、git 不會備份，請使用者 commit `.gitignore` 與 manifest。exit 不是 0 就把 stderr 轉給使用者，不要拿掉旗標重跑。
+`uploaded` 行的 URL 寫進留言；`$RECORD_FILE` 有內容（未上傳，或只存本機）就原樣放進留言，標題與表格都不改寫；原因是公開 repo、或不知道這個 repo 的 `attachments_mode`（執行的資料夾不是它的 clone，#420）時，回報寫明使用者可以要求上傳。印出 `local` 行時（設定 `attachments_mode` 是 `local`，或帶了 `--no-upload`，#420），回報寫明檔案只在這台機器、git 不會備份，請使用者 commit `.gitignore` 與 manifest。exit 不是 0 就把 stderr 轉給使用者，不要拿掉旗標重跑。
 
 ### Step 3: Build comment body
 

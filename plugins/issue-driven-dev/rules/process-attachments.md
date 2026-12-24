@@ -76,8 +76,10 @@ Telegram 用 `mcp__plugin_che-telegram-mcp_telegram-all__download_message_media`
 
 公開上傳收不回來，所以在公開 repo 上（或讀不到是否公開時）每一個附件都先不上傳，不分來源：第三方的檔案、信件附件、使用者自己貼的截圖都照這一條（維護者 2026-12-19 的決定）。
 
-- **使用者在這次對話已經明說要上傳**：不再問，直接帶 `--public-policy upload`。只說「附上」「記下來」不算；要說的是上傳到那個公開 repo。
-- **互動時，`idd-issue` 與 `idd-implement`**：先把同一個呼叫加上 `--check` 跑一次（不寫任何東西）。印出 `plan<TAB>ask<TAB>…` 才問，用 AskUserQuestion 把要問的併成一題：哪幾個檔案、哪個 repo、公開之後收不回來；選項是「上傳」與「不上傳，只留清單」。一次執行只問一次：一次建立好幾張 issue 時，先對每個目標 repo 跑 `--check`，再合在一起問。答案決定旗標，接著才做那一次真正的呼叫。沒有回答當成不上傳。
+不知道那個 repo 的附件可不可以上傳時也照這一條（`mode-unknown`，#420）：執行的資料夾（`--cwd`）不是它的 clone，那裡的設定也沒有提到它。它自己的 clone 可能設了 `attachments_mode: local`。有那個 repo 的 clone 就用 `--cwd` 指過去，或在設定的 `candidates` 列出它，就不必問。
+
+- **使用者在這次對話已經明說要上傳**：不再問，直接帶 `--public-policy upload`。只說「附上」「記下來」不算；要說的是上傳到那個 repo。
+- **互動時，`idd-issue` 與 `idd-implement`**：先把同一個呼叫加上 `--check` 跑一次（不寫任何東西）。印出 `plan<TAB>ask<TAB>…` 才問，用 AskUserQuestion 把要問的併成一題：哪幾個檔案、哪個 repo、原因（公開之後收不回來；`mode-unknown` 時是不知道那個 repo 有沒有設定不上傳）；選項是「上傳」與「不上傳，只留清單」。一次執行只問一次：一次建立好幾張 issue 時，先對每個目標 repo 跑 `--check`，再合在一起問。答案決定旗標，接著才做那一次真正的呼叫。沒有回答當成不上傳。
 - **互動時，`idd-comment`**：不問。照上表不上傳、留清單，並在回報寫明使用者可以要求上傳。
 - **無人值守**（`scripts/lib/unattended-state.sh` 的 `is_unattended`，或 UNATTENDED MODE 指示）：不問、不上傳、不停下。清單留在 issue，報告寫明哪些檔案沒有上傳。
 
@@ -100,6 +102,8 @@ repo 的 owner 不是執行者的帳號時（組織的 repo 也算），`attachm
 1. 設定裡 `attachments_mode` 是 `local`（預設 `release`，見 [config-protocol](../references/config-protocol.md)）。由 `scripts/attach-upload.py` 自己讀，skill 不必傳。
 2. 使用者這一次帶了 `--no-upload`：呼叫時帶 `--no-upload yes`，沒帶就是 `--no-upload no`。空的或沒填好的值會停下，不當成「可以上傳」。
 
+設定讀的是 `--cwd` 那個 clone 的，不是 session 所在資料夾的，所以跨 repo 時 skill 要把 clone 的路徑帶到（`/idd-all` 呼叫 `idd-issue` 時帶 `--cwd`）。寫了卻沒有人會讀的設定（鍵拼錯、寫在 `groups` 裡、寫在順位較低的設定檔）也會停下，見 config-protocol。
+
 這時不問公開 repo 與建立 release 那兩題（`--check` 印 `plan<TAB>local<TAB>`），`--public-policy upload` 與 `--create-release yes` 也不會讓檔案上傳。公開 repo 不會自動切成 `local`：沒有設定時照上面兩節。
 
 **script 做的事**：複製到 `.claude/.idd/attachments/issue-N/`，檔名與上傳時的規則相同（`issue_<N>_<描述>.<副檔名>`，撞名就換名）；在 manifest 加一筆本機條目；把下面這個表格寫進 issue body，或寫進 `--record-file` 交給 skill 放進留言（原樣放，不改寫）：
@@ -114,11 +118,17 @@ repo 的 owner 不是執行者的帳號時（組織的 repo 也算），`attachm
 
 `check` 只認這個標題下、照這個寫法、路徑正好是這張 issue 資料夾的列；issue 與留言是別人也能寫的，不合的列只在 stderr 報數量。
 
-**git 忽略**：複製之前先確定 git 會忽略那個檔。不會的話，在執行目錄的 `.gitignore` 加下方〈.gitignore guidance〉那兩行（只追蹤 `_manifest.json`）；加了還是不忽略（後面有規則把它收回來、檔案已被追蹤、路徑經過連結）就停下，什麼都不複製，因為下一次 commit 就等於上傳。`.gitignore` 與 manifest 的改動要一起 commit，別台機器才知道有這些檔案。
+**git 忽略**：複製之前先確定 git 會忽略那個檔，寫兩個地方：
+
+- 執行目錄的 `.gitignore`：git 還沒有忽略那個檔時，加下方〈.gitignore guidance〉那兩行（只追蹤 `_manifest.json`）。別的 clone 靠它。
+- git 目錄的 `info/exclude`：一律寫同樣的規則。`.gitignore` 是被追蹤的檔案，換到沒有那個 commit 的 branch、或 `git stash` 之後就不在了，那時 `git add -A` 會把檔案收進去；`info/exclude` 不隨 branch 變，linked worktree 也共用。
+
+寫了還是不忽略（後面有規則把它收回來、檔案已被追蹤、路徑經過連結、`.claude` 自己是另一個 git repo、git 目錄不能寫）就停下，什麼都不複製，因為下一次 commit 就等於上傳。以後才加的 `!` 規則、或 `git add -f`，script 擋不了。`.gitignore` 與 manifest 的改動要一起 commit，別台機器才知道有這些檔案。
 
 **限制**，回報時要告訴使用者：
 
-- 只有工作樹裡有這些檔案的機器讀得到（自己同步資料夾也算）；其他人只看得到路徑與 SHA-256。
+- 只有工作樹裡有這些檔案的機器讀得到（自己同步資料夾也算）；其他人只看得到路徑與 SHA-256。同一台機器的另一個工作樹也沒有：檔案留在登記時的那一個，`check` 與 `verify` 會說主工作目錄有沒有。
+- 檔案在 linked worktree 裡時，`git worktree remove` 會不說一聲就刪掉它；`idd-worktree.sh cleanup`（`/idd-close` 會呼叫）看到就留著 worktree，列出檔案（exit 8）。
 - 沒有備份。雲端 session（`CLAUDE_CODE_REMOTE=true`）結束後工作樹就不在了，script 會印 `⚠`，要在那之前把檔案另外存。
 - manifest 會進 git，條目的來源用的是 `--desc`，所以描述不寫私人內容。
 
@@ -167,7 +177,11 @@ repo 的 owner 不是執行者的帳號時（組織的 repo 也算），`attachm
 { "storage": "local", "filename": "issue_7_photo.jpg", "sha256": "2ae0236747...", "size_bytes": 16363, "source": "photo" }
 ```
 
-`download` 重寫 manifest 時保留這些條目,因為重新下載拿不回來;manifest 損毀而裡面有這種條目時,`download` 停下(exit 2),不覆寫。`verify` 對每一個有 `sha256` 的條目比對檔案內容,不同就 exit 1;本機條目的檔案不在這台機器上時,只警告「僅存本機、這台沒有」,不擋。
+`download` 重寫 manifest 時保留這些條目,因為重新下載拿不回來;manifest 損毀而裡面有這種條目時,`download` 停下(exit 2),不覆寫。`verify` 對每一個有 `sha256` 的條目比對檔案內容,不同就 exit 1;本機條目的檔案不在這個工作樹裡時,只警告「僅存本機、這個工作目錄沒有」,不擋;主工作目錄有的話會寫出路徑。
+
+`download` 不覆寫工作樹裡已經有的檔案,除非那就是 manifest 記錄的、同一個網址先前下載的內容(比 SHA-256):manifest 可能在另一個 branch 上,而誰都能貼一個結尾同名的網址(#420)。撞名時下載的檔案換名(`<名稱>-<網址雜湊 8 碼>.<副檔名>`)。issue 表格列出的檔名也算有人用。
+
+同一張 issue 的資料夾一次只有一個 script 在寫(對資料夾的 `flock`,行程結束就放開,不留檔案)。等另一個超過 60 秒(`IDD_ATTACHMENTS_LOCK_WAIT` 可改)就 exit 1,什麼都不寫。
 
 檔名被拒絕的條目(不下載、`filename` 為 `null`):
 

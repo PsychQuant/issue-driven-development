@@ -149,6 +149,18 @@ assert_grep "h11 ...and for /idd-comment" '| `--no-upload` |' "$(section "$DOCS"
 require "h12 config-protocol describes the setting" has "$PLUGIN/references/config-protocol.md" '### `attachments_mode` field (#420)'
 require "h13 idd-config validate checks it" has "$PLUGIN/skills/idd-config/SKILL.md" '`attachments_mode`'
 
+# spec-example: issue-attachments / what idd-all passes to idd-issue
+ALL="$PLUGIN/skills/idd-all/SKILL.md"
+CALLS="$(grep -F 'Skill(skill="issue-driven-dev:idd-issue", args=' "$ALL")"
+assert_true "h14 idd-all calls idd-issue in two places" '[ "$(printf "%s\n" "$CALLS" | wc -l | tr -d " ")" = 2 ]'
+assert_eq "h15 ...each with the target and with the clone, whose setting counts" "" "$(printf '%s\n' "$CALLS" | grep -vF -- '--target $GITHUB_REPO --cwd $CWD")')"
+refute_grep "h16 ...and it does not say that idd-issue needs no --cwd" "不需要 \`--cwd\`" "$(cat "$ALL")"
+require "h17 /idd-issue takes --cwd" grep -q '^argument-hint:.*--cwd' "$ISSUE"
+assert_grep "h18 ...its Step 4 fills the clone from it" "CWD='<CWD>'   # --cwd 給的路徑" "$STEP4"
+assert_grep "h19 docs/commands.md lists --cwd for /idd-issue" '| `--cwd /path/to/clone` |' "$(section "$DOCS" '### `/idd-issue`')"
+for f in "$ISSUE" "$RULE" "$PLUGIN/references/config-protocol.md"; do require "h20 mode-unknown is explained in ${f#"$PLUGIN/"}" has "$f" 'mode-unknown'; done
+for f in idd-close idd-verify idd-diagnose; do require "h21 $f reads the words verify and check print" has "$PLUGIN/skills/$f/SKILL.md" '這個工作目錄沒有'; done
+
 echo "── README and docs ──"
 ROW="$(grep -F '| Telegram chat range |' "$README")"
 assert_grep "d1 the README dependency row names download_message_media" "download_message_media" "$ROW"

@@ -152,9 +152,9 @@ What a person does about each group: remove the `parking-lot` label (or apply it
 
 ### `/idd-issue`
 
-**Goal**: Create a well-documented GitHub issue. Issue is the human ↔ AI interface; this is the canonical entry point. Source can be a description, a `.docx`, a Telegram chat, an Apple Mail thread, an Apple Note, or any mix — the skill enforces the **attachment-preservation rule** (anything extractable is uploaded to the `attachments` release; manually-fallback-only when an MCP tool genuinely fails). On a public repository nothing is uploaded until you say so, your own screenshots included: the skill asks once, and without an answer (or in an unattended run) the issue lists file name, size and SHA-256 with the words「公開 repo，未上傳」. The same question covers creating the `attachments` release on a repository that is not under your own account; a release that is already there is used.
+**Goal**: Create a well-documented GitHub issue. Issue is the human ↔ AI interface; this is the canonical entry point. Source can be a description, a `.docx`, a Telegram chat, an Apple Mail thread, an Apple Note, or any mix — the skill enforces the **attachment-preservation rule** (anything extractable is uploaded to the `attachments` release; manually-fallback-only when an MCP tool genuinely fails). On a public repository nothing is uploaded until you say so, your own screenshots included: the skill asks once, and without an answer (or in an unattended run) the issue lists file name, size and SHA-256 with the words「公開 repo，未上傳」. The same question is asked when it is not known whether the repository keeps its attachments off GitHub (the folder you run in is no clone of it and its config does not name it, #420), and it covers creating the `attachments` release on a repository that is not under your own account; a release that is already there is used.
 
-**Syntax**: `/idd-issue [description or path to .docx] [--target ...] [--parent N] [--blocked-by M,...] [--bundle-mode ordered|unordered] [--mention login[,...]] [--no-upload]`, or `/idd-issue last [#N #M ...] [--target ...] [--mention ...]`
+**Syntax**: `/idd-issue [description or path to .docx] [--target ...] [--parent N] [--blocked-by M,...] [--bundle-mode ordered|unordered] [--mention login[,...]] [--no-upload] [--cwd /path/to/clone]`, or `/idd-issue last [#N #M ...] [--target ...] [--mention ...]`
 
 **Options**:
 
@@ -167,6 +167,7 @@ What a person does about each group: remove the `parking-lot` label (or apply it
 | `--blocked-by M[,M2,...]` | Three-layer chain: body blockquote (unconditional) + `addBlockedBy` GraphQL (best-effort; GitHub's error is printed verbatim, an existing dependency counts as success) + parent annotation (if `--parent` co-used) |
 | `--bundle-mode ordered \| unordered` | Create an epic + N children; `ordered` also wires a Blocked-by chain. Mutually exclusive with group mode. |
 | `--no-upload` | Keep the attachments of this run on your machine (#420): copied to `.claude/.idd/attachments/issue-<N>/`, ignored by git, listed on the issue with path and SHA-256, no upload and no question. `"attachments_mode": "local"` in the config does it for every run. Only a machine that has the files can read them. |
+| `--cwd /path/to/clone` | The clone whose `attachments_mode` counts for the attached files, and where files that are not uploaded are kept (#420). Default: the folder of the session. It does not change the target. Without a clone of the target or a configuration that names it, you are asked before anything is uploaded. |
 | `--mention login[,login2,...]` | Force the 5-step collaborator-tagging protocol ([`rules/tagging-collaborators.md`](../plugins/issue-driven-dev/rules/tagging-collaborators.md)); cannot fail open. |
 
 **Decision points (AskUserQuestion branches)**:

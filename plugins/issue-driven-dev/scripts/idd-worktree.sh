@@ -32,6 +32,9 @@
 #      that were already there are kept.
 #   7  cleanup left the worktree in place: it holds submodule repositories and
 #      --force was not given (#461). Not a failure; stderr says how to remove it.
+#   8  cleanup left the worktree in place: below .claude/.idd/attachments/ it holds
+#      files that git does not track, and --force was not given (#420). Not a
+#      failure; stderr names them and says how to remove the worktree.
 #
 # Env:
 #   IDD_WORKTREE_NO_GH=1   skip the gh-title slug derivation (offline / hermetic)
@@ -231,6 +234,18 @@ EOF
   return 1
 }
 
+# The files below .claude/.idd/attachments/ of worktree $1, wherever in it, that git
+# does not track, one per line. An attachment kept on this machine only (#420) is
+# ignored by git, so `git status` and `git worktree remove` say nothing about it, and
+# this can be its only copy. Non-zero when git cannot list them.
+untracked_attachments() {
+  git -C "$1" -c core.quotePath=false ls-files --others -- ':(top,glob)**/.claude/.idd/attachments/**'
+}
+say_attachments() { # files: the lines of every refusal that speaks of --force
+  err "  attachments that are nowhere in git, and go with the worktree:"
+  printf '%s\n' "$1" | sed 's/^/    /' >&2
+}
+
 # --- subcommands --------------------------------------------------------------
 
 cmd_create() {
@@ -349,6 +364,11 @@ cmd_cleanup() {
     return 0
   fi
 
+  local kept=""
+  if [ -z "$FORCE" ]; then
+    kept="$(untracked_attachments "$wt_dir")" || { err "✗ could not list the attachments in $wt_dir; nothing removed."; return 1; }
+  fi
+
   # A worktree that holds submodule repositories is never removed on the helper's
   # own judgement (#461): they go with it, git refuses without --force, and whether
   # a commit in one of them exists anywhere else cannot be told reliably.
@@ -357,6 +377,7 @@ cmd_cleanup() {
     holds_submodules "$wt_dir"; held=$?
     if [ "$held" -eq 0 ]; then
       err "note: $wt_dir is left in place: it holds submodules, whose commits may be nowhere else. When nothing in it is to be kept, remove it with: $PROG cleanup $N --force"
+      [ -z "$kept" ] || say_attachments "$kept"
       return 7
     elif [ "$held" -ne 1 ]; then
       err "✗ could not read whether $wt_dir holds submodules; nothing removed."
@@ -370,7 +391,15 @@ cmd_cleanup() {
     if [ -n "$(git -C "$wt_dir" status --porcelain 2>/dev/null)" ]; then
       err "✗ worktree has uncommitted changes: $wt_dir"
       err "  commit/stash them, or re-run with --force to discard."
+      [ -z "$kept" ] || say_attachments "$kept"
       return 5
+    fi
+    # Looked at in a clean worktree too: git status shows no ignored file (#420).
+    if [ -n "$kept" ]; then
+      err "note: $wt_dir is left in place: it holds attachments that git does not track."
+      say_attachments "$kept"
+      err "  copy what is to be kept (the main working tree has the same folder), then remove it with: $PROG cleanup $N --force"
+      return 8
     fi
   fi
 

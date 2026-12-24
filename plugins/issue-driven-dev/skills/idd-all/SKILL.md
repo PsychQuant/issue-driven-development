@@ -1175,7 +1175,7 @@ fi
 
 ```
 if [ from-scratch mode ]:
-    Skill(skill="issue-driven-dev:idd-issue", args="<arg from /idd-all> --target $GITHUB_REPO")
+    Skill(skill="issue-driven-dev:idd-issue", args="<arg from /idd-all> --target $GITHUB_REPO --cwd $CWD")
     # idd-issue 會 post issue 並 print 出 number → capture 它
     N = parse from idd-issue output
     # then run Step 0.7 (record the run) — it needs the issue number
@@ -1184,7 +1184,7 @@ elif [ from-issue mode ]:
     pass
 ```
 
-> **`--target` not `--cwd` for idd-issue**: idd-issue 是 read-only(只 `gh issue create`),不 touch local git。所以用 `--target $GITHUB_REPO` 即可,不需要 `--cwd`。
+> **idd-issue 兩個都要帶**(#420):`--target` 決定 issue 開在哪個 repo,`--cwd "$CWD"` 決定附件照哪個 clone 的設定 `attachments_mode` 處理、只存本機的附件放哪裡。不帶 `--cwd` 時 idd-issue 用 session 所在的資料夾,那可能是別的 repo,它的設定沒有寫 `local`,附件就會被上傳。idd-issue 不是只有 `gh issue create`:設定是 `local` 時它會在 `$CWD` 寫 `.claude/.idd/attachments/issue-N/`,第一次還會改 `.gitignore`。
 
 ---
 
@@ -2042,7 +2042,7 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/keep-commits.sh" --cwd "$CWD" --issue "$N" -
 
 **Follow-up findings**(設計決策 #4:auto-create issues):
 
-每個 P3/follow-up finding → 呼叫 `Skill(skill="issue-driven-dev:idd-issue", args="<title> --target $GITHUB_REPO")` 建新 issue(用 `--target` 而非 `--cwd`,因為 idd-issue read-only),body 引用本次 verify report 原文。新 issue target main(不是當前 branch)。
+每個 P3/follow-up finding → 呼叫 `Skill(skill="issue-driven-dev:idd-issue", args="<title> --target $GITHUB_REPO --cwd $CWD")` 建新 issue(兩個都帶,理由見 Phase 1,#420),body 引用本次 verify report 原文。新 issue target main(不是當前 branch)。
 
 **雲端 session（#778）**：follow-up issue 不自己開。attended：把每一張的標題與本文給人看，他說好才開；unattended：不開，Phase 6 的 `Follow-ups:` 逐條列出（標題與報告裡的列號），寫明沒有開。
 
