@@ -17,12 +17,17 @@ for s in requirements logic security regression devils-advocate codex; do
   # spec-example: idd-verify / how a finding shows that code is reached
   assert_grep "$s: a claim read from the code alone is marked" "read only, not traced from the entry point" "$R"
   refute_grep "$s: nothing about earlier rounds when there is none" "earlier verify rounds" "$R"
+  # spectra-scenario: idd-verify / An archived proposal is wider than the code / what an archived document counts for
+  assert_grep "$s: an archived document that does not agree with the code is no finding" "not agree with the code, the tests or the specs" "$R"
+  assert_grep "$s: … because it is never rewritten" "never rewritten" "$R"; assert_grep "$s: … and no fix is proposed for it" "no fix is proposed for it" "$R"
+  assert_grep "$s: … the same error in the main spec is one, reported there" "report it there, with the file and line of the main spec" "$R"
   assert_grep "$s: … and the chain is written when it is known" "chain of calls from the entry point to that code" "$R"
 done
 assert_grep "codex: the chain as the diff shows it" "chain of calls from the entry point to that code as the diff shows it" "$(flat "$D/rules_codex.md")"
 assert_grep "the devil's advocate checks a premise before it confirms" "check its premise yourself" "$(flat "$D/rules_devils-advocate.md")"
 # spec-example: idd-verify / which rules a seat gets
 rules code no-behaviour-change; R="$(flat "$D/rules_regression.md")"
+assert_grep "a declared exemption: archived documents are not rewritten there either" "never rewritten" "$R"
 assert_grep "a declared exemption: any behaviour change is HIGH" "the declared exemption does not hold" "$R"
 refute_grep "… also a check that stops earlier" "MEDIUM instead of HIGH" "$R"
 # spectra-scenario: idd-verify / An issue that changes only tests / what a declared exemption is reviewed with
@@ -60,6 +65,7 @@ cp "$CONTRACT" "$W/plug/references/spec-wrapper.md"
 python3 "$VR_COPY" rules --dir "$D" --profile code --spec-form no-behaviour-change > /dev/null 2>&1; assert_exit "… the whole contract: written" 0 $?
 for f in legacy third-party-clone declined; do
   rules code "$f"; refute_grep "$f: no rule about the specs" "requirement in the specs" "$(flat "$D/rules_regression.md")"
+  refute_grep "$f: … nor about archived changes" "archived change" "$(flat "$D/rules_regression.md")"
 done
 rules prose ""; assert_eq "another profile without earlier rounds: no rules" "" "$(cat "$D/rules_logic.md")"
 rules code change; echo DIFFMARK > "$D/diff.patch"; echo CTX > "$D/context.md"; vr codex-prompt --dir "$D"

@@ -57,6 +57,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   data of the outer one. A file that is as the step that writes it leaves it is now taken as it stands; anything else is
   marked as before. In the record of writes outside the diff, only what was found and its state stand between the
   markers; how to read a state is said before them, for every seat. Change `idd-872-single-fence`.
+- **Reviewers no longer report that an archived change does not agree with the code (#901).** The documents of an archived
+  change are never rewritten, but the rules of the reviewers did not say so, and a row nobody may fix came back in every
+  round or ended as a follow-up issue without work. The rules of every seat now say that such a document is no finding,
+  and that the same error in a main spec is one, reported on the main spec. Change `idd-901-archived-documents`.
 
 ## [7.1.0] - 2026-12-23
 

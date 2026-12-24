@@ -45,6 +45,12 @@ MARKERS = (
 NO_CHECK = (
     "A `No executable check:` line under a requirement in the range whose reason does not hold, because a check could be "
     "written, is a finding of MEDIUM or above.")
+ARCHIVED = (
+    "The documents of an archived change (`changes/archive/<date>-<name>/` in the spec directory: `proposal.md`, `tasks.md` and "
+    "the rest) are a record of what was planned and done at that time and are never rewritten. That one of them does not "
+    "agree with the code, the tests or the specs, for example a sentence wider than the code or the old name of a file, is "
+    "not a finding, and no fix is proposed for it. Check the main specs (`specs/<capability>/spec.md` in the same directory) "
+    "instead: when the same thing is wrong there, report it there, with the file and line of the main spec.")
 
 REACHED = (
     "When a finding says that some code runs for some input, write how you know it: the chain of calls from the entry point "
@@ -100,7 +106,7 @@ def rules(seat, profile, form, settled):
                 out.append(FALSE_EXEMPTION.format(quote=exemption()))
             else:
                 out += [UNSTATED, STOPS_EARLIER]
-            out += [MARKERS, NO_CHECK]
+            out += [MARKERS, NO_CHECK, ARCHIVED]
         out.append(CODEX_REACHED if seat == "codex" else REACHED)
         if seat == "devils-advocate":
             out.append(DA_REACHED)
