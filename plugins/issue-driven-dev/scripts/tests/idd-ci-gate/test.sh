@@ -325,6 +325,7 @@ repo; cfg '{"ci":{"command":"true"}}'; run 0000000000000000000000000000000000000
 repo; cfg '{"ci":{"command":"true"}}'; run --upload-pack=x; expect "option-shaped commit" 4 error
 
 # Exit codes
+# spec-example: local-ci-gate / results
 repo; cfg '{"ci":{"command":"sleep 5","timeout_seconds":1}}'; run; expect "timeout" 2 timeout
 if git -C "$R" worktree list | grep -q idd-ci-gate; then bad "worktree left after timeout"; else ok; fi
 repo; cfg '{"ci":{"command":"true","timeout_seconds":"abc"}}'; run; expect "bad timeout" 4 error
