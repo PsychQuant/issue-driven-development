@@ -1184,7 +1184,7 @@ elif [ from-issue mode ]:
     pass
 ```
 
-> **idd-issue 兩個都要帶**(#420):`--target` 決定 issue 開在哪個 repo,`--cwd "$CWD"` 決定附件照哪個 clone 的設定 `attachments_mode` 處理、只存本機的附件放哪裡。不帶 `--cwd` 時 idd-issue 用 session 所在的資料夾,那可能是別的 repo,它的設定沒有寫 `local`,附件就會被上傳。idd-issue 不是只有 `gh issue create`:設定是 `local` 時它會在 `$CWD` 寫 `.claude/.idd/attachments/issue-N/`,第一次還會改 `.gitignore`。
+> **idd-issue 兩個都要帶**(#420):`--target` 決定 issue 開在哪個 repo,`--cwd "$CWD"` 決定附件照哪個 clone 的設定 `attachments_mode` 處理、只存本機的附件放哪裡。不帶 `--cwd` 時 idd-issue 用 session 所在的資料夾,那可能是別的 repo,它的設定沒有寫 `local`,附件就會被上傳。idd-issue 不是只有 `gh issue create`:設定是 `local` 時它會在 `$CWD` 寫 `.claude/.idd/attachments/issue-N/`,第一次還會改 `.gitignore`。那時 PR 模式的 branch setup 會因為工作樹不乾淨而停下:issue 已經開好,請使用者 commit `.gitignore` 之後跑 `/idd-all #$N`,不要重跑原來那段文字(會再開一張)。
 
 ---
 
