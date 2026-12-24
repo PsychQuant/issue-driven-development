@@ -1135,6 +1135,12 @@ with the branch and the reason after it|- 工作在 #12 的分支上（idd/12-x�
 not the first blocker|- 等維護者回答 Q1\n- 工作在 #12 的分支上|12
 in bold|- **工作在 #12 的分支上**|12
 with a checkbox|- [ ] 工作在 #12 的分支上|12
+only the number in bold|- 工作在 **#12** 的分支上|12
+the words up to the number in bold|- **工作在 #12** 的分支上|12
+bold written with underscores|- __工作在 #12 的分支上__|12
+a plus as the bullet|+ 工作在 #12 的分支上（idd/12-x）|12
+a number cut in two by the bold|- 工作在 #1**2** 的分支上|
+no bullet|工作在 **#12** 的分支上|
 with a checkbox, in bold, with the reason|- [x] **工作在 #12 的分支上**（idd/12-x）|12
 another blocker|- 等 #12 合併|
 the words in the middle of another blocker|- 等 #3；工作在 #12 的分支上|
