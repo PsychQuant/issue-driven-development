@@ -1181,6 +1181,7 @@ cs = json.load(open(sys.argv[1]))
 if sys.argv[2] == "high": cs[-1]["body_html"] = cs[-1]["body_html"].replace("<td>LOW</td>", "<td>HIGH</td>")
 if sys.argv[2] == "gaps": cs[-1]["body_html"] += "<h3>Process Gaps</h3><ul><li>logic reviewer timed out</li></ul>"
 if sys.argv[2] == "codex": cs[-1]["body_html"] = cs[-1]["body_html"].replace("<td>x</td>", "<td>cross-model pass incomplete</td>")
+if sys.argv[2] == "agent": cs[-1]["body_html"] = cs[-1]["body_html"].replace("<td>x</td>", "<td>cross-model agent did not complete</td>")
 json.dump(cs, open(sys.argv[1], "w"))
 EOF
 }
@@ -1189,6 +1190,8 @@ stop_case "a HIGH finding filed as Follow-up (r6 #1)" "serious finding"
 pr_scenario gaps; serious_report "$PASS_LINE" "" gaps; run_stage; stop_case "a Process Gaps section (r6 #1)" "degraded"
 pr_scenario nocodex; serious_report "**PASS** — 0 blocking, 0 in-scope fix, 1 follow-up" "Follow-up:x" codex; run_stage
 stop_case "a missing cross-model pass (r6 #8)" "degraded"
+pr_scenario noagent; serious_report "**PASS** — 0 blocking, 0 in-scope fix, 1 follow-up" "Follow-up:x" agent; run_stage
+stop_case "the agent of the cross-model seat did not get to its end (#966)" "degraded"
 # spec-example: idd-pr-hitl-modes / what the close stage does with the Round check line
 round_report() { rm -f "$S/gh/comments.json"; ROUND_CHECK="$1" verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE"; run_stage; }
 pr_scenario round-covered; round_report "Round check: cross-model completed; severity 1 / 1 covered"; merged_case "the cross-model seat completed and the severities were compared"
@@ -1380,6 +1383,7 @@ GAPS="$ONLY_GAP|security: Agent failed → coordinator fallback" seat_case seat-
 GAPS="$ONLY_GAP; security: coordinator fallback" seat_case seat-one-item LOW "$PASS_LINE" ""; accept_run; stop_case "… named in the same item" "shows another gap"
 seat_case seat-tail LOW "$PASS_LINE" ""; seat_reads "reviewers completed" "reviewers completed (logic failed twice; the coordinator reviewed it)"; accept_run; stop_case "… only words after the count say so" "shows another gap"
 seat_case seat-engine LOW "$PASS_LINE" ""; seat_reads "5 / 6 reviewers" "logic: Agent failed, coordinator fallback<br>5 / 6 reviewers"; accept_run; stop_case "… only a line below Engine says so" "shows another gap"
+seat_case seat-agent LOW "$PASS_LINE" ""; seat_reads "5 / 6 reviewers" "codex: cross-model agent did not complete<br>5 / 6 reviewers"; accept_run; stop_case "the agent of the seat did not get to its end: no used-up quota (#966)" "shows another gap"
 REVIEWERS="4 / 6" seat_case seat-four LOW "$PASS_LINE" ""; accept_run; stop_case "… only the reviewers line says so" "shows another gap"
 WHY="declined by the user" seat_case seat-declined LOW "$PASS_LINE" ""; accept_run; stop_case "the seat was declined, its quota was not used up" "does not say that this seat is missing for its quota"
 seat_case seat-rejected LOW "**PASS** — 0 blocking, 1 rejected" "Rejected:b"; accept_run; stop_case "a Rejected finding still stops it" "Rejected"

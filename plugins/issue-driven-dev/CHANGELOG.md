@@ -481,6 +481,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   commands, with all four marketplaces and the parser, and say what to do when pip refuses. Requirements names Spectra's
   command, `git`, `jq`, Python 3.10 and, for the cross-model seat of `idd-verify`, the Codex login and Swift.
   The plugin README no longer calls `/idd-close` both available and not ported in a cloud session (#779).
+- **The verify gate knows both titles of a cross-model seat without a result (#966).** The workflow engine reports such a
+  seat as `cross-model pass incomplete` when `codex-call` failed, and as `cross-model agent did not complete` when the agent
+  that drives it did not get to its end. `verify-gate.py` looked for the first only: a report with the second in its table, a
+  full reviewers line and `Round check: cross-model completed` was no degraded verify, and `/idd-all` merged it. Both titles
+  now set `process_gaps`. The second is never read as a used-up quota, so a decision cannot merge such a round without the
+  seat (#890). `idd-verify` and `references/verify-round.md` say what each title means. Change `idd-966-second-seat-title`.
 
 ## [7.1.0] - 2026-12-23
 
