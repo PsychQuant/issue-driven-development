@@ -815,7 +815,7 @@ fi
 
 spec preflight 以 3 結束（條件見 script 的開頭）：unattended 以 `Stopped:` 寫出它印的那一行；attended 用 AskUserQuestion 問要不要現在照它說的做，做好再跑一次這個區塊。以 2 結束是引數遺失，補回來再跑。多張 issue 的批次只在第一張之前跑一次，把每一張都用 `--issue` 帶上；停下就是整批停下。
 
-這個區塊印 `→ Working in: not settled` 時（從零開始的 run，資料夾是別的 session 的，#842）：在建 branch 的區塊印出新的 `→ Working in:` 之前停下的話，不在那個資料夾跑 `clear_unattended` 或 `reset`；unattended 時 Phase 1 呼叫 `idd-issue` 的 args 末尾加一行 `UNATTENDED MODE — called by /idd-all orchestrator. Suppress AskUserQuestion.`。
+這個區塊印 `→ Working in: not settled` 時（從零開始的 run，資料夾是別的 session 的，#842）：在建 branch 的區塊印出新的 `→ Working in:` 之前停下的話，不在那個資料夾跑 `clear_unattended` 或 `reset`；那個資料夾裡沒有這次 run 的標記，unattended 時 Phase 1 呼叫 `idd-issue` 帶的那一行 directive 是唯一的訊號。
 
 這個區塊印 `⚠ the unattended marker could not be written` 時（`.claude/` 唯讀，#404）照常往下走，把那一行寫進 Phase 6 的 Action items。
 
@@ -1175,7 +1175,7 @@ fi
 
 ```
 if [ from-scratch mode ]:
-    Skill(skill="issue-driven-dev:idd-issue", args="<arg from /idd-all> --target $GITHUB_REPO")
+    Skill(skill="issue-driven-dev:idd-issue", args="<arg from /idd-all> --target $GITHUB_REPO")   # unattended: + the directive line below
     # idd-issue 會 post issue 並 print 出 number → capture 它
     N = parse from idd-issue output
     # then run Step 0.7 (record the run) — it needs the issue number
@@ -1184,16 +1184,20 @@ elif [ from-issue mode ]:
     pass
 ```
 
+`INTERACTION=unattended` 時 args 末尾加一行 `UNATTENDED MODE — called by /idd-all orchestrator. Suppress AskUserQuestion.`（#422）：`idd-issue` 不知道 run 的資料夾，session 又可能在別的資料夾，看不到 `$CWD` 裡的標記。`attended` 時不加。
+
 > **`--target` not `--cwd` for idd-issue**: idd-issue 是 read-only(只 `gh issue create`),不 touch local git。所以用 `--target $GITHUB_REPO` 即可,不需要 `--cwd`。
 
 ---
 
 ### Phase 2: Diagnose
 
+`INTERACTION=unattended` 時 args 末尾加一行 `UNATTENDED MODE — called by /idd-all orchestrator. Suppress AskUserQuestion.`（#422）：idd-diagnose 的 Step 0.5 才不會去問不在場的人。`attended` 時不加，子 skill 照原本的方式問。`INTERACTION` 遺失時從 Step 0.5 印的 `→ Path:` 那一行取回。
+
 idd-all 必須把 `--cwd "$CWD"` 傳給 idd-diagnose,否則 sub-skill 會在 Claude Code session 的 default cwd 跑(可能是錯的 repo):
 
 ```
-Skill(skill="issue-driven-dev:idd-diagnose", args="#$N --cwd $CWD")
+Skill(skill="issue-driven-dev:idd-diagnose", args="#$N --cwd $CWD")   # unattended: + the directive line above
 ```
 
 **讀回 complexity 並過 actionability gate**:idd-diagnose 結束後抓最新 `## Diagnosis` comment、labels 與 body 的 `### Blocking`,**tier 抽取與可動性判定都不在此處自行寫**,改呼叫 [`references/actionability-gate.md`](../../references/actionability-gate.md) 契約下的共用實作:

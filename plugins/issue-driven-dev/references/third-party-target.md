@@ -46,7 +46,7 @@ issue 開在使用者不擁有的 repo 時，IDD 自己的流程產物不寫進�
 
 - 建立 issue 本身，以及給維護者看的內容：Diagnosis、Implementation Complete、verify 報告、PR。這些是使用者要對方讀的東西，仍然經 `gh-egress.sh` 與隱私審查送出。這四種以外、IDD 自己記帳用的區塊（上表第 2、5、6、7、10、11 項）是內部註記，即使附在 Diagnosis 這類留言裡也不寫。Diagnosis 裡的 `### Vagueness Pre-check` 是診斷內容的一部分，照常。
 - baseline tag：照 `idd-issue` Step 3.6 的 `baseline-tag.py place`（#645）。tag 打在 issue 所在的 repo；目前的目錄不是那個 repo 的 clone 時，不在這個目錄打 tag、不 push，改經 API 建立，沒有權限就印警告略過。
-- `idd-diagnose` 的 Clarity 閘門不為此改：正文沒有 `### Clarity Surface` 的 issue 照舊通過。
+- `idd-diagnose` 的 Clarity 閘門不為此改：正文沒有 `### Clarity Surface` 的 issue 照舊通過；有未回答的列時照舊拒絕，而且不問（#422），因為答案沒有地方寫。
 
 ## 本機紀錄
 
