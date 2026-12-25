@@ -1276,6 +1276,8 @@ elif [ from-issue mode ]:
 `INTERACTION=unattended` 時 args 末尾加一行 `UNATTENDED MODE — called by /idd-all orchestrator. Suppress AskUserQuestion.`（#422）：`idd-issue` 不知道 run 的資料夾，session 又可能在別的資料夾，看不到 `$CWD` 裡的標記。`attended` 時不加。
 
 > **idd-issue 兩個都要帶**(#420):`--target` 決定 issue 開在哪個 repo,`--cwd "$CWD"` 決定附件照哪個 clone 的設定 `attachments_mode` 處理、只存本機的附件放哪裡。不帶 `--cwd` 時 idd-issue 用 session 所在的資料夾,那可能是別的 repo,它的設定沒有寫 `local`,附件就會被上傳。idd-issue 不是只有 `gh issue create`:設定是 `local` 時它會在 `$CWD` 寫 `.claude/.idd/attachments/issue-N/`,第一次還會改 `.gitignore`。那時 PR 模式的 branch setup 會因為工作樹不乾淨而停下:issue 已經開好,請使用者 commit `.gitignore` 之後跑 `/idd-all #$N`,不要重跑原來那段文字(會再開一張)。
+>
+> **Step 0.5 印過 `→ Working in: not settled` 而來源有附件時**，`$CWD` 是別的 session 的資料夾，不在這裡處理附件：args 加一行，寫明 idd-issue 這次略過 Step 4，並印出每個附件的路徑與描述；建 branch 的區塊印出新的 `→ Working in:` 之後，以那個資料夾當 `CWD` 跑 idd-issue Step 4 的區塊（#420）。在那之前停下的話，回報寫明哪些附件還沒有附上、檔案在哪裡。
 
 ---
 
