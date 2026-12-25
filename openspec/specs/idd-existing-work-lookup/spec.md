@@ -214,9 +214,11 @@ tests:
 
 When `gh` or `git ls-remote` fails, or when a PR list reaches its limit, the helper SHALL say so and SHALL NOT return `clear` for an issue it could not check completely. Calling skills SHALL print the `unknown` verdict and continue; they SHALL NOT stop on it. A calling skill that gets no output from the helper (the helper crashed or could not start) SHALL treat every issue it asked about as `unknown`; it SHALL NOT print or act on an empty verdict.
 
-A list at its limit has one exception, and only this one; it SHALL NOT be extended to the open list or to any other lookup. The merged PR list is read newest-created first, and a PR created before the issue is never reported. So when the merged list reaches its limit and the PR created earliest among those read was created strictly before the issue, the cut SHALL NOT count as a truncated list for that issue: its verdict SHALL be decided on the evidence, and `notes` SHALL carry one line that says so. The bound is the PR's creation time, not its merge time. The exception is decided for each issue of the call separately. It SHALL NOT apply when the list read is not ordered newest-created first or a PR in it has no creation time; `errors` SHALL then say that the order was not the expected one. `truncated` SHALL stay `true` whenever a list reached its limit, and `errors` SHALL carry the line about the merged list's limit only when at least one issue of the call is not covered by the exception.
+The merged PR list is read newest-created first, page by page; GitHub lists the PRs that were closed without a merge among the merged ones. The helper SHALL read it on until a page ends with a PR created strictly before the oldest issue of the call, and at least until it has seen 100 merged PRs, whose head commits tell a leftover branch. It SHALL stop earlier only in two cases: the list ends, or it reaches its limit. A PR that two pages hold SHALL count once.
 
-The limit is 100 for each list; a caller MAY give another one from 100 to 10000 (`--pr-limit L`). `limits` SHALL hold those entries of `errors` that are a limit of the helper: a list that is longer than what was read, or that is not in the order its limit relies on. Every other entry of `errors` is a read that failed. A caller that must not take a failed read for an answer (rest mode, capability `idd-all-rest`) tells the two apart by it.
+A list that was not read to its end has one exception, and only this one; it SHALL NOT be extended to the open list or to any other lookup. A PR created before the issue is never reported. So when the merged list was not read to its end and the PR created earliest among those read was created strictly before the issue, what was not read SHALL NOT count as a truncated list for that issue: its verdict SHALL be decided on the evidence, and `notes` SHALL carry one line that says so. The bound is the PR's creation time, not its merge time. The exception is decided for each issue of the call separately. It SHALL NOT apply when the list read is not ordered newest-created first or a PR in it has no creation time; `errors` SHALL then say that the order was not the expected one. `truncated` SHALL be `true` whenever a list was not read to its end, and `errors` SHALL carry the line about the merged list's limit only when at least one issue of the call is not covered by the exception. That line SHALL say which limit it was and down to which day the list was read. The answer for an issue the merged list was not read whole for SHALL carry `merged_unread` with the reason, whatever its verdict is, and no other answer SHALL carry it. When a later page of the merged list cannot be read, the helper SHALL keep what it read before: the exception applies to it in the same way, and `errors` SHALL name the failed read and the day.
+
+The limit is 100 open PRs and 1000 merged ones; a caller MAY give another one from 100 to 10000 for both (`--pr-limit L`). A PR that was closed without a merge SHALL NOT count toward the limit of the merged list. That list has a second limit, which counts pages whatever is on them: 30, or three times as many as the merged PRs of the first limit fill when that is more. `limits` SHALL hold those entries of `errors` that are a limit of the helper: a list that is longer than what was read, or that is not in the order its limit relies on. Every other entry of `errors` is a read that failed. A caller that must not take a failed read for an answer (rest mode, capability `idd-all-rest`) tells the two apart by it.
 
 #### Scenario: gh fails
 
@@ -234,16 +236,39 @@ The limit is 100 for each list; a caller MAY give another one from 100 to 10000 
 
 #### Scenario: The merged PR list reaches its limit and the issue is newer than the oldest PR read
 
-- **GIVEN** the merged PR listing returns exactly its limit, newest-created first, and the last PR in it was created before issue 9
+- **GIVEN** the merged PR list is not read to its end, newest-created first, and the last PR read was created before issue 9
 - **WHEN** the helper is called for issue 9, which has no evidence
 - **THEN** the verdict for 9 SHALL be `clear`
 - **AND** the result SHALL carry `truncated: true`, no error about the limit, and a note that names the issue
 
 #### Scenario: The merged PR list reaches its limit and every PR read is newer than the issue
 
-- **GIVEN** the merged PR listing returns exactly its limit and every PR in it was created after issue 9
+- **GIVEN** the merged PR list has more PRs than its limit, and every PR read was created after issue 9, the last one on 2026-10-05
 - **WHEN** the helper is called for issue 9, which has no evidence
-- **THEN** the verdict for 9 SHALL be `unknown`, with the reason `merged PR list reached its limit (100); older merged PRs were not checked`
+- **THEN** the verdict for 9 SHALL be `unknown`, with the reason `merged PR list reached its limit (1000); read down to 2026-10-05, older merged PRs were not checked`
+
+#### Scenario: An issue older than the first hundred merged pull requests
+
+- **WHEN** the helper is called for an issue that is older than every PR of the first page of the merged list
+- **THEN** it SHALL read on until it has the PRs created since that issue, or until the limit
+
+##### Example: the merged list is read down to the issue
+
+Issue 9 was created at 2026-10-01T00:00:00Z, issue 8 at 2026-08-01T00:00:00Z.
+
+| the merged list, newest-created first | asked about | pages read | the answer |
+| --- | --- | --- | --- |
+| 250 created after issue 9, then 100 created 2026-09-01 | 9 | 3 | `clear`, no error |
+| 200 created after issue 9, the next one with the line `Refs #9`, then 100 created 2026-09-01 | 9 | 3 | `blocked` (E3) |
+| 1100 created 2026-10-05 | 9 | 11 | `unknown`; the reason names the limit 1000 and the day 2026-10-05 |
+| 1100 closed without a merge on top, created 2026-10-05, then 150 merged ones created 2026-09-01 | 9 | 14 | `clear`, no error |
+| 3100 closed without a merge, created 2026-10-05 | 9 | 30 | `unknown`; the reason names the limit of 30 pages and the day 2026-10-05 |
+| 60 merged and 40 closed without a merge, the last created 2026-09-01, then 200 merged ones | 9 | 2 | `clear` |
+| 300 created 2026-09-01, and the second page cannot be read | 9 and 8 | 1 | 9 `clear`, 8 `unknown` with `merged_unread`; `errors` names the failed read, `limits` is empty |
+
+- **GIVEN** the merged list of the row, and no other evidence
+- **WHEN** the helper is called for the issues of the row
+- **THEN** it reads that many pages and answers as the row says
 
 #### Scenario: The helper produces no output
 
@@ -253,16 +278,16 @@ The limit is 100 for each list; a caller MAY give another one from 100 to 10000 
 
 ##### Example: the merged list at its limit is bounded by the issue's creation time
 
-Issue 9 was created at 2026-10-01T00:00:00Z and has no evidence unless the row says so. The merged list holds 100 PRs.
+Issue 9 was created at 2026-10-01T00:00:00Z and has no evidence unless the row says so. The limit is 1000.
 
-| the 100 merged PRs read, in the order returned | verdict for 9 | errors |
+| the merged PRs, in the order returned | verdict for 9 | errors |
 | --- | --- | --- |
-| all created 2026-09-01, merged 2026-10-05 | `clear` | none about the limit |
+| 150 created 2026-09-01, merged 2026-10-05 | `clear` | none about the limit |
 | three created after the issue, the first of them with the line `Refs #9`, then 97 created 2026-09-01 | `blocked` (E3) | none about the limit |
-| all created 2026-10-05 | `unknown` | the merged list reached its limit |
-| 99 created 2026-10-05, the last created 2026-10-01T00:00:00Z | `unknown` | the merged list reached its limit |
-| one created 2026-09-01 first, then 99 created 2026-10-05 | `unknown` | the list was not ordered newest-created first |
-| all created 2026-09-01, called for issue 8 (created 2026-08-01) and issue 9 together | 8 `unknown`, 9 `clear` | the merged list reached its limit |
+| 1100 created 2026-10-05 | `unknown` | the merged list reached its limit |
+| 999 created 2026-10-05, then two created 2026-10-01T00:00:00Z | `unknown` | the merged list reached its limit |
+| one created 2026-09-01 first, then 1099 created 2026-10-05 | `unknown` | the list was not ordered newest-created first |
+| 1100 created 2026-09-01, called for issue 8 (created 2026-08-01) and issue 9 together | 8 `unknown`, 9 `clear` | the merged list reached its limit |
 
 #### Scenario: a caller tells a limit from a failed read
 
@@ -272,8 +297,8 @@ Issue 9 was created at 2026-10-01T00:00:00Z and has no evidence unless the row s
 ##### Example: a list that was cut and one that could not be read
 
 - **GIVEN** 150 merged pull requests that were all created after issue 9, and no evidence for it
-- **WHEN** the helper is called for issue 9 without `--pr-limit`, with `--pr-limit 1000`, and with an open list that cannot be read; and with `--pr-limit` as `99`, `10001` or `x`
-- **THEN** the first answer is `unknown` with the limit in `errors` and in `limits`; the second is `clear` with both empty; in the third `errors` names the failed read and `limits` does not; and the last three are usage errors (exit 2)
+- **WHEN** the helper is called for issue 9 with `--pr-limit 100`, with `--pr-limit 1000` and without the option, and with an open list that cannot be read; and with `--pr-limit` as `99`, `10001` or `x`
+- **THEN** the first answer is `unknown` with the limit in `errors` and in `limits`; the second and the third are `clear` with both empty; in the fourth `errors` names the failed read and `limits` does not; and the last three are usage errors (exit 2)
 
 <!-- @trace
 source: idd-471-merged-limit-lower-bound
@@ -424,7 +449,7 @@ tests:
 ---
 ### Requirement: idd-list SHALL show an open issue that a merged PR already declares
 
-`idd-list` SHALL ask the helper, in one call for the whole listing with `--skip-branches` and `--issues-file`, about the open issues it lists, and SHALL NOT match merged PRs with a pattern of its own. `scripts/pr-ref-index.py` SHALL copy the answer into its output: `merged` names, for each open issue, the merged PRs that are E3 evidence not excused by a later reopen, and `merged_lookup` carries a status and the issues the helper could not answer for. The status SHALL be one of `ok`, `not-run` (no answer was handed over), `unreadable` (the answer is missing, empty or not the helper's JSON) and `not-applicable` (a listing of closed issues); an open issue the answer leaves out SHALL count as unknown, never as clear. Whether the merged PRs were read is its own question: when the helper's errors name the merged PR list (it failed, or reached its limit where that matters), every open issue without a merged declaring PR SHALL count as unknown, also one whose verdict an open PR settled at `blocked`. A listing of closed issues SHALL NOT call the helper.
+`idd-list` SHALL ask the helper, in one call for the whole listing with `--skip-branches` and `--issues-file`, about the open issues it lists, and SHALL NOT match merged PRs with a pattern of its own. `scripts/pr-ref-index.py` SHALL copy the answer into its output: `merged` names, for each open issue, the merged PRs that are E3 evidence not excused by a later reopen, and `merged_lookup` carries a status and the issues the helper could not answer for. The status SHALL be one of `ok`, `not-run` (no answer was handed over), `unreadable` (the answer is missing, empty or not the helper's JSON) and `not-applicable` (a listing of closed issues); an open issue the answer leaves out SHALL count as unknown, never as clear. Whether the merged PRs were read is its own question, and it is answered for each issue: an open issue without a merged declaring PR SHALL count as unknown when the helper says that the merged list was not read whole for it (`merged_unread`), also when an open PR settled its verdict at `blocked`, and SHALL NOT count as unknown because of another issue of the listing. A listing of closed issues SHALL NOT call the helper.
 
 What the listing shows is a closed list of three rows:
 
@@ -444,6 +469,17 @@ What the listing shows is a closed list of three rows:
 - **GIVEN** an open PR declares issue 15, so the helper answers `blocked` for it, and the merged PR list failed
 - **WHEN** `/idd-list` lists issue 15
 - **THEN** the footer SHALL name issue 15 among the issues whose merged-PR lookup is incomplete
+
+#### Scenario: The merged PR list was read for some of the issues
+
+- **WHEN** the merged list was not read to its end, because a later page failed or a limit was reached
+- **THEN** only the issues that what was not read could matter for are named as incomplete
+
+##### Example: a later page that cannot be read
+
+- **GIVEN** 100 merged PRs on the first page, all created 2026-10-03, one of them with the line `Closes #24`; a second page that cannot be read; issue 21 created 2026-10-04; issues 22, 23 and 24 created 2026-10-01; and an open PR that declares issue 23
+- **WHEN** the helper is called for the listing and `pr-ref-index.py` gets its answer
+- **THEN** `merged` names issue 24, `merged_lookup.unknown` names 22 and 23 with a reason that ends in `(read down to 2026-10-03)`, and 21 is not named
 
 #### Scenario: The merged PR list could not be read
 
@@ -671,7 +707,7 @@ When `origin` of `--cwd` is another repository on github.com than the one the is
 
 The branches are read from `origin`, so in this case the default branch they are compared with, and the merged pull requests whose head commit makes a branch a leftover, SHALL be that repository's (the issue repository's merged heads count as well). A merged pull request counts for this whenever it was created, also before the issue: the head commits of every merged one on the pages that were read.
 
-The open and the merged list SHALL be read each by itself: what one holds SHALL count when the other could not be read. When one of them could not be read, or not whole, an issue without blocking evidence SHALL get `unknown`, also when a branch would give `resume`: a pull request that blocks may be among those not read. The evidence SHALL still be listed, and evidence that blocks SHALL still give `blocked`. When `origin` is on another host its pull requests SHALL NOT be read, and `notes` SHALL say so. With `--skip-branches`, `origin` SHALL NOT be looked at.
+The open and the merged list SHALL be read each by itself: what one holds SHALL count when the other could not be read. When one of them could not be read, or not whole, an issue without blocking evidence SHALL get `unknown`, also when a branch would give `resume`: a pull request that blocks may be among those not read. The evidence SHALL still be listed, and evidence that blocks SHALL still give `blocked`. Whether a list was read whole is judged for each issue of the call: both lists are read newest-created first down to the oldest issue of the call, so a list that stopped at its limit was read whole for an issue created strictly after the oldest PR it holds, as when that issue is asked about alone; `errors` and `limits` SHALL name such a list only when it was not whole for at least one issue. When `origin` is on another host its pull requests SHALL NOT be read, and `notes` SHALL say so. With `--skip-branches`, `origin` SHALL NOT be looked at.
 
 #### Scenario: a second run on an issue whose pull request is open in the code repository
 
@@ -706,6 +742,12 @@ The open and the merged list SHALL be read each by itself: what one holds SHALL 
 | the branch was squash-merged there and the issue reopened | `clear` | E3, excused |
 | the branch was squash-merged there before the issue was created | `clear` | none |
 
+##### Example: a list of the code repository that is cut
+
+- **GIVEN** 1100 open pull requests in the code repository, all created 2026-09-01, issue 8 created 2026-08-01 and issue 9 created 2026-10-01
+- **WHEN** the helper is called for 8 and 9, and for 9 alone
+- **THEN** 8 is `unknown` with the reason that the list was not read whole; 9 is `clear` in both calls; and `errors` and `limits` name the list once in the first call and are empty in the second
+
 <!-- @trace
 source: idd-861-fix1
 updated: 2026-12-22
@@ -736,3 +778,50 @@ When `idd-update` rebuilds `## Current Status`, the new block SHALL hold every `
 | `**PR**: #328 (stacked on #327) <!-- ours -->` | the same line, with the text and the comment after it |
 | two `**PR**:` lines | both, unchanged |
 | no such line | none |
+
+---
+### Requirement: No pull request is missed when one leaves a list while it is read
+
+A pull request that leaves a list between the reads of two pages (a closed one is reopened, an open one is closed) moves those behind it up. The helper SHALL read the open and the merged list of the issue's repository, and those of a separate code repository, so that every page begins at or before the last pull request that was read. When a page holds none that was read before, the helper SHALL NOT use it; it SHALL go back and read again from further up. When that did not help three times, the list SHALL count as one whose next page could not be read: `errors` SHALL say that the list changed while it was read, `limits` SHALL NOT, and what was read before stays.
+
+#### Scenario: a row leaves a list between two pages
+
+- **WHEN** pull requests leave a list after its first page was read
+- **THEN** the helper reads those that moved up, or says that it could not read the list
+
+##### Example: what is read when rows leave the list
+
+Issue 9 was created at 2026-10-01T00:00:00Z. PR 77 has the line `Refs #9` and is the 101st of its list.
+
+| the list | what leaves it after the first page was read | the answer for issue 9 |
+| --- | --- | --- |
+| merged | 1, 2 or 40 of the first page, once | `blocked` (E3, PR 77), no error |
+| open, with `--pr-limit 1000` | 2 of the first page, once | `blocked` (E1, PR 77), no error |
+| open, of the separate code repository | 2 of the first page, once | `blocked` (E1, PR 77, one entry), no error |
+| merged, 1000 PRs without PR 77 | 90 more before every read | `unknown`; `errors` says that the list changed while it was read, `limits` is empty; an issue created 2026-11-01 is `clear` |
+
+- **GIVEN** the list of the row, and no other evidence
+- **WHEN** the helper is called for issue 9
+- **THEN** it answers as the row says
+
+---
+### Requirement: A read about one issue decides about that issue only
+
+When the helper is asked about several issues and a read that is about one of them fails (the issue itself, or the events that say whether it was reopened), it SHALL answer for that issue as if it had been asked about it alone, and SHALL answer for every other issue of the call as if the read had not been made. `errors` SHALL name the failed read. An answer about an issue that gives no creation time, and events that cannot be parsed, SHALL count as a read that failed. The entry of a merged pull request (E3) for whose issue the events could not be read SHALL carry `events_unread` as `true`: it blocks only because nothing says that the issue was reopened. A failure of a read the whole call shares (the first page of a pull request list, the fetch, the default branch) SHALL still leave every issue without blocking evidence at `unknown` or `resume`. The helper MAY read several issues at the same time.
+
+#### Scenario: one issue of a call cannot be read
+
+- **WHEN** a caller asks about several issues and one of them cannot be read
+- **THEN** that one is `unknown`, and the others get the answer they get without it
+
+##### Example: one read that fails among several issues
+
+| the call | what fails | the verdicts | `errors` |
+| --- | --- | --- | --- |
+| 2 1 3 | reading issue 2 | 2 `unknown`, 1 and 3 `clear` | the read of issue 2; `limits` is empty |
+| 2 1 | the answer for issue 2 has no creation time | 2 `unknown`, 1 `clear` | the read of issue 2 |
+| 3 1 | reading the events of issue 3, which a merged pull request declares | 3 `blocked`, its entry with `events_unread`, 1 `clear` | the read of the events |
+
+- **GIVEN** open issues without other evidence
+- **WHEN** the helper is called as in the row
+- **THEN** it answers as the row says
