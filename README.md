@@ -26,17 +26,19 @@ python3 -m pip install -r ~/.claude/plugins/marketplaces/issue-driven-developmen
 
 四個 marketplace 都要加：`issue-driven-dev` 依賴的三個 plugin 在另外三個 marketplace，少了任何一個，Claude Code 就不載入 `issue-driven-dev`。依賴的 plugin 會跟著自動安裝。
 
+parser 需要 Python 3.10 以上（macOS 內建的 `/usr/bin/python3` 是 3.9，要另外裝一個）。pip 回 `externally-managed-environment` 時（Homebrew、Debian、Ubuntu 的 Python），在 pip 指令加上 `--user --break-system-packages`，這四個套件就只裝給你這個使用者。
+
 會改變行為的 issue 還需要 Spectra 的指令，見下面的 Requirements。
 
 ## Requirements
 
 走完基本流程（issue → diagnose → implement → verify → close）需要：
 
-- **`gh`**（已登入 GitHub）、`git`、`python3`、`jq`，以及 bash 3.2 以上
+- **`gh`**（已登入 GitHub）、`git`、`jq`、`python3` 3.10 以上，以及 bash 3.2 以上
 - **三個 plugin**：`superpowers`、`parallel-ai-agents`、`codex-pro`，照上面的指令安裝時會自動裝好
 - **Markdown parser**：issue、留言與 PR 的文字都經過 `gh-egress.sh`，它用 [`scripts/requirements-egress.txt`](./plugins/issue-driven-dev/scripts/requirements-egress.txt) 釘住的版本檢查 `@` 提及。沒裝或版本不同時拒絕送出（結束碼 12），訊息會列出試過哪些 `python3`
-- **Spectra 的指令**（桌面版的 `spectra`，或 npm 套件的 `spxa`）：會改變行為的 issue 要留下規格改動。兩個都沒有時，有人在場的 run 會問要不要用 npm 安裝，無人值守的 run 停下。先裝好：`npm install -g @kaochenlong/spxa@latest`（需要 Node.js 22.14 以上；安裝即表示接受 Spectra 的授權）。宣告 `no behaviour change` 的 issue，以及你沒有寫入權的 repo，不需要它
-- **[OpenAI Codex CLI](https://github.com/openai/codex) 與 ChatGPT Pro**：`/idd-verify` 的跨模型審查要用。雲端 session 不跑這一席
+- **Spectra 的指令**（桌面版的 `spectra`，或 npm 套件的 `spxa`）：會改變行為的 issue 要留下規格改動。兩個都沒有時，有人在場的 run 在 npm 裝得起來的機器上會問要不要安裝，其他情況停下並說明原因。先裝好：`npm install -g @kaochenlong/spxa@latest`（需要 Node.js 22.14 以上；安裝即表示接受 Spectra 的授權）。宣告 `no behaviour change` 的 issue、你沒有寫入權的 repo，以及 IDD 設定寫了 `"spec": "none"` 的 repo，不需要它
+- **[OpenAI Codex CLI](https://github.com/openai/codex) 與 ChatGPT Pro**：`/idd-verify` 的跨模型審查要用。先跑 `codex login`；這一席的程式還需要 `/usr/bin/swift`（macOS 裝 Xcode Command Line Tools）。少了它們，報告會寫這一席沒有完成。雲端 session 不跑這一席
 
 用純文字描述開 issue 不需要其他 plugin。
 
