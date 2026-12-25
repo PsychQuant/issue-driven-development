@@ -6,6 +6,7 @@
 ## 2. 決定
 
 - [x] 2.1 [after: 1.1, 1.2] Example「a decision that goes without the cross-model seat」：核准的那一行、`approval-line --without-cross-model yes`、`accepted_gate` 只擱置這一個缺口，結果與 squash 訊息寫明；驗證：`close-stage` suite 對應的檢查在舊程式上失敗
+- [x] 2.2 Example「whose Decision approves the merge」：`accept_request` 照 `lib/commentauthor.py` 的規則看最新一則 Decision 的作者，GitHub App 不算；驗證：`close-stage` suite 對應的檢查在舊程式上失敗
 
 ## 3. 文件
 

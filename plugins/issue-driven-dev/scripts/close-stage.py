@@ -52,7 +52,8 @@ Subcommands
         an hour (#811). A commit that failed the CI guardrail is checked again only with --retry yes, which a person
         asks for (#517). --accept-report ID --max-severity LOW|MEDIUM merges the round of that report because a person
         decided to (#641, accepted_gate): the newest Decision comment after it approves that report and commit with the
-        line approval-line prints, no unattended run is going on, and only the
+        line approval-line prints, its author is a person who may write or uses this account (check_decider), no
+        unattended run is going on, and only the
         rules listed there are set aside. A line that ends in "without the cross-model seat" also sets aside the gap of
         that seat, when verify-round.py check left the record that its quota was used up for this report and commit and
         the report shows no other gap (#890, quotaseat.py); the result (merged_by_decision) and the squash message say which; the result says in `rerun` whether the stage can run again by itself (anytime: the checks had
@@ -69,7 +70,8 @@ Subcommands
   approval-line --repo O/R --issue N --report ID [--without-cross-model yes --cwd C]
         Print the line with which a Decision comment approves the merge of that verify report (#641). With
         --without-cross-model yes the line also says that the merge goes without the cross-model seat (#890): only where
-        the record of verify-round.py at C says so, and never while an unattended run is going on there. Exit 0, 3 when
+        the record of verify-round.py at C says so, and never in a cloud session or
+        while an unattended run is going on there. Exit 0, 3 when
         the comment is no such report or the line may not be printed, 64 usage.
   push  --cwd C --repo O/R --issue N --branch B --rest-token K
         Phase 5 of an issue of a rest run (#478 r15): under the lock of the run, decide (the token, the
@@ -177,6 +179,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(HERE, "lib"))
 import cloudsession  # noqa: E402  scripts/lib/cloudsession.py — is this a Claude Code cloud session? (#416)
 import reststate  # noqa: E402  scripts/lib/reststate.py — what the state of a rest run is
+import commentauthor  # noqa: E402  scripts/lib/commentauthor.py — whose comment counts (#840)
 import codexprobe  # noqa: E402  scripts/lib/codexprobe.py — can the cross-model seat run? (#629)
 import quotaseat  # noqa: E402  scripts/lib/quotaseat.py — the record of a round that lacks only that seat (#890)
 import workflows  # noqa: E402  scripts/lib/workflows.py — does a push to the default branch publish?
@@ -1667,6 +1670,18 @@ def quota_seat(cwd, commit, report, what):
         raise Stop(f"{what}: a merge without the cross-model seat needs the record that its quota was used up: {exc}")
 
 
+def check_decider(decision):
+    """Stop unless the Decision comment is one that can approve a merge (#890): by the account of a person (never a GitHub
+    App), which may write to the repository or is the one this run uses. The rule is lib/commentauthor.py."""
+    where = f"--accept-report: the Decision comment {decision.get('html_url')}"
+    if decision.get("type") != "User":
+        raise Stop(f"{where} is not by a person: {decision.get('login') or 'an unknown account'} is a GitHub App, or GitHub does "
+                   "not say what it is")
+    if not commentauthor.Rule(session_login).counts(decision):
+        raise Stop(f"{where} is by {decision.get('login') or 'an unknown account'}, who cannot write to the repository and is not "
+                   "the account of this run")
+
+
 def accept_request(cwd, n, st, a, comments):
     """What --accept-report asks for, once a person's decision stands behind it (#641); Stop otherwise. A run that nobody
     attends cannot use it: its marker is there. The decision is on the issue: the newest Decision comment after the report
@@ -1685,7 +1700,9 @@ def accept_request(cwd, n, st, a, comments):
     if not said:
         raise Stop(f"--accept-report: no Decision comment was posted after report {rid}, so nothing says that a person decided to "
                    "merge it")
-    # The newest one decides: a later Decision without the line takes the approval back.
+    # The newest one decides, whoever wrote it: a later Decision without the line takes the approval back, and one by an
+    # account that cannot decide does not leave the approval before it standing.
+    check_decider(said[-1])
     found = dict(approval_of(said[-1], report), max_severity=limit)
     if "without_cross_model" in found:
         found["without_cross_model"] = quota_seat(cwd, found["commit"], report, "--accept-report")
@@ -1741,6 +1758,9 @@ def cmd_approval_line(argv):
             or not re.match(r"^[0-9]+$", a["--report"]):
         return usage("approval-line needs --repo owner/repo --issue <digits> --report <comment id>, and --without-cross-model yes "
                      "only with --cwd <dir>")
+    if "--cwd" in a and cloudsession.is_cloud():   # as `run`, which merges nothing there (#416)
+        print(f"close-stage: {cloudsession.NO_MERGE}", file=sys.stderr)
+        return 3
     try:
         report = next((c for c in issue_comments(a["--repo"], a["--issue"]) if str(c.get("id")) == a["--report"]), None)
         if report is None or not re.match(rf"^## Verify: #{a['--issue']}(?![0-9])", opening_line(report.get("body"))):

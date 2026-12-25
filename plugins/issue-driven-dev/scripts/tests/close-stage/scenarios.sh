@@ -907,6 +907,29 @@ accept_case accept-noquote MEDIUM "$F1" "Blocking:error path"; redo "$REP" "$SHA
 accept_case accept-two-lines MEDIUM "$F1" "Blocking:error path"; redo "$REP" "$SHA" "yes" "<p><strong>Merge decision</strong>: do not merge</p>"; accept_run; stop_case "two Merge decision lines" "2 'Merge decision' lines"
 accept_case accept-later-decision MEDIUM "$F1" "Blocking:error path"; approve "" ""; accept_run; stop_case "a later Decision takes the approval's place" "0 'Merge decision' lines"
 accept_case accept-edited MEDIUM "$F1" "Blocking:error path"; python3 -c 'import json,sys; p=sys.argv[1]; c=json.load(open(p)); c[-1]["updated_at"]="2099-01-01T00:00:00Z"; json.dump(c, open(p,"w"))' "$S/gh/comments.json"; accept_run; stop_case "an approval that was edited" "was edited"
+# spectra-scenario: idd-pr-hitl-modes / A verify loop that does not settle / whose Decision approves the merge
+decided_by() { python3 -c 'import json,sys; p=sys.argv[1]; c=json.load(open(p)); c[-1]["user"]={"login": sys.argv[2], "type": sys.argv[3]}; c[-1]["author_association"]=sys.argv[4]; json.dump(c, open(p,"w"))' "$S/gh/comments.json" "$@"; }   # login type association → the author of the last comment, the Decision
+accept_case accept-app MEDIUM "$F1" "Blocking:error path"; decided_by "app[bot]" Bot NONE; accept_run; stop_case "a Decision by a GitHub App" "is not by a person"
+accept_case accept-app-writer MEDIUM "$F1" "Blocking:error path"; decided_by "app[bot]" Bot COLLABORATOR; accept_run; stop_case "… also by one that may write" "is not by a person"
+accept_case accept-app-me MEDIUM "$F1" "Blocking:error path"; decided_by me Bot OWNER; accept_run; stop_case "… also by the account of the run, when that is an App" "is not by a person"
+accept_case accept-app-later MEDIUM "$F1" "Blocking:error path"; approve "" ""; decided_by "app[bot]" Bot NONE; accept_run; stop_case "a later Decision by an App: the approval before it does not stand" "is not by a person"
+accept_case accept-app-ci MEDIUM "$F1" "Blocking:error path"; in_ci 'cs[-1].update(user={"login": "app[bot]", "type": "Bot"})'; accept_run; stop_case "whose it is, is asked again right before the merge" "is not by a person"
+accept_case accept-operator MEDIUM "$F1" "Blocking:error path"; decided_by me User NONE; accept_run; merged_status "a Decision by the account of the run, whatever its association"
+accept_case accept-stranger MEDIUM "$F1" "Blocking:error path"; decided_by outsider User NONE; accept_run; stop_case "a Decision by an account without write access" "outsider"
+accept_case accept-who MEDIUM "$F1" "Blocking:error path"
+RULED=$(IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 - "$CS" <<'EOF'
+import importlib.util, sys
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location("cs", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+def ask(login, kind, assoc):
+    try:
+        m.check_decider({"login": login, "type": kind, "assoc": assoc, "html_url": "u"}); return "yes"
+    except m.Stop:
+        return "no"
+print(*[ask(*a) for a in (("mate", "User", "MEMBER"), ("mate", "User", "COLLABORATOR"), ("ME", "User", "NONE"), ("mate", "User", "CONTRIBUTOR"),
+                          ("mate", "User", None), (None, None, "NONE"), ("mate", None, "MEMBER"), ("mate", "Bot", "MEMBER"))])
+EOF
+); assert_eq "who decides: an account of a person that may write, or that the run uses" "yes yes yes no no no no no" "$RULED"
 accept_case accept-gone MEDIUM "$F1" "Blocking:error path"; in_ci 'cs.pop()'; accept_run; stop_case "the approval is deleted during the CI wait" "no Decision comment"
 accept_case accept-changed MEDIUM "$F1" "Blocking:error path"; in_ci 'cs[-1].update(updated_at="2099-01-01T00:00:00Z")'; accept_run; stop_case "the approval is edited during the CI wait" "was edited"
 accept_case accept-withdrawn MEDIUM "$F1" "Blocking:error path"; in_ci 'cs.append(dict(cs[-1], id=990, body_html=cs[-1]["body_html"].replace("<strong>Merge decision</strong>", "x")))'; accept_run; stop_case "a later Decision withdraws it during the CI wait" "0 'Merge decision' lines"
@@ -948,9 +971,19 @@ seat_record() { # none, or python that changes `r` → the record verify-round.p
 import json, sys
 p, cwd, sha, lib, change = sys.argv[1:6]; sys.path.insert(0, lib); import quotaseat as q
 q.write(q.folder(cwd), sha, json.load(open(p))[-1]["body"], "cross-model probe: the quota is used up; it resets at 2026-12-26 09:00+0800")
-at = q.path_of(q.folder(cwd), sha); r = json.load(open(at)); exec(change); json.dump(r, open(at, "w"))
+at = q.path_of(q.folder(cwd), sha, json.load(open(p))[-1]["body"]); r = json.load(open(at)); exec(change); json.dump(r, open(at, "w"))
 EOF
 }
+seat_reads() { # old new → the report behind the last comment says `new`, and the record is of that text: the gate has to refuse it
+  python3 - "$S/gh/comments.json" "$C" "$SHA" "$HERE/../../lib" "$1" "$2" <<'EOF'
+import json, sys
+p, cwd, sha, lib, old, new = sys.argv[1:7]; sys.path.insert(0, lib); import quotaseat as q
+cs = json.load(open(p)); assert old in cs[-2]["body_html"]
+for k in ("body", "body_html"): cs[-2][k] = cs[-2][k].replace(old, new)
+json.dump(cs, open(p, "w")); q.write(q.folder(cwd), sha, cs[-2]["body"], "cross-model probe: the quota is used up")
+EOF
+}
+seat_file() { ls "$C/.claude/.idd/state/verify-quota-seat-$SHA"-*.json; }   # the record: one in these scenarios
 approval_line() { LINE=$(IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" approval-line --repo $REPO --issue $N --report "$REP" "$@" 2>"$S/err"); RC=$?; }
 set_aside() { printf '%s' "$OUT" | python3 -c 'import json,sys; d=json.load(sys.stdin)["merged_by_decision"]; print(len(d["set_aside"]), d["set_aside"][0], "|", d["without_cross_model"])'; }
 seat_case seat-clean LOW "$PASS_LINE" ""; retry_stage; stop_case "no cross-model seat, and nobody decided" "degraded"
@@ -970,10 +1003,12 @@ RECORD='r["report_sha256"] = q.digest("another")' seat_case seat-other-text LOW 
 RECORD='r["head"] = "0" * 40' seat_case seat-other-head LOW "$PASS_LINE" ""; accept_run; stop_case "a record that names another commit" "does not say that the seat is missing"
 RECORD='r["reason"] = "declined by the user"' seat_case seat-other-reason LOW "$PASS_LINE" ""; accept_run; stop_case "a record with another reason" "does not say that the seat is missing"
 RECORD='r = []' seat_case seat-list LOW "$PASS_LINE" ""; accept_run; stop_case "a record that is no object" "does not say that the seat is missing"
-seat_case seat-link LOW "$PASS_LINE" ""; R="$C/.claude/.idd/state/verify-quota-seat-$SHA.json"; mv "$R" "$S/r.json"; ln -s "$S/r.json" "$R"; accept_run; stop_case "a link in the place of the record" "cannot be read"
-seat_case seat-gone LOW "$PASS_LINE" ""; printf 'rm "%s"\n' "$C/.claude/.idd/state/verify-quota-seat-$SHA.json" > "$S/gh/on-checks.sh"; accept_run; stop_case "the record goes during the CI wait" "left no record for commit"
+seat_case seat-link LOW "$PASS_LINE" ""; R=$(seat_file); mv "$R" "$S/r.json"; ln -s "$S/r.json" "$R"; accept_run; stop_case "a link in the place of the record" "cannot be read"
+seat_case seat-gone LOW "$PASS_LINE" ""; printf 'rm "%s"\n' "$(seat_file)" > "$S/gh/on-checks.sh"; accept_run; stop_case "the record goes during the CI wait" "left no record for commit"
 GAPS="$ONLY_GAP|security: Agent failed → coordinator fallback" seat_case seat-and-claude LOW "$PASS_LINE" ""; accept_run; stop_case "a Claude seat is missing as well" "shows another gap"
 GAPS="$ONLY_GAP; security: coordinator fallback" seat_case seat-one-item LOW "$PASS_LINE" ""; accept_run; stop_case "… named in the same item" "shows another gap"
+seat_case seat-tail LOW "$PASS_LINE" ""; seat_reads "reviewers completed" "reviewers completed (logic failed twice; the coordinator reviewed it)"; accept_run; stop_case "… only words after the count say so" "shows another gap"
+seat_case seat-engine LOW "$PASS_LINE" ""; seat_reads "5 / 6 reviewers" "logic: Agent failed, coordinator fallback<br>5 / 6 reviewers"; accept_run; stop_case "… only a line below Engine says so" "shows another gap"
 REVIEWERS="4 / 6" seat_case seat-four LOW "$PASS_LINE" ""; accept_run; stop_case "… only the reviewers line says so" "shows another gap"
 WHY="declined by the user" seat_case seat-declined LOW "$PASS_LINE" ""; accept_run; stop_case "the seat was declined, its quota was not used up" "does not say that this seat is missing for its quota"
 seat_case seat-rejected LOW "**PASS** — 0 blocking, 1 rejected" "Rejected:b"; accept_run; stop_case "a Rejected finding still stops it" "Rejected"
@@ -984,6 +1019,8 @@ seat_case seat-older LOW "$PASS_LINE" ""; verify_comment me "$SHA" "$(base_of "$
 seat_case seat-other-person LOW "$PASS_LINE" ""; in_ci 'cs.append(dict(cs[-1], id=990, user={"login": "mate", "type": "User"}, body="wait", body_html="<p>wait</p>"))'; accept_run; stop_case "another person's comment still stops it" "mate"
 seat_case seat-unattended LOW "$PASS_LINE" ""; approval_line --without-cross-model yes --cwd "$C"
 assert_eq "approval-line prints the line that goes without the seat" "**Merge decision**: merge verify report \`$REP\` of commit \`$SHA\` $SEATLESS" "$LINE"
+CLAUDE_CODE_REMOTE=true approval_line --without-cross-model yes --cwd "$C"
+assert_exit "a cloud session gets no such line: run does not merge there" 3 "$RC"; assert_eq "… nothing is printed" "" "$LINE"; assert_output_grep "… and it says why" "stops at verified" "$S/err"
 approval_line; assert_eq "… and the other line without the flag" "**Merge decision**: merge verify report \`$REP\` of commit \`$SHA\`" "$LINE"
 approval_line --without-cross-model yes; assert_exit "… --cwd is needed" 64 "$RC"
 approval_line --cwd "$C"; assert_exit "… and means nothing alone" 64 "$RC"
@@ -991,7 +1028,7 @@ approval_line --without-cross-model no --cwd "$C"; assert_exit "… the flag has
 bash -c '. "$1/../../lib/unattended-state.sh"; mark_unattended "$2" test' _ "$HERE" "$C"; approval_line --without-cross-model yes --cwd "$C"
 assert_exit "an unattended run gets no such line" 3 "$RC"; assert_eq "… nothing is printed" "" "$LINE"; assert_output_grep "… and it says why" "only a person decides" "$S/err"
 accept_run; stop_case "an unattended run cannot merge without the seat" "unattended"
-bash -c '. "$1/../../lib/unattended-state.sh"; clear_unattended "$2"' _ "$HERE" "$C"; rm "$C/.claude/.idd/state/verify-quota-seat-$SHA.json"
+bash -c '. "$1/../../lib/unattended-state.sh"; clear_unattended "$2"' _ "$HERE" "$C"; rm "$(seat_file)"
 approval_line --without-cross-model yes --cwd "$C"; assert_exit "no record: no line" 3 "$RC"; assert_output_grep "… and it says why" "left no record for commit" "$S/err"
 # the report goes through verify-round.py as in a round, and is posted as that program left it
 pr_scenario seat-both-programs; rm "$S/gh/comments.json"; REVIEWERS="5 / 6" ROUND_CHECK="" verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE"; REP=$(seat_gap "$ONLY_GAP"); init_state PR; mkdir -p "$S/bin" "$S/home"
@@ -1010,7 +1047,7 @@ V=$(round new --issue 7 --cwd "$C"); printf 'NO FINDINGS\n' | tee "$V/findings_r
 round probe --dir "$V" --codex-call "$S/bin/codex-call" > /dev/null; assert_exit "the probe: the quota is used up" 10 $?; round seat --dir "$V" --skipped quota > /dev/null
 python3 -c 'import json,sys; open(sys.argv[2],"w").write(json.load(open(sys.argv[1]))[-1]["body"])' "$S/gh/comments.json" "$V/master.md"
 round check --dir "$V" --report "$V/master.md" --repo o/r --cwd "$C" --expect-sha "$SHA" --expect-base "$(base_of "$SHA")" > "$S/checked" 2>&1; assert_exit "verify-round.py check passes the report" 0 $?
-assert_file_exists "… and leaves the record" "$RUN/verify-quota-seat-$SHA.json"
+assert_eq "… and leaves the record" 1 "$(ls "$RUN" | grep -cE "^verify-quota-seat-$SHA-[0-9a-f]{64}\.json$")"
 "$S/bin/gh" "text=@$V/master.md" > "$S/report.html"
 python3 -c 'import json,sys; p=sys.argv[1]; c=json.load(open(p)); c[-1].update(body=open(sys.argv[2]).read().rstrip("\n"), body_html=open(sys.argv[3]).read()); json.dump(c, open(p,"w"))' "$S/gh/comments.json" "$V/master.md" "$S/report.html"
 round remove --dir "$V" > /dev/null; gate_run; next_run; approval_line --without-cross-model yes --cwd "$C"; assert_exit "approval-line takes that record" 0 "$RC"

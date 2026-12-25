@@ -288,12 +288,12 @@ round "a line in other words" "$C ok; severity fine" null null False
 # the list as in these pieces (`GET …/issues/877/comments`, comment 7974971708).
 # spectra-scenario: idd-pr-hitl-modes / The cross-model seat is missing because its quota was used up / which report lacks only that seat
 GAP="codex: cross-model pass incomplete — its quota is used up"
-only() { # name expected reviewers "round check" "html at the end"
-  python3 - "$FX/clean-empty.html" "$3" "$4" "$5" > "$TMP_HTML" <<'PY'
+only() { # name expected reviewers "round check" "html at the end"; AFTER: what follows the words of the reviewers line
+  python3 - "$FX/clean-empty.html" "$3" "$4" "$5" "${AFTER:-}" > "$TMP_HTML" <<'PY'
 import sys
 html, at = open(sys.argv[1], encoding="utf-8").read(), "6 / 6 reviewers completed</p>"
 assert at in html
-print(html.replace(at, sys.argv[2] + " reviewers completed</p>\n<p>" + sys.argv[3] + "</p>") + sys.argv[4])
+print(html.replace(at, sys.argv[2] + " reviewers completed" + sys.argv[5] + "</p>\n<p>" + sys.argv[3] + "</p>") + sys.argv[4])
 PY
   LAST_OUT=$(python3 "$GATE" --html-file "$TMP_HTML" 2>/dev/null)
   assert_eq "$1" "$2" "$(printf '%s' "$LAST_OUT" | json_field only_quota_gap)"
@@ -322,6 +322,20 @@ only "no reviewer short" False "6 / 6" "$Q" "$(gaps "Process Gaps" "$(list "$GAP
 only "no reviewer at all" False "0 / 1" "$Q" "$(gaps "Process Gaps" "$(list "$GAP")")"
 only "the seat was declined" False "5 / 6" "$C not run (declined by the user); severity 0 / 0 covered" "$(gaps "Process Gaps" "$(list "$GAP")")"
 only "the seat was sent and failed" False "5 / 6" "$C not completed (exit 1); severity 0 / 0 covered" "$(gaps "Process Gaps" "$(list "$GAP")")"
+ONE="$(gaps "Process Gaps" "$(list "$GAP")")"
+AFTER=" (logic failed twice; the coordinator reviewed it)" only "more words in the reviewers line" False "5 / 6" "$Q" "$ONE"
+AFTER=" (one seat had no quota)" only "… whatever they say" False "5 / 6" "$Q" "$ONE"
+AFTER="." only "… or a full stop" False "5 / 6" "$Q" "$ONE"
+AFTER="<br>5 / 6 reviewers completed" only "the reviewers line twice" False "5 / 6" "$Q" "$ONE"
+AFTER="</p><p>Of these, 4 / 6 reviewers read all of it" only "another count of reviewers elsewhere" False "5 / 6" "$Q" "$ONE"
+for said in "logic: Agent failed, coordinator fallback" "Logic: COORDINATOR reviewed it" "logic: self&#8209;review" "logic: self<br>review" \
+  "the main session stood in for logic" "a stand-in reviewed logic" "logic: fallback review" "logic: the reviewer returned nothing" \
+  "logic 由主 session 代審" "logic 這一席是自審"; do
+  AFTER="<br>$said" only "a line that says who took the place of a seat: $said" False "5 / 6" "$Q" "$ONE"
+done
+only "… in a code block" False "5 / 6" "$Q" "<pre><code>logic: coordinator fallback</code></pre>$ONE"
+only "… in a details block" False "5 / 6" "$Q" "<details><summary>x</summary><p>logic: coordinator fallback</p></details>$ONE"
+AFTER="<br>understanding in full; the fallback path of the parser" only "words that only look like it" True "5 / 6" "$Q" "$ONE"
 only "two Round check lines" False "5 / 6" "$Q</p><p>$Q" "$(gaps "Process Gaps" "$(list "$GAP")")"
 
 print_summary

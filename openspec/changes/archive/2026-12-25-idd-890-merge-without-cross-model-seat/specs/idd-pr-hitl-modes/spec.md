@@ -9,9 +9,9 @@ A person's decision SHALL be able to merge a verify round whose only gap is the 
 
 Without either, and for a decision that does not name the gap, the close stage SHALL stop. The record is read with the approval: when the stage starts and again right before the merge. All other rules of "A person can merge a verify round by a recorded decision" SHALL hold, among them the limit of the severity, the compared severities, Rejected, Needs decision and serious Follow-up findings, the newest report, the commit, CI and other people's involvement; the rules that requirement sets aside MAY be set aside for the same merge, the limit of two rounds among them.
 
-The verify gate SHALL report `only_quota_gap`: true only when the `Round check:` line says `cross-model not run (its quota is used up)`; the one reviewers line has exactly one reviewer fewer than were sent; and `Process Gaps` stands once in the visible text, as a heading of its own whose section is a list with one item, `codex: cross-model pass incomplete — its quota is used up`, with at most the reset time of the probe after it. It SHALL change neither the status nor `process_gaps`.
+The verify gate SHALL report `only_quota_gap`: true only when the `Round check:` line says `cross-model not run (its quota is used up)`; one line and no other counts reviewers, it reads `R / T reviewers completed` with nothing after it, and R is one less than T; nothing a person sees in the report, code blocks too, says or may say that someone stood in for a reviewer (the words are in `scripts/lib/quotaseat.py`, among them coordinator, self-review, stand-in and Agent failed; a report that uses one of them for something else SHALL be refused as well); and `Process Gaps` stands once in the visible text, as a heading of its own whose section is a list with one item, `codex: cross-model pass incomplete — its quota is used up`, with at most the reset time of the probe after it. It SHALL change neither the status nor `process_gaps`.
 
-An unattended run SHALL NOT be able to decide this: `approval-line --without-cross-model yes --cwd <clone>`, which prints the line, SHALL print nothing while an unattended run is going on in the clone or when that cannot be told, and `run --accept-report` stops there as before. It SHALL print nothing without the record either. `idd-comment` SHALL ask for that line only when the person's own words say that the round is merged without the seat.
+An unattended run SHALL NOT be able to decide this: `approval-line --without-cross-model yes --cwd <clone>`, which prints the line, SHALL print nothing while an unattended run is going on in the clone or when that cannot be told, nor in a Claude Code cloud session, and `run --accept-report` stops in each of these as before. It SHALL print nothing without the record either. `idd-comment` SHALL ask for that line only when the person's own words say that the round is merged without the seat.
 
 `merged_by_decision` SHALL carry `without_cross_model`, what the probe said, and name the gap among the rules set aside. The squash message SHALL say that no cross-model reviewer took part, and `idd-all` SHALL ask `idd-close` to say so in the closing summary.
 
@@ -33,9 +33,10 @@ An unattended run SHALL NOT be able to decide this: `approval-line --without-cro
 | the same, no record; or one of another report, another commit or another reason | names the seat | stopped |
 | the record goes during the CI wait | names the seat | stopped |
 | `declined by the user` in the place of the quota | names the seat | stopped |
-| a Claude seat missing as well: `4 / 6`, or an item of its own, or named in the same item | names the seat | stopped |
+| a Claude seat missing as well: `4 / 6`, or an item of its own, or named in the same item, or after the count in the reviewers line, or in a line below Engine | names the seat | stopped |
 | a Rejected finding, a finding above the limit, severities not compared, a newer report, a comment of another person, or a failure of CI | names the seat | stopped, for that reason |
 | any, while the unattended marker is set | none can be printed | stopped |
+| any, in a cloud session | none can be printed | stopped |
 
 ##### Example: which report lacks only that seat
 
@@ -46,6 +47,9 @@ An unattended run SHALL NOT be able to decide this: `approval-line --without-cro
 | the same | 5 / 6 | two items, more in the item, or anything after the list | false |
 | the same | 5 / 6 | the one item, and `Process Gaps` once more elsewhere | false |
 | the same | 4 / 6 or 6 / 6 | the one item | false |
+| the same | 5 / 6, and more words in that line | the one item | false |
+| the same | 5 / 6, and another count of reviewers | the one item | false |
+| the same | 5 / 6, and a line `logic: Agent failed, coordinator fallback` anywhere | the one item | false |
 | `cross-model not run (declined by the user); …` | 5 / 6 | the one item | false |
 | `cross-model not completed (exit 1); …` | 5 / 6 | the one item | false |
 
@@ -114,9 +118,9 @@ When `idd-verify` ends with `Verify stopped:`, nothing was verified: `idd-all` S
 
 It SHALL set aside these rules and no other (a closed list): the answer of the verify loop for that round (the stop mode's answer, or without a stop mode the clean verdict and the two-round limit); the rule that a report `next` answered with fix is not merged; the complete coverage line; and, only when the decision names it, the gap of the cross-model seat whose quota was used up (requirement "A decision can merge a round without the cross-model seat").
 
-It SHALL stop when any of these holds: an unattended run is going on in the clone, or whether one is cannot be told; the path is not `PR`, or the issue is one of a rest run; no Decision comment (as requirement "The close stage merges only runs whose intent was confirmed" recognises one) was posted after the report, or the newest one does not approve this merge (next paragraph); the report is not the newest one of this run, is not the last round of the record or cannot be read; a finding of any Action has a severity above the limit, or none that reads. Every other check of the close stage SHALL stand, among them Rejected and Needs decision findings, a verify that is degraded in any other way, the reviewers line, CI, close keywords and other people's involvement.
+It SHALL stop when any of these holds: an unattended run is going on in the clone, or whether one is cannot be told; the path is not `PR`, or the issue is one of a rest run; no Decision comment (as requirement "The close stage merges only runs whose intent was confirmed" recognises one) was posted after the report, or the newest one does not approve this merge (next paragraph) or is by an account that cannot decide; the report is not the newest one of this run, is not the last round of the record or cannot be read; a finding of any Action has a severity above the limit, or none that reads. Every other check of the close stage SHALL stand, among them Rejected and Needs decision findings, a verify that is degraded in any other way, the reviewers line, CI, close keywords and other people's involvement.
 
-A Decision comment approves the merge when all of these hold (a closed list): it was not edited after it was posted and is not hidden; its `> **Original**` quote holds words of the person; exactly one line of it opens with bold `Merge decision`, stands on its own, and reads `Merge decision: merge verify report <report> of commit <commit>`, with nothing after it but, for a round without the cross-model seat, ` without the cross-model seat (its quota was used up)`; `<report>` is the id or the address of the report; and `<commit>` is the full commit to be merged. A later Decision comment without that line takes the approval back. `close-stage.py approval-line` SHALL print the line for a report, with the commit the report reviewed, and `idd-comment` SHALL put it into a decision only with `--approve-merge`; the quote SHALL be what the person said, never words an agent made up for them. The close stage SHALL read the approval when it starts and again right before the merge, and SHALL stop when the second reading does not hold or is not the same decision.
+A Decision comment approves the merge when all of these hold (a closed list): it was not edited after it was posted and is not hidden; its `> **Original**` quote holds words of the person; exactly one line of it opens with bold `Merge decision`, stands on its own, and reads `Merge decision: merge verify report <report> of commit <commit>`, with nothing after it but, for a round without the cross-model seat, ` without the cross-model seat (its quota was used up)`; `<report>` is the id or the address of the report; and `<commit>` is the full commit to be merged. A later Decision comment without that line takes the approval back. The newest Decision comment SHALL be by an account that can decide: the account of a person (type `User`, never a GitHub App), which either may write to the repository (`author_association` `OWNER`, `MEMBER` or `COLLABORATOR`) or is the account the run uses. When it is by any other account the close stage SHALL stop, and an approval before it SHALL NOT stand. `close-stage.py approval-line` SHALL print the line for a report, with the commit the report reviewed, and `idd-comment` SHALL put it into a decision only with `--approve-merge`; the quote SHALL be what the person said, never words an agent made up for them. The close stage SHALL read the approval when it starts and again right before the merge, and SHALL stop when the second reading does not hold or is not the same decision.
 
 The result SHALL carry `merged_by_decision` with the report, the decision, the limit and the rules that were set aside for this merge, and the squash message SHALL say the same.
 
@@ -139,6 +143,16 @@ The result SHALL carry `merged_by_decision` with the report, the decision, the l
 | edited after it was posted, before the stage or during the CI wait | stopped |
 | deleted during the CI wait | stopped |
 | a later Decision without the line, before the stage or during the CI wait | stopped |
+
+##### Example: whose Decision approves the merge
+
+| Account of the newest Decision | Type | Association | Result |
+| --- | --- | --- | --- |
+| another one | User | MEMBER or COLLABORATOR | can decide |
+| the account of the run | User | any | can decide |
+| another one | User | CONTRIBUTOR, NONE or not readable | stopped |
+| any, also the account of the run | Bot, or not readable | any | stopped |
+| a GitHub App, after an approval by a person | Bot | NONE | stopped |
 
 ##### Example: merging a round by the maintainer's decision
 

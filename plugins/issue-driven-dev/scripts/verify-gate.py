@@ -101,6 +101,8 @@ COUNT_RE = re.compile(r"(\d+)\s+(blocking|in-scope fix|follow-up|rejected|needs?
 REVIEWED_RE = re.compile(r"^Reviewed\s*[:：]\s*(?:([0-9a-fA-F]+)\.\.)?([0-9a-fA-F]+)(?![0-9a-zA-Z])")
 COVERAGE_RE = re.compile(r"^(\d+)\s*/\s*(\d+)\s+requirements?\s+addressed", re.IGNORECASE)
 REVIEWERS_RE = re.compile(r"^(\d+)\s*/\s*(\d+)\s+reviewers?\s+completed\b", re.IGNORECASE)
+REVIEWERS_EXACT_RE = re.compile(r"([0-9]+) / ([0-9]+) reviewers completed")   # #890: words after it can tell of another gap
+REVIEWERS_COUNT_RE = re.compile(r"\d\s*/\s*\d+\s*reviewers?\b", re.IGNORECASE)
 ROUND_RE = re.compile(r"^Round check: cross-model (completed|not completed|not run)(?: \([^()]*\))?; "
                       r"severity (?:(\d+) / (\d+) covered|not checked(?: \(.*\))?)$")
 # A second verdict a person reads (r7 #3). Upper case only: "Pass rate" or "fails when" in a sentence is prose.
@@ -286,13 +288,27 @@ def loop_of(lines):
     return None if len(said) != 1 else m.group(1) if m else ""
 
 
-def quota_gap_only(root, lines, reviewers, round_lines):
+def texts(node):
+    """Every piece of text below a node, code blocks too."""
+    for c in node.children:
+        if isinstance(c, str):
+            yield c
+        else:
+            yield from texts(c)
+
+
+def quota_gap_only(root, lines, round_lines):
     """Whether the one gap of the report is the cross-model seat whose quota was used up (#890). All of it holds: the Round
-    check line says so; one reviewer and no more is missing in the one reviewers line; and `process gaps` stands in one
-    place, a heading of its own, with a list of one item in the words of quotaseat.GAP and nothing else below it."""
+    check line says so; the one line that counts reviewers is `R / T reviewers completed` and nothing else, with R one less than
+    T; `process gaps` stands in one place, a heading of its own, with a list of one item in the words of quotaseat.GAP and
+    nothing else below it; and nothing a person sees, code blocks too, reads as if someone had stood in for a reviewer."""
     if len(round_lines) != 1 or not round_lines[0].startswith(quotaseat.ROUND):
         return False
-    if len(reviewers) != 1 or not 0 < int(reviewers[0].group(1)) == int(reviewers[0].group(2)) - 1:
+    counted = [t for t in lines if REVIEWERS_COUNT_RE.search(t)]
+    exact = REVIEWERS_EXACT_RE.fullmatch(counted[0]) if len(counted) == 1 else None
+    if not exact or not 0 < int(exact.group(1)) == int(exact.group(2)) - 1:
+        return False
+    if quotaseat.stand_in(" ".join(texts(root))):
         return False
     if sum("process gaps" in t.lower() for t in lines) != 1:
         return False
@@ -411,7 +427,7 @@ def judge(html, expect_sha=None, expect_base=None):
              "high_in_scope": high_in_scope, "cross_model": cross_model, "severity_checked": severity_checked,
              "coverage_complete": coverage_complete, "reviewers_complete": reviewers_complete,
              "max_severity": max_severity([sev for _, sev, _, _ in values]),
-             "only_quota_gap": quota_gap_only(root, all_lines, reviewers, round_lines),
+             "only_quota_gap": quota_gap_only(root, all_lines, round_lines),
              "needs_decision_rows": [{"row": row, "finding": text[:200]} for value, _, row, text in values if value == "Needs decision"]}
 
     pairs = [("needs decision" if k.lower().startswith("need") else k.lower(), int(v)) for v, k in COUNT_RE.findall(verdict_text)]

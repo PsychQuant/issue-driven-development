@@ -12,9 +12,10 @@
 
 ## Proposed Solution
 
-- `verify-round.py probe --dir` 留下探測的答案；`check` 在只差這一席時，於 checkout 的 state 資料夾寫一份紀錄，綁報告全文的雜湊與審過的 commit。
+- `verify-round.py probe --dir` 留下探測的答案；`check` 在只差這一席時，於 checkout 的 state 資料夾寫一份紀錄，綁報告全文的雜湊與審過的 commit。每一份報告一個檔。
 - `verify-gate.py` 多回 `only_quota_gap`。
 - 核准的那一行可以寫明沒有跨模型那一席，由 `approval-line --without-cross-model yes` 印出；無人值守時不印。
+- `--accept-report` 只認人的帳號寫的 Decision：寫得進這個 repo 的，或 run 用的那個帳號；GitHub App 寫的不算。
 - `--accept-report` 三者都成立才擱置這一個缺口，結果、squash 訊息與結案的指示都寫明。
 
 ## Non-Goals
@@ -22,6 +23,7 @@
 - 手動合併之後的 `delete-branch`。
 - 有條件或有期限的同意。
 - 派出之後才遇到額度用完、被拒絕或雲端沒跑的那一席：照舊停。
+- workflow 引擎跑的一輪：它回傳的陣列不說哪些席位完成了，沒有證明就不留紀錄。
 
 ## Success Criteria
 
@@ -34,4 +36,4 @@
 - Affected specs: `idd-pr-hitl-modes`, `idd-verify`
 - Affected code:
   - New: plugins/issue-driven-dev/scripts/lib/quotaseat.py
-  - Modified: plugins/issue-driven-dev/scripts/close-stage.py, plugins/issue-driven-dev/scripts/verify-gate.py, plugins/issue-driven-dev/scripts/verify-round.py, plugins/issue-driven-dev/skills/idd-all/SKILL.md, plugins/issue-driven-dev/skills/idd-comment/SKILL.md, plugins/issue-driven-dev/skills/idd-verify/SKILL.md, plugins/issue-driven-dev/references/close-stage-rerun.md, plugins/issue-driven-dev/references/verify-round.md, plugins/issue-driven-dev/scripts/tests/close-stage/run_parallel.py, plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh, plugins/issue-driven-dev/scripts/tests/merge-and-close-contract/test.sh, plugins/issue-driven-dev/scripts/tests/verify-gate/test.sh, plugins/issue-driven-dev/scripts/tests/verify-round/rounds.sh, plugins/issue-driven-dev/CHANGELOG.md
+  - Modified: plugins/issue-driven-dev/scripts/close-stage.py, plugins/issue-driven-dev/scripts/verify-gate.py, plugins/issue-driven-dev/scripts/verify-round.py, plugins/issue-driven-dev/scripts/lib/commentauthor.py, plugins/issue-driven-dev/skills/idd-all/SKILL.md, plugins/issue-driven-dev/skills/idd-comment/SKILL.md, plugins/issue-driven-dev/skills/idd-verify/SKILL.md, plugins/issue-driven-dev/references/close-stage-rerun.md, plugins/issue-driven-dev/references/verify-round.md, plugins/issue-driven-dev/scripts/tests/close-stage/run_parallel.py, plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh, plugins/issue-driven-dev/scripts/tests/merge-and-close-contract/test.sh, plugins/issue-driven-dev/scripts/tests/verify-gate/test.sh, plugins/issue-driven-dev/scripts/tests/verify-round/rounds.sh, plugins/issue-driven-dev/CHANGELOG.md

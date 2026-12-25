@@ -1014,9 +1014,9 @@ tests:
 
 `scripts/verify-round.py` SHALL leave a record of a round whose only gap is the cross-model seat, left out because its quota was used up, so that a later decision rests on what programs saw and not on the words of a comment. `idd-verify` SHALL run the probe with `--dir`, which keeps its answer in the directory of the round, and SHALL write the gap as the one item `codex: cross-model pass incomplete — its quota is used up` below `### Process Gaps`.
 
-`check`, called with the commit under review, SHALL write `verify-quota-seat-<commit>.json` into the state folder of the checkout when all of these hold (a closed list): the last probe kept in the round said that the quota is used up; the seat is recorded as skipped for `quota`; no report of a Claude seat was written by the coordinator, and the severities were compared; and the verify gate says `only_quota_gap` for the report. The record SHALL hold the commit, the SHA-256 of the whole report as it is posted, the reason and the line of the probe. When the seat was skipped for `quota` and another of these does not hold, `check` SHALL print why there is no record; its exit code SHALL NOT change, and the report can be posted.
+`check`, called with the commit under review, SHALL write `verify-quota-seat-<commit>-<digest>.json` into the state folder of the checkout when all of these hold (a closed list): the last probe kept in the round said that the quota is used up; the seat is recorded as skipped for `quota`, every entry for the seat says so, and the round has neither an answer of the seat (`codex.md`) nor the program that calls it (`codex-seat`); the round has no array of the workflow engine (`findings.json`), which does not say which seats completed; no report of a Claude seat was written by the coordinator, or starts as if it was, and the severities were compared; and the verify gate says `only_quota_gap` for the report. `<digest>` is the SHA-256 of the whole report as it is posted, so that a second verify of the same commit leaves the record of the first report alone. The record SHALL hold the commit, that digest, the reason and the line of the probe. When the report can be posted (exit 0 or 3), the seat was skipped for `quota` and another of these does not hold, or GitHub did not render the report, `check` SHALL print why there is no record; its exit code SHALL NOT change for it.
 
-`check` SHALL remove the record of an earlier check of the same commit first, and, when it writes one, those that are more than 14 days old. It SHALL write nothing where the checkout has no state folder, or where a link leads to it.
+Before anything else `check` SHALL remove the record of the same commit and the same text, however it ends, and SHALL refuse the report (exit 2) when that record cannot be removed; it SHALL leave the record of another text alone. When it writes a record, it SHALL remove those that are more than 14 days old. It SHALL write nothing where the checkout has no state folder, or where a link leads to it.
 
 #### Scenario: The quota is used up and a person decides later
 
@@ -1030,7 +1030,12 @@ tests:
 | --- | --- |
 | only that seat is missing, for its quota | written |
 | a second gap in the report | none, and the reason is printed |
-| the coordinator wrote the report of the logic seat | none, and the reason is printed |
+| the coordinator wrote the report of the logic seat, in any letter case, also below a comment | none, and the reason is printed |
+| the workflow engine ran the round | none, and the reason is printed |
+| the cross-model seat answered or was sent, and was recorded as skipped for `quota` afterwards | none, and the reason is printed |
+| GitHub did not render the report (exit 3) | none, and the reason is printed |
+| the same report checked again, and refused or not rendered | the earlier record is removed |
+| a second verify of the same commit, with another report | written, and the record of the first report stays |
 | a reviewer returned nothing | none, and the reason is printed |
 | the probe ran without `--dir`, or the last one said available | none, and the reason is printed |
 | the seat was declined | none, and nothing is printed |

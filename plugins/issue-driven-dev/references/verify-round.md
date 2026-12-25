@@ -47,14 +47,15 @@
 
 那一席到最後都沒跑時，報告是降級的，close stage 不自己合併。維護者可以決定照樣合併，但他的決定要明講沒有這一席，而且「因為額度用完」要由程式證明，不由報告的文字證明：報告是留言，那些字誰都能照寫。做法見 [`close-stage-rerun.md`](close-stage-rerun.md)〈只差跨模型那一席〉。
 
-證明是 `check` 留下的一個檔：受審 checkout 的 `.claude/.idd/state/verify-quota-seat-<head commit>.json`，寫著 commit、報告全文的 SHA-256、原因，以及 `probe` 印出的那一行。全部成立才寫（封閉列舉，不得依性質相似類推）：
+證明是 `check` 留下的一個檔：受審 checkout 的 `.claude/.idd/state/verify-quota-seat-<head commit>-<報告全文的 SHA-256>.json`，寫著 commit、同一個 SHA-256、原因，以及 `probe` 印出的那一行。每一份報告一個檔，所以同一個 commit 再驗一次，不會毀掉已貼出那一份的紀錄。全部成立才寫（封閉列舉，不得依性質相似類推）：
 
 1. 這一輪最後一次 `probe --dir` 的答案是額度用完。沒有帶 `--dir` 就沒有留下答案，也就沒有紀錄。
-2. 那一席記的是 `--skipped quota`。
-3. 五個 Claude 席位的報告都不是 coordinator 代寫的，嚴重度也核對過。
-4. `verify-gate.py` 讀渲染後的報告，回 `only_quota_gap` 是 true：`Round check:` 寫 `cross-model not run (its quota is used up)`；`R / T reviewers completed` 的 R 剛好比 T 少一；`Process Gaps` 全文只出現一次，是獨立的標題，底下只有上表那一項，後面最多接 `; it resets at <時間>` 或 `; the answer gives no reset time`。
+2. 那一席記的是 `--skipped quota`，每一筆紀錄都是，而且這一輪裡沒有它的回答（`codex.md`），也沒有呼叫它的程式（`codex-seat`）。派出過、回答過，之後才改記額度用完的不算。
+3. 這一輪不是 workflow 引擎跑的（沒有 `findings.json`）：引擎回傳的陣列不說哪些席位完成了，沒有證明就不留紀錄。
+4. 五個 Claude 席位的報告都不是 coordinator 代寫的（不分大小寫，看開頭幾行，也看開頭的 HTML 註解；分不清就當作是），嚴重度也核對過。
+5. `verify-gate.py` 讀渲染後的報告，回 `only_quota_gap` 是 true：`Round check:` 寫 `cross-model not run (its quota is used up)`；只有一行寫 reviewer 的數目，那一行恰好是 `R / T reviewers completed`、後面沒有別的字，R 比 T 少一；讀者看得到的地方（包括程式碼區塊）沒有 coordinator、self-review、stand-in、Agent failed、代審這一類的字（清單在 `scripts/lib/quotaseat.py`；拿這些字說別的事也一樣不算）；`Process Gaps` 全文只出現一次，是獨立的標題，底下只有上表那一項，後面最多接 `; it resets at <時間>` 或 `; the answer gives no reset time`。
 
-那一席記的是 `declined`、`cloud` 或 `team`，或派出後沒有完成時，不寫紀錄，也不另外印訊息。記的是 `quota` 而其他項不成立時，`check` 照常放行報告，另外印 `quota seat not recorded` 與原因。同一個 commit 再跑 `check` 會先拿掉上一次的紀錄；超過 14 天的紀錄在下一次寫入時刪掉。checkout 沒有 `.claude/.idd/state`（沒有 `/idd-all` 的 run）時什麼都不寫。
+那一席記的是 `declined`、`cloud` 或 `team`，或派出後沒有完成時，不寫紀錄，也不另外印訊息。記的是 `quota` 而其他項不成立，或 GitHub 沒有渲染（結束碼 3）時，`check` 照常放行報告，另外印 `quota seat not recorded` 與原因。`check` 一開始就拿掉同一個 commit、同一份全文的舊紀錄，之後不論怎麼結束都一樣；拿不掉就以 2 結束。別份報告的紀錄不動；超過 14 天的紀錄在下一次寫入時刪掉。checkout 沒有 `.claude/.idd/state`（沒有 `/idd-all` 的 run）時什麼都不寫。
 
 ## reviewer 的報告（#504）
 
