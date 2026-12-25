@@ -85,11 +85,13 @@ home; swapped 0.3.0; manifest 0.3.0; run
 assert_eq "without a recorded value the installed file is run as before, and nothing is asked" "0|idd-route swapped: stats .|" "$RC|$OUT|$(cat "$CURL_LOG")"
 
 echo "idd-route-wrapper: interrupted while it downloads"
-# python starts it, because a background job of this shell would ignore INT
+# python starts it, because a background job of this shell would ignore INT; so does everything run-all-tests.sh starts
+# (#466), and bash cannot trap a signal that was ignored when it started: python sets INT back to its default first
 interrupted() { # signal name → "<exit> <files left in ~/bin>" (exit is negative when the signal itself ended the wrapper)
   env HOME="$H" PATH="$W/bin:$PATH" SLOW=yes python3 -I - "$1" "$W/plugin/bin/idd-route-wrapper.sh" "$H/bin" <<'P'
 import os, signal, subprocess, sys, time
 name, wrapper, where = sys.argv[1:]
+signal.signal(signal.SIGINT, signal.SIG_DFL)
 def parts():
     return [f for f in (os.listdir(where) if os.path.isdir(where) else []) if ".tmp." in f and os.path.getsize(os.path.join(where, f))]
 p = subprocess.Popen(["bash", wrapper, "stats"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
@@ -113,6 +115,13 @@ P
 for s in TERM:143 INT:130; do
   home; old; manifest 0.3.0 "$SUM"
   assert_eq "${s%:*}: ends at once with ${s#*:}, and leaves neither a temporary file nor the download" "${s#*:} .idd-route.version idd-route" "$(interrupted "SIG${s%:*}")"
+done
+# Each command of the function that downloads starts half a second late here, so the signal comes when curl runs and the
+# wrapper has not noted its process number yet.
+echo 'set -T; trap '"'"'[ "${FUNCNAME[0]:-}" != fetch ] || sleep 0.5'"'"' DEBUG' > "$W/late.sh"
+for s in TERM:143 INT:130; do
+  home; old; manifest 0.3.0 "$SUM"
+  assert_eq "${s%:*} just after the download was started: the same" "${s#*:} .idd-route.version idd-route" "$(BASH_ENV="$W/late.sh" interrupted "SIG${s%:*}")"
 done
 
 echo "idd-route-wrapper: no recorded SHA-256"
