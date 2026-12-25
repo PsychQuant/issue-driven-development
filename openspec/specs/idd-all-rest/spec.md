@@ -357,11 +357,11 @@ An issue opened after the run started SHALL be handed out by a later `next` when
 Apart from the issues it hands out for their pull requests, rest mode does not take over work that exists. Before it hands out any other candidate, `next` SHALL ask four things, in this order, and SHALL hand the issue out only when none of them finds work. This list is closed.
 
 1. A local branch of that issue in the repository at `--cwd` (`idd/<N>` or `idd/<N>-…`): the reason is `existing work: local branch <name>`.
-2. A commit of that issue on another local branch below `idd/` in that repository, which the default branch does not have: the reason is `existing work: local branch <name> has a commit of it (<abbreviated commit>)` and names the default branch. A commit is the work of issue `N` in these two cases only: its subject ends in `(#N)` (one or more such groups at the end count, each with one number or several), or a line of its message outside a code fence starts with `Refs` and holds `#N` by the rule of `scripts/lib/issuerefs.py`. The default branch is `origin`'s as of the last fetch in that repository, or the local one when there is none; with neither, no commit is compared, and `start` says so.
+2. A commit of that issue on another local branch below `idd/` in that repository, which neither the default branch nor the local branch of that name has: the reason is `existing work: local branch <name> has a commit of it (<abbreviated commit>)` and names the default branch. A commit is the work of issue `N` in these two cases only: its subject ends in `(#N)` (one or more such groups at the end count, each with one number or several), or a line of its message outside a code fence starts with `Refs` and holds `#N` by the rule of `scripts/lib/issuerefs.py`. The default branch is `origin`'s as of the last fetch in that repository, or the local one when there is none; with neither, no commit is compared, and `start` says so. The same two cases on the local default branch count as well, against `origin`'s only (#976; requirement "Commits on the local default branch that were not pushed keep their issues out of the run").
 3. A directory at the place of that issue's directory that this run did not record for it: the reason is `existing work: directory <path>`, followed by the statement that rest mode removes no directory and that a person is to look at it and delete it.
 4. The existing-work check of the single-issue pipeline (`scripts/check-existing-work.sh`), the only implementation of that question. `next` SHALL hand the issue out only when the verdict is `clear`. For `resume` and `blocked` the reason is `existing work: ` followed by the reason the check gave. For every other answer (the verdict `unknown`, a check that failed, an answer that cannot be read) the reason is `existing work: could not be determined` followed by what the check said: a lookup that was not completed does not show that there is no work.
 
-The check of the fourth question answers for many issues in one call (#954). `next` SHALL ask it about the first candidate that reaches the question by itself, and hand that one out when the verdict is `clear`. Otherwise it SHALL ask about the candidates that were not tried yet, and for which the first three questions find nothing, in one call, with at most 100 issues; for a candidate beyond those 100 it makes the next such call when its turn comes. What that call says SHALL decide in these cases only: the verdict is `resume` or `blocked` and no read of the call failed (`errors` names nothing that `limits` does not); a read failed and the verdict is `blocked` by an open pull request (E1 or E7) or by a merged one (E3) for whose issue the reopenings were read; or the verdict is `unknown` and nothing but limits of the check (`limits`) explains it, which no further read would change. A `resume` SHALL NOT decide when a read of the call failed: the branch may be what a merge left behind, which the check could not tell. Every other candidate SHALL be asked about once more by itself when its turn comes, and that answer decides. So a candidate is handed out only on an answer that was read right before, for it alone, and a read that failed in the call for many is made again for each candidate it left without an answer.
+The check of the fourth question answers for many issues in one call (#954). `next` SHALL ask it about the first candidate that reaches the question by itself, and hand that one out when the verdict is `clear`. Otherwise it SHALL ask about the candidates that were not tried yet, and for which the first three questions find nothing, in one call, with at most 100 issues; for a candidate beyond those 100 it makes the next such call when its turn comes. What that call says SHALL decide in these cases only: the verdict is `resume` or `blocked` and no read of the call failed (`errors` names nothing that `limits` does not); a read failed and the verdict is `blocked` by an open pull request (E1 or E7) or by a merged one (E3) for whose issue the reopenings were read; or the verdict is `unknown` and nothing but limits of the check (`limits`) explains it, which no further read would change. A `resume` SHALL NOT decide when a read of the call failed: the branch may be what a merge left behind, which the check could not tell. Every other candidate SHALL be asked about once more by itself when its turn comes, and that answer decides. After an answer of `clear`, and before it hands the issue out, `next` SHALL ask the first three questions about it once more, with the local branches and commits read again: someone may have committed at `--cwd` while the check ran (#976). So a candidate is handed out only on an answer that was read right before, for it alone, and a read that failed in the call for many is made again for each candidate it left without an answer.
 
 In each of these cases `next` SHALL record the issue as stopped with that reason and go on to the following candidate. It SHALL write each one into the run state before it asks about the following one by itself, so that a `next` that is ended keeps what it had decided. When git cannot be asked, `next` SHALL exit with code 3.
 
@@ -527,7 +527,7 @@ When `report` itself exits with a code other than 0, `idd-all` SHALL relay what 
 ---
 ### Requirement: Start prints the list and resumes an unfinished run
 
-`rest-queue.py start --path P [--requested-path Q] --review yes|no` SHALL print the number of open issues, the issue numbers of every class, and the run order, before any issue is handed out. It SHALL print issue numbers only, no issue titles. The run order it prints SHALL hold only the candidates that have neither a local branch in the repository at `--cwd` (`idd/<N>` or `idd/<N>-…`), nor a commit on another local `idd/` branch there (as `next` reads them), nor a directory at the place of their directory. The candidates that have one SHALL be printed on a line of their own, which says that they are recorded as existing work when their turn comes, and names the branch of each one that is there because of a commit. `start` SHALL also say that a candidate with a pull request or a branch on GitHub is recorded as existing work when its turn comes. Every reason and every time it prints from the run state SHALL be on one line, without control characters and no longer than the helper's limit for a reason, whatever the state file holds. A path it prints from the run state is printed as it is, neither shortened nor with its white space folded; a state that holds a path with a character that cannot be printed as it is, is not a state this helper can use.
+`rest-queue.py start --path P [--requested-path Q] --review yes|no` SHALL print the number of open issues, the issue numbers of every class, and the run order, before any issue is handed out. It SHALL print issue numbers only, no issue titles. The run order it prints SHALL hold only the candidates that have neither a local branch in the repository at `--cwd` (`idd/<N>` or `idd/<N>-…`), nor a commit on another local `idd/` branch or on the local default branch there (as `next` reads them), nor a directory at the place of their directory. The candidates that have one SHALL be printed on a line of their own, which says that they are recorded as existing work when their turn comes, and names the branch of each one that is there because of a commit. `start` SHALL also say that a candidate with a pull request or a branch on GitHub is recorded as existing work when its turn comes. Every reason and every time it prints from the run state SHALL be on one line, without control characters and no longer than the helper's limit for a reason, whatever the state file holds. A path it prints from the run state is printed as it is, neither shortened nor with its white space folded; a state that holds a path with a character that cannot be printed as it is, is not a state this helper can use.
 
 `--cwd` SHALL be the top of its repository. `start` SHALL exit with code 3 before it writes anything, the state folder included, when the real path of `--cwd` is not the real path of the top of the repository that holds it, and its reason line SHALL name that top. It SHALL also exit with code 3, writing nothing, when the path of that top has a character that cannot be printed as it is (a control character, or a byte that is not UTF-8): the report names directories by their paths, and a path that cannot be shown exactly cannot be looked at and deleted. `next` SHALL refuse such a `--cwd` in the same way. The state of a run is then always where the directories of its issues show it: `R/.claude/worktrees/rest-<N>` belongs to the run whose state is below `R`.
 
@@ -2511,7 +2511,7 @@ Which pull requests a run takes over SHALL be decided by `rest-queue.py`, in asc
 10. GitHub says that it can be merged without a conflict, asked again a few times while GitHub has not worked it out.
 11. The existing-work check answers `resume` for the issue and finds no other pull request and no other branch. It is asked to read up to 1000 open and up to 1000 merged pull requests; when a list is longer and the rest of it could hold work on the issue, the pull request is left for a person with that reason.
 12. Its branch on `origin` is at the commit the list named.
-13. In the repository at `--cwd` nothing says that someone works on the issue: no working tree has a branch of the issue checked out; no local branch of the issue, and no commit of it on another local `idd/` branch, holds a commit that the pull request does not have; nothing is at the place of the directory of the issue, or of a clone `idd-implement` made for it in the main working tree; the record of the clones made with `idd-clone.py create --dir` names no place for the issue, whether or not the folder is there now, and can be read (the reason names the command that settles it: the cleanup of a clone that is there, the one that forgets the place of a clone that is not); and no record of an `/idd-all` run of the issue is there that is less than 24 hours old and has no result. A run on another machine is not seen; there the merge at the verified commit only, and a push that never overwrites a commit, protect its work.
+13. In the repository at `--cwd` nothing says that someone works on the issue: no working tree has a branch of the issue checked out; no local branch of the issue, and no commit of it on another local `idd/` branch or on the local default branch (as `next` reads them), holds a commit that the pull request does not have; nothing is at the place of the directory of the issue, or of a clone `idd-implement` made for it in the main working tree; the record of the clones made with `idd-clone.py create --dir` names no place for the issue, whether or not the folder is there now, and can be read (the reason names the command that settles it: the cleanup of a clone that is there, the one that forgets the place of a clone that is not); and no record of an `/idd-all` run of the issue is there that is less than 24 hours old and has no result. A run on another machine is not seen; there the merge at the verified commit only, and a push that never overwrites a commit, protect its work.
 14. No record says that its head commit failed its CI: such a commit is run again only when a person asks for it (#517), and nobody asked here. The records are: in the state folder of each working tree of the repository at `--cwd`, the failures in the run state of the issue, its result when it names this commit as one that failed (`ci_failed_commit`) or names none and says that a person has to ask (`rerun` is `person`), and what the CI gate stored for this commit; and the newest trusted comment on the issue that opens with `## Local CI:` and names this commit, when it says anything but `pass`. A record that is there and cannot be read holds the pull request back.
 
 The title of a pull request leaves the merge to a person when it holds `WIP`, `DNM`, `do not merge` or `don't merge` as words of their own, or `Draft` or `Hold` as a tag: in brackets, or at the beginning with a colon after it (or alone). Letter case, full-width punctuation and the form of the apostrophe do not count. The list is closed (`scripts/lib/openpr.py`).
@@ -2585,12 +2585,12 @@ In rest mode the text of a pull request that is open already SHALL be kept when 
 | 1000 merged pull requests newer than #5 | goes on with the issues | the limit |
 | #5 has no Diagnosis, one without a premise, or one whose premise is gone | goes on with the issues | the intent; the premise |
 | #78 declares #5 too, or `idd/5-second` is on `origin` | goes on with the issues | the other work |
-| a working tree has `idd/5-x` checked out; a local branch has a commit it does not have; a directory, a clone or a recent record of #5 is there | goes on with the issues | the sign |
+| a working tree has `idd/5-x` checked out; a local branch, the default branch before its push among them, has a commit of #5 it does not have; a directory, a clone or a recent record of #5 is there | goes on with the issues | the sign |
 | `idd-clone.py create 5 --dir` put a clone of #5 at another place, also when this run was started in a linked working tree | goes on with the issues | the place, and `idd-clone.py cleanup 5` as what removes it |
 | the same, and nothing is at that place now | goes on with the issues | that it may hold commits that are nowhere else, and the command that forgets the place, as `idd-clone.py` prints it |
 | the record of those places cannot be read | goes on with the issues | that it cannot be read |
 | such a clone of #6, or one of #5 that `idd-clone.py cleanup` removed | takes it over | |
-| a local `idd/5-x` at the same commit; a record of a run that has a result | takes it over | |
+| a local `idd/5-x` at the same commit; a commit of #8 on the local default branch that was not pushed; a record of a run that has a result | takes it over | |
 
 - **GIVEN** a run on the PR path with #5, #9 and the pull request #77 from `idd/5-x` for #5, as the row says
 - **WHEN** `next` is called
@@ -2688,3 +2688,115 @@ In rest mode the text of a pull request that is open already SHALL be kept when 
 
 - **WHEN** the rest section of the skill is read
 - **THEN** it sets `RESUME_BRANCH` from `resume_branch`, runs `recheck`, leaves out the diagnosis and the implementation, fixes findings on that branch, and names the close stage as the one that merges
+
+---
+### Requirement: Commits on the local default branch that were not pushed keep their issues out of the run
+
+A rest run SHALL NOT start over an issue whose commits are on the local default branch of the repository at `--cwd` and not on `origin`'s: work that is committed on the default branch stays there until it is pushed, and the directory of an issue is made from `origin`. Which commit is the work of issue `N` is decided by the same rule and the same function as for a local `idd/` branch (requirement "Each issue is attempted at most once per run", question 2).
+
+The default branch is the one the run stored when it began, as GitHub names it, whatever is checked out at `--cwd`, in a linked worktree too. Its commits SHALL be those that `refs/remotes/origin/<default>` of that repository does not reach, so two branches that have grown apart are compared as well. No upstream needs to be configured. `next` SHALL record the issue as existing work with the reason `existing work: local branch <default> has a commit of it (<abbreviated commit>) that origin/<default> does not have`, followed by what a person can do: push it, or, when `origin` has it by now, fetch `origin/<default>` there and rebase. `start` SHALL list the issue apart from the run order. A commit that a local `idd/` branch shares with the local default branch, because the branch was cut from it, is one of the default branch, and the reason names that one. When a local `idd/` branch holds a commit of the issue that the local default branch does not have, or is a branch of the issue itself, the reason names the `idd/` branch.
+
+A commit that `origin/<default>` has holds nothing back, nor does one whose change `origin/<default>` has by another commit, after a cherry-pick or a rebase merge: git compares the two patches (`git log --cherry-mark`). Two commits that change nothing are the same patch for git; a commit that changes nothing SHALL hold its issue back unless `origin/<default>` has that very commit. One case remains: several commits that were squashed into one on `origin` are not recognised there, and their issues are held back until the local branch no longer has them; the reason says how to go on.
+
+`refs/remotes/origin/<default>` is as of the last fetch or push in that repository: a rest run does not fetch there. When it is out of date, or when the history of a shallow clone is cut, an issue whose commit `origin` has can be held back, and a person looks at it; a commit that was not pushed is never taken for one that was.
+
+When the repository has no `refs/remotes/origin/<default>`, whether a commit was pushed cannot be told. Every issue that a commit of the local default branch names SHALL then be recorded with a reason that begins with `existing work: could not be determined` and names the branch and the commit; the other issues are handed out as usual, and `start` SHALL say what could not be compared. That reason and what `start` says SHALL name the command that gets the ref, `git fetch origin +refs/heads/<default>:refs/remotes/origin/<default>`, quoted for a shell: in a clone of another single branch `git fetch origin` would not get it. The reason in the paragraph above names the same command.
+
+When git cannot read the local default branch, a local `idd/` branch or their commits, `start` and `next` SHALL exit with code 3, and `next` hands out nothing. That includes a branch git only warns about and leaves out of its list as broken: the work on it would not be seen.
+
+That such a commit is there says that someone worked on the issue, and nothing else. A rest run SHALL NOT push it, take it for verified work or close the issue because of it. Commits that a run on the direct-commit path makes are in the directory of their issue, a repository of its own, and are not looked at by this requirement.
+
+#### Scenario: work that was committed on the default branch and not pushed
+
+- **GIVEN** a local default branch with a commit whose subject ends in `(#5)`, while `origin`'s default branch has another commit that the local one does not have
+- **WHEN** a rest run reaches issue #5
+- **THEN** #5 is not handed out, no directory is made for it, and it is recorded as existing work that names the local default branch and the commit; no ref and no file at `--cwd` is changed
+
+##### Example: what a commit on the local default branch holds back
+
+- **GIVEN** the candidates #5 to #9 and #11, the branch `wip` checked out with a commit `on wip (#9)`, a commit `feat: there (#11)` that only `origin`'s default branch has, and a local default branch with these commits, none of them on `origin`
+
+| commit on the local default branch | what it holds back |
+| --- | --- |
+| `feat: one (#5)` | #5 |
+| `feat: two`, with the line `Refs #6` | #6 |
+| `feat: three (#8, #13)` | #8 (and #13) |
+| `feat: another (#70)` | nothing of #7 |
+| `mentions #7 only`, with the line `Closes #7` | nothing |
+| `Refs other/repo#7` | nothing |
+
+- **WHEN** `start` runs, and then `next` until nothing is left
+- **THEN** the run order is #7, #9, #11; the line of existing work names #5, #6 and #8 with the default branch; and the reason recorded for each of the three names the branch and the commit
+
+#### Scenario: the commit has reached the default branch of origin
+
+- **WHEN** the commit of #5 is on `origin/<default>` as well, or the local default branch is only behind it
+- **THEN** it is no reason to hold #5 back, and #5 is handed out when nothing else is found
+
+##### Example: a change that origin has by another commit
+
+- **GIVEN** candidates #5, #6, #8 and #9; a local `main` with `feat: five (#5)`, `feat: six (#6)`, which changes nothing, and two commits for #8; and an `origin/main` with the change of the first under another message, one commit with the changes of the last two, and a commit that changes nothing
+- **WHEN** `next` runs, #5 is recorded, and `next` runs again
+- **THEN** the first hands out #5 and the second #9; #6 and #8 are recorded as existing work that names `main`, and the reason names the command that fetches `origin/main` there
+
+#### Scenario: a commit of the issue is on the local default branch and on an idd/ branch
+
+- **WHEN** a local `idd/` branch holds commits that are on the local default branch too
+- **THEN** the reason names the default branch for a commit the two share, and never says that the default branch lacks a commit it has
+
+##### Example: which branch the reason names
+
+- **GIVEN** a local `main` with commits for #5, #6 and #7 that `origin/main` does not have, `idd/10-z` cut from that `main`, and `idd/8-x` and `idd/7-y`, cut from `origin/main`, with a commit for #6 and one for #7
+- **WHEN** `next` runs
+- **THEN** the reason of #5 names `main`, that of #6 names `idd/8-x` and its commit, and that of #7 is `existing work: local branch idd/7-y`
+
+#### Scenario: nothing to compare the local default branch with
+
+- **WHEN** the repository at `--cwd` has no `refs/remotes/origin/<default>`
+- **THEN** no issue that a commit of the local default branch names is handed out, and the reason does not say that the commit was not pushed
+
+##### Example: a repository without origin's default branch
+
+- **GIVEN** candidates #5 and #9, a commit `feat: one (#5)` on the local `main`, and no `refs/remotes/origin/main`
+- **WHEN** `start` and then `next` run
+- **THEN** `start` says that this repository has no `origin/main`; `next` hands out #9; and the reason of #5 begins with `existing work: could not be determined (local branch main has a commit of it (` and names `git fetch origin +refs/heads/main:refs/remotes/origin/main`
+
+#### Scenario: a local branch that git ignores as broken
+
+- **WHEN** the ref of the local default branch or of a local `idd/` branch is there and git warns that it ignores it as broken
+- **THEN** `next` exits with code 3, says which ref it is and hands out nothing
+
+##### Example: an empty file in place of a branch
+
+- **GIVEN** candidates #5 and #9, and an empty file as the ref in the first column
+
+| ref | what `next` does |
+| --- | --- |
+| `refs/heads/main` | exits with code 3 and names the ref |
+| `refs/heads/idd/5-x` | exits with code 3 and names the ref |
+| `refs/heads/main2` | hands out #5: it is neither the default branch nor below `idd/` |
+
+- **WHEN** `next` runs
+- **THEN** it does what the table says
+
+#### Scenario: a commit that is made while next runs
+
+- **WHEN** a commit of the issue is made on the local default branch after `next` read the local commits and before it hands the issue out
+- **THEN** the issue is recorded as existing work and not handed out
+
+##### Example: the last look before the hand-out
+
+- **GIVEN** candidates #5 and #9, and a commit `feat: one (#5)` that is made on the local `main` while the existing-work check answers `clear` for #5
+- **WHEN** `next` runs
+- **THEN** it hands out #9, #5 is recorded with the branch `main` and the commit, and no directory was made for #5; with a branch `idd/5-x` that is made in that moment and has no commit of its own, in place of the commit, #5 is recorded with that branch
+
+#### Scenario: the commits a direct-commit run makes itself
+
+- **WHEN** an issue of a run on the direct-commit path was committed in its directory and not pushed
+- **THEN** `next` hands that issue out again while it is in flight, and its commits hold no other issue of the run back
+
+##### Example: an issue that stopped before its push
+
+- **GIVEN** a run on the direct-commit path with the candidates #5 and #9, and a commit in the directory of #5 with the subject `work (#5)` and the line `Refs #9`
+- **WHEN** `next` runs, #5 is recorded as stopped, and `next` runs again
+- **THEN** the first prints #5 with `in_flight` true and `ahead` 1, and the second hands out #9
