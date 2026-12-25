@@ -17,8 +17,9 @@ DIAGNOSE="$PLUGIN/skills/idd-diagnose/SKILL.md"
 ROUTE="$REPO/plugins/idd-route"
 RECOMMEND="$ROUTE/skills/idd-route-recommend/SKILL.md"
 . "$HERE/../../lib/assert-helpers.sh"
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/route-candidates.XXXXXX")"
-trap 'rm -rf "$WORK"' EXIT
+. "$HERE/../../lib/git-fixture-helpers.sh"
+git_fixture_setup
+WORK="$(git_fixture_mktemp)" || exit 1
 
 row() { printf '{"agent":"%s","ts":"%s","complexity":"Simple"}\n' "$1" "$2"; }
 list() { OUT="$(python3 -I "$HELPER" "$@" 2>"$WORK/err")"; RC=$?; }
@@ -72,7 +73,7 @@ printf '%s\n' "$@" > "$ROUTE_LOG"
 exit 3
 ROUTE
 chmod +x "$WORK/bin/idd-route"
-git init -q "$WORK/repo"
+git_fixture_init "$WORK/repo"
 cp "$WORK/order.jsonl" "$WORK/repo/.claude/.idd/routing-stats.jsonl"
 row claude-sonnet-6.1 2026-12-02T00:00:00Z > "$WORK/home/.cache/idd-route/stats.jsonl"
 EXPECTED="codex-xhigh,claude-sonnet-6.1,claude-fable-5,claude-opus-5.5,claude-opus-4.7"
