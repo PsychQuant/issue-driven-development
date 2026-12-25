@@ -24,6 +24,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `run-all-tests.sh` runs only those suites, and CI does so on every pull request. The new target `IDDSystem` has what
   the next programs need: another program with a limit, files, paths and JSON as in Python, and the rule for comment
   authors. Change `idd-744-spec-change-swift`.
+- **`/idd-all` started in a linked worktree says how to go on, and the clone can be put where you want it (#880).** The run
+  still stops at the spec preflight there, before anything is made, but it now prints the `idd-clone.py create` command for
+  the issue, ready to run, where the clone goes, and how to start again with `--cwd`. The clone brings the main folder's
+  `.claude/.idd/local.json` along, so the CI gate finds its command. `idd-clone.py create` has `--dir <place>` for an agent
+  that may write only in its own worktree. The place is recorded in the git directory the worktrees share: `create`,
+  `cleanup`, `list`, `idd-workdirs.py list`, `/idd-close` and `close-stage.py handover` find the clone there.
+  `idd-worktree.sh cleanup` keeps a worktree that holds such a clone (exit 7). Removing the worktree by other means removes
+  the clone with it. Change `idd-880-linked-worktree-clone-command`.
 
 ### Fixed
 

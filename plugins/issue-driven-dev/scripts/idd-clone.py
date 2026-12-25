@@ -8,20 +8,27 @@ preflight stops there. The clone is made the way rest mode makes the directory o
 main folder.
 
 Usage:
-  idd-clone.py create <N> --repo-root <dir>
+  idd-clone.py create <N> --repo-root <dir> [--dir <place>]
       Makes <main folder>/.claude/worktrees/clone-<N>, or reuses the one an earlier call made for the same issue and
       origin. <main folder> is the main working tree of the repository that holds <dir>. The clone is on origin's
       default branch at what origin has: a commit that exists only in the main folder is not in it.
+      --dir <place> puts the clone at that path instead, for a session that may not write into the main folder (#880):
+      a path where nothing is yet, or the clone of #N that is there already. The folders above it are made. Inside a
+      git working tree the place must be one git ignores there; `.claude/worktrees/` is, in every worktree of this
+      repository. In a linked worktree the clone goes when the worktree is removed. The place is recorded in the git
+      directory the worktrees share (`idd-clone-places`) and in the mark, so that a later create without --dir, list,
+      cleanup and idd-workdirs.py find the clone. An issue has one clone: while it has one, another --dir is refused.
       In the clone: its submodules, checked out at any depth (without a password prompt; git skips one whose update is
       none), and when one cannot be, no clone is handed out (#842); user.name and user.email of the main folder; an
       exclude file for what the plugin keeps out of git; a mark in its git directory; and a copy of the main folder's
       own `.claude/.idd/local.json`, the whole file, when that file meets the conditions the CI gate sets for it
       (below).
       stdout: the directory, on the last line. stderr: what was done, with one line that begins `config:`.
-  idd-clone.py in-clone --cwd <dir>
-      Exit 0 and print the main folder when <dir> is inside a clone that `create` made; exit 1 otherwise.
+  idd-clone.py in-clone --cwd <dir> [--issue <N>]
+      Exit 0 and print the main folder when <dir> is inside a clone that `create` made; exit 1 otherwise. With --issue
+      only when <dir> is the top of the clone of #N, where `create` put it.
   idd-clone.py list --repo-root <dir>
-      One line for each clone `create` made under the main folder (#836), tab-separated: `#<N>`, the directory, the
+      One line for each clone `create` made for the main folder (#836), tab-separated: `#<N>`, the directory, the
       branch, `changes=<tracked>+<untracked>`, `unpushed=<commits no remote-tracking ref reaches, as of the last
       fetch>`, notes. It only reads (lib/workdirs.py). <dir> may be the main folder, a linked worktree or a clone.
   idd-clone.py cleanup <N> --repo-root <dir>
@@ -44,9 +51,10 @@ No file in the main folder is `config: none`. The line names the top-level field
 
 cleanup removes the folder only when all of these hold (closed list; anything else, and anything that cannot be
 read, keeps it):
-  1. the place is `<main folder>/.claude/worktrees/clone-<N>`, reached through no symbolic link, a folder with a
-     git directory of its own that holds the mark of `create` for #N and this main folder, with the same origin
-     (otherwise exit 4: the helper does not judge a folder it did not make);
+  1. the place is `<main folder>/.claude/worktrees/clone-<N>`, or the one `create --dir` recorded while a folder is
+     there, reached through no symbolic link, a folder with a git directory of its own that holds the mark of `create`
+     for #N and this main folder, with the same origin (otherwise exit 4: the helper does not judge a folder it did
+     not make);
   2. neither <dir> nor the directory the command runs in is inside it, and cleanup takes its tree lock for itself
      (idd-tree-lock.sh acquire, this process as the holder; a lock whose holder is gone is reclaimed) and holds it
      until the folder is gone or kept: a session that starts in the clone meanwhile is refused;
@@ -70,8 +78,9 @@ Not looked at: commits that only the reflog reaches (after a reset or an amend).
 
 Exit: 0 done (cleanup: removed, or nothing was there) · 1 in-clone: not in such a clone · 2 usage · 3 git could not
 do it (no repository, no origin, the clone or its submodules failed; cleanup: the folder could not be removed) · 4 the
-place is taken by something this helper did not make, or is reached through a link · 5 cleanup: the clone was kept,
-and the reasons are on stderr.
+place is taken by something this helper did not make, or is reached through a link; with --dir also: #N has its clone
+elsewhere, or git would show the clone in the working tree around it · 5 cleanup: the clone was kept, and the reasons
+are on stderr.
 """
 import json
 import os
@@ -178,9 +187,57 @@ def read_mark(gitdir):
     except (OSError, ValueError):
         return None
     if isinstance(mark, dict) and isinstance(mark.get("root"), str) \
-            and isinstance(mark.get("issue"), int) and not isinstance(mark.get("issue"), bool):
+            and isinstance(mark.get("issue"), int) and not isinstance(mark.get("issue"), bool) \
+            and isinstance(mark.get("dir", ""), str):
         return mark
     return None
+
+
+def default_place(top, n):
+    return os.path.join(top, *WORKTREES, f"clone-{n}")
+
+
+def placed(mark):
+    """Where `create` put the clone that carries `mark`: `dir` is there only when the place was given (#880)."""
+    return mark.get("dir") or default_place(mark["root"], mark["issue"])
+
+
+def given_places(top):
+    try:
+        return workdirs.given_places(top)
+    except workdirs.PlacesUnreadable as why:
+        raise Stop(3, f"the record of the clones made with --dir could not be read: {why}")
+
+
+def record_place(top, n, dest):
+    """Remember (dest) or forget (None) the given place of the clone of #n. → None, or git's reason."""
+    path = workdirs.places_file(top)
+    what = ("--remove-section", f"clone.{n}") if dest is None else (f"clone.{n}.dir", dest)
+    rc, _, err = git(top, "config", "--file", path, *what)
+    return None if rc == 0 else (err.splitlines() or [f"git config exited {rc}"])[-1]
+
+
+def check_given(place):
+    """The real path of a place given with --dir; nothing is made. A clone in a working tree whose git
+    would show it is refused: it would be somebody's untracked folder, and `git add -A` would take it in."""
+    place = os.path.abspath(place)
+    parent, name = os.path.realpath(os.path.dirname(place)), os.path.basename(place)
+    if not name:
+        raise Stop(4, f"{place} is no place for a clone")
+    dest, above = os.path.join(parent, name), parent
+    while not os.path.isdir(above):
+        above = os.path.dirname(above)
+    rc, inside, err = git(above, "rev-parse", "--is-inside-work-tree", LC_ALL="C")
+    if rc == 0 and inside == "true":
+        if git(above, "check-ignore", "-q", "--", dest)[0] != 0:
+            raise Stop(4, f"{dest} is inside a git working tree that does not ignore it, so the clone would show there as "
+                          f"untracked; give a place outside, or below .claude/worktrees/ of a worktree of this repository")
+    elif rc == 0:
+        raise Stop(4, f"{dest} is inside a git directory; give another place")
+    elif "not a git repository" not in err:
+        raise Stop(4, f"it cannot be told whether {dest} is inside a git working tree: "
+                      + (err.splitlines() or [f"git exited {rc}"])[-1])
+    return dest
 
 
 def ignore_in_main(top):
@@ -226,12 +283,8 @@ def init_submodules(clone, n):
             say(f"⚠ git skipped submodules the configuration turns off: {', '.join(skipped)}")
 
 
-def create(n, root):
-    top = main_folder(root)
-    rc, url, _ = git(top, "remote", "get-url", "origin")
-    if rc != 0 or not url:
-        raise Stop(3, f"{top} has no origin to clone from")
-    shown = no_userinfo(url)   # the messages below are printed, and the URL can hold a user name and a password
+def own_folder(top):
+    """.claude/worktrees of the main folder, made when it is not there."""
     parent = top
     for part in WORKTREES:
         parent = os.path.join(parent, part)
@@ -244,7 +297,29 @@ def create(n, root):
                 raise Stop(4, f"{parent} is not a folder")
         except OSError as exc:
             raise Stop(3, f"could not make {parent}: {exc.strerror}")
-    dest = os.path.join(parent, f"clone-{n}")
+    return parent
+
+
+def create(n, root, place=None):
+    top = main_folder(root)
+    rc, url, _ = git(top, "remote", "get-url", "origin")
+    if rc != 0 or not url:
+        raise Stop(3, f"{top} has no origin to clone from")
+    shown = no_userinfo(url)   # the messages below are printed, and the URL can hold a user name and a password
+    known = given_places(top).get(n)
+    has = next((p for p in (known, default_place(top, n)) if p and made_here(top, n, p)), None)
+    if place is not None:
+        ignore_in_main(top)   # the shared exclude file, before git is asked whether it ignores the place
+        dest = check_given(place)
+        if has and not same_dir(has, dest):
+            raise Stop(4, f"the clone of #{n} is already at {has}; work there, or remove it with cleanup first")
+        try:
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+        except OSError as exc:
+            raise Stop(3, f"could not make {os.path.dirname(dest)}: {exc.strerror}")
+    else:
+        dest = known if known and has == known else os.path.join(own_folder(top), f"clone-{n}")
+    parent, given = os.path.dirname(dest), dest != default_place(top, n)
     if os.path.lexists(dest):
         gitdir = os.path.join(dest, ".git")
         mark = read_mark(gitdir) if os.path.isdir(gitdir) and not os.path.islink(gitdir) and not os.path.islink(dest) else None
@@ -254,6 +329,9 @@ def create(n, root):
                           "move it away or remove it, then run this again")
         init_submodules(dest, n)
         say(f"reusing the clone of #{n}: {dest}")
+        why = record_place(top, n, dest) if given and known != dest else None
+        if why:
+            raise Stop(3, f"the place of the clone could not be recorded: {why}")
         ignore_in_main(top)
         if not os.path.lexists(os.path.join(dest, *CONFIG_PARTS)):
             copy_config(top, dest)
@@ -288,12 +366,15 @@ def create(n, root):
                          + "".join(line + "\n" for line in EXCLUDED))
             fd = os.open(os.path.join(gitdir, MARK_NAME), os.O_WRONLY | os.O_CREAT | os.O_EXCL | NOFOLLOW, 0o644)
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                json.dump({"issue": n, "root": top}, fh)
+                json.dump({"issue": n, "root": top, **({"dir": dest} if given else {})}, fh)
         except OSError as exc:
             raise Stop(3, f"could not write into the clone: {exc.strerror or exc}")
         copy_config(top, tmp)
         if os.path.lexists(dest):
             raise Stop(4, f"{dest} appeared while the clone was made; nothing was put there")
+        why = record_place(top, n, dest) if given else None   # first: a clone no record names would never be cleaned up
+        if why:
+            raise Stop(3, f"the place of the clone could not be recorded: {why}")
         try:
             os.rename(tmp, dest)
         except OSError as exc:
@@ -307,10 +388,10 @@ def create(n, root):
     return 0
 
 
-def in_clone(cwd):
+def in_clone(cwd, n=None):
     rc, gitdir, _ = git(cwd, "rev-parse", "--absolute-git-dir")
     mark = read_mark(gitdir) if rc == 0 and gitdir else None
-    if not mark:
+    if not mark or (n is not None and (mark["issue"] != n or not same_dir(cwd, placed(mark)))):
         return 1
     print(mark["root"])
     return 0
@@ -325,10 +406,10 @@ def same_dir(a, b):
 
 def home(root):
     """(the main folder, the clone `root` is in or None). In a clone of `create`, the main folder is the one its mark
-    names, when the clone is where `create` puts the clone of that issue for that folder."""
+    names, when the clone is where `create` put it."""
     top = main_folder(root)
     mark = read_mark(os.path.join(top, ".git")) if os.path.isdir(os.path.join(top, ".git")) else None
-    if mark and same_dir(top, os.path.join(mark["root"], *WORKTREES, f"clone-{mark['issue']}")):
+    if mark and same_dir(top, placed(mark)):
         return mark["root"], top
     return top, None
 
@@ -350,6 +431,13 @@ def made_here(top, n, dest):
 
 def clone_place(top, n):
     """Where the clone of #n is, with every link of the way refused (Stop 4)."""
+    known, usual = given_places(top).get(n), default_place(top, n)
+    if known and os.path.lexists(known) and (made_here(top, n, known) or not os.path.lexists(usual)):
+        if os.path.realpath(known) != known:   # create recorded the real path
+            raise Stop(4, f"{known} is reached through a symbolic link; nothing is removed through a link")
+        return os.path.dirname(known), known
+    if known:
+        say(f"the clone that create put at {known} is not there any more")
     parent = top
     for part in WORKTREES:
         parent = os.path.join(parent, part)
@@ -616,6 +704,8 @@ def remove(n, top, parent, dest):
         shutil.rmtree(gone)
     except OSError as exc:
         raise Stop(3, f"the clone of #{n} was moved to {gone} and could not be removed entirely: {exc.strerror or exc}")
+    if n in given_places(top):
+        record_place(top, n, None)   # best effort: a record whose folder is gone is not followed
     say(f"removed the clone of #{n}: {dest} (everything in it is on origin)")
     print(f"removed {dest}")
     return 0
@@ -623,7 +713,7 @@ def remove(n, top, parent, dest):
 
 def list_clones(root):
     top, _ = home(root)
-    for clone in workdirs.clones_under(top):
+    for clone in workdirs.clones_under(top, given_places(top)):
         if clone["kind"] != "clone" or not made_here(top, clone["issue"], clone["path"]):
             continue
         row = workdirs.look(clone["path"], standalone=True)
@@ -634,21 +724,29 @@ def list_clones(root):
 
 
 def usage():
-    say("usage: idd-clone.py create <N> --repo-root <dir> | idd-clone.py in-clone --cwd <dir> | "
+    say("usage: idd-clone.py create <N> --repo-root <dir> [--dir <place>] | idd-clone.py in-clone --cwd <dir> [--issue <N>] | "
         "idd-clone.py list --repo-root <dir> | idd-clone.py cleanup <N> --repo-root <dir>")
     return 2
 
 
 def main(argv):
-    if len(argv) == 4 and argv[0] in ("create", "cleanup") and argv[2] == "--repo-root" and argv[3]:
-        if not re.fullmatch(r"[1-9][0-9]{0,9}", argv[1]):
+    number = r"[1-9][0-9]{0,9}"
+    options = dict(zip(argv[2::2], argv[3::2])) if argv[:1] in (["create"], ["cleanup"]) and len(argv) in (4, 6) else {}
+    if options.get("--repo-root") and all(options.values()) and len(options) == len(argv) // 2 - 1 \
+            and set(options) <= {"--repo-root", *(["--dir"] if argv[0] == "create" else [])}:
+        if not re.fullmatch(number, argv[1]):
             say(f"idd-clone: '{argv[1]}' is not an issue number")
             return 2
-        return (create if argv[0] == "create" else cleanup)(int(argv[1]), argv[3])
+        if argv[0] == "create":
+            return create(int(argv[1]), options["--repo-root"], options.get("--dir"))
+        return cleanup(int(argv[1]), options["--repo-root"])
     if len(argv) == 3 and argv[0] == "list" and argv[1] == "--repo-root" and argv[2]:
         return list_clones(argv[2])
     if len(argv) == 3 and argv[0] == "in-clone" and argv[1] == "--cwd" and argv[2]:
         return in_clone(argv[2])
+    if len(argv) == 5 and argv[0] == "in-clone" and argv[1] == "--cwd" and argv[2] and argv[3] == "--issue" \
+            and re.fullmatch(number, argv[4]):
+        return in_clone(argv[2], int(argv[4]))
     return usage()
 
 

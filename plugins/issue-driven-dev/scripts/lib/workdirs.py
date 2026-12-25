@@ -4,7 +4,8 @@ Two kinds of folder, and one way to look at each:
 
   linked worktree   every entry of `git worktree list` but the first, whatever its name and wherever it is.
   standalone clone  a folder directly under `<main folder>/.claude/worktrees/` with a git directory of its own:
-                    `clone-<N>` (idd-clone.py), `rest-<N>` (rest-queue.py), or another name.
+                    `clone-<N>` (idd-clone.py), `rest-<N>` (rest-queue.py), or another name; and the clone of an
+                    issue at the place `idd-clone.py create --dir` was given (#880).
 
 Everything here reads. Nothing is fetched, removed or changed: git runs without optional locks, and the numbers
 about a remote are those of the last fetch.
@@ -206,11 +207,50 @@ def look(path, standalone=False):
     return row
 
 
-def clones_under(main):
-    """Standalone clones directly under <main>/.claude/worktrees: [{"path", "name", "kind", "issue"}], by name.
-    kind is `clone` (clone-<N>), `rest` (rest-<N>) or `other-clone`. A folder reached through a link, a folder
-    without a `.git` directory of its own (a linked worktree has a `.git` file) and a name that starts with a dot
-    are left out."""
+PLACES = "idd-clone-places"   # in the common git directory: where `idd-clone.py create --dir` put the clone of an issue
+
+
+class PlacesUnreadable(Exception):
+    pass
+
+
+def places_file(main):
+    """The record of the given places (git's own config format, `clone.<N>.dir`). It is in the git directory every
+    linked worktree shares, so a session that may write only in its worktree can write it (#880)."""
+    rc, out, err = git(main, "rev-parse", "--git-common-dir")
+    if rc != 0 or not out:
+        raise PlacesUnreadable((err.splitlines() or ["git named no git directory"])[-1])
+    return os.path.join(os.path.realpath(os.path.join(main, out)), PLACES)
+
+
+def given_places(main):
+    """{issue: path} of the clones `create --dir` made for the main folder `main`. Raises PlacesUnreadable."""
+    path = places_file(main)
+    if not os.path.lexists(path):
+        return {}
+    rc, out, err = git(main, "config", "--file", path, "-z", "--get-regexp", r"^clone\.[1-9][0-9]*\.dir$")
+    if rc not in (0, 1):   # 1: no such key
+        raise PlacesUnreadable((err.splitlines() or [f"git config exited {rc}"])[-1])
+    return {int(key.split(".")[1]): value for key, _, value in (e.partition("\n") for e in out.split("\0") if e)}
+
+
+def own_git_dir(path):
+    gitdir = os.path.join(path, ".git")
+    return not os.path.islink(path) and not os.path.islink(gitdir) and os.path.isdir(gitdir)
+
+
+def clones_under(main, given):
+    """Standalone clones directly under <main>/.claude/worktrees: [{"path", "name", "kind", "issue"}], by name, then
+    those of `given` ({issue: path}, given_places), by issue number. kind is `clone` (clone-<N>, or
+    a path of `given`), `rest` (rest-<N>) or `other-clone`. A folder reached through a link, a folder without a `.git`
+    directory of its own (a linked worktree has a `.git` file) and a name that starts with a dot are left out."""
+    at = {path: issue for issue, path in given.items()}
+    found = [c for c in _below(main) if c["path"] not in at]
+    return found + [{"path": path, "name": os.path.basename(path), "kind": "clone", "issue": issue}
+                    for issue, path in sorted(given.items()) if own_git_dir(path)]
+
+
+def _below(main):
     parent = main
     for part in WORKTREES:
         parent = os.path.join(parent, part)
@@ -219,8 +259,7 @@ def clones_under(main):
     found = []
     for name in sorted(os.listdir(parent)):
         path = os.path.join(parent, name)
-        gitdir = os.path.join(path, ".git")
-        if name.startswith(".") or os.path.islink(path) or os.path.islink(gitdir) or not os.path.isdir(gitdir):
+        if name.startswith(".") or not own_git_dir(path):
             continue
         kind, issue = "other-clone", None
         for prefix, k in (("clone-", "clone"), ("rest-", "rest")):
@@ -289,7 +328,12 @@ def listing(root, with_pr=True, gh_repo=None):
             row.update(branch=wt["branch"], detached=wt["detached"], head=wt["head"])
         row.update(kind="worktree", path=wt["path"], issue=None, locked=wt["locked"], prunable=wt["prunable"])
         rows.append(row)
-    for clone in clones_under(main):
+    try:
+        given = given_places(main)
+    except PlacesUnreadable as why:
+        given = {}
+        notes.append(f"the places given to idd-clone.py create --dir could not be read ({why}); a clone there is not listed")
+    for clone in clones_under(main, given):
         row = look(clone["path"], standalone=True)
         row.update(kind=clone["kind"], path=clone["path"], issue=clone["issue"], locked=False, prunable=False)
         rows.append(row)

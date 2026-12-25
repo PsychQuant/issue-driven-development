@@ -8,7 +8,9 @@
 # --queue yes: rest mode, before it knows its issues. Some may need no spec, so the answer is a line and never a stop.
 #
 # It asks the same `spec-change.py preflight` as idd-implement Step 0.6 and writes nothing. One line on stdout that
-# begins `→ Spec preflight:`.
+# begins `→ Spec preflight:`. A stop on `linked-worktree` prints more lines after it (#880): the command that makes a
+# standalone clone, where the clone goes and how to put it somewhere else, and how to run again with --cwd. The clone is
+# not made here: it would be written into the main folder, and a run cannot see that it was told to leave that alone.
 #
 # Exit (closed list; only an answer that is certain to stop code work later stops here):
 #   0  go on: ready; third-party (no write access, no spec is written); declined (the IDD configuration says the
@@ -91,5 +93,38 @@ if [ "$INTERACTION" = attended ]; then
   line "$STATUS — stop here, or ask the user whether to do what the message says now and then run this block again: code work cannot go past it. Nothing was made. $MESSAGE"
 else
   line "$STATUS — stop: code work cannot go past it. Nothing was made, no branch and no Diagnosis. $MESSAGE"
+fi
+if [ "$STATUS" = linked-worktree ]; then
+  # -I: no module comes from the current directory. The lowest number: one clone serves a batch, as it does a chain.
+  python3 -I - "$HERE" "$CWD_ARG" $ISSUES <<'PY' || echo "→ To go on: make a standalone clone with $HERE/idd-clone.py create, and run the same command again with --cwd <that clone>"
+import os, shlex, subprocess, sys
+sys.dont_write_bytecode = True
+here, cwd, issues = sys.argv[1], os.path.abspath(sys.argv[2]), sorted(int(n) for n in sys.argv[3:])
+sys.path.insert(0, os.path.join(here, "lib"))
+import mainworktree
+def git(where, *args):
+    p = subprocess.run(["git", "-C", where, *args], capture_output=True, text=True, errors="surrogateescape")
+    return p.returncode, p.stdout, p.stderr
+def say(text):
+    sys.stdout.buffer.write(os.fsencode(text) + b"\n")
+q = shlex.quote
+try:
+    main = mainworktree.find(cwd, git)
+except mainworktree.NoMain as why:
+    say(f"→ idd-clone.py cannot make a clone from here: {why}. Clone the repository by hand, then run the same command again, "
+        "with the flags you used and --cwd <that clone>.")
+    sys.exit(0)
+top = git(cwd, "rev-parse", "--show-toplevel")[1].rstrip("\n") or cwd
+n = issues[0] if issues else "<N>"
+if not issues:
+    say("→ The clone is made for an issue number, and this run has none yet: file the issue first with /idd-issue, which can "
+        "run here, and put its number in place of <N>.")
+say(f"→ Make a standalone clone: python3 {q(os.path.join(here, 'idd-clone.py'))} create {n} --repo-root {q(top)}")
+say(f"→ It goes to {main}/.claude/worktrees/clone-{n}. When the main folder is not to be written to, add --dir <a path where "
+    f"nothing is yet>; inside this worktree that can be: --dir {q(f'{top}/.claude/worktrees/clone-{n}')} (it goes when this "
+    "worktree is removed)")
+say("→ Then run the same command again, with the flags you used" + ("" if issues else " and the number")
+    + ", and add: --cwd <the folder that command prints on its last line>")
+PY
 fi
 exit 3

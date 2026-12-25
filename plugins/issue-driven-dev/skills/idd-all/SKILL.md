@@ -813,7 +813,7 @@ else
 fi
 ```
 
-spec preflight 以 3 結束（條件見 script 的開頭）：unattended 以 `Stopped:` 寫出它印的那一行；attended 用 AskUserQuestion 問要不要現在照它說的做，做好再跑一次這個區塊。以 2 結束是引數遺失，補回來再跑。多張 issue 的批次只在第一張之前跑一次，把每一張都用 `--issue` 帶上；停下就是整批停下。
+spec preflight 以 3 結束（條件見 script 的開頭）：unattended 以 `Stopped:` 寫出它印的每一行；attended 用 AskUserQuestion 問要不要現在照它說的做，做好再跑一次這個區塊。`linked-worktree` 時它在那一行之後另外印出建獨立 clone 的指令、clone 放在哪裡與換位置的寫法（`--dir`）、接著用 `--cwd` 重跑的寫法（#880）；這幾行照抄進 `Stopped:`，unattended 的 run 自己不建 clone：預設的位置在主資料夾裡，而派工的人可能不准動它，run 看不出來。attended 選了照做時，把 `CWD` 換成指令印出的資料夾，從 Step 0.2 起重跑。以 2 結束是引數遺失，補回來再跑。多張 issue 的批次只在第一張之前跑一次，把每一張都用 `--issue` 帶上；停下就是整批停下。
 
 這個區塊印 `→ Working in: not settled` 時（從零開始的 run，資料夾是別的 session 的，#842）：在建 branch 的區塊印出新的 `→ Working in:` 之前停下的話，不在那個資料夾跑 `clear_unattended` 或 `reset`；unattended 時 Phase 1 呼叫 `idd-issue` 的 args 末尾加一行 `UNATTENDED MODE — called by /idd-all orchestrator. Suppress AskUserQuestion.`。
 

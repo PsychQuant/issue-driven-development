@@ -390,4 +390,58 @@ for f in "$SCRIPT" "$PLUGIN/scripts/rest-queue.py"; do
   assert_output_grep "$(basename "$f") clones with --dissociate" '"--dissociate"' "$f"
 done
 
+# --- create --dir (#880) --------------------------------------------------------
+# spectra-scenario: concurrent-session-tree-lock / A session that may write only in its worktree / what create does with a given place
+new_main; git -C "$M" worktree add -q -b side "$WORK/wt$SEQ" main; WT="$(git -C "$WORK/wt$SEQ" rev-parse --show-toplevel)"; put_ci '{"ci":{"command":"true"}}'
+WD="$WT/.claude/worktrees/clone-9"
+run create 9 --repo-root "$WT" --dir "$WD/"
+assert_exit "--dir in a linked worktree: exit 0" 0 "$RC"
+assert_eq "…the last line is the place" "$WD" "$OUT"
+assert_true "…a repository of its own" "[ -d '$WD/.git' ] && [ \"\$(git -C '$WD' rev-parse --show-toplevel)\" = '$WD' ]"
+assert_true "…the main folder's settings came along" "cmp -s '$M/.claude/.idd/local.json' '$WD/.claude/.idd/local.json'"
+assert_eq "…the main folder got no clone" "" "$(ls -A "$M/.claude/worktrees" 2>/dev/null)"
+assert_eq "…git shows nothing in the worktree" "" "$(git -C "$WT" status --porcelain)"
+assert_eq "…and nothing is left next to it" "clone-9" "$(ls -A "$WT/.claude/worktrees")"
+run in-clone --cwd "$WD"; assert_eq "in-clone names the main folder" "0 $M" "$RC $OUT"
+run in-clone --cwd "$WD" --issue 9; assert_exit "in-clone --issue: the clone of that issue" 0 "$RC"
+run in-clone --cwd "$WD" --issue 8; assert_exit "in-clone --issue: another issue" 1 "$RC"
+run in-clone --cwd "$WD/.claude" --issue 9; assert_exit "in-clone --issue: not the top of the clone" 1 "$RC"
+echo mine > "$WD/mine.txt"
+run create 9 --repo-root "$M"; assert_eq "create again without --dir finds it" "0 $WD" "$RC $OUT"
+run create 9 --repo-root "$WT" --dir "$WD"; assert_eq "create again with the same --dir reuses it" "0 $WD" "$RC $OUT"
+assert_true "…with what was in it" "[ -f '$WD/mine.txt' ]"
+run create 9 --repo-root "$M" --dir "$WORK/second$SEQ/c"
+assert_exit "another --dir while the issue has a clone: exit 4" 4 "$RC"
+assert_grep "…it says where the clone is" "already at $WD" "$ERR"
+assert_true "…and makes none" "[ ! -e '$WORK/second$SEQ' ]"
+rm -rf "$WD"; run create 9 --repo-root "$M"
+assert_eq "the clone is gone: create makes it at the usual place" "0 $M/.claude/worktrees/clone-9" "$RC $OUT"
+run create 9 --repo-root "$M" --dir "$WD"; assert_exit "--dir while the clone is at the usual place: exit 4" 4 "$RC"
+run create 10 --repo-root "$M" --dir "$M/.claude/worktrees/clone-10"
+assert_eq "--dir at the usual place is the usual place" "0 $M/.claude/worktrees/clone-10" "$RC $OUT"
+assert_eq "…and is not recorded as a given one" "" "$(git config --file "$M/.git/idd-clone-places" --get clone.10.dir)"
+run create 11 --repo-root "$M" --dir "$WT/loose"
+assert_exit "a place git would show in the worktree around it: exit 4" 4 "$RC"
+assert_true "…nothing is made there" "[ ! -e '$WT/loose' ]"; assert_grep "…and it says why" "does not ignore it" "$ERR"
+run create 11 --repo-root "$M" --dir "$M/.git/x"; assert_exit "a place in a git directory: exit 4" 4 "$RC"
+mkdir -p "$WORK/full$SEQ"; echo keep > "$WORK/full$SEQ/f"
+run create 11 --repo-root "$M" --dir "$WORK/full$SEQ"; assert_exit "a folder that is there and is no clone: exit 4" 4 "$RC"
+assert_eq "…it is untouched" "f" "$(ls -A "$WORK/full$SEQ")"
+run create 11 --repo-root "$M" --dir "$WORK/a b$SEQ/deep/clone"
+assert_exit "outside every repository, in folders that are not there yet: exit 0" 0 "$RC"
+assert_eq "…the path is the real one" "$(cd "$WORK/a b$SEQ/deep/clone" && pwd -P)" "$OUT"
+run create 12 --repo-root "$M" --dir ""; assert_exit "--dir without a value: exit 2" 2 "$RC"
+run create 12 --dir "$WORK/c12"; assert_exit "--dir without --repo-root: exit 2" 2 "$RC"
+run cleanup 11 --repo-root "$M" --dir "$OUT"; assert_exit "cleanup takes no --dir: exit 2" 2 "$RC"
+mkdir -p "$WORK/plain$SEQ"; ln -s "$WORK/plain$SEQ" "$WORK/lnk$SEQ"; run create 13 --repo-root "$M" --dir "$WORK/lnk$SEQ/c"
+assert_eq "a place reached through a link is the real path" "0 $(cd "$WORK/plain$SEQ" && pwd -P)/c" "$RC $OUT"
+printf 'not a config [' > "$M/.git/idd-clone-places"; run create 14 --repo-root "$M"; assert_exit "a record that cannot be read: exit 3" 3 "$RC"
+assert_true "…and no clone is made" "[ ! -e '$M/.claude/worktrees/clone-14' ]"
+# the run is taken over into a clone at a given place as into any other
+new_main; git -C "$M" checkout -q -b idd/31-a; init_run "$M" 31 PR idd/31-a no
+run create 31 --repo-root "$M" --dir "$WORK/away$SEQ"; D="$OUT"; git -C "$D" checkout -q -b idd/31-b
+hand "$M" 31 "$D"; assert_eq "handover to a clone at a given place" "0 $D" "$RC $(jf cwd)"
+new_main; init_run "$M" 31 PR main no; run create 32 --repo-root "$M" --dir "$WORK/away$SEQ"; D="$OUT"; git -C "$D" checkout -q -b idd/31-b
+hand "$M" 31 "$D"; assert_exit "…the clone of another issue there is refused" 4 "$RC"
+
 print_summary "idd-clone"

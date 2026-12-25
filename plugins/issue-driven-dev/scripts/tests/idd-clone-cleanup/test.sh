@@ -179,6 +179,27 @@ assert_exit "list with no clone: exit 0" 0 "$RC"
 assert_eq "list with no clone prints nothing" "" "$OUT"
 run list; assert_exit "list without --repo-root: exit 2" 2 "$RC"
 
+# --- a clone at a given place (#880) ------------------------------------------------
+# spectra-scenario: concurrent-session-tree-lock / A session that may write only in its worktree / what finds a clone at a given place
+at_place() { new_main; rm -rf "$D"; D="$(python3 "$SCRIPT" create 7 --repo-root "$M" --dir "$WORK/place$SEQ/c" 2>/dev/null | tail -1)"; }
+at_place; assert_true "fixture: the clone is where it was put" "[ -d '$D/.git' ] && [ ! -e '$M/.claude/worktrees/clone-7' ]"
+run list --repo-root "$M"; assert_eq "list names it" "#7 $D" "$(printf '%s\n' "$OUT" | cut -f1,2 | tr '\t' ' ')"
+run list --repo-root "$D"; assert_eq "…also from inside it" "#7" "$(printf '%s\n' "$OUT" | cut -f1)"
+echo wip > "$D/new.txt"; clean; kept "given place, an untracked file" "1 untracked file"; rm "$D/new.txt"
+run cleanup 7 --repo-root "$D"; kept "given place, called from inside" "this run works in it"
+clean; assert_eq "given place, everything on origin: removed" "0 removed $D" "$RC $OUT"
+assert_true "…it is gone, and nothing is left next to it" "[ ! -e '$D' ] && [ -z \"\$(ls -A '$WORK/place$SEQ')\" ]"
+assert_eq "…and so is its record" "" "$(git config --file "$M/.git/idd-clone-places" --get clone.7.dir)"
+clean; assert_eq "…a second cleanup finds nothing" "0 absent $M/.claude/worktrees/clone-7" "$RC $OUT"
+at_place; rm -rf "$D"; clean; assert_eq "the folder was deleted by hand: absent" "0 absent $M/.claude/worktrees/clone-7" "$RC $OUT"
+assert_grep "…and it says where it was" "$D is not there any more" "$ERR"
+at_place; rm -f "$D/.git/idd-clone-mark"; clean; assert_exit "given place, a folder without the mark: exit 4" 4 "$RC"
+assert_true "…and it is still there" "[ -d '$D/.git' ]"
+at_place; mv "$WORK/place$SEQ" "$WORK/moved$SEQ"; ln -s "$WORK/moved$SEQ" "$WORK/place$SEQ"; clean
+assert_exit "given place, now behind a symbolic link: exit 4" 4 "$RC"; assert_true "…and it is still there" "[ -d '$WORK/moved$SEQ/c/.git' ]"
+at_place; printf '[broken' > "$M/.git/idd-clone-places"; clean
+assert_exit "a record that cannot be read: exit 3, not absent" 3 "$RC"; assert_eq "…stdout is empty" "" "$OUT"
+
 # --- nothing that exists only in the clone goes with it (review of PR #860) -------------------
 # The check changes no ref of the clone: the fetch before it pruned origin's remote-tracking refs and could prune tags
 # (fetch.pruneTags; git 2.55 does not apply it to the explicit refspec the helper passed, other versions may).

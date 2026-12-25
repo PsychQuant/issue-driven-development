@@ -110,6 +110,7 @@ real; new true yes; issue 5 "a bug"
 ask "$PATH_NO" unattended 5;                     row "the real preflight, no Spectra, unattended" 3 "install-spectra — stop"
 git -C "$R" worktree add -q "$R.linked" -b side; R="$R.linked"
 ask "$PATH_SP" unattended 5;                     row "a linked worktree" 3 "linked-worktree — stop"
+assert_true "… it made nothing" "[ -z \"\$(git -C '$R' status --porcelain)\" ] && [ ! -e '${R%.linked}/.claude' ]"
 ask "$PATH_SP" "" 5; assert_exit "a lost interaction is exit 2, not go on" 2 "$RC"
 OUT=$(bash "$S" --cwd "$W/none" --repo o/r --interaction attended 2>/dev/null); assert_exit "a lost --cwd is exit 2" 2 $?
 
@@ -135,6 +136,48 @@ for sh in bash zsh; do nf=(); [ "$sh" = bash ] || nf=(-f)
   OUT=$(PATH="$PATH_SP" CLAUDE_PLUGIN_ROOT="$P" CWD="$R" GITHUB_REPO=o/r REST_MODE=yes N= PATH_AXIS=PR INTERACTION=unattended REASON=r "$(type -P "$sh")" ${nf[@]+"${nf[@]}"} "$W/notice.sh" 2>&1); rc=$?
   assert_exit "$sh: rest mode is not stopped before its start" 0 "$rc"
 done
+
+# #880: a stop in a linked worktree gives the commands that go on from it
+# spectra-scenario: idd-pr-hitl-modes / An agent starts the run in its own worktree / what the stop in a linked worktree prints
+echo "spec-preflight-early: the way on from a linked worktree (#880)"
+real; Q="$W/it's a"; mkdir -p "$Q"   # a path the shell has to have quoted
+new true yes; issue 5 "a bug"; issue 12 "a bug"; git_fixture_init "$W/o.git" --bare -b main; git -C "$R" remote add origin "$W/o.git"; git -C "$R" push -q origin main
+mv "$R" "$Q/main"; MAIN="$(git -C "$Q/main" rev-parse --show-toplevel)"; git -C "$MAIN" worktree add -q "$Q/wt" -b side; R="$(git -C "$Q/wt" rev-parse --show-toplevel)"
+mkdir -p "$MAIN/.claude/.idd"; printf '{"ci":{"command":"true"}}' > "$MAIN/.claude/.idd/local.json"
+python3 -c 'import os,sys; os.chmod(sys.argv[1], 0o600)' "$MAIN/.claude/.idd/local.json"
+made() { printf '%s\n' "$OUT" | sed -n 's/^→ Make a standalone clone: //p'; }      # the command, as printed
+for who in unattended attended; do
+  ask "$PATH_SP" "$who" 12 5; row "$who, a batch" 3 "linked-worktree — stop"
+  assert_eq "$who: four lines, every one marked" "4 4" "$(printf '%s\n' "$OUT" | wc -l | tr -d ' ') $(printf '%s\n' "$OUT" | grep -c '^→ ')"
+  assert_grep "$who: one clone for the lowest number" " create 5 --repo-root " "$(made)"
+  assert_grep "$who: how to run again" "the flags you used, and add: --cwd <the folder that command prints on its last line>" "$OUT"
+done
+assert_grep "it names the place" "It goes to $MAIN/.claude/worktrees/clone-5." "$OUT"
+assert_true "… and made nothing itself" "[ ! -e \"\$MAIN/.claude/worktrees\" ] && [ ! -e \"\$R/.claude\" ]"
+CMD="$(made)"; PLACE="$(printf '%s\n' "$OUT" | sed -n "s/.*inside this worktree that can be: \\(--dir .*clone-5'*\\) (it goes.*/\\1/p")"
+AT="$(eval "$CMD $PLACE" 2>"$W/err" | tail -1)"
+assert_eq "the command with its --dir, as printed, makes the clone in the worktree" "$R/.claude/worktrees/clone-5" "$AT"
+assert_true "… the main folder got no clone" "[ ! -e \"\$MAIN/.claude/worktrees\" ]"
+assert_true "… and git shows it in neither" "[ -z \"\$(git -C \"\$R\" status --porcelain)\" ] && [ -z \"\$(git -C \"\$MAIN\" status --porcelain -- .claude/worktrees)\" ]"
+assert_true "… it has the settings of the main folder" "cmp -s \"\$MAIN/.claude/.idd/local.json\" \"\$AT/.claude/.idd/local.json\""
+assert_eq "… cleanup from the main folder takes it away" "removed $AT" "$(python3 "$PLUGIN/scripts/idd-clone.py" cleanup 5 --repo-root "$MAIN" 2>/dev/null)"
+AT="$(eval "$CMD" 2>"$W/err" | tail -1)"
+assert_eq "the command alone, as printed, makes it below the main folder" "$MAIN/.claude/worktrees/clone-5" "$AT"
+KEEP="$R"; R="$AT"; ask "$PATH_SP" unattended 5; row "the run started again with --cwd <the clone>" 0 "ready — go on"
+R="$KEEP"; ask "$PATH_SP" unattended; row "from scratch" 3 "linked-worktree — stop"
+assert_grep "… no number yet: file the issue first" "file the issue first with /idd-issue" "$OUT"
+assert_grep "… and a place for the number" " create <N> --repo-root " "$(made)"
+OUT=$(PATH="$PATH_SP" bash "$S" --cwd "$R" --repo o/r --interaction unattended --queue yes 2>/dev/null); RC=$?
+row "rest mode before its queue" 0 "linked-worktree — go on"; assert_eq "… one line" 1 "$(printf '%s\n' "$OUT" | wc -l | tr -d ' ')"
+git clone -q --bare "$W/o.git" "$W/bare.git"; git -C "$W/bare.git" worktree add -q "$W/ofbare" -b side main; R="$W/ofbare"; ask "$PATH_SP" unattended 5
+row "a worktree of a bare repository" 3 "linked-worktree — stop"
+assert_grep "… says that no command makes the clone" "Clone the repository by hand" "$OUT"; assert_eq "… and prints none" "" "$(made)"
+mkdir -p "$W/plant"; echo 'open("ran", "w")' > "$W/plant/shlex.py"; R="$KEEP"
+OUT=$(cd "$W/plant" && PATH="$PATH_SP" bash "$S" --cwd "$R" --repo o/r --interaction unattended --issue 5 2>/dev/null)
+assert_true "no module of the current directory runs" "[ ! -e '$W/plant/ran' ] && [ -n \"\$(made)\" ]"
+S="$P/scripts/spec-preflight-early.sh"; says init-openspec 1 -; new true; issue 5 "a bug"; ask "$PATH_SP" unattended 5
+assert_eq "another stop prints one line, as before" 1 "$(printf '%s\n' "$OUT" | wc -l | tr -d ' ')"
+assert_grep "idd-all copies the lines into its report and makes no clone itself" "unattended 的 run 自己不建 clone" "$(cat "$SK")"
 CH="$(cat "$PLUGIN/skills/idd-all-chain/SKILL.md")"
 assert_grep "the chain asks once, before its branch" 'scripts/spec-preflight-early.sh' "$CH"
 echo "spec-preflight-early: a PATH without an absolute entry (PR #853 review)"
