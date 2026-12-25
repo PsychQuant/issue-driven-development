@@ -465,22 +465,47 @@ assert_exit "a call that does not end is ended from here, with what it started" 
 # #877: the call has run out of time and the signal that ends it fails. probe-end.py runs the script itself and replaces
 # only the wait and the signal.
 # spectra-scenario: idd-verify / The call cannot be ended when its time is up / a call that cannot be ended
-cannot_end() { # name, how probe-end.py lets the signal fail, seconds the call goes on
-  rm -f "$CALL_LOG.pid"
+cannot_end() { # name, how probe-end.py lets the signal fail, seconds the call goes on, "left" when it still runs afterwards
+  local left=""; rm -f "$CALL_LOG.pid"
   OUT=$(SLEEPS="$3" python3 "$HERE/probe-end.py" "$2" "$VR" probe --codex-call "$W/bin/probe-call" 2> "$W/err"); RC=$?
-  assert_exit "$1: cannot tell" 11 "$RC"; assert_grep "… and says so" "cannot tell (no answer in time); the seat is dispatched as usual" "$OUT"
+  assert_exit "$1: cannot tell" 11 "$RC"; [ -z "${4:-}" ] || left=" the call (pid $(head -1 "$CALL_LOG.pid" 2>/dev/null)) could not be ended;"   # #885
+  assert_eq "… and says so${4:+, with the pid of the call that still runs}" "cross-model probe: cannot tell (no answer in time);$left the seat is dispatched as usual" "$OUT"
   assert_eq "… without an error" "" "$(tail -1 "$W/err")"
 }
 cannot_end "the call ended just before the signal" ended ""
 cannot_end "the signal is not permitted" eperm 600
 cannot_end "there is no such process group" esrch 600
-cannot_end "the signal is not permitted and the call goes on" refused 60
+cannot_end "the signal is not permitted and the call goes on" refused 60 left
 kill $(cat "$CALL_LOG.pid" 2>/dev/null) 2>/dev/null
 # a folder of its own: what the call writes at the end stays there
 mkdir -p "$W/late-tmp"
-TMPDIR="$W/late-tmp" cannot_end "the call goes on and writes into the folder of the probe" writes 60
+TMPDIR="$W/late-tmp" cannot_end "the call goes on and writes into the folder of the probe" writes 60 left
 assert_true "… in the moment the folder is removed" "[ -f \"$W\"/late-tmp/idd-codex-probe-*/late ]"
 kill $(cat "$CALL_LOG.pid" 2>/dev/null) 2>/dev/null
+# #889: probe-end.py itself. A script that waits in a way its sum does not see (os.waitpid, select) fails by the clock.
+cat > "$W/other-wait.py" <<'PY'
+import os, select, shutil, subprocess, sys, tempfile, time
+folder = tempfile.mkdtemp(prefix="idd-codex-probe-")
+call = subprocess.Popen([sys.argv[1]], start_new_session=True)
+try:
+    call.wait(timeout=35)
+except subprocess.TimeoutExpired:
+    end = time.monotonic() + float(sys.argv[2])
+    while time.monotonic() < end and os.waitpid(call.pid, os.WNOHANG) == (0, 0):
+        select.select([], [], [], 0.05)
+if sys.argv[3] == "remove":
+    shutil.rmtree(folder)
+sys.exit(11)
+PY
+other_wait() { # name, seconds it waits, remove|leave the folder, exit, what stderr says last
+  rm -f "$CALL_LOG.pid"
+  TMPDIR="$W/late-tmp" SLEEPS=60 PROBE_END_LIMIT=5 python3 "$HERE/probe-end.py" refused "$W/other-wait.py" "$W/bin/probe-call" "$2" "$3" > /dev/null 2> "$W/err"; RC=$?
+  assert_exit "probe-end.py: $1" "$4" "$RC"; assert_eq "… and this is the last line it prints" "$5" "$(tail -1 "$W/err" | sed 's/ took [0-9]* s / took N s /')"
+  kill $(cat "$CALL_LOG.pid" 2>/dev/null) 2>/dev/null
+}
+other_wait "a script that waits too long with os.waitpid fails" 7 remove 1 "probe-end.py: the script took N s after the time was up, more than 5 s"
+other_wait "a script that waits so for a moment passes" 0.2 remove 11 ""
+other_wait "a script that leaves the folder of the probe fails" 0.2 leave 1 "probe-end.py: the script did not remove the folder of the probe, so its time was not looked at"
 # spectra-scenario: idd-verify / The quota is used up and nobody can be asked / the three answers of the probe
 rm -rf "$W/late-tmp"; mkdir "$W/late-tmp"
 OUT=$(TMPDIR="$W/late-tmp" python3 "$HERE/probe-end.py" in-time "$VR" probe --codex-call "$W/bin/probe-call" 2> "$W/err"); RC=$?

@@ -325,6 +325,7 @@ repo; cfg '{"ci":{"command":"true"}}'; run 0000000000000000000000000000000000000
 repo; cfg '{"ci":{"command":"true"}}'; run --upload-pack=x; expect "option-shaped commit" 4 error
 
 # Exit codes
+# spec-example: local-ci-gate / results
 repo; cfg '{"ci":{"command":"sleep 5","timeout_seconds":1}}'; run; expect "timeout" 2 timeout
 if git -C "$R" worktree list | grep -q idd-ci-gate; then bad "worktree left after timeout"; else ok; fi
 repo; cfg '{"ci":{"command":"true","timeout_seconds":"abc"}}'; run; expect "bad timeout" 4 error
@@ -332,6 +333,29 @@ repo; cfg '{"ci":{"command":"true","timeout_seconds":0}}'; run; expect "zero tim
 repo; cfg '{"ci":{"command":"true","timeout_seconds":true}}'; run; expect "bool timeout" 4 error
 repo; rm -f "$W/child"; cfg "{\"ci\":{\"command\":\"(sleep 3; touch $W/child) & sleep 30\",\"timeout_seconds\":1}}"; run; expect "timeout with child" 2 timeout
 /bin/sleep 3; [ -e "$W/child" ] && bad "background child survived" || ok
+
+# spectra-scenario: local-ci-gate / The check cannot be stopped when its time is up / a check that cannot be stopped
+unstoppable() { # how no-signal.py lets the signals fail — the check goes on for 60 seconds; its time is up after one
+  local bin="$W/nosignal-$1" pid t0 took
+  mkdir -p "$bin"; printf '#!/bin/sh\nshift\nexec "%s" -I "%s" %s "$@"\n' "$(command -v python3)" "$HERE/no-signal.py" "$1" > "$bin/python3"
+  python3 -c 'import os,sys; os.chmod(sys.argv[1],0o755)' "$bin/python3"
+  repo; cfg "{\"ci\":{\"command\":\"echo \$\$ > $W/unstoppable$n.pid; exec sleep 60\",\"timeout_seconds\":1}}"
+  t0=$(date +%s); OUT=$(PATH="$bin:$PATH" bash "$GATE" run --commit "$SHA" --cwd "$R" 2>"$W/err"); RC=$?; took=$(( $(date +%s) - t0 ))
+  expect "$1: a check that cannot be stopped" 2 timeout
+  [ "$took" -lt 40 ] && ok || bad "$1: the gate waited $took s for a check it cannot stop; its limit is 1 s and the extra time at most 10 s"
+  pid=$(cat "$W/unstoppable$n.pid" 2>/dev/null)
+  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && ok || bad "$1: fixture: the check does not run any more"
+  grep -qF "process group $(field PGID) was not stopped" "$W/err" && ok || bad "$1: the message does not say that the check was not stopped: $(cat "$W/err")"
+  if git -C "$R" worktree list | grep -q idd-ci-gate; then bad "$1: worktree left behind"; else ok; fi
+  [ -z "$pid" ] || kill -9 "$pid" 2>/dev/null
+}
+unstoppable refused
+unstoppable lost
+# a check that was stopped, and one that ended by itself, get no such sentence
+repo; cfg '{"ci":{"command":"sleep 30","timeout_seconds":1}}'; run; expect "a check that is stopped" 2 timeout
+grep -q 'was not stopped' "$W/err" && bad "a check that was stopped is reported as not stopped" || ok
+repo; cfg '{"ci":{"command":"true"}}'; OUT=$(PATH="$W/nosignal-refused:$PATH" bash "$GATE" run --commit "$SHA" --cwd "$R" 2>"$W/err"); RC=$?; expect "a check that ended by itself, signals refused" 0 pass
+grep -q 'was not stopped' "$W/err" && bad "a check that ended by itself is reported as not stopped" || ok
 
 # spec-example: local-ci-gate / disposition at the gate's start
 # A shell without job control starts a background job with SIGINT and SIGQUIT ignored, and an ignored signal is

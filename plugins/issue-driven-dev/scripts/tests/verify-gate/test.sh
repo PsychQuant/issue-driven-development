@@ -69,6 +69,12 @@ run_gate "a template inside a code fence is ignored" fenced-template.md not_clea
 # unparseable
 run_gate "no findings table" no-table.md unparseable 2
 reason_has "no findings table: reason" "table"
+# spectra-scenario: idd-pr-hitl-modes / Classification table is missing / a report without a finding
+# #906: a round without a finding is where people meet this message, so it says what such a report looks like
+reason_has "no findings table: the reason says what a report without a finding has" "with no findings, keep the table with its header row only"
+STEP4="$(sed -n '/^### Step 4: /,/^### Step 4\.5: /p' "$HERE/../../../skills/idd-verify/SKILL.md")"
+assert_eq "Step 4 of idd-verify: both templates say that the table stays without a finding" 2 "$(printf '%s\n' "$STEP4" | grep -c '^<!-- .*沒有 finding 時.*只有表頭與分隔列.*-->$')"
+assert_grep "… and so does the list of rules below them" '- 沒有任何 finding 時 Findings 表照留' "$STEP4"
 run_gate "no verdict line" no-verdict.md unparseable 2
 reason_has "no verdict line: reason" "verdict"
 run_gate "Action value outside the three classes" fourth-value.md unparseable 2

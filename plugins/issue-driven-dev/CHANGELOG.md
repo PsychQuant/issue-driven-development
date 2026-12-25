@@ -43,6 +43,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reviewer the limit and do not enforce it; IDD does not yet prepare a copy without those tests. Change
   `idd-893-commands-not-to-run`.
 
+### Changed
+
+- **A probe of the cross-model seat says when its call could not be ended (#885).** When the time of the probe was up and
+  the system refused the signal, `codex-call` went on until its own limit, and the line was that of any other timeout. The
+  line of `verify-round.py probe` and `close-stage.py init` now also says `the call (pid N) could not be ended`. The answer
+  is still "cannot tell", with the same exit code. Change `idd-885-probe-names-pid`.
+
 ### Fixed
 
 - **`idd-close` no longer takes "the existing tests did not have to change" for a claim of test work (#874).** An issue
@@ -86,6 +93,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reason, and a reviewer does not report it again unless the reason does not hold; a Blocking row or a higher one is marked
   `open` and is still reported. The coordinator copies a `not fixed` row into the new report, and `check` refuses a report
   in which such a row has no row of its own, so that it still counts and `/idd-all` still files it. Change `idd-894-not-fixed`.
+- **The local CI gate no longer waits without a limit for a check that it cannot stop (#884).** When the time of a check
+  was up and the system refused the signal that ends it, `scripts/idd-ci-gate.sh` waited until the check ended by itself,
+  so `ci.timeout_seconds` had no effect. It now ends about ten seconds after that limit at the latest, still with exit 2
+  (timeout), and says on stderr which process group was not stopped and may still be running. Only
+  the process the gate started is looked at, and `idd-all` says so. Change `idd-884-gate-bounded-wait`.
+- **The test of the probe that cannot end its call also looks at the clock (#889).** It added up the limits of
+  `Popen.wait` and `time.sleep`, so a program that waited in another way (`os.waitpid` in a loop, `select`) passed however
+  long it took. `probe-end.py` now also fails when more than 30 seconds go by between the end of the time of the call and
+  the removal of the folder of the probe, and when that folder is never removed. Test code only.
+- **A command that runs out of time in the `git-fixture-isolation` suite is reported as that (#879).** On macOS the signal
+  to a process group that holds only an ended, uncollected process is refused, and the suite ended with
+  `PermissionError` in place of `disposable fixture process timed out`. It also waited without a limit for a child in
+  another session that still held the output, and for a command it could not end; that wait is now five seconds at most. Test code only.
+- **The verify gate and the report templates say what a report without a finding looks like (#906).** `verify-gate.py`
+  refuses a report that has no findings table, also when there was nothing to put in it, and neither its message nor the
+  report templates of `idd-verify` said so. The message now ends with `with no findings, keep the table with its header
+  row only`, and Step 4 says it in both templates and in the rules below them. What the gate accepts is the same. Change
+  `idd-906-zero-finding-table`.
+- **`followup-ledger.py apply` says when it did not take a result from `new` (#895).** An entry of `new` for a row that is
+  recorded already changes nothing in it. Written there in place of `filed`, the number of a new issue was dropped, and
+  the answer was `ok` with an empty `reason`. `reason` now names each such row and what to put into `filed`,
+  `not_filed` or `pending`, or the outcome the row keeps; the status, the exit code and the ledger are the same. Step 5b of `idd-verify` says to correct the
+  decisions and to run `apply` again before it posts. Change `idd-895-ledger-not-taken`.
 
 ## [7.1.0] - 2026-12-23
 
