@@ -361,7 +361,9 @@ Apart from the issues it hands out for their pull requests, rest mode does not t
 3. A directory at the place of that issue's directory that this run did not record for it: the reason is `existing work: directory <path>`, followed by the statement that rest mode removes no directory and that a person is to look at it and delete it.
 4. The existing-work check of the single-issue pipeline (`scripts/check-existing-work.sh`), the only implementation of that question. `next` SHALL hand the issue out only when the verdict is `clear`. For `resume` and `blocked` the reason is `existing work: ` followed by the reason the check gave. For every other answer (the verdict `unknown`, a check that failed, an answer that cannot be read) the reason is `existing work: could not be determined` followed by what the check said: a lookup that was not completed does not show that there is no work.
 
-In each of these cases `next` SHALL record the issue as stopped with that reason and go on to the following candidate. When git cannot be asked, `next` SHALL exit with code 3.
+The check of the fourth question answers for many issues in one call (#954). `next` SHALL ask it about the first candidate that reaches the question by itself, and hand that one out when the verdict is `clear`. Otherwise it SHALL ask about the candidates that were not tried yet, and for which the first three questions find nothing, in one call, with at most 100 issues; for a candidate beyond those 100 it makes the next such call when its turn comes. What that call says SHALL decide in these cases only: the verdict is `resume` or `blocked` and no read of the call failed (`errors` names nothing that `limits` does not); a read failed and the verdict is `blocked` by an open pull request (E1 or E7) or by a merged one (E3) for whose issue the reopenings were read; or the verdict is `unknown` and nothing but limits of the check (`limits`) explains it, which no further read would change. A `resume` SHALL NOT decide when a read of the call failed: the branch may be what a merge left behind, which the check could not tell. Every other candidate SHALL be asked about once more by itself when its turn comes, and that answer decides. So a candidate is handed out only on an answer that was read right before, for it alone, and a read that failed in the call for many is made again for each candidate it left without an answer.
+
+In each of these cases `next` SHALL record the issue as stopped with that reason and go on to the following candidate. It SHALL write each one into the run state before it asks about the following one by itself, so that a `next` that is ended keeps what it had decided. When git cannot be asked, `next` SHALL exit with code 3.
 
 #### Scenario: an issue that stopped is not handed out again
 
@@ -404,6 +406,31 @@ In each of these cases `next` SHALL record the issue as stopped with that reason
 - **GIVEN** a run whose candidates are #5 and #9, that takes no pull request over, and GitHub and `origin` as the row says
 - **WHEN** `next` is called
 - **THEN** it does what the row says; when #5 is not handed out, no directory was made for it and the run state holds it as stopped with the reason of the row
+
+#### Scenario: candidates with work before the first free one
+
+- **WHEN** several candidates have existing work and stand before the first one that has none
+- **THEN** the number of calls of the existing-work check does not grow with the number of candidates that have work, up to 100 of them
+
+##### Example: the calls of the existing-work check
+
+| the candidates | what the check says | the issues of each call | `next` hands out |
+| --- | --- | --- | --- |
+| #5 #6 #7 | nothing about any of them | 5 | #5 |
+| #5 to #11, and a local branch `idd/7-here` | #5, #6 and #8 are `blocked` | 5; 6 8 9 10 11; 9 | #9 |
+| #5 #6 #7 | #5 is `blocked`; #6 is `clear`, and `blocked` when it is asked about again | 5; 6 7; 6; 7 | #7; #6 is recorded with the reason of the last answer |
+| #5 to #8 | #5 and #7 are `blocked`; #6 cannot be read twice; #8 cannot be read once | 5; 6 7 8; 6; 8 | #8; #6 is recorded as not determined |
+| #5 to #9 | #5 is `blocked`; in the call for many the merged pull requests cannot be read, #6 is `resume`, and #7 and #8 are `blocked` by a merged pull request and by one the issue names; #6 is `clear` when it is asked about again | 5; 6 7 8 9; 6 | #6 |
+| #5 to #10 | the same with #6, #7 and #8 `blocked`, and #9 is `resume` both times | 5; 6 7 8 9 10; 9; 10 | #10; #9 is recorded with the reason of the last answer |
+| #5 #6 #7 | #5 is `blocked`; #6 is `blocked` by a merged pull request while its reopenings cannot be read, and `clear` when it is asked about again | 5; 6 7; 6 | #6 |
+| #5 #6 #7 | #5 is `blocked` and #6 is `resume`, and every read was made | 5; 6 7; 7 | #7 |
+| #5 #6 #7 | a list is cut for each of them; #7 cannot be read the first time | 5; 6 7; 7 | none |
+| #5 to #154 | all are `blocked` | 1, 100 and 49 issues | none |
+| #5 to #8 | #5, #6 and #7 are `blocked`, and `next` is ended while it asks about #8 again | 5; 6 7 8; 8; then, in the following `next`, 8 | none; #5, #6 and #7 are recorded; the following `next` hands out #8 |
+
+- **GIVEN** a run with the candidates of the row, none of them tried yet
+- **WHEN** `next` is called
+- **THEN** it makes the calls of the row, in that order
 
 <!-- @trace
 source: idd-857-shared-branch-commits
@@ -2482,9 +2509,9 @@ Which pull requests a run takes over SHALL be decided by `rest-queue.py`, in asc
 8. GitHub says of every commit it would bring in that this account is its author, and its committer or GitHub itself (`web-flow`). A commit GitHub names no account for is another person's.
 9. Nothing that can be seen now would stop the close stage later: every commit names the issue or brings nothing of its own, none has a close keyword next to an issue reference, `.github/workflows` and `.github/actions` are not changed, no workflow publishes on a push to the default branch, that branch has no merge queue, and `pr-check` does not ask a person (a CODEOWNERS file, an account mentioned in the title or the text, a close keyword there). The functions are those of `close-stage.py`.
 10. GitHub says that it can be merged without a conflict, asked again a few times while GitHub has not worked it out.
-11. The existing-work check answers `resume` for the issue and finds no other pull request and no other branch. It is asked to read up to 1000 pull requests of each of its two lists; when a list is longer and the rest of it could hold work on the issue, the pull request is left for a person with that reason.
+11. The existing-work check answers `resume` for the issue and finds no other pull request and no other branch. It is asked to read up to 1000 open and up to 1000 merged pull requests; when a list is longer and the rest of it could hold work on the issue, the pull request is left for a person with that reason.
 12. Its branch on `origin` is at the commit the list named.
-13. In the repository at `--cwd` nothing says that someone works on the issue: no working tree has a branch of the issue checked out; no local branch of the issue, and no commit of it on another local `idd/` branch, holds a commit that the pull request does not have; nothing is at the place of the directory of the issue, or of a clone `idd-implement` made for it; and no record of an `/idd-all` run of the issue is there that is less than 24 hours old and has no result. A run on another machine is not seen; there the merge at the verified commit only, and a push that never overwrites a commit, protect its work.
+13. In the repository at `--cwd` nothing says that someone works on the issue: no working tree has a branch of the issue checked out; no local branch of the issue, and no commit of it on another local `idd/` branch, holds a commit that the pull request does not have; nothing is at the place of the directory of the issue, or of a clone `idd-implement` made for it in the main working tree; the record of the clones made with `idd-clone.py create --dir` names no place for the issue, whether or not the folder is there now, and can be read (the reason names the command that settles it: the cleanup of a clone that is there, the one that forgets the place of a clone that is not); and no record of an `/idd-all` run of the issue is there that is less than 24 hours old and has no result. A run on another machine is not seen; there the merge at the verified commit only, and a push that never overwrites a commit, protect its work.
 14. No record says that its head commit failed its CI: such a commit is run again only when a person asks for it (#517), and nobody asked here. The records are: in the state folder of each working tree of the repository at `--cwd`, the failures in the run state of the issue, its result when it names this commit as one that failed (`ci_failed_commit`) or names none and says that a person has to ask (`rerun` is `person`), and what the CI gate stored for this commit; and the newest trusted comment on the issue that opens with `## Local CI:` and names this commit, when it says anything but `pass`. A record that is there and cannot be read holds the pull request back.
 
 The title of a pull request leaves the merge to a person when it holds `WIP`, `DNM`, `do not merge` or `don't merge` as words of their own, or `Draft` or `Hold` as a tag: in brackets, or at the beginning with a colon after it (or alone). Letter case, full-width punctuation and the form of the apostrophe do not count. The list is closed (`scripts/lib/openpr.py`).
@@ -2559,6 +2586,10 @@ In rest mode the text of a pull request that is open already SHALL be kept when 
 | #5 has no Diagnosis, one without a premise, or one whose premise is gone | goes on with the issues | the intent; the premise |
 | #78 declares #5 too, or `idd/5-second` is on `origin` | goes on with the issues | the other work |
 | a working tree has `idd/5-x` checked out; a local branch has a commit it does not have; a directory, a clone or a recent record of #5 is there | goes on with the issues | the sign |
+| `idd-clone.py create 5 --dir` put a clone of #5 at another place, also when this run was started in a linked working tree | goes on with the issues | the place, and `idd-clone.py cleanup 5` as what removes it |
+| the same, and nothing is at that place now | goes on with the issues | that it may hold commits that are nowhere else, and the command that forgets the place, as `idd-clone.py` prints it |
+| the record of those places cannot be read | goes on with the issues | that it cannot be read |
+| such a clone of #6, or one of #5 that `idd-clone.py cleanup` removed | takes it over | |
 | a local `idd/5-x` at the same commit; a record of a run that has a result | takes it over | |
 
 - **GIVEN** a run on the PR path with #5, #9 and the pull request #77 from `idd/5-x` for #5, as the row says

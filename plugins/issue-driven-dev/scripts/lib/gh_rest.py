@@ -250,6 +250,30 @@ def pages(path, query, host, what, subj, limit=None, keep=lambda item: True):
         page += 1
 
 
+def steady_pages(read, tries=3):
+    """The pages of a list of pull requests, newest-created first, that other people change while it is read (#955): `read(size, page)`
+    answers one page. Yields (rows, whether the list ends with them). When a row leaves the list between two reads (a
+    closed pull request is reopened, an open one is closed), those behind it move up, and with pages that only touch, the
+    first ones of the next page are on none. So every page here begins at or before the last row that was read; a page that
+    holds none that was read before shows that rows went, and it is read again from further up. Raises GhError when that
+    did not help. A row can be in several pages."""
+    seen, at, missed = set(), 0, 0
+    while True:
+        size = max(range(PAGE, PAGE // 2, -1), key=lambda s: s - at % s)   # the page that holds row `at` and the most rows after it
+        rows = read(size, at // size + 1)
+        numbers = {it.get("number") for it in rows if isinstance(it, dict)}
+        if seen and not seen & numbers:
+            missed, at = missed + 1, max(0, at - PAGE // 2)
+            if missed > tries:
+                raise GhError("the list changed while it was read")
+            continue
+        seen |= numbers
+        yield rows, len(rows) < size
+        if len(rows) < size:
+            return
+        at = at - at % size + size - 1
+
+
 # ── REST → porcelain shapes ──────────────────────────────────────────────────
 
 def _login(user):

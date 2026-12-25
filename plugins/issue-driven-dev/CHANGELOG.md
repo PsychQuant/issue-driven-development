@@ -193,6 +193,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`/idd-all rest` reaches the first issue nobody works on without a full check for each one before it (#954).** `next`
+  ran the existing-work check once for every candidate, and each run fetched the branches and both lists of pull requests
+  again. It now asks about the first candidate by itself and, when that one has work, about all the others in one call (at
+  most 100 at once). The one it hands out is asked about once more right before that, so a pull request opened meanwhile
+  is still seen. Each candidate is written into the run as soon as it is decided, as before. `check-existing-work.sh`
+  reads eight issues at a time (103 issues of this repository: 14 seconds instead of 57), and a read that fails for one
+  issue no longer makes the other issues of the call `unknown`. When a read of that call failed, only a pull request
+  that blocks for sure is taken from that call; every other candidate is asked about by itself, so a branch that a merge
+  left behind is not recorded as work. Change `idd-954-ask-about-many-at-once`.
 - **A probe of the cross-model seat says when its call could not be ended (#885).** When the time of the probe was up and
   the system refused the signal, `codex-call` went on until its own limit, and the line was that of any other timeout. The
   line of `verify-round.py probe` and `close-stage.py init` now also says `the call (pid N) could not be ended`. The answer
@@ -260,6 +269,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A rest run sees that a session works on an issue in a clone it put elsewhere (#940, #880).** Before it takes over an
+  open pull request, `/idd-all rest` looks for a clone of its issue, and it looked only below the main folder. A clone
+  made with `idd-clone.py create --dir <place>` now counts too, also when its folder is not there at the moment; the
+  reason names the command that removes the clone, or that forgets a place where nothing is left. When the record of those
+  places cannot be read the pull request is left for a person. The command is printed whole, however long the path of the
+  repository is. Change `idd-940-clone-put-elsewhere`.
+- **An old issue gets an answer from the existing-work check, however many pull requests were merged since (#955).** The
+  check read the newest 100 merged pull requests and said `unknown` for every issue older than those, so `/idd-all rest`
+  never handed such an issue out. It now reads on, page by page, down to a pull request older than the oldest issue it was
+  asked about, and no further. The limit is 1000 merged pull requests (`--pr-limit` sets another), and 30 pages of the
+  list, which also holds the ones closed without a merge; only beyond them is the answer `unknown`, and the reason says
+  down to which day it read. A page that cannot be read no longer hides what was read before it, and `/idd-list` names
+  only the issues for which the rest of the list matters. A pull request is no longer missed when another one leaves the
+  list between two pages (it is reopened, or an open one is closed). The list of open pull requests keeps its limit of
+  100. Change `idd-955-merged-list-down-to-the-issue`.
 - **An issue of a rest run that takes longer than 24 hours can be merged (#911).** Nothing writes the state of a rest
   run while one issue is in flight, and after 24 hours the close stage no longer found the run: `rest-review` printed
   `unreadable`, and the issue stopped at verified although the session still held the run. For an issue whose record

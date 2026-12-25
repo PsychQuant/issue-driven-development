@@ -102,6 +102,49 @@ remote_ahead() { # origin/main gets one commit the working tree does not have
   git clone -q "$T.origin.git" "$S/other" 2>/dev/null && printf 'b\n' > "$S/other/b.txt" \
     && git -C "$S/other" add b.txt && git -C "$S/other" commit -q -m remote && git -C "$S/other" push -q origin main 2>/dev/null
 }
+stand_in_check() { # json → next runs from a copy of the helper beside a stand-in for the existing-work check (#954): S/copy/calls gets
+  # the issues of each call on a line. json: {"<issue>": [what it says the first time it is asked about it, the second, …]}, the
+  # last one from then on, clear for any other: clear, blocked (by an open pull request), named (by one that only the issue names), merged (by a merged one), merged-unread (by a merged
+  # one, and whether the issue was reopened could not be read), resume (its branch), fail (a read about this issue failed), limit
+  # (a list was cut), die (the next that asked is killed). "shared": the calls, counted from 1, in which a read for all of them failed
+  mkdir -p "$S/copy/lib"; cp "$RQ" "$S/copy/rest-queue.py"; cp -R "$PLUGIN/scripts/lib/." "$S/copy/lib/"
+  cp "$PLUGIN/scripts/idd-ci-gate.sh" "$S/copy/idd-ci-gate.sh"; printf '%s' "$1" > "$S/copy/says"; : > "$S/copy/calls"
+  printf 'exec python3 "$0.py" "$@"\n' > "$S/copy/check-existing-work.sh"
+  cat > "$S/copy/check-existing-work.sh.py" <<'PY'
+import json, os, sys
+here = os.path.dirname(os.path.abspath(__file__))
+ns = [a for a in sys.argv[1:] if a.isdigit()]
+before = open(os.path.join(here, "calls")).read().split("\n")
+with open(os.path.join(here, "calls"), "a") as fh:
+    fh.write(" ".join(ns) + "\n")
+says, errors, limits, issues = json.load(open(os.path.join(here, "says"))), [], [], {}
+shared = len(before) in says.get("shared", [])   # a file that ends in a newline splits into one more
+FOUND = {"blocked": ("blocked", {"kind": "E1", "ref": "PR #9%s", "own": False}), "named": ("blocked", {"kind": "E7", "ref": "PR #9%s", "own": False, "trusted": True}),
+         "merged": ("blocked", {"kind": "E3", "ref": "PR #9%s", "excused": False}),
+         "merged-unread": ("blocked", {"kind": "E3", "ref": "PR #9%s", "excused": False, "events_unread": True}),
+         "resume": ("resume", {"kind": "E4", "ref": "branch idd/%s-x"})}
+if shared:
+    errors.append("gh pr list --state merged failed: HTTP 502")
+for n in ns:
+    turns = says.get(n, ["clear"])
+    what = turns[min(sum(n in line.split() for line in before), len(turns) - 1)]
+    if what == "die":
+        os.kill(os.getppid(), 9)
+        sys.exit(1)
+    verdict, ev = FOUND.get(what, ("unknown" if what in ("fail", "limit") or shared else "clear", None))
+    ev = [dict(ev, ref=ev["ref"] % n)] if ev else []
+    why = {"fail": "could not read issue #%s" % n, "limit": "a list reached its limit (100); older ones were not checked"}.get(what, errors[0] if shared else "")
+    why = "%s (%s)" % (ev[0]["ref"], ev[0]["kind"]) if ev else why
+    errors += ["gh issue view %s failed" % n] if what == "fail" else ["gh api events for #%s failed" % n] if what == "merged-unread" else [why] if what == "limit" and why not in errors else []
+    limits += [why] if what == "limit" and why not in limits else []
+    issues[n] = {"verdict": verdict, "reason": why, "evidence": ev}
+print(json.dumps({"errors": errors, "limits": limits, "issues": issues}))
+PY
+}
+copy_next() { python3 "$S/copy/rest-queue.py" next --cwd "$T" --repo "$REPO" --token "$(run_token)" 2> /dev/null; }   # next of that copy
+calls() { tr '\n' '|' < "$S/copy/calls"; }                                    # → the issues of each call of the stand-in
+recorded() { # → "issue outcome" of every attempt in the run state, as recorded
+  python3 -c 'import json,sys; print(", ".join("%d %s" % (x["issue"], x["outcome"]) for x in json.load(open(sys.argv[1]))["attempts"]))' "$(state_file)"; }
 issues() { python3 "$RQT/scenario.py" "$G" "$@"; }   # replace the open issues of the current scenario
 rq() { python3 "$RQ" "$@"; }
 NO_TOKEN_YET=000000000000000000000000   # a well-formed token that is no run's: what a command gets before any start
@@ -354,6 +397,10 @@ prs = json.load(open(path))
 next(p for p in prs if p["number"] == int(n)).update({k: json.loads(v) for k, v in (kv.split("=", 1) for kv in more)})
 json.dump(prs, open(path, "w"))
 PY
+}
+clone_put() { # issue place → the clone another session made for it with idd-clone.py create --dir (#880)
+  mkdir -p "$(dirname "$2")"
+  python3 "$PLUGIN/scripts/idd-clone.py" create "$1" --dir "$2" --repo-root "$T" > "$S/clone.out" 2>&1 || { cat "$S/clone.out"; exit 1; }
 }
 commit_by() { # author committer (a login or null) → GitHub's account of the one commit of #77
   printf '[{"sha":"%s","author":%s,"committer":%s}]' "$(git -C "$S/other" rev-parse idd/5-x)" "$1" "$2" > "$G/pr-commits-77.json"

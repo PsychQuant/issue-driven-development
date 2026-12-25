@@ -24,19 +24,28 @@ echo "$*" >> "$FX/calls.log"
 [ "$1" = "api" ] || { echo "unexpected porcelain gh $*" >&2; exit 1; }
 path="$2"
 pre=""; db=main; case "$path" in repos/acme/app|repos/acme/app/*) pre=code_ db=trunk ;; esac   # the separate code repository (#861)
-rest_prs() { # porcelain jsonl → REST pulls array
+size=30; at=1
+case "$path" in *per_page=*) size="${path##*per_page=}"; size="${size%%&*}" ;; esac
+case "$path" in *"&page="*) at="${path##*&page=}"; at="${at%%&*}" ;; esac
+gone=0   # rows of the list that are not in it any more (#955): "$FX/leave_<list>" holds K N: after K reads of the list, N more leave before each read; K N once: N in all; a negative N: that many new ones come in on top
+left_since() { # list → sets gone
+  local k n once c; [ -f "$FX/leave_$1" ] || return 0
+  read -r k n once < "$FX/leave_$1"; c=$(($(grep -cF "${path%%&*}&" "$FX/calls.log") - k))
+  [ "$c" -le 0 ] || { [ -z "$once" ] || c=1; gone=$((c * n)); }; }
+rest_prs() { # porcelain jsonl → the page of the REST pulls array the query asks for
+  left_since "$(basename "$1" .jsonl)"
   if [ -f "$1" ]; then
-    jq -s 'map({number, body, html_url:.url, created_at:.createdAt, merged_at:.mergedAt,
+    jq -s --argjson g "$gone" --argjson a "$(((at - 1) * size))" --argjson b "$((at * size))" '(if $g < 0 then [range(-$g) | {number:(20000 + .), createdAt:"2026-12-01T00:00:00Z", mergedAt:null}] + . else .[$g:] end)[$a:$b] | map({number, body, html_url:.url, created_at:.createdAt, merged_at:.mergedAt,
                 state:(if .mergedAt then "closed" else "open" end), head:{ref:.headRefName, sha:.headRefOid}})' "$1"
   else echo '[]'; fi; }
 case "$path" in
   repos/*/issues/*/events) n="${path#repos/*/issues/}"; n="${n%/events}"
+    [ -f "$FX/fail_events_$n" ] && { echo "boom" >&2; exit 1; }
     [ -f "$FX/events_$n.json" ] && cat "$FX/events_$n.json" || echo '[]' ;;
   repos/*/pulls\?*)
-    case "$path" in *"&page=1") : ;; *) echo '[]'; exit 0 ;; esac
     case "$path" in
       *state=open*)   [ -f "$FX/fail_${pre}pr_open" ] && { echo "boom" >&2; exit 1; }; rest_prs "$FX/pr_${pre}open.jsonl" ;;
-      *state=closed*) [ -f "$FX/fail_${pre}pr_merged" ] && { echo "boom" >&2; exit 1; }; rest_prs "$FX/pr_${pre}merged.jsonl" ;;
+      *state=closed*) [ ! -f "$FX/fail_${pre}pr_merged" ] && [ ! -f "$FX/fail_${pre}pr_merged_$at" ] || { echo "boom" >&2; exit 1; }; rest_prs "$FX/pr_${pre}merged.jsonl" ;;
       *) echo "unexpected pulls query $path" >&2; exit 1 ;;
     esac ;;
   repos/*/issues/*) n="${path##*/}"
@@ -72,6 +81,10 @@ issue() { # n state created [author association] [body]
 pr() { # state number head headOid created mergedAt body
   jq -n --argjson n "$2" --arg h "$3" --arg o "$4" --arg c "$5" --arg m "$6" --arg b "$7" \
      '{number:$n,headRefName:$h,headRefOid:$o,createdAt:$c,mergedAt:(if $m=="" then null else $m end),body:$b,url:("https://x/pull/"+($n|tostring))}' >> "$FX/pr_$1.jsonl"; }
+many() { # state count created [mergedAt]: that many pull requests that say nothing, numbered down from 9999 after those there are
+  local n; n=$(cat "$FX/pr_$1.jsonl" 2> /dev/null | wc -l)
+  jq -nc --argjson n "$n" --argjson k "$2" --arg c "$3" --arg m "${4:-}" \
+     'range($n; $n + $k) | {number:(9999 - .),headRefName:("m/\(.)"),headRefOid:("mo\(.)"),createdAt:$c,mergedAt:(if $m=="" then null else $m end),body:"nothing here",url:"https://x/pull/\(9999 - .)"}' >> "$FX/pr_$1.jsonl"; }
 run() { PATH="$W/bin:$PATH" bash "$SCRIPT" --cwd "$W/work" test/repo "$@" 2>"$W/stderr"; }
 field() { python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print(eval(sys.argv[2]))' "$1" "$2" 2>/dev/null; }
 kinds() { field "$1" "sorted(e['kind'] for e in d['issues']['$2']['evidence'])"; }
@@ -257,67 +270,105 @@ OUT=$(run 9)
 assert_eq "open list at its limit → truncated" "True" "$(field "$OUT" "d['truncated']")"
 assert_eq "…and an issue without evidence is unknown, not clear" "unknown" "$(verdict "$OUT" 9)"
 
-# ── 7b. the merged list at its limit, with the issue's creation time as the lower bound (#471) ─────────────────
+# ── 7b. the merged list is read down to the oldest issue asked about (#471, #955) ──────────────────────────────
 # spec-example: idd-existing-work-lookup / the merged list at its limit is bounded by the issue's creation time
 # The merged list is read newest-created first. E3 never reports a PR created before the issue, so when the
 # oldest PR read was created before the issue, no unread merged PR could have been reported for it.
-merged_page() { # newest-created first: <count of PRs created after the issue> then PRs created before it, 100 in all
-  local after="$1" i
-  for i in $(seq 1 100); do
-    if [ "$i" -le "$after" ]; then pr merged "$((3000 - i))" "m/$i" "mo$i" "2026-10-05T10:00:$(printf '%02d' $((59 - i % 60)))Z" $NEWER "nothing here"
-    else pr merged "$((3000 - i))" "m/$i" "mo$i" $OLDER $NEWER "nothing here"; fi
-  done; }
-reset_fx; issue 9 OPEN $ISSUE_T; merged_page 0
+merged_pages() { grep -c 'pulls?state=closed' "$FX/calls.log"; }
+answer() { printf '%s|%s|%s' "$(verdict "$OUT" "$1")" "$(field "$OUT" "d['errors']")" "$(field "$OUT" "d['truncated']")"; }
+CUT_AT() { printf "merged PR list reached its limit (%s); read down to %s, older merged PRs were not checked" "$1" "$2"; }
+reset_fx; issue 9 OPEN $ISSUE_T; many merged 150 $OLDER $NEWER
 OUT=$(run 9)
-assert_eq "#471: merged list at its limit, oldest PR read created before the issue → clear" "clear" "$(verdict "$OUT" 9)"
-assert_eq "#471: … the result still says the list was cut" "True" "$(field "$OUT" "d['truncated']")"
-assert_eq "#471: … and carries no limit error" "[]" "$(field "$OUT" "[e for e in d['errors'] if 'limit' in e]")"
+assert_eq "#471: the oldest PR of the first page was created before the issue → clear, no error, and the result says the list was cut" "clear|[]|True" "$(answer 9)"
+assert_eq "#955: … and one page is read, no more" "1" "$(merged_pages)"
 assert_grep "#471: … a note says why the cut does not matter for this issue" "created before #9" "$(field "$OUT" "d.get('notes')")"
 # the PRs were created before the issue and merged after it: the bound is the creation time, not the merge time
-reset_fx; issue 9 OPEN $ISSUE_T; merged_page 3
-pr_line=$(jq -c --arg b "Refs #9" 'select(.number == 2999) | .body = $b' "$FX/pr_merged.jsonl")
-{ printf '%s\n' "$pr_line"; jq -c 'select(.number != 2999)' "$FX/pr_merged.jsonl"; } > "$FX/pr_merged.new" && mv "$FX/pr_merged.new" "$FX/pr_merged.jsonl"
+reset_fx; issue 9 OPEN $ISSUE_T; pr merged 9999 m/0 mo0 $NEWER $NEWER "Refs #9"; many merged 2 $NEWER $NEWER; many merged 97 $OLDER $NEWER
 OUT=$(run 9)
-assert_eq "#471: covered issue with a declaring merged PR is judged on the evidence → blocked" "blocked" "$(verdict "$OUT" 9)"
-assert_eq "#471: … E3" "['E3']" "$(kinds "$OUT" 9)"
-reset_fx; issue 9 OPEN $ISSUE_T
-for i in $(seq 1 100); do pr merged "$((3000 - i))" "m/$i" "mo$i" $NEWER $NEWER "nothing here"; done
+assert_eq "#471: covered issue with a declaring merged PR is judged on the evidence → blocked, by E3" "blocked|['E3']" "$(verdict "$OUT" 9)|$(kinds "$OUT" 9)"
+# spectra-scenario: idd-existing-work-lookup / An issue older than the first hundred merged pull requests / the merged list is read down to the issue
+reset_fx; issue 9 OPEN $ISSUE_T; many merged 250 $NEWER $NEWER; many merged 100 $OLDER $NEWER
 OUT=$(run 9)
-assert_eq "#471: every PR read was created after the issue → unknown, as before" "unknown" "$(verdict "$OUT" 9)"
-assert_grep "#471: … with the same reason" "merged PR list reached its limit (100); older merged PRs were not checked" "$(field "$OUT" "d['issues']['9']['reason']")"
-assert_grep "#471: … and the same error" "merged PR list reached its limit (100)" "$(field "$OUT" "d['errors']")"
-# one PR created exactly when the issue was: it could be reported, so an unread one of the same second could too
-reset_fx; issue 9 OPEN $ISSUE_T
-for i in $(seq 1 99); do pr merged "$((3000 - i))" "m/$i" "mo$i" $NEWER $NEWER "nothing here"; done
-pr merged 2000 "m/100" "mo100" $ISSUE_T $NEWER "nothing here"
-assert_eq "#471: oldest PR read created at the issue's own second → unknown" "unknown" "$(verdict "$(run 9)" 9)"
+assert_eq "#955: 250 merged PRs newer than the issue, then older ones: read on to page 3 → clear, no error" "clear|[]|True|3" "$(answer 9)|$(merged_pages)"
+reset_fx; issue 9 OPEN $ISSUE_T; many merged 200 $NEWER $NEWER; pr merged 77 m/x mox $NEWER $NEWER "Refs #9"; many merged 100 $OLDER $NEWER
+OUT=$(run 9)
+assert_eq "#955: a declaring merged PR behind the first hundred is found → blocked, by E3" "blocked|['E3']" "$(verdict "$OUT" 9)|$(kinds "$OUT" 9)"
+reset_fx; issue 9 OPEN $ISSUE_T; many merged 1100 $NEWER $NEWER
+OUT=$(run 9)
+assert_eq "#955: 1100 merged PRs newer than the issue: 1000 are read, then unknown, and the error says how far it read" "unknown|['$(CUT_AT 1000 2026-10-05)']|True|11" "$(answer 9)|$(merged_pages)"
+assert_eq "#955: … with the same words as the reason, and as a limit" "$(CUT_AT 1000 2026-10-05)|['$(CUT_AT 1000 2026-10-05)']" "$(field "$OUT" "d['issues']['9']['reason']")|$(field "$OUT" "d['limits']")"
+# the last PR read was created in the issue's own second: it could be reported, so an unread one of that second could too
+reset_fx; issue 9 OPEN $ISSUE_T; many merged 99 $NEWER $NEWER; many merged 2 $ISSUE_T $NEWER; many merged 99 $OLDER $NEWER
+OUT=$(run 9)
+assert_eq "#955: the first page ends in the issue's own second: one more page is read" "clear|2" "$(verdict "$OUT" 9)|$(merged_pages)"
+reset_fx; issue 9 OPEN $ISSUE_T; many merged 999 $NEWER $NEWER; many merged 2 $ISSUE_T $NEWER
+assert_eq "#471: the oldest PR read at the limit was created at the issue's own second → unknown" "unknown" "$(verdict "$(run 9)" 9)"
+# PRs closed without a merge are in the same list: they bound it too, and it is read on until a hundred merged ones were seen
+reset_fx; issue 9 OPEN $ISSUE_T; many merged 60 $NEWER $NEWER; many merged 40 $OLDER; many merged 200 $OLDER $NEWER
+OUT=$(run 9)
+assert_eq "#955: a page with 40 PRs closed without a merge: read on for the head commits of 100 merged ones" "clear|[]|True|2" "$(answer 9)|$(merged_pages)"
+# … and they do not count toward the limit; the pages have one of their own
+reset_fx; issue 9 OPEN $ISSUE_T; many merged 1100 $NEWER; many merged 150 $OLDER $NEWER
+OUT=$(run 9)
+assert_eq "#955: 1100 PRs closed without a merge since the issue do not use up the limit of 1000 merged ones" "clear|[]|14" "$(verdict "$OUT" 9)|$(field "$OUT" "d['errors']")|$(merged_pages)"
+reset_fx; issue 9 OPEN $ISSUE_T; many merged 3100 $NEWER
+OUT=$(run 9); CUT="['merged PR list reached its limit (30 pages of closed PRs); read down to 2026-10-05, older merged PRs were not checked']"
+assert_eq "#955: 3100 of them: reading stops after 30 pages, and that is a limit too" "unknown|$CUT|$CUT|30" "$(verdict "$OUT" 9)|$(field "$OUT" "d['errors']")|$(field "$OUT" "d['limits']")|$(merged_pages)"
 # the order is not the one the bound needs (an older-created PR before a newer one): no exemption
-reset_fx; issue 9 OPEN $ISSUE_T
-pr merged 2999 "m/0" "mo0" $OLDER $NEWER "nothing here"
-for i in $(seq 1 99); do pr merged "$((2999 - i))" "m/$i" "mo$i" $NEWER $NEWER "nothing here"; done
+reset_fx; issue 9 OPEN $ISSUE_T; many merged 1 $OLDER $NEWER; many merged 1099 $NEWER $NEWER; many merged 100 $OLDER $NEWER
 OUT=$(run 9)
-assert_eq "#471: a list that is not newest-created first → unknown" "unknown" "$(verdict "$OUT" 9)"
+assert_eq "#471: a list that is not newest-created first → unknown, after the limit" "unknown|11" "$(verdict "$OUT" 9)|$(merged_pages)"
 assert_grep "#471: … and says the order was not the expected one" "not ordered newest-created first" "$(field "$OUT" "d['errors']")"
-# two issues in one call: the older one is not covered, the newer one is
-reset_fx; issue 8 OPEN 2026-08-01T00:00:00Z; issue 9 OPEN $ISSUE_T; merged_page 0
-OUT=$(run 8 9)
-assert_eq "#471: in one call, the issue older than every PR read → unknown" "unknown" "$(verdict "$OUT" 8)"
-assert_eq "#471: … and the issue newer than the oldest PR read → clear" "clear" "$(verdict "$OUT" 9)"
-assert_grep "#471: … the top-level errors name the cut, for the issue it matters to" "merged PR list reached its limit (100)" "$(field "$OUT" "d['errors']")"
+# two issues in one call: the older one decides how far is read, and at the limit it alone is not covered
+reset_fx; issue 8 OPEN 2026-08-01T00:00:00Z; issue 9 OPEN $ISSUE_T; many merged 1100 $OLDER $NEWER
+OUT=$(run 9 8)
+assert_eq "#471: in one call, the issue older than every PR read → unknown, the newer one → clear, and the errors name the cut" \
+  "unknown|clear|['$(CUT_AT 1000 2026-09-01)']" "$(verdict "$OUT" 8)|$(verdict "$OUT" 9)|$(field "$OUT" "d['errors']")"
+# a page that cannot be read: what was read before it still counts
+reset_fx; issue 8 OPEN 2026-08-01T00:00:00Z; issue 9 OPEN $ISSUE_T; many merged 300 $OLDER $NEWER; touch "$FX/fail_pr_merged_2"
+OUT=$(run 9 8)
+assert_eq "#955: the second page fails: the issue the first page covers is answered, the older one is unknown" "clear|unknown" "$(verdict "$OUT" 9)|$(verdict "$OUT" 8)"
+assert_eq "#955: … and it is a failed read with the day it got to, not a limit" "['gh pr list --state merged failed: pr-list failed: boom (read down to 2026-09-01)']|[]" "$(field "$OUT" "d['errors']")|$(field "$OUT" "d['limits']")"
+assert_eq "#955: … only the older one says that its merged list was not read whole" "None|gh pr list --state merged failed: pr-list failed: boom (read down to 2026-09-01)" \
+  "$(field "$OUT" "d['issues']['9'].get('merged_unread')")|$(field "$OUT" "d['issues']['8'].get('merged_unread')")"
+rm "$FX/fail_pr_merged_2"; touch "$FX/fail_pr_merged"; OUT=$(run 9 8)
+assert_eq "#955: the first page fails: each issue says that its merged list was not read" "gh pr list --state merged failed: pr-list failed: boom|gh pr list --state merged failed: pr-list failed: boom" \
+  "$(field "$OUT" "d['issues']['9'].get('merged_unread')")|$(field "$OUT" "d['issues']['8'].get('merged_unread')")"
+assert_eq "#955: the first page fails: both are unknown" "unknown|unknown|1|[]" "$(verdict "$OUT" 9)|$(verdict "$OUT" 8)|$(field "$OUT" "len(d['errors'])")|$(field "$OUT" "d['limits']")"
+# a PR that is closed while the list is read moves the others down: the next page repeats some
+reset_fx; issue 9 OPEN $ISSUE_T; many merged 98 2026-10-06T00:00:00Z $NEWER
+pr merged 500 m/x mox $NEWER $NEWER "Refs #9"; pr merged 499 m/y moy 2026-10-04T00:00:00Z $NEWER "x"; many merged 100 $OLDER $NEWER
+echo "1 -1 once" > "$FX/leave_pr_merged"; OUT=$(run 9)
+assert_eq "#955: PRs that two pages hold count once, and the order is still the expected one" "blocked|['E3']|[]|2" "$(verdict "$OUT" 9)|$(kinds "$OUT" 9)|$(field "$OUT" "d['errors']")|$(merged_pages)"
+# spectra-scenario: idd-existing-work-lookup / a row leaves a list between two pages / what is read when rows leave the list
+# a PR that leaves the list while it is read (a closed one that is reopened, an open one that is closed) moves the others up: the
+# rows that came first on the next page are on none
+for gone in 1 2 40; do
+  reset_fx; issue 9 OPEN $ISSUE_T; many merged 100 $NEWER $NEWER; pr merged 77 m/x mox $NEWER $NEWER "Refs #9"; many merged 150 $OLDER $NEWER
+  echo "1 $gone once" > "$FX/leave_pr_merged"; OUT=$(run 9)
+  assert_eq "#955: $gone closed PR(s) reopened after the first page was read: the one that moved up is found" "blocked|['E3']|[]" "$(verdict "$OUT" 9)|$(kinds "$OUT" 9)|$(field "$OUT" "d['errors']")"
+done
+reset_fx; issue 9 OPEN $ISSUE_T; issue 5 OPEN 2026-11-01T00:00:00Z; many merged 100 $NEWER $NEWER; many merged 900 $OLDER $NEWER; echo "1 90" > "$FX/leave_pr_merged"; OUT=$(run 9 5)
+assert_eq "#955: a list that never holds still: unknown, a failed read and no limit; an issue the first page covers is answered" \
+  "unknown|clear|['gh pr list --state merged failed: the list changed while it was read (read down to 2026-10-05)']|[]" "$(verdict "$OUT" 9)|$(verdict "$OUT" 5)|$(field "$OUT" "d['errors']")|$(field "$OUT" "d['limits']")"
+reset_fx; issue 9 OPEN $ISSUE_T; many open 100 $NEWER; pr open 77 m/x mox $NEWER "" "Refs #9"; many open 40 $NEWER; echo "1 2 once" > "$FX/leave_pr_open"
+OUT=$(PATH="$W/bin:$PATH" bash "$SCRIPT" --cwd "$W/work" --pr-limit 1000 test/repo 9 2>"$W/stderr")
+assert_eq "#955: open PRs merged between two pages of the open list: the one that moved up is found" "blocked|['E1']|[]" "$(verdict "$OUT" 9)|$(kinds "$OUT" 9)|$(field "$OUT" "d['errors']")"
 # the open list keeps its limit as it was
-reset_fx; issue 9 OPEN $ISSUE_T
-for i in $(seq 1 100); do pr open "$((1000 + i))" "x/$i" "o$i" $OLDER "" "nothing here"; done
+reset_fx; issue 9 OPEN $ISSUE_T; many open 101 $OLDER
 assert_eq "#471: the open list at its limit is still unknown, whatever the creation times" "unknown" "$(verdict "$(run 9)" 9)"
 
 # ── 7c. more of the two lists, and which errors are a limit of the helper (#940) ───────────────────────────────
 # spectra-scenario: idd-existing-work-lookup / a caller tells a limit from a failed read / a list that was cut and one that could not be read
 run_more() { PATH="$W/bin:$PATH" bash "$SCRIPT" --cwd "$W/work" --pr-limit "$1" test/repo 9 2>"$W/stderr"; }
 reset_fx; issue 9 OPEN $ISSUE_T
-for i in $(seq 1 150); do pr merged "$((3000 - i))" "m/$i" "mo$i" $NEWER $NEWER "nothing here"; done
-OUT=$(run 9); CUT="['merged PR list reached its limit (100); older merged PRs were not checked']"
-assert_eq "#940: 150 merged PRs newer than the issue: unknown, and the limit is in errors and in limits" "unknown|$CUT|$CUT" "$(verdict "$OUT" 9)|$(field "$OUT" "d['errors']")|$(field "$OUT" "d['limits']")"
+many merged 150 $NEWER $NEWER
+OUT=$(run_more 100); CUT="['$(CUT_AT 100 2026-10-05)']"
+assert_eq "#940: 150 merged PRs newer than the issue, --pr-limit 100: unknown, and the limit is in errors and in limits" "unknown|$CUT|$CUT" "$(verdict "$OUT" 9)|$(field "$OUT" "d['errors']")|$(field "$OUT" "d['limits']")"
 OUT=$(run_more 1000)
 assert_eq "#940: … read whole with --pr-limit 1000: clear, and both are empty" "clear|[]|[]" "$(verdict "$OUT" 9)|$(field "$OUT" "d['errors']")|$(field "$OUT" "d['limits']")"
+OUT=$(run 9)
+assert_eq "#955: … and without --pr-limit, which reads the merged list as far" "clear|[]|[]" "$(verdict "$OUT" 9)|$(field "$OUT" "d['errors']")|$(field "$OUT" "d['limits']")"
 touch "$FX/fail_pr_open"; OUT=$(run_more 1000)
 assert_eq "#940: an open list that cannot be read is an error and no limit" "unknown|1|[]" "$(verdict "$OUT" 9)|$(field "$OUT" "len(d['errors'])")|$(field "$OUT" "d['limits']")"
 for bad in 99 10001 x ""; do
@@ -331,6 +382,23 @@ assert_eq "open PR list fetched once for three issues" "1" "$(grep -c 'pulls?sta
 assert_eq "merged PR list fetched once for three issues" "1" "$(grep -c 'pulls?state=closed' "$FX/calls.log")"
 refute_grep_re "no porcelain call reaches gh (#416)" '^(pr|issue|repo) ' "$(cat "$FX/calls.log")"
 assert_eq "one entry per issue" "['1', '2', '3']" "$(field "$(run 1 2 3)" "sorted(d['issues'])")"
+
+# ── 8b. a read that failed for one issue says nothing about the others of the call (#954) ─────────────────────
+# spectra-scenario: idd-existing-work-lookup / one issue of a call cannot be read / one read that fails among several issues
+reset_fx; issue 1 OPEN $ISSUE_T; issue 3 OPEN $ISSUE_T    # no issue_2.json: reading it fails
+OUT=$(run 2 1 3)
+assert_eq "#954: an issue that cannot be read is unknown, those after it are answered" "unknown|clear|clear" "$(verdict "$OUT" 2)|$(verdict "$OUT" 1)|$(verdict "$OUT" 3)"
+assert_eq "#954: … and errors names that read, limits does not" "1|True|[]" "$(field "$OUT" "len(d['errors'])")|$(field "$OUT" "d['errors'][0].startswith('gh issue view 2 failed')")|$(field "$OUT" "d['limits']")"
+jq -n '{state:"OPEN",body:""}' > "$FX/issue_2.json"; OUT=$(run 2 1)
+assert_eq "#954: an answer without a creation time is one that cannot be read" "unknown|clear" "$(verdict "$OUT" 2)|$(verdict "$OUT" 1)"
+reset_fx; issue 1 OPEN $ISSUE_T; issue 3 OPEN $ISSUE_T; pr merged 21 x/1 mo1 $NEWER $NEWER "Refs #3"; touch "$FX/fail_events_3"
+OUT=$(run 3 1)
+assert_eq "#954: the reopenings of an issue cannot be read: it is blocked, the one after it is clear" "blocked|clear|1" "$(verdict "$OUT" 3)|$(verdict "$OUT" 1)|$(field "$OUT" "len(d['errors'])")"
+assert_eq "#954: … and the entry says that its events were not read" "[(False, True)]" "$(field "$OUT" "[(e['excused'], e.get('events_unread')) for e in d['issues']['3']['evidence']]")"
+rm "$FX/fail_events_3"; echo '<html>' > "$FX/events_3.json"; OUT=$(run 3 1)
+assert_eq "#954: … the same when the answer cannot be read" "blocked|1|[True]" "$(verdict "$OUT" 3)|$(field "$OUT" "len(d['errors'])")|$(field "$OUT" "[e.get('events_unread') for e in d['issues']['3']['evidence']]")"
+echo '[]' > "$FX/events_3.json"; OUT=$(run 3 1)
+assert_eq "#954: … and nothing of it when they were read" "blocked|0|[None]" "$(verdict "$OUT" 3)|$(field "$OUT" "len(d['errors'])")|$(field "$OUT" "[e.get('events_unread') for e in d['issues']['3']['evidence']]")"
 
 # ── 9. usage ────────────────────────────────────────────────────────────────
 PATH="$W/bin:$PATH" bash "$SCRIPT" >/dev/null 2>&1; assert_exit "no arguments → exit 2" 2 $?
@@ -614,6 +682,17 @@ OUT=$(crun)
 assert_eq "code repository: a leftover of a PR merged before the issue is not work to resume either" "clear []" "$(verdict "$OUT" 11) $(kinds "$OUT" 11)"
 OUT=$(crun --skip-branches)
 assert_eq "--skip-branches does not look at origin" "[]" "$(kinds "$OUT" 11)"
+# spec-example: idd-existing-work-lookup / a list of the code repository that is cut
+# a list there that is cut for the oldest issue of the call is whole for a newer one, as when that one is asked about alone (#954)
+reset_fx; issue 8 OPEN 2026-08-01T00:00:00Z; issue 9 OPEN $ISSUE_T; NUMS="8 9"; many code_open 1100 $OLDER; OUT=$(crun)
+assert_eq "code repository: a list that is cut leaves only the issues older than what was read unknown (#954)" "unknown|clear" "$(verdict "$OUT" 8)|$(verdict "$OUT" 9)"
+CUT="['the open pull requests of origin (acme/app) were not read whole']"
+assert_eq "… and errors and limits name it once" "$CUT|$CUT" "$(field "$OUT" "d['errors']")|$(field "$OUT" "d['limits']")"
+NUMS=9; OUT=$(crun); assert_eq "… and the newer one alone gets the same answer, without an error" "clear|[]" "$(verdict "$OUT" 9)|$(field "$OUT" "d['errors']")"
+NUMS=9; reset_fx; issue 9 OPEN $ISSUE_T; many code_open 100 $NEWER; pr code_open 77 "codex/w" $S2 $NEWER "" "Refs test/repo#9"; many code_open 40 $NEWER
+echo "1 2 once" > "$FX/leave_pr_code_open"; OUT=$(crun)
+assert_eq "code repository: PRs closed between two pages of its open list: the one that moved up is found, once (#955)" "blocked|['E1']|[]" "$(verdict "$OUT" 9)|$(kinds "$OUT" 9)|$(field "$OUT" "d['errors']")"
+NUMS=11; reset_fx; issue 11 OPEN $ISSUE_T
 cg remote set-url origin https://gitlab.example/acme/app.git; OUT=$(crun)
 assert_grep "origin on another host: a note says its pull requests were not looked at" "were not looked at" "$(field "$OUT" "' '.join(d.get('notes', []))")"
 

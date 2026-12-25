@@ -46,7 +46,9 @@ next    hands out the open pull requests first (#940), each as the one issue it 
         next hands out nothing (exit 3) when it cannot. A candidate with a local branch of its own (idd/N, idd/N-…), with
         a commit on another local idd/ branch that the default branch does not have (its subject ends in `(#N)`, or a
         line starts with Refs and names it, #857), with something at the place of its directory, or for which the existing-work check does not say clear, is recorded as existing work instead and
-        not handed out. Every answer with an issue holds the path of the run. For an issue in flight on the
+        not handed out. The check is asked about the first candidate by itself; when that one is not clear, about the others in
+        one call (up to 100 at once), and once more about each one before it is handed out (#954). Every candidate is written
+        into the run state as soon as it is decided. Every answer with an issue holds the path of the run. For an issue in flight on the
         direct-commit path it also says how many commits the default branch there has that origin's, as of the last fetch or
         push there, does not ("ahead"; null: could not be counted), which exist nowhere else, and where the issue is
         continued ("resume": start, phase or close-stage; where_it_stood). The check reads origin's branches in a repository of its own in the state folder
@@ -131,6 +133,7 @@ import configcopy  # noqa: E402  the user's local.json, taken along into the dir
 import mainworktree  # noqa: E402  where that file is when --cwd is a linked worktree (#865)
 import rendered  # noqa: E402  GitHub's rendering of a body
 import reststate  # noqa: E402  what a run state is: read here and by the close stage
+import workdirs  # noqa: E402  where idd-clone.py create --dir put the clone of an issue (#880)
 import tracker  # noqa: E402  what makes an issue a tracker (#357): a label, or Phase: tracking in the body
 from reststate import STATE_NAME, STATE_TTL, STATE_VERSION  # noqa: E402
 import cloudsession  # noqa: E402  scripts/lib/cloudsession.py (#416)
@@ -1137,29 +1140,78 @@ def check_repo(cwd, url):
     return path
 
 
-def looked_up(where, repo, n, *more):
-    """(verdict or None, reason, the whole answer) of the existing-work check for the issue, run in the repository `where`
-    (check_repo), with the options `more`. None: it gave no answer that can be read."""
+def asked(where, repo, numbers, *more):
+    """(what the existing-work check answers for the issues in one call, or {}; its exit code; its first line on standard
+    error), run in the repository `where` (check_repo), with the options `more`."""
     env = {k: v for k, v in os.environ.items() if k not in ("GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE")}
     env["GIT_DIR"] = where   # git finds no other repository, whatever it would discover from the path or the caller set
-    rc, out, err = run_cmd(["bash", CHECK_SCRIPT, "--cwd", where, *more, repo, str(n)], env=env)
+    rc, out, err = run_cmd(["bash", CHECK_SCRIPT, "--cwd", where, *more, repo, *map(str, numbers)], env=env)
     try:
-        answer = json.loads(out)
-        found = answer["issues"][str(n)]
-        verdict, reason = found["verdict"], one_line(found.get("reason") or "", 200)
-    except (ValueError, KeyError, TypeError):
-        return None, one_line(err, 200) or f"the check exited {rc} without an answer", {}
-    return (verdict if rc == 0 else None), reason, answer
+        return json.loads(out), rc, err
+    except ValueError:
+        return {}, rc, err
+
+
+def said_of(answer, n):
+    """(verdict or None, reason) for the issue in what `asked` gave. None: there is nothing there that can be read."""
+    got, rc, err = answer
+    try:
+        found = got["issues"][str(n)]
+        return (found["verdict"] if rc == 0 else None), str(found.get("reason") or "")
+    except (KeyError, TypeError, AttributeError):
+        return None, one_line(err, 200) or f"the check exited {rc} without an answer"
+
+
+def looked_up(where, repo, n, *more):
+    """(verdict or None, reason, the whole answer) of the existing-work check for one issue."""
+    answer = asked(where, repo, [n], *more)
+    verdict, reason = said_of(answer, n)
+    return verdict, one_line(reason, 200), answer[0] if isinstance(answer[0], dict) else {}
+
+
+def why_not(verdict, reason):
+    """'' for a verdict of clear; otherwise the reason the issue is not handed out."""
+    if verdict == "clear":
+        return ""
+    reason = one_line(reason, 200)
+    if verdict in ("resume", "blocked"):
+        return f"{EXISTING_WORK} {reason or verdict}"
+    return f"{EXISTING_WORK} could not be determined ({reason or verdict or 'no answer'}) — look at the issue's pull requests and branches"
 
 
 def existing_work(where, repo, n):
     """'' when the existing-work check says clear for the issue; otherwise the reason it is not handed out."""
-    verdict, reason, _ = looked_up(where, repo, n)
-    if verdict == "clear":
-        return ""
-    if verdict in ("resume", "blocked"):
-        return f"{EXISTING_WORK} {reason or verdict}"
-    return f"{EXISTING_WORK} could not be determined ({reason or verdict or 'no answer'}) — look at the issue's pull requests and branches"
+    return why_not(*looked_up(where, repo, n)[:2])
+
+
+def blocks_for_sure(answer, n):
+    """Whether the check found a pull request that blocks the issue whatever a read that failed would have said: an open one
+    that is not the issue's own (E1, E7), or a merged one (E3) when the reopenings of the issue were read. Closed list."""
+    return any((e.get("kind") in ("E1", "E7") and e.get("own") is False and e.get("trusted", True))
+               or (e.get("kind") == "E3" and e.get("excused") is False and not e.get("events_unread"))
+               for e in answer["issues"][str(n)].get("evidence") or [])
+
+
+ASKED_AT_ONCE = 100   # issues in one call of the check: its command line stays short, and a next that is ended loses one call at most
+
+
+def existing_work_of_all(where, repo, numbers):
+    """{issue: the reason it is not handed out, or '' when it is to be asked about by itself}, from one call of the check
+    (#954). By itself: an issue it says clear for, since a pull request can be opened until its turn comes, and one it could
+    not read something about, since the next read may answer. An `unknown` that only limits of the check explain
+    (`limits`, #940) is settled: reading again changes nothing. When a read of the call failed, a branch to resume may be a
+    leftover the check could not tell, so only a pull request that blocks for sure is settled."""
+    answer, out = asked(where, repo, numbers), {}
+    failed = isinstance(answer[0], dict) and [e for e in answer[0].get("errors") or [] if e not in (answer[0].get("limits") or [])]
+    for n in numbers:
+        verdict, reason = said_of(answer, n)
+        left = reason
+        for limit in answer[0].get("limits") or [] if verdict == "unknown" else []:
+            left = left.replace(limit, "")
+        settled = (verdict == "resume" and not failed) or (verdict == "blocked" and (not failed or blocks_for_sure(answer[0], n))) \
+            or (verdict == "unknown" and reason and not left.strip("; "))
+        out[n] = why_not(verdict, reason) if settled else ""
+    return out
 
 
 # ── the open pull requests, before the issues (#940) ───────────────────────
@@ -1173,7 +1225,7 @@ PR_QUERY = ("query($o:String!,$r:String!,$c:String){repository(owner:$o,name:$r)
             "pullRequests(states:OPEN,first:%d,after:$c,orderBy:{field:CREATED_AT,direction:ASC}){"
             "pageInfo{hasNextPage endCursor} nodes{%s author{login}}}}}" % (PAGE, " ".join(PR_FIELDS)))
 MERGEABLE_ASKS = 5   # GitHub works out `mergeable` after it was asked for it
-PR_LIMIT = 1000      # pull requests of each list the existing-work check reads for one that is open: 100 are not enough for an older issue
+PR_LIMIT = 1000      # open and merged pull requests the existing-work check reads at most (of each) for one that is open
 
 
 def checked_pr(node):
@@ -1257,12 +1309,22 @@ def worked_on_here(cwd, top, where, n, p):
     for name, commit in idd_commits(cwd, p["baseRefName"])[0].get(n, []):
         if not held(commit):
             return f"the local branch {one_line(name, 80)} has a commit of #{n} ({commit}) that the pull request does not have"
-    # idd-clone.py makes its clones in the main working tree, also when this run was started in a linked one
+    main = main_of(top)[0]   # idd-clone.py makes its clones there, also when this run was started in a linked one
     for place, what in ((dir_of(top, n), "a directory an earlier rest run left"),
                         *((os.path.join(folder, *WORKTREES.split("/"), f"clone-{n}"), "a clone another session made for it")
-                          for folder in dict.fromkeys((top, main_of(top)[0])))):
+                          for folder in dict.fromkeys((top, main)))):
         if os.path.lexists(place):
-            return f"{what} is there: {place} — rest mode removes no directory"
+            return Whole(f"{what} is there: {place} — rest mode removes no directory")
+    try:   # or at the place create --dir was given, anywhere on this machine; its record goes when the clone is cleaned up (#880)
+        given = workdirs.given_places(main).get(n)
+    except workdirs.PlacesUnreadable as why:
+        return f"the record of the clones idd-clone.py put elsewhere cannot be read ({one_line(why, 120)}): one of #{n} may be there"
+    if given and os.path.lexists(given):
+        return Whole(f"a clone another session made for it (idd-clone.py cleanup {n} removes it once nothing in it would be lost) "
+                     f"is there: {given} — rest mode removes no directory")
+    if given:
+        return Whole("a clone another session made for it is not at its place now and may hold commits that are nowhere else; when "
+                     f"it is gone for good, forget it with: {workdirs.forget(main, n)} (it was put at {given})")
     began = reststate.age(os.path.join(state_dir(cwd), f"idd-all-run-{n}.json"), now())
     if began is not None and began < STATE_TTL and not os.path.lexists(os.path.join(state_dir(cwd), f"idd-all-result-{n}.json")):
         return f"an /idd-all run of #{n} wrote its record in this working tree less than 24 hours ago and no result: it may be going on"
@@ -1376,10 +1438,20 @@ def other_work(where, repo, n, p):
     return "" if verdict == "resume" else f"the existing-work check does not find it for #{n}"
 
 
+class Whole(str):
+    """A reason with a path or a command in it, which is wrong when it is cut or when two spaces in it become one."""
+
+
+def left_because(why):
+    """The reason a pull request is left for a person with, on one line: a Whole one with every character it has (a control
+    character reads as a space), any other as a reason of an issue."""
+    return "".join(ch if ch.isprintable() else " " for ch in why) if isinstance(why, Whole) else one_line(why, REASON_MAX)
+
+
 def left_before(st, p):
     """Why this run left the pull request for a person already; '' when it did not, or when the pull request has another head
     commit or was updated since (as the list says that is read anyway): it is judged once more then."""
-    return next((x["reason"] for x in st["prs"]["left"] if x["number"] == p["number"]
+    return next((Whole(x["reason"]) for x in st["prs"]["left"] if x["number"] == p["number"]   # written by left_because
                  and x.get("updated") == p["updatedAt"] and x.get("head") == p["headRefOid"]), "")
 
 
@@ -1403,7 +1475,7 @@ def next_pr(cwd, top, repo, st, lst):
             why, kept = held_back(cwd, top, repo, where, p, n, me, st["default"])
         if not why:
             return p, n, kept
-        one = {"number": p["number"], "reason": one_line(why, REASON_MAX), "updated": p["updatedAt"], "head": p["headRefOid"]}
+        one = {"number": p["number"], "reason": left_because(why), "updated": p["updatedAt"], "head": p["headRefOid"]}
         st["prs"]["left"] = sorted([x for x in st["prs"]["left"] if x["number"] != one["number"]] + [one], key=lambda x: x["number"])
         save_state(cwd, st)
         print(f"→ PR #{one['number']} is left for a person: {one['reason']}", file=sys.stderr)
@@ -1422,7 +1494,7 @@ def pr_lines(st, repo, lst):
     take = [f"PR #{p['number']} (#{n})" for p, n, why in rows if not why]
     return [f"open pull requests not handled yet ({len(rows)}), handled before any other issue is handed out",
             f"  to take over, each unless a check at its turn finds a reason not to ({len(take)}): {', '.join(take) or '-'}"
-            ] + [f"  left for a person: PR #{p['number']} — {one_line(why, REASON_MAX)}" for p, n, why in rows if why]
+            ] + [f"  left for a person: PR #{p['number']} — {left_because(why)}" for p, n, why in rows if why]
 
 
 def write_out(text, what, then):
@@ -1829,20 +1901,32 @@ def cmd_next(argv):
     attempted = {x["issue"] for x in st["attempts"]}
     todo = [n for n in lst["order"] if n not in attempted]
     branches, commits = idd_branches(cwd), idd_commits(cwd, st["default"])[0]
-    where = None   # the repository of the existing-work check, made once for this call
+
+    def kept_here(n):
+        """(the reason, the place it names or None) when the repository at --cwd holds work on the issue; else ('', None)"""
+        if n in branches:
+            return f"{EXISTING_WORK} local branch {branches[n][0]}", None
+        if n in commits:   # a branch that holds the work of several issues (#857)
+            return f"{EXISTING_WORK} local branch {commits[n][0][0]} has a commit of it ({commits[n][0][1]}) that {st['default']} does not have", None
+        place = dir_of(top, n)
+        if os.path.lexists(place):
+            return f"{EXISTING_WORK} directory {place} — rest mode removes no directory: look at it and delete it", place
+        return "", None
+
+    where = None    # the repository of the existing-work check, made once for this call
+    looked = None   # {issue: what the check said when it was asked about many at once}; None: it was not asked yet (#954)
     while todo:
         n = todo.pop(0)
         # work that exists is for a person: four questions, in this order (closed list, the spec's)
-        if n in branches:
-            found, place = f"{EXISTING_WORK} local branch {branches[n][0]}", None
-        elif n in commits:   # a branch that holds the work of several issues (#857)
-            found, place = f"{EXISTING_WORK} local branch {commits[n][0][0]} has a commit of it ({commits[n][0][1]}) that {st['default']} does not have", None
-        elif os.path.lexists(dir_of(top, n)):
-            place = dir_of(top, n)
-            found = f"{EXISTING_WORK} directory {place} — rest mode removes no directory: look at it and delete it"
-        else:
+        found, place = kept_here(n)
+        if not found:
             where = where or check_repo(cwd, st["origin"])
-            found, place = existing_work(where, repo, n), None
+            if looked is None:   # the first by itself: when it is clear, the others need no look now
+                looked = {n: ""}
+            elif n not in looked:
+                others = [n] + [m for m in todo if not kept_here(m)[0]][:ASKED_AT_ONCE - 1]
+                looked.update(existing_work_of_all(where, repo, others) if len(others) > 1 else {n: ""})
+            found = looked[n] or existing_work(where, repo, n)   # by itself and right before it is handed out
         if found:
             st["attempts"].append(stopped_attempt(n, found, place))
             save_state(cwd, st)
@@ -2122,7 +2206,7 @@ def cmd_report(argv):
             out += about(st, x) + rows_of(x["issue"])
         if st["prs"]["done"] or st["prs"]["left"]:
             out.append(f"pull requests left for a person ({len(st['prs']['left'])}):" + ("" if st["prs"]["left"] else " -"))
-            out += [f"  PR #{p['number']} — {one_line(p['reason'], REASON_MAX)}" for p in st["prs"]["left"]]
+            out += [f"  PR #{p['number']} — {left_because(Whole(p['reason']))}" for p in st["prs"]["left"]]
         if not st["prs"]["done"]:
             out.append("the run ended before it had looked at every open pull request; no other issue was begun")
     out.append(f"closed ({len(closed)}):" + ("" if closed else " -"))

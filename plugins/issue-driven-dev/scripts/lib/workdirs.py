@@ -35,6 +35,7 @@ A value that could not be read is None, and `error` says why. None is never show
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 
@@ -42,7 +43,8 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import gh_rest  # noqa: E402  (split_repo: which repository a URL names)
 import mainworktree  # noqa: E402  (#865)
 
-GIT_ENV_DROPPED = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_PREFIX")
+GIT_ENV_DROPPED = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_PREFIX",
+                   "GIT_CONFIG")   # `git config` would read the file it names (#667); rest-queue.py starts no git with it
 WORKTREES = (".claude", "worktrees")
 PR_LIMIT = 1000   # pull requests asked for in the one list; a list that holds this many may have been cut
 PR_ORDER = ("OPEN", "MERGED", "CLOSED")
@@ -294,6 +296,11 @@ def given_places(main):
     if rc not in (0, 1):   # 1: no such key
         raise PlacesUnreadable((err.splitlines() or [f"git config exited {rc}"])[-1])
     return {int(key.split(".")[1]): value for key, _, value in (e.partition("\n") for e in out.split("\0") if e)}
+
+
+def forget(main, n):
+    """The command that takes the recorded place of #n out, for a person who knows that the clone is gone."""
+    return f"git config --file {shlex.quote(places_file(main))} --remove-section clone.{n}"
 
 
 def own_git_dir(path):

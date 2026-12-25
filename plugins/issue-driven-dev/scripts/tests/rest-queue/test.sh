@@ -502,7 +502,7 @@ assert_eq "list: and prints no list" "" "$OUT"
 new gate-missing 1:diag=Simple
 mkdir -p "$S/copy/lib"; cp "$PLUGIN/scripts/lib/openpr.py" "$S/copy/lib/"
 cp "$RQ" "$S/copy/rest-queue.py"
-cp "$PLUGIN/scripts/lib/clarity.py" "$PLUGIN/scripts/lib/cloudsession.py" "$PLUGIN/scripts/lib/"{configcopy,configsource,folderid,issuerefs,mainworktree}.py "$PLUGIN/scripts/lib/commentauthor.py" "$PLUGIN/scripts/lib/diagnosis.py" "$PLUGIN/scripts/lib/ghread.py" "$PLUGIN/scripts/lib/intent.py" "$PLUGIN/scripts/lib/rendered.py" "$PLUGIN/scripts/lib/tracker.py" "$PLUGIN/scripts/lib/reststate.py" "$S/copy/lib/"
+cp "$PLUGIN/scripts/lib/clarity.py" "$PLUGIN/scripts/lib/cloudsession.py" "$PLUGIN/scripts/lib/"{configcopy,configsource,folderid,gh_rest,issuerefs,mainworktree,workdirs}.py "$PLUGIN/scripts/lib/commentauthor.py" "$PLUGIN/scripts/lib/diagnosis.py" "$PLUGIN/scripts/lib/ghread.py" "$PLUGIN/scripts/lib/intent.py" "$PLUGIN/scripts/lib/rendered.py" "$PLUGIN/scripts/lib/tracker.py" "$PLUGIN/scripts/lib/reststate.py" "$S/copy/lib/"
 OUT=$(python3 "$S/copy/rest-queue.py" list --repo "$REPO" --json 2>"$S/err"); rc=$?
 assert_exit "list: a gate that cannot be evaluated exits 3" 3 "$rc"
 assert_eq "list: and prints no list" "" "$OUT"
@@ -1282,6 +1282,79 @@ TOKC=$(python3 "$S/copy/rest-queue.py" start --cwd "$T" --repo "$REPO" --path PR
 OUT=$(python3 "$S/copy/rest-queue.py" next --cwd "$T" --repo "$REPO" --token "$TOKC" 2> /dev/null)
 assert_eq "existing work (the check itself fails): nothing is handed out" "null" "$(printf '%s' "$OUT" | jget next)"
 assert_grep_re "existing work (the check itself fails): the reason says it could not be determined" '^existing work: could not be determined' "$(attempt 5 reason)"
+
+# ── block: many-candidates-with-existing-work ──
+echo "── the existing-work check is asked about many candidates at once (#954) ──"
+# spectra-scenario: idd-all-rest / candidates with work before the first free one / the calls of the existing-work check
+new ask-first 5 6 7
+run start --path PR --review no > /dev/null 2>&1; stand_in_check '{}'
+assert_eq "asked at once: the first candidate is clear: one call, for it alone" "5|5|" "$(copy_next | jget next)|$(calls)"
+new ask-many 5 6 7 8 9 10 11
+git -C "$T" branch -q idd/7-here
+run start --path PR --review no > /dev/null 2>&1; stand_in_check '{"5":["blocked"],"6":["blocked"],"8":["blocked"]}'
+assert_eq "asked at once: the first by itself, the others in one call, the one that is handed out once more; none for a local branch" \
+  "9|5|6 8 9 10 11|9|" "$(copy_next | jget next)|$(calls)"
+assert_eq "asked at once: the ones before it are recorded in their order" "5 stopped, 6 stopped, 7 stopped, 8 stopped, 9 null" "$(recorded | sed s/None/null/)"
+assert_eq "asked at once: with the reason of their own" "existing work: PR #98 (E1)" "$(attempt 8 reason)"
+new ask-again 5 6 7
+run start --path PR --review no > /dev/null 2>&1; stand_in_check '{"5":["blocked"],"6":["clear","blocked"]}'
+assert_eq "asked at once: work that began after the one call is found by the last look" "7|5|6 7|6|7|" "$(copy_next | jget next)|$(calls)"
+assert_eq "asked at once: … and recorded as what that look said" "stopped|existing work: PR #96 (E1)" "$(attempt 6 outcome)|$(attempt 6 reason)"
+new ask-unread 5 6 7 8
+run start --path PR --review no > /dev/null 2>&1; stand_in_check '{"5":["blocked"],"6":["fail"],"7":["blocked"],"8":["fail","clear"]}'
+assert_eq "asked at once: an issue that could not be read is asked about by itself, and spoils no other" "8|5|6 7 8|6|8|" "$(copy_next | jget next)|$(calls)"
+assert_grep_re "asked at once: … it is recorded when that read fails too" '^existing work: could not be determined \(could not read issue #6\)' "$(attempt 6 reason)"
+assert_eq "asked at once: … and the one between them has the answer of the one call" "existing work: PR #97 (E1)" "$(attempt 7 reason)"
+new ask-limit 5 6 7
+run start --path PR --review no > /dev/null 2>&1; stand_in_check '{"5":["limit"],"6":["limit"],"7":["fail","limit"]}'
+assert_eq "asked at once: a limit of the check is not asked about again, also beside a read that failed" "null|5|6 7|7|" "$(copy_next | jget next)|$(calls)"
+assert_grep_re "asked at once: … and is the reason" '^existing work: could not be determined \(a list reached its limit' "$(attempt 6 reason)"
+# a read that failed for all of them (#954): what the check found stands when no other read could change it
+new ask-shared 5 6 7 8 9
+run start --path PR --review no > /dev/null 2>&1; stand_in_check '{"shared":[2],"5":["blocked"],"6":["resume","clear"],"7":["merged"],"8":["named"]}'
+assert_eq "asked at once: a read for all of them failed: a branch to resume is asked about by itself, and handed out when it was a leftover" "6|5|6 7 8 9|6|" "$(copy_next | jget next)|$(calls)"
+new ask-shared-blocked 5 6 7 8 9 10
+run start --path PR --review no > /dev/null 2>&1; stand_in_check '{"shared":[2],"5":["blocked"],"6":["blocked"],"7":["merged"],"8":["named"],"9":["resume"]}'
+assert_eq "asked at once: … a pull request that blocks is not asked about again, a branch that is still there is recorded" "10|5|6 7 8 9 10|9|10|" "$(copy_next | jget next)|$(calls)"
+assert_eq "asked at once: … with the reason of that second answer" "existing work: branch idd/9-x (E4)" "$(attempt 9 reason)"
+new ask-events 5 6 7
+run start --path PR --review no > /dev/null 2>&1; stand_in_check '{"5":["blocked"],"6":["merged-unread","clear"]}'
+assert_eq "asked at once: a merged pull request blocks because the reopening could not be read: asked about by itself" "6|5|6 7|6|" "$(copy_next | jget next)|$(calls)"
+new ask-resume 5 6 7
+run start --path PR --review no > /dev/null 2>&1; stand_in_check '{"5":["blocked"],"6":["resume"]}'
+assert_eq "asked at once: with every read made, a branch to resume is settled by the one call" "7|5|6 7|7|" "$(copy_next | jget next)|$(calls)"
+new ask-killed 5 6 7 8
+run start --path PR --review no > /dev/null 2>&1; stand_in_check '{"5":["blocked"],"6":["blocked"],"7":["blocked"],"8":["clear","die","clear"]}'
+{ copy_next > "$S/out"; } 2> /dev/null; assert_eq "asked at once: a next that is ended at its last look has written what it knew" "137||5 stopped, 6 stopped, 7 stopped" "$?|$(cat "$S/out")|$(recorded)"
+assert_eq "asked at once: … and the following next asks about the rest only" "8|5|6 7 8|8|8|" "$(copy_next | jget next)|$(calls)"
+new ask-killed-early 5 6 7
+run start --path PR --review no > /dev/null 2>&1; stand_in_check '{"5":["blocked"],"6":["die","blocked"],"7":["clear"]}'
+{ copy_next > /dev/null; } 2> /dev/null; assert_eq "asked at once: a next that is ended in the one call keeps the first" "137|5 stopped" "$?|$(recorded)"
+new ask-hundreds $(seq 5 154)
+run start --path PR --review no > /dev/null 2>&1; stand_in_check "$(python3 -c 'import json; print(json.dumps({str(n): ["blocked"] for n in range(5, 155)}))')"
+assert_eq "asked at once: 150 candidates: no call holds more than 100" "null|1 100 49" "$(copy_next | jget next)|$(awk '{printf "%s%d", s, NF; s=" "}' "$S/copy/calls")"
+# the check itself: every list is read once for the first, once for the others and once for the last look
+new ask-real 5 6 7 8 9
+python3 - "$G/prs-open.json" <<'PY'
+import json, sys
+json.dump([{"number": 10 + n, "body": "Refs #%d" % n, "headRefName": "feature-%d" % n, "headRefOid": "1" * 40, "createdAt": "2021-01-01T00:00:00Z",
+            "url": "https://example.invalid/pull/%d" % (10 + n)} for n in (5, 6, 7, 8)], open(sys.argv[1], "w"))
+PY
+run start --path PR --review no > /dev/null 2>&1; : > "$G/calls.log"
+assert_eq "asked at once (the check itself): next hands out #9" "9" "$(run next 2> /dev/null | jget next)"
+assert_eq "asked at once (the check itself): three reads of the open pull requests, for five candidates" "3" "$(grep -c 'pulls?state=open' "$G/calls.log")"
+assert_grep_re "asked at once (the check itself): #8 has its own pull request as the reason" '^existing work: PR #18 ' "$(attempt 8 reason)"
+# … and a page of the merged pull requests that fails in the one call: #6 has the branch a squash merge left behind
+new ask-real-unread 5 6 7
+python3 - "$G" "$(pr_branch idd/6-x)" <<'PY'
+import json, sys
+pr = lambda number, body, head, sha, **more: dict({"number": number, "body": body, "headRefName": head, "headRefOid": sha, "createdAt": "2021-01-01T00:00:00Z",
+                                                  "url": "https://example.invalid/pull/%d" % number}, **more)
+json.dump([pr(15, "Refs #5", "feature-5", "1" * 40)], open(sys.argv[1] + "/prs-open.json", "w"))
+json.dump([pr(16, "an earlier part", "idd/6-x", sys.argv[2], mergedAt="2021-01-02T00:00:00Z")], open(sys.argv[1] + "/prs-merged.json", "w"))
+PY
+run start --path PR --review no > /dev/null 2>&1; : > "$G/calls.log"; echo 2 > "$G/prs-merged.fail-read"
+assert_eq "asked at once (the check itself): the merged ones cannot be read in the one call: #6 is not recorded for a leftover branch, it is handed out" "6" "$(run next 2> /dev/null | jget next)"
 
 # ── block: record-leaves-every-directory (rows) ──
 # spec-example: idd-all-rest / record leaves every directory as it was
@@ -3153,6 +3226,12 @@ local-commit|5:diag=premise1||git -C "\$T" checkout -q -b idd/8-many; git -C "\$
 directory|5:diag=premise1||mkdir -p "\$(dir_of 5)"|a directory an earlier rest run left is there
 clone|5:diag=premise1||mkdir -p "\$T/.claude/worktrees/clone-5"|a clone another session made for it is there
 clone-of-the-main-tree|5:diag=premise1||git -C "\$T" worktree add -q -b other "\$S/second" 2> /dev/null; mkdir -p "\$T/.claude/worktrees/clone-5"; T="\$S/second"|a clone another session made for it is there
+clone-put-elsewhere|5:diag=premise1||clone_put 5 "\$S/far/c5"|a clone another session made for it (idd-clone.py cleanup 5 removes it once nothing in it would be lost) is there: 
+clone-put-elsewhere-from-a-linked-tree|5:diag=premise1||clone_put 5 "\$S/far/c5"; git -C "\$T" worktree add -q -b other "\$S/second" 2> /dev/null; T="\$S/second"|a clone another session made for it (idd-clone.py cleanup 5 removes it once nothing in it would be lost) is there: 
+clone-put-elsewhere-and-away|5:diag=premise1||clone_put 5 "\$S/far/c5"; mv "\$S/far/c5" "\$S/far/moved"|is not at its place now and may hold commits that are nowhere else; when it is gone for good, forget it with: git config --file 
+clone-put-elsewhere-of-another-issue|5:diag=premise1||clone_put 6 "\$S/far/c6"|-
+clone-put-elsewhere-and-removed|5:diag=premise1||clone_put 5 "\$S/far/c5"; python3 "\$PLUGIN/scripts/idd-clone.py" cleanup 5 --repo-root "\$T" > /dev/null 2>&1; if [ -e "\$S/far/c5" ]; then exit 1; fi|-
+clone-record-unreadable|5:diag=premise1||printf '[clone\\n' > "\$T/.git/idd-clone-places"|the record of the clones idd-clone.py put elsewhere cannot be read
 going-on|5:diag=premise1||mkdir -p "\$T/.claude/.idd/state"; echo '{}' > "\$T/.claude/.idd/state/idd-all-run-5.json"|it may be going on
 run-ended|5:diag=premise1||mkdir -p "\$T/.claude/.idd/state"; echo '{}' > "\$T/.claude/.idd/state/idd-all-run-5.json"; echo '{}' > "\$T/.claude/.idd/state/idd-all-result-5.json"|-
 bot-asks-for-changes|5:diag=premise1||bot_review CHANGES_REQUESTED|PR #77 has a review by rev that asks for changes
@@ -3190,6 +3269,27 @@ gate-ci-unreadable|5:diag=premise1||record_of gate 'x'|cannot be read, so it is 
 ci-failed-in-another-tree|5:diag=premise1||git -C "\$T" worktree add -q -b other "\$S/second" 2> /dev/null; record_of run '{"ci_failures":[{"sha":"@SHA@","result":"fail","at":"x"}]}' "\$S/second"|failed CI before (fail
 EOT
 rows_end
+
+# ── block: the-clone-that-is-gone-for-good ──
+pr_case clone-gone; open_pr 77 idd/5-x 5; clone_put 5 "$S/far/c5"; rm -rf "$S/far/c5"
+run start --path PR --review no > /dev/null 2>&1; run next > /dev/null 2>&1
+FORGET=$(left_reason 77 | sed -n 's/.*forget it with: \(git config .*\) (it was put at .*/\1/p')
+assert_eq "a clone that is gone: the reason has the command idd-clone.py names for it, whole" \
+  "$(python3 "$PLUGIN/scripts/idd-clone.py" create 5 --repo-root "$T" 2>&1 | sed -n 's/.*forget it and run this again: \(git config .*\)$/\1/p')" "$FORGET"
+assert_true "a clone that is gone: that command runs" '[ -n "$FORGET" ] && bash -c "$FORGET"'
+run record --issue 9 --reason x > /dev/null 2>&1; run next > /dev/null 2>&1; run report > /dev/null 2>&1; run start --path PR --review no > /dev/null 2>&1
+assert_eq "a clone that is gone: once it is forgotten, the next run takes the pull request over" "5|77" "$(run next 2> /dev/null > "$S/out"; jget next < "$S/out")|$(jget pr < "$S/out")"
+# the path of the repository is longer than a reason may be, and holds two spaces in a row: the command is not cut or changed
+LONG="clone  gone/$(printf 'y%.0s' $(seq 1 150))/$(printf 'z%.0s' $(seq 1 160))"
+pr_case "$LONG"; open_pr 77 idd/5-x 5; clone_put 5 "$S/far/c5"; rm -rf "$S/far/c5"
+run start --path PR --review no > /dev/null 2>&1; run next > /dev/null 2> "$S/err"
+FORGET=$(python3 "$PLUGIN/scripts/idd-clone.py" create 5 --repo-root "$T" 2>&1 | sed -n 's/.*forget it and run this again: \(git config .*\)$/\1/p')
+assert_true "a clone that is gone (a long path): the command is longer than 300 characters" '[ "${#FORGET}" -gt 300 ]'
+WANT="forget it with: $FORGET (it was put at $S/far/c5)"
+assert_grep "a clone that is gone (a long path): the run state has the command whole" "$WANT" "$(left_reason 77)"
+assert_output_grep "a clone that is gone (a long path): next prints it whole" "$WANT" "$S/err"
+run record --issue 9 --reason x > /dev/null 2>&1; run next > /dev/null 2>&1; run report > "$S/report.out" 2>&1
+assert_output_grep "a clone that is gone (a long path): and so does the report" "$WANT" "$S/report.out"
 
 # ── block: the-pull-requests-changed-by-a-person-meanwhile (rows) ──
 echo "── a pull request that a person closed or changed while the run worked on it (#940) ──"
