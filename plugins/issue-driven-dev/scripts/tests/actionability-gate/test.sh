@@ -1381,6 +1381,8 @@ assert_grep "phase 6 (run): ... and how to run /idd-all again for the plan (#662
 out=$(p6_run meeting '## Problem\n\n---\n\n## Current Status\n\n**Phase**: created\n')
 refute_grep "phase 6 (run): a meeting root that never reached diagnosed gets no stopped-at-diagnosed item (r3 #21)" 'stopped at diagnosed' "$out"
 assert_grep "phase 6 (run): ... but it is told that the body is not at diagnosed (r4 #16)" 'does not show phase diagnosed' "$out"
+refute_grep "phase 6 (run): ... and the person is not sent to a skill they cannot type (#457)" '/idd-update' "$out"
+assert_grep "phase 6 (run): ... with the next step all the same (#457)" 'next: attended /idd-plan #7' "$out"
 out=$(p6_run '' '' fail)
 assert_grep "phase 6 (run): a failed re-resolve is itself an item" 'could not re-resolve the issue type' "$out"
 out=$(p6_run meeting '## Problem\n\n---\n\n## Current Status\n\n**Phase**: diagnosed\n' ok $'\n- #7: existing-work lookup unknown (gh api timeout) — check by hand')

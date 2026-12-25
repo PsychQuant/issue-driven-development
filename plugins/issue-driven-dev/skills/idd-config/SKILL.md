@@ -1,5 +1,6 @@
 ---
 name: idd-config
+user-invocable: false
 description: |
   管理 IDD 的 target-repo config（`.claude/issue-driven-dev.local.json`）。
   四個 subcommand：show（預設）/ init / validate / which。

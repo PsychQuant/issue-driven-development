@@ -1,5 +1,6 @@
 ---
 name: idd-edit
+user-invocable: false
 description: |
   編輯既有 GitHub issue comment。支援 append/replace/prepend-note/correct 四種 mode；`--correct` 也能更正 issue 正文（`issue:<N>`，#351），`--append` 也能在 issue 正文補一段（`issue:<N>`，#347）。
   必 show 原 body + preview 新 body；`--correct` 顯示後直接寫入並回報（#424），其他 mode 讓 user confirm。用 `gh api -F body=@file` 避免 backtick escape bug。

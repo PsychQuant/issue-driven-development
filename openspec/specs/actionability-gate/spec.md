@@ -180,6 +180,8 @@ Complexity parsing and actionability verdict logic SHALL exist as one shared imp
 
 The gate SHALL produce a verdict together with its reason list, and the display layer SHALL group not-actionable issues by reason into exactly three groups. Issues whose reasons include any of `parking-lot-label`, `complexity-deferral-marker`, or `complexity-unparseable` SHALL appear under a parked grouping. Otherwise, issues whose reasons include `blocking-nonempty` SHALL appear under the existing blocked-state grouping, with its group heading, its all-blocked banner text, and its footer counts unchanged from the behavior established for blocked-state awareness. Otherwise — reason `complexity-missing` alone — the issue SHALL appear under an undiagnosed grouping that retains the diagnose lifecycle command, because an issue that has never been diagnosed is in its birth state, not a parked state; on the 2026-09-07 open backlog — measured before this change filed its own follow-up issues — that state held 11 of 14 issues, and filing it as parked hid the only correct next action and made the footer disagree with the parked-review flag by an order of magnitude.
 
+One kind of row in the undiagnosed grouping has no command: an issue whose phase `idd-list` can read neither from its body nor from its comments, which it shows as `(no phase)`. `idd-list` SHALL show that phase and nothing to run, SHALL keep the issue in the grouping and in the footer count, and SHALL NOT change the body of the issue. This also holds for an issue whose body declares `meeting`. An issue that a merged pull request already completed keeps the next step of the idd-existing-work-lookup capability.
+
 The all-blocked banner SHALL be printed only when all three hold: the actionable group is empty, the undiagnosed group is empty, and the blocked-state group is not empty. An issue in the undiagnosed group has a next step the reader can take now (the diagnose command), so the banner's statement that everything controllable is done would be false while that group holds an issue. The banner text itself is unchanged, and so is the line about parked issues that follows it.
 
 #### Scenario: Blocking-only issue keeps existing grouping
@@ -195,9 +197,23 @@ The all-blocked banner SHALL be printed only when all three hold: the actionable
 
 #### Scenario: Undiagnosed issue keeps its diagnose command
 
-- **WHEN** an issue is not actionable with reason `complexity-missing` alone
+- **WHEN** an issue whose phase can be read is not actionable with reason `complexity-missing` alone
 - **THEN** the issue appears under the undiagnosed group, not the parked group
 - **AND** its row still offers the diagnose lifecycle command
+
+#### Scenario: An issue without a phase gets no command
+
+- **WHEN** `idd-list` shows an open issue that never went through IDD: no `**Phase**:` line in the body, no comment with a phase heading
+- **THEN** the issue appears under the undiagnosed group as `(no phase)`, without a command
+- **AND** its body is not changed
+
+##### Example: what the row of an undiagnosed issue shows
+
+| Phase | Command in the row |
+| --- | --- |
+| `created` | `/idd-diagnose #N` |
+| `diagnosed`, without a Complexity section | `/idd-diagnose #N` |
+| `(no phase)` | none |
 
 #### Scenario: Missing diagnosis with a real blocker is blocked
 

@@ -1,11 +1,12 @@
 ---
 name: idd-update
+user-invocable: false
 description: |
   更新 GitHub Issue body 的 Current Status 區塊，反映最新進度。
   保留原始記錄（Problem/Type/Expected），只更新狀態區塊。
-  由其他 idd-* skills 自動呼叫，也可手動執行。
+  由其他 idd-* skills 在結尾自動呼叫；使用者說要同步某張 issue 的現況時，Claude 也直接呼叫。不叫使用者自己跑。
   支援 batch mode（v2.34.0+）：多個 #N 依序 sync（如 `#34 #36 #38`），最 idempotent 的 batch。
-  Use when: issue 狀態改變時（自動）、或手動同步現狀。
+  Use when: issue 狀態改變時（自動），或使用者說某張 issue 的現況過時、要同步。
   防止的失敗：issue body 過時，要讀完所有 comments 才知道現狀。
 argument-hint: "#issue [#issue ...] e.g. '#42' or '#34 #36 #38' (batch)"
 allowed-tools:
@@ -392,7 +393,7 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit "$NUMBER" --repo "$GITHUB
 
 ### Step 6: Report Update
 
-無論是被其他 skill 呼叫還是手動呼叫，**必須**輸出至少一行 task 完成證據：
+無論是被其他 skill 呼叫還是單獨呼叫，**必須**輸出至少一行 task 完成證據：
 
 ```
 ✓ Issue #NNN status updated → {phase}
@@ -403,7 +404,7 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit "$NUMBER" --repo "$GITHUB
 **模式差異**：
 
 - **被其他 skill 自動呼叫**（idd-diagnose / idd-implement / idd-verify / idd-close 等的 Step N Auto-Update）：只輸出上面那一行作為 noise minimum，不顯示完整 Current Status 區塊內容
-- **手動呼叫** `/idd-update #NNN`：除了那一行外，額外顯示完整的新 Current Status 內容讓使用者看清楚改了什麼
+- **單獨呼叫**（使用者說要同步現況）：除了那一行外，額外顯示完整的新 Current Status 內容讓使用者看清楚改了什麼
 
 **禁止靜默**：不論呼叫情境，「不輸出任何訊息然後直接 return」是違規。任務追蹤必須有可見證據。
 
@@ -428,15 +429,17 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit "$NUMBER" --repo "$GITHUB
 → idd-update #NNN（自動，phase = closed）
 ```
 
-## 手動呼叫
+## 單獨呼叫
+
+本 skill 不在 `/` 選單（`user-invocable: false`，#457），使用者打 `/idd-update` 不會執行。需要在別的 skill 之外同步時，由 Claude 呼叫，不要叫使用者自己跑：
 
 ```
-/issue-driven-dev:idd-update #42
-/issue-driven-dev:idd-update #42 --tasks-file <path>   # 見 Step 4 的 ### Tasks 小節
+Skill(skill="issue-driven-dev:idd-update", args="#42")
+Skill(skill="issue-driven-dev:idd-update", args="#42 --tasks-file <path>")   # 見 Step 4 的 ### Tasks 小節
 ```
 
 用途：
-- 手動補充 comments 後同步 body
+- 使用者自己在 GitHub 補了 comments 之後，同步 body
 - Issue 長時間沒動，重新整理現狀
 - 修正 Current Status 中的過時資訊
 - 為走「非 `idd-implement` 路徑」的 issue 補上 authoritative source（`--tasks-file`）

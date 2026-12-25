@@ -1787,7 +1787,7 @@ fi
 
 **`idd-update` 端另有 toplevel 圍籬**（見其 Step 4）：實測該工具的 registry 不一定 cwd-scoped，
 回傳的路徑可能指向同一 repo 的另一個 worktree。本步不做該檢查——圍籬屬於**消費路徑的一方**，
-放在 `idd-update` 才能同時保護手動呼叫。
+放在 `idd-update` 才能同時保護單獨呼叫。
 
 #### Failure handling
 
@@ -2588,7 +2588,7 @@ Phase 2 走 meeting 列的 run 不印 Run report 樣板——那些樣板宣稱�
         unattended → to write the Meeting Plan, run /idd-all #${N} --no-pr again; or /idd-close #${N} (see Action items)
 ```
 
-報告由模型照實填寫(Plan 填 `/idd-plan` 貼出的 Meeting Plan comment URL,unattended 時用預設文字)。之後照常附上「Phase 6 Action items surface」那一節的 Action items。**順序:先跑 Action items 區塊,再清理**——INTERACTION 遺失時,那個區塊要靠 unattended state file 回推,清掉之後就讀不到(r6 #8、#11)。meeting report 印出後同樣跑下面〈清理〉的那一個指令(#123、#620；帶這次 run 的 `run_id`，標記由它清，run-state 照它的規則留到下一次 `/idd-all #N`)，不另外 `clear_unattended`；PR path 再跑 `bash "${CLAUDE_PLUGIN_ROOT}/scripts/idd-tree-lock.sh" release --repo "$CWD" --session-of "$PPID"`(meeting 不經過 `idd-close`，#842)——跳過 Run report 樣板不代表跳過這個清理(verify r2 #9)。rest mode 不在這裡清：這一張的標記由 `## Rest mode` 第 5 步的 `reset --finish yes` 清掉，meeting 也一樣，不另外 `clear_unattended`。
+報告由模型照實填寫(Plan 填 `/idd-plan` 貼出的 Meeting Plan comment URL,unattended 時用預設文字)。之後照常附上「Phase 6 Action items surface」那一節的 Action items。**先同步**:unattended 的 meeting run 在跑 Action items 區塊之前,先跑一次 `Skill(skill="issue-driven-dev:idd-update", args="#$N --cwd $CWD")`(重跑無害);那個區塊讀 issue 正文的 phase,同步是本 run 的事,不叫使用者去跑(#457)。**順序:先跑 Action items 區塊,再清理**——INTERACTION 遺失時,那個區塊要靠 unattended state file 回推,清掉之後就讀不到(r6 #8、#11)。meeting report 印出後同樣跑下面〈清理〉的那一個指令(#123、#620；帶這次 run 的 `run_id`，標記由它清，run-state 照它的規則留到下一次 `/idd-all #N`)，不另外 `clear_unattended`；PR path 再跑 `bash "${CLAUDE_PLUGIN_ROOT}/scripts/idd-tree-lock.sh" release --repo "$CWD" --session-of "$PPID"`(meeting 不經過 `idd-close`，#842)——跳過 Run report 樣板不代表跳過這個清理(verify r2 #9)。rest mode 不在這裡清：這一張的標記由 `## Rest mode` 第 5 步的 `reset --finish yes` 清掉，meeting 也一樣，不另外 `clear_unattended`。
 
 #### 遠端 CI 紅燈（#465）
 
@@ -2783,7 +2783,7 @@ elif [ -n "${GITHUB_REPO:-}" ] && . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/actionabi
         if printf '%s\n' "$MT_BODY" | awk '/^## Current Status/{f=1} f' | grep -q '^\*\*Phase\*\*: diagnosed'; then
           ACTION_ITEMS+=$'\n'"- #${RN}: type=meeting — stopped at diagnosed (unattended); ${NEXT}"
         else
-          ACTION_ITEMS+=$'\n'"- #${RN}: type=meeting, but the issue body does not show phase diagnosed (not synced?) — if this run diagnosed it, run /idd-update #${RN} first; ${NEXT}"
+          ACTION_ITEMS+=$'\n'"- #${RN}: type=meeting, but the issue body does not show phase diagnosed — if this run diagnosed it, its status sync did not reach the body; ${NEXT}"
         fi
       else
         ACTION_ITEMS+=$'\n'"- #${RN}: type=meeting — the issue body could not be read to confirm the phase; if this run diagnosed it, it stopped at diagnosed (unattended); ${NEXT}"

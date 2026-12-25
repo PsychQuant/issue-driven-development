@@ -1,5 +1,6 @@
 ---
 name: idd-plan
+user-invocable: false
 description: |
   Plan-mode 實作。在 idd-implement 的 TDD loop 之前，先用 Claude Plan Mode 把 Implementation Plan 呈現給使用者審查、approve 後才動手。
   介於 Simple（直接 implement）和 Spectra（完整 spec/proposal/tasks artifacts）之間的中間層。
@@ -141,7 +142,7 @@ printf 'raw<<<\n'; printf '%s\n%s\n' "${COMPLEXITY_ERR:-}" "${BLOCK_LINE:-}" | s
 
 | `VEXIT` · `CEXIT` · `TIER` | 行為 |
 |-----------|------|
-| `TYPE=meeting` · `VEXIT=0` | ✅ meeting（#383）— 繼續 Step 2，用 **meeting-adapted Plan body**（`## Meeting Plan: Issue #NNN`，Phase A/B/C），Step 6 skip-chain、不接 `/idd-implement`。meeting 依規格沒有 tier：**有受信任的 Diagnosis 時**，gate 不評 Complexity 訊號。**完全沒有 Diagnosis 的 meeting 仍是 `complexity-missing`**，照下面那一列 abort、先跑 `/idd-diagnose`（#383 verify r1）。meeting 的其他 `VEXIT=1`（`parking-lot-label` / `blocking-nonempty`）照下面的 parked／blocked 列處理 |
+| `TYPE=meeting` · `VEXIT=0` | ✅ meeting（#383）— **先同步再決定**（#457）：跑一次 `Skill(skill="issue-driven-dev:idd-update", args="#NNN")`（收到 `--cwd` 就一起帶），再跑表格下面〈已經有 Meeting Plan 嗎〉的區塊。它以 3 結束代表受信任的 Meeting Plan 已經在 issue 上：停下，不寫第二份，說明下一步是 `/idd-close #NNN`；使用者明說要重寫才繼續。以 1 結束是讀不到，停下。以 0 結束 → 繼續 Step 2，用 **meeting-adapted Plan body**（`## Meeting Plan: Issue #NNN`，Phase A/B/C），Step 6 skip-chain、不接 `/idd-implement`。meeting 依規格沒有 tier：**有受信任的 Diagnosis 時**，gate 不評 Complexity 訊號。**完全沒有 Diagnosis 的 meeting 仍是 `complexity-missing`**，照下面那一列 abort、先跑 `/idd-diagnose`（#383 verify r1）。meeting 的其他 `VEXIT=1`（`parking-lot-label` / `blocking-nonempty`）照下面的 parked／blocked 列處理 |
 | `0` · `0` · `Plan` | ✅ 預期 — 繼續 Step 2 |
 | `0` · `0` · `Plan`（原值 `Plan via Layer V`、`**Plan**(Layer P:…)` 等）| 同上 — helper 只取開頭的 tier,後綴與同行理由皆不影響,行為與 bare `Plan` 完全一致 |
 | `0` · `0` · `Simple` | ⚠️ 詢問 user：「Complexity 判定為 Simple，確定要走 Plan tier 多一道 approval gate 嗎？」（行為不變 — user 主動要 deliberate 是允許的）|
@@ -151,6 +152,24 @@ printf 'raw<<<\n'; printf '%s\n%s\n' "${COMPLEXITY_ERR:-}" "${BLOCK_LINE:-}" | s
 | `VEXIT=1` · `$REASONS` 含 `blocking-nonempty` | ⛔ **abort（blocked）** — 印出 `$BLOCK_LINE`；等 blocker 解除（`idd-update` 清 `### Blocking`）|
 | `VEXIT=1` · `complexity-unparseable`（值不以 tier 開頭）| ⛔ **abort** — 印出 `$COMPLEXITY_ERR` 的 `unparseable-complexity: <原值>`，要求 user 修正 Diagnosis（這才是資料錯誤）|
 | `VEXIT=1` · `complexity-missing`（無 `### Complexity` 區段，含完全沒有 `## Diagnosis` comment）| ⛔ **abort** — 提示「找不到 diagnosis / Complexity 判定，先跑 `/idd-diagnose #NNN`」（即舊表的 _(missing)_ 列，語意不變）|
+
+**已經有 Meeting Plan 嗎（#457，只有 `TYPE=meeting` · `VEXIT=0`）**。看 comment 本身，不看 `idd-update` 印的 phase：那裡的 `planning` 也可能來自 `## Implementation Plan`，而那個標題不看作者，任何人都貼得出來。算數的是 OWNER / MEMBER / COLLABORATOR 寫的最新一則 `## Meeting Plan`，它之後沒有同樣受信任的 `## Plan Aborted`；判定在 `scripts/meeting-deliverable.py`，與 `idd-close` 的 gate 同一份。
+
+```bash
+NUMBER='<N>'; GITHUB_REPO='<OWNER/REPO>'   # 區塊自己帶值（#414）：換成這次的 issue 號與 repo，保留單引號
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" repo="$GITHUB_REPO" || exit 1
+COMMENTS=$(mktemp) || exit 1
+# exit 0 = none in force, go on. 3 = one is there, stop. 1 = cannot tell, stop.
+if gh api "repos/$GITHUB_REPO/issues/$NUMBER/comments" --paginate > "$COMMENTS"; then
+  FOUND=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/meeting-deliverable.py" --comments-file "$COMMENTS"); RC=$?
+else RC=65; fi
+rm -f "$COMMENTS"
+case "$RC" in 0|3) ;; *) echo "✗ idd-plan: the comments of #$NUMBER could not be read — no Meeting Plan is written" >&2; exit 1 ;; esac
+PLAN_ID=$(printf '%s' "$FOUND" | jq -r 'if .source == "meeting-plan" and .plan_aborted == false then "comment \(.comment_id), \(.created_at)" else "none" end') && [ -n "$PLAN_ID" ] \
+  || { echo "✗ idd-plan: the answer about #$NUMBER could not be read — no Meeting Plan is written" >&2; exit 1; }
+echo "→ idd-plan: Meeting Plan of #$NUMBER: $PLAN_ID"
+[ "$PLAN_ID" = none ] || exit 3
+```
 
 > **為何不在此處自行認定 tier（#298 → #316）**：本 step 原本用一句散文自行認定「`### Complexity` 是 `Plan`（或 `Simple`）」，值域外的值沒有任何定義行為。像 `Plan when triggered` 這種**帶延期修飾語**的歷史寫法，字面以 `Plan` 開頭、讀起來像 Plan tier，很容易被直接放行進 approval gate —— 但它真正的意思是「這件事被人為延期了」。`### Complexity` 只要求**以四個 tier 之一開頭**（其後理由、裝飾、` via <來源>` 後綴皆合法 —— 本 repo 159 筆 diagnosis 有 71.7% 不是裸 tier），延期狀態屬於 `parking-lot` label；歷史上寫進欄位的延期語彙由 helper 以 `complexity-deferral-marker` 擋下。修法不是把散文判準寫得更嚴 —— 那只會讓第 N 份私有窄化加入既有的多方分歧 —— 而是讓判定只剩一份實作：tier 前綴抽取、延期語彙偵測、`### Blocking` 讀取、三訊號 gate、原值 surface 全在 `scripts/lib/actionability.sh`，本 skill 只讀它的 exit code。**只換 parser 不呼叫 verdict 等於沒修**（PR #318 verify CRITICAL-1）。「不得截斷、不得降級、不得靜默」的規定見 [`references/actionability-gate.md`](../../references/actionability-gate.md)。
 

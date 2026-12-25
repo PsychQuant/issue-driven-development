@@ -1,5 +1,6 @@
 ---
 name: idd-report
+user-invocable: false
 description: |
   產出進度報告到 GitHub Discussions。
   可指定 issue 清單、來源檔案、或 milestone，彙整所有相關 issue 的處理狀態。

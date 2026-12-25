@@ -1,5 +1,6 @@
 ---
 name: idd-all-chain
+user-invocable: false
 description: |
   Drive root issue + auto-emergent spawned issues through ONE cluster branch + ONE review PR.
   Recursive shell over /idd-all — sub-skill spawns (sister bug / follow-up finding / tangential / sister concern) detected via spawn manifest, chain-eligible enqueued automatically.

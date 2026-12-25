@@ -338,7 +338,7 @@ assert_grep "idd-all-chain: calls the helper" "check-existing-work.sh" "$(sectio
 assert_true "idd-implement: the check precedes tree-lock" 'before "$(line "$IMPL" "### Step 0.37: Existing-work check")" "$(line "$IMPL" "### Step 0.4: Tree-lock")"'
 assert_true "idd-implement: the check follows the actionability gate" 'before "$(line "$IMPL" "### Step 0.35")" "$(line "$IMPL" "### Step 0.37")"'
 assert_grep "idd-implement: honours --existing-work-checked" '--existing-work-checked' "$(section "$IMPL" "### Step 0.37" "### Step 0.4: Tree-lock")"
-assert_grep "idd-implement: the flag is in the argument hint" '[--existing-work-checked]' "$(sed -n '9p' "$IMPL")"
+assert_grep "idd-implement: the flag is in the argument hint" '[--existing-work-checked]' "$(grep -m1 '^argument-hint:' "$IMPL")"
 DSEC="$(section "$DIAG" "### Step 1.6: Existing work" "### Step 2: ")"
 assert_grep "idd-diagnose: calls the helper" "check-existing-work.sh" "$DSEC"
 assert_grep "idd-diagnose: says it never stops" "絕不停止" "$DSEC"

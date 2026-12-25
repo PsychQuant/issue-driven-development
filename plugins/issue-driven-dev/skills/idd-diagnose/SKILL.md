@@ -1,5 +1,6 @@
 ---
 name: idd-diagnose
+user-invocable: false
 description: |
   對照 GitHub Issue 找 root cause（bug）或分析需求（feature/refactor）。
   輸出 diagnosis report：原因、影響範圍、修復/實作策略。
@@ -958,7 +959,7 @@ Step 4 確認 / routing 完成後**立刻**執行，更新 issue body 的 `Curre
 Skill(skill="issue-driven-dev:idd-update", args="#NNN")
 ```
 
-或等價手動執行 `/idd-update #NNN`。
+由本 skill 自己呼叫，不要叫使用者去跑（#457）。
 
 **為何強制**：diagnosis comment 已 post 到 issue，但 body 的 Current Status phase 還停留在 `created`。沒做 Step 5 會導致：
 

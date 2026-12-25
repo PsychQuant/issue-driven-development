@@ -1,5 +1,6 @@
 ---
 name: idd-implement
+user-invocable: false
 description: |
   按照 diagnosis 的策略實作，嚴格控制 scope。
   只改 issue 要求的東西，每個 commit 引用 #NNN。
