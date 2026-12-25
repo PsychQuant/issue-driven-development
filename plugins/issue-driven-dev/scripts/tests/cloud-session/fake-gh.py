@@ -3,7 +3,8 @@
 goes through GraphQL — every porcelain command, `gh api graphql` — or the search API gets GitHub's 403. Each refused call
 is a line `REJECT <arguments>` in $CLOUD_GH/calls.log, so a call on the path that was not ported fails the suite.
 
-State, $CLOUD_GH/state.json: {"repo": {…}, "repos": {"a/b": {…}}, "issues": {"7": {…}}, "comments": {"7": […]}, "pulls": […]} in REST shapes.
+State, $CLOUD_GH/state.json: {"repo": {…}, "repos": {"a/b": {…}}, "issues": {"7": {…}}, "comments": {"7": […]}, "pulls": […],
+"timeline": {"7": […]}, "renamed": {"old/name": "o/r"}} in REST shapes; a GET under an old name is redirected, as GitHub does it.
 $CLOUD_GH/fail holds one path per line; a GET of such a path answers 404 with GitHub's JSON error on stdout, as `gh api`
 prints it. Writes change the state. Nothing here reaches a network.
 """
@@ -107,6 +108,8 @@ def page(items):
 
 
 parts = path.split("/")
+if method == "GET" and "/".join(parts[1:3]) in state.get("renamed", {}):   # #959
+    parts[1:3] = state["renamed"]["/".join(parts[1:3])].split("/")
 now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 86400))   # after the run's start, however slow the machine
 if path.startswith(("users/", "orgs/")) or path == "repos/o/r/collaborators":   # REST, and refused by the session's proxy (#958)
     reject("gh: Access to this GitHub API path is not permitted through this proxy. (HTTP 403)")
@@ -152,6 +155,8 @@ if rest[0] == "issues" and len(rest) == 3 and rest[2] == "comments":
     out(page(comments))
 if rest[0] == "issues" and len(rest) == 3 and rest[2] == "events":
     out([])
+if rest[0] == "issues" and len(rest) == 3 and rest[2] == "timeline":   # #959
+    out(page(state.get("timeline", {}).get(rest[1], [])))
 if rest[0] == "labels" and len(rest) == 2 and rest[1] in ("bug", "enhancement"):
     out({"name": rest[1]})
 if rest[0] == "pulls" and len(rest) == 1:

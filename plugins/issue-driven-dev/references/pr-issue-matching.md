@@ -85,11 +85,13 @@ REF_RE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-ref.py" "$NUMBER") || e
 git log --oneline -E --grep="$REF_RE"
 ```
 
-`--then " scope"` 讓一段文字接在號碼後面（`#N scope`）。呼叫點：`idd-update` Step 3、`idd-close` Step 1 與 Step 1.6（含 `scripts/close-final-state.py`，它以 `-E` 讀 pattern）、`idd-issue` Step 4.8、`idd-verify` Step 0.5、`idd-all-chain` 的報告、`idd-report`、`idd-reorganize`，以及 `scripts/marketplace-members.py`（縮小發布候選，直接 import 模組）。`idd-verify` Step 0.7 比對的是已經抽出的 `#N` 清單，用整行比對（`grep -qx`）。`scripts/tests/commit-issue-ref` 檢查以上各點。
+`--then " scope"` 讓一段文字接在號碼後面（`#N scope`）。呼叫點：`idd-update` Step 3、`idd-close` Step 1 與 Step 1.6（含 `scripts/close-final-state.py`，它以 `-E` 讀 pattern）、`idd-issue` Step 4.8、`idd-verify` Step 0.5、`idd-all-chain` 的報告、`idd-report`、`idd-reorganize` Step 2（由 `scripts/reorganize-downstream.py` 呼叫，#959），以及 `scripts/marketplace-members.py`（縮小發布候選，直接 import 模組）。`idd-verify` Step 0.7 比對的是已經抽出的 `#N` 清單，用整行比對（`grep -qx`）。`scripts/tests/commit-issue-ref` 檢查以上各點。
 
-## 為什麼不用 GraphQL 的 `CrossReferencedEvent`
+## 為什麼不用 GitHub 記下的引用（timeline 的 `cross-referenced`）
 
-那是最接近權威的來源，但語意不完全一致（它包含任何 cross-reference，不限於「這個 PR 要修這個 issue」），且需要 GraphQL 分頁。**本契約是務實解，不是權威解** —— 這一點要留在實作註解裡，免得後人以為問題已從根解決。
+那是最接近權威的來源，但語意不完全一致：它包含任何 cross-reference，不限於「這個 PR 要修這個 issue」。GraphQL 裡叫 `CrossReferencedEvent`；REST 是 `GET repos/R/issues/N/timeline`，雲端 session 也讀得到。**本契約是務實解，不是權威解** —— 這一點要留在實作註解裡，免得後人以為問題已從根解決。
+
+**唯一的例外是 `idd-reorganize` Step 2（#959）**，不得類推到其他呼叫點：它要的正是「任何引用這張 issue 的東西」，不是「在處理這張 issue 的 PR」，所以 `scripts/reorganize-downstream.py` 讀 timeline，不做文字搜尋。2026-12-25 在這個 repo 用 50 張 issue 與正文、留言逐一比對過：沒有漏掉引用，事後編輯進去的也有；後來被編輯掉的仍會列出來。寫在反引號或程式碼區塊裡的號碼不算引用，登入的帳號看不到的 repo 不會出現，用 Development 欄手動連結的只有 `connected` 事件、沒有說是哪一個。
 
 ## PR 開在另一個 repo 時：只認完整寫法（#813、#816、#817）
 

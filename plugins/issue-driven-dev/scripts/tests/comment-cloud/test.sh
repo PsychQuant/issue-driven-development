@@ -116,7 +116,7 @@ hold show-first; prep; assert_eq "a show-first hold: goes on" 0 "$RC"; assert_gr
 prep x/other; assert_eq "a repository that is not attached: stopped" 1 "$RC"; assert_grep "… with the hint to attach it" "attach the repository" "$OUT"
 for who in "" 0 true; do WHO="$who" prep; assert_eq "attended='$who': not stopped here (#918)" 0 "$RC"; assert_grep "… and told that no answer is a no" "A question nobody answers is a no" "$OUT"; done
 REMOTE="" prep x/other; assert_eq "not a cloud session: silent, exit 0" "0|" "$RC|$OUT"
-prep o/r idd-close; assert_eq "--for takes the two skills only" 2 "$RC"
+prep o/r idd-close; assert_eq "--for takes a closed list of skills" 2 "$RC"
 # a file of the plugin is missing: "not a function" must not read as "not a cloud session" and end as ready
 mkdir -p "$W/nolib/lib"; cp "$PREP" "$PLUGIN/scripts/cloud-close-prep.sh" "$W/nolib/"; cp "$PLUGIN/scripts/lib/cloud-post.sh" "$W/nolib/lib/"
 for f in cloud-post-prep cloud-close-prep; do
