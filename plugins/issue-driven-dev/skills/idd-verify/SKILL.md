@@ -217,7 +217,7 @@ CP_DEFAULTS="$(printf '%s' "$CP" | jq -r '.dir')/references/defaults.json"
 若 [ "$(printf '%s' "$CP" | jq -r '.status')" != ok ] 或 [ ! -f "$CP_DEFAULTS" ]:
     abort（fail-fast，無 soft fallback —— 靜默跑錯 model 比失敗糟，#205 判準）:
     "✗ codex-pro governance unavailable（$CP 的 reason；它是 ok 時就是 defaults.json 缺檔）"
-    "  Install (one step): claude plugin install codex-pro@codex-pro"
+    "  Install (one step): claude plugin marketplace add PsychQuant/codex-pro && claude plugin install codex-pro@codex-pro"
 # 解析（per contract §2：defaults.json 起底 → ~/.codex-pro/profile.yaml → ./.codex-pro/profile.yaml，per-field 高層蓋低層）：
 CODEX_MODEL / CODEX_EFFORT / CODEX_MAX_TIME ← python3 讀 $CP_DEFAULTS 起底，再逐層疊 profile.yaml 同名欄位（扁平 YAML regex parse，同 codex-pro 慣例、不依賴 PyYAML）
 # （Tier 2 manual fan-out 消費 $PAI_CODEX_CALL 與治理三值；pai 連 cache 都缺席時 codex leg 無 executable →
@@ -752,7 +752,7 @@ PAI_ENGINE="${PAI_DIR}/workflows/ensemble-workflow.js"
 否則:
     印 fail-fast 安裝指引（#219 — vendored fork 已刪除，per deep-integration-over-hardcode「不留平行複本」；成熟條件見 #207 Residue 對照）:
       "⚠ canonical pai-ensemble unavailable（$PAI_WHY（缺席、過舊、宣告的目錄讀不到版本） / workflows/ensemble-workflow.js 缺檔 / workflow primitive 不可用 / 引擎複製不了或 Workflow 拒絕那個 scriptPath（#472）——印出是哪一項，不籠統）"
-      "  Install (one step): claude plugin install parallel-ai-agents@psychquant-claude-plugins"
+      "  Install (one step): claude plugin marketplace add PsychQuant/parallel-ai-agents && claude plugin install parallel-ai-agents@parallel-ai-agents"
       "  Falling back to manual fan-out（品質等價：同 4 lens + DA + Codex，較慢）"
     findings = Step 2 manual fan-out
     BACKEND_DESC="manual fan-out (4 lens Agents + sequenced DA, model: ${AGENT_MODEL}) + Codex (gpt-5.x, run_in_background)"
