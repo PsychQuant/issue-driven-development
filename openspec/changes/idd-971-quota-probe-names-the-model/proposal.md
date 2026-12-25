@@ -7,12 +7,14 @@
 ## What Changes
 
 - 契約的解析寫成一個函式（`scripts/lib/codexprofile.py`）。`close-stage.py init` 與 `verify-round.py probe` 的探測都用它。
-- 新的 `verify-round.py codex-profile` 印出 `model`、`effort`、`max_time`。`idd-verify` 改用它，不再自己解析。
-- 解析不到 model 時照樣問一次、不指名，印出的那一行先寫明原因。
+- 新的 `verify-round.py codex-profile` 印出 `model`、`effort`、`max_time`，並說每個值來自哪一層；報告的 Engine 行寫明那一席的 model 與 effort，以及是不是專案的檔案設的。`idd-verify` 改用它，不再自己解析。
+- 解析不到 model 時照樣問一次、不指名，印出的那一行先寫明原因。指了名而分不清時，那一行先寫 model 與來自哪一層。
+- 不讀的 YAML 寫法、超過 3600 秒的 `max_time` 都拒絕，不退回下面那一層。
 - `/idd-all-chain` 的那一次探測寫明指令。
 
 ## Non-Goals
 
+- 不改哪一層蓋過哪一層；專案裡進了 git 的檔案要不要算，留給維護者決定。
 - 不改探測的三種答案、結束碼與時限。
 - 不改額度用完時 run 怎麼走（#629、#882）。
 
