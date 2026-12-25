@@ -2,7 +2,7 @@
 # cloud-post.sh — make a Claude Code cloud session ready to post, for every skill that does it itself (#779, #958).
 #
 # Source it; it defines two functions. scripts/cloud-close-prep.sh (/idd-close) and scripts/cloud-post-prep.sh
-# (/idd-comment, /idd-edit) call them; each says in its own words what was stopped.
+# (/idd-comment, /idd-edit, /idd-reorganize) call them; each says in its own words what was stopped.
 #
 #   idd_cloud_post_ready REPO [first]   exit 0 when a text can be posted to REPO from here. Exit 1 when not: the reason is
 #                                       in $IDD_CLOUD_STOP, nothing was posted, and no check was skipped. In this order:

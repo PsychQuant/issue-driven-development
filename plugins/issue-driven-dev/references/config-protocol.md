@@ -820,7 +820,6 @@ The steps that search, and take the current name first. This list is closed — 
 | `idd-find` Step 2 (and `idd-ask`, which uses it) | issues matching the query |
 | `idd-list` Step 2 | the issue list, sorted on the server |
 | `idd-list` Step 2.7 and [`discussions-intake.md`](discussions-intake.md) dedup | an issue that already cites a Discussion |
-| `idd-reorganize` Step 2 | pull requests and issues that cite the issue |
 | `idd-close` Step 1.55 | the merged pull request of the issue |
 | `idd-report` | merged pull requests of an issue |
 | `idd-report` Step 6 | a Discussion that already holds the report (the name is inside the query, `repo:<name>`) |

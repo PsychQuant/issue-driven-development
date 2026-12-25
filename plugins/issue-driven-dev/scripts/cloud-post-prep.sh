@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# cloud-post-prep.sh — make a Claude Code cloud session ready for /idd-comment and /idd-edit (#958).
+# cloud-post-prep.sh — make a Claude Code cloud session ready for /idd-comment, /idd-edit (#958) and /idd-reorganize (#959).
 #
-# Usage: cloud-post-prep.sh --repo OWNER/REPO --for idd-comment|idd-edit
+# Usage: cloud-post-prep.sh --repo OWNER/REPO --for idd-comment|idd-edit|idd-reorganize
 #
 # Outside a cloud session it prints nothing and exits 0. In a cloud session it does what lib/cloud-post.sh lists
 # (security hold, the repository, the packages of the comment check), says what a show-first hold asks for, and ends
@@ -11,7 +11,7 @@
 # A session nobody attends is not stopped here: whether to go on without a person is #918. It is told that a question
 # nobody answers is a no; idd-edit-helper.py refuses the edits that need one, and gh-egress.sh what a person must see first.
 #
-# /idd-comment runs it in Step 0.3, and the reopen of /idd-close before it reopens; the `run-start` of idd-edit-helper.py runs it itself.
+# /idd-comment and /idd-reorganize run it in Step 0.3, and the reopen of /idd-close before it reopens; the `run-start` of idd-edit-helper.py runs it itself.
 # Exit: 0 ready (or not a cloud session) · 1 stopped; the last line is `<skill> stopped: <reason>` · 2 usage,
 #   or a file of the plugin is missing.
 set -u
@@ -26,7 +26,7 @@ while [ $# -gt 0 ]; do
     *) echo "cloud-post-prep: unknown argument '$1'" >&2; exit 2 ;;
   esac
 done
-case "$SKILL" in idd-comment|idd-edit) ;; *) echo "cloud-post-prep: --for is idd-comment or idd-edit" >&2; exit 2 ;; esac
+case "$SKILL" in idd-comment|idd-edit|idd-reorganize) ;; *) echo "cloud-post-prep: --for is idd-comment, idd-edit or idd-reorganize" >&2; exit 2 ;; esac
 
 idd_is_cloud_session || exit 0
 stop() { echo "$SKILL stopped: $1. Nothing was posted or changed."; exit 1; }

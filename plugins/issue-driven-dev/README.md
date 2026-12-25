@@ -43,8 +43,9 @@ this:
   sub-skills still ask their questions.
 - **Verify is Claude-only** and the report says that the Codex leg did not run.
 - **Refused, with the reason:** `/idd-all` without an issue, `--in-chain`, `idd-find`, `idd-ask`, `idd-report` and
-  `idd-discuss`. `idd-close` stops when nobody attends the session. `idd-list` and `idd-config` work. `idd-reorganize` is
-  not ported.
+  `idd-discuss`. `idd-close` stops when nobody attends the session. `idd-list` and `idd-config` work.
+- **`/idd-reorganize` runs as typed (#959).** It names each source it could not read and stops to ask, instead of taking
+  it for empty.
 - **`/idd-comment` and `/idd-edit` run as typed (#958).** The packages of the comment check are installed when they are
   missing. An `@` name is checked against the people an issue can be assigned to, files are listed instead of uploaded,
   and the archive of a correction is gone with the container: the text from before is then in GitHub's edit history.

@@ -7,7 +7,8 @@ there (#416, capability `cloud-session-runtime`).
 
 Each in-scope `SKILL.md` carries one runtime note that points here. `idd-all`'s own bash blocks, the contract of
 `references/spec-wrapper.md`, the blocks of `idd-comment` and `idd-edit` (see
-[their section](#idd-comment-and-idd-edit)) and every script are written in REST already. The blocks of `idd-close` and
+[their section](#idd-comment-and-idd-edit)), those of `idd-reorganize` (see [its section](#idd-reorganize)) and every script
+are written in REST already. The blocks of `idd-close` and
 `idd-config` source `scripts/lib/cloud-gh.sh`, which answers their porcelain over REST (see [`idd-close`](#idd-close) and
 [`idd-config`](#idd-config)): run them as written. In
 the other in-scope skills the agent applies the mapping below wherever the skill shows `gh` porcelain.
@@ -31,8 +32,9 @@ forever. Never infer a cloud session from a GitHub error.
 |---|---|
 | `gh api repos/{owner}/{repo}/…` (REST) for repositories attached to the session | GitHub GraphQL, so every `gh issue …`, `gh pr …`, `gh label list` and `gh repo view` (HTTP 403 `GitHub GraphQL is not available from Claude Code sessions; use the REST API`) |
 | `curl` of a file in a release of a public repository, and of `raw.githubusercontent.com`, for repositories not attached too (#896) | `gh release download` (HTTP 403, GraphQL) |
+| `gh api -X GET search/issues` (seen in one session on 2026-12-25, #959): the query has to hold `is:issue` or `is:pull-request`, else HTTP 422. Nothing here relies on it | `gh search issues`, and `--search` of `gh issue list` and `gh pr list` (HTTP 403, GraphQL) |
 | `gh api user` | `gh auth status` (the session's `GH_TOKEN` is a placeholder; the proxy injects the credential) |
-| `git fetch`, and `git push` of a branch, for attached repositories | pushing a tag, `gh api search/…`, and repositories not attached to the session (HTTP 403 `GitHub access to this repository is not enabled for this session`) |
+| `git fetch`, and `git push` of a branch, for attached repositories | pushing a tag, and repositories not attached to the session (HTTP 403 `GitHub access to this repository is not enabled for this session`) |
 
 ## Porcelain to REST
 
@@ -46,7 +48,7 @@ its exit code, never by its output.
 |---|---|
 | `gh issue view N --repo R --json F` | `gh-rest.sh issue-view N --repo R --json F` — fields `number,title,state,body,url,createdAt,updatedAt,closedAt,author,labels,assignees,milestone,comments,id`; `comments` is every comment, not the oldest 100; a pull request is refused, unless `--allow-pr` is given. `gh` has no `repository` field; the repository an issue is in: `gh api repos/R/issues/N --jq '.repository_url \| sub("^.*/repos/"; "")'` |
 | `gh issue list --repo R --state S --label L --limit K --json F` | `gh-rest.sh issue-list --repo R --state S --label L --limit K --json F` — the same fields; pull requests are left out; `comments` costs one call per issue |
-| `gh issue list … --search "sort:updated-desc"` (`idd-list`) | `gh-rest.sh issue-list … --sort updated` (GitHub sorts before the limit cuts, #299); `--search "closed:>=DATE"` is `--closed-since DATE`. Any other `--search` needs the search API: unsupported, say so |
+| `gh issue list … --search "sort:updated-desc"` (`idd-list`) | `gh-rest.sh issue-list … --sort updated` (GitHub sorts before the limit cuts, #299); `--search "closed:>=DATE"` is `--closed-since DATE`. Any other `--search` is GraphQL: unsupported, say so |
 | `gh issue create …` | `gh-egress.sh create …` with the same arguments |
 | `gh issue comment N …` | `gh-egress.sh comment N …` |
 | `gh issue edit N …` | `gh-egress.sh edit N …` |
@@ -170,7 +172,7 @@ is a call of its own, made by a person after the pull request is merged.
 
 Both are typed as in a local session and need no preparation (#958).
 
-- **`scripts/cloud-post-prep.sh` runs first**: Step 0.3 of `idd-comment` calls it, and so does `run-start` of
+- **`scripts/cloud-post-prep.sh` runs first**: Step 0.3 of `idd-comment` (and of `idd-reorganize`, #959) calls it, and so does `run-start` of
   `idd-edit-helper.py` and, before it reopens the issue, the reopen of `idd-close`. It stops when the session has a `security` hold, the repository cannot be read, or the packages
   of `scripts/requirements-egress.txt` are missing and cannot be installed (`scripts/lib/cloud-post.sh`, shared with
   `idd-close`). For a comment any `python3` on `PATH` may have them, as `gh-egress.sh` looks (#580); for an edit the first
@@ -191,6 +193,26 @@ Both are typed as in a local session and need no preparation (#958).
   `gh-egress.sh`, as every other post of the session. Whether to wait for an answer is #918.
 - **Gone with the container**: the archive and the backups of `idd-edit`, and the Spectra bookmark of `idd-comment`.
 - **Another GitHub account** cannot be switched to here: its comments are corrected from a local session.
+
+## `idd-reorganize`
+
+Typed as in a local session (#959). It works in a session a person attends; without one it goes as far as nothing has to be
+asked.
+
+- **One command lists what was built on the issue, in both places**: `scripts/reorganize-downstream.py list`. The issues and
+  pull requests that refer to it come from the timeline (`GET repos/R/issues/N/timeline`, `cross-referenced`), not from a
+  search; its sub-issues, its parent and what it blocks or is blocked by come from REST as well.
+- **Before it reads commits it completes the clone** with `cloud-close-prep.sh history`, and reads the default branch as
+  origin has it now (`tip`) and every branch origin has: work can stand on `idd/cluster-*` or on any other name. The commits
+  are fetched, nothing is checked out and no branch is made. A commit that the timeline names (`referenced`) and that is on
+  none of them is listed too.
+- **Not seen is not "none".** Each of the five sources (`comments`, `references`, `commits`, `branches`, `changes`) says how
+  many items were read, or `NOT READ` with the reason, a clone of another repository included; then the command exits 3 and
+  Step 2 stops to ask. Step 4 runs `reorganize-downstream.py check` before it posts: each source that was not read needs its
+  line in the comment (`check` prints the missing ones), and in a session nobody attends such a list is never posted from.
+- **The Re-baseline comment leaves through `gh-egress.sh`**, after `cloud-post-prep.sh`; `--shown` works as for a comment.
+  The corrections go through `/idd-edit` and `/idd-comment`, one question each; when nobody attends they are listed only.
+- **Closing a pull request** that was ruled invalid is left to the person: `gh pr close` is GraphQL.
 
 ## `idd-config`
 
@@ -230,7 +252,7 @@ These stop and say why. Run them from a local session.
 
 | Surface | Why | What the user sees |
 |---|---|---|
-| `idd-find`, `idd-ask` | GitHub's search API is blocked | the skill stops at its runtime note |
+| `idd-find`, `idd-ask` | they search with `gh issue list --search` and GraphQL, both blocked; whether the REST search can take their place was not examined | the skill stops at its runtime note |
 | `idd-report`, `idd-discuss` | Discussions exist only in GraphQL | the runtime note; `discussions_api.py` refuses before any request |
 | `/idd-all` without an issue, `/idd-all rest` | reads the issues through GraphQL, merges and closes | `rest-queue.py args` answers `refuse` with the reason; its other subcommands exit 3 with it |
 | `/idd-all … --in-chain`, `idd-all-chain` | commits are not pushed and are lost | refused at Step 0.1 |
@@ -239,7 +261,6 @@ These stop and say why. Run them from a local session.
 | `--target` or a group issue in a repository that is not attached | the session is bound to its repositories | `hint: this cloud session cannot reach R; attach the repository …` |
 | the tags `idd-N-baseline` and `idd-N-verified` | the proxy refuses tag pushes | the graceful-skip warning of the step |
 | `idd-close` in a session nobody attends | a closing summary cannot be called back, and its warnings need a person | `Close stopped: Step 0 — nobody attends this cloud session …` |
-| `idd-reorganize` | not ported: outside the `/idd-all` path | their porcelain fails with GitHub's 403; what they send through `gh-egress.sh` works |
 | uploads of attachments (`attach-upload.py`) | `gh release view` is GraphQL (#958) | the files are listed with size and SHA-256 under "Attachments not uploaded", with the reason |
 | attachments (`process-attachments.sh download`) | it authenticates with `gh auth token`, a placeholder there | not verified, for a public repository either: a release file downloads there without a token (#896), but the script sends the placeholder along. A failed download is recorded in the manifest and reported |
 
@@ -255,6 +276,11 @@ There is `sha256sum` and no `swift`, and `~/.cache` can be written to. So `scrip
 GitHub release with `curl`, and there is no second source.
 Checked on 2026-12-25 (#958): `repos/R/assignees` answers, `repos/R/collaborators`, `orgs/O/members`, `users/LOGIN` and
 `gh release view` give 403.
+
+Checked on 2026-12-25 (#959): the timeline of 50 issues of one repository against the text of all its issues, pull requests
+and comments; no reference was missing, those edited in later included. The list itself in such a session, from a new clone of
+depth 1, for three issues: every source was read, the branch of a cluster and commits of deleted branches among them. `gh api -X GET search/issues` answers, `gh search
+issues` gives 403.
 
 Checked on 2026-12-25 (#960): the bash blocks of `idd-config` in such a session, against an attached repository, one that is
 not attached, and an `origin` set to a proxy address by hand. No session with a proxy address of its own was at hand, and
