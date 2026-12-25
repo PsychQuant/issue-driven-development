@@ -32,6 +32,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `run-all-tests.sh` runs only those suites, and CI does so on every pull request. The new target `IDDSystem` has what
   the next programs need: another program with a limit, files, paths and JSON as in Python, and the rule for comment
   authors. Change `idd-744-spec-change-swift`.
+- **The Implementation Plan says where the direction was decided, so plan mode no longer collides with "brainstorm first"
+  (#443).** superpowers asks for a brainstorm before plan mode unless there has been one, and every `/idd-plan` enters
+  plan mode. The plan now has one line before that: `Brainstorm: 方向已在 Diagnosis 定案（<link>）` or
+  `Brainstorm: 不需要（<reason>）`. With the direction still open, `idd-plan` posts no plan and sends you back to
+  `/idd-diagnose`, before it asks about an open change (#497); a run of `/idd-all` ends there. No superpowers skill is called while planning, as before (#111). Change `idd-443-plan-brainstorm-line`.
+
+### Changed
+
+- **`/idd-plan` asks before it goes on with a change that an interrupted run left behind (#497).** It used to put the
+  name of that change into the plan, and `idd-implement` applied it after the approval, although nobody had seen its
+  proposal and its spec delta. `idd-plan` now stops and asks: discard it and propose anew after the approval, or post its
+  proposal, spec delta and tasks on the issue first, so that approving the plan approves them too. No answer changes
+  nothing. A discarded change is kept in the git directory of the repository, when it was committed its removal is a
+  commit of its own, and its name is not used again; `idd-clone.py cleanup` keeps a clone that holds one. While
+  another live session holds the tree lock it asks nothing and ends as Aborted: the change may be the one that session
+  is implementing. When a run ends before it posted a plan and an earlier approved one still names the open change, it
+  says that `/idd-implement` would apply it. The new `scripts/leftover-change.py` shows and discards.
+  `idd-tree-lock.sh mine` says whether the lock is the caller's own, so that a run which ends early gives back what it
+  took and nothing else. Change `idd-497-open-change-choice`.
 
 ### Fixed
 
@@ -60,6 +79,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   now "cannot tell", as for every probe without an answer in time, and a call that cannot be ended is waited for five more
   seconds at most. A folder of the probe that cannot be removed is no error either; it is left. Changes
   `idd-877-codexprobe-killpg`, `idd-877-fix1` and `idd-877-fix2`.
+- **The spec contract says how to read `missing` of `spectra coverage` (#899).** With a marked test for every Example,
+  `spectra coverage` still lists each Scenario itself, an entry whose `example` is `null`. `references/spec-wrapper.md`
+  now says that this is expected and needs no marker, that an entry with the name of an Example is one without the
+  marker, and that the link check decides. Change `idd-899-coverage-scenario-entry`.
+- **The spec contract says what to do when an archive is done again after `git reset` (#902).** The snapshot of the
+  archive that was undone is ignored by git and stays, so `spectra archive` stopped with "Archive recovery snapshot
+  already exists" and a run without a person ended there. Step 5 now has a block that moves the snapshot aside, without
+  deleting it, when the change is back under `changes/`, is not in the archive and the main specs are those of HEAD;
+  otherwise it stops and says why. Change `idd-902-archive-again`.
+- **`idd-implement` says how a Spectra skill is run when the session does not have it (#560).** The spec contract has
+  the rule since #613, #648 and #513: follow the text that Spectra's command prints, in the clone the run works in. The
+  two calls that `idd-implement` writes itself (propose and apply) did not name it, so a session without those skills
+  could still end at `Unknown skill`. No new skill and no wrapper. Change `idd-560-implement-names-the-rule`.
+- **On Linux the tree lock no longer depends on the wall clock to tell a live holder from a reused pid (#612).** The
+  start time that `ps` prints there is computed from the boot time, which may move when the clock is stepped; the lock of a
+  live session could then be taken for a stale one. Where `/proc/<pid>/stat` can be read, the lock now records its field
+  22 with the boot it counts from, `start=proc:<boot id>:<ticks>`; macOS goes on with `ps`. A value is compared only with the same source; an unknown one is
+  left to the pid, as before. `pid_start=` stays empty beside the new line, so an earlier version of the plugin on the
+  same machine goes by the pid and takes no live lock. Change `idd-612-proc-start-time`.
 
 ## [7.1.0] - 2026-12-23
 

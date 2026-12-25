@@ -56,15 +56,17 @@ read, keeps it):
      under .claude/: .claude/worktrees is empty, and .claude/.idd holds nothing but this closed list, because
      everything else IDD keeps there (the correction archive of /idd-edit --correct, attachments, run state, logs)
      exists only in that folder: local.json with the same bytes as the main folder's own, tree-lock*,
-     verify-engine/ (made again by verify-round.py engine-copy), and state/idd-ci-gate-<full commit id>.json;
+     verify-engine/ (made again by verify-round.py engine-copy), and state/idd-ci-gate-<full commit id>.json. The
+     folder idd-discarded-changes of its git directory is absent or empty: leftover-change.py keeps a change there
+     that idd-plan discarded (#497);
   5. a fetch of origin's branches and tags into refs/idd-clone-cleanup/<run>/ only (no prune, no tags, no
      remote-tracking refspec: no ref the clone had is pruned, moved or overwritten, whatever fetch.prune and
      fetch.pruneTags say) and `git ls-remote origin` both work, and every ref of the clone other than origin's
      remote-tracking refs is on origin: a ref of origin that is on this machine reaches it, or origin has a ref that
      names exactly that commit (GitHub keeps `refs/pull/<n>/head` after a squash merge deletes the branch). The
      namespace is removed again;
-  6. read again after 5, HEAD, the refs and the stash, the index, git status and what is under .claude/.idd and
-     .claude/worktrees are what they were before 3: anything else keeps the folder ("it changed while it was
+  6. read again after 5, HEAD, the refs and the stash, the index, git status and what is under .claude/.idd,
+     .claude/worktrees and that folder of the git directory are what they were before 3: anything else keeps the folder ("it changed while it was
      checked").
 Not looked at: commits that only the reflog reaches (after a reset or an amend).
 
@@ -89,6 +91,7 @@ import workdirs  # noqa: E402
 import configcopy  # noqa: E402
 import mainworktree  # noqa: E402
 WORKTREES = (".claude", "worktrees")
+DISCARDED = (".git", "idd-discarded-changes")   # where leftover-change.py keeps a change that was discarded (#497)
 MARK_NAME = "idd-clone-mark"   # in the git directory of the clone: the issue and the main folder it was made for
 CARRIED = ("user.name", "user.email")
 CONFIG_PARTS = configcopy.configsource.CONFIG_PARTS
@@ -402,6 +405,14 @@ def local_reasons(dest, root, top):
         why.append("git status could not be read" + (f" ({row['error']})" if row["error"] else ""))
     elif row["tracked"] or row["untracked"]:
         why.append(f"{row['tracked']} uncommitted change(s) and {row['untracked']} untracked file(s)")
+    kept, shown = os.path.join(dest, *DISCARDED), "/".join(DISCARDED)
+    try:
+        names = sorted(os.listdir(kept)) if os.path.lexists(kept) else []
+    except OSError as exc:
+        why.append(f"{shown} could not be read ({exc.strerror})")
+    else:
+        if names:
+            why.append(f"{', '.join(names)} in {shown} exists only in the clone (a change that idd-plan discarded)")
     return why + idd_reasons(dest, top)
 
 
@@ -464,8 +475,8 @@ def same_bytes(a, b):
 
 def fingerprint(dest, skip_prefix):
     """What cleanup checked, read again before the delete: HEAD, every ref and the stash, the index, the work tree as
-    git status shows it, and the names, sizes and times of what is under .claude/.idd and .claude/worktrees. The lock
-    files and the refs of this run's own fetch are left out."""
+    git status shows it, and the names, sizes and times of what is under .claude/.idd, .claude/worktrees and the folder
+    of the discarded changes. The lock files and the refs of this run's own fetch are left out."""
     parts = []
     for args in (("symbolic-ref", "--quiet", "HEAD"), ("rev-parse", "--quiet", "--verify", "HEAD"),
                  ("for-each-ref", "--format=%(objectname) %(refname)"), ("stash", "list"), ("ls-files", "--stage", "-z"),
@@ -474,7 +485,7 @@ def fingerprint(dest, skip_prefix):
         if args[0] == "for-each-ref":
             out = "\n".join(l for l in out.splitlines() if not l.split(" ", 1)[-1].startswith(skip_prefix))
         parts.append((args[0], rc, out))
-    for sub in ((".claude", ".idd"), WORKTREES):
+    for sub in ((".claude", ".idd"), WORKTREES, DISCARDED):
         base = os.path.join(dest, *sub)
         for here, dirs, files in os.walk(base):
             dirs.sort()
@@ -585,7 +596,7 @@ def cleanup(n, root):
         # the remote queries take time: what was checked is read again, and any difference keeps the clone
         if not why and fingerprint(dest, ns) != before:
             why = ["it changed while it was checked (HEAD, a ref, the stash, the index, the work tree or what is "
-                   "under .claude/.idd): a session may be working in it"]
+                   "under .claude/.idd or .git/idd-discarded-changes): a session may be working in it"]
         if why:
             return keep(n, dest, why)
         return remove(n, top, parent, dest)   # the lock goes with the folder

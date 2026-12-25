@@ -367,7 +367,7 @@ IDD pipeline stage 對照 superpowers counterpart。**pre-implementation staging
 | `idd-issue`（問題框定）| （無 — issue framing 是 IDD 入口）| well-documented issue |
 | `idd-diagnose`（bug RCA）| `superpowers:systematic-debugging` | RCA 執行框架（delegate，#209）|
 | pre-implementation staging（brainstorm）| `superpowers:brainstorming` | design-heavy issue 的**非綁定 hand-off pointer**（idd-issue summary step + idd-diagnose 印出；使用者自選是否跟進，IDD 自身不 invoke）|
-| written plan | `superpowers:writing-plans` | 同上 staging；IDD 的 `idd-plan` 是 approval-gate 版、不 delegate |
+| written plan | `superpowers:writing-plans` | 同上 staging；IDD 的 `idd-plan` 是 approval-gate 版、不 delegate。Implementation Plan 有一行 `Brainstorm:`，寫明方向已在 Diagnosis 定案（附連結）或不需要（附理由），superpowers「進 plan mode 前先 brainstorm」的條件由這一行滿足（#443） |
 | `idd-implement`（TDD）| `superpowers:test-driven-development` | TDD 執行紀律（delegate，#209）|
 | `idd-verify` | **IDD 獨有 — 無 superpowers 對應** | 6-AI ensemble cross-verify |
 | `idd-close` | **IDD 獨有 — 無 superpowers 對應** | closing summary audit trail + two-tier gate |

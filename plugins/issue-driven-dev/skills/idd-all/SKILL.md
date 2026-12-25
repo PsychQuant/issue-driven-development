@@ -1358,7 +1358,7 @@ REST=$(git -C "$CWD" status --porcelain)
 >
 > PR path（只有雲端的 `(PR, attended)` 會走到，#416）時 args 再加 `--pr --pr-by-caller`，`/idd-plan` Step 6 原樣轉給 idd-implement：PR 只由 Phase 5 開。
 
-> **`/idd-plan` 或 `idd-implement` 沒做完就回來（#500）**：以下是封閉列舉，只有這兩種，不得依性質相似類推。(1) `/idd-plan` 回報 Aborted（人在 plan mode 拒絕）：這次 run 到此為止，不進 idd-implement、Phase 4、Phase 5；報告寫 plan 被中止，並附 `/idd-plan` 貼的說明留言。(2) `idd-implement` 印 `→ spec step 3: stop:`（開著的 change 沒有核准過的 plan 點名它，或清單讀不到）：run 停下，不 apply、不進 Phase 4。unattended 時那一行要的 `/idd-plan` 沒有人在場能核准，所以報告把這一張列為「需要人」並照抄那一行；rest mode 記在那一張，接著做下一張。
+> **`/idd-plan` 或 `idd-implement` 沒做完就回來（#500）**：以下是封閉列舉，只有這兩種，不得依性質相似類推。(1) `/idd-plan` 回報 Aborted，不論原因（人在 plan mode 拒絕；還沒貼 plan 就結束，例如方向未定 #443、開著的 change 沒有人選怎麼處理 #497）：這次 run 到此為止，不進 idd-implement、Phase 4、Phase 5；報告寫 plan 被中止與它印的原因（`→ idd-plan: Aborted:` 與 `⚠ idd-plan:` 的行照抄），有貼 `## Plan Aborted` 留言時附上那一則，沒有貼就不附。(2) `idd-implement` 印 `→ spec step 3: stop:`（開著的 change 沒有核准過的 plan 點名它，或清單讀不到）：run 停下，不 apply、不進 Phase 4。unattended 時那一行要的 `/idd-plan` 沒有人在場能核准，所以報告把這一張列為「需要人」並照抄那一行；rest mode 記在那一張，接著做下一張。
 >
 > **Plan tier under (direct-commit, attended)**: 路由到 **`/idd-plan`**,由它 `EnterPlanMode` 呈現 plan 給 user,user `ExitPlanMode` approve 後由 `/idd-plan` 自己 chain 到 `/idd-implement`。這是 attended mode 的設計目的之一。
 >
