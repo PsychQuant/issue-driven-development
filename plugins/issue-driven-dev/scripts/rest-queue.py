@@ -124,6 +124,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(HERE, "lib"))
+import branchname  # noqa: E402  which branch names are an issue's own, as the push asks it (#935)
 import intent  # noqa: E402  open clarity rows, the close stage's reading
 import openpr  # noqa: E402  which open pull request a rest run goes on with (#940), shared with the close stage
 import issuerefs  # noqa: E402  the one definition of "this text references issue N" (#368)
@@ -1221,7 +1222,7 @@ def sorted_out(st, prs, lst, me):
                         if declared else "it declares no issue (a line that starts with Refs and names one)"),
             (issuerefs.numbers(p["body"], issuerefs.COMMIT_REFS)[0] != declared,
              "its merge would close its issue by itself (a line that starts with Closes, Fixes or Resolves)"),
-            (not re.fullmatch(rf"idd/{n}(?:-[A-Za-z0-9._-]+)?", p["headRefName"]),   # as close-stage.py push takes it
+            (n is not None and not branchname.is_own(n, p["headRefName"]),   # as close-stage.py push takes it
              f"its branch {head} is not one of #{n} (idd/{n} or idd/{n}-…)"),
             (cls is None, f"#{n}, which it declares, is not an open issue"),
             # verified is no obstacle here: an issue stands there because its pull request was not merged

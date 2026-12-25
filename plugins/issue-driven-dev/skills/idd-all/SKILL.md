@@ -193,7 +193,7 @@ if [ "$(gh api "repos/$GITHUB_REPO" --jq .permissions.push 2>/dev/null)" = true 
 - 要合併進去的每一個 commit，GitHub 都說是這個帳號寫的、commit 的（在網頁上 commit 的由 GitHub 代為 commit，也算）。GitHub 認不出帳號的不算；雲端 session 的 commit 掛在 `claude` 這個帳號下，也不算。
 - 正文沒有把合併留給人。認的字句是封閉清單（`scripts/lib/openpr.py`）：帶 `--review`、雲端 session、`will not merge this PR`、`a person decides`、`ready to merge`；以 `Verify gate` 開頭的行，只認「接著會合併」與「還有 finding 要修、之後的 rest 可以接手」兩種，其他都留給人。用別的話寫的「先不要合併」認不出來：請改成 draft、加 label，或在 PR 上留言。
 - 標題沒有說先不要合併。認的字也是封閉清單（同一個檔）：`WIP`、`DNM`、`do not merge`、`don't merge` 出現在標題任何地方都算；`Draft`、`Hold` 只有當成標記時才算（寫在括號裡，或在開頭後面接冒號）。大小寫、全形標點不影響。
-- 正文以 `Refs` 宣告恰好一張 issue，沒有以 close 關鍵字開頭的行，branch 是那一張的 `idd/N` 或 `idd/N-…`。
+- 正文以 `Refs` 宣告恰好一張 issue，沒有以 close 關鍵字開頭的行，branch 是那一張的 `idd/N` 或 `idd/N-…`（只有 `idd/N-` 也算，#935）。
 - 那一張 issue 開著，類別是 `candidate` 或 `verified`（停在 verified 正是因為 PR 還沒合併）。
 - close stage 對人與意圖的檢查現在就會過：PR 上沒有人的 review 與留言，沒有別人的改動，issue 有受信任的 Diagnosis，前提還成立。bot 的 review 要求修改（而且沒有被撤銷）也留給人；bot 的其他 review 與留言不算。
 - PR 開了之後沒有人在 issue 上說過或改過什麼（最新的受信任 Diagnosis 比 PR 早時，從那則 Diagnosis 算起）。別人的留言、正文、標題、label 與狀態的改動都算；這個帳號自己的留言，不是 skill 會貼的那幾種就算，因為可能是人用同一個帳號寫的。

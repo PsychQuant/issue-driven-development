@@ -3133,6 +3133,7 @@ no-issue|5:diag=premise1|body="about #5"||it declares no issue
 closes|5:diag=premise1|body="Closes #5"||its merge would close its issue by itself
 other-branch|5:diag=premise1|headRefName="batch/x"||its branch batch/x is not one of #5
 odd-branch|5:diag=premise1|headRefName="idd/5-\$(x)"||is not one of #5
+branch-without-a-slug|5:diag=premise1|headRefName="idd/5-"|git -C "\$S/other" push -q origin idd/5-x:refs/heads/idd/5- :idd/5-x 2> /dev/null|-
 issue-closed|6:diag=premise1|||#5, which it declares, is not an open issue
 question|5:diag=premise1,html=body-two-rows|||is not to be run: waiting for a person
 meeting|5:diag=meeting|||is not to be run: meeting
