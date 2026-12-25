@@ -532,7 +532,8 @@ import json, sys, time
 cs = json.load(open(sys.argv[1]))
 t = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + int(sys.argv[4])))
 cs.append({"id": 70, "html_url": "u70", "user": {"login": sys.argv[2], "type": sys.argv[3]}, "author_association": "MEMBER",
-           "created_at": t, "updated_at": t, "body": "Please hold off; do it differently."})
+           "created_at": t, "updated_at": t, "body": "Please hold off; do it differently.",
+           "body_html": "<p>Please hold off; do it differently.</p>"})
 json.dump(cs, open(sys.argv[1], "w"))
 EOF
 }
@@ -3965,6 +3966,32 @@ rest_stage() { # [token] → OUT, RC of close-stage.py run in the directory of #
   OUT=$(IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" run --cwd "$C" --repo $REPO --issue $N --ci-timeout 0.5 --ci-grace 0 ${tk[@]+"${tk[@]}"} 2>"$S/err"); RC=$?   # ${tk[@]+…}: an empty array under set -u, bash 3.2 (#532)
 }
 retoken() { python3 -c 'import hashlib,json,sys; p=sys.argv[1]; s=json.load(open(p)); s["token_digest"]=hashlib.sha256(sys.argv[2].encode()).hexdigest(); json.dump(s, open(p,"w"))' "$RR/.claude/.idd/state/idd-all-rest.json" "$1"; }
+took_scenario() { # name [workflow…] → a rest scenario whose issue was handed out for PR #9, opened two days ago; the Diagnosis is older (#940)
+  rest_scenario "$1"
+  python3 - "$RR/.claude/.idd/state/idd-all-rest.json" <<'TOOK_PY'
+import json, sys, time
+st = json.load(open(sys.argv[1]))
+ago = lambda days: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - days * 86400))
+st["attempts"][0].update(pr=9, branch="idd/7-x", opened=ago(2), since=ago(4), diagnosis=1)
+json.dump(st, open(sys.argv[1], "w"))
+TOOK_PY
+  commits_by '"me"' '"me"'
+}
+bot_reviewed() { # state → PR #9 has one review, by a bot, with that state
+  printf '{"data":{"repository":{"pullRequest":{"author":{"login":"me"},"isDraft":false,"reviewDecision":null,"reviews":{"totalCount":1,"nodes":[{"author":{"login":"rev","__typename":"Bot"},"state":"%s"}]},"comments":{"totalCount":0,"nodes":[]},"userContentEdits":{"totalCount":0,"nodes":[]},"timelineItems":{"totalCount":0,"filteredCount":0,"nodes":[]}}}}}' "$1" > "$S/gh/pr-people.json"
+}
+ci_comment() { # result → the record of the CI gate for the head of PR #9, posted by this account
+  python3 - "$S/gh/comments.json" "$1" "$SHA" <<'EOF'
+import json, sys, time
+cs = json.load(open(sys.argv[1])); t = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+cs.insert(1, {"id": 80, "html_url": "u80", "user": {"login": "me", "type": "User"}, "author_association": "MEMBER", "created_at": t, "updated_at": t,
+              "body": f"## Local CI: {sys.argv[2]}\n\n- **Commit**: `{sys.argv[3]}`\n", "body_html": "<h2>Local CI</h2>"})
+json.dump(cs, open(sys.argv[1], "w"))
+EOF
+}
+commits_by() { # author committer → GitHub's accounts of the commit of PR #9
+  printf '[{"sha":"%s","author":%s,"committer":%s}]' "$SHA" "$1" "$2" > "$S/gh/pr-accounts.json"
+}
 rest_scenario rest-happy; rest_stage
 assert_eq "rest: with the token of the run, the issue is merged" "merged" "$(printf '%s' "$OUT" | field status)"
 # spectra-scenario: idd-all-rest / an issue in flight for more than a day is still the run's / the close stage of an issue in flight for 25 hours
@@ -4004,6 +4031,45 @@ OUT=$(LATE=2 IDD_GH="$S/late-gh" FAKE_GH_DIR="$S/gh" python3 "$CS" run --cwd "$C
 stop_case "rest: the Diagnosis says the premise is gone after the CI wait" "may no longer hold (5 of 6"
 rest_scenario rest-premise-none; set_premise ""; rest_stage
 stop_case "rest: the Diagnosis says nothing of the premise" "does not say whether the premise"
+# spectra-scenario: idd-all-rest / a pull request is never made again / what a person did before the merge
+# an issue of the run itself: what was said before the run was read by it
+rest_scenario rest-said-before; others_comment teammate User -3600; rest_stage; merged_case "rest: an issue the run did itself, with a comment from before the run"
+took_scenario took-happy; rest_stage; merged_case "taken over: nothing against PR #9"
+took_scenario took-said-before; others_comment teammate User -3600; rest_stage; stop_case "taken over: a teammate objected before the run began" "teammate commented on the issue (or edited a comment) after the Diagnosis PR #9 goes by"
+took_scenario took-said-long-ago; others_comment teammate User -864000; rest_stage; merged_case "taken over: a comment from before the Diagnosis"
+took_scenario took-own-remark; others_comment me User -3600; rest_stage; stop_case "taken over: this account wrote something the skills do not write" "this account commented on the issue"
+took_scenario took-closed; echo '[]' > "$S/gh/prs.json"; rest_stage; stop_case "taken over: a person closed it" "that is not the one open pull request there now (none)"
+took_scenario took-another; sed -i.bak 's/"number": 9/"number": 10/' "$S/gh/prs.json"; rest_stage; stop_case "taken over: another pull request from its branch" "that is not the one open pull request there now (#10)"
+took_scenario took-reviewer; echo '{"requested_reviewers":[{"login":"alice"}]}' > "$S/gh/pr-rest.json"; rest_stage; stop_case "taken over: a review was asked for" "PR #9 waits for a review by alice"
+took_scenario took-label; echo '{"labels":[{"name":"hold"}]}' > "$S/gh/pr-rest.json"; rest_stage; stop_case "taken over: it has a label" "PR #9 has a label (hold)"
+took_scenario took-text; echo '{"body":"Refs #7\n\nA person decides."}' > "$S/gh/pr-rest.json"; rest_stage; stop_case "taken over: its text leaves it to a person" "a person decides"
+took_scenario took-accounts; commits_by '"alice"' '"me"'; rest_stage; stop_case "taken over: a commit by someone else" "of PR #9 is by alice"
+took_scenario took-unknown; commits_by null null; rest_stage; stop_case "taken over: a commit GitHub knows no account for" "GitHub does not say which account made commit"
+took_scenario took-owners; other_work CODEOWNERS "owners (#8)"; git -C "$C" fetch -q origin; git -C "$C" merge -q --no-edit origin/main; SHA=$(git -C "$C" rev-parse HEAD); pr_fixture "$SHA"
+rm -f "$S/gh/comments.json"; verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE"; set_premise "- **Premise**: 1 — src/thing.py still does it"; rest_stage
+stop_case "taken over: the default branch has CODEOWNERS" "PR #9 was open before this run, and a person is asked first: the default branch has CODEOWNERS"
+took_scenario took-asked; python3 -c 'import json,sys; p=sys.argv[1]; s=json.load(open(p)); s["pr_check"]={"status":"ask","reason":"the reason"}; json.dump(s, open(p,"w"))' "$C/.claude/.idd/state/idd-all-run-7.json"; rest_stage
+stop_case "taken over: pr-check asked a person" "PR #9 was open before this run, and pr-check asks a person: the reason"
+took_scenario took-meanwhile; printf 'echo '"'"'{"labels":[{"name":"hold"}]}'"'"' > %q\n' "$S/gh/pr-rest.json" > "$S/gh/on-checks.sh"; rest_stage
+assert_true "taken over: a label set while the close stage waited for CI — it came during the wait" '[ -e "$S/gh/on-checks.sh.done" ]'
+stop_case "taken over: a label set while the close stage waited for CI" "PR #9 has a label (hold)"
+took_scenario took-title; echo '{"title":"[WIP] thing"}' > "$S/gh/pr-rest.json"; rest_stage; stop_case "taken over: its title says to wait" "its title says that it is not to be merged yet"
+took_scenario took-bot-asks; bot_reviewed CHANGES_REQUESTED; rest_stage; stop_case "taken over: a bot asks for changes" "PR #9 has a review by rev that asks for changes"
+took_scenario took-bot-said; bot_reviewed COMMENTED; rest_stage; merged_case "taken over: any other review by a bot"
+rest_scenario rest-bot-asks; bot_reviewed CHANGES_REQUESTED; rest_stage; merged_case "rest: a bot asks for changes on a pull request the run opened itself"
+# a commit whose CI failed is not run again without a person's word (#517), whoever recorded the failure
+took_scenario took-ci-comment; ci_comment fail; echo 0 > "$S/gh/ci-gate.rc"; rest_stage; stop_case "taken over: the record on the issue says that CI failed" "failed CI before (fail"
+assert_eq "taken over: the record on the issue says that CI failed: the gate does not run" "0|person" "$(gate_runs)|$(printf '%s' "$OUT" | field rerun)"
+took_scenario took-ci-passed; ci_comment pass; echo 0 > "$S/gh/ci-gate.rc"; rest_stage; merged_case "taken over: the record on the issue says that CI passed"
+took_scenario took-ci-root; printf '{"ci_failures":[{"sha":"%s","result":"timeout","at":"x"}]}' "$SHA" > "$RR/.claude/.idd/state/idd-all-run-7.json"; rest_stage
+stop_case "taken over: a run in the working tree of the rest run saw it fail" "failed CI before (timeout"
+took_scenario took-ci-again; echo 1 > "$S/gh/ci-gate.rc"; rest_stage; stop_case "taken over: CI fails now" "ended with fail"
+echo READ > "$S/gh/perm"; rest_stage; stop_case "taken over: a call after that stops on something else" "permission"; rm "$S/gh/perm"
+echo 0 > "$S/gh/ci-gate.rc"; rest_stage; stop_case "taken over: the close stage runs again after that" "failed CI before"
+rest_stage; stop_case "taken over: and once more" "failed CI before"; assert_eq "taken over: the failed check was run once" "1" "$(gate_runs)"
+took_scenario took-ci-meanwhile; ci_comment fail; cp "$S/gh/comments.json" "$S/later.json"; ci_comment_undo='import json,sys; p=sys.argv[1]; cs=json.load(open(p)); json.dump([c for c in cs if c["id"] != 80], open(p,"w"))'; python3 -c "$ci_comment_undo" "$S/gh/comments.json"
+printf 'cp %q %q\n' "$S/later.json" "$S/gh/comments.json" > "$S/gh/on-checks.sh"; rest_stage; stop_case "taken over: a failure recorded on the issue while the close stage waited" "failed CI before (fail"
+took_scenario took-ci-anytime; echo 4 > "$S/gh/ci-gate.rc"; rest_stage; echo 0 > "$S/gh/ci-gate.rc"; rest_stage; merged_case "taken over: a gate that could not run says nothing of the commit"
 rest_scenario rest-no-token; rest_stage -
 stop_case "rest: without --rest-token" "no token of the rest run was given"
 rest_scenario rest-other-token; retoken "$OTHER"; rest_stage

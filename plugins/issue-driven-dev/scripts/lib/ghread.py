@@ -37,6 +37,11 @@ class Stop(Exception):
     """A guardrail did not pass; the message is the reason, reported verbatim."""
 
 
+class Unread(Stop):
+    """What a guardrail judges could not be read. The close stage stops on it as on any Stop; rest mode tells the two apart
+    before it hands an open pull request out (#940): a judgement is that one's reason, a failed read ends the command."""
+
+
 def no_userinfo(url):
     """The URL without its user and password part: the messages below are printed and written to the result file.
     Everything up to the last @ before the path goes: a password can hold an @ itself. An SCP-like address
@@ -129,18 +134,18 @@ def run_cmd(cmd, cwd=None, stdin=None):
 def gh_json(args, what):
     rc, out, err = run_cmd([GH] + args)
     if rc != 0:
-        raise Stop(f"could not read {what}: {err.strip()[:300] or 'gh exited ' + str(rc)}")
+        raise Unread(f"could not read {what}: {err.strip()[:300] or 'gh exited ' + str(rc)}")
     try:
         return json.loads(out)
     except ValueError:
-        raise Stop(f"could not read {what}: gh did not return JSON")
+        raise Unread(f"could not read {what}: gh did not return JSON")
 
 
 def gh_paginated(path, jq, what, accept=None):
     cmd = [GH, "api", path] + (["-H", f"Accept: {accept}"] if accept else []) + ["--paginate", "--jq", jq]
     rc, out, err = run_cmd(cmd)
     if rc != 0:
-        raise Stop(f"could not read {what}: {err.strip()[:300] or 'gh exited ' + str(rc)}")
+        raise Unread(f"could not read {what}: {err.strip()[:300] or 'gh exited ' + str(rc)}")
     items, dec, i = [], json.JSONDecoder(), 0
     out = out.strip()
     try:
@@ -153,7 +158,7 @@ def gh_paginated(path, jq, what, accept=None):
             while i < len(out) and out[i].isspace():
                 i += 1
     except ValueError:
-        raise Stop(f"could not read {what}: gh did not return a JSON list")
+        raise Unread(f"could not read {what}: gh did not return a JSON list")
     return items
 
 
@@ -168,7 +173,7 @@ def session_login():
     rc, out, err = run_cmd([GH, "api", "user", "--jq", ".login"])
     login = out.strip()
     if rc != 0 or not login:
-        raise Stop("could not read the account running this session (gh api user)")
+        raise Unread("could not read the account running this session (gh api user)")
     return login
 
 
@@ -273,7 +278,7 @@ def entry_count(conn, name, what):
     key = "filteredCount" if name == "timelineItems" else "totalCount"
     count = conn.get(key)
     if name == "timelineItems" and (isinstance(count, bool) or not isinstance(count, int)):
-        raise Stop(f"{what}: GitHub's answer has no filteredCount — cannot tell whether every event was read; not merging")
+        raise Unread(f"{what}: GitHub's answer has no filteredCount — cannot tell whether every event was read; not merging")
     return count or 0
 
 

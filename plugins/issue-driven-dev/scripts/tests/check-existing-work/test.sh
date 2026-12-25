@@ -309,6 +309,21 @@ reset_fx; issue 9 OPEN $ISSUE_T
 for i in $(seq 1 100); do pr open "$((1000 + i))" "x/$i" "o$i" $OLDER "" "nothing here"; done
 assert_eq "#471: the open list at its limit is still unknown, whatever the creation times" "unknown" "$(verdict "$(run 9)" 9)"
 
+# ── 7c. more of the two lists, and which errors are a limit of the helper (#940) ───────────────────────────────
+# spectra-scenario: idd-existing-work-lookup / a caller tells a limit from a failed read / a list that was cut and one that could not be read
+run_more() { PATH="$W/bin:$PATH" bash "$SCRIPT" --cwd "$W/work" --pr-limit "$1" test/repo 9 2>"$W/stderr"; }
+reset_fx; issue 9 OPEN $ISSUE_T
+for i in $(seq 1 150); do pr merged "$((3000 - i))" "m/$i" "mo$i" $NEWER $NEWER "nothing here"; done
+OUT=$(run 9); CUT="['merged PR list reached its limit (100); older merged PRs were not checked']"
+assert_eq "#940: 150 merged PRs newer than the issue: unknown, and the limit is in errors and in limits" "unknown|$CUT|$CUT" "$(verdict "$OUT" 9)|$(field "$OUT" "d['errors']")|$(field "$OUT" "d['limits']")"
+OUT=$(run_more 1000)
+assert_eq "#940: … read whole with --pr-limit 1000: clear, and both are empty" "clear|[]|[]" "$(verdict "$OUT" 9)|$(field "$OUT" "d['errors']")|$(field "$OUT" "d['limits']")"
+touch "$FX/fail_pr_open"; OUT=$(run_more 1000)
+assert_eq "#940: an open list that cannot be read is an error and no limit" "unknown|1|[]" "$(verdict "$OUT" 9)|$(field "$OUT" "len(d['errors'])")|$(field "$OUT" "d['limits']")"
+for bad in 99 10001 x ""; do
+  run_more "$bad" > /dev/null; assert_exit "#940: --pr-limit '$bad' is a usage error (exit 2)" 2 $?
+done
+
 # ── 8. one fetch for the whole call ─────────────────────────────────────────
 reset_fx; issue 1 OPEN $ISSUE_T; issue 2 OPEN $ISSUE_T; issue 3 OPEN $ISSUE_T
 run 1 2 3 >/dev/null

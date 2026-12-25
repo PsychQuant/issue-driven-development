@@ -216,6 +216,8 @@ When `gh` or `git ls-remote` fails, or when a PR list reaches its limit, the hel
 
 A list at its limit has one exception, and only this one; it SHALL NOT be extended to the open list or to any other lookup. The merged PR list is read newest-created first, and a PR created before the issue is never reported. So when the merged list reaches its limit and the PR created earliest among those read was created strictly before the issue, the cut SHALL NOT count as a truncated list for that issue: its verdict SHALL be decided on the evidence, and `notes` SHALL carry one line that says so. The bound is the PR's creation time, not its merge time. The exception is decided for each issue of the call separately. It SHALL NOT apply when the list read is not ordered newest-created first or a PR in it has no creation time; `errors` SHALL then say that the order was not the expected one. `truncated` SHALL stay `true` whenever a list reached its limit, and `errors` SHALL carry the line about the merged list's limit only when at least one issue of the call is not covered by the exception.
 
+The limit is 100 for each list; a caller MAY give another one from 100 to 10000 (`--pr-limit L`). `limits` SHALL hold those entries of `errors` that are a limit of the helper: a list that is longer than what was read, or that is not in the order its limit relies on. Every other entry of `errors` is a read that failed. A caller that must not take a failed read for an answer (rest mode, capability `idd-all-rest`) tells the two apart by it.
+
 #### Scenario: gh fails
 
 - **GIVEN** the PR listing command exits non-zero
@@ -262,6 +264,16 @@ Issue 9 was created at 2026-10-01T00:00:00Z and has no evidence unless the row s
 | one created 2026-09-01 first, then 99 created 2026-10-05 | `unknown` | the list was not ordered newest-created first |
 | all created 2026-09-01, called for issue 8 (created 2026-08-01) and issue 9 together | 8 `unknown`, 9 `clear` | the merged list reached its limit |
 
+#### Scenario: a caller tells a limit from a failed read
+
+- **WHEN** a caller needs to know whether reading again could change the answer
+- **THEN** `limits` names the errors for which it could not
+
+##### Example: a list that was cut and one that could not be read
+
+- **GIVEN** 150 merged pull requests that were all created after issue 9, and no evidence for it
+- **WHEN** the helper is called for issue 9 without `--pr-limit`, with `--pr-limit 1000`, and with an open list that cannot be read; and with `--pr-limit` as `99`, `10001` or `x`
+- **THEN** the first answer is `unknown` with the limit in `errors` and in `limits`; the second is `clear` with both empty; in the third `errors` names the failed read and `limits` does not; and the last three are usage errors (exit 2)
 
 <!-- @trace
 source: idd-471-merged-limit-lower-bound
@@ -278,7 +290,7 @@ tests:
 
 `idd-all`, `idd-all-chain` and `idd-implement` SHALL call the helper before they start work on an issue. On `blocked`, an attended run SHALL ask the user to choose between continuing on that PR, verifying that PR with `idd-verify #N --pr P`, and ignoring it, and SHALL record an ignore as one line in the issue body. An unattended run SHALL NOT start work on that issue, SHALL continue with the rest of the batch, and SHALL add one line for the issue to the Phase 6 section `## Action items (require human review)`, with the outcome `existing PR #P` or, for E3, `already merged in PR #P -> /idd-close #N`. On `resume` the run SHALL continue on that PR or branch. `idd-implement` SHALL skip its own call when its caller passes `--existing-work-checked`.
 
-In rest mode (capability `idd-all-rest`, an `/idd-all` without an issue) `idd-all` still calls the helper before it starts work on an issue. What differs is what it does with `resume` and with `blocked`: it starts no work on the issue, asks no question and writes no Action item. It records the issue as existing work, with the outcome and the next step for a person, and the report of the rest run lists it.
+In rest mode (capability `idd-all-rest`, an `/idd-all` without an issue) `idd-all` still calls the helper before it starts work on an issue. What differs is what it does with `resume` and with `blocked`: it starts no work on the issue, asks no question and writes no Action item. It records the issue as existing work, with the outcome and the next step for a person, and the report of the rest run lists it. The issues a rest run hands out for an open pull request it takes over (capability `idd-all-rest`, requirement "Open pull requests are handled before the issues") are the exception: `rest-queue.py next` asks the helper about them, and takes the pull request over only when the verdict is `resume` and the evidence names nothing but that pull request and its branch.
 
 #### Scenario: Unattended batch with one blocked issue
 
