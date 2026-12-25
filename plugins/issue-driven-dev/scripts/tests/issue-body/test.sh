@@ -16,8 +16,8 @@ trap 'rm -rf "$W"' EXIT
 
 mkdir -p "$W/bin" "$W/root/scripts"
 mkdir -p "$W/root/scripts/lib"
-cp "$HELPER" "$PLUGIN/scripts/clarity-gate.py" "$W/root/scripts/"
-cp "$PLUGIN/scripts/lib/"*.py "$W/root/scripts/lib/"   # the gate imports clarity.py (#835); target-place.py its REST helpers
+cp "$HELPER" "$PLUGIN/scripts/clarity-gate.py" "$PLUGIN/scripts/clarity-rows.py" "$W/root/scripts/"
+cp "$PLUGIN/scripts/lib/"*.py "$PLUGIN/scripts/lib/unattended-state.sh" "$W/root/scripts/lib/"   # the gate imports clarity.py (#835); target-place.py its REST helpers
 cp "$PLUGIN/scripts/target-place.py" "$W/root/scripts/"   # Step 6 of idd-clarify asks it whether the user may write (#363)
 mkdir -p "$W/home"   # where a local record of a third-party issue would go: never the real one
 cat > "$W/bin/gh" <<'STUB'
@@ -40,14 +40,15 @@ fence_after() { # file, heading text -> the first ```bash block after it
 SK="$PLUGIN/skills"
 fence_after "$SK/idd-all-chain/SKILL.md" '##### proceed-anyway audit trail PATCH (bash)' > "$W/chain.sh"
 { echo 'abort() { printf "ABORT: %s\n" "$*" >&2; exit 1; }'
+  echo 'STATUS_ARGS=(--status "$STATUS_RAW")'   # as Step 1 collects it (suite skill-arg-parsing); an array is not exported
   fence_after "$SK/idd-clarify/SKILL.md" '### Step 3: Read issue body'
   fence_after "$SK/idd-clarify/SKILL.md" '### Step 5b: Update mode'
   fence_after "$SK/idd-clarify/SKILL.md" '### Step 6: PATCH body'; } > "$W/clarify.sh"
 # The gate block carries its own values (#414): the placeholders get this run's, as a model would write them.
 cp "$PLUGIN/scripts/block-values.py" "$W/root/scripts/"
 fence_after "$SK/idd-diagnose/SKILL.md" '### Step 0.5: Clarity Surface PR Gate' \
-  | sed -e "s|'<N>'|'5'|" -e "s|'<OWNER/REPO>'|'o/r'|" > "$W/gate.sh"
-require "the gate block has no placeholder left" bash -c '! grep -q "<N>\|<OWNER/REPO>" "$1"' _ "$W/gate.sh"
+  | sed -e "s|'<N>'|'5'|" -e "s|'<OWNER/REPO>'|'o/r'|" -e "s|'<CWD>'|'$W'|" > "$W/gate.sh"
+require "the gate block has no placeholder left" bash -c '! grep -q "<N>\|<OWNER/REPO>\|<CWD>" "$1"' _ "$W/gate.sh"
 for f in chain clarify gate; do require "the $f block was found" grep -q 'python3 -I' "$W/$f.sh"; done
 
 run() { # shell, block, NAME=value… -> RC; the body written is in $SENT
@@ -89,7 +90,7 @@ print("kept" if m and new[:m.start()] + new[m.end():] == old else "changed")
 PY
   assert_eq "$sh: without the audit block, what the chain writes is the body it read" kept "$(cat "$W/v")"
 
-  run "$sh" "$W/clarify.sh" NUMBER=5 STATUS_ROW_IDX=1 STATUS_ACTION=resolved 'STATUS_REASON=it is $\cdot$ | not \nu'
+  run "$sh" "$W/clarify.sh" NUMBER=5 'STATUS_RAW=resolved=1,it is $\cdot$ | not \nu'
   assert_eq "$sh: clarify --status exits 0" 0 "$RC"
   python3 -I - "$BODY_FILE" "$SENT" > "$W/v" 2>&1 <<'PY'
 import sys
@@ -102,13 +103,13 @@ assert b.startswith(head + "| resolved @ 20") and b.endswith(r"(reason: it is $\
 print("one cell")
 PY
   assert_eq "$sh: clarify --status changes the Status cell of that row and nothing else" "one cell" "$(cat "$W/v")"
-  run "$sh" "$W/clarify.sh" NUMBER=5 STATUS_ROW_IDX=9 STATUS_ACTION=resolved STATUS_REASON=
+  run "$sh" "$W/clarify.sh" NUMBER=5 STATUS_RAW=resolved=9
   assert_eq "$sh: a row that does not exist stops, and nothing is written" "1|no" "$RC|$(sent)"
   assert_output_grep "$sh: ...and the valid rows are printed" "rows 1..2" "$W/err"
-  run "$sh" "$W/clarify.sh" NUMBER=5 STATUS_ROW_IDX=1 STATUS_ACTION=resolved STATUS_REASON= GH_RC=1
+  run "$sh" "$W/clarify.sh" NUMBER=5 STATUS_RAW=resolved=1 GH_RC=1
   assert_eq "$sh: a body that could not be read is not written back" "1|no" "$RC|$(sent)"
 
-  run "$sh" "$W/gate.sh" NUMBER=5
+  run "$sh" "$W/gate.sh" NUMBER=5 IDD_ALL_UNATTENDED=1   # with a person the rows are asked: suite clarity-rows
   assert_eq "$sh: the clarity gate sees the block after \\cdot and refuses" 1 "$RC"
   assert_output_grep "$sh: ...with both rows" "SURFACED=2" "$W/out"
 done
@@ -123,18 +124,19 @@ IDD_BLOCK='### A' python3 -I "$HELPER" insert-audit < "$W/crlf" > "$W/crlf.out"
 assert_true "CRLF lines stay as they were" 'printf "a\r\n\r\n### A\n\n---\r\nb" | cmp -s - "$W/crlf.out"'
 printf body | IDD_BLOCK='' python3 -I "$HELPER" insert-audit > "$W/out" 2>/dev/null; assert_exit "an empty block → 2" 2 $?
 
-echo "clarity-status"
-row() { printf '%s' "$1" | python3 -I "$HELPER" clarity-status --row "$2" --action "$3" --reason="${4:-}" 2>&1 >/dev/null; }
+echo "the Status cell of a row (clarity-rows.py apply --status, #422)"
+ROWS="$PLUGIN/scripts/clarity-rows.py"
+row() { printf '%s' "$1" | python3 -I "$ROWS" apply --status "$3=$2${4:+,$4}" 2>&1 >/dev/null; }
 T='### Clarity Surface
 
 | Type | Status | Note |
 |---|---|---|
 | a | dismissed @ 2026-05-21T22:18:33Z (reason: y) | n |
 | b |'
-assert_eq "dismissed to resolved keeps the earlier time" "status: resolved (was: dismissed @ 2026-05-21T22:18:33Z; reason: z)" "$(row "$T" 1 resolved z)"
-assert_grep "the same action again writes a new time" "status: dismissed @ 20" "$(row "$T" 1 dismissed)"
+assert_eq "dismissed to resolved keeps the earlier time" "row 1 status: resolved (was: dismissed @ 2026-05-21T22:18:33Z; reason: z)" "$(row "$T" 1 resolved z)"
+assert_grep "the same action again writes a new time" "row 1 status: dismissed @ 20" "$(row "$T" 1 dismissed)"
 assert_grep "a row without a Status cell" "row 2 has no Status cell" "$(row "$T" 2 resolved)"
-printf x | python3 -I "$HELPER" clarity-status --row 1 --action resolved 2>/dev/null; assert_exit "no block → 3" 3 $?
+printf x | python3 -I "$ROWS" apply --status resolved=1 2>/dev/null; assert_exit "no block → 3" 3 $?
 assert_grep "a block inside a closed fence is an example" "has no" "$(row $'```\n'"$T"$'\n```' 1 resolved)"
 
 # spec-example: gh-egress-call-sites / a table shown as an example
@@ -150,7 +152,7 @@ EX='### Clarity Surface
 | Type | Source | Question for you | Status |
 |---|---|---|---|
 | ambiguity | "real" | ? | surfaced |'
-OUT=$(printf '%s' "$EX" | python3 -I "$HELPER" clarity-status --row 1 --action resolved 2>/dev/null)
+OUT=$(printf '%s' "$EX" | python3 -I "$ROWS" apply --status resolved=1 2>/dev/null)
 assert_grep "a table inside a code block of the block is an example: row 1 is the real table's" '| ambiguity | "real" | ? | resolved @ ' "$OUT"
 assert_grep "...and the example is unchanged" '| ambiguity | "example" | ? | surfaced |' "$OUT"
 

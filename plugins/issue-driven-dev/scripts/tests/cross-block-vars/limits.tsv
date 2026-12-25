@@ -4,7 +4,7 @@
 # The skills scan.py lists as EXEMPT have no line here.
 idd-all-chain	52	# +1 (#357): Phase 3 reads PROCESSED to leave a tracker root out of the Refs line
 idd-ask	5
-idd-clarify	14	# +1 (#363): Step 2 reads REPO_FLAG from the argument parse of Step 1, as it reads CWD_FLAG
+idd-clarify	12
 idd-close	55
 idd-comment	17
 idd-config	1

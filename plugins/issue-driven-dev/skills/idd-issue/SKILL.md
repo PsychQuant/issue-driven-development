@@ -123,7 +123,7 @@ TaskCreate(name="apply_blocked_by", description="Step 3.B: 若 --blocked-by <M>[
 TaskCreate(name="orchestrate_bundle_mode", description="Step 3.B: 若 --bundle-mode <ordered|unordered> set,建 epic + N children + 自動套用 --parent + (ordered 時)Blocked-by 鏈;與 group 模式互斥")
 TaskCreate(name="attach_images", description="Step 4: 有附件才跑 scripts/attach-upload.py（先 --check；公開 repo 先不上傳，互動時問一次、無人值守不問）— 上傳了就把連結寫進 issue body；沒上傳由 script 把清單寫進 body。沒有附件就直接標 completed")
 TaskCreate(name="create_milestone", description="來源為文件時自動建立 milestone 並指派(見 Step 4.5)")
-TaskCreate(name="clarity_surface", description="Step 4.6: delegate to /idd-clarify $NEW_ISSUE_NUMBER per IC clarity axis (skip in --multi-finding mode); failure → emit 'deferred' placeholder block + continue to Step 4.7 (per #135 v4 composable primitive design)")
+TaskCreate(name="clarity_surface", description="Step 4.6: delegate to /idd-clarify $NEW_ISSUE_NUMBER per IC clarity axis (skip in --multi-finding mode); with a person present it asks the unanswered rows at once (its Step 6.5, #422); failure → emit 'deferred' placeholder block + continue to Step 4.7 (per #135 v4 composable primitive design)")
 TaskCreate(name="linked_context_sister_sweep", description="Step 4.7: scan body draft + linked attachments + recent session conversation for sibling-concern markers (also / additionally / 另外 / 順便 / etc); if hits AskUserQuestion 3-option per canonical references/ic-r011-checkpoint.md; PATCH just-created issue body with `### Linked-Context Siblings Filed` audit trail (advisory, non-blocking, per IC_R011 #529)")
 TaskCreate(name="tag_baseline", description="Step 3.6 (#85): if config auto_tag.enabled (default on), tag idd-{N}-baseline at the commit the remote default branch points to (fetched; never the local HEAD, #628) (rollback anchor) + git push push_remote. The tag is made in the repository of the issue (#645): by git only when this directory is a clone whose origin is that repository, otherwise through the API with no local tag and no push. Idempotent (tag exists → skip + note); graceful-skip on push failure (never abort). Skip when auto_tag.enabled=false.")
 TaskCreate(name="report_and_stop", description="回報 issue number/URL(group 模式列全部 + cross-link),停下等使用者決定下一步")
@@ -1498,6 +1498,10 @@ else
 fi
 ```
 
+**無人值守時把訊號傳下去（#422）**：呼叫者帶了 `UNATTENDED MODE` directive 時，上面那個 `Skill` 呼叫的 args 末尾照樣附上那一行。這裡只傳 `--repo`，`/idd-clarify` 不知道 run 的資料夾，少了這一行會去問不在場的人。
+
+**有人在場時當場問（#422）**：委派的 `/idd-clarify` 跑到它的 Step 6.5 才算完成：issue 已經建立，這時用選項框問剛掃出的列，每列一題、每輪最多 4 題、每題都有「稍後」（[`references/clarity-questions.md`](../../references/clarity-questions.md)）。問題問完才接 Step 4.7。選「稍後」、沒有人回答或沒有問成都不是失敗，不加 placeholder：那幾列維持 `surfaced`，Step 5 的報告列出它們，`/idd-diagnose` 會再問一次。無人值守時不問，和原本一樣。
+
 **沒有寫入權（#363）**：結果只顯示在終端機，不寫進正文、不存檔，失敗時也不加 placeholder；Step 5 的報告列出那些列。
 
 **Why deferred placeholder on failure**:Step 0.5 gate(in `idd-diagnose`)greps for `### Clarity Surface` block。若 Step 4.6 failure silent skip,downstream gate 看 body 缺 block,fall through to「legacy issue」branch(per `idd-diagnose-clarity-gate` backward-compat scenario)→ silently bypass。Deferred placeholder 強制 user explicit attention,符合「surface 不 silent ignore」哲學。
@@ -1601,6 +1605,7 @@ options:
 
 輸出：issue number、URL、labels、type。labels 寫實際帶上的那幾個；create 時有 label 沒帶上（Step 3 的輸出有 `⚠ labels` 開頭的行），把原因一併寫出（#439）。
 如果有 milestone：輸出 milestone name、URL、issue count。
+Clarity：Step 4.6 之後還有沒回答的列時，列出那幾題（#422）。
 baseline tag：Step 3.6 的輸出有 `⚠ auto_tag baseline:` 開頭的行時，寫明這張 issue 沒有打 baseline tag，並附上那一行的原因（#645）。
 
 **#142 Safeguard 3 — label cache-sync hint（只在 Step 3.5 真的新建 label 時，即 `FRESH_LABEL_CREATED=1`；既有 label reuse 不印）**：
