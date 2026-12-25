@@ -65,7 +65,7 @@ The block in `skills/idd-verify/SKILL.md` Step 5d (between `# >>> routing-record
 
 | Value | Source |
 | --- | --- |
-| agent | Given by the session that runs the round (`ROUTE_AGENT`): who implemented the change this round reviewed. A Claude session gives the model id, Codex gives `codex-<effort>`. The helper puts it in lower case and writes a two-digit version with a dot (`claude-opus-5-5` becomes `claude-opus-5.5`), the form of the candidate lists. Commits do not say who implemented a change, so nothing is guessed from them. |
+| agent | Given by the session that runs the round (`ROUTE_AGENT`): who implemented the change this round reviewed. A Claude session gives the model id, Codex gives `codex-<effort>`. The helper puts it in lower case and writes a two-digit version with a dot (`claude-opus-5-5` becomes `claude-opus-5.5`), the form `idd-route` groups by version family. Commits do not say who implemented a change, so nothing is guessed from them. |
 | signals | Given by the session (`ROUTE_SIGNALS`), chosen from the controlled vocabulary; comma separated; may be empty. |
 | complexity | The `### Complexity` of the latest trusted Diagnosis comment, read by `idd_parse_complexity`. Only `Simple`, `Plan` and `Spectra` are recorded. |
 | scope | The round's `diff.patch`: its files, and the added and removed lines inside its hunks. |
