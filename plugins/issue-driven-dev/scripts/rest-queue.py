@@ -1261,8 +1261,10 @@ def worked_on_here(cwd, top, where, n, p):
     for name, commit in idd_commits(cwd, p["baseRefName"])[0].get(n, []):
         if not held(commit):
             return f"the local branch {one_line(name, 80)} has a commit of #{n} ({commit}) that the pull request does not have"
+    # idd-clone.py makes its clones in the main working tree, also when this run was started in a linked one
     for place, what in ((dir_of(top, n), "a directory an earlier rest run left"),
-                        (os.path.join(top, *WORKTREES.split("/"), f"clone-{n}"), "a clone another session made for it")):
+                        *((os.path.join(folder, *WORKTREES.split("/"), f"clone-{n}"), "a clone another session made for it")
+                          for folder in dict.fromkeys((top, main_of(top)[0])))):
         if os.path.lexists(place):
             return f"{what} is there: {place} — rest mode removes no directory"
     began = reststate.age(os.path.join(state_dir(cwd), f"idd-all-run-{n}.json"), now())
