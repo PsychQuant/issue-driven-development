@@ -1292,6 +1292,8 @@ out=$(p6_run meeting '## Problem\n\n---\n\n## Current Status\n\n**Phase**: diagn
 assert_grep "phase 6 (run): an unknown existing-work line does not suppress the meeting item (r4 #4)" '#7: type=meeting — stopped at diagnosed' "$out"
 out=$(p6_run meeting '## Problem\n\n---\n\n## Current Status\n\n**Phase**: diagnosed\n' ok $'\n- #7: existing PR #12 declares it — not started; review it (/idd-verify #7 --pr 12) or run /idd-all #7 interactively')
 refute_grep "phase 6 (run): an issue Step 0.5.1 blocked gets no stopped-at-diagnosed item (r3 #21)" 'type=meeting — stopped at diagnosed' "$out"
+out=$(p6_run meeting '## Problem\n\n---\n\n## Current Status\n\n**Phase**: diagnosed\n' ok $'\n- #7: existing PR #12 is named in its Current Status — not started; review it (/idd-verify #7 --pr 12) or run /idd-all #7 interactively')
+refute_grep "phase 6 (run): ... nor one blocked by the PR its own Current Status names (#871)" 'type=meeting — stopped at diagnosed' "$out"
 out=$(p6_run meeting '## Problem\n\n---\n\n## Current Status\n\n**Phase**: diagnosed\n' ok '' '')
 assert_grep "phase 6 (run): a lost interaction mode is itself an item (r4 #12)" 'interaction mode of this run was lost' "$out"
 # r5 #2: lost shell state adds nothing to a NON-meeting run

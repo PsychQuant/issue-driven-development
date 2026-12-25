@@ -55,7 +55,7 @@ MATCHED=$(printf '%s' "$MATCHED" | jq --arg t "$ISSUE_CREATED" 'map(select(.crea
 
 查詢「issue N 是否已有 PR 或 branch 在處理」**只有一個實作**：`scripts/check-existing-work.sh`。呼叫端不得自帶 pattern。介面、退出碼與證據種類以 spec `idd-existing-work-lookup` 為準；這裡只留會被讀者拿去推論的部分，**而且是封閉列舉**：
 
-**證據只有這五種，不得依相似性類推第六種**（不比對內容，只比對有沒有引用）：
+**證據只有這六種，不得依相似性類推第七種**（不比對內容，只比對有沒有引用）：
 
 | 種類 | 內容 | 效果 |
 |---|---|---|
@@ -64,10 +64,12 @@ MATCHED=$(printf '%s' "$MATCHED" | jq --arg t "$ISSUE_CREATED" 'map(select(.crea
 | E3 | 已 merge 的宣告 PR，issue 仍 OPEN；merge 之後 issue 被 reopen 過則只顯示 | 擋 |
 | E4 | remote branch `idd/N` 或 `idd/N-*`，且不是已 merge 的殘留；或只在這個 clone 裡、同樣命名、有預設 branch 以外 commit 的 branch（`"local": true`：先前的 run 在 push 之前停下） | 只顯示，verdict `resume` |
 | E6 | 不在預設 branch 上、commit 訊息有以 `Refs` 開頭的一行帶 `#N`，且 branch 不是已 merge 的殘留 | 只顯示 |
+| E7 | issue 自己的 `## Current Status` 裡、`**PR**:` 那一行點名的 open PR，而且不是 E1（#871）；head 是 `idd/N`／`idd/N-*` 時為自家的 resume | 擋；issue 作者沒有寫入權時只顯示（`"trusted": false`） |
 
 - **為什麼沒有「其他前綴的 branch」**：多個 issue 的 branch 名（`codex/119-124-…`）只會被認出第一個號碼，範圍與成對也無法由名稱分辨；沒開 PR 的 branch 由 E6 兜底。
 - **已 merge 的殘留 branch** 用 `headRefOid` 判定（branch tip 等於某個 merged PR 的 head commit），不用 branch 名。squash merge 的 repo 裡，已結案 issue 的 branch 仍在，tip 也不是預設 branch 的祖先。
-- **verdict**：`blocked`（有非自家的 E1，或未被 reopen 免除的 E3）、`resume`、`unknown`（查詢失敗或列表達上限，**不是** `clear`）、`clear`。
+- **E7 讀的是 issue 的正文，不是 PR 的**（#871）：PR 的內文沒提到這張 issue 時，別的證據都看不到它。只認那一行開頭的 `#P`、`<這個 repo>#P` 與這個 repo 的 PR 網址，幾個時用逗號或 `、` 隔開，讀到第一個別的字就停：`none yet, wait for #327` 一個都沒有，`#328 (stacked on #327)` 只有 328。號碼前面可以有的只有這些（封閉列舉，不得類推）：`PR`、`draft`、`open` 這三個字（不分大小寫，後面可有冒號）、開頭的括號、反引號、粗體或斜體記號，所以 `PR #327`、`draft #327`、`(#327)` 都算。刪除線與 HTML 註解裡的不算。同一行後面還有別的 open PR 時它不是證據，不影響 verdict；verdict 不是 `blocked` 時 `reason` 寫出它沒有被算進去，讓人看得到（它自己宣告了這張 issue 時就是 E1，不另外寫）。別的 repo 的 PR、已合併或關閉的 PR、那一段以外的同一行都不算。正文的作者改得到正文，而任何人都能開 issue，所以只有作者是 `OWNER`／`MEMBER`／`COLLABORATOR` 時才影響 verdict；其他作者的只顯示，verdict 不是 `blocked` 時 `reason` 也寫出那個 PR，因為有的呼叫端只印 verdict 與 `reason`。`reason` 有字不代表要停。PR 比 issue 早建立也算：這裡是 issue 指名 PR，不是搜尋撞到號碼。`--issues-file` 給的 issue 不看 E7（列表沒有作者的寫入權）。`idd-close` 的 PR gate 不用它。
+- **verdict**：`blocked`（有非自家的 E1、非自家而作者有寫入權的 E7，或未被 reopen 免除的 E3）、`resume`、`unknown`（查詢失敗或列表達上限，**不是** `clear`）、`clear`。
 - **列表達上限的例外只有一個，不得類推到 open 的清單或其他查詢（#471）**：已合併的清單讀滿 100 筆時，逐張 issue 看讀到的最舊一筆 PR 的**建立時間**。它早於 issue 的建立時間，這次截斷就不影響那張 issue：verdict 照證據判定，`notes` 加一行說明，`truncated` 仍是 `true`。理由：清單依建立時間由新到舊排，沒讀到的 PR 都建立得更早；而在 issue 之前建立的 PR 本來就不回報（上面的時序檢查）。界線是建立時間，不是合併時間：建得早、issue 之後才合併的 PR 會排在清單後段，用合併時間當界線會漏看它。其他情況（最舊一筆與 issue 同時或更晚建立、清單不是由新到舊排、PR 沒有建立時間）照舊是 `unknown`。
 - 已知的邊界：「已 merge 的殘留 branch」只認得讀到的 100 筆 PR 的 head commit。更早建立的 PR 留下的 branch 若帶 `Refs #N` 的 commit，會以 E6 顯示（只顯示，不影響 verdict）。
 

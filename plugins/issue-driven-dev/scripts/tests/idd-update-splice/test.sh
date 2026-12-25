@@ -162,6 +162,20 @@ assert_grep "the gate refuses the surfaced row before the update" "VERDICT=refus
 assert_eq "...and after it" "$(gate "$BEFORE")" "$(gate "$AFTER")"
 assert_eq "a second update gives the same body" "$AFTER<END>" "$(splice "$AFTER")"
 
+# #871: the lookup before work starts reads `**PR**:` below Current Status, and every idd-* skill rebuilds that block
+# spectra-scenario: idd-existing-work-lookup / Current Status is rebuilt after a PR was named in it / what an update does with the **PR** lines
+TEMPLATE="$(awk '/^### Step 4: /{s=1} s&&/^```markdown$/{f=1; next} f&&/^```$/{exit} f' "$SKILL")"
+PR_AT="$(printf '%s\n' "$TEMPLATE" | awk '/^## Current Status$/{a=1} /^### /{print "none"; exit} a&&/^\{`\*\*PR\*\*:` 行/{print "head"; exit}')"
+assert_eq "the template has the **PR** line in the head of the block, above its first ### section" "head" "$PR_AT"
+PR_RULE="$(sed -n '/^#### `\*\*PR\*\*:` 行/,/^#### `### Tasks`/p' "$SKILL")"
+assert_grep "an existing line is copied verbatim, every one of them" "有幾行抄幾行，逐字照抄" "$PR_RULE"
+assert_grep "...struck-out text and comments with it" "刪除線與 HTML 註解也照抄" "$PR_RULE"
+assert_grep "...and none is made where there is none" "沒有就不寫" "$PR_RULE"
+assert_grep "the step list names it too" '`**PR**:` 行照抄' "$(grep 'name="assemble_current_status"' "$SKILL")"
+NAMED=$'---\n\n## Current Status\n\n**Phase**: planning\n**PR**: #328 (stacked on #327) <!-- ours -->\n\n### Blocking\n- (none)'
+OUT="$(NEW_STATUS="$NAMED"; splice $'Problem.\n\n'"$OLD")"
+assert_eq "a block with the line is joined as it stands" $'Problem.\n\n'"$NAMED<END>" "$OUT"
+
 # what is sent is exactly the spliced body
 : > "$SENT"; OUT="$(splice $'Text\n')"; OUT="${OUT%<END>}"
 assert_eq "the body sent through gh-egress is the spliced body" "$OUT" "$(cat "$SENT")"

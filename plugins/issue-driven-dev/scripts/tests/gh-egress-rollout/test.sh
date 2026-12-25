@@ -91,7 +91,7 @@ assert_output_grep "ic-r011 §1.2: the filing command is found" "create" "$IC_CM
 assert_output_grep "ic-r011 §1.2: files via gh-egress.sh create" 'scripts/gh-egress.sh" create' "$IC_CMD"
 assert_output_grep "ic-r011 §1.2: carries a scrub attestation" '--scrub-attested "$SCRUB_LEVEL"' "$IC_CMD"
 refute_output_grep "ic-r011 §1.2: the raw gh issue create call is gone" "gh issue create" "$IC_CMD"
-assert_output_grep "ic-r011 §1.2: keeps the P3 follow-up labels" '--label "$type,confidence:confirmed,priority:P3"' "$IC_CMD"
+assert_output_grep "ic-r011 §1.2: asks for the P3 follow-up labels" '--label confidence:confirmed --label priority:P3' "$IC_CMD"
 assert_output_grep "ic-r011 §1.2: cites the privacy-scrubbing rule for \$SCRUB_LEVEL" "rules/privacy-scrubbing.md" "$IC"
 refute_output_grep "ic-r011 §1.1: the procedure no longer loops raw gh issue create" 'Loop `gh issue create`' "$IC"
 assert_output_grep "ic-r011 §1.1: the procedure loops gh-egress.sh create" 'Loop `gh-egress.sh create`' "$IC"
@@ -263,6 +263,77 @@ assert_eq "idd-all-chain audit: ...and the chain goes on" 0 "$BRC"
 block "$RUN/chain.sh" ROOT_ISSUE=5 EGRESS_RC=11
 assert_eq "idd-all-chain audit: a refused write does not stop the chain" 0 "$BRC"
 assert_output_grep "idd-all-chain audit: ...and prints the line with the wrapper's status" "gh-egress exit 11" "$RUN/err"
+
+# ── #881: the two follow-up creates carry only labels the repository has; run as written ──
+# Both passed `confidence:confirmed` and `priority:P3` unchecked. In a repository without them (GitHub's default) the
+# wrapper refuses the whole create, and the follow-up was not filed.
+# spectra-scenario: idd-ic-r011-checkpoint / a repository without the two follow-up labels / the labels of a follow-up issue
+FU="$FX/followup"; mkdir -p "$FU/bin" "$FU/plugin/scripts"
+ln -s "$PLUGIN_ROOT/scripts/issue-labels.py" "$FU/plugin/scripts/issue-labels.py"
+# gh: the REST lookup of one label. HAS_LABELS is what the repository has; the lookup of BAD_LABEL fails.
+cat > "$FU/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+case "$2" in repos/o/r/labels/*) ;; *) echo "stub gh: unexpected: $*" >&2; exit 2 ;; esac
+n="${2#repos/o/r/labels/}"; n="${n//%3A/:}"
+[ "$n" != "${BAD_LABEL:-}" ] || { echo "gh: Server Error (HTTP 502)" >&2; exit 1; }
+case " $HAS_LABELS " in *" $n "*) printf '%s\n' "$n" ;; *) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;; esac
+STUB
+chmod 755 "$FU/bin/gh" || exit 1
+# gh-egress.sh create: refuses a label the repository does not have, as the real one does; else one line per call
+cat > "$FU/plugin/scripts/gh-egress.sh" <<'STUB'
+got=""
+while [ $# -gt 0 ]; do
+  case "$1" in --label)
+    IFS=, read -r -a parts <<< "$2"
+    for l in "${parts[@]}"; do
+      case " $HAS_LABELS " in *" $l "*) got="${got:+$got }$l" ;; *) echo "label '$l' not found" >&2; exit 14 ;; esac
+    done ;;
+  esac
+  shift
+done
+printf '[%s]\n' "$got" >> "$FU/created"; echo "https://github.com/o/r/issues/9"
+STUB
+awk '
+  /^### 1\.3 / { exit }
+  /^### 1\.2 / { insec = 1; next }
+  insec && /^```/ { fenced = !fenced; next }
+  insec && fenced { print }
+' "$IC" > "$FU/ic.sh"
+fence_after "$SK/idd-close/SKILL.md" '#### File issues (if user picks `file`)' | sed 's/<type>/bug/' > "$FU/residue.sh"
+export FU
+followup() { # shell, block, HAS_LABELS, then VAR=value …: FUC = the labels of every issue created
+  local sh="$1" b="$2" has="$3"; shift 3; rm -f "$FU/created"
+  env PATH="$FU/bin:$PATH" CLAUDE_PLUGIN_ROOT="$FU/plugin" GITHUB_REPO=o/r SCRUB_LEVEL=warn HAS_LABELS="$has" type=bug \
+    description=d NNN=5 NUMBER=5 BODY_WITH_SOURCE_LINK=b BODY_WITH_RESIDUE_QUOTE_AND_SOURCE_LINK=b selected_items=one \
+    "$@" $sh "$FU/$b.sh" > "$FU/out" 2> "$FU/err"; FURC=$?
+  FUC=$(tr '\n' ' ' < "$FU/created" 2>/dev/null)
+}
+for b in ic residue; do
+  n="ic-r011 §1.2"; [ "$b" = ic ] || n="idd-close residue"
+  for sh in bash /bin/bash "zsh -f"; do
+    command -v "${sh%% *}" >/dev/null 2>&1 || { echo "  - $n: no ${sh%% *} here, not run"; continue; }
+    followup "$sh" "$b" "bug enhancement"
+    assert_eq "$n ($sh): a default repository gets the issue, with the label it has" "0:[bug] " "$FURC:$FUC"
+    assert_output_grep "$n ($sh): ...and stderr names confidence:confirmed" "has no label 'confidence:confirmed'" "$FU/err"
+    assert_output_grep "$n ($sh): ...and stderr names priority:P3" "has no label 'priority:P3'" "$FU/err"
+    followup "$sh" "$b" "bug confidence:confirmed priority:P3"
+    assert_eq "$n ($sh): a repository with all three gets all three" "0:[bug confidence:confirmed priority:P3] " "$FURC:$FUC"
+    refute_output_grep "$n ($sh): ...and stderr says nothing about labels" "⚠ label" "$FU/err"
+    followup "$sh" "$b" ""
+    assert_eq "$n ($sh): a repository with none of them gets the issue without a label" "0:[] " "$FURC:$FUC"
+    assert_output_grep "$n ($sh): ...and stderr names the type's label too" "has no label 'bug'" "$FU/err"
+  done
+  followup bash "$b" "bug confidence:confirmed priority:P3" BAD_LABEL=priority:P3
+  assert_eq "$n: a lookup that fails leaves that label out" "0:[bug confidence:confirmed] " "$FURC:$FUC"
+  assert_output_grep "$n: ...and stderr says that the lookup failed" "the lookup of 'priority:P3' in o/r failed" "$FU/err"
+  mv "$FU/plugin/scripts/issue-labels.py" "$FU/away"
+  followup bash "$b" "bug confidence:confirmed priority:P3"
+  assert_eq "$n: without issue-labels.py the issue is created without labels" "0:[] " "$FURC:$FUC"
+  assert_output_grep "$n: ...and stderr says so" "labels could not be checked" "$FU/err"
+  mv "$FU/away" "$FU/plugin/scripts/issue-labels.py"
+done
+followup bash residue "bug enhancement" selected_items="one two"
+assert_eq "idd-close residue: two items are two issues, neither with a label of the other" "[bug] [bug] " "$FUC"
 
 refute_output_grep "idd-verify: the PR-mode master comment is not piped into tail" \
   'master.md" 2>&1 | tail -1' "$SK/idd-verify/SKILL.md"
