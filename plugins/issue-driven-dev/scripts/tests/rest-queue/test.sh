@@ -3149,6 +3149,9 @@ no-premise|5:diag=Simple|||the Diagnosis does not say whether the premise of the
 premise-gone|5:diag=premise4|||the premise of the issue may no longer hold (4 of 6
 other-pr|5:diag=premise1||open_pr 78 feature-y 5|there is other work on #5: PR #78
 other-branch-too|5:diag=premise1||pr_branch idd/5-second > /dev/null|there is other work on #5: branch idd/5-second
+named-pr|5:diag=premise1,status=#78,assoc=OWNER||open_pr 78 idd/5-z 8 isCrossRepository=true|there is other work on #5: PR #78
+named-pr-by-a-stranger|5:diag=premise1,status=#78,assoc=NONE||open_pr 78 idd/5-z 8 isCrossRepository=true|-
+named-itself|5:diag=premise1,status=#77,assoc=OWNER|||-
 old-merged|5:diag=premise1||merged_before 150 2020-06-01T00:00:00Z|-
 too-many-merged|5:diag=premise1||merged_before 1000 2020-06-01T00:00:00Z|other work on #5 could not be ruled out: merged PR list reached its limit (1000)
 checked-out|5:diag=premise1||git -C "\$T" fetch -q origin; git -C "\$T" checkout -q -b idd/5-x origin/idd/5-x|has idd/5-x checked out: someone may be working there

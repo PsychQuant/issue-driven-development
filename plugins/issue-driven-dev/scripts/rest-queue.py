@@ -1377,7 +1377,7 @@ def other_work(where, repo, n, p):
         raise Unread(f"could not read whether there is other work on #{n}: {one_line('; '.join(failed) or reason or 'no answer', 200)}")
     if verdict == "blocked" or verdict == "resume":
         others = [e["ref"] for e in answer["issues"][str(n)]["evidence"]
-                  if e["kind"] in ("E1", "E3", "E4") and not e.get("excused") and e.get("pr") != p["number"] and e.get("branch") != p["headRefName"]]
+                  if (e["kind"] in ("E1", "E3", "E4") or e["kind"] == "E7" and e["trusted"]) and not e.get("excused") and e.get("pr") != p["number"] and e.get("branch") != p["headRefName"]]
         if verdict == "blocked" or others:
             return f"there is other work on #{n}: {one_line(', '.join(others) or reason, 200)}"
     if limits:
