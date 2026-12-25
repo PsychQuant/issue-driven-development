@@ -126,6 +126,19 @@ assert_eq "comments that cannot be read hold the group back" "3|1" "$RC|$(line 8
 fresh; mv "$W/copy/lib/actionability.sh" "$W/gate"; diagnosed; mv "$W/gate" "$W/copy/lib/actionability.sh"
 assert_eq "a missing gate holds every issue back" "3|3" "$RC|$(printf '%s\n' "$OUT" | grep -c 'held back — the actionability gate could not be evaluated')"
 
+echo "── what a later step hands on"
+S="$W/clone/.claude/.idd/state"; mkdir -p "$S"
+others() { OUT=$(python3 "$W/copy/issue-group.py" others --cwd "$W/clone" --issue "$1" --from "$2" 2>"$W/err"); RC=$?; }
+echo '{"issue": 80, "group": [82, 8]}' > "$S/idd-all-run-80.json"; echo '{"issue": 5}' > "$S/idd-all-run-5.json"; echo '{"status": "merged", "group": [82]}' > "$S/idd-all-result-80.json"
+others 80 run; assert_eq "the others of the run state, as they go behind #80" "0| #82 #8" "$RC|$OUT"
+others 80 result; assert_eq "… and of the result" "0| #82" "$RC|$OUT"
+others 5 run; assert_eq "none for an issue on its own" "0|" "$RC|$OUT"
+others 6 run; assert_eq "… nor without a run state: such a run goes on, and is not merged" "0|" "$RC|$OUT"
+for value in '""' '{}' 0 false null '[]' '"82 8"' '[82, true]' '["82"]'; do
+  echo "{\"issue\": 80, \"group\": $value}" > "$S/idd-all-run-80.json"; others 80 run; assert_eq "a group of $value is not \"no other issue\"" "3||1" "$RC|$OUT|$(grep -c 'is not known' "$W/err")"
+done
+for text in '' '[82]' '{"group": [82'; do printf '%s' "$text" > "$S/idd-all-run-80.json"; others 80 run; assert_eq "a run state that holds '$text' is not either" "3|" "$RC|$OUT"; done
+
 echo "── usage"
 bad() { : > "$FX/calls.log"; python3 "$W/copy/issue-group.py" "$@" > /dev/null 2>&1; assert_eq "usage: $*" "64|0" "$?|$(grep -c . "$FX/calls.log")"; }
 fresh
@@ -133,6 +146,7 @@ bad; bad start; bad check --repo o/r --issue 80 --others 82; bad diagnosed --rep
 bad diagnosed --repo o/r --issue 80 --others "82 82"; bad diagnosed --repo o/r --issue 80 --others "#82"; bad diagnosed --repo o/r --issue '<N>' --others 82
 bad diagnosed --repo o --issue 80 --others 82; bad diagnosed --repo o/r --repo o/r --others 82; bad start --repo o/r --issue 80 --others 82
 bad start --cwd "$W/none" --repo o/r --issue 80 --others 82; bad start --cwd "" --repo o/r --issue 80 --others 82
+bad others --cwd "$W/clone" --issue 80; bad others --cwd "" --issue 80 --from run; bad others --cwd "$W/clone" --issue "" --from run; bad others --cwd "$W/clone" --issue 80 --from gate
 
 echo "── with the real lookup: a group that stopped with its pull request open"
 fresh

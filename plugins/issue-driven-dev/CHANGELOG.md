@@ -37,10 +37,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`references/issue-group.md`) instead of left to the model. Every issue keeps its own Diagnosis, Implementation Complete, spec change or
   exemption, and closing summary. A program asks every issue, not only the first, before the branch is made and again
   before the implementation (open, no tracker, no other work, not parked or blocked, tier Simple or Plan), and one
-  that cannot go holds the whole group back. The close stage does the same: it merges only when every issue is still open,
-  confirmed and untouched by others, the verify report has a section for each, and each has a commit that names it;
-  afterwards it confirms that every one is closed. Not in a cloud session, not with `--no-pr` or `--in-chain`. Without
-  the flag nothing changes: each issue gets its own pull request. Change `idd-914-one-pr-for-a-named-group`.
+  that cannot go holds the whole group back. `/idd-verify #a #b` reads the requirements, attachments, earlier rounds, outside writes and spec
+  declaration of every issue it is given; it read those of the first alone. The close stage merges only when every issue is still open,
+  confirmed and untouched by others, the verify report has a section for each with its own complete `Requirements coverage: X/X`, and each has a commit that names it;
+  afterwards it confirms that every one is closed. A later run that leaves out an issue whose commits are on the branch,
+  `/idd-all #a` alone included, stops at the start and before the merge: take those commits out, or name the issue again.
+  Not in a cloud session, not without ralph-loop, not with `--no-pr` or `--in-chain`. Without
+  the flag each issue gets its own pull request, as before. Change `idd-914-one-pr-for-a-named-group`.
 
 ### Fixed
 

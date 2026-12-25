@@ -3845,13 +3845,16 @@ cs.append({"id": 90 + len(cs), "html_url": f"https://example.test/i/{n}", "user"
 json.dump(cs, open(path, "w"))
 EOF
 }
-sections() { # issue… — the verify report gets a section for each
+sections() { # issue[=coverage]… — the verify report gets a section for each, as the template of idd-verify has it (coverage: 1/1; empty: no line)
   python3 - "$S/gh/comments.json" "$@" <<'EOF'
 import json, sys
 cs = json.load(open(sys.argv[1]))
-for n in sys.argv[2:]:
-    cs[-1]["body"] += f"\n### #{n} — a title\n"
-    cs[-1]["body_html"] += f'<h3><a href="https://example.test/{n}">#{n}</a> — a title</h3>\n'
+for arg in sys.argv[2:]:
+    n, given, cover = arg.partition("=")
+    cover = cover if given else "1/1"
+    cs[-1]["body"] += f"\n### #{n} — a title\n" + (f"\n**Requirements coverage**: {cover} addressed\n" if cover else "")
+    cs[-1]["body_html"] += (f'<h3><a href="https://example.test/{n}">#{n}</a> — a title</h3>\n'
+                            + (f"<p><strong>Requirements coverage</strong>: {cover} addressed</p>\n" if cover else ""))
 json.dump(cs, open(sys.argv[1], "w"))
 EOF
 }
@@ -3859,9 +3862,9 @@ group_init() { # "the other issues" → what init prints; GI_* change one of its
   python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path "${GI_PATH:-PR}" --requested-path "${GI_ASKED:-PR}" --interaction unattended --branch idd/7-x \
     --default main --review no --in-chain "${GI_CHAIN:-no}" --stop none --merged-branch delete --rest-root none --rest-token none --group "$1" 2> "$S/err"
 }
-group_scenario() { # name — a pull request for #7, #8 and #80, ready to merge
+group_scenario() { # name [#80's section, as sections takes it] — a pull request for #7, #8 and #80, ready to merge
   new_scenario "$1"; git -C "$C" checkout -q -b idd/7-x; work_commit "feat: thing (#7)"; work_commit "fix: other (#7, #8)"; work_commit "docs: third (#7, #80)"
-  pr_fixture "$SHA"; verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE"; sections 7 8 80; member 8; member 80; group_init "8 80" > /dev/null
+  pr_fixture "$SHA"; verify_comment me "$SHA" "$(base_of "$SHA")" "${VERDICT:-$PASS_LINE}" "${ROWS:-}"; sections 7 8 "${2:-80}"; member 8; member 80; group_init "8 80" > /dev/null
 }
 group_meta() { # issue json — what GraphQL says of an issue of the group, over the defaults
   python3 - "$S/gh/issue-$1/authors.json" "$2" <<'EOF'
@@ -3914,12 +3917,45 @@ group_scenario group-no-section; sed -i.bak 's|>#8</a> |>#88</a> |' "$S/gh/comme
 stop_case "group: the report has no section for one issue (#88 and #80 are not #8)" "no section (a heading '### #N') for #8 of this pull request"
 OUT=$(IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" gate --cwd "$C" --repo $REPO --issue $N --sha "$SHA" --base "$(base_of "$SHA")"); RC=$?
 assert_eq "group: … and the gate of Phase 4 says so already" "2|unparseable" "$RC|$(printf '%s' "$OUT" | field status)"
-group_scenario group-no-commit; member 81; group_init "8 81" > /dev/null; sections 81; run_stage; stop_case "group: no commit names one issue" "no commit on the branch references #81"
-group_scenario group-broken-record; python3 - "$C/.claude/.idd/state/idd-all-run-7.json" <<'EOF'
+group_scenario group-no-commit; member 81; group_init "8 80 81" > /dev/null; sections 81; run_stage; stop_case "group: no commit names one issue" "no commit on the branch references #81"
+record_group() { # JSON or - — the group in the run state becomes this value, or goes
+  python3 - "$C/.claude/.idd/state/idd-all-run-7.json" "$1" <<'EOF'
 import json, sys
-st = json.load(open(sys.argv[1])); st["group"] = "8 80"; json.dump(st, open(sys.argv[1], "w"))
+st = json.load(open(sys.argv[1])); st.pop("group")
+if sys.argv[2] != "-":
+    st["group"] = json.loads(sys.argv[2])
+json.dump(st, open(sys.argv[1], "w"))
 EOF
-run_stage; stop_case "group: a record whose group is not a list of numbers" "not readable in the record of this run"
+}
+group_scenario group-broken-record; for value in '"8 80"' '""' '{}' 0 false null '[]' '[8, true]'; do
+  record_group "$value"; run_stage; stop_case "group: the record says $value, which is no list of issue numbers" "not readable in the record of this run"
+done
+# a section that says the issue was not looked at, or not all of it, is no review of it
+group_scenario group-no-coverage "80="; run_stage; stop_case "group: a section without a coverage line" "exactly one complete line 'Requirements coverage: X/X' in the section of #80"
+group_scenario group-part-coverage "80=1/3"; run_stage; stop_case "group: the section of one issue covers a part of its requirements" "exactly one complete line 'Requirements coverage: X/X' in the section of #80"
+group_scenario group-zero-coverage "80=0/0"; run_stage; stop_case "group: … or none" "exactly one complete line 'Requirements coverage: X/X' in the section of #80"
+group_scenario group-next-section "80="; sections 9; run_stage; stop_case "group: the line of the next section does not count for this one" "in the section of #80"
+gate_of_group() { OUT=$(IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" gate --cwd "$C" --repo $REPO --issue $N --sha "$SHA" --base "$(base_of "$SHA")"); RC=$?; }
+VERDICT="**FAIL** — 1 blocking, 0 in-scope fix" ROWS="Blocking:x" group_scenario group-fail "80=1/3"; gate_of_group
+assert_eq "group: a FAIL report may say that a part is missing: the round is judged, and fixed as any other" "1|not_clean|False" "$RC|$(printf '%s' "$OUT" | field status)|$(printf '%s' "$OUT" | field coverage_complete)"
+VERDICT="**FAIL** — 1 blocking, 0 in-scope fix" ROWS="Blocking:x" group_scenario group-fail-no-line "80="; gate_of_group
+assert_eq "group: … but not leave the line out" "2|unparseable" "$RC|$(printf '%s' "$OUT" | field status)"
+# an issue left out of a later run: its commits are still on the branch
+group_scenario group-left-out; record_group -; run_stage; stop_case "group: a later run of #7 alone, with the commits of the group on the branch" "made for an issue that this run does not name: #8"
+assert_grep "group: … each of them is named" "#80" "$(printf '%s' "$OUT" | field reason)"
+group_scenario group-one-left-out; record_group '[8]'; run_stage; stop_case "group: a later run without #80" "made for an issue that this run does not name: #80"
+group_out=$(group_init 8); assert_eq "group: init says so at the start, and records nothing" "5|1" "$?|$(grep -c 'made for an issue that this run does not name: #80' "$S/err")"
+assert_eq "group: … a run that does not merge is recorded as before" "0" "$(init_state PR PR yes; echo $?)"
+group_out=$(group_init "8 80"); assert_eq "group: … and so is the whole group" 0 $?
+taken_back() { # path — a commit made for #80 on that path of the branch, taken back by a second one; the run is of #7 alone
+  echo x >> "$C/$1"; git -C "$C" add "$1"; git -C "$C" commit -q -m "fix: other (#7, #80)"; git -C "$C" revert --no-edit HEAD > /dev/null
+  git -C "$C" commit -q --amend -m "take it out again (#7)"; SHA=$(git -C "$C" rev-parse HEAD); pr_fixture "$SHA"; rm "$S/gh/comments.json"; verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE"; run_stage
+}
+pr_scenario group-taken-back; taken_back other.txt; merged_status "group: the commit of #80 is taken back, and none of its files differ"
+pr_scenario group-same-file; taken_back f.txt; stop_case "group: … on a file the run changes as well, that cannot be told" "made for an issue that this run does not name: #80"
+new_scenario group-refers; git -C "$C" checkout -q -b idd/7-x; work_commit "feat: as #80 has it (#7)"; work_commit "fix: more (#7, see #80)"; work_commit "$(printf 'fix: rest (#7)\n\nRefs #7, #80')"
+pr_fixture "$SHA"; verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE"; init_state PR; run_stage
+merged_status "a run of one issue whose commits only refer to another"
 pr_scenario group-none; run_stage; merged_status "without a group: as before"
 assert_eq "without a group: no other issue is read, and the result has no such field" "2|<missing>" "$(calls_with '"-F", "n=')|$(printf '%s' "$OUT" | field group)"
 

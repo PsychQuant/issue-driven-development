@@ -377,34 +377,62 @@ echo '{"issue": 5}' > "$GROUP_DIR/.claude/.idd/state/idd-all-run-5.json"
 echo '{"status": "merged", "group": [82, 8]}' > "$GROUP_DIR/.claude/.idd/state/idd-all-result-80.json"
 echo '{"status": "merged"}' > "$GROUP_DIR/.claude/.idd/state/idd-all-result-5.json"
 given() { # section  the lines of its blocks to run, as a pattern  variable  issue → the first line of that variable, as the lines of the skill make it
-  section "$ALL" "$1" | grep -E "$2" | sed 's/ --branch .*$/"/; s/$(cat <<EOF$//' > "$GROUP_DIR/lines.sh"
-  N="$4" CWD="$GROUP_DIR" GITHUB_REPO=o/r bash -c '. "$1"; eval "printf %s \"\$$2\"" | head -n 1' _ "$GROUP_DIR/lines.sh" "$3"
+  { echo 'abort() { echo "ABORT: $*" >&2; exit 1; }'; section "$ALL" "$1" | grep -E "$2" | sed 's/ --branch .*$/"/; s/$(cat <<EOF$//'; } > "$GROUP_DIR/lines.sh"
+  N="$4" CWD="$GROUP_DIR" GITHUB_REPO=o/r CLAUDE_PLUGIN_ROOT="$PLUGIN" bash -c '. "$1"; eval "printf %s \"\$$2\"" | head -n 1' _ "$GROUP_DIR/lines.sh" "$3" 2>"$GROUP_DIR/err" || echo "stopped $?"
 }
-P3='^(GROUP_REFS=|IMPL_ARGS="#)'; P4='^ *(RUN_STATE=|GROUP_REFS=|VERIFY_ARGS="#)'; P5='^  P5_GROUP='
+P3='^(GROUP_REFS=|IMPL_ARGS="#)'; P4='^ *(RUN_STATE=|GROUP_REFS=|VERIFY_ARGS="#)'; P5='^  (GROUP_REFS=|P5_GROUP=|P5_WHAT=)'
 assert_eq "implement is given every issue, the main one first" "#80 #82 #8 --cwd $GROUP_DIR" "$(given "### Phase 3a" "$P3" IMPL_ARGS 80)"
 assert_eq "… and a run without a group its own issue alone" "#5 --cwd $GROUP_DIR" "$(given "### Phase 3a" "$P3" IMPL_ARGS 5)"
 assert_eq "verify is given every issue, the main one first" "#80 #82 #8 --cwd $GROUP_DIR" "$(given "### Phase 4: Verify Loop" "$P4" VERIFY_ARGS 80)"
 assert_eq "… and a run without a group its own issue alone" "#5 --cwd $GROUP_DIR" "$(given "### Phase 4: Verify Loop" "$P4" VERIFY_ARGS 5)"
 assert_eq "the pull request declares the others" ", #82, #8" "$(given "### Phase 5: Push" "$P5" P5_GROUP 80)"
 assert_eq "… and none without a group" "" "$(given "### Phase 5: Push" "$P5" P5_GROUP 5)"
+assert_eq "a person who merges it is told to close every issue of it" "every issue of the first line" "$(given "### Phase 5: Push" "$P5" P5_WHAT 80)"
+assert_eq "… and in a run without a group this issue, as before" "this issue" "$(given "### Phase 5: Push" "$P5" P5_WHAT 5)"
+assert_grep "… in the sentence of the pull request" 'after merge, run /idd-close to finalize ${P5_WHAT} (this run carries --review' "$(section "$ALL" "### Phase 5: Push")"
+# a record that cannot be read, or a lost value, is not "no other issue"
+echo '{"issue": 81, "group": null}' > "$GROUP_DIR/.claude/.idd/state/idd-all-run-81.json"
+for n in 81 ""; do
+  assert_eq "a group that cannot be read (issue '$n'): implement stops" "stopped 1" "$(given "### Phase 3a" "$P3" IMPL_ARGS "$n")"
+  assert_eq "… verify stops" "stopped 1" "$(given "### Phase 4: Verify Loop" "$P4" VERIFY_ARGS "$n")"
+  assert_eq "… no pull request is made" "stopped 1" "$(given "### Phase 5: Push" "$P5" P5_GROUP "$n")"
+done
+refute_grep "no step reads the group in a way that turns a broken record into no group" '.group // []' "$ALL_TXT"
+refute_grep "… or a lost variable" 'GROUP_ISSUES:-none' "$ALL_TXT"
+assert_eq "every Next: that hands a pull request to a person names every issue of it" "0 3" \
+  "$(section "$ALL" "### Phase 6" | grep 'Next: ' | grep 'PR' | grep -v 'one line for the human' | grep '/idd-close #${N}' | grep -vc '#${N}${GROUP_REFS}') $(section "$ALL" "### Phase 6" | grep -o '/idd-close #${N}${GROUP_REFS}' | wc -l | tr -d ' ')"
 assert_grep "… on the line of the main issue" 'Refs #${N}${P5_GROUP}' "$(section "$ALL" "### Phase 5: Push")"
 closing() { # issue → the first line of what /idd-close is called with
   section "$ALL" "#### 5c.2" | awk '/^```bash/ {f = 1; next} /^```/ {f = 0} f' > "$GROUP_DIR/lines.sh"
-  N="$1" CWD="$GROUP_DIR" GITHUB_REPO=o/r bash "$GROUP_DIR/lines.sh" | head -n 1
+  N="$1" CWD="$GROUP_DIR" GITHUB_REPO=o/r CLAUDE_PLUGIN_ROOT="$PLUGIN" bash "$GROUP_DIR/lines.sh" 2>/dev/null | head -n 1
 }
 assert_eq "/idd-close is given every issue" "#80 #82 #8 --repo o/r" "$(closing 80)"
 assert_eq "… and a run without a group its own issue alone" "#5 --repo o/r" "$(closing 5)"
+echo '{"status": "merged", "group": ""}' > "$GROUP_DIR/.claude/.idd/state/idd-all-result-81.json"
+assert_eq "… and nothing is closed on a result whose group cannot be read" "" "$(closing 81)"
 step07() { # the value of GROUP_ISSUES  init's exit code → the exit code of Step 0.7 and what it printed
   section "$ALL" "#### Step 0.7" | awk '/^```bash/ {f = 1; next} /^```/ {f = 0} f' > "$GROUP_DIR/lines.sh"
-  mkdir -p "$GROUP_DIR/p/scripts/lib" "$GROUP_DIR/bin"; : > "$GROUP_DIR/p/scripts/lib/cloud-session.sh"; echo 'idd_is_cloud_session() { return 0; }' > "$GROUP_DIR/p/scripts/lib/cloud-session.sh"
+  mkdir -p "$GROUP_DIR/p/scripts/lib" "$GROUP_DIR/bin"; cp "$PLUGIN/scripts/lib/unattended-state.sh" "$GROUP_DIR/p/scripts/lib/"; mkdir -p "$GROUP_DIR/x/.claude/.idd/state"; echo '{}' > "$GROUP_DIR/x/.claude/.idd/state/unattended.json"
+  echo 'idd_is_cloud_session() { return 0; }' > "$GROUP_DIR/p/scripts/lib/cloud-session.sh"
   printf '%s\n' '#!/usr/bin/env bash' 'case " $* " in *" init "*) printf "%s\n" "$*" >> "$GROUP_DIR/log"; exit "$INIT_RC" ;; esac' > "$GROUP_DIR/bin/python3"
   printf '#!/usr/bin/env bash\necho main\n' > "$GROUP_DIR/bin/gh"; chmod +x "$GROUP_DIR/bin/python3" "$GROUP_DIR/bin/gh"; : > "$GROUP_DIR/log"
   OUT=$(export GROUP_DIR INIT_RC="$2"; N=80 CWD="$GROUP_DIR/x" GITHUB_REPO=o/r PATH_AXIS=PR REQUESTED_PATH=PR INTERACTION=unattended BRANCH=idd/80-x REVIEW_YN=no IN_CHAIN_YN=no \
     STOP_MODE=none MERGED_BRANCH=delete GROUP_ISSUES="$1" CLAUDE_PLUGIN_ROOT="$GROUP_DIR/p" PATH="$GROUP_DIR/bin:$PATH" bash "$GROUP_DIR/lines.sh" 2>&1); RC=$?
+  MARK=$([ -e "$GROUP_DIR/x/.claude/.idd/state/unattended.json" ] && echo marked || echo clear)
 }
 step07 "82 8" 0; assert_eq "Step 0.7 records the other issues" "0|1" "$RC|$(grep -c -- '--group 82 8' "$GROUP_DIR/log")"
-step07 "82 8" 64; assert_eq "… and stops when they could not be recorded" "3|1" "$RC|$(printf '%s\n' "$OUT" | grep -c '^Stopped: Step 0.7: init exited 64')"
-step07 none 64; assert_eq "… while a run without a group goes on without a run state, as before" "0|0" "$RC|$(printf '%s\n' "$OUT" | grep -c '^Stopped')"
+step07 "82 8" 64; assert_eq "… and stops when they could not be recorded, and leaves no unattended marker" "3|1|clear" "$RC|$(printf '%s\n' "$OUT" | grep -c '^Stopped: Step 0.7: init exited 64')|$MARK"
+step07 none 64; assert_eq "… while a run without a group goes on without a run state, as before" "0|0|marked" "$RC|$(printf '%s\n' "$OUT" | grep -c '^Stopped')|$MARK"
+step07 "" 0; assert_eq "a lost list of the other issues is no run of one issue: the block asks for the value, and init is not called" "1|1|0|marked" "$RC|$(printf '%s\n' "$OUT" | grep -c '^FATAL: Step 0.7: GROUP_ISSUES is missing')|$(grep -c . "$GROUP_DIR/log")|$MARK"
+for others in none 82; do
+  step07 "$others" 5; assert_eq "the branch has work for an issue this run does not name (others: $others): stops before any work" "3|1|clear" "$RC|$(printf '%s\n' "$OUT" | grep -c '^Stopped: Step 0.7: the branch has commits')|$MARK"
+done
+step07 "82 8" 4; assert_eq "a directory of a rest run is left as it is" "4|marked" "$RC|$MARK"
+step07 "82 8" 3; assert_eq "what an earlier run left and cannot be settled: the group stops, without a marker" "3|1|clear" "$RC|$(printf '%s\n' "$OUT" | grep -c '^Stopped: Step 0.7')|$MARK"
+step07 none 3; assert_eq "… and a run without a group as before" "3|1|marked" "$RC|$(printf '%s\n' "$OUT" | grep -c '^Stopped: Step 0.7')|$MARK"
+# what a stopped group leaves: the branch duties of an abort and the text of the group say the same
+assert_grep "only a branch this run made, without commits, may go" "這次 run 在 Step 0.5 新建、沒有任何 commit" "$(section "$ALL" "### Phase 2")"
+refute_grep "… the group does not take in a branch it went on with" "收掉 Step 0.5 建的 branch 與這次的 run-state" "$ALL_TXT"
 # both checks of every issue stand before what they guard, and the reference and the skill name each other
 at_all() { grep -n -m1 -F -- "$1" "$ALL" | cut -d: -f1; }
 assert_true "the group is asked before the branch is made" '[ "$(at_all "issue-group.py\" start")" -lt "$(at_all "**PR mode branch setup**")" ]'

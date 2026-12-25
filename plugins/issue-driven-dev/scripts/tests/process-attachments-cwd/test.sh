@@ -128,7 +128,8 @@ for pair in "idd-diagnose:download" "idd-implement:check" "idd-verify:check" "id
   skill="${pair%%:*}"; cmd="${pair##*:}"
   line=$(grep -v '^[[:space:]]*#' "$PLUGIN/skills/$skill/SKILL.md" | grep -F "IDD_CALLER=$skill " | grep -F 'process-attachments.sh')
   assert_eq   "$skill: one executable call of the helper" 1 "$(printf '%s\n' "$line" | grep -c .)"
-  assert_grep "$skill: it is the $cmd call"               "process-attachments.sh\" $cmd \"\$NUMBER\"" "$line"
+  number='$NUMBER'; [ "$skill" != idd-verify ] || number='$I'   # verify asks for each issue it was given (#914)
+  assert_grep "$skill: it is the $cmd call"               "process-attachments.sh\" $cmd \"$number\"" "$line"
   assert_grep "$skill: passes --cwd \"\${CWD:-\$PWD}\""    '--cwd "${CWD:-$PWD}"' "$line"
   assert_grep "$skill: passes --repo \"\$GITHUB_REPO\""    '--repo "$GITHUB_REPO"' "$line"
 done
@@ -148,6 +149,23 @@ rc=$( cd "$W/target" && PATH="$W/bin:$PATH" CLAUDE_PLUGIN_ROOT="$PLUGIN" NUMBER=
         bash "$W/verify.sh" > "$W/out" 2>&1; echo $? )
 assert_eq "idd-close Step 1.4 without \$CWD: the current directory is used → exit 0" 0 "$rc"
 assert_output_grep "…and reports the files present there (a skip for no manifest exits 0 too, #784)" 'All attachments present for #7' "$W/out"
+
+# #914: idd-verify's Step 1.5 block asks for every issue it reviews; the exit code is the worst one
+awk '/^### Step 1.5: / {f = 1} f && /^```bash/ {b = 1; next} b && /^```/ {exit} b' "$PLUGIN/skills/idd-verify/SKILL.md" > "$W/check.sh"
+mkdir -p "$W/stub/scripts"; printf '#!/usr/bin/env bash\necho "$1 $2" >> "$CALLS"; exit "$(cat "$CALLS.$2" 2>/dev/null || echo 0)"\n' > "$W/stub/scripts/process-attachments.sh"
+checked() { # the issues given  those the pull request names → what was asked | the exit code | what was said
+  : > "$W/calls"; local out rc
+  out=$(CALLS="$W/calls" CLAUDE_PLUGIN_ROOT="$W/stub" CWD="$W" GITHUB_REPO=octo/target NUMBER="${1%% *}" USER_ISSUES="$1" REFD_ISSUES="$2" bash "$W/check.sh" 2>&1); rc=$?
+  printf '%s|%s|%s' "$(tr '\n' ' ' < "$W/calls")" "$rc" "$out"
+}
+echo 1 > "$W/calls.82"; echo 2 > "$W/calls.8"
+assert_eq "idd-verify Step 1.5: every issue is asked for, and the worst answer is the exit code" \
+  "check 80 check 82 check 8 |2|attachments of #82: exit 1
+attachments of #8: exit 2" "$(checked "80 82 8" "80 82 8")"
+assert_eq "… one issue as before" "check 82 |1|" "$(checked 82 82)"
+assert_eq "… nothing to say when it is complete" "check 80 |0|" "$(checked 80 "80 9")"
+assert_eq "… with --pr alone, the issues of the pull request" "check 80 check 9 |0|" "$(checked "" "80 9")"
+assert_eq "… and no issue at all is not \"nothing is missing\"" "|2|no issue: the list of Step 0.5 was lost" "$(checked "" "")"
 
 # the convention says so where the --cwd rule is written down
 assert_output_grep "cross-repo-cwd.md: helper scripts are outside the substitution rule" \

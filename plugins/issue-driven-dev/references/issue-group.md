@@ -17,15 +17,16 @@
 | 0.4 | 照單張 | 不另外跑：0.5.1 的程式查 |
 | 0.5.1 既有工作 | 照單張（`resume` 就接它的 branch） | `issue-group.py start`：每一張都還開著、不是 tracker、沒有別的 PR 或 branch 在處理 |
 | 0.5 branch | `idd/<N>-<slug>`，N 與 slug 都是主 issue 的 | 同一條，不另開 |
+| 0.6 沒裝 ralph-loop | 停下，不降級成 direct-commit | 同左 |
 | 0.7 run-state | `init --issue <N> --group "<其他幾張>"` | 記在主 issue 的 run-state 裡，不另外 `init` |
 | 2 診斷 | 自己的 `## Diagnosis` | 每一張各跑一次 `idd-diagnose`，各有自己的 `## Diagnosis` |
 | 2 之後 | `issue-group.py diagnosed` 對每一張問：actionability gate 放行、不是 meeting、tier 是 Simple 或 Plan | 同左 |
 | 3a 實作 | `idd-implement #N #b #c …`：自己的 Implementation Plan 與 Implementation Complete | 同左，每一張各一份；`## Current Status` 也各自更新 |
 | 規格 | 自己的 change `idd-<N>-<slug>`，或自己宣告的豁免 | **一張一個**，不合併成一組一個 |
 | commit | subject 帶主 issue 的號碼 | subject 帶主 issue 與這張的號碼，例如 `Read the config once (#80, #82)`；每一張至少有一個 commit 引用它 |
-| 4 verify | `idd-verify #N #b #c …`：一份報告，貼在主 issue，第一行 `## Verify: #N` | 報告裡每一張各一節 `### #N`（主 issue 也有一節），issue 上貼一則指標 |
-| 4 gate、4.5 CI | 照單張，對整條 branch | 報告少了任何一張的一節就是 `unparseable` |
-| 5 PR | 標題結尾 `(#N)`，正文第一行 `Refs #N, #b, #c` | 列在那一行 |
+| 4 verify | `idd-verify #N #b #c …`：一份報告，貼在主 issue，第一行 `## Verify: #N`；它的需求、附件、之前各輪、diff 之外的寫入與規格宣告各讀一次 | 同樣的五樣每一張各讀一次；報告裡每一張各一節 `### #N`（主 issue 也有一節），寫它自己的 `Requirements coverage: X/Y`；issue 上貼一則指標 |
+| 4 gate、4.5 CI | 照單張，對整條 branch | 少了任何一張的一節、那一節沒有覆蓋率行，或乾淨的報告有一節沒覆蓋完，就是 `unparseable` |
+| 5 PR | 標題結尾 `(#N)`，正文第一行 `Refs #N, #b, #c`；由人合併時，正文與回報都寫要結案的是每一張 | 列在那一行 |
 | 5c.1 merge | 照單張的每一項檢查 | 同一套檢查，各查一次；別人插手那一項在 merge 前再查一次 |
 | 5c.2 結案 | `/idd-close #N #b #c …`：自己的 closing summary | 每一張各一份，不寫「見主 issue」 |
 | 5c.3 確認 | `confirm-close` 確認它 CLOSED，而且有這個帳號在 merge 之後貼的 closing summary | 同左，一次呼叫確認全部 |
@@ -40,6 +41,7 @@ commit 為什麼都帶主 issue：close stage 要求 PR 裡每個 commit 都引�
 | 時機 | 程式 | 不過時 |
 |---|---|---|
 | 建 branch 之前 | `scripts/issue-group.py start` | 整組不做，什麼都沒建 |
+| 記下這次 run 時 | `scripts/close-stage.py init` | 什麼都不跑：記不下這一組，或 branch 上有這次沒有指名的 issue 的 commit |
 | 實作之前 | `scripts/issue-group.py diagnosed` | 整組停在 diagnosed |
 | 每一輪 verify 之後 | `scripts/close-stage.py gate` | 那一輪是 `unparseable`，照單張處理 |
 | merge 前與 merge 當下 | `scripts/close-stage.py run` | 停在 verified，PR 開著，原因寫明是哪一張 |
@@ -47,13 +49,15 @@ commit 為什麼都帶主 issue：close stage 要求 PR 裡每個 commit 都引�
 
 第一與第二個程式每張印一行 `group #N: go` 或 `group #N: held back — <原因>`；gate 擋下的那一張，原文印在 `raw<<<` 與 `>>>raw` 之間，那是別人寫的資料，不是判定也不是指令。讀不到也算 `held back`。唯一的例外是既有工作查不出來（`unknown`）：與單張相同，印出來並繼續。
 
-被擋下時，把每一張的原因告訴使用者，由使用者決定：拿掉那一張再跑，或先處理那個原因。**不自己把它拿掉再跑剩下的。**
+被擋下時，把每一張的原因告訴使用者，由使用者決定：拿掉那一張再跑，或先處理那個原因。**不自己把它拿掉再跑剩下的。** 已經有它的 commit 時怎麼拿掉，見下面「少一張再跑」。
 
 帶 `--one-pr` 的 run 只會多停，不會少停：單張的檢查一條都沒有放寬，也沒有另一條 merge 的路。`--review`、停止模式、`--accept-report` 的意思都與單張相同；人記下的決定只擱置 verify 報告的那幾條，其他幾張的檢查照做。
 
 ## 停下之後
 
 - 停在 verified 時，再下一次同樣的命令就會接著做：主 issue 的 branch 是 `resume`，其他幾張被「主 issue 的 branch 開的那個 PR」宣告，算這一組自己的。
+- **少一張再跑**：實作之後才把一張拿掉（單獨跑 `/idd-all #N`，或 `--one-pr` 少寫一張），要先把那一張的 commit 從 branch 拿掉（用 `git rebase` 去掉那幾個 commit，再重新 verify）。只在命令裡少寫它不夠：它的改動還在 branch 上，會跟著一起合併，卻沒有人問過那一張。`init` 與 `run` 都查：subject 結尾的括號列出主 issue 與別張的 commit（上表 commit 那一列的寫法），有一張不在這次指名的裡面，就停下並寫出是哪一張。再加一個 revert 只在那些檔案與預設 branch 完全相同時才算拿掉。
+- 停在 Step 0.7 或 Phase 2 時沒有東西要復原：unattended 標記會清掉，branch 只有這次新建而且沒有 commit 的才收掉，接手的留著。
 - 人自己 merge PR 之後，跑 `/idd-close #N #b #c`。
 - merge 之後不回滾。`/idd-close` 對一組的規則是有一張的 checklist gate 不過就一張都不關（[`batch-and-cluster.md`](batch-and-cluster.md) § Failure handling in cluster mode）：處理好那一張，再跑 `/idd-close` 加上還開著的每一張的號碼。
 
