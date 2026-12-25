@@ -30,8 +30,10 @@
 #   6  create: the submodules could not be initialized (#461). No path on
 #      stdout. A worktree and branch made by this call are removed again; ones
 #      that were already there are kept.
-#   7  cleanup left the worktree in place: it holds submodule repositories and
-#      --force was not given (#461). Not a failure; stderr says how to remove it.
+#   7  cleanup left the worktree in place: it holds submodule repositories (#461),
+#      or another git repository with something of its own, such as the clone that
+#      `idd-clone.py create --dir` put in it (#880), and --force was not given.
+#      Not a failure; stderr says how to remove it.
 #
 # Env:
 #   IDD_WORKTREE_NO_GH=1   skip the gh-title slug derivation (offline / hermetic)
@@ -214,6 +216,14 @@ EOF
   return 0
 }
 
+# The git repositories below worktree $1 that may hold something of their own, one per line with the reason
+# (lib/workdirs.py nested_repositories, #880): the clone that `idd-clone.py create --dir` put there, and any other. git
+# ignores them there, so `git status` and `git worktree remove` say nothing. Read from the disk and from no record: a
+# recorded place names nothing any more once the worktree was moved. Non-zero when it cannot be told.
+repositories_in() {
+  python3 -I "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/workdirs.py" nested "$1"
+}
+
 # Whether worktree $1 holds the repository of a submodule: in its own git
 # directory below modules/, or in the submodule's folder (a .git folder there, as
 # old versions of git made them). Returns 0 yes, 1 no, 2 git could not tell.
@@ -361,6 +371,18 @@ cmd_cleanup() {
     elif [ "$held" -ne 1 ]; then
       err "✗ could not read whether $wt_dir holds submodules; nothing removed."
       return 1
+    fi
+  fi
+
+  # Another repository in this worktree has a git directory of its own, which would go with it (#880).
+  if [ -z "$FORCE" ]; then
+    local inner
+    inner="$(repositories_in "$wt_dir")" || { err "✗ could not read whether $wt_dir holds other git repositories; nothing removed."; return 1; }
+    if [ -n "$inner" ]; then
+      err "note: $wt_dir is left in place: it holds git repositories whose commits or files may be nowhere else:"
+      printf '%s\n' "$inner" | while IFS= read -r line; do err "    $line"; done
+      err "  a clone of an issue goes first, with: idd-clone.py cleanup <its issue> (when that does not find it because the folder was moved: idd-clone.py create <its issue> --dir <its path>, then cleanup). When nothing in it is to be kept: $PROG cleanup $N --force"
+      return 7
     fi
   fi
 

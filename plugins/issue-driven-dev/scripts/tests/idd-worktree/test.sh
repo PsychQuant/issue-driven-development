@@ -295,6 +295,38 @@ git -C "$RS" worktree add -q -b idd/80-none "$RS/.claude/worktrees/idd-80" main
 "$SCRIPT" cleanup 80 --repo-root "$RS" >/dev/null 2>&1; RC=$?
 assert_exit "a worktree whose submodules were never initialized is removed as before" 0 "$RC"
 
+# spectra-scenario: concurrent-session-tree-lock / A session that may write only in its worktree / what finds a clone at a given place
+# #880: the clone of an issue that `idd-clone.py create --dir` put into the worktree is not deleted with it
+RC8="$(new_repo)" || exit 1; track "$RC8"; ORIGIN8="$(new_repo)" || exit 1; track "$ORIGIN8"; git -C "$RC8" remote add origin "$ORIGIN8"
+WT82="$("$SCRIPT" create 82 --slug s --repo-root "$RC8" 2>/dev/null)"
+IN82="$(python3 "$HERE/../../idd-clone.py" create 82 --repo-root "$WT82" --dir "$WT82/.claude/worktrees/clone-82" 2>/dev/null | tail -1)"
+assert_eq "fixture: git shows no clone in the worktree" "" "$(git -C "$WT82" status --porcelain)"
+ERR82="$("$SCRIPT" cleanup 82 --repo-root "$RC8" 2>&1)"; RC=$?
+assert_exit "cleanup, a clone in the worktree: exit 7" 7 "$RC"
+assert_true "…both are still there" "[ -d '$IN82/.git' ]"
+assert_grep "…it names the clone" ".claude/worktrees/clone-82: a clone made with idd-clone.py" "$ERR82"
+PL82="$RC8/.git/idd-clone-places"; cp "$PL82" "$RC8/.git/places-kept"; printf '[broken' > "$PL82"
+"$SCRIPT" cleanup 82 --repo-root "$RC8" >/dev/null 2>&1; RC=$?
+assert_exit "…and when the record cannot be read: the same, it reads the disk" 7 "$RC"; assert_true "…both are still there" "[ -d '$IN82/.git' ]"
+mv "$RC8/.git/places-kept" "$PL82"
+# the record names nothing any more once the worktree was moved (review of #880)
+git -C "$RC8" worktree move "$WT82" "$RC8/.claude/worktrees/idd-85" || exit 1
+"$SCRIPT" cleanup 85 --repo-root "$RC8" >/dev/null 2>&1; RC=$?
+assert_exit "cleanup, the worktree with the clone was moved: exit 7" 7 "$RC"
+assert_true "…both are still there" "[ -d '$RC8/.claude/worktrees/idd-85/.claude/worktrees/clone-82/.git' ]"
+git -C "$RC8" worktree move "$RC8/.claude/worktrees/idd-85" "$WT82" || exit 1
+# spectra-scenario: concurrent-session-tree-lock / A clone with another repository in it / which repositories keep the folder around them
+WT86="$("$SCRIPT" create 86 --slug s --repo-root "$RC8" 2>/dev/null)"; echo 'build/' >> "$RC8/.git/info/exclude"; mkdir -p "$WT86/build"
+git clone -q "$RC8" "$WT86/build/x" 2>/dev/null; git -C "$WT86/build/x" -c user.email=t@t.t -c user.name=t commit -q --allow-empty -m own
+ERR86="$("$SCRIPT" cleanup 86 --repo-root "$RC8" 2>&1)"; RC=$?
+assert_exit "cleanup, a repository in an ignored folder with a commit of its own: exit 7" 7 "$RC"; assert_true "…it is still there" "[ -d '$WT86/build/x/.git' ]"
+assert_grep "…it names it" "build/x: a repository with 1 commit(s)" "$ERR86"
+git -C "$WT86/build/x" reset -q --hard HEAD~1; "$SCRIPT" cleanup 86 --repo-root "$RC8" >/dev/null 2>&1; RC=$?
+assert_exit "…with nothing of its own the worktree goes" 0 "$RC"; assert_true "…it is gone" "[ -n '$WT86' ] && [ ! -e '$WT86' ]"
+python3 "$HERE/../../idd-clone.py" cleanup 82 --repo-root "$RC8" >/dev/null 2>&1
+"$SCRIPT" cleanup 82 --repo-root "$RC8" >/dev/null 2>&1; RC=$?
+assert_exit "…and once the clone is removed the worktree goes" 0 "$RC"
+
 # spec-example: idd-worktree-isolation / the cleanup step of idd-close
 # idd-close Step 6.7, as written: a worktree left in place is neither a failure nor the end of the close
 WT81="$("$SCRIPT" create 81 --slug s --repo-root "$RS" 2>/dev/null)"

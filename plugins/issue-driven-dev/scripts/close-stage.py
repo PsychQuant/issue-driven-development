@@ -1125,9 +1125,9 @@ MARKER = "unattended.json"   # the name lib/unattended-state.sh uses
 def made_clone_of(cwd, to, n):
     """True when `to` is the top of the clone idd-clone.py made for issue n, and its main folder is the one that holds
     `cwd` (the main working tree itself, or a linked worktree of it)."""
-    rc, root, _ = run_cmd([sys.executable, IDD_CLONE, "in-clone", "--cwd", to])
+    rc, root, _ = run_cmd([sys.executable, IDD_CLONE, "in-clone", "--cwd", to, "--issue", str(n)])
     root = root.strip("\n")
-    if rc != 0 or not root or not same_dir(to, os.path.join(root, ".claude", "worktrees", f"clone-{n}")):
+    if rc != 0 or not root:
         return False
     common = git(cwd, "rev-parse", "--git-common-dir")
     common = os.path.realpath(common if os.path.isabs(common) else os.path.join(cwd, common))
