@@ -91,10 +91,12 @@ def parse(argv):
     if not argv or argv[0] not in FLAGS or len(argv) != 1 + 2 * len(FLAGS[argv[0]]):
         return None
     a = dict(zip(argv[1::2], argv[2::2]))
-    if set(a) != set(FLAGS[argv[0]]) or not REPO_RE.match(a.get("--repo", "o/r")) or not os.path.isdir(a.get("--cwd", ".") or ""):
+    if set(a) != set(FLAGS[argv[0]]):
         return None
-    if argv[0] == "others":
-        return (argv[0], a, [a["--issue"]]) if NUMBER_RE.match(a["--issue"]) and a["--from"] in ("run", "result") else None
+    if argv[0] == "others":   # reads one file: a directory that is not there has none, and only a lost one is refused
+        return (argv[0], a, [a["--issue"]]) if a["--cwd"] and NUMBER_RE.match(a["--issue"]) and a["--from"] in ("run", "result") else None
+    if not REPO_RE.match(a["--repo"]) or not os.path.isdir(a.get("--cwd", ".") or ""):
+        return None
     numbers = [a["--issue"], *a["--others"].split()]
     if len(numbers) < 2 or not all(NUMBER_RE.match(n) for n in numbers) or len(set(numbers)) != len(numbers):
         return None

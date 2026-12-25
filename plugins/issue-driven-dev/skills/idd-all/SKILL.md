@@ -1102,7 +1102,7 @@ if [ "$PATH_AXIS" = "PR" ] && [ "$INTERACTION" = "unattended" ]; then
     fi
     if [ "$GROUP_ISSUES" != none ]; then   # #914: nothing is diagnosed yet, and no run state is written
       echo "ABORT: several issues in one pull request (--one-pr) need the ralph-loop plugin: there is no direct-commit path for them. Install it (the line above), or run the issues one at a time without --one-pr" >&2
-      . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh" && clear_unattended "$CWD"
+      . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh" && clear_unattended "$CWD"   # never rest mode: it has no group
       exit 1
     fi
 
@@ -1187,8 +1187,8 @@ fi
 # #914: a group that stops here, or a branch with commits for an issue this run does not name (init's 5), is over: exit 3
 # does no abort cleanup, so its unattended marker goes here. Any other run stops as it did.
 stop07() {
-  echo "Stopped: Step 0.7: $1"
-  [ "$GROUP_ISSUES" = none ] && [ "$rc" != 5 ] || { . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh" && clear_unattended "$CWD"; }
+  echo "Stopped: Step 0.7: ${1}"
+  [ "$GROUP_ISSUES" = none ] && [ "$rc" != 5 ] || { . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh" && clear_unattended "$CWD"; }   # never rest mode: it has no group, and init does not answer 5 there
   exit 3
 }
 run_init; rc=$?
