@@ -1,0 +1,1 @@
+run_parallel.py runs as many scenarios at the same time as there are cores: beside other suites both get slower and nearer to their limits (#466).

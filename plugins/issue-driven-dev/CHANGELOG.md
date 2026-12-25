@@ -124,6 +124,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   issue without a phase as `(no phase)` and suggests no command for it. The next step of `/idd-list` and other skills is
   still written as a command. Change `idd-457-four-entry-points`.
 
+### Changed
+
+- **`run-all-tests.sh` runs several suites at the same time (#466).** It started a suite only when the one before it had
+  ended. It now runs as many at once as the machine has cores, 8 at most; `IDD_SUITE_JOBS=<1 to 99>` sets another number, and
+  1 is one after another as before. A suite with a file `alone` next to its `test.sh` runs when no other suite does: the
+  six that put a file into the real checkout for a moment, and the three that already use every core themselves. The
+  table, the order of its rows, the exit codes, the limit of each suite, `IDD_SUITE_SHARD` and `IDD_TEST_BIN` are as they were; a line
+  under the table says how long the whole run took. A signal that ends the run now ends the suites that run too, with
+  the programs they started, and so does the limit of a suite on a machine without a `timeout` command.
+
 ### Fixed
 
 - **An issue of a rest run that takes longer than 24 hours can be merged (#911).** Nothing writes the state of a rest
