@@ -197,6 +197,8 @@ authoritative_source = first_exists([
 
    verify 沒通過的 findings **不寫在這裡**，寫進 `### Open verify findings`：actionability gate 把 `### Blocking` 當成外部阻擋，寫進來的話要修它們的下一輪 `/idd-implement` 會被擋下（#445）。close 之前才需要的條件（例如要在實機上看一次）也寫在那裡，句尾註明「close 之前」。只有報告 Action 是 `Needs decision` 的列兩邊都寫：它等使用者決定。
 
+   **沒有阻擋時只有一種寫法（#336）**：剛好一行 `- (none)`。要說明就寫在它的下一行，不加清單記號（`-`、`*`、`+`、`1.`）；不寫成 `- (none — 已關閉)`、`- none`、`（無）` 這些樣子。舊正文裡的這類寫法不照抄，這次就寫成 `- (none)`。有阻擋時每個原因一個 bullet，不留 `- (none)`。Step 5 寫回之前用 gate 的 helper 檢查，不符就不寫。
+
 4. **Related Commits**：引用此 issue 的 commits
 
 ```bash
@@ -224,7 +226,7 @@ git log --oneline -E --grep="$REF_RE" | head -10
 - {change 1, or "(none)"}
 
 ### Blocking
-- {blocker 1, or "(none)"}
+- {blocker 1；沒有阻擋時這一節只寫一行 `- (none)`，見 Step 3 第 3 點}
 
 {### Open verify findings —— **僅在**最新一輪 verify 沒通過時出現，一列一項（報告的列號、嚴重度、一句話，附報告連結）；
  之後有一輪 verify 通過（phase 是 verified 或 closed）才整節拿掉；修正中、還沒重新 verify 時留著。見 Step 3 第 3 點。}
@@ -353,6 +355,9 @@ Managed zone 錨在 **`## Current Status` heading**，**不是**第一個 `---`�
 case "${NUMBER:-}" in ''|0*|*[!0-9]*) echo "✗ idd-update Step 5: NUMBER '${NUMBER:-}' is not an issue number (shell state lost?) — body not changed" >&2; exit 1 ;; esac
 [ -n "${GITHUB_REPO:-}" ] || { echo "✗ idd-update Step 5: GITHUB_REPO is empty (shell state lost?) — body not changed" >&2; exit 1; }
 [ -n "${NEW_STATUS:-}" ] || { echo "✗ idd-update Step 5: NEW_STATUS is empty (shell state lost?) — set it from Step 4 and re-run; body not changed" >&2; exit 1; }
+# #336: the gate reads ### Blocking; "nothing blocks" is written one way (Step 3), so that no spelling has to be guessed
+. "${CLAUDE_PLUGIN_ROOT}/scripts/lib/actionability.sh" || { echo "✗ idd-update Step 5: missing ${CLAUDE_PLUGIN_ROOT}/scripts/lib/actionability.sh — body not changed" >&2; exit 1; }
+idd_blocking_written "$NEW_STATUS" || { echo "✗ idd-update Step 5: correct ### Blocking in NEW_STATUS (the reason is above) and run this block again; body not changed" >&2; exit 1; }
 BODY=$(gh api "repos/$GITHUB_REPO/issues/$NUMBER" --jq '.body // ""') \
   || { echo "✗ idd-update Step 5: could not read the body of #$NUMBER (gh's message above) — body not changed" >&2; exit 1; }
 # #364: no write access → the block goes to the local record (references/third-party-target.md), not into the issue.
