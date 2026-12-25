@@ -308,13 +308,38 @@ import json, os, sys
 path, sha, number, branch, issue = sys.argv[1:6]
 prs = json.load(open(path)) if os.path.exists(path) else []
 pr = {"number": int(number), "body": f"Refs #{issue}\n\nBefore: x\n", "headRefName": branch, "headRefOid": sha,
-      "createdAt": "2021-01-01T00:00:00Z", "url": f"https://github.com/o/r/pull/{number}",
+      "createdAt": "2026-11-20T00:00:00Z", "url": f"https://github.com/o/r/pull/{number}",
       "isCrossRepository": False, "author": {"login": "tester"}}
 for kv in sys.argv[6:]:
     k, v = kv.split("=", 1)
     pr[k] = json.loads(v)
 json.dump(prs + [pr], open(path, "w"))
 PY
+}
+more_work() { # message [path content [branch]] → one more commit on the branch of #77 on origin (or on `branch`), and #77 is at it
+  local at="${4:-idd/5-x}" file="${2:-more.txt}"
+  git -C "$S/other" checkout -q "$at" && mkdir -p "$(dirname "$S/other/$file")" && printf '%s\n' "${3:-more}" > "$S/other/$file" \
+    && git -C "$S/other" add . && git -C "$S/other" commit -q -m "$1" && git -C "$S/other" push -q origin "$at" 2> /dev/null
+  [ -n "${4:-}" ] || python3 -c 'import json,sys; prs=json.load(open(sys.argv[1])); [p.update(headRefOid=sys.argv[2]) for p in prs if p["number"]==77]; json.dump(prs, open(sys.argv[1],"w"))' \
+    "$G/prs-open.json" "$(git -C "$S/other" rev-parse HEAD)"
+}
+said() { # issue login body created [edited] → one more comment on the issue, by that account (`bot:NAME`: a bot), at these times
+  python3 - "$G/issues.json" "$@" <<'PY'
+import json, sys
+path, n, login, body, at, *edited = sys.argv[1:]
+nodes = json.load(open(path))
+c = next(x for x in nodes if x["number"] == int(n))["comments"]
+c["nodes"].append({"authorAssociation": "MEMBER", "body": body.replace("\\n", "\n"), "at": at, "edited": (edited or [at])[0],
+                   "author": {"login": login.split(":")[-1], "__typename": "Bot" if login.startswith("bot:") else "User"}})
+c["totalCount"] += 1
+json.dump(nodes, open(path, "w"))
+PY
+}
+commit_by() { # author committer (a login or null) → GitHub's account of the one commit of #77
+  printf '[{"sha":"%s","author":%s,"committer":%s}]' "$(git -C "$S/other" rev-parse idd/5-x)" "$1" "$2" > "$G/pr-commits-77.json"
+}
+merged_before() { # count created-at → that many merged pull requests, the newest first, all created at that time
+  python3 -c 'import json,sys; json.dump([{"number": 90000-i, "body": "x", "headRefName": "b%d" % i, "headRefOid": "%040d" % i, "createdAt": sys.argv[3], "mergedAt": "2026-11-01T00:00:00Z", "url": "u"} for i in range(int(sys.argv[2]))], open(sys.argv[1], "w"))' "$G/prs-merged.json" "$1" "$2"
 }
 prs_state() { # → the state's record of the pull requests, as compact JSON (<none> when it has none)
   python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1])).get("prs", "<none>"), separators=(",",":")))' "$(state_file)"
@@ -329,4 +354,11 @@ unread() { # label → next exits 3, hands out nothing and records nothing
 }
 pr_case() { # name [issue spec of #5] → a scenario with #5 (diagnosed, its premise holds) and #9, and the branch idd/5-x on origin
   new "$1" "${2:-5:diag=premise1}" 9; pr_branch idd/5-x > /dev/null
+}
+# the parts of Phase 5 that write and read the text of a pull request (#940)
+skill_part() { awk -v a="  # >>> $1" -v b="  # <<< $1" '$0 == a {f=1} f; $0 == b {exit}' "$SKILL"; }   # name → that marked part of the skill
+WAITS_PY='import sys; sys.path.insert(0, sys.argv[1]); import openpr; print("waits" if openpr.waits("Refs #5\n\n## Verification\n" + sys.argv[2] + "\n") else "free")'
+text_reads() { python3 -B -c "$WAITS_PY" "$PLUGIN/scripts/lib" "$1"; }   # text → what the rule reads in a pull request with it
+text_over() { # the text of the open pull request, the new result → what the step (KEPT, KEEP_SH) makes of it
+  bash -c "$KEPT" _ yes u2 "$(python3 -c 'import json,sys; print(json.dumps([{"html_url": "u2", "body": sys.argv[1]}]))' "$1")" "$2" "$KEEP_SH"
 }

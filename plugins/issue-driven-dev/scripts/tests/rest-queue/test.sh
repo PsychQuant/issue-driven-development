@@ -489,7 +489,7 @@ assert_eq "list: and prints no list" "" "$OUT"
 
 # a gate that cannot be evaluated ends the command: a copy of the helper without lib/actionability.sh
 new gate-missing 1:diag=Simple
-mkdir -p "$S/copy/lib"
+mkdir -p "$S/copy/lib"; cp "$PLUGIN/scripts/lib/openpr.py" "$S/copy/lib/"
 cp "$RQ" "$S/copy/rest-queue.py"
 cp "$PLUGIN/scripts/lib/clarity.py" "$PLUGIN/scripts/lib/cloudsession.py" "$PLUGIN/scripts/lib/"{configcopy,configsource,issuerefs,mainworktree}.py "$PLUGIN/scripts/lib/commentauthor.py" "$PLUGIN/scripts/lib/diagnosis.py" "$PLUGIN/scripts/lib/ghread.py" "$PLUGIN/scripts/lib/intent.py" "$PLUGIN/scripts/lib/rendered.py" "$PLUGIN/scripts/lib/tracker.py" "$PLUGIN/scripts/lib/reststate.py" "$S/copy/lib/"
 OUT=$(python3 "$S/copy/rest-queue.py" list --repo "$REPO" --json 2>"$S/err"); rc=$?
@@ -2907,7 +2907,15 @@ printf '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"e
 rm "$G/prs-graphql.json"
 : > "$G/pr-people-77.fail"; unread "who touched the pull request"; rm "$G/pr-people-77.fail"
 : > "$G/issue-5.fail"; unread "its issue"; rm "$G/issue-5.fail"
-assert_eq "unread: once everything can be read, it is taken over" "5|77" "$(run next 2> /dev/null | python3 -c 'import json,sys; o=json.load(sys.stdin); print("%s|%s" % (o["next"], o.get("pr")))')"
+: > "$G/pr-view-77.fail"; unread "the one pull request"; rm "$G/pr-view-77.fail"
+printf '{"labels":null}' > "$G/pr-view-77.json"; unread "the one pull request, without its labels"; rm "$G/pr-view-77.json"
+: > "$G/pr-commits-77.fail"; unread "its commits"; rm "$G/pr-commits-77.fail"
+printf '{"timelineItems":{"totalCount":1,"nodes":[]}}' > "$G/meta-5.json"; unread "the events of its issue"; rm "$G/meta-5.json"
+# a read inside check-existing-work.sh: one that failed is no reason to leave a pull request, and nothing is recorded for it
+: > "$G/prs-open.fail"; unread "the open pull requests the existing-work check reads"; rm "$G/prs-open.fail"
+: > "$G/prs-merged.fail"; unread "the merged ones it reads"; rm "$G/prs-merged.fail"
+mv "$T.origin" "$S/away"; unread "the branches of origin"; mv "$S/away" "$T.origin"
+assert_eq "unread: once everything can be read, it is taken over, also where git takes a bare repository only by its name" "5|77" "$(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.bareRepository GIT_CONFIG_VALUE_0=explicit run next 2> /dev/null | python3 -c 'import json,sys; o=json.load(sys.stdin); print("%s|%s" % (o["next"], o.get("pr")))')"
 
 pr_case prs-pages 5:diag=premise1; printf '1' > "$G/pr-page-size"
 open_pr 71 a 8; open_pr 72 b 8; open_pr 77 idd/5-x 5
@@ -2935,6 +2943,8 @@ assert_eq "direct-commit: and next goes on with the issues" "9" "$(run next 2> /
 # spectra-scenario: idd-all-rest / a pull request a person has to look at / what holds a pull request back
 # name | issue #5 | what the pull request #77 has besides | what is done before start | the reason
 OTHER='{"login":"alice","__typename":"User"}'
+DIAG1='## Diagnosis\n\n### Type\nbug\n\n### Complexity\nSimple\n\n### Premise\n- **Premise**: 1 — read'
+PUBLISHES=$'on:\n  push:\n    branches: [main]\njobs:\n  r:\n    steps:\n      - run: npm publish'
 while IFS='|' read -r name spec extra before want; do
   this_row || continue
   pr_case "left-$name" "$spec"
@@ -2960,6 +2970,49 @@ draft|5:diag=premise1|isDraft=true||it is a draft
 author|5:diag=premise1|author={"login":"alice"}||it was opened by alice, not by the account of this run
 no-author|5:diag=premise1|author=null||it was opened by an account GitHub does not name
 review|5:diag=premise1|body="Refs #5\n\nVerify gate clean (this run carries --review: no automatic merge)."||carried --review: a person looks first
+decides|5:diag=premise1|body="Refs #5\n\nVerify gate: clean, with something a person has to settle (see the latest verify report on issue #5). /idd-all will not merge this PR; a person decides."||its text says that a person decides
+decides-wrapped|5:diag=premise1|body="Refs #5\n\nLeft open. A person\ndecides."||its text says that a person decides
+ready|5:diag=premise1|body="Refs #5\n\n- [x] **Verify-gated**: verify PASS — ready to merge → after merge, run /idd-close"||its text leaves the merge to a person
+gate-unknown|5:diag=premise1|body="Refs #5\n\n- **Verify gate**: something new"||a line about the verify gate that does not say
+goes-on|5:diag=premise1|body="Refs #5\n\nVerify gate: not_clean (see the latest verify report on issue #5): findings are left to fix. This run did not merge this PR; a later /idd-all rest run may fix them on this branch and merge it."||-
+merges-next|5:diag=premise1|body="Refs #5\n\nVerify gate clean — see the verify report on issue #5. /idd-all merges this PR next if CI and the close-stage guardrails pass."||-
+reviewer|5:diag=premise1||printf '{"requested_reviewers":[{"login":"alice"}]}' > "\$G/pr-view-77.json"|PR #77 waits for a review by alice
+team|5:diag=premise1||printf '{"requested_teams":[{"slug":"core"}]}' > "\$G/pr-view-77.json"|PR #77 waits for a review by team core
+label|5:diag=premise1||printf '{"labels":[{"name":"hold"}]}' > "\$G/pr-view-77.json"|PR #77 has a label (hold)
+assigned|5:diag=premise1||printf '{"assignees":[{"login":"tester"},{"login":"alice"}]}' > "\$G/pr-view-77.json"|PR #77 is assigned to alice
+assigned-to-me|5:diag=premise1||printf '{"assignees":[{"login":"tester"}]}' > "\$G/pr-view-77.json"|-
+closed-meanwhile|5:diag=premise1||printf '{"state":"closed"}' > "\$G/pr-view-77.json"|PR #77 is not open any more
+objection|5:diag=premise1||said 5 bob "Please do NOT merge PR 77" 2026-11-25T00:00:00Z|bob commented on the issue
+objection-before-the-pr|5:diag=premise1||said 5 bob "another way please" 2026-11-10T00:00:00Z|bob commented on the issue (or edited a comment) after the Diagnosis PR #77 goes by
+remark-before-the-diagnosis|5:diag=premise1||said 5 bob "it fails here too" 2026-10-01T00:00:00Z|-
+old-remark-edited|5:diag=premise1||said 5 bob "wait" 2026-10-01T00:00:00Z 2026-11-25T00:00:00Z|bob commented on the issue
+diagnosis-edited|5||said 5 bob "\$DIAG1" 2026-11-01T00:00:00Z 2026-11-25T00:00:00Z|bob commented on the issue
+diagnosis-later|5:diag=premise1||said 5 tester "\$DIAG1" 2026-11-25T00:00:00Z; said 5 bob "no" 2026-11-22T00:00:00Z|bob commented on the issue (or edited a comment) after PR #77 was opened
+bot-said|5:diag=premise1||said 5 bot:ci "done" 2026-11-25T00:00:00Z|-
+own-remark|5:diag=premise1||said 5 tester "wait with this one" 2026-11-25T00:00:00Z|this account commented on the issue
+own-remark-edited|5:diag=premise1||said 5 tester "wait with this one" 2026-10-01T00:00:00Z 2026-11-25T00:00:00Z|this account commented on the issue
+own-verify-remark|5:diag=premise1||said 5 tester "## Verify this by hand first" 2026-11-25T00:00:00Z|this account commented on the issue
+own-pipeline|5:diag=premise1||for b in "## Verify: #5 — round 1" "## Verify (via PR #77)" "<!-- idd:comment type=implementation-complete -->\n## Implementation Complete" "## Implementation Plan" "<!-- idd:dashboard -->\nx" "<!-- idd:followup-ledger v1 5 -->\nx" "## Local CI: pass"; do said 5 tester "\$b" 2026-11-25T00:00:00Z; done|-
+own-decision-before|5:diag=premise1||said 5 tester "<!-- idd:comment type=decision date=2026-11-10 -->\n## Decision" 2026-11-10T00:00:00Z|-
+own-decision-after|5:diag=premise1||said 5 tester "<!-- idd:comment type=decision date=2026-11-25 -->\n## Decision" 2026-11-25T00:00:00Z|this account commented on the issue
+issue-edited|5:diag=premise1||printf '{"userContentEdits":{"totalCount":1,"nodes":[{"editedAt":"2026-11-25T00:00:00Z","editor":{"login":"alice"}}]}}' > "\$G/meta-5.json"|alice edited the issue text after
+issue-labelled|5:diag=premise1||printf '{"timelineItems":{"totalCount":1,"filteredCount":1,"nodes":[{"__typename":"LabeledEvent","createdAt":"2026-11-25T00:00:00Z","actor":%s}]}}' "\$OTHER" > "\$G/meta-5.json"|alice labelled the issue after
+commit-by-another|5:diag=premise1||commit_by '"alice"' '"tester"'|is by alice, not by this account
+committed-by-another|5:diag=premise1||commit_by '"tester"' '"alice"'|is by alice, not by this account
+commit-by-nobody|5:diag=premise1||commit_by null null|GitHub does not say which account made commit
+commit-not-listed|5:diag=premise1||more_work "more (#5)"; printf '[]' > "\$G/pr-commits-77.json"|GitHub does not say which account made commit
+commit-on-the-web|5:diag=premise1||commit_by '"tester"' '"web-flow"'|-
+commit-without-the-number|5:diag=premise1||more_work "wip, not finished"|do not name #5
+commit-closes|5:diag=premise1||more_work "more (#5), fixes #9"|a close keyword next to an issue reference in commit(s)
+branch-has-main|5:diag=premise1||more_work "on main (#9)" m.txt m main; git -C "\$S/other" checkout -q idd/5-x; git -C "\$S/other" merge -q -m "Merge main" main; more_work "more (#5)"|-
+edits-ci|5:diag=premise1||more_work "ci (#5)" .github/workflows/x.yml "on: push"|it edits CI (.github/workflows/x.yml)
+publishes|5:diag=premise1||more_work "rel" .github/workflows/r.yml "\$PUBLISHES" main|a workflow publishes on push to main
+codeowners|5:diag=premise1||more_work "own" .github/CODEOWNERS "* @alice" main|the default branch has .github/CODEOWNERS
+mentions|5:diag=premise1|body="Refs #5\n\nthanks @alice"||mentions an account
+closes-inside|5:diag=premise1|body="Refs #5\n\nThis closes #9 as well"||a close keyword next to an issue reference in the title or the body
+merge-queue|5:diag=premise1||: > "\$G/merge-queue"|uses a merge queue
+branch-moved|5:diag=premise1||git -C "\$S/other" checkout -q idd/5-x; git -C "\$S/other" commit -q --allow-empty -m "x (#5)"; git -C "\$S/other" push -q origin idd/5-x 2> /dev/null|its branch was moved or deleted
+branch-deleted|5:diag=premise1||git -C "\$S/other" push -q origin :idd/5-x 2> /dev/null|its branch was moved or deleted
 cloud|5:diag=premise1|body="Refs #5\n\nThis run was made in a Claude Code cloud session: it never merges or closes"||a cloud session opened it
 two-issues|5:diag=premise1|body="Refs #5, #9"||it declares 2 issues (#5 #9)
 no-issue|5:diag=premise1|body="about #5"||it declares no issue
@@ -2982,7 +3035,8 @@ no-premise|5:diag=Simple|||the Diagnosis does not say whether the premise of the
 premise-gone|5:diag=premise4|||the premise of the issue may no longer hold (4 of 6
 other-pr|5:diag=premise1||open_pr 78 feature-y 5|there is other work on #5: PR #78
 other-branch-too|5:diag=premise1||pr_branch idd/5-second > /dev/null|there is other work on #5: branch idd/5-second
-prs-rest-fail|5:diag=premise1||: > "\$G/prs-open.fail"|other work on #5 could not be ruled out
+old-merged|5:diag=premise1||merged_before 150 2020-06-01T00:00:00Z|-
+too-many-merged|5:diag=premise1||merged_before 1000 2020-06-01T00:00:00Z|other work on #5 could not be ruled out: merged PR list reached its limit (1000)
 checked-out|5:diag=premise1||git -C "\$T" fetch -q origin; git -C "\$T" checkout -q -b idd/5-x origin/idd/5-x|has idd/5-x checked out: someone may be working there
 local-same|5:diag=premise1||git -C "\$T" fetch -q origin; git -C "\$T" branch -q idd/5-x origin/idd/5-x|-
 local-ahead|5:diag=premise1||git -C "\$T" fetch -q origin; git -C "\$T" checkout -q -b idd/5-x origin/idd/5-x; git -C "\$T" commit -q --allow-empty -m "more (#5)"; git -C "\$T" checkout -q main|the local branch idd/5-x has commits that the pull request does not have
@@ -2994,33 +3048,117 @@ run-ended|5:diag=premise1||mkdir -p "\$T/.claude/.idd/state"; echo '{}' > "\$T/.
 EOT
 rows_end
 
+# ── block: the-pull-requests-changed-by-a-person-meanwhile (rows) ──
+echo "── a pull request that a person closed or changed while the run worked on it (#940) ──"
+# spectra-scenario: idd-all-rest / a pull request is never made again / what a person did before the push
+# name | what happens after the hand-out, D being the directory of #5 | the branch that is pushed | the reason, or - when the push is made
+# WITH_GIT: a git that does $S/first before the push itself, as a person would between the last look and the push
+WITH_GIT='printf "#!/bin/sh\\ncase \" \$* \" in *\" push \"*) sh \"$S/first\" ;; esac\\nexec git \"\$@\"\\n" > "$S/git"; chmod +x "$S/git"; export IDD_GIT="$S/git"'
+while IFS='|' read -r name happens branch want; do
+  this_row || continue
+  pr_case "meanwhile-$name"; open_pr 77 idd/5-x 5; run start --path PR --review no > /dev/null 2>&1; run next > /dev/null 2>&1
+  D=$(dir_of 5); O=$(origin_of "$T"); git -C "$D" checkout -q --no-track -b idd/5-x origin/idd/5-x; init no > /dev/null 2>&1
+  printf 'fixed\n' > "$D/fix.txt"; git -C "$D" add fix.txt; git -C "$D" commit -q -m "fix: address verify finding (#5)"
+  printf 't\n' > "$S/title"; printf 'b\n' > "$S/body"; eval "$happens"
+  WAS=$(git --git-dir "$O" for-each-ref); : > "$G/calls.log"
+  python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch "$branch" --rest-token "$(run_token)" --base main --pr-title-file "$S/title" --pr-body-file "$S/body" > "$S/out" 2> "$S/err"; rc=$?
+  unset IDD_GIT
+  refute_grep_re "meanwhile ($name): no pull request is opened" '"pr", "create"' "$(cat "$G/calls.log")"
+  if [ "$want" = - ]; then
+    assert_eq "meanwhile ($name): the fix is pushed, and the same pull request gets the text" "0|pr: https://github.com/o/r/pull/77|$(git -C "$D" rev-parse HEAD)" "$rc|$(cat "$S/out")|$(git --git-dir "$O" rev-parse idd/5-x)"
+    continue
+  fi
+  assert_exit "meanwhile ($name): the push is refused (exit 3)" 3 "$rc"
+  assert_grep "meanwhile ($name): and says why" "$want" "$(cat "$S/err")"
+  [ "$name" = deleted-at-the-push ] || assert_eq "meanwhile ($name): nothing on origin changed" "$WAS" "$(git --git-dir "$O" for-each-ref)"
+  refute_grep_re "meanwhile ($name): nor does the text of a pull request" '"pr", "edit"' "$(cat "$G/calls.log")"
+  case "$name" in deleted*) assert_eq "meanwhile ($name): the branch is not made again" "" "$(git --git-dir "$O" rev-parse -q --verify refs/heads/idd/5-x)" ;; esac
+done <<'EOT'
+nothing||idd/5-x|-
+closed|echo '[]' > "$G/prs-open.json"|idd/5-x|PR #77 is not open any more
+another-one|python3 -c 'import json,sys; p=json.load(open(sys.argv[1])); p[0]["number"]=99; json.dump(p, open(sys.argv[1], "w"))' "$G/prs-open.json"|idd/5-x|PR #77 is not open any more
+deleted|git --git-dir "$O" update-ref -d refs/heads/idd/5-x|idd/5-x|idd/5-x is not on origin any more
+deleted-at-the-push|printf 'git --git-dir "%s" update-ref -d refs/heads/idd/5-x\n' "$O" > "$S/first"; eval "$WITH_GIT"|idd/5-x|git push failed
+pushed-to|more_work "mine (#5)"|idd/5-x|someone else pushed to PR #77
+labelled|printf '{"labels":[{"name":"hold"}]}' > "$G/pr-view-77.json"|idd/5-x|PR #77 has a label (hold)
+draft|printf '{"draft":true}' > "$G/pr-view-77.json"|idd/5-x|PR #77 is a draft
+base|printf '{"base":{"ref":"dev","sha":"0","repo":{"full_name":"o/r"}}}' > "$G/pr-view-77.json"|idd/5-x|PR #77 goes into dev, not into main
+unread|: > "$G/pr-view-77.fail"|idd/5-x|could not read PR #77
+other-branch|git -C "$D" branch idd/5-other|idd/5-other|#5 was handed out for PR #77 from idd/5-x, not from idd/5-other
+EOT
+rows_end
+
 # ── block: the-skill-and-the-pull-requests ──
 echo "── the skill, for an issue handed out for its open pull request (#940) ──"
 # spectra-scenario: idd-all-rest / the text of a pull request says when it waits for a person / every text Phase 5 can write
-MARK_SH=$(awk '/^  # >>> waits-mark$/{f=1} f; /^  # <<< waits-mark$/{exit}' "$SKILL")
-assert_true "waits mark: the skill has the block" '[ "$(printf "%s\n" "$MARK_SH" | grep -c .)" -ge 6 ]'
-TEXTS=$(grep -oE 'VERIFY_LINE="[^"]*"' "$SKILL" | grep -v 'VERIFY_LINE}\${WAITS}' | sort -u)
-assert_eq "waits mark: Phase 5 has six texts about the verify" "6" "$(printf '%s\n' "$TEXTS" | grep -c .)"
-MARKED='cloud=$1; RUN_REVIEW=$2; N=5; VERIFY_STATE=not_clean; STOP_MODE_RUN=early; STOP_WHY=w; idd_is_cloud_session() { [ "$cloud" = yes ]; }; eval "$3"; eval "$4"; printf "%s" "$VERIFY_LINE"'
-WAITS_PY='import importlib.util, os, sys; s = importlib.util.spec_from_file_location("rq", sys.argv[1]); m = importlib.util.module_from_spec(s); s.loader.exec_module(m); print("waits" if any(k in sys.argv[2] for k in m.PR_WAITS) else "free")'
-while IFS= read -r line; do
-  for want in "yes yes waits" "no yes waits" "no unknown waits" "no no free"; do
-    set -- $want
-    case "$line:$2" in *"this run carries --review"*:no|*"cloud session"*:*) [ "$1" = yes ] || continue ;; esac   # a text Phase 5 does not write in that case
-    TEXT=$(bash -c "$MARKED" _ "$1" "$2" "$line" "$MARK_SH")
-    assert_eq "waits mark (cloud $1, review $2): rest-queue.py reads '$(printf '%s' "$line" | cut -c14-60)…' so" "$3" "$(python3 -B -c "$WAITS_PY" "$RQ" "$TEXT")"
-  done
+LINE_SH=$(skill_part verify-line); MARK_SH=$(skill_part waits-mark)
+assert_true "verify line: the skill has the two parts" '[ "$(printf "%s\n" "$LINE_SH" | grep -c VERIFY_LINE=)" = 7 ] && [ "$(printf "%s\n" "$MARK_SH" | grep -c .)" -ge 6 ]'
+LINE_OF='cloud=$1; RUN_REVIEW=$2; VERIFY_STATE=$3; STOP_MODE_RUN=$4; STOP_MERGE=$5; GATE_OUT=$6; NEXT_OUT="{\"reason\":\"w\"}"; N=5; idd_is_cloud_session() { [ "$cloud" = yes ]; }; eval "$7"; eval "$8"; printf "%s" "$VERIFY_LINE"'
+TO_FIX='"needs_decision":0,"rejected":0,"high_follow_up":0,"process_gaps":false'
+ASKS1='"needs_decision":1,"rejected":0,"high_follow_up":0,"process_gaps":false'; ASKS2='"needs_decision":0,"rejected":1,"high_follow_up":0,"process_gaps":false'
+ASKS3='"needs_decision":0,"rejected":0,"high_follow_up":1,"process_gaps":false'; ASKS4='"needs_decision":0,"rejected":0,"high_follow_up":0,"process_gaps":true'
+while IFS='|' read -r cloud review state mode merge gate want; do
+  TEXT=$(bash -c "$LINE_OF" _ "$cloud" "$review" "$state" "$mode" "$merge" "{$gate}" "$LINE_SH" "$MARK_SH")
+  assert_eq "verify line (cloud $cloud, review $review, $state, stop mode $mode, merge $merge, $gate): a later rest run reads" "$want" "$(text_reads "$TEXT")"
 done <<EOT
-$TEXTS
+no|no|clean|none|yes||free
+no|no|not_clean|early|yes|$TO_FIX|free
+no|no|not_clean|none|no|$TO_FIX|free
+no|no|not_clean|none|no|$ASKS1|waits
+no|no|not_clean|none|no|$ASKS2|waits
+no|no|not_clean|none|no|$ASKS3|waits
+no|no|not_clean|none|no|$ASKS4|waits
+no|no|not_clean|none|no||waits
+no|no|not_clean|early|no|$TO_FIX|waits
+no|no|clean|early|no||waits
+no|no|clean, with Rejected findings|none|no||waits
+no|no|clean, with something a person has to settle|none|no||waits
+no|no|unparseable|none|no||waits
+no|no|changed after Phase 4 (the newest report is not the round Phase 4 judged)|none|no|$TO_FIX|waits
+no|yes|clean|none|yes||waits
+no|yes|not_clean|none|no|$TO_FIX|waits
+no|unknown|clean|none|yes||waits
+no|unknown|not_clean|none|no|$TO_FIX|waits
+no|yes|not_clean|early|yes|$TO_FIX|waits
+yes|yes|clean|none|yes||waits
+yes|no|clean|none|yes||waits
+yes|yes|not_clean|none|no|$TO_FIX|waits
+yes|no|not_clean|none|no|$TO_FIX|waits
+yes|no|not_clean|early|yes|$TO_FIX|waits
 EOT
+# the texts of the versions before this change, word for word (idd-all at 6e97ade, idd-all before #392), and those other skills write today
+while IFS='|' read -r want line; do
+  assert_eq "earlier text: '$(printf '%s' "$line" | cut -c1-90)…' reads" "$want" "$(text_reads "$line")"
+done <<'EOT'
+free|Verify gate: not_clean, and stop mode early stops here with a merge (see the latest verify report on issue #5). /idd-all merges this PR next if CI and the close-stage guardrails pass; the findings left are listed in a follow-up issue.
+free|Verify gate clean — see the verify report on issue #5. /idd-all merges this PR next if CI and the close-stage guardrails pass.
+waits|Verify gate: not_clean (see the latest verify report on issue #5). /idd-all will not merge this PR; a person decides.
+waits|Verify gate: clean, but stop mode early stops without a merge: a reason (see the latest verify report on issue #5). /idd-all will not merge this PR; a person decides.
+waits|Verify gate clean — ready to merge → after merge, run /idd-close from a local session to finalize this issue. This run was made in a Claude Code cloud session: it never merges or closes, and its verify is Claude-only (the Codex leg did not run).
+waits|Verify gate clean — ready to merge → after merge, run /idd-close to finalize this issue (this run carries --review: no automatic merge).
+waits|- [x] **Verify-gated**: verify PASS — ready to merge → after merge, run /idd-close to finalize this issue (manual gate + closing summary; no auto-close trailer)
+waits|- [x] **Verify-gated**: verify PASS — ready to merge → /idd-close #5 after merge
+EOT
+for skill in idd-implement idd-all-chain; do
+  LINES=$(grep -F 'Verify-gated**: ' "$PLUGIN/skills/$skill/SKILL.md")
+  assert_true "text of $skill: there is one that says who merges" '[ -n "$LINES" ]'
+  assert_eq "text of $skill: it leaves the merge to a person" "waits" "$(text_reads "$LINES")"
+done
 # spectra-scenario: idd-all-rest / the text of an open pull request is kept / a second round over the same text
-KEEP_SH=$(awk '/^  # >>> keep-pr-text$/{f=1} f; /^  # <<< keep-pr-text$/{exit}' "$SKILL")
+KEEP_SH=$(skill_part keep-pr-text)
 KEPT='abort() { echo "ABORT $*"; exit 1; }; P5_REST=$1; PR_URL=$2; PR_LIST=$3; VERIFY_LINE=$4; PR_BODY=template; eval "$5"; printf "%s\n" "$PR_BODY"'
 LIST='[{"html_url":"u1","body":"other"},{"html_url":"u2","body":"Refs #5\r\n\r\nBefore: $(touch x) `y`\r\n"}]'
 ONE=$(bash -c "$KEPT" _ yes u2 "$LIST" "gate: first" "$KEEP_SH")
-assert_eq "pull request text: what was there stays as it is, and the result comes after it" "$(printf 'Refs #5\n\nBefore: $(touch x) `y`\n\n<!-- idd-all:rest-verify -->\n## Verification (/idd-all rest)\ngate: first')" "$ONE"
+assert_eq "pull request text: what was there stays as it is, and the result comes after it" "$(printf 'Refs #5\n\nBefore: $(touch x) `y`\n\n<!-- idd-all:rest-verify -->\n## Verification (/idd-all rest)\ngate: first\n<!-- /idd-all:rest-verify -->')" "$ONE"
 TWO=$(bash -c "$KEPT" _ yes u2 "$(python3 -c 'import json,sys; print(json.dumps([{"html_url": "u2", "body": sys.argv[1]}]))' "$ONE")" "gate: second" "$KEEP_SH")
 assert_eq "pull request text: a second time only the result is replaced" "$(printf '%s\n' "$ONE" | sed 's/gate: first/gate: second/')" "$TWO"
+# what a person writes below stays, in its place; without the end marker nothing is taken out, and the next result replaces its own section only
+NOTE=$(printf '%s\n\n## Note\nHold: wait for the release on Monday' "$ONE")
+assert_eq "pull request text: what a person added below stays" "$(printf '%s\n' "$NOTE" | sed 's/gate: first/gate: \\1 \& "second"/')" "$(text_over "$NOTE" 'gate: \1 & "second"')"
+LOST=$(printf '%s\n' "$NOTE" | grep -vxF '<!-- /idd-all:rest-verify -->')
+AFTER=$(text_over "$LOST" "gate: second")
+assert_eq "pull request text: without the end marker all of it stays, and the result comes after it" "$(printf '%s\n\n<!-- idd-all:rest-verify -->\n## Verification (/idd-all rest)\ngate: second\n<!-- /idd-all:rest-verify -->' "$LOST")" "$AFTER"
+assert_eq "pull request text: and the next one replaces that section, not what stands above it" "$(printf '%s\n' "$AFTER" | sed 's/gate: second/gate: third/')" "$(text_over "$AFTER" "gate: third")"
 assert_eq "pull request text: a rest issue without an open pull request, and a run that names its issue, write their own text" "template|template" \
   "$(bash -c "$KEPT" _ yes "" "$LIST" g "$KEEP_SH")|$(bash -c "$KEPT" _ no u2 "$LIST" g "$KEEP_SH")"
 # spectra-scenario: idd-all-rest / the skill goes on at the verify step / the text of the skill

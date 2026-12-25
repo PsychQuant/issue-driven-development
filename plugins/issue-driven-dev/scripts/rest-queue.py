@@ -35,8 +35,8 @@ start   begins a run and prints the list and the token of the run. A run whose l
         a person is needed for each of the others. A list that cannot be read begins no run.
 next    hands out the open pull requests first (#940), each as the one issue it declares, with "pr" and "resume_branch" beside
         "next": those of this account, from a branch idd/N or idd/N-… of this repository into the default branch, that
-        nothing holds back (sorted_out, held_back: two closed lists; every other one is kept for the report with its
-        reason). When none is left it goes on with the issues. A list, or an answer that decides about one of them, that
+        nothing holds back (sorted_out, held_back and lib/openpr.py: closed lists; every other one is kept for the report
+        with its reason). When none is left it goes on with the issues. A list, or an answer that decides about one of them, that
         cannot be read ends the command (3): it is never taken for "no pull request".
         It then re-reads the open issues and hands out the first one this run has not handed out yet, in a directory of
         its own: a clone of the URL the run stored, at C/.claude/worktrees/rest-<N>, printed as "dir", made in a
@@ -106,8 +106,10 @@ next) · 2 usage · 3 GitHub, git or a helper could not be read, the run state c
 issue could not be made, C is not the top of its repository, or a failure nobody planned for
 """
 
+import contextlib
 import errno
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -123,6 +125,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(HERE, "lib"))
 import intent  # noqa: E402  open clarity rows, the close stage's reading
+import openpr  # noqa: E402  which open pull request a rest run goes on with (#940), shared with the close stage
 import issuerefs  # noqa: E402  the one definition of "this text references issue N" (#368)
 import configcopy  # noqa: E402  the user's local.json, taken along into the directory of an issue (#856)
 import mainworktree  # noqa: E402  where that file is when --cwd is a linked worktree (#865)
@@ -1138,12 +1141,12 @@ def check_repo(cwd, url):
     return path
 
 
-def looked_up(where, repo, n):
+def looked_up(where, repo, n, *more):
     """(verdict or None, reason, the whole answer) of the existing-work check for the issue, run in the repository `where`
-    (check_repo). None: it gave no answer that can be read."""
+    (check_repo), with the options `more`. None: it gave no answer that can be read."""
     env = {k: v for k, v in os.environ.items() if k not in ("GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE")}
     env["GIT_DIR"] = where   # git finds no other repository, whatever it would discover from the path or the caller set
-    rc, out, err = run_cmd(["bash", CHECK_SCRIPT, "--cwd", where, repo, str(n)], env=env)
+    rc, out, err = run_cmd(["bash", CHECK_SCRIPT, "--cwd", where, *more, repo, str(n)], env=env)
     try:
         answer = json.loads(out)
         found = answer["issues"][str(n)]
@@ -1169,15 +1172,12 @@ def existing_work(where, repo, n):
 # and the branch of the pull request: the skill goes on from there at the verify step, and the one close stage merges it,
 # with every guardrail of any other issue. What is decided here is only which pull requests that is worth doing for.
 
-PR_FIELDS = ("number", "body", "isDraft", "baseRefName", "headRefName", "headRefOid", "isCrossRepository", "mergeable")
+PR_FIELDS = ("number", "body", "isDraft", "baseRefName", "headRefName", "headRefOid", "isCrossRepository", "mergeable", "createdAt")
 PR_QUERY = ("query($o:String!,$r:String!,$c:String){repository(owner:$o,name:$r){"
             "pullRequests(states:OPEN,first:%d,after:$c,orderBy:{field:CREATED_AT,direction:ASC}){"
             "pageInfo{hasNextPage endCursor} nodes{%s author{login}}}}}" % (PAGE, " ".join(PR_FIELDS)))
-# What the text of a pull request says when the run that opened it left the merge to a person: the lines idd-all Phase 5
-# writes (the suite compares the two). A person who wants a rest run to go on takes the line out, or names the issue.
-PR_WAITS = {"this run carries --review": "its text says that the run that opened it carried --review: a person looks first",
-            "a Claude Code cloud session: it never merges": "its text says that a cloud session opened it and leaves the merge to a person"}
 MERGEABLE_ASKS = 5   # GitHub works out `mergeable` after it was asked for it
+PR_LIMIT = 1000      # pull requests of each list the existing-work check reads for one that is open: 100 are not enough for an older issue
 
 
 def checked_pr(node):
@@ -1186,7 +1186,7 @@ def checked_pr(node):
         ok = (isinstance(node["number"], int) and not isinstance(node["number"], bool)
               and (node["author"] is None or isinstance(node["author"]["login"], str))
               and all(isinstance(node[k], str) for k in PR_FIELDS if k not in ("number", "isDraft", "isCrossRepository"))
-              and all(isinstance(node[k], bool) for k in ("isDraft", "isCrossRepository")))
+              and all(isinstance(node[k], bool) for k in ("isDraft", "isCrossRepository")) and ts(node["createdAt"]) > 0)
     except (KeyError, TypeError):
         ok = False
     if not ok:
@@ -1210,7 +1210,7 @@ def sorted_out(st, prs, lst, me):
         n = declared[0] if len(declared) == 1 else None
         author = (p["author"] or {}).get("login")
         head, base = one_line(p["headRefName"], 80), one_line(p["baseRefName"], 80)
-        waits = next((why for mark, why in PR_WAITS.items() if mark in p["body"]), "")
+        waits = openpr.waits(p["body"])
         cls = classes.get(n)
         out.append((p, n, next((why for holds, why in (
             (st["path"] != "PR", "this run is on the direct-commit path, which takes no pull request over"),
@@ -1271,35 +1271,103 @@ def worked_on_here(cwd, top, where, n, p):
     return ""
 
 
-def held_back(cwd, top, repo, where, p, n, me):
-    """'' when this run may take the pull request over now; otherwise why a person is needed. Stop (Unread) when what
-    decides it cannot be read. The judgements of its people, of the intent and of the premise are the close stage's own
-    (lib/intent.py), asked before a verify is spent on a pull request that it would refuse."""
+_CLOSE_STAGE = []
+
+
+def close_stage():
+    """close-stage.py as a module: what it would stop on is asked with its own functions, not with a copy of them."""
+    if not _CLOSE_STAGE:
+        spec = importlib.util.spec_from_file_location("close_stage", os.path.join(HERE, "close-stage.py"))
+        _CLOSE_STAGE.append(importlib.util.module_from_spec(spec))
+        spec.loader.exec_module(_CLOSE_STAGE[0])
+    return _CLOSE_STAGE[0]
+
+
+@contextlib.contextmanager
+def bare_allowed():
+    """git -C <the repository of the existing-work check, a bare one this helper made> also works where the configuration
+    allows a bare repository only when it is named (safe.bareRepository=explicit)."""
+    count = os.environ.get("GIT_CONFIG_COUNT")
+    at = int(count) if re.fullmatch(r"[0-9]{1,6}", count or "") else 0
+    one_more = {f"GIT_CONFIG_KEY_{at}": "safe.bareRepository", f"GIT_CONFIG_VALUE_{at}": "all"}
+    os.environ.update(one_more, GIT_CONFIG_COUNT=str(at + 1))
     try:
-        intent.check_pr_people(repo, p["number"], me)
-        comments = issue_comments(repo, n)
+        yield
+    finally:
+        for k in one_more:
+            os.environ.pop(k, None)
+        if count is None:
+            os.environ.pop("GIT_CONFIG_COUNT", None)
+        else:
+            os.environ["GIT_CONFIG_COUNT"] = count
+
+
+def held_back(cwd, top, repo, where, p, n, me, default):
+    """(why a person is needed for the pull request, None), or ('', what the attempt keeps of it) when this run may take it
+    over now. Stop (Unread among them) when what decides it cannot be read. The judgements are the close stage's own
+    (lib/intent.py, lib/openpr.py, close-stage.py), asked before a verify is spent on a pull request that it would refuse."""
+    number, opened = p["number"], ts(p["createdAt"])
+    try:
+        intent.check_pr_people(repo, number, me)
+        view = openpr.read(repo, number)
+        openpr.check_open(view, p["headRefName"], default, me)
+        comments, meta = issue_comments(repo, n), intent.issue_meta(repo, n)
+        since, known = openpr.window(comments, opened)
+        openpr.check_talk(repo, number, me, opened, since, known, comments, meta)
+        intent.check_issue_authors(repo, meta)
         intent.check_intent(repo, n, {}, comments, issue_view(repo, n))
         intent.check_premise(comments)
     except Unread:
         raise
     except Stop as why:
-        return str(why)
+        return str(why), None
     why = conflicts(repo, p)
     if why:
-        return why
-    verdict, reason, answer = looked_up(where, repo, n)   # it fetches the branches of origin into `where`
-    if verdict not in ("resume", "blocked") or (verdict == "resume" and answer.get("errors")):
-        return f"other work on #{n} could not be ruled out ({reason or 'no answer'}{''.join('; ' + one_line(e, 120) for e in answer.get('errors') or [])})"
-    others = [e["ref"] for e in answer["issues"][str(n)]["evidence"]
-              if e["kind"] in ("E1", "E3", "E4") and not e.get("excused") and e.get("pr") != p["number"] and e.get("branch") != p["headRefName"]]
-    if verdict == "blocked" or others:
-        return f"there is other work on #{n}: {one_line(', '.join(others) or reason, 200)}"
-    return worked_on_here(cwd, top, where, n, p)
+        return why, None
+    why = other_work(where, repo, n, p)   # it fetches the branches of origin into `where`
+    if why:
+        return why, None
+    with bare_allowed():
+        head = line_of(run_cmd([*GIT, "-C", where, "rev-parse", "-q", "--verify", f"refs/remotes/origin/{p['headRefName']}^{{commit}}"])[1])
+        if head != p["headRefOid"] or view["head"]["sha"] != head:   # the fetch just now, the list and the one read say one commit
+            return "its branch was moved or deleted while it was looked at: someone may be working on it", None
+        why = close_stage().refused_before(where, repo, default, head, n, view["title"], view["body"] or "")
+        if why:
+            return why, None
+        commits = git(where, ["rev-list", f"refs/remotes/origin/{default}..{head}"], "could not list its commits",
+                      f"look at {one_line(where, 200)}, {AGAIN}").split()
+        try:
+            openpr.check_accounts(repo, number, commits, me)
+        except Unread:
+            raise
+        except Stop as why:
+            return str(why), None
+        why = worked_on_here(cwd, top, where, n, p)
+    return why, None if why else {"opened": iso(opened), "since": iso(since), "diagnosis": known}
+
+
+def other_work(where, repo, n, p):
+    """'' when the existing-work check finds this pull request and its branch for the issue and nothing else; otherwise what
+    else there is, or the limit of the check that hides it. A read of the check that failed is no reason to leave the pull
+    request: Unread."""
+    verdict, reason, answer = looked_up(where, repo, n, "--pr-limit", str(PR_LIMIT))
+    errors, limits = answer.get("errors") or [], answer.get("limits") or []
+    failed = [e for e in errors if e not in limits]
+    if verdict != "blocked" and (failed or verdict is None or (verdict == "unknown" and not limits)):
+        raise Unread(f"could not read whether there is other work on #{n}: {one_line('; '.join(failed) or reason or 'no answer', 200)}")
+    if verdict == "blocked" or verdict == "resume":
+        others = [e["ref"] for e in answer["issues"][str(n)]["evidence"]
+                  if e["kind"] in ("E1", "E3", "E4") and not e.get("excused") and e.get("pr") != p["number"] and e.get("branch") != p["headRefName"]]
+        if verdict == "blocked" or others:
+            return f"there is other work on #{n}: {one_line(', '.join(others) or reason, 200)}"
+    if limits:
+        return f"other work on #{n} could not be ruled out: {one_line('; '.join(limits), 200)}"
+    return "" if verdict == "resume" else f"the existing-work check does not find it for #{n}"
 
 
 def next_pr(cwd, top, repo, st, lst):
-    """(pull request, its issue, []) for the first open pull request this run takes over now; (None, None, left) when there
-    is none: `left` holds every other open pull request with the reason a person is needed."""
+    """(pull request, its issue, what the attempt keeps of it) for the first open pull request this run takes over now;
+    (None, None, left) when there is none: `left` holds every other open pull request with the reason a person is needed."""
     prs, left, where = read_prs(repo), [], None
     me = session_login() if prs else ""
     attempted = {x["issue"] for x in st["attempts"]}
@@ -1311,9 +1379,9 @@ def next_pr(cwd, top, repo, st, lst):
             why = f"this run attempted #{n} already, for another pull request"
         if not why:
             where = where or check_repo(cwd, st["origin"])
-            why = held_back(cwd, top, repo, where, p, n, me)
+            why, kept = held_back(cwd, top, repo, where, p, n, me, st["default"])
         if not why:
-            return p, n, []
+            return p, n, kept
         left.append({"number": p["number"], "reason": one_line(why, REASON_MAX)})
     return None, None, left
 
@@ -1722,14 +1790,14 @@ def cmd_next(argv):
                      **(where_it_stood(flight, st["default"]) if path == "direct-commit" else {})})
     lst = listing(repo)
     while st.get("prs") and not st["prs"]["done"]:   # the open pull requests first (#940); a list that cannot be read ends the command
-        p, n, left = next_pr(cwd, top, repo, st, lst)
+        p, n, found = next_pr(cwd, top, repo, st, lst)
         if p is None:
-            st["prs"] = {"done": True, "left": left}
+            st["prs"] = {"done": True, "left": found}
             save_state(cwd, st)
-            for one in left:
+            for one in found:
                 print(f"→ PR #{one['number']} is left for a person: {one['reason']}", file=sys.stderr)
             break
-        flight = hand_out(cwd, top, st, n, pr=p["number"], branch=p["headRefName"])
+        flight = hand_out(cwd, top, st, n, pr=p["number"], branch=p["headRefName"], **found)
         if flight:
             test_sleep("AFTER_MAKE")
             print(f"→ next: PR #{p['number']} of #{n} in {one_line(flight['dir'], 200)}", file=sys.stderr)

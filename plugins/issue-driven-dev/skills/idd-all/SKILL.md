@@ -157,14 +157,20 @@ idd-all 不取代 atomic skills,而是包它們。每個 phase 仍透過 `Skill(
 
 - run 走 PR path；PR 的 branch 在這個 repo（不是 fork），要合併進預設 branch，也沒有別的 open PR 疊在它的 branch 上。
 - 不是 draft，是執行的這個帳號開的。別的帳號開的由人處理，有寫入權也一樣：close stage 本來就不合併別人開的 PR，這裡不放寬。
-- 正文沒有說要等人：帶 `--review` 的 run 與雲端 session 開的 PR，正文裡那一行（Phase 5 寫的）就是記號。
+- 沒有請任何人或 team review，沒有 assign 給別人，也沒有任何 label（不論誰加的）。
+- 要合併進去的每一個 commit，GitHub 都說是這個帳號寫的、commit 的（在網頁上 commit 的由 GitHub 代為 commit，也算）。GitHub 認不出帳號的不算；雲端 session 的 commit 掛在 `claude` 這個帳號下，也不算。
+- 正文沒有把合併留給人。認的字句是封閉清單（`scripts/lib/openpr.py`）：帶 `--review`、雲端 session、`will not merge this PR`、`a person decides`、`ready to merge`；以 `Verify gate` 開頭的行，只認「接著會合併」與「還有 finding 要修、之後的 rest 可以接手」兩種，其他都留給人。用別的話寫的「先不要合併」認不出來：請改成 draft、加 label，或在 PR 上留言。
 - 正文以 `Refs` 宣告恰好一張 issue，沒有以 close 關鍵字開頭的行，branch 是那一張的 `idd/N` 或 `idd/N-…`。
 - 那一張 issue 開著，類別是 `candidate` 或 `verified`（停在 verified 正是因為 PR 還沒合併）。
-- close stage 對人與意圖的檢查現在就會過：沒有別人的 review、留言、label 或改動，有受信任的 Diagnosis，前提還成立。
-- GitHub 說它與 base 沒有衝突；`check-existing-work.sh` 對那一張只找到這個 PR 與這條 branch。
+- close stage 對人與意圖的檢查現在就會過：PR 上沒有 review 與留言，沒有別人的改動，issue 有受信任的 Diagnosis，前提還成立。
+- PR 開了之後沒有人在 issue 上說過或改過什麼（最新的受信任 Diagnosis 比 PR 早時，從那則 Diagnosis 算起）。別人的留言、正文、標題、label 與狀態的改動都算；這個帳號自己的留言，不是 skill 會貼的那幾種就算，因為可能是人用同一個帳號寫的。
+- 現在看得到的合併條件都成立：每個 commit 都寫了 `#N`、沒有 close 關鍵字，沒有改 `.github/workflows` 與 `.github/actions`，push 到預設 branch 不會發佈，不用 merge queue，沒有 `CODEOWNERS`，標題與正文沒有提到帳號。
+- GitHub 說它與 base 沒有衝突；`check-existing-work.sh` 對那一張只找到這個 PR 與這條 branch。它讀 open 與已合併的 PR 各最近 1000 個；超過而排除不了別的工作時，留給人。
 - 啟動 rest 的 repo 裡沒有別人正在做的跡象：沒有工作樹 checkout 著那一張的 branch，沒有 PR 上沒有的本機 commit，沒有那一張的資料夾或 clone，24 小時內沒有一個還沒有結果的 `/idd-all` 紀錄。別台機器上的 run 看不到。
 
-其他的 PR 留給人，原因記在 run 的狀態裡、列在總報告，不停下 run；它們的 issue 照舊記為 `existing work`。PR 的清單、或決定其中一個的答案讀不到時，`start` 或 `next` 以 3 結束：讀不到不等於沒有 PR。全部看過之後這一段就結束，之後才開的 PR 不再接手，第一張 issue 從那時的預設 branch 開始，已經合併的 PR 都在裡面。direct-commit 的 run 不接手任何 PR，只列出來。在這個功能之前開始的 run 沒有這一段，照原來的方式跑完。
+這些在 `next` 交出之前查一次。push 之前再查 PR 還開著、branch 還在、沒有別人 push；close stage 開始時與合併前再查一次 PR、commit、留言與 `CODEOWNERS`。run 進行中有人關掉 PR 或刪掉 branch，這一張就停下：不重開 PR，也不重建 branch。
+
+其他的 PR 留給人，原因記在 run 的狀態裡、列在總報告，不停下 run；它們的 issue 照舊記為 `existing work`。PR 的清單、或決定其中一個的答案讀不到時（`check-existing-work.sh` 裡任何一次讀取失敗也算），`start` 或 `next` 以 3 結束：讀不到不等於沒有 PR，也不是把 PR 留給人的原因。全部看過之後這一段就結束，之後才開的 PR 不再接手，第一張 issue 從那時的預設 branch 開始，已經合併的 PR 都在裡面。direct-commit 的 run 不接手任何 PR，只列出來。在這個功能之前開始的 run 沒有這一段，照原來的方式跑完。
 
 ### 流程
 
@@ -260,7 +266,7 @@ idd-all 不取代 atomic skills,而是包它們。每個 phase 仍透過 `Skill(
    - Step 0.7 照做，`BRANCH` 是那條 branch。
    - 跑上面的 `recheck`。1 或 3 就不往下，直接做第 5 步，原因寫它印的那一行。
    - 跳過 Phase 1 到 Phase 3b，以及 Phase 3a 之後〈接回實際工作的目錄與 branch〉那一段（沒有 implement 換過目錄）。從 Phase 4 開始：先跟上預設 branch，再 verify；要修的 finding 在這條 branch 上修，修好再 verify，輪數上限照舊。
-   - Phase 5 把修正推到同一條 branch，更新那個 PR，不開新的；PR 原來的正文留著，只換最後那一段 `/idd-all rest` 的結果。Phase 5c、Phase 6 與第 5 步照舊。
+   - Phase 5 把修正推到同一條 branch，更新那個 PR，不開新的；PR 原來的正文留著，只換兩個記號之間那一段 `/idd-all rest` 的結果。PR 已經關掉、branch 已經刪掉，或有別人 push 過，`close-stage.py push` 以 3 結束：這一張停下，原因寫它印的那一行。Phase 5c、Phase 6 與第 5 步照舊。
    - 任何一步停下，就是這一張停下：PR 開著，原因在總報告，下一個照跑。
 
    其餘的每一張從 Step 0.4 到 Phase 6，行為與在那個資料夾裡下 `/idd-all #N` 相同，包含它自己的 Phase 6 報告與清理，只有下面三處不同：path 與 interaction 用第 1 步的結果，rest 不接手已經有的工作，以及上面那個 Phase 3 之前的檢查。這一張的 `REVIEW_YN` 是 `next` 印出的 `review`（`yes` 或 `no`），`REVIEW_FLAG` 也照 `next` 的這個值設（`yes` 是 `--review`，`no` 是空字串；Phase 4 修不修 in-scope finding、進不進 Phase 5c 都看它），兩個都不從記憶或原始引數取；Step 0.7 把 `REVIEW_YN` 交給 `close-stage.py init`，`--rest-root` 給 `$REST_ROOT`、`--rest-token` 給 `$TOKEN`；Phase 5c 的 `close-stage.py run` 也帶 `--rest-token`。run 的狀態寫著 review、而 `init` 拿到的是 `no` 時，`init` 會拒絕。rest mode 下看的是 Step 0.7 **整個區塊**的結束碼，不是區塊裡第一次 `init` 的：`init` 以 3 結束時區塊會先 `settle-merge`（#668）。區塊以 10 結束是先前的 session 已經合併，直接到 5c.1 結案；以 0 以外、10 以外結束時這一張不往下跑：以 4 結束（token 不是這個 run 的，或這個 run 已經不在了）時照下面「整個 run 停下」的最後一列，不 reset；其他結束碼直接做第 5 步，原因寫區塊印的最後一行（拒絕的原因可能就是這個 run 已經不是這個 session 的）。`init` 先查 token、再看 review：被接手的 session 拿到的一定是 4。`close-stage.py` 照 `--rest-root` 讀這個 run 的狀態，而且只認 run 替這一張記下的那個資料夾、綁定這一張；在 `$REST_ROOT` 或它底下任何資料夾、或別張 issue 的資料夾裡對這一張呼叫它會被拒絕。close stage 在開始時查一次 token，merge 或 push 之前拿著這個 run 的鎖再查一次：被接手的 session 不會 merge、不會 push。token 不是這個 run 的（或沒給）時，`close-stage.py run` 什麼都不寫、以 3 結束，原因寫「another session has taken the rest run over」或「no token of the rest run was given」；這時照下面「整個 run 停下」的最後一列結束這一次的呼叫，不做 Phase 6 的清理、不 `record`。這一張的 `close-stage.py reset`（Step 0.4、Step 0.7、abort 職責、Phase 6 的清理）在 rest mode 都帶 `--rest-token "$TOKEN"`：在這個資料夾裡沒有這個 run 的 token，或這個資料夾的 run 已經不在了，`reset` 以 4 結束、什麼都不刪。這一張的清理（Phase 6、abort 職責、第 5 步）在 rest mode 只用一個指令 `close-stage.py reset --cwd "$CWD" --issue "$N" --rest-token "$TOKEN" --finish yes`：它拿著這個 run 的鎖、先查 token，再刪 run-state、結果檔、gate 的答案檔（`idd-all-gate-$N.json`）並清掉 unattended 標記；不另外 `clear_unattended`、不另外刪 gate 的檔，以免被接手的 session 在兩步之間刪掉接手者剛寫的東西。
@@ -335,7 +341,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rest-queue.py" report --cwd "$REST_ROOT" 
 - 交出之後只重讀兩樣東西：Phase 3 之前的釐清問題（#666）與 Diagnosis 寫的前提分數（#673），都在第 4 步。交出之後才出現的外部帳號留言、Phase 3 開始之後才出現的釐清問題，不會讓 rest 停下那一張（中斷後接續 in flight 的 issue 時也一樣）。那一張照樣 implement、push、開 PR；只有 merge 之前，close stage 的檢查照樣擋。
 - 沒有接手的 open PR（不論誰開的）宣告的 issue，rest 記為 `existing work`，不跑它。
 - 不接手涵蓋好幾張 issue 的 PR、branch 不是 `idd/N` 的 PR、疊在別的 PR 上的 PR（#940）：close stage 一次只收一張 issue、只合併進預設 branch。這些由人處理。
-- 不 rebase、不 `--force`：direct-commit 要推時 `origin` 有這個資料夾沒有的 commit，那一張就停下（#583）。
+- 不 rebase、不 `--force`：direct-commit 要推時 `origin` 有這個資料夾沒有的 commit，那一張就停下（#583）。推接手的 PR 的 branch 時，`close-stage.py push` 帶 `--force-with-lease=<branch>:<剛讀到的 commit>`（#940）：它先確認那個 commit 已經在要推的內容裡，所以不會蓋掉任何東西；用它是為了讓 `origin` 在那條 branch 剛被刪掉或剛有人推過時拒絕這次 push。
 - 資料夾裡沒有 `$REST_ROOT` 被 git 忽略的本機檔（`node_modules`、`.env`、本機的設定檔）：它是從 `origin` clone 的。需要那些檔才能 build 或跑測試的 repo，那一張會停在 implement、verify 或 CI，資料夾留著（rest 不刪任何資料夾）。
 - `$REST_ROOT` 本機的 git hook 與本機的 git 設定不帶進資料夾，只帶 `user.name` 與 `user.email`（封閉清單）。
 - 資料夾是從 `origin` 的預設 branch 建的：`$REST_ROOT` 本機還沒推的 commit 不在裡面。
@@ -2217,8 +2223,13 @@ elif [ "$PATH_AXIS" = "PR" ]; then
   fi
   # A report that no longer reads (edited or hidden after Phase 4) is not merged, stop mode or not (verify r5 #5)
   case "$VERIFY_STATE" in unparseable*) STOP_MERGE=no ;; esac
+  # >>> verify-line
   if [ "$STOP_MODE_RUN" != none ] && [ "$STOP_MERGE" = yes ] && [ "$VERIFY_STATE" != clean ] && [ "$RUN_REVIEW" = no ]; then
     VERIFY_BOX="[x]"; VERIFY_LINE="Verify gate: ${VERIFY_STATE}, and stop mode ${STOP_MODE_RUN} stops here with a merge (see the latest verify report on issue #${N}). /idd-all merges this PR next if CI and the close-stage guardrails pass; the findings left are listed in a follow-up issue."
+  elif [ "$VERIFY_STATE" = not_clean ] && [ "$STOP_MODE_RUN" = none ] && [ "$RUN_REVIEW" = no ] && ! idd_is_cloud_session \
+      && [ "$(printf '%s' "$GATE_OUT" | jq -r '[.needs_decision, .rejected, .high_follow_up, .process_gaps] == [0, 0, 0, false]' 2>/dev/null)" = true ]; then
+    # #940: only findings to fix, and nothing a person has to settle: a later rest run may go on with this PR
+    VERIFY_BOX="[ ]"; VERIFY_LINE="Verify gate: not_clean (see the latest verify report on issue #${N}): findings are left to fix. This run did not merge this PR; a later /idd-all rest run may fix them on this branch and merge it."
   elif [ "$VERIFY_STATE" != clean ]; then
     VERIFY_BOX="[ ]"; VERIFY_LINE="Verify gate: ${VERIFY_STATE} (see the latest verify report on issue #${N}). /idd-all will not merge this PR; a person decides."
   elif [ "$STOP_MODE_RUN" != none ] && [ "$STOP_MERGE" = no ]; then   # clean, but the stop mode does not merge (verify r2 #6)
@@ -2231,9 +2242,10 @@ elif [ "$PATH_AXIS" = "PR" ]; then
   else
     VERIFY_BOX="[x]"; VERIFY_LINE="Verify gate clean — see the verify report on issue #${N}. /idd-all merges this PR next if CI and the close-stage guardrails pass."
   fi
+  # <<< verify-line
   # >>> waits-mark
   # #940: a later rest run takes over the open PRs of this account, and tells one that waits for a person by these words
-  # (PR_WAITS in scripts/rest-queue.py): they are in the text whatever the gate said, not only when it was clean
+  # and those of the texts above that leave it to one (scripts/lib/openpr.py): in the text whatever the gate said
   if idd_is_cloud_session; then WAITS=" This run was made in a Claude Code cloud session: it never merges or closes."
   elif [ "$RUN_REVIEW" != no ]; then WAITS=" A person looks first: this run carries --review."; else WAITS=""; fi
   case "$VERIFY_LINE" in *"it never merges or closes"*|*"this run carries --review"*) ;; *) VERIFY_LINE="${VERIFY_LINE}${WAITS}" ;; esac
@@ -2281,12 +2293,20 @@ EOF
       '[.[] | select(.head.ref == $b and .head.repo.id == .base.repo.id and .user.login == $me)] | .[0].html_url // empty') \
     || abort "Phase 5: could not list the open pull requests of $BRANCH — no PR opened or changed; run this block again"
   # >>> keep-pr-text
-  # #940: in rest mode the open PR can be one an earlier run or a person wrote: its text stays, and only the last section,
-  # which this step writes, says what this run found. (A run that names its issue writes the text above, as before.)
+  # #940: in rest mode the open PR can be one an earlier run or a person wrote: its text stays, and only the section between
+  # the two markers, which this step writes, says what this run found. Without such a pair (a marker lost, or none yet) the
+  # whole text stays and the section comes after it. (A run that names its issue writes the text above, as before.)
   if [ "$P5_REST" = yes ] && [ -n "$PR_URL" ]; then
     PR_OLD=$(printf '%s' "$PR_LIST" | jq -r --arg u "$PR_URL" '.[] | select(.html_url == $u) | .body // ""') || abort "Phase 5: the text of $PR_URL could not be read — no PR changed"
-    PR_OLD=$(printf '%s\n' "$PR_OLD" | tr -d '\r' | sed '/^<!-- idd-all:rest-verify -->$/,$d')
-    PR_BODY=$(printf '%s\n\n%s\n%s\n%s\n' "$PR_OLD" '<!-- idd-all:rest-verify -->' '## Verification (/idd-all rest)' "$VERIFY_LINE")
+    PR_BODY=$(printf '%s\n' "$PR_OLD" | tr -d '\r' | REST_VERIFY_LINE="$VERIFY_LINE" awk '
+      { line[NR] = $(0) }
+      $(0) == "<!-- idd-all:rest-verify -->" { begun = NR }
+      $(0) == "<!-- /idd-all:rest-verify -->" && begun { from = begun; to = NR; begun = 0 }
+      function section() { print "<!-- idd-all:rest-verify -->\n## Verification (/idd-all rest)\n" ENVIRON["REST_VERIFY_LINE"] "\n<!-- /idd-all:rest-verify -->" }
+      END {
+        for (i = 1; i <= NR; i++) { if (i == from) section(); if (!from || i < from || i > to) print line[i] }
+        if (!from) { print ""; section() }
+      }') || abort "Phase 5: the text of $PR_URL could not be put together — no PR changed"
   fi
   # <<< keep-pr-text
   # 〈權限〉：開 PR、或更新這次 run 已經開的 PR 之前，都先由程式判定它算不算可逆
@@ -2377,7 +2397,7 @@ verify 乾淨（有停止模式時：`next` 對最後一輪回 stop 並 merge，
 | `type=meeting` | helper（重讀最新受信任 Diagnosis） | meeting 不 merge、不 push；正常不會到這裡（Phase 2 直接到 Phase 6） |
 | issue 的作者或最後編輯正文的人沒有寫入權限 | helper | 停在 verified：issue 正文是 implement 照著做、verify 照著驗的規格，沒有人 merge 時它必須出自本來就能推這個改動的人 |
 | 意圖沒有確認過，封閉列舉，只有這四種：(1) 有 comment 出自沒有寫入權限的人（bot 除外）；(2) issue 正文有還沒回答的釐清問題：任何一張表的 `Status` 欄以 `surfaced` 或 `deferred` 開頭的列，不論它在哪個標題下、是否收在 `<details>` 或引用裡，GitHub 沒畫成表格的那種列也算；在 Clarity Surface 標題下，`Status` 不是五個值之一的列（空的也算）同樣算沒回答，與診斷閘門相同（#835）；(3) Phase 2 據以分派的那則 Diagnosis（最新一則有 `## Diagnosis` 行的受信任 comment）讀不出 tier；(4) 任何一則 comment 有 Layer V 延後或 choice-first 預設的紀錄（GitHub 顯示的 `- **Reason**:` 行），而之後沒有 Decision comment 回應它。**不在此列**（2026-11-10 的決定，#392 comment 6761657951、6761899504）：tier 是哪一個（unattended run 做了 Plan、Spectra 或 SDD-warranted 的 issue 照樣 merge）；沒有人處理的 Proposed Corrections（不擋，數量在結果的 `proposed_corrections`，回報裡寫明沒有套用） | helper | 停在 verified、PR 照開。Foresay 的 traceable 分支要求意圖清楚**且**可逆；unattended run 會自己略過意圖確認，comment 與附件也會帶進實作（#392 決定，comment 6566557673、6567272352）。unattended diagnose 自己做的 Stage 1 策略確認算是一次注意、不算略過（comment 6568180861：「ai的attention也算attention，只是人類的更稀少」） |
-| 這次 run 開始之後有別人插手：不是這個帳號、也不是 bot 的人在 issue 上留言或改了 comment、改了 issue 正文、加或拿掉 label、改標題、關掉或重開 issue，或刪了任何不是這個帳號的 comment；issue 已經不是 OPEN；PR 不是這個帳號開的、是 draft、changes requested，或有別人的 comment、review、label、標題或描述修改；這些紀錄多到一次讀不完 | helper | 停在 verified。run 開始時讀過的 issue 才是它照著做的意圖，之後進來的話它沒讀過（verify r4 #4、#15、#48；r5 #2、#6、#16、#33）。同事貼的 verify FAIL 也在這一列 |
+| 這次 run 開始之後有別人插手：不是這個帳號、也不是 bot 的人在 issue 上留言或改了 comment、改了 issue 正文、加或拿掉 label、改標題、關掉或重開 issue，或刪了任何不是這個帳號的 comment；issue 已經不是 OPEN；PR 不是這個帳號開的、是 draft、changes requested，或有別人的 comment、review、label、標題或描述修改；這些紀錄多到一次讀不完。`next` 交出來接手的 open PR（#940）從 PR 開的時候算起（最新的 Diagnosis 比它早就從 Diagnosis 算），這個帳號不像 skill 貼的留言也算；有被請求的 reviewer、assign 給別人、有 label、有不是這個帳號的 commit、正文說要等人、`pr-check` 要問人，或那個 PR 已經不在，也都停 | helper | 停在 verified。run 開始時讀過的 issue 才是它照著做的意圖，之後進來的話它沒讀過（verify r4 #4、#15、#48；r5 #2、#6、#16、#33）。同事貼的 verify FAIL 也在這一列 |
 | Phase 4 留下 `STOP_REASON` | helper 的 guardrail 1 再判一次 gate（有停止模式時再問一次判定表） | `Stopped: guardrail 1 (verify gate) …` 或 `Stopped: guardrail 1 (stop mode <mode>) …` |
 | Phase 4 或 Phase 5 已 abort | — | 照 abort 職責處理（見 Failure Modes） |
 

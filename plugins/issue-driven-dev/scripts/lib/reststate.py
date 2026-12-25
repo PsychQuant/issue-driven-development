@@ -291,7 +291,9 @@ def attempt_ok(a):
             and isinstance(a.get("tmps", []), list) and all(path(t) for t in a.get("tmps", []))
             and isinstance(a.get("mark", ""), str) and isinstance(a.get("origin", ""), str) and isinstance(a.get("push", ""), str)
             and isinstance(a.get("made", False), bool) and a.get("left") in LEFT and strings(a.get("changed", []))
-            and (a.get("pr") is None or (number(a["pr"]) and isinstance(a["branch"], str)))   # #940: the open pull request taken over for it
+            # #940: the open pull request taken over for it, when that was opened, since when what is said counts (lib/openpr.py window)
+            and (a.get("pr") is None or (number(a["pr"]) and isinstance(a["branch"], str) and is_time(a["opened"]) and is_time(a["since"])
+                                         and (a["diagnosis"] is None or number(a["diagnosis"]))))
             and (a.get("ident") is None or (isinstance(a["ident"], list) and len(a["ident"]) == 2 and all(number(x) for x in a["ident"])))
             and (at is None or (isinstance(at, dict) and all(isinstance(at.get(k), str) for k in AT_KEYS))))
 

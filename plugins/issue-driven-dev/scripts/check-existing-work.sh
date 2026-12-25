@@ -2,7 +2,7 @@
 # check-existing-work.sh — does a PR or a branch already address issue N? (#366)
 #
 # Usage:
-#   check-existing-work.sh [--cwd DIR] [--skip-branches] [--issues-file F] <owner/repo> <issue-number> [<issue-number>...]
+#   check-existing-work.sh [--cwd DIR] [--skip-branches] [--issues-file F] [--pr-limit L] <owner/repo> <issue-number> [<issue-number>...]
 #   --skip-branches (#547): no git fetch and no remote-tracking branches in DIR (a clone without a remote, opted
 #   into its local branch; a clone without any remote is not fetched without the flag either, and says so in
 #   "notes", but its own idd/N branches are read, #552); the PR lookups run as usual and a top-level "notes" list says the lookup was skipped.
@@ -13,9 +13,14 @@
 #   state is OPEN is then asked about (none: an answer without issues, and no PR list is fetched). The matching,
 #   the evidence and the verdicts are the same either way.
 #
+#   --pr-limit L (#940): read up to L pull requests of each of the two lists instead of 100 (100 to 10000); every "limit" below is
+#   then L.
+#
 # Stdout: JSON
-#   {"repo":..., "truncated":bool, "errors":[...],
+#   {"repo":..., "truncated":bool, "errors":[...], "limits":[...],
 #    "issues":{"<N>":{"verdict":"blocked|resume|unknown|clear","reason":...,"evidence":[{"kind":"E1",...}]}}}
+# "limits" (#940) names those of "errors" that are a limit of this check (a list that is longer than what is read) and
+# not a read that failed: reading again changes nothing about them.
 # Exit: 0 a result was produced (including `unknown` verdicts) · 1 no result could be produced · 2 usage error
 #
 # This is the ONLY implementation of "which PR/branch addresses issue N". Skills call it; they do not embed a
@@ -70,7 +75,7 @@ LIMIT = 100
 
 def usage(msg):
     print(f"check-existing-work.sh: {msg}", file=sys.stderr)
-    print("usage: check-existing-work.sh [--cwd DIR] [--skip-branches] [--issues-file F] <owner/repo> <issue-number>...", file=sys.stderr)
+    print("usage: check-existing-work.sh [--cwd DIR] [--skip-branches] [--issues-file F] [--pr-limit L] <owner/repo> <issue-number>...", file=sys.stderr)
     sys.exit(2)
 
 
@@ -79,7 +84,12 @@ cwd = "."
 skip_branches = False
 seen_cwd = False
 issues_file = None
-while args[:1] in (["--cwd"], ["--skip-branches"], ["--issues-file"]):
+while args[:1] in (["--cwd"], ["--skip-branches"], ["--issues-file"], ["--pr-limit"]):
+    if args[0] == "--pr-limit":
+        if not re.fullmatch(r"[0-9]{3,5}", "".join(args[1:2])) or not 100 <= int(args[1]) <= 10000:
+            usage("--pr-limit needs a number from 100 to 10000")
+        LIMIT, args = int(args[1]), args[2:]
+        continue
     if args[0] == "--skip-branches":
         skip_branches, args = True, args[1:]
         continue
@@ -125,11 +135,12 @@ if issues_file is not None:
     if not issues:
         issues = file_open
         if not issues:   # nothing to ask: no fetch at all
-            print(json.dumps({"repo": repo, "truncated": False, "errors": [], "issues": {},
+            print(json.dumps({"repo": repo, "truncated": False, "errors": [], "limits": [], "issues": {},
                               "notes": ["--issues-file holds no OPEN issue; nothing was looked up"]}, ensure_ascii=False))
             sys.exit(0)
 
 errors = []
+limits = []   # those of errors that no further read would change (#940)
 truncated = False
 
 
@@ -162,6 +173,7 @@ merged_prs = merged_prs or []
 if len(open_prs) >= LIMIT:
     truncated = True
     errors.append(f"open PR list reached its limit ({LIMIT}); older PRs were not checked")
+    limits.append(errors[-1])
 # The merged list at its limit (#471). The list arrives newest-created first (REST `pulls`, its default order), and
 # E3 never reports a PR created before the issue. So when the oldest PR read was created before the issue, every
 # unread merged PR was created earlier still and could not have been reported: the cut says nothing about that
@@ -176,6 +188,7 @@ if merged_cut:
         merged_floor = times[-1]
     else:
         errors.append("merged PR list was not ordered newest-created first; the issue's creation time cannot bound it")
+        limits.append(errors[-1])
 merged_cut_matters = False
 
 
@@ -234,6 +247,7 @@ if not skip_branches and not no_remote:
             try:
                 whole, code_lists[which] = issueprs.listed(code, which, min(born), code_heads)
                 why = "" if whole else f"the {which} pull requests of origin ({issueprs.name_of(code)}) were not read whole"
+                limits += [why] if why else []
             except (issueprs.Unread, gh_rest.GhError, OSError) as exc:
                 why = f"the {which} pull requests of origin ({issueprs.name_of(code)}) could not be read: {issueprs.shown(exc, 160)}"
             if why:
@@ -372,7 +386,8 @@ for n in issues:
 
 if merged_cut_matters:
     errors.append(MERGED_LIMIT)
-result = {"repo": repo, "truncated": truncated, "errors": errors, "issues": out}
+    limits.append(MERGED_LIMIT)
+result = {"repo": repo, "truncated": truncated, "errors": errors, "limits": limits, "issues": out}
 if notes:
     result["notes"] = notes
 print(json.dumps(result, ensure_ascii=False))

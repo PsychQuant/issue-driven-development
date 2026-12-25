@@ -278,7 +278,7 @@ def entry_count(conn, name, what):
     key = "filteredCount" if name == "timelineItems" else "totalCount"
     count = conn.get(key)
     if name == "timelineItems" and (isinstance(count, bool) or not isinstance(count, int)):
-        raise Stop(f"{what}: GitHub's answer has no filteredCount — cannot tell whether every event was read; not merging")
+        raise Unread(f"{what}: GitHub's answer has no filteredCount — cannot tell whether every event was read; not merging")
     return count or 0
 
 

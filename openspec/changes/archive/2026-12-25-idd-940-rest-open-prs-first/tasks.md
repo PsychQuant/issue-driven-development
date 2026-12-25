@@ -5,6 +5,8 @@
 - [x] 1.3 Example「the read that fails」：清單、分頁、欄位、PR 的人與 issue 讀不到時以 3 結束、不記錄；驗證：同 1.1 的 block
 - [x] 1.4 Example「a state without the pull requests」：舊的狀態照原來跑完；驗證：同 1.1 的 block
 - [x] 1.5 Example「a merged pull request, one left and one issue」：總報告把 PR 與 issue 分開列；驗證：同 1.1 的 block
+- [x] 1.6 Example「what a person did before the push」與「what a person did before the merge」：不重開 PR、不重建 branch，合併前再查一次；驗證：`rest-queue` suite 的 block `the-pull-requests-changed-by-a-person-meanwhile`，`close-stage` suite 的 `took-…` 情境
+- [x] 1.7 Example「a list that was cut and one that could not be read」：`--pr-limit` 與 `limits`；驗證：`check-existing-work` suite
 
 ## 2. skill
 
