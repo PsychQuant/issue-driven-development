@@ -1,6 +1,6 @@
 # Cross-Repo CWD — `--cwd` Flag Convention
 
-> **Applies to**: `idd-all`, `idd-diagnose`, `idd-implement`, `idd-verify` (v2.40.0+); `idd-plan` (#389)
+> **Applies to**: `idd-all`, `idd-diagnose`, `idd-implement`, `idd-verify` (v2.40.0+); `idd-plan` (#389); `idd-issue` for its attachments only (#420, § Sibling Flags)
 > **Purpose**: Decouple IDD skills from Claude Code session-level working directory so cross-repo invocation works without session restart.
 
 ## The Problem
@@ -94,6 +94,8 @@ Some skills also accept `--target owner/repo` (e.g. `idd-issue`, `idd-list`, `id
 - `--target` alone → only `gh -R` substitution; no local git ops needed
 - `--cwd` alone → both `git -C` and `gh -R` substitution (repo derived from clone's origin)
 - Both given → must agree (`gh repo view -R $GITHUB_REPO` must point at same repo as `git -C $CWD remote get-url origin`); abort if mismatch
+
+`idd-issue` takes both, and there `--cwd` is narrower than above (#420): it names the clone whose `attachments_mode` counts for the attached files and where files that are not uploaded are kept. `--target` alone decides the repository. When the two do not agree nothing is aborted: `scripts/attach-upload.py` neither uploads nor keeps the files without a person's word, and lists them on the issue.
 
 `idd-implement` / `idd-verify` / `idd-all` require `--cwd` because they do local git writes that need a real working tree. `idd-all` does not take `--target` at all: it refuses any `--` flag it does not know (#478).
 

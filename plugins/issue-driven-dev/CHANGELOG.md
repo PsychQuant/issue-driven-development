@@ -133,6 +133,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   table, the order of its rows, the exit codes, the limit of each suite, `IDD_SUITE_SHARD` and `IDD_TEST_BIN` are as they were; a line
   under the table says how long the whole run took. A signal that ends the run now ends the suites that run too, with
   the programs they started, and so does the limit of a suite on a machine without a `timeout` command.
+- **Attachments can stay on your machine instead of being uploaded (#420).** With `"attachments_mode": "local"` in the
+  configuration, or `--no-upload` for one `/idd-issue` or `/idd-comment`, the files are copied to
+  `.claude/.idd/attachments/issue-<N>/`, git ignores them (two lines in `.gitignore` when they are needed, and always in
+  `info/exclude` of the git directory, for the branches that do not have them) and
+  tracks only `_manifest.json`, and the issue or comment gets a table with path and SHA-256. Nothing is uploaded and nothing
+  is asked. `scripts/attach-upload.py` reads the setting itself and stops when it cannot be read, has another value, or is
+  written where nothing reads it (a misspelt key, a configuration file of lower rank). The setting is the one of the clone the
+  issue belongs to: `/idd-issue` takes `--cwd` for it, and `/idd-all` passes it on. **From a folder that is no clone of the
+  issue's repository and whose configuration does not name it, attachments are no longer uploaded without asking**: that
+  repository may say `local`. The
+  figures of `idd-implement` follow the setting too. The files are neither copied nor uploaded, only listed, without write
+  access and when the working tree is of another repository than the issue. Only a working tree that has the files can read
+  them, and nothing backs them up; `idd-worktree.sh cleanup`, which `/idd-close` calls, therefore leaves a worktree in place
+  that holds attachments git does not track (exit 8). Change `idd-420-local-attachments`.
 
 ### Fixed
 
@@ -309,6 +323,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   22 with the boot it counts from, `start=proc:<boot id>:<ticks>`; macOS goes on with `ps`. A value is compared only with the same source; an unknown one is
   left to the pid, as before. `pid_start=` stays empty beside the new line, so an earlier version of the plugin on the
   same machine goes by the pid and takes no live lock. Change `idd-612-proc-start-time`.
+- **`process-attachments.sh` no longer drops or overlooks files that were never uploaded (#420).** `download`, which every
+  `/idd-diagnose` runs, rewrote the manifest without the entries that have no URL; it keeps them now. `check` reads the table
+  of local attachments on the issue. `verify`, the check of `idd-close`, compares the content of every file with the SHA-256 in
+  the manifest, where it looked only whether the file is there: a changed file is now reported (exit 1). A local file that is
+  not in this working tree gives a warning, with the path when the main working tree has it, and holds nothing up. A download
+  no longer writes over a file that is there unless that is what the same URL gave before, and two sessions no longer lose
+  each other's entries. Change `idd-420-local-attachments`.
 
 ## [7.1.0] - 2026-12-23
 

@@ -275,6 +275,7 @@ TaskCreate(name="validate_report", description="輸出 PASS / list of issues")
 - **required**: `github_repo`（除非有 `groups[]` 含 primary）
 - `github_repo` 形式：`owner/repo`（regex `^[\w\-\.]+/[\w\-\.]+$`）
 - `candidates[].github_repo` 同上
+- `attachments_mode`（若有，頂層或 `candidates[]` 內）：只能是 `release` 或 `local`，其餘 → error（`scripts/attach-upload.py` 讀到別的值會停下，不上傳也不留檔，#420）。只在這兩個地方有效：寫在別處（例如 `groups[]`）、鍵拼成 `attachment_mode`、`attachments-mode`、`attachmentsMode`、`no_upload` 之類，或這份設定頂層沒有這個鍵而順位較低的設定檔（`issue-driven-dev.local.json`、`.local.md`）有寫 → error，script 同樣會停下
 - `groups[]` 必須有**剛好一個** `role: "primary"`
 - `collaborators[]`（若存在，schema 見 [config-protocol.md](../../references/config-protocol.md)「`collaborators[]` field」）：每個 entry `github_login` **必填**且符合 GitHub login charset `^[A-Za-z0-9-]+$`（明顯錯字如含空白/`@`/中文 → error）；`display_name` **必填**非空；`role`（若有）∈ `{maintainer, collaborator, advisor, external}`（其餘 → warning）；**`aliases` 全域唯一** —— 跨所有 entry 的 `aliases` + `github_login` 攤平後不得重複（否則 fuzzy match 會 ambiguous，這是 error）
 - `collaborators[].email` 若出現 → **PII 提醒**（warning，非 error）：email 是可識別個資，不該進 committed/public config，只放 private/gitignored config layer（見 config-protocol.md「PII boundary」）
