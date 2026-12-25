@@ -2187,7 +2187,7 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/keep-commits.sh" --cwd "$CWD" --issue "$N" -
 
 - 它印出的那一行照抄進回報：branch 已在 origin、沒有 PR；或 commit 沒有 push 出去與原因。
 - 唯一的例外是安全漏洞（unattended 的 abort，或 attended 交回使用者的那一輪）：**不 push、不進 Phase 5**，commit 可能帶著 secret，push 出去就公開了。那一行寫明 commit 只在這個 container 裡，請人檢查過之後、在 session 結束前自己 push。
-- 這個拒絕會記在 clone 的 git 設定裡（`branch.<branch>.iddwithheld`）。紀錄還在時，這條 branch 的任何一次 push 都拒絕，不論 history 後來有沒有改寫，Phase 5 自己的 push 也一樣，直到目前 HEAD 的 verify 乾淨而且完整（腳本自己問 gate 的 `settled`），或使用者在這次對話裡明說這些 commit 可以公開（這時才加 `--person-approved yes`）。雲端的 verify 是 Claude-only，不算完整，所以在雲端只有使用者明說才會解除。
+- 這個拒絕會記在 clone 的 git 設定裡（`branch.<branch>.iddwithheld`）。紀錄還在時，這條 branch 的任何一次 push 都拒絕，不論 history 後來有沒有改寫，Phase 5 自己的 push 也一樣，直到目前 HEAD 的 verify 乾淨而且完整（腳本自己問 gate 的 `settled`），或使用者在這次對話裡明說這些 commit 可以公開（這時才加 `--person-approved <他看過的那個 commit 的完整 id>`，也就是 branch 現在的 tip）。雲端的 verify 是 Claude-only，不算完整，所以在雲端只有使用者明說才會解除。
 
 雲端的 `(PR, attended)` 交回 findings（沒有安全漏洞）時照常進 Phase 5：push、開 PR，PR 正文寫 gate 的狀態、不勾選。
 
