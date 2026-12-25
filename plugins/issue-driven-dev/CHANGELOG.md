@@ -60,6 +60,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   now "cannot tell", as for every probe without an answer in time, and a call that cannot be ended is waited for five more
   seconds at most. A folder of the probe that cannot be removed is no error either; it is left. Changes
   `idd-877-codexprobe-killpg`, `idd-877-fix1` and `idd-877-fix2`.
+- **The two READMEs list what the basic flow needs (#951).** The root README said that the core has no dependencies. Its
+  two install commands left the plugin unable to load, because the three plugins it depends on are in three other
+  marketplaces, and `gh-egress.sh` sent nothing until its Markdown parser was installed. Both READMEs now give the same
+  commands, with all four marketplaces and the parser, and name Spectra's command, `git`, `python3` and `jq` under
+  Requirements. The plugin README no longer calls `/idd-close` both available and not ported in a cloud session (#779).
 
 ## [7.1.0] - 2026-12-23
 
