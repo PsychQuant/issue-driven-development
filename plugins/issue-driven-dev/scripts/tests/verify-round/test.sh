@@ -93,6 +93,36 @@ assert_true "… the copy is kept" "[ -f '$C/f' ]"; assert_grep "… and named" 
 new_round; T=$(readlink "$D/probe"); mkdir -p "$W/moved"; M="$W/moved/$(basename "$T")"; mv "$T" "$M"; echo keep > "$M/f"
 rm "$D/probe"; ln -s "$M" "$D/probe"
 vr remove --dir "$D"; assert_exit "the folder new made, moved out of the temporary folder: exit 2" 2 "$RC"; assert_true "… it is kept" "[ -f '$M/f' ]"
+# spectra-scenario: idd-verify / The computer is restarted during a round / the volume has another device number
+# A restart cannot be tested here: the recorded device number is changed instead, which is the same difference.
+other_device() { python3 -c 'import sys; p = sys.argv[1]; dev, rest = open(p).read().split(" ", 1); open(p, "w").write(f"{int(dev) + 1} {rest}")' "$D/.idd-verify-probe-id"; }
+new_round; T=$(readlink "$D/probe"); other_device
+vr remove --dir "$D"; assert_exit "the volume has another device number than when the round was made (#933): remove succeeds" 0 "$RC"
+assert_file_absent "… and the probe folder is gone" "$T"
+new_round; T=$(readlink "$D/probe"); other_device; cp -R "$T" "$W/copy"; mv "$T" "$W/orig"; mv "$W/copy" "$T"; echo keep > "$T/f"
+vr remove --dir "$D"; assert_exit "another device number, and a copy put in the place of the folder: exit 2" 2 "$RC"; assert_true "… the copy is kept" "[ -f '$T/f' ]"
+new_round; T=$(readlink "$D/probe"); python3 -c 'import sys; p = sys.argv[1]; s = open(p).read(); open(p, "w").write(s[s.index(" ") + 1:])' "$D/.idd-verify-probe-id"
+vr remove --dir "$D"; assert_exit "a record without the device number is no record: exit 2" 2 "$RC"; assert_true "… the folder is kept" "[ -d '$T' ]"
+# a folder of another volume mounted at the path can have the recorded inode number: os.stat is replaced to say so
+new_round; T=$(readlink "$D/probe")
+assert_eq "the recorded inode on another volume than the temporary folder: not the folder; on the same volume: it is" "False True" "$(python3 - "$VR" "$T" "$D" <<'PY2'
+import importlib.util, os, sys
+spec = importlib.util.spec_from_file_location("verify_round", sys.argv[1]); vr = importlib.util.module_from_spec(spec); spec.loader.exec_module(vr)
+target, d, real = sys.argv[2], sys.argv[3], os.stat
+dev = real(target).st_dev
+def own(at_path, elsewhere):   # what os.stat says of the folder at the path, and of every other path
+    def stat(path, *args, **kwargs):
+        s = tuple(real(path, *args, **kwargs))
+        return os.stat_result(s[:2] + ((at_path if path == target else elsewhere),) + s[3:])
+    os.stat = stat
+    try:
+        return vr.own_probe(target, d)
+    finally:
+        os.stat = real
+print(own(dev + 7, dev + 1), own(dev + 1, dev + 1))
+PY2
+)"
+vr remove --dir "$D"
 new_round; T=$(readlink "$D/probe"); A="$D"; new_round; T2=$(readlink "$D/probe")
 assert_true "two rounds: two probe folders" "[ '$T' != '$T2' ]"
 printf 'other-round\n' > "$T2/.idd-verify-probe"

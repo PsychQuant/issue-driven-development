@@ -25,6 +25,7 @@ import subprocess
 import sys
 import time
 
+import folderid
 from ghread import CHILD_ENV_DROPPED, GIT_PLACE_VARS, parse_iso
 
 STATE_NAME = "idd-all-rest.json"
@@ -376,6 +377,16 @@ def open_push(folder, n):
     return r["push_to"] if isinstance(r.get("push_to"), str) and re.match(r"^[0-9a-f]{40}$", r["push_to"]) else "?"
 
 
+def recorded_folder(attempt):
+    """True when what is at the place of the directory of `attempt` is the folder next recorded there (its `ident`, the
+    device and the inode): a copy put back in its place is another. The state is below the working tree R of the run and
+    so is the place, R/.claude/worktrees/rest-<N> (belongs), so a device number that changed with the volume, as after a
+    restart (#933), is another one for both; a folder of another volume mounted at the place is not the folder. When
+    .claude/worktrees was a mount of its own from the start, nothing says that its number changed: it is refused."""
+    d = attempt["dir"]
+    return folderid.recorded(attempt["ident"], d, os.path.dirname(os.path.dirname(os.path.dirname(d))))
+
+
 def is_handout(attempt, folder):
     """True when `folder` is the directory the run made for `attempt`: the same folder as the one it recorded, however
     either path is spelt, and bound to it (bound: the mark, the URLs of origin, the git directory). The one judgment of
@@ -383,14 +394,8 @@ def is_handout(attempt, folder):
     d = attempt.get("dir") if isinstance(attempt, dict) else None
     if not (isinstance(d, str) and bool(d) and os.path.realpath(d) == d and same_folder(d, folder)):
         return False
-    ident = attempt.get("ident")   # the folder next made, by its device and inode: a copy put back in its place is another
-    if ident is not None:
-        try:
-            s = os.stat(folder)
-        except (OSError, ValueError):
-            return False
-        if [s.st_dev, s.st_ino] != list(ident):
-            return False
+    if attempt.get("ident") is not None and not recorded_folder(attempt):   # another folder than the one next made
+        return False
     return not bound(attempt, folder)
 
 

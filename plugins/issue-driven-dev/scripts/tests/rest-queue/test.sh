@@ -49,6 +49,11 @@ recheck_premise() { # ISSUE spec of #5 → the exit code of recheck, and its rea
 }
 stopped_block() { awk '/^stopped \(/{f=1; next} f&&/^[^ ]/{exit} f' "$1"; }
 unmade() { python3 -c 'import json,sys; p=sys.argv[1]; s=json.load(open(p)); s["attempts"][0]["made"]=False; json.dump(s, open(p,"w"))' "$(state_file)"; }
+other_device() { # the run state as it reads after a restart that gave the volume another device number (#933): the number of each ident is another
+  python3 -c 'import json,sys; p=sys.argv[1]; s=json.load(open(p))
+for a in s["attempts"]:
+    if a.get("ident"): a["ident"][0] += 1
+json.dump(s, open(p,"w"))' "$(state_file)"; }
 wait_tmp() { # issue → returns once next has made the temporary folder of its clone (it then waits before the clone)
   local i; for i in $(seq 1 150); do ls -A "$T/.claude/worktrees" 2> /dev/null | grep -q "^\.rest-$1-" && return 0; sleep 0.1; done; return 1
 }
@@ -491,7 +496,7 @@ assert_eq "list: and prints no list" "" "$OUT"
 new gate-missing 1:diag=Simple
 mkdir -p "$S/copy/lib"
 cp "$RQ" "$S/copy/rest-queue.py"
-cp "$PLUGIN/scripts/lib/clarity.py" "$PLUGIN/scripts/lib/cloudsession.py" "$PLUGIN/scripts/lib/"{configcopy,configsource,issuerefs,mainworktree}.py "$PLUGIN/scripts/lib/commentauthor.py" "$PLUGIN/scripts/lib/diagnosis.py" "$PLUGIN/scripts/lib/ghread.py" "$PLUGIN/scripts/lib/intent.py" "$PLUGIN/scripts/lib/rendered.py" "$PLUGIN/scripts/lib/tracker.py" "$PLUGIN/scripts/lib/reststate.py" "$S/copy/lib/"
+cp "$PLUGIN/scripts/lib/clarity.py" "$PLUGIN/scripts/lib/cloudsession.py" "$PLUGIN/scripts/lib/"{configcopy,configsource,folderid,issuerefs,mainworktree}.py "$PLUGIN/scripts/lib/commentauthor.py" "$PLUGIN/scripts/lib/diagnosis.py" "$PLUGIN/scripts/lib/ghread.py" "$PLUGIN/scripts/lib/intent.py" "$PLUGIN/scripts/lib/rendered.py" "$PLUGIN/scripts/lib/tracker.py" "$PLUGIN/scripts/lib/reststate.py" "$S/copy/lib/"
 OUT=$(python3 "$S/copy/rest-queue.py" list --repo "$REPO" --json 2>"$S/err"); rc=$?
 assert_exit "list: a gate that cannot be evaluated exits 3" 3 "$rc"
 assert_eq "list: and prints no list" "" "$OUT"
@@ -2375,6 +2380,56 @@ cp -R "$D" "$S/copy"; mv "$D" "$S/orig"; mv "$S/copy" "$D"; ls -A "$D/.claude/.i
 python3 "$CS" reset --cwd "$D" --issue 5 --finish yes --rest-token "$K" > /dev/null 2>&1
 assert_exit "a full copy of the directory of #5 put back at its place: reset with the token of the run exits 4" 4 "$?"
 assert_eq "a full copy put back: and removes nothing" "$(cat "$S/before.txt")" "$(ls -A "$D/.claude/.idd/state")"
+
+# spec-example: idd-all-rest / the volume has another device number
+# spectra-scenario: idd-all-rest / The computer is restarted while an issue is in flight / the volume has another device number
+# A restart cannot be tested here: the number in the state is changed instead, which is the same difference.
+new device-changed 5 9; begin; K=$(run_token); D=$(dir_of 5)
+assert_eq "what next records of the folder is its device and inode, two numbers, as earlier versions wrote it" \
+  "$(python3 -c 'import os,sys; s=os.stat(sys.argv[1]); print(f"[{s.st_dev},{s.st_ino}]")' "$D")" "$(attempt 5 ident)"
+other_device
+OUT=$(run where 2> "$S/err"); assert_eq "another device number: where prints the directory (#933)" "0|$D" "$?|$OUT"
+here "$D" 5 > /dev/null; assert_exit "another device number: here exits 0" 0 "$?"
+init no > /dev/null 2>&1; assert_exit "another device number: init with the token of the run exits 0" 0 "$?"
+python3 "$CS" place --cwd "$D" --issue 5 > /dev/null 2>&1; assert_exit "another device number: a command without a token is still refused" 4 "$?"
+run record --issue 5 --reason x > /dev/null 2>&1; run report > "$S/report.out" 2>&1
+refute_grep "another device number: the report does not call the clone something else" "not the clone the run made" "$(cat "$S/report.out")"
+new device-changed-copy 5 9; begin; K=$(run_token); D=$(dir_of 5); init no > /dev/null 2>&1; other_device
+cp -R "$D" "$S/copy"; mv "$D" "$S/orig"; mv "$S/copy" "$D"; ls -A "$D/.claude/.idd/state" > "$S/before.txt"
+run where > /dev/null 2> "$S/err"; assert_exit "another device number and a full copy at the place: where exits 1" 1 "$?"
+assert_output_grep "another device number and a full copy at the place: and says why" "it is not the folder the run recorded" "$S/err"
+here "$D" 5 > /dev/null; assert_exit "another device number and a full copy at the place: here exits 1" 1 "$?"
+python3 "$CS" reset --cwd "$D" --issue 5 --finish yes --rest-token "$K" > /dev/null 2>&1
+assert_exit "another device number and a full copy at the place: reset exits 4" 4 "$?"
+assert_eq "another device number and a full copy at the place: and removes nothing" "$(cat "$S/before.txt")" "$(ls -A "$D/.claude/.idd/state")"
+new device-changed-replaced 5 9; begin; D=$(dir_of 5); other_device
+mv "$D" "$S/orig"; git clone -q "$(origin_of "$T")" "$D" 2> /dev/null
+run where > /dev/null 2>&1; assert_exit "another device number and another clone at the place: where exits 1" 1 "$?"
+new device-changed-unfinished 5 9; begin; D=$(dir_of 5); unmade; printf 'keep\n' > "$D/keep.txt"; other_device
+assert_eq "another device number, a next ended after the move: next takes the folder up" "5|keep" "$(run next 2> /dev/null | jget next)|$(cat "$D/keep.txt" 2> /dev/null)"
+new device-changed-unfinished-copy 5 9; begin; D=$(dir_of 5); unmade; other_device; cp -R "$D" "$S/copy"; mv "$D" "$S/orig"; mv "$S/copy" "$D"
+assert_eq "another device number, a next ended after the move, and a full copy at the place: next does not take it up" "9" "$(run next 2> /dev/null | jget next)"
+# a folder of another volume put at the place (a mount) can have the recorded inode number: os.stat is replaced to say so
+new device-of-its-own 5 9; begin; D=$(dir_of 5)
+assert_eq "the recorded inode on another volume than the working tree of the run: not the folder; on the same volume: it is" "False True" \
+  "$(python3 - "$PLUGIN/scripts/lib" "$(state_file)" "$D" <<'MOUNT_PY'
+import json, os, sys
+sys.path.insert(0, sys.argv[1])
+import reststate
+attempt, d, real = json.load(open(sys.argv[2]))["attempts"][0], sys.argv[3], os.stat
+def with_devices(at_place, elsewhere):   # what os.stat says of the folder at the place, and of every other path
+    def stat(path, *args, **kwargs):
+        s = tuple(real(path, *args, **kwargs))
+        return os.stat_result(s[:2] + ((at_place if path == d else elsewhere),) + s[3:])
+    os.stat = stat
+    try:
+        return reststate.is_handout(attempt, d)
+    finally:
+        os.stat = real
+old = attempt["ident"][0]
+print(with_devices(old + 7, old + 1), with_devices(old + 1, old + 1))
+MOUNT_PY
+)"
 
 # spec-example: idd-all-rest / a clone that would push elsewhere only at its place is not handed out
 new push-at-place 5
