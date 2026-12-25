@@ -1416,16 +1416,28 @@ def judge_report(repo, n, sha, base, since):
     return (rc if rc in (0, 1, 2) else 2), result
 
 
-def gate_stop(rc, gate):
+def seat_way(st, gate):
+    """How a person can have a round merged that lacks only the cross-model seat, for the reason of the stop; "" for any
+    other round, and for a run whose merge cannot rest on a decision (accept_request: direct-commit, an issue of a rest
+    run) (#890)."""
+    if gate.get("only_quota_gap") is not True or any(gate.get(k) for k in ("needs_decision", "rejected", "high_follow_up", "high_in_scope")) \
+            or st.get("path") != "PR" or st.get("rest_root") not in (None, "none"):
+        return ""
+    return ("; only the cross-model seat is missing, because its quota was used up: a person may decide to merge without that "
+            "seat, and the close stage then merges (references/close-stage-rerun.md, #890)")
+
+
+def gate_stop(rc, gate, way=""):
     """The one predicate every merge and push of a run without a stop mode passes (r6 #1): clean, and nothing
-    a person has to settle. A clean result without these fields stops too."""
+    a person has to settle. A clean result without these fields stops too. `way`: as in settled_stop."""
     if rc != 0:
         raise Stop(f"guardrail 1 (verify gate) — {gate.get('status')}: {gate.get('reason')}")
-    settled_stop(gate)
+    settled_stop(gate, way)
 
 
-def settled_stop(gate):
-    """Nothing in the report that a person has to settle (shared by the clean merge and the stop-mode merge)."""
+def settled_stop(gate, way=""):
+    """Nothing in the report that a person has to settle (shared by the clean merge and the stop-mode merge). `way`: what
+    seat_way says, for the reason of a degraded round."""
     for field in ("rejected", "high_follow_up", "process_gaps", "needs_decision"):
         if field not in gate or gate[field] is None:
             raise Stop(f"guardrail 1 (verify gate) — the gate did not report {field}")
@@ -1439,7 +1451,7 @@ def settled_stop(gate):
                    "a person agrees before they are left for later")
     if gate["process_gaps"]:
         raise Stop("guardrail 1 (verify gate) — the verify ran degraded (a reviewer or the cross-model pass is missing); "
-                   "a person reviews this one")
+                   "a person reviews this one" + way)
     # #632, #537: written by verify-round.py check, not by the coordinator. A report without it, or one whose
     # severities were not compared, is not read as complete.
     if gate.get("cross_model") != "completed":
@@ -1935,7 +1947,7 @@ def merge_gate(st, rc, gate, sha, accept=None):
         return
     if st.get("cross_model_quota") is True:   # #629: written by init; only a person's recorded decision merges such a run
         raise Stop("guardrail 1 (cross-model seat) — the quota of the cross-model seat was used up when this run started: "
-                   "the run opens the pull request and does not merge by itself")
+                   "the run opens the pull request and does not merge by itself" + seat_way(st, gate))
     mode = st.get("verify_stop")
     rounds = st.get("rounds") or []
     # A result `next` answered with fix is never merged as it stands (verify r2 #3), with or without a stop mode.
@@ -1943,7 +1955,7 @@ def merge_gate(st, rc, gate, sha, accept=None):
         raise Stop("guardrail 1 (verify rounds) — next gave a fix answer for this report on this commit, and no new "
                    "commit or report followed it")
     if mode is None:
-        gate_stop(rc, gate)
+        gate_stop(rc, gate, seat_way(st, gate))
         if gate.get("comment_id") not in [r.get("report_id") for r in rounds]:   # an empty record too
             raise Stop("guardrail 1 (verify rounds) — the newest verify report was never judged in Phase 4 "
                        "(it is not in the round record)")
@@ -1972,7 +1984,7 @@ def merge_gate(st, rc, gate, sha, accept=None):
     answer = decide(st)
     if answer["decision"] != "stop" or not answer["merge"]:
         raise Stop(f"guardrail 1 (stop mode {mode}) — {answer['reason']}; the stop mode does not merge this round "
-                   f"(answer: {answer['decision']})")
+                   f"(answer: {answer['decision']})" + (seat_way(st, gate) if answer["decision"] == "stop" else ""))
     settled_stop(gate)
     # A serious In-scope fix finding is not left behind by a merge (verify round 1 #1): the close stage checks it
     # itself, whatever Phase 4 did about security findings.

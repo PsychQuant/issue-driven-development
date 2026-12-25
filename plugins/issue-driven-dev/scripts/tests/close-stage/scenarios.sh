@@ -112,6 +112,7 @@ EOF
 PASS_LINE="**PASS** — 0 blocking, 0 follow-up"
 SEATLESS="without the cross-model seat (its quota was used up)"   # #890: how a decision, and a report, name that one gap
 ONLY_GAP="codex: cross-model pass incomplete — its quota is used up"
+SEAT_WAY="a person may decide to merge without that seat, and the close stage then merges (references/close-stage-rerun.md, #890)"
 SINCE_DIAGNOSIS="after the Diagnosis the run goes by was posted"   # #350: when a comment was deleted
 LEFT="**FAIL** — 0 blocking, 1 in-scope fix"   # #607: a PASS with an incomplete coverage line is unparseable to the gate
 base_of() { git -C "$C" merge-base origin/main "$1"; }
@@ -1399,12 +1400,19 @@ EOF
 seat_file() { ls "$C/.claude/.idd/state/verify-quota-seat-$SHA"-*.json; }   # the record: one in these scenarios
 approval_line() { LINE=$(IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" approval-line --repo $REPO --issue $N --report "$REP" "$@" 2>"$S/err"); RC=$?; }
 set_aside() { printf '%s' "$OUT" | python3 -c 'import json,sys; d=json.load(sys.stdin)["merged_by_decision"]; print(len(d["set_aside"]), d["set_aside"][0], "|", d["without_cross_model"])'; }
+no_seat_way() { assert_eq "$1: the way to merge without the seat is not named" 0 "$(printf '%s' "$OUT" | field reason | grep -c "may decide to merge without that seat")"; }
+# spec-example: idd-pr-hitl-modes / which stop names the way to merge without the seat
+# spectra-scenario: idd-pr-hitl-modes / The stop names the decision / which stop names the way to merge without the seat
 seat_case seat-clean LOW "$PASS_LINE" ""; retry_stage; stop_case "no cross-model seat, and nobody decided" "degraded"
+assert_grep "no cross-model seat, and nobody decided: the reason names the way" "$SEAT_WAY" "$(printf '%s' "$OUT" | field reason)"
 accept_run "$REP" LOW; merged_status "a clean round without the cross-model seat, by a decision that says so"
 assert_eq "the result names that one gap, with the answer of the probe" "1 the missing cross-model seat (its quota was used up) | cross-model probe: the quota is used up; it resets at 2026-12-26 09:00+0800" "$(set_aside)"
 assert_output_grep "the squash message says so" "No cross-model reviewer took part in that verify: its quota was used up." "$S/gh/calls.log"
 assert_output_grep "… and names the rule" "Rules set aside: the missing cross-model seat (its quota was used up)." "$S/gh/calls.log"
-QUOTA=1 seat_case seat-quota-run LOW "$PASS_LINE" ""; accept_run; merged_status "… also when the quota was used up as the run started"
+QUOTA=1 seat_case seat-quota-run LOW "$PASS_LINE" ""; retry_stage; stop_case "the quota was used up as the run started, and nobody decided" "$SEAT_WAY"
+accept_run; merged_status "… also when the quota was used up as the run started"
+QUOTA=1 REVIEWERS="4 / 6" seat_case seat-quota-more LOW "$PASS_LINE" ""; retry_stage; stop_case "… and a Claude seat is missing too" "does not merge by itself"; no_seat_way "a Claude seat is missing too"
+seat_case seat-mode LOW "$PASS_LINE" "" exhaustive-all; retry_stage; stop_case "no cross-model seat, with a stop mode" "$SEAT_WAY"
 seat_case seat-third-round LOW "$PASS_LINE" ""; change_run 'a = d["attempts"]; d["attempts"] = [dict(a[0], sha="0" * 40), dict(a[0], sha="1" * 40)] + a'
 retry_stage; stop_case "a third round, nobody decided" "degraded"; accept_run; merged_status "the third round is the clean one"
 assert_eq "… and the limit of two rounds is the other rule set aside" 2 "$(set_aside | cut -d' ' -f1)"
@@ -1424,6 +1432,14 @@ seat_case seat-tail LOW "$PASS_LINE" ""; seat_reads "reviewers completed" "revie
 seat_case seat-engine LOW "$PASS_LINE" ""; seat_reads "5 / 6 reviewers" "logic: Agent failed, coordinator fallback<br>5 / 6 reviewers"; accept_run; stop_case "… only a line below Engine says so" "shows another gap"
 REVIEWERS="4 / 6" seat_case seat-four LOW "$PASS_LINE" ""; accept_run; stop_case "… only the reviewers line says so" "shows another gap"
 WHY="declined by the user" seat_case seat-declined LOW "$PASS_LINE" ""; accept_run; stop_case "the seat was declined, its quota was not used up" "does not say that this seat is missing for its quota"
+GAPS="$ONLY_GAP|security: Agent failed" seat_case seat-way-other LOW "$PASS_LINE" ""; retry_stage; stop_case "two gaps, and nobody decided" "degraded"; no_seat_way "two gaps"
+QUOTA=1 seat_case seat-way-rejected LOW "**PASS** — 0 blocking, 1 rejected" "Rejected:b"; retry_stage; stop_case "a Rejected finding, and nobody decided" "does not merge by itself"; no_seat_way "a Rejected finding"
+seat_case seat-way-runs LOW "$PASS_LINE" ""
+assert_eq "the way is named for a run that can take it only: PR, direct-commit, an issue of a rest run" "yes no no" "$(python3 -c '
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("close_stage", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+runs = {"path": "PR", "rest_root": None}, {"path": "direct-commit", "rest_root": None}, {"path": "PR", "rest_root": "/r"}
+print(*("yes" if m.seat_way(st, {"only_quota_gap": True}) else "no" for st in runs))' "$CS")"
 seat_case seat-rejected LOW "**PASS** — 0 blocking, 1 rejected" "Rejected:b"; accept_run; stop_case "a Rejected finding still stops it" "Rejected"
 seat_case seat-high HIGH "**PASS** — 0 blocking, 1 follow-up" "Follow-up:b"; accept_run; stop_case "a serious Follow-up still stops it" "above MEDIUM"
 SEVERITY="not checked (no FINDING line from logic)" seat_case seat-severity LOW "$PASS_LINE" ""; accept_run; stop_case "severities that were not compared still stop it" "were not compared"
