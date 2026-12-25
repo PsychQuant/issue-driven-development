@@ -21,7 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   diagnosed again, once also for a Diagnosis from before this version. The newest trusted comment says which phase the
   issue is in, not the Phase field of the body. Every check after the diagnosis runs as before, and so does `/idd-all`
   without an issue number. A new comment, title or commit does not lead to a new diagnosis: for that, run `/idd-diagnose #N`.
-  Change `idd-350-idd-all-resume`.
+  A run that goes on with a branch that has commits does not leave it when ralph-loop is not installed: it stops there and
+  asks for the plugin. A Spectra change the branch already has is not proposed a second time, and the open rows of the
+  newest Verify are repaired first. When `idd-diagnose` is called and posts no new Diagnosis, the run ends instead of going
+  on from the old one. Changes `idd-350-idd-all-resume` and `idd-350-integration-findings-e`.
 - **How to go on with an issue that needs a pull request which is verified but cannot be merged yet is written down
   (#907).** `references/pr-flow.md` says how to start its branch at that of the first issue, that the work stops after the
   implementation, and which `git rebase --onto` takes the first issue's commits out after the merge; before that rebase
@@ -474,7 +477,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   remote, and `auto_tag.enabled: false` was read as true. It now ends there in both cases, and also when the verdict was not
   filled in. `/idd-all-chain`, whose runs fix Blocking findings only, goes on past an issue that is left with In-scope fixes
   and no Blocking finding; the cluster pull request says that the issue is left open, and the final report names the rows
-  (`verify-gate.py` lists them in `in_scope_rows`). Change `idd-891-verdict-open-fix`.
+  (`verify-gate.py` lists them in `in_scope_rows`). When one of the open rows is a security vulnerability, its root counts as
+  failed and the chain pushes nothing and opens no pull request; the report says how to go on. Changes
+  `idd-891-verdict-open-fix` and `idd-350-integration-findings-e`.
 - **The two READMEs list what the basic flow needs (#951).** The root README said that the core has no dependencies. Its
   two install commands left the plugin unable to load, because the three plugins it depends on are in three other
   marketplaces, and `gh-egress.sh` sent nothing until its Markdown parser was installed. Both READMEs now give the same
