@@ -689,11 +689,11 @@ assert_eq "code repository: a list that is cut leaves only the issues older than
 CUT="['the open pull requests of origin (acme/app) were not read whole']"
 assert_eq "… and errors and limits name it once" "$CUT|$CUT" "$(field "$OUT" "d['errors']")|$(field "$OUT" "d['limits']")"
 NUMS=9; OUT=$(crun); assert_eq "… and the newer one alone gets the same answer, without an error" "clear|[]" "$(verdict "$OUT" 9)|$(field "$OUT" "d['errors']")"
+NUMS=9; reset_fx; issue 9 OPEN $ISSUE_T; many code_open 100 $NEWER; pr code_open 77 "codex/w" $S2 $NEWER "" "Refs test/repo#9"; many code_open 40 $NEWER
+echo "1 2 once" > "$FX/leave_pr_code_open"; OUT=$(crun)
+assert_eq "code repository: PRs closed between two pages of its open list: the one that moved up is found, once (#955)" "blocked|['E1']|[]" "$(verdict "$OUT" 9)|$(kinds "$OUT" 9)|$(field "$OUT" "d['errors']")"
 NUMS=11; reset_fx; issue 11 OPEN $ISSUE_T
 cg remote set-url origin https://gitlab.example/acme/app.git; OUT=$(crun)
 assert_grep "origin on another host: a note says its pull requests were not looked at" "were not looked at" "$(field "$OUT" "' '.join(d.get('notes', []))")"
 
 print_summary "check-existing-work"
-NUMS=9; reset_fx; issue 9 OPEN $ISSUE_T; many code_open 100 $NEWER; pr code_open 77 "codex/w" $S2 $NEWER "" "Refs test/repo#9"; many code_open 40 $NEWER
-echo "1 2 once" > "$FX/leave_pr_code_open"; OUT=$(crun)
-assert_eq "code repository: PRs closed between two pages of its open list: the one that moved up is found, once (#955)" "blocked|['E1']|[]" "$(verdict "$OUT" 9)|$(kinds "$OUT" 9)|$(field "$OUT" "d['errors']")"

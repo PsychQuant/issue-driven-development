@@ -540,11 +540,11 @@ for n in issues:
     if verdict != "blocked":
         reason = "; ".join(x for x in [reason] + shown_only + passed_by if x)
     out[str(n)] = {"verdict": verdict, "reason": reason, "evidence": ev}
+    if merged_failed and not seen or merged_cut and not merged_cut_covers(created):
+        out[str(n)]["merged_unread"] = merged_why
 
 if merged_cut and (merged_cut_matters or merged_failed):
     errors.append(merged_why)
-    if merged_failed and not seen or merged_cut and not merged_cut_covers(created):
-        out[str(n)]["merged_unread"] = merged_why
     limits += [] if merged_failed else [merged_why]
 errors += [*code_cuts_matter, *issue_reads]
 limits += code_cuts_matter
