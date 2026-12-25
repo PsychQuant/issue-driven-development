@@ -45,9 +45,11 @@ next    hands out the open pull requests first (#940), each as the one issue it 
         origin. The clone takes along C's own .claude/.idd/local.json, kept out of its git status (lib/configcopy.py, #856);
         next hands out nothing (exit 3) when it cannot. A candidate with a local branch of its own (idd/N, idd/N-…), with
         a commit on another local idd/ branch that the default branch does not have (its subject ends in `(#N)`, or a
-        line starts with Refs and names it, #857), with something at the place of its directory, or for which the existing-work check does not say clear, is recorded as existing work instead and
+        line starts with Refs and names it, #857), with such a commit on the local default branch that origin's, as of the last
+        fetch or push there, does not have (#976; when there is no origin's to compare with, any such commit), with something at the place of its directory, or for which the existing-work check does not say clear, is recorded as existing work instead and
         not handed out. The check is asked about the first candidate by itself; when that one is not clear, about the others in
-        one call (up to 100 at once), and once more about each one before it is handed out (#954). Every candidate is written
+        one call (up to 100 at once), and once more about each one before it is handed out (#954); the local branches and commits are read
+        once more after that. Every candidate is written
         into the run state as soon as it is decided. Every answer with an issue holds the path of the run. For an issue in flight on the
         direct-commit path it also says how many commits the default branch there has that origin's, as of the last fetch or
         push there, does not ("ahead"; null: could not be counted), which exist nowhere else, and where the issue is
@@ -757,25 +759,35 @@ def named_by(subject, message):
     return set(issuerefs.numbers(end.group(1))[1] if end else []) | set(issuerefs.numbers(message, issuerefs.COMMIT_REFS)[0])
 
 
-def idd_commits(cwd, default):
-    """({issue number: [(local branch, abbreviated commit), …]}, compared) for the commits of the local idd/* branches that the
-    default branch does not have (#857): a branch that holds the work of several issues carries only one number in its
-    name. The default branch is origin's as of the last fetch here, or the local one when there is none; with neither,
-    nothing can be compared and `compared` is False."""
-    base = next((r for r in (f"refs/remotes/origin/{default}", f"refs/heads/{default}")
-                 if git_ok(cwd, ["rev-parse", "--verify", "--quiet", r + "^{commit}"])), None)
+def local_commits(cwd, default):
+    """({issue number: [(local branch, abbreviated commit, what does not have it), …]}, what could not be compared) for the
+    commits of the repository at --cwd that nobody else may have. Two places, no third: the local idd/* branches (#857: a
+    branch that holds the work of several issues carries only one number in its name), against the default branch, which is
+    origin's as of the last fetch or push here, or the local one when there is none; and the local default branch (#976: the
+    direct-commit way of working leaves its commits there), against origin's only. With no origin's, whether a commit of the
+    local one was pushed cannot be told: what does not have it is then "". `default` is the name GitHub gives, whatever is checked out."""
+    theirs, ours = f"refs/remotes/origin/{default}", f"refs/heads/{default}"
+    base = next((r for r in (theirs, ours) if git_ok(cwd, ["rev-parse", "--verify", "--quiet", r + "^{commit}"])), None)
     todo = f"check that git can read this working tree, {AGAIN}"
-    refs = git(cwd, ["for-each-ref", "--format=%(refname)", "refs/heads/idd/"], "could not list the local branches", todo).splitlines()
-    if base is None:
-        return {}, not refs
+    refs = [r for r in git(cwd, ["for-each-ref", "--format=%(refname)", "refs/heads/idd/", ours], "could not list the local branches", todo).splitlines()
+            if r == ours or r.startswith("refs/heads/idd/")]   # a pattern of for-each-ref also names what is below it
+    short, notes = one_line(default, 60), []
+    if base is None and refs:
+        notes.append(f"the commits of the local idd/ branches were not looked at: this repository has no {short} to compare them with")
+        refs = [r for r in refs if r == ours]
+    if base != theirs and ours in refs:
+        notes.append(f"this repository has no origin/{short}: whether the commits of the local branch {short} were pushed cannot be told, "
+                     "and an issue one of them names is recorded as existing work")
     found = {}
-    for ref in sorted(refs):
-        out = git(cwd, ["log", "--format=%h%x00%s%x00%B%x1e", ref, "--not", base, "--"], f"could not read the commits of {one_line(ref, 120)}", todo)
+    for ref in sorted(refs, key=lambda r: (r == ours, r)):   # the default branch last: what an idd/ branch says stays the reason
+        lacks_it = default if ref != ours else f"origin/{default}" if base == theirs else ""
+        out = git(cwd, ["log", "--format=%h%x00%s%x00%B%x1e", ref, *(["--not", base] if lacks_it else []), "--"],
+                  f"could not read the commits of {one_line(ref, 120)}", todo)
         for entry in out.split("\x1e"):
             sha, subject, message = (entry.strip("\n").split("\0", 2) + ["", ""])[:3]
             for n in named_by(subject, message):
-                found.setdefault(n, []).append((ref[len("refs/heads/"):], sha))
-    return found, True
+                found.setdefault(n, []).append((ref[len("refs/heads/"):], sha, lacks_it))
+    return found, notes
 
 
 STATUS = ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none", "--no-renames"]
@@ -1306,7 +1318,7 @@ def worked_on_here(cwd, top, where, n, p):
                           f"check that git can read this working tree, {AGAIN}"))
         if not held(tip):
             return f"the local branch {one_line(name, 80)} has commits that the pull request does not have"
-    for name, commit in idd_commits(cwd, p["baseRefName"])[0].get(n, []):
+    for name, commit, _ in local_commits(cwd, p["baseRefName"])[0].get(n, []):
         if not held(commit):
             return f"the local branch {one_line(name, 80)} has a commit of #{n} ({commit}) that the pull request does not have"
     main = main_of(top)[0]   # idd-clone.py makes its clones there, also when this run was started in a linked one
@@ -1532,7 +1544,7 @@ def usage(msg):
 
 
 def list_lines(lst, attempted=(), branches=None, dirs=None, commits=None):
-    """`commits`: {issue: [(local branch, commit), …]} of idd_commits; `branches`: {issue: [local branch names]} of the repository the run was started in; `dirs`: {issue: what is
+    """`commits`: {issue: [(local branch, commit, …), …]} of local_commits; `branches`: {issue: [local branch names]} of the repository the run was started in; `dirs`: {issue: what is
     at the place of its directory}; both when there is a working tree to look at."""
     there = set(branches or {}) | set(dirs or {}) | set(commits or {})
     local = [n for n in lst["order"] if n not in attempted and n in there]
@@ -1734,11 +1746,10 @@ def cmd_start(argv):
     if flight:
         out.append(f"in flight, no result recorded yet: #{flight['issue']}" + (f" in {flight['dir']}" if flight.get("dir") else ""))
     mine = {x["issue"] for x in st["attempts"] if x.get("dir")}   # the directories of this run are not existing work
-    commits, compared = idd_commits(cwd, st["default"])
+    commits, not_compared = local_commits(cwd, st["default"])
     out.append("\n".join(list_lines(lst, attempted, branches, {n: p for n, p in kept_dirs(top).items() if n not in mine}, commits)))
     out += pulls
-    if not compared:
-        out.append(f"the commits of the local idd/ branches were not looked at: this repository has no {one_line(st['default'], 60)} to compare them with")
+    out += not_compared
     out.append("a candidate with a pull request or a branch on GitHub is not run either: it is recorded as existing work when its turn comes"
                + (", unless the run took its pull request over before" if st.get("prs") else ""))
     # The output first, the state after it: a token that was not written out is no token of the run, and the token of
@@ -1890,14 +1901,19 @@ def cmd_next(argv):
                          **taken_over(flight)})
     attempted = {x["issue"] for x in st["attempts"]}
     todo = [n for n in lst["order"] if n not in attempted]
-    branches, commits = idd_branches(cwd), idd_commits(cwd, st["default"])[0]
+    read_here = lambda: (idd_branches(cwd), local_commits(cwd, st["default"])[0])
+    branches, commits = read_here()
 
     def kept_here(n):
         """(the reason, the place it names or None) when the repository at --cwd holds work on the issue; else ('', None)"""
         if n in branches:
             return f"{EXISTING_WORK} local branch {branches[n][0]}", None
-        if n in commits:   # a branch that holds the work of several issues (#857)
-            return f"{EXISTING_WORK} local branch {commits[n][0][0]} has a commit of it ({commits[n][0][1]}) that {st['default']} does not have", None
+        if n in commits:   # a branch that holds the work of several issues (#857), or the default branch before its push (#976)
+            name, commit, lacks_it = commits[n][0]
+            has = f"local branch {name} has a commit of it ({commit})"
+            return (f"{EXISTING_WORK} {has} that {lacks_it} does not have" if lacks_it else
+                    f"{EXISTING_WORK} could not be determined ({has}, and this repository has no origin/{st['default']} to tell whether it was "
+                    "pushed) — look at that commit, or fetch origin there"), None
         place = dir_of(top, n)
         if os.path.lexists(place):
             return f"{EXISTING_WORK} directory {place} — rest mode removes no directory: look at it and delete it", place
@@ -1917,6 +1933,9 @@ def cmd_next(argv):
                 others = [n] + [m for m in todo if not kept_here(m)[0]][:ASKED_AT_ONCE - 1]
                 looked.update(existing_work_of_all(where, repo, others) if len(others) > 1 else {n: ""})
             found = looked[n] or existing_work(where, repo, n)   # by itself and right before it is handed out
+            if not found:   # the check takes its time, and someone may work at --cwd meanwhile (#976): what is there is read once more
+                branches, commits = read_here()
+                found, place = kept_here(n)
         if found:
             st["attempts"].append(stopped_attempt(n, found, place))
             save_state(cwd, st)

@@ -269,6 +269,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A rest run does not start over work that was committed on the local default branch and not pushed (#976).** `next`
+  asked about pull requests, branches and the local `idd/` branches, so an issue that was done on `main` and not pushed was
+  handed out and done again from `origin`. A commit on the local default branch that `origin/<default>` does not have now
+  counts as existing work of the issue it names, by the rule of #857: a subject that ends in `(#N)`, or a line that starts
+  with `Refs` and names it. The reason names the branch and the commit, and `start` lists the issue apart. The branch is the
+  one GitHub names, whatever is checked out. When the repository has no `origin/<default>` to compare with, such an issue is
+  recorded as not determined, and `start` says so. The local branches and commits are read once more right before an issue
+  is handed out. An open pull request is left for a person when that branch has a commit of its issue it does not have.
+  Nothing is fetched or pushed there. Change `idd-976-commits-not-pushed-yet`.
 - **A rest run sees that a session works on an issue in a clone it put elsewhere (#940, #880).** Before it takes over an
   open pull request, `/idd-all rest` looks for a clone of its issue, and it looked only below the main folder. A clone
   made with `idd-clone.py create --dir <place>` now counts too, also when its folder is not there at the moment; the
