@@ -28,7 +28,7 @@ Thin skill — 把參數 forward 給 `idd-route-wrapper.sh recommend ...`，wrap
 
 ## Execution
 
-先把開頭五個值換成這次的參數（單引號包住；路徑寫完整，`~` 在單引號裡不會展開）；沒有給 `--candidates` 時 `CANDIDATES` 留空。
+先把開頭五個值換成這次的參數（單引號包住，值裡的 `'` 寫成 `'\''`；路徑寫完整，`~` 在單引號裡不會展開）。沒有給 `--signals` 或 `--candidates` 時，那一行留空，寫成 `''`。
 
 ```bash
 # >>> route-recommend
@@ -37,23 +37,29 @@ COMPLEXITY='<complexity>'
 SCOPE_LOC='<scope_loc_estimate>'
 SIGNALS='<signals>'
 CANDIDATES='<candidates>'
-PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT}"
 
 STATS=$(realpath "$REPO_PATH")/.claude/.idd/routing-stats.jsonl
 GLOBAL=$HOME/.cache/idd-route/stats.jsonl
 
+# A line that was left as it is counts as not given.
+case "$SIGNALS" in '<'*) SIGNALS='' ;; esac
+case "$CANDIDATES" in '<'*) CANDIDATES='' ;; esac
+
+LISTER=given
 if [ -z "$CANDIDATES" ]; then
   # The plugin cache holds <marketplace>/<plugin>/<version>/, a checkout plugins/<plugin>/: the script is four levels below in both.
-  LISTER=$(find "$PLUGIN_ROOT/../.." -maxdepth 4 -path '*/issue-driven-dev/*' -name route-candidates.py 2>/dev/null | sort -V | tail -n 1)
+  LISTER=$(find "${CLAUDE_PLUGIN_ROOT}/../.." -maxdepth 4 -path '*/issue-driven-dev/*' -name route-candidates.py 2>/dev/null | sort -V | tail -n 1)
   if [ -n "$LISTER" ]; then
     CANDIDATES=$(python3 -I "$LISTER" "$STATS" "$GLOBAL") || CANDIDATES=""
   fi
 fi
 
-if [ -z "$CANDIDATES" ]; then
-  echo "idd-route: no candidates. Install or update the issue-driven-dev plugin, or pass --candidates." >&2
+if [ -z "$LISTER" ]; then
+  echo "idd-route: no candidates: scripts/route-candidates.py of the issue-driven-dev plugin was not found. Run 'claude plugin install issue-driven-dev@issue-driven-development' (or 'claude plugin update' with the same name), or pass --candidates." >&2
+elif [ -z "$CANDIDATES" ]; then
+  echo "idd-route: no candidates: the reason is above. Repair the stats file, or pass --candidates." >&2
 else
-  "$PLUGIN_ROOT/bin/idd-route-wrapper.sh" recommend \
+  "${CLAUDE_PLUGIN_ROOT}/bin/idd-route-wrapper.sh" recommend \
     --stats-file "$STATS" \
     --global-stats-file "$GLOBAL" \
     --complexity "$COMPLEXITY" \

@@ -42,9 +42,17 @@ assert_eq "only codex recorded: 'claude' stands for the other side" "codex-xhigh
 list "$WORK/order.jsonl"
 assert_eq "codex first, then the Claude model recorded last" "codex-xhigh,claude-fable-5,claude-opus-5.5,claude-opus-4.7" "$OUT"
 
-{ row claude-opus-4.8 2026-09-02T00:00:00Z; row claude-opus-4.7 2026-09-01T00:00:00Z; row claude-opus-4.8 2026-08-01T00:00:00Z; } > "$WORK/family.jsonl"
+# The latest record is neither the first or last line nor the highest or lowest name.
+{ row claude-opus-4.9 2026-08-01T00:00:00Z; row claude-opus-4.7 2026-09-02T00:00:00Z; row claude-opus-4.6 2026-09-01T00:00:00Z; } > "$WORK/family.jsonl"
 list "$WORK/family.jsonl"
-assert_eq "one name for a family, the one recorded last" "codex-xhigh,claude-opus-4.8" "$OUT"
+assert_eq "one name for a family, the one recorded last" "codex-xhigh,claude-opus-4.7" "$OUT"
+{ row claude-opus-5.9 2026-08-01T00:00:00Z; row claude-opus-5.10 2026-08-01T00:00:00Z; } > "$WORK/tie.jsonl"
+list "$WORK/tie.jsonl"
+assert_eq "… and of two with the same time, the later line" "codex-xhigh,claude-opus-5.10" "$OUT"
+
+{ row other-agent-2 2026-12-03T00:00:00Z; row gpt-6-high 2026-12-02T00:00:00Z; row claude-fable-5 2026-12-01T00:00:00Z; } > "$WORK/sides.jsonl"
+list "$WORK/sides.jsonl"
+assert_eq "gpt counts as codex; an agent of neither side comes last" "gpt-6-high,claude-fable-5,other-agent-2" "$OUT"
 
 row claude-opus-5-5 2026-10-06T05:53:07Z > "$WORK/hyphen.jsonl"
 list "$WORK/hyphen.jsonl" "$WORK/order.jsonl"
@@ -92,6 +100,7 @@ fill() { # <candidates>
     -e 's|<signals>|single_handler|' -e "s|<candidates>|$1|"
 }
 fill "" > "$WORK/recommend.sh"
+fill "<candidates>" > "$WORK/recommend-left.sh"
 fill "codex-xhigh,claude-x" > "$WORK/recommend-given.sh"
 
 # spectra-scenario: idd-route-candidates / the script is in the other plugin / where the skill finds the script
@@ -118,9 +127,19 @@ for SH in bash zsh; do
   assert_eq "$SH: … and in a checkout" "$EXPECTED" "$(given)"
   run "$SH" "$WORK/recommend-given.sh" "$CACHE/idd-route/0.3.0"
   assert_eq "$SH: … a given list is used as it is" "codex-xhigh,claude-x" "$(given)"
+  run "$SH" "$WORK/recommend-left.sh" "$CACHE/idd-route/0.3.0"
+  assert_eq "$SH: … a placeholder left in place counts as not given" "$EXPECTED" "$(given)"
+  mv "$WORK/home/.cache/idd-route/stats.jsonl" "$WORK/global"; mkdir "$WORK/home/.cache/idd-route/stats.jsonl"
+  run "$SH" "$WORK/diagnose.sh" "$PLUGIN"
+  assert_eq "$SH: idd-diagnose goes on with the two neutral names when a file cannot be read" "codex-xhigh,claude" "$(given)"
+  run "$SH" "$WORK/recommend.sh" "$CACHE/idd-route/0.3.0"
+  assert_eq "$SH: … /idd-route:recommend does not call the binary then" "" "$(cat "$WORK/log")"
+  assert_grep "$SH: … and gives the reason" "could not be read" "$(cat "$WORK/out")"
+  refute_grep "$SH: … not the advice to install a plugin that is there" "plugin install" "$(cat "$WORK/out")"
+  rmdir "$WORK/home/.cache/idd-route/stats.jsonl"; mv "$WORK/global" "$WORK/home/.cache/idd-route/stats.jsonl"
   run "$SH" "$WORK/recommend.sh" "$WORK/alone/market/idd-route/0.3.0"
   assert_eq "$SH: … without issue-driven-dev the binary is not called" "" "$(cat "$WORK/log")"
-  assert_grep "$SH: … and one line says what to do" "pass --candidates" "$(cat "$WORK/out")"
+  assert_grep "$SH: … and one line says what to do" "claude plugin install issue-driven-dev@issue-driven-development" "$(cat "$WORK/out")"
 done
 
 # --- no list of models is written down again ---------------------------------------
@@ -129,7 +148,7 @@ for F in "$DIAGNOSE" "$PLUGIN/references/agent-routing.md" "$RECOMMEND" "$ROUTE/
   "$ROUTE/README.md" "$ROUTE/CLAUDE.md" "$ROUTE/references/static-heuristic.md" "$ROUTE/.claude-plugin/plugin.json" \
   "$REPO/docs/commands.md" "$REPO/.claude-plugin/marketplace.json"; do
   assert_eq "no list of Claude models in ${F#"$REPO"/}" "" \
-    "$(grep -nE '(claude-(opus|sonnet|haiku|fable)-[0-9][0-9.]*`?[,+ ]+`?claude-)|((Opus|Sonnet|Haiku|Fable) [0-9][0-9.]* / )|(claude-(opus|sonnet|haiku)-4)' "$F" | cut -c1-120)"
+    "$(grep -nE '(claude-(opus|sonnet|haiku|fable)-[0-9][0-9.]*`?[]|/,+ []+`?claude-)|((Opus|Sonnet|Haiku|Fable) [0-9][0-9.]* / )|(claude-(opus|sonnet|haiku)-4)' "$F" | cut -c1-120)"
 done
 
 print_summary "route-candidates"

@@ -9,7 +9,7 @@ model becomes a candidate with its first record.
   candidates   every agent of the given JSONL files. idd-route puts the minor versions of one major version in one
                family (`claude-opus-4.7` and `claude-opus-4.8` are both `claude-opus-4.x`) and scores each candidate
                with the records of its family. So one name a family is given, the one recorded last: two would score
-               the same records twice and halve the confidence.
+               the same records twice and halve the confidence. Of two records with the same time the later line counts.
   order        codex agents, then Claude agents, then others; in each group the one recorded last comes first.
                idd-route's static rubric takes the first codex or the first Claude candidate, and a tie goes to codex.
   no record    `codex-xhigh` or `claude` is added when no codex or no Claude agent is recorded, so that the static
@@ -62,7 +62,8 @@ def candidates(paths):
     for path in paths:
         for seen in records(path):
             key = family(seen[1])
-            last[key] = max(seen, last.get(key, seen))
+            if key not in last or seen[0] >= last[key][0]:
+                last[key] = seen
     names = [agent for _, agent in sorted(last.values(), reverse=True)]
     for number, default in enumerate(("codex-xhigh", "claude")):
         if not any(side(name) == number for name in names):

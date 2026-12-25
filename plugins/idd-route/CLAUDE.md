@@ -6,7 +6,7 @@ Data-driven agent routing for IDD methodology. Wraps the [`PsychQuant/idd-route-
 
 Recommends the best agent (Codex, or one of the Claude models) for each new IDD issue based on observed track record per `(complexity, scope_class)` bucket with exponential decay. Falls back to a static heuristic rubric on cold start (< 5 data points in bucket).
 
-The candidates are the agents recorded in the stats files, printed by `scripts/route-candidates.py` of the `issue-driven-dev` plugin (PsychQuant/issue-driven-development#950). Do not write a list of models into a skill or a document here.
+The candidates are the agents recorded in the stats files, printed by `scripts/route-candidates.py` of the `issue-driven-dev` plugin (PsychQuant/issue-driven-development#950). Do not write a list of models into a skill or a document here. That plugin is not declared as a dependency, because everything else here works without it: `/idd-route:recommend` says how to install it when it is missing, and takes `--candidates` instead.
 
 ## Skills
 
@@ -71,8 +71,7 @@ Schema (all optional):
   "enabled": true,
   "global_mirror": true,
   "decay_half_life_days": 30,
-  "min_data_points": 5,
-  "candidates": ["codex-xhigh", "claude-<model>"]
+  "min_data_points": 5
 }
 ```
 
