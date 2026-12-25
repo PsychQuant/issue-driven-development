@@ -468,10 +468,12 @@ In cluster mode the gate runs for each issue. A `meeting` issue is refused with 
 | `--loop` | Wrap verify-then-fix iteration in a ralph-loop driver (see [#ralph-loop](#ralph-loop)) |
 | `--cwd /path/to/clone` | Cross-repo |
 
-**Recovery protocol** (v2.59.0+, #52 / Step 2.5): if any of the 5 Claude reviewers fails to write `/tmp/verify_<N>_findings_<role>.md`:
-1. **2.5a** file-existence check — Devil's Advocate sentinel `[STAGE 2.5 RECOVERY: DEVILS_ADVOCATE_TIMEOUT_<r>/4]` is deleted before re-evaluation.
-2. **2.5b retry** — `SendMessage` retry with the **full prompt re-pasted** (assumes context lost across idle/wake).
-3. **2.5c fallback** — coordinator self-review for that role, master report flags the process gap.
+**Recovery protocol** (v2.59.0+, #52 / Step 2.5): a reviewer returns its report as text and the coordinator saves it as `findings_<role>.md` in the round's directory (`~/.cache/idd/verify/…`). When one of the 5 Claude reviewers returned none, or answered only `PROMPT NOT READ`:
+1. **2.5a** lists the roles without a saved report, once after the four lenses and once after the devil's advocate.
+2. **2.5b retry** dispatches the role once more with the path of the same prompt file, `prompt_<role>.md`. The whole prompt is in that file, so nothing is pasted again (#887).
+3. **2.5c fallback**: the coordinator reviews in that role from the same file, and the master report flags the process gap.
+
+The devil's advocate reads the four reports, so 2.5b and 2.5c for a missing lens come before it.
 
 **Decision points**:
 

@@ -16,11 +16,13 @@ engine 層的 composability primitive 早已存在（pai-ensemble 接受 `profil
 
 DA（devil's advocate）在所有 profile 都存在 — 變的是 focus 文本，不是機制。
 
-reviewer 不能跑的指令（#893）在所有 profile 都要給：`verify-round.py rules` 寫的規則檔，`code` 以外的每個 lens 都用 `rules_requirements.md`（那時四份 lens 的內容相同），DA 用 `rules_devils-advocate.md`。它不是 lens 文本，接在 focus 後面。
+reviewer 不能跑的指令（#893）在所有 profile 都要給：`verify-round.py rules` 寫的規則檔，`code` 以外的每個 lens 都用 `rules_requirements.md`（那時四份 lens 的內容相同），DA 用 `rules_devils-advocate.md`。它不是 lens 文本，接在 focus 後面。manual fan-out 由 `lens-prompt` 接好。
+
+**席位（manual fan-out，#887）**：存檔、規則檔與 prompt 檔都用固定的五個席位名稱（requirements、logic、security、regression、devils-advocate）。`code` 以外的 profile，四個 lens 依表格順序放進前四席，`verify-round.py lens-prompt` 直接讀本檔的表格與 `**DA focus**：` 那一行，所以改這兩處的格式時那支程式也要改。設定檔自訂的 profile 用 `--focus-file` 給每一席的文字，用 `--lenses` 給 lens 的數目。
 
 ## Profile: code
 
-**今日行為，逐 byte 不變**（不變的是 lens 組合與輸入偵測；#480 起另外附一段規格對照，見本節最後）（backward-compat 鎖，spec scenario「default invocation is unchanged」）。lens 文本維持 idd-verify SKILL.md Step 2 / pai customLenses 既有四則（requirements / logic / security / regression），DA focus 維持既有 adversarial-refute 文本，輸入源走既有 Step 0.5 auto-detect 鏈，freshness 走 #228 git gate（#480 起，有規格對照時 DA focus 末尾另加規格檢查的結果）。本檔對 `code` **不**另立文本 — 避免雙 source。
+**今日行為，逐 byte 不變**（不變的是 lens 組合與輸入偵測；#480 起另外附一段規格對照，見本節最後）（backward-compat 鎖，spec scenario「default invocation is unchanged」）。lens 文本維持 pai customLenses 既有四則（requirements / logic / security / regression）；manual fan-out 的任務文字也維持既有的，#887 起在 `scripts/lib/reviewrules.py` 的 `TASKS`，DA focus 維持既有 adversarial-refute 文本，輸入源走既有 Step 0.5 auto-detect 鏈，freshness 走 #228 git gate（#480 起，有規格對照時 DA focus 末尾另加規格檢查的結果）。本檔對 `code` **不**另立文本 — 避免雙 source。
 
 **#480 起**：`code` profile 的 reviewer 另外讀一段規格對照（`$VERIFY_DIR/spec-block.md`，pai 路徑併入 contextBlock）：這張 issue 的 `**Spec**:` 宣告、審查範圍改到的規格檔、`spec-change.py links` 與 `archived` 的結果，以及據此審查的規則。lens 的 focus 字串不變。`prose`、`academic` 不組這一段。
 
