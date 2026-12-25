@@ -82,13 +82,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   records the commits in `history.json`, a review of files says `--no-range`, and the built-in profiles `prose` and
   `academic` work the same way; a profile of the configuration says how many lenses it has (`--lenses`). The workflow engine
   and the cross-model prompt are as before. Change `idd-887-lens-prompt`.
-
-### Changed
-
-- **A probe of the cross-model seat says when its call could not be ended (#885).** When the time of the probe was up and
-  the system refused the signal, `codex-call` went on until its own limit, and the line was that of any other timeout. The
-  line of `verify-round.py probe` and `close-stage.py init` now also says `the call (pid N) could not be ended`. The answer
-  is still "cannot tell", with the same exit code. Change `idd-885-probe-names-pid`.
 - **`/idd-all` says when a merge of the default branch put the issue's changelog entry below a released version (#897).**
   When a new version is released while a branch is open, git merges the entry of the branch into the section of that
   version, without a conflict. After such a merge `catch-up.sh` prints one more line, `→ Changelog: <path> line <n> is
@@ -102,47 +95,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   under its own word; it asks nothing and stops nothing. A listed correction may be applied after the close without a
   reopen, with a note comment on the issue (`rules/issue-write-back.md`), and an Implementation Complete now says on one
   line where it departs from the Strategy. Change `idd-377-open-corrections`.
-
-### Changed
-
-- **The actionability gate is one script that the skills call, not a block each of them carries (#370).** The steps around
-  the gate's rules (fetch the latest trusted Diagnosis, read the three signals, ask for the verdict, print it) stood in
-  `idd-implement` twice, in `idd-plan`, in `idd-all` and in the reference, and as a variant in `idd-list`; a test held four
-  of them equal, which does not show that they are right. `scripts/actionability-gate.sh` does it now. For one issue the
-  verdict, the printed text and the exit codes are those of the block. `/idd-list` hands it the whole listing at once and
-  prints less: one line for each issue with its group, every verdict before the first raw text, only the texts that
-  withheld an issue, and none longer than 300 characters (a longer one is cut and says so). 47 open issues, 41 of them
-  not diagnosed, take 48 lines and not 235, and a long text can no longer push a verdict out of the output. An issue whose row in the
-  listing lacks a field the gate reads (`state`, `labels`, `body`, `comments`) is a gate error; a missing body no longer
-  reads as "nothing blocks". `/idd-all` Step 3b.1 stops when the comments cannot be read, and does not hand
-  `spectra-discuss` an empty or an older Diagnosis. The routing tables of the three skills are keyed on `VEXIT` and `TIER`,
-  the fields that are printed. A repository whose owner has `_` in the name (GitHub Enterprise Managed Users) is accepted by
-  `scripts/block-values.py`. Change `idd-370-gate-script`.
-- **`/idd-update` writes "nothing blocks" one way (#336).** The actionability gate reads `### Blocking`, and earlier status
-  blocks said "no blocker" in more than 35 spellings. The section is now exactly `- (none)`, with any explanation on the next
-  line; before the body is sent, the gate's own helper checks it (`idd_blocking_written`), and a different spelling, a
-  list item under `- (none)` or an empty section is not sent. The reader is unchanged: what is already in a body is judged as
-  before and is replaced by the next update. `references/actionability-gate.md` records the decision and the rejected
-  alternative. Change `idd-336-blocking-producer-contract`.
 - **The Implementation Plan says where the direction was decided, so plan mode no longer collides with "brainstorm first"
   (#443).** superpowers asks for a brainstorm before plan mode unless there has been one, and every `/idd-plan` enters
   plan mode. The plan now has one line before that: `Brainstorm: 方向已在 Diagnosis 定案（<link>）` or
   `Brainstorm: 不需要（<reason>）`. With the direction still open, `idd-plan` posts no plan and sends you back to
   `/idd-diagnose`, before it asks about an open change (#497); a run of `/idd-all` ends there. No superpowers skill is called while planning, as before (#111). Change `idd-443-plan-brainstorm-line`.
-
-### Changed
-
-- **`/idd-plan` asks before it goes on with a change that an interrupted run left behind (#497).** It used to put the
-  name of that change into the plan, and `idd-implement` applied it after the approval, although nobody had seen its
-  proposal and its spec delta. `idd-plan` now stops and asks: discard it and propose anew after the approval, or post its
-  proposal, spec delta and tasks on the issue first, so that approving the plan approves them too. No answer changes
-  nothing. A discarded change is kept in the git directory of the repository, when it was committed its removal is a
-  commit of its own, and its name is not used again; `idd-clone.py cleanup` keeps a clone that holds one. While
-  another live session holds the tree lock it asks nothing and ends as Aborted: the change may be the one that session
-  is implementing. When a run ends before it posted a plan and an earlier approved one still names the open change, it
-  says that `/idd-implement` would apply it. The new `scripts/leftover-change.py` shows and discards.
-  `idd-tree-lock.sh mine` says whether the lock is the caller's own, so that a run which ends early gives back what it
-  took and nothing else. Change `idd-497-open-change-choice`.
 - **The open questions of an issue are asked in an option box, not answered by typing commands (#422).** With a person
   present, `/idd-clarify` asks every unanswered `### Clarity Surface` row right after its scan, also when `/idd-issue`
   runs it on the issue it just made, and `/idd-diagnose` asks before it refuses: one question for each row, at most four
@@ -154,27 +111,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the number that `--status` takes, counted over the whole issue body. An agent that runs `/idd-diagnose` for somebody else has to set the
   unattended signal; otherwise nobody answers and it stops (`references/unattended-contract.md`). Change
   `idd-422-ask-unanswered-rows`.
-
-### Changed
-
-- **Four commands are left to type: `/idd-issue`, `/idd-all`, `/idd-list` and `/idd-close` (#457).** The other 15 skills
-  have `user-invocable: false`: they are not in the `/` menu and typing `/idd-diagnose #42` no longer runs it. Claude and
-  the other skills call them as before, and `/loop` can. Say what you want ("just diagnose #42"), or put the command
-  in a sentence ("please run /idd-verify #42"); the README has examples. Nothing asks you to run `/idd-update` any more:
-  `/idd-all` synchronises a meeting issue before it lists what is left for you, `/idd-plan` does so before it writes a
-  Meeting Plan and stops when somebody who can write to the repository posted one that was not aborted since, and reopening an issue relies on `idd-comment`. `/idd-list` shows an
-  issue without a phase as `(no phase)` and suggests no command for it. The next step of `/idd-list` and other skills is
-  still written as a command. Change `idd-457-four-entry-points`.
-
-### Changed
-
-- **`run-all-tests.sh` runs several suites at the same time (#466).** It started a suite only when the one before it had
-  ended. It now runs as many at once as the machine has cores, 8 at most; `IDD_SUITE_JOBS=<1 to 99>` sets another number, and
-  1 is one after another as before. A suite with a file `alone` next to its `test.sh` runs when no other suite does: the
-  six that put a file into the real checkout for a moment, and the three that already use every core themselves. The
-  table, the order of its rows, the exit codes, the limit of each suite, `IDD_SUITE_SHARD` and `IDD_TEST_BIN` are as they were; a line
-  under the table says how long the whole run took. A signal that ends the run now ends the suites that run too, with
-  the programs they started, and so does the limit of a suite on a machine without a `timeout` command.
 - **Attachments can stay on your machine instead of being uploaded (#420).** With `"attachments_mode": "local"` in the
   configuration, or `--no-upload` for one `/idd-issue` or `/idd-comment`, the files are copied to
   `.claude/.idd/attachments/issue-<N>/`, git ignores them (two lines in `.gitignore` when they are needed, and always in
@@ -189,15 +125,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   access and when the working tree is of another repository than the issue. Only a working tree that has the files can read
   them, and nothing backs them up; `idd-worktree.sh cleanup`, which `/idd-close` calls, therefore leaves a worktree in place
   that holds attachments git does not track (exit 8). Change `idd-420-local-attachments`.
-
-### Changed
-
-- **The merge-completeness specification names the false listing of a commit that sets a line back which main also edited
-  (#920).** When the branch changes a line and sets it back to its merge-base value, and main gave that line a third value
-  before the squash, `/idd-close` Step 1.55 lists the commit although everything landed. That was already known deviation
-  D4, without an example. It stays: the same trees are also a history in which the set-back was really lost (a first
-  pull request edited by hand, then a squash that drops it without a conflict), and two fixtures pin both. No behaviour
-  changes.
 - **A remote check that GitHub never started no longer counts as a failed one (#888).** With `ci.mode: remote`, a job
   that got no runner, or that GitHub did not start for a billing reason, stopped `/idd-all` as if CI were red. The close
   stage now asks GitHub: a job without any step whose annotation says that it was not started did not run, and
@@ -239,18 +166,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `idd-worktree.sh cleanup` (exit 7) and `idd-clone.py cleanup` (exit 5) now keep a folder that holds another git repository
   with something of its own, also in a folder git ignores. `/idd-close` removes the clone before the worktree. Removing the
   worktree by other means removes the clone with it. Change `idd-880-linked-worktree-clone-command`.
-
-### Changed
-
-- **A stop mode now also decides how deep a `/idd-all --review` run fixes (#886).** Such a run fixed Blocking findings
-  only, even with `--stop exhaustive-all`, so "fix everything, but a person merges" could not be set. With a stop mode,
-  from `--stop` or from `verify_stop.mode` in the config, a `--review` run now fixes In-scope fix findings too and stops
-  where the mode says; it still never merges and never closes, and its pull request keeps the text of a `--review` run
-  (or of a cloud run). In-scope fix findings the mode leaves are listed in the report, and when a finding left is a
-  security vulnerability nothing is pushed. This holds for a cloud session and for rest mode with `--review` as well.
-  When your config sets `exhaustive-all`, a `--review` run can take more rounds than before, since that mode has no
-  round limit. Without a stop mode nothing changes, and a sub-run of `/idd-all-chain` still fixes Blocking findings
-  only. The argument hint of `/idd-all` now names `--stop`. Change `idd-886-stop-mode-review-depth`.
 - **A maintainer can decide to merge a verify round that lacks only the cross-model seat, because its Codex quota was
   used up (#890).** `close-stage.py run --accept-report` refused such a round whatever the person decided, so it was
   merged by hand, past every other check. The decision now can say so: `idd-comment --approve-merge=<report>
@@ -275,6 +190,73 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   read or names no file, a file that the Diagnosis lists as not changed or strikes out, a name that fits no file or
   several. CHANGELOG, README, `plugin.json` and `marketplace.json` do not count. A single issue and rest mode do not change, and other open pull requests are not looked at. Texts that
   said `/idd-all #N #M --pr` makes one cluster PR now name `idd-implement`. Change `idd-374-issue-overlap`.
+
+### Changed
+
+- **A probe of the cross-model seat says when its call could not be ended (#885).** When the time of the probe was up and
+  the system refused the signal, `codex-call` went on until its own limit, and the line was that of any other timeout. The
+  line of `verify-round.py probe` and `close-stage.py init` now also says `the call (pid N) could not be ended`. The answer
+  is still "cannot tell", with the same exit code. Change `idd-885-probe-names-pid`.
+- **The actionability gate is one script that the skills call, not a block each of them carries (#370).** The steps around
+  the gate's rules (fetch the latest trusted Diagnosis, read the three signals, ask for the verdict, print it) stood in
+  `idd-implement` twice, in `idd-plan`, in `idd-all` and in the reference, and as a variant in `idd-list`; a test held four
+  of them equal, which does not show that they are right. `scripts/actionability-gate.sh` does it now. For one issue the
+  verdict, the printed text and the exit codes are those of the block. `/idd-list` hands it the whole listing at once and
+  prints less: one line for each issue with its group, every verdict before the first raw text, only the texts that
+  withheld an issue, and none longer than 300 characters (a longer one is cut and says so). 47 open issues, 41 of them
+  not diagnosed, take 48 lines and not 235, and a long text can no longer push a verdict out of the output. An issue whose row in the
+  listing lacks a field the gate reads (`state`, `labels`, `body`, `comments`) is a gate error; a missing body no longer
+  reads as "nothing blocks". `/idd-all` Step 3b.1 stops when the comments cannot be read, and does not hand
+  `spectra-discuss` an empty or an older Diagnosis. The routing tables of the three skills are keyed on `VEXIT` and `TIER`,
+  the fields that are printed. A repository whose owner has `_` in the name (GitHub Enterprise Managed Users) is accepted by
+  `scripts/block-values.py`. Change `idd-370-gate-script`.
+- **`/idd-update` writes "nothing blocks" one way (#336).** The actionability gate reads `### Blocking`, and earlier status
+  blocks said "no blocker" in more than 35 spellings. The section is now exactly `- (none)`, with any explanation on the next
+  line; before the body is sent, the gate's own helper checks it (`idd_blocking_written`), and a different spelling, a
+  list item under `- (none)` or an empty section is not sent. The reader is unchanged: what is already in a body is judged as
+  before and is replaced by the next update. `references/actionability-gate.md` records the decision and the rejected
+  alternative. Change `idd-336-blocking-producer-contract`.
+- **`/idd-plan` asks before it goes on with a change that an interrupted run left behind (#497).** It used to put the
+  name of that change into the plan, and `idd-implement` applied it after the approval, although nobody had seen its
+  proposal and its spec delta. `idd-plan` now stops and asks: discard it and propose anew after the approval, or post its
+  proposal, spec delta and tasks on the issue first, so that approving the plan approves them too. No answer changes
+  nothing. A discarded change is kept in the git directory of the repository, when it was committed its removal is a
+  commit of its own, and its name is not used again; `idd-clone.py cleanup` keeps a clone that holds one. While
+  another live session holds the tree lock it asks nothing and ends as Aborted: the change may be the one that session
+  is implementing. When a run ends before it posted a plan and an earlier approved one still names the open change, it
+  says that `/idd-implement` would apply it. The new `scripts/leftover-change.py` shows and discards.
+  `idd-tree-lock.sh mine` says whether the lock is the caller's own, so that a run which ends early gives back what it
+  took and nothing else. Change `idd-497-open-change-choice`.
+- **Four commands are left to type: `/idd-issue`, `/idd-all`, `/idd-list` and `/idd-close` (#457).** The other 15 skills
+  have `user-invocable: false`: they are not in the `/` menu and typing `/idd-diagnose #42` no longer runs it. Claude and
+  the other skills call them as before, and `/loop` can. Say what you want ("just diagnose #42"), or put the command
+  in a sentence ("please run /idd-verify #42"); the README has examples. Nothing asks you to run `/idd-update` any more:
+  `/idd-all` synchronises a meeting issue before it lists what is left for you, `/idd-plan` does so before it writes a
+  Meeting Plan and stops when somebody who can write to the repository posted one that was not aborted since, and reopening an issue relies on `idd-comment`. `/idd-list` shows an
+  issue without a phase as `(no phase)` and suggests no command for it. The next step of `/idd-list` and other skills is
+  still written as a command. Change `idd-457-four-entry-points`.
+- **`run-all-tests.sh` runs several suites at the same time (#466).** It started a suite only when the one before it had
+  ended. It now runs as many at once as the machine has cores, 8 at most; `IDD_SUITE_JOBS=<1 to 99>` sets another number, and
+  1 is one after another as before. A suite with a file `alone` next to its `test.sh` runs when no other suite does: the
+  six that put a file into the real checkout for a moment, and the three that already use every core themselves. The
+  table, the order of its rows, the exit codes, the limit of each suite, `IDD_SUITE_SHARD` and `IDD_TEST_BIN` are as they were; a line
+  under the table says how long the whole run took. A signal that ends the run now ends the suites that run too, with
+  the programs they started, and so does the limit of a suite on a machine without a `timeout` command.
+- **The merge-completeness specification names the false listing of a commit that sets a line back which main also edited
+  (#920).** When the branch changes a line and sets it back to its merge-base value, and main gave that line a third value
+  before the squash, `/idd-close` Step 1.55 lists the commit although everything landed. That was already known deviation
+  D4, without an example. It stays: the same trees are also a history in which the set-back was really lost (a first
+  pull request edited by hand, then a squash that drops it without a conflict), and two fixtures pin both. No behaviour
+  changes.
+- **A stop mode now also decides how deep a `/idd-all --review` run fixes (#886).** Such a run fixed Blocking findings
+  only, even with `--stop exhaustive-all`, so "fix everything, but a person merges" could not be set. With a stop mode,
+  from `--stop` or from `verify_stop.mode` in the config, a `--review` run now fixes In-scope fix findings too and stops
+  where the mode says; it still never merges and never closes, and its pull request keeps the text of a `--review` run
+  (or of a cloud run). In-scope fix findings the mode leaves are listed in the report, and when a finding left is a
+  security vulnerability nothing is pushed. This holds for a cloud session and for rest mode with `--review` as well.
+  When your config sets `exhaustive-all`, a `--review` run can take more rounds than before, since that mode has no
+  round limit. Without a stop mode nothing changes, and a sub-run of `/idd-all-chain` still fixes Blocking findings
+  only. The argument hint of `/idd-all` now names `--stop`. Change `idd-886-stop-mode-review-depth`.
 
 ### Fixed
 
