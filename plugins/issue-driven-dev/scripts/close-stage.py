@@ -78,12 +78,14 @@ Subcommands
         it writes the unattended marker of a run.
   gate and next take --rest-token K as well: for an issue of a rest run they write the round record and the
         fix answer only with the token of that run (without it gate is unparseable and next answers stop).
-  reset --cwd C --issue N [--rest-token K] [--finish yes | --keep-stopped yes]
-        Abort duty: remove this issue's run-state and result files. (init does the
-        same for the run it records.) With --finish yes it also removes the gate's answer
-        file (#603, through invalidate_gate_answer) and clears the unattended marker
-        (lib/unattended-state.sh; --run-id R: only the record of that run, else exit 4), under the same locks: the whole clean-up of an issue
-        in one command, which rest mode uses. In the directory of an issue that a rest
+  reset --cwd C --issue N [--rest-token K] [--run-id R] [--finish yes] [--keep-stopped yes]
+        Abort duty: remove this issue's run-state and result files and the gate's answer
+        file (#603, #639, through invalidate_gate_answer; also when the other two are kept).
+        (init does the same for the run it records.) With --finish yes it also clears the unattended marker
+        (lib/unattended-state.sh; --run-id R: only the record of that run, else exit 4; 4 as well when another run made
+        the state folder since the first look), under the same locks: the whole clean-up of an issue
+        in one command, which rest mode uses, and Phase 6 of a run that names its issue (#620): with --keep-stopped yes the
+        run and the result of a run that stopped without a merge stay (stopped_to_resume). In the directory of an issue that a rest
         run made, K must be the token of that run, and a token given where that run can
         no longer be found is refused too (exit 4 otherwise: nothing is removed). run likewise writes nothing for such an issue without that token. Every write for an issue of a
         rest run (init's record, run's removal and its result, reset's removals) is made holding the lock of that run,
@@ -294,11 +296,11 @@ def close_dir(dfd):
 
 
 def entry_at(dfd, name):
-    """What is at `name` in the open directory `dfd`, a link not followed; None when nothing is, or when it cannot
-    be read (as os.path.islink and os.path.lexists answer)."""
+    """What is at `name` in the open directory `dfd`, a link not followed; None when nothing is. An entry that cannot be
+    looked at is not "nothing" (#639): the OSError goes to the caller, which then treats the write as failed."""
     try:
         return os.lstat(name, dir_fd=dfd)
-    except OSError:
+    except FileNotFoundError:
         return None
 
 
@@ -344,8 +346,16 @@ def write_gate_answer(cwd, n, result):
                     os.replace(tmp, name, src_dir_fd=dfd, dst_dir_fd=dfd)
                     # r11: the move goes by name, so the entry now at the name must be the file written above;
                     # another one put at the temporary name in between is not published as this round's answer
-                    there = os.lstat(name, dir_fd=dfd)
-                    if (there.st_dev, there.st_ino) != (written.st_dev, written.st_ino):
+                    ours, why = False, "is not the file the gate wrote: the state directory was changed"
+                    try:
+                        there = os.lstat(name, dir_fd=dfd)
+                        ours = (there.st_dev, there.st_ino) == (written.st_dev, written.st_ino)
+                    except OSError as err:   # #639: not looked at, so not known to be that file; the second look is for
+                        why = f"could not be looked at after the move ({err.strerror or err})"     # what is removed below
+                        there = entry_at(dfd, name)
+                    if there is None:
+                        raise Stop(f"{name} {why}")
+                    if not ours:
                         # r13: removed by name whatever it is (a link is removed, not followed), so that it neither
                         # passes for this round's answer nor, as a link, blocks the next gate's write
                         if stat.S_ISDIR(there.st_mode):
@@ -364,10 +374,15 @@ def write_gate_answer(cwd, n, result):
                                 # against what was seen here (r17), without removing it by name again (r18)
                                 seen = there
                                 removing = f"not removed: {err.strerror or err}"
-                        raise Stop(f"{name} is not the file the gate wrote: the state directory was changed")
+                        raise Stop(f"{name} {why}")
             except BaseException:
-                if entry_at(dfd, tmp) is not None:
-                    os.unlink(tmp, dir_fd=dfd)
+                try:
+                    left = entry_at(dfd, tmp) is not None
+                except OSError:
+                    left = True
+                if left:
+                    with contextlib.suppress(FileNotFoundError):    # #639: moved already, and only the look failed
+                        os.unlink(tmp, dir_fd=dfd)
                 raise
         except Exception as exc:
             warn(exc, stuck or clear_old_gate_answer(dfd, name, seen, removing))
@@ -449,7 +464,9 @@ def lock_path(cwd, n):
 def state_lock(cwd, n):
     """One exclusive lock per issue around every write of its run state (#602): init, the gate's round record and
     next's fix answer. A lock held on an open file is released when the process ends, even on a crash; the file's
-    existence is never the lock. O_NOFOLLOW: a planted symlink is not followed."""
+    existence is never the lock. O_NOFOLLOW: a planted symlink is not followed. It waits without a limit, on purpose
+    (#620): who holds it only reads and writes files of this machine and asks nobody, and a writer that gave up would
+    leave a round unrecorded, which stops the merge of the run."""
     path = lock_path(cwd, n)
     make_state_dir(cwd)
     fd = os.open(path, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
@@ -491,7 +508,8 @@ def common_ok(a):
 # ── init ───────────────────────────────────────────────────────────────────
 
 def rest_state(root):
-    """The rest run whose working tree is `root`, by its state file: ("off", None) when there is no file or the
+    """The rest run whose working tree is `root`, by its state file, for a --cwd whose issue names no rest run
+    (by_place; by_record does not look at the time, #911): ("off", None) when there is no file or the
     run has written nothing for 24 hours; ("unreadable", None) when a file changed in the last 24 hours is there
     and is not a state rest-queue.py can use for that working tree (scripts/lib/reststate.py decides that for both; a
     symbolic link is never followed, and a state that names paths of another working tree is not usable); ("ok", the
@@ -526,12 +544,11 @@ def by_record(cwd, n, root):
     """(word, the rest state) for an issue whose run names the rest root `root`: on or off when the run at `root` has n
     in flight in exactly this directory, bound to it; unreadable otherwise (the run cannot be read, has ended, or does
     not have n there). This directory is then the place of n below `root`: the state names only paths of the working
-    tree that holds it (reststate.belongs), and the directory of n is recorded as this one (at_dir)."""
-    try:
-        word, rest = rest_state(root)
-    except Stop:
-        return "unreadable", None
-    flight = flight_of(rest, n) if word == "ok" else None
+    tree that holds it (reststate.belongs), and the directory of n is recorded as this one (at_dir). How long ago the
+    run last wrote does not matter (#911): one issue in flight for more than 24 hours writes nothing, and the run is
+    there until its report ends it or a new start replaces it (reststate.run_at, as for the token)."""
+    rest = reststate.run_at(root)
+    flight = flight_of(rest, n) if rest else None
     if not flight or not at_dir(flight, cwd):
         return "unreadable", None
     return ("on" if rest["review"] else "off"), rest
@@ -594,8 +611,8 @@ def rest_reading(cwd, n):
       elsewhere   the record names none (or there is none), and a rest run has n in flight in a directory of its own
                   that this --cwd is not, read as given: this --cwd is that run's working tree, or its place shows the run
       unreadable  the record names R whose run cannot be read, has ended or does not have n in flight here, bound to it,
-                  or this --cwd is not the place of n below R; or a state file of a rest run that was changed in the
-                  last 24 hours is not a usable state"""
+                  or this --cwd is not the place of n below R; or the record names none (or there is none) and a state
+                  file of a rest run that was changed in the last 24 hours is not a usable state"""
     rec = the_record(cwd, n)
     root = rec.get("rest_root") if rec else None
     if isinstance(root, str) and root != "none":
@@ -757,33 +774,42 @@ def init_by_place(a, cwd, n, root):
     return write_record(a, cwd, root)
 
 
+def earlier_result_stays(cwd, n, token):
+    """Why init may not replace the run of issue n and the result of an earlier close stage at --cwd, or "" (#761: one
+    rule for the two looks of write_record)."""
+    kind = result_kind(cwd, n)[0]
+    if kind == "merged" and not removable(cwd, n, token):
+        return (f"close-stage: init writes no run state: #{n} was merged and its close was answered to another "
+                f"session, which closes it; its run and its result are kept for that session — run close-stage.py settle-merge "
+                f"here, which hands the close to the session that took the run over, or says whose it is; when that session "
+                f"has ended and #{n} is still open, run /idd-close #{n}")
+    if push_left_open(cwd, n):
+        return (f"close-stage: init writes no run state: a push of #{n} was started here and it is not known whether it "
+                "landed; its run and its result are kept — run close-stage.py run here (with the token of the rest run while it "
+                "goes on, without one after it ended), which reads origin and settles it")
+    if kind in ("pending", "unreadable"):
+        return (f"close-stage: init writes no run state: the result here may record a merge of #{n} "
+                f"(merge-unconfirmed, or a result that cannot be read), and the run it goes with is kept with it — settle it "
+                f"first: run close-stage.py settle-merge here (with the token of the rest run while that run goes on, without one "
+                f"after it ended), which reads the pull request; then init again")
+    return ""
+
+
 def write_record(a, cwd, root):
     """Write the run of the issue that init records, and remove the result of an earlier close stage. A result that
     may not be removed — one that may record a merge (pending, unreadable), or a merge answered to another session —
     keeps the run of the issue it goes with too, and init writes nothing and exits 3 (r16 #8, r17 #2): the two are
-    kept together until `run` settles the merge, or the session it was answered to closes the issue."""
+    kept together until `run` settles the merge, or the session it was answered to closes the issue. Asked twice, before
+    init takes the lock of the issue and under it, where the run is written and the result removed (#761); the second
+    answer is the one that counts."""
     try:
         spath, rpath = state_path(cwd, a["--issue"]), result_path(cwd, a["--issue"])
     except Stop as exc:
         print(f"close-stage: {exc}", file=sys.stderr)
         return 3
-    kind = result_kind(cwd, a["--issue"])[0]
-    if kind == "merged" and not removable(cwd, a["--issue"], a.get("--rest-token")):
-        print(f"close-stage: init writes no run state: #{a['--issue']} was merged and its close was answered to another "
-              f"session, which closes it; its run and its result are kept for that session — run close-stage.py settle-merge "
-              f"here, which hands the close to the session that took the run over, or says whose it is; when that session "
-              f"has ended and #{a['--issue']} is still open, run /idd-close #{a['--issue']}", file=sys.stderr)
-        return 3
-    if push_left_open(cwd, a["--issue"]):
-        print(f"close-stage: init writes no run state: a push of #{a['--issue']} was started here and it is not known whether it "
-              "landed; its run and its result are kept — run close-stage.py run here (with the token of the rest run while it "
-              "goes on, without one after it ended), which reads origin and settles it", file=sys.stderr)
-        return 3
-    if kind in ("pending", "unreadable"):
-        print(f"close-stage: init writes no run state: the result here may record a merge of #{a['--issue']} "
-              f"(merge-unconfirmed, or a result that cannot be read), and the run it goes with is kept with it — settle it "
-              f"first: run close-stage.py settle-merge here (with the token of the rest run while that run goes on, without one "
-              f"after it ended), which reads the pull request; then init again", file=sys.stderr)
+    held_back = earlier_result_stays(cwd, a["--issue"], a.get("--rest-token"))
+    if held_back:
+        print(held_back, file=sys.stderr)
         return 3
     state = {
         "repo": a["--repo"], "issue": int(a["--issue"]), "path": a["--path"],
@@ -804,15 +830,21 @@ def write_record(a, cwd, root):
         code, line = codexprobe.probe(a["--codex-call"], "", codexprobe.SECONDS)
         state["cross_model_quota"] = code == codexprobe.QUOTA
         print(line)
-    make_state_dir(cwd)
     try:
+        make_state_dir(cwd)   # inside: a folder that cannot be made is a run state that was not written (#620)
         with state_lock(cwd, a["--issue"]):
+            held_back = earlier_result_stays(cwd, a["--issue"], a.get("--rest-token"))
+            if held_back:   # #761: written since the look above, by the close stage of the run that is there
+                print(held_back, file=sys.stderr)
+                return 3
             write_state(cwd, a["--issue"], state)
+            if os.path.lexists(rpath):
+                os.unlink(rpath)
+            if os.path.lexists(os.path.join(state_dir(cwd), f"idd-all-gate-{a['--issue']}.json")):
+                invalidate_gate_answer(cwd, a["--issue"])   # #639: it is of the run this one replaces
     except (Stop, OSError) as exc:
         print(f"close-stage: init failed: {exc}", file=sys.stderr)
         return 3
-    if os.path.exists(rpath) and removable(cwd, a["--issue"], a.get("--rest-token")):
-        os.unlink(rpath)
     if cloudsession.is_cloud() and a["--review"] == "no":   # #416: whatever the caller passed, so that a lost flag cannot merge
         print("close-stage: cloud session — the run is recorded as with --review: it stops at verified and never merges or "
               "closes", file=sys.stderr)
@@ -1033,14 +1065,31 @@ def stopped_to_resume(cwd, n):
     return kind == "none" or (kind == "other" and r.get("status") == "stopped" and r.get("push_attempted") is not True)
 
 
+def reset_files(cwd, n, token, keep_stopped):
+    """(the files of issue n that reset removes, what it says about the ones it keeps): the run and the result that are
+    there, by the one rule of removal (removable). Asked twice, before reset takes the lock of the issue and under it
+    (#761); the second answer is the one that counts."""
+    if os.path.lexists(result_path(cwd, n)) and not removable(cwd, n, token):
+        # it may record a merge, or it is the merge another session closes: kept, and the run record with it —
+        # settling it or closing the issue needs both (r15 #2, #7)
+        return [], ("close-stage: reset kept the result and the run of the issue: the result may record a merge "
+                    "(merge-unconfirmed), or another session closes the merge it records")
+    if push_left_open(cwd, n):   # #583: the only record by which a push that may have landed can be settled
+        return [], (f"close-stage: reset kept the result and the run of #{n}: a push was started and it is not known whether it "
+                    "landed; close-stage.py run settles it")
+    if keep_stopped and stopped_to_resume(cwd, n):
+        return [], (f"close-stage: reset kept the run of #{n} and its result: nothing was merged, and the close stage can run "
+                    "again for the same commit while the run is not older than 24 hours (counted from its last verify round)")
+    return [p for p in (state_path(cwd, n), result_path(cwd, n)) if os.path.lexists(p)], ""
+
+
 def cmd_reset(argv):
     a = parse(argv, {"--cwd": "value", "--issue": "value", "--rest-token": "value", "--finish": "value",
                      "--keep-stopped": "value", "--run-id": "value"})
     if a is None or not a.get("--cwd") or not os.path.isdir(a["--cwd"]) or not re.match(r"^[0-9]+$", a.get("--issue", "")) \
-            or a.get("--finish", "yes") != "yes" or a.get("--keep-stopped", "yes") != "yes" \
-            or ("--finish" in a and "--keep-stopped" in a):
-        return usage("reset needs --cwd <dir> --issue <digits> [--rest-token K] [--finish yes | --keep-stopped yes]")
-    finish = "--finish" in a   # also the gate's answer and the unattended marker: the whole clean-up of the issue, in one command
+            or a.get("--finish", "yes") != "yes" or a.get("--keep-stopped", "yes") != "yes":
+        return usage("reset needs --cwd <dir> --issue <digits> [--rest-token K] [--run-id R] [--finish yes] [--keep-stopped yes]")
+    finish = "--finish" in a   # also the unattended marker: the whole clean-up of the issue, in one command
     cwd, n = os.path.realpath(a["--cwd"]), int(a["--issue"])
     root = rest_root_of(cwd, n)
     try:
@@ -1054,30 +1103,22 @@ def cmd_reset(argv):
                 print(f"close-stage: the run state of #{n} is of another /idd-all (this run was {mine}) — nothing is removed",
                       file=sys.stderr)
                 return 4
-            paths = [p for p in (state_path(a["--cwd"], a["--issue"]), result_path(a["--cwd"], a["--issue"]))
-                     if os.path.lexists(p)]
-            if os.path.lexists(result_path(a["--cwd"], a["--issue"])) and not removable(a["--cwd"], a["--issue"], a.get("--rest-token")):
-                # it may record a merge, or it is the merge another session closes: kept, and the run record with it —
-                # settling it or closing the issue needs both (r15 #2, #7)
-                paths = [p for p in paths if p not in (result_path(a["--cwd"], a["--issue"]), state_path(a["--cwd"], a["--issue"]))]
-                print("close-stage: reset kept the result and the run of the issue: the result may record a merge "
-                      "(merge-unconfirmed), or another session closes the merge it records", file=sys.stderr)
-            if push_left_open(cwd, n):   # #583: the only record by which a push that may have landed can be settled
-                paths = []
-                print(f"close-stage: reset kept the result and the run of #{n}: a push was started and it is not known whether it "
-                      "landed; close-stage.py run settles it", file=sys.stderr)
-            if "--keep-stopped" in a and stopped_to_resume(cwd, n):
-                paths = []
-                print(f"close-stage: reset kept the run of #{n} and its result: nothing was merged, and the close stage can run "
-                      "again for the same commit while the run is not older than 24 hours (counted from its last verify round)",
-                      file=sys.stderr)
-            if finish and os.path.isdir(state_dir(a["--cwd"])):
-                paths.append(None)   # the gate's answer and the marker are removed below, under the same locks
+            paths, kept = reset_files(cwd, a["--issue"], a.get("--rest-token"), "--keep-stopped" in a)
+            answer = os.path.join(state_dir(cwd), f"idd-all-gate-{a['--issue']}.json")
+            if os.path.lexists(answer) or (finish and os.path.isdir(state_dir(cwd))):
+                paths.append(None)   # the gate's answer (#639) and the marker are removed below, under the same locks
             if TEST and os.environ.get("IDD_RESET_PAUSE"):   # another run can take the issue over here (#634)
                 open(os.environ["IDD_RESET_PAUSE"] + ".checked", "w").close()
                 while not os.path.exists(os.environ["IDD_RESET_PAUSE"] + ".go"):
                     time.sleep(0.05)
+            if finish and not paths:   # #620: no state folder, but the marker can be in the git directory (#404)
+                if os.path.isdir(state_dir(cwd)):   # there now: another run made it, and what is in it is that run's
+                    print(f"close-stage: another /idd-all made the state folder of {cwd} meanwhile — nothing is removed", file=sys.stderr)
+                    return 4
+                clear_marker(cwd)
             if not paths:
+                if kept:
+                    print(kept, file=sys.stderr)
                 return 0           # #602 r2: nothing to delete — no state directory and no lock file are created
             try:
                 lock = state_lock(a["--cwd"], a["--issue"])     # #602 r1: a gate holding the lock cannot write it back
@@ -1098,11 +1139,17 @@ def cmd_reset(argv):
                     print(f"close-stage: the run state of #{n} is of another /idd-all (this run was {mine}) — nothing is "
                           "removed", file=sys.stderr)
                     return 4
+                # #761: decided again under the lock — a close stage that wrote a result since the look above may have
+                # merged, and that result is kept
+                paths, kept = reset_files(cwd, a["--issue"], a.get("--rest-token"), "--keep-stopped" in a)
+                if kept:
+                    print(kept, file=sys.stderr)
                 for path in paths:
-                    if path is not None and os.path.lexists(path):
+                    if os.path.lexists(path):
                         os.unlink(path)
-                if finish:   # the function the gate removes its answer with (#623), and the marker's own clear (#123)
+                if finish or os.path.lexists(answer):   # #639: looked at again under the lock; removed as the gate does (#623)
                     invalidate_gate_answer(a["--cwd"], a["--issue"])
+                if finish:   # the marker's own clear (#123)
                     clear_marker(cwd)
             finally:
                 if lock is not None:
@@ -1632,8 +1679,10 @@ def cmd_next(argv):
 
 def ledger_check(gate, rounds):
     """#602 r2: every verify report of this run is a round of the record. One that is not is a round the gate could
-    not record, so the record undercounts the rounds: such a run is not merged, with or without a stop mode. Run
-    after the checks on the newest report, which name the more specific cause."""
+    not record, so the record undercounts the rounds: such a run is not merged, with or without a stop mode, also
+    when only one read of the gate failed and a later one passed (#620: the limit of rounds cannot be shown to have
+    held; a person merges, or runs the command again). Run after the checks on the newest report, which name the more
+    specific cause."""
     ids = gate.get("reports_since")
     if not isinstance(ids, list):
         raise Stop("guardrail 1 (verify rounds) — the gate did not list this run's verify reports")
@@ -3309,14 +3358,16 @@ def cmd_delete_branch(argv):
     known = dict(out, **{side: "deleted" for side in done})   # what the record says when the next deletion starts
 
     def record(cleanup):
-        """Write `cleanup` as branch_cleanup, only into this run's merged result record."""
-        with open(result_path(cwd, n), encoding="utf-8") as fh:
-            current = json.load(fh)
-        if not isinstance(current, dict) or current.get("status") != "merged" \
-                or (current.get("pr"), current.get("verified_sha"), current.get("run_id")) != (pr, sha, run_id):
-            raise Stop("the result record changed while the branches were handled")
-        current["branch_cleanup"] = cleanup
-        write_result_atomic(cwd, n, current)
+        """Write `cleanup` as branch_cleanup, only into this run's merged result record. It is read again and written
+        under the lock of the issue, as every other write of a result, so that none written meanwhile is lost (#761)."""
+        with state_lock(cwd, n):
+            with open(result_path(cwd, n), encoding="utf-8") as fh:
+                current = json.load(fh)
+            if not isinstance(current, dict) or current.get("status") != "merged" \
+                    or (current.get("pr"), current.get("verified_sha"), current.get("run_id")) != (pr, sha, run_id):
+                raise Stop("the result record changed while the branches were handled")
+            current["branch_cleanup"] = cleanup
+            write_result_atomic(cwd, n, current)
 
     def mark(side):
         pending = dict(known, **{side: "deleting"})

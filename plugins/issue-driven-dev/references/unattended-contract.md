@@ -15,7 +15,7 @@
 |------|------|------|
 | **Setter** | `INTERACTION=unattended` 解析成立時 `mark_unattended`；對 subprocess 呼叫在命令列前綴 env var | `idd-all` Phase 0.5（chain 模式由 `idd-all-chain` Phase 0 代行）|
 | **Detector** | 一律經 `scripts/lib/unattended-state.sh` 的 `is_unattended <repo_root>`（env var 先、file 次、TTL 防呆內建）；不得自行 grep 檔案或檢查 TTY | `idd-clarify` Step 4.8.A、`idd-issue` Stage 4.5、`references/spec-wrapper.md` 第 3 步（#480）、IC_R011 checkpoint、（跨 plugin）plugin-tools Phase 0.5 讀 env var 即可 |
-| **Cleanup** | Phase 6 terminal report 前 + **每一條 abort path** `clear_unattended` | `idd-all` / `idd-all-chain` |
+| **Cleanup** | Phase 6 terminal report 與 Action items 之後 + **每一條 abort path** `clear_unattended`；`idd-all` 的 Phase 6 經 `close-stage.py reset --finish yes` 清，帶這次 run 的 `--run-id`，不清取代它的 run 的標記；還沒跑到 Step 0.7 就停下的 run 沒有紀錄，只用 `clear_unattended` 清自己寫的標記（#620） | `idd-all` / `idd-all-chain` |
 
 ## Helper API（`scripts/lib/unattended-state.sh`）
 

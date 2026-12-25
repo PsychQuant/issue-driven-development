@@ -1304,7 +1304,7 @@ tests:
 ---
 ### Requirement: A run with a stop mode leaves a record of how its verify loop ended
 
-When `/idd-all` runs with a stop mode and `close-stage.py next` answers anything other than `fix`, the Phase 4 block that runs `next` SHALL append one JSON line to the stop-mode record through `scripts/stop-mode-log.py append`. The line SHALL carry the repository, the issue, the run's `created_at`, the mode, the decision, whether `next` answered merge (`next_merge`; not whether the run merged, because the close stage can still stop it), `decided`, the reason, and every recorded round with its status, Blocking count, In-scope count and report id. The record file SHALL be `~/.claude/.idd/stop-mode-runs.jsonl` unless `IDD_STOP_LOG` names another path, outside every repository. A run without a stop mode, a `fix` answer, a run with no readable run state, or a run another `/idd-all` replaced (`replaced` in `next`'s answer or in the gate's answer, which the Phase 4 gate block has `close-stage.py gate --write-answer yes` write to `.claude/.idd/state/idd-all-gate-<N>.json` and the `next` block passes to `append` with `--gate-file`, because the two blocks are separate Bash calls) SHALL write nothing, because a replaced run no longer owns the run state on disk. `gate --write-answer yes` SHALL write that file inside the state directory opened one component of its path at a time without following a symbolic link (with search permission only where the platform can open a directory for that, `O_PATH` on Linux or `O_SEARCH` on macOS; elsewhere every directory on the path has to be readable), doing every step through that directory's descriptor, by a name without a directory, and never changing its working directory: it SHALL refuse a symbolic link at the name when it checks it, and in the state directory's path, instead of following it (the final move replaces the entry at the name by then where the system lets a file replace it: a regular file, or a link put there after the check, which is replaced and never written through; a directory at the name is not replaced: the write fails with its warning and the directory stays, which `append` does not read), SHALL write a temporary file created exclusively by a relative name in that directory, set to mode 0600 whatever the umask, and move it into place, after which it SHALL check that the entry now at the name is the file it wrote (the same device and inode) and otherwise remove that entry by name (a link is removed, not followed; a directory only when it is empty; an entry the system refuses to remove, such as a directory that holds something or a link the state directory's permissions keep, stays, and the warning names it, gives the reason and says that the previous answer may still be there; a regular file that cannot be removed is emptied as an earlier answer is, without a second removal by name, checked against the file the gate found at the name after the move, so that a file put there since is left alone), and treat the write as failed (the move goes by name, so another entry put at the temporary name before it would be published; a process that can write the state directory can still change the answer after that check, as it could write the answer file itself), and when the write fails it SHALL remove the previous answer if that is a regular file (removal goes by name: whatever is at the name at that moment is removed, which is an entry of the state directory and never another path's content), or else empty it, but only after checking that the file it opened is a regular file with one link and is the file it found at that name (the same device and inode), because emptying changes the file itself, which every link to it shares, and only warn, saying that the previous answer may still be there when it could be neither removed nor emptied, its state could not be read, the state directory could not be opened, or the platform cannot do these steps relative to an open directory or has no `O_NOFOLLOW`, `O_DIRECTORY` or `O_NONBLOCK` (then the state directory counts as one that cannot be opened: the gate writes and removes nothing, and `append` writes no record); a failure to close the state directory's descriptor only warns as well; the gate's answer on stdout and its exit code SHALL NOT change, and without `--write-answer` no file SHALL be written. When the gate refuses its arguments but was given `--write-answer yes` with a working directory and an issue number it can use, read as flag and value pairs (a value is never taken for a flag, and a flag given twice with the same value counts once), it SHALL write no answer and SHALL remove or empty the previous one the same way, so that the next block does not take it for this round's. When it accepts its arguments and was given `--write-answer yes`, it SHALL remove or empty the previous answer the same way before it reads the report, so that a gate that ends before its write (interrupted or killed) leaves no answer for the next block to take as this round's; a gate whose process never gets that far (it cannot start, or ends while reading its arguments) is not covered by this. Because no step in the state directory changes the gate's working directory, a relative `--cwd` resolves as without the flag whatever happens to the directory the gate was started in meanwhile, a rename included, and on every platform. The gate block SHALL NOT write the file itself. Only for an answer that would otherwise be written, `append` SHALL read the gate's answer; a `--gate-file` that is not this issue's gate file in its state directory (its directory part, resolved once by the system with every symbolic link in it followed, has to be the state directory itself, compared by device and inode with the directory opened as below, so that a `..` after a link counts where it leads, also when the state directory holds a valid answer; a directory part the system cannot resolve, such as one through a missing directory, is unreadable), that is a symbolic link, or that is not a regular file SHALL be treated as unreadable, and it SHALL be opened by its name inside the state directory, opened the same way, not through the path as given, without following a symbolic link and without blocking, so that a FIFO there is refused, not waited on; when that answer was asked for (`--gate` or `--gate-file`) and is missing, empty, not JSON, not a JSON object, or carries a `round` other than `next`'s, `append` SHALL write nothing and say why on stderr. A fix answer, a replaced `next` answer, a run with no readable run state and a run without a stop mode SHALL write nothing without reading the gate's answer and without a message. The `next` block SHALL say not to run it again for a record that was not written. Phase 6 SHALL delete the gate file together with the run state. A record whose last line has no newline SHALL get one before the next line is appended. A run replaced earlier, before its gate read the run state, cannot be told apart this way; telling it apart needs the run's identity from its own init (#618). The record file SHALL be created with mode 0600, and a symbolic link at its path SHALL NOT be followed (the append fails and only warns). A failed append SHALL print a warning and SHALL NOT change the run. `stop-mode-log.py summary` SHALL group the records by mode, taking the last line written for each (repository, issue, `created_at`), and SHALL count merge answers as such, not as merged runs. A line that parses as JSON but is not shaped like a line `append` writes (no string `mode`, `rounds` not a list of objects, a `reason` that is not text, or a key that cannot be compared), and a line that is not UTF-8, SHALL be counted as unreadable, not stop `summary`; the text output SHALL print the mode, each to-fix sequence and each reason with their control characters (C0 and C1) escaped.
+When `/idd-all` runs with a stop mode and `close-stage.py next` answers anything other than `fix`, the Phase 4 block that runs `next` SHALL append one JSON line to the stop-mode record through `scripts/stop-mode-log.py append`. The line SHALL carry the repository, the issue, the run's `created_at`, the mode, the decision, whether `next` answered merge (`next_merge`; not whether the run merged, because the close stage can still stop it), `decided`, the reason, and every recorded round with its status, Blocking count, In-scope count and report id. The record file SHALL be `~/.claude/.idd/stop-mode-runs.jsonl` unless `IDD_STOP_LOG` names another path, outside every repository. A run without a stop mode, a `fix` answer, a run with no readable run state, or a run another `/idd-all` replaced (`replaced` in `next`'s answer or in the gate's answer, which the Phase 4 gate block has `close-stage.py gate --write-answer yes` write to `.claude/.idd/state/idd-all-gate-<N>.json` and the `next` block passes to `append` with `--gate-file`, because the two blocks are separate Bash calls) SHALL write nothing, because a replaced run no longer owns the run state on disk. `gate --write-answer yes` SHALL write that file inside the state directory opened one component of its path at a time without following a symbolic link (with search permission only where the platform can open a directory for that, `O_PATH` on Linux or `O_SEARCH` on macOS; elsewhere every directory on the path has to be readable), doing every step through that directory's descriptor, by a name without a directory, and never changing its working directory: it SHALL refuse a symbolic link at the name when it checks it, and in the state directory's path, instead of following it, and SHALL treat the write as failed, moving nothing, when that check cannot look at the name for another reason than that nothing is there (#639) (the final move replaces the entry at the name by then where the system lets a file replace it: a regular file, or a link put there after the check, which is replaced and never written through; a directory at the name is not replaced: the write fails with its warning and the directory stays, which `append` does not read), SHALL write a temporary file created exclusively by a relative name in that directory, set to mode 0600 whatever the umask, and move it into place, after which it SHALL check that the entry now at the name is the file it wrote (the same device and inode) and otherwise, also when it cannot look at the name at that point (#639; it looks once more to see what it removes), remove that entry by name (a link is removed, not followed; a directory only when it is empty; an entry the system refuses to remove, such as a directory that holds something or a link the state directory's permissions keep, stays, and the warning names it, gives the reason and says that the previous answer may still be there; a regular file that cannot be removed is emptied as an earlier answer is, without a second removal by name, checked against the file the gate found at the name after the move, so that a file put there since is left alone), and treat the write as failed (the move goes by name, so another entry put at the temporary name before it would be published; a process that can write the state directory can still change the answer after that check, as it could write the answer file itself), and when the write fails it SHALL remove the previous answer if that is a regular file (removal goes by name: whatever is at the name at that moment is removed, which is an entry of the state directory and never another path's content), or else empty it, but only after checking that the file it opened is a regular file with one link and is the file it found at that name (the same device and inode), because emptying changes the file itself, which every link to it shares, and only warn, saying that the previous answer may still be there when it could be neither removed nor emptied, its state could not be read, the state directory could not be opened, or the platform cannot do these steps relative to an open directory or has no `O_NOFOLLOW`, `O_DIRECTORY` or `O_NONBLOCK` (then the state directory counts as one that cannot be opened: the gate writes and removes nothing, and `append` writes no record); a failure to close the state directory's descriptor only warns as well; the gate's answer on stdout and its exit code SHALL NOT change, and without `--write-answer` no file SHALL be written. When the gate refuses its arguments but was given `--write-answer yes` with a working directory and an issue number it can use, read as flag and value pairs (a value is never taken for a flag, and a flag given twice with the same value counts once), it SHALL write no answer and SHALL remove or empty the previous one the same way, so that the next block does not take it for this round's. When it accepts its arguments and was given `--write-answer yes`, it SHALL remove or empty the previous answer the same way before it reads the report, so that a gate that ends before its write (interrupted or killed) leaves no answer for the next block to take as this round's; a gate whose process never gets that far (it cannot start, or ends while reading its arguments) is not covered by this. Because no step in the state directory changes the gate's working directory, a relative `--cwd` resolves as without the flag whatever happens to the directory the gate was started in meanwhile, a rename included, and on every platform. The gate block SHALL NOT write the file itself. Only for an answer that would otherwise be written, `append` SHALL read the gate's answer; a `--gate-file` that is not this issue's gate file in its state directory (its directory part, resolved once by the system with every symbolic link in it followed, has to be the state directory itself, compared by device and inode with the directory opened as below, so that a `..` after a link counts where it leads, also when the state directory holds a valid answer; a directory part the system cannot resolve, such as one through a missing directory, is unreadable), that is a symbolic link, or that is not a regular file SHALL be treated as unreadable, and it SHALL be opened by its name inside the state directory, opened the same way, not through the path as given, without following a symbolic link and without blocking, so that a FIFO there is refused, not waited on; when that answer was asked for (`--gate` or `--gate-file`) and is missing, empty, not JSON, not a JSON object, or carries a `round` other than `next`'s, a `next` answer without a `round` included, `append` SHALL write nothing and say why on stderr; a value it prints from an answer SHALL be escaped so that it cannot reach the terminal as a control character or start a line of its own (#639). A failure to close the state directory's descriptor SHALL only warn there too: the answer that was opened is read and its descriptor closed. A fix answer, a replaced `next` answer, a run with no readable run state and a run without a stop mode SHALL write nothing without reading the gate's answer and without a message. The `next` block SHALL say not to run it again for a record that was not written. The gate file SHALL go with the run it belongs to (#639): `close-stage.py reset` SHALL remove it, through the function the gate uses, under the same checks of the token and of `--run-id` as the run state, also when it keeps the run state and the result (`--keep-stopped`, or a result that may record a merge), and `close-stage.py init` SHALL remove it when it writes a run over an earlier one. Phase 6 deletes it with the run state by that `reset`. A record whose last line has no newline SHALL get one before the next line is appended. A run replaced earlier, before its gate read the run state, cannot be told apart this way; telling it apart needs the run's identity from its own init (#618). The record file SHALL be created with mode 0600, and a symbolic link at its path SHALL NOT be followed (the append fails and only warns). A failed append SHALL print a warning and SHALL NOT change the run. `stop-mode-log.py summary` SHALL group the records by mode, taking the last line written for each (repository, issue, `created_at`), and SHALL count merge answers as such, not as merged runs. A line that parses as JSON but is not shaped like a line `append` writes (no string `mode`, `rounds` not a list of objects, a `reason` that is not text, or a key that cannot be compared), and a line that is not UTF-8, SHALL be counted as unreadable, not stop `summary`; the text output SHALL print the mode, each to-fix sequence and each reason with their control characters (C0 and C1) escaped, and `summary --json` SHALL escape every character that is not printable (C0, C1, DEL and bidi controls included) as JSON does, so that it reads back as the stored text (#639).
 
 #### Scenario: A stop answer of a run with a stop mode is recorded once per run
 
@@ -1325,6 +1325,7 @@ When `/idd-all` runs with a stop mode and `close-stage.py next` answers anything
 | stop mode `early`, the gate answered `replaced`, `next` answered without the flag | stop, undecided | 0 |
 | stop mode `early`, the gate's answer empty, not JSON or not an object | stop, undecided | 0 |
 | stop mode `early`, the gate's answer from another round | stop, merge true | 0 |
+| stop mode `early`, the gate's answer with a round | stop, undecided, without a round | 0 |
 | stop mode `exhaustive-blocking`, the gate's answer empty | fix | 0, and no message |
 
 #### Scenario: A failed append does not change the run
@@ -1373,6 +1374,61 @@ When `/idd-all` runs with a stop mode and `close-stage.py next` answers anything
 - **GIVEN** the Phase 4 gate block of `idd-all`
 - **WHEN** its text is read
 - **THEN** the command that sets `GATE_JSON`, its continued lines joined and without what follows a ` #`, read as shell words with their quotes kept, is `python3`, the plugin's `scripts/close-stage.py`, `gate` and exactly the arguments `--cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" --sha "$HEAD_SHA" "${GATE_BASE[@]}" --write-answer yes`; no command in it names the gate file, and nothing in it writes to a file (a redirect goes only to a descriptor number, `-` or `/dev/null`, so `>&word` with another word counts as a file, and there is no `tee`, by its name or a path, quoted or not); run with stand-ins for `gh`, `git`, `jq` and `python3` as the only commands on its path, the block ends with 0, calls no other command, by name or by path (every command bash runs, recorded through its `DEBUG` trap with command substitutions included, is one of these or `case`, `[`, `echo` or `exit`; only `gh repo view`, `git fetch`, `git rev-parse` and `git merge-base`, `jq`, and `python3` once, for the gate) and leaves no entry of any kind in its directory or home that was not there before
+
+#### Scenario: one look at the answer file fails
+
+- **WHEN** the gate writes its answer, or `append` reads it, and a single look at the name or a single close reports an error
+- **THEN** the gate's answer on stdout and its exit code do not change, nothing that was there before the check is replaced, and what is left at the name is removed or named
+
+##### Example: a look at the name that fails
+
+| the look that fails | what is at the name | the gate | afterwards |
+| --- | --- | --- | --- |
+| the one before the move | a symbolic link to a file outside | warns that the answer was not written | the link and the file outside are as they were, and no temporary file is left |
+| the first one after the move | the file the gate wrote | warns that the name could not be looked at after the move | nothing is at the name |
+| the first one after the move | a symbolic link to a file outside | warns the same way | the link is gone, and the file outside is as it was |
+| the first one after the move | a symbolic link that cannot be removed | warns, names the link and says why it stays | the link is there |
+| every one after the move, that for the temporary file included | the file the gate wrote | warns that the previous answer may still be there, and gives the error of the look as the cause | not said |
+
+- **GIVEN** a run state for issue 7 and a gate run with `--write-answer yes`
+- **WHEN** the look of the first column reports an error other than that nothing is there
+- **THEN** the gate prints the same answer with the same exit code as without the flag, and the outcome is that of the row
+
+##### Example: a descriptor that does not close
+
+- **GIVEN** a run state for issue 41 with a stop mode, a `stop` answer from `next` and issue 41's regular gate file
+- **WHEN** `append` runs with `--gate-file` and closing the state directory's descriptor reports an error after the gate file was opened
+- **THEN** it warns, writes the record, ends with status 0 and leaves no descriptor of the gate file open
+
+#### Scenario: the answer file goes with the run
+
+- **WHEN** `close-stage.py reset` or `init` removes or replaces the run of an issue whose gate left its answer file
+- **THEN** the answer file is gone as well
+
+##### Example: reset and init remove the answer file
+
+| the command, with a run and a gate's answer of issue 7 there | the run | the gate's answer |
+| --- | --- | --- |
+| `reset` | removed | removed |
+| `reset`, and the gate writes its answer after the first look and before `reset` has the lock | removed | removed |
+| `reset --keep-stopped yes`, the run stopped without a merge | kept | removed |
+| `reset --run-id` of another run | kept, exit 4 | kept |
+| `init` | replaced | removed |
+
+- **GIVEN** the run state and `idd-all-gate-7.json` in the state folder
+- **WHEN** the command runs
+- **THEN** the outcome is that of the row; and a `reset` where nothing is there makes no state folder
+
+#### Scenario: what a gate answer holds does not reach the terminal as it is
+
+- **WHEN** `append` refuses a gate answer because of its `round`, or `summary --json` prints a stored reason, and the value holds control characters
+- **THEN** the output holds them escaped only
+
+##### Example: a round that does not match, and a stored reason
+
+- **GIVEN** a gate answer whose `round` is a text with an escape sequence, a C1 control, a bidi control and a line feed, and a record whose reason holds the same kinds of characters and two Chinese ones
+- **WHEN** `append` runs with that answer and `next`'s round 2, and `summary --json` reads that record
+- **THEN** `append` writes no record and prints one line of printable ASCII; `summary --json` prints no character that is not printable, prints the Chinese ones as they are, and its output reads back as the stored text
 
 ---
 ### Requirement: idd-all reads every argument in bash and zsh
@@ -2057,6 +2113,10 @@ tests:
 
 `close-stage.py reset` with `--run-id` SHALL remove the run state of the issue only when the record carries that run id, looked at again under the lock that the removal holds; another run's record SHALL stay, with exit 4 and a message that says whose it is. Without a record there is nothing to remove, and it exits 0. The clean-up of a run that `idd-verify` ended at the probe SHALL pass its own run id with `--finish yes`, so that the record and the unattended marker go in one command under that lock, and on exit 4 neither is removed.
 
+The clean-up of Phase 6 of a run that names its issue SHALL be one command as well (#620): `reset` with the run id that Step 0.7 printed, `--finish yes` and `--keep-stopped yes`, after the report and the Action items. The two options SHALL be allowed together: the gate's answer and the unattended marker go, and the run state and the result of a run that stopped without a merge or a push stay. A run that another one replaced therefore removes nothing of that other run, the marker included; when the record is gone (a person ran `reset`), the marker goes. Where the state folder does not exist, `reset --finish yes` SHALL still clear a marker that is in the git directory, and SHALL make no state folder; when the folder is there by the time the marker would go, another run made it, and `reset` SHALL remove nothing and exit 4.
+
+A meeting run SHALL clean up with that same command. The run id SHALL be left out only when Step 0.7 ran and printed none. A run that stops before Step 0.7 (Step 0.5.1 found existing work, for one) has no record, and the files of that issue are another run's: it SHALL NOT call `reset`, in Phase 6 or as an abort duty, and SHALL clear the marker with `clear_unattended` only when it wrote one in Step 0.5.
+
 #### Scenario: Another run took the issue over
 
 - **GIVEN** a second `/idd-all` on the same issue and clone wrote a run state of its own
@@ -2071,6 +2131,37 @@ tests:
 | this run's | there | removed, exit 0 |
 | this run's | none | exit 0 |
 | this run's, and another run takes the issue over after the first look | the other run's | stays with its marker, exit 4 |
+
+#### Scenario: Phase 6 cleans up in one command
+
+- **WHEN** Phase 6 of a run that names issue 7 has printed its report and its Action items
+- **THEN** it cleans up with `close-stage.py reset --run-id <its run id> --finish yes --keep-stopped yes` and with nothing else
+
+##### Example: what the clean-up of Phase 6 leaves
+
+| the run | exit | run state and result | gate's answer and marker |
+| --- | --- | --- | --- |
+| stopped at CI, nothing merged | 0 | stay | removed |
+| merged | 0 | removed | removed |
+| replaced by another `/idd-all` | 4 | those of the other run stay | stay |
+| its record removed by a person | 0 | none | removed |
+| no state folder, the marker in the git directory | 0 | none | removed, and no state folder is made |
+| no state folder at the first look, and another `/idd-all` makes one with its run and its marker before the marker goes | 4 | those of the other run stay | the marker of the other run stays |
+
+- **GIVEN** a clone in the state of the row, with a marker and, where there is a state folder at the start, a gate's answer
+- **WHEN** the clean-up runs with the run id that Step 0.7 printed (in the row before the last no run id was printed, and none is given; in the last row either way)
+- **THEN** the outcome is that of the row
+
+#### Scenario: A run stops before it has a record
+
+- **WHEN** a run that names issue 7 stops before Step 0.7
+- **THEN** it removes no run state, result or gate's answer of that issue, and leaves no marker of its own
+
+##### Example: the clean-up of a run that never reached Step 0.7
+
+- **GIVEN** the run state and the gate's answer that another run of issue 7 left in the state folder, and the marker that this run wrote in Step 0.5
+- **WHEN** the command runs that the clean-up of Phase 6 gives for a run that stopped before Step 0.7
+- **THEN** the marker is gone, and the run state and the gate's answer are as they were
 
 
 <!-- @trace
@@ -2661,3 +2752,53 @@ The line after the unwind of a meeting run that says that the next PR-mode run w
 | --- | --- | --- |
 | the merge of #5, before the rebase | `fix: first (#5)`, `fix: second (#7)`, `test: second (#7)` | `first`, `second` |
 | the rebase | `fix: second (#7)`, `test: second (#7)` | `second` |
+
+---
+### Requirement: init says when it could not write the run state
+
+When `close-stage.py init` cannot make the state folder, cannot write the run state of the issue, or cannot take the lock it writes it under, it SHALL exit with code 3, print a line on stderr that begins with `close-stage: init failed:` and gives the cause, print no `run_id` and no traceback, and leave no temporary file (#620). The run then goes on without a run state, and its close stage stops at verified (`idd-all` Step 0.7).
+
+#### Scenario: the run state cannot be written
+
+- **WHEN** `init` runs with valid arguments and the file cannot be moved into place, or the lock file cannot be opened
+- **THEN** it exits 3 and says so
+
+##### Example: what init says when it cannot write
+
+| the state folder | exit | stderr |
+| --- | --- | --- |
+| a symbolic link at the place of the lock file of issue 7 | 3 | holds `init failed`, no traceback |
+| a folder at the place of the run state of issue 7 | 3 | holds `init failed`, no traceback; stdout holds no `run_id` |
+| no state folder, and `.claude` without write permission, for an account that is not root | 3 | holds `init failed`, no traceback |
+
+- **GIVEN** the state folder of the row
+- **WHEN** `init` runs for issue 7
+- **THEN** the outcome is that of the row
+
+---
+### Requirement: reset, init and delete-branch act on the result as it is under the lock of the issue
+
+The lock of an issue is the exclusive lock on the file `idd-all-run-<N>.lock` in the state folder of the run (#602). Two sessions that work on the same named issue in one folder have no other lock between them. `close-stage.py reset` and `init`, which remove the result file of an issue, and `close-stage.py delete-branch`, which writes into it, SHALL decide that from the file as they read it while they hold this lock (#761); a look taken before is only a reason to go on.
+
+`reset` SHALL decide again under the lock which files it removes, by the rule it used before: a result that may record a merge, one that another session closes, and one of a push that is not settled are kept with the run they go with. When the lock cannot be taken and the issue is not one of a rest run, `reset` goes on without it, as before, and decides right before it removes.
+
+`init` SHALL decide again under the lock whether it may replace the run that is there, by the same rule, and SHALL write its run and remove the result while it holds that lock. When the result has to stay, it SHALL write nothing and exit 3, as when its first look finds that.
+
+`delete-branch` SHALL read the result again and write `branch_cleanup` into it under the lock, before it deletes a branch and at its end. When the result is no longer the merged one of its run, or the lock cannot be opened, it SHALL write nothing, and SHALL keep a branch whose coming deletion it could not record.
+
+#### Scenario: another command writes the result meanwhile
+
+- **WHEN** a command has read the result of an issue, and another one writes a result there before the first holds the lock of the issue
+- **THEN** the first one acts on the result that is there when it holds the lock
+
+##### Example: the result changes while a command waits for the lock of the issue
+
+| the command | the result it read first | what another command writes before the command has the lock | outcome |
+| --- | --- | --- | --- |
+| `reset --finish yes` | a stop without a merge call | `merge_attempted` true | exits 0, says that the result may record a merge, and keeps the result and the run |
+| `init` | a stop without a merge call | `merge_attempted` true | exits 3, says that the result may record a merge, prints no `run_id`, and keeps the result, the run and the gate's answer |
+| `delete-branch` | the merged one of its run | a result with another `run_id` | keeps the branch on origin and the local one, says that the result changed, and leaves the result as it was written |
+
+- **GIVEN** a run of issue #7 at `--cwd` with the result of the second column
+- **WHEN** the command runs, and the other command writes as the third column says
+- **THEN** the outcome is that of the row

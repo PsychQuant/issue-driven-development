@@ -706,6 +706,49 @@ for how in "review|PR PR yes no" "chain|PR PR no yes"; do
 done
 pr_scenario keep-stopped-nomerge; keep_reset --keep-stopped yes; assert_eq "a run that never reached the close stage: its record is kept" "idd-all-run-7.json " "$(kept_files)"
 keep_reset; assert_eq "reset without the flag removes it" "" "$(kept_files)"
+# spectra-scenario: idd-pr-hitl-modes / Phase 6 cleans up in one command / what the clean-up of Phase 6 leaves
+clean_up() { # run id → the clean-up of Phase 6, as the skill gives it, with the marker and a gate's answer there
+  mkdir -p "$C/.claude/.idd/state"; echo '{"by": "x"}' > "$C/.claude/.idd/state/unattended.json"; echo '{}' > "$C/.claude/.idd/state/idd-all-gate-7.json"
+  keep_reset --run-id "$1" --finish yes --keep-stopped yes
+}
+left() { ( cd "$C/.claude/.idd/state" 2>/dev/null && ls idd-all-run-7.json idd-all-result-7.json idd-all-gate-7.json unattended.json 2>/dev/null | tr '\n' ' ' ); }
+pr_scenario p6-stopped; ci_gate 1; run_stage; clean_up "$(state_val 'st["run_id"]')"
+assert_eq "Phase 6, a run that stopped without a merge: the run and its result stay, the marker and the gate's answer go" "0 idd-all-result-7.json idd-all-run-7.json " "$RC $(left)"
+pr_scenario p6-merged; run_stage; clean_up "$(state_val 'st["run_id"]')"
+assert_eq "Phase 6, a run that merged: nothing stays" "0 " "$RC $(left)"
+pr_scenario p6-replaced; clean_up fedcba9876543210
+assert_eq "Phase 6 of a run another one replaced: nothing of the other run goes" "4 idd-all-gate-7.json idd-all-run-7.json unattended.json " "$RC $(left)"
+pr_scenario p6-gone; RID=$(state_val 'st["run_id"]'); keep_reset; clean_up "$RID"
+assert_eq "Phase 6 after a person removed the record: the marker goes" "0 " "$RC $(left)"
+new_scenario p6-gitdir; echo '{"by": "x"}' > "$C/.git/idd-unattended.json"; keep_reset --finish yes --keep-stopped yes
+assert_eq "Phase 6 where .claude could not be written (#404): the marker in the git directory goes, and no state folder is made" "0 no no" \
+  "$RC $([ -e "$C/.git/idd-unattended.json" ] && echo yes || echo no) $([ -e "$C/.claude/.idd/state" ] && echo yes || echo no)"
+for how in with without; do   # another /idd-all makes the state folder, its run and its marker after the first look (#620)
+  new_scenario "p6-gitdir-$how"; P="$S/pause"; ID=(); [ "$how" = without ] || ID=(--run-id fedcba9876543210)
+  IDD_RESET_PAUSE="$P" python3 "$CS" reset --cwd "$C" --issue $N ${ID[@]+"${ID[@]}"} --finish yes --keep-stopped yes 2> "$S/err" & RP=$!
+  wait_for "$P.checked"; init_state PR; echo '{"by": "other"}' > "$C/.claude/.idd/state/unattended.json"
+  : > "$P.go"; wait "$RP"; RC=$?
+  assert_eq "Phase 6, no state folder at first, $how a run id: the run and the marker another /idd-all put there meanwhile stay" \
+    "4 idd-all-run-7.json unattended.json " "$RC $(left)"
+  assert_grep "… and it says so ($how)" "nothing is removed" "$(cat "$S/err")"
+done
+SKILL_ALL="$HERE/../../../skills/idd-all/SKILL.md"
+assert_eq "skill: Phase 6 names that command once, with the run id" 1 \
+  "$(grep -c '^\*\*清理\*\*.*close-stage.py" reset --cwd "$CWD" --issue "$N" --run-id <Step 0.7 印出的 run_id> --finish yes --keep-stopped yes' "$SKILL_ALL")"
+assert_eq "skill: and the resets of Phase 6 are that one and the one of a rest run, with its token" "--rest-token,--run-id," \
+  "$(awk '/^### Phase 6/{f=1} /^## /{f=0} f' "$SKILL_ALL" | grep -o 'reset --cwd "$CWD" --issue "$N" --[a-z-]*' | sed 's/.* //' | LC_ALL=C sort | tr '\n' ',')"
+# spectra-scenario: idd-pr-hitl-modes / A run stops before it has a record / the clean-up of a run that never reached Step 0.7
+pr_scenario p6-no-record; SKILL_ALL="$HERE/../../../skills/idd-all/SKILL.md"; CLEAN_P6=$(grep '^\*\*清理\*\*' "$SKILL_ALL")
+echo '{"by": "idd-all"}' > "$C/.claude/.idd/state/unattended.json"; echo '{}' > "$C/.claude/.idd/state/idd-all-gate-7.json"
+EARLY=$(printf '%s\n' "$CLEAN_P6" | sed -n 's/.*還沒跑到 Step 0\.7 就停下的 run[^`]*`blocked`[^`]*`reset`[^`]*`→ Working in: not settled`[^`]*`\([^`]*\)`.*/\1/p')
+CWD="$C" CLAUDE_PLUGIN_ROOT="$HERE/../../.." bash -c "${EARLY:-exit 9}"; RC=$?
+assert_eq "skill: a run that stopped before Step 0.7 clears its marker, and leaves the files of the other run of the issue" \
+  "0 idd-all-gate-7.json idd-all-run-7.json " "$RC $(left)"
+assert_grep "skill: it leaves --run-id out only when Step 0.7 ran and printed none" '只有 Step 0.7 跑過而沒有印出 `run_id` 時才不帶 `--run-id`' "$CLEAN_P6"
+assert_grep "skill: the abort duty calls no reset for such a run either" '還沒跑到 Step 0.7 的 run 不跑這一項' \
+  "$(grep -F -- '- `close-stage.py reset --cwd "$CWD" --issue "$N"`' "$SKILL_ALL")"
+assert_eq "skill: Phase 6 clears the marker by itself for such a run only, not for a meeting run" 0 \
+  "$(awk '/^### Phase 6/{f=1} /^## /{f=0} f' "$SKILL_ALL" | grep -v '^\*\*清理\*\*' | grep -c 'clear_unattended "\$CWD"')"
 pr_scenario keep-stopped-bad; keep_reset --keep-stopped no; assert_exit "--keep-stopped takes yes only" 64 "$RC"
 retry_stage --retry no; assert_exit "--retry takes yes only" 64 "$RC"
 # spec-example: idd-pr-hitl-modes / how long the close stage waits for remote checks
@@ -1769,6 +1812,38 @@ if how == "no-lstat":   # #623 r11: the move fails, and the earlier answer's sta
             raise PermissionError(13, "permission denied")
         return real_lstat(path, *a, **k)
     os.lstat = no_lstat
+if how in ("no-first-lstat", "look-after-move", "look-after-move-link", "look-after-move-stuck", "look-after-move-blind"):
+    # #639: only a look at the name inside the write fails: the one before the move (no-first-lstat), with a link there that
+    # nothing may replace, or the first one after a move that succeeded (look-after-move…), which left there: the gate's
+    # own file; a link (-link); a link that cannot be removed (-stuck); something no look can tell (-blind)
+    import traceback
+    real_lstat_m, looks, moved_in = os.lstat, [], []
+    def lstat_failing(path, *a, **k):
+        if how == "look-after-move-blind" and moved_in and str(path).startswith(f"idd-all-gate-{n}.json."):
+            raise PermissionError(13, "permission denied")      # every look: the one for the temporary file as well
+        if gate_file(path) and any(f.name == "write_gate_answer" for f in traceback.extract_stack()):
+            looks.append(path)
+            if how == "no-first-lstat" and len(looks) == 1:
+                os.symlink(os.environ["TWIN"], sd(path))    # what was there "before the check"
+                raise PermissionError(13, "permission denied")
+            if how != "no-first-lstat" and moved_in and (how == "look-after-move-blind" or len(looks) == moved_in[0] + 1):
+                raise PermissionError(13, "permission denied")
+        return real_lstat_m(path, *a, **k)
+    os.lstat = lstat_failing
+    def move_counting(src, dst, *a, **k):
+        if gate_file(dst) and how in ("look-after-move-link", "look-after-move-stuck"):
+            os.symlink(os.environ["TWIN"], sd("swap.tmp"))
+            os.rename(sd("swap.tmp"), sd(src))
+        real_replace(src, dst, *a, **k)
+        if gate_file(dst):
+            moved_in.append(len(looks))
+    os.replace = move_counting
+    if how == "look-after-move-stuck":
+        def no_unlink_after(path, *a, **k):
+            if gate_file(path):
+                raise PermissionError(13, "read-only directory")
+            return real_unlink(path, *a, **k)
+        os.unlink = no_unlink_after
 if how == "no-dir-fd":  # #623 r21: a platform that cannot do these steps relative to an open directory (before
     os.supports_dir_fd = set()      # r21, r11: the state directory opened but not entered): nothing is written or removed
 if how in ("no-O_NOFOLLOW", "no-O_NONBLOCK", "no-O_DIRECTORY"):    # #623 r22: a platform without one of the flags the
@@ -2047,6 +2122,31 @@ assert_eq "… the file put there in between is left as it is" '{"second": true}
 assert_grep "… and the warning gives why the first removal failed" "not removed: Permission denied" "$(cat "$S/gerr")"
 rm -f "$GF"
 rm -f "$GF" "$S/steps.json"
+# spectra-scenario: idd-pr-hitl-modes / one look at the answer file fails / a look at the name that fails
+rm -f "$GF" "$S/outside"; printf '{"outside": true}\n' > "$S/outside"
+G=$(TWIN="$S/outside" gate_failing no-first-lstat 2>"$S/gerr"); RC=$?
+assert_eq "the look before the write fails: same stdout and exit code" "$G0|$RC0" "$G|$RC"
+assert_grep "… it warns that the answer was not written" "answer was not written" "$(cat "$S/gerr")"
+assert_true "… and the link that was there is not replaced" '[ -L "$GF" ]'
+assert_eq "… nor written through" '{"outside": true}' "$(cat "$S/outside")"
+assert_eq "… and no temporary file is left" 0 "$(ls "$C/.claude/.idd/state" | grep -c 'gate-7.json\..*tmp')"
+rm -f "$GF"; G=$(TWIN="$S/outside" gate_failing look-after-move 2>"$S/gerr"); RC=$?
+assert_eq "the first look after the move fails: same stdout and exit code" "$G0|$RC0" "$G|$RC"
+assert_grep "… it warns that the name could not be looked at after the move" "could not be looked at after the move" "$(cat "$S/gerr")"
+assert_eq "… and leaves nothing at the name" no "$([ -e "$GF" ] || [ -L "$GF" ] && echo yes || echo no)"
+rm -f "$GF"; G=$(TWIN="$S/outside" gate_failing look-after-move-link 2>"$S/gerr"); RC=$?
+assert_eq "the first look after the move fails, with a link at the name: same stdout and exit code" "$G0|$RC0" "$G|$RC"
+assert_eq "… the link is removed" no "$([ -L "$GF" ] && echo yes || echo no)"
+assert_eq "… and what it led to is as it was" '{"outside": true}' "$(cat "$S/outside")"
+rm -f "$GF"; G=$(TWIN="$S/outside" gate_failing look-after-move-stuck 2>"$S/gerr"); RC=$?
+assert_eq "… with a link that cannot be removed: same stdout and exit code" "$G0|$RC0" "$G|$RC"
+assert_grep "… the warning names the link and why it stays" "idd-all-gate-7.json is a symbolic link that could not be removed (read-only directory)" "$(cat "$S/gerr")"
+rm -f "$GF"; G=$(TWIN="$S/outside" gate_failing look-after-move-blind 2>"$S/gerr"); RC=$?
+assert_eq "no look after the move works: same stdout and exit code" "$G0|$RC0" "$G|$RC"
+assert_grep "… and the warning says the previous answer may still be there" "may still be there" "$(cat "$S/gerr")"
+assert_grep "… and why the look failed" "PermissionError: [Errno 13] permission denied" "$(cat "$S/gerr")"
+refute_grep "… not that the temporary file, which was moved, is not there" "FileNotFoundError" "$(cat "$S/gerr")"
+rm -f "$GF"
 # #623 r19: a gate that ends before its write (interrupted) leaves no earlier answer for the next block
 rm -f "$GF"; printf '{"old": true}\n' > "$GF"
 G=$(gate_failing interrupted 2>"$S/gerr"); RC=$?
@@ -2107,8 +2207,26 @@ assert_eq "… and leaves no temporary file" 0 "$(ls "$C/.claude/.idd/state" | g
 # the runs as a command (the counts change with the cases above)
 assert_eq "no gate run of this Example changed its working directory" 0 "$(grep -c '^MOVED' "$WATCH_LOG")"
 assert_eq "… the gate runs as a command were watched" 12 "$(grep -c '^kept command gate$' "$WATCH_LOG")"
-assert_eq "… and the runs through the failing stand-ins" 27 "$(grep -c '^kept harness ' "$WATCH_LOG")"
+assert_eq "… and the runs through the failing stand-ins" 32 "$(grep -c '^kept harness ' "$WATCH_LOG")"
 CS="$WATCHED_CS"
+# spectra-scenario: idd-pr-hitl-modes / the answer file goes with the run / reset and init remove the answer file
+gate_file_of() { echo "$C/.claude/.idd/state/idd-all-gate-7.json"; }
+pr_scenario gate-file-goes; printf '{"old": true}\n' > "$(gate_file_of)"
+python3 "$CS" reset --cwd "$C" --issue $N; assert_exit "reset with the gate's answer there: exit 0" 0 $?
+assert_eq "reset: the run and the gate's answer are gone" "no no" "$([ -e "$C/.claude/.idd/state/idd-all-run-7.json" ] && echo yes || echo no) $([ -e "$(gate_file_of)" ] && echo yes || echo no)"
+pr_scenario gate-file-goes-kept; printf '{"old": true}\n' > "$(gate_file_of)"
+python3 "$CS" reset --cwd "$C" --issue $N --keep-stopped yes 2>/dev/null; assert_exit "reset --keep-stopped of a stopped run: exit 0" 0 $?
+assert_eq "reset --keep-stopped: the run stays, the gate's answer is gone" "yes no" "$([ -e "$C/.claude/.idd/state/idd-all-run-7.json" ] && echo yes || echo no) $([ -e "$(gate_file_of)" ] && echo yes || echo no)"
+pr_scenario gate-file-late; P="$S/pause"   # the gate writes its answer after the first look of reset, before it has the lock
+IDD_RESET_PAUSE="$P" python3 "$CS" reset --cwd "$C" --issue $N 2> "$S/err" & RP=$!
+wait_for "$P.checked"; printf '{"late": true}\n' > "$(gate_file_of)"; : > "$P.go"; wait "$RP"; assert_exit "reset, an answer written after its first look: exit 0" 0 $?
+assert_eq "reset, an answer written after its first look: the run and that answer are gone" "no no" "$([ -e "$C/.claude/.idd/state/idd-all-run-7.json" ] && echo yes || echo no) $([ -e "$(gate_file_of)" ] && echo yes || echo no)"
+pr_scenario gate-file-other-run; printf '{"old": true}\n' > "$(gate_file_of)"
+python3 "$CS" reset --cwd "$C" --issue $N --run-id fedcba9876543210 2>/dev/null; assert_exit "reset for another run: exit 4" 4 $?
+assert_true "reset for another run: the gate's answer stays" '[ -e "$(gate_file_of)" ]'
+init_state PR PR no no unattended; assert_true "init over an earlier run: its gate's answer is gone" '[ ! -e "$(gate_file_of)" ]'
+new_scenario gate-file-nothing; python3 "$CS" reset --cwd "$C" --issue $N; assert_exit "reset with nothing there: exit 0" 0 $?
+assert_true "reset with nothing there: no state folder is made" '[ ! -e "$C/.claude/.idd/state" ]'
 
 # spec: the same report read twice is one round
 pr_scenario stop-gate-rounds; init_state PR PR no no unattended early
@@ -2531,23 +2649,50 @@ print(f"init={init_locks} next={len(taken) - init_locks - 1} reset=1" if len(tak
 PY
 )
 assert_eq "lock: init, next's fix answer and reset each take the lock" "init=1 next=1 reset=1" "$LW"
-# #602 r1 #10: a writer waits for a lock held by another process (spec Example, third row)
+# #602 r1 #10: a writer waits for a lock held by another process (spec Example, third row). #620: by the order of what
+# happens (lock_holder.py), not by the seconds that went by
 pr_scenario stop-lock-waits
-LWAIT=$(python3 - "$CS" "$C" "$REPO" "$N" "$SHA" <<'PY'
-import importlib.util, subprocess, sys, time, json
-cs, cwd, repo, n, sha = sys.argv[1:]
+LWAIT=$(python3 - "$CS" "$C" "$REPO" "$N" "$SHA" "$HERE" <<'PY'
+import importlib.util, sys, json
+cs, cwd, repo, n, sha, here = sys.argv[1:]
+sys.dont_write_bytecode = True; sys.path.insert(0, here); import lock_holder
 spec = importlib.util.spec_from_file_location("cs", cs); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
-hold = ("import fcntl,os,sys,time\nfd=os.open(sys.argv[1], os.O_RDWR|os.O_CREAT, 0o600)\nfcntl.flock(fd, fcntl.LOCK_EX)\n"
-        "print('held', flush=True)\ntime.sleep(1.0)\n")
-p = subprocess.Popen([sys.executable, "-c", hold, m.lock_path(cwd, n)], stdout=subprocess.PIPE, text=True)
-assert p.stdout.readline().strip() == "held"
-ident = m.run_identity(cwd, n); t = time.monotonic()
-m.record_round(cwd, repo, n, {"status": "clean", "comment_id": 5, "blocking": 0, "in_scope": 0}, sha, ident["created_at"], ident["run_id"])
-waited = time.monotonic() - t; p.wait()
-print("waited" if waited >= 0.7 else f"no-wait {waited:.2f}", len(json.load(open(m.state_path(cwd, n)))["rounds"]))
+ident = m.run_identity(cwd, n)
+with lock_holder.held(m, cwd, n) as seen:
+    m.record_round(cwd, repo, n, {"status": "clean", "comment_id": 5, "blocking": 0, "in_scope": 0}, sha, ident["created_at"], ident["run_id"])
+print(*seen, len(json.load(open(m.state_path(cwd, n)))["rounds"]))
 PY
 )
 assert_eq "lock: a writer waits for a lock another process holds, then writes" "waited 1" "$LWAIT"
+# #620: what the writer compares is read after it has the lock. The other process replaces the run after the writer asked
+# for the lock and before it gets it: a comparison made before the lock would write the round into the other run
+for what in gate next; do
+  pr_scenario "stop-lock-replaced-$what"
+  [ "$what" = gate ] || write_rounds exhaustive-blocking unattended no "2,0,0"
+  LREP=$(python3 - "$CS" "$C" "$REPO" "$N" "$SHA" "$HERE" "$what" <<'PY'
+import contextlib, importlib.util, io, sys, json
+cs, cwd, repo, n, sha, here, what = sys.argv[1:]
+sys.dont_write_bytecode = True; sys.path.insert(0, here); import lock_holder
+spec = importlib.util.spec_from_file_location("cs", cs); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+ident, out = m.run_identity(cwd, n), io.StringIO()
+with lock_holder.held(m, cwd, n, change={"run_id": "f" * 16}) as seen:
+    if what == "gate":
+        try:
+            m.record_round(cwd, repo, n, {"status": "clean", "comment_id": 5, "blocking": 0, "in_scope": 0}, sha, ident["created_at"], ident["run_id"])
+            said = "written"
+        except m.Replaced:
+            said = "replaced"
+    else:
+        with contextlib.redirect_stdout(out):
+            m.cmd_next(["--cwd", cwd, "--repo", repo, "--issue", n])
+        said = "replaced" if json.loads(out.getvalue()).get("replaced") else "answered"
+st = json.load(open(m.state_path(cwd, n)))
+print(*seen, said, st["run_id"], len(st.get("rounds") or []), len(st.get("fix_answers") or []))
+PY
+)
+  assert_eq "lock: a run replaced while $what waits for the lock: $what writes nothing into it" \
+    "waited replaced ffffffffffffffff $([ "$what" = gate ] && echo 0 || echo 1) 0" "$LREP"
+done
 # #602 r1 #7: a verify_stop value that is not null or a mode is refused
 pr_scenario stop-bad-verify-stop
 python3 - "$C/.claude/.idd/state/idd-all-run-7.json" <<'PY'
@@ -2583,12 +2728,26 @@ try:
     print(ok, "| unrecorded: merge-ok")
 except m.Stop as exc:
     print(ok, "| unrecorded: refused", exc)
+gate = dict(gate, coverage_complete=True, reviewers_complete=True, high_in_scope=0)   # what a merge with a stop mode needs
+for mode in m.MODES:   # #620: a run with a stop mode is held to the same record
+    st["rounds"][0].update({k: gate.get(k) for k in ("blocking", "in_scope", "low_in_scope", "coverage_complete", "reviewers_complete")})
+    st.update(verify_stop=mode, last_gate=dict(st["rounds"][0]))
+    said = []
+    for ids in ([rid], [rid - 1, rid]):
+        try:
+            m.merge_gate(st, rc, dict(gate, reports_since=ids), sha); said.append("merge-ok")
+        except m.Stop as exc:
+            said.append("not recorded" if "a round was not recorded" in str(exc) else f"refused {exc}")
+    print(f"mode {mode}:", " | ".join(said))
 PY
 )
 assert_grep "gate: the gate lists this run's report ids" "ids [" "$LG"
 assert_grep "merge: every report of this run in the record → the ledger does not refuse" "merge-ok |" "$LG"
 assert_grep "merge: a report of this run not in the record → refused" "unrecorded: refused" "$LG"
 assert_grep "merge: … and says a round was not recorded" "not recorded" "$LG"
+assert_eq "merge: with a stop mode as well, in each of the three" \
+  "mode early: merge-ok | not recorded;mode exhaustive-all: merge-ok | not recorded;mode exhaustive-blocking: merge-ok | not recorded;" \
+  "$(printf '%s\n' "$LG" | grep '^mode ' | LC_ALL=C sort | tr '\n' ';')"
 # #602 r2 #5/#10: a record deleted (reset) after the gate or next read it is a replaced run
 pr_scenario stop-deleted-replaced
 DR=$(python3 - "$CS" "$C" "$REPO" "$N" "$SHA" <<'PY'
@@ -2607,21 +2766,48 @@ except m.Stop as exc:
 PY
 )
 assert_eq "gate: the record it read for was deleted → replaced" "gate: replaced" "$DR"
-# #602 r2 #4/#11: reset waits for a held lock, then deletes
-pr_scenario stop-reset-waits
-RW=$(python3 - "$CS" "$C" "$REPO" "$N" <<'PY'
-import importlib.util, io, os, subprocess, sys, time, contextlib
-cs, cwd, repo, n = sys.argv[1:]
+# #620: the same when the record goes between the last look without the lock and the look under it, in the gate and in next
+pr_scenario stop-deleted-under-lock
+write_rounds exhaustive-blocking unattended no "2,0,0"
+DU=$(python3 - "$CS" "$C" "$REPO" "$N" "$SHA" <<'PY'
+import contextlib, importlib.util, io, json, os, sys
+cs, cwd, repo, n, sha = sys.argv[1:]
 spec = importlib.util.spec_from_file_location("cs", cs); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
-hold = ("import fcntl,os,sys,time\nfd=os.open(sys.argv[1], os.O_RDWR|os.O_CREAT, 0o600)\nfcntl.flock(fd, fcntl.LOCK_EX)\n"
-        "print('held', flush=True)\ntime.sleep(1.0)\n")
-p = subprocess.Popen([sys.executable, "-c", hold, m.lock_path(cwd, n)], stdout=subprocess.PIPE, text=True)
-assert p.stdout.readline().strip() == "held"
-t = time.monotonic()
-with contextlib.redirect_stdout(io.StringIO()):
+ident, path, real = m.run_identity(cwd, n), m.state_path(cwd, n), m.state_lock
+kept = open(path).read()
+@contextlib.contextmanager
+def deleted_first(c, i):   # another command deletes the record right before this one has the lock
+    os.unlink(path)
+    with real(c, i):
+        yield
+m.state_lock = deleted_first
+try:
+    m.record_round(cwd, repo, n, {"status": "clean", "comment_id": 5, "blocking": 0, "in_scope": 0}, sha, ident["created_at"], ident["run_id"])
+    said = "written-or-skipped"
+except m.Replaced:
+    said = "replaced"
+except m.Stop as exc:
+    said = f"stop {exc}"
+print("gate:", said, os.path.exists(path))
+open(path, "w").write(kept); out = io.StringIO()
+with contextlib.redirect_stdout(out):
+    rc = m.cmd_next(["--cwd", cwd, "--repo", repo, "--issue", n])
+a = json.loads(out.getvalue())
+print("next:", rc, a["decision"], a.get("replaced"), a["merge"], a["decided"], os.path.exists(path))
+PY
+)
+assert_eq "gate: the record is deleted before the look under the lock: replaced, and not written again" "gate: replaced False" "$(printf '%s\n' "$DU" | sed -n 1p)"
+assert_eq "next: the record is deleted before the look under the lock: stop, replaced, no merge, not written again" "next: 3 stop True False False False" "$(printf '%s\n' "$DU" | sed -n 2p)"
+# #602 r2 #4/#11: reset waits for a held lock, then deletes (#620: by the order, as above)
+pr_scenario stop-reset-waits
+RW=$(python3 - "$CS" "$C" "$N" "$HERE" <<'PY'
+import importlib.util, io, os, sys, contextlib
+cs, cwd, n, here = sys.argv[1:]
+sys.dont_write_bytecode = True; sys.path.insert(0, here); import lock_holder
+spec = importlib.util.spec_from_file_location("cs", cs); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+with lock_holder.held(m, cwd, n) as seen, contextlib.redirect_stdout(io.StringIO()):
     rc = m.cmd_reset(["--cwd", cwd, "--issue", n])
-waited = time.monotonic() - t; p.wait()
-print("waited" if waited >= 0.7 else f"no-wait {waited:.2f}", rc, os.path.exists(m.state_path(cwd, n)))
+print(*seen, rc, os.path.exists(m.state_path(cwd, n)))
 PY
 )
 assert_eq "reset: waits for a lock another process holds, then deletes" "waited 0 False" "$RW"
@@ -2642,6 +2828,27 @@ mkdir -p "$C/.claude/.idd/state"; ln -s "$S/elsewhere" "$C/.claude/.idd/state/id
 python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch b --default main --review no --in-chain no --stop none --merged-branch delete --rest-root none --rest-token none 2>"$S/err"; RC=$?
 assert_exit "init: a lock path that cannot be used → exit 3" 3 "$RC"
 refute_grep "init: … without a traceback" "Traceback" "$(cat "$S/err")"
+# spectra-scenario: idd-pr-hitl-modes / the run state cannot be written / what init says when it cannot write
+assert_grep "init: … and says that init failed" "init failed" "$(cat "$S/err")"
+new_scenario stop-init-nowrite
+mkdir -p "$C/.claude/.idd/state/idd-all-run-7.json"   # a folder at the place of the file: the move into place fails, for root as well
+python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch b --default main --review no --in-chain no --stop none --merged-branch delete --rest-root none --rest-token none >"$S/out" 2>"$S/err"; RC=$?
+assert_exit "init: the run state cannot be written → exit 3" 3 "$RC"
+assert_grep "init: … says so on one line" "init failed" "$(cat "$S/err")"
+refute_grep "init: … without a traceback" "Traceback" "$(cat "$S/err")"
+assert_eq "init: … prints no run_id, and leaves no temporary file" "0 0" "$(grep -c run_id "$S/out") $(ls "$C/.claude/.idd/state" | grep -c '\.tmp$')"
+new_scenario stop-init-nofolder
+mkdir -p "$C/.claude"
+if [ "$(id -u)" = 0 ]; then
+  echo "  (skipped as root: a folder without write permission can still be written — init where the state folder cannot be made)"
+else
+  /bin/chmod 555 "$C/.claude"
+  python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch b --default main --review no --in-chain no --stop none --merged-branch delete --rest-root none --rest-token none >"$S/out" 2>"$S/err"; RC=$?
+  /bin/chmod 755 "$C/.claude"
+  assert_exit "init: the state folder cannot be made → exit 3" 3 "$RC"
+  assert_grep "init: … says so on one line" "init failed" "$(cat "$S/err")"
+  refute_grep "init: … without a traceback" "Traceback" "$(cat "$S/err")"
+fi
 
 # ── delete-branch (#644): after the merge the close stage deletes the run's branch ─────────────────────────────
 echo "close-stage: delete-branch"
@@ -3211,6 +3418,63 @@ delete_branch
 db_expect "second call: a local branch created after a first call that found none is handled" deleted deleted main
 assert_eq "second call: a local branch created after a first call that found none: it is gone" none "$(local_tip idd/7-x)"
 
+# spectra-scenario: idd-pr-hitl-modes / another command writes the result meanwhile / the result changes while a command waits for the lock of the issue
+# reset: its first look finds nothing that may record a merge; a close stage writes that a merge may have happened before
+# reset takes the lock (IDD_RESET_PAUSE stops it there). reset looks again under the lock (#761)
+merged_run reset-looks-again; P="$S/pause"
+python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["status"]="stopped"; d["reason"]="CI failed"; json.dump(d, open(p,"w"))' "$RESULT"
+IDD_RESET_PAUSE="$P" python3 "$CS" reset --cwd "$C" --issue $N --finish yes 2> "$S/err" & RP=$!
+wait_for "$P.checked"
+python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["merge_attempted"]=True; json.dump(d, open(p,"w"))' "$RESULT"
+: > "$P.go"; wait "$RP"; assert_exit "reset, a merge started after its first look: exit 0" 0 $?
+assert_eq "reset, a merge started after its first look: the result is kept" "True" "$(field merge_attempted < "$RESULT" 2>/dev/null)"
+assert_true "reset, a merge started after its first look: and the run it goes with" '[ -f "$C/.claude/.idd/state/idd-all-run-7.json" ]'
+assert_grep "reset, a merge started after its first look: says why" "the result may record a merge" "$(cat "$S/err")"
+
+# init: its first look finds a stop without a merge call; the close stage of the run it would replace writes that a merge
+# may have happened after init asked for the lock and before it has it. init looks again under the lock
+merged_run init-looks-again
+python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["status"]="stopped"; d["reason"]="CI failed"; json.dump(d, open(p,"w"))' "$RESULT"
+printf '{"old": true}\n' > "$C/.claude/.idd/state/idd-all-gate-7.json"; RID=$(state_val 'st["run_id"]')
+IL=$(python3 - "$CS" "$C" "$REPO" "$N" "$HERE" 2> "$S/err" <<'PY'
+import contextlib, importlib.util, io, sys
+cs, cwd, repo, n, here = sys.argv[1:]
+sys.dont_write_bytecode = True; sys.path.insert(0, here); import lock_holder
+spec = importlib.util.spec_from_file_location("cs", cs); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+out = io.StringIO()
+with lock_holder.held(m, cwd, n, change={"merge_attempted": True}, into=m.result_path(cwd, n)) as seen, contextlib.redirect_stdout(out):
+    rc = m.cmd_init(["--cwd", cwd, "--repo", repo, "--issue", n, "--path", "PR", "--requested-path", "PR", "--interaction", "unattended",
+                     "--branch", "idd/7-x", "--default", "main", "--review", "no", "--in-chain", "no", "--stop", "none",
+                     "--merged-branch", "delete", "--rest-root", "none", "--rest-token", "none"])
+print(*seen, rc, repr(out.getvalue()))
+PY
+)
+assert_eq "init, a merge started after its first look: exit 3, and it prints no run_id" "waited 3 ''" "$IL"
+assert_eq "init, a merge started after its first look: the result is kept" "True" "$(field merge_attempted < "$RESULT" 2>/dev/null)"
+assert_eq "init, a merge started after its first look: and the run it goes with, with the gate's answer" "$RID yes" \
+  "$(state_val 'st["run_id"]') $([ -e "$C/.claude/.idd/state/idd-all-gate-7.json" ] && echo yes || echo no)"
+assert_grep "init, a merge started after its first look: says why" "may record a merge of #7" "$(cat "$S/err")"
+
+# delete-branch: the lock of the issue is held from before its first write until another command has written a result there
+merged_run db-result-under-lock; land_squash
+cat > "$S/holder.py" <<'PY'
+import fcntl, json, os, sys, time
+lock, result, held, done = sys.argv[1:]
+f = open(lock, "a"); fcntl.flock(f, fcntl.LOCK_EX); open(held, "w").close()
+end = time.time() + 5   # a delete-branch that does not wait for the lock ends before this
+while not os.path.exists(done) and time.time() < end:
+    time.sleep(0.05)
+d = json.load(open(result)); d["run_id"] = "another run"; json.dump(d, open(result, "w"))
+PY
+printf 'python3 "%s" "%s" "%s" "%s" "%s" < /dev/null > /dev/null 2>&1 &\ni=0; while [ ! -e "%s" ] && [ $i -le 6000 ]; do i=$((i + 1)); sleep 0.05; done\n' \
+  "$S/holder.py" "$C/.claude/.idd/state/idd-all-run-7.lock" "$RESULT" "$S/held" "$S/db-done" "$S/held" > "$S/gh/on-pr-list.sh"
+delete_branch; : > "$S/db-done"
+assert_true "delete-branch, the lock of the issue held: it was held" '[ -e "$S/held" ]'
+assert_eq "delete-branch, another command wrote the result before it had the lock: both branches are kept" "kept kept" "$(printf '%s' "$DB" | field remote) $(printf '%s' "$DB" | field local)"
+assert_grep "delete-branch, another command wrote the result before it had the lock: says so" "the result record changed" "$(printf '%s' "$DB" | field remote_reason)"
+assert_eq "delete-branch, another command wrote the result before it had the lock: the remote branch is there" "$HEAD_SHA" "$(remote_tip idd/7-x)"
+assert_eq "delete-branch, another command wrote the result before it had the lock: that result is as it was written" "another run <missing>" "$(field run_id < "$RESULT") $(bc remote)"
+
 # fix round 2 of #644: a branch an earlier call recorded as deleting
 merged_run db-again-deleting-remote
 git -C "$S/o/r.git" update-ref -d refs/heads/idd/7-x
@@ -3376,6 +3640,18 @@ rest_stage() { # [token] → OUT, RC of close-stage.py run in the directory of #
 retoken() { python3 -c 'import hashlib,json,sys; p=sys.argv[1]; s=json.load(open(p)); s["token_digest"]=hashlib.sha256(sys.argv[2].encode()).hexdigest(); json.dump(s, open(p,"w"))' "$RR/.claude/.idd/state/idd-all-rest.json" "$1"; }
 rest_scenario rest-happy; rest_stage
 assert_eq "rest: with the token of the run, the issue is merged" "merged" "$(printf '%s' "$OUT" | field status)"
+# spectra-scenario: idd-all-rest / an issue in flight for more than a day is still the run's / the close stage of an issue in flight for 25 hours
+idle_run() { # [on] → the rest run last wrote its state 25 hours ago, and so says its file; with on, its review flag is on (#911)
+  python3 -c 'import json,os,sys,time; p=sys.argv[1]; t=time.time()-25*3600; s=json.load(open(p))
+s["started_at"]=s["updated_at"]=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t)); s["review"]=sys.argv[2]=="on"
+json.dump(s, open(p,"w")); os.utime(p,(t,t))' "$RR/.claude/.idd/state/idd-all-rest.json" "${1:-off}"
+}
+rest_scenario rest-idle; idle_run; rest_stage
+assert_eq "rest: the run last wrote its state 25 hours ago, with its token: merged (#911)" "merged" "$(printf '%s' "$OUT" | field status)"
+rest_scenario rest-idle-review; idle_run on; rest_stage
+stop_case "rest: the run last wrote its state 25 hours ago and has --review" "the rest run has --review"
+rest_scenario rest-idle-other; idle_run; retoken "$OTHER"; rest_stage
+stop_case "rest: the run last wrote its state 25 hours ago, with an earlier token" "another session has taken the rest run over"
 # spec-example: idd-all-rest / a rest run does not merge an issue whose premise is gone
 premise_row() { # score — not a `for` at the start of a line: run_parallel.py would begin a block of its own there
   rest_scenario "rest-premise-$1"; set_premise "- **Premise**: $1 — src/thing.py was looked at"; rest_stage

@@ -1351,7 +1351,7 @@ out=$( N=7 GITHUB_REPO=o/r CWD=/nonexistent PATH_AXIS=PR IN_CHAIN= BRANCH=idd/7-
 assert_eq "phase 5 (run): an unreadable comment list stops before pushing (r6 #12)" "1" "$rc"
 refute_grep "phase 5 (run): ... and never pushes" 'PUSH-CALLED' "$out"
 # r2 (#9): the meeting report carries the #123 cleanup and names the Action-items section
-assert_output_grep "idd-all: the meeting report clears the unattended flag (#123)" 'meeting report 印出後同樣 `clear_unattended "$CWD"`' "$IA_"
+assert_output_grep "idd-all: the meeting report clears the unattended flag, with the one command of Phase 6 (#123, #620)" 'meeting report 印出後同樣跑下面〈清理〉的那一個指令' "$IA_"
 assert_output_grep "idd-all: the meeting report names the Action-items section" '「Phase 6 Action items surface」那一節' "$IA_"
 # r2 (#14, #28, C3): the meeting Action item is for the root this run gated, never spawned issues;
 # no Meeting Plan comment suppresses it; a failed re-resolve is itself an item
