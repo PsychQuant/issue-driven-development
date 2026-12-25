@@ -31,7 +31,14 @@ start   begins a run and prints the list and the token of the run. A run whose l
         C does not name O/R (ghread.origin_mismatch, the close stage's check), or when the record of the verify stop
         modes would be written below C (IDD_STOP_LOG there or relative, or unset with the default file there), or when the
         CI gate has no configuration for this repository (idd-ci-gate.sh status, #856); and it writes the state only after its whole output was written, so that a token nobody got never counts.
-next    re-reads the open issues and hands out the first one this run has not handed out yet, in a directory of
+        The open pull requests are read here too (#940): it prints which of them the run takes over before any issue, and why
+        a person is needed for each of the others. A list that cannot be read begins no run.
+next    hands out the open pull requests first (#940), each as the one issue it declares, with "pr" and "resume_branch" beside
+        "next": those of this account, from a branch idd/N or idd/N-… of this repository into the default branch, that
+        nothing holds back (sorted_out, held_back: two closed lists; every other one is kept for the report with its
+        reason). When none is left it goes on with the issues. A list, or an answer that decides about one of them, that
+        cannot be read ends the command (3): it is never taken for "no pull request".
+        It then re-reads the open issues and hands out the first one this run has not handed out yet, in a directory of
         its own: a clone of the URL the run stored, at C/.claude/worktrees/rest-<N>, printed as "dir", made in a
         temporary folder in the folder of the directories, which it holds open, and moved to its place by a move that
         replaces nothing; it is bound to the issue by a mark in its git directory and by the URLs git reports for its
@@ -124,8 +131,8 @@ import reststate  # noqa: E402  what a run state is: read here and by the close 
 import tracker  # noqa: E402  what makes an issue a tracker (#357): a label, or Phase: tracking in the body
 from reststate import STATE_NAME, STATE_TTL, STATE_VERSION  # noqa: E402
 import cloudsession  # noqa: E402  scripts/lib/cloudsession.py (#416)
-from ghread import (TEST, Stop, can_write, gh_json, gh_paginated, html_root, iso, issue_comments, issue_view,  # noqa: E402
-                    latest_diagnosis, child_env, no_userinfo, now, origin_mismatch, parse_iso, ts)
+from ghread import (TEST, Stop, Unread, can_write, gh_json, gh_paginated, html_root, iso, issue_comments, issue_view,  # noqa: E402
+                    latest_diagnosis, child_env, no_userinfo, now, origin_mismatch, parse_iso, session_login, ts)
 
 _STEPS = [0]
 
@@ -280,8 +287,8 @@ QUERY = ("query($o:String!,$r:String!,$c:String){repository(owner:$o,name:$r){"
          % (PAGE, intent.timeline_selection(intent.RELEASE_EVENTS)))
 
 
-def lacks(what):
-    return Stop(f"could not read the open issues: {what}")
+def lacks(what, of="the open issues"):
+    return Stop(f"could not read {of}: {what}")
 
 
 def checked(node):
@@ -312,29 +319,34 @@ def checked(node):
 
 def read_issues(repo):
     """Every open issue of the repository, oldest first."""
+    return read_whole(repo, QUERY, "issues", "the open issues", checked)
+
+
+def read_whole(repo, query, field, what, check):
+    """Every node of the connection `field` of the repository, each checked by `check`; Stop unless every page was read."""
     owner, name = repo.split("/", 1)
     nodes, numbers, cursor, cursors = [], set(), None, set()
     while True:
-        args = ["api", "graphql", "-f", f"query={QUERY}", "-f", f"o={owner}", "-f", f"r={name}"]
+        args = ["api", "graphql", "-f", f"query={query}", "-f", f"o={owner}", "-f", f"r={name}"]
         if cursor is not None:
             args += ["-f", f"c={cursor}"]
-        data = gh_json(args, "the open issues")
+        data = gh_json(args, what)
         try:
-            conn = data["data"]["repository"]["issues"]
+            conn = data["data"]["repository"][field]
             page, more, cursor = conn["nodes"], conn["pageInfo"]["hasNextPage"], conn["pageInfo"]["endCursor"]
         except (KeyError, TypeError):
-            raise lacks("the answer lacks an expected field")
+            raise lacks("the answer lacks an expected field", what)
         if not isinstance(page, list) or not isinstance(more, bool):
-            raise lacks("the answer lacks an expected field")
+            raise lacks("the answer lacks an expected field", what)
         for node in page:
-            node = checked(node)
+            node = check(node)
             if node["number"] not in numbers:   # a page boundary that moved while reading
                 numbers.add(node["number"])
                 nodes.append(node)
         if not more:
             return nodes
         if not isinstance(cursor, str) or not cursor or cursor in cursors:
-            raise lacks("a further page was announced without a usable cursor")
+            raise lacks("a further page was announced without a usable cursor", what)
         cursors.add(cursor)
 
 
@@ -740,7 +752,7 @@ def named_by(subject, message):
 
 
 def idd_commits(cwd, default):
-    """({issue number: (local branch, abbreviated commit)}, compared) for the commits of the local idd/* branches that the
+    """({issue number: [(local branch, abbreviated commit), …]}, compared) for the commits of the local idd/* branches that the
     default branch does not have (#857): a branch that holds the work of several issues carries only one number in its
     name. The default branch is origin's as of the last fetch here, or the local one when there is none; with neither,
     nothing can be compared and `compared` is False."""
@@ -756,7 +768,7 @@ def idd_commits(cwd, default):
         for entry in out.split("\x1e"):
             sha, subject, message = (entry.strip("\n").split("\0", 2) + ["", ""])[:3]
             for n in named_by(subject, message):
-                found.setdefault(n, (ref[len("refs/heads/"):], sha))
+                found.setdefault(n, []).append((ref[len("refs/heads/"):], sha))
     return found, True
 
 
@@ -1126,22 +1138,199 @@ def check_repo(cwd, url):
     return path
 
 
-def existing_work(where, repo, n):
-    """'' when the existing-work check, run in the repository `where` (check_repo), says clear for the issue; otherwise
-    the reason it is not handed out."""
+def looked_up(where, repo, n):
+    """(verdict or None, reason, the whole answer) of the existing-work check for the issue, run in the repository `where`
+    (check_repo). None: it gave no answer that can be read."""
     env = {k: v for k, v in os.environ.items() if k not in ("GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE")}
     env["GIT_DIR"] = where   # git finds no other repository, whatever it would discover from the path or the caller set
     rc, out, err = run_cmd(["bash", CHECK_SCRIPT, "--cwd", where, repo, str(n)], env=env)
     try:
-        found = json.loads(out)["issues"][str(n)]
+        answer = json.loads(out)
+        found = answer["issues"][str(n)]
         verdict, reason = found["verdict"], one_line(found.get("reason") or "", 200)
     except (ValueError, KeyError, TypeError):
-        verdict, reason = None, one_line(err, 200) or f"the check exited {rc} without an answer"
-    if rc == 0 and verdict == "clear":
+        return None, one_line(err, 200) or f"the check exited {rc} without an answer", {}
+    return (verdict if rc == 0 else None), reason, answer
+
+
+def existing_work(where, repo, n):
+    """'' when the existing-work check says clear for the issue; otherwise the reason it is not handed out."""
+    verdict, reason, _ = looked_up(where, repo, n)
+    if verdict == "clear":
         return ""
-    if rc == 0 and verdict in ("resume", "blocked"):
+    if verdict in ("resume", "blocked"):
         return f"{EXISTING_WORK} {reason or verdict}"
     return f"{EXISTING_WORK} could not be determined ({reason or verdict or 'no answer'}) — look at the issue's pull requests and branches"
+
+
+# ── the open pull requests, before the issues (#940) ───────────────────────
+#
+# Rest mode merges nothing itself. A pull request it may take over is handed out as the issue it declares, with the number
+# and the branch of the pull request: the skill goes on from there at the verify step, and the one close stage merges it,
+# with every guardrail of any other issue. What is decided here is only which pull requests that is worth doing for.
+
+PR_FIELDS = ("number", "body", "isDraft", "baseRefName", "headRefName", "headRefOid", "isCrossRepository", "mergeable")
+PR_QUERY = ("query($o:String!,$r:String!,$c:String){repository(owner:$o,name:$r){"
+            "pullRequests(states:OPEN,first:%d,after:$c,orderBy:{field:CREATED_AT,direction:ASC}){"
+            "pageInfo{hasNextPage endCursor} nodes{%s author{login}}}}}" % (PAGE, " ".join(PR_FIELDS)))
+# What the text of a pull request says when the run that opened it left the merge to a person: the lines idd-all Phase 5
+# writes (the suite compares the two). A person who wants a rest run to go on takes the line out, or names the issue.
+PR_WAITS = {"this run carries --review": "its text says that the run that opened it carried --review: a person looks first",
+            "a Claude Code cloud session: it never merges": "its text says that a cloud session opened it and leaves the merge to a person"}
+MERGEABLE_ASKS = 5   # GitHub works out `mergeable` after it was asked for it
+
+
+def checked_pr(node):
+    """The node of a pull request, after checking every field the decision reads."""
+    try:
+        ok = (isinstance(node["number"], int) and not isinstance(node["number"], bool)
+              and (node["author"] is None or isinstance(node["author"]["login"], str))
+              and all(isinstance(node[k], str) for k in PR_FIELDS if k not in ("number", "isDraft", "isCrossRepository"))
+              and all(isinstance(node[k], bool) for k in ("isDraft", "isCrossRepository")))
+    except (KeyError, TypeError):
+        ok = False
+    if not ok:
+        raise lacks("a pull request in the answer lacks an expected field", "the open pull requests")
+    return node
+
+
+def read_prs(repo):
+    """Every open pull request of the repository, by number. A list that was not read whole is no list (Stop)."""
+    return sorted(read_whole(repo, PR_QUERY, "pullRequests", "the open pull requests", checked_pr), key=lambda p: p["number"])
+
+
+def sorted_out(st, prs, lst, me):
+    """[(pull request, the issue it is for or None, why a person or an order is needed)] by what the two lists say; the
+    reason is '' when they say nothing against taking it over (closed list, the first rule that holds)."""
+    stacked_on = {p["baseRefName"] for p in prs if not p["isCrossRepository"]}
+    classes = {n: name for name, numbers in lst["classes"].items() for n in numbers}
+    out = []
+    for p in prs:
+        declared = issuerefs.numbers(p["body"])[0]
+        n = declared[0] if len(declared) == 1 else None
+        author = (p["author"] or {}).get("login")
+        head, base = one_line(p["headRefName"], 80), one_line(p["baseRefName"], 80)
+        waits = next((why for mark, why in PR_WAITS.items() if mark in p["body"]), "")
+        cls = classes.get(n)
+        out.append((p, n, next((why for holds, why in (
+            (st["path"] != "PR", "this run is on the direct-commit path, which takes no pull request over"),
+            (p["isCrossRepository"], "its branch is in a fork"),
+            (p["baseRefName"] != st["default"], f"it is stacked: it goes into {base}, not into {one_line(st['default'], 80)}"),
+            (p["headRefName"] in stacked_on, f"another open pull request is stacked on its branch {head}"),
+            (p["isDraft"], "it is a draft"),
+            (author != me, f"it was opened by {one_line(author or 'an account GitHub does not name', 80)}, not by the account of this run"),
+            (bool(waits), waits),
+            (n is None, f"it declares {len(declared)} issues ({nums(declared[:PATHS_KEPT])}), and the close stage takes one"
+                        if declared else "it declares no issue (a line that starts with Refs and names one)"),
+            (issuerefs.numbers(p["body"], issuerefs.COMMIT_REFS)[0] != declared,
+             "its merge would close its issue by itself (a line that starts with Closes, Fixes or Resolves)"),
+            (not re.fullmatch(rf"idd/{n}(?:-[A-Za-z0-9._-]+)?", p["headRefName"]),   # as close-stage.py push takes it
+             f"its branch {head} is not one of #{n} (idd/{n} or idd/{n}-…)"),
+            (cls is None, f"#{n}, which it declares, is not an open issue"),
+            # verified is no obstacle here: an issue stands there because its pull request was not merged
+            (cls not in ("candidate", "verified"), f"#{n}, which it declares, is not to be run: {LABELS.get(cls)}"),
+        ) if holds), "")))
+    return out
+
+
+def conflicts(repo, p):
+    """'' when GitHub says that the pull request can be merged without a conflict; otherwise what it says."""
+    asked = 0
+    said = {"MERGEABLE": True, "CONFLICTING": False}.get(p["mergeable"])
+    while said is None and asked < MERGEABLE_ASKS:
+        time.sleep(0 if TEST else 3)
+        said = gh_json(["api", f"repos/{repo}/pulls/{p['number']}"], f"PR #{p['number']}").get("mergeable")
+        asked += 1
+    return "" if said is True else "it conflicts with its base branch" if said is False else "GitHub did not say whether it conflicts with its base branch"
+
+
+def worked_on_here(cwd, top, where, n, p):
+    """'' when nothing in the repository the run was started in says that the issue is being worked on there, or holds work
+    that the pull request does not have; otherwise the first sign of it (closed list). A run on another machine is not seen."""
+    own = idd_branches(cwd).get(n, [])
+    trees = git(cwd, ["worktree", "list", "--porcelain"], "could not list the working trees", f"check that git can read this working tree, {AGAIN}")
+    for name in own:
+        if f"branch refs/heads/{name}" in trees.splitlines():
+            return f"a working tree of this repository has {one_line(name, 80)} checked out: someone may be working there"
+    held = lambda commit: git_ok(where, ["merge-base", "--is-ancestor", commit, p["headRefOid"]])
+    for name in own:
+        tip = line_of(git(cwd, ["rev-parse", "--verify", f"refs/heads/{name}^{{commit}}"], f"could not read {one_line(name, 80)}",
+                          f"check that git can read this working tree, {AGAIN}"))
+        if not held(tip):
+            return f"the local branch {one_line(name, 80)} has commits that the pull request does not have"
+    for name, commit in idd_commits(cwd, p["baseRefName"])[0].get(n, []):
+        if not held(commit):
+            return f"the local branch {one_line(name, 80)} has a commit of #{n} ({commit}) that the pull request does not have"
+    for place, what in ((dir_of(top, n), "a directory an earlier rest run left"),
+                        (os.path.join(top, *WORKTREES.split("/"), f"clone-{n}"), "a clone another session made for it")):
+        if os.path.lexists(place):
+            return f"{what} is there: {place} — rest mode removes no directory"
+    began = reststate.age(os.path.join(state_dir(cwd), f"idd-all-run-{n}.json"), now())
+    if began is not None and began < STATE_TTL and not os.path.lexists(os.path.join(state_dir(cwd), f"idd-all-result-{n}.json")):
+        return f"an /idd-all run of #{n} wrote its record in this working tree less than 24 hours ago and no result: it may be going on"
+    return ""
+
+
+def held_back(cwd, top, repo, where, p, n, me):
+    """'' when this run may take the pull request over now; otherwise why a person is needed. Stop (Unread) when what
+    decides it cannot be read. The judgements of its people, of the intent and of the premise are the close stage's own
+    (lib/intent.py), asked before a verify is spent on a pull request that it would refuse."""
+    try:
+        intent.check_pr_people(repo, p["number"], me)
+        comments = issue_comments(repo, n)
+        intent.check_intent(repo, n, {}, comments, issue_view(repo, n))
+        intent.check_premise(comments)
+    except Unread:
+        raise
+    except Stop as why:
+        return str(why)
+    why = conflicts(repo, p)
+    if why:
+        return why
+    verdict, reason, answer = looked_up(where, repo, n)   # it fetches the branches of origin into `where`
+    if verdict not in ("resume", "blocked") or (verdict == "resume" and answer.get("errors")):
+        return f"other work on #{n} could not be ruled out ({reason or 'no answer'}{''.join('; ' + one_line(e, 120) for e in answer.get('errors') or [])})"
+    others = [e["ref"] for e in answer["issues"][str(n)]["evidence"]
+              if e["kind"] in ("E1", "E3", "E4") and not e.get("excused") and e.get("pr") != p["number"] and e.get("branch") != p["headRefName"]]
+    if verdict == "blocked" or others:
+        return f"there is other work on #{n}: {one_line(', '.join(others) or reason, 200)}"
+    return worked_on_here(cwd, top, where, n, p)
+
+
+def next_pr(cwd, top, repo, st, lst):
+    """(pull request, its issue, []) for the first open pull request this run takes over now; (None, None, left) when there
+    is none: `left` holds every other open pull request with the reason a person is needed."""
+    prs, left, where = read_prs(repo), [], None
+    me = session_login() if prs else ""
+    attempted = {x["issue"] for x in st["attempts"]}
+    done = {x.get("pr") for x in st["attempts"]}
+    for p, n, why in sorted_out(st, prs, lst, me):
+        if p["number"] in done:   # this run had it already: the report says what became of it
+            continue
+        if not why and n in attempted:
+            why = f"this run attempted #{n} already, for another pull request"
+        if not why:
+            where = where or check_repo(cwd, st["origin"])
+            why = held_back(cwd, top, repo, where, p, n, me)
+        if not why:
+            return p, n, []
+        left.append({"number": p["number"], "reason": one_line(why, REASON_MAX)})
+    return None, None, left
+
+
+def pr_lines(st, repo, lst):
+    """What start says about the open pull requests: read before the run state is written, so that a list that cannot be
+    read leaves no run behind."""
+    if st.get("prs") is None:
+        return ["this run began before rest mode looked at open pull requests: it goes on with the issues, and an issue with a pull request is existing work"]
+    if st["prs"]["done"]:
+        return ["open pull requests: this run has looked at them already; it goes on with the issues"]
+    prs, done = read_prs(repo), {x.get("pr") for x in st["attempts"]}   # those the run had already are in the report
+    rows = [row for row in sorted_out(st, prs, lst, session_login() if prs else "") if row[0]["number"] not in done]
+    take = [f"PR #{p['number']} (#{n})" for p, n, why in rows if not why]
+    return [f"open pull requests not handled yet ({len(rows)}), handled before any other issue is handed out",
+            f"  to take over, each unless a check at its turn finds a reason not to ({len(take)}): {', '.join(take) or '-'}"
+            ] + [f"  left for a person: PR #{p['number']} — {one_line(why, REASON_MAX)}" for p, n, why in rows if why]
 
 
 def write_out(text, what, then):
@@ -1189,7 +1378,7 @@ def usage(msg):
 
 
 def list_lines(lst, attempted=(), branches=None, dirs=None, commits=None):
-    """`commits`: {issue: (local branch, commit)} of idd_commits; `branches`: {issue: [local branch names]} of the repository the run was started in; `dirs`: {issue: what is
+    """`commits`: {issue: [(local branch, commit), …]} of idd_commits; `branches`: {issue: [local branch names]} of the repository the run was started in; `dirs`: {issue: what is
     at the place of its directory}; both when there is a working tree to look at."""
     there = set(branches or {}) | set(dirs or {}) | set(commits or {})
     local = [n for n in lst["order"] if n not in attempted and n in there]
@@ -1200,7 +1389,7 @@ def list_lines(lst, attempted=(), branches=None, dirs=None, commits=None):
              f"  diagnosed {diagnosed}, not diagnosed {len(todo) - diagnosed}"]
     if local:
         lines.append(f"candidates with a local branch or a directory an earlier run kept, recorded as existing work when their turn comes ({len(local)}): {nums(local)}"
-                     + "".join(f"; #{n} has commits on {one_line(commits[n][0], 120)}" for n in local if n in (commits or {}) and n not in (branches or {})))
+                     + "".join(f"; #{n} has commits on {one_line(commits[n][0][0], 120)}" for n in local if n in (commits or {}) and n not in (branches or {})))
     if attempted:
         lines.append(f"already attempted in this run ({len(attempted)}): {nums(sorted(attempted))}")
     for name in ("needs-person",) + NOT_RUN:
@@ -1351,7 +1540,9 @@ def cmd_start(argv):
         if not isinstance(default, str) or not branch_name_ok(cwd, default):
             raise Stop(f"could not read the default branch of {repo} from GitHub")
         st = {"version": STATE_VERSION, "repo": repo, "path": path, "default": default, "origin": origin_url(top, repo),
-              "review": review, "started_at": iso(now()), "updated_at": "", "attempts": [], "stop": None}
+              "review": review, "started_at": iso(now()), "updated_at": "", "attempts": [], "stop": None,
+              "prs": {"done": False, "left": []}}   # the open pull requests come before the issues (#940)
+    pulls = pr_lines(st, repo, lst)
     token = secrets.token_hex(12)   # printed once, below; the state keeps only its digest
     st["token_digest"] = reststate.digest(token)
     ensure_dirs_ignored(top)   # the directory of each issue is made below the top: git is not to list it there
@@ -1391,9 +1582,11 @@ def cmd_start(argv):
     mine = {x["issue"] for x in st["attempts"] if x.get("dir")}   # the directories of this run are not existing work
     commits, compared = idd_commits(cwd, st["default"])
     out.append("\n".join(list_lines(lst, attempted, branches, {n: p for n, p in kept_dirs(top).items() if n not in mine}, commits)))
+    out += pulls
     if not compared:
         out.append(f"the commits of the local idd/ branches were not looked at: this repository has no {one_line(st['default'], 60)} to compare them with")
-    out.append("a candidate with a pull request or a branch on GitHub is not run either: it is recorded as existing work when its turn comes")
+    out.append("a candidate with a pull request or a branch on GitHub is not run either: it is recorded as existing work when its turn comes"
+               + (", unless the run took its pull request over before" if st.get("prs") else ""))
     # The output first, the state after it: a token that was not written out is no token of the run, and the token of
     # the start before (or of the session a take-over would replace) still counts (write_out).
     write_out("\n".join(out), "the output of start", "the run state is as it was, and the token it would have printed "
@@ -1485,6 +1678,23 @@ def finish_dir(cwd, top, st, flight):
     return True
 
 
+def hand_out(cwd, top, st, n, **more):
+    """Record issue `n` as handed out and make its directory: the attempt, or None when its place was taken meanwhile
+    (it is then recorded as stopped)."""
+    gate_configured(cwd, "nothing is handed out")   # it can have changed since start
+    flight = {"issue": n, "handed_at": iso(now()), "outcome": None, "reason": "", "recorded_at": None,
+              "dir": dir_of(top, n), "made": False, "left": None, "at": root_now(cwd), "mark": secrets.token_hex(16),
+              "origin": "", "tmps": [], **more}
+    st["attempts"].append(flight)
+    save_state(cwd, st)   # the directory is named before it is made
+    return flight if finish_dir(cwd, top, st, flight) else None
+
+
+def taken_over(x):
+    """What next prints for an issue handed out for its open pull request (#940): nothing for any other."""
+    return {"pr": x["pr"], "resume_branch": x["branch"]} if x.get("pr") else {}
+
+
 def cmd_next(argv):
     a = common(argv, {"--cwd", "--repo", "--token"}, ["--cwd", "--repo", "--token"])
     if a is None:
@@ -1508,10 +1718,25 @@ def cmd_next(argv):
         on = line_of(in_dir(flight["dir"], ["symbolic-ref", "--quiet", "--short", "HEAD"])[1]) if own_top(flight["dir"]) else ""
         mine = bool(re.fullmatch(BRANCH_OF.format(n=flight["issue"]), on))   # none: the issue had not reached the step that creates it
         return emit({"next": flight["issue"], "in_flight": True, "dir": flight["dir"], "root": root,
-                     "branch": on if mine else None, "path": path, "review": review,
+                     "branch": on if mine else None, "path": path, "review": review, **taken_over(flight),
                      **(where_it_stood(flight, st["default"]) if path == "direct-commit" else {})})
+    lst = listing(repo)
+    while st.get("prs") and not st["prs"]["done"]:   # the open pull requests first (#940); a list that cannot be read ends the command
+        p, n, left = next_pr(cwd, top, repo, st, lst)
+        if p is None:
+            st["prs"] = {"done": True, "left": left}
+            save_state(cwd, st)
+            for one in left:
+                print(f"→ PR #{one['number']} is left for a person: {one['reason']}", file=sys.stderr)
+            break
+        flight = hand_out(cwd, top, st, n, pr=p["number"], branch=p["headRefName"])
+        if flight:
+            test_sleep("AFTER_MAKE")
+            print(f"→ next: PR #{p['number']} of #{n} in {one_line(flight['dir'], 200)}", file=sys.stderr)
+            return emit({"next": n, "in_flight": False, "dir": flight["dir"], "root": root, "path": path, "review": review,
+                         **taken_over(flight)})
     attempted = {x["issue"] for x in st["attempts"]}
-    todo = [n for n in listing(repo)["order"] if n not in attempted]
+    todo = [n for n in lst["order"] if n not in attempted]
     branches, commits = idd_branches(cwd), idd_commits(cwd, st["default"])[0]
     where = None   # the repository of the existing-work check, made once for this call
     while todo:
@@ -1520,7 +1745,7 @@ def cmd_next(argv):
         if n in branches:
             found, place = f"{EXISTING_WORK} local branch {branches[n][0]}", None
         elif n in commits:   # a branch that holds the work of several issues (#857)
-            found, place = f"{EXISTING_WORK} local branch {commits[n][0]} has a commit of it ({commits[n][1]}) that {st['default']} does not have", None
+            found, place = f"{EXISTING_WORK} local branch {commits[n][0][0]} has a commit of it ({commits[n][0][1]}) that {st['default']} does not have", None
         elif os.path.lexists(dir_of(top, n)):
             place = dir_of(top, n)
             found = f"{EXISTING_WORK} directory {place} — rest mode removes no directory: look at it and delete it"
@@ -1532,13 +1757,8 @@ def cmd_next(argv):
             save_state(cwd, st)
             print(f"→ #{n} is not handed out: {one_line(found, REASON_MAX)}", file=sys.stderr)
             continue
-        gate_configured(cwd, "nothing is handed out")   # it can have changed since start
-        flight = {"issue": n, "handed_at": iso(now()), "outcome": None, "reason": "", "recorded_at": None,
-                  "dir": dir_of(top, n), "made": False, "left": None, "at": root_now(cwd), "mark": secrets.token_hex(16),
-                  "origin": "", "tmps": []}
-        st["attempts"].append(flight)
-        save_state(cwd, st)   # the directory is named before it is made
-        if not finish_dir(cwd, top, st, flight):   # its place was taken while it was made: the following candidate
+        flight = hand_out(cwd, top, st, n)
+        if not flight:   # its place was taken while it was made: the following candidate
             continue
         test_sleep("AFTER_MAKE")
         print(f"→ next: #{n} in {one_line(flight['dir'], 200)} ({len(todo)} more after it)", file=sys.stderr)
@@ -1787,16 +2007,34 @@ def cmd_report(argv):
         lst, unread = listing(repo), ""
     except Exception as exc:   # whatever went wrong, the attempts below are what this run did
         lst, unread = None, str(exc) if isinstance(exc, Stop) else f"{type(exc).__name__}: {exc}"
-    closed = [x for x in st["attempts"] if x["outcome"] == "closed"]
-    stopped = [x for x in st["attempts"] if x["outcome"] == "stopped"]
-    flight = [x for x in st["attempts"] if x["outcome"] is None]
+    pulls = [x for x in st["attempts"] if x.get("pr")]   # taken over for their pull request (#940): a part of their own
+    issues = [x for x in st["attempts"] if not x.get("pr")]
+    closed = [x for x in issues if x["outcome"] == "closed"]
+    stopped = [x for x in issues if x["outcome"] == "stopped"]
+    flight = [x for x in issues if x["outcome"] is None]
     out = [f"rest run report — {repo}",
-           f"started {one_line(st['started_at'], 40)}, {len(st['attempts'])} issue(s) attempted",
-           f"closed ({len(closed)}):" + ("" if closed else " -")]
+           f"started {one_line(st['started_at'], 40)}, "
+           + (f"{len(pulls)} open pull request(s) taken over, " if st.get("prs") else "") + f"{len(issues)} issue(s) attempted"]
     # An issue this run handed out is named once, here, with the questions it now waits on.
     asked = lst["questions"] if lst else {}
     rows_of = lambda n: [f"    - {q}" for q in asked.get(str(n), [])]
     open_now = {n for numbers in lst["classes"].values() for n in numbers} if lst else set()
+    if st.get("prs"):
+        out.append(f"pull requests taken over ({len(pulls)}):" + ("" if pulls else " -"))
+        for x in pulls:
+            out.append(f"  PR #{x['pr']}, for #{x['issue']} — " + (
+                "handed out, no outcome recorded" if x["outcome"] is None else
+                f"stopped: {one_line(x['reason'], REASON_MAX)}" if x["outcome"] == "stopped" else
+                "the issue is closed" + (f"; its run reported: {one_line(x['reason'], REASON_MAX)}" if x["reason"] else "")))
+            if x["outcome"] == "closed" and x["issue"] in open_now:
+                out.append("    open again")
+            out += about(st, x) + rows_of(x["issue"])
+        if st["prs"]["done"]:
+            out.append(f"pull requests left for a person ({len(st['prs']['left'])}):" + ("" if st["prs"]["left"] else " -"))
+            out += [f"  PR #{p['number']} — {one_line(p['reason'], REASON_MAX)}" for p in st["prs"]["left"]]
+        else:
+            out.append("the run ended before it had looked at every open pull request; no other issue was begun")
+    out.append(f"closed ({len(closed)}):" + ("" if closed else " -"))
     for x in closed:   # each entry on a line of its own, the issue named once; the lines below belong to it
         out.append(f"  #{x['issue']}" + (f" — its run reported: {one_line(x['reason'], REASON_MAX)}" if x["reason"] else ""))
         if x["issue"] in open_now:   # recorded as closed by this run, and someone reopened it since

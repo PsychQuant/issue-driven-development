@@ -11,7 +11,7 @@ import re
 
 import clarity
 import rendered
-from ghread import (Stop, TRUSTED, can_write, comment_editor, connection, entry_count, first_line, gh_json, html_root,
+from ghread import (Stop, TRUSTED, Unread, can_write, comment_editor, connection, entry_count, first_line, gh_json, html_root,
                     in_window, latest_diagnosis, run_cmd, ts)
 
 SCRIPTS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -444,7 +444,7 @@ def check_pr_people(repo, pr, me):
                    f"the reviews and comments of PR #{pr}")
     view = ((data.get("data") or {}).get("repository") or {}).get("pullRequest")
     if not isinstance(view, dict):
-        raise Stop(f"could not read the reviews and comments of PR #{pr} — not merging")
+        raise Unread(f"could not read the reviews and comments of PR #{pr} — not merging")
     author = (view.get("author") or {}).get("login")
     if author != me:
         raise Stop(f"PR #{pr} was opened by {author or 'an unknown account'}, not by this account — not merging someone else's PR")

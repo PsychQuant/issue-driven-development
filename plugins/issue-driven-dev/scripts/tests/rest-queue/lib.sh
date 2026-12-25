@@ -293,3 +293,40 @@ person_tree() { # T as a person left it: on wip, with a staged and an unstaged c
   mkdir -p "$T/local"; printf 'mine\n' > "$T/local/notes.txt"
   touch -t 202001010000 "$T/d.txt"   # the stat of d.txt no longer matches the index: a git status that may write would refresh it
 }
+
+# ── the open pull requests a rest run takes over (#940) ──
+pr_branch() { # branch → the head commit of that branch on origin, with one commit of its own (made in a clone beside the tree)
+  [ -d "$S/other" ] || git clone -q "$T.origin.git" "$S/other" 2>/dev/null
+  git -C "$S/other" checkout -q -b "$1" origin/main && printf 'w\n' > "$S/other/w-${1##*/}.txt" && git -C "$S/other" add . \
+    && git -C "$S/other" commit -q -m "work (#$(printf '%s' "${1#idd/}" | sed 's/[^0-9].*//'))" && git -C "$S/other" push -q origin "$1" 2>/dev/null
+  git -C "$S/other" rev-parse HEAD
+}
+open_pr() { # number branch issue [key=JSON…] → one more open pull request of this account in prs-open.json: its text says
+            # Refs #issue, unless body= says otherwise; its head commit is that of the branch on origin
+  python3 - "$G/prs-open.json" "$(git -C "$S/other" rev-parse --verify -q "refs/heads/$2" || printf '%040d' 1)" "$@" <<'PY'
+import json, os, sys
+path, sha, number, branch, issue = sys.argv[1:6]
+prs = json.load(open(path)) if os.path.exists(path) else []
+pr = {"number": int(number), "body": f"Refs #{issue}\n\nBefore: x\n", "headRefName": branch, "headRefOid": sha,
+      "createdAt": "2021-01-01T00:00:00Z", "url": f"https://github.com/o/r/pull/{number}",
+      "isCrossRepository": False, "author": {"login": "tester"}}
+for kv in sys.argv[6:]:
+    k, v = kv.split("=", 1)
+    pr[k] = json.loads(v)
+json.dump(prs + [pr], open(path, "w"))
+PY
+}
+prs_state() { # → the state's record of the pull requests, as compact JSON (<none> when it has none)
+  python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1])).get("prs", "<none>"), separators=(",",":")))' "$(state_file)"
+}
+left_reason() { # number → why that pull request is left for a person, as the run state has it
+  python3 -c 'import json,sys; print(next((p["reason"] for p in json.load(open(sys.argv[1]))["prs"]["left"] if p["number"]==int(sys.argv[2])), "<not left>"))' "$(state_file)" "$1"
+}
+unread() { # label → next exits 3, hands out nothing and records nothing
+  local out rc; out=$(run next 2> "$S/err"); rc=$?
+  assert_eq "unread ($1): next exits 3, hands out nothing, records nothing, and that part of the run is not over" '3||{"done":false,"left":[]}|0' \
+    "$rc|$out|$(prs_state)|$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["attempts"]))' "$(state_file)")"
+}
+pr_case() { # name [issue spec of #5] → a scenario with #5 (diagnosed, its premise holds) and #9, and the branch idd/5-x on origin
+  new "$1" "${2:-5:diag=premise1}" 9; pr_branch idd/5-x > /dev/null
+}

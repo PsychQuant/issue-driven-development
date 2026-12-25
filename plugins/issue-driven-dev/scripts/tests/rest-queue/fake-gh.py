@@ -15,7 +15,14 @@ Files read (all optional unless the call needs them):
   default-branch       the default branch of the repository, over REST and for `gh repo view` (default main)
   perm-<login>.403     when present, the permission request fails with HTTP 403
   prs-open.json        the open pull requests, as `gh pr list --json` gives them, over REST too (default: none); prs-merged.json likewise
-  prs-open.fail        when present, reading the open pull requests fails
+  prs-open.fail        when present, reading the open pull requests over REST fails
+                       Over GraphQL (#940) each entry of prs-open.json also takes baseRefName (default main), isDraft,
+                       isCrossRepository, author ({"login"}, default the login below) and mergeable (default MERGEABLE)
+  prs-graphql.fail     when present, reading the open pull requests over GraphQL fails; prs-graphql.json: that answer, as it is
+  pr-page-size         pull requests per GraphQL page (default 50); pr-fail-page: 1-based page whose request exits 1
+  mergeable-<n>        what REST says of `mergeable` of pull request n: true, false or null (default null)
+  pr-people-<n>.json   the pullRequest node of the query for the people of pull request n (default: this account's, and
+                       nobody else touched it); pr-people-<n>.fail: the read fails
   created-<n>          when issue n was created, for `gh issue view --json createdAt,state` (default 2020-01-01T00:00:00Z)
   login                the login `gh api user` answers (default tester)
   earlier-pr.json      what `gh pr view --json state,mergeCommit,mergedAt,headRefOid` answers (default: the call exits 1)
@@ -28,7 +35,7 @@ Files read (all optional unless the call needs them):
   issue-<n>.pr         when present, number n is a pull request (the answer for it carries `pull_request`)
 Every call is appended to calls.log as one JSON array.
 """
-import json, os, sys
+import html, json, os, sys
 
 d = os.environ["FAKE_GH_DIR"]
 argv = sys.argv[1:]
@@ -55,6 +62,32 @@ if argv[:2] == ["api", "graphql"]:
         sys.stderr.write("fake gh: unbalanced GraphQL\n"); sys.exit(1)
     if "isMinimized" in query:   # close-stage gate: is the report hidden
         print(read("minimized.json", '{"data":{"node":{"isMinimized":false}}}')); sys.exit(0)
+    login = (read("login", "tester") or "tester").strip()
+    if "pullRequests(" in query:   # rest mode: the open pull requests (#940)
+        prs = json.loads(read("prs-open.json", "[]"))
+        size, start = int(read("pr-page-size", "50")), int(field("c") or "0")
+        if read("prs-graphql.fail") is not None or read("pr-fail-page") is not None and int(read("pr-fail-page")) == start // size + 1:
+            sys.stderr.write("fake gh: HTTP 502\n"); sys.exit(1)
+        if read("prs-graphql.json") is not None:
+            print(read("prs-graphql.json")); sys.exit(0)
+        more = start + size < len(prs)
+        print(json.dumps({"data": {"repository": {"pullRequests": {
+            "pageInfo": {"hasNextPage": more, "endCursor": str(start + size) if more else None},
+            "nodes": [{"number": p["number"], "body": p.get("body") or "", "isDraft": p.get("isDraft", False),
+                       "baseRefName": p.get("baseRefName", "main"), "headRefName": p.get("headRefName") or "",
+                       "headRefOid": p.get("headRefOid") or "", "isCrossRepository": p.get("isCrossRepository", False),
+                       "mergeable": p.get("mergeable", "MERGEABLE"), "author": p.get("author", {"login": login})}
+                      for p in prs[start:start + size]]}}}}))
+        sys.exit(0)
+    if "pullRequest(number:" in query:   # who touched one pull request (lib/intent.py check_pr_people)
+        n = field("p")
+        if read(f"pr-people-{n}.fail") is not None:
+            sys.stderr.write("fake gh: HTTP 502\n"); sys.exit(1)
+        none = {"totalCount": 0, "nodes": []}
+        node = {"isDraft": False, "reviewDecision": None, "author": {"login": login}, "reviews": none, "comments": none,
+                "userContentEdits": none, "timelineItems": dict(none, filteredCount=0)}
+        node.update(json.loads(read(f"pr-people-{n}.json", "{}")))
+        print(json.dumps({"data": {"repository": {"pullRequest": node}}})); sys.exit(0)
     if "issues(" not in query:
         sys.stderr.write("fake gh: unexpected GraphQL query\n"); sys.exit(1)
     nodes = json.loads(read("issues.json", "[]"))
@@ -86,7 +119,8 @@ if argv[:1] == ["api"] and len(argv) > 1 and "/issues/" in argv[1] and argv[1].e
     if got is None:   # no list of its own: the comments the query gives for the issue
         node = next((x for x in json.loads(read("issues.json", "[]")) if str(x["number"]) == n), None)
         got = json.dumps([{"assoc": c["authorAssociation"], "body": c["body"], "login": (c["author"] or {}).get("login"),
-                           "type": (c["author"] or {}).get("__typename")} for c in node["comments"]["nodes"]] if node else [])
+                           "type": (c["author"] or {}).get("__typename"), "id": 1, "created_at": "2026-11-01T00:00:00Z",
+                           "body_html": "<p>" + html.escape(c["body"]) + "</p>"} for c in node["comments"]["nodes"]] if node else [])
     print(got); sys.exit(0)
 
 if argv[:1] == ["api"] and len(argv) > 1 and "/issues/" in argv[1] and argv[1].split("/issues/")[1].isdigit():
@@ -127,6 +161,9 @@ if argv[:1] == ["api"] and len(argv) > 1 and argv[1].startswith("repos/o/r/pulls
                        "merged_at": p.get("mergedAt"), "state": "open" if state == "open" else "closed",
                        "head": {"ref": p.get("headRefName"), "sha": p.get("headRefOid")}}
                       for p in json.loads(read(f"prs-{state}.json", "[]"))])); sys.exit(0)
+
+if argv[:1] == ["api"] and len(argv) == 2 and argv[1].startswith("repos/o/r/pulls/"):   # does it conflict (#940)
+    print('{"mergeable": %s}' % (read("mergeable-" + argv[1].rsplit("/", 1)[1], "null") or "null").strip()); sys.exit(0)
 
 if argv[:2] == ["api", "user"]:
     login = (read("login", "tester") or "tester").strip()

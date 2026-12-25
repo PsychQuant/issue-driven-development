@@ -24,6 +24,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `run-all-tests.sh` runs only those suites, and CI does so on every pull request. The new target `IDDSystem` has what
   the next programs need: another program with a limit, files, paths and JSON as in Python, and the rule for comment
   authors. Change `idd-744-spec-change-swift`.
+- **`/idd-all rest` handles the open pull requests first and the issues afterwards (#940).** On the PR path the run takes
+  over the open pull requests it may, one at a time: opened by this account, from a branch `idd/N…` of this repository into
+  the default branch, for exactly one open issue, not a draft, without a conflict, and with nothing that says a person is to
+  look first or is working on it. Each is verified, fixed on its own branch and verified again when there are findings, and
+  merged and closed by the close stage that every other issue goes through, with the same checks. Every other pull request
+  is left for a person: the report lists it with the reason, and its issue is `existing work` as before. The first other
+  issue begins only then, on a default branch that has the merged pull requests. When the pull requests cannot be read the
+  run stops instead of going on as if there were none. The report has pull requests and issues in parts of their own. A
+  pull request of a run with `--review`, or of a cloud session, now says so in its text whatever its verify found, and is
+  left for a person. A rest run that began before the update goes on as it began. Change `idd-940-rest-open-prs-first`.
 
 ### Fixed
 

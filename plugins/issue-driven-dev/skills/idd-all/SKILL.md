@@ -2,7 +2,7 @@
 name: idd-all
 description: |
   自動串連 IDD 完整 workflow（issue → diagnose → implement → verify），按 pr_policy 解析 path 與 interaction 兩軸：PR + unattended（自動化、/loop friendly）或 direct-commit + attended（HITL、user 在 keyboard，sub-skill AskUserQuestion 自然 fire）。verify 乾淨通過、意圖確認過、而且沒有別人插手時就 merge（PR mode）或 push（direct-commit mode，限預設 branch）並跑 /idd-close，最後回報做了什麼與怎麼復原；guardrail 沒過、有還沒回答的釐清問題或未回應的略過紀錄、帶 --review 或 --in-chain 時停在 verified（tier 是哪一個不影響）；type=meeting 停在 diagnosed 或 planning，不 verify、不開 PR。Claude Code 雲端 session 一律走 PR path 並停在 verified（#416）。
-  不帶 issue（或只寫 rest）時逐張跑 repo 裡每一張可以跑的 open issue，整個 run 走同一條 path：需要人的、已經有 PR 或 branch 的不跑，每張在一次 run 裡只試一次、結束時一份總報告（#478）。
+  不帶 issue（或只寫 rest）時逐張跑 repo 裡每一張可以跑的 open issue，整個 run 走同一條 path：先接手這個帳號自己開、可以接手的 open PR（審、修、合併，#940），再做 issue；需要人的、已經有別的 PR 或 branch 的不跑，每張在一次 run 裡只試一次、結束時一份總報告（#478）。
   Use when: 想一次跑完整條 IDD pipeline、信任 6-AI verify 會抓錯、希望交出去就不用管（verify 乾淨就跑到 closed，沒過就停在 verified 回報原因）；HITL 模式則用於 solo repo 想被 sub-skill 諮詢的情境。
   防止的失敗：手動跑 5 個 idd-* skill 太繁瑣、忘記中間某一步、orchestration 一致性。
 argument-hint: "[#NNN | 'issue description' | rest] [--pr | --no-pr] [--review] [--keep-branch] [--accept-no-cross-model] [--cwd /path/to/clone] (empty 或 rest = 逐張跑每一張可以跑的 open issue; --no-pr 觸發 HITL direct-commit + attended; --review 停在 verified、不 merge 也不 close; --keep-branch 合併後保留這次 run 的 branch)"
@@ -99,7 +99,7 @@ allowed-tools:
 
 已知限制：repo 的 watcher 會收到「有新 PR」的一般通知，`pull_request` 觸發的 workflow 也可能自己指派或提到人，這兩種 `pr-check` 看不到。
 
-rest mode（`## Rest mode`，#478）沒有新的對外動作：每一張 issue 的動作各自照上面兩張表，各自過 `pr-check` 與 `close-stage.py run` 的閘門；前一張過了不代表下一張也過。每一張跑在 `rest-queue.py next` 替它建的資料夾裡（`.claude/worktrees/rest-<N>/`，從 `origin` clone 的獨立 repo）。rest 在啟動它的工作樹裡不 commit、不 stash、不 checkout、不刪也不搬任何檔，也不刪 branch；它在那裡只寫三個位置：run 的狀態資料夾、放這些資料夾的 `.claude/worktrees/`，以及本機的 `.git/info/exclude`（`.claude/worktrees/` 的忽略規則），也不在那裡 fetch。rest 不刪任何資料夾：一張跑完，它的資料夾留著，報告列出它，由人看過之後刪掉。
+rest mode（`## Rest mode`，#478）沒有新的對外動作：每一張 issue 的動作各自照上面兩張表，各自過 `pr-check` 與 `close-stage.py run` 的閘門；前一張過了不代表下一張也過。每一張跑在 `rest-queue.py next` 替它建的資料夾裡（`.claude/worktrees/rest-<N>/`，從 `origin` clone 的獨立 repo）。rest 在啟動它的工作樹裡不 commit、不 stash、不 checkout、不刪也不搬任何檔，也不刪 branch；它在那裡只寫三個位置：run 的狀態資料夾、放這些資料夾的 `.claude/worktrees/`，以及本機的 `.git/info/exclude`（`.claude/worktrees/` 的忽略規則），也不在那裡 fetch。rest 不刪任何資料夾：一張跑完，它的資料夾留著，報告列出它，由人看過之後刪掉。`next` 交出來接手的 open PR（#940，維護者 2026-12-25 的 Decision：乾淨的 PR 可以直接合併，有問題的直接修），它的 branch 與 PR 在上面兩張表裡算「這次 run 的」；`next` 沒有交出來的 PR 不算。
 
 ## 與其他 idd-* skills 的關係
 
@@ -129,7 +129,7 @@ idd-all 不取代 atomic skills,而是包它們。每個 phase 仍透過 `Skill(
 
 ## Rest mode：不帶 issue 就逐張跑每一張可以跑的 open issue（#478）
 
-`/idd-all` 沒有位置引數，或唯一的位置引數是 `rest`，就是把 repo 裡可以跑的 open issue（下表的 `candidate`）逐張跑完，其他的列在報告裡。不問要跑哪一張；`pr_policy: ask` 時只問一題，整個 run 走哪一條 path（流程第 1 步）。規格是 capability `idd-all-rest`。
+`/idd-all` 沒有位置引數，或唯一的位置引數是 `rest`，就是先處理 open PR（#940，見〈先處理 open PR〉），再把 repo 裡可以跑的 open issue（下表的 `candidate`）逐張跑完，其他的列在報告裡。不問要跑哪一張；`pr_policy: ask` 時只問一題，整個 run 走哪一條 path（流程第 1 步）。規格是 capability `idd-all-rest`。
 
 挑哪一張、照什麼順序、哪些試過了、每一張在哪個資料夾跑，都由 `scripts/rest-queue.py` 決定並記在 `$REST_ROOT/.claude/.idd/state/idd-all-rest.json`，不靠記憶：一次 run 會跨很多張 issue 與多次 context 壓縮。
 
@@ -148,6 +148,23 @@ idd-all 不取代 atomic skills,而是包它們。每個 phase 仍透過 `Skill(
 | `candidate` | 其餘。已經診斷過的先跑，再來是沒診斷的，各自依 issue 號由小到大 |
 
 第一類排在最前面，是因為指名 `#N` 時是人選了那一張，rest 沒有人選；close stage 對作者與留言者的檢查只擋 merge，擋不到 implement、push 與開 PR。
+
+### 先處理 open PR（#940）
+
+`next` 在交出第一張 issue 之前，先逐個交出這個 run 可以接手的 open PR（依 PR 號由小到大）。交出的仍是一張 issue，就是那個 PR 宣告的那一張，`next` 另外印出 PR 號（`pr`）與它的 branch（`resume_branch`）。它在自己的資料夾裡、在那條 branch 上從 Phase 4 開始：verify，要修的就在那條 branch 上修、再 verify，乾淨了由同一個 close stage 合併並結案，閘門一道不少。沒有第二條合併路徑。
+
+能不能接手由 `rest-queue.py` 判斷，不由模型判斷。全部成立才接手，封閉列舉，不得依性質相似類推：
+
+- run 走 PR path；PR 的 branch 在這個 repo（不是 fork），要合併進預設 branch，也沒有別的 open PR 疊在它的 branch 上。
+- 不是 draft，是執行的這個帳號開的。別的帳號開的由人處理，有寫入權也一樣：close stage 本來就不合併別人開的 PR，這裡不放寬。
+- 正文沒有說要等人：帶 `--review` 的 run 與雲端 session 開的 PR，正文裡那一行（Phase 5 寫的）就是記號。
+- 正文以 `Refs` 宣告恰好一張 issue，沒有以 close 關鍵字開頭的行，branch 是那一張的 `idd/N` 或 `idd/N-…`。
+- 那一張 issue 開著，類別是 `candidate` 或 `verified`（停在 verified 正是因為 PR 還沒合併）。
+- close stage 對人與意圖的檢查現在就會過：沒有別人的 review、留言、label 或改動，有受信任的 Diagnosis，前提還成立。
+- GitHub 說它與 base 沒有衝突；`check-existing-work.sh` 對那一張只找到這個 PR 與這條 branch。
+- 啟動 rest 的 repo 裡沒有別人正在做的跡象：沒有工作樹 checkout 著那一張的 branch，沒有 PR 上沒有的本機 commit，沒有那一張的資料夾或 clone，24 小時內沒有一個還沒有結果的 `/idd-all` 紀錄。別台機器上的 run 看不到。
+
+其他的 PR 留給人，原因記在 run 的狀態裡、列在總報告，不停下 run；它們的 issue 照舊記為 `existing work`。PR 的清單、或決定其中一個的答案讀不到時，`start` 或 `next` 以 3 結束：讀不到不等於沒有 PR。全部看過之後這一段就結束，之後才開的 PR 不再接手，第一張 issue 從那時的預設 branch 開始，已經合併的 PR 都在裡面。direct-commit 的 run 不接手任何 PR，只列出來。在這個功能之前開始的 run 沒有這一段，照原來的方式跑完。
 
 ### 流程
 
@@ -180,7 +197,7 @@ idd-all 不取代 atomic skills,而是包它們。每個 phase 仍透過 `Skill(
 
    它印出這個 run 的 token（`token: ` 那一行），只印這一次：把值寫進 `rest_run` 的 task 描述（例如 `token=<值>`），之後每個指令前設 `TOKEN=<值>`。context 壓縮之後要靠 task 描述，shell 變數留不住。它把 path、`--review`、它向 GitHub 讀到的預設 branch、`$REST_ROOT` 的 `origin` URL 與 token 的 digest 存進 run 的狀態（token 本身不存）。之後每一張都從這個 URL clone：run 開始之後才改 `$REST_ROOT` 的 `origin`，不影響這個 run。
 
-   24 小時內有還沒結束的 run 時，`start` 以 4 結束、什麼都不改：那個 run 可能還有另一個 session 在跑。把它印的那一行告訴使用者，這一次的呼叫就此結束。只有使用者在這次對話裡說要接手那個 run，才用同樣的旗標加 `--take-over` 再跑一次 `start`（程式分不出另一個 session 還在不在跑，所以這不由模型自己判斷）：它接續那個 run（旗標相同），試過的 issue 不會再跑，並印出新的 token，舊的作廢，原本拿著舊 token 的 session 下一個指令就以 4 結束。接續時 `--review` 只能加上、不能拿掉（先前的 run 帶了、這次沒帶，照樣每一張停在 verified；它會印一行說明），要拿掉就讓那個 run 以報告結束。它不看 `$REST_ROOT` 的工作樹在哪個 branch、有沒有改動。git 還不會忽略 `.claude/worktrees/` 時，它把規則加進本機的 `.git/info/exclude`。以 3 結束時照下面「整個 run 停下」的第一列處理：path 是降級來的、或與接手的 run 不同、`--cwd` 不是 repo 的頂層、頂層的路徑有印不出原樣的字元、git 不會忽略 `.claude/.idd/state/`（上面那一行加不進去，例如 `info/exclude` 是 symbolic link；它會說明要在哪裡加）、執行的帳號沒有這個 repo 的寫入權、清單讀不到、環境裡設了指向 repo 位置的 git 變數或 `GIT_CONFIG`（見「這一節不做的事」）、`$REST_ROOT` 的 `origin`（fetch 或 push URL）不是 `$GITHUB_REPO`、`IDD_STOP_LOG` 指到這個工作樹裡，本機 CI 閘門沒有設定或不能用（#856；它印出怎麼設定。attended 時照 Step 0.65 問指令，寫進 `$REST_ROOT` 再 `start`），或它的輸出寫不出去（這時 run 的狀態照舊，先前的 token 仍然有效）。清單把本機已經有 `idd/N` branch、或先前的 run 留下資料夾的 candidate 另列一行：它們輪到時會被記為 existing work，不會跑。
+   24 小時內有還沒結束的 run 時，`start` 以 4 結束、什麼都不改：那個 run 可能還有另一個 session 在跑。把它印的那一行告訴使用者，這一次的呼叫就此結束。只有使用者在這次對話裡說要接手那個 run，才用同樣的旗標加 `--take-over` 再跑一次 `start`（程式分不出另一個 session 還在不在跑，所以這不由模型自己判斷）：它接續那個 run（旗標相同），試過的 issue 不會再跑，並印出新的 token，舊的作廢，原本拿著舊 token 的 session 下一個指令就以 4 結束。接續時 `--review` 只能加上、不能拿掉（先前的 run 帶了、這次沒帶，照樣每一張停在 verified；它會印一行說明），要拿掉就讓那個 run 以報告結束。它不看 `$REST_ROOT` 的工作樹在哪個 branch、有沒有改動。git 還不會忽略 `.claude/worktrees/` 時，它把規則加進本機的 `.git/info/exclude`。以 3 結束時照下面「整個 run 停下」的第一列處理：path 是降級來的、或與接手的 run 不同、`--cwd` 不是 repo 的頂層、頂層的路徑有印不出原樣的字元、git 不會忽略 `.claude/.idd/state/`（上面那一行加不進去，例如 `info/exclude` 是 symbolic link；它會說明要在哪裡加）、執行的帳號沒有這個 repo 的寫入權、清單讀不到、環境裡設了指向 repo 位置的 git 變數或 `GIT_CONFIG`（見「這一節不做的事」）、`$REST_ROOT` 的 `origin`（fetch 或 push URL）不是 `$GITHUB_REPO`、`IDD_STOP_LOG` 指到這個工作樹裡，本機 CI 閘門沒有設定或不能用（#856；它印出怎麼設定。attended 時照 Step 0.65 問指令，寫進 `$REST_ROOT` 再 `start`），或它的輸出寫不出去（這時 run 的狀態照舊，先前的 token 仍然有效）。清單把本機已經有 `idd/N` branch、或先前的 run 留下資料夾的 candidate 另列一行：它們輪到時會被記為 existing work，不會跑。清單也寫出 open PR 哪些會先接手（輪到時還會再查一次）、哪些留給人與原因（#940）。
 
 3. 取下一張：
 
@@ -191,11 +208,12 @@ idd-all 不取代 atomic skills,而是包它們。每個 phase 仍透過 `Skill(
    | 印出的 JSON | 做什麼 |
    |---|---|
    | `{"next": N, "in_flight": false, "dir": …, "root": …, "path": …, "review": …}` | 對 #N 做第 4 步，在 `dir` 那個資料夾裡（第 4 步從 `where` 取得它，不手寫） |
+   | 上面那一種，另外帶 `"pr": P, "resume_branch": B` | 接手 #N 的 open PR #P（#940）。做第 4 步，但照第 4 步的〈接手 open PR 的那一張〉。`in_flight` 是 `true` 時也會帶：`branch` 是 `null` 就照那一段從頭做，有值就從中斷的 phase 接著做 |
    | `{"next": N, "in_flight": true, "dir": …, "root": …, "branch": …, "path": …, "review": …}` | #N 交出之後還沒有記錄結果，通常是跑到一半遇到 context 壓縮。在印出的 `dir` 裡接著做（先做第 4 步開頭的 `cd` 與 `here`）。已經有 Phase 6 的結果就直接做第 5 步。`branch` 是 `null` 時，這一張還沒有走到建 branch 的那一步：從 Step 0.4 重新開始，包含 Step 0.5.1。`branch` 有值時，從中斷的那個 phase 接著做完（看它的 run-state 檔、issue 的 phase），不重跑 Step 0.5.1：它會找到的 branch 與 PR 是這次 run 自己建的。結果檔（`idd-all-result-N.json`，與 run-state 檔同一個資料夾）的 `status` 是 `merged` 或 `merge-unconfirmed` 時，中斷的就是 close stage，不從前面的 phase 重跑。中斷的是 close stage（Phase 5c）時，再跑一次 `close-stage.py run`：這個 run 已經 merge 過時（結果檔記著 merged，或記著 merge 已經送出、而 GitHub 上那個 PR 已在驗證過的 commit merge）它回報 merged、不再 merge 一次，接著照 merge 之後的流程結案（`/idd-close`）；讀不到 PR 時它停下、結果檔留著。不跳到別張。`path` 是 `direct-commit` 時不看 `branch`，看 `resume`：`start` 從 Step 0.4 開始；`phase` 從中斷的 phase 接著做，還沒 push 的 commit（`ahead` 個，`null` 是數不出來）都留著；`close-stage` 再跑一次 `close-stage.py run`，已經推過的它回報 pushed、不再推 |
    | `{"next": null, "done": true}` | 做「結束」一節 |
    | `{"next": null, "stopped": "…"}` | 做「結束」一節 |
 
-   `next` 交出一張之前，自己問這一張有沒有既有的工作，有就不交出、記為 existing work，接著看下一張。它問四件事（封閉清單）：`$REST_ROOT` 的 repo 有沒有這一張的本機 branch（`idd/N` 或 `idd/N-…`）；別的本機 `idd/` branch 上有沒有預設 branch 沒有、而且是這一張的 commit（subject 結尾 `(#N)`，或以 `Refs` 開頭的一行，#857）；這一張資料夾的位置上是不是已經有東西（先前的 run 留下的）；以及單張流程 Step 0.5.1 用的同一支 `scripts/check-existing-work.sh`（它在狀態資料夾裡自己的 repo `rest-check.git` 讀 `origin` 的 branch，`$REST_ROOT` 不 fetch）。最後一項只有回 `clear` 才交出：`resume`、`blocked` 是有人已經開始的工作；查不出來（`unknown`、查詢失敗）也不交出，因為查不出來不等於沒有。
+   不是為了 open PR 而交出的每一張，`next` 交出之前自己問它有沒有既有的工作，有就不交出、記為 existing work，接著看下一張。它問四件事（封閉清單）：`$REST_ROOT` 的 repo 有沒有這一張的本機 branch（`idd/N` 或 `idd/N-…`）；別的本機 `idd/` branch 上有沒有預設 branch 沒有、而且是這一張的 commit（subject 結尾 `(#N)`，或以 `Refs` 開頭的一行，#857）；這一張資料夾的位置上是不是已經有東西（先前的 run 留下的）；以及單張流程 Step 0.5.1 用的同一支 `scripts/check-existing-work.sh`（它在狀態資料夾裡自己的 repo `rest-check.git` 讀 `origin` 的 branch，`$REST_ROOT` 不 fetch）。最後一項只有回 `clear` 才交出：`resume`、`blocked` 是有人已經開始的工作；查不出來（`unknown`、查詢失敗）也不交出，因為查不出來不等於沒有。
 
    `next` 以 1 結束並要求先對某一張再呼叫一次 `record` 時，是那一張的 `record` 做到一半中斷了：對那一張再做一次第 5 步的 `record`（不必再給原因），再回到這一步。
 
@@ -236,9 +254,18 @@ idd-all 不取代 atomic skills,而是包它們。每個 phase 仍透過 `Skill(
 
    0 才進 Phase 3。1（有沒回答的問題、前提不成立或不確定、Diagnosis 沒有寫前提，或正文讀不出來）或 3（GitHub 讀不到）：這一張不實作、不推送、不開 PR，直接做第 5 步，原因寫它印出的那一行，然後換下一張；問題由人回答、還要不要做由人決定，不猜，也不自己改分數再試。4 照上面處理（結束這一次的呼叫）。中斷後接續 in flight 的 issue、而 Phase 3 還沒開始時，也先跑這一個指令。
 
-   然後從 Step 0.4 到 Phase 6，行為與在那個資料夾裡下 `/idd-all #N` 相同，包含它自己的 Phase 6 報告與清理，只有下面三處不同：path 與 interaction 用第 1 步的結果，rest 不接手已經有的工作，以及上面那個 Phase 3 之前的檢查。這一張的 `REVIEW_YN` 是 `next` 印出的 `review`（`yes` 或 `no`），`REVIEW_FLAG` 也照 `next` 的這個值設（`yes` 是 `--review`，`no` 是空字串；Phase 4 修不修 in-scope finding、進不進 Phase 5c 都看它），兩個都不從記憶或原始引數取；Step 0.7 把 `REVIEW_YN` 交給 `close-stage.py init`，`--rest-root` 給 `$REST_ROOT`、`--rest-token` 給 `$TOKEN`；Phase 5c 的 `close-stage.py run` 也帶 `--rest-token`。run 的狀態寫著 review、而 `init` 拿到的是 `no` 時，`init` 會拒絕。rest mode 下看的是 Step 0.7 **整個區塊**的結束碼，不是區塊裡第一次 `init` 的：`init` 以 3 結束時區塊會先 `settle-merge`（#668）。區塊以 10 結束是先前的 session 已經合併，直接到 5c.1 結案；以 0 以外、10 以外結束時這一張不往下跑：以 4 結束（token 不是這個 run 的，或這個 run 已經不在了）時照下面「整個 run 停下」的最後一列，不 reset；其他結束碼直接做第 5 步，原因寫區塊印的最後一行（拒絕的原因可能就是這個 run 已經不是這個 session 的）。`init` 先查 token、再看 review：被接手的 session 拿到的一定是 4。`close-stage.py` 照 `--rest-root` 讀這個 run 的狀態，而且只認 run 替這一張記下的那個資料夾、綁定這一張；在 `$REST_ROOT` 或它底下任何資料夾、或別張 issue 的資料夾裡對這一張呼叫它會被拒絕。close stage 在開始時查一次 token，merge 或 push 之前拿著這個 run 的鎖再查一次：被接手的 session 不會 merge、不會 push。token 不是這個 run 的（或沒給）時，`close-stage.py run` 什麼都不寫、以 3 結束，原因寫「another session has taken the rest run over」或「no token of the rest run was given」；這時照下面「整個 run 停下」的最後一列結束這一次的呼叫，不做 Phase 6 的清理、不 `record`。這一張的 `close-stage.py reset`（Step 0.4、Step 0.7、abort 職責、Phase 6 的清理）在 rest mode 都帶 `--rest-token "$TOKEN"`：在這個資料夾裡沒有這個 run 的 token，或這個資料夾的 run 已經不在了，`reset` 以 4 結束、什麼都不刪。這一張的清理（Phase 6、abort 職責、第 5 步）在 rest mode 只用一個指令 `close-stage.py reset --cwd "$CWD" --issue "$N" --rest-token "$TOKEN" --finish yes`：它拿著這個 run 的鎖、先查 token，再刪 run-state、結果檔、gate 的答案檔（`idd-all-gate-$N.json`）並清掉 unattended 標記；不另外 `clear_unattended`、不另外刪 gate 的檔，以免被接手的 session 在兩步之間刪掉接手者剛寫的東西。
+   **接手 open PR 的那一張（#940）**：`next` 印出 `pr` 與 `resume_branch` 時，診斷與實作先前已經做完，PR 也開著，所以只跑下面這些，其餘照本步：
 
-   **已經有 PR 或 branch 的 issue，rest 不接手**：`next` 已經問過一次；單張流程的 Step 0.5.1 在資料夾裡再問一次（兩次之間可能有人開了 PR）。它印出 `verdict=clear` 以外的任何結果（`resume`、`blocked`、`unknown`）時，不建 branch、不碰那個 PR、不提問：rest 不接手這一張，直接做第 5 步，傳給 `record` 的原因寫 `existing work: ` 加上 Step 0.5.1 印出的 outcome 與人接下來可以做的事，例如 `existing work: existing PR #77 — review that pull request`。那是先前的 run 或別人已經開始、停在某處的工作，由人決定怎麼接。
+   - Step 0.5.1 不查既有的工作（會找到的就是這個 PR 與這條 branch，`next` 剛查過），只做它最後的 `reset`；接著設 `RESUME_BRANCH` 為 `next` 印出的 `resume_branch`，做 Step 0.5 的 unattended 標記與 branch setup。它 checkout 那條 branch，不從預設 branch 開新的。
+   - Step 0.7 照做，`BRANCH` 是那條 branch。
+   - 跑上面的 `recheck`。1 或 3 就不往下，直接做第 5 步，原因寫它印的那一行。
+   - 跳過 Phase 1 到 Phase 3b，以及 Phase 3a 之後〈接回實際工作的目錄與 branch〉那一段（沒有 implement 換過目錄）。從 Phase 4 開始：先跟上預設 branch，再 verify；要修的 finding 在這條 branch 上修，修好再 verify，輪數上限照舊。
+   - Phase 5 把修正推到同一條 branch，更新那個 PR，不開新的；PR 原來的正文留著，只換最後那一段 `/idd-all rest` 的結果。Phase 5c、Phase 6 與第 5 步照舊。
+   - 任何一步停下，就是這一張停下：PR 開著，原因在總報告，下一個照跑。
+
+   其餘的每一張從 Step 0.4 到 Phase 6，行為與在那個資料夾裡下 `/idd-all #N` 相同，包含它自己的 Phase 6 報告與清理，只有下面三處不同：path 與 interaction 用第 1 步的結果，rest 不接手已經有的工作，以及上面那個 Phase 3 之前的檢查。這一張的 `REVIEW_YN` 是 `next` 印出的 `review`（`yes` 或 `no`），`REVIEW_FLAG` 也照 `next` 的這個值設（`yes` 是 `--review`，`no` 是空字串；Phase 4 修不修 in-scope finding、進不進 Phase 5c 都看它），兩個都不從記憶或原始引數取；Step 0.7 把 `REVIEW_YN` 交給 `close-stage.py init`，`--rest-root` 給 `$REST_ROOT`、`--rest-token` 給 `$TOKEN`；Phase 5c 的 `close-stage.py run` 也帶 `--rest-token`。run 的狀態寫著 review、而 `init` 拿到的是 `no` 時，`init` 會拒絕。rest mode 下看的是 Step 0.7 **整個區塊**的結束碼，不是區塊裡第一次 `init` 的：`init` 以 3 結束時區塊會先 `settle-merge`（#668）。區塊以 10 結束是先前的 session 已經合併，直接到 5c.1 結案；以 0 以外、10 以外結束時這一張不往下跑：以 4 結束（token 不是這個 run 的，或這個 run 已經不在了）時照下面「整個 run 停下」的最後一列，不 reset；其他結束碼直接做第 5 步，原因寫區塊印的最後一行（拒絕的原因可能就是這個 run 已經不是這個 session 的）。`init` 先查 token、再看 review：被接手的 session 拿到的一定是 4。`close-stage.py` 照 `--rest-root` 讀這個 run 的狀態，而且只認 run 替這一張記下的那個資料夾、綁定這一張；在 `$REST_ROOT` 或它底下任何資料夾、或別張 issue 的資料夾裡對這一張呼叫它會被拒絕。close stage 在開始時查一次 token，merge 或 push 之前拿著這個 run 的鎖再查一次：被接手的 session 不會 merge、不會 push。token 不是這個 run 的（或沒給）時，`close-stage.py run` 什麼都不寫、以 3 結束，原因寫「another session has taken the rest run over」或「no token of the rest run was given」；這時照下面「整個 run 停下」的最後一列結束這一次的呼叫，不做 Phase 6 的清理、不 `record`。這一張的 `close-stage.py reset`（Step 0.4、Step 0.7、abort 職責、Phase 6 的清理）在 rest mode 都帶 `--rest-token "$TOKEN"`：在這個資料夾裡沒有這個 run 的 token，或這個資料夾的 run 已經不在了，`reset` 以 4 結束、什麼都不刪。這一張的清理（Phase 6、abort 職責、第 5 步）在 rest mode 只用一個指令 `close-stage.py reset --cwd "$CWD" --issue "$N" --rest-token "$TOKEN" --finish yes`：它拿著這個 run 的鎖、先查 token，再刪 run-state、結果檔、gate 的答案檔（`idd-all-gate-$N.json`）並清掉 unattended 標記；不另外 `clear_unattended`、不另外刪 gate 的檔，以免被接手的 session 在兩步之間刪掉接手者剛寫的東西。
+
+   **已經有 PR 或 branch 的 issue，除了 `next` 交出 PR 的那一張，rest 不接手**：`next` 已經問過一次；單張流程的 Step 0.5.1 在資料夾裡再問一次（兩次之間可能有人開了 PR）。它印出 `verdict=clear` 以外的任何結果（`resume`、`blocked`、`unknown`）時，不建 branch、不碰那個 PR、不提問：rest 不接手這一張，直接做第 5 步，傳給 `record` 的原因寫 `existing work: ` 加上 Step 0.5.1 印出的 outcome 與人接下來可以做的事，例如 `existing work: existing PR #77 — review that pull request`。那是先前的 run 或別人已經開始、停在某處的工作，由人決定怎麼接。
 
 5. 記下這一張的結果。下面這個區塊先在這個資料夾裡再跑一次第 4 步的 `here`（區塊開頭不 `cd`），只在它以 0 結束時用 `reset --finish yes` 清理這一張（這一張走到 Phase 6 的清理也好、沒走到也好，都清一次），再回到 `$REST_ROOT`：
 
@@ -293,7 +320,7 @@ IDD_REASON
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rest-queue.py" report --cwd "$REST_ROOT" --repo "$GITHUB_REPO" --token "$TOKEN"
 ```
 
-報告列出結案的、停下的與原因、等人回答的問題（整列，不截斷）、沒跑的與類別；這次 run 試過的 issue 只出現一次，在結案、停下、或「交出後還沒有結果」那三段之一，它現在有還沒回答的釐清問題時，問題列在它那一筆底下。每一張的資料夾都列在它那一筆底下，路徑照原樣印出（不截斷、不合併空白），報告並說明一次：rest 不刪任何資料夾；資料夾裡可能有只存在那裡的東西；看過之後由人刪掉；之後的 rest 不會再跑資料夾還在的那一張。被中斷的 `next` 留下的暫存資料夾（`.claude/worktrees/.rest-<N>-…`）、`next` 發現位置被占時那裡的東西，也列在那一張底下。direct-commit 的 run 另列每個資料夾裡還沒 push 的 commit。還在進行中的那一張，報告列出它的資料夾。`$REST_ROOT` 的工作樹在某一張進行的時候變了（目前的 commit、branch、`git status` 列出的檔與它們的狀態、stash），報告會寫是哪一項：rest 不寫那裡，所以不是你或別的 session 做的就要看一下。報告只看得到 git 列出來的變化：一個已經是改動狀態的檔再被改一次、git 忽略的檔被改、改了又改回來，報告都看不出來。
+報告把 PR 與 issue 分開列（#940）：先是接手的 PR 各自的結果、留給人的 PR 與原因，再是 issue。issue 的部分列出結案的、停下的與原因、等人回答的問題（整列，不截斷）、沒跑的與類別；這次 run 試過的 issue 只出現一次，在接手的 PR、結案、停下、或「交出後還沒有結果」那幾段之一，它現在有還沒回答的釐清問題時，問題列在它那一筆底下。每一張的資料夾都列在它那一筆底下，路徑照原樣印出（不截斷、不合併空白），報告並說明一次：rest 不刪任何資料夾；資料夾裡可能有只存在那裡的東西；看過之後由人刪掉；之後的 rest 不會再跑資料夾還在的那一張。被中斷的 `next` 留下的暫存資料夾（`.claude/worktrees/.rest-<N>-…`）、`next` 發現位置被占時那裡的東西，也列在那一張底下。direct-commit 的 run 另列每個資料夾裡還沒 push 的 commit。還在進行中的那一張，報告列出它的資料夾。`$REST_ROOT` 的工作樹在某一張進行的時候變了（目前的 commit、branch、`git status` 列出的檔與它們的狀態、stash），報告會寫是哪一項：rest 不寫那裡，所以不是你或別的 session 做的就要看一下。報告只看得到 git 列出來的變化：一個已經是改動狀態的檔再被改一次、git 忽略的檔被改、改了又改回來，報告都看不出來。
 
 人問留下的資料夾各有什麼、要決定刪哪些時，跑 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rest-queue.py" dirs --cwd "$REST_ROOT" --repo "$GITHUB_REPO"`（不需要 token，run 結束之後也能跑；唯讀），輸出原樣轉給他。它只列查到的事實與沒查的種類，不說哪個可以刪：刪哪個由人逐個指定，不依這份清單代為判斷或刪除（#597）。
 
@@ -304,9 +331,10 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rest-queue.py" report --cwd "$REST_ROOT" 
 - 不平行。與批次模式相同，依序跑。
 - 途中新開的 issue 不併進同一個 PR：重讀清單時接住，各自跑單張流程、各自一個 PR。chain 成為預設是 #457。
 - 不改單張流程的 verify 輪數上限（#423）。
-- 不重跑已經 verified 的 issue，也不接手已經有 PR、branch 或留下資料夾的 issue。rest 只靠 GitHub 上的資料，分不出一張 verified 的 issue 上次是不是已經交給人（例如帶 `--review` 留下等人看）；接手要先讓 close stage 把停止原因留在 GitHub 上，這件事在 #566（維護者 2026-11-15 的決定）。
+- 除了〈先處理 open PR〉交出的那幾張，不重跑已經 verified 的 issue，也不接手已經有 PR、branch 或留下資料夾的 issue。rest 只靠 GitHub 上的資料，分不出一張 verified 的 issue 上次是不是已經交給人（例如帶 `--review` 留下等人看）；接手要先讓 close stage 把停止原因留在 GitHub 上，這件事在 #566（維護者 2026-11-15 的決定）。
 - 交出之後只重讀兩樣東西：Phase 3 之前的釐清問題（#666）與 Diagnosis 寫的前提分數（#673），都在第 4 步。交出之後才出現的外部帳號留言、Phase 3 開始之後才出現的釐清問題，不會讓 rest 停下那一張（中斷後接續 in flight 的 issue 時也一樣）。那一張照樣 implement、push、開 PR；只有 merge 之前，close stage 的檢查照樣擋。
-- 宣告某張 issue 的 open PR（不論誰開的）會讓 rest 把那一張記為 `existing work`，不跑它。
+- 沒有接手的 open PR（不論誰開的）宣告的 issue，rest 記為 `existing work`，不跑它。
+- 不接手涵蓋好幾張 issue 的 PR、branch 不是 `idd/N` 的 PR、疊在別的 PR 上的 PR（#940）：close stage 一次只收一張 issue、只合併進預設 branch。這些由人處理。
 - 不 rebase、不 `--force`：direct-commit 要推時 `origin` 有這個資料夾沒有的 commit，那一張就停下（#583）。
 - 資料夾裡沒有 `$REST_ROOT` 被 git 忽略的本機檔（`node_modules`、`.env`、本機的設定檔）：它是從 `origin` clone 的。需要那些檔才能 build 或跑測試的 repo，那一張會停在 implement、verify 或 CI，資料夾留著（rest 不刪任何資料夾）。
 - `$REST_ROOT` 本機的 git hook 與本機的 git 設定不帶進資料夾，只帶 `user.name` 與 `user.email`（封閉清單）。
@@ -846,7 +874,7 @@ fi
 
 #### Step 0.5.1: Existing-work check（#366）
 
-在**建任何 branch 之前**，問「這張 issue 是否已有 PR 或 branch 在處理」。rest mode 下 `resume` 與 `blocked` 都不照下表處置：不接手、不提問、不寫 Action items，記為 existing work，見 `## Rest mode` 流程第 4 步。查詢只有一個實作：`scripts/check-existing-work.sh`（契約見 [`references/pr-issue-matching.md`](../../references/pr-issue-matching.md)，行為見 spec `idd-existing-work-lookup`）；本 skill **不得**自帶 PR 比對。from-scratch mode（還沒有 issue）與 `--in-chain`（`/idd-all-chain` 的 Phase 0.4 已對每個 root 做過）跳過。批次（`/idd-all #a #b #c`）逐張各跑一次，一張被停下不影響其他張。
+在**建任何 branch 之前**，問「這張 issue 是否已有 PR 或 branch 在處理」。rest mode 下 `resume` 與 `blocked` 都不照下表處置：不接手、不提問、不寫 Action items，記為 existing work，見 `## Rest mode` 流程第 4 步；`next` 為了 open PR 交出的那一張（印出 `pr`，#940）不查這一次，照同一步的〈接手 open PR 的那一張〉。查詢只有一個實作：`scripts/check-existing-work.sh`（契約見 [`references/pr-issue-matching.md`](../../references/pr-issue-matching.md)，行為見 spec `idd-existing-work-lookup`）；本 skill **不得**自帶 PR 比對。from-scratch mode（還沒有 issue）與 `--in-chain`（`/idd-all-chain` 的 Phase 0.4 已對每個 root 做過）跳過。批次（`/idd-all #a #b #c`）逐張各跑一次，一張被停下不影響其他張。
 
 ```bash
 if [ -z "$IN_CHAIN" ] && [ -n "${N:-}" ]; then
@@ -2203,6 +2231,13 @@ elif [ "$PATH_AXIS" = "PR" ]; then
   else
     VERIFY_BOX="[x]"; VERIFY_LINE="Verify gate clean — see the verify report on issue #${N}. /idd-all merges this PR next if CI and the close-stage guardrails pass."
   fi
+  # >>> waits-mark
+  # #940: a later rest run takes over the open PRs of this account, and tells one that waits for a person by these words
+  # (PR_WAITS in scripts/rest-queue.py): they are in the text whatever the gate said, not only when it was clean
+  if idd_is_cloud_session; then WAITS=" This run was made in a Claude Code cloud session: it never merges or closes."
+  elif [ "$RUN_REVIEW" != no ]; then WAITS=" A person looks first: this run carries --review."; else WAITS=""; fi
+  case "$VERIFY_LINE" in *"it never merges or closes"*|*"this run carries --review"*) ;; *) VERIFY_LINE="${VERIFY_LINE}${WAITS}" ;; esac
+  # <<< waits-mark
 
   PR_BODY=$(cat <<EOF
 Refs #${N}
@@ -2233,14 +2268,6 @@ EOF
   case "$(gh api "repos/$GITHUB_REPO" --jq '"\(.permissions.admin or .permissions.maintain or .permissions.push)/\(.private)"' 2>/dev/null)" in
     true/true) SCRUB_LEVEL=light ;; true/false) SCRUB_LEVEL=warn ;; *) SCRUB_LEVEL=enforce ;;
   esac
-  # 〈權限〉：開 PR、或更新這次 run 已經開的 PR 之前，都先由程式判定它算不算可逆
-  # （會不會通知到人、會不會在合併時關掉 issue）。隱私自審是模型的事，在這之前做完。
-  PRC_DIR=$(mktemp -d) || abort "mktemp failed — not opening the PR"
-  printf '%s' "$PR_TITLE" > "$PRC_DIR/title"; printf '%s' "$PR_BODY" > "$PRC_DIR/body"
-  PRC=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" pr-check --cwd "$CWD" --issue "$N" --default "$DEFAULT_BRANCH" \
-      ${REST_ROOT:+--rest-token} ${REST_ROOT:+"${TOKEN:-lost}"} \
-      --title-file "$PRC_DIR/title" --body-file "$PRC_DIR/body"); PRC_RC=$?
-  rm -f "$PRC_DIR/title" "$PRC_DIR/body"; rmdir "$PRC_DIR"
   # A resumed run (Step 0.5.1 → resume) already has this branch's PR open: reuse it and refresh
   # its body instead of failing on "a pull request already exists" (#392 verify r2 #23).
   # Without a login the open PR would look like another person's, and a second one would be opened: stop.
@@ -2253,6 +2280,23 @@ EOF
     && PR_URL=$(printf '%s' "$PR_LIST" | jq -r --arg b "$BRANCH" --arg me "$ME" \
       '[.[] | select(.head.ref == $b and .head.repo.id == .base.repo.id and .user.login == $me)] | .[0].html_url // empty') \
     || abort "Phase 5: could not list the open pull requests of $BRANCH — no PR opened or changed; run this block again"
+  # >>> keep-pr-text
+  # #940: in rest mode the open PR can be one an earlier run or a person wrote: its text stays, and only the last section,
+  # which this step writes, says what this run found. (A run that names its issue writes the text above, as before.)
+  if [ "$P5_REST" = yes ] && [ -n "$PR_URL" ]; then
+    PR_OLD=$(printf '%s' "$PR_LIST" | jq -r --arg u "$PR_URL" '.[] | select(.html_url == $u) | .body // ""') || abort "Phase 5: the text of $PR_URL could not be read — no PR changed"
+    PR_OLD=$(printf '%s\n' "$PR_OLD" | tr -d '\r' | sed '/^<!-- idd-all:rest-verify -->$/,$d')
+    PR_BODY=$(printf '%s\n\n%s\n%s\n%s\n' "$PR_OLD" '<!-- idd-all:rest-verify -->' '## Verification (/idd-all rest)' "$VERIFY_LINE")
+  fi
+  # <<< keep-pr-text
+  # 〈權限〉：開 PR、或更新這次 run 已經開的 PR 之前，都先由程式判定它算不算可逆
+  # （會不會通知到人、會不會在合併時關掉 issue）。隱私自審是模型的事，在這之前做完。
+  PRC_DIR=$(mktemp -d) || abort "mktemp failed — not opening the PR"
+  printf '%s' "$PR_TITLE" > "$PRC_DIR/title"; printf '%s' "$PR_BODY" > "$PRC_DIR/body"
+  PRC=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" pr-check --cwd "$CWD" --issue "$N" --default "$DEFAULT_BRANCH" \
+      ${REST_ROOT:+--rest-token} ${REST_ROOT:+"${TOKEN:-lost}"} \
+      --title-file "$PRC_DIR/title" --body-file "$PRC_DIR/body"); PRC_RC=$?
+  rm -f "$PRC_DIR/title" "$PRC_DIR/body"; rmdir "$PRC_DIR"
   if [ "$P5_REST" = no ] && idd_is_cloud_session; then
     # #778: the frozen commit leaves through the publish gate, and only after pr-check said open for this exact text.
     # pr-check asks: unattended, nothing is pushed; attended, the person sees the reason, the title and the body, and only
