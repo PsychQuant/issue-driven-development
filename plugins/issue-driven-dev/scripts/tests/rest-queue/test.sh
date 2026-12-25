@@ -47,6 +47,14 @@ kept_again() { # label key=JSON (or '') pull request → after that field of #71
   cp "$S/state.json" "$(state_file)"; cp "$G/prs-open.json" "$S/prs-before.json"; [ -z "$2" ] || set_pr 71 "$2"
   assert_eq "kept: $1" "$3" "$(run next 2> /dev/null | jget pr)"; cp "$S/prs-before.json" "$G/prs-open.json"; rm -rf "$(dir_of 7)" "$(dir_of 9)"
 }
+depth_one_tree() { # T is a clone of its origin again, with one commit of history; it is on main, set up as git_tree leaves a tree
+  rm -rf "${T:?}"; git clone -q --depth 1 "file://$(origin_of "$T")" "$T" 2> /dev/null; git -C "$T" remote set-url origin "$(origin_of "$T")"
+  printf '.claude/.idd/state/\n.claude/.idd/local.json\n' >> "$T/.git/info/exclude"; ci_config "$T" '{"ci":{"mode":"remote"}}'
+}
+while_checked() { # git arguments, as a shell reads them → next is a copy whose check runs them at T when it is asked about #5
+  run start --path PR --review no > /dev/null 2>&1; stand_in_check '{}'
+  printf 'case " $* " in *" 5 "*) env -u GIT_DIR git -C "%s" %s ;; esac\n%s\n' "$T" "$1" "$(cat "$S/copy/check-existing-work.sh")" > "$S/copy/check-existing-work.sh"
+}
 last3() { tail -3 "$1" | tr '\n' '|' | sed 's/|$//'; }
 recheck_premise() { # ISSUE spec of #5 → the exit code of recheck, and its reason line in $S/err
   new "premise-$1" 5; run start --path PR --review no > /dev/null 2>&1; run next > /dev/null 2>&1; issues "5${2:+:$2}"
@@ -1064,6 +1072,125 @@ for n in 5 6 7 8; do
   assert_eq "shared branch: #$n is recorded as stopped" "stopped" "$(attempt "$n" outcome)"
   assert_grep "shared branch: the reason for #$n names the branch" "existing work: local branch idd/4-5-many has a commit of it (" "$(attempt "$n" reason)"
 done
+
+# ── block: commits-on-the-local-default-branch ──
+echo "── commits on the local default branch that origin does not have (#976) ──"
+# spectra-scenario: idd-all-rest / work that was committed on the default branch and not pushed / what a commit on the local default branch holds back
+new default-ahead 5 6 7 8 9 11
+for m in "feat: one (#5)" "$(printf 'feat: two\n\nRefs #6')" "feat: three (#8, #13)" "feat: another (#70)" "$(printf 'mentions #7 only\n\nCloses #7')" "Refs other/repo#7"; do git -C "$T" commit -q --allow-empty -m "$m"; done
+L=$(git -C "$T" rev-parse --short main~5)
+remote_ahead; git -C "$S/other" commit -q --allow-empty -m "feat: there (#11)"; git -C "$S/other" push -q origin main 2> /dev/null
+git -C "$T" fetch -q origin; git -C "$T" checkout -q -b wip; git -C "$T" commit -q --allow-empty -m "on wip (#9)"
+assert_eq "default branch: the two have grown apart" "2 6" "$(git -C "$T" rev-list --left-right --count origin/main...main | tr '\t' ' ')"
+git -C "$T" for-each-ref > "$S/refs-before"; git -C "$T" symbolic-ref HEAD >> "$S/refs-before"
+run start --path PR --review no > "$S/start.out" 2>&1
+assert_output_grep "default branch: the run order leaves out what it has" "to run (3): #7 #9 #11" "$S/start.out"
+assert_grep "default branch: the line of existing work names the issues and the branch" "; #5 has commits on main; #6 has commits on main; #8 has commits on main" "$(grep -F 'recorded as existing work when their turn comes (3): #5 #6 #8' "$S/start.out")"
+refute_grep "default branch: nothing is said about a comparison that could not be made" "has no origin/main" "$(cat "$S/start.out")"
+assert_eq "default branch: next hands out the first issue it has no commit of" "7" "$(run next 2> /dev/null | jget next)"
+assert_eq "default branch: the reason names the branch and the commit" "stopped|existing work: local branch main has a commit of it ($L) that origin/main does not have — push it; or, when origin has it by now, run git fetch origin +refs/heads/main:refs/remotes/origin/main there and rebase (origin/main is as of the last fetch)" "$(attempt 5 outcome)|$(attempt 5 reason)"
+assert_grep "default branch: a line that starts with Refs counts as well" "existing work: local branch main has a commit of it (" "$(attempt 6 reason)"
+assert_true "default branch: no directory was made for #5" '[ ! -e "$(dir_of 5)" ]'
+run record --issue 7 --reason x > /dev/null 2>&1
+assert_eq "default branch: #8 is recorded too, and neither the branch that is checked out nor a commit only origin has holds an issue back" "9|existing work: local branch main has a commit of it (" "$(run next 2> /dev/null | jget next)|$(attempt 8 reason | sed 's/(.*/(/')"
+run record --issue 9 --reason x > /dev/null 2>&1; assert_eq "default branch: … #11 is handed out" "11" "$(run next 2> /dev/null | jget next)"
+{ git -C "$T" for-each-ref; git -C "$T" symbolic-ref HEAD; } > "$S/refs-after"
+require "default branch: every ref and the branch that is checked out are as before" cmp -s "$S/refs-before" "$S/refs-after"
+new default-pushed 5 9
+git -C "$T" commit -q --allow-empty -m "feat: one (#5)"; git -C "$T" push -q origin main 2> /dev/null
+assert_eq "default branch (pushed since): #5 is handed out, as with any commit on origin's" "5" "$(begin; attempt 5 issue)"
+new default-behind 5 9
+remote_ahead; git -C "$S/other" commit -q --allow-empty -m "feat: there (#5)"; git -C "$S/other" push -q origin main 2> /dev/null; git -C "$T" fetch -q origin
+assert_eq "default branch (behind only): #5 is handed out" "5" "$(begin; attempt 5 issue)"
+new default-trunk 5 6 9
+printf 'trunk' > "$G/default-branch"; git -C "$T" branch -m main trunk; git -C "$T" push -q -u origin trunk 2> /dev/null; git -C "$T" config --unset-all branch.trunk.remote
+git -C "$T" commit -q --allow-empty -m "feat: one (#5)"; git -C "$T" checkout -q -b main; git -C "$T" commit -q --allow-empty -m "feat: two (#6)"
+run start --path PR --review no > /dev/null 2>&1
+assert_eq "default branch (another name, no upstream set, not checked out): it is the one GitHub names that is read" "6" "$(run next 2> /dev/null | jget next)"
+assert_grep "default branch (another name): the reason names it" "local branch trunk has a commit of it (" "$(attempt 5 reason)"
+new default-linked 5 9
+git -C "$T" commit -q --allow-empty -m "feat: one (#5)"; git -C "$T" worktree add -q -b other "$S/second" origin/main 2> /dev/null; ci_config "$S/second" '{"ci":{"mode":"remote"}}'; T="$S/second"
+run start --path PR --review no > /dev/null 2>&1
+assert_eq "default branch (the run is started in a linked worktree): #5 is held back" "9|existing work: local branch main has a commit of it (" "$(run next 2> /dev/null | jget next)|$(attempt 5 reason | sed 's/(.*/(/')"
+new default-shallow 5 9
+depth_one_tree; git -C "$T" commit -q --allow-empty -m "feat: one (#5)"
+run start --path PR --review no > /dev/null 2>&1
+assert_eq "default branch (a shallow clone): #5 is held back and #9 is not" "true|9|existing work: local branch main has a commit of it (" "$(git -C "$T" rev-parse --is-shallow-repository)|$(run next 2> /dev/null | jget next)|$(attempt 5 reason | sed 's/(.*/(/')"
+
+# spectra-scenario: idd-all-rest / a commit of the issue is on the local default branch and on an idd/ branch / which branch the reason names
+new default-and-branch 5 6 7 9
+git -C "$T" checkout -q -b idd/7-y; git -C "$T" commit -q --allow-empty -m "feat: mine (#7)"
+git -C "$T" checkout -q -b idd/8-x main; git -C "$T" commit -q --allow-empty -m "feat: a part (#6)"; L=$(git -C "$T" rev-parse --short idd/8-x); git -C "$T" checkout -q main
+for m in "feat: one (#5)" "feat: another part (#6)" "feat: also (#7)"; do git -C "$T" commit -q --allow-empty -m "$m"; done
+git -C "$T" branch idd/10-z main   # cut from the local main: every commit it has, main has too
+run start --path PR --review no > "$S/start.out" 2>&1
+assert_grep "default branch (and a branch cut from it): start names the one that holds the work" "#5 has commits on main; #6 has commits on idd/8-x" "$(cat "$S/start.out")"
+assert_eq "default branch (and a branch cut from it): next hands out #9" "9" "$(run next 2> /dev/null | jget next)"
+assert_eq "default branch (and a branch cut from it): the reason of #5 names main, not the branch that was cut from it" "existing work: local branch main has a commit of it ($(git -C "$T" rev-parse --short main~2)) that origin/main does not have" "$(attempt 5 reason | sed 's/ — .*//')"
+assert_eq "default branch (and a commit of #6 only idd/8-x has): that branch is the reason" "existing work: local branch idd/8-x has a commit of it ($L) that main does not have" "$(attempt 6 reason)"
+assert_eq "default branch (and a branch of #7 itself): that branch is the reason" "existing work: local branch idd/7-y" "$(attempt 7 reason)"
+
+# spectra-scenario: idd-all-rest / the commit has reached the default branch of origin / a change that origin has by another commit
+new default-cherry 5 6 8 9
+commit_in "$T" five.txt "feat: five (#5)"; git -C "$T" commit -q --allow-empty -m "feat: six (#6)"; commit_in "$T" a8.txt "feat: eight, a (#8)"; commit_in "$T" b8.txt "feat: eight, b (#8)"
+git -C "$T" branch idd/10-z main
+remote_ahead; git -C "$S/other" fetch -q "$T" main 2> /dev/null; git -C "$S/other" tag l FETCH_HEAD
+git -C "$S/other" cherry-pick l~3 > /dev/null; git -C "$S/other" commit -q --amend -m "five, taken over"
+git -C "$S/other" cherry-pick -n l~1 l; git -C "$S/other" commit -q -m "eight, squashed"; git -C "$S/other" commit -q --allow-empty -m "nothing in it"
+git -C "$S/other" push -q origin main 2> /dev/null; git -C "$T" fetch -q origin
+run start --path PR --review no > /dev/null 2>&1
+assert_eq "default branch (origin has the same change by another commit): #5 is handed out" "5" "$(run next 2> /dev/null | jget next)"
+run record --issue 5 --reason x > /dev/null 2>&1
+assert_eq "default branch (origin has another commit that changes nothing): a commit of #6 that changes nothing holds it back" "9|existing work: local branch main has a commit of it (" "$(run next 2> /dev/null | jget next)|$(attempt 6 reason | sed 's/(.*/(/')"
+assert_grep "default branch (origin has the commits of #8 as one): it is held back, and the reason says how to go on" "when origin has it by now, run git fetch origin +refs/heads/main:refs/remotes/origin/main there and rebase" "$(attempt 8 reason)"
+
+# spectra-scenario: idd-all-rest / nothing to compare the local default branch with / a repository without origin's default branch
+new default-no-origin-ref 5 9
+git -C "$T" commit -q --allow-empty -m "feat: one (#5)"; git -C "$T" push -q origin main 2> /dev/null; L=$(git -C "$T" rev-parse --short main)
+git -C "$T" update-ref -d refs/remotes/origin/main; git -C "$T" config remote.origin.fetch +refs/heads/other:refs/remotes/origin/other   # as in a clone of one branch
+run start --path PR --review no > "$S/start.out" 2>&1; assert_exit "default branch (nothing to compare with): start exits 0" 0 "$?"
+assert_output_grep "default branch (nothing to compare with): start says so" "this repository has no origin/main: whether the commits of the local branch main were pushed cannot be told, and an issue one of them names is recorded as existing work — run git fetch origin +refs/heads/main:refs/remotes/origin/main there" "$S/start.out"
+assert_eq "default branch (nothing to compare with): #5 is not handed out, #9 is" "9" "$(run next 2> /dev/null | jget next)"
+assert_eq "default branch (nothing to compare with): the reason says that it could not be told" "existing work: could not be determined (local branch main has a commit of it ($L), and this repository has no origin/main to tell whether it was pushed) — run git fetch origin +refs/heads/main:refs/remotes/origin/main there, or look at that commit" "$(attempt 5 reason)"
+new default-no-origin-ref-quoted 5 9; Q="a'b\$(x)"
+printf '%s' "$Q" > "$G/default-branch"; git -C "$T" branch -m main "$Q"; git -C "$T" commit -q --allow-empty -m "feat: one (#5)"; git -C "$T" push -q origin "$Q" 2> /dev/null
+git -C "$T" update-ref -d "refs/remotes/origin/$Q"; git -C "$T" config remote.origin.fetch +refs/heads/main:refs/remotes/origin/main
+run start --path PR --review no > /dev/null 2>&1; run next > /dev/null 2>&1
+(cd "$T" && eval "$(attempt 5 reason | sed 's/.* — run //; s/ there, or look at that commit$//')") > /dev/null 2>&1
+assert_eq "default branch (a name with a quote): the command the reason names gets origin's branch as it stands" "$(git -C "$T" rev-parse "refs/heads/$Q")" "$(git -C "$T" rev-parse --verify -q "refs/remotes/origin/$Q")"
+
+new default-unreadable 5 9
+run start --path PR --review no > /dev/null 2>&1; git -C "$T" checkout -q --detach; printf '%040d\n' 1 > "$T/.git/refs/heads/main"   # a branch whose commit is not there
+run next > "$S/out" 2> "$S/err"; rc=$?
+assert_eq "default branch (it cannot be read): next exits 3, hands out nothing and records nothing" "3||" "$rc|$(cat "$S/out")|$(recorded)"
+assert_output_grep "default branch (it cannot be read): and says what it could not read" "could not read the commits of refs/heads/main" "$S/err"
+# spectra-scenario: idd-all-rest / a local branch that git ignores as broken / an empty file in place of a branch
+while IFS='|' read -r ref want; do
+  new "default-broken-${ref##*/}" 5 9; git -C "$T" commit -q --allow-empty -m "feat: one (#5)"; git -C "$T" push -q origin main 2> /dev/null
+  run start --path PR --review no > /dev/null 2>&1; git -C "$T" checkout -q --detach; mkdir -p "$T/.git/refs/heads/idd"; : > "$T/.git/refs/heads/$ref"
+  run next > "$S/out" 2> "$S/err"; rc=$?
+  assert_eq "a broken local branch ($ref): next exits with the code and hands out what it should" "$want" "$rc|$([ ! -s "$S/out" ] && echo nothing || jget next < "$S/out")"
+  [ "$want" = "0|5" ] || assert_output_grep "a broken local branch ($ref): it says which one" "ignoring broken ref refs/heads/$ref" "$S/err"
+done <<'ROWS'
+main|3|nothing
+idd/5-x|3|nothing
+main2|0|5
+ROWS
+
+# spectra-scenario: idd-all-rest / a commit that is made while next runs / the last look before the hand-out
+new default-meanwhile 5 9; while_checked 'commit -q --allow-empty -m "feat: one (#5)"'
+assert_eq "default branch (a commit made while the check ran): #5 is not handed out" "9|existing work: local branch main has a commit of it (" "$(copy_next | jget next)|$(attempt 5 reason | sed 's/(.*/(/')"
+assert_true "default branch (a commit made while the check ran): no directory was made for it" '[ ! -e "$(dir_of 5)" ]'
+new branch-meanwhile 5 9; while_checked 'branch idd/5-x'
+assert_eq "default branch (a branch of #5 without a commit made while the check ran): #5 is not handed out" "9|existing work: local branch idd/5-x" "$(copy_next | jget next)|$(attempt 5 reason)"
+
+# spectra-scenario: idd-all-rest / the commits a direct-commit run makes itself / an issue that stopped before its push
+new default-direct 5 9
+run start --path direct-commit --requested-path direct-commit --review no > /dev/null 2>&1; run next > /dev/null 2>&1; D=$(dir_of 5)
+git -C "$D" commit -q --allow-empty -m "$(printf 'work (#5)\n\nRefs #9')"
+assert_eq "default branch (direct-commit): the issue in flight is handed out again, with its commits" "5|true|1" "$(run next 2> /dev/null | python3 -c 'import json,sys; o=json.load(sys.stdin); print("%s|%s|%s" % (o["next"], str(o["in_flight"]).lower(), o["ahead"]))')"
+run record --issue 5 --reason x > /dev/null 2>&1
+assert_eq "default branch (direct-commit): what the run committed in the directory of #5 holds no other issue back" "9" "$(run next 2> /dev/null | jget next)"
 
 # ── block: a-place-taken-during-the-clone (serial) ──
 # next waits 4 s before its clone, and the test must put a folder at the place within them
@@ -3223,6 +3350,8 @@ checked-out|5:diag=premise1||git -C "\$T" fetch -q origin; git -C "\$T" checkout
 local-same|5:diag=premise1||git -C "\$T" fetch -q origin; git -C "\$T" branch -q idd/5-x origin/idd/5-x|-
 local-ahead|5:diag=premise1||git -C "\$T" fetch -q origin; git -C "\$T" checkout -q -b idd/5-x origin/idd/5-x; git -C "\$T" commit -q --allow-empty -m "more (#5)"; git -C "\$T" checkout -q main|the local branch idd/5-x has commits that the pull request does not have
 local-commit|5:diag=premise1||git -C "\$T" checkout -q -b idd/8-many; git -C "\$T" commit -q --allow-empty -m "also (#5)"; git -C "\$T" checkout -q main|the local branch idd/8-many has a commit of #5 (
+local-commit-on-main|5:diag=premise1||git -C "\$T" commit -q --allow-empty -m "also (#5)"|the local branch main has a commit of #5 (
+local-commit-of-another-on-main|5:diag=premise1||git -C "\$T" commit -q --allow-empty -m "also (#8)"|-
 directory|5:diag=premise1||mkdir -p "\$(dir_of 5)"|a directory an earlier rest run left is there
 clone|5:diag=premise1||mkdir -p "\$T/.claude/worktrees/clone-5"|a clone another session made for it is there
 clone-of-the-main-tree|5:diag=premise1||git -C "\$T" worktree add -q -b other "\$S/second" 2> /dev/null; mkdir -p "\$T/.claude/worktrees/clone-5"; T="\$S/second"|a clone another session made for it is there
