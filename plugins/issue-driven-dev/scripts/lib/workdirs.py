@@ -211,7 +211,7 @@ def look(path, standalone=False):
     return row
 
 
-CLONE_MARK = "idd-clone-mark"   # in the git directory of a clone idd-clone.py made
+CLONE_MARK = "idd-clone-mark"   # in the git directory of a clone idd-clone.py made (its MARK_NAME)
 
 
 def looks_bare(path):

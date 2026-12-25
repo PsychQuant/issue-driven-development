@@ -107,7 +107,7 @@ import workdirs  # noqa: E402
 import configcopy  # noqa: E402
 import mainworktree  # noqa: E402
 WORKTREES = (".claude", "worktrees")
-MARK_NAME = workdirs.CLONE_MARK   # in the git directory of the clone: the issue and the main folder it was made for
+MARK_NAME = "idd-clone-mark"   # in the git directory of the clone: the issue and the main folder it was made for
 CARRIED = ("user.name", "user.email")
 CONFIG_PARTS = configcopy.configsource.CONFIG_PARTS
 # The clone's own exclude file: rest mode's three lines (rest-queue.py EXCLUDED_IN_DIR), and the copied config.
@@ -712,7 +712,7 @@ def fingerprint(dest, skip_prefix):
     """What cleanup checked, read again before the delete: HEAD, every ref and the stash, the index, the work tree as
     git status shows it, and the names, sizes and times of what is under .claude/.idd and .claude/worktrees. The lock
     files and the refs of this run's own fetch are left out."""
-    parts = [workdirs.nested_repositories(dest)]   # git status shows none of those in an ignored folder (#880)
+    parts = []
     for args in (("symbolic-ref", "--quiet", "HEAD"), ("rev-parse", "--quiet", "--verify", "HEAD"),
                  ("for-each-ref", "--format=%(objectname) %(refname)"), ("stash", "list"), ("ls-files", "--stage", "-z"),
                  ("status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none")):
@@ -733,6 +733,7 @@ def fingerprint(dest, skip_prefix):
                 except OSError:
                     parts.append((os.path.relpath(os.path.join(here, name), dest), None))
             dirs[:] = [d for d in dirs if not d.startswith("tree-lock")]
+    parts.append(workdirs.nested_repositories(dest))   # git status shows none of those in an ignored folder (#880)
     return parts
 
 
