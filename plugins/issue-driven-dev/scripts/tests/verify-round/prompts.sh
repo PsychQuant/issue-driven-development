@@ -256,6 +256,22 @@ big5_round; rm "$D/diff.patch"; lens logic --profile code --cwd "$B"; assert_gre
 vr codex-prompt --dir "$D"; assert_exit "… nor is there a cross-model prompt" 2 "$RC"
 : > "$D/diff.patch"; lens logic --profile code --cwd "$B"; assert_grep "… and one that is empty are told apart" "the diff (diff.patch) is empty" "$ERR"
 
+# spectra-scenario: idd-verify / A review without an issue / which record of external writes a round gets
+# the skill's own lines from the list of the issues to the file, with a scan that says which issue it read
+{ echo 'collect_external_writes() { echo "### Sister Bugs Filed"; echo "- EWOF$1"; }'; awk '/^EXTERNAL_WRITES=""$/{f=1} f; /^printf .*ew-block\.md/{exit}' "$SKILL"; } > "$W/collect.sh"
+require "the collector was found in the skill" grep -q 'ew-block.md"$' "$W/collect.sh"
+collect() { rm -f "$D/ew-block.md"; ERR="$(env -u REFD_ISSUES -u PR -u NUMBER VERIFY_DIR="$D" "$@" bash "$W/collect.sh" 2>&1)"; RC=$?; }
+any_round; collect REFD_ISSUES=; assert_exit "a review without an issue: the collector goes on" 0 "$RC"
+assert_output_grep "… nothing is recorded, and the block says so" "(none recorded.)" "$D/ew-block.md"
+vr context --dir "$D" --issues ""; vr history --dir "$D" --repo o/r --issues " " --base "$S0" --head "$S3" --cwd "$G"; take "$S0" "$S3"
+cp "$D/ew-block.md" "$W/aside"; checks "$S0" "$S3"; mv "$W/aside" "$D/ew-block.md"; rules code unreadable
+four; assert_exit "… and its reviewers get their prompts" 0 "$RC"; assert_output_grep "… with that record" "(none recorded.)" "$P"
+refused() { assert_exit "$1: refused" 1 "$RC"; assert_file_absent "… and there is no record" "$D/ew-block.md"; }
+collect; assert_true "a list that did not reach the shell: refused" "[ $RC != 0 ]"; assert_grep "… and says so" "REFD_ISSUES must be resolved" "$ERR"; assert_file_absent "… and there is no record" "$D/ew-block.md"
+collect REFD_ISSUES= PR=9; refused "a pull request always names an issue"
+collect REFD_ISSUES="7 8" PR=9; assert_exit "a pull request without an issue given: those it names" 0 "$RC"; assert_eq "… both are scanned" 2 "$(grep -c 'EWOF[78]$' "$D/ew-block.md")"
+new_round; collect REFD_ISSUES=; refused "a round of issue 7 with an empty list"
+
 # which diffs of git are read: the names and the versions, however the user's git writes them
 N="$(git_fixture_mktemp)" || exit 1; git_fixture_init "$N"
 ( cd "$N" || exit 1; seq 1 40 > old.txt; seq 50 90 > kept.txt; seq 100 140 > base.txt; echo x > run.sh; printf 'a\000b' > bin; echo x > "two words.txt"; echo x > gone; : > empty-gone

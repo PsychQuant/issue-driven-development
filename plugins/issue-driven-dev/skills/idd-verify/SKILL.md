@@ -398,8 +398,13 @@ EW_OK=1
 #
 # A narrowing that produces no evidence of having narrowed is the same failure
 # this whole collector exists to prevent, one level up.
-: "${REFD_ISSUES:?REFD_ISSUES must be resolved by Step 0.5 (every input mode) and Step 0.7 (PR override) BEFORE the external-writes collector runs — a defaulted list scans the wrong set and says nothing about it}"
-if [ -z "${REFD_ISSUES// /}" ]; then
+#
+# One empty list IS resolved: a review without an issue (#887). Its round was made for none, it has no pull request, and
+# REFD_ISSUES reached this shell, empty. The loop runs zero times and the block says 「(none recorded.)」.
+EW_NEED="${PR:-}${REFD_ISSUES-unset}"
+case "${VERIFY_DIR##*/}" in idd-verify-none-*) ;; *) EW_NEED=yes ;; esac
+[ -z "$EW_NEED" ] || : "${REFD_ISSUES:?REFD_ISSUES must be resolved by Step 0.5 (every input mode) and Step 0.7 (PR override) BEFORE the external-writes collector runs — a defaulted list scans the wrong set and says nothing about it}"
+if [ -n "$EW_NEED" ] && [ -z "${REFD_ISSUES// /}" ]; then
   echo "✗ EW_LIST_EMPTY: the resolved issue list is empty — refusing to report an empty blast radius for a set that was never established" >&2
   exit 1
 fi
