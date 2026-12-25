@@ -222,7 +222,7 @@ comment MEMBER me "Which of the two is it?"; assert_eq "only a question was post
 comment NONE stranger "$REPORT"; assert_eq "only an outsider posted a Diagnosis" 1 "$(posted "$U-101")"
 comment MEMBER me "$REPORT"; assert_eq "a new one was posted, with the same words" 0 "$(posted "$U-101")"
 echo repos/o/r/issues/7/comments > "$S/fail"; assert_eq "the comments cannot be read" 3 "$(posted "$U-101")"; rm "$S/fail"
-assert_eq "the value was not filled in" 2 "$(posted '<URL|none>')"
+assert_eq "the value was not filled in" 2 "$(posted '<URL>')"
 fresh; phase2; assert_eq "an issue without a Diagnosis" "1 none" "$SAYS $(before)"; assert_eq "… and still none" 1 "$(posted none)"
 comment MEMBER me "$REPORT"; assert_eq "… and its first one" 0 "$(posted none)"
 diagnosed; phase2; assert_eq "not diagnosed again: nothing to compare" "0 " "$SAYS $(before)"
