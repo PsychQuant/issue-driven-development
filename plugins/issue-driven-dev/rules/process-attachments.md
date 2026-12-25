@@ -103,7 +103,7 @@ repo 的 owner 不是執行者的帳號時（組織的 repo 也算），`attachm
 1. 設定裡 `attachments_mode` 是 `local`（預設 `release`，見 [config-protocol](../references/config-protocol.md)）。由 `scripts/attach-upload.py` 自己讀，skill 不必傳。
 2. 使用者這一次帶了 `--no-upload`：呼叫時帶 `--no-upload yes`，沒帶就是 `--no-upload no`。空的或沒填好的值會停下，不當成「可以上傳」。
 
-設定讀的是 `--cwd` 那個 clone 的，不是 session 所在資料夾的，所以跨 repo 時 skill 要把 clone 的路徑帶到（`/idd-all` 呼叫 `idd-issue` 時帶 `--cwd`）。寫了卻沒有人會讀的設定（鍵拼錯、寫在 `groups` 裡、寫在順位較低的設定檔）也會停下，見 config-protocol。
+設定讀的是 `--cwd` 那個 clone 的，不是 session 所在資料夾的，所以跨 repo 時 skill 要把 clone 的路徑帶到（`/idd-all` 呼叫 `idd-issue` 時帶 `--cwd`）。linked worktree 與 IDD 建的 clone 另外看主資料夾同一個位置的設定：那裡是 `local` 就不上傳。寫了卻沒有人會讀的設定（鍵拼錯、寫在 `groups` 裡、寫在順位較低的設定檔）也會停下，見 config-protocol。
 
 這時不問公開 repo 與建立 release 那兩題（`--check` 印 `plan<TAB>local<TAB>`），`--public-policy upload` 與 `--create-release yes` 也不會讓檔案上傳。公開 repo 不會自動切成 `local`：沒有設定時照上面兩節。
 
