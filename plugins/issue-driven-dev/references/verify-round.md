@@ -107,6 +107,7 @@ manual fan-out 的五份 prompt 由 `lens-prompt --role <席位>` 從這一輪�
 - `codex-call` 那一端沒有檔案工具。`codex-prompt` 把需求、diff 外的寫入、規格對照、diff 組成一份檔案，每一部分的資料各用一個隨機產生的標記包住，只包一層，內文出現的標記會被換掉；讀不到的部分寫 `UNAVAILABLE`。`context.md`、`settled.md`、`ew-block.md`、`spec-block.md` 由寫它的那一步包好，`codex-prompt` 認得就原樣放進去：再包一層，IDD 自己寫的說明就落在外層標記之內，被回報成注入（#872）。認法從嚴：第一個標記之前與那一步寫的字完全相同、標記是那一步的名稱、每一對都有關上、標記之後沒有 IDD 以外的字；有一項不符就在這裡再包一層。怎麼讀標記裡的內容，一律寫在標記之外。提示太大時不切分、不摘要，`codex-call` 失敗就記為沒有完成。
 - `codex-seat` 產生一支程式，代替 `codex-call` 執行，原樣轉交引數、輸出與結束碼，並記下呼叫怎麼結束。引擎只給 diff 的路徑，這支程式換成完整的那一份，兩個 backend 的輸入相同。
 - 狀態只有三種：`completed`（結束碼 0 而且有文字）、`not completed`（其他所有結果，包括沒有紀錄）、`not run`（`seat --skipped`）。它說的是呼叫有沒有完成，不是審得好不好；兩個 backend 都把 codex 的原文留在 `codex.md`，提示檔要求它以 `FINDING` 行或 `NO FINDINGS` 結尾；回「無法審查」而沒有這種行時，`severity not checked` 會擋下自動合併，不論引擎的陣列怎麼說。
+- 引擎用一筆 INFO finding 說這一席沒有結果，title 有兩種（#966，`scripts/lib/quotaseat.py`）：`cross-model pass incomplete` 是 `codex-call` 回報了失敗，原因在 body；`cross-model agent did not complete` 是驅動 `codex-call` 的 agent 自己沒跑完（出錯或被略過）。報告任何地方出現任一種，`verify-gate.py` 就回 `process_gaps`，`Round check:` 寫 `completed` 時也一樣。額度用完只用第一種；有第二種的報告，`only_quota_gap` 是 false，不留〈只差這一席的紀錄〉。
 
 ## 貼出前的檢查（#489、#537、#643）
 

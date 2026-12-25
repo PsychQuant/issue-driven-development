@@ -755,6 +755,15 @@ PAI_ENGINE="${PAI_DIR}/workflows/ensemble-workflow.js"
 
 **Codex（D3）**：包進 workflow 當 Bash agent，透過 **pai 的 `codex-call` HTTP wrapper**（#264 依賴化：`$PAI_CODEX_CALL`，由 args thread 絕對路徑進來；pai canonical 契約欄位 = `codexCallPath`，model/effort 由 `codexModel`/`codexEffort` args 傳入 codex-pro 治理值）—— 直打 chatgpt codex backend，**非** `codex exec` subprocess，故無 stdin/stdout pipe 互鎖 hang；`--max-time 600` 是硬 HTTP timeout（codex CLI 不一定守）。runtime 依賴從 `codex` CLI 換成 `swift` 在 PATH。codex-call 失敗（swift 缺 / HTTP 5xx / auth refresh / timeout）→ 回 fail-closed INFO finding「cross-model pass incomplete」不靜默丟（對應 spec「bounded lifetime」requirement）；**刻意不 fallback `codex exec`**（會重引 hang 路徑）。
 
+**跨模型那一席沒有結果時，引擎回傳的 INFO finding 有兩種 title（#966）**：
+
+| title | 意思 |
+|---|---|
+| `cross-model pass incomplete` | `codex-call` 回報了失敗，原因在 body |
+| `cross-model agent did not complete` | 驅動 `codex-call` 的 agent 自己沒跑完（出錯或被略過） |
+
+兩種都照原文 render 成一列，title 不改寫；gate 讀到任一種就當成降級，`/idd-all` 不自動 merge。`Round check:` 寫 `completed` 時也照列：agent 可能在 `codex-call` 交出回答之後才出錯。額度用完只用第一種（Step 2b）；第二種不是額度用完，不能照 #890 決定合併。
+
 **Interaction 軸（D5）**：workflow 跑背景 = 本質 unattended（no mid-run input），對齊 `idd-pr-hitl-modes` 的 interaction 軸——verify core 內零 user input，所有 gates/triage/verify-fix 在 core 前/後（skill 端）。
 
 **Findings normalization → master-report parity（3.1 — the cross-backend contract）**：兩 backend 回傳的**形式不同**（workflow = structured findings array，見 `references/idd-verify-findings-schema.json`；manual fan-out = 各 reviewer 的 prose findings 檔），但**下游真正消費的共同 contract 是 Step 4 master report 的 `### Findings（合併後）` 表格**。所以 workflow backend 完成後，skill 在 Step 3 把回傳的 `findings` array **render 成同一張表格**，每筆一列：
@@ -1435,7 +1444,7 @@ X / Y requirements addressed
 - `### 要求覆蓋率` 的 `X / Y requirements addressed` 一定要寫；判定 PASS 時 X 必須等於 Y（沒滿足的要求是 Blocking finding，不是 PASS），少了這一行 gate 判讀不出來。
 - Severity 是 CRITICAL、HIGH、P0 或 P1 的意見歸成 `Follow-up` 時，`/idd-all` 不會越過它自動 merge：嚴重的意見歸為範圍外，要由人同意（#392 verify r5 #4）。
 - `### Engine` 下恰好一行 `R / T reviewers completed`：T 是這一輪派出的 reviewer 數（每個 lens、Devil's Advocate、cross-model 各算一個），R 是交出結果的數，數字取自引擎回報的完成數，不是預設值。判定 PASS 的報告少了這一行，gate 讀不出來；R 小於 T 就是 verify 降級跑，`/idd-all` 不自動 merge（#392 verify r7）。
-- reviewer 沒交出結果、由 coordinator 代審時，照 Step 2.5 寫 `### Process Gaps`；報告裡任何地方出現 `Process Gaps` 這兩個字（不分大小寫），`/idd-all` 就不自動 merge（verify 降級跑，r5 #22）。沒有降級就不要寫這一節，也不要寫「Process Gaps：無」。
+- reviewer 沒交出結果、由 coordinator 代審時，照 Step 2.5 寫 `### Process Gaps`；報告裡任何地方出現 `Process Gaps`、`cross-model pass incomplete` 或 `cross-model agent did not complete`（後兩個是跨模型那一席沒有結果的 title，#966；都不分大小寫），`/idd-all` 就不自動 merge（verify 降級跑，r5 #22）。沒有降級就不要寫這一節，也不要寫「Process Gaps：無」。
 - 判定與分類只出現在判定行與 Findings 表。**其他行、標題、粗體標籤都不要以這些字開頭**：`PASS`、`FAIL`、`PASSED`、`FAILED`、`CONDITIONAL`、`Verdict:`（或「判定：」「結論：」）、`Blocking`、`In-scope fix`、`Follow-up`、`Rejected`、`Needs decision`（複數、前面加 emoji、包在斜體裡都一樣）；報告的標題（`## Verify: #N`）裡也不要寫 PASS 或 FAIL。gate 會把這種行讀成第二個判定或表格外的 finding，整份報告讀不出來（#392 verify r7）。句子中間提到這些字沒有關係，例如「第 1 輪的 2 項 Blocking 都已修」。
 - 有 `Severity` 欄的表一定要有 `Action` 欄（而且是最後一欄）；其他用途的表不要用 `Severity` 當欄名。
 - 判定 PASS 而 In-scope fix 只剩 LOW、INFO 或 P3 時，`/idd-all` 照樣 merge，並把那些列合成一張 follow-up issue（#392，2026-11-10 的決定）；Severity 欄寫了兩個嚴重度時，以較嚴重的那個為準。
