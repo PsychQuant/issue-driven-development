@@ -1252,11 +1252,15 @@ Merge / aggregate **之前**，驗證 ensemble 審的 snapshot 仍是出貨的 s
 
 ```bash
 # >>> freshness-gate
-# FROZEN_SHA 在 get_diff_and_issue 凍結 diff 時記錄；這裡從同一個來源再讀一次（Step 1 的表）
+# 換成這次的值，保留單引號：--commits、--since、uncommitted 都寫 local；FROZEN_SHA 是凍結 diff 時記的。從同一個來源再讀一次（Step 1 的表）
+INPUT_SOURCE='<pr|branch|local>'; FROZEN_SHA='<FROZEN_SHA>'
+stop() { echo "✗ Diff-freshness gate: $1 — nothing was compared, do not aggregate" >&2; exit 1; }
+case "$FROZEN_SHA" in ''|*[!0-9a-f]*) stop "FROZEN_SHA is not a commit: '$FROZEN_SHA'" ;; esac
 case "$INPUT_SOURCE" in
   pr) CURRENT_SHA=$(gh pr view "$PR" --repo "$GITHUB_REPO" --json headRefOid -q .headRefOid) ;;
   branch) CURRENT_SHA=$(git rev-parse --verify "$BRANCH^{commit}") ;;   # 不是 HEAD：checkout 的可能是別的 branch（#887）
-  *) CURRENT_SHA=$(git rev-parse HEAD) ;;
+  local) CURRENT_SHA=$(git rev-parse HEAD) ;;
+  *) stop "INPUT_SOURCE is '$INPUT_SOURCE', not pr, branch or local" ;;
 esac
 
 if [ "$CURRENT_SHA" != "$FROZEN_SHA" ]; then
