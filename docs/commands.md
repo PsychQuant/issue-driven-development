@@ -34,6 +34,8 @@
 
 > **Slash-syntax note**: in Claude Code the canonical invocation prefix is `/`, not `:` — `/ralph-loop` not `/ralph:loop`. The `:` form is shorthand for plugin namespace, not the command syntax.
 >
+> **Four commands are for typing (#457)**: `/idd-issue`, `/idd-all`, `/idd-list` and `/idd-close`. Every other `/idd-*` command of `issue-driven-dev` on this page is a skill that Claude runs (`user-invocable: false`): it is not in the `/` menu, and Claude Code does not run it when a message starts with it. Say what you want ("just diagnose #42"), or put the command with its flags in a sentence ("please run /idd-verify #42 --pr 99"). The syntax below is what Claude passes. The `/idd-route-*` commands belong to another plugin and are typed as before.
+>
 > **Native vs plugin autonomous loops**: `/goal` (condition-driven) and `/loop` (schedule-driven) are **Claude Code built-ins** and should be preferred over `ralph-loop` for new work. `ralph-loop` predates them; the IDD skills that previously documented `--loop` as a ralph-loop call now work equally well with `/goal` (e.g. `/goal idd-verify --pr 94 exits PASS`).
 
 ---
@@ -136,11 +138,11 @@
 | `Actionable now` | The gate passed | The next command for the issue's phase |
 | `Blocked (waiting on external)` | `### Blocking` has a bullet that is not a "none" placeholder (reason `blocking-nonempty`) | The first such bullet as written; no command |
 | `Parked (not routable now)` | The `parking-lot` label, a Complexity line with deferral wording such as `Simple when triggered`, or a Complexity line that does not start with a tier (reasons `parking-lot-label`, `complexity-deferral-marker`, `complexity-unparseable`) | The reason and the label name or the Complexity line as written; no command. `complexity-unparseable` adds a note to correct the Diagnosis |
-| `Needs diagnosis (N)` | No `### Complexity` section, which includes an issue with no Diagnosis at all (reason `complexity-missing`) | `→ /idd-diagnose #N` |
+| `Needs diagnosis (N)` | No `### Complexity` section, which includes an issue with no Diagnosis at all (reason `complexity-missing`) | `→ /idd-diagnose #N`; no command when the phase is `(no phase)` |
 
 An issue with more than one reason goes to the first group that fits, in the order Parked, Blocked, Needs diagnosis. The footer counts the groups (`X actionable, Y blocked`, then `, Z parked` and `, W undiagnosed` when they are not zero). A row whose gate could not be evaluated is marked `(gate error)`, and the other rows are still listed. Issues that are not open skip the gate. A diagnosed `meeting` issue is not judged on its Complexity line, only on the label and `### Blocking`.
 
-What a person does about each group: remove the `parking-lot` label (or apply it to park an issue) and diagnose again if the Complexity line carries the deferral; clear `### Blocking` through `/idd-update` once the blocker is gone; run `/idd-diagnose #N` for an issue that needs diagnosis. `/idd-list --parked` lists the issues that were set aside (the label, deferral wording, or a non-empty `### Blocking`) with each one's condition as written, for a person to read again; nothing brings them back automatically.
+What a person does about each group: remove the `parking-lot` label (or apply it to park an issue) and diagnose again if the Complexity line carries the deferral; say that the blocker of #N is gone, and Claude clears `### Blocking` through `idd-update`; ask for a diagnosis of an issue that needs one. An issue whose phase cannot be read is shown as `(no phase)`, without a suggested command, and the list does not change its body. `/idd-list --parked` lists the issues that were set aside (the label, deferral wording, or a non-empty `### Blocking`) with each one's condition as written, for a person to read again; nothing brings them back automatically.
 
 **When**: opening a session, deciding what to work on, finding issues stuck mid-phase.
 
@@ -303,7 +305,7 @@ What a person does about each group: remove the `parking-lot` label (or apply it
 | Complexity is `Simple` | Confirm "you really want the extra approval gate?" |
 | Complexity is `Spectra` | Warn "you should be in `/spectra-discuss`" + confirm or abort |
 
-**Actionability gate** (3.1.0+, #316): before the plan is drafted or posted, `/idd-plan` asks the shared gate ([`references/actionability-gate.md`](../plugins/issue-driven-dev/references/actionability-gate.md)). If the issue is not actionable, the run aborts with nothing posted and no Plan Mode: it prints the reason and the original text (the Complexity line, the label name, or the first `### Blocking` bullet), and gives no next command for a parked or blocked issue. A `Plan when triggered` line is parked, not `Plan`. The remedies are a person's: remove the `parking-lot` label or diagnose again, clear `### Blocking` through `/idd-update`, correct a Complexity line that does not start with a tier, or run `/idd-diagnose #N` when there is no Complexity yet. When the issue has no `### Complexity` section (or no Diagnosis at all), the run says that no diagnosis or Complexity verdict was found and that `/idd-diagnose #N` comes first.
+**Actionability gate** (3.1.0+, #316): before the plan is drafted or posted, `/idd-plan` asks the shared gate ([`references/actionability-gate.md`](../plugins/issue-driven-dev/references/actionability-gate.md)). If the issue is not actionable, the run aborts with nothing posted and no Plan Mode: it prints the reason and the original text (the Complexity line, the label name, or the first `### Blocking` bullet), and gives no next command for a parked or blocked issue. A `Plan when triggered` line is parked, not `Plan`. The remedies are a person's: remove the `parking-lot` label or diagnose again, say that the blocker is gone (Claude clears `### Blocking` through `idd-update`), correct a Complexity line that does not start with a tier, or run `/idd-diagnose #N` when there is no Complexity yet. When the issue has no `### Complexity` section (or no Diagnosis at all), the run says that no diagnosis or Complexity verdict was found and that `/idd-diagnose #N` comes first.
 
 **Workflow position**: between `/idd-diagnose` (Complexity = Plan) and `/idd-implement`. Skipped for Simple. Spectra changes go through `/spectra-*` instead.
 
@@ -417,7 +419,7 @@ What a person does about each group: remove the `parking-lot` label (or apply it
 | Reason | What is printed | What a person does |
 |---|---|---|
 | `parking-lot-label` or `complexity-deferral-marker` | The label name, or the Complexity line as written (`Simple when triggered`) | A legitimate parked state, not an error: remove the label, or diagnose again, when the issue should move |
-| `blocking-nonempty` | The first `### Blocking` bullet | Clear `### Blocking` through `/idd-update` once the blocker is gone |
+| `blocking-nonempty` | The first `### Blocking` bullet | Say that the blocker is gone; Claude clears `### Blocking` through `idd-update` |
 | `complexity-unparseable` | The Complexity line as written | Correct the Diagnosis |
 | `complexity-missing` | `missing-complexity` | Run `/idd-diagnose #N` |
 
@@ -511,7 +513,7 @@ In cluster mode the gate runs for each issue. A `meeting` issue is refused with 
 
 ### `/idd-update`
 
-**Goal**: Sync the `Current Status` block in the issue body to reflect actual phase (`unprocessed` / `diagnosed` / `planning` / `implemented` / `verified` / `closed`). Preserves the original `Problem` / `Type` / `Expected` / `Actual` body. Most other `idd-*` skills auto-call this; manual invocation is for re-sync after manual GH edits.
+**Goal**: Sync the `Current Status` block in the issue body to reflect actual phase (`unprocessed` / `diagnosed` / `planning` / `implemented` / `verified` / `closed`). Preserves the original `Problem` / `Type` / `Expected` / `Actual` body. Most other `idd-*` skills call this by themselves. After you edited the issue on GitHub by hand, say "sync the status of #N" and Claude calls it.
 
 **Syntax**: `/idd-update #N [#N ...]`
 
@@ -521,7 +523,7 @@ In cluster mode the gate runs for each issue. A `meeting` issue is refused with 
 |---|---|
 | `#N` (single or multi) | Batch = sequential sync; idempotent. |
 
-**Workflow position**: auto, end of each phase-changing skill. Manual when needed.
+**Workflow position**: auto, end of each phase-changing skill. You never have to run it.
 
 **Spec**: [`skills/idd-update/SKILL.md`](../plugins/issue-driven-dev/skills/idd-update/SKILL.md)
 

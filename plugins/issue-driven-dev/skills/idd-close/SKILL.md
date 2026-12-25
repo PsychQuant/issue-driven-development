@@ -441,7 +441,7 @@ else:
 
 **沒找到任何 checklist（legacy issue）**：
 
-顯示 warning `(no checklist detected — legacy issue pattern)`，**不阻擋**（向後相容），但建議使用者考慮先跑 `idd-update` 補 Current Status。
+顯示 warning `(no checklist detected — legacy issue pattern)`，**不阻擋**（向後相容）。Current Status 由 Step 6 補上，不用先同步。
 
 #### 清單寫下之後的修正輪（#817，只提示）
 
@@ -2035,15 +2035,16 @@ close 的**對偶操作**。適用情境：issue 已依正常流程結案（含�
 
 ### 3. 原 closing summary 怎麼處理？
 
-**不動**（append-only audit trail）。reopen 的標準三步：
+**不動**（append-only audit trail）。使用者說要重開並給了原因之後，由 Claude 跑這兩步，不叫使用者自己打：
 
 ```bash
 . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/cloud-gh.sh"   # #779: in a cloud session `gh` answers over REST; elsewhere this changes nothing
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/cloud-close-prep.sh" --repo <owner/repo> || exit 1   # silent outside a cloud session
 gh issue reopen <N> --repo <owner/repo>
 /idd-comment #<N> --type note --body "Reopen：<為何重啟，一句話 — 例：前次結案理由 X 已不成立 / 排程到期>"
-/idd-update #<N>   # phase 撥回 diagnosed 或 implemented（依上一問的接點）
 ```
+
+Current Status 不用另外同步：`idd-comment` 的 Step 6 自己會跑 `idd-update`。issue 已經重開，原 summary 不再算成 `closed`，phase 回到其他 comments 記的最後一個階段；從上一問的接點往下做時，那個 skill 結尾會再更新一次（#457）。
 
 原 summary 自然成為歷史層；要顯眼標記可選配 `/idd-edit comment:<summary-id> --prepend-note`（既有 mode）標「已於 <date> reopen，見後續」。
 

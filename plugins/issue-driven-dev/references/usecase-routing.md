@@ -4,6 +4,8 @@
 
 掃這張表先找到你的情境，再跳到對應的 SKILL / contract 文件看細節。
 
+> **哪些由人打、哪些用說的（#457）**：人在 `/` 選單裡只有四個命令：`/idd-issue`、`/idd-all`、`/idd-list`、`/idd-close`。表裡其他 `idd-*` 是 Claude 呼叫的 skill（`user-invocable: false`），人在訊息開頭打它的名字不會執行；說出要做的事就好（「#98 先診斷就好」「驗證 PR #123」），或把命令寫在句子裡（「幫我跑 idd-verify #98 --pr 123」），由 Claude 照表帶 flag 呼叫。
+
 ---
 
 ## Decision tree（先選 path，再選 mode）
@@ -59,7 +61,7 @@
 | **14** | 只想要 5-Claude team review（不跑 Codex）| `idd-verify #98 team` | `team`（engine 切換）| `skills/idd-verify/SKILL.md` |
 | **15** | 通用 code review（無對應 issue）| `idd-verify` | （無 issue 號碼）| `skills/idd-verify/SKILL.md` |
 | **16** | Bundle close — 一個 PR 在 main merge 後，要關 N 個 issues | `idd-close #98 #105 #107` | （cluster-PR mode 自動觸發；要求 PR 已 merged）| [batch-and-cluster.md](batch-and-cluster.md), [pr-flow.md](pr-flow.md) |
-| **17** | Issue body 過時，要把 N 條 comments 收斂到 Current Status | `idd-update #98` 或 batch `idd-update #34 #36 #38` | （無）| `skills/idd-update/SKILL.md` |
+| **17** | Issue body 過時，要把 N 條 comments 收斂到 Current Status | 平常不用做：每個改變 phase 的 skill 結尾自己同步。人自己在 GitHub 補了 comments 時，說「同步 #98 的現況」，由 Claude 呼叫 `idd-update #98`（或 batch `idd-update #34 #36 #38`）| （無）| `skills/idd-update/SKILL.md` |
 | **18** | 補一條決策 / 補述到既有 issue（不是 verify findings）| `idd-comment #98 --type decision --body '...'` | `--type` decision/note/question/correction/link/errata | `skills/idd-comment/SKILL.md` |
 | **19** | 既有內容有錯（打錯字、事實錯誤、被推翻的結論），而且是**你自己**（目前登入的 gh 使用者）寫的 comment 或開的 issue 正文 | `idd-edit comment:<id> --correct (--scope whole-comment \| --section '<heading>') --body-file <file>`；issue 正文：`idd-edit issue:<N> --correct --section '<heading>' --body-file <file>` | `--correct`（就地取代、舊版歸檔且 AI 讀不到；issue 正文只接受 `--section`；只改你自己的內容，沒有 `--override-user-content`；#351）| `skills/idd-edit/SKILL.md` |
 | **19b** | 既有內容有錯，但是**別人**寫的（含 OWNER 由你以外的人執行時、bot）——別人的話不就地改 | comment：`idd-comment #N --type errata --target-comment <id> --body '...'`（依作者分流：你自己的 → 委派 `idd-edit --correct`、不另貼；別人的 → 另貼 errata comment、原文不動）；issue 正文（不是你開的，或錯在不屬於任何標題的文字，如最後一條 `---` 之下）：`idd-comment #N --type correction --body '...'` | `--type errata` / `--type correction` | `skills/idd-comment/SKILL.md` |
@@ -75,7 +77,7 @@
 | **28** | 使用者回報以 **GitHub Discussion** 形式抵達（Q&A / Ideas），要納入 IDD intake | `idd-list --discussions`（surface actionable）→ 人判斷 → `idd-issue --from-discussion <url>`（seed + provenance + draft-and-confirm 回文）| `--discussions` / `--from-discussion` | [discussions-intake.md](discussions-intake.md) |
 | **29** | 「之前是不是處理過類似的問題？」— 建案前查重、找舊案考古、引用過往結案紀錄（v2.97.0+，#139）| `idd-find "<free-text query>"`（open+closed 全語料，GitHub relevance 排序 + phase / PR overlay；surfacing-only、read-only）| `--repo` / `--limit N`（filter flags 拒收 → 導流 `idd-list`）| [surfacing-primitives.md](surfacing-primitives.md) |
 | **30** | 「當時為什麼這樣決定？」「X 怎麼運作？」— 還原 decision rationale、查歷史脈絡、不想自己翻 issue（v2.99+，#72）| `idd-ask "<自然語言問題>"`（retrieval delegate idd-find backend → top-N 全文 → grounded 合成答案：claim 必附引用 + source priority + `### Referenced Issues`；surfacing-only、read-only、不觸發 diagnose）| `--repo` / `--limit N`（top-N 上限 10）| [surfacing-primitives.md](surfacing-primitives.md) |
-| **31** | **issue 已 closed 但事情還要做**（當時判定不用做、事後改變主意 — 合法回程）| `gh issue reopen #N` → `/idd-comment --type note` 記重啟理由 → `/idd-update` 撥回 phase → 依「當時為何關」從 diagnose（前提變了）或 implement（純延後）接 | （無 — 全為既有命令組合；判準表見 idd-close SKILL `## Reopen / resume path`）| `skills/idd-close/SKILL.md`（#278）|
+| **31** | **issue 已 closed 但事情還要做**（當時判定不用做、事後改變主意 — 合法回程）| 說「重開 #N，因為…」，由 Claude 跑：`gh issue reopen #N` → `idd-comment --type note` 記重啟理由（它自己同步 phase）→ 依「當時為何關」從 diagnose（前提變了）或 implement（純延後）接 | （無 — 全為既有命令組合；判準表見 idd-close SKILL `## Reopen / resume path`）| `skills/idd-close/SKILL.md`（#278）|
 | **32** | **需要外部事實 / 文獻 / 生態系調查**（diagnosis 品質依賴 repo 之外的事實；#277，v2.102.2+）| 手動跑 Claude **Deep Research** → `/idd-comment #N --type note` 回填（摘要 + 連結，不貼全文）→ 續 `idd-diagnose`。順序：**接在 diagnose 上**，非 plan 之後 | （無 — 非綁定；`idd-diagnose` 遇訊號會印 pointer）| `skills/idd-diagnose/SKILL.md`「外部事實蒐集」段；邊界表見下 |
 | **33** | 一次盤點發現好幾件事卡在同一個前提，要一個地方討論「哪些事一起決定」（#775）| `/idd-issue last`（剛才談的同一個主題）或 `/idd-issue last #N #M …`（指名的 issue）→ 一張 `type=meeting` 的討論 issue；已經有同一主題的就補一則留言 | `last` 是 `idd-issue` 的引數，不是新的 skill | [issue-last.md](issue-last.md) |
 
@@ -152,8 +154,8 @@
 
 ## 看到不知道走哪條時的 fallback
 
-1. 跑 `idd-list` 看 issue 在 IDD 裡的 phase（diagnosed / implementing / verified / closed）
-2. 跑 `idd-config which` 看 cwd 落在哪個 repo
+1. 跑 `/idd-list` 看 issue 在 IDD 裡的 phase（diagnosed / implementing / verified / closed）
+2. 問 Claude「現在的 IDD 設定指到哪個 repo」（由它跑 `idd-config which`）
 3. 找這張表第一欄關鍵字
 4. 都不對 → 開 issue 描述情境，貼到 [psychquant-claude-plugins](https://github.com/PsychQuant/psychquant-claude-plugins/issues)
 

@@ -1,5 +1,6 @@
 ---
 name: idd-reorganize
+user-invocable: false
 description: |
   當上游 artifact（issue framing / diagnosis / spec）被判定錯誤時，有意識地讓修正**向下傳播**：列出所有建立在它之上的下游產物，逐一裁定「仍然有效 / 需重做 / 作廢」，並留下 re-baseline 紀錄。
   Use when: 走到一半發現「前面就錯了」—— root cause 選錯、scope 切錯、spec 凍進錯誤假設、或多個 issue 糾纏需要重切，而且已建好的東西要作廢或重做、這次不跟著改。同一個 PR（direct-commit 時同一條 branch）跟著改的設計改變不用本 skill：就地寫回 Diagnosis；PR 合併後才擴大的範圍開新 issue（rules/issue-write-back.md，#424）。

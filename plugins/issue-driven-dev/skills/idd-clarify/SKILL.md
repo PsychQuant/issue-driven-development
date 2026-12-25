@@ -1,5 +1,6 @@
 ---
 name: idd-clarify
+user-invocable: false
 description: |
   Scan an existing GitHub issue body for terminology / ambiguity / missing-context gaps and annotate via surfacing-only `### Clarity Surface` block.
   Standalone primitive — also delegated by `idd-issue` Step 4.6, gated by `idd-diagnose` Step 0.5.

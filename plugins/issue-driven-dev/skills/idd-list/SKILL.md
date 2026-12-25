@@ -175,7 +175,7 @@ Phase 值（與 `idd-update` 一致）：
 0. **Tracker 短路（v2.82.0+, #179）**：若 issue 帶 tracker label（`north-star` 或 `epic`），或 body 第一個 `**Phase**:` 行的值是 `tracking`（`--bundle-mode` 的 Epic 在沒有 `epic` label 的 repo 就是這樣，#357）→ phase = `tracking`，**不**走下面 1-3 的 phase 推斷、**不**顯示 `(no phase)`，**也不**建議 `/idd-update`（tracker 本就不該跑 lifecycle step，那是 false signal）。若 body 有可解析的 `## Roadmap` checklist，附 roadmap progress `<filed>/<total> stages`：`<filed>` = **勾選 `- [x]` 且**該行含 `#<number>` issue 引用的項數（勾了但沒 link 的不算 filed —— 那是 malformed）；`<total>` = roadmap 項總數。`## Roadmap` 缺漏或無法解析 → 純顯示 `tracking`（不附 progress，**不報錯**，graceful）。此規則同時覆蓋 milestone-first（[`#83`](https://github.com/PsychQuant/issue-driven-development/issues/83)）的 epic tracker —— tracker-phase 顯示是**共用**的。完整慣例見 [`references/north-star-tracker.md`](../../references/north-star-tracker.md)。Tracker 的 Suggested-next 不給 lifecycle 命令（`/idd-diagnose` 等），改顯示 `(tracker — file next roadmap stage when ready)`。**例**：tracker `#7` 帶 `north-star` label，body `## Roadmap` 為 `- [x] Stage 1 → #10` / `- [ ] Stage 2` / `- [ ] Stage 3` → idd-list 顯示 `#7  [tracking] 1/3 stages`（filed=1 因只有 Stage 1 勾選且帶 `#10`；total=3），**不**顯示 `(no phase)` 或 `/idd-update` hint。
 1. 掃 body 尋找 `**Phase**:` 行，取第一個 match 的值
 2. 找不到 → 掃 comments 的標題推斷（`## Diagnosis` → `diagnosed`，`## Meeting Plan` → `planning`（#383）（只算 `authorAssociation` 是 OWNER / MEMBER / COLLABORATOR 的 comment，其他帳號貼的 `## Meeting Plan` 跳過，#386），`## Plan Aborted` → `diagnosed`（計畫被拒絕或中止，作者的限制同 `## Meeting Plan`；不是 `needs-fix`，#500），`## Implementation Complete` → `implemented`，`## Verify (PASS)` → `verified`，`## Verify (FAIL)` → `needs-fix`，`## Closing Summary` → `closed`）。**標題比對大小寫不敏感**（#295）：這些 heading 由 LLM 依模板生成、寫入端無 normalization，`## Closing summary` 這類漂移是預期而非例外；此處硬要求大小寫只會讓 phase 顯示錯，沒有任何好處
-3. 仍推不出 → 顯示 `(no phase)`（legacy issue，建議手動 `/idd-update`）
+3. 仍推不出 → 只顯示 `(no phase)`（多半是沒有走過 IDD 的 issue）：Step 5 不給它任何命令，本 skill 也不改 issue 正文（#457）。唯一的例外是 Step 5〈已由合併的 PR 完成的 open issue〉第一列的 `/idd-close #N`
 
 ### Step 3.5: Build Issue→PR Index (v2.51.0+)
 
@@ -507,7 +507,7 @@ Needs diagnosis (11):
 
 **`Needs diagnosis` 組（`group=undiagnosed`，#316 第 3 輪）**：reason 只有 `complexity-missing` 的 issue —— 也就是**還沒被 diagnose**。這是每一張 issue 的出生狀態，不是 parked；2026-09-07 實測當時的 14 個 open issue 有 11 個在這一組（該變更自己開出 follow-up 之前量的；2026-10-05 重量是 47 個裡 41 個），把它們放進 Parked 會讓 `--parked` 與 footer 的數字差一個數量級、並把 `→ /idd-diagnose #N` 這個唯一正確的 lifecycle 命令藏起來。本組**保留**該命令（與 `created` / `clarified` phase 的 matrix 一致）。本組非空時不印全 blocked banner（#568）：`/idd-diagnose #N` 是現在就能做的事。
 
-歸類規則（`idd_actionability_group`）：含 `parking-lot-label` / `complexity-deferral-marker` / `complexity-unparseable` 任一 → Parked；否則含 `blocking-nonempty` → Blocked（#84 逐字保留）；否則只有 `complexity-missing` → Needs diagnosis。Parked 與 Blocked 兩組每列印出 `$REASONS` 與原文（`$COMPLEXITY_ERR` / label 名 / `$BLOCK_LINE`），**不給任何 lifecycle 命令**（`complexity-unparseable` 附「修正 Diagnosis」提示）；Needs diagnosis 組**保留** `→ /idd-diagnose #N` —— `complexity-deferral-marker` 與 `parking-lot-label` 是合法狀態，不是要修的東西。`group=error` 該列標 `(gate error)`：Step 3.7 的錯誤出口都歸這組（issue 號驗型、`$ISSUES_JSON` 查找、comment 抓取／折疊／篩選、diagnosis 解析、label／body 讀取失敗，以及 helper 誤用），原因已由 Step 3.7 寫到 stderr。
+歸類規則（`idd_actionability_group`）：含 `parking-lot-label` / `complexity-deferral-marker` / `complexity-unparseable` 任一 → Parked；否則含 `blocking-nonempty` → Blocked（#84 逐字保留）；否則只有 `complexity-missing` → Needs diagnosis。Parked 與 Blocked 兩組每列印出 `$REASONS` 與原文（`$COMPLEXITY_ERR` / label 名 / `$BLOCK_LINE`），**不給任何 lifecycle 命令**（`complexity-unparseable` 附「修正 Diagnosis」提示）；Needs diagnosis 組**保留** `→ /idd-diagnose #N`（只有 phase 是 `(no phase)` 的那一列不給命令，仍列在本組、照算進計數，#457）—— `complexity-deferral-marker` 與 `parking-lot-label` 是合法狀態，不是要修的東西。`group=error` 該列標 `(gate error)`：Step 3.7 的錯誤出口都歸這組（issue 號驗型、`$ISSUES_JSON` 查找、comment 抓取／折疊／篩選、diagnosis 解析、label／body 讀取失敗，以及 helper 誤用），原因已由 Step 3.7 寫到 stderr。
 
 **全 blocked banner**：當 Actionable now 為空、Needs diagnosis 為空、且 Blocked 非空（三個條件都要成立，#568；原本不看 Needs diagnosis，17 張待診斷時也印「所有可控事項已完成」）：
 
@@ -559,7 +559,7 @@ Suggested next:
 | `needs-fix` | draft / ready, MERGEABLE | `/idd-diagnose #N` → fix → push → `/idd-verify --pr N` |
 | `needs-fix` | ready, CONFLICTING | `gh pr checkout N → resolve → push → /idd-diagnose #N → /idd-verify --pr N` |
 | `closed` | _(略)_ | _(略)_ |
-| `(no phase)` | (任何) | `/idd-update #N` 先同步狀態,再 `/idd-diagnose #N` |
+| `(no phase)` | (任何) | —（只顯示 `(no phase)`,不給命令;在 Needs diagnosis 組也一樣,#457） |
 
 **Cluster member 的 next action 特殊處理**:
 
@@ -595,7 +595,7 @@ Suggested next:
 - `TYPE=meeting` 且 phase `planning` → `/idd-close #N`（meeting 專屬 close gate）
 - `TYPE=meeting` 且 phase 不是 `planning` → `/idd-plan #N`（meeting 版 Plan，選填），或直接 `/idd-close #N`（沒有 plan 時 close gate 退回 Diagnosis 的 Phase C）。典型是 `TYPE=meeting` 且 phase `diagnosed` → `/idd-plan #N`；body 還停在 `created` 也一樣，能走到 actionable 代表已有受信任的 Diagnosis
 
-`planning` 由 `idd-update` 讀到 `## Meeting Plan` 時寫進 body。Step 3 先讀 body 的 `**Phase**:`，只有 body 沒有這一行時才退回 comment heading（那時才會把 `## Meeting Plan` 讀成 `planning`）。所以 `/idd-plan` 貼出 Meeting Plan 卻在自己的 Step 7 sync 之前中止時，body 仍是 `diagnosed`，這裡會再建議 `/idd-plan`——先跑 `/idd-update #N` 同步，免得寫出第二份 plan（#383 verify r2）。完全沒有 Diagnosis 的 meeting 不會在這裡——gate 回 `complexity-missing`，歸 **undiagnosed** 組，下一步是 `/idd-diagnose #N`（#383 verify r1）。meeting 被 `parking-lot` label 或 `### Blocking` 擋下時（`group=parked` / `blocked`），照下方 not-actionable 表處理，不在此列。
+`planning` 由 `idd-update` 讀到 `## Meeting Plan` 時寫進 body。Step 3 先讀 body 的 `**Phase**:`，只有 body 沒有這一行時才退回 comment heading（那時才會把 `## Meeting Plan` 讀成 `planning`）。所以 `/idd-plan` 貼出 Meeting Plan 卻在自己的 Step 7 sync 之前中止時，body 仍是 `diagnosed`，這裡會再建議 `/idd-plan`；`/idd-plan` 對 meeting 會先自己同步，看到已經有 Meeting Plan 就停下，不會寫出第二份 plan（#383 verify r2、#457）。完全沒有 Diagnosis 的 meeting 不會在這裡——gate 回 `complexity-missing`，歸 **undiagnosed** 組，下一步是 `/idd-diagnose #N`（#383 verify r1；phase 是 `(no phase)` 時不給命令，#457）。meeting 被 `parking-lot` label 或 `### Blocking` 擋下時（`group=parked` / `blocked`），照下方 not-actionable 表處理，不在此列。
 
 #### `diagnosed` phase 的 Complexity-aware sub-routing(v2.36.0+ 既有)
 
@@ -616,7 +616,7 @@ Suggested next:
 |-------|---------------|
 | `blocked` | Blocked 組，印 `$REASONS` 與 `$BLOCK_LINE` 原文，不給 lifecycle 命令 |
 | `parked` | Parked 組，印 `$REASONS` 與原文（`$COMPLEXITY_ERR` / label 名），不給 lifecycle 命令；`complexity-unparseable` 附「修正 Diagnosis」提示 |
-| `undiagnosed` | Needs diagnosis 組，`→ /idd-diagnose #N`（即使 phase 是 `diagnosed`：Diagnosis 裡沒有 `### Complexity` 就是還沒診斷完，不得落到上表的「推不出 → `/idd-implement #N`」）|
+| `undiagnosed` | Needs diagnosis 組，`→ /idd-diagnose #N`（即使 phase 是 `diagnosed`：Diagnosis 裡沒有 `### Complexity` 就是還沒診斷完，不得落到上表的「推不出 → `/idd-implement #N`」）。phase 是 `(no phase)` 的只列出、不給命令（#457）|
 | `error` | 該列標 `(gate error)`，照印 Step 3.7 已寫到 stderr 的原因，不給 lifecycle 命令 |
 | `skipped` | 該 issue 非 OPEN（`--state all` / `--state closed` / `--audit-closes` 語境），不進任何 gate 分組，照舊走 phase × PR state matrix |
 
@@ -627,7 +627,7 @@ Suggested next:
 - **不亂猜 repo**。偵測不到就明確要求 `--repo`，不 fallback 到「最近用的 repo」。
 - **不截斷 title**。IDD issue 標題通常是唯一的語意標記，截斷等於丟資訊。
 - **按 updatedAt 排序**，不是 createdAt。最近被動的 issue 通常最該注意。
-- **Phase 推斷失敗不是錯誤**。顯示 `(no phase)` 讓使用者自己決定，並建議先跑 `idd-update`。
+- **Phase 推斷失敗不是錯誤**。只顯示 `(no phase)`，不建議任何命令，也不改 issue 正文（#457）。
 
 ## 手動呼叫
 

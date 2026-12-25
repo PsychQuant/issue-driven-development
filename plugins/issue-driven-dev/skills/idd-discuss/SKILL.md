@@ -1,5 +1,6 @@
 ---
 name: idd-discuss
+user-invocable: false
 description: |
   將使用者指定的可見對話整理成 GitHub Discussion 草稿，經明確發布授權後建立或追加完整來源快照。
   Use when: 要保存討論脈絡、使用者決定或後續更正，供未來查詢；既有 issue 的短記錄用 idd-comment。

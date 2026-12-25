@@ -45,7 +45,7 @@ No stage beyond the one being started needs to exist. This is the defining diffe
 
 ## How `idd-list` shows a tracker
 
-`idd-list` recognizes a tracker by its label (`north-star`, or `epic`), or by a body whose first `**Phase**:` line says `tracking` (#357), and shows it as `[tracking]` — **not** `(no phase)` with a misleading "run `/idd-update`" hint. When the body has a parseable `## Roadmap`, it appends roadmap progress:
+`idd-list` recognizes a tracker by its label (`north-star`, or `epic`), or by a body whose first `**Phase**:` line says `tracking` (#357), and shows it as `[tracking]` — **not** `(no phase)`. When the body has a parseable `## Roadmap`, it appends roadmap progress:
 
 ```
 #7  [tracking] 1/3 stages   north-star: routing engine

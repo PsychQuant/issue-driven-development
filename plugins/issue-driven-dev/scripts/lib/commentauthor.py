@@ -15,7 +15,8 @@ A reader chooses whether case 2 applies to it (closed list; a reader that is not
   `spec-change.py plan` and `ic` called with `--authors writers-or-operator`
       (idd-implement and the spec contract for the plan, idd-verify for the Implementation Complete)   cases 1 and 2
   `spec-change.py ic` as the close gate calls it (idd-close Step 1.57)                      case 1
-  `meeting-deliverable.py` (the meeting gate of idd-close)                                  case 1
+  `meeting-deliverable.py` (the meeting gate of idd-close, and idd-plan's look for a
+      Meeting Plan that is there already)                                                   case 1
 
 The two close gates keep case 1: closing needs write access, so the account that closes is a writer and case 2
 would add nothing there, and a gate that guards a close is not widened without a need.
