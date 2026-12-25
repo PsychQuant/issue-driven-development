@@ -1153,7 +1153,7 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/ci-preflight.sh" --stage start --interaction
 
 #### Step 0.66: 跨模型那一席現在能不能用（#629）
 
-Step 0.7 的 `init` 動工前探測一次（`--codex-call`；雲端 session 與 `--in-chain` 的 sub-run 不帶，chain 自己探測過），印出一行 `cross-model probe: …`。額度用完時它記進 run-state，這次 run 之後就不會自動合併，後面的輪次那一席恢復了也一樣；只有維護者用 `--accept-report` 記下的決定能合併（#641）。每一輪 verify 派出之前 `idd-verify` 會自己再看一次。那一行說額度用完時照下面做，其餘一律繼續、不必提（封閉列舉）：
+Step 0.7 的 `init` 動工前探測一次（`--codex-call`；雲端 session 與 `--in-chain` 的 sub-run 不帶，chain 自己探測過），印出一行 `cross-model probe: …`。額度用完時它記進 run-state，這次 run 之後就不會自動合併，後面的輪次那一席恢復了也一樣；只有維護者用 `--accept-report` 記下的決定能合併（#641）。那一席在要合併的那一輪也沒跑時，他的決定要明講這一點（#890，[`references/close-stage-rerun.md`](../../references/close-stage-rerun.md)〈只差跨模型那一席〉）。每一輪 verify 派出之前 `idd-verify` 會自己再看一次。那一行說額度用完時照下面做，其餘一律繼續、不必提（封閉列舉）：
 
 | interaction | 動作 |
 |---|---|
@@ -2499,7 +2499,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" run --cwd "$CWD" --repo "
 echo "close-stage exit: $?"
 ```
 
-停在 CI 那一道時，JSON 的 `rerun` 說這個區塊能不能對同一個 commit 再跑，不必重新 verify（[`references/close-stage-rerun.md`](../../references/close-stage-rerun.md)，#517、#811）：`anytime`（check 還沒跑完、GitHub 沒有啟動 check（#888），或閘門自己跑不起來）等原因過去之後直接再跑同一個區塊；沒有啟動的 check 要先照 reason 的指令在 GitHub 上重跑，那是人的事，run 不自己重跑（要不要由 run 做還沒有決定）；`person`（這個 commit 沒過檢查）只在人說要再跑一次時，加上 `--retry yes` 跑（rest 的每一張都不這樣做；接手的 PR 再跑這個區塊也會停在同一處，不會重跑檢查，#940）。run 自己不重跑到通過：Phase 6 的 `Next:` 問人要不要。維護者決定合併一輪沒過的 verify 時（#641），做法與擱置哪幾條規則也在那份 reference，不要自己改 helper。
+停在 CI 那一道時，JSON 的 `rerun` 說這個區塊能不能對同一個 commit 再跑，不必重新 verify（[`references/close-stage-rerun.md`](../../references/close-stage-rerun.md)，#517、#811）：`anytime`（check 還沒跑完、GitHub 沒有啟動 check（#888），或閘門自己跑不起來）等原因過去之後直接再跑同一個區塊；沒有啟動的 check 要先照 reason 的指令在 GitHub 上重跑，那是人的事，run 不自己重跑（要不要由 run 做還沒有決定）；`person`（這個 commit 沒過檢查）只在人說要再跑一次時，加上 `--retry yes` 跑（rest 的每一張都不這樣做；接手的 PR 再跑這個區塊也會停在同一處，不會重跑檢查，#940）。run 自己不重跑到通過：Phase 6 的 `Next:` 問人要不要。維護者決定合併一輪沒過的 verify（#641），或只因為額度用完而少了跨模型那一席的一輪（#890）時，做法與擱置哪幾條規則也在那份 reference，不要自己改 helper，也不要改用手動 merge。
 
 helper 回 `merged` 時看 JSON 的 `closes`：`true` 才做 5c.2 的 `/idd-close` 與 5c.4 的刪 branch。`false` 時看 `claim`（r17 #8）：`unwritten` 表示 merge 確認了，但結案權沒有寫進結果檔（`result_file` 寫原因），沒有任何 session 拿著它：不呼叫 `/idd-close`、不刪 branch，Phase 6 的 `Stopped:` 寫「merged, but the claim of its close could not be written: run close-stage.py run here again (with the token of the rest run while it goes on, without one after it ended), then /idd-close #N」（#N 換成這一張的號碼），rest mode 第 5 步把這一行傳給 `record`。`other` 表示這個 merge 先前已經回答給另一個 session（拿著另一個 token 的那一個）。rest mode 先跑一次 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" settle-merge --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" --merged-branch "$MERGED_BRANCH" --rest-token "$TOKEN"`（#668）：這個 session 是以 `start --take-over` 接手的（人已確認原本的 session 停了）、issue 又還開著時，它把結案權轉過來、回 `closes` 為 `true`，就照 `true` 做 5c.2 到 5c.4；以 4 結束時結束這一次的呼叫。其餘照它的答案分，不都當成「由原本的 session 結案」：以 3 結束（`unsettled`，讀不到或中途被改）時不結案，`Stopped:` 寫「merged, but its close could not be taken over: 」加上它的 `reason`，以及「when #N is still open, run /idd-close #N」（PR 已經合併，人指名結案不需要結案權；rest run 結束後 token 失效，也不能再接）；`claim` 是 `unwritten` 時照上面 `unwritten` 那一句；`issue_state` 是 `CLOSED` 時 issue 已經結案，`Done:` 寫 merged、已結案，沒有 `Next:`。rest mode 第 5 步把 `Stopped:` 那一行傳給 `record`。只有指名 issue 的 run（沒有 token 可以接手）拿到 `other` 時，才由原本的 session 結案：這一張不呼叫 `/idd-close`、不刪 branch，清理的 `reset` 也不刪它要用的結果檔與 run 的紀錄，Phase 6 的 `Done:` 寫 merged，`Next:` 寫「那個 session 結束之後 #N 仍開著，就 `/idd-close #N`」。helper 以 3 結束、`status` 是 `merge-unconfirmed`（merge 可能已經發生、還沒確認）時，等 60 秒再跑一次這個區塊，只重跑一次（rest 的 direct-commit 以 `push_attempted` 是 `true` 停下時相同，見 `close-stage-rerun.md`〈push 的結果不明〉）；仍是 `merge-unconfirmed` 就到 Phase 6，`Stopped:` 寫它的 reason。這時結果檔與這一張的 run 紀錄都留著，清理的 `reset` 不刪它們；之後在那個資料夾裡不帶 token 跑一次 `close-stage.py run --cwd <資料夾> --repo <repo> --issue <N>`（rest run 已經 report 結束也行），它會向 GitHub 讀那個 PR，把它結清成 merged（再 `/idd-close`）或沒有 merge。`Stopped:` 那一行寫出這個指令。
 
@@ -2544,7 +2544,10 @@ fi
 CI ran more than once on the verified commit: list every attempt under '### Verification' — $(jq -c '{passed_on_attempt: .ci_attempt, earlier_failures: .ci_earlier_failures}' "$RESULT")"
 [ "$(jq -r 'has("merged_by_decision")' "$RESULT")" != true ] || CLOSE_ARGS="$CLOSE_ARGS
 
-The maintainer decided to merge a verify round that was not clean: say so under '### Verification', with the decision and the rules set aside — $(jq -c .merged_by_decision "$RESULT")"
+The maintainer decided to merge a verify round that the close stage does not merge by itself: say so under '### Verification', with the decision and the rules set aside — $(jq -c .merged_by_decision "$RESULT")"
+[ "$(jq -r '.merged_by_decision.without_cross_model // ""' "$RESULT")" = "" ] || CLOSE_ARGS="$CLOSE_ARGS
+
+No cross-model reviewer took part in that verify, because its quota was used up: write that as a line of its own under '### Verification'."
 printf '%s\n' "$CLOSE_ARGS"
 ```
 

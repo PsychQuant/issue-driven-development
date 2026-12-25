@@ -251,6 +251,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   When your config sets `exhaustive-all`, a `--review` run can take more rounds than before, since that mode has no
   round limit. Without a stop mode nothing changes, and a sub-run of `/idd-all-chain` still fixes Blocking findings
   only. The argument hint of `/idd-all` now names `--stop`. Change `idd-886-stop-mode-review-depth`.
+- **A maintainer can decide to merge a verify round that lacks only the cross-model seat, because its Codex quota was
+  used up (#890).** `close-stage.py run --accept-report` refused such a round whatever the person decided, so it was
+  merged by hand, past every other check. The decision now can say so: `idd-comment --approve-merge=<report>
+  --without-cross-model` writes a `Merge decision` line that ends in "without the cross-model seat (its quota was used
+  up)", and the close stage then sets aside that one gap and nothing else. That the quota was used up is not taken from
+  the report: `verify-round.py check` leaves a record in the state folder of the clone, for that text and that commit, and
+  only when no other reviewer is missing. On doubt there is none: after a round of the workflow engine, whose answer does
+  not say which seats completed; when the cross-model seat was sent at all; and when the report or a reviewer's text
+  reads as if the coordinator had stood in for a seat. An unattended run and a cloud session cannot decide it. The
+  result, the squash message and the closing summary say that no cross-model reviewer took part. A round verified before
+  this version has no such record. **Stricter than before, for every `--accept-report`**: the Decision comment has to be
+  by the account of a person that may write to the repository, or that the run uses; one by a GitHub App was accepted
+  until now. Change
+  `idd-890-merge-without-cross-model-seat`.
 
 ### Fixed
 

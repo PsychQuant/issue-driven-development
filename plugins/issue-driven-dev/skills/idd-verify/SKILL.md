@@ -704,7 +704,7 @@ PROBE_NOTE=" Probe dir: $VERIFY_DIR/probe — any test data or probe you make go
 # 派出任何 reviewer 之前先探測一次（#629）：這一輪有 Codex 席位時（engine team 與雲端不跑），用一次極短的請求、最多 30 秒。
 # 把印出的那一行告訴使用者。結束碼 0 或 11（分不清）→ 照常派出；10（額度用完）→ 照 references/verify-round.md〈額度用完時〉：
 # attended 沒帶 --accept-no-cross-model 就先問，unattended 沒帶就在這裡停下；接受的話 CODEX_ENABLED=false，seat 記 quota
-若 $CODEX_ENABLED: python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" probe --codex-call "$PAI_CODEX_CALL" --model "$CODEX_MODEL"
+若 $CODEX_ENABLED: python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" probe --dir "$VERIFY_DIR" --codex-call "$PAI_CODEX_CALL" --model "$CODEX_MODEL"
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" codex-prompt --dir "$VERIFY_DIR"
 若 $CODEX_ENABLED: CODEX_SEAT=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" codex-seat --dir "$VERIFY_DIR" --codex-call "$PAI_CODEX_CALL")
 否則: python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" seat --dir "$VERIFY_DIR" --skipped cloud   # 探測說額度用完時寫 quota；使用者同意這輪不含跨模型的其他情況寫 declined；engine team 寫 team
@@ -1179,7 +1179,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" save --dir "$VERIFY_DIR"
 
 > **雲端 session（#416）**：`CODEX_ENABLED=false` 時不執行本步，等待清單（`findings-presence` 迴圈）印出的 `MISSING  codex.md` 是正常的，`wait_for_codex` 直接標完成。報告的 `### Engine` 行寫 `Codex leg not run — cloud session (degraded: Claude-only)`，`R / T reviewers completed` 的 T 只算派出的 Claude reviewer，並在 `### Process Gaps` 寫一行 `- codex: Codex leg not run — cloud session (degraded: Claude-only)`（這一行讓 close stage 把報告當成降級跑的，日後在本機也不會只憑它自動 merge）。少了 Codex 本身不是 finding。這種 run 用 `verify-round.py seat --skipped cloud` 記下它沒有跑。
 
-> **額度用完、使用者接受這輪不含跨模型時（#629）**：不派 Codex，其餘照常。那一席仍算在 T、不算在 R（例如 `5 / 6 reviewers completed`），`### Process Gaps` 寫 `- codex: cross-model pass incomplete — its quota is used up`（探測那一行有重置時間就附上），seat 記 `--skipped quota`。
+> **額度用完、使用者接受這輪不含跨模型時（#629）**：不派 Codex，其餘照常。那一席仍算在 T、不算在 R（例如 `5 / 6 reviewers completed`），`### Process Gaps` 寫 `- codex: cross-model pass incomplete — its quota is used up`（探測那一行有重置時間就照抄接在後面：`; it resets at <時間>`），seat 記 `--skipped quota`。這一項照這個寫法、自成一項，報告別處不提 `Process Gaps`：只差這一席的報告，維護者之後可以決定合併（#890），`check` 會替它留下紀錄。reviewers 那一行後面不加任何字。workflow 引擎跑的一輪沒有紀錄：它回傳的陣列不說哪些席位完成了。`check` 印出 `quota seat not recorded` 時照它寫的原因看：是報告的寫法就改好 `master.md` 再跑一次 `check`；真的還有別的缺口（別的席位沒交、coordinator 代審）就照實留著，不為了留下紀錄而改寫。
 
 > **雲端 session 的安全漏洞（#778）**：彙整之後、貼報告之前，任何一列 finding 是安全漏洞時，先跑 `. "${CLAUDE_PLUGIN_ROOT}/scripts/lib/cloud-session.sh" && idd_cloud_hold_set security "#N: <一句不含漏洞細節的原因>"`，再交回 `/idd-all`。之後 `gh-egress.sh` 在這個 session 拒絕一切貼出（exit 17），Verify 報告也不貼；漏洞的內容只在對話裡告訴人。
 
