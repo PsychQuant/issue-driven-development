@@ -132,6 +132,7 @@ import mainworktree  # noqa: E402  where that file is when --cwd is a linked wor
 import rendered  # noqa: E402  GitHub's rendering of a body
 import reststate  # noqa: E402  what a run state is: read here and by the close stage
 import tracker  # noqa: E402  what makes an issue a tracker (#357): a label, or Phase: tracking in the body
+import workdirs  # noqa: E402  where a clone of an issue is when its place was given (#880)
 from reststate import STATE_NAME, STATE_TTL, STATE_VERSION  # noqa: E402
 import cloudsession  # noqa: E402  scripts/lib/cloudsession.py (#416)
 from ghread import (TEST, Stop, Unread, can_write, gh_json, gh_paginated, html_root, iso, issue_comments, issue_view,  # noqa: E402
@@ -1263,6 +1264,14 @@ def worked_on_here(cwd, top, where, n, p):
                           for folder in dict.fromkeys((top, main_of(top)[0])))):
         if os.path.lexists(place):
             return f"{what} is there: {place} — rest mode removes no directory"
+    try:
+        given = workdirs.given_places(cwd).get(n)   # one that `idd-clone.py create --dir` made (#880)
+    except workdirs.PlacesUnreadable as why:
+        return f"the record of the clones other sessions made could not be read, so it is not known whether another session works on #{n}: {one_line(why, 200)}"
+    if given:
+        return (f"a clone another session made for it is there: {one_line(given, 200)}" if os.path.lexists(given) else
+                f"a clone another session made for it was put at {one_line(given, 200)} and is not there now: it may have been moved, "
+                "with commits that are nowhere else (idd-clone.py create says how to take it back or forget it)")
     began = reststate.age(os.path.join(state_dir(cwd), f"idd-all-run-{n}.json"), now())
     if began is not None and began < STATE_TTL and not os.path.lexists(os.path.join(state_dir(cwd), f"idd-all-result-{n}.json")):
         return f"an /idd-all run of #{n} wrote its record in this working tree less than 24 hours ago and no result: it may be going on"

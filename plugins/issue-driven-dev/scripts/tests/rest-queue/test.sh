@@ -3158,6 +3158,11 @@ local-commit|5:diag=premise1||git -C "\$T" checkout -q -b idd/8-many; git -C "\$
 directory|5:diag=premise1||mkdir -p "\$(dir_of 5)"|a directory an earlier rest run left is there
 clone|5:diag=premise1||mkdir -p "\$T/.claude/worktrees/clone-5"|a clone another session made for it is there
 clone-of-the-main-tree|5:diag=premise1||git -C "\$T" worktree add -q -b other "\$S/second" 2> /dev/null; mkdir -p "\$T/.claude/worktrees/clone-5"; T="\$S/second"|a clone another session made for it is there
+clone-at-a-given-place|5:diag=premise1||given_clone 5|a clone another session made for it is there: /
+clone-at-a-given-place-linked|5:diag=premise1||given_clone 5; git -C "\$T" worktree add -q -b other "\$S/second" 2> /dev/null; T="\$S/second"|a clone another session made for it is there: /
+given-clone-away|5:diag=premise1||given_clone 5; rm -rf "\$S/given"|a clone another session made for it was put at /
+given-clones-unreadable|5:diag=premise1||printf '[' > "\$T/.git/idd-clone-places"|could not be read, so it is not known whether another session works on #5
+given-clone-of-another|5:diag=premise1||given_clone 9|-
 going-on|5:diag=premise1||mkdir -p "\$T/.claude/.idd/state"; echo '{}' > "\$T/.claude/.idd/state/idd-all-run-5.json"|it may be going on
 run-ended|5:diag=premise1||mkdir -p "\$T/.claude/.idd/state"; echo '{}' > "\$T/.claude/.idd/state/idd-all-run-5.json"; echo '{}' > "\$T/.claude/.idd/state/idd-all-result-5.json"|-
 bot-asks-for-changes|5:diag=premise1||bot_review CHANGES_REQUESTED|PR #77 has a review by rev that asks for changes
