@@ -95,7 +95,7 @@ code:
 ---
 ### Requirement: idd-all multi-issue batch mode (conflict-class-ordered, sequential)
 
-`idd-all` SHALL accept two or more distinct issue references and process them as a conflict-class-ordered **sequential** backlog drain. It SHALL read each issue's `### Conflict Class` (defaulting absent/unparseable to `D_diagnose_first`, surfaced), order the sequence by the discipline (`E_verified_close` and re-bucketed `D_diagnose_first` items first, `B_resource_serialize`/`C_shared_module_coord` issues touching the same named resource adjacent, same-file issues grouped, `A_parallel_safe` order unconstrained), and run each issue through the normal `idd-all` pipeline one at a time. Giving an `A_parallel_safe` issue a folder of its own is optional, so that the resulting branches can be advanced in parallel by hand later; the text SHALL name a standalone clone from `scripts/idd-clone.py create` for it and SHALL NOT offer a git linked worktree from `idd-worktree.sh`, where the spec preflight stops. Each issue SHALL end where a single-issue run of the same type ends: a non-meeting issue whose verify gate reports `clean` is merged and closed per the `idd-pr-hitl-modes` requirement "Clean verify leads to merge and close"; a non-meeting issue that stops at a guardrail stays at verified; a `type=meeting` issue stops at diagnosed or planning, runs no verify, and opens no PR. In PR mode, after each issue ends (merged or not), `idd-all` SHALL check out the default branch and fast-forward it to origin's before starting the next issue, and SHALL stop the batch and report if that fails. Neither step SHALL write over a file git ignores (#587), and neither runs when the issue was worked on in a clone of its own (#842). In direct-commit mode `idd-all` SHALL NOT switch branches between issues: every issue stays on the branch the user started on.
+`idd-all` SHALL accept two or more distinct issue references and process them as a conflict-class-ordered **sequential** backlog drain. It SHALL read each issue's `### Conflict Class` (defaulting absent/unparseable to `D_diagnose_first`, surfaced), order the sequence by the discipline (`E_verified_close` and re-bucketed `D_diagnose_first` items first, `B_resource_serialize`/`C_shared_module_coord` issues touching the same named resource adjacent, same-file issues grouped, `A_parallel_safe` order unconstrained), and run each issue through the normal `idd-all` pipeline one at a time. Before the first issue starts it SHALL do what the requirement "Issues started together that name the same files are suggested as one cluster PR" says; an issue that an attended user moved to a cluster PR there is not run in the batch. Giving an `A_parallel_safe` issue a folder of its own is optional, so that the resulting branches can be advanced in parallel by hand later; the text SHALL name a standalone clone from `scripts/idd-clone.py create` for it and SHALL NOT offer a git linked worktree from `idd-worktree.sh`, where the spec preflight stops. Each issue SHALL end where a single-issue run of the same type ends: a non-meeting issue whose verify gate reports `clean` is merged and closed per the `idd-pr-hitl-modes` requirement "Clean verify leads to merge and close"; a non-meeting issue that stops at a guardrail stays at verified; a `type=meeting` issue stops at diagnosed or planning, runs no verify, and opens no PR. In PR mode, after each issue ends (merged or not), `idd-all` SHALL check out the default branch and fast-forward it to origin's before starting the next issue, and SHALL stop the batch and report if that fails. Neither step SHALL write over a file git ignores (#587), and neither runs when the issue was worked on in a clone of its own (#842). In direct-commit mode `idd-all` SHALL NOT switch branches between issues: every issue stays on the branch the user started on.
 
 #### Scenario: a mixed backlog is drained in conflict-class order
 
@@ -156,3 +156,59 @@ code:
   - plugins/issue-driven-dev/skills/idd-all/SKILL.md
   - plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md
 -->
+
+---
+### Requirement: Issues started together that name the same files are suggested as one cluster PR
+
+When several issues are started together, `/idd-all #A #B` and `idd-implement #A #B` SHALL run `scripts/issue-overlap.py` with all their numbers before work on any of them starts. The program SHALL read the newest Diagnosis by a trusted author of each issue, take the files named under `### Impact` and the class under `### Conflict Class`, and print the issues that name the same file as one group (a chain of shared files is one group) with every shared file, the issues that name it, and the command `idd-implement #A #B --pr`.
+
+It SHALL only read. It SHALL say which issue was not compared and why: no Diagnosis by a trusted author, comments that could not be read, no `### Impact`, no file named, or class `E_verified_close`. A class that is absent or not one of the five SHALL count as `D_diagnose_first` and be marked. A shortened path SHALL count as a tracked file of the clone only when exactly one fits; a name that several files fit, a pattern, and a bare name that no file has SHALL be printed as not used. A path that no tracked file fits stands for a file still to be added. `CHANGELOG`, `README`, `plugin.json` and `marketplace.json` in any folder SHALL NOT make a group. Text of an issue SHALL appear only between backticks on an indented line, without control characters.
+
+In `/idd-all` an attended run SHALL ask for each group whether its issues are run one at a time as they are or become one cluster PR; a group for which the user chose the cluster PR is left out of the batch and its command is listed when the batch ends. An unattended run SHALL report the groups, SHALL NOT change grouping or order, and SHALL go on. `idd-implement` SHALL print the result and go on with the list it was given, which it always makes one cluster PR. A program that did not answer SHALL be reported and SHALL NOT stop the run. Neither skill SHALL look for other open pull requests that change the same files, and a single issue, rest mode and `--in-chain` SHALL NOT ask.
+
+#### Scenario: Two of three issues name the same file
+
+- **GIVEN** three issues whose Diagnoses name files under `### Impact`
+- **WHEN** `scripts/issue-overlap.py` is asked about them
+- **THEN** the two that name the same file are one group with that file and the command, and the third is in no group
+
+##### Example: the batch of three
+
+| Issue | `### Impact` names | Result |
+| --- | --- | --- |
+| #1 | `p/skills/all/SKILL.md`, `p/scripts/route.py`, `p/CHANGELOG.md` | `overlap: #1 #2 -> idd-implement #1 #2 --pr` |
+| #2 | `skills/all/SKILL.md:120-131`, `CHANGELOG.md` | the same group, `shared: p/skills/all/SKILL.md (#1 #2)` |
+| #3 | `scripts/gate.sh`, `CHANGELOG.md` | no group |
+
+#### Scenario: A Diagnosis that cannot be compared
+
+- **WHEN** some of the issues have no Diagnosis that can be compared
+- **THEN** each of them is named with its reason, the others are compared, and the exit code is 0
+
+##### Example: what is said of each
+
+| Issue | Printed |
+| --- | --- |
+| no `### Conflict Class` | compared, `class=D_diagnose_first (not given)` |
+| a class that is none of the five | compared, `class=D_diagnose_first (not given: none of the five classes)` |
+| `### Impact` without a file | `not compared: its Diagnosis names no file that can be compared` |
+| no `### Impact` | `not compared: its Diagnosis has no ### Impact section` |
+| class `E_verified_close` | `not compared: class E_verified_close: nothing left to implement` |
+| a Diagnosis by an account that cannot write | `not compared: no Diagnosis by a trusted author (1 by others not read)` |
+| comments that could not be read | `not compared: could not read the comments of #N: …` |
+
+#### Scenario: An unattended batch only reports
+
+- **GIVEN** `/idd-all #1 #2 #3` runs unattended and #1 and #2 name the same file
+- **WHEN** the batch starts
+- **THEN** the group is reported, each issue is run with a pull request of its own, and the group and its command are listed again when the batch ends
+
+No executable check: what the skill does with the answer is prose the model follows; the `issue-overlap` suite runs the block that asks.
+
+#### Scenario: The user moves a group to a cluster PR
+
+- **GIVEN** the same batch in an attended run
+- **WHEN** the user chooses the cluster PR for the group of #1 and #2
+- **THEN** only #3 is run in this batch, and `idd-implement #1 #2 --pr` is listed when it ends
+
+No executable check: the same as above.
