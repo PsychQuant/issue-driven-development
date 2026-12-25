@@ -37,6 +37,10 @@ ask "$I/src" path; is "b1 another repository inside it, without a configuration:
 assert_output_grep "b2 ...and stderr names the one that was not used" "the IDD configuration in $U is not this repository" "$W/err"
 ask "$I/src" repo; is "b3 ...its own origin is the target" "0|inner-owner/inner"
 ask "$I/src" repo --configured; is "b4 ...which no configuration names" "1|"
+# spec-example: idd-config-lookup / where the target comes from
+ask "$U/docs" repo --source; is "s1 --source: the file that names it" "0|outer/$C"
+ask "$I/src" repo --source; is "s2 ...or the origin" "0|origin"
+ask "$I/src" repo --configured --source; is "s3 ...with --configured only a file" "1|"
 conf "$I" '{"ci":{"mode":"remote"}}'
 ask "$I/src" path; is "b5 a configuration without github_repo is still the one in effect" "0|outer/tools/inner/$C"
 ask "$I/src" repo; is "b6 ...and the target is the origin, not the outer repository" "0|inner-owner/inner"
@@ -48,6 +52,9 @@ rm -rf "$I/.claude"; md "$I" 'github_repo: md-owner/md'
 ask "$I/src" path; is "b9 the legacy .md is no JSON file to hand on" "1|"
 assert_output_grep "b10 ...stderr says so" "issue-driven-dev.local.md" "$W/err"
 ask "$I/src" repo; is "b11 ...its github_repo is the target" "0|md-owner/md"
+ask "$I/src" repo --source; is "s4 ...and --source names the .md" "0|outer/tools/inner/.claude/issue-driven-dev.local.md"
+conf "$I" '{"pr_policy":"always"}'; ask "$I/src" repo --source; is "s5 ...also beside a JSON file that names no repository" "0|outer/tools/inner/.claude/issue-driven-dev.local.md"
+rm -rf "$I/.claude/.idd"
 
 T="$U/.claude/worktrees/wt"; mkdir -p "$U/.claude/worktrees"; repo "$T" "git@github.com:Outer-Owner/Outer.git"
 ask "$T" path; is "c1 another clone of the same repository below it: the configuration holds" "0|outer/$C"
@@ -79,7 +86,7 @@ ask "$U/tools/inner" path; is "e5 ...which does not reach a clone that is no sub
 
 N="$W/none"; repo "$N" ""
 ask "$N" repo; is "f1 no configuration and no origin: none" "1|"
-for bad in "" "where" "path --cwd" "path --cwd $W/missing" "path extra" "path --configured"; do
+for bad in "" "where" "path --cwd" "path --cwd $W/missing" "path extra" "path --configured" "path --source"; do
   # shellcheck disable=SC2086
   ask "$W" $bad; is "f2 wrong call [$bad]: exit 2" "2|"
 done

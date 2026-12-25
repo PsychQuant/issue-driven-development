@@ -221,6 +221,9 @@ def not_configured(root, asked):
         if os.path.lexists(os.path.join(root, *CONFIG_PARTS)):
             said.append(f'the old config file {old} holds ci.command, and this gate does not read that file; '
                         'copy its ci object into .claude/.idd/local.json by hand')
+        elif git(root, 'ls-files', '--error-unmatch', '--', old).returncode == 0:   # the tool leaves a tracked file (#960)
+            said.append(f'the old config file {old} holds ci.command, and this gate does not read that file; git tracks it, '
+                        'so copy the whole file to .claude/.idd/local.json by hand and keep that copy out of git')
         else:
             tool = os.path.join(SELF_DIR, 'migrate-idd-config.sh') if SELF_DIR else 'scripts/migrate-idd-config.sh'
             said.append(f'the old config file {old} holds ci.command, and this gate does not read that file; '

@@ -71,11 +71,14 @@ CONFIG_PATH=$(bash "$FIND" path); RC=$?
 [ "$RC" -le 1 ] || exit "$RC"      # 2、3：查不出來，原因在 stderr
 TARGET=$(bash "$FIND" repo); RC=$?
 [ "$RC" -le 1 ] || exit "$RC"
+SOURCE=$(bash "$FIND" repo --source 2>/dev/null)     # target 從哪裡來：設定檔的路徑，或 origin
 echo "config=${CONFIG_PATH:-none}"
 echo "target=${TARGET:-none}"
+echo "source=${SOURCE:-none}"
 ```
 
-- `config=none` 而 `target` 有值：沒有設定檔，target 取自 `origin`（stderr 那一行 `ℹ` 會說）。這不是錯誤，照樣把 target 印給使用者。
+- `config` 是生效的 JSON 設定檔。`source` 是 target 的來源，把它一起告訴使用者：JSON 設定檔的路徑、舊的 `.claude/issue-driven-dev.local.md`（只有它的 `github_repo` 會被讀），或 `origin`。
+- `config=none` 而 `target` 有值：沒有 JSON 設定檔，target 取自 `source` 那一個。這不是錯誤，照樣把 target 印給使用者。
 - 結束碼 2、3：把 stderr 的原因轉告使用者，停下，不猜 target。
 
 ## Subcommand 規格
@@ -94,7 +97,7 @@ echo "target=${TARGET:-none}"
 ```
 TaskCreate(name="show_walk_config", description="跑〈設定檔與 target〉的區塊（新路徑 .claude/.idd/local.json 優先,legacy 次之,#195）")
 TaskCreate(name="show_resolve_target", description="若有 candidates/groups，跑 path-class predicate 解析 tentative target")
-TaskCreate(name="show_print", description="輸出 config path / github_repo / tracking_upstream / candidates / groups / resolved")
+TaskCreate(name="show_print", description="輸出 config path / target 的來源 / github_repo / tracking_upstream / candidates / groups / resolved")
 ```
 
 #### Output 範例
@@ -125,6 +128,14 @@ Resolved for current cwd: kiki830621/collaboration_guo_analysis (origin remote)
 Run `/idd-config init` to create one when the target is another repository or you need other settings.
 ```
 
+只有舊的 `.md` 時（`config=none`，`source` 是那個 `.md`）：
+
+```
+=== IDD Config (cwd: ...) ===
+Config file:    /Users/che/.../.claude/issue-driven-dev.local.md (legacy MD: only github_repo is read)
+Resolved for current cwd: kiki830621/collaboration_guo_analysis (legacy MD)
+```
+
 ### `init`
 
 互動式建立 `.claude/issue-driven-dev.local.json`。等同抽出 `idd-issue` Step 0.5.E (fork-aware detection)。
@@ -152,8 +163,10 @@ TaskCreate(name="init_show_result", description="show 一次驗收")
 ```bash
 . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/cloud-gh.sh"      # 雲端 session 裡 gh repo view 改走 REST（#960）；本機不變
 ORIGIN=''                                              # 沒有 remote、使用者給了 owner/repo 時填在這裡
-[ -n "$ORIGIN" ] || ORIGIN=$(git remote get-url origin 2>/dev/null | sed -E 's#(\.git)?$##; s#.*[:/]([^/]+/[^/]+)$#\1#')
+[ -n "$ORIGIN" ] || ORIGIN=$(git remote get-url origin 2>/dev/null | sed -E 's#/+$##; s#\.git$##; s#.*[:/]([^/]+/[^/]+)$#\1#')
 [ -n "$ORIGIN" ] || { echo "No git remote found at $PWD."; exit 1; }
+# 不是單純的 OWNER/REPO 就停，也不印它：remote 的網址裡可能有憑證（#960）
+[[ "$ORIGIN" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9._-]+$ ]] || { echo "Init stopped: 讀不出 OWNER/REPO（origin 的網址不印，裡面可能有憑證）。沒有寫任何檔案"; exit 1; }
 
 REPO_JSON=$(gh repo view "$ORIGIN" --json isFork,parent,viewerPermission 2>/dev/null)
 if [ -z "$REPO_JSON" ] && idd_is_cloud_session; then   # 查不到就說查不到，不當成別人的 repo（#960）
@@ -184,7 +197,7 @@ fi
 echo "ORIGIN=$ORIGIN IS_FORK=$IS_FORK UPSTREAM=$UPSTREAM IS_THIRD_PARTY=$IS_THIRD_PARTY"
 ```
 
-- 印 `Init stopped:`：把那一行與 stderr 的原因轉告使用者，**停下**。不問 target，不跑下面任何一個區塊。
+- 印 `Init stopped:`：把那一行與 stderr 的原因轉告使用者，**停下**。不問 target，不跑下面任何一個區塊。說的是「讀不出 OWNER/REPO」時，使用者可以自己給 `owner/repo`，填進 `ORIGIN=''` 再跑一次；不要把 origin 的網址印出來。
 - 印 `No git remote found`：用 AskUserQuestion 問 `Manually specify owner/repo?`（`Enter owner/repo`／`Cancel`）。使用者給了就填進 `ORIGIN=''` 再跑一次。
 
 **2. 決定 target**，用上一步印出的值：
@@ -249,7 +262,9 @@ else
   echo "write=yes"
   echo "設定檔要 commit 並 push 才會帶到下一個 container；idd-config 不替你 commit。"
   echo "要 commit 的話，寫完先把它移到舊路徑：mv .claude/.idd/local.json .claude/issue-driven-dev.local.json。新路徑的檔案進了 git，idd-ci-gate.sh 會以結束碼 4 停下，/idd-all 也跟著停；舊路徑照樣讀得到。"
-  echo "不要 commit 的欄位：ci（只從沒有進 git 的 .claude/.idd/local.json 讀）、collaborators[].email（個資）。"
+  echo "commit 之前跑 git check-ignore .claude/issue-driven-dev.local.json：印出這個路徑就是被忽略了，git add 不會加它，先拿掉那條規則（加 -v 會說是哪一條）。"
+  echo "不要 commit 的欄位：ci、verify_forbidden、project_tests.test_command（只從沒有進 git 的 .claude/.idd/local.json 讀；後兩個寫在 commit 的檔案裡，/idd-verify 與跑測試都會停下）、collaborators[].email（個資）。"
+  [ -z "$TRACKING_UPSTREAM" ] || echo "這是 fork：設定檔只 commit 在你自己的 fork，不要放進會送到上游的 branch（那些 branch 從上游的預設 branch 開）。"
 fi
 ```
 
@@ -281,6 +296,8 @@ EOF
 1. config 寫到**新路徑** `.claude/.idd/local.json`，含 `"pr_policy": "never"`：
 
 ```bash
+TARGET='<OWNER/REPO>'                                  # 第 2 步選的 target
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" repo="$TARGET" || exit 1
 mkdir -p .claude/.idd
 cat > .claude/.idd/local.json <<EOF
 {
@@ -363,11 +380,19 @@ TaskCreate(name="validate_report", description="輸出 PASS / list of issues")
 
 ```bash
 . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/cloud-gh.sh"      # 雲端 session 裡 gh repo view 改走 REST（#960）；本機不變
-CONFIG_PATH=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/find-idd-config.sh" path); RC=$?
-[ "$RC" != 1 ] || echo "config=none"                   # 沒有設定檔：沒有東西可以檢查
-[ "$RC" = 0 ] || exit "$RC"
-REPOS=$(jq -r '[.github_repo, .tracking_upstream, (.candidates[]?.github_repo?), (.groups[]?.repos[]?.github_repo?)]
-  | map(strings | select(test("^[A-Za-z0-9_.][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+$"))) | unique | .[]' "$CONFIG_PATH") || exit 1
+FIND="${CLAUDE_PLUGIN_ROOT}/scripts/find-idd-config.sh"
+CONFIG_PATH=$(bash "$FIND" path); RC=$?
+[ "$RC" -le 1 ] || exit "$RC"
+if [ "$RC" = 0 ]; then
+  REPOS=$(jq -r '[.github_repo, .tracking_upstream, (.candidates[]?.github_repo?), (.groups[]?.repos[]?.github_repo?)]
+    | map(strings | select(test("^[A-Za-z0-9_.][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+$"))) | unique | .[]' "$CONFIG_PATH") || exit 1
+else                                                   # 沒有 JSON：只剩舊的 .md，或什麼都沒有
+  REPOS=$(bash "$FIND" repo --configured); RC=$?
+  [ "$RC" != 1 ] || echo "config=none"                 # 沒有設定檔：沒有東西可以檢查
+  [ "$RC" = 0 ] || exit "$RC"
+  echo "config=$(bash "$FIND" repo --configured --source 2>/dev/null)（舊的 .md，只有 github_repo 會被讀）"
+  REPOS=$(printf '%s\n' "$REPOS" | grep -E '^[A-Za-z0-9_.][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+$')
+fi
 printf '%s\n' "$REPOS" | while IFS= read -r R; do
   [ -n "$R" ] || continue
   if WHY=$(gh repo view "$R" --json nameWithOwner 2>&1 > /dev/null < /dev/null); then
@@ -405,7 +430,7 @@ dry-run target resolution at current cwd — 顯示「如果現在跑 `/idd-issu
 #### Steps
 
 ```
-TaskCreate(name="which_load_config", description="跑〈設定檔與 target〉的區塊；沒有設定檔時 target 就是它印的 origin")
+TaskCreate(name="which_load_config", description="跑〈設定檔與 target〉的區塊；沒有 JSON 設定檔時 target 與來源照它印的")
 TaskCreate(name="which_phase05", description="跑 path-class predicates → tentative_default")
 TaskCreate(name="which_phase25", description="若有 --title/--labels → 跑 content predicates → final match")
 TaskCreate(name="which_print", description="顯示 step-by-step resolution trace")
@@ -438,7 +463,7 @@ Final (if user accepts switch): PsychQuant/psychquant-claude-plugins
 - **不開 issue**：不論 subcommand 都不呼叫 `gh issue create`
 - **不改 GitHub state**：純 local config 操作（`gh repo view` 只是 read 驗證）
 - **不寫 `~/.claude/`**：global config 在 config-protocol 還沒設計好，先不做
-- **不替你 commit `.claude/issue-driven-dev.local.json`**：那是 user 的 local 決定，且該檔通常 gitignored
+- **不替你 commit 設定檔**：要不要進 git 由 user 決定。通常不進 git；只有要帶到下一個雲端 container 時，才 commit `.claude/issue-driven-dev.local.json`（`init` 第 3 步，#960）
 
 ## 與其他 IDD skills 的關係
 

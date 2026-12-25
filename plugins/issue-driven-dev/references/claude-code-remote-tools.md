@@ -171,13 +171,17 @@ time out, so run it in a session you attend. What differs is this:
 
 - **`init` does not guess.** Its detection reads fork, parent and permission over REST through `cloud-gh.sh`. When the
   repository cannot be read, or GitHub names no permission, it prints `Init stopped: …` and writes nothing. Locally the same
-  case still counts as someone else's repository (#192).
+  case still counts as someone else's repository (#192). In both places it stops when the URL of `origin` does not read as
+  `OWNER/REPO`, and does not print that URL: it can hold a credential.
 - **`init` says first whether the configuration stays.** A file that is not in git is lost with the container. When the
   target is `origin`, no configuration is in effect and there is nothing else to set, it makes no file: without one IDD takes
   `origin`. Otherwise it writes `.claude/.idd/local.json` as anywhere, and says what to do to keep it. A commit of that path
   makes `idd-ci-gate.sh` exit 4, so the file to commit is the old path, `.claude/issue-driven-dev.local.json`, which is still
-  read. `ci` and `collaborators[].email` do not belong in a committed file, and the configuration for someone else's
-  repository stays in the container. The skill commits nothing.
+  read; git tracks it then, so nothing offers to migrate it. A rule may ignore that path: `git check-ignore` tells before the
+  commit. `ci`, `verify_forbidden`, `project_tests.test_command` (all three are read only from the untracked new path, and
+  with one of the last two in the committed file a verify round or the project's tests stop) and `collaborators[].email` do
+  not belong in it. In a fork, keep the file off branches that go upstream. The configuration for someone else's repository
+  stays in the container. The skill commits nothing.
 - **`validate` tells "not there" from "not attached".** A repository that is not attached gets
   `ℹ OWNER/REPO：這個雲端 session 看不到，沒有檢查`, which is neither a warning nor a failure. The proxy gives the same answer for
   a name that does not exist.

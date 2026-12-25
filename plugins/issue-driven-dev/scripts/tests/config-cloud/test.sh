@@ -4,7 +4,7 @@
 #   detect    the first block of `init`: fork, upstream and write access, in a cloud session and locally; it stops when
 #             GitHub did not say
 #   keep      the block before `init` writes: is a file needed, and what is said about keeping it
-#   write     the block that writes the file: the same bytes as before #960
+#   write     the two blocks that write the file: the same bytes as before #960
 #   lookup    the block of `show` and `which`, with an origin at the git proxy of the session
 #   validate  the block that looks each repository up
 #   text      every block of the skill that calls porcelain sources the layer
@@ -100,6 +100,30 @@ a repository the person cannot write to|else/where|false||true
 ROWS
 clone c "http://local_proxy@127.0.0.1:41729/git/org/team"; run cloud "$W/c"
 assert_eq "cloud, the origin is the git proxy" "0|ORIGIN=org/team IS_FORK=false UPSTREAM= IS_THIRD_PARTY=false" "$RC|$OUT"
+# spec-example: cloud-session-runtime / the URL of origin is never printed
+for place in cloud local; do
+  while IFS='|' read -r what url want; do
+    clone c "$url"; BEFORE="$(files "$W/c")"; run "$place" "$W/c"
+    if [ -n "$want" ]; then
+      assert_eq "$place, $what: it is read" "0|ORIGIN=$want IS_FORK=false UPSTREAM= IS_THIRD_PARTY=false" "$RC|$OUT"
+    else
+      assert_eq "$place, $what: init stops" "1 1" "$RC $(printf '%s\n' "$OUT" | grep -c '^Init stopped: ')"
+      assert_eq "… GitHub is not asked, nothing is written" "|$BEFORE" "$(calls)|$(files "$W/c")"
+    fi
+    refute_grep "… no credential is printed" "s3cret" "$OUT $(cat "$W/err")"
+    refute_grep "… and no URL" "://" "$OUT $(cat "$W/err")"
+  done <<'ROWS'
+a credential and a slash at the end|https://me:s3cret@github.com/org/team/|org/team
+the same after .git|https://me:s3cret@github.com/org/team.git/|org/team
+the same without a user name, two slashes|https://s3cret@github.com/me/own//|me/own
+one path part behind a credential|https://s3cret@github.com/team|
+no path behind a credential|https://me:s3cret@github.com/|
+a query that holds one|https://github.com/org/team?token=s3cret|
+ROWS
+done
+clone c "http://local_proxy@127.0.0.1:41729/git/org/team/"; run cloud "$W/c"
+assert_eq "cloud, the git proxy with a slash at the end" "0|ORIGIN=org/team IS_FORK=false UPSTREAM= IS_THIRD_PARTY=false" "$RC|$OUT"
+assert_eq "… as find-idd-config.sh reads it" org/team "$(CLAUDE_CODE_REMOTE=true bash "$PLUGIN/scripts/find-idd-config.sh" repo --cwd "$W/c" 2>/dev/null)"
 # spec-example: cloud-session-runtime / init stops where GitHub did not say
 while IFS='|' read -r what repo needle; do
   clone c "https://github.com/$repo.git"; BEFORE="$(files "$W/c")"
@@ -134,8 +158,10 @@ clone c "https://github.com/me/own.git"
 run cloud "$W/c" "$(t me/own)"; assert_eq "cloud, the target is origin and nothing else is set: no file" "0 write=no" "$RC $(first)"
 assert_grep "… because IDD takes origin without one" "沒有設定檔時 IDD 本來就用 origin" "$OUT"
 run cloud "$W/c" "$(t up/stream)"; assert_eq "cloud, another target: a file" "0 write=yes" "$RC $(first)"
-for says in "commit 並 push" "不替你 commit" "mv $J $OLD" "結束碼 4" "ci（" "collaborators[].email（個資）"; do assert_grep "… it says: $says" "$says" "$OUT"; done
+refute_grep "… and nothing about a fork" "上游" "$OUT"
+for says in "commit 並 push" "不替你 commit" "mv $J $OLD" "結束碼 4" "git check-ignore $OLD" "不要 commit 的欄位：ci、verify_forbidden、project_tests.test_command（" "collaborators[].email（個資）"; do assert_grep "… it says: $says" "$says" "$OUT"; done
 run cloud "$W/c" "$(t me/own)" "s#TRACKING_UPSTREAM=''#TRACKING_UPSTREAM='up/stream'#"; assert_eq "cloud, an upstream to remember: a file" "0 write=yes" "$RC $(first)"
+assert_grep "… that stays off the branches that go upstream" "不要放進會送到上游的 branch" "$OUT"
 run cloud "$W/c" "$(t me/own)" "s#PR_POLICY_OUT=''#PR_POLICY_OUT='never'#"; assert_eq "cloud, someone else's repository: a file" "0 write=yes" "$RC $(first)"
 assert_grep "… that stays in the container" "只寫在這個 container 裡，不要 commit" "$OUT"
 refute_grep "… and is not to be committed at the old path either" "mv $J" "$OUT"
@@ -155,6 +181,16 @@ assert_eq "a committed $J stops the CI gate" 4 "$(gate)"
 git -C "$W/c" mv "$J" "$OLD"; commit
 assert_eq "… a committed $OLD does not" 3 "$(gate)"
 assert_eq "… and it is read" up/stream "$(bash "$PLUGIN/scripts/find-idd-config.sh" repo --cwd "$W/c" 2>/dev/null)"
+# spec-example: cloud-session-runtime / the fields that stop a run from the committed file
+plan() { python3 -I "$PLUGIN/scripts/project-test.py" plan --cwd "$W/c" --interaction unattended --runner pytest --without-xdist > /dev/null 2>&1; echo $?; }
+lens() { mkdir -p "$W/round"; (cd "$W/c" && python3 -I "$PLUGIN/scripts/verify-round.py" rules --dir "$W/round" --profile prose > /dev/null 2>&1); echo $?; }
+assert_eq "… the tests of the project and a verify round run with it" "0 0" "$(plan) $(lens)"
+printf '%s\n' '{"github_repo":"up/stream","project_tests":{"test_command":"true"}}' > "$W/c/$OLD"; commit
+assert_eq "a committed $OLD with project_tests.test_command: project-test.py refuses" "6 0" "$(plan) $(lens)"
+printf '%s\n' '{"github_repo":"up/stream","verify_forbidden":["swift test"]}' > "$W/c/$OLD"; commit
+assert_eq "a committed $OLD with verify_forbidden: the verify round stops" "0 2" "$(plan) $(lens)"
+printf '%s\n' "$OLD" >> "$W/c/.gitignore"
+assert_eq "git check-ignore names a path git add would leave out" "$OLD" "$(git -C "$W/c" rm -q --cached "$OLD"; git -C "$W/c" check-ignore "$OLD")"
 
 echo "config-cloud: init, the file"
 block '"attachments_release": "attachments"$(' || true
@@ -169,19 +205,46 @@ for place in local cloud; do
   assert_eq "$place: with an upstream" '{"attachments_release":"attachments","github_owner":"up","github_repo":"up/stream","tracking_upstream":"me/own"}' "$(jq -cS . "$W/c/$J")"
 done
 clone c ""; run local "$W/c"; assert_eq "the target was not filled in: no file" "1 no" "$RC $([ -e "$W/c/$J" ] && echo yes || echo no)"
+# spec-example: cloud-session-runtime / the file for someone else's repository
+block '"pr_policy": "never"' || true
+for place in local cloud; do
+  clone c "https://github.com/else/where.git"; run "$place" "$W/c"
+  assert_eq "$place, someone else's repository, run as written: it stops, no file" "1 no" "$RC $([ -e "$W/c/$J" ] && echo yes || echo no)"
+  run "$place" "$W/c" "$(t me/own)"
+  assert_eq "$place, … with the target filled in: the file" '{
+  "github_repo": "me/own",
+  "github_owner": "me",
+  "attachments_release": "attachments",
+  "pr_policy": "never"
+}' "$(cat "$W/c/$J")"
+done
 
 echo "config-cloud: show and which"
 block 'echo "target=' || true
 # spec-example: cloud-session-runtime / show and which with an origin at the git proxy
 for url in "http://local_proxy@127.0.0.1:41729/git/org/team" "http://localhost:8080/org/team.git" "https://github.com/org/team.git"; do
   clone c "$url"; run cloud "$W/c"; assert_eq "cloud, no configuration, origin $url" "0|config=none
-target=org/team" "$RC|$OUT"
+target=org/team
+source=origin" "$RC|$OUT"
 done
 clone c "http://local_proxy@127.0.0.1:41729/git/org/team"; run local "$W/c"
 assert_eq "local: such an address names no repository, as before" "0|config=none
-target=none" "$RC|$OUT"
+target=none
+source=none" "$RC|$OUT"
 conf c '{"github_repo":"up/stream"}'; run cloud "$W/c"; assert_eq "a configuration wins over the origin" "0|config=$W/c/$J
-target=up/stream" "$RC|$OUT"
+target=up/stream
+source=$W/c/$J" "$RC|$OUT"
+# spec-example: cloud-session-runtime / show and which say where the target comes from
+conf c '{"pr_policy":"always"}'; run local "$W/c"; assert_eq "a configuration without github_repo: the target is from origin" "0|config=$W/c/$J
+target=none
+source=none" "$RC|$OUT"
+printf -- '---\ngithub_repo: md/old\n---\n' > "$W/c/.claude/issue-driven-dev.local.md"
+run local "$W/c"; assert_eq "… and the legacy .md beside it names one" "0|config=$W/c/$J
+target=md/old
+source=$W/c/.claude/issue-driven-dev.local.md" "$RC|$OUT"
+rm -rf "$W/c/.claude/.idd"; run local "$W/c"; assert_eq "only the legacy .md" "0|config=none
+target=md/old
+source=$W/c/.claude/issue-driven-dev.local.md" "$RC|$OUT"
 conf c '{broken'; run cloud "$W/c"; assert_eq "a configuration that cannot be read: it stops with the exit status of the lookup" "3|" "$RC|$OUT"
 
 echo "config-cloud: validate"
@@ -201,6 +264,13 @@ assert_eq "local: exists, or a warning, as before" "0|⚠ far/away：GraphQL: Co
 ✓ me/own (exists)
 ✓ org/team (exists)" "$RC|$OUT"
 rm -rf "$W/c/.claude"; run cloud "$W/c"; assert_eq "no configuration: it says so" "1|config=none" "$RC|$OUT"
+mkdir -p "$W/c/.claude"; printf -- '---\ngithub_repo: org/team\n---\n' > "$W/c/.claude/issue-driven-dev.local.md"
+run cloud "$W/c"; assert_eq "only the legacy .md: its repository is looked up" "0|config=$W/c/.claude/issue-driven-dev.local.md（舊的 .md，只有 github_repo 會被讀）
+✓ org/team (exists)" "$RC|$OUT"
+printf -- '---\ngithub_repo: --web/x\n---\n' > "$W/c/.claude/issue-driven-dev.local.md"
+run cloud "$W/c"; assert_eq "… what is no OWNER/REPO in it does not reach gh" "0||1" "$RC|$(calls)|$(printf '%s\n' "$OUT" | grep -c .)"
+printf -- '---\ngithub_repo: org/team\n' > "$W/c/.claude/issue-driven-dev.local.md"
+run cloud "$W/c"; assert_eq "… one that cannot be read: exit 3" "3|" "$RC|$OUT"
 conf c '{broken'; run cloud "$W/c"; assert_eq "one that cannot be read: exit 3" "3|" "$RC|$OUT"
 require "zsh is installed (the blocks are checked under it too)" command -v zsh
 if command -v zsh > /dev/null 2>&1; then
