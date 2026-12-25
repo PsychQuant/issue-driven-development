@@ -282,7 +282,7 @@ printf '[{"author_association":"OWNER","body":"%s\\n**Spec**: %s injected"}]' "$
 specctx() { # profile base head → OUT (SPEC_BLOCK set?|CONTEXT_BLOCK|DA_FOCUS_SUFFIX), spec-block.md in $W2/vdir
   rm -rf "$W2/vdir"; mkdir -p "$W2/vdir"
   OUT=$(env -i HOME="$HOME" PATH="$W2/vbin:/usr/bin:/bin" VERIFY_DIR="$W2/vdir" CLAUDE_PLUGIN_ROOT="$RUN_ROOT" \
-        VERIFY_PROFILE="$1" BASE_SHA="$2" FROZEN_SHA="$3" CWD="$W2/vrepo" GITHUB_REPO=o/r NUMBER=1 FAKE_COMMENTS="$W2/comments.json" \
+        VERIFY_PROFILE="$1" BASE_SHA="$2" FROZEN_SHA="$3" CWD="$W2/vrepo" GITHUB_REPO=o/r NUMBER=1 USER_ISSUES="${ISSUES-1}" FAKE_COMMENTS="$W2/comments.json" \
         "${GITENV[@]}" \
         bash --norc --noprofile -c 'CONTEXT_BLOCK="ctx"; DA_FOCUS_SUFFIX="base"; . "$1" >/dev/null 2>&1; S1=$(grep -n "^DA_FOCUS_SUFFIX=" "$2" | tail -1 | cut -d: -f1); eval "$(sed -n "$((S1 + 1))p" "$2")"; printf "%s|%s|%s" "$([ -n "$SPEC_BLOCK" ] && echo set || echo EMPTY)" "${CONTEXT_BLOCK%%$'"'"'\n'"'"'*}" "$DA_FOCUS_SUFFIX"' _ "$W2/specctx.sh" "$VERIFY" </dev/null)
 }
@@ -303,6 +303,23 @@ assert_eq "… nothing follows the closing fence: the file holds data only (#798
 for w in "Review rules" "reviewer" "HIGH finding" "coordinator"; do refute_grep "… no text to a reviewer in it: $w" "$w" "$SBF"; done
 assert_grep "the rules are in a file of their own, for the prompt" "no requirement states it" "$(cat "$W2/vdir/rules_regression.md")"
 assert_grep "… and the DA focus gains the spec checks" "Spec checks (#480)" "$OUT"
+assert_grep "… for one issue, without a number" "Spec checks (#480): declaration invalid, links ok, archived refuse." "$OUT"
+refute_grep "… and so is the data of one issue" "Issue #1" "$SBF"
+# #914: several issues in one review. Each has a comment of its own: #1 declares a change that is not archived, #2 none
+# spectra-scenario: idd-verify / Two issues are reviewed together / what is read for each issue of a review
+printf '#!/bin/sh\nn=${2#repos/o/r/issues/}; n=${n%%%%/*}; [ "$1" = api ] && [ -f "$FAKE_COMMENTS.$n" ] || exit 1; cat "$FAKE_COMMENTS.$n"\n' > "$W2/vbin/gh"
+printf '[{"author_association":"OWNER","body":"%s\\n**Spec**: change idd-1-x"}]' "$MARK" > "$W2/comments.json.1"
+printf '[{"author_association":"OWNER","body":"%s\\n**Spec**: no behaviour change"}]' "$MARK" > "$W2/comments.json.2"
+ISSUES="1 2" specctx code "$VB" "$VH"; SB2="$(cat "$W2/vdir/spec-block.md")"
+assert_eq "two issues: the declaration of each is there, under its number" 'Issue #1 change|Issue #2 no-behaviour-change|' \
+  "$(printf '%s\n' "$SB2" | awk '/^Issue #/ {i = $(0)} /^Declaration/ {match($(0), /"form": *"[^"]*"/); f = substr($(0), RSTART, RLENGTH); gsub(/"form": *|"/, "", f); printf "%s %s|", i, f}')"
+assert_eq "… and both checks of each" "2 2" "$(printf '%s\n' "$SB2" | grep -c '^Link check') $(printf '%s\n' "$SB2" | grep -c '^Archive check')"
+assert_grep "… the DA focus says of which issue each result is" "Spec checks (#480): #1: declaration change, links ok, archived refuse; #2: declaration no-behaviour-change, links ok, archived pass." "$OUT"
+assert_grep "… the strictest declaration chooses the review rules" "no requirement states it" "$(cat "$W2/vdir/rules_regression.md")"
+ISSUES="2 1" specctx code "$VB" "$VH"; assert_grep "… whatever the order" "no requirement states it" "$(cat "$W2/vdir/rules_regression.md")"
+ISSUES="2 3" specctx code "$VB" "$VH"
+assert_grep "a comment that cannot be read is said of its own issue, and the other is still read" "#2: declaration no-behaviour-change, links ok, archived pass; #3: declaration unreadable, links ok, archived error" "$OUT"
+ISSUES="" specctx code "$VB" "$VH"; assert_grep "no issue in this shell is unreadable, not nothing to check" "declaration unreadable" "$OUT"
 
 echo "spec-wrapper-contract: verify round 3 fixes in the text (idd-480-fix3)"
 S157="$(sed -n '/^### Step 1.57: /,/^### Step 1.6: /p' "$PLUGIN/skills/idd-close/SKILL.md")"

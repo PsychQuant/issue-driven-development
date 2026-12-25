@@ -114,6 +114,18 @@ if extract idd-all; then
   # a --stop value outside the three
   check idd-all "$SHOW2" "ABORT: --stop must be early, exhaustive-blocking or exhaustive-all (got 'invalid')" '#5' --stop=invalid
   check idd-all "$SHOW2" "ABORT: --stop must be early, exhaustive-blocking or exhaustive-all (got 'invalid')" '#5' --stop invalid
+  # #914: --one-pr: the first issue is the main one, the others go to Step 0.7; without the flag that value is none
+  # spectra-scenario: idd-all-issue-group / Which calls start a group / what Step 0.2 makes of a call
+  SHOW3='echo "pr=$PR_FLAG main=$GROUP_MAIN group=$GROUP_ISSUES"'
+  check idd-all "$SHOW3" "pr=--pr main=80 group=82 8" '#80' '#82' '#8' --one-pr
+  check idd-all "$SHOW3" "pr=--pr main=80 group=82" --one-pr '#80' '#82' '#80' '#82' --pr
+  check idd-all "$SHOW3" "pr= main=80 group=none" '#80' '#82'
+  check idd-all "$SHOW3" "pr= main=5 group=none" '#5'
+  check idd-all "$SHOW3" "ABORT: --one-pr needs two or more different issues (#N #M)" '#80' '#80' --one-pr
+  ONE_PR_ALONE="ABORT: --one-pr puts several issues into one pull request: it does not go with --no-pr or --in-chain"
+  check idd-all "$SHOW3" "$ONE_PR_ALONE" '#80' '#82' --one-pr --no-pr
+  check idd-all "$SHOW3" "$ONE_PR_ALONE" '#80' '#82' --in-chain --one-pr
+  check idd-all "$SHOW3" "ABORT: unknown flag '--one-prs' — to put the named issues into one pull request, pass --one-pr" '#80' '#82' --one-prs
 fi
 
 # spec-example: idd-pr-hitl-modes / keep or delete by flag and config

@@ -64,7 +64,24 @@ assert_grep "cluster: every ref'd issue is collected, not just one" \
 # reported the producer as present. The producer has to be (a) reachable in
 # EVERY input mode and (b) above every consumer -- both are checked mechanically
 # below, because "somewhere" is exactly the word that hid it.
-assert_grep "...and REFD_ISSUES is actually assigned somewhere" 'REFD_ISSUES="$NUMBER"' "$MD"
+assert_grep "...and REFD_ISSUES is actually assigned somewhere" 'REFD_ISSUES="$USER_ISSUES"' "$MD"
+# #914: it was the main issue alone, so a review of several issues read one of them. The block is run as written, with
+# the placeholder filled in.
+# spectra-scenario: idd-verify / Two issues are reviewed together / what is read for each issue of a review
+assign() { # NUMBER  the issues given → REFD_ISSUES, or FATAL
+  awk '/^#### REFD_ISSUES/ {f = 1} f && /^```bash/ {b = 1; next} b && /^```/ {exit} b' "$PLUGIN/skills/idd-verify/SKILL.md" \
+    | sed "s/^USER_ISSUES='<N …>'/USER_ISSUES='$2'/" > "$ASSIGN"
+  NUMBER="$1" bash -c '. "$1"; printf "%s" "$REFD_ISSUES"' _ "$ASSIGN" 2>/dev/null || printf 'stopped %s' "$?"
+}
+ASSIGN=$(mktemp) || exit 1
+assert_eq "every issue given is read, the first one first" "80 82 8" "$(assign 80 "80 82 8")"
+assert_eq "… one issue is itself, as before" "42" "$(assign 42 42)"
+assert_eq "… and --pr alone leaves the list to the pull request" "" "$(assign "" "")"
+assert_eq "a list that was not filled in stops" "stopped 1" "$(assign 80 "<N …>")"
+assert_eq "… and so does a lost one" "stopped 1" "$(assign 80 "")"
+assert_eq "… or one that does not begin with the issue that carries the report" "stopped 1" "$(assign 82 "80 82")"
+assert_eq "… or has anything but numbers in it" "stopped 1" "$(assign 80 "80 #82")"
+rm -f "$ASSIGN"
 
 SKILL_FILE="$PLUGIN/skills/idd-verify/SKILL.md"
 # (a) mode-independence: the FIRST assignment must sit in Step 0.5, which runs
@@ -99,7 +116,7 @@ require "REFD_ISSUES is assigned in a step that runs for EVERY input mode" \
 require "any REFD_ISSUES read above the assignment refuses an unresolved list" \
   bash -c '
     f="$0"
-    a=$(grep -n "REFD_ISSUES=\"\$NUMBER\"" "$f" | head -1 | cut -d: -f1)
+    a=$(grep -n "REFD_ISSUES=\"\$USER_ISSUES\"" "$f" | head -1 | cut -d: -f1)
     [ -n "$a" ] || { echo "no canonical assignment found"; exit 1; }
     bad=""
     while IFS=: read -r ln text; do

@@ -83,7 +83,7 @@ skill source tree；既有 `SKILL.md` 可以繼續使用 Claude-native tool cont
 完整契約見 [`references/batch-and-cluster.md`](references/batch-and-cluster.md)。
 單一 issue 行為（`/idd-implement #19`）完全不變 — backward compatible。
 
-`idd-issue`、`idd-list`、`idd-report`、`idd-config`、`idd-all` 不參與這個機制（idd-issue 是 input phase 不該 batch；list/report 本來就 multi；config N/A；idd-all 的單張 orchestration 一次一張；它自己的多張形式是批次 `#a #b #c` 與不帶 issue 的 rest mode，#478）。
+`idd-issue`、`idd-list`、`idd-report`、`idd-config`、`idd-all` 不參與這個機制（idd-issue 是 input phase 不該 batch；list/report 本來就 multi；config N/A；idd-all 的單張 orchestration 一次一張；它自己的多張形式是批次 `#a #b #c`、共用一個 PR 的 `--one-pr`（#914）與不帶 issue 的 rest mode，#478）。
 
 ## Attachments(v2.35.0+)
 
@@ -194,6 +194,7 @@ diagnose 判斷 Complexity → Simple 走 implement，SDD-warranted 預設走 sp
 | Mechanism | When | Issue scope | PR scope |
 |-----------|------|-------------|----------|
 | `/idd-all #N` | Single issue lifecycle | 1 pre-known | 1 PR |
+| `/idd-all #N #M --one-pr` | 使用者指名的一組，整條流程一起跑（#914，[`references/issue-group.md`](references/issue-group.md)） | N pre-known | 1 PR |
 | `/idd-all #N #M --pr` (cluster-PR) | Multi-issue user-pre-known | N pre-known | 1 PR |
 | **`/idd-all-chain #N`** | **Root + auto-emergent ripple** | **1 root + N hot-emergent** | **1 PR** |
 

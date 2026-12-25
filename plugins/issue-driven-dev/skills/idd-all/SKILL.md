@@ -5,7 +5,7 @@ description: |
   不帶 issue（或只寫 rest）時逐張跑 repo 裡每一張可以跑的 open issue，整個 run 走同一條 path：需要人的、已經有 PR 或 branch 的不跑，每張在一次 run 裡只試一次、結束時一份總報告（#478）。
   Use when: 想一次跑完整條 IDD pipeline、信任 6-AI verify 會抓錯、希望交出去就不用管（verify 乾淨就跑到 closed，沒過就停在 verified 回報原因）；HITL 模式則用於 solo repo 想被 sub-skill 諮詢的情境。
   防止的失敗：手動跑 5 個 idd-* skill 太繁瑣、忘記中間某一步、orchestration 一致性。
-argument-hint: "[#NNN | 'issue description' | rest] [--pr | --no-pr] [--review] [--keep-branch] [--accept-no-cross-model] [--cwd /path/to/clone] (empty 或 rest = 逐張跑每一張可以跑的 open issue; --no-pr 觸發 HITL direct-commit + attended; --review 停在 verified、不 merge 也不 close; --keep-branch 合併後保留這次 run 的 branch)"
+argument-hint: "[#NNN | 'issue description' | rest] [--pr | --no-pr] [--review] [--keep-branch] [--accept-no-cross-model] [--cwd /path/to/clone] | #N #M ... --one-pr (empty 或 rest = 逐張跑每一張可以跑的 open issue; --no-pr 觸發 HITL direct-commit + attended; --review 停在 verified、不 merge 也不 close; --keep-branch 合併後保留這次 run 的 branch; --one-pr 指名的幾張共用一個 PR)"
 allowed-tools:
   - Bash(gh:*)
   - Bash(git:*)
@@ -123,9 +123,19 @@ idd-all 不取代 atomic skills,而是包它們。每個 phase 仍透過 `Skill(
 3. 逐一（sequential）跑 `/idd-all #N`。`A_parallel_safe` issue **可選**用 `scripts/idd-worktree.sh create <N>` 隔離工作樹，讓你**事後**能把這些 branch 手動並行推進；serialize-class 不隔離也安全（反正 sequential）。#480 起，spec preflight 在 linked worktree 裡對每一張 issue 都停下（Spectra 在那裡會寫進主工作樹），所以不要用這個選項；要隔離就改用 `python3 scripts/idd-clone.py create <N> --repo-root <dir>` 建的獨立 clone（#488）。
 4. 每張的終點與單張相同（#392）：verify 乾淨就 merge 並 close；停在 guardrail 的留在 verified；meeting 停在 diagnosed 或 planning。**PR mode** 的每一張結束後（不論有沒有 merge），先 `git -C "$CWD" checkout -q --no-overwrite-ignore <default> && git -C "$CWD" fetch -q origin <default> && git -C "$CWD" merge -q --ff-only --no-overwrite-ignore origin/<default>` 回到並更新預設 branch（不用 `git pull`：它不收這個旗標，會蓋掉 git 忽略的檔，#587），再開始下一張，任一步失敗就停止整批並回報是哪一張、哪一步。這一張在自己的 clone 裡跑時（`→ Working in:` 不是使用者開始時的目錄，#842）不做這兩個動作；每一張都從使用者開始時的目錄開始。**direct-commit** 的 batch 不切換 branch：每一張都留在使用者開始時的 branch（Phase 0.5 的契約）。
 
-不想自己列號碼時用下一節的 rest mode：它同樣依序跑，由程式挑選與排序。
+不想自己列號碼時用 rest mode（`## Rest mode`）：它同樣依序跑，由程式挑選與排序。
 
 > **為什麼仍值得排序（即使 sequential）**：sequential 本身永遠安全，所以排序不是為了正確性，而是為了 (a) 把 cheap/E 與 read-first/D 先清掉、(b) 把同資源的 B/C 相鄰處理便於 review、(c) 替「日後手動並行」預先把 class-A 隔離好。真正的價值在 taxonomy 作為**並行安全契約**，而非這個 sequential 外圈本身。
+
+## 一組 issue 一個 PR（`--one-pr`，#914）
+
+`/idd-all #a #b #c --one-pr` = 使用者指名的這幾張共用一條 branch、一個 PR、一份 verify 報告。第一張是**主 issue**（`$N`）：branch 名稱、run-state、verify 報告與 gate 都掛在它上面。使用者在話裡說「這幾張合成一個 PR」時，也用這個旗標；沒有說就不自己合，照上一節逐張跑。
+
+**每一步主 issue 與其他幾張各做什麼，寫在 [`references/issue-group.md`](../../references/issue-group.md)，照那張表做。** 下面各 Phase 只寫程式區塊裡不同的地方。
+
+- 只走 `(PR, unattended)`。與 `--no-pr`、`--in-chain` 並用、少於兩張 issue、在雲端 session 裡，Step 0.1 就拒絕；沒裝 ralph-loop 時停在 Step 0.6，不降級成 direct-commit。
+- 有一張不能做，就**整組不做**，不自己把那一張拿掉再跑剩下的。每一張都查，由 `scripts/issue-group.py` 判定：建 branch 之前一次（Step 0.5.1）、每一張都診斷之後一次（Phase 2）。
+- 其他幾張的號碼由 Step 0.7 記進 run-state，之後的區塊與 close stage 都從那裡讀；讀不出來就停下，不當成「沒有其他張」。merge 前 `close-stage.py run` 對**每一張**做同一套檢查，有一張不過就停在 verified。這只多了檢查，沒有多一條 merge 的路。
 
 ## Rest mode：不帶 issue 就逐張跑每一張可以跑的 open issue（#478）
 
@@ -344,7 +354,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rest-queue.py" report --cwd "$REST_ROOT" 
 **動任何事之前**先用 `TaskCreate` 建 stage-level todo list:
 
 ```
-TaskCreate(name="preflight", description="Phase 0: 解析 args(含 --pr/--no-pr/--review/--cwd/--keep-branch)、gh auth、resolve target repo")
+TaskCreate(name="preflight", description="Phase 0: 解析 args(含 --pr/--no-pr/--review/--cwd/--keep-branch/--one-pr)、gh auth、resolve target repo")
 TaskCreate(name="parse_review_flag", description="Phase 0: 解析 --review flag → $REVIEW_FLAG (Phase 6 terminal report 切換 verify-gated default vs awaiting human acceptance; per #102 Foresay doctrine)")
 TaskCreate(name="resolve_mode", description="Phase 0.5: 從 pr_policy + flag + fork detection 解析 (path, interaction) tuple,印 notice line。PR mode 才檢查 git clean + on-default-branch + 建 feature branch;direct-commit mode 留在當前 branch。")
 TaskCreate(name="existing_work_check", description="Phase 0.5.1 (#366): 在建任何 branch 之前呼叫 scripts/check-existing-work.sh;blocked → attended 問三選項、unattended 停該張並記入 Phase 6 Action items;resume → 在該 PR/branch 上繼續;unknown → 印出並繼續")
@@ -399,6 +409,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rest-queue.py" args -- <ARGS>
 | `/idd-all #19 --accept-no-cross-model` | from-issue | Codex 額度用完時不問，這次不含跨模型那一席照跑，不會自動合併（#629）。無人值守的 run 不帶也這樣做 |
 | `/idd-all #19 --keep-branch` | from-issue, keep the branch | 合併後保留這次 run 的 branch(#644);不帶時,PR 合併後遠端與本機的 branch 都會刪掉。可與其他旗標並用 |
 | `/idd-all #a #b #c` (≥2 issues) | **multi-issue batch** | conflict-class-**ordered sequential** backlog drain(見下方 `## Multi-issue batch mode`,v2.83.0+)|
+| `/idd-all #a #b #c --one-pr` | from-issue, one PR | 這幾張共用一個 PR，`N` 是第一張（見 `## 一組 issue 一個 PR`，#914） |
 | `/idd-all "bug: foo doesn't work"` | from-scratch | 用該字串當 issue title 進 idd-issue |
 | `/idd-all path/to/spec.md` | from-scratch | 把檔案當 issue 描述進 idd-issue |
 
@@ -422,6 +433,9 @@ ACCEPT_NO_XM=""   # "" | "1" — set by --accept-no-cross-model (#629)
 STOP_FLAG=""      # "" | early | exhaustive-blocking | exhaustive-all — set by --stop (#595)
 STOP_GIVEN=""     # one "1" per --stop: an empty value is a mistake, not "no flag"; two are a mistake too
 KEEP_BRANCH=""    # "" | "1" — set by --keep-branch (#644): the run keeps its branch after the merge
+# #914: --one-pr puts the named issues into one pull request. The first #N is the main issue; GROUP_ISSUES holds the
+# others for Step 0.7, or none: a lost variable is an error there, never a silent "no other issue".
+ONE_PR=""; GROUP_MAIN=""; GROUP_OTHERS=""; GROUP_ISSUES="none"
 # #598: a shift loop, not `for ((i=0; i<${#ARGS[@]}; i++))` — zsh arrays start at 1, so an index loop from 0
 # never reads the last argument under zsh (the shell of Claude Code's Bash tool).
 while [ $# -gt 0 ]; do
@@ -459,6 +473,14 @@ while [ $# -gt 0 ]; do
     --keep*)
       # #644 verify r1: a mistyped --keep-branch is not ignored. Ignoring it ends in the deletion the flag was for.
       abort "unknown flag '$arg' — to keep the run's branch after the merge, pass --keep-branch" ;;
+    --one-pr)   ONE_PR="1" ;;
+    --one*)     abort "unknown flag '$arg' — to put the named issues into one pull request, pass --one-pr" ;;
+    \#*)        # the issues in the order given, each once
+                case "${arg#\#}" in ''|*[!0-9]*) ;; *)
+                  if [ -z "$GROUP_MAIN" ]; then GROUP_MAIN="${arg#\#}"
+                  else case " $GROUP_MAIN $GROUP_OTHERS " in *" ${arg#\#} "*) ;; *) GROUP_OTHERS="${GROUP_OTHERS:+$GROUP_OTHERS }${arg#\#}" ;; esac
+                  fi ;;
+                esac ;;
     --stop=*)   STOP_GIVEN="${STOP_GIVEN}1"; STOP_FLAG="${arg#--stop=}" ;;
     --stop)     # the value is the next argument, unless that is another flag (verify r2 #4: never swallow --review)
                 STOP_GIVEN="${STOP_GIVEN}1"
@@ -472,6 +494,12 @@ case "$STOP_FLAG" in
   '') [ -z "$STOP_GIVEN" ] || abort "--stop needs a value: early, exhaustive-blocking or exhaustive-all" ;;
   *) abort "--stop must be early, exhaustive-blocking or exhaustive-all (got '$STOP_FLAG')" ;;
 esac
+if [ -n "$ONE_PR" ]; then
+  if [ "$PR_FLAG" = "--no-pr" ] || [ -n "$IN_CHAIN" ]; then abort "--one-pr puts several issues into one pull request: it does not go with --no-pr or --in-chain"; fi
+  [ -n "$GROUP_OTHERS" ] || abort "--one-pr needs two or more different issues (#N #M)"
+  PR_FLAG="--pr"; GROUP_ISSUES="$GROUP_OTHERS"
+  echo "→ One pull request (#914): N=$GROUP_MAIN is the main issue, GROUP_ISSUES='$GROUP_ISSUES' go with it"
+fi
 # <<< arg-parse
 
 # 1b. Cloud session (#416): the run behaves as if --review was given. The close stage records it that way too
@@ -813,7 +841,7 @@ else
 fi
 ```
 
-spec preflight 以 3 結束（條件見 script 的開頭）：unattended 以 `Stopped:` 寫出它印的那一行；attended 用 AskUserQuestion 問要不要現在照它說的做，做好再跑一次這個區塊。以 2 結束是引數遺失，補回來再跑。多張 issue 的批次只在第一張之前跑一次，把每一張都用 `--issue` 帶上；停下就是整批停下。
+spec preflight 以 3 結束（條件見 script 的開頭）：unattended 以 `Stopped:` 寫出它印的那一行；attended 用 AskUserQuestion 問要不要現在照它說的做，做好再跑一次這個區塊。以 2 結束是引數遺失，補回來再跑。多張 issue 的批次只在第一張之前跑一次，把每一張都用 `--issue` 帶上；停下就是整批停下。帶 `--one-pr` 的一組也把每一張都帶上（#914）。
 
 這個區塊印 `→ Working in: not settled` 時（從零開始的 run，資料夾是別的 session 的，#842）：在建 branch 的區塊印出新的 `→ Working in:` 之前停下的話，不在那個資料夾跑 `clear_unattended` 或 `reset`；unattended 時 Phase 1 呼叫 `idd-issue` 的 args 末尾加一行 `UNATTENDED MODE — called by /idd-all orchestrator. Suppress AskUserQuestion.`。
 
@@ -866,6 +894,16 @@ fi
 | `unknown` | 印出原因並繼續（重複實作可逆；壞掉的網路不該停掉整批）。證據裡有自家的 branch 時照 `resume` 設 `RESUME_BRANCH`（#861）。unattended 時另在 Action items 加一行 |
 | `resume` | 在該 PR／branch 上繼續：設 `RESUME_BRANCH` 為證據裡自家的 `idd/N-*` branch（`"local": true` 的那種只在這個 clone 裡：先前的 run 在 push 之前停下），下面的 branch setup 改為 checkout 它，不再從預設 branch 開新的 |
 | `blocked` | **attended**：用 **AskUserQuestion** 問三選一 —— (a) 接著在該 PR 上做、(b) 用 `idd-verify #N --pr P` 驗證它、(c) 忽略（在 issue body 加一行 `### Existing work: ignored #P by maintainer`）。選 (c) 才繼續往下；選 (a)(b) 不建 branch。**unattended**：**不**開始這張，印出 outcome，並把一行記進 `EXISTING_WORK_ITEMS`（Phase 6 會放進 `## Action items (require human review)`），然後結束這一張（批次繼續下一張） |
+
+**帶 `--one-pr` 時（#914）**：上面的區塊只問主 issue（`resume` 的 branch 由它決定）。再跑下面這一段，它對**每一張**查：還開著、不是 tracker、沒有別的 PR 或 branch 在處理。以 0 結束才往下；不是 0 就整組停下，照 abort 的職責清掉 unattended 標記，把每一張 `held back` 的原因告訴使用者並寫進 Phase 6 的 `Stopped:`。這時還沒有 branch，也沒有這次的 run-state：
+
+```bash
+# 區塊自己帶值（#414）：主 issue、其他幾張（空白分隔，就是 GROUP_ISSUES）、repo 與工作目錄，保留單引號
+N='<N>'; OTHERS='<N …>'; GITHUB_REPO='<OWNER/REPO>'; CWD='<CWD>'
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$N" issues="$OTHERS" repo="$GITHUB_REPO" dir="$CWD" >/dev/null || exit 1
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/issue-group.py" start --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" --others "$OTHERS" \
+  || { echo "Stopped: Step 0.5.1: the group is not run (the lines above name each issue and the reason) — no branch was made"; exit 1; }
+```
 
 blocked 的 outcome 文字：E1 → `existing PR #P`；E3 → `already merged in PR #P -> /idd-close #N`。Action items 的一行：`- #N: existing PR #P declares it — not started; review it (/idd-verify #N --pr P) or run /idd-all #N interactively`（E3：`- #N: already merged in PR #P — run /idd-close #N`）。
 
@@ -1013,7 +1051,7 @@ fi
 
 **rest mode（`## Rest mode`）**：每一張 issue 都跳過這一步，不再重新解析或降級 path。這項檢查在該節第 1 步、`start` 之前做過一次；被降級的 run 不會開始。
 
-Phase 0.5 解析出 `(PATH_AXIS, INTERACTION)` 後,若 tuple 是 `(PR, unattended)`(無論來自 flag、fork detection、`pr_policy=always`、或 v2.40.0 default),**必須**檢查 ralph-loop 是否 installed。缺失則 graceful degrade 而非 abort。**雲端 session 例外（#416）**：降級成 direct-commit 會讓工作隨 container 消失，所以收掉剛建的 branch 之後 abort。`(PR, attended)` 不經這道檢查：有人在場，不需要 loop driver。
+Phase 0.5 解析出 `(PATH_AXIS, INTERACTION)` 後,若 tuple 是 `(PR, unattended)`(無論來自 flag、fork detection、`pr_policy=always`、或 v2.40.0 default),**必須**檢查 ralph-loop 是否 installed。缺失則 graceful degrade 而非 abort。**雲端 session 例外（#416）**：降級成 direct-commit 會讓工作隨 container 消失，所以收掉剛建的 branch 之後 abort。**帶 `--one-pr` 的一組也不降級（#914）**：它只有 PR path，同樣收掉剛建的空 branch（接手的、有 commit 的留著）之後停下，區塊自己清掉 unattended 標記。`(PR, attended)` 不經這道檢查：有人在場，不需要 loop driver。
 
 ```bash
 # The tuple is shell state: a lost one stops here instead of skipping the gate without a word (#416)
@@ -1025,7 +1063,9 @@ esac
 if [ "$PATH_AXIS" = "PR" ] && [ "$INTERACTION" = "unattended" ]; then
   if ! "${CLAUDE_PLUGIN_ROOT}/scripts/check-ralph-loop.sh" 2>/dev/null; then
     echo "⚠ ralph-loop plugin not detected — required to drive (PR, unattended) verify-fix loop."
-    idd_is_cloud_session || echo "  Degrading to (direct-commit, attended) for backward-compat (#28 B4 design)."
+    # #914: a group (--one-pr) has no direct-commit path, so it does not degrade. A lost value is not "no group"
+    [ -n "${GROUP_ISSUES:-}" ] || { echo "FATAL: Step 0.6: GROUP_ISSUES is missing — set it as Step 0.2 did (none without --one-pr; with it, the other issues of the line '→ One pull request') and run this block again" >&2; exit 1; }
+    idd_is_cloud_session || [ "$GROUP_ISSUES" != none ] || echo "  Degrading to (direct-commit, attended) for backward-compat (#28 B4 design)."
     echo "  To restore (PR, unattended): claude plugin install ralph-loop@claude-plugins-official"
     echo ""
 
@@ -1048,12 +1088,21 @@ if [ "$PATH_AXIS" = "PR" ] && [ "$INTERACTION" = "unattended" ]; then
       # checked (#587): a checkout that failed left the run on $BRANCH, and the degrade then committed there
       git -C "$CWD" checkout -q --no-overwrite-ignore "$DEFAULT" \
         || { echo "ABORT: could not return to $DEFAULT, still on $BRANCH, which has no commits yet (git's reason is above). When git names files, git ignores them here and $DEFAULT tracks them: move them away, then run the same /idd-all command again" >&2; exit 1; }
-      echo "    git branch -d $BRANCH (no commits yet — safe delete)"
-      git -C "$CWD" branch -d "$BRANCH" 2>&1 | tail -1
+      if [ "$GROUP_ISSUES" != none ] && [ "$(git -C "$CWD" rev-list --count "origin/$DEFAULT..$BRANCH" 2>/dev/null)" != 0 ]; then
+        echo "    $BRANCH has commits of an earlier run: it stays (#914)"
+      else
+        echo "    git branch -d $BRANCH (no commits yet — safe delete)"
+        git -C "$CWD" branch -d "$BRANCH" 2>&1 | tail -1
+      fi
     fi
 
     if idd_is_cloud_session; then   # #416: no degrade — a direct commit is lost with the container
       echo "ABORT: (PR, unattended) needs the ralph-loop plugin, and a cloud session does not degrade to direct-commit. Add 'claude plugin install ralph-loop@claude-plugins-official' to the setup script of the cloud environment (references/claude-code-remote-tools.md) and start a new session" >&2
+      exit 1
+    fi
+    if [ "$GROUP_ISSUES" != none ]; then   # #914: nothing is diagnosed yet, and no run state is written
+      echo "ABORT: several issues in one pull request (--one-pr) need the ralph-loop plugin: there is no direct-commit path for them. Install it (the line above), or run the issues one at a time without --one-pr" >&2
+      . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh" && clear_unattended "$CWD"   # never rest mode: it has no group
       exit 1
     fi
 
@@ -1113,6 +1162,8 @@ mode 定案之後（含 Step 0.6 的 degrade），把這次 run 的旗標寫進 
 # an error, not a reason to skip the block silently (#392 verify r3 #17).
 case "${N:-}" in ''|*[!0-9]*) echo "FATAL: Step 0.7: issue number is missing — re-derive N, then run this block" >&2; exit 1 ;; esac
 [ -n "${CWD:-}" ] || { echo "FATAL: Step 0.7: CWD is missing — re-derive it (Step 0.2; in rest mode the directory where printed), then run this block" >&2; exit 1; }
+# #914: a lost list of the other issues would be a run of one issue that merges the work of all of them
+[ -n "${GROUP_ISSUES:-}" ] || { echo "FATAL: Step 0.7: GROUP_ISSUES is missing — set it as Step 0.2 did (none without --one-pr and in rest mode; with --one-pr, the other issues of the line '→ One pull request'), then run this block" >&2; exit 1; }
 DEFAULT_BRANCH=$(gh api "repos/$GITHUB_REPO" --jq .default_branch) || DEFAULT_BRANCH=""   # empty: init refuses it (64)
 REST_ROOT_OR_NONE="${REST_ROOT:-none}"   # rest mode: the directory the run was started in. A lost value becomes none here: in the directory of the issue, init then exits 4 at its place check while a rest run holds that directory, whatever else it is given
 REST_TOKEN_OR_NONE=none; [ "$REST_ROOT_OR_NONE" = none ] || REST_TOKEN_OR_NONE="${TOKEN:-lost}"   # rest mode: the token of the run; a lost one is refused
@@ -1121,7 +1172,7 @@ run_init() {
     --path "$PATH_AXIS" --requested-path "$REQUESTED_PATH" --interaction "$INTERACTION" \
     --branch "$BRANCH" --default "$DEFAULT_BRANCH" --review "$REVIEW_YN" --in-chain "$IN_CHAIN_YN" \
     --stop "$STOP_MODE" --merged-branch "$MERGED_BRANCH" --rest-root "$REST_ROOT_OR_NONE" --rest-token "$REST_TOKEN_OR_NONE" \
-    ${PROBE_CALL:+--codex-call} ${PROBE_CALL:+"$PROBE_CALL"}
+    --group "$GROUP_ISSUES" ${PROBE_CALL:+--codex-call} ${PROBE_CALL:+"$PROBE_CALL"}
 }
 # >>> start-probe
 # #629 (Step 0.66): the seat is probed by init and its answer is written into the run state. Not in a cloud session, which
@@ -1133,6 +1184,13 @@ if ! idd_is_cloud_session && [ "${IN_CHAIN_YN:-}" != yes ]; then
   [ -z "$PAI_DIR" ] || PROBE_CALL="$PAI_DIR/bin/codex-call"
 fi
 # <<< start-probe
+# #914: a group that stops here, or a branch with commits for an issue this run does not name (init's 5), is over: exit 3
+# does no abort cleanup, so its unattended marker goes here. Any other run stops as it did.
+stop07() {
+  echo "Stopped: Step 0.7: ${1}"
+  [ "$GROUP_ISSUES" = none ] && [ "$rc" != 5 ] || { . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh" && clear_unattended "$CWD"; }   # never rest mode: it has no group, and init does not answer 5 there
+  exit 3
+}
 run_init; rc=$?
 REST_TOKEN_ARG=(); [ "$REST_ROOT_OR_NONE" = none ] || REST_TOKEN_ARG=(--rest-token "$REST_TOKEN_OR_NONE")
 if [ "$rc" = 3 ]; then
@@ -1143,10 +1201,10 @@ if [ "$rc" = 3 ]; then
   echo "Step 0.7 settle-merge (exit $src): $SETTLED"
   case "$src:$(printf '%s' "$SETTLED" | jq -r '.status // ""' 2>/dev/null)" in
     0:none|0:not-merged) { INIT_ERR=$(run_init 2>&1 >&3); rc=$?; } 3>&1; [ -z "$INIT_ERR" ] || printf '%s\n' "$INIT_ERR" >&2
-       case "$rc" in 0|4) ;; *) echo "Stopped: Step 0.7: what an earlier run of #$N left here is settled, but this run could not be recorded (init exited $rc: $(printf '%s' "$INIT_ERR" | tail -1)): nothing is run"; exit 3 ;; esac ;;
+       case "$rc" in 0|4) ;; *) stop07 "what an earlier run of #$N left here is settled, but this run could not be recorded (init exited $rc: $(printf '%s' "$INIT_ERR" | tail -1)): nothing is run" ;; esac ;;
     0:merged) echo "Step 0.7: the pull request of an earlier run of #$N is merged: no phase of this run goes on — go to 5c.1 with the line above"; exit 10 ;;
     4:*) rc=4 ;;
-    *) echo "Stopped: Step 0.7: what an earlier run of #$N left here cannot be settled now: $(printf '%s' "$SETTLED" | jq -r '.reason // "settle-merge gave no reason"' 2>/dev/null | tr '\n' ' ') — nothing is run and everything is kept"; exit 3 ;;
+    *) stop07 "what an earlier run of #$N left here cannot be settled now: $(printf '%s' "$SETTLED" | jq -r '.reason // "settle-merge gave no reason"' 2>/dev/null | tr '\n' ' ') — nothing is run and everything is kept" ;;
   esac
 fi
 [ "$rc" != 4 ] || { echo "Step 0.7: init or settle-merge exited 4 — this directory belongs to a rest run that has not ended (another session holds it, or this session's token is lost): end this invocation, in rest mode and in a run that names the issue alike: no reset, no record, no stop, no report"; exit 4; }
@@ -1154,18 +1212,24 @@ fi
 # for a directory a rest run that has not ended holds (r17 #9); a run that names the issue goes on after any other code,
 # with no run state: the reset below removes what may be removed, and when a record is still there this run stops (#668)
 [ "$rc" = 0 ] || [ "$REST_ROOT_OR_NONE" = none ] || { echo "Step 0.7: init exited $rc in rest mode — this issue does not go on: record it as stopped with the line init printed (## Rest mode, step 5)"; exit "$rc"; }
+# #914: a run without one issue of an earlier group would merge that issue's commits without asking it; and the other
+# issues of a pull request are known to the close stage from the record alone
+[ "$rc" != 5 ] || stop07 "the branch has commits for an issue that this run does not name (init's line above): nothing is run"
+[ "$rc" = 0 ] || [ "$GROUP_ISSUES" = none ] || stop07 "init exited $rc (its line above says why): several issues go into one pull request only with a run state — nothing is run"
 [ "$rc" = 0 ] || { echo "⚠ Step 0.7: the run state was not recorded — the run continues, and the close stage will stop at verified (it merges only with a run state)"
        python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" reset --cwd "$CWD" --issue "$N" ${REST_TOKEN_ARG[@]+"${REST_TOKEN_ARG[@]}"}; [ $? != 4 ] || { echo "Step 0.7: reset exited 4 — this directory belongs to a rest run that has not ended: end this invocation (no record, no stop, no report)"; exit 4; }   # a failed init leaves no run state
        [ ! -e "$CWD/.claude/.idd/state/idd-all-run-$N.json" ] || { echo "Stopped: Step 0.7: the record of an earlier run of #$N is still at $CWD and could not be removed: this run does not go on with its flags"; exit 3; }; }
 ```
 
+`GROUP_ISSUES` 是 Step 0.2 的值：沒有帶 `--one-pr` 就是 `none`，rest mode 也是；帶了就是其他幾張的號碼（空白分隔），`init` 印一行 `group: …`（#914）。空的就是遺失：區塊停在 `FATAL:`，照這次 `/idd-all` 的原始參數補回來再跑。
+
 `init` 印出的 `run_id:` 那一行記下來：Phase 4 的每一次 gate 與 `next` 都要帶它（#618），另一個 `/idd-all` 中途換掉這張 issue 的紀錄時才認得出來。
 
-區塊以 10 結束：先前一次 run 的 PR 已經合併，這次呼叫不跑 Phase 1 到 Phase 5，拿印出的 settle-merge JSON 照 5c.1 處理（`closes` 是 `true` 就做 5c.2 到 5c.4，再到 Phase 6）；rest mode 也一樣，這是接手的 session 替停掉的 session 結案的路，之後照常做第 5 步。以 3 結束：什麼都不跑；指名 issue 的 run 以印出的 `Stopped:` 那一行回報，不做 abort 的清理，rest mode 直接做第 5 步，原因寫那一行（#668）。
+區塊以 10 結束：先前一次 run 的 PR 已經合併，這次呼叫不跑 Phase 1 到 Phase 5，拿印出的 settle-merge JSON 照 5c.1 處理（`closes` 是 `true` 就做 5c.2 到 5c.4，再到 Phase 6）；rest mode 也一樣，這是接手的 session 替停掉的 session 結案的路，之後照常做第 5 步。以 3 結束：什麼都不跑；指名 issue 的 run 以印出的 `Stopped:` 那一行回報，不做 abort 的清理，rest mode 直接做第 5 步，原因寫那一行（#668）。帶 `--one-pr` 的一組，以及 branch 上留著這次沒有指名的 issue 的 commit 時（先前一組停下留的），區塊另外清掉 unattended 標記；branch 與先前的紀錄都留著，把印出的那幾行告訴使用者，由他決定把那一張加回來，還是把它的 commit 拿掉（[`references/issue-group.md`](../../references/issue-group.md)，#914）。
 
 雲端 session（#416）：不論 `REVIEW_YN` 是什麼，`init` 都記成帶 `--review` 的 run（傳 `no` 時在 stderr 說明），所以 shell 變數遺失也不會走到 merge。
 
-`REST_ROOT_OR_NONE` 是 rest mode 的 `$REST_ROOT`（啟動 rest 的目錄），指名 issue 的 run 是 `none`；`REST_TOKEN_OR_NONE` 是 rest mode 的 `$TOKEN`，指名 issue 的 run 是 `none`。shell 變數遺失時照這兩句重設，不要猜：rest mode 的 token 遺失時 init 拒絕，這一張的 close stage 停在 verified。init 以 4 結束時，不論 rest mode 或指名 issue 的 run，這一次的呼叫就此結束（rest mode 照 `## Rest mode` 的「整個 run 停下」最後一列）：這個資料夾是一個還沒結束的 rest run 替這一張建的，而給的 token 不是那個 run 的（或沒給）。這由結束碼判斷，不看 `REST_ROOT`：shell 變數遺失時會一起遺失，而 init 在這一張的資料夾裡先查位置與 token，其他選項是什麼（包括遺失成 `none` 或空字串）都先以 4 拒絕。每個值都必填：shell 變數跨 tool call 遺失時，init 會因為空值而報 usage error（exit 64），不會悄悄記成「沒有 `--review`」。`init` 以 0、3、4 以外的碼結束、也沒有舊紀錄留著時，指名 issue 的 run 照常往下走，close stage 因為沒有 run-state 而停在 verified：上一次 run 的狀態已在 Step 0.5.1 之後清掉，`||` 之後的 reset 再清一次，不沿用上一次 run 的旗標（verify r3 #17、r5 #36）。N 本身遺失時，上面的 FATAL 先中止這一段，同樣沒有舊狀態可讀。在新的 shell 重跑這一段時，`REVIEW_YN`／`IN_CHAIN_YN`／`REQUESTED_PATH` 要從這次 `/idd-all` 的原始參數與 Phase 0.5 印出的那兩行重新得出，`STOP_MODE` 照抄 Step 0.2 印出的 `→ Stop mode:` 那一行，`MERGED_BRANCH` 照抄 `→ Merged branch:` 那一行（`delete` 或 `keep`；rest mode 也是：Step 0.2 在 `start` 之前跑一次）。rest mode 例外：`REVIEW_YN` 重新取 `rest-queue.py next` 印出的 `review`（這一張還在跑時，再呼叫一次 `next` 會印出同一張與同一個值），不回頭看原始引數；`IN_CHAIN_YN` 是 `no`，`REQUESTED_PATH` 是它印出的 `path`。
+`REST_ROOT_OR_NONE` 是 rest mode 的 `$REST_ROOT`（啟動 rest 的目錄），指名 issue 的 run 是 `none`；`REST_TOKEN_OR_NONE` 是 rest mode 的 `$TOKEN`，指名 issue 的 run 是 `none`。shell 變數遺失時照這兩句重設，不要猜：rest mode 的 token 遺失時 init 拒絕，這一張的 close stage 停在 verified。init 以 4 結束時，不論 rest mode 或指名 issue 的 run，這一次的呼叫就此結束（rest mode 照 `## Rest mode` 的「整個 run 停下」最後一列）：這個資料夾是一個還沒結束的 rest run 替這一張建的，而給的 token 不是那個 run 的（或沒給）。這由結束碼判斷，不看 `REST_ROOT`：shell 變數遺失時會一起遺失，而 init 在這一張的資料夾裡先查位置與 token，其他選項是什麼（包括遺失成 `none` 或空字串）都先以 4 拒絕。每個值都必填：shell 變數跨 tool call 遺失時，init 會因為空值而報 usage error（exit 64），不會悄悄記成「沒有 `--review`」。`init` 以 0、3、4、5 以外的碼結束、也沒有舊紀錄留著時，指名 issue 的 run（帶 `--one-pr` 的除外）照常往下走，close stage 因為沒有 run-state 而停在 verified：上一次 run 的狀態已在 Step 0.5.1 之後清掉，`||` 之後的 reset 再清一次，不沿用上一次 run 的旗標（verify r3 #17、r5 #36）。N 本身遺失時，上面的 FATAL 先中止這一段，同樣沒有舊狀態可讀。在新的 shell 重跑這一段時，`REVIEW_YN`／`IN_CHAIN_YN`／`REQUESTED_PATH` 要從這次 `/idd-all` 的原始參數與 Phase 0.5 印出的那兩行重新得出，`STOP_MODE` 照抄 Step 0.2 印出的 `→ Stop mode:` 那一行，`MERGED_BRANCH` 照抄 `→ Merged branch:` 那一行（`delete` 或 `keep`；rest mode 也是：Step 0.2 在 `start` 之前跑一次）。rest mode 例外：`REVIEW_YN` 重新取 `rest-queue.py next` 印出的 `review`（這一張還在跑時，再呼叫一次 `next` 會印出同一張與同一個值），不回頭看原始引數；`IN_CHAIN_YN` 是 `no`，`REQUESTED_PATH` 是它印出的 `path`。
 
 檔案在 `$CWD/.claude/.idd/state/`，與 unattended flag 同一個目錄；第一次寫入時自己把它加進本機的 `info/exclude`（#564），目標 repo 不必有這條規則。run-state 有期限（從最後一輪 verify 算起 24 小時，#576）；Phase 6 結束時刪掉，停下而沒有 merge 的 run 留著（#517）。沒有這個檔，Phase 5c 一律不 merge、不 push。
 
@@ -1278,6 +1342,16 @@ if idd_is_cloud_session; then
   esac
 fi
 # <<< cloud-premise
+```
+
+**帶 `--one-pr` 時（#914）**：先對其他每一張各跑一次 `idd-diagnose`（args 與主 issue 相同，只換號碼），每一張都有自己的 Diagnosis 之後，進 Phase 3 之前跑下面這一段。它對**每一張**查 actionability gate、meeting 與 tier（只收 Simple 與 Plan），以 0 結束才往下。不是 0 就整組停在 diagnosed：照 abort 的職責清掉 unattended 標記與這次的 run-state，每一張 `held back` 的原因寫進 Phase 6 的 `Stopped:`。branch 只在一種情況收掉：這次 run 在 Step 0.5 新建、沒有任何 commit（`git -C "$CWD" rev-list --count origin/<default>..<branch>` 是 0），而且工作樹乾淨，就切回預設 branch 再 `git branch -d`；接手的（`RESUME_BRANCH`）、有 commit 的、工作樹不乾淨的都留著：
+
+```bash
+# 區塊自己帶值（#414）：主 issue、其他幾張（空白分隔，就是 GROUP_ISSUES）與 repo，保留單引號
+N='<N>'; OTHERS='<N …>'; GITHUB_REPO='<OWNER/REPO>'
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$N" issues="$OTHERS" repo="$GITHUB_REPO" >/dev/null || exit 1
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/issue-group.py" diagnosed --repo "$GITHUB_REPO" --issue "$N" --others "$OTHERS" \
+  || { echo "Stopped: Phase 2: the group is not implemented (the lines above name each issue and the reason) — every issue stays at diagnosed"; exit 1; }
 ```
 
 #### meeting 分派前的 branch unwind(#383 verify r1, r2)
@@ -1401,7 +1475,10 @@ case "${PATH_AXIS:-}:${INTERACTION:-}" in
   *) echo "FATAL: Phase 3a: PATH_AXIS/INTERACTION are '${PATH_AXIS:-}'/'${INTERACTION:-}' — take them from the line '→ Path:' of Step 0.5 and run this block again" >&2; exit 1 ;;
 esac
 # Build args conditionally — UNATTENDED MODE directive only when interaction == unattended
-IMPL_ARGS="#$N --cwd $CWD"
+# #914: the other issues of the pull request (--one-pr), from the run state; empty for every other run. A run state that
+# cannot be read, or a lost CWD or N, stops here: it is not "no other issue"
+GROUP_REFS=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/issue-group.py" others --cwd "${CWD:-}" --issue "${N:-}" --from run) || { echo "FATAL: Phase 3a: which issues this run is for is not known (the line above says why; a lost CWD or N: set it and run this block again) — nothing is implemented" >&2; exit 1; }
+IMPL_ARGS="#$N$GROUP_REFS --cwd $CWD"
 # #366: 本 skill 已在 Step 0.5.1 做過存在工作檢查，idd-implement 不必再問
 IMPL_ARGS="$IMPL_ARGS --existing-work-checked"
 if [ "$PATH_AXIS" = "PR" ]; then
@@ -1410,6 +1487,11 @@ if [ "$PATH_AXIS" = "PR" ]; then
   IMPL_ARGS="$IMPL_ARGS --pr --pr-by-caller"
 elif [ "$PATH_AXIS" = "direct-commit" ]; then
   IMPL_ARGS="$IMPL_ARGS --no-pr"
+fi
+if [ -n "$GROUP_REFS" ]; then
+  IMPL_ARGS="$IMPL_ARGS
+
+SEVERAL ISSUES, ONE PULL REQUEST — called by /idd-all --one-pr. The first issue is the main one: stay on its branch, which is checked out. Every commit subject names the main issue and the issue the commit is for. Every issue gets its own Implementation Plan, its own spec change or declared exemption, and its own Implementation Complete comment (references/issue-group.md)."
 fi
 
 if [ "$INTERACTION" = "unattended" ]; then
@@ -1793,12 +1875,14 @@ Args 構造同樣依 `INTERACTION` 軸條件化(Task 4.3, Requirement: "Attended
 # --in-chain and --review runs never merge: they keep the earlier auto-detected range, so a chain
 # sub-run does not review the root's and the other spawns' commits on the cluster branch (r3 #4).
 RUN_STATE="$CWD/.claude/.idd/state/idd-all-run-$N.json"
+# #914: the other issues; the main one stays first, the report is posted there
+GROUP_REFS=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/issue-group.py" others --cwd "${CWD:-}" --issue "${N:-}" --from run) || { echo "FATAL: Phase 4: which issues this run is for is not known (the line above says why; a lost CWD or N: set it and run this block again) — verify is not called" >&2; exit 1; }
 . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/cloud-session.sh"
 # a cloud run (#416) never merges either, but its range is pinned too: verify's auto-detection asks GitHub search
 if idd_is_cloud_session || [ "$(jq -r 'if (.review or .in_chain) then "no" else "yes" end' "$RUN_STATE" 2>/dev/null)" = yes ]; then
-  VERIFY_ARGS="#$N --cwd $CWD --branch $(git -C "$CWD" branch --show-current)"
+  VERIFY_ARGS="#$N$GROUP_REFS --cwd $CWD --branch $(git -C "$CWD" branch --show-current)"
 else
-  VERIFY_ARGS="#$N --cwd $CWD"
+  VERIFY_ARGS="#$N$GROUP_REFS --cwd $CWD"
 fi
 if [ "$INTERACTION" = "unattended" ]; then
   VERIFY_ARGS="$VERIFY_ARGS
@@ -1834,6 +1918,8 @@ RUN_ID=""   # the value of the `run_id:` line Step 0.7 printed, copied here; nev
 GATE_JSON=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" gate --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" --sha "$HEAD_SHA" "${GATE_BASE[@]}" ${RUN_ID:+--run-id} ${RUN_ID:+"$RUN_ID"} --write-answer yes "${REST_TOKEN_ARG[@]}")
 echo "→ verify gate (head $HEAD_SHA${GATE_BASE:+, range from $BASE_SHA}): $GATE_JSON"
 ```
+
+帶 `--one-pr` 時（#914），報告少了任何一張的一節（標題以 `#N` 開頭，主 issue 也要有）、一節裡沒有恰好一行 `Requirements coverage: X/Y`，或乾淨的報告有一節的 X 不等於 Y，gate 就讀成 `unparseable`：那一張沒有被驗過，或沒有驗完。用全部的號碼再跑一次 verify。沒過的報告可以寫 X 小於 Y，照單張修。
 
 gate 讀到這次 run 還沒讀過的報告時，會把這一輪的計數記進 run-state（#595）。接著問 `next` 下一步，**在同一個回合、gate 之後立刻跑**：
 
@@ -2117,6 +2203,11 @@ elif [ "$PATH_AXIS" = "PR" ]; then
   case "$N" in ''|*[!0-9]*) echo "FATAL: Phase 5: issue number is not numeric: $N — not pushing" >&2; exit 1 ;; esac   # r5 #12
   # BRANCH is shell state too. Empty, or the default branch, it would push the commits past the pull request
   case "${BRANCH:-}" in "idd/$N"|"idd/$N-"*) ;; *) abort "Phase 5: BRANCH is '${BRANCH:-}', not a branch of #$N — nothing was pushed. Take it from the line '→ Branch:' of Step 0.5 and run this block again" ;; esac
+  # #914: every issue of a --one-pr run is declared in the body, so that its own lookups (existing work, /idd-close) find this
+  # PR. The sentence for the person who merges it names no number: `/idd-close #N` in a PR body closes the issue on GitHub
+  GROUP_REFS=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/issue-group.py" others --cwd "${CWD:-}" --issue "$N" --from run) || abort "Phase 5: which issues this run is for is not known (the line above says why) — nothing was pushed"
+  P5_GROUP=$(printf '%s' "$GROUP_REFS" | sed 's/ #/, #/g')
+  P5_WHAT="this issue"; [ -z "$GROUP_REFS" ] || P5_WHAT="every issue of the first line"
   . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/actionability.sh" || { echo "FATAL: Phase 5: actionability helper missing — not pushing" >&2; keep; exit 1; }
   # 遺失的 shell 狀態不是暫時性的 fetch 失敗，分開講（r6 #14）；push 之前讀不到 type 一律 fail-closed（r2）
   [ -n "${GITHUB_REPO:-}" ] || { echo "FATAL: Phase 5: GITHUB_REPO is empty (shell state lost) — not pushing" >&2; keep; exit 1; }
@@ -2199,16 +2290,16 @@ elif [ "$PATH_AXIS" = "PR" ]; then
   elif idd_is_cloud_session; then   # #416: a person merges, and only Claude verified
     VERIFY_BOX="[x]"; VERIFY_LINE="Verify gate clean — ready to merge → after merge, run /idd-close to finalize this issue. This run was made in a Claude Code cloud session: it never merges or closes, and its verify is Claude-only (the Codex leg did not run)."
   elif [ "$RUN_REVIEW" != no ]; then   # --review, or the run state cannot be read: a person merges
-    VERIFY_BOX="[x]"; VERIFY_LINE="Verify gate clean — ready to merge → after merge, run /idd-close to finalize this issue (this run carries --review: no automatic merge)."
+    VERIFY_BOX="[x]"; VERIFY_LINE="Verify gate clean — ready to merge → after merge, run /idd-close to finalize ${P5_WHAT} (this run carries --review: no automatic merge)."
   else
     VERIFY_BOX="[x]"; VERIFY_LINE="Verify gate clean — see the verify report on issue #${N}. /idd-all merges this PR next if CI and the close-stage guardrails pass."
   fi
 
   PR_BODY=$(cat <<EOF
-Refs #${N}
+Refs #${N}${P5_GROUP}
 
 ## Summary
-{從 issue title + diagnosis 的 Strategy 摘要}
+{從 issue title + diagnosis 的 Strategy 摘要；--one-pr 時每一張各一段}
 
 ## Verification
 ${VERIFY_LINE}
@@ -2339,6 +2430,10 @@ verify 乾淨（有停止模式時：`next` 對最後一輪回 stop 並 merge，
 
 即使模型漏看上表直接呼叫 helper，前八種也會被 helper 自己擋下。
 
+**帶 `--one-pr` 的 run（#914）**：上表問 issue 的每一列（meeting、作者、意圖、別人插手、不是 OPEN），helper 對同一個 PR 的**每一張**都問，別人插手那一列在 merge 前再問一次。另外兩種也停：verify 報告少了某一張的一節或它的完整覆蓋率行（guardrail 1），以及 branch 上沒有任何 commit 引用某一張。原因裡寫明是哪一張。squash commit 的 `Refs` 行列出每一張。
+
+**先前一組停下、這次少了一張（#914）**：branch 上有為一組做的 commit（subject 結尾的括號只列 issue 號，有主 issue 與別張），而其中一張這次沒有指名，helper 就停：那一張沒有人問過，它的改動不能跟著合併。單張的 run 接手這種 branch 時也一樣；commit 只是提到別張（例如 `(#7, see #80)` 或正文的 `Refs`）不算。Step 0.7 的 `init` 開工前先問一次同一件事。
+
 #### 5c.1 跑 helper
 
 ```bash
@@ -2373,14 +2468,16 @@ helper 依序檢查，第一道不過就停，印一行 JSON（`"status": "stopp
 
 #### 5c.2 呼叫 `/idd-close`
 
-helper 的結果是 `"merged"`（`closes` 不是 `false`）或 `"pushed"` 時才做，否則直接到 Phase 6。指示文字裡不寫任何 `#數字`：`/idd-close` 從 args 讀 issue 號，多一個號碼就多一張可能被關的 issue（#392 verify r1 #33）。
+helper 的結果是 `"merged"`（`closes` 不是 `false`）或 `"pushed"` 時才做，否則直接到 Phase 6。第一行列出這個 PR 的每一張 issue，指示文字裡不寫任何 `#數字`：`/idd-close` 從 args 讀 issue 號，多一個號碼就多一張可能被關的 issue（#392 verify r1 #33）。
 
 ```bash
 RESULT="$CWD/.claude/.idd/state/idd-all-result-$N.json"
 STATUS=$(jq -r '.status // "missing"' "$RESULT" 2>/dev/null || echo missing)
 case "$STATUS" in merged|pushed) ;; *) echo "Stopped: the close stage ended with '$STATUS' — not calling /idd-close"; exit 0 ;; esac
 INTER=$(jq -r '.interaction // "unknown"' "$RESULT")
-CLOSE_ARGS="#$N --repo $GITHUB_REPO
+# #914: every issue of a --one-pr run, each closed with a summary of its own
+GROUP_REFS=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/issue-group.py" others --cwd "$CWD" --issue "$N" --from result) || { echo "Stopped: which issues the pull request carried is not known (the line above says why) — not calling /idd-close; run it by hand with every issue of the pull request's first line" >&2; exit 1; }
+CLOSE_ARGS="#$N$GROUP_REFS --repo $GITHUB_REPO
 
 ORCHESTRATED BY /idd-all — the close stage of the issue-driven-dev plugin's idd-all skill (Phase 5c). Do not ask the user at the stop points; apply the defaults of this skill's 'Orchestrated close' section. List every default you applied. If you stop without closing, end with exactly one line: 'Close stopped: <step> — <reason>'. The repository is the local clone at $CWD: run every git command of this skill there (git -C $CWD, WORKDIR=$CWD), not in the session's working directory."
 if [ "$INTER" != "attended" ]; then   # unknown counts as unattended: skipping a sync is the safe direction
@@ -2408,7 +2505,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" confirm-close --cwd "$CWD
 echo "confirm-close exit: $?"   # 0 = CLOSED, and this account posted a comment opening with '## Closing Summary' after the merge or push
 ```
 
-exit 不是 0 時印 `Stopped: /idd-close did not finish (<reason>); the merge or push already happened — run /idd-close #N`。PR 已 merge（或已 push）而 `/idd-close` 停下時，**不回滾**：回報寫明「已 merge、issue 仍開著」、停在哪一步、原因，並給出 `/idd-close #N`。close 的 gate 不在 merge 前先跑，因為 Step 1.55 要讀已 merge 的 PR 才能判斷。
+exit 不是 0 時印 `Stopped: /idd-close did not finish (<reason>); the merge or push already happened — run /idd-close #N`。帶 `--one-pr` 時它確認每一張：`summary_urls` 是每一張的 closing summary，沒有結案的那幾張都寫在 `reason` 裡，要再跑的是 `/idd-close` 加上那幾張的號碼（#914）。PR 已 merge（或已 push）而 `/idd-close` 停下時，**不回滾**：回報寫明「已 merge、issue 仍開著」、停在哪一步、原因，並給出 `/idd-close #N`。close 的 gate 不在 merge 前先跑，因為 Step 1.55 要讀已 merge 的 PR 才能判斷。
 
 #### 5c.4 刪掉這次 run 的 branch（#644）
 
@@ -2536,6 +2633,8 @@ Undo:
   ${each command of branch_cleanup.restore, run as git -C ${CWD} …}        (only when a branch was deleted: the local one comes back from refs/pull/${PR}/head, the remote one from the commit the record holds)
 ```
 
+帶 `--one-pr` 時（#914），`closed` 那一行與 `gh issue reopen` 每一張各一行，closing summary 取自 `summary_urls`；停下時 `Stopped:` 寫明是哪一張。`Next:` 的 `${GROUP_REFS}` 是其他每一張的號碼，各前面一個空格（清理之前用 `issue-group.py others --cwd "$CWD" --issue "$N" --from run` 讀；不是一組就是空的）：這一節寫到要人跑 `/idd-close #N` 的地方，一組都寫成 `/idd-close #N #M …`，列出還開著的每一張。
+
 branch 那一行與還原指令取自結果檔的 `branch_cleanup`（5c.4 的 `delete-branch` 寫的：`branch`、`remote`、`local`、`remote_reason`、`local_reason`、`now_on`、`restore`）；`restore` 是空的就不列還原指令。`branch_cleanup` 裡有一邊是 `deleting` 時（`delete-branch` 在刪除與寫入結果之間被中斷，例如工具逾時），那一邊寫 `deletion interrupted`，還原指令照 `restore` 列，`Next:` 寫明再跑一次 5c.4 的區塊：`delete-branch` 會把那一邊收成 `deleted`，或在它還在時照常處理。已 merge 而 `/idd-close` 停下的 run，5c.4 照樣執行，`Done:` 也列出這一行。
 
 5c.4 印出的那一行帶 `result_file` 時，branch 那一行與還原指令改取自印出的那一行；這時結果檔裡即使有 `branch_cleanup`，也是更早一次呼叫留下的。`delete-branch` 以 64 結束時（用法錯誤，通常是 `CWD` 或 `GITHUB_REPO` 在兩次工具呼叫之間遺失），或 5c.4 讀不到結果檔時，`Done:` 寫 `branch ${BRANCH}: not handled — <原因>`，不寫成已刪或保留。
@@ -2550,7 +2649,7 @@ merge 與 push 的欄位取自 `$CWD/.claude/.idd/state/idd-all-result-$N.json`�
 Done:
   ${only what happened, e.g. "opened PR #${PR}" or "merged PR #${PR} into ${DEFAULT} as ${MERGE_SHA}"}
 Stopped: ${guardrail or stop point} — ${reason, verbatim}
-Next: ${one line for the human, e.g. "review PR #${PR}; after merging it run /idd-close #${N}" or "run /idd-close #${N}"}
+Next: ${one line for the human, e.g. "review PR #${PR}; after merging it run /idd-close #${N}${GROUP_REFS}" or "run /idd-close #${N}${GROUP_REFS}"}
 Undo:                                                   (only when something was merged or pushed — same steps as above)
 ```
 
@@ -2576,7 +2675,7 @@ PR mode：
   Verify:       gate ${VERIFY_STATE} — awaiting human acceptance (re-opened confirmation loop per --review)
   Follow-ups:   ${FOLLOWUP_ISSUE_LIST or "(none)"}
 
-Next: review PR ${PR_URL}, merge after acceptance, then run /idd-close #${N}
+Next: review PR ${PR_URL}, merge after acceptance, then run /idd-close #${N}${GROUP_REFS}
 ```
 
 `${VERIFY_STATE}` 是 Phase 5 寫進 PR body 的同一個 gate 狀態（`clean`、`not_clean` 或 `unparseable`），兩處說法一致。
@@ -2747,6 +2846,8 @@ fi
 | 停止模式停下而不合併（#595） | 開 PR、寫明 `next` 的原因，Phase 5c 不 merge |
 | `--in-chain` 或 rest mode 用在 Claude Code 雲端 session（#416） | Step 0.1 拒絕，照 `reason` 告訴使用者改怎麼跑 |
 | 雲端 session 沒裝 ralph-loop 而 interaction 是 unattended（#416） | Step 0.6 收掉剛建的 branch 後 abort，不降級；印出要加進 setup script 的那一行 |
+| 帶 `--one-pr` 而沒裝 ralph-loop（#914） | Step 0.6 收掉剛建的空 branch、清掉 unattended 標記後停下，不降級 |
+| 帶 `--one-pr` 而 Step 0.7 記不下 run-state，或 branch 上有這次沒有指名的 issue 的 commit（#914） | Step 0.7 停下，什麼都不跑；區塊清掉 unattended 標記，branch 與先前的紀錄留著 |
 | 建 branch 的區塊、Phase 3a 或 Phase 5 的 `PATH_AXIS`（Phase 3a 另有 `INTERACTION`，Phase 5 另有 `BRANCH`）遺失或不合理（#416） | 停下，不 push；從 Step 0.5 印出的 `→ Path:` 與 `→ Branch:` 補回變數後重跑同一段。這是重試，不做 abort 的清理 |
 | 開 PR 失敗（`gh-egress.sh pr-create`：wrapper 拒絕標題或正文，或 gh 失敗） | Phase 5 abort,branch 已 push。wrapper 拒絕:改掉它指出的文字再跑這個 block;gh 失敗:手動開 PR |
 | verify gate `unparseable`(報告讀不出來、沒有新報告、判定與表格矛盾) | 不修、不 merge、不 close;停在 verified,Phase 6 `Stopped:` 寫出 gate 的 reason(#392) |
@@ -2763,7 +2864,7 @@ abort 時:
 - 雲端 session（#416）：清理之前先跑 Phase 4〈雲端保留 commit〉的那一步（停下的區塊已經自己呼叫過時不必再跑），把它印的那一行寫進回報
 - TaskList 標記當前 phase 為 in_progress(不要 mark completed)
 - 顯示「自己手動接手」的具體命令(例:`/idd-verify #19` 或 `gh pr create ...`)
-- 還沒合併的 run：branch 不刪除(保留進度,user 可繼續)。已經合併的 run 先跑完 5c.4 再做上面兩項清理：`reset` 會刪掉結果檔，先清理的話 5c.4 讀不到結果、不會處理 branch(#644)
+- 還沒合併的 run：branch 不刪除(保留進度,user 可繼續)；例外是帶 `--one-pr` 的一組停在 Phase 2 時，這次新建的空 branch（條件寫在那裡，#914）。已經合併的 run 先跑完 5c.4 再做上面兩項清理：`reset` 會刪掉結果檔，先清理的話 5c.4 讀不到結果、不會處理 branch(#644)
 
 ---
 

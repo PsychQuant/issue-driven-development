@@ -54,6 +54,16 @@ ARG_ROWS = [
     (["--stop", "rest"], "rest"),
     (["--stop"], "refuse"),
     (["#12", "--stop", "--review"], "refuse"),
+    (["#12", "#13", "--one-pr"], "other"),
+    (["--one-pr", "#12", "#13", "--pr", "--review"], "other"),
+    (["#12", "--one-pr"], "refuse"),
+    (["#12", "#12", "--one-pr"], "refuse"),
+    (["--one-pr"], "refuse"),
+    (["rest", "--one-pr"], "refuse"),
+    (["#12", "#13", "some text", "--one-pr"], "refuse"),
+    (["#12", "#13x", "--one-pr"], "refuse"),
+    (["#12", "#13", "--one-pr", "--no-pr"], "refuse"),
+    (["#12", "#13", "--one-pr", "--in-chain"], "refuse"),
 ]
 for argv, mode in ARG_ROWS:
     got, reason = rq.classify_args(argv)
@@ -72,6 +82,9 @@ def args_oracle(positionals, flags, unknown):
         return "refuse"
     if len(positionals) >= 2 and "rest" in positionals:
         return "refuse"
+    if "--one-pr" in flags:   # #914: two different issues, and nothing that contradicts one pull request
+        good = sorted(positionals) == ["#12", "#13"] and not {"--no-pr", "--in-chain"} & set(flags)
+        return "other" if good else "refuse"
     if not positionals or positionals == ["rest"]:
         return "refuse" if "--in-chain" in flags else "rest"
     if positionals == ["last"]:
@@ -80,8 +93,8 @@ def args_oracle(positionals, flags, unknown):
 
 
 check("args: the reason for last names rest", True, "rest" in rq.classify_args(["last"])[1])
-WORDS = ["rest", "#12", "some text", "last", ""]
-FLAGS = ["--pr", "--no-pr", "--review", "--in-chain", "--keep-branch", "--cwd", "--stop"]
+WORDS = ["rest", "#12", "#13", "some text", "last", ""]
+FLAGS = ["--pr", "--no-pr", "--review", "--in-chain", "--keep-branch", "--one-pr", "--cwd", "--stop"]
 for k in range(3):
     for positionals in itertools.product(WORDS, repeat=k):
         for r in range(len(FLAGS) + 1):

@@ -42,8 +42,8 @@ this:
 - **PR path only**, because a commit that was not pushed is lost with the container. When a person is present the
   sub-skills still ask their questions.
 - **Verify is Claude-only** and the report says that the Codex leg did not run.
-- **Refused, with the reason:** `/idd-all` without an issue, `--in-chain`, `idd-find`, `idd-ask`, `idd-report` and
-  `idd-discuss`. `idd-close` stops when nobody attends the session. `idd-list` works. `idd-comment`, `idd-edit`,
+- **Refused, with the reason:** `/idd-all` without an issue, `--in-chain`, `--one-pr`, `idd-find`, `idd-ask`,
+  `idd-report` and `idd-discuss`. `idd-close` stops when nobody attends the session. `idd-list` works. `idd-comment`, `idd-edit`,
   `idd-config` and `idd-reorganize` are not ported.
 - **The spec stage needs the `spectra` or `spxa` command**, which a Linux container does not have by itself: in a
   repository you can write to, an attended run offers to install `spxa` when npm can, and an unattended run stops
@@ -129,7 +129,7 @@ Seven skills accept multiple `#NNN` arguments and dispatch to one of two modes:
 - **Batch mode** (`idd-diagnose` / `idd-update` / `idd-comment` / `idd-edit`) — independent per-issue ops looped sequentially. Each issue gets its own comment, its own auto-update phase, its own audit trail. Failure on one doesn't roll back the rest.
 - **Cluster-PR mode** (`idd-implement` / `idd-verify` / `idd-close`) — multi-issue work sharing one feature branch + one PR. Branch `idd/cluster-{slug}`, commits tag `Refs #N` (multiple OK), verify report partitions per issue, close writes per-issue summary. Designed around the "7 issues → 2 themed PRs" workflow pattern.
 
-Selector syntax in v1: explicit list (`#34 #36 #38`). `idd-issue` / `idd-list` / `idd-report` / `idd-config` are out of scope. `idd-all` drains a backlog one issue at a time: an explicit list, or every open issue that is ready when called with no issue or with `rest` (#478; the whole run takes one path, #583). Single-issue invocation is unchanged. Full contract: `references/batch-and-cluster.md`.
+Selector syntax in v1: explicit list (`#34 #36 #38`). `idd-issue` / `idd-list` / `idd-report` / `idd-config` are out of scope. `idd-all` drains a backlog one issue at a time: an explicit list, or every open issue that is ready when called with no issue or with `rest` (#478; the whole run takes one path, #583). With `--one-pr` the listed issues share one pull request instead (#914). Single-issue invocation is unchanged. Full contract: `references/batch-and-cluster.md`.
 
 ### Tagging Collaborators（v2.32.0）
 
