@@ -1214,7 +1214,7 @@ PR_QUERY = ("query($o:String!,$r:String!,$c:String){repository(owner:$o,name:$r)
             "pullRequests(states:OPEN,first:%d,after:$c,orderBy:{field:CREATED_AT,direction:ASC}){"
             "pageInfo{hasNextPage endCursor} nodes{%s author{login}}}}}" % (PAGE, " ".join(PR_FIELDS)))
 MERGEABLE_ASKS = 5   # GitHub works out `mergeable` after it was asked for it
-PR_LIMIT = 1000      # pull requests of each list the existing-work check reads at most for one that is open
+PR_LIMIT = 1000      # open and merged pull requests the existing-work check reads at most (of each) for one that is open
 
 
 def checked_pr(node):

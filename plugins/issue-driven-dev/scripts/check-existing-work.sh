@@ -13,13 +13,15 @@
 #   state is OPEN is then asked about (none: an answer without issues, and no PR list is fetched). The matching,
 #   the evidence and the verdicts are the same either way.
 #
-#   --pr-limit L (#940): read up to L pull requests of each of the two lists (100 to 10000), the merged one in whole pages of 100.
-#   Without it the limit is 100 for the open list and 1000 for the merged one, which is read no further than the oldest issue
-#   asked about needs (#955).
+#   --pr-limit L (#940): read up to L open and up to L merged pull requests (100 to 10000). Without it the limit is 100 open and
+#   1000 merged ones. The merged list is read no further than the oldest issue asked about needs (#955), and no more than 30 pages of
+#   it (three times as many as L merged ones fill, when that is more): GitHub lists those closed without a merge among them.
 #
 # Stdout: JSON
 #   {"repo":..., "truncated":bool, "errors":[...], "limits":[...],
 #    "issues":{"<N>":{"verdict":"blocked|resume|unknown|clear","reason":...,"evidence":[{"kind":"E1",...}]}}}
+# An issue for which the merged list of <owner/repo> was not read whole also has "merged_unread" (#955): why. Its verdict need not be
+# `unknown`: an open PR blocks without that list.
 # "errors" also names what could not be read about one issue; that one is `unknown`, the others are answered as without it (#954).
 # "limits" (#940) names those of "errors" that are a limit of this check (a list that is longer than what is read) and
 # not a read that failed: reading again changes nothing about them.
@@ -58,7 +60,8 @@
 # PR, and that can be an older one. E7 is not looked for in an issue taken from --issues-file: a listing does not say
 # whether its author can write.
 # The merged list is read page by page, newest-created first, until a page ends with a PR created before the oldest issue
-# asked about (#955); what is read counts closed PRs, merged or not, as GitHub lists them.
+# asked about (#955). Each page overlaps the one before (lib/gh_rest.py, steady_pages), here and in the open list: a PR that
+# leaves a list while it is read moves the others up, and with pages that only touch, one of them would be on none.
 # A PR list at its limit makes the verdict `unknown`, with one exception (#471): the merged list, for an issue created
 # after the oldest PR that was read (no unread one qualifies). A page that cannot be read ends the merged list there, and
 # the same exception holds for what was read before it.
@@ -66,8 +69,8 @@
 # Branches come from `git fetch` + remote-tracking refs, so --cwd must be a clone of the repo. The default branch
 # comes from GitHub (repo-view), not from the clone's origin/HEAD (which can be stale).
 # GitHub is read through lib/gh-rest.sh (REST, porcelain field names): porcelain `gh pr list` / `gh repo view` /
-# `gh issue view` are GraphQL, which Claude Code cloud sessions block (#416). The merged list is read with the module behind
-# it (lib/gh_rest.py), page by page, since the shell entry does not stop at a date (#955). The messages keep naming the
+# `gh issue view` are GraphQL, which Claude Code cloud sessions block (#416). The two lists are read with the module behind
+# it (lib/gh_rest.py), page by page (#955). The messages keep naming the
 # porcelain form of each read: idd-close Step 1.5 matches them.
 set -u
 IDD_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib"
@@ -88,7 +91,8 @@ except ImportError as e:
     sys.exit(1)
 
 LIMIT = 100           # of the open list
-MERGED_LIMIT = 1000   # of the merged one, counted in closed pull requests (#955); --pr-limit sets both
+MERGED_LIMIT = 1000   # of the merged one, counted in merged pull requests (#955); --pr-limit sets both
+MERGED_PAGES = 30     # of that list at most, whatever is on them: the ones closed without a merge are listed among the merged
 FIRST = 100           # merged pull requests that are read in any case: their head commits tell a leftover branch
 
 
@@ -108,6 +112,7 @@ while args[:1] in (["--cwd"], ["--skip-branches"], ["--issues-file"], ["--pr-lim
         if not re.fullmatch(r"[0-9]{3,5}", "".join(args[1:2])) or not 100 <= int(args[1]) <= 10000:
             usage("--pr-limit needs a number from 100 to 10000")
         LIMIT = MERGED_LIMIT = int(args[1])
+        MERGED_PAGES = max(MERGED_PAGES, 3 * -(-MERGED_LIMIT // 100))
         args = args[2:]
         continue
     if args[0] == "--skip-branches":
@@ -201,45 +206,72 @@ for n, (got, errs) in zip(to_read, gh_rest.each(read_issue, to_read)):   # eight
 
 
 # ── fetch once for the whole call ────────────────────────────────────────────
-open_prs = gh_json(GH_REST + ["pr-list", "--repo", repo, "--limit", str(LIMIT), "--state", "open", "--json",
-                              "number,body,headRefName,headRefOid,createdAt,url"], "gh pr list --state open") or []
+def pulls(state):
+    """The pages of the pull requests in `state`, newest-created first (GitHub's default order), each with whether it is the last."""
+    def read(size, page):
+        rows = gh_rest.api(f"repos/{repo}/pulls?state={state}&per_page={size}&page={page}", None, "pr-list")
+        if not isinstance(rows, list) or not all(isinstance(it, dict) for it in rows):
+            raise gh_rest.GhError("pr-list returned a page that is no list of pull requests")
+        return rows
+    return gh_rest.steady_pages(read)
+
+
+def rows_of(found):
+    return [{f: gh_rest._pr_value(it, f) for f in ("number", "body", "headRefName", "headRefOid", "createdAt", "mergedAt", "url")}
+            for it in found]
+
+
+opened = {}   # by number: a row can be on two pages
+try:
+    for rows, last in pulls("open"):
+        for it in rows:
+            opened.setdefault(it.get("number"), it)
+        if last or len(opened) >= LIMIT:
+            break
+except gh_rest.GhError as e:
+    opened = {}
+    errors.append(f"gh pr list --state open failed: {str(e).strip()[:160]}")
+open_prs = rows_of(opened.values())
 if len(open_prs) >= LIMIT:
     truncated = True
     errors.append(f"open PR list reached its limit ({LIMIT}); older PRs were not checked")
     limits.append(errors[-1])
 
 
-# The merged list, newest-created first (REST `pulls`, its default order), page by page (#955). E3 never reports a PR
-# created before the issue, so reading stops at a page that ends before the oldest issue asked about, once FIRST merged
-# ones were read. When it stops earlier (at the limit, or at a page that cannot be read), an issue created after the
-# oldest PR read is still answered (#471): every unread one was created earlier still. The bound is the creation time, not
-# the merge time: a PR created early and merged late sits far down the list. When the order is not the expected one, no
-# issue is exempt.
+# The merged list, page by page (#955). E3 never reports a PR created before the issue, so reading stops at a page that ends
+# before the oldest issue asked about, once FIRST merged ones were read. When it stops earlier (at one of its limits, or at a page
+# that cannot be read), an issue created after the oldest PR read is still answered (#471): every unread one was created
+# earlier still. The bound is the creation time, not the merge time: a PR created early and merged late sits far down the
+# list. When the order is not the expected one, no issue is exempt.
 merged_cut, merged_floor, merged_why, merged_failed, seen = True, None, "", False, {}
 since = min((metas[n]["createdAt"] for n in issues if metas[n]), default="~")   # no issue could be read: no need to read on
-for page in range(1, -(-MERGED_LIMIT // gh_rest.PAGE) + 1):
-    try:
-        rows = gh_rest.api(f"repos/{repo}/pulls?state=closed&per_page={gh_rest.PAGE}&page={page}", None, "pr-list")
-        if not isinstance(rows, list) or not all(isinstance(it, dict) for it in rows):
-            raise gh_rest.GhError("pr-list returned a page that is no list of pull requests")
-    except gh_rest.GhError as e:
-        merged_failed, merged_why = True, f"gh pr list --state merged failed: {str(e).strip()[:160]}"
-        break
-    for it in rows:   # by number: a PR closed between two reads moves the others down, and the next page repeats one
-        seen.setdefault(it.get("number"), it)
-    times = [it.get("created_at") or "" for it in seen.values()]
-    ordered = all(times) and all(a >= b for a, b in zip(times, times[1:]))
-    merged_floor = times[-1] if ordered and times else None
-    if len(rows) < gh_rest.PAGE:
-        merged_cut = False
-        break
-    if merged_floor and merged_floor < since and sum(1 for it in seen.values() if it.get("merged_at")) >= FIRST:
-        break
-else:
-    merged_why = f"merged PR list reached its limit ({MERGED_LIMIT}); " + (f"read down to {merged_floor[:10]}, " if merged_floor else "") \
-                 + "older merged PRs were not checked"
-merged_prs = [{f: gh_rest._pr_value(it, f) for f in ("number", "body", "headRefName", "headRefOid", "createdAt", "mergedAt", "url")}
-              for it in seen.values() if it.get("merged_at")]
+ordered, floor, merged_count, reached = True, "~", 0, ""
+try:
+    for page, (rows, last) in enumerate(pulls("closed"), 1):
+        times = [it.get("created_at") or "" for it in rows]   # the page overlaps the one before: ordered each, ordered all
+        ordered = ordered and all(times) and all(a >= b for a, b in zip(times, times[1:]))
+        for it in rows:
+            if it.get("number") in seen:
+                continue
+            seen[it.get("number")] = it
+            floor = min(floor, it.get("created_at") or "")
+            merged_count += bool(it.get("merged_at"))
+            if merged_count == MERGED_LIMIT:
+                reached = f"{MERGED_LIMIT}"
+                break
+        merged_floor = floor if ordered and seen else None
+        if last and not reached:
+            merged_cut = False
+            break
+        if merged_floor and merged_floor < since and merged_count >= FIRST:
+            break
+        if reached or page == MERGED_PAGES:
+            merged_why = f"merged PR list reached its limit ({reached or f'{MERGED_PAGES} pages of closed PRs'}); " \
+                         + (f"read down to {merged_floor[:10]}, " if merged_floor else "") + "older merged PRs were not checked"
+            break
+except gh_rest.GhError as e:
+    merged_failed, merged_why = True, f"gh pr list --state merged failed: {str(e).strip()[:160]}"
+merged_prs = rows_of(it for it in seen.values() if it.get("merged_at"))
 if merged_failed and not seen:   # nothing was read: no issue can be told
     merged_cut = False
     errors.append(merged_why)
@@ -508,6 +540,8 @@ for n in issues:
 
 if merged_cut and (merged_cut_matters or merged_failed):
     errors.append(merged_why)
+    if merged_failed and not seen or merged_cut and not merged_cut_covers(created):
+        out[str(n)]["merged_unread"] = merged_why
     limits += [] if merged_failed else [merged_why]
 errors += [*code_cuts_matter, *issue_reads]
 limits += code_cuts_matter

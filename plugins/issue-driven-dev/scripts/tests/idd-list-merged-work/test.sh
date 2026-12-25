@@ -60,7 +60,7 @@ echo "$*" >> "$FX/calls.log"
 path="$2"
 case "$path" in
   repos/*/pulls\?*)
-    case "$path" in *"&page=1") : ;; *) echo '[]'; exit 0 ;; esac
+    case "$path" in *"&page=1") : ;; *state=closed*) [ ! -f "$FX/fail_later" ] || { echo "boom" >&2; exit 1; }; echo '[]'; exit 0 ;; *) echo '[]'; exit 0 ;; esac
     case "$path" in
       *state=open*)   cat "$FX/pulls_open.json" ;;
       *state=closed*) [ -f "$FX/fail_pr_merged" ] && { echo "boom" >&2; exit 1; }; cat "$FX/pulls_closed.json" ;;
@@ -119,6 +119,27 @@ assert_eq "merged list failed: no merged PR is named" '{}' "$(q fail 'd["merged"
 assert_eq "merged list failed: every open issue without a merged PR is named, #15 too (its open PR makes it blocked, but its merged PRs were not read)" '[[12, 13, 14, 15]]' "$(q fail '[u["issues"] for u in d["merged_lookup"]["unknown"]]')"
 assert_eq "merged list failed: with the helper's reason" 'true' "$(q fail '"gh pr list --state merged failed" in d["merged_lookup"]["unknown"][0]["reason"]')"
 assert_eq "merged list failed: the open-PR index is still built" '[32]' "$(q fail '[p["number"] for p in d["issue_to_prs"]["15"]]')"
+
+# spectra-scenario: idd-existing-work-lookup / the merged PR list was read for some of the issues / a later page that cannot be read
+# the first page (100 merged PRs, down to 2026-10-03) was read, the second was not: #21 is newer than all that was not read
+python3 -I - "$T" <<'PY'
+import json, sys
+T = sys.argv[1]
+rest = lambda n, body: {"number": n, "body": body, "html_url": f"https://x/pull/{n}", "created_at": "2026-10-03T00:00:00Z", "merged_at": "2026-10-06T10:00:00Z",
+                        "state": "closed", "head": {"ref": f"codex/{n}", "sha": f"sha{n}"}}
+json.dump([rest(300, "Closes #24")] + [rest(n, "x") for n in range(299, 200, -1)], open(f"{T}/fx/long.json", "w"))
+json.dump([{"number": 40, "body": "Refs #23", "html_url": "https://x/pull/40", "created_at": "2026-10-05T10:00:00Z", "merged_at": None, "state": "open",
+            "head": {"ref": "codex/40", "sha": "sha40"}}], open(f"{T}/fx/long_open.json", "w"))
+json.dump([{"number": n, "state": "OPEN", "createdAt": c} for n, c in ((21, "2026-10-04T00:00:00Z"), (22, "2026-10-01T00:00:00Z"),
+           (23, "2026-10-01T00:00:00Z"), (24, "2026-10-01T00:00:00Z"))], open(f"{T}/issues-long.json", "w"))
+PY
+mkdir "$T/keep"; mv "$FX/pulls_closed.json" "$FX/pulls_open.json" "$T/keep/"; cp "$FX/long.json" "$FX/pulls_closed.json"; cp "$FX/long_open.json" "$FX/pulls_open.json"; touch "$FX/fail_later"
+helper --issues-file "$T/issues-long.json" test/repo > "$T/ew-long.json" 2> "$T/ew-long.err"
+mv "$T/keep/pulls_closed.json" "$T/keep/pulls_open.json" "$FX/"; rm -f "$FX/fail_later"
+index long --state open --existing-work-file "$T/ew-long.json" --issues-file "$T/issues-long.json"
+assert_eq "a later page failed: #24 has its merged PR; #22 and #23 (an open PR blocks it) are named, #21 is not" '[["24"], [[22, 23]]]' \
+  "$(q long '[sorted(d["merged"]), [u["issues"] for u in d["merged_lookup"]["unknown"]]]')"
+assert_eq "a later page failed: the reason says down to which day the list was read" 'true' "$(q long 'd["merged_lookup"]["unknown"][0]["reason"].endswith("(read down to 2026-10-03)")')"
 
 index norun --state open
 assert_eq "no --existing-work-file: status not-run" '"not-run"' "$(q norun 'd["merged_lookup"]["status"]')"
