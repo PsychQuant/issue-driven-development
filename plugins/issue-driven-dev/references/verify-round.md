@@ -87,6 +87,8 @@ Claude Code 拒絕 subagent 寫報告檔，所以 reviewer 用最後一則訊息
 3. **寫入 `Round check:` 行**，放在 `R / T reviewers completed` 的下一行，取代舊的。`check` 一開始就拿掉舊的那一行，檢查通過才寫新的。
 4. **渲染後讀一次**：`gh api markdown` 的 HTML 交給 `verify-gate.py`，也就是 `/idd-all` 之後讀報告的同一支程式。它讀不出來就不貼。GitHub 沒有回應時 exit 3：表格檢查過了，報告可以貼，但嚴重度沒有核對（寫成 `severity not checked`），也沒有確認過 gate 讀得懂。
 
+   讀得出來的報告再看判定（#891）：0 Blocking 而有一列以上嚴重度高於 LOW 的 In-scope fix 時，判定是 FAIL；寫成 PASS 就不貼，並說出是哪幾列。這一項只在貼出前查，`verify-gate.py` 照樣把這種報告讀成 `not_clean`：已經貼出的舊報告還有步驟要讀。GitHub 沒有渲染報告時從原文讀：有一行以 `**PASS**` 開頭而表裡有這種列，同樣不貼。
+
    同一份渲染結果也用來查前一輪留著不修的列有沒有抄進來（#894，見上面「之前各輪已定的結論」）。
 
 5. **`### Rounds so far` 一節**（#647、#782；有 `history.json` 而且審的是 git 範圍時），放在報告最後，重跑時換掉舊的：

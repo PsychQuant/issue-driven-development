@@ -33,7 +33,7 @@ The round's files live in one directory. Every value arrives as an argument: a B
 
 Exit codes: 0 done (check: the report can be posted) · 1 refused (check: do not post; the reasons are printed) ·
 2 an input is missing or unreadable · 3 not available (engine-copy: use the manual fan-out; check: GitHub did not
-render the report, so its severities were not compared) · 4 the round's directory is gone · 10, 11 see probe · 64 usage.
+render the report, so its severities were not compared with the reviewers') · 4 the round's directory is gone · 10, 11 see probe · 64 usage.
 
 The formats and the rules are in references/verify-round.md.
 """
@@ -988,6 +988,18 @@ def dropped_rows(d, html):
             for x in (verifyhistory.dropped(rounds[-1], now["rows"]) if now else [])]
 
 
+def pass_left_open(rows):
+    """The problem of a PASS verdict over the findings `rows`, or none: with an In-scope fix row above LOW the round still has
+    something to fix, so its verdict is FAIL (#891). Refused here and not in verify-gate.py, which also reads the reports that
+    were posted before this rule: it calls such a one `not_clean`, and its readers go on from there."""
+    held = [n for n, sev, action in rows if action == "In-scope fix" and sev not in verifyhistory.LOW]
+    if not held:
+        return []
+    many = len(held) > 1
+    return [f"the verdict is PASS and row{'s' if many else ''} {' and '.join(held)} {'are In-scope fixes' if many else 'is an In-scope fix'} "
+            "above LOW: write FAIL, the round still has something to fix"]
+
+
 def check_report(a, d, text):
     numbers, problems, written = finding_rows(text)
     refuse(problems)
@@ -1009,7 +1021,8 @@ def check_report(a, d, text):
         refuse(["the report needs exactly one line 'X / Y reviewers completed'"])
     write(a.report, stamped.rstrip("\n") + "\n" + section if section else stamped)
     html = html and render(a.report, a.repo)   # with the line in it: this is what is posted
-    if html is None:
+    if html is None:   # no gate: the verdict and the rows as the markdown has them (#891)
+        refuse(pass_left_open(written) if re.search(r"^\*\*PASS\*\*", text, re.M) else [])
         raise Fail(3, "GitHub did not render the report, so verify-gate.py has not read it")
     with tempfile.NamedTemporaryFile("w", suffix=".html", encoding="utf-8") as fh:
         fh.write(html)
@@ -1019,12 +1032,14 @@ def check_report(a, d, text):
         cmd += ["--expect-base", a.expect_base] if a.expect_sha and a.expect_base else []
         ran = subprocess.run(cmd, capture_output=True, text=True)
     print(ran.stdout.strip())
-    if ran.returncode not in (0, 1):
-        try:
-            reason = json.loads(ran.stdout)["reason"]
-        except (ValueError, KeyError, TypeError):
-            reason = f"verify-gate.py ended with {ran.returncode}: {ran.stderr.strip()[:200]}"
+    try:
+        got = json.loads(ran.stdout)
+        verdict, reason = got["verdict"], got["reason"]
+    except (ValueError, KeyError, TypeError):
+        verdict, reason = None, f"verify-gate.py ended with {ran.returncode}: {ran.stderr.strip()[:200]}"
+    if ran.returncode not in (0, 1) or verdict is None:
         refuse([f"verify-gate.py cannot read it: {reason}"])
+    refuse(pass_left_open(rows) if verdict == "PASS" else [])
 
 
 def main(argv):

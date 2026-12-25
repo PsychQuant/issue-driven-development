@@ -78,6 +78,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reason, and a reviewer does not report it again unless the reason does not hold; a Blocking row or a higher one is marked
   `open` and is still reported. The coordinator copies a `not fixed` row into the new report, and `check` refuses a report
   in which such a row has no row of its own, so that it still counts and `/idd-all` still files it. Change `idd-894-not-fixed`.
+- **A verify round with no Blocking finding and an In-scope fix above LOW is a FAIL, and the check says so (#891).** Which
+  verdict to write was left to the session, and both were posted. With PASS, a round that still had something to fix got the
+  `idd-<N>-verified` tag. `idd-verify` now names the verdict, and `verify-round.py check` refuses a report that says PASS and
+  names the rows, also when GitHub does not render it. `verify-gate.py` still reads such a report as `not_clean`, so reports
+  that were posted before still read. After the fix of such a row verify runs once more; LOW rows need no new round. The
+  verdict also did not stop the step that tags: after "no verified tag" it went on and tagged a FAIL round, here and on the
+  remote, and `auto_tag.enabled: false` was read as true. It now ends there in both cases, and also when the verdict was not
+  filled in. `/idd-all-chain`, whose runs fix Blocking findings only, goes on past an issue that is left with In-scope fixes
+  and no Blocking finding; the cluster pull request says that the issue is left open, and the final report names the rows
+  (`verify-gate.py` lists them in `in_scope_rows`). Change `idd-891-verdict-open-fix`.
 
 ## [7.1.0] - 2026-12-23
 
