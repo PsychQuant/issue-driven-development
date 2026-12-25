@@ -16,6 +16,8 @@ engine 層的 composability primitive 早已存在（pai-ensemble 接受 `profil
 
 DA（devil's advocate）在所有 profile 都存在 — 變的是 focus 文本，不是機制。
 
+reviewer 不能跑的指令（#893）在所有 profile 都要給：`verify-round.py rules` 寫的規則檔，`code` 以外的每個 lens 都用 `rules_requirements.md`（那時四份 lens 的內容相同），DA 用 `rules_devils-advocate.md`。它不是 lens 文本，接在 focus 後面。
+
 ## Profile: code
 
 **今日行為，逐 byte 不變**（不變的是 lens 組合與輸入偵測；#480 起另外附一段規格對照，見本節最後）（backward-compat 鎖，spec scenario「default invocation is unchanged」）。lens 文本維持 idd-verify SKILL.md Step 2 / pai customLenses 既有四則（requirements / logic / security / regression），DA focus 維持既有 adversarial-refute 文本，輸入源走既有 Step 0.5 auto-detect 鏈，freshness 走 #228 git gate（#480 起，有規格對照時 DA focus 末尾另加規格檢查的結果）。本檔對 `code` **不**另立文本 — 避免雙 source。

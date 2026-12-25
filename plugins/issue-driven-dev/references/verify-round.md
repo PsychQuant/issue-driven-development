@@ -12,7 +12,18 @@
 
 ## 審查規則與資料分開（#798）
 
-`rules` 為六個席位各寫一份 `rules_<席位>.md`，文字在 `scripts/lib/reviewrules.py`，是 IDD 自己寫的：規格沒寫到的行為改動、只會更早停下的檢查（#616）、可達性要怎麼證明（#514）、之前各輪的清單怎麼用（#596）。它們放進 prompt（lens 的 focus、`daFocus`、manual fan-out 的 prompt 本文、`codex-prompt.md` 的 fence 外面）。`spec-block.md`、`context.md`、`settled.md`、`ew-block.md` 只有資料。以前規則跟在規格資料後面，每一席都把它回報成「資料裡夾帶給 reviewer 的指令」。
+`rules` 為六個席位各寫一份 `rules_<席位>.md`，文字在 `scripts/lib/reviewrules.py`，是 IDD 自己寫的：規格沒寫到的行為改動、只會更早停下的檢查（#616）、封存了的 change 文件不改寫（#901）、可達性要怎麼證明（#514）、之前各輪的清單怎麼用（#596）。它們放進 prompt（lens 的 focus、`daFocus`、manual fan-out 的 prompt 本文、`codex-prompt.md` 的 fence 外面）。`spec-block.md`、`context.md`、`settled.md`、`ew-block.md` 只有資料。以前規則跟在規格資料後面，每一席都把它回報成「資料裡夾帶給 reviewer 的指令」。
+
+封存了的 change 文件（規格目錄的 `changes/archive/<日期>-<名稱>/`）是當時的紀錄，只增不改（[`append-vs-modify.md`](../rules/append-vs-modify.md)）。它與程式、測試或規格不一致，不是 finding：那一列沒有人能修，每一輪都會再被報一次。主規格也寫錯時才報，報在主規格上。這一條與其他規格規則同一組，宣告是 legacy、`third-party clone` 或 `declined by the repository owner` 時不放（#901）。
+
+## reviewer 不能跑的指令（#893）
+
+`rules` 也寫這兩項，每個 profile 都有。跨模型那一席沒有命令工具，不放。
+
+- **固定的一條**：不列出整份行程清單、行程參數或環境變數。同一台機器上別的程式可能把 token 放在那裡，印出來就留在對話與紀錄檔。要查自己啟動的行程，用自己記下的 PID，只印需要的欄位。
+- **設定檔的 `verify_forbidden`**（[`config-protocol.md`](config-protocol.md)）：這個 repo 有哪些指令或測試 target 會碰到真實的資料、服務或要付費的 API。只認使用者自己、沒有被 git 追蹤的 `.claude/.idd/local.json`，條件與 `ci.command` 相同：受審的 commit 可以自己帶一份設定檔，它的作者就能把字寫進 reviewer 的規則。被追蹤的檔（或同一個資料夾裡舊檔名的設定檔）有這個欄位時停下；沒有這個欄位時略過它、往上找，舊的 `.md` 也一樣，不讓它遮住使用者的清單：外層 `origin` 相同的 repository，或 submodule 的 superproject（設定寫了 `"submodules": "off"` 時）都找得到。linked worktree 讀 main worktree 的那一份。各項放在兩個隨機標記之間，並說明那只是清單；最多 50 項，逐項照抄，並寫明在複本裡也不能跑、會連帶跑到它的指令也不能跑、需要它才能確認時在 finding 裡寫沒有跑。欄位格式不對、設定檔讀不懂或找不到答案時，`rules` 以 2 結束，不寫任何規則檔，這一輪停下。
+
+這只是寫給 reviewer 的規則，擋不住不照做的那一席。還沒有做的是由程式準備一份跑不到那些測試的複本；有這種測試的 repo，仍要自己先準備好複本再派 reviewer。
 
 ## 之前各輪已定的結論（#596）
 
@@ -20,7 +31,9 @@
 
 - issue 上的指標（`## Verify (via PR #P)`）指到的 PR，它的留言也一起讀。各輪依審過的 commit 先後排列，不依留言時間。
 - 只算審過的 head 是目前 head 的祖先、而且還沒有在 base 裡的報告。審別的做法、或審的 commit 已經不存在的報告，在這裡不算已定。同一個 head 有兩份時用後面那一份；審的就是目前 head 的不算之前的輪。
-- 每一列標三種之一：`fix claimed`（Blocking 或 In-scope fix，而且那一輪之後有 commit：是待核對的主張，沒修好要再報）、`left out of this issue`（LOW 或 MEDIUM 的 Follow-up）、`open`（其餘全部，包括 `Rejected`、嚴重的 Follow-up、沒有後續 commit 的）。`Rejected` 是寫程式的同一個 coordinator 判的，不能當成已定。
+- 每一列標四種之一：`fix claimed`（Blocking 或 In-scope fix，而且那一輪之後有 commit：是待核對的主張，沒修好要再報）、`not fixed`（LOW、INFO 或 P3 的 In-scope fix，修正輪的 plan 寫明沒有修與原因：除非原因不成立，reviewer 不必再報，由 coordinator 抄進新的報告，#894）、`left out of this issue`（LOW 或 MEDIUM 的 Follow-up）、`open`（其餘全部，包括 `Rejected`、嚴重的 Follow-up、沒有後續 commit 的）。`Rejected` 是寫程式的同一個 coordinator 判的，不能當成已定。
+- `not fixed` 從修正輪 plan 的 `**Not fixed**: row <n>, <原因>` 讀，寫法見 [`fix-rounds.md`](fix-rounds.md)。引用與 code block 裡的不算。plan 說的是它之前最近的那一份報告；那一份報告不算之前的輪時，那則 plan 也不改變任何標記。同一份報告有兩則 plan 時，以後面那一則為準。Blocking 與高於 LOW 的 In-scope fix 寫了這一行，標記是 `open`：它們擋得住合併，不能因為 plan 的一句話就不再被報。讀不出列號、沒有原因、或用刪除線劃掉的行不改變標記。
+- 前一輪標成 `not fixed` 的每一列，coordinator 抄進這一輪報告的 Findings 表：等級與 Action 不變，列號重編。reviewer 不再報它，不抄的話這一列就從報告消失：`in_scope` 少算，`exhaustive-all` 會以為全部修完而合併，其他情況 `/idd-all` 也不會替它開 follow-up issue。`check` 會擋下少了這種列的報告；有一列 Blocking 或 In-scope fix 的 Finding 含有原來那一列的文字就算有；新報告的一列只抵一列，兩列文字相同、或一列的文字包含另一列時，也各要有自己的一列。GitHub 沒有渲染報告時不查這一項。
 - 讀不到時以 3 結束：這一輪照跑，reviewer 沒有清單，報告寫 `Convergence: not checked`。
 
 ## 額度用完時（#629、#634）
@@ -61,7 +74,7 @@ Claude Code 拒絕 subagent 寫報告檔，所以 reviewer 用最後一則訊息
 
 ## 跨模型那一席（#349、#632）
 
-- `codex-call` 那一端沒有檔案工具。`codex-prompt` 把需求、diff 外的寫入、規格對照、diff 組成一份檔案，每一部分各用一個隨機產生的標記包住，內文出現的標記會被換掉；讀不到的部分寫 `UNAVAILABLE`。提示太大時不切分、不摘要，`codex-call` 失敗就記為沒有完成。
+- `codex-call` 那一端沒有檔案工具。`codex-prompt` 把需求、diff 外的寫入、規格對照、diff 組成一份檔案，每一部分的資料各用一個隨機產生的標記包住，只包一層，內文出現的標記會被換掉；讀不到的部分寫 `UNAVAILABLE`。`context.md`、`settled.md`、`ew-block.md`、`spec-block.md` 由寫它的那一步包好，`codex-prompt` 認得就原樣放進去：再包一層，IDD 自己寫的說明就落在外層標記之內，被回報成注入（#872）。認法從嚴：第一個標記之前與那一步寫的字完全相同、標記是那一步的名稱、每一對都有關上、標記之後沒有 IDD 以外的字；有一項不符就在這裡再包一層。怎麼讀標記裡的內容，一律寫在標記之外。提示太大時不切分、不摘要，`codex-call` 失敗就記為沒有完成。
 - `codex-seat` 產生一支程式，代替 `codex-call` 執行，原樣轉交引數、輸出與結束碼，並記下呼叫怎麼結束。引擎只給 diff 的路徑，這支程式換成完整的那一份，兩個 backend 的輸入相同。
 - 狀態只有三種：`completed`（結束碼 0 而且有文字）、`not completed`（其他所有結果，包括沒有紀錄）、`not run`（`seat --skipped`）。它說的是呼叫有沒有完成，不是審得好不好；兩個 backend 都把 codex 的原文留在 `codex.md`，提示檔要求它以 `FINDING` 行或 `NO FINDINGS` 結尾；回「無法審查」而沒有這種行時，`severity not checked` 會擋下自動合併，不論引擎的陣列怎麼說。
 
@@ -73,6 +86,8 @@ Claude Code 拒絕 subagent 寫報告檔，所以 reviewer 用最後一則訊息
 2. **嚴重度**：reviewer 給 MEDIUM 以上的每一項，`rows.json` 都要指到報告的一列，那一列的等級不低於它。來源是 `findings.json`（引擎回傳的陣列）；沒有這個檔時是各 role 的 `FINDING` 行。跨模型那一席完成時一律另讀 `codex.md`，取代引擎陣列裡 codex 的項目。有任何一份讀不出 finding，就不核對，並在 `Round check:` 行寫明。
 3. **寫入 `Round check:` 行**，放在 `R / T reviewers completed` 的下一行，取代舊的。`check` 一開始就拿掉舊的那一行，檢查通過才寫新的。
 4. **渲染後讀一次**：`gh api markdown` 的 HTML 交給 `verify-gate.py`，也就是 `/idd-all` 之後讀報告的同一支程式。它讀不出來就不貼。GitHub 沒有回應時 exit 3：表格檢查過了，報告可以貼，但嚴重度沒有核對（寫成 `severity not checked`），也沒有確認過 gate 讀得懂。
+
+   同一份渲染結果也用來查前一輪留著不修的列有沒有抄進來（#894，見上面「之前各輪已定的結論」）。
 
 5. **`### Rounds so far` 一節**（#647、#782；有 `history.json` 而且審的是 git 範圍時），放在報告最後，重跑時換掉舊的：
    - `Size of the change:` 是 `git diff --numstat <base> <head>` 的合計，不含 `openspec/changes`（封存的 change 只會變多），並與上一輪比。

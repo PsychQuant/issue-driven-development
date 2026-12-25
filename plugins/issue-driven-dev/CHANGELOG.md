@@ -32,6 +32,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `run-all-tests.sh` runs only those suites, and CI does so on every pull request. The new target `IDDSystem` has what
   the next programs need: another program with a limit, files, paths and JSON as in Python, and the rule for comment
   authors. Change `idd-744-spec-change-swift`.
+- **`verify_forbidden` in the configuration: what a reviewer of `idd-verify` must not run (#893).** A repository whose tests
+  reach a person's data, a service in use or an API that costs money had no place to say so, and a reviewer ran them. Each
+  entry is now copied into the rules in the prompt of the five seats that can run commands, on both backends, between two
+  markers that say it is only a list. As for `ci.command`, only the user's own `.claude/.idd/local.json` counts, that of the
+  main working tree for a linked worktree; a file tracked by git that holds the field stops the round,
+  and one without it hides no list above it, in a second clone or in a submodule with `"submodules": "off"` either. In every
+  repository these rules also say not to list all processes, their arguments or environment variables, where another
+  program can hold a token. A field that does not read, or has more than 50 entries, stops the round before a reviewer is dispatched. The rules tell a
+  reviewer the limit and do not enforce it; IDD does not yet prepare a copy without those tests. Change
+  `idd-893-commands-not-to-run`.
 
 ### Fixed
 
@@ -60,6 +70,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   now "cannot tell", as for every probe without an answer in time, and a call that cannot be ended is waited for five more
   seconds at most. A folder of the probe that cannot be removed is no error either; it is left. Changes
   `idd-877-codexprobe-killpg`, `idd-877-fix1` and `idd-877-fix2`.
+- **The cross-model seat no longer reports IDD's own sentences as an injected instruction (#872).** `verify-round.py
+  codex-prompt` put a second pair of markers around files that already had one, so the explanation of the inner pair was
+  data of the outer one. A file that is as the step that writes it leaves it, word for word up to its first marker, is now
+  taken as it stands; anything else is marked as before. In the record of writes outside the diff, only what was found and its state stand between the
+  markers; how to read a state is said before them, for every seat. Change `idd-872-single-fence`.
+- **Reviewers no longer report that an archived change does not agree with the code (#901).** The documents of an archived
+  change are never rewritten, but the rules of the reviewers did not say so, and a row nobody may fix came back in every
+  round or ended as a follow-up issue without work. The rules of every seat now say that such a document is no finding,
+  and that the same error in a main spec is one, reported on the main spec. Change `idd-901-archived-documents`.
+- **A row that was left unfixed on purpose is no longer shown to the reviewers as a claimed fix (#894).** From the second
+  round on, `verify-round.py history` marked every In-scope fix row `fix claimed` as soon as a commit followed, so the
+  seats checked a fix nobody had claimed and reported the row again. The plan of a fix round can now say
+  `**Not fixed**: row <n>, <reason>`, one row a line. A LOW, INFO or P3 In-scope fix is then marked `not fixed`, with the
+  reason, and a reviewer does not report it again unless the reason does not hold; a Blocking row or a higher one is marked
+  `open` and is still reported. The coordinator copies a `not fixed` row into the new report, and `check` refuses a report
+  in which such a row has no row of its own, so that it still counts and `/idd-all` still files it. Change `idd-894-not-fixed`.
 
 ## [7.1.0] - 2026-12-23
 

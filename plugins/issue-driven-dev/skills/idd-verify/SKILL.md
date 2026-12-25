@@ -407,8 +407,7 @@ for I in $(printf '%s' "$REFD_ISSUES"); do
     EW_OK=0
     EXTERNAL_WRITES="${EXTERNAL_WRITES}
 --- #${I} ---
-(UNKNOWN — the comment scan for this issue FAILED. Nothing is established about
-external writes on #${I}; do not read this as \"none\".)"
+(UNKNOWN — the comment scan for this issue FAILED.)"
     continue
   fi
   if [ -n "$ew" ]; then
@@ -418,7 +417,7 @@ ${ew}"
   else
     EXTERNAL_WRITES="${EXTERNAL_WRITES}
 --- #${I} ---
-(no audit-trail record found. That is a statement about RECORDS, not about writes: if the implementation wrote to another issue and did not record it, this scan cannot see it. Treat the blast radius as unconfirmed, not empty.)"
+(no audit-trail record found.)"
   fi
 done
 # ── 記在 A 底下、但提到 B 的紀錄，也列到 B 的區塊（#342）──
@@ -462,7 +461,7 @@ if EW_CROSSED=$(printf '%s\n' "$EXTERNAL_WRITES" | awk -v refd="$REFD_ISSUES" '
         a = num[b]
         print "--- #" a " ---"
         if (kind[b] == "none" && nx[a] > 0 && !shown[a]) {
-          print "(no audit-trail record in the comments or body of #" a " itself. Records under other issues of this run mention #" a ", so a write may have landed on it; they are repeated here. Check them against #" a ".)"
+          print "(no audit-trail record in the comments or body of #" a " itself. Records under other issues of this run mention #" a "; they are repeated here.)"
         } else {
           for (i = 1; i <= cnt[b]; i++) print line[b, i]
           if (nx[a] > 0 && !shown[a]) print "(records under other issues of this run that mention #" a ":)"
@@ -516,6 +515,10 @@ fi
 #
 # Belt and braces: any occurrence of the nonce inside the payload is neutralised
 # before the payload is placed, so even a leaked nonce cannot re-open the seam.
+#
+# Between the two markers stands only what was collected and its state. What to do with a state is said before them
+# (#872): a sentence of IDD's own inside the markers was reported by the cross-model seat as an injected instruction.
+# codex-prompt recognises this block by its first words and by the name of its marker, and does not wrap it again.
 EW_FENCE="EXTERNAL_WRITES_$(head -c 12 /dev/urandom | od -An -tx1 | tr -d " \n")"
 EXTERNAL_WRITES=$(printf '%s' "${EXTERNAL_WRITES:-}" | sed "s/${EW_FENCE}/[fence]/g")
 EW_BLOCK="WRITES OUTSIDE THIS DIFF, as recorded by the implementation steps. The
@@ -529,8 +532,19 @@ whether what was written there is consistent with what the diff actually does: a
 factual error in an implementation note propagates to every issue it was
 cross-referenced into, and no amount of reading the diff will surface it.
 
+How to read the status lines between the markers:
+- 「(UNKNOWN」: the scan of that issue failed. Nothing is established about
+  external writes on it; do not read this as 「none」.
+- 「(no audit-trail record found」: a statement about RECORDS, not about writes.
+  If the implementation wrote to another issue and did not record it, this scan
+  cannot see it. Treat the blast radius as unconfirmed, not empty.
+- 「[recorded under #N]」: a write recorded on issue N that may have landed on the
+  issue it is listed under. Check it against that issue.
+- 「(none recorded」: NOT the same as 「none happened」. With no audit-trail section
+  the blast radius is UNKNOWN; report it as unknown, do not assume it was empty.
+
 <<<${EW_FENCE}
-${EXTERNAL_WRITES:-(none recorded — NOT the same as 「none happened」: if no audit-trail section exists, the blast radius is UNKNOWN, and you should report it as unknown rather than assume it was empty.)}
+${EXTERNAL_WRITES:-(none recorded.)}
 ${EW_FENCE}>>>"
 CONTEXT_BLOCK="${CONTEXT_BLOCK}
 
@@ -645,9 +659,10 @@ ${SPEC_BLOCK}"
 
 # ── 之前各輪（#596）與審查規則（#798）──
 # settled.md 是資料（之前各輪的 finding 怎麼處理、Decision）；rules_<席位>.md 是 IDD 自己寫的規則，走 prompt、不放進資料檔。
+# 規則裡也有 reviewer 不能跑的指令（#893）：固定的一條，加上使用者自己那份設定檔的 verify_forbidden；那一欄讀不懂、或寫在被 git 追蹤的檔裡時 rules 停下，不派 reviewer
 # 沒有 git 範圍的 profile 不跑 history；它以 3 結束（讀不到）時照常往下，報告會寫明沒有查。$PR 只有 PR mode 有
 [ -z "${BASE_SHA:-}" ] || python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" history --dir "$VERIFY_DIR" --repo "$GITHUB_REPO" --issues "$REFD_ISSUES ${PR:-}" --base "$BASE_SHA" --head "$FROZEN_SHA" --cwd "${CWD:-$PWD}"
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" rules --dir "$VERIFY_DIR" --profile "${VERIFY_PROFILE:-code}" ${SPEC_FORM:+--spec-form} ${SPEC_FORM:+"$SPEC_FORM"} || exit 1
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" rules --dir "$VERIFY_DIR" --profile "${VERIFY_PROFILE:-code}" ${SPEC_FORM:+--spec-form} ${SPEC_FORM:+"$SPEC_FORM"} --cwd "${CWD:-$PWD}" || exit 1
 [ ! -s "$VERIFY_DIR/settled.md" ] || CONTEXT_BLOCK="${CONTEXT_BLOCK}
 
 $(cat "$VERIFY_DIR/settled.md")"
@@ -1128,9 +1143,9 @@ Exit code:
 >
 > Do this once per verify invocation. The 5 prompt files and 5 findings files all live in `$VERIFY_DIR`, so nothing collides — not across issues, not across repos, not across two concurrent runs of the same issue.
 
-**審查規則（#798）**：每個 prompt 裡的 `${rules_<role>.md 的全文}` 換成 `$VERIFY_DIR/rules_<role>.md` 的內容（空的就不放），寫進 prompt 本身，不只給路徑：它是 IDD 的規則，其他檔案是資料。有 `$VERIFY_DIR/settled.md` 時規則會說怎麼用它（#596）。Codex 的那一份由 `codex-prompt` 放進去。
+**審查規則（#798）**：每個 prompt 裡的 `${rules_<role>.md 的全文}` 換成 `$VERIFY_DIR/rules_<role>.md` 的內容，寫進 prompt 本身，不只給路徑：它是 IDD 的規則，其他檔案是資料。reviewer 不能跑的指令只寫在這裡（#893）：不印出整份行程清單、行程參數與環境變數，以及設定檔 `verify_forbidden` 列的；所以每個 profile 的五份都有內容，少貼就是 reviewer 不知道界線。`code` 以外的 profile，每個 lens（鍵名不在上面四個之中，也可能不只四個）都貼 `rules_requirements.md`：那時四份 lens 的內容相同；引擎的 `customLenses[].focus` 也一樣接上它與 `$PROBE_NOTE`。coordinator 自己做某一席的審查時同樣遵守。有 `$VERIFY_DIR/settled.md` 時規則會說怎麼用它（#596）。Codex 的那一份由 `codex-prompt` 放進去。
 
-**Prompt template 強制要素**（每個 reviewer 都必含，違反 = process gap）：`Probe dir:` 那一行（#590，見 [`references/verify-round.md`](../../references/verify-round.md)）；用最後一則訊息的文字回傳完整報告、不寫檔；結尾每項 finding 一行 `FINDING <嚴重度>: <標題>`，沒有就一行 `NO FINDINGS`。貼報告前的檢查靠這些行核對嚴重度（Step 4，#537）。
+**Prompt template 強制要素**（每個 reviewer 都必含，違反 = process gap）：規則檔的全文（上一段）；`Probe dir:` 那一行（#590，見 [`references/verify-round.md`](../../references/verify-round.md)）；用最後一則訊息的文字回傳完整報告、不寫檔；結尾每項 finding 一行 `FINDING <嚴重度>: <標題>`，沒有就一行 `NO FINDINGS`。貼報告前的檢查靠這些行核對嚴重度（Step 4，#537）。
 
 **收報告（coordinator）**：reviewer 的完成通知到了就存檔，內容原樣，不摘要、不重打。把回傳的文字用 Write 存進 `$VERIFY_DIR/returned.txt` 再 `--file`；有那個 agent 的輸出檔時用 `--transcript <輸出檔>` 直接取最後一則文字（印錯誤就改用前一種）：
 
@@ -1395,6 +1410,7 @@ fi
 3. **去重**：相同檔案 + 相似描述 → 合併，標註來源 `[agents:logic+codex]`
 4. **severity 以最高為準**：如果 logic 說 P2 但 codex 說 P1 → P1；不得低於任何一個 reviewer 給的（Step 4 的 `check` 逐項核對，#537）
 5. Devil's Advocate 的反駁如果成立 → 升級 severity
+   **上一輪留著不修的列（#894）**：`$VERIFY_DIR/settled.md` 裡最後一輪標成 `not fixed` 的每一列都抄進這一輪的 Findings 表，等級與 Action（`In-scope fix`）不變，列號重編，判定行的筆數也算它。reviewer 照規則不再報它；不抄，它就從報告消失，`exhaustive-all` 會當成沒有東西要修而合併，`/idd-all` 也不會替它開 follow-up issue。有 reviewer 又報了同一列時寫成一列，Finding 裡保留原來的文字。`settled.md` 把長的文字截短了就照上一份報告抄。每一列各抄成自己的一列，文字相同的也一樣。Step 4 的 `check` 會擋下少了這種列的報告
 6. **規格對照（#480，code profile）**：讀 `$VERIFY_DIR/spec-block.md`。下列每一種各寫成 Findings 表的一列，Severity `HIGH`、Source `spec-change.py`、Action `Blocking`：links 不是 `ok`（每一項缺漏一列；`error` 或沒有印出 JSON 也算）、archived 不是 `pass`（`refuse`、`error`、沒有執行或沒有印出 JSON 都算）、宣告的形式是 `unreadable` 或 `invalid`。宣告是 `legacy`、`third-party-clone` 或 `declined` 時不加這些列。links 因為 submodule 沒有取出而回 `error` 時（在另外的 clone 或 worktree 跑時常見；reason 會點名 submodule，#554）：信任這條 branch 與它記錄的 commit，就跑 `git -C "${CWD:-$PWD}" submodule update --init --recursive -- <reason 點名的路徑>`（不帶路徑會把其他 submodule 也移回記錄的 commit）再重做規格對照；外部的 PR 不自動取出（會連到它的 `.gitmodules` 指定的位址），照樣寫 Blocking 列並寫明原因。條件見 [`references/spec-wrapper.md`](../../references/spec-wrapper.md)「標記也可以在 submodule」那一段。
 7. **分類之前（#514、#647，code profile）**：MEDIUM 以上、只靠讀碼（寫著 `read only, not traced from the entry point`，或沒寫怎麼知道）而主張某段程式會跑到的 finding，先自己從進入點追一次呼叫鏈或跑一次，在 Finding 欄寫明做了哪一種、結果是什麼。被指出的那一行或那一句先查是不是這次改動加的（`git blame`）：base 就有、沒有這次改動也一樣錯的，歸 `Follow-up`；這次改動讓它變錯的不算。
 8. **專案測試的跑法（#467）**：coordinator 或 reviewer 這一輪跑了專案測試時，指令照 [`references/project-tests.md`](../../references/project-tests.md)（`scripts/project-test.py plan`；pytest 與 `swift test` 預設平行），並在 `### Scope Check` 加一行 `Tests: <plan 的 report>`。只在平行下失敗、序列重跑通過的測試（`classify` exit 2）不算通過：把它的 `report` 原樣寫在同一行，交給人看。
@@ -1437,7 +1453,7 @@ fi
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" sources --dir "$VERIFY_DIR"
 ```
 
-下面每個貼報告的區塊都以 `check` 開頭。它核對表格、嚴重度、判定行與筆數，並把 `Round check:` 那一行（`/idd-all` 靠它決定能不能合併）與 `### Rounds so far` 一節（改動有多大、各輪的問題在哪裡、有沒有在打轉）寫進報告，**不要自己寫或改它們**。嚴重度對不上時改報告：照 reviewer 給的最高等級寫；認為不成立就保留等級、Action 填 `Rejected`。不是 git 範圍的審查（`--file`／`--dir`）兩個 `--expect-*` 給空字串。它查什麼、那一行的格式：[`references/verify-round.md`](../../references/verify-round.md)。
+下面每個貼報告的區塊都以 `check` 開頭。它核對表格、嚴重度、判定行、筆數與上一輪留著不修的列，並把 `Round check:` 那一行（`/idd-all` 靠它決定能不能合併）與 `### Rounds so far` 一節（改動有多大、各輪的問題在哪裡、有沒有在打轉）寫進報告，**不要自己寫或改它們**。嚴重度對不上時改報告：照 reviewer 給的最高等級寫；認為不成立就保留等級、Action 填 `Rejected`。不是 git 範圍的審查（`--file`／`--dir`）兩個 `--expect-*` 給空字串。它查什麼、那一行的格式：[`references/verify-round.md`](../../references/verify-round.md)。
 
 #### PR mode（v2.37.0+）
 
