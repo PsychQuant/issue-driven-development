@@ -387,6 +387,10 @@ next(p for p in prs if p["number"] == int(n)).update({k: json.loads(v) for k, v 
 json.dump(prs, open(path, "w"))
 PY
 }
+clone_put() { # issue place → the clone another session made for it with idd-clone.py create --dir (#880)
+  mkdir -p "$(dirname "$2")"
+  python3 "$PLUGIN/scripts/idd-clone.py" create "$1" --dir "$2" --repo-root "$T" > "$S/clone.out" 2>&1 || { cat "$S/clone.out"; exit 1; }
+}
 commit_by() { # author committer (a login or null) → GitHub's account of the one commit of #77
   printf '[{"sha":"%s","author":%s,"committer":%s}]' "$(git -C "$S/other" rev-parse idd/5-x)" "$1" "$2" > "$G/pr-commits-77.json"
 }

@@ -133,6 +133,7 @@ import configcopy  # noqa: E402  the user's local.json, taken along into the dir
 import mainworktree  # noqa: E402  where that file is when --cwd is a linked worktree (#865)
 import rendered  # noqa: E402  GitHub's rendering of a body
 import reststate  # noqa: E402  what a run state is: read here and by the close stage
+import workdirs  # noqa: E402  where idd-clone.py create --dir put the clone of an issue (#880)
 import tracker  # noqa: E402  what makes an issue a tracker (#357): a label, or Phase: tracking in the body
 from reststate import STATE_NAME, STATE_TTL, STATE_VERSION  # noqa: E402
 import cloudsession  # noqa: E402  scripts/lib/cloudsession.py (#416)
@@ -1297,12 +1298,20 @@ def worked_on_here(cwd, top, where, n, p):
     for name, commit in idd_commits(cwd, p["baseRefName"])[0].get(n, []):
         if not held(commit):
             return f"the local branch {one_line(name, 80)} has a commit of #{n} ({commit}) that the pull request does not have"
-    # idd-clone.py makes its clones in the main working tree, also when this run was started in a linked one
+    main = main_of(top)[0]   # idd-clone.py makes its clones there, also when this run was started in a linked one
     for place, what in ((dir_of(top, n), "a directory an earlier rest run left"),
                         *((os.path.join(folder, *WORKTREES.split("/"), f"clone-{n}"), "a clone another session made for it")
-                          for folder in dict.fromkeys((top, main_of(top)[0])))):
+                          for folder in dict.fromkeys((top, main)))):
         if os.path.lexists(place):
             return f"{what} is there: {place} — rest mode removes no directory"
+    try:   # or at the place create --dir was given, anywhere on this machine; its record goes when the clone is cleaned up (#880)
+        given = workdirs.given_places(main).get(n)
+    except workdirs.PlacesUnreadable as why:
+        return f"the record of the clones idd-clone.py put elsewhere cannot be read ({one_line(why, 120)}): one of #{n} may be there"
+    if given and os.path.lexists(given):
+        return f"a clone another session made for it is there: {given} — rest mode removes no directory"
+    if given:
+        return f"a clone another session made for it was put at {given} and is not there now: it may hold commits that are nowhere else"
     began = reststate.age(os.path.join(state_dir(cwd), f"idd-all-run-{n}.json"), now())
     if began is not None and began < STATE_TTL and not os.path.lexists(os.path.join(state_dir(cwd), f"idd-all-result-{n}.json")):
         return f"an /idd-all run of #{n} wrote its record in this working tree less than 24 hours ago and no result: it may be going on"

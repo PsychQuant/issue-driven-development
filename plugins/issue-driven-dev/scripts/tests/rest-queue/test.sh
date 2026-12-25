@@ -502,7 +502,7 @@ assert_eq "list: and prints no list" "" "$OUT"
 new gate-missing 1:diag=Simple
 mkdir -p "$S/copy/lib"; cp "$PLUGIN/scripts/lib/openpr.py" "$S/copy/lib/"
 cp "$RQ" "$S/copy/rest-queue.py"
-cp "$PLUGIN/scripts/lib/clarity.py" "$PLUGIN/scripts/lib/cloudsession.py" "$PLUGIN/scripts/lib/"{configcopy,configsource,folderid,issuerefs,mainworktree}.py "$PLUGIN/scripts/lib/commentauthor.py" "$PLUGIN/scripts/lib/diagnosis.py" "$PLUGIN/scripts/lib/ghread.py" "$PLUGIN/scripts/lib/intent.py" "$PLUGIN/scripts/lib/rendered.py" "$PLUGIN/scripts/lib/tracker.py" "$PLUGIN/scripts/lib/reststate.py" "$S/copy/lib/"
+cp "$PLUGIN/scripts/lib/clarity.py" "$PLUGIN/scripts/lib/cloudsession.py" "$PLUGIN/scripts/lib/"{configcopy,configsource,folderid,gh_rest,issuerefs,mainworktree,workdirs}.py "$PLUGIN/scripts/lib/commentauthor.py" "$PLUGIN/scripts/lib/diagnosis.py" "$PLUGIN/scripts/lib/ghread.py" "$PLUGIN/scripts/lib/intent.py" "$PLUGIN/scripts/lib/rendered.py" "$PLUGIN/scripts/lib/tracker.py" "$PLUGIN/scripts/lib/reststate.py" "$S/copy/lib/"
 OUT=$(python3 "$S/copy/rest-queue.py" list --repo "$REPO" --json 2>"$S/err"); rc=$?
 assert_exit "list: a gate that cannot be evaluated exits 3" 3 "$rc"
 assert_eq "list: and prints no list" "" "$OUT"
@@ -3201,6 +3201,12 @@ local-commit|5:diag=premise1||git -C "\$T" checkout -q -b idd/8-many; git -C "\$
 directory|5:diag=premise1||mkdir -p "\$(dir_of 5)"|a directory an earlier rest run left is there
 clone|5:diag=premise1||mkdir -p "\$T/.claude/worktrees/clone-5"|a clone another session made for it is there
 clone-of-the-main-tree|5:diag=premise1||git -C "\$T" worktree add -q -b other "\$S/second" 2> /dev/null; mkdir -p "\$T/.claude/worktrees/clone-5"; T="\$S/second"|a clone another session made for it is there
+clone-put-elsewhere|5:diag=premise1||clone_put 5 "\$S/far/c5"|a clone another session made for it is there: 
+clone-put-elsewhere-from-a-linked-tree|5:diag=premise1||clone_put 5 "\$S/far/c5"; git -C "\$T" worktree add -q -b other "\$S/second" 2> /dev/null; T="\$S/second"|a clone another session made for it is there: 
+clone-put-elsewhere-and-away|5:diag=premise1||clone_put 5 "\$S/far/c5"; mv "\$S/far/c5" "\$S/far/moved"|and is not there now: it may hold commits that are nowhere else
+clone-put-elsewhere-of-another-issue|5:diag=premise1||clone_put 6 "\$S/far/c6"|-
+clone-put-elsewhere-and-removed|5:diag=premise1||clone_put 5 "\$S/far/c5"; python3 "\$PLUGIN/scripts/idd-clone.py" cleanup 5 --repo-root "\$T" > /dev/null 2>&1; if [ -e "\$S/far/c5" ]; then exit 1; fi|-
+clone-record-unreadable|5:diag=premise1||printf '[clone\\n' > "\$T/.git/idd-clone-places"|the record of the clones idd-clone.py put elsewhere cannot be read
 going-on|5:diag=premise1||mkdir -p "\$T/.claude/.idd/state"; echo '{}' > "\$T/.claude/.idd/state/idd-all-run-5.json"|it may be going on
 run-ended|5:diag=premise1||mkdir -p "\$T/.claude/.idd/state"; echo '{}' > "\$T/.claude/.idd/state/idd-all-run-5.json"; echo '{}' > "\$T/.claude/.idd/state/idd-all-result-5.json"|-
 bot-asks-for-changes|5:diag=premise1||bot_review CHANGES_REQUESTED|PR #77 has a review by rev that asks for changes

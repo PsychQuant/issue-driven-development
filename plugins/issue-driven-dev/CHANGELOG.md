@@ -267,6 +267,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A rest run sees that a session works on an issue in a clone it put elsewhere (#940, #880).** Before it takes over an open
+  pull request, `/idd-all rest` looks for a clone of its issue, and it looked only below the main folder. A clone made with
+  `idd-clone.py create --dir <place>` now counts too, also when its folder is not there at the moment. When the record of
+  those places cannot be read the pull request is left for a person. Change `idd-940-clone-put-elsewhere`.
 - **An old issue gets an answer from the existing-work check, however many pull requests were merged since (#955).** The
   check read the newest 100 merged pull requests and said `unknown` for every issue older than those, so `/idd-all rest`
   never handed such an issue out. It now reads on, page by page, down to a pull request older than the oldest issue it
