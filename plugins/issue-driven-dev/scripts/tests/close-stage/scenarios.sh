@@ -647,6 +647,8 @@ pr_scenario deleted-in-the-wait; issue_events 1 "CommentDeletedEvent stranger 20
 stop_case "such a deletion that GitHub shows only right before the merge" "a comment by stranger was deleted $SINCE_DIAGNOSIS"
 pr_scenario events-since-diagnosis; issue_events 150 "LabeledEvent me 2026-01-02T00:00:00Z;LabeledEvent me 2099-01-01T00:00:00Z"; run_stage; stop_case "more events than one read returns, the oldest read is newer than the Diagnosis" "more entries than one read returns"
 pr_scenario events-before-diagnosis; issue_events 150 "LabeledEvent me 2025-12-31T00:00:00Z;LabeledEvent me 2099-01-01T00:00:00Z"; run_stage; merged_case "… and the oldest read is older than the Diagnosis"
+# spec-example: idd-pr-hitl-modes / timeline answers and the result
+# spectra-scenario: idd-pr-hitl-modes / A PR whose only timeline entries are its commits / timeline answers and the result
 # 2026-11-10: GitHub's totalCount counts every timeline entry (commits, comments); the entries that match the filter are
 # counted by filteredCount. The first two answers were recorded from a sandbox PR and its issue.
 pr_scenario real-pr-timeline; cp "$FX/real-pr-one-commit.json" "$S/gh/pr-people.json"; run_stage
