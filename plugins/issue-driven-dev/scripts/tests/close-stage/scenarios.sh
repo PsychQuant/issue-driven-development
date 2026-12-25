@@ -898,10 +898,24 @@ a job with another check run|not-acquired|||j["check_run_url"] = "https://api.gi
 the job is no object|not-acquired|||j = [j]
 an annotation without text|not-acquired|||a[0]["message"] = None
 EOF
+# spec-example: idd-pr-hitl-modes / GitHub does not answer about a check
+# spectra-scenario: idd-pr-hitl-modes / GitHub does not answer about a job that did not start / GitHub does not answer about a check
+# A read that fails says nothing about the commit: the stage stops, records no failure of it, and can run again by itself.
+not_recorded() { # name reason-substring
+  stop_case "$1" "$2"
+  assert_eq "$1: the local gate does not run, nothing is recorded, the stage can run again" "0 anytime []" "$(local_runs) $(printf '%s' "$OUT" | field rerun) $(state_val 'st.get("ci_failures") or []')"
+}
 pr_scenario doubt-no-annotations; job_answer not-acquired bash32 51; rm "$S/gh/annotations-51.json"; checks 1 1 bash32:cancel:51; local_gate 0 0; run_stage
-stop_case "annotations that cannot be read" "failed: bash32"; assert_eq "annotations that cannot be read: no fallback" 0 "$(local_runs)"
+not_recorded "annotations that cannot be read" "not known: bash32 (whether its job started cannot be read)"
 pr_scenario doubt-no-job; job_answer not-acquired bash32 51; rm "$S/gh/job-51.json"; checks 1 1 bash32:cancel:51; local_gate 0 0; run_stage
-stop_case "a job that cannot be read" "failed: bash32"
+not_recorded "a job that cannot be read" "not known: bash32 (whether its job started cannot be read)"
+job_answer not-acquired bash32 51; rm -f "$S/gh/checks.count"; retry_stage; merged_status "a job that could not be read, and says at the next try that it never started: no word of a person is needed"
+pr_scenario unread-and-failed; job_answer not-acquired bash32 51; rm "$S/gh/job-51.json"; job_answer ran-and-failed suites 52; checks 1 1 bash32:cancel:51 suites:fail:52; local_gate 0 0; run_stage
+stop_case "one job cannot be read, and one check failed" "failed: suites; not known: bash32 (whether its job started cannot be read)"
+assert_eq "one job cannot be read, and one check failed: only the failure is recorded" "person ['failed: suites']" "$(printf '%s' "$OUT" | field rerun) $(state_val '[c["result"] for c in st["ci_failures"]]')"
+pr_scenario unread-local-mode; ci_gate 0; job_answer not-acquired bash32 51; rm "$S/gh/job-51.json"; checks 1 1 bash32:cancel:51; run_stage
+merged_status "local mode: a job that cannot be read"
+assert_eq "local mode: it is listed, and not as failed" "['bash32 (whether its job started cannot be read)']" "$(printf '%s' "$OUT" | field remote_ci_failed)"
 pr_scenario doubt-short; echo '[{"name": "test", "bucket": "fail", "event": "pull_request", "startedAt": "2026-12-23T00:00:00Z", "completedAt": "2026-12-23T00:00:02Z", "link": "https://example.test/x"}]' > "$S/gh/checks-1.json"; local_gate 0 0; run_stage
 stop_case "a check that took two seconds, and no job to look at" "failed: test"
 for link in "https://github.com/x/y/actions/runs/601/job/51" "https://github.com/o/r/actions/runs/601/job/51?x" "https://github.com/o/r/runs/51" "https://example.test/o/r/actions/runs/601/job/51"; do
@@ -932,10 +946,11 @@ an earlier run was cancelled by a person|bash32:cancelled:42||failed: bash32 (an
 an earlier run timed out|bash32:timed_out:44||failed: bash32 (an earlier run of it ended with timed_out)
 an earlier run ended without a conclusion|bash32::44||failed: bash32 (an earlier run of it ended with None)
 an earlier run whose link names the job of another run|bash32:cancelled:48||failed: bash32 (an earlier run of it ended with cancelled)
-an earlier run whose job cannot be read|bash32:failure:49||failed: bash32 (an earlier run of it ended with failure)
 a check that is skipped now failed before|deploy:failure:43|deploy:skipping:52|failed: deploy (an earlier run of it ended with failure); did not start: bash32
 a check that is not listed any more failed|deploy:failure:43||failed: deploy (an earlier run of it ended with failure); did not start: bash32
 EOF
+pr_scenario hidden-unread; job_answer not-acquired bash32 51; checks 1 1 bash32:cancel:51; earlier bash32:failure:49; local_gate 0 0; run_stage
+not_recorded "an earlier run whose job cannot be read" "not known: bash32 (its earlier runs cannot be read)"
 pr_scenario hidden-none; job_answer not-acquired bash32 51; job_answer not-acquired bash32 41; job_answer ran-and-failed suites 42; again suites 52; checks 1 1 bash32:cancel:51 suites:pass:52
 earlier bash32:cancelled:41 bash32:success:43 bash32:skipped:44 bash32:neutral:45 suites:failure:42; local_gate 0 0; run_stage
 merged_status "earlier runs that never started or passed, and a failed check that passed when it was run again"
@@ -972,6 +987,7 @@ while IFS='|' read -r what before setup want <&3; do
   pr_scenario "twin-${what//[^a-z]/-}"; job_answer not-acquired bash32 51; again build 52 success 1; again build 42 failure 1; again build 43 failure 1
   wf_run 52 9; wf_run 43 8; checks 1 1 bash32:cancel:51 build:pass:52; earlier $before; local_gate 0 0; eval "$setup"; run_stage
   if [ "$want" = merged ]; then merged_status "$what"; assert_eq "$what: only bash32 did not start" 0 "$(printf '%s' "$OUT" | field ci | grep -c build)"; continue; fi
+  if [ "$want" = unread ]; then not_recorded "$what" "not known: bash32 (its earlier runs cannot be read)"; continue; fi
   stop_case "$what" "$want"
   assert_eq "$what: no fallback" 0 "$(local_runs)"
 done 3<<'EOF'
@@ -989,11 +1005,11 @@ two failed in the older run, and the newer one has one|build:failure:43 build:fa
 it failed in another workflow with the same name|build:failure:43|wf_run 43 8 71|failed: build (another run
 it failed in a run for another event|build:failure:43|wf_run 43 8 70 push|failed: build (another run
 it failed in a run for another branch|build:failure:43|wf_run 43 8 70 pull_request other|failed: build (another run
-the other workflow run cannot be read|build:failure:43|rm "$S/gh/run-603.json"|failed: build (another run
+the other workflow run cannot be read|build:failure:43|rm "$S/gh/run-603.json"|unread
 the workflow run says nothing of its workflow|build:failure:43|echo '{"id": 603}' > "$S/gh/run-603.json"; echo '{"id": 602}' > "$S/gh/run-602.json"|failed: build (another run
 the workflow run is of another commit|build:failure:43|sed -i.bak "s/$SHA/0/" "$S/gh/run-603.json"|failed: build (another run
-the job that failed cannot be read|build:failure:42|again build 52; rm "$S/gh/job-42.json"|failed: build (another run
-the job that passed cannot be read|build:failure:42|rm "$S/gh/job-52.json"|failed: build (another run
+the job that failed cannot be read|build:failure:42|again build 52; rm "$S/gh/job-42.json"|unread
+the job that passed cannot be read|build:failure:42|rm "$S/gh/job-52.json"|unread
 the job that passed has no attempt|build:failure:42|job_answer ran-and-failed build 52 success "" 'del j["run_attempt"]'|failed: build (another run
 the job that passed has another name|build:failure:42|job_answer ran-and-failed other 52 success "" 'j["run_attempt"] = 2'|failed: build (another run
 the job that failed is of another repository|build:failure:42|again build 52; echo 'pages[-1]["check_runs"][-1]["details_url"] = "https://github.com/x/y/actions/runs/602/job/42"' > "$S/gh/check-runs.py"|failed: build (another run
@@ -1012,8 +1028,7 @@ assert_eq "it passed in a later attempt: it is not named" 0 "$(printf '%s' "$OUT
 while IFS='|' read -r what change <&3; do
   pr_scenario "history-${what//[^a-z]/-}"; job_answer not-acquired bash32 51; checks 1 1 bash32:cancel:51 suites:pass:52; earlier suites:success:44; local_gate 0 0
   if [ "$change" = rc ]; then echo 1 > "$S/gh/check-runs.rc"; else echo "$change" > "$S/gh/check-runs.py"; fi; run_stage
-  stop_case "the list of check runs: $what" "failed: bash32 (its earlier runs cannot be read)"
-  assert_eq "the list of check runs: $what: no fallback" 0 "$(local_runs)"
+  not_recorded "the list of check runs: $what" "not known: bash32 (its earlier runs cannot be read)"
 done 3<<'EOF'
 gh fails after the first page|rc
 fewer runs than its count|pages.pop()
@@ -1025,6 +1040,8 @@ a run of another commit|pages[1]["check_runs"][0]["head_sha"] = "0" * 40
 a run without a name|pages[1]["check_runs"][0]["name"] = None
 one run twice|pages[1]["check_runs"] = pages[0]["check_runs"][:1]
 EOF
+pr_scenario history-once; job_answer not-acquired bash32 51; checks 1 1 bash32:cancel:51 suites:pass:52; local_gate 0 0; echo 1 > "$S/gh/check-runs.rc"; run_stage
+rm "$S/gh/check-runs.rc"; rm -f "$S/gh/checks.count"; retry_stage; merged_status "the list of check runs could not be read once, and shows no failure at the next try"
 pr_scenario hidden-going; job_answer not-acquired bash32 51; checks 1 1 bash32:cancel:51; earlier bash32::42:in_progress; local_gate 0 0; run_stage
 stop_case "an earlier run of the check has not ended" "still waiting after 0 minute(s): pending: bash32; did not start: bash32"
 assert_eq "an earlier run has not ended: no failure is recorded" "anytime []" "$(printf '%s' "$OUT" | field rerun) $(state_val 'st.get("ci_failures") or []')"
@@ -1042,7 +1059,7 @@ seen_scenario() { # name result of the recorded failure
   python3 -c 'import json,sys; p=sys.argv[1]; st=json.load(open(p)); st["ci_failures"]=[{"sha": sys.argv[2], "result": sys.argv[3], "at": st["created_at"]}]; json.dump(st, open(p,"w"))' "$C/.claude/.idd/state/idd-all-run-7.json" "$SHA" "$2"
   run_stage; retry_stage --retry yes   # the first call judges the report and stops: this commit failed already
 }
-for result in "failed: bash32" "failed: a, bash32, b" "failed: bash32 (its earlier runs cannot be read)"; do
+for result in "failed: bash32" "failed: a, bash32, b" "failed: bash32 (an earlier run of it ended with failure)"; do
   seen_scenario "seen-${result//[^a-z0-9]/-}" "$result"; stop_case "recorded before: $result" "failed: bash32 (an earlier run of it ended with a failure that this run recorded)"
   assert_eq "recorded before: $result: no fallback" 0 "$(local_runs)"
 done

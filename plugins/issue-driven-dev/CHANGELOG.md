@@ -20,7 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   directory (a new clone, a new cloud container) are fetched first. On any doubt the issue is
   diagnosed again, once also for a Diagnosis from before this version. The newest trusted comment says which phase the
   issue is in, not the Phase field of the body. Every check after the diagnosis runs as before, and so does `/idd-all`
-  without an issue number. A new comment, title or commit does not lead to a new diagnosis: for that, run `/idd-diagnose #N`.
+  without an issue number; only the look for a deleted comment begins earlier, at the Diagnosis the run goes by, so a comment
+  of another account that was deleted since then leaves the merge to a person. A new comment, title or commit does not lead to a new diagnosis: for that, run `/idd-diagnose #N`.
   Change `idd-350-idd-all-resume`.
 - **How to go on with an issue that needs a pull request which is verified but cannot be merged yet is written down
   (#907).** `references/pr-flow.md` says how to start its branch at that of the first issue, that the work stops after the
@@ -128,7 +129,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A remote check that GitHub never started no longer counts as a failed one (#888).** With `ci.mode: remote`, a job
   that got no runner, or that GitHub did not start for a billing reason, stopped `/idd-all` as if CI were red. The close
   stage now asks GitHub: a job without any step whose annotation says that it was not started did not run, and
-  everything else, also what cannot be read, counts as failed. `gh pr checks` lists only the newest run of each check,
+  everything else counts as failed. When GitHub does not answer that, the stage stops, records no failure of the commit and
+  can run again. `gh pr checks` lists only the newest run of each check,
   so the stage then reads every check run of the commit: a check that failed before and was run again without being
   started counts as failed, and so does one that is skipped now and failed before. A job that failed and shares its name
   with one that passed counts as failed too, unless GitHub shows that the pass is the same job run again. When every
@@ -175,7 +177,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   only when no other reviewer is missing. On doubt there is none: after a round of the workflow engine, whose answer does
   not say which seats completed; when the cross-model seat was sent at all; and when the report or a reviewer's text
   reads as if the coordinator had stood in for a seat. An unattended run and a cloud session cannot decide it. The
-  result, the squash message and the closing summary say that no cross-model reviewer took part. A round verified before
+  result, the squash message and the closing summary say that no cross-model reviewer took part. A run that stops for that
+  one gap names this way in its reason. A round verified before
   this version has no such record. **Stricter than before, for every `--accept-report`**: the Decision comment has to be
   by the account of a person that may write to the repository, or that the run uses; one by a GitHub App was accepted
   until now. Change

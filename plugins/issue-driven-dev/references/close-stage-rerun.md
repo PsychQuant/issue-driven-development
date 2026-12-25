@@ -22,6 +22,7 @@
 |---|---|---|
 | `anytime` | 等到時限 check 還沒跑完（`remote_ci_pending` 列出是哪幾個）、本機閘門沒設定指令或自己出錯 | check 跑完、設定補好之後，再跑 5c.1 的區塊 |
 | `anytime` | 沒過的遠端 check 都是 GitHub 沒有啟動的 job，也沒有設定 `ci.command`（見〈遠端 check 沒有啟動〉） | 照 reason 的指令在 GitHub 上重跑，跑完之後再跑 5c.1 的區塊 |
+| `anytime` | GitHub 沒有回答某個 check 有沒有啟動、先前有沒有失敗（reason 寫 `not known:`） | 直接再跑 5c.1 的區塊 |
 | `anytime` | 本機閘門代替沒有啟動的 check 通過了，但合併前再讀時遠端 check 變了 | 等遠端的 check 有結果，再跑 5c.1 的區塊；那時照新的結果決定 |
 | `person` | 這個 commit 沒過檢查（本機 `fail`、`timeout`，或遠端 check 失敗） | 只在人明說要再跑一次時，5c.1 的指令加 `--retry yes` |
 | 沒有這一欄 | 停在別的一道 | 原因處理好之後再跑 5c.1 的區塊 |
@@ -44,7 +45,7 @@ rest run 接手的 open PR（#940）沒有人點名，所以更嚴：`next` 交�
 
 `ci.mode` 是 `remote` 時，GitHub 有兩種 job 一個步驟都沒有跑，卻以 `cancelled` 或 `failure` 結束：沒有分配到執行機器，以及帳務問題（付款失敗、額度用完）。它們沒有檢查過這個 commit，所以不記成這個 commit 的 CI 失敗。
 
-判斷要 GitHub 給的證據，下面全部成立（封閉列舉，不得依性質相似類推）；有一項不成立或讀不到，就當成失敗：
+判斷要 GitHub 給的證據，下面全部成立（封閉列舉，不得依性質相似類推）；有一項不成立就當成失敗，讀不到則是「不知道」（見下面）：
 
 1. check 來自 GitHub Actions 的 workflow run，連結是這個 repo 的一個 job。
 2. 那個 job 就是這個 check：名稱、commit、workflow run 與結論都相同，而且已經結束。
@@ -57,7 +58,6 @@ rest run 接手的 open PR（#940）沒有人點名，所以更嚴：`next` 交�
 
 1. 同名的 check run 有一次不是以 `success`、`skipped`、`neutral` 結束，而且照上面四項不是沒有啟動。
 2. 這次 run 記過它在這個 commit 上失敗（`ci_earlier_failures`）。加 `--retry yes` 也一樣，要等它在 GitHub 上真的跑完。
-3. 它沒有啟動，而這份清單讀不完整。
 
 先前的某一次還沒有結束時，和還在跑的 check 一樣等它。
 
@@ -66,7 +66,9 @@ rest run 接手的 open PR（#940）沒有人點名，所以更嚴：`next` 交�
 1. 某個 workflow run 最新的 attempt（`actions/jobs/<id>` 的 `run_attempt`）裡，這個名稱的 job 全部以 `success` 結束，而且個數不少於要蓋過的那一次所在的 attempt。
 2. 那個 attempt 是同一個 workflow run 裡較晚的，或屬於另一個 workflow run，而兩者的 workflow、event、branch 相同，編號較大（`actions/runs/<id>` 的 `workflow_id`、`event`、`head_branch`、`run_number`）。
 
-讀不到就不算蓋過。沒有蓋過的那一次：失敗就算失敗，沒有啟動就算沒有啟動，還沒有結束就等它。這些只在清單上有沒有啟動的 job 時才讀；沒有的話照舊以 `gh pr checks` 的清單為準，同名的 job 互相蓋住時看不出來。
+GitHub 的回答少了這些欄位就不算蓋過。沒有蓋過的那一次：失敗就算失敗，沒有啟動就算沒有啟動，還沒有結束就等它。這些只在清單上有沒有啟動的 job 時才讀；沒有的話照舊以 `gh pr checks` 的清單為準，同名的 job 互相蓋住時看不出來。
+
+**讀不到不是失敗，也不是通過**：上面要讀的 job、註記、check run 清單或 workflow run，GitHub 沒有回答（例如 502）或清單不完整時，close stage 這一次停下，reason 寫 `not known:` 與是哪一個 check，本機閘門不代替。這不記成這個 commit 的 CI 失敗，`rerun` 是 `anytime`。同一次讀到別的 check 真的失敗時，只記那一個。
 
 `needs` 的 job 沒有啟動時，後面的 job 會被略過，而 GitHub 不說明一個 job 是因為這樣，還是因為自己的條件而略過。同一個 workflow run 裡被略過的 check 只在 reason 與 `ci` 寫出名稱（`skipped, perhaps because of that`），不算失敗。
 
