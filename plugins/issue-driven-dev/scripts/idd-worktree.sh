@@ -22,10 +22,10 @@
 #      prints a `note:` line on stderr, and lists worktrees that look like
 #      issue <N> but are not `idd-<N>`, #323)
 #   1  generic error
-#   2  usage error (bad subcommand / non-numeric or missing N)
+#   2  usage error (bad subcommand / non-numeric or missing N / a --slug that is blank)
 #   3  target is not a git repository, or its main working tree cannot be told
 #      (a linked worktree of a bare repository, for example; #865)
-#   4  branch-name conflict (idd/<N>-* already checked out on a DIFFERENT worktree)
+#   4  branch-name conflict (idd/<N> or idd/<N>-* already checked out on a DIFFERENT worktree)
 #   5  cleanup refused — worktree has uncommitted changes and --force not given
 #   6  create: the submodules could not be initialized (#461). No path on
 #      stdout. A worktree and branch made by this call are removed again; ones
@@ -60,7 +60,7 @@ SUBCMD="${1:-}"
 shift || true
 
 N=""
-SLUG=""
+SLUG="" SLUG_GIVEN=""
 FORCE=""
 REPO_ROOT_FLAG=""
 
@@ -76,8 +76,8 @@ esac
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --slug)      shift; SLUG="${1:-}" ;;
-    --slug=*)    SLUG="${1#--slug=}" ;;
+    --slug)      shift; SLUG="${1:-}" SLUG_GIVEN=1 ;;
+    --slug=*)    SLUG="${1#--slug=}" SLUG_GIVEN=1 ;;
     --force)     FORCE=1 ;;
     --repo-root) shift; REPO_ROOT_FLAG="${1:-}" ;;
     --repo-root=*) REPO_ROOT_FLAG="${1#--repo-root=}" ;;
@@ -134,18 +134,15 @@ default_base() {
   printf 'HEAD\n'
 }
 
-# slugify: lowercase, non-alnum runs → '-', trim, cap 40 chars.
+# slugify: lowercase, non-alnum runs → '-', trim, cap 40 chars; empty when nothing is left (#935: one implementation).
+# Non-zero for a blank text: it was lost on the way, which is not an empty slug.
 slugify() {
-  printf '%s' "$1" \
-    | tr '[:upper:]' '[:lower:]' \
-    | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//' \
-    | cut -c1-40 \
-    | sed -E 's/-+$//'
+  printf '%s' "$1" | python3 -I "$(dirname "$GH_REST")/branchname.py" slug
 }
 
 # Resolve slug: --slug, else gh issue title (unless disabled / unavailable), else "".
 resolve_slug() {
-  if [ -n "$SLUG" ]; then slugify "$SLUG"; return; fi
+  if [ -n "$SLUG_GIVEN" ]; then slugify "$SLUG"; return; fi
   if [ -z "${IDD_WORKTREE_NO_GH:-}" ] && command -v gh >/dev/null 2>&1; then
     local title repo
     # REST through lib/gh-rest.sh (the porcelain issue read is GraphQL, which Claude Code cloud
@@ -155,7 +152,7 @@ resolve_slug() {
     case "$repo" in https://*|ssh://*|git@*) ;; *) repo="" ;; esac   # a path or a proxy names no host
     title="$(cd "$REPO_ROOT" && bash "$GH_REST" issue-view "$N" ${repo:+--repo "$repo"} --json title 2>/dev/null \
       | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("title") or "")' 2>/dev/null)" || title=""
-    if [ -n "$title" ]; then slugify "$title"; return; fi
+    if slugify "$title" 2>/dev/null; then return; fi   # a blank title is none
   fi
   printf ''   # bare → branch idd/<N>
 }
@@ -250,6 +247,9 @@ say_attachments() { # files: the lines of every refusal that speaks of --force
 
 cmd_create() {
   require_numeric_n
+  if [ -n "$SLUG_GIVEN" ] && ! slugify "$SLUG" >/dev/null 2>&1; then   # a value that was lost: before anything is made
+    err "✗ --slug was given without a value; leave it out to take the slug from the title of #$N"; usage; exit 2
+  fi
   local wt_dir="$WT_BASE/idd-$N"
 
   # 1. Idempotent: canonical worktree already registered AND on this issue's
@@ -283,7 +283,7 @@ cmd_create() {
   existing="$(worktree_for_issue)"
   if [ -n "$existing" ] && [ "$existing" != "$wt_dir" ]; then
     err "✗ issue #$N is already checked out on a worktree at: $existing"
-    err "  (a branch idd/$N-* is in use elsewhere). Use that worktree, or clean it up first."
+    err "  (a branch idd/$N or idd/$N-* is in use elsewhere). Use that worktree, or clean it up first."
     return 4
   fi
 
@@ -324,7 +324,7 @@ cmd_create() {
 }
 
 # Registered worktrees, other than idd-<N> itself, whose directory or branch
-# names issue <N>: a directory `idd-<N>-…`, or a branch `idd/<N>-…` or
+# names issue <N>: a directory `idd-<N>-…`, or a branch `idd/<N>`, `idd/<N>-…` or
 # `…idd-<N>-…`. One "<path>  [<branch>]" per line. Read-only.
 lookalike_worktrees() {
   git -C "$REPO_ROOT" worktree list --porcelain 2>/dev/null | awk -v n="$N" '
@@ -335,7 +335,7 @@ lookalike_worktrees() {
     function emit(   base) {
       if (path == "") return
       base = path; sub(/.*\//, "", base)
-      if (index(base, "idd-" n "-") == 1 || index(branch, "idd/" n "-") == 1 || index(branch, "idd-" n "-") > 0)
+      if (index(base, "idd-" n "-") == 1 || branch == "idd/" n || index(branch, "idd/" n "-") == 1 || index(branch, "idd-" n "-") > 0)
         printf "%s  [%s]\n", path, (branch == "" ? "detached" : branch)
       path = ""; branch = ""
     }

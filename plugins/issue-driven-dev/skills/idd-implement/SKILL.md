@@ -288,33 +288,38 @@ Pre-conditions:
 ```bash
 # #656: the block stops by itself; it does not rely on an abort defined somewhere else
 abort() { printf 'ABORT: %s\n' "$*" >&2; exit 1; }
-# Skip if already on the expected feature branch (re-running idd-implement after verify findings)
-EXPECTED="idd/${NUMBER}-${SLUG}"
+NUMBER='<N>'; GITHUB_REPO='<OWNER/REPO>'   # 區塊自己帶值（#414）：換成這次的 issue 號與 repo，保留單引號
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" repo="$GITHUB_REPO" || exit 1
 CURRENT=$(git branch --show-current)
 
-if [ "$CURRENT" = "$EXPECTED" ]; then
-    echo "→ Already on $EXPECTED, continuing."
-elif [[ "$CURRENT" =~ ^idd/${NUMBER}(-|$) ]]; then
-    # Slug-agnostic worktree-branch acceptance (idd-worktree.sh create #N):
-    # git forbids two worktrees on the default branch, so a helper-created
-    # worktree is necessarily already on idd/<N>-<slug>. Accept any slug after
-    # idd/<N>- (and bare idd/<N>) for THIS issue — same outcome as the EXPECTED
-    # path above, bypassing the default-branch precondition.
-    echo "→ On worktree feature branch $CURRENT (idd-worktree.sh), continuing."
-elif [ "$CURRENT" = "$DEFAULT_BRANCH" ]; then
-    git checkout --no-overwrite-ignore -b "$EXPECTED" || abort "Could not make $EXPECTED (git's reason is above)."
+if [[ "$CURRENT" =~ ^idd/${NUMBER}(-|$) ]]; then
+    # Already on a feature branch of this issue: idd-implement runs again after verify
+    # findings, or it runs in a worktree (idd-worktree.sh create #N): git forbids two
+    # worktrees on the default branch, so a helper-created one is necessarily on
+    # idd/<N>-<slug>. Any slug after idd/<N>- (and bare idd/<N>) for THIS issue is
+    # accepted, bypassing the default-branch precondition.
+    echo "→ On feature branch $CURRENT of #$NUMBER, continuing."
 else
-    abort "PR path requires starting from $DEFAULT_BRANCH (currently on $CURRENT)."
+    DEFAULT_BRANCH=$(gh api "repos/$GITHUB_REPO" --jq .default_branch) && [ -n "$DEFAULT_BRANCH" ] || abort "Could not read the default branch of $GITHUB_REPO (gh's reason is above)."
+    [ "$CURRENT" = "$DEFAULT_BRANCH" ] || abort "PR path requires starting from $DEFAULT_BRANCH (currently on ${CURRENT:-a commit, no branch})."
+    # #935: the name is made in this block, by the one place that makes it. A title without a-z or 0-9 gives idd/<N>, or
+    # idd/<N>- (its name before #935) when only that one, here or on origin, has commits of its own: a prior run
+    TITLE=$(gh api "repos/$GITHUB_REPO/issues/$NUMBER" --jq .title) || abort "Could not read the title of #$NUMBER (gh's reason is above)."
+    EXPECTED=$(printf '%s\n' "$TITLE" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/lib/branchname.py" pick "$NUMBER" "$PWD" "$DEFAULT_BRANCH") || abort "No branch to work on for #$NUMBER (the reason is above)."
+    case "$EXPECTED" in "idd/$NUMBER"|"idd/$NUMBER-")   # git would make a second branch of that name from here
+        git show-ref --verify --quiet "refs/heads/$EXPECTED" || ! git show-ref --verify --quiet "refs/remotes/origin/$EXPECTED" || abort "$EXPECTED is on origin already." ;;
+    esac
+    git checkout --no-overwrite-ignore -b "$EXPECTED" || abort "Could not make $EXPECTED (git's reason is above)."
 fi
 ```
 
-If branch already exists from a prior aborted run: AskUserQuestion (checkout / `${EXPECTED}-2` suffix / abort).
+If branch already exists from a prior aborted run, here or on origin: AskUserQuestion (checkout / `${EXPECTED}-2` suffix（`idd/<N>-` 的是 `idd/<N>-2`）/ abort). `idd/<N>` 與 `idd/<N>-` 都有自己的 commit 時區塊停下並列出兩個名稱：不替人挑，問要接著哪一條（checkout 那一條）或 abort（#935）。
 
 > **Concurrent-session isolation (#947)**: the `abort` branch above is the floor — it refuses rather than yanking when the tree is on another branch. A session that needs a folder of its own works in a **standalone clone** (`scripts/idd-clone.py create <N>`, the one Step 0.4 makes when the tree lock is held; set `CWD` to it), not in a git linked worktree: the spec preflight of Step 0.6 stops there (#480, #839). And **never** manually `git stash` / `git checkout` a shared tree that may hold another session's WIP to "make room" — that is the silent-data-loss path reproduced in #941↔#942 (the yank was an agentic manual action, not this documented flow). Full rule: [`references/pr-flow.md`](../../references/pr-flow.md) → "Concurrent-session isolation".
 
 > **Worktree-branch acceptance（v2.75.0+, #167）**：當 `idd-implement #N --cwd <worktree>` 跑在 `idd-worktree.sh create N` 建出的 worktree 上時，`git branch --show-current` 已是 `idd/<N>-<slug>`（git 不允許兩個 worktree 共用 default branch）。上面 `^idd/${NUMBER}(-|$)` 那條 clause 是 **slug-agnostic** 的：任何 `idd/<N>-` 後綴（或裸 `idd/<N>`）都接受為 feature branch，跳過建 branch 與 default-branch 前置檢查。不同 issue 號的 branch（如實作 #167 時落在 `idd/999-*`）不匹配，照原 resolution 走。 接受 branch 不代表走得完（#839）：repo 留規格而且帳號有寫入權時，Step 0.6 的 spec preflight 在 linked worktree 裡回 `linked-worktree` 並停下；`idd-worktree.sh` 的 worktree 只適用 [`references/worktree-isolation.md`](../../references/worktree-isolation.md) § Linked worktree 還適用於哪些工作 列的三種情形，其他情形用獨立 clone。
 
-> 注意：這條 clause **不限定** `--cwd`/worktree 情境 —— 任何工作目錄(含主 tree)只要 current branch 是 `idd/<N>-*` 就接受。這是**刻意的**，與上面既有的 exact-`$EXPECTED` resume clause 一致(re-run idd-implement after verify findings 時也是在 feature branch 上直接續做、非 default branch)。代價是 stale same-issue branch 也會被接受續用，符合「同一 issue 的 work 在自己 branch 上續做」的語意。
+> 注意：這條 clause **不限定** `--cwd`/worktree 情境 —— 任何工作目錄(含主 tree)只要 current branch 是 `idd/<N>-*` （或 `idd/<N>`）就接受。這是**刻意的**：re-run idd-implement after verify findings 時也是在 feature branch 上直接續做、非 default branch。代價是 stale same-issue branch 也會被接受續用，符合「同一 issue 的 work 在自己 branch 上續做」的語意。
 
 契約見 [`references/worktree-isolation.md`](../../references/worktree-isolation.md)。
 

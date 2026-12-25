@@ -134,6 +134,28 @@ for sh in $SHELLS; do
   assert_grep "$sh: no merged PR, no local branch → the direct-commit note" "$NO_PR" "$(out)"
   assert_eq   "$sh: ...and the helper is not called" 0 "$(helper_calls)"
 
+  # (c2) no merged pull request, and a local branch: the helper gets it. idd/778 has no slug: the title had no ASCII
+  # letter or digit (#935); idd/7780-z is another issue's
+  # spectra-scenario: idd-close-merge-completeness / the local branch has no slug
+  for b in idd/778 idd/778-z; do
+    git -C "$C" branch idd/7780-z main; git -C "$C" branch "$b" "$HEAD_ORPHAN"
+    run "$sh" 778
+    refute_grep "$sh: a local $b → the step does not say there is no branch" "$NO_PR" "$(out)"
+    assert_grep "$sh: ...and the helper gets that branch" "--branch $b " "$(cat "$WORK/helper.log")"
+    git -C "$C" branch -q -D "$b" idd/7780-z
+  done
+  # several local branches: every one is checked. idd/778 is empty (idd-worktree.sh makes it when gh is not available)
+  # and comes first; the commit that never landed is on the other one
+  # spectra-scenario: idd-close-merge-completeness / an empty local branch beside one with work
+  git -C "$C" branch idd/778 main; git -C "$C" branch idd/778-z "$HEAD_ORPHAN"
+  run "$sh" 778
+  assert_eq   "$sh: two local branches → the helper runs once for each" 2 "$(helper_calls)"
+  assert_grep "$sh: ...the step names them, and does not call them pull requests" "Step 1.55: 2 branches are named after #778 — each one is checked: branch:idd/778 branch:idd/778-z" "$(out)"
+  refute_grep "$sh: ...nor speaks of pull requests" "merged pull requests mention" "$(out)"
+  assert_grep "$sh: ...the commit that never landed is reported, with its branch" "did NOT land in origin/main — local branch idd/778-z:" "$(out)"
+  refute_grep "$sh: ...and the empty one is not" "local branch idd/778:" "$(out)"
+  git -C "$C" branch -q -D idd/778 idd/778-z
+
   # (d) the pull request's head holds a commit that never reached main
   prs "[{\"number\":410,\"body\":\"Refs #777\",\"createdAt\":\"2026-02-01T00:00:00Z\",\"headRefOid\":\"$HEAD_ORPHAN\"}]"
   run "$sh" 777

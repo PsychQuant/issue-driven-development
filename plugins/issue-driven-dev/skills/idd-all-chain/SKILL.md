@@ -367,27 +367,24 @@ CURRENT=$(git -C "$CWD" branch --show-current)
 # that root, run from the main folder, removes it once everything in it is on origin. references/worktree-isolation.md → "Cluster branch".
 
 # Build cluster branch name — dispatch on N
-TITLE=$(gh issue view "$LOWEST_ROOT" -R "$GITHUB_REPO" --json title -q .title)
-# The second sed runs after the cut, which can land on a separator (#388).
-SLUG=$(printf '%s\n' "$TITLE" | tr '[:upper:]' '[:lower:]' \
-    | sed -E 's/[^a-z0-9]/-/g; s/-+/-/g; s/^-//; s/-$//' \
-    | cut -c1-40 \
-    | sed -E 's/-+$//')
+TITLE=$(gh issue view "$LOWEST_ROOT" -R "$GITHUB_REPO" --json title -q .title) || abort "Could not read the title of #$LOWEST_ROOT (gh's reason is above)."
+# Empty when the title has no a-z or 0-9: the name then has no slug and no `-` before it (#935).
+SLUG=$(printf '%s\n' "$TITLE" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/lib/branchname.py" slug) || abort "No slug for #$LOWEST_ROOT (the reason is above)."
 
 if [ $N_ROOTS -eq 1 ]; then
   # N=1: backward-compatible naming
-  CLUSTER_BRANCH="idd/chain-${LOWEST_ROOT}-${SLUG}"
+  CLUSTER_BRANCH="idd/chain-${LOWEST_ROOT}${SLUG:+-${SLUG}}"
 else
   # N>1: hash-based naming. Hash = first 8 hex of sha256 over sorted-asc roots joined by '-'.
   # Slug = lowest root's title slug.
   ROOTS_JOINED=$(IFS=-; echo "${ROOT_ISSUES_SORTED[*]}")
   HASH8=$(printf '%s' "$ROOTS_JOINED" | shasum -a 256 | cut -c1-8)
-  CLUSTER_BRANCH="idd/chain-multi-${HASH8}-${SLUG}"
+  CLUSTER_BRANCH="idd/chain-multi-${HASH8}${SLUG:+-${SLUG}}"
 
   # hash8 collision fallback → hash16
   if git -C "$CWD" show-ref --verify --quiet "refs/heads/$CLUSTER_BRANCH"; then
     HASH16=$(printf '%s' "$ROOTS_JOINED" | shasum -a 256 | cut -c1-16)
-    CLUSTER_BRANCH="idd/chain-multi-${HASH16}-${SLUG}"
+    CLUSTER_BRANCH="idd/chain-multi-${HASH16}${SLUG:+-${SLUG}}"
     echo "→ hash8 collision detected; retrying with hash16: $CLUSTER_BRANCH" >&2
 
     # hash16 double-collision (extremely rare) → abort
@@ -985,7 +982,7 @@ EOF
 
 - **永不 auto-close**:per-issue close summary 是 IDD 核心紀律,chain mode 也要 user manual `/idd-close #N #M #K`
 - **永不 auto-merge**:即使 chain verify all PASS,reviewer 看 cluster diff 是另一層 gate
-- **Cluster branch 嚴格命名**:N=1 用 `idd/chain-<root>-<slug>`,N>1 用 `idd/chain-multi-<hash8>-<root1-slug>` — sub `/idd-all --in-chain` Step 0.5 sanity check 認這兩個 prefix,不符 abort
+- **Cluster branch 嚴格命名**:N=1 用 `idd/chain-<root>-<slug>`,N>1 用 `idd/chain-multi-<hash8>-<root1-slug>` — sub `/idd-all --in-chain` Step 0.5 sanity check 認這兩個 prefix,不符 abort。標題沒有英文字母或數字時 slug 是空的,名稱停在 `<root>` 或 `<hash8>`,後面沒有 `-`(#935)
 - **Chain depth + max-issues 是 hard cap**:不可繞過;`max_depth=3` 對每 root subtree 獨立 apply,`max_issues=10` 是 global 總額;超過 cap 的 spawn 仍 file 但不 chain
 - **Verify discipline 不省略**:每個 chained issue 跑完整 6-AI ensemble verify;single-root chain 失敗 halt 全 queue,multi-root chain 失敗只 halt 該 root's subtree 並繼續其他 root(D4 Option C)
 - **DFS default, BFS opt-in**:default = DFS(rich subtree first,reviewer cognitive load 低);`--bfs` opt-in for fairness across roots

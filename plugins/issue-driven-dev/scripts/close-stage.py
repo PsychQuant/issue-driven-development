@@ -20,7 +20,8 @@ Subcommands
         the directory of the issue at R, bound to it, and K the token of that run (exit 4 otherwise:
         another session has the run). C is looked at first: when it is the directory that a rest run made for
         N (compared as a folder, however it is spelt), init writes nothing there without the token of that
-        run, with R none as well, and exits 4 before any usage error.
+        run, with R none as well, and exits 4 before any usage error. On the PR path of a rest run B must be a
+        branch of issue N, by the rule push goes by (64 otherwise, #935).
         Every value is required: a value lost between tool calls is a usage
         error (64), never a silent "no" (#392 verify r2 #3).
   gate  --cwd C --repo O/R --issue N --sha SHA [--base SHA] [--run-id ID]
@@ -72,8 +73,8 @@ Subcommands
         comment is no such report, 64 usage.
   push  --cwd C --repo O/R --issue N --branch B --rest-token K
         Phase 5 of an issue of a rest run (#478 r15): under the lock of the run, decide (the token, the
-        hand-out and its binding), check origin, and push the branch, in one command. Exit 0 pushed, 4
-        refused, 3 failed.
+        hand-out and its binding), check origin, and push the branch, in one command. B is a branch of issue N
+        (scripts/lib/branchname.py, 64 otherwise). Exit 0 pushed, 4 refused, 3 failed.
   place --cwd C --issue N [--rest-token K]
         Only checks (#478): exit 4, with the reason, where init, reset, gate and run would refuse for the
         token at C — C, or a folder above it, is the directory a rest run that has not ended made for N, and
@@ -183,6 +184,7 @@ import reststate  # noqa: E402  scripts/lib/reststate.py — what the state of a
 import codexprobe  # noqa: E402  scripts/lib/codexprobe.py — can the cross-model seat run? (#629)
 import workflows  # noqa: E402  scripts/lib/workflows.py — does a push to the default branch publish?
 import rendered  # noqa: E402  scripts/lib/rendered.py
+import branchname  # noqa: E402  scripts/lib/branchname.py — is this a branch of the issue? (#935)
 from ghread import (CI_GATE, CI_GATE_RESULTS, GH, GIT, JOB_LINK_RE, SLEEP, TEST, Stop, comment_hidden, gh_json, git, issue_comments, issue_view, iso,  # noqa: E402
                     earlier_failures, local_ci, never_started_once, now, gh_paginated, origin_mismatch, parse_iso, run_cmd, session_login, stored_ci_pass, ts, first_line, html_root)
 from intent import (check_intent, check_premise, check_issue_authors, check_meeting, check_others,  # noqa: E402
@@ -710,6 +712,10 @@ def cmd_init(argv):
                     return usage(f"this rest run is on the {rest['path']} path ({reststate.PATHS[rest['path']]}), and so is every issue "
                                  "of it: give --path and --requested-path the path that rest-queue.py next printed, and "
                                  "--interaction the one that goes with it")
+                if a["--path"] == "PR" and not branchname.is_own(n, a["--branch"]):   # #935: the rule of push, asked before the work
+                    return usage(f"{a['--branch']} is not the branch of issue #{n} (idd/{n} or idd/{n}-<words>), and close-stage.py "
+                                 "push would refuse it after implement and verify: make the branch with the name that "
+                                 "scripts/lib/branchname.py make prints, and give that one")
                 if a["--review"] == "no" and word == "on":
                     return usage(f"a rest run with review on has #{a['--issue']} in flight at this --cwd: record it with "
                                  "--review yes (the value rest-queue.py next printed); or, when you named this issue yourself "
@@ -960,7 +966,7 @@ def cmd_push(argv):
     push of the branch of an issue of a rest run, and the pull request that hands it over (Phase 5), checked and made in
     one command, holding the lock of the run (r15 #5, r16 #5): the one decision lets this session write at C (the
     token, the hand-out, its binding), every fetch and push URL of origin names O/R (check_origin), B is the branch of
-    issue N (idd/N or idd/N-…), and only then `git push --no-follow-tags origin refs/heads/B:refs/heads/B` (that one ref
+    issue N (branchname.is_own), and only then `git push --no-follow-tags origin refs/heads/B:refs/heads/B` (that one ref
     and nothing else, r16 #6) and, with the pull request files, the pull request of B: the open one of this account from
     B is given the body, or one is opened with the title and the body. 0 when done (the URL of the pull request on a
     line `pr: <url>`); 4 when the decision refuses or no token was given (the option left out included, #669); 3 when
@@ -985,7 +991,7 @@ def cmd_push(argv):
         print("close-stage: push is the push of a rest issue and takes the token of its rest run (--rest-token K); "
               "none was given — not pushing; a run that names an issue pushes with git push", file=sys.stderr)
         return 4
-    if not re.fullmatch(rf"idd/{n}(?:-[A-Za-z0-9._-]+)?", branch) or ".." in branch or branch.endswith((".", ".lock")):
+    if not branchname.is_own(n, branch):   # init asked the same of a rest run, before the work (#935)
         return usage(f"push: {branch} is not the branch of issue #{n} (idd/{n} or idd/{n}-<words>)")
     cwd = os.path.realpath(a["--cwd"])
     root = lock_root_of(cwd, n)
