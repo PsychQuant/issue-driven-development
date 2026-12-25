@@ -1,8 +1,9 @@
 #!/bin/bash
 # idd-ci-gate.sh — does a commit pass the CI command configured on this machine? (#465, spec local-ci-gate)
 #
-# Usage: idd-ci-gate.sh run --commit <sha> [--cwd <clone>]
-#        idd-ci-gate.sh status [--cwd <clone>]     what a run would do; runs nothing and writes nothing (#588)
+# Usage: idd-ci-gate.sh run --commit <sha> [--cwd <clone>] [--mode local]
+#        idd-ci-gate.sh status [--cwd <clone>] [--mode local]     what a run would do; runs nothing and writes nothing (#588)
+#        --mode local: ci.command decides although ci.mode is remote (#888: the remote checks of the commit never started)
 # Stdout: RESULT=<...>; when the command starts PGID=<its process group>, and when it ran RECORD=<file> and LOG=<file>
 # Exit (closed list):
 #   0 pass · 1 fail · 2 timeout · 3 not-configured · 4 error · 10 remote
@@ -207,9 +208,10 @@ def legacy_has_command(root):
     return isinstance(command, str) and bool(command.strip())
 
 
-def not_configured(root):
-    """Why the gate ran nothing, and what is at hand in this repository to set it up (a closed list of hints)."""
-    said = ['set ci.command in .claude/.idd/local.json, or ci.mode to "remote" to use remote CI']
+def not_configured(root, asked):
+    """Why the gate ran nothing, and what is at hand in this repository to set it up (a closed list of hints). A caller that
+    asked for local mode has remote CI already, and it did not run (#888): that way out is not offered."""
+    said = ['set ci.command in .claude/.idd/local.json' + ('' if asked else ', or ci.mode to "remote" to use remote CI')]
     # #570: a template is named by its fixed path only; it is never read as configuration
     if plain_file(os.path.join(root, *TEMPLATE_PARTS)):
         said.append(f'this repository has a template: copy {"/".join(TEMPLATE_PARTS)} to .claude/.idd/local.json and edit it')
@@ -632,13 +634,16 @@ def utc():
 
 def main(argv):
     if not argv or argv[0] not in ('run', 'status'):
-        finish('error', 'usage: idd-ci-gate.sh run --commit <sha> [--cwd <clone>] | idd-ci-gate.sh status [--cwd <clone>]')
-    action, takes = argv[0], (('--commit', '--cwd') if argv[0] == 'run' else ('--cwd',))
-    commit, cwd, rest = None, os.getcwd(), argv[1:]
+        finish('error', 'usage: idd-ci-gate.sh run --commit <sha> [--cwd <clone>] [--mode local] | '
+                        'idd-ci-gate.sh status [--cwd <clone>] [--mode local]')
+    action, takes = argv[0], (('--commit', '--cwd', '--mode') if argv[0] == 'run' else ('--cwd', '--mode'))
+    commit, cwd, asked, rest = None, os.getcwd(), None, argv[1:]
     while rest:
         if rest[0] in takes and len(rest) > 1:
             if rest[0] == '--commit':
                 commit = rest[1]
+            elif rest[0] == '--mode':
+                asked = rest[1]
             else:
                 cwd = rest[1]
             rest = rest[2:]
@@ -646,6 +651,8 @@ def main(argv):
             finish('error', f'unknown or incomplete argument: {rest[0]}')
     if action == 'run' and (not commit or commit.startswith('-')):
         finish('error', '--commit must name a commit')
+    if asked not in (None, 'local'):
+        finish('error', f'--mode takes only local, got {asked!r}')
     if git(cwd, 'rev-parse', '--git-dir').returncode != 0:
         finish('error', f'{cwd} is not a git repository')
 
@@ -670,12 +677,12 @@ def main(argv):
     optional = ci.get('optional_submodules', [])
     if not isinstance(optional, list) or not all(isinstance(p, str) and p for p in optional):
         finish('error', 'ci.optional_submodules must be a list of submodule paths (non-empty strings)')
-    if mode == 'remote':
+    if mode == 'remote' and asked is None:   # --mode local (#888): the caller asks for ci.command itself; every check above holds
         if action == 'status':
             print(f'REMOTE_WAIT_SECONDS={remote_wait}')
         finish('remote')
     if 'command' not in ci:
-        finish('not-configured', not_configured(root))
+        finish('not-configured', not_configured(root, asked))
     command = ci['command']
     if action == 'status':
         # #588: what a run would do, read by the same code a run uses, with nothing run and nothing written

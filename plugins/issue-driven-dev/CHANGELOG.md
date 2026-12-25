@@ -32,6 +32,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `run-all-tests.sh` runs only those suites, and CI does so on every pull request. The new target `IDDSystem` has what
   the next programs need: another program with a limit, files, paths and JSON as in Python, and the rule for comment
   authors. Change `idd-744-spec-change-swift`.
+- **A remote check that GitHub never started no longer counts as a failed one (#888).** With `ci.mode: remote`, a job
+  that got no runner, or that GitHub did not start for a billing reason, stopped `/idd-all` as if CI were red. The close
+  stage now asks GitHub: a job without any step whose annotation says that it was not started did not run, and
+  everything else, also what cannot be read, counts as failed. `gh pr checks` lists only the newest run of each check,
+  so the stage then reads every check run of the commit: a check that failed before and was run again without being
+  started counts as failed, and so does one that is skipped now and failed before. A job that failed and shares its name
+  with one that passed counts as failed too, unless GitHub shows that the pass is the same job run again. When every
+  check that did not pass never started, nothing is recorded against the commit. With a `ci.command` the local CI gate
+  then runs on the same commit and decides, and the result says why and names the jobs of the same workflow run that
+  were skipped; when GitHub refuses the merge after that, the reason gives the command that runs the checks again, and
+  the next try uses the pass the gate stored. When one of the jobs that had not started was run again while the local
+  gate ran, the stage does not merge, also when that job passed, and can run again. Without a `ci.command` the run stops
+  with the reason, the command that runs the jobs again, and how to set it. A check that really failed stops the run as
+  before. In local mode `remote_ci_failed` says which entries did not start. `idd-ci-gate.sh` takes `--mode local` for
+  this. The run does not run a job again by itself. Change `idd-888-checks-that-did-not-run`.
 
 ### Fixed
 
