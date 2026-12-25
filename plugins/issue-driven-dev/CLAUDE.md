@@ -198,7 +198,7 @@ diagnose 判斷 Complexity → Simple 走 implement，SDD-warranted 預設走 sp
 | Mechanism | When | Issue scope | PR scope |
 |-----------|------|-------------|----------|
 | `/idd-all #N` | Single issue lifecycle | 1 pre-known | 1 PR |
-| `/idd-all #N #M --pr` (cluster-PR) | Multi-issue user-pre-known | N pre-known | 1 PR |
+| `/idd-implement #N #M --pr` (cluster-PR) | Multi-issue user-pre-known | N pre-known | 1 PR |
 | **`/idd-all-chain #N`** | **Root + auto-emergent ripple** | **1 root + N hot-emergent** | **1 PR** |
 
 Hard caps(寫死,v2.60.0+ 多 root 配套放寬):per-root `chain_max_depth=3`、global `chain_max_issues=10`(舊版 single-root 為 2/5)。Eligibility = `same_file_as_root OR same_skill_as_root OR spawn_kind="sister-bug"`(不 eligible 仍 file 為 follow-up issue,但不 chain solve)。Verify FAIL = per-root halt(同 root_id 從 QUEUE 移除,其他 root subtree 繼續)+ preserve commits + Phase 4 per-root PASS/FAIL report。永不 auto-close、永不 auto-merge。

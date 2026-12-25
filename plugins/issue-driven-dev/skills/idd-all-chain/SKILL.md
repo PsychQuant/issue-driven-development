@@ -52,7 +52,7 @@ Take 1 root issue, recursively solve any chain-eligible spawned issues (from sub
 
 > 「bundle 處理到最後理論上是 idd-all-chain 的事情，chain 其實只是代表衍生的 issue 都要解玩」
 
-**為什麼**：在使用者的視角，bundle children 與 chain spawns **沒有差別** —— 都是「為了主任務而衍生、等著被解掉的 sub-issue」。差別只存在於實作歷史：children 是**建立時**就知道的，spawns 是**執行中**才冒出來的。要求使用者因為這個實作細節切換 mental model（從 `/idd-all-chain #epic` 改打 `/idd-all #epic #c1 #c2 #c3 --pr`），是把內部差異外洩成介面負擔。
+**為什麼**：在使用者的視角，bundle children 與 chain spawns **沒有差別** —— 都是「為了主任務而衍生、等著被解掉的 sub-issue」。差別只存在於實作歷史：children 是**建立時**就知道的，spawns 是**執行中**才冒出來的。要求使用者因為這個實作細節切換 mental model（從 `/idd-all-chain #epic` 改打 `/idd-implement #epic #c1 #c2 #c3 --pr`），是把內部差異外洩成介面負擔。
 
 **偵測**：ROOT 的 body 含 bundle children 區塊（`idd-issue --bundle-mode` 的產出格式），或 ROOT 帶 `epic` label 且有 sub-issue 關聯。偵測不到就照現行行為跑，**不猜**。
 
@@ -77,7 +77,7 @@ Take 1 root issue, recursively solve any chain-eligible spawned issues (from sub
 | Skill | When to use | Issue scope | PR scope |
 |-------|-------------|-------------|----------|
 | `/idd-all #N` | Single issue lifecycle, single PR | 1 pre-known | 1 PR |
-| `/idd-all #N #M --pr` (cluster mode) | Multi-issue user-pre-known | N pre-known | 1 PR |
+| `/idd-implement #N #M --pr` (cluster-PR mode) | Multi-issue user-pre-known | N pre-known | 1 PR |
 | **`/idd-all-chain #N`** | **Root + auto-emergent ripple, single PR** | **1 root + N hot-emergent** | **1 PR** |
 
 兩個 skill 共存 — chain mode 是 explicit invocation,沒有 default ambiguity (per `docs/design-patterns/default-dilemma.md`)。
@@ -87,7 +87,7 @@ Take 1 root issue, recursively solve any chain-eligible spawned issues (from sub
 Inherits `/idd-all` config protocol (walked-up `.claude/issue-driven-dev.local.json`). Chain-specific cap is hard-coded constants (not config-driven, to avoid config sprawl):
 
 - `chain_max_depth = 3` — applies **per root subtree**: each root starts at depth 0, immediate spawns at depth 1, deepest allowed at depth 3 (v2.60+, #46)
-- `chain_max_issues = 10` — **hard cap** as ripple-chain guardrail (per #119: cap 是 ripple subtree 安全上限, 非 batch knob — multi-root batch 應走 `/idd-all #N #M ... --pr` cluster-pr path 而非 chain). Global cap across all root subtrees combined; both caps apply independently, whichever triggers first wins (v2.60+, #46;v2.71+, #119)
+- `chain_max_issues = 10` — **hard cap** as ripple-chain guardrail (per #119: cap 是 ripple subtree 安全上限, 非 batch knob — multi-root batch 應走 `/idd-implement #N #M ... --pr` cluster-pr path 而非 chain). Global cap across all root subtrees combined; both caps apply independently, whichever triggers first wins (v2.60+, #46;v2.71+, #119)
 
 當 spawn 超過 cap 時:仍 file 為 follow-up issue (sub-skill 既有 audit trail 不變),但**不**加進 chain queue。
 
