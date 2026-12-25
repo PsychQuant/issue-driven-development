@@ -159,6 +159,10 @@ echo "── a run that started with the quota used up never merges by itself (#
 # spec-example: idd-pr-hitl-modes / a run that started with the Codex quota used up
 printf '#!/usr/bin/env bash\necho %s >&2; exit 1\n' "'error: HTTP 429: {\"type\":\"usage_limit_reached\",\"resets_in_seconds\":60}'" > "$C/probe-call"
 chmod +x "$C/probe-call"
+# a codex-pro of this suite, so that init finds a model whatever this machine has installed (#971)
+mkdir -p "$C/codex-pro/.claude-plugin" "$C/codex-pro/references"; export IDD_PLUGIN_DIRS="$C/codex-pro"
+printf '{"name":"codex-pro","version":"0.7.0"}' > "$C/codex-pro/.claude-plugin/plugin.json"
+printf '{"model":"m","effort":"high","max_time":600}' > "$C/codex-pro/references/defaults.json"
 init_with_probe() {
   rm -f "$ST"
   python3 "$CS" init --cwd "$C" --repo o/r --issue 7 --path PR --requested-path PR --interaction unattended --branch idd/7 \
@@ -166,7 +170,7 @@ init_with_probe() {
     --codex-call "$1" > "$C/init.out" 2>&1
 }
 init_with_probe "$C/probe-call"
-assert_grep "init prints the probe's line" "the quota is used up" "$(cat "$C/init.out")"
+assert_grep "init prints the probe's line" "cross-model probe: the quota is used up" "$(cat "$C/init.out")"
 assert_eq "… and writes it into the run state" "true" "$(jq -r .cross_model_quota "$ST")"
 gate_of() { python3 - "$CS" "$ST" <<'PY'
 import importlib.util, json, sys

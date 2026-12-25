@@ -191,6 +191,7 @@ import cloudsession  # noqa: E402  scripts/lib/cloudsession.py — is this a Cla
 import reststate  # noqa: E402  scripts/lib/reststate.py — what the state of a rest run is
 import openpr  # noqa: E402  scripts/lib/openpr.py — the open pull request a rest run goes on with (#940)
 import commentauthor  # noqa: E402  scripts/lib/commentauthor.py — whose comment counts (#840)
+import codexprofile  # noqa: E402  scripts/lib/codexprofile.py — the model codex-pro says to call Codex with (#971)
 import codexprobe  # noqa: E402  scripts/lib/codexprobe.py — can the cross-model seat run? (#629)
 import quotaseat  # noqa: E402  scripts/lib/quotaseat.py — the record of a round that lacks only that seat (#890)
 import workflows  # noqa: E402  scripts/lib/workflows.py — does a push to the default branch publish?
@@ -850,7 +851,8 @@ def write_record(a, cwd, root):
     # #629: the cross-model seat is probed once, before the run does anything. A used-up quota holds for the whole run:
     # the run goes on to the pull request, and no automatic merge follows, also when a later round has the seat again.
     if a.get("--codex-call"):
-        code, line = codexprobe.probe(a["--codex-call"], "", codexprobe.SECONDS)
+        model, about = codexprofile.model_for(cwd)   # #971: the one that verify-round.py probe names
+        code, line = codexprobe.probe(a["--codex-call"], model, codexprobe.SECONDS, about)
         state["cross_model_quota"] = code == codexprobe.QUOTA
         print(line)
     try:

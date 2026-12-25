@@ -3414,13 +3414,15 @@ db_init --merged-branch ""; assert_exit "init: an empty --merged-branch (a lost 
 # spectra-scenario: idd-verify / The call cannot be ended when its time is up / a call that cannot be ended
 init_cannot_end() { # how ../verify-round/probe-end.py lets the signal fail, "left" when the call still runs afterwards
   local left=""; rm -f "$STATE"
-  out=$(python3 "$HERE/../verify-round/probe-end.py" "$1" "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch idd/7-x --default main --review no --in-chain no --stop none --merged-branch delete --rest-root none --rest-token none --codex-call "$S/probe-call" 2>&1)
+  out=$(HOME="$S/governed" IDD_PLUGIN_DIRS="" python3 "$HERE/../verify-round/probe-end.py" "$1" "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch idd/7-x --default main --review no --in-chain no --stop none --merged-branch delete --rest-root none --rest-token none --codex-call "$S/probe-call" 2>&1)
   assert_exit "init: the call of the probe cannot be ended ($1) → 0" 0 $?
   [ -z "${2:-}" ] || left=" the call (pid $(cat "$S/probe-call.pid" 2>/dev/null)) could not be ended;"   # #885
-  assert_grep "init: … cannot tell${2:+, with the pid of the call that still runs}" "cross-model probe: cannot tell (no answer in time);$left the seat is dispatched as usual" "$out"
+  assert_grep "init: … cannot tell${2:+, with the pid of the call that still runs}" "cross-model probe: asked with the model base-1 (references/defaults.json of codex-pro 0.9.0): cannot tell (no answer in time);$left the seat is dispatched as usual" "$out"
   assert_eq "init: … the run state is written and does not say that the quota is used up" "False" "$([ ! -f "$STATE" ] || field cross_model_quota < "$STATE")"
   kill $(cat "$S/probe-call.pid" 2>/dev/null) 2>/dev/null; rm -f "$S/probe-call.pid"
 }
+GOV="$S/governed/.claude/plugins/cache/codex-pro/codex-pro/0.9.0/references"; mkdir -p "$GOV" "$S/bare-home"
+echo '{"model": "base-1", "effort": "xhigh", "max_time": 600}' > "$GOV/defaults.json"
 printf '#!/bin/sh\n' > "$S/probe-call"; chmod +x "$S/probe-call"
 init_cannot_end ended
 init_cannot_end eperm
@@ -3429,6 +3431,35 @@ mkdir -p "$S/probe-tmp"   # what the call writes at the end stays there
 printf '#!/bin/sh\necho $$ > "%s"\nexec sleep 60\n' "$S/probe-call.pid" > "$S/probe-call"
 TMPDIR="$S/probe-tmp" init_cannot_end refused left
 TMPDIR="$S/probe-tmp" init_cannot_end writes left
+
+# #971: the probe of init names the model of the seat. strict-call has none of its own and refuses without one; own-call has
+# one. Both say that the quota is used up
+cat > "$S/strict-call" <<'EOF'
+#!/bin/sh
+m=""; e=""; while [ $# -gt 0 ]; do case "$1" in --model) m="$2" ;; --effort) e="$2" ;; esac; shift; done
+printf '%s' "$m" > "$0.model"
+case "$0" in */strict-call) [ -n "$m" ] && [ -n "$e" ] || { echo "error: --model and --effort are required" >&2; exit 1; } ;; esac
+echo 'error: HTTP 429: {"type":"usage_limit_reached"}' >&2; exit 1
+EOF
+chmod +x "$S/strict-call"; cp "$S/strict-call" "$S/own-call"
+init_probe() { # the home, the codex-call, the model it is to be given, cross_model_quota, the line
+  rm -f "$STATE" "$S/$2.model"
+  out=$(HOME="$S/$1" IDD_PLUGIN_DIRS="" python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch idd/7-x --default main --review no --in-chain no --stop none --merged-branch delete --rest-root none --rest-token none --codex-call "$S/$2" 2>&1)
+  assert_exit "init: $2, $1 → 0" 0 $?; assert_eq "init: … the model that the call gets" "$3" "$(cat "$S/$2.model")"
+  assert_eq "init: … cross_model_quota" "$4" "$(field cross_model_quota < "$STATE")"
+  assert_eq "init: … the line" "cross-model probe: $5" "$(printf '%s\n' "$out" | grep '^cross-model probe')"
+}
+# spectra-scenario: idd-pr-hitl-modes / A codex-call without a model of its own / what the start-up probe names
+init_probe governed strict-call base-1 True "the quota is used up; the answer gives no reset time"
+init_probe governed own-call base-1 True "the quota is used up; the answer gives no reset time"
+init_probe bare-home strict-call "" False "no model could be resolved (codex-pro is not installed), asked without one: cannot tell (exit 1); the seat is dispatched as usual"
+printf '#!/bin/sh\nprintf base-1 > "$0.model"; echo "error: HTTP 400: no such model" >&2; exit 1\n' > "$S/refuses-call"; chmod +x "$S/refuses-call"
+init_probe governed refuses-call base-1 False "asked with the model base-1 (references/defaults.json of codex-pro 0.9.0): cannot tell (exit 1, HTTP 400); the seat is dispatched as usual"
+init_probe bare-home own-call "" True "no model could be resolved (codex-pro is not installed), asked without one: the quota is used up; the answer gives no reset time"
+mkdir -p "$C/.codex-pro"; echo 'model: project-3' > "$C/.codex-pro/profile.yaml"
+init_probe governed strict-call project-3 True "the quota is used up; the answer gives no reset time"
+echo 'model: --output' > "$C/.codex-pro/profile.yaml"
+init_probe governed strict-call "" False "no model could be resolved (the model in .codex-pro/profile.yaml of the project is not a value that can be passed on), asked without one: cannot tell (exit 1); the seat is dispatched as usual"
 
 # spec-example: idd-pr-hitl-modes / delete-branch by the pull request and the two tips
 merged_run db-both; land_squash

@@ -1185,7 +1185,7 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/ci-preflight.sh" --stage start --interaction
 
 #### Step 0.66: 跨模型那一席現在能不能用（#629）
 
-Step 0.7 的 `init` 動工前探測一次（`--codex-call`；雲端 session 與 `--in-chain` 的 sub-run 不帶，chain 自己探測過），印出一行 `cross-model probe: …`。額度用完時它記進 run-state，這次 run 之後就不會自動合併，後面的輪次那一席恢復了也一樣；只有維護者用 `--accept-report` 記下的決定能合併（#641）。那一席在要合併的那一輪也沒跑時，他的決定要明講這一點（#890，[`references/close-stage-rerun.md`](../../references/close-stage-rerun.md)〈只差跨模型那一席〉）。每一輪 verify 派出之前 `idd-verify` 會自己再看一次。那一行說額度用完時照下面做，其餘一律繼續、不必提（封閉列舉）：
+Step 0.7 的 `init` 動工前探測一次（`--codex-call`；雲端 session 與 `--in-chain` 的 sub-run 不帶，chain 自己探測過），印出一行 `cross-model probe: …`。這一次請求指名的 model 與 verify 用的是同一個，由 `init` 依 codex-pro 的契約解析；解析不到時照樣問一次、不指名，那一行寫明原因（`no model could be resolved (…)`，#971）；指了名而分不清時，那一行寫明是哪個 model、來自哪一層。額度用完時它記進 run-state，這次 run 之後就不會自動合併，後面的輪次那一席恢復了也一樣；只有維護者用 `--accept-report` 記下的決定能合併（#641）。那一席在要合併的那一輪也沒跑時，他的決定要明講這一點（#890，[`references/close-stage-rerun.md`](../../references/close-stage-rerun.md)〈只差跨模型那一席〉）。每一輪 verify 派出之前 `idd-verify` 會自己再看一次。那一行說額度用完時照下面做，其餘一律繼續、不必提（封閉列舉）：
 
 | interaction | 動作 |
 |---|---|
