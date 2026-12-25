@@ -124,6 +124,14 @@ if rest[0] == "issues" and len(rest) == 1 and method == "POST":
     issue = dict(fields, number=8, state="open", html_url="https://github.com/o/r/issues/8")
     state["issues"]["8"] = issue
     out(issue, True)
+if rest[:2] == ["issues", "comments"] and len(rest) == 3:   # one comment, by its number
+    one = next((c for cs in state["comments"].values() for c in cs if str(c["id"]) == rest[2]), None)
+    if one is None:
+        missing()
+    if method == "PATCH":
+        one.update(fields)
+        out(one, True)
+    out(one)
 if rest[0] == "issues" and len(rest) == 3 and rest[2] == "comments":
     comments = state["comments"].setdefault(rest[1], [])
     if method == "POST":

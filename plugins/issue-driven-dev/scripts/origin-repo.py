@@ -16,7 +16,8 @@ Comparison — stdout is one line, only these three, exit 0. No fourth is inferr
   other HOST/OWNER/REPO     every fetch URL reads as a repository and at least one is not R; the first such one is
                             printed, as host and name only (a URL can hold a credential and is never printed)
   unknown                   there is no origin, or a URL does not read as HOST/OWNER/REPO (a local path, a URL
-                            with more path parts). The caller keeps what it did before.
+                            with more path parts). The caller keeps what it did before. In a cloud session a URL of its git proxy
+                            (127.0.0.1 or localhost, .../OWNER/REPO) reads as github.com (#779).
 A bare OWNER/REPO has no host: then only the names are compared.
 
 default-branch — stdout is the branch name, exit 0; exit 1 with nothing on stdout when it cannot be read (no
@@ -31,6 +32,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "lib"))
+import cloudsession  # noqa: E402
 import gh_rest  # noqa: E402
 import ghread   # noqa: E402
 
@@ -48,6 +50,11 @@ def repo_of(url):
     if ghread.TEST and url.startswith("/"):
         m = re.search(r"([^/]+/[^/]+?)(?:\.git)?/?$", url)
         return ("github.com", m.group(1)) if m else None
+    if cloudsession.is_cloud():   # the git proxy of a cloud session stands for github.com, as in idd_cloud_origin_check (#779)
+        m = re.fullmatch(r"https?://(?:[^/@]*@)?(?:127\.0\.0\.1|localhost)(?::[0-9]+)?/(?:[^?#]*/)?([^/?#]+/[^/?#]+?)(?:\.git)?/?", url, re.I)
+        if m:
+            got = gh_rest.parse_repo_url("https://github.com/" + m.group(1))
+            return got and got[:2]
     got = gh_rest.parse_repo_url(url)
     if not got:
         return None
