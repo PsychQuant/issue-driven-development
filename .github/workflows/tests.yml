@@ -48,9 +48,10 @@ jobs:
   bash32:
     # macOS ships bash 3.2 as /bin/bash, and the plugin's scripts run with it on a Mac without another bash. The job
     # above has bash 5 only. These suites broke under 3.2 once (#532, #785); they run here with bash 3.2 first on PATH,
-    # so that every nested `bash` is 3.2 as well.
-    runs-on: macos-latest
-    timeout-minutes: 40
+    # so that every nested `bash` is 3.2 as well. Intel: pull requests waited for hours for an Apple silicon runner, and
+    # GitHub cancelled their jobs (#972). 60 minutes: the job took up to 26 on Apple silicon.
+    runs-on: macos-26-intel
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -147,7 +148,7 @@ jobs:
           "$IDD_TEST_BIN" version
           bash plugins/issue-driven-dev/scripts/run-all-tests.sh
   swift-macos:
-    runs-on: macos-26
+    runs-on: macos-26-intel   # see bash32 (#972)
     timeout-minutes: 30
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
