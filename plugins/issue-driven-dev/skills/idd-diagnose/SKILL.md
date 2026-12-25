@@ -62,8 +62,8 @@ Aggregate report 在最後輸出（每個 issue 的 complexity 判定 + comment 
 **在動任何事之前**先用 `TaskCreate` 為這個 stage 建 todo list:
 
 ```
-TaskCreate(name="read_issue", description="先跑 Step 1 的 diagnosed-body 區塊（#350），再 gh issue view #NNN 讀 title/body/labels/comments；跑 Step 1 的 Type 訊號區塊（#385）與本文 meeting 的採信判斷，照印出的 RESOLVED 決定 `### Type`；本文宣告 meeting 而查不到作者身分時停下（#397）")
 TaskCreate(name="clarity_gate_check", description="Step 0.5 (v2.71.0+, #135): read the issue body for ### Clarity Surface unresolved rows; with a person present ask them first (AskUserQuestion, references/clarity-questions.md, #422), refuse if any is left per IC clarity axis hard-refuse rule (类比 PR Gate Check / idd-all-chain #119); backward compat: silent proceed if block absent (legacy pre-v2.71.0 issue)")
+TaskCreate(name="read_issue", description="先跑 Step 1 的 diagnosed-body 區塊（#350），再 gh issue view #NNN 讀 title/body/labels/comments；跑 Step 1 的 Type 訊號區塊（#385）與本文 meeting 的採信判斷，照印出的 RESOLVED 決定 `### Type`；本文宣告 meeting 而查不到作者身分時停下（#397）")
 TaskCreate(name="existing_work", description="Step 1.6 (#366): 呼叫 scripts/check-existing-work.sh，把證據寫進 Diagnosis 的 `### Existing work`（含 unknown 與 (none)）;只報告，任何 verdict 都不停止")
 TaskCreate(name="download_attachments", description="偵測 issue body/comments 的 attachment URL 全部下載到 .claude/.idd/attachments/issue-NNN/,寫 _manifest.json,parse(MCP-first: che-word-mcp / che-pdf-mcp / Read for images)。依 rules/process-attachments.md。忽略附件 = 忽略來源,違反鐵律。")
 TaskCreate(name="diagnose_by_type", description="依 issue type 做診斷: bug→RCA / feature→需求分析 / refactor→現狀分析 / docs→敘述性審查 / meeting→Phase A/B/C 審議 Strategy（見 Step 3 meeting-adapted Diagnosis）")
