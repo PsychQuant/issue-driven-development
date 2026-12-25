@@ -69,6 +69,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The suite `spec-wrapper-contract` passes on a machine with a relocatable Python (#963).** It copied the `python3`
   executable into a folder of its own, where a Python of python-build-standalone or uv does not find its library, and
   five checks failed for that reason alone. It links the executable now.
+- **The install commands in skills and references work (#967).** When `parallel-ai-agents` was missing, `/idd-verify`
+  printed an install command with a marketplace that does not have it. It adds the right marketplace now, and
+  `references/claude-code-tools.md` lists all four. A test compares every install command in the text with `plugin.json`.
+  The cloud reference says that `/idd-all` stops for a missing Spectra at the start, not after the diagnosis. Change
+  `idd-967-install-commands`.
 
 ## [7.1.0] - 2026-12-23
 
