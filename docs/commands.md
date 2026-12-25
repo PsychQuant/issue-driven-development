@@ -318,7 +318,7 @@ What a person does about each group: remove the `parking-lot` label (or apply it
 
 ### `/idd-route-recommend`
 
-**Goal**: Ask the `idd-route` binary which agent (Codex GPT-5.5 xhigh / Claude Opus 4.7 / Sonnet 4.6 / Haiku 4.5) to use for an issue. Reads `routing-stats.jsonl`, buckets by `(complexity, scope_class)`. Falls back to static heuristic when bucket has < 5 data points (exit code 3).
+**Goal**: Ask the `idd-route` binary which agent (Codex or one of the Claude models) to use for an issue. Reads `routing-stats.jsonl`, buckets by `(complexity, scope_class)`. Falls back to static heuristic when bucket has < 5 data points (exit code 3).
 
 **Syntax**: `/idd-route-recommend <repo-path> <complexity> <scope-loc-estimate> --signals s1,s2[,...] [--candidates c1,c2,...]`
 
@@ -330,7 +330,7 @@ What a person does about each group: remove the `parking-lot` label (or apply it
 | `<complexity>` (positional) | `Simple` / `Plan` / `Spectra` (matches diagnose verdict tokens) |
 | `<scope-loc-estimate>` (positional) | Integer LOC estimate (used to pick `scope_class` bucket) |
 | `--signals s1,s2,...` | Signal tokens from [`signal-vocabulary.md`](../plugins/idd-route/references/signal-vocabulary.md) (e.g. `migration`, `cross-spec`, `refactor`) |
-| `--candidates c1,c2,...` | Restrict candidates (default: all four agents) |
+| `--candidates c1,c2,...` | Restrict candidates (default: the agents recorded in the stats files, #950) |
 
 **Workflow position**: optional helper, run after `/idd-diagnose` if you want a data-driven agent pick rather than the default routing.
 

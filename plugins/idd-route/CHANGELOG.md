@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - **A SHA-256 for the binary (PsychQuant/issue-driven-development#463).** With `binaries.idd-route.sha256` in `plugin.json` the wrapper compares the download before it makes it executable; a file that is not the recorded one is not installed and nothing is run. It compares the installed file on every run too: another file, an older version included, is downloaded again, and is not run when that fails. No value is recorded for v0.3.0 yet: the wrapper installs it as before and says that it was not checked. Change `idd-463-route-binary-check`.
 
+### Changed
+- **The candidates of `/idd-route:recommend` are the recorded agents (PsychQuant/issue-driven-development#950).** The default was a list of 4.x models, so records of newer ones, and of `claude-fable-*`, matched no candidate. The skill now asks `scripts/route-candidates.py` of the `issue-driven-dev` plugin; without that plugin, pass `--candidates`. The README, `CLAUDE.md` and the descriptions name no model list any more.
+- `/idd-route:backfill` says that the pinned binary writes `claude-opus-4.7` for every branch that is not a codex one, whichever model did the work.
+
 ## [0.2.0] - 2026-05-02
 
 ### Changed

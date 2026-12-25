@@ -65,7 +65,7 @@ ${CLAUDE_PLUGIN_ROOT}/bin/idd-route-wrapper.sh backfill \
 
 binary 用 regex 從 verify comment 抓：
 
-- **Agent**: 從 commit author 推斷（codex-* prefix → codex-xhigh；其他 → claude-opus-4.7 預設）
+- **Agent**: 只看 PR 的 branch 名稱是不是 codex 的。branch 名稱說不出是哪個 Claude 模型，所以其他的一律是預設值，不是查到的模型；見下方〈Agent 欄的意思〉
 - **Complexity**: 從 diagnosis comment 的 `### Complexity` 區段（v2.36.0+）。盡力而為的對照值，不是 gate 的判定，見下方〈Complexity 欄的意思〉
 - **Round trips**: 數 verify comments 跟 implementation commits 的 interleave
 - **Blocking / Medium / Low**: 解 verify report 的 findings 表
@@ -80,6 +80,13 @@ binary 自己讀這個欄位，不經過 issue-driven-dev 的 `idd_parse_complex
 - 這一欄只供統計，不得用它判斷 issue 能不能動、該走哪個 skill。那只看 gate 的判定（issue-driven-dev 的 `references/actionability-gate.md`）。
 - binary 應有的行為：`idd_parse_complexity` 給不出 tier 的三種結果（exit 3、4、5）寫 `unknown`，不寫 `Simple`。釘住的 binary 做到這一點之前，上面的限制都成立。
 - `idd-verify` 即時寫入的紀錄不受影響：它經過 `idd_parse_complexity`，讀不出 tier 就不寫紀錄。
+
+## Agent 欄的意思（issue-driven-development#950）
+
+`plugin.json` 目前指定的 v0.3.0 寫的是固定的舊名稱：codex 的 branch 寫 `codex-gpt-5.5-xhigh`，其他一律寫 `claude-opus-4.7`，不論實際是哪個模型做的。
+
+- 跑之前告訴使用者這一點，跑完也在結果附一行：`回填的 claude-opus-4.7 是預設值，不代表實際的模型`。
+- 這些紀錄會讓 `claude-opus-4.7` 成為推薦的候選（候選就是記錄過的 agent）。歷史裡用過更新的模型時，先用 `--dry-run` 看筆數，由使用者決定要不要寫入。
 
 ## 鐵律
 
