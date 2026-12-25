@@ -8,7 +8,7 @@
 
 `/idd-all #N #M … --one-pr` SHALL run the issues it names as one group: one branch, one pull request and one verify report. The first issue named is the main issue; the branch name, the run state, the verify report and the title of the pull request carry its number. Step 0.2 of `idd-all` SHALL take the main issue and the other issues, each once and in the order given, from the arguments, and SHALL treat the call as one with `--pr`. A call without the flag is not a group: several issues are then the batch of the capability `parallel-orchestration`, each with its own pull request, and `idd-all` SHALL NOT put issues together by itself.
 
-A group SHALL be refused before anything is made when it names fewer than two different issues, together with `--no-pr` or `--in-chain`, and in a Claude Code cloud session, whose checks before a post and a push read one issue. It is not part of a rest run.
+A group SHALL be refused before anything is made when it names fewer than two different issues, together with `--no-pr` or `--in-chain`, and in a Claude Code cloud session, whose checks before a post and a push read one issue. It is not part of a rest run. A group has no direct-commit path: when the ralph-loop plugin is missing, Step 0.6 SHALL stop it before anything is diagnosed instead of degrading.
 
 #### Scenario: Which calls start a group
 
@@ -62,7 +62,9 @@ The main issue is #80. A row describes one issue; the others can go.
 
 `close-stage.py init` SHALL record the other issues of the group, given with `--group`, in the run state of the main issue, and SHALL refuse (exit 64, nothing recorded) a value that is empty, names an issue twice, names the main issue or is no list of issue numbers, and a group on another path than PR, also when the run was downgraded, with `--in-chain`, in a rest run or in a cloud session. `idd-all` SHALL always pass `--group` (`none` without a group) and SHALL stop a run of a group whose record could not be made. A run without a group SHALL have no such field.
 
-The steps after Step 0.7 SHALL take the other issues from that record: the implementation, each verify round and the closing are given every issue, the main one first, and the first line of the pull request's body declares every one (`Refs #N, #M`). Every issue SHALL keep a Diagnosis, an Implementation Plan, an Implementation Complete comment, a spec change or declared exemption, and a closing summary of its own.
+A list of the other issues that is lost (empty or unset) SHALL stop Step 0.6, when it has to decide whether to degrade, and Step 0.7; neither SHALL read it as a run of one issue. When a group stops at Step 0.6 or Step 0.7 its unattended marker SHALL be cleared. A group that stops before it has commits SHALL leave a branch it went on with, and may remove only a branch this run made that has no commit.
+
+The steps after Step 0.7 SHALL take the other issues from that record, and SHALL stop when it names a group that is no list of issue numbers (an empty value, `null`, `false`, `0` or `{}` included) or cannot be read: the implementation, each verify round and the closing are given every issue, the main one first, and the first line of the pull request's body declares every one (`Refs #N, #M`). Where a person merges the pull request, its text and the `Next:` line of the report SHALL ask them to close every issue of it, not the main one alone; the text of the pull request SHALL do so without a number next to `/idd-close`, which GitHub reads as a close keyword. Every issue SHALL keep a Diagnosis, an Implementation Plan, an Implementation Complete comment, a spec change or declared exemption, and a closing summary of its own.
 
 #### Scenario: The later steps know every issue
 
@@ -78,15 +80,21 @@ The steps after Step 0.7 SHALL take the other issues from that record: the imple
 | verify | `#80 #82 #8` | `#5` |
 | body of the pull request | `Refs #80, #82, #8` | `Refs #5` |
 | closing | `#80 #82 #8` | `#5` |
-| Step 0.7 when `init` refuses | stops, exit 3 | goes on without a run state, and nothing is merged |
+| Step 0.7 when `init` refuses | stops, exit 3, no unattended marker is left | goes on without a run state, and nothing is merged |
+| Step 0.7 when the list of the other issues is lost | stops before `init`, exit 1 | the same: the value is `none`, never empty |
+| Step 0.6 without ralph-loop | stops, no unattended marker is left; a branch with commits stays | degrades to direct-commit |
+| the group in the record is `null` | implementation, verify, pull request and closing all stop | |
+| pull request that a person merges | "run /idd-close to finalize every issue of the first line"; `Next: … /idd-close #80 #82 #8` | "… this issue"; `Next: … /idd-close #5` |
 
 ### Requirement: The close stage merges a group only when every issue allows it
 
-For a run whose state names a group, `close-stage.py run` SHALL ask of every other issue what it asks of the main issue before a merge: its Diagnosis is no meeting; its author and last editor can write; nobody else became involved since the run began; it is open; and its intent was confirmed. The question whether somebody else became involved SHALL be asked again right before the merge, after the wait for CI. It SHALL also stop when the verify report has no section for one of the issues, the main one included (a heading that begins with `#N`), which `gate` already answers as `unparseable`, and when no commit of the branch references one of the other issues. A reason about another issue SHALL name it. A group field that cannot be read stops the run.
+For a run whose state names a group, `close-stage.py run` SHALL ask of every other issue what it asks of the main issue before a merge: its Diagnosis is no meeting; its author and last editor can write; nobody else became involved since the run began; it is open; and its intent was confirmed. The question whether somebody else became involved SHALL be asked again right before the merge, after the wait for CI. It SHALL also stop when the verify report has no section for one of the issues, the main one included (a heading that begins with `#N`), or when a section does not hold exactly one line `Requirements coverage: X/Y`, or a clean report has one where X is not Y or Y is 0; `gate` already answers `unparseable` for these. A report that is not clean may state X below Y: it is judged as any other, and no stop mode merges it. `run` SHALL stop as well when no commit of the branch references one of the other issues. A reason about another issue SHALL name it. A group field that cannot be read stops the run.
 
 This adds stops only: no check of the main issue, of the pull request or of its commits changes for a group, and there is no other way to merge. The `Refs` line of the squash message SHALL name every issue, and the result SHALL carry the other issues. `confirm-close` SHALL confirm every issue and, when some are not closed with a summary, name each of them.
 
-A run without a group SHALL read, answer and write what it did before.
+For a run with or without a group, `run` SHALL stop when a commit of the branch was made for a group that had an issue which this run does not name, and name that issue: its work would be merged without a look at it. A commit was made for a group when the parenthesis that ends its subject holds issue numbers only, two or more, the issue of the run among them. A commit that refers to another issue in any other way does not count, nor does one that adds nothing to the merge (capability `idd-pr-hitl-modes`: its changes are on the default branch already, or were taken back so that none of its files differ). `init` SHALL ask the same before the work starts, for a run that can merge its pull request, and exit 5 with nothing recorded; Step 0.7 then stops, exit 3, and clears the unattended marker. When git cannot answer there, `init` goes on: `run` asks again.
+
+Apart from that, a run without a group SHALL read, answer and write what it did before.
 
 #### Scenario: One issue of the group does not allow the merge
 
@@ -104,8 +112,15 @@ A run without a group SHALL read, answer and write what it did before.
 | #8 is closed, has an open question, or cannot be read | stopped, names #8 |
 | #80 was opened by an account without write access, or has no trusted Diagnosis | stopped, names #80 |
 | the report has sections for #7, #88 and #80 only | `gate` answers `unparseable`; stopped, names #8 |
+| the section of #80 has no coverage line, or says 1/3 or 0/0, in a report that says PASS | `gate` answers `unparseable`; stopped, names #80 |
+| the section of #80 says 1/3 in a report that says FAIL | `gate` answers `not_clean`, coverage not complete |
+| the section of #80 has no coverage line in a report that says FAIL | `gate` answers `unparseable` |
 | no commit references #81, which the group names | stopped, names #81 |
-| the group in the run state is text | stopped |
+| the group in the run state is `"8 80"`, `""`, `{}`, `0`, `false`, `null`, `[]` or `[8, true]` | stopped |
+| a later run of #7 alone, or of #7 and #8, on the branch with the commit `docs: third (#7, #80)` | `init` exits 5; `run` stops; both name #80 |
+| that commit was taken back, and none of its files differ from the default branch | it does not count |
+| … and a file it changed differs still, by another commit | stopped, names #80 |
+| a run of #7 alone whose commits say `(#7, see #80)`, `as #80 has it (#7)` or, in the body, `Refs #7, #80` | merged |
 | merged, #80 has no closing summary by this account since the merge | `confirm-close` exits 3 and names #80 |
 | merged, #8 is still open | `confirm-close` exits 3 and names #8 |
 | merged, all three closed with a summary | `confirm-close` exits 0 with the link of each summary |
