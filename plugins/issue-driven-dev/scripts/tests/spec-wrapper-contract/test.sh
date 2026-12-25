@@ -113,8 +113,7 @@ assert_grep "verify stages the spec context to a file" '"$VERIFY_DIR/spec-block.
 assert_grep "the spec context joins the shared context block" '${SPEC_BLOCK}' "$V_TXT"
 assert_true "the spec context is built after the external-writes block is staged" \
   "[ $(line_of "$VERIFY" '> "$VERIFY_DIR/ew-block.md"') -lt $(line_of "$VERIFY" '> "$VERIFY_DIR/spec-block.md"') ]"
-assert_eq "every manual reviewer prompt is told to read the spec context" \
-  "$(grep -cF 'External-writes context: $VERIFY_DIR/ew-block.md' "$VERIFY")" "$(grep -cF 'Spec context: $VERIFY_DIR/spec-block.md' "$VERIFY")"
+# that the prompt of every seat holds this file: suite verify-round builds the six and reads them (#887)
 RULES_TXT="$(read_file "$PLUGIN/scripts/lib/reviewrules.py")"   # the rules are IDD's own text, apart from the data (#798)
 assert_grep "the regression rule: behaviour no requirement states is HIGH" "no requirement" "$RULES_TXT"
 assert_grep "the regression rule: a false no-behaviour-change declaration is HIGH" "no-behaviour-change" "$V_TXT"
@@ -468,10 +467,13 @@ mkdir -p "$W2/lbin"
 printf '#!/bin/sh\necho "spectra $*" >> "$CALL_LOG"\ncase "$1 $2" in\n  "list --json") [ "${FAKE_FAIL:-}" = list ] && { echo "Not initialized" >&2; exit 1; }\n    if [ "${FAKE_RAW+set}" = set ]; then printf "%%s" "$FAKE_RAW"; else printf "{\\"changes\\": [%%s]}" "${FAKE_ACTIVE:-}"; fi ;;\n  "list --parked") [ "${FAKE_FAIL:-}" = parked ] && { echo "boom" >&2; exit 1; }\n    if [ "${FAKE_RAW_PARKED+set}" = set ]; then printf "%%s" "$FAKE_RAW_PARKED"; else printf "{\\"parked\\": [%%s]}" "${FAKE_PARKED:-}"; fi ;;\n  *) exit 1 ;;\nesac\n' > "$W2/lbin/spectra"
 printf '#!/bin/sh\necho "gh $*" >> "$CALL_LOG"\nexit 1\n' > "$W2/lbin/gh"
 chmod +x "$W2/lbin/spectra" "$W2/lbin/gh"
+lfill() { # value for '<N>', value for '<CWD>' → the block as the skill has it filled in, in plook.sh
+  python3 -I -c 'import sys; s = open(sys.argv[1], encoding="utf-8").read(); print(s.replace("<N>", sys.argv[2]).replace("<CWD>", sys.argv[3]), end="")' "$W2/plookup.sh" "$1" "$2" > "$W2/plook.sh"
+}
 plook() { # issue-number [VAR=value …] → what the block prints after the prefix; its output is left in plook.out, its calls in plook.log
-  local n="$1"; shift; : > "$W2/plook.log"
-  env -i HOME="$HOME" PATH="$W2/lbin:$W2/base:/usr/bin:/bin" CALL_LOG="$W2/plook.log" CLAUDE_PLUGIN_ROOT="$RUN_ROOT" NUMBER="$n" "$@" \
-    bash --norc --noprofile -c '. "$1" 2>/dev/null' _ "$W2/plookup.sh" </dev/null > "$W2/plook.out"
+  lfill "$1" "${LOOK_CWD:-$W2}"; shift; : > "$W2/plook.log"
+  env -i HOME="$HOME" PATH="$W2/lbin:$W2/base:/usr/bin:/bin" CALL_LOG="$W2/plook.log" CLAUDE_PLUGIN_ROOT="$RUN_ROOT" "$@" \
+    bash --norc --noprofile -c '. "$1" 2>/dev/null' _ "$W2/plook.sh" </dev/null > "$W2/plook.out"
   wc -l < "$W2/plook.out" | tr -d ' ' >> "$W2/plook.lines"; cat "$W2/plook.log" >> "$W2/plook.calls"
   sed -n 's/^→ idd-plan change lookup: //p' "$W2/plook.out"
 }
@@ -495,26 +497,35 @@ plook 7 FAKE_ACTIVE='{"name": "idd-7-x"}' >/dev/null
 assert_eq "lookup: the block prints exactly one line" 1 "$(wc -l < "$W2/plook.out" | tr -d ' ')"
 assert_eq "lookup: it runs the two list commands and nothing else (no gh, no plan check)" "spectra list --json|spectra list --parked --json" "$(paste -s -d '|' "$W2/plook.log")"
 refute_grep "idd-plan's block does not run the plan check" 'spec-change.py" plan' "$(cat "$W2/plookup.sh")"
-# The last six rows of the Example (#499, verify round 1): NUMBER is what the block filters the names with, and each
-# Bash call starts a new shell. Without it the filter matches nothing and the block would report `new`; with `.*` it
-# would name another issue's change. The block has to stop, and to look nothing up.
-plook_env() { # [VAR=value …] → like plook, but NUMBER is only what the caller passes; calls are appended to plook.all
-  : > "$W2/plook.log"
-  env -i HOME="$HOME" PATH="$W2/lbin:$W2/base:/usr/bin:/bin" CALL_LOG="$W2/plook.log" CLAUDE_PLUGIN_ROOT="$RUN_ROOT" "$@" \
-    bash --norc --noprofile -c '. "$1" 2>/dev/null' _ "$W2/plookup.sh" </dev/null > "$W2/plook.out"
+# The last eight rows of the Example (#499, verify round 1; #497): the block carries the number and the directory as
+# values of its own. Without the number the filter matches nothing and the block would report `new`; with `.*` it would
+# name another issue's change; without the directory it would read the tree the shell happens to be in. The block has to
+# stop, and to look nothing up. NUMBER and CWD in the environment do not count: no other call can hand them over.
+plook_bad() { # value for '<N>', value for '<CWD>' → like plook, with idd-7-x open; calls are appended to plook.all
+  lfill "$1" "$2"; : > "$W2/plook.log"
+  env -i HOME="$HOME" PATH="$W2/lbin:$W2/base:/usr/bin:/bin" CALL_LOG="$W2/plook.log" CLAUDE_PLUGIN_ROOT="$RUN_ROOT" \
+    NUMBER=7 CWD="$W2" FAKE_ACTIVE='{"name": "idd-7-x"}' \
+    bash --norc --noprofile -c '. "$1" 2>/dev/null' _ "$W2/plook.sh" </dev/null > "$W2/plook.out"
   cat "$W2/plook.log" >> "$W2/plook.all"; wc -l < "$W2/plook.out" | tr -d ' ' >> "$W2/plook.lines6"
   sed -n 's/^→ idd-plan change lookup: //p' "$W2/plook.out"
 }
 : > "$W2/plook.all"; : > "$W2/plook.lines6"
-v=$(plook_env FAKE_ACTIVE='{"name": "idd-7-x"}'); assert_eq "lookup: NUMBER not set, idd-7-x open → a stop, not new" "stop:" "${v%% *}"
+v=$(plook_bad '<N>' "$W2"); assert_eq "lookup: the number not filled in, idd-7-x open → a stop, not new" "stop:" "${v%% *}"
 assert_eq "… on exactly one line" 1 "$(wc -l < "$W2/plook.out" | tr -d ' ')"
-v=$(plook_env NUMBER= FAKE_ACTIVE='{"name": "idd-7-x"}'); assert_eq "lookup: NUMBER empty, idd-7-x open → a stop" "stop:" "${v%% *}"
-v=$(plook_env NUMBER=abc FAKE_ACTIVE='{"name": "idd-7-x"}'); assert_eq "lookup: NUMBER is abc → a stop" "stop:" "${v%% *}"
-v=$(plook_env 'NUMBER=#7' FAKE_ACTIVE='{"name": "idd-7-x"}'); assert_eq "lookup: NUMBER is #7 → a stop" "stop:" "${v%% *}"
-v=$(plook_env 'NUMBER=.*' FAKE_ACTIVE='{"name": "idd-7-x"}'); assert_eq "lookup: NUMBER is .* → a stop, not another issue's change" "stop:" "${v%% *}"
-v=$(plook_env NUMBER=07 FAKE_ACTIVE='{"name": "idd-7-x"}'); assert_eq "lookup: NUMBER is 07 → a stop, not new (idd-07- matches nothing)" "stop:" "${v%% *}"
-assert_eq "lookup: in those six cases no list command runs" "" "$(cat "$W2/plook.all")"
-assert_eq "… and each prints exactly one line (#510)" "6 1" "$(sort "$W2/plook.lines6" | uniq -c | tr -s ' ' | sed 's/^ //')"
+v=$(plook_bad '' "$W2"); assert_eq "lookup: NUMBER empty, idd-7-x open → a stop" "stop:" "${v%% *}"
+v=$(plook_bad abc "$W2"); assert_eq "lookup: NUMBER is abc → a stop" "stop:" "${v%% *}"
+v=$(plook_bad '#7' "$W2"); assert_eq "lookup: NUMBER is #7 → a stop" "stop:" "${v%% *}"
+v=$(plook_bad '.*' "$W2"); assert_eq "lookup: NUMBER is .* → a stop, not another issue's change" "stop:" "${v%% *}"
+v=$(plook_bad 07 "$W2"); assert_eq "lookup: NUMBER is 07 → a stop, not new (idd-07- matches nothing)" "stop:" "${v%% *}"
+v=$(plook_bad 7 '<CWD>'); assert_eq "lookup: the directory not filled in → a stop, not the tree the shell is in (#497)" "stop:" "${v%% *}"
+v=$(plook_bad 7 "$W2/no-such-directory"); assert_eq "lookup: the directory does not exist → a stop" "stop:" "${v%% *}"
+assert_eq "lookup: in those eight cases no list command runs" "" "$(cat "$W2/plook.all")"
+assert_eq "… and each prints exactly one line (#510)" "8 1" "$(sort "$W2/plook.lines6" | uniq -c | tr -s ' ' | sed 's/^ //')"
+# with --cwd the tree of the target is read, whatever directory the shell is in (#497)
+mkdir -p "$W2/elsewhere"; sed 's/echo "spectra \$\*"/echo "$(basename "$PWD") $*"/' "$W2/lbin/spectra" > "$W2/lbin/spectra.at" && mv "$W2/lbin/spectra" "$W2/lbin/spectra.plain" && mv "$W2/lbin/spectra.at" "$W2/lbin/spectra" && chmod +x "$W2/lbin/spectra"
+LOOK_CWD="$W2/elsewhere" plook 7 >/dev/null
+assert_eq "lookup: Spectra is asked in the directory of the block, not in that of the shell (#497)" "elsewhere list --json|elsewhere list --parked --json" "$(paste -s -d '|' "$W2/plook.log")"
+mv "$W2/lbin/spectra.plain" "$W2/lbin/spectra"
 # The same lookup is run by the contract's step 3 (idd-implement). Since #500 both call one implementation,
 # `spec-change.py open-change`; the two call lines are compared, so neither block grows a lookup of its own.
 lookup_lines() { # file → the line that calls the lookup, and the line that reads its status
@@ -522,7 +533,8 @@ lookup_lines() { # file → the line that calls the lookup, and the line that re
 }
 awk '/^## 3\. /{f=1} /^## 4\. /{f=0} f' "$REF" > "$W2/step3.md"
 assert_eq "the contract's step 3 lookup is the call and the read of its status" 2 "$(lookup_lines "$W2/step3.md" | wc -l | tr -d ' ')"
-assert_eq "idd-plan's lookup lines are those of the contract's step 3" "$(lookup_lines "$W2/step3.md")" "$(lookup_lines "$W2/plookup.sh")"
+# The contract's block reads NUMBER and CWD from the text around it; idd-plan's carries both, so it needs no default (#497).
+assert_eq "idd-plan's lookup lines are those of the contract's step 3" "$(lookup_lines "$W2/step3.md" | sed 's/"\${CWD:-\.}"/"$CWD"/; s/"\${NUMBER:-0}"/"$NUMBER"/')" "$(lookup_lines "$W2/plookup.sh")"
 refute_grep "the contract's step 3 calls Spectra's list no longer itself" '"$SPECTRA" list' "$(awk '/^```bash$/{b=1; next} /^```$/{b=0} b' "$W2/step3.md" | sed -n '/^SPEC_STEP3=""/,/^printf/p')"
 refute_grep "idd-plan's block calls Spectra's list no longer itself" 'list --json' "$(cat "$W2/plookup.sh")"
 STOP_REF="$(grep -o 'stop: the change list could not be read[^"]*' "$W2/step3.md" | sed -n '1p')"
@@ -741,5 +753,61 @@ S6M="$(sed -n '/^## 6\. /,/^## 7\. /p' "$REF")"
 assert_grep "contract step 6 gives it a section of its own" '`### After the merge`' "$S6M"
 assert_grep "… without checkboxes, which /idd-close would hold" '不帶 checkbox' "$S6M"
 assert_grep "idd-plan's template lists those steps apart" '### After the merge' "$(sed -n '/^## Implementation Plan (Plan tier)/,/^```$/p' "$PLUGIN/skills/idd-plan/SKILL.md")"
+
+echo "spec-wrapper-contract: a Scenario that spectra coverage lists as missing (#899)"
+# spectra-scenario: spec-on-every-issue / every Example is marked and spectra coverage is not at zero / how the contract reads an entry of spectra coverage
+COV="$(printf '%s\n' "$S3M" | grep -F '（#899）')"
+assert_grep "contract step 3: the entry whose example is null is the Scenario itself" '`example` 是 `null` 的那一筆是 Scenario 本身，屬於預期' "$COV"
+assert_grep "… and an entry that names an Example is that Example without the marker" '`example` 有名字的那一筆，是那個 Example 沒有 `spectra-scenario:` 標記' "$COV"
+assert_grep "… and the link check decides" '一律以第 5 步的連結檢查為準' "$COV"
+S5M="$(sed -n '/^## 5\. /,/^## 6\. /p' "$REF")"
+assert_grep "contract step 5 points there where spectra-verify runs" '照第 3 步說的分辨（#899）' "$(printf '%s\n' "$S5M" | grep -F 'args="<change 名稱>")`，跑法照')"
+
+echo "spec-wrapper-contract: an archive that is done again after git reset (#902)"
+# spectra-scenario: spec-on-every-issue / the earlier archive was undone with git reset / when the snapshot is moved aside
+assert_grep "contract step 5 names Spectra's message" 'Archive recovery snapshot already exists' "$S5M"
+assert_grep "… and an archive that was pushed is not undone" '封存的 commit 已經推送時不退回：照第 7 步另建一個 change' "$S5M"
+printf '%s\n' "$S5M" | awk '/Archive recovery snapshot already exists/{f=1} f && /^   ```bash$/{b=1; next} b && /^   ```$/{exit} b{sub(/^   /, ""); print}' \
+  | sed 's/^CHANGE=.*/CHANGE=idd-1-x/' > "$W2/rearchive.sh"
+assert_grep "the block is in the contract" 'snapshots-set-aside' "$(cat "$W2/rearchive.sh")"
+rearchive() { # name [shell command run in the fixture]… → "<printed line> | <snapshots left> | <snapshots set aside>"
+  local r="$W2/re-$1" out; shift
+  mkdir -p "$r/openspec/specs/cap" "$r/openspec/changes/idd-1-x" "$r/openspec/changes/archive/2026-01-01-idd-1-x-more" \
+    "$r/.spectra/snapshots/2026-01-02-idd-1-x" "$r/.spectra/snapshots/2026-01-02-idd-1-x-more" "$r/.spectra/snapshots/2026-01-02-more-idd-1-x" || { printf 'setup-failed'; return; }
+  git_fixture_init "$r"
+  printf '.spectra/\n' > "$r/.gitignore"; printf 'x\n' > "$r/openspec/specs/cap/spec.md"; printf 'x\n' > "$r/openspec/changes/idd-1-x/tasks.md"
+  printf 'x\n' > "$r/openspec/changes/archive/2026-01-01-idd-1-x-more/tasks.md"; printf 'kept\n' > "$r/.spectra/snapshots/2026-01-02-idd-1-x/spec.md"
+  git -C "$r" add -A && git -C "$r" -c user.name=t -c user.email=t@example.invalid commit -q -m base || { printf 'setup-failed'; return; }
+  for c in "$@"; do (cd "$r" && eval "$c") || { printf 'setup-failed'; return; }; done
+  out=$(CWD="$r/openspec" bash ${RESHELL:-} "$W2/rearchive.sh" 2>/dev/null | sed 's|[^ ]*/snapshots-set-aside/[0-9T-]*|T|')
+  printf '%s | %s | %s' "$out" "$(cd "$r/.spectra/snapshots" 2>/dev/null && LC_ALL=C ls | tr '\n' ' ' | sed 's| $||')" "$(cd "$r/.spectra/snapshots-set-aside" 2>/dev/null && cat ./*/2026-01-02-idd-1-x/spec.md)"
+}
+OTHERS='2026-01-02-idd-1-x-more 2026-01-02-more-idd-1-x'
+assert_eq "undone: this change's snapshot moves, whole, and no other" \
+  "→ spec re-archive: moved the snapshot to T; archive again | $OTHERS | kept" "$(rearchive undone)"
+assert_eq "… also when the delta was changed since" \
+  "→ spec re-archive: moved the snapshot to T; archive again | $OTHERS | kept" "$(rearchive edited 'printf y >> openspec/changes/idd-1-x/tasks.md')"
+assert_eq "the main spec differs from HEAD: nothing moves" \
+  "✗ spec re-archive: openspec/specs differs from HEAD, so the earlier archive is not undone; stopping | 2026-01-02-idd-1-x $OTHERS | " "$(rearchive dirty 'printf y >> openspec/specs/cap/spec.md')"
+assert_eq "a new main spec that is not committed: nothing moves" \
+  "✗ spec re-archive: openspec/specs differs from HEAD, so the earlier archive is not undone; stopping | 2026-01-02-idd-1-x $OTHERS | " "$(rearchive new-spec 'mkdir openspec/specs/two && printf y > openspec/specs/two/spec.md')"
+assert_eq "… also where git is set to leave untracked files out" \
+  "✗ spec re-archive: openspec/specs differs from HEAD, so the earlier archive is not undone; stopping | 2026-01-02-idd-1-x $OTHERS | " \
+  "$(rearchive untracked-off 'git config status.showUntrackedFiles no && mkdir openspec/specs/two && printf y > openspec/specs/two/spec.md')"
+assert_eq "the change is still archived: nothing moves" \
+  "✗ spec re-archive: idd-1-x is still under openspec/changes/archive; stopping | 2026-01-02-idd-1-x $OTHERS | " "$(rearchive archived 'mkdir openspec/changes/archive/2026-01-02-idd-1-x')"
+assert_eq "the change is not under changes/: nothing moves" \
+  "✗ spec re-archive: openspec/changes/idd-1-x is not in the working tree; stopping | 2026-01-02-idd-1-x $OTHERS | " "$(rearchive gone 'rm -r openspec/changes/idd-1-x')"
+assert_eq "no snapshot of this change: it says so" \
+  "✗ spec re-archive: no snapshot of idd-1-x under .spectra/snapshots; stopping | $OTHERS | " "$(rearchive none 'rm -r .spectra/snapshots/2026-01-02-idd-1-x')"
+assert_eq "the snapshot cannot be moved: it says so" \
+  "✗ spec re-archive: the snapshot could not be moved; stopping | 2026-01-02-idd-1-x $OTHERS | " "$(rearchive blocked 'printf x > .spectra/snapshots-set-aside')"
+# zsh runs the last part of a pipeline in the shell of the block; bash 4.2 and later does the same with lastpipe
+if bash -O lastpipe -c : 2>/dev/null; then
+  mkdir "$W2/mvbin"; printf '#!/bin/sh\nexit 1\n' > "$W2/mvbin/mv"; chmod +x "$W2/mvbin/mv"; RESHELL="-O lastpipe"
+  assert_eq "a move that fails, in a shell that runs the loop itself: it says so too" \
+    "✗ spec re-archive: the snapshot could not be moved; stopping | 2026-01-02-idd-1-x $OTHERS | " "$(PATH="$W2/mvbin:$PATH" rearchive lastpipe)"
+  RESHELL=""
+fi
 
 print_summary spec-wrapper-contract

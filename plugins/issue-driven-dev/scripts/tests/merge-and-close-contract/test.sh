@@ -188,6 +188,12 @@ P4N=$(section "$ALL" "### Phase 4: Verify Loop")
 assert_grep "the CI guardrail runs the local CI gate on the verified commit" "idd-ci-gate.sh run --commit <verified sha>" "$STAGE"
 assert_grep "remote checks are waited for only in remote mode" "\`ci.mode\` 是 \`remote\`" "$STAGE"
 assert_grep "with a local pass, failed remote checks are reported" "remote_ci_failed" "$STAGE"
+# spectra-scenario: idd-pr-hitl-modes / A merge past a check that never started
+assert_grep "the run report says that a check did not start, with the reason, and not that it failed (#888)" 'did not start (${reason GitHub gives})' "$(section "$ALL" "### Phase 6")"
+assert_grep "… and that the local CI gate decided in its place" "the local CI gate decided instead and passed" "$(section "$ALL" "### Phase 6")"
+assert_grep "the CI guardrail says when the local CI gate stands in for remote checks" "idd-ci-gate.sh run --mode local" "$STAGE"
+assert_grep "… and that every check run of the commit is read, not only the newest of each check" "filter=all" "$STAGE"
+assert_grep "the run report names the jobs skipped beside one that did not start" "skipped, perhaps because of that" "$(section "$ALL" "### Phase 6")"
 assert_grep "the tier does not decide the merge" "tier 是哪一個" "$STAGE"
 refute_grep "no stop for an unattended Plan or Spectra run" "plan 或設計沒有人核准" "$ALL_TXT"
 assert_grep "Proposed Corrections do not stop the merge" "proposed_corrections" "$STAGE"
@@ -362,6 +368,20 @@ if [ -s "$DBW/block.sh" ]; then
     assert_grep "5c.4 under $sh: an issue number that is not numeric: the block says so" "not numeric" "$OUT_5C4"
   done
 fi
+# #890: the block of 5c.2 is run as well: what /idd-close is told about a merge by decision
+awk '/^#### 5c\.2 /{at=1} at && /^```$/{exit} f{print} at && /^```bash$/{f=1}' "$ALL" > "$DBW/args.sh"
+assert_true "5c.2: the block is found" '[ -s "$DBW/args.sh" ]'
+for sh in bash zsh; do
+  command -v "$sh" >/dev/null 2>&1 || continue
+  args_5c2() { printf '%s' "$1" > "$RES_5C4"; ARGS_5C2=$("$sh" -c 'N=7; CWD=$1; GITHUB_REPO=o/r; . "$2"' _ "$DBW/clone" "$DBW/args.sh" 2>&1); }
+  args_5c2 '{"status": "merged", "merged_by_decision": {"set_aside": ["the missing cross-model seat"], "without_cross_model": "cross-model probe: the quota is used up"}}'
+  assert_grep "5c.2 under $sh: a merge by decision is said, with what was set aside" '"set_aside":["the missing cross-model seat"]' "$ARGS_5C2"
+  assert_grep "5c.2 under $sh: … and that no cross-model reviewer took part" "No cross-model reviewer took part in that verify" "$ARGS_5C2"
+  args_5c2 '{"status": "merged", "merged_by_decision": {"set_aside": ["the coverage line"]}}'
+  refute_grep "5c.2 under $sh: another decision says nothing about that seat" "No cross-model reviewer" "$ARGS_5C2"
+  args_5c2 '{"status": "merged"}'
+  refute_grep "5c.2 under $sh: a merge without a decision names none" "maintainer decided" "$ARGS_5C2"
+done
 rm -rf "$DBW"
 
 # #481 r7 #19: the PR body promises a merge only for a report the close stage accepts (the gate's own `settled`)

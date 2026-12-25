@@ -8,7 +8,7 @@ Defines the **shared-working-tree lock + asymmetric escalation** (`scripts/idd-t
 
 ### Requirement: Shared-working-tree lock
 
-The system SHALL provide a lock over a repository's shared working tree at `.claude/.idd/tree-lock`, acquired and released by a helper (`scripts/idd-tree-lock.sh`). Acquisition SHALL be atomic so that two simultaneous starts cannot both win. The lock SHALL record the holder's session id, PID, a heartbeat timestamp, and the start time of the recorded PID (`pid_start=`, as `ps -o lstart=` prints it with `LC_ALL=C` and `TZ=UTC0`, whitespace collapsed to single spaces and trimmed; empty when `ps` cannot read it). Both writers — the first acquire and the re-entrant refresh of a lock already held by the same id — SHALL write the same fields. Each field SHALL be its own `key=value` line, so that a reader that looks a field up by its line prefix is not affected by a field it does not know. The lock SHALL live under the gitignored `.claude/.idd/` namespace (tooling state), not under version control. Its local ignore rule SHALL be written through the canonical ignore-block writer to the common Git directory's `info/exclude`, never to tracked `.gitignore`. Existing host ignore rules, including exceptions for `local.json`, SHALL remain unchanged.
+The system SHALL provide a lock over a repository's shared working tree at `.claude/.idd/tree-lock`, acquired and released by a helper (`scripts/idd-tree-lock.sh`). Acquisition SHALL be atomic so that two simultaneous starts cannot both win. The lock SHALL record the holder's session id, PID, a heartbeat timestamp, and the start time of the recorded PID, from one source: `start=proc:<boot id>:<ticks>`, the content of `/proc/sys/kernel/random/boot_id` and field 22 of `/proc/<pid>/stat` counted after the last `)` of that file, where both can be read, since the ticks count from the boot; otherwise `pid_start=`, as `ps -o lstart=` prints it with `LC_ALL=C` and `TZ=UTC0`, whitespace collapsed to single spaces and trimmed. The line of the source that was not used SHALL be empty, and both SHALL be empty when neither can be read. The value from `/proc` SHALL NOT be written into `pid_start=`: an earlier version of the helper compares that line with `ps` and would take the lock of a live holder. Both writers — the first acquire and the re-entrant refresh of a lock already held by the same id — SHALL write the same fields. Each field SHALL be its own `key=value` line, so that a reader that looks a field up by its line prefix is not affected by a field it does not know. The lock SHALL live under the gitignored `.claude/.idd/` namespace (tooling state), not under version control. Its local ignore rule SHALL be written through the canonical ignore-block writer to the common Git directory's `info/exclude`, never to tracked `.gitignore`. Existing host ignore rules, including exceptions for `local.json`, SHALL remain unchanged.
 
 #### Scenario: two concurrent acquires yield exactly one winner
 
@@ -24,14 +24,22 @@ The system SHALL provide a lock over a repository's shared working tree at `.cla
 #### Scenario: the lock records the holder's start time
 
 - **WHEN** `acquire` writes the lock, first or as a re-entrant refresh
-- **THEN** the lock holds a `pid_start=` line with the normalized start time of the recorded PID, or an empty value when `ps` fails
+- **THEN** the lock holds `start=proc:<boot id>:<ticks>` with an empty `pid_start=` where `/proc/<pid>/stat` and the boot id can be read, and otherwise a `pid_start=` line with the normalized start time of the recorded PID, or an empty value when `ps` fails
 
 ##### Example: what pid_start holds
 
-| `ps -o lstart=` for the recorded PID | `pid_start=` written |
+| `ps -o lstart=` for the recorded PID, without `/proc` | `pid_start=` written |
 | --- | --- |
 | `  Mon Jan  5 09:00:00 2026  ` | `Mon Jan 5 09:00:00 2026` |
 | fails | empty |
+
+##### Example: what the lock records where /proc can be read
+
+| `/proc/<pid>/stat` | `start=` | `pid_start=` |
+| --- | --- | --- |
+| field 22 is 4711; the command name is `claude`, `my tool (v2) S 1`, `a) b`, or holds a newline and a `)` | `proc:<boot id>:4711` | empty |
+| holds fewer than 22 fields, no `)`, or nothing | empty | what `ps` prints |
+| field 22 is 4711; the boot id is missing, empty or no boot id | empty | what `ps` prints |
 
 
 <!-- @trace
@@ -100,11 +108,11 @@ tests:
 ---
 ### Requirement: The standalone clone of an escalating session
 
-`scripts/idd-clone.py create <N> --repo-root <dir>` SHALL make the directory `.claude/worktrees/clone-<N>` below the main working tree of the repository that holds `<dir>` (for a linked worktree, its main working tree), as a clone with a git directory of its own, made the way rest mode makes the directory of an issue: `git clone --reference-if-able <main folder> --dissociate` of the URL of the main folder's `origin`. The clone SHALL be on origin's default branch at the commit origin has; a commit that exists only in the main folder is not in it. The helper SHALL print the directory as the last line of stdout and everything else on stderr.
+`scripts/idd-clone.py create <N> --repo-root <dir>` SHALL make the directory `.claude/worktrees/clone-<N>` below the main working tree of the repository that holds `<dir>` (for a linked worktree, its main working tree), as a clone with a git directory of its own, made the way rest mode makes the directory of an issue: `git clone --reference-if-able <main folder> --dissociate` of the URL of the main folder's `origin`. With `--dir <place>` the clone is at that path instead (requirement "The place of a standalone clone can be given"); everything else here holds for it too. The clone SHALL be on origin's default branch at the commit origin has; a commit that exists only in the main folder is not in it. The helper SHALL print the directory as the last line of stdout and everything else on stderr.
 
-In the clone the helper SHALL set `user.name` and `user.email` to the main folder's values when it has them, SHALL add `.claude/.idd/state/`, `.claude/worktrees/`, `.claude/.idd/tree-lock*` and `.claude/.idd/local.json` to the clone's own exclude file, and SHALL write a mark in the clone's git directory that holds the issue number and the main folder. It SHALL make sure the main folder ignores `.claude/worktrees/` through the shared exclude writer, never through a tracked `.gitignore`.
+In the clone the helper SHALL set `user.name` and `user.email` to the main folder's values when it has them, SHALL add `.claude/.idd/state/`, `.claude/worktrees/`, `.claude/.idd/tree-lock*` and `.claude/.idd/local.json` to the clone's own exclude file, and SHALL write a mark in the clone's git directory that holds the issue number and the main folder, and the place when it was given. It SHALL make sure the main folder ignores `.claude/worktrees/` through the shared exclude writer, never through a tracked `.gitignore`.
 
-A second call for the same issue SHALL reuse the directory when it carries the mark of that issue and its origin is the main folder's origin, and SHALL change nothing in it other than checking out a submodule that has no content (requirement "The standalone clone holds its submodules") and adding the configuration below when the clone has none. A configuration file the clone already has is kept as it is, also one that an earlier version of the helper wrote with the `ci` field alone. A local path in the main folder's `origin` SHALL be read from the top of the main folder, as git reads it, and compared as the folder it names: a relative path and the absolute path git writes into the clone are the same origin.
+A second call for the same issue SHALL reuse the directory when it carries the mark of that issue and of this main folder and its origin is the main folder's origin (at the usual place also when the main folder its mark names is gone: the main folder was moved), and SHALL change nothing in it other than checking out a submodule that has no content (requirement "The standalone clone holds its submodules") and adding the configuration below when the clone has none. A configuration file the clone already has is kept as it is, also one that an earlier version of the helper wrote with the `ci` field alone. A local path in the main folder's `origin` SHALL be read from the top of the main folder, as git reads it, and compared as the folder it names: a relative path and the absolute path git writes into the clone are the same origin.
 
 No message SHALL show the user name or the password that an origin URL holds, in the helper's own text or in what it passes on from git.
 
@@ -118,9 +126,9 @@ The helper SHALL copy the main folder's `.claude/.idd/local.json` into `.claude/
 
 The copy SHALL be written so that the gate accepts it: not writable by group or others, in folders that are not writable by group or others, and ignored by git in the clone. The helper SHALL print one line on stderr that begins `config:` and says which case applied: `config: copied`, followed by the names of the top-level fields the file sets and never by a value; `config: none` (the main folder has no such file); `config: not copied` with the reason; or `config: kept` (a reused clone that already has the file).
 
-Exit codes of `create` (closed list): `0` done; `2` usage (an issue number that is not a positive integer without a leading zero, a missing option, an unknown subcommand); `3` git could not do it (`<dir>` is not in a working tree, no `origin`, the clone or its submodules failed); `4` the place is taken by something the helper did not make for this issue and origin, or `.claude` or `.claude/worktrees` is a symbolic link. On `3` and `4` nothing is left at the place that was not there before, and stdout is empty. `list` and `cleanup` are separate subcommands with requirements of their own: `cleanup` exits `0` when it removed the clone or none was there, `2` on a usage error, `3` when git cannot read the repository or the folder could not be removed entirely, `4` as `create` does, and `5` when the clone is kept; `list` exits `0`, `2` or `3`. `create` SHALL NOT remove a clone, and nothing but `cleanup` SHALL.
+Exit codes of `create` (closed list): `0` done; `2` usage (an issue number that is not a positive integer without a leading zero, a missing option, an unknown subcommand); `3` git could not do it (`<dir>` is not in a working tree, no `origin`, the clone or its submodules failed); `4` the place is taken by something the helper did not make for this issue and origin, or `.claude` or `.claude/worktrees` is a symbolic link, or the issue has or got a clone elsewhere, or its recorded clone is not there now, or a place given with `--dir` is refused. On `3` and `4` nothing is left at the place that was not there before, and stdout is empty. `list` and `cleanup` are separate subcommands with requirements of their own: `cleanup` exits `0` when it removed the clone or none was there, `2` on a usage error, `3` when git cannot read the repository or the folder could not be removed entirely, `4` as `create` does, and `5` when the clone is kept; `list` exits `0`, `2` or `3`. `create` SHALL NOT remove a clone, and nothing but `cleanup` SHALL.
 
-`scripts/idd-clone.py in-clone --cwd <dir>` SHALL exit `0` and print the main folder when the git directory of the repository that holds `<dir>` carries the mark, and SHALL exit `1` in every other case, including a directory outside any repository.
+`scripts/idd-clone.py in-clone --cwd <dir>` SHALL exit `0` and print the main folder when the git directory of the repository that holds `<dir>` carries the mark, and SHALL exit `1` in every other case, including a directory outside any repository. With `--issue <N>` it SHALL exit `0` only when `<dir>` is the top of the clone of issue `<N>` and that clone is where `create` put it.
 
 #### Scenario: a clone is made for the second session
 
@@ -234,15 +242,15 @@ tests:
 
 A session attempting to acquire a lock that is already present SHALL decide whether to reclaim it by judging whether the **holder is still alive**, never by judging whether the holder is **done**. When the recorded PID is valid, the decision SHALL follow this table, which is closed: there are only these five rows, and no other case may be inferred from them.
 
-| Recorded PID | `pid_start` in the lock | Start time `ps` reads now | Holder |
+| Recorded PID | Start time in the lock (`start=` or `pid_start=`) | Start time read now from the same source | Holder |
 | --- | --- | --- | --- |
 | not a running process (`kill -0` fails) | any | not read | stale |
-| running | missing or empty (old-format lock) | not read | live |
-| running | present | `ps` fails or prints nothing | live |
+| running | none (old-format lock) | not read | live |
+| running | present | the source gives nothing | live |
 | running | present | equal after whitespace normalization | live |
 | running | present | different | stale (the PID was reused) |
 
-An unknown start time SHALL NOT count as a different one. A stale lock SHALL be reclaimed atomically and acquisition SHALL succeed; a live holder SHALL make acquisition report held-by-live-other. `reclaim-stale` SHALL follow the same table. A heartbeat-TTL check MAY serve only as a backup when the PID cannot be verified; a lock SHALL NOT be reclaimed merely because the holder appears idle.
+An unknown start time SHALL NOT count as a different one. A value SHALL be compared only with a value of the same source, `start=proc:…` with `/proc` and `pid_start=` with `ps`; when the source of the recorded value gives nothing now, the start time is unknown, whatever the other source says. A stale lock SHALL be reclaimed atomically and acquisition SHALL succeed; a live holder SHALL make acquisition report held-by-live-other. `reclaim-stale` SHALL follow the same table. A heartbeat-TTL check MAY serve only as a backup when the PID cannot be verified; a lock SHALL NOT be reclaimed merely because the holder appears idle.
 
 The recorded PID SHALL be a **persistent process that represents the holder's live session** (the harness shell, `$PPID`; with `--session-of`, as the requirement "A session recognizes its own lock whatever shell asks" states) — NOT the ephemeral pid of the short-lived lock helper subprocess (`$$`), which dies the instant `acquire` returns and would make every subsequent acquire reclaim the lock unconditionally (defeating isolation entirely). Acceptance fixtures SHALL exercise alive/dead holders using a **separate process whose lifetime the test controls**, not the always-alive test-runner pid, so the fixtures fail if the recorded pid is the ephemeral helper pid.
 
@@ -258,7 +266,7 @@ The recorded PID SHALL be a **persistent process that represents the holder's li
 
 #### Scenario: a reused PID does not keep a stale lock
 
-- **WHEN** a session calls `acquire`, the existing lock's recorded PID is a running process, and `ps` reads a start time different from the lock's `pid_start`
+- **WHEN** a session calls `acquire`, the existing lock's recorded PID is a running process, and the source of the lock's start time gives a different one now
 - **THEN** the lock is reclaimed and the call returns 0 (acquired)
 
 ##### Example: acquire against a running recorded PID
@@ -272,6 +280,19 @@ The recorded PID SHALL be a **persistent process that represents the holder's li
 | empty | `Mon Jan  5 09:00:00 2026` | 3 |
 | `Sun Jan 4 08:00:00 2026` | `ps` fails | 3 |
 | `Sun Jan 4 08:00:00 2026` | nothing | 3 |
+
+##### Example: acquire where the two sources differ
+
+| The lock records | `/proc` reads now | `ps` reads now | `acquire` returns |
+| --- | --- | --- | --- |
+| `start=proc:<this boot>:4711` | 4711 | any | 3 |
+| `start=proc:<this boot>:4710` | 4711 | any | 0 (reclaimed) |
+| `start=proc:<another boot>:4711` | 4711 | any | 0 (reclaimed) |
+| `start=proc:<another boot>:4711` | 4711, and no boot id | any | 3 |
+| `start=proc:<this boot>:4710` | nothing | `Mon Jan  5 09:00:00 2026` | 3 |
+| `pid_start=Mon Jan 5 09:00:00 2026` | 4711 | `Mon Jan  5 09:00:00 2026` | 3 |
+| `pid_start=Sun Jan 4 08:00:00 2026` | 4711 | `Mon Jan  5 09:00:00 2026` | 0 (reclaimed) |
+| `pid_start=Sun Jan 4 08:00:00 2026` | 4711 | fails | 3 |
 
 #### Scenario: the recorded PID outlives the lock helper subprocess
 
@@ -402,9 +423,9 @@ tests:
 1. The place is reached through no symbolic link, is a folder with a git directory of its own, and that git directory holds the mark `create` wrote for issue `<N>` and for this main folder, with the origin of the main folder. Otherwise the command SHALL exit 4, print nothing on stdout and remove nothing.
 2. Neither `<dir>` nor the directory the command runs in is inside the clone, and the command takes the tree lock of the clone (`scripts/idd-tree-lock.sh acquire`, with its own process as the holder) and holds it until it has removed the folder or decided to keep it, so that a session that starts in the clone meanwhile is refused. A lock of a live session, or a lock that cannot be taken, SHALL keep the folder; a lock whose holder is gone is reclaimed by the acquire.
 3. HEAD names a branch; no merge, rebase, cherry-pick, revert or bisect is under way; `git stash list` is empty; the clone has no linked worktree of its own and no submodule that was checked out.
-4. `git status`, asked for every untracked file, shows no change and no untracked file. A file git ignores SHALL NOT count, except under `.claude/`: there `.claude/worktrees` SHALL be empty, and `.claude/.idd` SHALL hold nothing but what this closed list names, because everything else IDD keeps there (the correction archive of `/idd-edit --correct`, attachments, run state, logs) exists only in that folder: `local.json` with the same bytes as the main folder's own; the tree lock files (`tree-lock*`); `verify-engine/`, the copy of the workflow engine that `verify-round.py engine-copy` makes again; and, in `state/`, CI gate results named `idd-ci-gate-<full commit id>.json`. A symbolic link at `.claude`, `.claude/.idd` or `.claude/worktrees` SHALL keep the folder.
+4. `git status`, asked for every untracked file, shows no change and no untracked file. A file git ignores SHALL NOT count, except under `.claude/`: there `.claude/worktrees` SHALL be empty, and `.claude/.idd` SHALL hold nothing but what this closed list names, because everything else IDD keeps there (the correction archive of `/idd-edit --correct`, attachments, run state, logs) exists only in that folder: `local.json` with the same bytes as the main folder's own; the tree lock files (`tree-lock*`); `verify-engine/`, the copy of the workflow engine that `verify-round.py engine-copy` makes again; and, in `state/`, CI gate results named `idd-ci-gate-<full commit id>.json`. The folder `idd-discarded-changes` in the git directory of the clone, where `scripts/leftover-change.py` keeps a change that `idd-plan` discarded, SHALL be absent or empty; otherwise the reason SHALL name what is in it. A symbolic link at `.claude`, `.claude/.idd` or `.claude/worktrees` SHALL keep the folder.
 5. A fetch of origin's branches and tags into a namespace of this run (`refs/idd-clone-cleanup/<run>/`), with pruning, tag following and the remote-tracking refspec switched off, and `git ls-remote origin` both succeed, and every ref of the clone other than origin's remote-tracking refs is on origin: a ref of origin that is on this machine reaches its commit, or origin has a ref that names exactly that commit. The fetch SHALL NOT prune, move or overwrite a ref the clone had (`fetch.prune` and `fetch.pruneTags` of the clone do not apply), and the namespace SHALL be removed before step 6.
-6. Read again after step 5, HEAD, every ref and the stash, the index, `git status` and what is under `.claude/.idd` and `.claude/worktrees` are what they were before step 3 (the lock files and the namespace of step 5 left out). Any difference SHALL keep the folder, with the reason that it changed while it was checked.
+6. Read again after step 5, HEAD, every ref and the stash, the index, `git status` and what is under `.claude/.idd`, `.claude/worktrees` and the `idd-discarded-changes` of the git directory are what they were before step 3 (the lock files and the namespace of step 5 left out). Any difference SHALL keep the folder, with the reason that it changed while it was checked.
 
 `<dir>` MAY be the main folder, a linked worktree of it, or a clone `create` made; from a clone the main folder SHALL be the one its mark names. When no folder is at the place the command SHALL print `absent <path>` and exit 0. When the clone is removed it SHALL print `removed <path>` and exit 0, and SHALL leave nothing else in `.claude/worktrees`. When the clone is kept it SHALL print `kept <path>`, exit 5, and print each reason on stderr.
 
@@ -442,6 +463,7 @@ tests:
 | an untracked file, or a new branch, written while origin is asked | 5 | `kept …` | there |
 | a tag on a commit origin does not have, with `fetch.prune` and `fetch.pruneTags` set; no ref of the clone changes | 5 | `kept …` | there |
 | an ignored correction archive, attachments, or another file under `.claude/.idd/state/`; a `local.json` that differs from the main folder's | 5 | `kept …` | there |
+| a discarded change in `idd-discarded-changes` of its git directory | 5 | `kept …` | there |
 | under `.claude/.idd` only a CI gate result and `verify-engine/` | 0 | `removed …` | gone |
 | `--repo-root` is the clone; or the command runs in a folder of the clone | 5 | `kept …` | there |
 | no mark; a mark for another issue or another main folder; another origin | 4 | empty | there |
@@ -476,7 +498,7 @@ tests:
 ---
 ### Requirement: The clones of a repository can be listed
 
-`scripts/idd-clone.py list --repo-root <dir>` SHALL print one tab-separated line for each clone `create` made under the main folder, ordered by folder name: `#<N>`, the directory, the branch, `changes=<entries of git status that are not untracked files>+<untracked files git does not ignore>`, `unpushed=<commits reachable from HEAD or a local branch that no remote-tracking ref reaches>`, and notes. It SHALL only read: it SHALL NOT fetch, and SHALL change no ref of a clone. A folder under `.claude/worktrees` that `create` did not make (a linked worktree, a folder without the mark) SHALL NOT be listed. With no clone it SHALL print nothing and exit 0.
+`scripts/idd-clone.py list --repo-root <dir>` SHALL print one tab-separated line for each clone `create` made for the main folder, those at the usual place ordered by folder name, then those at a place given with `--dir`, by issue number: `#<N>`, the directory, the branch, `changes=<entries of git status that are not untracked files>+<untracked files git does not ignore>`, `unpushed=<commits reachable from HEAD or a local branch that no remote-tracking ref reaches>`, and notes. It SHALL only read: it SHALL NOT fetch, and SHALL change no ref of a clone. A folder under `.claude/worktrees` that `create` did not make (a linked worktree, a folder without the mark) SHALL NOT be listed. With no clone it SHALL print nothing and exit 0.
 
 #### Scenario: two clones
 
@@ -510,7 +532,7 @@ tests:
 ---
 ### Requirement: idd-close removes the clone of the issue when it can
 
-After `idd-close` closed issue `#N` and ran the worktree cleanup, its Step 6.7 SHALL call `idd-clone.py cleanup <N>` with the directory of the run. The call SHALL be best-effort: the step SHALL end with exit 0 whether the clone was removed, kept or absent, and when the helper is missing; a clone that is kept SHALL be reported with the helper's reasons and SHALL NOT be reported as removed.
+After `idd-close` closed issue `#N`, its Step 6.7 SHALL call `idd-clone.py cleanup <N>` with the directory of the run, before the worktree cleanup: the clone can be in the worktree of the issue, and while it is there that worktree stays (requirement "Another repository in a folder keeps the folder"). The call SHALL be best-effort: the step SHALL end with exit 0 whether the clone was removed, kept or absent, and when the helper is missing; a clone that is kept SHALL be reported with the helper's reasons and SHALL NOT be reported as removed.
 
 #### Scenario: the clone holds an untracked file at the close
 
@@ -525,6 +547,7 @@ After `idd-close` closed issue `#N` and ran the worktree cleanup, its Step 6.7 S
 | clean, everything on origin | present | 0 | gone |
 | holds an untracked file | present | 0 | there, the reason is shown |
 | clean | missing | 0 | there |
+| clean, in the worktree `idd-7` | present | 0 | gone, and the worktree after it |
 
 <!-- @trace
 source: idd-836-clone-list-cleanup
@@ -545,7 +568,7 @@ tests:
 
 `idd-implement` and `idd-close` SHALL name themselves to the lock helper with `--session-of "$PPID"`. The helper SHALL take the id from the first of these that is usable (closed list): `IDD_SESSION_ID`; `session-` followed by `CLAUDE_CODE_SESSION_ID`; `tree-` followed by the pid. It SHALL take the pid from `CLAUDE_PID` when that names a live process, and otherwise from the option's value when `ps` names that process `claude`, `node` or `bun`. Any other process may be a shell that ends with the command: the lock then SHALL record no pid, and its age decides whether it is stale, as for any lock whose pid cannot be verified. A caller with no such pid, no `IDD_SESSION_ID` and no `CLAUDE_CODE_SESSION_ID` SHALL take no lock: `acquire` returns 3 when a live session holds it and 4 otherwise, so that the caller is never stopped by its own earlier call.
 
-With `--session-of`, a lock SHALL belong to the caller when its holder is the caller's id. When `IDD_SESSION_ID` is not set it SHALL also belong to the caller when it records the caller's pid and the caller's start time; a start time that is missing or cannot be read SHALL NOT count as equal. `acquire` SHALL return 0 for a lock that belongs to the caller, and `release` SHALL remove it. `--id` and `--pid` without `--session-of` SHALL behave as before.
+With `--session-of`, a lock SHALL belong to the caller when its holder is the caller's id. When `IDD_SESSION_ID` is not set it SHALL also belong to the caller when it records the caller's pid and the caller's start time; a start time that is missing or cannot be read SHALL NOT count as equal. `acquire` SHALL return 0 for a lock that belongs to the caller, and `release` SHALL remove it. `mine` SHALL exit 0 for such a lock and 1 for any other or for none, whether or not its holder still lives, and SHALL change nothing. `--id` and `--pid` without `--session-of` SHALL behave as before.
 
 #### Scenario: the second call of a session runs in a shell of its own
 
@@ -658,3 +681,95 @@ tests:
   - plugins/issue-driven-dev/scripts/tests/claim-tree/test.sh
   - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
 -->
+
+---
+### Requirement: The place of a standalone clone can be given
+
+`scripts/idd-clone.py create <N> --repo-root <dir> --dir <place>` SHALL make the clone of issue `<N>` at the path `<place>`, so that a session that may write only in its own worktree can have one. `<place>` is the clone itself, not the folder above it; the folders above it SHALL be made when they are not there, and when no clone is made the empty ones it made SHALL be removed again. The helper SHALL write no file in the working tree of the main folder then. In the git directory the worktrees share it SHALL write the exclude rules it writes anyway, the record of the place, `idd-clone-places`, and an empty lock file, `idd-clone-lock`. The helper SHALL use and print the real path.
+
+Two kinds of place SHALL be taken (a closed list), besides the usual one:
+
+1. a path outside every git repository;
+2. `.claude/worktrees/clone-<N>` of a linked worktree of this repository, when git ignores it there and the worktree is not inside a clone `create` made.
+
+It SHALL refuse with exit `4`, and make no clone, in exactly these cases:
+
+1. The place is of neither kind, or it cannot be told whether it is in a git repository.
+2. Something is at the place that is not the clone of issue `<N>` made for this main folder. A clone made for another checkout of the same origin is not, and nothing SHALL be written into it.
+3. The issue has a clone at another place, also one that another session made while this one was cloning. The message SHALL name it. The record SHALL be read again, written, and the clone moved to its place under one lock, so that of two sessions with different places one gets the clone and the other this answer.
+4. The recorded clone is not at its place now, and is not at `<place>` either. This holds without `--dir` too. The folder may be away for the moment or moved, with commits that are nowhere else, so the message SHALL say where it was put, how to take back a clone that was moved, and the command that forgets the record. No clone SHALL be made at another place meanwhile.
+
+A clone that was moved by hand SHALL be taken back by `create` with `--dir <where it is now>` (at the usual place also without `--dir`): the record and the mark then name the new place.
+
+While the clone is at the recorded place, `create` without `--dir`, `cleanup`, `list` and `idd-workdirs.py list` SHALL find it, and every requirement that names `<main folder>/.claude/worktrees/clone-<N>` as the place of the clone SHALL be read with the recorded place instead, the conditions for its removal unchanged. When nothing is at the recorded place, `cleanup` SHALL say on stderr where the clone was put and look at the usual place. It SHALL remove the record only when the clone it removed was at the recorded place. A record that cannot be read SHALL stop `create`, `cleanup` and `list` with exit `3`, and SHALL never be read as "there is no clone"; `idd-workdirs.py list` SHALL go on with a `note:` line.
+
+#### Scenario: A session that may write only in its worktree
+
+- **GIVEN** a linked worktree, and a session that was told not to write into the main folder
+- **WHEN** it runs `idd-clone.py create 9 --repo-root <worktree> --dir <worktree>/.claude/worktrees/clone-9`
+- **THEN** the clone is there with the main folder's `.claude/.idd/local.json`, `git status` in the worktree shows nothing, and the main folder has no `clone-9`
+- **AND** `idd-clone.py cleanup 9 --repo-root <main folder>` removes it once nothing in it would be lost
+
+##### Example: what create does with a given place
+
+| `--dir` | the issue has a clone | exit | the clone is at |
+| --- | --- | --- | --- |
+| `.claude/worktrees/clone-<N>` of a linked worktree | no | 0 | the given place |
+| the same again, or no `--dir` | at the given place | 0 | the given place, reused |
+| another place | at the given place, or at the usual one | 4 | where it was |
+| a place, while another session clones for the same issue and is done first | there by then | 4 | where the other session put it, recorded |
+| none, the recorded place or another one | recorded, and not there now | 4 | nowhere; the record stays |
+| where it was moved to by hand | recorded, and moved | 0 | the new place, recorded, with what was in it |
+| none | recorded, and moved to the usual place | 0 | the usual place, no longer recorded |
+| the usual place | no | 0 | the usual place, not recorded |
+| outside every repository, in folders that are not there | no | 0 | the given place |
+| outside every repository, in folders that are not there, and git cannot clone | no | 3 | nowhere, the folders are gone again |
+| below a symbolic link | no | 0 | the real path |
+| another ignored path of a worktree; a path git shows there; a path in a git directory, a bare repository, another checkout, or a clone (also in a linked worktree inside one) | no | 4 | nowhere |
+| `.claude/worktrees/clone-<N>` of a linked worktree that does not ignore it | no | 4 | nowhere |
+| a folder that is no clone | no | 4 | nowhere, the folder is untouched |
+| the clone another checkout of the same origin made for its issue `<N>` | no | 4 | nowhere, that clone is untouched |
+| empty | no | 2 | nowhere |
+
+##### Example: what finds a clone at a given place
+
+| the clone of #7, put at a given place | command | result |
+| --- | --- | --- |
+| there | `list`, from the main folder or from inside it | its line |
+| there, clean, everything on origin | `cleanup 7` | exit 0, removed, no record left |
+| there, with an untracked file | `cleanup 7` | exit 5, kept |
+| not there now | `cleanup 7` | exit 0, `absent`, and where it was put; the record stays |
+| not there now, and a clone of #7 at the usual place | `cleanup 7` | exit 0, that one is removed; the record stays |
+| there, without the mark; or behind a symbolic link by now | `cleanup 7` | exit 4, untouched |
+| there, and the record cannot be read | `cleanup 7` | exit 3, stdout empty |
+
+---
+### Requirement: Another repository in a folder keeps the folder
+
+Neither `idd-clone.py cleanup <N>` nor `idd-worktree.sh cleanup <N>` without `--force` SHALL remove a folder below which another git repository lies that may hold something no other place has: git says nothing of a repository in an ignored folder, and it goes with the folder. Both SHALL look for them on the disk, whatever the record of the given places says, with one reading (`nested_repositories` in `scripts/lib/workdirs.py`), and print the path and the reason of each on stderr. `idd-clone.py cleanup` SHALL keep the clone with exit `5`, in addition to the conditions of the requirement "The clone of an issue is removed only when nothing in it would be lost", and SHALL look again before it removes it. `idd-worktree.sh cleanup` SHALL exit `7`, and `1` when it cannot tell.
+
+Every repository SHALL count, and every folder that cannot be read, except these (a closed list):
+
+1. a repository with a `.git` folder that git can read, not directly below a `.claude/worktrees`, without the mark of `idd-clone.py`, without linked worktrees and submodules of its own, whose `git status` shows nothing and whose HEAD and every ref a remote-tracking ref reaches (a package that a build checked out);
+2. a bare repository that is a mirror (`remote.origin.mirror`), which is how a package manager keeps its cache.
+
+`idd-clone.py cleanup` SHALL also keep a clone that is itself the main folder of a clone that is there (its own record of given places).
+
+#### Scenario: A clone with another repository in it
+
+- **GIVEN** the clone of issue 7, clean, with everything on origin, and in its ignored `build/` a repository with a commit that was not pushed
+- **WHEN** `idd-clone.py cleanup 7` runs from the main folder
+- **THEN** both are still there, the exit code is 5, and stderr names `build/` and the repository in it
+
+##### Example: which repositories keep the folder around them
+
+| below the folder | the clone of #7, `idd-clone.py cleanup 7` | a worktree, `idd-worktree.sh cleanup <N>` |
+| --- | --- | --- |
+| a clone made with `idd-clone.py` | exit 5, both there | exit 7, both there; also after `git worktree move`, and when the record cannot be read |
+| a repository with a commit no remote-tracking ref reaches | exit 5, both there | exit 7, both there |
+| the same on a detached HEAD or in a stash; an untracked file in it | exit 5, both there | — |
+| a linked worktree of the main folder; a `.git` folder git cannot read; a bare repository that is no mirror | exit 5, both there | — |
+| a repository that appears while origin is asked | exit 5, both there | — |
+| a repository with nothing of its own | — | exit 0, gone |
+| a mirror and a checkout of it with nothing of its own | exit 0, gone | — |
+| none; the clone is the main folder of a clone elsewhere | exit 5, there | — |

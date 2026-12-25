@@ -43,10 +43,11 @@ this:
   sub-skills still ask their questions.
 - **Verify is Claude-only** and the report says that the Codex leg did not run.
 - **Refused, with the reason:** `/idd-all` without an issue, `--in-chain`, `idd-find`, `idd-ask`, `idd-report` and
-  `idd-discuss`. `idd-list` works. `idd-close`, `idd-comment`, `idd-edit`, `idd-config` and `idd-reorganize` are not
-  ported.
-- **The spec stage needs the `spectra` command**, which a Linux container does not have by itself: in a repository you
-  can write to, a run stops there after the diagnosis. See the reference.
+  `idd-discuss`. `idd-close` stops when nobody attends the session. `idd-list` works. `idd-comment`, `idd-edit`,
+  `idd-config` and `idd-reorganize` are not ported.
+- **The spec stage needs the `spectra` or `spxa` command**, which a Linux container does not have by itself: in a
+  repository you can write to, an attended run offers to install `spxa` when npm can, and an unattended run stops
+  there after the diagnosis. See the reference.
 
 This is experimental: `/idd-all` from start to end in a cloud session has not been tried yet. The setup script, the
 mapping and what was checked are in the [reference](references/claude-code-remote-tools.md).
@@ -85,6 +86,23 @@ idd-issue → idd-diagnose → idd-implement → idd-verify → idd-close
     ①            ②              ③              ④            ⑤
 ```
 
+### Four commands to type (#457)
+
+You type four commands: `/idd-issue`, `/idd-all`, `/idd-list` and `/idd-close`. The other skills are not in the `/`
+menu (`user-invocable: false`). Claude and the other skills still run them, and `/loop` can too. For one of them, say
+what you want:
+
+| You want | Say, for example |
+|---|---|
+| One step only | "just diagnose #42", "verify PR #123 for #42" |
+| A comment, a correction, the current status | "note on #42 that the client agreed", "sync the status of #42" |
+| A question about the history | "why did we decide X?" |
+| The first setup | "set up the IDD config here" |
+
+Text of the plugin, `/idd-list` included, still names the next step as a command, such as `/idd-verify #42`. At the
+start of a message Claude Code does not run it and says that only Claude can use that skill. Put it in a sentence
+instead ("please run /idd-verify #42"), with its flags if you need them.
+
 > 上圖是最常見的 P-atomic 主幹。完整 **36 條 sanctioned path** 的選擇導航（何時走 Plan / Spectra / cluster / chain / batch…）見 wiki **[Path Map](https://github.com/PsychQuant/issue-driven-development/wiki/Path-Map)**（流程圖 + 分類表；source = `docs/workflows.md`，generator 防 drift，#276）。
 
 | Skill | Purpose |
@@ -95,7 +113,7 @@ idd-issue → idd-diagnose → idd-implement → idd-verify → idd-close
 | `idd-implement` | Scope-disciplined implementation with TDD; leaves a spec change for every issue that changes behaviour (light Spectra propose → apply → archive on the branch), or declares `no behaviour change` (#480). It cannot write a spec change from a git linked worktree, where Spectra writes into the main tree: it stops there; use the main tree or a standalone clone |
 | `idd-verify` | Independent verification — 5 Claude reviewer agents + cross-model Codex leg (gpt-5.x; executable from pai, governance from codex-pro per #264). `--profile code/prose/academic` + `--file`/`--dir` for non-code deliverables (#258, v2.97+) |
 | `idd-close` | Closing comment documenting problem, root cause, solution, verification; refuses while the declared spec change is not archived on the default branch (#480) |
-| `idd-clarify` | **Terminology / Semantic accuracy axis** (v2.72.0+, [#135](https://github.com/PsychQuant/issue-driven-development/issues/135)) — surfacing-only primitive that scans issue body for terminology mismatches / ambiguity / missing-context gaps, annotates via `### Clarity Surface` block. Standalone runnable for retroactive audit; delegated by `idd-issue` Step 4.6; gated by `idd-diagnose` Step 0.5. Third axis alongside IC_R010 Confidence + IC_R007 Verbatim. |
+| `idd-clarify` | **Terminology / Semantic accuracy axis** (v2.72.0+, [#135](https://github.com/PsychQuant/issue-driven-development/issues/135)) — surfacing-only primitive that scans issue body for terminology mismatches / ambiguity / missing-context gaps, annotates via `### Clarity Surface` block. With a person present it then asks each unanswered row in an option box ([#422](https://github.com/PsychQuant/issue-driven-development/issues/422)). Standalone runnable for retroactive audit; delegated by `idd-issue` Step 4.6; gated by `idd-diagnose` Step 0.5. Third axis alongside IC_R010 Confidence + IC_R007 Verbatim. |
 | `idd-comment` / `idd-edit` | Add or amend issue comments with template guidance (decision / note / question / … / reply — reply is the human-facing point-by-point type, v2.100.0+) |
 | `idd-list` / `idd-update` / `idd-report` | List open issues by phase, sync issue body, generate progress reports (`idd-report --rollup` = cross-issue human triage view over dashboard comments, #134 v2.97+) |
 | `idd-find` | **Semantic lookup** (v2.97+, [#139](https://github.com/PsychQuant/issue-driven-development/issues/139)) — surfacing-only search over the open+closed corpus (GitHub relevance + phase/PR overlay); answers "have we solved something like X, and where" |
@@ -248,17 +266,24 @@ See `references/config-protocol.md` (in-plugin) for the full algorithm.
 ## Quick Start
 
 ```bash
-# Install (v2.38.0+ marketplace)
-/plugin marketplace add https://github.com/PsychQuant/issue-driven-development
-/plugin install issue-driven-dev@issue-driven-development
+# Install: all four marketplaces are needed, see Requirements
+claude plugin marketplace add anthropics/claude-plugins-official
+claude plugin marketplace add PsychQuant/parallel-ai-agents
+claude plugin marketplace add PsychQuant/codex-pro
+claude plugin marketplace add PsychQuant/issue-driven-development
+claude plugin install issue-driven-dev@issue-driven-development
 
-# Use (auto-completion: type "idd-" to see all skills)
+# The Markdown parser of gh-egress.sh: without it no issue and no comment is sent
+python3 -m pip install -r ~/.claude/plugins/marketplaces/issue-driven-development/plugins/issue-driven-dev/scripts/requirements-egress.txt
+
+# Use (type "/idd-" to see the four commands)
 /idd-issue "upload button doesn't work on mobile"
-/idd-diagnose #42
-/idd-implement #42
-/idd-verify #42
-/idd-close #42
+/idd-all #42      # diagnose, implement, verify; after a clean verify it merges and closes (--review: stops at verified)
+/idd-list         # what is open, and the next step of each issue
+/idd-close #42    # close by hand, for a run that stopped at verified
 ```
+
+To go step by step, say so: "just diagnose #42", then "implement #42", then "verify #42".
 
 ## Configuration
 
@@ -271,6 +296,11 @@ github_owner: "owner"
 attachments_release: "attachments"
 ---
 ```
+
+`"attachments_mode": "local"` in `.claude/.idd/local.json` keeps attachments on your machine instead of uploading them to
+the release: they are copied to `.claude/.idd/attachments/issue-<N>/`, git ignores them, and the issue lists path and
+SHA-256. `--no-upload` does it for one `/idd-issue` or `/idd-comment`. Only a machine that has the files can read them, and
+nothing backs them up (#420).
 
 ### Discussions intake bridge（v2.95.0, #221）
 
@@ -294,21 +324,27 @@ IDD 遵循「**深度整合 >> hard-coded**」原則（#209/#214）：生態系�
 
 | Package | 綁定形狀 | 角色 | 缺席行為 |
 | ------- | ------- | ---- | ------- |
-| `parallel-ai-agents`（`psychquant-claude-plugins`） | **Hard dependency** — `plugin.json` `dependencies` 安裝時自動安裝（#219；cross-marketplace，root marketplace 需 `allowCrossMarketplaceDependenciesOn` 增列） | `idd-verify` 的 canonical ensemble 引擎（4 lens + DA + Codex；≥2.18.0 STABLE contract） | 缺席/過舊 → 印一步安裝指令 + fall back **manual fan-out**（品質等價、較慢）；vendored fork 已刪（#207 Residue 成熟） |
+| `parallel-ai-agents`（`parallel-ai-agents`） | **Hard dependency** — `plugin.json` `dependencies` 安裝時自動安裝（#219；cross-marketplace，root marketplace 需 `allowCrossMarketplaceDependenciesOn` 增列） | `idd-verify` 的 canonical ensemble 引擎（4 lens + DA + Codex；≥2.19.0 STABLE contract） | 缺席/過舊 → 印一步安裝指令 + fall back **manual fan-out**（品質等價、較慢）；vendored fork 已刪（#207 Residue 成熟） |
 | `superpowers`（`claude-plugins-official`） | **Hard dependency** — `plugin.json` `dependencies` 安裝時自動安裝（#209） | TDD 執行（`idd-implement`）、系統性除錯（`idd-diagnose` bug RCA）、完成前驗證的 canonical process 紀律 | Delegation 點 **fail-fast abort** + 一步安裝指令；絕不 silent degrade |
 | `parallel-ai-agents`（pai） | **Canonical engine + 版本閘門 ≥ 2.19.0**（#207/#264，STABLE external-consumer contract 含 codexModel/codexEffort） | `idd-verify` 的 6-AI ensemble 引擎（4 lenses + Devil's Advocate + Codex 編排）+ `bin/codex-call` executable（#264 起 IDD 不再 vendor） | 兩層 degrade：canonical → manual fan-out（每層印 notice；vendored fork 已刪 #219/#264） |
 | `ralph-loop`（`claude-plugins-official`） | Optional mode 依賴（#28） | `idd-verify --loop` / `idd-all (PR, unattended)` 的 verify-fix loop driver | `--loop` fail-fast + 安裝指引；`idd-all` graceful degrade 到 (direct-commit, attended)；rest mode（不帶 issue）改為拒絕開始：降級不是使用者選的 path（#583） |
 | `codex-pro`（codex-pro marketplace） | **Hard dependency**（#264）— codex 治理 single source（`defaults.json` + profile.yaml 契約，MIN 0.7.0） | Verify 跨模型盲驗 lens 的 model/effort/max-time 治理（gpt-5.x，世代 pin 只在 codex-pro 一處） | 缺席 **fail-fast abort** + 一步安裝指令；絕不靜默 fallback 舊 model |
 | `che-word-mcp` / `che-telegram-mcp` / `che-apple-mail-mcp` / `che-apple-notes-mcp` | Optional per source type（#27） | `idd-issue` 來源 adapter（docx / Telegram / Mail / Notes） | 該 source type **fail-fast** + 結構化安裝指引（見下方 Optional 表） |
 
+三個 hard dependency 缺任何一個，Claude Code 就不載入本 plugin。表中的缺席行為是執行時的第二層檢查，例如 plugin 以 `--plugin-dir` 載入，或版本過舊。
+
 ## Requirements
 
 ### Required (always)
 
 - `gh` CLI authenticated with GitHub
-- bash 3.2 or later: the scripts and hooks run with the `/bin/bash` 3.2 that macOS ships, on a Mac without another bash（#532）. On every pull request the CI job `bash32` runs, with that bash first on `PATH`, the suites that broke under it once, and the other suites run on bash 5; the workflow `bash32-full.yml`, started by hand, runs every suite with 3.2. Three forms 3.2 cannot run, which the tests must not use either: inside `$(…)`, a here-document that holds a `case`, a backquote or a comment with a single quote; an empty array expanded under `set -u` (write `${a[@]+"${a[@]}"}`); a brace expression with a comma inside a quoted `$(…)`
+- bash 3.2 or later: the scripts and hooks run with the `/bin/bash` 3.2 that macOS ships, on a Mac without another bash（#532）. On every pull request the CI job `bash32` runs, with that bash first on `PATH`, the suites that broke under it once and those of the actionability gate script (#370), and the other suites run on bash 5; the workflow `bash32-full.yml`, started by hand, runs every suite with 3.2. Three forms 3.2 cannot run, which the tests must not use either: inside `$(…)`, a here-document that holds a `case`, a backquote or a comment with a single quote; an empty array expanded under `set -u` (write `${a[@]+"${a[@]}"}`); a brace expression with a comma inside a quoted `$(…)`
 - [OpenAI Codex CLI](https://github.com/openai/codex) installed (for `idd-verify`)
-- ChatGPT Pro account (for the Codex cross-model lens, gpt-5.x — model governed by codex-pro's defaults.json)
+- ChatGPT Pro account (for the Codex cross-model lens, gpt-5.x — model governed by codex-pro's defaults.json), signed in with `codex login`, and Swift at `/usr/bin/swift` (on macOS: the Xcode Command Line Tools), which runs the `codex-call` of `parallel-ai-agents`. Without them the report says that the cross-model seat did not complete. A cloud session does not run this seat
+- `git`, `jq` and `python3` 3.10 or later: the pinned parser below needs it, and the `/usr/bin/python3` of macOS is 3.9
+- **The Markdown parser of `gh-egress.sh`** (#332), in the versions that [`scripts/requirements-egress.txt`](scripts/requirements-egress.txt) pins: the text of every issue, comment and pull request goes through that gate. Without the parser, or with another version, it refuses to send (exit 12) and lists each `python3` on `PATH` that it tried; it uses the first one that loads the parser. The command is in [Quick Start](#quick-start). When pip answers `externally-managed-environment` (the Python of Homebrew, Debian or Ubuntu), add `--user --break-system-packages` to it: the four packages are then installed for your user only. In a checkout of this repository the file is `plugins/issue-driven-dev/scripts/requirements-egress.txt`. In a cloud session `/idd-close` installs it by itself
+- **Spectra's command**, for an issue that changes behaviour (#480, #742): `spectra` from the desktop app, or `spxa` from npm (`npm install -g @kaochenlong/spxa@latest`, Node.js 22.14 or newer; installing it accepts Spectra's licence). With neither, an attended run asks whether to install `spxa` when npm can install it here; otherwise, and in an unattended run, it stops and says why. An issue declared `no behaviour change`, a repository you cannot write to and a repository whose IDD configuration has `"spec": "none"` do not need it
+- The plugins `superpowers`, `parallel-ai-agents` and `codex-pro`: `plugin.json` declares them as `dependencies`, and Claude Code installs them with this plugin when the marketplaces `claude-plugins-official`, `parallel-ai-agents` and `codex-pro` have been added. When one is missing, Claude Code does not load `issue-driven-dev`
 - The executable `idd` (#896), for the programs of the plugin that are written in Swift. It has `idd version` and, since #744, `idd spec-change`, which does what `scripts/spec-change.py` does. **No skill or hook uses it yet**: they run the Python program, so nothing has to be installed now. `scripts/idd` gets it at the first start and starts it from the cache after that, without a network:
   - **Where from**: the release `idd-bin-v<version>` of this repository, for macOS 13 or later, Linux x86_64 and Linux arm64. `swift/release.txt` names the version and the SHA-256 of each file; a file with another SHA-256 is deleted, not run. When the record names no file for the machine, the package is built there, which needs Swift 6.1 or later and the sources the version was made from; right after a change of the sources, until the next executable is released, it is not built
   - **Where to**: `~/.cache/idd/bin/<version>/<platform>/idd`, or below `$XDG_CACHE_HOME`; a build of your own is in `<platform>-<source>` beside it. Each version has its own folder, so two versions of the plugin do not disturb each other; a folder can be deleted at any time
@@ -367,7 +403,7 @@ IDD pipeline stage 對照 superpowers counterpart。**pre-implementation staging
 | `idd-issue`（問題框定）| （無 — issue framing 是 IDD 入口）| well-documented issue |
 | `idd-diagnose`（bug RCA）| `superpowers:systematic-debugging` | RCA 執行框架（delegate，#209）|
 | pre-implementation staging（brainstorm）| `superpowers:brainstorming` | design-heavy issue 的**非綁定 hand-off pointer**（idd-issue summary step + idd-diagnose 印出；使用者自選是否跟進，IDD 自身不 invoke）|
-| written plan | `superpowers:writing-plans` | 同上 staging；IDD 的 `idd-plan` 是 approval-gate 版、不 delegate |
+| written plan | `superpowers:writing-plans` | 同上 staging；IDD 的 `idd-plan` 是 approval-gate 版、不 delegate。Implementation Plan 有一行 `Brainstorm:`，寫明方向已在 Diagnosis 定案（附連結）或不需要（附理由），superpowers「進 plan mode 前先 brainstorm」的條件由這一行滿足（#443） |
 | `idd-implement`（TDD）| `superpowers:test-driven-development` | TDD 執行紀律（delegate，#209）|
 | `idd-verify` | **IDD 獨有 — 無 superpowers 對應** | 6-AI ensemble cross-verify |
 | `idd-close` | **IDD 獨有 — 無 superpowers 對應** | closing summary audit trail + two-tier gate |
@@ -429,11 +465,5 @@ The helper does not enable Discussions or publish test messages automatically.
 `/idd-ask --corpus all` searches both issue and Discussion evidence; `issues` and `discussions` select
 a single corpus. Replies have exact citation URLs, and API failures or bounded reads are disclosed.
 This improves traceability, not the truth of every AI statement. Runtime helpers use Python and gh. The shared egress security gate additionally requires the
-pinned Markdown parser; install it with:
-
-```bash
-python3 -m pip install -r plugins/issue-driven-dev/scripts/requirements-egress.txt
-```
-
-Use the same Python executable as the helper. Missing/incompatible parser versions refuse all
-egress. The skill YAML contract test also uses PyYAML 6.0.2; CI installs both dependencies.
+pinned Markdown parser, see [Required (always)](#required-always). The skill YAML contract test also uses PyYAML
+6.0.2; CI installs both dependencies.

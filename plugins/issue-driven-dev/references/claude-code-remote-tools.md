@@ -90,13 +90,15 @@ changes, so one more GET; `edit` refuses a pull request. A login GitHub does not
   `idd-pr-hitl-modes`.
 - **It stops at verified.** A cloud run behaves as if `--review` was given: it pushes, opens the pull request and says
   that it never merges or closes. `close-stage.py init` records every cloud run as a `--review` run, and `run`,
-  `confirm-close` and `delete-branch` refuse on their own, so a lost flag cannot merge.
+  `confirm-close` and `delete-branch` refuse on their own, so a lost flag cannot merge. With a stop mode (`--stop`, or
+  `verify_stop.mode` in the config) it fixes as deep as the mode says and still stops at verified (#886).
 - **Rest mode and `--in-chain` are refused** at Step 0.1, with what to do instead.
 - **Without ralph-loop** a `(PR, unattended)` run removes the branch it made and stops; it does not degrade to
   direct-commit.
 - **However it ends before Phase 5**, the run keeps its commits with one step, `scripts/keep-commits.sh`: it pushes the
   branch, without a pull request, unless a finding is a security finding or the commit check of #778 has a doubt: the
-  commits may hold a secret, so a person looks first. The line it prints goes into the report. A branch withheld that way is remembered in the clone and no later
+  commits may hold a secret, so a person looks first. A run whose branch setup made no branch (a meeting, #662) has nothing
+  to keep: the step says so and pushes nothing, also when the user has an `idd/N-…` branch checked out. The line it prints goes into the report. A branch withheld that way is remembered in the clone and no later
   push publishes it, until the person says that it may be published. A complete clean verify of the present commit clears
   it too, but a cloud verify is Claude-only and does not count as complete.
 - **Without a local CI command the remote CI decides.** A new container has no `.claude/.idd/local.json`, so
@@ -128,7 +130,7 @@ changes, so one more GET; `edit` refuses a pull request. A login GitHub does not
 | 0.5 branch | default branch, issue title | `GET repos/R`, `GET issues/N` |
 | 0.6 | default branch, only when it unwinds | `GET repos/R` |
 | 0.7 | default branch; `close-stage.py init` | `GET repos/R`; none |
-| 2 | sub-skill; actionability gate; `cloud-premise` (#778) | mapping above; `GET issues/N/comments`, `GET issues/N`; `GET issues/N/comments` |
+| 2 | `diagnosis-resume.py check`, then `process-attachments.sh` when it goes on (#350); sub-skill; actionability gate; `cloud-premise` (#778) | `GET issues/N/comments`, `GET issues/N`, `GET issues/N/events`, `GET commits?since=`, `GET user`; mapping above; `GET issues/N/comments`, `GET issues/N`; `GET issues/N/comments` |
 | 3 | sub-skill; spec preflight, issue text, spec close-out | mapping above; `gh-rest.sh repo-view`, `GET issues/N`, `GET repos/R` |
 | 4 | type guard; `idd-verify`; `close-stage.py gate`, `next` | `GET issues/N/comments`; mapping above; `GET user`, `GET issues/N/comments` (whether the report is hidden is its `minimized` field); none |
 | 4.5 | repository facts; `idd-ci-gate.sh`; the record | `GET repos/R`; none; `gh-egress.sh comment` |

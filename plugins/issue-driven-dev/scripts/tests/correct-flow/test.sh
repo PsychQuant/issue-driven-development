@@ -80,6 +80,18 @@ assert_output_grep "the marker names the backup id" "backup-id=\"$E1ID\"" "$WORK
 assert_output_grep "the rest of the comment is kept" "keep me" "$WORK/e1.body"
 refute "the working directory is removed" test -e "$E1W"
 
+# ── E1b. the run's own verify report ───────────────────────────────────────
+echo "E1b. a verify report is refused (#538)"
+VR='## Verify: #1
+
+### Summary
+wrong text'
+mkrec comment-190.json kiki830621 OWNER "$VR"
+helper e1v correct-prepare --target comment:190 --repo o/r --section "### Summary" --body-file "$WORK/fix.md" --scrub-attested warn
+assert_exit "prepare refuses your own verify report" 4 "$RC"
+assert_eq "... by the gate that sends an errata comment instead" "R5" "$(val REASON "$WORK/e1v.out")"
+assert_eq "... and the report is unchanged" "$VR" "$(body_of comment-190.json)"
+
 # ── E2. declined ───────────────────────────────────────────────────────────
 echo "E2. declined preview"
 mkrec comment-101.json kiki830621 MEMBER "$SECTION_BODY"

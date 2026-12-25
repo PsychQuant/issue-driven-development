@@ -31,8 +31,9 @@ def resets_at(text):
     return then.astimezone().strftime("%Y-%m-%d %H:%M%z")
 
 
-def classify(code, said, answered):
-    """(exit code, line) for one call: how it ended, what it printed on stderr, whether it wrote an answer."""
+def classify(code, said, answered, left=None):
+    """(exit code, line) for one call: how it ended, what it printed on stderr, whether it wrote an answer. `left` is the
+    pid of a call that still runs: the line names it, or nobody could tell this from any other timeout (#885)."""
     if code == 0 and answered:
         return AVAILABLE, "cross-model probe: available"
     if code and "HTTP 429" in said and "usage_limit_reached" in said:
@@ -40,7 +41,8 @@ def classify(code, said, answered):
         return QUOTA, "cross-model probe: the quota is used up; " + (f"it resets at {at}" if at else "the answer gives no reset time")
     status = re.search(r"\bHTTP [0-9]{3}\b", said)
     why = "no answer in time" if code is None else "an empty answer" if code == 0 else f"exit {code}" + (f", {status.group(0)}" if status else "")
-    return UNKNOWN, f"cross-model probe: cannot tell ({why}); the seat is dispatched as usual"
+    still = f" the call (pid {left}) could not be ended;" if left else ""
+    return UNKNOWN, f"cross-model probe: cannot tell ({why});{still} the seat is dispatched as usual"
 
 
 @contextlib.contextmanager
@@ -63,6 +65,7 @@ def probe(program, model, seconds):
                 ran = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=fh, start_new_session=True)
         except OSError:
             return UNKNOWN, "cross-model probe: cannot tell (codex-call did not start); the seat is dispatched as usual"
+        left = None
         try:
             code = ran.wait(timeout=seconds + GRACE)
         except subprocess.TimeoutExpired:
@@ -74,6 +77,7 @@ def probe(program, model, seconds):
                 os.killpg(ran.pid, signal.SIGKILL)   # its own session, made above
             with contextlib.suppress(subprocess.TimeoutExpired):
                 ran.wait(timeout=GRACE)
+            left = ran.pid if ran.poll() is None else None
         with open(err, "rb") as fh:
             said = fh.read(65536).decode("utf-8", "replace")
-        return classify(code, said, os.path.isfile(out) and os.path.getsize(out) > 0)
+        return classify(code, said, os.path.isfile(out) and os.path.getsize(out) > 0, left)

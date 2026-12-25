@@ -348,13 +348,13 @@ tests:
 ---
 ### Requirement: Each issue is attempted at most once per run
 
-`rest-queue.py next` SHALL re-read the open issues and hand out the first issue of the run order that this run has not handed out before, recording it in the run state as in flight at that moment. When no such issue exists it SHALL print `done`. While an issue is in flight and has no recorded outcome, `next` SHALL hand out that same issue again with `in_flight` true and SHALL NOT hand out another one. With it, `next` SHALL print the directory of that issue as `dir`, and as `branch` the branch that is checked out in that directory when it is a branch of that issue (`idd/<N>` or `idd/<N>-…`), or `null` otherwise. With every issue it hands out, in flight or not, `next` SHALL print the path of the run as `path`; for an issue in flight on the direct-commit path it SHALL also print `ahead` and `resume` (requirement "A rest run takes one path for all its issues").
+While the open pull requests of the repository were not all looked at, `rest-queue.py next` SHALL hand out the issue of a pull request this run takes over, and no other issue (requirement "Open pull requests are handled before the issues"). After that it SHALL re-read the open issues and hand out the first issue of the run order that this run has not handed out before, recording it in the run state as in flight at that moment. When no such issue exists it SHALL print `done`. While an issue is in flight and has no recorded outcome, `next` SHALL hand out that same issue again with `in_flight` true and SHALL NOT hand out another one. With it, `next` SHALL print the directory of that issue as `dir`, and as `branch` the branch that is checked out in that directory when it is a branch of that issue (`idd/<N>` or `idd/<N>-…`), or `null` otherwise. With every issue it hands out, in flight or not, `next` SHALL print the path of the run as `path`; for an issue in flight on the direct-commit path it SHALL also print `ahead` and `resume` (requirement "A rest run takes one path for all its issues").
 
 An issue opened after the run started SHALL be handed out by a later `next` when it is a candidate.
 
 `next` does not look at what the working tree at `--cwd` holds: the issue runs in a directory of its own (requirement "Each issue of a rest run runs in a directory of its own").
 
-Rest mode does not take over work that exists. Before it hands out a candidate, `next` SHALL ask four things, in this order, and SHALL hand the issue out only when none of them finds work. This list is closed.
+Apart from the issues it hands out for their pull requests, rest mode does not take over work that exists. Before it hands out any other candidate, `next` SHALL ask four things, in this order, and SHALL hand the issue out only when none of them finds work. This list is closed.
 
 1. A local branch of that issue in the repository at `--cwd` (`idd/<N>` or `idd/<N>-…`): the reason is `existing work: local branch <name>`.
 2. A commit of that issue on another local branch below `idd/` in that repository, which the default branch does not have: the reason is `existing work: local branch <name> has a commit of it (<abbreviated commit>)` and names the default branch. A commit is the work of issue `N` in these two cases only: its subject ends in `(#N)` (one or more such groups at the end count, each with one number or several), or a line of its message outside a code fence starts with `Refs` and holds `#N` by the rule of `scripts/lib/issuerefs.py`. The default branch is `origin`'s as of the last fetch in that repository, or the local one when there is none; with neither, no commit is compared, and `start` says so.
@@ -399,12 +399,11 @@ In each of these cases `next` SHALL record the issue as stopped with that reason
 | nothing | hands out #5 | — |
 | an open pull request #12 whose body has the line `Refs #5` | hands out #9 | begins with `existing work: ` and names pull request #12 |
 | a branch `idd/5-x` on `origin` with one commit of its own | hands out #9 | begins with `existing work: ` and names `idd/5-x` |
-| nothing, and the list of open pull requests cannot be read | hands out neither #5 nor #9 | begins with `existing work: could not be determined`, for #9 as well |
+| nothing, and the existing-work check cannot read the list of open pull requests | hands out neither #5 nor #9 | begins with `existing work: could not be determined`, for #9 as well |
 
-- **GIVEN** a run whose candidates are #5 and #9, and GitHub and `origin` as the row says
+- **GIVEN** a run whose candidates are #5 and #9, that takes no pull request over, and GitHub and `origin` as the row says
 - **WHEN** `next` is called
 - **THEN** it does what the row says; when #5 is not handed out, no directory was made for it and the run state holds it as stopped with the reason of the row
-
 
 <!-- @trace
 source: idd-857-shared-branch-commits
@@ -691,9 +690,11 @@ tests:
 ---
 ### Requirement: Report lists what happened and ends the run
 
-`rest-queue.py report --token K` SHALL be given the token of the run (requirement "The commands of one rest run do not overlap"). It SHALL print one report with: the issues recorded as closed; the issues recorded as stopped, each with its reason; the `needs-person` issues, each with the complete text of every open clarity row, one line per row and not shortened; the issues of every other class that was not run; and the stop reason of the run when there is one. It SHALL then delete the run state, and only after its whole output was written and flushed: when the output cannot be written (a closed standard output, a full disk, a reader that went away), `report` SHALL exit with code 3, keep the run state, and say so on standard error when it can. When the open issues cannot be re-read, for whatever reason, it SHALL still print the recorded attempts, say that the list could not be read, and delete the run state.
+`rest-queue.py report --token K` SHALL be given the token of the run (requirement "The commands of one rest run do not overlap"). It SHALL print one report with: the open pull requests, in a part of their own before the issues (next paragraph); the issues recorded as closed; the issues recorded as stopped, each with its reason; the `needs-person` issues, each with the complete text of every open clarity row, one line per row and not shortened; the issues of every other class that was not run; and the stop reason of the run when there is one. It SHALL then delete the run state, and only after its whole output was written and flushed: when the output cannot be written (a closed standard output, a full disk, a reader that went away), `report` SHALL exit with code 3, keep the run state, and say so on standard error when it can. When the open issues cannot be re-read, for whatever reason, it SHALL still print the recorded attempts, say that the list could not be read, and delete the run state.
 
-An issue that this run handed out SHALL appear once: under closed, under stopped or as handed out without a result. The line that heads each of these three parts SHALL say how many issues it holds and name no issue; each issue is named on a line of its own under it, followed by the lines that belong to it. It SHALL NOT appear in the list of issues waiting for a person or in the line of a class that was not run. When such an issue is `needs-person` at the time of the report, the report SHALL print its open questions under the entry of that issue, also when the issue was recorded as closed and reopened since. The report prints no text of an issue of any other class.
+The part about the open pull requests SHALL hold each one the run took over, with its number, its issue and what became of it (the issue is closed, with the reason its run reported if any; stopped, with the reason; or handed out without a result), the paths and the open questions under it as for an issue; and each one that was left for a person, with the reason. When the run ended before every open pull request was looked at, it SHALL say that, after those that were left until then, if any. The number of pull requests taken over and the number of issues attempted SHALL be printed apart. The report of a run that began before rest mode looked at open pull requests (requirement "Open pull requests are handled before the issues") has no such part.
+
+An issue that this run handed out SHALL appear once: with its pull request, under closed, under stopped or as handed out without a result. The line that heads each of these last three parts SHALL say how many issues it holds and name no issue; each issue is named on a line of its own under it, followed by the lines that belong to it. It SHALL NOT appear in the list of issues waiting for a person or in the line of a class that was not run. When such an issue is `needs-person` at the time of the report, the report SHALL print its open questions under the entry of that issue, also when the issue was recorded as closed and reopened since. The report prints no text of an issue of any other class.
 
 For the class `verified` the report SHALL say that such an issue continues when it is named (`/idd-all #N`). When at least one issue was recorded with a reason that begins with `existing work:`, the report SHALL say that such an issue is left for a person and that its reason names the pull request, the branch or the directory to look at. Under the entry of an issue recorded as closed, it SHALL print the reason when the issue was recorded with one.
 
@@ -811,7 +812,6 @@ The path of the directory is on the line below `#5`, in the part of the issues h
 - **WHEN** `report` runs
 - **THEN** the line below `#5` names the place and says that it is not the clone the run made
 
-
 <!-- @trace
 source: idd-583-fix2
 updated: 2026-12-22
@@ -872,7 +872,7 @@ The skill SHALL say that a rest run does not work in the working tree it was sta
 
 A reason that `idd-all` passes to `record` or to `stop` is text from outside (a line of a report, a line this helper printed, with file names and git's words in it). `idd-all` SHALL pass it on standard input, not as a shell argument. The commands in the skill that do so SHALL work when they are run exactly as they are written there, indentation included.
 
-In rest mode `idd-all` SHALL NOT take over work that already exists. `next` asks the existing-work check before it hands an issue out (requirement "Each issue is attempted at most once per run"). The check of the single-issue pipeline runs once more in the directory of the issue; when it returns anything but `clear` there, `idd-all` SHALL create no branch, leave the pull request untouched, ask no question, and record the issue with a reason that begins with `existing work: ` and holds the outcome the check printed and the next step for a person.
+When `next` prints a pull request with the issue (`pr` and `resume_branch`), `idd-all` SHALL run the pipeline of that issue from its verify step, on that branch (requirement "Open pull requests are handled before the issues"). Apart from these issues, in rest mode `idd-all` SHALL NOT take over work that already exists. `next` asks the existing-work check before it hands an issue out (requirement "Each issue is attempted at most once per run"). The check of the single-issue pipeline runs once more in the directory of the issue; when it returns anything but `clear` there, `idd-all` SHALL create no branch, leave the pull request untouched, ask no question, and record the issue with a reason that begins with `existing work: ` and holds the outcome the check printed and the next step for a person.
 
 When `next` prints `in_flight` true, `idd-all` SHALL continue that issue in the `dir` it printed. When the issue already has its Phase 6 result, it goes straight to `record`. When `next` prints `branch` as `null`, the issue had not reached its own branch: `idd-all` SHALL start it again from the step that resolves the issue, the existing-work check included. Otherwise it SHALL continue the interrupted phase and SHALL NOT run the existing-work check of that issue again: the branch and the pull request the check would find are this run's own. When the interrupted phase is the close stage, `idd-all` SHALL run `close-stage.py run` again, which finds a merge of this run that already happened (requirement "A rest run keeps its review flag"), and then close the issue as after a merge. On the direct-commit path it SHALL go by `resume`, which `next` prints, and not by `branch`: `start` begins again at the step that resolves the issue, `phase` continues the interrupted phase in the same directory on the commits that were not pushed, and `close-stage` runs `close-stage.py run` again.
 
@@ -884,18 +884,20 @@ The unattended marker of an issue is in the directory of that issue. Before `idd
 
 In rest mode on the PR path, `idd-all` SHALL push the branch of an issue (Phase 5) with `close-stage.py push --cwd D --repo O/R --issue N --branch B --rest-token K`, which holds the lock of the run, decides by the one decision (the token, the hand-out and its binding), checks every fetch and push URL of origin against the repository, and only then runs `git push`, all in one command: a change made to the clone after an earlier `here` is caught there, before the push. It exits 0 when it pushed, 4 when the decision refuses (the invocation ends) and 3 when a check or the push fails (the issue does not go on).
 
-`close-stage.py push` SHALL push only the branch of the issue: `--branch` is `idd/N` or `idd/N-<words>` for the issue `N` given, or it exits 64; it pushes `refs/heads/B:refs/heads/B` with `--no-follow-tags`, and no other ref. Given `--base`, `--pr-title-file` and `--pr-body-file` (all three, or it exits 64), it also writes the pull request of the branch in the same command, holding the same lock: the open pull request of this account from the branch is given the body, or one is opened with the title and the body on the base; it prints the URL on a line `pr: <url>`. In rest mode on the PR path `idd-all` SHALL write the pull request of an issue this way; on the direct-commit path there is no branch and no pull request, and only the close stage pushes. A run that has no token of a rest run (one that names the issue) SHALL push with `git push` as in any other folder; in a folder a rest run made it first runs `close-stage.py place` without a token, and ends the invocation when that exits 4. When the close stage answers merged with `closes` false, rest mode SHALL pass to `record` what `settle-merge` then answered and what a person does next (`settle-merge` again, then `/idd-close`), and no reason when the issue is closed already.
+`close-stage.py push` SHALL push only the branch of the issue: `--branch` is a branch of the issue `N` given, by the one rule of `scripts/lib/branchname.py` (`idd/N` or `idd/N-<words>`; the bare `idd/N-` of a run that began before that rule counts too), or it exits 64; it pushes `refs/heads/B:refs/heads/B` with `--no-follow-tags`, and no other ref. Given `--base`, `--pr-title-file` and `--pr-body-file` (all three, or it exits 64), it also writes the pull request of the branch in the same command, holding the same lock: the open pull request of this account from the branch is given the body, or one is opened with the title and the body on the base; it prints the URL on a line `pr: <url>`. In rest mode on the PR path `idd-all` SHALL write the pull request of an issue this way; on the direct-commit path there is no branch and no pull request, and only the close stage pushes. A run that has no token of a rest run (one that names the issue) SHALL push with `git push` as in any other folder; in a folder a rest run made it first runs `close-stage.py place` without a token, and ends the invocation when that exits 4. When the close stage answers merged with `closes` false, rest mode SHALL pass to `record` what `settle-merge` then answered and what a person does next (`settle-merge` again, then `/idd-close`), and no reason when the issue is closed already.
 
 `close-stage.py push` SHALL take the token of a rest run: without one (`none`, or the option left out) it exits 4 and pushes nothing. The token says whose directory it is; a write to the remote also needs the work to be going on (#669). Under the lock of the run, before it pushes, `push` SHALL require that the run has the issue in flight in this directory and was not stopped with `stop`; otherwise it SHALL exit with code 3, push nothing, and open or change no pull request: an issue the run recorded is finished for that run, whatever token is given. It SHALL push no submodule (`--recurse-submodules=no`), whatever the git configuration says. In a run that names the issue, Step 0.7 SHALL tell rest mode from the token and the rest root it was given, not from the path of the folder: an `init` that exits with a code other than 0, 3 and 4 there lets the run go on to a close stage that stops at verified (3: see the paragraph on Step 0.7).
+
+On the PR path `close-stage.py init`, which records the run of a rest issue in Step 0.7, SHALL ask the same rule about the branch it is given, after the token and the path were checked: for a name that `push` would refuse it SHALL exit with code 64, write no run state, and say which names are taken. The name is refused there, before the diagnosis, and not after implement and verify.
 
 #### Scenario: the loop ends with the report
 
 - **WHEN** `next` prints `done`
 - **THEN** `idd-all` calls `report` and starts no further issue
 
-#### Scenario: an issue that already has a pull request is listed, not resumed
+#### Scenario: an issue whose pull request was not taken over is listed, not resumed
 
-- **WHEN** the next candidate has an open pull request on its own `idd/<N>-…` branch
+- **WHEN** the run is over with the open pull requests, and the next candidate has one on its own `idd/<N>-…` branch that was left for a person
 - **THEN** it is recorded as stopped with a reason that begins with `existing work: ` and names PR #<P>, no directory is made for it, and the following issue is handed out
 
 ##### Example: the skill names the loop commands in order
@@ -1086,6 +1088,20 @@ In rest mode on the PR path, `idd-all` SHALL push the branch of an issue (Phase 
 - **WHEN** the block of Step 0.7 runs in the directory of #5 with `L`
 - **THEN** it exits 10, `settle-merge` answered `closes` true, and GitHub was asked for no merge
 
+#### Scenario: the branch of an issue whose title has no slug
+
+- **GIVEN** a rest run at `T` in which `next` handed out #5, whose title has no ASCII letter or digit
+- **WHEN** Step 0.7 records the run on the branch `idd/5`, and Phase 5 pushes it
+- **THEN** `init` and `push` exit 0, origin has `idd/5`, and the pull request is opened from it
+
+##### Example: the names push and init take
+
+| the branch checked out in the directory of #5 | `init --branch` it | `push --branch` it |
+| --- | --- | --- |
+| `idd/5` | 0, recorded | 0, origin has it, the pull request is opened from it |
+| `idd/5-` (made before #935) | 0, recorded | 0, origin has it, the pull request is opened from it |
+| `idd/5-修正`, `idd/50`, `other`, `idd/5-x.lock` | 64, nothing recorded | 64 |
+
 
 <!-- @trace
 source: idd-583-fix1
@@ -1110,9 +1126,9 @@ The state of a rest run is below the directory the run was started in; the close
 
 `run` SHALL take `--rest-token K`. When the record names `R`, `run` SHALL stop without merging when `--rest-token` is not given or `K` is not the token of the run at `R`: another session has taken the run over, and the issue is that session's. Right before it asks GitHub to merge, or pushes on the direct-commit path, `run` SHALL take the lock of the run at `R` (requirement "The commands of one rest run do not overlap") and read the run again, and SHALL stop without merging or pushing when it cannot get the lock within the wait, when `K` is no longer the token of the run, or when the run no longer has the issue in flight in that directory, bound to it. It SHALL hold the lock until the merge call or the push has returned: a `start --take-over` that comes meanwhile waits for it. `run` SHALL also stop without merging when the run at `R` was stopped (`stop`), both when it starts and when it reads the run again before the merge or the push: a stopped run hands out nothing, merges nothing more and pushes nothing more.
 
-Every write the close stage makes to its own files at `--cwd` for an issue of a rest run SHALL be made while it holds the lock of that run, after it checked the token under that lock, so that a take-over cannot come between the check and the write. These writes are a closed list: `init` writing the run of the issue; `gate` writing the round it judged into that run, removing its previous answer file and writing its answer file for the next block (`--write-answer`, #623), and `next` writing its fix answer there (the verify stop modes, #595); `run` removing the result of an earlier close stage and writing its own result; `reset` removing both. `gate` and `next` SHALL take `--rest-token K` for that: without the token of the run, `gate` records no round, leaves the previous answer file as it is, writes no answer file and is unparseable, and `next` records no fix answer and answers stop, so that the close stage merges no round a session that was taken over judged. (The fetches the close stage makes in the clone are git's writes to the clone, not to these files.) The token is checked for every issue the run made a directory for, whether it is in flight or recorded since: a session that was taken over writes nothing for its issue also after the session that holds the run recorded it, and `init` with `--rest-root none` writes nothing there either. The directory of an issue is that directory however its path is spelt: `--cwd`, or a folder above it, is compared with the place `R/.claude/worktrees/rest-<N>`, where `R` is the folder three levels above that folder, and that folder with the directory the run recorded for `N`, as folders (device and inode), so that a folder below the directory of an issue is in it, so that another letter case on a file system that does not tell letter case apart, or another path to the same folder, is the same directory and is refused the same way. For these checks a run is there as long as its state is there and can be used, however long ago it last wrote: it ends with its report, or when a new `start` replaces it (requirement "Start prints the list and resumes an unfinished run"). Its token SHALL hold for it, as it holds for the commands of `rest-queue.py` (one function of `reststate` decides that for both helpers), and a command without a token SHALL be refused in a directory it made, so that a run that has been idle for 24 hours does not have two writers. A token given for the directory of an issue whose run cannot be found there any more (it ended with its report, a new run replaced it, or its state cannot be read) is not the token of a run: the command SHALL refuse as for a token that is not the run's. Without a token the command is that of a run that names the issue (`/idd-all #N` in a directory a rest run left), and goes on.
+Every write the close stage makes to its own files at `--cwd` for an issue of a rest run SHALL be made while it holds the lock of that run, after it checked the token under that lock, so that a take-over cannot come between the check and the write. These writes are a closed list: `init` writing the run of the issue and removing the gate's answer file of an earlier one (#639); `gate` writing the round it judged into that run, removing its previous answer file and writing its answer file for the next block (`--write-answer`, #623), and `next` writing its fix answer there (the verify stop modes, #595); `run` removing the result of an earlier close stage and writing its own result; `reset` removing both, and the gate's answer file (#639). `gate` and `next` SHALL take `--rest-token K` for that: without the token of the run, `gate` records no round, leaves the previous answer file as it is, writes no answer file and is unparseable, and `next` records no fix answer and answers stop, so that the close stage merges no round a session that was taken over judged. (The fetches the close stage makes in the clone are git's writes to the clone, not to these files.) The token is checked for every issue the run made a directory for, whether it is in flight or recorded since: a session that was taken over writes nothing for its issue also after the session that holds the run recorded it, and `init` with `--rest-root none` writes nothing there either. The directory of an issue is that directory however its path is spelt: `--cwd`, or a folder above it, is compared with the place `R/.claude/worktrees/rest-<N>`, where `R` is the folder three levels above that folder, and that folder with the directory the run recorded for `N`, as folders (device and inode), so that a folder below the directory of an issue is in it, so that another letter case on a file system that does not tell letter case apart, or another path to the same folder, is the same directory and is refused the same way. For these checks a run is there as long as its state is there and can be used, however long ago it last wrote: it ends with its report, or when a new `start` replaces it (requirement "Start prints the list and resumes an unfinished run"). Its token SHALL hold for it, as it holds for the commands of `rest-queue.py` (one function of `reststate` decides that for both helpers), and a command without a token SHALL be refused in a directory it made, so that a run that has been idle for 24 hours does not have two writers. A token given for the directory of an issue whose run cannot be found there any more (it ended with its report, a new run replaced it, or its state cannot be read) is not the token of a run: the command SHALL refuse as for a token that is not the run's. Without a token the command is that of a run that names the issue (`/idd-all #N` in a directory a rest run left), and goes on.
 
-`reset --finish yes` SHALL also remove the gate's answer file of the issue, through the function the gate uses to remove it (#623), and clear the unattended marker of the directory, through the plugin's one implementation of the marker, while it holds both locks; with a token that is not the run's it removes and clears nothing.
+`reset` SHALL also remove the gate's answer file of the issue, through the function the gate uses to remove it (#623, #639), and `reset --finish yes` SHALL clear as well the unattended marker of the directory, through the plugin's one implementation of the marker, while it holds both locks; with a token that is not the run's either removes and clears nothing.
 
 `run` SHALL find a merge this run already made: when the result at `--cwd` was written by the same run (its `run_id`) and says `merged`, `run` SHALL keep it and answer merged without asking GitHub to merge again; when it says that a merge may have happened (`merge_attempted` true), `run` SHALL read that pull request, and answer merged when it is merged at the verified commit, or stop and keep the result when that cannot be read. When GitHub has the pull request merged at the verified commit but gives no merge commit yet, `run` SHALL read it again, as often and as long as it does after a merge it made, and only then stop, keep the result and say so. The result that `run` writes before it asks GitHub to merge SHALL hold what the result of a merge holds apart from the merge itself (the verify report, the base that was reviewed, CI, the in-scope LOW findings, the default branch and the proposed corrections), so that a merge found from it reports what a merge made without the interruption reports. A merge found this way whose result cannot be written is still answered merged, as a merge made in this call is. The close stage SHALL write each result in one step (a new file moved into place), so that no result is left half written. Only a result of another run, or one of this run that no merge was made for, is removed: a result that cannot be read is kept, and `run` stops without merging, since it may be the record of a merge. A command that cannot get the lock within the wait SHALL write nothing: `init` and `reset` exit with code 4, and `run` exits with code 3 without merging. The one exception is the result of a `run` that merged: it is written whatever the token is by then, because it records a merge made with the token of the run under its lock, and the confirmation of the close (`confirm-close`) reads it.
 
@@ -1125,11 +1141,11 @@ A session that was taken over writes nothing for the issue. `run` SHALL write no
 - `on`: the run of the issue at `C` names a rest root `R`, `C` is the place of `N` below `R`, and the run at `R` has review on and `N` in flight in `C`, bound to it.
 - `off`: the run of the issue at `C` names a rest root whose run has review off and `N` in flight in `C`, bound to it; or it names none, or there is no run of the issue at `C`, and no rest run has `N` in flight in `C` or at `C`.
 - `elsewhere`: the run of the issue at `C` names no rest root, or there is none, and a rest run has `N` in flight in a directory of its own, and `C` is in the working tree of that run or in the directory of one of its issues (as for `init` above). The pipeline of the issue then runs in the wrong place, or without its rest root.
-- `unreadable`: the run of the issue names a rest root whose run cannot be read, has ended, or does not have `N` in flight in `C`, bound to it, or `C` is not the place of `N` below it; or a state file of a rest run that was changed in the last 24 hours is not a usable state.
+- `unreadable`: the run of the issue names a rest root whose run cannot be read, has ended, or does not have `N` in flight in `C`, bound to it, or `C` is not the place of `N` below it; or the run of the issue names none, or there is none, and a state file of a rest run that was changed in the last 24 hours is not a usable state.
 
 `rest-review` reads and takes no token. `init` with `--rest-root none` SHALL refuse as said above whatever the review value, and its message SHALL name the directory the issue runs in. `unreadable` does not change what `init` does. `run` SHALL stop without merging for `elsewhere` and for `unreadable`, and its reason SHALL say which. Phase 5 of `idd-all` SHALL take the review of a rest run from that command and from nowhere else, and SHALL treat every word other than `off` as review: the close stage stops at verified for it, so the body of the pull request does not promise a merge.
 
-The 24 hours count from the last time the rest run wrote its state, which it does at every hand-out and record; a run that has written nothing for that long is over as far as this check goes, as it is for `start`. Whether a file at the place of a state can be read is decided in one place, for `rest-queue.py` and `close-stage.py` alike (`scripts/lib/reststate.py`): both open a state file through one function that does not follow a symbolic link, does not wait on a file that is not a regular file (a FIFO), accepts only a regular file and takes the age from the file itself; neither reads a state file or a state folder that is a symbolic link; and a file that `start` stops on is a file whose review flag the close stage does not take either, however its `review` entry reads. A state file that is a symbolic link counts as a file that cannot be used: one changed in the last 24 hours makes `start` stop and the close stage stay at verified, and an older one is replaced by a new run.
+How long ago the rest run last wrote its state SHALL NOT matter when the run of the issue names its rest root (#911): the run writes its state at a start, a hand-out, a record and a stop, so nothing writes it while one issue is in flight, and the run is there until its report ends it or a new `start` replaces it, as it is for the token. The 24 hours count only where no run of the issue names a rest root: there a run that has written nothing for that long is over as far as this check goes, as it is for `start`, so that a run nobody ended does not keep an issue a person names from running. Whether a file at the place of a state can be read is decided in one place, for `rest-queue.py` and `close-stage.py` alike (`scripts/lib/reststate.py`): both open a state file through one function that does not follow a symbolic link, does not wait on a file that is not a regular file (a FIFO), accepts only a regular file and takes the age from the file itself; neither reads a state file or a state folder that is a symbolic link; and a file that `start` stops on is a file whose review flag the close stage does not take either, however its `review` entry reads. A state file that is a symbolic link counts as a file that cannot be used: one changed in the last 24 hours makes `start` stop and the close stage stay at verified, and an older one is replaced by a new run.
 
 The result file of the close stage SHALL be in one of five states (closed list): none; unreadable (it may be the record of a merge); pending (a merge may have happened and is not confirmed: `merge_attempted` is true and the status is not `merged`; `run` prints and writes such a result with the status `merge-unconfirmed`); merged; other. One rule SHALL decide whether a result may be removed or replaced, for `init`, `reset` and `run` alike: a pending or unreadable result is kept. `run` SHALL settle a pending result of any run of the issue by reading its pull request: merged at the commit it names, with a merge commit, makes it merged (and this call answers it); not merged makes it removable; merged at another commit, unreadable, or merged without a merge commit after the reads a merge of its own makes, keeps it pending and stops with the status `merge-unconfirmed`. `run` SHALL read a result only when the run of the issue at `--cwd` is one of the repository and the issue it is given. A merge is closed by the session it was answered to first: `run` SHALL write, with a merged result, to whom it answered (the token, or none), and SHALL answer a later call from that result with `closes` true only for the same token (or no token, for a run that names the issue); a call with another token gets `closes` false, and `idd-all` then neither closes the issue nor deletes the branch with it. In rest mode it then runs `settle-merge` with the token of the run, which takes the close over when the earlier session has stopped and the issue is open; a run that names the issue says that the session the merge was answered to closes it. In a rest run, `reset` SHALL remove nothing when it cannot hold the lock of the issue as well as the lock of the run.
 
@@ -1316,7 +1332,9 @@ A merged answer of `run` SHALL say whose its close is, in `claim`: `mine` (this 
 | written by `start --review yes` and `next`, #5 in flight | recorded with `--rest-root T` | `on` |
 | written by `start --review no` and `next`, #5 in flight | recorded with `--rest-root T` | `off` |
 | written by `start --review no` and `next`, #5 in flight | none | `elsewhere` |
-| a usable state with review on and #5 in flight, last written 25 hours ago | recorded with `--rest-root T` | `unreadable` |
+| a usable state with review on and #5 in flight, last written 25 hours ago | recorded with `--rest-root T` | `on` |
+| a usable state with review off and #5 in flight, last written 25 hours ago | recorded with `--rest-root T` | `off` |
+| the same two states | none; asked at `T` | `off` |
 | written an hour ago, review `false`, #5 in flight, without its `version` | recorded with `--rest-root T` | `unreadable` |
 | the same without its `path` | recorded with `--rest-root T` | `unreadable` |
 | the same without its `default` | recorded with `--rest-root T` | `unreadable` |
@@ -1432,6 +1450,23 @@ A merged answer of `run` SHALL say whose its close is, in `claim`: `mine` (this 
 - **GIVEN** a run of an issue at `C` that no rest run made, whose record says to delete the branch, and the result of the row
 - **WHEN** `close-stage.py settle-merge` runs there without a token
 - **THEN** it answers as the row says, and no pull request is merged
+
+#### Scenario: an issue in flight for more than a day is still the run's
+
+- **WHEN** #7 is in flight in a rest run, `close-stage.py init --rest-root T` for #7 succeeded in its directory, and nothing has written the state of the rest run for more than 24 hours
+- **THEN** the close stage goes on as it does within the 24 hours: it reads the review flag of the run, and it merges only with the token of the run
+
+##### Example: the close stage of an issue in flight for 25 hours
+
+| the rest run, last written 25 hours ago | the token given to `run` | `close-stage.py run` for #7 |
+| --- | --- | --- |
+| review off | the run's | merges |
+| review on | the run's | exits 3, and its reason says that the rest run has `--review` |
+| review off | the token of a `start` before a `start --take-over` | exits 3, and its reason says that another session has taken the rest run over |
+
+- **GIVEN** a rest run at `T` in which #7 is in flight, an `init --rest-root T` for #7 that succeeded in its directory, and a pull request of #7 with a clean verify report and checks that pass; then the state of the rest run and the time of its file set to 25 hours ago, with what the row says
+- **WHEN** `close-stage.py run` runs for #7 in its directory
+- **THEN** it does what the row says
 
 
 <!-- @trace
@@ -1775,7 +1810,7 @@ A run is run by one session: the one that holds its token (requirement "Start pr
 
 - **GIVEN** a rest run at `T` that `start` began, printing `K`, in which `next` handed out #5, `close-stage.py init --rest-root T` for #5 with `K` succeeded in its directory, that directory's state folder holds a result, a gate answer and the unattended marker, and #5 has a clean verify report of the commit `gate` is given, by the account of the session, posted after that `init` (`gate` reads the reports since the run of the issue began); then what the first column says
 - **WHEN** each command runs with `K`, each from that same state, except that for `run` the result records a merge of pull request 9 that was not confirmed and GitHub reports that pull request merged: `next`, `where`, `record --issue 5`, `stop` and `report` of `rest-queue.py` at `T`, `here` in the directory of #5, and `init --rest-root T`, `reset --finish yes`, `gate --write-answer yes`, `run` and `place` of `close-stage.py` in the directory of #5
-- **THEN** a refused command exits with a code other than 0 and changes nothing: the bytes of the run state at `T` and of every file in the state folder of the directory of #5 are those before it; a command that goes on is not refused for its token (it does not say that the token is not the run's, that no token was given, or that the run of the directory cannot be found) and does its work (#670): `next`, `where`, `stop`, `here`, `place` and `reset` exit 0, `reset` removing the result of #5; `init` exits 0, except in the last row, where the review flag of a run quiet for 24 hours is not read: there `init` exits with a code other than 0 and 4, writes nothing and says that the run does not have #5 in flight; `record` exits 0 and records #5 as stopped; `report` exits 0 and removes the run state at `T`; `gate` exits 0, judges the report clean and records one round in the run of #5, of the commit it was given and of that report; and `run` exits 0, asks GitHub for pull request 9 and records the merge as `merged`, of pull request 9 at the verified commit, with the merge commit GitHub reports
+- **THEN** a refused command exits with a code other than 0 and changes nothing: the bytes of the run state at `T` and of every file in the state folder of the directory of #5 are those before it; a command that goes on is not refused for its token (it does not say that the token is not the run's, that no token was given, or that the run of the directory cannot be found) and does its work (#670): `next`, `where`, `stop`, `here`, `place` and `reset` exit 0, `reset` removing the result of #5; `init` exits 0; `record` exits 0 and records #5 as stopped; `report` exits 0 and removes the run state at `T`; `gate` exits 0, judges the report clean and records one round in the run of #5, of the commit it was given and of that report; and `run` exits 0, asks GitHub for pull request 9 and records the merge as `merged`, of pull request 9 at the verified commit, with the merge commit GitHub reports
 
 ##### Example: a run that names the issue goes on in a directory a run left
 
@@ -1941,7 +1976,7 @@ The first row of this table that holds SHALL decide; it is closed, and a check o
 
 A refused command writes nothing: `init` and `reset` exit with code 4, `gate` records no round and writes no answer, `next` answers stop, `run` stops without merging (code 3), and `place` exits with code 4. A clone moved or copied elsewhere keeps its mark, so it is still its run's, and is refused by row 5; another clone put at the place is the place's attempt, and is refused by row 5 too; a command for another issue inside the directory of an issue is refused by row 6, and so is one that does not know its issue yet (a run that names no issue).
 
-The mark and the place are each a source of these facts. When a folder has both, each SHALL be decided by the table on its own (the run its mark names, and the run that has its place), and the command SHALL go on only when both let it: a clone of another run put at the place of a live run is refused by the place, whatever its mark says. The folder is that hand-out (fact 5) only when it is also the folder `next` made, by its device and inode as `next` recorded them when it made it: a copy of the clone, `.git` and mark included, put back at its place, is another folder. `close-stage.py push` is one of the writers (requirement "idd-all runs rest mode as a loop over the single-issue pipeline").
+The mark and the place are each a source of these facts. When a folder has both, each SHALL be decided by the table on its own (the run its mark names, and the run that has its place), and the command SHALL go on only when both let it: a clone of another run put at the place of a live run is refused by the place, whatever its mark says. The folder is that hand-out (fact 5) only when it is also the folder `next` made, by its device and inode as `next` recorded them when it made it: a copy of the clone, `.git` and mark included, put back at its place, is another folder. The device number of a volume can change when the volume is mounted again, as after a restart (#933), while the folder keeps its inode. A folder at the place with the recorded inode and another device number SHALL therefore count as the folder `next` made when it is on the same volume as the working tree `R` of the run, by the device numbers both have now, and SHALL NOT when it is on another volume: an inode says nothing there. One function SHALL decide this from the state as every version has written it (device and inode, nothing more), here and for a `next` that takes up the folder an earlier `next` moved to its place. Everything else that is asked of the folder stays: the mark, the URLs of its origin, its git directory. `close-stage.py push` is one of the writers (requirement "idd-all runs rest mode as a loop over the single-issue pipeline").
 
 When the state of the run that a source names is there but cannot be used (not a state the helper can read, or reached through a symbolic link), or its place cannot be looked at (a folder of its path cannot be searched by this account, a file is where a folder of it should be, or another error than that nothing is there, #669), whose directory it is cannot be read, and the command SHALL NOT write, with a token or without one; only a run whose state is known not to be there (its report deleted it) has ended. The refusal for a place that cannot be looked at SHALL say so, and SHALL NOT advise deleting the state. When git, asked at `--cwd`, finds a repository whose top is not the folder the mark or the place names (a repository inside the directory of an issue, such as a clone a test made there), the command SHALL NOT write: that repository is not the directory.
 
@@ -2002,6 +2037,29 @@ When the state of the run that a source names is there but cannot be used (not a
 | a clone of the repository made at `D/fixture` with a branch `idd/5-x` | `push --cwd D/fixture --branch idd/5-x` with `K` | exits 4, and origin does not have the branch |
 
 - **GIVEN** a rest run at `T` with candidates #5 and #9 in which `next` handed out #5 to the session that holds `K` and `init` for #5 was done in its directory `D`, and then what the first column says
+- **WHEN** the command of the row runs
+- **THEN** it does what the row says
+
+#### Scenario: The computer is restarted while an issue is in flight
+
+- **WHEN** the volume that holds `T` has another device number than when `next` handed out #5, and nobody touched the directory of #5
+- **THEN** `where` prints that directory, `here` exits 0 there, and the close stage writes there with the token of the run
+
+##### Example: the volume has another device number
+
+| what is at the place of the directory of #5 | the command | it |
+| --- | --- | --- |
+| the folder `next` made | `where` with `K` | exits 0 and prints the directory |
+| the folder `next` made | `here --issue 5` with `K` | exits 0 |
+| the folder `next` made | `init --rest-root T` with `K` | exits 0 |
+| the folder `next` made | `place --issue 5` without a token | exits 4 |
+| the folder `next` made, moved there by a `next` that was ended before it said so | `next` with `K` | hands out #5 in that folder |
+| a copy of it, `.git` and mark included | `where` and `here --issue 5` with `K` | exit 1; `where` says that it is not the folder the run recorded |
+| a copy of it, `.git` and mark included | `reset --finish yes` with `K` | exits 4 and removes nothing |
+| another clone of the same origin | `where` with `K` | exits 1 |
+| a folder of another volume that has the recorded inode, the mark and the origin | the function that decides | says that it is not the folder |
+
+- **GIVEN** a rest run at `T` with candidates #5 and #9 in which `next` handed out #5 to the session that holds `K`; then a device number in the state of the run that is not the one of the volume, and what the first column says
 - **WHEN** the command of the row runs
 - **THEN** it does what the row says
 
@@ -2132,7 +2190,7 @@ tests:
 
 An old issue may be solved by another change, name a file or a behaviour that is gone, or be replaced by a later decision; no label and no Complexity says so. `idd-diagnose` SHALL judge, before it writes its report, whether the premise of the issue still holds, from what it looks up (what the body names is still there, the behaviour it describes is still that of the code, no later comment, issue or merged pull request replaced it), and SHALL write it into the Diagnosis as a section `### Premise` whose first line is `- **Premise**: <score> — <reason>`. The score is an integer from 1 (it certainly holds) to 6 (it certainly does not), without a midpoint, with an example for each score in the skill: 1 to 3 say that the premise holds, 4 that it cannot be confirmed, 5 and 6 that it probably or certainly no longer holds. The reason names the evidence. The age of an issue alone is not evidence. An issue of type `meeting` gets no such section. The judgment is the model's; `idd-diagnose` neither stops nor closes an issue because of it.
 
-One function of `scripts/lib/intent.py` SHALL read the score, from the newest trusted Diagnosis only. A Diagnosis without exactly one such section outside a code fence, or whose first line with text is not of that form (a code block before the line, or the line indented as code, is not), gives no score, and no score is not read as "it holds". A rest run does not implement an issue without a score of 1 to 3 (requirement "An issue is looked at again between its diagnosis and its implementation"). Before it merges an issue of a rest run, `close-stage.py run` SHALL look at the score again, by the same function, from the comments it reads after the wait for CI, and SHALL stop at verified without merging unless it is 1 to 3: the skill is what runs `recheck`, and the merge is the step that is not taken back. A run that names its issue goes on, and is merged, whatever the score is: a person named the issue.
+One function of `scripts/lib/intent.py` SHALL read the score, from the newest trusted Diagnosis only. A Diagnosis without exactly one such section outside a code fence, or whose first line with text is not of that form (a code block before the line, or the line indented as code, is not), gives no score, and no score is not read as "it holds". An HTML comment that begins its line, from that line to the line that ends it or to the end of the text, SHALL NOT be read, since GitHub does not draw it (#761): a section in it is none, and one between the heading and the line of the score does not stand before that line. A rest run does not implement an issue without a score of 1 to 3 (requirement "An issue is looked at again between its diagnosis and its implementation"). Before it merges an issue of a rest run, `close-stage.py run` SHALL look at the score again, by the same function, from the comments it reads after the wait for CI, and SHALL stop at verified without merging unless it is 1 to 3: the skill is what runs `recheck`, and the merge is the step that is not taken back. A run that names its issue goes on, and is merged, whatever the score is: a person named the issue.
 
 #### Scenario: the premise of an old issue is gone
 
@@ -2151,6 +2209,7 @@ One function of `scripts/lib/intent.py` SHALL read the score, from the newest tr
 | score 6 | exits 1, and its line gives the score and the reason |
 | there is none | exits 1, and its line says that the Diagnosis does not say |
 | it has no `### Premise` | exits 1, and its line says that the Diagnosis does not say |
+| it has a `### Premise` with score 1 only inside an HTML comment | exits 1, and its line says that the Diagnosis does not say |
 
 - **GIVEN** a rest run at `T` with #5 in flight, whose body shows no open clarity row, and the Diagnosis of the row by an account with write access
 - **WHEN** `recheck` runs for #5
@@ -2405,3 +2464,196 @@ code:
 tests:
   - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
 -->
+
+---
+### Requirement: Open pull requests are handled before the issues
+
+A rest run SHALL handle the open pull requests of the repository before it begins an issue that has none (#940). It SHALL NOT have a merge of its own: `next` hands a pull request it may take over out as the one issue that pull request declares, in a directory of its own like every other issue, with `pr` (its number) and `resume_branch` (its branch) beside `next`, also when that issue is in flight. `idd-all` then runs the pipeline of that issue on that branch from the verify step: it brings the branch up to the default branch, verifies, fixes findings on the branch and verifies again within the limits of any run, pushes the branch and refreshes the text of the pull request, and the close stage merges it, with every guardrail it has for any other issue and the ones below, or stops. `idd-all` SHALL NOT diagnose or implement such an issue; before the verify step it SHALL run `rest-queue.py recheck` for it, as before the implementation of any other issue.
+
+Which pull requests a run takes over SHALL be decided by `rest-queue.py`, in ascending order of their numbers. It takes one over only when all of these hold; the list is closed:
+
+1. The run is on the PR path. The branch of the pull request is in this repository, its base is the default branch, and no other open pull request from this repository has that branch as its base.
+2. It is not a draft, and the account that runs the session opened it. A pull request of any other account is for a person, also when that account can write: the close stage does not merge it. No account and no team is asked for a review, nobody but this account is assigned, and it has no label, whoever set it.
+3. Neither its title nor its text leaves the merge to a person (the next two paragraphs).
+4. Its text declares exactly one issue (the declared layer of `scripts/lib/issuerefs.py`), no line of it declares one with a closing keyword, and its branch is that issue's own: `idd/<N>`, or `idd/<N>-` followed by letters, digits, `.`, `_` and `-`.
+5. That issue is open and its class is `candidate` or `verified`: an issue with a pull request that was not merged stands at verified for that reason.
+6. The checks of the close stage of who touched the pull request, of the authors of the issue, of the confirmed intent and of the premise (`scripts/lib/intent.py`) pass now, in the same functions: no person reviewed the pull request, commented on it or changed it. A review by a bot that asks for changes, and was not dismissed, holds it back too; every other review or comment of a bot does not.
+7. Nobody said or changed anything about the issue that the pull request may not know: since the pull request was opened, or since the newest trusted Diagnosis when that is older, no other account but a bot commented on it, edited a comment or the text, or changed its title, its labels or its state, and no comment of another account was deleted; and this account posted or edited no comment on it other than those the pipeline posts by itself (a Diagnosis, an Implementation Plan or Implementation Complete, a verify report or the pointer to one, a CI gate record, the dashboard, the follow-up table). A comment of `idd-comment`, and one that opens with a heading that begins with `## Diagnosis`, counts only from the opening of the pull request on. A person may use the same account; a comment of theirs in the form of one of the pipeline's, and their edit of the text of the issue or of the pull request, cannot be told from the skills' own.
+8. GitHub says of every commit it would bring in that this account is its author, and its committer or GitHub itself (`web-flow`). A commit GitHub names no account for is another person's.
+9. Nothing that can be seen now would stop the close stage later: every commit names the issue or brings nothing of its own, none has a close keyword next to an issue reference, `.github/workflows` and `.github/actions` are not changed, no workflow publishes on a push to the default branch, that branch has no merge queue, and `pr-check` does not ask a person (a CODEOWNERS file, an account mentioned in the title or the text, a close keyword there). The functions are those of `close-stage.py`.
+10. GitHub says that it can be merged without a conflict, asked again a few times while GitHub has not worked it out.
+11. The existing-work check answers `resume` for the issue and finds no other pull request and no other branch. It is asked to read up to 1000 pull requests of each of its two lists; when a list is longer and the rest of it could hold work on the issue, the pull request is left for a person with that reason.
+12. Its branch on `origin` is at the commit the list named.
+13. In the repository at `--cwd` nothing says that someone works on the issue: no working tree has a branch of the issue checked out; no local branch of the issue, and no commit of it on another local `idd/` branch, holds a commit that the pull request does not have; nothing is at the place of the directory of the issue, or of a clone `idd-implement` made for it; and no record of an `/idd-all` run of the issue is there that is less than 24 hours old and has no result. A run on another machine is not seen; there the merge at the verified commit only, and a push that never overwrites a commit, protect its work.
+14. No record says that its head commit failed its CI: such a commit is run again only when a person asks for it (#517), and nobody asked here. The records are: in the state folder of each working tree of the repository at `--cwd`, the failures in the run state of the issue, its result when it names this commit as one that failed (`ci_failed_commit`) or names none and says that a person has to ask (`rerun` is `person`), and what the CI gate stored for this commit; and the newest trusted comment on the issue that opens with `## Local CI:` and names this commit, when it says anything but `pass`. A record that is there and cannot be read holds the pull request back.
+
+The title of a pull request leaves the merge to a person when it holds `WIP`, `DNM`, `do not merge` or `don't merge` as words of their own, or `Draft` or `Hold` as a tag: in brackets, or at the beginning with a colon after it (or alone). Letter case, full-width punctuation and the form of the apostrophe do not count. The list is closed (`scripts/lib/openpr.py`).
+
+The text of a pull request leaves the merge to a person when it holds one of these, without regard to letter case and line breaks: `this run carries --review`, `a Claude Code cloud session: it never merges`, `will not merge this PR`, `a person decides`, `ready to merge`; or a line that begins with `Verify gate` and says neither that `/idd-all` merges the pull request next nor that a later rest run may fix the findings on this branch and merge it. The list is closed (`scripts/lib/openpr.py`). It covers what `idd-all` writes now, what its earlier versions wrote, and what `idd-implement` and `idd-all-chain` write; a text of an earlier version that a run with `--review` could have written is left for a person as well. `idd-all` SHALL write the sentence about a later rest run only when the gate says `not_clean`, the run has no stop mode and no `--review` and is not in a cloud session, and the report has no finding that waits for a decision, no Rejected finding, no serious Follow-up and no process gap. It SHALL write the words about `--review` or the cloud session into every pull request of such a run, whatever the verify gate said. A person who asks for a wait in other words is not understood: a draft, a label or a comment on the pull request holds it back.
+
+Rule 1 as to the branch and the base, rules 2, 3, 7, 8 and 14, rule 6 as to who touched the pull request, and the answer of `pr-check` SHALL hold again when the close stage begins and right before the merge, with the same functions and counted from the same time, which the run state keeps with the issue; a pull request that `pr-check` asked about is not merged. For rule 14 the close stage reads the state folder of its own directory and that of the working tree the run was started in, and the result an earlier close stage of the run left: a failure of this very run counts, and the result keeps naming the commit whatever a later call stops on. The run SHALL go on only with the pull request that was handed out. `close-stage.py push` SHALL push only while that pull request is open, rule 1 as to the branch and the base, rules 2, 3 and 7 and rule 6 as to who touched the pull request hold, and its branch is on `origin` at a commit that is part of what is pushed, and SHALL have git hold the push to that commit (a lease; since the commit is part of what is pushed, nothing is overwritten); `close-stage.py run` SHALL merge only when it is the one open pull request from its branch. Neither SHALL open a pull request for such an issue or make its branch again: the issue stops with the reason.
+
+`next` SHALL write every other open pull request into the run state with the reason a person is needed as soon as it is known, print it on standard error, and go on: it does not stop the run, and its issue is recorded as existing work when its turn comes. A later `next` of the run SHALL NOT judge such a pull request again and SHALL make no read for it, unless the list of the open pull requests says that it has another head commit or was updated since; `start` names it with that reason. A pull request that this run took over is not taken over again. When none is left to take over, this part of the run is over for good: a pull request opened later is not looked at, and the first other issue is handed out in a clone of the default branch as `origin` has it then, with every pull request merged before.
+
+The list of the open pull requests SHALL be read page by page to its end. When it, or an answer that decides about one of them, cannot be read, `start` SHALL begin no run and `next` SHALL hand out nothing and record nothing but the pull requests it had left for a person before that read, each with code 3: what could not be read is never taken for no pull request, nor for a reason to leave one. A read that failed inside the existing-work check is such an answer; the limits the check names in `limits` are not.
+
+`start` SHALL print, before any issue is handed out, how many pull requests are open that this run has not had yet, which of them it takes over unless a check at its turn finds a reason not to, and each other one with its reason.
+
+A run whose state does not say anything about the open pull requests was begun by an earlier version of this helper. It SHALL go on with the issues as it began, and `start` SHALL say so when it resumes it; the version of the state is the same.
+
+In rest mode the text of a pull request that is open already SHALL be kept when `idd-all` refreshes it: only the section `idd-all` writes itself, between the lines `<!-- idd-all:rest-verify -->` and `<!-- /idd-all:rest-verify -->`, is replaced, in its place. When there is no such pair of lines, the whole text SHALL be kept and the section added after it.
+
+#### Scenario: the pull requests come before the issues
+
+- **WHEN** a repository has a pull request the run may take over and an issue without one
+- **THEN** the issue of the pull request is handed out first, and the other issue only after it was recorded
+
+##### Example: two pull requests and one issue
+
+- **GIVEN** #5 with the pull request #77 from `idd/5-x`, #7 with the draft #80 from `idd/7-y`, and #9 without a pull request
+- **WHEN** `start` and `next` are called, #5 is recorded after its pull request was merged, and `next` is called again
+- **THEN** `start` names #77 as one it takes over and #80 as a draft left for a person; the first `next` prints #5 with `pr` 77 and `resume_branch` `idd/5-x`; the second prints #9 without `pr`, in a directory whose default branch holds what #77 changed; and #7 is recorded as existing work
+
+#### Scenario: a pull request a person has to look at
+
+- **WHEN** something of the closed list does not hold for a pull request
+- **THEN** it is not taken over, its reason is kept for the report, and the run goes on
+
+##### Example: what holds a pull request back
+
+| The pull request #77 of #5 | `next` | The reason |
+| --- | --- | --- |
+| nothing against it; or #5 is `verified` | takes it over | |
+| its branch is in a fork | goes on with the issues | a fork |
+| its base is `idd/3-y`, or #78 has `idd/5-x` as its base | goes on with the issues | stacked |
+| a draft; opened by `alice`; by an account GitHub does not name | goes on with the issues | a draft; who opened it |
+| a review is asked of `alice` or of a team; `alice` is assigned; it has a label | goes on with the issues | whose review; who is assigned; the label |
+| only this account is assigned | takes it over | |
+| its text holds the words of a run with `--review`, or of a cloud session | goes on with the issues | a person looks first |
+| its text says that a person decides, also over two lines; that it is ready to merge; something new about the verify gate | goes on with the issues | what the text says |
+| its text says that `/idd-all` merges it next, or that a later rest run may go on with it | takes it over | |
+| its text has `Refs #5, #9`; no `Refs` line; `Closes #5` | goes on with the issues | how many issues it declares; the closing keyword |
+| its branch is `batch/x` | goes on with the issues | not a branch of #5 |
+| #5 is closed, has an open question, is a meeting, a tracker, or holds a comment by an outsider | goes on with the issues | the class of #5 |
+| it conflicts; GitHub does not say whether it does | goes on with the issues | the conflict; that GitHub did not say |
+| it has a review or an edit by `alice`; a review by a bot that asks for changes | goes on with the issues | who touched it |
+| a bot commented on it, or reviewed it and asks for no changes, or for changes in a review that was dismissed | takes it over | |
+| its title says `WIP: …`, `[WIP] …`, `… (wip)`, `Draft: …`, `do not merge`, `Don’t merge: …`, `DNM …`, `hold: …` or `… [hold] …` | goes on with the issues | what the title says |
+| its title is `Hold the lock while a draft is swiped` | takes it over | |
+| the newest CI record on #5 for its head commit says `fail`, `timeout` or `error` | goes on with the issues | that this commit failed CI before |
+| that record says `pass`, also after one that says `fail`; or it is about another commit | takes it over | |
+| a run state, a result or a record of the CI gate in a working tree here says that its head commit failed; the record of the gate cannot be read | goes on with the issues | the same; that it cannot be read |
+| such a record is about another commit, or the result only says that checks were still running | takes it over | |
+| `bob` commented on #5 after the pull request was opened, or between the Diagnosis and that; edited an older comment or the Diagnosis; `alice` edited the text of #5 or set a label | goes on with the issues | who did what |
+| `bob` commented on #5 before the Diagnosis; a bot commented | takes it over | |
+| this account posted or edited a remark on #5, or a Decision after the pull request was opened | goes on with the issues | that a person may have written it |
+| this account posted a verify report, a pointer to one, a plan, an Implementation Complete, a CI record, the dashboard or the follow-up table; or a Decision before the pull request was opened | takes it over | |
+| a commit whose author or committer is `alice`, or for which GitHub names no account, or which it does not list | goes on with the issues | the commit and the account |
+| a commit made on the web site | takes it over | |
+| a commit that does not name #5; one with a close keyword; a changed workflow | goes on with the issues | the commit; the file |
+| a merge of the default branch among its commits | takes it over | |
+| the default branch has a workflow that publishes on push, a CODEOWNERS file or a merge queue; the text mentions `@alice` or closes #9 | goes on with the issues | each of these |
+| its branch got a commit or was deleted after the list was read; it was closed | goes on with the issues | that it moved; that it is not open |
+| 150 merged pull requests newer than #5 | takes it over | |
+| 1000 merged pull requests newer than #5 | goes on with the issues | the limit |
+| #5 has no Diagnosis, one without a premise, or one whose premise is gone | goes on with the issues | the intent; the premise |
+| #78 declares #5 too, or `idd/5-second` is on `origin` | goes on with the issues | the other work |
+| a working tree has `idd/5-x` checked out; a local branch has a commit it does not have; a directory, a clone or a recent record of #5 is there | goes on with the issues | the sign |
+| a local `idd/5-x` at the same commit; a record of a run that has a result | takes it over | |
+
+- **GIVEN** a run on the PR path with #5, #9 and the pull request #77 from `idd/5-x` for #5, as the row says
+- **WHEN** `next` is called
+- **THEN** it does what the row says, and when it goes on, no directory was made for #5
+
+#### Scenario: a pull request that was left is not judged again
+
+- **WHEN** `next` left a pull request for a person and is called again
+- **THEN** it reads nothing about that pull request, unless the list says that it changed
+
+##### Example: three calls of next
+
+- **GIVEN** #71 for #7 with a label, and #77 for #5
+- **WHEN** `next` is called while the people of #77 cannot be read; the label is taken away, which the list does not show here; and `next` is called again
+- **THEN** the first call exits with code 3 and the state holds #71 with its reason; the second takes #77 over and makes no read for #71; `start --take-over` and `report` name #71 as left for a person; and after #5 was recorded, `next` goes on with #9, or takes #71 over when the list says that it was updated or has another head commit
+
+#### Scenario: a list that cannot be read is not an empty one
+
+- **WHEN** the open pull requests, or an answer about one of them, cannot be read
+- **THEN** no issue is handed out
+
+##### Example: the read that fails
+
+- **GIVEN** a pull request the run would take over
+- **WHEN** the list fails at `start`; or, at `next`, the list fails, its third page fails, it lacks a field or announces a page without a cursor, or the people of the pull request, the pull request itself, its commits, its issue or the events of that cannot be read, or the existing-work check cannot read the open or the merged pull requests or the branches of `origin`
+- **THEN** `start` begins no run, and `next` exits with code 3, prints no issue and records none; once everything can be read, the same `next` takes the pull request over
+
+#### Scenario: a run that began before is finished as it began
+
+- **WHEN** a run state written by the version before this requirement is there
+- **THEN** its run goes on with the issues
+
+##### Example: a state without the pull requests
+
+- **GIVEN** such a state, #5 with a pull request the run could take over, and #9
+- **WHEN** `next`, `start --take-over` and `report` are called
+- **THEN** `next` hands out #9 and records #5 as existing work, `start` says that the run goes on with the issues, and the report has no part about pull requests
+
+#### Scenario: the report names pull requests and issues apart
+
+- **WHEN** a run that took a pull request over ends
+- **THEN** its report has the pull requests in a part of their own
+
+##### Example: a merged pull request, one left and one issue
+
+- **GIVEN** the run of the example "two pull requests and one issue", with #9 stopped
+- **WHEN** `report` is called
+- **THEN** it says that one open pull request was taken over and two issues were attempted, names #77 with its issue, closed, and its directory, names #80 with its reason, and lists #7 and #9 as stopped and no issue as closed
+
+#### Scenario: the text of a pull request says when it waits for a person
+
+- **WHEN** a run with `--review`, or in a cloud session, opens or refreshes a pull request
+- **THEN** a later rest run leaves it for a person
+
+##### Example: every text Phase 5 can write
+
+- **GIVEN** the step of Phase 5 that writes the line about the verify gate, and the lines of its earlier versions, of `idd-implement` and of `idd-all-chain`
+- **WHEN** the step runs for each state of the gate, the stop mode, the review flag and the cloud session, and the rule reads each line in a pull request
+- **THEN** only the lines that say the pull request is merged next, and the one for findings that are left to fix, are read as not waiting; every line of a run with `--review`, with a review flag that cannot be read or in a cloud session, and every line that says a person decides or that it is ready to merge, is read as waiting
+
+#### Scenario: a pull request is never made again
+
+- **WHEN** a person closed the pull request, deleted its branch, or did something else that rule 2, 3, 6, 7 or 8 names, after the issue was handed out
+- **THEN** nothing is pushed or merged, no pull request is opened and no branch is made, and the issue stops with the reason
+
+##### Example: what a person did before the push
+
+- **GIVEN** #5 handed out for #77 from `idd/5-x`, with a fix in its directory
+- **WHEN** #77 is closed, another one from its branch has another number, its branch is deleted before or during the push or got a commit, it got a label, became a draft, changed its base or got a title with `[WIP]`, `alice` or a bot asked for changes, somebody commented on it or on #5, this account wrote a remark on #5, it or the people who touched it cannot be read, or another branch of #5 is given; and `close-stage.py push` runs
+- **THEN** it exits with 3 and the reason, `origin` has no new or changed branch, and no pull request is opened or edited; with none of these, or with another review by a bot or a verify report, the fix is pushed to `idd/5-x` and #77 gets the new text
+
+##### Example: what a person did before the merge
+
+- **GIVEN** #7 handed out for the pull request #9 that was opened two days ago, with a clean verify report
+- **WHEN** a teammate commented an hour before the run began, this account wrote a remark, #9 was closed or replaced, has a label (set before the stage, or during the CI wait), a requested review, a review by a bot that asks for changes, a title or a text that leaves it to a person or a commit by `alice` or by nobody GitHub knows, the default branch has a CODEOWNERS file, `pr-check` asked a person, or a record says that its head commit failed CI (on the issue, also during the CI wait; in the working tree of the run; by an earlier close stage of this run, also when a call in between stopped on something else); and `close-stage.py run` runs
+- **THEN** it stops with that reason, merges nothing and does not run a failed check again; with none of these, with any other review by a bot, or with a comment from before the Diagnosis, it merges #9; and an issue the run did itself is merged although a teammate commented on it before the run
+
+#### Scenario: the text of an open pull request is kept
+
+- **WHEN** a rest run refreshes a pull request that is open already
+- **THEN** only the section it writes itself changes, and what a person wrote before or after it stays
+
+##### Example: a second round over the same text
+
+- **GIVEN** a pull request with a text of its own, with shell characters and carriage returns
+- **WHEN** the step that writes the text runs twice with two results
+- **THEN** the text is followed by one section with the second result; a note a person added below it stays below it; and when the end line of the section is gone, everything stays and the new section comes after it
+
+#### Scenario: the skill goes on at the verify step
+
+- **WHEN** `next` prints `pr` and `resume_branch`
+- **THEN** `idd-all` goes on on that branch from the verify step
+
+##### Example: the text of the skill
+
+- **WHEN** the rest section of the skill is read
+- **THEN** it sets `RESUME_BRANCH` from `resume_branch`, runs `recheck`, leaves out the diagnosis and the implementation, fixes findings on that branch, and names the close stage as the one that merges

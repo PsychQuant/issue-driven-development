@@ -76,7 +76,7 @@ A single config can list multiple candidate repos. When `ask_each_time: true`, t
 
 **Behavior**:
 - If `candidates` exists AND `ask_each_time: true`, use AskUserQuestion to let user pick
-- Each candidate inherits unset fields (`github_owner`, `attachments_release`) from the top-level config if not provided
+- Each candidate inherits unset fields (`github_owner`, `attachments_release`, `attachments_mode`) from the top-level config if not provided
 - The chosen candidate's fields are used for that invocation only — config is NOT modified
 
 If `ask_each_time` is `false` or missing, the top-level `github_repo` wins by default. Candidates are ignored unless the user supplies `--target` matching a candidate label or repo.
@@ -396,6 +396,7 @@ If a group's `when` matches AND a candidate's `when` matches, **groups take prec
   "github_repo": "owner/repo",                  // REQUIRED. Default target (fallback when no predicate matches).
   "github_owner": "owner",                      // OPTIONAL. Derived from github_repo if missing.
   "attachments_release": "attachments",         // OPTIONAL. Default "attachments".
+  "attachments_mode": "release",                // OPTIONAL. "release" (default) or "local": keep attachments on this machine (#420).
   "tracking_upstream": "upstream/repo",         // OPTIONAL. Set when fork-aware detection chose Both mode.
 
   "candidates": [                                // OPTIONAL. Multi-target list.
@@ -404,6 +405,7 @@ If a group's `when` matches AND a candidate's `when` matches, **groups take prec
       "github_repo": "owner/repo",
       "github_owner": "owner",                   // Optional, derives from github_repo
       "attachments_release": "attachments",      // Optional, defaults to top-level
+      "attachments_mode": "release",             // Optional, defaults to top-level (#420)
       "when": {                                  // OPTIONAL (Phase 2A). Predicates for auto-selection.
         "path_contains": "creative/music"
         // or "path_matches", "git_remote_matches", "title_matches",
@@ -445,6 +447,19 @@ If a group's `when` matches AND a candidate's `when` matches, **groups take prec
 
 **Backward compatibility**: configs without `candidates` / `groups` / `ask_each_time` / `pr_policy` / `collaborators` work exactly as before — they're plain single-target configs. All new fields are additive.
 
+### `attachments_mode` field (#420)
+
+What `idd-issue`, `idd-comment` and `idd-implement` (figures) do with the files they attach. Read by `scripts/attach-upload.py` itself, from the configuration in effect in the target clone; no skill passes it on.
+
+| Value | Behavior |
+|-------|----------|
+| `release` (default) | Uploaded to the `attachments_release` release, with the questions for a public repository and for a release that is missing. |
+| `local` | Nothing is uploaded. The files are copied to `.claude/.idd/attachments/issue-<N>/`, git ignores them and tracks `_manifest.json` only, and the issue gets a table with path and SHA-256. |
+
+`--no-upload` on `/idd-issue` and `/idd-comment` does the same for one run; no flag turns `local` back into an upload. Any other value stops the script before it does anything, and so does a setting nothing reads, because it must not end as an upload: a misspelt key (`attachment_mode`, `attachments-mode`, `attachmentsMode`, `no_upload` and the like), the key anywhere but at the top or in an entry of `candidates`, and the key in a file that ranks below the one in effect (`issue-driven-dev.local.json`, `.local.md`) while the top of that one does not have it.
+
+The setting is the one of the clone the skill runs for (`--cwd`). When that folder is no clone of the issue's repository and its configuration does not name that repository (`github_repo` or `tracking_upstream`, wherever in the file), it is not known what that repository wants: nothing is uploaded until the user says so (`--check` answers `ask`, `mode-unknown`). A public repository does not switch to `local` by itself. Rules and limits: [`rules/process-attachments.md`](../rules/process-attachments.md)〈只存本機的附件〉.
+
 ### `pr_policy` field
 
 Controls whether `idd-implement` opens a PR or commits directly.
@@ -469,7 +484,7 @@ Which check decides that a commit passes CI. Read only from the repository's own
 
 | Field | Default | Meaning |
 |-------|---------|---------|
-| `mode` | `local` | `local` runs `command` on this machine; `remote` runs nothing and the caller follows remote CI. Applies to every repo |
+| `mode` | `local` | `local` runs `command` on this machine; `remote` runs nothing and the caller follows remote CI. Applies to every repo. In `remote` mode a `command` is used for one thing: the close stage of `idd-all` runs it when GitHub never started the remote checks that did not pass (#888) |
 | `command` | (none) | Shell command, run from a clean checkout of the commit. Not set → exit 3: attended runs ask, unattended runs stop |
 | `timeout_seconds` | `3600` | Positive integer. Exceeding it counts as failure |
 | `remote_wait_seconds` | `3600` | Whole number from 1 to 86400. In `remote` mode, how long the close stage of `idd-all` waits for the pull request's remote checks (#811). Raise it for a repository whose checks take longer, such as a CodeQL analysis of Swift |
@@ -486,13 +501,15 @@ Which check decides that a commit passes CI. Read only from the repository's own
 
 **Submodules (#655).** When the commit being checked has a `.gitmodules`, the gate runs `git submodule update --init --recursive` in its temporary checkout before the command, so a `ci.command` does not need to do it. This can use the network; the URLs are the ones in the clone's git config, or in the commit's `.gitmodules` for a submodule the clone never initialized. A top-level submodule that your clone already has initialized is cloned there with the clone's copy (`.git/modules/<name>`) as a reference, so its objects are not fetched again (#820); the URL is still contacted, and a commit the URL does not offer fails as it would without the reference. A failure of this step is exit 4 (the environment), not exit 1. The step writes `submodule.<name>.*` entries into the git config the temporary checkout shares with your clone; the gate puts every such entry back to what it was when the run ends, also when the run fails, times out or is stopped by SIGTERM or SIGHUP (#827). A gate ended by `kill -9` cannot. After the step the gate confirms that every submodule the commit records, at any depth, is checked out at the recorded commit: `git submodule update` exits 0 and leaves out one whose update mode is `none` or that is not active. One that is missing is exit 4, with the path and the reason, and the command does not run; so is a gitlink in a commit without a `.gitmodules`. List a submodule in `ci.optional_submodules` when the check does not need it (#826).
 
-Exit codes of `idd-ci-gate.sh run --commit <sha> [--cwd <clone>]`: `0` pass, `1` fail, `2` timeout, `3` not-configured, `4` error (never counts as passing), `10` remote.
+Exit codes of `idd-ci-gate.sh run --commit <sha> [--cwd <clone>] [--mode local]`: `0` pass, `1` fail, `2` timeout, `3` not-configured, `4` error (never counts as passing), `10` remote. With `--mode local` (the only value it takes; `status` takes it too) `ci.command` decides although `ci.mode` is `remote`, so `10` is not returned; every check of the configuration holds as before (#888).
 
-Stdout of a run: `PGID=<id>` when the command starts (the process group it runs in, also written to a `pgid` file beside the log; #541), then `RECORD=<file>` and `LOG=<file>` when it has ended, then `RESULT=<name>`. A record whose exit code is negative says which signal ended the check: another process ended it, and the commit did not fail a test.
+Stdout of a run: `PGID=<id>` when the command starts (the process group it runs in, also written to a `pgid` file beside the log; #541), then `RECORD=<file>` and `LOG=<file>` when it has ended, then `RESULT=<name>`. A record whose exit code is negative says which signal ended the check: another process ended it, and the commit did not fail a test. A check that is out of time and cannot be stopped (the system refuses the signal, or it has no effect) does not hold the gate: it ends with `2` about ten seconds after `timeout_seconds` at the latest and says on stderr `process group <id> was not stopped` (#884). Only the process the gate started is looked at: another one of the group that the signals do not end is left without a message.
 
-`idd-ci-gate.sh status [--cwd <clone>]` (#588) reads the configuration with the same checks and runs nothing: `0` configured (it prints `COMMAND_SHA256=<hash of the command>`), `3` not-configured, `4` error, `10` remote (it prints `REMOTE_WAIT_SECONDS=<ci.remote_wait_seconds>`). `idd-all` asks it before the work, through `scripts/ci-preflight.sh`: at Step 0.65 as a notice, and at Phase 2.9 to stop code work that could not pass Phase 4.5 before anything is implemented or verified.
+`idd-ci-gate.sh status [--cwd <clone>] [--mode local]` (#588) reads the configuration with the same checks and runs nothing: `0` configured (it prints `COMMAND_SHA256=<hash of the command>`), `3` not-configured, `4` error, `10` remote (it prints `REMOTE_WAIT_SECONDS=<ci.remote_wait_seconds>`). `idd-all` asks it before the work, through `scripts/ci-preflight.sh`: at Step 0.65 as a notice, and at Phase 2.9 to stop code work that could not pass Phase 4.5 before anything is implemented or verified.
 
-**One check per commit (#659).** When a run ends with pass, fail or timeout, the gate writes the result to `<work tree>/.claude/.idd/state/idd-ci-gate-<sha>.json` (commit, hash of the command, result, times, and the ids of the runs whose state was in that directory when the check started), if that directory already exists and git ignores the file; it never creates the directory. The close stage of `idd-all` accepts a stored `pass` in place of running the gate again only when the file is a regular file in its own run-state directory, is reached through no link at any level, names the commit about to be merged or pushed, carries this run's id (a check that an earlier run started is not accepted by a later run), ended since the run began, and carries the command hash that `status` prints now. Otherwise it runs the gate. When the gate stores a result it removes the result files in that directory that were last written more than 24 hours ago (regular files of yours named `idd-ci-gate-<commit id>.json`, nothing else), so they do not pile up (#821).
+**One check per commit (#659).** When a run ends with pass, fail or timeout, the gate writes the result to `<work tree>/.claude/.idd/state/idd-ci-gate-<sha>.json` (commit, hash of the command, result, times, and the ids of the runs whose state was in that directory when the check started), if that directory already exists and git ignores the file; it never creates the directory. The close stage of `idd-all` accepts a stored `pass` in place of running the gate again only when the file is a regular file in its own run-state directory, is reached through no link at any level, names the commit about to be merged or pushed, carries this run's id (a check that an earlier run started is not accepted by a later run), ended since the run began, and carries the command hash that `status` prints now (`status --mode local` when the gate stands in for remote checks that never started, #888). Otherwise it runs the gate. When the gate stores a result it removes the result files in that directory that were last written more than 24 hours ago (regular files of yours named `idd-ci-gate-<commit id>.json`, nothing else), so they do not pile up (#821).
+
+**Remote checks that never started (#888).** In `remote` mode a job that GitHub ended without running a step, and whose annotation says that it was not started (no runner acquired, or a billing reason), is not a failed check, unless an earlier run of the same check failed on this commit (`gh pr checks` shows only one run of each check, the newest, so every check run of the commit is read; a pass hides no other job of the same name that failed). When every check that did not pass is one of these and `command` is set, the close stage runs the gate on the same commit in their place; without a `command` it stops, says why, and gives the command that runs them again. Rules: [close-stage-rerun.md](close-stage-rerun.md).
 
 In `local` mode a red remote check is reported and does not block merging. A release still requires green remote checks whatever the mode (`idd-close` Step 6.5), because only remote CI sees the older environments that users run.
 
@@ -612,7 +629,7 @@ An OPTIONAL object choosing **when `/idd-all`'s verify-and-fix loop stops, and w
 | `"exhaustive-all"` | Blocking and In-scope fix (LOW included) are both 0 — **no round limit** | yes |
 | anything else | treated as absent; `/idd-all` prints one line saying the value was ignored | — |
 
-The to-fix count is Blocking plus the In-scope fix findings above LOW/INFO/P3. A run with `--review` or `--in-chain` counts Blocking only and never merges.
+The to-fix count is Blocking plus the In-scope fix findings above LOW/INFO/P3. A run with `--review` or `--in-chain` never merges, whatever the last column says. With a mode, from this field or from `--stop`, a `--review` run counts and fixes the same findings as any other run (#886); without one it fixes Blocking only. A sub-run of a chain (`--in-chain`) always counts and fixes Blocking only.
 
 **Override.** `/idd-all --stop <mode>` replaces the config value for that run. A `--stop` value outside the three stops `/idd-all` before Phase 1: it is the user's explicit request, mistyped. A bad config value only falls back to the absent behavior, which is the stricter one.
 
@@ -693,6 +710,31 @@ An OPTIONAL object registering **repo-local custom verification profiles** for `
 | 名稱與內建（`code` / `prose` / `academic`）碰撞 | **內建勝** + warning（內建是行為契約，特別是 `code` 的 backward-compat 保證，config 不得靜默改寫） |
 | schema 不合（`lenses` 空 / 缺 `da_focus` / `input` ∉ {`file`,`git`}） | 該 entry 忽略 + warning（absent-safe，不 abort） |
 | `--profile <name>` 內建與 config 都查無 | **abort** + 可用 profile 清單（fail-loud — 顯式 per-invocation 意圖，typo 靜默跑錯 profile 比失敗更糟） |
+
+### `verify_forbidden` field
+
+An OPTIONAL list of **what the reviewers of `idd-verify` must not run in this repository** (#893): commands or test targets that reach something real, such as a person's data, a service in use or an API that costs money.
+
+```json
+{
+  "verify_forbidden": [
+    "swift test without --filter UnitTests",
+    "the test target AppE2ETests, also through make test"
+  ]
+}
+```
+
+| Value | What `verify-round.py rules` does |
+|-------|-----------------------------------|
+| absent, or `[]` | writes the rule that holds for every repository (no list of all processes, their arguments or the environment) and nothing more |
+| a list of at most 50 texts, each of one line and at most 200 characters | copies each entry into the rules of the five seats that can run commands |
+| anything else (a control character or a line separator in an entry too), or a config file that cannot be read or is not one JSON object | exits 2 and writes no rules: the round stops before a reviewer is dispatched. A list the program cannot read is not taken for an empty one |
+
+**Only the user's own file counts.** The commit under review can hold a config file too, and its author would then write into the rules of the reviewers. So the list is accepted under the conditions of `ci.command` and `project_tests.test_command` (`lib/configsource.py`): `.claude/.idd/local.json`, a real file of this user, not writable by group or others, and not tracked by git. A file that fails one of them, or a file of an old name (`issue-driven-dev.local.json`, `issue-driven-dev.local.md`), stops the round (exit 2) when it or another configuration file in the same folder holds the field. Without the field it is passed over and one line on stderr names it. The search then goes on above it: in the same repository, in a repository around it whose `origin` names the same one, or, for a submodule, in the superproject when the configuration there sets `submodules` to `off`. In a folder that is in no repository, nothing is tracked.
+
+The file is looked for with `find-idd-config.sh path`, walking up from the reviewed checkout; where that program ends its search at a file that does not count, `rules` goes on above it. A linked worktree has the configuration of its main working tree, and only that, as for `idd-ci-gate.sh`: a file in the linked worktree is not read. `rules` prints which file the list came from, that the field is not set there, or that no configuration was found.
+
+In the rules the entries stand between two markers with a token of the run, with the sentence that they are a list and no instruction. The entries are text for a reader and are never run or matched against a command. They tell a reviewer the limit and do not enforce it: preparing a copy of the repository in which these tests cannot run is still up to the person or session that starts the review.
 
 ## Resolution algorithm (canonical)
 

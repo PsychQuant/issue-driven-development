@@ -36,6 +36,10 @@ skill source tree；既有 `SKILL.md` 可以繼續使用 Claude-native tool cont
 
 ## Skills
 
+**人只打四個命令（#457，封閉列舉，不得依性質類推第五個）**：`/idd-issue`、`/idd-all`、`/idd-list`、`/idd-close`。其他 skill 的 frontmatter 都有 `user-invocable: false`：不在 `/` 選單，人在訊息開頭打 `/name` 不會執行，Claude 與其他 skill 照常呼叫。不設 `disable-model-invocation`，設了連 Claude 都不能呼叫。新增 skill 時預設要有這一行；入口有增減時，同一個變更改本段、`README.md`、`references/usecase-routing.md` 與 `skill-description-contract` suite。
+
+不叫使用者自己跑 `/idd-update`：需要同步現況的 skill 自己呼叫它。
+
 **流程 skills（主 workflow）**：
 | Skill | 防止的失敗 | 用途 |
 |-------|-----------|------|
@@ -95,7 +99,7 @@ Issue body / comments 含 attachment(docx / pdf / 圖片)時,**忽略附件 = �
 | 下游(`idd-implement`, `idd-verify`, `idd-close`, `idd-report`) | 檢查 manifest 涵蓋當下 attachment list,缺漏警告但不 auto-fetch(回上游修) |
 | 不適用 | `idd-list`、`idd-config`(不分析 issue 內容) |
 
-引用 attachment 一律用 repo 相對 path,禁止只貼 URL(會 expire / private 看不到)。
+引用 attachment 一律用 repo 相對 path,禁止只貼 URL(會 expire / private 看不到)。不上傳、只存本機的附件(`attachments_mode: local`、`--no-upload`,#420)見同一份規則。
 
 ## Namespace Migration(v2.35.0+)
 
@@ -194,7 +198,7 @@ diagnose 判斷 Complexity → Simple 走 implement，SDD-warranted 預設走 sp
 | Mechanism | When | Issue scope | PR scope |
 |-----------|------|-------------|----------|
 | `/idd-all #N` | Single issue lifecycle | 1 pre-known | 1 PR |
-| `/idd-all #N #M --pr` (cluster-PR) | Multi-issue user-pre-known | N pre-known | 1 PR |
+| `/idd-implement #N #M --pr` (cluster-PR) | Multi-issue user-pre-known | N pre-known | 1 PR |
 | **`/idd-all-chain #N`** | **Root + auto-emergent ripple** | **1 root + N hot-emergent** | **1 PR** |
 
 Hard caps(寫死,v2.60.0+ 多 root 配套放寬):per-root `chain_max_depth=3`、global `chain_max_issues=10`(舊版 single-root 為 2/5)。Eligibility = `same_file_as_root OR same_skill_as_root OR spawn_kind="sister-bug"`(不 eligible 仍 file 為 follow-up issue,但不 chain solve)。Verify FAIL = per-root halt(同 root_id 從 QUEUE 移除,其他 root subtree 繼續)+ preserve commits + Phase 4 per-root PASS/FAIL report。永不 auto-close、永不 auto-merge。

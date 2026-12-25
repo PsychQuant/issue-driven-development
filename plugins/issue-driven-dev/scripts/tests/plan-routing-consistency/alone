@@ -1,0 +1,1 @@
+It puts .md files into docs, openspec/specs and the plugin for a moment, which a suite that scans them would read (#466).

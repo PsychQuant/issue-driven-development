@@ -1,5 +1,6 @@
 ---
 name: idd-all-chain
+user-invocable: false
 description: |
   Drive root issue + auto-emergent spawned issues through ONE cluster branch + ONE review PR.
   Recursive shell over /idd-all — sub-skill spawns (sister bug / follow-up finding / tangential / sister concern) detected via spawn manifest, chain-eligible enqueued automatically.
@@ -51,7 +52,7 @@ Take 1 root issue, recursively solve any chain-eligible spawned issues (from sub
 
 > 「bundle 處理到最後理論上是 idd-all-chain 的事情，chain 其實只是代表衍生的 issue 都要解玩」
 
-**為什麼**：在使用者的視角，bundle children 與 chain spawns **沒有差別** —— 都是「為了主任務而衍生、等著被解掉的 sub-issue」。差別只存在於實作歷史：children 是**建立時**就知道的，spawns 是**執行中**才冒出來的。要求使用者因為這個實作細節切換 mental model（從 `/idd-all-chain #epic` 改打 `/idd-all #epic #c1 #c2 #c3 --pr`），是把內部差異外洩成介面負擔。
+**為什麼**：在使用者的視角，bundle children 與 chain spawns **沒有差別** —— 都是「為了主任務而衍生、等著被解掉的 sub-issue」。差別只存在於實作歷史：children 是**建立時**就知道的，spawns 是**執行中**才冒出來的。要求使用者因為這個實作細節切換 mental model（從 `/idd-all-chain #epic` 改打 `/idd-implement #epic #c1 #c2 #c3 --pr`），是把內部差異外洩成介面負擔。
 
 **偵測**：ROOT 的 body 含 bundle children 區塊（`idd-issue --bundle-mode` 的產出格式），或 ROOT 帶 `epic` label 且有 sub-issue 關聯。偵測不到就照現行行為跑，**不猜**。
 
@@ -69,14 +70,14 @@ Take 1 root issue, recursively solve any chain-eligible spawned issues (from sub
 
 > **Chain stops at verified, never at closed.** The chain keeps close as a human checkpoint: it stops at all-verified state — user runs `/idd-close #ROOT #SPAWN_1 #SPAWN_2 ...` to finalize each issue. (Single-issue `/idd-all` merges and closes after a clean verify since #392; whether the chain follows is #393. Its sub-runs carry `--in-chain`, which keeps them out of `/idd-all`'s close stage.)
 
-> **Chain failure mode = halt + preserve.** If any chained `/idd-all #M --in-chain` ends with verify FAIL, halt the queue, preserve all partial commits on the cluster branch, print abort report. No rebase / revert.
+> **Chain failure mode = halt + preserve.** If any chained `/idd-all #M --in-chain` ends with verify FAIL (other than one with 0 Blocking findings that left In-scope fixes only, #891), halt the queue, preserve all partial commits on the cluster branch, print abort report. No rebase / revert.
 
 ## 與 `/idd-all` 的區別
 
 | Skill | When to use | Issue scope | PR scope |
 |-------|-------------|-------------|----------|
 | `/idd-all #N` | Single issue lifecycle, single PR | 1 pre-known | 1 PR |
-| `/idd-all #N #M --pr` (cluster mode) | Multi-issue user-pre-known | N pre-known | 1 PR |
+| `/idd-implement #N #M --pr` (cluster-PR mode) | Multi-issue user-pre-known | N pre-known | 1 PR |
 | **`/idd-all-chain #N`** | **Root + auto-emergent ripple, single PR** | **1 root + N hot-emergent** | **1 PR** |
 
 兩個 skill 共存 — chain mode 是 explicit invocation,沒有 default ambiguity (per `docs/design-patterns/default-dilemma.md`)。
@@ -86,7 +87,7 @@ Take 1 root issue, recursively solve any chain-eligible spawned issues (from sub
 Inherits `/idd-all` config protocol (walked-up `.claude/issue-driven-dev.local.json`). Chain-specific cap is hard-coded constants (not config-driven, to avoid config sprawl):
 
 - `chain_max_depth = 3` — applies **per root subtree**: each root starts at depth 0, immediate spawns at depth 1, deepest allowed at depth 3 (v2.60+, #46)
-- `chain_max_issues = 10` — **hard cap** as ripple-chain guardrail (per #119: cap 是 ripple subtree 安全上限, 非 batch knob — multi-root batch 應走 `/idd-all #N #M ... --pr` cluster-pr path 而非 chain). Global cap across all root subtrees combined; both caps apply independently, whichever triggers first wins (v2.60+, #46;v2.71+, #119)
+- `chain_max_issues = 10` — **hard cap** as ripple-chain guardrail (per #119: cap 是 ripple subtree 安全上限, 非 batch knob — multi-root batch 應走 `/idd-implement #N #M ... --pr` cluster-pr path 而非 chain). Global cap across all root subtrees combined; both caps apply independently, whichever triggers first wins (v2.60+, #46;v2.71+, #119)
 
 當 spawn 超過 cap 時:仍 file 為 follow-up issue (sub-skill 既有 audit trail 不變),但**不**加進 chain queue。
 
@@ -312,7 +313,7 @@ done
 
 unattended 時 `blocked` 的 root 從 `ROOT_ISSUES_SORTED` 剔除（連同它的 N_ROOTS 計數，讓 Step 0.4.5 的上限檢查用剔除後的數量），並把一行記進最終報告的 `## Action items (require human review)`；全部 root 都被剔除時 `exit 0`（一次乾淨的停止，不是錯誤）。
 
-剔除之後、建 cluster branch 之前跑一次 spec preflight（#646；每張 sub-run 不再問）：`bash "${CLAUDE_PLUGIN_ROOT}/scripts/spec-preflight-early.sh" --cwd "$CWD" --repo "$GITHUB_REPO" --interaction unattended`，每個 root 各帶一個 `--issue`。以 3 結束就停下，把它印的那一行告訴使用者，什麼都還沒有建。
+剔除之後、建 cluster branch 之前跑一次 spec preflight（#646；每張 sub-run 不再問）：`bash "${CLAUDE_PLUGIN_ROOT}/scripts/spec-preflight-early.sh" --cwd "$CWD" --repo "$GITHUB_REPO" --interaction unattended`，每個 root 各帶一個 `--issue`。以 3 結束就停下，把它印的每一行告訴使用者（`linked-worktree` 時裡面有建獨立 clone 與用 `--cwd` 重跑的指令，#880），什麼都還沒有建。
 
 再照 `/idd-all` Step 0.66 探測一次跨模型那一席（#629、#633），整條 chain 只在這裡說一次。額度用完而沒帶 `--accept-no-cross-model` 時用 AskUserQuestion 問：照跑（每張都不含那一席，報告照實寫）或先不跑。chain 裡的 sub-run 是無人值守的，自己帶這個旗標，所以 verify 不會因探測停下；沒有跑那一席的 issue 照樣算 verified，cluster PR 的說明寫出是哪幾張，因為合併由人決定。萬一 sub-run 仍以 `Verify stopped:` 結束，它的 phase 不是 verified，照 Phase 2 當成那個 root 沒過，其他 root 繼續。
 
@@ -366,27 +367,24 @@ CURRENT=$(git -C "$CWD" branch --show-current)
 # that root, run from the main folder, removes it once everything in it is on origin. references/worktree-isolation.md → "Cluster branch".
 
 # Build cluster branch name — dispatch on N
-TITLE=$(gh issue view "$LOWEST_ROOT" -R "$GITHUB_REPO" --json title -q .title)
-# The second sed runs after the cut, which can land on a separator (#388).
-SLUG=$(printf '%s\n' "$TITLE" | tr '[:upper:]' '[:lower:]' \
-    | sed -E 's/[^a-z0-9]/-/g; s/-+/-/g; s/^-//; s/-$//' \
-    | cut -c1-40 \
-    | sed -E 's/-+$//')
+TITLE=$(gh issue view "$LOWEST_ROOT" -R "$GITHUB_REPO" --json title -q .title) || abort "Could not read the title of #$LOWEST_ROOT (gh's reason is above)."
+# Empty when the title has no a-z or 0-9: the name then has no slug and no `-` before it (#935).
+SLUG=$(printf '%s\n' "$TITLE" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/lib/branchname.py" slug) || abort "No slug for #$LOWEST_ROOT (the reason is above)."
 
 if [ $N_ROOTS -eq 1 ]; then
   # N=1: backward-compatible naming
-  CLUSTER_BRANCH="idd/chain-${LOWEST_ROOT}-${SLUG}"
+  CLUSTER_BRANCH="idd/chain-${LOWEST_ROOT}${SLUG:+-${SLUG}}"
 else
   # N>1: hash-based naming. Hash = first 8 hex of sha256 over sorted-asc roots joined by '-'.
   # Slug = lowest root's title slug.
   ROOTS_JOINED=$(IFS=-; echo "${ROOT_ISSUES_SORTED[*]}")
   HASH8=$(printf '%s' "$ROOTS_JOINED" | shasum -a 256 | cut -c1-8)
-  CLUSTER_BRANCH="idd/chain-multi-${HASH8}-${SLUG}"
+  CLUSTER_BRANCH="idd/chain-multi-${HASH8}${SLUG:+-${SLUG}}"
 
   # hash8 collision fallback → hash16
   if git -C "$CWD" show-ref --verify --quiet "refs/heads/$CLUSTER_BRANCH"; then
     HASH16=$(printf '%s' "$ROOTS_JOINED" | shasum -a 256 | cut -c1-16)
-    CLUSTER_BRANCH="idd/chain-multi-${HASH16}-${SLUG}"
+    CLUSTER_BRANCH="idd/chain-multi-${HASH16}${SLUG:+-${SLUG}}"
     echo "→ hash8 collision detected; retrying with hash16: $CLUSTER_BRANCH" >&2
 
     # hash16 double-collision (extremely rare) → abort
@@ -443,8 +441,8 @@ declare -a QUEUE=("${ROOT_ISSUES_SORTED[@]}")     # seed with all roots in sorte
 declare -A DEPTH_MAP=()                            # issue_num → depth within its root's subtree
 declare -A ROOT_ID_MAP=()                          # issue_num → owning root_id (which subtree)
 # Keys are written without quotes: zsh keeps the quotes as part of the key, and a later ${MAP[$n]} then finds nothing.
-declare -A PROCESSED=()                            # issue → "verified" | "failed" | "meeting" | "tracker"
-declare -a CHAINED_ORDER=()                        # ordered list for cluster PR body
+declare -A PROCESSED=()                            # issue → "verified" | "failed" | "meeting" | "tracker" | "open: <its In-scope fix rows>" (#891)
+declare -a CHAINED_ORDER=()                        # ordered list for cluster PR body: the verified issues and the ones left open
 declare -A FAIL_ROOTS=()                           # root_id → 1 when that root's subtree failed
 FAILED_ROOTS=""                                    # the same roots as words, for messages (zsh has no ${!MAP[*]})
 declare -a FAILED_AT=()                            # ordered list of failing issues (for Phase 4 report)
@@ -465,7 +463,7 @@ CHAIN_MAX_ISSUES=10
 
 ### Phase 2: Main chain loop
 
-DFS (default) pushes new spawns to **front** of queue (rich subtree first); BFS pushes to **back** (level-by-level across roots). Per-root verify FAIL halts only that root's subtree — other roots' subtrees continue. Per-root `CHAIN_MAX_DEPTH=3` independently; `CHAIN_MAX_ISSUES=10` global cap.
+DFS (default) pushes new spawns to **front** of queue (rich subtree first); BFS pushes to **back** (level-by-level across roots). Per-root verify FAIL halts only that root's subtree — other roots' subtrees continue. A verify FAIL with 0 Blocking findings, whose only rows to fix are `In-scope fix`, does not halt its root (#891): `--in-chain` runs fix Blocking findings only, so nothing went wrong in that run; the issue goes into the PR, and Phase 3 and Phase 4 say that its rows are open. Per-root `CHAIN_MAX_DEPTH=3` independently; `CHAIN_MAX_ISSUES=10` global cap.
 
 ```bash
 while [ ${#QUEUE[@]} -gt 0 ]; do
@@ -535,7 +533,16 @@ while [ ${#QUEUE[@]} -gt 0 ]; do
   # #384: a meeting ends at diagnosed on purpose: it did not fail, and nothing else of its root is dropped for it
   ROUTE=code
   [ "$PHASE" = verified ] || ROUTE=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/run-route.sh" --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$CURRENT" --base "$DEFAULT")
-  case "$ROUTE:$PHASE" in
+  # #891: a run in a chain fixes Blocking findings only. One that ends at needs-fix with 0 Blocking did all it may do, so
+  # its root goes on and the rows it left are named. `gate` reads the newest report of this account with verify-gate.py, and
+  # only one about HEAD. OPEN stays empty, and the issue is a failure as before, when it cannot be read, a requirement
+  # is not met or a row waits for a maintainer.
+  OPEN=""
+  [ "$PHASE" != needs-fix ] || OPEN=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" gate --cwd "$CWD" --repo "$GITHUB_REPO" \
+      --issue "$CURRENT" --sha "$(git -C "$CWD" rev-parse HEAD)" --read-only yes \
+    | jq -r 'select(.status == "not_clean" and .blocking == 0 and .needs_decision == 0 and .coverage_complete == true and .in_scope > 0)
+        | (.in_scope_rows | map("row \(.row) (\(.severity)): \(.finding[:80])") | join("; ")) + " — " + .verify_url')
+  case "$ROUTE:$PHASE${OPEN:+:open}" in
     meeting:*)
       PROCESSED[$CURRENT]="meeting"
       MEETINGS+=("$CURRENT")
@@ -545,6 +552,11 @@ while [ ${#QUEUE[@]} -gt 0 ]; do
       PROCESSED[$CURRENT]="verified"
       CHAINED_ORDER+=("$CURRENT")
       echo "✓ #$CURRENT verified (root_id=$CURRENT_ROOT)"
+      ;;
+    *:needs-fix:open)
+      PROCESSED[$CURRENT]="open: $OPEN"
+      CHAINED_ORDER+=("$CURRENT")
+      printf '%s\n' "△ #$CURRENT verify FAIL with 0 Blocking — In-scope fixes left open, root #$CURRENT_ROOT goes on: $OPEN"
       ;;
     *)
       PROCESSED[$CURRENT]="failed"
@@ -619,7 +631,7 @@ done
 echo ""
 echo "════════════════════════════════════════"
 echo "Chain complete: ${#PROCESSED[@]} issues processed (${#FAIL_ROOTS[@]} root subtree(s) FAILed)"
-echo "  Verified: ${CHAINED_ORDER[*]}"
+echo "  In the PR: ${CHAINED_ORDER[*]}"
 [ ${#MEETINGS[@]} -eq 0 ] || echo "  Meetings, waiting for a person: ${MEETINGS[*]}"
 [ ${#FAIL_ROOTS[@]} -gt 0 ] && echo "  Failed roots:$FAILED_ROOTS"
 echo "════════════════════════════════════════"
@@ -661,6 +673,7 @@ REFS_LIST=$(printf "#%s " "${REFS_PARTS[@]}")
 # Build per-issue collapsed sections + cluster overview rows (includes root_id column for multi-root)
 OVERVIEW_ROWS=""
 DETAILS_BLOCKS=""
+OPEN_LIST=""   # the issues whose verify left In-scope fixes open (#891)
 LOWEST_ROOT_TITLE=$(gh issue view "$LOWEST_ROOT" -R "$GITHUB_REPO" --json title -q .title)
 
 for issue in "${CHAINED_ORDER[@]}"; do
@@ -680,7 +693,9 @@ for issue in "${CHAINED_ORDER[@]}"; do
     SOURCE=$(jq -r ".spawned[] | select(.issue_number == $issue) | \"\(.spawned_by) \(.spawn_step)\"" "$MANIFEST")
   fi
 
-  OVERVIEW_ROWS+="| #$issue | $IROOT | $SOURCE | verified | $HEAD_COMMIT |"$'\n'
+  IPHASE=verified
+  case "${PROCESSED[$issue]:-}" in open:*) IPHASE=needs-fix; OPEN_LIST="$OPEN_LIST #$issue" ;; esac
+  OVERVIEW_ROWS+="| #$issue | $IROOT | $SOURCE | $IPHASE | $HEAD_COMMIT |"$'\n'
   DETAILS_BLOCKS+=$'\n'"<details>"$'\n'"<summary>#$issue (root_id=$IROOT) — $ITITLE</summary>"$'\n\n'
   DETAILS_BLOCKS+="See issue #$issue for diagnose / verify / commit history."$'\n\n'"</details>"$'\n'
 done
@@ -700,7 +715,11 @@ fi
 # alternative branch, so the --review path leaked the literal `--review` at
 # the end of the rendered line. Build the line in a single var, then
 # interpolate, so the heredoc only sees the final string.)
-if [ -n "$REVIEW_FLAG" ]; then
+VERIFY_CHECKLIST_LINE="- [x] Verify ✓ (per-issue 6-AI ensemble)"
+if [ -n "$OPEN_LIST" ]; then   # #891: not every verify passed, so nothing here says that the cluster is ready
+  VERIFY_CHECKLIST_LINE="- [ ] Verify: per-issue 6-AI ensemble, FAIL with 0 Blocking at$OPEN_LIST"
+  REVIEW_CHECKLIST_LINE="- [ ] **In-scope fixes left open** at$OPEN_LIST: the rows are in the newest verify report of each issue. Correct them on this branch and verify again, or accept them. After the merge, run /idd-close per issue to finalize the cluster (issues: $REFS_LIST; per-issue closing summary, no auto-close trailer)"
+elif [ -n "$REVIEW_FLAG" ]; then
   REVIEW_CHECKLIST_LINE="- [ ] **Pending: human acceptance review of cluster PR** (per --review flag) + after merge, run /idd-close per issue to finalize the cluster (issues: $REFS_LIST; per-issue closing summary, no auto-close trailer)"
 else
   REVIEW_CHECKLIST_LINE="- [x] **Verify-gated**: per-issue verify PASS — cluster ready to merge → after merge, run /idd-close per issue to finalize the cluster (issues: $REFS_LIST; per-issue closing summary, no auto-close trailer)"
@@ -726,7 +745,7 @@ $DETAILS_BLOCKS
 
 - [x] Diagnose ✓ for all ${#CHAINED_ORDER[@]} issues
 - [x] Implement ✓
-- [x] Verify ✓ (per-issue 6-AI ensemble)
+$VERIFY_CHECKLIST_LINE
 $REVIEW_CHECKLIST_LINE
 
 ---
@@ -752,12 +771,16 @@ echo "→ Cluster PR opened: $PR_URL"
 
 報告的最後、清理之前，印出 `. "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh" && list_not_sent "$CWD"` 的每一行，以及 Step 0.4 印過的 `proceed-anyway audit not written` 各行（#483、#427；`references/unattended-contract.md`〈Not sent〉）。
 
-Phase 4 emits a forest-tree visualization (one tree per root) plus a per-root PASS/FAIL summary plus a flat list of filed-only-not-chained issues. Status icons: `✓` PASS, `✗` FAIL, `⊘` filed but unprocessed (cap or eligibility).
+Phase 4 emits a forest-tree visualization (one tree per root) plus a per-root PASS/FAIL summary plus a flat list of filed-only-not-chained issues. Status icons: `✓` PASS, `✗` FAIL, `△` verify FAIL with 0 Blocking findings, went on with In-scope fixes left open (#891), `⊘` filed but unprocessed (cap or eligibility).
 
 ```bash
 # Build forest tree printout.
 # For each root in ROOT_ISSUES_SORTED, walk its subtree by iterating CHAINED_ORDER + manifest spawns.
 FOREST_OUTPUT=""
+OPEN_LIST=""; OPEN_ROWS=""   # the issues whose verify left In-scope fixes open, and those rows (#891)
+for i in "${CHAINED_ORDER[@]}"; do
+  case "${PROCESSED[$i]:-}" in open:*) OPEN_LIST="$OPEN_LIST #$i "; OPEN_ROWS+="  △ #$i: ${PROCESSED[$i]#open: }"$'\n' ;; esac
+done
 for r in "${ROOT_ISSUES_SORTED[@]}"; do
   # Determine root status
   if [ -n "${FAIL_ROOTS[$r]:-}" ]; then
@@ -771,6 +794,9 @@ for r in "${ROOT_ISSUES_SORTED[@]}"; do
       fi
     done
     R_LABEL="root #$r (depth 0) — FAIL at #${FAILED_AT_THIS_ROOT}"
+  elif [[ "$OPEN_LIST" == *" #$r "* ]]; then
+    R_ICON="△"
+    R_LABEL="root #$r (depth 0) — verify FAIL with 0 Blocking, went on"
   elif [ "${PROCESSED[$r]:-}" = "verified" ]; then
     R_ICON="✓"
     R_LABEL="root #$r (depth 0)"
@@ -793,7 +819,8 @@ for r in "${ROOT_ISSUES_SORTED[@]}"; do
     D="${DEPTH_MAP[$issue]}"
     PAD=$(printf '%*s' $((D * 2)) '')
     SPAWN_INFO=$(jq -r ".spawned[] | select(.issue_number == $issue) | \"\(.spawned_by) \(.spawn_step) (\(.spawn_kind))\"" "$MANIFEST")
-    FOREST_OUTPUT+="  ${PAD}  ✓ #$issue (depth $D, $SPAWN_INFO)"$'\n'
+    ICON="✓"; [[ "$OPEN_LIST" != *" #$issue "* ]] || ICON="△"
+    FOREST_OUTPUT+="  ${PAD}  $ICON #$issue (depth $D, $SPAWN_INFO)"$'\n'
   done
 
   for m in "${MEETINGS[@]:-}"; do   # meetings below this root; the root itself is labeled above
@@ -824,14 +851,16 @@ for r in "${ROOT_ISSUES_SORTED[@]}"; do
       fi
     done
     SUMMARY_BLOCK+="  #$r: FAIL (verify FAIL at #$FAILED_AT_THIS — subtree halted)"$'\n'
-  elif [ "${PROCESSED[$r]:-}" = "verified" ]; then
+  elif [ "${PROCESSED[$r]:-}" = "verified" ] || [[ "$OPEN_LIST" == *" #$r "* ]]; then
     # Count spawn processed in this root's subtree
-    SPAWN_COUNT=0
+    SPAWN_COUNT=0; OPEN_HERE=""
     for issue in "${CHAINED_ORDER[@]}"; do
-      [ "$issue" = "$r" ] && continue
-      [ "${ROOT_ID_MAP[$issue]}" = "$r" ] && SPAWN_COUNT=$((SPAWN_COUNT + 1))
+      [ "${ROOT_ID_MAP[$issue]}" = "$r" ] || continue
+      [[ "$OPEN_LIST" != *" #$issue "* ]] || OPEN_HERE="$OPEN_HERE #$issue"
+      [ "$issue" = "$r" ] || SPAWN_COUNT=$((SPAWN_COUNT + 1))
     done
-    SUMMARY_BLOCK+="  #$r: PASS ($SPAWN_COUNT spawn processed)"$'\n'
+    if [ -n "$OPEN_HERE" ]; then SUMMARY_BLOCK+="  #$r: OPEN (went on; In-scope fixes left at$OPEN_HERE; $SPAWN_COUNT spawn processed)"$'\n'
+    else SUMMARY_BLOCK+="  #$r: PASS ($SPAWN_COUNT spawn processed)"$'\n'; fi
   elif [ "${PROCESSED[$r]:-}" = "meeting" ]; then
     SUMMARY_BLOCK+="  #$r: MEETING (stopped at diagnosed, not a failure)"$'\n'
   elif [ "${PROCESSED[$r]:-}" = "tracker" ]; then
@@ -868,6 +897,8 @@ Per-root PASS/FAIL:
 $SUMMARY_BLOCK
 EOF
 
+[ -z "$OPEN_ROWS" ] || printf '%s\n' "In-scope fixes left open (verify FAIL with 0 Blocking; a run in a chain fixes Blocking findings only):" "" "$OPEN_ROWS"
+
 if [ -n "$FILED_ONLY" ]; then
   cat <<EOF
 Filed but not chained:
@@ -887,6 +918,15 @@ fi
 if [ "${PR_URL:-none}" = none ]; then   # #384: no commit, so Phase 3 opened none
   VERIFY_LINE="Verify:         nothing was verified — the cluster branch has no commit"
   NEXT_STEPS="Next: nothing to merge; see the meetings and the failed roots above. The empty branch can go: git -C $CWD branch -D $CLUSTER_BRANCH"
+elif [ -n "$OPEN_LIST" ]; then   # #891
+  VERIFY_LINE="Verify:         not every issue passed — In-scope fixes are left open, see the rows above"
+  NEXT_STEPS=$(cat <<NEXT
+Next:
+  1. Review PR $PR_URL. Correct the open rows on $CLUSTER_BRANCH and run /idd-verify on those issues, or accept the rows
+  2. Merge (squash recommended — single review surface)
+  3. /idd-close $REFS_LIST (per-issue closing summary required, no shortcut)
+NEXT
+)
 elif [ -n "$REVIEW_FLAG" ]; then
   VERIFY_LINE="Verify:         verify-gated PASS across cluster — awaiting human acceptance (re-opened confirmation loop per --review)"
   NEXT_STEPS=$(cat <<NEXT
@@ -971,6 +1011,7 @@ EOF
 | `/idd-all #M --in-chain` 沒在 cluster branch | sub-skill 自己 abort (Step 0.5 sanity check) |
 | Chained verify FAIL (single root subtree) | Phase 2 halt that root's subtree only; other root subtrees continue; commits preserved; Phase 4 per-root FAIL/PASS report |
 | Chained verify FAIL (the only root subtree) | Equivalent to halting the whole queue; commits preserved; Phase 4 report shows single root FAIL |
+| Chained verify FAIL with 0 Blocking, only `In-scope fix` rows left to fix (#891) | The root goes on: the issue goes into the cluster PR as `needs-fix`, and the PR and the Phase 4 report say which rows are open. Not when the newest report cannot be read or is not about HEAD, a requirement is not met, or a row is `Needs decision`: that is a failed root |
 | Chain depth > 3 (per root) | Spawn filed (sub-skill audit trail) but NOT enqueued, chain continues |
 | Chain total issues > 10 | Same — filed only, not enqueued, chain continues |
 | Chain total roots > 10 at Phase 0 (v2.71+, #119) | Phase 0.4.5 fail-fast refuse with anti-pattern A3 cite (no cluster branch / no manifest created) |
@@ -984,7 +1025,7 @@ EOF
 
 - **永不 auto-close**:per-issue close summary 是 IDD 核心紀律,chain mode 也要 user manual `/idd-close #N #M #K`
 - **永不 auto-merge**:即使 chain verify all PASS,reviewer 看 cluster diff 是另一層 gate
-- **Cluster branch 嚴格命名**:N=1 用 `idd/chain-<root>-<slug>`,N>1 用 `idd/chain-multi-<hash8>-<root1-slug>` — sub `/idd-all --in-chain` Step 0.5 sanity check 認這兩個 prefix,不符 abort
+- **Cluster branch 嚴格命名**:N=1 用 `idd/chain-<root>-<slug>`,N>1 用 `idd/chain-multi-<hash8>-<root1-slug>` — sub `/idd-all --in-chain` Step 0.5 sanity check 認這兩個 prefix,不符 abort。標題沒有英文字母或數字時 slug 是空的,名稱停在 `<root>` 或 `<hash8>`,後面沒有 `-`(#935)
 - **Chain depth + max-issues 是 hard cap**:不可繞過;`max_depth=3` 對每 root subtree 獨立 apply,`max_issues=10` 是 global 總額;超過 cap 的 spawn 仍 file 但不 chain
 - **Verify discipline 不省略**:每個 chained issue 跑完整 6-AI ensemble verify;single-root chain 失敗 halt 全 queue,multi-root chain 失敗只 halt 該 root's subtree 並繼續其他 root(D4 Option C)
 - **DFS default, BFS opt-in**:default = DFS(rich subtree first,reviewer cognitive load 低);`--bfs` opt-in for fairness across roots

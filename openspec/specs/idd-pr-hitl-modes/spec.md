@@ -711,7 +711,7 @@ tests:
 ---
 ### Requirement: Merge guardrails gate every automatic merge
 
-Before an automatic merge, `idd-all` SHALL check, in order: the PR's branch is not behind the default branch and does not change `.github/workflows` or `.github/actions`; the newest verify comment this account posted on the issue since the run began is a `## Verify: #<N>` report that was not edited after it was posted and is not hidden, the gate reports `clean` for it with no `Rejected` finding, no Follow-up finding of severity CRITICAL, HIGH, P0 or P1, and no sign of a degraded verify (`process_gaps`), and its reviewed range runs from the merge base of the default branch and the PR head to the PR head; every commit in that range references the issue as `#<N>` or brings nothing of its own into the squash (requirement "Commits whose changes are already on the default branch do not stop the merge"); after the CI wait and right before the merge, the default branch SHALL be fetched again and the branch, publishing, CI-edit, merge-queue and verify-gate checks SHALL run again; the local CI gate (`idd-ci-gate.sh run --commit <verified head>`, capability `local-ci-gate`) exits 0, or it exits 10 (remote mode) and every check reported by `gh pr checks` has succeeded, waiting for pending checks at most as long as `ci.remote_wait_seconds` says (an hour when it is not set; `--ci-timeout` of the call wins) and naming those still pending in the result as `remote_ci_pending`, accepting a result only after the set of checks has stayed unchanged for a 90-second grace period, requiring at least one `pull_request` check when a workflow runs on every pull request, and treating a PR with no checks as passing only when no such workflow exists; any other exit code of the gate (1 fail, 2 timeout, 3 not configured, 4 error, or a code outside the list) SHALL stop the close stage; when the gate exits 0, the close stage SHALL read the PR's remote checks once without waiting, SHALL put the names of failed or cancelled ones in its result as `remote_ci_failed` and of pending ones as `remote_ci_pending` (`remote_ci_failed` reads `not readable` when the checks could not be read), and SHALL NOT stop on any of them; the PR body has no closing reference and no commit subject or body (read from local git over the reviewed range, not from a capped list) carries a `close`, `fix`, or `resolve` keyword before an issue reference (`#<digits>`, `owner/repo#<digits>`, or an issue or pull-request URL, a preceding hyphen or slash included); and the squash subject and body that `idd-all` composes reference the issue only as `Refs #<N>` and pass the same scan. The PR SHALL come from this repository (not a fork) and the default branch SHALL have no merge queue. The merge SHALL be pinned to the verified head commit (`--match-head-commit`), and `idd-all` SHALL confirm that the PR is `MERGED` with a merge commit before invoking `/idd-close`; a PR still open after the merge call SHALL have auto-merge disabled and the run SHALL stop, and a merge it cannot confirm SHALL be reported as possibly merged. If any check fails, `idd-all` SHALL NOT merge, SHALL stop at verified, and SHALL name the failed guardrail in the run report.
+Before an automatic merge, `idd-all` SHALL check, in order: the PR's branch is not behind the default branch and does not change `.github/workflows` or `.github/actions`; the newest verify comment this account posted on the issue since the run began is a `## Verify: #<N>` report that was not edited after it was posted and is not hidden, the gate reports `clean` for it with no `Rejected` finding, no Follow-up finding of severity CRITICAL, HIGH, P0 or P1, and no sign of a degraded verify (`process_gaps`), and its reviewed range runs from the merge base of the default branch and the PR head to the PR head; every commit in that range references the issue as `#<N>` or brings nothing of its own into the squash (requirement "Commits whose changes are already on the default branch do not stop the merge"); after the CI wait and right before the merge, the default branch SHALL be fetched again and the branch, publishing, CI-edit, merge-queue and verify-gate checks SHALL run again; the local CI gate (`idd-ci-gate.sh run --commit <verified head>`, capability `local-ci-gate`) exits 0, or it exits 10 (remote mode) and every check reported by `gh pr checks` has succeeded (or the local CI gate stands in for checks that GitHub never started, requirement "A remote check that never started is not a failed check"), waiting for pending checks at most as long as `ci.remote_wait_seconds` says (an hour when it is not set; `--ci-timeout` of the call wins) and naming those still pending in the result as `remote_ci_pending`, accepting a result only after the set of checks has stayed unchanged for a 90-second grace period, requiring at least one `pull_request` check when a workflow runs on every pull request, and treating a PR with no checks as passing only when no such workflow exists; any other exit code of the gate (1 fail, 2 timeout, 3 not configured, 4 error, or a code outside the list) SHALL stop the close stage; when the gate exits 0, the close stage SHALL read the PR's remote checks once without waiting, SHALL put the names of failed or cancelled ones in its result as `remote_ci_failed` (with the reason GitHub gives for one that never started) and of pending ones as `remote_ci_pending` (`remote_ci_failed` reads `not readable` when the checks could not be read), and SHALL NOT stop on any of them; the PR body has no closing reference and no commit subject or body (read from local git over the reviewed range, not from a capped list) carries a `close`, `fix`, or `resolve` keyword before an issue reference (`#<digits>`, `owner/repo#<digits>`, or an issue or pull-request URL, a preceding hyphen or slash included); and the squash subject and body that `idd-all` composes reference the issue only as `Refs #<N>` and pass the same scan. The PR SHALL come from this repository (not a fork) and the default branch SHALL have no merge queue. The merge SHALL be pinned to the verified head commit (`--match-head-commit`), and `idd-all` SHALL confirm that the PR is `MERGED` with a merge commit before invoking `/idd-close`; a PR still open after the merge call SHALL have auto-merge disabled and the run SHALL stop, and a merge it cannot confirm SHALL be reported as possibly merged. If any check fails, `idd-all` SHALL NOT merge, SHALL stop at verified, and SHALL name the failed guardrail in the run report.
 
 #### Scenario: A CI check fails in remote mode
 
@@ -736,6 +736,7 @@ Before an automatic merge, `idd-all` SHALL check, in order: the PR's branch is n
 | 0 (pass) | `test` still pending | passes, without waiting | empty (`remote_ci_pending` holds `test`) |
 | 10 (remote) | all passed | passes | not reported |
 | 10 (remote) | `test` failed | stops | not reported |
+| 10 (remote) | `test` never started, everything else passed | the local CI gate decides when `ci.command` is set, else stops | with the local gate: `test`, with the reason it did not start |
 | 1 (fail) | any | stops | not reported |
 | 2 (timeout) | any | stops | not reported |
 | 3 (not configured) | any | stops | not reported |
@@ -826,7 +827,14 @@ The verify gate SHALL read the verify master comment as GitHub renders it (the c
 #### Scenario: Classification table is missing
 
 - **WHEN** the gate reads a verify comment whose verdict line says PASS but which has no classification table
-- **THEN** the gate reports `unparseable` with the reason that the table was not found, and `idd-all` stops at verified
+- **THEN** the gate reports `unparseable` with the reason that the table was not found and that a report without findings keeps the table with its header row only, and `idd-all` stops at verified
+
+##### Example: a report without a finding
+
+| Under `### Findings` | status | The reason holds `with no findings, keep the table with its header row only` |
+| --- | --- | --- |
+| the header row and the divider, no other row | clean | no |
+| the sentence `No findings.` and no table | unparseable | yes |
 
 #### Scenario: Verdict contradicts the table
 
@@ -970,7 +978,7 @@ tests:
 ---
 ### Requirement: Run report states what was done and how to undo it
 
-When `idd-all` merges, pushes, or closes, its Phase 6 report SHALL start with `Done:` and list the actual merge commit or pushed commits, the closed issue with a link to its closing summary, the number of changed files with added and deleted lines, the follow-up issues filed, the recorded residue, the outcome of distribution sync, and which verify reviewers ran and which were missing. It SHALL also state, each only when it is not zero or empty: the number of LOW In-scope fix findings the merge did not wait for (`low_in_scope`) with the follow-up issue that lists them, the number of comments whose Proposed Corrections were not applied (`proposed_corrections`), and the remote checks that failed, are still running or could not be read while local CI passed (`remote_ci_failed`, `remote_ci_pending`). It SHALL end with an `Undo:` section containing `gh issue reopen <N>` and `git revert <sha>`. When the run stops before closing, the report SHALL list only the steps actually done and add a `Stopped:` line naming the guardrail or close stop point and its verbatim reason.
+When `idd-all` merges, pushes, or closes, its Phase 6 report SHALL start with `Done:` and list the actual merge commit or pushed commits, the closed issue with a link to its closing summary, the number of changed files with added and deleted lines, the follow-up issues filed, the recorded residue, the outcome of distribution sync, and which verify reviewers ran and which were missing. It SHALL also state, each only when it is not zero or empty: the number of LOW In-scope fix findings the merge did not wait for (`low_in_scope`) with the follow-up issue that lists them, the number of comments whose Proposed Corrections were not applied (`proposed_corrections`), and the remote checks that failed, are still running or could not be read while local CI passed (`remote_ci_failed`, `remote_ci_pending`). An entry of `remote_ci_failed` that says the check did not start SHALL be reported as not started, with its reason, and not as failed; when the local CI gate decided in place of such checks (the `ci` field of the result says so), the report SHALL say that too. It SHALL end with an `Undo:` section containing `gh issue reopen <N>` and `git revert <sha>`. When the run stops before closing, the report SHALL list only the steps actually done and add a `Stopped:` line naming the guardrail or close stop point and its verbatim reason.
 
 #### Scenario: Successful run report
 
@@ -981,6 +989,11 @@ When `idd-all` merges, pushes, or closes, its Phase 6 report SHALL start with `D
 
 - **WHEN** a run merges with `low_in_scope` 2, `proposed_corrections` 0 and `remote_ci_failed` naming `lint`
 - **THEN** the report says two LOW in-scope findings were not fixed and names the follow-up issue that lists them, says the remote check `lint` failed while local CI passed, and has no line about Proposed Corrections
+
+#### Scenario: A merge past a check that never started
+
+- **WHEN** a run merges in remote mode because the local CI gate stood in for the check `bash32`, which GitHub never started
+- **THEN** the report says that `bash32` did not start, with the reason GitHub gives, that the local CI gate decided instead, and does not say that it failed
 
 #### Scenario: Run stopped at a guardrail
 
@@ -1051,7 +1064,7 @@ tests:
 
 A run has a stop mode when the `--stop <mode>` flag of `idd-all`, or else the `verify_stop.mode` field of the resolved IDD config, names one of `early`, `exhaustive-blocking` or `exhaustive-all`. The flag takes precedence over the config. A flag with any other value SHALL stop `idd-all` before Phase 1 with a message naming the three values; so SHALL a `--stop` given more than once, and a bare `--stop` followed by another flag, which is never taken as its value. A config value outside the three SHALL be treated as no stop mode, and `idd-all` SHALL print one line saying so. The resolved mode, or its absence, SHALL be written into the run-state record when the mode is resolved and SHALL be read from there afterwards.
 
-Each time `close-stage.py gate` reads a verify report that has not been read in this run, it SHALL append one round to the round record of the run-state record: the round number, the reviewed commit, the counts `blocking`, `in_scope` and `low_in_scope`, and whether the report's coverage line and reviewers line are complete; the latest gate result SHALL carry the two as well. Reading the same report again SHALL NOT add a round. The to-fix count of a round is `blocking + in_scope - low_in_scope`; for a run that carries `--review` or `--in-chain` it is `blocking`.
+Each time `close-stage.py gate` reads a verify report that has not been read in this run, it SHALL append one round to the round record of the run-state record: the round number, the reviewed commit, the counts `blocking`, `in_scope` and `low_in_scope`, and whether the report's coverage line and reviewers line are complete; the latest gate result SHALL carry the two as well. Reading the same report again SHALL NOT add a round. The to-fix count of a round is `blocking + in_scope - low_in_scope`; for a run that carries `--in-chain`, and for a run that carries `--review` and has no stop mode, it is `blocking`.
 
 After each round of a run with a stop mode, `idd-all` SHALL ask `close-stage.py next` whether to fix and verify again, and SHALL follow its answer; the model SHALL NOT decide this itself. `next` SHALL answer from the run-state record only (the mode, the round record and the latest gate result among it, and the other parts of it the rules below name, such as earlier `fix` answers and `--review` or `--in-chain`):
 
@@ -1059,7 +1072,9 @@ After each round of a run with a stop mode, `idd-all` SHALL ask `close-stage.py 
 |---|---|---|
 | `early` | the to-fix count is 0, or, from round 2 on, it is not lower than the previous round's | when `blocking` is 0 |
 | `exhaustive-blocking` | `blocking` is 0, or `blocking` was not lower than the previous round's in each of the last two rounds | when `blocking` is 0 |
-| `exhaustive-all` | `blocking` is 0 and `in_scope` is 0, LOW findings included; for a run that carries `--review` or `--in-chain`, `blocking` is 0 | always |
+| `exhaustive-all` | `blocking` is 0 and `in_scope` is 0, LOW findings included; for a run that carries `--in-chain`, `blocking` is 0 | always |
+
+`--review` and the stop mode are two settings. A run that carries `--review` and has a stop mode, from the flag or from the config, SHALL stop where the table says and SHALL fix the same findings as a run without `--review`: Blocking and In-scope fix. It SHALL NOT merge on any stop and SHALL NOT close the issue. When its gate is clean, its pull request SHALL carry the same text as that of a `--review` run without a stop mode, and in a cloud session as that of any cloud run. When the mode stops while a Blocking or In-scope fix finding that is a security vulnerability is left, the run SHALL end without a push, as SHALL a run that would merge; other In-scope fix findings left SHALL be counted in the run report, which SHALL name the verify report that lists them. A run that carries `--in-chain`, with or without `--review`, SHALL fix Blocking findings only in every mode. The loop of `idd-all` and `next` SHALL follow the same rule for which findings are fixed.
 
 An incomplete coverage line (`X / Y requirements addressed` with X lower than Y, or a round that records no such line) SHALL count as one Blocking finding in every rule of this table, the to-fix count included, so that the loop fixes it under the same stop rules and a stop merges only when the line is complete, as the close stage requires. When the round's reviewers line is incomplete (`R / T reviewers completed` with R lower than T), a stop that the table lets merge SHALL be answered without a merge, with that reason: a fix does not complete a degraded verify. A line SHALL count as complete only when the newest round and the latest gate read of the same report both record it complete, since reading a report again adds no round; a latest read that records nothing about the line (written by a gate from before this rule) does not confirm it. When the gate reads a recorded round's report again and finds a line incomplete, that round's record SHALL keep the line incomplete from then on, also after later rounds are recorded, while a read of it that is `unparseable` finds nothing about either line and SHALL leave the round's record as it was; and before the gate replaces the latest gate result, a line that result leaves incomplete (a value it does not carry included) SHALL be kept incomplete in the round of its report the same way, unless that result was `unparseable`, so that later rounds compare against it; the round's counts are not changed. A run without a stop mode SHALL keep its counts: the round summaries `next` gives for it do not add the coverage gap.
 
@@ -1214,9 +1229,9 @@ tests:
 - **WHEN** the close stage runs after round 2
 - **THEN** it stops without merging, and the reason names the HIGH In-scope fix finding
 
-#### Scenario: exhaustive-all with --review counts Blocking only
+#### Scenario: exhaustive-all in a chain counts Blocking only
 
-- **GIVEN** a run with stop mode `exhaustive-all` that carries `--review`
+- **GIVEN** a run with stop mode `exhaustive-all` that carries `--in-chain`
 - **AND** its round 1 has 0 Blocking and 2 In-scope fix findings
 - **WHEN** `close-stage.py next` runs
 - **THEN** it answers stop without merging, and the reason says the round has no Blocking finding
@@ -1294,10 +1309,50 @@ tests:
 | report A | round with report A | the ledger does not refuse |
 | reports A and B | round with report B only | refused: a round was not recorded |
 
+#### Scenario: A stop mode decides how deep a --review run fixes
+
+- **GIVEN** a run with stop mode `exhaustive-all` that carries `--review`
+- **AND** its round 1 has 0 Blocking and 2 In-scope fix findings
+- **WHEN** `close-stage.py next` runs, `idd-all` fixes both findings, and round 2 leaves no finding
+- **THEN** `next` answers fix after round 1 and stop without merging after round 2, and the close stage merges nothing
+
+##### Example: what a run that never merges fixes
+
+| Flags | Mode | Rounds (`blocking,in_scope,low`) | Answer | To-fix counts |
+| --- | --- | --- | --- | --- |
+| `--review` | `exhaustive-all` | `0,2,0` | fix | `2` |
+| `--review` | `exhaustive-all` | `0,1,1` | fix | `0` |
+| `--review` | `exhaustive-all` | `0,2,0` then `0,0,0` | stop, no merge | `2 0` |
+| `--review` | `early` | `0,3,1` | fix | `2` |
+| `--review` | `early` | `0,3,0` then `0,3,0` | stop, no merge | `3 3` |
+| `--review` | `exhaustive-blocking` | `1,3,0` | fix | `4` |
+| `--review` | `exhaustive-blocking` | `0,3,0` | stop, no merge | `3` |
+| `--review` | no stop mode | `0,3,0` | stop, no merge | `0` |
+| `--review` | no stop mode, unattended | `1,3,0` then `1,3,0` | stop, no merge | `1 1` |
+| `--in-chain`, with or without `--review` | none, or any of the three | `0,3,0` | stop, no merge | `0` |
+
+##### Example: the pull request text of a clean run that does not merge
+
+| Run | Mode | Verify box | Text |
+| --- | --- | --- | --- |
+| `--review` | none, or any of the three | ticked | ready to merge; this run carries `--review`: no automatic merge |
+| cloud session | none, or `exhaustive-all` | ticked | ready to merge; it never merges or closes, and its verify is Claude-only |
+| neither | `early`, and `next` answered stop without a merge | not ticked | the stop mode stops without a merge, with the reason; a person decides |
+
+##### Example: a security finding left when the mode stops
+
+| Flags | `next` answers | The security finding is | The run |
+| --- | --- | --- | --- |
+| `--review` | stop, no merge | In-scope fix | ends without a push |
+| `--review` | stop, no merge | Blocking | ends without a push |
+| none | stop, merge | In-scope fix | ends without a push |
+| `--review` | stop, no merge | Follow-up | goes on |
+| `--in-chain`, with or without `--review` | stop, no merge | In-scope fix | goes on |
+
 ---
 ### Requirement: A run with a stop mode leaves a record of how its verify loop ended
 
-When `/idd-all` runs with a stop mode and `close-stage.py next` answers anything other than `fix`, the Phase 4 block that runs `next` SHALL append one JSON line to the stop-mode record through `scripts/stop-mode-log.py append`. The line SHALL carry the repository, the issue, the run's `created_at`, the mode, the decision, whether `next` answered merge (`next_merge`; not whether the run merged, because the close stage can still stop it), `decided`, the reason, and every recorded round with its status, Blocking count, In-scope count and report id. The record file SHALL be `~/.claude/.idd/stop-mode-runs.jsonl` unless `IDD_STOP_LOG` names another path, outside every repository. A run without a stop mode, a `fix` answer, a run with no readable run state, or a run another `/idd-all` replaced (`replaced` in `next`'s answer or in the gate's answer, which the Phase 4 gate block has `close-stage.py gate --write-answer yes` write to `.claude/.idd/state/idd-all-gate-<N>.json` and the `next` block passes to `append` with `--gate-file`, because the two blocks are separate Bash calls) SHALL write nothing, because a replaced run no longer owns the run state on disk. `gate --write-answer yes` SHALL write that file inside the state directory opened one component of its path at a time without following a symbolic link (with search permission only where the platform can open a directory for that, `O_PATH` on Linux or `O_SEARCH` on macOS; elsewhere every directory on the path has to be readable), doing every step through that directory's descriptor, by a name without a directory, and never changing its working directory: it SHALL refuse a symbolic link at the name when it checks it, and in the state directory's path, instead of following it (the final move replaces the entry at the name by then where the system lets a file replace it: a regular file, or a link put there after the check, which is replaced and never written through; a directory at the name is not replaced: the write fails with its warning and the directory stays, which `append` does not read), SHALL write a temporary file created exclusively by a relative name in that directory, set to mode 0600 whatever the umask, and move it into place, after which it SHALL check that the entry now at the name is the file it wrote (the same device and inode) and otherwise remove that entry by name (a link is removed, not followed; a directory only when it is empty; an entry the system refuses to remove, such as a directory that holds something or a link the state directory's permissions keep, stays, and the warning names it, gives the reason and says that the previous answer may still be there; a regular file that cannot be removed is emptied as an earlier answer is, without a second removal by name, checked against the file the gate found at the name after the move, so that a file put there since is left alone), and treat the write as failed (the move goes by name, so another entry put at the temporary name before it would be published; a process that can write the state directory can still change the answer after that check, as it could write the answer file itself), and when the write fails it SHALL remove the previous answer if that is a regular file (removal goes by name: whatever is at the name at that moment is removed, which is an entry of the state directory and never another path's content), or else empty it, but only after checking that the file it opened is a regular file with one link and is the file it found at that name (the same device and inode), because emptying changes the file itself, which every link to it shares, and only warn, saying that the previous answer may still be there when it could be neither removed nor emptied, its state could not be read, the state directory could not be opened, or the platform cannot do these steps relative to an open directory or has no `O_NOFOLLOW`, `O_DIRECTORY` or `O_NONBLOCK` (then the state directory counts as one that cannot be opened: the gate writes and removes nothing, and `append` writes no record); a failure to close the state directory's descriptor only warns as well; the gate's answer on stdout and its exit code SHALL NOT change, and without `--write-answer` no file SHALL be written. When the gate refuses its arguments but was given `--write-answer yes` with a working directory and an issue number it can use, read as flag and value pairs (a value is never taken for a flag, and a flag given twice with the same value counts once), it SHALL write no answer and SHALL remove or empty the previous one the same way, so that the next block does not take it for this round's. When it accepts its arguments and was given `--write-answer yes`, it SHALL remove or empty the previous answer the same way before it reads the report, so that a gate that ends before its write (interrupted or killed) leaves no answer for the next block to take as this round's; a gate whose process never gets that far (it cannot start, or ends while reading its arguments) is not covered by this. Because no step in the state directory changes the gate's working directory, a relative `--cwd` resolves as without the flag whatever happens to the directory the gate was started in meanwhile, a rename included, and on every platform. The gate block SHALL NOT write the file itself. Only for an answer that would otherwise be written, `append` SHALL read the gate's answer; a `--gate-file` that is not this issue's gate file in its state directory (its directory part, resolved once by the system with every symbolic link in it followed, has to be the state directory itself, compared by device and inode with the directory opened as below, so that a `..` after a link counts where it leads, also when the state directory holds a valid answer; a directory part the system cannot resolve, such as one through a missing directory, is unreadable), that is a symbolic link, or that is not a regular file SHALL be treated as unreadable, and it SHALL be opened by its name inside the state directory, opened the same way, not through the path as given, without following a symbolic link and without blocking, so that a FIFO there is refused, not waited on; when that answer was asked for (`--gate` or `--gate-file`) and is missing, empty, not JSON, not a JSON object, or carries a `round` other than `next`'s, `append` SHALL write nothing and say why on stderr. A fix answer, a replaced `next` answer, a run with no readable run state and a run without a stop mode SHALL write nothing without reading the gate's answer and without a message. The `next` block SHALL say not to run it again for a record that was not written. Phase 6 SHALL delete the gate file together with the run state. A record whose last line has no newline SHALL get one before the next line is appended. A run replaced earlier, before its gate read the run state, cannot be told apart this way; telling it apart needs the run's identity from its own init (#618). The record file SHALL be created with mode 0600, and a symbolic link at its path SHALL NOT be followed (the append fails and only warns). A failed append SHALL print a warning and SHALL NOT change the run. `stop-mode-log.py summary` SHALL group the records by mode, taking the last line written for each (repository, issue, `created_at`), and SHALL count merge answers as such, not as merged runs. A line that parses as JSON but is not shaped like a line `append` writes (no string `mode`, `rounds` not a list of objects, a `reason` that is not text, or a key that cannot be compared), and a line that is not UTF-8, SHALL be counted as unreadable, not stop `summary`; the text output SHALL print the mode, each to-fix sequence and each reason with their control characters (C0 and C1) escaped.
+When `/idd-all` runs with a stop mode and `close-stage.py next` answers anything other than `fix`, the Phase 4 block that runs `next` SHALL append one JSON line to the stop-mode record through `scripts/stop-mode-log.py append`. The line SHALL carry the repository, the issue, the run's `created_at`, the mode, the decision, whether `next` answered merge (`next_merge`; not whether the run merged, because the close stage can still stop it), `decided`, the reason, and every recorded round with its status, Blocking count, In-scope count and report id. The record file SHALL be `~/.claude/.idd/stop-mode-runs.jsonl` unless `IDD_STOP_LOG` names another path, outside every repository. A run without a stop mode, a `fix` answer, a run with no readable run state, or a run another `/idd-all` replaced (`replaced` in `next`'s answer or in the gate's answer, which the Phase 4 gate block has `close-stage.py gate --write-answer yes` write to `.claude/.idd/state/idd-all-gate-<N>.json` and the `next` block passes to `append` with `--gate-file`, because the two blocks are separate Bash calls) SHALL write nothing, because a replaced run no longer owns the run state on disk. `gate --write-answer yes` SHALL write that file inside the state directory opened one component of its path at a time without following a symbolic link (with search permission only where the platform can open a directory for that, `O_PATH` on Linux or `O_SEARCH` on macOS; elsewhere every directory on the path has to be readable), doing every step through that directory's descriptor, by a name without a directory, and never changing its working directory: it SHALL refuse a symbolic link at the name when it checks it, and in the state directory's path, instead of following it, and SHALL treat the write as failed, moving nothing, when that check cannot look at the name for another reason than that nothing is there (#639) (the final move replaces the entry at the name by then where the system lets a file replace it: a regular file, or a link put there after the check, which is replaced and never written through; a directory at the name is not replaced: the write fails with its warning and the directory stays, which `append` does not read), SHALL write a temporary file created exclusively by a relative name in that directory, set to mode 0600 whatever the umask, and move it into place, after which it SHALL check that the entry now at the name is the file it wrote (the same device and inode) and otherwise, also when it cannot look at the name at that point (#639; it looks once more to see what it removes), remove that entry by name (a link is removed, not followed; a directory only when it is empty; an entry the system refuses to remove, such as a directory that holds something or a link the state directory's permissions keep, stays, and the warning names it, gives the reason and says that the previous answer may still be there; a regular file that cannot be removed is emptied as an earlier answer is, without a second removal by name, checked against the file the gate found at the name after the move, so that a file put there since is left alone), and treat the write as failed (the move goes by name, so another entry put at the temporary name before it would be published; a process that can write the state directory can still change the answer after that check, as it could write the answer file itself), and when the write fails it SHALL remove the previous answer if that is a regular file (removal goes by name: whatever is at the name at that moment is removed, which is an entry of the state directory and never another path's content), or else empty it, but only after checking that the file it opened is a regular file with one link and is the file it found at that name (the same device and inode), because emptying changes the file itself, which every link to it shares, and only warn, saying that the previous answer may still be there when it could be neither removed nor emptied, its state could not be read, the state directory could not be opened, or the platform cannot do these steps relative to an open directory or has no `O_NOFOLLOW`, `O_DIRECTORY` or `O_NONBLOCK` (then the state directory counts as one that cannot be opened: the gate writes and removes nothing, and `append` writes no record); a failure to close the state directory's descriptor only warns as well; the gate's answer on stdout and its exit code SHALL NOT change, and without `--write-answer` no file SHALL be written. When the gate refuses its arguments but was given `--write-answer yes` with a working directory and an issue number it can use, read as flag and value pairs (a value is never taken for a flag, and a flag given twice with the same value counts once), it SHALL write no answer and SHALL remove or empty the previous one the same way, so that the next block does not take it for this round's. When it accepts its arguments and was given `--write-answer yes`, it SHALL remove or empty the previous answer the same way before it reads the report, so that a gate that ends before its write (interrupted or killed) leaves no answer for the next block to take as this round's; a gate whose process never gets that far (it cannot start, or ends while reading its arguments) is not covered by this. Because no step in the state directory changes the gate's working directory, a relative `--cwd` resolves as without the flag whatever happens to the directory the gate was started in meanwhile, a rename included, and on every platform. The gate block SHALL NOT write the file itself. Only for an answer that would otherwise be written, `append` SHALL read the gate's answer; a `--gate-file` that is not this issue's gate file in its state directory (its directory part, resolved once by the system with every symbolic link in it followed, has to be the state directory itself, compared by device and inode with the directory opened as below, so that a `..` after a link counts where it leads, also when the state directory holds a valid answer; a directory part the system cannot resolve, such as one through a missing directory, is unreadable), that is a symbolic link, or that is not a regular file SHALL be treated as unreadable, and it SHALL be opened by its name inside the state directory, opened the same way, not through the path as given, without following a symbolic link and without blocking, so that a FIFO there is refused, not waited on; when that answer was asked for (`--gate` or `--gate-file`) and is missing, empty, not JSON, not a JSON object, or carries a `round` other than `next`'s, a `next` answer without a `round` included, `append` SHALL write nothing and say why on stderr; a value it prints from an answer SHALL be escaped so that it cannot reach the terminal as a control character or start a line of its own (#639). A failure to close the state directory's descriptor SHALL only warn there too: the answer that was opened is read and its descriptor closed. A fix answer, a replaced `next` answer, a run with no readable run state and a run without a stop mode SHALL write nothing without reading the gate's answer and without a message. The `next` block SHALL say not to run it again for a record that was not written. The gate file SHALL go with the run it belongs to (#639): `close-stage.py reset` SHALL remove it, through the function the gate uses, under the same checks of the token and of `--run-id` as the run state, also when it keeps the run state and the result (`--keep-stopped`, or a result that may record a merge), and `close-stage.py init` SHALL remove it when it writes a run over an earlier one. Phase 6 deletes it with the run state by that `reset`. A record whose last line has no newline SHALL get one before the next line is appended. A run replaced earlier, before its gate read the run state, cannot be told apart this way; telling it apart needs the run's identity from its own init (#618). The record file SHALL be created with mode 0600, and a symbolic link at its path SHALL NOT be followed (the append fails and only warns). A failed append SHALL print a warning and SHALL NOT change the run. `stop-mode-log.py summary` SHALL group the records by mode, taking the last line written for each (repository, issue, `created_at`), and SHALL count merge answers as such, not as merged runs. A line that parses as JSON but is not shaped like a line `append` writes (no string `mode`, `rounds` not a list of objects, a `reason` that is not text, or a key that cannot be compared), and a line that is not UTF-8, SHALL be counted as unreadable, not stop `summary`; the text output SHALL print the mode, each to-fix sequence and each reason with their control characters (C0 and C1) escaped, and `summary --json` SHALL escape every character that is not printable (C0, C1, DEL and bidi controls included) as JSON does, so that it reads back as the stored text (#639).
 
 #### Scenario: A stop answer of a run with a stop mode is recorded once per run
 
@@ -1318,6 +1373,7 @@ When `/idd-all` runs with a stop mode and `close-stage.py next` answers anything
 | stop mode `early`, the gate answered `replaced`, `next` answered without the flag | stop, undecided | 0 |
 | stop mode `early`, the gate's answer empty, not JSON or not an object | stop, undecided | 0 |
 | stop mode `early`, the gate's answer from another round | stop, merge true | 0 |
+| stop mode `early`, the gate's answer with a round | stop, undecided, without a round | 0 |
 | stop mode `exhaustive-blocking`, the gate's answer empty | fix | 0, and no message |
 
 #### Scenario: A failed append does not change the run
@@ -1366,6 +1422,61 @@ When `/idd-all` runs with a stop mode and `close-stage.py next` answers anything
 - **GIVEN** the Phase 4 gate block of `idd-all`
 - **WHEN** its text is read
 - **THEN** the command that sets `GATE_JSON`, its continued lines joined and without what follows a ` #`, read as shell words with their quotes kept, is `python3`, the plugin's `scripts/close-stage.py`, `gate` and exactly the arguments `--cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" --sha "$HEAD_SHA" "${GATE_BASE[@]}" --write-answer yes`; no command in it names the gate file, and nothing in it writes to a file (a redirect goes only to a descriptor number, `-` or `/dev/null`, so `>&word` with another word counts as a file, and there is no `tee`, by its name or a path, quoted or not); run with stand-ins for `gh`, `git`, `jq` and `python3` as the only commands on its path, the block ends with 0, calls no other command, by name or by path (every command bash runs, recorded through its `DEBUG` trap with command substitutions included, is one of these or `case`, `[`, `echo` or `exit`; only `gh repo view`, `git fetch`, `git rev-parse` and `git merge-base`, `jq`, and `python3` once, for the gate) and leaves no entry of any kind in its directory or home that was not there before
+
+#### Scenario: one look at the answer file fails
+
+- **WHEN** the gate writes its answer, or `append` reads it, and a single look at the name or a single close reports an error
+- **THEN** the gate's answer on stdout and its exit code do not change, nothing that was there before the check is replaced, and what is left at the name is removed or named
+
+##### Example: a look at the name that fails
+
+| the look that fails | what is at the name | the gate | afterwards |
+| --- | --- | --- | --- |
+| the one before the move | a symbolic link to a file outside | warns that the answer was not written | the link and the file outside are as they were, and no temporary file is left |
+| the first one after the move | the file the gate wrote | warns that the name could not be looked at after the move | nothing is at the name |
+| the first one after the move | a symbolic link to a file outside | warns the same way | the link is gone, and the file outside is as it was |
+| the first one after the move | a symbolic link that cannot be removed | warns, names the link and says why it stays | the link is there |
+| every one after the move, that for the temporary file included | the file the gate wrote | warns that the previous answer may still be there, and gives the error of the look as the cause | not said |
+
+- **GIVEN** a run state for issue 7 and a gate run with `--write-answer yes`
+- **WHEN** the look of the first column reports an error other than that nothing is there
+- **THEN** the gate prints the same answer with the same exit code as without the flag, and the outcome is that of the row
+
+##### Example: a descriptor that does not close
+
+- **GIVEN** a run state for issue 41 with a stop mode, a `stop` answer from `next` and issue 41's regular gate file
+- **WHEN** `append` runs with `--gate-file` and closing the state directory's descriptor reports an error after the gate file was opened
+- **THEN** it warns, writes the record, ends with status 0 and leaves no descriptor of the gate file open
+
+#### Scenario: the answer file goes with the run
+
+- **WHEN** `close-stage.py reset` or `init` removes or replaces the run of an issue whose gate left its answer file
+- **THEN** the answer file is gone as well
+
+##### Example: reset and init remove the answer file
+
+| the command, with a run and a gate's answer of issue 7 there | the run | the gate's answer |
+| --- | --- | --- |
+| `reset` | removed | removed |
+| `reset`, and the gate writes its answer after the first look and before `reset` has the lock | removed | removed |
+| `reset --keep-stopped yes`, the run stopped without a merge | kept | removed |
+| `reset --run-id` of another run | kept, exit 4 | kept |
+| `init` | replaced | removed |
+
+- **GIVEN** the run state and `idd-all-gate-7.json` in the state folder
+- **WHEN** the command runs
+- **THEN** the outcome is that of the row; and a `reset` where nothing is there makes no state folder
+
+#### Scenario: what a gate answer holds does not reach the terminal as it is
+
+- **WHEN** `append` refuses a gate answer because of its `round`, or `summary --json` prints a stored reason, and the value holds control characters
+- **THEN** the output holds them escaped only
+
+##### Example: a round that does not match, and a stored reason
+
+- **GIVEN** a gate answer whose `round` is a text with an escape sequence, a C1 control, a bidi control and a line feed, and a record whose reason holds the same kinds of characters and two Chinese ones
+- **WHEN** `append` runs with that answer and `next`'s round 2, and `summary --json` reads that record
+- **THEN** `append` writes no record and prints one line of printable ASCII; `summary --json` prints no character that is not printable, prints the Chinese ones as they are, and its output reads back as the stored text
 
 ---
 ### Requirement: idd-all reads every argument in bash and zsh
@@ -1907,7 +2018,7 @@ tests:
 ---
 ### Requirement: An automatic merge needs the Round check line
 
-The verify gate SHALL report what the report's `Round check:` line says: `cross_model` (`completed`, `not completed` or `not run`) and `severity_checked` (true only for `N / N covered` with equal numbers). Both SHALL be null when the report has no such line, more than one, or one that does not read; the status does not change. A `cross_model` other than `completed` SHALL set `process_gaps`. Every merge and push of the close stage, with a stop mode or without, SHALL stop at verified unless `cross_model` is `completed` and `severity_checked` is true, and SHALL say which is missing.
+The verify gate SHALL report what the report's `Round check:` line says: `cross_model` (`completed`, `not completed` or `not run`) and `severity_checked` (true only for `N / N covered` with equal numbers). Both SHALL be null when the report has no such line, more than one, or one that does not read; the status does not change. A `cross_model` other than `completed` SHALL set `process_gaps`. Every merge and push of the close stage, with a stop mode or without, SHALL stop at verified unless `cross_model` is `completed` and `severity_checked` is true, and SHALL say which is missing. The one exception is a merge that a person decided on and whose decision names the missing seat (requirement "A decision can merge a round without the cross-model seat"); `severity_checked` is needed there too.
 
 #### Scenario: A complete-looking round without the cross-model seat
 
@@ -2000,7 +2111,7 @@ tests:
 ---
 ### Requirement: A run whose Codex quota is used up says so at the start and reaches the pull request
 
-`idd-all` SHALL probe the cross-model seat once before it diagnoses or implements anything, outside a cloud session and outside a sub-run of a chain: `close-stage.py init --codex-call <codex-call>` runs the probe and writes into the run state whether the quota was used up. It SHALL tell the person when it was. A run whose run state says so SHALL NOT be merged by the close stage, and `next` SHALL answer no merge for it, also when a later verify round has the cross-model seat again; only a person's recorded decision (`--accept-report`) merges it. An unattended run SHALL then go on: it passes `--accept-no-cross-model` to `idd-verify`, so that the round runs with the other reviewers, the report says which seat is missing, and the pull request is opened; the close stage does not merge such a run. An attended run SHALL ask unless the person gave the flag. Any other answer of the probe changes nothing.
+`idd-all` SHALL probe the cross-model seat once before it diagnoses or implements anything, outside a cloud session and outside a sub-run of a chain: `close-stage.py init --codex-call <codex-call>` runs the probe and writes into the run state whether the quota was used up. It SHALL tell the person when it was. A run whose run state says so SHALL NOT be merged by the close stage, and `next` SHALL answer no merge for it, also when a later verify round has the cross-model seat again; only a person's recorded decision (`--accept-report`) merges it, and where the round to be merged lacks the seat, only a decision that names the missing seat (requirement "A decision can merge a round without the cross-model seat"). An unattended run SHALL then go on: it passes `--accept-no-cross-model` to `idd-verify`, so that the round runs with the other reviewers, the report says which seat is missing, and the pull request is opened; the close stage does not merge such a run by itself. An attended run SHALL ask unless the person gave the flag. Any other answer of the probe changes nothing.
 
 When `idd-verify` ends with `Verify stopped:`, nothing was verified: `idd-all` SHALL run neither the gate nor `next`, SHALL make no fix, and SHALL push nothing.
 
@@ -2050,6 +2161,10 @@ tests:
 
 `close-stage.py reset` with `--run-id` SHALL remove the run state of the issue only when the record carries that run id, looked at again under the lock that the removal holds; another run's record SHALL stay, with exit 4 and a message that says whose it is. Without a record there is nothing to remove, and it exits 0. The clean-up of a run that `idd-verify` ended at the probe SHALL pass its own run id with `--finish yes`, so that the record and the unattended marker go in one command under that lock, and on exit 4 neither is removed.
 
+The clean-up of Phase 6 of a run that names its issue SHALL be one command as well (#620): `reset` with the run id that Step 0.7 printed, `--finish yes` and `--keep-stopped yes`, after the report and the Action items. The two options SHALL be allowed together: the gate's answer and the unattended marker go, and the run state and the result of a run that stopped without a merge or a push stay. A run that another one replaced therefore removes nothing of that other run, the marker included; when the record is gone (a person ran `reset`), the marker goes. Where the state folder does not exist, `reset --finish yes` SHALL still clear a marker that is in the git directory, and SHALL make no state folder; when the folder is there by the time the marker would go, another run made it, and `reset` SHALL remove nothing and exit 4.
+
+A meeting run SHALL clean up with that same command. The run id SHALL be left out only when Step 0.7 ran and printed none. A run that stops before Step 0.7 (Step 0.5.1 found existing work, for one) has no record, and the files of that issue are another run's: it SHALL NOT call `reset`, in Phase 6 or as an abort duty, and SHALL clear the marker with `clear_unattended` only when it wrote one in Step 0.5.
+
 #### Scenario: Another run took the issue over
 
 - **GIVEN** a second `/idd-all` on the same issue and clone wrote a run state of its own
@@ -2064,6 +2179,37 @@ tests:
 | this run's | there | removed, exit 0 |
 | this run's | none | exit 0 |
 | this run's, and another run takes the issue over after the first look | the other run's | stays with its marker, exit 4 |
+
+#### Scenario: Phase 6 cleans up in one command
+
+- **WHEN** Phase 6 of a run that names issue 7 has printed its report and its Action items
+- **THEN** it cleans up with `close-stage.py reset --run-id <its run id> --finish yes --keep-stopped yes` and with nothing else
+
+##### Example: what the clean-up of Phase 6 leaves
+
+| the run | exit | run state and result | gate's answer and marker |
+| --- | --- | --- | --- |
+| stopped at CI, nothing merged | 0 | stay | removed |
+| merged | 0 | removed | removed |
+| replaced by another `/idd-all` | 4 | those of the other run stay | stay |
+| its record removed by a person | 0 | none | removed |
+| no state folder, the marker in the git directory | 0 | none | removed, and no state folder is made |
+| no state folder at the first look, and another `/idd-all` makes one with its run and its marker before the marker goes | 4 | those of the other run stay | the marker of the other run stays |
+
+- **GIVEN** a clone in the state of the row, with a marker and, where there is a state folder at the start, a gate's answer
+- **WHEN** the clean-up runs with the run id that Step 0.7 printed (in the row before the last no run id was printed, and none is given; in the last row either way)
+- **THEN** the outcome is that of the row
+
+#### Scenario: A run stops before it has a record
+
+- **WHEN** a run that names issue 7 stops before Step 0.7
+- **THEN** it removes no run state, result or gate's answer of that issue, and leaves no marker of its own
+
+##### Example: the clean-up of a run that never reached Step 0.7
+
+- **GIVEN** the run state and the gate's answer that another run of issue 7 left in the state folder, and the marker that this run wrote in Step 0.5
+- **WHEN** the command runs that the clean-up of Phase 6 gives for a run that stopped before Step 0.7
+- **THEN** the marker is gone, and the run state and the gate's answer are as they were
 
 
 <!-- @trace
@@ -2182,7 +2328,7 @@ tests:
 
 At the end of a run Phase 6 SHALL keep the run-state record and the result of a run that names its issue, carries neither `--review` nor `--in-chain`, and merged or pushed nothing; it SHALL remove them otherwise, and the next `/idd-all` of the issue SHALL remove them when it starts. While the record is not too old, `close-stage.py run` SHALL be able to run again on it: every check SHALL be made again, the verify report of the run still counts, and no new verify round is needed while the head of the branch is the reviewed commit.
 
-When the CI guardrail fails on a commit (the local gate ends with fail or timeout, or a remote check failed), the close stage SHALL record the failure for that commit in the run state, and SHALL NOT check that commit again unless `run` carries `--retry yes`, which `idd-all` SHALL pass only when a person asked for another try. The person's word SHALL hold until the next failure of that commit: an attempt that ended only because the checks had not finished goes on without `--retry yes`. Only one close stage SHALL run for an issue in a clone at a time: a second call SHALL stop, change nothing and write no result. Right before the merge or the push the close stage SHALL read the record again and SHALL stop when it holds a failure of the commit that was not there when the stage looked. A stop that says nothing about the commit (the checks had not ended, the gate has no command, the gate could not run) SHALL NOT be recorded as a failure, and the stage can run again without a person's word. The result SHALL say which it is (`rerun`: `person` or `anytime`), which attempt on the commit it was (`ci_attempt`), and the earlier failures (`ci_earlier_failures`); the closing summary SHALL list every attempt.
+When the CI guardrail fails on a commit (the local gate ends with fail or timeout, or a remote check failed), the close stage SHALL record the failure for that commit in the run state, and SHALL NOT check that commit again unless `run` carries `--retry yes`, which `idd-all` SHALL pass only when a person asked for another try. The person's word SHALL hold until the next failure of that commit: an attempt that ended only because the checks had not finished goes on without `--retry yes`. Only one close stage SHALL run for an issue in a clone at a time: a second call SHALL stop, change nothing and write no result. Right before the merge or the push the close stage SHALL read the record again and SHALL stop when it holds a failure of the commit that was not there when the stage looked. A stop that says nothing about the commit (the checks had not ended, GitHub never started those that did not pass, the gate has no command, the gate could not run) SHALL NOT be recorded as a failure, and the stage can run again without a person's word. The result SHALL say which it is (`rerun`: `person` or `anytime`), which attempt on the commit it was (`ci_attempt`), and the earlier failures (`ci_earlier_failures`); the closing summary SHALL list every attempt.
 
 #### Scenario: A flaky test fails the close stage once
 
@@ -2198,6 +2344,7 @@ When the CI guardrail fails on a commit (the local gate ends with fail or timeou
 | the local gate fails | `run --retry yes`, the gate passes | merged, `ci_attempt` 2 |
 | a remote check failed | — | `rerun` is `person` |
 | a remote check still pending | `run` after it passed | merged |
+| the only check that did not pass never started, no `ci.command` | `run` after it was run again on GitHub and passed | merged, without `--retry yes` |
 | the local gate fails, `run --retry yes` ends while a check is pending | `run` after it passed | merged |
 | the local gate fails, `run --retry yes` fails too | `run` | stopped: a person asks for it |
 | a failure is recorded by something else during the CI wait | — | stopped |
@@ -2466,11 +2613,11 @@ tests:
 
 `close-stage.py run --accept-report <comment id> --max-severity LOW|MEDIUM` SHALL merge the pull request of a run whose newest verify round the close stage would refuse, because a person decided to. `idd-all` SHALL use it only when the person said in the conversation that this report is to be merged.
 
-It SHALL set aside these rules and no other (a closed list): the answer of the verify loop for that round (the stop mode's answer, or without a stop mode the clean verdict and the two-round limit); the rule that a report `next` answered with fix is not merged; and the complete coverage line.
+It SHALL set aside these rules and no other (a closed list): the answer of the verify loop for that round (the stop mode's answer, or without a stop mode the clean verdict and the two-round limit); the rule that a report `next` answered with fix is not merged; the complete coverage line; and, only when the decision names it, the gap of the cross-model seat whose quota was used up (requirement "A decision can merge a round without the cross-model seat").
 
-It SHALL stop when any of these holds: an unattended run is going on in the clone, or whether one is cannot be told; the path is not `PR`, or the issue is one of a rest run; no Decision comment (as requirement "The close stage merges only runs whose intent was confirmed" recognises one) was posted after the report, or the newest one does not approve this merge (next paragraph); the report is not the newest one of this run, is not the last round of the record or cannot be read; a finding of any Action has a severity above the limit, or none that reads. Every other check of the close stage SHALL stand, among them Rejected and Needs decision findings, a degraded verify, the reviewers line, CI, close keywords and other people's involvement.
+It SHALL stop when any of these holds: an unattended run is going on in the clone, or whether one is cannot be told; the path is not `PR`, or the issue is one of a rest run; no Decision comment (as requirement "The close stage merges only runs whose intent was confirmed" recognises one) was posted after the report, or the newest one does not approve this merge (next paragraph) or is by an account that cannot decide; the report is not the newest one of this run, is not the last round of the record or cannot be read; a finding of any Action has a severity above the limit, or none that reads. Every other check of the close stage SHALL stand, among them Rejected and Needs decision findings, a verify that is degraded in any other way, the reviewers line, CI, close keywords and other people's involvement.
 
-A Decision comment approves the merge when all of these hold (a closed list): it was not edited after it was posted and is not hidden; its `> **Original**` quote holds words of the person; exactly one line of it opens with bold `Merge decision`, stands on its own, and reads `Merge decision: merge verify report <report> of commit <commit>`; `<report>` is the id or the address of the report; and `<commit>` is the full commit to be merged. A later Decision comment without that line takes the approval back. `close-stage.py approval-line` SHALL print the line for a report, with the commit the report reviewed, and `idd-comment` SHALL put it into a decision only with `--approve-merge`; the quote SHALL be what the person said, never words an agent made up for them. The close stage SHALL read the approval when it starts and again right before the merge, and SHALL stop when the second reading does not hold or is not the same decision.
+A Decision comment approves the merge when all of these hold (a closed list): it was not edited after it was posted and is not hidden; its `> **Original**` quote holds words of the person; exactly one line of it opens with bold `Merge decision`, stands on its own, and reads `Merge decision: merge verify report <report> of commit <commit>`, with nothing after it but, for a round without the cross-model seat, ` without the cross-model seat (its quota was used up)`; `<report>` is the id or the address of the report; and `<commit>` is the full commit to be merged. A later Decision comment without that line takes the approval back. The newest Decision comment SHALL be by an account that can decide: the account of a person (type `User`, never a GitHub App), which either may write to the repository (`author_association` `OWNER`, `MEMBER` or `COLLABORATOR`) or is the account the run uses. When it is by any other account the close stage SHALL stop, and an approval before it SHALL NOT stand. `close-stage.py approval-line` SHALL print the line for a report, with the commit the report reviewed, and `idd-comment` SHALL put it into a decision only with `--approve-merge`; the quote SHALL be what the person said, never words an agent made up for them. The close stage SHALL read the approval when it starts and again right before the merge, and SHALL stop when the second reading does not hold or is not the same decision.
 
 The result SHALL carry `merged_by_decision` with the report, the decision, the limit and the rules that were set aside for this merge, and the squash message SHALL say the same.
 
@@ -2494,6 +2641,16 @@ The result SHALL carry `merged_by_decision` with the report, the decision, the l
 | deleted during the CI wait | stopped |
 | a later Decision without the line, before the stage or during the CI wait | stopped |
 
+##### Example: whose Decision approves the merge
+
+| Account of the newest Decision | Type | Association | Result |
+| --- | --- | --- | --- |
+| another one | User | MEMBER or COLLABORATOR | can decide |
+| the account of the run | User | any | can decide |
+| another one | User | CONTRIBUTOR, NONE or not readable | stopped |
+| any, also the account of the run | Bot, or not readable | any | stopped |
+| a GitHub App, after an approval by a person | Bot | NONE | stopped |
+
 ##### Example: merging a round by the maintainer's decision
 
 | Newest report | Flags | Result |
@@ -2505,7 +2662,7 @@ The result SHALL carry `merged_by_decision` with the report, the decision, the l
 | one HIGH Blocking | limit MEDIUM | stopped: above MEDIUM |
 | one MEDIUM Blocking and one Rejected | limit MEDIUM | stopped: Rejected |
 | coverage 1 / 2 | limit MEDIUM | merged |
-| reviewers 5 / 6 | limit MEDIUM | stopped: degraded |
+| reviewers 5 / 6, and the decision does not name the cross-model seat | limit MEDIUM | stopped: degraded |
 | an older report is named | limit MEDIUM | stopped: not the newest |
 | no Decision after it | limit MEDIUM | stopped |
 | the local CI gate fails | limit MEDIUM | stopped: guardrail 2 |
@@ -2576,3 +2733,494 @@ tests:
   - plugins/issue-driven-dev/scripts/tests/verify-gate/fixtures/br-in-emphasis.html
   - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
 -->
+
+---
+### Requirement: A changelog entry that a merge put below a released version is named
+
+After `scripts/catch-up.sh` merged the default branch, it SHALL look at each `CHANGELOG.md` of the repository, in any folder, that the merged tree and the merged commit both have. When the merged file has more lines than the file of the merged commit in one place, and a line with text there stands below a level-two heading that is a version number and that the merged commit already has, the helper SHALL print one more line after the one of the merge: `→ Changelog: <path> line <n> is below [<version>]`, with what to do. It SHALL print at most one such line for a file, with every such place in it, separated by commas. A place where the merged file only has lines more is named by its first line with text. A place where it also has other lines instead of those of the merged commit is named by all of its lines with text, `lines <n>-<m> are below [<version>]`, and the line SHALL say that a range can also hold text the branch only corrected: git does not tell the new entry from it. A git setting of the user that joins the hunks of a diff SHALL NOT change the line that is named. The line is advice: the helper SHALL NOT change a file, and the word of the merge and the exit code SHALL stay as they are. When git or awk fails here, nothing more SHALL be printed.
+
+When that line is printed, `idd-all` SHALL move the entry back to `[Unreleased]` and commit it before it runs the CI gate and the verify round, unless the entry belongs to that version.
+
+#### Scenario: the default branch was released during the run
+
+- **GIVEN** the branch of #7 added an entry below `## [Unreleased]`, and the default branch then turned that section into `## [0.3.0]` below a new, empty `## [Unreleased]`
+- **WHEN** `catch-up.sh` merges the default branch before the verify round
+- **THEN** git reports no conflict, the entry stands below `## [0.3.0]`, and a line names the file, the line and the version
+
+##### Example: an entry of the changelog after the merge
+
+| The branch | What landed on the default branch | Line about the changelog |
+| --- | --- | --- |
+| added an entry to `CHANGELOG.md` | the release of 0.3.0 | `CHANGELOG.md line 10 is below [0.3.0]` |
+| added an entry to `pkg/CHANGELOG.md` | the release of 0.3.0 | `pkg/CHANGELOG.md line 10 is below [0.3.0]` |
+| added an empty line and an entry of two lines | the release of 0.3.0 | `CHANGELOG.md line 11 is below [0.3.0]` |
+| corrected `old fix` and added an entry below `[0.2.0]`, with `diff.interHunkContext` set to 20 | the release of 0.3.0 | `CHANGELOG.md line 14 is below [0.2.0]` |
+| corrected `old fix` and added an entry directly below it, or directly above it | the release of 0.3.0 | `CHANGELOG.md lines 9-10 are below [0.3.0]` |
+| made `old fix` one line longer and added an empty line and an entry below `[0.2.0]` | the release of 0.3.0 | `CHANGELOG.md lines 9-10 are below [0.3.0], line 16 is below [0.2.0]` |
+| added an entry to `CHANGELOG.md` | another file | none |
+| did not touch `CHANGELOG.md` | the release of 0.3.0 | none |
+| corrected a word below a released version | another file | none |
+| added the heading of a version of its own | another file | none |
+| is in a repository without a `CHANGELOG.md` | another file | none |
+
+---
+### Requirement: The untracked IDD configuration does not stop the branch setup
+
+The clean-tree check of the branch setup of a PR-path run SHALL NOT count a `.claude/.idd/local.json` that git does not track, at the top of the repository or in a folder of it: the CI gate asks the user to write that file and takes no tracked one. Neither SHALL it count files that git does not track below `.claude/.idd/attachments/issue-<n>/`, where IDD keeps what a diagnosis downloaded: a meeting run without a branch commits them nowhere. It SHALL count such a file when git tracks it and it was changed, or when it was added to the index, and SHALL count every other file as before. The run SHALL NOT change, move or ignore the configuration file.
+
+The line after the unwind of a meeting run that says that the next PR-mode run will stop SHALL be printed only for what this check counts.
+
+#### Scenario: The user has just configured the local CI gate
+
+- **GIVEN** a repository that has no ignore rule for `.claude/.idd/`, on the default branch, where the user wrote `ci.command` into `.claude/.idd/local.json` as the CI gate said
+- **WHEN** `/idd-all #7` runs there in PR mode
+- **THEN** the branch of #7 is made, and the file is as it was and still untracked
+
+##### Example: what the clean check of the branch setup counts
+
+| In the working tree | The branch setup |
+| --- | --- |
+| an untracked `.claude/.idd/local.json` | makes the branch |
+| an untracked `pkg é/.claude/.idd/local.json` | makes the branch |
+| an untracked `.claude/.idd/local.json` and an untracked `note.txt` | stops, no branch |
+| a tracked `.claude/.idd/local.json` that was changed | stops, no branch |
+| a new `.claude/.idd/local.json` in the index | stops, no branch |
+| an untracked `.claude/.idd/local.json.example` | stops, no branch |
+| an untracked `x.claude/.idd/local.json` | stops, no branch |
+| untracked `_manifest.json` and `a é.pdf` in `.claude/.idd/attachments/issue-7/` | makes the branch |
+| that `_manifest.json` and an untracked `note.txt` | stops, no branch |
+| that `_manifest.json`, tracked, that was changed | stops, no branch |
+| an untracked `.claude/.idd/attachments/other/note.txt` | stops, no branch |
+
+---
+### Requirement: The way to go on behind a pull request that waits is written down
+
+`references/pr-flow.md` SHALL say how an issue #N is worked on when it builds on the verified pull request of another issue #M that cannot be merged yet: its branch starts at the branch of #M and the commit it starts at is kept; the work stops after the implementation; after the merge of #M the commits of #M are taken out with `git rebase --onto`, from the commit that was kept; and the work goes on from verify. It SHALL say that before that rebase there is no verify, no push, no pull request and no `/idd-all #N`, because each of them measures from the default branch, and that a Claude Code cloud session cannot do this.
+
+`idd-all` SHALL point at that section where it says why a branch starts at the default branch. It SHALL NOT stack a branch on another one itself: the branch setup, the range of verify and the check that every commit cites the issue stay as they are.
+
+#### Scenario: the next issue depends on a pull request that waits
+
+- **GIVEN** the pull request of #5 is verified and waits, and #7 is implemented on a branch that starts at the branch of #5
+- **WHEN** #5 gets one more commit and is merged as one commit, another pull request lands, and the commands of the section are run in order
+- **THEN** the branch of #7 holds only the commits of #7 on top of the default branch, and nothing of #7 was pushed on the way
+
+##### Example: the commands of the section, in order
+
+| After | Commits of the branch of #7 that the default branch does not have | Files they change |
+| --- | --- | --- |
+| the merge of #5, before the rebase | `fix: first (#5)`, `fix: second (#7)`, `test: second (#7)` | `first`, `second` |
+| the rebase | `fix: second (#7)`, `test: second (#7)` | `second` |
+
+---
+### Requirement: init says when it could not write the run state
+
+When `close-stage.py init` cannot make the state folder, cannot write the run state of the issue, or cannot take the lock it writes it under, it SHALL exit with code 3, print a line on stderr that begins with `close-stage: init failed:` and gives the cause, print no `run_id` and no traceback, and leave no temporary file (#620). The run then goes on without a run state, and its close stage stops at verified (`idd-all` Step 0.7).
+
+#### Scenario: the run state cannot be written
+
+- **WHEN** `init` runs with valid arguments and the file cannot be moved into place, or the lock file cannot be opened
+- **THEN** it exits 3 and says so
+
+##### Example: what init says when it cannot write
+
+| the state folder | exit | stderr |
+| --- | --- | --- |
+| a symbolic link at the place of the lock file of issue 7 | 3 | holds `init failed`, no traceback |
+| a folder at the place of the run state of issue 7 | 3 | holds `init failed`, no traceback; stdout holds no `run_id` |
+| no state folder, and `.claude` without write permission, for an account that is not root | 3 | holds `init failed`, no traceback |
+
+- **GIVEN** the state folder of the row
+- **WHEN** `init` runs for issue 7
+- **THEN** the outcome is that of the row
+
+---
+### Requirement: reset, init and delete-branch act on the result as it is under the lock of the issue
+
+The lock of an issue is the exclusive lock on the file `idd-all-run-<N>.lock` in the state folder of the run (#602). Two sessions that work on the same named issue in one folder have no other lock between them. `close-stage.py reset` and `init`, which remove the result file of an issue, and `close-stage.py delete-branch`, which writes into it, SHALL decide that from the file as they read it while they hold this lock (#761); a look taken before is only a reason to go on.
+
+`reset` SHALL decide again under the lock which files it removes, by the rule it used before: a result that may record a merge, one that another session closes, and one of a push that is not settled are kept with the run they go with. When the lock cannot be taken and the issue is not one of a rest run, `reset` goes on without it, as before, and decides right before it removes.
+
+`init` SHALL decide again under the lock whether it may replace the run that is there, by the same rule, and SHALL write its run and remove the result while it holds that lock. When the result has to stay, it SHALL write nothing and exit 3, as when its first look finds that.
+
+`delete-branch` SHALL read the result again and write `branch_cleanup` into it under the lock, before it deletes a branch and at its end. When the result is no longer the merged one of its run, or the lock cannot be opened, it SHALL write nothing, and SHALL keep a branch whose coming deletion it could not record.
+
+#### Scenario: another command writes the result meanwhile
+
+- **WHEN** a command has read the result of an issue, and another one writes a result there before the first holds the lock of the issue
+- **THEN** the first one acts on the result that is there when it holds the lock
+
+##### Example: the result changes while a command waits for the lock of the issue
+
+| the command | the result it read first | what another command writes before the command has the lock | outcome |
+| --- | --- | --- | --- |
+| `reset --finish yes` | a stop without a merge call | `merge_attempted` true | exits 0, says that the result may record a merge, and keeps the result and the run |
+| `init` | a stop without a merge call | `merge_attempted` true | exits 3, says that the result may record a merge, prints no `run_id`, and keeps the result, the run and the gate's answer |
+| `delete-branch` | the merged one of its run | a result with another `run_id` | keeps the branch on origin and the local one, says that the result changed, and leaves the result as it was written |
+
+- **GIVEN** a run of issue #7 at `--cwd` with the result of the second column
+- **WHEN** the command runs, and the other command writes as the third column says
+- **THEN** the outcome is that of the row
+
+---
+### Requirement: A run that names its issue goes on from a diagnosis that still holds
+
+At the start of Phase 2, `/idd-all #N` SHALL run `scripts/diagnosis-resume.py check` and SHALL leave out `idd-diagnose` only when it exits 0. On every other exit code it SHALL run `idd-diagnose`, as before. The check SHALL exit 0 only when all of these hold; what does not hold, cannot be read or cannot be told apart SHALL mean that the issue is diagnosed again:
+
+1. the newest Diagnosis by an author who counts (capability `actionability-gate`, one rule decides which comment is the Diagnosis) carries exactly one stamp, `<!-- idd:diagnosed-body sha256=… -->`, outside any code block;
+2. it is of a meeting, or its Complexity names a tier;
+3. its `### Type` is the one `idd-diagnose` would write from the labels and the body as they are now (`issue-labels.py type-signals`; a `meeting` of the body only when the author of the issue is `OWNER`, `MEMBER` or `COLLABORATOR`; without any signal, any type but `meeting`), and the labels are not of two types;
+4. the digest of the stamp is the one of the issue body as it is now, without its `## Current Status` block but with the mark that says that something else than `idd-update` changed an earlier one (capability `append-vs-modify-discipline`); for a body `idd-update` does not write, all of it is compared;
+5. the `## Current Status` block, when there is one, agrees with its seal (same capability);
+6. `clarity-gate.py` does not refuse the body;
+7. no Closing Summary by an author who counts stands in the comment of the Diagnosis or in a later one, as a heading of any level outside a code block, a quote or a list, and whatever comments follow it;
+8. the issue is open, and was not opened again at or after the time of the Diagnosis. The events of the issue SHALL be read when the issue says that it was opened again, or does not say; when it says so and no such event is found, the condition does not hold;
+9. the run names its issue. In the folder of an issue of a rest run (capability `idd-all-rest`) every issue is diagnosed, as before.
+
+`idd-diagnose` SHALL take the digest before it reads the issue, and SHALL write the stamp right below the heading of its Diagnosis comment as its last step before `idd-update`, after the confirmation; a digest it lost SHALL NOT be taken again. It SHALL NOT write a stamp when the comment cannot be read or `access` for the repository is not `write`, and SHALL go on without it. The other text of the comment SHALL stay as it is.
+
+The phase the issue is in SHALL be taken from the newest trusted comment of a phase, not from the `**Phase**` field of the body; when the two disagree, the check SHALL say so. Apart from a Closing Summary, a comment SHALL count as one of a phase only when it opens with the heading in the exact form the skills write.
+
+When it exits 0 the check SHALL print, in this order: how many days old the Diagnosis is and how many commits came to the default branch since, or that this cannot be told; the text of the Diagnosis; the address of every later comment by an author who counts, with the text of the newest Verify and of each one that is neither a comment of a phase nor the dashboard; and of the later comments by other accounts only their number and the author and address of the newest 20. Each line of a text SHALL be indented, so that it cannot pass for a line of the check. Neither the age of the Diagnosis, nor a new title, nor a change of the code, nor a comment other than one the conditions name makes the run diagnose again.
+
+After the check exits 0, and before Phase 3, the block SHALL make sure that the files of the issue are in the directory of the run: `process-attachments.sh` `check` and `verify`, and `download` when either answers 1. When one of them answers anything else than 0 in the end, the issue SHALL be diagnosed again. The last line of the block gives the exit code that counts; without a last line that gives 0, the issue SHALL be diagnosed again. Phase 3 SHALL take up the findings of the printed Verify first.
+
+Every check after the diagnosis SHALL run whether the diagnosis was made in this run or not: the actionability gate, the guard of a run without a branch (capability `meeting-issue-type`), and in a cloud session the check of the premise, which reads the score the Diagnosis gave when it was made, whatever its age. The check SHALL read GitHub through REST only and SHALL write nothing.
+
+#### Scenario: a second run on an issue that was diagnosed
+
+- **GIVEN** #7, whose diagnosis `idd-diagnose` finished and whose body `idd-update` wrote after it
+- **WHEN** `/idd-all #7` reaches Phase 2
+- **THEN** it diagnoses the issue again only when the row says so
+
+##### Example: what happened after the diagnosis
+
+| After the diagnosis | Phase 2 |
+| --- | --- |
+| nothing | goes on from it |
+| `idd-update` wrote `implemented`, `needs-fix` or `verified` | goes on from it |
+| the body was saved with other line ends, no word changed | goes on from it |
+| comments were added | goes on from it, names each, and prints the text of a trusted comment that belongs to no phase |
+| a verify that failed was posted | goes on from it, and prints that Verify |
+| a trusted member posted `## Verify the root cause first` | goes on from it, and prints that comment |
+| 25 comments by an account that cannot write were added | goes on from it, and prints their number and the address of 20 of them |
+| an account that cannot write posted a `## Diagnosis` | goes on from the trusted one |
+| a word of the Expected was changed, and `idd-update` ran after that or did not | diagnoses again |
+| a section or a line was added below Current Status, and `idd-update` ran after that, once or twice, or did not | diagnoses again |
+| the same, and the issue was diagnosed after it | goes on from the new Diagnosis |
+| the label `meeting` was set, alone or next to `bug` | diagnoses again |
+| a person wrote a blocker into Current Status | diagnoses again |
+| Current Status was written by an `idd-update` that makes no seal | diagnoses again |
+| `idd-clarify` added its table | diagnoses again |
+| a trusted member posted a `## Diagnosis` without a stamp | diagnoses again |
+| the issue was closed with a Closing Summary and opened again, whatever comments followed | diagnoses again |
+| a `### Closing Summary` stands in an Implementation Complete | diagnoses again |
+| the issue was closed without a summary and opened again | diagnoses again |
+| the issue was opened again before the Diagnosis | goes on from it |
+| the events of an issue that was opened again cannot be read | diagnoses again |
+| the files of the issue are not in the directory of the run | fetches them and goes on from it |
+| the files of the issue cannot be fetched | diagnoses again |
+| the comments or the body cannot be read | diagnoses again |
+
+##### Example: the diagnosis itself
+
+| The newest trusted Diagnosis | Phase 2 |
+| --- | --- |
+| there is none, or only one by an account that cannot write, with a stamp that agrees | diagnoses again |
+| it was broken off before its last step | diagnoses again |
+| it has no Complexity, or one that defers (`Simple when triggered`) | diagnoses again |
+| it is of a meeting, with or without a Complexity | goes on from it |
+| its stamp stands in a code block | diagnoses again |
+
+#### Scenario: the Phase field and the newest comment disagree
+
+- **GIVEN** #7 with a finished diagnosis and a body that did not change
+- **WHEN** the newest trusted comment and the `**Phase**` field are those of the row
+- **THEN** the comment counts, and the check says when they disagree
+
+##### Example: the Phase field against the newest comment
+
+| Phase field | Newest trusted comment | Phase 2 | Says that they disagree |
+| --- | --- | --- | --- |
+| `diagnosed` | the Diagnosis | goes on | no |
+| `created` | the Diagnosis | goes on | yes |
+| `diagnosed` | `## Implementation Complete` | goes on | yes |
+| `needs-fix` | `## Verify: #7` | goes on | no |
+| `diagnosed` | `## Closing Summary` | diagnoses again | yes |
+| `diagnosed` | none of a phase | diagnoses again | no |
+
+---
+### Requirement: A remote check that never started is not a failed check
+
+A failed or cancelled check that `gh pr checks` lists SHALL count as never started only when GitHub itself shows it, by all of these (a closed list):
+
+1. the check comes from a workflow run (it has an event) and its link is a job of GitHub Actions in this repository;
+2. that job is the check's: the same name, the commit about to be merged, the workflow run of the link, completed, and the conclusion the check shows;
+3. the job has no step (its list of steps is there and empty);
+4. an annotation of the job's check run begins with `The job was not acquired by Runner of type <type> even after multiple attempts` or with `The job was not started because <reason>`.
+
+In every other case, including an answer that cannot be read, the check SHALL count as failed. A short duration and a cancellation SHALL NOT be evidence. Of the annotation only plain words of that sentence SHALL be passed on.
+
+`gh pr checks` lists one run of each check, the newest, so a job that failed, was run again and then never started reads as never started alone. When a check never started, the close stage SHALL therefore read every check run of the commit (`repos/<repo>/commits/<sha>/check-runs` with `filter=all`, every page). A check whose newest run neither passed nor is still running, one that is skipped now or not listed any more included, SHALL count as failed when any of these holds (a closed list):
+
+1. a check run of its name on this commit ended in any way other than `success`, `skipped` or `neutral`, and is not itself one that GitHub never started by the list above;
+2. the run state records that the close stage of this run saw it fail on this commit (`ci_failures`);
+3. it never started, and the list of the check runs cannot be read whole (a page fails, the number of runs is not the number GitHub gives, or the run of the check is not in it).
+
+An earlier run that has not ended SHALL be waited for like a pending check.
+
+A name does not say which job it is: two jobs of a workflow, the jobs of a matrix and two workflow files can share one, and `gh pr checks` lists one entry for each name, workflow name and event. So for a check whose listed runs all passed, every other check run of its name on this commit SHALL be judged as well, unless a pass clears it. A pass clears a run only when the API shows that the same job was run again, by all of these (a closed list):
+
+1. in the newest attempt of a workflow run (`run_attempt` of `actions/jobs/<id>`) every job of the name ended in `success`, and they are at least as many as in the attempt of the run to clear;
+2. that attempt is a later one of the same workflow run, or belongs to another workflow run of the same workflow, event and branch with a higher number (`workflow_id`, `event`, `head_branch` and `run_number` of `actions/runs/<id>`).
+
+What cannot be read clears nothing. A run that no pass clears SHALL count as failed when it ended in any way other than `success`, `skipped` or `neutral`, as never started when GitHub never started it by the list above, and as pending when it has not ended. All this is read only when a listed check never started; without one the list of `gh pr checks` decides, as before.
+
+A job that needs one that never started is skipped, and GitHub does not say whether a job was skipped for that or by its own condition. The skipped checks of the workflow runs of the jobs that never started (and those whose link names no workflow run) SHALL be named with them, as skipped and perhaps because of that; they SHALL NOT count as failed for being skipped.
+
+In remote mode (the gate exits 10):
+
+- one check that counts as failed SHALL stop the close stage as before, and the reason SHALL name the failed checks and, apart from them, the ones that never started;
+- when every check that did not pass never started, the close stage SHALL wait for the other checks as for a set without failures. It SHALL then ask the gate for local mode (`--mode local`, capability `local-ci-gate`). With a configured command the gate SHALL run on the same commit and its exit code decides: 0 passes the guardrail, anything else stops the close stage. A pass that the gate stored for this commit on an earlier try of this run SHALL count in place of running it (requirement "The close stage accepts the gate's stored pass for the same commit and command" of `local-ci-gate`). The result SHALL say in `ci` which checks did not start, with the reason, and that the local gate decided. Without a command the close stage SHALL stop, and the reason SHALL hold what GitHub says, the command that runs the jobs again, that a reason such as a failed payment has to be put right first, and how to set `ci.command`;
+- right before a merge that rests on that local gate the remote checks SHALL be read once more, and the close stage SHALL NOT merge when a check counts as failed, is pending or is in a state it does not know, when a job that had not started is not among the jobs that did not start any more (it was run again, whatever came of it: a job that needs it can still read as skipped before its own new run is there), or when the checks cannot be read or none is reported any more. The stage can then run again (`rerun` is `anytime`) and decides by what it reads;
+- when GitHub refuses a merge that rests on that local gate, the reason SHALL hold the command that runs the jobs again, because a rule of the branch can require those checks.
+
+A stop because checks never started SHALL NOT be recorded as a CI failure of the commit. `idd-all` SHALL NOT run a job on GitHub again by itself.
+
+In local mode the remote checks do not decide; an entry of `remote_ci_failed` for a check that never started SHALL say so, with the reason.
+
+#### Scenario: GitHub never started the only check that did not pass
+
+- **GIVEN** `ci.mode` is `remote`, `ci.command` is set, and the job of the check `bash32` ended as cancelled with no step and the annotation that no runner acquired it
+- **AND** every other check passed
+- **WHEN** the close stage runs the CI guardrail
+- **THEN** the local CI gate runs on the same commit and decides, and the result says that `bash32` did not start and why
+
+#### Scenario: One check never started and one failed
+
+- **GIVEN** the same, and a check `suites` whose job ran and failed
+- **WHEN** the close stage runs the CI guardrail
+- **THEN** it stops with `failed: suites`, names `bash32` as not started, and does not run the local CI gate
+
+##### Example: checks that never started
+
+| Checks that did not pass (`ci.mode` is `remote`) | `ci.command` | Close stage | `rerun` |
+| --- | --- | --- | --- |
+| `bash32` never started | set, the gate passes | merged; `ci` and `remote_ci_failed` say that it did not start | — |
+| `bash32` never started | set, the gate fails or times out | stopped | `person` |
+| `bash32` never started | set, the gate ends with an error | stopped | `anytime` |
+| `bash32` never started | not set | stopped: did not start, with `gh run rerun <run> --failed` | `anytime` |
+| `bash32` never started, `deploy` of the same workflow run is skipped | set, the gate passes | merged; `ci` names `deploy` as skipped, perhaps because of that | — |
+| two jobs not started because a payment failed | not set | stopped: did not start; put it right first, then run again | `anytime` |
+| `bash32` never started, `suites` failed | set | stopped: failed `suites`; the local gate does not run | `person` |
+| `bash32` never started, `suites` still running and then failed | set | stopped: failed `suites`; the local gate does not run | `person` |
+| `bash32` cancelled by a person, or for a newer run | set | stopped: failed `bash32` | `person` |
+| `bash32` with no step, its annotations cannot be read | set | stopped: failed `bash32` | `person` |
+| `bash32` took two seconds, and its link is no job | set | stopped: failed `bash32` | `person` |
+| `bash32` never started, the gate passes, `bash32` was run again meanwhile and failed, passed, or never started again | set | stopped: the remote checks have changed | `anytime` |
+| `setup` never started, the gate passes, `setup` was run again meanwhile and passed, `tests`, which needs it, still reads as skipped | set | stopped: the remote checks have changed | `anytime` |
+
+#### Scenario: A rerun that never started hides a failure
+
+- **GIVEN** a commit on which the job of `bash32` ran and failed, and somebody ran it again on GitHub
+- **AND** the second run ended as cancelled because no runner acquired it, so `gh pr checks` lists only that one
+- **WHEN** the close stage runs the CI guardrail
+- **THEN** it stops with `failed: bash32`, says that an earlier run of it failed, and does not run the local CI gate
+
+##### Example: what the newest run of a check hides
+
+| Earlier check runs of the commit | Newest run | Close stage (`ci.command` is set and passes) |
+| --- | --- | --- |
+| `bash32` failed, timed out, or was cancelled by a person | `bash32` never started | stopped: failed `bash32` |
+| `bash32` never started, or passed, or was skipped | `bash32` never started | merged |
+| `deploy` failed | `bash32` never started, `deploy` skipped or not listed | stopped: failed `deploy` |
+| `suites` failed | `bash32` never started, `suites` passed in a later attempt of the same workflow run | merged |
+| `suites` failed | `bash32` never started, `suites` still running | waits for `suites`, whose new run decides |
+| `bash32` still running | `bash32` never started | waits; stopped at the time limit, `rerun` is `anytime` |
+| none listed, and this run recorded `failed: bash32` for the commit | `bash32` never started, `--retry yes` | stopped: failed `bash32` |
+| the list cannot be read whole | `bash32` never started | stopped: failed `bash32` |
+
+#### Scenario: A pass hides a job of the same name
+
+- **GIVEN** two jobs named `build` in one workflow run, of which one failed and the other, started later, passed, so `gh pr checks` lists only the pass
+- **AND** `bash32` never started
+- **WHEN** the close stage runs the CI guardrail
+- **THEN** it stops with `failed: build`, says that another run of that name failed, and does not run the local CI gate
+
+##### Example: what a pass of the same name clears
+
+`bash32` never started, `gh pr checks` lists `build` as passed, and `ci.command` is set and passes.
+
+| Other check runs of the name `build` | Close stage |
+| --- | --- |
+| failed, in the same attempt as the pass or in a later one | stopped: failed `build` |
+| failed, and the pass is of a later attempt of the same workflow run | merged |
+| two failed, and in the later attempt one passed and the other failed, was skipped or is not there | stopped: failed `build` |
+| two failed, and both passed in the later attempt | merged |
+| failed, in an older run of the same workflow, event and branch | merged |
+| failed, in a newer run of the workflow, or in a run of another workflow, event or branch | stopped: failed `build` |
+| failed, and one of the two jobs, or their workflow runs, cannot be read | stopped: failed `build` |
+| never started, in the same attempt as the pass | merged; `ci` names `build` as not started too |
+| still running | waits; stopped at the time limit |
+
+#### Scenario: The branch requires a check that never started
+
+- **GIVEN** a merge that rests on the local CI gate because `bash32` never started
+- **WHEN** GitHub refuses the merge
+- **THEN** the reason holds `gh run rerun <run> --failed`, no failure is recorded against the commit, and the next try does not run the local CI gate again
+
+##### Example: GitHub refuses a merge that rests on the local CI gate
+
+| Try | Stored pass of the local gate | Close stage |
+| --- | --- | --- |
+| first, GitHub refuses the merge | none | stopped; the reason says how to run `bash32` again |
+| next, `bash32` still not started | of this commit and command, from this run | the gate does not run again |
+| next | of another command | the gate runs and decides |
+
+#### Scenario: GitHub never started a job that others need
+
+- **WHEN** `bash32` never started and `deploy`, a job of the same workflow run, is skipped
+- **THEN** the reason or the `ci` field of the result names `deploy` as skipped, perhaps because of that
+
+---
+### Requirement: The branch name of an issue is made and judged in one place
+
+The branch name of an issue SHALL be made by `scripts/lib/branchname.py` from the number and the title, and by nothing else: `idd/<N>-<slug>`, where the slug is the title in lower case with every run of characters other than ASCII letters and digits turned into one `-`, at most 40 characters, without a `-` at either end; and `idd/<N>`, without a `-`, when nothing of the title is left. The branch setup of `idd-all`, `idd-implement`, the branch naming of `references/pr-flow.md`, and the slugs of `idd-all-chain` and `idd-worktree.sh` SHALL use it. A blank title is one that was lost on the way, since GitHub has no issue without a title: no name SHALL be made from it, and the caller SHALL stop before a branch is made. `idd-worktree.sh` works without a title too (gh is not available, for example) and then uses the bare form; a blank title is no title there, and a blank `--slug` stops it (capability `idd-worktree-isolation`).
+
+The same module SHALL say whether a name is a branch of issue `N` that may be pushed: `idd/<N>`, or `idd/<N>-` followed by ASCII letters, digits, `.`, `_` and `-`, without `..` and not ending in `.` or `.lock`. `close-stage.py` asks it (capability `idd-all-rest`). Every step that looks for the branch of an issue by its name SHALL read `idd/<N>` as well as `idd/<N>-…`.
+
+Before this requirement a title without a slug gave the branch `idd/<N>-`. The program SHALL NOT make that name any more, and the name SHALL still count as a branch of the issue, so that a run that is on it reaches its push without a branch or a run state being renamed.
+
+`idd-all`, when the existing-work check named no branch, and `idd-implement` run directly SHALL ask `branchname.py pick` which branch the run works on, so that both judge alike. For a title with a slug it is the name made from it, and git is not asked. For a title without one, `pick` SHALL first ask origin for its default branch, `idd/<N>` and `idd/<N>-` and fetch those that are there; a branch has commits of its own when it, in the clone or on origin, has a commit that origin's default branch does not have; and the answer has only these three forms:
+
+- `idd/<N>-` has none: `idd/<N>`.
+- `idd/<N>-` has some, and `idd/<N>` does not exist or has none: `idd/<N>-`.
+- Both have some: none. `pick` SHALL exit 3, name both, and change no branch; which one is gone on with is for a person to say. The same exit is given when git or origin does not answer.
+
+`idd-all` SHALL then go on as for any name that is taken (`scripts/take-branch.sh`). `idd-implement` SHALL make no branch of a name that is taken, in the clone or, for a title without a slug, on origin: it stops there and asks. It SHALL read the default branch itself, in the block that makes the branch, and stop when it cannot. When a new branch is made beside a taken `idd/<N>-`, its name SHALL be `idd/<N>-2`, `idd/<N>-3`, ….
+
+#### Scenario: a title in Chinese gives a branch that can be pushed
+
+- **WHEN** an unattended PR-mode `/idd-all #19` starts on an issue whose title has no ASCII letter or digit
+- **THEN** the run works on the branch `idd/19`, and no branch `idd/19-` is made
+
+##### Example: the branch name of a title
+
+| title of #19 | branch |
+| --- | --- |
+| `修正匯出時的錯誤` | `idd/19` |
+| `修正 PDF 匯出` | `idd/19-pdf` |
+| `--- !! ---` | `idd/19` |
+| `ＡＢＣ１２３` (full-width) | `idd/19` |
+| `Café 錯誤` | `idd/19-caf` |
+| `bug: type meeting issue idd-all idd-plan never runs` (the 40th character is a separator) | `idd/19-bug-type-meeting-issue-idd-all-idd-plan` |
+| blank: it was not read | none; the step stops and makes no branch |
+
+#### Scenario: a run that began under the old name goes on
+
+- **GIVEN** a clone with a local branch `idd/19-` that an earlier version made, with a commit that was not pushed
+- **WHEN** `/idd-all #19` runs there again
+- **THEN** the run goes on with that branch and its commit
+
+##### Example: the branch of an earlier version
+
+The title of #19 is `修正匯出時的錯誤`.
+
+| in the clone | the run works on |
+| --- | --- |
+| `idd/19-` with a commit, named by the existing-work check | `idd/19-`, with the commit |
+| the same, and the answer of the check was lost | `idd/19-`, with the commit |
+| the same, and the folder is on that branch | `idd/19-`, with the commit |
+| `idd/19-` without a commit of its own | `idd/19`, from origin's default branch |
+| nothing; `idd/19-` with a commit of #19 that never landed is on origin | `idd/19-`, with the commit |
+| `idd/19-` with a commit, here or only on origin, and an `idd/19` without one (`idd-worktree.sh` made it) | `idd/19-`, with the commit |
+| `idd/19-`, whose commit landed on origin's default branch after the clone last fetched | `idd/19`, from origin's default branch as it is now |
+| nothing; `idd/19-` was deleted on origin, and the clone still has its tracking ref | `idd/19`, from origin's default branch |
+| `idd/19-` and `idd/19`, each with a commit of its own | none: the run stops, names both, and both stay as they are |
+| the same, and the existing-work check named `idd/19` | `idd/19`, with the commit |
+
+---
+### Requirement: A stop in a linked worktree says how to go on
+
+When `scripts/spec-preflight-early.sh` stops on `linked-worktree` (exit 3), it SHALL print, after its `→ Spec preflight:` line, lines that begin with `→` and say:
+
+1. the command that makes a standalone clone, ready to run: `python3 <path of idd-clone.py> create <N> --repo-root <the worktree>`, every path quoted for the shell where it needs it. `<N>` is the lowest of the issue numbers it was given, because one clone serves the whole call;
+2. where that clone goes, and how to put it elsewhere: `--dir`, with a place inside the worktree as the example, and that such a clone goes with the worktree. When the issue has a clone already, the line SHALL name it and say that the command prints that one again; when its recorded clone is not there now, it SHALL say so. No other place is offered then;
+3. how to run again: the same command, with the flags that were used and `--cwd <the folder the command prints>`.
+
+Without an issue number (a run from scratch) the command SHALL carry `<N>` and a line before it SHALL say to file the issue first. Where no main working tree can be found, one line SHALL say so, and no command SHALL be printed.
+
+The helper SHALL NOT make the clone, and neither SHALL an unattended run of `idd-all`: the usual place is in the main folder, and a run cannot see that it was told not to write there. `idd-all` and `idd-all-chain` SHALL pass all the lines on. No other stop, and no answer that goes on, prints these lines.
+
+#### Scenario: An agent starts the run in its own worktree
+
+- **GIVEN** an account that can write, a repository that keeps specs, and a linked worktree of it
+- **WHEN** an unattended `/idd-all #5` starts in the worktree
+- **THEN** it stops before anything is made and prints the command, the place and the way to run again
+- **AND** the printed command makes a clone whose settings are the main folder's, and a run with `--cwd <that clone>` gets past the spec preflight
+
+##### Example: what the stop in a linked worktree prints
+
+| started in | issues | mode | lines after the first | the command names |
+| --- | --- | --- | --- | --- |
+| a linked worktree | 12 and 5 | unattended or attended | 3 | 5 |
+| a linked worktree, and #5 has a clone | 5 | unattended | 3, the second names that clone | 5 |
+| a linked worktree, and the recorded clone of #5 is not there now | 5 | unattended | 3, the second says so | 5 |
+| a linked worktree | none | unattended | 4, the first says to file the issue | `<N>` |
+| a linked worktree of a bare repository | 5 | unattended | 1 | no command |
+| a linked worktree | none | rest mode, before its queue | 0, it goes on | no command |
+| a folder without a spec directory that nothing can make | 5 | unattended | 0 | no command |
+
+---
+### Requirement: A decision can merge a round without the cross-model seat
+
+A person's decision SHALL be able to merge a verify round whose only gap is the cross-model seat, left out because its quota was used up. The decision SHALL name that gap: its `Merge decision` line ends in ` without the cross-model seat (its quota was used up)`. `run --accept-report` SHALL then set aside this gap and nothing else of a degraded verify when all of these hold (a closed list):
+
+- the state folder of the clone holds the record that `verify-round.py check` left (`idd-verify`, requirement "A round that lacks only the cross-model seat leaves a record"), and it names the commit and the digest of the text of this report. What the report says about its seats SHALL NOT stand for the record;
+- the verify gate, which reads the report again, says `only_quota_gap`.
+
+Without either, and for a decision that does not name the gap, the close stage SHALL stop. The record is read with the approval: when the stage starts and again right before the merge. All other rules of "A person can merge a verify round by a recorded decision" SHALL hold, among them the limit of the severity, the compared severities, Rejected, Needs decision and serious Follow-up findings, the newest report, the commit, CI and other people's involvement; the rules that requirement sets aside MAY be set aside for the same merge, the limit of two rounds among them.
+
+The verify gate SHALL report `only_quota_gap`: true only when the `Round check:` line says `cross-model not run (its quota is used up)`; one line and no other counts reviewers, it reads `R / T reviewers completed` with nothing after it, and R is one less than T; nothing a person sees in the report, code blocks too, says or may say that someone stood in for a reviewer (the words are in `scripts/lib/quotaseat.py`, among them coordinator, self-review, stand-in and Agent failed; a report that uses one of them for something else SHALL be refused as well); and `Process Gaps` stands once in the visible text, as a heading of its own whose section is a list with one item, `codex: cross-model pass incomplete — its quota is used up`, with at most the reset time of the probe after it. It SHALL change neither the status nor `process_gaps`.
+
+An unattended run SHALL NOT be able to decide this: `approval-line --without-cross-model yes --cwd <clone>`, which prints the line, SHALL print nothing while an unattended run is going on in the clone or when that cannot be told, nor in a Claude Code cloud session, and `run --accept-report` stops in each of these as before. It SHALL print nothing without the record either. `idd-comment` SHALL ask for that line only when the person's own words say that the round is merged without the seat.
+
+`merged_by_decision` SHALL carry `without_cross_model`, what the probe said, and name the gap among the rules set aside. The squash message SHALL say that no cross-model reviewer took part, and `idd-all` SHALL ask `idd-close` to say so in the closing summary.
+
+#### Scenario: The cross-model seat is missing because its quota was used up
+
+- **GIVEN** an unattended run that ended at verified with a clean report, `5 / 6 reviewers completed`, whose cross-model seat was left out for its quota
+- **WHEN** the maintainer says to merge it without that seat, the decision is recorded with the line for it, and the close stage runs with `--accept-report`
+- **THEN** the reviewed commit is merged, and the result, the squash message and the closing summary say that no cross-model reviewer took part
+
+##### Example: a decision that goes without the cross-model seat
+
+| The round | The decision's line | Result |
+| --- | --- | --- |
+| clean, that seat missing, with the record | names the seat | merged, one rule set aside |
+| the same, no decision | none | stopped: degraded |
+| the same | does not name the seat | stopped |
+| the same, the third round of an unattended run | names the seat | merged, two rules set aside |
+| the same, and the quota was used up when the run started | names the seat | merged |
+| the same, no record; or one of another report, another commit or another reason | names the seat | stopped |
+| the record goes during the CI wait | names the seat | stopped |
+| `declined by the user` in the place of the quota | names the seat | stopped |
+| a Claude seat missing as well: `4 / 6`, or an item of its own, or named in the same item, or after the count in the reviewers line, or in a line below Engine | names the seat | stopped |
+| a Rejected finding, a finding above the limit, severities not compared, a newer report, a comment of another person, or a failure of CI | names the seat | stopped, for that reason |
+| any, while the unattended marker is set | none can be printed | stopped |
+| any, in a cloud session | none can be printed | stopped |
+
+##### Example: which report lacks only that seat
+
+| `Round check:` | Reviewers | Below `### Process Gaps` | `only_quota_gap` |
+| --- | --- | --- | --- |
+| `cross-model not run (its quota is used up); …` | 5 / 6 | the one item | true |
+| the same | 5 / 6 | the one item with `; it resets at 2026-12-26 09:00+0800` | true |
+| the same | 5 / 6 | two items, more in the item, or anything after the list | false |
+| the same | 5 / 6 | the one item, and `Process Gaps` once more elsewhere | false |
+| the same | 4 / 6 or 6 / 6 | the one item | false |
+| the same | 5 / 6, and more words in that line | the one item | false |
+| the same | 5 / 6, and another count of reviewers | the one item | false |
+| the same | 5 / 6, and a line `logic: Agent failed, coordinator fallback` anywhere | the one item | false |
+| `cross-model not run (declined by the user); …` | 5 / 6 | the one item | false |
+| `cross-model not completed (exit 1); …` | 5 / 6 | the one item | false |

@@ -1,5 +1,6 @@
 ---
 name: idd-comment
+user-invocable: false
 description: |
   加 template-guided comment 到 GitHub issue。
   支援 decision/note/question/correction/link/errata/reply 7 個 types，強制 blockquote 原文、加 timestamp 與 metadata marker。
@@ -55,8 +56,10 @@ idd-issue source.docx       # auto-trigger when source contains ≥2 findings
 | `question` | 開放性待決問題 | `--body` | ❓ |
 | `correction` | 修正外部 data / interpretation；也用於 issue 正文的錯誤 —— 正文不是你開的，或錯在不屬於任何標題的文字（`/idd-edit --correct` 改不到，`errata` 又需要 comment id，#351） | `--body` | 🔧 |
 | `link` | 交叉引用其他 issue | `--target`, `--body` | 🔗 |
-| `errata` | 更正既有 comment 的錯誤：你自己（目前登入的 gh 使用者）寫的就地更正（委派 idd-edit `--correct`），其他人（含 OWNER 與 bot）寫的另貼 errata | `--target-comment` ＋ 依作者（見 Step 2） | ⚠️ |
+| `errata` | 更正既有 comment 的錯誤：你自己（目前登入的 gh 使用者）寫的就地更正（委派 idd-edit `--correct`），其他人（含 OWNER 與 bot）寫的、以及 verify 報告，另貼 errata | `--target-comment` ＋ 依作者（見 Step 2） | ⚠️ |
 | `reply` | Human-facing 逐點回覆（給 review 提出者等人類 collaborator；v2.100.0+，#269） | `--points-from` | 🧑‍🏫 |
+
+每個 type 都可以加 `--no-upload`：引用的外部訊息帶檔案時，檔案只留在這台機器，不上傳（Step 2.7，#420）。
 
 ## Configuration
 
@@ -75,10 +78,10 @@ idd-issue source.docx       # auto-trigger when source contains ≥2 findings
 **在動任何事之前**先用 `TaskCreate` 為這個 stage 建 todo list,確保每個 sub-step 都被追蹤:
 
 ```
-TaskCreate(name="parse_args", description="Parse #NNN + --type + --body / --quote / --source / --target / --target-comment / --correction-file / --deadline / --mention / --resume-spectra 等 options")
+TaskCreate(name="parse_args", description="Parse #NNN + --type + --body / --quote / --source / --target / --target-comment / --correction-file / --deadline / --mention / --no-upload / --resume-spectra 等 options")
 TaskCreate(name="detect_spectra_context", description="Step 0.7: 偵測是否從 spectra-discuss 中斷進來（--resume-spectra flag / --source 含 spectra-discuss / .claude/.idd/state/bridge.json 的 active_spectra_session（legacy fallback: .claude/state/idd-bridge.json）；repo 裡有開著的 change 不算 — 詳見 rules/spectra-bridge.md")
 TaskCreate(name="validate_type_requirements", description="依 type 檢查必填欄位（decision 要 quote、note 要 source、link 要 target、errata 要 target-comment）")
-TaskCreate(name="route_errata", description="（errata 專屬）validate-target --correct 解析 target comment 作者：你自己 → 委派 /idd-edit --correct（更正內容取自 --correction-file）、不 post；其他作者（含 OWNER 與 bot）→ 只 post errata comment（Template: errata）")
+TaskCreate(name="route_errata", description="（errata 專屬）validate-target --correct 解析 target comment 作者：你自己 → 委派 /idd-edit --correct（更正內容取自 --correction-file）、不 post；其他作者（含 OWNER 與 bot）與 verify 報告（#538）→ 只 post errata comment（Template: errata）")
 TaskCreate(name="errata_pointer", description="（errata 專屬）就地更正被拒或寫入失敗（idd-edit exit 4）、改貼 errata 之後：提議 /idd-edit --prepend-note 指向 errata（走 idd-edit 的預覽與確認）；其他作者的 comment 不加")
 TaskCreate(name="resolve_mentions", description="Step 1.5: 若有 --mention 或 body 含 @xxx，強制走 rules/tagging-collaborators.md 協定（gh api 取 collaborators → fuzzy match → AskUserQuestion fallback → 用 @login 不用 display name）")
 TaskCreate(name="retain_attachments", description="Step 2.7（#415）：引用的外部訊息帶檔案時下載並交給 scripts/attach-upload.py；沒帶檔案直接標 completed")
@@ -158,6 +161,7 @@ Options (視 type 而定)：
 - `--body="..."` — 主要內容
 - `--quote="..."` — 原文引用（decision type 必填）
 - `--approve-merge=<verify 報告的 comment id>` — 這則 decision 是人決定合併那一份報告（#641，decision type 選用；只在人在這次對話裡說要合併它時用）
+- `--without-cross-model` — 與 `--approve-merge` 一起用：人說的是沒有跨模型那一席也要合併（#890；只在他的話明講了這一點時用）
 - `--source="..."` — 外部來源（note type 必填）
 - `--target=#XX` — 目標 issue（link type 必填）
 - `--target-comment=<id>` — 目標 comment ID（errata type 必填）
@@ -179,7 +183,7 @@ Options (視 type 而定)：
 | question | `--body` 必存在 |
 | correction | `--body` 必存在 |
 | link | `--target` + `--body` 必存在 |
-| errata | `--target-comment` 必存在，再依作者分流（Template: `errata`）：你自己（目前登入的 gh 使用者） → `--scope whole-comment` 或 `--section` ＋ `--correction-file`（更正後內容；缺就問，不拿 `--body` 頂替）；其他作者 → `--body`（errata 說明） |
+| errata | `--target-comment` 必存在，再依作者分流（Template: `errata`）：你自己（目前登入的 gh 使用者） → `--scope whole-comment` 或 `--section` ＋ `--correction-file`（更正後內容；缺就問，不拿 `--body` 頂替）；其他作者與 verify 報告（#538） → `--body`（errata 說明） |
 | reply | `--points-from` 必存在（`--body` 選填：per-point 處理說明素材） |
 
 缺必填 → 用 AskUserQuestion 詢問。
@@ -208,12 +212,15 @@ gh api "repos/$GITHUB_REPO/collaborators" --paginate --jq 'map("\(.login)\t\(.na
 引用的外部訊息帶檔案時才做，不看 type。照 [`rules/process-attachments.md`](../../rules/process-attachments.md)〈外部來源帶來的檔案〉下載到 session 暫存，再呼叫：
 
 ```bash
+CWD='<CWD>'   # issue 所在 repo 的 clone：設定 attachments_mode 從這裡讀，只存本機的檔案放這裡（#420）
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" dir="$CWD" || exit 1
 RECORD_FILE=$(mktemp)   # $SCRUB_LEVEL 照 Step 4 解出；空的當成沒有寫入權
-python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/attach-upload.py" --repo "$GITHUB_REPO" --issue "$NUMBER" --scrub-level "$SCRUB_LEVEL" \
-  --public-policy skip --record-file "$RECORD_FILE" --file "<下載回來的 path>" --desc "<ASCII 描述>"
+# --no-upload：使用者這次帶了 --no-upload 就填 yes，否則 no。沒填好 script 會停下，不上傳
+IDD_CALLER=idd-comment python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/attach-upload.py" --repo "$GITHUB_REPO" --issue "$NUMBER" --scrub-level "$SCRUB_LEVEL" \
+  --no-upload '<yes|no>' --cwd "$CWD" --public-policy skip --record-file "$RECORD_FILE" --file "<下載回來的 path>" --desc "<ASCII 描述>"
 ```
 
-`uploaded` 行的 URL 寫進留言；`$RECORD_FILE` 有內容（未上傳）就原樣放進留言。
+`uploaded` 行的 URL 寫進留言；`$RECORD_FILE` 有內容（未上傳，或只存本機）就原樣放進留言，標題與表格都不改寫；原因是公開 repo、或不知道這個 repo 的 `attachments_mode`（執行的資料夾不是它的 clone，#420）時，回報寫明使用者可以要求上傳。印出 `local` 行時（設定 `attachments_mode` 是 `local`，或帶了 `--no-upload`，#420），回報寫明檔案只在這台機器、git 不會備份，請使用者 commit `.gitignore` 與 manifest。exit 不是 0 就把 stderr 轉給使用者，不要拿掉旗標重跑。
 
 ### Step 3: Build comment body
 
@@ -242,6 +249,8 @@ python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/attach-upload.py" --repo "$GITHUB_REPO
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" approval-line --repo "$GITHUB_REPO" --issue "$N" --report "$REPORT_ID"
 ```
+
+帶 `--without-cross-model` 時，同一個指令再加 `--without-cross-model yes --cwd '<那次 run 的 clone>'`。它只在 `verify-round.py` 記下「這一份報告只差跨模型那一席，因為額度用完」時印出那一行，無人值守的 run 還在時，或在雲端 session 裡，都不印。
 
 `--quote` 必須是人說要合併的原話，**不得由 agent 代擬、改寫或從別的話推論**；他沒說，就不寫這種 decision。貼出後不要編輯：close stage 不讀改過的核准。
 
@@ -334,8 +343,10 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-edit-helper.py" validate-target '<TAR
 | 結束碼 | 作者 | 路徑 |
 |---|---|---|
 | 0 | 目前登入的 gh 使用者本人 | 就地更正（下方「你自己」） |
-| 4 | 其他人，OWNER（由別人執行時）與 bot 也是 —— 別人的話是第三方原話（bot：#351 verify 第 2 輪；OWNER：2026-10-17 使用者決定） | 只貼 errata（下方「其他作者」） |
+| 4 | 其他人，OWNER（由別人執行時）與 bot 也是 —— 別人的話是第三方原話（bot：#351 verify 第 2 輪；OWNER：2026-10-17 使用者決定）；或你自己貼的 verify 報告（第一行是 `## Verify: #N`，#538） | 只貼 errata（下方「其他作者」） |
 | 其他（1 = 查不到目前的 gh 使用者、2 = 參數錯） | 無法判定 | 把 stderr 的原因告訴使用者，改貼 errata、不改原文：不猜是不是你的，但錯誤至少有一則指向正確內容的更正（#351 verify 第 4 輪） |
+
+**verify 報告不論是誰貼的都不就地更正（#538）**：`/idd-all` 的 verify gate 只讀貼出後沒有被編輯過的報告，改一個字就讀成 `unparseable`，要重跑整輪 verify。所以上面的 helper 對你自己貼的報告也回 4：照「其他作者」的路徑另貼 errata（說明取自 `--body`，缺就問），報告不動，也**不**在它頂端加指標（那一樣是編輯）。
 
 **你自己（目前登入的 gh 使用者） → 就地更正**（OWNER 不是你時，OWNER 寫的 comment 算其他作者；bot 也是；都走另貼 errata）：不 post 任何 comment（跳過 Step 2.5–4），委派 idd-edit；修改本身、預覽與回報（`--correct` 不問，#424）、歸檔舊版都由它執行。更正內容只取自 `--correction-file`；沒給就用 AskUserQuestion 要檔案路徑，**不得**拿 `--body` 當替換內容：
 
@@ -614,7 +625,7 @@ errata 的就地更正路徑沒有新 comment → 改報 idd-edit 的結果（�
 Skill(skill="issue-driven-dev:idd-update", args="#NNN")
 ```
 
-或等價手動執行 `/idd-update #NNN`。
+由本 skill 自己呼叫，不要叫使用者去跑（#457）。
 
 **為何強制**：`idd-comment` post 的 decision / correction / question 會改變 issue 的 Current Status；不同步 body 會導致 `gh issue view` 與 `idd-list` 看到舊 phase。歷史上 idd-close 2.18.0 同樣把 Report + Auto-update 合在一個 Step，造成大量漏跑（見 idd-close 2.18.1 fix）。
 
@@ -775,7 +786,7 @@ HTML comment 在 GitHub 不渲染，但可 parse：
 - **第一段必 prose**：`decision` / `note` / `correction` 三個長 body 的 types，body 必須以**至少一段完整論述段落（3+ 句）**開頭，解釋 context 與推論鏈條。之後才能接 tables / bullets 作 supporting evidence。**避免通篇 bullet-only**——bullets 容易把邏輯 gap 隱藏在排版底下，三個月後回讀無法重建脈絡。
 - **原文必 blockquote**：`decision` type 的 `--quote` 必用 `>` 包住
 - **Timestamp 必加**：所有 types 的 metadata marker 含 date
-- **errata 依作者分流**：你自己（目前登入的 gh 使用者）的 comment 委派 `/idd-edit --correct` 就地更正、不另貼；其他人（含 OWNER 與 bot）的只貼 errata、不改原文。就地更正沒成功而改貼 errata 時，才提議在你自己的原 comment 頂端加指標
+- **errata 依作者分流**：你自己（目前登入的 gh 使用者）的 comment 委派 `/idd-edit --correct` 就地更正、不另貼；其他人（含 OWNER 與 bot）的，以及 verify 報告（不論誰貼的，#538），只貼 errata、不改原文。就地更正沒成功而改貼 errata 時，才提議在你自己的原 comment 頂端加指標
 - **外部來源帶來的檔案要保留**（#415，Step 2.7）：留不下來時寫出檔案與原因，不只寫「只在 X 裡」。
 - **不走 phase detection**：idd-comment 是 ad-hoc，不觸發 phase 推斷（那是 idd-update 的事）
 - **Comment body 要自我解釋**：三個月後回來看，光看 comment 就知道 context。這是「第一段 prose」的動機。

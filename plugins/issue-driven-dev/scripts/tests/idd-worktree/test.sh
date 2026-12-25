@@ -100,6 +100,8 @@ cat > "$GHB/gh" <<'STUB'
 case "$2" in
   repos/o/r/issues/203) echo '{"number":203,"title":"On Another Host"}' ;;
   'repos/{owner}/{repo}/issues/201') echo '{"number":201,"title":"Fix Login Crash!"}' ;;
+  'repos/{owner}/{repo}/issues/205') echo '{"number":205,"title":"修正匯出時的錯誤"}' ;;
+  'repos/{owner}/{repo}/issues/207') echo '{"number":207,"title":" "}' ;;
   *) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
 esac
 STUB
@@ -109,6 +111,21 @@ PATH="$GHB:$PATH" "$SCRIPT" create 201 --repo-root "$RT" >/dev/null 2>&1; RC=$?
 assert_exit "create with title from REST exits 0" 0 "$RC"
 assert_true "title slug → branch idd/201-fix-login-crash" \
   "git -C '$RT' show-ref --verify --quiet refs/heads/idd/201-fix-login-crash"
+# spectra-scenario: idd-worktree-isolation / The title has no slug
+PATH="$GHB:$PATH" "$SCRIPT" create 205 --repo-root "$RT" >/dev/null 2>&1
+assert_eq "a title in Chinese has no slug → bare branch idd/205 (#935)" "idd/205" "$(git -C "$RT" branch --list 'idd/205*' --format='%(refname:short)')"
+# spectra-scenario: idd-worktree-isolation / A slug that is given and blank / what the slug is made from
+for s in "" " " "　"; do
+  OUT=$(PATH="$GHB:$PATH" "$SCRIPT" create 206 --slug "$s" --repo-root "$RT" 2> "$GHB/err"); RC=$?
+  assert_eq "--slug [$s] is given and blank → exit 2, no path, no branch, no worktree (#935)" "2|||none" "$RC|$OUT|$(git -C "$RT" branch --list 'idd/206*')|$([ -e "$RT/.claude/worktrees/idd-206" ] && echo there || echo none)"
+  assert_output_grep "… and it says why" "--slug was given without a value" "$GHB/err"
+done
+"$SCRIPT" create 206 --repo-root "$RT" --slug > /dev/null 2>&1; assert_exit "--slug as the last word → exit 2" 2 "$?"
+"$SCRIPT" create 206 --slug= --repo-root "$RT" > /dev/null 2>&1; assert_exit "--slug= → exit 2" 2 "$?"
+"$SCRIPT" create 206 --slug 中文 --repo-root "$RT" > /dev/null 2>&1
+assert_eq "--slug 中文 is not blank and has no slug → idd/206" "idd/206" "$(git -C "$RT" branch --list 'idd/206*' --format='%(refname:short)')"
+ERR=$(PATH="$GHB:$PATH" "$SCRIPT" create 207 --repo-root "$RT" 2>&1 > /dev/null); RC=$?
+assert_eq "a blank title is no title source → idd/207, without an error" "0|idd/207|" "$RC|$(git -C "$RT" branch --list 'idd/207*' --format='%(refname:short)')|$ERR"
 PATH="$GHB:$PATH" "$SCRIPT" create 202 --repo-root "$RT" >/dev/null 2>&1; RC=$?
 assert_exit "title lookup failing still creates (exit 0)" 0 "$RC"
 assert_true "title lookup failing → bare branch idd/202" \
@@ -186,6 +203,9 @@ assert_true "…names the idd-44-<slug> directory" \
 assert_true "…names a worktree whose branch is idd/44-…" \
   "printf '%s' \"\$LK_ERR\" | grep -q '/elsewhere  \\[idd/44-other\\]'"
 assert_true "…does not name issue 440's worktree" "! printf '%s' \"\$LK_ERR\" | grep -q 'idd-440'"
+git -C "$RH" worktree add -q -b idd/45 "$RH/.claude/worktrees/bare" >/dev/null 2>&1
+assert_grep "a worktree on the bare branch idd/45 is named for 45 (#935)" '/bare  [idd/45]' "$("$SCRIPT" cleanup 45 --repo-root "$RH" 2>&1 >/dev/null)"
+git -C "$RH" worktree remove "$RH/.claude/worktrees/bare"
 assert_eq "…and all three worktrees are still registered" "4" "$(git -C "$RH" worktree list | wc -l | tr -d ' ')"
 
 echo "== list =="
@@ -295,6 +315,38 @@ git -C "$RS" worktree add -q -b idd/80-none "$RS/.claude/worktrees/idd-80" main
 "$SCRIPT" cleanup 80 --repo-root "$RS" >/dev/null 2>&1; RC=$?
 assert_exit "a worktree whose submodules were never initialized is removed as before" 0 "$RC"
 
+# spectra-scenario: concurrent-session-tree-lock / A session that may write only in its worktree / what finds a clone at a given place
+# #880: the clone of an issue that `idd-clone.py create --dir` put into the worktree is not deleted with it
+RC8="$(new_repo)" || exit 1; track "$RC8"; ORIGIN8="$(new_repo)" || exit 1; track "$ORIGIN8"; git -C "$RC8" remote add origin "$ORIGIN8"
+WT82="$("$SCRIPT" create 82 --slug s --repo-root "$RC8" 2>/dev/null)"
+IN82="$(python3 "$HERE/../../idd-clone.py" create 82 --repo-root "$WT82" --dir "$WT82/.claude/worktrees/clone-82" 2>/dev/null | tail -1)"
+assert_eq "fixture: git shows no clone in the worktree" "" "$(git -C "$WT82" status --porcelain)"
+ERR82="$("$SCRIPT" cleanup 82 --repo-root "$RC8" 2>&1)"; RC=$?
+assert_exit "cleanup, a clone in the worktree: exit 7" 7 "$RC"
+assert_true "…both are still there" "[ -d '$IN82/.git' ]"
+assert_grep "…it names the clone" ".claude/worktrees/clone-82: a clone made with idd-clone.py" "$ERR82"
+PL82="$RC8/.git/idd-clone-places"; cp "$PL82" "$RC8/.git/places-kept"; printf '[broken' > "$PL82"
+"$SCRIPT" cleanup 82 --repo-root "$RC8" >/dev/null 2>&1; RC=$?
+assert_exit "…and when the record cannot be read: the same, it reads the disk" 7 "$RC"; assert_true "…both are still there" "[ -d '$IN82/.git' ]"
+mv "$RC8/.git/places-kept" "$PL82"
+# the record names nothing any more once the worktree was moved (review of #880)
+git -C "$RC8" worktree move "$WT82" "$RC8/.claude/worktrees/idd-85" || exit 1
+"$SCRIPT" cleanup 85 --repo-root "$RC8" >/dev/null 2>&1; RC=$?
+assert_exit "cleanup, the worktree with the clone was moved: exit 7" 7 "$RC"
+assert_true "…both are still there" "[ -d '$RC8/.claude/worktrees/idd-85/.claude/worktrees/clone-82/.git' ]"
+git -C "$RC8" worktree move "$RC8/.claude/worktrees/idd-85" "$WT82" || exit 1
+# spectra-scenario: concurrent-session-tree-lock / A clone with another repository in it / which repositories keep the folder around them
+WT86="$("$SCRIPT" create 86 --slug s --repo-root "$RC8" 2>/dev/null)"; echo 'build/' >> "$RC8/.git/info/exclude"; mkdir -p "$WT86/build"
+git clone -q "$RC8" "$WT86/build/x" 2>/dev/null; git -C "$WT86/build/x" -c user.email=t@t.t -c user.name=t commit -q --allow-empty -m own
+ERR86="$("$SCRIPT" cleanup 86 --repo-root "$RC8" 2>&1)"; RC=$?
+assert_exit "cleanup, a repository in an ignored folder with a commit of its own: exit 7" 7 "$RC"; assert_true "…it is still there" "[ -d '$WT86/build/x/.git' ]"
+assert_grep "…it names it" "build/x: a repository with 1 commit(s)" "$ERR86"
+git -C "$WT86/build/x" reset -q --hard HEAD~1; "$SCRIPT" cleanup 86 --repo-root "$RC8" >/dev/null 2>&1; RC=$?
+assert_exit "…with nothing of its own the worktree goes" 0 "$RC"; assert_true "…it is gone" "[ -n '$WT86' ] && [ ! -e '$WT86' ]"
+python3 "$HERE/../../idd-clone.py" cleanup 82 --repo-root "$RC8" >/dev/null 2>&1
+"$SCRIPT" cleanup 82 --repo-root "$RC8" >/dev/null 2>&1; RC=$?
+assert_exit "…and once the clone is removed the worktree goes" 0 "$RC"
+
 # spec-example: idd-worktree-isolation / the cleanup step of idd-close
 # idd-close Step 6.7, as written: a worktree left in place is neither a failure nor the end of the close
 WT81="$("$SCRIPT" create 81 --slug s --repo-root "$RS" 2>/dev/null)"
@@ -366,6 +418,44 @@ python3 -c 'import os,sys; os.chmod(sys.argv[1], 0o755)' "$SHIM/git"
 PATH="$SHIM:$PATH" "$SCRIPT" create 77 --slug s --repo-root "$R0" >/dev/null 2>&1; RC=$?
 assert_exit "a repo without .gitmodules: exit 0" 0 "$RC"
 assert_true "and git submodule was not called" "[ ! -e '$SHIM/log' ]"
+
+echo "== files that are kept in the worktree only (#420) =="
+# spec-example: idd-worktree-isolation / what cleanup does with kept attachments
+RL="$(new_repo)" || exit 1; track "$RL"
+ATT=.claude/.idd/attachments/issue-7
+keep() { # N where: a worktree with a photo that git ignores in <where>, and everything else committed
+  WL="$("$SCRIPT" create "$1" --slug s --repo-root "$RL" 2>/dev/null)" && mkdir -p "$WL/$2" && printf 'photo bytes' > "$WL/$2/photo.jpg" || exit 1
+  printf '{"files": []}\n' > "$WL/$2/_manifest.json"
+  printf '.claude/.idd/attachments/*/*\n!.claude/.idd/attachments/*/_manifest.json\n' > "$WL/${2%%.claude/*}.gitignore"
+  git -C "$WL" add -A && git -C "$WL" commit -qm "keep $1" || exit 1
+}
+for where in "$ATT" "pkg/$ATT"; do
+  case "$where" in pkg/*) n=92 ;; *) n=91 ;; esac
+  keep "$n" "$where"
+  assert_eq "kept file, idd-$n: git status shows nothing" "" "$(git -C "$WL" status --porcelain)"
+  ERR="$("$SCRIPT" cleanup "$n" --repo-root "$RL" 2>&1)"; RC=$?
+  assert_exit "kept file, idd-$n: cleanup exits 8" 8 "$RC"
+  assert_eq "kept file, idd-$n: the file is as it was" "photo bytes" "$(cat "$WL/$where/photo.jpg" 2>/dev/null)"
+  assert_grep "kept file, idd-$n: it names the file" "$where/photo.jpg" "$ERR"
+  assert_grep "kept file, idd-$n: and the command that removes it" "cleanup $n --force" "$ERR"
+done
+printf 'edit' >> "$RL/.claude/worktrees/idd-91/seed.txt"
+ERR="$("$SCRIPT" cleanup 91 --repo-root "$RL" 2>&1)"; RC=$?
+assert_exit "kept file in a dirty worktree: exit 5 as before" 5 "$RC"
+assert_grep "...which speaks of --force, so it names the file as well" "$ATT/photo.jpg" "$ERR"
+"$SCRIPT" cleanup 91 --force --repo-root "$RL" >/dev/null 2>&1; RC=$?
+assert_eq "kept file, --force: removed" "0|gone" "$RC|$([ -e "$RL/.claude/worktrees/idd-91" ] && echo there || echo gone)"
+rm "$RL/.claude/worktrees/idd-92/pkg/$ATT/photo.jpg"; "$SCRIPT" cleanup 92 --repo-root "$RL" >/dev/null 2>&1; RC=$?
+assert_eq "only the committed manifest is there: removed" "0|gone" "$RC|$([ -e "$RL/.claude/worktrees/idd-92" ] && echo there || echo gone)"
+# untracked, not ignored, in a repository that tells git not to show untracked files: git status calls it clean
+WL="$("$SCRIPT" create 93 --slug s --repo-root "$RL" 2>/dev/null)" || exit 1; mkdir -p "$WL/$ATT"; printf x > "$WL/$ATT/photo.jpg"
+git -C "$RL" config status.showUntrackedFiles no; ERR="$("$SCRIPT" cleanup 93 --repo-root "$RL" 2>&1)"; RC=$?
+assert_eq "kept file git status is told not to show: exit 8, still there" "8|x" "$RC|$(cat "$WL/$ATT/photo.jpg" 2>/dev/null)"
+awk '/^WT_HELPER=/{f=1} f&&/^```/{exit} f' "$HERE/../../../skills/idd-close/SKILL.md" > "$RL/gc.sh"
+CLAUDE_PLUGIN_ROOT="$HERE/../../.." NUMBER=93 CWD="$RL" bash "$RL/gc.sh" >"$RL/gc.out" 2>&1; RC=$?
+assert_eq "the cleanup step of idd-close: exit 0, the worktree stays" "0|there" "$RC|$([ -e "$WL" ] && echo there || echo gone)"
+assert_grep "...it shows the helper's line" "$ATT/photo.jpg" "$(cat "$RL/gc.out")"
+refute_grep "...and does not call it a failure" "GC failed" "$(cat "$RL/gc.out")"
 
 echo "== a submodule checkout (#865) =="
 # spec-example: idd-worktree-isolation / the main working tree of each kind of repository

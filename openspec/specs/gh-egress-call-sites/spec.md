@@ -390,9 +390,9 @@ tests:
 ---
 ### Requirement: An issue body is not changed on its way through a skill
 
-A block of a skill that reads an issue body, changes one place in it and writes the whole body back SHALL give the same result in bash and in zsh, and every byte outside that place SHALL be the byte that was read, except line breaks at the end of the body. `idd-all-chain` (the proceed-anyway audit) and `idd-clarify --status` SHALL compose the new body with `scripts/issue-body.py`. No block in a skill, a reference or a rule SHALL pass a variable into a pipe through `echo`: the `echo` of zsh reads backslash sequences in its argument. What `gh` prints on stderr SHALL NOT become part of a body that is written back.
+A block of a skill that reads an issue body, changes one place in it and writes the whole body back SHALL give the same result in bash and in zsh, and every byte outside that place SHALL be the byte that was read, except line breaks at the end of the body. `idd-all-chain` (the proceed-anyway audit) SHALL compose the new body with `scripts/issue-body.py`, and `idd-clarify --status` with `scripts/clarity-rows.py`. No block in a skill, a reference or a rule SHALL pass a variable into a pipe through `echo`: the `echo` of zsh reads backslash sequences in its argument. What `gh` prints on stderr SHALL NOT become part of a body that is written back.
 
-`issue-body.py clarity-status` SHALL exit 3 when the body has no `### Clarity Surface` block and 4 when the row does not exist, and SHALL print no body in either case; the skill then writes nothing.
+`clarity-rows.py apply` SHALL exit 3 when the body has no `### Clarity Surface` block and 4 when the row does not exist, and SHALL print no body in either case; the skill then writes nothing.
 
 #### Scenario: A body with LaTeX in it
 
@@ -408,7 +408,7 @@ A block of a skill that reads an issue body, changes one place in it and writes 
 | `idd-clarify --status`, row 1, a reason with `\cdot`, `\nu` and a bar | one cell changed; the bar is written `\|` |
 | `idd-clarify --status`, row 9 of 2 | exit 1, nothing sent, stderr names `rows 1..2` |
 | `idd-clarify --status`, the read fails | exit 1, nothing sent |
-| `idd-diagnose` Step 0.5, the table stands after a `\cdot` | refused with `SURFACED=2` |
+| `idd-diagnose` Step 0.5, unattended, the table stands after a `\cdot` | refused with `SURFACED=2` |
 
 <!-- @trace
 source: idd-802-body-bytes
@@ -439,7 +439,7 @@ tests:
 ---
 ### Requirement: A table shown as an example is not the Clarity Surface table
 
-`issue-body.py clarity-status` SHALL leave out every line inside a closed code fence when it looks for the table of a `### Clarity Surface` block and for the end of that block: such a table or heading is an example.
+`clarity-rows.py` SHALL leave out every line inside a closed code fence when it looks for the table of a `### Clarity Surface` block and for the end of that block: such a table or heading is an example.
 
 #### Scenario: An example stands above the table
 
@@ -511,3 +511,26 @@ code:
 tests:
   - plugins/issue-driven-dev/scripts/tests/gh-egress/test.sh
 -->
+
+---
+### Requirement: The text the model writes into a pull request of idd-all passes no shell expansion
+
+The block of `idd-all` Phase 5 SHALL take the three texts the model writes, the summary, the related issues and the title, each from a heredoc whose delimiter is quoted, so that the shell runs and replaces nothing in them and the model escapes nothing. The heredoc that puts the values of the run into the body (the issue number, the line of the verify gate, the number of commits) SHALL hold no text for the model to fill in: it takes the summary and the related issues as variables. The same title and the same body SHALL be used on every path that opens or refreshes the pull request: a local run, a cloud session and a rest run.
+
+The three heredocs SHALL NOT stand inside a command substitution: bash 3.2 reads an apostrophe in such a heredoc as an open quote. When one of the texts cannot be written or read back, the block SHALL stop without opening or changing a pull request.
+
+Limit: a line of the text that is exactly the delimiter, `IDD_PR_TEXT`, ends the heredoc there; the block says so.
+
+#### Scenario: The summary of a pull request holds code spans
+
+- **GIVEN** a summary, a line of related issues and a title that hold code spans, `$( )`, `${ }`, quotes and backslashes, written without any escape
+- **WHEN** the block of Phase 5 opens the pull request, in a cloud session or locally
+- **THEN** nothing in these texts has run, and the pull request holds each of them character for character
+
+##### Example: the text the model writes reaches the pull request as it stands
+
+| Placeholder | What is written there | In the pull request |
+| --- | --- | --- |
+| the summary | two lines with `` `touch ran1` ``, `"$(touch ran2)"`, `${HOME}`, `$PATH_AXIS`, an apostrophe, `` \`x\` ``, `C:\new` and one open parenthesis | the same two lines; no file `ran1` or `ran2` |
+| the related issues | `` #8 `touch ran3` $(touch ran4) `` | the same; no file `ran3` or `ran4` |
+| the title | `` Crash in `touch ran5` of $(touch ran6) "x" `` | the same, followed by ` (#7)`; no file `ran5` or `ran6` |

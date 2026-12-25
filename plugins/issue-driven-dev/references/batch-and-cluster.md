@@ -76,7 +76,7 @@ BRANCH="idd/cluster-{slug}"
 
 `{slug}` resolution priority:
 1. `--slug <name>` flag (per-invocation override)
-2. Common prefix of all issue titles, slugified, ≤40 chars
+2. Common prefix of all issue titles, slugified, ≤40 chars — when that slug is empty (titles in Chinese, no common prefix), use 3 (#935)
 3. Sorted issue numbers joined: `idd/cluster-34-36-38`
 
 ### Commits
@@ -119,6 +119,7 @@ PR title: `cluster: {slug}` (e.g., `cluster: sanitizer-hardening`) so reviewers 
 
 ### Failure handling in cluster mode
 
+- **Actionability gate withholds one issue** (`idd-implement` Step 0.35: parked, blocked, not diagnosed, a meeting, or not readable): the whole cluster stops before the tree-lock, the branch and any comment, with the verdict of every issue printed. Take the issue out of the list, or clear its reason, and run it again.
 - **Implement phase abort** (e.g., one issue's strategy needs human input): stop. Branch + commits already made stay; user finishes manually or restarts cluster.
 - **Verify blocking findings**: same as single-issue (auto-fix loop max 2 rounds), but findings span all cluster issues — fix touches the shared branch.
 - **Close gate fail on one cluster issue**: refuse close on entire cluster (don't half-close). User edits the failing issue's checklist or fixes the unticked work, then re-runs `idd-close --cluster`.
@@ -144,6 +145,8 @@ Cluster-PR mode (`/idd-implement #N #M --pr`) bundles multiple issues into one f
 **Borderline** — same parent label but non-overlapping file/skill: acceptable if the combined review surface is < 50 lines; split into atomic PRs if > 50 lines.
 
 Cluster-PR saves the mechanical cost of opening N PRs — it does **not** reduce per-issue review cost. When in doubt, atomic PRs keep each reviewer's mental model clean.
+
+The same-file row has a program: `scripts/issue-overlap.py` compares the files that the posted Diagnoses of several issues name (#374); an issue without one is not compared. `/idd-all #A #B` asks it before the first issue starts and suggests a cluster PR for each group that overlaps; `idd-implement #A #B` prints its answer. It only suggests, and files that nearly every change touches (CHANGELOG, README, `plugin.json`, `marketplace.json`) do not count.
 
 ---
 

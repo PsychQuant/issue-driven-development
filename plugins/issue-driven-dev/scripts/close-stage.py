@@ -20,7 +20,8 @@ Subcommands
         the directory of the issue at R, bound to it, and K the token of that run (exit 4 otherwise:
         another session has the run). C is looked at first: when it is the directory that a rest run made for
         N (compared as a folder, however it is spelt), init writes nothing there without the token of that
-        run, with R none as well, and exits 4 before any usage error.
+        run, with R none as well, and exits 4 before any usage error. On the PR path of a rest run B must be a
+        branch of issue N, by the rule push goes by (64 otherwise, #935).
         Every value is required: a value lost between tool calls is a usage
         error (64), never a silent "no" (#392 verify r2 #3).
   gate  --cwd C --repo O/R --issue N --sha SHA [--base SHA] [--run-id ID]
@@ -49,12 +50,19 @@ Subcommands
         (idd-ci-gate.sh) on the verified commit, unless the gate stored a pass for that commit and
         the command it would run now since this run began (#659); only in remote mode (exit 10)
         does it wait for the PR's remote checks: --ci-timeout, else ci.remote_wait_seconds as the gate reads it, else
-        an hour (#811). A commit that failed the CI guardrail is checked again only with --retry yes, which a person
-        asks for (#517). --accept-report ID --max-severity LOW|MEDIUM merges the round of that report because a person
+        an hour (#811). When every remote check that did not pass is a job that GitHub never started (#888), and no earlier
+        run of a check that has not passed, and no other job with the name of one that passed, failed on this commit, the remote checks say nothing about the commit: with a
+        ci.command the local CI gate runs in their place (--mode local) and decides, and without one the stage stops and
+        says how to run them again; nothing is recorded against the commit. A commit that failed the CI guardrail is
+        checked again only with --retry yes, which a person asks for (#517).
+        --accept-report ID --max-severity LOW|MEDIUM merges the round of that report because a person
         decided to (#641, accepted_gate): the newest Decision comment after it approves that report and commit with the
-        line approval-line prints, no unattended run is going on, and only the
-        rules listed there are set aside; the result (merged_by_decision) and the squash message say which; the result says in `rerun` whether the stage can run again by itself (anytime: the checks had
-        not ended, or the gate could not run) or only when a person asks (person). Prints one JSON line and writes it to
+        line approval-line prints, its author is a person who may write or uses this account (check_decider), no
+        unattended run is going on, and only the
+        rules listed there are set aside. A line that ends in "without the cross-model seat" also sets aside the gap of
+        that seat, when verify-round.py check left the record that its quota was used up for this report and commit and
+        the report shows no other gap (#890, quotaseat.py); the result (merged_by_decision) and the squash message say which; the result says in `rerun` whether the stage can run again by itself (anytime: the checks had
+        not ended or never started, or the gate could not run) or only when a person asks (person). Prints one JSON line and writes it to
         C/.claude/.idd/state/idd-all-result-N.json.
         A merge this run already made is found, not made again: when the result at C was
         written by the same run (its run_id) and says merged, or says a merge was started
@@ -64,13 +72,16 @@ Subcommands
         result that cannot be read. Each result is written in one step.
         Exit 0 merged/pushed, 3 stopped (reason in the JSON, including any
         error), 64 usage.
-  approval-line --repo O/R --issue N --report ID
-        Print the line with which a Decision comment approves the merge of that verify report (#641). Exit 0, 3 when the
-        comment is no such report, 64 usage.
+  approval-line --repo O/R --issue N --report ID [--without-cross-model yes --cwd C]
+        Print the line with which a Decision comment approves the merge of that verify report (#641). With
+        --without-cross-model yes the line also says that the merge goes without the cross-model seat (#890): only where
+        the record of verify-round.py at C says so, and never in a cloud session or
+        while an unattended run is going on there. Exit 0, 3 when
+        the comment is no such report or the line may not be printed, 64 usage.
   push  --cwd C --repo O/R --issue N --branch B --rest-token K
         Phase 5 of an issue of a rest run (#478 r15): under the lock of the run, decide (the token, the
-        hand-out and its binding), check origin, and push the branch, in one command. Exit 0 pushed, 4
-        refused, 3 failed.
+        hand-out and its binding), check origin, and push the branch, in one command. B is a branch of issue N
+        (scripts/lib/branchname.py, 64 otherwise). Exit 0 pushed, 4 refused, 3 failed.
   place --cwd C --issue N [--rest-token K]
         Only checks (#478): exit 4, with the reason, where init, reset, gate and run would refuse for the
         token at C — C, or a folder above it, is the directory a rest run that has not ended made for N, and
@@ -78,12 +89,14 @@ Subcommands
         it writes the unattended marker of a run.
   gate and next take --rest-token K as well: for an issue of a rest run they write the round record and the
         fix answer only with the token of that run (without it gate is unparseable and next answers stop).
-  reset --cwd C --issue N [--rest-token K] [--finish yes | --keep-stopped yes]
-        Abort duty: remove this issue's run-state and result files. (init does the
-        same for the run it records.) With --finish yes it also removes the gate's answer
-        file (#603, through invalidate_gate_answer) and clears the unattended marker
-        (lib/unattended-state.sh; --run-id R: only the record of that run, else exit 4), under the same locks: the whole clean-up of an issue
-        in one command, which rest mode uses. In the directory of an issue that a rest
+  reset --cwd C --issue N [--rest-token K] [--run-id R] [--finish yes] [--keep-stopped yes]
+        Abort duty: remove this issue's run-state and result files and the gate's answer
+        file (#603, #639, through invalidate_gate_answer; also when the other two are kept).
+        (init does the same for the run it records.) With --finish yes it also clears the unattended marker
+        (lib/unattended-state.sh; --run-id R: only the record of that run, else exit 4; 4 as well when another run made
+        the state folder since the first look), under the same locks: the whole clean-up of an issue
+        in one command, which rest mode uses, and Phase 6 of a run that names its issue (#620): with --keep-stopped yes the
+        run and the result of a run that stopped without a merge stay (stopped_to_resume). In the directory of an issue that a rest
         run made, K must be the token of that run, and a token given where that run can
         no longer be found is refused too (exit 4 otherwise: nothing is removed). run likewise writes nothing for such an issue without that token. Every write for an issue of a
         rest run (init's record, run's removal and its result, reset's removals) is made holding the lock of that run,
@@ -141,8 +154,10 @@ can set the environment of the session can run any command in it already, so the
 Result fields a merge or push can carry besides the commit: `low_in_scope` (LOW
 In-scope fix findings the merge did not wait for), `proposed_corrections`
 (comments whose Proposed Corrections nobody answered), `local_ci` (pass or
-remote), and with local CI `remote_ci_failed` / `remote_ci_pending` (remote
-checks read once; they are reported and do not stop the merge). `delete-branch`
+remote; `ci` says when it ran in place of remote checks that never started), and
+with local CI `remote_ci_failed` / `remote_ci_pending` (remote checks read once;
+they are reported and do not stop the merge; a check that GitHub never started
+says so, with the reason). `delete-branch`
 adds `branch_cleanup`: the branch, the commit, the pull request, `remote` and
 `local` (deleted, absent or kept, with a reason for kept), `now_on`,
 `default_updated` and `restore` (the commands that bring back what was deleted;
@@ -153,7 +168,8 @@ call deleted: it stays `deleted`, and `restore` keeps its command.
 Modules (scripts/lib/): ghread.py reads GitHub and git and fails closed;
 intent.py decides whether the intent was confirmed and whether anyone else got
 involved; workflows.py decides whether a push to the default branch publishes;
-rendered.py reads GitHub's rendering of a comment, shared with verify-gate.py.
+rendered.py reads GitHub's rendering of a comment, shared with verify-gate.py;
+openpr.py holds the rules for a pull request that was open before the rest run (#940).
 """
 
 import contextlib
@@ -173,13 +189,18 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(HERE, "lib"))
 import cloudsession  # noqa: E402  scripts/lib/cloudsession.py — is this a Claude Code cloud session? (#416)
 import reststate  # noqa: E402  scripts/lib/reststate.py — what the state of a rest run is
+import openpr  # noqa: E402  scripts/lib/openpr.py — the open pull request a rest run goes on with (#940)
+import commentauthor  # noqa: E402  scripts/lib/commentauthor.py — whose comment counts (#840)
 import codexprobe  # noqa: E402  scripts/lib/codexprobe.py — can the cross-model seat run? (#629)
+import quotaseat  # noqa: E402  scripts/lib/quotaseat.py — the record of a round that lacks only that seat (#890)
 import workflows  # noqa: E402  scripts/lib/workflows.py — does a push to the default branch publish?
 import rendered  # noqa: E402  scripts/lib/rendered.py
-from ghread import (CI_GATE, CI_GATE_RESULTS, GH, GIT, SLEEP, TEST, Stop, comment_hidden, gh_json, git, issue_comments, issue_view, iso,  # noqa: E402
-                    local_ci, now, gh_paginated, origin_mismatch, parse_iso, run_cmd, session_login, stored_ci_pass, ts, first_line, html_root)
+import branchname  # noqa: E402  scripts/lib/branchname.py — is this a branch of the issue? (#935)
+from ghread import (CI_GATE, CI_GATE_RESULTS, GH, GIT, JOB_LINK_RE, SLEEP, TEST, Stop, comment_hidden, gh_json, git, issue_comments, issue_view, iso,  # noqa: E402
+                    earlier_failures, local_ci, never_started_once, now, gh_paginated, origin_mismatch, parse_iso, run_cmd, session_login, stored_ci_pass, ts, first_line, html_root)
 from intent import (check_intent, check_premise, check_issue_authors, check_meeting, check_others,  # noqa: E402
                     check_pr_people, is_decision, issue_meta)
+from openpr import Unread, opening_line  # noqa: E402
 from stopmode import MODES, answered_fix, decide, fix_key, waiting_rows  # noqa: E402  scripts/lib/stopmode.py — when the fix loop stops (#595)
 
 WRITE_PERMS = {"WRITE", "MAINTAIN", "ADMIN"}
@@ -294,11 +315,11 @@ def close_dir(dfd):
 
 
 def entry_at(dfd, name):
-    """What is at `name` in the open directory `dfd`, a link not followed; None when nothing is, or when it cannot
-    be read (as os.path.islink and os.path.lexists answer)."""
+    """What is at `name` in the open directory `dfd`, a link not followed; None when nothing is. An entry that cannot be
+    looked at is not "nothing" (#639): the OSError goes to the caller, which then treats the write as failed."""
     try:
         return os.lstat(name, dir_fd=dfd)
-    except OSError:
+    except FileNotFoundError:
         return None
 
 
@@ -344,8 +365,16 @@ def write_gate_answer(cwd, n, result):
                     os.replace(tmp, name, src_dir_fd=dfd, dst_dir_fd=dfd)
                     # r11: the move goes by name, so the entry now at the name must be the file written above;
                     # another one put at the temporary name in between is not published as this round's answer
-                    there = os.lstat(name, dir_fd=dfd)
-                    if (there.st_dev, there.st_ino) != (written.st_dev, written.st_ino):
+                    ours, why = False, "is not the file the gate wrote: the state directory was changed"
+                    try:
+                        there = os.lstat(name, dir_fd=dfd)
+                        ours = (there.st_dev, there.st_ino) == (written.st_dev, written.st_ino)
+                    except OSError as err:   # #639: not looked at, so not known to be that file; the second look is for
+                        why = f"could not be looked at after the move ({err.strerror or err})"     # what is removed below
+                        there = entry_at(dfd, name)
+                    if there is None:
+                        raise Stop(f"{name} {why}")
+                    if not ours:
                         # r13: removed by name whatever it is (a link is removed, not followed), so that it neither
                         # passes for this round's answer nor, as a link, blocks the next gate's write
                         if stat.S_ISDIR(there.st_mode):
@@ -364,10 +393,15 @@ def write_gate_answer(cwd, n, result):
                                 # against what was seen here (r17), without removing it by name again (r18)
                                 seen = there
                                 removing = f"not removed: {err.strerror or err}"
-                        raise Stop(f"{name} is not the file the gate wrote: the state directory was changed")
+                        raise Stop(f"{name} {why}")
             except BaseException:
-                if entry_at(dfd, tmp) is not None:
-                    os.unlink(tmp, dir_fd=dfd)
+                try:
+                    left = entry_at(dfd, tmp) is not None
+                except OSError:
+                    left = True
+                if left:
+                    with contextlib.suppress(FileNotFoundError):    # #639: moved already, and only the look failed
+                        os.unlink(tmp, dir_fd=dfd)
                 raise
         except Exception as exc:
             warn(exc, stuck or clear_old_gate_answer(dfd, name, seen, removing))
@@ -449,7 +483,9 @@ def lock_path(cwd, n):
 def state_lock(cwd, n):
     """One exclusive lock per issue around every write of its run state (#602): init, the gate's round record and
     next's fix answer. A lock held on an open file is released when the process ends, even on a crash; the file's
-    existence is never the lock. O_NOFOLLOW: a planted symlink is not followed."""
+    existence is never the lock. O_NOFOLLOW: a planted symlink is not followed. It waits without a limit, on purpose
+    (#620): who holds it only reads and writes files of this machine and asks nobody, and a writer that gave up would
+    leave a round unrecorded, which stops the merge of the run."""
     path = lock_path(cwd, n)
     make_state_dir(cwd)
     fd = os.open(path, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
@@ -491,7 +527,8 @@ def common_ok(a):
 # ── init ───────────────────────────────────────────────────────────────────
 
 def rest_state(root):
-    """The rest run whose working tree is `root`, by its state file: ("off", None) when there is no file or the
+    """The rest run whose working tree is `root`, by its state file, for a --cwd whose issue names no rest run
+    (by_place; by_record does not look at the time, #911): ("off", None) when there is no file or the
     run has written nothing for 24 hours; ("unreadable", None) when a file changed in the last 24 hours is there
     and is not a state rest-queue.py can use for that working tree (scripts/lib/reststate.py decides that for both; a
     symbolic link is never followed, and a state that names paths of another working tree is not usable); ("ok", the
@@ -526,12 +563,11 @@ def by_record(cwd, n, root):
     """(word, the rest state) for an issue whose run names the rest root `root`: on or off when the run at `root` has n
     in flight in exactly this directory, bound to it; unreadable otherwise (the run cannot be read, has ended, or does
     not have n there). This directory is then the place of n below `root`: the state names only paths of the working
-    tree that holds it (reststate.belongs), and the directory of n is recorded as this one (at_dir)."""
-    try:
-        word, rest = rest_state(root)
-    except Stop:
-        return "unreadable", None
-    flight = flight_of(rest, n) if word == "ok" else None
+    tree that holds it (reststate.belongs), and the directory of n is recorded as this one (at_dir). How long ago the
+    run last wrote does not matter (#911): one issue in flight for more than 24 hours writes nothing, and the run is
+    there until its report ends it or a new start replaces it (reststate.run_at, as for the token)."""
+    rest = reststate.run_at(root)
+    flight = flight_of(rest, n) if rest else None
     if not flight or not at_dir(flight, cwd):
         return "unreadable", None
     return ("on" if rest["review"] else "off"), rest
@@ -594,8 +630,8 @@ def rest_reading(cwd, n):
       elsewhere   the record names none (or there is none), and a rest run has n in flight in a directory of its own
                   that this --cwd is not, read as given: this --cwd is that run's working tree, or its place shows the run
       unreadable  the record names R whose run cannot be read, has ended or does not have n in flight here, bound to it,
-                  or this --cwd is not the place of n below R; or a state file of a rest run that was changed in the
-                  last 24 hours is not a usable state"""
+                  or this --cwd is not the place of n below R; or the record names none (or there is none) and a state
+                  file of a rest run that was changed in the last 24 hours is not a usable state"""
     rec = the_record(cwd, n)
     root = rec.get("rest_root") if rec else None
     if isinstance(root, str) and root != "none":
@@ -688,6 +724,10 @@ def cmd_init(argv):
                     return usage(f"this rest run is on the {rest['path']} path ({reststate.PATHS[rest['path']]}), and so is every issue "
                                  "of it: give --path and --requested-path the path that rest-queue.py next printed, and "
                                  "--interaction the one that goes with it")
+                if a["--path"] == "PR" and not branchname.is_own(n, a["--branch"]):   # #935: the rule of push, asked before the work
+                    return usage(f"{a['--branch']} is not the branch of issue #{n} (idd/{n} or idd/{n}-<words>), and close-stage.py "
+                                 "push would refuse it after implement and verify: make the branch with the name that "
+                                 "scripts/lib/branchname.py make prints, and give that one")
                 if a["--review"] == "no" and word == "on":
                     return usage(f"a rest run with review on has #{a['--issue']} in flight at this --cwd: record it with "
                                  "--review yes (the value rest-queue.py next printed); or, when you named this issue yourself "
@@ -757,33 +797,42 @@ def init_by_place(a, cwd, n, root):
     return write_record(a, cwd, root)
 
 
+def earlier_result_stays(cwd, n, token):
+    """Why init may not replace the run of issue n and the result of an earlier close stage at --cwd, or "" (#761: one
+    rule for the two looks of write_record)."""
+    kind = result_kind(cwd, n)[0]
+    if kind == "merged" and not removable(cwd, n, token):
+        return (f"close-stage: init writes no run state: #{n} was merged and its close was answered to another "
+                f"session, which closes it; its run and its result are kept for that session — run close-stage.py settle-merge "
+                f"here, which hands the close to the session that took the run over, or says whose it is; when that session "
+                f"has ended and #{n} is still open, run /idd-close #{n}")
+    if push_left_open(cwd, n):
+        return (f"close-stage: init writes no run state: a push of #{n} was started here and it is not known whether it "
+                "landed; its run and its result are kept — run close-stage.py run here (with the token of the rest run while it "
+                "goes on, without one after it ended), which reads origin and settles it")
+    if kind in ("pending", "unreadable"):
+        return (f"close-stage: init writes no run state: the result here may record a merge of #{n} "
+                f"(merge-unconfirmed, or a result that cannot be read), and the run it goes with is kept with it — settle it "
+                f"first: run close-stage.py settle-merge here (with the token of the rest run while that run goes on, without one "
+                f"after it ended), which reads the pull request; then init again")
+    return ""
+
+
 def write_record(a, cwd, root):
     """Write the run of the issue that init records, and remove the result of an earlier close stage. A result that
     may not be removed — one that may record a merge (pending, unreadable), or a merge answered to another session —
     keeps the run of the issue it goes with too, and init writes nothing and exits 3 (r16 #8, r17 #2): the two are
-    kept together until `run` settles the merge, or the session it was answered to closes the issue."""
+    kept together until `run` settles the merge, or the session it was answered to closes the issue. Asked twice, before
+    init takes the lock of the issue and under it, where the run is written and the result removed (#761); the second
+    answer is the one that counts."""
     try:
         spath, rpath = state_path(cwd, a["--issue"]), result_path(cwd, a["--issue"])
     except Stop as exc:
         print(f"close-stage: {exc}", file=sys.stderr)
         return 3
-    kind = result_kind(cwd, a["--issue"])[0]
-    if kind == "merged" and not removable(cwd, a["--issue"], a.get("--rest-token")):
-        print(f"close-stage: init writes no run state: #{a['--issue']} was merged and its close was answered to another "
-              f"session, which closes it; its run and its result are kept for that session — run close-stage.py settle-merge "
-              f"here, which hands the close to the session that took the run over, or says whose it is; when that session "
-              f"has ended and #{a['--issue']} is still open, run /idd-close #{a['--issue']}", file=sys.stderr)
-        return 3
-    if push_left_open(cwd, a["--issue"]):
-        print(f"close-stage: init writes no run state: a push of #{a['--issue']} was started here and it is not known whether it "
-              "landed; its run and its result are kept — run close-stage.py run here (with the token of the rest run while it "
-              "goes on, without one after it ended), which reads origin and settles it", file=sys.stderr)
-        return 3
-    if kind in ("pending", "unreadable"):
-        print(f"close-stage: init writes no run state: the result here may record a merge of #{a['--issue']} "
-              f"(merge-unconfirmed, or a result that cannot be read), and the run it goes with is kept with it — settle it "
-              f"first: run close-stage.py settle-merge here (with the token of the rest run while that run goes on, without one "
-              f"after it ended), which reads the pull request; then init again", file=sys.stderr)
+    held_back = earlier_result_stays(cwd, a["--issue"], a.get("--rest-token"))
+    if held_back:
+        print(held_back, file=sys.stderr)
         return 3
     state = {
         "repo": a["--repo"], "issue": int(a["--issue"]), "path": a["--path"],
@@ -804,15 +853,21 @@ def write_record(a, cwd, root):
         code, line = codexprobe.probe(a["--codex-call"], "", codexprobe.SECONDS)
         state["cross_model_quota"] = code == codexprobe.QUOTA
         print(line)
-    make_state_dir(cwd)
     try:
+        make_state_dir(cwd)   # inside: a folder that cannot be made is a run state that was not written (#620)
         with state_lock(cwd, a["--issue"]):
+            held_back = earlier_result_stays(cwd, a["--issue"], a.get("--rest-token"))
+            if held_back:   # #761: written since the look above, by the close stage of the run that is there
+                print(held_back, file=sys.stderr)
+                return 3
             write_state(cwd, a["--issue"], state)
+            if os.path.lexists(rpath):
+                os.unlink(rpath)
+            if os.path.lexists(os.path.join(state_dir(cwd), f"idd-all-gate-{a['--issue']}.json")):
+                invalidate_gate_answer(cwd, a["--issue"])   # #639: it is of the run this one replaces
     except (Stop, OSError) as exc:
         print(f"close-stage: init failed: {exc}", file=sys.stderr)
         return 3
-    if os.path.exists(rpath) and removable(cwd, a["--issue"], a.get("--rest-token")):
-        os.unlink(rpath)
     if cloudsession.is_cloud() and a["--review"] == "no":   # #416: whatever the caller passed, so that a lost flag cannot merge
         print("close-stage: cloud session — the run is recorded as with --review: it stops at verified and never merges or "
               "closes", file=sys.stderr)
@@ -923,12 +978,14 @@ def cmd_push(argv):
     push of the branch of an issue of a rest run, and the pull request that hands it over (Phase 5), checked and made in
     one command, holding the lock of the run (r15 #5, r16 #5): the one decision lets this session write at C (the
     token, the hand-out, its binding), every fetch and push URL of origin names O/R (check_origin), B is the branch of
-    issue N (idd/N or idd/N-…), and only then `git push --no-follow-tags origin refs/heads/B:refs/heads/B` (that one ref
+    issue N (branchname.is_own), and only then `git push --no-follow-tags origin refs/heads/B:refs/heads/B` (that one ref
     and nothing else, r16 #6) and, with the pull request files, the pull request of B: the open one of this account from
     B is given the body, or one is opened with the title and the body. 0 when done (the URL of the pull request on a
     line `pr: <url>`); 4 when the decision refuses or no token was given (the option left out included, #669); 3 when
     the run does not have N in flight there or was stopped (#669), or a check, the push or the pull request fails. A change to the
-    clone while this command runs, or between two commands, is what a rest run does not guard against (a18, a21)."""
+    clone while this command runs, or between two commands, is what a rest run does not guard against (a18, a21). An issue
+    handed out for its open pull request (#940) is pushed only while that pull request and its branch are there as they
+    were (still_there): neither is ever made again."""
     keys = {"--cwd": "value", "--repo": "value", "--issue": "value", "--branch": "value", "--rest-token": "value",
             "--base": "value", "--pr-title-file": "value", "--pr-body-file": "value"}
     a = parse(argv, keys)
@@ -948,7 +1005,7 @@ def cmd_push(argv):
         print("close-stage: push is the push of a rest issue and takes the token of its rest run (--rest-token K); "
               "none was given — not pushing; a run that names an issue pushes with git push", file=sys.stderr)
         return 4
-    if not re.fullmatch(rf"idd/{n}(?:-[A-Za-z0-9._-]+)?", branch) or ".." in branch or branch.endswith((".", ".lock")):
+    if not branchname.is_own(n, branch):   # init asked the same of a rest run, before the work (#935)
         return usage(f"push: {branch} is not the branch of issue #{n} (idd/{n} or idd/{n}-<words>)")
     cwd = os.path.realpath(a["--cwd"])
     root = lock_root_of(cwd, n)
@@ -969,13 +1026,14 @@ def cmd_push(argv):
             if rest.get("stop"):
                 raise Stop("the rest run was stopped (rest-queue.py stop): nothing is pushed after that")
             check_origin(cwd, a["--repo"])
-            rc, out, err = run_cmd([GIT, "-C", cwd, "push", "--no-follow-tags", "--recurse-submodules=no",
+            view, lease = still_there(cwd, a["--repo"], flight, branch, rest["default"]) if flight.get("pr") else (None, [])
+            rc, out, err = run_cmd([GIT, "-C", cwd, "push", "--no-follow-tags", "--recurse-submodules=no", *lease,
                                     "--set-upstream", "origin",
                                     f"refs/heads/{branch}:refs/heads/{branch}"])
             if rc != 0:
                 raise Stop(f"git push failed: {first_line(err) or 'git exited ' + str(rc)}")
             if all(pr):
-                url = pull_request_of(cwd, a["--repo"], branch, pr[0], pr[1], pr[2])
+                url = refreshed(a["--repo"], view["html_url"], pr[2]) if view else pull_request_of(cwd, a["--repo"], branch, pr[0], pr[1], pr[2])
                 print(f"pr: {url}")
     except Busy as exc:
         print(f"close-stage: {exc} — not pushing; end this invocation: no record, no stop, no report", file=sys.stderr)
@@ -984,6 +1042,44 @@ def cmd_push(argv):
         print(f"close-stage: {exc} — not pushing, or no pull request", file=sys.stderr)
         return 3
     return 0
+
+
+def still_there(cwd, repo, flight, branch, default):
+    """For an issue handed out for its open pull request (#940): (that pull request, the options of the push), or Stop. The
+    push may only go on with what was handed out. So the pull request has to be there as it was, and nobody may have objected
+    to it since (as_handed_out): one that a person closed is not opened anew. The branch has to be on origin, at a commit
+    this branch contains: one that a person deleted is not made again. The lease has git hold the second against the very
+    push: origin takes it only while the branch is at that commit. Nothing is overwritten by it, since that commit is part
+    of what is pushed."""
+    if branch != flight["branch"]:
+        raise Stop(f"#{flight['issue']} was handed out for PR #{flight['pr']} from {flight['branch']}, not from {branch}")
+    view = as_handed_out(repo, flight["issue"], flight, default, session_login())
+    ref = f"refs/heads/{branch}"
+    tip = next((line.split("\t")[0] for line in git(cwd, "ls-remote", "origin", ref).splitlines() if line.endswith("\t" + ref)), "")
+    if not SHA_RE.match(tip):
+        raise Stop(f"{branch} is not on origin any more: someone deleted the branch of PR #{flight['pr']}")
+    if run_cmd([GIT, "-C", cwd, "merge-base", "--is-ancestor", tip, ref])[0] != 0:
+        raise Stop(f"{branch} on origin has commits that this directory does not have ({tip[:7]}): someone else pushed to PR #{flight['pr']}")
+    return view, [f"--force-with-lease={ref}:{tip}"]
+
+
+def as_handed_out(repo, n, took, default, me, comments=None):
+    """The pull request that issue n was handed out for (#940), or Stop: it is open and as next looked at it, and since it was
+    opened (or since the Diagnosis before that) nobody touched it or said something on it or on the issue (lib/openpr.py)."""
+    view = openpr.read(repo, took["pr"])
+    openpr.check_open(view, took["branch"], default, me)
+    openpr.check_people(repo, took["pr"], me)
+    openpr.check_talk(repo, took["pr"], me, parse_iso(took["opened"]), parse_iso(took["since"]), took["diagnosis"],
+                      issue_comments(repo, n) if comments is None else comments, issue_meta(repo, n))
+    return view
+
+
+def refreshed(repo, url, body_file):
+    """Give the open pull request at `url` the body; its URL, or Stop."""
+    rc, out, err = run_cmd([GH, "pr", "edit", url, "--repo", repo, "--body-file", body_file])
+    if rc != 0:
+        raise Stop(f"the body of {url} could not be refreshed: {first_line(err) or 'gh exited ' + str(rc)}")
+    return url
 
 
 def pull_request_of(cwd, repo, branch, base, title_file, body_file):
@@ -995,10 +1091,7 @@ def pull_request_of(cwd, repo, branch, base, title_file, body_file):
     own = [p for p in (prs if isinstance(prs, list) else []) if isinstance(p, dict) and p.get("isCrossRepository") is False
            and (p.get("author") or {}).get("login") == me and p.get("url")]
     if own:
-        rc, out, err = run_cmd([GH, "pr", "edit", own[0]["url"], "--repo", repo, "--body-file", body_file])
-        if rc != 0:
-            raise Stop(f"the body of {own[0]['url']} could not be refreshed: {first_line(err) or 'gh exited ' + str(rc)}")
-        return own[0]["url"]
+        return refreshed(repo, own[0]["url"], body_file)
     with open(title_file, encoding="utf-8") as fh:
         title = fh.read().strip()
     rc, out, err = run_cmd([GH, "pr", "create", "--repo", repo, "--title", title, "--body-file", body_file,
@@ -1033,14 +1126,31 @@ def stopped_to_resume(cwd, n):
     return kind == "none" or (kind == "other" and r.get("status") == "stopped" and r.get("push_attempted") is not True)
 
 
+def reset_files(cwd, n, token, keep_stopped):
+    """(the files of issue n that reset removes, what it says about the ones it keeps): the run and the result that are
+    there, by the one rule of removal (removable). Asked twice, before reset takes the lock of the issue and under it
+    (#761); the second answer is the one that counts."""
+    if os.path.lexists(result_path(cwd, n)) and not removable(cwd, n, token):
+        # it may record a merge, or it is the merge another session closes: kept, and the run record with it —
+        # settling it or closing the issue needs both (r15 #2, #7)
+        return [], ("close-stage: reset kept the result and the run of the issue: the result may record a merge "
+                    "(merge-unconfirmed), or another session closes the merge it records")
+    if push_left_open(cwd, n):   # #583: the only record by which a push that may have landed can be settled
+        return [], (f"close-stage: reset kept the result and the run of #{n}: a push was started and it is not known whether it "
+                    "landed; close-stage.py run settles it")
+    if keep_stopped and stopped_to_resume(cwd, n):
+        return [], (f"close-stage: reset kept the run of #{n} and its result: nothing was merged, and the close stage can run "
+                    "again for the same commit while the run is not older than 24 hours (counted from its last verify round)")
+    return [p for p in (state_path(cwd, n), result_path(cwd, n)) if os.path.lexists(p)], ""
+
+
 def cmd_reset(argv):
     a = parse(argv, {"--cwd": "value", "--issue": "value", "--rest-token": "value", "--finish": "value",
                      "--keep-stopped": "value", "--run-id": "value"})
     if a is None or not a.get("--cwd") or not os.path.isdir(a["--cwd"]) or not re.match(r"^[0-9]+$", a.get("--issue", "")) \
-            or a.get("--finish", "yes") != "yes" or a.get("--keep-stopped", "yes") != "yes" \
-            or ("--finish" in a and "--keep-stopped" in a):
-        return usage("reset needs --cwd <dir> --issue <digits> [--rest-token K] [--finish yes | --keep-stopped yes]")
-    finish = "--finish" in a   # also the gate's answer and the unattended marker: the whole clean-up of the issue, in one command
+            or a.get("--finish", "yes") != "yes" or a.get("--keep-stopped", "yes") != "yes":
+        return usage("reset needs --cwd <dir> --issue <digits> [--rest-token K] [--run-id R] [--finish yes] [--keep-stopped yes]")
+    finish = "--finish" in a   # also the unattended marker: the whole clean-up of the issue, in one command
     cwd, n = os.path.realpath(a["--cwd"]), int(a["--issue"])
     root = rest_root_of(cwd, n)
     try:
@@ -1054,30 +1164,22 @@ def cmd_reset(argv):
                 print(f"close-stage: the run state of #{n} is of another /idd-all (this run was {mine}) — nothing is removed",
                       file=sys.stderr)
                 return 4
-            paths = [p for p in (state_path(a["--cwd"], a["--issue"]), result_path(a["--cwd"], a["--issue"]))
-                     if os.path.lexists(p)]
-            if os.path.lexists(result_path(a["--cwd"], a["--issue"])) and not removable(a["--cwd"], a["--issue"], a.get("--rest-token")):
-                # it may record a merge, or it is the merge another session closes: kept, and the run record with it —
-                # settling it or closing the issue needs both (r15 #2, #7)
-                paths = [p for p in paths if p not in (result_path(a["--cwd"], a["--issue"]), state_path(a["--cwd"], a["--issue"]))]
-                print("close-stage: reset kept the result and the run of the issue: the result may record a merge "
-                      "(merge-unconfirmed), or another session closes the merge it records", file=sys.stderr)
-            if push_left_open(cwd, n):   # #583: the only record by which a push that may have landed can be settled
-                paths = []
-                print(f"close-stage: reset kept the result and the run of #{n}: a push was started and it is not known whether it "
-                      "landed; close-stage.py run settles it", file=sys.stderr)
-            if "--keep-stopped" in a and stopped_to_resume(cwd, n):
-                paths = []
-                print(f"close-stage: reset kept the run of #{n} and its result: nothing was merged, and the close stage can run "
-                      "again for the same commit while the run is not older than 24 hours (counted from its last verify round)",
-                      file=sys.stderr)
-            if finish and os.path.isdir(state_dir(a["--cwd"])):
-                paths.append(None)   # the gate's answer and the marker are removed below, under the same locks
+            paths, kept = reset_files(cwd, a["--issue"], a.get("--rest-token"), "--keep-stopped" in a)
+            answer = os.path.join(state_dir(cwd), f"idd-all-gate-{a['--issue']}.json")
+            if os.path.lexists(answer) or (finish and os.path.isdir(state_dir(cwd))):
+                paths.append(None)   # the gate's answer (#639) and the marker are removed below, under the same locks
             if TEST and os.environ.get("IDD_RESET_PAUSE"):   # another run can take the issue over here (#634)
                 open(os.environ["IDD_RESET_PAUSE"] + ".checked", "w").close()
                 while not os.path.exists(os.environ["IDD_RESET_PAUSE"] + ".go"):
                     time.sleep(0.05)
+            if finish and not paths:   # #620: no state folder, but the marker can be in the git directory (#404)
+                if os.path.isdir(state_dir(cwd)):   # there now: another run made it, and what is in it is that run's
+                    print(f"close-stage: another /idd-all made the state folder of {cwd} meanwhile — nothing is removed", file=sys.stderr)
+                    return 4
+                clear_marker(cwd)
             if not paths:
+                if kept:
+                    print(kept, file=sys.stderr)
                 return 0           # #602 r2: nothing to delete — no state directory and no lock file are created
             try:
                 lock = state_lock(a["--cwd"], a["--issue"])     # #602 r1: a gate holding the lock cannot write it back
@@ -1098,11 +1200,17 @@ def cmd_reset(argv):
                     print(f"close-stage: the run state of #{n} is of another /idd-all (this run was {mine}) — nothing is "
                           "removed", file=sys.stderr)
                     return 4
+                # #761: decided again under the lock — a close stage that wrote a result since the look above may have
+                # merged, and that result is kept
+                paths, kept = reset_files(cwd, a["--issue"], a.get("--rest-token"), "--keep-stopped" in a)
+                if kept:
+                    print(kept, file=sys.stderr)
                 for path in paths:
-                    if path is not None and os.path.lexists(path):
+                    if os.path.lexists(path):
                         os.unlink(path)
-                if finish:   # the function the gate removes its answer with (#623), and the marker's own clear (#123)
+                if finish or os.path.lexists(answer):   # #639: looked at again under the lock; removed as the gate does (#623)
                     invalidate_gate_answer(a["--cwd"], a["--issue"])
+                if finish:   # the marker's own clear (#123)
                     clear_marker(cwd)
             finally:
                 if lock is not None:
@@ -1125,9 +1233,9 @@ MARKER = "unattended.json"   # the name lib/unattended-state.sh uses
 def made_clone_of(cwd, to, n):
     """True when `to` is the top of the clone idd-clone.py made for issue n, and its main folder is the one that holds
     `cwd` (the main working tree itself, or a linked worktree of it)."""
-    rc, root, _ = run_cmd([sys.executable, IDD_CLONE, "in-clone", "--cwd", to])
+    rc, root, _ = run_cmd([sys.executable, IDD_CLONE, "in-clone", "--cwd", to, "--issue", str(n)])
     root = root.strip("\n")
-    if rc != 0 or not root or not same_dir(to, os.path.join(root, ".claude", "worktrees", f"clone-{n}")):
+    if rc != 0 or not root:
         return False
     common = git(cwd, "rev-parse", "--git-common-dir")
     common = os.path.realpath(common if os.path.isabs(common) else os.path.join(cwd, common))
@@ -1210,17 +1318,7 @@ def cmd_handover(argv):
 # ── gate ───────────────────────────────────────────────────────────────────
 
 
-HTML_COMMENT_LINE_RE = re.compile(r"^\s*<!--(?:(?!-->).)*-->\s*$")
 VERIFY_HEADING_RE = re.compile(r"^#{1,6}[ \t]*(?:[^\w\s#]+[ \t]*)?Verify\b")   # an emoji in front of the word still counts
-
-
-def opening_line(body):
-    """The first line of a comment a person sees: blank lines and lines that hold one whole HTML comment (the
-    `<!-- idd:comment … -->` marker) are skipped, as intent.is_decision skips them (#790)."""
-    for line in (body or "").lstrip("\ufeff").splitlines():
-        if line.strip() and not HTML_COMMENT_LINE_RE.match(line):
-            return line.lstrip()
-    return ""
 
 
 def buried_report(body, n):
@@ -1632,8 +1730,10 @@ def cmd_next(argv):
 
 def ledger_check(gate, rounds):
     """#602 r2: every verify report of this run is a round of the record. One that is not is a round the gate could
-    not record, so the record undercounts the rounds: such a run is not merged, with or without a stop mode. Run
-    after the checks on the newest report, which name the more specific cause."""
+    not record, so the record undercounts the rounds: such a run is not merged, with or without a stop mode, also
+    when only one read of the gate failed and a later one passed (#620: the limit of rounds cannot be shown to have
+    held; a person merges, or runs the command again). Run after the checks on the newest report, which name the more
+    specific cause."""
     ids = gate.get("reports_since")
     if not isinstance(ids, list):
         raise Stop("guardrail 1 (verify rounds) — the gate did not list this run's verify reports")
@@ -1647,14 +1747,40 @@ def ledger_check(gate, rounds):
 ACCEPT_LIMITS = {"LOW": {"NONE", "INFO", "P3", "LOW"}, "MEDIUM": {"NONE", "INFO", "P3", "LOW", "P2", "MEDIUM"}}
 
 
+def unattended_here(cwd):
+    """Whether an unattended run is going on at `cwd`; also True when it could not be told."""
+    rc, _, _ = run_cmd(["bash", "-c", '. "$1" && is_unattended "$2"', "close-stage", UNATTENDED_SH, cwd])
+    return rc != 1
+
+
+def quota_seat(cwd, commit, report, what):
+    """What the probe said, when verify-round.py recorded here that this report of this commit lacks only its cross-model
+    seat, for its quota (#890). Stop otherwise: what the report itself says of it is no proof."""
+    try:
+        return quotaseat.read(cwd, commit, report.get("body") or "")
+    except ValueError as exc:
+        raise Stop(f"{what}: a merge without the cross-model seat needs the record that its quota was used up: {exc}")
+
+
+def check_decider(decision):
+    """Stop unless the Decision comment is one that can approve a merge (#890): by the account of a person (never a GitHub
+    App), which may write to the repository or is the one this run uses. The rule is lib/commentauthor.py."""
+    where = f"--accept-report: the Decision comment {decision.get('html_url')}"
+    if decision.get("type") != "User":
+        raise Stop(f"{where} is not by a person: {decision.get('login') or 'an unknown account'} is a GitHub App, or GitHub does "
+                   "not say what it is")
+    if not commentauthor.Rule(session_login).counts(decision):
+        raise Stop(f"{where} is by {decision.get('login') or 'an unknown account'}, who cannot write to the repository and is not "
+                   "the account of this run")
+
+
 def accept_request(cwd, n, st, a, comments):
     """What --accept-report asks for, once a person's decision stands behind it (#641); Stop otherwise. A run that nobody
     attends cannot use it: its marker is there. The decision is on the issue: the newest Decision comment after the report
     approves the merge of this report and commit (approval_of). Asked when the stage starts and again right before the
     merge, so an approval that was deleted, edited or taken back meanwhile does not count."""
     rid, limit = int(a["--accept-report"]), a["--max-severity"]
-    rc, _, _ = run_cmd(["bash", "-c", '. "$1" && is_unattended "$2"', "close-stage", UNATTENDED_SH, cwd])
-    if rc != 1:   # 0: unattended; anything else: it could not be told
+    if unattended_here(cwd):
         raise Stop("--accept-report: an unattended run is going on here (its marker is set, or cannot be read) — only a person "
                    "who is there can merge a round by their decision")
     if st.get("path") != "PR" or st.get("rest_root") not in (None, "none"):
@@ -1666,18 +1792,26 @@ def accept_request(cwd, n, st, a, comments):
     if not said:
         raise Stop(f"--accept-report: no Decision comment was posted after report {rid}, so nothing says that a person decided to "
                    "merge it")
-    # The newest one decides: a later Decision without the line takes the approval back.
-    return dict(approval_of(said[-1], report), max_severity=limit)
+    # The newest one decides, whoever wrote it: a later Decision without the line takes the approval back, and one by an
+    # account that cannot decide does not leave the approval before it standing.
+    check_decider(said[-1])
+    found = dict(approval_of(said[-1], report), max_severity=limit)
+    if "without_cross_model" in found:
+        found["without_cross_model"] = quota_seat(cwd, found["commit"], report, "--accept-report")
+    return found
 
 
 APPROVAL_LABEL = "Merge decision"
-APPROVAL_RE = re.compile(r"^Merge decision\s*[:：]\s*merge verify report (\S+) of commit ([0-9a-f]{40})$")
+WITHOUT_SEAT = "without the cross-model seat (its quota was used up)"   # #890: the end of the line that names that gap
+APPROVAL_RE = re.compile(r"^Merge decision\s*[:：]\s*merge verify report (\S+) of commit ([0-9a-f]{40})"
+                         rf"( {re.escape(WITHOUT_SEAT)})?$")
 
 
 def approval_of(decision, report):
     """The approval a Decision comment states (#641): exactly one line of its own that opens with bold `Merge decision`, in
     the one form approval-line prints, naming this report (its id or its address), the full commit and the merge; and the
-    words of the person, quoted. Stop when anything of it is missing, or the comment was edited or hidden."""
+    words of the person, quoted. The line can also end in WITHOUT_SEAT (#890), and the answer then has
+    `without_cross_model`. Stop when anything of it is missing, or the comment was edited or hidden."""
     where = f"--accept-report: the Decision comment {decision.get('html_url')}"
     if decision.get("updated_at") != decision.get("created_at"):
         raise Stop(f"{where} was edited after it was posted — record the decision again")
@@ -1702,16 +1836,23 @@ def approval_of(decision, report):
         raise Stop(f"{where}: its '{APPROVAL_LABEL}' line does not read: {lines[0][0][:120]}")
     if said.group(1) not in (str(report.get("id")), report.get("html_url")):
         raise Stop(f"{where} names report {said.group(1)[:120]}, not {report.get('id')}")
-    return {"report": report["id"], "commit": said.group(2), "decision": decision.get("html_url"), "decision_id": decision.get("id")}
+    return {"report": report["id"], "commit": said.group(2), "decision": decision.get("html_url"), "decision_id": decision.get("id"),
+            **({"without_cross_model": True} if said.group(3) else {})}
 
 
 def cmd_approval_line(argv):
     """approval-line --repo O/R --issue N --report ID: print the line with which a Decision comment approves the merge of
-    that verify report. It reads the commit from the report, so that nobody copies it by hand; it decides nothing."""
-    a = parse(argv, {"--repo": "value", "--issue": "value", "--report": "value"})
-    if a is None or len(a) != 3 or not REPO_RE.match(a["--repo"]) or not re.match(r"^[0-9]+$", a["--issue"]) \
+    that verify report. It reads the commit from the report, so that nobody copies it by hand; it decides nothing.
+    --without-cross-model yes --cwd C: the line that goes without the cross-model seat, where `run` could take it (#890)."""
+    a = parse(argv, {"--repo": "value", "--issue": "value", "--report": "value", "--without-cross-model": "value", "--cwd": "value"})
+    if a is None or not {"--repo", "--issue", "--report"} <= set(a) or a.get("--without-cross-model", "yes") != "yes" \
+            or ("--without-cross-model" in a) != ("--cwd" in a) or not REPO_RE.match(a["--repo"]) or not re.match(r"^[0-9]+$", a["--issue"]) \
             or not re.match(r"^[0-9]+$", a["--report"]):
-        return usage("approval-line needs --repo owner/repo --issue <digits> --report <comment id>")
+        return usage("approval-line needs --repo owner/repo --issue <digits> --report <comment id>, and --without-cross-model yes "
+                     "only with --cwd <dir>")
+    if "--cwd" in a and cloudsession.is_cloud():   # as `run`, which merges nothing there (#416)
+        print(f"close-stage: {cloudsession.NO_MERGE}", file=sys.stderr)
+        return 3
     try:
         report = next((c for c in issue_comments(a["--repo"], a["--issue"]) if str(c.get("id")) == a["--report"]), None)
         if report is None or not re.match(rf"^## Verify: #{a['--issue']}(?![0-9])", opening_line(report.get("body"))):
@@ -1721,18 +1862,25 @@ def cmd_approval_line(argv):
         found = [m.group(1) for m in (re.match(r"^Reviewed\s*[:：]\s*(?:[0-9a-f]+\.\.)?([0-9a-f]{40})$", x) for x in texts) if m]
         if len(texts) != 1 or len(found) != 1:
             raise Stop("the report names no single full commit in its **Reviewed** line")
+        if "--cwd" in a:
+            if unattended_here(a["--cwd"]):
+                raise Stop("an unattended run is going on here, or it cannot be told: only a person decides to merge without the "
+                           "cross-model seat")
+            quota_seat(a["--cwd"], found[0], report, "approval-line")
     except Stop as exc:
         print(f"close-stage: {exc}", file=sys.stderr)
         return 3
-    print(f"**{APPROVAL_LABEL}**: merge verify report `{a['--report']}` of commit `{found[0]}`")
+    print(f"**{APPROVAL_LABEL}**: merge verify report `{a['--report']}` of commit `{found[0]}`"
+          + (f" {WITHOUT_SEAT}" if "--cwd" in a else ""))
     return 0
 
 
 def accepted_gate(st, rc, gate, sha, accept):
     """Guardrail 1 for a round a person decided to merge (#641). Set aside are only these rules (a closed list), and the
     ones that would have stopped this merge are returned in words: the answer of the loop for the round (the stop mode's
-    answer, or the clean verdict and the two-round limit), the fix answer `next` gave for it, and the coverage line. Every
-    other rule of merge_gate and settled_stop stands."""
+    answer, or the clean verdict and the two-round limit), the fix answer `next` gave for it, the coverage line, and, when
+    the decision names it, the gap of the cross-model seat whose quota was used up (#890). Every other rule of merge_gate
+    and settled_stop stands."""
     if rc == 2:
         raise Stop(f"guardrail 1 (verify gate) — unparseable: {gate.get('reason')}")
     if gate.get("comment_id") != accept["report"]:
@@ -1748,10 +1896,21 @@ def accepted_gate(st, rc, gate, sha, accept):
         raise Stop("guardrail 1 (verify rounds) — the newest verify report is not the last round of the record; run "
                    "close-stage.py gate again")
     ledger_check(gate, rounds)
+    aside = []
+    if accept.get("without_cross_model"):
+        # accept_request found the record of verify-round.py for this report and commit; the gate says there is no other gap
+        if gate.get("only_quota_gap") is not True:
+            raise Stop("guardrail 1 (verify gate) — the decision goes without the cross-model seat, and the report shows another "
+                       "gap as well, or does not say that this seat is missing for its quota")
+        aside.append("the missing cross-model seat (its quota was used up)")
+        gate = dict(gate, process_gaps=False, cross_model="completed", reviewers_complete=True)   # that one gap, and no other field
+    elif gate.get("only_quota_gap") is True:
+        raise Stop("guardrail 1 (verify gate) — the verify ran without the cross-model seat (its quota was used up), and the "
+                   "decision does not say that the merge goes without it: its line comes from approval-line "
+                   "--without-cross-model yes")
     settled_stop(gate)
     if gate.get("reviewers_complete") is not True:
         raise Stop("guardrail 1 (verify gate) — the report lacks a complete reviewers line (X / X reviewers completed)")
-    aside = []
     if answered_fix(st, {"sha": sha, "report_id": gate.get("comment_id")}):
         aside.append("the fix answer next gave for this report")
     answer = _loop_answer(st)
@@ -1958,6 +2117,15 @@ def scan_commits(cwd, base, head, n=None):
     return commits, foreign, trapped
 
 
+def not_named(cwd, default_tip, base, head, n):
+    """(foreign, known, hits) for the commits of default_tip..head: those that do not name #n, without `known`, those of them
+    that bring nothing of their own into the squash of base..head (adds_nothing); and those with a close keyword."""
+    _, foreign, hits = scan_commits(cwd, default_tip, head, n)
+    landed = changed_paths(cwd, base, head) if foreign else set()
+    known = [c for c in foreign if adds_nothing(cwd, c, default_tip, landed)]
+    return [c for c in foreign if c not in known], known, hits
+
+
 def trap_hits(text):
     return [m.group(0) for m in TRAP_RE.finditer(text or "")]
 
@@ -2013,6 +2181,7 @@ def ci_step(cwd, n, st, sha, retry, partial, check):
         if exc.pending:
             partial["remote_ci_pending"] = exc.pending
         if exc.result:
+            partial["ci_failed_commit"] = sha
             note_run(cwd, n, st, ci_failures=lambda cur: list(cur.get("ci_failures") or [])
                      + [{"sha": sha, "result": exc.result, "at": iso(now())}])
         raise
@@ -2033,17 +2202,85 @@ def remote_wait(cwd, asked):
     return float(found[0]) if rc == 10 and len(found) == 1 else float(REMOTE_WAIT)
 
 
-def wait_for_checks(repo, pr, expect_pr_event, timeout, grace):
-    """Accept only a check set that is all passed AND has not changed for `grace` seconds.
+def sort_failed(repo, sha, checks, known, seen):
+    """The failed and cancelled checks of a list of `gh pr checks`, in three lists (#888): those that count as failed;
+    [name, what GitHub says, workflow run, job] of those whose job never started (ghread.never_started); and the names
+    of which an earlier run is still going. A list with a job that never started is not taken at its word: it holds the
+    newest run of each check, and that run can hide the failure somebody ran the job again for. So a check that has
+    neither passed nor is running now counts as failed when an earlier run of it on this commit failed
+    (ghread.earlier_failures), when this stage itself recorded that it failed (`seen`: the results of the earlier
+    failures of the commit), and, for a job that never started, when the earlier runs cannot be read. A check that passed
+    can hide another job of the same name: a run of that name that failed or never started counts, unless the pass is shown
+    to be of the same job run again (ghread.not_cleared). `known` keeps what was read, so that a wait asks GitHub once for
+    each state of the checks."""
+    ran, idle = [], []
+    for c in checks:
+        if c.get("bucket") in ("fail", "cancel"):
+            why = never_started_once(repo, sha, c, known)
+            if why:
+                idle.append([str(c.get("name")), *why])
+            else:
+                ran.append(str(c.get("name")))
+    if not idle:
+        return ran, [], []
+    names = {str(c.get("name")) for c in checks}
+    # Judged apart: a name of which everything listed passed, and one that is still running, which is judged when it ends.
+    passed = names - {str(c.get("name")) for c in checks if c.get("bucket") != "pass"}
+    running = {str(c.get("name")) for c in checks if c.get("bucket") == "pending"}
+    state = tuple(sorted(tuple(str(c.get(k)) for k in ("name", "bucket", "link")) for c in checks))
+    earlier, going, hidden = known.get(state) or (None, [], [])
+    if earlier is None:
+        try:
+            earlier, going, hidden = earlier_failures(repo, sha, passed, running, [job for _, _, _, job in idle], known)
+            if not going:   # with one still going this is not the last word: read again at the next look
+                known[state] = (earlier, going, hidden)
+        except Stop:
+            earlier = dict.fromkeys((name for name, _, _, _ in idle), "")
+    for name in names - passed - running:
+        if any(re.search(rf"(?:^failed: |, ){re.escape(name)}(?:, | \(|$)", text) for text in seen):
+            earlier.setdefault(name, "a failure that this run recorded")
+    ran += [f"{name} ({'another run of that name' if name in passed else 'an earlier run of it'} ended with {ended})" if ended
+            else f"{name} (its earlier runs cannot be read)"
+            for name, ended in sorted(earlier.items()) if name not in ran]
+    return ran, [i for i in idle + hidden if i[0] not in earlier], going
+
+
+def unknown_state(checks):
+    return [f"{c.get('name')} ({c.get('bucket')})" for c in checks if c.get("bucket") not in ("pass", "skipping", "pending", "fail", "cancel")]
+
+
+def idle_text(checks, idle):
+    """What is said of the jobs that never started, and of the skipped checks of the same workflow run: a job whose `needs`
+    did not start is skipped, and GitHub does not say whether a job was skipped for that or by its own `if`. A check whose
+    link names no workflow run is named too."""
+    runs = {run for _, _, run, _ in idle}
+    links = [(str(c.get("name")), JOB_LINK_RE.fullmatch(str(c.get("link") or ""))) for c in checks if c.get("bucket") == "skipping"]
+    skipped = [name for name, link in links if not link or link.group(2) in runs]
+    return ("did not start: " + ", ".join(f"{name} (GitHub: {said})" for name, said, _, _ in idle)
+            + (f"; skipped, perhaps because of that: {', '.join(skipped)}" if skipped else ""))
+
+
+def rerun_text(repo, idle):
+    """How to have GitHub run the jobs of `idle` again. A job that GitHub refused to start (its reason follows "because",
+    such as a failed payment) is refused again until that is put right."""
+    commands = "; ".join(f"gh run rerun {run} --failed --repo {repo}" for run in dict.fromkeys(run for _, _, run, _ in idle))
+    first = "put right what GitHub names, then run them again" if any("started because" in said for _, said, _, _ in idle) else "run them again"
+    return f"{first}: {commands}"
+
+
+def wait_for_checks(repo, pr, sha, expect_pr_event, timeout, grace, seen=()):
+    """Accept only a check set that has not changed for `grace` seconds and holds no failed, pending or unknown check.
+    Returns (what to report, the checks whose job never started, as sort_failed gives them): those are waited out like
+    passed ones, and are no pass: the caller decides (#888). `seen`: as in sort_failed.
 
     Jobs that depend on other jobs (`needs:`) create their check runs only when
     the earlier job ends; a set that looks complete for one poll can still grow
     (#392 verify r3 #40). The grace window restarts whenever the set changes.
     """
     start = now()
-    last_set, stable_since = None, start
+    last_set, stable_since, known = None, start, {}
     while True:
-        rc, out, err = run_cmd([GH, "pr", "checks", str(pr), "--repo", repo, "--json", "name,bucket,event"])
+        rc, out, err = run_cmd([GH, "pr", "checks", str(pr), "--repo", repo, "--json", "name,bucket,event,link"])
         checks = None
         if rc in (0, 1, 8):   # 1: a check failed, 8: one is pending — gh still prints the list (verify r8 #12)
             try:
@@ -2058,20 +2295,23 @@ def wait_for_checks(repo, pr, expect_pr_event, timeout, grace):
                 raise Stop("guardrail 2 (CI checks) — unreadable gh output")
             else:
                 raise Stop(f"guardrail 2 (CI checks) — gh pr checks exited {rc}: {err.strip()[:200]}")
-        bad = [str(c.get("name")) for c in checks if c.get("bucket") in ("fail", "cancel")]
+        bad, idle, going = sort_failed(repo, sha, checks, known, seen)
         if bad:
-            raise CIStop(f"guardrail 2 (CI checks) — failed: {', '.join(bad)}", result=f"failed: {', '.join(bad)}")
-        strange = [f"{c.get('name')} ({c.get('bucket')})" for c in checks if c.get("bucket") not in ("pass", "skipping", "pending")]
+            raise CIStop(f"guardrail 2 (CI checks) — failed: {', '.join(bad)}" + (f"; {idle_text(checks, idle)}" if idle else ""),
+                         result=f"failed: {', '.join(bad)}")
+        strange = unknown_state(checks)
         if strange:   # a state this stage does not know is not a pass (#481 r7 #26)
             raise CIStop(f"guardrail 2 (CI checks) — in a state the close stage does not know: {', '.join(strange)}")
-        pending = [str(c.get("name")) for c in checks if c.get("bucket") == "pending"]
+        pending = list(dict.fromkeys([str(c.get("name")) for c in checks if c.get("bucket") == "pending"] + going))
         pr_event = any(c.get("event") in ("pull_request", "pull_request_target") for c in checks)
         current = sorted((str(c.get("name")), str(c.get("bucket"))) for c in checks)
         t = now()
         if current != last_set:
             last_set, stable_since = current, t
         if not pending and (t - stable_since) >= grace and (pr_event or not expect_pr_event):
-            return f"{len(checks)} check(s) passed" if checks else "no checks reported and no workflow runs on every pull_request"
+            if idle:
+                return f"the remote checks {idle_text(checks, idle)}", idle
+            return (f"{len(checks)} check(s) passed" if checks else "no checks reported and no workflow runs on every pull_request"), []
         if t - start >= timeout:
             if pending:
                 what = "pending: " + ", ".join(pending)
@@ -2079,37 +2319,73 @@ def wait_for_checks(repo, pr, expect_pr_event, timeout, grace):
                 what = "no pull_request check has appeared although a workflow runs on every pull_request"
             else:
                 what = "the check set was still changing"
-            raise CIStop(f"guardrail 2 (CI checks) — still waiting after {int(timeout // 60)} minute(s): {what}", pending=pending)
+            raise CIStop(f"guardrail 2 (CI checks) — still waiting after {int(timeout // 60)} minute(s): {what}"
+                         + (f"; {idle_text(checks, idle)}" if idle else ""), pending=pending)
         time.sleep(20 * SLEEP)
 
 
-def remote_checks_once(repo, pr):
-    """The PR's remote checks read once, without waiting: (failed names, pending names), or (None, None) when unreadable."""
-    rc, out, err = run_cmd([GH, "pr", "checks", str(pr), "--repo", repo, "--json", "name,bucket,event"])
+def local_instead(cwd, repo, sha, st, text, idle):
+    """Guardrail 2 in remote mode when every remote check that did not pass never started (`idle`, #888): the local CI gate
+    decides for the same commit when a ci.command is configured. A pass that it stored on an earlier try of this run
+    counts as in ci_guardrail (#659), so that a merge GitHub refused does not cost the whole gate again. Returns what to
+    report, or stops. Without a command, and when the gate could not run, nothing is recorded against the commit: no check
+    of it has failed."""
+    passed = f"{text}; the local CI gate decided in their place and passed"
+    if stored_pass(cwd, sha, st, "--mode", "local"):
+        return passed
+    rc, out, err = run_cmd(CI_GATE + ["status", "--cwd", cwd, "--mode", "local"])
+    if rc != 0:
+        how = ("or set ci.command in .claude/.idd/local.json, and the local CI gate decides such a commit" if rc == 3 else
+               f"the local CI gate cannot take their place ({CI_GATE_RESULTS.get(rc, 'an unknown code')}, exit {rc})")
+        raise CIStop(f"guardrail 2 (CI checks) — {text}; no step of them ran, so no check of this commit has failed; "
+                     f"{rerun_text(repo, idle)}; {how}")
+    rc = local_ci(cwd, sha, "--mode", "local")
+    if rc != 0:
+        word = CI_GATE_RESULTS.get(rc, "an unknown code")
+        raise CIStop(f"guardrail 2 (CI) — {text}; the local CI gate ran in their place and ended with {word} (exit {rc}) "
+                     f"for {sha[:7]}; run scripts/idd-ci-gate.sh run --commit {sha[:7]} --mode local to see it",
+                     result=word if rc in (1, 2) else None)
+    return passed
+
+
+def remote_checks_once(repo, pr, sha, seen=()):
+    """The PR's remote checks read once, without waiting: (failed, pending names, why the local CI gate cannot stand in for
+    them, "" when it can, those whose job never started as sort_failed gives them), or (None, None, a reason, []) when
+    unreadable. An entry of `failed` is the name of a check, and says so when its job never started. The last two are for a
+    merge that rests on local_instead (#888). `seen`: as in sort_failed."""
+    rc, out, err = run_cmd([GH, "pr", "checks", str(pr), "--repo", repo, "--json", "name,bucket,event,link"])
     if rc not in (0, 1, 8):   # 1: a check failed, 8: one is pending — gh still prints the list
-        return None, None
+        return None, None, "they cannot be read", []
     try:
         checks = json.loads(out)
         assert isinstance(checks, list)
     except (ValueError, AssertionError):
-        return ([], []) if "no checks reported" in (err + out) else (None, None)
-    return ([str(c.get("name")) for c in checks if c.get("bucket") in ("fail", "cancel")],
-            [str(c.get("name")) for c in checks if c.get("bucket") == "pending"])
+        return ([], [], "none is reported any more", []) if "no checks reported" in (err + out) else (None, None, "they cannot be read", [])
+    ran, idle, going = sort_failed(repo, sha, checks, {}, seen)
+    pending = list(dict.fromkeys([str(c.get("name")) for c in checks if c.get("bucket") == "pending"] + going))
+    changed = "; ".join(f"{word}: {', '.join(names)}" for word, names in
+                        (("failed", ran), ("pending", pending), ("in a state the close stage does not know", unknown_state(checks))) if names)
+    return ran + [f"{name} (did not start; GitHub: {said})" for name, said, _, _ in idle], pending, changed, idle
+
+
+def stored_pass(cwd, sha, st, *more):
+    """Whether the gate left a pass for this commit that this run may use (ghread.stored_ci_pass; `more` goes to the gate's
+    `status`). The place is the one this run's state recorded at init and is this clone's state directory; a run state
+    without it (written before #659) accepts nothing."""
+    try:
+        where, since, run_id = st.get("ci_results"), parse_iso(st["created_at"]), st.get("run_id")
+    except (KeyError, ValueError, TypeError):
+        return False
+    return bool(where) and where == state_dir(cwd) and stored_ci_pass(where, cwd, sha, since, run_id, *more)
 
 
 def ci_guardrail(cwd, sha, st):
     """Guardrail 2: the local CI gate decides (capability local-ci-gate, #465). Returns "pass" or "remote"; anything
     else stops. The gate runs here, in the process that merges or pushes: a result handed over from an earlier
     step could be another commit's. One earlier result is accepted in its place (#659): the pass the gate itself
-    stored beside the run state for this commit and the command it would run now, since this run began
-    (ghread.stored_ci_pass) — Phase 4.5 ran that check on this commit already. The place is the one this run's
-    state recorded at init and is this clone's state directory; a run state without it (written before #659) accepts
-    nothing."""
-    try:
-        where, since, run_id = st.get("ci_results"), parse_iso(st["created_at"]), st.get("run_id")
-    except (KeyError, ValueError, TypeError):
-        where = None
-    if where and where == state_dir(cwd) and stored_ci_pass(where, cwd, sha, since, run_id):
+    stored beside the run state for this commit and the command it would run now, since this run began (stored_pass)
+    — Phase 4.5 ran that check on this commit already."""
+    if stored_pass(cwd, sha, st):
         return "pass"
     rc = local_ci(cwd, sha)
     if rc == 0:
@@ -2129,7 +2405,7 @@ def check_merge_queue(repo, branch):
                    "whether the default branch uses a merge queue")
     known = (data.get("data") or {}).get("repository") if isinstance(data, dict) else None
     if not isinstance(known, dict) or "mergeQueue" not in known:   # no answer is not "no queue" (#481 r7 #25)
-        raise Stop(f"could not tell whether {branch} uses a merge queue (GitHub gave no answer)")
+        raise Unread(f"could not tell whether {branch} uses a merge queue (GitHub gave no answer)")
     if known["mergeQueue"]:
         raise Stop(f"{branch} uses a merge queue; the close stage merges only directly — merge it through the queue by hand")
 
@@ -2342,12 +2618,88 @@ def rest_recheck(cwd, n, root, token, act="merge", doing="merging"):
     return fd
 
 
-def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False, accept=None, reaccept=None):
+def taken_over(st, cwd, n):
+    """The attempt of an issue that a rest run handed out for its open pull request (#940); None for any other issue. Stop
+    when the rest run cannot be read: whether there is such a pull request is then not known."""
+    if st.get("rest_root") in (None, "none"):
+        return None
+    word, rest = by_record(cwd, int(n), st["rest_root"])
+    if word == "unreadable":
+        raise Stop("the rest run of this issue cannot be read, so it is not known whether it was handed out for an open pull request")
+    flight = flight_of(rest, int(n))
+    return flight if flight.get("pr") else None
+
+
+def check_taken_over(st, cwd, repo, n, took, base, sha, comments):
+    """The rules by which next handed the open pull request out (lib/openpr.py), asked again when the stage begins and right
+    before the merge: it was opened before this run, so what a person did to it or said since counts from then on, not
+    from the start of the run."""
+    asked = st.get("pr_check") if isinstance(st.get("pr_check"), dict) else {}
+    if asked.get("status") == "ask":
+        raise Stop(f"PR #{took['pr']} was open before this run, and pr-check asks a person: {asked.get('reason')}")
+    me, default = session_login(), st["default"]
+    view = as_handed_out(repo, n, took, default, me, comments)
+    why = pr_check(cwd, default, view["title"], view["body"] or "")
+    if why:
+        raise Stop(f"PR #{took['pr']} was open before this run, and a person is asked first: {why}")
+    openpr.check_accounts(repo, took["pr"], git(cwd, "rev-list", f"{base}..{sha}").split(), me)
+
+
+def check_no_ci_failure(st, cwd, n, took, sha, comments, earlier, partial):
+    """Guardrail 2 for a pull request that was open before the run: a head commit that failed it before is not run again
+    (openpr.check_ci, #517). `earlier`: the result an earlier close stage of this run left, which this call removed."""
+    try:
+        openpr.check_ci(took["pr"], n, sha, comments, [state_dir(cwd), state_dir(st["rest_root"])], earlier)
+    except Unread:   # a read of GitHub that failed says nothing about the commit
+        raise
+    except Stop as why:
+        partial.update(rerun="person", ci_failed_commit=sha)
+        raise Stop(f"guardrail 2 (CI) — {why}")
+
+
+def refused_before(cwd, repo, default, sha, n, title, body):
+    """'' when nothing that can be seen now would make the close stage refuse to merge `sha`, a commit of an open pull
+    request, for issue n; otherwise the first reason (#940). rest-queue.py next asks before a verify is spent; `cwd` is a
+    repository that has the commit and origin's default branch. The checks are those of run_pr and pr-check. Unread when
+    git or GitHub gives no answer."""
+    try:
+        tip = default_tip(cwd, default)
+        base = git(cwd, "merge-base", tip, sha)
+        published = list(dict.fromkeys(releases_on_push(cwd, tip, default) + releases_on_push(cwd, sha, default)))
+        changed_ci = touches_ci(cwd, base, sha)
+        foreign, _, hits = not_named(cwd, tip, base, sha, n)
+        owners = codeowners(cwd, default)
+    except Stop as exc:
+        raise Unread(str(exc))
+    if published:
+        return f"a workflow publishes on push to {default} ({', '.join(published)}): merging is a release"
+    if changed_ci:
+        return f"it edits CI ({', '.join(changed_ci[:3])}): a person merges workflow changes"
+    if foreign:
+        return f"commit(s) {', '.join(foreign[:5])} do not name #{n}"
+    if hits:
+        return f"a close keyword next to an issue reference in commit(s) {', '.join(hits[:5])}"
+    if owners or asks(title, body):
+        return owners or asks(title, body)
+    try:
+        check_merge_queue(repo, default)
+    except Unread:
+        raise
+    except Stop as why:
+        return str(why)
+    return ""
+
+
+def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False, accept=None, reaccept=None, earlier=None):
     default = st["default"]
     prs = gh_json(["pr", "list", "--repo", repo, "--head", st["branch"], "--state", "open",
                    "--json", "number,headRefName,baseRefName,headRefOid,title,url,isCrossRepository"], "the open PRs")
     prs = [p for p in prs if p.get("headRefName") == st["branch"] and p.get("baseRefName") == default
            and p.get("isCrossRepository") is False]
+    took = taken_over(st, cwd, n)   # the open pull request this issue was handed out for (#940), or None
+    if took and (st["branch"] != took["branch"] or [p.get("number") for p in prs] != [took["pr"]]):
+        raise Stop(f"#{n} was handed out for the open PR #{took['pr']} from {took['branch']} into {default}, and that is not the one "
+                   f"open pull request there now ({', '.join('#' + str(p.get('number')) for p in prs) or 'none'}) — not merging another one")
     if len(prs) != 1:
         asked = st.get("pr_check") if isinstance(st.get("pr_check"), dict) else {}   # #484: why the run opened none
         why = f" — the run did not open it: pr-check asked first: {asked.get('reason')}" if not prs and asked.get("status") == "ask" else ""
@@ -2359,17 +2711,27 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False, a
         raise Stop(f"the PR head {sha[:7]} is not this run's commit {local[:7]} — not merging")
     base = pr_base(cwd, repo, default, sha)
     since = parse_iso(st["created_at"])
+    if took:
+        comments = issue_comments(repo, n)
+        check_taken_over(st, cwd, repo, n, took, base, sha, comments)
+        check_no_ci_failure(st, cwd, n, took, sha, comments, earlier, partial)
 
     rc, gate = judge_report(repo, n, sha, base, since)
     merge_gate(st, rc, gate, sha, accept)
 
     # Local CI decides; remote checks are waited for only in remote mode. With a local pass they are read once,
     # right before the merge, and reported (capability local-ci-gate: they do not block the merge decision).
+    def seen():   # what the earlier tries of guardrail 2 on this commit recorded (ci_step puts it there before it calls)
+        return [str(f.get("result")) for f in partial.get("ci_earlier_failures") or []]
+
     def ci_check():
         if ci_guardrail(cwd, sha, st) == "pass":
-            return "pass", "local CI passed"
-        return "remote", wait_for_checks(repo, pr["number"], expects_pr_checks(cwd, sha, default), remote_wait(cwd, timeout), grace)
-    local, ci = ci_step(cwd, n, st, sha, retry, partial, ci_check)
+            return "pass", "local CI passed", []
+        text, idle = wait_for_checks(repo, pr["number"], sha, expects_pr_checks(cwd, sha, default), remote_wait(cwd, timeout), grace, seen())
+        if idle:   # #888: GitHub says nothing about the commit
+            return "pass", local_instead(cwd, repo, sha, st, text, idle), idle
+        return "remote", text, []
+    local, ci, instead = ci_step(cwd, n, st, sha, retry, partial, ci_check)
 
     refs = gh_json(["pr", "view", str(pr["number"]), "--repo", repo, "--json", "closingIssuesReferences"],
                    "the PR's closing references").get("closingIssuesReferences") or []
@@ -2378,17 +2740,13 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False, a
                    + ", ".join(str(r.get("url", "?")) for r in refs))
     # The PR's commits, read from local git over the exact range (local HEAD == PR head was checked
     # above): `gh pr view --json commits` is capped and would leave later commits unscanned (r3 #2).
-    _, foreign, hits = scan_commits(cwd, base, sha, n)
+    foreign, known, hits = not_named(cwd, base, base, sha, n)
+    if known:
+        partial["commits_on_default"] = known
     if foreign:
         # Only this run's changes go into the squash, as on the direct-commit path (r5 #23)
-        landed = changed_paths(cwd, base, sha)
-        known = [c for c in foreign if adds_nothing(cwd, c, base, landed)]
-        foreign = [c for c in foreign if c not in known]
-        if known:
-            partial["commits_on_default"] = known
-        if foreign:
-            raise Stop(f"commit(s) {', '.join(foreign)} on the branch do not reference #{n} — they are not this run's; not merging"
-                       + (f" (not counted: {', '.join(known)}, whose changes are already on {default})" if known else ""))
+        raise Stop(f"commit(s) {', '.join(foreign)} on the branch do not reference #{n} — they are not this run's; not merging"
+                   + (f" (not counted: {', '.join(known)}, whose changes are already on {default})" if known else ""))
     if hits:
         raise Stop("guardrail 3 (auto-close trap) — close keyword next to an issue reference in commit(s): " + ", ".join(hits))
 
@@ -2398,7 +2756,9 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False, a
     if accept:   # the message says so for good: a person decided, and what was set aside for it (#641)
         partial["merged_by_decision"] = dict(accept)
         body = (f"Refs #{n}\n\nMerged by the maintainer's decision ({accept['decision']}) after the verify report "
-                f"{gate.get('verify_url')}. Rules set aside: {'; '.join(accept['set_aside']) or 'none'}.\n")
+                f"{gate.get('verify_url')}. Rules set aside: {'; '.join(accept['set_aside']) or 'none'}.\n"
+                + ("\nNo cross-model reviewer took part in that verify: its quota was used up.\n"
+                   if accept.get("without_cross_model") else ""))
     if trap_hits(subject + "\n" + body):
         raise Stop(f"guardrail 4 (squash message) — close keyword next to an issue reference: {subject[:120]}")
 
@@ -2411,10 +2771,22 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False, a
     check_others(me, since, comments, issue_meta(repo, n))
     if st.get("rest_root") not in (None, "none"):   # the Diagnosis can have changed during the wait as well (#673)
         check_premise(comments)
+    if took:
+        check_taken_over(st, cwd, repo, n, took, base, sha, comments)
+        check_no_ci_failure(st, cwd, n, took, sha, comments, None, partial)
     check_pr_people(repo, pr["number"], me)
-    remote = {}
+    remote, again_first = {}, ""
     if local == "pass":
-        failed, pending = remote_checks_once(repo, pr["number"])
+        failed, pending, changed, idle = remote_checks_once(repo, pr["number"], sha, seen())
+        again = [name for name, _, _, job in instead if job not in [i[3] for i in idle]]
+        if again and not changed:   # run again since: a job that needs one of them can still read as skipped, before its own new run is there
+            changed = "did not start then, and reads otherwise now: " + ", ".join(dict.fromkeys(again))
+        if instead and changed:   # #888: run again on GitHub while the local gate ran; the next run of the stage reads the result
+            partial["rerun"] = "anytime"
+            raise Stop(f"guardrail 2 (CI checks) — {ci}, but the remote checks have changed since ({changed}) — not merging")
+        if instead and idle:   # a rule of the branch can require them: said when GitHub refuses the merge
+            again_first = ("; this merge rests on the local CI gate: when the branch requires the checks that did not start, "
+                           f"{rerun_text(repo, idle)}, and run the close stage again when they have ended")
         remote = {"remote_ci_failed": "not readable" if failed is None else failed,
                   "remote_ci_pending": [] if pending is None else pending}
     if accept:   # the person's word, read again: the same comment, as it was
@@ -2447,7 +2819,7 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False, a
         if after != "MERGED":
             partial["merge_attempted"] = "refused" if after == "OPEN" else True
             raise Stop(f"merge — gh pr merge failed (PR #{pr['number']} reads {after}): {err.strip()[:300]}"
-                       + ("" if after == "OPEN" else " — it may have merged; check the PR"))
+                       + (again_first if after == "OPEN" else " — it may have merged; check the PR"))
     view, merge_sha = {}, ""
     for attempt in range(4):
         try:
@@ -2465,7 +2837,7 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False, a
             partial["merge_attempted"] = "refused"
             rc2, _, err2 = run_cmd([GH, "pr", "merge", str(pr["number"]), "--repo", repo, "--disable-auto"])
             note = "auto-merge disabled" if rc2 == 0 else f"could not disable auto-merge: {err2.strip()[:120]}"
-            raise Stop(f"merge — PR #{pr['number']} is still OPEN after gh pr merge ({note}); not closing — check the PR")
+            raise Stop(f"merge — PR #{pr['number']} is still OPEN after gh pr merge ({note}); not closing — check the PR{again_first}")
         raise Stop(f"merge — gh pr merge succeeded but PR #{pr['number']} reads {state} without a merge commit; "
                    "it may have merged — check the PR before running /idd-close")
     run_cmd([GIT, "-C", cwd, "fetch", "-q", "origin"])
@@ -2685,7 +3057,7 @@ def run_locked(a, timeout, grace):
     token = a.get("--rest-token")
     lock_root = lock_root_of(cwd, int(n))   # a rest run: every write under its lock
     held = rest_lock(lock_root) if lock_root else contextlib.nullcontext()
-    earlier = None
+    earlier = found_here = None
     try:
         with held:
             why = displaced_in(cwd, int(n), token)
@@ -2696,6 +3068,7 @@ def run_locked(a, timeout, grace):
                 # happened (settled by GitHub, of any run of the issue), or anything else (removed when the one rule of
                 # removal allows it: a result that may record a merge is never removed unsettled).
                 was = result_kind(cwd, n)
+                found_here = was[1]
                 earlier = earlier_push(cwd, n, rec, was[1]) or earlier_merge(cwd, n, repo, (rec or {}).get("run_id"))
                 if earlier is None or earlier[0] == "settled":
                     changed = False
@@ -2747,7 +3120,8 @@ def run_locked(a, timeout, grace):
         print(json.dumps({"status": "merge-unconfirmed", "reason": result,
                           "interaction": (rec or {}).get("interaction", "unknown")}, ensure_ascii=False))
         return 3
-    st, partial = {}, {}
+    # the failed commit an earlier call named stays in every result after it, whatever this call stops on (#940)
+    st, partial = {}, {k: v for k, v in (found_here if isinstance(found_here, dict) else {}).items() if k == "ci_failed_commit"}
     try:
         st = load_state(cwd, repo, n)
         partial["run_id"] = st.get("run_id")   # in the result written before the merge call, so that a run started again finds it
@@ -2797,7 +3171,7 @@ def run_locked(a, timeout, grace):
         accept = accept_request(cwd, n, st, a, comments) if "--accept-report" in a else None
         if st.get("path") == "PR":
             result = run_pr(st, cwd, repo, n, timeout, grace, partial, guard, retry="--retry" in a, accept=accept,
-                            reaccept=lambda now_comments: accept_request(cwd, n, st, a, now_comments))
+                            reaccept=lambda now_comments: accept_request(cwd, n, st, a, now_comments), earlier=found_here)
         elif st.get("path") == "direct-commit":
             result = run_direct(st, cwd, repo, n, partial, guard, retry="--retry" in a)
         else:
@@ -3309,14 +3683,16 @@ def cmd_delete_branch(argv):
     known = dict(out, **{side: "deleted" for side in done})   # what the record says when the next deletion starts
 
     def record(cleanup):
-        """Write `cleanup` as branch_cleanup, only into this run's merged result record."""
-        with open(result_path(cwd, n), encoding="utf-8") as fh:
-            current = json.load(fh)
-        if not isinstance(current, dict) or current.get("status") != "merged" \
-                or (current.get("pr"), current.get("verified_sha"), current.get("run_id")) != (pr, sha, run_id):
-            raise Stop("the result record changed while the branches were handled")
-        current["branch_cleanup"] = cleanup
-        write_result_atomic(cwd, n, current)
+        """Write `cleanup` as branch_cleanup, only into this run's merged result record. It is read again and written
+        under the lock of the issue, as every other write of a result, so that none written meanwhile is lost (#761)."""
+        with state_lock(cwd, n):
+            with open(result_path(cwd, n), encoding="utf-8") as fh:
+                current = json.load(fh)
+            if not isinstance(current, dict) or current.get("status") != "merged" \
+                    or (current.get("pr"), current.get("verified_sha"), current.get("run_id")) != (pr, sha, run_id):
+                raise Stop("the result record changed while the branches were handled")
+            current["branch_cleanup"] = cleanup
+            write_result_atomic(cwd, n, current)
 
     def mark(side):
         pending = dict(known, **{side: "deleting"})
@@ -3382,8 +3758,8 @@ MENTION_RE = re.compile(r"(?<![A-Za-z0-9])@[A-Za-z0-9][A-Za-z0-9-]*|&#0*64;|&#[x
 BRANCH_RE = re.compile(r"^[A-Za-z0-9._/][A-Za-z0-9._/-]*$")
 
 
-def pr_check(cwd, default, title, body):
-    """The reason the run must ask before opening the pull request, or None."""
+def asks(title, body):
+    """The reason in the text of a pull request for which the run must ask first, or None."""
     if not title.strip():
         return "the title is empty — the run did not set the pull request's title"
     text = title + "\n" + body
@@ -3393,21 +3769,34 @@ def pr_check(cwd, default, title, body):
     hits = trap_hits(text)
     if hits:
         return "a close keyword next to an issue reference in the title or the body: " + ", ".join(h[:40] for h in hits[:3])
+    return None
+
+
+def codeowners(cwd, default):
+    """The reason to ask when the default branch has a CODEOWNERS file, or None; Unread when that cannot be told."""
     ref = f"refs/remotes/origin/{default}"
     # Read the default branch as the remote has it now: a CODEOWNERS file added during the run counts (verify r8 #7).
     rc, out, err = run_cmd([GIT, "-C", cwd, "fetch", "-q", "origin", f"+refs/heads/{default}:{ref}"])
     if rc != 0:
-        return f"could not fetch origin/{default} — cannot tell whether a CODEOWNERS file exists"
+        raise Unread(f"could not fetch origin/{default} — cannot tell whether a CODEOWNERS file exists")
     rc, out, err = run_cmd([GIT, "-C", cwd, "rev-parse", "--verify", "--quiet", ref + "^{commit}"])
     if rc != 0:
-        return f"could not read origin/{default} in the local clone — cannot tell whether a CODEOWNERS file exists"
+        raise Unread(f"could not read origin/{default} in the local clone — cannot tell whether a CODEOWNERS file exists")
     rc, out, err = run_cmd([GIT, "-C", cwd, "ls-tree", "-z", "--name-only", ref, "--"] + list(CODEOWNERS_PATHS))
     if rc != 0:
-        return f"could not list origin/{default} — cannot tell whether a CODEOWNERS file exists"
+        raise Unread(f"could not list origin/{default} — cannot tell whether a CODEOWNERS file exists")
     found = [path for path in out.split("\0") if path]
     if found:
         return f"the default branch has {found[0]}: opening the pull request would request a review from a person"
     return None
+
+
+def pr_check(cwd, default, title, body):
+    """The reason the run must ask before opening the pull request, or None."""
+    try:
+        return asks(title, body) or codeowners(cwd, default)
+    except Unread as why:
+        return str(why)
 
 
 def note_pr_check(a, answer):

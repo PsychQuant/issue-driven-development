@@ -39,14 +39,14 @@ Markdown 兩個表：
 
 | Agent | N | Avg round trips | Avg blocking | Merge rate |
 | codex-xhigh | 8 | 1.00 | 0.20 | 87% |
-| claude-opus-4.7 | 4 | 2.50 | 1.50 | 100% |
+| claude-<model> | 4 | 2.50 | 1.50 | 100% |
 
 ## By (agent × complexity × scope) — for recommendation engine
 
 | Agent | Complexity | Scope | N | Avg RT | Avg blocking | Merge% |
 | codex-xhigh | Simple | small | 5 | 1.00 | 0.00 | 100% |
 | codex-xhigh | Simple | medium | 3 | 1.33 | 0.33 | 67% |
-| claude-opus-4.7 | Plan | large | 4 | 2.50 | 1.50 | 100% |
+| claude-<model> | Plan | large | 4 | 2.50 | 1.50 | 100% |
 ```
 
 ## 解讀

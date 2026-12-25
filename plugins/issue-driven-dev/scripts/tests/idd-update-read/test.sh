@@ -34,7 +34,7 @@ refute_grep "Step 1 does not read body and comments as one JSON value" "gh issue
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/idd-update-read-XXXXXX") || exit 1
 trap 'rm -rf "$TMP"' EXIT
 mkdir -p "$TMP/bin" "$TMP/root/scripts/lib" "$TMP/home"
-cp "$PLUGIN/scripts/lib/"*.py "$TMP/root/scripts/lib/"
+cp "$PLUGIN/scripts/lib/"*.py "$TMP/root/scripts/lib/"; cp "$PLUGIN/scripts/lib/actionability.sh" "$TMP/root/scripts/lib/"
 cp "$PLUGIN/scripts/target-place.py" "$TMP/root/scripts/"   # Step 5 asks it whether the user may write (#364)
 # The issue as GitHub's REST API returns it: a body of several lines, then two comments, one with a U+0001 in it.
 python3 - "$TMP" <<'PY'

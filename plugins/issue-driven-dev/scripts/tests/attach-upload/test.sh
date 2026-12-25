@@ -15,14 +15,15 @@
 #
 # spec-example: idd-issue-multi-finding-source / attachments by target and attachment count
 # spec-example: issue-attachments / what attach-upload.py does with the files
+# spec-example: issue-attachments / when a file is kept on this machine
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPT="$HERE/../../attach-upload.py"
 . "$HERE/../../lib/assert-helpers.sh"
+. "$HERE/../../lib/git-fixture-helpers.sh"
+git_fixture_setup
 
-ROOT="$(mktemp -d "${TMPDIR:-/tmp}/attach-upload-XXXXXX")" || exit 1
-ROOT="$(cd "$ROOT" && pwd -P)"
-trap 'rm -rf "$ROOT"' EXIT
+ROOT="$(git_fixture_mktemp)" || exit 1
 mkdir -p "$ROOT/path"
 cat > "$ROOT/gh.stub" <<'GHSTUB'
 #!/usr/bin/env bash
@@ -83,7 +84,10 @@ fresh() { # a new state directory and log
   unset GH_CREATE_RC GH_UPLOAD_RC GH_PATCH_RC GH_PRIVATE GH_LIST_RC GH_RACE GH_LOGIN GH_GONE
   OUT="$GH_STATE/out"; ERR="$GH_STATE/err"
 }
-run() { python3 -I "$SCRIPT" "$@" > "$OUT" 2> "$ERR"; RC=$?; }
+# from a clone of o/r, unless --cwd says otherwise: that is where the setting attachments_mode comes from (#420)
+CLONE="$(git_fixture_mktemp)" || exit 1
+git_fixture_init "$CLONE" -b main; git -C "$CLONE" remote add origin https://github.com/o/r.git || exit 1
+run() { (cd "$CLONE" && python3 -I "$SCRIPT" "$@") > "$OUT" 2> "$ERR"; RC=$?; }
 release_calls() { grep -cE '^release |/releases' "$GH_LOG" || true; }
 patched_body() { jq -r '.body' "$GH_STATE/patch.json" 2>/dev/null; }
 TAB="$(printf '\t')"
@@ -330,5 +334,151 @@ assert_exit "g6 an unknown --public-policy: exit 2" 2 "$RC"
 fresh; run --repo o/r --issue 7 --scrub-level warn --release "bad name" --file "$SRC/shot one.png"
 assert_exit "g7 a release name with a space: exit 2" 2 "$RC"
 assert_eq   "g8 ...gh is not called" "" "$(cat "$GH_LOG")"
+
+echo "── (l) kept on this machine, not uploaded (#420) ──"
+work() { # [configuration] -> R, a clone of o/r with that IDD configuration
+  R="$(git_fixture_mktemp)" || exit 1
+  git_fixture_init "$R" -b main
+  git -C "$R" remote add origin https://github.com/o/r.git || exit 1
+  if [ -n "${1:-}" ]; then mkdir -p "$R/.claude/.idd"; printf '%s\n' "$1" > "$R/.claude/.idd/local.json"; fi
+}
+LOCAL_CFG='{"github_repo": "o/r", "attachments_mode": "local"}'
+D=.claude/.idd/attachments/issue-7
+kept() { ls "$R/$D" 2>/dev/null | grep -v '^_manifest' | tr '\n' ' '; }
+ROW1="| \`issue_7_shot.png\` | \`$D/issue_7_shot.png\` | \`$(shasum -a 256 "$SRC/shot one.png" | cut -d' ' -f1)\` |"
+
+work "$LOCAL_CFG"; fresh; : > "$GH_STATE/release"; export GH_PRIVATE=true
+run --repo o/r --issue 7 --scrub-level warn --public-policy upload --create-release yes --cwd "$R" --file "$SRC/shot one.png" --desc shot
+assert_exit "l1 attachments_mode local: exit 0" 0 "$RC"
+assert_eq   "l2 ...no release call, whatever the flags for an upload say" "0" "$(release_calls)"
+assert_eq   "l3 ...the file is in the folder of the issue" "second" "$(cat "$R/$D/issue_7_shot.png" 2>/dev/null)"
+assert_eq   "l4 ...stdout names it, its path, size and SHA-256" "local${TAB}issue_7_shot.png${TAB}$D/issue_7_shot.png${TAB}7${TAB}$(shasum -a 256 "$SRC/shot one.png" | cut -d' ' -f1)" "$(cat "$OUT")"
+assert_grep "l5 ...the issue body gains the table under its fixed heading" "### Local attachments（僅存本機的附件）" "$(patched_body)"
+assert_grep "l6 ...with name, repository path and SHA-256" "$ROW1" "$(patched_body)"
+assert_grep "l7 ...and keeps what it had" "second paragraph" "$(patched_body)"
+refute_grep "l8 ...no path of this machine" "$R" "$(patched_body)"
+refute_grep "l8b ...nor the file's own name" "shot one" "$(patched_body)"
+git -C "$R" add -A || exit 1
+assert_eq   "l9 what git would commit: the manifest and .gitignore, not the file" ".claude/.idd/attachments/issue-7/_manifest.json .claude/.idd/local.json .gitignore " "$(git -C "$R" diff --cached --name-only | tr '\n' ' ')"
+# the same call again, then a second file; a row that another machine wrote stays
+OTHER="| \`issue_7_far.pdf\` | \`$D/issue_7_far.pdf\` | \`$(printf 'f%.0s' $(seq 64))\` |"
+patched_body | awk -v o="$OTHER" '{ print } /^\|---\|---\|---\|$/ { print o }' > "$GH_STATE/b2"; cp "$GH_STATE/b2" "$GH_STATE/body"
+run --repo o/r --issue 7 --scrub-level warn --cwd "$R" --file "$SRC/shot one.png" --desc shot --file "$SRC/年會議程.pdf" --desc shot
+assert_exit "l10 again, with a second file: exit 0" 0 "$RC"
+assert_eq   "l11 ...the first one is not copied twice" "issue_7_shot.pdf issue_7_shot.png " "$(kept)"
+assert_eq   "l12 ...one table with a row for each, the row of the other machine included" "1 3" "$(patched_body | grep -c '^### Local attachments') $(patched_body | grep -c '^| `issue_7_')"
+printf 'other bytes\n' > "$SRC/other.png"
+run --repo o/r --issue 7 --scrub-level warn --cwd "$R" --file "$SRC/other.png" --desc shot
+assert_eq   "l13 another file under a name that is taken gets another name" "local${TAB}issue_7_shot_001.png" "$(cut -f1,2 "$OUT")"
+assert_eq   "l13b ...and the first one is as it was" "second" "$(cat "$R/$D/issue_7_shot.png")"
+
+# the table for a comment; one run that is not to upload, with a configuration that says nothing
+work '{"github_repo": "o/r"}'; fresh; : > "$GH_STATE/release"
+run --repo O/R --issue 7 --scrub-level light --no-upload yes --cwd "$R" --record-file "$GH_STATE/block.md" --file "$SRC/shot one.png" --desc shot
+assert_eq   "l14 --no-upload yes with a record file: kept, gh is not called" "0|issue_7_shot.png |" "$RC|$(kept)|$(cat "$GH_LOG")"
+assert_grep "l15 ...the table is in the record file" "$ROW1" "$(cat "$GH_STATE/block.md")"
+fresh; : > "$GH_STATE/release"; run --repo o/r --issue 7 --scrub-level light --no-upload no --cwd "$R" --file "$SRC/shot one.png" --desc shot
+assert_grep "l16 --no-upload no, and nothing configured: uploaded as before" "uploaded${TAB}issue_7_shot.png" "$(cat "$OUT")"
+
+# --check
+work "$LOCAL_CFG"; fresh; export GH_PRIVATE=false
+run --check --repo o/r --issue 7 --scrub-level warn --public-policy skip --cwd "$R" --file "$SRC/shot one.png"
+assert_eq   "l17 --check: local, and there is nothing to ask on a public repository" "0|plan${TAB}local${TAB}|" "$RC|$(cat "$OUT")|$(cat "$GH_LOG")"
+assert_eq   "l18 ...and nothing is written" ".git .claude" "$(cd "$R" && ls -A | sort -r | tr '\n' ' ' | sed 's/ $//')"
+
+# neither uploaded nor kept: the folder belongs to another repository, or there is no write access
+for how in other none enforce; do
+  repo=o/r; lvl=warn; why="another repository"
+  case "$how" in other) work "$LOCAL_CFG"; repo=o/elsewhere ;; none) R="$(git_fixture_mktemp)" || exit 1 ;; enforce) work "$LOCAL_CFG"; lvl=enforce; why="no write access" ;; esac
+  fresh; : > "$GH_STATE/release"; before="$(cd "$R" && find . -path ./.git -prune -o -print | sort)"
+  run --repo "$repo" --issue 7 --scrub-level "$lvl" --no-upload yes --public-policy upload --cwd "$R" --file "$SRC/shot one.png" --desc shot
+  assert_eq "l19 [$how] listed as not uploaded, no release call" "0|not-uploaded${TAB}issue_7_shot.png|0" "$RC|$(cut -f1,2 "$OUT")|$(release_calls)"
+  assert_eq "l20 [$how] ...nothing is copied into the folder" "$before" "$(cd "$R" && find . -path ./.git -prune -o -print | sort)"
+  assert_grep "l21 [$how] ...the body says why" "$why" "$(patched_body)"
+  assert_grep "l22 [$how] ...and stderr where the file is" "$SRC/shot one.png" "$(cat "$ERR")"
+done
+work "$LOCAL_CFG"; fresh; run --check --repo o/elsewhere --issue 7 --scrub-level warn --cwd "$R" --file "$SRC/shot one.png"
+assert_eq   "l23 --check says so before" "0|plan${TAB}not-uploaded${TAB}other-repo" "$RC|$(cat "$OUT")"
+
+# it cannot be told whether the files may be uploaded: stop
+for cfg in '{"github_repo": "o/r", "attachments_mode": "lokal"}' '{"github_repo": "o/r", "attachments_mode": null}' '{"github_repo": "o/r", "attachments_mode": ["local"]}' '{"github_repo": "o/r",'; do
+  work "$cfg"; fresh; : > "$GH_STATE/release"; run --repo o/r --issue 7 --scrub-level warn --cwd "$R" --file "$SRC/shot one.png" --desc shot
+  assert_eq "l24 configuration [$cfg]: exit 2, gh is not called" "2|" "$RC|$(cat "$GH_LOG")"
+done
+work; mkdir -p "$R/.claude"; printf -- '---\ngithub_repo: "o/r"\nattachments_mode: "local"\n---\n' > "$R/.claude/issue-driven-dev.local.md"
+fresh; : > "$GH_STATE/release"; run --repo o/r --issue 7 --scrub-level warn --cwd "$R" --file "$SRC/shot one.png" --desc shot
+assert_eq "l24b a mode in the legacy .md, which is not read: exit 2, gh is not called" "2|" "$RC|$(cat "$GH_LOG")"
+work; for v in '' '<yes|no>' true; do
+  fresh; : > "$GH_STATE/release"; run --repo o/r --issue 7 --scrub-level warn --no-upload "$v" --cwd "$R" --file "$SRC/shot one.png"
+  assert_eq "l25 --no-upload [$v] is not read as no: exit 2, gh is not called" "2|" "$RC|$(cat "$GH_LOG")"
+done
+# the candidate that is the repository of the issue decides for it
+work '{"github_repo": "o/r", "attachments_mode": "local", "candidates": [{"label": "a", "github_repo": "o/open", "attachments_mode": "release"}, {"label": "b", "github_repo": "o/quiet"}]}'
+fresh; : > "$GH_STATE/release"; run --check --repo o/open --issue 7 --scrub-level warn --cwd "$R" --file "$SRC/shot one.png"
+assert_eq   "l26 a candidate with a mode of its own" "plan${TAB}upload${TAB}" "$(cat "$OUT")"
+fresh; : > "$GH_STATE/release"; run --check --repo o/quiet --issue 7 --scrub-level warn --cwd "$R" --file "$SRC/shot one.png"
+assert_eq   "l27 ...one without inherits" "plan${TAB}not-uploaded${TAB}other-repo" "$(cat "$OUT")"
+
+# the table could not be written: a failure, and the same call again adds no second copy
+work "$LOCAL_CFG"; fresh; export GH_PATCH_RC=1; run --repo o/r --issue 7 --scrub-level warn --cwd "$R" --file "$SRC/shot one.png" --desc shot
+assert_exit "l28 the body edit is refused: exit 1" 1 "$RC"
+assert_grep "l29 ...stderr says that nothing on the issue names the files" "could not be written" "$(cat "$ERR")"
+unset GH_PATCH_RC; run --repo o/r --issue 7 --scrub-level warn --cwd "$R" --file "$SRC/shot one.png" --desc shot
+assert_eq   "l30 ...again: one copy, one entry" "0|issue_7_shot.png |1" "$RC|$(kept)|$(jq '.files | length' "$R/$D/_manifest.json")"
+# git would not ignore the copy: nothing is copied and nothing is uploaded
+work "$LOCAL_CFG"; printf '# >>> idd: attachments kept on this machine only (#420) >>>\n' > "$R/.gitignore"
+fresh; : > "$GH_STATE/release"; run --repo o/r --issue 7 --scrub-level warn --cwd "$R" --file "$SRC/shot one.png" --desc shot
+assert_eq   "l31 .gitignore cannot be written: exit 1, nothing copied, gh is not called" "1||" "$RC|$(kept)|$(cat "$GH_LOG")"
+
+echo "── (m) where the setting is, and whether it can be told (#420) ──"
+# spec-example: issue-attachments / whose setting it is
+SHOT="$SRC/shot one.png"
+two() { run --check "$@" --file "$SHOT"; CHECKED="$RC|$(cat "$OUT")"; run "$@" --file "$SHOT" --desc shot; }
+for how in "no clone" "another repository" "another repository, another mode"; do
+  case "$how" in "no clone") R="$(git_fixture_mktemp)" || exit 1 ;; "another repository") work '{"github_repo": "o/r"}' ;; *) work '{"github_repo": "o/r", "attachments_mode": "release"}' ;; esac
+  fresh; : > "$GH_STATE/release"; export GH_PRIVATE=true
+  two --repo o/elsewhere --issue 7 --scrub-level warn --public-policy skip --cwd "$R"
+  assert_eq "m1 [$how] nothing here names the repository: --check asks" "0|plan${TAB}ask${TAB}mode-unknown" "$CHECKED"
+  assert_eq "m2 [$how] ...without an answer nothing is uploaded, the list says why" "0|not-uploaded${TAB}issue_7_shot.png|1|" "$RC|$(cut -f1,2 "$OUT")|$(patched_body | grep -c 'not known whether')|$(grep -c 'release upload' "$GH_LOG" | grep -v '^0$')"
+  run --repo o/elsewhere --issue 7 --scrub-level warn --public-policy upload --cwd "$R" --file "$SHOT" --desc shot
+  assert_eq "m3 [$how] ...the person said upload: uploaded" "0|uploaded${TAB}issue_7_shot.png" "$RC|$(cut -f1,2 "$OUT")"
+done
+fresh; export GH_PRIVATE=false; run --check --repo o/elsewhere --issue 7 --scrub-level warn --public-policy skip --cwd "$R" --file "$SHOT"
+assert_eq "m4 on a public repository both reasons are in the one question" "plan${TAB}ask${TAB}mode-unknown,public-repo" "$(cat "$OUT")"
+named() { # what, configuration
+  work "$2"; fresh; : > "$GH_STATE/release"; export GH_PRIVATE=true
+  run --check --repo o/elsewhere --issue 7 --scrub-level warn --public-policy skip --cwd "$R" --file "$SHOT"; assert_eq "m5 $1: its setting counts, no question" "0|plan${TAB}upload${TAB}" "$RC|$(cat "$OUT")"; }
+named "a candidate" '{"github_repo": "o/r", "candidates": [{"label": "a", "github_repo": "O/Elsewhere"}]}'
+named "a repository of a group" '{"github_repo": "o/r", "groups": [{"label": "g", "repos": [{"github_repo": "o/elsewhere", "role": "primary"}]}]}'
+named "the upstream it tracks" '{"github_repo": "o/r", "tracking_upstream": "o/elsewhere"}'
+work '{"github_repo": "o/tracker"}'; fresh; : > "$GH_STATE/release"; export GH_PRIVATE=true
+run --check --repo o/r --issue 7 --scrub-level warn --public-policy skip --cwd "$R" --file "$SHOT"
+assert_eq "m6 the clone of the repository, configured for another one: its setting counts" "0|plan${TAB}upload${TAB}" "$RC|$(cat "$OUT")"
+
+# spec-example: issue-attachments / a mode that would not be read
+stops() { # what, words on stderr
+  run --repo o/r --issue 7 --scrub-level warn --cwd "$R" --file "$SHOT" --desc shot
+  assert_eq "m7 $1: exit 2, gh is not called" "2|" "$RC|$(cat "$GH_LOG")"; assert_grep "m8 ...it names $2" "$2" "$(cat "$ERR")"; }
+OLDJ=.claude/issue-driven-dev.local.json; OLDM=.claude/issue-driven-dev.local.md
+again() { work "${1:-}"; fresh; : > "$GH_STATE/release"; }
+again '{"github_repo": "o/r"}'; printf '{"attachments_mode": "local"}\n' > "$R/$OLDJ"; stops "a mode in the older JSON, below local.json" "$OLDJ"
+again '{"github_repo": "o/r"}'; printf -- '---\nattachments_mode: local\n---\n' > "$R/$OLDM"; stops "a mode in the legacy .md, below local.json" "$OLDM"
+again; mkdir -p "$R/.claude"; printf '{"github_repo": "o/r"}\n' > "$R/$OLDJ"; printf -- '---\nattachments_mode: local\n---\n' > "$R/$OLDM"; stops "a mode in the legacy .md, below the older JSON" "$OLDM"
+again '{"github_repo": "o/r"}'; mkdir -p "$R/pkg/.claude"; printf -- '---\nattachments_mode: local\n---\n' > "$R/pkg/$OLDM"; R="$R/pkg"; stops "a mode in a .md that is nearer than the JSON" "$OLDM"
+again '{"github_repo": "o/r"}'; mkdir -p "$R/$OLDJ"; stops "an older file that cannot be read" "$OLDJ"
+for key in attachment_mode attachments-mode attachmentsMode Attachments_Mode attachements_mode no_upload; do
+  again "{\"github_repo\": \"o/r\", \"$key\": \"local\"}"; stops "the key $key" "$key"
+done
+again '{"github_repo": "o/r", "candidates": [{"github_repo": "o/r", "attachment_mode": "local"}]}'; stops "a misspelt key in a candidate" attachment_mode
+again '{"github_repo": "o/r", "groups": [{"attachments_mode": "local", "repos": []}]}'; stops "the key in a group, where nothing reads it" attachments_mode
+again '{"github_repo": "o/r", "attachments_mode": "release", "attachments_release": "files"}'; printf '{"attachments_mode": "local"}\n' > "$R/$OLDJ"
+run --repo o/r --issue 7 --scrub-level warn --cwd "$R" --file "$SHOT" --desc shot
+assert_eq "m9 local.json names a mode itself: the first file that does decides" "0|uploaded" "$RC|$(cut -f1 "$OUT")"
+# what the lookup says about a configuration it does not use reaches the caller
+R="$(git_fixture_mktemp)" || exit 1; mkdir -p "$R/.claude/.idd"; printf '%s\n' "$LOCAL_CFG" > "$R/.claude/.idd/local.json"
+git_fixture_init "$R/in" -b main; git -C "$R/in" remote add origin https://github.com/o/r.git || exit 1
+fresh; : > "$GH_STATE/release"; run --repo o/r --issue 7 --scrub-level warn --cwd "$R/in" --file "$SHOT" --desc shot
+assert_eq "m10 a configuration above the repository is not used" "0|uploaded" "$RC|$(cut -f1 "$OUT")"
+assert_grep "m11 ...and stderr says so" "is not used" "$(cat "$ERR")"
 
 print_summary "attach-upload"

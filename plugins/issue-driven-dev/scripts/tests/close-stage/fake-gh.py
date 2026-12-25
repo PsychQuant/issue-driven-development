@@ -29,6 +29,12 @@ Files read (all optional unless the call needs them):
   checks-<k>.json       `gh pr checks` answers in order (k = 1, 2, ...); the last repeats.
                         A missing checks-1.json means "no checks reported".
   checks.rc             exit code for gh pr checks (0 or 8)
+  job-<id>.json         `gh api repos/o/r/actions/jobs/<id>`, and annotations-<id>.json the annotations of its check run
+                        (#888), and run-<id>.json `gh api repos/o/r/actions/runs/<id>`; without the file gh fails with a 404
+  earlier-runs.json     check runs of the head that `gh pr checks` no longer shows (#888). `gh api …/commits/<sha>/check-runs`
+                        answers with those of the last `gh pr checks` answer that link to a job, and, only when it asks for
+                        filter=all, with these too; two on a page. check-runs.py changes the pages (python on `pages`);
+                        check-runs.rc fails after the first page
   refs.json             closingIssuesReferences
   commits.json          commits
   merge.rc              exit code of gh pr merge (default 0)
@@ -40,6 +46,9 @@ Files read (all optional unless the call needs them):
   earlier-pr.json       `gh pr view --json state,mergeCommit,mergedAt,headRefOid`, the read of a merge an earlier close
                         stage of the same run may have made (default: OPEN); earlier-pr.rc its exit code (default 0);
                         earlier-pr-<k>.json answers that read in order, the last repeating
+  pr-rest.json          fields that replace those of `gh api repos/o/r/pulls/9`, the open pull request a rest run took over
+                        (#940; default: the entry of prs.json, by me, no reviewer, label or assignee)
+  pr-accounts.json      its commits, as the jq of openpr.check_accounts gives them (default: none)
   issue-state           `gh issue view --json state` (default CLOSED)
   issue-body            `gh issue view --json body` (default empty)
   protected             `protected` of the default branch (default false); rules.json, protection.json: the rules and
@@ -105,6 +114,17 @@ import re
 if argv[0] == "api" and re.match(r"^repos/[^/]+/[^/]+/issues/\d+$", argv[1]):
     print(json.dumps({"state": "open", "title": "t", "labels": [], "body": read("issue-body", ""),
                       "body_html": read("issue-body.html", "")})); sys.exit(0)
+if argv[0] == "api" and re.match(r"^repos/o/r/pulls/9/commits", argv[1]):
+    print(read("pr-accounts.json", "[]")); sys.exit(0)
+if argv[:2] == ["api", "repos/o/r/pulls/9"]:
+    p = next(iter(json.loads(read("prs.json", "[]"))), {})
+    full = {"full_name": "o/r"}
+    view = {"number": 9, "state": "open" if p else "closed", "title": p.get("title", ""), "body": "Refs #7", "html_url": p.get("url", ""), "draft": False,
+            "user": {"login": "me"}, "head": {"ref": p.get("headRefName", ""), "sha": p.get("headRefOid", ""), "repo": full},
+            "base": {"ref": p.get("baseRefName", ""), "sha": "", "repo": full},
+            "requested_reviewers": [], "requested_teams": [], "labels": [], "assignees": []}
+    view.update(json.loads(read("pr-rest.json", "{}")))
+    print(json.dumps(view)); sys.exit(0)
 if argv[0] == "api" and argv[1].endswith("/comments"):
     jq = argv[argv.index("--jq") + 1]
     out = subprocess.run(["jq", "-c", jq], input=read("comments.json", "[]"), capture_output=True, text=True)
@@ -135,6 +155,34 @@ if argv[0] == "api" and "/rules/branches/" in argv[1]:   # like gh: the first pa
         sys.stdout.write(out.stdout)
         if out.returncode:
             sys.stderr.write(out.stderr); sys.exit(1)
+    sys.exit(0)
+job = re.match(r"^repos/o/r/(?:actions/(job|run)s/(\d+)$|check-runs/(\d+)/annotations\?per_page=100$)", argv[1]) if argv[0] == "api" else None
+if job:
+    text = read(f"{job.group(1)}-{job.group(2)}.json" if job.group(1) else f"annotations-{job.group(3)}.json")
+    if text is None:
+        sys.stderr.write("gh: Not Found (HTTP 404)\n"); sys.exit(1)
+    if "--jq" not in argv:
+        print(text); sys.exit(0)
+    out = subprocess.run(["jq", "-c", argv[argv.index("--jq") + 1]], input=text, capture_output=True, text=True)
+    sys.stdout.write(out.stdout); sys.exit(1 if out.returncode else 0)
+listed = re.match(r"^repos/o/r/commits/([0-9a-f]{40})/check-runs\?(.*)$", argv[1]) if argv[0] == "api" else None
+if listed:
+    k = int(read("checks.count", "1"))
+    while k > 1 and read(f"checks-{k}.json") is None:
+        k -= 1
+    ends = {"pass": "success", "fail": "failure", "cancel": "cancelled", "skipping": "skipped"}
+    runs = [{"id": int(c["link"].rsplit("/", 1)[1]), "name": c["name"], "head_sha": listed.group(1),
+             "status": "completed" if c["bucket"] in ends else "in_progress", "conclusion": ends.get(c["bucket"]), "details_url": c["link"]}
+            for c in json.loads(read(f"checks-{k}.json", "[]")) if "/job/" in (c.get("link") or "")]
+    if "filter=all" in listed.group(2).split("&"):
+        runs += json.loads(read("earlier-runs.json", "[]"))
+    pages = [{"total_count": len(runs), "check_runs": runs[i:i + 2]} for i in range(0, len(runs), 2)] or [{"total_count": 0, "check_runs": []}]
+    exec(read("check-runs.py", "pass"))
+    for page in pages if "--paginate" in argv else pages[:1]:
+        out = subprocess.run(["jq", "-c", argv[argv.index("--jq") + 1]], input=json.dumps(page), capture_output=True, text=True)
+        sys.stdout.write(out.stdout)
+        if out.returncode or read("check-runs.rc"):
+            sys.stderr.write("gh: Server Error (HTTP 502)\n"); sys.exit(1)
     sys.exit(0)
 if argv[0] == "api" and argv[1].endswith("/protection"):
     if read("protection.json") is None and read("protection.err") is None:

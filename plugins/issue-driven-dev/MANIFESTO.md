@@ -144,7 +144,7 @@ Foresay 的「Read-Only for Humans」在 IDD 落成一條具體的 cross-skill �
 
 - **Scope**：限**決策 / 澄清點**，不含純資訊提示、進度回報、status 輸出（那些不是決策，不 render 選項）。
 - **Unattended**：unattended 模式（無人在場，如 `/idd-all #N --pr`、`/loop`；經 `UNATTENDED MODE` directive 通知 sub-skill）下不 block —— 套用該 skill 既有的 unattended 慣例：取**安全的 non-blocking 預設**（無人可挑時最保守、能繼續的選項，**未必**等於給人看的推薦項）並寫 audit trail。例：Layer V unattended 取 `proceed anyway`（而非 max_score 5/6 時需要人的推薦項 `clarify` / `escalate`）。
-- **既有 instance**：`idd-diagnose` Step 3.4 Layer V D.1（vagueness `clarify now` render 候選詮釋）是這條 doctrine 的一個 application；doctrine 是 single source of truth，D.1 引用它而非另立規則。
+- **既有 instance**：`idd-diagnose` Step 3.4 Layer V D.1（vagueness `clarify now` render 候選詮釋）是這條 doctrine 的一個 application；doctrine 是 single source of truth，D.1 引用它而非另立規則。還沒回答的 Clarity 列是另一個 application（#422）：`idd-clarify` 掃描之後、`idd-issue` 委派它的時候、`idd-diagnose` Step 0.5 的閘門，都用選項框問，每列一題，每題都有「稍後」。這一個不靠模型記得：閘門的區塊在有人在場時印出要問的列、不放行，寫回答案之後再判一次（`references/clarity-questions.md`）。
 
 > **觸發事件（#190）**：一次 `idd-diagnose` batch 收尾時，AI 用**散文**列了 4 個待 stakeholder 拍板的決策、反問「要不要做成選項」。User：「需要 clarify 的部分，與其要我說，不如給我幾個選擇我比較確定。」散文列決策 = choice-first 沒在 Layer V 以外 fire。本 doctrine 把它從「AI 自覺」升為跨 skill 規範。
 
@@ -179,7 +179,7 @@ Guardrails 是 mandatory，不是 skipped（`idd-all` Phase 5c，全部在 `scri
 - **run 開始之後沒有別人插手**：別的帳號（非 bot）沒有在 issue 上留言、改 comment、改正文、改 label 或標題、關閉 issue、刪 comment；PR 是本帳號開的，沒有別人的 comment、review 或修改，不是 draft、沒有 changes requested。run 只照它開始時讀到的意圖做
 - verify gate 判定 `clean`（never CONDITIONAL / FAIL / 讀不出來），gate 讀的是 GitHub 渲染後的報告（人看到的表格就是 gate 讀到的表格）；報告是本帳號貼的、貼出後沒改過、寫明它審查的範圍就是要 merge 或 push 的那一段；沒有被 run 自己判為不成立（`Rejected`）的 finding、沒有被歸為範圍外的嚴重 finding、verify 沒有降級跑
 - 威脅模型：這些檢查防 orchestrator 出錯，不防它刻意欺騙；讀不準的一律停
-- PR mode：本機 CI 閘門通過（`idd-ci-gate.sh`，#465；`ci.mode` 是 `remote` 時才看遠端 checks：全部通過，pending 最多等 `ci.remote_wait_seconds`，預設一小時，有 `pull_request` workflow 就等 check 出現。本機通過時遠端失敗的 check 只回報、不擋）；auto-close-trap scan 必須 clean（PR body 與每個 commit）；squash commit message 必須 clean（由 idd-all 自己組，只用 `Refs #N`）；merge 綁定 verify 過的 head commit
+- PR mode：本機 CI 閘門通過（`idd-ci-gate.sh`，#465；`ci.mode` 是 `remote` 時才看遠端 checks：全部通過，pending 最多等 `ci.remote_wait_seconds`，預設一小時，有 `pull_request` workflow 就等 check 出現；沒過的全是 GitHub 沒有啟動的 job、而且設定了 `ci.command` 時，改由本機閘門決定，#888。本機通過時遠端失敗的 check 只回報、不擋）；auto-close-trap scan 必須 clean（PR body 與每個 commit）；squash commit message 必須 clean（由 idd-all 自己組，只用 `Refs #N`）；merge 綁定 verify 過的 head commit
 - direct-commit mode：沒有 PR，推送前跑同一道本機 CI 閘門（`ci.mode` 是 `remote` 時沒有遠端結果可等）；另外只在預設 branch 上推、要推出去的每個 commit 都引用這張 issue、沒有 trap 字樣
 
 **auto-merge ≠ auto-close** —— merge 之後 `idd-close` 照跑（closing summary 是 audit artifact，不可省）；idd-all 帶 `ORCHESTRATED BY /idd-all` 指示呼叫它，停點取預設。

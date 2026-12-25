@@ -126,6 +126,41 @@ assert_grep "c7 the step applies to every type" "不看 type" "$STEP"
 assert_grep "c8 the iron rules name it" "外部來源帶來的檔案" "$(section "$COMMENT" '## 鐵律')"
 refute_grep "c9 the step does not use a positional parameter" '$1' "$STEP"
 
+echo "── kept on this machine, not uploaded (#420) ──"
+# spec-example: issue-attachments / what each skill passes on about an upload
+HERE_RULE="$(section "$RULE" '### 只存本機的附件（#420）')"
+assert_grep "h1 the rule names the setting" 'attachments_mode' "$HERE_RULE"
+assert_grep "h2 ...and the flag" '--no-upload yes' "$HERE_RULE"
+HEAD_LINE="$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import local_attachments; print(local_attachments.HEADING)' "$PLUGIN/scripts/lib")"
+assert_true "h3 the heading of the table is the one the script writes and reads" '[ -n "$HEAD_LINE" ]'
+for f in "$RULE" "$ISSUE" "$PLUGIN/skills/idd-diagnose/SKILL.md"; do require "h3 ...in ${f#"$PLUGIN/"}" has "$f" "$HEAD_LINE"; done
+assert_grep "h4 the rule says that nothing backs the files up" '沒有備份' "$HERE_RULE"
+# The value is a placeholder: a block that was run without filling it in stops, it does not upload (attach-upload suite, l25)
+for pair in "idd-issue:$STEP4" "idd-comment:$STEP" "idd-implement:$FIG"; do
+  assert_grep "h5 ${pair%%:*} carries the answer in the call itself" "--no-upload '<yes|no>'" "${pair#*:}"
+  assert_grep "h6 ${pair%%:*} carries the clone, whose configuration and folder count" "CWD='<CWD>'" "${pair#*:}"
+  assert_grep "h7 ${pair%%:*} checks it and hands it on" 'dir="$CWD" || exit 1' "${pair#*:}"
+  assert_grep "h7b ${pair%%:*}" '--cwd "$CWD"' "${pair#*:}"
+done
+assert_grep "h8 the hard rule of idd-issue names the case" '#420' "$HARD"
+require "h9 /idd-issue takes --no-upload" grep -q '^argument-hint:.*--no-upload' "$ISSUE"
+assert_grep "h10 docs/commands.md lists the flag for /idd-issue" '| `--no-upload` |' "$(section "$DOCS" '### `/idd-issue`')"
+assert_grep "h11 ...and for /idd-comment" '| `--no-upload` |' "$(section "$DOCS" '### `/idd-comment`')"
+require "h12 config-protocol describes the setting" has "$PLUGIN/references/config-protocol.md" '### `attachments_mode` field (#420)'
+require "h13 idd-config validate checks it" has "$PLUGIN/skills/idd-config/SKILL.md" '`attachments_mode`'
+
+# spec-example: issue-attachments / what idd-all passes to idd-issue
+ALL="$PLUGIN/skills/idd-all/SKILL.md"
+CALLS="$(grep -F 'Skill(skill="issue-driven-dev:idd-issue", args=' "$ALL")"
+assert_true "h14 idd-all calls idd-issue in two places" '[ "$(printf "%s\n" "$CALLS" | wc -l | tr -d " ")" = 2 ]'
+assert_eq "h15 ...each with the target and with the clone, whose setting counts" "" "$(printf '%s\n' "$CALLS" | grep -vF -- '--target $GITHUB_REPO --cwd $CWD")')"
+refute_grep "h16 ...and it does not say that idd-issue needs no --cwd" "不需要 \`--cwd\`" "$(cat "$ALL")"
+require "h17 /idd-issue takes --cwd" grep -q '^argument-hint:.*--cwd' "$ISSUE"
+assert_grep "h18 ...its Step 4 fills the clone from it" "CWD='<CWD>'   # --cwd 給的路徑" "$STEP4"
+assert_grep "h19 docs/commands.md lists --cwd for /idd-issue" '| `--cwd /path/to/clone` |' "$(section "$DOCS" '### `/idd-issue`')"
+for f in "$ISSUE" "$RULE" "$PLUGIN/references/config-protocol.md"; do require "h20 mode-unknown is explained in ${f#"$PLUGIN/"}" has "$f" 'mode-unknown'; done
+for f in idd-close idd-verify idd-diagnose; do require "h21 $f reads the words verify and check print" has "$PLUGIN/skills/$f/SKILL.md" '這個工作目錄沒有'; done
+
 echo "── README and docs ──"
 ROW="$(grep -F '| Telegram chat range |' "$README")"
 assert_grep "d1 the README dependency row names download_message_media" "download_message_media" "$ROW"

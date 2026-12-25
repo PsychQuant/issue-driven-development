@@ -34,6 +34,8 @@
 
 > **Slash-syntax note**: in Claude Code the canonical invocation prefix is `/`, not `:` — `/ralph-loop` not `/ralph:loop`. The `:` form is shorthand for plugin namespace, not the command syntax.
 >
+> **Four commands are for typing (#457)**: `/idd-issue`, `/idd-all`, `/idd-list` and `/idd-close`. Every other `/idd-*` command of `issue-driven-dev` on this page is a skill that Claude runs (`user-invocable: false`): it is not in the `/` menu, and Claude Code does not run it when a message starts with it. Say what you want ("just diagnose #42"), or put the command with its flags in a sentence ("please run /idd-verify #42 --pr 99"). The syntax below is what Claude passes. The `/idd-route-*` commands belong to another plugin and are typed as before.
+>
 > **Native vs plugin autonomous loops**: `/goal` (condition-driven) and `/loop` (schedule-driven) are **Claude Code built-ins** and should be preferred over `ralph-loop` for new work. `ralph-loop` predates them; the IDD skills that previously documented `--loop` as a ralph-loop call now work equally well with `/goal` (e.g. `/goal idd-verify --pr 94 exits PASS`).
 
 ---
@@ -136,11 +138,11 @@
 | `Actionable now` | The gate passed | The next command for the issue's phase |
 | `Blocked (waiting on external)` | `### Blocking` has a bullet that is not a "none" placeholder (reason `blocking-nonempty`) | The first such bullet as written; no command |
 | `Parked (not routable now)` | The `parking-lot` label, a Complexity line with deferral wording such as `Simple when triggered`, or a Complexity line that does not start with a tier (reasons `parking-lot-label`, `complexity-deferral-marker`, `complexity-unparseable`) | The reason and the label name or the Complexity line as written; no command. `complexity-unparseable` adds a note to correct the Diagnosis |
-| `Needs diagnosis (N)` | No `### Complexity` section, which includes an issue with no Diagnosis at all (reason `complexity-missing`) | `→ /idd-diagnose #N` |
+| `Needs diagnosis (N)` | No `### Complexity` section, which includes an issue with no Diagnosis at all (reason `complexity-missing`) | `→ /idd-diagnose #N`; no command when the phase is `(no phase)` |
 
 An issue with more than one reason goes to the first group that fits, in the order Parked, Blocked, Needs diagnosis. The footer counts the groups (`X actionable, Y blocked`, then `, Z parked` and `, W undiagnosed` when they are not zero). A row whose gate could not be evaluated is marked `(gate error)`, and the other rows are still listed. Issues that are not open skip the gate. A diagnosed `meeting` issue is not judged on its Complexity line, only on the label and `### Blocking`.
 
-What a person does about each group: remove the `parking-lot` label (or apply it to park an issue) and diagnose again if the Complexity line carries the deferral; clear `### Blocking` through `/idd-update` once the blocker is gone; run `/idd-diagnose #N` for an issue that needs diagnosis. `/idd-list --parked` lists the issues that were set aside (the label, deferral wording, or a non-empty `### Blocking`) with each one's condition as written, for a person to read again; nothing brings them back automatically.
+What a person does about each group: remove the `parking-lot` label (or apply it to park an issue) and diagnose again if the Complexity line carries the deferral; say that the blocker of #N is gone, and Claude clears `### Blocking` through `idd-update`; ask for a diagnosis of an issue that needs one. An issue whose phase cannot be read is shown as `(no phase)`, without a suggested command, and the list does not change its body. `/idd-list --parked` lists the issues that were set aside (the label, deferral wording, or a non-empty `### Blocking`) with each one's condition as written, for a person to read again; nothing brings them back automatically.
 
 **When**: opening a session, deciding what to work on, finding issues stuck mid-phase.
 
@@ -152,9 +154,9 @@ What a person does about each group: remove the `parking-lot` label (or apply it
 
 ### `/idd-issue`
 
-**Goal**: Create a well-documented GitHub issue. Issue is the human ↔ AI interface; this is the canonical entry point. Source can be a description, a `.docx`, a Telegram chat, an Apple Mail thread, an Apple Note, or any mix — the skill enforces the **attachment-preservation rule** (anything extractable is uploaded to the `attachments` release; manually-fallback-only when an MCP tool genuinely fails). On a public repository nothing is uploaded until you say so, your own screenshots included: the skill asks once, and without an answer (or in an unattended run) the issue lists file name, size and SHA-256 with the words「公開 repo，未上傳」. The same question covers creating the `attachments` release on a repository that is not under your own account; a release that is already there is used.
+**Goal**: Create a well-documented GitHub issue. Issue is the human ↔ AI interface; this is the canonical entry point. Source can be a description, a `.docx`, a Telegram chat, an Apple Mail thread, an Apple Note, or any mix — the skill enforces the **attachment-preservation rule** (anything extractable is uploaded to the `attachments` release; manually-fallback-only when an MCP tool genuinely fails). On a public repository nothing is uploaded until you say so, your own screenshots included: the skill asks once, and without an answer (or in an unattended run) the issue lists file name, size and SHA-256 with the words「公開 repo，未上傳」. The same question is asked when it is not known whether the repository keeps its attachments off GitHub (the folder you run in is no clone of it and its config does not name it, #420), and it covers creating the `attachments` release on a repository that is not under your own account; a release that is already there is used.
 
-**Syntax**: `/idd-issue [description or path to .docx] [--target ...] [--parent N] [--blocked-by M,...] [--bundle-mode ordered|unordered] [--mention login[,...]]`, or `/idd-issue last [#N #M ...] [--target ...] [--mention ...]`
+**Syntax**: `/idd-issue [description or path to .docx] [--target ...] [--parent N] [--blocked-by M,...] [--bundle-mode ordered|unordered] [--mention login[,...]] [--no-upload] [--cwd /path/to/clone]`, or `/idd-issue last [#N #M ...] [--target ...] [--mention ...]`
 
 **Options**:
 
@@ -166,6 +168,8 @@ What a person does about each group: remove the `parking-lot` label (or apply it
 | `--parent N` | Link the new issue under issue #N (idempotent PATCH of #N's body task-list, see [`bundle-flags.md`](../plugins/issue-driven-dev/references/bundle-flags.md)) |
 | `--blocked-by M[,M2,...]` | Three-layer chain: body blockquote (unconditional) + `addBlockedBy` GraphQL (best-effort; GitHub's error is printed verbatim, an existing dependency counts as success) + parent annotation (if `--parent` co-used) |
 | `--bundle-mode ordered \| unordered` | Create an epic + N children; `ordered` also wires a Blocked-by chain. Mutually exclusive with group mode. |
+| `--no-upload` | Keep the attachments of this run on your machine (#420): copied to `.claude/.idd/attachments/issue-<N>/`, ignored by git, listed on the issue with path and SHA-256, no upload and no question. `"attachments_mode": "local"` in the config does it for every run. Only a machine that has the files can read them. |
+| `--cwd /path/to/clone` | The clone whose `attachments_mode` counts for the attached files, and where files that are not uploaded are kept (#420). Default: the folder of the session. It does not change the target. Without a clone of the target or a configuration that names it, you are asked before anything is uploaded. |
 | `--mention login[,login2,...]` | Force the 5-step collaborator-tagging protocol ([`rules/tagging-collaborators.md`](../plugins/issue-driven-dev/rules/tagging-collaborators.md)); cannot fail open. |
 
 **Decision points (AskUserQuestion branches)**:
@@ -209,6 +213,7 @@ What a person does about each group: remove the `parking-lot` label (or apply it
 | `--body '...'` | Free-text body; appended under the type-specific template heading |
 | `--quote 'text'` | Source quote — forced into blockquote, marked as quoted text |
 | `--quote-source 'where'` | Attribution for the quote |
+| `--no-upload` | Files of the quoted message stay on your machine instead of being uploaded (#420), as in `/idd-issue` |
 | `--points-from=<comment-url\|issue-body>` | reply type 必填，逐點來源（human-facing 逐點回覆：verbatim blockquote 對方原文 → 各點怎麼改 + SHA 錨定） |
 | `#N #N #N` (batch mode, v2.34.0+) | Same comment goes to each issue (3 `gh issue comment` calls, one master report) |
 
@@ -303,7 +308,7 @@ What a person does about each group: remove the `parking-lot` label (or apply it
 | Complexity is `Simple` | Confirm "you really want the extra approval gate?" |
 | Complexity is `Spectra` | Warn "you should be in `/spectra-discuss`" + confirm or abort |
 
-**Actionability gate** (3.1.0+, #316): before the plan is drafted or posted, `/idd-plan` asks the shared gate ([`references/actionability-gate.md`](../plugins/issue-driven-dev/references/actionability-gate.md)). If the issue is not actionable, the run aborts with nothing posted and no Plan Mode: it prints the reason and the original text (the Complexity line, the label name, or the first `### Blocking` bullet), and gives no next command for a parked or blocked issue. A `Plan when triggered` line is parked, not `Plan`. The remedies are a person's: remove the `parking-lot` label or diagnose again, clear `### Blocking` through `/idd-update`, correct a Complexity line that does not start with a tier, or run `/idd-diagnose #N` when there is no Complexity yet. When the issue has no `### Complexity` section (or no Diagnosis at all), the run says that no diagnosis or Complexity verdict was found and that `/idd-diagnose #N` comes first.
+**Actionability gate** (3.1.0+, #316): before the plan is drafted or posted, `/idd-plan` asks the shared gate ([`references/actionability-gate.md`](../plugins/issue-driven-dev/references/actionability-gate.md)). If the issue is not actionable, the run aborts with nothing posted and no Plan Mode: it prints the reason and the original text (the Complexity line, the label name, or the first `### Blocking` bullet), and gives no next command for a parked or blocked issue. A `Plan when triggered` line is parked, not `Plan`. The remedies are a person's: remove the `parking-lot` label or diagnose again, say that the blocker is gone (Claude clears `### Blocking` through `idd-update`), correct a Complexity line that does not start with a tier, or run `/idd-diagnose #N` when there is no Complexity yet. When the issue has no `### Complexity` section (or no Diagnosis at all), the run says that no diagnosis or Complexity verdict was found and that `/idd-diagnose #N` comes first.
 
 **Workflow position**: between `/idd-diagnose` (Complexity = Plan) and `/idd-implement`. Skipped for Simple. Spectra changes go through `/spectra-*` instead.
 
@@ -313,7 +318,7 @@ What a person does about each group: remove the `parking-lot` label (or apply it
 
 ### `/idd-route-recommend`
 
-**Goal**: Ask the `idd-route` binary which agent (Codex GPT-5.5 xhigh / Claude Opus 4.7 / Sonnet 4.6 / Haiku 4.5) to use for an issue. Reads `routing-stats.jsonl`, buckets by `(complexity, scope_class)`. Falls back to static heuristic when bucket has < 5 data points (exit code 3).
+**Goal**: Ask the `idd-route` binary which agent (Codex or one of the Claude models) to use for an issue. Reads `routing-stats.jsonl`, buckets by `(complexity, scope_class)`. Falls back to static heuristic when bucket has < 5 data points (exit code 3).
 
 **Syntax**: `/idd-route-recommend <repo-path> <complexity> <scope-loc-estimate> --signals s1,s2[,...] [--candidates c1,c2,...]`
 
@@ -325,7 +330,7 @@ What a person does about each group: remove the `parking-lot` label (or apply it
 | `<complexity>` (positional) | `Simple` / `Plan` / `Spectra` (matches diagnose verdict tokens) |
 | `<scope-loc-estimate>` (positional) | Integer LOC estimate (used to pick `scope_class` bucket) |
 | `--signals s1,s2,...` | Signal tokens from [`signal-vocabulary.md`](../plugins/idd-route/references/signal-vocabulary.md) (e.g. `migration`, `cross-spec`, `refactor`) |
-| `--candidates c1,c2,...` | Restrict candidates (default: all four agents) |
+| `--candidates c1,c2,...` | Restrict candidates (default: the agents recorded in the stats files, #950) |
 
 **Workflow position**: optional helper, run after `/idd-diagnose` if you want a data-driven agent pick rather than the default routing.
 
@@ -417,7 +422,7 @@ What a person does about each group: remove the `parking-lot` label (or apply it
 | Reason | What is printed | What a person does |
 |---|---|---|
 | `parking-lot-label` or `complexity-deferral-marker` | The label name, or the Complexity line as written (`Simple when triggered`) | A legitimate parked state, not an error: remove the label, or diagnose again, when the issue should move |
-| `blocking-nonempty` | The first `### Blocking` bullet | Clear `### Blocking` through `/idd-update` once the blocker is gone |
+| `blocking-nonempty` | The first `### Blocking` bullet | Say that the blocker is gone; Claude clears `### Blocking` through `idd-update` |
 | `complexity-unparseable` | The Complexity line as written | Correct the Diagnosis |
 | `complexity-missing` | `missing-complexity` | Run `/idd-diagnose #N` |
 
@@ -463,10 +468,12 @@ In cluster mode the gate runs for each issue. A `meeting` issue is refused with 
 | `--loop` | Wrap verify-then-fix iteration in a ralph-loop driver (see [#ralph-loop](#ralph-loop)) |
 | `--cwd /path/to/clone` | Cross-repo |
 
-**Recovery protocol** (v2.59.0+, #52 / Step 2.5): if any of the 5 Claude reviewers fails to write `/tmp/verify_<N>_findings_<role>.md`:
-1. **2.5a** file-existence check — Devil's Advocate sentinel `[STAGE 2.5 RECOVERY: DEVILS_ADVOCATE_TIMEOUT_<r>/4]` is deleted before re-evaluation.
-2. **2.5b retry** — `SendMessage` retry with the **full prompt re-pasted** (assumes context lost across idle/wake).
-3. **2.5c fallback** — coordinator self-review for that role, master report flags the process gap.
+**Recovery protocol** (v2.59.0+, #52 / Step 2.5): a reviewer returns its report as text and the coordinator saves it as `findings_<role>.md` in the round's directory (`~/.cache/idd/verify/…`). When one of the 5 Claude reviewers returned none, or answered only `PROMPT NOT READ`:
+1. **2.5a** lists the roles without a saved report, once after the four lenses and once after the devil's advocate.
+2. **2.5b retry** dispatches the role once more with the path of the same prompt file, `prompt_<role>.md`. The whole prompt is in that file, so nothing is pasted again (#887).
+3. **2.5c fallback**: the coordinator reviews in that role from the same file, and the master report flags the process gap.
+
+The devil's advocate reads the four reports, so 2.5b and 2.5c for a missing lens come before it.
 
 **Decision points**:
 
@@ -511,7 +518,7 @@ In cluster mode the gate runs for each issue. A `meeting` issue is refused with 
 
 ### `/idd-update`
 
-**Goal**: Sync the `Current Status` block in the issue body to reflect actual phase (`unprocessed` / `diagnosed` / `planning` / `implemented` / `verified` / `closed`). Preserves the original `Problem` / `Type` / `Expected` / `Actual` body. Most other `idd-*` skills auto-call this; manual invocation is for re-sync after manual GH edits.
+**Goal**: Sync the `Current Status` block in the issue body to reflect actual phase (`unprocessed` / `diagnosed` / `planning` / `implemented` / `verified` / `closed`). Preserves the original `Problem` / `Type` / `Expected` / `Actual` body. Most other `idd-*` skills call this by themselves. After you edited the issue on GitHub by hand, say "sync the status of #N" and Claude calls it.
 
 **Syntax**: `/idd-update #N [#N ...]`
 
@@ -521,7 +528,7 @@ In cluster mode the gate runs for each issue. A `meeting` issue is refused with 
 |---|---|
 | `#N` (single or multi) | Batch = sequential sync; idempotent. |
 
-**Workflow position**: auto, end of each phase-changing skill. Manual when needed.
+**Workflow position**: auto, end of each phase-changing skill. You never have to run it.
 
 **Spec**: [`skills/idd-update/SKILL.md`](../plugins/issue-driven-dev/skills/idd-update/SKILL.md)
 
@@ -556,19 +563,20 @@ In cluster mode the gate runs for each issue. A `meeting` issue is refused with 
 
 **In a cloud session**: cloud sessions run `/idd-all` itself, from the plugin the setup script installs; it ends at `verified` with a pull request, and asks first only for the conditions it lists (#416, #778).
 
-**Syntax**: `/idd-all [#N | 'issue description' | rest] [--pr | --no-pr] [--review] [--keep-branch] [--accept-no-cross-model] [--cwd ...]`
+**Syntax**: `/idd-all [#N | 'issue description' | rest] [--pr | --no-pr] [--review] [--stop <mode>] [--keep-branch] [--accept-no-cross-model] [--cwd ...]`
 
 **Options**:
 
 | Flag | Effect |
 |---|---|
-| `#N` | Skip Phase 1 (issue already exists) and resume from diagnose |
+| `#N` | Skip Phase 1 (issue already exists) and go on from the current phase: a finished, trusted Diagnosis is kept when the issue body and its type have not changed since and the issue was not closed or opened again, else the issue is diagnosed again (#350); an existing `idd/N-*` branch is gone on with |
 | `'description'` | Phase 1 creates the issue from this description first |
-| _(empty)_, or the single word `rest` | **Rest mode (#478)**: no question about which issue to run is asked (with `pr_policy: ask`, one question: which path the whole run takes). The remaining open issues that are ready (`candidate`) are run one at a time, each through the same pipeline; the others (waiting for a person, parked, blocked, meeting, verified, opened or commented on by an account without write access, trackers, unreadable) are not run and are listed in one report at the end, together with every issue that already has a pull request or a branch (`existing work`: rest does not take it over, #566). The whole run takes one path. By default that is the PR path, unattended: every issue whose verify is clean is merged and closed. With `--no-pr` or `pr_policy: never` it is direct-commit, with a person present (#583): the questions of each issue are asked as usual, an issue whose verify is clean is pushed to the default branch and closed, and the commits of an issue that stops stay in its own directory, are never part of another issue's push, and are named in the report. When origin has commits the directory does not, the issue stops: nothing is rebased or force-pushed. There is no cap on the number of issues. Each issue runs in a directory of its own, a clone below `.claude/worktrees/rest-<N>/`; the working tree the run was started in is not used, can be on any branch with changes, and can be worked in while the run goes. Rest mode removes no directory: the report names the directory of every issue, and you delete it after looking at it (it may hold commits that were not pushed or changes that were not committed). A later rest run does not take up an issue whose directory is still there, a pull request, a branch or the phase verified; going on with such work is for a person (#566). Two sessions are not to run the same rest run: its commands lock the run state. `--review` is stored with the run: a later `/idd-all` that resumes the run can add it and cannot drop it, so resume with the same flags. A path that was downgraded to direct-commit because the ralph-loop plugin is missing was chosen by nobody: rest mode then refuses to start and says what to do. The account that runs it needs write access to the repository. The run state lives in `.claude/.idd/state/`, which git must ignore. Name an issue to run only that one |
+| _(empty)_, or the single word `rest` | **Rest mode (#478)**: no question about which issue to run is asked (with `pr_policy: ask`, one question: which path the whole run takes). On the PR path the run first takes over, one at a time, the open pull requests it may (#940): opened by this account, with commits of this account only, not a draft, from a branch `idd/N…` of this repository into the default branch, for exactly one open issue, without a conflict, and with nothing that says a person is to look first (a text that leaves the merge to a person, a label, a requested review, a review or comment on it, something said on its issue since) or is working on it. To keep one for yourself, make it a draft, give it a label or comment on it. Each is verified, fixed on its own branch and verified again when there are findings, and merged by the same close stage. Every other pull request is listed with the reason and left for a person. Then the remaining open issues that are ready (`candidate`) are run one at a time, each through the same pipeline; the others (waiting for a person, parked, blocked, meeting, verified, opened or commented on by an account without write access, trackers, unreadable) are not run and are listed in one report at the end, together with every issue that has another pull request or a branch (`existing work`: rest does not take it over, #566). The whole run takes one path. By default that is the PR path, unattended: every issue whose verify is clean is merged and closed. With `--no-pr` or `pr_policy: never` it is direct-commit, with a person present (#583): the questions of each issue are asked as usual, an issue whose verify is clean is pushed to the default branch and closed, and the commits of an issue that stops stay in its own directory, are never part of another issue's push, and are named in the report. When origin has commits the directory does not, the issue stops: nothing is rebased or force-pushed. There is no cap on the number of issues. Each issue runs in a directory of its own, a clone below `.claude/worktrees/rest-<N>/`; the working tree the run was started in is not used, can be on any branch with changes, and can be worked in while the run goes. Rest mode removes no directory: the report names the directory of every issue, and you delete it after looking at it (it may hold commits that were not pushed or changes that were not committed). A later rest run does not take up an issue whose directory is still there, nor, unless it takes over its pull request, one with a pull request, a branch or the phase verified; going on with such work is for a person (#566). Two sessions are not to run the same rest run: its commands lock the run state. `--review` is stored with the run: a later `/idd-all` that resumes the run can add it and cannot drop it, so resume with the same flags. A path that was downgraded to direct-commit because the ralph-loop plugin is missing was chosen by nobody: rest mode then refuses to start and says what to do. The account that runs it needs write access to the repository. The run state lives in `.claude/.idd/state/`, which git must ignore. Name an issue to run only that one |
 | `rest` with an issue or a description, `--in-chain` without an issue, an unknown `--` flag, `--cwd` without a path, an empty argument, the single word `last` | Refused with the reason; nothing runs (`last` is not a mode: use no argument or `rest`) |
 | `--pr` | `(PR, unattended)` |
 | `--no-pr` | `(direct-commit, attended)` |
-| `--review` | Stop at `verified`: no merge, no close ("awaiting human acceptance" wording) |
+| `--review` | Stop at `verified`: no merge, no close ("awaiting human acceptance" wording). Without a stop mode only Blocking findings are fixed |
+| `--stop <mode>` | When the verify-and-fix loop stops: `early`, `exhaustive-blocking` or `exhaustive-all` (config: `verify_stop.mode`, #595). Together with `--review` it says how deep to fix and a person still merges: `--review --stop exhaustive-all` fixes the In-scope fix findings too (#886) |
 | `--accept-no-cross-model` | When the Codex quota is used up, go on without the cross-model reviewer and without asking; such a run is never merged automatically. An unattended run does this by itself (#629) |
 | `--keep-branch` | Keep the run's branch after the merge. Without it the branch is deleted, remote and local, and the report lists the commands that restore it (#644) |
 | `--cwd /path/to/clone` | Cross-repo |

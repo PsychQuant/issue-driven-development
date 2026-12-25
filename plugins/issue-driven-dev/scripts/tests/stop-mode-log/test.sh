@@ -21,12 +21,12 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/stop-mode-log.XXXXXX")
 trap 'rm -rf "$T"' EXIT
 
 # A run state written by the real init, then given the rounds the gate would have recorded.
-# usage: run_state <dir> <issue> <stop mode or none> <rounds as "status:blocking:in_scope,...">
+# usage: run_state <dir> <issue> <stop mode or none> <rounds as "status:blocking:in_scope,..."> [review]
 run_state() {
-  local dir=$1 n=$2 mode=$3 rounds=$4
+  local dir=$1 n=$2 mode=$3 rounds=$4 review=${5:-no}
   mkdir -p "$dir"
   python3 "$CS" init --cwd "$dir" --repo $REPO --issue "$n" --path PR --requested-path PR --interaction unattended \
-    --branch "idd/$n-x" --default main --review no --in-chain no --stop "$mode" --merged-branch delete --rest-root none --rest-token none >/dev/null || return 1
+    --branch "idd/$n-x" --default main --review "$review" --in-chain no --stop "$mode" --merged-branch delete --rest-root none --rest-token none >/dev/null || return 1
   python3 - "$dir/.claude/.idd/state/idd-all-run-$n.json" "$rounds" <<'PY'
 import json, sys
 p, spec = sys.argv[1], sys.argv[2]
@@ -56,6 +56,12 @@ assert_eq "exhaustive-blocking, two rounds, stop without merge → 1 more line" 
 run_state "$T/a3" 13 exhaustive-blocking "not_clean:2:0"
 append "$T/a3" 13 '{"decision": "fix", "merge": false, "mode": "exhaustive-blocking", "reason": "2 to fix", "decided": true}'
 assert_eq "exhaustive-blocking, fix → nothing" 2 "$(lines "$REC")"
+# #886: a --review run with a stop mode counts its In-scope fix findings, as next does
+REC="$T/rec-review.jsonl"
+run_state "$T/a6" 16 exhaustive-all "not_clean:1:2,clean:0:0" yes
+append "$T/a6" 16 '{"decision": "stop", "merge": false, "mode": "exhaustive-all", "reason": "round 2 leaves no finding", "decided": true}'
+assert_eq "--review with a stop mode: the to-fix counts of the record" "3 0 true" "$(jq -r '"\(.rounds[0].to_fix) \(.rounds[1].to_fix) \(.review)"' "$REC")"
+REC="$T/rec-a.jsonl"
 run_state "$T/a4" 14 none "clean:0:0"
 append "$T/a4" 14 '{"decision": "stop", "merge": true, "mode": null, "reason": "clean", "decided": true}'
 assert_eq "no stop mode, stop → nothing" 2 "$(lines "$REC")"
@@ -92,6 +98,18 @@ ERR=$(IDD_STOP_LOG="$REC" python3 "$LOG" append --cwd "$T/a6" --repo $REPO --iss
   --gate '{"status": "clean", "round": 1}' 2>&1)
 assert_eq "a gate answer from another round → nothing" 2 "$(lines "$REC")"
 assert_grep "… and says why" "round" "$ERR"
+# spectra-scenario: idd-pr-hitl-modes / what a gate answer holds does not reach the terminal as it is / a round that does not match, and a stored reason
+ERR=$(IDD_STOP_LOG="$REC" python3 "$LOG" append --cwd "$T/a6" --repo $REPO --issue 16 \
+  --answer '{"decision": "stop", "merge": false, "mode": "early", "reason": "x", "decided": false}' \
+  --gate '{"status": "clean", "round": 1}' 2>&1)
+assert_eq "a gate answer with a round, next's without one → nothing (#639)" 2 "$(lines "$REC")"
+assert_grep "… and says that next names no round" "from round 1, next's names no round" "$ERR"
+ERR=$(IDD_STOP_LOG="$REC" python3 "$LOG" append --cwd "$T/a6" --repo $REPO --issue 16 \
+  --answer '{"decision": "stop", "merge": false, "mode": "early", "reason": "x", "decided": false, "round": 2}' \
+  --gate '{"status": "clean", "round": "1\u001b[2J\u009b\u202e\nstop-mode-log: written"}' 2>&1)
+assert_eq "a round that is text with control characters → nothing" 2 "$(lines "$REC")"
+assert_eq "… and the message is one line of ASCII without control characters (#639)" "1 0" \
+  "$(printf '%s\n' "$ERR" | wc -l | tr -d ' ') $(printf '%s' "$ERR" | LC_ALL=C tr -d ' -~' | wc -c | tr -d ' ')"
 # … but only where a line would have been written: a fix answer or a run with no stop mode says nothing
 ERR=$(IDD_STOP_LOG="$REC" python3 "$LOG" append --cwd "$T/a3" --repo $REPO --issue 13 \
   --answer '{"decision": "fix", "merge": false, "mode": "exhaustive-blocking", "reason": "2 to fix", "decided": true}' --gate '' 2>&1)
@@ -169,6 +187,15 @@ assert_eq "… nor a C1 control (U+009B)" 0 "$(printf '%s' "$TXT" | LC_ALL=C gre
 assert_grep "the mode is printed, escaped" 'early\x1b[31m' "$TXT"
 assert_grep "the to-fix sequence is printed, escaped" 'to-fix \x1b]0;t\x07' "$TXT"
 assert_grep "the reason is printed, escaped" 'a\x1b[2Jb\x9bc' "$TXT"
+# #639: --json escapes what json.dumps leaves as it is (C1, DEL, bidi controls); a printable character stays readable
+REC="$T/rec-esc-json.jsonl"
+printf '%s\n' '{"repo": "x", "issue": 5, "created_at": "t", "mode": "early", "rounds": [{"to_fix": "1\u009b"}], "reason": "\u7d50\u8ad6 a\u001b[2J\u009b\u007f\u202eb\u2066c\udb40\udc01"}' > "$REC"
+SUM=$(IDD_STOP_LOG="$REC" python3 "$LOG" summary --json)
+assert_eq "--json: nothing that is not printable is in the output" "[]" \
+  "$(printf '%s' "$SUM" | python3 -c 'import sys; print([hex(ord(c)) for c in sys.stdin.buffer.read().decode("utf-8") if not c.isprintable()])')"
+assert_grep "--json: a printable character is not escaped" "$(printf '\347\265\220\350\253\226')" "$SUM"
+assert_eq "--json: and it reads back as the stored text" True \
+  "$(printf '%s' "$SUM" | python3 -c 'import json,sys; d=json.loads(sys.stdin.buffer.read().decode("utf-8")); m=d["modes"]["early"]; print(list(m["reasons"]) == [json.loads(open(sys.argv[1]).read())["reason"]] and m["to_fix"] == ["1\x9b"])' "$REC")"
 # a last line without its newline does not swallow the next line appended
 REC="$T/rec-nl.jsonl"
 printf '%s' '{"repo": "x", "issue": 7, "created_at": "t", "mode": "early", "rounds": []}' > "$REC"
@@ -194,6 +221,8 @@ awk '/^```bash$/{inb=1; buf=""; next} /^```$/ && inb {inb=0; if (buf ~ /NEXT_JSO
   "$SKILL" > "$BLOCK"
 assert_grep "the next block was found" 'close-stage.py" next' "$(cat "$BLOCK")"
 assert_grep "the next block calls stop-mode-log append" 'stop-mode-log.py" append' "$(cat "$BLOCK")"
+assert_grep "… and says not to run it again for a record that was not written (#639)" "do not run this block again for it" "$(cat "$BLOCK")"
+assert_grep "… and why: asking next twice after a fix answer is a stop" "asking next twice after a fix answer turns it into a stop" "$(cat "$BLOCK")"
 assert_grep "… with the gate file" '--gate-file "$CWD/.claude/.idd/state/idd-all-gate-$N.json"' "$(cat "$BLOCK")"
 # #603 r3: the gate block keeps its answer in a file, which survives the Bash call (a variable does not)
 # #623 r13: the block is chosen, and checked, by its command lines alone: a call left in a comment is no call
@@ -581,6 +610,45 @@ assert_grep "fstat of the gate file fails: append says it cannot be read" "canno
 assert_grep "… the descriptor it opened is closed" "OPENED 1 CLOSED True" "$OUT"
 assert_grep "… append ends with status 0" "RC 0" "$OUT"
 assert_eq "… and writes no record" 0 "$(lines "$T/rec-fstat.jsonl")"
+# spectra-scenario: idd-pr-hitl-modes / one look at the answer file fails / a descriptor that does not close
+# #639: the state directory's descriptor fails to close after the gate file was opened: the answer is read all the same
+OUT=$(python3 - "$LOG" "$T/g1" "$REPO" "$GA" "$GD/idd-all-gate-41.json" "$T" <<'EOF' 2>&1
+import importlib.util, os, sys
+log, cwd, repo, answer, path, tmp = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("sml", log); sml = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sml)
+load, real_open, real_close, state_fds, still_open = sml.close_stage, os.open, os.close, [], set()
+def noted():
+    cs = load(); opened = cs.open_state_dir
+    def open_dir(c):
+        fd = opened(c); state_fds.append(fd); return fd
+    cs.open_state_dir = open_dir
+    return cs
+sml.close_stage = noted
+def watched_open(p, flags, *a, **k):
+    fd = real_open(p, flags, *a, **k)
+    if os.path.basename(str(p)) == "idd-all-gate-41.json":
+        still_open.add(fd)
+    return fd
+def close_reporting(fd):
+    real_close(fd)
+    if fd in state_fds:
+        state_fds.remove(fd)
+        raise OSError(5, "Input/output error")
+os.open, os.close = watched_open, close_reporting
+os.environ["IDD_STOP_LOG"] = os.path.join(tmp, "rec-close.jsonl")
+rc = sml.main(["append", "--cwd", cwd, "--repo", repo, "--issue", "41", "--answer", answer, "--gate-file", path])
+def is_open(fd):   # os.fdopen closes the answer file below os.close, so the descriptor itself is asked
+    try:
+        os.fstat(fd); return True
+    except OSError:
+        return False
+print("RC", rc, "OPENED", len(still_open), "LEFT", sum(is_open(fd) for fd in still_open))
+EOF
+)
+assert_grep "the state directory's descriptor does not close: append ends with 0, the answer file closed" "RC 0 OPENED 1 LEFT 0" "$OUT"
+assert_grep "… it warns" "descriptor could not be closed" "$OUT"
+assert_eq "… and the record is written" 1 "$(lines "$T/rec-close.jsonl")"
 # #623 r5: under an ancestor that cannot be listed, where the platform can open a directory for search only; r6:
 # elsewhere no record is written, and an account that lists it anyway (root) proves nothing either way
 SEARCH_OPEN=$(python3 -c 'import os; print("yes" if getattr(os, "O_PATH", 0) or getattr(os, "O_SEARCH", 0) else "no")')

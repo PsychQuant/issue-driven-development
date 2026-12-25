@@ -15,7 +15,22 @@ Files read (all optional unless the call needs them):
   default-branch       the default branch of the repository, over REST and for `gh repo view` (default main)
   perm-<login>.403     when present, the permission request fails with HTTP 403
   prs-open.json        the open pull requests, as `gh pr list --json` gives them, over REST too (default: none); prs-merged.json likewise
-  prs-open.fail        when present, reading the open pull requests fails
+  prs-open.fail        when present, reading the open pull requests over REST fails
+                       Over GraphQL (#940) each entry of prs-open.json also takes baseRefName (default main), isDraft,
+                       isCrossRepository, author ({"login"}, default the login below), mergeable (default MERGEABLE),
+                       title (default "work") and updatedAt (default createdAt)
+  prs-graphql.fail     when present, reading the open pull requests over GraphQL fails; prs-graphql.json: that answer, as it is
+  pr-page-size         pull requests per GraphQL page (default 50); pr-fail-page: 1-based page whose request exits 1
+  mergeable-<n>        what REST says of `mergeable` of pull request n: true, false or null (default null)
+  pr-view-<n>.json     fields that replace those of `pulls/<n>` (default: the entry of prs-open.json, no reviewer asked, no
+                       label, nobody assigned; a pull request that is not in it is closed); pr-view-<n>.fail: the read fails
+  pr-commits-<n>.json  the commits of pull request n, as the jq of openpr.check_accounts gives them (default: every commit
+                       of the branch in <scenario>/other that main does not have, each by the login below);
+                       pr-commits-<n>.fail: the read fails
+  meta-<n>.json        fields that replace those of the node with the author, the edits and the timeline of issue n
+  merge-queue          when present, the default branch uses a merge queue
+  pr-people-<n>.json   the pullRequest node of the query for the people of pull request n (default: this account's, and
+                       nobody else touched it); pr-people-<n>.fail: the read fails
   created-<n>          when issue n was created, for `gh issue view --json createdAt,state` (default 2020-01-01T00:00:00Z)
   login                the login `gh api user` answers (default tester)
   earlier-pr.json      what `gh pr view --json state,mergeCommit,mergedAt,headRefOid` answers (default: the call exits 1)
@@ -28,7 +43,7 @@ Files read (all optional unless the call needs them):
   issue-<n>.pr         when present, number n is a pull request (the answer for it carries `pull_request`)
 Every call is appended to calls.log as one JSON array.
 """
-import json, os, sys
+import html, json, os, re, subprocess, sys
 
 d = os.environ["FAKE_GH_DIR"]
 argv = sys.argv[1:]
@@ -55,6 +70,42 @@ if argv[:2] == ["api", "graphql"]:
         sys.stderr.write("fake gh: unbalanced GraphQL\n"); sys.exit(1)
     if "isMinimized" in query:   # close-stage gate: is the report hidden
         print(read("minimized.json", '{"data":{"node":{"isMinimized":false}}}')); sys.exit(0)
+    login = (read("login", "tester") or "tester").strip()
+    if "pullRequests(" in query:   # rest mode: the open pull requests (#940)
+        prs = json.loads(read("prs-open.json", "[]"))
+        size, start = int(read("pr-page-size", "50")), int(field("c") or "0")
+        if read("prs-graphql.fail") is not None or read("pr-fail-page") is not None and int(read("pr-fail-page")) == start // size + 1:
+            sys.stderr.write("fake gh: HTTP 502\n"); sys.exit(1)
+        if read("prs-graphql.json") is not None:
+            print(read("prs-graphql.json")); sys.exit(0)
+        more = start + size < len(prs)
+        print(json.dumps({"data": {"repository": {"pullRequests": {
+            "pageInfo": {"hasNextPage": more, "endCursor": str(start + size) if more else None},
+            "nodes": [{"number": p["number"], "body": p.get("body") or "", "isDraft": p.get("isDraft", False),
+                       "baseRefName": p.get("baseRefName", "main"), "headRefName": p.get("headRefName") or "",
+                       "headRefOid": p.get("headRefOid") or "", "isCrossRepository": p.get("isCrossRepository", False),
+                       "mergeable": p.get("mergeable", "MERGEABLE"), "createdAt": p.get("createdAt"),
+                       "title": p.get("title", "work"), "updatedAt": p.get("updatedAt", p.get("createdAt")), "author": p.get("author", {"login": login})}
+                      for p in prs[start:start + size]]}}}}))
+        sys.exit(0)
+    if "mergeQueue(" in query:
+        print(json.dumps({"data": {"repository": {"mergeQueue": {"id": "q"} if read("merge-queue") is not None else None}}})); sys.exit(0)
+    if "issue(number:" in query:   # who wrote, edited and changed one issue (lib/intent.py issue_meta, #940)
+        n = field("n")
+        node = next(x for x in json.loads(read("issues.json", "[]")) if str(x["number"]) == n)
+        meta = {"state": "OPEN", "author": node["author"], "editor": node["editor"], "lastEditedAt": node["lastEditedAt"],
+                "userContentEdits": {"totalCount": 0, "nodes": []}, "timelineItems": {"totalCount": 0, "filteredCount": 0, "nodes": []}}
+        meta.update(json.loads(read(f"meta-{n}.json", "{}")))
+        print(json.dumps({"data": {"repository": {"issue": meta}}})); sys.exit(0)
+    if "pullRequest(number:" in query:   # who touched one pull request (lib/intent.py check_pr_people)
+        n = field("p")
+        if read(f"pr-people-{n}.fail") is not None:
+            sys.stderr.write("fake gh: HTTP 502\n"); sys.exit(1)
+        none = {"totalCount": 0, "nodes": []}
+        node = {"isDraft": False, "reviewDecision": None, "author": {"login": login}, "reviews": none, "comments": none,
+                "userContentEdits": none, "timelineItems": dict(none, filteredCount=0)}
+        node.update(json.loads(read(f"pr-people-{n}.json", "{}")))
+        print(json.dumps({"data": {"repository": {"pullRequest": node}}})); sys.exit(0)
     if "issues(" not in query:
         sys.stderr.write("fake gh: unexpected GraphQL query\n"); sys.exit(1)
     nodes = json.loads(read("issues.json", "[]"))
@@ -86,7 +137,9 @@ if argv[:1] == ["api"] and len(argv) > 1 and "/issues/" in argv[1] and argv[1].e
     if got is None:   # no list of its own: the comments the query gives for the issue
         node = next((x for x in json.loads(read("issues.json", "[]")) if str(x["number"]) == n), None)
         got = json.dumps([{"assoc": c["authorAssociation"], "body": c["body"], "login": (c["author"] or {}).get("login"),
-                           "type": (c["author"] or {}).get("__typename")} for c in node["comments"]["nodes"]] if node else [])
+                           "type": (c["author"] or {}).get("__typename"), "id": 100 + i, "node_id": f"IC{i}",
+                           "created_at": c.get("at", "2026-11-01T00:00:00Z"), "updated_at": c.get("edited", c.get("at", "2026-11-01T00:00:00Z")),
+                           "body_html": "<p>" + html.escape(c["body"]) + "</p>"} for i, c in enumerate(node["comments"]["nodes"])] if node else [])
     print(got); sys.exit(0)
 
 if argv[:1] == ["api"] and len(argv) > 1 and "/issues/" in argv[1] and argv[1].split("/issues/")[1].isdigit():
@@ -119,6 +172,10 @@ for prefix, name in (("repos/o/r/pulls?state=all", "prs-all"), ("repos/o/r/git/m
             sys.stderr.write("fake gh: HTTP 502\n"); sys.exit(1)
         print(read(f"{name}.json", "[]")); sys.exit(0)
 
+def page_of(url):   # → (first, last) of the page the URL asks for
+    size, page = (int((re.search(rf"[?&]{k}=(\d+)", url) or [0, one])[1]) for k, one in (("per_page", 30), ("page", 1)))
+    return (page - 1) * size, page * size
+
 if argv[:1] == ["api"] and len(argv) > 1 and argv[1].startswith("repos/o/r/pulls?"):
     state = "open" if "state=open" in argv[1] else "merged"
     if read(f"prs-{state}.fail") is not None:
@@ -126,7 +183,32 @@ if argv[:1] == ["api"] and len(argv) > 1 and argv[1].startswith("repos/o/r/pulls
     print(json.dumps([{"number": p.get("number"), "body": p.get("body"), "html_url": p.get("url"), "created_at": p.get("createdAt"),
                        "merged_at": p.get("mergedAt"), "state": "open" if state == "open" else "closed",
                        "head": {"ref": p.get("headRefName"), "sha": p.get("headRefOid")}}
-                      for p in json.loads(read(f"prs-{state}.json", "[]"))])); sys.exit(0)
+                      for p in json.loads(read(f"prs-{state}.json", "[]"))][slice(*page_of(argv[1]))])); sys.exit(0)
+
+if argv[:1] == ["api"] and len(argv) > 1 and argv[1].startswith("repos/o/r/pulls/"):   # one open pull request, and its commits (#940)
+    n = argv[1].split("/pulls/")[1].split("/")[0]
+    me = (read("login", "tester") or "tester").strip()
+    p = next((x for x in json.loads(read("prs-open.json", "[]")) if str(x["number"]) == n), None)
+    if "/commits" in argv[1]:
+        if read(f"pr-commits-{n}.fail") is not None:
+            sys.stderr.write("fake gh: HTTP 502\n"); sys.exit(1)
+        got = read(f"pr-commits-{n}.json")
+        if got is None:
+            log = subprocess.run(["git", "--git-dir", os.path.join(d, "..", "tree.origin.git"), "rev-list", "main.." + p["headRefOid"]],
+                                 capture_output=True, text=True, check=True).stdout.split()
+            got = json.dumps([{"sha": sha, "author": me, "committer": me} for sha in log])
+        print(got); sys.exit(0)
+    if read(f"pr-view-{n}.fail") is not None:
+        sys.stderr.write("fake gh: HTTP 502\n"); sys.exit(1)
+    x = p or {}
+    view = {"number": int(n), "state": "open" if p else "closed", "title": x.get("title", "work"), "body": x.get("body"),
+            "html_url": f"https://github.com/o/r/pull/{n}", "draft": x.get("isDraft", False), "user": x.get("author", {"login": me}),
+            "head": {"ref": x.get("headRefName", ""), "sha": x.get("headRefOid", ""), "repo": {"full_name": "eve/r" if x.get("isCrossRepository") else "o/r"}},
+            "base": {"ref": x.get("baseRefName", "main"), "sha": "0" * 40, "repo": {"full_name": "o/r"}},
+            "requested_reviewers": [], "requested_teams": [], "labels": [], "assignees": [],
+            "mergeable": json.loads((read(f"mergeable-{n}", "null") or "null").strip())}
+    view.update(json.loads(read(f"pr-view-{n}.json", "{}")))
+    print(json.dumps(view)); sys.exit(0)
 
 if argv[:2] == ["api", "user"]:
     login = (read("login", "tester") or "tester").strip()

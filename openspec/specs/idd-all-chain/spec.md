@@ -10,7 +10,7 @@ Defines the **chain-solve orchestration skill** (`/idd-all-chain`) — how a roo
 
 The `idd-all-chain` skill SHALL accept one or more root issue arguments (`/idd-all-chain #N` or `/idd-all-chain #N #M #P [--bfs] [--cwd <path>]`) and run a chain-solve workflow that:
 
-1. Creates a single cluster branch from the default branch. When N=1 the branch is named `idd/chain-<N>-<slug>` (backward compatible). When N>1 the branch is named `idd/chain-multi-<hash8>-<root1-slug>`, where `hash8` is the first 8 hex characters of `sha256` over the sorted-ascending root numbers joined by `-`, and `root1-slug` is the slug of the lowest root issue's title. On branch-name collision the chain shell SHALL retry with `hash16` (first 16 hex characters); on double collision the shell SHALL abort with a manual cleanup hint.
+1. Creates a single cluster branch from the default branch. When N=1 the branch is named `idd/chain-<N>-<slug>` (backward compatible). When N>1 the branch is named `idd/chain-multi-<hash8>-<root1-slug>`, where `hash8` is the first 8 hex characters of `sha256` over the sorted-ascending root numbers joined by `-`, and `root1-slug` is the slug of the lowest root issue's title. The slug comes from `scripts/lib/branchname.py`; when the title has no ASCII letter or digit it is empty, and the branch SHALL be `idd/chain-<N>` or `idd/chain-multi-<hash8>`, without a trailing `-`. A title that cannot be read SHALL stop the chain before the branch is made. On branch-name collision the chain shell SHALL retry with `hash16` (first 16 hex characters); on double collision the shell SHALL abort with a manual cleanup hint.
 2. Recursively invokes `/idd-all #M --in-chain` for each root issue and each chain-eligible spawned issue, using either DFS or BFS traversal as specified below.
 3. Stops processing the chain queue when the queue is empty, the per-root depth limit (`chain_max_depth=3`) is reached for the current subtree, or the total issues cap (`chain_max_issues=10`) is reached for the whole chain.
 4. Opens exactly one pull request after the chain completes, covering all chained issues across all root subtrees; none when the cluster branch has no commit. A meeting is not one of those issues (requirement "A meeting in a chain is an outcome of its own").
@@ -72,6 +72,12 @@ Each root issue SHALL have its own independent depth counter starting at zero. S
 - **AND** the 11th spawn is NOT added to the chain queue (total cap enforced)
 - **AND** Phase 4 report lists the 11th spawn under "filed only, not chained (max-issues cap)"
 
+#### Scenario: the lowest root's title has no slug
+
+- **GIVEN** the title of the lowest root issue has no ASCII letter or digit
+- **WHEN** user invokes `/idd-all-chain #28`, or `/idd-all-chain #44 #45 #50`
+- **THEN** the chain shell creates branch `idd/chain-28`, or `idd/chain-multi-<hash8>`
+
 
 <!-- @trace
 source: idd-842-standing-requirements
@@ -93,7 +99,7 @@ tests:
 ---
 ### Requirement: idd-all-chain SHALL halt the chain on verify failure and preserve partial commits
 
-When any chained `/idd-all #M --in-chain` invocation completes with verify FAIL state, the chain shell MUST scope the halt to the failing root's subtree only (not the entire queue), preserve all commits already made on the cluster branch, and continue processing the chain queue for other root subtrees whose work is independent. Specifically the shell MUST:
+When any chained `/idd-all #M --in-chain` invocation completes with verify FAIL state, other than one that the requirement "A verify FAIL without a Blocking finding does not halt its root" lets go on, the chain shell MUST scope the halt to the failing root's subtree only (not the entire queue), preserve all commits already made on the cluster branch, and continue processing the chain queue for other root subtrees whose work is independent. Specifically the shell MUST:
 
 1. Identify the `root_id` of the failing issue (from the manifest entry, or from `root_issues[0]` if the failing issue is a root itself)
 2. Add that `root_id` to the `FAIL_ROOTS[]` set
@@ -156,7 +162,7 @@ After the chain queue is processed (full success, per-root partial failure, or a
 2. `Refs #<root_1> #<root_2> ... #<chained_1> #<chained_2> ...` listing all chained issue numbers (all roots first, then their spawns), without the meetings
 3. A `## Cluster overview` section with a table summarizing each issue (issue number, `root_id` it belongs to, spawn source, phase, head commit)
 4. A `## Per-issue details` section using collapsed `<details>` HTML elements per issue
-5. A `## Review status` checklist where the final box reads `- [x] **Verify-gated**: per-issue verify PASS — cluster ready to merge → /idd-close #<root> #<chained_1> ... per issue after merge` (default), or with `--review` opt-in `awaiting human acceptance (re-opened confirmation loop per --review)` (per #108 Foresay doctrine; section heading swapped from `## Pending review` in v2.66.0)
+5. A `## Review status` checklist where the final box reads `- [x] **Verify-gated**: per-issue verify PASS — cluster ready to merge → /idd-close #<root> #<chained_1> ... per issue after merge` (default), or with `--review` opt-in `awaiting human acceptance (re-opened confirmation loop per --review)` (per #108 Foresay doctrine; section heading swapped from `## Pending review` in v2.66.0). The requirement "A verify FAIL without a Blocking finding does not halt its root" says what the boxes read when an issue is left open
 
 The PR body SHALL NOT contain `Closes #N` / `Fixes #N` / `Resolves #N` trailers (per existing IDD discipline against auto-close).
 
@@ -175,7 +181,7 @@ The PR body SHALL NOT contain `Closes #N` / `Fixes #N` / `Resolves #N` trailers 
 - **AND** the body contains `Refs #44 #45 #50 #X`
 - **AND** the cluster overview table includes a `root_id` column showing #X belongs to root_id=44
 
-No executable check: Phase 3 and Phase 4 are blocks the model runs with state it carries between calls; the `run-route` suite runs the dispatch that fills that state, and no suite opens a cluster pull request.
+No executable check: Phase 3 and Phase 4 are blocks the model runs with state it carries between calls; the `run-route` suite runs the dispatch that fills that state, and both blocks with a state it sets and a stand-in for `gh-egress.sh`; no suite opens a cluster pull request.
 
 <!-- @trace
 source: idd-842-standing-requirements
@@ -365,7 +371,7 @@ tests:
 ---
 ### Requirement: A meeting in a chain is an outcome of its own
 
-After each `/idd-all #M --in-chain` whose issue is not at `verified`, the chain shell SHALL ask `scripts/run-route.sh` which route the run took. On `meeting` it SHALL record the issue as a meeting, SHALL NOT mark its root as failed, SHALL NOT remove an issue from the queue, and SHALL go on to read the issues the run spawned. Every other answer, `unknown` included, SHALL be handled as a failure as before.
+After each `/idd-all #M --in-chain` whose issue is not at `verified`, the chain shell SHALL ask `scripts/run-route.sh` which route the run took. On `meeting` it SHALL record the issue as a meeting, SHALL NOT mark its root as failed, SHALL NOT remove an issue from the queue, and SHALL go on to read the issues the run spawned. Every other answer, `unknown` included, SHALL be handled as a failure as before, unless the requirement "A verify FAIL without a Blocking finding does not halt its root" applies.
 
 The helper SHALL answer `code` when the checked-out branch has a commit of the issue that is not on the base (the commit that records the attachment manifest of a meeting does not count), `meeting` when there is none and the latest trusted Diagnosis records meeting, `other` when there is none and the Diagnosis records another type or is missing, and `unknown` when git or GitHub did not answer.
 
@@ -395,6 +401,42 @@ code:
   - plugins/issue-driven-dev/references/chain-flow.md
   - plugins/issue-driven-dev/skills/idd-all/SKILL.md
   - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/run-route/test.sh
+-->
+
+---
+### Requirement: A verify FAIL without a Blocking finding does not halt its root
+
+A run with `--in-chain` fixes Blocking findings only, so it can end at `needs-fix` with nothing left that it may fix. After a chained run that ends at phase `needs-fix`, the chain shell SHALL read the newest verify report this account posted on the issue with `scripts/verify-gate.py`, through `close-stage.py gate`, and only a report about the commit at `HEAD`. When the report has 0 Blocking and 0 Needs decision rows, says that every requirement is addressed, and has at least one In-scope fix row, the shell SHALL record the issue as left open, SHALL NOT mark its root as failed, SHALL NOT remove an issue from the queue, and SHALL go on to read the issues the run spawned. In every other case, a report that cannot be read included, the issue SHALL be handled as a failure as before.
+
+The issue goes into the cluster pull request with phase `needs-fix`. Neither the pull request nor the final report SHALL say that every verify passed: the pull request SHALL say at which issues In-scope fixes are left open, in place of the box `**Verify-gated**`, and the final report SHALL list each such issue with the number, the severity and the finding of every open In-scope fix row and the address of the report, and SHALL NOT call its root `PASS`: it is `OPEN`, or `FAIL` when another issue of that root failed.
+
+#### Scenario: a root is left with one In-scope fix
+
+- **GIVEN** a chain whose root #5 spawned #6 and #7
+- **WHEN** the run of #6 ends at `needs-fix`, and its newest report has 0 Blocking rows and one MEDIUM In-scope fix, row 4
+- **THEN** #7 is processed, the pull request says that #6 is left open, and the final report names row 4 of #6
+
+##### Example: which verify FAIL lets a root go on
+
+| Phase of the issue | Its newest verify report | The root |
+| --- | --- | --- |
+| `needs-fix` | 0 Blocking, one In-scope fix, MEDIUM or LOW | goes on, and the row is named |
+| `needs-fix` | one Blocking row and one In-scope fix | is halted |
+| `needs-fix` | one In-scope fix and one Needs decision row | is halted |
+| `needs-fix` | one In-scope fix, and `1 / 2 requirements addressed` | is halted |
+| `needs-fix` | one In-scope fix, about another commit than `HEAD` | is halted |
+| `needs-fix` | the gate cannot read it, or there is none | is halted |
+| `implemented` | 0 Blocking, one MEDIUM In-scope fix | is halted |
+
+<!-- @trace
+source: idd-891-verdict-open-fix
+updated: 2026-12-25
+code:
+  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
+  - plugins/issue-driven-dev/references/chain-flow.md
+  - plugins/issue-driven-dev/scripts/verify-gate.py
 tests:
   - plugins/issue-driven-dev/scripts/tests/run-route/test.sh
 -->

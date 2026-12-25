@@ -1,0 +1,136 @@
+{
+ "job": {
+  "id": 155895393858,
+  "run_id": 50524002929,
+  "workflow_name": "tests",
+  "head_branch": "idd/verify-batch",
+  "run_url": "https://api.github.com/repos/PsychQuant/issue-driven-development/actions/runs/50524002929",
+  "run_attempt": 1,
+  "node_id": "CR_kwDOSST93s8AAAAkTBbuQg",
+  "head_sha": "16a80bc06ea869cb1f5cc260e10a4176d9f0e543",
+  "url": "https://api.github.com/repos/PsychQuant/issue-driven-development/actions/jobs/155895393858",
+  "html_url": "https://github.com/PsychQuant/issue-driven-development/actions/runs/50524002929/job/155895393858",
+  "status": "completed",
+  "conclusion": "failure",
+  "created_at": "2026-12-19T18:31:23Z",
+  "started_at": "2026-12-19T18:31:28Z",
+  "completed_at": "2026-12-19T18:59:20Z",
+  "name": "suites",
+  "steps": [
+   {
+    "name": "Set up job",
+    "status": "completed",
+    "conclusion": "success",
+    "number": 1,
+    "started_at": "2026-12-19T18:31:28Z",
+    "completed_at": "2026-12-19T18:31:29Z"
+   },
+   {
+    "name": "Run actions/checkout@v4",
+    "status": "completed",
+    "conclusion": "success",
+    "number": 2,
+    "started_at": "2026-12-19T18:31:29Z",
+    "completed_at": "2026-12-19T18:31:30Z"
+   },
+   {
+    "name": "Run actions/setup-python@v5",
+    "status": "completed",
+    "conclusion": "success",
+    "number": 3,
+    "started_at": "2026-12-19T18:31:30Z",
+    "completed_at": "2026-12-19T18:31:30Z"
+   },
+   {
+    "name": "Install egress parser and skill test dependencies",
+    "status": "completed",
+    "conclusion": "success",
+    "number": 4,
+    "started_at": "2026-12-19T18:31:30Z",
+    "completed_at": "2026-12-19T18:31:31Z"
+   },
+   {
+    "name": "Install zsh",
+    "status": "completed",
+    "conclusion": "success",
+    "number": 5,
+    "started_at": "2026-12-19T18:31:31Z",
+    "completed_at": "2026-12-19T18:31:40Z"
+   },
+   {
+    "name": "Run all fixture suites",
+    "status": "completed",
+    "conclusion": "failure",
+    "number": 6,
+    "started_at": "2026-12-19T18:31:41Z",
+    "completed_at": "2026-12-19T18:59:19Z"
+   },
+   {
+    "name": "Run spectra-archive-post-ic tests",
+    "status": "completed",
+    "conclusion": "skipped",
+    "number": 7,
+    "started_at": "2026-12-19T18:59:19Z",
+    "completed_at": "2026-12-19T18:59:19Z"
+   },
+   {
+    "name": "Post Run actions/setup-python@v5",
+    "status": "completed",
+    "conclusion": "skipped",
+    "number": 13,
+    "started_at": "2026-12-19T18:59:19Z",
+    "completed_at": "2026-12-19T18:59:19Z"
+   },
+   {
+    "name": "Post Run actions/checkout@v4",
+    "status": "completed",
+    "conclusion": "success",
+    "number": 14,
+    "started_at": "2026-12-19T18:59:19Z",
+    "completed_at": "2026-12-19T18:59:19Z"
+   },
+   {
+    "name": "Complete job",
+    "status": "completed",
+    "conclusion": "success",
+    "number": 15,
+    "started_at": "2026-12-19T18:59:19Z",
+    "completed_at": "2026-12-19T18:59:19Z"
+   }
+  ],
+  "check_run_url": "https://api.github.com/repos/PsychQuant/issue-driven-development/check-runs/155895393858",
+  "labels": [
+   "ubuntu-latest"
+  ],
+  "runner_id": 1000011905,
+  "runner_name": "GitHub Actions 1000011905",
+  "runner_group_id": 0,
+  "runner_group_name": "GitHub Actions"
+ },
+ "annotations": [
+  {
+   "path": ".github",
+   "blob_href": "https://github.com/PsychQuant/issue-driven-development/blob/16a80bc06ea869cb1f5cc260e10a4176d9f0e543/.github",
+   "start_line": 2,
+   "start_column": null,
+   "end_line": 2,
+   "end_column": null,
+   "annotation_level": "warning",
+   "title": "",
+   "message": "Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@v4, actions/setup-python@v5. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/",
+   "raw_details": ""
+  },
+  {
+   "path": ".github",
+   "blob_href": "https://github.com/PsychQuant/issue-driven-development/blob/16a80bc06ea869cb1f5cc260e10a4176d9f0e543/.github",
+   "start_line": 202,
+   "start_column": null,
+   "end_line": 202,
+   "end_column": null,
+   "annotation_level": "failure",
+   "title": "",
+   "message": "Process completed with exit code 1.",
+   "raw_details": ""
+  }
+ ]
+}

@@ -2,7 +2,7 @@
 # check-existing-work.sh — does a PR or a branch already address issue N? (#366)
 #
 # Usage:
-#   check-existing-work.sh [--cwd DIR] [--skip-branches] [--issues-file F] <owner/repo> <issue-number> [<issue-number>...]
+#   check-existing-work.sh [--cwd DIR] [--skip-branches] [--issues-file F] [--pr-limit L] <owner/repo> <issue-number> [<issue-number>...]
 #   --skip-branches (#547): no git fetch and no remote-tracking branches in DIR (a clone without a remote, opted
 #   into its local branch; a clone without any remote is not fetched without the flag either, and says so in
 #   "notes", but its own idd/N branches are read, #552); the PR lookups run as usual and a top-level "notes" list says the lookup was skipped.
@@ -13,9 +13,14 @@
 #   state is OPEN is then asked about (none: an answer without issues, and no PR list is fetched). The matching,
 #   the evidence and the verdicts are the same either way.
 #
+#   --pr-limit L (#940): read up to L pull requests of each of the two lists instead of 100 (100 to 10000); every "limit" below is
+#   then L.
+#
 # Stdout: JSON
-#   {"repo":..., "truncated":bool, "errors":[...],
+#   {"repo":..., "truncated":bool, "errors":[...], "limits":[...],
 #    "issues":{"<N>":{"verdict":"blocked|resume|unknown|clear","reason":...,"evidence":[{"kind":"E1",...}]}}}
+# "limits" (#940) names those of "errors" that are a limit of this check (a list that is longer than what is read) and
+# not a read that failed: reading again changes nothing about them.
 # Exit: 0 a result was produced (including `unknown` verdicts) · 1 no result could be produced · 2 usage error
 #
 # This is the ONLY implementation of "which PR/branch addresses issue N". Skills call it; they do not embed a
@@ -31,6 +36,14 @@
 #   E4 remote branch idd/N or idd/N-* that is not a stale merged leftover; or such a branch that is only
 #      in --cwd, with a commit that is not on the default branch (`"local": true`, #416)                 → resume
 #   E6 commit not on the default branch with a line `Refs #N`, on a branch that is not stale-merged      → shown
+#   E7 open PR of <owner/repo>, not E1, that a `**PR**:` line under `## Current Status` of the issue's own body names
+#      (#871), by `#P`, `<owner/repo>#P` or its address                                                  → blocks
+#      (its head is the issue's own idd/N[-*] branch: a resume; the issue's author cannot write to the repository
+#      (`"trusted": false`): shown only, since anyone can open an issue; a verdict that is not `blocked` has it in "reason",
+#      which is all that some callers print). Only the references the value starts with count, with `,` or `、` between
+#      them, up to the first other word; the words PR, draft and open, brackets, backticks and emphasis may stand before
+#      one. One that is struck out or in an HTML comment is not there. An open PR further on in the line is no evidence,
+#      and "reason" names it in the same way
 # Evidence of a separate code repository (#861). When `origin` of --cwd is another repository on github.com than <owner/repo>
 # (scripts/lib/issueprs.py, place), E1, E2 and E3 are also read there, and only the full form `<owner/repo>#N` counts;
 # such an entry has a "repo" key and its ref is `PR CODE-OWNER/CODE-REPO#n`. The branches are origin's, so the default
@@ -39,7 +52,9 @@
 # where a branch would say `resume`: an open pull request there may block. An origin on another host is not read; a note
 # says so. With --skip-branches --cwd is not looked at, and neither is its origin.
 # `#N` matches only when the char before it is not [A-Za-z0-9_/-] and the char after the digits is not a digit.
-# A PR created before the issue is never reported (pr-issue-matching.md, #305).
+# A PR created before the issue is never reported (pr-issue-matching.md, #305), except as E7: there the issue names the
+# PR, and that can be an older one. E7 is not looked for in an issue taken from --issues-file: a listing does not say
+# whether its author can write.
 # A PR list at its limit (100) makes the verdict `unknown`, with one exception (#471): the merged list, for an issue
 # created after the oldest merged PR that was read (the list is newest-created first, so no unread one qualifies).
 # stale-merged: the branch tip equals the head commit of a merged PR (decided by commit, not by name).
@@ -58,11 +73,12 @@ GH_REST = ["bash", os.environ["IDD_GH_REST"]]
 # This program arrives on stdin and has no file of its own, so the wrapper hands over the directory.
 sys.path.insert(0, os.environ["IDD_LIB"])
 try:
-    from issuerefs import COMMIT_REFS, declares, precise
+    from issuerefs import COMMIT_REFS, _outside_fences, declares, numbers, precise
+    from commentauthor import TRUSTED, association
     import gh_rest
     import issueprs
 except ImportError as e:
-    print(f"check-existing-work.sh: cannot load scripts/lib/issuerefs.py, gh_rest.py and issueprs.py ({e}); no result", file=sys.stderr)
+    print(f"check-existing-work.sh: cannot load scripts/lib/issuerefs.py, commentauthor.py, gh_rest.py and issueprs.py ({e}); no result", file=sys.stderr)
     sys.exit(1)
 
 LIMIT = 100
@@ -70,7 +86,7 @@ LIMIT = 100
 
 def usage(msg):
     print(f"check-existing-work.sh: {msg}", file=sys.stderr)
-    print("usage: check-existing-work.sh [--cwd DIR] [--skip-branches] [--issues-file F] <owner/repo> <issue-number>...", file=sys.stderr)
+    print("usage: check-existing-work.sh [--cwd DIR] [--skip-branches] [--issues-file F] [--pr-limit L] <owner/repo> <issue-number>...", file=sys.stderr)
     sys.exit(2)
 
 
@@ -79,7 +95,12 @@ cwd = "."
 skip_branches = False
 seen_cwd = False
 issues_file = None
-while args[:1] in (["--cwd"], ["--skip-branches"], ["--issues-file"]):
+while args[:1] in (["--cwd"], ["--skip-branches"], ["--issues-file"], ["--pr-limit"]):
+    if args[0] == "--pr-limit":
+        if not re.fullmatch(r"[0-9]{3,5}", "".join(args[1:2])) or not 100 <= int(args[1]) <= 10000:
+            usage("--pr-limit needs a number from 100 to 10000")
+        LIMIT, args = int(args[1]), args[2:]
+        continue
     if args[0] == "--skip-branches":
         skip_branches, args = True, args[1:]
         continue
@@ -125,11 +146,12 @@ if issues_file is not None:
     if not issues:
         issues = file_open
         if not issues:   # nothing to ask: no fetch at all
-            print(json.dumps({"repo": repo, "truncated": False, "errors": [], "issues": {},
+            print(json.dumps({"repo": repo, "truncated": False, "errors": [], "limits": [], "issues": {},
                               "notes": ["--issues-file holds no OPEN issue; nothing was looked up"]}, ensure_ascii=False))
             sys.exit(0)
 
 errors = []
+limits = []   # those of errors that no further read would change (#940)
 truncated = False
 
 
@@ -162,6 +184,7 @@ merged_prs = merged_prs or []
 if len(open_prs) >= LIMIT:
     truncated = True
     errors.append(f"open PR list reached its limit ({LIMIT}); older PRs were not checked")
+    limits.append(errors[-1])
 # The merged list at its limit (#471). The list arrives newest-created first (REST `pulls`, its default order), and
 # E3 never reports a PR created before the issue. So when the oldest PR read was created before the issue, every
 # unread merged PR was created earlier still and could not have been reported: the cut says nothing about that
@@ -176,6 +199,7 @@ if merged_cut:
         merged_floor = times[-1]
     else:
         errors.append("merged PR list was not ordered newest-created first; the issue's creation time cannot bound it")
+        limits.append(errors[-1])
 merged_cut_matters = False
 
 
@@ -219,7 +243,7 @@ metas = {}
 
 def meta_of(n):
     if n not in metas:
-        metas[n] = listed.get(n) or gh_json(GH_REST + ["issue-view", str(n), "--repo", repo, "--json", "createdAt,state"], f"gh issue view {n}")
+        metas[n] = listed.get(n) or gh_json(GH_REST + ["issue-view", str(n), "--repo", repo, "--json", "createdAt,state,body"], f"gh issue view {n}")
     return metas[n]
 
 
@@ -234,6 +258,7 @@ if not skip_branches and not no_remote:
             try:
                 whole, code_lists[which] = issueprs.listed(code, which, min(born), code_heads)
                 why = "" if whole else f"the {which} pull requests of origin ({issueprs.name_of(code)}) were not read whole"
+                limits += [why] if why else []
             except (issueprs.Unread, gh_rest.GhError, OSError) as exc:
                 why = f"the {which} pull requests of origin ({issueprs.name_of(code)}) could not be read: {issueprs.shown(exc, 160)}"
             if why:
@@ -298,6 +323,54 @@ def reopened_after(n, when):
     return any(t > when for t in times)
 
 
+# E7 (#871): the one line of the body that is read, and only in the section idd-update writes
+STATUS_PR = re.compile(r"\s*(?:[-*]\s+)?\*\*PR\*\*\s*[:：](.*)")
+OWN_FULL = re.compile(r"(?:https://github\.com/%s/pull/|(?<![A-Za-z0-9_./-])%s#)(?=\d)" % (re.escape(repo), re.escape(repo)), re.I)
+
+
+NOT_THERE = re.compile(r"<!--.*?(?:-->|$)|(~~?)(?!~)[^~]+\1")   # an HTML comment; struck-out text
+MARKUP = re.compile(r"[`*]+|(?<![A-Za-z0-9_./-])_+")   # backticks and emphasis; the `_` of `a_b` and `a/_b` is part of a name
+FOREIGN = re.compile(r"\[[^\[\]]*\]\((?![\s<]*#[0-9])[^)]*\)")   # after OWN_FULL: a link to anything but a PR here, whatever its text says
+# `#P`; before it, in any order: PR, draft, open, an opening bracket, the text of a link whose address it is. Closed list
+LEADING_PR = re.compile(r"(?:\s|(?:PR|draft|open)\b[:：]?|[<(（]|\[[^\[\]]*\]\(|\[)*(#[0-9]+)\S*\s*", re.I)
+
+
+def leading(value):
+    """The numbers of the references `value` starts with, separated by commas. `#328 (stacked on #327)` names 328 alone."""
+    found = []
+    for item in re.split("[,，、]", value):
+        m = LEADING_PR.match(item)
+        if m:
+            found += numbers(m.group(1))[1]
+        if item.strip() and not (m and m.end() == len(item)):
+            break
+    return found
+
+
+def status_prs(body):
+    """(the numbers the `**PR**:` lines under `## Current Status` start with, all numbers on those lines). The section
+    ends at the next `#` or `##` heading."""
+    here, found, on_line = False, [], []
+    for line in _outside_fences((body or "").replace("\r\n", "\n")):
+        if re.match(r"##?\s", line):
+            here = line.rstrip() == "## Current Status"
+        m = STATUS_PR.match(line) if here else None
+        if m:
+            value = FOREIGN.sub(" (a link) ", OWN_FULL.sub(" #", MARKUP.sub(" ", NOT_THERE.sub(" ", m.group(1)))))
+            found += leading(value)
+            on_line += numbers(value)[1]
+    return found, on_line
+
+
+def author_can_write(n):
+    """True or False; None when GitHub did not say."""
+    try:
+        data = gh_rest.api(f"repos/{repo}/issues/{n}", None, "the issue's author")
+    except gh_rest.GhError:
+        return None
+    return association(data) in TRUSTED if isinstance(data, dict) else None
+
+
 out = {}
 for n in issues:
     meta = meta_of(n)
@@ -321,6 +394,21 @@ for n in issues:
                        "url": p.get("url"), "own": own(p["headRefName"], n)})
         else:
             ev.append({"kind": "E2", "ref": f"PR #{p['number']}", "pr": p["number"], "head": p["headRefName"], "url": p.get("url")})
+    shown_only = []
+    declared, (starts, on_line) = {e["pr"] for e in ev if e["kind"] == "E1"}, status_prs(meta.get("body"))
+    passed_by = [f"PR #{p['number']} (on the **PR** line of issue #{n}, not counted: the line does not start with it)"
+                 for p in open_prs if p["number"] in on_line and p["number"] not in declared.union(starts)]
+    named = [p for p in open_prs if p["number"] in starts and p["number"] not in declared]
+    if named:
+        trusted = author_can_write(n)
+        if trusted is None:
+            issue_errs.append(f"the author of issue #{n} could not be read; what its body names "
+                              f"({', '.join('PR #%d' % p['number'] for p in named)}) was not counted")
+        for p in named:
+            ev.append({"kind": "E7", "ref": f"PR #{p['number']}", "pr": p["number"], "head": p["headRefName"],
+                       "url": p.get("url"), "own": own(p["headRefName"], n), "trusted": bool(trusted)})
+            if trusted is False:
+                shown_only.append(f"PR #{p['number']} (E7, shown only: the author of issue #{n} cannot write to the repository)")
     if state == "OPEN":
         for p in merged_prs:
             if p["createdAt"] >= created and declares(p.get("body"), n):
@@ -356,8 +444,9 @@ for n in issues:
         if own(b, n) and local_only[b] not in merged_heads and unmerged(local_only[b]):
             ev.append({"kind": "E4", "ref": f"local branch {b}", "branch": b, "local": True})
 
-    blocking = [e for e in ev if (e["kind"] == "E1" and not e["own"]) or (e["kind"] == "E3" and not e["excused"])]
-    resume = [e for e in ev if (e["kind"] == "E1" and e["own"]) or e["kind"] == "E4"]
+    claims = [e for e in ev if e["kind"] == "E1" or (e["kind"] == "E7" and e["trusted"])]   # this PR addresses the issue
+    blocking = [e for e in ev if (e in claims and not e["own"]) or (e["kind"] == "E3" and not e["excused"])]
+    resume = [e for e in ev if (e in claims and e["own"]) or e["kind"] == "E4"]
     if blocking:
         verdict, reason = "blocked", "; ".join(f"{e['ref']} ({e['kind']})" for e in blocking)
     elif code and unread:   # a pull request that blocks may be among those not read (#861)
@@ -368,11 +457,14 @@ for n in issues:
         verdict, reason = "unknown", "; ".join(errors + issue_errs)
     else:
         verdict, reason = "clear", ""
+    if verdict != "blocked":
+        reason = "; ".join(x for x in [reason] + shown_only + passed_by if x)
     out[str(n)] = {"verdict": verdict, "reason": reason, "evidence": ev}
 
 if merged_cut_matters:
     errors.append(MERGED_LIMIT)
-result = {"repo": repo, "truncated": truncated, "errors": errors, "issues": out}
+    limits.append(MERGED_LIMIT)
+result = {"repo": repo, "truncated": truncated, "errors": errors, "limits": limits, "issues": out}
 if notes:
     result["notes"] = notes
 print(json.dumps(result, ensure_ascii=False))

@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **A SHA-256 for the binary (PsychQuant/issue-driven-development#463).** With `binaries.idd-route.sha256` in `plugin.json` the wrapper compares the download before it makes it executable; a file that is not the recorded one is not installed and nothing is run. It compares the installed file on every run too: another file, an older version included, is downloaded again, and is not run when that fails. No value is recorded for v0.3.0 yet: the wrapper installs it as before and says that it was not checked. Change `idd-463-route-binary-check`.
+
+### Changed
+
+- **The candidates of `/idd-route:recommend` are the recorded agents (PsychQuant/issue-driven-development#950).** The default was a list of 4.x models, so records of newer ones, and of `claude-fable-*`, matched no candidate. The skill now asks `scripts/route-candidates.py` of the `issue-driven-dev` plugin; without that plugin, pass `--candidates`. The README, `CLAUDE.md` and the descriptions name no model list any more.
+- `/idd-route:backfill` says that the pinned binary writes `claude-opus-4.7` for every branch that is not a codex one, whichever model did the work.
+
+### Fixed
+
+- **`/idd-route:backfill` no longer presents a guessed `Simple` as a parsing rule (#338).** The skill said that a diagnosis
+  without a tier falls back to `Simple`. It now says what the Complexity column of backfilled records is: a best-effort
+  value for statistics, in which `Simple` can also mean "no usable tier", and which must not be read as the verdict of the
+  actionability gate. It also says what the binary should write instead, `unknown`; the pinned v0.3.0 does not do that yet.
+  Change `idd-338-backfill-complexity-not-a-verdict`.
+- **The wrapper installs the version the plugin names or nothing (PsychQuant/issue-driven-development#463).** When that release was missing it took `releases/latest` without a word and still recorded the named version; now nothing is installed, an older binary goes on with a warning (not when a SHA-256 is recorded, see below), and no version is recorded. An HTTP error page is no longer saved as the binary (`curl -f`, https only). The asset has a fixed address, so `gh` and the API are not asked any more. An interrupted download leaves no temporary file in `~/bin`.
+
 ## [0.2.0] - 2026-05-02
 
 ### Changed

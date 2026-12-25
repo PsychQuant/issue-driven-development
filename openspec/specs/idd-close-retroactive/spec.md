@@ -23,6 +23,7 @@ The mode does the following, and nothing else is to be inferred by similarity:
 | 3 (confirm) | required; there is no unattended path |
 | 3.5 (follow-up keywords in the draft) | runs |
 | 3.6 (residue of the Diagnosis) | runs |
+| 3.7 (proposed corrections nobody dealt with) | runs; it only lists them |
 | 4 (publish and close) | the comment is published; the issue is not closed again |
 | 4.5 (routing outcome) | skipped |
 | 5 (report) | runs |
@@ -45,6 +46,7 @@ The mode does the following, and nothing else is to be inferred by similarity:
 | 1.55 | one, shared with the other gates | skipped |
 | 3.5 | one | runs |
 | 3.6 | one | runs |
+| 3.7 | one | runs |
 | 6.3 | one | skipped |
 | 6.8 | one | runs |
 | the step named `Step 0 之前` | one | runs |

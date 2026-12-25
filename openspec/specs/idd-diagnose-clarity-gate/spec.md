@@ -12,11 +12,11 @@ Sourced from #135 (initial hard-refuse baseline) + #137 (reason-pattern accept +
 
 ### Requirement: Gate SHALL refuse when surfaced rows exist
 
-The Step 0.5 gate SHALL refuse diagnosis (exit non-zero) when the target issue body contains a `### Clarity Surface` block with one or more rows whose `Status` field equals `surfaced`. The refuse message SHALL identify the surfaced row count and provide actionable next steps (resolve via `/idd-clarify --status resolved=...`, dismiss via `--status dismissed=...`, or domain-expert consultation).
+The Step 0.5 gate SHALL refuse diagnosis (exit non-zero) when the target issue body contains a `### Clarity Surface` block with one or more rows whose `Status` field equals `surfaced`. The refuse message SHALL identify the surfaced row count and provide actionable next steps (resolve via `/idd-clarify --status resolved=...`, dismiss via `--status dismissed=...`, or domain-expert consultation). With a person present the rows are asked before the gate refuses (requirement "With a person present the gate asks before it refuses"); the refusal of this requirement then follows when a row is still unanswered.
 
 #### Scenario: Single surfaced row triggers refuse
 
-- **WHEN** `/idd-diagnose #42` is invoked and #42 body contains 1 `surfaced` row
+- **WHEN** `/idd-diagnose #42` is invoked unattended and #42 body contains 1 `surfaced` row
 - **THEN** the gate SHALL exit non-zero with refuse message listing 1 surfaced row + actionable next steps
 
 #### Scenario: Mixed surfaced and resolved triggers refuse
@@ -27,7 +27,7 @@ The Step 0.5 gate SHALL refuse diagnosis (exit non-zero) when the target issue b
 ---
 ### Requirement: Gate SHALL refuse legacy deferred rows (no registry-cited reason)
 
-The Step 0.5 gate SHALL refuse diagnosis when the target issue body contains a `### Clarity Surface` block with one or more `deferred` rows whose `Reason` field is absent, empty, or set to a literal NOT registered in `plugins/issue-driven-dev/rules/append-vs-modify.md` § Reason pattern registry. These represent legacy clarify-failed deferrals or manual defer actions that require human resolution before diagnosis proceeds.
+The Step 0.5 gate SHALL refuse diagnosis when the target issue body contains a `### Clarity Surface` block with one or more `deferred` rows whose `Reason` field is absent, empty, or set to a literal NOT registered in `plugins/issue-driven-dev/rules/append-vs-modify.md` § Reason pattern registry. These represent legacy clarify-failed deferrals or manual defer actions that require human resolution before diagnosis proceeds. With a person present they are asked first, like `surfaced` rows.
 
 #### Scenario: Deferred row with no Reason field (legacy schema)
 
@@ -112,7 +112,7 @@ The reason literal recognized by this gate SHALL match exactly the literal writt
 ---
 ### Requirement: A Status outside the five values SHALL count as unresolved
 
-The Step 0.5 gate SHALL find the Status column of a `### Clarity Surface` table from the table's header (the header cell that reads `Status`) and SHALL judge every row of that table by its Status cell. The values are a closed list of five, and no other spelling SHALL be read as one of them: `surfaced`, `deferred`, `resolved`, `dismissed`, `passed`, each exactly as spelled, alone or followed by a space and further text (as in `resolved @ <time> (reason: …)`). A row whose Status cell holds anything else, is empty, or is missing because the row is too short SHALL count as unresolved, and the gate SHALL refuse. The refusal SHALL list the five values and SHALL say, for each such row, its place in the table and what its Status cell holds. When the first table of a block has a header without a Status column, every row of that table SHALL count as unresolved.
+The Step 0.5 gate SHALL find the Status column of a `### Clarity Surface` table from the table's header (the header cell that reads `Status`) and SHALL judge every row of that table by its Status cell. The values are a closed list of five, and no other spelling SHALL be read as one of them: `surfaced`, `deferred`, `resolved`, `dismissed`, `passed`, each exactly as spelled, alone or followed by a space and further text (as in `resolved @ <time> (reason: …)`). A row whose Status cell holds anything else, is empty, or is missing because the row is too short SHALL count as unresolved, and the gate SHALL refuse. The refusal SHALL list the five values and SHALL say, for each such row, its number and what its Status cell holds. The number SHALL be the one `/idd-clarify --status` takes: rows are counted over the whole body, as `scripts/clarity-rows.py` counts them (capability `idd-clarify`). A row that `--status` cannot reach (a first table without a Status column in a second or later block) SHALL be named without a number. When the first table of a block has a header without a Status column, every row of that table SHALL count as unresolved.
 
 The reading SHALL be done by `scripts/clarity-gate.py`; the skill SHALL NOT count rows with a pattern of its own. The helper SHALL print one line, `clarity #N: VERDICT=proceed|refuse BLOCK=yes|no SURFACED=a DEFERRED_LEGACY=b DEFERRED_AUTO=c UNRECOGNISED=d`, and SHALL exit 0 on proceed and 1 on refuse.
 
@@ -166,6 +166,22 @@ The table has the header `Type | Source | Question for you | Status` unless the 
 | a fence that is never closed, then a block with a surfaced row | refuse | 1 unrecognised |
 | a block heading, then a fence that is never closed, then a surfaced row | refuse | 1 unrecognised |
 
+#### Scenario: A row of a second block with Status open
+
+- **WHEN** a table before that row, in the same block or in an earlier one, has rows of its own
+- **THEN** the message SHALL count those rows too, so that `/idd-clarify --status` with the number it gives reaches that row
+
+##### Example: the number the message gives
+
+One body: a first block with a table (`resolved`, `done`), a table without a Status column (one row `open`) and a table (`todo`), then a second block (`pending`).
+
+| row | the message says |
+| --- | --- |
+| `done` | row 2 |
+| `todo` | row 3 |
+| `pending` | row 4 |
+| `open`, in a table without a Status column that is not the first of the body | not named |
+
 
 <!-- @trace
 source: idd-322-fix1
@@ -195,7 +211,7 @@ tests:
 ---
 ### Requirement: The gate SHALL stop when the issue body cannot be read
 
-When the read of the issue body fails, Step 0.5 SHALL stop with a message that says the gate was not evaluated. A failed read SHALL NOT be treated as a body without a `### Clarity Surface` block.
+When the read of the issue body fails, Step 0.5 SHALL stop with a message that says the gate was not evaluated, and SHALL ask nothing. A failed read SHALL NOT be treated as a body without a `### Clarity Surface` block.
 
 #### Scenario: The read fails
 
@@ -204,7 +220,7 @@ When the read of the issue body fails, Step 0.5 SHALL stop with a message that s
 
 ##### Example: a failed read is not a body without a block
 
-The Step 0.5 block is run as written, with a stand-in for `gh`.
+The first Step 0.5 block is run as written, unattended, with a stand-in for `gh`.
 
 | the read of the issue body | exit | output |
 | --- | --- | --- |
@@ -222,3 +238,81 @@ tests:
   - plugins/issue-driven-dev/scripts/tests/clarity-gate/test.sh
   - plugins/issue-driven-dev/scripts/tests/clarity-block-and-row/test.sh
 -->
+
+---
+### Requirement: With a person present the gate asks before it refuses
+
+Step 0.5 SHALL decide with `is_unattended_for` of `scripts/lib/unattended-state.sh` whether a person is present. It SHALL ask it about the folder the run works in, which the block carries as a value (the `--cwd` of the call, else the current folder): the session may be in another one, and the marker of an unattended `/idd-all` run is in the folder that run works in. The marker counts in that folder, at the top of its repository, and in the same two places of the session. When nobody is present, when that cannot be decided because the detector cannot be loaded, or when the user cannot write to the repository of the issue or that cannot be read, the step SHALL behave as before this requirement: the exit code, the output and the message are those of `scripts/clarity-gate.py`, and nothing is asked.
+
+With a person present the first block of the step SHALL hand the body to `scripts/clarity-rows.py list` (capability `idd-clarify`). It exits 0 only when the gate proceeds. When rows can be asked it prints them and exits 10, which is neither a pass nor the refusal: the skill SHALL ask them with `AskUserQuestion`, one question for each row, at most four a round, each with a choice `later`, as `references/clarity-questions.md` says. A caller that passed the `UNATTENDED MODE` directive is not asked: 10 is then a refusal.
+
+The second block SHALL write the answers back in one write and SHALL then give the new body to `scripts/clarity-gate.py` again. The diagnosis SHALL go on only when that block exits 0. It SHALL exit non-zero when a row is still unanswered, `later` included, and when the body cannot be read, an answer does not fit its row, the user cannot write to the repository, or the write is refused. The write SHALL attest to `scripts/gh-egress.sh` the logins the body mentioned when it was read, and no other: they were published before. A login that an answer adds is refused, the file of the answers stays, and the skill says what to change. No path of the step SHALL proceed because a question was asked: only the verdict of the gate on the body as it was written lets it proceed.
+
+The step takes a run without either signal of `references/unattended-contract.md` for one with a person present. An agent that runs `/idd-diagnose` for somebody else and cannot show a question SHALL set the signal; when it does not, nobody answers, the rows count as `later`, and the gate refuses. The contract SHALL say so.
+
+#### Scenario: Every row is left for later
+
+- **GIVEN** an issue with two `surfaced` rows and a person present
+- **WHEN** both are asked and the person chooses `later` for each
+- **THEN** nothing is written to the issue and the gate refuses
+
+##### Example: what the gate does with a person present
+
+Both blocks of Step 0.5 run as written, with stand-ins for `gh` and `gh-egress.sh`; the body has two `surfaced` rows.
+
+| answers | exit | written |
+| --- | --- | --- |
+| not asked yet (the first block) | 10, both rows listed, no `--status` command | no |
+| `later`, `later` | 1, `SURFACED=2` | no |
+| `resolved`, `later` | 1, `SURFACED=1` | the first |
+| `resolved`, `dismissed` | 0, `VERDICT=proceed` | both |
+| `resolved`, `dismissed`, and the write is refused | 1, no verdict | no |
+| `resolved`, `dismissed`, and a question changed in between | 1 | no |
+
+#### Scenario: The run works on another clone
+
+- **GIVEN** an unattended run with `--cwd`, whose marker is in that clone, and a session in another folder without a marker
+- **WHEN** Step 0.5 runs
+- **THEN** no row is asked, and the step ends as the gate alone does
+
+##### Example: where the marker is looked for
+
+The first block of Step 0.5 runs as written from a folder that is not the clone; the body has two `surfaced` rows.
+
+| marker | the run works in | exit | rows listed |
+| --- | --- | --- | --- |
+| none | the clone | 10 | both |
+| in the clone | the clone | 1 | none |
+| in the clone | a folder of the clone | 1 | none |
+| in a folder of the clone | that folder | 1 | none |
+| in the folder of the session | the clone | 1 | none |
+| the detector cannot be loaded | the clone | 1 | none |
+| none | a folder that does not exist | 1, nothing is read | none |
+
+#### Scenario: The body already mentions somebody
+
+- **WHEN** the body holds `@login` tokens of its own and an answer is written back
+- **THEN** those logins do not stop the write, and a login that an answer adds does
+
+##### Example: which logins are attested
+
+The body holds `@alice`, `@bob-2` and `@code` in backticks; the write goes through the mention check of `gh-egress.sh`.
+
+| the reason of an answer | exit | written |
+| --- | --- | --- |
+| no login | 0, `--mention-attested=alice,bob-2` | yes |
+| `ask @carol` | 1, names `@carol` and the answers file | no |
+
+#### Scenario: Nobody can answer
+
+- **WHEN** `/idd-diagnose #42` runs unattended, or for a repository the user cannot write to
+- **THEN** no row is asked, and the step ends as the gate alone does
+
+##### Example: the same as the gate alone
+
+| body | unattended, or no write access |
+| --- | --- |
+| two `surfaced` rows | exit, output and message of `clarity-gate.py`: refused |
+| one row deferred with the registered reason | the same: proceeds with the warning |
+| all rows resolved | the same: proceeds |
+| no block | the same: proceeds with the log line |

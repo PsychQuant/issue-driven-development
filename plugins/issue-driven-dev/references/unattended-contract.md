@@ -14,8 +14,8 @@
 | 角色 | 責任 | 載體 |
 |------|------|------|
 | **Setter** | `INTERACTION=unattended` 解析成立時 `mark_unattended`；對 subprocess 呼叫在命令列前綴 env var | `idd-all` Phase 0.5（chain 模式由 `idd-all-chain` Phase 0 代行）|
-| **Detector** | 一律經 `scripts/lib/unattended-state.sh` 的 `is_unattended <repo_root>`（env var 先、file 次、TTL 防呆內建）；不得自行 grep 檔案或檢查 TTY | `idd-clarify` Step 4.8.A、`idd-issue` Stage 4.5、`references/spec-wrapper.md` 第 3 步（#480）、IC_R011 checkpoint、（跨 plugin）plugin-tools Phase 0.5 讀 env var 即可 |
-| **Cleanup** | Phase 6 terminal report 前 + **每一條 abort path** `clear_unattended` | `idd-all` / `idd-all-chain` |
+| **Detector** | 一律經 `scripts/lib/unattended-state.sh` 的 `is_unattended <repo_root>`（env var 先、file 次、TTL 防呆內建）；不得自行 grep 檔案或檢查 TTY。skill 可能從別的資料夾啟動時用 `is_unattended_for <這次工作的資料夾>`：那個資料夾、它所在 repo 的頂層、目前的資料夾與它的頂層，任何一處有訊號就算（#422） | `idd-clarify` Step 4.8.A 與 Step 6.5、`idd-diagnose` Step 0.5（#422）、`idd-issue` Stage 4.5、`references/spec-wrapper.md` 第 3 步（#480）、IC_R011 checkpoint、（跨 plugin）plugin-tools Phase 0.5 讀 env var 即可 |
+| **Cleanup** | Phase 6 terminal report 與 Action items 之後 + **每一條 abort path** `clear_unattended`；`idd-all` 的 Phase 6 經 `close-stage.py reset --finish yes` 清，帶這次 run 的 `--run-id`，不清取代它的 run 的標記；還沒跑到 Step 0.7 就停下的 run 沒有紀錄，只用 `clear_unattended` 清自己寫的標記（#620） | `idd-all` / `idd-all-chain` |
 
 ## Helper API（`scripts/lib/unattended-state.sh`）
 
@@ -23,6 +23,7 @@
 . "$CLAUDE_PLUGIN_ROOT/scripts/lib/unattended-state.sh"
 mark_unattended "$CWD" "idd-all"    # setter
 is_unattended "$CWD" && echo un     # detector（exit 0 = unattended）
+is_unattended_for "$CWD" && echo un # 同一個判定，session 可能在別的資料夾（#422）
 clear_unattended "$CWD"             # cleanup
 ```
 
@@ -33,6 +34,16 @@ clear_unattended "$CWD"             # cleanup
 ## Cross-plugin 對接（plugin-tools #60 detector）
 
 plugin-tools 的 `plugin-update` Phase 0.5 讀 **env var**——idd-all 呼叫它時以 `IDD_ALL_UNATTENDED=1 <cmd>` 前綴滿足（本契約第 2 訊號）。plugin-tools 側文件 cross-reference 的更新屬 psychquant-claude-plugins repo（#123 Residue）。
+
+## 判成有人在場，但沒有人能回答（#422）
+
+兩個訊號都沒有時一律判成有人在場。這個判定的前提是**啟動 skill 的那一方能看到選項框並回答**。由別的 agent 或 subagent 代跑的 `/idd-diagnose`、`/idd-clarify`、`/idd-issue`，如果沒有設訊號，也會被判成有人在場而發問，卻沒有人回答。
+
+- 代跑的一方負責設訊號：同一條命令列前綴 `IDD_ALL_UNATTENDED=1`，或 `mark_unattended`；只能傳文字時，帶 `UNATTENDED MODE` directive。
+- 沒有設訊號時，`/idd-clarify` Step 6.5 與 `/idd-diagnose` Step 0.5 發問之後沒有得到回答，或 `AskUserQuestion` 用不了，那幾列當作選了「稍後」：維持未回答，`/idd-diagnose` 拒絕。不設等待時限，也不代答。
+- 所以判錯的代價是停下來，不會是帶著沒回答的問題往下走。
+
+怎麼問見 [`clarity-questions.md`](clarity-questions.md)。
 
 ## Not sent（#483）
 

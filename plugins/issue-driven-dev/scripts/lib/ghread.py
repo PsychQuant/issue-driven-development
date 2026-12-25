@@ -37,6 +37,11 @@ class Stop(Exception):
     """A guardrail did not pass; the message is the reason, reported verbatim."""
 
 
+class Unread(Stop):
+    """What a guardrail judges could not be read. The close stage stops on it as on any Stop; rest mode tells the two apart
+    before it hands an open pull request out (#940): a judgement is that one's reason, a failed read ends the command."""
+
+
 def no_userinfo(url):
     """The URL without its user and password part: the messages below are printed and written to the result file.
     Everything up to the last @ before the path goes: a password can hold an @ itself. An SCP-like address
@@ -129,18 +134,18 @@ def run_cmd(cmd, cwd=None, stdin=None):
 def gh_json(args, what):
     rc, out, err = run_cmd([GH] + args)
     if rc != 0:
-        raise Stop(f"could not read {what}: {err.strip()[:300] or 'gh exited ' + str(rc)}")
+        raise Unread(f"could not read {what}: {err.strip()[:300] or 'gh exited ' + str(rc)}")
     try:
         return json.loads(out)
     except ValueError:
-        raise Stop(f"could not read {what}: gh did not return JSON")
+        raise Unread(f"could not read {what}: gh did not return JSON")
 
 
 def gh_paginated(path, jq, what, accept=None):
     cmd = [GH, "api", path] + (["-H", f"Accept: {accept}"] if accept else []) + ["--paginate", "--jq", jq]
     rc, out, err = run_cmd(cmd)
     if rc != 0:
-        raise Stop(f"could not read {what}: {err.strip()[:300] or 'gh exited ' + str(rc)}")
+        raise Unread(f"could not read {what}: {err.strip()[:300] or 'gh exited ' + str(rc)}")
     items, dec, i = [], json.JSONDecoder(), 0
     out = out.strip()
     try:
@@ -153,7 +158,7 @@ def gh_paginated(path, jq, what, accept=None):
             while i < len(out) and out[i].isspace():
                 i += 1
     except ValueError:
-        raise Stop(f"could not read {what}: gh did not return a JSON list")
+        raise Unread(f"could not read {what}: gh did not return a JSON list")
     return items
 
 
@@ -168,7 +173,7 @@ def session_login():
     rc, out, err = run_cmd([GH, "api", "user", "--jq", ".login"])
     login = out.strip()
     if rc != 0 or not login:
-        raise Stop("could not read the account running this session (gh api user)")
+        raise Unread("could not read the account running this session (gh api user)")
     return login
 
 
@@ -273,7 +278,7 @@ def entry_count(conn, name, what):
     key = "filteredCount" if name == "timelineItems" else "totalCount"
     count = conn.get(key)
     if name == "timelineItems" and (isinstance(count, bool) or not isinstance(count, int)):
-        raise Stop(f"{what}: GitHub's answer has no filteredCount — cannot tell whether every event was read; not merging")
+        raise Unread(f"{what}: GitHub's answer has no filteredCount — cannot tell whether every event was read; not merging")
     return count or 0
 
 
@@ -290,7 +295,7 @@ def connection(obj, name, since, field, what):
 CI_STORED_SKEW = 300    # seconds a stored end time may lie ahead of this clock
 
 
-def stored_ci_pass(state_dir, cwd, sha, since, run_id):
+def stored_ci_pass(state_dir, cwd, sha, since, run_id, *more):
     """#659: whether the gate itself left a pass for this commit and for the command it would run now, since this run
     began. The gate writes that file beside the run state when it ends (idd-ci-gate.sh store_result); no path is
     taken from the caller. All of these must hold (a closed list), and anything unreadable or in doubt is "no", after
@@ -299,7 +304,7 @@ def stored_ci_pass(state_dir, cwd, sha, since, run_id):
     it names this commit; its result is pass; the run ids it carries (the runs whose state was there when the check
     started) include `run_id`, this run's — a check an earlier run started, ending after this run began, is not this
     run's; its end time is not before `since` and not in the future; and its command hash is the one the gate's
-    `status` prints now."""
+    `status` prints now (`more`: further arguments for it, `--mode local` when the gate would run with it, #888)."""
     path = os.path.join(state_dir, f"idd-ci-gate-{sha}.json")
     try:
         if not isinstance(run_id, str) or not run_id:
@@ -325,14 +330,162 @@ def stored_ci_pass(state_dir, cwd, sha, since, run_id):
         ended = parse_iso(data.get("ended_utc"))
         if ended < since or ended > now() + CI_STORED_SKEW:
             return False
-        rc, out, err = run_cmd(CI_GATE + ["status", "--cwd", cwd])
+        rc, out, err = run_cmd(CI_GATE + ["status", "--cwd", cwd, *more])
     except (OSError, ValueError, TypeError, Stop):
         return False
     return rc == 0 and [l for l in out.splitlines() if l.startswith("COMMAND_SHA256=")] == [f"COMMAND_SHA256={digest}"]
 
 
-def local_ci(cwd, sha):
+def local_ci(cwd, sha, *more):
     """Run the local CI gate on `sha` and return its exit code (capability local-ci-gate: 0 pass, 1 fail,
-    2 timeout, 3 not-configured, 4 error, 10 remote). The gate decides; nothing here reads its output as a verdict."""
-    rc, out, err = run_cmd(CI_GATE + ["run", "--commit", sha, "--cwd", cwd])
+    2 timeout, 3 not-configured, 4 error, 10 remote). The gate decides; nothing here reads its output as a verdict.
+    `more`: further arguments of the gate (`--mode local`, #888)."""
+    rc, out, err = run_cmd(CI_GATE + ["run", "--commit", sha, "--cwd", cwd, *more])
     return rc
+
+
+JOB_LINK_RE = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/actions/runs/([0-9]+)/job/([0-9]+)")
+# What GitHub writes on the check run of a job that it never started (#888, #900). A closed list: a run that a person or
+# a concurrency group cancelled is not on it. Only what matches is passed on: plain words, no link, mention or markup.
+NOT_STARTED_RE = re.compile(r"The job was not (?:acquired by Runner of type [A-Za-z0-9_-]+ even after multiple attempts"
+                            r"|started because [A-Za-z0-9 ,'-]{1,200})")
+JOB_CONCLUSION = {"fail": "failure", "cancel": "cancelled"}   # the bucket of `gh pr checks` and the job's own word
+
+
+def never_started(repo, sha, check):
+    """(what GitHub says, the ids of the workflow run and of the job) when the failed or cancelled `check` (an entry of
+    `gh pr checks` with name, bucket, event and link) is a job of GitHub Actions that never started; None when it ran,
+    and in every doubt (#888, #900). All of these must hold (a closed list): the check comes from a workflow run (a commit status has no
+    event) and links to a job of this repository; that job is the check's (its name, this commit, the run of the link,
+    completed, the conclusion the check shows); it has no step at all; and an annotation of its check run says that it was
+    not started. How long it took is no evidence. What cannot be read counts as a check that failed."""
+    link = JOB_LINK_RE.fullmatch(str(check.get("link") or ""))
+    if not link or not check.get("event") or link.group(1).lower() != repo.lower():
+        return None
+    run, job_id = link.group(2), link.group(3)
+    try:
+        job = gh_json(["api", f"repos/{repo}/actions/jobs/{job_id}"], f"the job {job_id}")
+        if not isinstance(job, dict) or job.get("steps") != [] \
+                or [job.get(k) for k in ("name", "head_sha", "status")] != [check.get("name"), sha, "completed"] \
+                or [str(job.get(k)) for k in ("id", "run_id")] != [job_id, run] \
+                or job.get("conclusion") != JOB_CONCLUSION.get(check.get("bucket")) \
+                or not str(job.get("check_run_url")).endswith(f"/check-runs/{job_id}"):
+            return None
+        said = gh_paginated(f"repos/{repo}/check-runs/{job_id}/annotations?per_page=100", "map(.message)",
+                            f"the annotations of the job {job_id}")
+    except Stop:
+        return None
+    for message in said:
+        found = NOT_STARTED_RE.match(message) if isinstance(message, str) else None
+        if found:
+            return found.group(0).rstrip(" ,'-"), run, job_id
+    return None
+
+
+def never_started_once(repo, sha, check, known):
+    """never_started, asked of GitHub once for each state of a check: `known` keeps the answers."""
+    key = tuple(str(check.get(k)) for k in ("name", "bucket", "link"))
+    if key not in known:
+        known[key] = never_started(repo, sha, check)
+    return known[key]
+
+
+FOUND_NOTHING = ("success", "skipped", "neutral")   # how a check run ends that has nothing against the commit
+RUNS_JQ = "[.total_count] + (.check_runs | map({id, name, head_sha, status, conclusion, link: .details_url}))"
+
+
+def job_attempt(repo, sha, run, known):
+    """(the workflow run, its attempt) of a check run of earlier_failures that is a job of GitHub Actions, as the job says
+    (`run_attempt`): a second attempt lists every job of the workflow run again, those that did not run again too. Raises
+    Stop when it is no such job or the answer is not that job's."""
+    link, key = JOB_LINK_RE.fullmatch(str(run.get("link") or "")), ("attempt", str(run["id"]))
+    if key not in known:
+        if not link or link.group(1).lower() != repo.lower() or link.group(3) != str(run["id"]):
+            raise Stop(f"the check run {run['id']} links to no job of {repo}")
+        job = gh_json(["api", f"repos/{repo}/actions/jobs/{run['id']}"], f"the job {run['id']}")
+        if not isinstance(job, dict) or [str(job.get(k)) for k in ("id", "run_id")] != [str(run["id"]), link.group(2)] \
+                or [job.get(k) for k in ("name", "head_sha")] != [run["name"], sha] or type(job.get("run_attempt")) is not int:
+            raise Stop(f"could not read the attempt of the job {run['id']}")
+        known[key] = (link.group(2), job["run_attempt"])
+    return known[key]
+
+
+def workflow_place(repo, sha, run_id, known):
+    """((workflow, event, branch), number) of a workflow run: between two runs with the same first part, the one with the
+    higher number is the newer. The name of a workflow is no evidence: two files can have the same. Raises Stop in doubt."""
+    key = ("workflow run", run_id)
+    if key not in known:
+        run = gh_json(["api", f"repos/{repo}/actions/runs/{run_id}"], f"the workflow run {run_id}")
+        if not isinstance(run, dict) or [str(run.get("id")), run.get("head_sha")] != [run_id, sha] \
+                or any(type(run.get(k)) is not int for k in ("workflow_id", "run_number")) \
+                or any(not run.get(k) or not isinstance(run[k], str) for k in ("event", "head_branch")):
+            raise Stop(f"could not read which workflow the run {run_id} is of")
+        known[key] = ((run["workflow_id"], run["event"], run["head_branch"]), run["run_number"])
+    return known[key]
+
+
+def not_cleared(repo, sha, runs, known):
+    """The ids of those of `runs`, the check runs of one name, that ended in any way but FOUND_NOTHING and that no pass
+    clears (#888). A name does not say which job it is: two jobs of a workflow, a matrix and two workflows can share one,
+    and `gh pr checks` then lists one of them. So a pass clears another run only when it is shown to be of the same job run
+    again. These count: every job of the name in the newest attempt of a workflow run passed, they are at least as many as
+    in the attempt of the run to clear, and that newest attempt is a later one of the same workflow run, or is of a newer
+    run of the same workflow, event and branch. What cannot be read clears nothing."""
+    ended_badly = [r for r in runs if r.get("status") == "completed" and r.get("conclusion") not in FOUND_NOTHING]
+    if not ended_badly:
+        return set()
+    try:
+        place = {r["id"]: job_attempt(repo, sha, r, known) for r in runs}
+    except Stop:
+        return {r["id"] for r in ended_badly}
+    jobs = {}   # workflow run → attempt → how the jobs of the name ended
+    for r in runs:
+        jobs.setdefault(place[r["id"]][0], {}).setdefault(place[r["id"]][1], []).append(r.get("conclusion"))
+    passed = {run_id: (max(tries), len(tries[max(tries)])) for run_id, tries in jobs.items() if set(tries[max(tries)]) == {"success"}}
+
+    def cleared(run_id, attempt):
+        wanted = len(jobs[run_id][attempt])
+        if run_id in passed and passed[run_id][0] > attempt and passed[run_id][1] >= wanted:
+            return True
+        others = [r for r, (_, count) in passed.items() if r != run_id and count >= wanted]
+        try:
+            return any(workflow_place(repo, sha, r, known)[0] == workflow_place(repo, sha, run_id, known)[0]
+                       and workflow_place(repo, sha, r, known)[1] > workflow_place(repo, sha, run_id, known)[1] for r in others)
+        except Stop:
+            return False
+    return {r["id"] for r in ended_badly if not cleared(*place[r["id"]])}
+
+
+def earlier_failures(repo, sha, passed, running, jobs, known):
+    """What `gh pr checks` does not show (#888): it lists one run of each check, the newest, so a job that failed, was run
+    again and then never started reads as never started alone. Every check run of the commit is read (`filter=all`; the
+    default of the REST API is the newest of each name as well), except those of the names in `running`. Of the names in
+    `passed`, a run that a pass clears (not_cleared) does not count. Returns
+    ({name: how it ended} for the names with a run that ended in any way but FOUND_NOTHING and is not one that GitHub
+    never started, the names with a run that has not ended, and [name, what GitHub says, workflow run, job] of the runs
+    of names in `passed` that GitHub never started). `jobs`: ids of jobs of this commit; an answer without one
+    of them is not whole. Raises Stop when the list cannot be read whole."""
+    what = f"every check run of {sha[:7]}"
+    answer = gh_paginated(f"repos/{repo}/commits/{sha}/check-runs?filter=all&per_page=100", RUNS_JQ, what)
+    totals, runs = [x for x in answer if not isinstance(x, dict)], [x for x in answer if isinstance(x, dict)]
+    ids = {str(r.get("id")) for r in runs}
+    if not totals or any(t != len(runs) for t in totals) or len(ids) != len(runs) or not ids.issuperset(jobs) \
+            or any(r.get("head_sha") != sha or not isinstance(r.get("name"), str) for r in runs):
+        raise Stop(f"could not read {what}: the answer is not whole")
+    counting = set().union(*(not_cleared(repo, sha, [r for r in runs if r["name"] == name], known) for name in passed))
+    failed, going, idle = {}, [], []
+    for run in runs:
+        name, ended = run["name"], run.get("conclusion")
+        if name in running:
+            continue
+        if run.get("status") != "completed":
+            going.append(name)
+        elif ended not in FOUND_NOTHING and (name not in passed or run["id"] in counting):
+            link, bucket = JOB_LINK_RE.fullmatch(str(run.get("link") or "")), {"failure": "fail", "cancelled": "cancel"}.get(ended)
+            said = link and bucket and link.group(3) == str(run["id"]) and never_started_once(
+                repo, sha, {"name": name, "bucket": bucket, "event": "check run", "link": run["link"]}, known)
+            if not said:
+                failed.setdefault(name, str(ended))
+            elif name in passed:
+                idle.append([name, *said])
+    return {name: ended for name, ended in failed.items() if name not in going}, list(dict.fromkeys(going)), idle

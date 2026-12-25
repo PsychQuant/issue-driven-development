@@ -147,17 +147,17 @@ assert_exit "an unknown option: exit 2" 2 "$?"
 echo "latest-diagnosis: every reader goes through the helper"
 SK="$PLUGIN/skills"
 count() { grep -c -F -- 'python3 "${CLAUDE_PLUGIN_ROOT}/'"$1"'"' "$2"; }   # the call, not a mention in a note
-assert_eq "idd-implement: both gate copies call the helper" 2 "$(count 'scripts/latest-diagnosis.py' "$SK/idd-implement/SKILL.md")"
-assert_eq "idd-plan: the gate calls the helper" 1 "$(count 'scripts/latest-diagnosis.py' "$SK/idd-plan/SKILL.md")"
-assert_eq "idd-list: the gate calls the helper" 1 "$(count 'scripts/latest-diagnosis.py' "$SK/idd-list/SKILL.md")"
+# the gate of idd-implement, idd-plan, idd-all and idd-list is one script (#370); that they call it: actionability-gate-script/
+assert_eq "the gate script calls the helper, in one place" 1 "$(grep -c -F 'python3 "$HERE/latest-diagnosis.py"' "$PLUGIN/scripts/actionability-gate.sh")"
+assert_eq "idd-plan: the link of the Brainstorm line (#443) calls the helper" 1 "$(count 'scripts/latest-diagnosis.py' "$SK/idd-plan/SKILL.md")"
 assert_eq "idd-close: the type read calls the helper" 1 "$(count 'scripts/latest-diagnosis.py' "$SK/idd-close/SKILL.md")"
-assert_eq "idd-all: the gate, Step 3b.1, the unwind and the three type guards call the helper" 6 "$(count 'scripts/latest-diagnosis.py' "$SK/idd-all/SKILL.md")"
+assert_eq "idd-all: the branch setup and the guard of a run without a branch (#662), Step 3b.1, the unwind and the three type guards call the helper" 7 "$(count 'scripts/latest-diagnosis.py' "$SK/idd-all/SKILL.md")"
 for f in "$SK"/*/SKILL.md; do
   n="$(basename "$(dirname "$f")")"
   refute_output_grep "$n: no private prefix match on the Diagnosis heading (startswith)" 'startswith("## Diagnosis")' "$f"
   refute_output_grep "$n: no private prefix match on the Diagnosis heading (regex)" '(?m)^## Diagnosis' "$f"
 done
-assert_output_grep "the reference's canonical shape calls the helper" 'scripts/latest-diagnosis.py" <<<"$PAGES"' "$PLUGIN/references/actionability-gate.md"
+assert_output_grep "the reference names the helper" 'which comment is the Diagnosis in `scripts/latest-diagnosis.py`' "$PLUGIN/references/actionability-gate.md"
 assert_output_grep "check-diagnosis-readiness takes the heading rule from the shared module" 'diagnosis.is_diagnosis' "$PLUGIN/scripts/check-diagnosis-readiness.sh"
 refute_output_grep "…and carries no pattern of its own" 'test("(?m)' "$PLUGIN/scripts/check-diagnosis-readiness.sh"
 
