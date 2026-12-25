@@ -9,6 +9,8 @@
 #       the JSON configuration file in effect (settings such as pr_policy, candidates, auto_tag are read from it)
 #   find-idd-config.sh repo [--configured] [--cwd DIR]
 #       OWNER/REPO: the first github_repo, else the `origin` remote. --configured: without the origin.
+#       In a cloud session an origin at its git proxy (127.0.0.1 or localhost, .../OWNER/REPO) is a repository of
+#       github.com, as for origin-repo.py (#960).
 #
 # Where it looks. DIR defaults to the working directory; its real path counts (a symbolic link does not lead the walk
 # elsewhere). In one directory: .claude/.idd/local.json, .claude/issue-driven-dev.local.json, then the front matter of
@@ -105,7 +107,7 @@ import os, sys
 sys.path.insert(0, sys.argv[2])
 try:
     import gh_rest
-    got = gh_rest.parse_repo_url(sys.argv[1])   # None: a local path, a URL with more path parts
+    got = gh_rest.parse_origin_url(sys.argv[1])   # None: a local path, a URL with more path parts
     if not got:
         sys.exit(4)
     host, name, over_ssh = got

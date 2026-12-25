@@ -27,6 +27,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   implementation, and which `git rebase --onto` takes the first issue's commits out after the merge; before that rebase
   there is no verify, no push and no pull request. `/idd-all` points there and, as before, stacks no branch itself.
   Change `idd-907-stacked-issue-docs`.
+- **`/idd-config` runs in a Claude Code cloud session (#960).** `init` read the repository through GraphQL, which is blocked
+  there, and took the person's own repository for someone else's: it would have written `"pr_policy": "never"`. Its
+  detection now goes over REST and answers as locally. When the repository cannot be read, or GitHub names no permission,
+  `init` says so and writes nothing. Before it writes it says whether the file will be there in the next container, which
+  path can be committed and which fields should not be; when the target is `origin` and nothing else is to be set, it makes
+  no file. `validate` says of a repository that is not attached to the session that it was not checked, which is no warning.
+  `show` and `which` name the target when `origin` is the git proxy of the session: `find-idd-config.sh` reads such an address
+  as the repository of github.com, for every skill that asks it. Locally the answers and the file are as before.
+  Change `idd-960-config-in-a-cloud-session`.
 - **`/idd-close` runs in a Claude Code cloud session (#779).** It was the one step of the flow that still needed a local
   session after `/idd-all` had run in the cloud. It is called the same way and needs no preparation: a session that a
   person attends installs the pinned packages of the comment check when they are missing and completes a shallow history

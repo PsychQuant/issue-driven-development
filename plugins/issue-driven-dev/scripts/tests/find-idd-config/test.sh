@@ -16,7 +16,7 @@ SCRIPT="$PLUGIN/scripts/find-idd-config.sh"
 git_fixture_setup
 W="$(git_fixture_mktemp)" || exit 1; W="$(cd "$W" && pwd -P)"
 trap 'cd /; rm -rf "$W"; git_fixture_cleanup' EXIT
-export HOME="$W/home"; mkdir -p "$HOME"; unset GH_HOST
+export HOME="$W/home"; mkdir -p "$HOME"; unset GH_HOST CLAUDE_CODE_REMOTE
 
 repo() { git_fixture_init "$1"; [ -z "${2:-}" ] || git -C "$1" remote add origin "$2"; }   # dir origin
 conf() { mkdir -p "$1/.claude/.idd"; printf '%s\n' "$2" > "$1/.claude/.idd/local.json"; }   # dir json
@@ -83,6 +83,29 @@ for bad in "" "where" "path --cwd" "path --cwd $W/missing" "path extra" "path --
   # shellcheck disable=SC2086
   ask "$W" $bad; is "f2 wrong call [$bad]: exit 2" "2|"
 done
+
+echo "── a cloud session: the git proxy stands for github.com (#960) ──"
+# spec-example: idd-config-lookup / an origin at the git proxy of a cloud session
+Q="$W/proxied"; repo "$Q" "x"
+asked() { git -C "$Q" remote set-url origin "$2"; OUT=$(cd "$Q" && env CLAUDE_CODE_REMOTE="$1" ${3:+GH_HOST="$3"} bash "$SCRIPT" repo 2> "$W/err"); RC=$?; }   # CLAUDE_CODE_REMOTE url [GH_HOST]
+while read -r remote url want; do
+  asked "$remote" "$url"; is "p1 CLAUDE_CODE_REMOTE=$remote, $url" "${want/none/1|}"
+  refute_output_grep "p2 ...without printing what is before the @" "local_proxy" "$W/err"
+done <<'ROWS'
+true http://local_proxy@127.0.0.1:41729/git/p-owner/p 0|p-owner/p
+true http://localhost/p-owner/p.git 0|p-owner/p
+true https://github.com/p-owner/p.git 0|p-owner/p
+true http://127.0.0.1.example.com/git/p-owner/p none
+true http://proxy.example.com/git/p-owner/p none
+true http://127.0.0.1:41729/git/p-owner/.. none
+1 http://local_proxy@127.0.0.1:41729/git/p-owner/p none
+false http://localhost/p-owner/p.git none
+ROWS
+asked true "http://127.0.0.1:41729/git/p-owner/p" ghe.example.com; is "p3 gh asks another host: the proxy is not that one" "1|"
+conf "$U" '{"github_repo":"outer-owner/outer"}'; git -C "$T" remote set-url origin "http://127.0.0.1:41729/git/outer-owner/outer"
+OUT=$(cd "$T" && CLAUDE_CODE_REMOTE=true bash "$SCRIPT" path 2> /dev/null); RC=$?
+is "p4 another clone of the same repository, one origin at the proxy: the configuration holds" "0|outer/$C"
+git -C "$T" remote set-url origin "git@github.com:Outer-Owner/Outer.git"; conf "$U" '{"github_repo":"outer-owner/outer","submodules":"off"}'
 
 echo "── it cannot be told: exit 3, with the file or the reason (the caller stops) ──"
 # spec-example: idd-config-lookup / when the lookup stops

@@ -122,6 +122,8 @@ Outside any git repository the search goes up to `$HOME` or `/`, whichever comes
 
 Exit status: 0 the answer, 1 there is none (go on without a configuration), 2 a wrong call, 3 it cannot be told. **On 2 and 3 the caller stops and passes the reason on**, also in an unattended run: going on would post to the wrong repository. 3 is exactly: git cannot read the repository whose `.git` is there, or its remotes; a configuration file in effect cannot be read, is no JSON object, or is an `.md` whose front matter does not end; `jq` or `python3` is missing or fails.
 
+**In a Claude Code cloud session the `origin` can be the session's git proxy** (127.0.0.1 or localhost, with more path parts before `OWNER/REPO`). There, and only there, `find-idd-config.sh` reads it as that repository of github.com, by the rule `origin-repo.py` uses (#960).
+
 **Path precedence(v2.35.0+,namespace 重組)**:
 
 1. **New(preferred)**: `.claude/.idd/local.json`
@@ -273,7 +275,7 @@ fi
 ```
 
 - **fork precedence**: E2 (fork) is evaluated before third-party. A fork is also owner-mismatch + often no-push, but carries its own contributor/customization/divergent semantics — judging it first prevents a double-prompt.
-- **fail-safe**: if the permission probe is unavailable (auth scope / rate limit / API error) after owner-mismatch matched, default to third-party (prompt) rather than silently using origin.
+- **fail-safe**: if the permission probe is unavailable (auth scope / rate limit / API error) after owner-mismatch matched, default to third-party (prompt) rather than silently using origin. One exception: in a cloud session `idd-config init` stops and writes nothing (#960).
 
 #### Repo-visibility → privacy-scrubbing gate strictness (#202)
 
@@ -304,7 +306,8 @@ Where IDD config lives and how it is ignored depends on the situation:
 
 | Situation | config location | ignore mechanism |
 |---|---|---|
-| Your own repo | `.claude/.idd/local.json`, committed or globally ignored | per team convention |
+| Your own repo | `.claude/.idd/local.json`, committed or globally ignored; once it is committed, `idd-ci-gate.sh` exits 4 (`ci` field below) | per team convention |
+| Your own repo, and the configuration has to reach the next cloud container (#960) | `.claude/issue-driven-dev.local.json`, committed: the gate does not look at that path. `ci` and `collaborators[].email` stay out of it | none |
 | **third-party clone** | `.claude/.idd/local.json` (local) | **`.git/info/exclude`** ignores `.claude/.idd/` — per-clone, never committed/pushed, never touches the upstream's tracked `.gitignore` |
 | several repositories in one directory | each repository has its own `.claude/.idd/local.json`; a configuration in the directory around them does not apply to them (#830) | same |
 
