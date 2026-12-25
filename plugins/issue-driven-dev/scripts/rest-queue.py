@@ -1314,17 +1314,17 @@ def worked_on_here(cwd, top, where, n, p):
                         *((os.path.join(folder, *WORKTREES.split("/"), f"clone-{n}"), "a clone another session made for it")
                           for folder in dict.fromkeys((top, main)))):
         if os.path.lexists(place):
-            return f"{what} is there: {place} — rest mode removes no directory"
+            return Whole(f"{what} is there: {place} — rest mode removes no directory")
     try:   # or at the place create --dir was given, anywhere on this machine; its record goes when the clone is cleaned up (#880)
         given = workdirs.given_places(main).get(n)
     except workdirs.PlacesUnreadable as why:
         return f"the record of the clones idd-clone.py put elsewhere cannot be read ({one_line(why, 120)}): one of #{n} may be there"
     if given and os.path.lexists(given):
-        return (f"a clone another session made for it (idd-clone.py cleanup {n} removes it once nothing in it would be lost) is there: "
-                f"{given} — rest mode removes no directory")
-    if given:   # the command before the place: a long reason is cut at its end
-        return (f"a clone another session made for it is not at its place now and may hold commits that are nowhere else; when it is "
-                f"gone for good, forget it with: {workdirs.forget(main, n)} (it was put at {given})")
+        return Whole(f"a clone another session made for it (idd-clone.py cleanup {n} removes it once nothing in it would be lost) "
+                     f"is there: {given} — rest mode removes no directory")
+    if given:
+        return Whole("a clone another session made for it is not at its place now and may hold commits that are nowhere else; when "
+                     f"it is gone for good, forget it with: {workdirs.forget(main, n)} (it was put at {given})")
     began = reststate.age(os.path.join(state_dir(cwd), f"idd-all-run-{n}.json"), now())
     if began is not None and began < STATE_TTL and not os.path.lexists(os.path.join(state_dir(cwd), f"idd-all-result-{n}.json")):
         return f"an /idd-all run of #{n} wrote its record in this working tree less than 24 hours ago and no result: it may be going on"
@@ -1438,10 +1438,20 @@ def other_work(where, repo, n, p):
     return "" if verdict == "resume" else f"the existing-work check does not find it for #{n}"
 
 
+class Whole(str):
+    """A reason with a path or a command in it, which is wrong when it is cut or when two spaces in it become one."""
+
+
+def left_because(why):
+    """The reason a pull request is left for a person with, on one line: a Whole one with every character it has (a control
+    character reads as a space), any other as a reason of an issue."""
+    return "".join(ch if ch.isprintable() else " " for ch in why) if isinstance(why, Whole) else one_line(why, REASON_MAX)
+
+
 def left_before(st, p):
     """Why this run left the pull request for a person already; '' when it did not, or when the pull request has another head
     commit or was updated since (as the list says that is read anyway): it is judged once more then."""
-    return next((x["reason"] for x in st["prs"]["left"] if x["number"] == p["number"]
+    return next((Whole(x["reason"]) for x in st["prs"]["left"] if x["number"] == p["number"]   # written by left_because
                  and x.get("updated") == p["updatedAt"] and x.get("head") == p["headRefOid"]), "")
 
 
@@ -1465,7 +1475,7 @@ def next_pr(cwd, top, repo, st, lst):
             why, kept = held_back(cwd, top, repo, where, p, n, me, st["default"])
         if not why:
             return p, n, kept
-        one = {"number": p["number"], "reason": one_line(why, REASON_MAX), "updated": p["updatedAt"], "head": p["headRefOid"]}
+        one = {"number": p["number"], "reason": left_because(why), "updated": p["updatedAt"], "head": p["headRefOid"]}
         st["prs"]["left"] = sorted([x for x in st["prs"]["left"] if x["number"] != one["number"]] + [one], key=lambda x: x["number"])
         save_state(cwd, st)
         print(f"→ PR #{one['number']} is left for a person: {one['reason']}", file=sys.stderr)
@@ -1484,7 +1494,7 @@ def pr_lines(st, repo, lst):
     take = [f"PR #{p['number']} (#{n})" for p, n, why in rows if not why]
     return [f"open pull requests not handled yet ({len(rows)}), handled before any other issue is handed out",
             f"  to take over, each unless a check at its turn finds a reason not to ({len(take)}): {', '.join(take) or '-'}"
-            ] + [f"  left for a person: PR #{p['number']} — {one_line(why, REASON_MAX)}" for p, n, why in rows if why]
+            ] + [f"  left for a person: PR #{p['number']} — {left_because(why)}" for p, n, why in rows if why]
 
 
 def write_out(text, what, then):
@@ -2196,7 +2206,7 @@ def cmd_report(argv):
             out += about(st, x) + rows_of(x["issue"])
         if st["prs"]["done"] or st["prs"]["left"]:
             out.append(f"pull requests left for a person ({len(st['prs']['left'])}):" + ("" if st["prs"]["left"] else " -"))
-            out += [f"  PR #{p['number']} — {one_line(p['reason'], REASON_MAX)}" for p in st["prs"]["left"]]
+            out += [f"  PR #{p['number']} — {left_because(Whole(p['reason']))}" for p in st["prs"]["left"]]
         if not st["prs"]["done"]:
             out.append("the run ended before it had looked at every open pull request; no other issue was begun")
     out.append(f"closed ({len(closed)}):" + ("" if closed else " -"))

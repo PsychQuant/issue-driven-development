@@ -3279,6 +3279,17 @@ assert_eq "a clone that is gone: the reason has the command idd-clone.py names f
 assert_true "a clone that is gone: that command runs" '[ -n "$FORGET" ] && bash -c "$FORGET"'
 run record --issue 9 --reason x > /dev/null 2>&1; run next > /dev/null 2>&1; run report > /dev/null 2>&1; run start --path PR --review no > /dev/null 2>&1
 assert_eq "a clone that is gone: once it is forgotten, the next run takes the pull request over" "5|77" "$(run next 2> /dev/null > "$S/out"; jget next < "$S/out")|$(jget pr < "$S/out")"
+# the path of the repository is longer than a reason may be, and holds two spaces in a row: the command is not cut or changed
+LONG="clone  gone/$(printf 'y%.0s' $(seq 1 150))/$(printf 'z%.0s' $(seq 1 160))"
+pr_case "$LONG"; open_pr 77 idd/5-x 5; clone_put 5 "$S/far/c5"; rm -rf "$S/far/c5"
+run start --path PR --review no > /dev/null 2>&1; run next > /dev/null 2> "$S/err"
+FORGET=$(python3 "$PLUGIN/scripts/idd-clone.py" create 5 --repo-root "$T" 2>&1 | sed -n 's/.*forget it and run this again: \(git config .*\)$/\1/p')
+assert_true "a clone that is gone (a long path): the command is longer than 300 characters" '[ "${#FORGET}" -gt 300 ]'
+WANT="forget it with: $FORGET (it was put at $S/far/c5)"
+assert_grep "a clone that is gone (a long path): the run state has the command whole" "$WANT" "$(left_reason 77)"
+assert_output_grep "a clone that is gone (a long path): next prints it whole" "$WANT" "$S/err"
+run record --issue 9 --reason x > /dev/null 2>&1; run next > /dev/null 2>&1; run report > "$S/report.out" 2>&1
+assert_output_grep "a clone that is gone (a long path): and so does the report" "$WANT" "$S/report.out"
 
 # ── block: the-pull-requests-changed-by-a-person-meanwhile (rows) ──
 echo "── a pull request that a person closed or changed while the run worked on it (#940) ──"
