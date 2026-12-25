@@ -47,7 +47,7 @@ this:
   `idd-config` and `idd-reorganize` are not ported.
 - **The spec stage needs the `spectra` or `spxa` command**, which a Linux container does not have by itself: in a
   repository you can write to, an attended run offers to install `spxa` when npm can, and an unattended run stops
-  there after the diagnosis. See the reference.
+  at the start, before the diagnosis. See the reference.
 
 This is experimental: `/idd-all` from start to end in a cloud session has not been tried yet. The setup script, the
 mapping and what was checked are in the [reference](references/claude-code-remote-tools.md).
@@ -308,7 +308,7 @@ IDD 遵循「**深度整合 >> hard-coded**」原則（#209/#214）：生態系�
 | `codex-pro`（codex-pro marketplace） | **Hard dependency**（#264）— codex 治理 single source（`defaults.json` + profile.yaml 契約，MIN 0.7.0） | Verify 跨模型盲驗 lens 的 model/effort/max-time 治理（gpt-5.x，世代 pin 只在 codex-pro 一處） | 缺席 **fail-fast abort** + 一步安裝指令；絕不靜默 fallback 舊 model |
 | `che-word-mcp` / `che-telegram-mcp` / `che-apple-mail-mcp` / `che-apple-notes-mcp` | Optional per source type（#27） | `idd-issue` 來源 adapter（docx / Telegram / Mail / Notes） | 該 source type **fail-fast** + 結構化安裝指引（見下方 Optional 表） |
 
-三個 hard dependency 缺任何一個，Claude Code 就不載入本 plugin。表中的缺席行為是執行時的第二層檢查，例如 plugin 以 `--plugin-dir` 載入，或版本過舊。
+三個 hard dependency 缺任何一個，Claude Code 就不載入本 plugin。表中的缺席行為是執行時的第二層檢查，例如依賴的 plugin 以 `--plugin-dir` 載入而沒有設 `IDD_PLUGIN_DIRS`，或版本過舊。
 
 ## Requirements
 
@@ -319,7 +319,7 @@ IDD 遵循「**深度整合 >> hard-coded**」原則（#209/#214）：生態系�
 - [OpenAI Codex CLI](https://github.com/openai/codex) installed (for `idd-verify`)
 - ChatGPT Pro account (for the Codex cross-model lens, gpt-5.x — model governed by codex-pro's defaults.json), signed in with `codex login`, and Swift at `/usr/bin/swift` (on macOS: the Xcode Command Line Tools), which runs the `codex-call` of `parallel-ai-agents`. Without them the report says that the cross-model seat did not complete. A cloud session does not run this seat
 - `git`, `jq` and `python3` 3.10 or later: the pinned parser below needs it, and the `/usr/bin/python3` of macOS is 3.9
-- **The Markdown parser of `gh-egress.sh`** (#332), in the versions that [`scripts/requirements-egress.txt`](scripts/requirements-egress.txt) pins: the text of every issue, comment and pull request goes through that gate. Without the parser, or with another version, it refuses to send (exit 12) and lists each `python3` on `PATH` that it tried; it uses the first one that loads the parser. The command is in [Quick Start](#quick-start). When pip answers `externally-managed-environment` (the Python of Homebrew, Debian or Ubuntu), add `--user --break-system-packages` to it: the four packages are then installed for your user only. In a checkout of this repository the file is `plugins/issue-driven-dev/scripts/requirements-egress.txt`. In a cloud session `/idd-close` installs it by itself
+- **The Markdown parser of `gh-egress.sh`** (#332), in the versions that [`scripts/requirements-egress.txt`](scripts/requirements-egress.txt) pins: the text of every issue, comment and pull request goes through that gate. Without the parser, or with another version, it refuses to send (exit 12) and lists each `python3` on `PATH` that it tried; it uses the first one that loads the parser. `/idd-update` and `/idd-edit` read issue text with the first `python3` on `PATH` only, so install the parser into that one. The command is in [Quick Start](#quick-start); with `CLAUDE_CONFIG_DIR` set, write that directory in place of `~/.claude`. When pip answers `externally-managed-environment` (the Python of Homebrew, Debian or Ubuntu), add `--user --break-system-packages` to it: the four packages are then installed for your user only. In a checkout of this repository the file is `plugins/issue-driven-dev/scripts/requirements-egress.txt`. In a cloud session `/idd-close` installs it by itself
 - **Spectra's command**, for an issue that changes behaviour (#480, #742): `spectra` from the desktop app, or `spxa` from npm (`npm install -g @kaochenlong/spxa@latest`, Node.js 22.14 or newer; installing it accepts Spectra's licence). With neither, an attended run asks whether to install `spxa` when npm can install it here; otherwise, and in an unattended run, it stops and says why. An issue declared `no behaviour change`, a repository you cannot write to and a repository whose IDD configuration has `"spec": "none"` do not need it
 - The plugins `superpowers`, `parallel-ai-agents` and `codex-pro`: `plugin.json` declares them as `dependencies`, and Claude Code installs them with this plugin when the marketplaces `claude-plugins-official`, `parallel-ai-agents` and `codex-pro` have been added. When one is missing, Claude Code does not load `issue-driven-dev`
 - The executable `idd` (#896), for the programs of the plugin that are written in Swift. It has `idd version` and, since #744, `idd spec-change`, which does what `scripts/spec-change.py` does. **No skill or hook uses it yet**: they run the Python program, so nothing has to be installed now. `scripts/idd` gets it at the first start and starts it from the cache after that, without a network:

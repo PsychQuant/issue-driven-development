@@ -26,7 +26,7 @@ python3 -m pip install -r ~/.claude/plugins/marketplaces/issue-driven-developmen
 
 四個 marketplace 都要加：`issue-driven-dev` 依賴的三個 plugin 在另外三個 marketplace，少了任何一個，Claude Code 就不載入 `issue-driven-dev`。依賴的 plugin 會跟著自動安裝。
 
-parser 需要 Python 3.10 以上（macOS 內建的 `/usr/bin/python3` 是 3.9，要另外裝一個）。pip 回 `externally-managed-environment` 時（Homebrew、Debian、Ubuntu 的 Python），在 pip 指令加上 `--user --break-system-packages`，這四個套件就只裝給你這個使用者。
+parser 需要 Python 3.10 以上（macOS 內建的 `/usr/bin/python3` 是 3.9，要另外裝一個）。pip 回 `externally-managed-environment` 時（Homebrew、Debian、Ubuntu 的 Python），在 pip 指令加上 `--user --break-system-packages`，這四個套件就只裝給你這個使用者。有設 `CLAUDE_CONFIG_DIR` 時，把路徑裡的 `~/.claude` 換成那個目錄。
 
 會改變行為的 issue 還需要 Spectra 的指令，見下面的 Requirements。
 
