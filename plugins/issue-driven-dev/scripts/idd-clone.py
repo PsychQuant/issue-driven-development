@@ -263,7 +263,9 @@ def check_given(top, n, place):
     if dest == default_place(top, n):
         return dest
     above, repositories = os.path.dirname(dest), []
-    while True:
+    # git looks neither in one of these nor above it, and rev-parse below answers by the same rule
+    ceilings = [os.path.realpath(c) for c in os.environ.get("GIT_CEILING_DIRECTORIES", "").split(os.pathsep) if os.path.isabs(c)]
+    while above not in ceilings:
         if os.path.lexists(os.path.join(above, ".git")) or workdirs.looks_bare(above):
             repositories.append(above)
         if above == os.path.dirname(above):
