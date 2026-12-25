@@ -354,6 +354,19 @@ assert_grep "… in a local session it degrades as before" "→ Path: direct-com
 new ralph3; git checkout -q -b idd/7-x; echo repos/o/r > "$CLOUD_GH/fail"; ralph PR unattended idd/7-x
 assert_exit "… when the default branch cannot be read it stops, and does not degrade onto the branch" 1 "$RC"
 refute_grep "… (no degrade)" "Path: direct-commit" "$OUT"
+# #350: a branch the run goes on with has commits; the degrade would leave them behind and do the work again
+for where in local cloud; do
+  new "ralph-$where"; git checkout -q -b idd/7-x; echo work >> f.txt; git commit -q -am "feat: half of it (#7)"; H=$(git rev-parse HEAD)
+  [ "$where" = local ] || export CLAUDE_CODE_REMOTE=true
+  ralph PR unattended idd/7-x; assert_exit "Step 0.6, $where, on a branch with a commit of its own: stops" 1 "$RC"
+  refute_grep "… (no degrade)" "Path: direct-commit" "$OUT"
+  assert_grep "… and says why, and what to install" "idd/7-x has 1 commit(s) that are not on origin/main" "$OUT"; assert_grep "…" "claude plugin install ralph-loop" "$OUT"
+  assert_eq "… still on the branch, with its commit" "idd/7-x $H" "$(git branch --show-current) $(git rev-parse idd/7-x)"
+  git update-ref -d refs/remotes/origin/main; ralph PR unattended idd/7-x
+  assert_eq "… also when the commits cannot be counted" "1 idd/7-x $H" "$RC $(git branch --show-current) $(git rev-parse idd/7-x)"
+  unset CLAUDE_CODE_REMOTE
+done
+new ralph3b; git checkout -q -b idd/7-x; echo repos/o/r > "$CLOUD_GH/fail"
 export N=7; ralph PR unattended ""; assert_exit "Step 0.6 without BRANCH, on the branch of #7: stops" 1 "$RC"; refute_grep "… (no degrade)" "Path: direct-commit" "$OUT"
 git branch -q -m idd/7-x idd/7; ralph PR unattended ""; assert_grep "… also on idd/7, the branch of a title without a slug (#935)" "FATAL: Step 0.6: BRANCH is empty" "$OUT"; git branch -q -m idd/7 idd/7-x
 unset N; rm "$CLOUD_GH/fail"; ralph PR unattended ""

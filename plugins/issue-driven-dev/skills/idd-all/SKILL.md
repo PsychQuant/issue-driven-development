@@ -1097,7 +1097,7 @@ fi
 
 **rest mode（`## Rest mode`）**：每一張 issue 都跳過這一步，不再重新解析或降級 path。這項檢查在該節第 1 步、`start` 之前做過一次；被降級的 run 不會開始。
 
-Phase 0.5 解析出 `(PATH_AXIS, INTERACTION)` 後,若 tuple 是 `(PR, unattended)`(無論來自 flag、fork detection、`pr_policy=always`、或 v2.40.0 default),**必須**檢查 ralph-loop 是否 installed。缺失則 graceful degrade 而非 abort。**雲端 session 例外（#416）**：降級成 direct-commit 會讓工作隨 container 消失，所以收掉剛建的 branch 之後 abort。`(PR, attended)` 不經這道檢查：有人在場，不需要 loop driver。
+Phase 0.5 解析出 `(PATH_AXIS, INTERACTION)` 後,若 tuple 是 `(PR, unattended)`(無論來自 flag、fork detection、`pr_policy=always`、或 v2.40.0 default),**必須**檢查 ralph-loop 是否 installed。缺失則 graceful degrade 而非 abort。**雲端 session 例外（#416）**：降級成 direct-commit 會讓工作隨 container 消失，所以收掉剛建的 branch 之後 abort。**接續的 branch 已經有 commit 時也 abort（#350）**，本機也一樣，branch 不動。`(PR, attended)` 不經這道檢查：有人在場，不需要 loop driver。
 
 ```bash
 # The tuple is shell state: a lost one stops here instead of skipping the gate without a word (#416)
@@ -1131,14 +1131,17 @@ if [ "$PATH_AXIS" = "PR" ] && [ "$INTERACTION" = "unattended" ]; then
     if [ -n "${BRANCH:-}" ] && git -C "$CWD" show-ref --verify --quiet "refs/heads/$BRANCH"; then
       # without the default branch there is no unwind, and the degrade would commit on the branch below: stop (#416)
       DEFAULT=$(gh api "repos/$GITHUB_REPO" --jq .default_branch) && [ -n "$DEFAULT" ] \
-        || { echo "ABORT: could not read the default branch of $GITHUB_REPO — still on $BRANCH, which has no commits yet; check out the default branch and delete it, then run the same /idd-all command again" >&2; exit 1; }
+        || { echo "ABORT: could not read the default branch of $GITHUB_REPO — still on $BRANCH, and nothing was changed; run the same /idd-all command again when GitHub answers" >&2; exit 1; }
+      # a continued branch (resume, take-branch.sh) has commits: the degrade would leave them behind and do the work again (#350)
+      AHEAD=$(git -C "$CWD" rev-list --count "origin/$DEFAULT..$BRANCH" 2>/dev/null) || AHEAD="an unknown number of"
+      [ "$AHEAD" = 0 ] || { echo "ABORT: $BRANCH has $AHEAD commit(s) that are not on origin/$DEFAULT, so this run does not leave it for a direct commit — still on $BRANCH, nothing was changed. Install ralph-loop (the line above; for a cloud session in the setup script of its environment), then run the same /idd-all command again" >&2; exit 1; }
       echo "→ Unwinding Phase 0.5 PR-mode branch setup before degrade:"
       echo "    git checkout --no-overwrite-ignore $DEFAULT"
       # checked (#587): a checkout that failed left the run on $BRANCH, and the degrade then committed there
       git -C "$CWD" checkout -q --no-overwrite-ignore "$DEFAULT" \
-        || { echo "ABORT: could not return to $DEFAULT, still on $BRANCH, which has no commits yet (git's reason is above). When git names files, git ignores them here and $DEFAULT tracks them: move them away, then run the same /idd-all command again" >&2; exit 1; }
-      echo "    git branch -d $BRANCH (no commits yet — safe delete)"
-      git -C "$CWD" branch -d "$BRANCH" 2>&1 | tail -1
+        || { echo "ABORT: could not return to $DEFAULT, still on $BRANCH, which has no commits of its own (git's reason is above). When git names files, git ignores them here and $DEFAULT tracks them: move them away, then run the same /idd-all command again" >&2; exit 1; }
+      echo "    git branch -d $BRANCH (no commits of its own — safe delete)"
+      git -C "$CWD" branch -d "$BRANCH" || echo "⚠ $BRANCH was not deleted (git's reason is above); it has no commits of its own, and a later run uses it again"
     fi
 
     if idd_is_cloud_session; then   # #416: no degrade — a direct commit is lost with the container
@@ -1160,7 +1163,7 @@ fi
 
 > **Native alternative driver — `/goal`（v2.1.139+，#138）**：上面的 verify-fix loop driver 角色也可由 Claude Code 內建的 [`/goal`](https://code.claude.com/docs/en/goal.md) 擔任 —— 設一個 completion condition，它每 turn 後自動檢查、未達成就再跑下一 turn 直到滿足，是 native（無需第三方 plugin）。**本 gate 目前偵測的是 `ralph-loop` plugin**；若使用者偏好 native，可在 idd-all 之外手動以 `/goal` 驅動同一 verify-fix 迴圈。把本 gate 改為原生支援 `/goal`（少一個外部依賴）是更大的設計題，列為 #138 residue 不在此處理。
 
-**為什麼必須 unwind branch (F2 fix)**: Phase 0.5 PR mode setup 已 `git checkout -b idd/<N>-<slug>` 建好 feature branch。若 Phase 0.6 直接翻 `PATH_AXIS=direct-commit` 而不 unwind,degrade 後 commits 落在這個 dangling branch — user 預期落在自己 branch (e.g. main),結果靜默偏離。必須先 `git checkout --no-overwrite-ignore $DEFAULT` + `git branch -d $BRANCH` 清掉,才能 flip mode。**Edge case**: 若 Phase 0.6 在 mid-implement 才偵測到 (例如 ralph-loop 中途被卸載) — 此時 feature branch 已有 commits,`git branch -d` 會 refuse,改要 user 手動處理 + abort。但本 skill 設計 Phase 0.6 在 Phase 1 (idd-issue) 之前跑,unwind 必為 safe-delete 場景。
+**為什麼必須 unwind branch (F2 fix)**: Phase 0.5 PR mode setup 已 `git checkout -b idd/<N>-<slug>` 建好 feature branch。若 Phase 0.6 直接翻 `PATH_AXIS=direct-commit` 而不 unwind,degrade 後 commits 落在這個 dangling branch — user 預期落在自己 branch (e.g. main),結果靜默偏離。必須先 `git checkout --no-overwrite-ignore $DEFAULT` + `git branch -d $BRANCH` 清掉,才能 flip mode。**接續的 branch 不 unwind（#350）**：`resume` 或 `take-branch.sh` 接續的 branch 已經有 commit，切回預設 branch 再降級會把同一張 issue 重做一次。所以先數 `origin/$DEFAULT..$BRANCH`：不是 0 或數不出來就停下、留在那條 branch 上，請使用者裝 ralph-loop 再跑一次。
 
 **對比 `/idd-verify --loop` Step 0a 是 fail-fast**: `--loop` 是 user explicit feature request,silent fallback 違反 user 預期。兩條 path 對缺失的處理不同,各有理由。
 
@@ -2938,6 +2941,7 @@ fi
 | 停止模式停下而不合併（#595） | 開 PR、寫明 `next` 的原因，Phase 5c 不 merge。帶 `--review` 而 gate 乾淨時，PR 正文與沒有停止模式的 `--review` run 相同；剩下的列裡有安全漏洞就 abort、不 push（#886） |
 | `--in-chain` 或 rest mode 用在 Claude Code 雲端 session（#416） | Step 0.1 拒絕，照 `reason` 告訴使用者改怎麼跑 |
 | 雲端 session 沒裝 ralph-loop 而 interaction 是 unattended（#416） | Step 0.6 收掉剛建的 branch 後 abort，不降級；印出要加進 setup script 的那一行 |
+| 沒裝 ralph-loop 而接續的 branch 已經有 commit，或數不出來（#350，本機與雲端都一樣） | Step 0.6 abort，不降級；留在那條 branch 上，裝好之後再跑一次 |
 | 建 branch 的區塊、Phase 3a 或 Phase 5 的 `PATH_AXIS`（Phase 3a 另有 `INTERACTION`，Phase 5 另有 `BRANCH`）遺失或不合理（#416） | 停下，不 push；從 Step 0.5 印出的 `→ Path:` 與 `→ Branch:` 補回變數後重跑同一段。這是重試，不做 abort 的清理 |
 | 開 PR 失敗（`gh-egress.sh pr-create`：wrapper 拒絕標題或正文，或 gh 失敗） | Phase 5 abort,branch 已 push。wrapper 拒絕:改掉它指出的文字再跑這個 block;gh 失敗:手動開 PR |
 | verify gate `unparseable`(報告讀不出來、沒有新報告、判定與表格矛盾) | 不修、不 merge、不 close;停在 verified,Phase 6 `Stopped:` 寫出 gate 的 reason(#392) |
