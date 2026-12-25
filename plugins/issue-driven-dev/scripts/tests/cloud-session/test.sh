@@ -240,12 +240,13 @@ step() { # needle [leading code] → runs the block as the Bash tool does, each 
 var() { sed -n "s/^$1=//p" "$W/vars"; }
 
 # spec-example: cloud-session-runtime / a cloud run ends with an open pull request at verified
-whole_run() { # shell name
+whole_run() { # name [stop mode of the config, #886]
   echo "cloud-session: the whole run, $1"
-  local B H body; B=idd/7-fix-the-login-crash
-  new "run-$1"; rm -f "$W/vars"; printf '{"pr_policy":"never","ci":{"command":"true"}}\n' > .claude/.idd/local.json
+  local B H body stop=""; B=idd/7-fix-the-login-crash; [ -z "${2:-}" ] || stop=",\"verify_stop\":{\"mode\":\"$2\"}"
+  new "run-$1"; rm -f "$W/vars"; printf '{"pr_policy":"never","ci":{"command":"true"}%s}\n' "$stop" > .claude/.idd/local.json
   step '>>> cloud-review' 'set -- "#7" --cwd "$PWD"'; assert_exit "Step 0.2" 0 "$RC"
   assert_grep "Step 0.2 says that the run never merges or closes" "it never merges or closes here" "$OUT"; assert_eq "… review is on" yes "$(var REVIEW_YN)"
+  assert_eq "… the stop mode is that of the config" "${2:-none}" "$(var STOP_MODE)"
   step '必須 gh auth'; assert_exit "Step 0.3: gh auth status fails, gh api user answers" 0 "$RC"
   step 'the place first (#478)'; assert_exit "Step 0.4" 0 "$RC"
   step 'PR_POLICY="absent"'; step 'Resolved-tuple notice'; NOTICE="$OUT"; step 'the folder is settled'; OUT="$NOTICE"
@@ -273,6 +274,7 @@ whole_run() { # shell name
   body="$(st 'd["pulls"][0]["body"]')"
   assert_grep "… whose text says that the run never merges or closes" "it never merges or closes" "$body"
   assert_grep "… and that verify was Claude-only" "Claude-only (the Codex leg did not run)" "$body"
+  assert_grep "… and that it is ready to merge, a stop mode or not (#886)" "Verify gate clean — ready to merge" "$body"
   step 'PRC_DIR='; assert_grep "Phase 5 again: the open pull request is reused" "reusing https://github.com/o/r/pull/77" "$OUT"
   assert_eq "… no second one" 1 "$(st 'len(d["pulls"])')"
   # review of PR #860: the body of the open pull request cannot be changed (here GitHub does not answer for it)
@@ -287,6 +289,7 @@ whole_run() { # shell name
 }
 export CLAUDE_CODE_REMOTE=true CLAUDE_CODE_SESSION_ATTENDED=1
 whole_run bash
+whole_run bash-stop-mode exhaustive-all
 if command -v zsh > /dev/null 2>&1; then SH="zsh -f"; whole_run zsh; SH=bash; fi   # the shell of the agent's Bash tool on macOS
 unset CLAUDE_CODE_REMOTE CLAUDE_CODE_SESSION_ATTENDED
 

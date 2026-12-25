@@ -238,4 +238,63 @@ assert_grep "--review with a stop mode fixes them" "exhaustive-all review=True c
 assert_grep "--review without one does not" "none review=True chain=False: loop=False" "$OUT"
 assert_grep "a sub-run of a chain does not" "exhaustive-all review=False chain=True: loop=False" "$OUT"
 
+# a finding left when the mode stops: the check the merge had now also covers the run whose pull request a person merges
+# spectra-scenario: idd-pr-hitl-modes / A stop mode decides how deep a --review run fixes / a security finding left when the mode stops
+left() { python3 - "$SKILL" "$@" <<'PY'
+import re, sys, textwrap, types
+path, merge, review, chain, action = sys.argv[1:]
+m = re.search(r"^[ \t]*# >>> phase4-left-security\n(.*?)^[ \t]*# <<< phase4-left-security\n", open(path, encoding="utf-8").read(), re.S | re.M)
+if not m:
+    sys.exit("no phase4-left-security block")
+class Abort(Exception):
+    pass
+def abort_with_message(msg):
+    raise Abort(msg)
+rows = [{"action": action, "security": True}, {"action": "In-scope fix", "security": False}]
+env = {"nxt": types.SimpleNamespace(merge=merge == "yes"), "REVIEW_FLAG": "--review" if review == "yes" else "", "IN_CHAIN": "1" if chain == "yes" else "",
+       "report_rows": lambda action: [r for r in rows if r["action"] == action], "is_security_vulnerability": lambda r: r["security"],
+       "abort_with_message": abort_with_message}
+try:
+    exec(textwrap.dedent(m.group(1)), env)
+    print("goes on")
+except Abort:
+    print("no push")
+PY
+}
+while IFS='|' read -r merge review chain action want; do
+  assert_eq "the mode stops (merge $merge, --review $review, --in-chain $chain), a security finding left as $action: $want" "$want" "$(left "$merge" "$review" "$chain" "$action" 2>&1)"
+done <<'ROWS'
+no|yes|no|In-scope fix|no push
+no|yes|no|Blocking|no push
+yes|no|no|In-scope fix|no push
+no|yes|no|Follow-up|goes on
+no|no|yes|In-scope fix|goes on
+no|yes|yes|In-scope fix|goes on
+ROWS
+
+# what Phase 5 writes for a clean gate: a mode that ends in a merge by a person is a --review run (or a cloud run) first
+# spectra-scenario: idd-pr-hitl-modes / A stop mode decides how deep a --review run fixes / the pull request text of a clean run that does not merge
+LINE_SH="$(awk '/^  if \[ "\$STOP_MODE_RUN" != none \] && \[ "\$STOP_MERGE" = yes \]/{f=1} f{print} f && /^  fi$/{exit}' "$SKILL")"
+line_of() { # cloud review mode → "<box> <line>"
+  bash -c 'cloud=$1; RUN_REVIEW=$2; STOP_MODE_RUN=$3; STOP_MERGE=no; VERIFY_STATE=clean; GATE_OUT="{}"; NEXT_OUT="{\"reason\":\"a reason\"}"; N=5
+    idd_is_cloud_session() { [ "$cloud" = yes ]; }; eval "$4"; printf "%s %s" "$VERIFY_BOX" "$VERIFY_LINE"' _ "$1" "$2" "$3" "$LINE_SH"; }
+assert_grep "Phase 5 has the lines" "VERIFY_LINE=" "$LINE_SH"
+while IFS='|' read -r cloud review mode want; do
+  assert_grep "clean, no merge (cloud $cloud, --review $review, $mode)" "$want" "$(line_of "$cloud" "$review" "$mode")"
+done <<'ROWS'
+no|yes|none|[x] Verify gate clean — ready to merge → after merge, run /idd-close to finalize this issue (this run carries --review: no automatic merge).
+no|yes|early|[x] Verify gate clean — ready to merge → after merge, run /idd-close to finalize this issue (this run carries --review: no automatic merge).
+no|yes|exhaustive-blocking|[x] Verify gate clean — ready to merge → after merge, run /idd-close to finalize this issue (this run carries --review: no automatic merge).
+no|yes|exhaustive-all|[x] Verify gate clean — ready to merge → after merge, run /idd-close to finalize this issue (this run carries --review: no automatic merge).
+yes|yes|none|it never merges or closes, and its verify is Claude-only
+yes|yes|exhaustive-all|[x] Verify gate clean — ready to merge → after merge, run /idd-close from a local session
+yes|yes|exhaustive-all|it never merges or closes, and its verify is Claude-only
+no|no|early|[ ] Verify gate: clean, but stop mode early stops without a merge: a reason
+ROWS
+
+# the report: rows a mode leaves behind in a --review run are listed (nothing files them, and Phase 5c does not run)
+REVIEW_REPORT="$(awk '/^#### .--review. report/{f=1; next} f && /^#### /{exit} f' "$SKILL")"
+assert_grep "the --review report names the In-scope findings left" 'left open: ${F} in-scope finding(s) not fixed (stop mode) — listed in the verify report ${VERIFY_URL}' "$REVIEW_REPORT"
+assert_grep "/idd-all's argument hint names --stop" '[--stop <mode>]' "$(awk '/^---$/ { n++; next } n == 1 && /^argument-hint:/' "$SKILL")"
+
 print_summary "idd-all-phase4-count"

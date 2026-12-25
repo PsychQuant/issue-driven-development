@@ -5,7 +5,7 @@ description: |
   不帶 issue（或只寫 rest）時逐張跑 repo 裡每一張可以跑的 open issue，整個 run 走同一條 path：需要人的、已經有 PR 或 branch 的不跑，每張在一次 run 裡只試一次、結束時一份總報告（#478）。
   Use when: 想一次跑完整條 IDD pipeline、信任 6-AI verify 會抓錯、希望交出去就不用管（verify 乾淨就跑到 closed，沒過就停在 verified 回報原因）；HITL 模式則用於 solo repo 想被 sub-skill 諮詢的情境。
   防止的失敗：手動跑 5 個 idd-* skill 太繁瑣、忘記中間某一步、orchestration 一致性。
-argument-hint: "[#NNN | 'issue description' | rest] [--pr | --no-pr] [--review] [--keep-branch] [--accept-no-cross-model] [--cwd /path/to/clone] (empty 或 rest = 逐張跑每一張可以跑的 open issue; --no-pr 觸發 HITL direct-commit + attended; --review 停在 verified、不 merge 也不 close; --keep-branch 合併後保留這次 run 的 branch)"
+argument-hint: "[#NNN | 'issue description' | rest] [--pr | --no-pr] [--review] [--stop <mode>] [--keep-branch] [--accept-no-cross-model] [--cwd /path/to/clone] (empty 或 rest = 逐張跑每一張可以跑的 open issue; --no-pr 觸發 HITL direct-commit + attended; --review 停在 verified、不 merge 也不 close; --stop early、exhaustive-blocking 或 exhaustive-all = verify 迴圈修到哪裡停; --keep-branch 合併後保留這次 run 的 branch)"
 allowed-tools:
   - Bash(gh:*)
   - Bash(git:*)
@@ -1915,8 +1915,13 @@ while True:
                 abort_with_message("a finding to fix is a security vulnerability; manual intervention needed")
             attempt_auto_fix(rows, spec_first=nxt.get("spec_first"))   # #782
             continue
-        if nxt.merge and any(is_security_vulnerability(r) for r in report_rows(action="In-scope fix")):
-            abort_with_message("a finding left by the stop-mode merge is a security vulnerability; manual intervention needed")
+        # >>> phase4-left-security
+        # What the mode leaves behind goes public: in the merge, or in the pull request that a --review run hands to a
+        # person as awaiting acceptance (#886). A sub-run of a chain pushes nothing here.
+        LEFT = report_rows(action="Blocking") + report_rows(action="In-scope fix")
+        if (nxt.merge or (REVIEW_FLAG and not IN_CHAIN)) and any(is_security_vulnerability(r) for r in LEFT):
+            abort_with_message("a finding left when the stop mode stopped is a security vulnerability; manual intervention needed")
+        # <<< phase4-left-security
         if nxt.merge and report_rows(action="In-scope fix"):
             # Stop with a merge and findings left: do NOT change the branch (the commit that merges is the one this
             # round reviewed). File them together, like the low_in_scope rows of a clean round.
@@ -2004,12 +2009,12 @@ while True:
 | `exhaustive-blocking` | Blocking 是 0；或最近兩輪 Blocking 都沒有比前一輪少 | Blocking 是 0 才合併 |
 | `exhaustive-all` | Blocking 與 In-scope fix（含 LOW）都是 0；沒有輪數上限 | 合併 |
 
-每種模式在 gate 讀不出報告、或報告有 Rejected finding 時都停、不合併。報告有 `Needs decision` 的列時，沒有停止模式也一樣停（#676）：PR 照開，Phase 6 列進待辦，維護者回答之後重跑 `/idd-all #N`。停下時合併的是最後一輪審過的 commit，剩下的 In-scope fix 合成一張 follow-up issue，不再為它們改 branch；剩下的列裡有安全漏洞就 abort。這種合併跟乾淨的合併過同樣的 guardrail：覆蓋率行完整、reviewers 行完整、沒有降級、沒有嚴重的 Follow-up。`--review`、`--in-chain` 與 meeting 一樣從不合併。`STOP_REASON` 不跨 Bash 呼叫存活：Phase 5 與 Phase 6 需要它時，用 `close-stage.py gate … --read-only yes` 與 `close-stage.py next … --read-only yes` 讀回 Phase 4 的結果（reason 取自 `next` 的回答），不重跑上面那兩個會寫紀錄的區塊：重跑會把 Phase 4 之後才出現的報告記成最後一輪（verify r4 #2）。
+每種模式在 gate 讀不出報告、或報告有 Rejected finding 時都停、不合併。報告有 `Needs decision` 的列時，沒有停止模式也一樣停（#676）：PR 照開，Phase 6 列進待辦，維護者回答之後重跑 `/idd-all #N`。停下時合併的是最後一輪審過的 commit，剩下的 In-scope fix 合成一張 follow-up issue，不再為它們改 branch；剩下的列裡有安全漏洞就 abort；帶 `--review` 的 run 停下時，剩下的 Blocking 或 In-scope fix 裡有安全漏洞也一樣 abort、不 push（#886）。這種合併跟乾淨的合併過同樣的 guardrail：覆蓋率行完整、reviewers 行完整、沒有降級、沒有嚴重的 Follow-up。`--review`、`--in-chain` 與 meeting 一樣從不合併。`STOP_REASON` 不跨 Bash 呼叫存活：Phase 5 與 Phase 6 需要它時，用 `close-stage.py gate … --read-only yes` 與 `close-stage.py next … --read-only yes` 讀回 Phase 4 的結果（reason 取自 `next` 的回答），不重跑上面那兩個會寫紀錄的區塊：重跑會把 Phase 4 之後才出現的報告記成最後一輪（verify r4 #2）。
 
 **雲端保留 commit（#416）**：沒 push 的 commit 會隨 container 消失。雲端的 run 不論以哪種方式在 Phase 5 的 push 之前結束（Phase 2 或 Phase 3 的 abort、Phase 4 停下、Phase 4.5 沒過、meeting unwind、Phase 5 在 push 之前停下），都先跑這同一步，再做 abort 的清理。它 push 這張 issue 的 branch、不開 PR；在本機它什麼都不做、也不印。meeting unwind、Phase 4 的 type guard、Phase 4.5 與 Phase 5 的區塊自己呼叫它，其餘的停止由這一段呼叫：
 
 ```bash
-# 由模型填：停下時 Blocking 或要修的 finding 裡有安全漏洞填 yes；最後一輪 verify 審過目前的 commit 而沒有安全漏洞填 no；
+# 由模型填：停下時 Blocking、要修的 finding，或讓停止模式 abort 的剩下的列裡有安全漏洞填 yes；最後一輪 verify 審過目前的 commit 而沒有安全漏洞填 no；
 # verify 還沒審過目前的 commit 填 unverified。留空不 push
 SECURITY=""
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/keep-commits.sh" --cwd "$CWD" --issue "$N" --branch "$BRANCH" --security "$SECURITY" --repo "$GITHUB_REPO"; echo "keep-commits exit: $?"
@@ -2196,7 +2201,8 @@ elif [ "$PATH_AXIS" = "PR" ]; then
     VERIFY_BOX="[x]"; VERIFY_LINE="Verify gate: ${VERIFY_STATE}, and stop mode ${STOP_MODE_RUN} stops here with a merge (see the latest verify report on issue #${N}). /idd-all merges this PR next if CI and the close-stage guardrails pass; the findings left are listed in a follow-up issue."
   elif [ "$VERIFY_STATE" != clean ]; then
     VERIFY_BOX="[ ]"; VERIFY_LINE="Verify gate: ${VERIFY_STATE} (see the latest verify report on issue #${N}). /idd-all will not merge this PR; a person decides."
-  elif [ "$STOP_MODE_RUN" != none ] && [ "$STOP_MERGE" = no ]; then   # clean, but the stop mode does not merge (verify r2 #6)
+  elif [ "$STOP_MODE_RUN" != none ] && [ "$STOP_MERGE" = no ] && [ "$RUN_REVIEW" = no ] && ! idd_is_cloud_session; then   # clean, but the stop mode does not merge (verify r2 #6)
+    # (#886: a --review or cloud run never merges, whatever the mode; it has its own text below)
     STOP_WHY=$(printf '%s' "$NEXT_OUT" | jq -r '.reason // "no reason given"' 2>/dev/null || echo "no reason given")
     VERIFY_BOX="[ ]"; VERIFY_LINE="Verify gate: clean, but stop mode ${STOP_MODE_RUN} stops without a merge: ${STOP_WHY} (see the latest verify report on issue #${N}). /idd-all will not merge this PR; a person decides."
   elif idd_is_cloud_session; then   # #416: a person merges, and only Claude verified
@@ -2565,7 +2571,7 @@ Undo:                                                   (only when something was
 
 #### `--review` report
 
-帶 `--review` 時不進 Phase 5c，沿用「awaiting human acceptance」措辭。雲端 session 的 run 一律印這一份（#416），標題寫 `(PR mode, cloud session)`；Phase 4.5 印了「no local CI gate in this cloud session」時照抄成一行 `CI:`；`Verify:` 行後面加一行 `Cloud: this run never merges or closes; verify was Claude-only (the Codex leg did not run)`，`Next:` 的 `/idd-close` 寫「from a local session」。設了停止模式時，`Verify:` 行後面加上 Run report 樣板的 `stop mode:` 那一行（#886）：
+帶 `--review` 時不進 Phase 5c，沿用「awaiting human acceptance」措辭。雲端 session 的 run 一律印這一份（#416），標題寫 `(PR mode, cloud session)`；Phase 4.5 印了「no local CI gate in this cloud session」時照抄成一行 `CI:`；`Verify:` 行後面加一行 `Cloud: this run never merges or closes; verify was Claude-only (the Codex leg did not run)`，`Next:` 的 `/idd-close` 寫「from a local session」。設了停止模式時，`Verify:` 行後面加上 Run report 樣板的 `stop mode:` 那一行；停下時最後一輪還有 In-scope fix 的列（LOW 也算），再加一行 `left open: ${F} in-scope finding(s) not fixed (stop mode) — listed in the verify report ${VERIFY_URL}`，`F` 與 `VERIFY_URL` 是 `close-stage.py gate … --read-only yes` 印出的 `in_scope` 與 `verify_url`（這種 run 不替它們開 follow-up issue，#886）：
 
 PR mode：
 
@@ -2747,7 +2753,7 @@ fi
 | spectra-apply 留下 unfinished tasks | 不 abort — Phase 4 verify 會抓出來 |
 | 到輪數上限仍有 Blocking（沒有停止模式） | 開 PR，正文寫明還沒過，Phase 5c 不 merge；`Stopped:` 之後逐列列出剩下的 finding。其中有安全漏洞才 abort、不 push |
 | `idd-verify` 以 `Verify stopped:` 結束（#629） | 沒有 verify 過：不修、不 push、不開 PR，commits 留在 branch；只清這次 run 自己的紀錄（#634） |
-| 停止模式停下而不合併（#595） | 開 PR、寫明 `next` 的原因，Phase 5c 不 merge |
+| 停止模式停下而不合併（#595） | 開 PR、寫明 `next` 的原因，Phase 5c 不 merge。帶 `--review` 而 gate 乾淨時，PR 正文與沒有停止模式的 `--review` run 相同；剩下的列裡有安全漏洞就 abort、不 push（#886） |
 | `--in-chain` 或 rest mode 用在 Claude Code 雲端 session（#416） | Step 0.1 拒絕，照 `reason` 告訴使用者改怎麼跑 |
 | 雲端 session 沒裝 ralph-loop 而 interaction 是 unattended（#416） | Step 0.6 收掉剛建的 branch 後 abort，不降級；印出要加進 setup script 的那一行 |
 | 建 branch 的區塊、Phase 3a 或 Phase 5 的 `PATH_AXIS`（Phase 3a 另有 `INTERACTION`，Phase 5 另有 `BRANCH`）遺失或不合理（#416） | 停下，不 push；從 Step 0.5 印出的 `→ Path:` 與 `→ Branch:` 補回變數後重跑同一段。這是重試，不做 abort 的清理 |
