@@ -1,0 +1,92 @@
+{
+ "jobs": [
+  {
+   "id": 159540235388,
+   "run_id": 51596703992,
+   "workflow_name": "tests",
+   "head_branch": "batch/idd-route",
+   "run_url": "https://api.github.com/repos/PsychQuant/issue-driven-development/actions/runs/51596703992",
+   "run_attempt": 2,
+   "node_id": "CR_kwDOSST93s8AAAAlJVbMfA",
+   "head_sha": "cdd919047f39e757d331e525692ef313e0a61d56",
+   "url": "https://api.github.com/repos/PsychQuant/issue-driven-development/actions/jobs/159540235388",
+   "html_url": "https://github.com/PsychQuant/issue-driven-development/actions/runs/51596703992/job/159540235388",
+   "status": "completed",
+   "conclusion": "success",
+   "created_at": "2026-12-24T15:35:51Z",
+   "started_at": "2026-12-24T15:54:58Z",
+   "completed_at": "2026-12-24T15:56:18Z",
+   "name": "swift-macos",
+   "steps": [
+    {
+     "name": "Set up job",
+     "status": "completed",
+     "conclusion": "success",
+     "number": 1,
+     "started_at": "2026-12-24T15:54:59Z",
+     "completed_at": "2026-12-24T15:54:59Z"
+    }
+   ],
+   "check_run_url": "https://api.github.com/repos/PsychQuant/issue-driven-development/check-runs/159540235388",
+   "labels": [
+    "macos-26"
+   ],
+   "runner_id": 1000012913,
+   "runner_name": "GitHub Actions 1000012913",
+   "runner_group_id": 0,
+   "runner_group_name": "GitHub Actions"
+  },
+  {
+   "id": 159475124142,
+   "run_id": 51596703992,
+   "workflow_name": "tests",
+   "head_branch": "batch/idd-route",
+   "run_url": "https://api.github.com/repos/PsychQuant/issue-driven-development/actions/runs/51596703992",
+   "run_attempt": 1,
+   "node_id": "CR_kwDOSST93s8AAAAlIXVHrg",
+   "head_sha": "cdd919047f39e757d331e525692ef313e0a61d56",
+   "url": "https://api.github.com/repos/PsychQuant/issue-driven-development/actions/jobs/159475124142",
+   "html_url": "https://github.com/PsychQuant/issue-driven-development/actions/runs/51596703992/job/159475124142",
+   "status": "completed",
+   "conclusion": "failure",
+   "created_at": "2026-12-24T13:40:01Z",
+   "started_at": "2026-12-24T14:57:17Z",
+   "completed_at": "2026-12-24T14:58:20Z",
+   "name": "swift-macos",
+   "steps": [
+    {
+     "name": "Set up job",
+     "status": "completed",
+     "conclusion": "success",
+     "number": 1,
+     "started_at": "2026-12-24T14:57:18Z",
+     "completed_at": "2026-12-24T14:57:19Z"
+    }
+   ],
+   "check_run_url": "https://api.github.com/repos/PsychQuant/issue-driven-development/check-runs/159475124142",
+   "labels": [
+    "macos-26"
+   ],
+   "runner_id": 1000012872,
+   "runner_name": "GitHub Actions 1000012872",
+   "runner_group_id": 0,
+   "runner_group_name": "GitHub Actions"
+  }
+ ],
+ "run": {
+  "id": 51596703992,
+  "name": "tests",
+  "path": ".github/workflows/tests.yml",
+  "workflow_id": 307779111,
+  "event": "pull_request",
+  "run_number": 650,
+  "run_attempt": 2,
+  "head_sha": "cdd919047f39e757d331e525692ef313e0a61d56",
+  "head_branch": "batch/idd-route",
+  "status": "completed",
+  "conclusion": "failure",
+  "created_at": "2026-12-24T13:40:00Z",
+  "run_started_at": "2026-12-24T15:35:48Z",
+  "check_suite_id": 139426688970
+ }
+}

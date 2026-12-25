@@ -31,6 +31,7 @@ notrun() { [ -e "$MARK" ] && bad "$1: the command ran" || ok; rm -f "$MARK"; }
 
 # Local mode is the default
 repo; run; expect "no config" 3 not-configured
+# spectra-scenario: local-ci-gate / Remote mode selected
 repo; cfg '{"ci":{"mode":"remote","command":"touch \"$MARK\""}}'; run; expect "remote" 10 remote; notrun "remote"
 repo; cfg '{"ci":{"mode":"cloud"}}'; run; expect "bad mode" 4 error
 repo; cfg '{"ci":{"command":"true"}}'; run; expect "mode absent is local" 0 pass
@@ -441,6 +442,21 @@ repo; status; expect "status: nothing set" 3 not-configured
 grep -q 'set ci.command' "$W/err" && ok || bad "status: not-configured has no message"
 [ -z "$(field COMMAND_SHA256)" ] && ok || bad "status: a hash without a command"
 repo; cfg '{"ci":{"mode":"remote"}}'; status; expect "status: remote" 10 remote
+# spec-example: local-ci-gate / the gate asked for local mode
+# spectra-scenario: local-ci-gate / The remote checks of a commit never started / the gate asked for local mode
+local_mode() { OUT=$(bash "$GATE" "$@" --cwd "$R" --mode local 2>"$W/err"); RC=$?; }   # #888
+repo; cfg '{"ci":{"mode":"remote","command":"touch \"$MARK\""}}'; local_mode status; expect "--mode local, status under remote" 0 configured; notrun "--mode local, status"
+[ -n "$(field COMMAND_SHA256)" ] && [ -z "$(printf '%s\n' "$OUT" | grep REMOTE_WAIT)" ] && ok || bad "--mode local, status under remote: $OUT"
+local_mode run --commit "$SHA"; expect "--mode local, run under remote" 0 pass; [ -e "$MARK" ] && ok || bad "--mode local: the command did not run"; rm -f "$MARK"
+run; expect "without --mode the mode is still remote" 10 remote; notrun "without --mode"
+repo; cfg '{"ci":{"mode":"remote","command":"false"}}'; local_mode run --commit "$SHA"; expect "--mode local, a failing command" 1 fail
+repo; cfg '{"ci":{"mode":"remote"}}'; local_mode status; expect "--mode local, status without a command" 3 not-configured
+grep -q 'set ci.command' "$W/err" && ! grep -q 'use remote CI' "$W/err" && ok || bad "--mode local: the way out is the remote CI that did not run: $(cat "$W/err")"
+local_mode run --commit "$SHA"; expect "--mode local, run without a command" 3 not-configured
+repo; printf '' > "$R/.gitignore"; cfg '{"ci":{"mode":"remote","command":"touch \"$MARK\""}}'; ci cfg; local_mode run --commit "$SHA"; expect "--mode local, a tracked config" 4 error; notrun "--mode local, a tracked config"
+repo; cfg '{"ci":{"mode":"cloud","command":"true"}}'; local_mode run --commit "$SHA"; expect "--mode local, a mode that is not known" 4 error
+repo; cfg "$MARKCMD"; for m in remote ''; do OUT=$(bash "$GATE" run --commit "$SHA" --cwd "$R" --mode "$m" 2>"$W/err"); RC=$?; expect "--mode '$m'" 4 error; notrun "--mode '$m'"; done
+repo; cfg '{"ci":{"mode":"remote"}}'; status   # the case below reads this answer
 # spec-example: local-ci-gate / the wait for remote checks in status
 wait_line() { printf '%s\n' "$OUT" | grep '^REMOTE_WAIT_SECONDS='; }
 [ "$(wait_line)" = REMOTE_WAIT_SECONDS=3600 ] && ok || bad "status: remote does not name the default wait (#811): $(wait_line)"
