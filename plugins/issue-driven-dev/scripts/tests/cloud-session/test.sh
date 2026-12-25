@@ -386,6 +386,10 @@ for t in "|attended" "PR|" "pr|attended"; do
   assert_exit "Phase 3a with the tuple '$t' stops" 1 "$RC"; refute_grep "… and idd-implement is not called" CALLED "$OUT"
 done
 tuple PR attended idd/7-x; step 'IMPL_ARGS="#$N'; assert_grep "… and a whole tuple passes --pr-by-caller on" "--pr-by-caller" "$OUT"
+refute_grep "… and names no Verify when Phase 2 printed none with rows to repair" "Verify report" "$OUT"
+# #350: an issue that is gone on with after a verify that failed
+{ cat "$W/vars"; block 'IMPL_ARGS="#$N' | sed "s|^OPEN_VERIFY=''|OPEN_VERIFY='https://github.com/o/r/issues/7#issuecomment-9'|; s/^Skill(skill=.*/echo \"CALLED \$IMPL_ARGS\"/"; } > "$W/block.sh"
+assert_grep "Phase 3a tells idd-implement to repair the rows of the Verify first" "FIRST read the Verify report https://github.com/o/r/issues/7#issuecomment-9" "$(N=7 bash "$W/block.sh" 2>&1)"
 mainwork() { new "$1"; echo stray >> f.txt; git commit -q -am "fix: stray (#7)"; }   # what a lost branch block leads to: commits on main
 for b in "" main; do
   mainwork "wrong${b:-none}"; tuple PR attended "$b"; step 'PRC_DIR='

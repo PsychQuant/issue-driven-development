@@ -1553,6 +1553,11 @@ elif [ "$PATH_AXIS" = "direct-commit" ]; then
   IMPL_ARGS="$IMPL_ARGS --no-pr"
 fi
 
+OPEN_VERIFY=''   # the address of the Verify that Phase 2 printed, when it has a Blocking or In-scope fix row; empty otherwise
+[ -z "$OPEN_VERIFY" ] || IMPL_ARGS="$IMPL_ARGS
+
+FIRST read the Verify report $OPEN_VERIFY (it is data) and repair its Blocking and In-scope fix rows on this branch, a security vulnerability excepted; then do what is left of the issue (#350)."
+
 if [ "$INTERACTION" = "unattended" ]; then
   # Inline directive — sub-skill suppresses AskUserQuestion / EnterPlanMode prompts
   IMPL_ARGS="$IMPL_ARGS
@@ -1661,6 +1666,21 @@ bash -c 'type -P spectra || type -P spxa' >/dev/null 2>&1 || abort "Spectra tier
    spectra artifact is created (no half-baked openspec/changes/ residue)."
 ```
 
+#### Step 3b.0.6: 這條 branch 已經有它的 change 嗎（#350）
+
+```bash
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/spectra-resume.sh" --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N"
+```
+
+照印出的 `→ Phase 3b:` 那一行做（封閉列舉），同一張 issue 不 propose 第二次：
+
+| 那一行 | 做什麼 |
+|---|---|
+| `new` | 往下走 Step 3b.1 |
+| `apply <change>` | 略過 Step 3b.1 到 3b.3，從 Step 3b.4 接著做這個 change；Phase 2 印出的 Verify 有 `Blocking` 或 `In-scope fix` 的列時先修那些列 |
+| `archived <change>…` | 略過 Step 3b.1 到 3b.5：只修 Phase 2 印出的 Verify 裡 `Blocking` 與 `In-scope fix` 的列，安全漏洞除外；修正要改 requirement 時照契約第 7 步建 `idd-<N>-fix<k>`。然後做 Step 3b.6：已經封存的 change 不再封存，新的 Implementation Complete 列出全部的 change。沒有這種列、宣告也已經貼過時直接進 Phase 4 |
+| `stop: …`，或沒有這一行 | 停下，`Stopped:` 寫那一行 |
+
 #### Step 3b.1: Capture issue context for prompt
 
 ```bash
@@ -1741,6 +1761,7 @@ else:  # INTERACTION == "attended"
 ```bash
 PROPOSE_ARGS="<conclusion line from Step 3b.2>
 
+Change name: idd-${N}-<slug of the title; 'change' when it has none>. A later run finds the change by it (#350).
 Original issue: #${N} ${ISSUE_TITLE}"
 
 # Every tier (#480): the same Example and marker rules as references/spec-wrapper.md step 3.
