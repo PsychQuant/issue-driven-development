@@ -24,6 +24,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `run-all-tests.sh` runs only those suites, and CI does so on every pull request. The new target `IDDSystem` has what
   the next programs need: another program with a limit, files, paths and JSON as in Python, and the rule for comment
   authors. Change `idd-744-spec-change-swift`.
+- **Issues started together that change the same files are suggested as one cluster PR (#374).** `/idd-all #A #B` opens one
+  pull request for each issue, so when several change the same file, each merge can make the others rebase. Before
+  the first issue starts it now compares the files that the Diagnoses name (`scripts/issue-overlap.py`) and shows each group
+  with the files it shares. When you are there it asks: run them one by one as before, or leave the group
+  out for `idd-implement #A #B --pr`. An unattended run only reports it. `idd-implement #A #B` prints the same comparison and goes on as
+  before. An issue whose Diagnosis cannot be read or names no file is said; CHANGELOG, README, `plugin.json` and
+  `marketplace.json` do not count. A single issue and rest mode do not change, and other open pull requests are not looked at. Texts that
+  said `/idd-all #N #M --pr` makes one cluster PR now name `idd-implement`. Change `idd-374-issue-overlap`.
 
 ### Fixed
 

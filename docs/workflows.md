@@ -130,18 +130,21 @@ idd-issue → idd-all #N
 - **Use case**：積壓清倉（本 repo 2026-07 focused drain 即此 path 實例）
 - **Touchpoints**：2 + 決策檢查點（decision-heavy issue 停在 diagnosed 等拍板）
 - **Risk**：middle — unattended 段沿用 P-auto 系列 risk；排序保證同資源不交錯
+- **同一批檔案**：開始前比對各 issue 的 Diagnosis，重疊的組建議改走 P-cluster-pr（#374）；attended 由使用者選，unattended 只回報
 
 #### P-cluster-pr — N issues 共 1 PR
 
 ```
 [各 issue 各自 idd-diagnose]
 ↓
-idd-all #N #M #K --pr
+idd-implement #N #M #K --pr
+↓
+idd-verify #N #M #K
 ```
 
 - **Use case**:同根 N issues 同 cluster 處理,1 PR review surface
 - **Mode**:Attended/Hybrid
-- **觸發點數**:1(+ per-issue close after merge)
+- **觸發點數**:2(+ per-issue close after merge)
 - **Assumptions**:N issues 同根 / 同 cluster 主題;每 issue 已 diagnose
 - **Risks**:cluster PR 內某 issue verify FAIL 影響整個 PR;close 階段需 per-issue closing summary
 - **Cross-link**:`references/batch-and-cluster.md`
@@ -156,7 +159,7 @@ idd-all-chain #N
 
 - **Use case**:預期 root issue 會 ripple 出 sister bugs / follow-up findings,想單 PR 解決整個 ripple
 - **Mode**:Hybrid(Phase 0.4 detect no-diagnosis 會 AskUserQuestion)
-- **觸發點數**:1(+ per-issue close after merge)
+- **觸發點數**:2(+ per-issue close after merge)
 - **Assumptions**:root 已 diagnose;spawn 依靠 sub-skill manifest 自動偵測
 - **Risks**:**高** — root diagnose 錯 → N spawn 全錯;chain cap depth=3 / max-issues=10 hard cap
 
@@ -578,7 +581,7 @@ Q1: 是 single issue 還是 multi issues?
 
 ### A4. P-cluster-pr 把不同根的 issue 強塞
 
-> `idd-all #100 #200 #300 --pr`(三個無關 issues)
+> `idd-implement #100 #200 #300 --pr`(三個無關 issues)
 
 **Wrong**:cluster PR 預期 issues 共享 review surface(同根問題、同檔案範圍)。不同根 → reviewer cognitive load 爆表;應分 3 個 P-atomic。
 

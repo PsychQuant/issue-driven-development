@@ -145,6 +145,8 @@ Cluster-PR mode (`/idd-implement #N #M --pr`) bundles multiple issues into one f
 
 Cluster-PR saves the mechanical cost of opening N PRs — it does **not** reduce per-issue review cost. When in doubt, atomic PRs keep each reviewer's mental model clean.
 
+The same-file row has a program: `scripts/issue-overlap.py` compares the files that the Diagnoses of several issues name (#374). `/idd-all #A #B` asks it before the first issue starts and suggests a cluster PR for each group that overlaps; `idd-implement #A #B` prints its answer. It only suggests, and files that nearly every change touches (CHANGELOG, README, `plugin.json`, `marketplace.json`) do not count.
+
 ---
 
 ## Cross-references
