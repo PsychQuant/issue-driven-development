@@ -51,6 +51,8 @@ MATCHED=$(printf '%s' "$MATCHED" | jq --arg t "$ISSUE_CREATED" 'map(select(.crea
 
 兩層都套用上面的精篩與時序檢查。
 
+**不在這裡回答的**：處理**不同** issue 的兩個 open PR 改到同一份檔案。開工時不查，由 PR review 處理；一次開工多張 issue 時，重疊改由 `scripts/issue-overlap.py` 比對它們的 Diagnosis（#374）。
+
 ## 「這張 issue 現在有沒有人在做」：共用 helper（#366）
 
 查詢「issue N 是否已有 PR 或 branch 在處理」**只有一個實作**：`scripts/check-existing-work.sh`。呼叫端不得自帶 pattern。介面、退出碼與證據種類以 spec `idd-existing-work-lookup` 為準；這裡只留會被讀者拿去推論的部分，**而且是封閉列舉**：
