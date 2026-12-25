@@ -13,7 +13,7 @@ Subcommands
   init  --cwd C --repo O/R --issue N --path PR|direct-commit --requested-path PR|direct-commit
         --interaction attended|unattended --branch B --default D --review yes|no --in-chain yes|no
         --stop none|early|exhaustive-blocking|exhaustive-all --merged-branch delete|keep
-        --rest-root R|none --rest-token K|none
+        --rest-root R|none --rest-token K|none [--codex-call P [--on-quota continue|stop-before-verify]]
         Step 0.7: record the run's flags in C/.claude/.idd/state/idd-all-run-N.json, with the stop mode
         (#595), an empty round record, and whether the run deletes its branch after the merge (#644).
         For an issue of a rest run, R is the directory the run was started in and K its token: C must be
@@ -23,6 +23,9 @@ Subcommands
         run, with R none as well, and exits 4 before any usage error.
         Every value is required: a value lost between tool calls is a usage
         error (64), never a silent "no" (#392 verify r2 #3).
+        --codex-call: P is asked once whether the cross-model seat can run, and a used-up quota is recorded (#629). With
+        --on-quota stop-before-verify an unattended run outside a chain then also gets `stop_before_verify`, the reason
+        with the reset time (#882): Phase 4 runs no verify, and `run` stops with that reason and merges nothing.
   gate  --cwd C --repo O/R --issue N --sha SHA [--base SHA] [--run-id ID]
         Read the newest verify report this account posted on the issue since
         the run began, as GitHub renders it (body_html), and judge it with
@@ -189,6 +192,7 @@ REMOTE_WAIT = 3600        # #811: the wait for remote checks when the CI gate na
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 MERGED_BRANCH = ("delete", "keep")   # #644: what the run does with its branch once its pull request is merged
+ON_QUOTA = ("continue", "stop-before-verify")   # #882: what an unattended run does when the start-up probe says that the quota is used up
 # A close keyword next to an issue reference in any form GitHub acts on:
 # `#N`, `owner/repo#N`, or an issue/PR URL. Unlike idd-verify Step 0.8's
 # warn-only Source 2, a hyphen or slash before the keyword does NOT exempt it:
@@ -620,7 +624,7 @@ def cmd_rest_review(argv):
 def cmd_init(argv):
     keys = ["--cwd", "--repo", "--issue", "--path", "--requested-path", "--interaction", "--branch",
             "--default", "--review", "--in-chain", "--stop", "--merged-branch", "--rest-root", "--rest-token"]
-    a = parse(argv, {k: "value" for k in keys + ["--codex-call"]})   # --codex-call: optional (#629)
+    a = parse(argv, {k: "value" for k in keys + ["--codex-call", "--on-quota"]})   # these two: optional (#629, #882)
     cwd0, issue0 = raw_flag(argv, "--cwd"), raw_flag(argv, "--issue")
     if cwd0 and os.path.isdir(cwd0) and re.match(r"^[0-9]+$", issue0 or ""):
         # The place first (#478): in the directory that a rest run made for this issue nothing is written without the
@@ -659,6 +663,8 @@ def cmd_init(argv):
         return usage("--stop must be none, " + ", ".join(MODES))
     if a["--merged-branch"] not in MERGED_BRANCH:
         return usage("--merged-branch must be delete or keep")
+    if a.get("--on-quota", ON_QUOTA[0]) not in ON_QUOTA:
+        return usage("--on-quota must be " + " or ".join(ON_QUOTA))
     cwd = os.path.realpath(a["--cwd"])
     n = int(a["--issue"])
     root = a["--rest-root"]
@@ -804,6 +810,11 @@ def write_record(a, cwd, root):
         code, line = codexprobe.probe(a["--codex-call"], "", codexprobe.SECONDS)
         state["cross_model_quota"] = code == codexprobe.QUOTA
         print(line)
+        # #882: decided here, once, and read from the record by Phase 4, Phase 5 and `run`: no later step depends on what
+        # the session remembers. An attended run is asked (Step 0.66), and a chain opens its pull request itself.
+        if code == codexprobe.QUOTA and a.get("--on-quota") == ON_QUOTA[1] and a["--interaction"] == "unattended" \
+                and a["--in-chain"] == "no":
+            state["stop_before_verify"] = "the Codex quota was used up when this run started; " + line.rpartition("; ")[2]
     make_state_dir(cwd)
     try:
         with state_lock(cwd, a["--issue"]):
@@ -817,6 +828,8 @@ def write_record(a, cwd, root):
         print("close-stage: cloud session — the run is recorded as with --review: it stops at verified and never merges or "
               "closes", file=sys.stderr)
     print(spath)
+    if state.get("stop_before_verify"):   # said only of what is on record
+        print("stop before verify: this run opens its pull request without a verify (cross_model_quota in the config)")
     print(f"run_id: {state['run_id']}")   # Phase 4 gives it to every gate and next call (#618)
     return 0
 
@@ -1068,9 +1081,13 @@ def cmd_reset(argv):
                       "landed; close-stage.py run settles it", file=sys.stderr)
             if "--keep-stopped" in a and stopped_to_resume(cwd, n):
                 paths = []
-                print(f"close-stage: reset kept the run of #{n} and its result: nothing was merged, and the close stage can run "
-                      "again for the same commit while the run is not older than 24 hours (counted from its last verify round)",
-                      file=sys.stderr)
+                if (the_record(cwd, n) or {}).get("stop_before_verify"):   # #882: `run` stops for it, whatever its commit
+                    print(f"close-stage: reset kept the run of #{n} and its result: nothing was merged, and this run stopped before "
+                          "verify: the close stage merges it only by a person's recorded decision (--accept-report)", file=sys.stderr)
+                else:
+                    print(f"close-stage: reset kept the run of #{n} and its result: nothing was merged, and the close stage can run "
+                          "again for the same commit while the run is not older than 24 hours (counted from its last verify round)",
+                          file=sys.stderr)
             if finish and os.path.isdir(state_dir(a["--cwd"])):
                 paths.append(None)   # the gate's answer and the marker are removed below, under the same locks
             if TEST and os.environ.get("IDD_RESET_PAUSE"):   # another run can take the issue over here (#634)
@@ -2751,6 +2768,8 @@ def run_locked(a, timeout, grace):
     try:
         st = load_state(cwd, repo, n)
         partial["run_id"] = st.get("run_id")   # in the result written before the merge call, so that a run started again finds it
+        if st.get("stop_before_verify") and "--accept-report" not in a:   # #882: only a person's recorded decision goes past it
+            raise Stop(f"before verify — {st['stop_before_verify']}: this run did not verify its commits, and it merges nothing")
         rest = rest_review(cwd, int(n))   # read here too: --review can be added to a rest run after init recorded this issue
         if st.get("review"):
             raise Stop("--review: the run stays at verified (no merge, no close)")

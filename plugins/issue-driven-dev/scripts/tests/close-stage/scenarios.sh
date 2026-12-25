@@ -192,6 +192,18 @@ assert_eq "GIT_DIR of another repository: delete-branch deletes the branch of --
 assert_eq "GIT_DIR of another repository: that repository is as it was" "$OTHER main" "$(git -C "$S/other" rev-parse HEAD) $(git -C "$S/other" branch --show-current)"
 pr_scenario review; init_state PR PR yes no; run_stage; stop_case "--review" "--review"
 pr_scenario chain; init_state PR PR no yes; run_stage; stop_case "--in-chain" "--in-chain"
+# spectra-scenario: idd-pr-hitl-modes / An overnight run waits for the complete verify / what the close stage does
+pr_scenario quota-stop; ST7="$C/.claude/.idd/state/idd-all-run-7.json"
+printf '#!/bin/sh\necho %s >&2; exit 1\n' "'error: HTTP 429: {\"type\":\"usage_limit_reached\",\"resets_in_seconds\":60}'" > "$S/used-up"; chmod +x "$S/used-up"
+printf '#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" != --output ] || echo OK > "$2"; shift; done\n' > "$S/there"; chmod +x "$S/there"
+# the call of the probe is no git and keeps the environment of the session: it goes into a log of its own
+quota_init() { IDD_SPAWN_AUDIT="$S/probe-audit" python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch idd/7-x --default main --review no --in-chain no --stop none --merged-branch delete --rest-root none --rest-token none --codex-call "$1" --on-quota stop-before-verify > /dev/null; }
+quota_init "$S/used-up"; NO_PREGATE=1; run_stage; NO_PREGATE=""
+stop_case "a run that stopped before verify (#882), with a clean report that turned up" "before verify — the Codex quota was used up when this run started; it resets at "
+assert_grep "… the reason says that nothing was verified" "did not verify its commits" "$(printf '%s' "$OUT" | field reason)"
+assert_eq "… and GitHub was not asked for anything" "" "$(cat "$S/gh/calls.log" 2>/dev/null)"
+quota_init "$S/there"; assert_eq "/idd-all again after the reset: the record says nothing of a stop" "<missing>" "$(field stop_before_verify < "$ST7")"
+run_stage; merged_status "… and the run merges as any other"
 pr_scenario degraded; init_state direct-commit PR; run_stage; stop_case "a run downgraded from PR mode" "downgraded"
 pr_scenario nostate; rm -f "$C/.claude/.idd/state/idd-all-run-7.json"; run_stage; stop_case "no run state" "no run state"
 pr_scenario stale; python3 - "$C/.claude/.idd/state/idd-all-run-7.json" <<'EOF'
@@ -705,7 +717,13 @@ for how in "review|PR PR yes no" "chain|PR PR no yes"; do
   assert_eq "a ${how%%|*} run: Phase 6 keeps nothing, it never merges" "" "$(kept_files)"
 done
 pr_scenario keep-stopped-nomerge; keep_reset --keep-stopped yes; assert_eq "a run that never reached the close stage: its record is kept" "idd-all-run-7.json " "$(kept_files)"
+assert_output_grep "… and it says that the close stage can run again" "can run again for the same commit" "$S/err"
 keep_reset; assert_eq "reset without the flag removes it" "" "$(kept_files)"
+pr_scenario keep-stopped-before-verify
+python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); json.dump(dict(d, stop_before_verify="the Codex quota was used up"), open(p,"w"))' "$C/.claude/.idd/state/idd-all-run-7.json"
+keep_reset --keep-stopped yes; assert_eq "a run that stopped before verify (#882): its record is kept" "idd-all-run-7.json " "$(kept_files)"
+refute_output_grep "… and it does not say that the close stage can run again" "can run again for the same commit" "$S/err"
+assert_output_grep "… but that only a person's decision merges it" "stopped before verify: the close stage merges it only by a person's recorded decision (--accept-report)" "$S/err"
 pr_scenario keep-stopped-bad; keep_reset --keep-stopped no; assert_exit "--keep-stopped takes yes only" 64 "$RC"
 retry_stage --retry no; assert_exit "--retry takes yes only" 64 "$RC"
 # spec-example: idd-pr-hitl-modes / how long the close stage waits for remote checks
@@ -886,6 +904,10 @@ assert_eq "the result names the report, the limit and what was set aside" "$REP 
 assert_output_grep "the squash message says it was a decision" "by the maintainer's decision" "$S/gh/calls.log"
 assert_output_grep "… and which rules were set aside" "the fix answer" "$S/gh/calls.log"
 accept_case accept-stopmode MEDIUM "$F1" "Blocking:error path" exhaustive-blocking; accept_run; merged_status "with a stop mode that answered fix, by decision"
+accept_case accept-before-verify MEDIUM "$F1" "Blocking:error path"
+python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); json.dump(dict(d, cross_model_quota=True, stop_before_verify="the Codex quota was used up"), open(p,"w"))' "$C/.claude/.idd/state/idd-all-run-7.json"
+retry_stage; stop_case "a run that stopped before verify, verified by a person since (#882): not by itself" "before verify — the Codex quota was used up"
+accept_run; merged_status "… but by decision"
 accept_case accept-high HIGH "$F1" "Blocking:data loss"; accept_run; stop_case "a HIGH finding is above the limit" "above MEDIUM"
 accept_case accept-low-limit MEDIUM "$F1" "Blocking:error path"; accept_run "$REP" LOW; stop_case "a MEDIUM finding is above LOW" "above LOW"
 accept_case accept-other MEDIUM "$F1" "Blocking:error path"; accept_run 999; stop_case "a report that is not on the issue" "is not on the issue"

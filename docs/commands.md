@@ -569,7 +569,7 @@ In cluster mode the gate runs for each issue. A `meeting` issue is refused with 
 | `--pr` | `(PR, unattended)` |
 | `--no-pr` | `(direct-commit, attended)` |
 | `--review` | Stop at `verified`: no merge, no close ("awaiting human acceptance" wording) |
-| `--accept-no-cross-model` | When the Codex quota is used up, go on without the cross-model reviewer and without asking; such a run is never merged automatically. An unattended run does this by itself (#629) |
+| `--accept-no-cross-model` | When the Codex quota is used up, go on without the cross-model reviewer and without asking; such a run is never merged automatically. An unattended run does this by itself (#629), unless `"cross_model_quota": "stop-before-verify"` is in the IDD config: then it opens the pull request, says in it that nothing was verified, and stops before verify; the flag overrides that for one run (#882) |
 | `--keep-branch` | Keep the run's branch after the merge. Without it the branch is deleted, remote and local, and the report lists the commands that restore it (#644) |
 | `--cwd /path/to/clone` | Cross-repo |
 

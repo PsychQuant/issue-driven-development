@@ -41,7 +41,7 @@
 | attended，沒帶 | AskUserQuestion 三選一：等到重置再跑、這一輪不含跨模型（同上一列）、取消。`codex` 引擎只有 Codex，沒有第二個選項 |
 | unattended，沒帶 | 停在這裡：不派任何 reviewer、不貼報告，跑 `remove`，最後一行印 `Verify stopped: cross-model probe — <探測那一行>` |
 
-選了等待或取消時也以那一行 `Verify stopped:` 結束。`/idd-all` 與 `/idd-all-chain` 在無人值守時自己帶這個旗標：run 走到開 PR、絕不自動合併、回報寫明那一席沒跑。`/idd-all` 開始時的那一次探測由 `close-stage.py init --codex-call` 做，結果寫進 run-state：說額度用完時，之後的輪次那一席恢復了也不自動合併（只有 `--accept-report` 記下的決定能合併）；chain 的 sub-run 不做這一次。探測與派出之間額度可能改變，所以那一席有沒有完成仍以 `Round check:` 為準。
+選了等待或取消時也以那一行 `Verify stopped:` 結束。`/idd-all` 與 `/idd-all-chain` 在無人值守時自己帶這個旗標：run 走到開 PR、絕不自動合併、回報寫明那一席沒跑。例外只有一種：config 設了 `cross_model_quota: stop-before-verify`、動工前額度就用完的 `/idd-all`（#882），它開 PR 之後停下，不呼叫 `/idd-verify`，也就沒有旗標可帶。`/idd-all` 開始時的那一次探測由 `close-stage.py init --codex-call` 做，結果寫進 run-state：說額度用完時，之後的輪次那一席恢復了也不自動合併（只有 `--accept-report` 記下的決定能合併）；chain 的 sub-run 不做這一次。探測與派出之間額度可能改變，所以那一席有沒有完成仍以 `Round check:` 為準。
 
 ## reviewer 的報告（#504）
 

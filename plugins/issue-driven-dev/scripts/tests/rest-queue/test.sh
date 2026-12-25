@@ -216,7 +216,7 @@ step07() { # init's code [rest root] [token] → the exit code of the block; the
   : > "$STUB/log"
   env -i STUB_RC2="${RC2:-0}" STUB_RESET_RC="${RESET_RC:-0}" STUB_SETTLE="${SETTLE:-}" STUB_SETTLE_RC="${SETTLE_RC:-0}" PATH="$STUB/bin:$PYDIR:/usr/bin:/bin" HOME="$WORK" CLAUDE_PLUGIN_ROOT="$STUB" STUB_LOG="$STUB/log" STUB_RC="$1" \
     N=5 CWD="$WORK/x" GITHUB_REPO=o/r PATH_AXIS=PR REQUESTED_PATH=PR INTERACTION=unattended BRANCH=idd/5-x \
-    REVIEW_YN=no IN_CHAIN_YN=no STOP_MODE=none MERGED_BRANCH=delete REST_ROOT="${2:-}" TOKEN="${3:-}" \
+    REVIEW_YN=no IN_CHAIN_YN=no STOP_MODE=none MERGED_BRANCH=delete ON_QUOTA=continue REST_ROOT="${2:-}" TOKEN="${3:-}" \
     bash -c "$B07" > "$STUB/out" 2>&1
 }
 ran() { tr '\n' ' ' < "$STUB/log" | sed 's/ $//'; }
@@ -224,7 +224,7 @@ step07_at() { # CWD init's code → as step07, with CWD given and every value of
   : > "$STUB/log"
   env -i PATH="$STUB/bin:$PYDIR:/usr/bin:/bin" HOME="$WORK" CLAUDE_PLUGIN_ROOT="$STUB" STUB_LOG="$STUB/log" STUB_RC="$2" \
     N=5 CWD="$1" GITHUB_REPO=o/r PATH_AXIS=PR REQUESTED_PATH=PR INTERACTION=unattended BRANCH=idd/5-x \
-    REVIEW_YN=no IN_CHAIN_YN=no STOP_MODE=none MERGED_BRANCH=delete bash -c "$B07" > /dev/null 2>&1
+    REVIEW_YN=no IN_CHAIN_YN=no STOP_MODE=none MERGED_BRANCH=delete ON_QUOTA=continue bash -c "$B07" > /dev/null 2>&1
 }
 step04() { # place's code [token] → the exit code of the Step 0.4 block
   : > "$STUB/log"
@@ -2336,7 +2336,7 @@ python3 -c 'import json,sys; sys.path.insert(0,sys.argv[3]); import reststate; j
 run start --path PR --review no --take-over > /dev/null 2>&1
 BLOCK07=$(awk '/^#### Step 0.7:/{f=1} f&&/^```bash/{g=1; next} g&&/^```/{exit} g' "$SKILL")
 OUT=$(cd "$D" && env FAKE_GH_DIR="$G" CLAUDE_PLUGIN_ROOT="$PLUGIN" N=5 CWD="$D" GITHUB_REPO="$REPO" \
-  PATH_AXIS=PR REQUESTED_PATH=PR INTERACTION=unattended BRANCH=idd/5-x REVIEW_YN=no IN_CHAIN_YN=no STOP_MODE=none MERGED_BRANCH=delete REST_ROOT="$T" TOKEN="$(run_token)" \
+  PATH_AXIS=PR REQUESTED_PATH=PR INTERACTION=unattended BRANCH=idd/5-x REVIEW_YN=no IN_CHAIN_YN=no STOP_MODE=none MERGED_BRANCH=delete ON_QUOTA=continue REST_ROOT="$T" TOKEN="$(run_token)" \
   bash -c "$BLOCK07" 2>&1); rc=$?
 assert_eq "after a take-over the block of Step 0.7 settles the merge and hands its close to this session: exits 10, closes true" "10|true" "$rc|$(printf '%s\n' "$OUT" | sed -n 's/^Step 0.7 settle-merge (exit 0): //p' | jget closes)"
 echo CLOSED > "$G/state-5"   # /idd-close has run: the session that took over confirms the close with the result it was given
