@@ -90,7 +90,8 @@ changes, so one more GET; `edit` refuses a pull request. A login GitHub does not
   `idd-pr-hitl-modes`.
 - **It stops at verified.** A cloud run behaves as if `--review` was given: it pushes, opens the pull request and says
   that it never merges or closes. `close-stage.py init` records every cloud run as a `--review` run, and `run`,
-  `confirm-close` and `delete-branch` refuse on their own, so a lost flag cannot merge.
+  `confirm-close` and `delete-branch` refuse on their own, so a lost flag cannot merge. With a stop mode (`--stop`, or
+  `verify_stop.mode` in the config) it fixes as deep as the mode says and still stops at verified (#886).
 - **Rest mode and `--in-chain` are refused** at Step 0.1, with what to do instead.
 - **Without ralph-loop** a `(PR, unattended)` run removes the branch it made and stops; it does not degrade to
   direct-commit.

@@ -240,6 +240,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with something of its own, also in a folder git ignores. `/idd-close` removes the clone before the worktree. Removing the
   worktree by other means removes the clone with it. Change `idd-880-linked-worktree-clone-command`.
 
+### Changed
+
+- **A stop mode now also decides how deep a `/idd-all --review` run fixes (#886).** Such a run fixed Blocking findings
+  only, even with `--stop exhaustive-all`, so "fix everything, but a person merges" could not be set. With a stop mode,
+  from `--stop` or from `verify_stop.mode` in the config, a `--review` run now fixes In-scope fix findings too and stops
+  where the mode says; it still never merges and never closes, and its pull request keeps the text of a `--review` run
+  (or of a cloud run). In-scope fix findings the mode leaves are listed in the report, and when a finding left is a
+  security vulnerability nothing is pushed. This holds for a cloud session and for rest mode with `--review` as well.
+  When your config sets `exhaustive-all`, a `--review` run can take more rounds than before, since that mode has no
+  round limit. Without a stop mode nothing changes, and a sub-run of `/idd-all-chain` still fixes Blocking findings
+  only. The argument hint of `/idd-all` now names `--stop`. Change `idd-886-stop-mode-review-depth`.
+
 ### Fixed
 
 - **An issue of a rest run that takes longer than 24 hours can be merged (#911).** Nothing writes the state of a rest

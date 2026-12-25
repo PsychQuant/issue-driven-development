@@ -629,7 +629,7 @@ An OPTIONAL object choosing **when `/idd-all`'s verify-and-fix loop stops, and w
 | `"exhaustive-all"` | Blocking and In-scope fix (LOW included) are both 0 — **no round limit** | yes |
 | anything else | treated as absent; `/idd-all` prints one line saying the value was ignored | — |
 
-The to-fix count is Blocking plus the In-scope fix findings above LOW/INFO/P3. A run with `--review` or `--in-chain` counts Blocking only and never merges.
+The to-fix count is Blocking plus the In-scope fix findings above LOW/INFO/P3. A run with `--review` or `--in-chain` never merges, whatever the last column says. With a mode, from this field or from `--stop`, a `--review` run counts and fixes the same findings as any other run (#886); without one it fixes Blocking only. A sub-run of a chain (`--in-chain`) always counts and fixes Blocking only.
 
 **Override.** `/idd-all --stop <mode>` replaces the config value for that run. A `--stop` value outside the three stops `/idd-all` before Phase 1: it is the user's explicit request, mistyped. A bad config value only falls back to the absent behavior, which is the stricter one.
 
