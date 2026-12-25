@@ -228,7 +228,7 @@ assert_eq "and none of it reached GitHub" "" "$(cat "$CLOUD_GH/calls.log")"
 # ── run: idd-all's own blocks ───────────────────────────────────────────────
 block() { # needle [file] → the first bash block of idd-all's SKILL.md that holds it
   awk -v needle="$1" '/^```bash/{buf=""; f=1; next} f&&/^```/{if (index(buf, needle)) {printf "%s", buf; exit} f=0; next} f{buf=buf $0 "\n"}' "${2:-$ALL}"; }
-VARS="PATH_AXIS INTERACTION REASON REQUESTED_PATH BRANCH REVIEW_FLAG REVIEW_YN IN_CHAIN IN_CHAIN_YN PR_FLAG STOP_MODE MERGED_BRANCH GITHUB_REPO CWD CONFIG_PATH VERIFY_ARGS EW_VERDICT PR_URL"
+VARS="PATH_AXIS INTERACTION REASON REQUESTED_PATH BRANCH REVIEW_FLAG REVIEW_YN IN_CHAIN IN_CHAIN_YN PR_FLAG STOP_MODE MERGED_BRANCH GROUP_ISSUES GITHUB_REPO CWD CONFIG_PATH VERIFY_ARGS EW_VERDICT PR_URL"
 SH=bash
 step() { # needle [leading code] → runs the block as the Bash tool does, each in a shell of its own; what the model
          # carries from one call to the next is kept in $W/vars. The output is in OUT, the exit code in RC.

@@ -7,6 +7,7 @@ Single source of truth for **multi-issue invocation** in IDD. Two modes, differe
 | **Batch mode** | `idd-diagnose`, `idd-update`, `idd-comment`, `idd-edit` | Independent per-issue ops looped sequentially. No shared state. |
 | **Cluster-PR mode** | `idd-implement`, `idd-verify`, `idd-close` | Multi-issue work sharing one feature branch + one PR. Per-commit `Refs #N` per issue. |
 | **Backlog drain** | `idd-all` | Whole pipelines, one issue at a time: an explicit list (`/idd-all #a #b #c`, conflict-class order) or every open issue that is ready (`/idd-all` with no issue, or `rest`; #478; one path for the whole run, #583). See [parallel-orchestration.md](parallel-orchestration.md) and the skill's `## Rest mode`. |
+| **One pull request for a named group** | `idd-all` with `--one-pr` | One whole pipeline for the issues a person names (`/idd-all #a #b #c --one-pr`, #914): the first is the main issue, and the cluster forms of `idd-implement`, `idd-verify` and `idd-close` run on its branch. Every issue is checked before the start and before the merge. See [issue-group.md](issue-group.md). |
 | _(neither)_ | `idd-issue`, `idd-list`, `idd-report`, `idd-config` | Single-issue or already-multi-by-design. Out of scope. |
 
 Why split: batch is safe when each issue's op is order-independent and idempotent. Cluster-PR is needed when ops produce *correlated artifacts* (commits, PR, verify report) that must stay coherent across the issue group.
@@ -78,6 +79,8 @@ BRANCH="idd/cluster-{slug}"
 1. `--slug <name>` flag (per-invocation override)
 2. Common prefix of all issue titles, slugified, ≤40 chars
 3. Sorted issue numbers joined: `idd/cluster-34-36-38`
+
+Under `/idd-all --one-pr` the branch is the one of the main issue, `idd/<N>-<slug>`, which is already checked out (#914).
 
 ### Commits
 

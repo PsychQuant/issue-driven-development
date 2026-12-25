@@ -91,7 +91,7 @@ changes, so one more GET; `edit` refuses a pull request. A login GitHub does not
 - **It stops at verified.** A cloud run behaves as if `--review` was given: it pushes, opens the pull request and says
   that it never merges or closes. `close-stage.py init` records every cloud run as a `--review` run, and `run`,
   `confirm-close` and `delete-branch` refuse on their own, so a lost flag cannot merge.
-- **Rest mode and `--in-chain` are refused** at Step 0.1, with what to do instead.
+- **Rest mode, `--in-chain` and `--one-pr` (#914) are refused** at Step 0.1, with what to do instead.
 - **Without ralph-loop** a `(PR, unattended)` run removes the branch it made and stops; it does not degrade to
   direct-commit.
 - **However it ends before Phase 5**, the run keeps its commits with one step, `scripts/keep-commits.sh`: it pushes the
@@ -120,7 +120,7 @@ changes, so one more GET; `edit` refuses a pull request. A login GitHub does not
 
 | Step | Call | How it reads or writes |
 |---|---|---|
-| 0.1 | `rest-queue.py args` | no GitHub call; refuses rest mode and `--in-chain` |
+| 0.1 | `rest-queue.py args` | no GitHub call; refuses rest mode, `--in-chain` and `--one-pr` |
 | 0.3 | `gh auth status`, then `gh api user` | REST after the first fails |
 | 0.4 | issue state; `close-stage.py place` | `GET issues/N`; none |
 | 0.5 | the cloud rule comes before the fork and permission probes; then `cloud-start` (#778): push access, origin, the authors | `GET repos/R`, `git remote get-url`, `GET issues/N`, `GET issues/N/comments` |

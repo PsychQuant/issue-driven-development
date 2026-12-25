@@ -13,7 +13,7 @@ Subcommands
   init  --cwd C --repo O/R --issue N --path PR|direct-commit --requested-path PR|direct-commit
         --interaction attended|unattended --branch B --default D --review yes|no --in-chain yes|no
         --stop none|early|exhaustive-blocking|exhaustive-all --merged-branch delete|keep
-        --rest-root R|none --rest-token K|none
+        --rest-root R|none --rest-token K|none [--group "N N …"|none]
         Step 0.7: record the run's flags in C/.claude/.idd/state/idd-all-run-N.json, with the stop mode
         (#595), an empty round record, and whether the run deletes its branch after the merge (#644).
         For an issue of a rest run, R is the directory the run was started in and K its token: C must be
@@ -23,6 +23,9 @@ Subcommands
         run, with R none as well, and exits 4 before any usage error.
         Every value is required: a value lost between tool calls is a usage
         error (64), never a silent "no" (#392 verify r2 #3).
+        --group (#914): the other issues whose work this run puts into the pull request of #N, their numbers separated
+        by blanks. gate, run and confirm-close read them from the run state and ask of each what they ask of N. Only on
+        the PR path of a run that names its issues, and not in a cloud session.
   gate  --cwd C --repo O/R --issue N --sha SHA [--base SHA] [--run-id ID]
         Read the newest verify report this account posted on the issue since
         the run began, as GitHub renders it (body_html), and judge it with
@@ -104,8 +107,8 @@ Subcommands
   confirm-close --cwd C --repo O/R --issue N
         After /idd-close: the issue is CLOSED and a comment by this account
         that opens with the canonical '## Closing Summary' heading was posted
-        after the merge or push recorded in the result file. Exit 0 confirmed,
-        3 not confirmed, 64 usage.
+        after the merge or push recorded in the result file. The same for every other
+        issue the pull request carried (#914). Exit 0 confirmed, 3 not confirmed, 64 usage.
 
   delete-branch --cwd C --repo O/R --issue N
         After the /idd-close attempt of a run whose result is `merged` (#644):
@@ -488,6 +491,63 @@ def common_ok(a):
                 and re.match(r"^[0-9]+$", a.get("--issue", "")))
 
 
+# ── a group: several issues, one pull request (#914) ───────────────────────
+
+GROUP_RE = re.compile(r"^[1-9][0-9]{0,8}( +[1-9][0-9]{0,8})*$")
+
+
+def group_problem(a):
+    """Why init refuses this --group, or "" (none was given, or it can be recorded)."""
+    given = a.get("--group", "none")
+    if given == "none":
+        return ""
+    if not GROUP_RE.match(given):
+        return "--group is none, or the numbers of the other issues of the pull request separated by blanks (digits, no #)"
+    others = given.split()
+    if len(set(others)) != len(others) or str(int(a["--issue"])) in others:
+        return "--group names the other issues, each once, and not the issue of --issue"
+    if a["--path"] != "PR" or a["--requested-path"] != "PR" or a["--in-chain"] == "yes" or a["--rest-root"] != "none":
+        return "--group is for a run on the PR path that names its issues: not direct-commit, not --in-chain, not a rest run"
+    if cloudsession.is_cloud():
+        return cloudsession.NO_GROUP
+    return ""
+
+
+def group_of(rec):
+    """The other issues of the pull request that a run state or a result names, as numbers. Stop when the field is there
+    and is not a list of issue numbers: an issue that is not asked about would be merged unlooked at."""
+    group = rec.get("group") or []
+    if not isinstance(group, list) or not all(isinstance(m, int) and not isinstance(m, bool) and m > 0 for m in group):
+        raise Stop("the other issues of the pull request (group) are not readable in the record of this run")
+    return group
+
+
+@contextlib.contextmanager
+def about(m):
+    """A Stop that comes up in here is about issue m of the group, and says so."""
+    try:
+        yield
+    except Stop as exc:
+        raise Stop(f"issue #{m} of this pull request: {exc}")
+
+
+def check_group_member(repo, m, st, me, since):
+    """What run asks of the issue of the run, asked of another issue of its pull request. Returns the number of comments
+    whose Proposed Corrections nobody answered."""
+    with about(m):
+        comments, meta = issue_comments(repo, m), issue_meta(repo, m)
+        check_meeting(comments)
+        check_issue_authors(repo, meta)
+        check_others(me, since, comments, meta)
+        return check_intent(repo, m, st, comments, issue_view(repo, m))
+
+
+def sections_missing(html, numbers):
+    """The issues of `numbers` that the verify report has no section for: no heading whose text begins with `#N`."""
+    seen = [rendered.norm(rendered.text_of(node)) for node in rendered.walk(rendered.parse(html)) if node.tag in rendered.HEADINGS]
+    return [m for m in numbers if not any(re.match(rf"#{m}(?![0-9])", text) for text in seen)]
+
+
 # ── init ───────────────────────────────────────────────────────────────────
 
 def rest_state(root):
@@ -620,7 +680,7 @@ def cmd_rest_review(argv):
 def cmd_init(argv):
     keys = ["--cwd", "--repo", "--issue", "--path", "--requested-path", "--interaction", "--branch",
             "--default", "--review", "--in-chain", "--stop", "--merged-branch", "--rest-root", "--rest-token"]
-    a = parse(argv, {k: "value" for k in keys + ["--codex-call"]})   # --codex-call: optional (#629)
+    a = parse(argv, {k: "value" for k in keys + ["--codex-call", "--group"]})   # optional: --codex-call (#629), --group (#914)
     cwd0, issue0 = raw_flag(argv, "--cwd"), raw_flag(argv, "--issue")
     if cwd0 and os.path.isdir(cwd0) and re.match(r"^[0-9]+$", issue0 or ""):
         # The place first (#478): in the directory that a rest run made for this issue nothing is written without the
@@ -659,6 +719,8 @@ def cmd_init(argv):
         return usage("--stop must be none, " + ", ".join(MODES))
     if a["--merged-branch"] not in MERGED_BRANCH:
         return usage("--merged-branch must be delete or keep")
+    if group_problem(a):
+        return usage(group_problem(a))
     cwd = os.path.realpath(a["--cwd"])
     n = int(a["--issue"])
     root = a["--rest-root"]
@@ -798,6 +860,8 @@ def write_record(a, cwd, root):
         # #659: where the local CI gate leaves its result for this run to accept (ci_guardrail). Chosen here, not passed in.
         "ci_results": os.path.dirname(spath),
     }
+    if a.get("--group", "none") != "none":   # #914: only a run that has a group carries the field
+        state["group"] = [int(m) for m in a["--group"].split()]
     # #629: the cross-model seat is probed once, before the run does anything. A used-up quota holds for the whole run:
     # the run goes on to the pull request, and no automatic merge follows, also when a later round has the seat again.
     if a.get("--codex-call"):
@@ -818,6 +882,8 @@ def write_record(a, cwd, root):
               "closes", file=sys.stderr)
     print(spath)
     print(f"run_id: {state['run_id']}")   # Phase 4 gives it to every gate and next call (#618)
+    if "group" in state:
+        print("group: " + " ".join(f"#{m}" for m in state["group"]) + f" (in the pull request of #{state['issue']})")
     return 0
 
 
@@ -1279,7 +1345,9 @@ def run_report_ids(n, me, since, comments):
             and (since is None or ts(c.get("created_at")) >= since)]
 
 
-def judge_report(repo, n, sha, base, since):
+def judge_report(repo, n, sha, base, since, group=()):
+    """The newest report of the run on issue n, judged. `group`: the other issues of the pull request, each of which the
+    report has to have a section for, as n itself (#914)."""
     me = session_login()
     comments = issue_comments(repo, n)
     report, why = latest_report(n, me, since, comments)
@@ -1297,6 +1365,10 @@ def judge_report(repo, n, sha, base, since):
     html = report.get("body_html")
     if not html:
         return 2, dict(named, status="unparseable", reason="GitHub returned no rendered HTML for the verify report")
+    missing = sections_missing(html, [int(n), *group]) if group else []
+    if missing:
+        return 2, dict(named, status="unparseable", reason="the verify report has no section (a heading '### #N') for "
+                       + ", ".join(f"#{m}" for m in missing) + " of this pull request — verify it with every issue of the group")
     with tempfile.NamedTemporaryFile("w", suffix=".html", delete=False, encoding="utf-8") as fh:
         fh.write(html)
         tmp = fh.name
@@ -1366,13 +1438,14 @@ def run_since(cwd, n):
 
 
 def run_identity(cwd, n):
-    """The run a gate reads for: its start time and its run_id (#602), both None when there is no readable record."""
+    """The run a gate reads for: its start time and its run_id (#602), both None when there is no readable record, and
+    the other issues of its pull request (#914)."""
     try:
         with open(state_path(cwd, n), encoding="utf-8") as fh:
             st = json.load(fh)
-        return {"created_at": parse_iso(st["created_at"]), "run_id": st.get("run_id")}
+        return {"created_at": parse_iso(st["created_at"]), "run_id": st.get("run_id"), "group": group_of(st)}
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return {"created_at": None, "run_id": None}
+        return {"created_at": None, "run_id": None, "group": []}
 
 
 RUN_ID_RE = re.compile(r"^[0-9a-f]{16}$")
@@ -1430,7 +1503,7 @@ def cmd_gate(argv):
     try:
         ident = ident or run_identity(a["--cwd"], a["--issue"])
         since, run_id = ident["created_at"], ident["run_id"]
-        rc, result = judge_report(a["--repo"], a["--issue"], a["--sha"], a.get("--base"), since)
+        rc, result = judge_report(a["--repo"], a["--issue"], a["--sha"], a.get("--base"), since, ident["group"])
     except Stop as exc:
         rc, result = 2, {"status": "unparseable", "reason": str(exc)}
     except Exception as exc:  # fail closed: any surprise is unparseable, never "not clean"
@@ -1492,6 +1565,7 @@ def read_state(cwd, repo, n):
         raise Stop("the run state has no verify_stop field (written by an older close-stage, or edited); rerun /idd-all")
     if st["verify_stop"] is not None and st["verify_stop"] not in MODES:
         raise Stop(f"the run state's verify_stop is {st['verify_stop']!r}, not null or one of {', '.join(MODES)}")
+    group_of(st)
     return st
 
 
@@ -2358,9 +2432,9 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False, a
     if local != sha:
         raise Stop(f"the PR head {sha[:7]} is not this run's commit {local[:7]} — not merging")
     base = pr_base(cwd, repo, default, sha)
-    since = parse_iso(st["created_at"])
+    since, group = parse_iso(st["created_at"]), group_of(st)
 
-    rc, gate = judge_report(repo, n, sha, base, since)
+    rc, gate = judge_report(repo, n, sha, base, since, group)
     merge_gate(st, rc, gate, sha, accept)
 
     # Local CI decides; remote checks are waited for only in remote mode. With a local pass they are read once,
@@ -2378,7 +2452,11 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False, a
                    + ", ".join(str(r.get("url", "?")) for r in refs))
     # The PR's commits, read from local git over the exact range (local HEAD == PR head was checked
     # above): `gh pr view --json commits` is capped and would leave later commits unscanned (r3 #2).
-    _, foreign, hits = scan_commits(cwd, base, sha, n)
+    commits, foreign, hits = scan_commits(cwd, base, sha, n)
+    bare = [m for m in group if len(scan_commits(cwd, base, sha, m)[1]) == len(commits)]
+    if bare:   # /idd-close finds the work of an issue by the commits that name it (#914)
+        raise Stop(f"no commit on the branch references {', '.join(f'#{m}' for m in bare)}, named as an issue of this pull "
+                   "request — not merging")
     if foreign:
         # Only this run's changes go into the squash, as on the direct-commit path (r5 #23)
         landed = changed_paths(cwd, base, sha)
@@ -2394,21 +2472,25 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False, a
 
     subject = f"{pr.get('title') or ''} (#{pr['number']})"
     how = f"stop mode {st['verify_stop']}" if st.get("verify_stop") else "a clean verify"
-    body = f"Refs #{n}\n\nMerged by /idd-all after {how}: {gate.get('verify_url')}\n"
+    named_refs = "Refs " + ", ".join(f"#{m}" for m in [int(n), *group])   # every issue: /idd-close looks its commits up by number
+    body = f"{named_refs}\n\nMerged by /idd-all after {how}: {gate.get('verify_url')}\n"
     if accept:   # the message says so for good: a person decided, and what was set aside for it (#641)
         partial["merged_by_decision"] = dict(accept)
-        body = (f"Refs #{n}\n\nMerged by the maintainer's decision ({accept['decision']}) after the verify report "
+        body = (f"{named_refs}\n\nMerged by the maintainer's decision ({accept['decision']}) after the verify report "
                 f"{gate.get('verify_url')}. Rules set aside: {'; '.join(accept['set_aside']) or 'none'}.\n")
     if trap_hits(subject + "\n" + body):
         raise Stop(f"guardrail 4 (squash message) — close keyword next to an issue reference: {subject[:120]}")
 
     # The CI wait can take minutes: everything that can change meanwhile is read again right before the merge.
     base = pr_base(cwd, repo, default, sha)
-    rc, gate = judge_report(repo, n, sha, base, since)
+    rc, gate = judge_report(repo, n, sha, base, since, group)
     merge_gate(st, rc, gate, sha, accept)
     me = session_login()
     comments = issue_comments(repo, n)
     check_others(me, since, comments, issue_meta(repo, n))
+    for m in group:
+        with about(m):
+            check_others(me, since, issue_comments(repo, m), issue_meta(repo, m))
     if st.get("rest_root") not in (None, "none"):   # the Diagnosis can have changed during the wait as well (#673)
         check_premise(comments)
     check_pr_people(repo, pr["number"], me)
@@ -2473,6 +2555,7 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False, a
             "merged_at": view.get("mergedAt"),
             "verified_sha": sha, "reviewed_base": base, "verify_url": gate.get("verify_url"), "ci": ci,
             "local_ci": local, "low_in_scope": gate.get("low_in_scope") or 0, "default": default, **remote, **ci_tries(partial),
+            **({"group": group} if group else {}),
             **({"merged_by_decision": partial["merged_by_decision"]} if accept else {}),
             **({"commits_on_default": partial["commits_on_default"]} if "commits_on_default" in partial else {})}
 
@@ -2793,6 +2876,9 @@ def run_locked(a, timeout, grace):
         corrections = check_intent(repo, n, st, comments, issue)
         if st.get("rest_root") not in (None, "none"):   # no person named the issue (#673)
             check_premise(comments)
+        if group_of(st):   # every other issue of the pull request, by the same rules (#914)
+            partial["group"] = group_of(st)
+            corrections += sum(check_group_member(repo, m, st, me, since) for m in group_of(st))
         partial["proposed_corrections"] = corrections   # in the result written before the merge call too
         accept = accept_request(cwd, n, st, a, comments) if "--accept-report" in a else None
         if st.get("path") == "PR":
@@ -2933,6 +3019,26 @@ def cmd_settle(argv):
         return answer("unsettled", 3, reason=str(exc))
 
 
+def closed_with_summary(repo, n, since):
+    """The URL of the closing summary of issue n, posted by this account since the merge or push; Stop when the issue is
+    not closed or has none."""
+    state = gh_json(["issue", "view", n, "--repo", repo, "--json", "state"], "the issue state").get("state")
+    if state != "CLOSED":
+        raise Stop(f"the issue is {state}")
+    me = session_login()
+    comments = gh_paginated(f"repos/{repo}/issues/{n}/comments",
+                            "[.[] | {html_url, login: .user.login, created_at, body}]", f"the comments of #{n}")
+    # Positive confirmation, not the audit classifier: that one may only veto
+    # (check-closed-without-summary.sh --issue, "MAY VETO. IT MAY NOT PERMIT"),
+    # and counts prose mentions. /idd-close writes the canonical heading.
+    ok = [c for c in comments if c.get("login") == me
+          and (c.get("body") or "").lstrip("\ufeff").lstrip().split("\n", 1)[0].strip() == "## Closing Summary"
+          and parse_iso(c.get("created_at", "1970-01-01T00:00:00Z")) >= since]
+    if not ok:
+        raise Stop("no '## Closing Summary' comment by this account after the merge or push")
+    return ok[-1].get("html_url")
+
+
 def cmd_confirm(argv):
     a = parse(argv, {"--cwd": "value", "--repo": "value", "--issue": "value"})
     if a is None or not common_ok(a):
@@ -2951,21 +3057,16 @@ def cmd_confirm(argv):
             raise Stop("the close stage did not merge or push, so there is nothing to confirm")
         # GitHub's own clock where GitHub recorded the event (the merge); the local clock, with slack, for a push.
         since = parse_iso(res["merged_at"]) - 5 if res.get("merged_at") else parse_iso(res["done_at"]) - 300
-        state = gh_json(["issue", "view", n, "--repo", repo, "--json", "state"], "the issue state").get("state")
-        if state != "CLOSED":
-            raise Stop(f"the issue is {state}")
-        me = session_login()
-        comments = gh_paginated(f"repos/{repo}/issues/{n}/comments",
-                                "[.[] | {html_url, login: .user.login, created_at, body}]", f"the comments of #{n}")
-        # Positive confirmation, not the audit classifier: that one may only veto
-        # (check-closed-without-summary.sh --issue, "MAY VETO. IT MAY NOT PERMIT"),
-        # and counts prose mentions. /idd-close writes the canonical heading.
-        ok = [c for c in comments if c.get("login") == me
-              and (c.get("body") or "").lstrip("\ufeff").lstrip().split("\n", 1)[0].strip() == "## Closing Summary"
-              and parse_iso(c.get("created_at", "1970-01-01T00:00:00Z")) >= since]
-        if not ok:
-            raise Stop("no '## Closing Summary' comment by this account after the merge or push")
-        print(json.dumps({"status": "closed", "summary_url": ok[-1].get("html_url")}, ensure_ascii=False))
+        group, urls, left = group_of(res), {}, []
+        for m in [n, *(str(m) for m in group)]:   # every issue of the pull request (#914); one answer names all that are left
+            try:
+                urls[f"#{m}"] = closed_with_summary(repo, m, since)
+            except Stop as exc:
+                left.append(f"#{m}: {exc}" if group else str(exc))
+        if left:
+            raise Stop("; ".join(left))
+        print(json.dumps({"status": "closed", "summary_url": urls[f"#{n}"], **({"summary_urls": urls} if group else {})},
+                         ensure_ascii=False))
         return 0
     except Stop as exc:
         print(json.dumps({"status": "not_confirmed", "reason": str(exc)}, ensure_ascii=False))

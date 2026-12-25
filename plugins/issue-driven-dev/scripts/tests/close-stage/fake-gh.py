@@ -45,6 +45,8 @@ Files read (all optional unless the call needs them):
   protected             `protected` of the default branch (default false); rules.json, protection.json: the rules and
                         the classic protection of that branch (defaults: none); rules.err, protection.err: what gh says
                         when it cannot read them (exit 1)
+  issue-<n>/            when it is there, issue <n> has answers of its own (#914): comments.json, authors.json,
+                        issue-body, issue-body.html and issue-state are read in it, and the ones above are not for it
   $FAKE_REMOTE          bare repository whose `main` answers `gh api repos/o/r/branches/main`
 Every call is appended to calls.log as one JSON array.
 """
@@ -56,6 +58,9 @@ with open(os.path.join(d, "calls.log"), "a") as fh:
 def read(name, default=None):
     p = os.path.join(d, name)
     return open(p).read() if os.path.exists(p) else default
+def of(n, name, default=None):   # what is said of issue n: from its own folder when it has one
+    own = os.path.join(d, f"issue-{n}")
+    return read(os.path.join(own, name) if os.path.isdir(own) else name, default)
 def seq(prefix):
     k = int(read(prefix + ".count", "0")) + 1
     open(os.path.join(d, prefix + ".count"), "w").write(str(k))
@@ -95,7 +100,8 @@ if argv[:2] == ["api", "graphql"]:
         print(read("comment-editor.json", '{"data":{"node":{"editor":{"login":"me"}}}}')); sys.exit(0)
     if "node(id" in q:
         print(read("minimized.json", '{"data":{"node":{"isMinimized":false}}}')); sys.exit(0)
-    print(answer(read("authors.json", '{"data":{"repository":{"issue":{"state":"OPEN","author":{"login":"me"},"editor":null,'
+    asked = next((x[2:] for x in argv if x.startswith("n=")), "")
+    print(answer(of(asked, "authors.json", '{"data":{"repository":{"issue":{"state":"OPEN","author":{"login":"me"},"editor":null,'
                '"userContentEdits":{"totalCount":0,"nodes":[]},'
                '"timelineItems":{"totalCount":3,"filteredCount":0,"nodes":[]}}}}}'))); sys.exit(0)
 if argv[0] == "api" and "/collaborators/" in argv[1]:
@@ -103,11 +109,11 @@ if argv[0] == "api" and "/collaborators/" in argv[1]:
     print(read(f"perm-{login}.json", '{"permission":"admin","role_name":"admin"}')); sys.exit(0)
 import re
 if argv[0] == "api" and re.match(r"^repos/[^/]+/[^/]+/issues/\d+$", argv[1]):
-    print(json.dumps({"state": "open", "title": "t", "labels": [], "body": read("issue-body", ""),
-                      "body_html": read("issue-body.html", "")})); sys.exit(0)
+    print(json.dumps({"state": "open", "title": "t", "labels": [], "body": of(argv[1].rsplit("/", 1)[1], "issue-body", ""),
+                      "body_html": of(argv[1].rsplit("/", 1)[1], "issue-body.html", "")})); sys.exit(0)
 if argv[0] == "api" and argv[1].endswith("/comments"):
     jq = argv[argv.index("--jq") + 1]
-    out = subprocess.run(["jq", "-c", jq], input=read("comments.json", "[]"), capture_output=True, text=True)
+    out = subprocess.run(["jq", "-c", jq], input=of(argv[1].split("/")[-2], "comments.json", "[]"), capture_output=True, text=True)
     sys.stdout.write(out.stdout); sys.exit(out.returncode)
 if argv[:2] == ["repo", "view"]:
     print(json.dumps({"viewerPermission": read("perm", "ADMIN").strip(),
@@ -147,7 +153,7 @@ if argv[:2] == ["issue", "view"]:
     field = argv[argv.index("--json") + 1]
     if field == "body":
         print(json.dumps({"body": read("issue-body", "")})); sys.exit(0)
-    print(json.dumps({"state": read("issue-state", "CLOSED").strip()})); sys.exit(0)
+    print(json.dumps({"state": of(argv[2], "issue-state", "CLOSED").strip()})); sys.exit(0)
 if argv[:2] == ["pr", "list"] and "--json" in argv and argv[argv.index("--json") + 1] == "number,isCrossRepository":
     hook = os.path.join(d, "on-pr-list.sh")
     if os.path.exists(hook):

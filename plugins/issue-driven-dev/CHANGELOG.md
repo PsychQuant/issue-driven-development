@@ -32,6 +32,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `run-all-tests.sh` runs only those suites, and CI does so on every pull request. The new target `IDDSystem` has what
   the next programs need: another program with a limit, files, paths and JSON as in Python, and the rule for comment
   authors. Change `idd-744-spec-change-swift`.
+- **`/idd-all #a #b #c --one-pr` runs the issues you name in one pull request (#914).** The first is the main issue: the
+  branch, the run and the verify report carry its number, and what each step does for the others is written down
+  (`references/issue-group.md`) instead of left to the model. Every issue keeps its own Diagnosis, Implementation Complete, spec change or
+  exemption, and closing summary. A program asks every issue, not only the first, before the branch is made and again
+  before the implementation (open, no tracker, no other work, not parked or blocked, tier Simple or Plan), and one
+  that cannot go holds the whole group back. The close stage does the same: it merges only when every issue is still open,
+  confirmed and untouched by others, the verify report has a section for each, and each has a commit that names it;
+  afterwards it confirms that every one is closed. Not in a cloud session, not with `--no-pr` or `--in-chain`. Without
+  the flag nothing changes: each issue gets its own pull request. Change `idd-914-one-pr-for-a-named-group`.
 
 ### Fixed
 

@@ -3825,4 +3825,102 @@ assert_true "a result that cannot be read: the result is as it was" 'cmp -s "$S/
 pr_scenario earlier-partial-run-id; printf 'cp "%s" "%s"\n' "$C/.claude/.idd/state/idd-all-result-7.json" "$S/during.json" > "$S/gh/on-merge.sh"; run_stage
 assert_eq "the result written before the merge call names the run" "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["run_id"])' "$C/.claude/.idd/state/idd-all-run-7.json")|True" "$(field run_id < "$S/during.json")|$(field merge_attempted < "$S/during.json")"
 
+# ── several issues in one pull request (#914) ─────────────────────────────────
+# spectra-scenario: idd-all-issue-group / One issue of the group does not allow the merge / what the close stage answers for a group
+member() { # issue — an issue of the group with a Diagnosis of its own, and nothing else said on it
+  mkdir -p "$S/gh/issue-$1"
+  python3 - "$S/gh/issue-$1/comments.json" "$FX/diag-simple" <<'EOF'
+import json, sys
+json.dump([{"id": 1, "html_url": "u1", "user": {"login": "me", "type": "User"}, "author_association": "OWNER", "created_at": "2026-01-01T00:00:00Z",
+            "updated_at": "2026-01-01T00:00:00Z", "body": open(sys.argv[2] + ".md").read(), "body_html": open(sys.argv[2] + ".html").read()}], open(sys.argv[1], "w"))
+EOF
+}
+say_on() { # issue login heading — a comment on an issue of the group, a day ahead
+  python3 - "$S/gh/issue-$1/comments.json" "$1" "$2" "$3" <<'EOF'
+import json, sys, time
+path, n, login, head = sys.argv[1:5]
+cs = json.load(open(path)); t = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 86400))
+cs.append({"id": 90 + len(cs), "html_url": f"https://example.test/i/{n}", "user": {"login": login, "type": "User"}, "author_association": "MEMBER",
+           "created_at": t, "updated_at": t, "body": head + "\n\nx\n", "body_html": "<h2>" + head.lstrip("# ") + "</h2><p>x</p>"})
+json.dump(cs, open(path, "w"))
+EOF
+}
+sections() { # issue… — the verify report gets a section for each
+  python3 - "$S/gh/comments.json" "$@" <<'EOF'
+import json, sys
+cs = json.load(open(sys.argv[1]))
+for n in sys.argv[2:]:
+    cs[-1]["body"] += f"\n### #{n} — a title\n"
+    cs[-1]["body_html"] += f'<h3><a href="https://example.test/{n}">#{n}</a> — a title</h3>\n'
+json.dump(cs, open(sys.argv[1], "w"))
+EOF
+}
+group_init() { # "the other issues" → what init prints; GI_* change one of its other values
+  python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path "${GI_PATH:-PR}" --requested-path "${GI_ASKED:-PR}" --interaction unattended --branch idd/7-x \
+    --default main --review no --in-chain "${GI_CHAIN:-no}" --stop none --merged-branch delete --rest-root none --rest-token none --group "$1" 2> "$S/err"
+}
+group_scenario() { # name — a pull request for #7, #8 and #80, ready to merge
+  new_scenario "$1"; git -C "$C" checkout -q -b idd/7-x; work_commit "feat: thing (#7)"; work_commit "fix: other (#7, #8)"; work_commit "docs: third (#7, #80)"
+  pr_fixture "$SHA"; verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE"; sections 7 8 80; member 8; member 80; group_init "8 80" > /dev/null
+}
+group_meta() { # issue json — what GraphQL says of an issue of the group, over the defaults
+  python3 - "$S/gh/issue-$1/authors.json" "$2" <<'EOF'
+import json, sys
+base = {"state": "OPEN", "author": {"login": "me"}, "editor": None, "userContentEdits": {"totalCount": 0, "nodes": []},
+        "timelineItems": {"totalCount": 3, "filteredCount": 0, "nodes": []}}
+base.update(json.loads(sys.argv[2]))
+json.dump({"data": {"repository": {"issue": base}}}, open(sys.argv[1], "w"))
+EOF
+}
+new_scenario group-init
+GROUP_STATE="$C/.claude/.idd/state/idd-all-run-7.json"
+assert_eq "group: init says which issues go along" "group: #8 #80 (in the pull request of #7)" "$(group_init "8 80" | tail -n 1)"
+assert_eq "group: … and records them as numbers" "[8, 80]" "$(field group < "$GROUP_STATE")"
+group_init none > /dev/null; assert_eq "group: none: init goes on, and the record has no such field" "0|<missing>" "$?|$(field group < "$GROUP_STATE")"
+rm -f "$GROUP_STATE"
+group_refused() { assert_eq "group: init refuses $1 and records nothing" "64|no" "$2|$([ -e "$GROUP_STATE" ] && echo yes || echo no)"; }
+group_init "" > /dev/null; group_refused "an empty value (a lost variable)" $?
+group_init "#8" > /dev/null; group_refused "'#8'" $?
+group_init "8,80" > /dev/null; group_refused "'8,80'" $?
+group_init "8 8" > /dev/null; group_refused "a number given twice" $?
+group_init "8 7" > /dev/null; group_refused "the issue of the run itself" $?
+GI_CHAIN=yes group_init 8 > /dev/null; group_refused "a group with --in-chain" $?
+GI_PATH=direct-commit GI_ASKED=direct-commit group_init 8 > /dev/null; group_refused "a group on the direct-commit path" $?
+GI_PATH=direct-commit group_init 8 > /dev/null; group_refused "a group of a run that was downgraded to it" $?
+CLAUDE_CODE_REMOTE=true group_init 8 > /dev/null; group_refused "a group in a cloud session" $?
+assert_output_grep "group: … and says so" 'does not run in a Claude Code cloud session' "$S/err"
+group_scenario group-ok; run_stage; merged_status "group: every issue allows it"
+assert_output_grep "group: the squash message names every issue" 'Refs #7, #8, #80\n' "$S/gh/calls.log"
+assert_eq "group: the result names the other issues" "[8, 80]" "$(printf '%s' "$OUT" | field group)"
+assert_eq "group: each issue is read when the stage starts and again after the CI wait" "2|2" "$(calls_with '"-F", "n=8"')|$(calls_with '"-F", "n=80"')"
+summary_comment me "## Closing Summary"; say_on 8 me "## Closing Summary"; confirm
+assert_eq "group: confirm-close: one issue has no closing summary" "3|#80: no '## Closing Summary' comment by this account after the merge or push" "$RC|$(printf '%s' "$OUT" | field reason)"
+say_on 80 me "## Closing Summary"; echo OPEN > "$S/gh/issue-8/issue-state"; confirm
+assert_eq "group: confirm-close: one issue is still open" "3|#8: the issue is OPEN" "$RC|$(printf '%s' "$OUT" | field reason)"
+echo CLOSED > "$S/gh/issue-8/issue-state"; confirm
+assert_eq "group: confirm-close: all closed" "0|closed|https://example.test/i/80" "$RC|$(printf '%s' "$OUT" | field status)|$(printf '%s' "$OUT" | jq -r '.summary_urls["#80"]')"
+group_scenario group-comment; say_on 80 teammate "Please wait"; run_stage; stop_case "group: somebody commented on another issue" "issue #80 of this pull request: teammate commented on the issue"
+group_scenario group-comment-late; cp "$S/gh/issue-8/comments.json" "$S/before.json"; say_on 8 teammate "Please wait"; mv "$S/gh/issue-8/comments.json" "$S/late.json"; mv "$S/before.json" "$S/gh/issue-8/comments.json"
+printf 'cp "%s" "%s"\n' "$S/late.json" "$S/gh/issue-8/comments.json" > "$S/gh/on-checks.sh"; run_stage
+stop_case "group: … also when it comes during the CI wait" "issue #8 of this pull request: teammate commented on the issue"
+group_scenario group-closed; group_meta 8 '{"state":"CLOSED"}'; run_stage; stop_case "group: another issue is closed" "issue #8 of this pull request: the issue is CLOSED"
+group_scenario group-stranger; echo '{"permission":"read","role_name":"read"}' > "$S/gh/perm-stranger.json"; group_meta 80 '{"author":{"login":"stranger"}}'; run_stage
+stop_case "group: another issue is by an account without write access" "issue #80 of this pull request: the issue's author stranger has no write access"
+group_scenario group-question; cp "$FX/clarity-surfaced.md" "$S/gh/issue-8/issue-body"; cp "$FX/clarity-surfaced.html" "$S/gh/issue-8/issue-body.html"; run_stage
+stop_case "group: another issue has an open question" "issue #8 of this pull request: the issue has an open question"
+group_scenario group-undiagnosed; echo '[]' > "$S/gh/issue-80/comments.json"; run_stage; stop_case "group: another issue has no Diagnosis" "issue #80 of this pull request: no trusted Diagnosis"
+group_scenario group-unread; echo 'not json' > "$S/gh/issue-8/authors.json"; run_stage; stop_case "group: another issue cannot be read" "issue #8 of this pull request: could not read"
+group_scenario group-no-section; sed -i.bak 's|>#8</a> |>#88</a> |' "$S/gh/comments.json"; run_stage
+stop_case "group: the report has no section for one issue (#88 and #80 are not #8)" "no section (a heading '### #N') for #8 of this pull request"
+OUT=$(IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" gate --cwd "$C" --repo $REPO --issue $N --sha "$SHA" --base "$(base_of "$SHA")"); RC=$?
+assert_eq "group: … and the gate of Phase 4 says so already" "2|unparseable" "$RC|$(printf '%s' "$OUT" | field status)"
+group_scenario group-no-commit; member 81; group_init "8 81" > /dev/null; sections 81; run_stage; stop_case "group: no commit names one issue" "no commit on the branch references #81"
+group_scenario group-broken-record; python3 - "$C/.claude/.idd/state/idd-all-run-7.json" <<'EOF'
+import json, sys
+st = json.load(open(sys.argv[1])); st["group"] = "8 80"; json.dump(st, open(sys.argv[1], "w"))
+EOF
+run_stage; stop_case "group: a record whose group is not a list of numbers" "not readable in the record of this run"
+pr_scenario group-none; run_stage; merged_status "without a group: as before"
+assert_eq "without a group: no other issue is read, and the result has no such field" "2|<missing>" "$(calls_with '"-F", "n=')|$(printf '%s' "$OUT" | field group)"
+
 print_summary close-stage

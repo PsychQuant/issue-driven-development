@@ -106,7 +106,7 @@ assert_grep "Phase 5c runs it in the background, not split over calls" "run_in_b
 assert_grep "Step 0.7 records the run state" "close-stage.py\" init" "$ALL_TXT"
 refute_grep "no hard-coded issue number in the PR body template" "guardrails pass (#392)" "$ALL_TXT"
 refute_grep "no hard-coded issue number in the idd-close directive" "close stage of #392" "$ALL_TXT"
-assert_grep "idd-close is called with --repo" "#\$N --repo \$GITHUB_REPO" "$STAGE"
+assert_grep "idd-close is called with --repo" "#\$N\$GROUP_REFS --repo \$GITHUB_REPO" "$STAGE"
 
 echo "idd-all: round-2 fixes stay in the text"
 assert_grep "Step 0.7 passes --review as an explicit yes/no" '--review "$REVIEW_YN"' "$ALL_TXT"
@@ -126,7 +126,7 @@ assert_grep "… because Step 3b.6 already archived the change on the branch" "S
 echo "idd-all: round-3 fixes stay in the text"
 assert_grep "Step 0.4 resets the previous run's state" 'close-stage.py" reset --cwd' "$ALL_TXT"
 assert_grep "Step 0.7 refuses a missing issue number" "FATAL: Step 0.7: issue number is missing" "$ALL_TXT"
-assert_grep "chain and --review runs keep the auto-detected verify range" 'VERIFY_ARGS="#$N --cwd $CWD"' "$(section "$ALL" "### Phase 4")"
+assert_grep "chain and --review runs keep the auto-detected verify range" 'VERIFY_ARGS="#$N$GROUP_REFS --cwd $CWD"' "$(section "$ALL" "### Phase 4")"
 assert_grep "the close stage requires confirmed intent" "意圖沒有確認過" "$STAGE"
 assert_grep "abort removes the run state" "close-stage.py reset --cwd" "$(section "$ALL" "## Failure Modes")"
 
@@ -366,5 +366,50 @@ rm -rf "$DBW"
 
 # #481 r7 #19: the PR body promises a merge only for a report the close stage accepts (the gate's own `settled`)
 assert_grep "Phase 5 asks the gate whether anything is left for a person before it promises a merge" '.settled' "$(sed -n '/^### Phase 5:/,/^### Phase 5c/p' "$PLUGIN/skills/idd-all/SKILL.md")"
+
+# ── #914: several issues in one pull request ──
+echo "idd-all: --one-pr"
+# spectra-scenario: idd-all-issue-group / The later steps know every issue / what each step is given
+GROUP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/merge-contract-XXXXXX") || exit 1; trap 'rm -rf "$GROUP_DIR"' EXIT
+mkdir -p "$GROUP_DIR/.claude/.idd/state"
+echo '{"issue": 80, "group": [82, 8]}' > "$GROUP_DIR/.claude/.idd/state/idd-all-run-80.json"
+echo '{"issue": 5}' > "$GROUP_DIR/.claude/.idd/state/idd-all-run-5.json"
+echo '{"status": "merged", "group": [82, 8]}' > "$GROUP_DIR/.claude/.idd/state/idd-all-result-80.json"
+echo '{"status": "merged"}' > "$GROUP_DIR/.claude/.idd/state/idd-all-result-5.json"
+given() { # section  the lines of its blocks to run, as a pattern  variable  issue → the first line of that variable, as the lines of the skill make it
+  section "$ALL" "$1" | grep -E "$2" | sed 's/ --branch .*$/"/; s/$(cat <<EOF$//' > "$GROUP_DIR/lines.sh"
+  N="$4" CWD="$GROUP_DIR" GITHUB_REPO=o/r bash -c '. "$1"; eval "printf %s \"\$$2\"" | head -n 1' _ "$GROUP_DIR/lines.sh" "$3"
+}
+P3='^(GROUP_REFS=|IMPL_ARGS="#)'; P4='^ *(RUN_STATE=|GROUP_REFS=|VERIFY_ARGS="#)'; P5='^  P5_GROUP='
+assert_eq "implement is given every issue, the main one first" "#80 #82 #8 --cwd $GROUP_DIR" "$(given "### Phase 3a" "$P3" IMPL_ARGS 80)"
+assert_eq "… and a run without a group its own issue alone" "#5 --cwd $GROUP_DIR" "$(given "### Phase 3a" "$P3" IMPL_ARGS 5)"
+assert_eq "verify is given every issue, the main one first" "#80 #82 #8 --cwd $GROUP_DIR" "$(given "### Phase 4: Verify Loop" "$P4" VERIFY_ARGS 80)"
+assert_eq "… and a run without a group its own issue alone" "#5 --cwd $GROUP_DIR" "$(given "### Phase 4: Verify Loop" "$P4" VERIFY_ARGS 5)"
+assert_eq "the pull request declares the others" ", #82, #8" "$(given "### Phase 5: Push" "$P5" P5_GROUP 80)"
+assert_eq "… and none without a group" "" "$(given "### Phase 5: Push" "$P5" P5_GROUP 5)"
+assert_grep "… on the line of the main issue" 'Refs #${N}${P5_GROUP}' "$(section "$ALL" "### Phase 5: Push")"
+closing() { # issue → the first line of what /idd-close is called with
+  section "$ALL" "#### 5c.2" | awk '/^```bash/ {f = 1; next} /^```/ {f = 0} f' > "$GROUP_DIR/lines.sh"
+  N="$1" CWD="$GROUP_DIR" GITHUB_REPO=o/r bash "$GROUP_DIR/lines.sh" | head -n 1
+}
+assert_eq "/idd-close is given every issue" "#80 #82 #8 --repo o/r" "$(closing 80)"
+assert_eq "… and a run without a group its own issue alone" "#5 --repo o/r" "$(closing 5)"
+step07() { # the value of GROUP_ISSUES  init's exit code → the exit code of Step 0.7 and what it printed
+  section "$ALL" "#### Step 0.7" | awk '/^```bash/ {f = 1; next} /^```/ {f = 0} f' > "$GROUP_DIR/lines.sh"
+  mkdir -p "$GROUP_DIR/p/scripts/lib" "$GROUP_DIR/bin"; : > "$GROUP_DIR/p/scripts/lib/cloud-session.sh"; echo 'idd_is_cloud_session() { return 0; }' > "$GROUP_DIR/p/scripts/lib/cloud-session.sh"
+  printf '%s\n' '#!/usr/bin/env bash' 'case " $* " in *" init "*) printf "%s\n" "$*" >> "$GROUP_DIR/log"; exit "$INIT_RC" ;; esac' > "$GROUP_DIR/bin/python3"
+  printf '#!/usr/bin/env bash\necho main\n' > "$GROUP_DIR/bin/gh"; chmod +x "$GROUP_DIR/bin/python3" "$GROUP_DIR/bin/gh"; : > "$GROUP_DIR/log"
+  OUT=$(export GROUP_DIR INIT_RC="$2"; N=80 CWD="$GROUP_DIR/x" GITHUB_REPO=o/r PATH_AXIS=PR REQUESTED_PATH=PR INTERACTION=unattended BRANCH=idd/80-x REVIEW_YN=no IN_CHAIN_YN=no \
+    STOP_MODE=none MERGED_BRANCH=delete GROUP_ISSUES="$1" CLAUDE_PLUGIN_ROOT="$GROUP_DIR/p" PATH="$GROUP_DIR/bin:$PATH" bash "$GROUP_DIR/lines.sh" 2>&1); RC=$?
+}
+step07 "82 8" 0; assert_eq "Step 0.7 records the other issues" "0|1" "$RC|$(grep -c -- '--group 82 8' "$GROUP_DIR/log")"
+step07 "82 8" 64; assert_eq "… and stops when they could not be recorded" "3|1" "$RC|$(printf '%s\n' "$OUT" | grep -c '^Stopped: Step 0.7: init exited 64')"
+step07 none 64; assert_eq "… while a run without a group goes on without a run state, as before" "0|0" "$RC|$(printf '%s\n' "$OUT" | grep -c '^Stopped')"
+# both checks of every issue stand before what they guard, and the reference and the skill name each other
+at_all() { grep -n -m1 -F -- "$1" "$ALL" | cut -d: -f1; }
+assert_true "the group is asked before the branch is made" '[ "$(at_all "issue-group.py\" start")" -lt "$(at_all "**PR mode branch setup**")" ]'
+assert_true "… and again before the implementation" '[ "$(at_all "issue-group.py\" diagnosed")" -lt "$(at_all "### Phase 3a")" ]'
+assert_grep "the skill points to the reference" "references/issue-group.md" "$ALL_TXT"
+assert_grep "idd-verify writes a section for every issue, the hub included" '標題以 `### #N` 開頭，hub 也要' "$(read_file "$PLUGIN/skills/idd-verify/SKILL.md")"
 
 print_summary

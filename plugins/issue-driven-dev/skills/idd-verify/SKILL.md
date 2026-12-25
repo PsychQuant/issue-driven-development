@@ -1598,6 +1598,8 @@ X / Y requirements addressed   <!-- 全部 issue 合計，自成一行 -->
 | 2 | P3 | ... | agents:security | Follow-up |
 ```
 
+**本地 / branch mode 的 cluster**（`/idd-all --one-pr` 走這一條，#914）：正文用上面這一份分區段的格式，沒有 PR 的那幾行不寫；第一行是 `## Verify: #<hub>`（hub 是第一個 `#N`）。**每一張 issue 都要有自己的一節，標題以 `### #N` 開頭，hub 也要，沒有 finding 的那一張也要**（寫它的 Requirements coverage）：少一節，`/idd-all` 的 gate 就讀成那一張沒有驗過，不會合併。指標留言的標題是 `## Verify (via #<hub>)`，其餘照指標的樣板。
+
 ### Step 4.5: Verified auto-tag（review snapshot，v2.94.0+，#85）
 
 Master report 貼出、且 **Aggregate PASS** 後，`tag_verified` step 在 review-ready 的 snapshot 打 `idd-{N}-verified` tag —— 一個 stable handle，日後可直接 `git checkout idd-{N}-verified` 切回「verify 通過那一刻」的 code，或在 PR / issue comment 引用給 reviewer。**只在 PASS 打**（FAIL 不 tag —— snapshot 的價值是「這是驗過的版本」）。

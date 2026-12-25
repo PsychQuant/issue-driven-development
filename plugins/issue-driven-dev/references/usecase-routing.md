@@ -34,7 +34,8 @@
 > **multi-issue batch mode** (v2.83.0+): a conflict-class-**ordered sequential**
 > drain (see row 27 below). True concurrent stateful lanes are deferred; the
 > conflict-class taxonomy is the safety contract for manual/future parallelism.
-> For hot-emergent ripple from one root, use `/idd-all-chain` instead.
+> For hot-emergent ripple from one root, use `/idd-all-chain` instead. For N chosen issues that belong together and are
+> to share one pull request, use `/idd-all #a #b #c --one-pr` (#914, [issue-group.md](issue-group.md)).
 
 ---
 
