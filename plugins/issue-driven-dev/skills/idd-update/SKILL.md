@@ -193,7 +193,7 @@ authoritative_source = first_exists([
 
 3. **Blocking**：下一步動不了的原因，而且在程式之外。只有這兩種（封閉列舉，不得類推）：
    - 等待使用者確認的問題
-   - 依賴其他 issue、上游的修正或外部條件
+   - 依賴其他 issue、上游的修正或外部條件。最新 Diagnosis 的 `### Existing work` 有「工作在 #M 的分支上」那一行時（#755），照這個寫法寫一條 `- 工作在 #M 的分支上`（`/idd-all` 靠這個寫法認出 #M，後面可以加括號說明）；#M 關閉之後拿掉
 
    verify 沒通過的 findings **不寫在這裡**，寫進 `### Open verify findings`：actionability gate 把 `### Blocking` 當成外部阻擋，寫進來的話要修它們的下一輪 `/idd-implement` 會被擋下（#445）。close 之前才需要的條件（例如要在實機上看一次）也寫在那裡，句尾註明「close 之前」。只有報告 Action 是 `Needs decision` 的列兩邊都寫：它等使用者決定。
 

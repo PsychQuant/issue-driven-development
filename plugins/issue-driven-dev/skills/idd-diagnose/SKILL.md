@@ -254,6 +254,8 @@ printf '%s' "$EW_JSON" | jq -r --arg n "$NUMBER" '.issues[$n] // {verdict:"unkno
 
 把結果整理成 Diagnosis 的 `### Existing work`：逐條列出證據（種類、PR 或 branch、連結），`(none)` 與 `unknown`（連同原因）都要寫出來，不得省略成沒有這一節。E2 與 E6 只是脈絡，要明寫「只提及／只有 commit 引用，不代表有人在做」。
 
+**工作在別張 issue 的分支上（#755）**：這張的解法若是把另一張 issue #M 還沒合併的分支修完、合併，而不是在自己的分支上另做，就在 `### Existing work` 加固定寫法的一行：`工作在 #M 的分支上`，後面括號寫分支名與理由。M 是分支名 `idd/M-…` 上的那個號碼；上面的查詢只查這一張自己的，查不到它。Step 5 的 `idd-update` 會把這一行寫進正文的 `### Blocking`，`/idd-all #N` 停下時就說先跑 `/idd-all #M`。
+
 ### Step 2: 依類型診斷
 
 #### Bug → Root Cause Analysis（v2.90.0+ #209: superpowers delegation）
@@ -348,7 +350,7 @@ printf '%s' "$EW_JSON" | jq -r --arg n "$NUMBER" '.issues[$n] // {verdict:"unkno
 {refactor: current state + problems}
 
 ### Existing work
-{Step 1.6 的結果：每條證據一行（E1/E2/E3/E4/E6 + PR 或 branch + 連結）；沒有則寫 `(none)`；查詢失敗寫 `unknown` 與原因}
+{Step 1.6 的結果：每條證據一行（E1/E2/E3/E4/E6 + PR 或 branch + 連結）；沒有則寫 `(none)`；查詢失敗寫 `unknown` 與原因；解法是收尾別張的分支時另加一行「工作在 #M 的分支上」}
 
 ### Premise
 - **Premise**: {1-6} — {一句理由，引用查到的證據；見 Step 2.5。meeting 不寫這一段}

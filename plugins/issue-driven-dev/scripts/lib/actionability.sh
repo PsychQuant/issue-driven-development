@@ -496,6 +496,21 @@ idd_blocking_section() {
     return 0
 }
 
+# idd_blocking_branch_issue <issue-body>
+#   stdout : the number M of the first `### Blocking` bullet that begins `工作在 #M 的分支上` (#755), without the `#`;
+#            empty when no bullet begins so. A checkbox may stand before the words, and the `**` or
+#            `__` of bold around all or part of them; the bullet is `-`, `*` or `+`
+#   exit 0 : always
+#
+# idd-diagnose and idd-update write that bullet when the work of an issue is to finish the branch another issue has. The
+# verdict does not read it: such a bullet blocks as any other. Only digits leave this function, never the author's words.
+idd_blocking_branch_issue() {
+    _idd_section_lines "${1-}" Blocking \
+        | LC_ALL=C sed -nE 's/^[[:space:]]*[-*+][[:space:]]+(\[[ xX]\][[:space:]]+)?(\*\*|__)?工作在(\*\*|__)?[[:space:]]*(\*\*|__)?#([1-9][0-9]*)(\*\*|__)?[[:space:]]*(\*\*|__)?的分支上.*$/\5/p' \
+        | awk 'NR == 1'
+    return 0
+}
+
 # ── display helper: which group does a not-actionable issue belong to? ───────
 #
 # idd_actionability_group <reason-list>

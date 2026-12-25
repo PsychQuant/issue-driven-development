@@ -258,6 +258,7 @@ whole_run() { # shell name
   step 'run_init() {' 'REVIEW_YN=no'; assert_exit "Step 0.7, with the review value lost" 0 "$RC"
   assert_eq "… the run is recorded with review all the same" True "$(field review < .claude/.idd/state/idd-all-run-7.json)"
   step 'VERDICT=$(idd_actionability_verdict'; assert_grep "Phase 2: the gate reads the diagnosis, the labels and the body" "gate #7: VEXIT=0 TIER=Simple" "$OUT"
+  step '>>> no-branch-guard'; assert_eq "Phase 2: the run has a branch, so nothing stops it (#662)" "0 " "$RC $OUT"
   step '>>> cloud-premise'; assert_exit "Phase 2: a Diagnosis without a premise score goes on (#778)" 0 "$RC"
   step 'ISSUE_TITLE='; assert_exit "Step 3b.1" 0 "$RC"
   echo fix >> f.txt; git commit -q -am "fix: the login crash (#7)"; H=$(git rev-parse HEAD)
@@ -379,6 +380,74 @@ for where in true ""; do
   if [ "$where" = true ]; then assert_exit "Phase 5, cloud, direct-commit: refused" 1 "$RC"; assert_grep "… with what to do" "Set PATH_AXIS=PR" "$OUT"
   else assert_exit "Phase 5, local, direct-commit: nothing to do, as before" 0 "$RC"; fi
 done
+# spectra-scenario: meeting-issue-type / a diagnosed meeting needs no clean tree and no branch / the branch setup by the type that is known at the start
+# #662: a meeting writes no code. A type that is known at the start is read before the tree is looked at
+echo "cloud-session: a diagnosed meeting and the branch setup (#662)"
+MEETING='## Diagnosis\n\n### Type\nmeeting\n\n### Complexity\n\nSimple\n'
+meetsetup() { # name, the Diagnosis, the code the block ends with, shell code that makes the tree → runs the branch setup
+  DIAG_WAS="$DIAG"; DIAG="$2"; new "meet-$1"; DIAG="$DIAG_WAS"; eval "${4:-:}"; BEFORE="$(git branch --show-current)|$(git status --porcelain)"
+  tuple PR unattended ""; step 'PR-mode-only preconditions'; rm -f "$CLOUD_GH/fail"; assert_exit "$1: exit $3" "$3" "$RC"; }
+asitwas() { assert_eq "… the checked-out branch, the files and the branches are as they were" "$BEFORE||${1:-main}" "$(git branch --show-current)|$(git status --porcelain)||$(git branch --format='%(refname:short)' | tr '\n' ' ' | sed 's/ $//')"; }
+wip='git checkout -q -b wip; echo more >> f.txt; echo x > note.txt'
+meetsetup "a meeting, on another branch with changes" "$MEETING" 0 "$wip"; asitwas "main wip"
+assert_grep "… and the block says why" "→ Branch: none — #7 is a meeting" "$OUT"
+meetsetup "a meeting, on the branch an earlier run left, with changes" "$MEETING" 0 'git checkout -q -b idd/7-x; echo x > note.txt'; asitwas "idd/7-x main"
+assert_grep "… which is not taken for the branch of this run" "→ Branch: none — #7 is a meeting" "$OUT"
+meetsetup "a meeting, on a clean default branch" "$MEETING" 0; asitwas
+meetsetup "a bug, on another branch with changes" "$DIAG" 1 "$wip"; asitwas "main wip"
+meetsetup "not diagnosed yet" 'a comment' 0; assert_eq "… its branch is made" idd/7-fix-the-login-crash "$(git branch --show-current)"
+meetsetup "a meeting, and the comments cannot be read, with changes" "$MEETING" 1 'echo x > note.txt; echo repos/o/r/issues/7/comments > "$CLOUD_GH/fail"'; asitwas
+outsider='import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["comments"]["7"][0].update(user={"login": "x", "type": "User"}, author_association="NONE"); json.dump(d, open(p, "w"))'
+meetsetup "a meeting only by the Diagnosis of an outsider, with changes" "$MEETING" 1 'echo x > note.txt; python3 -I -c "$outsider" "$CLOUD_GH/state.json"'; asitwas
+# spectra-scenario: meeting-issue-type / the type changes when a run without a branch diagnoses again / what a run without a branch does after the diagnosis
+# The branch checked out is the user's, whatever its name is: nothing later may unwind it, delete it or implement on it
+echo "cloud-session: a run whose branch setup made no branch (#662)"
+retype() { python3 -I -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["comments"]["7"][0]["body"]=sys.argv[2]; json.dump(d, open(p,"w"))' "$CLOUD_GH/state.json" "$(printf '%b' "$1")"; }
+left='git checkout -q -b idd/7-x; echo more >> f.txt; echo x > note.txt'
+mkdir -p "$W/noloop/scripts"; ln -s "$PLUGIN/scripts/"* "$W/noloop/scripts/"; rm "$W/noloop/scripts/check-ralph-loop.sh"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$W/noloop/scripts/check-ralph-loop.sh"; chmod +x "$W/noloop/scripts/check-ralph-loop.sh"
+nobranch() { # name, shell code that makes the tree, no-loop → the branch setup of a meeting, and Step 0.6 when asked
+  meetsetup "$1" "$MEETING" 0 "$2"; [ "${3:-}" = no-loop ] || return 0
+  ROOT="$W/noloop"; step 'check-ralph-loop.sh'; unset ROOT
+  assert_eq "… without ralph-loop it goes on as direct-commit" "0 direct-commit" "$RC $(var PATH_AXIS)"; asitwas "${4:-main}"; }
+while IFS='|' read -r name tree loop branches type want; do
+  case "$tree" in wip) tree="$wip" ;; left) tree="$left" ;; esac
+  nobranch "$name" "$tree" "$loop" "$branches"
+  case "$type" in bug) retype "$DIAG" ;; none) retype 'a comment' ;; unread) echo repos/o/r/issues/7/comments > "$CLOUD_GH/fail" ;; esac
+  step '>>> no-branch-guard'; rm -f "$CLOUD_GH/fail"
+  assert_exit "… the Diagnosis is '$type' then: exit $want" "$want" "$RC"; asitwas "$branches"
+  [ "$want" = 0 ] || assert_grep "… saying what to do" "run /idd-all #7 again" "$OUT"
+done <<'ROWS'
+no branch, on main||loop|main|bug|1
+no branch, on another branch with changes|wip|loop|main wip|bug|1
+no branch, on idd/7-x with changes|left|loop|idd/7-x main|bug|1
+no branch, on idd/7-x with changes, degraded|left|no-loop|idd/7-x main|bug|1
+no branch, on another branch, degraded|wip|no-loop|main wip|bug|1
+no branch, no Diagnosis then|left|loop|idd/7-x main|none|1
+no branch, comments that cannot be read then|left|loop|idd/7-x main|unread|1
+no branch, still a meeting|left|loop|idd/7-x main|meeting|0
+no branch, still a meeting, degraded|left|no-loop|idd/7-x main|meeting|0
+ROWS
+for path in PR direct-commit; do
+  nobranch "unwind-$path" "$left"; [ "$path" = PR ] || tuple "$path" attended idd/7-x
+  step 'UW_TYPE='; assert_exit "the unwind of a run without a branch, $path: nothing to do" 0 "$RC"; asitwas "idd/7-x main"
+  assert_grep "… and it says so" "this run made no branch" "$OUT"
+done
+# the report of that run: a commit "(#7)" on the user's branch is not one of this run, and that branch holds no manifest of it
+nobranch report 'git checkout -q -b idd/7-x; git commit -q --allow-empty -m "fix: x (#7)"'; step 'ACTION_ITEMS=""'
+assert_grep "Phase 6: a run without a branch stopped at diagnosed" "#7: type=meeting" "$OUT"; refute_grep "… and implemented nothing" "implemented it as code work" "$OUT"
+refute_grep "… nor kept a manifest on the branch of the user" "holds the attachment manifest" "$OUT"
+# every other run passes, and an earlier run without a branch is forgotten when the next one begins
+new "guard-branch"; git checkout -q -b idd/7-x; tuple PR unattended idd/7-x; step '>>> no-branch-guard'; assert_eq "a run with a branch: exit 0, silently" "0 " "$RC $OUT"
+sed 's/^CWD=.*/CWD=/' "$W/vars" > "$W/v2"; mv "$W/v2" "$W/vars"; step '>>> no-branch-guard'
+assert_exit "… with CWD lost it cannot be told: stops" 1 "$RC"; assert_grep "… and says where CWD stands" "→ Working in:" "$OUT"
+nobranch "again-setup" ""; retype "$DIAG"; step 'PR-mode-only preconditions'; assert_exit "the next run, no meeting any more: its branch is made" 0 "$RC"
+step '>>> no-branch-guard'; assert_eq "… and it goes on" "0 " "$RC $OUT"
+nobranch "again-direct" ""; retype "$DIAG"; tuple direct-commit attended main; step 'the folder is settled'; step '>>> no-branch-guard'
+assert_eq "the next run, direct-commit: it goes on" "0 " "$RC $OUT"
+BATCH="$(awk '/^## Multi-issue batch mode/{f=1} /^## Rest mode/{f=0} f' "$ALL")"
+assert_grep "a batch leaves the branch of the user where it is after a run without a branch" '印 `→ Branch: none` 的那一張（#662）也不做這兩個動作' "$BATCH"
+
 # a branch name that would change the query or the jq program, and an existing pull request of it
 odd='idd/7-x&state=all#"]|1'; new oddname; git checkout -q -b "$odd"; git commit -q --allow-empty -m "fix: x (#7)"; tuple PR attended "$odd"
 step 'PRC_DIR='; assert_exit "Phase 5 with a branch named $odd" 0 "$RC"
@@ -394,6 +463,30 @@ assert_eq "… and the branch block checks it out" "0 idd/7-earlier $H" "$RC $(g
 git checkout -q main; git push -q origin "$(git commit-tree -p main -m other 'main^{tree}'):refs/heads/idd/7-earlier" 2>/dev/null
 git fetch -q origin; step 'PR-mode-only preconditions' 'RESUME_BRANCH=idd/7-earlier'
 assert_exit "… one that went another way on origin: stops" 1 "$RC"; assert_grep "… saying so" "have different commits" "$OUT"
+
+# spectra-scenario: idd-pr-hitl-modes / The user has just configured the local CI gate / what the clean check of the branch setup counts
+# #904: the CI gate tells the user to write .claude/.idd/local.json and takes only an untracked one, so that file is no reason to stop
+echo "cloud-session: the user's own IDD configuration and the clean check (#904)"
+cleancheck() { # name, the exit code wanted, shell code that makes the tree → runs the branch setup
+  new "clean-$1"; : > .git/info/exclude; rm -rf .claude; mkdir -p .claude/.idd; eval "$3"; tuple PR attended ""; step 'PR-mode-only preconditions'
+  assert_exit "$1: exit $2" "$2" "$RC"
+  if [ "$2" = 0 ]; then assert_eq "… on the branch of the issue" idd/7-fix-the-login-crash "$(git branch --show-current)"
+  else assert_eq "… and no branch was made" main "$(git branch --show-current)"; assert_grep "… because of the changes" "PR mode needs a clean working tree" "$OUT"; fi; }
+LJ=.claude/.idd/local.json
+cleancheck "only an untracked local.json" 0 'echo "{}" > $LJ'
+assert_eq "… the file is still there, and still untracked" "?? $LJ" "$(git status --porcelain --untracked-files=all)"
+cleancheck "one in a folder of the repository" 0 'mkdir -p "pkg é/.claude/.idd"; echo "{}" > "pkg é/$LJ"'
+cleancheck "a local.json and another untracked file" 1 'echo "{}" > $LJ; echo x > note.txt'
+cleancheck "a tracked local.json that was changed" 1 'echo "{}" > $LJ; git add -f $LJ; git commit -q -m c; git push -q origin main 2>/dev/null; echo "{ }" > $LJ'
+cleancheck "a local.json in the index" 1 'echo "{}" > $LJ; git add -f $LJ'
+cleancheck "another file of IDD in that folder" 1 'echo "{}" > $LJ.example'
+# what the diagnosis of a meeting downloaded stays untracked: nothing commits it (#662)
+ATT=.claude/.idd/attachments
+cleancheck "attachments of an issue, as IDD downloads them" 0 'mkdir -p "$ATT/issue-7"; echo "{}" > $ATT/issue-7/_manifest.json; echo x > "$ATT/issue-7/a é.pdf"'
+cleancheck "… and another untracked file" 1 'mkdir -p $ATT/issue-7; echo "{}" > $ATT/issue-7/_manifest.json; echo x > note.txt'
+cleancheck "a tracked attachment that was changed" 1 'mkdir -p $ATT/issue-7; echo "{}" > $ATT/issue-7/_manifest.json; git add -f $ATT; git commit -q -m c; git push -q origin main 2>/dev/null; echo "{ }" > $ATT/issue-7/_manifest.json'
+cleancheck "a file in the folder of the attachments, of no issue" 1 'mkdir -p $ATT/other; echo x > $ATT/other/note.txt'
+cleancheck "a file whose name only ends the same" 1 'mkdir x.claude x.claude/.idd; echo "{}" > x$LJ'
 
 # an issue number that is a pull request's
 expr="$(grep -o "if .pull_request then \"pull request\" else .state end" "$ALL" | head -1)"
@@ -431,6 +524,14 @@ stopcase "Phase 5, the issue became a meeting" 'PRC_DIR=' meeting
 stopcase "Phase 5, the comments cannot be read" 'PRC_DIR=' comments
 stopcase "the meeting unwind, with its manifest commit" 'UW_TYPE=' unwind
 assert_eq "… and the clone is back on main" main "$(git branch --show-current)"
+# #904: the unwind warns of what the clean check of the next run stops at, and of nothing else
+unwindleft() { # shell code that makes the tree → runs the unwind of a meeting on its empty branch
+  DIAG_WAS="$DIAG"; DIAG="$MEETING"; new "left-$1"; DIAG="$DIAG_WAS"; : > .git/info/exclude; git checkout -q -b idd/7-x; eval "$2"
+  tuple PR attended idd/7-x; step 'UW_TYPE='; assert_eq "the unwind, $1: back on main" "0 main" "$RC $(git branch --show-current)"; }
+unwindleft "only an untracked local.json" :; refute_grep "… says nothing about it" "not clean" "$OUT"
+unwindleft "another untracked file" 'echo x > note.txt'; assert_grep "… warns" "not clean after the meeting unwind" "$OUT"
+assert_grep "… naming the file" "?? note.txt" "$OUT"; refute_grep "… and not local.json" "local.json" "$OUT"
+unwindleft "attachments of another issue" 'mkdir -p .claude/.idd/attachments/issue-8; echo "{}" > .claude/.idd/attachments/issue-8/_manifest.json'; refute_grep "… says nothing about them" "not clean" "$OUT"
 new notconf; git checkout -q -b idd/7-x; rm .claude/.idd/local.json; tuple PR unattended idd/7-x; step 'GATE_RECORD='
 assert_grep "Phase 4.5, local, not configured: as before" "go to Phase 6" "$OUT"
 KC="$PLUGIN/scripts/keep-commits.sh"
@@ -484,6 +585,15 @@ echo dirty >> f.txt; keep --branch idd/7-y --security no; assert_exit "pushed" 0
 git commit -q -am z; git remote set-url origin "$W/nowhere/o/r.git"; keep --branch idd/7-y --security no
 assert_exit "origin cannot be read: the gate stops, nothing is pushed (exit 3)" 3 "$RC"; assert_grep "… with the warning" "NOT pushed" "$OUT"
 OUT="$(bash "$KC" --cwd "$C" --issue 7 --security no 2>&1)"; assert_eq "outside a cloud session: nothing, silently" "0 " "$? $OUT"
+
+# a run without a branch that aborts (#662): the branch checked out is the user's and stays off origin, whatever BRANCH says
+nobranch kept 'git checkout -q -b idd/7-x; git commit -q --allow-empty -m "wip, not for origin (#7)"'
+for args in "" "--branch idd/7-x"; do keep --security unverified $args
+  assert_eq "a run without a branch, '$args': the user's branch is not pushed" "0 none 0" "$RC $(keptrow)"; assert_eq "… and one line says why" "→ This run of #7 made no branch: there is nothing of it to keep." "$OUT"; done
+step '--security "$SECURITY"' 'export CLAUDE_CODE_REMOTE=true'; assert_eq "… nor by the step of the skill" "none 0" "$(keptrow)"
+keep --security yes; assert_eq "… a security finding still holds the session" "0 none security" "$RC $(git -C "$O" rev-parse -q --verify refs/heads/idd/7-x || echo none) $( . "$LIB/cloud-session.sh"; idd_cloud_hold_kind )"; rm -f "$IDD_CLOUD_HOLD"
+( . "$LIB/no-branch-run.sh"; idd_no_branch_clear "$C" 7 ); keep --security unverified; assert_eq "… and a later run with a branch keeps its commits" "0 kept 0" "$RC $(keptrow)"
+assert_grep "the abort list names that exception" '沒有 branch 的 run（#662）不 push' "$(grep '^- 雲端 session（#416）：清理之前' "$ALL")"
 
 new lost; git checkout -q -b idd/7-x; tuple "" attended idd/7-x; step 'PRC_DIR='
 assert_exit "Phase 5 without PATH_AXIS stops" 1 "$RC"; assert_grep "… and says that nothing was pushed" "nothing was pushed" "$OUT"
@@ -632,6 +742,59 @@ git commit -q --allow-empty -m "fix: y (#7)"; git tag -a -m t t2; p5
 assert_eq "… nor by Phase 5's push" "0 kept 1 " "$RC $(keptrow) $(git -C "$O" tag -l)"
 assert_eq "Phase 5 pushes the branch without tags and submodules" 1 \
   "$(grep -cF 'git -C "$CWD" push --no-follow-tags --recurse-submodules=no -u origin "$BRANCH"' "$ALL")"
+
+# spectra-scenario: gh-egress-call-sites / The summary of a pull request holds code spans / the text the model writes reaches the pull request as it stands
+# #892: the three texts of Phase 5 the model fills in, filled in with what a shell would run or replace. A marker file
+# says that something ran; the pull request says whether every character arrived.
+echo "cloud-session: the text of the pull request the model writes (#892)"
+cat > "$W/model-summary" <<'MODEL'
+- `touch ran1` replaces "$(touch ran2)", ${HOME} and $PATH_AXIS; it doesn't touch \`x\` or C:\new (one parenthesis
+- a second line with 100% of `$N`
+MODEL
+printf '%s\n' '#8 `touch ran3` $(touch ran4)' > "$W/model-related"; printf '%s\n' 'Crash in `touch ran5` of $(touch ran6) "x"' > "$W/model-title"
+python3 -I - "$ALL" "$W/filled.md" "$W/model-summary" "$W/model-related" "$W/model-title" <<'PY'
+import sys
+text = open(sys.argv[1], encoding="utf-8").read()
+for mark, path in zip(("{從 issue title + diagnosis 的 Strategy 摘要}", "{若有 follow-up issues,列出 #N #M ...}", "{issue 的標題}"), sys.argv[3:]):
+    if text.count(mark) != 1:
+        sys.exit("the placeholder is not there once: " + mark)
+    text = text.replace(mark, open(path, encoding="utf-8").read().rstrip("\n"))
+open(sys.argv[2], "w", encoding="utf-8").write(text)
+PY
+assert_exit "the three placeholders of Phase 5 are there, once each" 0 $?
+mkdir -p "$W/eg/scripts"; ln -s "$PLUGIN/scripts/"* "$W/eg/scripts/"; rm "$W/eg/scripts/gh-egress.sh"
+# a local run writes through the gh porcelain, which the stand-in refuses: what the wrapper was given is read instead
+cat > "$W/eg/scripts/gh-egress.sh" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$@" > "$W/egress-args"
+echo https://github.com/o/r/pull/78
+EOF
+sent() { # cloud|local text → yes when that text of the model is in the pull request, every character of it
+  python3 -I - "$1" "$W/model-$2" "$CLOUD_GH/state.json" "$W/egress-args" <<'PY'
+import json, sys
+where, text, state, args = sys.argv[1:]
+if where == "cloud":
+    got = "".join(p["title"] + "\n" + p["body"] for p in json.load(open(state, encoding="utf-8"))["pulls"])
+else:
+    got = open(args, encoding="utf-8").read()
+want = open(text, encoding="utf-8").read().rstrip("\n") + (" (#7)" if text.endswith("title") else "")   # the block adds the number
+print("yes" if want in got else "no")
+PY
+}
+modeltext() { # cloud|local shell → runs Phase 5 with the texts filled in
+  local all_was="$ALL" t; new "text-$1-${2%% *}"; : > "$W/egress-args"
+  git checkout -q -b idd/7-x; git commit -q --allow-empty -m "fix: x (#7)"; tuple PR unattended idd/7-x
+  ALL="$W/filled.md"; SH="$2"; [ "$1" = cloud ] || ROOT="$W/eg"
+  step 'PRC_DIR=' "$([ "$1" = local ] || echo 'export CLAUDE_CODE_REMOTE=true')"
+  ALL="$all_was"; SH=bash; unset ROOT
+  assert_exit "$1, $2: Phase 5 opens the pull request" 0 "$RC"
+  assert_eq "$1, $2: nothing in the texts ran" "" "$(find "$C" -name 'ran[0-9]' | sort | tr '\n' ' ')"
+  for t in summary related title; do assert_eq "$1, $2: the $t arrives as it was written" yes "$(sent "$1" "$t")"; done
+}
+for sh in bash "zsh -f"; do
+  command -v "${sh%% *}" > /dev/null 2>&1 || continue
+  modeltext cloud "$sh"; modeltext local "$sh"
+done
 
 # spec-example: cloud-session-runtime / what a cloud run checks at the start
 echo "cloud-session: the start of a cloud run (#778)"
