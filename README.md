@@ -14,20 +14,37 @@ A Claude Code plugin marketplace for the [Issue-Driven Development (IDD)](https:
 ## Installation
 
 ```bash
+claude plugin marketplace add anthropics/claude-plugins-official
+claude plugin marketplace add PsychQuant/parallel-ai-agents
+claude plugin marketplace add PsychQuant/codex-pro
 claude plugin marketplace add PsychQuant/issue-driven-development
 claude plugin install issue-driven-dev@issue-driven-development
+
+# gh-egress.sh 的 Markdown parser：沒有它，issue 與留言都送不出去
+python3 -m pip install -r ~/.claude/plugins/marketplaces/issue-driven-development/plugins/issue-driven-dev/scripts/requirements-egress.txt
 ```
+
+四個 marketplace 都要加：`issue-driven-dev` 依賴的三個 plugin 在另外三個 marketplace，少了任何一個，Claude Code 就不載入 `issue-driven-dev`。依賴的 plugin 會跟著自動安裝。
+
+會改變行為的 issue 還需要 Spectra 的指令，見下面的 Requirements。
 
 ## Requirements
 
-IDD core 是零依賴的 — 純文字 issue / `/idd-issue` 直接貼描述、`/idd-diagnose` / `/idd-implement` / `/idd-close` 都不需要任何外部 plugin。
+走完基本流程（issue → diagnose → implement → verify → close）需要：
+
+- **`gh`**（已登入 GitHub）、`git`、`python3`、`jq`，以及 bash 3.2 以上
+- **三個 plugin**：`superpowers`、`parallel-ai-agents`、`codex-pro`，照上面的指令安裝時會自動裝好
+- **Markdown parser**：issue、留言與 PR 的文字都經過 `gh-egress.sh`，它用 [`scripts/requirements-egress.txt`](./plugins/issue-driven-dev/scripts/requirements-egress.txt) 釘住的版本檢查 `@` 提及。沒裝或版本不同時拒絕送出（結束碼 12），訊息會列出試過哪些 `python3`
+- **Spectra 的指令**（桌面版的 `spectra`，或 npm 套件的 `spxa`）：會改變行為的 issue 要留下規格改動。兩個都沒有時，有人在場的 run 會問要不要用 npm 安裝，無人值守的 run 停下。先裝好：`npm install -g @kaochenlong/spxa@latest`（需要 Node.js 22.14 以上；安裝即表示接受 Spectra 的授權）。宣告 `no behaviour change` 的 issue，以及你沒有寫入權的 repo，不需要它
+- **[OpenAI Codex CLI](https://github.com/openai/codex) 與 ChatGPT Pro**：`/idd-verify` 的跨模型審查要用。雲端 session 不跑這一席
+
+用純文字描述開 issue 不需要其他 plugin。
 
 某些情境需要額外裝 plugin:
 
 - **`.docx` / Telegram / Apple Mail / Apple Notes 來源** — `/idd-issue` 從這些來源讀文字 + 抽附件需對應 MCP plugin
 - **`idd-verify --loop` / `idd-all` (PR, unattended) mode** — 需要 [`ralph-loop`](https://github.com/anthropics/claude-plugins-official) 作為 outer driver(#28 預計補完整文件)
-- **`idd-verify` 6-AI ensemble** — 需要 [OpenAI Codex CLI](https://github.com/openai/codex) + ChatGPT Pro
-- **Claude Code 雲端 session 跑 `/idd-all`（#416，實驗性）** — 在雲端環境的 setup script 安裝 plugin 與 egress 依賴；GitHub 走 REST、verify 只有 Claude、停在 verified。見 [`references/claude-code-remote-tools.md`](./plugins/issue-driven-dev/references/claude-code-remote-tools.md)
+- **Claude Code 雲端 session 跑 `/idd-all`（#416，實驗性）** — 在雲端環境的 setup script 安裝 plugin 與 egress 依賴；GitHub 走 REST、verify 只有 Claude、停在 verified；合併之後，可以在有人在場的雲端 session 或本機跑 `/idd-close`。見 [`references/claude-code-remote-tools.md`](./plugins/issue-driven-dev/references/claude-code-remote-tools.md)
 
 完整 matrix 與 install 指令見 [`plugins/issue-driven-dev/README.md#requirements`](./plugins/issue-driven-dev/README.md#requirements)。
 
@@ -45,9 +62,9 @@ If you previously installed `issue-driven-dev` from `psychquant-claude-plugins`,
 
 ```bash
 claude plugin uninstall issue-driven-dev@psychquant-claude-plugins
-claude plugin marketplace add PsychQuant/issue-driven-development
-claude plugin install issue-driven-dev@issue-driven-development
 ```
+
+Then run the commands under [Installation](#installation).
 
 Settings (`.claude/issue-driven-dev.local.json`, `.claude/.idd/`) and per-repo state are preserved — they live in your project repos, not in the plugin install.
 
@@ -72,7 +89,3 @@ GitHub Discussion。它保留來源與更正歷史，使用穩定ID避免正常�
 既有 issue 檢索。這改善可追溯性，不代表所有 AI 溝通或正確性問題都已解決。
 
 詳細契約見 [Discussion capture](plugins/issue-driven-dev/references/discussion-capture.md)。
-
-共用GitHub寫入gate的安全修正需要Markdown解析器（#332）：使用同一個Python執行
-`python3 -m pip install -r plugins/issue-driven-dev/scripts/requirements-egress.txt`。
-更新後缺少此依賴時會拒絕寫入；不會降級成不可靠的code邊界猜測。
