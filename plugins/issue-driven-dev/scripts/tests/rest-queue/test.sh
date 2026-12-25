@@ -42,6 +42,11 @@ p = "/x/test.sh"; pat = r.unset_pattern(sys.argv[2].replace("@", r.PROBE), p)
 print("none" if pat is None else "|".join(pat.findall(sys.argv[3])))' "$HERE" "$1" "$2"
 }
 in_place_of_python() { sh -c 'printf "%s|%s|%s" "${PYTHONCOERCECLOCALE-unset}" "${IDD_RQ_COERCE-unset}" "${1##*/}"' sh "$1"; exit; }   # for the check of the line that starts the runner
+looked_at() { grep -c -e "pulls/$1\"" -e "p=$1\"" "$G/calls.log"; }   # number → how many reads of that one pull request are in the log
+kept_again() { # label key=JSON (or '') pull request → after that field of #71 changed (state and list as they were before): what next takes over
+  cp "$S/state.json" "$(state_file)"; cp "$G/prs-open.json" "$S/prs-before.json"; [ -z "$2" ] || set_pr 71 "$2"
+  assert_eq "kept: $1" "$3" "$(run next 2> /dev/null | jget pr)"; cp "$S/prs-before.json" "$G/prs-open.json"; rm -rf "$(dir_of 7)" "$(dir_of 9)"
+}
 last3() { tail -3 "$1" | tr '\n' '|' | sed 's/|$//'; }
 recheck_premise() { # ISSUE spec of #5 → the exit code of recheck, and its reason line in $S/err
   new "premise-$1" 5; run start --path PR --review no > /dev/null 2>&1; run next > /dev/null 2>&1; issues "5${2:+:$2}"
@@ -2894,6 +2899,26 @@ run start --path PR --review no > /dev/null 2>&1; run next > /dev/null 2>&1; run
 assert_output_grep "report: a run that ended in that part says so" "the run ended before it had looked at every open pull request" "$S/report.out"
 assert_output_grep "report: and names the one in flight" "  PR #77, for #5 — handed out, no outcome recorded" "$S/report.out"
 
+# spectra-scenario: idd-all-rest / a pull request that was left is not judged again / three calls of next
+pr_case prs-kept; pr_branch idd/7-y > /dev/null; issues 5:diag=premise1 7:diag=premise1 9; echo https://example.invalid/a-second-one > "$G/pr-url"
+open_pr 71 idd/7-y 7; open_pr 77 idd/5-x 5; printf '{"labels":[{"name":"hold"}]}' > "$G/pr-view-71.json"
+run start --path PR --review no > /dev/null 2>&1; : > "$G/pr-people-77.fail"; run next > /dev/null 2> "$S/err"; assert_exit "kept: a later pull request cannot be read" 3 "$?"
+assert_eq "kept: the one that was judged before it is in the state" '{"done":false,"left":[{"number":71,"reason":"PR #71 has a label (hold): a rest run merges none that has one"}]}' "$(prs_state)"
+assert_grep "kept: and was said when it was judged" "PR #71 is left for a person" "$(cat "$S/err")"
+rm "$G/pr-people-77.fail" "$G/pr-view-71.json"; : > "$G/calls.log"
+assert_eq "kept: the next call goes on with the one after it" "77" "$(run next 2> /dev/null | jget pr)"
+assert_eq "kept: and does not read the one that was left" "0" "$(looked_at 71)"
+run start --path PR --review no --take-over > "$S/start.out" 2>&1
+assert_output_grep "kept: start names it as left, not as one to take over" "left for a person: PR #71 — PR #71 has a label (hold)" "$S/start.out"
+run record --issue 5 --reason x > /dev/null 2>&1; cp "$(state_file)" "$S/state.json"
+kept_again "without a change it stays left, and the issues follow" "" "<missing>"
+kept_again "one that was updated since is judged again" 'updatedAt="2026-12-24T00:00:00Z"' 71
+more_work "more (#7)" m.txt m idd/7-y
+kept_again "and so is one with another head commit" "headRefOid=\"$(git -C "$S/other" rev-parse idd/7-y)\"" 71
+cp "$S/state.json" "$(state_file)"; run stop --reason x > /dev/null 2>&1; run report > "$S/report.out" 2>&1
+assert_grep "kept: the report of a run that ends here names it too" "  PR #71 — PR #71 has a label (hold)" "$(grep -A1 -F 'pull requests left for a person (1):' "$S/report.out")"
+assert_output_grep "kept: and says that not every one was looked at" "the run ended before it had looked at every open pull request" "$S/report.out"
+
 # spectra-scenario: idd-all-rest / a list that cannot be read is not an empty one / the read that fails
 pr_case prs-unread; open_pr 77 idd/5-x 5; : > "$G/prs-graphql.fail"
 run start --path PR --review no > "$S/out" 2> "$S/err"; assert_exit "unread (the list, at start): start exits 3" 3 "$?"
@@ -2951,6 +2976,7 @@ while IFS='|' read -r name spec extra before want; do
   set --; [ -z "$extra" ] || set -- "$extra"
   open_pr 77 idd/5-x 5 "$@"; eval "$before"
   run start --path PR --review no > "$S/start.out" 2>&1; assert_exit "left ($name): start exits 0" 0 "$?"
+  case "$name|$want" in title-*"|-") ;; title-*) assert_output_grep "left ($name): start says so already" "left for a person: PR #77 — $want" "$S/start.out" ;; esac
   OUT=$(run next 2> "$S/err"); rc=$?
   if [ "$want" = - ]; then
     assert_eq "left ($name): nothing holds it back, it is taken over" "0|5|77" "$rc|$(printf '%s' "$OUT" | jget next)|$(printf '%s' "$OUT" | jget pr)"
@@ -3045,6 +3071,39 @@ directory|5:diag=premise1||mkdir -p "\$(dir_of 5)"|a directory an earlier rest r
 clone|5:diag=premise1||mkdir -p "\$T/.claude/worktrees/clone-5"|a clone another session made for it is there
 going-on|5:diag=premise1||mkdir -p "\$T/.claude/.idd/state"; echo '{}' > "\$T/.claude/.idd/state/idd-all-run-5.json"|it may be going on
 run-ended|5:diag=premise1||mkdir -p "\$T/.claude/.idd/state"; echo '{}' > "\$T/.claude/.idd/state/idd-all-run-5.json"; echo '{}' > "\$T/.claude/.idd/state/idd-all-result-5.json"|-
+bot-asks-for-changes|5:diag=premise1||bot_review CHANGES_REQUESTED|PR #77 has a review by rev that asks for changes
+bot-reviewed|5:diag=premise1||bot_review COMMENTED|-
+bot-dismissed|5:diag=premise1||bot_review DISMISSED|-
+title-wip|5:diag=premise1|title="WIP: the thing"||its title says that it is not to be merged yet
+title-wip-tag|5:diag=premise1|title="[WIP] the thing"||its title says that it is not to be merged yet
+title-wip-wide|5:diag=premise1|title="【WIP】改檔案"||its title says that it is not to be merged yet
+title-wip-after|5:diag=premise1|title="feat: the thing (wip)"||its title says that it is not to be merged yet
+title-draft|5:diag=premise1|title="Draft: the thing"||its title says that it is not to be merged yet
+title-do-not-merge|5:diag=premise1|title="the thing — do not  merge"||its title says that it is not to be merged yet
+title-dont-merge|5:diag=premise1|title="Don’t merge: the thing"||its title says that it is not to be merged yet
+title-dnm|5:diag=premise1|title="DNM the thing"||its title says that it is not to be merged yet
+title-hold|5:diag=premise1|title="hold: the thing"||its title says that it is not to be merged yet
+title-hold-tag|5:diag=premise1|title="feat: [hold] the thing"||its title says that it is not to be merged yet
+title-other-words|5:diag=premise1|title="Hold the lock while a draft is swiped"||-
+retitled|5:diag=premise1||printf '{"title":"WIP: x"}' > "\$G/pr-view-77.json"|its title says that it is not to be merged yet
+ci-failed|5:diag=premise1||ci_said fail|failed CI before (fail
+ci-timeout|5:diag=premise1||ci_said timeout|failed CI before (timeout
+ci-error|5:diag=premise1||ci_said error|failed CI before (error
+ci-passed|5:diag=premise1||ci_said pass|-
+ci-failed-then-passed|5:diag=premise1||ci_said fail; ci_said pass "" 2026-11-26T00:00:00Z|-
+ci-passed-then-failed|5:diag=premise1||ci_said pass; ci_said fail "" 2026-11-26T00:00:00Z|failed CI before (fail
+ci-failed-another-commit|5:diag=premise1||ci_said fail 1111111111111111111111111111111111111111|-
+run-ci-failed|5:diag=premise1||record_of run '{"ci_failures":[{"sha":"@SHA@","result":"fail","at":"2026-12-20T00:00:00Z"}]}'; record_of result '{}'|failed CI before (fail
+run-ci-failed-another-commit|5:diag=premise1||record_of run '{"ci_failures":[{"sha":"1111","result":"fail","at":"x"}]}'; record_of result '{}'|-
+run-ci-unreadable|5:diag=premise1||record_of run '{"ci_failures":7}'; record_of result '{}'|cannot be read, so it is not known whether
+result-ci-failed|5:diag=premise1||record_of result '{"status":"stopped","rerun":"person"}'|failed CI before
+result-ci-failed-another-commit|5:diag=premise1||record_of result '{"status":"stopped","rerun":"person","ci_failed_commit":"1111"}'|-
+result-ci-failed-stopped-since|5:diag=premise1||record_of result '{"status":"stopped","ci_failed_commit":"@SHA@"}'|failed CI before
+result-ci-waited|5:diag=premise1||record_of result '{"status":"stopped","rerun":"anytime"}'|-
+gate-ci-failed|5:diag=premise1||record_of gate '{"commit":"@SHA@","result":"fail"}'|failed CI before (fail
+gate-ci-passed|5:diag=premise1||record_of gate '{"commit":"@SHA@","result":"pass"}'|-
+gate-ci-unreadable|5:diag=premise1||record_of gate 'x'|cannot be read, so it is not known whether
+ci-failed-in-another-tree|5:diag=premise1||git -C "\$T" worktree add -q -b other "\$S/second" 2> /dev/null; record_of run '{"ci_failures":[{"sha":"@SHA@","result":"fail","at":"x"}]}' "\$S/second"|failed CI before (fail
 EOT
 rows_end
 
@@ -3084,6 +3143,15 @@ labelled|printf '{"labels":[{"name":"hold"}]}' > "$G/pr-view-77.json"|idd/5-x|PR
 draft|printf '{"draft":true}' > "$G/pr-view-77.json"|idd/5-x|PR #77 is a draft
 base|printf '{"base":{"ref":"dev","sha":"0","repo":{"full_name":"o/r"}}}' > "$G/pr-view-77.json"|idd/5-x|PR #77 goes into dev, not into main
 unread|: > "$G/pr-view-77.fail"|idd/5-x|could not read PR #77
+changes-requested|printf '{"reviews":{"totalCount":1,"nodes":[{"author":{"login":"alice","__typename":"User"},"state":"CHANGES_REQUESTED"}]}}' > "$G/pr-people-77.json"|idd/5-x|PR #77 has a review by alice
+bot-asks-for-changes|bot_review CHANGES_REQUESTED|idd/5-x|PR #77 has a review by rev that asks for changes
+bot-reviewed|bot_review COMMENTED|idd/5-x|-
+said-on-the-pr|printf '{"comments":{"totalCount":1,"nodes":[{"author":{"login":"alice","__typename":"User"}}]}}' > "$G/pr-people-77.json"|idd/5-x|PR #77 has a comment by alice
+said-on-the-issue|said 5 bob "please stop" 2026-11-25T00:00:00Z|idd/5-x|bob commented on the issue
+own-remark|said 5 tester "wait with this one" 2026-11-25T00:00:00Z|idd/5-x|this account commented on the issue
+own-report|said 5 tester "## Verify: #5 — round 1" 2026-11-25T00:00:00Z|idd/5-x|-
+people-unread|: > "$G/pr-people-77.fail"|idd/5-x|could not read the reviews and comments of PR #77
+titled|set_pr 77 'title="[WIP] work"'|idd/5-x|its title says that it is not to be merged yet
 other-branch|git -C "$D" branch idd/5-other|idd/5-other|#5 was handed out for PR #77 from idd/5-x, not from idd/5-other
 EOT
 rows_end

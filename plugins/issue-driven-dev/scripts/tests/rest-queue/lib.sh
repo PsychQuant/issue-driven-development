@@ -335,14 +335,36 @@ c["totalCount"] += 1
 json.dump(nodes, open(path, "w"))
 PY
 }
+ci_said() { # result [commit] [when] → the record of the CI gate on #5, as Phase 4.5 posts it, for that commit (default: the head of #77)
+  said 5 tester "## Local CI: $1\n\n- **Commit**: \`${2:-$(git -C "$S/other" rev-parse idd/5-x)}\`\n- **Exit code**: 1" "${3:-2026-11-25T00:00:00Z}"
+}
+record_of() { # run|result|gate JSON (@SHA@: the head of #77) [working tree] → a record an /idd-all run of #5, or the CI gate, left there
+  local at sha; sha=$(git -C "$S/other" rev-parse idd/5-x); at="${3:-$T}/.claude/.idd/state"; mkdir -p "$at"
+  case "$1" in gate) at="$at/idd-ci-gate-$sha.json" ;; *) at="$at/idd-all-$1-5.json" ;; esac
+  printf '%s' "$2" | sed "s/@SHA@/$sha/g" > "$at"
+}
+bot_review() { # state → a bot reviewed #77 with that state, and commented on it
+  printf '{"reviews":{"totalCount":1,"nodes":[{"author":{"login":"rev","__typename":"Bot"},"state":"%s"}]},"comments":{"totalCount":1,"nodes":[{"author":{"login":"rev","__typename":"Bot"}}]}}' "$1" > "$G/pr-people-77.json"
+}
+set_pr() { # number key=JSON… → those fields of that open pull request replaced in prs-open.json
+  python3 - "$G/prs-open.json" "$@" <<'PY'
+import json, sys
+path, n, *more = sys.argv[1:]
+prs = json.load(open(path))
+next(p for p in prs if p["number"] == int(n)).update({k: json.loads(v) for k, v in (kv.split("=", 1) for kv in more)})
+json.dump(prs, open(path, "w"))
+PY
+}
 commit_by() { # author committer (a login or null) → GitHub's account of the one commit of #77
   printf '[{"sha":"%s","author":%s,"committer":%s}]' "$(git -C "$S/other" rev-parse idd/5-x)" "$1" "$2" > "$G/pr-commits-77.json"
 }
 merged_before() { # count created-at → that many merged pull requests, the newest first, all created at that time
   python3 -c 'import json,sys; json.dump([{"number": 90000-i, "body": "x", "headRefName": "b%d" % i, "headRefOid": "%040d" % i, "createdAt": sys.argv[3], "mergedAt": "2026-11-01T00:00:00Z", "url": "u"} for i in range(int(sys.argv[2]))], open(sys.argv[1], "w"))' "$G/prs-merged.json" "$1" "$2"
 }
-prs_state() { # → the state's record of the pull requests, as compact JSON (<none> when it has none)
-  python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1])).get("prs", "<none>"), separators=(",",":")))' "$(state_file)"
+prs_state() { # → the state's record of the pull requests, as compact JSON (<none> when it has none), of each one left its number and reason
+  python3 -c 'import json,sys; prs=json.load(open(sys.argv[1])).get("prs", "<none>")
+if prs != "<none>": prs["left"] = [{k: p[k] for k in ("number", "reason")} for p in prs["left"]]
+print(json.dumps(prs, separators=(",",":")))' "$(state_file)"
 }
 left_reason() { # number → why that pull request is left for a person, as the run state has it
   python3 -c 'import json,sys; print(next((p["reason"] for p in json.load(open(sys.argv[1]))["prs"]["left"] if p["number"]==int(sys.argv[2])), "<not left>"))' "$(state_file)" "$1"

@@ -27,13 +27,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`/idd-all rest` handles the open pull requests first and the issues afterwards (#940).** On the PR path the run takes
   over the open pull requests it may, one at a time: opened by this account, with commits of this account only, from a branch
   `idd/N…` of this repository into the default branch, for exactly one open issue, not a draft, without a label, a requested
-  review or a conflict, and with nothing that says a person is to look first or is working on it. Nobody may have said or
+  review, changes that a bot asked for, a title such as `[WIP]`, a CI failure on record for its head commit or a conflict, and with nothing that says a person is to look first or is working on it. Nobody may have said or
   changed anything about the issue since the pull request was opened (or since the Diagnosis before it). Each is verified, fixed on its own branch and verified again when there are findings, and
   merged and closed by the close stage that every other issue goes through, with the same checks. Every other pull request
   is left for a person: the report lists it with the reason, and its issue is `existing work` as before. The first other
   issue begins only then, on a default branch that has the merged pull requests. When the pull requests, or an answer about
   one, cannot be read the run stops instead of going on as if there were none. The same rules are asked again right before
-  the merge; a pull request that a person closed meanwhile is not opened anew, nor is a deleted branch pushed again. The
+  the merge, and those about people also before a push; a pull request that a person closed meanwhile is not opened anew, nor is a deleted branch pushed again. The
   report has pull requests and issues in parts of their own. A pull request whose text leaves the merge to a person is left:
   the text of a run with `--review` or of a cloud session now says so whatever its verify found, and so do the texts older
   versions wrote. When only findings to fix are left, the text now says that a later rest run may go on.

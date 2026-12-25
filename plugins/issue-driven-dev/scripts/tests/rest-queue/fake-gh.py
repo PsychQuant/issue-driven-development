@@ -17,7 +17,8 @@ Files read (all optional unless the call needs them):
   prs-open.json        the open pull requests, as `gh pr list --json` gives them, over REST too (default: none); prs-merged.json likewise
   prs-open.fail        when present, reading the open pull requests over REST fails
                        Over GraphQL (#940) each entry of prs-open.json also takes baseRefName (default main), isDraft,
-                       isCrossRepository, author ({"login"}, default the login below) and mergeable (default MERGEABLE)
+                       isCrossRepository, author ({"login"}, default the login below), mergeable (default MERGEABLE),
+                       title (default "work") and updatedAt (default createdAt)
   prs-graphql.fail     when present, reading the open pull requests over GraphQL fails; prs-graphql.json: that answer, as it is
   pr-page-size         pull requests per GraphQL page (default 50); pr-fail-page: 1-based page whose request exits 1
   mergeable-<n>        what REST says of `mergeable` of pull request n: true, false or null (default null)
@@ -83,7 +84,8 @@ if argv[:2] == ["api", "graphql"]:
             "nodes": [{"number": p["number"], "body": p.get("body") or "", "isDraft": p.get("isDraft", False),
                        "baseRefName": p.get("baseRefName", "main"), "headRefName": p.get("headRefName") or "",
                        "headRefOid": p.get("headRefOid") or "", "isCrossRepository": p.get("isCrossRepository", False),
-                       "mergeable": p.get("mergeable", "MERGEABLE"), "createdAt": p.get("createdAt"), "author": p.get("author", {"login": login})}
+                       "mergeable": p.get("mergeable", "MERGEABLE"), "createdAt": p.get("createdAt"),
+                       "title": p.get("title", "work"), "updatedAt": p.get("updatedAt", p.get("createdAt")), "author": p.get("author", {"login": login})}
                       for p in prs[start:start + size]]}}}}))
         sys.exit(0)
     if "mergeQueue(" in query:

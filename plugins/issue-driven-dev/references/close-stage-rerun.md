@@ -24,6 +24,8 @@
 
 人只要說「#N 的 close stage 再跑一次」。run 自己不重跑失敗的檢查：偶發失敗的測試重跑幾次總會過，那樣通過的不是證據。沒有次數上限，每一次都要人說；人說的那一次若只是等到時限而停（`anytime`），再跑不必重問，下一次失敗才用掉。`Next:` 寫成問題，例如「本機 CI 在這個 commit 上失敗了 1 次，要再跑一次嗎？」。
 
+rest run 接手的 open PR（#940）沒有人點名，所以更嚴：`next` 交出之前、close stage 開始時與合併前都看有沒有紀錄說這個 commit 沒過 CI，有就停，`--retry yes` 也不放行。紀錄是封閉列舉：run-state 的 `ci_failures`、結果檔的 `ci_failed_commit`（沒過 CI 的那個 commit；之後的呼叫停在別的原因時也留著）、閘門存下的 `idd-ci-gate-<sha>.json`，以及 issue 上最新一則受信任、寫著這個 commit 的 `## Local CI:` 留言。要再試就由人指名 `/idd-all #N`。
+
 結果帶 `ci_attempt`（這是同一個 commit 的第幾次）與 `ci_earlier_failures`（先前每一次的結果與時間）。Phase 6 的回報寫出第幾次；`ci_earlier_failures` 不是空的時，呼叫 `/idd-close` 的指示多一句，請它在 `### Verification` 列出每一次的結果。
 
 之後照 5c.2 到 5c.4 與 Phase 6 走完。

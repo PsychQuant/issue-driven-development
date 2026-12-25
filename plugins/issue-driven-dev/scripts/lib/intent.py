@@ -427,13 +427,15 @@ def check_intent(repo, n, st, comments, issue):
     return unanswered
 
 
-def check_pr_people(repo, pr, me):
+def check_pr_people(repo, pr, me, bots_ask=False):
     """The PR is this account's, not a draft, and nobody else touched it (r4 #15, #22; r5 #2, #16, #33).
 
     The run itself never comments on, reviews, labels or edits its PR (verify
     runs in branch mode and posts on the issue), so any comment or review
     there — an objection, CHANGES_REQUESTED, a PR-mode verify report — or a
-    label, title or body change by another account came from a person.
+    label, title or body change by another account came from a person. Bots are
+    exempt; with `bots_ask` (a pull request the run did not open, #940) a review
+    of a bot that asks for changes, and was not dismissed, counts.
     """
     owner, name = repo.split("/", 1)
     actor = "createdAt actor{login __typename}"
@@ -469,6 +471,9 @@ def check_pr_people(repo, pr, me):
                     raise Stop(f"{who.get('login') or 'an unknown account'} edited PR #{pr}'s description — "
                                "a person is involved; they merge this one")
                 continue
+            if bots_ask and kind == "reviews" and node.get("state") == "CHANGES_REQUESTED":
+                raise Stop(f"PR #{pr} has a review by {who.get('login') or 'an unknown account'} that asks for changes — "
+                           "a person reviews and merges this one")
             if who.get("__typename") == "Bot" or (kind == "timelineItems" and who.get("login") == me):
                 continue
             who_name = who.get("login") or "an unknown account"

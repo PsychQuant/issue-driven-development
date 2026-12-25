@@ -302,7 +302,8 @@ def prs_ok(prs):
     """What a run stores about the open pull requests it looks at before the issues (#940). None: a run that began before
     rest mode did that; it goes on with the issues. No new version of the state, so that such a run is still read."""
     return prs is None or (isinstance(prs["done"], bool) and isinstance(prs["left"], list) and all(
-        isinstance(p["number"], int) and not isinstance(p["number"], bool) and isinstance(p["reason"], str) for p in prs["left"]))
+        isinstance(p["number"], int) and not isinstance(p["number"], bool) and isinstance(p["reason"], str)
+        and isinstance(p.get("updated", ""), str) and isinstance(p.get("head", ""), str) for p in prs["left"]))
 
 
 def usable(st, root):

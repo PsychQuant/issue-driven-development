@@ -12,11 +12,14 @@ Nobody named this pull request, so every doubt leaves it for a person. What cann
 of the text of the issue and of the pull request, and a comment of this account in the form of one the skills write.
 """
 
+import os
 import re
+import unicodedata
 
 import commentauthor
 import diagnosis
 import intent
+import reststate
 from ghread import Stop, Unread, gh_json, gh_paginated, in_window, operator_login, ts
 
 # ── what its text says ─────────────────────────────────────────────────────
@@ -35,6 +38,12 @@ LEFT_TO_A_PERSON = (
 GOES_ON = ("/idd-all merges this pr next if ci and the close-stage guardrails pass",
            "a later /idd-all rest run may fix them on this branch and merge it")
 
+# The words by which its title does (closed list; letter case, wide punctuation and the form of the apostrophe do not count).
+# WIP, DNM, "do not merge" and "don't merge" count anywhere in it; Draft and Hold are ordinary words too, so they count only
+# as a tag: in brackets, or at the beginning with a colon after them (or as the whole title).
+TITLE_WAITS_RE = re.compile(r"(?<![a-z0-9])(?:wip|dnm|do not merge|don't merge)(?![a-z0-9])"
+                            r"|[\[(\u3010] ?(?:draft|hold) ?[\])\u3011]|^(?:draft|hold) ?(?::|$)")
+
 
 def flat(text):
     return " ".join(text.split()).casefold()
@@ -50,6 +59,13 @@ def waits(body):
         said = flat(line).lstrip("->*_#[]x ")
         if said.startswith("verify gate") and not any(words in said for words in GOES_ON):
             return "its text has a line about the verify gate that does not say whether a person is waited for"
+    return ""
+
+
+def title_waits(title):
+    """'' when the title of a pull request does not leave it to a person; otherwise why it does."""
+    if TITLE_WAITS_RE.search(flat(unicodedata.normalize("NFKC", title or "")).replace("\u2019", "'")):
+        return "its title says that it is not to be merged yet (WIP, Draft, Hold, DNM, do not merge)"
     return ""
 
 
@@ -76,7 +92,7 @@ def read(repo, number):
 
 def check_open(view, branch, default, me):
     """It is still open, from `branch` of this repository into `default`, by this account, not a draft; nobody was asked for a
-    review, nobody else is assigned, it has no label (whoever put it there), and its text does not wait for a person."""
+    review, nobody else is assigned, it has no label (whoever put it there), and neither its title nor its text waits for a person."""
     pr = f"PR #{view['number']}"
     if view["state"] != "open":
         raise Stop(f"{pr} is not open any more: someone closed or merged it — a closed pull request is not opened again")
@@ -98,7 +114,7 @@ def check_open(view, branch, default, me):
         raise Stop(f"{pr} is assigned to {', '.join(others)}")
     if view["labels"]:
         raise Stop(f"{pr} has a label ({', '.join(x['name'] for x in view['labels'])}): a rest run merges none that has one")
-    why = waits(view["body"])
+    why = title_waits(view["title"]) or waits(view["body"])
     if why:
         raise Stop(f"{pr}: {why}")
 
@@ -151,6 +167,12 @@ def on_request(body):
     return (body or "").lstrip("\ufeff \t\r\n").startswith("<!-- idd:comment type=") or opening_line(body).startswith("## Diagnosis")
 
 
+def check_people(repo, number, me):
+    """Nobody touched the pull request (intent.check_pr_people), and no bot asked for changes in a review of it: what else a
+    bot does there says nothing about whether a person is needed."""
+    intent.check_pr_people(repo, number, me, bots_ask=True)
+
+
 def window(comments, opened):
     """(since, id) — from when on what is said about the issue counts as new to the pull request opened at `opened` (seconds):
     its newest trusted Diagnosis when that is older than the pull request (`id` is that comment), else the pull request."""
@@ -179,3 +201,48 @@ def check_talk(repo, number, me, opened, since, known, comments, meta):
         if new(since) and not pipeline_wrote(c.get("body")) and (new(opened) or not on_request(c.get("body"))):
             raise Stop(f"this account commented on the issue (or edited a comment) {when}, and not in a form the skills write: "
                        "a person may have")
+
+
+# ── did its CI fail ────────────────────────────────────────────────────────
+
+CI_RECORD = "## Local CI:"   # how the record of the CI gate begins (idd-ci-gate.sh write_record); it names the commit in full
+
+
+def check_ci(number, n, sha, comments, places, result=None):
+    """No record says that `sha`, the head of the pull request, failed its CI: a commit that did is run again only when a
+    person asks for it (#517), and the run of a pull request nobody named has no such word. The records (closed list):
+
+      in each state folder of `places`: the failures in the run state of issue n; its result, when it names this commit
+      as one that failed, or names none and says that only a person may ask for another try (`rerun`); what the CI gate
+      stored for this commit
+      `result`, a result of the close stage that is not in its file any more
+      the newest trusted comment on the issue that is the CI gate's record and names this commit, when it is no pass
+
+    One that is there and cannot be read holds it back too."""
+    def failed(what):
+        raise Stop(f"commit {sha[:7]}, the head of PR #{number}, failed CI before ({what}): it is run again only when a person asks for it")
+
+    # a result written before it named the commit (ci_failed_commit) is taken for one about this commit
+    asks = lambda r: isinstance(r, dict) and r.get("ci_failed_commit", sha if r.get("rerun") == "person" else None) == sha
+    for place in places:
+        for name in (f"idd-all-run-{n}.json", f"idd-all-result-{n}.json", f"idd-ci-gate-{sha}.json"):
+            kind, data = reststate.read(os.path.join(place, name))
+            if kind == "none":
+                continue
+            if kind != "ok" or not isinstance(data, dict) or not isinstance(data.get("ci_failures") or [], list):
+                raise Stop(f"{name} in {place} cannot be read, so it is not known whether the head of PR #{number} failed CI before")
+            for one in data.get("ci_failures") or []:
+                if isinstance(one, dict) and one.get("sha") == sha:
+                    failed(f"{one.get('result')}, {one.get('at')}, as an earlier run recorded")
+            if name.startswith("idd-ci-gate-") and data.get("result") != "pass":
+                failed(f"{data.get('result')}, as the CI gate stored")
+            if asks(data):
+                failed("as the result of an earlier run says")
+    if asks(result):
+        failed("as the result of an earlier close stage says")
+    rule, newest = commentauthor.Rule(operator_login), None
+    for c in comments:
+        if opening_line(c.get("body")).startswith(CI_RECORD) and sha in c["body"] and rule.counts(c):
+            newest = opening_line(c["body"])[len(CI_RECORD):].strip()
+    if newest not in (None, "pass"):
+        failed(f"{' '.join(newest.split())[:40]}, as its record on the issue says")

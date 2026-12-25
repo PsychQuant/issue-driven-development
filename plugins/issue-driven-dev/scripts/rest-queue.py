@@ -1172,7 +1172,7 @@ def existing_work(where, repo, n):
 # and the branch of the pull request: the skill goes on from there at the verify step, and the one close stage merges it,
 # with every guardrail of any other issue. What is decided here is only which pull requests that is worth doing for.
 
-PR_FIELDS = ("number", "body", "isDraft", "baseRefName", "headRefName", "headRefOid", "isCrossRepository", "mergeable", "createdAt")
+PR_FIELDS = ("number", "title", "body", "isDraft", "baseRefName", "headRefName", "headRefOid", "isCrossRepository", "mergeable", "createdAt", "updatedAt")
 PR_QUERY = ("query($o:String!,$r:String!,$c:String){repository(owner:$o,name:$r){"
             "pullRequests(states:OPEN,first:%d,after:$c,orderBy:{field:CREATED_AT,direction:ASC}){"
             "pageInfo{hasNextPage endCursor} nodes{%s author{login}}}}}" % (PAGE, " ".join(PR_FIELDS)))
@@ -1210,7 +1210,7 @@ def sorted_out(st, prs, lst, me):
         n = declared[0] if len(declared) == 1 else None
         author = (p["author"] or {}).get("login")
         head, base = one_line(p["headRefName"], 80), one_line(p["baseRefName"], 80)
-        waits = openpr.waits(p["body"])
+        waits = openpr.title_waits(p["title"]) or openpr.waits(p["body"])
         cls = classes.get(n)
         out.append((p, n, next((why for holds, why in (
             (st["path"] != "PR", "this run is on the direct-commit path, which takes no pull request over"),
@@ -1271,6 +1271,18 @@ def worked_on_here(cwd, top, where, n, p):
     return ""
 
 
+def state_dirs(cwd):
+    """The state folder of every working tree of the repository at `cwd`: an /idd-all run that named its issue may have run
+    in any of them. One whose folder is behind a symbolic link holds no record: the helpers write through none."""
+    trees = git(cwd, ["worktree", "list", "--porcelain"], "could not list the working trees", f"check that git can read this working tree, {AGAIN}")
+    found = [state_dir(cwd)]
+    for line in trees.splitlines():
+        if line.startswith("worktree "):
+            with contextlib.suppress(Stop):
+                found.append(state_dir(line[len("worktree "):]))
+    return list(dict.fromkeys(found))
+
+
 _CLOSE_STAGE = []
 
 
@@ -1308,12 +1320,13 @@ def held_back(cwd, top, repo, where, p, n, me, default):
     (lib/intent.py, lib/openpr.py, close-stage.py), asked before a verify is spent on a pull request that it would refuse."""
     number, opened = p["number"], ts(p["createdAt"])
     try:
-        intent.check_pr_people(repo, number, me)
+        openpr.check_people(repo, number, me)
         view = openpr.read(repo, number)
         openpr.check_open(view, p["headRefName"], default, me)
         comments, meta = issue_comments(repo, n), intent.issue_meta(repo, n)
         since, known = openpr.window(comments, opened)
         openpr.check_talk(repo, number, me, opened, since, known, comments, meta)
+        openpr.check_ci(number, n, p["headRefOid"], comments, state_dirs(cwd))
         intent.check_issue_authors(repo, meta)
         intent.check_intent(repo, n, {}, comments, issue_view(repo, n))
         intent.check_premise(comments)
@@ -1365,15 +1378,25 @@ def other_work(where, repo, n, p):
     return "" if verdict == "resume" else f"the existing-work check does not find it for #{n}"
 
 
+def left_before(st, p):
+    """Why this run left the pull request for a person already; '' when it did not, or when the pull request has another head
+    commit or was updated since (as the list says that is read anyway): it is judged once more then."""
+    return next((x["reason"] for x in st["prs"]["left"] if x["number"] == p["number"]
+                 and x.get("updated") == p["updatedAt"] and x.get("head") == p["headRefOid"]), "")
+
+
 def next_pr(cwd, top, repo, st, lst):
-    """(pull request, its issue, what the attempt keeps of it) for the first open pull request this run takes over now;
-    (None, None, left) when there is none: `left` holds every other open pull request with the reason a person is needed."""
-    prs, left, where = read_prs(repo), [], None
+    """(pull request, its issue, what the attempt keeps of it) for the first open pull request this run takes over now, or
+    None when there is none. Every pull request before it that a person is needed for is written into the state with the
+    reason as soon as that is known, and no later call judges it again (left_before)."""
+    prs, where = read_prs(repo), None
     me = session_login() if prs else ""
     attempted = {x["issue"] for x in st["attempts"]}
     done = {x.get("pr") for x in st["attempts"]}
+    there = {p["number"] for p in prs} - done   # one that is not open any more is nothing to list
+    st["prs"]["left"] = [x for x in st["prs"]["left"] if x["number"] in there]
     for p, n, why in sorted_out(st, prs, lst, me):
-        if p["number"] in done:   # this run had it already: the report says what became of it
+        if p["number"] in done or left_before(st, p):   # this run had it already: the report says what became of it
             continue
         if not why and n in attempted:
             why = f"this run attempted #{n} already, for another pull request"
@@ -1382,8 +1405,11 @@ def next_pr(cwd, top, repo, st, lst):
             why, kept = held_back(cwd, top, repo, where, p, n, me, st["default"])
         if not why:
             return p, n, kept
-        left.append({"number": p["number"], "reason": one_line(why, REASON_MAX)})
-    return None, None, left
+        one = {"number": p["number"], "reason": one_line(why, REASON_MAX), "updated": p["updatedAt"], "head": p["headRefOid"]}
+        st["prs"]["left"] = sorted([x for x in st["prs"]["left"] if x["number"] != one["number"]] + [one], key=lambda x: x["number"])
+        save_state(cwd, st)
+        print(f"→ PR #{one['number']} is left for a person: {one['reason']}", file=sys.stderr)
+    return None
 
 
 def pr_lines(st, repo, lst):
@@ -1394,7 +1420,7 @@ def pr_lines(st, repo, lst):
     if st["prs"]["done"]:
         return ["open pull requests: this run has looked at them already; it goes on with the issues"]
     prs, done = read_prs(repo), {x.get("pr") for x in st["attempts"]}   # those the run had already are in the report
-    rows = [row for row in sorted_out(st, prs, lst, session_login() if prs else "") if row[0]["number"] not in done]
+    rows = [(p, n, left_before(st, p) or why) for p, n, why in sorted_out(st, prs, lst, session_login() if prs else "") if p["number"] not in done]
     take = [f"PR #{p['number']} (#{n})" for p, n, why in rows if not why]
     return [f"open pull requests not handled yet ({len(rows)}), handled before any other issue is handed out",
             f"  to take over, each unless a check at its turn finds a reason not to ({len(take)}): {', '.join(take) or '-'}"
@@ -1790,14 +1816,13 @@ def cmd_next(argv):
                      **(where_it_stood(flight, st["default"]) if path == "direct-commit" else {})})
     lst = listing(repo)
     while st.get("prs") and not st["prs"]["done"]:   # the open pull requests first (#940); a list that cannot be read ends the command
-        p, n, found = next_pr(cwd, top, repo, st, lst)
-        if p is None:
-            st["prs"] = {"done": True, "left": found}
+        found = next_pr(cwd, top, repo, st, lst)
+        if found is None:
+            st["prs"]["done"] = True
             save_state(cwd, st)
-            for one in found:
-                print(f"→ PR #{one['number']} is left for a person: {one['reason']}", file=sys.stderr)
             break
-        flight = hand_out(cwd, top, st, n, pr=p["number"], branch=p["headRefName"], **found)
+        p, n, kept = found
+        flight = hand_out(cwd, top, st, n, pr=p["number"], branch=p["headRefName"], **kept)
         if flight:
             test_sleep("AFTER_MAKE")
             print(f"→ next: PR #{p['number']} of #{n} in {one_line(flight['dir'], 200)}", file=sys.stderr)
@@ -2097,10 +2122,10 @@ def cmd_report(argv):
             if x["outcome"] == "closed" and x["issue"] in open_now:
                 out.append("    open again")
             out += about(st, x) + rows_of(x["issue"])
-        if st["prs"]["done"]:
+        if st["prs"]["done"] or st["prs"]["left"]:
             out.append(f"pull requests left for a person ({len(st['prs']['left'])}):" + ("" if st["prs"]["left"] else " -"))
             out += [f"  PR #{p['number']} — {one_line(p['reason'], REASON_MAX)}" for p in st["prs"]["left"]]
-        else:
+        if not st["prs"]["done"]:
             out.append("the run ended before it had looked at every open pull request; no other issue was begun")
     out.append(f"closed ({len(closed)}):" + ("" if closed else " -"))
     for x in closed:   # each entry on a line of its own, the issue named once; the lines below belong to it

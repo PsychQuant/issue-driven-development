@@ -7,6 +7,7 @@
 - [x] 1.5 Example「a merged pull request, one left and one issue」：總報告把 PR 與 issue 分開列；驗證：同 1.1 的 block
 - [x] 1.6 Example「what a person did before the push」與「what a person did before the merge」：不重開 PR、不重建 branch，合併前再查一次；驗證：`rest-queue` suite 的 block `the-pull-requests-changed-by-a-person-meanwhile`，`close-stage` suite 的 `took-…` 情境
 - [x] 1.7 Example「a list that was cut and one that could not be read」：`--pr-limit` 與 `limits`；驗證：`check-existing-work` suite
+- [x] 1.8 Example「three calls of next」：留給人的 PR 不重複判斷，除非清單說它變了；驗證：同 1.1 的 block
 
 ## 2. skill
 

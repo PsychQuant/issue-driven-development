@@ -18,6 +18,8 @@
 - Phase 5 在等人看的 PR 正文裡一律寫出那一行記號，rest 靠它認出來；已經開著的 PR，正文保留，只換 rest 自己寫的那一段。
 - 沒有人點名這個 PR，所以有疑問就留給人：正文說由人決定（新舊字句的封閉清單）、有 label、有被請求的 reviewer、有別的帳號的 commit、PR 開了之後有人在 issue 上說過或改過什麼、現在就看得到合併會被擋下，都不接手。合併前用同一組函式（`scripts/lib/openpr.py`）再查一次。
 - run 進行中有人關掉 PR 或刪掉 branch 時停下，不重開、不重建。
+- head commit 已經有 CI 失敗的紀錄時不接手，也不再跑一次（#517）：看本機的紀錄與 issue 上最新的 `## Local CI:` 留言。
+- 留給人的 PR 一判斷完就寫進狀態，之後的 `next` 不再讀它，除非清單說它更新過或換了 head commit。
 - `check-existing-work.sh` 加 `--pr-limit` 與 `limits`：超過 100 個 PR 的 repo 也查得完，並分得出上限與讀取失敗。
 - 狀態檔的版本不變：沒有這一段的舊 run 照原來的方式跑完。
 
@@ -39,4 +41,4 @@
 - Affected specs: `idd-all-rest`, `idd-existing-work-lookup`
 - Affected code:
   - New: plugins/issue-driven-dev/scripts/lib/openpr.py
-  - Modified: plugins/issue-driven-dev/scripts/rest-queue.py, plugins/issue-driven-dev/scripts/close-stage.py, plugins/issue-driven-dev/scripts/check-existing-work.sh, plugins/issue-driven-dev/references/pr-issue-matching.md, plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh, plugins/issue-driven-dev/scripts/tests/close-stage/fake-gh.py, plugins/issue-driven-dev/scripts/tests/check-existing-work/test.sh, plugins/issue-driven-dev/scripts/lib/reststate.py, plugins/issue-driven-dev/scripts/lib/ghread.py, plugins/issue-driven-dev/scripts/lib/intent.py, plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh, plugins/issue-driven-dev/scripts/tests/rest-queue/lib.sh, plugins/issue-driven-dev/scripts/tests/rest-queue/fake-gh.py, plugins/issue-driven-dev/skills/idd-all/SKILL.md, plugins/issue-driven-dev/references/parallel-orchestration.md, plugins/issue-driven-dev/references/usecase-routing.md, docs/commands.md, docs/workflows.md, plugins/issue-driven-dev/CHANGELOG.md
+  - Modified: plugins/issue-driven-dev/scripts/rest-queue.py, plugins/issue-driven-dev/scripts/close-stage.py, plugins/issue-driven-dev/scripts/check-existing-work.sh, plugins/issue-driven-dev/references/pr-issue-matching.md, plugins/issue-driven-dev/references/close-stage-rerun.md, plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh, plugins/issue-driven-dev/scripts/tests/close-stage/fake-gh.py, plugins/issue-driven-dev/scripts/tests/check-existing-work/test.sh, plugins/issue-driven-dev/scripts/lib/reststate.py, plugins/issue-driven-dev/scripts/lib/ghread.py, plugins/issue-driven-dev/scripts/lib/intent.py, plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh, plugins/issue-driven-dev/scripts/tests/rest-queue/lib.sh, plugins/issue-driven-dev/scripts/tests/rest-queue/fake-gh.py, plugins/issue-driven-dev/skills/idd-all/SKILL.md, plugins/issue-driven-dev/references/parallel-orchestration.md, plugins/issue-driven-dev/references/usecase-routing.md, docs/commands.md, docs/workflows.md, plugins/issue-driven-dev/CHANGELOG.md

@@ -994,14 +994,14 @@ def cmd_push(argv):
 
 def still_there(cwd, repo, flight, branch, default):
     """For an issue handed out for its open pull request (#940): (that pull request, the options of the push), or Stop. The
-    push may only go on with what was handed out. So the pull request has to be there as it was (openpr.check_open): one
-    that a person closed is not opened anew. The branch has to be on origin, at a commit this branch contains: one that a
-    person deleted is not made again. The lease has git hold the second against the very push: origin takes it only while
-    the branch is at that commit. Nothing is overwritten by it, since that commit is part of what is pushed."""
+    push may only go on with what was handed out. So the pull request has to be there as it was, and nobody may have objected
+    to it since (as_handed_out): one that a person closed is not opened anew. The branch has to be on origin, at a commit
+    this branch contains: one that a person deleted is not made again. The lease has git hold the second against the very
+    push: origin takes it only while the branch is at that commit. Nothing is overwritten by it, since that commit is part
+    of what is pushed."""
     if branch != flight["branch"]:
         raise Stop(f"#{flight['issue']} was handed out for PR #{flight['pr']} from {flight['branch']}, not from {branch}")
-    view = openpr.read(repo, flight["pr"])
-    openpr.check_open(view, branch, default, session_login())
+    view = as_handed_out(repo, flight["issue"], flight, default, session_login())
     ref = f"refs/heads/{branch}"
     tip = next((line.split("\t")[0] for line in git(cwd, "ls-remote", "origin", ref).splitlines() if line.endswith("\t" + ref)), "")
     if not SHA_RE.match(tip):
@@ -1009,6 +1009,17 @@ def still_there(cwd, repo, flight, branch, default):
     if run_cmd([GIT, "-C", cwd, "merge-base", "--is-ancestor", tip, ref])[0] != 0:
         raise Stop(f"{branch} on origin has commits that this directory does not have ({tip[:7]}): someone else pushed to PR #{flight['pr']}")
     return view, [f"--force-with-lease={ref}:{tip}"]
+
+
+def as_handed_out(repo, n, took, default, me, comments=None):
+    """The pull request that issue n was handed out for (#940), or Stop: it is open and as next looked at it, and since it was
+    opened (or since the Diagnosis before that) nobody touched it or said something on it or on the issue (lib/openpr.py)."""
+    view = openpr.read(repo, took["pr"])
+    openpr.check_open(view, took["branch"], default, me)
+    openpr.check_people(repo, took["pr"], me)
+    openpr.check_talk(repo, took["pr"], me, parse_iso(took["opened"]), parse_iso(took["since"]), took["diagnosis"],
+                      issue_comments(repo, n) if comments is None else comments, issue_meta(repo, n))
+    return view
 
 
 def refreshed(repo, url, body_file):
@@ -2042,6 +2053,7 @@ def ci_step(cwd, n, st, sha, retry, partial, check):
         if exc.pending:
             partial["remote_ci_pending"] = exc.pending
         if exc.result:
+            partial["ci_failed_commit"] = sha
             note_run(cwd, n, st, ci_failures=lambda cur: list(cur.get("ci_failures") or [])
                      + [{"sha": sha, "result": exc.result, "at": iso(now())}])
         raise
@@ -2383,7 +2395,7 @@ def taken_over(st, cwd, n):
     return flight if flight.get("pr") else None
 
 
-def check_taken_over(st, cwd, repo, n, took, base, sha, comments=None):
+def check_taken_over(st, cwd, repo, n, took, base, sha, comments):
     """The rules by which next handed the open pull request out (lib/openpr.py), asked again when the stage begins and right
     before the merge: it was opened before this run, so what a person did to it or said since counts from then on, not
     from the start of the run."""
@@ -2391,14 +2403,23 @@ def check_taken_over(st, cwd, repo, n, took, base, sha, comments=None):
     if asked.get("status") == "ask":
         raise Stop(f"PR #{took['pr']} was open before this run, and pr-check asks a person: {asked.get('reason')}")
     me, default = session_login(), st["default"]
-    view = openpr.read(repo, took["pr"])
-    openpr.check_open(view, took["branch"], default, me)
+    view = as_handed_out(repo, n, took, default, me, comments)
     why = pr_check(cwd, default, view["title"], view["body"] or "")
     if why:
         raise Stop(f"PR #{took['pr']} was open before this run, and a person is asked first: {why}")
     openpr.check_accounts(repo, took["pr"], git(cwd, "rev-list", f"{base}..{sha}").split(), me)
-    openpr.check_talk(repo, took["pr"], me, parse_iso(took["opened"]), parse_iso(took["since"]), took["diagnosis"],
-                      issue_comments(repo, n) if comments is None else comments, issue_meta(repo, n))
+
+
+def check_no_ci_failure(st, cwd, n, took, sha, comments, earlier, partial):
+    """Guardrail 2 for a pull request that was open before the run: a head commit that failed it before is not run again
+    (openpr.check_ci, #517). `earlier`: the result an earlier close stage of this run left, which this call removed."""
+    try:
+        openpr.check_ci(took["pr"], n, sha, comments, [state_dir(cwd), state_dir(st["rest_root"])], earlier)
+    except Unread:   # a read of GitHub that failed says nothing about the commit
+        raise
+    except Stop as why:
+        partial.update(rerun="person", ci_failed_commit=sha)
+        raise Stop(f"guardrail 2 (CI) — {why}")
 
 
 def refused_before(cwd, repo, default, sha, n, title, body):
@@ -2434,7 +2455,7 @@ def refused_before(cwd, repo, default, sha, n, title, body):
     return ""
 
 
-def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False, accept=None, reaccept=None):
+def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False, accept=None, reaccept=None, earlier=None):
     default = st["default"]
     prs = gh_json(["pr", "list", "--repo", repo, "--head", st["branch"], "--state", "open",
                    "--json", "number,headRefName,baseRefName,headRefOid,title,url,isCrossRepository"], "the open PRs")
@@ -2456,7 +2477,9 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False, a
     base = pr_base(cwd, repo, default, sha)
     since = parse_iso(st["created_at"])
     if took:
-        check_taken_over(st, cwd, repo, n, took, base, sha)
+        comments = issue_comments(repo, n)
+        check_taken_over(st, cwd, repo, n, took, base, sha, comments)
+        check_no_ci_failure(st, cwd, n, took, sha, comments, earlier, partial)
 
     rc, gate = judge_report(repo, n, sha, base, since)
     merge_gate(st, rc, gate, sha, accept)
@@ -2507,6 +2530,7 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False, a
         check_premise(comments)
     if took:
         check_taken_over(st, cwd, repo, n, took, base, sha, comments)
+        check_no_ci_failure(st, cwd, n, took, sha, comments, None, partial)
     check_pr_people(repo, pr["number"], me)
     remote = {}
     if local == "pass":
@@ -2781,7 +2805,7 @@ def run_locked(a, timeout, grace):
     token = a.get("--rest-token")
     lock_root = lock_root_of(cwd, int(n))   # a rest run: every write under its lock
     held = rest_lock(lock_root) if lock_root else contextlib.nullcontext()
-    earlier = None
+    earlier = found_here = None
     try:
         with held:
             why = displaced_in(cwd, int(n), token)
@@ -2792,6 +2816,7 @@ def run_locked(a, timeout, grace):
                 # happened (settled by GitHub, of any run of the issue), or anything else (removed when the one rule of
                 # removal allows it: a result that may record a merge is never removed unsettled).
                 was = result_kind(cwd, n)
+                found_here = was[1]
                 earlier = earlier_push(cwd, n, rec, was[1]) or earlier_merge(cwd, n, repo, (rec or {}).get("run_id"))
                 if earlier is None or earlier[0] == "settled":
                     changed = False
@@ -2843,7 +2868,8 @@ def run_locked(a, timeout, grace):
         print(json.dumps({"status": "merge-unconfirmed", "reason": result,
                           "interaction": (rec or {}).get("interaction", "unknown")}, ensure_ascii=False))
         return 3
-    st, partial = {}, {}
+    # the failed commit an earlier call named stays in every result after it, whatever this call stops on (#940)
+    st, partial = {}, {k: v for k, v in (found_here if isinstance(found_here, dict) else {}).items() if k == "ci_failed_commit"}
     try:
         st = load_state(cwd, repo, n)
         partial["run_id"] = st.get("run_id")   # in the result written before the merge call, so that a run started again finds it
@@ -2893,7 +2919,7 @@ def run_locked(a, timeout, grace):
         accept = accept_request(cwd, n, st, a, comments) if "--accept-report" in a else None
         if st.get("path") == "PR":
             result = run_pr(st, cwd, repo, n, timeout, grace, partial, guard, retry="--retry" in a, accept=accept,
-                            reaccept=lambda now_comments: accept_request(cwd, n, st, a, now_comments))
+                            reaccept=lambda now_comments: accept_request(cwd, n, st, a, now_comments), earlier=found_here)
         elif st.get("path") == "direct-commit":
             result = run_direct(st, cwd, repo, n, partial, guard, retry="--retry" in a)
         else:
