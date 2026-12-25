@@ -2583,7 +2583,7 @@ tests:
 When `scripts/spec-preflight-early.sh` stops on `linked-worktree` (exit 3), it SHALL print, after its `→ Spec preflight:` line, lines that begin with `→` and say:
 
 1. the command that makes a standalone clone, ready to run: `python3 <path of idd-clone.py> create <N> --repo-root <the worktree>`, every path quoted for the shell where it needs it. `<N>` is the lowest of the issue numbers it was given, because one clone serves the whole call;
-2. where that clone goes, and how to put it elsewhere: `--dir`, with a place inside the worktree as the example, and that such a clone goes with the worktree;
+2. where that clone goes, and how to put it elsewhere: `--dir`, with a place inside the worktree as the example, and that such a clone goes with the worktree. When the issue has a clone already, the line SHALL name it and say that the command prints that one again; when its recorded clone is not there now, it SHALL say so. No other place is offered then;
 3. how to run again: the same command, with the flags that were used and `--cwd <the folder the command prints>`.
 
 Without an issue number (a run from scratch) the command SHALL carry `<N>` and a line before it SHALL say to file the issue first. Where no main working tree can be found, one line SHALL say so, and no command SHALL be printed.
@@ -2602,6 +2602,8 @@ The helper SHALL NOT make the clone, and neither SHALL an unattended run of `idd
 | started in | issues | mode | lines after the first | the command names |
 | --- | --- | --- | --- | --- |
 | a linked worktree | 12 and 5 | unattended or attended | 3 | 5 |
+| a linked worktree, and #5 has a clone | 5 | unattended | 3, the second names that clone | 5 |
+| a linked worktree, and the recorded clone of #5 is not there now | 5 | unattended | 3, the second says so | 5 |
 | a linked worktree | none | unattended | 4, the first says to file the issue | `<N>` |
 | a linked worktree of a bare repository | 5 | unattended | 1 | no command |
 | a linked worktree | none | rest mode, before its queue | 0, it goes on | no command |

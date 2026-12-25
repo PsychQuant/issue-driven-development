@@ -109,13 +109,13 @@ assert_eq "list: a number that could not be read is never shown as 0" "" "$(prin
 
 # #880: a clone that `create --dir` put elsewhere is listed too, once
 AWAY="$(python3 "$PLUGIN/scripts/idd-clone.py" create 21 --repo-root "$M" --dir "$OUTSIDE/clone at 21" 2>/dev/null | tail -1)"
-NEAR="$(python3 "$PLUGIN/scripts/idd-clone.py" create 22 --repo-root "$M" --dir "$M/.claude/worktrees/named" 2>/dev/null | tail -1)"
+NEAR="$(python3 "$PLUGIN/scripts/idd-clone.py" create 22 --repo-root "$M" --dir "$W1/.claude/worktrees/clone-22" 2>/dev/null | tail -1)"
 run list --repo-root "$M"
 assert_eq "list: a clone at a given place outside" "clone" "$(col "$AWAY" 1)"
-assert_eq "list: a clone at a given place below .claude/worktrees is one line, of its kind" "clone 11" "$(col "$NEAR" 1) $(printf '%s\n' "$OUT" | grep -c .)"
+assert_eq "list: a clone in a linked worktree is one line, of its kind" "clone 11" "$(col "$NEAR" 1) $(printf '%s\n' "$OUT" | grep -c .)"
 mv "$M/.git/idd-clone-places" "$M/places"; printf '[broken' > "$M/.git/idd-clone-places"; run list --repo-root "$M"
 assert_exit "list: the record of the places cannot be read: exit 0" 0 "$RC"; assert_grep "list: …with a note" "note: the places given to idd-clone.py create --dir could not be read" "$ERR"
-mv "$M/places" "$M/.git/idd-clone-places"; rm -rf "$AWAY" "$NEAR"
+mv "$M/places" "$M/.git/idd-clone-places"; rm -rf "$AWAY" "$W1/.claude"
 
 # it only reads
 BEFORE="$(git -C "$M" for-each-ref | cksum; git -C "$M" worktree list --porcelain | cksum; ls -A "$M/.claude/worktrees" "$OUTSIDE" | cksum)"

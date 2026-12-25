@@ -9,7 +9,8 @@
 #
 # It asks the same `spec-change.py preflight` as idd-implement Step 0.6 and writes nothing. One line on stdout that
 # begins `→ Spec preflight:`. A stop on `linked-worktree` prints more lines after it (#880): the command that makes a
-# standalone clone, where the clone goes and how to put it somewhere else, and how to run again with --cwd. The clone is
+# standalone clone, where the clone goes and how to put it somewhere else (or where the clone the issue has already is),
+# and how to run again with --cwd. The clone is
 # not made here: it would be written into the main folder, and a run cannot see that it was told to leave that alone.
 #
 # Exit (closed list; only an answer that is certain to stop code work later stops here):
@@ -101,7 +102,7 @@ import os, shlex, subprocess, sys
 sys.dont_write_bytecode = True
 here, cwd, issues = sys.argv[1], os.path.abspath(sys.argv[2]), sorted(int(n) for n in sys.argv[3:])
 sys.path.insert(0, os.path.join(here, "lib"))
-import mainworktree
+import mainworktree, workdirs
 def git(where, *args):
     p = subprocess.run(["git", "-C", where, *args], capture_output=True, text=True, errors="surrogateescape")
     return p.returncode, p.stdout, p.stderr
@@ -120,9 +121,18 @@ if not issues:
     say("→ The clone is made for an issue number, and this run has none yet: file the issue first with /idd-issue, which can "
         "run here, and put its number in place of <N>.")
 say(f"→ Make a standalone clone: python3 {q(os.path.join(here, 'idd-clone.py'))} create {n} --repo-root {q(top)}")
-say(f"→ It goes to {main}/.claude/worktrees/clone-{n}. When the main folder is not to be written to, add --dir <a path where "
-    f"nothing is yet>; inside this worktree that can be: --dir {q(f'{top}/.claude/worktrees/clone-{n}')} (it goes when this "
-    "worktree is removed)")
+usual, known = f"{main}/.claude/worktrees/clone-{n}", None
+try:
+    known = workdirs.given_places(main).get(n)
+except workdirs.PlacesUnreadable:
+    pass   # create reads it again, and stops with the reason
+if known and not workdirs.own_git_dir(known):
+    say(f"→ #{n} had its clone at {known}, and it is not there now: the command makes none, and says what to do")
+elif known or workdirs.own_git_dir(usual):
+    say(f"→ #{n} has a clone already, at {known or usual}: the command makes none and prints that one again")
+else:
+    say(f"→ It goes to {usual}. When the main folder is not to be written to, add --dir <a path outside every git repository>, "
+        f"or inside this worktree: --dir {q(f'{top}/.claude/worktrees/clone-{n}')} (it goes when this worktree is removed)")
 say("→ Then run the same command again, with the flags you used" + ("" if issues else " and the number")
     + ", and add: --cwd <the folder that command prints on its last line>")
 PY

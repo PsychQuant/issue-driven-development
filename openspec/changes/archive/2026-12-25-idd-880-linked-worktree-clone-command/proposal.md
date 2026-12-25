@@ -13,13 +13,14 @@
 
 - 停在 `linked-worktree` 時，印出可以直接執行的 `create` 指令、clone 的位置與換位置的寫法、用 `--cwd` 重跑的寫法。
 - `create` 加 `--dir <位置>`。位置記在各 worktree 共用的 git 目錄，建立、清理、列出、接手都照它找。
-- `idd-worktree.sh cleanup` 留著裡面有這種 clone 的 worktree。
+- 位置只收兩種：所有 git repository 之外，或這個 repo 的 linked worktree 裡的 `.claude/worktrees/clone-<N>`。
+- `idd-worktree.sh cleanup` 與 `idd-clone.py cleanup` 直接看磁碟：資料夾裡有另一個可能有自己東西的 git repository 就留著。`idd-close` 先清 clone 再清 worktree。
 
 ## Non-Goals
 
 - 不自動建 clone。預設的位置在主資料夾裡，而 run 看不出自己是不是被規定不准動它。
 - 不改 `spec-change.py preflight` 的訊息，也不改 `idd-implement`、`idd-plan` 單獨執行時的停法。
-- 不改 `cleanup` 的六項條件。
+- 不放寬 `cleanup` 的六項條件；資料夾裡另有 git repository 時留著，是新加的一項。
 
 ## Success Criteria
 

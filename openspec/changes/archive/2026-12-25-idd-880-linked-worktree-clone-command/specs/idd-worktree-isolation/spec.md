@@ -37,7 +37,7 @@ The command SHALL only read: it SHALL NOT fetch, change a ref or remove a folder
 | `clone-7` made by `idd-clone.py`, with one stash | `clone` | `main` | — | `0+0` | `unpushed=0` | `stashes=1` |
 | `rest-9` with one commit that was not pushed | `rest` | `main` | — | `0+0` | `unpushed=1` | — |
 | a clone named `scratch` | `other-clone` | `main` | — | `0+0` | `unpushed=0` | — |
-| a clone that `create --dir` put outside the repository, or under another name below `.claude/worktrees` | `clone` | `main` | — | `0+0` | `unpushed=0` | — |
+| a clone that `create --dir` put outside the repository, or in a linked worktree | `clone` | `main` | — | `0+0` | `unpushed=0` | — |
 | the main folder; a plain folder under `.claude/worktrees` | not listed | | | | | |
 
 ##### Example: when the pull requests cannot be read

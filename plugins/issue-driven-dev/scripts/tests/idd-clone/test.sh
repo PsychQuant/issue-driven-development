@@ -414,15 +414,45 @@ run create 9 --repo-root "$M" --dir "$WORK/second$SEQ/c"
 assert_exit "another --dir while the issue has a clone: exit 4" 4 "$RC"
 assert_grep "…it says where the clone is" "already at $WD" "$ERR"
 assert_true "…and makes none" "[ ! -e '$WORK/second$SEQ' ]"
-rm -rf "$WD"; run create 9 --repo-root "$M"
-assert_eq "the clone is gone: create makes it at the usual place" "0 $M/.claude/worktrees/clone-9" "$RC $OUT"
+mv "$WD" "$WORK/taken$SEQ"
+for more in "" "$WD" "$WORK/second$SEQ/c"; do
+  run create 9 --repo-root "$M" ${more:+--dir "$more"}
+  assert_exit "the recorded clone is not there now, create ${more:+--dir }${more##*/}: exit 4" 4 "$RC"
+  assert_grep "…it names the place" "was put at $WD, and nothing is there now" "$ERR"
+  assert_true "…and makes none" "[ ! -e '$WD' ] && [ ! -e '$WORK/second$SEQ' ] && [ ! -e '$M/.claude/worktrees/clone-9' ]"
+done
+T9="$(cd "$WORK/taken$SEQ" && pwd -P)"; run create 9 --repo-root "$M" --dir "$WORK/taken$SEQ"
+assert_eq "it was moved by hand: --dir <where it is now> takes it back" "0 $T9" "$RC $OUT"
+assert_true "…with what was in it" "[ -f '$T9/mine.txt' ]"
+run in-clone --cwd "$T9" --issue 9; assert_eq "…in-clone knows it there" "0 $M" "$RC $OUT"
+run list --repo-root "$T9"; assert_eq "…list too, from inside it" "#9 $T9" "$(printf '%s\n' "$OUT" | cut -f1,2 | tr '\t' ' ')"
+run create 9 --repo-root "$M"; assert_eq "…and create without --dir" "0 $T9" "$RC $OUT"
+mkdir -p "$M/.claude/worktrees"; mv "$T9" "$M/.claude/worktrees/clone-9"; run create 9 --repo-root "$M"
+assert_eq "moved to the usual place: create finds it there" "0 $M/.claude/worktrees/clone-9" "$RC $OUT"
+run in-clone --cwd "$OUT" --issue 9; assert_exit "…and in-clone knows it there" 0 "$RC"
+assert_eq "…and it is not recorded any more" "" "$(git config --file "$M/.git/idd-clone-places" --get clone.9.dir)"
+run create 15 --repo-root "$M" --dir "$WORK/gone$SEQ/c"; rm -rf "$WORK/gone$SEQ"; run create 15 --repo-root "$M"
+eval "$(printf '%s\n' "$ERR" | sed -n 's/.*forget it and run this again: //p')"; run create 15 --repo-root "$M"
+assert_eq "gone for good: after the command it prints, create makes a new one" "0 $M/.claude/worktrees/clone-15" "$RC $OUT"
 run create 9 --repo-root "$M" --dir "$WD"; assert_exit "--dir while the clone is at the usual place: exit 4" 4 "$RC"
 run create 10 --repo-root "$M" --dir "$M/.claude/worktrees/clone-10"
 assert_eq "--dir at the usual place is the usual place" "0 $M/.claude/worktrees/clone-10" "$RC $OUT"
 assert_eq "…and is not recorded as a given one" "" "$(git config --file "$M/.git/idd-clone-places" --get clone.10.dir)"
 run create 11 --repo-root "$M" --dir "$WT/loose"
 assert_exit "a place git would show in the worktree around it: exit 4" 4 "$RC"
-assert_true "…nothing is made there" "[ ! -e '$WT/loose' ]"; assert_grep "…and it says why" "does not ignore it" "$ERR"
+assert_true "…nothing is made there" "[ ! -e '$WT/loose' ]"; assert_grep "…and it says why" "is inside the git repository $WT" "$ERR"
+for p in "$M/.claude/worktrees/named" "$WT/.claude/worktrees/clone-12" "$WT/.claude/worktrees/x/clone-11"; do
+  run create 11 --repo-root "$M" --dir "$p"; assert_exit "an ignored place, but not clone-<N> of a linked worktree (${p#"$WORK"/}): exit 4" 4 "$RC"
+done
+run create 11 --repo-root "$M"; C11="$OUT"; run create 12 --repo-root "$M" --dir "$C11/.claude/worktrees/clone-12"
+assert_exit "a place in another clone: exit 4" 4 "$RC"; assert_grep "…and it says why" "is inside the clone $C11 and would go with it" "$ERR"
+git -C "$M" worktree add -q -b inner "$C11/.claude/worktrees/inner" main; run create 12 --repo-root "$M" --dir "$C11/.claude/worktrees/inner/.claude/worktrees/clone-12"
+assert_exit "…also in a linked worktree that is in a clone: exit 4" 4 "$RC"; git -C "$M" worktree remove --force "$C11/.claude/worktrees/inner"; rm -rf "$C11"
+git clone -q "$O" "$WORK/foreign$SEQ" 2>/dev/null; run create 11 --repo-root "$M" --dir "$WORK/foreign$SEQ/.claude/worktrees/clone-11"
+assert_exit "a place in another checkout: exit 4" 4 "$RC"; assert_true "…nothing is made there" "[ ! -e '$WORK/foreign$SEQ/.claude' ]"
+git clone -q --bare "$O" "$WORK/bare$SEQ" 2>/dev/null; run create 11 --repo-root "$M" --dir "$WORK/bare$SEQ/c"; assert_exit "a place in a bare repository: exit 4" 4 "$RC"
+printf '!.claude/worktrees/\n' > "$WT/.gitignore"; run create 11 --repo-root "$M" --dir "$WT/.claude/worktrees/clone-11"
+assert_exit "a worktree that does not ignore .claude/worktrees: exit 4" 4 "$RC"; assert_grep "…and it says why" "git does not ignore" "$ERR"; rm "$WT/.gitignore"
 run create 11 --repo-root "$M" --dir "$M/.git/x"; assert_exit "a place in a git directory: exit 4" 4 "$RC"
 mkdir -p "$WORK/full$SEQ"; echo keep > "$WORK/full$SEQ/f"
 run create 11 --repo-root "$M" --dir "$WORK/full$SEQ"; assert_exit "a folder that is there and is no clone: exit 4" 4 "$RC"
@@ -437,6 +467,31 @@ mkdir -p "$WORK/plain$SEQ"; ln -s "$WORK/plain$SEQ" "$WORK/lnk$SEQ"; run create 
 assert_eq "a place reached through a link is the real path" "0 $(cd "$WORK/plain$SEQ" && pwd -P)/c" "$RC $OUT"
 printf 'not a config [' > "$M/.git/idd-clone-places"; run create 14 --repo-root "$M"; assert_exit "a record that cannot be read: exit 3" 3 "$RC"
 assert_true "…and no clone is made" "[ ! -e '$M/.claude/worktrees/clone-14' ]"
+# a clone of another checkout of the same origin is not this main folder's (review of #880)
+new_main; M1="$M"; A="$WORK/apart$SEQ"; run create 40 --repo-root "$M1" --dir "$A"; A="$OUT"
+git clone -q "$O" "$WORK/other$SEQ" 2>/dev/null; M="$(git -C "$WORK/other$SEQ" rev-parse --show-toplevel)"; put_ci '{"ci":{"command":"true"}}'
+run create 40 --repo-root "$M" --dir "$A"; assert_exit "the clone of another checkout: exit 4" 4 "$RC"
+assert_true "…it got no settings, and no record here names it" "[ ! -e '$A/.claude/.idd/local.json' ] && [ -z \"\$(git config --file '$M/.git/idd-clone-places' --get clone.40.dir)\" ]"
+run in-clone --cwd "$A" --issue 40; assert_eq "…and it is still the other checkout's" "0 $M1" "$RC $OUT"
+# two sessions, two places, one issue: the first is still cloning when the second is done
+new_main; RACE="$WORK/race$SEQ"; mkdir -p "$RACE/bin"; REAL_GIT="$(command -v git)"
+printf '#!/usr/bin/env bash\ncase " $* " in *" clone "*) "%s" "$@"; r=$?; : > "%s/at"; i=0; while [ ! -e "%s/go" ] && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i+1)); done; exit "$r" ;; esac\nexec "%s" "$@"\n' \
+  "$REAL_GIT" "$RACE" "$RACE" "$REAL_GIT" > "$RACE/bin/git"; mode 755 "$RACE/bin/git"
+for N in 50 51; do
+  second=""; [ "$N" = 51 ] || second="$RACE/two/c"; rm -f "$RACE/at" "$RACE/go"
+  ( PATH="$RACE/bin:$PATH" python3 "$SCRIPT" create "$N" --repo-root "$M" --dir "$RACE/one$N/c" >"$RACE/out" 2>"$RACE/err"; echo "$?" > "$RACE/rc" ) &
+  i=0; while [ ! -e "$RACE/at" ] && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i+1)); done
+  run create "$N" --repo-root "$M" ${second:+--dir "$second"}; SECOND="$OUT"; assert_exit "race: the second session gets its clone: exit 0" 0 "$RC"
+  : > "$RACE/go"; wait
+  assert_eq "race: the first is told that #$N has one: exit 4, stdout empty" "4 " "$(cat "$RACE/rc") $(cat "$RACE/out")"
+  assert_grep "race: …and where" "$SECOND" "$(cat "$RACE/err")"
+  assert_true "race: …and its folders are gone again" "[ ! -e '$RACE/one$N' ]"
+  run create "$N" --repo-root "$M"; assert_eq "race: the clone that is there is the one create finds" "0 $SECOND" "$RC $OUT"
+done
+# a create that fails leaves no folder it made
+new_main; git -C "$M" remote set-url origin "$WORK/none.git"; mkdir -p "$WORK/stay$SEQ"; run create 41 --repo-root "$M" --dir "$WORK/stay$SEQ/x/y/c"
+assert_exit "the clone fails: exit 3" 3 "$RC"; assert_eq "…the folders it made are gone, the one that was there stays" "" "$(ls -A "$WORK/stay$SEQ")"
+assert_true "…and nothing is recorded" "[ ! -s '$M/.git/idd-clone-places' ]"
 # the run is taken over into a clone at a given place as into any other
 new_main; git -C "$M" checkout -q -b idd/31-a; init_run "$M" 31 PR idd/31-a no
 run create 31 --repo-root "$M" --dir "$WORK/away$SEQ"; D="$OUT"; git -C "$D" checkout -q -b idd/31-b

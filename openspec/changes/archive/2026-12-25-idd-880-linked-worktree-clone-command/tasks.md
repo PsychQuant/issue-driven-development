@@ -10,6 +10,9 @@
 - [x] 2.3 [after: 2.1, 2.2] requirement「The place of a standalone clone can be given」「The standalone clone of an escalating session」「The clones of a repository can be listed」：`idd-clone.py`、`workdirs.py`、`close-stage.py`、`idd-worktree.sh`；驗證：2.1、2.2 通過
 - [x] 2.4 [after: 2.3] requirement「Every working folder of a repository can be listed」：`idd-workdirs` suite 新增指定位置的兩列；驗證：舊版失敗
 
+- [x] 2.5 Example「which repositories keep the folder around them」：`idd-clone-cleanup`、`idd-worktree` suite；驗證：舊版失敗
+- [x] 2.6 [after: 2.5] requirement「Another repository in a folder keeps the folder」「idd-close removes the clone of the issue when it can」：`workdirs.py`、`idd-clone.py`、`idd-worktree.sh`、`idd-close`；驗證：2.5 通過
+
 ## 3. 收尾
 
 - [x] 3.1 [after: 1.2, 2.3] `references/worktree-isolation.md`、`working-tree-writers.md`、`spec-wrapper.md`、`idd-close` 與 `CHANGELOG.md`；驗證：改到的 suite 沒有新的失敗

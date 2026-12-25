@@ -71,7 +71,7 @@ echo "$WT"   # → /abs/path/to/repo/.claude/worktrees/idd-42
 
 - 不存在 → exit 0（idempotent no-op），並在 stderr 印一行 `note: no worktree registered at … — nothing removed.`；若有名稱像這個 issue、但不是 `idd-<N>` 的 worktree（例如 harness 建的 `idd-<N>-<slug>`），一併列出，**不移除**（#323：exit 0 本身分不出「清掉了」與「沒東西可清」）。
 - 有 uncommitted changes 且未給 `--force` → **拒絕**、exit 5、worktree 保持原狀、stderr 指出哪個 worktree 是 dirty。
-- worktree 裡有 `idd-clone.py create --dir` 放進去的 clone、且未給 `--force`（#880）→ **留著不刪**、exit 7，stderr 一行寫出 clone 的路徑：git 忽略它，`git status` 看不到，而它有自己的 git 目錄，會跟著 worktree 一起消失。先用 `idd-clone.py cleanup` 清掉 clone。
+- worktree 裡有另一個可能有自己東西的 git repository、且未給 `--force`（#880）→ **留著不刪**、exit 7，stderr 列出每一個的路徑與原因。`idd-clone.py create --dir` 放進去的 clone 就是一種。它在被忽略的資料夾裡，`git status` 看不到，而它有自己的 git 目錄，會跟著 worktree 一起消失。這是直接看磁碟，不靠記錄，所以 worktree 搬過也找得到。哪些不算，見 § 資料夾裡的其他 git repository。clone 先用 `idd-clone.py cleanup` 清掉。
 - worktree 裡有初始化過的 submodule、且未給 `--force`（#461）→ **留著不刪**、exit 7，stderr 一行說明路徑與清除指令。submodule 的 repository 會跟著 worktree 一起消失，裡面的 commit 是不是別處也有，無法可靠判斷，所以由人確認後加 `--force`。這不是失敗，`idd-close` 照常結案。
 - 給 `--force` → 不管有沒有 uncommitted changes 都移除。
 - **Branch 永遠保留**（關聯的 PR 可能還開著或已 merge，與 worktree 生命週期解耦）。
@@ -91,7 +91,7 @@ echo "$WT"   # → /abs/path/to/repo/.claude/worktrees/idd-42
 | `4` | branch-name conflict（`idd/<N>-*` 已 check out 在**另一個** worktree/path 上）|
 | `5` | refuse-dirty（cleanup 被 uncommitted changes 擋住、未給 `--force`）|
 | `6` | create：submodule 初始化失敗（#461）；stdout 沒有路徑 |
-| `7` | cleanup：worktree 裡有 submodule（#461）或一張 issue 的 clone（#880），留著不刪；未給 `--force` |
+| `7` | cleanup：worktree 裡有 submodule（#461）或另一個可能有自己東西的 git repository（#880，例如一張 issue 的 clone），留著不刪；未給 `--force` |
 
 ### Env
 
@@ -210,7 +210,7 @@ clone 的位置與內容：
 - `user.name`、`user.email` 沿用主資料夾的值。clone 自己的 exclude 檔加上 `.claude/.idd/state/`、`.claude/worktrees/`、`.claude/.idd/tree-lock*`、`.claude/.idd/local.json`。
 - git 目錄裡有一個 mark（`idd-clone-mark`），記 issue 號與主資料夾，`--dir` 建的還記位置；`in-clone` 讀的就是它。
 - submodule（含巢狀的）在交出資料夾之前取出來，不提示密碼；取不出來就以 3 結束、不留 clone（#842）。
-- 同一張 issue 再呼叫一次會沿用同一個資料夾，裡面的東西不動。
+- 同一張 issue 再呼叫一次會沿用同一個資料夾，裡面的東西不動。別的 checkout 建的 clone 不沿用，即使 origin 相同，以 `4` 結束（#880）。
 
 **Spectra 的指令一律先 `cd "$CWD"` 再下。** Spectra CLI 沒有目錄選項，讀寫的是 shell 所在的 repo；`spec-change.py` 的子指令吃 `--cwd`，Spectra 不吃。在 clone 以外的目錄下 `spectra new change`、`spectra list`、`spectra archive`，狀態會寫進另一個 repo。
 
@@ -230,7 +230,7 @@ helper 在 stderr 印一行說明結果，開頭只有四種：`config: copied`�
 
 訊息裡的 origin URL 不含帳號與密碼（`ghread.py` 的 `no_userinfo`）。
 
-**結束碼**（封閉列舉）：`0` 完成（`cleanup`：已刪，或那裡本來就沒有 clone）；`1` `in-clone`：不在這種 clone 裡；`2` 用法錯誤；`3` git 做不到（不在工作樹裡、沒有 origin、clone 失敗；`cleanup`：資料夾刪不掉）；`4` 那個位置已經有不是這支 helper 替這張 issue 建的東西，或 `.claude`、`.claude/worktrees` 是 symlink，或 `--dir` 的位置不能用（見 § 指定 clone 的位置）；`5` `cleanup`：clone 留著，原因在 stderr。`create` 的 `3` 與 `4` 不會在那個位置留下新東西；`cleanup` 的 `2`、`4`、`5` 什麼都不刪。
+**結束碼**（封閉列舉）：`0` 完成（`cleanup`：已刪，或那裡本來就沒有 clone）；`1` `in-clone`：不在這種 clone 裡；`2` 用法錯誤；`3` git 做不到（不在工作樹裡、沒有 origin、clone 失敗；`cleanup`：資料夾刪不掉）；`4` 那個位置已經有不是這支 helper 替這張 issue 建的東西，或 `.claude`、`.claude/worktrees` 是 symlink，或這張 issue 的 clone 在別處、或記錄的那一個現在不在，或 `--dir` 的位置不能用（後三項見 § 指定 clone 的位置）；`5` `cleanup`：clone 留著，原因在 stderr。`create` 的 `3` 與 `4` 不會在那個位置留下新東西；`cleanup` 的 `2`、`4`、`5` 什麼都不刪。
 
 #### 指定 clone 的位置（#880）
 
@@ -240,15 +240,16 @@ helper 在 stderr 印一行說明結果，開頭只有四種：`config: copied`�
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-clone.py" create <N> --repo-root <worktree> --dir <worktree>/.claude/worktrees/clone-<N>
 ```
 
-- `--dir` 是 clone 本身的路徑，不是上一層。那裡要還沒有東西，或正是這張 issue 的 clone；上層的資料夾不存在就建起來。寫進 clone 的內容（設定檔、作者、exclude、submodule）與預設位置完全相同，設定檔一樣取自主資料夾。
-- 位置在某個 git 工作樹裡時，那裡的 git 必須忽略它，否則以 `4` 結束：clone 會變成那棵樹的未追蹤資料夾。這個 repo 的每一個 worktree 都忽略 `.claude/worktrees/`，所以上面的寫法可以用。工作樹以外的位置不受限制。
-- 主資料夾的工作樹不會多出東西。只有各個 worktree 共用的 git 目錄會寫兩樣：`info/exclude` 的那一段，與記位置的 `idd-clone-places`。
-- 一張 issue 只有一個 clone。已經有了（不論在哪）而 `--dir` 給的是別處，以 `4` 結束並寫出它在哪裡。之後不帶 `--dir` 的 `create`、`cleanup`、`list` 與 `idd-workdirs.py list` 都照記錄找到它，`close-stage.py handover` 也認得它。記錄指的資料夾不在了，就當作沒有。
+- `--dir` 是 clone 本身的路徑，不是上一層。那裡要還沒有東西，或正是這張 issue 的 clone；上層的資料夾不存在就建起來，clone 沒有建成時再移掉自己建的空資料夾。寫進 clone 的內容（設定檔、作者、exclude、submodule）與預設位置完全相同，設定檔一樣取自主資料夾。
+- 位置只收兩種（封閉列舉，不得類推），其他一律以 `4` 結束：(1) 不在任何 git repository 裡的路徑；(2) 這個 repo 的 linked worktree 裡的 `.claude/worktrees/clone-<N>`，那裡的 git 要忽略它，而且那個 worktree 不在一個 clone 裡。放在別的 clone 或 checkout 的忽略資料夾（例如 `build/`）裡的 clone，會跟著外層一起被清掉。
+- 主資料夾的工作樹不會多出東西。只有各個 worktree 共用的 git 目錄會寫三樣：`info/exclude` 的那一段、記位置的 `idd-clone-places`、空的鎖檔 `idd-clone-lock`。
+- 一張 issue 只有一個 clone。已經有了（不論在哪）而 `--dir` 給的是別處，以 `4` 結束並寫出它在哪裡。之後不帶 `--dir` 的 `create`、`cleanup`、`list` 與 `idd-workdirs.py list` 都照記錄找到它，`close-stage.py handover` 也認得它。兩個 session 同時替同一張 issue 建、位置不同時，先完成的留下，另一個以 `4` 結束並寫出前者在哪裡。
+- **記錄的 clone 現在不在那裡時，`create` 以 `4` 停下**，不另外建一個：資料夾可能只是暫時不在（磁碟沒有掛上），或被搬走了，裡面可能有別處沒有的 commit。訊息寫出三條路：把資料夾放回去；搬走了就用 `create <N> --dir <現在的位置>` 接回來；確定沒有了，就執行它印出的 `git config … --remove-section` 忘掉記錄。`cleanup` 這時說出記錄的位置，記錄留著。
 - **clone 放在 linked worktree 裡時，刪掉那個 worktree 會連 clone 一起刪掉**，`git worktree remove` 不會先說。clone 裡還沒 push 的 commit 只在那裡。`idd-worktree.sh cleanup` 會留著這樣的 worktree（exit 7）；其他工具不知道它。
 
 #### 清掉 clone（#836）
 
-`idd-close` Step 6.7 在 `idd-worktree.sh cleanup` 之後呼叫 `idd-clone.py cleanup <N>`，best-effort，不擋 close。clone 有自己的 git 目錄，刪掉就拿不回來，所以只有下面六項**全部**成立才刪。這是封閉列舉，不得依性質相似類推；任何一項不成立、或讀不出來，就留著，並在 stderr 逐條印出原因。沒有 `--force`。
+`idd-close` Step 6.7 在 `idd-worktree.sh cleanup` 之前呼叫 `idd-clone.py cleanup <N>`，best-effort，不擋 close。先清 clone，是因為它可以在那個 worktree 裡，而裡面有 clone 的 worktree 會留著（#880）。clone 有自己的 git 目錄，刪掉就拿不回來，所以只有下面六項**全部**成立才刪。這是封閉列舉，不得依性質相似類推；任何一項不成立、或讀不出來，就留著，並在 stderr 逐條印出原因。沒有 `--force`。
 
 1. 位置是主資料夾的 `.claude/worktrees/clone-<N>`，或 `create --dir` 記下、現在還有資料夾的那一個（#880），路上沒有 symlink；它是有自己 git 目錄的資料夾，git 目錄裡的 mark 寫的是這張 issue 與這個主資料夾，origin 與主資料夾相同。不符合時以 `4` 結束：不是這支 helper 建的東西它不判斷、不刪。
 2. `--repo-root` 與下指令時所在的目錄都不在這個 clone 裡，而且 cleanup 自己拿到它的 tree lock（`idd-tree-lock.sh acquire`，持有者是 cleanup 這個行程；持有者已經不在的鎖會被收掉），一直拿到刪掉或決定留著為止：這段時間裡要在 clone 裡開始工作的 session 拿不到鎖。還活著的 session 持有、或鎖拿不到，就留著。整條 run 都跑在 clone 裡的 close 因此不會刪自己站著的資料夾：Step 6.8 與之後的回報還要用它，要之後從主資料夾再下一次 `cleanup`。
@@ -258,6 +259,13 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-clone.py" create <N> --repo-root <wor
 6. 第 5 項之後再讀一次 HEAD、所有 ref 與 stash、index、`git status`、`.claude/.idd` 與 `.claude/worktrees` 底下的東西，要與第 3 項之前讀到的相同；有任何不同就留著，原因寫「changed while it was checked」。查 origin 要花時間，這段時間裡有人在 clone 裡寫了東西，就不刪。
 
 不檢查的：只有 reflog 走得到的 commit（reset 或 amend 之前的）。
+
+**資料夾裡的其他 git repository（#880）**。六項之外，`idd-clone.py cleanup` 還會找 clone 底下的其他 git repository，找到就留著 clone，以 `5` 結束；`idd-worktree.sh cleanup` 對 worktree 用同一個檢查（`lib/workdirs.py` 的 `nested_repositories`），以 `7` 結束。第 4 項不算被忽略的檔案，所以 `build/` 裡的 repository 只有這個檢查看得到。不算的只有兩種（封閉列舉，不得類推）：
+
+1. git 讀得到、有自己 `.git` 資料夾的 repository，而且不直接放在 `.claude/worktrees` 底下、沒有 `idd-clone.py` 的 mark、沒有自己的 linked worktree 與 submodule、`git status` 是空的、HEAD 與每一個 ref 都有 remote-tracking ref 走得到。建置工具取出的套件通常是這種。
+2. 設成 mirror 的 bare repository（`remote.origin.mirror`），套件管理工具的快取是這種。
+
+讀不到的資料夾也算，留著。clone 自己又是別的 clone 的主資料夾，而那個 clone 還在時，也留著。
 
 `idd-clone.py list` 每個 clone 一行，tab 分隔：`#<N>`、路徑、branch、`changes=<有改動的>+<未追蹤的>`、`unpushed=<沒有任何 remote-tracking ref 走得到的 commit 數，依上次 fetch>`、備註（detached、stash 數）。它只讀，不 fetch。連同 linked worktree 與 rest mode 的資料夾一起看，用 § 列出所有工作資料夾 的 `idd-workdirs.py list`。
 

@@ -31,8 +31,9 @@
 #      stdout. A worktree and branch made by this call are removed again; ones
 #      that were already there are kept.
 #   7  cleanup left the worktree in place: it holds submodule repositories (#461),
-#      or the clone of an issue that `idd-clone.py create --dir` put in it (#880),
-#      and --force was not given. Not a failure; stderr says how to remove it.
+#      or another git repository with something of its own, such as the clone that
+#      `idd-clone.py create --dir` put in it (#880), and --force was not given.
+#      Not a failure; stderr says how to remove it.
 #
 # Env:
 #   IDD_WORKTREE_NO_GH=1   skip the gh-title slug derivation (offline / hermetic)
@@ -215,22 +216,12 @@ EOF
   return 0
 }
 
-# The clones that `idd-clone.py create --dir` put below worktree $1 (#880), one per
-# line, from the record in the shared git directory (lib/workdirs.py, PLACES). git
-# ignores them there, so `git status` and `git worktree remove` say nothing.
-# Non-zero when the record cannot be read.
-clones_in() {
-  local top common rows row
-  top="$(cd "$1" && pwd -P)" && common="$(git -C "$1" rev-parse --git-common-dir)" || return 1
-  case "$common" in /*) ;; *) common="$1/$common" ;; esac
-  [ -e "$common/idd-clone-places" ] || return 0
-  rows="$(git config --file "$common/idd-clone-places" --get-regexp '^clone\.[0-9]+\.dir$')" || [ "$?" -eq 1 ] || return 1
-  while IFS= read -r row; do
-    row="${row#* }"
-    case "$row" in "$top"/*) [ ! -e "$row" ] || printf '%s\n' "$row" ;; esac
-  done <<EOF
-$rows
-EOF
+# The git repositories below worktree $1 that may hold something of their own, one per line with the reason
+# (lib/workdirs.py nested_repositories, #880): the clone that `idd-clone.py create --dir` put there, and any other. git
+# ignores them there, so `git status` and `git worktree remove` say nothing. Read from the disk and from no record: a
+# recorded place names nothing any more once the worktree was moved. Non-zero when it cannot be told.
+repositories_in() {
+  python3 -I "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/workdirs.py" nested "$1"
 }
 
 # Whether worktree $1 holds the repository of a submodule: in its own git
@@ -383,12 +374,14 @@ cmd_cleanup() {
     fi
   fi
 
-  # A clone of an issue in this worktree has a git directory of its own, which would go with it (#880).
+  # Another repository in this worktree has a git directory of its own, which would go with it (#880).
   if [ -z "$FORCE" ]; then
-    local clones
-    clones="$(clones_in "$wt_dir")" || { err "✗ could not read whether $wt_dir holds a clone made with idd-clone.py; nothing removed."; return 1; }
-    if [ -n "$clones" ]; then
-      err "note: $wt_dir is left in place: it holds the clone $(printf '%s' "$clones" | tr '\n' ' '), whose commits may be nowhere else. Remove that first (idd-clone.py cleanup <its issue>); when nothing in it is to be kept: $PROG cleanup $N --force"
+    local inner
+    inner="$(repositories_in "$wt_dir")" || { err "✗ could not read whether $wt_dir holds other git repositories; nothing removed."; return 1; }
+    if [ -n "$inner" ]; then
+      err "note: $wt_dir is left in place: it holds git repositories whose commits or files may be nowhere else:"
+      printf '%s\n' "$inner" | while IFS= read -r line; do err "    $line"; done
+      err "  a clone of an issue goes first, with: idd-clone.py cleanup <its issue> (when that does not find it because the folder was moved: idd-clone.py create <its issue> --dir <its path>, then cleanup). When nothing in it is to be kept: $PROG cleanup $N --force"
       return 7
     fi
   fi

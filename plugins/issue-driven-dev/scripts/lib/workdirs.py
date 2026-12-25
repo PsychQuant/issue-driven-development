@@ -7,6 +7,10 @@ Two kinds of folder, and one way to look at each:
                     `clone-<N>` (idd-clone.py), `rest-<N>` (rest-queue.py), or another name; and the clone of an
                     issue at the place `idd-clone.py create --dir` was given (#880).
 
+`nested_repositories` answers another question: which git repositories lie below a folder that is about to be removed,
+and may hold something that is nowhere else (#880). As a program, for idd-worktree.sh: `workdirs.py nested <dir>` prints
+one line for each, `<path below dir>: <why>`, and exits 0; exit 2 on a usage error.
+
 Everything here reads. Nothing is fetched, removed or changed: git runs without optional locks, and the numbers
 about a remote are those of the last fetch.
 
@@ -205,6 +209,64 @@ def look(path, standalone=False):
         rc, out, _ = git(path, "stash", "list")
         row["stashes"] = len(out.splitlines()) if rc == 0 else None
     return row
+
+
+CLONE_MARK = "idd-clone-mark"   # in the git directory of a clone idd-clone.py made
+
+
+def looks_bare(path):
+    """Whether `path` is itself laid out as a git directory."""
+    return os.path.isfile(os.path.join(path, "HEAD")) and all(os.path.isdir(os.path.join(path, d)) for d in ("objects", "refs"))
+
+
+def nested_repositories(top):
+    """[(path below `top`, why)] of the git repositories below the folder `top`, other than its own, that may hold
+    something no other place has. git says nothing of one in an ignored folder, and it goes with the folder (#880).
+    Left out, because it was read and nothing of its own was found (a closed list): a repository with a `.git` folder,
+    not below a `.claude/worktrees`, without the mark of idd-clone.py, without linked worktrees and submodules, whose
+    `git status` is empty and whose every ref and HEAD a remote-tracking ref reaches (a package a build checked out); a
+    bare one that is a mirror (`remote.origin.mirror`, the cache of a package manager). Commits only a reflog reaches
+    and files git ignores there are not looked at. A folder that cannot be read is named as well."""
+    found = []
+    unread = lambda exc: found.append((os.path.relpath(exc.filename or top, top), f"it could not be read ({exc.strerror})"))
+    for here, dirs, files in os.walk(top, onerror=unread):
+        why = None
+        if ".git" in dirs or ".git" in files:
+            why = None if here == top else _own_work(here)
+            dirs[:] = [d for d in dirs if d != ".git"]
+        elif here != top and looks_bare(here):
+            rc, mirror, _ = git(here, "--git-dir", here, "config", "--type=bool", "--get", "remote.origin.mirror")
+            why, dirs[:] = None if rc == 0 and mirror == "true" else "a bare repository", []
+        if why:
+            found.append((os.path.relpath(here, top), why))
+        dirs.sort()
+    return found
+
+
+def _own_work(path):
+    """Why the repository in the folder `path` may hold something that is nowhere else, or None."""
+    gitdir, quiet = os.path.join(path, ".git"), ("-c", "core.fsmonitor=false")
+    if os.path.islink(gitdir) or not os.path.isdir(gitdir):
+        return "a linked worktree or a submodule of another repository"
+    if os.path.lexists(os.path.join(gitdir, CLONE_MARK)):
+        return "a clone made with idd-clone.py"
+    if os.path.dirname(path).split(os.sep)[-2:] == list(WORKTREES):
+        return "a repository of its own in .claude/worktrees"
+    rc, top, _ = git(path, "rev-parse", "--show-toplevel")
+    if rc != 0 or os.path.realpath(top) != os.path.realpath(path):   # git goes on to the folder above past a broken one
+        return "a repository git cannot read"
+    try:
+        if any(os.path.isdir(d) and os.listdir(d) for d in (os.path.join(gitdir, "worktrees"), os.path.join(gitdir, "modules"))):
+            return "a repository with linked worktrees or submodules"
+    except OSError as exc:
+        return f"a repository that could not be read ({exc.strerror})"
+    rc, out, _ = git(path, *quiet, "status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none")
+    rc2, ahead, _ = git(path, "rev-list", "--count", "--all", "--not", "--remotes")
+    if rc != 0 or rc2 != 0 or not ahead.isdigit():
+        return "a repository git cannot read"
+    if out:
+        return "a repository with changes or untracked files"
+    return None if ahead == "0" else f"a repository with {ahead} commit(s) no remote-tracking ref reaches"
 
 
 PLACES = "idd-clone-places"   # in the common git directory: where `idd-clone.py create --dir` put the clone of an issue
@@ -411,3 +473,11 @@ def line(row):
     return "\t".join([row["kind"], row["path"], where, f"pr={row['pr']}",
                       f"changes={number(row['tracked'])}+{number(row['untracked'])}", last,
                       f"own-log={number(row['own_log']) if 'own_log' in row else '-'}", "; ".join(flags)])
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 3 or sys.argv[1] != "nested" or not os.path.isdir(sys.argv[2]):
+        print("usage: workdirs.py nested <dir>", file=sys.stderr)
+        sys.exit(2)
+    for where, reason in nested_repositories(os.path.realpath(sys.argv[2])):
+        sys.stdout.buffer.write(os.fsencode(f"{where!r}: {reason}\n" if "\n" in where else f"{where}: {reason}\n"))

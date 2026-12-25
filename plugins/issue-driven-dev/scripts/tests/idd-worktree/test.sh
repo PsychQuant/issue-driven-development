@@ -304,11 +304,25 @@ assert_eq "fixture: git shows no clone in the worktree" "" "$(git -C "$WT82" sta
 ERR82="$("$SCRIPT" cleanup 82 --repo-root "$RC8" 2>&1)"; RC=$?
 assert_exit "cleanup, a clone in the worktree: exit 7" 7 "$RC"
 assert_true "…both are still there" "[ -d '$IN82/.git' ]"
-assert_grep "…the line names the clone" "it holds the clone $IN82" "$ERR82"
+assert_grep "…it names the clone" ".claude/worktrees/clone-82: a clone made with idd-clone.py" "$ERR82"
 PL82="$RC8/.git/idd-clone-places"; cp "$PL82" "$RC8/.git/places-kept"; printf '[broken' > "$PL82"
 "$SCRIPT" cleanup 82 --repo-root "$RC8" >/dev/null 2>&1; RC=$?
-assert_exit "…and when the record cannot be read: exit 1" 1 "$RC"; assert_true "…both are still there" "[ -d '$IN82/.git' ]"
+assert_exit "…and when the record cannot be read: the same, it reads the disk" 7 "$RC"; assert_true "…both are still there" "[ -d '$IN82/.git' ]"
 mv "$RC8/.git/places-kept" "$PL82"
+# the record names nothing any more once the worktree was moved (review of #880)
+git -C "$RC8" worktree move "$WT82" "$RC8/.claude/worktrees/idd-85" || exit 1
+"$SCRIPT" cleanup 85 --repo-root "$RC8" >/dev/null 2>&1; RC=$?
+assert_exit "cleanup, the worktree with the clone was moved: exit 7" 7 "$RC"
+assert_true "…both are still there" "[ -d '$RC8/.claude/worktrees/idd-85/.claude/worktrees/clone-82/.git' ]"
+git -C "$RC8" worktree move "$RC8/.claude/worktrees/idd-85" "$WT82" || exit 1
+# spectra-scenario: concurrent-session-tree-lock / A clone with another repository in it / which repositories keep the folder around them
+WT86="$("$SCRIPT" create 86 --slug s --repo-root "$RC8" 2>/dev/null)"; echo 'build/' >> "$RC8/.git/info/exclude"; mkdir -p "$WT86/build"
+git clone -q "$RC8" "$WT86/build/x" 2>/dev/null; git -C "$WT86/build/x" -c user.email=t@t.t -c user.name=t commit -q --allow-empty -m own
+ERR86="$("$SCRIPT" cleanup 86 --repo-root "$RC8" 2>&1)"; RC=$?
+assert_exit "cleanup, a repository in an ignored folder with a commit of its own: exit 7" 7 "$RC"; assert_true "…it is still there" "[ -d '$WT86/build/x/.git' ]"
+assert_grep "…it names it" "build/x: a repository with 1 commit(s)" "$ERR86"
+git -C "$WT86/build/x" reset -q --hard HEAD~1; "$SCRIPT" cleanup 86 --repo-root "$RC8" >/dev/null 2>&1; RC=$?
+assert_exit "…with nothing of its own the worktree goes" 0 "$RC"; assert_true "…it is gone" "[ -n '$WT86' ] && [ ! -e '$WT86' ]"
 python3 "$HERE/../../idd-clone.py" cleanup 82 --repo-root "$RC8" >/dev/null 2>&1
 "$SCRIPT" cleanup 82 --repo-root "$RC8" >/dev/null 2>&1; RC=$?
 assert_exit "…and once the clone is removed the worktree goes" 0 "$RC"
