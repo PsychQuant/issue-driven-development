@@ -826,7 +826,14 @@ The verify gate SHALL read the verify master comment as GitHub renders it (the c
 #### Scenario: Classification table is missing
 
 - **WHEN** the gate reads a verify comment whose verdict line says PASS but which has no classification table
-- **THEN** the gate reports `unparseable` with the reason that the table was not found, and `idd-all` stops at verified
+- **THEN** the gate reports `unparseable` with the reason that the table was not found and that a report without findings keeps the table with its header row only, and `idd-all` stops at verified
+
+##### Example: a report without a finding
+
+| Under `### Findings` | status | The reason holds `with no findings, keep the table with its header row only` |
+| --- | --- | --- |
+| the header row and the divider, no other row | clean | no |
+| the sentence `No findings.` and no table | unparseable | yes |
 
 #### Scenario: Verdict contradicts the table
 

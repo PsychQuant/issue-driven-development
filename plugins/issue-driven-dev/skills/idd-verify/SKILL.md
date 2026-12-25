@@ -1532,6 +1532,8 @@ R / T reviewers completed   <!-- T＝這一輪派出的 reviewer 數（lens、DA
 X / Y requirements addressed
 
 ### Findings（合併後）
+<!-- 沒有 finding 時這張表照留，只有表頭與分隔列 -->
+
 | # | Severity | Finding | Source | Action |
 |---|----------|---------|--------|--------|
 | 1 | P1 | ... | agents:logic+codex | Blocking |
@@ -1555,6 +1557,7 @@ X / Y requirements addressed
 - 報告的第一行是 `## Verify: #N`；它前面只能有整行的 HTML 註解（例如 `<!-- idd:comment type=verify -->`），不能有別的文字（#790）。
 - 報告貼出後不要編輯。結論變了就再跑一輪 verify、貼新的報告：`/idd-all` 不讀貼出後被改過的報告（r5 #14）。
 - 恰好一行 ``**Reviewed**: `<BASE_SHA>..<FROZEN_SHA>` ``，兩個都寫完整的 40 字元 commit：`FROZEN_SHA` 是 `get_diff_and_issue` 凍結的 head，`BASE_SHA` 是這份 diff 的起點（見 Step 1）。`/idd-all` 只在這段範圍正好是要 merge 或 push 的範圍時才放行；只寫一個 commit 會被當成讀不出來。
+- 沒有任何 finding 時 Findings 表照留，只有表頭與分隔列，代表零筆；改寫成一句「沒有 finding」時 gate 找不到表格，整份報告讀不出來（#906）。
 - Findings 表的最後一欄是 `Action`，每一列只填 `Blocking`、`In-scope fix`、`Follow-up`、`Rejected`、`Needs decision` 五者之一（規則見 Step 5a）。Severity 欄只寫一個等級，註解寫在 Finding 欄。
 - 儲存格裡的直線符號寫成 `\|`，放在 code span 裡也一樣：GitHub 照樣把它當成欄位分隔（#489）。
 - 一張表不要被空行切開；引用程式碼用 fence 時要成對關閉。
@@ -1582,6 +1585,8 @@ X / Y requirements addressed   <!-- 全部 issue 合計，自成一行 -->
 ### #98 — {issue 98 title}
 
 **Requirements coverage**: X/Y addressed
+
+<!-- 這張 issue 沒有 finding 時表照留，只有表頭與分隔列 -->
 
 | # | Severity | Finding | Source | Action |
 |---|----------|---------|--------|--------|
@@ -1737,7 +1742,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/followup-ledger.py" read --repo '<owner/r
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/followup-ledger.py" apply --repo '<owner/repo>' --issue '<N>' --report-id '<REPORT_ID>' --decisions '<VERIFY_DIR>/ledger-<N>.json' --out '<VERIFY_DIR>/ledger-<N>.md'
 ```
 
-它把新的留言全文寫進 `--out`，印出 `action` 與 `comment_id`，自己不貼文。照平常的隱私自審讀過 `<VERIFY_DIR>/ledger-<N>.md`，再依 `action` 貼出：
+它把新的留言全文寫進 `--out`，印出 `action` 與 `comment_id`，自己不貼文。結束碼是 0 而 `reason` 以 `not taken from new` 開頭時，`new` 裡有給既有列的結果，沒有被採用（`new` 不改既有的列）：先照那一行把它寫進 `filed`、`not_filed` 或 `pending`，並把 `new` 的那一筆改回上一次的寫法，用同一個 `<REPORT_ID>` 再跑一次 `apply`，再貼文；那一行說某一列保留它原有的 issue 或結果時，把 `new` 的那一筆改回來就好（#895）；要換的是沒開的原因，寫進 `retitle`。照平常的隱私自審讀過 `<VERIFY_DIR>/ledger-<N>.md`，再依 `action` 貼出：
 
 ```bash
 # action 是 create：沒有對照表，或現行的對照表是別的帳號貼的（新留言帶著所有既有的列，舊的那一則不動）

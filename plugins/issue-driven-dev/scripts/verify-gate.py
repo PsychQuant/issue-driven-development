@@ -329,7 +329,8 @@ def judge(html, expect_sha=None, expect_base=None):
     except Unparseable as exc:
         return emit("unparseable", str(exc), verdict)
     if tables == 0:
-        return emit("unparseable", "no findings table (a table whose last column is Action) was found", verdict)
+        return emit("unparseable", "no findings table (a table whose last column is Action) was found; "
+                    "with no findings, keep the table with its header row only", verdict)
 
     counts = {"blocking": 0, "in_scope": 0, "follow_up": 0, "rejected": 0, "needs_decision": 0}
     high_follow_up = 0
