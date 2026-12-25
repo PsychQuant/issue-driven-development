@@ -3,7 +3,7 @@
 goes through GraphQL — every porcelain command, `gh api graphql` — or the search API gets GitHub's 403. Each refused call
 is a line `REJECT <arguments>` in $CLOUD_GH/calls.log, so a call on the path that was not ported fails the suite.
 
-State, $CLOUD_GH/state.json: {"repo": {…}, "issues": {"7": {…}}, "comments": {"7": […]}, "pulls": […]} in REST shapes.
+State, $CLOUD_GH/state.json: {"repo": {…}, "repos": {"a/b": {…}}, "issues": {"7": {…}}, "comments": {"7": […]}, "pulls": […]} in REST shapes.
 $CLOUD_GH/fail holds one path per line; a GET of such a path answers 404 with GitHub's JSON error on stdout, as `gh api`
 prints it. Writes change the state. Nothing here reaches a network.
 """
@@ -112,6 +112,8 @@ if path.startswith(("users/", "orgs/")) or path == "repos/o/r/collaborators":   
     reject("gh: Access to this GitHub API path is not permitted through this proxy. (HTTP 403)")
 if path == "user":
     out({"login": "me", "id": 1})
+if parts[0] == "repos" and "/".join(parts[1:]) in state.get("repos", {}):   # other repositories of the session, read only (#960)
+    out(state["repos"]["/".join(parts[1:])])
 if parts[:3] != ["repos", "o", "r"]:
     print("gh: GitHub access to this repository is not enabled for this session. Use add_repo. (HTTP 403)", file=sys.stderr)
     sys.exit(1)

@@ -990,7 +990,7 @@ assert_output_grep "idd-update, the path a cloud run takes, uses the splice" 'cu
 # spec-example: cloud-session-runtime / the skills and the reference agree
 echo "cloud-session: the text"
 SUPPORTED='> **Cloud session（#416）**：'; STOPS='> **Cloud session（#416）— 不支援**：'
-for s in idd-all idd-issue idd-diagnose idd-plan idd-implement idd-verify idd-update idd-clarify idd-list idd-close idd-comment idd-edit; do
+for s in idd-all idd-issue idd-diagnose idd-plan idd-implement idd-verify idd-update idd-clarify idd-list idd-close idd-comment idd-edit idd-config; do
   assert_eq "$s: the runtime note, linked to the reference, once" 1 "$(grep -F "$SUPPORTED" "$SK/$s/SKILL.md" | grep -c 'references/claude-code-remote-tools.md')"
 done
 for s in idd-find idd-report idd-discuss idd-ask; do

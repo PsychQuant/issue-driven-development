@@ -7,8 +7,9 @@ there (#416, capability `cloud-session-runtime`).
 
 Each in-scope `SKILL.md` carries one runtime note that points here. `idd-all`'s own bash blocks, the contract of
 `references/spec-wrapper.md`, the blocks of `idd-comment` and `idd-edit` (see
-[their section](#idd-comment-and-idd-edit)) and every script are written in REST already. The blocks of `idd-close` source
-`scripts/lib/cloud-gh.sh`, which answers their porcelain over REST (see [`idd-close`](#idd-close)): run them as written. In
+[their section](#idd-comment-and-idd-edit)) and every script are written in REST already. The blocks of `idd-close` and
+`idd-config` source `scripts/lib/cloud-gh.sh`, which answers their porcelain over REST (see [`idd-close`](#idd-close) and
+[`idd-config`](#idd-config)): run them as written. In
 the other in-scope skills the agent applies the mapping below wherever the skill shows `gh` porcelain.
 
 ## Detection
@@ -191,6 +192,31 @@ Both are typed as in a local session and need no preparation (#958).
 - **Gone with the container**: the archive and the backups of `idd-edit`, and the Spectra bookmark of `idd-comment`.
 - **Another GitHub account** cannot be switched to here: its comments are corrected from a local session.
 
+## `idd-config`
+
+All four subcommands are typed as in a local session (#960). The questions of `init` (a fork, someone else's repository) never
+time out, so run it in a session you attend. What differs is this:
+
+- **`init` does not guess.** Its detection reads fork, parent and permission over REST through `cloud-gh.sh`. When the
+  repository cannot be read, or GitHub names no permission, it prints `Init stopped: …` and writes nothing. Locally the same
+  case still counts as someone else's repository (#192). In both places it stops when the URL of `origin` does not read as
+  `OWNER/REPO`, and does not print that URL: it can hold a credential.
+- **`init` says first whether the configuration stays.** A file that is not in git is lost with the container. When the
+  target is `origin`, no configuration is in effect and there is nothing else to set, it makes no file: without one IDD takes
+  `origin`. Otherwise it writes `.claude/.idd/local.json` as anywhere, and says what to do to keep it. A commit of that path
+  makes `idd-ci-gate.sh` exit 4, so the file to commit is the old path, `.claude/issue-driven-dev.local.json`, which is still
+  read; git tracks it then, so nothing offers to migrate it. A rule may ignore that path: `git check-ignore` tells before the
+  commit. `ci`, `verify_forbidden`, `project_tests.test_command` (all three are read only from the untracked new path, and
+  with one of the last two in the committed file a verify round or the project's tests stop) and `collaborators[].email` do
+  not belong in it. In a fork, keep the file off branches that go upstream. The configuration for someone else's repository
+  stays in the container. The skill commits nothing.
+- **`validate` tells "not there" from "not attached".** A repository that is not attached gets
+  `ℹ OWNER/REPO：這個雲端 session 看不到，沒有檢查`, which is neither a warning nor a failure. The proxy gives the same answer for
+  a name that does not exist.
+- **`show` and `which` know the git proxy.** `find-idd-config.sh repo`, which every skill asks, reads an `origin` at 127.0.0.1 or
+  localhost as the repository of github.com its last two path parts name, as `origin-repo.py` does. Locally such an address names
+  no target.
+
 ## Verify
 
 `idd-verify` runs Claude-only: there is no Codex credential or executable in the container. The cross-model leg is
@@ -213,7 +239,7 @@ These stop and say why. Run them from a local session.
 | `--target` or a group issue in a repository that is not attached | the session is bound to its repositories | `hint: this cloud session cannot reach R; attach the repository …` |
 | the tags `idd-N-baseline` and `idd-N-verified` | the proxy refuses tag pushes | the graceful-skip warning of the step |
 | `idd-close` in a session nobody attends | a closing summary cannot be called back, and its warnings need a person | `Close stopped: Step 0 — nobody attends this cloud session …` |
-| `idd-config`, `idd-reorganize` | not ported: outside the `/idd-all` path | their porcelain fails with GitHub's 403; what they send through `gh-egress.sh` works |
+| `idd-reorganize` | not ported: outside the `/idd-all` path | their porcelain fails with GitHub's 403; what they send through `gh-egress.sh` works |
 | uploads of attachments (`attach-upload.py`) | `gh release view` is GraphQL (#958) | the files are listed with size and SHA-256 under "Attachments not uploaded", with the reason |
 | attachments (`process-attachments.sh download`) | it authenticates with `gh auth token`, a placeholder there | not verified, for a public repository either: a release file downloads there without a token (#896), but the script sends the placeholder along. A failed download is recorded in the manifest and reported |
 
@@ -229,6 +255,10 @@ There is `sha256sum` and no `swift`, and `~/.cache` can be written to. So `scrip
 GitHub release with `curl`, and there is no second source.
 Checked on 2026-12-25 (#958): `repos/R/assignees` answers, `repos/R/collaborators`, `orgs/O/members`, `users/LOGIN` and
 `gh release view` give 403.
+
+Checked on 2026-12-25 (#960): the bash blocks of `idd-config` in such a session, against an attached repository, one that is
+not attached, and an `origin` set to a proxy address by hand. No session with a proxy address of its own was at hand, and
+neither was a fork.
 Not checked: a session started from the setup script below, `/idd-all` from start to end in a cloud session, and
 whether the proxy passes the `permissions` of a repository and the `minimized` field of a comment on. A run stops with a reason when either is
 missing.

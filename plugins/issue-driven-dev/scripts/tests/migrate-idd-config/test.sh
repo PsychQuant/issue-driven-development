@@ -5,8 +5,10 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPT="$(cd "$HERE/../.." && pwd)/migrate-idd-config.sh"
 . "$(cd "$HERE/../../lib" && pwd)/assert-helpers.sh"
 
-S=$(mktemp -d)
-trap 'rm -rf "$S"' EXIT
+. "$(cd "$HERE/../../lib" && pwd)/git-fixture-helpers.sh"; git_fixture_setup
+
+S="$(git_fixture_mktemp)" || exit 1
+trap 'rm -rf "$S"; git_fixture_cleanup' EXIT
 mkdir -p "$S/a/.claude" "$S/b/.claude/.idd" "$S/n/node_modules/x/.claude"
 echo '{"github_repo":"o/a"}'        > "$S/a/.claude/issue-driven-dev.local.json"
 echo '{"github_repo":"o/b-legacy"}' > "$S/b/.claude/issue-driven-dev.local.json"
@@ -50,8 +52,8 @@ require "node_modules config was not touched" \
 # farm) can plant inside a repo you scan. `--apply` defaults to walking ALL of
 # ~/Developer, so "a repo I cloned" is inside the threat model.
 # ─────────────────────────────────────────────────────────────────────────────
-H=$(mktemp -d); OUTSIDE=$(mktemp -d)
-trap 'rm -rf "$S" "$H" "$OUTSIDE"' EXIT
+H="$(git_fixture_mktemp)" || exit 1; OUTSIDE="$(git_fixture_mktemp)" || exit 1
+trap 'rm -rf "$S" "$H" "$OUTSIDE"; git_fixture_cleanup' EXIT
 L="issue-driven-dev.local.json"
 
 # H1 — .idd is a symlink to a directory outside the repo. `mkdir -p` accepts an
@@ -142,6 +144,27 @@ refute  "H5 no .idd directory was invented next to it" test -e "$H/h5/docs/examp
 
 require "H6 symlinked legacy path is not followed" test -L "$H/h6/.claude/$L"
 assert_eq "H6 its target is unchanged" "secret" "$(cat "$OUTSIDE/linked-config.json")"
+
+# spectra-scenario: idd-config-lookup / the tool meets a committed configuration / what the tool does with the old file
+# A legacy file that git tracks is where a configuration for cloud sessions belongs (#960): at the new path a commit of it
+# would stop the CI gate.
+G="$(git_fixture_mktemp)" || exit 1
+trap 'rm -rf "$S" "$H" "$OUTSIDE" "$G"; git_fixture_cleanup' EXIT
+for r in tracked untracked; do
+  git_fixture_init "$G/$r"; mkdir -p "$G/$r/sub/.claude"
+  echo '{"github_repo":"o/g"}' > "$G/$r/sub/.claude/$L"
+done
+git -C "$G/tracked" add "sub/.claude/$L"
+GSCAN=$(bash "$SCRIPT" --scan "$G" 2>&1)
+refute_grep "a file git tracks: scan does not offer it" "would migrate: $G/tracked/sub" "$GSCAN"
+assert_grep "… it says why" "tracked by git, stays at the old path (left alone, #960): $G/tracked/sub" "$GSCAN"
+assert_grep "a file git does not track: scan offers it" "would migrate: $G/untracked/sub" "$GSCAN"
+GOUT=$(bash "$SCRIPT" --apply "$G" 2>&1); GRC=$?
+assert_exit "apply exits 0, leaving it is no failure" 0 "$GRC"
+assert_grep "… and counts it" "tracked by git): 1 " "$GOUT"
+require "the tracked file stays" test -f "$G/tracked/sub/.claude/$L"
+refute  "… and nothing is at the new path" test -e "$G/tracked/sub/.claude/.idd"
+require "the untracked file is moved" test -f "$G/untracked/sub/.claude/.idd/local.json"
 
 print_summary "migrate-idd-config"
 exit $?
