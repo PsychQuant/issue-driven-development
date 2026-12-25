@@ -284,4 +284,44 @@ round "no line" "" null null False
 round "two lines" "$C completed; severity 0 / 0 covered|$C completed; severity 0 / 0 covered" null null False
 round "a line in other words" "$C ok; severity fine" null null False
 
+# #890: whether the missing cross-model seat, for its quota, is the only gap a report shows. GitHub draws the heading and
+# the list as in these pieces (`GET …/issues/877/comments`, comment 7974971708).
+# spectra-scenario: idd-pr-hitl-modes / The cross-model seat is missing because its quota was used up / which report lacks only that seat
+GAP="codex: cross-model pass incomplete — its quota is used up"
+only() { # name expected reviewers "round check" "html at the end"
+  python3 - "$FX/clean-empty.html" "$3" "$4" "$5" > "$TMP_HTML" <<'PY'
+import sys
+html, at = open(sys.argv[1], encoding="utf-8").read(), "6 / 6 reviewers completed</p>"
+assert at in html
+print(html.replace(at, sys.argv[2] + " reviewers completed</p>\n<p>" + sys.argv[3] + "</p>") + sys.argv[4])
+PY
+  LAST_OUT=$(python3 "$GATE" --html-file "$TMP_HTML" 2>/dev/null)
+  assert_eq "$1" "$2" "$(printf '%s' "$LAST_OUT" | json_field only_quota_gap)"
+}
+Q="$C not run (its quota is used up); severity 0 / 0 covered"
+gaps() { printf '<h3 dir="auto">%s</h3>\n%s\n' "$1" "$2"; }
+list() { printf '<ul dir="auto">\n'; printf '<li>%s</li>\n' "$@"; printf '</ul>'; }
+only "only that seat" True "5 / 6" "$Q" "$(gaps "Process Gaps" "$(list "$GAP")")<h3>Rounds so far</h3><p>x</p>"
+assert_eq "… the report is degraded all the same" True "$(printf '%s' "$LAST_OUT" | json_field process_gaps)"
+only "… with the time of the reset" True "5 / 6" "$Q" "$(gaps "Process Gaps (if any)" "$(list "$GAP; it resets at 2026-12-26 09:00+0800")")"
+only "… without one" True "5 / 6" "$Q" "$(gaps "Process Gaps" "$(list "$GAP; the answer gives no reset time")")"
+only "a full round" False "6 / 6" "$C completed; severity 0 / 0 covered" ""
+only "no section" False "5 / 6" "$Q" ""
+only "a second item" False "5 / 6" "$Q" "$(gaps "Process Gaps" "$(list "$GAP" "logic: Agent failed")")"
+only "more in the same item" False "5 / 6" "$Q" "$(gaps "Process Gaps" "$(list "$GAP; logic: Agent failed")")"
+only "an item below the item" False "5 / 6" "$Q" "$(gaps "Process Gaps" "$(list "$GAP<ul><li>logic: Agent failed</li></ul>")")"
+only "a paragraph after the list" False "5 / 6" "$Q" "$(gaps "Process Gaps" "$(list "$GAP")")<p>logic: Agent failed</p>"
+only "code after the list" False "5 / 6" "$Q" "$(gaps "Process Gaps" "$(list "$GAP")")<pre>logic: Agent failed</pre>"
+only "bare text after the list" False "5 / 6" "$Q" "$(gaps "Process Gaps" "$(list "$GAP")")logic: Agent failed"
+only "a second section" False "5 / 6" "$Q" "$(gaps "Process Gaps" "$(list "$GAP")")$(gaps "Process Gaps" "$(list "logic: Agent failed")")"
+only "a line about them elsewhere" False "5 / 6" "$Q" "$(gaps "Process Gaps" "$(list "$GAP")")<h3>More</h3><p>Process Gaps: logic</p>"
+only "a section in a details block" False "5 / 6" "$Q" "<details><summary>x</summary>$(gaps "Process Gaps" "$(list "$GAP")")</details>"
+only "another seat" False "5 / 6" "$Q" "$(gaps "Process Gaps" "$(list "logic: Agent failed")")"
+only "two reviewers short" False "4 / 6" "$Q" "$(gaps "Process Gaps" "$(list "$GAP")")"
+only "no reviewer short" False "6 / 6" "$Q" "$(gaps "Process Gaps" "$(list "$GAP")")"
+only "no reviewer at all" False "0 / 1" "$Q" "$(gaps "Process Gaps" "$(list "$GAP")")"
+only "the seat was declined" False "5 / 6" "$C not run (declined by the user); severity 0 / 0 covered" "$(gaps "Process Gaps" "$(list "$GAP")")"
+only "the seat was sent and failed" False "5 / 6" "$C not completed (exit 1); severity 0 / 0 covered" "$(gaps "Process Gaps" "$(list "$GAP")")"
+only "two Round check lines" False "5 / 6" "$Q</p><p>$Q" "$(gaps "Process Gaps" "$(list "$GAP")")"
+
 print_summary

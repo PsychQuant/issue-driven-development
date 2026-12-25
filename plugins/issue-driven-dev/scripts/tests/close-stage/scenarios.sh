@@ -107,6 +107,8 @@ json.dump(cs, open(path, "w"))
 EOF
 }
 PASS_LINE="**PASS** — 0 blocking, 0 follow-up"
+SEATLESS="without the cross-model seat (its quota was used up)"   # #890: how a decision, and a report, name that one gap
+ONLY_GAP="codex: cross-model pass incomplete — its quota is used up"
 LEFT="**FAIL** — 0 blocking, 1 in-scope fix"   # #607: a PASS with an incomplete coverage line is unparseable to the gate
 base_of() { git -C "$C" merge-base origin/main "$1"; }
 
@@ -863,12 +865,12 @@ accept_case() { # name severity "verdict" "rows" [stop mode] → a judged round 
   REP=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[-1]["id"])' "$S/gh/comments.json"); gate_run; next_run; approve "$REP" "$SHA"
 }
 approve() { # report commit [quote] [extra html] — a Decision comment after the report; with a report it carries the Merge decision line
-  python3 - "$S/gh/comments.json" "$1" "$2" "${3-合併這一份}" "${4:-}" <<'EOF'
+  python3 - "$S/gh/comments.json" "$1" "$2" "${3-合併這一份}" "${4:-}" "${WITHOUT:-}" <<'EOF'
 import html, json, sys, time
-p, rep, sha, quote, extra = sys.argv[1:6]
+p, rep, sha, quote, extra, more = sys.argv[1:7]; more = more and " " + more   # what follows the commit in that line (#890)
 cs = json.load(open(p)); t = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 90000))
-line = f"**Merge decision**: merge verify report `{rep}` of commit `{sha}`" if rep else ""
-shown = f"<p><strong>Merge decision</strong>: merge verify report <code>{rep}</code> of commit <code>{sha}</code></p>" if rep else ""
+line = f"**Merge decision**: merge verify report `{rep}` of commit `{sha}`{more}" if rep else ""
+shown = f"<p><strong>Merge decision</strong>: merge verify report <code>{rep}</code> of commit <code>{sha}</code>{more}</p>" if rep else ""
 cs.append({"id": 900 + len(cs), "node_id": "IC_d", "html_url": "https://example.test/d", "user": {"login": "me", "type": "User"},
            "author_association": "OWNER", "created_at": t, "updated_at": t,
            "body": f"## 🎯 Decision\n\n> **Original** (2026-12-20)：\n> 「{quote}」\n\n### 決定\nmerge it\n\n{line}\n\n{extra}\n",
@@ -922,6 +924,97 @@ json.dump(cs, open(p, "w"))
 PY
 }
 edit_last_but_one "6 / 6 reviewers" "5 / 6 reviewers"; accept_run; stop_case "a degraded verify is not set aside" "degraded"
+# spectra-scenario: idd-pr-hitl-modes / The cross-model seat is missing because its quota was used up / a decision that goes without the cross-model seat
+seat_case() { # name severity "verdict" "rows" [stop mode] → as accept_case, for a round without the cross-model seat (#890). GAPS: its Process Gaps items, `|` between two; RECORD: none, or a change to the record; WITHOUT: the end of the decision's line
+  pr_scenario "$1"; rm "$S/gh/comments.json"
+  SEV="$2" REVIEWERS="${REVIEWERS:-5 / 6}" ROUND_CHECK="Round check: cross-model not run (${WHY:-its quota is used up}); severity ${SEVERITY:-0 / 0 covered}" verify_comment me "$SHA" "$(base_of "$SHA")" "$3" "$4"
+  REP=$(seat_gap "${GAPS:-$ONLY_GAP; it resets at 2026-12-26 09:00+0800}"); init_state PR PR no no unattended "${5:-none}"
+  [ -z "${QUOTA:-}" ] || change_run 'd["cross_model_quota"] = True'
+  seat_record "${RECORD:-}"; gate_run; next_run; WITHOUT="${WITHOUT-$SEATLESS}" approve "$REP" "$SHA"
+}
+change_run() { python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); exec(sys.argv[2]); json.dump(d, open(p,"w"))' "$C/.claude/.idd/state/idd-all-run-$N.json" "$1"; }   # python on the run state
+seat_gap() { # items of a Process Gaps section → at the end of the newest report; prints its id
+  python3 - "$S/gh/comments.json" "$1" <<'EOF'
+import json, sys
+p, gap = sys.argv[1:3]; cs = json.load(open(p)); c = cs[-1]
+c["body"] += "\n### Process Gaps\n" + "".join(f"- {g}\n" for g in gap.split("|"))
+c["body_html"] += '<h3 dir="auto">Process Gaps</h3>\n<ul dir="auto">\n' + "".join(f"<li>{g}</li>\n" for g in gap.split("|")) + "</ul>\n"
+json.dump(cs, open(p, "w")); print(c["id"])
+EOF
+}
+seat_record() { # none, or python that changes `r` → the record verify-round.py check leaves for the newest report
+  [ "$1" != none ] || return 0
+  python3 - "$S/gh/comments.json" "$C" "$SHA" "$HERE/../../lib" "$1" <<'EOF'
+import json, sys
+p, cwd, sha, lib, change = sys.argv[1:6]; sys.path.insert(0, lib); import quotaseat as q
+q.write(q.folder(cwd), sha, json.load(open(p))[-1]["body"], "cross-model probe: the quota is used up; it resets at 2026-12-26 09:00+0800")
+at = q.path_of(q.folder(cwd), sha); r = json.load(open(at)); exec(change); json.dump(r, open(at, "w"))
+EOF
+}
+approval_line() { LINE=$(IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" approval-line --repo $REPO --issue $N --report "$REP" "$@" 2>"$S/err"); RC=$?; }
+set_aside() { printf '%s' "$OUT" | python3 -c 'import json,sys; d=json.load(sys.stdin)["merged_by_decision"]; print(len(d["set_aside"]), d["set_aside"][0], "|", d["without_cross_model"])'; }
+seat_case seat-clean LOW "$PASS_LINE" ""; retry_stage; stop_case "no cross-model seat, and nobody decided" "degraded"
+accept_run "$REP" LOW; merged_status "a clean round without the cross-model seat, by a decision that says so"
+assert_eq "the result names that one gap, with the answer of the probe" "1 the missing cross-model seat (its quota was used up) | cross-model probe: the quota is used up; it resets at 2026-12-26 09:00+0800" "$(set_aside)"
+assert_output_grep "the squash message says so" "No cross-model reviewer took part in that verify: its quota was used up." "$S/gh/calls.log"
+assert_output_grep "… and names the rule" "Rules set aside: the missing cross-model seat (its quota was used up)." "$S/gh/calls.log"
+QUOTA=1 seat_case seat-quota-run LOW "$PASS_LINE" ""; accept_run; merged_status "… also when the quota was used up as the run started"
+seat_case seat-third-round LOW "$PASS_LINE" ""; change_run 'a = d["attempts"]; d["attempts"] = [dict(a[0], sha="0" * 40), dict(a[0], sha="1" * 40)] + a'
+retry_stage; stop_case "a third round, nobody decided" "degraded"; accept_run; merged_status "the third round is the clean one"
+assert_eq "… and the limit of two rounds is the other rule set aside" 2 "$(set_aside | cut -d' ' -f1)"
+seat_case seat-medium MEDIUM "**FAIL** — 1 blocking" "Blocking:error path" exhaustive-blocking; accept_run; merged_status "a MEDIUM finding as well, with a stop mode"
+WITHOUT="" seat_case seat-unsaid LOW "$PASS_LINE" ""; accept_run; stop_case "a decision that does not name the missing seat" "does not say that the merge goes without it"
+WITHOUT="without the security reviewer" seat_case seat-other-words LOW "$PASS_LINE" ""; accept_run; stop_case "a decision that names another seat" "does not read"
+RECORD=none seat_case seat-norecord LOW "$PASS_LINE" ""; accept_run; stop_case "only the report says that the quota was used up" "left no record for commit"
+RECORD='r["report_sha256"] = q.digest("another")' seat_case seat-other-text LOW "$PASS_LINE" ""; accept_run; stop_case "a record of another report" "about another text"
+RECORD='r["head"] = "0" * 40' seat_case seat-other-head LOW "$PASS_LINE" ""; accept_run; stop_case "a record that names another commit" "does not say that the seat is missing"
+RECORD='r["reason"] = "declined by the user"' seat_case seat-other-reason LOW "$PASS_LINE" ""; accept_run; stop_case "a record with another reason" "does not say that the seat is missing"
+RECORD='r = []' seat_case seat-list LOW "$PASS_LINE" ""; accept_run; stop_case "a record that is no object" "does not say that the seat is missing"
+seat_case seat-link LOW "$PASS_LINE" ""; R="$C/.claude/.idd/state/verify-quota-seat-$SHA.json"; mv "$R" "$S/r.json"; ln -s "$S/r.json" "$R"; accept_run; stop_case "a link in the place of the record" "cannot be read"
+seat_case seat-gone LOW "$PASS_LINE" ""; printf 'rm "%s"\n' "$C/.claude/.idd/state/verify-quota-seat-$SHA.json" > "$S/gh/on-checks.sh"; accept_run; stop_case "the record goes during the CI wait" "left no record for commit"
+GAPS="$ONLY_GAP|security: Agent failed → coordinator fallback" seat_case seat-and-claude LOW "$PASS_LINE" ""; accept_run; stop_case "a Claude seat is missing as well" "shows another gap"
+GAPS="$ONLY_GAP; security: coordinator fallback" seat_case seat-one-item LOW "$PASS_LINE" ""; accept_run; stop_case "… named in the same item" "shows another gap"
+REVIEWERS="4 / 6" seat_case seat-four LOW "$PASS_LINE" ""; accept_run; stop_case "… only the reviewers line says so" "shows another gap"
+WHY="declined by the user" seat_case seat-declined LOW "$PASS_LINE" ""; accept_run; stop_case "the seat was declined, its quota was not used up" "does not say that this seat is missing for its quota"
+seat_case seat-rejected LOW "**PASS** — 0 blocking, 1 rejected" "Rejected:b"; accept_run; stop_case "a Rejected finding still stops it" "Rejected"
+seat_case seat-high HIGH "**PASS** — 0 blocking, 1 follow-up" "Follow-up:b"; accept_run; stop_case "a serious Follow-up still stops it" "above MEDIUM"
+SEVERITY="not checked (no FINDING line from logic)" seat_case seat-severity LOW "$PASS_LINE" ""; accept_run; stop_case "severities that were not compared still stop it" "were not compared"
+seat_case seat-ci LOW "$PASS_LINE" ""; ci_gate 1; accept_run; stop_case "a failure of CI still stops it" "guardrail 2"
+seat_case seat-older LOW "$PASS_LINE" ""; verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE"; gate_run; accept_run; stop_case "a newer report still stops it" "is not the newest verify report"
+seat_case seat-other-person LOW "$PASS_LINE" ""; in_ci 'cs.append(dict(cs[-1], id=990, user={"login": "mate", "type": "User"}, body="wait", body_html="<p>wait</p>"))'; accept_run; stop_case "another person's comment still stops it" "mate"
+seat_case seat-unattended LOW "$PASS_LINE" ""; approval_line --without-cross-model yes --cwd "$C"
+assert_eq "approval-line prints the line that goes without the seat" "**Merge decision**: merge verify report \`$REP\` of commit \`$SHA\` $SEATLESS" "$LINE"
+approval_line; assert_eq "… and the other line without the flag" "**Merge decision**: merge verify report \`$REP\` of commit \`$SHA\`" "$LINE"
+approval_line --without-cross-model yes; assert_exit "… --cwd is needed" 64 "$RC"
+approval_line --cwd "$C"; assert_exit "… and means nothing alone" 64 "$RC"
+approval_line --without-cross-model no --cwd "$C"; assert_exit "… the flag has one value" 64 "$RC"
+bash -c '. "$1/../../lib/unattended-state.sh"; mark_unattended "$2" test' _ "$HERE" "$C"; approval_line --without-cross-model yes --cwd "$C"
+assert_exit "an unattended run gets no such line" 3 "$RC"; assert_eq "… nothing is printed" "" "$LINE"; assert_output_grep "… and it says why" "only a person decides" "$S/err"
+accept_run; stop_case "an unattended run cannot merge without the seat" "unattended"
+bash -c '. "$1/../../lib/unattended-state.sh"; clear_unattended "$2"' _ "$HERE" "$C"; rm "$C/.claude/.idd/state/verify-quota-seat-$SHA.json"
+approval_line --without-cross-model yes --cwd "$C"; assert_exit "no record: no line" 3 "$RC"; assert_output_grep "… and it says why" "left no record for commit" "$S/err"
+# the report goes through verify-round.py as in a round, and is posted as that program left it
+pr_scenario seat-both-programs; rm "$S/gh/comments.json"; REVIEWERS="5 / 6" ROUND_CHECK="" verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE"; REP=$(seat_gap "$ONLY_GAP"); init_state PR; mkdir -p "$S/bin" "$S/home"
+cat > "$S/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+for a in "$@"; do case "$a" in text=@*) f="${a#text=@}" ;; esac; done
+python3 -c 'import sys; from markdown_it import MarkdownIt; print(MarkdownIt("commonmark", {"breaks": True}).enable("table").render(open(sys.argv[1], encoding="utf-8").read()))' "$f"
+EOF
+cat > "$S/bin/codex-call" <<'EOF'
+#!/bin/sh
+echo 'error: HTTP 429: {"type": "usage_limit_reached"}' >&2; exit 1
+EOF
+chmod +x "$S/bin/gh" "$S/bin/codex-call"; RUN="$C/.claude/.idd/state"
+round() { HOME="$S/home" XDG_CACHE_HOME="" PATH="$S/bin:$PATH" python3 "$HERE/../../verify-round.py" "$@"; }
+V=$(round new --issue 7 --cwd "$C"); printf 'NO FINDINGS\n' | tee "$V/findings_requirements.md" "$V/findings_logic.md" "$V/findings_security.md" "$V/findings_regression.md" "$V/findings_devils-advocate.md" > /dev/null
+round probe --dir "$V" --codex-call "$S/bin/codex-call" > /dev/null; assert_exit "the probe: the quota is used up" 10 $?; round seat --dir "$V" --skipped quota > /dev/null
+python3 -c 'import json,sys; open(sys.argv[2],"w").write(json.load(open(sys.argv[1]))[-1]["body"])' "$S/gh/comments.json" "$V/master.md"
+round check --dir "$V" --report "$V/master.md" --repo o/r --cwd "$C" --expect-sha "$SHA" --expect-base "$(base_of "$SHA")" > "$S/checked" 2>&1; assert_exit "verify-round.py check passes the report" 0 $?
+assert_file_exists "… and leaves the record" "$RUN/verify-quota-seat-$SHA.json"
+"$S/bin/gh" "text=@$V/master.md" > "$S/report.html"
+python3 -c 'import json,sys; p=sys.argv[1]; c=json.load(open(p)); c[-1].update(body=open(sys.argv[2]).read().rstrip("\n"), body_html=open(sys.argv[3]).read()); json.dump(c, open(p,"w"))' "$S/gh/comments.json" "$V/master.md" "$S/report.html"
+round remove --dir "$V" > /dev/null; gate_run; next_run; approval_line --without-cross-model yes --cwd "$C"; assert_exit "approval-line takes that record" 0 "$RC"
+WITHOUT="$SEATLESS" approve "$REP" "$SHA"; accept_run; merged_status "the report and the record as verify-round.py left them"
 pr_scenario accept-usage; accept_run 5 HIGH; assert_exit "HIGH is not a limit that can be given" 64 "$RC"; retry_stage --accept-report 5; assert_exit "--accept-report needs --max-severity" 64 "$RC"
 
 echo "close-stage: direct-commit mode"

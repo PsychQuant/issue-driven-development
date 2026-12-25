@@ -50,17 +50,38 @@ close stage 不合併的一輪，維護者可以決定照樣合併。只在他�
 
 `run` 開始時與合併之前各讀一次。少一項、沒有引用原話、有兩行、留言被編輯、隱藏或刪除、之後又有另一則 Decision（收回就是這樣做），都停。
 
-擱置的規則只有這三條（封閉列舉，不得依性質相似類推）：
+擱置的規則只有這四條（封閉列舉，不得依性質相似類推），第四條要核准的那一行明講：
 
 | 規則 | 說明 |
 |---|---|
 | 這一輪在迴圈裡的答案 | 有停止模式時是判定表的答案；沒有時是「判定要乾淨」與兩輪的上限 |
 | fix 的答案 | `next` 對這份報告回過 fix |
 | 覆蓋率行 | `X / Y requirements addressed` 不完整 |
+| 少了跨模型那一席 | 額度用完而沒跑，沒有別的缺口。只在核准的那一行寫明時（〈只差跨模型那一席〉） |
 
-其餘照舊擋下：報告不是最新的、不是審這個 commit 的、讀不出來；有 finding 的嚴重度高於給的上限（HIGH 以上不能給）；有 `Rejected`、`Needs decision` 或嚴重的 Follow-up；reviewer 沒到齊或 verify 降級；CI；close 關鍵字；別人插手。無人值守的標記還在時一律拒絕，所以 run 不能自己用它。只用在 PR path 上指名 issue 的 run。
+其餘照舊擋下：報告不是最新的、不是審這個 commit 的、讀不出來；有 finding 的嚴重度高於給的上限（HIGH 以上不能給）；有 `Rejected`、`Needs decision` 或嚴重的 Follow-up；第四條以外的 reviewer 沒到齊或 verify 降級；CI；close 關鍵字；別人插手。無人值守的標記還在時一律拒絕，所以 run 不能自己用它。只用在 PR path 上指名 issue 的 run。
 
 結果的 `merged_by_decision` 與 squash 訊息寫明這是決定、依據哪一則 Decision、擱置了哪幾條。
+
+### 只差跨模型那一席（#890）
+
+額度用完時跑的 verify 少了跨模型那一席，close stage 不自己合併。維護者看過報告、明講沒有那一席也要合併時，照上面的順序做，差別只有核准的那一行：第 2 步的 `idd-comment` 再加 `--without-cross-model`，由 `approval-line --without-cross-model yes --cwd <那次 run 的 clone>` 印出：
+
+```
+**Merge decision**: merge verify report `<id>` of commit `<40 字元>` without the cross-model seat (its quota was used up)
+```
+
+第 3 步的指令不變。全部成立才擱置這一個缺口（封閉列舉，不得依性質相似類推）：
+
+1. 核准的那一行以上面那一段結尾。沒有寫就停，reason 說要補的是哪一行。
+2. 那個 clone 裡有 `verify-round.py check` 替這一份報告、這一個 commit 留下的紀錄，說那一席因為額度用完而沒跑（[`verify-round.md`](verify-round.md)〈只差這一席的紀錄〉）。報告自己怎麼寫不算證明。
+3. `verify-gate.py` 重讀報告，除了那一席沒有別的缺口。Claude 的席位有缺、coordinator 代審、那一席是被拒絕或派出後失敗，都照舊停。
+
+擱置的只有「降級」這一件事，上面的其他檢查照做，包括嚴重度上限、`Rejected`、CI、別人插手。這種 run 也常超過兩輪：兩輪的上限本來就在表的第一條裡，兩個理由可以同時擱置。合併之前紀錄與核准再讀一次。
+
+無人值守的 run 不能做這個決定：標記還在時 `approval-line` 不印這一行，`run --accept-report` 也拒絕。紀錄留在做 verify 的那個 clone，換一個 clone 就沒有；run 過期（〈什麼時候可以〉第 2 項）也一樣要再跑一輪。
+
+結果的 `merged_by_decision` 多一欄 `without_cross_model`（探測那一行），squash 訊息寫 `No cross-model reviewer took part in that verify`，交給 `/idd-close` 的指示請它在 `### Verification` 寫明。
 
 ## push 的結果不明（rest 的 direct-commit，#583）
 

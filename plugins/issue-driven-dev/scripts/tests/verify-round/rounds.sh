@@ -304,3 +304,39 @@ OUT=$(TMPDIR="$W/late-tmp" python3 "$HERE/probe-end.py" in-time "$VR" probe --co
 assert_exit "an answer, and the folder of the probe cannot be removed: available" 0 "$RC"; assert_grep "… and says so" "cross-model probe: available" "$OUT"
 assert_eq "… without an error" "" "$(tail -1 "$W/err")"; assert_true "… and the folder is still there" "[ -f \"$W\"/late-tmp/idd-codex-probe-*/late ]"
 vr seat --dir "$D" --skipped quota; assert_eq "a seat left out for it is recorded as that" "cross-model not run (its quota is used up)" "$OUT"
+
+echo "verify-round: the record of a round that lacks only the cross-model seat (#890)"
+# spectra-scenario: idd-verify / The quota is used up and a person decides later / when the record of the missing seat is written
+K="$(git_fixture_mktemp)" || exit 1; git_fixture_init "$K"; git -C "$K" commit -q --allow-empty -m a; HEAD_SHA=$(git -C "$K" rev-parse HEAD)
+STATE="$K/.claude/.idd/state"; mkdir -p "$STATE"; KEPT="$STATE/verify-quota-seat-$HEAD_SHA.json"
+GAP="codex: cross-model pass incomplete — its quota is used up"
+used_up() { export SAYS_FILE="$W/said" PROBE_RC=1; echo 'error: HTTP 429: {"type":"usage_limit_reached","resets_in_seconds":3600}' > "$W/said"; }
+quota_round() { # a round that lacks only that seat, for its quota, and its report
+  new_round; for r in requirements logic security regression devils-advocate; do echo "NO FINDINGS" > "$D/findings_$r.md"; done
+  used_up; probe --dir "$D"; assert_exit "the probe, kept in the round" 10 "$RC"; PROBED="$OUT"; vr seat --dir "$D" --skipped quota
+  { printf '## Verify: #7\n\n### Engine\nmanual\n5 / 6 reviewers completed\n\n### Aggregate\n**PASS** — 0 blocking\n\n**Reviewed**: `%s`\n\n### 要求覆蓋率\n1 / 1 requirements addressed\n\n' "$HEAD_SHA"
+    printf '### Findings（合併後）\n| # | Severity | Finding | Source | Action |\n|---|---|---|---|---|\n\n### Process Gaps\n- %s\n' "$GAP"; } > "$D/master.md"
+}
+quota_check() { vr check --dir "$D" --report "$D/master.md" --repo o/r --cwd "${1:-$K}" ${2+--expect-sha} ${2+"$2"}; }
+recorded() { quota_check "$K" "$HEAD_SHA"; assert_exit "$1: the report can be posted" 0 "$RC"; assert_file_exists "… and the record is written" "$KEPT"; assert_eq "… with nothing to say about it" "" "$ERR"; }
+unrecorded() { quota_check "$K" "$HEAD_SHA"; assert_exit "$1: the report can be posted" 0 "$RC"; assert_file_absent "… and there is no record" "$KEPT"; assert_grep "… and it says why" "quota seat not recorded, so no decision can merge this round without the cross-model seat: $2" "$ERR"; }
+quota_round; recorded "only that seat is missing"
+assert_eq "it holds the commit, the reason, what the probe said, and the digest of the report as posted" "$HEAD_SHA|cross-model|its quota is used up|$PROBED|True" \
+  "$(python3 -c 'import json,sys; sys.path.insert(0,sys.argv[1]); import quotaseat as q; r=json.load(open(sys.argv[2])); print(r["head"], r["missing"], r["reason"], r["probe"], r["report_sha256"]==q.digest(open(sys.argv[3]).read().rstrip()+"\r\n"), sep="|")' "$PLUGIN/scripts/lib" "$KEPT" "$D/master.md")"
+assert_eq "… and it is the one file left there" "$(basename "$KEPT")" "$(ls "$STATE")"
+sed 's/^- codex:.*/&\n- logic: Agent failed/' "$D/master.md" > "$W/m"; cp "$W/m" "$D/master.md"
+unrecorded "a second gap, on a commit that had a record" "the report shows another gap"
+quota_round; printf '## logic review (coordinator self-review — process gap)\nNO FINDINGS\n' > "$D/findings_logic.md"; unrecorded "the coordinator stood in for a seat" "the coordinator stood in for logic"
+quota_round; rm "$D/findings_logic.md"; unrecorded "a reviewer returned nothing" "the severities were not compared"
+quota_round; printf 'NO FINDINGS \377\n' > "$D/findings_logic.md"; unrecorded "a reviewer's report that does not read" "the severities were not compared"
+quota_round; rm "$D/seat-probe.json"; unrecorded "the probe was not kept in the round" "\`probe --dir\` did not record"
+quota_round; echo '{' > "$D/seat-probe.json"; unrecorded "what was kept does not read" "\`probe --dir\` did not record"
+quota_round; unset SAYS_FILE; PROBE_RC=0; probe --dir "$D"; assert_exit "the probe again: available" 0 "$RC"; unrecorded "the last probe said available" "\`probe --dir\` did not record"
+quota_round; vr seat --dir "$D" --skipped declined; quota_check "$K" "$HEAD_SHA"; assert_file_absent "the seat was declined: no record" "$KEPT"; assert_eq "… and nothing about its quota" "" "$ERR"
+quota_round; mkdir "$W/no-run"; quota_check "$W/no-run" "$HEAD_SHA"; assert_exit "a checkout without a run: the report can be posted" 0 "$RC"; assert_true "… and nothing is made there" "[ -z \"\$(ls -A '$W/no-run')\" ]"; assert_eq "… or said" "" "$ERR"
+quota_round; quota_check "$K" ""; assert_file_absent "no commit: no record" "$KEPT"
+mv "$STATE" "$W/elsewhere"; ln -s "$W/elsewhere" "$STATE"; quota_round; quota_check "$K" "$HEAD_SHA"; assert_file_absent "nothing is written through a link" "$W/elsewhere/$(basename "$KEPT")"; rm "$STATE"; mv "$W/elsewhere" "$STATE"
+OLD="$STATE/verify-quota-seat-$(printf '%040d' 1).json"; echo '{}' > "$OLD"; echo '{}' > "$STATE/idd-all-run-7.json"
+python3 -c 'import os,sys,time; o=time.time()-15*86400; [os.utime(p,(o,o)) for p in sys.argv[1:]]' "$OLD" "$STATE/idd-all-run-7.json"
+quota_round; recorded "a later round"; assert_file_absent "… removes a record of 15 days ago" "$OLD"; assert_file_exists "… and no other file" "$STATE/idd-all-run-7.json"
+used_up; probe; assert_exit "the probe without --dir still answers" 10 "$RC"; probe --dir "$W/gone"; assert_exit "… with a directory that is gone: 4" 4 "$RC"

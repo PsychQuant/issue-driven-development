@@ -37,11 +37,24 @@
 
 | 情況 | 做什麼 |
 |---|---|
-| 帶了 `--accept-no-cross-model` | 印出探測那一行，不派 Codex，其餘照常；seat 記 `--skipped quota`，那一席算在 T、不算在 R，報告寫 `Process Gaps` |
+| 帶了 `--accept-no-cross-model` | 印出探測那一行，不派 Codex，其餘照常；seat 記 `--skipped quota`，那一席算在 T、不算在 R，報告的 `### Process Gaps` 寫 `- codex: cross-model pass incomplete — its quota is used up` 這一項 |
 | attended，沒帶 | AskUserQuestion 三選一：等到重置再跑、這一輪不含跨模型（同上一列）、取消。`codex` 引擎只有 Codex，沒有第二個選項 |
 | unattended，沒帶 | 停在這裡：不派任何 reviewer、不貼報告，跑 `remove`，最後一行印 `Verify stopped: cross-model probe — <探測那一行>` |
 
 選了等待或取消時也以那一行 `Verify stopped:` 結束。`/idd-all` 與 `/idd-all-chain` 在無人值守時自己帶這個旗標：run 走到開 PR、絕不自動合併、回報寫明那一席沒跑。`/idd-all` 開始時的那一次探測由 `close-stage.py init --codex-call` 做，結果寫進 run-state：說額度用完時，之後的輪次那一席恢復了也不自動合併（只有 `--accept-report` 記下的決定能合併）；chain 的 sub-run 不做這一次。探測與派出之間額度可能改變，所以那一席有沒有完成仍以 `Round check:` 為準。
+
+### 只差這一席的紀錄（#890）
+
+那一席到最後都沒跑時，報告是降級的，close stage 不自己合併。維護者可以決定照樣合併，但他的決定要明講沒有這一席，而且「因為額度用完」要由程式證明，不由報告的文字證明：報告是留言，那些字誰都能照寫。做法見 [`close-stage-rerun.md`](close-stage-rerun.md)〈只差跨模型那一席〉。
+
+證明是 `check` 留下的一個檔：受審 checkout 的 `.claude/.idd/state/verify-quota-seat-<head commit>.json`，寫著 commit、報告全文的 SHA-256、原因，以及 `probe` 印出的那一行。全部成立才寫（封閉列舉，不得依性質相似類推）：
+
+1. 這一輪最後一次 `probe --dir` 的答案是額度用完。沒有帶 `--dir` 就沒有留下答案，也就沒有紀錄。
+2. 那一席記的是 `--skipped quota`。
+3. 五個 Claude 席位的報告都不是 coordinator 代寫的，嚴重度也核對過。
+4. `verify-gate.py` 讀渲染後的報告，回 `only_quota_gap` 是 true：`Round check:` 寫 `cross-model not run (its quota is used up)`；`R / T reviewers completed` 的 R 剛好比 T 少一；`Process Gaps` 全文只出現一次，是獨立的標題，底下只有上表那一項，後面最多接 `; it resets at <時間>` 或 `; the answer gives no reset time`。
+
+那一席記的是 `declined`、`cloud` 或 `team`，或派出後沒有完成時，不寫紀錄，也不另外印訊息。記的是 `quota` 而其他項不成立時，`check` 照常放行報告，另外印 `quota seat not recorded` 與原因。同一個 commit 再跑 `check` 會先拿掉上一次的紀錄；超過 14 天的紀錄在下一次寫入時刪掉。checkout 沒有 `.claude/.idd/state`（沒有 `/idd-all` 的 run）時什麼都不寫。
 
 ## reviewer 的報告（#504）
 
@@ -86,7 +99,7 @@ Claude Code 拒絕 subagent 寫報告檔，所以 reviewer 用最後一則訊息
 Round check: cross-model <completed | not completed (原因) | not run (原因)>; severity <N / N covered | not checked (原因)>
 ```
 
-`close-stage.py` 只在它寫 `completed` 與 `N / N covered` 時合併。沒有這一行、有兩行、或讀不出來，也不合併：報告能貼、PR 能開，合併由人決定。
+`close-stage.py` 只在它寫 `completed` 與 `N / N covered` 時自己合併（少了跨模型那一席的例外只有人的決定，見〈只差這一席的紀錄〉）。沒有這一行、有兩行、或讀不出來，也不合併：報告能貼、PR 能開，合併由人決定。
 
 | reviewer 給的 | 報告寫的 | 結果 |
 |---|---|---|
