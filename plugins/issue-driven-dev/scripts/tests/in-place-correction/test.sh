@@ -342,7 +342,7 @@ for s in idd-verify idd-diagnose idd-reorganize; do
 done
 # Round 6: the --correct flow moved into the helper; its behavior is exercised
 # end to end in scripts/tests/correct-flow (re-read E3, fetch failure E7, …).
-assert_output_grep "the run delegates --correct to the correct-apply flow" "_captured(_correct_apply, work, state, attested)" "$HELPER"
+assert_output_grep "the run delegates --correct to the correct-apply flow" "_captured(_correct_apply, work, state, attested, shown)" "$HELPER"
 assert_output_grep "correct-apply re-reads the target after confirmation" 'return _refused("changed-since-preview")' "$HELPER"
 refute_output_grep "idd-edit has no global ISSUE_BODY_TARGET routing" "ISSUE_BODY_TARGET" "$SKILLS/idd-edit/SKILL.md"
 assert_output_grep "idd-comment errata self path takes --correction-file" "--correction-file" "$SKILLS/idd-comment/SKILL.md"

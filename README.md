@@ -46,7 +46,7 @@ parser 需要 Python 3.10 以上（macOS 內建的 `/usr/bin/python3` 是 3.9，
 
 - **`.docx` / Telegram / Apple Mail / Apple Notes 來源** — `/idd-issue` 從這些來源讀文字 + 抽附件需對應 MCP plugin
 - **`idd-verify --loop` / `idd-all` (PR, unattended) mode** — 需要 [`ralph-loop`](https://github.com/anthropics/claude-plugins-official) 作為 outer driver(#28 預計補完整文件)
-- **Claude Code 雲端 session 跑 `/idd-all`（#416，實驗性）** — 在雲端環境的 setup script 安裝 plugin 與 egress 依賴；GitHub 走 REST、verify 只有 Claude、停在 verified；合併之後，可以在有人在場的雲端 session 或本機跑 `/idd-close`。見 [`references/claude-code-remote-tools.md`](./plugins/issue-driven-dev/references/claude-code-remote-tools.md)
+- **Claude Code 雲端 session 跑 `/idd-all`（#416，實驗性）** — 在雲端環境的 setup script 安裝 plugin 與 egress 依賴；GitHub 走 REST、verify 只有 Claude、停在 verified；合併之後，可以在有人在場的雲端 session 或本機跑 `/idd-close`；`/idd-comment` 與 `/idd-edit` 在那裡也照原本的指令跑（#958）。見 [`references/claude-code-remote-tools.md`](./plugins/issue-driven-dev/references/claude-code-remote-tools.md)
 
 完整 matrix 與 install 指令見 [`plugins/issue-driven-dev/README.md#requirements`](./plugins/issue-driven-dev/README.md#requirements)。
 

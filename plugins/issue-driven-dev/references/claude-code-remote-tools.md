@@ -6,8 +6,9 @@ reach GitHub: GraphQL is blocked and REST works. This reference says what differ
 there (#416, capability `cloud-session-runtime`).
 
 Each in-scope `SKILL.md` carries one runtime note that points here. `idd-all`'s own bash blocks, the contract of
-`references/spec-wrapper.md` and every script are written in REST already. The blocks of `idd-close` and `idd-config` source
-`scripts/lib/cloud-gh.sh`, which answers their porcelain over REST (see [`idd-close`](#idd-close) and
+`references/spec-wrapper.md`, the blocks of `idd-comment` and `idd-edit` (see
+[their section](#idd-comment-and-idd-edit)) and every script are written in REST already. The blocks of `idd-close` and
+`idd-config` source `scripts/lib/cloud-gh.sh`, which answers their porcelain over REST (see [`idd-close`](#idd-close) and
 [`idd-config`](#idd-config)): run them as written. In
 the other in-scope skills the agent applies the mapping below wherever the skill shows `gh` porcelain.
 
@@ -62,7 +63,8 @@ its exit code, never by its output.
 | `gh issue close N --reason "not planned"`, only where the skill cleans up an issue it made itself | `gh api repos/R/issues/N -X PATCH -f state=closed -f state_reason=not_planned` |
 | `gh issue close N`, `gh issue reopen N`, only in `idd-close` | `scripts/lib/cloud-gh.sh` sends the PATCH (`state_reason` `completed`, `reopened`) and exits 1 unless GitHub answers with the new state; refused when nobody attends or the session has a `security` hold |
 | `gh release download TAG -p FILE`, public repository | `curl -fL -o FILE https://github.com/R/releases/download/TAG/FILE`, without a token |
-| `gh release view`, `gh release create`, `gh release upload` (attachments) | not verified in a cloud session; when one fails, say that the attachment was not uploaded |
+| `gh release view`, `gh release create`, `gh release upload` (attachments) | not called: `gh release view` is GraphQL (403). `attach-upload.py` uploads nothing in a cloud session and writes the list of the files with their size and SHA-256 (#958) |
+| `gh api repos/R/collaborators`, `gh api orgs/O/members`, `gh api users/LOGIN` (REST, HTTP 403 from the session's proxy) | `gh api repos/R/assignees --paginate`: logins without names; `gh api repos/R/assignees/LOGIN` exits 0 for one that is in it (`rules/tagging-collaborators.md`) |
 | `gh auth status` | `gh auth status \|\| gh api user --jq .login`: the first always fails in a cloud session, the second asks the API the run will use |
 
 Issue writes, and the title and body of a pull request (#832), go through `scripts/gh-egress.sh`, cloud or not: it runs
@@ -164,6 +166,32 @@ is a call of its own, made by a person after the pull request is merged.
 - **Left for a local session**: the distribution sync (the release skills are not there and tags cannot be pushed; the
   commands are written into the closing summary), and the worktrees, clones and tree lock of the person's own machine.
 
+## `idd-comment` and `idd-edit`
+
+Both are typed as in a local session and need no preparation (#958).
+
+- **`scripts/cloud-post-prep.sh` runs first**: Step 0.3 of `idd-comment` calls it, and so does `run-start` of
+  `idd-edit-helper.py` and, before it reopens the issue, the reopen of `idd-close`. It stops when the session has a `security` hold, the repository cannot be read, or the packages
+  of `scripts/requirements-egress.txt` are missing and cannot be installed (`scripts/lib/cloud-post.sh`, shared with
+  `idd-close`). For a comment any `python3` on `PATH` may have them, as `gh-egress.sh` looks (#580); for an edit the first
+  one, which runs the helper. It ends with `SCRUB=`, the privacy level read through `gh-rest.sh repo-view`; what cannot be read is
+  `enforce`.
+- **What a person has to see first (#778).** `gh-egress.sh` refuses a comment with exit 17 or 16 and prints the digest;
+  `idd-comment` sends the same file again with it after the person agreed. `idd-edit-helper.py prepare` prints `SHOWN=`
+  with the preview and `apply --shown` takes it back, before anything is archived. The text of a `--correct` differs
+  from its preview by the backup id; the helper checks that nothing else does. `restore`, and the recovery by hand in
+  `skills/idd-edit/SKILL.md`, ask the same check (`idd_cloud_may_post`), without printing the archived text.
+  `attach-upload.py`, when it writes the list of files into the issue body, keeps a text that was held back in a file,
+  names it, and takes `--shown` as well.
+- **A correction is made in place, and says before the write that its archive will not last** (`ARCHIVE=container-only`).
+  `restore` works while the container lives. Afterwards the text from before is in GitHub's edit history, of an issue
+  body as of a comment, for everyone who can read the repository, until someone with write access deletes that revision.
+- **Nobody attends**: an edit that has to be asked about is refused (`REASON=unattended`), and nothing is restored, by
+  `restore` (exit 4) or by hand; a comment follows the gates of
+  `gh-egress.sh`, as every other post of the session. Whether to wait for an answer is #918.
+- **Gone with the container**: the archive and the backups of `idd-edit`, and the Spectra bookmark of `idd-comment`.
+- **Another GitHub account** cannot be switched to here: its comments are corrected from a local session.
+
 ## `idd-config`
 
 All four subcommands are typed as in a local session (#960). The questions of `init` (a fork, someone else's repository) never
@@ -211,8 +239,9 @@ These stop and say why. Run them from a local session.
 | `--target` or a group issue in a repository that is not attached | the session is bound to its repositories | `hint: this cloud session cannot reach R; attach the repository …` |
 | the tags `idd-N-baseline` and `idd-N-verified` | the proxy refuses tag pushes | the graceful-skip warning of the step |
 | `idd-close` in a session nobody attends | a closing summary cannot be called back, and its warnings need a person | `Close stopped: Step 0 — nobody attends this cloud session …` |
-| `idd-comment`, `idd-edit`, `idd-reorganize` | not ported: outside the `/idd-all` path | their porcelain fails with GitHub's 403; what they send through `gh-egress.sh` works |
-| attachments (`process-attachments.sh download`), uploads (`gh release upload`) | they authenticate with `gh auth token`, a placeholder there | not verified, for a public repository either: a release file downloads there without a token (#896), but the script sends the placeholder along. A failed download is recorded in the manifest and reported |
+| `idd-reorganize` | not ported: outside the `/idd-all` path | their porcelain fails with GitHub's 403; what they send through `gh-egress.sh` works |
+| uploads of attachments (`attach-upload.py`) | `gh release view` is GraphQL (#958) | the files are listed with size and SHA-256 under "Attachments not uploaded", with the reason |
+| attachments (`process-attachments.sh download`) | it authenticates with `gh auth token`, a placeholder there | not verified, for a public repository either: a release file downloads there without a token (#896), but the script sends the placeholder along. A failed download is recorded in the manifest and reported |
 
 ## Status
 
@@ -224,6 +253,9 @@ downloads release files of two public repositories that were not attached, with 
 `release-assets.githubusercontent.com`; `raw.githubusercontent.com` gives 200 as well; `gh release download` gives 403.
 There is `sha256sum` and no `swift`, and `~/.cache` can be written to. So `scripts/idd` gets its executable from the
 GitHub release with `curl`, and there is no second source.
+Checked on 2026-12-25 (#958): `repos/R/assignees` answers, `repos/R/collaborators`, `orgs/O/members`, `users/LOGIN` and
+`gh release view` give 403.
+
 Checked on 2026-12-25 (#960): the bash blocks of `idd-config` in such a session, against an attached repository, one that is
 not attached, and an `origin` set to a proxy address by hand. No session with a proxy address of its own was at hand, and
 neither was a fork.

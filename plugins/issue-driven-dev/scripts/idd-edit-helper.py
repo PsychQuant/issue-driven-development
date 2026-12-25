@@ -32,9 +32,13 @@ Subcommands:
   archive <comment|issue> <id> --from-file <path> --repo <owner/repo>
                                — Write the prior text to the correction
                                  archive; print only the backup id (#351).
-  restore <backup-id> --repo <owner/repo>
+  restore <backup-id> --repo <owner/repo> [--shown <digest>]
                                — PATCH a target back to its archived text
-                                 without displaying it (#351).
+                                 without displaying it (#351). In a cloud session
+                                 the hold and the privacy line are asked first
+                                 (#778, #958), and nothing is restored when
+                                 nobody attends it.
+  scrub-tier <owner/repo>      — Print the privacy tier of a repository.
 
 Exit codes:
   0  — success
@@ -44,7 +48,8 @@ Exit codes:
   4  — R5 gate refused (author is neither OWNER, a bot, nor you; no
        --override-user-content), or --correct on anyone else's content or
        on a verify report (#538);
-       correct-prepare / correct-apply: not done (RESULT= / REASON= say why)
+       correct-prepare / correct-apply: not done (RESULT= / REASON= say why);
+       restore, cloud session: held back (#958)
   5  — --body-file unreadable / refused
   6  — check-correction refused a protected region
   7  — archive: refused (not a git work tree / path not ignored / write
@@ -71,6 +76,7 @@ import unicodedata
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "lib"))
+import cloudsession  # noqa: E402  (is this a Claude Code cloud session, #416)
 import mainworktree  # noqa: E402  (where the main working tree is, #865)
 
 # ── R4/R5 helpful messages (constants, must match bash reference substrings) ──
@@ -787,7 +793,8 @@ def validate_target_subcmd(argv):
         err(
             f"Refuse: {comment_id} was written by {login} ({assoc}); --correct only "
             "rewrites your own content. If you wrote it under another GitHub account, "
-            "switch to it (`gh auth switch`) and run again; otherwise propose the correction with "
+            + ("correct it from a local session of that account" if cloudsession.is_cloud()   # one account here (#958)
+               else "switch to it (`gh auth switch`) and run again") + "; otherwise propose the correction with "
             + ("/idd-comment --type correction (an issue body has no comment id for --type errata)"
                if is_issue else "/idd-comment --type errata") + " instead (#351)."
         )
@@ -1813,6 +1820,62 @@ def _egress(args):
     return proc.returncode
 
 
+HISTORY = ("the text from before is in the edit history on GitHub (the \"edited\" menu), for everyone who can read the "
+           "repository, until someone who can write to it deletes that revision")
+
+
+def _lib(function, *args):
+    """(exit code, what it printed) of a function of lib/cloud-session.sh."""
+    lib = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib", "cloud-session.sh")
+    proc = subprocess.run(["bash", "-c", '. "$1" || exit 1; shift; "$@"', "bash", lib, function] + list(args),
+                          stdout=subprocess.PIPE)
+    return proc.returncode, proc.stdout.decode("utf-8", errors="replace").strip()
+
+
+def _unattended_cloud():
+    return cloudsession.is_cloud() and _lib("idd_cloud_interaction") != (0, "attended")
+
+
+def _cloud_may_post(path, shown=""):
+    """(0, "") when this text may be sent, (3, digest) when a person has to see
+    all of it first, (1, reason) when it is not sent: the session's hold and
+    the privacy line, asked before anything is archived or written (#778,
+    #958). gh-egress.sh asks them again on what it sends. Any other answer of
+    the check is a refusal. Outside a cloud session always 0."""
+    if not cloudsession.is_cloud():
+        return 0, ""
+    code, said = _lib("idd_cloud_may_post", path, shown or "")
+    if code == 3 and re.fullmatch(r"[0-9a-f]{64}", said):
+        return 3, said
+    return (0, "") if code == 0 else (1, said if code == 1 and said else "the check of the cloud session could not run")
+
+
+def _shown_ready(target, preview, shown, again):
+    """(False, "") when the person has to see this preview first: nothing is
+    recorded or removed, so the same call can be made again with the digest.
+    Else (True, the digest to pass on): "" when none is needed (#958)."""
+    code, said = _cloud_may_post(preview, shown)
+    if code == 3:
+        err(f"ERROR: {target}: the person has to see the whole text first. Show them all of {preview}; after they "
+            f"agree, run {again} again with --shown {said}" + (" (the digest that was passed names another text)" if shown else ""))
+        return False, ""
+    if shown and (not cloudsession.is_cloud() or _lib("idd_cloud_shown_sum", os.devnull, preview) != (0, shown)):
+        shown = ""   # not needed here, and it does not name this text: nothing is claimed with it
+    return True, shown
+
+
+def _shown_args(digest):
+    return [f"--shown={digest}"] if digest else []
+
+
+def _print_shown(digest):
+    """SHOWN= in a cloud session, when the person has to see the whole text
+    before it is written; apply takes it back as --shown (#958)."""
+    if digest:
+        err("Cloud session: show the person the whole PREVIEW, not a part of it. After they agree, pass this digest to apply:")
+        print(f"SHOWN={digest}")
+
+
 NOTE_MAX = 200
 # The label of the visible line (#531). A closed list of two; --note-label names
 # one, and without it _label_for chooses. idd-close Step 3.6 skips both shapes
@@ -2008,8 +2071,16 @@ def _correct_prepare(work, target, kind, num, repo, section, scrub, content):
     # is never confirmed or archived (round 3). Mentions the target already had
     # were published already; a mention the correction adds is still refused.
     floor = _floor(scrub, preview, backup)
+    asked = scrub == "enforce" or _reply_272(preview, backup)   # what Step 3 asks about a --correct
+    if asked and _unattended_cloud():
+        err(f"✗ {target}: this correction is written after a person agreed to it, and nobody attends this cloud session — nothing was prepared")
+        return _refused("unattended", work)
+    code, said = _cloud_may_post(preview)
+    if code == 1:
+        err(f"✗ {target}: {said} — nothing was prepared (#778)")
+        return _refused("egress", work)
     if _egress(["check", "--body-file", preview, "--scrub-attested", floor]
-               + _mention_args(mentions)) != 0:
+               + _mention_args(mentions) + _shown_args(said)) != 0:
         return _refused("egress", work)
     state = {
         "target": target, "kind": kind, "num": num, "repo": repo, "heading": heading,
@@ -2025,6 +2096,12 @@ def _correct_prepare(work, target, kind, num, repo, section, scrub, content):
     print(f"PREVIEW={preview}")
     print(f"DIFF={diff}")
     _print_floor(preview, backup)
+    _print_shown(said)
+    if cloudsession.is_cloud():
+        # said before the write, not after it (#958, proposal A)
+        err(f"⚠ {target}: this is a cloud session. The archive of the replaced text goes away with this container, so "
+            f"`restore` works only while it lives; afterwards {HISTORY}. Tell the person before you apply.")
+        print("ARCHIVE=container-only")
     # The caller keeps this hash and hands it back to apply: the binding to what
     # the user confirmed lives outside the working directory (round 5).
     print(f"STATE={_sha256(state_path)}")
@@ -2139,18 +2216,23 @@ def correct_discard_subcmd(argv):
 def correct_apply_subcmd(argv):
     work, rest = _take_flag(argv, "--work")
     state_sha, rest = _take_flag(rest, "--state")
+    shown, rest = _take_flag(rest, "--shown")
     real = _own_work_dir(work)
     if rest or real is None or not state_sha or not re.fullmatch(r"[0-9a-f]{64}", state_sha):
-        err("ERROR: correct-apply requires --work <WORK> --state <STATE>, both as correct-prepare printed them")
+        err("ERROR: correct-apply requires --work <WORK> --state <STATE>, and --shown <SHOWN> when there is one, all as "
+            "correct-prepare printed them")
+        return 2
+    ready, shown = _shown_ready("the prepared correction", os.path.join(real, "preview.md"), shown or "", "correct-apply")
+    if not ready:
         return 2
     try:
-        return _correct_apply(real, state_sha)
+        return _correct_apply(real, state_sha, shown=shown)
     finally:
         # The working copies hold the wrong text; nothing of them outlives apply.
         shutil.rmtree(real, ignore_errors=True)
 
 
-def _correct_apply(work, state_sha, scrub=None):
+def _correct_apply(work, state_sha, scrub=None, shown=""):
     import hashlib
     state_path = os.path.join(work, "state.json")
     # One read: the bytes that are hashed are the bytes that are used (round 6).
@@ -2201,6 +2283,11 @@ def _correct_apply(work, state_sha, scrub=None):
         err(f"✗ {state['target']} quotes user-pasted points (#272): prepare it again with --scrub-attested warn "
             "after the #272 question — nothing archived or written")
         return _refused("egress")
+    code, said = _cloud_may_post(preview, shown)
+    if code != 0:
+        # before the archive: the write would be refused anyway (#778)
+        err(f"✗ {state['target']}: {said if code == 1 else 'the person has to see the whole text first'} — nothing archived or written")
+        return _refused("egress")
     with open(backup, "rb") as fh:
         rc, backup_id = _archive_write(kind, num, fh.read(), repo)
     if rc != 0:
@@ -2209,7 +2296,7 @@ def _correct_apply(work, state_sha, scrub=None):
         # the tier the privacy review attested at apply, at least the prepared one (round 9)
         state = dict(state, scrub=scrub)
     try:
-        return _correct_write(work, state, endpoint, backup, body, backup_id)
+        return _correct_write(work, state, endpoint, backup, body, backup_id, shown)
     except Exception as exc:   # noqa: BLE001 — after the archive, report honestly
         # The write may or may not have happened; "nothing changed" would be a
         # guess. The archive exists, so its id is printed (round 6).
@@ -2220,20 +2307,32 @@ def _correct_apply(work, state_sha, scrub=None):
         return 7
 
 
-def _correct_write(work, state, endpoint, backup, body, backup_id):
+def _correct_write(work, state, endpoint, backup, body, backup_id, shown=""):
     kind, num, repo, heading = state["kind"], state["num"], state["repo"], state["heading"]
-    rc, new_text = _compose(backup, heading, body, _correct_marker(backup_id))
+    marker = _correct_marker(backup_id)
+    rc, new_text = _compose(backup, heading, body, marker)
     if rc != 0:
         return _refused("replace", extra=(f"BACKUP_ID={backup_id}",))
     new_file = os.path.join(work, "new.md")
     with open(new_file, "w", encoding="utf-8", newline="") as fh:
         fh.write(new_text)
+    digest = ""
+    if shown:
+        # The person saw the preview, whose marker says "(assigned after
+        # confirmation)"; the text that is sent has the backup id there and
+        # nothing else may differ (#958). Then its own digest names what they saw.
+        with open(os.path.join(work, "preview.md"), encoding="utf-8", newline="") as fh:
+            same = new_text.count(marker) == 1 and new_text.replace(marker, PLACEHOLDER_MARKER) == fh.read()
+        code, digest = _lib("idd_cloud_shown_sum", os.devnull, new_file)
+        if not same or code != 0 or not digest:
+            err(f"✗ {state['target']}: the text to write is not the one the person saw — nothing was written")
+            return _refused("differs-from-preview", extra=(f"BACKUP_ID={backup_id}",))
     print(f"SCRUB={state['scrub']}")   # the tier the write goes out at
     # A correction may drop a heading of the comment on purpose: the person saw both versions, and the bytes it replaces
     # were just read and compared with the previewed ones, so the wrapper's own look (#858) has nothing to add.
     verb = ["edit-comment", num, "--allow-heading-loss"] if kind == "comment" else ["edit", num]
     rc = _egress(verb + ["--repo", repo, "--body-file", new_file, "--scrub-attested", state["scrub"]]
-                 + _mention_args(state["mentions"]))
+                 + _mention_args(state["mentions"]) + _shown_args(digest))
     if rc >= 10:
         return _refused("egress", extra=(f"BACKUP_ID={backup_id}",))
     if rc != 0:
@@ -2332,8 +2431,14 @@ def _kv(text):
 
 def _scrub_tier(repo):
     """rules/privacy-scrubbing.md: third-party → enforce, own public → warn,
-    own private → light. A failed probe is third-party (fail-safe)."""
-    proc = _gh(["repo", "view", repo, "--json", "viewerPermission,isPrivate"])
+    own private → light. A failed probe is third-party (fail-safe). In a cloud
+    session, where `gh repo view` is GraphQL and blocked, the same fields come
+    over REST (#958)."""
+    if cloudsession.is_cloud():
+        rest = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib", "gh-rest.sh")
+        proc = subprocess.run(["bash", rest, "repo-view", "--repo", repo, "--json", "viewerPermission,isPrivate"], capture_output=True)
+    else:
+        proc = _gh(["repo", "view", repo, "--json", "viewerPermission,isPrivate"])
     data = {}
     if proc is not None and proc.returncode == 0:
         try:
@@ -2343,6 +2448,30 @@ def _scrub_tier(repo):
     if isinstance(data, dict) and data.get("viewerPermission") in ("WRITE", "MAINTAIN", "ADMIN"):
         return "light" if data.get("isPrivate") is True else "warn"
     return "enforce"
+
+
+def scrub_tier_subcmd(argv):
+    if len(argv) != 1 or not _REPO_RE.fullmatch(argv[0]) or ".." in argv[0]:
+        err("ERROR: scrub-tier requires <owner/repo>")
+        return 2
+    print(_scrub_tier(argv[0]))
+    return 0
+
+
+def _cloud_ready(repo):
+    """The privacy tier once this cloud session can post (scripts/cloud-post-prep.sh:
+    the hold, the repository, the packages of the comment check), or None when it
+    says why it cannot (#958). Its lines go to stderr: stdout is KEY=value."""
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cloud-post-prep.sh")
+    proc = subprocess.run(["bash", script, "--repo", repo, "--for", "idd-edit"], stdout=subprocess.PIPE)
+    lines = proc.stdout.decode("utf-8", errors="replace").splitlines()
+    for line in lines:
+        if not line.startswith("SCRUB="):
+            err(line)
+    if proc.returncode != 0:
+        return None
+    tier = lines[-1][len("SCRUB="):] if lines and lines[-1].startswith("SCRUB=") else ""
+    return tier if tier in _SCRUB_LEVELS else "enforce"
 
 
 def _own_run_dir(run):
@@ -2502,6 +2631,11 @@ def run_start_subcmd(argv):
     if not _REPO_RE.fullmatch(repo) or ".." in repo:
         err("ERROR: no repository: pass --repo owner/repo, or --default-repo from the IDD config")
         return 2
+    tier = None
+    if cloudsession.is_cloud():
+        tier = _cloud_ready(repo)
+        if tier is None:
+            return 1
     resolved, picks = [], []
     for target in targets:
         if target.startswith(("comment:", "issue:")):
@@ -2531,7 +2665,7 @@ def run_start_subcmd(argv):
     resolved = list(dict.fromkeys(resolved))   # a target named twice is edited once
     picks = list(dict.fromkeys(picks))
     _remove_stale_work_dirs()   # every mode, not only --correct, leaves runs holding old text
-    scrub = _scrub_tier(repo)
+    scrub = tier or _scrub_tier(repo)
     _prune_backups()
     run = tempfile.mkdtemp(prefix=RUN_PREFIX)   # mode 0700
     with open(os.path.join(run, "body.md"), "w", encoding="utf-8", newline="") as fh:
@@ -2931,6 +3065,10 @@ def _edit_compose(meta, old_text, body_path, backup, work, kind="comment"):
 def _edit_prepare(real, meta, target, num, pick=""):
     repo = meta["repo"]
     kind = target.split(":", 1)[0]
+    if _unattended_cloud():
+        # Step 3 asks about every edit of these modes, and here nobody answers (#958)
+        err(f"✗ {target}: {meta['mode']} is written after a person agreed to the preview, and nobody attends this cloud session — nothing was prepared")
+        return _edit_refused(real, target, "unattended", pick)
     rc = validate_target_subcmd([num if kind == "comment" else f"issue:{num}", repo, meta["override"], meta["mode"]])
     if rc == 4:
         return _edit_refused(real, target, "R5", pick)
@@ -2965,8 +3103,12 @@ def _edit_prepare(real, meta, target, num, pick=""):
     # The egress gates run before the preview, so a body gh-egress would refuse
     # is never shown for confirmation (round 9; --correct did this since round 3).
     floor = _floor(meta["scrub"], new, old)
+    code, said = _cloud_may_post(new)
+    if code == 1:
+        err(f"✗ {target}: {said} — nothing was prepared (#778)")
+        return _edit_refused(real, target, "egress", pick)
     if _egress(["check", "--body-file", new, "--scrub-attested", floor]
-               + _mention_args(mentions)) != 0:
+               + _mention_args(mentions) + _shown_args(said)) != 0:
         return _edit_refused(real, target, "egress", pick)
     with open(os.path.join(work, "state.json"), "w", encoding="utf-8") as fh:
         json.dump({"sha": _sha256(new), "old_sha": _sha256(old), "mentions": mentions}, fh)
@@ -2975,6 +3117,9 @@ def _edit_prepare(real, meta, target, num, pick=""):
     print(f"DIFF={diff}")
     print(f"BACKUP={backup}")
     _print_floor(new, old)
+    _print_shown(said)
+    if cloudsession.is_cloud():
+        err(f"⚠ {target}: the backup is in this cloud container and goes away with it; afterwards {HISTORY}.")
     return 0
 
 
@@ -2987,9 +3132,9 @@ def _print_floor(*paths):
 
 
 def apply_subcmd(argv):
-    parsed = _run_args(argv, "--scrub-attested", "--state")
+    parsed = _run_args(argv, "--scrub-attested", "--state", "--shown")
     if parsed is None:
-        err("ERROR: apply requires --run <RUN> --target <TARGET> --scrub-attested <SCRUB> [--state <STATE>]")
+        err("ERROR: apply requires --run <RUN> --target <TARGET> --scrub-attested <SCRUB> [--state <STATE>] [--shown <SHOWN>]")
         return 2
     real, target, values = parsed
     meta = _run_meta(real)
@@ -3013,6 +3158,11 @@ def apply_subcmd(argv):
         err(f"ERROR: {target} quotes user-pasted points (#272): ask the user whether that third-party "
             "text may be posted, then pass --scrub-attested warn (or enforce)")
         return 2
+    shown = values["--shown"] or ""
+    if present:
+        ready, shown = _shown_ready(target, present[0], shown, "apply")
+        if not ready:
+            return 2
     if meta["mode"] == "--correct":
         work = _own_work_dir(last.get("work"), any_parent=True)
         if work is None:
@@ -3025,7 +3175,7 @@ def apply_subcmd(argv):
             err(f"ERROR: --state is not the STATE= prepare printed for {target}; copy it again")
             return 2
         try:
-            rc, out = _captured(_correct_apply, work, state, attested)
+            rc, out = _captured(_correct_apply, work, state, attested, shown)
         except Exception as exc:   # noqa: BLE001 — before the archive (after it, _correct_apply reports)
             err(f"✗ {target}: {type(exc).__name__}: {exc} — nothing archived or written")
             rc, out = 4, "RESULT=refused\nREASON=check-failed\n"
@@ -3038,7 +3188,7 @@ def apply_subcmd(argv):
         return rc
     stage = {"writing": False}
     try:
-        return _edit_apply(real, meta, target, stage)
+        return _edit_apply(real, meta, target, stage, shown)
     except Exception as exc:   # noqa: BLE001 — report what is known
         if not stage["writing"]:
             err(f"✗ {target}: {type(exc).__name__}: {exc} — nothing written")
@@ -3049,7 +3199,7 @@ def apply_subcmd(argv):
         return 7
 
 
-def _edit_apply(real, meta, target, stage):
+def _edit_apply(real, meta, target, stage, shown=""):
     kind, num = target.split(":", 1)
     work = os.path.join(real, _work_name(target))
     with open(os.path.join(work, "state.json"), encoding="utf-8") as fh:
@@ -3072,10 +3222,14 @@ def _edit_apply(real, meta, target, stage):
     if _sha256(current) != st["old_sha"]:
         err(f"✗ {target} changed since the preview — nothing written; run again to see the new version")
         return _edit_refused(real, target, "changed-since-preview")
+    code, said = _cloud_may_post(new, shown)
+    if code != 0:
+        err(f"✗ {target}: {said if code == 1 else 'the person has to see the whole text first'} — nothing written")
+        return _edit_refused(real, target, "egress")
     tier = meta["scrub"]
     print(f"SCRUB={tier}")   # the tier the write goes out at
     stage["writing"] = True
-    args = ["--repo", meta["repo"], "--body-file", new, "--scrub-attested", tier] + _mention_args(st["mentions"])
+    args = ["--repo", meta["repo"], "--body-file", new, "--scrub-attested", tier] + _mention_args(st["mentions"]) + _shown_args(shown)
     if kind == "comment" and meta["mode"] == "--replace":   # rewriting is what it is for (#858); --append and --prepend-note keep the check
         args.append("--allow-heading-loss")
     rc = _egress(["edit-comment", num] + args) if kind == "comment" else _egress(["edit", num] + args)
@@ -3193,7 +3347,8 @@ def finish_subcmd(argv):
         elif o == "unverified":
             print(f"  ⚠ UNVERIFIED {target}（已寫入，但重讀失敗或內容不符 — 請手動確認）")
         if rec.get("backup_id"):
-            print(f"    backup id: {rec['backup_id']}")
+            print(f"    backup id: {rec['backup_id']}"
+                  + ("（歸檔只在這個雲端 container；之後要看舊版，到 GitHub 的編輯紀錄）" if cloudsession.is_cloud() else ""))
     if not rows:
         print("  nothing was prepared")
         return 4
@@ -3620,9 +3775,27 @@ def _entry_bytes(path):
             pass
 
 
+def _restore_may_post(data, shown):
+    """_cloud_may_post for the archived bytes. No line of them is printed: the
+    archive is not read by an AI session (#351)."""
+    if not cloudsession.is_cloud():
+        return 0, ""
+    work = tempfile.mkdtemp(prefix=CORRECT_WORK_PREFIX)   # mode 0700
+    try:
+        path = os.path.join(work, "restore.md")
+        with open(path, "wb") as fh:
+            fh.write(data)
+        return _cloud_may_post(path, shown)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
 def restore_subcmd(argv):
     repo, rest = _take_flag(argv, "--repo")
+    shown, rest = _take_flag(rest, "--shown")
     target, rest = _take_flag(rest, "--target")
+    # an archive made in another container is gone with it (#958)
+    gone = f"; this is a cloud session, and an archive made in another container is gone with it: {HISTORY}" if cloudsession.is_cloud() else ""
     if target is not None:
         if rest or not _TARGET_RE.fullmatch(target) or not repo or not _REPO_RE.fullmatch(repo) or ".." in repo:
             err("ERROR: restore requires --target comment:<id>|issue:<n> --repo <owner/repo>")
@@ -3636,7 +3809,7 @@ def restore_subcmd(argv):
             err(f"✗ cannot read {target}; nothing was restored")
             return 1
         if not versions:
-            err(f"ERROR: this clone holds no archived version of {target} for {repo}{note}{_left_out(problems)}")
+            err(f"ERROR: this clone holds no archived version of {target} for {repo}{note}{_left_out(problems)}{gone}")
             return 2
         # A lookup, never a write: the user confirms the version (verify #351
         # round 10). Each id puts back the text from before that correction.
@@ -3667,8 +3840,13 @@ def restore_subcmd(argv):
         err(f"Refuse: {'; '.join(problems)}; nothing was sent{note}.")
         return 2
     if not holders:
-        err(f"ERROR: no archive entry named {backup_id}{note}")
+        err(f"ERROR: no archive entry named {backup_id}{note}{gone}")
         return 2 if " was left out: " in note else 5
+    if _unattended_cloud():
+        # the whole target is replaced, what others wrote there since the correction included: only on a person's word (#958)
+        err("Refuse: a restore replaces the whole text of today and is made after a person agreed to it, and nobody attends "
+            "this cloud session; nothing was sent.")
+        return 4
     if problems:
         err(f"note: restoring from {holders[0]}{_left_out(problems)}")
 
@@ -3689,6 +3867,18 @@ def restore_subcmd(argv):
         err(f"Refuse: {backup_id} is kept in more than one folder with different texts ({', '.join(holders)}); a person "
             "decides which one is right and moves the other away. Nothing was sent (#875).")
         return 2
+
+    code, said = _restore_may_post(data, shown)
+    if code == 3:
+        err(f"Refuse: this cloud session shows every text to the person before it is posted, or the archived text holds a "
+            f"local path or an email address (#778). The text is not shown here. Ask the person to read it on GitHub: "
+            f"{HISTORY}. After they agree to put exactly that version back, run this again with --shown and the digest "
+            "below. Nothing was sent.")
+        print(f"SHOWN={said}")
+        return 4
+    if code != 0:
+        err(f"Refuse: {said} (#778); nothing was sent.")
+        return 4
 
     try:
         proc = subprocess.run(
@@ -3735,13 +3925,19 @@ Subcommands:
   archive <comment|issue> <id> --from-file <path> --repo <owner/repo>
       Archive the prior text (never tracked, mode 0000, <id>.repo sidecar); print the backup id.
 
-  restore <backup-id> --repo <owner/repo>
-      PATCH the target back to its archived text; print URL and byte count.
+  restore <backup-id> --repo <owner/repo> [--shown DIGEST]
+      PATCH the target back to its archived text; print URL and byte count. In a cloud
+      session exit 4, nothing sent, when nobody attends it, or the session's hold or the
+      privacy line holds the text back; SHOWN= is the digest to pass once the person read
+      that version on GitHub, and without it this restore cannot be released.
   restore --target comment:<id>|issue:<n> --repo <owner/repo>
       Look up only: print BACKUP_ID= for each version this clone archived for the
       target and repository, oldest first (stderr says whether its marker is still
       on the target; the user then confirms one); exit 1 when the target cannot be
       read, 2 when there is none, 7 outside the git work tree.
+
+  scrub-tier <owner/repo>
+      Print enforce, warn or light (rules/privacy-scrubbing.md); enforce when it cannot be told.
 
 Exit codes:
   0=success, 1=generic, 2=usage, 3=R4-refuse, 4=R5-refuse (correct-*: not done),
@@ -3758,27 +3954,34 @@ Exit codes:
       RESULT=refused and REASON= (archive, fetch-failed, R5, author-unknown, protected,
       setext, unclosed-block, empty, section-not-found, section-ambiguous,
       parser-unavailable, egress, check-failed).
-  correct-apply --work <dir> --state <digest>
+  correct-apply --work <dir> --state <digest> [--shown SHOWN]
       Re-check, re-read, archive, write and read back byte for byte; prints RESULT=
       (edited | refused | write-failed | unverified), REASON=, BACKUP_ID=, URL=.
+      Cloud session only: correct-prepare prints SHOWN= when the person has to see the
+      whole preview; without it exit 2, and the same call can be made again with it.
   correct-discard --work <dir>   Throw the prepared correction away (the user declined).
 
 One /idd-edit run, all modes (the skill calls only these; #351 round 9):
   run-start [--default-repo owner/repo] -- <the /idd-edit arguments>
       Parse (R4 and the other parse-args gates), resolve the targets and the privacy
       tier; prints RUN=, REPO=, SCRUB=, then TARGET= (and PICK=#N to choose from).
+      In a cloud session scripts/cloud-post-prep.sh runs first; exit 1 when it stops.
   prepare --run RUN --target T [--pick N]
       Author gate, fetch, backup, compose, egress check; prints PREVIEW=, DIFF= and
       BACKUP= (or WORK=, PREVIEW=, DIFF=, STATE= for --correct), or RESULT=refused.
       Takes a target run-start listed, or with --pick N a comment of issue N chosen
       for PICK=#N (REASON=not-in-pick otherwise; RESULT=merged when it is a listed
       target; an unreadable comment is fetch-failed and the PICK stays open).
-  apply --run RUN --target T --scrub-attested SCRUB [--state STATE]
+      Cloud session only (#958): SHOWN= when the person has to see the whole preview,
+      ARCHIVE=container-only for --correct, REASON=unattended when a question would have
+      nobody to answer it.
+  apply --run RUN --target T --scrub-attested SCRUB [--state STATE] [--shown SHOWN]
       Write after the preview; prints RESULT= (edited | refused | write-failed |
       unverified). SCRUB is the run's tier or stricter, attested after the privacy
       review. A reply quoting user-pasted points (#272): prepare prints FLOOR=272 at
       any tier, the user answers the #272 question, and apply refuses light for it
-      (exit 2) — attest warn instead.
+      (exit 2) — attest warn instead. --shown is the SHOWN= prepare printed, passed after
+      the person saw the whole preview; without it apply exits 2 and can be run again.
   discard --run RUN --target T   The user declined.
   finish --run RUN
       Print the outcome report, remove the run; exit 4 refused or failed, 7 unverified,
@@ -3820,6 +4023,8 @@ def main(argv):
         return discard_subcmd(rest)
     if subcmd == "finish":
         return finish_subcmd(rest)
+    if subcmd == "scrub-tier":
+        return scrub_tier_subcmd(rest)
     if subcmd == "archive":
         return archive_subcmd(rest)
     if subcmd == "restore":

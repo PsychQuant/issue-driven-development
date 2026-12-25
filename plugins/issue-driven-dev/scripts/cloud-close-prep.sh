@@ -16,7 +16,8 @@
 #   5. the clone is shallow                      → fetch the rest of the history once. When that fails it says so and goes
 #                                                  on; the steps that read commits ask again (exit 0 is not "whole").
 #
-# Exit: 0 ready (or not a cloud session) · 1 stopped; the last line is `Close stopped: Step 0 — <reason>` · 2 usage.
+# Exit: 0 ready (or not a cloud session) · 1 stopped; the last line is `Close stopped: Step 0 — <reason>` · 2 usage, or a
+#       file of the plugin is missing.
 #   cloud-close-prep.sh history [--cwd DIR]   only step 5, silent when the history is whole: exit 0 when it is whole (or
 #                                             this is not a cloud session), 3 when it is not and could not be fetched.
 #   cloud-close-prep.sh tip [--cwd DIR]       in a cloud session, fetch the default branch and print its commit when HEAD
@@ -25,7 +26,8 @@
 #                                             with a line on stderr, when origin did not answer.
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-. "$HERE/lib/cloud-session.sh" || exit 2
+# steps 2 (security), 3 and 4 are shared with /idd-comment and /idd-edit (#958)
+. "$HERE/lib/cloud-post.sh" || { echo "cloud-close-prep: scripts/lib/cloud-post.sh or cloud-session.sh is missing" >&2; exit 2; }
 
 MODE=all; REPO=""; DIR="$PWD"
 case "${1:-}" in history|tip) MODE="$1"; shift ;; esac
@@ -66,33 +68,9 @@ fi
 
 [ "$(idd_cloud_interaction)" = attended ] || stop "nobody attends this cloud session. A closing summary notifies people and cannot be called back, and its warnings need a person: run /idd-close in a session you are in, cloud or local"
 
-case "$(idd_cloud_hold_kind)" in
-  security) stop "an earlier run in this session found a security problem, and nothing is posted until a person checked it and cleared the hold: $(idd_cloud_hold_reason)" ;;
-  show-first) echo "→ Cloud session: this session shows every text before it is posted ($(idd_cloud_hold_reason)). Show the whole closing summary, and after the person agrees fill in CLOSING_SHOWN in Step 4; the later writes ask the same way" ;;
-esac
-
-ERR=$(bash "$HERE/lib/gh-rest.sh" repo-view --repo "$REPO" --json nameWithOwner 2>&1 >/dev/null) \
-  || stop "$REPO cannot be read from this cloud session: $(printf '%s' "$ERR" | tr '\n' ' ')"
-
-parser_ready() {   # the question gh-egress.sh asks: does a python3 on PATH load the pinned parser
-  local IFS=: d
-  for d in $PATH; do
-    case "$d" in /*) ;; *) continue ;; esac
-    [ -x "$d/python3" ] && "$d/python3" -I "$HERE/lib/mention_scan_text.py" --probe </dev/null >/dev/null 2>&1 && return 0
-  done
-  return 1
-}
-if ! parser_ready; then
-  REQ="$HERE/requirements-egress.txt"
-  echo "→ Cloud session: installing the Markdown parser that checks every comment before it is posted ($(grep -v '^#' "$REQ" | tr '\n' ' ' | sed 's/ $//'))"
-  # from / and without PYTHONPATH: `-m` looks in the working directory first, and that is the repository being closed
-  pip_install() { (cd / && env -u PYTHONPATH python3 -m pip install -q --disable-pip-version-check --only-binary :all: "$@" -r "$REQ" 2>&1); }
-  OUT=$(pip_install) \
-    || case "$OUT" in   # Debian and Ubuntu mark the system's Python; this one lives and dies with the container
-         *externally-managed-environment*) OUT=$(pip_install --user --break-system-packages) ;;
-       esac
-  parser_ready || stop "the Markdown parser could not be installed, and no comment is posted unchecked: $(printf '%s' "$OUT" | grep . | tail -n 1 | cut -c1-300)"
-fi
+[ "$(idd_cloud_hold_kind)" != show-first ] \
+  || echo "→ Cloud session: this session shows every text before it is posted ($(idd_cloud_hold_reason)). Show the whole closing summary, and after the person agrees fill in CLOSING_SHOWN in Step 4; the later writes ask the same way"
+idd_cloud_post_ready "$REPO" || stop "$IDD_CLOUD_STOP"
 
 whole_history || :
 exit 0

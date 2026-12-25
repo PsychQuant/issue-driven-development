@@ -97,11 +97,15 @@ printf '%s' "$COMMENT_BODY" > "$TAG_DIR/comment-body.md" || {
 #
 # Without `--paginate`, collaborator 31 and onward simply are not in the file, and
 # the gate aborts the post naming a real collaborator as unverified.
-gh api repos/$OWNER/$REPO/collaborators --paginate --jq '[.[] | {login, name, type}]' \
+# A Claude Code cloud session cannot read the collaborators or the org members (#958): there the list is the people an
+# issue of this repository can be assigned to. It holds logins and no names (see "In a cloud session" below).
+MENTION_LIST=collaborators
+[ "${CLAUDE_CODE_REMOTE:-}" != true ] || MENTION_LIST=assignees
+gh api repos/$OWNER/$REPO/$MENTION_LIST --paginate --jq '[.[] | {login, name, type}]' \
   | jq -s 'add // []' > "$TAG_DIR/collaborators.json"
 
 # Org members (in case the target is an org repo and the person is a member but not direct collaborator)
-if [ "$OWNER_TYPE" = "Organization" ]; then
+if [ "$OWNER_TYPE" = "Organization" ] && [ "$MENTION_LIST" = collaborators ]; then
   gh api orgs/$OWNER/members --paginate --jq '[.[] | {login}]' \
     | jq -s 'add // []' > "$TAG_DIR/org-members.json"
 fi
@@ -117,6 +121,18 @@ git log --pretty=format:'%an <%ae>' | LC_ALL=C sort -u > "$TAG_DIR/commit-author
 - Handles inferred from git config / email domains
 - Handles from `~/.gitconfig` / `~/.ssh/config` / `gh auth status`
 
+#### In a cloud session (#958)
+
+A Claude Code cloud session (`CLAUDE_CODE_REMOTE=true`) gets HTTP 403 for `repos/R/collaborators`, `orgs/O/members` and
+`users/LOGIN`. What takes their place, and nothing else does:
+
+- **The list** is `repos/R/assignees`. When it cannot be read, tagging is off, as in Hard rule 1.
+- **Names**: the list holds logins only. A name that matches no login is not resolved: ask the person for the login, and
+  do not guess it from the name or from a commit author.
+- **Any other login** (a hit in `collaborators[]` of the config, one the person typed) counts only when it is in that
+  list: `gh api repos/R/assignees/LOGIN` exits 0 for a login that is in it, and fails otherwise. Do not use
+  `collaborators/LOGIN/permission` instead: for a public repository it answers `read` for every account there is.
+
 ### Step 2.5: Consult the config registry first (acceleration, not authority)
 
 If the walked-up IDD config has a `collaborators[]` array (schema in [references/config-protocol.md](../references/config-protocol.md)), use it as the **first** resolution attempt — it carries the human's own curated alias/name → `@login` mapping, so it resolves `Hardy` / `楊浩弘` / a student ID that the raw API list can't. Match the input, in priority order:
@@ -126,7 +142,7 @@ If the walked-up IDD config has a `collaborators[]` array (schema in [references
 3. `email` exact — **only if** the input literally is an email
 4. `display_name` substring
 
-On a **hit**, resolve to that entry's `github_login` — **but the table is an accelerator, never an authority.** It can go stale (a collaborator removed, a login renamed after the config was written), so a hit MUST still be existence-verified via `gh api users/<login>` before it counts as resolved and before `--mention-attested` is passed. A hit that fails existence-verification falls through to Step 3 (treat as no config match).
+On a **hit**, resolve to that entry's `github_login` — **but the table is an accelerator, never an authority.** It can go stale (a collaborator removed, a login renamed after the config was written), so a hit MUST still be existence-verified via `gh api users/<login>` (in a cloud session: found in the list of Step 2) before it counts as resolved and before `--mention-attested` is passed. A hit that fails existence-verification falls through to Step 3 (treat as no config match).
 
 On a **miss** (no `collaborators[]`, or no entry matches), fall through to Step 3 and fuzzy-match against the API-fetched list from Step 2 as before. The registry never replaces Step 2's fetch — it only front-runs the resolution when it can.
 
@@ -163,7 +179,7 @@ AskUserQuestion(
 )
 ```
 
-User picks from the **actual list**. The "Other" free-text option is fine for genuine outside contributors not in the API result, but the skill MUST then verify via `gh api users/<login>` before accepting.
+User picks from the **actual list**. The "Other" free-text option is fine for genuine outside contributors not in the API result, but the skill MUST then verify via `gh api users/<login>` before accepting (in a cloud session: accept only a login of the list of Step 2).
 
 ### Step 5: Insert and verify
 
