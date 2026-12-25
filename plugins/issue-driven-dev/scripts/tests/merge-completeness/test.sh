@@ -4242,4 +4242,35 @@ git -C "$R" checkout -q main; git -C "$R" merge -q --squash feat >/dev/null 2>&1
 git -C "$R" checkout -q feat; git -C "$R" merge -q --no-edit main >/dev/null 2>&1; printf 'w\n' > "$R/w254"; git -C "$R" add -A; git -C "$R" commit -qm c2
 assert_exit "fixture-254 a merge spanning main's separate delete and add -> exit 4" "4 moved" "$(rc_why "$R" feat main)"; rm -rf "$R"
 
+# 255: #920. c1 changes a line, c2 sets it back to its merge-base value and does something
+# else; main's line has a third value before the squash. Two histories with the same trees:
+# (a) another PR wrote that value and the whole branch was squashed: c2 landed, and it is listed
+# (known deviation D4, a false listing); (b) a first PR of c1, edited by hand, wrote it, and the
+# squash of the rest dropped the set-back without a conflict: c2 is an orphan. A rule that lets
+# (a) pass hides (b), so the answer is 3 for both.
+for v255 in a b; do
+  R="$(mk_repo)" || exit 1; printf 'import a, b\n\n\ndef one():\n    pass\n' > "$R/t255.py"; git -C "$R" add -A && git -C "$R" commit -qm t255
+  git -C "$R" checkout -q -b feat
+  printf 'import a, b, p, q\n\n\ndef one():\n    pass\n\n\ndef mine():\n    pass\n' > "$R/t255.py"; git -C "$R" commit -qam "c1: mine"
+  printf 'import a, b\n\n\ndef one():\n    pass\n' > "$R/t255.py"; printf 'def mine():\n    pass\n' > "$R/u255.py"
+  git -C "$R" add -A && git -C "$R" commit -qm "c2: mine in its own file"
+  git -C "$R" checkout -q main; M255="another PR, the same line"
+  [ "$v255" = a ] || { git -C "$R" merge -q --squash feat~1 > /dev/null 2>&1; M255="PR 1 (c1, edited by hand)"; }
+  printf 'import a, b, q\n\n\ndef one():\n    pass\n\n\ndef other():\n    pass\n' > "$R/t255.py"; git -C "$R" commit -qam "$M255"
+  git -C "$R" merge -q --squash feat > /dev/null 2>&1; RC255M=$?; git -C "$R" commit -qm "squash feat"
+  assert_exit "fixture-255$v255 the squash had no conflict and main kept its own line" "0 import a, b, q" "$RC255M $(git -C "$R" show main:t255.py | head -n 1)"
+  T255="$(git -C "$R" log --format=%T main) $(git -C "$R" log --format=%T feat)"
+  [ "$v255" = a ] && F255="$T255"
+  OUT255=$(out_of "$R" feat main); RC255=$?
+  if [ "$v255" = a ]; then
+    assert_exit "fixture-255a a commit back to the merge-base value on a line main changed first, squash -> known deviation D4, flagged" 3 "$RC255"
+  else
+    assert_exit "fixture-255b every tree is the one of 255a" "$F255" "$T255"
+    assert_exit "fixture-255b the set-back of a first PR edited by hand never landed -> flagged" 3 "$RC255"
+  fi
+  assert_exit "fixture-255$v255 lists c2" 0 "$(has "$OUT255" 'c2: mine in its own file')"
+  assert_exit "fixture-255$v255 does not list c1" 1 "$(has "$OUT255" 'c1: mine')"
+  rm -rf "$R"
+done
+
 print_summary "merge-completeness"

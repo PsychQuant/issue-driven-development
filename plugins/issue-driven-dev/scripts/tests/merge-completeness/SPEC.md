@@ -238,6 +238,8 @@ copy is an effect too. A file is its path: "a path" is whatever file is at that 
 | 144 | The branch copies a file and turns the original into a shim; full squash; follow-up | all | 0: a copy is read by path | 247 |
 | 145 | The branch's merge of main renames the branch's file (main moved nothing); the PR lands whole; follow-up | all | 4: the merge's move is the branch's (round 20: 0) | 248 |
 | 146 | A commit sets a line back to its merge-base value and never lands; a merge of main; a later commit lands | all but it | 0: known limit S1, a false clean | 249a, 249b, 251a, 251b, 252a |
+| 147 | The branch changes a line, then a commit sets it back to its merge-base value and does something else; main changed that line to a third value first; squash of the whole branch | all | 0 in the definition; the helper lists the commit (3): known deviation D4, a false listing | 255a |
+| 148 | The same trees, but the third value came with a first PR of the branch, edited by hand; the squash that completes it drops the set-back without a conflict | — (the first PR is not a set of commits) | 3: the commit that sets the line back | 255b |
 
 ## The small world (`bounded.py`)
 
@@ -356,6 +358,14 @@ nothing unexplained.
   trees are exactly those of a history in which the commit was dropped, so no check that reads
   trees can tell; cherry-picking the listed commit would undo main's edit. For a line whose
   text repeats in the file, the copy count (R1) can read the same history as landed instead.
+  The third value (#920): the branch turns `import a, b` into `import a, b, p, q`, and its next
+  commit sets it back and moves a test to another file; main makes the line `import a, b, q` in
+  another PR and then squashes the branch. Everything landed, and the second commit is listed
+  (fixture 255a). It stays listed, because the same trees are also a real loss (fixture 255b): a
+  first PR of the first commit, edited by hand, brought `import a, b, q`, and the squash of the
+  rest dropped the set-back without a conflict, since git keeps main's line where the head and
+  the merge-base agree. A rule that accepts "the head has the merge-base value there and main
+  changed the line itself", or "the landing commit is what a clean merge gives", hides that loss.
 - **R1, the copies.** A position identifies a line only while the lines around it say which one
   it is. When a line's text occurs more than once, git may pair the copies one way when it
   builds the landing commit and another way in the helper's diffs; next to a block of repeated

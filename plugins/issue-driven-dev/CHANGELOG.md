@@ -33,6 +33,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the next programs need: another program with a limit, files, paths and JSON as in Python, and the rule for comment
   authors. Change `idd-744-spec-change-swift`.
 
+### Changed
+
+- **The merge-completeness specification names the false listing of a commit that sets a line back which main also edited
+  (#920).** When the branch changes a line and sets it back to its merge-base value, and main gave that line a third value
+  before the squash, `/idd-close` Step 1.55 lists the commit although everything landed. That was already known deviation
+  D4, without an example. It stays: the same trees are also a history in which the set-back was really lost (a first
+  pull request edited by hand, then a squash that drops it without a conflict), and two fixtures pin both. No behaviour
+  changes.
+
 ### Fixed
 
 - **`idd-close` no longer takes "the existing tests did not have to change" for a claim of test work (#874).** An issue
