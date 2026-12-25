@@ -213,4 +213,29 @@ touch "$P.go"; wait "$RP"; RC=$?
 assert_exit "a take-over between the two looks: exit 4" 4 "$RC"
 assert_true "… the new run's record and marker stay" "[ -f '$ST' ] && [ -f '$C/.claude/.idd/state/unattended.json' ]"
 
+echo "── which findings a run fixes: the loop and next follow the same rule (#886)"
+scope() { python3 - "$SKILL" "$PLUGIN/scripts/lib" <<'PY'
+import itertools, re, sys, textwrap
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[2])
+import stopmode
+m = re.search(r"^[ \t]*# >>> phase4-scope\n(.*?)^[ \t]*# <<< phase4-scope\n", open(sys.argv[1], encoding="utf-8").read(), re.S | re.M)
+if not m:
+    sys.exit("no phase4-scope block")
+for mode, review, chain in itertools.product(("none",) + stopmode.MODES, (False, True), (False, True)):
+    env = {"STOP_MODE_LINE": mode, "REVIEW_FLAG": "--review" if review else "", "IN_CHAIN": "1" if chain else ""}
+    exec(textwrap.dedent(m.group(1)), env)
+    # next's side of it: does an In-scope fix finding count as one to fix?
+    counted = stopmode.to_fix({"blocking": 0, "in_scope": 1, "coverage_complete": True},
+                              stopmode.fixes_blocking_only({"verify_stop": env["STOP_MODE"], "review": review, "in_chain": chain})) == 1
+    print(f"{mode} review={review} chain={chain}: loop={bool(env['FIX_IN_SCOPE'])} next={counted}")
+PY
+}
+OUT="$(scope 2>&1)"
+assert_eq "every mode, with and without --review and --in-chain" 16 "$(printf '%s\n' "$OUT" | grep -c 'loop=')"
+assert_eq "… the loop fixes In-scope fix findings exactly when next counts them" "" "$(printf '%s\n' "$OUT" | grep -v -e 'loop=True next=True$' -e 'loop=False next=False$')"
+assert_grep "--review with a stop mode fixes them" "exhaustive-all review=True chain=False: loop=True" "$OUT"
+assert_grep "--review without one does not" "none review=True chain=False: loop=False" "$OUT"
+assert_grep "a sub-run of a chain does not" "exhaustive-all review=False chain=True: loop=False" "$OUT"
+
 print_summary "idd-all-phase4-count"
