@@ -66,6 +66,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   commands, with all four marketplaces and the parser, and say what to do when pip refuses. Requirements names Spectra's
   command, `git`, `jq`, Python 3.10 and, for the cross-model seat of `idd-verify`, the Codex login and Swift.
   The plugin README no longer calls `/idd-close` both available and not ported in a cloud session (#779).
+- **The suite `spec-wrapper-contract` passes on a machine with a relocatable Python (#963).** It copied the `python3`
+  executable into a folder of its own, where a Python of python-build-standalone or uv does not find its library, and
+  five checks failed for that reason alone. It links the executable now.
 
 ## [7.1.0] - 2026-12-23
 
