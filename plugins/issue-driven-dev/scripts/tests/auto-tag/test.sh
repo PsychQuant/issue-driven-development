@@ -76,18 +76,20 @@ assert_output_grep "README: baseline/verified naming shown"        "idd-{N}-base
 ROOT_ABS="$(cd "$PLUGIN_ROOT" && pwd)"; W="$(git_fixture_mktemp)" || exit 1
 awk '/^### Step 4\.5/{s=1} s&&/^```bash/{f=1;next} f&&/^```/{exit} f' "$VERIFY" > "$W/tag.sh"
 require "Step 4.5's block was found" grep -q 'git tag "$TAG"' "$W/tag.sh"
-tagged() { # name state-file marker → "<local> <remote>"
+tagged() { # name state-file marker want [verdict] → "<local> <remote>"
   local c r; r="$(git_fixture_mktemp)" || exit 1; c="$(git_fixture_mktemp)" || exit 1
   git_fixture_init "$r" --bare; git_fixture_init "$c"
   git -C "$c" commit -q --allow-empty -m x; git -C "$c" remote add origin "$r"; mkdir -p "$c/.claude/.idd/state"
   [ "$2" = no ] || echo '{}' > "$c/.claude/.idd/state/$2"
   [ "$3" = no ] || printf '{"active":true,"by":"idd-all","started_at":"%s"}' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$c/.claude/.idd/state/unattended.json"
-  (cd "$c" && AGGREGATE_VERDICT=PASS ISSUE_NUMBERS=42 CLAUDE_PLUGIN_ROOT="$ROOT_ABS" bash "$W/tag.sh" > "$W/out" 2>&1)
+  (cd "$c" && AGGREGATE_VERDICT="${5-PASS}" ISSUE_NUMBERS=42 CLAUDE_PLUGIN_ROOT="$ROOT_ABS" bash "$W/tag.sh" > "$W/out" 2>&1)
   assert_eq "$1" "$4" "$(git -C "$c" tag | tr -d '\n') $(git -C "$r" tag | tr -d '\n')"; }
 tagged "a person ran idd-verify: tagged and pushed" no no "idd-42-verified idd-42-verified"
 tagged "led by /idd-all, attended: local only" idd-all-run-42.json no "idd-42-verified "
 tagged "led by /idd-all, unattended: local only" idd-all-run-42.json yes "idd-42-verified "
 tagged "unattended without a run state: local only" no yes "idd-42-verified "
 tagged "a run of another issue: pushed" idd-all-run-41.json no "idd-42-verified idd-42-verified"
+tagged "the verdict is FAIL: no tag, here or on the remote (#891)" no no " " FAIL
+tagged "no verdict in the call: no tag either (#891)" no no " " ""
 
 print_summary "auto-tag (#85)"

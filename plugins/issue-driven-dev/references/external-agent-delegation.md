@@ -138,7 +138,7 @@ For cluster-scope verify, partition findings per-issue inside one master comment
 Agent Team (5 Claude reviewers) + Codex (gpt-5.x)
 
 ### Aggregate
-**FAIL** — 2 blocking findings, 1 follow-up. (Or **PASS** — no blocking findings.)
+**FAIL** — 2 blocking findings, 1 follow-up. (Or **PASS** — no blocking finding, nothing that waits for a decision, and no in-scope fix above LOW.)
 
 ### Scope coverage
 PR refs: #98, #105

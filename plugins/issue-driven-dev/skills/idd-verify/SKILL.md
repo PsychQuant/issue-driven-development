@@ -769,7 +769,7 @@ PAI_ENGINE="${PAI_DIR}/workflows/ensemble-workflow.js"
 |---|----------|---------|--------|
 | n | `<severity>` | `<title>` — `<body>`（`file:line`，若有）| `<lens>` |
 
-`verdict` → master report 的 PASS / FAIL。workflow backend 另回傳實際派發 model——pai canonical 回巢狀 `stats.dispatchModel`（2.18.0 引擎實證，含 early-return 路徑）。Engine 行的 model 揭露抽取規則：`DISPATCH_MODEL = findings.stats.dispatchModel || $AGENT_MODEL`（最後的 fallback 是 request-echo——僅在 backend 沒回報時使用並如實標注；審計要記實際派發值，#205）。**Engine 行 = `${BACKEND_DESC}, model: ${DISPATCH_MODEL}`**（BACKEND_DESC 由解析鏈設定；Tier 2 manual 的 DESC 已含 model，不重複綴）。manual path 的 prose findings 走既有 Step 3 merge 進同一張表。**兩 backend 因此產出結構相同的 master report**，所以 Step 4 posting / Step 5b triage / verify-fix loop **完全 backend-agnostic**（它們只看這張表，不在乎是哪個 backend 產的）。
+master report 的 PASS / FAIL 由 coordinator 分類之後依 Findings 表的 `Action` 與 Severity 寫（Step 4），不照抄引擎的 `verdict`：那個值只說有沒有高於 INFO 的 finding（#891）。workflow backend 另回傳實際派發 model——pai canonical 回巢狀 `stats.dispatchModel`（2.18.0 引擎實證，含 early-return 路徑）。Engine 行的 model 揭露抽取規則：`DISPATCH_MODEL = findings.stats.dispatchModel || $AGENT_MODEL`（最後的 fallback 是 request-echo——僅在 backend 沒回報時使用並如實標注；審計要記實際派發值，#205）。**Engine 行 = `${BACKEND_DESC}, model: ${DISPATCH_MODEL}`**（BACKEND_DESC 由解析鏈設定；Tier 2 manual 的 DESC 已含 model，不重複綴）。manual path 的 prose findings 走既有 Step 3 merge 進同一張表。**兩 backend 因此產出結構相同的 master report**，所以 Step 4 posting / Step 5b triage / verify-fix loop **完全 backend-agnostic**（它們只看這張表，不在乎是哪個 backend 產的）。
 
 > **平價的剩餘細節**：workflow schema 的 severity 是 `CRITICAL/HIGH/MEDIUM/LOW/INFO`，render 時直接填 Severity 欄；manual path 歷史上混用 `P1/P2`/`LOW` 等——完整 severity vocab 統一是 minor follow-up，不影響**表格結構**平價。fail-closed 合成的 integrity HIGH findings（lens errored）同樣 render 成列，所以 degraded run 在表格裡就可見（對應 manual path 的 `### Process Gaps` section，語意一致）。
 
@@ -1561,6 +1561,7 @@ X / Y requirements addressed
 
 - gate 讀的是 GitHub 把這則 comment 渲染出來的 HTML，不是 markdown 原文：GitHub 畫成表格的東西 gate 都會讀到（包括收在 `<details>` 裡的表格），GitHub 不顯示的（HTML 註解）gate 也看不到。`<details>` 可以用，例如 Step 3.5 Proposed Corrections 的替換內容。
 - 恰好一行判定，以 `**PASS**` 或 `**FAIL**` 開頭，自成一段（不在引用、清單或 `<details>` 裡），寫出筆數：`N blocking, M in-scope fix, K follow-up`，有 `Rejected` 的列時再加 `, R rejected`，有 `Needs decision` 的列時再加 `, D needs decision`，與 Findings 表一致；其他行不要用粗體大寫英文字開頭。
+- 0 Blocking 而有一列以上嚴重度高於 LOW（不是 LOW、INFO 或 P3）的 `In-scope fix` 時，判定寫 `FAIL`：這一輪還有要修的，不是「驗過的版本」（Step 4.5 只在 PASS 打 tag，#891）。寫成 `PASS` 的報告 `verify-round.py check` 不讓它貼。
 - `### 要求覆蓋率` 的 `X / Y requirements addressed` 一定要寫；判定 PASS 時 X 必須等於 Y（沒滿足的要求是 Blocking finding，不是 PASS），少了這一行 gate 判讀不出來。
 - Severity 是 CRITICAL、HIGH、P0 或 P1 的意見歸成 `Follow-up` 時，`/idd-all` 不會越過它自動 merge：嚴重的意見歸為範圍外，要由人同意（#392 verify r5 #4）。
 - `### Engine` 下恰好一行 `R / T reviewers completed`：T 是這一輪派出的 reviewer 數（每個 lens、Devil's Advocate、cross-model 各算一個），R 是交出結果的數，數字取自引擎回報的完成數，不是預設值。判定 PASS 的報告少了這一行，gate 讀不出來；R 小於 T 就是 verify 降級跑，`/idd-all` 不自動 merge（#392 verify r7）。
@@ -1621,8 +1622,8 @@ Master report 貼出、且 **Aggregate PASS** 後，`tag_verified` step 在 revi
 **Config gate（同 idd-issue baseline，預設 on）** — 讀 `auto_tag`（schema 見 [`references/config-protocol.md`](../../references/config-protocol.md#auto_tag-field)）：
 
 ```bash
-# Only when Aggregate verdict == PASS
-[ "$AGGREGATE_VERDICT" != "PASS" ] && { echo "→ verify FAIL — no verified tag"; }   # FAIL: no snapshot tag
+# Only when Aggregate verdict == PASS: set AGGREGATE_VERDICT in this call to the word of the posted report's verdict line
+[ "${AGGREGATE_VERDICT:-}" = "PASS" ] || { echo "→ verify verdict: ${AGGREGATE_VERDICT:-not set in this call} — no verified tag"; exit 0; }   # FAIL: no snapshot tag (#891)
 # resolve the walked-up IDD config (new path first, legacy fallback — see the Configuration section)
 CONFIG_PATH=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/find-idd-config.sh" path)
 case $? in 0|1) ;; *) echo "⚠ the IDD configuration cannot be read (see above): no verified tag" >&2; exit 0 ;; esac
@@ -1671,7 +1672,7 @@ done
 | 類別 | 判斷標準 | 處置 |
 |------|---------|------|
 | **Blocking** | 直接違反 issue 要求、邏輯錯誤、安全漏洞 | 必須修復後重跑 verify |
-| **In-scope fix** | 屬於本 issue 範圍但非阻擋性（如 description 不精確、spec 過時） | 本次修復，不需重跑 verify |
+| **In-scope fix** | 屬於本 issue 範圍但非阻擋性（如 description 不精確、spec 過時） | 本次修復，不需重跑 verify；有一列高於 LOW 時判定寫 FAIL（#891） |
 | **Follow-up** | 不屬於本 issue 範圍的改善建議（如共用函式的行為、缺少上限） | → Step 5b 問使用者 |
 | **Rejected** | 查證後不成立的意見（重現不出來、引用的程式碼不是那樣） | 留在表內、寫出理由；`/idd-all` 不越過它自動 merge（#392） |
 | **Needs decision** | 意見成立，而修法會改變 Decision 明列的範圍（封閉清單）或接受的界線 | 不由這次 run 修：判定寫 FAIL，`/idd-all` 停下、開 PR、把它列進待辦，等維護者決定（#676） |
@@ -1793,7 +1794,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/followup-ledger.py" pending --repo '<owne
 | 無 blocking findings + follow-up triage 完成 | 提示 `idd-close` |
 | 有 blocking findings | 修正後再跑 verify；怎麼修照 [`references/fix-rounds.md`](../../references/fix-rounds.md)（#647） |
 | 報告寫 `Convergence: going round` | 不照常再修一輪：先把那一類缺陷寫成規格的一條性質並加檢查，再改程式（同一份 reference，#782） |
-| 有 in-scope fix | 修正 + commit，不需重跑 verify |
+| 有 in-scope fix | 修正 + commit，不需重跑 verify；判定是 FAIL 的那一輪沒有 verified tag，要有就在修正之後再跑一輪（#891） |
 
 #### Step 5d: Record routing outcome (v2.38.0+, optional)
 
