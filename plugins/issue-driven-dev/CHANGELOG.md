@@ -193,6 +193,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`/idd-all rest` reaches the first issue nobody works on without a full check for each one before it (#954).** `next`
+  ran the existing-work check once for every candidate, and each run fetched the branches and both lists of pull requests
+  again. It now asks about the first candidate by itself and, when that one has work, about all the others in one call (at
+  most 100 at once). The one it hands out is asked about once more right before that, so a pull request opened meanwhile
+  is still seen. Each candidate is written into the run as soon as it is decided, as before. `check-existing-work.sh`
+  reads eight issues at a time (103 issues of this repository: 14 seconds instead of 57), and a read that fails for one
+  issue no longer makes the other issues of the call `unknown`. Change `idd-954-ask-about-many-at-once`.
 - **A probe of the cross-model seat says when its call could not be ended (#885).** When the time of the probe was up and
   the system refused the signal, `codex-call` went on until its own limit, and the line was that of any other timeout. The
   line of `verify-round.py probe` and `close-stage.py init` now also says `the call (pid N) could not be ended`. The answer

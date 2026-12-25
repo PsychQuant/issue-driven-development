@@ -102,6 +102,38 @@ remote_ahead() { # origin/main gets one commit the working tree does not have
   git clone -q "$T.origin.git" "$S/other" 2>/dev/null && printf 'b\n' > "$S/other/b.txt" \
     && git -C "$S/other" add b.txt && git -C "$S/other" commit -q -m remote && git -C "$S/other" push -q origin main 2>/dev/null
 }
+stand_in_check() { # json → next runs from a copy of the helper beside a stand-in for the existing-work check (#954): S/copy/calls gets
+  # the issues of each call on a line. json: {"<issue>": [what it says the first time it is asked about it, the second, …]}, the
+  # last one from then on, clear for any other: clear, blocked, fail (a read about this issue failed), limit (a list was cut),
+  # die (the next that asked is killed)
+  mkdir -p "$S/copy/lib"; cp "$RQ" "$S/copy/rest-queue.py"; cp -R "$PLUGIN/scripts/lib/." "$S/copy/lib/"
+  cp "$PLUGIN/scripts/idd-ci-gate.sh" "$S/copy/idd-ci-gate.sh"; printf '%s' "$1" > "$S/copy/says"; : > "$S/copy/calls"
+  printf 'exec python3 "$0.py" "$@"\n' > "$S/copy/check-existing-work.sh"
+  cat > "$S/copy/check-existing-work.sh.py" <<'PY'
+import json, os, sys
+here = os.path.dirname(os.path.abspath(__file__))
+ns = [a for a in sys.argv[1:] if a.isdigit()]
+before = open(os.path.join(here, "calls")).read().split("\n")
+with open(os.path.join(here, "calls"), "a") as fh:
+    fh.write(" ".join(ns) + "\n")
+says, errors, limits, issues = json.load(open(os.path.join(here, "says"))), [], [], {}
+for n in ns:
+    turns = says.get(n, ["clear"])
+    what = turns[min(sum(n in line.split() for line in before), len(turns) - 1)]
+    if what == "die":
+        os.kill(os.getppid(), 9)
+        sys.exit(1)
+    why = {"blocked": "PR #9%s (E1)" % n, "fail": "could not read issue #%s" % n, "limit": "a list reached its limit (100); older ones were not checked"}.get(what, "")
+    errors += ["gh issue view %s failed" % n] if what == "fail" else [why] if what == "limit" and why not in errors else []
+    limits += [why] if what == "limit" and why not in limits else []
+    issues[n] = {"verdict": "unknown" if what in ("fail", "limit") else what, "reason": why, "evidence": []}
+print(json.dumps({"errors": errors, "limits": limits, "issues": issues}))
+PY
+}
+copy_next() { python3 "$S/copy/rest-queue.py" next --cwd "$T" --repo "$REPO" --token "$(run_token)" 2> /dev/null; }   # next of that copy
+calls() { tr '\n' '|' < "$S/copy/calls"; }                                    # → the issues of each call of the stand-in
+recorded() { # → "issue outcome" of every attempt in the run state, as recorded
+  python3 -c 'import json,sys; print(", ".join("%d %s" % (x["issue"], x["outcome"]) for x in json.load(open(sys.argv[1]))["attempts"]))' "$(state_file)"; }
 issues() { python3 "$RQT/scenario.py" "$G" "$@"; }   # replace the open issues of the current scenario
 rq() { python3 "$RQ" "$@"; }
 NO_TOKEN_YET=000000000000000000000000   # a well-formed token that is no run's: what a command gets before any start

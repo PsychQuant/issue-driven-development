@@ -46,7 +46,9 @@ next    hands out the open pull requests first (#940), each as the one issue it 
         next hands out nothing (exit 3) when it cannot. A candidate with a local branch of its own (idd/N, idd/N-…), with
         a commit on another local idd/ branch that the default branch does not have (its subject ends in `(#N)`, or a
         line starts with Refs and names it, #857), with something at the place of its directory, or for which the existing-work check does not say clear, is recorded as existing work instead and
-        not handed out. Every answer with an issue holds the path of the run. For an issue in flight on the
+        not handed out. The check is asked about the first candidate by itself; when that one is not clear, about the others in
+        one call (up to 100 at once), and once more about each one before it is handed out (#954). Every candidate is written
+        into the run state as soon as it is decided. Every answer with an issue holds the path of the run. For an issue in flight on the
         direct-commit path it also says how many commits the default branch there has that origin's, as of the last fetch or
         push there, does not ("ahead"; null: could not be counted), which exist nowhere else, and where the issue is
         continued ("resume": start, phase or close-stage; where_it_stood). The check reads origin's branches in a repository of its own in the state folder
@@ -1137,29 +1139,67 @@ def check_repo(cwd, url):
     return path
 
 
-def looked_up(where, repo, n, *more):
-    """(verdict or None, reason, the whole answer) of the existing-work check for the issue, run in the repository `where`
-    (check_repo), with the options `more`. None: it gave no answer that can be read."""
+def asked(where, repo, numbers, *more):
+    """(what the existing-work check answers for the issues in one call, or {}; its exit code; its first line on standard
+    error), run in the repository `where` (check_repo), with the options `more`."""
     env = {k: v for k, v in os.environ.items() if k not in ("GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE")}
     env["GIT_DIR"] = where   # git finds no other repository, whatever it would discover from the path or the caller set
-    rc, out, err = run_cmd(["bash", CHECK_SCRIPT, "--cwd", where, *more, repo, str(n)], env=env)
+    rc, out, err = run_cmd(["bash", CHECK_SCRIPT, "--cwd", where, *more, repo, *map(str, numbers)], env=env)
     try:
-        answer = json.loads(out)
-        found = answer["issues"][str(n)]
-        verdict, reason = found["verdict"], one_line(found.get("reason") or "", 200)
-    except (ValueError, KeyError, TypeError):
-        return None, one_line(err, 200) or f"the check exited {rc} without an answer", {}
-    return (verdict if rc == 0 else None), reason, answer
+        return json.loads(out), rc, err
+    except ValueError:
+        return {}, rc, err
+
+
+def said_of(answer, n):
+    """(verdict or None, reason) for the issue in what `asked` gave. None: there is nothing there that can be read."""
+    got, rc, err = answer
+    try:
+        found = got["issues"][str(n)]
+        return (found["verdict"] if rc == 0 else None), str(found.get("reason") or "")
+    except (KeyError, TypeError, AttributeError):
+        return None, one_line(err, 200) or f"the check exited {rc} without an answer"
+
+
+def looked_up(where, repo, n, *more):
+    """(verdict or None, reason, the whole answer) of the existing-work check for one issue."""
+    answer = asked(where, repo, [n], *more)
+    verdict, reason = said_of(answer, n)
+    return verdict, one_line(reason, 200), answer[0] if isinstance(answer[0], dict) else {}
+
+
+def why_not(verdict, reason):
+    """'' for a verdict of clear; otherwise the reason the issue is not handed out."""
+    if verdict == "clear":
+        return ""
+    reason = one_line(reason, 200)
+    if verdict in ("resume", "blocked"):
+        return f"{EXISTING_WORK} {reason or verdict}"
+    return f"{EXISTING_WORK} could not be determined ({reason or verdict or 'no answer'}) — look at the issue's pull requests and branches"
 
 
 def existing_work(where, repo, n):
     """'' when the existing-work check says clear for the issue; otherwise the reason it is not handed out."""
-    verdict, reason, _ = looked_up(where, repo, n)
-    if verdict == "clear":
-        return ""
-    if verdict in ("resume", "blocked"):
-        return f"{EXISTING_WORK} {reason or verdict}"
-    return f"{EXISTING_WORK} could not be determined ({reason or verdict or 'no answer'}) — look at the issue's pull requests and branches"
+    return why_not(*looked_up(where, repo, n)[:2])
+
+
+ASKED_AT_ONCE = 100   # issues in one call of the check: its command line stays short, and a next that is ended loses one call at most
+
+
+def existing_work_of_all(where, repo, numbers):
+    """{issue: the reason it is not handed out, or '' when it is to be asked about by itself}, from one call of the check
+    (#954). By itself: an issue it says clear for, since a pull request can be opened until its turn comes, and one it could
+    not read something about, since the next read may answer. An `unknown` that only limits of the check explain
+    (`limits`, #940) is settled: reading again changes nothing."""
+    answer, out = asked(where, repo, numbers), {}
+    for n in numbers:
+        verdict, reason = said_of(answer, n)
+        left = reason
+        for limit in answer[0].get("limits") or [] if verdict == "unknown" else []:
+            left = left.replace(limit, "")
+        settled = verdict in ("resume", "blocked") or (verdict == "unknown" and reason and not left.strip("; "))
+        out[n] = why_not(verdict, reason) if settled else ""
+    return out
 
 
 # ── the open pull requests, before the issues (#940) ───────────────────────
@@ -1173,7 +1213,7 @@ PR_QUERY = ("query($o:String!,$r:String!,$c:String){repository(owner:$o,name:$r)
             "pullRequests(states:OPEN,first:%d,after:$c,orderBy:{field:CREATED_AT,direction:ASC}){"
             "pageInfo{hasNextPage endCursor} nodes{%s author{login}}}}}" % (PAGE, " ".join(PR_FIELDS)))
 MERGEABLE_ASKS = 5   # GitHub works out `mergeable` after it was asked for it
-PR_LIMIT = 1000      # pull requests of each list the existing-work check reads for one that is open: 100 are not enough for an older issue
+PR_LIMIT = 1000      # pull requests of each list the existing-work check reads at most for one that is open
 
 
 def checked_pr(node):
@@ -1829,20 +1869,32 @@ def cmd_next(argv):
     attempted = {x["issue"] for x in st["attempts"]}
     todo = [n for n in lst["order"] if n not in attempted]
     branches, commits = idd_branches(cwd), idd_commits(cwd, st["default"])[0]
-    where = None   # the repository of the existing-work check, made once for this call
+
+    def kept_here(n):
+        """(the reason, the place it names or None) when the repository at --cwd holds work on the issue; else ('', None)"""
+        if n in branches:
+            return f"{EXISTING_WORK} local branch {branches[n][0]}", None
+        if n in commits:   # a branch that holds the work of several issues (#857)
+            return f"{EXISTING_WORK} local branch {commits[n][0][0]} has a commit of it ({commits[n][0][1]}) that {st['default']} does not have", None
+        place = dir_of(top, n)
+        if os.path.lexists(place):
+            return f"{EXISTING_WORK} directory {place} — rest mode removes no directory: look at it and delete it", place
+        return "", None
+
+    where = None    # the repository of the existing-work check, made once for this call
+    looked = None   # {issue: what the check said when it was asked about many at once}; None: it was not asked yet (#954)
     while todo:
         n = todo.pop(0)
         # work that exists is for a person: four questions, in this order (closed list, the spec's)
-        if n in branches:
-            found, place = f"{EXISTING_WORK} local branch {branches[n][0]}", None
-        elif n in commits:   # a branch that holds the work of several issues (#857)
-            found, place = f"{EXISTING_WORK} local branch {commits[n][0][0]} has a commit of it ({commits[n][0][1]}) that {st['default']} does not have", None
-        elif os.path.lexists(dir_of(top, n)):
-            place = dir_of(top, n)
-            found = f"{EXISTING_WORK} directory {place} — rest mode removes no directory: look at it and delete it"
-        else:
+        found, place = kept_here(n)
+        if not found:
             where = where or check_repo(cwd, st["origin"])
-            found, place = existing_work(where, repo, n), None
+            if looked is None:   # the first by itself: when it is clear, the others need no look now
+                looked = {n: ""}
+            elif n not in looked:
+                others = [n] + [m for m in todo if not kept_here(m)[0]][:ASKED_AT_ONCE - 1]
+                looked.update(existing_work_of_all(where, repo, others) if len(others) > 1 else {n: ""})
+            found = looked[n] or existing_work(where, repo, n)   # by itself and right before it is handed out
         if found:
             st["attempts"].append(stopped_attempt(n, found, place))
             save_state(cwd, st)

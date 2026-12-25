@@ -34,6 +34,7 @@ rest_prs() { # porcelain jsonl → the page of the REST pulls array the query as
   else echo '[]'; fi; }
 case "$path" in
   repos/*/issues/*/events) n="${path#repos/*/issues/}"; n="${n%/events}"
+    [ -f "$FX/fail_events_$n" ] && { echo "boom" >&2; exit 1; }
     [ -f "$FX/events_$n.json" ] && cat "$FX/events_$n.json" || echo '[]' ;;
   repos/*/pulls\?*)
     case "$path" in
@@ -351,6 +352,18 @@ assert_eq "merged PR list fetched once for three issues" "1" "$(grep -c 'pulls?s
 refute_grep_re "no porcelain call reaches gh (#416)" '^(pr|issue|repo) ' "$(cat "$FX/calls.log")"
 assert_eq "one entry per issue" "['1', '2', '3']" "$(field "$(run 1 2 3)" "sorted(d['issues'])")"
 
+# ── 8b. a read that failed for one issue says nothing about the others of the call (#954) ─────────────────────
+# spectra-scenario: idd-existing-work-lookup / one issue of a call cannot be read / one read that fails among several issues
+reset_fx; issue 1 OPEN $ISSUE_T; issue 3 OPEN $ISSUE_T    # no issue_2.json: reading it fails
+OUT=$(run 2 1 3)
+assert_eq "#954: an issue that cannot be read is unknown, those after it are answered" "unknown|clear|clear" "$(verdict "$OUT" 2)|$(verdict "$OUT" 1)|$(verdict "$OUT" 3)"
+assert_eq "#954: … and errors names that read, limits does not" "1|True|[]" "$(field "$OUT" "len(d['errors'])")|$(field "$OUT" "d['errors'][0].startswith('gh issue view 2 failed')")|$(field "$OUT" "d['limits']")"
+jq -n '{state:"OPEN",body:""}' > "$FX/issue_2.json"; OUT=$(run 2 1)
+assert_eq "#954: an answer without a creation time is one that cannot be read" "unknown|clear" "$(verdict "$OUT" 2)|$(verdict "$OUT" 1)"
+reset_fx; issue 1 OPEN $ISSUE_T; issue 3 OPEN $ISSUE_T; pr merged 21 x/1 mo1 $NEWER $NEWER "Refs #3"; touch "$FX/fail_events_3"
+OUT=$(run 3 1)
+assert_eq "#954: the reopenings of an issue cannot be read: it is blocked, the one after it is clear" "blocked|clear|1" "$(verdict "$OUT" 3)|$(verdict "$OUT" 1)|$(field "$OUT" "len(d['errors'])")"
+
 # ── 9. usage ────────────────────────────────────────────────────────────────
 PATH="$W/bin:$PATH" bash "$SCRIPT" >/dev/null 2>&1; assert_exit "no arguments → exit 2" 2 $?
 PATH="$W/bin:$PATH" bash "$SCRIPT" test/repo abc >/dev/null 2>&1; assert_exit "non-numeric issue → exit 2" 2 $?
@@ -633,6 +646,14 @@ OUT=$(crun)
 assert_eq "code repository: a leftover of a PR merged before the issue is not work to resume either" "clear []" "$(verdict "$OUT" 11) $(kinds "$OUT" 11)"
 OUT=$(crun --skip-branches)
 assert_eq "--skip-branches does not look at origin" "[]" "$(kinds "$OUT" 11)"
+# spec-example: idd-existing-work-lookup / a list of the code repository that is cut
+# a list there that is cut for the oldest issue of the call is whole for a newer one, as when that one is asked about alone (#954)
+reset_fx; issue 8 OPEN 2026-08-01T00:00:00Z; issue 9 OPEN $ISSUE_T; NUMS="8 9"; many code_open 1100 $OLDER; OUT=$(crun)
+assert_eq "code repository: a list that is cut leaves only the issues older than what was read unknown (#954)" "unknown|clear" "$(verdict "$OUT" 8)|$(verdict "$OUT" 9)"
+CUT="['the open pull requests of origin (acme/app) were not read whole']"
+assert_eq "… and errors and limits name it once" "$CUT|$CUT" "$(field "$OUT" "d['errors']")|$(field "$OUT" "d['limits']")"
+NUMS=9; OUT=$(crun); assert_eq "… and the newer one alone gets the same answer, without an error" "clear|[]" "$(verdict "$OUT" 9)|$(field "$OUT" "d['errors']")"
+NUMS=11; reset_fx; issue 11 OPEN $ISSUE_T
 cg remote set-url origin https://gitlab.example/acme/app.git; OUT=$(crun)
 assert_grep "origin on another host: a note says its pull requests were not looked at" "were not looked at" "$(field "$OUT" "' '.join(d.get('notes', []))")"
 

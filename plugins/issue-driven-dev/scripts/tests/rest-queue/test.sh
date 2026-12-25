@@ -1283,6 +1283,54 @@ OUT=$(python3 "$S/copy/rest-queue.py" next --cwd "$T" --repo "$REPO" --token "$T
 assert_eq "existing work (the check itself fails): nothing is handed out" "null" "$(printf '%s' "$OUT" | jget next)"
 assert_grep_re "existing work (the check itself fails): the reason says it could not be determined" '^existing work: could not be determined' "$(attempt 5 reason)"
 
+# ── block: many-candidates-with-existing-work ──
+echo "── the existing-work check is asked about many candidates at once (#954) ──"
+# spectra-scenario: idd-all-rest / candidates with work before the first free one / the calls of the existing-work check
+new ask-first 5 6 7
+run start --path PR --review no > /dev/null 2>&1; stand_in_check '{}'
+assert_eq "asked at once: the first candidate is clear: one call, for it alone" "5|5|" "$(copy_next | jget next)|$(calls)"
+new ask-many 5 6 7 8 9 10 11
+git -C "$T" branch -q idd/7-here
+run start --path PR --review no > /dev/null 2>&1; stand_in_check '{"5":["blocked"],"6":["blocked"],"8":["blocked"]}'
+assert_eq "asked at once: the first by itself, the others in one call, the one that is handed out once more; none for a local branch" \
+  "9|5|6 8 9 10 11|9|" "$(copy_next | jget next)|$(calls)"
+assert_eq "asked at once: the ones before it are recorded in their order" "5 stopped, 6 stopped, 7 stopped, 8 stopped, 9 null" "$(recorded | sed s/None/null/)"
+assert_eq "asked at once: with the reason of their own" "existing work: PR #98 (E1)" "$(attempt 8 reason)"
+new ask-again 5 6 7
+run start --path PR --review no > /dev/null 2>&1; stand_in_check '{"5":["blocked"],"6":["clear","blocked"]}'
+assert_eq "asked at once: work that began after the one call is found by the last look" "7|5|6 7|6|7|" "$(copy_next | jget next)|$(calls)"
+assert_eq "asked at once: … and recorded as what that look said" "stopped|existing work: PR #96 (E1)" "$(attempt 6 outcome)|$(attempt 6 reason)"
+new ask-unread 5 6 7 8
+run start --path PR --review no > /dev/null 2>&1; stand_in_check '{"5":["blocked"],"6":["fail"],"7":["blocked"],"8":["fail","clear"]}'
+assert_eq "asked at once: an issue that could not be read is asked about by itself, and spoils no other" "8|5|6 7 8|6|8|" "$(copy_next | jget next)|$(calls)"
+assert_grep_re "asked at once: … it is recorded when that read fails too" '^existing work: could not be determined \(could not read issue #6\)' "$(attempt 6 reason)"
+assert_eq "asked at once: … and the one between them has the answer of the one call" "existing work: PR #97 (E1)" "$(attempt 7 reason)"
+new ask-limit 5 6 7
+run start --path PR --review no > /dev/null 2>&1; stand_in_check '{"5":["limit"],"6":["limit"],"7":["fail","limit"]}'
+assert_eq "asked at once: a limit of the check is not asked about again, also beside a read that failed" "null|5|6 7|7|" "$(copy_next | jget next)|$(calls)"
+assert_grep_re "asked at once: … and is the reason" '^existing work: could not be determined \(a list reached its limit' "$(attempt 6 reason)"
+new ask-killed 5 6 7 8
+run start --path PR --review no > /dev/null 2>&1; stand_in_check '{"5":["blocked"],"6":["blocked"],"7":["blocked"],"8":["clear","die","clear"]}'
+{ copy_next > "$S/out"; } 2> /dev/null; assert_eq "asked at once: a next that is ended at its last look has written what it knew" "137||5 stopped, 6 stopped, 7 stopped" "$?|$(cat "$S/out")|$(recorded)"
+assert_eq "asked at once: … and the following next asks about the rest only" "8|5|6 7 8|8|8|" "$(copy_next | jget next)|$(calls)"
+new ask-killed-early 5 6 7
+run start --path PR --review no > /dev/null 2>&1; stand_in_check '{"5":["blocked"],"6":["die","blocked"],"7":["clear"]}'
+{ copy_next > /dev/null; } 2> /dev/null; assert_eq "asked at once: a next that is ended in the one call keeps the first" "137|5 stopped" "$?|$(recorded)"
+new ask-hundreds $(seq 5 154)
+run start --path PR --review no > /dev/null 2>&1; stand_in_check "$(python3 -c 'import json; print(json.dumps({str(n): ["blocked"] for n in range(5, 155)}))')"
+assert_eq "asked at once: 150 candidates: no call holds more than 100" "null|1 100 49" "$(copy_next | jget next)|$(awk '{printf "%s%d", s, NF; s=" "}' "$S/copy/calls")"
+# the check itself: every list is read once for the first, once for the others and once for the last look
+new ask-real 5 6 7 8 9
+python3 - "$G/prs-open.json" <<'PY'
+import json, sys
+json.dump([{"number": 10 + n, "body": "Refs #%d" % n, "headRefName": "feature-%d" % n, "headRefOid": "1" * 40, "createdAt": "2021-01-01T00:00:00Z",
+            "url": "https://example.invalid/pull/%d" % (10 + n)} for n in (5, 6, 7, 8)], open(sys.argv[1], "w"))
+PY
+run start --path PR --review no > /dev/null 2>&1; : > "$G/calls.log"
+assert_eq "asked at once (the check itself): next hands out #9" "9" "$(run next 2> /dev/null | jget next)"
+assert_eq "asked at once (the check itself): three reads of the open pull requests, for five candidates" "3" "$(grep -c 'pulls?state=open' "$G/calls.log")"
+assert_grep_re "asked at once (the check itself): #8 has its own pull request as the reason" '^existing work: PR #18 ' "$(attempt 8 reason)"
+
 # ── block: record-leaves-every-directory (rows) ──
 # spec-example: idd-all-rest / record leaves every directory as it was
 # Scenario: a merged issue keeps its directory

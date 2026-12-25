@@ -20,6 +20,7 @@
 # Stdout: JSON
 #   {"repo":..., "truncated":bool, "errors":[...], "limits":[...],
 #    "issues":{"<N>":{"verdict":"blocked|resume|unknown|clear","reason":...,"evidence":[{"kind":"E1",...}]}}}
+# "errors" also names what could not be read about one issue; that one is `unknown`, the others are answered as without it (#954).
 # "limits" (#940) names those of "errors" that are a limit of this check (a list that is longer than what is read) and
 # not a read that failed: reading again changes nothing about them.
 # Exit: 0 a result was produced (including `unknown` verdicts) · 1 no result could be produced · 2 usage error
@@ -49,7 +50,7 @@
 # (scripts/lib/issueprs.py, place), E1, E2 and E3 are also read there, and only the full form `<owner/repo>#N` counts;
 # such an entry has a "repo" key and its ref is `PR CODE-OWNER/CODE-REPO#n`. The branches are origin's, so the default
 # branch and the merged heads that make a branch stale are that repository's too. Its two pull request lists are read
-# once for all issues. When they could not be read (or not whole), a verdict that is not `blocked` is `unknown`, also
+# once for all issues. When they could not be read (or, down to the issue, not whole), a verdict that is not `blocked` is `unknown`, also
 # where a branch would say `resume`: an open pull request there may block. An origin on another host is not read; a note
 # says so. With --skip-branches --cwd is not looked at, and neither is its origin.
 # `#N` matches only when the char before it is not [A-Za-z0-9_/-] and the char after the digits is not a digit.
@@ -158,7 +159,8 @@ if issues_file is not None:
                               "notes": ["--issues-file holds no OPEN issue; nothing was looked up"]}, ensure_ascii=False))
             sys.exit(0)
 
-errors = []
+errors = []        # what stands in the way of an answer for every issue; those of one issue are added at the end
+issue_reads = []   # reads about one issue that failed (#954)
 limits = []   # those of errors that no further read would change (#940)
 truncated = False
 
@@ -167,15 +169,15 @@ def run(cmd, **kw):
     return subprocess.run(cmd, capture_output=True, text=True, **kw)
 
 
-def gh_json(cmd, what):
+def gh_json(cmd, what, errs=errors):
     r = run(cmd)
     if r.returncode != 0:
-        errors.append(f"{what} failed: {(r.stderr or '').strip()[:160]}")
+        errs.append(f"{what} failed: {(r.stderr or '').strip()[:160]}")
         return None
     try:
         return json.loads(r.stdout)
     except Exception:
-        errors.append(f"{what} returned unparseable output")
+        errs.append(f"{what} returned unparseable output")
         return None
 
 
@@ -183,13 +185,19 @@ def own(head, n):   # the same naming rule as BRANCH_OF in scripts/rest-queue.py
     return bool(re.fullmatch(r'idd/%d(-.*)?' % n, head or ""))
 
 
-metas = {}
+def read_issue(n):
+    """(what issue-view answers for issue n, or None; why it could not be read)"""
+    errs = []
+    got = gh_json(GH_REST + ["issue-view", str(n), "--repo", repo, "--json", "createdAt,state,body"], f"gh issue view {n}", errs)
+    if got is not None and not (isinstance(got, dict) and isinstance(got.get("createdAt"), str)):
+        got, errs = None, [f"gh issue view {n} gave no creation time"]
+    return got, errs
 
 
-def meta_of(n):
-    if n not in metas:
-        metas[n] = listed.get(n) or gh_json(GH_REST + ["issue-view", str(n), "--repo", repo, "--json", "createdAt,state,body"], f"gh issue view {n}")
-    return metas[n]
+metas, to_read = dict(listed), [n for n in dict.fromkeys(issues) if n not in listed]
+for n, (got, errs) in zip(to_read, gh_rest.each(read_issue, to_read)):   # eight at a time: one read for each issue is what a long call takes
+    metas[n] = got
+    issue_reads += errs
 
 
 # ── fetch once for the whole call ────────────────────────────────────────────
@@ -208,7 +216,7 @@ if len(open_prs) >= LIMIT:
 # the merge time: a PR created early and merged late sits far down the list. When the order is not the expected one, no
 # issue is exempt.
 merged_cut, merged_floor, merged_why, merged_failed, seen = True, None, "", False, {}
-since = min((m["createdAt"] for m in map(meta_of, issues) if m), default="~")   # no issue could be read: no need to read on
+since = min((metas[n]["createdAt"] for n in issues if metas[n]), default="~")   # no issue could be read: no need to read on
 for page in range(1, -(-MERGED_LIMIT // gh_rest.PAGE) + 1):
     try:
         rows = gh_rest.api(f"repos/{repo}/pulls?state=closed&per_page={gh_rest.PAGE}&page={page}", None, "pr-list")
@@ -284,21 +292,21 @@ if not skip_branches:
 
 # ── a separate code repository (#861) ────────────────────────────────────────
 code, code_lists, code_heads, code_unread = None, {"open": [], "merged": []}, set(), ""   # code: the repository of origin, when it is another one
+code_cuts = {}   # why a list of it was not read whole -> when the oldest PR read was created: an issue created after that has it whole (#954)
 if not skip_branches and not no_remote:
     kind, where = issueprs.place(cwd, repo)
     if kind == "other":
         code = where
-        born = [m["createdAt"] for m in map(meta_of, issues) if m]
+        born = [metas[n]["createdAt"] for n in issues if metas[n]]
         for which in code_lists if born else ():   # each by itself: what one holds is not lost with the other
             try:
                 whole, code_lists[which] = issueprs.listed(code, which, min(born), code_heads)
-                why = "" if whole else f"the {which} pull requests of origin ({issueprs.name_of(code)}) were not read whole"
-                limits += [why] if why else []
+                if not whole:
+                    code_cuts[f"the {which} pull requests of origin ({issueprs.name_of(code)}) were not read whole"] = \
+                        code_lists[which][-1]["created_at"] if code_lists[which] else ""
             except (issueprs.Unread, gh_rest.GhError, OSError) as exc:
-                why = f"the {which} pull requests of origin ({issueprs.name_of(code)}) could not be read: {issueprs.shown(exc, 160)}"
-            if why:
-                errors.append(why)
-                code_unread = "; ".join(x for x in (code_unread, why) if x)
+                errors.append(f"the {which} pull requests of origin ({issueprs.name_of(code)}) could not be read: {issueprs.shown(exc, 160)}")
+                code_unread = "; ".join(x for x in (code_unread, errors[-1]) if x)
     elif kind == "not-github":
         notes.append(f"the pull requests of origin ({issueprs.shown(where)}) were not looked at: it is not a repository on github.com")
 # The default branch comes from GitHub. The clone's refs/remotes/origin/HEAD is a snapshot from clone time and can
@@ -342,8 +350,8 @@ if default:
 
 def reopened_after(n, when):
     r = run(["gh", "api", f"repos/{repo}/issues/{n}/events", "--paginate"])
-    if r.returncode != 0:
-        errors.append(f"gh api events for #{n} failed; reopen exception not applied")
+    if r.returncode != 0:   # the issue is `blocked` then, since the PR is not excused
+        issue_reads.append(f"gh api events for #{n} failed; reopen exception not applied")
         return False
     dec, s, i, times = json.JSONDecoder(), r.stdout.strip(), 0, []
     try:
@@ -406,9 +414,9 @@ def author_can_write(n):
     return association(data) in TRUSTED if isinstance(data, dict) else None
 
 
-out = {}
+out, code_cuts_matter = {}, {}
 for n in issues:
-    meta = meta_of(n)
+    meta = metas[n]
     ev, issue_errs = [], []
     if meta is None:
         out[str(n)] = {"verdict": "unknown", "reason": f"could not read issue #{n}", "evidence": []}
@@ -467,7 +475,9 @@ for n in issues:
             if p["declared"]:
                 ev.append({"kind": "E3", "ref": f"PR {name}#{p['number']}", "pr": p["number"], "head": p["head"], "url": p["url"],
                            "repo": name, "mergedAt": p["merged_at"], "excused": reopened_after(n, p["merged_at"])})
-        unread = unread or code_unread
+        cuts = [why for why, floor in code_cuts.items() if not floor or floor >= created]
+        code_cuts_matter.update(dict.fromkeys(cuts))
+        unread = unread or "; ".join(x for x in (code_unread, *cuts) if x)
     for b in sorted(branches):
         if b in stale or b == default:
             continue
@@ -499,6 +509,8 @@ for n in issues:
 if merged_cut and (merged_cut_matters or merged_failed):
     errors.append(merged_why)
     limits += [] if merged_failed else [merged_why]
+errors += [*code_cuts_matter, *issue_reads]
+limits += code_cuts_matter
 result = {"repo": repo, "truncated": truncated, "errors": errors, "limits": limits, "issues": out}
 if notes:
     result["notes"] = notes
