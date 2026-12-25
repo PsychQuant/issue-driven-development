@@ -1436,12 +1436,13 @@ REVIEWERS="4 / 6" seat_case seat-four LOW "$PASS_LINE" ""; accept_run; stop_case
 WHY="declined by the user" seat_case seat-declined LOW "$PASS_LINE" ""; accept_run; stop_case "the seat was declined, its quota was not used up" "does not say that this seat is missing for its quota"
 GAPS="$ONLY_GAP|security: Agent failed" seat_case seat-way-other LOW "$PASS_LINE" ""; retry_stage; stop_case "two gaps, and nobody decided" "degraded"; no_seat_way "two gaps"
 QUOTA=1 seat_case seat-way-rejected LOW "**PASS** — 0 blocking, 1 rejected" "Rejected:b"; retry_stage; stop_case "a Rejected finding, and nobody decided" "does not merge by itself"; no_seat_way "a Rejected finding"
+QUOTA=1 seat_case seat-way-high HIGH "**FAIL** — 1 blocking" "Blocking:b"; retry_stage; stop_case "a serious finding, and nobody decided" "does not merge by itself"; no_seat_way "a serious finding"
 seat_case seat-way-runs LOW "$PASS_LINE" ""
 assert_eq "the way is named for a run that can take it only: PR, direct-commit, an issue of a rest run" "yes no no" "$(python3 -c '
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location("close_stage", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
 runs = {"path": "PR", "rest_root": None}, {"path": "direct-commit", "rest_root": None}, {"path": "PR", "rest_root": "/r"}
-print(*("yes" if m.seat_way(st, {"only_quota_gap": True}) else "no" for st in runs))' "$CS")"
+print(*("yes" if m.seat_way(st, {"only_quota_gap": True, "max_severity": "LOW"}) else "no" for st in runs))' "$CS")"
 seat_case seat-rejected LOW "**PASS** — 0 blocking, 1 rejected" "Rejected:b"; accept_run; stop_case "a Rejected finding still stops it" "Rejected"
 seat_case seat-high HIGH "**PASS** — 0 blocking, 1 follow-up" "Follow-up:b"; accept_run; stop_case "a serious Follow-up still stops it" "above MEDIUM"
 SEVERITY="not checked (no FINDING line from logic)" seat_case seat-severity LOW "$PASS_LINE" ""; accept_run; stop_case "severities that were not compared still stop it" "were not compared"

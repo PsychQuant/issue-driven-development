@@ -1418,10 +1418,11 @@ def judge_report(repo, n, sha, base, since):
 
 def seat_way(st, gate):
     """How a person can have a round merged that lacks only the cross-model seat, for the reason of the stop; "" for any
-    other round, and for a run whose merge cannot rest on a decision (accept_request: direct-commit, an issue of a rest
-    run) (#890)."""
-    if gate.get("only_quota_gap") is not True or any(gate.get(k) for k in ("needs_decision", "rejected", "high_follow_up", "high_in_scope")) \
-            or st.get("path") != "PR" or st.get("rest_root") not in (None, "none"):
+    other round, for one with a finding no decision sets aside, and for a run whose merge cannot rest on a decision
+    (accept_request: direct-commit, an issue of a rest run) (#890)."""
+    if gate.get("only_quota_gap") is not True or gate.get("needs_decision") or gate.get("rejected") \
+            or gate.get("max_severity") not in ACCEPT_LIMITS["MEDIUM"] or st.get("path") != "PR" \
+            or st.get("rest_root") not in (None, "none"):
         return ""
     return ("; only the cross-model seat is missing, because its quota was used up: a person may decide to merge without that "
             "seat, and the close stage then merges (references/close-stage-rerun.md, #890)")
