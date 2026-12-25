@@ -12,7 +12,7 @@ and prints one JSON line:
      "high_follow_up": int | null, "process_gaps": bool | null,
      "loop": str | null,      (why the rounds go round in circles: the `Convergence:` line, #782)
      "cross_model": "completed" | "not completed" | "not run" | null,
-     "severity_checked": bool | null, "max_severity": str | null, "reason": str}
+     "severity_checked": bool | null, "max_severity": str | null, "only_quota_gap": bool | null, "reason": str}
 
 Exit codes: clean 0 · not_clean 1 · unparseable 2 (also when the file cannot be
 read) · usage error 64.
@@ -77,6 +77,10 @@ What it reads (idd-verify Step 4 / Step 5a):
   verify (`process_gaps`). `severity_checked` is true only for `N / N covered`.
   Both are null when there is not exactly one such line that reads; the status
   does not change, close-stage.py does not merge on it.
+- `only_quota_gap` (#890): true when all that is missing in the report is the
+  cross-model seat, and for its quota (quota_gap_only). It lets nothing through
+  by itself: close-stage.py asks for it when a person decided to merge without
+  that seat, next to the record verify-round.py left.
 """
 
 import json
@@ -86,6 +90,7 @@ import sys
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
+import quotaseat  # noqa: E402  (scripts/lib/quotaseat.py: how a round without the cross-model seat says so)
 import rendered  # noqa: E402  (scripts/lib/rendered.py, shared with close-stage.py)
 
 CLASSES = {"Blocking": "blocking", "In-scope fix": "in_scope", "Follow-up": "follow_up", "Rejected": "rejected",
@@ -96,6 +101,8 @@ COUNT_RE = re.compile(r"(\d+)\s+(blocking|in-scope fix|follow-up|rejected|needs?
 REVIEWED_RE = re.compile(r"^Reviewed\s*[:：]\s*(?:([0-9a-fA-F]+)\.\.)?([0-9a-fA-F]+)(?![0-9a-zA-Z])")
 COVERAGE_RE = re.compile(r"^(\d+)\s*/\s*(\d+)\s+requirements?\s+addressed", re.IGNORECASE)
 REVIEWERS_RE = re.compile(r"^(\d+)\s*/\s*(\d+)\s+reviewers?\s+completed\b", re.IGNORECASE)
+REVIEWERS_EXACT_RE = re.compile(r"([0-9]+) / ([0-9]+) reviewers completed")   # #890: words after it can tell of another gap
+REVIEWERS_COUNT_RE = re.compile(r"\d\s*/\s*\d+\s*reviewers?\b", re.IGNORECASE)
 ROUND_RE = re.compile(r"^Round check: cross-model (completed|not completed|not run)(?: \([^()]*\))?; "
                       r"severity (?:(\d+) / (\d+) covered|not checked(?: \(.*\))?)$")
 # A second verdict a person reads (r7 #3). Upper case only: "Pass rate" or "fails when" in a sentence is prose.
@@ -143,6 +150,7 @@ def emit(status, reason, verdict=None, counts=None, extra=None):
         "coverage_complete": (extra or {}).get("coverage_complete"),
         "reviewers_complete": (extra or {}).get("reviewers_complete"),
         "max_severity": (extra or {}).get("max_severity"),
+        "only_quota_gap": (extra or {}).get("only_quota_gap"),
         "reason": reason,
     }
     print(json.dumps(out, ensure_ascii=False))
@@ -280,6 +288,43 @@ def loop_of(lines):
     return None if len(said) != 1 else m.group(1) if m else ""
 
 
+def texts(node):
+    """Every piece of text below a node, code blocks too."""
+    for c in node.children:
+        if isinstance(c, str):
+            yield c
+        else:
+            yield from texts(c)
+
+
+def quota_gap_only(root, lines, round_lines):
+    """Whether the one gap of the report is the cross-model seat whose quota was used up (#890). All of it holds: the Round
+    check line says so; the one line that counts reviewers is `R / T reviewers completed` and nothing else, with R one less than
+    T; `process gaps` stands in one place, a heading of its own, with a list of one item in the words of quotaseat.GAP and
+    nothing else below it; and nothing a person sees, code blocks too, reads as if someone had stood in for a reviewer."""
+    if len(round_lines) != 1 or not round_lines[0].startswith(quotaseat.ROUND):
+        return False
+    counted = [t for t in lines if REVIEWERS_COUNT_RE.search(t)]
+    exact = REVIEWERS_EXACT_RE.fullmatch(counted[0]) if len(counted) == 1 else None
+    if not exact or not 0 < int(exact.group(1)) == int(exact.group(2)) - 1:
+        return False
+    if quotaseat.stand_in(" ".join(texts(root))):
+        return False
+    if sum("process gaps" in t.lower() for t in lines) != 1:
+        return False
+    top = [c for c in root.children if not isinstance(c, str) or c.strip()]
+    at = [k for k, c in enumerate(top) if not isinstance(c, str) and c.tag in rendered.HEADINGS
+          and rendered.norm(rendered.text_of(c)).lower() in ("process gaps", "process gaps (if any)")]
+    if len(at) != 1:
+        return False
+    below = top[at[0] + 1:]
+    end = next((k for k, c in enumerate(below) if not isinstance(c, str) and c.tag in rendered.HEADINGS), len(below))
+    if end != 1 or isinstance(below[0], str) or below[0].tag != "ul":
+        return False
+    items = [c for c in rendered.walk(below[0]) if c.tag == "li"]
+    return len(items) == 1 and bool(quotaseat.GAP_RE.fullmatch(rendered.norm(rendered.text_of(below[0]))))
+
+
 def check_reviewed(found_lines, expect_sha, expect_base):
     found = [(t, top) for label, t, top in found_lines if label == "Reviewed"]
     if not found:
@@ -382,6 +427,7 @@ def judge(html, expect_sha=None, expect_base=None):
              "high_in_scope": high_in_scope, "cross_model": cross_model, "severity_checked": severity_checked,
              "coverage_complete": coverage_complete, "reviewers_complete": reviewers_complete,
              "max_severity": max_severity([sev for _, sev, _, _ in values]),
+             "only_quota_gap": quota_gap_only(root, all_lines, round_lines),
              "needs_decision_rows": [{"row": row, "finding": text[:200]} for value, _, row, text in values if value == "Needs decision"]}
 
     pairs = [("needs decision" if k.lower().startswith("need") else k.lower(), int(v)) for v, k in COUNT_RE.findall(verdict_text)]

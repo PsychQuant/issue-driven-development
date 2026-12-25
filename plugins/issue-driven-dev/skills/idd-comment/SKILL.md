@@ -158,6 +158,7 @@ Options (視 type 而定)：
 - `--body="..."` — 主要內容
 - `--quote="..."` — 原文引用（decision type 必填）
 - `--approve-merge=<verify 報告的 comment id>` — 這則 decision 是人決定合併那一份報告（#641，decision type 選用；只在人在這次對話裡說要合併它時用）
+- `--without-cross-model` — 與 `--approve-merge` 一起用：人說的是沒有跨模型那一席也要合併（#890；只在他的話明講了這一點時用）
 - `--source="..."` — 外部來源（note type 必填）
 - `--target=#XX` — 目標 issue（link type 必填）
 - `--target-comment=<id>` — 目標 comment ID（errata type 必填）
@@ -242,6 +243,8 @@ python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/attach-upload.py" --repo "$GITHUB_REPO
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" approval-line --repo "$GITHUB_REPO" --issue "$N" --report "$REPORT_ID"
 ```
+
+帶 `--without-cross-model` 時，同一個指令再加 `--without-cross-model yes --cwd '<那次 run 的 clone>'`。它只在 `verify-round.py` 記下「這一份報告只差跨模型那一席，因為額度用完」時印出那一行，無人值守的 run 還在時，或在雲端 session 裡，都不印。
 
 `--quote` 必須是人說要合併的原話，**不得由 agent 代擬、改寫或從別的話推論**；他沒說，就不寫這種 decision。貼出後不要編輯：close stage 不讀改過的核准。
 

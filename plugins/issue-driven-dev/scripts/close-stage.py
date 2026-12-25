@@ -52,8 +52,11 @@ Subcommands
         an hour (#811). A commit that failed the CI guardrail is checked again only with --retry yes, which a person
         asks for (#517). --accept-report ID --max-severity LOW|MEDIUM merges the round of that report because a person
         decided to (#641, accepted_gate): the newest Decision comment after it approves that report and commit with the
-        line approval-line prints, no unattended run is going on, and only the
-        rules listed there are set aside; the result (merged_by_decision) and the squash message say which; the result says in `rerun` whether the stage can run again by itself (anytime: the checks had
+        line approval-line prints, its author is a person who may write or uses this account (check_decider), no
+        unattended run is going on, and only the
+        rules listed there are set aside. A line that ends in "without the cross-model seat" also sets aside the gap of
+        that seat, when verify-round.py check left the record that its quota was used up for this report and commit and
+        the report shows no other gap (#890, quotaseat.py); the result (merged_by_decision) and the squash message say which; the result says in `rerun` whether the stage can run again by itself (anytime: the checks had
         not ended, or the gate could not run) or only when a person asks (person). Prints one JSON line and writes it to
         C/.claude/.idd/state/idd-all-result-N.json.
         A merge this run already made is found, not made again: when the result at C was
@@ -64,9 +67,12 @@ Subcommands
         result that cannot be read. Each result is written in one step.
         Exit 0 merged/pushed, 3 stopped (reason in the JSON, including any
         error), 64 usage.
-  approval-line --repo O/R --issue N --report ID
-        Print the line with which a Decision comment approves the merge of that verify report (#641). Exit 0, 3 when the
-        comment is no such report, 64 usage.
+  approval-line --repo O/R --issue N --report ID [--without-cross-model yes --cwd C]
+        Print the line with which a Decision comment approves the merge of that verify report (#641). With
+        --without-cross-model yes the line also says that the merge goes without the cross-model seat (#890): only where
+        the record of verify-round.py at C says so, and never in a cloud session or
+        while an unattended run is going on there. Exit 0, 3 when
+        the comment is no such report or the line may not be printed, 64 usage.
   push  --cwd C --repo O/R --issue N --branch B --rest-token K
         Phase 5 of an issue of a rest run (#478 r15): under the lock of the run, decide (the token, the
         hand-out and its binding), check origin, and push the branch, in one command. Exit 0 pushed, 4
@@ -173,7 +179,9 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(HERE, "lib"))
 import cloudsession  # noqa: E402  scripts/lib/cloudsession.py — is this a Claude Code cloud session? (#416)
 import reststate  # noqa: E402  scripts/lib/reststate.py — what the state of a rest run is
+import commentauthor  # noqa: E402  scripts/lib/commentauthor.py — whose comment counts (#840)
 import codexprobe  # noqa: E402  scripts/lib/codexprobe.py — can the cross-model seat run? (#629)
+import quotaseat  # noqa: E402  scripts/lib/quotaseat.py — the record of a round that lacks only that seat (#890)
 import workflows  # noqa: E402  scripts/lib/workflows.py — does a push to the default branch publish?
 import rendered  # noqa: E402  scripts/lib/rendered.py
 from ghread import (CI_GATE, CI_GATE_RESULTS, GH, GIT, SLEEP, TEST, Stop, comment_hidden, gh_json, git, issue_comments, issue_view, iso,  # noqa: E402
@@ -1647,14 +1655,40 @@ def ledger_check(gate, rounds):
 ACCEPT_LIMITS = {"LOW": {"NONE", "INFO", "P3", "LOW"}, "MEDIUM": {"NONE", "INFO", "P3", "LOW", "P2", "MEDIUM"}}
 
 
+def unattended_here(cwd):
+    """Whether an unattended run is going on at `cwd`; also True when it could not be told."""
+    rc, _, _ = run_cmd(["bash", "-c", '. "$1" && is_unattended "$2"', "close-stage", UNATTENDED_SH, cwd])
+    return rc != 1
+
+
+def quota_seat(cwd, commit, report, what):
+    """What the probe said, when verify-round.py recorded here that this report of this commit lacks only its cross-model
+    seat, for its quota (#890). Stop otherwise: what the report itself says of it is no proof."""
+    try:
+        return quotaseat.read(cwd, commit, report.get("body") or "")
+    except ValueError as exc:
+        raise Stop(f"{what}: a merge without the cross-model seat needs the record that its quota was used up: {exc}")
+
+
+def check_decider(decision):
+    """Stop unless the Decision comment is one that can approve a merge (#890): by the account of a person (never a GitHub
+    App), which may write to the repository or is the one this run uses. The rule is lib/commentauthor.py."""
+    where = f"--accept-report: the Decision comment {decision.get('html_url')}"
+    if decision.get("type") != "User":
+        raise Stop(f"{where} is not by a person: {decision.get('login') or 'an unknown account'} is a GitHub App, or GitHub does "
+                   "not say what it is")
+    if not commentauthor.Rule(session_login).counts(decision):
+        raise Stop(f"{where} is by {decision.get('login') or 'an unknown account'}, who cannot write to the repository and is not "
+                   "the account of this run")
+
+
 def accept_request(cwd, n, st, a, comments):
     """What --accept-report asks for, once a person's decision stands behind it (#641); Stop otherwise. A run that nobody
     attends cannot use it: its marker is there. The decision is on the issue: the newest Decision comment after the report
     approves the merge of this report and commit (approval_of). Asked when the stage starts and again right before the
     merge, so an approval that was deleted, edited or taken back meanwhile does not count."""
     rid, limit = int(a["--accept-report"]), a["--max-severity"]
-    rc, _, _ = run_cmd(["bash", "-c", '. "$1" && is_unattended "$2"', "close-stage", UNATTENDED_SH, cwd])
-    if rc != 1:   # 0: unattended; anything else: it could not be told
+    if unattended_here(cwd):
         raise Stop("--accept-report: an unattended run is going on here (its marker is set, or cannot be read) — only a person "
                    "who is there can merge a round by their decision")
     if st.get("path") != "PR" or st.get("rest_root") not in (None, "none"):
@@ -1666,18 +1700,26 @@ def accept_request(cwd, n, st, a, comments):
     if not said:
         raise Stop(f"--accept-report: no Decision comment was posted after report {rid}, so nothing says that a person decided to "
                    "merge it")
-    # The newest one decides: a later Decision without the line takes the approval back.
-    return dict(approval_of(said[-1], report), max_severity=limit)
+    # The newest one decides, whoever wrote it: a later Decision without the line takes the approval back, and one by an
+    # account that cannot decide does not leave the approval before it standing.
+    check_decider(said[-1])
+    found = dict(approval_of(said[-1], report), max_severity=limit)
+    if "without_cross_model" in found:
+        found["without_cross_model"] = quota_seat(cwd, found["commit"], report, "--accept-report")
+    return found
 
 
 APPROVAL_LABEL = "Merge decision"
-APPROVAL_RE = re.compile(r"^Merge decision\s*[:：]\s*merge verify report (\S+) of commit ([0-9a-f]{40})$")
+WITHOUT_SEAT = "without the cross-model seat (its quota was used up)"   # #890: the end of the line that names that gap
+APPROVAL_RE = re.compile(r"^Merge decision\s*[:：]\s*merge verify report (\S+) of commit ([0-9a-f]{40})"
+                         rf"( {re.escape(WITHOUT_SEAT)})?$")
 
 
 def approval_of(decision, report):
     """The approval a Decision comment states (#641): exactly one line of its own that opens with bold `Merge decision`, in
     the one form approval-line prints, naming this report (its id or its address), the full commit and the merge; and the
-    words of the person, quoted. Stop when anything of it is missing, or the comment was edited or hidden."""
+    words of the person, quoted. The line can also end in WITHOUT_SEAT (#890), and the answer then has
+    `without_cross_model`. Stop when anything of it is missing, or the comment was edited or hidden."""
     where = f"--accept-report: the Decision comment {decision.get('html_url')}"
     if decision.get("updated_at") != decision.get("created_at"):
         raise Stop(f"{where} was edited after it was posted — record the decision again")
@@ -1702,16 +1744,23 @@ def approval_of(decision, report):
         raise Stop(f"{where}: its '{APPROVAL_LABEL}' line does not read: {lines[0][0][:120]}")
     if said.group(1) not in (str(report.get("id")), report.get("html_url")):
         raise Stop(f"{where} names report {said.group(1)[:120]}, not {report.get('id')}")
-    return {"report": report["id"], "commit": said.group(2), "decision": decision.get("html_url"), "decision_id": decision.get("id")}
+    return {"report": report["id"], "commit": said.group(2), "decision": decision.get("html_url"), "decision_id": decision.get("id"),
+            **({"without_cross_model": True} if said.group(3) else {})}
 
 
 def cmd_approval_line(argv):
     """approval-line --repo O/R --issue N --report ID: print the line with which a Decision comment approves the merge of
-    that verify report. It reads the commit from the report, so that nobody copies it by hand; it decides nothing."""
-    a = parse(argv, {"--repo": "value", "--issue": "value", "--report": "value"})
-    if a is None or len(a) != 3 or not REPO_RE.match(a["--repo"]) or not re.match(r"^[0-9]+$", a["--issue"]) \
+    that verify report. It reads the commit from the report, so that nobody copies it by hand; it decides nothing.
+    --without-cross-model yes --cwd C: the line that goes without the cross-model seat, where `run` could take it (#890)."""
+    a = parse(argv, {"--repo": "value", "--issue": "value", "--report": "value", "--without-cross-model": "value", "--cwd": "value"})
+    if a is None or not {"--repo", "--issue", "--report"} <= set(a) or a.get("--without-cross-model", "yes") != "yes" \
+            or ("--without-cross-model" in a) != ("--cwd" in a) or not REPO_RE.match(a["--repo"]) or not re.match(r"^[0-9]+$", a["--issue"]) \
             or not re.match(r"^[0-9]+$", a["--report"]):
-        return usage("approval-line needs --repo owner/repo --issue <digits> --report <comment id>")
+        return usage("approval-line needs --repo owner/repo --issue <digits> --report <comment id>, and --without-cross-model yes "
+                     "only with --cwd <dir>")
+    if "--cwd" in a and cloudsession.is_cloud():   # as `run`, which merges nothing there (#416)
+        print(f"close-stage: {cloudsession.NO_MERGE}", file=sys.stderr)
+        return 3
     try:
         report = next((c for c in issue_comments(a["--repo"], a["--issue"]) if str(c.get("id")) == a["--report"]), None)
         if report is None or not re.match(rf"^## Verify: #{a['--issue']}(?![0-9])", opening_line(report.get("body"))):
@@ -1721,18 +1770,25 @@ def cmd_approval_line(argv):
         found = [m.group(1) for m in (re.match(r"^Reviewed\s*[:：]\s*(?:[0-9a-f]+\.\.)?([0-9a-f]{40})$", x) for x in texts) if m]
         if len(texts) != 1 or len(found) != 1:
             raise Stop("the report names no single full commit in its **Reviewed** line")
+        if "--cwd" in a:
+            if unattended_here(a["--cwd"]):
+                raise Stop("an unattended run is going on here, or it cannot be told: only a person decides to merge without the "
+                           "cross-model seat")
+            quota_seat(a["--cwd"], found[0], report, "approval-line")
     except Stop as exc:
         print(f"close-stage: {exc}", file=sys.stderr)
         return 3
-    print(f"**{APPROVAL_LABEL}**: merge verify report `{a['--report']}` of commit `{found[0]}`")
+    print(f"**{APPROVAL_LABEL}**: merge verify report `{a['--report']}` of commit `{found[0]}`"
+          + (f" {WITHOUT_SEAT}" if "--cwd" in a else ""))
     return 0
 
 
 def accepted_gate(st, rc, gate, sha, accept):
     """Guardrail 1 for a round a person decided to merge (#641). Set aside are only these rules (a closed list), and the
     ones that would have stopped this merge are returned in words: the answer of the loop for the round (the stop mode's
-    answer, or the clean verdict and the two-round limit), the fix answer `next` gave for it, and the coverage line. Every
-    other rule of merge_gate and settled_stop stands."""
+    answer, or the clean verdict and the two-round limit), the fix answer `next` gave for it, the coverage line, and, when
+    the decision names it, the gap of the cross-model seat whose quota was used up (#890). Every other rule of merge_gate
+    and settled_stop stands."""
     if rc == 2:
         raise Stop(f"guardrail 1 (verify gate) — unparseable: {gate.get('reason')}")
     if gate.get("comment_id") != accept["report"]:
@@ -1748,10 +1804,21 @@ def accepted_gate(st, rc, gate, sha, accept):
         raise Stop("guardrail 1 (verify rounds) — the newest verify report is not the last round of the record; run "
                    "close-stage.py gate again")
     ledger_check(gate, rounds)
+    aside = []
+    if accept.get("without_cross_model"):
+        # accept_request found the record of verify-round.py for this report and commit; the gate says there is no other gap
+        if gate.get("only_quota_gap") is not True:
+            raise Stop("guardrail 1 (verify gate) — the decision goes without the cross-model seat, and the report shows another "
+                       "gap as well, or does not say that this seat is missing for its quota")
+        aside.append("the missing cross-model seat (its quota was used up)")
+        gate = dict(gate, process_gaps=False, cross_model="completed", reviewers_complete=True)   # that one gap, and no other field
+    elif gate.get("only_quota_gap") is True:
+        raise Stop("guardrail 1 (verify gate) — the verify ran without the cross-model seat (its quota was used up), and the "
+                   "decision does not say that the merge goes without it: its line comes from approval-line "
+                   "--without-cross-model yes")
     settled_stop(gate)
     if gate.get("reviewers_complete") is not True:
         raise Stop("guardrail 1 (verify gate) — the report lacks a complete reviewers line (X / X reviewers completed)")
-    aside = []
     if answered_fix(st, {"sha": sha, "report_id": gate.get("comment_id")}):
         aside.append("the fix answer next gave for this report")
     answer = _loop_answer(st)
@@ -2398,7 +2465,9 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False, a
     if accept:   # the message says so for good: a person decided, and what was set aside for it (#641)
         partial["merged_by_decision"] = dict(accept)
         body = (f"Refs #{n}\n\nMerged by the maintainer's decision ({accept['decision']}) after the verify report "
-                f"{gate.get('verify_url')}. Rules set aside: {'; '.join(accept['set_aside']) or 'none'}.\n")
+                f"{gate.get('verify_url')}. Rules set aside: {'; '.join(accept['set_aside']) or 'none'}.\n"
+                + ("\nNo cross-model reviewer took part in that verify: its quota was used up.\n"
+                   if accept.get("without_cross_model") else ""))
     if trap_hits(subject + "\n" + body):
         raise Stop(f"guardrail 4 (squash message) — close keyword next to an issue reference: {subject[:120]}")
 
