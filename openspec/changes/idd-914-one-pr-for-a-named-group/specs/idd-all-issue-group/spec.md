@@ -1,3 +1,7 @@
+## Purpose
+
+`/idd-all #N #M … --one-pr` puts several named issues in one pull request. This capability defines which calls make such a group, what is checked for every issue of it before the branch, before the implementation and before the merge, and when all of them count as closed.
+
 ## ADDED Requirements
 
 ### Requirement: Several named issues share one pull request only when a person says so
