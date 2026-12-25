@@ -267,6 +267,7 @@ printf 'raw<<<\n'; printf '%s\n%s\n' "${COMPLEXITY_ERR:-}" "${BLOCK_LINE:-}" | s
 | Function | stdout | exit |
 |---|---|---|
 | `idd_parse_complexity <body>` | the leading tier (exit 0 only) | `0` routable · `3` no tier prefix (stderr `unparseable-complexity: <raw>`) · `4` no section (stderr `missing-complexity`) · `5` deferral vocabulary (stderr `deferral-marker: <raw>`) |
+| `idd_blocking_branch_issue <issue-body>` (#755) | the number of the first `### Blocking` bullet that begins `工作在 #M 的分支上` (the bullet is `-`, `*` or `+`; a checkbox may stand before the words, and the `**` or `__` of bold around all or part of them), empty when there is none; `/idd-all` names `/idd-all #M` in its stop with it, the verdict does not use it | always `0` |
 | `idd_blocking_section <issue-body>` | the first **bullet** of `### Blocking` that is not a none-placeholder (leading-token rule); empty when the section is absent or every bullet is a placeholder | `0` |
 | `idd_actionability_verdict --complexity-exit 0|3|4|5 --parking-label yes|no --blocking-section yes|no [--diagnosis-type bug|feature|refactor|docs|meeting|unknown|none]` | `actionable` / `not-actionable: <reason>[; …]` | `0` actionable · `1` not actionable · `2` bad usage (missing value, non-boolean, out-of-domain type, unknown flag) |
 | `idd_actionability_group <reasons>` | `parked` / `blocked` / `undiagnosed` | `0` |

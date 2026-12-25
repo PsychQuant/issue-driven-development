@@ -2576,3 +2576,81 @@ tests:
   - plugins/issue-driven-dev/scripts/tests/verify-gate/fixtures/br-in-emphasis.html
   - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
 -->
+
+---
+### Requirement: A changelog entry that a merge put below a released version is named
+
+After `scripts/catch-up.sh` merged the default branch, it SHALL look at each `CHANGELOG.md` of the repository, in any folder, that the merged tree and the merged commit both have. When the merged file has more lines than the file of the merged commit in one place, and a line with text there stands below a level-two heading that is a version number and that the merged commit already has, the helper SHALL print one more line after the one of the merge: `→ Changelog: <path> line <n> is below [<version>]`, with what to do. It SHALL print at most one such line for a file, with every such place in it, separated by commas. A place where the merged file only has lines more is named by its first line with text. A place where it also has other lines instead of those of the merged commit is named by all of its lines with text, `lines <n>-<m> are below [<version>]`, and the line SHALL say that a range can also hold text the branch only corrected: git does not tell the new entry from it. A git setting of the user that joins the hunks of a diff SHALL NOT change the line that is named. The line is advice: the helper SHALL NOT change a file, and the word of the merge and the exit code SHALL stay as they are. When git or awk fails here, nothing more SHALL be printed.
+
+When that line is printed, `idd-all` SHALL move the entry back to `[Unreleased]` and commit it before it runs the CI gate and the verify round, unless the entry belongs to that version.
+
+#### Scenario: the default branch was released during the run
+
+- **GIVEN** the branch of #7 added an entry below `## [Unreleased]`, and the default branch then turned that section into `## [0.3.0]` below a new, empty `## [Unreleased]`
+- **WHEN** `catch-up.sh` merges the default branch before the verify round
+- **THEN** git reports no conflict, the entry stands below `## [0.3.0]`, and a line names the file, the line and the version
+
+##### Example: an entry of the changelog after the merge
+
+| The branch | What landed on the default branch | Line about the changelog |
+| --- | --- | --- |
+| added an entry to `CHANGELOG.md` | the release of 0.3.0 | `CHANGELOG.md line 10 is below [0.3.0]` |
+| added an entry to `pkg/CHANGELOG.md` | the release of 0.3.0 | `pkg/CHANGELOG.md line 10 is below [0.3.0]` |
+| added an empty line and an entry of two lines | the release of 0.3.0 | `CHANGELOG.md line 11 is below [0.3.0]` |
+| corrected `old fix` and added an entry below `[0.2.0]`, with `diff.interHunkContext` set to 20 | the release of 0.3.0 | `CHANGELOG.md line 14 is below [0.2.0]` |
+| corrected `old fix` and added an entry directly below it, or directly above it | the release of 0.3.0 | `CHANGELOG.md lines 9-10 are below [0.3.0]` |
+| made `old fix` one line longer and added an empty line and an entry below `[0.2.0]` | the release of 0.3.0 | `CHANGELOG.md lines 9-10 are below [0.3.0], line 16 is below [0.2.0]` |
+| added an entry to `CHANGELOG.md` | another file | none |
+| did not touch `CHANGELOG.md` | the release of 0.3.0 | none |
+| corrected a word below a released version | another file | none |
+| added the heading of a version of its own | another file | none |
+| is in a repository without a `CHANGELOG.md` | another file | none |
+
+---
+### Requirement: The untracked IDD configuration does not stop the branch setup
+
+The clean-tree check of the branch setup of a PR-path run SHALL NOT count a `.claude/.idd/local.json` that git does not track, at the top of the repository or in a folder of it: the CI gate asks the user to write that file and takes no tracked one. Neither SHALL it count files that git does not track below `.claude/.idd/attachments/issue-<n>/`, where IDD keeps what a diagnosis downloaded: a meeting run without a branch commits them nowhere. It SHALL count such a file when git tracks it and it was changed, or when it was added to the index, and SHALL count every other file as before. The run SHALL NOT change, move or ignore the configuration file.
+
+The line after the unwind of a meeting run that says that the next PR-mode run will stop SHALL be printed only for what this check counts.
+
+#### Scenario: The user has just configured the local CI gate
+
+- **GIVEN** a repository that has no ignore rule for `.claude/.idd/`, on the default branch, where the user wrote `ci.command` into `.claude/.idd/local.json` as the CI gate said
+- **WHEN** `/idd-all #7` runs there in PR mode
+- **THEN** the branch of #7 is made, and the file is as it was and still untracked
+
+##### Example: what the clean check of the branch setup counts
+
+| In the working tree | The branch setup |
+| --- | --- |
+| an untracked `.claude/.idd/local.json` | makes the branch |
+| an untracked `pkg é/.claude/.idd/local.json` | makes the branch |
+| an untracked `.claude/.idd/local.json` and an untracked `note.txt` | stops, no branch |
+| a tracked `.claude/.idd/local.json` that was changed | stops, no branch |
+| a new `.claude/.idd/local.json` in the index | stops, no branch |
+| an untracked `.claude/.idd/local.json.example` | stops, no branch |
+| an untracked `x.claude/.idd/local.json` | stops, no branch |
+| untracked `_manifest.json` and `a é.pdf` in `.claude/.idd/attachments/issue-7/` | makes the branch |
+| that `_manifest.json` and an untracked `note.txt` | stops, no branch |
+| that `_manifest.json`, tracked, that was changed | stops, no branch |
+| an untracked `.claude/.idd/attachments/other/note.txt` | stops, no branch |
+
+---
+### Requirement: The way to go on behind a pull request that waits is written down
+
+`references/pr-flow.md` SHALL say how an issue #N is worked on when it builds on the verified pull request of another issue #M that cannot be merged yet: its branch starts at the branch of #M and the commit it starts at is kept; the work stops after the implementation; after the merge of #M the commits of #M are taken out with `git rebase --onto`, from the commit that was kept; and the work goes on from verify. It SHALL say that before that rebase there is no verify, no push, no pull request and no `/idd-all #N`, because each of them measures from the default branch, and that a Claude Code cloud session cannot do this.
+
+`idd-all` SHALL point at that section where it says why a branch starts at the default branch. It SHALL NOT stack a branch on another one itself: the branch setup, the range of verify and the check that every commit cites the issue stay as they are.
+
+#### Scenario: the next issue depends on a pull request that waits
+
+- **GIVEN** the pull request of #5 is verified and waits, and #7 is implemented on a branch that starts at the branch of #5
+- **WHEN** #5 gets one more commit and is merged as one commit, another pull request lands, and the commands of the section are run in order
+- **THEN** the branch of #7 holds only the commits of #7 on top of the default branch, and nothing of #7 was pushed on the way
+
+##### Example: the commands of the section, in order
+
+| After | Commits of the branch of #7 that the default branch does not have | Files they change |
+| --- | --- | --- |
+| the merge of #5, before the rebase | `fix: first (#5)`, `fix: second (#7)`, `test: second (#7)` | `first`, `second` |
+| the rebase | `fix: second (#7)`, `test: second (#7)` | `second` |

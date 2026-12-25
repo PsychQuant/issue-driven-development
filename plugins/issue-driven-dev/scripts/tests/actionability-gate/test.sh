@@ -1118,6 +1118,40 @@ assert_output_grep "idd-all: meeting dispatch unwinds the empty Phase 0.5 branch
 #    the unwind deleted the branch of a NON-meeting run, and that a guard in its
 #    own fence cannot stop the push in the next one. ──
 ia_block_after() { awk -v h="$1" 'index($0, h) == 1 { f = 1; next } f && /^```bash$/ { inb = 1; next } inb && /^```$/ { exit } inb { print }' "$IA_"; }
+# spectra-scenario: actionability-gate / the work of an issue is on the branch of another one / what the stop of /idd-all says
+# #755: the stop on `### Blocking` is the same as before; when a bullet says whose branch holds the work, the run names the command
+wb_block=$(ia_block_after '**工作在別張 issue 的分支上（#755）**')
+assert_true "idd-all: the block that reads whose branch holds the work is extractable" "[ -n \"\$wb_block\" ]"
+wb_run() { # issue body → the block of #7, against a stand-in gh
+  ( N=7 GITHUB_REPO=o/r WB="$1" CLAUDE_PLUGIN_ROOT="$HERE/../../.." bash -c 'gh() { [ "$WB" != fail ] && printf "%s\n" "$WB"; }'$'\n'"${wb_block:-exit 99}" 2>&1 ); }
+st_body() { printf '## Problem\n\n工作在 #5 的分支上\n\n## Current Status\n\n### Blocking\n%s\n\n### Commits\n- (none)\n' "$1"; }
+while IFS='|' read -r name bullets want; do
+  out=$(wb_run "$(st_body "$(printf '%b' "$bullets")")"); rc=$?
+  assert_eq "whose branch: $name: exit 0" 0 "$rc"
+  if [ -n "$want" ]; then assert_grep "… names the command of #$want" "run /idd-all #$want first" "$out"; else assert_eq "… no such line" "" "$out"; fi
+done <<'ROWS'
+the line of idd-update|- 工作在 #12 的分支上|12
+with the branch and the reason after it|- 工作在 #12 的分支上（idd/12-x，還沒合併）|12
+not the first blocker|- 等維護者回答 Q1\n- 工作在 #12 的分支上|12
+in bold|- **工作在 #12 的分支上**|12
+with a checkbox|- [ ] 工作在 #12 的分支上|12
+only the number in bold|- 工作在 **#12** 的分支上|12
+the words up to the number in bold|- **工作在 #12** 的分支上|12
+bold written with underscores|- __工作在 #12 的分支上__|12
+a plus as the bullet|+ 工作在 #12 的分支上（idd/12-x）|12
+a number cut in two by the bold|- 工作在 #1**2** 的分支上|
+no bullet|工作在 **#12** 的分支上|
+with a checkbox, in bold, with the reason|- [x] **工作在 #12 的分支上**（idd/12-x）|12
+another blocker|- 等 #12 合併|
+the words in the middle of another blocker|- 等 #3；工作在 #12 的分支上|
+the issue itself|- 工作在 #7 的分支上|
+no number|- 工作在 #N 的分支上|
+an issue of another repository|- 工作在 x/y#12 的分支上|
+nothing blocks|- (none)|
+ROWS
+assert_eq "whose branch: a body that cannot be read: nothing more is said, exit 0" "0|" "$(out=$(wb_run fail); echo "$?|$out")"
+assert_eq "… and the gate stops on such a line as on any other" '- 工作在 #12 的分支上' "$(idd_blocking_section "$(st_body '- 工作在 #12 的分支上')")"
+for s in idd-diagnose idd-update; do assert_output_grep "$s: writes the line in the form the block reads (#755)" '工作在 #M 的分支上' "$SKILLS/$s/SKILL.md"; done
 UW_SRC=$(ia_block_after '#### meeting 分派前的 branch unwind')
 assert_true "idd-all: the meeting unwind block is extractable" "[ -n \"\$UW_SRC\" ]"
 uw_repo() {   # $1 = scratch dir; leaves a repo on branch idd/7-x with no commits ahead of main
@@ -1176,6 +1210,7 @@ refute_grep "unwind (run): ... no gh call on direct-commit" 'GH-CALLED' "$out"
 mkdir "$UWD/g" && uw_repo "$UWD/g" && mkdir -p "$UWD/g/.claude/.idd/attachments/issue-7" \
   && printf '{"files": []}\n' > "$UWD/g/.claude/.idd/attachments/issue-7/_manifest.json" && out=$(uw_run "$UWD/g" meeting)
 assert_grep "unwind (run): the kept-branch line says what to do with it (r3 #3)" 'push it with a later PR' "$out"
+assert_grep "unwind (run): ... and does not say that the next run of a meeting takes that branch (#662)" 'goes on with this branch (#391) only when its Diagnosis no longer says meeting' "$out"
 # r5 #10: a lost CWD is loud for a meeting run, and harmless for a non-meeting one
 mkdir "$UWD/j" && uw_repo "$UWD/j"
 out=$( cd "$UWD/j" && UW_TYPE=meeting N=7 GITHUB_REPO=o/r CWD= PATH_AXIS=PR CLAUDE_PLUGIN_ROOT="$HERE/../../.." bash -c "$(rest_stub "$uw_stub")"$'\n'"$UW_SRC" 2>&1 ); rc=$?
@@ -1283,6 +1318,7 @@ assert_eq "phase 6 (run): a non-meeting unattended run prints no Action items (r
 out=$(p6_run meeting '## Problem\n\n---\n\n## Current Status\n\n**Phase**: diagnosed\n')
 assert_grep "phase 6 (run): a diagnosed meeting root gets its item, numbered from \$N" '#7: type=meeting — stopped at diagnosed' "$out"
 assert_grep "phase 6 (run): ... naming both next steps" 'next: attended /idd-plan #7 for a Meeting Plan, or /idd-close #7' "$out"
+assert_grep "phase 6 (run): ... and how to run /idd-all again for the plan (#662)" 'to write the Meeting Plan run /idd-all #7 --no-pr again' "$out"
 out=$(p6_run meeting '## Problem\n\n---\n\n## Current Status\n\n**Phase**: created\n')
 refute_grep "phase 6 (run): a meeting root that never reached diagnosed gets no stopped-at-diagnosed item (r3 #21)" 'stopped at diagnosed' "$out"
 assert_grep "phase 6 (run): ... but it is told that the body is not at diagnosed (r4 #16)" 'does not show phase diagnosed' "$out"
@@ -1384,6 +1420,7 @@ assert_output_grep "idd-all: a type change during the run is a warning line, not
 assert_output_grep "idd-all: Action items run before clear_unattended (r6 #8)" '**順序:先跑 Action items 區塊,再清理**' "$IA_"
 # r1 (#6, #8, #14): Phase 6 has a meeting report that claims no verify / PR
 assert_output_grep "idd-all: Phase 6 has a meeting report"                        '✓ idd-all stopped (type=meeting)' "$IA_"
+assert_output_grep "idd-all: ... which says how to run it again for the plan (#662)" 'unattended → to write the Meeting Plan, run /idd-all #${N} --no-pr again' "$IA_"
 # #392 replaced the terminal-phase rule with "Clean verify ends in merge and close"; the meeting exception moved with it
 assert_output_grep "idd-all: the end-of-run rule names its meeting exception" 'meeting issue 不跑 verify，停在 planning 或 diagnosed' "$IA_"
 n_tier_=$(grep -n '^| `0` · `0` · `Simple` |' "$IA_" | head -1 | cut -d: -f1)
