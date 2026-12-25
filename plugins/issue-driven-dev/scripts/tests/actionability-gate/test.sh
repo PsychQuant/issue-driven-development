@@ -590,42 +590,21 @@ if [ "$HELPER_PRESENT" -eq 1 ]; then
 fi
 
 # ── consumer wiring drift guard (tasks 6.4 / 7.1 / 7.2 / 9.1 / 9.2) ─────────
-# Round 1 shipped a green gate that no consumer called. These greps pin the
-# canonical call shape into the four SKILL.md files so it cannot silently
-# regress, and pin the #84 display strings idd-list must keep verbatim.
+# Round 1 shipped a green gate that no consumer called. Since #370 the four SKILL.md files call
+# scripts/actionability-gate.sh; that they do, that they carry no copy, and what the script prints is tested in
+# actionability-gate-script/. Here: the wording of the four files, the order of the steps, the cluster loop of
+# idd-implement, and the #84 display strings idd-list must keep verbatim.
 SKILLS="$HERE/../../../skills"
 REF="$HERE/../../../references/actionability-gate.md"
 for c in idd-list idd-all idd-implement idd-plan; do
   f="$SKILLS/$c/SKILL.md"
-  assert_output_grep "$c: sources the shared helper"           'scripts/lib/actionability.sh' "$f"
-  assert_output_grep "$c: fails loud when helper is missing"   'FATAL: missing ${CLAUDE_PLUGIN_ROOT}/scripts/lib/actionability.sh' "$f"
-  assert_output_grep "$c: actually calls the verdict"          'idd_actionability_verdict --complexity-exit "$CEXIT" --parking-label "$HAS_PARKING" --blocking-section "$BLOCKING"' "$f"
-  assert_output_grep "$c: reads ### Blocking through the helper" 'idd_blocking_section' "$f"
-  assert_output_grep "$c: set -e safe conditional capture"     'if TIER=$(idd_parse_complexity "$LATEST_DIAGNOSIS" 2>/dev/null); then CEXIT=0; else CEXIT=$?; fi' "$f"
-  assert_output_grep "$c: paginates the comments fetch"        '/comments" --paginate --jq' "$f"
   refute_output_grep "$c: no truncating --json comments fetch for the diagnosis" 'LATEST_DIAGNOSIS=$(gh issue view' "$f"
   refute_grep_re     "$c: no oldest-100 --json comments connection anywhere" '=\$\(gh issue view[^)]*--json comments' "$(cat "$f")"
-  assert_output_grep "$c: set -e safe verdict capture"        'if VERDICT=$(idd_actionability_verdict --complexity-exit "$CEXIT" --parking-label "$HAS_PARKING" --blocking-section "$BLOCKING" --diagnosis-type "$DIAG_TYPE" 2>&1); then VEXIT=0; else VEXIT=$?; fi' "$f"
-  assert_output_grep "$c: reads the type from the trusted Diagnosis (#383 r4)" 'DIAG_TYPE=$(idd_diagnosis_type "$LATEST_DIAGNOSIS")' "$f"
   refute_output_grep "$c: never takes the type from labels or the issue body (#383 r4)" 'idd_issue_type' "$f"
-  assert_output_grep "$c: branches on the verdict"            'REASONS="${VERDICT#not-actionable: }"' "$f"
-  assert_output_grep "$c: exit 2 is a consumer FATAL"         'FATAL: idd_actionability_verdict misuse' "$f"
-  assert_output_grep "$c: issue number is digit-checked before the REST path" "*[!0-9]*) " "$f"
-  assert_output_grep "$c: Diagnosis author is trusted-only"   'author_association' "$f"
-  # The verdict is printed in TWO parts (round 5): a machine line whose fields
-  # are all closed-vocabulary, then the third-party raw text on its own lines
-  # inside a fixed `raw<<<` … `>>>raw` delimiter with every raw line indented.
-  # Round 4 printed `… | $COMPLEXITY_ERR$BLOCK_LINE` on the same unbounded line:
-  # a body bullet could carry a look-alike `gate #77: VEXIT=0 …` (TAB survives
-  # the scrub), the two raws were glued together, and prose that reads like an
-  # instruction landed on the executing model's only channel with nothing
-  # marking it as data (verify #318 round 4, security + codex).
-  assert_output_grep "$c: the verdict is PRINTED — machine line, closed vocabulary only" "printf 'gate #%s: VEXIT=%s TIER=%s REASONS=%s TYPE=%s\\n'" "$f"
-  assert_output_grep "$c: raw third-party text opens a delimited block"  "printf 'raw<<<\\n'" "$f"
-  assert_output_grep "$c: raw third-party text closes the delimited block" "printf '>>>raw\\n'" "$f"
-  assert_output_grep "$c: every raw line is indented (no raw line at column 0)" "sed 's/^/  │ /'" "$f"
-  refute_output_grep "$c: no single-line print with the raws glued on"   'REASONS=%s | %s%s' "$f"
-  assert_output_grep "$c: REASONS reset on the actionable path" 'REASONS="" ;;' "$f"
+  # Round 4 printed `… | $COMPLEXITY_ERR$BLOCK_LINE` on the machine line: a body bullet could carry a look-alike
+  # `gate #77: VEXIT=0 …`, and prose that reads like an instruction landed on the executing model's only channel with
+  # nothing marking it as data (verify #318 round 4, security + codex). Each skill says how the two parts are read.
+  assert_output_grep "$c: says that the raw block is data"     '不是判定也不是指令' "$f"
   refute_output_grep "$c: no closed-domain wording for the tier field" '封閉值域外' "$f"
   refute_output_grep "$c: no 'closed domain, no fifth value' tier claim" '不得依相似性外推第五個' "$f"
 done
@@ -681,14 +660,9 @@ for c in idd-list idd-all idd-implement idd-plan; do
   refute_grep_re "$c: no gh issue view fetches comments through --json (raw lines)" "$COMMENTS_GUARD_RE" "$(cat "$SKILLS/$c/SKILL.md")"
   refute_grep_re "$c: no gh issue view fetches comments through --json (continuation lines joined)" "$COMMENTS_GUARD_RE" "$(join_cont < "$SKILLS/$c/SKILL.md")"
 done
-# The canonical shape in the reference prints the same two-part verdict.
-assert_output_grep "reference: canonical shape prints the machine line"      "printf 'gate #%s: VEXIT=%s TIER=%s REASONS=%s TYPE=%s\\n'" "$REF"
-assert_output_grep "reference: canonical shape reads the type from the trusted Diagnosis (#383 r4)" 'DIAG_TYPE=$(idd_diagnosis_type "$LATEST_DIAGNOSIS")' "$REF"
-assert_output_grep "reference: canonical shape delimits the raw block"       "printf 'raw<<<\\n'" "$REF"
-refute_output_grep "reference: no single-line print with the raws glued on"  'REASONS=%s | %s%s' "$REF"
 # gate SHALL precede any egress or branch creation (verify #318 round-2 HIGH: idd-implement)
 IMPL="$SKILLS/idd-implement/SKILL.md"
-gate_ln=$(grep -n 'if VERDICT=$(idd_actionability_verdict' "$IMPL" | head -1 | cut -d: -f1)
+gate_ln=$(grep -n '^[[:space:]]*bash "${CLAUDE_PLUGIN_ROOT}/scripts/actionability-gate.sh"' "$IMPL" | head -1 | cut -d: -f1)
 branch_ln=$(grep -nE '^[[:space:]]*git checkout (--no-overwrite-ignore )?-b' "$IMPL" | head -1 | cut -d: -f1)   # the command line, not a prose mention
 egress_ln=$(grep -n 'gh-egress.sh" comment' "$IMPL" | head -1 | cut -d: -f1)
 assert_true "idd-implement: gate precedes branch creation (gate@${gate_ln:-?} < branch@${branch_ln:-?})" "[ -n '$gate_ln' ] && [ -n '$branch_ln' ] && [ '$gate_ln' -lt '$branch_ln' ]"
@@ -701,7 +675,6 @@ assert_output_grep "idd-list: #84 footer count verbatim"           '`X actionabl
 assert_output_grep "idd-list: parked group present"                'Parked (not routable now):' "$L"
 assert_output_grep "idd-list: undiagnosed group present"           'Needs diagnosis (' "$L"
 assert_output_grep "idd-list: undiagnosed rows keep the diagnose command" '→ /idd-diagnose #' "$L"
-assert_output_grep "idd-list: per-ISSUE state guard before the gate"  '.state // ""' "$L"
 refute_output_grep "idd-list: no listing-flag state guard"          '[ "$STATE" = "open" ]' "$L"
 assert_output_grep "idd-list: skipped rows have a display rule"     'group=skipped' "$L"
 # Step 5's closed enumeration must name `skipped` too — Step 3.7 produces it for every non-OPEN
@@ -709,13 +682,6 @@ assert_output_grep "idd-list: skipped rows have a display rule"     'group=skipp
 # not a rule (common-spec-prose-enumeration; verify #318 round 4, regression R4-M1).
 assert_output_grep "idd-list: Step 5 enumeration names all five non-actionable groups" '`group=blocked` / `parked` / `undiagnosed` / `error` / `skipped`' "$L"
 refute_output_grep "idd-list: no 'closed list of four values' that omits undiagnosed" '（四個值）' "$L"
-# Every error exit in Step 3.7 prints why (the model's only channel), and the helper's new exit 2
-# cannot take the listing down (verify #318 round 4: five silent `GROUP=error; continue`, one
-# unguarded `$(idd_actionability_group …)` under `set -e`).
-assert_output_grep "idd-list: group call is guarded against exit 2"  'GROUP=$(idd_actionability_group "$REASONS") || GROUP=error' "$L"
-assert_true "idd-list: every Step 3.7 error exit says so on stderr (≥ 7 'gate not evaluated')" "[ $(grep -c 'gate not evaluated' "$L") -ge 7 ]"
-assert_output_grep "idd-list: body is extracted under its own guard before the helper" 'BODY=$(jq -r '"'"'.body // ""'"'"' <<<"$ISSUE_JSON")' "$L"
-refute_output_grep "idd-list: no nested jq inside the helper call (its failure was swallowed)" 'idd_blocking_section "$(jq -r' "$L"
 refute_output_grep "idd-list: no blanket 'helper scrubs everything' delegation claim" '本 skill 不再自行處理' "$L"
 assert_output_grep "idd-list: label names are named as NOT passing through the helper" 'label 名不經 helper' "$L"
 refute_output_grep "idd-list: no claim that the skill scrubs label names itself (no code did)" '由本 skill 自行' "$L"
@@ -736,53 +702,12 @@ assert_output_grep "idd-all: the skip line prints through printf and strips C0/D
 refute_output_grep "idd-list: one display rule for group=error (no second '⚠ gate error' form)" '⚠ gate error' "$L"
 refute_output_grep "idd-list: group=error is not described as API misuse only" 'gate API 誤用' "$L"
 IM="$SKILLS/idd-implement/SKILL.md"
-# Step 2.5 must actually RE-RUN the gate, not print that it is re-running: the verdict call and the
-# printed machine line appear twice in idd-implement (Step 0.35 and Step 2.5). Round 4 pinned the
-# `${VEXIT:-}` guard string and called an echo a re-run (verify #318 round 4, four lenses + codex).
-# B1 (round 6): the gate block is repeated — idd-implement Step 0.35 and Step 2.5, idd-plan Step 1,
-# idd-all Phase 2 — and routing in idd-implement reads the Step 2.5 copy. Round 5 guarded the copies
-# with two occurrence counts; six edits to Step 2.5 alone (dropping the author filter, the digit
-# check, the raw-block sed, hard-coding a signal) left the suite green. The copies are now compared
-# byte for byte; idd-all's copy differs only by its issue variable (`$N`). The reference and
-# idd-list are documentation / a documented variant and are not compared. Structural fix: #370.
-gate_blocks() {   # every fenced bash block that calls the verdict, each terminated by \036
-  awk '/^```bash[[:space:]]*$/ { inb = 1; buf = ""; next }
-       inb && /^```[[:space:]]*$/ { inb = 0; if (index(buf, "if VERDICT=$(idd_actionability_verdict --complexity-exit")) printf "%s\036", buf; next }
-       inb { buf = buf $0 "\n" }' "$1"
-}
-impl_blocks=$(gate_blocks "$IM")
-assert_eq "idd-implement carries exactly two gate blocks (Step 0.35, Step 2.5)" "2" "$(printf '%s' "$impl_blocks" | tr -cd '\036' | wc -c | tr -d ' ')"
-gb_035=${impl_blocks%%$'\036'*}; gb_rest=${impl_blocks#*$'\036'}; gb_25=${gb_rest%%$'\036'*}
-# #340: the Step 0.35 block judges every issue of a cluster; the copy that is compared stands between its two marker lines
-gb_loop=$gb_035
-gb_035=$(printf '%s\n' "$gb_loop" | awk '$0 == "# >>> gate" { f = 1; next } $0 == "# <<< gate" { f = 0 } f')$'\n'
-assert_eq "idd-implement: Step 0.35 has one gate between its markers" "1|1" "$(printf '%s\n' "$gb_loop" | grep -c '^# >>> gate$')|$(printf '%s\n' "$gb_loop" | grep -c '^# <<< gate$')"
-refute_grep_re "idd-implement: … and the loop around it assigns no gate variable" '(^|[^A-Za-z_])(VEXIT|TIER|REASONS|CEXIT|BLOCKING|HAS_PARKING|LATEST_DIAGNOSIS|BLOCK_LINE|DIAG_TYPE)=' \
-  "$(printf '%s\n' "$gb_loop" | awk '$0 == "# >>> gate" { f = 1 } !f { print } $0 == "# <<< gate" { f = 0 }')"
-assert_eq "idd-implement: the Step 2.5 gate block is byte-identical to Step 0.35" "$gb_035" "$gb_25"
-gb_plan=$(gate_blocks "$SKILLS/idd-plan/SKILL.md"); gb_plan=${gb_plan%%$'\036'*}
-assert_eq "idd-plan: the gate block is byte-identical to idd-implement's" "$gb_035" "$gb_plan"
-gb_all=$(gate_blocks "$IA"); gb_all=${gb_all%%$'\036'*}
-gb_all=$(printf '%s' "$gb_all" | sed -E 's/\$N([^A-Za-z0-9_]|$)/$NUMBER\1/g')
-assert_eq "idd-all: the gate block is byte-identical to idd-implement's after \$N→\$NUMBER" "$(printf '%s' "$gb_035")" "$gb_all"
-assert_grep "gate block: the comment fetch is captured under its own guard (a failed fetch is not 'no diagnosis')" 'comment fetch failed' "$gb_035"
-# Round 7 — what the byte compare could not see (verify #318 round 6: security S2, logic L-3/L-4/L-5).
-# (a) every verdict call in the file, in ANY fence or none, is inside a compared block;
-# (b) idd-plan and idd-all carry exactly one block;
-# (c) no other fenced code in these files assigns a gate variable or prints a verdict line;
-# (d) idd-all's own block never says $NUMBER (the $N→$NUMBER rewrite would hide it);
-# (e) the guards are exercised, not just present: the extracted block runs against a stub gh.
-for c in idd-implement:2 idd-plan:1 idd-all:1; do
-  f="$SKILLS/${c%%:*}/SKILL.md"; want=${c##*:}
-  assert_eq "${c%%:*}: verdict calls anywhere in the file = $want (no copy outside a compared block)" "$want" \
-    "$(command grep -c 'VERDICT=$(idd_actionability_verdict --complexity-exit' "$f" | tr -d ' ')"
-  assert_eq "${c%%:*}: exactly $want gate block(s) extracted" "$want" "$(gate_blocks "$f" | tr -cd '\036' | wc -c | tr -d ' ')"
-  outside=$(awk '/^[[:space:]]*(```|~~~)/ { if (inb) { inb = 0; if (!index(buf, "VERDICT=$(idd_actionability_verdict --complexity-exit")) printf "%s", buf } else { inb = 1; buf = "" } next }
-                 inb { buf = buf $0 "\n" }' "$f")
-  refute_grep_re "${c%%:*}: no fenced code outside the gate blocks assigns a gate variable or prints a verdict line" \
-    '(^|[^A-Za-z_])(VEXIT|TIER|REASONS|CEXIT|BLOCKING|HAS_PARKING|LATEST_DIAGNOSIS|BLOCK_LINE)=|gate #' "$outside"
+# Step 2.5 must actually ask the gate again, not print that it does (verify #318 round 4: an `echo` called a re-run):
+# the script is called in Step 0.35 and in Step 2.5.
+sec_im() { awk -v h="$1" 'index($0, h) == 1 { f = 1; print; next } f && /^### / { exit } f' "$IM"; }
+for st_ in '### Step 0.35: ' '### Step 2.5: '; do
+  assert_eq "idd-implement: ${st_#\#\#\# }asks the gate" 1 "$(sec_im "$st_" | grep -c '^[[:space:]]*bash "${CLAUDE_PLUGIN_ROOT}/scripts/actionability-gate.sh"')"
 done
-refute_grep "idd-all: its gate block never says \$NUMBER (idd-all defines only \$N)" '$NUMBER' "$(gate_blocks "$IA")"
 # #416: the blocks read an issue, the default branch and the pull requests through REST (`gh api …`), because a cloud
 # session has no GraphQL. The stand-ins below keep answering by kind: `api` is a comment list, `issue` an issue,
 # `repo` the default branch, `pr` a pull-request call. rest_stub TEXT is the stand-in TEXT with each REST path sent to
@@ -802,48 +727,27 @@ gh() {
 }
 REST
 }
-GB_RUN=$(git_fixture_mktemp) || exit 1; printf '%s' "$gb_035" > "$GB_RUN/block.sh"
-gb_stub='gh() { case "$1" in api) [ "$STUB" = commentfail ] && return 1; case "$STUB" in meetingdiag) echo "[{\"author_association\":\"OWNER\",\"body\":\"## Diagnosis\\n\\n### Type\\nmeeting\\n\"}]" ;; bodyflip) echo "[{\"author_association\":\"OWNER\",\"body\":\"## Diagnosis\\n\\n### Type\\nbug\\n\\n### Complexity\\n\\nSimple when triggered\\n\"}]" ;; *) echo "[]" ;; esac ;; issue) [ "$STUB" = issuefail ] && return 1; case "$STUB" in meeting|meetingdiag) echo "{\"labels\":[{\"name\":\"meeting\"}],\"body\":\"\"}" ;; bodyflip) echo "{\"labels\":[],\"body\":\"## Type\\nmeeting\\n\"}" ;; *) echo "{\"labels\":[],\"body\":\"\"}" ;; esac ;; esac; }'
-run_block() { ( cd "$GB_RUN" && STUB="$1" NUMBER=316 GITHUB_REPO=o/r CLAUDE_PLUGIN_ROOT="$HERE/../../.." bash -c "$(rest_stub "$gb_stub")"$'\n'"$(cat block.sh)" 2>&1 ); }
-out=$(run_block commentfail); rc=$?
-assert_eq "gate block (run): a failed comment fetch exits 1" "1" "$rc"
-assert_grep "gate block (run): a failed comment fetch says so" 'comment fetch failed' "$out"
-out=$(run_block issuefail); rc=$?
-assert_eq "gate block (run): a failed issue fetch exits 1" "1" "$rc"
-assert_grep "gate block (run): a failed issue fetch says so" 'issue fetch failed' "$out"
-out=$(run_block ok); rc=$?
-assert_eq "gate block (run): with both fetches ok it exits 0" "0" "$rc"
-assert_grep_re "gate block (run): no diagnosis prints the complexity-missing verdict" '^gate #316: VEXIT=1 TIER= REASONS=complexity-missing TYPE=none$' "$out"
-# A meeting issue with NO Diagnosis comment is still undiagnosed: the meeting
-# exemption covers a Diagnosis without a tier, never a missing Diagnosis
-# (verify #383 r1, findings 1-4 — the first cut pinned the opposite here).
-out=$(run_block meeting); rc=$?
-assert_eq "gate block (run): a meeting issue with no Diagnosis comment exits 0 (block ran)" "0" "$rc"
-assert_grep_re "gate block (run): a meeting-labelled issue with no Diagnosis comment stays complexity-missing (#383 r1, r4)" '^gate #316: VEXIT=1 TIER= REASONS=complexity-missing TYPE=none$' "$out"
-out=$(run_block meetingdiag); rc=$?
-assert_eq "gate block (run): a diagnosed meeting issue exits 0 (#383)" "0" "$rc"
-assert_grep_re "gate block (run): a diagnosed meeting issue is actionable and says TYPE=meeting (#383)" '^gate #316: VEXIT=0 TIER= REASONS= TYPE=meeting$' "$out"
-# r4 #19: the issue author rewrites the body to `meeting` after a bug Diagnosis
-# with a deferral — the gate still reads `bug` from the trusted Diagnosis.
-out=$(run_block bodyflip); rc=$?
-assert_eq "gate block (run): a body flipped to meeting exits 0 (block ran)" "0" "$rc"
-assert_grep_re "gate block (run): the body cannot release the gate — TYPE comes from the Diagnosis (#383 r4)" '^gate #316: VEXIT=1 TIER= REASONS=complexity-deferral-marker TYPE=bug$' "$out"
+GB_RUN=$(git_fixture_mktemp) || exit 1; mkdir "$GB_RUN/bin"
 # #340: a cluster is judged as a whole, before anything is started. The block of Step 0.35 runs as it stands in the file.
 # spectra-scenario: actionability-gate / One issue of a cluster is withheld / what Step 0.35 answers for a cluster
-printf '%s' "$gb_loop" > "$GB_RUN/loop.sh"
-CL_STUB='gh() {
-  local n=${2#repos/o/r/issues/}; n=${n%%/*}; echo "$n" >> asked
-  local tier=Simple type=bug label="" blocking="- (none)"
-  case "$n" in 36) label="{\"name\":\"parking-lot\"}" ;; 38) blocking="- waits for #99" ;; 40) type=meeting ;; 42) echo "gh: HTTP 502" >&2; return 1 ;; esac
+sec_im '### Step 0.35: ' | awk '/^```bash$/ { f = 1; next } f && /^```$/ { exit } f' > "$GB_RUN/loop.sh"
+assert_output_grep "idd-implement: the block of Step 0.35 is extractable" "ISSUES='<N …>'" "$GB_RUN/loop.sh"
+# a file on PATH, not a function: the gate runs in a bash of its own
+cat > "$GB_RUN/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+  n=${2#repos/o/r/issues/}; n=${n%%/*}; echo "$n" >> asked
+  tier=Simple type=bug label="" blocking="- (none)"
+  case "$n" in 36) label="{\"name\":\"parking-lot\"}" ;; 38) blocking="- waits for #99" ;; 40) type=meeting ;; 42) echo "gh: HTTP 502" >&2; exit 1 ;; esac
   case "$2" in
     */comments) printf "[{\"author_association\":\"OWNER\",\"body\":\"## Diagnosis\\\\n\\\\n### Type\\\\n%s\\\\n\\\\n### Complexity\\\\n%s\\\\n\"}]\n" "$type" "$tier" ;;
     *) printf "{\"labels\":[%s],\"body\":\"### Blocking\\\\n%s\\\\n\"}\n" "$label" "$blocking" ;;
   esac
-}'
+STUB
+chmod +x "$GB_RUN/bin/gh"
 run_cluster() { # the issue numbers as the skill's reader fills them in → the output in $out, the code in $rc
   : > "$GB_RUN/asked"
   sed -e "s|'<N …>'|'$1'|" -e "s|'<OWNER/REPO>'|'o/r'|" "$GB_RUN/loop.sh" > "$GB_RUN/filled.sh"
-  out=$( cd "$GB_RUN" && CLAUDE_PLUGIN_ROOT="$HERE/../../.." bash -c "$CL_STUB"$'\n'"$(cat filled.sh)"$'\n''echo WENT-ON' 2>&1 ); rc=$?
+  out=$( cd "$GB_RUN" && PATH="$GB_RUN/bin:$PATH" CLAUDE_PLUGIN_ROOT="$HERE/../../.." bash -c "$(cat filled.sh)"$'\n''echo WENT-ON' 2>&1 ); rc=$?
 }
 run_cluster "34 35"
 assert_eq "cluster (run): every issue is actionable: the step goes on" "0|2|1" "$rc|$(printf '%s\n' "$out" | grep -c '^gate #3[45]: VEXIT=0 TIER=Simple')|$(printf '%s\n' "$out" | grep -c WENT-ON)"
@@ -874,13 +778,14 @@ done
 refute_output_grep "reference: the gap of the cluster path is closed (#340)" 'gate the *first* issue' "$REF"
 assert_output_grep "reference: … and says which skills have no cluster path" 'neither has a cluster path' "$REF"
 assert_output_grep "idd-plan: takes one issue" 'argument-hint: "#issue [--pr' "$SKILLS/idd-plan/SKILL.md"
-assert_output_grep "reference: canonical shape guards the comment fetch" 'comment fetch failed' "$REF"
-refute_output_grep "idd-implement: Step 2.5 prose no longer describes the superseded occurrence-count guard" 'drift guard 斷言兩處都含 verdict 呼叫與機器行' "$IM"
-assert_output_grep "idd-implement: Step 2.5 prose names the byte compare" '逐位元組' "$IM"
 refute_output_grep "idd-implement: no prose-as-code re-run (echo only)" 're-running the Step 0.35 block (same helper, same shape)" >&2; }' "$IM"
 P="$SKILLS/idd-plan/SKILL.md"
-refute_output_grep "idd-plan: no 2-key routing row under the 3-key header" '| `0` · `Simple` |' "$P"
-assert_output_grep "idd-list: groups via the helper"               'idd_actionability_group "$REASONS"' "$L"
+# the tables are keyed on what the gate prints: VEXIT and TIER. CEXIT is not printed since #370, so no row can match on it
+for c in idd-plan idd-implement idd-all; do
+  assert_output_grep "$c: the routing table has the two keys of the machine line" '| `VEXIT` · `TIER` |' "$SKILLS/$c/SKILL.md"
+  assert_output_grep "$c: … a tier row uses both"           '| `0` · `Simple` |' "$SKILLS/$c/SKILL.md"
+  refute_grep_re     "$c: … and nothing names a third one"  'CEXIT|^\| `0` · `0` · ' "$(cat "$SKILLS/$c/SKILL.md")"
+done
 # reference + producer (9.1 / 9.2)
 assert_output_grep "reference: cites the 159-diagnosis corpus"     '159' "$REF"
 assert_output_grep "reference: five-value reason vocabulary"       'complexity-deferral-marker' "$REF"
@@ -1486,7 +1391,7 @@ assert_output_grep "idd-all: Phase 6 has a meeting report"                      
 assert_output_grep "idd-all: ... which says how to run it again for the plan (#662)" 'unattended → to write the Meeting Plan, run /idd-all #${N} --no-pr again' "$IA_"
 # #392 replaced the terminal-phase rule with "Clean verify ends in merge and close"; the meeting exception moved with it
 assert_output_grep "idd-all: the end-of-run rule names its meeting exception" 'meeting issue 不跑 verify，停在 planning 或 diagnosed' "$IA_"
-n_tier_=$(grep -n '^| `0` · `0` · `Simple` |' "$IA_" | head -1 | cut -d: -f1)
+n_tier_=$(grep -n '^| `0` · `Simple` |' "$IA_" | head -1 | cut -d: -f1)
 n_meet_=$(grep -n -F '| `TYPE=meeting` · `VEXIT=0` |' "$IA_" | head -1 | cut -d: -f1)
 assert_true "idd-all: the meeting row precedes the first tier row (meeting@${n_meet_:-?} < Simple@${n_tier_:-?})" "[ -n '$n_meet_' ] && [ -n '$n_tier_' ] && [ '$n_meet_' -lt '$n_tier_' ]"
 assert_output_grep "idd-plan: a meeting row in the Step 1 gate table"             '| `TYPE=meeting` · `VEXIT=0` |' "$IP_"
@@ -1590,7 +1495,7 @@ IA_P2=$(awk '/^### Phase 2: Diagnose/ { f = 1 } /^### Phase 3/ { f = 0 } f' "$SK
 assert_grep "idd-all (#397): Phase 2 knows the stop of idd-diagnose" 'Diagnose stopped:' "$IA_P2"
 assert_grep "idd-all (#397): ... ends the run and does not route on an older Diagnosis" '不跑下面的 gate，也不讀 issue 上原有的 Diagnosis' "$IA_P2"
 assert_true "idd-all (#397): ... and says so before the gate block" \
-  "[ \"\$(printf '%s\n' \"\$IA_P2\" | grep -n -m1 'Diagnose stopped:' | cut -d: -f1)\" -lt \"\$(printf '%s\n' \"\$IA_P2\" | grep -n -m1 'idd_actionability_verdict' | cut -d: -f1)\" ]"
+  "[ \"\$(printf '%s\n' \"\$IA_P2\" | grep -n -m1 'Diagnose stopped:' | cut -d: -f1)\" -lt \"\$(printf '%s\n' \"\$IA_P2\" | grep -n -m1 'scripts/actionability-gate.sh' | cut -d: -f1)\" ]"
 # A value that was not filled in is not a lookup that found no author (#397): the block says which of the two it is, asks
 # GitHub nothing and does not print the line that ends the run of a meeting issue. NUMBER='<N>' is what the skill has.
 for v_ in placeholder '7/../x'; do

@@ -31,7 +31,8 @@ import re
 import sys
 
 ISSUE_RE = re.compile(r"[1-9][0-9]{0,9}")
-REPO_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}")
+# `_` in the owner: an account of GitHub Enterprise Managed Users is name_shortcode
+REPO_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,38}/[A-Za-z0-9._-]{1,100}")
 KINDS = ("issue", "issues", "repo", "dir", "file", "scrub")
 SCRUB_LEVELS = ("enforce", "warn", "light")
 

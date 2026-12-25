@@ -21,6 +21,8 @@ echo "A. values that are filled in"
 run issue=42 repo=octo-org/some.repo_1 dir="$TMP"
 assert_exit "A1 an issue number, a repo and a directory → 0" 0 "$RC"
 assert_eq "A2 … and nothing on stdout" "" "$OUT"
+run repo=ada_octo/hello
+assert_exit "A2a an owner with _ (GitHub Enterprise Managed Users: name_shortcode) → 0" 0 "$RC"
 run issues='7 12  7 3'
 assert_exit "A3 a list of issue numbers → 0" 0 "$RC"
 assert_eq "A4 … printed one per line, in the order given, a repeat once" "7 12 3" "$(printf '%s\n' "$OUT" | tr '\n' ' ' | sed 's/ $//')"
@@ -55,7 +57,7 @@ echo "C. values of the wrong shape"
 for v in abc 4x '#42' -3 0 042 '4 2' '42;id' '$(id)'; do
   run issue="$v"; assert_exit "C1 issue=$v → 1" 1 "$RC"
 done
-for v in norepo a/b/c /r o/ 'o/r x' 'o/..' 'o/.' '-o/r' 'o/r;id'; do
+for v in norepo a/b/c /r o/ 'o/r x' 'o/..' 'o/.' '-o/r' '_o/r' 'o.o/r' 'o/r;id'; do
   run repo="$v"; assert_exit "C2 repo=$v → 1" 1 "$RC"
 done
 run issues='7 x 9'
