@@ -901,7 +901,7 @@ while IFS= read -r r; do case "$(git remote get-url "$r" 2>/dev/null)" in *[:/]"
 PR_BASE=$(gh pr view "$PR" --repo "$GITHUB_REPO" --json baseRefName -q .baseRefName) && [ -n "$PR_BASE" ] && git fetch -q "$PR_REMOTE" "refs/heads/$PR_BASE" \
   && PR_BASE_TIP=$(git rev-parse FETCH_HEAD) || { echo "The base branch of PR #$PR was not fetched (the reason is above) — abort"; exit 1; }
 git fetch -q "$PR_REMOTE" "pull/$PR/head" && git checkout -q --no-overwrite-ignore --detach FETCH_HEAD || { echo "The head of PR #$PR was not checked out (git's reason is above) — abort"; exit 1; }
-BASE_SHA=$(git merge-base "$PR_BASE_TIP" HEAD); FROZEN_SHA=$(git rev-parse HEAD); echo "BASE_SHA=$BASE_SHA FROZEN_SHA=$FROZEN_SHA"
+BASE_SHA=$(git merge-base "$PR_BASE_TIP" HEAD); FROZEN_SHA=$(git rev-parse HEAD); echo "BASE_SHA=$BASE_SHA FROZEN_SHA=$FROZEN_SHA ORIGINAL_BRANCH=$ORIGINAL_BRANCH"
 ```
 
 ### Step 0.7: PR ↔ issue 對應強制（PR mode only，v2.37.0+）
@@ -1405,7 +1405,8 @@ wait
 Step 4 完成後 restore：
 
 ```bash
-git checkout -q --no-overwrite-ignore "$ORIGINAL_BRANCH"   # Step 0.5 記住的
+ORIGINAL_BRANCH='<ORIGINAL_BRANCH>'   # Step 0.5 印出的；保留單引號
+git checkout -q --no-overwrite-ignore "$ORIGINAL_BRANCH"
 ```
 
 格式（本地 / branch mode）：
