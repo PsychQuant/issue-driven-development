@@ -2206,7 +2206,7 @@ elif [ "$PATH_AXIS" = "PR" ]; then
     STOP_WHY=$(printf '%s' "$NEXT_OUT" | jq -r '.reason // "no reason given"' 2>/dev/null || echo "no reason given")
     VERIFY_BOX="[ ]"; VERIFY_LINE="Verify gate: clean, but stop mode ${STOP_MODE_RUN} stops without a merge: ${STOP_WHY} (see the latest verify report on issue #${N}). /idd-all will not merge this PR; a person decides."
   elif idd_is_cloud_session; then   # #416: a person merges, and only Claude verified
-    VERIFY_BOX="[x]"; VERIFY_LINE="Verify gate clean — ready to merge → after merge, run /idd-close from a local session to finalize this issue. This run was made in a Claude Code cloud session: it never merges or closes, and its verify is Claude-only (the Codex leg did not run)."
+    VERIFY_BOX="[x]"; VERIFY_LINE="Verify gate clean — ready to merge → after merge, run /idd-close to finalize this issue. This run was made in a Claude Code cloud session: it never merges or closes, and its verify is Claude-only (the Codex leg did not run)."
   elif [ "$RUN_REVIEW" != no ]; then   # --review, or the run state cannot be read: a person merges
     VERIFY_BOX="[x]"; VERIFY_LINE="Verify gate clean — ready to merge → after merge, run /idd-close to finalize this issue (this run carries --review: no automatic merge)."
   else
@@ -2571,7 +2571,7 @@ Undo:                                                   (only when something was
 
 #### `--review` report
 
-帶 `--review` 時不進 Phase 5c，沿用「awaiting human acceptance」措辭。雲端 session 的 run 一律印這一份（#416），標題寫 `(PR mode, cloud session)`；Phase 4.5 印了「no local CI gate in this cloud session」時照抄成一行 `CI:`；`Verify:` 行後面加一行 `Cloud: this run never merges or closes; verify was Claude-only (the Codex leg did not run)`，`Next:` 的 `/idd-close` 寫「from a local session」。設了停止模式時，`Verify:` 行後面加上 Run report 樣板的 `stop mode:` 那一行；停下時最後一輪還有 In-scope fix 的列（LOW 也算），再加一行 `left open: ${F} in-scope finding(s) not fixed (stop mode) — listed in the verify report ${VERIFY_URL}`，`F` 與 `VERIFY_URL` 是 `close-stage.py gate … --read-only yes` 印出的 `in_scope` 與 `verify_url`（這種 run 不替它們開 follow-up issue，#886）：
+帶 `--review` 時不進 Phase 5c，沿用「awaiting human acceptance」措辭。雲端 session 的 run 一律印這一份（#416），標題寫 `(PR mode, cloud session)`；Phase 4.5 印了「no local CI gate in this cloud session」時照抄成一行 `CI:`；`Verify:` 行後面加一行 `Cloud: this run never merges or closes; verify was Claude-only (the Codex leg did not run)`，`Next:` 的 `/idd-close` 寫「here or in a local session」。設了停止模式時，`Verify:` 行後面加上 Run report 樣板的 `stop mode:` 那一行；停下時最後一輪還有 In-scope fix 的列（LOW 也算），再加一行 `left open: ${F} in-scope finding(s) not fixed (stop mode) — listed in the verify report ${VERIFY_URL}`，`F` 與 `VERIFY_URL` 是 `close-stage.py gate … --read-only yes` 印出的 `in_scope` 與 `verify_url`（這種 run 不替它們開 follow-up issue，#886）：
 
 PR mode：
 
@@ -2937,7 +2937,7 @@ Phase 0.5 照 PR mode 建 `idd/42-<slug>`，sub-skill 照常問問題；verify �
   Cloud: this run never merges or closes; verify was Claude-only (the Codex leg did not run)
   Follow-ups:   (none)
 
-Next: review PR https://github.com/owner/repo/pull/87, merge after acceptance, then run /idd-close #42 from a local session
+Next: review PR https://github.com/owner/repo/pull/87, merge after acceptance, then run /idd-close #42 (here or in a local session)
 ```
 
 ### 從零開始 — 文字描述

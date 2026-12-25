@@ -35,7 +35,7 @@ def code(text):
             fenced.append(line)
     for line in re.sub(r"\\\n\s*", " ", "\n".join(fenced)).split("\n"):
         line = re.sub(r"(^|\s)#.*$", "", line)
-        if not re.match(r"\s*(echo|printf|abort)\b", line):
+        if not re.match(r"\s*((echo|printf|abort)\b|local pattern=)", line):   # a pattern to look for is not a call
             yield line
 
 
@@ -62,7 +62,8 @@ mapped = {m.group(0) for row in rows for m in PORCELAIN.finditer(row)}
 names = {"issue view": gh_rest.ISSUE_FIELDS, "issue list": gh_rest.ISSUE_FIELDS, "pr view": gh_rest.PR_FIELDS,
          "pr list": gh_rest.PR_FIELDS, "repo view": gh_rest.REPO_FIELDS}
 forms, fields = set(), set()
-for skill in ("idd-issue", "idd-diagnose", "idd-plan", "idd-implement", "idd-verify", "idd-update", "idd-clarify", "idd-list"):
+for skill in ("idd-issue", "idd-diagnose", "idd-plan", "idd-implement", "idd-verify", "idd-update", "idd-clarify", "idd-list",
+              "idd-close"):
     for line in code(read(f"skills/{skill}/SKILL.md")):
         for m in PORCELAIN.finditer(line):
             if m.group(0) not in mapped:

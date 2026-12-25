@@ -8,7 +8,7 @@ import os
 
 GRAPHQL = "GitHub GraphQL is blocked in a Claude Code cloud session (CLAUDE_CODE_REMOTE=true)"
 NO_MERGE = ("a Claude Code cloud session (CLAUDE_CODE_REMOTE=true) stops at verified: it never merges, pushes to the "
-            "default branch or closes an issue — review the pull request, merge it, then run /idd-close from a local session")
+            "default branch or closes an issue — review the pull request, merge it, then run /idd-close")
 
 NO_REST = ("rest mode (/idd-all without an issue number) does not run in a Claude Code cloud session "
            "(CLAUDE_CODE_REMOTE=true): it reads the open issues through GitHub GraphQL, which is blocked there, and it "

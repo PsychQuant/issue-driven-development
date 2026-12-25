@@ -287,7 +287,7 @@ no|yes|early|[x] Verify gate clean — ready to merge → after merge, run /idd-
 no|yes|exhaustive-blocking|[x] Verify gate clean — ready to merge → after merge, run /idd-close to finalize this issue (this run carries --review: no automatic merge).
 no|yes|exhaustive-all|[x] Verify gate clean — ready to merge → after merge, run /idd-close to finalize this issue (this run carries --review: no automatic merge).
 yes|yes|none|it never merges or closes, and its verify is Claude-only
-yes|yes|exhaustive-all|[x] Verify gate clean — ready to merge → after merge, run /idd-close from a local session
+yes|yes|exhaustive-all|[x] Verify gate clean — ready to merge → after merge, run /idd-close to finalize this issue. This run was made in a Claude Code cloud session
 yes|yes|exhaustive-all|it never merges or closes, and its verify is Claude-only
 no|no|early|[ ] Verify gate: clean, but stop mode early stops without a merge: a reason
 ROWS
