@@ -76,6 +76,16 @@ assert_grep "--repo is always passed" "--repo" "$R"
 refute_grep "the overclaim about phase detection is gone" "註記擠到第二行不影響" "$R"
 assert_grep "a hypothesis does not count" "假設與提問" "$R"
 assert_grep "a closed issue is not rewritten" "已關閉的 issue" "$R"
+# spectra-scenario: issue-write-back / A closed issue comes up / Routing by kind
+while IFS='@' read -r said kind cmd; do
+  assert_grep "routing by kind: $said" "$cmd" "$(printf '%s\n' "$R" | grep -F "$said" | grep -F "| $kind |")"
+done <<'ROWS'
+範圍也要包含 Y@問題本身@/idd-edit issue:N --correct --section '## Expected'
+root cause 在 b.py，不是 a.py@診斷@--correct --section '### Root Cause / Analysis'
+這要在 11/1 前上線@新的資訊@/idd-comment #N --type note
+我們選方案 B@決定@/idd-comment #N --type decision
+改用方案 B@診斷＋決定@--correct --section '### Strategy'
+ROWS
 refute_grep "not sure no longer defaults to rewriting" "不要因此把它降級" "$R"
 
 # dependent records

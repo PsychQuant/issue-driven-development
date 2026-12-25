@@ -88,7 +88,7 @@ idd-issue source.docx       # auto-trigger when source contains ≥2 findings
 | Requirement | Gate | Refuse code |
 |-------------|------|-------------|
 | **R4** (spec) | `--replace` without `--scope`/`--section` → refuse | exit 3 |
-| **R5** (spec) | 作者不是 OWNER、bot 或你自己（目前的 gh 使用者），且沒有 `--override-user-content --reason="..."` → refuse；`--correct` 只放行你自己寫的（OWNER 由別人執行時也拒絕、bot 也拒絕、沒有 override；查不到 gh 使用者 → exit 1） | exit 4 |
+| **R5** (spec) | 作者不是 OWNER、bot 或你自己（目前的 gh 使用者），且沒有 `--override-user-content --reason="..."` → refuse；`--correct` 只放行你自己寫的（OWNER 由別人執行時也拒絕、bot 也拒絕、沒有 override；查不到 gh 使用者 → exit 1），而且不放行 verify 報告（第一行是 `## Verify: #N` 的 comment，#538） | exit 4 |
 | `--correct` scope | 缺 `--scope`/`--section`，或 `issue:<N>` 用 whole scope → refuse | exit 3 |
 | `--correct` override | `--correct` 併用 `--override-user-content` → refuse（協作者 comment 只提議、不改） | exit 2 |
 | Protected regions | `check-correction`：目標是或包含 `## Current Status`／`### Clarity Surface`（含其下的子標題，逐行比對、與 idd-update 相同）、替換內容帶入這些標題、原話引文（引用區塊裡某一行含下列七個標籤之一；封閉列舉，只有這七個，不得依性質相似類推：`Original text`、以 `**Original` 開頭的粗體標籤（含 `**Original**`）、`**Point i**`（比對 `**Point `）、`**原始`、`**原文`、`(verbatim)`、`（逐字）`）被改或後面緊接文字（`**Point i**` 是 reply 模板引用審稿人的原話；寫在引用區塊前一行的標籤不算，#410）、整則更正拿掉開頭的型別標題 → refuse。`compose-correction`：替換內容留下沒關閉的 fence 或 HTML 註解 → refuse；`--section` 的替換讓區段之後開著的 `<details>` 數目改變（留下沒關的 `<details>`，或拿掉用來關閉上方 `<details>` 的 `</details>`）→ refuse（prepare 記為 `REASON=unclosed-block`，#409）。替換內容裡下列行內格式標籤開關不成對（開的比關的多，或先關後開）→ refuse，同樣記為 `REASON=unclosed-block`（#441；封閉列舉，只有這 14 個，不得類推到其他標籤）：`<s>`、`<strike>`、`<b>`、`<i>`、`<u>`、`<em>`、`<strong>`、`<code>`、`<tt>`、`<small>`、`<big>`、`<font>`、`<nobr>`、`<a>`；`--section` 與 `--scope whole-comment` 都檢查，只看替換內容本身。`check-correction` 另把「引文被收進開著的 `<details>`、而原文沒有」視同藏起來 → refuse。段落邊界取自 Markdown parser（頂層 ATX 標題、分隔線；code 與 HTML 區塊裡的行不算）；`--correct` 範圍內有 setext 標題、或替換內容新增 setext 標題 → refuse（`REASON=setext`） | exit 6 |
@@ -292,6 +292,8 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-edit-helper.py" finish --run '<RUN>'
 
 `--correct` 不發布 `--reason`：標記只帶 backup id 與日期（理由可能重述錯的內容）。段落尾的可見文字 `_更正於 YYYY-MM-DD：<note>_` 由 helper 加上；用 `--note` 帶一句話，寫現在正確的內容，不重述錯的值（#424）。這一行的標籤只有兩種（封閉列舉，不得類推第三種語言）：`zh` 寫 `_更正於 YYYY-MM-DD：<note>_`，`en` 寫 `_Corrected YYYY-MM-DD: <note>_`。不帶 `--note-label` 時由 helper 選（#531、#804）：替換文字或 `--note` 含漢字就寫 `zh`，否則 `en`；替換文字裡的 code fence 與行內 code 不算。日文漢字與中文同碼，有漢字的日文會選 `zh`，只有假名的選 `en`。要別的結果才帶 `--note-label zh|en`，帶了就照它。`--note` 用替換文字的語言寫。兩種標籤的舊行 helper 都認得：替換文字結尾留著的舊行會被換掉，`idd-close` Step 3.6 讀段落時兩種都略過。
 
+verify 報告不用 `--correct`，你自己貼的也一樣（#538）：verify gate 只讀貼出後沒有被編輯過的報告，改了就要重跑整輪 verify。helper 以 `REASON=R5` 拒絕，更正用 `/idd-comment --type errata` 另貼。其他 mode 也會編輯那則 comment，不要拿來更正報告。
+
 別人發的 comment（含 OWNER 由你以外的人執行時、bot）不用 `--correct`：改用 `/idd-comment --type errata` 另貼更正（`--correct` 沒有 override）；是你用另一個 GitHub 帳號寫的，就 `gh auth switch` 切過去再跑。issue 正文以開 issue 的人為作者，別人開的 issue 正文裡的錯誤改用 `/idd-comment --type correction`。
 
 **改不到的地方（已知限制，2026-10-17 使用者決定，只限 issue 正文）**：正文裡不屬於任何標題的文字 —— 最後一條 `---` 之下（例如 IC_R011 的 `**Source**` 註腳）、或第一個標題之前 —— `--section` 搆不到，正文也沒有整則範圍。comment 裡的這類文字用 `--scope whole-comment` 改得到。這類錯誤用 `/idd-comment --type correction` 追加更正。
@@ -316,7 +318,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-edit-helper.py" finish --run '<RUN>'
 /idd-comment #NNN --type=errata --target-comment=XXX ...
   ├─ XXX 是你本人寫的        → /idd-edit comment:XXX --correct ...（不另貼 comment）
   │                              └─ 更正被拒或寫入失敗（exit 4）→ 改貼 errata，再提議 --prepend-note 指向它
-  └─ 其他作者（含 OWNER、bot）→ 只貼 errata comment，不呼叫 idd-edit
+  └─ 其他作者（含 OWNER、bot），或 verify 報告（#538）→ 只貼 errata comment，不呼叫 idd-edit
 ```
 
 ## Backup 管理

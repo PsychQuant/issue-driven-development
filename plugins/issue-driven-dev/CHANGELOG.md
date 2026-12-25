@@ -66,6 +66,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   below [<version>]`, for each `CHANGELOG.md` it finds this in, with every such place, and all the lines of a place where the
   branch also corrected text. The run moves the entry back to `[Unreleased]` before
   the CI gate and the verify round. The script itself moves nothing. Change `idd-897-changelog-released-section`.
+- **`idd-close` lists the proposed corrections nobody dealt with (#377).** Four skills list wrong statements in a
+  `### Proposed Corrections` table, unattended runs apply none of them, and nothing read the tables afterwards. Step 3.7
+  runs the new `scripts/open-corrections.py`, which reads the state of each proposal from what happened later (applied,
+  declined, open, not known), shows the open and the not known ones and has them written into the closing summary, each
+  under its own word; it asks nothing and stops nothing. A listed correction may be applied after the close without a
+  reopen, with a note comment on the issue (`rules/issue-write-back.md`), and an Implementation Complete now says on one
+  line where it departs from the Strategy. Change `idd-377-open-corrections`.
 
 ### Fixed
 
@@ -149,6 +156,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   issues stood in a heredoc that expands, and the title in double quotes: a code span the model had not escaped was run as
   a command, and the pull request lost that part. Each of the three now has a heredoc of its own that expands nothing, on
   every path that opens or refreshes the pull request, so the model escapes nothing. Change `idd-892-pr-text-no-expansion`.
+- **A follow-up issue is filed also when the repository lacks the labels `confidence:confirmed` and `priority:P3`
+  (#881).** The filing command that five skills follow (`references/ic-r011-checkpoint.md` section 1.2) and the one for a
+  residue in `idd-close` always passed both, and a label that does not exist refuses the whole create; GitHub's default
+  labels hold neither. Both commands now ask `scripts/issue-labels.py` first, as `idd-issue` does: the issue is created
+  with the labels the repository has, and stderr names the ones left out. A type becomes a label by the same table, so
+  `feature` is `enhancement` where only that exists. Change `idd-881-follow-up-labels`.
+- **`idd-close` checks a merged pull request also in a clone that never had its branch (#898).** Step 1.55 asks whether
+  every commit of the branch landed, and the head of a squash-merged pull request whose branch was deleted is in no other
+  clone: there it only said "could not verify". It now fetches `refs/pull/<N>/head` from `origin` first, which GitHub
+  keeps, without making a branch or a tag. When that fails the note is as before and the close goes on. With an `origin`
+  that is another repository than the issue's, only origin's own pull requests are fetched. Change
+  `idd-898-fetch-pull-head`.
+- **A pull request that an issue names in its own Current Status is seen before work starts (#871).** The existing-work
+  check read pull requests, branches and commits, not the issue: with `**PR**: #327` under `## Current Status` and a
+  pull request that does not mention the issue it said `clear`, and a run could do the same work again. An open pull
+  request named there is now evidence (E7) and counts like one that declares the issue. Only the pull requests the line
+  starts with count, as in `#327`, `PR #327`, `draft #327` or `(#327)`; `none yet, wait for #327` names none, and the
+  reason then says that 327 was not counted. `idd-update` keeps the line when it rebuilds the block. When the issue's
+  author cannot write to the repository the pull request is shown, in the reason too, and decides nothing, since anyone
+  can open an issue. `idd-close` is unchanged. Change `idd-871-pr-in-current-status`.
+- **A verify report is not corrected in place any more (#538).** `/idd-comment --type errata` on a report the run had
+  posted itself edited it, and the verify gate reads only a report nobody edited: one corrected sentence turned a clean
+  report into `unparseable` and cost a whole round of verify. `/idd-edit --correct` now refuses a comment that opens with
+  `## Verify: #N`, whoever posted it, and `/idd-comment --type errata` posts an errata comment instead and puts no note
+  on the report. The skills that propose corrections offer that errata comment for a verify report, not `--correct`.
+  `--append`, `--replace` and `--prepend-note` still edit it after they asked. Change
+  `idd-538-verify-report-not-corrected`.
 
 ## [7.1.0] - 2026-12-23
 

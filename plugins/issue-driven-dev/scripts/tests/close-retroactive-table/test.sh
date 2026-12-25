@@ -78,6 +78,7 @@ PY
 assert_grep "Step 1.55 (merge-completeness) is skipped with the other gates" "跳過" "$(row_of 1.55)"
 assert_grep "Step 3.5 (follow-up keywords) runs" "照常" "$(row_of 3.5)"
 assert_grep "Step 3.6 (residue) runs" "照常" "$(row_of 3.6)"
+assert_grep "Step 3.7 (proposed corrections) runs (#377)" "照常" "$(row_of 3.7)"
 assert_grep "Step 6.3 (doc-sync) is skipped" "跳過" "$(row_of 6.3)"
 assert_grep "Step 6.8 (tree lock release) runs" "照常" "$(row_of 6.8)"
 assert_grep "the type read before Step 0 runs, to choose the form of the summary (#385)" "照常" "$(grep -F 'Step 0 之前' "$WORK/rows.txt" | cut -d'|' -f3)"

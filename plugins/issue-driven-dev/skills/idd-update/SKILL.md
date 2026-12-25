@@ -90,7 +90,7 @@ Issue body 分為兩個區域：
 TaskCreate(name="read_issue", description="Step 1 的 read-issue 區塊：取 title/state/labels 與分頁的 comments（正文由 Step 5 自己讀，#345）")
 TaskCreate(name="determine_phase", description="掃 comments 標題（Diagnosis / Implementation Plan / Meeting Plan / Implementation Complete / Verify / Closing Summary）推斷 phase")
 TaskCreate(name="extract_key_info", description="從 comments 提取 Key Decisions / Scope Changes / Blocking / Related Commits 四類")
-TaskCreate(name="assemble_current_status", description="組 ## Current Status 區塊 markdown（Phase / Last updated / 四類分節）")
+TaskCreate(name="assemble_current_status", description="組 ## Current Status 區塊 markdown（Phase / Last updated / body 已有的 `**PR**:` 行照抄 / 四類分節）")
 TaskCreate(name="update_body", description="gh issue edit：body 有 ## Current Status → 替換該 heading（含其上緊鄰 ---）到結尾；無則 append 新區塊（保留全部既有內容，不論幾個 ---）(category: bounded-section-replace, scope: \"## Current Status\")")
 TaskCreate(name="report_update", description="輸出 ✓ Issue #NNN status updated → {phase}（取代原 Step 6「靜默完成」的 silent path）")
 ```
@@ -214,6 +214,7 @@ git log --oneline -E --grep="$REF_RE" | head -10
 
 **Phase**: {phase}
 **Last updated**: {YYYY-MM-DD} by {which idd-* skill}
+{`**PR**:` 行 —— **僅在** body 的 Current Status 已有這種行時出現，有幾行抄幾行，逐字照抄；否則整行省略。見下方。}
 
 ### Key Decisions
 - {decision 1}
@@ -235,6 +236,14 @@ git log --oneline -E --grep="$REF_RE" | head -10
 ### Commits
 - `{hash}` {message}
 ```
+
+#### `**PR**:` 行：已有的照抄（#871）
+
+開工前的檢查（`scripts/check-existing-work.sh`）讀 `## Current Status` 裡的 `**PR**:` 行，知道這張 issue 已經有哪個 open PR 在處理（證據 E7）。這個區塊是整段替換，漏抄這一行，下一次檢查就看不到那個 PR，同一件事可能再做一次。
+
+- Step 1 讀到的 body 裡，`## Current Status` 底下、下一個 `#`／`##` 標題之前以 `**PR**:`（或全形冒號，前面可有清單符號）開頭的行，有幾行抄幾行，逐字照抄：後面的說明、刪除線與 HTML 註解也照抄，不改寫、不更新、不刪。code fence 裡的不算。放在 `**Last updated**` 之後、第一個 `###` 小節之前。
+- body 沒有就不寫：本 skill 不自己加這一行，也不從 comments 推測。
+- 不必清掉過時的：點名的 PR 合併或關閉之後就不算證據。要改或拿掉由使用者決定。
 
 #### `### Tasks` 小節：priority 2 的 producer（#290）
 

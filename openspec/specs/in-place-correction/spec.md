@@ -134,7 +134,7 @@ code:
 ---
 ### Requirement: Skills that detect errors SHALL propose corrections, not apply them
 
-`idd-verify`, `idd-diagnose`, `idd-reorganize` and `idd-implement` SHALL, when their analysis (for `idd-implement`: the implementation, as when the root cause turns out not to be the one the Diagnosis names) shows that a statement already published in the issue body or an issue comment is wrong, add a `### Proposed Corrections` block to their own report (for `idd-implement`: the Implementation Complete comment). These four skills are the whole list; `idd-close` has no such step, because it runs right after `idd-verify`, which has one. `idd-implement` SHALL follow the rules as `idd-verify` Step 3.5 states them, by reference, and SHALL NOT carry a copy of them. Each entry SHALL name the target (`comment:<id>` or `issue:<N>`), the section heading, a one-line statement of what is wrong, and the exact `/idd-edit ... --correct` command; when the target is not the invoking user's own content, or the wrong text is in an issue body and belongs to no heading, the entry SHALL instead give `/idd-comment --type errata --target-comment <id>` for a comment or `/idd-comment --type correction` for an issue body (untitled text in the user's own comment is reachable with `--scope whole-comment`). In attended mode the skill SHALL ask the user, per entry, whether to run the command now; in unattended mode the skill SHALL only list the entries and SHALL NOT invoke `/idd-edit`. These skills SHALL NOT write to the archive or PATCH the target themselves. The posted command is a proposal collaborators can edit: a skill that runs it SHALL rebuild the arguments from its own values (the target id all digits, the section an ATX heading line) and SHALL NOT paste the published cell. In attended mode the user's choice to run the command is the confirmation: the question SHALL show the full replacement text, the replacement SHALL be written to a new directory made for that run, the command SHALL carry `--repo` and `--note`, and `/idd-edit --correct` SHALL then write after its preview without asking a second time unless a privacy hit, the #272 question or the `enforce` level makes it ask.
+`idd-verify`, `idd-diagnose`, `idd-reorganize` and `idd-implement` SHALL, when their analysis (for `idd-implement`: the implementation, as when the root cause turns out not to be the one the Diagnosis names) shows that a statement already published in the issue body or an issue comment is wrong, add a `### Proposed Corrections` block to their own report (for `idd-implement`: the Implementation Complete comment). These four skills are the whole list; `idd-close` has no such step, because it runs right after `idd-verify`, which has one. `idd-implement` SHALL follow the rules as `idd-verify` Step 3.5 states them, by reference, and SHALL NOT carry a copy of them. Each entry SHALL name the target (`comment:<id>` or `issue:<N>`), the section heading, a one-line statement of what is wrong, and the exact `/idd-edit ... --correct` command; when the target is not the invoking user's own content or is a verify report (requirement "A verify report SHALL NOT be corrected in place"), or the wrong text is in an issue body and belongs to no heading, the entry SHALL instead give `/idd-comment --type errata --target-comment <id>` for a comment or `/idd-comment --type correction` for an issue body (untitled text in the user's own comment is reachable with `--scope whole-comment`). In attended mode the skill SHALL ask the user, per entry, whether to run the command now; in unattended mode the skill SHALL only list the entries and SHALL NOT invoke `/idd-edit`. These skills SHALL NOT write to the archive or PATCH the target themselves. The posted command is a proposal collaborators can edit: a skill that runs it SHALL rebuild the arguments from its own values (the target id all digits, the section an ATX heading line) and SHALL NOT paste the published cell. In attended mode the user's choice to run the command is the confirmation: the question SHALL show the full replacement text, the replacement SHALL be written to a new directory made for that run, the command SHALL carry `--repo` and `--note`, and `/idd-edit --correct` SHALL then write after its preview without asking a second time unless a privacy hit, the #272 question or the `enforce` level makes it ask.
 
 #### Scenario: Unattended verify lists but does not apply
 
@@ -174,7 +174,7 @@ tests:
 ---
 ### Requirement: idd-comment errata SHALL route by comment author
 
-`/idd-comment --type errata --target-comment <id>` SHALL resolve the target comment's author. When the author is the authenticated `gh` user, the skill SHALL delegate to `/idd-edit comment:<id> --correct --repo <the repository it checked the author in>` with the supplied scope or section and a `--note`, and SHALL NOT post a separate errata comment. When the author is anyone else, the repository OWNER and a bot included, the skill SHALL post the errata comment only and SHALL NOT attempt to modify the target comment. When `/idd-edit` refuses the correction or its write fails (exit 4), the skill SHALL post the errata comment instead and state that the in-place correction did not succeed — summarising the correction file, except when the refusal was `egress`, where it SHALL state only that the correction was refused by the egress gates and SHALL NOT restate its content; when its arguments are rejected (exit 2, 3 or 5, which includes a correction file the path gate refused) the skill SHALL post nothing, SHALL NOT read the correction file by other means, and SHALL report the argument error; when `/idd-edit` exits 7 (written but not confirmed) it SHALL report that and post nothing; when it exits 9 (declined) it SHALL post nothing and report it. When the author cannot be determined, the skill SHALL post the errata comment and SHALL NOT modify the target. After posting an errata comment because the in-place correction of the user's own comment did not succeed (exit 4), the skill SHALL propose `/idd-edit comment:<id> --prepend-note` pointing to the errata comment, under that skill's own preview and confirmation; anyone else's comment, the OWNER's and a bot's included, SHALL receive no note (user decision 2026-10-17).
+`/idd-comment --type errata --target-comment <id>` SHALL resolve the target comment's author. When the target is a verify report (requirement "A verify report SHALL NOT be corrected in place"), whoever posted it, the skill SHALL do as for a comment of anyone else, and SHALL NOT propose a note on it. Otherwise, when the author is the authenticated `gh` user, the skill SHALL delegate to `/idd-edit comment:<id> --correct --repo <the repository it checked the author in>` with the supplied scope or section and a `--note`, and SHALL NOT post a separate errata comment. When the author is anyone else, the repository OWNER and a bot included, the skill SHALL post the errata comment only and SHALL NOT attempt to modify the target comment. When `/idd-edit` refuses the correction or its write fails (exit 4), the skill SHALL post the errata comment instead and state that the in-place correction did not succeed — summarising the correction file, except when the refusal was `egress`, where it SHALL state only that the correction was refused by the egress gates and SHALL NOT restate its content; when its arguments are rejected (exit 2, 3 or 5, which includes a correction file the path gate refused) the skill SHALL post nothing, SHALL NOT read the correction file by other means, and SHALL report the argument error; when `/idd-edit` exits 7 (written but not confirmed) it SHALL report that and post nothing; when it exits 9 (declined) it SHALL post nothing and report it. When the author cannot be determined, the skill SHALL post the errata comment and SHALL NOT modify the target. After posting an errata comment because the in-place correction of the user's own comment did not succeed (exit 4), the skill SHALL propose `/idd-edit comment:<id> --prepend-note` pointing to the errata comment, under that skill's own preview and confirmation; anyone else's comment, the OWNER's and a bot's included, SHALL receive no note (user decision 2026-10-17).
 
 #### Scenario: Own comment corrected in place
 
@@ -197,6 +197,11 @@ tests:
 
 - **WHEN** `/idd-edit --correct` exits 9 (declined) or 7 (written but not confirmed)
 - **THEN** the skill SHALL post nothing and report the outcome
+
+#### Scenario: The run's own verify report
+
+- **WHEN** the errata target is a comment by the authenticated `gh` user that opens with `## Verify: #42`
+- **THEN** the skill SHALL post the errata comment, SHALL NOT call `/idd-edit`, and the report SHALL be unchanged
 
 #### Scenario: Collaborator comment left untouched
 
@@ -717,3 +722,65 @@ tests:
   - plugins/issue-driven-dev/scripts/tests/prepend-note-placement/test.sh
   - plugins/issue-driven-dev/scripts/tests/latest-diagnosis/test.sh
 -->
+
+---
+### Requirement: Proposed corrections that nobody dealt with are listed at close
+
+Before it publishes the closing summary, `idd-close` SHALL run `scripts/open-corrections.py --repo <repository> --issue N` and SHALL show what it prints. The step SHALL NOT ask, SHALL NOT stop the close and is no gate; an orchestrated close runs it and lists the lines in its output. The closing summary SHALL carry one line for each proposal the script calls open, `- 待處理：<target> <section> — <link>`, and one for each it calls not known, `- 不知道：<target> <section> — <link>`, which SHALL NOT be written as 待處理; when the row names no target, the text of its Target and Section cells stands there. When the user says that a proposal is not taken, its line is `- 不採用：<target> <section> — <reason>` instead.
+
+A proposal is a row of the first table below a heading `Proposed Corrections`, outside a fenced code block (a table after it is replacement text), in a comment by an OWNER, MEMBER or COLLABORATOR on the issue or on a pull request that a `## Verify (via PR #P)` comment of the issue points at (the first five; a `## Verify (via …)` comment that names no pull request SHALL be said to be not followed). The same target and section listed again is one proposal, the newest. Its Section cell SHALL be read as a heading, as several headings with `、` between them, or as the whole text; only an empty cell, `（整則）` and `whole-comment` mean the whole text, and no other wording SHALL be taken for it. Because the comment that holds the table is not edited afterwards, the state SHALL NOT be written into it; it is read from what happened later, and only these four states exist:
+
+- **applied**: each section the row names (or the whole text), in the target as it is now, holds the marker of an `/idd-edit --correct` made after the proposal, and the target's author has one of the three associations; or an errata comment for that target was posted after the proposal by such an account; or, for a proposal about the text of the issue, a correction comment (`/idd-comment --type correction`) on that issue was.
+- **declined**: a comment by such an account, posted after the proposal, has the line `- 不採用：<target> <section> — <reason>`.
+- **not known**: the target is neither the body of the issue nor a comment that was read, or the row names no target; or its Section cell is neither a heading nor the whole text, or names a heading that the target does not have.
+- **open**: every other one.
+
+Two limits follow. The marker of a correction of a whole comment stands at the end of the comment, so it does not settle a proposal for one section of it. An errata or a correction comment names no section, so one settles every earlier proposal for its target.
+
+The script SHALL print the Target and Section cells and the address of the comment, and no other text of a table. What could not be read SHALL be said and SHALL NOT be printed as "none".
+
+#### Scenario: an issue is closed with a correction nobody applied
+
+- **GIVEN** an unattended verify that listed a correction of `### Root Cause` in the Diagnosis, and nobody applied it
+- **WHEN** `/idd-close` runs
+- **THEN** the proposal is listed as open, the closing summary has a line for it, and the close goes on
+
+##### Example: the state of a proposed correction
+
+The proposal is `comment:10`, `### Root Cause`, of 10:00 on 2026-10-02.
+
+| What followed | State |
+| --- | --- |
+| nothing | open |
+| the section holds a correction marker of 11:00 on that day | applied |
+| the section holds a marker of 09:00; another section holds one of 11:00; the marker is in a code fence; the target is by an account that cannot write | open |
+| an errata comment for `comment:10`, by an account that can write | applied |
+| an errata comment for another comment, or by an account that cannot write | open |
+| the line `- 不採用：comment:10 ### Root Cause — <reason>` by an account that can write | declined |
+| that line for another section, without the section, by an account that cannot write, or from before the proposal | open |
+| the row names a comment that is not on this issue, another issue, or no target | not known |
+| the Section cell is `Root Cause / Analysis`, `「### Root Cause」` or a heading the comment does not have, whatever markers there are | not known |
+| the row names two headings, and a marker of 11:00 is in both; in one of them | applied; open |
+| the Section cell is empty, `（整則）` or `whole-comment`, and a marker of 11:00 is anywhere in the comment | applied |
+| the row names `issue:5`, `## Expected`, and a correction comment on issue 5 by an account that can write follows | applied |
+
+---
+### Requirement: A verify report SHALL NOT be corrected in place
+
+`validate-target` with the mode `--correct` SHALL refuse a comment that is a verify report with exit 4, also when the authenticated `gh` user wrote it, and `correct-prepare` SHALL then report the target as `REASON=R5` and leave the comment as it is. A verify report is a comment whose first line begins with `## Verify: #` and a digit; blank lines and lines that hold one whole HTML comment are not counted as its first line, as the verify gate reads it. The refusal SHALL point to `/idd-comment --type errata` and SHALL say that no note is put on the report either.
+
+The reason: the gate that merges and closes reads only a report that was not edited after it was posted (capability `idd-pr-hitl-modes`), so a corrected sentence would turn a clean report into one that cannot be read and cost a whole round of verify. The other modes of `/idd-edit`, which show a preview and ask, are not refused.
+
+#### Scenario: A sentence of the run's own verify report is wrong
+
+- **GIVEN** a verify report posted by the authenticated `gh` user, with a wrong sentence outside its findings
+- **WHEN** `/idd-edit comment:<id> --correct` or `/idd-comment --type errata --target-comment <id>` runs on it
+- **THEN** the report is not edited, and the refusal points to an errata comment
+
+##### Example: which comments --correct takes for a verify report
+
+| The user's own comment begins with | `validate-target … --correct` |
+| --- | --- |
+| `## Verify: #42`, also with text after the number, with blank lines or a `<!-- idd:comment type=verify -->` line before it, or with CRLF line ends | exit 4 |
+| `## Diagnosis`; `## Verification: #42`; `## Verify (via PR #7)`; `> ## Verify: #42`; `Verify: #42`; nothing | exit 0 |
+| `## Implementation Complete`, with a `## Verify: #42` line further down | exit 0 |

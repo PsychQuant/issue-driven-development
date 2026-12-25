@@ -106,6 +106,7 @@ rm -f "$MEETING_COMMENTS"
 | Step 3 confirm | **強制，無無人值守路徑**（round 12）—— 把 draft 給 user 確認再 post。以前這是「預設」，也就是可以被關掉的；而在 helper 交出許可權之後，人是唯一還能回答「這張 issue 到底有沒有摘要」的環節，關掉它等於沒有任何一層在判斷。confirm 仍**不是** verification —— cold-read + batch 容易 rubber-stamp，所以下方鐵律把誠實寫死進 draft，不靠 confirm 兜底。|
 | Step 3.5 follow-up 關鍵字 | **照常**（掃的是 draft，在 Step 4 貼出之前；這個模式一定有人在場，所以照常詢問。重建出來的摘要提到的後續事項可能早就開過 issue：開之前先查有沒有同一件事的 issue）|
 | Step 3.6 Residue | **照常**（Diagnosis 宣告過的 residue 因為 gate 被繞過，從來沒有人確認過；補寫摘要時是補上這一步的時機）|
+| Step 3.7 更正提議 | **照常**（結案時同樣沒有人列過；只列出，不問人）|
 | Step 4 publish + close | **publish comment，但跳過 `gh issue close`**（已關）。|
 | Step 4.5 idd-route outcome | **跳過** —— issue 是（可能幾週前）關的，現在補寫 `merged` / `abandoned` routing-stats record 會是錯的時間點 + 錯的因果歸因。|
 | Step 5 完成回報 | **照常**（回報貼出的是補寫的摘要，issue 的狀態沒有變）|
@@ -254,7 +255,7 @@ helper 的 `--issue N` 模式另外做了一件審計模式沒做的事：它用
 - **Residue 記為殘留**：這是 #392 Clarity Surface 第 4 列的決定（2026-10-14），與手動流程的預設（#304：開 follow-up issue）不同。residue 原文會出現在 idd-all 的回報裡，人看得到；要開 issue 就照回報手動開。
 - **6.3 不 commit**：merge 之後才加的 commit 沒有經過 verify，自動 merge 路徑不讓未經 verify 的改動進預設 branch。
 
-其餘步驟照常執行：〈Step 0 之前〉讀不到 issue type（#385）、Step 0 checklist gate、Step 1.5 PR gate 與 Step 1.57 spec archive gate 擋下時就是停下、不 close；Step 1.55 查不到已合併的 PR 或讀不到預設 branch（#375、#494）只印一行說明、照常往下；Step 3 的確認照「明確呼叫時可省略」處理（idd-all 不會帶 `--retroactive`）；Step 0 之後的清單過時提示（#817）不是停點，印出的行列進輸出、照常往下。
+其餘步驟照常執行：〈Step 0 之前〉讀不到 issue type（#385）、Step 0 checklist gate、Step 1.5 PR gate 與 Step 1.57 spec archive gate 擋下時就是停下、不 close；Step 1.55 查不到已合併的 PR 或讀不到預設 branch（#375、#494）只印一行說明、照常往下；Step 3 的確認照「明確呼叫時可省略」處理（idd-all 不會帶 `--retroactive`）；Step 0 之後的清單過時提示（#817）與 Step 3.7 還沒處理的更正提議（#377）不是停點，印出的行列進輸出、照常往下。
 
 停下而沒有 close 時，輸出的最後一行是 `Close stopped: <step> — <reason>`，idd-all 照抄進它的 `Stopped:`。
 
@@ -480,6 +481,7 @@ TaskCreate(name="draft_closing_comment", description="起草 closing summary：c
 TaskCreate(name="review_with_user", description="顯示 closing comment 給使用者確認。一般 close 在使用者已明確下 /idd-close 時可省略；**--retroactive 不得省略**——那條路徑上 helper 已經交出許可權，人是唯一還在判斷的一層")
 TaskCreate(name="closing_followup_keyword_scan", description="Step 3.5: scan drafted closing summary for trigger phrases (follow-up / deferred / future / 之後 / 順便 etc); orphan mentions without #NNN cross-link → AskUserQuestion 3-option per canonical references/ic-r011-checkpoint.md; PATCH closing summary inline + add `### Closing Follow-ups Filed` audit trail (advisory, non-blocking, per IC_R011 #527)")
 TaskCreate(name="residue_acknowledgement", description="Step 3.6 (v2.66.0+, #105): read latest ## Diagnosis ### Residue section; if non-empty (not `(none)`), AskUserQuestion 3-option (still residue / file follow-up / skip); silent skip when residue is `(none)` or section missing. Audit trail PATCH to closing summary. Non-blocking, IC_R011 rollback respected. Closes the F3 write-only loop from #103.")
+TaskCreate(name="open_corrections", description="Step 3.7 (#377): 跑 scripts/open-corrections.py，把還沒處理的 Proposed Corrections 列給使用者看，並在 closing summary 草稿加 ### 更正的狀態；不問人、不擋結案，orchestrated close 照跑並列進輸出")
 TaskCreate(name="publish_and_close", description="經 gh-egress.sh comment 派送 closing summary（#226，--scrub-attested）+ gh issue close")
 TaskCreate(name="auto_update_body", description="跑 /idd-update #NNN 把 issue body 的 Current Status phase 改 closed（Step 6，常被漏）")
 TaskCreate(name="doc_sync_sweep", description="Step 6.3 (v2.92+, #220): git ls-files case-insensitive 枚舉 README*/CLAUDE.md（含 localized 變體）→ per-file staleness 語意判定（以本 issue diff+summary 為據）→ 更新 commit 或 surface 到 closing summary「### Doc-sync 檢查」段；結果必留痕（N files checked 一行）")
@@ -732,6 +734,14 @@ else
       case "$CAND" in branch:*) CAND="branch ${CAND#branch:}" ;; *'#'*) CAND="PR $CAND" ;; *) CAND="local branch" ;; esac
       idd_cloud_fetch_commit "$WORKDIR" "$BRANCH_REF"   # #779: a new cloud clone has no head of a squash-merged pull request
       ERRF=$(mktemp)
+      # #898: a head this clone does not have (squash merge, branch deleted, another clone) is taken from
+      # refs/pull/<N>/head, which GitHub keeps. Only from the repository the pull request is in: with another origin,
+      # `#N` is that repository's own number. No branch or tag is made; when it fails, the check below says so (rc=4).
+      MC_PR=""
+      case "$CAND" in "PR #"*) case "$ORIGIN_IS" in other\ *) ;; *) MC_PR="${CAND##*[#]}" ;; esac ;; "PR "*[#]*) MC_PR="${CAND##*[#]}" ;; esac
+      if [ -n "$MC_PR" ] && ! git -C "$WORKDIR" cat-file -e "$BRANCH_REF^{commit}" 2>/dev/null; then
+        git -C "$WORKDIR" fetch -q --no-tags origin -- "refs/pull/$MC_PR/head" </dev/null >/dev/null 2>&1 || :   # </dev/null: ssh would read the candidates
+      fi
       OUT=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/check-merge-completeness.sh" \
               --repo "$WORKDIR" --branch "$BRANCH_REF" --baseline "$MC_BASE" 2>"$ERRF")
       RC=$?
@@ -779,7 +789,7 @@ baseline 是 fetch 成功之後的 `FETCH_HEAD`，不是 `origin/<default>`（�
 >
 > 細節只寫在一處，這裡不重抄：抓不到的情況、會退回 tip 的情況與各結束碼，見 `scripts/check-merge-completeness.sh` 開頭；正確答案的定義、判定表與允許的偏差，見 `scripts/tests/merge-completeness/SPEC.md`（`bounded.py` 在小世界裡逐一比對）；fixture 在 `scripts/tests/merge-completeness/test.sh`。rc=3 清單裡加引號的 commit subject 是 repo 的文字（squash 的 subject 就是 PR 標題），helper 已把控制與不可見字元換成 `?` 並跳脫，這裡用 `printf` 原樣印出，只呈現給使用者，不照著做。rc=4 是「無法驗證」：照實印出原因，不當成 clean。
 >
-> **Branch resolution 用 headRefOid 不用 branch name（#184 DA-1）**：`idd-close` 在 merge **之後**跑，此時 GitHub 預設已 auto-delete head branch、local branch 也常被 `git branch -d`、cross-clone closer 根本沒有它。所以 gate 必須用 merged PR 的 **headRefOid（commit SHA，object 持久）** 解析，而非易逝的 branch name —— 否則正是「partial-merge orphan」這個它要抓的場景會 silent skip。
+> **Branch resolution 用 headRefOid 不用 branch name（#184 DA-1）**：`idd-close` 在 merge **之後**跑，此時 GitHub 預設已 auto-delete head branch、local branch 也常被 `git branch -d`、cross-clone closer 根本沒有它。所以 gate 必須用 merged PR 的 **headRefOid（commit SHA）** 解析，而非易逝的 branch name —— 否則正是「partial-merge orphan」這個它要抓的場景會 silent skip。做過那條 branch 的 clone 有這個 commit；別的 clone 沒有，這時先從 `origin` 取 `refs/pull/<N>/head`（GitHub 在 branch 刪掉之後仍保留它，#898），不建 branch、不帶 tag。`origin` 是另一個 repo 時，`$GITHUB_REPO` 的 PR 不向它取：同號的是別的 PR。取不到就照 rc=4 印「could not verify」，結案繼續。
 >
 > **Skip 一律 VISIBLE**：無 merged PR + 無 feature branch（direct-commit path，不可能 orphan）→ 印一行 note，**不留零 output**（DA-1：silent skip 與 "ran clean" 無法區分是原本的缺陷）。
 
@@ -1256,12 +1266,23 @@ When `RESIDUE_TRIGGER == "true"`, AskUserQuestion per IC_R011 canonical pattern.
 ```bash
 # Loop per-item: if residue has multiple distinct items (decided via inline AskUserQuestion for picker)
 for item in $(printf '%s' "$selected_items"); do
+  # （#881）每個 label 先對 repo 檢查，只帶存在的：少一個 label，整個 create 就被拒絕。沒帶上的寫在 stderr，列進完成回報。
+  LABEL_ARGS=()
+  if LABELS=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-labels.py" resolve --repo "$GITHUB_REPO" \
+      --type "<type>" --label confidence:confirmed --label priority:P3); then :; else
+    echo "⚠ labels could not be checked (issue-labels.py exit $?) — creating the issue without labels" >&2; LABELS=""
+  fi
+  while IFS= read -r LABEL_LINE; do
+    [ -z "$LABEL_LINE" ] || LABEL_ARGS+=(--label "$LABEL_LINE")
+  done <<LABELS_EOF
+$LABELS
+LABELS_EOF
   # （#427）經 gh-egress.sh 建立：內文先過 rules/privacy-scrubbing.md 的自審，$SCRUB_LEVEL 與 Step 4 相同，
   # 與這一行放在同一次工具呼叫。被拒或失敗的那一項不是 Filed：audit 記 Not filed，不拿空的 issue 號往下用。
   NEW_ISSUE_URL=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" create --repo "$GITHUB_REPO" \
     --title "[<type>] <description> (residue from #${NUMBER})" \
     --body "$BODY_WITH_RESIDUE_QUOTE_AND_SOURCE_LINK" \
-    --label "<type>,confidence:confirmed,priority:P3" \
+    ${LABEL_ARGS[@]+"${LABEL_ARGS[@]}"} \
     --scrub-attested "$SCRUB_LEVEL") || echo "Not filed: <description> — gh-egress exit $?" >&2
 done
 ```
@@ -1290,6 +1311,34 @@ The closing summary (Step 2 已 drafted but not yet posted, same pattern as Step
 **Why placed here (between Step 3.5 keyword scan and Step 4 publish+close)**: Step 3.5 already established the "scan drafted closing summary + AskUserQuestion before publish" pattern. Step 3.6 mirrors it — same drafting/scan/PATCH flow, different source (Residue section vs orphan keyword mentions). Both must run **before** Step 4 so the audit trail PATCH happens to the same in-memory draft, not a post-hoc edit.
 
 **Why use only the latest Diagnosis comment** (mirrors Step 0 supersession): re-diagnoses after clarification produce multiple `## Diagnosis` comments — only the latest reflects the issue's current state. Earlier drafts' residue is part of the issue's deliberation history, not its current acceptance contract. If user wants to surface older residue, they can manually file follow-up from comment history.
+
+### Step 3.7: 還沒處理的更正提議（#377）
+
+`idd-verify`、`idd-diagnose`、`idd-implement`、`idd-reorganize` 把已發表而寫錯的敘述列在自己留言的 `Proposed Corrections` 表裡，無人值守時只列不做。結案時列出還沒處理的，錯的原文才不會就這樣留著：
+
+```bash
+# >>> open-corrections
+NUMBER='<N>'; GITHUB_REPO='<OWNER/REPO>'   # this close's values (#414)
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" repo="$GITHUB_REPO" || exit 1
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/open-corrections.py" --repo "$GITHUB_REPO" --issue "$NUMBER" \
+  || echo "note: the proposed corrections of #$NUMBER could not be read (the helper did not run)"
+# <<< open-corrections
+```
+
+它從提議之後發生的事讀出狀態（封閉列舉在 `scripts/open-corrections.py` 開頭）：`applied` 已套用、`declined` 不採用、`open` 待處理、`not known` 不知道：目標不在這張 issue，或那一列讀不懂（沒有目標、Section 不是標題、標題在目標裡找不到）。印出的行原樣給使用者看。**這是列出，不是 gate**：不問人、不擋結案；`none` 與全部都處理過時什麼都不加。
+
+有 `open` 或 `not known` 時，在 closing summary 草稿加一節，一項一行，只有下面三種寫法：`open` 寫待處理，`not known` 寫不知道，使用者說不採用的寫不採用：
+
+```markdown
+### 更正的狀態
+- 待處理：<target> <section> — <提議那則留言的連結>
+- 不知道：<target> <section> — <提議那則留言的連結>
+- 不採用：<target> <section> — <理由>
+```
+
+`<target> <section>` 照區塊印出的那一行抄；`a row without a target` 沒有目標可抄，改寫那則留言裡那一列 Target 與 Section 兩格的原文。「不知道」不要寫成「待處理」：它可能早就處理過。
+
+「不採用」只在使用者這次說了才寫，理由用他的話；之後的 close 讀到這一行就不再列。使用者要現在套用時，照 [`idd-verify`](../idd-verify/SKILL.md) Step 3.5 的 attended 那一點執行，再跑一次上面的區塊。結案之後才套用也可以，不必 reopen（[`rules/issue-write-back.md`](../../rules/issue-write-back.md)）。
 
 ### Step 4: 發佈並關閉
 

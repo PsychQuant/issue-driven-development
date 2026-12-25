@@ -11,7 +11,9 @@
 #
 #   --branch may be a branch name OR a commit SHA. idd-close passes the merged
 #   PR's headRefOid (a SHA), which stays resolvable after GitHub deletes the
-#   head branch on merge — a bare branch name does not (#184 DA-1).
+#   head branch on merge — a bare branch name does not (#184 DA-1). A clone that never
+#   had the branch lacks the commit: idd-close fetches refs/pull/<N>/head first (#898);
+#   this script fetches nothing.
 #
 # Exit codes:
 #   0 — clean: no genuine orphan
