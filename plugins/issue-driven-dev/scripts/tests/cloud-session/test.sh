@@ -236,7 +236,7 @@ step() { # needle [leading code] → runs the block as the Bash tool does, each 
   { [ ! -f "$W/vars" ] || cat "$W/vars"; printf '%s\n' "${2:-}"; printf '%s\n' "$b" | sed 's/^  N="19" .*$/  N=7/; s/^Skill(skill=.*/echo "CALLED ${IMPL_ARGS:-}"/'
     printf ': > "%s"\nfor v in %s; do eval "x=\\${$v-}"; printf "%%s=%%q\\n" "$v" "$x" >> "%s"; done\n' "$W/vars" "$VARS" "$W/vars"; } > "$W/block.sh"
   [ -e "$W/spectra-bin/spectra" ] || { mkdir -p "$W/spectra-bin"; printf '#!/bin/sh\necho ok\n' > "$W/spectra-bin/spectra"; python3 -c 'import os,sys; os.chmod(sys.argv[1], 0o755)' "$W/spectra-bin/spectra"; }   # … and Spectra is installed
-  OUT="$(cd "$C" && PATH="$W/spectra-bin:$PATH" CLAUDE_PLUGIN_ROOT="${ROOT:-$PLUGIN}" N=7 COMMIT_COUNT=1 $SH "$W/block.sh" 2>&1)"; RC=$?; }
+  OUT="$(cd "$C" && PATH="$W/spectra-bin:$PATH" CLAUDE_PLUGIN_ROOT="${ROOT:-$PLUGIN}" N=7 $SH "$W/block.sh" 2>&1)"; RC=$?; }
 var() { sed -n "s/^$1=//p" "$W/vars"; }
 
 # spec-example: cloud-session-runtime / a cloud run ends with an open pull request at verified
@@ -274,6 +274,7 @@ whole_run() { # name [stop mode of the config, #886]
   assert_eq "… one pull request, from the branch onto main" "1 $B main" "$(st '"%d %s %s" % (len(d["pulls"]), d["pulls"][0]["head"]["ref"], d["pulls"][0]["base"]["ref"])')"
   body="$(st 'd["pulls"][0]["body"]')"
   assert_grep "… whose text says that the run never merges or closes" "it never merges or closes" "$body"
+  assert_grep "… how many commits it has (#892)" "- [x] Implement (1 commits)" "$body"
   assert_grep "… and that verify was Claude-only" "Claude-only (the Codex leg did not run)" "$body"
   assert_grep "… and that it is ready to merge, a stop mode or not (#886)" "Verify gate clean — ready to merge" "$body"
   step 'PRC_DIR='; assert_grep "Phase 5 again: the open pull request is reused" "reusing https://github.com/o/r/pull/77" "$OUT"

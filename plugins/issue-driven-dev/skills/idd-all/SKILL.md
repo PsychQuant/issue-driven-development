@@ -2331,6 +2331,7 @@ elif [ "$PATH_AXIS" = "PR" ]; then
     || abort "Phase 5: could not read the default branch of $GITHUB_REPO — no PR opened; run this block again (when the push above was made, pushing again changes nothing)"
   HEAD_SHA=$(git -C "$CWD" rev-parse HEAD)
   BASE_SHA=$(git -C "$CWD" merge-base "origin/$DEFAULT_BRANCH" "$HEAD_SHA")
+  COMMIT_COUNT=$(git -C "$CWD" rev-list --count --no-merges "${BASE_SHA:-none}..$HEAD_SHA" 2>/dev/null) || COMMIT_COUNT="an unknown number of"   # for the PR body; without the merges of catch-up.sh
   RUN_REVIEW=$(jq -r 'if .review then "yes" else "no" end' "$CWD/.claude/.idd/state/idd-all-run-$N.json" 2>/dev/null || echo unknown)
   # a rest run can be given --review after this issue was recorded: the close stage stops for it, so the body must not promise a merge (#478)
   # asked of the close stage, which reads that state the same way when it runs: on, off, or unreadable (a recent state
@@ -2417,7 +2418,7 @@ ${VERIFY_LINE}
 
 ## Checklist
 - [x] Diagnose ✓
-- [x] Implement(${COMMIT_COUNT} commits)
+- [x] Implement (${COMMIT_COUNT} commits)
 - ${VERIFY_BOX} Verify — ${VERIFY_STATE}
 - [x] No auto-close trailer: /idd-close runs after the merge (idd-all's close stage, or by hand)
 
