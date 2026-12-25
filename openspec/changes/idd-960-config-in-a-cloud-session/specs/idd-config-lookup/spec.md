@@ -4,7 +4,7 @@
 
 `scripts/find-idd-config.sh` SHALL be the one implementation of the lookup of the IDD configuration, and skills, references and scripts SHALL call it and SHALL NOT walk up the directories themselves. `scripts/spec-change.py` is the one exception, for `spec_archive` only: that entry lies in the configuration of the issue repository, so its walk crosses repositories.
 
-`find-idd-config.sh path [--cwd DIR]` SHALL print the path of the JSON configuration file in effect, and `find-idd-config.sh repo [--configured] [--cwd DIR]` the target repository as `OWNER/REPO`. Exit status 0 means that the answer is on stdout, 1 that there is none, 2 a wrong call, 3 that it cannot be told.
+`find-idd-config.sh path [--cwd DIR]` SHALL print the path of the JSON configuration file in effect, and `find-idd-config.sh repo [--configured] [--source] [--cwd DIR]` the target repository as `OWNER/REPO`. With `--source` it SHALL print in place of the name where the name comes from: the path of the configuration file that names it, the legacy `.md` included, or `origin`; the exit status SHALL be the same. Exit status 0 means that the answer is on stdout, 1 that there is none, 2 a wrong call, 3 that it cannot be told.
 
 Exit status 3 SHALL be given, with the file or git's reason on stderr and nothing on stdout, in exactly these three cases, and no fourth SHALL be inferred: (1) a `.git` is found in `DIR` or above it and git cannot read the repository, its remotes or its superproject, or passes over that `.git` and names a repository around it, which SHALL NOT be taken for "in no git repository" (a directory that `GIT_CEILING_DIRECTORIES` excludes is not looked at); (2) a configuration file that the search reads is there and cannot be read, or is a JSON file that does not hold exactly one JSON value, an object, or is the `.md` and is not UTF-8 or has a front matter that does not end, which SHALL NOT be taken for a file without the key, so that neither a later file nor the `origin` answers instead; (3) `jq` or `python3` is missing or fails where its answer is needed. An `.md` without a front matter, or with a front matter that has no `github_repo`, names nothing and is no failure; neither is a repository without an `origin`. A configuration above the repository SHALL be read only when it concerns this repository (the two exceptions below), so a damaged one of another repository does not matter. `DIR` defaults to the working directory and its real path SHALL be used.
 
@@ -53,6 +53,19 @@ When the nearest configuration above is not in effect, `path` SHALL name it on s
 - **WHEN** `find-idd-config.sh repo` runs in it
 - **THEN** it answers as the row says, and stderr does not hold the user part of the URL
 
+##### Example: where the target comes from
+
+| configuration files of the repository | `repo --source` |
+| --- | --- |
+| `local.json` names a repository | the path of `local.json` |
+| none | `origin`; with `--configured` exit 1 |
+| only the legacy `.md`, which names one | the path of the `.md` |
+| `local.json` without `github_repo`, and the legacy `.md` names one | the path of the `.md` |
+
+- **GIVEN** a repository with an `origin` on github.com and the files of the row
+- **WHEN** `find-idd-config.sh repo --source` runs in it
+- **THEN** it answers as the row says
+
 ##### Example: when the lookup stops
 
 | what is there | `path` and `repo` |
@@ -89,3 +102,25 @@ When the nearest configuration above is not in effect, `path` SHALL name it on s
 | `outer/lib`, a submodule with origin `lib-owner/lib` | only the one of `outer` | exit 1 | `lib-owner/lib` |
 | the same | the one of `outer` sets `"submodules": "off"` | the file of `outer` | `outer-owner/outer` |
 | a repository without an origin | none | exit 1 | exit 1 |
+
+## ADDED Requirements
+
+### Requirement: An old configuration file that git tracks stays where it is
+
+A `.claude/issue-driven-dev.local.json` that git tracks SHALL NOT be migrated to `.claude/.idd/local.json`, and no skill SHALL print the migration hint or offer to migrate for it (#960): it is there for whoever has nothing but what is in git, and a commit of the new path makes `idd-ci-gate.sh` exit 4. `scripts/migrate-idd-config.sh` SHALL leave it alone with `--scan` and `--apply`, SHALL say that git tracks it, and SHALL count that as no failure. A file is tracked when `git ls-files --error-unmatch` finds it from its own directory; every other old file, one outside any repository included, SHALL be treated as before.
+
+#### Scenario: the tool meets a committed configuration
+
+- **WHEN** `migrate-idd-config.sh --apply` runs over a folder with a repository that tracks its old configuration file
+- **THEN** that file stays, nothing is written at the new path, and the tool exits 0
+
+##### Example: what the tool does with the old file
+
+| the old file | `--scan` | `--apply` |
+| --- | --- | --- |
+| tracked by git | says that git tracks it | leaves it, counts it as left alone |
+| in a repository, not tracked | `would migrate` | moves it |
+
+- **GIVEN** two repositories, one for each row
+- **WHEN** the tool runs over the folder that holds them
+- **THEN** it does as the row says and exits 0
