@@ -257,7 +257,7 @@ whole_run() { # shell name
   step 'check-ralph-loop.sh'; assert_exit "Step 0.6: a person is present, no loop driver is needed" 0 "$RC"
   step 'run_init() {' 'REVIEW_YN=no'; assert_exit "Step 0.7, with the review value lost" 0 "$RC"
   assert_eq "… the run is recorded with review all the same" True "$(field review < .claude/.idd/state/idd-all-run-7.json)"
-  step 'VERDICT=$(idd_actionability_verdict'; assert_grep "Phase 2: the gate reads the diagnosis, the labels and the body" "gate #7: VEXIT=0 TIER=Simple" "$OUT"
+  step 'scripts/actionability-gate.sh'; assert_grep "Phase 2: the gate reads the diagnosis, the labels and the body" "gate #7: VEXIT=0 TIER=Simple" "$OUT"
   step '>>> cloud-premise'; assert_exit "Phase 2: a Diagnosis without a premise score goes on (#778)" 0 "$RC"
   step 'ISSUE_TITLE='; assert_exit "Step 3b.1" 0 "$RC"
   echo fix >> f.txt; git commit -q -am "fix: the login crash (#7)"; H=$(git rev-parse HEAD)
@@ -300,7 +300,7 @@ new fresh; rm -rf .claude "$W/vars"; B=idd/7-fix-the-login-crash
 step '>>> cloud-review' 'set -- "#7" --cwd "$PWD"'; step '必須 gh auth'; step 'the place first (#478)'
 step 'PR_POLICY="absent"'; step 'Resolved-tuple notice'; assert_grep "unattended, on the PR path" "→ Path: PR (unattended) — cloud session" "$OUT"
 step 'EW_JSON='; step 'PR-mode-only preconditions'; step 'check-ralph-loop.sh'; assert_exit "Step 0.6, with ralph-loop installed" 0 "$RC"
-step 'run_init() {'; step 'VERDICT=$(idd_actionability_verdict'; step 'IMPL_ARGS="#$N'
+step 'run_init() {'; step 'scripts/actionability-gate.sh'; step 'IMPL_ARGS="#$N'
 echo fix >> f.txt; git commit -q -am "fix: the login crash (#7)"; H=$(git rev-parse HEAD); report "$H" "$(git rev-parse origin/main)"
 step 'GATE_JSON=$(python3'; step 'NEXT_JSON=$(python3'
 step 'GATE_RECORD='; assert_grep "Phase 4.5: no command is configured" "RESULT=not-configured" "$OUT"
