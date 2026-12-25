@@ -2,3 +2,4 @@
 markdown-it-py==4.0.0
 linkify-it-py==2.0.3
 uc-micro-py==2.0.0
+mdurl==0.1.2
