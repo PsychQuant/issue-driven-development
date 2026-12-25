@@ -150,7 +150,7 @@ for sh in $SHELLS; do
   git -C "$C" branch idd/778 main; git -C "$C" branch idd/778-z "$HEAD_ORPHAN"
   run "$sh" 778
   assert_eq   "$sh: two local branches → the helper runs once for each" 2 "$(helper_calls)"
-  assert_grep "$sh: ...the step names them, and does not call them pull requests" "Step 1.55: 2 local branches are named for #778 — each one is checked: idd/778 idd/778-z" "$(out)"
+  assert_grep "$sh: ...the step names them, and does not call them pull requests" "Step 1.55: 2 branches are named after #778 — each one is checked: branch:idd/778 branch:idd/778-z" "$(out)"
   refute_grep "$sh: ...nor speaks of pull requests" "merged pull requests mention" "$(out)"
   assert_grep "$sh: ...the commit that never landed is reported, with its branch" "did NOT land in origin/main — local branch idd/778-z:" "$(out)"
   refute_grep "$sh: ...and the empty one is not" "local branch idd/778:" "$(out)"

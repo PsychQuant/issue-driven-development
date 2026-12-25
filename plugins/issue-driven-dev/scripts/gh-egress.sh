@@ -623,7 +623,7 @@ if idd_is_cloud_session; then
     echo "✗ gh-egress: REFUSED — cloud session: the privacy line matched what would be sent (#778):" >&2
     printf '%s\n' "$_CL_HITS" | sed 's/^/    /' >&2
     if [ "$_CL_SRC" = 1 ]; then echo "  A credential is never posted, whoever agrees." >&2
-    else echo "  Remove it. Attended, when it is not private: show the person the whole text, and after they agree send it with --shown <idd_cloud_shown_sum of the title, the body and every other value>." >&2; fi
+    else echo "  Remove it. Attended, when it is not private: show the person the whole text, and after they agree send exactly this text again with --shown $_CL_SUM" >&2; fi
     exit 16
   fi
   if [ "$VERB" != check ]; then
@@ -633,7 +633,7 @@ if idd_is_cloud_session; then
       echo "✗ gh-egress: REFUSED — cloud session hold '$_CL_KIND': $(idd_cloud_hold_reason) (#778)." >&2
       case "$_CL_KIND" in
         security) echo "  A security finding: nothing is posted until the person checked it and cleared the hold." >&2 ;;
-        *) echo "  Unattended: report it under Stopped:. Attended: show the person the whole text (title, body and every other value); after they agree, send it with --shown <idd_cloud_shown_sum of the title, the body and those values>." >&2 ;;
+        *) echo "  Unattended: report it under Stopped:. Attended: show the person the whole text (title, body and every other value); after they agree, send exactly this text again with --shown $_CL_SUM" >&2 ;;
       esac
       exit 17
     fi
