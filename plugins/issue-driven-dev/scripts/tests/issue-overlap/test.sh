@@ -21,6 +21,7 @@ cat > "$STUB/gh" <<'GH'
 printf '%s\n' "$*" >> "$GH_LOG"
 [ "$1 ${2:-}" = "api user" ] && { echo "me"; exit 0; }
 n="${2#repos/o/r/issues/}"; n="${n%/comments}"
+[ "$*" = "api repos/o/r --jq .permissions.push" ] && [ -n "${PUSH:-}" ] && { echo "$PUSH"; exit 0; }
 [ "$1" = api ] && [ -f "$COMMENTS/$n.json" ] && { cat "$COMMENTS/$n.json"; exit 0; }
 printf 'gh: Not Found (HTTP 404)\nresult: 9 group(s)\n' >&2; exit 1
 GH
@@ -28,9 +29,9 @@ chmod +x "$STUB/gh"
 export GH_LOG="$W/gh.log" COMMENTS; : > "$GH_LOG"
 
 R="$W/clone"; git_fixture_init "$R" -b main
-mkdir -p "$R/p/skills/all" "$R/p/skills/plan" "$R/p/scripts" "$R/p/tests/a" "$R/p/tests/b" "$R/p/.claude-plugin" "$R/sub"
+mkdir -p "$R/p/skills/all" "$R/p/skills/plan" "$R/p/scripts" "$R/p/tests/a" "$R/p/tests/b" "$R/p/.claude-plugin" "$R/sub" "$R/App.xcodeproj"
 for f in p/skills/all/SKILL.md p/skills/plan/SKILL.md p/scripts/gate.sh p/scripts/route.py p/tests/a/test.sh \
-         p/tests/b/test.sh p/CHANGELOG.md p/README.md README.md p/.claude-plugin/plugin.json marketplace.json; do
+         p/tests/b/test.sh p/CHANGELOG.md p/README.md README.md p/.claude-plugin/plugin.json marketplace.json App.xcodeproj/project.pbxproj; do
   : > "$R/$f"
 done
 git -C "$R" add . || exit 1
@@ -110,6 +111,55 @@ diag 2 "$A" '- `gate.sh`'
 ov 1 2
 assert_grep "an address or a command is no file" 'issue #1: not compared: its Diagnosis names no file that can be compared' "$OUT"
 
+echo "issue-overlap: several files in one text"
+diag 1 "$A" '- `p/scripts/gate.sh`、`p/scripts/route.py`、`p/tests/a/test.sh`'
+for t in 'p/scripts/gate.sh, p/scripts/route.py, p/tests/a/test.sh.' '修改p/scripts/gate.sh與scripts/route.py，另外p/tests/a/test.sh。' \
+         '`p/scripts/gate.sh, p/scripts/route.py`, `tests/a/test.sh`' '`gate.sh/route.py`、`tests/a/test.sh`' \
+         'p/scripts/gate.sh/route.py; tests/a/test.sh' '`p/{scripts/gate.sh, scripts/route.py, tests/a/test.sh}`' \
+         'p/{scripts/gate.sh, scripts/route.py}, tests/a/test.sh'; do
+  diag 2 "$A" "- $t"
+  ov 1 2
+  assert_grep "three files: $t" 'issue #2: files=3 ' "$OUT"
+  assert_eq "…the same three" 3 "$(printf '%s\n' "$OUT" | grep -c '  shared: `p/.*` (#1 #2)')"
+done
+diag 2 "$A" '- `gate.sh/nowhere.py`、`route.py`'
+ov 1 2
+assert_grep "a name of several files that are not all known is said, not invented" \
+  '  not used: `gate.sh/nowhere.py` (reads as several files in one name)' "$OUT"
+assert_grep "…and the others count" 'issue #2: files=1 ' "$OUT"
+diag 1 "$A" '- `App.xcodeproj/project.pbxproj`'
+diag 2 "$A" '- `App.xcodeproj/project.pbxproj`'
+ov 1 2
+assert_grep "a tracked file below a folder with a dot in its name is one file" 'shared: `App.xcodeproj/project.pbxproj` (#1 #2)' "$OUT"
+diag 2 "$A" '- 新增 `.github/workflows/new.yml`'
+ov 1 2
+assert_grep "a hidden folder is a folder" 'no tracked file fits: `.github/workflows/new.yml` (compared as written)' "$OUT"
+
+# spectra-scenario: parallel-orchestration / Two issues add the same file / a new file in three spellings
+echo "issue-overlap: a file that git does not track, written in two ways"
+diag 1 "$A" '- 新增 `p/scripts/new.py`'
+diag 2 "$A" '- 新增 `scripts/new.py`'
+diag 3 "$A" '- 新增 `new.py`、`p/old/gone.sh`'
+ov 1 2 3
+assert_eq "the whole answer" 'issue #1: files=1 class=A_parallel_safe
+  no tracked file fits: `p/scripts/new.py` (compared as written)
+issue #2: files=1 class=A_parallel_safe
+  no tracked file fits: `scripts/new.py` (read as `p/scripts/new.py`)
+issue #3: files=2 class=A_parallel_safe
+  no tracked file fits: `new.py` (read as `p/scripts/new.py`)
+  no tracked file fits: `p/old/gone.sh` (compared as written)
+overlap: #1 #2 #3 -> idd-implement #1 #2 #3 --pr
+  shared: `p/scripts/new.py` (#1 #2 #3)
+result: 1 group(s); 3 of 3 issues compared' "$OUT"
+diag 1 "$A" '- 新增 `p/x/new.py`、`q/x/new.py`'
+diag 2 "$A" '- 新增 `x/new.py`、`new.py`、`ew.py`'
+ov 1 2
+assert_eq "the end of two of them is not guessed" "" "$(groups)"
+assert_grep "…a path stands for itself" 'no tracked file fits: `x/new.py` (compared as written)' "$OUT"
+assert_grep "…a bare name is not used" '  not used: `new.py` (no file of the clone has this name)' "$OUT"
+assert_grep "…nor is half a file name" '  not used: `ew.py` (no file of the clone has this name)' "$OUT"
+
+# spectra-scenario: parallel-orchestration / What a Diagnosis says is not changed / a label, a remark and a sentence
 echo "issue-overlap: only what the issue will change is read"
 diag 2 "$A" '- `gate.sh`'
 for t in '- 影響的使用者流程：`gate.sh`' '- **User flow**: `gate.sh`' '- 不影響：`gate.sh`' '- 不改 `gate.sh`' \
@@ -117,7 +167,31 @@ for t in '- 影響的使用者流程：`gate.sh`' '- **User flow**: `gate.sh`' '
   diag 1 "$A" '- 影響的檔案：`route.py`'$'\n'"$t"
   ov 1 2
   assert_eq "not read: $(printf '%s' "$t" | tr '\n' ' ')" "" "$(groups)"
+  case "$t" in '```'*) continue ;; *流程*|*flow*) why='listed under the user flows' ;; *) why='listed as not changed' ;; esac
+  assert_grep "…and the file is said" "  not used: \`gate.sh\` ($why)" "$OUT"
 done
+# A word like that inside a sentence is no label, and a label holds until the next one (review of #374).
+for t in '- Changes the merge flow in `gate.sh`' '- 不改介面，只改 `gate.sh`' '- 不改介面：`gate.sh`' '- 不改 `gate.sh` 的介面' '- `gate.sh`：不變更介面' \
+         '- 不改 `route.py`，只改 `gate.sh`' '- 不影響：`route.py`'$'\n''- `gate.sh`' '- 影響的檔案（剩下的工作）：`gate.sh`' \
+         '**不影響的檔案**'$'\n\n''- `route.py`'$'\n\n''**影響的檔案**'$'\n\n''- `gate.sh`' \
+         '#### 使用者流程'$'\n''- `route.py`'$'\n''#### 其他'$'\n''- `gate.sh`'; do
+  diag 1 "$A" "$t"
+  ov 1 2
+  assert_grep "read: $(printf '%s' "$t" | tr '\n' ' ')" 'shared: `p/scripts/gate.sh` (#1 #2)' "$OUT"
+done
+for t in '**不影響的檔案**'$'\n\n''- `route.py`'$'\n''- skill：`gate.sh`' '#### 不影響的檔案'$'\n\n''- `gate.sh`' \
+         '不影響的檔案：'$'\n\n''- `gate.sh`' '**影響的使用者流程**'$'\n''- `gate.sh`' '- `gate.sh`：不變' '- `gate.sh`（**不改**）' \
+         '- **`gate.sh`**: unchanged' '- `route.py`、`gate.sh`：不變' '- 不改 `route.py`、`gate.sh`，只改文件' '- ~~`gate.sh`~~' '- 不影響（這次）：`gate.sh`' \
+         '| `gate.sh` | 不變 |' '- 影響的檔案：'$'\n''  - 不改：`gate.sh`'; do
+  diag 1 "$A" '- `p/tests/a/test.sh`'$'\n\n'"$t"
+  ov 1 2
+  assert_eq "not read: $(printf '%s' "$t" | tr '\n' ' ')" "" "$(groups)"
+  assert_grep "…and the file is said" '  not used: `gate.sh` (' "$OUT"
+done
+diag 1 "$A" '- `gate.sh`'$'\n''- 使用者流程：`gate.sh`'
+ov 1 2
+assert_grep "a file that changes counts, also when a flow names it" 'shared: `p/scripts/gate.sh` (#1 #2)' "$OUT"
+assert_eq "…and is not said to be unused" "" "$(printf '%s\n' "$OUT" | grep 'not used' || true)"
 diag 1 "$A" '- 不影響：'$'\n''  - `route.py`'$'\n''- 影響的檔案：'$'\n''  - `gate.sh`'
 ov 1 2
 assert_grep "the next item of the list is read again, with its own items" 'shared: `p/scripts/gate.sh` (#1 #2)' "$OUT"
@@ -217,6 +291,11 @@ for s in idd-all idd-implement; do
   OUT=$(env PATH="$STUB:$PATH" CLAUDE_PLUGIN_ROOT="$PLUGIN" bash "$W/$s.bad" 2>/dev/null); RC=$?
   assert_exit "$s: when nothing could be compared the run goes on" 0 "$RC"
   assert_grep "$s: …and it is said" 'not compared' "$OUT"
+done
+for push in true false ""; do
+  OUT=$(env PATH="$STUB:$PATH" CLAUDE_PLUGIN_ROOT="$PLUGIN" PUSH="$push" bash "$W/idd-all.sh" 2>/dev/null)
+  case "$push" in true) want='→ Push access: yes' ;; *) want='→ Push access: no, or it could not be read' ;; esac
+  assert_eq "idd-all: push access '${push:-unreadable}' is said as one line" "$want" "$(printf '%s\n' "$OUT" | grep '^→ Push')"
 done
 assert_eq "no text sends a batch of idd-all to one cluster pull request with --pr" "" \
   "$(cd "$PLUGIN" && grep -nE 'idd-all( #[A-Za-z0-9]+){2,}( \.\.\.)? --pr' CLAUDE.md references/*.md skills/*/SKILL.md; \

@@ -7,7 +7,7 @@
 ## What Changes
 
 - 新增 `scripts/issue-overlap.py`：讀每張 issue 最新的受信任 Diagnosis，印出指到同一批檔案的組、共用的檔案、沒有比對的 issue 與原因。只讀，不改任何東西。
-- `/idd-all #A #B` 在開始第一張之前問它一次：attended 每組問一題，unattended 只回報。
+- `/idd-all #A #B` 在開始第一張之前問它一次：PR path 有人在場、推得上去時每組問一題，其他情況只回報。只比對已經貼出的 Diagnosis，不替沒診斷過的 issue 先跑診斷。
 - `idd-implement #A #B` 印出同一個比對結果，照使用者給的清單往下。
 - 幾處文件把 `/idd-all #N #M --pr` 寫成一個 cluster PR，改成 `idd-implement`。
 

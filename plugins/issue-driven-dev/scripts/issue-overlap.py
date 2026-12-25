@@ -10,9 +10,10 @@ alone. It does not look at other open pull requests: that stays a matter of the 
 
 What it reads, per issue: the newest Diagnosis by a trusted author (lib/diagnosis.py, the rule of
 latest-diagnosis.py), and in it
-  - `### Impact`: the files. A file is named by a path between backticks, or by a path with a `/` in plain text; `{a,b}`
-    is expanded and a `:line` or `#anchor` after it is dropped. An item of the list whose label speaks of flows, or of
-    what is not affected or not changed, is not read (NOT_FILES below).
+  - `### Impact`: the files. A file is named by a path between backticks, or by a path of ASCII letters with a `/` in
+    plain text; `{a,b}` is expanded and a `:line` or `#anchor` after it is dropped. What the Diagnosis itself says is
+    not changed does not count, and is said: a file struck out, a remark at the file (`x`：不變), and what stands below
+    a label that as a whole says "user flow" or "not changed" (LABELS). A sentence that only has such a word is read.
   - `### Conflict Class`: printed with the issue. A class that is not given, or is none of the five of
     references/parallel-orchestration.md, counts as D_diagnose_first and is marked. Only E_verified_close decides
     anything: such an issue has nothing left to implement and is not compared. The resource a class names is free text
@@ -21,8 +22,10 @@ latest-diagnosis.py), and in it
 When two names are one file. Diagnoses shorten paths, so a name is looked up in the files git tracks in DIR:
   - the tracked file of that path, or the only tracked file whose path ends with `/<name>`: that file.
   - several tracked files end that way (`SKILL.md`): it is not known which one is meant. Not compared, and said.
-  - none does: a path with a `/` and an extension stands for itself (a file the issue will add); any other name with an
-    extension, and a pattern (`skills/*/SKILL.md`), is not compared, and said. A folder is no file.
+  - none does (a file the issue will add, or one that is gone): said. A name that is the end of exactly one longer such
+    name in the batch is that one; else a path with a `/` stands for itself, and a bare name is not compared.
+  - a pattern (`skills/*/SKILL.md`) is not compared, and said. `a.py/b.py` is two files when git tracks both, else it is
+    not compared, and said. A folder is no file.
 Files that nearly every change touches never make a group, a closed list of four, by name in any folder:
 CHANGELOG, README (each also with a language or a text extension), plugin.json, marketplace.json.
 
@@ -32,6 +35,7 @@ Stdout, one line per fact. Text of an issue stands only between backticks, on an
 characters; a line that starts in column 0 is this program's own:
     issue #N: files=K class=CLASS [(not given: …)]
     issue #N: not compared: REASON
+      no tracked file fits: `name` (compared as written | read as `path`)
       not used: `name` (why)
     overlap: #A #B -> idd-implement #A #B --pr
       shared: `path` (#A #B)
@@ -53,14 +57,36 @@ import ghread  # noqa: E402
 CLASSES = ("A_parallel_safe", "B_resource_serialize", "C_shared_module_coord", "D_diagnose_first", "E_verified_close")
 COMMON = re.compile(r"(?i)(?:(?:CHANGELOG|README)(?:[._-][A-Za-z]{2}(?:[_-][A-Za-z]{2,4})?)?(?:\.(?:md|markdown|txt|rst))?"
                     r"|plugin\.json|marketplace\.json)")
-NOT_FILES = re.compile(r"(?i)流程|不影響|不受影響|不改|不動|不變|\bflows?\b|\bunchanged\b|\bunaffected\b"
-                       r"|\bnot (?:affected|changed|touched)\b")
+SAID = ("listed as not changed", "listed under the user flows", "struck out")    # the Diagnosis itself says so
+# What a label or a remark says. Each is matched as a whole, never as a word of a sentence.
+UNCHANGED = (r"(?:完全|都|皆|均)?(?:不受?影響|不(?:會|用|必|需要?)?(?:修改|改動|改|動|變|碰)|未(?:修改|改動|改|動))到?"
+             r"|unchanged|unaffected|not (?:affected|changed|touched|modified)|(?:do(?:es)? not|don't) (?:change|touch|modify)")
+NOTE = r"(?:\s*[(（][^()（）]*[)）])?"      # one remark in parentheses
+LABELS = [(re.compile(r"(?i)(?:" + words + r")" + NOTE), why) for words, why in (
+    (r"(?:" + UNCHANGED + r")(?:的?(?:檔案|東西|部分|範圍|項目|地方))?|(?:unchanged|unaffected|untouched) files?"
+     r"|files? (?:unchanged|unaffected|untouched|not (?:affected|changed|touched|modified))", SAID[0]),
+    (r"(?:受?影響)?的?\s*(?:使用者|user|工作)?\s*流程(?:的?(?:影響|衝擊))?|影響的?\s*(?:user )?flows?"
+     r"|(?:affected )?(?:user )?(?:work)?flows?(?: (?:affected|impact))?", SAID[1]),
+    (r"(?:(?:受?影響|要改|修改|改動|新增|刪除|更新)(?:到?的)?)?\s*檔案|(?:要改|修改|改動|新增|刪除|更新|影響)的?(?:部分|範圍)?"
+     r"|(?:(?:affected|changed|modified|new|added|deleted) )?files?(?: (?:affected|changed|modified|touched|added|deleted))?"
+     r"|changed|modified|added|deleted", ""))]
+ITEM = re.compile(r"(?:[-*+]|[0-9]{1,9}[.)]) +(?:\[[ xX]\] +)?")
+STRUCK = re.compile(r"~~(?=\S)(.+?)~~")
+NEW = "no tracked file fits"
 FENCE = re.compile(r"^ {0,3}(`{3,}(?=[^`]*$)|~{3,})(.*)$")
-URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^\s`)>]+")
+URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]{0,30}://[^\s`)>]+")
 SPAN = re.compile(r"`([^`]+)`")
-PLAIN = re.compile(r"(?<![\w./{},*-])[A-Za-z0-9_.{},*-]+(?:/[A-Za-z0-9_.{},*-]+)+")
+PART = r"(?:[A-Za-z0-9_.*-]|\{[A-Za-z0-9_.*/,-]+\})+"      # one folder or file of a path in plain text
+PLAIN = re.compile(r"(?<![A-Za-z0-9_./{}*-])" + PART + r"(?:/" + PART + r")+")
+NAME = r"(?:`[^`]+`|" + PLAIN.pattern + r")"
+NAMES = NAME + NOTE + r"(?:\s*(?:[、,，]|和|與|及|and\b)\s*" + NAME + NOTE + r"){0,40}"
+# A remark at the file itself: `x`：不變 · `x`（不改） · 不改 `x`，. Not 不改 `x` 的介面: that one is changed.
+REMARK = re.compile(r"(?i)" + NAMES + r"\s*(?:[:：|]|[-–—]+)?\s*(?:" + UNCHANGED + r")(?=\s*(?:[、,，;；。.|]|$))"
+                    r"|" + NAME + r"\s*[(（]\s*(?:" + UNCHANGED + r")\s*[)）]"
+                    r"|(?:" + UNCHANGED + r")\s*" + NAMES + r"(?=\s*(?:[,，;；。.|]|$))")
 BRACES = re.compile(r"\{([^{}]*,[^{}]*)\}")
 EXTENSION = re.compile(r"\.[A-Za-z][A-Za-z0-9]{0,9}$")
+FILE_PART = re.compile(r"[\w@+~-]\.[A-Za-z][A-Za-z0-9]{0,9}$")     # `.github` is a folder, `a.py` is not
 MAX_NAMES = 64      # what one `{a,b}` name may expand to; a longer one is not compared
 
 
@@ -120,21 +146,62 @@ def expand(name):
             return None
 
 
-def names_in(lines):
-    """Every text of the Impact section that may name a file, in order, once."""
-    out, skip = [], False
-    for line in lines:
-        if line[:1].strip():        # a line that is not indented: its label holds for the indented lines below it
-            skip = bool(NOT_FILES.search(re.split(r"[:：`]", line, maxsplit=1)[0]))
-        if skip:
-            continue
-        line = URL.sub(" ", line)
-        for text in SPAN.findall(line) + PLAIN.findall(SPAN.sub(" ", line)):
-            text = re.split(r"[:#]", text.strip(), maxsplit=1)[0]
-            text = re.sub(r"^(?:\.{1,2}/)+", "", text)
-            if text and not re.search(r"\s", text) and ("/" in text or "." in text) and text not in out:
-                out.append(text)
+def label_of(line):
+    """(the short text a line begins with, as far as a colon, the edge of a table cell or its end; what follows it),
+    without the marker of a list and without emphasis; ("", line) when it begins with no such text."""
+    m = re.match(r"([^:：|`]{1,40}?)\s*(?:[:：|](.*))?$", re.sub(r"\*+|__", "", line).strip(" \t|"))
+    return (m.group(1).strip(), (m.group(2) or "").strip()) if m else ("", line)
+
+
+def says(label):
+    """Why the files under this label are not read, "" when it announces files that change, None for any other text."""
+    return next((why for words, why in LABELS if words.fullmatch(label)), None)
+
+
+def names_of(line):
+    """The texts of one line that may name a file."""
+    line = re.sub(r"\{[^{}`]*,[^{}`]*\}", lambda m: re.sub(r"\s+", "", m.group()), line)
+    out = []
+    for text in SPAN.findall(line) + PLAIN.findall(SPAN.sub(" ", line)):
+        several = [t.strip() for t in re.split(r"[,，、;](?![^{}]*\})", text)]
+        for one in several if not any(re.search(r"\s", t) for t in several) else ():
+            one = re.sub(r"^(?:\.{1,2}/)+", "", re.split(r"[:#]", one, maxsplit=1)[0]).rstrip(".,")
+            if one and ("/" in one or "." in one):
+                out.append(one)
     return out
+
+
+def names_in(lines):
+    """[(text that may name a file, "" or why the Diagnosis itself says that it is not changed)], in order, once.
+
+    A label holds as Markdown has it: one in an item of a list for the lines indented below that item, one on a line of
+    its own (a heading, bold text, text that ends in a colon) for everything up to the next such label or heading."""
+    out, why, hold = [], "", None     # hold: the indent of the item whose label holds; -1 a label on a line of its own
+    for line in lines:
+        line = URL.sub(" ", line.expandtabs(4)).rstrip()
+        if not line:
+            continue
+        out += [(text, SAID[2]) for struck in STRUCK.findall(line) for text in names_of(struck)]
+        indent, text = len(line) - len(line.lstrip()), STRUCK.sub(" ", line).strip()
+        heading, item, row = re.match(r"#{4,6} ", text), ITEM.match(text), text.startswith("|")
+        label, rest = label_of(text[item.end():] if item else text.lstrip("# ") if heading else text)
+        told = says(label)
+        alone = not item and not row and not rest and label
+        here = why if hold is not None and (hold == -1 or indent > hold) else ""
+        if row or item and here and told:       # a row speaks for itself; an item below a held label stays below it
+            here = here or told or ""
+        elif told is not None or heading or (indent == 0 and not item and (
+                re.match(r".{1,60}[:：]|(\*\*|__).+\1$", text) if alone else label and rest)):
+            here = told or ""
+            hold = -1 if heading or alone else indent
+            why = here
+        elif not here:
+            why, hold = "", None
+        text = re.sub(r"(?<![/*])\*\*(?![/*])", "", text)     # emphasis, not `p/**/x`
+        for remark in ([] if here else REMARK.finditer(text)):
+            out += [(name, SAID[0]) for name in names_of(remark.group())]
+        out += [(name, here) for name in names_of(text if here else REMARK.sub(" ", text))]
+    return list(dict.fromkeys(out))
 
 
 class Tree:
@@ -149,7 +216,8 @@ class Tree:
             self.by_name.setdefault(p.rsplit("/", 1)[-1], []).append(p)
 
     def resolve(self, name):
-        """(path, ""), or (None, why it is not compared), or (None, None) when the text names no file."""
+        """(path, ""), or (None, why it is not compared), or (None, None) when the text names no file. NEW as the reason:
+        it reads as a file, and no tracked file fits."""
         if "*" in name or "?" in name:
             return None, "a pattern"
         if "/" in name and name in self.paths:
@@ -159,51 +227,84 @@ class Tree:
             return fits[0], ""
         if fits:
             return None, f"{len(fits)} files of the clone fit"
-        if not EXTENSION.search(name) or not re.fullmatch(r"[\w./+@~-]+", name):
-            return None, None
-        return (name, "") if "/" in name else (None, "no file of the clone has this name")
+        return None, NEW if EXTENSION.search(name) and re.fullmatch(r"[\w./+@~-]+", name) else None
+
+    def several(self, name):
+        """`a.py/b.py`, two files in one name: the tracked files it means, or None when it does not read as that."""
+        parts = [""]
+        for part in name.split("/"):
+            parts[-1] += part
+            parts += [""] if FILE_PART.search(part) else []
+            parts[-1] += "/" if parts[-1] else ""
+        if len(parts) < 3 or parts.pop() or self.resolve(name)[1] != NEW:
+            return None
+        out, folder = [], ""
+        for part in parts:
+            path = self.resolve(folder + part)[0] or self.resolve(part)[0]
+            folder = (path or part).rpartition("/")[0] + "/"
+            out.append(path)
+        return out
 
 
 def files_of(lines, tree):
-    """(the files an Impact section names, [(name, why it is not compared)], whether it names a file of COMMON)."""
-    files, unused, common = [], [], False
-    for text in names_in(lines):
+    """(the tracked files an Impact section names, the files it names that git does not track, [(name, why it is not
+    compared)], whether it names a file of COMMON)."""
+    files, new, unused, common = [], [], [], False
+    for text, said in sorted(names_in(lines), key=lambda found: bool(found[1])):    # what does count comes first
         names = expand(text)
         if names is None:
-            unused.append((text, "too many names in one"))
+            unused.append((text, said or "too many names in one"))
             continue
         for name in names:
             if COMMON.fullmatch(name.rsplit("/", 1)[-1]):
-                common = True
+                common = common or not said
                 continue
-            path, why = tree.resolve(name)
-            if path and path not in files:
-                files.append(path)
-            elif why:
-                unused.append((name, why))
-    return files, unused, common
+            parts = tree.several(name)
+            if parts and None in parts:
+                unused.append((name, said or "reads as several files in one name"))
+                continue
+            for path, why in [(p, "") for p in parts] if parts else [tree.resolve(name)]:
+                if said:
+                    if (path or why) and path not in files and name not in new:
+                        unused.append((name, said))
+                elif path:
+                    files.append(path)
+                elif why == NEW:
+                    new.append(name)
+                elif why:
+                    unused.append((name, why))
+    return list(dict.fromkeys(files)), list(dict.fromkeys(new)), list(dict.fromkeys(unused)), common
+
+
+def meant(names):
+    """{name: path} for the names of a batch that no tracked file fits: a name that is the end of exactly one longer
+    one is that one. A name without a folder that is the end of none, or of several, is no path: None."""
+    longest = [n for n in names if not any(other.endswith("/" + n) for other in names)]
+    out = {}
+    for n in names:
+        fits = [other for other in longest if other.endswith("/" + n)]
+        out[n] = fits[0] if len(fits) == 1 else n if "/" in n else None
+    return out
 
 
 def read_issue(repo, n, tree):
-    """(files, names not used, class, note on the class, None), or the same with the reason the issue is not compared."""
+    """(class, note on the class, what files_of returns, None), or with the reason the issue is not compared."""
+    nothing = [], [], [], False
     try:
         comments = ghread.gh_paginated(f"repos/{repo}/issues/{n}/comments",
                                        "[.[] | {body, author_association, login: .user.login}]", f"the comments of #{n}")
     except ghread.Stop as exc:
-        return [], [], "", "", shown(exc)
+        return "", "", nothing, shown(exc)
     body, ignored = diagnosis.latest(comments, ghread.operator_login)
     if not body:
-        return [], [], "", "", "no Diagnosis by a trusted author" + (f" ({ignored} by others not read)" if ignored else "")
+        return "", "", nothing, "no Diagnosis by a trusted author" + (f" ({ignored} by others not read)" if ignored else "")
     key, note = conflict_class(body)
     if key == "E_verified_close":
-        return [], [], key, note, "class E_verified_close: nothing left to implement"
+        return key, note, nothing, "class E_verified_close: nothing left to implement"
     impact = section(body, "Impact")
     if impact is None:
-        return [], [], key, note, "its Diagnosis has no ### Impact section"
-    files, unused, common = files_of(impact, tree)
-    why = None if files else ("its Diagnosis names only files that nearly every change touches" if common and not unused
-                              else "its Diagnosis names no file that can be compared")
-    return files, unused, key, note, why
+        return key, note, nothing, "its Diagnosis has no ### Impact section"
+    return key, note, files_of(impact, tree), None
 
 
 def groups_of(files):
@@ -245,14 +346,25 @@ def main(argv):
     except ghread.Stop as exc:
         print(f"issue-overlap: nothing was compared: {shown(exc)}", file=sys.stderr)
         return 1
+    read = {n: read_issue(a.repo, n, tree) for n in issues}
+    path_of = meant(list(dict.fromkeys(name for _, _, found, _ in read.values() for name in found[1])))
     files = {}
-    for n in issues:
-        found, unused, key, note, why = read_issue(a.repo, n, tree)
-        if why:
-            print(f"issue #{n}: not compared: {why}")
+    for n, (key, note, (tracked, new, unused, common), why) in read.items():
+        paths = list(dict.fromkeys(tracked + [path_of[name] for name in new if path_of[name]]))
+        if paths:
+            files[n] = paths
+            print(f"issue #{n}: files={len(paths)} class={key}{note}")
         else:
-            files[n] = found
-            print(f"issue #{n}: files={len(found)} class={key}{note}")
+            why = why or ("its Diagnosis names only files that nearly every change touches"
+                          if common and not new and all(reason in SAID for _, reason in unused)
+                          else "its Diagnosis names no file that can be compared")
+            print(f"issue #{n}: not compared: {why}")
+        for name in new:
+            if path_of[name]:
+                read_as = f"read as `{shown(path_of[name])}`" if path_of[name] != name else "compared as written"
+                print(f"  {NEW}: `{shown(name)}` ({read_as})")
+            else:
+                print(f"  not used: `{shown(name)}` (no file of the clone has this name)")
         for name, reason in unused:
             print(f"  not used: `{shown(name)}` ({reason})")
     groups = groups_of(files)

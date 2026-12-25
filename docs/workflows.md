@@ -130,7 +130,7 @@ idd-issue → idd-all #N
 - **Use case**：積壓清倉（本 repo 2026-07 focused drain 即此 path 實例）
 - **Touchpoints**：2 + 決策檢查點（decision-heavy issue 停在 diagnosed 等拍板）
 - **Risk**：middle — unattended 段沿用 P-auto 系列 risk；排序保證同資源不交錯
-- **同一批檔案**：開始前比對各 issue 的 Diagnosis，重疊的組建議改走 P-cluster-pr（#374）；attended 由使用者選，unattended 只回報
+- **同一批檔案**：開始前比對各 issue 已經貼出的 Diagnosis（沒診斷過的不比對），重疊的組建議改走 P-cluster-pr（#374）；PR path 有人在場時由使用者選，其他情況只回報
 
 #### P-cluster-pr — N issues 共 1 PR
 
@@ -159,7 +159,7 @@ idd-all-chain #N
 
 - **Use case**:預期 root issue 會 ripple 出 sister bugs / follow-up findings,想單 PR 解決整個 ripple
 - **Mode**:Hybrid(Phase 0.4 detect no-diagnosis 會 AskUserQuestion)
-- **觸發點數**:2(+ per-issue close after merge)
+- **觸發點數**:1(+ per-issue close after merge)
 - **Assumptions**:root 已 diagnose;spawn 依靠 sub-skill manifest 自動偵測
 - **Risks**:**高** — root diagnose 錯 → N spawn 全錯;chain cap depth=3 / max-issues=10 hard cap
 
