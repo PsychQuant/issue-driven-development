@@ -266,7 +266,9 @@ S1=$(grep -n '^DA_FOCUS_SUFFIX=' "$VERIFY" | tail -1 | cut -d: -f1)
 sed -n "${S0},$((S1 + 1))p" "$VERIFY" | grep -v '^DA_FOCUS_SUFFIX=' > "$W2/specctx.sh"
 # A stand-in head makes the per-run fence token known (SPEC_DATA_414141414141414141414141), so the test can
 # put the token into the data and check that it is neutralised. A stand-in gh serves the comments.
-mkdir -p "$W2/vbin"; cp "$W2/base/"* "$W2/vbin/" 2>/dev/null; rm -f "$W2/vbin/gh"
+# Links, not copies: a relocatable Python (python-build-standalone, uv) looks for its library beside the executable, so a
+# copy of it does not start (#963).
+mkdir -p "$W2/vbin"; for tool in python3 git jq; do ln -s "$(command -v "$tool")" "$W2/vbin/$tool"; done
 printf '#!/bin/sh\nprintf AAAAAAAAAAAA\n' > "$W2/vbin/head"
 printf '#!/bin/sh\ncase "$1" in api) cat "$FAKE_COMMENTS" ;; *) exit 1 ;; esac\n' > "$W2/vbin/gh"
 chmod +x "$W2/vbin/head" "$W2/vbin/gh"
