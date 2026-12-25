@@ -63,7 +63,7 @@ names = {"issue view": gh_rest.ISSUE_FIELDS, "issue list": gh_rest.ISSUE_FIELDS,
          "pr list": gh_rest.PR_FIELDS, "repo view": gh_rest.REPO_FIELDS}
 forms, fields = set(), set()
 for skill in ("idd-issue", "idd-diagnose", "idd-plan", "idd-implement", "idd-verify", "idd-update", "idd-clarify", "idd-list",
-              "idd-close"):
+              "idd-close", "idd-config"):
     for line in code(read(f"skills/{skill}/SKILL.md")):
         for m in PORCELAIN.finditer(line):
             if m.group(0) not in mapped:

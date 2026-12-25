@@ -128,5 +128,5 @@ fi
 printf '%s' "$rows" | sort | awk -F'\t' '{printf "  %-58s %-38s %s\n", $1, $2, $3}'
 echo ""
 printf '%s' "$rows" | awk -F'\t' '{c[$3]++} END {printf "total: %d  (current: %d, legacy: %d)\n", NR, c["current"], c["legacy"]}'
-echo "(legacy rows are migratable — see scripts/migrate-idd-config.sh, #303)"
+echo "(legacy rows are migratable — see scripts/migrate-idd-config.sh, #303 — except a file git tracks, which stays, #960)"
 exit 0

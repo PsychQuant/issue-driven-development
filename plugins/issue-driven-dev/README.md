@@ -43,8 +43,8 @@ this:
   sub-skills still ask their questions.
 - **Verify is Claude-only** and the report says that the Codex leg did not run.
 - **Refused, with the reason:** `/idd-all` without an issue, `--in-chain`, `idd-find`, `idd-ask`, `idd-report` and
-  `idd-discuss`. `idd-close` stops when nobody attends the session. `idd-list` works. `idd-comment`, `idd-edit`,
-  `idd-config` and `idd-reorganize` are not ported.
+  `idd-discuss`. `idd-close` stops when nobody attends the session. `idd-list` and `idd-config` work. `idd-comment`,
+  `idd-edit` and `idd-reorganize` are not ported.
 - **The spec stage needs the `spectra` or `spxa` command**, which a Linux container does not have by itself: in a
   repository you can write to, an attended run offers to install `spxa` when npm can, and an unattended run stops
   there after the diagnosis. See the reference.

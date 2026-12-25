@@ -7,8 +7,11 @@
 # Usage:
 #   find-idd-config.sh path [--cwd DIR]
 #       the JSON configuration file in effect (settings such as pr_policy, candidates, auto_tag are read from it)
-#   find-idd-config.sh repo [--configured] [--cwd DIR]
+#   find-idd-config.sh repo [--configured] [--source] [--cwd DIR]
 #       OWNER/REPO: the first github_repo, else the `origin` remote. --configured: without the origin.
+#       In a cloud session an origin at its git proxy (127.0.0.1 or localhost, .../OWNER/REPO) is a repository of
+#       github.com, as for origin-repo.py (#960).
+#       --source: in place of OWNER/REPO, print where it comes from: the path of the configuration file, or `origin` (#960).
 #
 # Where it looks. DIR defaults to the working directory; its real path counts (a symbolic link does not lead the walk
 # elsewhere). In one directory: .claude/.idd/local.json, .claude/issue-driven-dev.local.json, then the front matter of
@@ -30,7 +33,7 @@
 set -uo pipefail
 
 SCRIPT_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib"
-usage() { echo "usage: find-idd-config.sh path [--cwd DIR] | repo [--configured] [--cwd DIR]${1:+ ($1)}" >&2; exit 2; }
+usage() { echo "usage: find-idd-config.sh path [--cwd DIR] | repo [--configured] [--source] [--cwd DIR]${1:+ ($1)}" >&2; exit 2; }
 
 stop() { echo "✗ find-idd-config: $1. Nothing was decided." >&2; exit 3; }
 
@@ -60,13 +63,14 @@ holds_one() { # dir -> 0 when a configuration file of any of the three names is 
 }
 
 WHAT="${1:-}"; [ $# -eq 0 ] || shift
-CONFIGURED=""
+CONFIGURED=""; SOURCE=""
 case "$WHAT" in path|repo) ;; *) usage ;; esac
 while [ $# -gt 0 ]; do
   case "$1" in
     --cwd) [ $# -ge 2 ] && [ -n "$2" ] || usage "--cwd needs a directory"
            cd -- "$2" 2>/dev/null || usage "cannot enter $2"; shift 2 ;;
     --configured) [ "$WHAT" = repo ] || usage "--configured belongs to repo"; CONFIGURED=1; shift ;;
+    --source) [ "$WHAT" = repo ] || usage "--source belongs to repo"; SOURCE=1; shift ;;
     *) usage "unknown argument" ;;
   esac
 done
@@ -105,7 +109,7 @@ import os, sys
 sys.path.insert(0, sys.argv[2])
 try:
     import gh_rest
-    got = gh_rest.parse_repo_url(sys.argv[1])   # None: a local path, a URL with more path parts
+    got = gh_rest.parse_origin_url(sys.argv[1])   # None: a local path, a URL with more path parts
     if not got:
         sys.exit(4)
     host, name, over_ssh = got
@@ -165,21 +169,21 @@ repo_top() { # dir -> sets TOP to the top of the git repository dir is in, "" wh
   done
 }
 
-config_repo() { # dir -> sets CFG_SEEN=1 when dir holds an IDD configuration file; sets CFG_REPO when one names it
+config_repo() { # dir -> sets CFG_SEEN=1 when dir holds an IDD configuration file; sets CFG_REPO and CFG_FROM (the file) when one names it
   # Path precedence: new (.idd/local.json) > legacy json > legacy md frontmatter
   local cfg
   for cfg in "$1/.claude/.idd/local.json" "$1/.claude/issue-driven-dev.local.json"; do
     if present "$cfg"; then
       CFG_SEEN=1
       field "$cfg" github_repo
-      if [ -n "$FIELD" ]; then CFG_REPO="$FIELD"; return 0; fi
+      if [ -n "$FIELD" ]; then CFG_REPO="$FIELD"; CFG_FROM="$cfg"; return 0; fi
     fi
   done
   cfg="$1/.claude/issue-driven-dev.local.md"
   if present "$cfg"; then
     CFG_SEEN=1
     md_repo "$cfg"
-    if [ -n "$FIELD" ]; then CFG_REPO="$FIELD"; return 0; fi
+    if [ -n "$FIELD" ]; then CFG_REPO="$FIELD"; CFG_FROM="$cfg"; return 0; fi
   fi
   return 1
 }
@@ -213,7 +217,7 @@ try() { # dir -> 0 when this directory answers the question (CFG_REPO, or CFG_PA
   fi
   return 1
 }
-answer() { if [ "$WHAT" = repo ]; then printf '%s\n' "$CFG_REPO"; else printf '%s\n' "$CFG_PATH"; fi; exit 0; }
+answer() { if [ -n "$SOURCE" ]; then printf '%s\n' "$CFG_FROM"; elif [ "$WHAT" = repo ]; then printf '%s\n' "$CFG_REPO"; else printf '%s\n' "$CFG_PATH"; fi; exit 0; }
 same_repository() { # dir dir: both lie in a git repository and both origins name one repository
   local a
   repo_top "$2"; [ -n "$TOP" ] || return 1
@@ -228,7 +232,7 @@ in_superproject() { # top dir: top is a submodule and dir lies in its superproje
   [ "$REAL" = "$TOP" ]
 }
 
-CFG_SEEN=""; CFG_REPO=""; CFG_PATH=""; FIELD=""
+CFG_SEEN=""; CFG_REPO=""; CFG_FROM=origin; CFG_PATH=""; FIELD=""
 REAL=""; TOP=""; ORIGIN=""; SUP=""
 real_dir .; here="$REAL"
 home="${HOME:-/}"; [ ! -d "$home" ] || { real_dir "$home"; home="$REAL"; }
