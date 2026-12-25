@@ -486,7 +486,7 @@ TaskCreate(name="publish_and_close", description="經 gh-egress.sh comment 派�
 TaskCreate(name="auto_update_body", description="跑 /idd-update #NNN 把 issue body 的 Current Status phase 改 closed（Step 6，常被漏）")
 TaskCreate(name="doc_sync_sweep", description="Step 6.3 (v2.92+, #220): git ls-files case-insensitive 枚舉 README*/CLAUDE.md（含 localized 變體）→ per-file staleness 語意判定（以本 issue diff+summary 為據）→ 更新 commit 或 surface 到 closing summary「### Doc-sync 檢查」段；結果必留痕（N files checked 一行）")
 TaskCreate(name="distribution_sync_chain_detection", description="Step 6.5 (v2.56.0+, #45): infer_distribution_type detection per references/distribution-detection.md; if hit → AskUserQuestion 3-option (chain to plugin-update/mcp-deploy/cli-deploy / skip — manual later / not applicable); patch closing comment with ### Distribution Sync section. Silent skip for non-distribution repos. IDD_DISTRIBUTION_SYNC_PROMPT=false env var bypasses prompt entirely (still 1-line audit).")
-TaskCreate(name="worktree_gc", description="Step 6.7 (v2.75.0+, #167): best-effort worktree GC — bash ${CLAUDE_PLUGIN_ROOT}/scripts/idd-worktree.sh cleanup <N>; absent helper or dirty-refuse (exit 5) → one-line warning; worktree with submodules (exit 7) or with attachments git does not track (exit 8, #420) is left in place, the helper says so + close still completes; never blocks close")
+TaskCreate(name="worktree_gc", description="Step 6.7 (v2.75.0+, #167): best-effort worktree GC — bash ${CLAUDE_PLUGIN_ROOT}/scripts/idd-worktree.sh cleanup <N>; absent helper or dirty-refuse (exit 5) → one-line warning; worktree with submodules or another git repository in it (exit 7), or with attachments git does not track (exit 8, #420), is left in place, the helper says so + close still completes; the issue's standalone clone goes first (idd-clone.py cleanup <N>, #836); never blocks close")
 TaskCreate(name="release_tree_lock", description="Step 6.8 (v2.85.0+, #183): best-effort release of the shared working-tree lock from idd-implement Step 0.4 — bash ${CLAUDE_PLUGIN_ROOT}/scripts/idd-tree-lock.sh release --repo <cwd> --session-of <PPID>; holder-scoped + idempotent; show released / already-free / different-holder outcomes and warn on absent helper or removal failure; stale lock otherwise auto-reclaimed by next acquire via PID liveness. Never blocks close")
 TaskCreate(name="report_result", description="輸出關閉後的 issue URL 與 commits chain")
 ```
@@ -1961,7 +1961,21 @@ Issue 關閉後,**best-effort** 回收這個 issue 的並行 worktree(`.claude/w
 
 **核心紀律:GC 永不阻擋 close**。worktree 回收是清理動作,不是 lifecycle gate。Step 6(phase=closed)跑完、issue 已關之後才跑;不論成敗,close 都已完成。
 
-呼叫 helper(對 repo root 跑,不是對 worktree 內部):
+這張 issue 的獨立 clone（`.claude/worktrees/clone-<N>/`，或 `create --dir` 指定的位置，#836、#880）先清，同樣 best-effort。它可以在 `idd-<N>` 那個 worktree 裡，還在的話下面的 worktree 會留著，以 7 結束（#880）：
+
+```bash
+NUMBER='<N>'; CWD='<CWD>'   # this close's issue and the folder it runs in (#414)
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" dir="$CWD" || exit 1
+CLONE_HELPER="${CLAUDE_PLUGIN_ROOT}/scripts/idd-clone.py"
+if [ -f "$CLONE_HELPER" ]; then
+  python3 "$CLONE_HELPER" cleanup "$NUMBER" --repo-root "$CWD" \
+    || echo "→ clone GC: exit $? — clone-$NUMBER 沒有刪（原因在上面）。close 已完成。" >&2
+fi
+```
+
+helper 只在 clone 裡的東西都在 origin 上、而且沒有人在裡面工作時才刪（這次 close 自己跑在那個 clone 裡也算有人），條件見 [`worktree-isolation.md`](../../references/worktree-isolation.md) § 清掉 clone。回報照它印的那一行（`removed`／`kept`／`absent`）講；`kept` 不是失敗，也不說成「已清理」。
+
+接著清 worktree。呼叫 helper(對 repo root 跑,不是對 worktree 內部):
 
 ```bash
 # 此時 issue 已 closed(Step 4)。worktree GC 是 post-close cleanup,不影響 close 結果。
@@ -1981,7 +1995,7 @@ else
     # Exit 5 = refuse-dirty:worktree 有 uncommitted changes,helper 拒絕刪,worktree 原封不動。
     echo "⚠️  worktree GC refused: .claude/worktrees/idd-$NUMBER/ 有未提交變更,已保留。手動處理:commit/stash 後 idd-worktree.sh cleanup $NUMBER,或 idd-worktree.sh cleanup $NUMBER --force 強制刪除。" >&2
   elif [ "$WT_RC" -eq 7 ]; then
-    :   # Exit 7 = worktree 裡有 submodule,helper 不自己刪,已在 stderr 印一行路徑與清除指令(#461)。不是失敗,原樣留在輸出裡。
+    :   # Exit 7 = worktree 裡有 submodule(#461),或另一個有自己東西的 git repository,例如上面沒有刪掉的 clone(#880)。helper 不自己刪,已在 stderr 寫出路徑與清除指令。不是失敗,原樣留在輸出裡。
   elif [ "$WT_RC" -eq 8 ]; then
     :   # Exit 8 = worktree 裡有 git 沒有追蹤的附件,可能是唯一一份(#420)。helper 沒有刪,已在 stderr 列出檔案。不是失敗,原樣留在輸出裡。
   elif [ "$WT_RC" -ne 0 ]; then
@@ -1997,27 +2011,13 @@ else
 fi
 ```
 
-這張 issue 的獨立 clone（`.claude/worktrees/clone-<N>/`，#836）接著清，同樣 best-effort：
-
-```bash
-NUMBER='<N>'; CWD='<CWD>'   # this close's issue and the folder it runs in (#414)
-python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" dir="$CWD" || exit 1
-CLONE_HELPER="${CLAUDE_PLUGIN_ROOT}/scripts/idd-clone.py"
-if [ -f "$CLONE_HELPER" ]; then
-  python3 "$CLONE_HELPER" cleanup "$NUMBER" --repo-root "$CWD" \
-    || echo "→ clone GC: exit $? — clone-$NUMBER 沒有刪（原因在上面）。close 已完成。" >&2
-fi
-```
-
-helper 只在 clone 裡的東西都在 origin 上、而且沒有人在裡面工作時才刪（這次 close 自己跑在那個 clone 裡也算有人），條件見 [`worktree-isolation.md`](../../references/worktree-isolation.md) § 清掉 clone。回報照它印的那一行（`removed`／`kept`／`absent`）講；`kept` 不是失敗，也不說成「已清理」。
-
 | 結果 | exit code | 行為 |
 |------|-----------|------|
 | Helper 缺席(older plugin) | — | 🟡 一行 warning(建議手動 cleanup),close 已完成 |
 | Worktree 移除成功 | `0`,無輸出 | ✅ 靜默 |
 | 沒有 `idd-<N>` worktree 可清(no-op) | `0`,stderr 一行 `note:` | ℹ️ **可見的 skip**(#323):helper 印 `note: no worktree registered at …`;若有其他機制建的 `idd-<N>-<slug>` worktree,一併列出並保留。close 已完成;回報時照 note 講,不說「已清理」 |
 | Dirty-refuse(未提交變更,無 `--force`) | `5` | 🟡 一行 warning(保留 worktree + 提示 commit/stash 或 `--force`),close 已完成 |
-| 裡面有 submodule(無 `--force`,#461) | `7`,stderr 一行 `note:` | ℹ️ worktree 留著,不是失敗;回報時照 note 講路徑與清除指令,close 已完成 |
+| 裡面有 submodule(#461)或另一個有自己東西的 git repository,例如 `idd-clone.py create --dir` 放進去的 clone(#880),無 `--force` | `7`,stderr 以 `note:` 開頭 | ℹ️ worktree 留著,不是失敗;回報時照 note 講路徑與清除指令,close 已完成 |
 | 裡面有 git 沒有追蹤的附件(無 `--force`,#420) | `8`,stderr 列出檔案 | ℹ️ worktree 留著,不是失敗。那可能是只存本機的附件的唯一一份:回報時列出檔案,請使用者先複製到主工作目錄再刪;不替使用者加 `--force` |
 | 其他錯誤(generic / not-git / usage) | `1`/`2`/`3`/`4` | 🟡 一行 warning,close 已完成 |
 

@@ -185,6 +185,32 @@ assert_exit "list with no clone: exit 0" 0 "$RC"
 assert_eq "list with no clone prints nothing" "" "$OUT"
 run list; assert_exit "list without --repo-root: exit 2" 2 "$RC"
 
+# --- a clone at a given place (#880) ------------------------------------------------
+# spectra-scenario: concurrent-session-tree-lock / A session that may write only in its worktree / what finds a clone at a given place
+at_place() { new_main; rm -rf "$D"; D="$(python3 "$SCRIPT" create 7 --repo-root "$M" --dir "$WORK/place$SEQ/c" 2>/dev/null | tail -1)"; }
+at_place; assert_true "fixture: the clone is where it was put" "[ -d '$D/.git' ] && [ ! -e '$M/.claude/worktrees/clone-7' ]"
+run list --repo-root "$M"; assert_eq "list names it" "#7 $D" "$(printf '%s\n' "$OUT" | cut -f1,2 | tr '\t' ' ')"
+run list --repo-root "$D"; assert_eq "…also from inside it" "#7" "$(printf '%s\n' "$OUT" | cut -f1)"
+echo wip > "$D/new.txt"; clean; kept "given place, an untracked file" "1 untracked file"; rm "$D/new.txt"
+run cleanup 7 --repo-root "$D"; kept "given place, called from inside" "this run works in it"
+clean; assert_eq "given place, everything on origin: removed" "0 removed $D" "$RC $OUT"
+assert_true "…it is gone, and nothing is left next to it" "[ ! -e '$D' ] && [ -z \"\$(ls -A '$WORK/place$SEQ')\" ]"
+assert_eq "…and so is its record" "" "$(git config --file "$M/.git/idd-clone-places" --get clone.7.dir)"
+clean; assert_eq "…a second cleanup finds nothing" "0 absent $M/.claude/worktrees/clone-7" "$RC $OUT"
+at_place; mv "$D" "$D.away"; clean; assert_eq "its folder is not there now: absent" "0 absent $M/.claude/worktrees/clone-7" "$RC $OUT"
+assert_grep "…it says where it was put" "put the clone of #7 at $D, and it is not there now" "$ERR"
+assert_eq "…and the place stays recorded" "$D" "$(git config --file "$M/.git/idd-clone-places" --get clone.7.dir)"
+( cd "$M" && git clone -q "$O" .claude/worktrees/clone-7 2>/dev/null ) && printf '{"issue": 7, "root": "%s"}' "$M" > "$M/.claude/worktrees/clone-7/.git/idd-clone-mark"
+clean; assert_eq "…a clone at the usual place is removed" "0 removed $M/.claude/worktrees/clone-7" "$RC $OUT"
+assert_eq "…and the record of the other place is still there" "$D" "$(git config --file "$M/.git/idd-clone-places" --get clone.7.dir)"
+mv "$D.away" "$D"; clean; assert_eq "…the folder is back: it is found and removed" "0 removed $D" "$RC $OUT"
+at_place; rm -f "$D/.git/idd-clone-mark"; clean; assert_exit "given place, a folder without the mark: exit 4" 4 "$RC"
+assert_true "…and it is still there" "[ -d '$D/.git' ]"
+at_place; mv "$WORK/place$SEQ" "$WORK/moved$SEQ"; ln -s "$WORK/moved$SEQ" "$WORK/place$SEQ"; clean
+assert_exit "given place, now behind a symbolic link: exit 4" 4 "$RC"; assert_true "…and it is still there" "[ -d '$WORK/moved$SEQ/c/.git' ]"
+at_place; printf '[broken' > "$M/.git/idd-clone-places"; clean
+assert_exit "a record that cannot be read: exit 3, not absent" 3 "$RC"; assert_eq "…stdout is empty" "" "$OUT"
+
 # --- nothing that exists only in the clone goes with it (review of PR #860) -------------------
 # The check changes no ref of the clone: the fetch before it pruned origin's remote-tracking refs and could prune tags
 # (fetch.pruneTags; git 2.55 does not apply it to the explicit refspec the helper passed, other versions may).
@@ -235,6 +261,31 @@ rm -rf "$D"; D="$(python3 "$SCRIPT" create 7 --repo-root "$M" 2>/dev/null | tail
 printf '{"ci":{"command":"make test"}}' > "$D/.claude/.idd/local.json"
 clean; kept "a config the clone changed" ".claude/.idd/local.json"
 
+# --- another repository in an ignored folder of the clone (review of #880) ---------------
+# spectra-scenario: concurrent-session-tree-lock / A clone with another repository in it / which repositories keep the folder around them
+new_main; run create 8 --repo-root "$M" --dir "$WORK/apart$SEQ"; mkdir -p "$D/build"; mv "$OUT" "$D/build/c8"
+clean; kept "another clone of idd-clone.py in build/" "build/c8 is a clone made with idd-clone.py"
+new_main; mkdir -p "$D/build"; git clone -q "$O" "$D/build/x" 2>/dev/null
+assert_eq "fixture: git shows nothing of it" "" "$(git -C "$D" status --porcelain)"
+git -C "$D/build/x" config user.email dev@example.test; git -C "$D/build/x" config user.name Dev; commit_in "$D/build/x" one
+clean; kept "a repository in build/ with a commit that was not pushed" "build/x is a repository with 1 commit(s) no remote-tracking ref reaches"
+git -C "$D/build/x" push -q origin main; git -C "$D/build/x" checkout -q --detach; commit_in "$D/build/x" two; clean; kept "…on a detached HEAD" "with 1 commit(s)"
+git -C "$D/build/x" checkout -q main; echo wip > "$D/build/x/new.txt"; clean; kept "…with an untracked file" "changes or untracked files"
+git -C "$D/build/x" add new.txt; git -C "$D/build/x" stash -q; clean; kept "…with a stash" "no remote-tracking ref reaches"
+new_main; mkdir -p "$D/build"; git -C "$M" worktree add -q --detach "$D/build/wt" main; clean; kept "a linked worktree of the main folder in build/" "build/wt is a linked worktree"
+new_main; mkdir -p "$D/build/broken/.git"; clean; kept "a .git folder git cannot read" "build/broken is a repository git cannot read"
+new_main; mkdir -p "$D/build"; git clone -q --bare "$O" "$D/build/b" 2>/dev/null; clean; kept "a bare repository in build/" "build/b is a bare repository"
+new_main; mkdir -p "$D/build"; git clone -q --mirror "$O" "$D/build/repositories" 2>/dev/null; git clone -q "$D/build/repositories" "$D/build/checkout" 2>/dev/null
+git -C "$D/build/checkout" checkout -q --detach
+clean; removed "a package cache and a checkout from it, with nothing of their own"
+new_main; run create 8 --repo-root "$D" --dir "$WORK/from$SEQ"; clean; kept "a clone that is the main folder of another one" "it is the main folder of the clones #8 at"
+# a repository that appears while origin is asked
+new_main; mkdir -p "$WORK/late$SEQ" "$D/build"; REAL_GIT="$(command -v git)"
+printf '#!/bin/sh\ncase " $* " in *" ls-remote "*) [ -e "%s/x" ] || { "%s" clone -q "%s" "%s/x" 2>/dev/null; echo n > "%s/x/n"; } ;; esac\nexec "%s" "$@"\n' "$D/build" "$REAL_GIT" "$O" "$D/build" "$D/build" "$REAL_GIT" > "$WORK/late$SEQ/git"
+python3 -c 'import os,sys; os.chmod(sys.argv[1], 0o755)' "$WORK/late$SEQ/git"
+OUT="$(PATH="$WORK/late$SEQ:$PATH" python3 "$SCRIPT" cleanup 7 --repo-root "$M" 2>"$WORK/err")"; RC=$?; ERR="$(cat "$WORK/err")"
+kept "a repository with a file of its own that appears while origin is asked" "it changed while it was checked"
+
 # --- idd-close Step 6.7, as written ------------------------------------------------
 # spec-example: concurrent-session-tree-lock / the clone at the close
 CLOSE="$PLUGIN/skills/idd-close/SKILL.md"
@@ -246,7 +297,12 @@ fill_gc() { sed -e "s|'<N>'|'7'|" -e "s|'<CWD>'|'$M'|" "$WORK/gc-raw.sh" > "$WOR
 mkdir -p "$WORK/no-plugin/scripts"; cp "$PLUGIN/scripts/block-values.py" "$WORK/no-plugin/scripts/"   # an older plugin: no idd-clone.py
 WT_AT="$(printf '%s\n' "$STEP" | grep -n '^WT_HELPER=' | head -1 | cut -d: -f1)"
 CL_AT="$(printf '%s\n' "$STEP" | grep -n '^CLONE_HELPER=' | head -1 | cut -d: -f1)"
-assert_true "…after the block of the worktree cleanup" "[ -n '$WT_AT' ] && [ -n '$CL_AT' ] && [ '$WT_AT' -lt '$CL_AT' ]"
+assert_true "…before the block of the worktree cleanup, which keeps a worktree that holds the clone (#880)" "[ -n '$WT_AT' ] && [ -n '$CL_AT' ] && [ '$CL_AT' -lt '$WT_AT' ]"
+new_main; rm -rf "$D"; W7="$(bash "$PLUGIN/scripts/idd-worktree.sh" create 7 --slug s --repo-root "$M" 2>/dev/null)"
+D="$(python3 "$SCRIPT" create 7 --repo-root "$M" --dir "$W7/.claude/worktrees/clone-7" 2>/dev/null | tail -1)"; fill_gc
+{ cat "$WORK/gc.sh"; printf '%s\n' "$STEP" | awk '/^WT_HELPER=/{f=1} f&&/^```/{exit} f'; } > "$WORK/both.sh"
+G_OUT="$(CLAUDE_PLUGIN_ROOT="$PLUGIN" bash "$WORK/both.sh" 2>&1)"; RC=$?
+assert_true "the step as written removes the clone in the worktree, then the worktree" "[ '$RC' = 0 ] && [ -n '$D' ] && [ ! -e '$W7' ]"
 for sh in bash zsh; do
   shp="$(command -v "$sh")" || continue; nf=(); [ "$sh" = bash ] || nf=(-f)
   new_main

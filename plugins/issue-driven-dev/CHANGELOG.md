@@ -227,6 +227,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the text of a run with `--review` or of a cloud session now says so whatever its verify found, and so do the texts older
   versions wrote. When only findings to fix are left, the text now says that a later rest run may go on.
   `check-existing-work.sh` has `--pr-limit` and names its own limits apart from reads that failed (`limits`). A rest run that began before the update goes on as it began. Change `idd-940-rest-open-prs-first`.
+- **`/idd-all` started in a linked worktree says how to go on, and the clone can be put where you want it (#880).** The run
+  still stops at the spec preflight there, before anything is made, but it now prints the `idd-clone.py create` command for
+  the issue, ready to run, where the clone goes, and how to start again with `--cwd`. The clone brings the main folder's
+  `.claude/.idd/local.json` along, so the CI gate finds its command. `idd-clone.py create` has `--dir <place>` for an agent
+  that may write only in its own worktree. A place is taken outside every git repository, or at
+  `.claude/worktrees/clone-<N>` of a linked worktree of the repository. It is recorded in the git directory the worktrees
+  share: `create`, `cleanup`, `list`, `idd-workdirs.py list`, `/idd-close` and `close-stage.py handover` find the clone
+  there. When the recorded clone is not there now, `create` stops and says how to take a moved one back or forget it; it
+  makes no second one. `create` no longer reuses the clone another checkout of the same origin made.
+  `idd-worktree.sh cleanup` (exit 7) and `idd-clone.py cleanup` (exit 5) now keep a folder that holds another git repository
+  with something of its own, also in a folder git ignores. `/idd-close` removes the clone before the worktree. Removing the
+  worktree by other means removes the clone with it. Change `idd-880-linked-worktree-clone-command`.
 
 ### Fixed
 
