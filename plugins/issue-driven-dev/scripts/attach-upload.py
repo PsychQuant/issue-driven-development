@@ -5,7 +5,7 @@ usage:
   attach-upload.py --repo OWNER/REPO --issue N --scrub-level LEVEL
                    [--release NAME] [--public-policy upload|skip] [--create-release own|yes]
                    [--record-file PATH] [--mention-attested LOGINS]
-                   [--email-attested ADDRESSES]
+                   [--email-attested ADDRESSES] [--shown DIGEST]
                    [--no-upload yes|no] [--cwd DIR]
                    [--check] [--file PATH [--desc TEXT]]...
 
@@ -13,7 +13,10 @@ Each --file is one attachment; the --desc after it is the short description that
 (`issue_<N>_<desc>.<ext>`, ASCII only, #286). Without --desc the name is `issue_<N>_attachment_<index>.<ext>`:
 the file's own name can say what nobody meant to publish, so it is never used.
 
---mention-attested and --email-attested are handed to gh-egress.sh as they are, for the edit of the issue body.
+--mention-attested, --email-attested and --shown are handed to gh-egress.sh as they are, for the edit of the issue body.
+In a cloud session that edit can be held back until a person saw the whole body (#778). The script then exits 1, keeps
+the text in a file of the temporary directory and names it on stderr, next to the digest: after the person agreed, the
+same call with --shown DIGEST sends it. No digest: a person has to clear the hold first, or the text is never sent.
 
 The script decides before it calls gh. Only these four outcomes, no fifth is inferred:
 
@@ -110,7 +113,7 @@ REASONS = {   # closed: the six cases of the docstring
                    "（no release for attachments here, and the repository belongs to another account: none was created）。",
 }
 VALUE_FLAGS = ("--repo", "--issue", "--scrub-level", "--release", "--public-policy", "--create-release", "--record-file",
-               "--mention-attested", "--email-attested", "--no-upload", "--cwd")
+               "--mention-attested", "--email-attested", "--shown", "--no-upload", "--cwd")
 
 
 MODE_KEY = "attachments_mode"
@@ -175,6 +178,8 @@ def parse(argv):
     opts.setdefault("--create-release", "own")
     if opts["--create-release"] not in ("own", "yes"):
         raise Usage("--create-release is own or yes")
+    if not re.fullmatch(r"[0-9a-f]{64}", opts.get("--shown", "0" * 64)):
+        raise Usage("--shown is the digest that was printed for the text the person saw")
     opts.setdefault("--no-upload", "no")
     if opts["--no-upload"] not in ("yes", "no"):   # a placeholder that was not filled in, or an empty variable
         raise Usage("--no-upload is yes or no")
@@ -450,7 +455,8 @@ def record_in_body(opts, make, marks):
     else:
         new = body.rstrip("\n") + "\n\n" + text + "\n"
     level = opts["--scrub-level"] if opts["--scrub-level"] in ("warn", "light") else "enforce"
-    fd, path = tempfile.mkstemp(prefix="idd-attach-body-", suffix=".md")
+    fd, path = tempfile.mkstemp(prefix="idd-attach-body-", suffix=".md")   # mode 0600
+    keep = False
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(new)
@@ -460,11 +466,18 @@ def record_in_body(opts, make, marks):
             cmd.append(f"--mention-attested={opts['--mention-attested']}")
         if opts.get("--email-attested"):
             cmd.append(f"--email-attested={opts['--email-attested']}")
+        if opts.get("--shown"):
+            cmd.append(f"--shown={opts['--shown']}")
         sent = run(cmd)
+        keep = sent.returncode != 0 and cloudsession.is_cloud()   # held back there (#778): the list must not be lost with it
     finally:
-        os.unlink(path)
+        if not keep:
+            os.unlink(path)
     if sent.returncode != 0:
         sys.stderr.write(sent.stderr.decode("utf-8", "replace"))
+        if keep:
+            print(f"  The text is kept in {path}. When a digest was printed above and a person attends: show them the whole of "
+                  "that file, and after they agree make the same call again with --shown and that digest.", file=sys.stderr)
         return False
     return True
 
@@ -500,7 +513,7 @@ def main(argv):
         print(f"attach-upload: {exc}. Nothing was done.\n"
               "usage: attach-upload.py --repo OWNER/REPO --issue N --scrub-level LEVEL [--release NAME] "
               "[--public-policy upload|skip] [--create-release own|yes] [--record-file PATH] [--mention-attested LOGINS] "
-              "[--email-attested ADDRESSES] [--no-upload yes|no] [--cwd DIR] [--check] [--file PATH [--desc TEXT]]...", file=sys.stderr)
+              "[--email-attested ADDRESSES] [--shown DIGEST] [--no-upload yes|no] [--cwd DIR] [--check] [--file PATH [--desc TEXT]]...", file=sys.stderr)
         return 2
     if opts.get("--check"):
         word = ("nothing" if not files else "local" if not why and opts["no upload"] else "upload" if not why

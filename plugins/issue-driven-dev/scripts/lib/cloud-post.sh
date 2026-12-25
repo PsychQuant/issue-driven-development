@@ -10,15 +10,16 @@
 #        2. the repository cannot be read over REST       → stop, with the hint of gh-rest.sh (attach the repository)
 #        3. no python3 on PATH loads the Markdown parser that gh-egress.sh scans with → install the versions pinned in
 #           requirements-egress.txt into the first python3 on PATH, and look again; when that fails, stop. The container
-#           is thrown away with the session. With `first`, the first python3 on PATH has to load it: idd-edit-helper.py
-#           parses with the interpreter it runs on and looks no further.
+#           is thrown away with the session. With `first`, for /idd-edit alone, the first python3 on PATH has to load it:
+#           idd-edit-helper.py parses with the interpreter it runs on, where gh-egress.sh looks further on PATH (#580).
 #   idd_cloud_parser_ready [first]      the question of 3 alone
 #
 # The gates of gh-egress.sh are unchanged: what this does not make ready, they refuse. The caller has asked
-# idd_is_cloud_session before. Contract: references/claude-code-remote-tools.md.
+# idd_is_cloud_session before. Sourcing it fails when lib/cloud-session.sh is missing; the caller stops then, because a
+# function that is not there would read as "not a cloud session". Contract: references/claude-code-remote-tools.md.
 
 IDD_CLOUD_POST_SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")/.." >/dev/null && pwd)"
-. "$IDD_CLOUD_POST_SCRIPTS/lib/cloud-session.sh"
+. "$IDD_CLOUD_POST_SCRIPTS/lib/cloud-session.sh" || return 1
 
 idd_cloud_parser_ready() {
   local IFS=: d

@@ -46,7 +46,7 @@ exec "$REAL_PY" "\$@"
 PY
 chmod +x "$W/py/python3"
 SYS="$W/sys"; mkdir -p "$SYS"   # the tools, and no other python3 that would load the parser
-for t in bash git jq grep sed tr cut tail head cat env dirname basename mktemp rm cp cmp sort paste awk wc date find ls mkdir chmod touch; do
+for t in bash git jq grep sed tr cut tail head cat env dirname basename mktemp rm cp cmp sort paste awk wc date find ls mkdir chmod touch mv shasum stat; do
   ln -s "$(command -v "$t")" "$SYS/$t"; done
 SPATH="$W/bin:$W/py:$SYS"
 
@@ -108,13 +108,20 @@ assert_eq "… pip ran once, from / and with the pinned file" "1 1" "$(grep -c .
 prep; assert_eq "again: only the level, no second install" "0|SCRUB=warn|1" "$RC|$OUT|$(grep -c . "$W/pip.log")"
 fresh; PIP_MODE=broken prep; assert_eq "the install fails: stopped" "1 1" "$RC $(printf '%s\n' "$OUT" | tail -1 | grep -c '^idd-comment stopped: the Markdown parser could not be installed.*Nothing was posted or changed\.$')"
 fresh; cp "$W/py/python3" "$W/py2/python3"; sed -i.bak "s#\\[ -e \"$W/installed\" \\]#true#" "$W/py2/python3"
-SPATH_WAS="$SPATH"; SPATH="$W/bin:$W/py:$W/py2:$SYS"; prep o/r idd-edit; SPATH="$SPATH_WAS"; assert_eq "another python3 on PATH has the parser: the first one, which runs the helper, gets it too" "0 1" "$RC $(grep -c . "$W/pip.log")"
+SPATH_WAS="$SPATH"; SPATH="$W/bin:$W/py:$W/py2:$SYS"; PIP_MODE=broken prep; assert_eq "another python3 on PATH has the parser: idd-comment is ready, as gh-egress.sh looks further (#580)" "0 no-install" "$RC $([ -e "$W/pip.log" ] || echo no-install)"
+PIP_MODE=broken prep o/r idd-edit; assert_eq "… idd-edit is not: its helper runs on the first one" 1 "$RC"
+rm -f "$W/pip.log"; prep o/r idd-edit; SPATH="$SPATH_WAS"; assert_eq "… which gets it too" "0 1" "$RC $(grep -c . "$W/pip.log")"
 hold security; prep; assert_eq "a security hold: stopped" "1 1" "$RC $(printf '%s\n' "$OUT" | grep -c '^idd-comment stopped: .*security problem')"
 hold show-first; prep; assert_eq "a show-first hold: goes on" 0 "$RC"; assert_grep "… and says what it asks for" "shows every text before it is posted (r1)" "$OUT"; hold none
 prep x/other; assert_eq "a repository that is not attached: stopped" 1 "$RC"; assert_grep "… with the hint to attach it" "attach the repository" "$OUT"
 for who in "" 0 true; do WHO="$who" prep; assert_eq "attended='$who': not stopped here (#918)" 0 "$RC"; assert_grep "… and told that no answer is a no" "A question nobody answers is a no" "$OUT"; done
 REMOTE="" prep x/other; assert_eq "not a cloud session: silent, exit 0" "0|" "$RC|$OUT"
 prep o/r idd-close; assert_eq "--for takes the two skills only" 2 "$RC"
+# a file of the plugin is missing: "not a function" must not read as "not a cloud session" and end as ready
+mkdir -p "$W/nolib/lib"; cp "$PREP" "$PLUGIN/scripts/cloud-close-prep.sh" "$W/nolib/"; cp "$PLUGIN/scripts/lib/cloud-post.sh" "$W/nolib/lib/"
+for f in cloud-post-prep cloud-close-prep; do
+  [ "$f" = cloud-post-prep ] && run bash "$W/nolib/$f.sh" --repo o/r --for idd-comment || run bash "$W/nolib/$f.sh" --repo o/r
+  assert_eq "cloud-session.sh is missing: $f.sh stops" 2 "$RC"; assert_grep "… and says which file" "$f: scripts/lib/cloud-post.sh or cloud-session.sh is missing" "$OUT"; done
 
 # spectra-scenario: cloud-session-runtime / a person comments and corrects in a new cloud session / the privacy level of a cloud session
 while read -r private push want; do state "$private" "$push"
@@ -180,6 +187,25 @@ assert_eq "… no release was asked for or made" "" "$(calls | grep release)"
 att --public-policy upload --create-release yes; assert_eq "… no flag lifts it" "1 " "$(printf '%s\n' "$OUT" | grep -c '^not-uploaded') $(calls | grep release)"
 att --check; assert_eq "… --check has nothing to ask" "plan	not-uploaded	cloud-session" "$OUT"
 
+# without --record-file the list goes into the body, through the same checks: what is held back is kept, and sent once the person saw it
+# spectra-scenario: issue-attachments / an upload in a cloud session / the list for the body in a session that shows its texts first
+inbody() { run python3 -I "$PLUGIN/scripts/attach-upload.py" --repo o/r --issue 7 --scrub-level light --public-policy skip --file "$W/a.png" --desc shot "$@"; KEPT="$(printf '%s\n' "$OUT" | sed -n 's/^  The text is kept in \(.*\.md\)\..*$/\1/p')"; D="$(digest)"; }
+sum_of() { printf '\0' | cat - "$1" | python3 -I -c 'import hashlib,sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())'; }
+listed() { st 'I["body"].count("### Attachments not uploaded")'; }
+: > "$W/installed"; state true; hold show-first; inbody
+assert_eq "show-first: the list is not written to the body, and the digest is printed" "1 0 64" "$RC $(writes) ${#D}"
+assert_eq "… the whole text is kept, and the digest is of it" "1 1 $D" "$(grep -c '^It crashes' "$KEPT") $(grep -c "issue_7_shot.png.*$(sha256sum "$W/a.png" | cut -c1-64)" "$KEPT") $(sum_of "$KEPT")"
+assert_eq "… readable by this user only" 600 "$(python3 -I -c 'import os,sys; print(oct(os.stat(sys.argv[1]).st_mode & 0o777)[2:])' "$KEPT")"
+inbody --shown "$(printf '%064d' 7)"; assert_eq "… a digest of another text: refused" "1 0" "$RC $(writes)"
+WHO="" inbody --shown "$D"; assert_eq "… nobody attends: refused, the list is kept" "1 0 1" "$RC $(writes) $(grep -c 'issue_7_shot.png' "$KEPT")"
+inbody; inbody --shown "$D"; assert_eq "… the text the person saw: written" "0 1 []" "$RC $(listed) [$KEPT]"
+state true; hold security; inbody; assert_eq "a security hold: not written, no digest, the list is kept" "1 0 0 1" "$RC $(writes) ${#D} $(grep -c 'issue_7_shot.png' "$KEPT")"; hold none
+state true; python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); d["issues"]["7"]["body"] += "\na.person@corp.test\n"; json.dump(d, open(sys.argv[1], "w"))' "$CLOUD_GH/state.json"
+inbody --email-attested a.person@corp.test; assert_eq "no hold, the body holds an address: the same" "1 0 64" "$RC $(writes) ${#D}"; inbody --email-attested a.person@corp.test --shown "$D"; assert_eq "… written after the person saw it" "0 1" "$RC $(listed)"
+state true; hold show-first; inbody --shown abc; assert_eq "--shown is a digest: anything else is a wrong call" "2 0" "$RC $(writes)"
+git -C "$REPO_DIR" remote add origin https://github.com/o/r.git; inbody --no-upload yes; git -C "$REPO_DIR" remote remove origin; assert_eq "the table of files kept here is held back in the same way" "1 0 64" "$RC $(writes) ${#D}"; assert_grep "… and kept" "### Local attachments" "$(cat "$KEPT" 2>/dev/null)"; hold none
+rm -rf "$REPO_DIR/.claude" "$REPO_DIR/.gitignore"
+
 # ── /idd-edit ───────────────────────────────────────────────────────────────
 echo "comment-cloud: /idd-edit"
 qstart() { fill "$EDIT" '# step: start' "<REPO>=>o/r" "<ARGS>=>$1"; run; RUN="$(val RUN)"; TARGET="$(val TARGET)"; TIER="$(val SCRUB)"; }
@@ -243,6 +269,14 @@ text'; for mode in "--append --reason r" "--correct --scope whole-comment"; do
   qapply; assert_eq "$mode: a security hold set after the preview: refused, nothing written or archived" "4 egress 0 $OLD" "$RC $(val REASON) $(writes) $(ls "$REPO_DIR/.claude/.idd/archive/edits" | wc -l | tr -d ' ')"; qfinish; assert_eq "… the run ends with 4" 4 "$RC"; done
 qstart "comment:1 --append --body x --reason r"; assert_eq "a security hold: run-start stops" "1 1" "$RC $(printf '%s\n' "$OUT" | grep -c '^idd-edit stopped: .*security')"; hold none
 
+# correct-prepare and correct-apply, the two steps without a run, take the same digest
+alone() { new_text 'shown line'; run python3 "$HELPER" correct-prepare --target comment:1 --repo o/r --section '## Note' --body-file "$W/new.md" --scrub-attested warn; WORK="$(val WORK)"; STATE="$(val STATE)"; SHOWN="$(val SHOWN)"; }
+state; hold show-first; alone; assert_eq "correct-prepare prints the digest" "0 64" "$RC ${#SHOWN}"
+run python3 "$HELPER" correct-apply --work "$WORK" --state "$STATE"; assert_eq "… correct-apply without it: exit 2, nothing written, the preview stays" "2 0 1" "$RC $(writes) $(ls "$WORK" 2>/dev/null | grep -c '^preview.md$')"
+run python3 "$HELPER" correct-apply --work "$WORK" --state "$STATE" --shown "$(printf '%064d' 7)"; assert_eq "… a digest of another text: the same" "2 0" "$RC $(writes)"
+run python3 "$HELPER" correct-apply --work "$WORK" --state "$STATE" --shown "$SHOWN"; assert_eq "… with it: edited, the working copy is gone" "0 edited 0" "$RC $(val RESULT) $(ls -d "$WORK" 2>/dev/null | grep -c .)"
+state; hold none; alone; hold security; run python3 "$HELPER" correct-apply --work "$WORK" --state "$STATE"; assert_eq "… a security hold set after the preview: refused" "4 egress 0" "$RC $(val REASON) $(writes)"; hold none
+
 # spectra-scenario: correction-archive / Restore in a cloud session that holds its posts
 # spectra-scenario: cloud-session-runtime / a session that shows its texts first / restore and the recovery by hand ask the hold
 echo "comment-cloud: restore"
@@ -253,6 +287,9 @@ restore() { fill "$EDIT" "restore '<BACKUP_ID>'" "<BACKUP_ID>=>$BID" "<REPO>=>o/
 correct_once; fill "$EDIT" "restore --target" "<TARGET>=>comment:1" "<REPO>=>o/r"; run; assert_grep "the version is offered while the container lives" "BACKUP_ID=$BID" "$OUT"
 hold security; restore; assert_eq "security: not restored" "4 0" "$RC $(writes)"; restore "$(printf '%064d' 7)"; assert_eq "… whatever is passed" "4 0" "$RC $(writes)"
 hold show-first; WHO="" restore; assert_eq "show-first, nobody there: not restored, no digest" "4 0 []" "$RC $(writes) [$(val SHOWN)]"
+# spectra-scenario: correction-archive / Restore in a cloud session nobody attends
+hold none; for who in "" 0 true; do WHO="$who" restore; assert_eq "no hold, attended='$who': not restored either, the text of today stays" "4 0 []" "$RC $(writes) [$(val SHOWN)]"; done; assert_grep "… and says why" "nobody attends this cloud session" "$OUT"
+hold show-first
 restore; S="$(val SHOWN)"; assert_eq "show-first: not restored, the digest is printed" "4 0 64" "$RC $(writes) ${#S}"; refute_grep "… and nothing of the archived text" "first wrong" "$OUT"; assert_grep "… the person reads it on GitHub" "edit history on GitHub" "$OUT"
 restore "$S"; assert_eq "… restored after they agreed" "0 True" "$RC $(st "'the first wrong text' in C[0]['body']")"
 correct_once 3; restore; assert_eq "no hold, but the archived text holds an address: the same rule" "4 0 64" "$RC $(writes) $(val SHOWN | tr -d '\n' | wc -c | tr -d ' ')"; refute_grep "… and the address is not printed" "a.person" "$OUT"
@@ -263,6 +300,7 @@ byhand() { fill "$EDIT" "idd_cloud_may_post '<the BACKUP=" "<REPO>=>o/r" "<id>=>
 state; printf 'the text of the backup\n' > "$W/back.md"
 hold security; byhand; assert_eq "by hand, security: not written" "1 0" "$RC $(writes)"
 hold show-first; byhand; assert_eq "by hand, show-first: not written, the digest is printed" "1 0 64" "$RC $(writes) $(printf '%s' "$OUT" | wc -c | tr -d ' ')"; byhand "$OUT"; assert_eq "… written after the person agreed" "0 True" "$RC $(st "C[0]['body'].startswith('the text of the backup')")"
+hold none; state; WHO="" byhand; assert_eq "by hand, nobody there: not written" "1 0" "$RC $(writes)"; assert_grep "… and says why" "nobody attends this cloud session" "$OUT"
 hold none; state; byhand; assert_eq "by hand, no hold: written" "0 True" "$RC $(st "C[0]['body'].startswith('the text of the backup')")"
 
 # spectra-scenario: cloud-session-runtime / a session that shows its texts first / what has to be asked is not written when nobody attends
@@ -286,7 +324,10 @@ ROWS
 echo "comment-cloud: /idd-close reopens"
 fresh; state; fill "$CLOSE" 'gh issue reopen <N>' "<N>=>7" "<owner/repo>=>o/r"
 assert_grep "the block still hands the comment to /idd-comment" '/idd-comment #7 --type note --body "Reopen：' "$(cat "$W/block.sh")"
-grep -v '^/idd-comment' "$W/block.sh" > "$W/b2.sh"; cp "$W/b2.sh" "$W/block.sh"; run; assert_eq "the issue is open again" "0 open" "$RC $(st 'I["state"]')"
+grep -v '^/idd-comment' "$W/block.sh" > "$W/b2.sh"; cp "$W/b2.sh" "$W/block.sh"
+assert_eq "… and makes the session ready for that comment before it reopens" "1" "$(awk '/cloud-post-prep\.sh.*--for idd-comment \|\| exit 1/ {p = NR} /^gh issue reopen/ {r = NR} END {print (p && r && p < r) ? 1 : 0}' "$W/block.sh")"
+PIP_MODE=broken run; assert_eq "… the comment could not be posted: the issue stays closed" "1 closed" "$RC $(st 'I["state"]')"
+run; assert_eq "the issue is open again" "0 open" "$RC $(st 'I["state"]')"
 fill "$COMMENT" '--for idd-comment' "<OWNER/REPO>=>o/r"; run; text '## 📝 Note\n\nReopen：the reason no longer holds\n'; post; assert_eq "Step 4 of idd-comment posts the reason" "0 True" "$RC $(st 'C[-1]["body"].count("Reopen") == 1')"
 fill "$PLUGIN/skills/idd-update/SKILL.md" 'UPDATED_BODY=$(printf'
 OUT="$(cd "$REPO_DIR" && PATH="$SPATH" CLAUDE_CODE_REMOTE=true CLAUDE_CODE_SESSION_ATTENDED=1 NUMBER=7 GITHUB_REPO=o/r SCRUB_LEVEL=warn NEW_STATUS=$'---\n\n## Current Status\n\n**Phase**: diagnosed\n\n### Blocking\n\n- (none)\n' bash "$W/block.sh" 2>&1)"; RC=$?
@@ -322,6 +363,7 @@ state; byhand; assert_eq "so does the recovery by hand" "0 1" "$RC $(calls | gre
 echo "comment-cloud: the text"
 REF="$PLUGIN/references/claude-code-remote-tools.md"
 for f in "$COMMENT" "$EDIT"; do assert_output_grep "$(basename "$(dirname "$f")"): the closed list of what differs" '封閉列舉，不得依性質相似類推' "$f"; done
+assert_eq "idd-issue: the closed table of attach-upload.py names the cloud session where nothing is uploaded" 1 "$(grep 'not-uploaded<TAB>檔名' "$PLUGIN/skills/idd-issue/SKILL.md" | grep -c '雲端 session')"
 assert_eq "the reference no longer lists them as not ported" 0 "$(grep 'not ported' "$REF" | grep -cE 'idd-comment|idd-edit')"
 assert_eq "… nor does the README" 0 "$(tr '\n' ' ' < "$PLUGIN/README.md" | grep -oE '[^.]*not ported' | grep -cE 'idd-comment|idd-edit')"
 print_summary "comment-cloud (#958)"

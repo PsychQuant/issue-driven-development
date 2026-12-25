@@ -30,7 +30,7 @@ allowed-tools:
 > | Step 2，`SHOWN=` | 這個 session 的文字要先給人看，或隱私比對命中（#778）：這個 target 一定要問，`--correct` 也一樣。用 Read 工具讀 PREVIEW，**完整**顯示（不只前 40 行），他同意後 Step 4 帶 `--shown`。`security` hold 與 credential 在 prepare 就是 `REASON=egress` |
 > | 沒有人在場 | 要先問的都不寫：`--append`、`--replace`、`--prepend-note`、`SCRUB=enforce` 或 `FLOOR=272` 的 `--correct`，prepare 回 `REASON=unattended`。問了沒有回答，等於沒有同意：discard |
 > | 別的帳號寫的內容 | 這裡不能換帳號（`gh auth switch`）：請使用者用那個帳號回本機跑 |
-> | 還原（〈Backup 管理〉） | `security` hold 時不寫；要先給人看時帶 `--shown`。這個 container 沒有歸檔時，請使用者到 GitHub 的編輯紀錄看舊版 |
+> | 還原（〈Backup 管理〉） | 沒有人在場、或有 `security` hold 時不寫；要先給人看時帶 `--shown`。這個 container 沒有歸檔時，請使用者到 GitHub 的編輯紀錄看舊版 |
 
 ## 核心原則
 
@@ -347,8 +347,9 @@ verify 報告不用 `--correct`，你自己貼的也一樣（#538）：verify ga
 
 ```bash
 # 災難復原刻意走 raw gh api、不經 egress 網 — 還原的是先前已公開發佈的內容
-# 雲端 session 先看 hold 與隱私比對（#778、#958）；本機一律通過。印出一個摘要值就停下：把檔案全文給人看，他同意後把那個值填進 <SHOWN> 再跑；平常填空字串
+# 雲端 session 沒有人在場時不還原：整則會被換掉，別人之後補上的內容也在內。有人在場時先看 hold 與隱私比對（#778、#958）；本機一律通過。印出一個摘要值就停下：把檔案全文給人看，他同意後把那個值填進 <SHOWN> 再跑；平常填空字串
 . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/cloud-session.sh" || exit 1
+if idd_is_cloud_session && [ "$(idd_cloud_interaction)" != attended ]; then echo "nobody attends this cloud session: nothing is restored" >&2; exit 1; fi
 idd_cloud_may_post '<the BACKUP= path from Step 2>' '<SHOWN>' || exit 1
 gh api 'repos/<REPO>/issues/comments/<id>' -X PATCH -F 'body=@<the BACKUP= path from Step 2>'
 ```
@@ -365,7 +366,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-edit-helper.py" restore --target '<TA
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-edit-helper.py" restore '<BACKUP_ID>' --repo '<REPO>'
 ```
 
-雲端 session（#958）：這個 session 有 hold、或歸檔的內容有本機路徑或電子郵件地址時，`restore` 不寫、以 4 結束。有印 `SHOWN=` 時，請使用者到 GitHub 的編輯紀錄看那一版（helper 不顯示內容），他同意還原那一版之後，同一個指令加上 `--shown '<SHOWN>'` 再跑。沒有印就是不能還原（`security` hold、credential、沒有人在場），照實說。
+雲端 session（#958）：沒有人在場、這個 session 有 hold、或歸檔的內容有本機路徑或電子郵件地址時，`restore` 不寫、以 4 結束。有印 `SHOWN=` 時，請使用者到 GitHub 的編輯紀錄看那一版（helper 不顯示內容），他同意還原那一版之後，同一個指令加上 `--shown '<SHOWN>'` 再跑。以 4 結束而沒有印 `SHOWN=`，表示不是看過就能放行：沒有人在場、`security` hold、歸檔的內容有 credential、檢查跑不起來、或 GitHub 沒有接受寫入。原因在 stderr，照實說，不要自己算值補上 `--shown`。沒有 hold、也沒有比對到東西時本來就不印 `SHOWN=`，有人在場就直接還原（結束碼 0）。
 
 歸檔檔不經過 Claude 讀取（hook 會擋、檔案權限 0000）。人要看舊版時，在自己的終端機 `chmod u+r` 該檔後用編輯器開，不要透過 Claude；看完 `chmod 000` 改回，否則 `grep -r` 這類不寫出路徑的遞迴讀取會讀到它。
 

@@ -2098,6 +2098,7 @@ close 的**對偶操作**。適用情境：issue 已依正常流程結案（含�
 ```bash
 . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/cloud-gh.sh"   # #779: in a cloud session `gh` answers over REST; elsewhere this changes nothing
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/cloud-close-prep.sh" --repo <owner/repo> || exit 1   # silent outside a cloud session
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/cloud-post-prep.sh" --repo <owner/repo> --for idd-comment || exit 1   # #958: before the reopen, so that the reason can be posted after it
 gh issue reopen <N> --repo <owner/repo>
 /idd-comment #<N> --type note --body "Reopen：<為何重啟，一句話 — 例：前次結案理由 X 已不成立 / 排程到期>"
 ```

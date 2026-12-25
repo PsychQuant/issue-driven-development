@@ -16,7 +16,8 @@
 #   5. the clone is shallow                      → fetch the rest of the history once. When that fails it says so and goes
 #                                                  on; the steps that read commits ask again (exit 0 is not "whole").
 #
-# Exit: 0 ready (or not a cloud session) · 1 stopped; the last line is `Close stopped: Step 0 — <reason>` · 2 usage.
+# Exit: 0 ready (or not a cloud session) · 1 stopped; the last line is `Close stopped: Step 0 — <reason>` · 2 usage, or a
+#       file of the plugin is missing.
 #   cloud-close-prep.sh history [--cwd DIR]   only step 5, silent when the history is whole: exit 0 when it is whole (or
 #                                             this is not a cloud session), 3 when it is not and could not be fetched.
 #   cloud-close-prep.sh tip [--cwd DIR]       in a cloud session, fetch the default branch and print its commit when HEAD
@@ -25,7 +26,8 @@
 #                                             with a line on stderr, when origin did not answer.
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-. "$HERE/lib/cloud-post.sh" || exit 2   # steps 2 (security), 3 and 4 are shared with /idd-comment and /idd-edit (#958)
+# steps 2 (security), 3 and 4 are shared with /idd-comment and /idd-edit (#958)
+. "$HERE/lib/cloud-post.sh" || { echo "cloud-close-prep: scripts/lib/cloud-post.sh or cloud-session.sh is missing" >&2; exit 2; }
 
 MODE=all; REPO=""; DIR="$PWD"
 case "${1:-}" in history|tip) MODE="$1"; shift ;; esac

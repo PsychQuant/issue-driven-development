@@ -42,9 +42,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   list has no names, so a person gives the login. In a session that shows its texts first (#778), a comment and an edit
   can now be sent after the person saw the whole text: `idd-edit-helper.py prepare` prints `SHOWN=` and `apply` takes
   `--shown`; what is refused is refused before anything is archived. `restore` and the recovery by hand ask that hold as
-  well. A correction is made in place, as before, and says ahead of the write that its archive goes away with the
+  well, and restore nothing when nobody attends the session. A correction is made in place, as before, and says ahead of the write that its archive goes away with the
   container; the text from before is then in GitHub's edit history. Nobody there to answer means that an edit that has to
-  be asked about is not written. Attachments are listed with size and SHA-256 and not uploaded there. The reopen of `/idd-close`
+  be asked about is not written. Attachments are listed with size and SHA-256 and not uploaded there; when the list
+  for an issue body is held back, `attach-upload.py` keeps the text, says where, and takes `--shown`. The reopen of `/idd-close`
   goes through `/idd-comment` in the cloud too, so the Current Status is updated. Local sessions behave as before.
   Change `idd-958-comment-and-edit-in-a-cloud-session`.
 - **A place for the programs of the plugin that move to Swift, and nothing that uses it yet (#896).** `swift/` is one

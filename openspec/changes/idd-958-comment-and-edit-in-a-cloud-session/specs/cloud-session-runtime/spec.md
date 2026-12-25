@@ -4,13 +4,13 @@
 
 `/idd-comment` and `/idd-edit` SHALL run in a Claude Code cloud session, typed as in a local session and without any preparation by the person (#958). What they check before a text leaves SHALL be the same in both places, and nothing SHALL be loosened: what cannot be read SHALL count as the strict answer, and a check that cannot run SHALL stop the post.
 
-`scripts/cloud-post-prep.sh` SHALL run before anything else, from Step 0.3 of `idd-comment` and from `run-start` of `scripts/idd-edit-helper.py`. Outside a cloud session it SHALL do nothing. In a cloud session it SHALL stop, with a last line `<skill> stopped: <reason>` and before anything is posted or changed, when the session has a `security` hold (#778), when the repository is not known or cannot be read, or when the versions pinned in `scripts/requirements-egress.txt` are missing and cannot be installed; `run-start` SHALL then exit 1. The install SHALL be the one of `/idd-close` (`scripts/lib/cloud-post.sh`), and the first `python3` on `PATH`, which runs the helper, SHALL be one that loads the packages. It SHALL end with the privacy level of the repository, read over REST with the fields `viewerPermission` and `isPrivate`; a permission that is absent or cannot be read SHALL be `enforce`. A session nobody attends SHALL NOT be stopped by it: whether to go on without a person is decided elsewhere (#918).
+`scripts/cloud-post-prep.sh` SHALL run before anything else, from Step 0.3 of `idd-comment` and from `run-start` of `scripts/idd-edit-helper.py`. Outside a cloud session it SHALL do nothing. In a cloud session it SHALL stop, with a last line `<skill> stopped: <reason>` and before anything is posted or changed, when the session has a `security` hold (#778), when the repository is not known or cannot be read, or when the versions pinned in `scripts/requirements-egress.txt` are missing and cannot be installed; `run-start` SHALL then exit 1. The install SHALL be the one of `/idd-close` (`scripts/lib/cloud-post.sh`). For `idd-edit` the first `python3` on `PATH`, which runs the helper, SHALL be one that loads the packages; for `idd-comment` any `python3` on `PATH` SHALL do, because `gh-egress.sh` looks for one (#580). When a script of this preparation, or of the one of `/idd-close`, cannot load `scripts/lib/cloud-session.sh`, it SHALL exit 2 and SHALL NOT read that as "not a cloud session". It SHALL end with the privacy level of the repository, read over REST with the fields `viewerPermission` and `isPrivate`; a permission that is absent or cannot be read SHALL be `enforce`. A session nobody attends SHALL NOT be stopped by it: whether to go on without a person is decided elsewhere (#918).
 
 In a cloud session a mention SHALL be checked against `repos/R/assignees`, every page of it, because the collaborators, the organization members and `users/LOGIN` cannot be read there. A login that is not in it, and any mention when it cannot be read, SHALL stop the post. The list holds logins only: a name that matches no login SHALL NOT be resolved, and the person is asked for the login.
 
 What does not last SHALL be said. `prepare` of a `--correct` SHALL print `ARCHIVE=container-only` before the write, and say that the text from before is afterwards in the edit history on GitHub; the correction itself SHALL be made in place, as in a local session. The backup of the other modes and the Spectra bookmark of `idd-comment` SHALL be named as gone with the container. The advice to switch to another GitHub account SHALL read, in a cloud session, to run from a local session of that account.
 
-The reopen of `/idd-close` SHALL hand its comment to `/idd-comment` in a cloud session as in a local one, so that its Step 6 updates the Current Status.
+The reopen of `/idd-close` SHALL hand its comment to `/idd-comment` in a cloud session as in a local one, so that its Step 6 updates the Current Status. It SHALL make the session ready for that comment before it reopens the issue, so that an issue is not reopened without its reason.
 
 #### Scenario: a person comments and corrects in a new cloud session
 
@@ -23,7 +23,9 @@ The reopen of `/idd-close` SHALL hand its comment to `/idd-comment` in a cloud s
 | --- | --- | --- |
 | cloud, attended | parser missing | installs the pinned versions once, exit 0, last line `SCRUB=…` |
 | cloud, attended | parser there | only `SCRUB=…`, exit 0 |
-| cloud, attended | another `python3` on `PATH` has the parser, the first one not | installs into the first one |
+| cloud, attended, for `idd-comment` | another `python3` on `PATH` has the parser, the first one not | installs nothing, exit 0 |
+| cloud, attended, for `idd-edit` | another `python3` on `PATH` has the parser, the first one not | installs into the first one; exit 1 when that fails |
+| any | `scripts/lib/cloud-session.sh` is missing | exit 2, and names the file |
 | cloud, attended | the install fails | exit 1, `idd-comment stopped: …` |
 | cloud, attended | a `security` hold | exit 1, `idd-comment stopped: …` |
 | cloud, attended | a `show-first` hold | says that every text is shown first, exit 0 |
@@ -82,15 +84,15 @@ The reopen of `/idd-close` SHALL hand its comment to `/idd-comment` in a cloud s
 
 - **GIVEN** the closed issue #7 with a Current Status that says closed
 - **WHEN** the reopen block of `idd-close`, Step 4 of `idd-comment` and the write of `idd-update` run
-- **THEN** the issue is open, the reason is posted once, and the Current Status is the new one
+- **THEN** the issue is open, the reason is posted once, and the Current Status is the new one; when the session cannot be made ready for the comment, the issue stays closed
 
 ### Requirement: A comment or an edit of a cloud session leaves as the person saw it
 
 `idd_cloud_may_post FILE [SHOWN]` of `scripts/lib/cloud-session.sh` SHALL answer, before a write, what `gh-egress.sh` would answer to that text: it may be sent (exit 0, always outside a cloud session), a person has to see all of it first (exit 3, with the digest `--shown` names), or it is refused (exit 1, with the reason). It SHALL refuse a `security` hold, a credential, a scan that could not run, and, when nobody attends, every text a person would have to see. It SHALL NOT print a line of the file. `gh-egress.sh` SHALL still decide on what it sends.
 
-`idd-comment` SHALL send a text that was refused with exit 16 or 17 only after the person saw the whole of it, unchanged and with the digest that was printed. `prepare` of the helper SHALL print that digest as `SHOWN=` with the preview, and `apply` SHALL write such a text only with `--shown` and that value; without it, or with another one, `apply` SHALL exit 2, record nothing and write nothing, so that it can be run again. A text that is refused SHALL be refused before anything is archived. The text of a `--correct` holds the backup id where its preview says that it is assigned later: the helper SHALL send it only when nothing else differs from the preview.
+`idd-comment` SHALL send a text that was refused with exit 16 or 17 only after the person saw the whole of it, unchanged and with the digest that was printed. `prepare` of the helper SHALL print that digest as `SHOWN=` with the preview, and `apply` SHALL write such a text only with `--shown` and that value; without it, or with another one, `apply` SHALL exit 2, record nothing and write nothing, so that it can be run again. A text that is refused SHALL be refused before anything is archived. The text of a `--correct` holds the backup id where its preview says that it is assigned later: the helper SHALL send it only when nothing else differs from the preview. `correct-prepare` and `correct-apply`, the same two steps without a run, SHALL print and take the digest in the same way.
 
-`restore`, and the recovery by hand that `skills/idd-edit/SKILL.md` documents, SHALL ask the same question before they write.
+`restore`, and the recovery by hand that `skills/idd-edit/SKILL.md` documents, SHALL ask the same question before they write. They replace the whole text of today, what others wrote there included: in a cloud session nobody attends they SHALL write nothing, whatever the hold and the text say.
 
 An edit that is written only after a question SHALL be refused by `prepare` with `REASON=unattended` in a cloud session nobody attends: `--append`, `--replace`, `--prepend-note`, and a `--correct` at `enforce` or of a reply that quotes user-pasted points (#272). A question that got no answer SHALL count as a no.
 
@@ -123,7 +125,7 @@ An edit that is written only after a question SHALL be refused by `prepare` with
 | hold | `--shown` | result |
 | --- | --- | --- |
 | `security` | any | exit 4, nothing sent |
-| `show-first`, nobody attends | none | exit 4, nothing sent, no digest |
+| none or `show-first`, nobody attends | none | exit 4, nothing sent, no digest |
 | `show-first` | none | exit 4, nothing sent, `SHOWN=` printed, no line of the archived text |
 | `show-first` | the printed value | restored |
 | none, the archived text holds an email address | none | as `show-first` |

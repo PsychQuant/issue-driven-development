@@ -170,19 +170,23 @@ is a call of its own, made by a person after the pull request is merged.
 Both are typed as in a local session and need no preparation (#958).
 
 - **`scripts/cloud-post-prep.sh` runs first**: Step 0.3 of `idd-comment` calls it, and so does `run-start` of
-  `idd-edit-helper.py`. It stops when the session has a `security` hold, the repository cannot be read, or the packages
+  `idd-edit-helper.py` and, before it reopens the issue, the reopen of `idd-close`. It stops when the session has a `security` hold, the repository cannot be read, or the packages
   of `scripts/requirements-egress.txt` are missing and cannot be installed (`scripts/lib/cloud-post.sh`, shared with
-  `idd-close`). It ends with `SCRUB=`, the privacy level read through `gh-rest.sh repo-view`; what cannot be read is
+  `idd-close`). For a comment any `python3` on `PATH` may have them, as `gh-egress.sh` looks (#580); for an edit the first
+  one, which runs the helper. It ends with `SCRUB=`, the privacy level read through `gh-rest.sh repo-view`; what cannot be read is
   `enforce`.
 - **What a person has to see first (#778).** `gh-egress.sh` refuses a comment with exit 17 or 16 and prints the digest;
   `idd-comment` sends the same file again with it after the person agreed. `idd-edit-helper.py prepare` prints `SHOWN=`
   with the preview and `apply --shown` takes it back, before anything is archived. The text of a `--correct` differs
   from its preview by the backup id; the helper checks that nothing else does. `restore`, and the recovery by hand in
   `skills/idd-edit/SKILL.md`, ask the same check (`idd_cloud_may_post`), without printing the archived text.
+  `attach-upload.py`, when it writes the list of files into the issue body, keeps a text that was held back in a file,
+  names it, and takes `--shown` as well.
 - **A correction is made in place, and says before the write that its archive will not last** (`ARCHIVE=container-only`).
   `restore` works while the container lives. Afterwards the text from before is in GitHub's edit history, of an issue
   body as of a comment, for everyone who can read the repository, until someone with write access deletes that revision.
-- **Nobody attends**: an edit that has to be asked about is refused (`REASON=unattended`); a comment follows the gates of
+- **Nobody attends**: an edit that has to be asked about is refused (`REASON=unattended`), and nothing is restored, by
+  `restore` (exit 4) or by hand; a comment follows the gates of
   `gh-egress.sh`, as every other post of the session. Whether to wait for an answer is #918.
 - **Gone with the container**: the archive and the backups of `idd-edit`, and the Spectra bookmark of `idd-comment`.
 - **Another GitHub account** cannot be switched to here: its comments are corrected from a local session.

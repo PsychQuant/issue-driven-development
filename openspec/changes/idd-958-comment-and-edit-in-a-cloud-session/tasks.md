@@ -18,3 +18,8 @@
 ## 4. 收尾
 
 - [x] 4.1 [after: 1.2, 2.2, 3.2, 3.4] `references/claude-code-remote-tools.md`、兩份 README、`CHANGELOG.md`；驗證：`cloud-session` 的文字比對把兩個 skill 算進去並通過
+
+## 5. 獨立審查之後
+
+- [x] 5.1 Scenario「Restore in a cloud session nobody attends」、Example「the list for the body in a session that shows its texts first」，以及 1.1、2.1、3.1 的新列：`comment-cloud` suite；驗證：改之前失敗
+- [x] 5.2 [after: 5.1] 沒有人在場不還原、`idd-comment` 不要求第一個 `python3`、reopen 之前先準備留言、`cloud-session.sh` 不在就停、被擋下的附件清單留在檔案並可帶 `--shown`、`correct-apply` 可帶 `--shown`；驗證：5.1 通過，讀到這些檔案的 suite 沒有新的失敗

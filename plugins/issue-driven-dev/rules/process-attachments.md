@@ -86,7 +86,7 @@ Telegram 用 `mcp__plugin_che-telegram-mcp_telegram-all__download_message_media`
 
 ### 雲端 session：不上傳（#958）
 
-在 Claude Code 雲端 session（`CLAUDE_CODE_REMOTE=true`）裡，原本要上傳的附件一律不上傳：`gh` 讀 release 走 GraphQL，在那裡被擋，而 403 不等於「沒有這個 release」。`scripts/attach-upload.py` 直接列出清單（檔名、大小、SHA-256），原因寫明是雲端 session；`--public-policy upload` 與 `--create-release yes` 也不會讓它上傳，`--check` 印 `plan<TAB>not-uploaded<TAB>cloud-session`，所以不問。回報寫明檔案沒有留在 issue 上，要留請在本機附上。只存本機的附件照下方〈只存本機的附件〉。
+在 Claude Code 雲端 session（`CLAUDE_CODE_REMOTE=true`）裡，原本要上傳的附件一律不上傳：`gh` 讀 release 走 GraphQL，在那裡被擋，而 403 不等於「沒有這個 release」。`scripts/attach-upload.py` 直接列出清單（檔名、大小、SHA-256），原因寫明是雲端 session；`--public-policy upload` 與 `--create-release yes` 也不會讓它上傳，`--check` 印 `plan<TAB>not-uploaded<TAB>cloud-session`，所以不問。回報寫明檔案沒有留在 issue 上，要留請在本機附上。清單直接寫進 issue body（不帶 `--record-file`）而那份文字被擋下時（#778），script 以 1 結束，stderr 寫出全文留在哪個檔；有印摘要值時，人看過全文並同意後，同一個呼叫加上 `--shown` 與那個值。只存本機的附件照下方〈只存本機的附件〉。
 
 ### 別人帳號底下的 repo：不自動建立 release
 

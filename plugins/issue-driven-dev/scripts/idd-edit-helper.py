@@ -36,7 +36,8 @@ Subcommands:
                                — PATCH a target back to its archived text
                                  without displaying it (#351). In a cloud session
                                  the hold and the privacy line are asked first
-                                 (#778, #958).
+                                 (#778, #958), and nothing is restored when
+                                 nobody attends it.
   scrub-tier <owner/repo>      — Print the privacy tier of a repository.
 
 Exit codes:
@@ -1849,6 +1850,20 @@ def _cloud_may_post(path, shown=""):
     return (0, "") if code == 0 else (1, said if code == 1 and said else "the check of the cloud session could not run")
 
 
+def _shown_ready(target, preview, shown, again):
+    """(False, "") when the person has to see this preview first: nothing is
+    recorded or removed, so the same call can be made again with the digest.
+    Else (True, the digest to pass on): "" when none is needed (#958)."""
+    code, said = _cloud_may_post(preview, shown)
+    if code == 3:
+        err(f"ERROR: {target}: the person has to see the whole text first. Show them all of {preview}; after they "
+            f"agree, run {again} again with --shown {said}" + (" (the digest that was passed names another text)" if shown else ""))
+        return False, ""
+    if shown and (not cloudsession.is_cloud() or _lib("idd_cloud_shown_sum", os.devnull, preview) != (0, shown)):
+        shown = ""   # not needed here, and it does not name this text: nothing is claimed with it
+    return True, shown
+
+
 def _shown_args(digest):
     return [f"--shown={digest}"] if digest else []
 
@@ -2201,12 +2216,17 @@ def correct_discard_subcmd(argv):
 def correct_apply_subcmd(argv):
     work, rest = _take_flag(argv, "--work")
     state_sha, rest = _take_flag(rest, "--state")
+    shown, rest = _take_flag(rest, "--shown")
     real = _own_work_dir(work)
     if rest or real is None or not state_sha or not re.fullmatch(r"[0-9a-f]{64}", state_sha):
-        err("ERROR: correct-apply requires --work <WORK> --state <STATE>, both as correct-prepare printed them")
+        err("ERROR: correct-apply requires --work <WORK> --state <STATE>, and --shown <SHOWN> when there is one, all as "
+            "correct-prepare printed them")
+        return 2
+    ready, shown = _shown_ready("the prepared correction", os.path.join(real, "preview.md"), shown or "", "correct-apply")
+    if not ready:
         return 2
     try:
-        return _correct_apply(real, state_sha)
+        return _correct_apply(real, state_sha, shown=shown)
     finally:
         # The working copies hold the wrong text; nothing of them outlives apply.
         shutil.rmtree(real, ignore_errors=True)
@@ -3140,14 +3160,9 @@ def apply_subcmd(argv):
         return 2
     shown = values["--shown"] or ""
     if present:
-        code, said = _cloud_may_post(present[0], shown)
-        if code == 3:
-            # Not recorded either: the preview is still there (#958).
-            err(f"ERROR: {target}: the person has to see the whole text first. Show them all of {present[0]}; after they "
-                f"agree, run apply again with --shown {said}" + (" (the digest that was passed names another text)" if shown else ""))
+        ready, shown = _shown_ready(target, present[0], shown, "apply")
+        if not ready:
             return 2
-        if shown and (not cloudsession.is_cloud() or _lib("idd_cloud_shown_sum", os.devnull, present[0]) != (0, shown)):
-            shown = ""   # not needed here, and it does not name this text: nothing is claimed with it
     if meta["mode"] == "--correct":
         work = _own_work_dir(last.get("work"), any_parent=True)
         if work is None:
@@ -3827,6 +3842,11 @@ def restore_subcmd(argv):
     if not holders:
         err(f"ERROR: no archive entry named {backup_id}{note}{gone}")
         return 2 if " was left out: " in note else 5
+    if _unattended_cloud():
+        # the whole target is replaced, what others wrote there since the correction included: only on a person's word (#958)
+        err("Refuse: a restore replaces the whole text of today and is made after a person agreed to it, and nobody attends "
+            "this cloud session; nothing was sent.")
+        return 4
     if problems:
         err(f"note: restoring from {holders[0]}{_left_out(problems)}")
 
@@ -3907,8 +3927,9 @@ Subcommands:
 
   restore <backup-id> --repo <owner/repo> [--shown DIGEST]
       PATCH the target back to its archived text; print URL and byte count. In a cloud
-      session exit 4, nothing sent, when the session's hold or the privacy line holds the
-      text back; SHOWN= is the digest to pass once the person read that version on GitHub.
+      session exit 4, nothing sent, when nobody attends it, or the session's hold or the
+      privacy line holds the text back; SHOWN= is the digest to pass once the person read
+      that version on GitHub, and without it this restore cannot be released.
   restore --target comment:<id>|issue:<n> --repo <owner/repo>
       Look up only: print BACKUP_ID= for each version this clone archived for the
       target and repository, oldest first (stderr says whether its marker is still
@@ -3933,9 +3954,11 @@ Exit codes:
       RESULT=refused and REASON= (archive, fetch-failed, R5, author-unknown, protected,
       setext, unclosed-block, empty, section-not-found, section-ambiguous,
       parser-unavailable, egress, check-failed).
-  correct-apply --work <dir> --state <digest>
+  correct-apply --work <dir> --state <digest> [--shown SHOWN]
       Re-check, re-read, archive, write and read back byte for byte; prints RESULT=
       (edited | refused | write-failed | unverified), REASON=, BACKUP_ID=, URL=.
+      Cloud session only: correct-prepare prints SHOWN= when the person has to see the
+      whole preview; without it exit 2, and the same call can be made again with it.
   correct-discard --work <dir>   Throw the prepared correction away (the user declined).
 
 One /idd-edit run, all modes (the skill calls only these; #351 round 9):

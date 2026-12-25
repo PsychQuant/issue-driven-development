@@ -2,7 +2,7 @@
 
 ### Requirement: attach-upload.py decides before it publishes
 
-`scripts/attach-upload.py --repo R --issue N --scrub-level LEVEL [--release NAME] [--public-policy upload|skip] [--create-release own|yes] [--record-file PATH] [--mention-attested LOGINS] [--email-attested ADDRESSES] [--no-upload yes|no] [--cwd DIR] [--check] [--file PATH [--desc TEXT]]...` SHALL be the one place that puts the files of a source on GitHub. It SHALL have exactly these four outcomes, all with exit status 0, and no fifth SHALL be inferred:
+`scripts/attach-upload.py --repo R --issue N --scrub-level LEVEL [--release NAME] [--public-policy upload|skip] [--create-release own|yes] [--record-file PATH] [--mention-attested LOGINS] [--email-attested ADDRESSES] [--shown DIGEST] [--no-upload yes|no] [--cwd DIR] [--check] [--file PATH [--desc TEXT]]...` SHALL be the one place that puts the files of a source on GitHub. It SHALL have exactly these four outcomes, all with exit status 0, and no fifth SHALL be inferred:
 
 | outcome | when | what it does | stdout, one line a file |
 | --- | --- | --- | --- |
@@ -26,11 +26,11 @@ The URL the script prints for an uploaded file SHALL name the host the file is o
 
 The asset name SHALL hold only ASCII letters, digits, `.`, `_` and `-`: every other byte of the description is folded to `_`, runs are collapsed, and a description that folds to nothing becomes `attachment_<index>`; an extension with no ASCII letter or digit, or none, becomes `bin`. Without `--desc` the name SHALL be `attachment_<index>` too: the file's own name SHALL NOT be published. A name that an asset of the release already has SHALL be changed by a numeric suffix and SHALL NOT be overwritten. The script SHALL NOT pass `--clobber`; when the name was taken between the reading of the list and the upload it SHALL read the list again and take another name, at most five times for one file. When the list of assets cannot be read, the script SHALL upload nothing more, print gh's reason and exit 1.
 
-The list of files that were not uploaded SHALL NOT hold a local path or the original file name. Without `--record-file` it SHALL be added to the body of issue `N` through `scripts/gh-egress.sh`, keeping the rest of the body, and a list from an earlier run SHALL be replaced, not repeated. The values of `--mention-attested` and `--email-attested` SHALL be handed to `scripts/gh-egress.sh` unchanged for that edit. With `--record-file` it SHALL be written to that file and the issue body SHALL NOT be edited. One line on stderr SHALL give the reason, followed by where each file is on the local machine.
+The list of files that were not uploaded SHALL NOT hold a local path or the original file name. Without `--record-file` it SHALL be added to the body of issue `N` through `scripts/gh-egress.sh`, keeping the rest of the body, and a list from an earlier run SHALL be replaced, not repeated. The values of `--mention-attested`, `--email-attested` and `--shown` SHALL be handed to `scripts/gh-egress.sh` unchanged for that edit. In a Claude Code cloud session, when that edit is not made, such as when a person has to see the whole text first (#778), the script SHALL keep the text in a file that only the user can read, name it on stderr, and exit 1; the same call with `--shown` and the digest that was printed SHALL send it. The same SHALL hold for the table of the files kept here. With `--record-file` it SHALL be written to that file and the issue body SHALL NOT be edited. One line on stderr SHALL give the reason, followed by where each file is on the local machine.
 
 With `--check` the script SHALL write nothing, on GitHub or on disk, and SHALL print one line, `plan<TAB>WORD<TAB>REASONS`, with exit status 0. `WORD` SHALL be one of exactly these five: `nothing` (no `--file`; `gh` is not called), `upload` (the same call without `--check` would upload every file), `local` (every file would be kept here), `not-uploaded` (`REASONS` is `no-write-access`, `other-repo` or `cloud-session`, which nobody can allow), and `ask`. With `ask`, `REASONS` SHALL name, separated by commas, every thing a person can allow and has not allowed yet; `mode-unknown` (the fourth case) and `public-repo` are allowed with `--public-policy upload`, and `new-release` with `--create-release yes`.
 
-The script SHALL exit 1 when an upload or a copy fails or when the list cannot be written to the issue body, and SHALL exit 2, having done nothing, for a wrong call: a missing `--repo`, `--issue` or `--scrub-level`, an issue that is not a number, a repository that is not `OWNER/REPO` or `HOST/OWNER/REPO`, a `GH_HOST` that is not a host name while `--repo` names no host, a `--file` that is not a file, a `--desc` without its `--file`, an unknown `--public-policy` or `--create-release`, a `--no-upload` that is not `yes` or `no`, a `--cwd` that is no directory, a release name with other characters than letters, digits, `.`, `_` and `-`. It SHALL do the same when files were given and the configuration in effect cannot be read or its `attachments_mode` is anything but `release` and `local`, or when a setting is there that nothing reads (requirement "Attachments can be kept on this machine"): then it is not known whether the files may be uploaded. What `scripts/find-idd-config.sh` says when it finds no configuration, such as that one above the repository is not used, SHALL reach stderr.
+The script SHALL exit 1 when an upload or a copy fails or when the list cannot be written to the issue body, and SHALL exit 2, having done nothing, for a wrong call: a missing `--repo`, `--issue` or `--scrub-level`, an issue that is not a number, a repository that is not `OWNER/REPO` or `HOST/OWNER/REPO`, a `GH_HOST` that is not a host name while `--repo` names no host, a `--file` that is not a file, a `--desc` without its `--file`, an unknown `--public-policy` or `--create-release`, a `--no-upload` that is not `yes` or `no`, a `--shown` that is not 64 hexadecimal digits, a `--cwd` that is no directory, a release name with other characters than letters, digits, `.`, `_` and `-`. It SHALL do the same when files were given and the configuration in effect cannot be read or its `attachments_mode` is anything but `release` and `local`, or when a setting is there that nothing reads (requirement "Attachments can be kept on this machine"): then it is not known whether the files may be uploaded. What `scripts/find-idd-config.sh` says when it finds no configuration, such as that one above the repository is not used, SHALL reach stderr.
 
 #### Scenario: no write access
 
@@ -110,3 +110,17 @@ The script SHALL exit 1 when an upload or a copy fails or when the list cannot b
 - **GIVEN** a `gh` that refuses GraphQL
 - **WHEN** the call of the row is made
 - **THEN** it ends as the row says, and no release call was made
+
+##### Example: the list for the body in a session that shows its texts first
+
+| state | call without `--record-file` | result |
+| --- | --- | --- |
+| `show-first` | no `--shown` | exit 1, nothing written, the digest is printed, the whole text is kept |
+| `show-first` | `--shown` of another text, or nobody attends | the same, nothing written |
+| `show-first` | `--shown` with the printed digest | exit 0, the body has the list once |
+| `security` hold | any | exit 1, nothing written, no digest, the whole text is kept |
+| no hold, the body holds an email address | as `show-first` | as `show-first` |
+
+- **GIVEN** a cloud session and one file
+- **WHEN** the call of the row is made
+- **THEN** it ends as the row says
