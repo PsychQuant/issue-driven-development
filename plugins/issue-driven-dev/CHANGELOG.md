@@ -63,8 +63,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The two READMEs list what the basic flow needs (#951).** The root README said that the core has no dependencies. Its
   two install commands left the plugin unable to load, because the three plugins it depends on are in three other
   marketplaces, and `gh-egress.sh` sent nothing until its Markdown parser was installed. Both READMEs now give the same
-  commands, with all four marketplaces and the parser, and name Spectra's command, `git`, `python3` and `jq` under
-  Requirements. The plugin README no longer calls `/idd-close` both available and not ported in a cloud session (#779).
+  commands, with all four marketplaces and the parser, and say what to do when pip refuses. Requirements names Spectra's
+  command, `git`, `jq`, Python 3.10 and, for the cross-model seat of `idd-verify`, the Codex login and Swift.
+  The plugin README no longer calls `/idd-close` both available and not ported in a cloud session (#779).
 
 ## [7.1.0] - 2026-12-23
 
