@@ -1419,8 +1419,8 @@ assert_output_grep "reference: the trust claim names the producer rule (r5 #3/#2
 assert_output_grep "reference: the trust claim states its limits (r6 #15/#33)" 'the rule is an instruction the model follows, not a code check' "$REF"
 assert_output_grep "reference: TYPE is one of seven Diagnosis types (r5 #6)"    'one of seven Diagnosis types' "$REF"
 
-# ── verify #383 r5 (#3): the PRODUCER. idd-all re-runs idd-diagnose on every run,
-#    so a body `## Type: meeting` copied from an outside author would produce a
+# ── verify #383 r5 (#3): the PRODUCER. idd-all re-runs idd-diagnose when the
+#    body was edited (#350), so a body `## Type: meeting` copied from an outside author would produce a
 #    trusted meeting Diagnosis and switch the Complexity signal off. The block
 #    that decides whether a body meeting may be adopted is extracted and run. ──
 ID_="$SKILLS/idd-diagnose/SKILL.md"

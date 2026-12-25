@@ -146,9 +146,11 @@ CLAR=$'### Clarity Surface(idd-clarify run 2026-12-18T07:56:40Z)\n\n| Type | Sou
 SIBS=$'### Linked-Context Siblings Filed\n\nFiled: #7'
 CHAIN=$'### Chain pre-flight: diagnosis bypassed\n\n- **User choice**: proceed anyway'
 OLD=$'---\n\n## Current Status\n\nold status\n\n### Key Decisions\n- d'
+no_seal() { grep -v '^<!-- idd:status sha256=[0-9a-f]\{64\} -->$'; }
 audit_out() { # $1 = label, $2 = body, $3 = the exact text expected above the new status
   local out; out="$(splice "$2")"; out="${out%<END>}"
-  assert_eq "$1" "$3"$'\n\n'"$NEW_STATUS" "$out"
+  # the seal below the heading (#350) is the splice's own; tests/diagnosis-resume looks at it
+  assert_eq "$1" "$3"$'\n\n'"$NEW_STATUS" "$(printf '%s\n' "$out" | no_seal)"
 }
 audit_out "a Clarity Surface below Current Status is kept, above the new block" $'Problem.\n\n'"$OLD"$'\n\n'"$CLAR" $'Problem.\n\n'"$CLAR"
 audit_out "two audit blocks below it keep their order" $'Problem.\n\n'"$OLD"$'\n\n'"$CLAR"$'\n\n---\n\n'"$SIBS" $'Problem.\n\n'"$CLAR"$'\n\n'"$SIBS"
@@ -175,7 +177,7 @@ assert_grep "...and none is made where there is none" "沒有就不寫" "$PR_RUL
 assert_grep "the step list names it too" '`**PR**:` 行照抄' "$(grep 'name="assemble_current_status"' "$SKILL")"
 NAMED=$'---\n\n## Current Status\n\n**Phase**: planning\n**PR**: #328 (stacked on #327) <!-- ours -->\n\n### Blocking\n- (none)'
 OUT="$(NEW_STATUS="$NAMED"; splice $'Problem.\n\n'"$OLD")"
-assert_eq "a block with the line is joined as it stands" $'Problem.\n\n'"$NAMED<END>" "$OUT"
+assert_eq "a block with the line is joined as it stands" $'Problem.\n\n'"$NAMED<END>" "$(printf '%s\n' "$OUT" | no_seal)"
 
 # what is sent is exactly the spliced body
 : > "$SENT"; OUT="$(splice $'Text\n')"; OUT="${OUT%<END>}"
@@ -194,7 +196,7 @@ for w_ in '- (none — closed)' '- none' '1. (none)'; do
 done
 : > "$SENT"; OLD_STATUS=$'Text\n\n---\n\n## Current Status\n\n**Phase**: diagnosed\n\n### Blocking\n- (none — ready for /idd-implement)'
 splice "$OLD_STATUS" > /dev/null
-assert_eq "the next write replaces an annotated value of an open issue" $'Text\n\n'"$NEW_STATUS" "$(cat "$SENT")"
+assert_eq "the next write replaces an annotated value of an open issue" $'Text\n\n'"$NEW_STATUS" "$(no_seal < "$SENT")"
 OUT="$(PATH="$TMP/bin:$PATH" STUB_BODY=x NUMBER=7 GITHUB_REPO=o/r CLAUDE_PLUGIN_ROOT="$TMP/nowhere" SCRUB_LEVEL=warn NEW_STATUS="$NEW_STATUS" bash -c "$SPLICE" 2>&1)"; RC=$?
 assert_exit "a missing helper stops the splice" 1 "$RC"
 assert_grep "…and names its path" "$TMP/nowhere/scripts/lib/actionability.sh" "$OUT"

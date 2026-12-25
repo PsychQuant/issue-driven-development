@@ -62,7 +62,7 @@ Aggregate report 在最後輸出（每個 issue 的 complexity 判定 + comment 
 **在動任何事之前**先用 `TaskCreate` 為這個 stage 建 todo list:
 
 ```
-TaskCreate(name="read_issue", description="gh issue view #NNN 讀 title/body/labels/comments；跑 Step 1 的 Type 訊號區塊（#385）與本文 meeting 的採信判斷，照印出的 RESOLVED 決定 `### Type`；本文宣告 meeting 而查不到作者身分時停下（#397）")
+TaskCreate(name="read_issue", description="先跑 Step 1 的 diagnosed-body 區塊（#350），再 gh issue view #NNN 讀 title/body/labels/comments；跑 Step 1 的 Type 訊號區塊（#385）與本文 meeting 的採信判斷，照印出的 RESOLVED 決定 `### Type`；本文宣告 meeting 而查不到作者身分時停下（#397）")
 TaskCreate(name="clarity_gate_check", description="Step 0.5 (v2.71.0+, #135): read the issue body for ### Clarity Surface unresolved rows; with a person present ask them first (AskUserQuestion, references/clarity-questions.md, #422), refuse if any is left per IC clarity axis hard-refuse rule (类比 PR Gate Check / idd-all-chain #119); backward compat: silent proceed if block absent (legacy pre-v2.71.0 issue)")
 TaskCreate(name="existing_work", description="Step 1.6 (#366): 呼叫 scripts/check-existing-work.sh，把證據寫進 Diagnosis 的 `### Existing work`（含 unknown 與 (none)）;只報告，任何 verdict 都不停止")
 TaskCreate(name="download_attachments", description="偵測 issue body/comments 的 attachment URL 全部下載到 .claude/.idd/attachments/issue-NNN/,寫 _manifest.json,parse(MCP-first: che-word-mcp / che-pdf-mcp / Read for images)。依 rules/process-attachments.md。忽略附件 = 忽略來源,違反鐵律。")
@@ -74,6 +74,7 @@ TaskCreate(name="complexity_assessment", description="Step 3.5: meeting-first 7-
 TaskCreate(name="sister_concern_surfacing", description="Step 3.6: re-read posted Diagnosis content + scout session log for sister-concern markers (也有 / sister / 同樣的 / 另外 / etc); per IC_R011 file-by-default (v2.72.0+, see references/ic-r011-checkpoint.md §1.1); PATCH Diagnosis comment with `### Sister Concerns Filed` audit trail (per IC_R011 #528)")
 TaskCreate(name="propose_corrections", description="Step 3.8 (#351): 診斷證明 issue body / 既有 comment 已發表的敘述有錯 → Diagnosis comment 加 ### Proposed Corrections（目標、段落、錯在哪、/idd-edit ... --correct 指令）；attended 逐項 AskUserQuestion，unattended 只列不做；絕不自己 PATCH 目標或寫歸檔")
 TaskCreate(name="confirm_and_route", description="與使用者確認診斷正確,依 complexity 顯示下一步命令")
+TaskCreate(name="stamp_diagnosis", description="Step 5 (#350): 診斷全部做完之後，把 Step 1 印出的 diagnosed-body 寫在 Diagnosis comment 的標題下面；沒寫成就不寫，下一次 /idd-all 會重新診斷")
 TaskCreate(name="auto_update_body", description="Step 5: 跑 /idd-update #NNN 同步 issue body Current Status phase → diagnosed（強制，常被漏；同 idd-close 2.18.1 模式）")
 ```
 
@@ -185,6 +186,17 @@ printf '%s\n' "$NEW_BODY" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/clarity-ga
 
 ### Step 1: 讀取 Issue
 
+讀正文**之前**先跑下面這一段，記下它印的 `#N diagnosed-body: <64 個字元>`（#350）。它是這時候的正文的 digest，不含 `idd-update` 管的 `## Current Status`（那一塊被別的東西改過時，digest 含「改過」這件事，所以那一塊也要讀；正文有 `<!-- idd:status-changed … -->` 那一行時，被換掉的字只在 GitHub 的編輯紀錄裡，讀得到就讀，讀不到就在 `### Root Cause / Analysis` 寫明）；Step 5 把它寫進 Diagnosis，之後 `/idd-all #N` 才看得出正文有沒有變。順序不能反過來：先讀正文再算，中間的改動就看不出來。只跑這一次；讀不到就不記，Step 5 不寫，診斷照常做。
+
+```bash
+# >>> diagnosed-body
+NUMBER='<N>'; GITHUB_REPO='<OWNER/REPO>'   # 區塊自己帶值（#414）：換成這次的 issue 號與 repo，保留單引號
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" repo="$GITHUB_REPO" || exit 1
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/diagnosis-resume.py" body-digest --repo "$GITHUB_REPO" --issue "$NUMBER" \
+  || echo "→ #$NUMBER diagnosed-body: none — Step 5 writes no stamp, and the next /idd-all diagnoses again"
+# <<< diagnosed-body
+```
+
 ```bash
 gh issue view $NUMBER --repo $GITHUB_REPO --json title,body,labels,comments
 ```
@@ -229,7 +241,7 @@ IDD type label 是封閉列舉：只有下表七個名稱是 type label，不得
 
 **`### Type` 那一行只寫採用的值**：可以在值後面加括號說明來源，但**不得以沒有採用的宣告開頭**——gate 只讀這一行開頭的字，寫成「meeting → feature（本文宣告 meeting，未採用）」會被讀成 meeting，等於把駁回的宣告又寫回去（#383 verify r6）。沒有採用的 meeting 寫在 `### Root Cause / Analysis`。
 
-**本文 meeting 的採信條件（#383 verify r5）**：`### Type` 寫 `meeting` 會讓 actionability gate 不評 Complexity 訊號，而 Diagnosis 是以維護者帳號貼出、通過作者過濾的。若照抄外部作者在本文寫的 `## Type: meeting`，作者改本文之後下一次 `/idd-all`（它每次都重跑本 skill）就能關掉 Complexity 訊號。所以本文的 `meeting` 只採信 issue 作者的 `author_association` 是 `OWNER`／`MEMBER`／`COLLABORATOR`（與受信任 Diagnosis 的過濾同一組）。type label 照舊信任：手動加 label 需要 triage 以上權限；issue form、template 或 workflow 自動加的 label 則是維護者事先設定的，等同維護者的意思。這條規則是本 skill 對模型的指示，不是程式強制。
+**本文 meeting 的採信條件（#383 verify r5）**：`### Type` 寫 `meeting` 會讓 actionability gate 不評 Complexity 訊號，而 Diagnosis 是以維護者帳號貼出、通過作者過濾的。若照抄外部作者在本文寫的 `## Type: meeting`，作者改本文之後下一次 `/idd-all`（正文變了，它會重跑本 skill，#350）就能關掉 Complexity 訊號。所以本文的 `meeting` 只採信 issue 作者的 `author_association` 是 `OWNER`／`MEMBER`／`COLLABORATOR`（與受信任 Diagnosis 的過濾同一組）。type label 照舊信任：手動加 label 需要 triage 以上權限；issue form、template 或 workflow 自動加的 label 則是維護者事先設定的，等同維護者的意思。這條規則是本 skill 對模型的指示，不是程式強制。
 
 **查不到作者身分時停下（#397）**：一次 API 失敗若改由內容推斷 type，可能得到 code 的 Complexity tier，unattended `/idd-all` 就會把維護者的會議 issue 照 code 流程 implement。所以查詢失敗（或回答裡沒有這個欄位）時隔兩秒再查一次，只再一次；仍然查不到，而本文宣告 meeting、沒有 type label 蓋過它（`RESOLVED=body-meeting`）時，區塊印出 `Diagnose stopped: author lookup — …` 並以 1 結束。這時**停止本 skill**：不貼 Diagnosis、不跑後面任何一步（包含 phase 更新），回報的最後一行就是那一行；batch 模式把這一張標 `aborted`，繼續下一張。attended 與 unattended 都一樣，不提問。本文沒有宣告 meeting 的 issue 用不到這個結果，照常診斷。區塊連 issue 都讀不到、印出 `type signals: unavailable` 時由你判斷：前面的 Type 訊號區塊印過 `RESOLVED=body-meeting`，或你讀到的本文 `## Type` 是 `meeting` 而沒有 type label，就照同樣的方式停下，自己印那一行。印出 `block-values:` 開頭的行時，是區塊裡的 issue 號或 repo 沒有換成這次的值，還沒有查過作者：填好再跑這個區塊，不要因此停止診斷，也不要印 `Diagnose stopped:`。
 
@@ -955,7 +967,32 @@ Diagnosis comment 到 #NNN 後，進行兩階段確認:
 
 ### Step 5: Auto-Update Issue Body（強制，不可省略）
 
-Step 4 確認 / routing 完成後**立刻**執行，更新 issue body 的 `Current Status` 區塊（phase → `diagnosed`）：
+**先在 Diagnosis 寫下診斷做完了（#350）**。Step 4 的確認與上面每一步都完成之後才跑：做到一半斷掉的診斷沒有這一行，`/idd-all #N` 就不會拿它往下做。`DIAGNOSED_BODY` 是 Step 1 印出的值，照抄；沒有印出、記不得，或 context 壓縮後不確定時不跑這一段，**不重新算一個**（重新算會把診斷期間的改動當成看過了）。這次診斷自己改過正文時（Step 3.4 的釐清、Step 3.8 的更正）照樣寫 Step 1 的值：正文與它不同，下一次 `/idd-all` 會重新診斷一次。
+
+```bash
+# >>> stamp-diagnosis
+# (category: state-field-update, scope: the one line `<!-- idd:diagnosed-body … -->` below the heading of the Diagnosis comment)
+NUMBER='<N>'; GITHUB_REPO='<OWNER/REPO>'; SCRUB_LEVEL='<enforce|warn|light>'   # 區塊自己帶值（#414），保留單引號；SCRUB_LEVEL 同 Step 3
+COMMENT_ID='<剛 post 的 Diagnosis comment id>'; DIAGNOSED_BODY='<Step 1 印出的 64 個字元>'
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" repo="$GITHUB_REPO" scrub="$SCRUB_LEVEL" || exit 1
+case "$COMMENT_ID" in ''|*[!0-9]*) echo "✗ Step 5: COMMENT_ID is not a comment id — no stamp" >&2; exit 1 ;; esac
+# #364: a repository the user cannot write to gets no internal note of IDD (references/third-party-target.md, row 12)
+[ "$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/target-place.py" access --repo "$GITHUB_REPO")" = write ] \
+  || { echo "→ #$NUMBER: no write access to $GITHUB_REPO — the Diagnosis gets no stamp, and the next /idd-all diagnoses again"; exit 0; }
+STAMP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/idd-diagnose-stamp-XXXXXX") || exit 1
+trap 'rm -rf "$STAMP_DIR"' EXIT
+# gh's exit code decides, never its output: the text of an error must not be written back as the Diagnosis (#833)
+gh api "repos/$GITHUB_REPO/issues/comments/$COMMENT_ID" --jq '.body // ""' > "$STAMP_DIR/old" \
+  && python3 "${CLAUDE_PLUGIN_ROOT}/scripts/diagnosis-resume.py" stamp --digest "$DIAGNOSED_BODY" < "$STAMP_DIR/old" > "$STAMP_DIR/new" \
+  && bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit-comment "$COMMENT_ID" --repo "$GITHUB_REPO" --body-file "$STAMP_DIR/new" --scrub-attested "$SCRUB_LEVEL" > /dev/null \
+  || { echo "✗ Step 5: #$NUMBER: the Diagnosis got no stamp (reason above); it is unchanged, and the next /idd-all diagnoses again" >&2; exit 1; }
+echo "→ #$NUMBER: the Diagnosis is marked as finished"
+# <<< stamp-diagnosis
+```
+
+結束碼不是 0 時不重試、不問人：把那一行 `✗` 寫進回報，照常往下。
+
+接著**立刻**執行，更新 issue body 的 `Current Status` 區塊（phase → `diagnosed`）：
 
 ```
 Skill(skill="issue-driven-dev:idd-update", args="#NNN")
