@@ -52,6 +52,7 @@ sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "lib"))
 import codexprobe  # noqa: E402
+import folderid  # noqa: E402
 import reviewrules  # noqa: E402
 import verifyhistory  # noqa: E402
 from ghread import Stop  # noqa: E402
@@ -204,7 +205,7 @@ def own_probe(target, d):
     """The very folder make_probe made for the round at `d` (PR #854 review): the path and the folder (device and inode)
     recorded in the round when it was made, in the system's temporary folder, with the round's name in its own name, owned
     by this user, and with the mark that names the round. A copy, a folder moved elsewhere, or any other folder a link
-    was pointed at is not it."""
+    was pointed at is not it. The volume can have got another device number since (#933, folderid.recorded)."""
     round_name = os.path.basename(os.path.normpath(d))
     if not os.path.isabs(target) or os.path.islink(target) or not os.path.isdir(target):
         return False
@@ -216,8 +217,8 @@ def own_probe(target, d):
     try:
         with open(os.path.join(d, PROBE_ID), encoding="utf-8") as fh:
             ident, path = fh.read().split("\n")[:2]
-        st = os.lstat(target)
-        if path != target or ident != f"{st.st_dev} {st.st_ino}":
+        dev, ino = (int(x) for x in ident.split(" "))
+        if path != target or not folderid.recorded([dev, ino], target, os.path.dirname(target)):
             return False
     except (OSError, UnicodeDecodeError, ValueError):
         return False

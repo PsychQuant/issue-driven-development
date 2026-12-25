@@ -830,18 +830,14 @@ def taken(d, n, why):
 
 def adopt(flight):
     """True when the place of the directory holds the folder an earlier next of this run moved there (the move into
-    the place is the last step of make_dir): a repository of its own that is the folder recorded before the move, by
-    its device and inode, and holds the mark next wrote. The URLs of origin and the binding are checked at the place by
+    the place is the last step of make_dir): a repository of its own that is the folder recorded before the move
+    (reststate.recorded_folder) and holds the mark next wrote. The URLs of origin and the binding are checked at the place by
     finish_dir afterwards, as for a folder this next moves: URLs read in the temporary folder are not asked of it, so
     that a configuration that applies only at the place does not turn it away (r17 #7)."""
     d, ident = flight["dir"], flight.get("ident")
     if not (isinstance(ident, list) and len(ident) == 2 and own_top(d)):
         return False
-    try:
-        s = os.stat(d)
-    except OSError:
-        return False
-    return [s.st_dev, s.st_ino] == ident and reststate.mark_of(d) == flight.get("mark")
+    return reststate.recorded_folder(flight) and reststate.mark_of(d) == flight.get("mark")
 
 
 def origin_url(top, repo):
