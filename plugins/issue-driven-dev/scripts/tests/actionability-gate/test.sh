@@ -1635,6 +1635,19 @@ assert_output_grep "reference: the decision on ### Blocking is recorded (#336)" 
 assert_output_grep "reference: … with the rejected alternative" 'Rejected: model judgement' "$REF"
 refute_output_grep "reference: the question is no longer open" 'Whether this field should be regex-read at all' "$REF"
 
+# ── #338: idd-route-backfill reads ### Complexity on its own; its column is not the gate's verdict ──
+# The reader is the idd-route binary, in another repository. What this repository can hold is what the skill says
+# about the value: never a rule that turns "no tier" into Simple, and a plain statement of what the column is not.
+# spectra-scenario: actionability-gate / A diagnosis without a usable tier in the backfilled statistics / what a backfilled value may be read as
+BF_="$ROOT/plugins/idd-route/skills/idd-route-backfill/SKILL.md"
+assert_true "idd-route-backfill: the skill is there" "[ -s '$BF_' ]"
+refute_output_grep "idd-route-backfill: no 'fall back Simple' parsing rule" 'fall back Simple' "$BF_"
+assert_output_grep "idd-route-backfill: the Complexity rule says it is not the gate's verdict" '盡力而為的對照值，不是 gate 的判定' "$BF_"
+assert_output_grep "idd-route-backfill: a backfilled Simple may be a diagnosis without a usable tier" '或 Diagnosis 沒有可用的 tier' "$BF_"
+assert_output_grep "idd-route-backfill: it must not route an issue" '不得用它判斷 issue 能不能動' "$BF_"
+assert_output_grep "idd-route-backfill: what the binary owes, for the three results without a tier" 'exit 3、4、5）寫 `unknown`，不寫 `Simple`' "$BF_"
+assert_output_grep "idd-route-backfill: the user is told after a run" '回填的 Complexity 是對照值' "$BF_"
+
 # ── #445: a verify round that failed does not hold the next fix round ────────
 # spec-example: actionability-gate / what idd-update writes after a verify that failed
 UPDATE="$HERE/../../../skills/idd-update/SKILL.md"

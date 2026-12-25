@@ -38,7 +38,7 @@ claude plugin marketplace add PsychQuant/issue-driven-development
 claude plugin install idd-route@issue-driven-development
 ```
 
-The wrapper auto-downloads the universal binary from [`PsychQuant/idd-route-swift`](https://github.com/PsychQuant/idd-route-swift) releases on first use.
+The wrapper auto-downloads the universal binary from [`PsychQuant/idd-route-swift`](https://github.com/PsychQuant/idd-route-swift) releases on first use: the version that the plugin names, and no other. When the plugin records its SHA-256, the wrapper neither installs nor runs a file that is not the recorded one: it compares every download, and the installed file on every run. The IDD skills call `~/bin/idd-route` directly, without that check.
 
 ## Config
 
