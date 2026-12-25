@@ -291,8 +291,19 @@ def attempt_ok(a):
             and isinstance(a.get("tmps", []), list) and all(path(t) for t in a.get("tmps", []))
             and isinstance(a.get("mark", ""), str) and isinstance(a.get("origin", ""), str) and isinstance(a.get("push", ""), str)
             and isinstance(a.get("made", False), bool) and a.get("left") in LEFT and strings(a.get("changed", []))
+            # #940: the open pull request taken over for it, when that was opened, since when what is said counts (lib/openpr.py window)
+            and (a.get("pr") is None or (number(a["pr"]) and isinstance(a["branch"], str) and is_time(a["opened"]) and is_time(a["since"])
+                                         and (a["diagnosis"] is None or number(a["diagnosis"]))))
             and (a.get("ident") is None or (isinstance(a["ident"], list) and len(a["ident"]) == 2 and all(number(x) for x in a["ident"])))
             and (at is None or (isinstance(at, dict) and all(isinstance(at.get(k), str) for k in AT_KEYS))))
+
+
+def prs_ok(prs):
+    """What a run stores about the open pull requests it looks at before the issues (#940). None: a run that began before
+    rest mode did that; it goes on with the issues. No new version of the state, so that such a run is still read."""
+    return prs is None or (isinstance(prs["done"], bool) and isinstance(prs["left"], list) and all(
+        isinstance(p["number"], int) and not isinstance(p["number"], bool) and isinstance(p["reason"], str)
+        and isinstance(p.get("updated", ""), str) and isinstance(p.get("head", ""), str) for p in prs["left"]))
 
 
 def usable(st, root):
@@ -304,7 +315,7 @@ def usable(st, root):
                     and isinstance(st["origin"], str) and st["origin"]
                     and isinstance(st["token_digest"], str) and DIGEST_RE.match(st["token_digest"])
                     and is_time(st["started_at"]) and is_time(st["updated_at"]) and isinstance(st["attempts"], list)
-                    and all(attempt_ok(a) for a in st["attempts"])
+                    and all(attempt_ok(a) for a in st["attempts"]) and prs_ok(st.get("prs"))
                     and (st["stop"] is None or isinstance(st["stop"]["reason"], str))
                     and belongs(st, root))
     except (KeyError, TypeError, AttributeError):

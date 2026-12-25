@@ -12,6 +12,7 @@ cases, and nothing else about a comment makes it count:
 A reader chooses whether case 2 applies to it (closed list; a reader that is not named here reads writers only):
 
   the Diagnosis (lib/diagnosis.py: the actionability gate, rest mode, the close stage)     cases 1 and 2
+  the record of the CI gate for a commit (lib/openpr.py: rest mode, the close stage)        cases 1 and 2
   `spec-change.py plan` and `ic` called with `--authors writers-or-operator`
       (idd-implement and the spec contract for the plan, idd-verify for the Implementation Complete)   cases 1 and 2
   `spec-change.py ic` as the close gate calls it (idd-close Step 1.57)                      case 1

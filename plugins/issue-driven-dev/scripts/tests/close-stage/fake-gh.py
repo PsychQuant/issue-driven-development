@@ -40,6 +40,9 @@ Files read (all optional unless the call needs them):
   earlier-pr.json       `gh pr view --json state,mergeCommit,mergedAt,headRefOid`, the read of a merge an earlier close
                         stage of the same run may have made (default: OPEN); earlier-pr.rc its exit code (default 0);
                         earlier-pr-<k>.json answers that read in order, the last repeating
+  pr-rest.json          fields that replace those of `gh api repos/o/r/pulls/9`, the open pull request a rest run took over
+                        (#940; default: the entry of prs.json, by me, no reviewer, label or assignee)
+  pr-accounts.json      its commits, as the jq of openpr.check_accounts gives them (default: none)
   issue-state           `gh issue view --json state` (default CLOSED)
   issue-body            `gh issue view --json body` (default empty)
   protected             `protected` of the default branch (default false); rules.json, protection.json: the rules and
@@ -105,6 +108,17 @@ import re
 if argv[0] == "api" and re.match(r"^repos/[^/]+/[^/]+/issues/\d+$", argv[1]):
     print(json.dumps({"state": "open", "title": "t", "labels": [], "body": read("issue-body", ""),
                       "body_html": read("issue-body.html", "")})); sys.exit(0)
+if argv[0] == "api" and re.match(r"^repos/o/r/pulls/9/commits", argv[1]):
+    print(read("pr-accounts.json", "[]")); sys.exit(0)
+if argv[:2] == ["api", "repos/o/r/pulls/9"]:
+    p = next(iter(json.loads(read("prs.json", "[]"))), {})
+    full = {"full_name": "o/r"}
+    view = {"number": 9, "state": "open" if p else "closed", "title": p.get("title", ""), "body": "Refs #7", "html_url": p.get("url", ""), "draft": False,
+            "user": {"login": "me"}, "head": {"ref": p.get("headRefName", ""), "sha": p.get("headRefOid", ""), "repo": full},
+            "base": {"ref": p.get("baseRefName", ""), "sha": "", "repo": full},
+            "requested_reviewers": [], "requested_teams": [], "labels": [], "assignees": []}
+    view.update(json.loads(read("pr-rest.json", "{}")))
+    print(json.dumps(view)); sys.exit(0)
 if argv[0] == "api" and argv[1].endswith("/comments"):
     jq = argv[argv.index("--jq") + 1]
     out = subprocess.run(["jq", "-c", jq], input=read("comments.json", "[]"), capture_output=True, text=True)
