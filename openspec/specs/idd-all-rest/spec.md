@@ -405,9 +405,6 @@ In each of these cases `next` SHALL record the issue as stopped with that reason
 - **WHEN** `next` is called
 - **THEN** it does what the row says; when #5 is not handed out, no directory was made for it and the run state holds it as stopped with the reason of the row
 
----
-
-
 <!-- @trace
 source: idd-857-shared-branch-commits
 updated: 2026-12-22
@@ -814,9 +811,6 @@ The path of the directory is on the line below `#5`, in the part of the issues h
 - **GIVEN** a run at `T` in which `next` handed out #5, then the directory of #5 moved away and another folder put at its place
 - **WHEN** `report` runs
 - **THEN** the line below `#5` names the place and says that it is not the clone the run made
-
----
-
 
 <!-- @trace
 source: idd-583-fix2
