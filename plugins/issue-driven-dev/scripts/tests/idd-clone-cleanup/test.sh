@@ -98,6 +98,12 @@ new_main; git -C "$D" worktree add -q -b other "$WORK/wt-of-clone$SEQ" main
 clean; kept "a clone with a linked worktree of its own" "linked worktrees of its own"
 new_main; : > "$D/.git/MERGE_HEAD"; clean; kept "a merge under way" "under way"
 
+# a change idd-plan discarded in the clone is kept in its git directory, and nowhere else (#497)
+new_main; mkdir -p "$D/.git/idd-discarded-changes"; clean; removed "an empty folder for discarded changes does not keep it"
+new_main; mkdir -p "$D/.git/idd-discarded-changes/idd-7-x-20261224T000000Z"; clean
+kept "a discarded change in its git directory" "idd-7-x-20261224T000000Z in .git/idd-discarded-changes exists only in the clone"
+new_main; echo x > "$D/.git/idd-discarded-changes"; clean; kept "that place cannot be read as a folder" ".git/idd-discarded-changes could not be read"
+
 # origin cannot be reached: what it has is not known
 new_main; mv "$O" "$O.away"; clean; kept "origin cannot be fetched" "could not be fetched"
 mv "$O.away" "$O"; clean; removed "…and once origin answers again it goes"
