@@ -10,6 +10,8 @@ import os
 import re
 
 import clarity
+import commentauthor
+import diagnosis
 import rendered
 from ghread import (Stop, TRUSTED, Unread, can_write, comment_editor, connection, entry_count, first_line, gh_json, html_root,
                     in_window, latest_diagnosis, run_cmd, ts)
@@ -156,6 +158,21 @@ def check_issue_authors(repo, meta):
             raise Stop(f"the issue's {role} {login} has no write access — a person reviews and merges this one")
 
 
+def newest_diagnosis(comments, operator):
+    """(when it was posted in seconds, its id) of the newest trusted Diagnosis (lib/diagnosis.py), or None without one.
+    `operator`: as in commentauthor.Rule."""
+    rule, newest = commentauthor.Rule(operator), None
+    for c in comments:
+        if diagnosis.is_diagnosis(c.get("body")) and rule.counts(c):
+            newest = c
+    if newest is None:
+        return None
+    at = ts(newest.get("created_at"))
+    if not at:
+        raise Unread("could not read when the Diagnosis was posted")
+    return at, newest.get("id")
+
+
 def check_others(me, since, comments, meta, when="after the run started", known=None):
     """Nobody but this account touched the issue after the run began (#392 verify r4 #4, #48).
 
@@ -167,6 +184,11 @@ def check_others(me, since, comments, meta, when="after the run started", known=
     stays at verified. Bots are exempt: a repo admin installed them. This
     account's own comments are the run's, and cannot be told apart from a
     person typing as this account (a known limit).
+
+    A run can go by a Diagnosis that is older than itself (#350, scripts/diagnosis-resume.py). For a deleted comment, and
+    for nothing else, the window therefore begins at the newest trusted Diagnosis when that is older than `since`: that
+    Diagnosis may have read the comment, and the comment is not there any more for anyone to see. It is asked here, where
+    every merge and push asks right before it lands, and not before the run began: no deletion falls in between.
 
     For a pull request the run did not open (#940, lib/openpr.py) `since` is earlier than the run, `when` says what it is
     in the reason, and `known` is the id of the Diagnosis it begins with: that one was read, only an edit of it is new.
@@ -195,14 +217,17 @@ def check_others(me, since, comments, meta, when="after the run started", known=
         if who != me and (e.get("editor") or {}).get("__typename") != "Bot" and in_window(e.get("editedAt"), since):
             raise Stop(f"{who or 'an unknown account'} edited the issue text {when} — "
                        "a person reviews and merges this one")
-    for d in connection(meta, "timelineItems", since, "createdAt", "the issue's timeline"):
-        if not in_window(d.get("createdAt"), since):
-            continue
+    found = newest_diagnosis(comments, me)
+    read_since = min(since, found[0]) if found else since
+    for d in connection(meta, "timelineItems", read_since, "createdAt", "the issue's timeline"):
         if d.get("__typename") == "CommentDeletedEvent":
             who = (d.get("deletedCommentAuthor") or {}).get("login")
-            if who != me:
-                raise Stop(f"a comment by {who or 'an unknown account'} was deleted {when} — "
+            if who != me and in_window(d.get("createdAt"), read_since):
+                said = when if in_window(d.get("createdAt"), since) else "after the Diagnosis the run goes by was posted"
+                raise Stop(f"a comment by {who or 'an unknown account'} was deleted {said} — "
                            "the run may have read it; a person reviews and merges this one")
+            continue
+        if not in_window(d.get("createdAt"), since):
             continue
         login, bot = event_account(d)
         if login != me and not bot:

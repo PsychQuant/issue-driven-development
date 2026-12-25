@@ -112,6 +112,7 @@ EOF
 PASS_LINE="**PASS** — 0 blocking, 0 follow-up"
 SEATLESS="without the cross-model seat (its quota was used up)"   # #890: how a decision, and a report, name that one gap
 ONLY_GAP="codex: cross-model pass incomplete — its quota is used up"
+SINCE_DIAGNOSIS="after the Diagnosis the run goes by was posted"   # #350: when a comment was deleted
 LEFT="**FAIL** — 0 blocking, 1 in-scope fix"   # #607: a PASS with an incomplete coverage line is unparseable to the gate
 base_of() { git -C "$C" merge-base origin/main "$1"; }
 
@@ -570,7 +571,7 @@ run_stage; stop_case "the issue text edited by someone else after the run starte
 pr_scenario deleted-after; echo '{"data":{"repository":{"issue":{"state":"OPEN","author":{"login":"me"},"editor":null,"userContentEdits":{"nodes":[]},"timelineItems":{"totalCount":5,"filteredCount":1,"nodes":[{"__typename":"CommentDeletedEvent","createdAt":"2099-01-01T00:00:00Z","deletedCommentAuthor":{"login":"stranger"}}]}}}}}' > "$S/gh/authors.json"
 run_stage; stop_case "a comment deleted after the run started (r4 #4)" "was deleted after the run started"
 pr_scenario deleted-before; echo '{"data":{"repository":{"issue":{"state":"OPEN","author":{"login":"me"},"editor":null,"userContentEdits":{"nodes":[]},"timelineItems":{"totalCount":5,"filteredCount":1,"nodes":[{"__typename":"CommentDeletedEvent","createdAt":"2020-01-01T00:00:00Z","deletedCommentAuthor":{"login":"stranger"}}]}}}}}' > "$S/gh/authors.json"
-run_stage; merged_case "a comment deleted before the run started"
+run_stage; merged_case "a comment deleted before the run started, and before its Diagnosis"
 pr_people() { # partial PR JSON, merged over the defaults (author me, nothing else)
   python3 - "$S/gh/pr-people.json" "$1" <<'EOF'
 import json, sys
@@ -621,6 +622,30 @@ pr_scenario issue-labelled; issue_meta_json '{"timelineItems":{"totalCount":5,"f
 stop_case "a label added to the issue by a teammate (r5 #6)" "labelled the issue"
 pr_scenario issue-many; issue_meta_json '{"timelineItems":{"totalCount":154,"filteredCount":150,"nodes":[{"__typename":"LabeledEvent","createdAt":"2099-01-01T00:00:00Z","actor":{"login":"me","__typename":"User"}}]}}'; run_stage
 stop_case "more issue events than one read returns, all after the run began (r5 #2)" "more entries than one read returns"
+# spec-example: idd-pr-hitl-modes / a comment deleted before the run began
+# spectra-scenario: idd-pr-hitl-modes / An outsider deletes a comment before the run begins / a comment deleted before the run began
+# #350: a run can go by a Diagnosis older than itself. The one of the fixture is of 2026-01-01.
+issue_events() { # count "type login time[;type login time…]" → the newest events of the issue, and how many there are
+  issue_meta_json "$(python3 - "$@" <<'EOF'
+import json, sys
+nodes = []
+for row in sys.argv[2].split(";"):
+    kind, who, at = row.split()
+    who = None if who == "-" else {"login": who}
+    nodes.append({"__typename": kind, "createdAt": at, **({"deletedCommentAuthor": who} if kind == "CommentDeletedEvent" else {"actor": dict(who, __typename="User")})})
+print(json.dumps({"timelineItems": {"totalCount": 200, "filteredCount": int(sys.argv[1]), "nodes": nodes}}))
+EOF
+)"
+}
+pr_scenario deleted-since-diagnosis; issue_events 1 "CommentDeletedEvent stranger 2026-01-02T00:00:00Z"; run_stage; stop_case "a comment deleted between the Diagnosis and the run" "a comment by stranger was deleted $SINCE_DIAGNOSIS"
+pr_scenario deleted-since-unknown; issue_events 1 "CommentDeletedEvent - 2026-01-02T00:00:00Z"; run_stage; stop_case "… by an account GitHub does not name" "a comment by an unknown account was deleted $SINCE_DIAGNOSIS"
+pr_scenario deleted-since-own; issue_events 1 "CommentDeletedEvent me 2026-01-02T00:00:00Z"; run_stage; merged_case "… one of this account"
+pr_scenario labelled-since-diagnosis; issue_events 1 "LabeledEvent teammate 2026-01-02T00:00:00Z"; run_stage; merged_case "a label a teammate added between the Diagnosis and the run"
+pr_scenario deleted-then-diagnosed; add_comment me diag-simple -1800; issue_events 1 "CommentDeletedEvent stranger 2026-01-02T00:00:00Z"; run_stage; merged_case "a comment deleted before the newest Diagnosis"
+pr_scenario deleted-in-the-wait; issue_events 1 "CommentDeletedEvent stranger 2026-01-02T00:00:00Z"; mv "$S/gh/authors.json" "$S/later.json"; printf 'cp "%s" "%s"\n' "$S/later.json" "$S/gh/authors.json" > "$S/gh/on-checks.sh"; run_stage
+stop_case "such a deletion that GitHub shows only right before the merge" "a comment by stranger was deleted $SINCE_DIAGNOSIS"
+pr_scenario events-since-diagnosis; issue_events 150 "LabeledEvent me 2026-01-02T00:00:00Z;LabeledEvent me 2099-01-01T00:00:00Z"; run_stage; stop_case "more events than one read returns, the oldest read is newer than the Diagnosis" "more entries than one read returns"
+pr_scenario events-before-diagnosis; issue_events 150 "LabeledEvent me 2025-12-31T00:00:00Z;LabeledEvent me 2099-01-01T00:00:00Z"; run_stage; merged_case "… and the oldest read is older than the Diagnosis"
 # 2026-11-10: GitHub's totalCount counts every timeline entry (commits, comments); the entries that match the filter are
 # counted by filteredCount. The first two answers were recorded from a sandbox PR and its issue.
 pr_scenario real-pr-timeline; cp "$FX/real-pr-one-commit.json" "$S/gh/pr-people.json"; run_stage
