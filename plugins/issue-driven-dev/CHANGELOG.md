@@ -14,6 +14,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   implementation, and which `git rebase --onto` takes the first issue's commits out after the merge; before that rebase
   there is no verify, no push and no pull request. `/idd-all` points there and, as before, stacks no branch itself.
   Change `idd-907-stacked-issue-docs`.
+- **`/idd-close` runs in a Claude Code cloud session (#779).** It was the one step of the flow that still needed a local
+  session after `/idd-all` had run in the cloud. It is called the same way and needs no preparation: a session that a
+  person attends installs the pinned packages of the comment check when they are missing and completes a shallow history
+  before the first gate. The blocks of the skill are the same text in both places; `scripts/lib/cloud-gh.sh` answers their
+  `gh` porcelain over REST in a cloud session and changes nothing locally. A session nobody attends stops before anything
+  is posted. History that cannot be read is reported as not checked, not as "no commit". The distribution sync is left
+  for a local session, with its commands in the closing summary. Step 4 now fails when the issue did not close after the
+  summary was posted. `/idd-all` in the cloud still ends at verified. Changes `idd-779-idd-close-cloud` and `idd-779-fix1`.
 - **A place for the programs of the plugin that move to Swift, and nothing that uses it yet (#896).** `swift/` is one
   package that makes one executable, `idd`; it has only `idd version`. `scripts/idd` starts the version that
   `swift/release.txt` names: from the cache, by a download whose SHA-256 is the recorded one, or by a build on the
