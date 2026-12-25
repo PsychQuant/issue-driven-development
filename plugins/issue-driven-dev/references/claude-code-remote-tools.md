@@ -201,13 +201,15 @@ asked.
 
 - **One command lists what was built on the issue, in both places**: `scripts/reorganize-downstream.py list`. The issues and
   pull requests that refer to it come from the timeline (`GET repos/R/issues/N/timeline`, `cross-referenced`), not from a
-  search.
+  search; its sub-issues, its parent and what it blocks or is blocked by come from REST as well.
 - **Before it reads commits it completes the clone** with `cloud-close-prep.sh history`, and reads the default branch as
-  origin has it now (`tip`) and the branches `idd/N` and `idd/N-*` that origin has. Nothing is checked out.
+  origin has it now (`tip`) and every branch origin has: work can stand on `idd/cluster-*` or on any other name. The commits
+  are fetched, nothing is checked out and no branch is made. A commit that the timeline names (`referenced`) and that is on
+  none of them is listed too.
 - **Not seen is not "none".** Each of the five sources (`comments`, `references`, `commits`, `branches`, `changes`) says how
-  many items were read, or `NOT READ` with the reason; then the command exits 3 and Step 2 stops to ask. Step 4 runs
-  `reorganize-downstream.py check` before it posts: a source that was not read has to be named in the comment, and in a
-  session nobody attends such a list is never posted from.
+  many items were read, or `NOT READ` with the reason, a clone of another repository included; then the command exits 3 and Step 2 stops to ask. Step 4 runs
+  `reorganize-downstream.py check` before it posts: each source that was not read needs its line in the comment (`check`
+  prints the missing ones), and in a session nobody attends such a list is never posted from.
 - **The Re-baseline comment leaves through `gh-egress.sh`**, after `cloud-post-prep.sh`; `--shown` works as for a comment.
   The corrections go through `/idd-edit` and `/idd-comment`, one question each; when nobody attends they are listed only.
 - **Closing a pull request** that was ruled invalid is left to the person: `gh pr close` is GraphQL.

@@ -6,10 +6,10 @@
 
 ## What Changes
 
-- 清點收成 `scripts/reorganize-downstream.py list`，本機與雲端同一個指令，讀五個來源：留言、GitHub 在 timeline 記下的引用、commit、`idd/N-*` branch、Spectra change。
+- 清點收成 `scripts/reorganize-downstream.py list`，本機與雲端同一個指令，讀五個來源：留言、GitHub 在 timeline 記下的引用（與 sub-issue、互相擋住的 issue）、commit、`idd/N-*` branch、Spectra change。commit 與 change 看每一條 branch，不只 `idd/N-*`；timeline 記下、但已經不在任何 branch 上的 commit 也列。
 - 每個來源各自說讀到幾筆，或沒有讀到與原因；有一個沒讀到就以 3 結束，Step 2 停下問，沒有人在場就到此為止。
-- 雲端先補齊 shallow clone 的歷史，也讀 origin 的預設 branch 與 origin 上的 branch。
-- Step 4 經 `gh-egress.sh` 貼出；貼之前 `reorganize-downstream.py check` 核對沒讀到的來源都寫進「沒有查的來源」。
+- 雲端先補齊 shallow clone 的歷史，也讀 origin 現在的每一條 branch。origin 不是這個 repo 的 clone 不算讀到。
+- Step 4 經 `gh-egress.sh` 貼出；貼之前 `reorganize-downstream.py check` 核對沒讀到的來源在「沒有查的來源」各有一行。
 - 對照文件拿掉 not ported 那一列，更正「`gh api search/…` 不能用」。
 - `idd-reorganize` 不再用名稱搜尋，從 `repo-current-name` 的清單拿掉。
 

@@ -4,7 +4,7 @@ goes through GraphQL — every porcelain command, `gh api graphql` — or the se
 is a line `REJECT <arguments>` in $CLOUD_GH/calls.log, so a call on the path that was not ported fails the suite.
 
 State, $CLOUD_GH/state.json: {"repo": {…}, "repos": {"a/b": {…}}, "issues": {"7": {…}}, "comments": {"7": […]}, "pulls": […],
-"timeline": {"7": […]}, "renamed": {"old/name": "o/r"}} in REST shapes; a GET under an old name is redirected, as GitHub does it.
+"timeline": {"7": […]}, "links": {"7": {"sub_issues": […], "dependencies/blocking": […]}}, "commits": {"<sha>": {…}}, "renamed": {"old/name": "o/r"}} in REST shapes; a GET under an old name is redirected, as GitHub does it.
 $CLOUD_GH/fail holds one path per line; a GET of such a path answers 404 with GitHub's JSON error on stdout, as `gh api`
 prints it. Writes change the state. Nothing here reaches a network.
 """
@@ -157,6 +157,10 @@ if rest[0] == "issues" and len(rest) == 3 and rest[2] == "events":
     out([])
 if rest[0] == "issues" and len(rest) == 3 and rest[2] == "timeline":   # #959
     out(page(state.get("timeline", {}).get(rest[1], [])))
+if rest[0] == "issues" and "/".join(rest[2:]) in ("sub_issues", "dependencies/blocking", "dependencies/blocked_by"):   # #959
+    out(page(state.get("links", {}).get(rest[1], {}).get("/".join(rest[2:]), [])))
+if rest[0] == "commits" and len(rest) == 2 and rest[1] in state.get("commits", {}):   # #959
+    out(state["commits"][rest[1]])
 if rest[0] == "labels" and len(rest) == 2 and rest[1] in ("bug", "enhancement"):
     out({"name": rest[1]})
 if rest[0] == "pulls" and len(rest) == 1:

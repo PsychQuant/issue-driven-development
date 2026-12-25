@@ -53,13 +53,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   summary was posted. `/idd-all` in the cloud still ends at verified. Changes `idd-779-idd-close-cloud` and `idd-779-fix1`.
 - **`/idd-reorganize` runs in a Claude Code cloud session, and its list says what it could not read (#959).** Step 2 is one
   command now, the same in both places: `scripts/reorganize-downstream.py list` reads the comments, the issues and pull
-  requests that refer to the issue, the commits, the branches `idd/N-*` and the Spectra changes, those on the branches
-  too. The references come from what GitHub recorded in the timeline instead of a search, so an issue whose text only looks
+  requests that refer to the issue (its sub-issues and what it blocks too), the commits, the branches `idd/N-*` and the
+  Spectra changes. Commits and changes are read on every branch, `idd/cluster-*` and any other name included, and a commit
+  that only GitHub's timeline still names is listed as well. The references come from what GitHub recorded in the timeline instead of a search, so an issue whose text only looks
   alike is no longer listed, nor a number that stands only inside a code span; branches were not listed at all before. In
-  a cloud session the history of a shallow clone is completed first, and origin is asked for its default branch and its
-  branches. A source that cannot be read is named with the reason, never shown as empty: the command exits 3, the step stops to
-  ask, and without a person it ends there. A shallow clone counts as not read in a local session too. The Re-baseline
-  comment now leaves through `gh-egress.sh`, and only after a check that it names every source that was not read. The
+  a cloud session the history of a shallow clone is completed first, and origin is asked for all its
+  branches; a local session does not ask and says so. A source that cannot be read is named with the reason, never shown as empty: the command exits 3, the step stops to
+  ask, and without a person it ends there. A shallow clone counts as not read in a local session too, and so does the clone of
+  another repository. The Re-baseline comment now leaves through `gh-egress.sh`, and only after a check that it has a line
+  for every source that was not read; the command prints those lines. The
   cloud reference no longer says that `gh api search/…` is blocked. Change `idd-959-reorganize-in-a-cloud-session`.
 - **`/idd-comment` and `/idd-edit` run in a Claude Code cloud session (#958, with #961).** They are called the same way
   and need no preparation: the packages of the comment check are installed when they are missing, and when that fails

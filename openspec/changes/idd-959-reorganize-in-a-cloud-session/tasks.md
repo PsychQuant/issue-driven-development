@@ -1,6 +1,6 @@
 ## 1. 清點
 
-- [x] 1.1 Example「the same list from a whole local clone and from a new cloud clone」「each source that cannot be read stops the list」：`reorganize-cloud` suite 執行 Step 2 自己的區塊，擋掉 GraphQL；驗證：舊版失敗
+- [x] 1.1 Example「the same list from a whole local clone and from a new cloud clone」「work on a branch whose name does not say the issue」「a clone of another repository」「each source that cannot be read stops the list」：`reorganize-cloud` suite 執行 Step 2 自己的區塊，擋掉 GraphQL；驗證：舊版失敗
 - [x] 1.2 [after: 1.1] requirement「idd-reorganize lists what was built on an issue, or says what it could not read」：`reorganize-downstream.py list`、`idd-reorganize` Step 2；驗證：1.1 通過
 - [x] 1.3 [after: 1.2] requirement「A search by repository name uses the repository's current name」：清單拿掉 `idd-reorganize`；驗證：`repo-current-name`、`commit-issue-ref` 通過
 
