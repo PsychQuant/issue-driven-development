@@ -253,7 +253,7 @@ if [ "$(gh api "repos/$GITHUB_REPO" --jq .permissions.push 2>/dev/null)" = true 
    | `{"next": null, "done": true}` | 做「結束」一節 |
    | `{"next": null, "stopped": "…"}` | 做「結束」一節 |
 
-   不是為了 open PR 而交出的每一張，`next` 交出之前自己問它有沒有既有的工作，有就不交出、記為 existing work，接著看下一張。它問四件事（封閉清單）：`$REST_ROOT` 的 repo 有沒有這一張的本機 branch（`idd/N` 或 `idd/N-…`）；別的本機 `idd/` branch 上有沒有預設 branch 沒有、而且是這一張的 commit（subject 結尾 `(#N)`，或以 `Refs` 開頭的一行，#857）；這一張資料夾的位置上是不是已經有東西（先前的 run 留下的）；以及單張流程 Step 0.5.1 用的同一支 `scripts/check-existing-work.sh`（它在狀態資料夾裡自己的 repo `rest-check.git` 讀 `origin` 的 branch，`$REST_ROOT` 不 fetch）。最後一項一次問很多張（#954）：排在最前面的先單獨問，它不是 `clear` 時，其餘還沒試過的一次問完（一次最多 100 張），要交出的那一張在交出之前再單獨問一次。每判定一張就寫進 run 的狀態，`next` 中途被結束時，已經判定的還在。只有回 `clear` 才交出：`resume`、`blocked` 是有人已經開始的工作；查不出來（`unknown`、查詢失敗）也不交出，因為查不出來不等於沒有。
+   不是為了 open PR 而交出的每一張，`next` 交出之前自己問它有沒有既有的工作，有就不交出、記為 existing work，接著看下一張。它問四件事（封閉清單）：`$REST_ROOT` 的 repo 有沒有這一張的本機 branch（`idd/N` 或 `idd/N-…`）；別的本機 `idd/` branch 上有沒有預設 branch 沒有、而且是這一張的 commit（subject 結尾 `(#N)`，或以 `Refs` 開頭的一行，#857）；這一張資料夾的位置上是不是已經有東西（先前的 run 留下的）；以及單張流程 Step 0.5.1 用的同一支 `scripts/check-existing-work.sh`（它在狀態資料夾裡自己的 repo `rest-check.git` 讀 `origin` 的 branch，`$REST_ROOT` 不 fetch）。最後一項一次問很多張（#954）：排在最前面的先單獨問，它不是 `clear` 時，其餘還沒試過的一次問完（一次最多 100 張），要交出的那一張在交出之前再單獨問一次。一次問很多張的那一次有讀取失敗時，只有確定會擋的 PR 算數，其他的（包括 `resume`）輪到時單獨再問。每判定一張就寫進 run 的狀態，`next` 中途被結束時，已經判定的還在。只有回 `clear` 才交出：`resume`、`blocked` 是有人已經開始的工作；查不出來（`unknown`、查詢失敗）也不交出，因為查不出來不等於沒有。
 
    `next` 以 1 結束並要求先對某一張再呼叫一次 `record` 時，是那一張的 `record` 做到一半中斷了：對那一張再做一次第 5 步的 `record`（不必再給原因），再回到這一步。
 

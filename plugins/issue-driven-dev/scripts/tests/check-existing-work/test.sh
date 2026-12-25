@@ -394,6 +394,11 @@ assert_eq "#954: an answer without a creation time is one that cannot be read" "
 reset_fx; issue 1 OPEN $ISSUE_T; issue 3 OPEN $ISSUE_T; pr merged 21 x/1 mo1 $NEWER $NEWER "Refs #3"; touch "$FX/fail_events_3"
 OUT=$(run 3 1)
 assert_eq "#954: the reopenings of an issue cannot be read: it is blocked, the one after it is clear" "blocked|clear|1" "$(verdict "$OUT" 3)|$(verdict "$OUT" 1)|$(field "$OUT" "len(d['errors'])")"
+assert_eq "#954: … and the entry says that its events were not read" "[(False, True)]" "$(field "$OUT" "[(e['excused'], e.get('events_unread')) for e in d['issues']['3']['evidence']]")"
+rm "$FX/fail_events_3"; echo '<html>' > "$FX/events_3.json"; OUT=$(run 3 1)
+assert_eq "#954: … the same when the answer cannot be read" "blocked|1|[True]" "$(verdict "$OUT" 3)|$(field "$OUT" "len(d['errors'])")|$(field "$OUT" "[e.get('events_unread') for e in d['issues']['3']['evidence']]")"
+echo '[]' > "$FX/events_3.json"; OUT=$(run 3 1)
+assert_eq "#954: … and nothing of it when they were read" "blocked|0|[None]" "$(verdict "$OUT" 3)|$(field "$OUT" "len(d['errors'])")|$(field "$OUT" "[e.get('events_unread') for e in d['issues']['3']['evidence']]")"
 
 # ── 9. usage ────────────────────────────────────────────────────────────────
 PATH="$W/bin:$PATH" bash "$SCRIPT" >/dev/null 2>&1; assert_exit "no arguments → exit 2" 2 $?

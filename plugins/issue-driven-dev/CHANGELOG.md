@@ -199,7 +199,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   most 100 at once). The one it hands out is asked about once more right before that, so a pull request opened meanwhile
   is still seen. Each candidate is written into the run as soon as it is decided, as before. `check-existing-work.sh`
   reads eight issues at a time (103 issues of this repository: 14 seconds instead of 57), and a read that fails for one
-  issue no longer makes the other issues of the call `unknown`. Change `idd-954-ask-about-many-at-once`.
+  issue no longer makes the other issues of the call `unknown`. When a read of that call failed, only a pull request
+  that blocks for sure is taken from that call; every other candidate is asked about by itself, so a branch that a merge
+  left behind is not recorded as work. Change `idd-954-ask-about-many-at-once`.
 - **A probe of the cross-model seat says when its call could not be ended (#885).** When the time of the probe was up and
   the system refused the signal, `codex-call` went on until its own limit, and the line was that of any other timeout. The
   line of `verify-round.py probe` and `close-stage.py init` now also says `the call (pid N) could not be ended`. The answer

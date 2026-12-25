@@ -15,7 +15,8 @@ Files read (all optional unless the call needs them):
   default-branch       the default branch of the repository, over REST and for `gh repo view` (default main)
   perm-<login>.403     when present, the permission request fails with HTTP 403
   prs-open.json        the open pull requests, as `gh pr list --json` gives them, over REST too (default: none); prs-merged.json likewise
-  prs-open.fail        when present, reading the open pull requests over REST fails
+  prs-open.fail        when present, reading the open pull requests over REST fails; prs-merged.fail-read: which read of the
+                       merged ones fails, counted from 1 in calls.log
                        Over GraphQL (#940) each entry of prs-open.json also takes baseRefName (default main), isDraft,
                        isCrossRepository, author ({"login"}, default the login below), mergeable (default MERGEABLE),
                        title (default "work") and updatedAt (default createdAt)
@@ -178,7 +179,7 @@ def page_of(url):   # → (first, last) of the page the URL asks for
 
 if argv[:1] == ["api"] and len(argv) > 1 and argv[1].startswith("repos/o/r/pulls?"):
     state = "open" if "state=open" in argv[1] else "merged"
-    if read(f"prs-{state}.fail") is not None:
+    if read(f"prs-{state}.fail") is not None or state == "merged" and read("calls.log").count("pulls?state=closed") == int(read("prs-merged.fail-read", 0)):
         sys.stderr.write("fake gh: HTTP 502\n"); sys.exit(1)
     print(json.dumps([{"number": p.get("number"), "body": p.get("body"), "html_url": p.get("url"), "created_at": p.get("createdAt"),
                        "merged_at": p.get("mergedAt"), "state": "open" if state == "open" else "closed",

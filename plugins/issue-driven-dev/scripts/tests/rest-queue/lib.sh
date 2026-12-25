@@ -104,8 +104,9 @@ remote_ahead() { # origin/main gets one commit the working tree does not have
 }
 stand_in_check() { # json → next runs from a copy of the helper beside a stand-in for the existing-work check (#954): S/copy/calls gets
   # the issues of each call on a line. json: {"<issue>": [what it says the first time it is asked about it, the second, …]}, the
-  # last one from then on, clear for any other: clear, blocked, fail (a read about this issue failed), limit (a list was cut),
-  # die (the next that asked is killed)
+  # last one from then on, clear for any other: clear, blocked (by an open pull request), named (by one that only the issue names), merged (by a merged one), merged-unread (by a merged
+  # one, and whether the issue was reopened could not be read), resume (its branch), fail (a read about this issue failed), limit
+  # (a list was cut), die (the next that asked is killed). "shared": the calls, counted from 1, in which a read for all of them failed
   mkdir -p "$S/copy/lib"; cp "$RQ" "$S/copy/rest-queue.py"; cp -R "$PLUGIN/scripts/lib/." "$S/copy/lib/"
   cp "$PLUGIN/scripts/idd-ci-gate.sh" "$S/copy/idd-ci-gate.sh"; printf '%s' "$1" > "$S/copy/says"; : > "$S/copy/calls"
   printf 'exec python3 "$0.py" "$@"\n' > "$S/copy/check-existing-work.sh"
@@ -117,16 +118,26 @@ before = open(os.path.join(here, "calls")).read().split("\n")
 with open(os.path.join(here, "calls"), "a") as fh:
     fh.write(" ".join(ns) + "\n")
 says, errors, limits, issues = json.load(open(os.path.join(here, "says"))), [], [], {}
+shared = len(before) in says.get("shared", [])   # a file that ends in a newline splits into one more
+FOUND = {"blocked": ("blocked", {"kind": "E1", "ref": "PR #9%s", "own": False}), "named": ("blocked", {"kind": "E7", "ref": "PR #9%s", "own": False, "trusted": True}),
+         "merged": ("blocked", {"kind": "E3", "ref": "PR #9%s", "excused": False}),
+         "merged-unread": ("blocked", {"kind": "E3", "ref": "PR #9%s", "excused": False, "events_unread": True}),
+         "resume": ("resume", {"kind": "E4", "ref": "branch idd/%s-x"})}
+if shared:
+    errors.append("gh pr list --state merged failed: HTTP 502")
 for n in ns:
     turns = says.get(n, ["clear"])
     what = turns[min(sum(n in line.split() for line in before), len(turns) - 1)]
     if what == "die":
         os.kill(os.getppid(), 9)
         sys.exit(1)
-    why = {"blocked": "PR #9%s (E1)" % n, "fail": "could not read issue #%s" % n, "limit": "a list reached its limit (100); older ones were not checked"}.get(what, "")
-    errors += ["gh issue view %s failed" % n] if what == "fail" else [why] if what == "limit" and why not in errors else []
+    verdict, ev = FOUND.get(what, ("unknown" if what in ("fail", "limit") or shared else "clear", None))
+    ev = [dict(ev, ref=ev["ref"] % n)] if ev else []
+    why = {"fail": "could not read issue #%s" % n, "limit": "a list reached its limit (100); older ones were not checked"}.get(what, errors[0] if shared else "")
+    why = "%s (%s)" % (ev[0]["ref"], ev[0]["kind"]) if ev else why
+    errors += ["gh issue view %s failed" % n] if what == "fail" else ["gh api events for #%s failed" % n] if what == "merged-unread" else [why] if what == "limit" and why not in errors else []
     limits += [why] if what == "limit" and why not in limits else []
-    issues[n] = {"verdict": "unknown" if what in ("fail", "limit") else what, "reason": why, "evidence": []}
+    issues[n] = {"verdict": verdict, "reason": why, "evidence": ev}
 print(json.dumps({"errors": errors, "limits": limits, "issues": issues}))
 PY
 }

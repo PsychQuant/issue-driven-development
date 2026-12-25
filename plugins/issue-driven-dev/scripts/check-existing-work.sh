@@ -36,7 +36,7 @@
 #      (not when its head is the issue's own idd/N[-*] branch: that is a resume)
 #   E2 open PR that holds #N otherwise                                                                   → shown
 #   E3 merged PR that satisfies E1 while the issue is still OPEN                                         → blocks
-#      (shown only when the issue was reopened after the PR's merge)
+#      (shown only when the issue was reopened after the PR's merge; `"events_unread": true` when that could not be read, #954)
 #   E4 remote branch idd/N or idd/N-* that is not a stale merged leftover; or such a branch that is only
 #      in --cwd, with a commit that is not on the default branch (`"local": true`, #416)                 → resume
 #   E6 commit not on the default branch with a line `Refs #N`, on a branch that is not stale-merged      → shown
@@ -381,10 +381,12 @@ if default:
 
 
 def reopened_after(n, when):
+    """What an E3 entry says about it: `excused` (it was), and `events_unread` when that could not be read: it is not excused then."""
     r = run(["gh", "api", f"repos/{repo}/issues/{n}/events", "--paginate"])
-    if r.returncode != 0:   # the issue is `blocked` then, since the PR is not excused
+    unread = {"excused": False, "events_unread": True}   # the issue is `blocked` then
+    if r.returncode != 0:
         issue_reads.append(f"gh api events for #{n} failed; reopen exception not applied")
-        return False
+        return unread
     dec, s, i, times = json.JSONDecoder(), r.stdout.strip(), 0, []
     try:
         while i < len(s):
@@ -394,8 +396,9 @@ def reopened_after(n, when):
             while i < len(s) and s[i].isspace():
                 i += 1
     except Exception:
-        return False
-    return any(t > when for t in times)
+        issue_reads.append(f"gh api events for #{n} returned unparseable output; reopen exception not applied")
+        return unread
+    return {"excused": any(t > when for t in times)}
 
 
 # E7 (#871): the one line of the body that is read, and only in the section idd-update writes
@@ -489,7 +492,7 @@ for n in issues:
             if p["createdAt"] >= created and declares(p.get("body"), n):
                 ev.append({"kind": "E3", "ref": f"PR #{p['number']}", "pr": p["number"], "head": p["headRefName"],
                            "url": p.get("url"), "mergedAt": p.get("mergedAt"),
-                           "excused": reopened_after(n, p.get("mergedAt") or "")})
+                           **reopened_after(n, p.get("mergedAt") or "")})
     if code:
         home, name = issueprs.name_of(repo), issueprs.name_of(code)
         rx, mine, unread = issueprs.reference(n, home), {}, ""
@@ -506,7 +509,7 @@ for n in issues:
         for p in mine.get("merged", ()):
             if p["declared"]:
                 ev.append({"kind": "E3", "ref": f"PR {name}#{p['number']}", "pr": p["number"], "head": p["head"], "url": p["url"],
-                           "repo": name, "mergedAt": p["merged_at"], "excused": reopened_after(n, p["merged_at"])})
+                           "repo": name, "mergedAt": p["merged_at"], **reopened_after(n, p["merged_at"])})
         cuts = [why for why, floor in code_cuts.items() if not floor or floor >= created]
         code_cuts_matter.update(dict.fromkeys(cuts))
         unread = unread or "; ".join(x for x in (code_unread, *cuts) if x)

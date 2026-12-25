@@ -1309,6 +1309,20 @@ new ask-limit 5 6 7
 run start --path PR --review no > /dev/null 2>&1; stand_in_check '{"5":["limit"],"6":["limit"],"7":["fail","limit"]}'
 assert_eq "asked at once: a limit of the check is not asked about again, also beside a read that failed" "null|5|6 7|7|" "$(copy_next | jget next)|$(calls)"
 assert_grep_re "asked at once: … and is the reason" '^existing work: could not be determined \(a list reached its limit' "$(attempt 6 reason)"
+# a read that failed for all of them (#954): what the check found stands when no other read could change it
+new ask-shared 5 6 7 8 9
+run start --path PR --review no > /dev/null 2>&1; stand_in_check '{"shared":[2],"5":["blocked"],"6":["resume","clear"],"7":["merged"],"8":["named"]}'
+assert_eq "asked at once: a read for all of them failed: a branch to resume is asked about by itself, and handed out when it was a leftover" "6|5|6 7 8 9|6|" "$(copy_next | jget next)|$(calls)"
+new ask-shared-blocked 5 6 7 8 9 10
+run start --path PR --review no > /dev/null 2>&1; stand_in_check '{"shared":[2],"5":["blocked"],"6":["blocked"],"7":["merged"],"8":["named"],"9":["resume"]}'
+assert_eq "asked at once: … a pull request that blocks is not asked about again, a branch that is still there is recorded" "10|5|6 7 8 9 10|9|10|" "$(copy_next | jget next)|$(calls)"
+assert_eq "asked at once: … with the reason of that second answer" "existing work: branch idd/9-x (E4)" "$(attempt 9 reason)"
+new ask-events 5 6 7
+run start --path PR --review no > /dev/null 2>&1; stand_in_check '{"5":["blocked"],"6":["merged-unread","clear"]}'
+assert_eq "asked at once: a merged pull request blocks because the reopening could not be read: asked about by itself" "6|5|6 7|6|" "$(copy_next | jget next)|$(calls)"
+new ask-resume 5 6 7
+run start --path PR --review no > /dev/null 2>&1; stand_in_check '{"5":["blocked"],"6":["resume"]}'
+assert_eq "asked at once: with every read made, a branch to resume is settled by the one call" "7|5|6 7|7|" "$(copy_next | jget next)|$(calls)"
 new ask-killed 5 6 7 8
 run start --path PR --review no > /dev/null 2>&1; stand_in_check '{"5":["blocked"],"6":["blocked"],"7":["blocked"],"8":["clear","die","clear"]}'
 { copy_next > "$S/out"; } 2> /dev/null; assert_eq "asked at once: a next that is ended at its last look has written what it knew" "137||5 stopped, 6 stopped, 7 stopped" "$?|$(cat "$S/out")|$(recorded)"
@@ -1330,6 +1344,17 @@ run start --path PR --review no > /dev/null 2>&1; : > "$G/calls.log"
 assert_eq "asked at once (the check itself): next hands out #9" "9" "$(run next 2> /dev/null | jget next)"
 assert_eq "asked at once (the check itself): three reads of the open pull requests, for five candidates" "3" "$(grep -c 'pulls?state=open' "$G/calls.log")"
 assert_grep_re "asked at once (the check itself): #8 has its own pull request as the reason" '^existing work: PR #18 ' "$(attempt 8 reason)"
+# … and a page of the merged pull requests that fails in the one call: #6 has the branch a squash merge left behind
+new ask-real-unread 5 6 7
+python3 - "$G" "$(pr_branch idd/6-x)" <<'PY'
+import json, sys
+pr = lambda number, body, head, sha, **more: dict({"number": number, "body": body, "headRefName": head, "headRefOid": sha, "createdAt": "2021-01-01T00:00:00Z",
+                                                  "url": "https://example.invalid/pull/%d" % number}, **more)
+json.dump([pr(15, "Refs #5", "feature-5", "1" * 40)], open(sys.argv[1] + "/prs-open.json", "w"))
+json.dump([pr(16, "an earlier part", "idd/6-x", sys.argv[2], mergedAt="2021-01-02T00:00:00Z")], open(sys.argv[1] + "/prs-merged.json", "w"))
+PY
+run start --path PR --review no > /dev/null 2>&1; : > "$G/calls.log"; echo 2 > "$G/prs-merged.fail-read"
+assert_eq "asked at once (the check itself): the merged ones cannot be read in the one call: #6 is not recorded for a leftover branch, it is handed out" "6" "$(run next 2> /dev/null | jget next)"
 
 # ── block: record-leaves-every-directory (rows) ──
 # spec-example: idd-all-rest / record leaves every directory as it was

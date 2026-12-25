@@ -2,7 +2,7 @@
 
 ### Requirement: A read about one issue decides about that issue only
 
-When the helper is asked about several issues and a read that is about one of them fails (the issue itself, or the events that say whether it was reopened), it SHALL answer for that issue as if it had been asked about it alone, and SHALL answer for every other issue of the call as if the read had not been made. `errors` SHALL name the failed read. An answer about an issue that gives no creation time SHALL count as a read that failed. A failure of a read the whole call shares (the first page of a pull request list, the fetch, the default branch) SHALL still leave every issue without blocking evidence at `unknown` or `resume`. The helper MAY read several issues at the same time.
+When the helper is asked about several issues and a read that is about one of them fails (the issue itself, or the events that say whether it was reopened), it SHALL answer for that issue as if it had been asked about it alone, and SHALL answer for every other issue of the call as if the read had not been made. `errors` SHALL name the failed read. An answer about an issue that gives no creation time, and events that cannot be parsed, SHALL count as a read that failed. The entry of a merged pull request (E3) for whose issue the events could not be read SHALL carry `events_unread` as `true`: it blocks only because nothing says that the issue was reopened. A failure of a read the whole call shares (the first page of a pull request list, the fetch, the default branch) SHALL still leave every issue without blocking evidence at `unknown` or `resume`. The helper MAY read several issues at the same time.
 
 #### Scenario: one issue of a call cannot be read
 
@@ -15,7 +15,7 @@ When the helper is asked about several issues and a read that is about one of th
 | --- | --- | --- | --- |
 | 2 1 3 | reading issue 2 | 2 `unknown`, 1 and 3 `clear` | the read of issue 2; `limits` is empty |
 | 2 1 | the answer for issue 2 has no creation time | 2 `unknown`, 1 `clear` | the read of issue 2 |
-| 3 1 | reading the events of issue 3, which a merged pull request declares | 3 `blocked`, 1 `clear` | the read of the events |
+| 3 1 | reading the events of issue 3, which a merged pull request declares | 3 `blocked`, its entry with `events_unread`, 1 `clear` | the read of the events |
 
 - **GIVEN** open issues without other evidence
 - **WHEN** the helper is called as in the row

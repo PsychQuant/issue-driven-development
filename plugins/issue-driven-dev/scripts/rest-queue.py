@@ -1184,6 +1184,14 @@ def existing_work(where, repo, n):
     return why_not(*looked_up(where, repo, n)[:2])
 
 
+def blocks_for_sure(answer, n):
+    """Whether the check found a pull request that blocks the issue whatever a read that failed would have said: an open one
+    that is not the issue's own (E1, E7), or a merged one (E3) when the reopenings of the issue were read. Closed list."""
+    return any((e.get("kind") in ("E1", "E7") and e.get("own") is False and e.get("trusted", True))
+               or (e.get("kind") == "E3" and e.get("excused") is False and not e.get("events_unread"))
+               for e in answer["issues"][str(n)].get("evidence") or [])
+
+
 ASKED_AT_ONCE = 100   # issues in one call of the check: its command line stays short, and a next that is ended loses one call at most
 
 
@@ -1191,14 +1199,17 @@ def existing_work_of_all(where, repo, numbers):
     """{issue: the reason it is not handed out, or '' when it is to be asked about by itself}, from one call of the check
     (#954). By itself: an issue it says clear for, since a pull request can be opened until its turn comes, and one it could
     not read something about, since the next read may answer. An `unknown` that only limits of the check explain
-    (`limits`, #940) is settled: reading again changes nothing."""
+    (`limits`, #940) is settled: reading again changes nothing. When a read of the call failed, a branch to resume may be a
+    leftover the check could not tell, so only a pull request that blocks for sure is settled."""
     answer, out = asked(where, repo, numbers), {}
+    failed = isinstance(answer[0], dict) and [e for e in answer[0].get("errors") or [] if e not in (answer[0].get("limits") or [])]
     for n in numbers:
         verdict, reason = said_of(answer, n)
         left = reason
         for limit in answer[0].get("limits") or [] if verdict == "unknown" else []:
             left = left.replace(limit, "")
-        settled = verdict in ("resume", "blocked") or (verdict == "unknown" and reason and not left.strip("; "))
+        settled = (verdict == "resume" and not failed) or (verdict == "blocked" and (not failed or blocks_for_sure(answer[0], n))) \
+            or (verdict == "unknown" and reason and not left.strip("; "))
         out[n] = why_not(verdict, reason) if settled else ""
     return out
 
