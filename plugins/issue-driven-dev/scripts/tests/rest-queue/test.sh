@@ -3022,6 +3022,11 @@ printf '{"timelineItems":{"totalCount":1,"nodes":[]}}' > "$G/meta-5.json"; unrea
 # a read inside check-existing-work.sh: one that failed is no reason to leave a pull request, and nothing is recorded for it
 : > "$G/prs-open.fail"; unread "the open pull requests the existing-work check reads"; rm "$G/prs-open.fail"
 : > "$G/prs-merged.fail"; unread "the merged ones it reads"; rm "$G/prs-merged.fail"
+cp "$G/issues.json" "$S/issues-before.json"; cp "$G/prs-open.json" "$S/prs-before.json"
+issues 5:diag=premise1,status=#78,assoc=OWNER 9; open_pr 78 feature-y 8; : > "$G/calls.log"; : > "$G/issue-5.author-fail"
+unread "who wrote the issue, whose text names another open pull request"
+assert_grep "unread (who wrote the issue): and says so" "the author of issue #5 could not be read" "$(cat "$S/err")"
+rm "$G/issue-5.author-fail"; mv "$S/issues-before.json" "$G/issues.json"; mv "$S/prs-before.json" "$G/prs-open.json"
 mv "$T.origin" "$S/away"; unread "the branches of origin"; mv "$S/away" "$T.origin"
 assert_eq "unread: once everything can be read, it is taken over, also where git takes a bare repository only by its name" "5|77" "$(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.bareRepository GIT_CONFIG_VALUE_0=explicit run next 2> /dev/null | python3 -c 'import json,sys; o=json.load(sys.stdin); print("%s|%s" % (o["next"], o.get("pr")))')"
 

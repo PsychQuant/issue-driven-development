@@ -12,6 +12,8 @@ Files read (all optional unless the call needs them):
   state-<n>            state of issue n for `gh issue view --json state` (default OPEN)
   issue-<n>.fail       when present, reading issue n alone (`gh api repos/O/R/issues/<n>`) fails with HTTP 500; the issue
                        is otherwise answered from issues.json
+  issue-<n>.author-fail  when present, every second plain read of issue n fails: check-existing-work.sh reads it once for
+                       its state and body, and once more for who wrote it when the body names an open pull request (#871)
   default-branch       the default branch of the repository, over REST and for `gh repo view` (default main)
   perm-<login>.403     when present, the permission request fails with HTTP 403
   prs-open.json        the open pull requests, as `gh pr list --json` gives them, over REST too (default: none); prs-merged.json likewise
@@ -149,7 +151,9 @@ if argv[:1] == ["api"] and len(argv) > 1 and "/issues/" in argv[1] and argv[1].s
     node = next((x for x in json.loads(read("issues.json", "[]")) if x["number"] == n), None)
     if node is None:
         sys.stderr.write("gh: Not Found (HTTP 404)\n"); sys.exit(1)
-    print(json.dumps({"number": n, "state": (read(f"state-{n}", "OPEN") or "OPEN").strip().lower(), "title": node.get("title", ""),
+    if read(f"issue-{n}.author-fail") is not None and argv[2:] == [] and read("calls.log").splitlines().count(json.dumps(argv)) % 2 == 0:
+        sys.stderr.write("gh: Server Error (HTTP 500)\n"); sys.exit(1)
+    print(json.dumps({"number": n, **({"author_association": node["assoc"]} if node.get("assoc") else {}), "state": (read(f"state-{n}", "OPEN") or "OPEN").strip().lower(), "title": node.get("title", ""),
                       **({"pull_request": {}} if read(f"issue-{n}.pr") is not None else {}),
                       "created_at": (read(f"created-{n}", "2020-01-01T00:00:00Z") or "").strip(), "labels": [], "body": node["body"], "body_html": node["bodyHTML"]})); sys.exit(0)
 
