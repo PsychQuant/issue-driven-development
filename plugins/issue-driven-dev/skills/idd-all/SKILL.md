@@ -2678,7 +2678,7 @@ elif [ -n "${GITHUB_REPO:-}" ] && . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/actionabi
       ACTION_ITEMS+=$'\n'"- #${RN}: type=meeting, but the interaction mode of this run was lost (shell state) — if it was unattended, it stopped at diagnosed; check it by hand"
     else
       KEPT=""   # every local branch of the issue: an empty idd/N sorts first and may not be the one (#935)
-      [ -n "${CWD:-}" ] && KEPT=$(git -C "$CWD" for-each-ref --format='%(refname:short)' "refs/heads/idd/${RN}" "refs/heads/idd/${RN}-*" 2>/dev/null | awk '{ s = (NR > 1 ? s ", " : "") $0 } END { k = (NR > 1 ? "one of the local branches " : "local branch "); if (NR) print k s }')
+      [ -n "${CWD:-}" ] && KEPT=$(git -C "$CWD" for-each-ref --format='%(refname:short)' "refs/heads/idd/${RN}" "refs/heads/idd/${RN}-*" 2>/dev/null | awk '{ s = (NR > 1 ? s ", " : "") $(0) } END { k = (NR > 1 ? "one of the local branches " : "local branch "); if (NR) print k s }')
       NEXT="next: attended /idd-plan #${RN} for a Meeting Plan, or /idd-close #${RN} (a plan is optional — the close gate falls back to the Diagnosis Phase C)${KEPT:+; $KEPT holds the attachment manifest}"
       # phase 從 idd-update 管的 ## Current Status 區段讀（r5 #28）。這是慣例不是信任邊界：整份本文作者都改得到，
       # 這裡只決定兩種 Action item 措辭中的哪一種，兩種都帶同一個 NEXT（r6 #27、#29）
