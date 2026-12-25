@@ -37,6 +37,7 @@ issue 開在使用者不擁有的 repo 時，IDD 自己的流程產物不寫進�
 | 9 | `access` 是 `third-party` | 在那個 repo 開 sister／follow-up issue | 列在該 skill 的輸出當建議（見〈sister sweep〉） | `idd-diagnose` Step 3.6、`idd-plan` Step 2.5、`idd-implement` Step 5.7、`idd-verify` Step 5b |
 | 10 | `access` 是 `third-party` | 把 `### Sister Concerns Filed`、`### Tangential Observations`、`### Sister Bugs Filed` 加進自己貼的 comment，或貼 follow-up 對照表留言 | 寫進本機紀錄 | 同上 |
 | 11 | `access` 是 `third-party` | 把 `## Clarification (added during diagnose)` 寫進 issue 正文 | 寫進本機紀錄 `clarification.md`，答案用在這次 diagnose | `idd-diagnose` Step 3.4 |
+| 12 | `access` 是 `third-party` | 把 `<!-- idd:diagnosed-body … -->`（診斷做完的記號，#350）加進自己貼的 Diagnosis | 不寫，也不另存；下一次 `/idd-all` 重新診斷 | `idd-diagnose` Step 5 |
 
 第 1 項有一個例外，也只有這一個：目前的目錄是別人 repo 的 clone，使用者在 E-TP 選了「自己的 tracking repo」。那一格照 #192 寫回設定並寫 `.git/info/exclude`（`remember --tracking`），因為那份設定就是 #192 的目的，而且留在 clone 裡、不會被推送。目錄不在 git work tree 裡時，這個例外不適用。
 
@@ -44,7 +45,7 @@ issue 開在使用者不擁有的 repo 時，IDD 自己的流程產物不寫進�
 
 ## 照常做的事
 
-- 建立 issue 本身，以及給維護者看的內容：Diagnosis、Implementation Complete、verify 報告、PR。這些是使用者要對方讀的東西，仍然經 `gh-egress.sh` 與隱私審查送出。這四種以外、IDD 自己記帳用的區塊（上表第 2、5、6、7、10、11 項）是內部註記，即使附在 Diagnosis 這類留言裡也不寫。Diagnosis 裡的 `### Vagueness Pre-check` 是診斷內容的一部分，照常。
+- 建立 issue 本身，以及給維護者看的內容：Diagnosis、Implementation Complete、verify 報告、PR。這些是使用者要對方讀的東西，仍然經 `gh-egress.sh` 與隱私審查送出。這四種以外、IDD 自己記帳用的區塊（上表第 2、5、6、7、10、11、12 項）是內部註記，即使附在 Diagnosis 這類留言裡也不寫。Diagnosis 裡的 `### Vagueness Pre-check` 是診斷內容的一部分，照常。
 - baseline tag：照 `idd-issue` Step 3.6 的 `baseline-tag.py place`（#645）。tag 打在 issue 所在的 repo；目前的目錄不是那個 repo 的 clone 時，不在這個目錄打 tag、不 push，改經 API 建立，沒有權限就印警告略過。
 - `idd-diagnose` 的 Clarity 閘門不為此改：正文沒有 `### Clarity Surface` 的 issue 照舊通過。
 

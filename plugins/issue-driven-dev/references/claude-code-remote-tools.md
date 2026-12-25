@@ -129,7 +129,7 @@ changes, so one more GET; `edit` refuses a pull request. A login GitHub does not
 | 0.5 branch | default branch, issue title | `GET repos/R`, `GET issues/N` |
 | 0.6 | default branch, only when it unwinds | `GET repos/R` |
 | 0.7 | default branch; `close-stage.py init` | `GET repos/R`; none |
-| 2 | sub-skill; actionability gate; `cloud-premise` (#778) | mapping above; `GET issues/N/comments`, `GET issues/N`; `GET issues/N/comments` |
+| 2 | `diagnosis-resume.py check`, then `process-attachments.sh` when it goes on (#350); sub-skill; actionability gate; `cloud-premise` (#778) | `GET issues/N/comments`, `GET issues/N`, `GET issues/N/events`, `GET commits?since=`, `GET user`; mapping above; `GET issues/N/comments`, `GET issues/N`; `GET issues/N/comments` |
 | 3 | sub-skill; spec preflight, issue text, spec close-out | mapping above; `gh-rest.sh repo-view`, `GET issues/N`, `GET repos/R` |
 | 4 | type guard; `idd-verify`; `close-stage.py gate`, `next` | `GET issues/N/comments`; mapping above; `GET user`, `GET issues/N/comments` (whether the report is hidden is its `minimized` field); none |
 | 4.5 | repository facts; `idd-ci-gate.sh`; the record | `GET repos/R`; none; `gh-egress.sh comment` |

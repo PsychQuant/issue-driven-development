@@ -21,6 +21,7 @@
 | Value | Emitted by | Reads it | Semantic intent |
 |-------|-----------|----------|-----------------|
 | `idd-diagnose` | `skills/idd-diagnose/SKILL.md` Step 1.5（attachments `download`）| `scripts/process-attachments.sh` | manifest `fetched_by` audit trail |
+| `idd-all` | `skills/idd-all/SKILL.md` Phase 2（沿用既有的 Diagnosis 時，attachments `check`、`verify`、`download`，#350）| 同上 | 同上 |
 | `idd-implement` | `skills/idd-implement/SKILL.md` Step 1.2（attachments `check`）| 同上 | 同上 |
 | `idd-verify` | `skills/idd-verify/SKILL.md` Step 0（attachments `check`）| 同上 | 同上 |
 | `idd-close` | `skills/idd-close/SKILL.md` Step 1.4（attachments `verify`）| 同上 | 同上 |
