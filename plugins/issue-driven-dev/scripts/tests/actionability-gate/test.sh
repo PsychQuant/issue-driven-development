@@ -1147,6 +1147,11 @@ assert_eq "unwind (run): a meeting run with nothing to keep exits 0" "0" "$rc"
 assert_eq "unwind (run): it returns to the default branch (empty case)" "main" "$(git -C "$UWD/c" branch --show-current)"
 refute_grep "unwind (run): the empty branch is gone" 'idd/7-x' "$(git -C "$UWD/c" branch --list)"
 assert_grep "unwind (run): it reports the removal only after it happened" 'removed the empty Phase 0.5 branch' "$out"
+# #935: a title without an ASCII letter or digit has the branch idd/7, without a slug
+mkdir "$UWD/bare" && uw_repo "$UWD/bare" && git -C "$UWD/bare" branch -q -m idd/7-x idd/7 && out=$(uw_run "$UWD/bare" meeting); rc=$?
+assert_eq "unwind (run): a meeting on idd/7 (#935): back on main, the empty branch is gone" "0|main|" "$rc|$(git -C "$UWD/bare" branch --show-current)|$(git -C "$UWD/bare" branch --list 'idd/*')"
+mkdir "$UWD/bare70" && uw_repo "$UWD/bare70" && git -C "$UWD/bare70" branch -q -m idd/7-x idd/70 && out=$(uw_run "$UWD/bare70" meeting)
+assert_eq "unwind (run): idd/70 is not the branch of #7" "idd/70" "$(git -C "$UWD/bare70" branch --show-current)"
 # r3 #2: lost shell state is a loud failure, not "no branch to unwind"
 mkdir "$UWD/d" && uw_repo "$UWD/d" && mkdir -p "$UWD/d/.claude/.idd/attachments/issue-7" \
   && printf '{"files": []}\n' > "$UWD/d/.claude/.idd/attachments/issue-7/_manifest.json"
@@ -1283,6 +1288,14 @@ assert_eq "phase 6 (run): a non-meeting unattended run prints no Action items (r
 out=$(p6_run meeting '## Problem\n\n---\n\n## Current Status\n\n**Phase**: diagnosed\n')
 assert_grep "phase 6 (run): a diagnosed meeting root gets its item, numbered from \$N" '#7: type=meeting — stopped at diagnosed' "$out"
 assert_grep "phase 6 (run): ... naming both next steps" 'next: attended /idd-plan #7 for a Meeting Plan, or /idd-close #7' "$out"
+# #935: a title without an ASCII letter or digit has a branch without a slug (p6_stub's git answers nothing: the real one here)
+P6R=$(git_fixture_mktemp) || exit 1; mkdir "$P6R/r"; uw_repo "$P6R/r"; git -C "$P6R/r" branch -q -m idd/7-x idd/7
+p6_was="$p6_stub"; p6_stub="${p6_stub%; git() *}"
+out=$(p6_run meeting '## Problem\n\n---\n\n## Current Status\n\n**Phase**: diagnosed\n' ok '' unattended 7 "$P6R/r")
+assert_grep "phase 6 (run): the item names the branch idd/7 that holds the manifest (#935)" 'local branch idd/7 holds the attachment manifest' "$out"
+git -C "$P6R/r" branch idd/7-x; git -C "$P6R/r" branch idd/70
+out=$(p6_run meeting '## Problem\n\n---\n\n## Current Status\n\n**Phase**: diagnosed\n' ok '' unattended 7 "$P6R/r"); p6_stub="$p6_was"
+assert_grep "phase 6 (run): with two branches of #7 the item names both (#935)" '; one of the local branches idd/7, idd/7-x holds the attachment manifest' "$out"
 out=$(p6_run meeting '## Problem\n\n---\n\n## Current Status\n\n**Phase**: created\n')
 refute_grep "phase 6 (run): a meeting root that never reached diagnosed gets no stopped-at-diagnosed item (r3 #21)" 'stopped at diagnosed' "$out"
 assert_grep "phase 6 (run): ... but it is told that the body is not at diagnosed (r4 #16)" 'does not show phase diagnosed' "$out"

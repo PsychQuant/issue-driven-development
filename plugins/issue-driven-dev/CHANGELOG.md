@@ -35,6 +35,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **An issue whose title has no English letter or digit gets the branch `idd/<N>` (#935).** The name was `idd/<N>-`,
+  which `/idd-all` in rest mode refused to push at the very end, after implement and verify. The name is now made and
+  judged in one place, `scripts/lib/branchname.py`, for `/idd-all`, `/idd-all-chain`, `/idd-implement` and
+  `idd-worktree.sh`; a title of both languages keeps its English words (`idd/<N>-pdf`), and a title that could not be read
+  stops before a branch is made. Rest mode checks the name of the branch before the diagnosis, by the rule of the push.
+  A run that is on `idd/<N>-` goes on with it and can push it; nothing has to be renamed. `/idd-all` and
+  `/idd-implement` find such a branch by the same rule, on origin too and beside an empty `idd/<N>`, and stop when both
+  have commits of their own. The meeting clean-up, the degrade check and the report of `/idd-all`, Step 1.55 of
+  `/idd-close` and the clean-up note of `idd-worktree.sh` now also see a branch without a slug; Step 1.55 checks every
+  local branch of the issue, not only the first, and the report names every one. `/idd-implement` reads the default
+  branch itself before it makes a branch, and `idd-worktree.sh create` refuses a blank `--slug` (exit 2). The Spectra
+  change of such an issue is `idd-<N>-change`.
+  Change `idd-935-branch-name-without-a-slug`.
 - **`idd-close` no longer takes "the existing tests did not have to change" for a claim of test work (#874).** An issue
   that changed only text was merged by `/idd-all` and then left open. `scripts/test-claims.py` now decides which ticked
   items claim test work: an item that says only that the existing tests ran, passed or did not change is no claim, a

@@ -56,9 +56,9 @@ idd/chain-multi-<hash8>-<root1-slug>
 
 **Common rules** (both N=1 and N>1):
 
-- `slug` / `root1-slug` = lowercased title, non-alphanumeric → `-`, capped at 40 chars, leading/trailing `-` trimmed
+- `slug` / `root1-slug` = lowercased title, non-alphanumeric → `-`, capped at 40 chars, leading/trailing `-` trimmed (`scripts/lib/branchname.py slug`). It is empty when the title has no ASCII letter or digit; the branch is then `idd/chain-<root_issue_number>` or `idd/chain-multi-<hash8>`, without a trailing `-` (#935)
 - The chain shell MUST refuse to start if a branch with the dispatched name already exists (N=1 single-root naming) — manual cleanup required
-- Sub-`/idd-all #M --in-chain` Step 0.5 sanity check MUST verify the current branch matches `^idd/chain-` prefix (covers both `idd/chain-<N>-` and `idd/chain-multi-` forms); otherwise abort
+- Sub-`/idd-all #M --in-chain` Step 0.5 sanity check MUST verify the current branch matches `^idd/chain-` prefix (covers both `idd/chain-<N>` and `idd/chain-multi-` forms); otherwise abort
 
 ## Chain state
 

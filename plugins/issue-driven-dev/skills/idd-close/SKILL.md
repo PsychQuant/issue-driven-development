@@ -473,7 +473,7 @@ TaskCreate(name="privacy_scrub_gate", description="每次寫到 GitHub 之前：
 TaskCreate(name="check_prerequisites", description="gh issue view 確認 OPEN + git log -E --grep（scripts/issue-ref.py 的有邊界 pattern，#348）確認有 commit 引用")
 TaskCreate(name="check_attachments", description="確認 closing comment 即將引用的 attachment 在 .claude/.idd/attachments/issue-NNN/ 仍存在(防止使用者搬檔造成失效引用);manifest 對照 issue 當下 attachment list,新增的不重新 fetch(那是 idd-diagnose 工作)。依 rules/process-attachments.md。")
 TaskCreate(name="check_open_prs", description="Step 1.5: gh pr list 找引用 #NNN 的 open PR；若有 unmerged PR → refuse close")
-TaskCreate(name="merge_completeness_gate", description="Step 1.55 (v2.84.0+, #184): resolve issue branch via merged-PR headRefOid (SHA — survives GitHub branch-delete-on-merge) → local idd/<N>-* → VISIBLE skip note; bash ${CLAUDE_PLUGIN_ROOT}/scripts/check-merge-completeness.sh --branch <sha> --baseline origin/<default> (clean at once when the tip has the head's content; else finds the commit where the branch landed, then checks each commit's effects there in place by two-way diffs; the commits it cannot place at a landing commit are checked at the tip by line presence, #399); rc=3 orphans → AskUserQuestion 3-option (close anyway / abort+land / mis-detection), warn-only; rc=4 (could not verify — reason from the helper's stderr) / no-branch print a note (never silent). Never hard-blocks.")
+TaskCreate(name="merge_completeness_gate", description="Step 1.55 (v2.84.0+, #184): resolve issue branch via merged-PR headRefOid (SHA — survives GitHub branch-delete-on-merge) → local idd/<N> or idd/<N>-* → VISIBLE skip note; bash ${CLAUDE_PLUGIN_ROOT}/scripts/check-merge-completeness.sh --branch <sha> --baseline origin/<default> (clean at once when the tip has the head's content; else finds the commit where the branch landed, then checks each commit's effects there in place by two-way diffs; the commits it cannot place at a landing commit are checked at the tip by line presence, #399); rc=3 orphans → AskUserQuestion 3-option (close anyway / abort+land / mis-detection), warn-only; rc=4 (could not verify — reason from the helper's stderr) / no-branch print a note (never silent). Never hard-blocks.")
 TaskCreate(name="spec_archive_gate", description="Step 1.57 (#480): 最新一則由有寫入權的帳號貼的 Implementation Complete → spec-change.py archived --ref origin/<default>（程式 repo 沒有 remote、設定 spec_archive 指到本機 branch 時改用本機 branch，#547）；pass 才往下，refuse / error 停下、不 close；沒有 Implementation Complete 的 issue 不受這一道檢查")
 TaskCreate(name="semantic_gate_check", description="Step 1.6: 對每個 - [x] bullet 做 keyword extraction → 驗證對應 artifact 真存在/有 commit。Warn-only。")
 TaskCreate(name="draft_closing_comment", description="起草 closing summary：code issue（bug/feature/refactor/docs）用 Problem / Root Cause / Solution / Verification / Changes 五段式；`type=meeting` 用 decision→action mapping（每個決策 → follow-up action + owner），不用五段式、不跑 ### Verification、不要求 /idd-verify TDD pass（見上方「Meeting close」段 + Step 2 meeting 變體）；type 以〈Step 0 之前〉印出的那一行為準（#385）")
@@ -614,7 +614,7 @@ else
   # 1. Resolve the issue's branch HEAD. PREFER the merged PR's headRefOid — a
   #    commit SHA that stays resolvable after GitHub auto-deletes the head branch
   #    on merge (a bare branch NAME does not; #184 DA-1). Fall back to a local
-  #    idd/<N>-* branch ref.
+  #    idd/<N> or idd/<N>-* branch ref.
   # #683: under a name the repository no longer has (renamed, transferred) a search answers zero results, no error
   CUR=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/repo-current.py" --repo "$GITHUB_REPO") && [ -n "$CUR" ] && GITHUB_REPO="$CUR"
   # #375: the lookup has three results, and a failed one is not "no merged PR". LOOKUP=failed when the issue's
@@ -677,11 +677,17 @@ else
       # #779: a new cloud clone has no branch of an earlier run; origin is asked. No answer is not "no branch"
       if CLOUD_BRANCHES=$(idd_cloud_issue_branches "$WORKDIR" "$NUMBER"); then CANDIDATES="$CLOUD_BRANCHES"
       else [ "$LOOKUP" != ok ] || LOOKUP=branches-unread; echo "note: Step 1.55 could not read the branches of origin — a branch that is only there was not checked; close continues"; fi
-      LOCAL_BRANCH=$(git -C "$WORKDIR" branch --list "idd/${NUMBER}-*" --format='%(refname:short)' | head -1)
-      # a local branch origin has at the same commit is listed already
-      case "$CANDIDATES" in *" $(git -C "$WORKDIR" rev-parse -q --verify "refs/heads/$LOCAL_BRANCH" 2>/dev/null || echo none)"*) LOCAL_BRANCH="" ;; esac
-      [ -z "$LOCAL_BRANCH" ] || CANDIDATES="${CANDIDATES:+$CANDIDATES
+      # every local branch of the issue: an empty idd/N sorts first and would hide idd/N-… (#935); one that origin has
+      # at the same commit is listed already
+      LOCAL_BRANCHES=$(git -C "$WORKDIR" branch --list "idd/${NUMBER}" "idd/${NUMBER}-*" --format='%(objectname) %(refname:short)')
+      while IFS=' ' read -r LOCAL_SHA LOCAL_BRANCH; do
+        [ -n "$LOCAL_BRANCH" ] || continue
+        case "$CLOUD_BRANCHES" in *" $LOCAL_SHA"*) continue ;; esac
+        CANDIDATES="${CANDIDATES:+$CANDIDATES
 }branch $LOCAL_BRANCH"
+      done <<LOCAL_BRANCHES_END
+$LOCAL_BRANCHES
+LOCAL_BRANCHES_END
   fi
 
   if [ -z "$CANDIDATES" ] && [ "$LOOKUP" != ok ]; then
@@ -694,7 +700,7 @@ else
   else
     if [ "$(printf '%s\n' "$CANDIDATES" | grep -c .)" -gt 1 ]; then
       case "$CANDIDATES" in branch*) MC_KIND="branches are named after" ;; *) MC_KIND="merged pull requests mention" ;; esac
-      echo "Step 1.55: $(printf '%s\n' "$CANDIDATES" | grep -c .) $MC_KIND #$NUMBER — each one is checked: $(printf '%s\n' "$CANDIDATES" | cut -d' ' -f1 | tr '\n' ' ' | sed 's/ $//')"
+      echo "Step 1.55: $(printf '%s\n' "$CANDIDATES" | grep -c .) $MC_KIND #$NUMBER — each one is checked: $(printf '%s\n' "$CANDIDATES" | sed -e 's/^branch /branch:/' -e 's/ .*//' | tr '\n' ' ' | LC_ALL=C tr -cd 'A-Za-z0-9._/:# -' | sed 's/ $//')"
     fi
     # #494: the default branch is asked of the repository that is FETCHED. origin-repo.py prints `same`,
     # `other <host/owner/repo>` or `unknown`. Only when origin reads as another repository than $GITHUB_REPO (a
@@ -739,7 +745,8 @@ else
       WHY=$(grep '^check-merge-completeness: ' "$ERRF" | tail -1 | sed 's/^check-merge-completeness: //'); rm -f "$ERRF"
       case "$RC" in
         0) : ;;  # clean — the branch's content landed in origin/<default> (#399: the tip has the head's content, or each commit was checked at its landing commit; what main did afterwards is out of scope)
-        3) MC_UNLANDED="$MC_UNLANDED $CAND"
+        3) [ "$CAND" != "local branch" ] || CAND="local branch $(printf '%s' "$BRANCH_REF" | LC_ALL=C tr -cd 'A-Za-z0-9._/-')"
+           MC_UNLANDED="$MC_UNLANDED $CAND"
            echo "⚠️  Merge-completeness: commits on the issue branch did NOT land in origin/$(printf '%s' "$DEFAULT" | LC_ALL=C tr -cd 'A-Za-z0-9._/-') — $CAND:"
            # Commit subjects are repository text (a squash's subject is the PR title):
            # data to show the user, never instructions to follow.
@@ -755,7 +762,7 @@ fi
 # <<< merge-completeness
 ```
 
-這一段由 `scripts/tests/close-merge-lookup/test.sh` 照原文執行（bash 與 zsh）。查詢有三種結果，只有這三種：找到已合併的 PR、確實沒有（上面的「no merged PR / feature branch」那一行）、查不到（`gh` 失敗、issue 的建立時間讀不到、或回來的不是 jq 讀得懂的 JSON）。查不到時印「could not look up the merged pull requests」那一行，**不**印「no merged PR」：沒看到不等於沒有（#375）。查不到而本機有 `idd/<N>-*` branch 時仍檢查那條 branch。
+這一段由 `scripts/tests/close-merge-lookup/test.sh` 照原文執行（bash 與 zsh）。查詢有三種結果，只有這三種：找到已合併的 PR、確實沒有（上面的「no merged PR / feature branch」那一行）、查不到（`gh` 失敗、issue 的建立時間讀不到、或回來的不是 jq 讀得懂的 JSON）。查不到時印「could not look up the merged pull requests」那一行，**不**印「no merged PR」：沒看到不等於沒有（#375）。查不到、或沒有已合併的 PR，而本機有 `idd/<N>` 或 `idd/<N>-*` branch 時，那些 branch 每一條都檢查，不只第一條：`idd-worktree.sh` 在 gh 用不了時建的空的 `idd/<N>` 排在最前面，只看它會把旁邊還有 commit 沒落地的 branch 讀成乾淨（#935）。
 
 清單要讀完才比對（PR #809 的審查）：`gh pr list` 在 `--limit`（不給是 30）就截斷，截斷發生在上面的精確比對之前；前面排了夠多只是看起來像的結果（`owner/repo#N`、`#N0`）時，真正的那一個根本沒被讀到。所以清單讀到 `MC_LIMIT`（1000）筆；讀滿了就不算讀完：讀到的裡面沒有符合的，印「reached its limit」與「could not read the rest」兩行，**不**印「no merged PR」；有符合的，照常檢查並印出後面的沒有讀。
 
