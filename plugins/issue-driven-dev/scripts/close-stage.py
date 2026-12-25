@@ -1081,9 +1081,13 @@ def cmd_reset(argv):
                       "landed; close-stage.py run settles it", file=sys.stderr)
             if "--keep-stopped" in a and stopped_to_resume(cwd, n):
                 paths = []
-                print(f"close-stage: reset kept the run of #{n} and its result: nothing was merged, and the close stage can run "
-                      "again for the same commit while the run is not older than 24 hours (counted from its last verify round)",
-                      file=sys.stderr)
+                if (the_record(cwd, n) or {}).get("stop_before_verify"):   # #882: `run` stops for it, whatever its commit
+                    print(f"close-stage: reset kept the run of #{n} and its result: nothing was merged, and this run stopped before "
+                          "verify: the close stage merges it only by a person's recorded decision (--accept-report)", file=sys.stderr)
+                else:
+                    print(f"close-stage: reset kept the run of #{n} and its result: nothing was merged, and the close stage can run "
+                          "again for the same commit while the run is not older than 24 hours (counted from its last verify round)",
+                          file=sys.stderr)
             if finish and os.path.isdir(state_dir(a["--cwd"])):
                 paths.append(None)   # the gate's answer and the marker are removed below, under the same locks
             if TEST and os.environ.get("IDD_RESET_PAUSE"):   # another run can take the issue over here (#634)

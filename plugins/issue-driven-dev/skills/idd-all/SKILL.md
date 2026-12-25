@@ -250,7 +250,7 @@ idd-all 不取代 atomic skills,而是包它們。每個 phase 仍透過 `Skill(
 
    `here` 或清理的 `reset` 以 4 結束：照下面「整個 run 停下」的最後一列結束這一次的呼叫，不 `record`（這一張已經是另一個 session 的）。以 1 結束：這個資料夾不是 run 替這一張建、綁定這一張的那一個，可能是別的 session 的，所以不清標記、不跑單張流程、不在裡面寫任何東西；原因是目前的目錄時照「整個 run 停下」目前的目錄那一列，其他原因就照下面 `record`，原因寫 `here` 印的那一行。清理的 `reset` 以 3 結束（鎖檔打不開、標記清不掉）：照樣做下面的 `record`，把 `reset` 印的那一行加進原因；標記可能還留在那個資料夾裡，rest 本來就不刪資料夾，總報告會列出它。
 
-   這一張的 Phase 6 報告有 `Stopped:` 時，把那一行從標準輸入傳給 `record`（abort 時傳 abort 的原因）；close stage 回 merged、`closes` 是 false 而 `claim` 是 `other` 時，原因照 5c.1 跑 `settle-merge` 之後的答案寫（沒有接成就是那裡的 `Stopped:` 那一行；issue 已經關了就不必有原因），不寫成由停掉的 session 結案；`claim` 是 `unwritten` 時傳 Phase 6 的那一行 `Stopped:`（沒有 session 拿著結案權，不能寫成由別的 session 結案）；issue 已經結案而報告仍有 `Stopped:` 時照樣傳，總報告會把它列在 closed 那一筆底下。沒有原因可傳，就不帶 `--reason-stdin`，也不必有 heredoc。結果是 closed 還是 stopped 由 helper 自己向 GitHub 讀，不在這裡判斷。下面這一段刻意不縮排：heredoc 的結束行要從行首開始，縮排了就不會結束。
+   這一張的 Phase 6 報告有 `Stopped:` 時，把那一行從標準輸入傳給 `record`（abort 時傳 abort 的原因）；close stage 回 merged、`closes` 是 false 而 `claim` 是 `other` 時，原因照 5c.1 跑 `settle-merge` 之後的答案寫（沒有接成就是那裡的 `Stopped:` 那一行；issue 已經關了就不必有原因），不寫成由停掉的 session 結案；`claim` 是 `unwritten` 時傳 Phase 6 的那一行 `Stopped:`（沒有 session 拿著結案權，不能寫成由別的 session 結案）；issue 已經結案而報告仍有 `Stopped:` 時照樣傳，總報告會把它列在 closed 那一筆底下。停在 verify 之前的那一張（#882），PR 開成時在那一行後面接上 `; PR #<P> is open and not verified: after the reset run /idd-verify #<N> --pr <P>`（`<P>` 換成 PR 號，`<N>` 換成 issue 號）：總報告只有原因，沒有 `Next:`。沒有原因可傳，就不帶 `--reason-stdin`，也不必有 heredoc。結果是 closed 還是 stopped 由 helper 自己向 GitHub 讀，不在這裡判斷。下面這一段刻意不縮排：heredoc 的結束行要從行首開始，縮排了就不會結束。
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rest-queue.py" record --cwd "$REST_ROOT" --repo "$GITHUB_REPO" --issue "$N" --token "$TOKEN" --reason-stdin <<'IDD_REASON'
@@ -1127,9 +1127,9 @@ Step 0.7 的 `init` 動工前探測一次（`--codex-call`；雲端 session 與 
 
 | interaction | 動作 |
 |---|---|
-| unattended | 立刻告訴使用者那一行與後果：verify 少了跨模型那一席時照跑，PR 照開，這次不會自動合併。然後繼續 |
+| unattended，`init` 沒有印 `stop before verify: …` | 立刻告訴使用者那一行與後果：verify 少了跨模型那一席時照跑，PR 照開，這次不會自動合併。然後繼續 |
 | unattended，`init` 另外印了 `stop before verify: …`（#882） | 立刻告訴使用者那兩行與後果：做完實作、過 CI 閘門、開 PR 之後就停，不跑 verify，不會合併，正文寫明沒有 verify 過。然後繼續 |
-| attended，帶了 `--accept-no-cross-model` | 同上 |
+| attended，帶了 `--accept-no-cross-model` | 立刻告訴使用者那一行與後果：verify 少了跨模型那一席時照跑，PR 照開，這次不會自動合併。然後繼續 |
 | attended，沒帶 | AskUserQuestion 三選一：不含跨模型照跑（之後當成帶了旗標）、照跑到 verify 再看、取消（照 abort 職責收掉 Step 0.5 建的 branch 或資料夾與這次的 run-state） |
 
 要不要停在 verify 之前，由 `init` 依 `--on-quota`（Step 0.2 的 `→ Codex quota used up:`）判定一次，記在 run-state 的 `stop_before_verify`，後面的步驟都從那裡讀。封閉列舉，下面幾種不停：attended（照上表問）；`--in-chain` 的 sub-run（不探測，也不開 PR）；雲端 session（那裡沒有 Codex，不探測，verify 本來就是 Claude-only）；探測回可用或無法判定；動工之後額度才用完。帶 `--review` 的 run 與 rest mode 的每一張照樣停。實作期間額度恢復了也照樣停：這次 run 本來就不會自動合併。
@@ -1143,6 +1143,8 @@ mode 定案之後（含 Step 0.6 的 degrade），把這次 run 的旗標寫進 
 # an error, not a reason to skip the block silently (#392 verify r3 #17).
 case "${N:-}" in ''|*[!0-9]*) echo "FATAL: Step 0.7: issue number is missing — re-derive N, then run this block" >&2; exit 1 ;; esac
 [ -n "${CWD:-}" ] || { echo "FATAL: Step 0.7: CWD is missing — re-derive it (Step 0.2; in rest mode the directory where printed), then run this block" >&2; exit 1; }
+# #882: init refuses a lost value too (64), but a run that names its issue goes on after that, without a record, and verifies
+case "${ON_QUOTA:-}" in continue|stop-before-verify) ;; *) echo "FATAL: Step 0.7: ON_QUOTA is '${ON_QUOTA:-}', not continue or stop-before-verify — copy it from the line '→ Codex quota used up:' of Step 0.2, then run this block" >&2; exit 1 ;; esac
 DEFAULT_BRANCH=$(gh api "repos/$GITHUB_REPO" --jq .default_branch) || DEFAULT_BRANCH=""   # empty: init refuses it (64)
 REST_ROOT_OR_NONE="${REST_ROOT:-none}"   # rest mode: the directory the run was started in. A lost value becomes none here: in the directory of the issue, init then exits 4 at its place check while a rest run holds that directory, whatever else it is given
 REST_TOKEN_OR_NONE=none; [ "$REST_ROOT_OR_NONE" = none ] || REST_TOKEN_OR_NONE="${TOKEN:-lost}"   # rest mode: the token of the run; a lost one is refused
@@ -1189,13 +1191,13 @@ fi
        [ ! -e "$CWD/.claude/.idd/state/idd-all-run-$N.json" ] || { echo "Stopped: Step 0.7: the record of an earlier run of #$N is still at $CWD and could not be removed: this run does not go on with its flags"; exit 3; }; }
 ```
 
-`init` 印出的 `run_id:` 那一行記下來：Phase 4 的每一次 gate 與 `next` 都要帶它（#618），另一個 `/idd-all` 中途換掉這張 issue 的紀錄時才認得出來。
+`init` 印出的 `run_id:` 那一行記下來：Phase 4 的每一次 gate 與 `next` 都要帶它（#618），Phase 4 開頭決定要不要 verify 的那一段也要（#882），另一個 `/idd-all` 中途換掉這張 issue 的紀錄時才認得出來。
 
 區塊以 10 結束：先前一次 run 的 PR 已經合併，這次呼叫不跑 Phase 1 到 Phase 5，拿印出的 settle-merge JSON 照 5c.1 處理（`closes` 是 `true` 就做 5c.2 到 5c.4，再到 Phase 6）；rest mode 也一樣，這是接手的 session 替停掉的 session 結案的路，之後照常做第 5 步。以 3 結束：什麼都不跑；指名 issue 的 run 以印出的 `Stopped:` 那一行回報，不做 abort 的清理，rest mode 直接做第 5 步，原因寫那一行（#668）。
 
 雲端 session（#416）：不論 `REVIEW_YN` 是什麼，`init` 都記成帶 `--review` 的 run（傳 `no` 時在 stderr 說明），所以 shell 變數遺失也不會走到 merge。
 
-`REST_ROOT_OR_NONE` 是 rest mode 的 `$REST_ROOT`（啟動 rest 的目錄），指名 issue 的 run 是 `none`；`REST_TOKEN_OR_NONE` 是 rest mode 的 `$TOKEN`，指名 issue 的 run 是 `none`。shell 變數遺失時照這兩句重設，不要猜：rest mode 的 token 遺失時 init 拒絕，這一張的 close stage 停在 verified。init 以 4 結束時，不論 rest mode 或指名 issue 的 run，這一次的呼叫就此結束（rest mode 照 `## Rest mode` 的「整個 run 停下」最後一列）：這個資料夾是一個還沒結束的 rest run 替這一張建的，而給的 token 不是那個 run 的（或沒給）。這由結束碼判斷，不看 `REST_ROOT`：shell 變數遺失時會一起遺失，而 init 在這一張的資料夾裡先查位置與 token，其他選項是什麼（包括遺失成 `none` 或空字串）都先以 4 拒絕。每個值都必填：shell 變數跨 tool call 遺失時，init 會因為空值而報 usage error（exit 64），不會悄悄記成「沒有 `--review`」。`init` 以 0、3、4 以外的碼結束、也沒有舊紀錄留著時，指名 issue 的 run 照常往下走，close stage 因為沒有 run-state 而停在 verified：上一次 run 的狀態已在 Step 0.5.1 之後清掉，`||` 之後的 reset 再清一次，不沿用上一次 run 的旗標（verify r3 #17、r5 #36）。N 本身遺失時，上面的 FATAL 先中止這一段，同樣沒有舊狀態可讀。在新的 shell 重跑這一段時，`REVIEW_YN`／`IN_CHAIN_YN`／`REQUESTED_PATH` 要從這次 `/idd-all` 的原始參數與 Phase 0.5 印出的那兩行重新得出，`STOP_MODE` 照抄 Step 0.2 印出的 `→ Stop mode:` 那一行，`MERGED_BRANCH` 照抄 `→ Merged branch:` 那一行（`delete` 或 `keep`；rest mode 也是：Step 0.2 在 `start` 之前跑一次），`ON_QUOTA` 照抄 `→ Codex quota used up:` 那一行（`continue` 或 `stop-before-verify`；rest mode 也是）。rest mode 例外：`REVIEW_YN` 重新取 `rest-queue.py next` 印出的 `review`（這一張還在跑時，再呼叫一次 `next` 會印出同一張與同一個值），不回頭看原始引數；`IN_CHAIN_YN` 是 `no`，`REQUESTED_PATH` 是它印出的 `path`。
+`REST_ROOT_OR_NONE` 是 rest mode 的 `$REST_ROOT`（啟動 rest 的目錄），指名 issue 的 run 是 `none`；`REST_TOKEN_OR_NONE` 是 rest mode 的 `$TOKEN`，指名 issue 的 run 是 `none`。shell 變數遺失時照這兩句重設，不要猜：rest mode 的 token 遺失時 init 拒絕，這一張的 close stage 停在 verified。init 以 4 結束時，不論 rest mode 或指名 issue 的 run，這一次的呼叫就此結束（rest mode 照 `## Rest mode` 的「整個 run 停下」最後一列）：這個資料夾是一個還沒結束的 rest run 替這一張建的，而給的 token 不是那個 run 的（或沒給）。這由結束碼判斷，不看 `REST_ROOT`：shell 變數遺失時會一起遺失，而 init 在這一張的資料夾裡先查位置與 token，其他選項是什麼（包括遺失成 `none` 或空字串）都先以 4 拒絕。每個值都必填：shell 變數跨 tool call 遺失時，init 會因為空值而報 usage error（exit 64），不會悄悄記成「沒有 `--review`」。`init` 以 0、3、4 以外的碼結束、也沒有舊紀錄留著時，指名 issue 的 run 照常往下走，close stage 因為沒有 run-state 而停在 verified：上一次 run 的狀態已在 Step 0.5.1 之後清掉，`||` 之後的 reset 再清一次，不沿用上一次 run 的旗標（verify r3 #17、r5 #36）。N 本身遺失時，上面的 FATAL 先中止這一段，同樣沒有舊狀態可讀。`ON_QUOTA` 遺失或不是那兩個值時也由 FATAL 中止（#882）：`init` 還沒有跑，照那一行補回來再跑這一段，rest mode 也是，不當成 `init` 失敗而往下走。在新的 shell 重跑這一段時，`REVIEW_YN`／`IN_CHAIN_YN`／`REQUESTED_PATH` 要從這次 `/idd-all` 的原始參數與 Phase 0.5 印出的那兩行重新得出，`STOP_MODE` 照抄 Step 0.2 印出的 `→ Stop mode:` 那一行，`MERGED_BRANCH` 照抄 `→ Merged branch:` 那一行（`delete` 或 `keep`；rest mode 也是：Step 0.2 在 `start` 之前跑一次），`ON_QUOTA` 照抄 `→ Codex quota used up:` 那一行（`continue` 或 `stop-before-verify`；rest mode 也是）。rest mode 例外：`REVIEW_YN` 重新取 `rest-queue.py next` 印出的 `review`（這一張還在跑時，再呼叫一次 `next` 會印出同一張與同一個值），不回頭看原始引數；`IN_CHAIN_YN` 是 `no`，`REQUESTED_PATH` 是它印出的 `path`。
 
 檔案在 `$CWD/.claude/.idd/state/`，與 unattended flag 同一個目錄；第一次寫入時自己把它加進本機的 `info/exclude`（#564），目標 repo 不必有這條規則。run-state 有期限（從最後一輪 verify 算起 24 小時，#576）；Phase 6 結束時刪掉，停下而沒有 merge 的 run 留著（#517）。沒有這個檔，Phase 5c 一律不 merge、不 push。
 
@@ -1804,15 +1806,24 @@ if [ "$P4_TYPE" = meeting ]; then
 fi
 ```
 
-**額度用完、設定要停在 verify 之前的 run（#882）**：上面的 guard 過了之後、第一輪 verify 之前跑這一段。印出 `Stopped: before verify` 時，這個 run 沒有 Phase 4：不跟上預設 branch、不呼叫 `idd-verify`、不跑 gate 與 `next`，直接到 Phase 4.5，再照常 push、開 PR（Phase 5）、到 Phase 5c。那一行是 Phase 6 的 `Stopped:`。沒有印的 run 照下面走：
+**額度用完、設定要停在 verify 之前的 run（#882）**：上面的 guard 過了之後、第一輪 verify 之前跑這一段。印出 `Stopped: before verify` 時，這個 run 沒有 Phase 4：不跟上預設 branch、不呼叫 `idd-verify`、不跑 gate 與 `next`，直接到 Phase 4.5，再照常 push、開 PR（Phase 5）、到 Phase 5c。那一行是 Phase 6 的 `Stopped:`。以 3 結束時，run-state 是另一個 `/idd-all` 的，或已經不在：照 `phase4-replaced` 的 `stop_replaced` 停下，不 verify、不 push、不開 PR，也不做 abort 的清理，以印出的 `Stopped:` 那一行回報。以 1 結束是值遺失：補回來再跑一次；Step 0.7 沒有印出 `run_id:`（`init` 失敗）或再也找不到那一行，而紀錄說要停時，那份紀錄不能當成這個 run 的，同樣照 `stop_replaced` 停下。印出 `→ Phase 4: verify runs` 的 run 照下面走：
 
 ```bash
 # >>> stop-before-verify
 case "${N:-}" in ''|*[!0-9]*) echo "FATAL: Phase 4: issue number is not numeric: ${N:-} — verify not started" >&2; exit 1 ;; esac
 [ -n "${CWD:-}" ] || { echo "FATAL: Phase 4: CWD is empty — take it from the line '→ Working in:' and run this block again; verify not started" >&2; exit 1; }
-# read from the run state init wrote (Step 0.7), never from memory. No run state: nothing says stop, verify runs as before
-NO_VERIFY=$(jq -r '.stop_before_verify // empty' "$CWD/.claude/.idd/state/idd-all-run-$N.json" 2>/dev/null) || NO_VERIFY=""
-if [ -n "$NO_VERIFY" ]; then
+RUN_ID=""   # the value of the `run_id:` line Step 0.7 printed, copied here; never read from the run state (#618)
+# read from the run state init wrote (Step 0.7), never from memory: whose record it is and what it says, in one read.
+# No run state and no run_id (init failed): nothing says stop, verify runs as before
+P4_REC=$(jq -r '"\(.run_id // "")|\(.stop_before_verify // "")"' "$CWD/.claude/.idd/state/idd-all-run-$N.json" 2>/dev/null) || P4_REC="|"
+NO_VERIFY="${P4_REC#*|}"
+if [ -n "$RUN_ID" ] && [ "${P4_REC%%|*}" != "$RUN_ID" ]; then   # what gate and next answer `replaced` for (#602, #618)
+  echo "Stopped: another /idd-all replaced the run state of this run, or it is gone (run $RUN_ID); this run stops"
+  echo "→ Phase 4 is over: stop_replaced. No verify, no push, no pull request, no clean-up: what is there belongs to the other run"
+  exit 3
+elif [ -z "$RUN_ID" ] && [ -n "$NO_VERIFY" ]; then
+  echo "FATAL: Phase 4: RUN_ID is empty and the run state says stop before verify — copy the value of the line 'run_id:' of Step 0.7 into this block and run it again; without it nothing shows that the record is this run's, and nothing is pushed" >&2; exit 1
+elif [ -n "$NO_VERIFY" ]; then
   echo "Stopped: before verify — $NO_VERIFY"
   echo "→ Phase 4 is over: no verify, no gate, no next. Go on with Phase 4.5 and Phase 5; the text of the pull request says that nothing was verified"
 else
@@ -2611,14 +2622,14 @@ Undo:                                                   (only when something was
 
 **停在 verify 之前的 run（#882）**：不論帶不帶 `--review` 都用上面這個樣板，不用「awaiting human acceptance」那一份，那一份說的是驗證過的 run。`Stopped:` 照抄 Phase 4 印的 `before verify — …`（有額度重置的時間就在裡面），`Done:` 寫 `opened PR #${PR} (not verified)`，`Next:` 寫兩個做法：
 
-- 額度重置之後跑 `/idd-verify #${N} --pr ${PR}`：只驗證這個 PR，不重做診斷與實作。乾淨就由人合併，再跑 `/idd-close #${N}`；有要修的，用 `/idd-implement #${N}` 在這條 branch 上修，再驗一次。
+- 額度重置之後跑 `/idd-verify #${N} --pr ${PR}`：只驗證這個 PR，不重做診斷與實作。乾淨就由人合併，再跑 `/idd-close #${N}`。有要修的，在這條 branch 上用 `/idd-implement #${N}` 修，跑 `git -C ${CWD} push origin ${BRANCH}`，再驗一次：PR 已經開著時 `/idd-implement` 不 push，而 `--pr` 驗的是 GitHub 上的 PR head，沒有 push 的修正不會被驗到。
 - 想要自動修正與合併，額度重置之後再跑一次 `/idd-all #${N}`：它接續這條 branch 與這個 PR，重新探測，額度回來了就照常 verify、合併、結案。它會照 Phase 2 與 Phase 3 走過診斷與實作。
 
 PR 沒有開成時（CI 閘門沒過、`pr-check` 回 `ask`），`Stopped:` 寫那一道的原因，另加一句這些 commit 也沒有 verify 過。
 
 這行 `Next:` 是 Phase 6 要人接手的地方；merge 與 close 都完成、又不是 Spectra tier 時沒有 `Next:`。PR 已經合併而 `/idd-close` 停下、5c.4 又刪了本機的 branch 時，`Next:` 照 `branch_cleanup` 的 `now_on` 與 `default_updated` 寫：clone 在預設 branch 上而 `default_updated` 是 `true` 時，寫明 clone 已經在預設 branch，之後的 `/idd-close #N` 讀到的是那裡的 squash commit；不是這樣時（快轉沒成功、clone 不在任何 branch 上，或在別的 branch 上），先給 `git -C ${CWD} checkout --no-overwrite-ignore ${DEFAULT} && git -C ${CWD} fetch origin && git -C ${CWD} merge --ff-only --no-overwrite-ignore origin/${DEFAULT}`，再給 `/idd-close #N`；本機的預設 branch 與 `origin` 分岔時這一步會失敗，`Next:` 寫明那些是這次 run 以外的本機 commit，要先由人處理。兩種情況都寫明這次 run 的 commit 在 PR 的 head（`git log <verified sha>`）。
 
-**清理**：回報印出後用 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" reset --cwd "$CWD" --issue "$N" --keep-stopped yes`刪掉 `$CWD/.claude/.idd/state/idd-all-run-$N.json` 與 `idd-all-result-$N.json`，再刪 Phase 4 gate 區塊寫的 `idd-all-gate-$N.json`（#603），下一次 run 不會讀到這次的值。停下而沒有 merge 或 push 的 run（不帶 `--review`、`--in-chain`），`--keep-stopped` 讓前兩個檔留著，close stage 可以再跑（#517）。rest mode 不在這裡 reset：改在下面 Cleanup 那一步，用一個指令 `reset --cwd "$CWD" --issue "$N" --rest-token "$TOKEN" --finish yes` 刪掉這三個檔並清掉 unattended 標記（它拿著 run 的鎖、先查 token）。以 4 結束時，這一張已經是另一個 session 的：什麼都不刪，這一次的呼叫就此結束。
+**清理**：回報印出後用 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" reset --cwd "$CWD" --issue "$N" --keep-stopped yes`刪掉 `$CWD/.claude/.idd/state/idd-all-run-$N.json` 與 `idd-all-result-$N.json`，再刪 Phase 4 gate 區塊寫的 `idd-all-gate-$N.json`（#603），下一次 run 不會讀到這次的值。停下而沒有 merge 或 push 的 run（不帶 `--review`、`--in-chain`），`--keep-stopped` 讓前兩個檔留著，close stage 可以再跑（#517）；停在 verify 之前的 run（#882）也留著，但 close stage 只在 `--accept-report` 帶著維護者記下的決定時才合併它。rest mode 不在這裡 reset：改在下面 Cleanup 那一步，用一個指令 `reset --cwd "$CWD" --issue "$N" --rest-token "$TOKEN" --finish yes` 刪掉這三個檔並清掉 unattended 標記（它拿著 run 的鎖、先查 token）。以 4 結束時，這一張已經是另一個 session 的：什麼都不刪，這一次的呼叫就此結束。
 
 #### `--review` report
 
@@ -2820,7 +2831,7 @@ abort 時:
 - `clear_unattended "$CWD"`（#123 — 絕不留 stale unattended flag 誤導下一個 attended session；只用在指名 issue 的 run，rest mode 改用下面第三項）
 - `close-stage.py reset --cwd "$CWD" --issue "$N"`（#392 — 不留這次 run 的 run-state 給下一次 run 讀；只用在指名 issue 的 run，rest mode 改用下一項帶 `--rest-token` 的指令）
 - rest mode 不做上面兩項，改用一個指令 `close-stage.py reset --cwd "$CWD" --issue "$N" --rest-token "$TOKEN" --finish yes`：它拿著 run 的鎖、先查 token，再刪 run-state、結果檔、gate 的答案檔並清掉標記；以 4 結束時什麼都沒刪（標記也還在），這一次的呼叫就此結束
-- 例外（#602 r2）：`stop_replaced`（gate 或 `next` 帶 `replaced: true`）不跑上面的清理。那時 run-state 與 unattended 旗標屬於取代它的那一次 run，刪掉會讓那一次 run 也停下；只回報 `Stopped:` 與原因
+- 例外（#602 r2）：`stop_replaced`（gate 或 `next` 帶 `replaced: true`，或 Phase 4 開頭的 stop-before-verify 那一段以 3 結束，#882）不跑上面的清理。那時 run-state 與 unattended 旗標屬於取代它的那一次 run，刪掉會讓那一次 run 也停下；只回報 `Stopped:` 與原因
 - 雲端 session（#416）：清理之前先跑 Phase 4〈雲端保留 commit〉的那一步（停下的區塊已經自己呼叫過時不必再跑），把它印的那一行寫進回報
 - TaskList 標記當前 phase 為 in_progress(不要 mark completed)
 - 顯示「自己手動接手」的具體命令(例:`/idd-verify #19` 或 `gh pr create ...`)

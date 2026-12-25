@@ -234,7 +234,10 @@ stop_init() { # probe, interaction, --in-chain, --review, --on-quota (- leaves t
     ${oq[@]+"${oq[@]}"} ${1:+--codex-call} ${1:+"$1"} > "$C/init.out" 2>&1
 }
 printf '#!/usr/bin/env bash\necho "error: HTTP 503: down" >&2; exit 1\n' > "$C/probe-down"; chmod +x "$C/probe-down"
-phase4() { CWD="$C" N=7 bash "$C/stop-block.sh" 2>&1 | head -1; }
+# the block with the run_id filled in, as the skill has the model do; ID of its own: another value, or - for one left empty
+phase4_block() { local id="${ID:-$(jq -r '.run_id // empty' "$ST" 2>/dev/null)}"; [ "$id" != - ] || id=""
+  sed "s/^RUN_ID=\"\"/RUN_ID=\"$id\"/" "$C/stop-block.sh" > "$C/stop-filled.sh"; CWD="$C" N=7 bash "$C/stop-filled.sh" 2>&1; }
+phase4() { phase4_block | head -1; }
 S=stop-before-verify; USED="Stopped: before verify — the Codex quota was used up when this run started; it resets at "; ON="→ Phase 4: verify runs"
 # spectra-scenario: idd-pr-hitl-modes / An overnight run waits for the complete verify / which run stops before verify
 while IFS='|' read -r what probe inter chain review oq want; do
@@ -258,6 +261,19 @@ stop_init "$C/probe-call" unattended no no ""; assert_exit "a value lost on the 
 printf '#!/usr/bin/env bash\necho %s >&2; exit 1\n' "'error: HTTP 429: {\"type\":\"usage_limit_reached\"}'" > "$C/probe-when"; chmod +x "$C/probe-when"
 stop_init "$C/probe-when" unattended no no "$S"
 assert_eq "no reset time in the answer: the line says so" "Stopped: before verify — the Codex quota was used up when this run started; the answer gives no reset time" "$(phase4)"
+# another /idd-all in the same clone ran its init after this run's: its record decides nothing for this run (#602, #618)
+stop_init "$C/probe-call" unattended no no "$S"; cp "$ST" "$C/other.json"
+for how in "another run's, which stops before verify" "another run's, which does not" gone; do
+  cp "$C/other.json" "$ST"
+  case "$how" in *"does not") jq 'del(.stop_before_verify)' "$C/other.json" > "$ST" ;; gone) rm -f "$ST" ;; esac
+  OUT=$(ID=0123456789abcdef phase4_block); assert_exit "the record is $how: this run stops" 3 $?
+  assert_grep "… as a replaced run" "Stopped: another /idd-all replaced the run state of this run, or it is gone (run 0123456789abcdef)" "$OUT"
+  assert_eq "… and neither verifies nor goes on to the push" 0 "$(printf '%s\n' "$OUT" | grep -cE 'Phase 4: verify runs|Go on with Phase 4.5')"
+done
+cp "$C/other.json" "$ST"
+OUT=$(ID=- phase4_block); assert_exit "the record says stop and RUN_ID was not filled in: not taken as this run's" 1 $?
+assert_grep "… and the line names what is missing" "RUN_ID is empty" "$OUT"
+rm -f "$ST"; assert_eq "no record and no run_id (init failed in Step 0.7): verify runs, as before" "$ON" "$(ID=- phase4)"
 CWD="" N=7 bash "$C/stop-block.sh" > "$C/out" 2>&1; assert_exit "Phase 4 without CWD stops, and does not start a verify" 1 $?
 assert_grep "… and names what is missing" "CWD is empty" "$(cat "$C/out")"
 
@@ -282,6 +298,34 @@ stop_init "$C/probe-call" unattended no no continue
 assert_grep "set to continue: the text is that of the gate, as before" "Verify gate: unparseable (see the latest verify report on issue #7)" "$(pr_text "$NOREPORT" "$NONE")"
 stop_init "$C/probe-ok" unattended no no "$S"
 assert_grep "the run after the reset: the text is that of the gate" "Verify gate clean — see the verify report on issue #7. /idd-all merges this PR next" "$(pr_text "$CLEAN" "$GO")"
+
+echo "── Step 0.7 refuses a lost ON_QUOTA, and the texts a person goes on by (#882)"
+awk '/^#### Step 0.7:/{f=1} f&&/^```bash/{g=1; next} g&&/^```/{exit} g' "$SKILL" > "$C/step07.sh"
+rm -f "$ST"
+for v in "" maybe; do
+  OUT=$(N=7 CWD="$C" ON_QUOTA="$v" CLAUDE_PLUGIN_ROOT="$C/none" bash "$C/step07.sh" 2>&1); assert_exit "ON_QUOTA '$v': Step 0.7 stops" 1 $?
+  assert_grep_re "… names ON_QUOTA and where its value is" "FATAL: Step 0.7: ON_QUOTA is '$v'.*→ Codex quota used up:" "$OUT"
+  refute_grep "… and does not say that the run goes on" "the run continues" "$OUT"
+done
+para() { awk -v h="$1" 'index($0, h) == 1 {f=1} f && /^(\*\*|#|這行|PR 沒有)/ && index($0, h) != 1 {exit} f' "$SKILL"; }
+P6="$(para '**停在 verify 之前的 run（#882）**')"
+assert_grep "Phase 6: Stopped: is the line of Phase 4" '`Stopped:` 照抄 Phase 4 印的 `before verify — …`' "$P6"
+assert_grep "… Done: does not call the pull request verified" 'opened PR #${PR} (not verified)' "$P6"
+assert_grep "… Next: verifies the pull request" '`/idd-verify #${N} --pr ${PR}`' "$P6"
+assert_grep_re "… a fix is pushed before it is verified again: /idd-implement does not push while the pull request is open" \
+  '/idd-implement #[$][{]N[}].*git -C [$][{]CWD[}] push origin [$][{]BRANCH[}].*再驗' "$P6"
+assert_grep "… or the whole run again" '`/idd-all #${N}`' "$P6"
+REST_SAY="$(grep -F '停在 verify 之前的那一張（#882）' "$SKILL" | grep -o '`; PR #<P> [^`]*`' | tr -d '`')"
+assert_eq "a rest run: the reason it records also has the pull request and the command" \
+  "; PR #<P> is open and not verified: after the reset run /idd-verify #<N> --pr <P>" "$REST_SAY"
+stop_init "$C/probe-call" unattended no no "$S"; LINE="$(phase4)$REST_SAY"
+assert_eq "… and the whole of it fits in the total report" "$LINE" \
+  "$(python3 -c 'import importlib.util as u,sys; s=u.spec_from_file_location("rq", sys.argv[1]); m=u.module_from_spec(s); s.loader.exec_module(m); print(m.one_line(sys.argv[2], m.REASON_MAX))' "$PLUGIN/scripts/rest-queue.py" "$LINE")"
+T66="$(awk '/^#### Step 0.66:/{f=1;next} /^#### /{f=0} f' "$SKILL")"
+refute_grep "Step 0.66: no row of the table leans on the row above it" "同上" "$T66"
+assert_grep_re "… the unattended run that goes on is the one for which init printed no stop" '^[|] unattended，`init` 沒有印 `stop before verify: …` [|].*照跑' "$T66"
+assert_grep_re "… and an attended run with the flag goes on with verify" '^[|] attended，帶了 `--accept-no-cross-model` [|].*照跑' "$T66"
+assert_grep_re "verify-round.md: an unattended run that stops before verify passes no flag, for it calls no verify" "stop-before-verify.*#882" "$(grep -F '在無人值守時自己帶這個旗標' "$PLUGIN/references/verify-round.md")"
 
 echo "── the clean-up removes the marker only with the record of this run (#634)"
 state none attended '[]' "1 "; echo '{"by":"other"}' > "$C/.claude/.idd/state/unattended.json"

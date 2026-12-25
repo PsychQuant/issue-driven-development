@@ -717,7 +717,13 @@ for how in "review|PR PR yes no" "chain|PR PR no yes"; do
   assert_eq "a ${how%%|*} run: Phase 6 keeps nothing, it never merges" "" "$(kept_files)"
 done
 pr_scenario keep-stopped-nomerge; keep_reset --keep-stopped yes; assert_eq "a run that never reached the close stage: its record is kept" "idd-all-run-7.json " "$(kept_files)"
+assert_output_grep "… and it says that the close stage can run again" "can run again for the same commit" "$S/err"
 keep_reset; assert_eq "reset without the flag removes it" "" "$(kept_files)"
+pr_scenario keep-stopped-before-verify
+python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); json.dump(dict(d, stop_before_verify="the Codex quota was used up"), open(p,"w"))' "$C/.claude/.idd/state/idd-all-run-7.json"
+keep_reset --keep-stopped yes; assert_eq "a run that stopped before verify (#882): its record is kept" "idd-all-run-7.json " "$(kept_files)"
+refute_output_grep "… and it does not say that the close stage can run again" "can run again for the same commit" "$S/err"
+assert_output_grep "… but that only a person's decision merges it" "stopped before verify: the close stage merges it only by a person's recorded decision (--accept-report)" "$S/err"
 pr_scenario keep-stopped-bad; keep_reset --keep-stopped no; assert_exit "--keep-stopped takes yes only" 64 "$RC"
 retry_stage --retry no; assert_exit "--retry takes yes only" 64 "$RC"
 # spec-example: idd-pr-hitl-modes / how long the close stage waits for remote checks
