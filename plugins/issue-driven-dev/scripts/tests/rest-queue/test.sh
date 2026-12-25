@@ -51,6 +51,10 @@ depth_one_tree() { # T is a clone of its origin again, with one commit of histor
   rm -rf "${T:?}"; git clone -q --depth 1 "file://$(origin_of "$T")" "$T" 2> /dev/null; git -C "$T" remote set-url origin "$(origin_of "$T")"
   printf '.claude/.idd/state/\n.claude/.idd/local.json\n' >> "$T/.git/info/exclude"; ci_config "$T" '{"ci":{"mode":"remote"}}'
 }
+while_checked() { # git arguments, as a shell reads them → next is a copy whose check runs them at T when it is asked about #5
+  run start --path PR --review no > /dev/null 2>&1; stand_in_check '{}'
+  printf 'case " $* " in *" 5 "*) env -u GIT_DIR git -C "%s" %s ;; esac\n%s\n' "$T" "$1" "$(cat "$S/copy/check-existing-work.sh")" > "$S/copy/check-existing-work.sh"
+}
 last3() { tail -3 "$1" | tr '\n' '|' | sed 's/|$//'; }
 recheck_premise() { # ISSUE spec of #5 → the exit code of recheck, and its reason line in $S/err
   new "premise-$1" 5; run start --path PR --review no > /dev/null 2>&1; run next > /dev/null 2>&1; issues "5${2:+:$2}"
@@ -1084,7 +1088,7 @@ assert_output_grep "default branch: the run order leaves out what it has" "to ru
 assert_grep "default branch: the line of existing work names the issues and the branch" "; #5 has commits on main; #6 has commits on main; #8 has commits on main" "$(grep -F 'recorded as existing work when their turn comes (3): #5 #6 #8' "$S/start.out")"
 refute_grep "default branch: nothing is said about a comparison that could not be made" "has no origin/main" "$(cat "$S/start.out")"
 assert_eq "default branch: next hands out the first issue it has no commit of" "7" "$(run next 2> /dev/null | jget next)"
-assert_eq "default branch: the reason names the branch and the commit" "stopped|existing work: local branch main has a commit of it ($L) that origin/main does not have" "$(attempt 5 outcome)|$(attempt 5 reason)"
+assert_eq "default branch: the reason names the branch and the commit" "stopped|existing work: local branch main has a commit of it ($L) that origin/main does not have — push it; or, when origin has it by now, run git fetch origin +refs/heads/main:refs/remotes/origin/main there and rebase (origin/main is as of the last fetch)" "$(attempt 5 outcome)|$(attempt 5 reason)"
 assert_grep "default branch: a line that starts with Refs counts as well" "existing work: local branch main has a commit of it (" "$(attempt 6 reason)"
 assert_true "default branch: no directory was made for #5" '[ ! -e "$(dir_of 5)" ]'
 run record --issue 7 --reason x > /dev/null 2>&1
@@ -1113,27 +1117,72 @@ depth_one_tree; git -C "$T" commit -q --allow-empty -m "feat: one (#5)"
 run start --path PR --review no > /dev/null 2>&1
 assert_eq "default branch (a shallow clone): #5 is held back and #9 is not" "true|9|existing work: local branch main has a commit of it (" "$(git -C "$T" rev-parse --is-shallow-repository)|$(run next 2> /dev/null | jget next)|$(attempt 5 reason | sed 's/(.*/(/')"
 
+# spectra-scenario: idd-all-rest / a commit of the issue is on the local default branch and on an idd/ branch / which branch the reason names
+new default-and-branch 5 6 7 9
+git -C "$T" checkout -q -b idd/7-y; git -C "$T" commit -q --allow-empty -m "feat: mine (#7)"
+git -C "$T" checkout -q -b idd/8-x main; git -C "$T" commit -q --allow-empty -m "feat: a part (#6)"; L=$(git -C "$T" rev-parse --short idd/8-x); git -C "$T" checkout -q main
+for m in "feat: one (#5)" "feat: another part (#6)" "feat: also (#7)"; do git -C "$T" commit -q --allow-empty -m "$m"; done
+git -C "$T" branch idd/10-z main   # cut from the local main: every commit it has, main has too
+run start --path PR --review no > "$S/start.out" 2>&1
+assert_grep "default branch (and a branch cut from it): start names the one that holds the work" "#5 has commits on main; #6 has commits on idd/8-x" "$(cat "$S/start.out")"
+assert_eq "default branch (and a branch cut from it): next hands out #9" "9" "$(run next 2> /dev/null | jget next)"
+assert_eq "default branch (and a branch cut from it): the reason of #5 names main, not the branch that was cut from it" "existing work: local branch main has a commit of it ($(git -C "$T" rev-parse --short main~2)) that origin/main does not have" "$(attempt 5 reason | sed 's/ — .*//')"
+assert_eq "default branch (and a commit of #6 only idd/8-x has): that branch is the reason" "existing work: local branch idd/8-x has a commit of it ($L) that main does not have" "$(attempt 6 reason)"
+assert_eq "default branch (and a branch of #7 itself): that branch is the reason" "existing work: local branch idd/7-y" "$(attempt 7 reason)"
+
+# spectra-scenario: idd-all-rest / the commit has reached the default branch of origin / a change that origin has by another commit
+new default-cherry 5 6 8 9
+commit_in "$T" five.txt "feat: five (#5)"; git -C "$T" commit -q --allow-empty -m "feat: six (#6)"; commit_in "$T" a8.txt "feat: eight, a (#8)"; commit_in "$T" b8.txt "feat: eight, b (#8)"
+git -C "$T" branch idd/10-z main
+remote_ahead; git -C "$S/other" fetch -q "$T" main 2> /dev/null; git -C "$S/other" tag l FETCH_HEAD
+git -C "$S/other" cherry-pick l~3 > /dev/null; git -C "$S/other" commit -q --amend -m "five, taken over"
+git -C "$S/other" cherry-pick -n l~1 l; git -C "$S/other" commit -q -m "eight, squashed"; git -C "$S/other" commit -q --allow-empty -m "nothing in it"
+git -C "$S/other" push -q origin main 2> /dev/null; git -C "$T" fetch -q origin
+run start --path PR --review no > /dev/null 2>&1
+assert_eq "default branch (origin has the same change by another commit): #5 is handed out" "5" "$(run next 2> /dev/null | jget next)"
+run record --issue 5 --reason x > /dev/null 2>&1
+assert_eq "default branch (origin has another commit that changes nothing): a commit of #6 that changes nothing holds it back" "9|existing work: local branch main has a commit of it (" "$(run next 2> /dev/null | jget next)|$(attempt 6 reason | sed 's/(.*/(/')"
+assert_grep "default branch (origin has the commits of #8 as one): it is held back, and the reason says how to go on" "when origin has it by now, run git fetch origin +refs/heads/main:refs/remotes/origin/main there and rebase" "$(attempt 8 reason)"
+
 # spectra-scenario: idd-all-rest / nothing to compare the local default branch with / a repository without origin's default branch
 new default-no-origin-ref 5 9
 git -C "$T" commit -q --allow-empty -m "feat: one (#5)"; git -C "$T" push -q origin main 2> /dev/null; L=$(git -C "$T" rev-parse --short main)
-git -C "$T" update-ref -d refs/remotes/origin/main
+git -C "$T" update-ref -d refs/remotes/origin/main; git -C "$T" config remote.origin.fetch +refs/heads/other:refs/remotes/origin/other   # as in a clone of one branch
 run start --path PR --review no > "$S/start.out" 2>&1; assert_exit "default branch (nothing to compare with): start exits 0" 0 "$?"
-assert_output_grep "default branch (nothing to compare with): start says so" "this repository has no origin/main: whether the commits of the local branch main were pushed cannot be told, and an issue one of them names is recorded as existing work" "$S/start.out"
+assert_output_grep "default branch (nothing to compare with): start says so" "this repository has no origin/main: whether the commits of the local branch main were pushed cannot be told, and an issue one of them names is recorded as existing work — run git fetch origin +refs/heads/main:refs/remotes/origin/main there" "$S/start.out"
 assert_eq "default branch (nothing to compare with): #5 is not handed out, #9 is" "9" "$(run next 2> /dev/null | jget next)"
-assert_eq "default branch (nothing to compare with): the reason says that it could not be told" "existing work: could not be determined (local branch main has a commit of it ($L), and this repository has no origin/main to tell whether it was pushed) — look at that commit, or fetch origin there" "$(attempt 5 reason)"
+assert_eq "default branch (nothing to compare with): the reason says that it could not be told" "existing work: could not be determined (local branch main has a commit of it ($L), and this repository has no origin/main to tell whether it was pushed) — run git fetch origin +refs/heads/main:refs/remotes/origin/main there, or look at that commit" "$(attempt 5 reason)"
+new default-no-origin-ref-quoted 5 9; Q="a'b\$(x)"
+printf '%s' "$Q" > "$G/default-branch"; git -C "$T" branch -m main "$Q"; git -C "$T" commit -q --allow-empty -m "feat: one (#5)"; git -C "$T" push -q origin "$Q" 2> /dev/null
+git -C "$T" update-ref -d "refs/remotes/origin/$Q"; git -C "$T" config remote.origin.fetch +refs/heads/main:refs/remotes/origin/main
+run start --path PR --review no > /dev/null 2>&1; run next > /dev/null 2>&1
+(cd "$T" && eval "$(attempt 5 reason | sed 's/.* — run //; s/ there, or look at that commit$//')") > /dev/null 2>&1
+assert_eq "default branch (a name with a quote): the command the reason names gets origin's branch as it stands" "$(git -C "$T" rev-parse "refs/heads/$Q")" "$(git -C "$T" rev-parse --verify -q "refs/remotes/origin/$Q")"
 
 new default-unreadable 5 9
 run start --path PR --review no > /dev/null 2>&1; git -C "$T" checkout -q --detach; printf '%040d\n' 1 > "$T/.git/refs/heads/main"   # a branch whose commit is not there
 run next > "$S/out" 2> "$S/err"; rc=$?
 assert_eq "default branch (it cannot be read): next exits 3, hands out nothing and records nothing" "3||" "$rc|$(cat "$S/out")|$(recorded)"
 assert_output_grep "default branch (it cannot be read): and says what it could not read" "could not read the commits of refs/heads/main" "$S/err"
+# spectra-scenario: idd-all-rest / a local branch that git ignores as broken / an empty file in place of a branch
+while IFS='|' read -r ref want; do
+  new "default-broken-${ref##*/}" 5 9; git -C "$T" commit -q --allow-empty -m "feat: one (#5)"; git -C "$T" push -q origin main 2> /dev/null
+  run start --path PR --review no > /dev/null 2>&1; git -C "$T" checkout -q --detach; mkdir -p "$T/.git/refs/heads/idd"; : > "$T/.git/refs/heads/$ref"
+  run next > "$S/out" 2> "$S/err"; rc=$?
+  assert_eq "a broken local branch ($ref): next exits with the code and hands out what it should" "$want" "$rc|$([ ! -s "$S/out" ] && echo nothing || jget next < "$S/out")"
+  [ "$want" = "0|5" ] || assert_output_grep "a broken local branch ($ref): it says which one" "ignoring broken ref refs/heads/$ref" "$S/err"
+done <<'ROWS'
+main|3|nothing
+idd/5-x|3|nothing
+main2|0|5
+ROWS
 
 # spectra-scenario: idd-all-rest / a commit that is made while next runs / the last look before the hand-out
-new default-meanwhile 5 9
-run start --path PR --review no > /dev/null 2>&1; stand_in_check '{}'
-printf 'case " $* " in *" 5 "*) env -u GIT_DIR git -C "%s" commit -q --allow-empty -m "feat: one (#5)" ;; esac\n%s\n' "$T" "$(cat "$S/copy/check-existing-work.sh")" > "$S/copy/check-existing-work.sh"
+new default-meanwhile 5 9; while_checked 'commit -q --allow-empty -m "feat: one (#5)"'
 assert_eq "default branch (a commit made while the check ran): #5 is not handed out" "9|existing work: local branch main has a commit of it (" "$(copy_next | jget next)|$(attempt 5 reason | sed 's/(.*/(/')"
 assert_true "default branch (a commit made while the check ran): no directory was made for it" '[ ! -e "$(dir_of 5)" ]'
+new branch-meanwhile 5 9; while_checked 'branch idd/5-x'
+assert_eq "default branch (a branch of #5 without a commit made while the check ran): #5 is not handed out" "9|existing work: local branch idd/5-x" "$(copy_next | jget next)|$(attempt 5 reason)"
 
 # spectra-scenario: idd-all-rest / the commits a direct-commit run makes itself / an issue that stopped before its push
 new default-direct 5 9

@@ -273,9 +273,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   asked about pull requests, branches and the local `idd/` branches, so an issue that was done on `main` and not pushed was
   handed out and done again from `origin`. A commit on the local default branch that `origin/<default>` does not have now
   counts as existing work of the issue it names, by the rule of #857: a subject that ends in `(#N)`, or a line that starts
-  with `Refs` and names it. The reason names the branch and the commit, and `start` lists the issue apart. The branch is the
-  one GitHub names, whatever is checked out. When the repository has no `origin/<default>` to compare with, such an issue is
-  recorded as not determined, and `start` says so. The local branches and commits are read once more right before an issue
+  with `Refs` and names it. The reason names the branch, the commit and what to do next, and `start` lists the issue apart. The
+  branch is the one GitHub names, whatever is checked out. A commit whose change `origin/<default>` has by another commit (a
+  cherry-pick, a rebase merge) does not count; several that were squashed into one there still do. When the repository has no
+  `origin/<default>` to compare with, such an issue is recorded as not determined, and `start` says so; both name the `git
+  fetch` that gets it. A local `idd/` branch that was cut from the local default branch is no longer named for a commit the two
+  share. When git leaves one of these branches out as broken, `start` and `next` exit 3. The local branches and commits are read once more right before an issue
   is handed out. An open pull request is left for a person when that branch has a commit of its issue it does not have.
   Nothing is fetched or pushed there. Change `idd-976-commits-not-pushed-yet`.
 - **A rest run sees that a session works on an issue in a clone it put elsewhere (#940, #880).** Before it takes over an

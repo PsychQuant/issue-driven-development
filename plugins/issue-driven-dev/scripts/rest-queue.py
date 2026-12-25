@@ -44,12 +44,12 @@ next    hands out the open pull requests first (#940), each as the one issue it 
         replaces nothing; it is bound to the issue by a mark in its git directory and by the URLs git reports for its
         origin. The clone takes along C's own .claude/.idd/local.json, kept out of its git status (lib/configcopy.py, #856);
         next hands out nothing (exit 3) when it cannot. A candidate with a local branch of its own (idd/N, idd/N-…), with
-        a commit on another local idd/ branch that the default branch does not have (its subject ends in `(#N)`, or a
+        a commit on another local idd/ branch that neither the default branch nor the local one of that name has (its subject ends in `(#N)`, or a
         line starts with Refs and names it, #857), with such a commit on the local default branch that origin's, as of the last
-        fetch or push there, does not have (#976; when there is no origin's to compare with, any such commit), with something at the place of its directory, or for which the existing-work check does not say clear, is recorded as existing work instead and
+        fetch or push there, does not have, not by another commit with the same change either (#976; when there is no origin's to compare with, any such commit), with something at the place of its directory, or for which the existing-work check does not say clear, is recorded as existing work instead and
         not handed out. The check is asked about the first candidate by itself; when that one is not clear, about the others in
         one call (up to 100 at once), and once more about each one before it is handed out (#954); the local branches and commits are read
-        once more after that. Every candidate is written
+        once more after that. A local idd/ branch or default branch that git leaves out as broken ends the command (3). Every candidate is written
         into the run state as soon as it is decided. Every answer with an issue holds the path of the run. For an issue in flight on the
         direct-commit path it also says how many commits the default branch there has that origin's, as of the last fetch or
         push there, does not ("ahead"; null: could not be counted), which exist nowhere else, and where the issue is
@@ -118,6 +118,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import shutil   # read_issues: the temporary folder of the bodies it renders
 import stat
 import subprocess
@@ -759,33 +760,56 @@ def named_by(subject, message):
     return set(issuerefs.numbers(end.group(1))[1] if end else []) | set(issuerefs.numbers(message, issuerefs.COMMIT_REFS)[0])
 
 
+def fetch_default(default):
+    """The command that brings origin/<default> of the repository a run was started in up to date, or makes it: the refspec is
+    named, as a clone of another single branch would not fetch it. Quoted for a shell."""
+    return "git fetch origin " + shlex.quote(f"+refs/heads/{default}:refs/remotes/origin/{default}")
+
+
+def changes_nothing(cwd, commit, todo):
+    """True when the commit has no change of its own (--allow-empty). git takes any two of these for the same change."""
+    return not git(cwd, ["log", "-1", "--format=", "--raw", commit, "--"], f"could not read the commit {commit}", todo).strip()
+
+
 def local_commits(cwd, default):
     """({issue number: [(local branch, abbreviated commit, what does not have it), …]}, what could not be compared) for the
     commits of the repository at --cwd that nobody else may have. Two places, no third: the local idd/* branches (#857: a
     branch that holds the work of several issues carries only one number in its name), against the default branch, which is
     origin's as of the last fetch or push here, or the local one when there is none; and the local default branch (#976: the
-    direct-commit way of working leaves its commits there), against origin's only. With no origin's, whether a commit of the
-    local one was pushed cannot be told: what does not have it is then "". `default` is the name GitHub gives, whatever is checked out."""
+    direct-commit way of working leaves its commits there), against origin's only: a commit whose change origin's has by
+    another commit (a cherry-pick, a rebase merge) does not count there. A commit an idd/ branch shares with the local default
+    branch is that one's. With no origin's, whether a commit of the local one was pushed cannot be told: what does not have
+    it is then "". `default` is the name GitHub gives, whatever is checked out. GitFailed when git leaves one of these
+    branches out as broken: it only warns, and the work on it would not be seen."""
     theirs, ours = f"refs/remotes/origin/{default}", f"refs/heads/{default}"
     base = next((r for r in (theirs, ours) if git_ok(cwd, ["rev-parse", "--verify", "--quiet", r + "^{commit}"])), None)
     todo = f"check that git can read this working tree, {AGAIN}"
-    refs = [r for r in git(cwd, ["for-each-ref", "--format=%(refname)", "refs/heads/idd/", ours], "could not list the local branches", todo).splitlines()
-            if r == ours or r.startswith("refs/heads/idd/")]   # a pattern of for-each-ref also names what is below it
+    mine = lambda r: r == ours or r.startswith("refs/heads/idd/")   # a pattern of for-each-ref also names what is below it, and it warns of its neighbours
+    rc, out, err = run_cmd([*GIT, "-C", cwd, "for-each-ref", "--format=%(refname)", "refs/heads/idd/", ours], env=dict(os.environ, LC_ALL="C"))
+    if rc != 0 or any(mine(r) for r in re.findall(r"ref (refs/\S+)$", err, re.M)):
+        raise GitFailed("could not list the local branches", one_line(err, 200) or f"git exited {rc}", todo)
+    refs = [r for r in out.splitlines() if mine(r)]
     short, notes = one_line(default, 60), []
     if base is None and refs:
         notes.append(f"the commits of the local idd/ branches were not looked at: this repository has no {short} to compare them with")
         refs = [r for r in refs if r == ours]
     if base != theirs and ours in refs:
         notes.append(f"this repository has no origin/{short}: whether the commits of the local branch {short} were pushed cannot be told, "
-                     "and an issue one of them names is recorded as existing work")
+                     f"and an issue one of them names is recorded as existing work — run {fetch_default(default)} there")
     found = {}
     for ref in sorted(refs, key=lambda r: (r == ours, r)):   # the default branch last: what an idd/ branch says stays the reason
         lacks_it = default if ref != ours else f"origin/{default}" if base == theirs else ""
-        out = git(cwd, ["log", "--format=%h%x00%s%x00%B%x1e", ref, *(["--not", base] if lacks_it else []), "--"],
+        which = ([ref, "--not", base, *(r for r in refs if r == ours)] if ref != ours else
+                 ["--cherry-mark", "--right-only", f"{theirs}...{ours}"] if lacks_it else [ref])
+        out = git(cwd, ["log", "--format=%m%h%x00%s%x00%B%x1e", *which, "--"],
                   f"could not read the commits of {one_line(ref, 120)}", todo)
         for entry in out.split("\x1e"):
             sha, subject, message = (entry.strip("\n").split("\0", 2) + ["", ""])[:3]
-            for n in named_by(subject, message):
+            mark, sha = sha[:1], sha[1:]
+            named = named_by(subject, message)
+            if mark == "=" and named and not changes_nothing(cwd, sha, todo):   # origin's has the same change by another commit
+                continue
+            for n in named:
                 found.setdefault(n, []).append((ref[len("refs/heads/"):], sha, lacks_it))
     return found, notes
 
@@ -1911,9 +1935,13 @@ def cmd_next(argv):
         if n in commits:   # a branch that holds the work of several issues (#857), or the default branch before its push (#976)
             name, commit, lacks_it = commits[n][0]
             has = f"local branch {name} has a commit of it ({commit})"
-            return (f"{EXISTING_WORK} {has} that {lacks_it} does not have" if lacks_it else
-                    f"{EXISTING_WORK} could not be determined ({has}, and this repository has no origin/{st['default']} to tell whether it was "
-                    "pushed) — look at that commit, or fetch origin there"), None
+            fetch = fetch_default(st["default"])
+            if not lacks_it:
+                return (f"{EXISTING_WORK} could not be determined ({has}, and this repository has no origin/{st['default']} to tell whether it was "
+                        f"pushed) — run {fetch} there, or look at that commit"), None
+            return f"{EXISTING_WORK} {has} that {lacks_it} does not have" + (
+                f" — push it; or, when origin has it by now, run {fetch} there and rebase ({lacks_it} is as of the last fetch)"
+                if name == st["default"] else ""), None
         place = dir_of(top, n)
         if os.path.lexists(place):
             return f"{EXISTING_WORK} directory {place} — rest mode removes no directory: look at it and delete it", place
