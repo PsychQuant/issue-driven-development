@@ -199,6 +199,90 @@ probe_call() { IN_CHAIN_YN="$1" IDD_PLUGIN_DIRS="$C/pai" CLAUDE_PLUGIN_ROOT="$PL
 assert_eq "a run of its own probes" "$C/pai/bin/codex-call" "$(probe_call no)"
 assert_eq "a sub-run of a chain does not" "" "$(probe_call yes)"
 
+assert_eq "a cloud session does not either: there is no Codex there" "" "$(export CLAUDE_CODE_REMOTE=true; probe_call no)"
+
+echo "── a used-up quota can stop an unattended run before verify (#882)"
+awk '/^# >>> on-quota$/{f=1;next} /^# <<< on-quota$/{f=0} f' "$SKILL" > "$C/on-quota.sh"
+awk '/^# >>> stop-before-verify$/{f=1;next} /^# <<< stop-before-verify$/{f=0} f' "$SKILL" > "$C/stop-block.sh"
+# Phase 5's own lines, from the state the gate gives to the end of the body, as the skill has them
+awk '/^  VERIFY_STATE=\$\(printf/{f=1} f{print} f && /^\)$/{exit}' "$SKILL" > "$C/pr-text.sh"
+assert_true "the three blocks are in the skill" "[ -s '$C/on-quota.sh' ] && [ -s '$C/stop-block.sh' ] && grep -q 'PR_BODY=' '$C/pr-text.sh'"
+on_quota() { # shell, the config (- for none), ACCEPT_NO_XM → the value; a warning is `warned `
+  local path=""; [ "$2" = - ] || { path="$C/cfg.json"; printf '%s' "$2" > "$path"; }
+  # shellcheck disable=SC2086
+  CONFIG_PATH="$path" ACCEPT_NO_XM="$3" $1 -c '. "$1"; echo "=$ON_QUOTA"' _ "$C/on-quota.sh" | awk '/⚠/{w="warned "} /^=/{print w substr($0, 2)}'; }
+for sh in "bash" "zsh -f"; do
+  command -v ${sh% *} > /dev/null || continue
+  # spectra-scenario: idd-pr-hitl-modes / An overnight run waits for the complete verify / what the field and the flag give
+  while IFS='|' read -r cfg flag want; do
+    assert_eq "$sh: config $cfg, --accept-no-cross-model '${flag}' → $want" "$want" "$(on_quota "$sh" "$cfg" "$flag")"
+  done <<'ROWS'
+-||continue
+{"pr_policy":"always"}||continue
+{"cross_model_quota":"continue"}||continue
+{"cross_model_quota":"stop-before-verify"}||stop-before-verify
+{"cross_model_quota":"stop-before-verify"}|1|continue
+{"cross_model_quota":"stop"}||warned stop-before-verify
+{"cross_model_quota":null}||warned stop-before-verify
+{"cross_model_quota":"stop-before-verify"||warned stop-before-verify
+ROWS
+done
+stop_init() { # probe, interaction, --in-chain, --review, --on-quota (- leaves the option out)
+  rm -f "$ST"; local path=PR oq=(--on-quota "$5"); [ "$2" = unattended ] && [ "$3" = no ] || path=direct-commit; [ "$5" != - ] || oq=()
+  python3 "$CS" init --cwd "$C" --repo o/r --issue 7 --path "$path" --requested-path "$path" --interaction "$2" --branch idd/7 \
+    --default main --review "$4" --in-chain "$3" --stop none --merged-branch keep --rest-root none --rest-token none \
+    ${oq[@]+"${oq[@]}"} ${1:+--codex-call} ${1:+"$1"} > "$C/init.out" 2>&1
+}
+printf '#!/usr/bin/env bash\necho "error: HTTP 503: down" >&2; exit 1\n' > "$C/probe-down"; chmod +x "$C/probe-down"
+phase4() { CWD="$C" N=7 bash "$C/stop-block.sh" 2>&1 | head -1; }
+S=stop-before-verify; USED="Stopped: before verify — the Codex quota was used up when this run started; it resets at "; ON="→ Phase 4: verify runs"
+# spectra-scenario: idd-pr-hitl-modes / An overnight run waits for the complete verify / which run stops before verify
+while IFS='|' read -r what probe inter chain review oq want; do
+  stop_init "${probe:+$C/$probe}" "$inter" "$chain" "$review" "$oq"; assert_exit "$what: init" 0 $?
+  got="$(phase4)"; case "$got" in "$USED"20[0-9][0-9]-[0-9][0-9]-[0-9][0-9]\ [0-9][0-9]:[0-9][0-9][-+][0-9][0-9][0-9][0-9]) got=stops ;; "$ON") got="verify runs" ;; esac
+  assert_eq "$what: $want" "$want" "$got"
+done <<ROWS
+unattended, quota used up, set to stop|probe-call|unattended|no|no|$S|stops
+the same with --review|probe-call|unattended|no|yes|$S|stops
+the same, set to continue|probe-call|unattended|no|no|continue|verify runs
+the same, a caller that gives no --on-quota|probe-call|unattended|no|no|-|verify runs
+attended, quota used up, set to stop|probe-call|attended|no|no|$S|verify runs
+a sub-run of a chain that was probed all the same|probe-call|unattended|yes|no|$S|verify runs
+no probe (a cloud session, a sub-run of a chain)||unattended|no|no|$S|verify runs
+the quota is there|probe-ok|unattended|no|no|$S|verify runs
+the probe cannot tell|probe-down|unattended|no|no|$S|verify runs
+ROWS
+stop_init "$C/probe-call" unattended no no "$S"; assert_eq "init says both: the probe's line, and that this run stops before verify" "2" "$(grep -cE '^(cross-model probe: the quota is used up; it resets at |stop before verify: )' "$C/init.out")"
+stop_init "$C/probe-call" unattended no no maybe; assert_exit "another value of --on-quota: usage" 64 $?
+stop_init "$C/probe-call" unattended no no ""; assert_exit "a value lost on the way: usage, not a silent continue" 64 $?
+printf '#!/usr/bin/env bash\necho %s >&2; exit 1\n' "'error: HTTP 429: {\"type\":\"usage_limit_reached\"}'" > "$C/probe-when"; chmod +x "$C/probe-when"
+stop_init "$C/probe-when" unattended no no "$S"
+assert_eq "no reset time in the answer: the line says so" "Stopped: before verify — the Codex quota was used up when this run started; the answer gives no reset time" "$(phase4)"
+CWD="" N=7 bash "$C/stop-block.sh" > "$C/out" 2>&1; assert_exit "Phase 4 without CWD stops, and does not start a verify" 1 $?
+assert_grep "… and names what is missing" "CWD is empty" "$(cat "$C/out")"
+
+pr_text() { # the gate's answer, next's answer → the text of the pull request
+  GATE_OUT="$1" NEXT="$2" CWD="$C" N=7 GITHUB_REPO=o/r HEAD_SHA="$(printf 'a%.0s' {1..40})" RUN_REVIEW="${3:-no}" COMMIT_COUNT=1 CLAUDE_PLUGIN_ROOT="$C/stub" \
+    bash -c 'python3() { printf "%s" "$NEXT"; }; idd_is_cloud_session() { return 1; }; . "$1"; printf "%s" "$PR_BODY"' _ "$C/pr-text.sh"; }
+NOREPORT='{"status":"unparseable","reason":"no report","comment_id":null}'; NONE='{"mode":null,"merge":false,"rounds":[]}'
+CLEAN='{"status":"clean","settled":true,"comment_id":5}'; GO='{"mode":null,"merge":true,"rounds":[]}'
+# spectra-scenario: idd-pr-hitl-modes / An overnight run waits for the complete verify / what the pull request says
+stop_init "$C/probe-call" unattended no no "$S"
+for review in no yes; do
+  BODY="$(pr_text "$NOREPORT" "$NONE" "$review")"
+  assert_grep "review $review: the text says that nothing was verified" "**These commits are not verified**: the Codex quota was used up when this run started; it resets at 20" "$BODY"
+  assert_grep "… that a person decides, in the words that hold a later rest run back (#940)" "will not merge this PR; a person decides" "$BODY"
+  assert_grep "… how to go on from verify" "run /idd-verify #7 --pr with the number of this pull request" "$BODY"
+  assert_grep "… and the box is not ticked" "- [ ] Verify — not run" "$BODY"
+  refute_grep "… and it points to no report" "latest verify report" "$BODY"
+  refute_grep "… and does not read as ready" "ready to merge" "$BODY"
+done
+assert_grep "a clean report that turned up does not make the text promise a merge" "**These commits are not verified**" "$(pr_text "$CLEAN" "$GO")"
+stop_init "$C/probe-call" unattended no no continue
+assert_grep "set to continue: the text is that of the gate, as before" "Verify gate: unparseable (see the latest verify report on issue #7)" "$(pr_text "$NOREPORT" "$NONE")"
+stop_init "$C/probe-ok" unattended no no "$S"
+assert_grep "the run after the reset: the text is that of the gate" "Verify gate clean — see the verify report on issue #7. /idd-all merges this PR next" "$(pr_text "$CLEAN" "$GO")"
+
 echo "── the clean-up removes the marker only with the record of this run (#634)"
 state none attended '[]' "1 "; echo '{"by":"other"}' > "$C/.claude/.idd/state/unattended.json"
 python3 "$CS" reset --cwd "$C" --issue 7 --run-id fedcba9876543210 --finish yes 2>/dev/null; assert_exit "another run's record: exit 4" 4 $?

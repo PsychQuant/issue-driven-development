@@ -649,6 +649,35 @@ An OPTIONAL string choosing **what a `/idd-all` run does with its branch once th
 
 **Trade-off note.** A value the run cannot read keeps the branch, so a typo costs a leftover branch and never a deletion. The other direction is not symmetric: when the rules of the person running `/idd-all` do not allow deleting branches, they have to say so with `--keep-branch` or this field, because the deletion is done by the helper and not by the model.
 
+### `cross_model_quota` field
+
+An OPTIONAL string choosing **what an unattended `/idd-all` run does when the Codex quota is used up before it starts** (#882; the contract is the requirement "A run can stop before verify when the Codex quota is used up" of `openspec/specs/idd-pr-hitl-modes`):
+
+```json
+{
+  "cross_model_quota": "stop-before-verify"
+}
+```
+
+| `cross_model_quota` | When the probe at the start says that the quota is used up |
+|---------------------|-----------------------------------------------------------|
+| absent | the same as `"continue"` |
+| `"continue"` | verify runs without the cross-model seat, the pull request is opened, and the run does not merge by itself (#629) |
+| `"stop-before-verify"` | the run implements, passes the local CI gate, pushes and opens the pull request, and stops: no verify. The text of the pull request says that the commits are not verified, and the report has `Stopped:` with the reason and the time the quota resets |
+| anything else, or a config file that is not exactly one JSON object | treated as `"stop-before-verify"`; `/idd-all` prints one line that says so |
+
+Neither value merges anything while the quota is used up. The choice is between a round of the other reviewers now and one complete verify later.
+
+**Which config.** Read as `merged_branch` is, from the same file, once at the start of the run (once for a whole rest run).
+
+**Override.** `/idd-all --accept-no-cross-model` goes on without the seat for that run whatever the config says. There is no flag that asks for the stop.
+
+**When it does not apply** (closed list). An attended run: it is asked, as before. A sub-run of `/idd-all-chain`: the chain probes once and asks the person, and it opens the pull request. A Claude Code cloud session: there is no Codex there and nothing is probed, so a config that a repository shares does not stop its cloud runs. A probe that says available, or cannot tell. A quota that is used up only after the run started. `--review` runs and every issue of a rest run do stop. A quota that comes back while the run implements changes nothing: the answer of the start holds for the run.
+
+**Going on.** After the reset, `/idd-verify #N --pr <P>` verifies the pull request and makes neither the diagnosis nor the implementation again; when it is clean, merge it and run `/idd-close #N`. `/idd-all #N` goes on with the same branch and pull request, probes again, and verifies, merges and closes as any other run; it goes through Phase 2 and Phase 3 again on the way.
+
+**Trade-off note.** In the ordinary flow a finding that is a security vulnerability keeps the commits off GitHub. A run that stops before verify pushes commits no reviewer has seen, so in a public repository think about whether you want that before you set it.
+
 ### `project_tests` field
 
 An OPTIONAL object choosing **how IDD runs the tests of the project it works on, when IDD composes the command itself** (#467; the command comes from `scripts/project-test.py`, the contract is `openspec/specs/project-test-policy`, the prose is [`project-tests.md`](project-tests.md)):

@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **An unattended `/idd-all` can stop before verify when the Codex quota is used up (#882).** With `"cross_model_quota":
+  "stop-before-verify"` in the IDD config, a run whose probe at the start says so implements, passes the local CI gate,
+  opens the pull request and stops there. The pull request says that its commits are not verified and that a person
+  decides; the report has `Stopped:` with the reason and the time the quota resets, and `Next:` with how to go on:
+  `/idd-verify #N --pr P` verifies without a new diagnosis or implementation. `close-stage.py init` takes the decision
+  (`--on-quota`) and records it, and `close-stage.py run` merges nothing for such a run. `--accept-no-cross-model` goes on
+  for one run. Without the field nothing changes; attended runs, sub-runs of a chain and cloud sessions do not stop.
+  Change `idd-882-codex-quota-stop`.
 - **`/idd-close` runs in a Claude Code cloud session (#779).** It was the one step of the flow that still needed a local
   session after `/idd-all` had run in the cloud. It is called the same way and needs no preparation: a session that a
   person attends installs the pinned packages of the comment check when they are missing and completes a shallow history

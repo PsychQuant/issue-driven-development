@@ -228,7 +228,7 @@ assert_eq "and none of it reached GitHub" "" "$(cat "$CLOUD_GH/calls.log")"
 # ── run: idd-all's own blocks ───────────────────────────────────────────────
 block() { # needle [file] → the first bash block of idd-all's SKILL.md that holds it
   awk -v needle="$1" '/^```bash/{buf=""; f=1; next} f&&/^```/{if (index(buf, needle)) {printf "%s", buf; exit} f=0; next} f{buf=buf $0 "\n"}' "${2:-$ALL}"; }
-VARS="PATH_AXIS INTERACTION REASON REQUESTED_PATH BRANCH REVIEW_FLAG REVIEW_YN IN_CHAIN IN_CHAIN_YN PR_FLAG STOP_MODE MERGED_BRANCH GITHUB_REPO CWD CONFIG_PATH VERIFY_ARGS EW_VERDICT PR_URL"
+VARS="PATH_AXIS INTERACTION REASON REQUESTED_PATH BRANCH REVIEW_FLAG REVIEW_YN IN_CHAIN IN_CHAIN_YN PR_FLAG STOP_MODE MERGED_BRANCH ON_QUOTA GITHUB_REPO CWD CONFIG_PATH VERIFY_ARGS EW_VERDICT PR_URL"
 SH=bash
 step() { # needle [leading code] → runs the block as the Bash tool does, each in a shell of its own; what the model
          # carries from one call to the next is kept in $W/vars. The output is in OUT, the exit code in RC.
@@ -243,7 +243,7 @@ var() { sed -n "s/^$1=//p" "$W/vars"; }
 whole_run() { # shell name
   echo "cloud-session: the whole run, $1"
   local B H body; B=idd/7-fix-the-login-crash
-  new "run-$1"; rm -f "$W/vars"; printf '{"pr_policy":"never","ci":{"command":"true"}}\n' > .claude/.idd/local.json
+  new "run-$1"; rm -f "$W/vars"; printf '{"pr_policy":"never","cross_model_quota":"stop-before-verify","ci":{"command":"true"}}\n' > .claude/.idd/local.json
   step '>>> cloud-review' 'set -- "#7" --cwd "$PWD"'; assert_exit "Step 0.2" 0 "$RC"
   assert_grep "Step 0.2 says that the run never merges or closes" "it never merges or closes here" "$OUT"; assert_eq "… review is on" yes "$(var REVIEW_YN)"
   step '必須 gh auth'; assert_exit "Step 0.3: gh auth status fails, gh api user answers" 0 "$RC"
@@ -263,6 +263,7 @@ whole_run() { # shell name
   echo fix >> f.txt; git commit -q -am "fix: the login crash (#7)"; H=$(git rev-parse HEAD)
   step 'P4_TYPE=unknown'; assert_exit "Phase 4: the type guard" 0 "$RC"; refute_grep "… could read the type" "cannot re-read" "$OUT"
   step 'VERIFY_ARGS='; assert_grep "Phase 4: verify is given the branch, and does not search for a pull request" "--branch" "$(var VERIFY_ARGS)"
+  step '>>> stop-before-verify'; assert_eq "Phase 4: cross_model_quota: stop-before-verify in the config stops no cloud run (#882)" "0 → Phase 4: verify runs" "$RC $OUT"
   report "$H" "$(git rev-parse origin/main)"
   step 'GATE_JSON=$(python3'; assert_grep "Phase 4: the gate reads the report" '"status": "clean"' "$OUT"
   step 'NEXT_JSON=$(python3'; assert_grep "Phase 4: next says stop" '"decision": "stop"' "$OUT"

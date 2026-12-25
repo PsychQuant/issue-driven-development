@@ -349,7 +349,7 @@ TaskCreate(name="parse_review_flag", description="Phase 0: 解析 --review flag 
 TaskCreate(name="resolve_mode", description="Phase 0.5: 從 pr_policy + flag + fork detection 解析 (path, interaction) tuple,印 notice line。PR mode 才檢查 git clean + on-default-branch + 建 feature branch;direct-commit mode 留在當前 branch。")
 TaskCreate(name="existing_work_check", description="Phase 0.5.1 (#366): 在建任何 branch 之前呼叫 scripts/check-existing-work.sh;blocked → attended 問三選項、unattended 停該張並記入 Phase 6 Action items;resume → 在該 PR/branch 上繼續;unknown → 印出並繼續")
 TaskCreate(name="ci_config", description="Step 0.65 (#588): scripts/ci-preflight.sh --stage start 問本機 CI 閘門的設定（不執行指令）;attended 沒設定就立刻問指令、unattended 立刻告訴使用者 code work 會在 Phase 3 之前停下;這一步只告知、不停。Phase 2.9: code work 進 Phase 3 之前跑 --stage implement,結束碼 3（attended 問、unattended 停）或 4（停）時不實作、不 verify,到 Phase 6;meeting 不跑")
-TaskCreate(name="record_run", description="Step 0.7 (#392): close-stage.py init 把 path/interaction/branch/default/--review/--in-chain/--stop（#595 停止模式）/--merged-branch（#644 合併後刪或保留 branch）/--rest-root 寫進 run-state（from-scratch 在 Phase 1 之後）")
+TaskCreate(name="record_run", description="Step 0.7 (#392): close-stage.py init 把 path/interaction/branch/default/--review/--in-chain/--stop（#595 停止模式）/--merged-branch（#644 合併後刪或保留 branch）/--on-quota（#882 額度用完時照跑或停在 verify 之前）/--rest-root 寫進 run-state（from-scratch 在 Phase 1 之後）")
 TaskCreate(name="ensure_issue", description="Phase 1: 若 from-scratch 則跑 idd-issue; from-issue 則 verify issue 存在")
 TaskCreate(name="diagnose", description="Phase 2: 跑 idd-diagnose,讀回 complexity 判定")
 TaskCreate(name="implement_or_sdd", description="Phase 3: type=meeting → attended 走 meeting 版 /idd-plan、unattended 跳過(#383,先跑 meeting unwind); Simple/Plan → idd-implement; Spectra → spectra-discuss → spectra-propose → spectra-apply。Args 含 UNATTENDED MODE 與否依 Phase 0.5 解析的 interaction 軸決定。")
@@ -396,7 +396,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rest-queue.py" args -- <ARGS>
 | `/idd-all #19 --pr` | from-issue, force PR | 強制 (PR, unattended) — v2.40.0 既有行為,/loop friendly |
 | `/idd-all #19 --no-pr` | from-issue, force HITL | 強制 (direct-commit, attended) — user 在 keyboard,sub-skill 自然問問題 |
 | `/idd-all #19 --cwd /path/to/clone` | from-issue cross-repo | 在指定 local clone 跑(不依賴 session cwd);可與 `--pr/--no-pr` 並用 |
-| `/idd-all #19 --accept-no-cross-model` | from-issue | Codex 額度用完時不問，這次不含跨模型那一席照跑，不會自動合併（#629）。無人值守的 run 不帶也這樣做 |
+| `/idd-all #19 --accept-no-cross-model` | from-issue | Codex 額度用完時不問，這次不含跨模型那一席照跑，不會自動合併（#629）。無人值守的 run 不帶也這樣做，除非 config 設了 `cross_model_quota: stop-before-verify`（#882）；帶這個旗標的那一次照跑 |
 | `/idd-all #19 --keep-branch` | from-issue, keep the branch | 合併後保留這次 run 的 branch(#644);不帶時,PR 合併後遠端與本機的 branch 都會刪掉。可與其他旗標並用 |
 | `/idd-all #a #b #c` (≥2 issues) | **multi-issue batch** | conflict-class-**ordered sequential** backlog drain(見下方 `## Multi-issue batch mode`,v2.83.0+)|
 | `/idd-all "bug: foo doesn't work"` | from-scratch | 用該字串當 issue title 進 idd-issue |
@@ -564,11 +564,38 @@ else
 fi
 echo "→ Merged branch: $MERGED_BRANCH — $MERGED_BRANCH_SRC"
 # <<< merged-branch
+
+# 7. A used-up Codex quota (#882): what an unattended run does when the start-up probe of Step 0.7 says so. The person's
+#    own --accept-no-cross-model wins; else cross_model_quota of the config; no such field is continue. Any other value,
+#    a config that cannot be read included, is stop-before-verify, with a warning: the field is there to stop the run.
+# >>> on-quota
+if [ -n "$ACCEPT_NO_XM" ]; then
+  ON_QUOTA=continue; ON_QUOTA_SRC="flag=--accept-no-cross-model"
+else
+  OQ=""
+  if [ -n "$CONFIG_PATH" ]; then   # read as merged_branch is
+    OQ=$(jq -r -s 'if length != 1 or (.[0] | type) != "object" then "(the config is not one JSON object)"
+        elif (.[0] | has("cross_model_quota") | not) then ""
+        else (.[0].cross_model_quota as $v
+              | if ($v | type) == "string" and ($v | IN("continue", "stop-before-verify")) then $v else "(\($v | @json))" end)
+        end' "$CONFIG_PATH" 2>/dev/null) || OQ="(unreadable config)"
+  fi
+  case "$OQ" in
+    continue|stop-before-verify) ON_QUOTA=$OQ; ON_QUOTA_SRC="config cross_model_quota" ;;
+    '') ON_QUOTA=continue; ON_QUOTA_SRC="default" ;;
+    *) echo "⚠ cross_model_quota in $CONFIG_PATH: $OQ is not continue or stop-before-verify — an unattended run whose Codex quota is used up stops before verify"
+       ON_QUOTA=stop-before-verify; ON_QUOTA_SRC="config cross_model_quota (the value was not continue or stop-before-verify)" ;;
+  esac
+fi
+echo "→ Codex quota used up: $ON_QUOTA — $ON_QUOTA_SRC"
+# <<< on-quota
 ```
 
 > **停止模式（#595）**：`none`（沒有設定）時 verify 迴圈與合併條件與 #595 之前相同。三種模式的判定表在 Phase 4，config 欄位在 [`references/config-protocol.md`](../../references/config-protocol.md) 的 `verify_stop` 一節。
 
 > **合併後的 branch（#644）**：`delete`（預設）時，close stage 合併 PR 之後，Phase 5c.4 刪掉這次 run 的遠端與本機 branch；`keep`（`--keep-branch`，或 config 的 `merged_branch: keep`）時兩條都留著。欄位寫在 [`references/config-protocol.md`](../../references/config-protocol.md) 的 `merged_branch` 一節。執行者自己的規則不允許刪除 branch 時，帶 `--keep-branch` 跑。
+
+> **Codex 額度用完時（#882）**：`continue`（預設）時照跑；config 設 `cross_model_quota: stop-before-verify` 時，無人值守的 run 做完實作、開 PR，停在 verify 之前。只在動工前的探測說額度用完時才算（Step 0.66）。欄位寫在 [`references/config-protocol.md`](../../references/config-protocol.md) 的 `cross_model_quota` 一節。
 
 > **Why parse `--pr/--no-pr` here, not in Phase 0.5**: Phase 0.5 references `$PR_FLAG` and `$CONFIG_PATH` in its precedence chain. Both variables must be initialized before that chain runs. Conflict detection between `--pr` and `--no-pr` (Task: P1 finding 4) lands here at parse time so we abort early with a clear message.
 
@@ -1101,8 +1128,11 @@ Step 0.7 的 `init` 動工前探測一次（`--codex-call`；雲端 session 與 
 | interaction | 動作 |
 |---|---|
 | unattended | 立刻告訴使用者那一行與後果：verify 少了跨模型那一席時照跑，PR 照開，這次不會自動合併。然後繼續 |
+| unattended，`init` 另外印了 `stop before verify: …`（#882） | 立刻告訴使用者那兩行與後果：做完實作、過 CI 閘門、開 PR 之後就停，不跑 verify，不會合併，正文寫明沒有 verify 過。然後繼續 |
 | attended，帶了 `--accept-no-cross-model` | 同上 |
 | attended，沒帶 | AskUserQuestion 三選一：不含跨模型照跑（之後當成帶了旗標）、照跑到 verify 再看、取消（照 abort 職責收掉 Step 0.5 建的 branch 或資料夾與這次的 run-state） |
+
+要不要停在 verify 之前，由 `init` 依 `--on-quota`（Step 0.2 的 `→ Codex quota used up:`）判定一次，記在 run-state 的 `stop_before_verify`，後面的步驟都從那裡讀。封閉列舉，下面幾種不停：attended（照上表問）；`--in-chain` 的 sub-run（不探測，也不開 PR）；雲端 session（那裡沒有 Codex，不探測，verify 本來就是 Claude-only）；探測回可用或無法判定；動工之後額度才用完。帶 `--review` 的 run 與 rest mode 的每一張照樣停。實作期間額度恢復了也照樣停：這次 run 本來就不會自動合併。
 
 #### Step 0.7: Record the run（#392）
 
@@ -1121,7 +1151,7 @@ run_init() {
     --path "$PATH_AXIS" --requested-path "$REQUESTED_PATH" --interaction "$INTERACTION" \
     --branch "$BRANCH" --default "$DEFAULT_BRANCH" --review "$REVIEW_YN" --in-chain "$IN_CHAIN_YN" \
     --stop "$STOP_MODE" --merged-branch "$MERGED_BRANCH" --rest-root "$REST_ROOT_OR_NONE" --rest-token "$REST_TOKEN_OR_NONE" \
-    ${PROBE_CALL:+--codex-call} ${PROBE_CALL:+"$PROBE_CALL"}
+    --on-quota "$ON_QUOTA" ${PROBE_CALL:+--codex-call} ${PROBE_CALL:+"$PROBE_CALL"}
 }
 # >>> start-probe
 # #629 (Step 0.66): the seat is probed by init and its answer is written into the run state. Not in a cloud session, which
@@ -1165,7 +1195,7 @@ fi
 
 雲端 session（#416）：不論 `REVIEW_YN` 是什麼，`init` 都記成帶 `--review` 的 run（傳 `no` 時在 stderr 說明），所以 shell 變數遺失也不會走到 merge。
 
-`REST_ROOT_OR_NONE` 是 rest mode 的 `$REST_ROOT`（啟動 rest 的目錄），指名 issue 的 run 是 `none`；`REST_TOKEN_OR_NONE` 是 rest mode 的 `$TOKEN`，指名 issue 的 run 是 `none`。shell 變數遺失時照這兩句重設，不要猜：rest mode 的 token 遺失時 init 拒絕，這一張的 close stage 停在 verified。init 以 4 結束時，不論 rest mode 或指名 issue 的 run，這一次的呼叫就此結束（rest mode 照 `## Rest mode` 的「整個 run 停下」最後一列）：這個資料夾是一個還沒結束的 rest run 替這一張建的，而給的 token 不是那個 run 的（或沒給）。這由結束碼判斷，不看 `REST_ROOT`：shell 變數遺失時會一起遺失，而 init 在這一張的資料夾裡先查位置與 token，其他選項是什麼（包括遺失成 `none` 或空字串）都先以 4 拒絕。每個值都必填：shell 變數跨 tool call 遺失時，init 會因為空值而報 usage error（exit 64），不會悄悄記成「沒有 `--review`」。`init` 以 0、3、4 以外的碼結束、也沒有舊紀錄留著時，指名 issue 的 run 照常往下走，close stage 因為沒有 run-state 而停在 verified：上一次 run 的狀態已在 Step 0.5.1 之後清掉，`||` 之後的 reset 再清一次，不沿用上一次 run 的旗標（verify r3 #17、r5 #36）。N 本身遺失時，上面的 FATAL 先中止這一段，同樣沒有舊狀態可讀。在新的 shell 重跑這一段時，`REVIEW_YN`／`IN_CHAIN_YN`／`REQUESTED_PATH` 要從這次 `/idd-all` 的原始參數與 Phase 0.5 印出的那兩行重新得出，`STOP_MODE` 照抄 Step 0.2 印出的 `→ Stop mode:` 那一行，`MERGED_BRANCH` 照抄 `→ Merged branch:` 那一行（`delete` 或 `keep`；rest mode 也是：Step 0.2 在 `start` 之前跑一次）。rest mode 例外：`REVIEW_YN` 重新取 `rest-queue.py next` 印出的 `review`（這一張還在跑時，再呼叫一次 `next` 會印出同一張與同一個值），不回頭看原始引數；`IN_CHAIN_YN` 是 `no`，`REQUESTED_PATH` 是它印出的 `path`。
+`REST_ROOT_OR_NONE` 是 rest mode 的 `$REST_ROOT`（啟動 rest 的目錄），指名 issue 的 run 是 `none`；`REST_TOKEN_OR_NONE` 是 rest mode 的 `$TOKEN`，指名 issue 的 run 是 `none`。shell 變數遺失時照這兩句重設，不要猜：rest mode 的 token 遺失時 init 拒絕，這一張的 close stage 停在 verified。init 以 4 結束時，不論 rest mode 或指名 issue 的 run，這一次的呼叫就此結束（rest mode 照 `## Rest mode` 的「整個 run 停下」最後一列）：這個資料夾是一個還沒結束的 rest run 替這一張建的，而給的 token 不是那個 run 的（或沒給）。這由結束碼判斷，不看 `REST_ROOT`：shell 變數遺失時會一起遺失，而 init 在這一張的資料夾裡先查位置與 token，其他選項是什麼（包括遺失成 `none` 或空字串）都先以 4 拒絕。每個值都必填：shell 變數跨 tool call 遺失時，init 會因為空值而報 usage error（exit 64），不會悄悄記成「沒有 `--review`」。`init` 以 0、3、4 以外的碼結束、也沒有舊紀錄留著時，指名 issue 的 run 照常往下走，close stage 因為沒有 run-state 而停在 verified：上一次 run 的狀態已在 Step 0.5.1 之後清掉，`||` 之後的 reset 再清一次，不沿用上一次 run 的旗標（verify r3 #17、r5 #36）。N 本身遺失時，上面的 FATAL 先中止這一段，同樣沒有舊狀態可讀。在新的 shell 重跑這一段時，`REVIEW_YN`／`IN_CHAIN_YN`／`REQUESTED_PATH` 要從這次 `/idd-all` 的原始參數與 Phase 0.5 印出的那兩行重新得出，`STOP_MODE` 照抄 Step 0.2 印出的 `→ Stop mode:` 那一行，`MERGED_BRANCH` 照抄 `→ Merged branch:` 那一行（`delete` 或 `keep`；rest mode 也是：Step 0.2 在 `start` 之前跑一次），`ON_QUOTA` 照抄 `→ Codex quota used up:` 那一行（`continue` 或 `stop-before-verify`；rest mode 也是）。rest mode 例外：`REVIEW_YN` 重新取 `rest-queue.py next` 印出的 `review`（這一張還在跑時，再呼叫一次 `next` 會印出同一張與同一個值），不回頭看原始引數；`IN_CHAIN_YN` 是 `no`，`REQUESTED_PATH` 是它印出的 `path`。
 
 檔案在 `$CWD/.claude/.idd/state/`，與 unattended flag 同一個目錄；第一次寫入時自己把它加進本機的 `info/exclude`（#564），目標 repo 不必有這條規則。run-state 有期限（從最後一輪 verify 算起 24 小時，#576）；Phase 6 結束時刪掉，停下而沒有 merge 的 run 留著（#517）。沒有這個檔，Phase 5c 一律不 merge、不 push。
 
@@ -1774,6 +1804,23 @@ if [ "$P4_TYPE" = meeting ]; then
 fi
 ```
 
+**額度用完、設定要停在 verify 之前的 run（#882）**：上面的 guard 過了之後、第一輪 verify 之前跑這一段。印出 `Stopped: before verify` 時，這個 run 沒有 Phase 4：不跟上預設 branch、不呼叫 `idd-verify`、不跑 gate 與 `next`，直接到 Phase 4.5，再照常 push、開 PR（Phase 5）、到 Phase 5c。那一行是 Phase 6 的 `Stopped:`。沒有印的 run 照下面走：
+
+```bash
+# >>> stop-before-verify
+case "${N:-}" in ''|*[!0-9]*) echo "FATAL: Phase 4: issue number is not numeric: ${N:-} — verify not started" >&2; exit 1 ;; esac
+[ -n "${CWD:-}" ] || { echo "FATAL: Phase 4: CWD is empty — take it from the line '→ Working in:' and run this block again; verify not started" >&2; exit 1; }
+# read from the run state init wrote (Step 0.7), never from memory. No run state: nothing says stop, verify runs as before
+NO_VERIFY=$(jq -r '.stop_before_verify // empty' "$CWD/.claude/.idd/state/idd-all-run-$N.json" 2>/dev/null) || NO_VERIFY=""
+if [ -n "$NO_VERIFY" ]; then
+  echo "Stopped: before verify — $NO_VERIFY"
+  echo "→ Phase 4 is over: no verify, no gate, no next. Go on with Phase 4.5 and Phase 5; the text of the pull request says that nothing was verified"
+else
+  echo "→ Phase 4: verify runs"
+fi
+# <<< stop-before-verify
+```
+
 **每一輪 verify 之前先跟上預設 branch（#619）**，只在 PR path（`--in-chain` 與 direct-commit 不跑）。這一輪審的就是之後會合併的樹，close stage 不必因為 branch 落後而停下、再多驗一輪：
 
 ```bash
@@ -2189,7 +2236,13 @@ elif [ "$PATH_AXIS" = "PR" ]; then
   fi
   # A report that no longer reads (edited or hidden after Phase 4) is not merged, stop mode or not (verify r5 #5)
   case "$VERIFY_STATE" in unparseable*) STOP_MERGE=no ;; esac
-  if [ "$STOP_MODE_RUN" != none ] && [ "$STOP_MERGE" = yes ] && [ "$VERIFY_STATE" != clean ] && [ "$RUN_REVIEW" = no ]; then
+  # #882: this run stopped before verify. There is no report to point to, so the text says that nothing was verified,
+  # whatever the gate found; the words that leave the merge to a person are the ones of the other cases
+  NO_VERIFY=$(jq -r '.stop_before_verify // empty' "$CWD/.claude/.idd/state/idd-all-run-$N.json" 2>/dev/null) || NO_VERIFY=""
+  if [ -n "$NO_VERIFY" ]; then
+    VERIFY_STATE="not run"
+    VERIFY_BOX="[ ]"; VERIFY_LINE="Verify gate: not run. **These commits are not verified**: ${NO_VERIFY}, and this run was set to stop before verify in that case. It will not merge this PR; a person decides. To go on from verify, without a new diagnosis or implementation: after the reset, run /idd-verify #${N} --pr with the number of this pull request."
+  elif [ "$STOP_MODE_RUN" != none ] && [ "$STOP_MERGE" = yes ] && [ "$VERIFY_STATE" != clean ] && [ "$RUN_REVIEW" = no ]; then
     VERIFY_BOX="[x]"; VERIFY_LINE="Verify gate: ${VERIFY_STATE}, and stop mode ${STOP_MODE_RUN} stops here with a merge (see the latest verify report on issue #${N}). /idd-all merges this PR next if CI and the close-stage guardrails pass; the findings left are listed in a follow-up issue."
   elif [ "$VERIFY_STATE" != clean ]; then
     VERIFY_BOX="[ ]"; VERIFY_LINE="Verify gate: ${VERIFY_STATE} (see the latest verify report on issue #${N}). /idd-all will not merge this PR; a person decides."
@@ -2334,7 +2387,7 @@ verify 乾淨（有停止模式時：`next` 對最後一輪回 stop 並 merge，
 | issue 的作者或最後編輯正文的人沒有寫入權限 | helper | 停在 verified：issue 正文是 implement 照著做、verify 照著驗的規格，沒有人 merge 時它必須出自本來就能推這個改動的人 |
 | 意圖沒有確認過，封閉列舉，只有這四種：(1) 有 comment 出自沒有寫入權限的人（bot 除外）；(2) issue 正文有還沒回答的釐清問題：任何一張表的 `Status` 欄以 `surfaced` 或 `deferred` 開頭的列，不論它在哪個標題下、是否收在 `<details>` 或引用裡，GitHub 沒畫成表格的那種列也算；在 Clarity Surface 標題下，`Status` 不是五個值之一的列（空的也算）同樣算沒回答，與診斷閘門相同（#835）；(3) Phase 2 據以分派的那則 Diagnosis（最新一則有 `## Diagnosis` 行的受信任 comment）讀不出 tier；(4) 任何一則 comment 有 Layer V 延後或 choice-first 預設的紀錄（GitHub 顯示的 `- **Reason**:` 行），而之後沒有 Decision comment 回應它。**不在此列**（2026-11-10 的決定，#392 comment 6761657951、6761899504）：tier 是哪一個（unattended run 做了 Plan、Spectra 或 SDD-warranted 的 issue 照樣 merge）；沒有人處理的 Proposed Corrections（不擋，數量在結果的 `proposed_corrections`，回報裡寫明沒有套用） | helper | 停在 verified、PR 照開。Foresay 的 traceable 分支要求意圖清楚**且**可逆；unattended run 會自己略過意圖確認，comment 與附件也會帶進實作（#392 決定，comment 6566557673、6567272352）。unattended diagnose 自己做的 Stage 1 策略確認算是一次注意、不算略過（comment 6568180861：「ai的attention也算attention，只是人類的更稀少」） |
 | 這次 run 開始之後有別人插手：不是這個帳號、也不是 bot 的人在 issue 上留言或改了 comment、改了 issue 正文、加或拿掉 label、改標題、關掉或重開 issue，或刪了任何不是這個帳號的 comment；issue 已經不是 OPEN；PR 不是這個帳號開的、是 draft、changes requested，或有別人的 comment、review、label、標題或描述修改；這些紀錄多到一次讀不完 | helper | 停在 verified。run 開始時讀過的 issue 才是它照著做的意圖，之後進來的話它沒讀過（verify r4 #4、#15、#48；r5 #2、#6、#16、#33）。同事貼的 verify FAIL 也在這一列 |
-| Phase 4 留下 `STOP_REASON` | helper 的 guardrail 1 再判一次 gate（有停止模式時再問一次判定表） | `Stopped: guardrail 1 (verify gate) …` 或 `Stopped: guardrail 1 (stop mode <mode>) …` |
+| Phase 4 留下 `STOP_REASON` | helper 的 guardrail 1 再判一次 gate（有停止模式時再問一次判定表） | `Stopped: guardrail 1 (verify gate) …` 或 `Stopped: guardrail 1 (stop mode <mode>) …`。Phase 4 停在 verify 之前時（#882），helper 讀 run-state 的 `stop_before_verify`，在讀 GitHub 之前就停：`Stopped: before verify — …` |
 | Phase 4 或 Phase 5 已 abort | — | 照 abort 職責處理（見 Failure Modes） |
 
 即使模型漏看上表直接呼叫 helper，前八種也會被 helper 自己擋下。
@@ -2556,6 +2609,13 @@ Undo:                                                   (only when something was
 
 結果檔的 status 是 `stopped`、而 `merge_attempted` 或 `push_attempted` 的值是 `true` 時，merge 或 push 可能已經發生（例如 merge 成功但讀不到確認，或 helper 在呼叫之後被中斷）：照 reason 回報，並列出 `Undo:`。值是 `"refused"` 時，GitHub 拒絕了 merge 或 push、什麼都沒落地，不列 `Undo:`（verify r4 #23）。
 
+**停在 verify 之前的 run（#882）**：不論帶不帶 `--review` 都用上面這個樣板，不用「awaiting human acceptance」那一份，那一份說的是驗證過的 run。`Stopped:` 照抄 Phase 4 印的 `before verify — …`（有額度重置的時間就在裡面），`Done:` 寫 `opened PR #${PR} (not verified)`，`Next:` 寫兩個做法：
+
+- 額度重置之後跑 `/idd-verify #${N} --pr ${PR}`：只驗證這個 PR，不重做診斷與實作。乾淨就由人合併，再跑 `/idd-close #${N}`；有要修的，用 `/idd-implement #${N}` 在這條 branch 上修，再驗一次。
+- 想要自動修正與合併，額度重置之後再跑一次 `/idd-all #${N}`：它接續這條 branch 與這個 PR，重新探測，額度回來了就照常 verify、合併、結案。它會照 Phase 2 與 Phase 3 走過診斷與實作。
+
+PR 沒有開成時（CI 閘門沒過、`pr-check` 回 `ask`），`Stopped:` 寫那一道的原因，另加一句這些 commit 也沒有 verify 過。
+
 這行 `Next:` 是 Phase 6 要人接手的地方；merge 與 close 都完成、又不是 Spectra tier 時沒有 `Next:`。PR 已經合併而 `/idd-close` 停下、5c.4 又刪了本機的 branch 時，`Next:` 照 `branch_cleanup` 的 `now_on` 與 `default_updated` 寫：clone 在預設 branch 上而 `default_updated` 是 `true` 時，寫明 clone 已經在預設 branch，之後的 `/idd-close #N` 讀到的是那裡的 squash commit；不是這樣時（快轉沒成功、clone 不在任何 branch 上，或在別的 branch 上），先給 `git -C ${CWD} checkout --no-overwrite-ignore ${DEFAULT} && git -C ${CWD} fetch origin && git -C ${CWD} merge --ff-only --no-overwrite-ignore origin/${DEFAULT}`，再給 `/idd-close #N`；本機的預設 branch 與 `origin` 分岔時這一步會失敗，`Next:` 寫明那些是這次 run 以外的本機 commit，要先由人處理。兩種情況都寫明這次 run 的 commit 在 PR 的 head（`git log <verified sha>`）。
 
 **清理**：回報印出後用 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" reset --cwd "$CWD" --issue "$N" --keep-stopped yes`刪掉 `$CWD/.claude/.idd/state/idd-all-run-$N.json` 與 `idd-all-result-$N.json`，再刪 Phase 4 gate 區塊寫的 `idd-all-gate-$N.json`（#603），下一次 run 不會讀到這次的值。停下而沒有 merge 或 push 的 run（不帶 `--review`、`--in-chain`），`--keep-stopped` 讓前兩個檔留著，close stage 可以再跑（#517）。rest mode 不在這裡 reset：改在下面 Cleanup 那一步，用一個指令 `reset --cwd "$CWD" --issue "$N" --rest-token "$TOKEN" --finish yes` 刪掉這三個檔並清掉 unattended 標記（它拿著 run 的鎖、先查 token）。以 4 結束時，這一張已經是另一個 session 的：什麼都不刪，這一次的呼叫就此結束。
@@ -2744,6 +2804,7 @@ fi
 | spectra-apply 留下 unfinished tasks | 不 abort — Phase 4 verify 會抓出來 |
 | 到輪數上限仍有 Blocking（沒有停止模式） | 開 PR，正文寫明還沒過，Phase 5c 不 merge；`Stopped:` 之後逐列列出剩下的 finding。其中有安全漏洞才 abort、不 push |
 | `idd-verify` 以 `Verify stopped:` 結束（#629） | 沒有 verify 過：不修、不 push、不開 PR，commits 留在 branch；只清這次 run 自己的紀錄（#634） |
+| 無人值守、動工前額度就用完、config 設 `cross_model_quota: stop-before-verify`（#882） | 不 verify；照常過 Phase 4.5，push、開 PR，正文寫明沒有 verify 過；Phase 5c 不 merge；`Stopped:` 寫原因與重置時間，`Next:` 寫怎麼從 verify 接著跑 |
 | 停止模式停下而不合併（#595） | 開 PR、寫明 `next` 的原因，Phase 5c 不 merge |
 | `--in-chain` 或 rest mode 用在 Claude Code 雲端 session（#416） | Step 0.1 拒絕，照 `reason` 告訴使用者改怎麼跑 |
 | 雲端 session 沒裝 ralph-loop 而 interaction 是 unattended（#416） | Step 0.6 收掉剛建的 branch 後 abort，不降級；印出要加進 setup script 的那一行 |
