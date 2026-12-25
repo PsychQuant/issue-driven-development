@@ -611,8 +611,10 @@ fi
 
 NEW_BODY="${CURRENT_BODY}${AUDIT_BLOCK}"
 # （#483）comment 的改寫也經 gh-egress.sh（edit-comment 只收 --body-file）；$SCRUB_LEVEL 同貼 Diagnosis 的那一次。
-PATCH_BODY=$(mktemp "${TMPDIR:-/tmp}/idd-diagnose-patch-XXXXXX") && printf '%s' "$NEW_BODY" > "$PATCH_BODY" \
-  && bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit-comment "$COMMENT_ID" --repo "$GITHUB_REPO" --body-file "$PATCH_BODY" --scrub-attested "$SCRUB_LEVEL" >/dev/null
+# 留言原本就有的 @login 貼出時驗證過，照樣列入
+PATCH_BODY=$(mktemp "${TMPDIR:-/tmp}/idd-diagnose-patch-XXXXXX") && printf '%s' "$CURRENT_BODY" > "$PATCH_BODY" \
+  && KNOWN=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-edit-helper.py" existing-mentions "$PATCH_BODY") && printf '%s' "$NEW_BODY" > "$PATCH_BODY" \
+  && bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit-comment "$COMMENT_ID" --repo "$GITHUB_REPO" --body-file "$PATCH_BODY" --scrub-attested "$SCRUB_LEVEL" ${KNOWN:+--mention-attested="$KNOWN"} >/dev/null
 PATCH_RC=$?; rm -f "${PATCH_BODY:-}"
 [ "$PATCH_RC" -eq 0 ] || { echo "✗ audit 沒有寫進 Diagnosis comment（結束碼 ${PATCH_RC}）" >&2; exit "$PATCH_RC"; }
 ```
@@ -988,12 +990,14 @@ trap 'rm -rf "$STAMP_DIR"' EXIT
 # gh's exit code decides, never its output: the text of an error must not be written back as the Diagnosis (#833)
 gh api "repos/$GITHUB_REPO/issues/comments/$COMMENT_ID" --jq '.body // ""' > "$STAMP_DIR/old" \
   && python3 "${CLAUDE_PLUGIN_ROOT}/scripts/diagnosis-resume.py" stamp --digest "$DIAGNOSED_BODY" < "$STAMP_DIR/old" > "$STAMP_DIR/new" \
-  && bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit-comment "$COMMENT_ID" --repo "$GITHUB_REPO" --body-file "$STAMP_DIR/new" --scrub-attested "$SCRUB_LEVEL" > /dev/null \
+  && bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit-comment "$COMMENT_ID" --repo "$GITHUB_REPO" --body-file "$STAMP_DIR/new" --scrub-attested "$SCRUB_LEVEL" ${KNOWN:+--mention-attested="$KNOWN"} > /dev/null \
   || { echo "✗ Step 5: #$NUMBER: the Diagnosis got no stamp (reason above); it is unchanged, and the next /idd-all diagnoses again" >&2; exit 1; }
 echo "→ #$NUMBER: the Diagnosis is marked as finished"
 # <<< stamp-diagnosis
 ```
+# the logins of the Diagnosis were attested when it was posted
 
+  && KNOWN=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-edit-helper.py" existing-mentions "$STAMP_DIR/old") \
 結束碼不是 0 時不重試、不問人：把那一行 `✗` 寫進回報，照常往下。
 
 接著**立刻**執行，更新 issue body 的 `Current Status` 區塊（phase → `diagnosed`）：

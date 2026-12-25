@@ -16,7 +16,7 @@ HELPER="$PLUGIN/scripts/diagnosis-resume.py"
 # ── the stub GitHub: $S/body, $S/comments.json (REST shape), $S/issue.json (the other fields of the issue), $S/events.json,
 #    $S/commits (how many since the Diagnosis), $S/fail (one path that answers 502 per line) ──
 S="$W/state"; BIN="$W/bin"; ROOT="$W/root"; WORK="$W/clone"; mkdir -p "$S" "$BIN" "$ROOT/scripts" "$WORK" "$W/home"
-export S HOME="$W/home"
+export S HOME="$W/home" REAL_NET="$PLUGIN/scripts/gh-egress.sh"
 cat > "$BIN/gh" <<'STUB'
 #!/usr/bin/env bash
 [ "$1" = api ] || { echo "unexpected gh $*" >&2; exit 1; }
@@ -41,6 +41,8 @@ for f in "$PLUGIN/scripts/"*; do case "${f##*/}" in gh-egress.sh|process-attachm
 cat > "$ROOT/scripts/gh-egress.sh" <<'STUB'
 #!/usr/bin/env bash
 verb="$1" target="$2"; shift 2; [ ! -e "$S/refuse" ] || { echo "gh-egress: refused" >&2; exit 17; }
+# with $S/net the real checks of the script run first, on what the block passes (all but --repo and its value)
+if [ -e "$S/net" ] && [ "$verb" = edit-comment ]; then [ "$1" = --repo ] || exit 2; bash "$REAL_NET" check "${@:3}" || exit; fi
 while [ $# -gt 0 ]; do case "$1" in --body) printf '%s' "$2" > "$S/new"; shift 2 ;; --body-file) cp "$2" "$S/new"; shift 2 ;; *) shift ;; esac; done
 case "$verb" in
   edit) cp "$S/new" "$S/body" ;;
@@ -252,6 +254,11 @@ fresh; comment MEMBER me "## Something else"; stamp "$ID"; assert_eq "a comment 
 fresh; read_digest; comment MEMBER me "$REPORT"; echo repos/o/r/issues/comments/101 > "$S/fail"; stamp 101; rm "$S/fail"
 assert_eq "a comment that cannot be read is not written (#833)" "1 $REPORT" "$RC $(jq -r '.[0].body' "$S/comments.json")"
 : > "$S/refuse"; stamp 101; rm "$S/refuse"; assert_eq "a write that is refused: the block says so" "1 1" "$RC $(printf '%s\n' "$OUT" | grep -c '^✗ Step 5: #7: the Diagnosis got no stamp')"
+# The logins of a Diagnosis were attested when it was posted; the stamp adds none, so they do not stop it (#350, #117).
+: > "$S/net"; diagnosed "" "${REPORT/A missing check./A missing check, see @alice and @bob-2.}"
+assert_eq "a Diagnosis that mentions somebody gets its stamp" "→ #7: the Diagnosis is marked as finished" "$(stamp "$DID"; printf '%s' "$OUT" | tail -n 1)"
+is "… and the next run goes on from it" 0 unchanged
+rm "$S/net"; fresh; read_digest; comment MEMBER me "$REPORT"
 VALUE=none; stamp 101; assert_eq "a value Step 1 did not print is refused" "1 $REPORT" "$RC $(jq -r '.[0].body' "$S/comments.json")"
 echo false > "$S/push"; read_digest; stamp 101; assert_eq "a repository the user cannot write to gets no stamp (#364)" "0 $REPORT" "$RC $(jq -r '.[0].body' "$S/comments.json")"
 fresh; read_digest; A="$VALUE"; sub "crashes" "stops"; read_digest; assert_true "another body has another digest" '[ -n "$A" ] && [ -n "$VALUE" ] && [ "$A" != "$VALUE" ]'
