@@ -14,6 +14,8 @@ import signal
 import subprocess
 import tempfile
 
+from ghread import child_env   # what no process of the helpers gets (#667)
+
 SECONDS = 30        # codex-call's own limit for the request; GRACE more and the process is ended from here
 GRACE = 5           # … and at most this long again for the process to be gone
 AVAILABLE, QUOTA, UNKNOWN = 0, 10, 11
@@ -55,14 +57,22 @@ def scratch():
         shutil.rmtree(d, ignore_errors=True)
 
 
-def probe(program, model, seconds):
+def probe(program, model, seconds, why=""):
+    """(exit code, line) of one request. `why` there is no model (codexprofile.model_for): the call is made without one, for
+    a codex-call that has a model of its own, and the line says so first, or a refusal would read as an unknown quota (#971)."""
+    code, line = ask(program, model, seconds)
+    return code, line if model else line.replace(": ", f": no model could be resolved ({why or 'none was given'}), asked without one: ", 1)
+
+
+def ask(program, model, seconds):
     with scratch() as d:
         out, err = os.path.join(d, "answer"), os.path.join(d, "stderr")
         cmd = [program, "--output", out, "--effort", "low", "--max-time", str(seconds)] + (["--model", model] if model else []) \
             + ["--instructions", "Reply with the two letters OK.", "ping"]
         try:
             with open(err, "wb") as fh:
-                ran = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=fh, start_new_session=True)
+                ran = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=fh,
+                                       env=child_env(), start_new_session=True)
         except OSError:
             return UNKNOWN, "cross-model probe: cannot tell (codex-call did not start); the seat is dispatched as usual"
         left = None

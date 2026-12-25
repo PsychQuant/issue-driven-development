@@ -260,6 +260,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The quota probe at the start of `/idd-all` names the model, as the probe of every verify round does (#971).** It gave
+  `codex-call` no `--model`. A `codex-call` that requires one refuses such a call before it sends anything, so a used-up
+  quota was read as `cannot tell` and the run could merge by itself once the quota was back. The model, the effort and the
+  time limit now come from one program, `verify-round.py codex-profile` (`scripts/lib/codexprofile.py`): `defaults.json` of
+  codex-pro, then `~/.codex-pro/profile.yaml`, then `.codex-pro/profile.yaml` of the project. Until now `idd-verify` had the
+  session read these files each time. A value that is not one plain word is refused, and no lower layer stands in for it.
+  When no model can be resolved the probe still asks once, without one, and its line says why; `idd-verify` stops there, as
+  before. The probe of `/idd-all-chain` now has its command written down and names the model too. `codex-call` no longer gets
+  `GIT_CONFIG` from the caller of a probe. Change `idd-971-quota-probe-names-the-model`.
 - **An issue of a rest run that takes longer than 24 hours can be merged (#911).** Nothing writes the state of a rest
   run while one issue is in flight, and after 24 hours the close stage no longer found the run: `rest-review` printed
   `unreadable`, and the issue stopped at verified although the session still held the run. For an issue whose record

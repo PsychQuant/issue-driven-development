@@ -46,6 +46,10 @@
 | 11 | 分不清：單純的 429、逾時、5xx、登入失敗、找不到程式 | 照常派出六席，不問。多半是暫時的；真的失敗時 `codex-seat` 會記下來 |
 | 10 | 額度用完：同時有 `HTTP 429` 與 `usage_limit_reached` | 照下表 |
 
+請求指名的 model 是 `--model` 給的那一個。沒有給時由程式解析，`close-stage.py init` 開始時的那一次也一樣，兩處用同一個函式（`scripts/lib/codexprofile.py`，#971）：codex-pro（0.7.0 以上）的 `defaults.json` 起底，再疊 `~/.codex-pro/profile.yaml`，最後是專案的 `.codex-pro/profile.yaml`，逐欄後面的蓋前面的。`codex-profile` 印出 `model`、`effort`、`max_time` 三個值，解析不到時以 2 結束並寫明原因，`idd-verify` 在那裡停下。
+
+探測解析不到 model 時照樣問一次，不帶 `--model`：自己有預設 model 的 `codex-call` 仍答得出額度。那一行先寫 `no model could be resolved (<原因>), asked without one:`，再寫答案；結束碼的意思不變。要求 `--model` 的 `codex-call` 會拒絕，答案是 11，原因就在那一行裡。解析不到的情況：codex-pro 沒有安裝、太舊或讀不出版本；檔案讀不出來、不是一般檔案、超過 64 KB、不是 UTF-8 或 JSON；沒有一層寫 model；最高的那一層寫的不是一個 model 名稱的樣子（例如以 `-` 開頭或含空白）。最後一種不會退回下面那一層。
+
 額度用完時，等幾分鐘沒有用，而少了這一席的每一輪都不會自動合併。所以在花掉一輪之前先說：
 
 | 情況 | 做什麼 |

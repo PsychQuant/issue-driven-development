@@ -467,7 +467,7 @@ assert_exit "a call that does not end is ended from here, with what it started" 
 # spectra-scenario: idd-verify / The call cannot be ended when its time is up / a call that cannot be ended
 cannot_end() { # name, how probe-end.py lets the signal fail, seconds the call goes on, "left" when it still runs afterwards
   local left=""; rm -f "$CALL_LOG.pid"
-  OUT=$(SLEEPS="$3" python3 "$HERE/probe-end.py" "$2" "$VR" probe --codex-call "$W/bin/probe-call" 2> "$W/err"); RC=$?
+  OUT=$(SLEEPS="$3" python3 "$HERE/probe-end.py" "$2" "$VR" probe --codex-call "$W/bin/probe-call" --model m 2> "$W/err"); RC=$?
   assert_exit "$1: cannot tell" 11 "$RC"; [ -z "${4:-}" ] || left=" the call (pid $(head -1 "$CALL_LOG.pid" 2>/dev/null)) could not be ended;"   # #885
   assert_eq "… and says so${4:+, with the pid of the call that still runs}" "cross-model probe: cannot tell (no answer in time);$left the seat is dispatched as usual" "$OUT"
   assert_eq "… without an error" "" "$(tail -1 "$W/err")"
@@ -508,10 +508,75 @@ other_wait "a script that waits so for a moment passes" 0.2 remove 11 ""
 other_wait "a script that leaves the folder of the probe fails" 0.2 leave 1 "probe-end.py: the script did not remove the folder of the probe, so its time was not looked at"
 # spectra-scenario: idd-verify / The quota is used up and nobody can be asked / the three answers of the probe
 rm -rf "$W/late-tmp"; mkdir "$W/late-tmp"
-OUT=$(TMPDIR="$W/late-tmp" python3 "$HERE/probe-end.py" in-time "$VR" probe --codex-call "$W/bin/probe-call" 2> "$W/err"); RC=$?
+OUT=$(TMPDIR="$W/late-tmp" python3 "$HERE/probe-end.py" in-time "$VR" probe --codex-call "$W/bin/probe-call" --model m 2> "$W/err"); RC=$?
 assert_exit "an answer, and the folder of the probe cannot be removed: available" 0 "$RC"; assert_grep "… and says so" "cross-model probe: available" "$OUT"
 assert_eq "… without an error" "" "$(tail -1 "$W/err")"; assert_true "… and the folder is still there" "[ -f \"$W\"/late-tmp/idd-codex-probe-*/late ]"
 vr seat --dir "$D" --skipped quota; assert_eq "a seat left out for it is recorded as that" "cross-model not run (its quota is used up)" "$OUT"
+
+echo "verify-round: the model of the seat and of its probe (#971)"
+# a codex-call that has no model and no effort of its own: without them it refuses before it sends anything
+cat > "$W/bin/strict-call" <<'SH2'
+#!/bin/sh
+m=""; e=""; while [ $# -gt 0 ]; do case "$1" in --model) m="$2" ;; --effort) e="$2" ;; esac; shift; done
+[ -n "$m" ] && [ -n "$e" ] || { echo "error: --model and --effort are required" >&2; exit 1; }
+printf '%s' "$m" > "$CALL_LOG.model"; echo 'error: HTTP 429: {"type":"usage_limit_reached"}' >&2; exit 1
+SH2
+chmod +x "$W/bin/strict-call"
+CP="$W/cp"; GOV="$CP/.claude/plugins/cache/codex-pro/codex-pro/0.9.0/references"; PROJ="$W/project"; mkdir -p "$GOV" "$CP/.codex-pro" "$PROJ/.codex-pro" "$W/bare"
+cp_vr() { OUT=$(HOME="$CP" IDD_PLUGIN_DIRS="" python3 "$VR" "$@" --cwd "$PROJ" 2> "$W/err"); RC=$?; ERR=$(cat "$W/err"); }
+layers() { # defaults.json, ~/.codex-pro/profile.yaml, the profile.yaml of the project ("-": no such file)
+  rm -f "$GOV/defaults.json" "$CP/.codex-pro/profile.yaml" "$PROJ/.codex-pro/profile.yaml" "$CALL_LOG.model"
+  [ "$1" = - ] || printf '%b' "$1" > "$GOV/defaults.json"; [ "$2" = - ] || printf '%b' "$2" > "$CP/.codex-pro/profile.yaml"
+  [ "$3" = - ] || printf '%b' "$3" > "$PROJ/.codex-pro/profile.yaml"
+}
+DEF='{"model": "base-1", "effort": "xhigh", "max_time": 600}'
+resolved() { # name, the three layers, model effort max_time — and the probe names that model
+  layers "$2" "$3" "$4"; cp_vr codex-profile; assert_exit "$1" 0 "$RC"
+  assert_eq "… the three values" "$5" "$(printf '%s' "$OUT" | jq -r '"\(.model) \(.effort) \(.max_time)"')"
+  cp_vr probe --codex-call "$W/bin/strict-call"; assert_exit "… the probe is answered: the quota is used up" 10 "$RC"
+  assert_eq "… and it named the same model" "${5%% *}" "$(cat "$CALL_LOG.model" 2>/dev/null)"
+  assert_eq "… in the line of every probe" "cross-model probe: the quota is used up; the answer gives no reset time" "$OUT"
+}
+# spectra-scenario: idd-verify / project profile overrides the default / which layer gives a value
+resolved "no profile: defaults.json" "$DEF" - - "base-1 xhigh 600"
+resolved "the profile of the user" "$DEF" 'model: user-2\n' - "user-2 xhigh 600"
+resolved "the profile of the project over it, one by one" "$DEF" 'model: user-2\neffort: low\n' 'effort: high\n' "user-2 high 600"
+resolved "quotes, comments, CRLF, a byte order mark" "$DEF" '\0357\0273\0277model: "user-2" # mine\r\nmax_time: 90   # s\r\n' "effort: 'high'\n" "user-2 high 90"
+resolved "a field that is empty or null is not set" "$DEF" 'model:\neffort: null\nmax_time: ~\n' 'model: # none\n' "base-1 xhigh 600"
+resolved "a field of a block, and other fields" "$DEF" 'other:\n  model: x\nmodel_note: y\n' - "base-1 xhigh 600"
+unresolved() { # name, the three layers, words of the reason
+  layers "$2" "$3" "$4"; cp_vr codex-profile; assert_exit "$1: no values" 2 "$RC"; assert_eq "… nothing is printed" "" "$OUT"
+  assert_grep "… and it says why" "$5" "$ERR"
+  cp_vr probe --codex-call "$W/bin/strict-call"; assert_exit "… the probe cannot tell" 11 "$RC"
+  assert_grep "… its line says why there is no model" "cross-model probe: no model could be resolved ($5" "$OUT"
+  assert_grep "… apart from what the call answered" "), asked without one: cannot tell (exit 1); the seat is dispatched as usual" "$OUT"
+  assert_eq "… in one line" 1 "$(printf '%s\n' "$OUT" | wc -l | tr -d ' ')"
+}
+# spectra-scenario: idd-verify / No model can be resolved for a probe / when there is no model
+unresolved "a flag in the place of the model" "$DEF" - 'model: --output\n' "the model in .codex-pro/profile.yaml of the project is not a value that can be passed on"
+unresolved "a model of two words" "$DEF" - 'model: a b\n' "the model in .codex-pro/profile.yaml of the project is not"
+unresolved "a quote that does not end" "$DEF" 'model: "a\n' - "the model in ~/.codex-pro/profile.yaml is not"
+unresolved "no defaults.json" - 'model: user-2\n' - "there is no references/defaults.json of codex-pro 0.9.0"
+unresolved "defaults.json is no JSON" '{"model": ' - - "references/defaults.json of codex-pro 0.9.0 is not a JSON object"
+unresolved "defaults.json is a list" '["base-1"]' - - "references/defaults.json of codex-pro 0.9.0 is not a JSON object"
+unresolved "no layer names a model" '{"effort": "high", "model": null}' 'effort: low\n' - "no model in references/defaults.json of codex-pro 0.9.0, nor in a profile.yaml"
+unresolved "a profile that is not UTF-8" "$DEF" - 'model: \0377\n' ".codex-pro/profile.yaml of the project is not UTF-8"
+unresolved "a profile that is too long" "$DEF" - "$(printf '#%.0s' $(seq 1 70000))" ".codex-pro/profile.yaml of the project is longer than 65536 bytes"
+layers "$DEF" - -; mkdir "$PROJ/.codex-pro/profile.yaml"; cp_vr codex-profile; assert_exit "a folder of that name" 2 "$RC"; assert_grep "… is no profile" "is not a file" "$ERR"
+rmdir "$PROJ/.codex-pro/profile.yaml"; mkfifo "$PROJ/.codex-pro/profile.yaml"
+assert_eq "a pipe of that name is not waited for" "2" "$(HOME="$CP" IDD_PLUGIN_DIRS="" python3 -c 'import subprocess,sys; print(subprocess.run([sys.executable]+sys.argv[1:], timeout=60, stderr=subprocess.DEVNULL).returncode)' "$VR" codex-profile --cwd "$PROJ" 2>/dev/null)"
+layers "$DEF" 'effort: --x\n' -; cp_vr probe --codex-call "$W/bin/strict-call"; assert_exit "a value the probe does not need does not stop it" 10 "$RC"
+cp_vr codex-profile; assert_exit "… but the seat needs it" 2 "$RC"; refute_grep "… and a codex-pro that is there is not to be installed" "claude plugin install" "$ERR"
+cp_vr probe --codex-call "$W/bin/strict-call" --model given; assert_eq "a model that is given is the one" "given" "$(cat "$CALL_LOG.model")"
+cp_vr probe --codex-call "$W/bin/strict-call" --model ""; assert_eq "a value that was lost on the way is resolved again" "base-1" "$(cat "$CALL_LOG.model")"
+CP="$W/bare"; cp_vr codex-profile; assert_exit "codex-pro is not installed" 2 "$RC"; assert_grep "… and it says how to" "claude plugin install codex-pro@codex-pro" "$ERR"
+printf 'error: HTTP 429: {"type":"usage_limit_reached"}\n' > "$W/said"; export SAYS_FILE="$W/said" PROBE_RC=1
+cp_vr probe --codex-call "$W/bin/probe-call"; assert_exit "… a codex-call with a model of its own still tells that the quota is used up" 10 "$RC"
+assert_eq "… and the line says that none was named" "cross-model probe: no model could be resolved (codex-pro is not installed), asked without one: the quota is used up; the answer gives no reset time" "$OUT"
+refute_grep "… no empty --model is passed" "--model" "$(flat "$CALL_LOG")"
+unset SAYS_FILE PROBE_RC
+mkdir -p "$W/declared/.claude-plugin"; printf '{"name":"codex-pro","version":"0.6.0"}' > "$W/declared/.claude-plugin/plugin.json"
+OUT=$(HOME="$W/bare" IDD_PLUGIN_DIRS="$W/declared" python3 "$VR" codex-profile --cwd "$PROJ" 2>&1); assert_grep "a declared codex-pro that is too old: the reason of plugin-dirs.py" "codex-pro 0.6.0 is older than 0.7.0" "$OUT"
 
 echo "verify-round: the record of a round that lacks only the cross-model seat (#890)"
 # spectra-scenario: idd-verify / The quota is used up and a person decides later / when the record of the missing seat is written

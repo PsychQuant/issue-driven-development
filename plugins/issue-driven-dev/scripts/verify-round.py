@@ -18,8 +18,11 @@ The round's files live in one directory. Every value arrives as an argument: a B
   rules --dir D --profile P [--spec-form F] [--cwd C]
                                      rules_<seat>.md: IDD's own review rules, for the prompt of each seat (#798), with what
                                      `verify_forbidden` in the user's own configuration for C says must not be run (#893)
-  probe --codex-call P [--dir D] [--model M] [--max-time S]
-                                     one short request: can the cross-model seat run? (#629) exit 0 yes ·
+  codex-profile [--cwd C]            {"model", "effort", "max_time"} for the seat, by the profile contract of codex-pro for
+                                     the project at C (#971); exit 2, with the reason: they cannot be resolved
+  probe --codex-call P [--dir D] [--model M] [--cwd C] [--max-time S]
+                                     one short request: can the cross-model seat run? (#629) Without M it names the model
+                                     that codex-profile gives for C. exit 0 yes ·
                                      10 its quota is used up · 11 cannot tell (dispatch the seat as usual). The answer is
                                      kept in D: without it `check` leaves no record of a seat missing for its quota (#890)
   codex-prompt --dir D               codex-prompt.md: everything the cross-model seat needs, in one file (#349)
@@ -63,6 +66,7 @@ sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "lib"))
 import codexprobe  # noqa: E402
+import codexprofile  # noqa: E402
 import configsource  # noqa: E402
 import folderid  # noqa: E402
 import gh_rest  # noqa: E402
@@ -668,11 +672,20 @@ def cmd_rules(a):
     print(f"rules_<seat>.md written for {', '.join(reviewrules.SEATS)}; {said}")
 
 
+def cmd_codex_profile(a):
+    try:
+        print(json.dumps(codexprofile.resolve(a.cwd or os.getcwd())))
+    except codexprofile.NoProfile as exc:
+        raise Fail(2, f"codex-pro governance unavailable: {exc}"
+                   + (f"\n  Install (one step): {codexprofile.INSTALL}" if exc.install else ""))
+
+
 def cmd_probe(a):
     if a.max_time < 1:
         raise Fail(64, "--max-time takes seconds")
     d = round_dir(a.dir) if a.dir is not None else None
-    code, line = codexprobe.probe(a.codex_call, a.model, a.max_time)
+    model, why = (a.model, "") if a.model else codexprofile.model_for(a.cwd or os.getcwd())
+    code, line = codexprobe.probe(a.codex_call, model, a.max_time, why)
     if d:
         write(os.path.join(d, SEAT_PROBE), json.dumps({"code": code, "line": line}, ensure_ascii=False) + "\n")
     print(line)
@@ -1491,7 +1504,8 @@ def main(argv):
     add("save", dir=req, role={"required": True, "choices": ROLES}, file={}, transcript={}, append={"action": "store_true"})
     add("history", dir=req, repo=req, issues=req, base=req, head=req, cwd={})
     add("rules", dir=req, profile=req, spec_form={}, cwd={})
-    add("probe", codex_call=req, dir={}, model={}, max_time={"type": int, "default": codexprobe.SECONDS})
+    add("codex-profile", cwd={})
+    add("probe", codex_call=req, dir={}, model={}, cwd={}, max_time={"type": int, "default": codexprobe.SECONDS})
     add("codex-prompt", dir=req)
     add("lens-prompt", dir=req, role={"required": True, "choices": ROLES}, profile=req, cwd=req, no_range={"action": "store_true"},
         focus_file={}, lenses={"type": int}, reports_in_message={"action": "store_true"})
