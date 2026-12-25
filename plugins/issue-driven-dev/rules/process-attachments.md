@@ -107,7 +107,7 @@ repo 的 owner 不是執行者的帳號時（組織的 repo 也算），`attachm
 
 這時不問公開 repo 與建立 release 那兩題（`--check` 印 `plan<TAB>local<TAB>`），`--public-policy upload` 與 `--create-release yes` 也不會讓檔案上傳。公開 repo 不會自動切成 `local`：沒有設定時照上面兩節。
 
-**script 做的事**：複製到 `.claude/.idd/attachments/issue-N/`，檔名與上傳時的規則相同（`issue_<N>_<描述>.<副檔名>`，撞名就換名）；在 manifest 加一筆本機條目；把下面這個表格寫進 issue body，或寫進 `--record-file` 交給 skill 放進留言（原樣放，不改寫）：
+**script 做的事**：複製到 `.claude/.idd/attachments/issue-N/`，檔名與上傳時的規則相同（`issue_<N>_<描述>.<副檔名>`，撞名就換名）；在 manifest 加一筆本機條目；把下面這個表格寫進 issue body（有 `## Current Status` 時寫在它上方，`idd-update` 會重寫它下面的東西），或寫進 `--record-file` 交給 skill 放進留言（原樣放，不改寫）：
 
 ```markdown
 ### Local attachments（僅存本機的附件）

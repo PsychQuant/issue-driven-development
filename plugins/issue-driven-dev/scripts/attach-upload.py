@@ -92,6 +92,7 @@ import tempfile
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, os.path.join(HERE, "lib"))
 import gh_rest  # noqa: E402
+from current_status_splice import add_above  # noqa: E402
 import local_attachments as local  # noqa: E402
 import mainworktree  # noqa: E402
 import workdirs  # noqa: E402
@@ -466,7 +467,8 @@ def block(files, reason):
 
 
 def record_in_body(opts, make, marks):
-    """make(body) is the text for the body; an earlier one, between the marks, is replaced."""
+    """make(body) is the text for the body; an earlier one, between the marks, is replaced. It goes above the Current
+    Status block: the next idd-update writes that block again and takes away what stands below its heading (#350)."""
     repo, number = opts["--repo"], opts["--issue"]
     got = run(["bash", os.path.join(HERE, "lib", "gh-rest.sh"), "issue-view", number, "--repo", repo, "--json", "body"])
     if got.returncode != 0:
@@ -478,10 +480,16 @@ def record_in_body(opts, make, marks):
         return False
     text = make(body)
     a, b = body.find(marks[0]), body.find(marks[1])
-    if 0 <= a < b:   # a list from an earlier run of this step: replaced, not repeated
-        new = body[:a] + text + body[b + len(marks[1]):]
-    else:
-        new = body.rstrip("\n") + "\n\n" + text + "\n"
+    try:
+        if 0 <= a < b:   # a list from an earlier run of this step: replaced, not repeated
+            new = body[:a] + text + body[b + len(marks[1]):]
+            if add_above(body[:a], text) is not None:   # that one stands below Current Status: it moves
+                new = add_above(body[:a].rstrip("\r\n") + "\n\n" + body[b + len(marks[1]):].lstrip("\r\n"), text) or new
+        else:
+            new = add_above(body, text) or body.rstrip("\n") + "\n\n" + text + "\n"
+    except ImportError:
+        print("attach-upload: markdown-it-py is not installed (scripts/requirements-egress.txt)", file=sys.stderr)
+        return False
     level = opts["--scrub-level"] if opts["--scrub-level"] in ("warn", "light") else "enforce"
     fd, path = tempfile.mkstemp(prefix="idd-attach-body-", suffix=".md")
     try:

@@ -90,6 +90,39 @@ def audit_ranges(tokens, plain, anchor):
     return ranges
 
 
+def block_top(tokens, plain, anchor):
+    """The line where what stands above the anchor ends: without the blank lines and the `---` right above the heading.
+    The break goes with the old block: one the parser reads as a break, at the top level, with only blank lines between
+    it and the heading."""
+    m = anchor
+    for tok in tokens:
+        # only the `---` idd-update writes; a break a person wrote another way (`***`, `- - -`) is kept as it is
+        if (tok.type == "hr" and tok.level == 0 and tok.map and tok.map[1] <= m and plain[tok.map[0]].strip(" \t") == "---"
+                and all(blank(plain[k]) for k in range(tok.map[1], m))):
+            m = tok.map[0]
+        # A setext underline right above is kept: from the body alone it cannot be told whether an older idd-update
+        # joined it (`last line` + `---`) or a person wrote the heading, and removing it changes a person's text.
+    while m > 0 and blank(plain[m - 1]):
+        m -= 1
+    return m
+
+
+def add_above(body, text):
+    """The body with `text` as a part of its own above the Current Status block, where every idd-update keeps it (#420).
+    None when the body has no such block, or more than one, or a carriage return outside CRLF: nothing tells the place."""
+    lines = body.split("\n")
+    plain = [l[:-1] if l.endswith("\r") else l for l in lines]
+    if "\r" in "".join(plain):
+        return None
+    tokens = parse("\n".join(plain))
+    anchors = [line for line, tag in headings(tokens) if tag == "h2" and plain[line] == "## Current Status"]
+    if len(anchors) != 1:
+        return None
+    m = block_top(tokens, plain, anchors[0])
+    below = lines[m:] if m < len(plain) and blank(plain[m]) else [""] + lines[m:]
+    return "\n".join(lines[:m] + ([""] if m else []) + text.split("\n") + below)
+
+
 def text_digest(lines):
     """sha256 of lines of a body: without the white space that ends each line (a CR as well: the web editor of GitHub
     writes CRLF) and without the blank lines at the end. Neither is content."""
@@ -192,18 +225,7 @@ def splice(body, status, marked=True):
               "wrote cannot be told — body not changed; a person looks at it", file=sys.stderr)
         return 3, ""
     audits = audit_ranges(tokens, plain, m) if anchors else []
-    if anchors:
-        # the thematic break right above the heading goes with the old block: one the parser reads as a break, at
-        # the top level, with only blank lines between it and the heading
-        for tok in tokens:
-            # only the `---` idd-update writes; a break a person wrote another way (`***`, `- - -`) is kept as it is
-            if (tok.type == "hr" and tok.level == 0 and tok.map and tok.map[1] <= m and plain[tok.map[0]].strip(" \t") == "---"
-                    and all(blank(plain[k]) for k in range(tok.map[1], m))):
-                m = tok.map[0]
-            # A setext underline right above is kept: from the body alone it cannot be told whether an older idd-update
-            # joined it (`last line` + `---`) or a person wrote the heading, and removing it changes a person's text.
-    while m > 0 and blank(plain[m - 1]):
-        m -= 1
+    m = block_top(tokens if anchors else [], plain, m)
     head = lines[:m]
     for start, end in audits:
         head += ([""] if head else []) + lines[start:end]
