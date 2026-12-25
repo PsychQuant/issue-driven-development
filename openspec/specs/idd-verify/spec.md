@@ -920,7 +920,7 @@ In a round with a cross-model seat, `idd-verify` SHALL run `scripts/verify-round
 
 A call that is out of time and cannot be ended gets the same answer, cannot tell: the system refuses the signal, or the process group is gone. The signal is also refused when the call has just ended by itself: macOS then answers `EPERM`. The program SHALL wait at most five more seconds for it in all and SHALL NOT fail because of it, neither in `verify-round.py probe` nor in `close-stage.py init`, which makes the same probe. A folder of the probe that cannot be removed is no error either, however the call ended: the answer stays the same and the folder is left.
 
-On 10 the round SHALL NOT start unnoticed. With `--accept-no-cross-model` the seat is left out and recorded as `quota`: it counts in T and not in R of the reviewers line, the report has a `Process Gaps` line, and no close stage merges on it. Without the flag an attended run SHALL ask (wait for the reset, go on without the seat, cancel), and an unattended call of `idd-verify` SHALL end before any reviewer is dispatched and post nothing. A round that ends here prints `Verify stopped: cross-model probe — <the line of the probe>` last.
+On 10 the round SHALL NOT start unnoticed. With `--accept-no-cross-model` the seat is left out and recorded as `quota`: it counts in T and not in R of the reviewers line, the report has a `Process Gaps` line, and no close stage merges on it by itself; only a person's decision that names the missing seat merges it (`idd-pr-hitl-modes`, requirement "A decision can merge a round without the cross-model seat"). Without the flag an attended run SHALL ask (wait for the reset, go on without the seat, cancel), and an unattended call of `idd-verify` SHALL end before any reviewer is dispatched and post nothing. A round that ends here prints `Verify stopped: cross-model probe — <the line of the probe>` last.
 
 #### Scenario: The quota is used up and nobody can be asked
 
@@ -1008,3 +1008,30 @@ tests:
   - plugins/issue-driven-dev/scripts/tests/close-semantic-final-state/test.sh
   - plugins/issue-driven-dev/scripts/tests/correction-archive/test.sh
 -->
+
+---
+### Requirement: A round that lacks only the cross-model seat leaves a record
+
+`scripts/verify-round.py` SHALL leave a record of a round whose only gap is the cross-model seat, left out because its quota was used up, so that a later decision rests on what programs saw and not on the words of a comment. `idd-verify` SHALL run the probe with `--dir`, which keeps its answer in the directory of the round, and SHALL write the gap as the one item `codex: cross-model pass incomplete — its quota is used up` below `### Process Gaps`.
+
+`check`, called with the commit under review, SHALL write `verify-quota-seat-<commit>.json` into the state folder of the checkout when all of these hold (a closed list): the last probe kept in the round said that the quota is used up; the seat is recorded as skipped for `quota`; no report of a Claude seat was written by the coordinator, and the severities were compared; and the verify gate says `only_quota_gap` for the report. The record SHALL hold the commit, the SHA-256 of the whole report as it is posted, the reason and the line of the probe. When the seat was skipped for `quota` and another of these does not hold, `check` SHALL print why there is no record; its exit code SHALL NOT change, and the report can be posted.
+
+`check` SHALL remove the record of an earlier check of the same commit first, and, when it writes one, those that are more than 14 days old. It SHALL write nothing where the checkout has no state folder, or where a link leads to it.
+
+#### Scenario: The quota is used up and a person decides later
+
+- **GIVEN** an unattended run whose probe answers that the quota is used up, with the other five reviewers complete
+- **WHEN** `check` passes the report of the round
+- **THEN** the record is in the state folder of the checkout, and it stays when the directory of the round is removed
+
+##### Example: when the record of the missing seat is written
+
+| The round | The record |
+| --- | --- |
+| only that seat is missing, for its quota | written |
+| a second gap in the report | none, and the reason is printed |
+| the coordinator wrote the report of the logic seat | none, and the reason is printed |
+| a reviewer returned nothing | none, and the reason is printed |
+| the probe ran without `--dir`, or the last one said available | none, and the reason is printed |
+| the seat was declined | none, and nothing is printed |
+| the checkout has no state folder | none, and nothing is made there |
