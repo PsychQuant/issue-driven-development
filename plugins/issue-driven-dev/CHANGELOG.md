@@ -35,6 +35,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`idd-diagnose` asks `idd-route` about the agents that were recorded, not about four written names (#950).** Three of
+  the four were 4.x Claude models, so the records of 5.x models and of `claude-fable-*` matched no candidate and the
+  recommendation fell back to the static rubric. `scripts/route-candidates.py` now reads the names from the repo's stats
+  file and the global one, one for each version family; a new model needs no edit. `/idd-route:recommend` uses the same
+  script. Change `idd-950-route-candidates-from-records`.
 - **`idd-close` no longer takes "the existing tests did not have to change" for a claim of test work (#874).** An issue
   that changed only text was merged by `/idd-all` and then left open. `scripts/test-claims.py` now decides which ticked
   items claim test work: an item that says only that the existing tests ran, passed or did not change is no claim, a

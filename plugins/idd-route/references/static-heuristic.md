@@ -35,7 +35,7 @@ Additive — each detected signal contributes its score to the appropriate side.
 
 If `codex_score == claude_score` (or both zero), pick **Codex** — the cheaper/faster default.
 
-If a candidate list contains multiple agents from the winning family (e.g., `claude-opus-4.7` + `claude-sonnet-4.6` + `claude-haiku-4.5`), the **first matching candidate from the input order** wins. Convention: caller orders the candidate list with the preferred default first.
+If a candidate list contains multiple agents from the winning family (e.g., two Claude models), the **first matching candidate from the input order** wins. Convention: caller orders the candidate list with the preferred default first. `route-candidates.py` of `issue-driven-dev` puts the agent recorded last first on each side.
 
 ## Why this rubric
 

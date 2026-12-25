@@ -4,12 +4,12 @@ Data-driven agent routing for [IDD methodology](../issue-driven-dev). Wraps the 
 
 ## What does this do?
 
-Given a new GitHub issue diagnosed by `idd-diagnose`, recommends the best agent to delegate implementation to:
+Given a new GitHub issue diagnosed by `idd-diagnose`, recommends the best agent to delegate implementation to. The candidates are the agents already recorded in `routing-stats.jsonl` (this repo's and the global mirror), so a new model is a candidate from its first record and there is no list to keep up to date:
 
-- `codex-xhigh` — OpenAI Codex CLI with GPT-5.5 at xhigh reasoning effort
-- `claude-opus-4.7` — Anthropic Claude Opus 4.7
-- `claude-sonnet-4.6` — Anthropic Claude Sonnet 4.6
-- `claude-haiku-4.5` — Anthropic Claude Haiku 4.5
+- `codex-xhigh` — OpenAI Codex CLI at xhigh reasoning effort
+- `claude-<model>` — the Claude model that implemented a recorded issue, for example `claude-opus-5.5`
+
+When one side has no record yet, `codex-xhigh` or `claude` stands for it.
 
 Recommendation is based on **observed track record** per `(complexity, scope_class)` bucket with exponential decay (recent decisions weight more, half-life 30 days). Falls back to a static heuristic rubric when fewer than 5 data points exist for a candidate (cold start).
 

@@ -49,7 +49,9 @@ idd-close     ─→  ~/bin/idd-route update-outcome ... --outcome merged|abando
 
 Runs after Step 3.5 (Complexity Assessment) and before Step 4 (Confirm + Routing).
 
-The block in `skills/idd-diagnose/SKILL.md` Step 3.7 is the one to copy; this file does not repeat it. Two of its values are filled in by the session that runs the diagnosis, not by a program: the signals (words of the controlled vocabulary, see below) and the estimate of the changed lines, read from the Strategy of the diagnosis. The call is `idd-route recommend` with the stats file of the working tree, the global stats file, the Complexity, that estimate, the signals and the candidate list. Exit 0 is a recommendation from recorded rounds, 3 is the static fallback, anything else is an error. On 0 or 3 the diagnosis comment gets a `### Recommended Agent` section.
+The block in `skills/idd-diagnose/SKILL.md` Step 3.7 is the one to copy; this file does not repeat it. Two of its values are filled in by the session that runs the diagnosis, not by a program: the signals (words of the controlled vocabulary, see below) and the estimate of the changed lines, read from the Strategy of the diagnosis. The call is `idd-route recommend` with the stats file of the working tree, the global stats file, the Complexity, that estimate, the signals and the candidates. Exit 0 is a recommendation from recorded rounds, 3 is the static fallback, anything else is an error. On 0 or 3 the diagnosis comment gets a `### Recommended Agent` section.
+
+The candidates are the agents recorded in the two stats files, one name for each version family of the binary, printed by [`scripts/route-candidates.py`](../scripts/route-candidates.py) (#950). No list of models is kept anywhere: a new model becomes a candidate with its first record. When no codex or no Claude agent is recorded, `codex-xhigh` or `claude` stands for that side, for the static rubric. `/idd-route:recommend` uses the same script.
 
 User can accept or ignore. The routing recommendation is informational, not binding.
 
