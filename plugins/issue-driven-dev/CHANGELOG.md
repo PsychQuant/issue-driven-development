@@ -35,6 +35,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **An issue of a rest run that takes longer than 24 hours can be merged (#911).** Nothing writes the state of a rest
+  run while one issue is in flight, and after 24 hours the close stage no longer found the run: `rest-review` printed
+  `unreadable`, and the issue stopped at verified although the session still held the run. For an issue whose record
+  names its rest run the close stage now reads the run however long ago it last wrote, as the check of the token does.
+  The checks right before the merge or the push are the same as before. A new `start` still replaces a run that has
+  written nothing for 24 hours. Change `idd-911-idle-rest-run`.
+- **`close-stage.py reset`, `init` and `delete-branch` no longer act on a result that another session has replaced
+  (#761).** Two sessions on the same named issue share one lock. `reset` decided before it had that lock which files go,
+  and `init` whether it may replace the run that is there, so either could part a merge that began meanwhile from its
+  record; both now decide again under the lock. `delete-branch` wrote its `branch_cleanup` without the lock; it now
+  reads and writes the result under it, and keeps a branch whose deletion it could not record. The reader of the premise
+  score also skips HTML comments, which GitHub does not draw: a score that stood only in a comment let a rest run
+  implement and merge the issue. Change `idd-761-second-looks`.
+- **The clean-up of Phase 6 removes only what belongs to its own run (#620).** When another `/idd-all` took the issue
+  over, the first run still removed that run's state and the unattended marker once it had printed its report, and the
+  other run then stopped at verified. Phase 6 now cleans up with one command that carries the run id of Step 0.7:
+  `close-stage.py reset --run-id … --finish yes --keep-stopped yes`, two options that can now be given together. It
+  exits 4 and removes nothing when the record is another run's, or when another run makes the state folder meanwhile. A
+  meeting run cleans up with the same command. A run that stops before Step 0.7 has no record of its own: it clears only
+  the marker it wrote, and leaves the files of that issue to the run they belong to. `init` exits 3 with a reason, not
+  with a traceback, when it cannot make its state folder. The tests of the lock of an issue go by the order of what
+  happens, not by seconds, and cover the second looks under that lock. Change `idd-620-run-state-tests`.
+- **The error paths of the gate's answer file, and what is left of it after a run (#639).** When the gate cannot look at
+  the name of its answer file it no longer takes that for "nothing there": before the move it writes nothing, and after
+  the move it removes what is at the name, or names it, and the warning gives the cause of the failed look.
+  `close-stage.py reset` and `init` now remove the answer file of the run they remove or replace, also one written while
+  `reset` waited for the lock, so Phase 6 of `idd-all` has no file left to delete by hand. The stop-mode record is not
+  written when the gate's answer names a round and `next`'s names none; it is written when only closing the state folder
+  fails. Values from the answer file are escaped in the messages, and `stop-mode-log.py summary --json` escapes C1 and
+  bidi controls. Change `idd-639-gate-answer-error-paths`.
 - **`idd-close` no longer takes "the existing tests did not have to change" for a claim of test work (#874).** An issue
   that changed only text was merged by `/idd-all` and then left open. `scripts/test-claims.py` now decides which ticked
   items claim test work: an item that says only that the existing tests ran, passed or did not change is no claim, a
