@@ -66,8 +66,8 @@ idd/chain-multi-<hash8>-<root1-slug>
 QUEUE          : ordered list of pending issues (seeded with all roots in sorted order)
 DEPTH_MAP      : issue → integer depth WITHIN its owning root's subtree (each root=0)
 ROOT_ID_MAP    : issue → owning root id (which subtree it belongs to)
-PROCESSED      : issue → "verified" | "failed"
-CHAINED_ORDER  : ordered list of verified issues (used to build PR body)
+PROCESSED      : issue → "verified" | "failed" | "open: <rows>" (verify FAIL, only In-scope fixes left; #891)
+CHAINED_ORDER  : ordered list of verified issues and of the ones left open (used to build PR body)
 FAIL_ROOTS     : set of root ids whose subtree FAILed (verify FAIL)
 MEETINGS       : issues of type meeting; they stop at diagnosed, fail nothing, and are not in the PR (#384)
 FAILED_AT      : ordered list of failing issues (used in Phase 4 forest report)
@@ -155,6 +155,11 @@ WHILE queue is non-empty:
     IF phase == "verified":
         processed[current] ← "verified"
         chained_order.append(current)
+    ELSE IF phase == "needs-fix" AND only_in_scope_fixes_left(current):   # #891
+        # the newest verify report of this account, about HEAD, read with verify-gate.py (close-stage.py gate): 0 Blocking,
+        # 0 Needs decision, every requirement met, at least one In-scope fix row. Unreadable = no
+        processed[current] ← "open: " + the In-scope fix rows and the address of the report
+        chained_order.append(current)
     ELSE:
         # Per-root halt (D4 Option C, v2.60+): scope the halt to current_root's subtree only
         processed[current] ← "failed"
@@ -198,6 +203,7 @@ WHILE queue is non-empty:
 |---------|--------|
 | Sub-`/idd-all #N --in-chain` returns verify-FAIL phase (single root subtree) | Halt that root's subtree only; purge same-root pending from queue; other root subtrees CONTINUE; preserve all commits on cluster branch; Phase 4 report shows per-root FAIL/PASS |
 | Sub-`/idd-all #N --in-chain` returns verify-FAIL phase (the only root subtree) | Equivalent to halting whole queue; preserve commits; Phase 4 shows single root FAIL |
+| Sub-`/idd-all #N --in-chain` returns verify-FAIL phase, and its report has 0 Blocking and only In-scope fix rows left to fix (#891) | The root goes on: a run in a chain fixes Blocking findings only, so that run did all it may do. The issue goes into the PR with phase `needs-fix`; the PR and the Phase 4 report (`OPEN`, `△`) say which issues are left open, and the report names the rows |
 | `git`/`gh` command failure during Phase 0 | Abort before mutations |
 | Branch hash8 collision (N>1) | Fallback to hash16; double collision → Phase 0.5 abort |
 | Manifest schema mismatch (v1 on disk under v2 helper) | Helper exits 1 (fail-fast, no silent migrate) |
@@ -255,6 +261,8 @@ Refs #<root_1> #<root_2> ... #<chained_1> #<chained_2> ...    (roots first, then
 - [x] **Verify-gated**: per-issue verify PASS — cluster ready to merge → after merge, run /idd-close per issue to finalize the cluster (issues: #<root> #<chained_1> ...; per-issue closing summary, no auto-close trailer)
 ```
 
+With an issue left open (#891) its Phase cell says `needs-fix`, and the last two boxes are not ticked: they say at which issues verify is FAIL with 0 Blocking, and `**In-scope fixes left open**` takes the place of `**Verify-gated**` (and of the `--review` line).
+
 PR title MUST begin with `chain:` (distinguishes from `cluster:` prefix used by pre-known cluster-PR mode in `idd-implement`/`idd-verify`/`idd-close`).
 
 PR body MUST NOT contain `Closes #N` / `Fixes #N` / `Resolves #N` (per `plugins/issue-driven-dev/CLAUDE.md` Commit Conventions — IDD owns the close pathway via `/idd-close`).
@@ -266,6 +274,7 @@ The chain run terminates in one of these states:
 | Termination | Phase reached | Next user action |
 |-------------|---------------|------------------|
 | Queue empty, all verified | 4 (final report) | Review PR → merge → `/idd-close #<root> #<chained...>` |
+| Queue empty, some issues left open (In-scope fixes only, #891) | 4 (final report) | Correct the named rows on the cluster branch and verify those issues again, or accept them → merge → `/idd-close` |
 | Verify FAIL on a chained issue | 2 (halt) | Inspect verify findings → recovery path from abort report |
 | `gh pr create` failure | 3 (partial) | Manual `gh pr create` against cluster branch |
 | Phase 0 pre-flight failure | 0 (no mutations) | Fix prerequisite (auth / clean tree / branch name collision) |

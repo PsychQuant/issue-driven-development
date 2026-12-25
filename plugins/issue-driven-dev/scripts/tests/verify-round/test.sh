@@ -374,7 +374,10 @@ report '**PASS** — 0 blocking, 3 in-scope fix, 0 follow-up' '| 4 | MEDIUM | nu
 echo '{"logic-1": 4}' > "$MAP"; refused "PASS with a LOW row between two others: only the two are named" "rows 4 and 6 are In-scope fixes above LOW"
 report '**PASS** — 0 blocking, 0 in-scope fix, 1 follow-up' '| 4 | MEDIUM | null | agents:logic | Follow-up |'; check; assert_exit "PASS with a MEDIUM Follow-up row: posted" 0 "$RC"
 report '**PASS** — 0 blocking, 0 in-scope fix, 0 follow-up, 1 rejected' '| 4 | MEDIUM | null | agents:logic | Rejected |'; check; assert_exit "PASS with a MEDIUM Rejected row: posted" 0 "$RC"
-one PASS MEDIUM; echo '{"logic-1": 1}' > "$MAP"; export GH_DOWN=1; check; unset GH_DOWN; assert_exit "GitHub does not render it: the verdict is not compared, exit 3" 3 "$RC"
+echo '{"logic-1": 1}' > "$MAP"; export GH_DOWN=1
+one PASS MEDIUM; refused "GitHub does not render it, PASS with one MEDIUM In-scope fix row" "the verdict is PASS and row 1 is an In-scope fix above LOW: write FAIL"
+one FAIL MEDIUM; check; assert_exit "… FAIL with the same row: exit 3, it may be posted" 3 "$RC"
+one PASS LOW; check; assert_exit "… PASS with a LOW row: exit 3" 3 "$RC"; unset GH_DOWN
 sed 's/^FINDING MEDIUM/FINDING LOW/' "$D/findings_logic.md" > "$W/m"; cp "$D/findings_logic.md" "$W/logic"; cat "$W/m" > "$D/findings_logic.md"
 for s in LOW INFO P3; do one PASS "$s"; check; assert_exit "PASS with only a $s In-scope fix row: posted" 0 "$RC"; assert_grep "… and clean" '"status": "clean"' "$OUT"; done
 cat "$W/logic" > "$D/findings_logic.md"; printf 'FINDING HIGH: the loop never ends\n' > "$D/codex.md"; echo '{"logic-1": 1, "codex-1": 2}' > "$MAP"

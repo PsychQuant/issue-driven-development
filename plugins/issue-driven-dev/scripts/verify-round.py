@@ -33,7 +33,7 @@ The round's files live in one directory. Every value arrives as an argument: a B
 
 Exit codes: 0 done (check: the report can be posted) · 1 refused (check: do not post; the reasons are printed) ·
 2 an input is missing or unreadable · 3 not available (engine-copy: use the manual fan-out; check: GitHub did not
-render the report, so its severities were not compared) · 4 the round's directory is gone · 10, 11 see probe · 64 usage.
+render the report, so its severities were not compared with the reviewers') · 4 the round's directory is gone · 10, 11 see probe · 64 usage.
 
 The formats and the rules are in references/verify-round.md.
 """
@@ -1021,7 +1021,8 @@ def check_report(a, d, text):
         refuse(["the report needs exactly one line 'X / Y reviewers completed'"])
     write(a.report, stamped.rstrip("\n") + "\n" + section if section else stamped)
     html = html and render(a.report, a.repo)   # with the line in it: this is what is posted
-    if html is None:
+    if html is None:   # no gate: the verdict and the rows as the markdown has them (#891)
+        refuse(pass_left_open(written) if re.search(r"^\*\*PASS\*\*", text, re.M) else [])
         raise Fail(3, "GitHub did not render the report, so verify-gate.py has not read it")
     with tempfile.NamedTemporaryFile("w", suffix=".html", encoding="utf-8") as fh:
         fh.write(html)

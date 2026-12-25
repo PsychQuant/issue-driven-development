@@ -1622,13 +1622,13 @@ Master report 貼出、且 **Aggregate PASS** 後，`tag_verified` step 在 revi
 **Config gate（同 idd-issue baseline，預設 on）** — 讀 `auto_tag`（schema 見 [`references/config-protocol.md`](../../references/config-protocol.md#auto_tag-field)）：
 
 ```bash
-# Only when Aggregate verdict == PASS: set AGGREGATE_VERDICT in this call to the word of the posted report's verdict line
-[ "${AGGREGATE_VERDICT:-}" = "PASS" ] || { echo "→ verify verdict: ${AGGREGATE_VERDICT:-not set in this call} — no verified tag"; exit 0; }   # FAIL: no snapshot tag (#891)
+AGGREGATE_VERDICT='<PASS_OR_FAIL>'   # the word that opens the verdict line of the report that was posted
+[ "$AGGREGATE_VERDICT" = "PASS" ] || { echo "→ verify verdict: ${AGGREGATE_VERDICT:-not filled in} — no verified tag"; exit 0; }   # FAIL, or not filled in: no snapshot tag (#891)
 # resolve the walked-up IDD config (new path first, legacy fallback — see the Configuration section)
 CONFIG_PATH=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/find-idd-config.sh" path)
 case $? in 0|1) ;; *) echo "⚠ the IDD configuration cannot be read (see above): no verified tag" >&2; exit 0 ;; esac
-AUTO_TAG_ENABLED=$(jq -r '.auto_tag.enabled // true' "$CONFIG_PATH" 2>/dev/null || echo true)
-[ "$AUTO_TAG_ENABLED" = "false" ] && { echo "→ auto_tag disabled — skipping verified tag"; }   # opt-out
+AUTO_TAG_ENABLED=$(jq -r 'if .auto_tag.enabled == null then true else .auto_tag.enabled end' "$CONFIG_PATH" 2>/dev/null || echo true)   # not `// true`: jq reads false as absent there
+[ "$AUTO_TAG_ENABLED" = "false" ] && { echo "→ auto_tag disabled — skipping verified tag"; exit 0; }   # opt-out
 
 VERIFIED_FMT=$(jq -r '.auto_tag.verified_format // "idd-{N}-verified"' "$CONFIG_PATH" 2>/dev/null || echo "idd-{N}-verified")
 PUSH_REMOTE=$(jq -r '.auto_tag.push_remote // "origin"' "$CONFIG_PATH" 2>/dev/null || echo origin)
@@ -1672,7 +1672,7 @@ done
 | 類別 | 判斷標準 | 處置 |
 |------|---------|------|
 | **Blocking** | 直接違反 issue 要求、邏輯錯誤、安全漏洞 | 必須修復後重跑 verify |
-| **In-scope fix** | 屬於本 issue 範圍但非阻擋性（如 description 不精確、spec 過時） | 本次修復，不需重跑 verify；有一列高於 LOW 時判定寫 FAIL（#891） |
+| **In-scope fix** | 屬於本 issue 範圍但非阻擋性（如 description 不精確、spec 過時） | 本次修復。每一列都是 LOW、INFO 或 P3 時不需重跑 verify；有一列高於 LOW 時判定寫 FAIL，修正之後要再跑一輪（Step 5c，#891） |
 | **Follow-up** | 不屬於本 issue 範圍的改善建議（如共用函式的行為、缺少上限） | → Step 5b 問使用者 |
 | **Rejected** | 查證後不成立的意見（重現不出來、引用的程式碼不是那樣） | 留在表內、寫出理由；`/idd-all` 不越過它自動 merge（#392） |
 | **Needs decision** | 意見成立，而修法會改變 Decision 明列的範圍（封閉清單）或接受的界線 | 不由這次 run 修：判定寫 FAIL，`/idd-all` 停下、開 PR、把它列進待辦，等維護者決定（#676） |
@@ -1794,7 +1794,8 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/followup-ledger.py" pending --repo '<owne
 | 無 blocking findings + follow-up triage 完成 | 提示 `idd-close` |
 | 有 blocking findings | 修正後再跑 verify；怎麼修照 [`references/fix-rounds.md`](../../references/fix-rounds.md)（#647） |
 | 報告寫 `Convergence: going round` | 不照常再修一輪：先把那一類缺陷寫成規格的一條性質並加檢查，再改程式（同一份 reference，#782） |
-| 有 in-scope fix | 修正 + commit，不需重跑 verify；判定是 FAIL 的那一輪沒有 verified tag，要有就在修正之後再跑一輪（#891） |
+| 有 in-scope fix，每一列都是 LOW、INFO 或 P3 | 修正 + commit，不需重跑 verify |
+| 有 in-scope fix 高於 LOW（判定是 FAIL） | 修正 + commit，再跑一輪 verify：phase 停在 `needs-fix`，也沒有 verified tag，要到判定是 PASS 的一輪才會變（#891） |
 
 #### Step 5d: Record routing outcome (v2.38.0+, optional)
 
