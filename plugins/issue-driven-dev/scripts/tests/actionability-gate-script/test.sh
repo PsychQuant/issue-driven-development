@@ -149,7 +149,8 @@ gate 1 --repo;                     assert_eq "--repo without a value: usage" "2|
 mkdir -p "$T/bare/lib"; cp "$GATE" "$PLUGIN/scripts/block-values.py" "$PLUGIN/scripts/latest-diagnosis.py" "$T/bare/"
 OUT=$(FX="$T/fx" PATH="$T/bin:$PATH" "$BASH" "$T/bare/actionability-gate.sh" --repo o/r 1 2> "$T/err"); RC=$?
 assert_eq "the library is missing: exit 1, no verdict" "1|" "$RC|$OUT"
-assert_grep "… the path is named" "FATAL: missing $T/bare/lib/actionability.sh" "$(cat "$T/err")"
+# the gate prints the path it resolved: $TMPDIR of macOS ends in a slash, and $T then holds two of them
+assert_grep "… the path is named" "FATAL: missing $(cd "$T/bare" && pwd)/lib/actionability.sh" "$(cat "$T/err")"
 
 # ── --implementable: what idd-implement asks for each issue of a cluster ─────
 echo "--implementable"
