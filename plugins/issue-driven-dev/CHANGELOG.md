@@ -33,6 +33,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the next programs need: another program with a limit, files, paths and JSON as in Python, and the rule for comment
   authors. Change `idd-744-spec-change-swift`.
 
+### Changed
+
+- **`/idd-update` writes "nothing blocks" one way (#336).** The actionability gate reads `### Blocking`, and earlier status
+  blocks said "no blocker" in more than 35 spellings. The section is now exactly `- (none)`, with any explanation on the next
+  line; before the body is sent, the gate's own helper checks it (`idd_blocking_written`), and a different spelling, a
+  list item under `- (none)` or an empty section is not sent. The reader is unchanged: what is already in a body is judged as
+  before and is replaced by the next update. `references/actionability-gate.md` records the decision and the rejected
+  alternative. Change `idd-336-blocking-producer-contract`.
+
 ### Fixed
 
 - **`idd-close` no longer takes "the existing tests did not have to change" for a claim of test work (#874).** An issue
@@ -54,6 +63,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and corrects nothing when that has no answer (a worktree of a bare repository, for one). `restore` also finds what
   earlier versions left in a linked worktree, and leaves out what is there but is not its own. Known limit: in a
   submodule inside a linked worktree of the superproject the text is kept in that checkout. Change `idd-875-archive-main-working-tree`.
+- **The text of an issue can no longer draw a second verdict line in the output of the actionability gate (#371).** A
+  `### Blocking` or `### Complexity` line that held U+2028, U+2029 or U+0085 was one indented line to `sed`, but a reader
+  that breaks lines there saw a `gate #77:` line at column 0, an early `>>>raw` and text after the block. The helper now
+  shows each of the three as `␤`; Chinese and every other character are unchanged. In the rows of `/idd-list` the
+  text of someone else now stands in double quotes. Change `idd-371-line-separators-in-raw-text`.
+- **One failed request no longer turns a maintainer's meeting issue into code work (#397).** `/idd-diagnose` looks up who
+  opened an issue whose body says `## Type: meeting`; when the lookup failed it guessed a type from the content, and an
+  unattended `/idd-all` could then implement and merge it. It now asks once more, and when there is still no answer it
+  stops with `Diagnose stopped: author lookup — …` and writes no Diagnosis. `/idd-all` ends the run of that issue there and
+  does not route on an older Diagnosis. The block of the lookup carries the issue number and the repository itself, so a
+  value that was not filled in is reported as that and not as an author who could not be found. Issues that do not declare
+  a meeting are diagnosed as before. Change `idd-397-author-lookup-fails-stops-diagnose`.
+- **`/idd-implement #a #b #c` asks the actionability gate about every issue, not only the first (#340).** A parked or blocked
+  issue further down the list got a place on the shared branch and an Implementation Plan. The gate now judges the whole
+  list before the tree-lock, the branch and any comment, prints every verdict, and starts nothing when one issue is
+  withheld, is a meeting or cannot be read. `/idd-plan` takes one issue and `/idd-all` runs its issues one after the other,
+  each with its own gate; they are unchanged. Change `idd-340-gate-every-cluster-issue`.
 - **A probe of the cross-model seat that runs out of time no longer stops the run (#877).** When `codex-call` ended by
   itself in the moment its time was up, macOS refused the signal that ends it and `close-stage.py init` failed with
   `PermissionError`, so `/idd-all` stopped before it had begun; `verify-round.py probe` failed the same way. The answer is

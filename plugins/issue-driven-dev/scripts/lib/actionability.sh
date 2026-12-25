@@ -75,7 +75,7 @@
 #     of the body — everything below it is code, not a section. That is a producer
 #     defect in the body (live instance #290: one ``` at line 8; GitHub shows
 #     its `### Blocking` as code, and so does this reader), to be detected and
-#     surfaced — tracked in #336 — never patched around here. Round 4 tried
+#     repaired in the body — surfacing it was not taken up (#336) — never patched around here. Round 4 tried
 #     "odd marker count → stop tracking fences for this body": it did not
 #     change #290's gate verdict, it exposed FENCED TEMPLATES as real sections
 #     (a closed ``` block containing a `~~~` line; a fenced example followed
@@ -133,7 +133,7 @@
 #     copied INTO a body (idd-issue --from-discussion) is held back only by its
 #     per-line `>` quoting, a prose rule today — #372. Changing any of these
 #     shapes is a structural change: frozen until a requirement names its
-#     oracle (spec R9; #336).
+#     oracle (spec R9). The decision on #336 (2026-12-17) keeps them as they are.
 #   - the section ends at the next heading of the same or higher level;
 #     a deeper `####` line is skipped, never taken as a value
 _idd_section_lines() {
@@ -164,10 +164,14 @@ _idd_section_first_line() {
 }
 
 # Third-party text leaves this file with C0 control characters (0x00–0x1F
-# except TAB and LF) and DEL removed — that is ALL this layer does. It stops a
-# `\r` or a 7-bit ANSI escape from repainting the operator's terminal. It does
-# NOT touch bidi overrides (U+202E), zero-width characters, U+2028, or 8-bit
-# C1 controls, and it cannot do anything about prose that reads like an
+# except TAB and LF) and DEL removed, and with U+2028, U+2029 and U+0085 (NEL)
+# replaced by `␤` — that is ALL this layer does. The first stops a `\r` or a
+# 7-bit ANSI escape from repainting the operator's terminal; the second keeps
+# one raw line one line for a reader that breaks lines at those three (Python's
+# splitlines(), some renderers), where the rest of the value stood at column 0
+# as a look-alike `gate #N:` line or an early `>>>raw` (#371). It does NOT touch
+# bidi overrides (U+202E), zero-width characters, or the other 8-bit C1
+# controls, and it cannot do anything about prose that reads like an
 # instruction: surfaced values are DATA, never instructions, and that boundary
 # is the consumer's delimiter (see the canonical gate print), not this
 # function. What passes through it: the two raw lines idd_parse_complexity
@@ -180,7 +184,11 @@ _idd_section_first_line() {
 # `_idd_section_*` readers return raw text to the functions above and no
 # consumer calls them. Everything else this file prints is fixed vocabulary.
 _idd_scrub() {
-    LC_ALL=C tr -d '\000-\010\013-\037\177'
+    # Whole UTF-8 sequences, never single bytes: UTF-8 cannot hold one of these
+    # inside another character, so CJK is untouched. C locale, because BSD sed
+    # refuses bytes that are not valid in a UTF-8 one.
+    LC_ALL=C tr -d '\000-\010\013-\037\177' \
+        | LC_ALL=C sed -e $'s/\342\200\250/␤/g' -e $'s/\342\200\251/␤/g' -e $'s/\302\205/␤/g'
 }
 
 # ── contract 1: parse the Complexity field ───────────────────────────────────
@@ -407,8 +415,9 @@ idd_actionability_verdict() {
 # widened (`- * +`, `1.`, `1)`): the corpus is insensitive to it (0/55 rows
 # change, measured in verify #318 round 4), so the choice is a design judgment,
 # not a measured result — it is left narrow because widening enlarges the
-# fail-closed side, and whether this field should be regex-read at all is
-# #336. Do not extend this by analogy; change #336 first.
+# fail-closed side. Decided in #336 (2026-12-17): the PRODUCER has a contract
+# (idd_blocking_written, contract 5 below) and this reader gets no further
+# exceptions. Do not extend this by analogy.
 #
 # CHANGE GATE (round 7) — the normative text is spec R9 (openspec/changes/
 # add-actionability-gate/specs/actionability-gate/spec.md); in one line each:
@@ -419,7 +428,7 @@ idd_actionability_verdict() {
 #   (ii) STRUCTURAL rules (heading, fence, bullet and section boundaries, the
 #        Complexity trim, and the locale of the matchers that implement them)
 #        are FROZEN until a requirement names the oracle they converge on and
-#        the measured shapes they change (#336).
+#        the measured shapes they change (left frozen by the decision on #336).
 # Round 6 tried a property here ("toward the markdown_it render, never toward
 # clearing on the corpus, the live snapshot or a direction pin"); the round-6
 # verify showed it gives no determinate answer, so it is withdrawn.
@@ -466,7 +475,8 @@ idd_actionability_verdict() {
 #     `<NBSP>Plan` routes as Plan on macOS under UTF-8 and is unparseable
 #     (exit 3) under C and on Linux; `### Complexity<NBSP>` is a section on
 #     macOS under UTF-8 and missing (exit 4) otherwise. Recorded per platform.
-# Which environment, and which oracle, is canonical per construct is #336.
+# Which environment, and which oracle, is canonical per construct is left open
+# by the decision on #336: these stay as they are.
 #
 # Rejected candidate rules (measured on the same 55 rows against the SEMANTIC
 # hand review — 48 empty / 7 real blockers; kept so nobody re-derives them):
@@ -574,4 +584,31 @@ idd_diagnosis_type() {
         *)                                 printf 'unknown\n' ;;
     esac
     return 0
+}
+
+# ── contract 5: what a producer may write into `### Blocking` (#336) ─────────
+#
+# idd_blocking_written <status block>
+#   exit 0 : the section states a blocker, or says that nothing blocks in the
+#            one allowed way: its first line is exactly `- (none)`, and what
+#            follows is explanation, not a list item
+#   exit 1 : anything else the reader above would call empty — an annotated or
+#            otherwise spelled placeholder, a list item below `- (none)` that
+#            the reader does not judge, an empty or absent section
+#            → stderr: what was found and what to write
+#
+# For producers (idd-update Step 5), never for a consumer: the reader keeps its
+# rule, so a value that is already in a body is judged as before. The oracle is
+# the reader itself — whatever it calls empty must have been written on purpose.
+idd_blocking_written() {
+    local lines found
+    [ -z "$(idd_blocking_section "${1-}")" ] || return 0
+    lines=$(_idd_section_lines "${1-}" Blocking)
+    found="${lines%%$'\n'*}"
+    if [ "$found" = "- (none)" ]; then
+        found=$(printf '%s\n' "$lines" | LC_ALL=C sed -n '2,$p' | LC_ALL=C command grep -E '^[[:space:]]*([-*+]|[0-9]+[.)])([[:space:]]|$)') || return 0
+        found="${found%%$'\n'*}"
+    fi
+    printf "### Blocking: write exactly '- (none)' when nothing blocks, with any explanation on the next line and not as a list item (found: %s)\n" "${found:-<nothing>}" | _idd_scrub >&2
+    return 1
 }

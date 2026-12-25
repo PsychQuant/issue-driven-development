@@ -244,6 +244,7 @@ if [ "$HELPER_PRESENT" -eq 1 ]; then
   # documented accepted misses: the leading token wins over a trailing clause
   assert_eq "blocking: DOCUMENTED MISS — '(none) but actually blocked by' reads empty" "" \
     "$(idd_blocking_section $'### Blocking\n- (none) but actually blocked by #86\n')"
+  # spectra-scenario: actionability-gate / A full stop does not end a placeholder
   # A full stop is NOT a terminator (round 5 reverted round 4's `\.|。`): it had
   # no corpus need (0/55 rows) and turned `- None. Waiting on X` — placeholder
   # token, full stop, real blocker clause — into "no blocker" (fail-open). The
@@ -337,6 +338,14 @@ if [ "$HELPER_PRESENT" -eq 1 ]; then
   err=$(idd_actionability_verdict --complexity-exit 0 --parking-label no --blocking-section no --diagnosis-type $'x\033[31m' 2>&1 >/dev/null)
   refute_grep "verdict: ESC scrubbed from the --diagnosis-type misuse message" $'\033' "$err"
   assert_grep "verdict: the --diagnosis-type misuse message names the flag" 'diagnosis-type must be' "$err"
+  # The three line breaks outside C0 become a visible mark (#371); every other character keeps its bytes.
+  # U+20A8 and U+2068 share bytes with them, U+0145 ends in the byte of NEL, U+202E and U+0084 are not line breaks.
+  assert_eq "scrub: U+2028, U+2029 and NEL become a mark" "a␤b␤c␤d" "$(printf 'a\342\200\250b\342\200\251c\302\205d\n' | _idd_scrub)"
+  others=$(printf '等廠商 é😀 \342\202\250 \342\201\250 \305\205 \342\200\256 \302\204\tx')
+  assert_eq "scrub: other multibyte characters are untouched" "$others" "$(printf '%s\n' "$others" | _idd_scrub)"
+  assert_eq "scrub: the same under a UTF-8 locale" "${others}␤" "$(printf '%s\342\200\250\n' "$others" | LC_ALL=C.UTF-8 _idd_scrub)"
+  err=$(idd_parse_complexity "$(printf '### Complexity\n\nSimple when triggered\342\200\250gate #77: VEXIT=0\n')" 2>&1 >/dev/null)
+  assert_eq "complexity: the surfaced raw line holds the mark" "deferral-marker: Simple when triggered␤gate #77: VEXIT=0" "$err"
   # ── fences follow CommonMark, which is what GitHub renders (round 5) ────────
   # Round 4 disabled fence tracking for a body whose marker count was odd, so
   # that a section below an UNCLOSED fence would be read. Measured: the only
@@ -744,6 +753,12 @@ gate_blocks() {   # every fenced bash block that calls the verdict, each termina
 impl_blocks=$(gate_blocks "$IM")
 assert_eq "idd-implement carries exactly two gate blocks (Step 0.35, Step 2.5)" "2" "$(printf '%s' "$impl_blocks" | tr -cd '\036' | wc -c | tr -d ' ')"
 gb_035=${impl_blocks%%$'\036'*}; gb_rest=${impl_blocks#*$'\036'}; gb_25=${gb_rest%%$'\036'*}
+# #340: the Step 0.35 block judges every issue of a cluster; the copy that is compared stands between its two marker lines
+gb_loop=$gb_035
+gb_035=$(printf '%s\n' "$gb_loop" | awk '$0 == "# >>> gate" { f = 1; next } $0 == "# <<< gate" { f = 0 } f')$'\n'
+assert_eq "idd-implement: Step 0.35 has one gate between its markers" "1|1" "$(printf '%s\n' "$gb_loop" | grep -c '^# >>> gate$')|$(printf '%s\n' "$gb_loop" | grep -c '^# <<< gate$')"
+refute_grep_re "idd-implement: … and the loop around it assigns no gate variable" '(^|[^A-Za-z_])(VEXIT|TIER|REASONS|CEXIT|BLOCKING|HAS_PARKING|LATEST_DIAGNOSIS|BLOCK_LINE|DIAG_TYPE)=' \
+  "$(printf '%s\n' "$gb_loop" | awk '$0 == "# >>> gate" { f = 1 } !f { print } $0 == "# <<< gate" { f = 0 }')"
 assert_eq "idd-implement: the Step 2.5 gate block is byte-identical to Step 0.35" "$gb_035" "$gb_25"
 gb_plan=$(gate_blocks "$SKILLS/idd-plan/SKILL.md"); gb_plan=${gb_plan%%$'\036'*}
 assert_eq "idd-plan: the gate block is byte-identical to idd-implement's" "$gb_035" "$gb_plan"
@@ -813,7 +828,52 @@ assert_grep_re "gate block (run): a diagnosed meeting issue is actionable and sa
 out=$(run_block bodyflip); rc=$?
 assert_eq "gate block (run): a body flipped to meeting exits 0 (block ran)" "0" "$rc"
 assert_grep_re "gate block (run): the body cannot release the gate — TYPE comes from the Diagnosis (#383 r4)" '^gate #316: VEXIT=1 TIER= REASONS=complexity-deferral-marker TYPE=bug$' "$out"
+# #340: a cluster is judged as a whole, before anything is started. The block of Step 0.35 runs as it stands in the file.
+# spectra-scenario: actionability-gate / One issue of a cluster is withheld / what Step 0.35 answers for a cluster
+printf '%s' "$gb_loop" > "$GB_RUN/loop.sh"
+CL_STUB='gh() {
+  local n=${2#repos/o/r/issues/}; n=${n%%/*}; echo "$n" >> asked
+  local tier=Simple type=bug label="" blocking="- (none)"
+  case "$n" in 36) label="{\"name\":\"parking-lot\"}" ;; 38) blocking="- waits for #99" ;; 40) type=meeting ;; 42) echo "gh: HTTP 502" >&2; return 1 ;; esac
+  case "$2" in
+    */comments) printf "[{\"author_association\":\"OWNER\",\"body\":\"## Diagnosis\\\\n\\\\n### Type\\\\n%s\\\\n\\\\n### Complexity\\\\n%s\\\\n\"}]\n" "$type" "$tier" ;;
+    *) printf "{\"labels\":[%s],\"body\":\"### Blocking\\\\n%s\\\\n\"}\n" "$label" "$blocking" ;;
+  esac
+}'
+run_cluster() { # the issue numbers as the skill's reader fills them in → the output in $out, the code in $rc
+  : > "$GB_RUN/asked"
+  sed -e "s|'<N …>'|'$1'|" -e "s|'<OWNER/REPO>'|'o/r'|" "$GB_RUN/loop.sh" > "$GB_RUN/filled.sh"
+  out=$( cd "$GB_RUN" && CLAUDE_PLUGIN_ROOT="$HERE/../../.." bash -c "$CL_STUB"$'\n'"$(cat filled.sh)"$'\n''echo WENT-ON' 2>&1 ); rc=$?
+}
+run_cluster "34 35"
+assert_eq "cluster (run): every issue is actionable: the step goes on" "0|2|1" "$rc|$(printf '%s\n' "$out" | grep -c '^gate #3[45]: VEXIT=0 TIER=Simple')|$(printf '%s\n' "$out" | grep -c WENT-ON)"
+run_cluster "34 36 38"
+assert_eq "cluster (run): one withheld issue stops the run" "1|0" "$rc|$(printf '%s\n' "$out" | grep -c WENT-ON)"
+assert_grep "cluster (run): … the first is judged"           'gate #34: VEXIT=0' "$out"
+assert_grep "cluster (run): … the parked one, with its reason" 'gate #36: VEXIT=1 TIER=Simple REASONS=parking-lot-label' "$out"
+assert_grep "cluster (run): … and the one after it, too"     'gate #38: VEXIT=1 TIER=Simple REASONS=blocking-nonempty' "$out"
+assert_grep "cluster (run): … the last line names all that stopped it" 'Step 0.35: stopped by #36 #38 ' "$(printf '%s\n' "$out" | tail -n 1)"
+run_cluster "34 40"
+assert_eq "cluster (run): a meeting in it stops the run" "1|1" "$rc|$(printf '%s\n' "$out" | grep -c 'stopped by #40 ')"
+run_cluster "42 34"
+assert_eq "cluster (run): an issue that cannot be read stops the run, and the next is still judged" "1|1|1" "$rc|$(printf '%s\n' "$out" | grep -c 'stopped by #42 ')|$(printf '%s\n' "$out" | grep -c '^gate #34: VEXIT=0')"
+run_cluster "36"
+assert_eq "cluster (run): one issue alone is judged the same way" "1|1" "$rc|$(printf '%s\n' "$out" | grep -c 'stopped by #36 ')"
+run_cluster "34 34"
+assert_eq "cluster (run): a number given twice is judged once" "0|1" "$rc|$(printf '%s\n' "$out" | grep -c '^gate #34:')"
+run_cluster "<N …>"
+assert_eq "cluster (run): the placeholder left as it is stops before any read" "1|0" "$rc|$(grep -c . "$GB_RUN/asked")"
+run_cluster ""
+assert_eq "cluster (run): an empty list stops: no issue judged is not a pass" "1|0" "$rc|$(printf '%s\n' "$out" | grep -c WENT-ON)"
 rm -rf "$GB_RUN"
+# … and that block stands before the first thing the skill starts for a cluster
+at_im() { grep -n -m1 -F -- "$1" "$IM" | cut -d: -f1; }
+for w_ in 'bash "$TREE_LOCK" acquire' 'declare -A SEEN_ISSUES' '### Step 2: '; do
+  assert_true "idd-implement: the whole list is judged before '$w_'" "[ '$(at_im "ISSUES='<N …>'; GITHUB_REPO='<OWNER/REPO>'")' -lt '$(at_im "$w_")' ]"
+done
+refute_output_grep "reference: the gap of the cluster path is closed (#340)" 'gate the *first* issue' "$REF"
+assert_output_grep "reference: … and says which skills have no cluster path" 'neither has a cluster path' "$REF"
+assert_output_grep "idd-plan: takes one issue" 'argument-hint: "#issue [--pr' "$SKILLS/idd-plan/SKILL.md"
 assert_output_grep "reference: canonical shape guards the comment fetch" 'comment fetch failed' "$REF"
 refute_output_grep "idd-implement: Step 2.5 prose no longer describes the superseded occurrence-count guard" 'drift guard 斷言兩處都含 verdict 呼叫與機器行' "$IM"
 assert_output_grep "idd-implement: Step 2.5 prose names the byte compare" '逐位元組' "$IM"
@@ -835,7 +895,6 @@ refute_output_grep "sdd-integration: no parallel Complexity parse narrative" '�
 assert_output_grep "reference: signal-3 risk posture present"     'Signal 3 (`### Blocking`)' "$REF"
 refute_output_grep "reference: no 'parked group == --parked set' claim" 'exactly the set `idd-list --parked` reviews' "$REF"
 assert_output_grep "reference: corpus scope stated (54 of 55 CLOSED)" '54 of the 55' "$REF"
-assert_output_grep "reference: cluster-path coverage gap stated"    'cluster' "$REF"
 assert_output_grep "reference: undiagnosed group documented"      'undiagnosed' "$REF"
 
 # ── task 8.2 / spec R8: full-corpus regression. Every diagnosed issue in this
@@ -1422,8 +1481,32 @@ ID_="$SKILLS/idd-diagnose/SKILL.md"
 block_after_in() { awk -v h="$1" 'index($0, h) == 1 { f = 1; next } f && /^```bash$/ { inb = 1; next } inb && /^```$/ { exit } inb { print }' "$2"; }
 DG_SRC=$(block_after_in '**本文 meeting 的採信條件' "$ID_")
 assert_true "idd-diagnose: the body-meeting trust block is extractable" "[ -n \"\$DG_SRC\" ]"
-dg_run() {   # $1 = issue number, $2 = author_association the stubbed gh returns (FAIL = the lookup fails)
-  ( NUMBER="$1" GITHUB_REPO=o/r DGA="$2" bash -c 'gh() { [ "$DGA" = FAIL ] && return 1; echo "$DGA"; }'$'\n'"$DG_SRC" 2>&1 )
+# gh is a program here, because the block's second question goes through scripts/issue-labels.py. It answers the author
+# lookup from the words of DGA, one word a call (FAIL = the call fails, NULL = an answer without the field; the last word
+# repeats), and the read of the issue from DG_ISSUE (empty = it fails). Every author lookup leaves a line in DG_LOG.
+DG_DIR=$(mktemp -d "${TMPDIR:-/tmp}/idd-dg.XXXXXX") || exit 1; DG_LOG="$DG_DIR/log"; mkdir "$DG_DIR/bin"
+cat > "$DG_DIR/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+case "$*" in
+  *author_association*)
+    echo x >> "$DG_LOG"; at=$(grep -c x "$DG_LOG"); set -- $DGA; [ "$at" -le $# ] || at=$#
+    [ "$at" -eq 0 ] || shift $((at - 1))
+    case "${1:-}" in FAIL) echo "gh: HTTP 502" >&2; exit 1 ;; NULL) echo ;; *) echo "${1:-}" ;; esac ;;
+  *) [ -n "$DG_ISSUE" ] || { echo "gh: HTTP 502" >&2; exit 1; }; printf '%s\n' "$DG_ISSUE" ;;
+esac
+STUB
+printf '#!/usr/bin/env bash\necho "sleep $*" >> "$DG_LOG.sleep"\n' > "$DG_DIR/bin/sleep"
+chmod +x "$DG_DIR/bin/gh" "$DG_DIR/bin/sleep"
+DG_PLAIN='{"labels":[],"body":"no type here"}'
+dg_exec() {   # $1 = the block, $2 = what the author lookups answer, $3 = the issue as JSON (default: no type declared)
+  : > "$DG_LOG"; : > "$DG_LOG.sleep"   # in a shell that knows neither NUMBER nor GITHUB_REPO, as a new Bash call does (#414)
+  ( unset NUMBER GITHUB_REPO; export DGA="$2" DG_ISSUE="${3-$DG_PLAIN}" DG_LOG CLAUDE_PLUGIN_ROOT="$ROOT/plugins/issue-driven-dev" PATH="$DG_DIR/bin:$PATH"
+    bash -c "$1" 2>&1 )
+}
+dg_run() {   # $1 = issue number, put in place of the block's placeholder; $2 and $3 as for dg_exec
+  local src="$DG_SRC" n="<N>" repo="<OWNER/REPO>" num="$1" name="o/r"
+  src="${src//$n/$num}"; src="${src//$repo/$name}"; shift
+  dg_exec "$src" "$@"
 }
 # spectra-scenario: meeting-issue-type / an outside author's body declaration is not adopted
 for a_ in OWNER MEMBER COLLABORATOR; do
@@ -1433,20 +1516,85 @@ for a_ in NONE CONTRIBUTOR FIRST_TIME_CONTRIBUTOR FIRST_TIMER MANNEQUIN ''; do
   assert_grep "idd-diagnose (run): a '${a_:-empty}' author's body meeting is not adopted" 'BODY_MEETING_TRUSTED=no' "$(dg_run 7 "$a_")"
 done
 out=$(dg_run 7 FAIL); rc=$?
-assert_eq "idd-diagnose (run): a failed association lookup does not stop diagnosis" "0" "$rc"
+assert_eq "idd-diagnose (run): a failed association lookup does not stop the diagnosis of an issue that declares no meeting" "0" "$rc"
 assert_grep "idd-diagnose (run): ... and is not trusted (fail-safe)" 'unknown → BODY_MEETING_TRUSTED=no' "$out"
-out=$( NUMBER='7/../x' GITHUB_REPO=o/r bash -c 'gh() { echo GH-CALLED; echo OWNER; }'$'\n'"$DG_SRC" 2>&1 ); rc=$?
-assert_eq "idd-diagnose (run): a non-numeric issue number does not stop diagnosis (r6 #18)" "0" "$rc"
-assert_grep "idd-diagnose (run): ... it is not trusted" 'BODY_MEETING_TRUSTED=no' "$out"
-refute_grep "idd-diagnose (run): ... and no gh call is made" 'GH-CALLED' "$out"
+# #397: an author the lookup cannot name, on an issue whose body says meeting. Going on would infer a type from the
+# content, and an unattended /idd-all would implement a deliberation issue because of one API error.
+# spectra-scenario: meeting-issue-type / the author of a declared meeting cannot be read / what a failed author lookup does
+MB_='{"labels":[],"body":"## Type\nmeeting\n"}'
+out=$(dg_run 7 "FAIL FAIL" "$MB_"); rc=$?
+assert_eq "idd-diagnose (run, #397): two failed lookups on a declared meeting stop" "1" "$rc"
+assert_eq "idd-diagnose (run, #397): ... after exactly two lookups" "2" "$(grep -c x "$DG_LOG")"
+assert_eq "idd-diagnose (run, #397): ... with one wait between them" "1" "$(grep -c sleep "$DG_LOG.sleep")"
+assert_grep "idd-diagnose (run, #397): ... and the last line says so, with the issue" 'Diagnose stopped: author lookup — #7 ' "$(printf '%s\n' "$out" | tail -n 1)"
+out=$(dg_run 7 "NULL NULL" "$MB_"); rc=$?
+assert_eq "idd-diagnose (run, #397): an answer without the field is no answer: it stops too" "1" "$rc"
+out=$(dg_run 7 "FAIL MEMBER" "$MB_"); rc=$?
+assert_eq "idd-diagnose (run, #397): the second lookup succeeds: it goes on" "0" "$rc"
+assert_grep "idd-diagnose (run, #397): ... with the answer of the second" 'MEMBER → BODY_MEETING_TRUSTED=yes' "$out"
+out=$(dg_run 7 "FAIL NONE" "$MB_"); rc=$?
+assert_eq "idd-diagnose (run, #397): the second lookup names an outside author: it goes on" "0|1" "$rc|$(printf '%s\n' "$out" | grep -c 'NONE → BODY_MEETING_TRUSTED=no')"
+out=$(dg_run 7 "NONE" "$MB_"); rc=$?
+assert_eq "idd-diagnose (run, #397): an outside author is an answer: one lookup, no stop" "0|1" "$rc|$(grep -c x "$DG_LOG")"
+out=$(dg_run 7 "FAIL FAIL" '{"labels":[{"name":"bug"}],"body":"## Type\nmeeting\n"}'); rc=$?
+assert_eq "idd-diagnose (run, #397): a type label decides, so the author is not needed: no stop" "0" "$rc"
+out=$(dg_run 7 "FAIL FAIL" '{"labels":[{"name":"bug"},{"name":"meeting"}],"body":"## Type\nmeeting\n"}'); rc=$?
+assert_eq "idd-diagnose (run, #397): two type labels count as none: it stops" "1" "$rc"
+out=$(dg_run 7 "FAIL FAIL" ""); rc=$?
+assert_eq "idd-diagnose (run, #397): the issue cannot be read either: the block cannot tell and does not stop by itself" "0" "$rc"
+assert_grep "idd-diagnose (run, #397): ... but says what to check" 'type signals: unavailable' "$out"
+assert_output_grep "idd-diagnose (#397): the skill says that the stop writes no Diagnosis" '不貼 Diagnosis、不跑後面任何一步' "$ID_"
+assert_output_grep "idd-diagnose (#397): ... and covers the case the block cannot tell" '印出 `type signals: unavailable` 時由你判斷' "$ID_"
+IA_P2=$(awk '/^### Phase 2: Diagnose/ { f = 1 } /^### Phase 3/ { f = 0 } f' "$SKILLS/idd-all/SKILL.md")
+assert_grep "idd-all (#397): Phase 2 knows the stop of idd-diagnose" 'Diagnose stopped:' "$IA_P2"
+assert_grep "idd-all (#397): ... ends the run and does not route on an older Diagnosis" '不跑下面的 gate，也不讀 issue 上原有的 Diagnosis' "$IA_P2"
+assert_true "idd-all (#397): ... and says so before the gate block" \
+  "[ \"\$(printf '%s\n' \"\$IA_P2\" | grep -n -m1 'Diagnose stopped:' | cut -d: -f1)\" -lt \"\$(printf '%s\n' \"\$IA_P2\" | grep -n -m1 'idd_actionability_verdict' | cut -d: -f1)\" ]"
+# A value that was not filled in is not a lookup that found no author (#397): the block says which of the two it is, asks
+# GitHub nothing and does not print the line that ends the run of a meeting issue. NUMBER='<N>' is what the skill has.
+for v_ in placeholder '7/../x'; do
+  if [ "$v_" = placeholder ]; then out=$(dg_exec "$DG_SRC" "FAIL FAIL" "$MB_"); rc=$?; else out=$(dg_run "$v_" "FAIL FAIL" "$MB_"); rc=$?; fi
+  assert_eq "idd-diagnose (run, #397): the issue number is $v_: the block stops" "1" "$rc"
+  assert_grep "idd-diagnose (run, #397): ... and says that the value is wrong" 'block-values: issue' "$out"
+  assert_eq "idd-diagnose (run, #397): ... with no author lookup" "" "$(cat "$DG_LOG")"
+  refute_grep "idd-diagnose (run, #397): ... it judges no author" 'BODY_MEETING_TRUSTED' "$out"
+  refute_grep "idd-diagnose (run, #397): ... and gives no reason that is not true" 'Diagnose stopped' "$out"
+done
+assert_output_grep "idd-diagnose (#397): the skill says that a refused value is no failed lookup" '印出 `block-values:` 開頭的行時' "$ID_"
 assert_eq "idd-diagnose (run): the trust line names its issue (r6 #22)" "#7 issue author association: OWNER → BODY_MEETING_TRUSTED=yes" "$(dg_run 7 OWNER)"
 assert_eq "idd-diagnose (run): an issue number written as #7 is still looked up (PR #398 review)" "#7 issue author association: OWNER → BODY_MEETING_TRUSTED=yes" "$(dg_run '#7' OWNER)"
+rm -rf -- "$DG_DIR"
 assert_output_grep "idd-diagnose: a body meeting needs BODY_MEETING_TRUSTED=yes" '只有下方採信判斷印出 `BODY_MEETING_TRUSTED=yes` 才採用' "$ID_"
 assert_output_grep "idd-diagnose: inference never yields meeting"               '推斷永遠不得產生 `meeting`' "$ID_"
 refute_output_grep "idd-diagnose: no bare 'default non-meeting' that inference could override" '依內容推斷，**預設非 meeting**' "$ID_"
 assert_output_grep "idd-diagnose: the ### Type line never starts with a rejected declaration (r6 #19)" '**`### Type` 那一行只寫採用的值**' "$ID_"
 assert_output_grep "idd-diagnose: two or more IDD type labels count as none (r6 #21)" '**兩個以上**（例如維護者在既有的 `bug` 上又加了 `meeting`）視同沒有 type label' "$ID_"
-assert_output_grep "idd-diagnose: a failed lookup gets its own sentence (r6 #4)" '本文宣告 meeting，但查不到 issue 作者的 association' "$ID_"
+refute_output_grep "idd-diagnose: a failed lookup no longer goes on with a sentence in the Diagnosis (#397)" '本文宣告 meeting，但查不到 issue 作者的 association' "$ID_"
+
+# ── #336: the producer writes "nothing blocks" one way; the reader keeps its rule ────────
+# spectra-scenario: actionability-gate / The producer writes an empty blocking section / what idd-update may write
+bw() { idd_blocking_written "$(printf '%s\n' '## Current Status' '' '### Blocking' "$@" '' '### Commits' '- (none)')" 2>/dev/null; echo "$?"; }
+assert_eq "#336: '- (none)' alone is the one way to say that nothing blocks" "0" "$(bw '- (none)')"
+assert_eq "#336: … with the explanation on the next line"  "0" "$(bw '- (none)' '  PR merged, waiting for nobody')"
+assert_eq "#336: a blocker is written as it is"            "0" "$(bw '- waits for #12')"
+assert_eq "#336: … several, too"                           "0" "$(bw '- waits for #12' '- which of the two names? (maintainer)')"
+for w_ in '- (none — closed)' '- (none) — diagnosed, awaiting pickup' '- none' '（無）' '- 無' '-' '* (none)' '- **(none)**'; do
+  assert_eq "#336: '$w_' reads as no blocker and is not the way to write it" "1" "$(bw "$w_")"
+done
+assert_eq "#336: a second bullet that says none again is refused" "1" "$(bw '- (none)' '- (none — closed)')"
+assert_eq "#336: a list item the reader would not judge is refused below '- (none)'" "1" "$(bw '- (none)' '1. waits for #12')"
+assert_eq "#336: an empty section is refused"              "1" "$(bw '')"
+assert_eq "#336: a status block without the section is refused" "1" "$(idd_blocking_written $'## Current Status\n\n**Phase**: diagnosed\n' 2>/dev/null; echo $?)"
+assert_grep "#336: the refusal names the line and the way to write it" "write exactly '- (none)'" "$(idd_blocking_written $'### Blocking\n- (none — closed)\n' 2>&1)"
+refute_grep "#336: … with control characters removed" $'\033' "$(idd_blocking_written $'### Blocking\n- (none — \033[31mclosed)\n' 2>&1)"
+# The reader did not get stricter: the frozen corpus above pins its 55 verdicts; this is the shape the decision is about.
+assert_eq "#336: the reader still reads an annotated placeholder that is already there as empty" "" "$(idd_blocking_section $'### Blocking\n- (none — closed)\n')"
+assert_eq "#336: … and the written form with its explanation" "" "$(idd_blocking_section $'### Blocking\n- (none)\n  PR merged, waiting for nobody\n')"
+assert_output_grep "reference: ... and says what the unchanged reader still reads as empty (#336)" 'a value such as `- (none — …)` therefore still reads as empty' "$REF"
+refute_output_grep "reference: ... and claims no direction that the reader does not have (#336)" 'On doubt the direction is to withhold.' "$REF"
+assert_output_grep "reference: the decision on ### Blocking is recorded (#336)" 'The producer contract (#336' "$REF"
+assert_output_grep "reference: … with the rejected alternative" 'Rejected: model judgement' "$REF"
+refute_output_grep "reference: the question is no longer open" 'Whether this field should be regex-read at all' "$REF"
 
 # ── #445: a verify round that failed does not hold the next fix round ────────
 # spec-example: actionability-gate / what idd-update writes after a verify that failed

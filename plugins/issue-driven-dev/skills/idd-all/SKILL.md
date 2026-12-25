@@ -1196,6 +1196,8 @@ idd-all 必須把 `--cwd "$CWD"` 傳給 idd-diagnose,否則 sub-skill 會在 Cla
 Skill(skill="issue-driven-dev:idd-diagnose", args="#$N --cwd $CWD")
 ```
 
+**`idd-diagnose` 停下時整個 run 也停（#397）**：它的最後一行以 `Diagnose stopped:` 開頭時，這一次沒有寫 Diagnosis。Phase 2 abort：不跑下面的 gate，也不讀 issue 上原有的 Diagnosis（gate 讀的是最新一則，舊的一則會讓這次 run 照它分流），照〈Failure Modes〉abort 時的步驟清理，回報 `Stopped:` 帶那一行。batch 與 rest mode 記在這一張，下一張照跑。
+
 **讀回 complexity 並過 actionability gate**:idd-diagnose 結束後抓最新 `## Diagnosis` comment、labels 與 body 的 `### Blocking`,**tier 抽取與可動性判定都不在此處自行寫**,改呼叫 [`references/actionability-gate.md`](../../references/actionability-gate.md) 契約下的共用實作:
 
 ```bash
@@ -2733,6 +2735,7 @@ fi
 | gh auth 沒設定 | Phase 0.3 abort,提示 gh auth login |
 | Issue #N 不存在 / CLOSED | Phase 0 abort |
 | Branch 已存在 | 不問：沒有自己的 commit 就沿用並移到 `origin/<default>`，有沒合併的 commit 就接著做，是已合併 PR 留下的就另開 `-2`（`scripts/take-branch.sh`，#391）。本機與 origin 各有對方沒有的 commit 才 abort |
+| `idd-diagnose` 以 `Diagnose stopped:` 結束（#397） | Phase 2 abort：沒有寫 Diagnosis，不照舊的 Diagnosis 分流；回報那一行，之後重跑 `/idd-all #N` |
 | Diagnosis 缺 `### Complexity` 區段(helper cexit=4) | Phase 2 abort,提示手動跑 idd-diagnose。**非 meeting;meeting 只在完全沒有受信任的 Diagnosis 時才 abort**——有 Diagnosis 的 meeting 走分派表的 meeting 列(#383 verify r2) |
 | Phase 4 type guard:issue 號不是數字、helper 缺失,或最新受信任 Diagnosis 記 meeting(Phase 2 之後 type 被改了)| Phase 4 abort,**不 verify、不 push**(雲端 session 照 Phase 4〈雲端保留 commit〉push branch);本次做過的 commits 原地保留,訊息提醒查 git log,沒有 commit 時去跑 meeting unwind;照下方 abort 職責 `clear_unattended`(#383 verify r5 #11、#12)。**`GITHUB_REPO` 遺失、comment fetch 或 jq 失敗不 abort**:讀不到 type 時照 Phase 2 選的 code 路線進 verify,只印警告(r6 #2、#14)|
 | Phase 5 type guard 失敗(PR 路徑):issue 號不是數字、helper 缺失、`GITHUB_REPO` 遺失、comment fetch 失敗、comment 清單無法用 jq 讀取,或最新受信任 Diagnosis 記 meeting | Phase 5 abort,**不 push、不開 PR**(雲端 session 照 Phase 4〈雲端保留 commit〉push branch、不開 PR);branch 與 commits 保留,照下方 abort 職責 `clear_unattended`。direct-commit / `--in-chain` 不跑這個 guard(#383 verify r2、r5) |
