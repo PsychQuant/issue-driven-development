@@ -207,9 +207,9 @@ asked.
   are fetched, nothing is checked out and no branch is made. A commit that the timeline names (`referenced`) and that is on
   none of them is listed too.
 - **Not seen is not "none".** Each of the five sources (`comments`, `references`, `commits`, `branches`, `changes`) says how
-  many items were read, or `NOT READ` with the reason, a clone of another repository included; then the command exits 3 and Step 2 stops to ask. Step 4 runs
-  `reorganize-downstream.py check` before it posts: each source that was not read needs its line in the comment (`check`
-  prints the missing ones), and in a session nobody attends such a list is never posted from.
+  many items were read, or `NOT READ` with the reason, a clone of another repository included; then the command exits 3 and
+  Step 2 stops to ask. Step 4 runs `reorganize-downstream.py check` before it posts: each source that was not read needs its
+  line in the comment (`check` prints the missing ones), and in a session nobody attends such a list is never posted from.
 - **The Re-baseline comment leaves through `gh-egress.sh`**, after `cloud-post-prep.sh`; `--shown` works as for a comment.
   The corrections go through `/idd-edit` and `/idd-comment`, one question each; when nobody attends they are listed only.
 - **Closing a pull request** that was ruled invalid is left to the person: `gh pr close` is GraphQL.
@@ -278,7 +278,8 @@ Checked on 2026-12-25 (#958): `repos/R/assignees` answers, `repos/R/collaborator
 `gh release view` give 403.
 
 Checked on 2026-12-25 (#959): the timeline of 50 issues of one repository against the text of all its issues, pull requests
-and comments; no reference was missing, those edited in later included. `gh api -X GET search/issues` answers, `gh search
+and comments; no reference was missing, those edited in later included. The list itself in such a session, from a new clone of
+depth 1, for three issues: every source was read, the branch of a cluster and commits of deleted branches among them. `gh api -X GET search/issues` answers, `gh search
 issues` gives 403.
 
 Checked on 2026-12-25 (#960): the bash blocks of `idd-config` in such a session, against an attached repository, one that is
