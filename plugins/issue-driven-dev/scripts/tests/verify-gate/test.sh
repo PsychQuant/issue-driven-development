@@ -312,6 +312,13 @@ only "only that seat" True "5 / 6" "$Q" "$(gaps "Process Gaps" "$(list "$GAP")")
 assert_eq "… the report is degraded all the same" True "$(printf '%s' "$LAST_OUT" | json_field process_gaps)"
 only "… with the time of the reset" True "5 / 6" "$Q" "$(gaps "Process Gaps (if any)" "$(list "$GAP; it resets at 2026-12-26 09:00+0800")")"
 only "… without one" True "5 / 6" "$Q" "$(gaps "Process Gaps" "$(list "$GAP; the answer gives no reset time")")"
+# GitHub's other form of a heading: the `<h3>` in a div with its anchor
+box() { printf '<div class="markdown-heading" dir="auto"><h3 class="heading-element" dir="auto">%s</h3><a id="user-content-x" class="anchor" href="#x"><svg><path d="M7"></path></svg></a></div>\n' "$1"; }
+only "a heading in the div GitHub puts around one" True "5 / 6" "$Q" "$(box "Process Gaps")$(list "$GAP")$(box "Rounds so far")<p>x</p>"
+only "… with a second item" False "5 / 6" "$Q" "$(box "Process Gaps")$(list "$GAP" "logic: Agent failed")"
+only "a div that holds more than its heading is no heading: above it" False "5 / 6" "$Q" "$(gaps "Process Gaps" "$(list "$GAP")")<div>logic: no answer<h3>More</h3></div>"
+only "… below it" False "5 / 6" "$Q" "$(gaps "Process Gaps" "$(list "$GAP")")<div><h3>More</h3><p>logic: no answer</p></div>"
+only "… the section itself" False "5 / 6" "$Q" "<div><h3>Process Gaps</h3><p>logic: no answer</p></div>$(list "$GAP")"
 only "a full round" False "6 / 6" "$C completed; severity 0 / 0 covered" ""
 only "no section" False "5 / 6" "$Q" ""
 only "a second item" False "5 / 6" "$Q" "$(gaps "Process Gaps" "$(list "$GAP" "logic: Agent failed")")"
