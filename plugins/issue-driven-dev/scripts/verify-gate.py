@@ -8,7 +8,8 @@ and prints one JSON line:
      "verdict": "PASS" | "FAIL" | null,
      "blocking": int | null, "in_scope": int | null, "follow_up": int | null,
      "rejected": int | null, "needs_decision": int | null,
-     "needs_decision_rows": [{"row": str, "finding": str}] | null, "low_in_scope": int | null, "high_in_scope": int | null,
+     "needs_decision_rows": [{"row": str, "finding": str}] | null,
+     "in_scope_rows": [{"row": str, "severity": str, "finding": str}] | null, "low_in_scope": int | null, "high_in_scope": int | null,
      "high_follow_up": int | null, "process_gaps": bool | null,
      "loop": str | null,      (why the rounds go round in circles: the `Convergence:` line, #782)
      "cross_model": "completed" | "not completed" | "not run" | null,
@@ -133,6 +134,7 @@ def emit(status, reason, verdict=None, counts=None, extra=None):
         "rejected": counts.get("rejected"),
         "needs_decision": counts.get("needs_decision"),
         "needs_decision_rows": (extra or {}).get("needs_decision_rows"),
+        "in_scope_rows": (extra or {}).get("in_scope_rows"),
         "low_in_scope": (extra or {}).get("low_in_scope"),
         "high_in_scope": (extra or {}).get("high_in_scope"),
         "high_follow_up": (extra or {}).get("high_follow_up"),
@@ -383,7 +385,9 @@ def judge(html, expect_sha=None, expect_base=None):
              "high_in_scope": high_in_scope, "cross_model": cross_model, "severity_checked": severity_checked,
              "coverage_complete": coverage_complete, "reviewers_complete": reviewers_complete,
              "max_severity": max_severity([sev for _, sev, _, _ in values]),
-             "needs_decision_rows": [{"row": row, "finding": text[:200]} for value, _, row, text in values if value == "Needs decision"]}
+             "needs_decision_rows": [{"row": row, "finding": text[:200]} for value, _, row, text in values if value == "Needs decision"],
+             # the rows /idd-all-chain names when it goes on past them (#891)
+             "in_scope_rows": [{"row": row, "severity": sev, "finding": text[:200]} for value, sev, row, text in values if value == "In-scope fix"]}
 
     pairs = [("needs decision" if k.lower().startswith("need") else k.lower(), int(v)) for v, k in COUNT_RE.findall(verdict_text)]
     stated = dict(pairs)

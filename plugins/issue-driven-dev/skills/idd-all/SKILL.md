@@ -2101,7 +2101,7 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/keep-commits.sh" --cwd "$CWD" --issue "$N" -
 - 把它們**合成一張** follow-up issue（`Skill(skill="issue-driven-dev:idd-issue", …)`，標題寫明來自哪張 issue 的 verify，正文逐列引用報告），不是一列一張。issue 號記下來，Phase 6 的回報要列。
 - 接著照常進 Phase 4.5、Phase 5 與 Phase 5c。
 
-> **與 `idd-verify` Step 5a 的差異（#392）**：手動流程裡 In-scope fix 修完**不必**重跑 verify。idd-all 的自動 merge 路徑**要**重跑：自動修的程式碼若沒被 verify 看過就自動進預設 branch，等於沒有人審過。手動流程不變。
+> **與 `idd-verify` Step 5a 的差異（#392）**：手動流程裡，In-scope fix 只有 LOW、INFO 或 P3 時，修完**不必**重跑 verify；有一列高於 LOW 時那一輪的判定是 FAIL，修完要再跑一輪（#891）。idd-all 的自動 merge 路徑裡，修過就**要**重跑：自動修的程式碼若沒被 verify 看過就自動進預設 branch，等於沒有人審過。
 
 **Follow-up findings**(設計決策 #4:auto-create issues):
 

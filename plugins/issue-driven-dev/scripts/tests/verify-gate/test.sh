@@ -113,6 +113,7 @@ run_gate "a second verdict after a line break inside emphasis (r7 #30)" br-in-em
 run_gate "FAIL with a Needs decision row and no Blocking row" needs-decision.md not_clean 1 0 0 1
 assert_eq "Needs decision: counted" 1 "$(printf '%s' "$LAST_OUT" | json_field needs_decision)"
 assert_eq "Needs decision: the row is named" "[{'row': '2', 'finding': 'the fix widens what the Decision accepts'}]" "$(printf '%s' "$LAST_OUT" | json_field needs_decision_rows)"
+assert_eq "… and it is no In-scope fix row" "[]" "$(printf '%s' "$LAST_OUT" | json_field in_scope_rows)"
 run_gate "PASS with a Needs decision row" needs-decision-pass.md unparseable 2
 reason_has "PASS with Needs decision: reason" "Needs decision"
 run_gate "a Needs decision row the verdict line does not state" needs-decision-unstated.md unparseable 2
