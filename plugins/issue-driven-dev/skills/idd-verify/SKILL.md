@@ -211,15 +211,16 @@ PAI_CODEX_CALL="${PAI_DIR}/bin/codex-call"   # 取代舊 vendored copy（diverge
 # 治理歸 codex-pro（EXTERNAL-CONSUMER CONTRACT：references/profile-contract.md + defaults.json）——
 # IDD pin 契約不 pin 值：樹內零 model 字面，換代只動 codex-pro 一處。
 # CODEX_ENABLED=false（雲端，#416）時跳過以下到「# （Tier 2 manual fan-out 消費」為止的治理解析，含 fail-fast abort；
-# CODEX_MODEL／CODEX_EFFORT／CODEX_MAX_TIME 留空。
+# CODEX_MODEL／CODEX_EFFORT／CODEX_MAX_TIME／CODEX_DESC 留空。
 # 三個值由程式解析（#971；scripts/lib/codexprofile.py，每一次探測用的也是它，不要自己另外解析）：codex-pro ≥ 0.7.0 的
-# defaults.json 起底 → ~/.codex-pro/profile.yaml → 專案的 .codex-pro/profile.yaml，per-field 高層蓋低層。
+# defaults.json 起底 → ~/.codex-pro/profile.yaml → 專案的 .codex-pro/profile.yaml，per-field 高層蓋低層。專案那一份只看
+# --cwd 那個目錄本身，而且可能來自正在審的 commit：每個值來自哪一層它寫在 stderr，把那一行照印給使用者；.seat 寫進 Engine 行。
 CODEX_PROFILE=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" codex-profile --cwd "${CWD:-$PWD}")
 若它的結束碼不是 0:
     abort（fail-fast，無 soft fallback —— 靜默跑錯 model 比失敗糟，#205 判準），把它在 stderr 寫的原因印出來；缺的是 codex-pro 時
     它也印安裝指令：claude plugin install codex-pro@codex-pro
 CODEX_MODEL=$(printf '%s' "$CODEX_PROFILE" | jq -r '.model'); CODEX_EFFORT=$(printf '%s' "$CODEX_PROFILE" | jq -r '.effort')
-CODEX_MAX_TIME=$(printf '%s' "$CODEX_PROFILE" | jq -r '.max_time')
+CODEX_MAX_TIME=$(printf '%s' "$CODEX_PROFILE" | jq -r '.max_time'); CODEX_DESC=$(printf '%s' "$CODEX_PROFILE" | jq -r '.seat')
 # （Tier 2 manual fan-out 消費 $PAI_CODEX_CALL 與治理三值；pai 連 cache 都缺席時 codex leg 無 executable →
 #   沿用 fail-closed INFO finding「cross-model pass incomplete」，不 abort 整個 verify）
 
@@ -731,7 +732,7 @@ PAI_ENGINE="${PAI_DIR}/workflows/ensemble-workflow.js"
                               agentModel: $AGENT_MODEL})   # = Step 2 前解析的 IDD_AGENT_MODEL 值（#205）；pai 端顯式非法值派發前 throw
     用 Write 把回傳的 findings array 原樣寫進 $VERIFY_DIR/findings.json（#537：貼報告前的檢查拿它核對嚴重度）；再
     python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" engine-remove --path "$PAI_ENGINE_COPY"   # 引擎失敗也要做
-    BACKEND_DESC="pai-ensemble ${PAI_VER} (canonical #207) — 4 IDD lenses + DA + Codex (gpt-5.x)"
+    BACKEND_DESC="pai-ensemble ${PAI_VER} (canonical #207) — 4 IDD lenses + DA + Codex (${CODEX_DESC})"
     印一行 notice: "→ verify backend: pai-ensemble $PAI_VER (canonical, #207)"
 
 # Tier 2 — manual fan-out（pai 缺席 / 過舊 / workflow primitive 不可用 / Workflow 拒絕載入引擎的複本）
@@ -741,7 +742,7 @@ PAI_ENGINE="${PAI_DIR}/workflows/ensemble-workflow.js"
       "  Install (one step): claude plugin install parallel-ai-agents@psychquant-claude-plugins"
       "  Falling back to manual fan-out（品質等價：同 4 lens + DA + Codex，較慢）"
     findings = Step 2 manual fan-out
-    BACKEND_DESC="manual fan-out (4 lens Agents + sequenced DA, model: ${AGENT_MODEL}) + Codex (gpt-5.x, run_in_background)"
+    BACKEND_DESC="manual fan-out (4 lens Agents + sequenced DA, model: ${AGENT_MODEL}) + Codex (${CODEX_DESC}, run_in_background)"
     印一行 notice: "→ verify backend: manual fan-out"
 
 # 雲端（#416）：Engine 行不寫 Codex，改寫它沒有跑
@@ -752,7 +753,7 @@ PAI_ENGINE="${PAI_DIR}/workflows/ensemble-workflow.js"
 
 三條路產出**相同 findings contract**（見 `references/idd-verify-findings-schema.json`：severity / file / title / body / lens；merge 取最高），所以 Step 3 merge 之後（posting / triage / verify-fix）**backend-agnostic**。
 
-**Codex（D3）**：包進 workflow 當 Bash agent，透過 **pai 的 `codex-call` HTTP wrapper**（#264 依賴化：`$PAI_CODEX_CALL`，由 args thread 絕對路徑進來；pai canonical 契約欄位 = `codexCallPath`，model/effort 由 `codexModel`/`codexEffort` args 傳入 codex-pro 治理值）—— 直打 chatgpt codex backend，**非** `codex exec` subprocess，故無 stdin/stdout pipe 互鎖 hang；`--max-time 600` 是硬 HTTP timeout（codex CLI 不一定守）。runtime 依賴從 `codex` CLI 換成 `swift` 在 PATH。codex-call 失敗（swift 缺 / HTTP 5xx / auth refresh / timeout）→ 回 fail-closed INFO finding「cross-model pass incomplete」不靜默丟（對應 spec「bounded lifetime」requirement）；**刻意不 fallback `codex exec`**（會重引 hang 路徑）。
+**Codex（D3）**：包進 workflow 當 Bash agent，透過 **pai 的 `codex-call` HTTP wrapper**（#264 依賴化：`$PAI_CODEX_CALL`，由 args thread 絕對路徑進來；pai canonical 契約欄位 = `codexCallPath`，model/effort 由 `codexModel`/`codexEffort` args 傳入 codex-pro 治理值）—— 直打 chatgpt codex backend，**非** `codex exec` subprocess，故無 stdin/stdout pipe 互鎖 hang；`--max-time` 是硬 HTTP timeout（codex CLI 不一定守；`codex-profile` 不收超過 3600 秒的值，#971）。runtime 依賴從 `codex` CLI 換成 `swift` 在 PATH。codex-call 失敗（swift 缺 / HTTP 5xx / auth refresh / timeout）→ 回 fail-closed INFO finding「cross-model pass incomplete」不靜默丟（對應 spec「bounded lifetime」requirement）；**刻意不 fallback `codex exec`**（會重引 hang 路徑）。
 
 **Interaction 軸（D5）**：workflow 跑背景 = 本質 unattended（no mid-run input），對齊 `idd-pr-hitl-modes` 的 interaction 軸——verify core 內零 user input，所有 gates/triage/verify-fix 在 core 前/後（skill 端）。
 
@@ -1403,7 +1404,7 @@ git checkout -q --no-overwrite-ignore "$ORIGINAL_BRANCH"   # Step 0.5 記住的
 ## Verify: #NNN
 
 ### Engine
-${BACKEND_DESC}, model: ${DISPATCH_MODEL}   <!-- 由解析鏈 BACKEND_DESC + 雙路徑抽取的 DISPATCH_MODEL 組成（#207）；canonical 例：pai-ensemble 2.19.0 (canonical #207) — 4 IDD lenses + DA + Codex (gpt-5.x), model: opus；Tier 2 manual 的 DESC 自含 model -->
+${BACKEND_DESC}, model: ${DISPATCH_MODEL}   <!-- 由解析鏈 BACKEND_DESC + 雙路徑抽取的 DISPATCH_MODEL 組成（#207）；canonical 例：pai-ensemble 2.19.0 (canonical #207) — 4 IDD lenses + DA + Codex (`<model>`, effort `<effort>`), model: opus；Codex 的括號照 codex-profile 印的 .seat，專案的檔案設了 model 或 effort 時它會寫明（#971）；Tier 2 manual 的 DESC 自含 model -->
 R / T reviewers completed   <!-- T＝這一輪派出的 reviewer 數（lens、DA、cross-model 都算），R＝交出結果的數；#392 -->
 
 ### Aggregate

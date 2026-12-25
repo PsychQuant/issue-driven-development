@@ -3417,7 +3417,7 @@ init_cannot_end() { # how ../verify-round/probe-end.py lets the signal fail, "le
   out=$(HOME="$S/governed" IDD_PLUGIN_DIRS="" python3 "$HERE/../verify-round/probe-end.py" "$1" "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch idd/7-x --default main --review no --in-chain no --stop none --merged-branch delete --rest-root none --rest-token none --codex-call "$S/probe-call" 2>&1)
   assert_exit "init: the call of the probe cannot be ended ($1) → 0" 0 $?
   [ -z "${2:-}" ] || left=" the call (pid $(cat "$S/probe-call.pid" 2>/dev/null)) could not be ended;"   # #885
-  assert_grep "init: … cannot tell${2:+, with the pid of the call that still runs}" "cross-model probe: cannot tell (no answer in time);$left the seat is dispatched as usual" "$out"
+  assert_grep "init: … cannot tell${2:+, with the pid of the call that still runs}" "cross-model probe: asked with the model base-1 (references/defaults.json of codex-pro 0.9.0): cannot tell (no answer in time);$left the seat is dispatched as usual" "$out"
   assert_eq "init: … the run state is written and does not say that the quota is used up" "False" "$([ ! -f "$STATE" ] || field cross_model_quota < "$STATE")"
   kill $(cat "$S/probe-call.pid" 2>/dev/null) 2>/dev/null; rm -f "$S/probe-call.pid"
 }
@@ -3453,6 +3453,8 @@ init_probe() { # the home, the codex-call, the model it is to be given, cross_mo
 init_probe governed strict-call base-1 True "the quota is used up; the answer gives no reset time"
 init_probe governed own-call base-1 True "the quota is used up; the answer gives no reset time"
 init_probe bare-home strict-call "" False "no model could be resolved (codex-pro is not installed), asked without one: cannot tell (exit 1); the seat is dispatched as usual"
+printf '#!/bin/sh\nprintf base-1 > "$0.model"; echo "error: HTTP 400: no such model" >&2; exit 1\n' > "$S/refuses-call"; chmod +x "$S/refuses-call"
+init_probe governed refuses-call base-1 False "asked with the model base-1 (references/defaults.json of codex-pro 0.9.0): cannot tell (exit 1, HTTP 400); the seat is dispatched as usual"
 init_probe bare-home own-call "" True "no model could be resolved (codex-pro is not installed), asked without one: the quota is used up; the answer gives no reset time"
 mkdir -p "$C/.codex-pro"; echo 'model: project-3' > "$C/.codex-pro/profile.yaml"
 init_probe governed strict-call project-3 True "the quota is used up; the answer gives no reset time"

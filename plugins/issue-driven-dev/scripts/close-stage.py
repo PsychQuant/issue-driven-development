@@ -851,8 +851,8 @@ def write_record(a, cwd, root):
     # #629: the cross-model seat is probed once, before the run does anything. A used-up quota holds for the whole run:
     # the run goes on to the pull request, and no automatic merge follows, also when a later round has the seat again.
     if a.get("--codex-call"):
-        model, why = codexprofile.model_for(cwd)   # #971: the one that verify-round.py probe names
-        code, line = codexprobe.probe(a["--codex-call"], model, codexprobe.SECONDS, why)
+        model, about = codexprofile.model_for(cwd)   # #971: the one that verify-round.py probe names
+        code, line = codexprobe.probe(a["--codex-call"], model, codexprobe.SECONDS, about)
         state["cross_model_quota"] = code == codexprobe.QUOTA
         print(line)
     try:

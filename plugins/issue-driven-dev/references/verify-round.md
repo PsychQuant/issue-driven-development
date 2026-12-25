@@ -46,9 +46,13 @@
 | 11 | 分不清：單純的 429、逾時、5xx、登入失敗、找不到程式 | 照常派出六席，不問。多半是暫時的；真的失敗時 `codex-seat` 會記下來 |
 | 10 | 額度用完：同時有 `HTTP 429` 與 `usage_limit_reached` | 照下表 |
 
-請求指名的 model 是 `--model` 給的那一個。沒有給時由程式解析，`close-stage.py init` 開始時的那一次也一樣，兩處用同一個函式（`scripts/lib/codexprofile.py`，#971）：codex-pro（0.7.0 以上）的 `defaults.json` 起底，再疊 `~/.codex-pro/profile.yaml`，最後是專案的 `.codex-pro/profile.yaml`，逐欄後面的蓋前面的。`codex-profile` 印出 `model`、`effort`、`max_time` 三個值，解析不到時以 2 結束並寫明原因，`idd-verify` 在那裡停下。
+請求指名的 model 是 `--model` 給的那一個。沒有給時由程式解析，`close-stage.py init` 開始時的那一次也一樣，兩處用同一個函式（`scripts/lib/codexprofile.py`，#971）：codex-pro（0.7.0 以上）的 `defaults.json` 起底，再疊 `~/.codex-pro/profile.yaml`，最後是專案的 `.codex-pro/profile.yaml`，逐欄後面的蓋前面的。專案那一層只看 `--cwd` 那個目錄本身，不往上找：從子目錄執行、檔案沒有進 git 的 linked worktree、rest run 另外 clone 的目錄，都看不到它。`codex-profile` 印出 `model`、`effort`、`max_time` 三個值，解析不到時以 2 結束並寫明原因，`idd-verify` 在那裡停下。
 
-探測解析不到 model 時照樣問一次，不帶 `--model`：自己有預設 model 的 `codex-call` 仍答得出額度。那一行先寫 `no model could be resolved (<原因>), asked without one:`，再寫答案；結束碼的意思不變。要求 `--model` 的 `codex-call` 會拒絕，答案是 11，原因就在那一行裡。解析不到的情況：codex-pro 沒有安裝、太舊或讀不出版本；檔案讀不出來、不是一般檔案、超過 64 KB、不是 UTF-8 或 JSON；沒有一層寫 model；最高的那一層寫的不是一個 model 名稱的樣子（例如以 `-` 開頭或含空白）。最後一種不會退回下面那一層。
+專案那一份可能來自正在審的 commit，所以 `codex-profile` 也說每個值來自哪一層：給人看的一行在 stderr，JSON 的 `from` 是同一件事。`seat` 是報告 Engine 行裡 Codex 的說明，寫 model 與 effort；其中有專案的檔案設的，就寫明是哪一個、那個檔案有沒有進 git。`max_time` 超過 3600 秒時拒絕：真正那一席的呼叫只有這一個時限，沒有別的程式會停掉它，一小時是 `defaults.json` 現值 600 秒的六倍。
+
+探測解析不到 model 時照樣問一次，不帶 `--model`：自己有預設 model 的 `codex-call` 仍答得出額度。那一行先寫 `no model could be resolved (<原因>), asked without one:`，再寫答案；結束碼的意思不變。要求 `--model` 的 `codex-call` 會拒絕，答案是 11，原因就在那一行裡。解析得到而答案是 11 時，那一行先寫 `asked with the model <model> (<來自哪一層>):`：Codex 不認得的 model 會被拒絕，額度用完也就看不出來。這些字都放在答案前面，行尾不變。
+
+解析不到的情況：codex-pro 沒有安裝、太舊或讀不出版本；檔案讀不出來、不是一般檔案、超過 64 KB、不是 UTF-8 或 JSON；沒有一層寫 model；最高的那一層寫的不是一個 model 名稱的樣子（例如以 `-` 開頭或含空白）；`profile.yaml` 用了這支程式不讀的寫法。`profile.yaml` 只讀行首的 `名稱: 值`，值可以加引號與註解；空的值、`~`、`null`、`Null`、`NULL` 是沒有設定。大括號的寫法、加引號的名稱、寫到下一行的值、`max-time` 或 `Model` 這類別的拼法、有內容卻沒有一個認得的名稱（例如全部縮排），都拒絕並寫明是哪一行或哪一個檔案。最後這兩種不會退回下面那一層。`defaults.json` 的任何問題都附安裝指令。
 
 額度用完時，等幾分鐘沒有用，而少了這一席的每一輪都不會自動合併。所以在花掉一輪之前先說：
 

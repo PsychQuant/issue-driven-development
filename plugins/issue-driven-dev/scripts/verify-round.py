@@ -18,8 +18,10 @@ The round's files live in one directory. Every value arrives as an argument: a B
   rules --dir D --profile P [--spec-form F] [--cwd C]
                                      rules_<seat>.md: IDD's own review rules, for the prompt of each seat (#798), with what
                                      `verify_forbidden` in the user's own configuration for C says must not be run (#893)
-  codex-profile [--cwd C]            {"model", "effort", "max_time"} for the seat, by the profile contract of codex-pro for
-                                     the project at C (#971); exit 2, with the reason: they cannot be resolved
+  codex-profile [--cwd C]            {"model", "effort", "max_time", "from", "seat"} for the seat, by the profile contract of
+                                     codex-pro for the project at C (#971): the values, the layer each is from, and what the
+                                     Engine line of the report says of them. The values and layers also go to stderr, for a
+                                     person. exit 2, with the reason: they cannot be resolved
   probe --codex-call P [--dir D] [--model M] [--cwd C] [--max-time S]
                                      one short request: can the cross-model seat run? (#629) Without M it names the model
                                      that codex-profile gives for C. exit 0 yes ·
@@ -673,19 +675,22 @@ def cmd_rules(a):
 
 
 def cmd_codex_profile(a):
+    cwd = a.cwd or os.getcwd()
     try:
-        print(json.dumps(codexprofile.resolve(a.cwd or os.getcwd())))
+        values, source = codexprofile.resolve(cwd)
     except codexprofile.NoProfile as exc:
         raise Fail(2, f"codex-pro governance unavailable: {exc}"
                    + (f"\n  Install (one step): {codexprofile.INSTALL}" if exc.install else ""))
+    print("codex-profile: " + ", ".join(f"{f} {values[f]} ({source[f]})" for f in values), file=sys.stderr)
+    print(json.dumps({**values, "from": source, "seat": codexprofile.seat_line(cwd, values, source)}))
 
 
 def cmd_probe(a):
     if a.max_time < 1:
         raise Fail(64, "--max-time takes seconds")
     d = round_dir(a.dir) if a.dir is not None else None
-    model, why = (a.model, "") if a.model else codexprofile.model_for(a.cwd or os.getcwd())
-    code, line = codexprobe.probe(a.codex_call, model, a.max_time, why)
+    model, about = (a.model, "") if a.model else codexprofile.model_for(a.cwd or os.getcwd())
+    code, line = codexprobe.probe(a.codex_call, model, a.max_time, about)
     if d:
         write(os.path.join(d, SEAT_PROBE), json.dumps({"code": code, "line": line}, ensure_ascii=False) + "\n")
     print(line)

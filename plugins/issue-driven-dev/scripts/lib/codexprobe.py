@@ -57,11 +57,20 @@ def scratch():
         shutil.rmtree(d, ignore_errors=True)
 
 
-def probe(program, model, seconds, why=""):
-    """(exit code, line) of one request. `why` there is no model (codexprofile.model_for): the call is made without one, for
-    a codex-call that has a model of its own, and the line says so first, or a refusal would read as an unknown quota (#971)."""
+def probe(program, model, seconds, about=""):
+    """(exit code, line) of one request. `about` is the second value of codexprofile.model_for: the layer the model is from,
+    or why there is none (#971). Without a model the call is made all the same, for a codex-call that has one of its own, and
+    the line says so first, or a refusal would read as an unknown quota. When the answer is "cannot tell" the line names the
+    model: Codex refuses one that it does not know, and that hides a used-up quota. The words go before the answer: what
+    reads the reset time takes the end of the line."""
     code, line = ask(program, model, seconds)
-    return code, line if model else line.replace(": ", f": no model could be resolved ({why or 'none was given'}), asked without one: ", 1)
+    if not model:
+        said = f"no model could be resolved ({about or 'none was given'}), asked without one"
+    elif code == UNKNOWN:
+        said = "asked with the model " + "".join(c if c.isprintable() else "?" for c in model) + (f" ({about})" if about else "")
+    else:
+        return code, line
+    return code, line.replace(": ", f": {said}: ", 1)
 
 
 def ask(program, model, seconds):
