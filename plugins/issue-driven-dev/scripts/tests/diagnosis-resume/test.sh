@@ -287,7 +287,7 @@ echo "diagnosis-resume: the text around it"
 P2="$(sed -n '/^### Phase 2: Diagnose/,/^#### meeting 分派前/p' "$ALL")"
 line_of() { printf '%s\n' "$P2" | grep -nF -- "$1" | head -1 | cut -d: -f1; }
 assert_true "the check stands before the gate, and the gate before the guard of a run without a branch" \
-  '[ "$(line_of ">>> diagnosis-resume")" -lt "$(line_of "idd_actionability_verdict --complexity-exit")" ] && [ "$(line_of "idd_actionability_verdict --complexity-exit")" -lt "$(line_of ">>> no-branch-guard")" ]'
+  '[ "$(line_of ">>> diagnosis-resume")" -lt "$(line_of "scripts/actionability-gate.sh\" --repo")" ] && [ "$(line_of "scripts/actionability-gate.sh\" --repo")" -lt "$(line_of ">>> no-branch-guard")" ]'
 assert_grep "no exit line is no go" '或輸出裡沒有 `diagnosis-resume exited 0` 這一行' "$P2"
 assert_grep "Phase 3 takes up the findings of the Verify" 'Phase 3 先修那些列' "$P2"
 assert_grep "the score of the premise can be old" '沿用舊的 Diagnosis 時（#350）可以是很久以前的' "$P2"
