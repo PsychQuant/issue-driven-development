@@ -4,8 +4,8 @@
 
 The plugin depends on plugins of other marketplaces, and `plugins/issue-driven-dev/.claude-plugin/plugin.json` names the marketplace of each. An install command in the text of the plugin (the root README, and the README, skills, references and scripts of `plugins/issue-driven-dev`) SHALL agree with that file:
 
-- A command that installs one of the dependencies, `claude plugin install <name>@<marketplace>`, SHALL name the marketplace that plugin.json declares for it.
-- A code block that installs `issue-driven-dev` itself SHALL first add the marketplace of every dependency, because Claude Code does not load the plugin while one of them is missing.
+- A command that installs one of the dependencies, `claude plugin install <name>@<marketplace>`, SHALL name the marketplace that plugin.json declares for it. Unless that is `claude-plugins-official`, which Claude Code adds by itself, the same line SHALL add the marketplace first.
+- A code block that installs `issue-driven-dev` itself SHALL first add its own marketplace and that of every dependency, because Claude Code does not load the plugin while one of them is missing.
 
 The changelog is a record and is not read for this.
 

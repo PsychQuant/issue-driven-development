@@ -70,10 +70,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   executable into a folder of its own, where a Python of python-build-standalone or uv does not find its library, and
   five checks failed for that reason alone. It links the executable now.
 - **The install commands in skills and references work (#967).** When `parallel-ai-agents` was missing, `/idd-verify`
-  printed an install command with a marketplace that does not have it. It adds the right marketplace now, and
-  `references/claude-code-tools.md` lists all four. A test compares every install command in the text with `plugin.json`.
-  The cloud reference says that `/idd-all` stops for a missing Spectra at the start, not after the diagnosis. Change
-  `idd-967-install-commands`.
+  printed an install command with a marketplace that does not have it. That command and the one for `codex-pro` now add
+  the right marketplace first, and `references/claude-code-tools.md` lists all four. A test compares the install commands
+  in the text with `plugin.json`. The cloud reference says that `/idd-all` stops for a missing Spectra at the start, not
+  after the diagnosis. Change `idd-967-install-commands`.
 - **The `spec-change-process` suite passes when `PYTHONUNBUFFERED` is set (#968).** Python then reports a closed reader
   with another exit code, and one assertion failed. Tests only.
 

@@ -217,7 +217,7 @@ CP_DEFAULTS="$(printf '%s' "$CP" | jq -r '.dir')/references/defaults.json"
 若 [ "$(printf '%s' "$CP" | jq -r '.status')" != ok ] 或 [ ! -f "$CP_DEFAULTS" ]:
     abort（fail-fast，無 soft fallback —— 靜默跑錯 model 比失敗糟，#205 判準）:
     "✗ codex-pro governance unavailable（$CP 的 reason；它是 ok 時就是 defaults.json 缺檔）"
-    "  Install (one step): claude plugin install codex-pro@codex-pro"
+    "  Install (one step): claude plugin marketplace add PsychQuant/codex-pro && claude plugin install codex-pro@codex-pro"
 # 解析（per contract §2：defaults.json 起底 → ~/.codex-pro/profile.yaml → ./.codex-pro/profile.yaml，per-field 高層蓋低層）：
 CODEX_MODEL / CODEX_EFFORT / CODEX_MAX_TIME ← python3 讀 $CP_DEFAULTS 起底，再逐層疊 profile.yaml 同名欄位（扁平 YAML regex parse，同 codex-pro 慣例、不依賴 PyYAML）
 # （Tier 2 manual fan-out 消費 $PAI_CODEX_CALL 與治理三值；pai 連 cache 都缺席時 codex leg 無 executable →

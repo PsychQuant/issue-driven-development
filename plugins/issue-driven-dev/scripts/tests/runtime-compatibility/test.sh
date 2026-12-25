@@ -41,12 +41,17 @@ assert_true "… and there are commands to read" "[ '$(printf '%s\n' "$OUT" | se
 printf 'Install: claude plugin install parallel-ai-agents@psychquant-claude-plugins\n' > "$W/hint.md"
 assert_grep "a wrong marketplace is reported" "parallel-ai-agents@psychquant-claude-plugins, plugin.json says parallel-ai-agents" \
   "$(python3 "$HERE/install-commands.py" hints "$MANIFEST" "$W/hint.md")"
+printf 'Install: claude plugin install codex-pro@codex-pro\n' > "$W/hint.md"
+assert_grep "a marketplace that the command does not add is reported" "codex-pro@codex-pro, the command does not add the marketplace" \
+  "$(python3 "$HERE/install-commands.py" hints "$MANIFEST" "$W/hint.md")"
 # spectra-scenario: runtime-compatibility-guidance / a reader runs an install command from the text / the blocks that install the plugin
 OUT="$(python3 "$HERE/install-commands.py" blocks "$MANIFEST" "${TEXTS[@]}")"
 assert_eq "each block adds every marketplace first" "" "$(printf '%s\n' "$OUT" | sed '$d')"
 assert_true "… and there are blocks to read" "[ '$(printf '%s\n' "$OUT" | sed -n '$s/^checked //p')' -ge 4 ]"
-{ echo '```bash'; echo 'claude plugin marketplace add anthropics/claude-plugins-official'; echo 'claude plugin marketplace add PsychQuant/codex-pro'
+{ echo '```bash'; echo 'claude plugin marketplace add anthropics/claude-plugins-official   # Anthropic'
+  echo 'claude plugin marketplace add PsychQuant/codex-pro'; echo '# claude plugin marketplace add PsychQuant/issue-driven-development'
   echo 'claude plugin install issue-driven-dev@issue-driven-development'; echo 'claude plugin marketplace add PsychQuant/parallel-ai-agents'; echo '```'; } > "$W/block.md"
-assert_eq "a marketplace that is missing, or added after the install, is reported" "$W/block.md: the block does not add parallel-ai-agents" \
+assert_eq "a marketplace that is commented out, or added after the install, is reported" \
+  "$W/block.md: the block does not add issue-driven-development"$'\n'"$W/block.md: the block does not add parallel-ai-agents" \
   "$(python3 "$HERE/install-commands.py" blocks "$MANIFEST" "$W/block.md" | sed '$d')"
 print_summary runtime-compatibility
