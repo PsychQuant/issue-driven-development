@@ -7,8 +7,8 @@
 Every value of the record has one source. The two the program cannot know arrive as arguments; the rest it reads:
 
   agent         --agent, given by the session that runs the round. Put in lower case, and a version written as two
-                single digits with a hyphen takes a dot (`claude-opus-5-5` → `claude-opus-5.5`), the form the
-                candidate lists use. Letters, digits, `.` and `-` only, starting with a letter or a digit.
+                single digits with a hyphen takes a dot (`claude-opus-5-5` → `claude-opus-5.5`), the form
+                idd-route groups by version family. Letters, digits, `.` and `-` only, starting with a letter or a digit.
   signals       --signals, words of plugins/idd-route/references/signal-vocabulary.md chosen by the session, comma
                 separated; each is lower-case letters, digits and `_`. Empty: the flag is left out.
   complexity    the `### Complexity` of the latest trusted Diagnosis comment (scripts/lib/diagnosis.py), read by

@@ -772,6 +772,7 @@ python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/target-place.py" sweep --repo '<owner/
 If `idd-route` is installed (`command -v idd-route`), call it for an agent recommendation based on observed track record + the static heuristic fallback. The recommendation is informational — user accepts or overrides during Step 4 routing. **Skip silently if binary missing.**
 
 ```bash
+# >>> route-recommend
 if command -v idd-route &>/dev/null; then
   REPO_PATH=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
   STATS="$REPO_PATH/.claude/.idd/routing-stats.jsonl"
@@ -787,16 +788,20 @@ if command -v idd-route &>/dev/null; then
   # mentioned files, etc.)
   SCOPE_LOC="..."
 
+  # The agents recorded so far, so a new model is a candidate from its first record (#950).
+  CANDIDATES=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/route-candidates.py" "$STATS" "$GLOBAL") || CANDIDATES="codex-xhigh,claude"
+
   RECOMMENDATION=$(idd-route recommend \
     --stats-file "$STATS" \
     --global-stats-file "$GLOBAL" \
     --complexity "$COMPLEXITY" \
     --scope-loc-estimate "$SCOPE_LOC" \
     --signals "$SIGNALS" \
-    --candidates codex-xhigh,claude-opus-4.7,claude-sonnet-4.6,claude-haiku-4.5 \
+    --candidates "$CANDIDATES" \
     2>&1)
   EXIT=$?  # 0=warm data-driven, 3=cold static heuristic, other=error
 fi
+# <<< route-recommend
 ```
 
 If recommendation succeeded, append a section to the diagnosis comment:
@@ -811,10 +816,9 @@ If recommendation succeeded, append a section to the diagnosis comment:
 **Compare**:
 | Agent | N | Avg RT | Avg blocking | Merge% | Score |
 |-------|---|--------|-------------|--------|-------|
-| codex-xhigh | 8 | 1.0 | 0.2 | 87% | 4.35 |
-| claude-opus-4.7 | 4 | 2.5 | 1.5 | 100% | 0.40 |
-| claude-sonnet-4.6 | 0 | — | — | — | insufficient_data |
-| claude-haiku-4.5 | 0 | — | — | — | insufficient_data |
+| codex-xhigh | 8 | 1.0 | 0.2 | 87% | 0.73 |
+| claude-<model A> | 5 | 2.5 | 1.5 | 100% | 0.16 |
+| claude-<model B> | 1 | — | — | — | insufficient_data |
 ```
 
 Full integration contract: [`references/agent-routing.md`](../../references/agent-routing.md).

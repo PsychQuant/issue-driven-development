@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **The candidates of `/idd-route:recommend` are the recorded agents (PsychQuant/issue-driven-development#950).** The default was a list of 4.x models, so records of newer ones, and of `claude-fable-*`, matched no candidate. The skill now asks `scripts/route-candidates.py` of the `issue-driven-dev` plugin; without that plugin, pass `--candidates`. The README, `CLAUDE.md` and the descriptions name no model list any more.
+- `/idd-route:backfill` says that the pinned binary writes `claude-opus-4.7` for every branch that is not a codex one, whichever model did the work.
+
 ## [0.2.0] - 2026-05-02
 
 ### Changed
