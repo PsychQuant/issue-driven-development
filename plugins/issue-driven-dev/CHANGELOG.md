@@ -81,7 +81,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `PROMPT NOT READ`, which is no report. `context` refuses issue numbers without the issue the round was made for. `history`
   records the commits in `history.json`, a review of files says `--no-range`, and the built-in profiles `prose` and
   `academic` work the same way; a profile of the configuration says how many lenses it has (`--lenses`). The workflow engine
-  and the cross-model prompt are as before. Change `idd-887-lens-prompt`.
+  and the cross-model prompt are as before. A changed file that is not UTF-8 does not stop the round, and a review without an
+  issue gets its reviewers. The check that the reviewed head did not move meanwhile stops when it was not told what was
+  reviewed; it compared the checkout with itself. Changes `idd-887-lens-prompt`, `idd-887-integration-findings-d`.
 - **`/idd-all` says when a merge of the default branch put the issue's changelog entry below a released version (#897).**
   When a new version is released while a branch is open, git merges the entry of the branch into the section of that
   version, without a conflict. After such a merge `catch-up.sh` prints one more line, `→ Changelog: <path> line <n> is
