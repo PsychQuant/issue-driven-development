@@ -109,8 +109,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   several times (only the last one counted before), and it reaches the rows of a second scan. Unattended runs, also those
   with `--cwd` on another clone, and issues in a repository you cannot write to, are as before. The refusal now gives a row
   the number that `--status` takes, counted over the whole issue body. An agent that runs `/idd-diagnose` for somebody else has to set the
-  unattended signal; otherwise nobody answers and it stops (`references/unattended-contract.md`). Change
-  `idd-422-ask-unanswered-rows`.
+  unattended signal; otherwise nobody answers and it stops (`references/unattended-contract.md`). Every stop of
+  `/idd-diagnose` without a Diagnosis now ends with a line `Diagnose stopped: …`, on which `/idd-all` ends its run of the
+  issue and does not go on from an older Diagnosis. Changes `idd-422-ask-unanswered-rows` and
+  `idd-422-integration-findings-f`.
 - **Attachments can stay on your machine instead of being uploaded (#420).** With `"attachments_mode": "local"` in the
   configuration, or `--no-upload` for one `/idd-issue` or `/idd-comment`, the files are copied to
   `.claude/.idd/attachments/issue-<N>/`, git ignores them (two lines in `.gitignore` when they are needed, and always in
