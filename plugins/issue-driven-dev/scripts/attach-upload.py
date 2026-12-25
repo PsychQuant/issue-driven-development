@@ -19,7 +19,7 @@ The script decides before it calls gh. Only these four outcomes, no fifth is inf
 
   nothing to do   no --file was given. gh is not called. Exit 0.
   uploaded        every file is uploaded to the release NAME (default `attachments`) of the repository; the
-                  release is created when it is missing (but see 5. below). A name that an asset already has is changed, never
+                  release is created when it is missing (but see 6. below). A name that an asset already has is changed, never
                   overwritten; when the assets cannot be listed, nothing more is uploaded (exit 1). stdout, one line a file:  uploaded<TAB>asset name<TAB>URL
                   The URL names the host gh uploaded to: HOST of --repo, else GH_HOST, else github.com (#831).
   not uploaded    nothing is created or uploaded. The files are listed (asset name, bytes, SHA-256; never a local
@@ -43,18 +43,20 @@ of attachments_mode (MODE_WORDS), the key anywhere but at the top or in an entry
 effect has no attachments_mode at the top and it is the top that counts, one in a file of the same folder that ranks
 below it, or in a legacy .md on the way there.
 
-Files are neither uploaded nor kept here in exactly these five cases, looked at in this order:
+Files are neither uploaded nor kept here in exactly these six cases, looked at in this order:
   1. no write access   LEVEL is anything but `warn` or `light` (so `enforce`, an empty value and an unknown
                        value all count). Checked first; the repository is not asked.
   2. another repository  no upload is wanted, and DIR is not of OWNER/REPO (`find-idd-config.sh repo` names another one,
                        or none). The folder has only the number of the issue in its name: the files would stand under
                        an issue of the other repository.
-  3. whose setting?    an upload is wanted under --public-policy skip, DIR is no clone of OWNER/REPO, and the
+  3. cloud session     an upload is wanted in a Claude Code cloud session (#958): gh reads a release through GraphQL
+                       there, which is blocked, and its 403 is not "no such release". No flag allows it.
+  4. whose setting?    an upload is wanted under --public-policy skip, DIR is no clone of OWNER/REPO, and the
                        configuration in effect in DIR does not name OWNER/REPO (as github_repo or tracking_upstream,
                        wherever in the file). Its own clone may say `local`, so it is not known.
-  4. public repository --public-policy skip was given and the repository is not known to be private (it is
+  5. public repository --public-policy skip was given and the repository is not known to be private (it is
                        public, or it could not be read). Read over REST (`gh-rest.sh repo-view`).
-  5. no release        the release is not there, and the repository does not belong to the account that runs this
+  6. no release        the release is not there, and the repository does not belong to the account that runs this
                        (the OWNER part is not the login of `gh api user`, letter case aside, or the login could not
                        be read). Creating a release notifies the watchers of somebody's repository. Allowed with
                        --create-release yes. A release that is there is used, whoever owns the repository.
@@ -64,7 +66,7 @@ Files are neither uploaded nor kept here in exactly these five cases, looked at 
   nothing        no --file was given; gh is not called
   upload         every file would be uploaded
   local          every file would be kept here
-  not-uploaded   REASONS is no-write-access or other-repo: there is nothing a person could allow
+  not-uploaded   REASONS is no-write-access, other-repo or cloud-session: there is nothing a person could allow
   ask            REASONS (separated by commas) are what a person can allow; while nobody does, nothing is uploaded.
                    mode-unknown  allowed with --public-policy upload
                    public-repo   allowed with --public-policy upload
@@ -87,15 +89,19 @@ import tempfile
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, os.path.join(HERE, "lib"))
+import cloudsession  # noqa: E402
 import gh_rest  # noqa: E402
 import local_attachments as local  # noqa: E402
 
 MARK_OPEN = "<!-- idd:attachments-not-uploaded -->"
 MARK_CLOSE = "<!-- /idd:attachments-not-uploaded -->"
-REASONS = {   # closed: the five cases of the docstring
+REASONS = {   # closed: the six cases of the docstring
     "no-write-access": "沒有這個 repo 的寫入權，未上傳（no write access to this repository: the files were not uploaded）。",
     "other-repo": "設定不上傳，而執行時的資料夾不屬於這個 repo，檔案沒有上傳，也沒有複製到資料夾"
                   "（not uploaded by configuration or by request, and not kept: the working tree is of another repository）。",
+    "cloud-session": "在 Claude Code 雲端 session 裡不上傳附件，檔案沒有留在這張 issue 上；要留下來，請在本機附上"
+                     "（the files were not uploaded: this was done in a cloud session, which uploads no attachment. "
+                     "Attach them from a local session to keep them）。",
     "mode-unknown": "執行時的資料夾不是這個 repo 的 clone，那裡的設定也沒有提到這個 repo，所以不知道這個 repo 的附件可不可以上傳，"
                     "檔案未上傳（the files were not uploaded: it is not known whether this repository keeps its attachments "
                     "off GitHub, because they were attached from a folder that is no clone of it and does not name it）。",
@@ -409,6 +415,8 @@ def blockers(opts):
         return ["no-write-access"]
     if opts["no upload"]:
         return [] if of_repo(opts) else ["other-repo"]
+    if cloudsession.is_cloud():
+        return ["cloud-session"]
     if opts["--public-policy"] == "skip" and not setting_counts(opts):
         why.append("mode-unknown")
     if (not why or opts.get("--check")) and opts["--public-policy"] == "skip" and not is_private(repo):
@@ -496,7 +504,7 @@ def main(argv):
         return 2
     if opts.get("--check"):
         word = ("nothing" if not files else "local" if not why and opts["no upload"] else "upload" if not why
-                else "not-uploaded" if why[0] in ("no-write-access", "other-repo") else "ask")
+                else "not-uploaded" if why[0] in ("no-write-access", "other-repo", "cloud-session") else "ask")
         print(f"plan\t{word}\t{','.join(why)}")
         return 0
     if not files:
@@ -532,6 +540,7 @@ def main(argv):
         return 1
     why = {"no-write-access": "no write access to the repository (scrub level is not warn or light)",
            "other-repo": "no upload is wanted, and the working directory is not of that repository",
+           "cloud-session": "a cloud session uploads no attachment, and the files are in this container only",
            "mode-unknown": "the working directory is no clone of that repository and its configuration does not name it, so "
                            "it is not known whether the files may be uploaded, and --public-policy is skip",
            "public-repo": "the repository is public or could not be read, and --public-policy is skip",

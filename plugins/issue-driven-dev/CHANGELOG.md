@@ -35,6 +35,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is posted. History that cannot be read is reported as not checked, not as "no commit". The distribution sync is left
   for a local session, with its commands in the closing summary. Step 4 now fails when the issue did not close after the
   summary was posted. `/idd-all` in the cloud still ends at verified. Changes `idd-779-idd-close-cloud` and `idd-779-fix1`.
+- **`/idd-comment` and `/idd-edit` run in a Claude Code cloud session (#958, with #961).** They are called the same way
+  and need no preparation: the packages of the comment check are installed when they are missing, and when that fails
+  nothing is posted. The privacy level is read over REST, so an own public repository is `warn` there and no longer
+  `enforce`; what cannot be read still is. An `@` name is checked against the people an issue can be assigned to; that
+  list has no names, so a person gives the login. In a session that shows its texts first (#778), a comment and an edit
+  can now be sent after the person saw the whole text: `idd-edit-helper.py prepare` prints `SHOWN=` and `apply` takes
+  `--shown`; what is refused is refused before anything is archived. `restore` and the recovery by hand ask that hold as
+  well. A correction is made in place, as before, and says ahead of the write that its archive goes away with the
+  container; the text from before is then in GitHub's edit history. Nobody there to answer means that an edit that has to
+  be asked about is not written. Attachments are listed with size and SHA-256 and not uploaded there. The reopen of `/idd-close`
+  goes through `/idd-comment` in the cloud too, so the Current Status is updated. Local sessions behave as before.
+  Change `idd-958-comment-and-edit-in-a-cloud-session`.
 - **A place for the programs of the plugin that move to Swift, and nothing that uses it yet (#896).** `swift/` is one
   package that makes one executable, `idd`; it has only `idd version`. `scripts/idd` starts the version that
   `swift/release.txt` names: from the cache, by a download whose SHA-256 is the recorded one, or by a build on the

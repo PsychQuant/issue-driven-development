@@ -18,6 +18,20 @@ allowed-tools:
 
 解決手動 `gh api PATCH` 的痛點：字串 escape（backtick 常炸）、容易誤覆蓋、沒 audit trail。
 
+> **Cloud session（#416）**：在 Claude Code 雲端 session（`CLAUDE_CODE_REMOTE=true`）裡，GitHub GraphQL 被封鎖；本 skill 的 bash 區塊與 helper 自己處理，照原文執行，**不要**自己改寫。對照與原因見 [`references/claude-code-remote-tools.md`](../../references/claude-code-remote-tools.md)。
+>
+> 不需要另外準備，也不需要換指令（#958）：Step 1 的 `run-start` 會裝好檢查要用的套件，隱私等級改用 REST 讀。雲端只有下表的不同，封閉列舉，不得依性質相似類推：
+>
+> | 步驟 | 雲端 session |
+> |---|---|
+> | Step 1 | 有 `security` hold、讀不到 repo、套件裝不起來：印 `idd-edit stopped: …`，結束碼 1，什麼都沒有改 |
+> | Step 2，`--correct` | 另印 `ARCHIVE=container-only`：這次的歸檔會跟著 container 消失，`restore` 只在它還在時有用，之後要看舊版得到 GitHub 的編輯紀錄。**apply 之前**把這件事告訴使用者。這是說明，不是問題 |
+> | Step 2，其他 mode | `BACKUP=` 那個檔也只在這個 container 裡，回報時說明 |
+> | Step 2，`SHOWN=` | 這個 session 的文字要先給人看，或隱私比對命中（#778）：這個 target 一定要問，`--correct` 也一樣。用 Read 工具讀 PREVIEW，**完整**顯示（不只前 40 行），他同意後 Step 4 帶 `--shown`。`security` hold 與 credential 在 prepare 就是 `REASON=egress` |
+> | 沒有人在場 | 要先問的都不寫：`--append`、`--replace`、`--prepend-note`、`SCRUB=enforce` 或 `FLOOR=272` 的 `--correct`，prepare 回 `REASON=unattended`。問了沒有回答，等於沒有同意：discard |
+> | 別的帳號寫的內容 | 這裡不能換帳號（`gh auth switch`）：請使用者用那個帳號回本機跑 |
+> | 還原（〈Backup 管理〉） | `security` hold 時不寫；要先給人看時帶 `--shown`。這個 container 沒有歸檔時，請使用者到 GitHub 的編輯紀錄看舊版 |
+
 ## 核心原則
 
 > Edit 是破壞性動作。**原 body 必 backup，新 body 必 preview，修改必留 metadata**。
@@ -163,7 +177,7 @@ TaskCreate(name="finish_run", description="Step 5：finish —— 印 outcome re
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-edit-helper.py" run-start --default-repo '<REPO>' -- <ARGS>
 ```
 
-- 結束碼 2、3、5：引數錯誤（沒有 mode、`--correct` 的內文只有目標標題、`#N --last` 而 #N 沒有 comment → 2；R4 → 3；`--body-file` 讀不到或被路徑閘門擋 → 5），stderr 有說明；結束碼 1：讀不到 #N 的 comments。**這就是整次執行的結束碼**，不必再跑後面的步驟。同一個 target 寫兩次只會列一次。
+- 結束碼 2、3、5：引數錯誤（沒有 mode、`--correct` 的內文只有目標標題、`#N --last` 而 #N 沒有 comment → 2；R4 → 3；`--body-file` 讀不到或被路徑閘門擋 → 5），stderr 有說明；結束碼 1：讀不到 #N 的 comments，或雲端 session 還不能貼文（stderr 最後一行是 `idd-edit stopped: …`，#958）。**這就是整次執行的結束碼**，不必再跑後面的步驟。同一個 target 寫兩次只會列一次。
 - `PICK=#N`：使用者寫了 `#N` 但沒有 `--last`。列出 #N 的 comments（`gh api 'repos/<REPO>/issues/N/comments' --paginate --jq '.[] | "\(.id)\t\(.created_at)\t\((.body // "")[0:80] | gsub("[\u2028\u2029\u0085]"; " ") | @json)"'`；body 以 JSON 字串印出，裡面的換行不會偽造出另一列；JSON 不跳脫的 U+2028、U+2029、U+0085 先換成空白），用 AskUserQuestion 選一則，把 `comment:<選中的 id>` 當成一個 TARGET，Step 2 的 `<PICK>` 填 N（helper 會確認那則 comment 屬於 #N；選到的若已是這次的 TARGET，記為已處理）。其他 TARGET 的 `<PICK>` 填空字串。prepare 只接受 Step 1 列出的 TARGET 與 PICK 選出的 comment。先處理所有 TARGET，PICK 放最後：PICK 選到的若是還沒處理的 TARGET，那個 TARGET 之後的 prepare 會回 exit 2（已處理過）。
 - **貼進指令的值先核對形狀**：`<TARGET>` 必須是 `comment:` 或 `issue:` 加上一串數字，`<PICK>` 必須是一串數字或空字串；不是就停下，不要貼。PICK 的 id 是從 GitHub 列表選來的，下面的步驟一律用單引號包 placeholder（#351 verify 第 10 輪：雙引號裡的 `$(...)` 會在 helper 檢查之前就執行）。
 - `SCRUB=` 是這個 repo 的隱私等級（third-party → `enforce`、自己的 public → `warn`、private → `light`，見 [`rules/privacy-scrubbing.md`](../../rules/privacy-scrubbing.md)）。
@@ -177,10 +191,11 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-edit-helper.py" run-start --default-r
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-edit-helper.py" prepare --run '<RUN>' --target '<TARGET>' --pick '<PICK>'
 ```
 
-- `RESULT=refused` 與 `REASON=`：這個 target 不改（R5、author-unknown、fetch-failed、stage-failed、egress、protected、setext、unclosed-block、empty、section-not-found、section-ambiguous、parser-unavailable、archive、check-failed、not-in-pick，stderr 有原因），直接換下一個 TARGET。拒絕已記在 run 裡，`finish` 會列出。例外：帶 `<PICK>` 時讀不到那則 comment 或它的作者（`REASON=fetch-failed`、`author-unknown`）不記錄，那個 PICK 仍可重試（沒重試的話 finish 會列為 `not-picked`）；選到不屬於 #N 的 comment 是 `not-in-pick`，那個 PICK 就此結束。
+- `RESULT=refused` 與 `REASON=`：這個 target 不改（R5、author-unknown、fetch-failed、stage-failed、egress、protected、setext、unclosed-block、empty、section-not-found、section-ambiguous、parser-unavailable、archive、check-failed、not-in-pick，雲端 session 另有 unattended，stderr 有原因），直接換下一個 TARGET。拒絕已記在 run 裡，`finish` 會列出。例外：帶 `<PICK>` 時讀不到那則 comment 或它的作者（`REASON=fetch-failed`、`author-unknown`）不記錄，那個 PICK 仍可重試（沒重試的話 finish 會列為 `not-picked`）；選到不屬於 #N 的 comment 是 `not-in-pick`，那個 PICK 就此結束。
 - `FLOOR=272`：這則 reply（新內文或目前的內文）帶 `type=reply` 與 `points-from=user-pasted` 標記，引用了使用者貼來的第三方原話（#272）。不論這個 repo 的等級，Step 3 都要另問 #272 那一題（`reply_272_gate`）；helper 至少以 `warn` 預檢。prepare 不印 `SCRUB=`：Step 4 的 `<SCRUB>` 照 Step 1 的值，只有那個值是 `light` 時，答完那一題改填 `warn`。
 - `RESULT=merged`（只會出現在 PICK）：選到的 comment 已是這次的 TARGET，由它處理；這個 PICK 跳過 Step 3–4。
 - 成功時印出 `PREVIEW=`（新內文全文）與 `DIFF=`（目前內容 → 新內文的差異）；`--append`／`--replace`／`--prepend-note` 另印 `BACKUP=`（原內文的備份），`--correct` 另印 `WORK=` 與 `STATE=`。
+- `SHOWN=`（只有雲端 session 會印，#778、#958）：使用者要先看過 `PREVIEW` 的全文並同意，Step 4 才帶 `--shown` 與這個值。值只照抄這一行，不要自己算。
 
 `--correct`（`(category: in-place-correction)`）在 prepare 這一步跑完讀原文、作者閘門（只放行你自己寫的）、受管區與引文檢查、組出要寫入的全文、egress 預檢；之後的 apply 會再重抓比對、重組比對預覽、歸檔、寫入、讀回。helper 自己算歸檔路徑；**本 skill 執行的 bash 不寫出歸檔路徑**，否則會被 archive-read-guard hook 擋下。
 
@@ -190,7 +205,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-edit-helper.py" prepare --run '<RUN>'
 
 1. 用 Read 工具讀 `DIFF=` 那一行的路徑並完整顯示：使用者要看得出哪些內容被刪掉或改寫（#351 verify 第 7 輪：只給新全文時看不出來）。
 2. 用 Read 工具讀 `PREVIEW=` 那一行的路徑：`--correct` **完整**顯示（`(assigned after confirmation)` 在 apply 時換成實際的 backup id；helper 的字樣沿用舊名）；其他 mode 至少顯示前 40 行。
-3. **問不問**（#424，見 [`rules/issue-write-back.md`](../../rules/issue-write-back.md)）：`--correct` 不問，除非 `SCRUB=enforce`（沒有寫入權或查不到權限，由 `run-start` 判定）；作者閘門在 prepare 已確定這是你自己寫的內容。`--prepend-note`、`--append`、`--replace` 照舊要問。
+3. **問不問**（#424，見 [`rules/issue-write-back.md`](../../rules/issue-write-back.md)）：`--correct` 不問，除非 `SCRUB=enforce`（沒有寫入權或查不到權限，由 `run-start` 判定）或 prepare 印了 `SHOWN=`（雲端 session，要先給人看全文）；作者閘門在 prepare 已確定這是你自己寫的內容。`--prepend-note`、`--append`、`--replace` 照舊要問。
 4. 隱私自審（`privacy_scrub_gate`）：依 `SCRUB` 等級（prepare 印了 `FLOOR=272` 而 SCRUB 是 `light` 時用 `warn`），對這次**加入的**文字（DIFF 的加入行）做 [`rules/privacy-scrubbing.md`](../../rules/privacy-scrubbing.md) 的語意檢查（本機路徑、未公開的協作者真名、未發表的內容、新加入的第三方逐字內容；密鑰、token、密碼這類 credential 在任何等級都算命中）。目標裡原本就有的內容命中只回報，不擋：那些已經在 GitHub 上。
    - **不問的 `--correct`**：`enforce`、`warn` 命中就停，`light` 只有新加入的第三方逐字內容與 credential 算命中。沒有人確認，`warn` 的「提醒後照做」不成立（#424 verify 第 1 輪）。命中時顯示 redaction diff，AskUserQuestion（送出／遮蔽後再送／不寫）。
    - **要問的 target**：`enforce` 命中，或任何等級的 credential → 顯示 redaction diff，使用者確認前不 apply；`warn` 命中 → 印一行提醒，第 6 點一起問。
@@ -206,6 +221,8 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-edit-helper.py" prepare --run '<RUN>'
 # step: apply — after the preview was reported (and confirmed where Step 3 asks); <STATE> is the STATE= value for --correct, empty ('') otherwise
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-edit-helper.py" apply --run '<RUN>' --target '<TARGET>' --scrub-attested '<SCRUB>' --state '<STATE>'
 ```
+
+prepare 印了 `SHOWN=`、而使用者看過全文並同意時，在這一行最後加上 `--shown '<SHOWN>'`（照抄那個值）。漏了或抄錯 → exit 2，沒有記錄、沒有寫入，補上再跑一次。`--correct` 送出的文字和使用者看過的預覽只差實際的 backup id，由 helper 確認；不是這樣就不寫。
 
 `--scrub-attested` 填 Step 1 印出的 `SCRUB`（那個值是 `light` 而 prepare 印了 `FLOOR=272`：使用者答了 #272 那一題之後改填 `warn`；自審後認為要更嚴，可填更嚴的 `enforce`），表示 Step 3 的隱私自審做過了；比這個 run 的等級寬 → exit 2；這則 reply 帶 #272 標記而填 `light` → exit 2、不記錄，問過 #272 那一題後改填 `warn` 再跑。`<STATE>` 抄錯 → exit 2，重新抄一次即可（預覽還在，沒有記錄任何結果）；重抄後仍不符，表示預覽之後狀態被動過：discard 這個 target、跑 Step 5 的 finish 結束這個 run（它會列為 DECLINED），再從 Step 1 開一個新的 run，只放還沒處理完的 target（同一個 run 不能再 prepare 同一個 target；第一個 run 的 finish 會把還沒 prepare 的 target 記為 `not-prepared`、exit 4）。把兩個 run 的 outcome report 都告訴使用者；呼叫端看的是新 run 的結束碼。印出 `RESULT=`：`edited`（另有 `URL=`）、`refused`（`REASON=`）、`write-failed`（gh 自身錯誤，重讀確認未寫入）、`unverified`（已寫入但讀回不符，請手動檢查）；`--correct` 有歸檔時另印 `BACKUP_ID=`。不要重跑 prepare、也不要自己算 STATE —— 那會讓 apply 比對的不再是使用者看過的預覽。
 
@@ -330,6 +347,9 @@ verify 報告不用 `--correct`，你自己貼的也一樣（#538）：verify ga
 
 ```bash
 # 災難復原刻意走 raw gh api、不經 egress 網 — 還原的是先前已公開發佈的內容
+# 雲端 session 先看 hold 與隱私比對（#778、#958）；本機一律通過。印出一個摘要值就停下：把檔案全文給人看，他同意後把那個值填進 <SHOWN> 再跑；平常填空字串
+. "${CLAUDE_PLUGIN_ROOT}/scripts/lib/cloud-session.sh" || exit 1
+idd_cloud_may_post '<the BACKUP= path from Step 2>' '<SHOWN>' || exit 1
 gh api 'repos/<REPO>/issues/comments/<id>' -X PATCH -F 'body=@<the BACKUP= path from Step 2>'
 ```
 
@@ -345,6 +365,8 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-edit-helper.py" restore --target '<TA
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-edit-helper.py" restore '<BACKUP_ID>' --repo '<REPO>'
 ```
 
+雲端 session（#958）：這個 session 有 hold、或歸檔的內容有本機路徑或電子郵件地址時，`restore` 不寫、以 4 結束。有印 `SHOWN=` 時，請使用者到 GitHub 的編輯紀錄看那一版（helper 不顯示內容），他同意還原那一版之後，同一個指令加上 `--shown '<SHOWN>'` 再跑。沒有印就是不能還原（`security` hold、credential、沒有人在場），照實說。
+
 歸檔檔不經過 Claude 讀取（hook 會擋、檔案權限 0000）。人要看舊版時，在自己的終端機 `chmod u+r` 該檔後用編輯器開，不要透過 Claude；看完 `chmod 000` 改回，否則 `grep -r` 這類不寫出路徑的遞迴讀取會讀到它。
 
 歸檔是被 git ignore 的目錄，也是更正前內容在本機唯一能還原的一份。`git clean` 帶 `-x` 或 `-X` 時，在下面兩種情況會把它刪掉（git 2.55 實測，#407）。只有這兩種，不得類推：
@@ -358,7 +380,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-edit-helper.py" restore '<BACKUP_ID>'
 
 read-guard hook 擋得比這兩種寬：在有歸檔的 repo 裡，Claude 的指令只要有 `git clean`（或 `git-clean`）加上帶 `x` 或 `X` 的短旗標就擋，沒有放行的寫法，試跑（`-n`）也擋：單獨的 `git clean -fx` 在歸檔目錄有被追蹤的檔案時會刪掉歸檔，前後多出來的字也可能替它補上路徑（`… | xargs git clean -fx`）。`git clean -fd` 這類不帶 `x`、`X` 的不擋。工作目錄不在歸檔附近時，同樣的指令若還帶著把它送到別的目錄的字（`cd` 這類換目錄的字、`-C`、`--git-dir`、`--work-tree`、`GIT_DIR=`、`GIT_WORK_TREE=`）也擋，hook 不看目的地有沒有歸檔（#805）：先在另一次呼叫換到那個 repo，不帶這些字再跑。被擋時不要換寫法繞過；真的需要清掉被 ignore 的檔案時請使用者自己在終端機執行，執行後歸檔可能就沒有了。hook 擋不到人在自己終端機執行的 `git clean`，在有歸檔的 clone 裡自己不要跑上面兩種會刪的形式。
 
-歸檔只存在**執行 `--correct` 的那份 clone**（它的主 worktree）。同一個 repo 在別處的 clone 沒有這份歸檔，`restore` 會回報找不到；要還原就回到原本那份 clone 執行。
+歸檔只存在**執行 `--correct` 的那份 clone**（它的主 worktree）；在雲端 session 更正的，跟著那個 container 消失（#958）。同一個 repo 在別處的 clone 沒有這份歸檔，`restore` 會回報找不到；要還原就回到原本那份 clone 執行。
 
 ## Next Step
 

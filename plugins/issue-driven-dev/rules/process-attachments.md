@@ -67,8 +67,8 @@ Telegram 用 `mcp__plugin_che-telegram-mcp_telegram-all__download_message_media`
 
 | Skill | 呼叫方式 | 結果 |
 |-------|----------|------|
-| `idd-issue` Step 4 | `--public-policy skip`，不帶 `--record-file` | 私有 repo：上傳到 attachments release，URL 寫進 issue body。公開 repo（或讀不到是否公開）、或沒有寫入權：不上傳，script 把同一段清單寫進 issue body |
-| `idd-comment` | `--public-policy skip --record-file <暫存檔>` | 私有 repo：上傳到 attachments release，stdout 的 URL 寫進留言。公開 repo（或讀不到是否公開）、或沒有寫入權：不上傳，`--record-file` 裡是一段清單（檔名、大小、SHA-256）與原因（公開 repo 時是「公開 repo，未上傳」），把那一段原樣放進留言 |
+| `idd-issue` Step 4 | `--public-policy skip`，不帶 `--record-file` | 私有 repo：上傳到 attachments release，URL 寫進 issue body。公開 repo（或讀不到是否公開）、沒有寫入權、或在雲端 session：不上傳，script 把同一段清單寫進 issue body |
+| `idd-comment` | `--public-policy skip --record-file <暫存檔>` | 私有 repo：上傳到 attachments release，stdout 的 URL 寫進留言。公開 repo（或讀不到是否公開）、沒有寫入權、或在雲端 session：不上傳，`--record-file` 裡是一段清單（檔名、大小、SHA-256）與原因（公開 repo 時是「公開 repo，未上傳」），把那一段原樣放進留言 |
 | `idd-implement` Step 5b（實作產出的圖表，不是外部來源，上傳規則相同） | `--public-policy skip --record-file <暫存檔>` | 同 `idd-comment`，寫進 Implementation Complete 的 `### Figures`；互動時照下一節問一次 |
 | 每一個 skill，設定 `attachments_mode` 是 `local`，或使用者帶了 `--no-upload` | 同一個呼叫；使用者帶了 `--no-upload` 時 `--no-upload yes` | 不上傳：複製到 `issue-N/`，表格寫進 issue body 或 `--record-file`。照下方〈只存本機的附件〉 |
 | 每一個 skill，使用者在這次對話明說要上傳到公開 repo（先前已經說了，或是回答下一節的問題） | `--public-policy upload` | 有寫入權就上傳 |
@@ -83,6 +83,10 @@ Telegram 用 `mcp__plugin_che-telegram-mcp_telegram-all__download_message_media`
 - **互動時，`idd-issue` 與 `idd-implement`**：先把同一個呼叫加上 `--check` 跑一次（不寫任何東西）。印出 `plan<TAB>ask<TAB>…` 才問，用 AskUserQuestion 把要問的併成一題：哪幾個檔案、哪個 repo、原因（公開之後收不回來；`mode-unknown` 時是不知道那個 repo 有沒有設定不上傳）；選項是「上傳」與「不上傳，只留清單」。一次執行只問一次：一次建立好幾張 issue 時，先對每個目標 repo 跑 `--check`，再合在一起問。答案決定旗標，接著才做那一次真正的呼叫。沒有回答當成不上傳。
 - **互動時，`idd-comment`**：不問。照上表不上傳、留清單，並在回報寫明使用者可以要求上傳。
 - **無人值守**（`scripts/lib/unattended-state.sh` 的 `is_unattended`，或 UNATTENDED MODE 指示）：不問、不上傳、不停下。清單留在 issue，報告寫明哪些檔案沒有上傳。
+
+### 雲端 session：不上傳（#958）
+
+在 Claude Code 雲端 session（`CLAUDE_CODE_REMOTE=true`）裡，原本要上傳的附件一律不上傳：`gh` 讀 release 走 GraphQL，在那裡被擋，而 403 不等於「沒有這個 release」。`scripts/attach-upload.py` 直接列出清單（檔名、大小、SHA-256），原因寫明是雲端 session；`--public-policy upload` 與 `--create-release yes` 也不會讓它上傳，`--check` 印 `plan<TAB>not-uploaded<TAB>cloud-session`，所以不問。回報寫明檔案沒有留在 issue 上，要留請在本機附上。只存本機的附件照下方〈只存本機的附件〉。
 
 ### 別人帳號底下的 repo：不自動建立 release
 

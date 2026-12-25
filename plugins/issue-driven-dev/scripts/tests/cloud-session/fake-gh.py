@@ -17,6 +17,8 @@ from urllib.parse import parse_qs, unquote, urlsplit
 D = os.environ["CLOUD_GH"]
 GRAPHQL_403 = "HTTP 403: GitHub GraphQL is not available from Claude Code sessions; use the REST API (https://api.github.com/graphql)"
 args = sys.argv[1:]
+if args[:2] == ["api", "-X"] and len(args) > 3:   # gh takes the method before the path too
+    args = ["api", args[3], "-X", args[2]] + args[4:]
 
 
 def log(word):
@@ -106,6 +108,8 @@ def page(items):
 
 parts = path.split("/")
 now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 86400))   # after the run's start, however slow the machine
+if path.startswith(("users/", "orgs/")) or path == "repos/o/r/collaborators":   # REST, and refused by the session's proxy (#958)
+    reject("gh: Access to this GitHub API path is not permitted through this proxy. (HTTP 403)")
 if path == "user":
     out({"login": "me", "id": 1})
 if parts[:3] != ["repos", "o", "r"]:
@@ -114,6 +118,8 @@ if parts[:3] != ["repos", "o", "r"]:
 rest = parts[3:]
 if not rest:
     out(state["repo"])
+if rest == ["assignees"]:   # logins, no names
+    out(page([{"login": login, "type": "User"} for login in state.get("assignees", ["me"])]))
 if rest[0] == "issues" and len(rest) == 2 and rest[1] in state["issues"]:
     issue = state["issues"][rest[1]]
     if method == "PATCH":
@@ -136,7 +142,7 @@ if rest[0] == "issues" and len(rest) == 3 and rest[2] == "comments":
     comments = state["comments"].setdefault(rest[1], [])
     if method == "POST":
         cid = 100 + len(comments)
-        comment = {"id": cid, "node_id": "IC_x", "html_url": f"https://github.com/o/r/issues/{rest[1]}#issuecomment-{cid}",
+        comment = {"id": cid, "node_id": "IC_x", "issue_url": f"https://api.github.com/repos/o/r/issues/{rest[1]}", "html_url": f"https://github.com/o/r/issues/{rest[1]}#issuecomment-{cid}",
                    "user": {"login": "me", "type": "User"}, "author_association": "OWNER", "created_at": now,
                    "updated_at": now, "minimized": None, "body": fields["body"], "body_html": ""}
         comments.append(comment)
