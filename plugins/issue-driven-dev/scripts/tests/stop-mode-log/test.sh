@@ -21,12 +21,12 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/stop-mode-log.XXXXXX")
 trap 'rm -rf "$T"' EXIT
 
 # A run state written by the real init, then given the rounds the gate would have recorded.
-# usage: run_state <dir> <issue> <stop mode or none> <rounds as "status:blocking:in_scope,...">
+# usage: run_state <dir> <issue> <stop mode or none> <rounds as "status:blocking:in_scope,..."> [review]
 run_state() {
-  local dir=$1 n=$2 mode=$3 rounds=$4
+  local dir=$1 n=$2 mode=$3 rounds=$4 review=${5:-no}
   mkdir -p "$dir"
   python3 "$CS" init --cwd "$dir" --repo $REPO --issue "$n" --path PR --requested-path PR --interaction unattended \
-    --branch "idd/$n-x" --default main --review no --in-chain no --stop "$mode" --merged-branch delete --rest-root none --rest-token none >/dev/null || return 1
+    --branch "idd/$n-x" --default main --review "$review" --in-chain no --stop "$mode" --merged-branch delete --rest-root none --rest-token none >/dev/null || return 1
   python3 - "$dir/.claude/.idd/state/idd-all-run-$n.json" "$rounds" <<'PY'
 import json, sys
 p, spec = sys.argv[1], sys.argv[2]
@@ -56,6 +56,12 @@ assert_eq "exhaustive-blocking, two rounds, stop without merge → 1 more line" 
 run_state "$T/a3" 13 exhaustive-blocking "not_clean:2:0"
 append "$T/a3" 13 '{"decision": "fix", "merge": false, "mode": "exhaustive-blocking", "reason": "2 to fix", "decided": true}'
 assert_eq "exhaustive-blocking, fix → nothing" 2 "$(lines "$REC")"
+# #886: a --review run with a stop mode counts its In-scope fix findings, as next does
+REC="$T/rec-review.jsonl"
+run_state "$T/a6" 16 exhaustive-all "not_clean:1:2,clean:0:0" yes
+append "$T/a6" 16 '{"decision": "stop", "merge": false, "mode": "exhaustive-all", "reason": "round 2 leaves no finding", "decided": true}'
+assert_eq "--review with a stop mode: the to-fix counts of the record" "3 0 true" "$(jq -r '"\(.rounds[0].to_fix) \(.rounds[1].to_fix) \(.review)"' "$REC")"
+REC="$T/rec-a.jsonl"
 run_state "$T/a4" 14 none "clean:0:0"
 append "$T/a4" 14 '{"decision": "stop", "merge": true, "mode": null, "reason": "clean", "decided": true}'
 assert_eq "no stop mode, stop → nothing" 2 "$(lines "$REC")"

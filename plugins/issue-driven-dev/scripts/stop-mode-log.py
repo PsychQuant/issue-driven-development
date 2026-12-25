@@ -34,7 +34,7 @@ import sys
 sys.dont_write_bytecode = True      # before any import from lib/ or close-stage.py: no __pycache__ in the plugin
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "lib"))
-from stopmode import MODES, _brief  # noqa: E402  (one definition of a round's to-fix count)
+from stopmode import MODES, _brief, fixes_blocking_only  # noqa: E402  (one definition of a round's to-fix count)
 
 
 def close_stage():
@@ -165,8 +165,7 @@ def cmd_append(argv):
     # #603 r1: after a replaced gate, next reads the new run's state and its answer carries no flag
     if gate.get("replaced"):
         return 0
-    blocking_only = bool(st.get("review") or st.get("in_chain"))
-    rounds = [_brief(r, blocking_only) for r in st.get("rounds") or []]
+    rounds = [_brief(r, fixes_blocking_only(st)) for r in st.get("rounds") or []]
     line = {
         "repo": a["--repo"], "issue": int(a["--issue"]), "created_at": st.get("created_at"),
         "mode": mode, "interaction": st.get("interaction"), "review": bool(st.get("review")),

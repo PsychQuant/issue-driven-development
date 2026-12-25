@@ -1051,7 +1051,7 @@ tests:
 
 A run has a stop mode when the `--stop <mode>` flag of `idd-all`, or else the `verify_stop.mode` field of the resolved IDD config, names one of `early`, `exhaustive-blocking` or `exhaustive-all`. The flag takes precedence over the config. A flag with any other value SHALL stop `idd-all` before Phase 1 with a message naming the three values; so SHALL a `--stop` given more than once, and a bare `--stop` followed by another flag, which is never taken as its value. A config value outside the three SHALL be treated as no stop mode, and `idd-all` SHALL print one line saying so. The resolved mode, or its absence, SHALL be written into the run-state record when the mode is resolved and SHALL be read from there afterwards.
 
-Each time `close-stage.py gate` reads a verify report that has not been read in this run, it SHALL append one round to the round record of the run-state record: the round number, the reviewed commit, the counts `blocking`, `in_scope` and `low_in_scope`, and whether the report's coverage line and reviewers line are complete; the latest gate result SHALL carry the two as well. Reading the same report again SHALL NOT add a round. The to-fix count of a round is `blocking + in_scope - low_in_scope`; for a run that carries `--review` or `--in-chain` it is `blocking`.
+Each time `close-stage.py gate` reads a verify report that has not been read in this run, it SHALL append one round to the round record of the run-state record: the round number, the reviewed commit, the counts `blocking`, `in_scope` and `low_in_scope`, and whether the report's coverage line and reviewers line are complete; the latest gate result SHALL carry the two as well. Reading the same report again SHALL NOT add a round. The to-fix count of a round is `blocking + in_scope - low_in_scope`; for a run that carries `--in-chain`, and for a run that carries `--review` and has no stop mode, it is `blocking`.
 
 After each round of a run with a stop mode, `idd-all` SHALL ask `close-stage.py next` whether to fix and verify again, and SHALL follow its answer; the model SHALL NOT decide this itself. `next` SHALL answer from the run-state record only (the mode, the round record and the latest gate result among it, and the other parts of it the rules below name, such as earlier `fix` answers and `--review` or `--in-chain`):
 
@@ -1059,7 +1059,9 @@ After each round of a run with a stop mode, `idd-all` SHALL ask `close-stage.py 
 |---|---|---|
 | `early` | the to-fix count is 0, or, from round 2 on, it is not lower than the previous round's | when `blocking` is 0 |
 | `exhaustive-blocking` | `blocking` is 0, or `blocking` was not lower than the previous round's in each of the last two rounds | when `blocking` is 0 |
-| `exhaustive-all` | `blocking` is 0 and `in_scope` is 0, LOW findings included; for a run that carries `--review` or `--in-chain`, `blocking` is 0 | always |
+| `exhaustive-all` | `blocking` is 0 and `in_scope` is 0, LOW findings included; for a run that carries `--in-chain`, `blocking` is 0 | always |
+
+`--review` and the stop mode are two settings. A run that carries `--review` and has a stop mode, from the flag or from the config, SHALL stop where the table says and SHALL fix the same findings as a run without `--review`: Blocking and In-scope fix. It SHALL NOT merge on any stop and SHALL NOT close the issue. When its gate is clean, its pull request SHALL carry the same text as that of a `--review` run without a stop mode, and in a cloud session as that of any cloud run. When the mode stops while a Blocking or In-scope fix finding that is a security vulnerability is left, the run SHALL end without a push, as SHALL a run that would merge; other In-scope fix findings left SHALL be counted in the run report, which SHALL name the verify report that lists them. A run that carries `--in-chain`, with or without `--review`, SHALL fix Blocking findings only in every mode. The loop of `idd-all` and `next` SHALL follow the same rule for which findings are fixed.
 
 An incomplete coverage line (`X / Y requirements addressed` with X lower than Y, or a round that records no such line) SHALL count as one Blocking finding in every rule of this table, the to-fix count included, so that the loop fixes it under the same stop rules and a stop merges only when the line is complete, as the close stage requires. When the round's reviewers line is incomplete (`R / T reviewers completed` with R lower than T), a stop that the table lets merge SHALL be answered without a merge, with that reason: a fix does not complete a degraded verify. A line SHALL count as complete only when the newest round and the latest gate read of the same report both record it complete, since reading a report again adds no round; a latest read that records nothing about the line (written by a gate from before this rule) does not confirm it. When the gate reads a recorded round's report again and finds a line incomplete, that round's record SHALL keep the line incomplete from then on, also after later rounds are recorded, while a read of it that is `unparseable` finds nothing about either line and SHALL leave the round's record as it was; and before the gate replaces the latest gate result, a line that result leaves incomplete (a value it does not carry included) SHALL be kept incomplete in the round of its report the same way, unless that result was `unparseable`, so that later rounds compare against it; the round's counts are not changed. A run without a stop mode SHALL keep its counts: the round summaries `next` gives for it do not add the coverage gap.
 
@@ -1214,9 +1216,9 @@ tests:
 - **WHEN** the close stage runs after round 2
 - **THEN** it stops without merging, and the reason names the HIGH In-scope fix finding
 
-#### Scenario: exhaustive-all with --review counts Blocking only
+#### Scenario: exhaustive-all in a chain counts Blocking only
 
-- **GIVEN** a run with stop mode `exhaustive-all` that carries `--review`
+- **GIVEN** a run with stop mode `exhaustive-all` that carries `--in-chain`
 - **AND** its round 1 has 0 Blocking and 2 In-scope fix findings
 - **WHEN** `close-stage.py next` runs
 - **THEN** it answers stop without merging, and the reason says the round has no Blocking finding
@@ -1293,6 +1295,46 @@ tests:
 | --- | --- | --- |
 | report A | round with report A | the ledger does not refuse |
 | reports A and B | round with report B only | refused: a round was not recorded |
+
+#### Scenario: A stop mode decides how deep a --review run fixes
+
+- **GIVEN** a run with stop mode `exhaustive-all` that carries `--review`
+- **AND** its round 1 has 0 Blocking and 2 In-scope fix findings
+- **WHEN** `close-stage.py next` runs, `idd-all` fixes both findings, and round 2 leaves no finding
+- **THEN** `next` answers fix after round 1 and stop without merging after round 2, and the close stage merges nothing
+
+##### Example: what a run that never merges fixes
+
+| Flags | Mode | Rounds (`blocking,in_scope,low`) | Answer | To-fix counts |
+| --- | --- | --- | --- | --- |
+| `--review` | `exhaustive-all` | `0,2,0` | fix | `2` |
+| `--review` | `exhaustive-all` | `0,1,1` | fix | `0` |
+| `--review` | `exhaustive-all` | `0,2,0` then `0,0,0` | stop, no merge | `2 0` |
+| `--review` | `early` | `0,3,1` | fix | `2` |
+| `--review` | `early` | `0,3,0` then `0,3,0` | stop, no merge | `3 3` |
+| `--review` | `exhaustive-blocking` | `1,3,0` | fix | `4` |
+| `--review` | `exhaustive-blocking` | `0,3,0` | stop, no merge | `3` |
+| `--review` | no stop mode | `0,3,0` | stop, no merge | `0` |
+| `--review` | no stop mode, unattended | `1,3,0` then `1,3,0` | stop, no merge | `1 1` |
+| `--in-chain`, with or without `--review` | none, or any of the three | `0,3,0` | stop, no merge | `0` |
+
+##### Example: the pull request text of a clean run that does not merge
+
+| Run | Mode | Verify box | Text |
+| --- | --- | --- | --- |
+| `--review` | none, or any of the three | ticked | ready to merge; this run carries `--review`: no automatic merge |
+| cloud session | none, or `exhaustive-all` | ticked | ready to merge; it never merges or closes, and its verify is Claude-only |
+| neither | `early`, and `next` answered stop without a merge | not ticked | the stop mode stops without a merge, with the reason; a person decides |
+
+##### Example: a security finding left when the mode stops
+
+| Flags | `next` answers | The security finding is | The run |
+| --- | --- | --- | --- |
+| `--review` | stop, no merge | In-scope fix | ends without a push |
+| `--review` | stop, no merge | Blocking | ends without a push |
+| none | stop, merge | In-scope fix | ends without a push |
+| `--review` | stop, no merge | Follow-up | goes on |
+| `--in-chain`, with or without `--review` | stop, no merge | In-scope fix | goes on |
 
 ---
 ### Requirement: A run with a stop mode leaves a record of how its verify loop ended

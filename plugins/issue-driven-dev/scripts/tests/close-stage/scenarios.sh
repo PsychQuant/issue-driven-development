@@ -1135,6 +1135,7 @@ echo "close-stage: stop modes (#595)"
 # write_rounds mode interaction review "b,i,l;b,i,l" [last-gate-status] [attempts] [rejected-in-last-round]
 # — a run-state with a stop mode and rounds. Each round gets report id 100+k and a 40-hex sha; last_gate repeats the
 # newest round unless a status is given; attempts (one per commit the gate judged) default to one per round.
+# CHAIN=yes makes it a sub-run of a chain.
 write_rounds() {
   mkdir -p "$C/.claude/.idd/state"
   python3 - "$C/.claude/.idd/state/idd-all-run-7.json" "$@" <<'EOF'
@@ -1164,7 +1165,7 @@ if rounds:
         else:
             rounds[-1][key] = v == "true"
 st = {"repo": "o/r", "issue": 7, "path": "PR", "requested_path": "PR", "interaction": inter, "branch": "idd/7-x",
-      "default": "main", "review": review == "yes", "in_chain": False, "created_at": at,
+      "default": "main", "review": review == "yes", "in_chain": os.environ.get("CHAIN") == "yes", "created_at": at,
       "verify_stop": None if mode == "none" else mode, "rounds": rounds,
       "attempts": [{"sha": f"{k:040x}", "at": at} for k in range(1, (n_attempts if n_attempts is not None else len(rounds)) + 1)],
       "last_gate": {"status": status, "report_id": rounds[-1]["report_id"] if rounds else None,
@@ -1463,8 +1464,8 @@ assert_eq "attended early with 1 Blocking in round 1: fix" fix "$(nx decision)"
 new_scenario stop-edges; write_rounds exhaustive-all unattended no "1,0,0" unparseable; next_run
 assert_eq "an unparseable latest gate stops" stop "$(nx decision)"
 assert_eq "an unparseable latest gate does not merge" False "$(nx merge)"
-write_rounds early unattended yes "0,3,0"; next_run
-assert_eq "--review counts Blocking only: nothing to fix → stop" stop "$(nx decision)"
+write_rounds early unattended yes "0,3,3"; next_run
+assert_eq "--review with early, nothing to fix: stop" stop "$(nx decision)"
 assert_eq "--review never merges" False "$(nx merge)"
 # spec-example: idd-pr-hitl-modes / next for a run that never merges, without a stop mode
 write_rounds none unattended yes "0,17,6"; next_run   # #654
@@ -2278,11 +2279,36 @@ stop_case "no stop mode, three rounds and no attempts recorded" "inconsistent"
 new_scenario stop-nomode-nogate; init_state PR PR no no unattended none; next_run
 assert_eq "no stop mode, nothing recorded yet: stop" stop "$(nx decision)"
 assert_exit "no stop mode, nothing recorded yet: undecided" 3 "$RC"
-# spec (fix round 1): exhaustive-all with --review counts Blocking only
-new_scenario stop-exall-review; write_rounds exhaustive-all unattended yes "0,2,0"; next_run
-assert_eq "exhaustive-all --review, 0 Blocking: stop" stop "$(nx decision)"
-assert_eq "exhaustive-all --review: no merge" False "$(nx merge)"
-assert_grep "exhaustive-all --review: the reason says no Blocking" "no Blocking" "$(nx reason)"
+# spec: exhaustive-all in a chain counts Blocking only
+new_scenario stop-exall-chain; CHAIN=yes write_rounds exhaustive-all unattended no "0,2,0"; next_run
+assert_eq "exhaustive-all --in-chain, 0 Blocking: stop" stop "$(nx decision)"
+assert_eq "exhaustive-all --in-chain: no merge" False "$(nx merge)"
+assert_grep "exhaustive-all --in-chain: the reason says no Blocking" "no Blocking" "$(nx reason)"
+# #886: --review says who merges, a stop mode says how deep to fix
+# spectra-scenario: idd-pr-hitl-modes / A stop mode decides how deep a --review run fixes / what a run that never merges fixes
+depth() { # review in-chain mode rounds → "<decision> <merge> <to-fix count of each round>"
+  CHAIN="$2" write_rounds "$3" unattended "$1" "$4"; next_run; printf '%s %s %s' "$(nx decision)" "$(nx merge)" "$(round_to_fix)"
+}
+new_scenario stop-review-depth
+assert_eq "--review, exhaustive-all, 2 In-scope fix left: fix" "fix False 2" "$(depth yes no exhaustive-all "0,2,0")"
+assert_eq "--review, exhaustive-all, one LOW In-scope fix left: fix" "fix False 0" "$(depth yes no exhaustive-all "0,1,1")"
+assert_eq "--review, exhaustive-all, nothing left: stop, no merge" "stop False 2 0" "$(depth yes no exhaustive-all "0,2,0;0,0,0")"
+assert_grep "… and the reason says so" "leaves no finding" "$(depth yes no exhaustive-all "0,2,0;0,0,0" > /dev/null; nx reason)"
+assert_eq "--review, early, the to-fix count can still fall: fix" "fix False 2" "$(depth yes no early "0,3,1")"
+assert_eq "--review, early, the to-fix count did not fall: stop, no merge" "stop False 3 3" "$(depth yes no early "0,3,0;0,3,0")"
+assert_eq "--review, exhaustive-blocking, a Blocking finding: fix, In-scope fix counted" "fix False 4" "$(depth yes no exhaustive-blocking "1,3,0")"
+assert_eq "--review, exhaustive-blocking, no Blocking finding: stop, no merge" "stop False 3" "$(depth yes no exhaustive-blocking "0,3,0")"
+assert_eq "--review, no stop mode: Blocking only" "stop False 0" "$(depth yes no none "0,3,0")"
+assert_eq "--review, no stop mode, the round limit holds" "stop False 1 1" "$(depth yes no none "1,3,0;1,3,0")"
+  for mode in none early exhaustive-blocking exhaustive-all; do   # indented: run_parallel.py starts a new scenario at a top-level for
+    assert_eq "--in-chain, $mode: Blocking only" "stop False 0" "$(depth no yes $mode "0,3,0")"
+    assert_eq "--review --in-chain, $mode: Blocking only" "stop False 0" "$(depth yes yes $mode "0,3,0")"
+  done
+# the depth changes nothing about the merge: a --review run that fixed everything is still left for a person
+pr_scenario stop-review-all-run; init_state PR PR yes no unattended exhaustive-all; gate_run; next_run
+assert_eq "--review, exhaustive-all, a clean report: stop, no merge" "stop False" "$(nx decision) $(nx merge)"
+run_stage
+stop_case "--review, exhaustive-all, a clean report: the close stage" "--review: the run stays at verified"
 # spec (fix round 1): an empty round record does not merge
 pr_scenario stop-nomode-empty; NO_PREGATE=1 run_stage
 stop_case "no stop mode, an empty round record" "never judged"
