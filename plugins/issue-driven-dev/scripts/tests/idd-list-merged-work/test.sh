@@ -120,7 +120,7 @@ assert_eq "merged list failed: every open issue without a merged PR is named, #1
 assert_eq "merged list failed: with the helper's reason" 'true' "$(q fail '"gh pr list --state merged failed" in d["merged_lookup"]["unknown"][0]["reason"]')"
 assert_eq "merged list failed: the open-PR index is still built" '[32]' "$(q fail '[p["number"] for p in d["issue_to_prs"]["15"]]')"
 
-# spectra-scenario: idd-existing-work-lookup / the merged PR list was read for some of the issues / a later page that cannot be read
+# spectra-scenario: idd-existing-work-lookup / The merged PR list was read for some of the issues / a later page that cannot be read
 # the first page (100 merged PRs, down to 2026-10-03) was read, the second was not: #21 is newer than all that was not read
 python3 -I - "$T" <<'PY'
 import json, sys

@@ -286,7 +286,7 @@ assert_grep "#471: … a note says why the cut does not matter for this issue" "
 reset_fx; issue 9 OPEN $ISSUE_T; pr merged 9999 m/0 mo0 $NEWER $NEWER "Refs #9"; many merged 2 $NEWER $NEWER; many merged 97 $OLDER $NEWER
 OUT=$(run 9)
 assert_eq "#471: covered issue with a declaring merged PR is judged on the evidence → blocked, by E3" "blocked|['E3']" "$(verdict "$OUT" 9)|$(kinds "$OUT" 9)"
-# spectra-scenario: idd-existing-work-lookup / an issue older than the first hundred merged pull requests / the merged list is read down to the issue
+# spectra-scenario: idd-existing-work-lookup / An issue older than the first hundred merged pull requests / the merged list is read down to the issue
 reset_fx; issue 9 OPEN $ISSUE_T; many merged 250 $NEWER $NEWER; many merged 100 $OLDER $NEWER
 OUT=$(run 9)
 assert_eq "#955: 250 merged PRs newer than the issue, then older ones: read on to page 3 → clear, no error" "clear|[]|True|3" "$(answer 9)|$(merged_pages)"
