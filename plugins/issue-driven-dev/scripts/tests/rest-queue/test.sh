@@ -3226,9 +3226,9 @@ local-commit|5:diag=premise1||git -C "\$T" checkout -q -b idd/8-many; git -C "\$
 directory|5:diag=premise1||mkdir -p "\$(dir_of 5)"|a directory an earlier rest run left is there
 clone|5:diag=premise1||mkdir -p "\$T/.claude/worktrees/clone-5"|a clone another session made for it is there
 clone-of-the-main-tree|5:diag=premise1||git -C "\$T" worktree add -q -b other "\$S/second" 2> /dev/null; mkdir -p "\$T/.claude/worktrees/clone-5"; T="\$S/second"|a clone another session made for it is there
-clone-put-elsewhere|5:diag=premise1||clone_put 5 "\$S/far/c5"|a clone another session made for it is there: 
-clone-put-elsewhere-from-a-linked-tree|5:diag=premise1||clone_put 5 "\$S/far/c5"; git -C "\$T" worktree add -q -b other "\$S/second" 2> /dev/null; T="\$S/second"|a clone another session made for it is there: 
-clone-put-elsewhere-and-away|5:diag=premise1||clone_put 5 "\$S/far/c5"; mv "\$S/far/c5" "\$S/far/moved"|and is not there now: it may hold commits that are nowhere else
+clone-put-elsewhere|5:diag=premise1||clone_put 5 "\$S/far/c5"|a clone another session made for it (idd-clone.py cleanup 5 removes it once nothing in it would be lost) is there: 
+clone-put-elsewhere-from-a-linked-tree|5:diag=premise1||clone_put 5 "\$S/far/c5"; git -C "\$T" worktree add -q -b other "\$S/second" 2> /dev/null; T="\$S/second"|a clone another session made for it (idd-clone.py cleanup 5 removes it once nothing in it would be lost) is there: 
+clone-put-elsewhere-and-away|5:diag=premise1||clone_put 5 "\$S/far/c5"; mv "\$S/far/c5" "\$S/far/moved"|is not at its place now and may hold commits that are nowhere else; when it is gone for good, forget it with: git config --file 
 clone-put-elsewhere-of-another-issue|5:diag=premise1||clone_put 6 "\$S/far/c6"|-
 clone-put-elsewhere-and-removed|5:diag=premise1||clone_put 5 "\$S/far/c5"; python3 "\$PLUGIN/scripts/idd-clone.py" cleanup 5 --repo-root "\$T" > /dev/null 2>&1; if [ -e "\$S/far/c5" ]; then exit 1; fi|-
 clone-record-unreadable|5:diag=premise1||printf '[clone\\n' > "\$T/.git/idd-clone-places"|the record of the clones idd-clone.py put elsewhere cannot be read
@@ -3269,6 +3269,16 @@ gate-ci-unreadable|5:diag=premise1||record_of gate 'x'|cannot be read, so it is 
 ci-failed-in-another-tree|5:diag=premise1||git -C "\$T" worktree add -q -b other "\$S/second" 2> /dev/null; record_of run '{"ci_failures":[{"sha":"@SHA@","result":"fail","at":"x"}]}' "\$S/second"|failed CI before (fail
 EOT
 rows_end
+
+# ── block: the-clone-that-is-gone-for-good ──
+pr_case clone-gone; open_pr 77 idd/5-x 5; clone_put 5 "$S/far/c5"; rm -rf "$S/far/c5"
+run start --path PR --review no > /dev/null 2>&1; run next > /dev/null 2>&1
+FORGET=$(left_reason 77 | sed -n 's/.*forget it with: \(git config .*\) (it was put at .*/\1/p')
+assert_eq "a clone that is gone: the reason has the command idd-clone.py names for it, whole" \
+  "$(python3 "$PLUGIN/scripts/idd-clone.py" create 5 --repo-root "$T" 2>&1 | sed -n 's/.*forget it and run this again: \(git config .*\)$/\1/p')" "$FORGET"
+assert_true "a clone that is gone: that command runs" '[ -n "$FORGET" ] && bash -c "$FORGET"'
+run record --issue 9 --reason x > /dev/null 2>&1; run next > /dev/null 2>&1; run report > /dev/null 2>&1; run start --path PR --review no > /dev/null 2>&1
+assert_eq "a clone that is gone: once it is forgotten, the next run takes the pull request over" "5|77" "$(run next 2> /dev/null > "$S/out"; jget next < "$S/out")|$(jget pr < "$S/out")"
 
 # ── block: the-pull-requests-changed-by-a-person-meanwhile (rows) ──
 echo "── a pull request that a person closed or changed while the run worked on it (#940) ──"

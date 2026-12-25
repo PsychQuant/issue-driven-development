@@ -10,8 +10,8 @@ rest mode 接手 open PR 之前，會看啟動它的 repo 裡有沒有人正在�
 
 ## Proposed Solution
 
-- 接手之前多讀一次那份紀錄（`scripts/lib/workdirs.py` 的 `given_places`）。有這一張的 clone 就留給人，並寫出位置。
-- 紀錄裡有、但那個位置現在沒有東西時也留給人：`idd-clone.py` 自己也把它當成可能暫時不在。
+- 接手之前多讀一次那份紀錄（`scripts/lib/workdirs.py` 的 `given_places`）。有這一張的 clone 就留給人，並寫出位置與清掉它的指令。
+- 紀錄裡有、但那個位置現在沒有東西時也留給人：`idd-clone.py` 自己也把它當成可能暫時不在。原因裡寫出忘掉那筆紀錄的指令，與 `idd-clone.py` 印的相同。
 - 紀錄讀不到時留給人。
 
 ## Non-Goals
@@ -28,4 +28,4 @@ rest mode 接手 open PR 之前，會看啟動它的 repo 裡有沒有人正在�
 
 - Affected specs: `idd-all-rest`
 - Affected code:
-  - Modified: plugins/issue-driven-dev/scripts/rest-queue.py, plugins/issue-driven-dev/scripts/lib/workdirs.py, plugins/issue-driven-dev/skills/idd-all/SKILL.md, plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh, plugins/issue-driven-dev/scripts/tests/rest-queue/lib.sh, plugins/issue-driven-dev/CHANGELOG.md
+  - Modified: plugins/issue-driven-dev/scripts/rest-queue.py, plugins/issue-driven-dev/scripts/lib/workdirs.py, plugins/issue-driven-dev/scripts/idd-clone.py, plugins/issue-driven-dev/skills/idd-all/SKILL.md, plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh, plugins/issue-driven-dev/scripts/tests/rest-queue/lib.sh, plugins/issue-driven-dev/CHANGELOG.md

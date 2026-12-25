@@ -96,7 +96,6 @@ import json
 import os
 import re
 import secrets
-import shlex
 import shutil
 import subprocess
 import sys
@@ -239,11 +238,6 @@ def places_lock(top):
         yield
     finally:
         os.close(fd)
-
-
-def forget(top, n):
-    """The command that takes the recorded place of #n out, for a person who knows that the clone is gone."""
-    return f"git config --file {shlex.quote(workdirs.places_file(top))} --remove-section clone.{n}"
 
 
 def record_place(top, n, dest):
@@ -423,7 +417,7 @@ def where(top, n, want):
         raise Stop(4, f"the clone of #{n} was put at {known}, and {what}. It may hold commits that are nowhere else, so no "
                       f"other one is made. Bring the folder back when it is away for the moment (a disk that is not "
                       f"mounted); when it was moved: create {n} --dir <where it is now>; when it is gone for good, "
-                      f"forget it and run this again: {forget(top, n)}")
+                      f"forget it and run this again: {workdirs.forget(top, n)}")
     if want and want != usual and workdirs.own_git_dir(usual) and read_mark(os.path.join(usual, ".git")):
         raise Stop(4, f"the clone of #{n} is already at {usual}; work there, or remove it with cleanup first")
     return dest, os.path.lexists(dest)
@@ -590,7 +584,7 @@ def clone_place(top, n):
     if known:
         what = "what is there now is not that clone" if os.path.lexists(known) else "it is not there now"
         say(f"create put the clone of #{n} at {known}, and {what}. The place stays recorded; when the clone is gone for "
-            f"good, forget it: {forget(top, n)}")
+            f"good, forget it: {workdirs.forget(top, n)}")
     parent = top
     for part in WORKTREES:
         parent = os.path.join(parent, part)
@@ -876,7 +870,7 @@ def remove(n, top, parent, dest):
             raise Stop(3, f"could not move {dest} away: {exc.strerror}")
         why = record_place(top, n, None) if recorded else None
         if why:
-            say(f"⚠ the record of its place could not be taken out ({why}); take it out with: {forget(top, n)}")
+            say(f"⚠ the record of its place could not be taken out ({why}); take it out with: {workdirs.forget(top, n)}")
     try:
         shutil.rmtree(gone)
     except OSError as exc:

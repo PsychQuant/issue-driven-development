@@ -35,6 +35,7 @@ A value that could not be read is None, and `error` says why. None is never show
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 
@@ -295,6 +296,11 @@ def given_places(main):
     if rc not in (0, 1):   # 1: no such key
         raise PlacesUnreadable((err.splitlines() or [f"git config exited {rc}"])[-1])
     return {int(key.split(".")[1]): value for key, _, value in (e.partition("\n") for e in out.split("\0") if e)}
+
+
+def forget(main, n):
+    """The command that takes the recorded place of #n out, for a person who knows that the clone is gone."""
+    return f"git config --file {shlex.quote(places_file(main))} --remove-section clone.{n}"
 
 
 def own_git_dir(path):

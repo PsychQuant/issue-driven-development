@@ -1320,9 +1320,11 @@ def worked_on_here(cwd, top, where, n, p):
     except workdirs.PlacesUnreadable as why:
         return f"the record of the clones idd-clone.py put elsewhere cannot be read ({one_line(why, 120)}): one of #{n} may be there"
     if given and os.path.lexists(given):
-        return f"a clone another session made for it is there: {given} — rest mode removes no directory"
-    if given:
-        return f"a clone another session made for it was put at {given} and is not there now: it may hold commits that are nowhere else"
+        return (f"a clone another session made for it (idd-clone.py cleanup {n} removes it once nothing in it would be lost) is there: "
+                f"{given} — rest mode removes no directory")
+    if given:   # the command before the place: a long reason is cut at its end
+        return (f"a clone another session made for it is not at its place now and may hold commits that are nowhere else; when it is "
+                f"gone for good, forget it with: {workdirs.forget(main, n)} (it was put at {given})")
     began = reststate.age(os.path.join(state_dir(cwd), f"idd-all-run-{n}.json"), now())
     if began is not None and began < STATE_TTL and not os.path.lexists(os.path.join(state_dir(cwd), f"idd-all-result-{n}.json")):
         return f"an /idd-all run of #{n} wrote its record in this working tree less than 24 hours ago and no result: it may be going on"
