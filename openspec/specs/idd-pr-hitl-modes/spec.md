@@ -551,7 +551,7 @@ tests:
 ---
 ### Requirement: The close stage stops when someone else became involved
 
-The close stage SHALL stop at verified when any of these holds (a closed list). After the run began (the creation time of its run state): an account other than the one running the session, and not a bot, posted or edited a comment on the issue, edited the issue body, added or removed a label, changed the title, or closed or reopened the issue; a comment on the issue by any account other than the one running the session was deleted. At the close stage: the issue is not OPEN; the PR was not opened by the account running the session; the PR is a draft or its review decision is `CHANGES_REQUESTED`; the PR has a comment or a review from an account that is not a bot, or a label, title or state change by another account that is not a bot, or a description edit by another account; or any of these histories holds more entries than one read returns, so that entries after the run began could be missed. For a history read with a type filter (the issue's and the PR's timeline events), the count compared with the entries read SHALL be the number of entries that match the filter (GraphQL `filteredCount`), not the number of all entries of that history (`totalCount`, which also counts commits and comments), and an answer without that count SHALL stop the close stage. The PR checks SHALL run after the CI wait, right before the merge. The run read the issue when it started; anything that arrives later is intent it never read, and a comment deleted after diagnose read it may have steered the work.
+The close stage SHALL stop at verified when any of these holds (a closed list). After the run began (the creation time of its run state): an account other than the one running the session, and not a bot, posted or edited a comment on the issue, edited the issue body, added or removed a label, changed the title, or closed or reopened the issue; a comment on the issue by any account other than the one running the session was deleted. A run can go by a Diagnosis that is older than itself (requirement "A run that names its issue goes on from a diagnosis that still holds"): for the deletion of a comment, and for nothing else in this list, the time the run began SHALL then be replaced by the time the newest trusted Diagnosis was posted, and a time of it that cannot be read SHALL stop the close stage. This is checked when the close stage starts and again right before the merge or the push, so that no deletion falls between a check and the merge. At the close stage: the issue is not OPEN; the PR was not opened by the account running the session; the PR is a draft or its review decision is `CHANGES_REQUESTED`; the PR has a comment or a review from an account that is not a bot, or a label, title or state change by another account that is not a bot, or a description edit by another account; or any of these histories holds more entries than one read returns, so that entries after the time from which it is read could be missed. For a history read with a type filter (the issue's and the PR's timeline events), the count compared with the entries read SHALL be the number of entries that match the filter (GraphQL `filteredCount`), not the number of all entries of that history (`totalCount`, which also counts commits and comments), and an answer without that count SHALL stop the close stage. The PR checks SHALL run after the CI wait, right before the merge. The run read the issue when it started; anything that arrives later is intent it never read, and a comment deleted after diagnose read it may have steered the work.
 
 #### Scenario: A teammate comments during the run
 
@@ -565,6 +565,25 @@ The close stage SHALL stop at verified when any of these holds (a closed list). 
 - **GIVEN** an account without write access commented, diagnose read the comment, and the account deleted it before the close stage
 - **WHEN** the close stage runs
 - **THEN** `idd-all` neither merges nor closes, because a comment was deleted after the run began
+
+#### Scenario: An outsider deletes a comment before the run begins
+
+- **GIVEN** an account without write access commented, the Diagnosis was made and posted, and the account deleted the comment
+- **WHEN** a later `/idd-all #N` goes on from that Diagnosis and its close stage runs
+- **THEN** `idd-all` neither merges nor closes, and the reason says that a comment was deleted after the Diagnosis the run goes by was posted
+
+##### Example: a comment deleted before the run began
+
+The run began on 2026-12-25; the newest trusted Diagnosis is of 2026-01-01 unless the row says otherwise.
+
+| Event on the issue | Result |
+| --- | --- |
+| a comment of another account, or of one GitHub does not name, deleted on 2026-01-02 | stopped |
+| the same, which GitHub shows only right before the merge | stopped |
+| the same, and a newer Diagnosis was posted after the deletion | not stopped |
+| a comment of another account deleted in 2020 | not stopped |
+| a comment of this account deleted on 2026-01-02 | not stopped |
+| a label added by another account on 2026-01-02 | not stopped |
 
 #### Scenario: The issue is closed during the run
 
@@ -591,8 +610,8 @@ The close stage SHALL stop at verified when any of these holds (a closed list). 
 | PR timeline, one commit only | 1 | 0 | 0 | — | not stopped |
 | PR timeline, 16 entries, one of them a close event | 16 | 1 | 1 | — | judged by that node |
 | PR timeline, more matching events than read | 150 | 150 | 100 | — | stopped |
-| issue timeline, more matching events than read | 150 | 150 | 100 | after the run began | stopped |
-| issue timeline, more matching events than read | 150 | 150 | 100 | before the run began | judged by the nodes read |
+| issue timeline, more matching events than read | 150 | 150 | 100 | after the run began, or after the Diagnosis when that is older | stopped |
+| issue timeline, more matching events than read | 150 | 150 | 100 | before both | judged by the nodes read |
 | either timeline, no `filteredCount` in the answer | 1 | absent | 0 | — | stopped |
 
 ---
@@ -2959,13 +2978,12 @@ A failed or cancelled check that `gh pr checks` lists SHALL count as never start
 3. the job has no step (its list of steps is there and empty);
 4. an annotation of the job's check run begins with `The job was not acquired by Runner of type <type> even after multiple attempts` or with `The job was not started because <reason>`.
 
-In every other case, including an answer that cannot be read, the check SHALL count as failed. A short duration and a cancellation SHALL NOT be evidence. Of the annotation only plain words of that sentence SHALL be passed on.
+In every other case the check SHALL count as failed; an answer that GitHub did not give is no such case (see below). A short duration and a cancellation SHALL NOT be evidence. Of the annotation only plain words of that sentence SHALL be passed on.
 
-`gh pr checks` lists one run of each check, the newest, so a job that failed, was run again and then never started reads as never started alone. When a check never started, the close stage SHALL therefore read every check run of the commit (`repos/<repo>/commits/<sha>/check-runs` with `filter=all`, every page). A check whose newest run neither passed nor is still running, one that is skipped now or not listed any more included, SHALL count as failed when any of these holds (a closed list):
+`gh pr checks` lists one run of each check, the newest, so a job that failed, was run again and then never started reads as never started alone. When a check never started, the close stage SHALL therefore read every check run of the commit (`repos/<repo>/commits/<sha>/check-runs` with `filter=all`, every page). A check whose newest run neither passed nor is still running, one that is skipped now or not listed any more included, SHALL count as failed when either of these holds (a closed list):
 
 1. a check run of its name on this commit ended in any way other than `success`, `skipped` or `neutral`, and is not itself one that GitHub never started by the list above;
-2. the run state records that the close stage of this run saw it fail on this commit (`ci_failures`);
-3. it never started, and the list of the check runs cannot be read whole (a page fails, the number of runs is not the number GitHub gives, or the run of the check is not in it).
+2. the run state records that the close stage of this run saw it fail on this commit (`ci_failures`).
 
 An earlier run that has not ended SHALL be waited for like a pending check.
 
@@ -2974,9 +2992,11 @@ A name does not say which job it is: two jobs of a workflow, the jobs of a matri
 1. in the newest attempt of a workflow run (`run_attempt` of `actions/jobs/<id>`) every job of the name ended in `success`, and they are at least as many as in the attempt of the run to clear;
 2. that attempt is a later one of the same workflow run, or belongs to another workflow run of the same workflow, event and branch with a higher number (`workflow_id`, `event`, `head_branch` and `run_number` of `actions/runs/<id>`).
 
-What cannot be read clears nothing. A run that no pass clears SHALL count as failed when it ended in any way other than `success`, `skipped` or `neutral`, as never started when GitHub never started it by the list above, and as pending when it has not ended. All this is read only when a listed check never started; without one the list of `gh pr checks` decides, as before.
+An answer without one of these fields clears nothing. A run that no pass clears SHALL count as failed when it ended in any way other than `success`, `skipped` or `neutral`, as never started when GitHub never started it by the list above, and as pending when it has not ended. All this is read only when a listed check never started; without one the list of `gh pr checks` decides, as before.
 
 A job that needs one that never started is skipped, and GitHub does not say whether a job was skipped for that or by its own condition. The skipped checks of the workflow runs of the jobs that never started (and those whose link names no workflow run) SHALL be named with them, as skipped and perhaps because of that; they SHALL NOT count as failed for being skipped.
+
+A read that fails says nothing about the commit. When GitHub does not give a job, its annotations or a workflow run this requirement asks for, or the list of the check runs cannot be read whole (a page fails, the number of runs is not the number GitHub gives, or the run of the check is not in it), the check it was asked for is not known. The close stage SHALL then stop in remote mode, name the check as not known, and SHALL NOT let the local CI gate stand in; it SHALL NOT record a failure of the commit for it, and the stage can run again without a person's word (`rerun` is `anytime`). A check that counts as failed in the same look SHALL be recorded, and only that one.
 
 In remote mode (the gate exits 10):
 
@@ -2987,7 +3007,7 @@ In remote mode (the gate exits 10):
 
 A stop because checks never started SHALL NOT be recorded as a CI failure of the commit. `idd-all` SHALL NOT run a job on GitHub again by itself.
 
-In local mode the remote checks do not decide; an entry of `remote_ci_failed` for a check that never started SHALL say so, with the reason.
+In local mode the remote checks do not decide; an entry of `remote_ci_failed` for a check that never started SHALL say so, with the reason, and one for a check that is not known SHALL say what could not be read.
 
 #### Scenario: GitHub never started the only check that did not pass
 
@@ -3015,10 +3035,27 @@ In local mode the remote checks do not decide; an entry of `remote_ci_failed` fo
 | `bash32` never started, `suites` failed | set | stopped: failed `suites`; the local gate does not run | `person` |
 | `bash32` never started, `suites` still running and then failed | set | stopped: failed `suites`; the local gate does not run | `person` |
 | `bash32` cancelled by a person, or for a newer run | set | stopped: failed `bash32` | `person` |
-| `bash32` with no step, its annotations cannot be read | set | stopped: failed `bash32` | `person` |
 | `bash32` took two seconds, and its link is no job | set | stopped: failed `bash32` | `person` |
 | `bash32` never started, the gate passes, `bash32` was run again meanwhile and failed, passed, or never started again | set | stopped: the remote checks have changed | `anytime` |
 | `setup` never started, the gate passes, `setup` was run again meanwhile and passed, `tests`, which needs it, still reads as skipped | set | stopped: the remote checks have changed | `anytime` |
+
+#### Scenario: GitHub does not answer about a job that did not start
+
+- **GIVEN** `bash32` never started, `ci.command` is set and passes, and GitHub answers one read about the commit with an error (502)
+- **WHEN** the close stage runs the CI guardrail, and runs again when GitHub answers
+- **THEN** the first run stops, says that `bash32` is not known and records no failure of the commit
+- **AND** the second merges, without `--retry yes`
+
+##### Example: GitHub does not answer about a check
+
+`ci.command` is set and passes.
+
+| What cannot be read | Close stage | Recorded as a failure |
+| --- | --- | --- |
+| the job of `bash32`, or its annotations | stopped: `bash32` is not known, `rerun` is `anytime` | nothing |
+| the list of the check runs, or a job or workflow run on it | the same | nothing |
+| the job of `bash32`, while `suites` failed | stopped: failed `suites`, `bash32` is not known | `suites` |
+| the job of `bash32`, `ci.mode` is `local` | merged; `remote_ci_failed` says what cannot be read | nothing |
 
 #### Scenario: A rerun that never started hides a failure
 
@@ -3038,7 +3075,7 @@ In local mode the remote checks do not decide; an entry of `remote_ci_failed` fo
 | `suites` failed | `bash32` never started, `suites` still running | waits for `suites`, whose new run decides |
 | `bash32` still running | `bash32` never started | waits; stopped at the time limit, `rerun` is `anytime` |
 | none listed, and this run recorded `failed: bash32` for the commit | `bash32` never started, `--retry yes` | stopped: failed `bash32` |
-| the list cannot be read whole | `bash32` never started | stopped: failed `bash32` |
+| the list cannot be read whole | `bash32` never started | stopped: `bash32` is not known |
 
 #### Scenario: A pass hides a job of the same name
 
@@ -3059,7 +3096,7 @@ In local mode the remote checks do not decide; an entry of `remote_ci_failed` fo
 | two failed, and both passed in the later attempt | merged |
 | failed, in an older run of the same workflow, event and branch | merged |
 | failed, in a newer run of the workflow, or in a run of another workflow, event or branch | stopped: failed `build` |
-| failed, and one of the two jobs, or their workflow runs, cannot be read | stopped: failed `build` |
+| failed, and one of the two jobs, or their workflow runs, cannot be read | stopped: `bash32` is not known |
 | never started, in the same attempt as the pass | merged; `ci` names `build` as not started too |
 | still running | waits; stopped at the time limit |
 
@@ -3185,6 +3222,8 @@ The verify gate SHALL report `only_quota_gap`: true only when the `Round check:`
 
 An unattended run SHALL NOT be able to decide this: `approval-line --without-cross-model yes --cwd <clone>`, which prints the line, SHALL print nothing while an unattended run is going on in the clone or when that cannot be told, nor in a Claude Code cloud session, and `run --accept-report` stops in each of these as before. It SHALL print nothing without the record either. `idd-comment` SHALL ask for that line only when the person's own words say that the round is merged without the seat.
 
+When the close stage refuses a round for which the gate says `only_quota_gap` and which has no Rejected, Needs decision or serious finding, and nobody decided, the reason SHALL say that a person may decide to merge without that seat and where it is written how. It SHALL do so whichever rule stops the round (the degraded verify, the quota that was used up when the run started, the answer of the stop mode), and SHALL NOT for a round with another gap, on the direct-commit path, or for an issue of a rest run. The `Next:` line of `idd-all` SHALL then ask for that decision and SHALL NOT lead to a merge by hand.
+
 `merged_by_decision` SHALL carry `without_cross_model`, what the probe said, and name the gap among the rules set aside. The squash message SHALL say that no cross-model reviewer took part, and `idd-all` SHALL ask `idd-close` to say so in the closing summary.
 
 #### Scenario: The cross-model seat is missing because its quota was used up
@@ -3224,3 +3263,20 @@ An unattended run SHALL NOT be able to decide this: `approval-line --without-cro
 | the same | 5 / 6, and a line `logic: Agent failed, coordinator fallback` anywhere | the one item | false |
 | `cross-model not run (declined by the user); …` | 5 / 6 | the one item | false |
 | `cross-model not completed (exit 1); …` | 5 / 6 | the one item | false |
+
+#### Scenario: The stop names the decision
+
+- **GIVEN** an unattended run whose clean report lacks only the cross-model seat, because its quota was used up
+- **WHEN** the close stage refuses the round and nobody decided
+- **THEN** the reason says that a person may decide to merge without that seat, and the run report asks for it under `Next:`
+
+##### Example: which stop names the way to merge without the seat
+
+| The round the close stage refuses | The reason names the way |
+| --- | --- |
+| clean, that seat missing for its quota | yes |
+| the same, and the quota was used up when the run started | yes |
+| the same, with a stop mode | yes |
+| a Claude seat missing as well | no |
+| that seat missing, and a Rejected finding | no |
+| that seat missing, direct-commit, or an issue of a rest run | no |
