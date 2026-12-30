@@ -909,16 +909,26 @@ not_recorded() { # name reason-substring
   assert_eq "$1: the local gate does not run, nothing is recorded, the stage can run again" "0 anytime []" "$(local_runs) $(printf '%s' "$OUT" | field rerun) $(state_val 'st.get("ci_failures") or []')"
 }
 pr_scenario doubt-no-annotations; job_answer not-acquired bash32 51; rm "$S/gh/annotations-51.json"; checks 1 1 bash32:cancel:51; local_gate 0 0; run_stage
-not_recorded "annotations that cannot be read" "not known: bash32 (whether its job started cannot be read)"
+not_recorded "annotations that cannot be read" "not known: bash32 (whether its job started cannot be read: gh: Not Found (HTTP 404))"
+while IFS='|' read -r code said hint <&3; do
+  pr_scenario "unread-$code-${said//[^A-Za-z]/-}"; job_answer not-acquired bash32 51; rm "$S/gh/job-51.json"; echo "gh: $said (HTTP $code)" > "$S/gh/job-51.err"; checks 1 1 bash32:cancel:51; local_gate 0 0; run_stage
+  not_recorded "GitHub answers $code ($said)" "not known: bash32 (whether its job started cannot be read: gh: $said (HTTP $code))"
+  assert_eq "GitHub answers $code ($said): whether the reason sends the person to the token" "$hint" "$(printf '%s' "$OUT" | field reason | grep -c "check that the token of gh may read Actions and Checks")"
+done 3<<'EOF'
+403|Resource not accessible by integration|1
+404|Not Found|1
+403|API rate limit exceeded for user ID 1.|0
+502|Server Error|0
+EOF
 pr_scenario doubt-no-job; job_answer not-acquired bash32 51; rm "$S/gh/job-51.json"; checks 1 1 bash32:cancel:51; local_gate 0 0; run_stage
-not_recorded "a job that cannot be read" "not known: bash32 (whether its job started cannot be read)"
+not_recorded "a job that cannot be read" "not known: bash32 (whether its job started cannot be read: gh: Not Found (HTTP 404))"
 job_answer not-acquired bash32 51; rm -f "$S/gh/checks.count"; retry_stage; merged_status "a job that could not be read, and says at the next try that it never started: no word of a person is needed"
 pr_scenario unread-and-failed; job_answer not-acquired bash32 51; rm "$S/gh/job-51.json"; job_answer ran-and-failed suites 52; checks 1 1 bash32:cancel:51 suites:fail:52; local_gate 0 0; run_stage
-stop_case "one job cannot be read, and one check failed" "failed: suites; not known: bash32 (whether its job started cannot be read)"
+stop_case "one job cannot be read, and one check failed" "failed: suites; not known: bash32 (whether its job started cannot be read: gh: Not Found (HTTP 404))"
 assert_eq "one job cannot be read, and one check failed: only the failure is recorded" "person ['failed: suites']" "$(printf '%s' "$OUT" | field rerun) $(state_val '[c["result"] for c in st["ci_failures"]]')"
 pr_scenario unread-local-mode; ci_gate 0; job_answer not-acquired bash32 51; rm "$S/gh/job-51.json"; checks 1 1 bash32:cancel:51; run_stage
 merged_status "local mode: a job that cannot be read"
-assert_eq "local mode: it is listed, and not as failed" "['bash32 (whether its job started cannot be read)']" "$(printf '%s' "$OUT" | field remote_ci_failed)"
+assert_eq "local mode: it is listed, and not as failed" "['bash32 (whether its job started cannot be read: gh: Not Found (HTTP 404))']" "$(printf '%s' "$OUT" | field remote_ci_failed)"
 pr_scenario doubt-short; echo '[{"name": "test", "bucket": "fail", "event": "pull_request", "startedAt": "2026-12-23T00:00:00Z", "completedAt": "2026-12-23T00:00:02Z", "link": "https://example.test/x"}]' > "$S/gh/checks-1.json"; local_gate 0 0; run_stage
 stop_case "a check that took two seconds, and no job to look at" "failed: test"
 for link in "https://github.com/x/y/actions/runs/601/job/51" "https://github.com/o/r/actions/runs/601/job/51?x" "https://github.com/o/r/runs/51" "https://example.test/o/r/actions/runs/601/job/51"; do
@@ -953,7 +963,7 @@ a check that is skipped now failed before|deploy:failure:43|deploy:skipping:52|f
 a check that is not listed any more failed|deploy:failure:43||failed: deploy (an earlier run of it ended with failure); did not start: bash32
 EOF
 pr_scenario hidden-unread; job_answer not-acquired bash32 51; checks 1 1 bash32:cancel:51; earlier bash32:failure:49; local_gate 0 0; run_stage
-not_recorded "an earlier run whose job cannot be read" "not known: bash32 (its earlier runs cannot be read)"
+not_recorded "an earlier run whose job cannot be read" "not known: bash32 (its earlier runs cannot be read: gh: Not Found (HTTP 404))"
 pr_scenario hidden-none; job_answer not-acquired bash32 51; job_answer not-acquired bash32 41; job_answer ran-and-failed suites 42; again suites 52; checks 1 1 bash32:cancel:51 suites:pass:52
 earlier bash32:cancelled:41 bash32:success:43 bash32:skipped:44 bash32:neutral:45 suites:failure:42; local_gate 0 0; run_stage
 merged_status "earlier runs that never started or passed, and a failed check that passed when it was run again"
@@ -990,7 +1000,7 @@ while IFS='|' read -r what before setup want <&3; do
   pr_scenario "twin-${what//[^a-z]/-}"; job_answer not-acquired bash32 51; again build 52 success 1; again build 42 failure 1; again build 43 failure 1
   wf_run 52 9; wf_run 43 8; checks 1 1 bash32:cancel:51 build:pass:52; earlier $before; local_gate 0 0; eval "$setup"; run_stage
   if [ "$want" = merged ]; then merged_status "$what"; assert_eq "$what: only bash32 did not start" 0 "$(printf '%s' "$OUT" | field ci | grep -c build)"; continue; fi
-  if [ "$want" = unread ]; then not_recorded "$what" "not known: bash32 (its earlier runs cannot be read)"; continue; fi
+  if [ "$want" = unread ]; then not_recorded "$what" "not known: bash32 (its earlier runs cannot be read: "; continue; fi
   stop_case "$what" "$want"
   assert_eq "$what: no fallback" 0 "$(local_runs)"
 done 3<<'EOF'
@@ -1031,7 +1041,7 @@ assert_eq "it passed in a later attempt: it is not named" 0 "$(printf '%s' "$OUT
 while IFS='|' read -r what change <&3; do
   pr_scenario "history-${what//[^a-z]/-}"; job_answer not-acquired bash32 51; checks 1 1 bash32:cancel:51 suites:pass:52; earlier suites:success:44; local_gate 0 0
   if [ "$change" = rc ]; then echo 1 > "$S/gh/check-runs.rc"; else echo "$change" > "$S/gh/check-runs.py"; fi; run_stage
-  not_recorded "the list of check runs: $what" "not known: bash32 (its earlier runs cannot be read)"
+  not_recorded "the list of check runs: $what" "not known: bash32 (its earlier runs cannot be read: "
 done 3<<'EOF'
 gh fails after the first page|rc
 fewer runs than its count|pages.pop()

@@ -68,7 +68,7 @@ rest run 接手的 open PR（#940）沒有人點名，所以更嚴：`next` 交�
 
 GitHub 的回答少了這些欄位就不算蓋過。沒有蓋過的那一次：失敗就算失敗，沒有啟動就算沒有啟動，還沒有結束就等它。這些只在清單上有沒有啟動的 job 時才讀；沒有的話照舊以 `gh pr checks` 的清單為準，同名的 job 互相蓋住時看不出來。
 
-**讀不到不是失敗，也不是通過**：上面要讀的 job、註記、check run 清單或 workflow run，GitHub 沒有回答（例如 502）或清單不完整時，close stage 這一次停下，reason 寫 `not known:` 與是哪一個 check，本機閘門不代替。這不記成這個 commit 的 CI 失敗，`rerun` 是 `anytime`。同一次讀到別的 check 真的失敗時，只記那一個。
+**讀不到不是失敗，也不是通過**：上面要讀的 job、註記、check run 清單或 workflow run，GitHub 沒有回答（例如 502）或清單不完整時，close stage 這一次停下，reason 寫 `not known:`、是哪一個 check、GitHub 回答了什麼（例如 `HTTP 404`），本機閘門不代替。這不記成這個 commit 的 CI 失敗，`rerun` 是 `anytime`。同一次讀到別的 check 真的失敗時，只記那一個。回答是 403 或 404（流量限制除外）時，再跑幾次都一樣：reason 請人檢查 `gh` 的 token 能不能讀這個 repo 的 Actions 與 Checks，改好再跑。
 
 `needs` 的 job 沒有啟動時，後面的 job 會被略過，而 GitHub 不說明一個 job 是因為這樣，還是因為自己的條件而略過。同一個 workflow run 裡被略過的 check 只在 reason 與 `ci` 寫出名稱（`skipped, perhaps because of that`），不算失敗。
 

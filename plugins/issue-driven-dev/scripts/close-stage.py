@@ -197,7 +197,7 @@ import workflows  # noqa: E402  scripts/lib/workflows.py — does a push to the 
 import rendered  # noqa: E402  scripts/lib/rendered.py
 import branchname  # noqa: E402  scripts/lib/branchname.py — is this a branch of the issue? (#935)
 from ghread import (CI_GATE, CI_GATE_RESULTS, GH, GIT, JOB_LINK_RE, SLEEP, TEST, Stop, comment_hidden, gh_json, git, issue_comments, issue_view, iso,  # noqa: E402
-                    earlier_failures, local_ci, never_started_once, now, gh_paginated, origin_mismatch, parse_iso, run_cmd, session_login, stored_ci_pass, ts, first_line, html_root)
+                    earlier_failures, local_ci, never_started_once, now, gh_paginated, origin_mismatch, parse_iso, run_cmd, session_login, stored_ci_pass, ts, first_line, html_root, refused, why_unread)
 from intent import (check_intent, check_premise, check_issue_authors, check_meeting, check_others,  # noqa: E402
                     check_pr_people, is_decision, issue_meta)
 from openpr import Unread, opening_line  # noqa: E402
@@ -2235,8 +2235,8 @@ def sort_failed(repo, sha, checks, known, seen):
         if c.get("bucket") in ("fail", "cancel"):
             try:
                 why = never_started_once(repo, sha, c, known)
-            except Stop:
-                unread.append(f"{c.get('name')} (whether its job started cannot be read)")
+            except Stop as exc:
+                unread.append(f"{c.get('name')} (whether its job started cannot be read: {why_unread(exc)})")
                 continue
             if why:
                 idle.append([str(c.get("name")), *why])
@@ -2250,20 +2250,20 @@ def sort_failed(repo, sha, checks, known, seen):
     running = {str(c.get("name")) for c in checks if c.get("bucket") == "pending"}
     state = tuple(sorted(tuple(str(c.get(k)) for k in ("name", "bucket", "link")) for c in checks))
     earlier, going, hidden = known.get(state) or (None, [], [])
-    lost = []
+    lost, why = [], ""
     if earlier is None:
         try:
             earlier, going, hidden = earlier_failures(repo, sha, passed, running, [job for _, _, _, job in idle], known)
             if not going:   # with one still going this is not the last word: read again at the next look
                 known[state] = (earlier, going, hidden)
-        except Stop:
-            earlier, lost = {}, list(dict.fromkeys(name for name, _, _, _ in idle))
+        except Stop as exc:
+            earlier, lost, why = {}, list(dict.fromkeys(name for name, _, _, _ in idle)), why_unread(exc)
     for name in names - passed - running:
         if any(re.search(rf"(?:^failed: |, ){re.escape(name)}(?:, | \(|$)", text) for text in seen):
             earlier.setdefault(name, "a failure that this run recorded")
     ran += [f"{name} ({'another run of that name' if name in passed else 'an earlier run of it'} ended with {ended})"
             for name, ended in sorted(earlier.items()) if name not in ran]
-    unread += [f"{name} (its earlier runs cannot be read)" for name in lost if name not in earlier]
+    unread += [f"{name} (its earlier runs cannot be read: {why})" for name in lost if name not in earlier]
     return ran, [i for i in idle + hidden if i[0] not in earlier and i[0] not in lost], going, unread
 
 
@@ -2322,8 +2322,10 @@ def wait_for_checks(repo, pr, sha, expect_pr_event, timeout, grace, seen=()):
             raise CIStop(f"guardrail 2 (CI checks) — failed: {', '.join(bad)}" + (f"; {idle_text(checks, idle)}" if idle else "")
                          + (f"; not known: {', '.join(unread)}" if unread else ""), result=f"failed: {', '.join(bad)}")
         if unread:   # no answer of GitHub is no failure of the check: the stage stops, and nothing is recorded (#888)
-            raise CIStop(f"guardrail 2 (CI checks) — not known: {', '.join(unread)}; this is not recorded as a failure of the "
-                         "commit: run the close stage again when GitHub answers")
+            raise CIStop(f"guardrail 2 (CI checks) — not known: {', '.join(unread)}; this is not recorded as a failure of the commit: "
+                         + ("check that the token of gh may read Actions and Checks of this repository (403 and 404 are GitHub's "
+                            "answers when it may not); running the close stage again does not help before that"
+                            if any(refused(u) for u in unread) else "run the close stage again when GitHub answers"))
         strange = unknown_state(checks)
         if strange:   # a state this stage does not know is not a pass (#481 r7 #26)
             raise CIStop(f"guardrail 2 (CI checks) — in a state the close stage does not know: {', '.join(strange)}")

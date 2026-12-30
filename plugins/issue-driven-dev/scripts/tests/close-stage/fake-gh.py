@@ -29,7 +29,7 @@ Files read (all optional unless the call needs them):
   checks-<k>.json       `gh pr checks` answers in order (k = 1, 2, ...); the last repeats.
                         A missing checks-1.json means "no checks reported".
   checks.rc             exit code for gh pr checks (0 or 8)
-  job-<id>.json         `gh api repos/o/r/actions/jobs/<id>`, and annotations-<id>.json the annotations of its check run
+  job-<id>.json         `gh api repos/o/r/actions/jobs/<id>`, (job-<id>.err: what gh prints instead), and annotations-<id>.json the annotations of its check run
                         (#888), and run-<id>.json `gh api repos/o/r/actions/runs/<id>`; without the file gh fails with a 404
   earlier-runs.json     check runs of the head that `gh pr checks` no longer shows (#888). `gh api …/commits/<sha>/check-runs`
                         answers with those of the last `gh pr checks` answer that link to a job, and, only when it asks for
@@ -159,8 +159,8 @@ if argv[0] == "api" and "/rules/branches/" in argv[1]:   # like gh: the first pa
 job = re.match(r"^repos/o/r/(?:actions/(job|run)s/(\d+)$|check-runs/(\d+)/annotations\?per_page=100$)", argv[1]) if argv[0] == "api" else None
 if job:
     text = read(f"{job.group(1)}-{job.group(2)}.json" if job.group(1) else f"annotations-{job.group(3)}.json")
-    if text is None:
-        sys.stderr.write("gh: Not Found (HTTP 404)\n"); sys.exit(1)
+    if text is None:   # job-<id>.err: what gh says in its place
+        sys.stderr.write(read(f"job-{job.group(2)}.err", "gh: Not Found (HTTP 404)\n")); sys.exit(1)
     if "--jq" not in argv:
         print(text); sys.exit(0)
     out = subprocess.run(["jq", "-c", argv[argv.index("--jq") + 1]], input=text, capture_output=True, text=True)
