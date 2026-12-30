@@ -35,6 +35,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The cloud checks accept the risk descriptions in the planning and diagnosis templates (#989).** The short API key
+  prefix used to match inside words such as `risk-sensitive`. It now starts at the beginning of a line or after a
+  character other than an ASCII letter. A separate key on that line still stops publication and holds the session.
+  Change `idd-989-cloud-secret-boundaries`.
 - **`idd-close` no longer takes "the existing tests did not have to change" for a claim of test work (#874).** An issue
   that changed only text was merged by `/idd-all` and then left open. `scripts/test-claims.py` now decides which ticked
   items claim test work: an item that says only that the existing tests ran, passed or did not change is no claim, a

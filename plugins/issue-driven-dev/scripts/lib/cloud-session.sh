@@ -63,7 +63,8 @@ idd_cloud_interaction() {
 # TEST OVERRIDE (test-only; never set in production): IDD_TEST_ORIGIN_ROOT — a local path below it passes the origin check.
 
 # a home or temporary path, a credential, an email address; the credential part is IDD_CLOUD_SECRET_RE as well
-IDD_CLOUD_SECRET_RE='gh[opsur]_[A-Za-z0-9]|github[_]pat_|sk-[A-Za-z0-9_-]{8}|AKIA[0-9A-Z]{8}|Bearer +[A-Za-z0-9]|PRIVATE[ ]KEY|://[^/@[:space:]]+:[^/@[:space:]]+@'
+# Only the short API key prefix needs a left boundary: it also ends the word in "risk-sensitive" (#989).
+IDD_CLOUD_SECRET_RE='gh[opsur]_[A-Za-z0-9]|github[_]pat_|(^|[^A-Za-z])sk-[A-Za-z0-9_-]{8}|AKIA[0-9A-Z]{8}|Bearer +[A-Za-z0-9]|PRIVATE[ ]KEY|://[^/@[:space:]]+:[^/@[:space:]]+@'
 IDD_CLOUD_PRIVACY_RE='/(Users|home)/[^/<[:space:]]|/(root|mnt|private|tmp|var/folders)/|'"$IDD_CLOUD_SECRET_RE"'|[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z]'
 
 _idd_cloud_grep() { # pattern file [plain] → the matching lines (with line numbers unless plain); 0 none, 1 some, 2 the

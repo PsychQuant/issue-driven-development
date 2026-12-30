@@ -695,6 +695,25 @@ assert_eq "a pattern grep cannot use (exit 2) is an error of the scan (2), not a
 assert_eq "… and a file that cannot be read too" 2 "$(_idd_cloud_grep 'x' "$W/none" > /dev/null; echo $?)"
 assert_eq "the secret scan finds a token" hit "$(printf '%s\n' "${A}abcdef123456" > "$W/text"; idd_cloud_secret_scan "$W/text" > /dev/null && echo none || echo hit)"
 assert_eq "… and not an email address" none "$(printf 'a%sb.example\n' "$AT" > "$W/text"; idd_cloud_secret_scan "$W/text" > /dev/null && echo none || echo hit)"
+# spec-example: cloud-session-runtime / a key prefix inside an English word
+# Freeze the two original lines. Moving or rewording the templates must not remove these cases.
+plan_text='{列出 risk-sensitive boundary 怎麼 mitigate。例：concurrency → serial execution / migration → idempotent / save-durability → atomic rename / etc.}'
+diagnosis_text='- **觸及 risk-sensitive 邊界** — concurrency、migrations、backward-compat shims、security-critical paths、save-durability、ordering semantics、atomic operations、irreversible side effects'
+sample_key="${KP}ant-api03-abcdef"
+for scan in idd_cloud_secret_scan idd_cloud_privacy_scan; do
+  for prose in "$plan_text" "$diagnosis_text" "task-list-item" "fix: parent-process order"; do
+    printf '%s\n' "$prose" > "$W/text"
+    result="$("$scan" "$W/text")"; rc=$?
+    assert_eq "$scan accepts ordinary text ($prose)" "0 " "$rc $result"
+  done
+  for line in "$sample_key" "key=$sample_key" "金鑰$sample_key" "$plan_text ($sample_key)" "$diagnosis_text ${A}abcdef123456"; do
+    printf '%s\n%s\n' "$plan_text" "$line" > "$W/text"
+    result="$("$scan" "$W/text")"; rc=$?
+    assert_eq "$scan still prints only the line with the key" "1 2:$line" "$rc $result"
+  done
+  "$scan" "$W/missing-text" >/dev/null
+  assert_exit "$scan fails closed on unreadable input" 2 $?
+done
 # spec-example: cloud-session-runtime / a submodule is read from the raw difference
 R3="$W/subm"; git_fixture_init "$R3" -b main; git -C "$R3" commit -q --allow-empty -m base; SB=$(git -C "$R3" rev-parse HEAD)
 git -C "$R3" update-index --add --cacheinfo "160000,$SB,vendor/lib"; git -C "$R3" commit -q -m "add a gitlink"
@@ -713,6 +732,26 @@ echo nonsense > "$IDD_CLOUD_HOLD"; assert_eq "a file that cannot be read is secu
 PG="$PLUGIN/scripts/publish-gate.sh"
 gate() { OUT="$(CLAUDE_CODE_REMOTE=true CLAUDE_CODE_SESSION_ATTENDED="${PG_ATT:-}" bash "$PG" --cwd "$C" --issue 7 --branch idd/7-x --repo o/r "$@" 2>&1)"; RC=$?; }
 onorigin() { git -C "$O" rev-parse -q --verify refs/heads/idd/7-x 2>/dev/null || echo none; }
+# spec-example: cloud-session-runtime / a key and ordinary prose at the publish gate
+for where in prose message addition title body; do
+  new "boundary-$where"; git checkout -q -b idd/7-x
+  message="$plan_text"; addition="$diagnosis_text"; title="$diagnosis_text"; body="$plan_text"
+  case "$where" in
+    message) message="$message $sample_key" ;;
+    addition) addition="$addition $sample_key" ;;
+    title) title="$title $sample_key" ;;
+    body) body="$body $sample_key" ;;
+  esac
+  printf '%s\n' "$addition" > notes; git add notes; git commit -q -m "$message"
+  printf '%s\n' "$title" > "$W/pt"; printf '%s\n' "$body" > "$W/pb"; tip=$(git rev-parse HEAD)
+  gate --sha "$tip" --title-file "$W/pt" --body-file "$W/pb" --push yes
+  if [ "$where" = prose ]; then
+    assert_eq "ordinary prose in all four places passes without a hold" "0 none $tip" "$RC $(idd_cloud_hold_kind) $(onorigin)"
+  else
+    assert_eq "a key in the $where holds the session and stops the push" "3 security none" "$RC $(idd_cloud_hold_kind) $(onorigin)"
+    assert_eq "… the branch is withheld at that commit" "$tip" "$(git config --local --get branch.idd/7-x.iddwithheld)"
+  fi
+done
 new pg1; git checkout -q -b idd/7-x; git commit -q --allow-empty -m "fix: one (#7)"; S1=$(git rev-parse HEAD)
 gate --sha "$S1" --push yes; assert_eq "the frozen commit, the branch's tip, is pushed" "0 $S1" "$RC $(onorigin)"
 # spec-example: cloud-session-runtime / the frozen commit is the branch's tip
