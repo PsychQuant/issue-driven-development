@@ -4,7 +4,6 @@ import json
 import os
 import subprocess
 import sys
-import tempfile
 import unittest
 
 SCRIPT = Path(__file__).resolve().parents[2] / "online-runtime.py"
@@ -226,40 +225,35 @@ class Handoff(unittest.TestCase):
 
     def test_real_local_branch_moved_after_receipt(self):
         # Use a throwaway bare origin, not a user's repository or network.
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-            env.update(HOME=tmp, XDG_CONFIG_HOME=tmp, GIT_CONFIG_NOSYSTEM="1",
-                       GIT_CONFIG_GLOBAL=str(root / "empty-config"),
-                       GIT_AUTHOR_NAME="fixture", GIT_AUTHOR_EMAIL="fixture@example.invalid",
-                       GIT_COMMITTER_NAME="fixture", GIT_COMMITTER_EMAIL="fixture@example.invalid")
-            origin, work = root / "origin.git", root / "work"
-            def git(*args):
-                return subprocess.run(["git", *map(str, args)], env=env, check=True,
-                                      capture_output=True, text=True).stdout.strip()
-            git("init", "-q", "--bare", "-b", "main", origin)
-            git("init", "-q", "-b", "main", work)
-            (work / "a.txt").write_text("base\n")
-            git("-C", work, "add", "a.txt")
-            git("-C", work, "commit", "-qm", "base")
-            git("-C", work, "remote", "add", "origin", origin)
-            git("-C", work, "push", "-q", "origin", "main")
-            base = git("-C", work, "rev-parse", "HEAD")
-            git("-C", work, "checkout", "-qb", "idd/988-fixture")
-            (work / "a.txt").write_text("first\n")
-            git("-C", work, "commit", "-qam", "first")
-            git("-C", work, "push", "-q", "origin", "idd/988-fixture")
-            head = git("--git-dir", origin, "rev-parse", "refs/heads/idd/988-fixture")
-            packet = handoff()
-            for key in ("receipt", "current"):
-                packet[key].update(base=base, head=head)
-            self.assertEqual(self.run_check(packet, 0)["status"], "resume-review")
-            (work / "a.txt").write_text("later\n")
-            git("-C", work, "commit", "-qam", "later")
-            git("-C", work, "push", "-q", "origin", "idd/988-fixture")
-            packet["current"]["head"] = git("--git-dir", origin, "rev-parse", "refs/heads/idd/988-fixture")
-            self.assertIn("head", self.run_check(packet, 3)["blockers"])
-            self.assertEqual(git("--git-dir", origin, "rev-parse", "refs/heads/main"), base)
+        # test.sh uses the common checked Git fixture setup before Python.
+        # Keep its cleared environment, private config/template, and ceiling;
+        # do not create a repository or drop the isolation variables here.
+        root = Path(os.environ["IDD_ONLINE_RUNTIME_GIT"])
+        origin, work = root / "origin.git", root / "work"
+        def git(*args):
+            return subprocess.run(["git", *map(str, args)], check=True,
+                                  capture_output=True, text=True).stdout.strip()
+        (work / "a.txt").write_text("base\n")
+        git("-C", work, "add", "a.txt")
+        git("-C", work, "commit", "-qm", "base")
+        git("-C", work, "remote", "add", "origin", origin)
+        git("-C", work, "push", "-q", "origin", "main")
+        base = git("-C", work, "rev-parse", "HEAD")
+        git("-C", work, "checkout", "-qb", "idd/988-fixture")
+        (work / "a.txt").write_text("first\n")
+        git("-C", work, "commit", "-qam", "first")
+        git("-C", work, "push", "-q", "origin", "idd/988-fixture")
+        head = git("--git-dir", origin, "rev-parse", "refs/heads/idd/988-fixture")
+        packet = handoff()
+        for key in ("receipt", "current"):
+            packet[key].update(base=base, head=head)
+        self.assertEqual(self.run_check(packet, 0)["status"], "resume-review")
+        (work / "a.txt").write_text("later\n")
+        git("-C", work, "commit", "-qam", "later")
+        git("-C", work, "push", "-q", "origin", "idd/988-fixture")
+        packet["current"]["head"] = git("--git-dir", origin, "rev-parse", "refs/heads/idd/988-fixture")
+        self.assertIn("head", self.run_check(packet, 3)["blockers"])
+        self.assertEqual(git("--git-dir", origin, "rev-parse", "refs/heads/main"), base)
 
     def test_forged_verified_or_digest_refused(self):
         for key, value in (("review", "verified"), ("head", "abc"), ("issue", True)):

@@ -1,4 +1,12 @@
 #!/usr/bin/env bash
-set -eu
+set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-python3 -B "$HERE/test.py"
+. "$HERE/../../lib/assert-helpers.sh"
+. "$HERE/../../lib/git-fixture-helpers.sh"
+git_fixture_setup
+FIXTURE=$(git_fixture_mktemp) || exit 1
+git_fixture_init "$FIXTURE/origin.git" --bare -b main
+git_fixture_init "$FIXTURE/work" -b main
+export IDD_ONLINE_RUNTIME_GIT="$FIXTURE"
+python3 -B "$HERE/test.py"; assert_exit "online-runtime Python tests" 0 "$?"
+print_summary "online-runtime"
