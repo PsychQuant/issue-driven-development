@@ -210,6 +210,23 @@ echo x > "$D/log.txt"; is "every file is there" 0 unchanged; assert_eq "… fetc
 : > "$D/_manifest.json"; is "a list that cannot be read" 1 unchanged; assert_eq "… fetches none" "check 7 idd-all;" "$(tr '\n' ';' < "$S/files")"; rm -r "$WORK/.claude"
 fresh; is "no diagnosis to go on from" 1 no-diagnosis; assert_eq "… asks for no files" "" "$(cat "$S/files")"
 
+echo "diagnosis-resume: idd-diagnose was called and posted nothing (#397, #422)"
+# spectra-scenario: idd-pr-hitl-modes / idd-diagnose refuses on an issue that has an old Diagnosis / what idd-diagnose left behind
+before() { sed -n 's/^#7 newest Diagnosis: //p' <<<"$OUT"; }
+posted() { # the value of BEFORE → what the block after idd-diagnose says about its exit code
+  POUT=$(GITHUB_REPO=o/r N=7 bash -c "$(cut_block "$ALL" '>>> diagnosis-posted' | sed "s|^BEFORE='[^']*'|BEFORE='$1'|")" 2>&1); sed -n 's/^→ Phase 2: a new Diagnosis: exited //p' <<<"$POUT"; }
+U=https://github.com/o/r/issues/7#issuecomment
+diagnosed; sub "crashes" "stops"; phase2; assert_eq "diagnosed again: the block names the Diagnosis there is" "1 $U-101" "$SAYS $(before)"
+assert_eq "nothing was posted" 1 "$(posted "$U-101")"
+comment MEMBER me "Which of the two is it?"; assert_eq "only a question was posted" 1 "$(posted "$U-101")"
+comment NONE stranger "$REPORT"; assert_eq "only an outsider posted a Diagnosis" 1 "$(posted "$U-101")"
+comment MEMBER me "$REPORT"; assert_eq "a new one was posted, with the same words" 0 "$(posted "$U-101")"
+echo repos/o/r/issues/7/comments > "$S/fail"; assert_eq "the comments cannot be read" 3 "$(posted "$U-101")"; rm "$S/fail"
+assert_eq "the value was not filled in" 2 "$(posted '<URL>')"
+fresh; phase2; assert_eq "an issue without a Diagnosis" "1 none" "$SAYS $(before)"; assert_eq "… and still none" 1 "$(posted none)"
+comment MEMBER me "$REPORT"; assert_eq "… and its first one" 0 "$(posted none)"
+diagnosed; phase2; assert_eq "not diagnosed again: nothing to compare" "0 " "$SAYS $(before)"
+
 echo "diagnosis-resume: what cannot be read is no answer"
 diagnosed; echo repos/o/r/issues/7/comments > "$S/fail"; is "the comments cannot be read" 3 ""
 echo repos/o/r/issues/7 > "$S/fail"; is "the body cannot be read" 3 ""
@@ -288,6 +305,7 @@ P2="$(sed -n '/^### Phase 2: Diagnose/,/^#### meeting 分派前/p' "$ALL")"
 line_of() { printf '%s\n' "$P2" | grep -nF -- "$1" | head -1 | cut -d: -f1; }
 assert_true "the check stands before the gate, and the gate before the guard of a run without a branch" \
   '[ "$(line_of ">>> diagnosis-resume")" -lt "$(line_of "scripts/actionability-gate.sh\" --repo")" ] && [ "$(line_of "scripts/actionability-gate.sh\" --repo")" -lt "$(line_of ">>> no-branch-guard")" ]'
+assert_true "the comparison stands before the gate" '[ "$(line_of ">>> diagnosis-posted")" -lt "$(line_of "scripts/actionability-gate.sh\" --repo")" ]'
 assert_grep "no exit line is no go" '或輸出裡沒有 `diagnosis-resume exited 0` 這一行' "$P2"
 assert_grep "Phase 3 takes up the findings of the Verify" 'Phase 3 先修那些列' "$P2"
 assert_grep "the score of the premise can be old" '沿用舊的 Diagnosis 時（#350）可以是很久以前的' "$P2"

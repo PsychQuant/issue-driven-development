@@ -48,15 +48,15 @@ assert_eq "without --base: origin's default branch" code "$(bash "$PLUGIN/script
 echo "run-route: the dispatch of the chain, as written"
 awk '/# <<< phase-dispatch/{exit} on{print} /# >>> phase-dispatch/{on=1}' "$PLUGIN/skills/idd-all-chain/SKILL.md" > "$W/dispatch.sh"
 assert_true "the dispatch was found" "[ \$(wc -l < '$W/dispatch.sh') -ge 20 ]"
-# spectra-scenario: idd-all-chain / verify FAIL in one root subtree halts only that subtree
+# spectra-scenario: idd-all-chain / verify FAIL in one root subtree halts only that subtree / the queue after a sub-run of root 5 ended
 # #5 and #6 are issues of root 5, #12 of root 12; CURRENT has ended with PHASE
 dispatch() { # shell current phase
   local f=(); [ "$1" = bash ] || f=(-f)
-  CLAUDE_PLUGIN_ROOT="$PLUGIN" CWD="$R" GITHUB_REPO=o/r DEFAULT=main CURRENT="$2" PHASE="$3" "$1" ${f[@]+"${f[@]}"} -c '
+  CLAUDE_PLUGIN_ROOT="$PLUGIN" CWD="$R" GITHUB_REPO=o/r DEFAULT=main CURRENT="$2" PHASE="$3" SEC="${SEC-no}" "$1" ${f[@]+"${f[@]}"} -c '
     declare -A PROCESSED FAIL_ROOTS ROOT_ID_MAP 2>/dev/null   # bash 3.2 has no such maps: the numbers then index plain arrays
     FAILED_ROOTS=""; CHAINED_ORDER=(); FAILED_AT=(); MEETINGS=(); CURRENT_ROOT=5
     ROOT_ID_MAP[5]=5; ROOT_ID_MAP[6]=5; ROOT_ID_MAP[12]=12; QUEUE=(6 12)
-    F=$1; G=0
+    F=$1; G=0; SECURITY_LEFT=$SEC
     for once in 1; do eval "$(cat "$F")"; G=1; done   # eval, not the dot command: zsh keeps a continue inside a sourced file
     echo "processed=${PROCESSED[$CURRENT]%%:*} queue=${QUEUE[*]} chained=${CHAINED_ORDER[*]} meetings=${MEETINGS[*]} went-on=$G" ' _ "$W/dispatch.sh" 2>&1 | tail -1
 }
@@ -87,11 +87,17 @@ verified_as "$ONE" "2 / 2" "$HEAD_SHA" LOW "a comma" "In-scope fix"
 chain_after "0 Blocking, one LOW In-scope fix: the root goes on" "$WENT"
 verified_as "$ONE" "2 / 2" "$HEAD_SHA" "${ROW[@]}"
 chain_after "0 Blocking, one MEDIUM In-scope fix: the root goes on" "$WENT"
-OUT=$(CLAUDE_PLUGIN_ROOT="$PLUGIN" CWD="$R" GITHUB_REPO=o/r DEFAULT=main CURRENT=6 PHASE=needs-fix CURRENT_ROOT=5 \
+OUT=$(CLAUDE_PLUGIN_ROOT="$PLUGIN" CWD="$R" GITHUB_REPO=o/r DEFAULT=main CURRENT=6 PHASE=needs-fix CURRENT_ROOT=5 SECURITY_LEFT=no \
   bash -c 'for once in 1; do eval "$(cat "$1")"; done' _ "$W/dispatch.sh" 2>&1)
 assert_grep "… and the open row is named, with the report" "row 4 (MEDIUM): the message names no file — https://github.com/o/r/issues/6#issuecomment-77" "$OUT"
 chain_after "… not when the phase was not synced" "$HALTED" implemented
 verified_as "$ONE" "2 / 2" "$OTHER_SHA" "${ROW[@]}"; chain_after "… not on a report of another commit" "$HALTED"
+# spectra-scenario: idd-all-chain / a root is left with a security vulnerability / which rows keep the cluster branch in the clone
+KEY=branch.idd/chain-5-x.iddwithheld; held() { git -C "$R" config --local --get-all "$KEY" | sort -u | tr '\n' ' '; }
+assert_eq "nothing was withheld up to here" "" "$(held)"
+SEC=yes; chain_after "0 Blocking, and the open row is a security vulnerability: the root is halted" "$HALTED"; assert_eq "… and Phase 3 is told" "#6 " "$(held)"; git -C "$R" config --local --unset-all "$KEY"
+SEC=""; chain_after "… also when nobody said whether it is one" "$HALTED"; assert_eq "… and Phase 3 is told" "#6 " "$(held)"; git -C "$R" config --local --unset-all "$KEY"; unset SEC
+assert_grep "the chain asks for that answer right before" "  SECURITY_LEFT=''" "$(grep -B1 '# >>> phase-dispatch' "$PLUGIN/skills/idd-all-chain/SKILL.md")"
 verified_as "$ONE" "1 / 2" "$HEAD_SHA" "${ROW[@]}"; chain_after "… not with a requirement that is not met" "$HALTED"
 verified_as "1 blocking, 1 in-scope fix, 0 follow-up" "2 / 2" "$HEAD_SHA" "${ROW[@]}" HIGH b Blocking
 chain_after "one Blocking row: the root is halted" "$HALTED"
@@ -120,8 +126,8 @@ ended() { # shell block "how #6 ended" → what the block printed; #5 is the roo
     REVIEW_FLAG="" LOWEST_ROOT=5 N_ROOTS=1 TRAVERSAL=dfs "$1" ${f[@]+"${f[@]}"} -c '
     declare -A PROCESSED FAIL_ROOTS ROOT_ID_MAP DEPTH_MAP 2>/dev/null
     ROOT_ISSUES_SORTED=(5); CHAINED_ORDER=(5 6); FAILED_AT=(); MEETINGS=(); ROOT_ID_MAP[5]=5; ROOT_ID_MAP[6]=5; DEPTH_MAP[5]=0; DEPTH_MAP[6]=1
-    PROCESSED[5]=verified; PROCESSED[6]=$2; PR_URL=https://github.com/o/r/pull/9; REFS_LIST="#5 #6"
-    eval "$(cat "$1")"' _ "$W/$2" "$3" 2>&1; }
+    PROCESSED[5]=verified; PROCESSED[6]=$2; PR_URL=${3:-https://github.com/o/r/pull/9}; REFS_LIST="#5 #6"
+    eval "$(cat "$1")"' _ "$W/$2" "$3" "${4:-}" 2>&1; }
 LEFT="open: row 4 (MEDIUM): the message names no file — https://github.com/o/r/issues/6#issuecomment-77"
 for sh in bash zsh; do
   OUT=$(ended "$sh" report.sh "$LEFT")
@@ -138,6 +144,30 @@ for sh in bash zsh; do
   refute_grep "$sh: … and not that every verify passed" "per-issue verify PASS" "$PR"
   ended "$sh" pr.sh verified > /dev/null; PR=$(cat "$W/pr.txt" 2>/dev/null); rm -f "$W/pr.txt"
   assert_grep "$sh: nothing left open: the box is ticked, as before" "- [x] **Verify-gated**: per-issue verify PASS" "$PR"
+  git -C "$W/o.git" update-ref -d refs/heads/idd/chain-5-x; git -C "$R" config --local "$KEY" "#6"
+  OUT=$(ended "$sh" pr.sh verified); assert_grep "$sh: a security vulnerability is open: no pull request" "No cluster PR: a security vulnerability is open at #6" "$OUT"
+  assert_eq "$sh: … and nothing was pushed" "none " "$([ -e "$W/pr.txt" ] && echo some || echo none) $(git -C "$W/o.git" for-each-ref)"
+  OUT=$(ended "$sh" report.sh verified withheld); assert_grep "$sh: … the report says where the commits are" "a security vulnerability is open at #6 — the branch is only in this clone" "$OUT"
+  refute_grep "$sh: … and does not say that the cluster is ready" "ready to merge" "$OUT"; git -C "$R" config --local --unset-all "$KEY"
+done
+
+echo "run-route: the final report of several roots, as written"
+# spectra-scenario: idd-all-chain / multi-root forest report shows per-root status / forest tree output for the scenario above
+printf '{"spawned": [%s, %s, %s]}' '{"issue_number": 34, "spawned_by": "idd-implement", "spawn_step": "Step 5.7", "spawn_kind": "sister-bug", "root_id": 44}' \
+  '{"issue_number": 41, "spawned_by": "idd-verify", "spawn_step": "Phase 4", "spawn_kind": "follow-up-finding", "root_id": 44}' \
+  '{"issue_number": 48, "spawned_by": "idd-plan", "spawn_step": "Step 2.5", "spawn_kind": "tangential", "root_id": 45}' > "$W/m4.json"
+WANT="$(awk '/^##### Example: forest tree output for the scenario above/{on=1} on && /^```$/{k++; next} k==1{print} k==2{exit}' "$PLUGIN/../../openspec/specs/idd-all-chain/spec.md")"
+assert_true "the Example was found" '[ "$(printf "%s\n" "$WANT" | wc -l)" -ge 12 ]'
+for sh in bash zsh; do f=(); [ "$sh" = bash ] || f=(-f)
+  OUT=$(CLAUDE_PLUGIN_ROOT="$P" CWD="$R" DEFAULT=main CLUSTER_BRANCH=idd/chain-5-x MANIFEST="$W/m4.json" REVIEW_FLAG="" TRAVERSAL=dfs "$sh" ${f[@]+"${f[@]}"} -c '
+    declare -A PROCESSED FAIL_ROOTS ROOT_ID_MAP DEPTH_MAP 2>/dev/null
+    ROOT_ISSUES_SORTED=(44 45 46 50); CHAINED_ORDER=(44 34 41 45 46); FAILED_AT=(48); MEETINGS=()
+    for i in 44 34 41; do ROOT_ID_MAP[$i]=44; done; for i in 45 48; do ROOT_ID_MAP[$i]=45; done; ROOT_ID_MAP[46]=46; ROOT_ID_MAP[50]=50
+    for i in 44 45 46 50; do DEPTH_MAP[$i]=0; done; DEPTH_MAP[34]=1; DEPTH_MAP[41]=2; DEPTH_MAP[48]=1
+    for i in 44 34 41 45; do PROCESSED[$i]=verified; done; PROCESSED[48]=failed; FAIL_ROOTS[45]=1
+    PROCESSED[46]="open: row 4 (LOW): a comma — https://github.com/o/r/issues/46#issuecomment-9"
+    PR_URL=https://github.com/o/r/pull/9; REFS_LIST="#44 #45 #46 #34 #41"; eval "$(cat "$1")"' _ "$W/report.sh" 2>&1)
+  assert_eq "$sh: the tree and the summary are those of the Example" "$(grep -v '^$' <<<"$WANT")" "$(sed -n '/^Forest summary/,/^  #50:/p' <<<"$OUT" | grep -v '^$')"
 done
 
 # spec-example: meeting-issue-type / the Action item after a change of type

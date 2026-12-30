@@ -156,6 +156,7 @@ WHILE queue is non-empty:
         processed[current] ← "verified"
         chained_order.append(current)
     ELSE IF phase == "needs-fix" AND only_in_scope_fixes_left(current):   # #891
+        # not when one of its open rows is a security vulnerability: that is a failure, and Phase 3 then pushes nothing
         # the newest verify report of this account, about HEAD, read with verify-gate.py (close-stage.py gate): 0 Blocking,
         # 0 Needs decision, every requirement met, at least one In-scope fix row. Unreadable = no
         processed[current] ← "open: " + the In-scope fix rows and the address of the report
@@ -204,6 +205,7 @@ WHILE queue is non-empty:
 | Sub-`/idd-all #N --in-chain` returns verify-FAIL phase (single root subtree) | Halt that root's subtree only; purge same-root pending from queue; other root subtrees CONTINUE; preserve all commits on cluster branch; Phase 4 report shows per-root FAIL/PASS |
 | Sub-`/idd-all #N --in-chain` returns verify-FAIL phase (the only root subtree) | Equivalent to halting whole queue; preserve commits; Phase 4 shows single root FAIL |
 | Sub-`/idd-all #N --in-chain` returns verify-FAIL phase, and its report has 0 Blocking and only In-scope fix rows left to fix (#891) | The root goes on: a run in a chain fixes Blocking findings only, so that run did all it may do. The issue goes into the PR with phase `needs-fix`; the PR and the Phase 4 report (`OPEN`, `△`) say which issues are left open, and the report names the rows |
+| Sub-`/idd-all #N --in-chain` leaves a security vulnerability in a Blocking or In-scope fix row (#891) | A failed root, also with 0 Blocking. The issue is recorded in the clone (`branch.<cluster-branch>.iddwithheld`); Phase 3 pushes nothing and opens no PR, for no root; Phase 4 names the issue and says how a person goes on |
 | `git`/`gh` command failure during Phase 0 | Abort before mutations |
 | Branch hash8 collision (N>1) | Fallback to hash16; double collision → Phase 0.5 abort |
 | Manifest schema mismatch (v1 on disk under v2 helper) | Helper exits 1 (fail-fast, no silent migrate) |
@@ -212,7 +214,7 @@ WHILE queue is non-empty:
 
 **No rebase, no revert, no auto-cleanup**. The cluster branch is the audit trail of the run; preserving partial commits is a feature, not a bug. For multi-root chains, partial work from completed root subtrees coexists with halted FAIL root's partial commits on the same branch — user reviews the cluster PR and decides whether to revert FAIL root's commits or merge all and follow up. Recovery options the Phase 4 report MUST surface (per-root FAIL):
 
-1. `/idd-verify --pr <future-PR>` to inspect FAIL details (the cluster PR opens at Phase 3 regardless)
+1. `/idd-verify --pr <future-PR>` to inspect FAIL details (the cluster PR opens at Phase 3 regardless, unless a security vulnerability is open)
 2. `/idd-implement #failing --branch-override <cluster-branch>` to retry the failing issue on cluster branch
 3. `/idd-all-chain #failing` from clean main (creates new branch, leaves this cluster for cleanup)
 4. Discard cluster: `gh pr close` + `git checkout --no-overwrite-ignore <default>` + `git branch -D <cluster-branch>`
@@ -275,6 +277,7 @@ The chain run terminates in one of these states:
 |-------------|---------------|------------------|
 | Queue empty, all verified | 4 (final report) | Review PR → merge → `/idd-close #<root> #<chained...>` |
 | Queue empty, some issues left open (In-scope fixes only, #891) | 4 (final report) | Correct the named rows on the cluster branch and verify those issues again, or accept them → merge → `/idd-close` |
+| A security vulnerability left open (#891) | 4 (final report), no push | Check the commits in the clone, repair, verify again, then push by hand |
 | Verify FAIL on a chained issue | 2 (halt) | Inspect verify findings → recovery path from abort report |
 | `gh pr create` failure | 3 (partial) | Manual `gh pr create` against cluster branch |
 | Phase 0 pre-flight failure | 0 (no mutations) | Fix prerequisite (auth / clean tree / branch name collision) |

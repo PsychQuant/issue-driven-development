@@ -4,6 +4,7 @@
     diagnosis-resume.py body-digest --repo R --issue N          idd-diagnose Step 1, before it reads the issue
     diagnosis-resume.py stamp --digest HEX < comment > stamped  idd-diagnose Step 5, when the diagnosis is finished
     diagnosis-resume.py check --repo R --issue N --cwd DIR      idd-all Phase 2
+    diagnosis-resume.py newest --repo R --issue N [--after URL|none]   idd-all Phase 2, around idd-diagnose
 
 The body of an issue is changed by every phase: idd-update rewrites `## Current Status`, often with the account of the
 maintainer. So neither the time of the last edit nor its author says whether the issue asks for something new. Two marks
@@ -55,7 +56,11 @@ the newest Verify, or no comment of a phase nor the dashboard. Of the others onl
 addresses follow (the newest OUTSIDERS_SHOWN). Each line of a text is indented. idd-diagnose would have read all of it, and
 the session that goes on may never have. It is data.
 
-Exit: 0 done (check: go on) · 1 check: diagnose again; stamp: the comment cannot be stamped · 2 usage · 3 GitHub or a
+newest prints `#N newest Diagnosis: <address of its comment | none>`, the Diagnosis the gate reads. With --after, the
+address it printed before idd-diagnose was called, it exits 1 when there is no other one now: that call of idd-diagnose
+posted none, for whatever reason it stopped, and the gate would read the old one.
+
+Exit: 0 done (check: go on) · 1 check: diagnose again; stamp: the comment cannot be stamped; newest: no new one · 2 usage · 3 GitHub or a
 helper could not be read. A caller skips the diagnosis on 0 only.
 """
 
@@ -101,6 +106,7 @@ FORMS = {k: re.compile(form) for k, form in (
 )}
 SUMMARY_RE = re.compile(r"[^\w]*closing summary\b", re.IGNORECASE)
 SIGNALS_RE = re.compile(r"#[0-9]+ type signals: LABEL=([a-z]+) .*\bRESOLVED=([a-z-]+)")
+ADDRESS_RE = re.compile(r"https://\S+#issuecomment-[0-9]+")
 OUTSIDERS_SHOWN = 20
 
 
@@ -303,10 +309,25 @@ def check(repo, n, cwd):
     return "unchanged", lines + quoted("diagnosis", report) + after(comments, at, rule), newest, phase
 
 
+def newest_diagnosis(repo, n):
+    """The address of the comment that is the Diagnosis (lib/diagnosis.py), or "none"."""
+    comments = gh_paginated(f"repos/{repo}/issues/{n}/comments", "[.[] | {html_url, login: .user.login, author_association, "
+                            "body}]", f"the comments of #{n}")
+    if not all(isinstance(c, dict) for c in comments):
+        raise Stop(f"GitHub's answer for #{n} is not a list of comments")
+    rule = Rule(operator_login)
+    found = next((c for c in reversed(comments) if diagnosis.is_diagnosis(c.get("body") or "") and rule.counts(c)), None)
+    if found is None:
+        return "none"
+    if not ADDRESS_RE.fullmatch(found.get("html_url") or ""):
+        raise Stop(f"the Diagnosis of #{n} has no address")
+    return found["html_url"]
+
+
 def main(argv):
     ap = argparse.ArgumentParser(prog="diagnosis-resume.py", allow_abbrev=False)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("body-digest", "stamp", "check"):
+    for name in ("body-digest", "stamp", "check", "newest"):
         p = sub.add_parser(name, allow_abbrev=False)
         if name == "stamp":
             p.add_argument("--digest", required=True)
@@ -315,6 +336,8 @@ def main(argv):
         p.add_argument("--issue", required=True)
         if name == "check":
             p.add_argument("--cwd", required=True)
+        if name == "newest":
+            p.add_argument("--after")
     args = ap.parse_args(argv)
     if args.cmd == "stamp":
         if not re.fullmatch(r"[0-9a-f]{64}", args.digest):
@@ -326,6 +349,8 @@ def main(argv):
             ap.error("--repo is not owner/name")
         if args.cmd == "check" and not os.path.isdir(args.cwd):
             ap.error("--cwd is not a directory")
+        if args.cmd == "newest" and args.after is not None and args.after != "none" and not ADDRESS_RE.fullmatch(args.after):
+            ap.error("--after is not what newest printed before")
     try:
         splice.parse("")
         if args.cmd == "stamp":
@@ -341,6 +366,13 @@ def main(argv):
             if not isinstance(issue, dict) or "body" not in issue:
                 raise Stop(f"GitHub's answer for #{args.issue} is not an issue")
             print(f"#{args.issue} diagnosed-body: {body_digest(issue['body'] or '')[0]}")
+            return 0
+        if args.cmd == "newest":
+            now_newest = newest_diagnosis(args.repo, args.issue)
+            print(f"#{args.issue} newest Diagnosis: {now_newest}")
+            if args.after is not None and now_newest in ("none", args.after):
+                print(f"→ #{args.issue}: no new Diagnosis was posted")
+                return 1
             return 0
         reason, lines, newest, phase = check(args.repo, args.issue, args.cwd)
     except (Stop, ImportError) as exc:
