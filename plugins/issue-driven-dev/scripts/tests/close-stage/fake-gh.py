@@ -9,6 +9,7 @@ Files read (all optional unless the call needs them):
   comment-editor.json   GraphQL answer for the last editor of a comment (default: me)
   perm-<login>.json     collaborator permission of <login> (default: admin)
   authors.json          GraphQL issue state/author/editor/userContentEdits/timelineItems (default: OPEN, author me, nothing else)
+  deletions.json        the answer when only the deleted comments of the issue are asked for (default: authors.json)
   pr-people.json        GraphQL PR author/isDraft/reviewDecision/reviews/comments/edits/timeline (default: author me, none)
                         Like GitHub, a GraphQL answer holds only the fields the query asked for: `filteredCount` is
                         removed from an answer when the query does not name it (the 2026-11 bug compared totalCount,
@@ -104,6 +105,8 @@ if argv[:2] == ["api", "graphql"]:
         print(read("comment-editor.json", '{"data":{"node":{"editor":{"login":"me"}}}}')); sys.exit(0)
     if "node(id" in q:
         print(read("minimized.json", '{"data":{"node":{"isMinimized":false}}}')); sys.exit(0)
+    if "COMMENT_DELETED_EVENT]" in query and read("deletions.json") is not None:   # the deleted comments alone (#350)
+        print(answer(read("deletions.json"))); sys.exit(0)
     print(answer(read("authors.json", '{"data":{"repository":{"issue":{"state":"OPEN","author":{"login":"me"},"editor":null,'
                '"userContentEdits":{"totalCount":0,"nodes":[]},'
                '"timelineItems":{"totalCount":3,"filteredCount":0,"nodes":[]}}}}}'))); sys.exit(0)

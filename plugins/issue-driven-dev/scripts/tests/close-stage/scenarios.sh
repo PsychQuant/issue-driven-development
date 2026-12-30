@@ -113,7 +113,7 @@ PASS_LINE="**PASS** — 0 blocking, 0 follow-up"
 SEATLESS="without the cross-model seat (its quota was used up)"   # #890: how a decision, and a report, name that one gap
 ONLY_GAP="codex: cross-model pass incomplete — its quota is used up"
 SEAT_WAY="a person may decide to merge without that seat, and the close stage then merges (references/close-stage-rerun.md, #890)"
-SINCE_DIAGNOSIS="after the Diagnosis the run goes by was posted"   # #350: when a comment was deleted
+SINCE_DIAGNOSIS="on 2026-01-02, after the earliest Diagnosis still on the issue was posted (2026-01-01)"   # #350: when a comment was deleted
 LEFT="**FAIL** — 0 blocking, 1 in-scope fix"   # #607: a PASS with an incomplete coverage line is unparseable to the gate
 base_of() { git -C "$C" merge-base origin/main "$1"; }
 
@@ -626,11 +626,18 @@ stop_case "more issue events than one read returns, all after the run began (r5 
 # spec-example: idd-pr-hitl-modes / a comment deleted before the run began
 # spectra-scenario: idd-pr-hitl-modes / An outsider deletes a comment before the run begins / a comment deleted before the run began
 # #350: a run can go by a Diagnosis older than itself. The one of the fixture is of 2026-01-01.
-issue_events() { # count "type login time[;type login time…]" → the newest events of the issue, and how many there are
+old_diagnosis() { # login association → a Diagnosis of 2025-12-01 in front of the one of the fixture
+  python3 - "$S/gh/comments.json" "$1" "$2" <<'EOF'
+import json, sys
+p, login, assoc = sys.argv[1:4]; cs = json.load(open(p)); t = "2025-12-01T00:00:00Z"
+json.dump([dict(cs[0], id=70, node_id="IC_70", user={"login": login, "type": "User"}, author_association=assoc, created_at=t, updated_at=t)] + cs, open(p, "w"))
+EOF
+}
+issue_events() { # count ["type login time[;type login time…]"] → the newest events of the issue, and how many there are
   issue_meta_json "$(python3 - "$@" <<'EOF'
 import json, sys
 nodes = []
-for row in sys.argv[2].split(";"):
+for row in sys.argv[2].split(";") if len(sys.argv) > 2 else []:
     kind, who, at = row.split()
     who = None if who == "-" else {"login": who}
     nodes.append({"__typename": kind, "createdAt": at, **({"deletedCommentAuthor": who} if kind == "CommentDeletedEvent" else {"actor": dict(who, __typename="User")})})
@@ -642,11 +649,19 @@ pr_scenario deleted-since-diagnosis; issue_events 1 "CommentDeletedEvent strange
 pr_scenario deleted-since-unknown; issue_events 1 "CommentDeletedEvent - 2026-01-02T00:00:00Z"; run_stage; stop_case "… by an account GitHub does not name" "a comment by an unknown account was deleted $SINCE_DIAGNOSIS"
 pr_scenario deleted-since-own; issue_events 1 "CommentDeletedEvent me 2026-01-02T00:00:00Z"; run_stage; merged_case "… one of this account"
 pr_scenario labelled-since-diagnosis; issue_events 1 "LabeledEvent teammate 2026-01-02T00:00:00Z"; run_stage; merged_case "a label a teammate added between the Diagnosis and the run"
-pr_scenario deleted-then-diagnosed; add_comment me diag-simple -1800; issue_events 1 "CommentDeletedEvent stranger 2026-01-02T00:00:00Z"; run_stage; merged_case "a comment deleted before the newest Diagnosis"
+pr_scenario deleted-then-diagnosed; add_comment me diag-simple -1800; issue_events 1 "CommentDeletedEvent stranger 2026-01-02T00:00:00Z"; run_stage; stop_case "a comment deleted between two Diagnoses, both before the run" "a comment by stranger was deleted $SINCE_DIAGNOSIS"
+pr_scenario deleted-then-rediagnosed; add_comment me diag-simple 0; issue_events 1 "CommentDeletedEvent stranger 2026-01-02T00:00:00Z"; run_stage; stop_case "… the second Diagnosis is one of this run" "a comment by stranger was deleted $SINCE_DIAGNOSIS"
+pr_scenario deleted-before-both; add_comment me diag-simple 0; issue_events 1 "CommentDeletedEvent stranger 2025-12-31T00:00:00Z"; run_stage; merged_case "a comment deleted before the earliest Diagnosis"
+pr_scenario deleted-after-teammates; old_diagnosis teammate MEMBER; issue_events 1 "CommentDeletedEvent stranger 2025-12-20T00:00:00Z"; run_stage; stop_case "the earliest Diagnosis is one of a teammate" "was deleted on 2025-12-20, after the earliest Diagnosis still on the issue was posted (2025-12-01)"
 pr_scenario deleted-in-the-wait; issue_events 1 "CommentDeletedEvent stranger 2026-01-02T00:00:00Z"; mv "$S/gh/authors.json" "$S/later.json"; printf 'cp "%s" "%s"\n' "$S/later.json" "$S/gh/authors.json" > "$S/gh/on-checks.sh"; run_stage
 stop_case "such a deletion that GitHub shows only right before the merge" "a comment by stranger was deleted $SINCE_DIAGNOSIS"
-pr_scenario events-since-diagnosis; issue_events 150 "LabeledEvent me 2026-01-02T00:00:00Z;LabeledEvent me 2099-01-01T00:00:00Z"; run_stage; stop_case "more events than one read returns, the oldest read is newer than the Diagnosis" "more entries than one read returns"
-pr_scenario events-before-diagnosis; issue_events 150 "LabeledEvent me 2025-12-31T00:00:00Z;LabeledEvent me 2099-01-01T00:00:00Z"; run_stage; merged_case "… and the oldest read is older than the Diagnosis"
+pr_scenario events-since-diagnosis; issue_events 150 "CommentDeletedEvent me 2026-01-02T00:00:00Z;CommentDeletedEvent me 2099-01-01T00:00:00Z"; run_stage; stop_case "more deleted comments than one read returns, the oldest read is newer than the Diagnosis" "more entries than one read returns"
+pr_scenario events-before-diagnosis; issue_events 150 "CommentDeletedEvent me 2025-12-31T00:00:00Z;CommentDeletedEvent me 2099-01-01T00:00:00Z"; run_stage; merged_case "… and the oldest read is older than the Diagnosis"
+# A long timeline: its events since the Diagnosis do not hide the deleted comments, which are then read alone.
+long_timeline() { mv "$S/gh/authors.json" "$S/gh/deletions.json"; issue_events 150 "LabeledEvent me 2026-01-02T00:00:00Z"; }   # what issue_events wrote becomes the answer about deleted comments
+pr_scenario events-long; issue_events 0; long_timeline; run_stage; merged_case "150 events since the Diagnosis, and no comment was deleted"
+pr_scenario events-long-deleted; issue_events 1 "CommentDeletedEvent stranger 2026-01-02T00:00:00Z"; long_timeline; run_stage; stop_case "… and one was, which the newest events hide" "a comment by stranger was deleted $SINCE_DIAGNOSIS"
+pr_scenario events-long-unread; issue_events 0; long_timeline; echo '{"data":{"repository":{"issue":null}}}' > "$S/gh/deletions.json"; run_stage; stop_case "… and the deleted comments cannot be read" "could not read the issue's deleted comments"
 # spec-example: idd-pr-hitl-modes / timeline answers and the result
 # spectra-scenario: idd-pr-hitl-modes / A PR whose only timeline entries are its commits / timeline answers and the result
 # 2026-11-10: GitHub's totalCount counts every timeline entry (commits, comments); the entries that match the filter are
