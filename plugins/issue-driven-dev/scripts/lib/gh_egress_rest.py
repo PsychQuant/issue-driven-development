@@ -15,6 +15,7 @@ sessions block; REST works everywhere, so this is the transport in every environ
                 gh api repos/R/issues/N -X PATCH --input - --jq .html_url            stdin {"title","body","milestone"}
                 (no PATCH fields: the URL of the first read is printed)
   pr-create     gh api repos/R/pulls -X POST --input - --jq .html_url                stdin {"title","body","head","base"}
+                with --draft: same POST, draft:true, validate JSON creation receipt before output
   pr-edit       gh api repos/R/pulls/N -X PATCH --input - --jq .html_url             stdin {"title","body"} (#832)
 
 Every call carries `--hostname` when the host is known: from HOST/OWNER/REPO, a URL, GH_REPO or the git remote. A bare
@@ -75,7 +76,8 @@ VALUE_FLAGS = {
                 "--body-file": "body_file", "-F": "body_file"},
 }
 BOOL_FLAGS = {"edit": {"--remove-milestone": "remove_milestone", "--allow-heading-loss": "allow_heading_loss"},
-              "edit-comment": {"--allow-heading-loss": "allow_heading_loss"}}
+              "edit-comment": {"--allow-heading-loss": "allow_heading_loss"},
+              "pr-create": {"--draft": "draft"}}
 LIST_KEYS = {"label", "assignee", "add_label", "remove_label", "add_assignee", "remove_assignee"}
 
 
@@ -410,7 +412,7 @@ def edit(opts, pos):
 
 
 def pr_create(opts, pos):
-    """Open a pull request (#832): title, body, head and base, and nothing else."""
+    """Open a pull request (#832); explicit --draft uses the same gate and a checked receipt."""
     if pos:
         raise Refuse(f"`pr-create` takes no positional arguments; got: {' '.join(pos)}")
     for key in ("title", "base", "head"):
@@ -420,9 +422,42 @@ def pr_create(opts, pos):
     body = body_of(opts)
     if body is None:   # a body lost upstream must not open a pull request without one
         raise Refuse("`pr-create` needs --body or --body-file")
-    to.settle()
-    return to.run("/pulls", ["-X", "POST"] + WRITE,
-                  {"title": opts["title"], "body": body, "head": opts["head"], "base": opts["base"]})
+    settled_url, _ = to.settle()
+    payload = {"title": opts["title"], "body": body, "head": opts["head"], "base": opts["base"]}
+    if not opts.get("draft"):
+        return to.run("/pulls", ["-X", "POST"] + WRITE, payload)
+    # A single draft POST only. On ambiguous response, do not retry, convert to
+    # ready, or output a success URL. The caller must reconcile through a read.
+    payload["draft"] = True
+    r = to.call("/pulls", ["-X", "POST", "--input", "-"], payload)
+    if r.returncode == 0:
+        try:
+            receipt = json.loads(r.stdout or "")
+            url = receipt["html_url"]
+            target = urllib.parse.urlsplit(url)
+            settled = urllib.parse.urlsplit(settled_url)
+            base, head = receipt["base"], receipt["head"]
+            branch_owner, separator, branch_ref = opts["head"].partition(":")
+            if not separator:
+                branch_ref = branch_owner
+                expected_head = head["repo"]["full_name"].lower() == to.repo.lower()
+            else:
+                expected_head = head["repo"]["full_name"].split("/")[0].lower() == branch_owner.lower()
+            if (receipt["draft"] is True and receipt["state"] == "open"
+                and not re.search(r"\s", url)
+                and target.scheme == settled.scheme and target.netloc.lower() == settled.netloc.lower()
+                and not target.query and not target.fragment
+                and re.fullmatch(r"/" + re.escape(to.repo) + r"/pull/[1-9][0-9]*", target.path, re.I)
+                and base["ref"] == opts["base"] and base["repo"]["full_name"].lower() == to.repo.lower()
+                and expected_head and head["ref"] == branch_ref):
+                print(url)
+                return 0
+        except (ValueError, TypeError, KeyError, AttributeError):
+            pass
+    print(f"✗ gh-egress: draft POST outcome not confirmed for {to.subj}; "
+          "readback required. Inspect matching open PR before any retry; no ready-PR fallback.",
+          file=sys.stderr)
+    return own_code(r.returncode) if r.returncode else 1
 
 
 def pr_edit(opts, pos):

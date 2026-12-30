@@ -236,7 +236,12 @@ verify → handoff phases in the existing canonical skills.
    portable host with an unavailable gate/transport stops before the write.
    Only where the actual adapter supports gated **draft** PR publication may a
    single run deliver a draft with the process gap; no auto-merge/auto-close or
-   verified tag. An existing PR is resumed, not duplicated.
+   verified tag. An existing PR is resumed, not duplicated. The canonical gh
+   transport supports explicit `gh-egress.sh pr-create ... --draft` through the
+   same privacy/hold gates. A confirmed open draft response must match the
+   requested repo, base and head; missing or inconsistent outcomes require
+   authoritative readback, not a second POST or ready PR. This is transport
+   support, not credential provisioning, host integration, or exact-head verification.
 
 Single and multi share all non-review gates. No native workflow is selected by
 falling through from a refused portable plan. The existing Claude profile's

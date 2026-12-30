@@ -50,6 +50,13 @@ printf '%s\n' "$*" >> "$FAKE_GH_CALLS"
 n="$(wc -l < "$FAKE_GH_CALLS" | tr -d ' ')"
 for a in "$@"; do [ "$a" = "--input" ] && { cat > "$FAKE_GH_STDIN.$n"; break; }; done
 case "${2:-}" in
+  repos/o/r/pulls)
+    if [ "${FAKE_GH_DRAFT_REPLY+x}" = x ]; then
+      printf '%s\n' "$FAKE_GH_DRAFT_REPLY"
+      exit "${FAKE_GH_DRAFT_RC:-0}"
+    fi ;;
+esac
+case "${2:-}" in
   */milestones*) echo '[{"title":"Sprint 1","number":4},{"title":"Sprint 10","number":5}]'; exit 0 ;;
   user)          echo '{"login":"me-login"}'; exit 0 ;;
   repos/o/r/labels/missing|repos/o/r/labels/nope)
@@ -1167,7 +1174,35 @@ pr_refused "pr-create without --title" 14 pr-create --repo o/r --base main --hea
 pr_refused "pr-create without a body" 14 pr-create --repo o/r --title T --base main --head b "${ATT[@]}"
 pr_refused "pr-create with a positional" 14 "${PRA[@]}" 7 --body "clean" "${ATT[@]}"
 pr_refused "pr-create with a flag it does not take (--label)" 14 "${PRA[@]}" --label bug --body "clean" "${ATT[@]}"
-pr_refused "pr-create with --draft" 14 "${PRA[@]}" --draft --body "clean" "${ATT[@]}"
+# Draft creation must not be confused with the legacy ready-PR path, including on ambiguous POST outcomes.
+DRAFT_RECEIPT='{"draft":true,"state":"open","html_url":"https://github.com/o/r/pull/123","base":{"ref":"main","repo":{"full_name":"o/r"}},"head":{"ref":"idd/5-x","repo":{"full_name":"o/r"}}}'
+calls_reset
+OUT=$(FAKE_GH_DRAFT_REPLY="$DRAFT_RECEIPT" bash "$SCRIPT" "${PRA[@]}" --draft --body "a clean body" "${ATT[@]}" 2>"$WORK/prerr"); RC=$?
+assert_exit "pr-create --draft: confirmed draft receipt" 0 "$RC"
+assert_eq "draft creates exactly one POST" 1 "$(ncalls)"
+assert_eq "draft uses the canonical REST endpoint" "api repos/o/r/pulls -X POST --input -" "$(call_n 1)"
+assert_eq "draft payload is explicitly true" '{"base": "main", "body": "a clean body", "draft": true, "head": "idd/5-x", "title": "A title (#5)"}' "$(payload 1)"
+assert_eq "draft returns only the confirmed pull URL" "https://github.com/o/r/pull/123" "$OUT"
+FORK_RECEIPT='{"draft":true,"state":"open","html_url":"https://github.com/o/r/pull/123","base":{"ref":"main","repo":{"full_name":"o/r"}},"head":{"ref":"idd/5-x","repo":{"full_name":"fork/r"}}}'
+calls_reset; OUT=$(FAKE_GH_DRAFT_REPLY="$FORK_RECEIPT" bash "$SCRIPT" "${PRA[@]}" --head fork:idd/5-x --draft --body "a clean body" "${ATT[@]}" 2>"$WORK/prerr"); RC=$?
+assert_exit "draft supports an explicit fork owner and exact branch" 0 "$RC"
+assert_eq "fork draft sends the head unchanged" '{"base": "main", "body": "a clean body", "draft": true, "head": "fork:idd/5-x", "title": "A title (#5)"}' "$(payload 1)"
+for REPLY in "${DRAFT_RECEIPT/true/false}" "${DRAFT_RECEIPT/true/1}" "${DRAFT_RECEIPT/github.com/evil.example}" "${DRAFT_RECEIPT/o\/r\/pull/o\/other\/pull}" "$FORK_RECEIPT" "${DRAFT_RECEIPT/open/closed}" "${DRAFT_RECEIPT/idd\/5-x/other}" "${DRAFT_RECEIPT/main/other}" "${DRAFT_RECEIPT/pull\/123/issues\/123}" '{"draft":true}' 'not json'; do
+  calls_reset; OUT=$(FAKE_GH_DRAFT_REPLY="$REPLY" bash "$SCRIPT" "${PRA[@]}" --draft --body "a clean body" "${ATT[@]}" 2>"$WORK/prerr"); RC=$?
+  assert_exit "draft refuses an unconfirmed or wrong receipt" 1 "$RC"
+  assert_eq "… no success URL" "" "$OUT"
+  assert_eq "… one POST, no retry or ready fallback" 1 "$(ncalls)"
+  assert_grep "… reconcile the unknown result" 'readback' "$(cat "$WORK/prerr")"
+done
+calls_reset; OUT=$(FAKE_GH_DRAFT_REPLY='' FAKE_GH_DRAFT_RC=1 bash "$SCRIPT" "${PRA[@]}" --draft --body "a clean body" "${ATT[@]}" 2>"$WORK/prerr"); RC=$?
+assert_exit "lost draft POST response remains unknown" 1 "$RC"
+assert_eq "… one POST, no replay" 1 "$(ncalls)"
+assert_eq "… no success URL" "" "$OUT"
+assert_grep "… readback required" 'readback' "$(cat "$WORK/prerr")"
+pr_refused "draft without privacy attestation" 13 "${PRA[@]}" --draft --body "a clean body"
+pr_refused "draft does not bypass privacy" 10 "${PRA[@]}" --draft --body "log at /Users/alice/x.sh" "${ATT[@]}"
+pr_refused "draft with a false or unsupported boolean spelling" 14 "${PRA[@]}" --draft=false --body "clean" "${ATT[@]}"
+pr_refused "draft is not a PR edit flag" 14 pr-edit 7 --repo o/r --draft --body "a refreshed body" "${ATT[@]}"
 pr_refused "pr-create with two bodies" 14 "${PRA[@]}" --body "a long decoy body text" --body "another" "${ATT[@]}"
 # --base and --head take the next token as their value, as the transport does: what follows is still scanned
 for pre in --base -B --head -H; do
@@ -1223,6 +1258,9 @@ assert_exit "… pr-edit with the title and the body that were shown: dispatched
 cl pr-edit 7 --repo o/r --body "Refs #5, a clean body" --shown "$PR_SHOWN" "${ATT[@]}"
 assert_exit "… pr-edit with the body only: another text than the one shown" 17 "$RC"
 CL_ATT=; cl "${PRA[@]}" --body "Refs #5, a clean body" --shown "$PR_SHOWN" "${ATT[@]}"; assert_exit "show-first hold, unattended: refused, shown or not" 17 "$RC"
+cl "${PRA[@]}" --draft --body "Refs #5, a clean body" --shown "$PR_SHOWN" "${ATT[@]}"
+assert_exit "draft cannot bypass unattended show-first hold" 17 "$RC"
+assert_eq "draft hold: zero writes" 0 "$(ncalls)"
 rm -f "$IDD_CLOUD_HOLD"; unset IDD_CLOUD_HOLD CL_ATT
 # spec-example: gh-egress-call-sites / which edits are sent
 # ── #345: an edit that would drop a heading of the body is refused (exit 18) ─────────────────────────────────────

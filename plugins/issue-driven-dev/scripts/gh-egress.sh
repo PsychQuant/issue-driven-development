@@ -61,7 +61,7 @@
 #   gh-egress.sh <create|comment|edit> [gh issue <verb> args...] \
 #   gh-egress.sh edit-comment <comment-id> --repo owner/repo --body-file <f> \   # #273: comment-PATCH surgery, all nets apply
 #                --scrub-attested <enforce|warn|light>
-#   gh-egress.sh pr-create --repo owner/repo --title <t> --body <b>|--body-file <f> --base <branch> --head <branch> \
+#   gh-egress.sh pr-create --repo owner/repo --title <t> --body <b>|--body-file <f> --base <branch> --head <branch> [--draft] \
 #                --scrub-attested <enforce|warn|light>                            # #832: a pull request's title and body
 #   gh-egress.sh pr-edit <number|URL> --repo owner/repo [--title <t>] [--body <b>|--body-file <f>] \
 #                --scrub-attested <enforce|warn|light>                            # #832: every net applies, as for an issue
@@ -77,9 +77,10 @@
 #     edit     <issue|URL> --repo/-R --title/-t --body/-b --body-file/-F --add-label --remove-label
 #              --add-assignee --remove-assignee --milestone/-m --remove-milestone --allow-heading-loss (#345)
 #     edit-comment <comment-id> --repo/-R --body-file/-F --allow-heading-loss (#858), and nothing else
-#     pr-create --repo/-R --title/-t --body/-b --body-file/-F --base/-B --head/-H, all of title, body, base and head
+#     pr-create --repo/-R --title/-t --body/-b --body-file/-F --base/-B --head/-H [--draft], all of title, body, base and head
 #     pr-edit  <number|URL> --repo/-R --title/-t --body/-b --body-file/-F, at least one of title and body
-#   pr-create answers with the URL of the pull request it opened, pr-edit with that of the one it changed. In a cloud
+#   pr-create answers with the URL of the pull request it opened, pr-edit with that of the one it changed.
+#   If --draft is set, a verified draft receipt is required; uncertain POST outcomes require readback, not a retry. In a cloud
 #   session the commits leave through scripts/publish-gate.sh first; the digest --shown names is the same there and
 #   here: the title, then the body (--base and --head are not part of it).
 #   --repo is OWNER/REPO, HOST/OWNER/REPO or a repository URL; without it GH_REPO, then the git remote gh would take.
