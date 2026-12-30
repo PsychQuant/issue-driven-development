@@ -115,7 +115,7 @@ close stage 不合併的一輪，維護者可以決定照樣合併。只在他�
 
 ### 只差跨模型那一席（#890）
 
-額度用完時跑的 verify 少了跨模型那一席，close stage 不自己合併。只差這一席而停下時，reason 會寫出這條路（`a person may decide to merge without that seat`）；rest run 的一張與 direct-commit 沒有這條路，不會寫。維護者看過報告、明講沒有那一席也要合併時，照上面的順序做，差別只有核准的那一行：第 2 步的 `idd-comment` 再加 `--without-cross-model`，由 `approval-line --without-cross-model yes --cwd <那次 run 的 clone>` 印出：
+額度用完時跑的 verify 少了跨模型那一席，close stage 不自己合併。只差這一席而停下時，reason 會寫出這條路（`a person may decide to merge without that seat`）；還有 Blocking 或擋下合併的 In-scope fix、覆蓋率不完整、嚴重度沒有核對，或別的席位也缺時不寫；rest run 的一張與 direct-commit 沒有這條路，不會寫。維護者看過報告、明講沒有那一席也要合併時，照上面的順序做，差別只有核准的那一行：第 2 步的 `idd-comment` 再加 `--without-cross-model`，由 `approval-line --without-cross-model yes --cwd <那次 run 的 clone>` 印出：
 
 ```
 **Merge decision**: merge verify report `<id>` of commit `<40 字元>` without the cross-model seat (its quota was used up)

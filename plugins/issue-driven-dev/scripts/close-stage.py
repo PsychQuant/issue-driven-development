@@ -1418,9 +1418,12 @@ def judge_report(repo, n, sha, base, since):
 
 def seat_way(st, gate):
     """How a person can have a round merged that lacks only the cross-model seat, for the reason of the stop; "" for any
-    other round, for one with a finding no decision sets aside, and for a run whose merge cannot rest on a decision
-    (accept_request: direct-commit, an issue of a rest run) (#890)."""
-    if gate.get("only_quota_gap") is not True or gate.get("needs_decision") or gate.get("rejected") \
+    other round: one that is not clean (a Blocking or In-scope fix finding is left, the coverage is not complete), one with
+    a stop mode and any In-scope fix finding, severities that were not compared, a finding no decision sets aside; and for a
+    run whose merge cannot rest on a decision (accept_request: direct-commit, an issue of a rest run) (#890)."""
+    if gate.get("only_quota_gap") is not True or gate.get("status") != "clean" or gate.get("coverage_complete") is not True \
+            or gate.get("severity_checked") is not True or (st.get("verify_stop") and gate.get("in_scope")) \
+            or gate.get("needs_decision") or gate.get("rejected") \
             or gate.get("max_severity") not in ACCEPT_LIMITS["MEDIUM"] or st.get("path") != "PR" \
             or st.get("rest_root") not in (None, "none"):
         return ""
