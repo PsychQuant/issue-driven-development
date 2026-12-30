@@ -706,7 +706,7 @@ for scan in idd_cloud_secret_scan idd_cloud_privacy_scan; do
     result="$("$scan" "$W/text")"; rc=$?
     assert_eq "$scan accepts ordinary text ($prose)" "0 " "$rc $result"
   done
-  for line in "$sample_key" "key=$sample_key" "金鑰$sample_key" "$plan_text ($sample_key)" "$diagnosis_text ${A}abcdef123456"; do
+  for line in "$sample_key" "key=$sample_key" "金鑰$sample_key" "Ä$sample_key" "$plan_text ($sample_key)" "$diagnosis_text ${A}abcdef123456"; do
     printf '%s\n%s\n' "$plan_text" "$line" > "$W/text"
     result="$("$scan" "$W/text")"; rc=$?
     assert_eq "$scan still prints only the line with the key" "1 2:$line" "$rc $result"
