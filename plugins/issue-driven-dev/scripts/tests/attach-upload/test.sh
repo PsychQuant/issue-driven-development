@@ -508,6 +508,20 @@ assert_eq "o6 a second call: one block with both rows, above" "1 2 ## Problem|<!
 fresh; body_with_status; sed 's/$/\r/' "$GH_STATE/body" > "$GH_STATE/b"; cp "$GH_STATE/b" "$GH_STATE/body"; run --repo o/r --issue 7 --scrub-level warn --cwd "$R" --file "$SHOT" --desc shot
 assert_eq "o7 a body with CRLF" "## Problem|<!-- idd:attachments-loc|<!-- /idd:attachments-lo|## Current Status|" "$(place | tr -d '\r')"
 
+# spec-example: issue-attachments / which python3 finds the place in the body
+python3 -m venv --without-pip "$ROOT/venv" || exit 1
+require "a python3 without the Markdown parser, first on PATH" bash -c '! "$1" -I -c "import markdown_it" 2>/dev/null' _ "$ROOT/venv/bin/python3"
+BARE=$'## Problem\n\ntext\n'
+for where in "no Current Status" "a Current Status"; do
+  work; fresh; : > "$GH_STATE/release"; case "$where" in no*) printf '%s' "$BARE" > "$GH_STATE/body"; ORDER="## Problem|<!-- idd:attachments-not|<!-- /idd:attachments-no|" ;; *) body_with_status; ORDER="## Problem|<!-- idd:attachments-not|<!-- /idd:attachments-no|## Current Status|" ;; esac
+  (PATH="$ROOT/venv/bin:$PATH"; cd "$CLONE" && python3 -I "$SCRIPT" --repo o/r --issue 7 --scrub-level enforce --cwd "$R" --file "$SHOT" --desc shot) > "$OUT" 2> "$ERR"; RC=$?
+  assert_eq "o8 the first python3 has no Markdown parser, a body with $where: the files are listed" "0|$ORDER" "$RC|$(place)"
+done
+NOPY="$ROOT/nopy"; mkdir "$NOPY"; for d in $(printf '%s' "$PATH" | tr ':' ' '); do for f in "$d"/*; do n="$(basename "$f")"; case "$n" in python*) ;; *) [ -e "$NOPY/$n" ] || ln -s "$f" "$NOPY/$n" ;; esac; done; done
+printf '%s' "$BARE" > "$GH_STATE/body"; body_with_status; rm -f "$GH_STATE/patch.json"
+(PATH="$ROOT/venv/bin:$NOPY"; cd "$CLONE" && python3 -I "$SCRIPT" --repo o/r --issue 7 --scrub-level enforce --cwd "$R" --file "$SHOT" --desc shot) > "$OUT" 2> "$ERR"; RC=$?
+assert_eq "o9 no python3 on PATH has it: exit 1" 1 "$RC"; assert_grep "o9b ...and that is said" "no python3 on PATH has markdown-it-py" "$(cat "$ERR")"
+
 echo "── (n) a folder made from the main one: the setting of the main folder (#420, #880) ──"
 # spec-example: issue-attachments / the setting of the main folder counts in a folder made from it
 O="$(git_fixture_mktemp)/o.git" && git_fixture_init "$O" --bare -b main || exit 1
