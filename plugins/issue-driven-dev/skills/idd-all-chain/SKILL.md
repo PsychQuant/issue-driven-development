@@ -755,17 +755,25 @@ fi
 # alternative branch, so the --review path leaked the literal `--review` at
 # the end of the rendered line. Build the line in a single var, then
 # interpolate, so the heredoc only sees the final string.)
-if [ -n "${FRONTDOOR:-}" ] || [ "${#FAIL_ROOTS[@]}" -gt 0 ]; then
-  REVIEW_CHECKLIST_LINE="- [ ] **Pending: exact cluster-head review; per-member results are not an aggregate PASS**. Failed roots: ${FAILED_ROOTS:-none}."
-elif [ -n "$REVIEW_FLAG" ]; then
-  REVIEW_CHECKLIST_LINE="- [ ] **Pending: human acceptance review of cluster PR** (per --review flag) + after merge, run /idd-close per issue to finalize the cluster (issues: $REFS_LIST; per-issue closing summary, no auto-close trailer)"
+# The frontdoor already forces --review; do not rely on FRONTDOOR or the
+# failed-root variables surviving another Bash call. Derive the failed member
+# list from the same processed map the PR already uses (bash/zsh key syntax).
+FAILED_MEMBERS=""
+if [ -n "${ZSH_VERSION:-}" ]; then
+  STATUS_KEYS=("${(@k)PROCESSED}")
+else
+  STATUS_KEYS=("${!PROCESSED[@]}")
+fi
+for member in "${STATUS_KEYS[@]}"; do
+  if [ "${PROCESSED[$member]}" = failed ]; then
+    FAILED_MEMBERS="${FAILED_MEMBERS}${FAILED_MEMBERS:+ }#$member"
+  fi
+done
+if [ -n "$REVIEW_FLAG" ] || [ -n "$FAILED_MEMBERS" ]; then
+  REVIEW_CHECKLIST_LINE="- [ ] **Pending: exact cluster-head review; per-member results are not an aggregate PASS**."
+  REVIEW_COUNTS="- ${#CHAINED_ORDER[@]} members reported verified by their node runs; failed/blocked members: ${FAILED_MEMBERS:-none}. Aggregate cluster verification still pending."
 else
   REVIEW_CHECKLIST_LINE="- [x] **Verify-gated**: per-issue verify PASS — cluster ready to merge → after merge, run /idd-close per issue to finalize the cluster (issues: $REFS_LIST; per-issue closing summary, no auto-close trailer)"
-fi
-
-if [ -n "${FRONTDOOR:-}" ] || [ "${#FAIL_ROOTS[@]}" -gt 0 ]; then
-  REVIEW_COUNTS="- ${#CHAINED_ORDER[@]} members reported verified by their node runs; failed/blocked roots: ${FAILED_ROOTS:-none}. Aggregate cluster verification still pending."
-else
   REVIEW_COUNTS="- [x] Diagnose, implement and per-issue verify for ${#CHAINED_ORDER[@]} issues"
 fi
 PR_BODY=$(cat <<EOF
@@ -947,18 +955,9 @@ fi
 if [ "${PR_URL:-none}" = none ]; then   # #384: no commit, so Phase 3 opened none
   VERIFY_LINE="Verify:         nothing was verified — the cluster branch has no commit"
   NEXT_STEPS="Next: nothing to merge; see the meetings and the failed roots above. The empty branch can go: git -C $CWD branch -D $CLUSTER_BRANCH"
-elif [ -n "${FRONTDOOR:-}" ] || [ "${#FAIL_ROOTS[@]}" -gt 0 ]; then
-  VERIFY_LINE="Verify:         pending exact cluster-head review — failed roots: ${FAILED_ROOTS:-none}"
+elif [ -n "$REVIEW_FLAG" ] || [ "${#FAIL_ROOTS[@]}" -gt 0 ]; then
+  VERIFY_LINE="Verify:         pending exact cluster-head review — see failed members above"
   NEXT_STEPS="Next: review PR $PR_URL and the per-member evidence; do not merge or close from this run."
-elif [ -n "$REVIEW_FLAG" ]; then
-  VERIFY_LINE="Verify:         verify-gated PASS across cluster — awaiting human acceptance (re-opened confirmation loop per --review)"
-  NEXT_STEPS=$(cat <<NEXT
-Next:
-  1. Review PR $PR_URL (per --review opt-in)
-  2. Merge after acceptance (squash recommended — single review surface)
-  3. /idd-close $REFS_LIST (per-issue closing summary required, no shortcut)
-NEXT
-)
 else
   VERIFY_LINE="Verify:         verify-gated PASS across cluster — cluster ready to merge"
   NEXT_STEPS=$(cat <<NEXT

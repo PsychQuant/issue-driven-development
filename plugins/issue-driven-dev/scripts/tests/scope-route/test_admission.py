@@ -96,6 +96,43 @@ done
                 self.assertIn(f"#{n} blocked before dispatch", result.stdout)
                 self.assertNotIn(f"DISPATCH={n}", result.stdout)
 
+    def test_review_flag_is_sufficient_without_prior_frontdoor_shell(self):
+        text = SKILL.read_text()
+        block = text.split("# Compose review-state checklist line", 1)[1].split("PR_BODY=$(cat <<EOF", 1)[0]
+        block = "# Compose review-state checklist line" + block
+        # Bash and zsh use different associative-array key syntax. Exercise
+        # both with no FRONTDOOR variable, as a separate Bash call would.
+        import shutil
+        for shell in ("bash", "zsh"):
+            if shutil.which(shell) is None:
+                continue
+            for flag, failed in (("--review", False), ("", True)):
+                with self.subTest(shell=shell, flag=flag, failed=failed):
+                    script = """
+set -u
+unset FRONTDOOR
+REVIEW_FLAG=$1
+REFS_LIST='#42'
+declare -A PROCESSED=() FAIL_ROOTS=()
+PROCESSED[42]=verified
+CHAINED_ORDER=(42)
+FAILED_ROOTS=''
+if [ "$2" = yes ]; then
+  PROCESSED[57]=failed
+  FAIL_ROOTS[42]=1
+  FAILED_ROOTS='#42'
+fi
+""" + block + """
+printf '%s\n%s\n' "$REVIEW_CHECKLIST_LINE" "$REVIEW_COUNTS"
+"""
+                    p = subprocess.run([shell, "-c", script, "_", flag, "yes" if failed else "no"],
+                                       capture_output=True, text=True)
+                    self.assertEqual(p.returncode, 0, p.stderr)
+                    self.assertIn("Pending: exact cluster-head review", p.stdout)
+                    self.assertNotIn("[x] Diagnose", p.stdout)
+                    if failed:
+                        self.assertIn("#57", p.stdout)
+
     def test_depth_limit(self):
         out = self.run_block([spawn(51)], depth=3)
         self.assertIn("QUEUE=50\n", out)

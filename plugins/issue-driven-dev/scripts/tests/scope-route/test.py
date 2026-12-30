@@ -12,10 +12,12 @@ SCRIPT = Path(__file__).resolve().parents[2] / "idd-scope.py"
 
 class Scope(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        fixture = Path(os.environ["IDD_SCOPE_GIT_FIXTURE"])
+        self.template = fixture / "template"
+        self.tmp = tempfile.TemporaryDirectory(dir=fixture)
         self.addCleanup(self.tmp.cleanup)
         self.cwd = Path(self.tmp.name)
-        subprocess.run(["git", "init", "-q", str(self.cwd)], check=True)
+        shutil.copytree(self.template, self.cwd, dirs_exist_ok=True)
         self.env = dict(os.environ, CLAUDE_CODE_REMOTE="false")
         self.env.pop("IDD_CLOSE_STAGE_TEST", None)
 
@@ -163,8 +165,8 @@ class Scope(unittest.TestCase):
 
     def test_config_is_target_clone_not_session(self):
         self.config(task_scope="node")
-        with tempfile.TemporaryDirectory() as target:
-            subprocess.run(["git", "init", "-q", target], check=True)
+        with tempfile.TemporaryDirectory(dir=self.template.parent) as target:
+            shutil.copytree(self.template, target, dirs_exist_ok=True)
             r = self.call("#42", "--cwd", target)
             self.assertEqual(r["scope"], "chain")
 
