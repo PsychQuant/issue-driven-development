@@ -164,3 +164,10 @@ SHALL NOT grant permission to repeat a journal-reserved dispatch.
 
 - **WHEN** a matching marker is in a PR, a different author's issue, or a different repository
 - **THEN** lookup is unknown and no reservation may be made
+
+#### Scenario: immutable native receipt across restarts
+
+- **GIVEN** a native request reserved against a verified numeric repository and writer ID, or bound to a verified numeric issue ID and original payload digest
+- **WHEN** a later readback changes one of those identities despite matching the visible repository, issue number or marker, or strips native identity
+- **THEN** the journal SHALL refuse to bind, resume or reserve another dispatch
+- **AND** a number-only or older journal SHALL NOT be upgraded or recreated from a later mutable readback alone

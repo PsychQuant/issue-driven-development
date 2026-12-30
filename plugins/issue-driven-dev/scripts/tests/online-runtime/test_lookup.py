@@ -75,13 +75,16 @@ print(json.dumps(value))
 
     def test_no_match(self):
         self.find(item(1, "unrelated"))
-        self.assertIsNone(self.call("none", 0)["issue"])
+        out = self.call("none", 0)
+        self.assertIsNone(out["issue"])
+        self.assertEqual(out["native_identity"], {"repo_id": 55, "writer_id": 19, "issue_id": None})
 
     def test_exact_open_readback_hashes_title_body_bytes(self):
         self.find(item(42))
         out = self.call("unique", 0)
         self.assertEqual(out["issue"], 42)
         self.assertEqual(out["issue_state"], "open")
+        self.assertEqual(out["native_identity"], {"repo_id": 55, "writer_id": 19, "issue_id": 1042})
         self.assertEqual(out["payload_sha256"], hashlib.sha256((TITLE + "\0" + BODY).encode()).hexdigest())
         self.assertIn(f"repos/{REPO}/issues/42", (self.root / "calls").read_text())
 
@@ -185,6 +188,14 @@ print(json.dumps(value))
         # delayed list still returns no issue. New processes cannot replay.
         for _ in range(2):
             self.assertFalse(claim(self.call("none", 0), 3, "await-readback")["dispatch_reserved"])
+        self.find(item(42))
+        self.assertEqual(claim(self.call("unique", 0), 0, "resume-existing")["issue"], 42)
+        # The same visible number, trusted actor and original bytes are not
+        # sufficient if the numeric issue identity has changed.
+        replacement = item(42)
+        replacement["id"] = 9999
+        self.find(replacement)
+        self.assertFalse(claim(self.call("unique", 0), 3, "blocked")["dispatch_reserved"])
         self.find(item(42))
         self.assertEqual(claim(self.call("unique", 0), 0, "resume-existing")["issue"], 42)
         # Same issue number and marker, but digest now differs: do not

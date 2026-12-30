@@ -214,7 +214,21 @@ def intake(data):
     payload = digest(data["payload_sha256"])
     approval, lookup = data["approval"], data["lookup"]
     object_fields(approval, ("status", "repo", "request_id", "payload_sha256"))
-    object_fields(lookup, ("status", "repo", "request_id", "issue", "issue_state", "payload_sha256"))
+    lookup_fields = ("status", "repo", "request_id", "issue", "issue_state", "payload_sha256")
+    native = isinstance(lookup, dict) and "native_identity" in lookup
+    object_fields(lookup, lookup_fields + ("native_identity",) if native else lookup_fields)
+    if native:
+        # Native adapter observations are not approval. Preserve their immutable
+        # numeric identities through the journal instead of discarding them
+        # after checking the mutable owner/repo and issue number.
+        observed = lookup["native_identity"]
+        object_fields(observed, ("repo_id", "writer_id", "issue_id"))
+        for name in ("repo_id", "writer_id"):
+            positive_int(observed[name])
+        if lookup["status"] == "unique":
+            positive_int(observed["issue_id"])
+        elif lookup["status"] != "none" or observed["issue_id"] is not None:
+            raise ValueError("invalid native lookup identity")
     approved = one_of(approval["status"], ("approved", "missing", "denied"))
     found = one_of(lookup["status"], ("none", "unique", "ambiguous", "unknown"))
     repo_name(approval["repo"])

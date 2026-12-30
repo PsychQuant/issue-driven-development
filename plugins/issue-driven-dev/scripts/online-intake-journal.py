@@ -22,7 +22,8 @@ SPEC = importlib.util.spec_from_file_location("online_runtime", Path(__file__).w
 contract = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(contract)
 DB = "intake.sqlite3"
-SCHEMA = 1
+SCHEMA = 1  # JSON contract
+DB_SCHEMA = 2  # native numeric creation receipt; old DBs need reconciliation
 
 
 def blocked(reason, status="blocked", issue=None, reserved=False, journal_id=None):
@@ -97,9 +98,15 @@ def initialize(path, fd):
         db.execute("INSERT INTO metadata VALUES (1, ?)", (identity,))
         db.execute("CREATE TABLE requests (request_id TEXT PRIMARY KEY, repo TEXT NOT NULL, "
                    "payload TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('outcome-unknown','bound')), "
-                   "issue INTEGER, CHECK((state='bound' AND issue IS NOT NULL AND typeof(issue)='integer' AND issue>0) "
-                   "OR (state='outcome-unknown' AND issue IS NULL)))")
-        db.execute(f"PRAGMA user_version={SCHEMA}")
+                   "issue INTEGER, repo_id INTEGER, writer_id INTEGER, issue_id INTEGER, "
+                   "CHECK((state='bound' AND issue IS NOT NULL AND typeof(issue)='integer' AND issue>0) "
+                   "OR (state='outcome-unknown' AND issue IS NULL)), "
+                   "CHECK((repo_id IS NULL AND writer_id IS NULL AND issue_id IS NULL) OR "
+                   "(repo_id IS NOT NULL AND typeof(repo_id)='integer' AND repo_id>0 "
+                   "AND writer_id IS NOT NULL AND typeof(writer_id)='integer' AND writer_id>0 "
+                   "AND ((state='bound' AND issue_id IS NOT NULL AND typeof(issue_id)='integer' AND issue_id>0) "
+                   "OR (state='outcome-unknown' AND issue_id IS NULL)))))")
+        db.execute(f"PRAGMA user_version={DB_SCHEMA}")
         db.execute("COMMIT")
         os.fsync(fd)
     finally:
@@ -123,15 +130,17 @@ def claim(path, fd, journal_id, packet):
     repo = packet["repo"].lower()
     payload = packet["payload_sha256"]
     found = decision["issue"]
+    observed = packet["lookup"].get("native_identity")
+    identities = (observed["repo_id"], observed["writer_id"], observed["issue_id"]) if observed is not None else (None, None, None)
     db = connection(path, fd)
     try:
         # A single transaction is the local multi-process claim boundary. It
         # serializes contenders even if both saw lookup:none before locking.
         db.execute("BEGIN IMMEDIATE")
         ident = db.execute("SELECT journal_id FROM metadata WHERE id=1").fetchone()
-        if db.execute("PRAGMA user_version").fetchone()[0] != SCHEMA or ident != (journal_id,):
+        if db.execute("PRAGMA user_version").fetchone()[0] != DB_SCHEMA or ident != (journal_id,):
             return blocked("journal_identity"), 3
-        row = db.execute("SELECT repo, payload, state, issue FROM requests WHERE request_id=?", (req,)).fetchone()
+        row = db.execute("SELECT repo, payload, state, issue, repo_id, writer_id, issue_id FROM requests WHERE request_id=?", (req,)).fetchone()
         if row is not None:
             if row[:2] != (repo, payload):
                 return blocked("request_identity"), 3
@@ -140,6 +149,21 @@ def claim(path, fd, journal_id, packet):
                     return blocked("invalid_record"), 3
             elif row[2] != "outcome-unknown" or row[3] is not None:
                 return blocked("invalid_record"), 3
+            if row[4:] != (None, None, None):
+                if any(type(x) is not int or x <= 0 for x in row[4:6]):
+                    return blocked("invalid_record"), 3
+                if row[2] == "bound":
+                    if type(row[6]) is not int or row[6] <= 0:
+                        return blocked("invalid_record"), 3
+                elif row[6] is not None:
+                    return blocked("invalid_record"), 3
+            # Never bind to a new actor/repository after a reservation or
+            # silently downgrade to a number-only receipt. A legacy row
+            # cannot be upgraded from a later lookup alone either.
+            if row[4:6] != identities[:2]:
+                return blocked("native_identity"), 3
+            if row[2] == "bound" and row[6] != identities[2]:
+                return blocked("bound_native_issue"), 3
         if row is not None and row[2] == "bound":
             # The next worker must still re-read the exact open issue and its
             # immutable creation receipt, not treat this journal as approval.
@@ -148,9 +172,11 @@ def claim(path, fd, journal_id, packet):
             return blocked(None, "resume-existing", found), 0
         if found is not None:
             if row is None:
-                db.execute("INSERT INTO requests VALUES (?, ?, ?, 'bound', ?)", (req, repo, payload, found))
+                db.execute("INSERT INTO requests VALUES (?, ?, ?, 'bound', ?, ?, ?, ?)",
+                           (req, repo, payload, found, *identities))
             else:
-                db.execute("UPDATE requests SET state='bound', issue=? WHERE request_id=?", (found, req))
+                db.execute("UPDATE requests SET state='bound', issue=?, issue_id=? WHERE request_id=?",
+                           (found, identities[2], req))
             outcome = blocked(None, "resume-existing", found)
         elif row is not None:
             # It is unknowable whether a previous gate/POST ran or the server
@@ -158,7 +184,8 @@ def claim(path, fd, journal_id, packet):
             return blocked("reservation_pending", "await-readback"), 3
         else:
             # Commit the unknown outcome BEFORE anyone sends a gated POST.
-            db.execute("INSERT INTO requests VALUES (?, ?, ?, 'outcome-unknown', NULL)", (req, repo, payload))
+            db.execute("INSERT INTO requests VALUES (?, ?, ?, 'outcome-unknown', NULL, ?, ?, NULL)",
+                       (req, repo, payload, *identities[:2]))
             outcome = blocked(None, "reserved-once", reserved=True)
         db.execute("COMMIT")
         # Do not publish the reservation to a worker until the durable state
@@ -189,7 +216,7 @@ def main():
                 raise ValueError("input exceeds limit")
             packet = json.loads(raw.decode("utf-8"), object_pairs_hook=contract.unique_object)
             result, rc = claim(path, fd, args.journal_id, packet)
-    except (OSError, ValueError, UnicodeError, RecursionError, sqlite3.Error):
+    except (OSError, ValueError, UnicodeError, RecursionError, OverflowError, sqlite3.Error):
         # Do not leak paths, SQL content, context or any user-provided text.
         result, rc = blocked("journal_unavailable_or_invalid"), 3
     finally:

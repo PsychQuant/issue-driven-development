@@ -232,7 +232,19 @@ repository, author, state and full title/body must agree. The emitted lookup
 packet includes SHA-256 of exact UTF-8 title, NUL, then exact UTF-8 body,
 matching `idd_cloud_shown_sum`. Closed candidates are reported as closed so
 the canonical intake contract blocks. No output contains issue prose or
-credentials. Pass this packet to the journal with the actual approval;
+credentials. For a confirmed none/unique observation, the native packet also
+includes `native_identity` with the observed numeric `repo_id`, `writer_id` and
+`issue_id` (null for none). Pass that complete packet unchanged to the journal
+with the actual approval. The journal pins repository and writer IDs at the
+initial reservation or binding; a subsequent unique readback additionally pins
+the stable issue ID together with the number and original payload digest.
+Changed numeric identity, a missing native identity, or an attempted upgrade
+from a number-only journal row blocks instead of binding or dispatching.
+The preview journal database schema is now 2 (observation JSON remains 1).
+Schema-1 journals require separately verified reconciliation; neither version
+may be reinitialized to erase an existing reservation. Current issue text
+must still match the original approved digest; a stable ID alone does not
+approve altered content. These observations are not authority to write.
 **none is an observation, never authority to retry**. GitHub list pagination
 is not an atomic snapshot, and an ambiguous/lost POST always remains unknown
 until positive readback. A body edited after creation does not recreate an

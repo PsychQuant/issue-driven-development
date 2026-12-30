@@ -109,6 +109,46 @@ class Journal(unittest.TestCase):
         self.assertFalse(self.claim(p, 3)["dispatch_reserved"])
         self.assertTrue(self.claim(packet())["dispatch_reserved"])
 
+    def native(self, *, issue=None, repo_id=55, writer_id=19, issue_id=None):
+        data = packet(lookup="unique" if issue is not None else "none", issue=issue)
+        data["lookup"]["native_identity"] = {
+            "repo_id": repo_id, "writer_id": writer_id, "issue_id": issue_id,
+        }
+        return data
+
+    def test_native_reservation_pins_repo_and_writer_before_binding(self):
+        self.assertTrue(self.claim(self.native(), status="reserved-once")["dispatch_reserved"])
+        for wrong in (self.native(issue=42, issue_id=1042, repo_id=56),
+                      self.native(issue=42, issue_id=1042, writer_id=20),
+                      packet(lookup="unique", issue=42)):
+            self.assertFalse(self.claim(wrong, 3, "blocked")["dispatch_reserved"])
+        out = self.claim(self.native(issue=42, issue_id=1042), status="resume-existing")
+        self.assertEqual(out["issue"], 42)
+
+    def test_native_bound_issue_id_cannot_be_replaced_or_downgraded(self):
+        good = self.native(issue=42, issue_id=1042)
+        self.assertEqual(self.claim(good, status="resume-existing")["issue"], 42)
+        for wrong in (self.native(issue=42, issue_id=1043),
+                      self.native(issue=42, issue_id=1042, repo_id=56),
+                      self.native(issue=42, issue_id=1042, writer_id=20),
+                      packet(lookup="unique", issue=42)):
+            self.assertFalse(self.claim(wrong, 3, "blocked")["dispatch_reserved"])
+        self.assertEqual(self.claim(good, status="resume-existing")["issue"], 42)
+
+    def test_native_identity_invalid_or_cannot_upgrade_legacy_row(self):
+        for wrong in (self.native(repo_id=True), self.native(writer_id=0),
+                      self.native(issue_id=1042), self.native(issue=42)):
+            self.assertFalse(self.claim(wrong, 3, "blocked")["dispatch_reserved"])
+        self.assertTrue(self.claim(packet(), status="reserved-once")["dispatch_reserved"])
+        self.assertFalse(self.claim(self.native(issue=42, issue_id=1042), 3, "blocked")["dispatch_reserved"])
+
+    def test_old_schema_cannot_treat_missing_native_receipt_as_authority(self):
+        self.assertTrue(self.claim(packet(), status="reserved-once")["dispatch_reserved"])
+        with sqlite3.connect(self.directory / "intake.sqlite3") as db:
+            db.execute("PRAGMA user_version=1")
+        self.assertFalse(self.claim(self.native(issue=42, issue_id=1042), 3, "blocked")["dispatch_reserved"])
+        self.assertFalse(self.claim(packet(lookup="unique", issue=42), 3, "blocked")["dispatch_reserved"])
+
     def test_missing_database_cannot_be_reinitialized_by_claim(self):
         self.claim(packet())
         db = self.directory / "intake.sqlite3"

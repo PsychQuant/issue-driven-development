@@ -110,7 +110,9 @@ def lookup(repo, req, repo_id, actor_id):
         return outcome(repo, req, "ambiguous"), 3
     if not matched:
         identity(repo, repo_id, actor_id)
-        return outcome(repo, req, "none"), 0
+        result = outcome(repo, req, "none")
+        result["native_identity"] = {"repo_id": repo_id, "writer_id": actor_id, "issue_id": None}
+        return result, 0
     previous = matched[0]
     actual = gh_rest.api(f"repos/{repo}/issues/{previous['number']}", HOST)
     if not candidate(actual, repo, actor_id, marker) or any(
@@ -118,7 +120,9 @@ def lookup(repo, req, repo_id, actor_id):
     ):
         raise ValueError("readback changed")
     identity(repo, repo_id, actor_id)
-    return outcome(repo, req, "unique", actual), 0
+    result = outcome(repo, req, "unique", actual)
+    result["native_identity"] = {"repo_id": repo_id, "writer_id": actor_id, "issue_id": actual["id"]}
+    return result, 0
 
 
 def main():
