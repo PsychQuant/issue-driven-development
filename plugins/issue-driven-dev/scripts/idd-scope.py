@@ -78,6 +78,12 @@ def resolve(argv):
             else:
                 positionals.append(arg)
 
+    # A fixed named group cannot be widened by the emergent chain engine.
+    # Reject incompatible explicit scope before the canonical parser, even on
+    # versions where the named-group handler is not installed yet.
+    if "--one-pr" in flags and (scope == "chain" or bfs):
+        raise Refuse("--one-pr is a fixed named group and cannot use chain or --bfs")
+
     # The existing parser owns supported native flags, rest classification,
     # and cloud internal/rest rejection. Its failure is never ignored.
     p = subprocess.run([sys.executable, str(HERE / "rest-queue.py"), "args", "--", *normalized],
@@ -117,11 +123,24 @@ def resolve(argv):
                 raise ValueError("expected object")
         except (OSError, ValueError, TypeError) as exc:
             raise Refuse("target configuration cannot be read") from exc
-    if scope is None:
-        scope = one_scope(settings.get("task_scope", "chain"))
-        source = "config" if "task_scope" in settings else "default"
-    else:
+    named_batch = len(positionals) > 1 and all(ROOT.fullmatch(a) for a in positionals)
+    if named_batch and len(set(positionals)) != len(positionals):
+        raise Refuse("named issue numbers must be distinct")
+    if "--one-pr" in flags:
+        # The canonical classifier has accepted this capability. Keep the
+        # ordered argv byte-for-byte at the argument boundary, including the
+        # flag; the existing named-group pipeline owns member admission.
+        scope, source = "node", "fixed-group"
+    elif scope is not None:
         source = "flag"
+    elif "task_scope" in settings:
+        scope, source = one_scope(settings["task_scope"]), "config"
+    elif named_batch:
+        # A bare list has historically meant separate per-issue PRs. A user
+        # may explicitly select a multi-root chain (or configure that default).
+        scope, source = "node", "legacy-batch"
+    else:
+        scope, source = "chain", "default"
     result.update(scope=scope, scope_source=source)
     if scope == "node":
         if bfs:
@@ -134,8 +153,12 @@ def resolve(argv):
         raise Refuse("native cloud chain is unavailable; choose node explicitly or use a proven portable chain executor")
     if settings.get("pr_policy") in ("never", "ask") and "--pr" not in flags:
         raise Refuse("chain is PR-only but target pr_policy requires a choice; use node or explicitly request --pr")
-    if flags & {"--no-pr", "--stop", "--keep-branch"}:
-        raise Refuse("chain cannot honor this node option; choose node explicitly")
+    # Future versions of the shared parser may accept new options. Only
+    # pass the closed set the chain engine actually honors; never silently
+    # discard an accepted flag, admit extra members, or change merge owner.
+    unsupported = flags - {"--scope", "--cwd", "--pr", "--review", "--accept-no-cross-model"}
+    if unsupported:
+        raise Refuse("chain cannot honor " + ", ".join(sorted(unsupported)) + "; choose node explicitly")
     roots = [int(a[1:]) for a in positionals if ROOT.fullmatch(a)]
     if roots:
         if len(roots) != len(positionals) or len(set(roots)) != len(roots):

@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import shutil
 import tempfile
 import unittest
 
@@ -18,9 +19,9 @@ class Scope(unittest.TestCase):
         self.env = dict(os.environ, CLAUDE_CODE_REMOTE="false")
         self.env.pop("IDD_CLOSE_STAGE_TEST", None)
 
-    def call(self, *args, code=0, cloud=False):
+    def call(self, *args, code=0, cloud=False, script=SCRIPT):
         env = dict(self.env, CLAUDE_CODE_REMOTE="true" if cloud else "false")
-        p = subprocess.run(["python3", "-I", str(SCRIPT), "--", *args],
+        p = subprocess.run(["python3", "-I", str(script), "--", *args],
                            cwd=self.cwd, env=env, text=True, capture_output=True)
         self.assertEqual(p.returncode, code, p.stderr + p.stdout)
         return json.loads(p.stdout)
@@ -95,11 +96,70 @@ class Scope(unittest.TestCase):
                      ("#42", "--scope"), ("#42", "--cwd", "--review")):
             self.assertEqual(self.call(*args, code=1)["route"], "refuse")
 
+    def grouped_parser(self, available=True):
+        # Model the canonical parser boundary (the actual implementation of
+        # --one-pr belongs to #970, not this PR). Model only accepted vs
+        # unavailable capability; the real canonical parser owns validation.
+        # No GitHub calls or writes.
+        fixture = self.cwd / ("group-available" if available else "group-absent")
+        fixture.mkdir()
+        shutil.copy2(SCRIPT, fixture / SCRIPT.name)
+        (fixture / "lib").symlink_to(SCRIPT.parent / "lib", target_is_directory=True)
+        (fixture / "find-idd-config.sh").symlink_to(SCRIPT.parent / "find-idd-config.sh")
+        (fixture / "rest-queue.py").write_text(
+            "import json, sys\n"
+            "args = sys.argv[3:]\n"
+            f"available = {available!r}\n"
+            "if '--one-pr' in args and not available:\n"
+            "    print(json.dumps({'mode':'refuse','reason':'unknown flag --one-pr'})); sys.exit(1)\n"
+            "print(json.dumps({'mode':'other'}))\n"
+        )
+        return fixture / SCRIPT.name
+
+    def test_one_pr_preserves_exact_fixed_group_and_never_selects_chain(self):
+        script = self.grouped_parser()
+        original = ["#82", "#80", "--one-pr", "--review"]
+        for selector in ([], ["node"]):
+            r = self.call(*selector, *original, script=script)
+            self.assertEqual(r["route"], "node")
+            self.assertEqual(r["argv"], original)  # first named issue still leads
+            self.assertEqual(r["chain_args"], [])
+            self.assertFalse(r["write_authorized"])
+        self.config(task_scope="chain")
+        self.assertEqual(self.call(*original, script=script)["route"], "node")
+
+    def test_one_pr_cannot_override_explicit_chain_or_be_dropped(self):
+        script = self.grouped_parser()
+        for params in (("chain", "#80", "#82", "--one-pr"),
+                       ("#80", "#82", "--one-pr", "--scope", "chain"),
+                       ("#80", "#82", "--one-pr", "--bfs")):
+            r = self.call(*params, code=1, script=script)
+            self.assertEqual(r["route"], "refuse")
+            self.assertIn("one-pr", r["reason"])
+            self.assertFalse(r["write_authorized"])
+
+    def test_one_pr_requires_the_canonical_group_handler_to_accept_it(self):
+        r = self.call("#80", "#82", "--one-pr", code=1, script=self.grouped_parser(False))
+        self.assertIn("one-pr", r["reason"])
+
+    def test_future_parser_flag_cannot_be_silently_discarded_in_chain(self):
+        r = self.call("chain", "#80", "--future-mode", code=1, script=self.grouped_parser())
+        self.assertIn("future-mode", r["reason"])
+
+    def test_bare_multi_id_keeps_legacy_separate_batch(self):
+        r = self.call("#82", "#80")
+        self.assertEqual(r["route"], "node")
+        self.assertEqual(r["argv"], ["#82", "#80"])
+        self.assertEqual(r["chain_args"], [])
+        self.assertEqual(self.call("chain", "#82", "#80")["route"], "chain-existing")
+        self.config(task_scope="chain")
+        self.assertEqual(self.call("#82", "#80")["route"], "chain-existing")
+
     def test_cap_and_bfs(self):
         r = self.call("chain", "#42", "#43", "--bfs", "--pr")
         self.assertEqual(r["roots"], [42, 43])
         self.assertEqual(r["chain_args"], ["#42", "#43", "--bfs"])
-        self.assertEqual(self.call(*[f"#{i}" for i in range(1, 12)], code=1)["route"], "refuse")
+        self.assertEqual(self.call("chain", *[f"#{i}" for i in range(1, 12)], code=1)["route"], "refuse")
 
     def test_config_is_target_clone_not_session(self):
         self.config(task_scope="node")

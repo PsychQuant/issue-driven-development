@@ -8,7 +8,14 @@ Explicit selection wins over config. Node SHALL file follow-ups without
 executing them. Chain SHALL process eligible descendants in the same
 isolated cluster branch and PR. Internal children SHALL use node. Rest
 SHALL remain repository backlog selection; a request for unsupported
-chain-rest SHALL fail closed.
+chain-rest SHALL fail closed. A bare multiple-issue invocation without an
+explicit scope selection or scope configuration SHALL preserve the legacy
+separate-PR node batch. An explicit fixed named group (`--one-pr`, when
+supported by the canonical parser) SHALL preserve all named arguments and
+their order and enter the node-side group handler; it SHALL NOT become an
+emergent chain, even if the target config defaults to chain. Explicit chain
+or BFS with `--one-pr` SHALL refuse. The chain path SHALL reject any
+unsupported option instead of silently dropping it.
 
 #### Scenario: explicit node without chain
 
@@ -27,6 +34,20 @@ chain-rest SHALL fail closed.
 - **WHEN** chain is selected but native cloud, direct commit, an incompatible
   flag or a non-clear existing-work guard prevents its execution
 - **THEN** the run stops before mutation, without silently switching to node
+
+#### Scenario: fixed named group versus emergent cluster
+
+- **WHEN** the canonical parser accepts #82 #80 --one-pr
+- **THEN** route to the fixed group with #82 first and #80 second, preserving
+  --one-pr; do not enter the chain engine or admit a discovered third issue
+- **AND** an unavailable canonical group handler, explicit chain or BFS
+  with --one-pr stops before mutation
+
+#### Scenario: multi-root list compatibility
+
+- **WHEN** no scope or scope configuration is selected and #82 #80 is given
+- **THEN** the existing separate-PR batch runs, not an implicit cluster
+- **AND** explicit chain #82 #80 selects the multi-root cluster
 
 ### Requirement: Bounded admission and partial outcomes
 

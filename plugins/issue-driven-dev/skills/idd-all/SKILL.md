@@ -377,7 +377,12 @@ rest mode 先建 `preflight`、`parse_review_flag` 與 `rest_run` 三項；每�
 **Task scope（#457）**：named root 或新需求預設 `chain`；明確用 `node`
 只跑被指名的 issue，衍生 issue 照常建立但不執行。也接受
 `--scope chain|node`（只選一次）與目標 clone 的 `task_scope` 設定。
-scope 不等於 agent 數量、是否有人值守或 rest backlog selection。先把完整原始
+scope 不等於 agent 數量、是否有人值守或 rest backlog selection。
+沒有 scope 設定/旗標的多張 `#A #B` 保留原逐張 batch；明確 `chain #A #B`
+才選多 root cluster（config 明設 chain 亦可）。若 canonical parser 已支援
+`--one-pr`（#970），它是指名組、第一張為主、不收衍生 issue 的 node 路徑，
+原 argv 保留給既有 group handler，與 explicit chain 或 BFS 互斥；沒有該 handler
+就拒絕。後續新增旗標不能被 chain router 默默丟掉。先把完整原始
 argv 交給只讀 helper；保留每個 argument 的邊界，不把 JSON 拼成 shell code：
 
    ```bash

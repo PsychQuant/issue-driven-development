@@ -8,6 +8,9 @@
 - [x] Bound tracker/spawn admission, reject duplicate, wrong-root, malformed
       and upstream tracking entries, retain blocked findings.
 - [x] Offline argument, cap, dedup, native scope guard fixtures.
+- [x] Preserve fixed-group flags when #970's canonical parser is present;
+      refuse conflicting scope and unknown future chain options; retain
+      unconfigured multi-ID legacy batch.
 
 ## Required before completing #457
 
