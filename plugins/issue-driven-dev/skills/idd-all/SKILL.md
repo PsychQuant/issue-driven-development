@@ -1687,8 +1687,8 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/spectra-resume.sh" --cwd "$CWD" --repo "$GIT
 | 那一行 | 做什麼 |
 |---|---|
 | `new` | 往下走 Step 3b.1 |
-| `apply <change>` | 略過 Step 3b.1 到 3b.3，從 Step 3b.4 接著做這個 change；Phase 2 印出的 Verify 有 `Blocking` 或 `In-scope fix` 的列時先修那些列 |
-| `archived <change>…` | 略過 Step 3b.1 到 3b.5：只修 Phase 2 印出的 Verify 裡 `Blocking` 與 `In-scope fix` 的列，安全漏洞除外；修正要改 requirement 時照契約第 7 步建 `idd-<N>-fix<k>`。然後做 Step 3b.6：已經封存的 change 不再封存，新的 Implementation Complete 列出全部的 change。沒有這種列、宣告也已經貼過時直接進 Phase 4 |
+| `apply <change>` | 先拿這個 change 與 Phase 2 的 Diagnosis、它之後受信任的決定對一遍：要的東西不同或沒有涵蓋時，先改這個 change 的 proposal、delta 與 tasks，在 Implementation Complete 寫明。然後略過 Step 3b.1 到 3b.3，從 Step 3b.4 接著做；Phase 2 印出的 Verify 有 `Blocking` 或 `In-scope fix` 的列時先修那些列 |
+| `archived <change>…` | 略過 Step 3b.1 到 3b.5，做兩件事。(1) 有新的要求時補上：這次重新診斷過、Diagnosis 比第二行印的封存時間新，或 Diagnosis、Verify 之後有維護者的新決定（回答 `Needs decision` 的列也算）時，拿它與已封存的 change 對一遍，沒有涵蓋的部分照契約第 7 步做成下一個 `idd-<N>-fix<k>`（k 取這張 issue 還沒用過的數字），不需要改 requirement 的直接改程式並補測試。(2) 修 Phase 2 印出的 Verify 裡 `Blocking` 與 `In-scope fix` 的列，安全漏洞除外；要改 requirement 時同樣照第 7 步。然後做 Step 3b.6：已經封存的 change 不再封存，新的 Implementation Complete 列出全部的 change。兩件事都沒有、宣告也已經貼過時直接進 Phase 4 |
 | `stop: …`，或沒有這一行 | 停下，`Stopped:` 寫那一行 |
 
 #### Step 3b.1: Capture issue context for prompt

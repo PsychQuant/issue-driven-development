@@ -24,7 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of another account that was deleted since then leaves the merge to a person. A new comment, title or commit does not lead to a new diagnosis: for that, run `/idd-diagnose #N`.
   A run that goes on with a branch that has commits does not leave it when ralph-loop is not installed: it stops there and
   asks for the plugin. A Spectra change the branch already has is not proposed a second time, and the open rows of the
-  newest Verify are repaired first. When `idd-diagnose` is called and posts no new Diagnosis, the run ends instead of going
+  newest Verify are repaired first; what a later Diagnosis or a maintainer's later decision asks for beyond it is made too. When `idd-diagnose` is called and posts no new Diagnosis, the run ends instead of going
   on from the old one. When it cannot be read which Diagnosis is the newest, the run says that, and does not diagnose
   before it is known. Changes `idd-350-idd-all-resume`, `idd-350-integration-findings-b`, `idd-350-integration-findings-e`
   and `idd-891-integration-findings-h`.
