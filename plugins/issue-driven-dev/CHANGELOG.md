@@ -87,7 +87,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `academic` work the same way; a profile of the configuration says how many lenses it has (`--lenses`). The workflow engine
   and the cross-model prompt are as before. A changed file that is not UTF-8 does not stop the round, and a review without an
   issue gets its reviewers. The check that the reviewed head did not move meanwhile stops when it was not told what was
-  reviewed; it compared the checkout with itself. Changes `idd-887-lens-prompt`, `idd-887-integration-findings-d`.
+  reviewed or cannot read its head; it compared the checkout with itself. Where git shows a changed text file only as
+  `Binary files … differ`, its lines are put into the diff, up to 200,000 bytes a round. The prompt of each seat names the files
+  whose content is still not shown, such as pictures; one that nobody read is reported as not reviewed. Changes
+  `idd-887-lens-prompt`, `idd-887-integration-findings-d`, `idd-887-integration-findings-h`.
 - **`/idd-all` says when a merge of the default branch put the issue's changelog entry below a released version (#897).**
   When a new version is released while a branch is open, git merges the entry of the branch into the section of that
   version, without a conflict. After such a merge `catch-up.sh` prints one more line, `→ Changelog: <path> line <n> is
@@ -129,13 +132,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   issue belongs to: `/idd-issue` takes `--cwd` for it, and `/idd-all` passes it on. **From a folder that is no clone of the
   issue's repository and whose configuration does not name it, attachments are no longer uploaded without asking**: that
   repository may say `local`. In a linked worktree, and in a clone IDD made, `local` in the main folder's configuration counts
-  as well: such a folder often has no configuration of its own. The table stands above `## Current Status` in the issue body,
+  as well: such a folder often has no configuration of its own. When the main folder has something else in its place, or does
+  not have the folder and says `local` in another one, nothing is uploaded and the script stops. A configuration file that git
+  tracks cannot lift the `local` of a folder above it: a pull request can bring one. The table stands above `## Current Status` in the issue body,
   where `/idd-update` keeps it. The
   figures of `idd-implement` follow the setting too. The files are neither copied nor uploaded, only listed, without write
   access and when the working tree is of another repository than the issue. Only a working tree that has the files can read
   them, and nothing backs them up; `idd-worktree.sh cleanup`, which `/idd-close` calls, therefore leaves a worktree in place
   that holds attachments git does not track (exit 8), and `idd-clone.py cleanup` a clone, also when they are in a
-  subfolder. Changes `idd-420-local-attachments` and `idd-420-integration-findings-c`.
+  subfolder. Changes `idd-420-local-attachments`, `idd-420-integration-findings-c` and
+  `idd-887-integration-findings-h`.
 - **A remote check that GitHub never started no longer counts as a failed one (#888).** With `ci.mode: remote`, a job
   that got no runner, or that GitHub did not start for a billing reason, stopped `/idd-all` as if CI were red. The close
   stage now asks GitHub: a job without any step whose annotation says that it was not started did not run, and

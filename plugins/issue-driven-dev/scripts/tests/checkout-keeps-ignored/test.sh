@@ -130,7 +130,7 @@ for sh in bash zsh; do f=(); [ "$sh" = bash ] || f=(-f)
   git -C "$R" checkout -q idd/5-x; rm -f "$R/conf"; git -C "$R" branch -q -D lower upper
   printf '#!/bin/sh\ncase "$*" in *baseRefName*) echo "$PR_ON" ;; esac\n' > "$W/bin/gh"
   OUT=$(cd "$R" && PATH="$W/bin:$PATH" PR_ON=lower PR=9 GITHUB_REPO=o/r "$sh" ${f[@]+"${f[@]}"} "$W/pr.sh" 2>&1); rc=$?
-  assert_eq "$sh: a stacked pull request: the base is where it left the branch below it" "0|BASE_SHA=$LOWER FROZEN_SHA=$UPPER" "$rc|$(printf '%s\n' "$OUT" | grep '^BASE_SHA=')"
+  assert_eq "$sh: a stacked pull request: the base is where it left the branch below it" "0|BASE_SHA=$LOWER FROZEN_SHA=$UPPER ORIGINAL_BRANCH=idd/5-x" "$rc|$(printf '%s\n' "$OUT" | grep '^BASE_SHA=')"
   git -C "$R" checkout -q idd/5-x; OUT=$(cd "$R" && PATH="$W/bin:$PATH" PR_ON=none PR=9 GITHUB_REPO=o/r "$sh" ${f[@]+"${f[@]}"} "$W/pr.sh" 2>&1); rc=$?
   assert_eq "$sh: … a base that cannot be fetched stops it, on the branch it was on" "1|idd/5-x" "$rc|$(git -C "$R" branch --show-current)"
   printf '#!/bin/sh\necho main\n' > "$W/bin/gh"

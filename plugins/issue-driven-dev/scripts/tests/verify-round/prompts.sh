@@ -312,6 +312,53 @@ git -C "$N" diff > "$D/diff.patch"; lens logic --profile code --cwd "$N"; assert
 git -C "$N" diff HEAD > "$D/diff.patch"; lens logic --profile code --cwd "$N"; assert_exit "… all of it" 0 "$RC"
 git -C "$N" add -N untracked; git -C "$N" diff HEAD > "$D/diff.patch"; git -C "$N" reset -q; lens logic --profile code --cwd "$N"; assert_exit "… with a new file that git does not track" 0 "$RC"
 
+# spectra-scenario: idd-verify / git shows a changed script as a binary file / which content a prompt shows or names
+H="$(git_fixture_mktemp)" || exit 1; git_fixture_init "$H"
+cat > "$W/hide.py" <<'PY'
+import os, sys   # the files of a change, before (b) or after (h)
+os.chdir(sys.argv[1]); h = sys.argv[2] == "h"
+put = lambda n, b: (os.makedirs(os.path.dirname(n) or ".", exist_ok=True), open(n, "wb").write(b))
+if h: put(".gitattributes", b"*.sh -diff\n*.txt filter=lfs\n")
+body = b"".join(b"line %d\n" % i for i in range(40))
+put("sub/run.sh", b"#!/bin/sh\n" + (b"SCRIPTMARK\n" if h else b"") + body)
+if h: put("new.sh", b"NEWMARK\n" + body)
+else: put("old.sh", body)
+if h: os.rename("old.sh", "moved.sh"); put("moved.sh", body + b"MOVEDMARK\n")
+put("nul.py", b"x = 1 # \0\n" + body + (b"NULMARK = 1 # \0\n" if h else b""))
+put("pic.png", b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * (4 + h))
+put("wide.csv", ("a\n" * 50 + ("WIDEMARK\n" if h else "")).encode("utf-16"))
+put("huge.sh", b"0123456789\n" * 30000 if h else b"x\n")
+put("big.txt", b"version https://git-lfs.github.com/spec/v1\noid sha256:%s\nsize 9\n" % (b"b" if h else b"a"))
+PY
+python3 "$W/hide.py" "$H" b; git -C "$H" add -A; git -C "$H" commit -q -m b; HB="$(git -C "$H" rev-parse HEAD)"
+python3 "$W/hide.py" "$H" h; git -C "$H" add -A 2>/dev/null; git -C "$H" commit -q -m h; HH="$(git -C "$H" rev-parse HEAD)"; echo '[]' > "$COMMENTS"
+hide_round() { new_round; echo x | issue 7 T; vr context --dir "$D" --issues 7; git -C "$H" diff "$1" $2 > "$D/diff.patch"; vr history --dir "$D" --repo o/r --issues 7 --base "$1" --head "${2:-$1}" --cwd "$H"; checks "$1" "${2:-$1}"; rules code change; }
+show() { vr show-text --dir "$D" --cwd "$H" --base "$1" --head "${2:-$1}"; }
+listed() { python3 - "$1" <<'PY'
+import re, sys; m = re.search(r"(?s)<<<(NOT_SHOWN_\w+)\n(.*?)\n\1>>>", open(sys.argv[1], encoding="utf-8").read()); print(*(m[2].split("\n") if m else []))
+PY
+}
+hide_round "$HB" "$HH"; require "git shows none of them" test "$(grep -c '^Binary files ' "$D/diff.patch")" = 7
+lens logic --profile code --cwd "$H"; assert_exit "a diff without the content of some files: the prompt is built" 0 "$RC"
+assert_eq "… and names each of them" "big.txt huge.sh moved.sh new.sh nul.py pic.png sub/run.sh wide.csv" "$(listed "$P")"
+assert_output_grep "… and says to open it" "Open such a file yourself" "$P"
+vr codex-prompt --dir "$D"; assert_eq "the cross-model prompt names the same" "$(listed "$P")" "$(listed "$D/codex-prompt.md")"
+assert_output_grep "… and says that it is not reviewed" "record it as UNKNOWN, not reviewed" "$D/codex-prompt.md"
+refute_output_grep "… and not that everything is there" "Everything you need is in this message." "$D/codex-prompt.md"
+show "$HB" "$HH"; assert_exit "show-text" 0 "$RC"; assert_grep "… says what is left" "not shown: 'big.txt', 'huge.sh', 'pic.png', 'wide.csv'" "$OUT"
+for m in SCRIPTMARK NEWMARK MOVEDMARK NULMARK; do assert_output_grep "… $m is in the diff" "+$m" "$D/diff.patch"; done
+assert_eq "… no NUL byte is" 0 "$(tr -dc '\000' < "$D/diff.patch" | wc -c | tr -d ' ')"; assert_output_grep "… its sign is" "+NULMARK = 1 # ␀" "$D/diff.patch"
+cp "$D/diff.patch" "$W/aside"; show "$HB" "$HH"; assert_true "… run again it changes nothing" "cmp -s '$W/aside' '$D/diff.patch'"
+lens logic --profile code --cwd "$H"; assert_exit "… the diff still goes with the commits" 0 "$RC"; assert_eq "… and the prompt names the rest" "big.txt huge.sh pic.png wide.csv" "$(listed "$P")"
+vr codex-prompt --dir "$D"; assert_output_grep "… the cross-model seat gets the lines" "+SCRIPTMARK" "$D/codex-prompt.md"; assert_eq "… and the names of the rest" "big.txt huge.sh pic.png wide.csv" "$(listed "$D/codex-prompt.md")"
+git -C "$H" config diff.conv.textconv 'sh -c "echo same"'; echo '*.sh diff=conv' > "$H/.git/info/attributes"; hide_round "$HB" "$HH"; git -C "$H" diff --no-textconv "$HB" "$HH" > "$D/diff.patch"
+lens logic --profile code --cwd "$H"; assert_exit "a converter of the user's own git does not change what is compared" 0 "$RC"; rm "$H/.git/info/attributes"
+python3 "$W/hide.py" "$H" b; hide_round "$HH" ""; show "$HH"; assert_exit "a change that is not committed" 0 "$RC"; assert_output_grep "… its lines are in the diff" "-SCRIPTMARK" "$D/diff.patch"; git -C "$H" checkout -q -f "$HH"
+hide_round "$HB" "$HH"; cp "$D/diff.patch" "$W/aside"; show "$HB" 0123456789012345678901234567890123456789; assert_exit "a commit that is not there" 3 "$RC"; assert_true "… the diff is as it was" "cmp -s '$W/aside' '$D/diff.patch'"
+profile_round prose; printf 'Binary files a/x and b/x differ\n' >> "$D/diff.patch"; other logic prose; refute_output_grep "a document that quotes such a line: nothing is said to be missing" "NOT SHOWN" "$P"
+full_round; code logic; refute_output_grep "a diff that shows everything: nothing is named" "NOT SHOWN" "$P"
+assert_output_grep "the skill puts the content in before the reviewers are given the diff" 'verify-round.py" show-text --dir "$VERIFY_DIR"' "$SKILL"
+
 # where the diff and the commits come from, as the skill writes it
 awk '/^# >>> frozen-diff/{f=1;next} /^# <<< frozen-diff/{f=0} f' "$SKILL" > "$W/frozen.sh"
 require "the command that takes the diff of commits was found in the skill" test -s "$W/frozen.sh"
