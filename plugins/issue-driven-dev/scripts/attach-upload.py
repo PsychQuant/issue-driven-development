@@ -38,6 +38,10 @@ current directory; find-idd-config.sh) sets `attachments_mode` to `local`: in th
 OWNER/REPO, else at its top. The script reads the setting itself: a caller that does not know it cannot upload by
 mistake, and neither --public-policy upload nor --create-release yes lifts it. The files are then kept here, but in
 cases 1 and 2 below.
+In a linked worktree, and in a clone that idd-clone.py or rest-queue.py made, the configuration in effect at the same
+place of the main folder counts as well: `local` there means no upload, whatever is said here. The user's configuration is
+not tracked, so such a folder often lacks it, or has a copy of the one at the top only. When none is found here and it
+cannot be told which folder the main one is, the script stops (exit 2).
 A setting that nothing would read stops the script (exit 2) instead of ending as an upload: a key that is a misspelling
 of attachments_mode (MODE_WORDS), the key anywhere but at the top or in an entry of `candidates`, and, when the file in
 effect has no attachments_mode at the top and it is the top that counts, one in a file of the same folder that ranks
@@ -88,7 +92,10 @@ import tempfile
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, os.path.join(HERE, "lib"))
 import gh_rest  # noqa: E402
+from current_status_splice import add_above  # noqa: E402
 import local_attachments as local  # noqa: E402
+import mainworktree  # noqa: E402
+import workdirs  # noqa: E402
 
 MARK_OPEN = "<!-- idd:attachments-not-uploaded -->"
 MARK_CLOSE = "<!-- /idd:attachments-not-uploaded -->"
@@ -257,13 +264,49 @@ def same_repo(a, b):
     return a.split("/")[-2:] == b.split("/")[-2:]
 
 
+def main_places(cwd):
+    """The place `cwd` has in the main folder its working tree was made from, then in the one that was made from, …; the
+    nearest folder above it when it is not there. Raises NoMain (workdirs.made_from)."""
+    seen = set()
+    while True:
+        step = workdirs.made_from(cwd)
+        if step is None:
+            return
+        top, main = (os.path.realpath(d) for d in step)
+        cwd = os.path.join(main, os.path.relpath(os.path.realpath(cwd), top))
+        while not os.path.isdir(cwd):
+            cwd = os.path.dirname(cwd)
+        if main in seen:
+            return
+        seen.add(main)
+        yield cwd
+
+
 def no_upload_wanted(opts):
     """--no-upload yes, or attachments_mode of the configuration (#420). Raises Usage when it cannot be told."""
     if opts["--no-upload"] == "yes":
         return True
-    path = find_config("path", opts["--cwd"])
+    mode, opts["config"] = mode_at(opts["--cwd"], opts["--repo"])
+    try:
+        for place in main_places(opts["--cwd"]):
+            if mode == "local":
+                break
+            there, _ = mode_at(place, opts["--repo"])
+            if there == "local":
+                print(f"ℹ attachments_mode is local in the main folder, at {place}: no upload from here either", file=sys.stderr)
+            mode = there if there == "local" else mode or there
+    except mainworktree.NoMain as why:
+        if mode is None:
+            raise Usage(f"no IDD configuration was found here, and the one of the main folder could not be asked whether the "
+                        f"files may be uploaded: {why}")
+    return mode == "local"
+
+
+def mode_at(cwd, repo):
+    """(attachments_mode for the repository, the configuration) in effect in `cwd`; (None, None) when there is none."""
+    path = find_config("path", cwd)
     if path is None:
-        return False   # find_config looked into the legacy .md files
+        return None, None   # find_config looked into the legacy .md files
     try:
         with open(path, encoding="utf-8-sig") as fh:
             conf = json.load(fh)
@@ -271,8 +314,7 @@ def no_upload_wanted(opts):
             if key != MODE_KEY or not read:
                 raise Usage(f"nothing reads the key {key!r} where it stands in {path}: the setting is {MODE_KEY!r}, "
                             "at the top or in an entry of candidates")
-        opts["config"] = conf
-        repo = opts["--repo"].lower()
+        repo = repo.lower()
         places = [c for c in conf.get("candidates") or [] if "attachments_mode" in c
                   and same_repo(str(c.get("github_repo", "")).lower(), repo)] or [conf]
         modes = {place.get("attachments_mode", "release") for place in places}
@@ -286,7 +328,7 @@ def no_upload_wanted(opts):
         for name in CONFIG_FILES[rank + 1:]:
             if os.path.lexists(folder + name):
                 refuse_mode_in(folder + name, f"{CONFIG_FILES[rank]} is there and ranks above it")
-    return "local" in modes
+    return ("local" if "local" in modes else "release"), conf
 
 
 def of_repo(opts):
@@ -425,7 +467,8 @@ def block(files, reason):
 
 
 def record_in_body(opts, make, marks):
-    """make(body) is the text for the body; an earlier one, between the marks, is replaced."""
+    """make(body) is the text for the body; an earlier one, between the marks, is replaced. It goes above the Current
+    Status block: the next idd-update writes that block again and takes away what stands below its heading (#350)."""
     repo, number = opts["--repo"], opts["--issue"]
     got = run(["bash", os.path.join(HERE, "lib", "gh-rest.sh"), "issue-view", number, "--repo", repo, "--json", "body"])
     if got.returncode != 0:
@@ -437,10 +480,16 @@ def record_in_body(opts, make, marks):
         return False
     text = make(body)
     a, b = body.find(marks[0]), body.find(marks[1])
-    if 0 <= a < b:   # a list from an earlier run of this step: replaced, not repeated
-        new = body[:a] + text + body[b + len(marks[1]):]
-    else:
-        new = body.rstrip("\n") + "\n\n" + text + "\n"
+    try:
+        if 0 <= a < b:   # a list from an earlier run of this step: replaced, not repeated
+            new = body[:a] + text + body[b + len(marks[1]):]
+            if add_above(body[:a], text) is not None:   # that one stands below Current Status: it moves
+                new = add_above(body[:a].rstrip("\r\n") + "\n\n" + body[b + len(marks[1]):].lstrip("\r\n"), text) or new
+        else:
+            new = add_above(body, text) or body.rstrip("\n") + "\n\n" + text + "\n"
+    except ImportError:
+        print("attach-upload: markdown-it-py is not installed (scripts/requirements-egress.txt)", file=sys.stderr)
+        return False
     level = opts["--scrub-level"] if opts["--scrub-level"] in ("warn", "light") else "enforce"
     fd, path = tempfile.mkstemp(prefix="idd-attach-body-", suffix=".md")
     try:

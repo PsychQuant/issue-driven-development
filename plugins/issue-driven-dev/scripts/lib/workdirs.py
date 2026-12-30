@@ -212,6 +212,48 @@ def look(path, standalone=False):
 
 
 CLONE_MARK = "idd-clone-mark"   # in the git directory of a clone idd-clone.py made (its MARK_NAME)
+REST_MARK = "idd-rest-mark"     # the same for the clone rest-queue.py makes for an issue (lib/reststate.py MARK_NAME)
+
+
+def made_from(cwd):
+    """(top, main): the top of the working tree that holds `cwd`, and the main folder it was made from: for a linked
+    worktree the main working tree, for a clone with one of the two marks above its `root`, for a submodule of either
+    the same submodule there, when it is checked out. None when it is none of these (a main folder, a worktree of a
+    bare repository, no repository). Raises NoMain when it is one and its main folder is not there or cannot be told
+    (#420, #880)."""
+    rc, top, _ = git(cwd, "rev-parse", "--show-toplevel")
+    if rc != 0 or not top:
+        return None
+    try:
+        main = mainworktree.find(cwd, git)
+    except mainworktree.NoMain:
+        if git(cwd, "config", "--type=bool", "--get", "core.bare")[1] == "true":
+            return None
+        raise
+    if os.path.realpath(main) != os.path.realpath(top):
+        return top, main
+    rc, gitdir, _ = git(cwd, "rev-parse", "--absolute-git-dir")
+    if rc != 0:
+        raise mainworktree.NoMain(f"git names no git directory for {top}")
+    for name in (CLONE_MARK, REST_MARK):
+        path = os.path.join(gitdir, name)
+        if not os.path.lexists(path):
+            continue
+        try:
+            with open(path, encoding="utf-8") as fh:
+                root = json.load(fh)["root"]
+            if os.path.isabs(root) and os.path.isdir(root):
+                return top, root
+        except (OSError, ValueError, KeyError, TypeError):
+            raise mainworktree.NoMain(f"the mark {path}, which names the main folder of this clone, cannot be read")
+        raise mainworktree.NoMain(f"{root}, the main folder of the clone {top}, is not there")
+    rc, outer, _ = git(cwd, "rev-parse", "--show-superproject-working-tree")
+    step = made_from(outer) if rc == 0 and outer else None
+    if step:
+        there = os.path.join(step[1], os.path.relpath(os.path.realpath(top), os.path.realpath(step[0])))
+        if os.path.lexists(os.path.join(there, ".git")):
+            return top, there
+    return None
 
 
 def looks_bare(path):
