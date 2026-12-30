@@ -792,7 +792,7 @@ TaskCreate(name="spawn_sequenced_da", description="#130: 4 份 lens 報告都存
 TaskCreate(name="wait_for_claude_agents", description="#504: 每個 reviewer 完成的通知到了，就把它回傳的文字原樣存檔：verify-round.py save --dir $VERIFY_DIR --role <role>。交出報告的判準是「有回傳的文字」，不是 reviewer 寫了檔。之後用下方鐵律的 findings-presence 迴圈核對（每個路徑各自 [ -s ]，不用 findings_*.md glob，#328；DA 在 sequenced spawn 後另計）;缺者進 Step 2.5 Recovery Protocol")
 TaskCreate(name="recovery_protocol", description="Step 2.5 (#52, #504): 沒有回傳報告的 reviewer → 重派一次，指向同一個 prompt_<role>.md;第二次仍沒有 → coordinator self-review for that role + 在 master report 標 process gap")
 TaskCreate(name="wait_for_codex", description="等 Codex 背景任務完成,讀 $VERIFY_DIR/codex.md")
-TaskCreate(name="freshness_gate", description="Step 2.9 (#228): merge/aggregate 前比對 FROZEN_SHA vs 當前 HEAD（PR mode: PR head oid）— 不一致 → 拒絕 aggregate,要求 re-freeze + 補審 delta round;一致才放行 merge")
+TaskCreate(name="freshness_gate", description="Step 2.9 (#228): merge/aggregate 前比對 FROZEN_SHA 與受審來源現在的 head（PR 比它在 GitHub 的 head，--branch 比那條 branch 的 head，其餘比 HEAD）— 不一致 → 拒絕 aggregate,要求 re-freeze + 補審 delta round;一致才放行 merge")
 TaskCreate(name="merge_findings", description="合併 6 個來源 findings 去重,severity 取最高")
 TaskCreate(name="propose_corrections", description="Step 3.5 (#351): findings 證明 issue body / 既有 comment 已發表的敘述有錯 → master report 加 ### Proposed Corrections（目標、段落、錯在哪、/idd-edit ... --correct 指令）；attended 報告貼出後逐項 AskUserQuestion，unattended 只列不做；絕不自己 PATCH 目標或寫歸檔")
 TaskCreate(name="check_report", description="Step 4 (#489, #537, #632, #643): verify-round.py sources → 寫 rows.json → verify-round.py check；結束碼 0（或 3）才貼")
@@ -1254,6 +1254,7 @@ Merge / aggregate **之前**，驗證 ensemble 審的 snapshot 仍是出貨的 s
 # >>> freshness-gate
 # 換成這次的值，保留單引號：--commits、--since、uncommitted 都寫 local；FROZEN_SHA 是凍結 diff 時記的。從同一個來源再讀一次（Step 1 的表）
 INPUT_SOURCE='<pr|branch|local>'; FROZEN_SHA='<FROZEN_SHA>'
+PR='<PR>'; GITHUB_REPO='<OWNER/REPO>'; BRANCH='<BRANCH>'   # pr 要前兩個，branch 要最後一個；用不到的留著不換
 stop() { echo "✗ Diff-freshness gate: ${1} — nothing was compared, do not aggregate" >&2; exit 1; }
 case "$FROZEN_SHA" in ''|*[!0-9a-f]*) stop "FROZEN_SHA is not a commit: '$FROZEN_SHA'" ;; esac
 case "$INPUT_SOURCE" in
@@ -1262,13 +1263,14 @@ case "$INPUT_SOURCE" in
   local) CURRENT_SHA=$(git rev-parse HEAD) ;;
   *) stop "INPUT_SOURCE is '$INPUT_SOURCE', not pr, branch or local" ;;
 esac
+case "$CURRENT_SHA" in ''|*[!0-9a-f]*) stop "the head of the $INPUT_SOURCE under review could not be read" ;; esac
 
 if [ "$CURRENT_SHA" != "$FROZEN_SHA" ]; then
-  echo "✗ Diff-freshness gate: HEAD 已從 ${FROZEN_SHA:0:7} 移到 ${CURRENT_SHA:0:7} — ensemble verdicts 描述的是舊 snapshot。"
+  echo "✗ Diff-freshness gate: 受審的 head 已從 ${FROZEN_SHA:0:7} 移到 ${CURRENT_SHA:0:7} — ensemble verdicts 描述的是舊 snapshot。"
   echo "  拒絕 aggregate。補救：re-freeze + 對 delta 補審一輪（R2 round）：照順序重做 get_diff_and_issue（diff、BASE_SHA、FROZEN_SHA）、"
   echo "  規格對照（spec-block.md）、verify-round.py history、rules、五席的 lens-prompt（codex-prompt 也重做），再重派，"
   echo "  或 revert mid-review commits 後重比對。不得把 stale verdicts 轉貼到未審的 HEAD。"
-  # abort aggregate — findings 保留為 R1 素材,不作最終 verdict
+  exit 1   # abort aggregate — findings 保留為 R1 素材,不作最終 verdict
 fi
 # <<< freshness-gate
 ```

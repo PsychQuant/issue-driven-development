@@ -10,7 +10,7 @@ engine 層的 composability primitive 早已存在（pai-ensemble 接受 `profil
 
 | Profile | Lenses | 輸入源預設 | Freshness |
 |---------|--------|-----------|-----------|
-| `code`（預設） | requirements / logic / security / regression | git auto-detect（diff / `--pr` / `--commits` / `--branch`） | #228 FROZEN_SHA vs HEAD |
+| `code`（預設） | requirements / logic / security / regression | git auto-detect（diff / `--pr` / `--commits` / `--branch`） | #228 FROZEN_SHA 比受審來源現在的 head：PR 比它在 GitHub 的 head，`--branch` 比那條 branch 的 head，其餘比 `HEAD` |
 | `prose` | factual-accuracy-vs-source / requirements-format-compliance / pii-phi-leak / citation-support | `--file` / `--dir`（必填其一） | file SHA-256 snapshot |
 | `academic` | 同 prose 四軸 | 同 prose | 同 prose |
 
@@ -47,7 +47,7 @@ lens 四軸與 prose 相同（表同上）。差異在 **DA focus 改學術審�
 
 ## File-based freshness gate（#228 等價物）
 
-git 模式的 gate 語意是「verdict 必須對應 verify 當下的 snapshot」（FROZEN_SHA vs HEAD）。file 模式等價物：
+git 模式的 gate 語意是「verdict 必須對應 verify 當下的 snapshot」（FROZEN_SHA 比受審來源現在的 head，見總表）。file 模式等價物：
 
 1. **Snapshot**：ensemble 啟動前對每個輸入檔算 SHA-256，記入 `FROZEN_HASHES`（含檔案清單；`--dir` 遞迴）
 2. **Re-check**：aggregate / post master comment 前重算比對
