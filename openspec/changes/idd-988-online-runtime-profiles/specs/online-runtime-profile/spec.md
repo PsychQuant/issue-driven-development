@@ -1,0 +1,76 @@
+## ADDED Requirements
+
+### Requirement: Online execution and dispatch are separate axes
+
+A named-issue or directly authorized from-scratch portable online run SHALL select an observed host, interaction and
+single/multi mode independently. Explicit single SHALL NOT dispatch. Explicit
+multi with unconfirmed dispatch SHALL stop rather than fall back. Auto SHALL
+select multi only with dispatch available; otherwise single. All online runs
+SHALL be PR-only, without merge/close. Existing native invocations remain
+unchanged.
+
+#### Scenario: an unattended single-agent runtime
+
+- **GIVEN** a Dot runtime that cannot dispatch reviewers, but can execute the canonical non-review gates
+- **WHEN** online preflight selects auto
+- **THEN** its mode is single, its review is pending-independent and it reports no verified result
+
+#### Scenario: explicit multi without dispatch
+
+- **WHEN** an explicit multi preflight has unavailable or unknown dispatch
+- **THEN** it exits 3 with a dispatch blocker, without silently changing to single
+
+### Requirement: Capability observations do not authorize publication
+
+Plan input SHALL use closed enums and known capability keys. Missing observations
+SHALL be unknown. Required repo/evidence, checkout/test, spec, durable state and
+egress/publication gate capabilities SHALL be checked; attended also requires
+observed human presence. A plan SHALL never assert that a gate ran, that
+publication is authorized, or that verification completed. Canonical gates
+SHALL run independently against exact target and payload.
+
+#### Scenario: read-only connector
+
+- **WHEN** read succeeds but write, isolated checkout or gate capability is missing
+- **THEN** the plan is diagnosis-only and no publication candidate exists
+
+### Requirement: Exact-boundary draft handoff
+
+Handoff SHALL validate versioned receipt and freshly re-read issue/repo/PR,
+workflow revision, base/head, an open linked draft PR and open issue. A mismatch
+SHALL stop. A matching receipt MAY route to test or independent review according
+to recorded test status, never a verification verdict. Evidence must still be
+resolved by the next worker, and no new PR, merge or close is authorized.
+
+#### Scenario: stale head
+
+- **WHEN** a single-agent draft receipt names head A and the current PR names head B
+- **THEN** handoff blocks rather than treating head A's review or tests as B's
+
+#### Scenario: same open draft and passed tests
+
+- **WHEN** the current draft matches the receipt and recorded tests passed
+- **THEN** the output is resume-review, never verified
+
+### Requirement: Direct-request intake and issue creation are one workflow
+
+A direct new request SHALL be prepared using the canonical idd-issue rules,
+exact payload approval, durable request ID, trusted lookup and gated issue
+creation. Re-read and persist the actual issue number before running the same
+diagnose/implement/verify path. Unknown, conflicting, closed or ambiguous
+lookup SHALL stop before creation. A unique matching open issue SHALL be
+resumed rather than created again, including after a lost response. Approval
+and lookup observations SHALL bind repo, request and exact payload digest.
+An intake routing helper SHALL NOT authorize a GitHub write.
+
+#### Scenario: same request before and after a lost create response
+
+- **GIVEN** an actual approved payload and a stable durable request ID
+- **WHEN** authoritative lookup first returns none and then returns a unique open matching issue after a lost response
+- **THEN** the first route is create-candidate and the second is resume-existing using the returned issue number
+- **AND** neither result grants create authorization on its own
+
+#### Scenario: same marker but changed payload
+
+- **WHEN** a unique lookup names the same request but another payload digest
+- **THEN** intake blocks until reconciled, not a new issue or an automatic resume

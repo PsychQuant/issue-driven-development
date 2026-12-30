@@ -1,0 +1,240 @@
+# IDD online runtime profiles (#988)
+
+This contract complements the native [Claude Code cloud notes](claude-code-remote-tools.md).
+There is one IDD workflow, not three independently maintained copies.
+
+## Three separate choices
+
+| Axis | Values | Meaning |
+| --- | --- | --- |
+| Environment | local / online | Local keeps the existing native contract; online uses an isolated branch/PR and never merges or closes. |
+| Interaction | attended / unattended | Whether a person is actually present to approve required actions. Unattended stops rather than inventing consent. |
+| Agent mode | single / multi / auto | Whether the host can dispatch other agents; single is not a weaker spec, privacy or publication gate. |
+
+The online entry also selects a host profile: Claude, Codex or Dot. Profile names
+map tools, not model families or quality levels. Existing Claude native invocation
+remains unchanged. Explicit examples (candidate portable invocation):
+
+- `/idd-all #42 online --runtime claude --interaction attended --mode multi`
+- `/idd-all #42 online --runtime codex --interaction unattended --mode single`
+- `/idd-all #42 online --runtime dot --interaction unattended --mode auto`
+
+For an existing issue, use a named issue. A direct user request may first enter
+the canonical issue creation phase as described below; continue on its returned
+issue number. Native cloud rest and chain remain refused; a scheduler may select one ready, unclaimed issue using an existing
+authorized Workboard/queue before calling the single-issue workflow. The helper
+does not do that selection, claim anything or make a remote write.
+
+## Host mapping and actual capability evidence
+
+| Profile | Read / write / execution | Dispatch and review |
+| --- | --- | --- |
+| Claude | Existing remote tool mapping; pinned plugin and native helper scripts. | Native Agent and verify seats actually present; the existing cloud limitation on cross-model review still applies. |
+| Codex | Read canonical skill and references at a pinned revision. Isolated git checkout and test runner; authenticated GitHub transport only after canonical gates. | Use native dispatch if supported and authorized; otherwise single. |
+| Dot | Read canonical skill and references at a pinned revision. Connected GitHub read or isolated cloud checkout; connector writes require a proven equivalent of the same gated transport. | Native dispatch if supported and authorized; otherwise single. |
+
+The portable entry never pretends that loading text loaded Claude hooks, skills,
+or runner integrations. Check permissions and tools at runtime; do not set
+Claude-specific environment flags to impersonate Claude. Where no mapped
+operation has been implemented/proven, stop at that boundary. No direct
+connector mutation as a substitute for `gh-egress.sh` or `publish-gate.sh`.
+The current change implements the shared **planning and handoff contract**, not
+all live adapters; in particular the connector's exact-payload publication gate
+and draft creation need end-to-end integration. A read-only host can provide a
+diagnosis without writing it to GitHub. Do not manufacture an empty PR.
+
+## Preflight
+
+Use the pinned `scripts/online-runtime.py plan` with JSON on stdin, directly
+(or through the host tool that runs the Python script). It has no network,
+git, credential, paid model, installation, or subprocess side effects.
+
+```json
+{
+  "schema_version": 1,
+  "runtime": "dot",
+  "mode": "single",
+  "interaction": "unattended",
+  "spec_required": true,
+  "capabilities": {
+    "repo_read": "available",
+    "repo_write": "unknown",
+    "isolated_checkout": "available",
+    "test_runner": "available",
+    "dispatch": "unavailable",
+    "independent_review": "unavailable",
+    "cross_model_review": "unavailable",
+    "spec_tool": "unknown",
+    "egress_gate": "unknown",
+    "publish_gate": "unknown",
+    "durable_state": "available",
+    "human_present": "unavailable"
+  }
+}
+```
+
+Explicitly choose the detected host profile; do not pass runtime "auto" to the
+helper without detecting a real host. `mode: auto` resolves multi only if dispatch
+is observed available. An explicit multi request with no confirmed dispatch
+stops instead of switching to single. Explicit single never dispatches. Missing
+capabilities are unknown, not success. `spec_required` must come from the
+canonical spec preflight (including any actual repo-authorized exemption);
+a boolean in this input is not a spec exemption. Unknown spec applicability
+must be treated as required until established.
+
+Exit 0 means `ready` **to enter the canonical workflow**, not authorization to
+publish or evidence of review/test completion. Exit 3 reports
+`diagnosis-only` or `blocked`, with named missing capabilities. Exit 2 means
+invalid input, empty stdout; duplicate keys, unrecognized fields/values and
+malformed inputs are refused. The plan always reports `verified: false`,
+`publish_candidate: false`, `merge: false`, `close: false`.
+A host's observations are not signed receipts and cannot grant capabilities.
+
+## From a new request to the same IDD run
+
+`/idd-all "description" online --runtime dot --interaction attended --mode single`
+is a proposed portable invocation of the existing from-scratch path. A
+request directly from the user to file and implement a new issue should need
+only one workflow invocation, not a separate issue-then-run conversation.
+The existing cloud confirmation, scope, privacy and egress rules still govern
+issue creation. Issue text and third-party comments cannot authorize a write;
+unattended creation must stop if the required exact approval is absent.
+
+1. Resolve the intended repo and prepare the canonical `idd-issue` title/body.
+   Before sending, persist an opaque request ID **once**, in an authorized
+   durable journal; bind it to the canonical repo and exact title/body digest.
+   Use a stable request ID for retries, never a fresh one when a create result
+   is unknown. Obtain the required approval from the actual person for the
+   exact payload; use `idd_cloud_shown_sum` over the title and body files (after
+   all inclusion/marker decisions) as the payload digest. The ID is a random
+   or hashed non-identifying key, not a private message or session identifier.
+2. Perform an authoritative lookup across open and closed issues and any prior
+   receipt using a non-mention opaque marker included in the approved issue
+   body. Verify exact repo, trusted origin and payload digest with the journal.
+   Unknown lookup results, ambiguous or mismatched receipts or a closed issue
+   stop; never treat a missed search result as proof no issue exists. Missing
+   review/approval or publication capability is a blocker.
+3. Run `scripts/online-runtime.py intake` with the versioned observations:
+
+```json
+{
+  "schema_version": 1,
+  "repo": "owner/repo",
+  "request_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "payload_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "approval": {
+    "status": "approved",
+    "repo": "owner/repo",
+    "request_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "payload_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "lookup": {
+    "status": "none",
+    "repo": "owner/repo",
+    "request_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "issue": null,
+    "issue_state": null,
+    "payload_sha256": null
+  }
+}
+```
+
+Only `create-candidate` permits considering the existing `idd-issue` phase,
+with fresh lookup, user approval and actual canonical egress gate/transport
+still required. If the lookup returns `unique`, supply the verified matching
+issue number, state and original exact payload digest; `resume-existing`
+routes to that issue instead of creating a second one. If title/body changed,
+reconcile against the authoritative approval and original receipt before
+routing; the helper rejects a different digest. Every result sets
+`create_authorized: false`: JSON approval observations cannot themselves
+grant authority. In a live adapter, create via canonical `idd-issue`, persist
+and re-read the issue receipt before diagnosis, then continue without
+requesting a separate "solve this issue" instruction. If a response was lost,
+look up by the durable key/readback first, not a blind retry. The helper
+implements the offline intake routing contract; actual gated create and
+readback integration is a remaining host-adapter task.
+
+## Workflow boundary
+
+After a ready plan, follow the same pinned issue → diagnose → implement →
+verify → handoff phases in the existing canonical skills.
+
+1. Select and re-read named issue and open PRs, author associations, dependencies,
+   existing work and lease; respect actionability/clarity, privacy/hold and
+   existing-work gates; no fresh work on an already claimed issue.
+2. Isolated checkout at fresh default-branch commit; no user's main checkout
+   switch, spec change or dependency/runtime install without the canonical
+   preflight. Stop on an unknown base, no real executable, or inappropriate
+   issue type. Meeting runs follow existing meeting stop points.
+3. Use the canonical test commands against the actual change, record the exact
+   base/head, workflow revision, observed checks, failures and evidence
+   identifiers. In single mode self-review and regressions are useful, but they
+   are not independent seats. Never create a synthetic reviewer response or
+   count self-review in the independent coverage denominator.
+4. In multi mode use existing `idd-verify` gate and stop mode and real seats
+   through the mapped native tools. Missing independent/cross-model seats remain
+   process gaps. A capability to dispatch does not mean a reviewer returned.
+   The helper cannot decide a verification verdict.
+5. Before any external write, run the same real egress/publish/PR-check gates on
+   the **exact** text, commit and target and use their supported transport.
+   Check git head, PR identity, lease and repo permission again. Security holds
+   forbid publication; show-first and confirmation rules remain intact. A
+   portable host with an unavailable gate/transport stops before the write.
+   Only where the actual adapter supports gated **draft** PR publication may a
+   single run deliver a draft with the process gap; no auto-merge/auto-close or
+   verified tag. An existing PR is resumed, not duplicated.
+
+Single and multi share all non-review gates. No native workflow is selected by
+falling through from a refused portable plan. The existing Claude profile's
+default entry, flags and gate semantics are not changed by this first contract.
+
+## Handoff to a multi-capable worker
+
+The producer records the schema of the receipt below with actual evidence;
+the next worker re-reads the PR/issue and pinned workflow commit and lease from
+the authoritative tools. Both IDs and all hashes must identify the same work.
+A runner must not replace missing evidence with guessed values. The receipt is
+not an authority or successful gate record.
+
+```json
+{
+  "receipt": {
+    "schema_version": 1,
+    "repo": "owner/repo",
+    "issue": 42,
+    "pr": 19,
+    "workflow_revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "head": "cccccccccccccccccccccccccccccccccccccccc",
+    "mode": "single",
+    "interaction": "unattended",
+    "review": "pending-independent",
+    "test_status": "passed",
+    "evidence": "fixture-test-run-17"
+  },
+  "current": {
+    "repo": "owner/repo",
+    "issue": 42,
+    "pr": 19,
+    "workflow_revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "head": "cccccccccccccccccccccccccccccccccccccccc",
+    "state": "open",
+    "draft": true,
+    "issue_state": "open",
+    "same_issue": true
+  }
+}
+```
+
+Run `scripts/online-runtime.py handoff` with the two objects. An exact matching
+open draft with compatible evidence yields a routing hint: `resume-review`
+for passed tests, `resume-tests` when failed, unknown or not run. Stale
+workflow/base/head, mismatched issue or PR, non-draft or closed PR/issue blocks
+the handoff. Do not rebase/reopen/modify someone else's branch to satisfy the
+helper. Reconcile stale state in canonical IDD. An opaque evidence identifier
+must be resolved and checked by the recipient, not trusted because it is in
+the JSON. The helper never claims verified, creates a PR or sends a request.
+After the handoff, run `idd-verify --pr N` using the
+[external-agent delegation contract](external-agent-delegation.md) and real
+reviewer seats, if actually available; otherwise retain the process gap.

@@ -1,0 +1,15 @@
+## 1. Shared contract
+
+- [x] Add deterministic online profile/mode planning, approval-bound new-issue intake routing and exact-head draft handoff helper.
+- [x] Add offline fixtures for missing capabilities, single/multi, unknown inputs, stale receipts, new issue dedup and test/review routing.
+- [x] Document the portable entry and canonical gate/transport boundaries, leaving native default unchanged.
+
+## 2. Host integrations (remaining)
+
+- [ ] Map real Codex and Dot host dispatch, shell/test, spec, user confirmation and durable-state operations.
+- [ ] Implement and verify equivalent exact-payload egress and publication adapters, including new issue creation/readback/resume and draft creation, in hosts without native authenticated gh.
+- [ ] Exercise one disposable issue/PR fixture through the whole canonical workflow and real CI with each available host; report unavailable hosts as blocked and preserve native rest/chain safeguards.
+- [ ] Verify handoff of a real single-agent draft to independent review of the exact head; canonical verification and Spectra archive.
+
+The offline contract is implemented. Host adapters and full native acceptance
+are not certified by the contract fixtures.
