@@ -4,6 +4,7 @@
 - [x] Add offline fixtures for missing capabilities, single/multi, unknown inputs, stale receipts, new issue dedup and test/review routing.
 - [x] Resolve chain/node independently, require a proven chain executor, bind exact cluster membership in handoff.
 - [x] Durable local one-shot intake claim + fake concurrent/lost-response/restart fixtures; no cross-host claim or actual remote write.
+- [x] Native user-authenticated REST lookup: all states, exact writer/repo IDs, direct issue readback and payload digest; fake REST and durable-journal integration fixtures.
 - [x] Native canonical egress accepts explicit draft creation; validates receipt and does not blindly retry unknown outcomes (offline fixture).
 - [x] Document the portable entry and canonical gate/transport boundaries, leaving native default unchanged.
 

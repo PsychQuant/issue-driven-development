@@ -208,6 +208,39 @@ The actual host transport, trusted lookup/readback and canonical gate
 integration are still required; offline reservation fixtures do not
 certify live dispatch.
 
+### Native GitHub.com readback adapter
+
+For a fixed writer with an already authorized **user-authenticated** GitHub.com
+`gh` session, use the native read-only adapter:
+
+```bash
+python3 -I scripts/online-intake-lookup.py --repo owner/repo \
+  --repo-id <approved-numeric-repository-id> --writer-id <approved-numeric-user-id> \
+  --request-id <persisted-64-hex-request-id>
+```
+
+Place exactly one standalone `<!-- idd:online-intake=<64-hex-request-id> -->`
+line in the body **before** freezing the approved title/body digest. The
+adapter checks the current authenticated user ID and immutable repository ID,
+then reads the all-state REST issue list in ascending creation order, assigning
+no significance to GitHub search indexes. It traverses every page up to the
+100-page safety bound; errors, repeated issue numbers/IDs, incomplete pages,
+a matching PR, untrusted marker, redirect or readback mismatch yield
+`unknown` (exit 3), not `none`. Multiple valid matches yield `ambiguous`.
+A unique candidate is fetched individually; the response's number, ID, URL,
+repository, author, state and full title/body must agree. The emitted lookup
+packet includes SHA-256 of exact UTF-8 title, NUL, then exact UTF-8 body,
+matching `idd_cloud_shown_sum`. Closed candidates are reported as closed so
+the canonical intake contract blocks. No output contains issue prose or
+credentials. Pass this packet to the journal with the actual approval;
+**none is an observation, never authority to retry**. GitHub list pagination
+is not an atomic snapshot, and an ambiguous/lost POST always remains unknown
+until positive readback. A body edited after creation does not recreate an
+immutable original digest; stop until a separately trusted creation receipt
+can be reconciled. This is intentionally restricted to an authenticated
+GitHub.com user, not an App installation, Enterprise server or Dot connector.
+The real create gate/dispatch wiring and complete host intake remain pending.
+
 ## Workflow boundary
 
 After a ready plan, follow the same pinned issue → diagnose → implement →

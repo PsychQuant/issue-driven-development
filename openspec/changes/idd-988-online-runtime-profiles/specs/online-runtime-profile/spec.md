@@ -133,3 +133,34 @@ across separate hosts without a proven shared single-writer authority.
 - **WHEN** the database is missing, reinitialized with a different identity,
   malformed or its bound state inconsistent
 - **THEN** the adapter stops with no reservation and does not recreate it
+
+### Requirement: Native user-authenticated intake lookup
+
+The GitHub.com native user adapter SHALL verify a pinned numeric repository
+and authenticated writer identity, enumerate both open and closed issues
+using bounded REST pagination rather than indexed search, and treat any
+failure or incomplete scan as unknown. The request marker SHALL be a unique
+standalone line in the exact approved issue body. Any untrusted or malformed
+matching marker SHALL block; two valid matches SHALL be ambiguous. A unique
+candidate SHALL be independently re-read and its exact title/body digest
+calculated, not trusted from the marker. A changed or closed issue SHALL NOT
+be considered a matching open approved creation receipt. A negative listing
+SHALL NOT grant permission to repeat a journal-reserved dispatch.
+
+#### Scenario: delayed or failed lookup after a lost response
+
+- **WHEN** a previously reserved request is absent from a fresh all-state list
+- **THEN** it cannot reserve another dispatch
+- **AND** a later exact trusted open issue readback resumes the same number
+- **AND** a subsequent body edit blocks until original creation evidence is reconciled
+
+#### Scenario: a candidate on a later page
+
+- **WHEN** the matching issue is on page two, including closed issues
+- **THEN** the adapter returns the actual state and exact digest after an individual read
+- **AND** failed or repeated pagination is unknown, not no match
+
+#### Scenario: a copied marker or repository identity change
+
+- **WHEN** a matching marker is in a PR, a different author's issue, or a different repository
+- **THEN** lookup is unknown and no reservation may be made
