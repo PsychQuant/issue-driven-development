@@ -50,7 +50,7 @@ jobs:
     # above has bash 5 only. These suites broke under 3.2 once (#532, #785), and the last two run the gate script, which
     # is new shell code that every routing skill calls (#370); they run here with bash 3.2 first on PATH,
     # so that every nested `bash` is 3.2 as well. Intel: pull requests waited for hours for an Apple silicon runner, and
-    # GitHub cancelled their jobs (#972). 60 minutes: the job took up to 26 on Apple silicon.
+    # GitHub cancelled their jobs (#972). 60 minutes: close-stage alone takes 28 there.
     runs-on: macos-26-intel
     timeout-minutes: 60
     steps:
@@ -66,11 +66,21 @@ jobs:
           export PATH="$RUNNER_TEMP/bash32:$PATH"
           bash --version | head -1
           bash -c '[ "${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}" = 3.2 ]' || { echo "the bash on PATH is not 3.2"; exit 1; }
+          # Three lanes at the same time: one after the other they took 59 of the 60 minutes on an Intel runner. A lane
+          # says when a suite is over, and the output follows suite by suite at the end; a suite without a result has failed.
+          suites=(close-stage rest-queue actionability-gate spec-wrapper-contract gate-live-path bundle-epic-create reply-calibrate-header actionability-gate-script idd-list-groups)
+          out="$RUNNER_TEMP/bash32-out"; mkdir -p "$out"
+          lane() {
+            for s in "$@"; do
+              if bash "plugins/issue-driven-dev/scripts/tests/$s/test.sh" > "$out/$s.log" 2>&1; then touch "$out/$s.ok"; fi
+              echo "$s is over"
+            done
+          }
+          lane "${suites[0]}" & lane "${suites[1]}" & lane "${suites[@]:2}" & wait
           rc=0
-          for s in actionability-gate spec-wrapper-contract gate-live-path close-stage rest-queue bundle-epic-create reply-calibrate-header actionability-gate-script idd-list-groups; do
-            echo "::group::$s"
-            bash "plugins/issue-driven-dev/scripts/tests/$s/test.sh" || { echo "::error::$s failed under bash 3.2"; rc=1; }
-            echo "::endgroup::"
+          for s in "${suites[@]}"; do
+            echo "::group::$s"; cat "$out/$s.log"; echo "::endgroup::"
+            [ -e "$out/$s.ok" ] || { echo "::error::$s failed under bash 3.2"; rc=1; }
           done
           exit "$rc"
   # The Swift package (#896): built and tested on Linux and on macOS, apart from the suites so that it does not slow
