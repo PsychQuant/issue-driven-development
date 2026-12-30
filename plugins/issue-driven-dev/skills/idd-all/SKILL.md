@@ -193,14 +193,14 @@ if [ "$(gh api "repos/$GITHUB_REPO" --jq .permissions.push 2>/dev/null)" = true 
 - 要合併進去的每一個 commit，GitHub 都說是這個帳號寫的、commit 的（在網頁上 commit 的由 GitHub 代為 commit，也算）。GitHub 認不出帳號的不算；雲端 session 的 commit 掛在 `claude` 這個帳號下，也不算。
 - 正文沒有把合併留給人。認的字句是封閉清單（`scripts/lib/openpr.py`）：帶 `--review`、雲端 session、`will not merge this PR`、`a person decides`、`ready to merge`；以 `Verify gate` 開頭的行，只認「接著會合併」與「還有 finding 要修、之後的 rest 可以接手」兩種，其他都留給人。用別的話寫的「先不要合併」認不出來：請改成 draft、加 label，或在 PR 上留言。
 - 標題沒有說先不要合併。認的字也是封閉清單（同一個檔）：`WIP`、`DNM`、`do not merge`、`don't merge` 出現在標題任何地方都算；`Draft`、`Hold` 只有當成標記時才算（寫在括號裡，或在開頭後面接冒號）。大小寫、全形標點不影響。
-- 正文以 `Refs` 宣告恰好一張 issue，沒有以 close 關鍵字開頭的行，branch 是那一張的 `idd/N` 或 `idd/N-…`。
+- 正文以 `Refs` 宣告恰好一張 issue，沒有以 close 關鍵字開頭的行，branch 是那一張的 `idd/N` 或 `idd/N-…`（只有 `idd/N-` 也算，#935）。
 - 那一張 issue 開著，類別是 `candidate` 或 `verified`（停在 verified 正是因為 PR 還沒合併）。
 - close stage 對人與意圖的檢查現在就會過：PR 上沒有人的 review 與留言，沒有別人的改動，issue 有受信任的 Diagnosis，前提還成立。bot 的 review 要求修改（而且沒有被撤銷）也留給人；bot 的其他 review 與留言不算。
 - PR 開了之後沒有人在 issue 上說過或改過什麼（最新的受信任 Diagnosis 比 PR 早時，從那則 Diagnosis 算起）。別人的留言、正文、標題、label 與狀態的改動都算；這個帳號自己的留言，不是 skill 會貼的那幾種就算，因為可能是人用同一個帳號寫的。
 - 現在看得到的合併條件都成立：每個 commit 都寫了 `#N`、沒有 close 關鍵字，沒有改 `.github/workflows` 與 `.github/actions`，push 到預設 branch 不會發佈，不用 merge queue，沒有 `CODEOWNERS`，標題與正文沒有提到帳號。
 - 沒有紀錄說它的 head commit 沒過 CI：同一個 commit 只在人說要時才再跑一次（#517），這裡沒有人說。看的是這個 repo 每個工作樹裡那一張的 run-state、結果檔與閘門存下的結果，以及 issue 上最新一則受信任、寫著這個 commit 的 `## Local CI:` 留言（不是 `pass` 就算）。紀錄在而讀不出來也留給人。
 - GitHub 說它與 base 沒有衝突；`check-existing-work.sh` 對那一張只找到這個 PR 與這條 branch。它讀 open 與已合併的 PR 各最近 1000 個；超過而排除不了別的工作時，留給人。
-- 啟動 rest 的 repo 裡沒有別人正在做的跡象：沒有工作樹 checkout 著那一張的 branch，沒有 PR 上沒有的本機 commit，沒有那一張的資料夾或 clone，24 小時內沒有一個還沒有結果的 `/idd-all` 紀錄。別台機器上的 run 看不到。
+- 啟動 rest 的 repo 裡沒有別人正在做的跡象：沒有工作樹 checkout 著那一張的 branch，沒有 PR 上沒有的本機 commit，沒有那一張的資料夾或 clone（包括 `idd-clone.py create --dir` 記下的），24 小時內沒有一個還沒有結果的 `/idd-all` 紀錄。別台機器上的 run 看不到。
 
 這些在 `next` 交出之前查一次。push 之前再查 PR 還開著、branch 還在、沒有別人 push，也再查一次標題、正文、label、review，以及 PR 與 issue 上的留言；close stage 開始時與合併前再查一次這些、commit、`CODEOWNERS` 與 CI 的紀錄。run 進行中有人關掉 PR、刪掉 branch 或表示反對，這一張就停下：不 push、不改 PR 的正文、不重開 PR，也不重建 branch。
 
