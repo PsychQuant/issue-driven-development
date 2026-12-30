@@ -352,7 +352,8 @@ def main(argv):
         if args.cmd == "newest" and args.after is not None and args.after != "none" and not ADDRESS_RE.fullmatch(args.after):
             ap.error("--after is not what newest printed before")
     try:
-        splice.parse("")
+        if args.cmd != "newest":   # it reads headings by lib/diagnosis.py alone: no Markdown parser is needed for it
+            splice.parse("")
         if args.cmd == "stamp":
             text = stamped(sys.stdin.read(), args.digest)
             if text is None:
