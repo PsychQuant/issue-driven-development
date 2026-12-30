@@ -481,6 +481,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   commands, with all four marketplaces and the parser, and say what to do when pip refuses. Requirements names Spectra's
   command, `git`, `jq`, Python 3.10 and, for the cross-model seat of `idd-verify`, the Codex login and Swift.
   The plugin README no longer calls `/idd-close` both available and not ported in a cloud session (#779).
+- **The suite `spec-wrapper-contract` passes on a machine with a relocatable Python (#963).** It copied the `python3`
+  executable into a folder of its own, where a Python of python-build-standalone or uv does not find its library, and
+  five checks failed for that reason alone. It links the executable now.
+- **The install commands in skills and references work (#967).** When `parallel-ai-agents` was missing, `/idd-verify`
+  printed an install command with a marketplace that does not have it. That command and the one for `codex-pro` now add
+  the right marketplace first, and `references/claude-code-tools.md` lists all four. A test compares the install commands
+  in the text with `plugin.json`. The cloud reference says that `/idd-all` stops for a missing Spectra at the start, not
+  after the diagnosis. Change `idd-967-install-commands`.
+- **The `spec-change-process` suite passes when `PYTHONUNBUFFERED` is set (#968).** Python then reports a closed reader
+  with another exit code, and one assertion failed. Tests only.
 
 ## [7.1.0] - 2026-12-23
 
