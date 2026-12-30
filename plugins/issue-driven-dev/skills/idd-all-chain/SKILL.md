@@ -136,6 +136,7 @@ TRAVERSAL="dfs"   # default
 CWD_FLAG=""
 ACCEPT_NO_XM=""   # "" | "--accept-no-cross-model"
 REVIEW_FLAG=""    # "" | "--review" — set by --review flag (v2.65+ #102)
+FRONTDOOR=""      # internal idd-all chain scope; never implies merge permission
 # #598: a shift loop, not `for ((i=0; i<${#ARGS[@]}; i++))` — zsh arrays start at 1, so an index loop from 0
 # never reads the last argument under zsh (the shell of Claude Code's Bash tool).
 while [ $# -gt 0 ]; do
@@ -143,6 +144,7 @@ while [ $# -gt 0 ]; do
   case "$arg" in
     \#[0-9]*)
       ROOT_ISSUES+=("${arg#\#}") ;;
+    --frontdoor) FRONTDOOR=1; REVIEW_FLAG="--review" ;;
     --bfs)
       TRAVERSAL="bfs" ;;
     --review)
@@ -244,7 +246,7 @@ If `NOT_READY_COUNT > 0` → no diagnosis comment → enter the AskUserQuestion 
 
 > **Why prose instead of bash**: `AskUserQuestion` is a Claude Code tool invoked at the agent level, **not** a binary on `$PATH` or a shell function. Embedding `AskUserQuestion(...)` inside a fenced bash block was a category error caught in /idd-verify #47 (P1 finding 2). The agent reads the bash detection logic, branches at the agent level on `NOT_READY_COUNT > 0`, then handles the deliberation as described in prose here. Same pattern as `idd-all/SKILL.md` Phase 0.5 ask-policy interaction.
 
-When `NOT_READY_COUNT > 0`, the agent invokes the **AskUserQuestion** tool with this question structure (per IC_R011 canonical 3-option pattern). For single-root invocations the question names that one issue; for multi-root invocations the question aggregates all not-ready roots in one prompt (NO repeated AskUserQuestion per root):
+When `NOT_READY_COUNT > 0` **and FRONTDOOR is empty**, the agent invokes the **AskUserQuestion** tool with this question structure (per IC_R011 canonical 3-option pattern). For single-root invocations the question names that one issue; for multi-root invocations the question aggregates all not-ready roots in one prompt (NO repeated AskUserQuestion per root):
 
 > "Root issue(s) #${NOT_READY_LIST} 沒有 diagnosis comment(${NOT_READY_COUNT} 個 root not ready)。沒 diagnose 跑 chain 風險:unattended idd-diagnose Layer V 自動 proceed 可能基於 vague spec 做出 design 猜測。怎麼處理?"
 >
@@ -310,11 +312,21 @@ for ROOT_ISSUE in $(printf '%s' "$LIST"); do
 done
 ```
 
+Frontdoor requires each selected root to be `clear` (unknown, resume and
+blocked stop the cluster before branch creation). Do not reassign a claimed
+root. In the isolated clone run the spec preflight below, then for each
+not-ready non-tracker root call the canonical `idd-diagnose #N --cwd CWD`
+without bypassing the intent or ambiguity gate. Respect unattended stop
+points. Re-read the diagnosis with the canonical trusted latest-diagnosis
+helper, then repeat the readiness check; if any root remains unresolved,
+stop and report it rather than proceeding anyway. A just-created root is
+the same as any other missing-diagnosis root.
+
 unattended 時 `blocked` 的 root 從 `ROOT_ISSUES_SORTED` 剔除（連同它的 N_ROOTS 計數，讓 Step 0.4.5 的上限檢查用剔除後的數量），並把一行記進最終報告的 `## Action items (require human review)`；全部 root 都被剔除時 `exit 0`（一次乾淨的停止，不是錯誤）。
 
 剔除之後、建 cluster branch 之前跑一次 spec preflight（#646；每張 sub-run 不再問）：`bash "${CLAUDE_PLUGIN_ROOT}/scripts/spec-preflight-early.sh" --cwd "$CWD" --repo "$GITHUB_REPO" --interaction unattended`，每個 root 各帶一個 `--issue`。以 3 結束就停下，把它印的那一行告訴使用者，什麼都還沒有建。
 
-再照 `/idd-all` Step 0.66 探測一次跨模型那一席（#629、#633），整條 chain 只在這裡說一次。額度用完而沒帶 `--accept-no-cross-model` 時用 AskUserQuestion 問：照跑（每張都不含那一席，報告照實寫）或先不跑。chain 裡的 sub-run 是無人值守的，自己帶這個旗標，所以 verify 不會因探測停下；沒有跑那一席的 issue 照樣算 verified，cluster PR 的說明寫出是哪幾張，因為合併由人決定。萬一 sub-run 仍以 `Verify stopped:` 結束，它的 phase 不是 verified，照 Phase 2 當成那個 root 沒過，其他 root 繼續。
+再照 `/idd-all` Step 0.66 探測一次跨模型那一席（#629、#633），整條 chain 只在這裡說一次。Frontdoor 在額度用完而沒帶 `--accept-no-cross-model` 時停止並回報，不問、不自行同意。舊的直接呼叫在額度用完而沒帶 `--accept-no-cross-model` 時用 AskUserQuestion 問：照跑（每張都不含那一席，報告照實寫）或先不跑。chain 裡的 sub-run 是無人值守的，自己帶這個旗標，所以 verify 不會因探測停下；沒有跑那一席的 issue 照樣算 verified，cluster PR 的說明寫出是哪幾張，因為合併由人決定。萬一 sub-run 仍以 `Verify stopped:` 結束，它的 phase 不是 verified，照 Phase 2 當成那個 root 沒過，其他 root 繼續。
 
 #### Step 0.4.5: Cap-exceeded fail-fast preflight (v2.71+, #119)
 
@@ -500,7 +512,12 @@ while [ ${#QUEUE[@]} -gt 0 ]; do
     PROCESSED[$CURRENT]="tracker"
     NEW_KIDS=()
     for k in $(printf '%s' "$KIDS"); do
+      case "$k" in ''|*[!0-9]*) echo "  ⊘ invalid tracker child — not queued"; continue ;; esac
+      [ "$k" -gt 0 ] && [ "${#k}" -le 9 ] || continue
       [ -z "${ROOT_ID_MAP[$k]:-}" ] || continue   # already in the queue, or already run
+      if [ "${#ROOT_ID_MAP[@]}" -ge "${CHAIN_MAX_ISSUES:-10}" ] || [ "$((DEPTH_MAP[$CURRENT] + 1))" -gt "${CHAIN_MAX_DEPTH:-3}" ]; then
+        echo "  ⊘ #$k outside cluster cap/depth — filed only"; continue
+      fi
       ROOT_ID_MAP[$k]="$CURRENT_ROOT"; DEPTH_MAP[$k]=$((${DEPTH_MAP[$CURRENT]} + 1)); NEW_KIDS+=("$k")
     done
     QUEUE=(${NEW_KIDS[@]+"${NEW_KIDS[@]}"} ${QUEUE[@]+"${QUEUE[@]}"})
@@ -513,6 +530,26 @@ while [ ${#QUEUE[@]} -gt 0 ]; do
   echo "════════════════════════════════════════"
   echo "Chain processing #$CURRENT (depth=${DEPTH_MAP[$CURRENT]}, root_id=$CURRENT_ROOT, traversal=$TRAVERSAL)"
   echo "════════════════════════════════════════"
+
+  # Frontdoor performs a fresh existing-work and open-issue check for every
+  # executable member, including just-spawned children, before running it.
+  # A closed issue/PR, unknown lookup or non-clear verdict must be reported
+  # as blocked; do not take over another worker's branch. Other root
+  # subtrees may proceed, and any resulting cluster PR remains review-only.
+  # Use the canonical REST issue read and check-existing-work.sh (Step 0.4.1).
+  if [ -n "${FRONTDOOR:-}" ]; then
+    MEMBER_STATE=$(gh api "repos/$GITHUB_REPO/issues/$CURRENT" --jq 'if .pull_request then "pull request" else .state end') || MEMBER_STATE=unknown
+    MEMBER_EW=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/check-existing-work.sh" --cwd "$CWD" "$GITHUB_REPO" "$CURRENT") || MEMBER_EW='{}'
+    MEMBER_VERDICT=$(printf '%s\n' "$MEMBER_EW" | jq -r --arg n "$CURRENT" '.issues[$n].verdict // "unknown"') || MEMBER_VERDICT=unknown
+    if [ "$MEMBER_STATE" != open ] || [ "$MEMBER_VERDICT" != clear ]; then
+      PROCESSED[$CURRENT]="failed"
+      FAIL_ROOTS[$CURRENT_ROOT]=1
+      FAILED_ROOTS="$FAILED_ROOTS #$CURRENT_ROOT"
+      FAILED_AT+=("$CURRENT")
+      echo "✗ #$CURRENT blocked before dispatch (state=$MEMBER_STATE existing-work=$MEMBER_VERDICT)"
+      continue
+    fi
+  fi
 
   # Capture pre-invocation manifest length
   PRE_LEN=$(jq '.spawned | length' "$MANIFEST")
@@ -581,6 +618,16 @@ while [ ${#QUEUE[@]} -gt 0 ]; do
     NEW_SPAWN_INDICES=$(seq $PRE_LEN $((POST_LEN - 1)))
     for idx in $(printf '%s' "$NEW_SPAWN_INDICES"); do
       SPAWN=$(jq ".spawned[$idx]" "$MANIFEST")
+      # The manifest is data, not permission. Validate JSON types and the
+      # owning root before using any value as an associative-array key.
+      if ! printf '%s\n' "$SPAWN" | jq -e --argjson root "$CURRENT_ROOT" '
+        type == "object" and (.issue_number | type == "number" and . == floor and . > 0 and . <= 999999999)
+        and (.root_id == $root)
+        and (.same_file_as_root | type == "boolean")
+        and (.same_skill_as_root | type == "boolean")
+        and (.spawn_kind | IN("sister-bug","follow-up-finding","tangential","sister-concern","upstream-tracking"))' >/dev/null; then
+        echo "  ⊘ malformed or mismatched-root spawn — filed only"; continue
+      fi
       SPAWN_NUM=$(printf '%s\n' "$SPAWN" | jq -r '.issue_number')
       SAME_FILE=$(printf '%s\n' "$SPAWN" | jq -r '.same_file_as_root')
       SAME_SKILL=$(printf '%s\n' "$SPAWN" | jq -r '.same_skill_as_root')
@@ -588,12 +635,20 @@ while [ ${#QUEUE[@]} -gt 0 ]; do
       CURRENT_DEPTH="${DEPTH_MAP[$CURRENT]}"
       NEXT_DEPTH=$((CURRENT_DEPTH + 1))
 
+      # A root, queued child, processed child or purged child already
+      # occupies one admission slot; it must never be admitted a second time.
+      if [ -n "${ROOT_ID_MAP[$SPAWN_NUM]:-}" ]; then
+        echo "  ⊘ #$SPAWN_NUM already admitted — not queued twice"; continue
+      fi
+      if [ "$KIND" = "upstream-tracking" ]; then
+        echo "  ⊘ #$SPAWN_NUM upstream tracking — filed only"; continue
+      fi
       # Eligibility check (per spec: same_file OR same_skill OR sister-bug)
       if [ "$SAME_FILE" = "true" ] || [ "$SAME_SKILL" = "true" ] || [ "$KIND" = "sister-bug" ]; then
         # Per-root depth check (D3: max-depth applies per root subtree independently)
         if [ $NEXT_DEPTH -le $CHAIN_MAX_DEPTH ]; then
           # Global max-issues check (D3: max-issues applies to total)
-          if [ $((${#PROCESSED[@]} + ${#QUEUE[@]} + 1)) -le $CHAIN_MAX_ISSUES ]; then
+          if [ "${#ROOT_ID_MAP[@]}" -lt "$CHAIN_MAX_ISSUES" ]; then
             # Push semantics dispatch (D2: DFS=push-front, BFS=push-back)
             if [ "$TRAVERSAL" = "dfs" ]; then
               QUEUE=("$SPAWN_NUM" "${QUEUE[@]}")   # push to front
@@ -700,12 +755,19 @@ fi
 # alternative branch, so the --review path leaked the literal `--review` at
 # the end of the rendered line. Build the line in a single var, then
 # interpolate, so the heredoc only sees the final string.)
-if [ -n "$REVIEW_FLAG" ]; then
+if [ -n "${FRONTDOOR:-}" ] || [ "${#FAIL_ROOTS[@]}" -gt 0 ]; then
+  REVIEW_CHECKLIST_LINE="- [ ] **Pending: exact cluster-head review; per-member results are not an aggregate PASS**. Failed roots: ${FAILED_ROOTS:-none}."
+elif [ -n "$REVIEW_FLAG" ]; then
   REVIEW_CHECKLIST_LINE="- [ ] **Pending: human acceptance review of cluster PR** (per --review flag) + after merge, run /idd-close per issue to finalize the cluster (issues: $REFS_LIST; per-issue closing summary, no auto-close trailer)"
 else
   REVIEW_CHECKLIST_LINE="- [x] **Verify-gated**: per-issue verify PASS — cluster ready to merge → after merge, run /idd-close per issue to finalize the cluster (issues: $REFS_LIST; per-issue closing summary, no auto-close trailer)"
 fi
 
+if [ -n "${FRONTDOOR:-}" ] || [ "${#FAIL_ROOTS[@]}" -gt 0 ]; then
+  REVIEW_COUNTS="- ${#CHAINED_ORDER[@]} members reported verified by their node runs; failed/blocked roots: ${FAILED_ROOTS:-none}. Aggregate cluster verification still pending."
+else
+  REVIEW_COUNTS="- [x] Diagnose, implement and per-issue verify for ${#CHAINED_ORDER[@]} issues"
+fi
 PR_BODY=$(cat <<EOF
 Refs $REFS_LIST
 
@@ -724,9 +786,7 @@ $DETAILS_BLOCKS
 
 ## Review status
 
-- [x] Diagnose ✓ for all ${#CHAINED_ORDER[@]} issues
-- [x] Implement ✓
-- [x] Verify ✓ (per-issue 6-AI ensemble)
+$REVIEW_COUNTS
 $REVIEW_CHECKLIST_LINE
 
 ---
@@ -887,6 +947,9 @@ fi
 if [ "${PR_URL:-none}" = none ]; then   # #384: no commit, so Phase 3 opened none
   VERIFY_LINE="Verify:         nothing was verified — the cluster branch has no commit"
   NEXT_STEPS="Next: nothing to merge; see the meetings and the failed roots above. The empty branch can go: git -C $CWD branch -D $CLUSTER_BRANCH"
+elif [ -n "${FRONTDOOR:-}" ] || [ "${#FAIL_ROOTS[@]}" -gt 0 ]; then
+  VERIFY_LINE="Verify:         pending exact cluster-head review — failed roots: ${FAILED_ROOTS:-none}"
+  NEXT_STEPS="Next: review PR $PR_URL and the per-member evidence; do not merge or close from this run."
 elif [ -n "$REVIEW_FLAG" ]; then
   VERIFY_LINE="Verify:         verify-gated PASS across cluster — awaiting human acceptance (re-opened confirmation loop per --review)"
   NEXT_STEPS=$(cat <<NEXT

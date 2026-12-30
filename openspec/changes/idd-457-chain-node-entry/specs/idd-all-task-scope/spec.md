@@ -1,0 +1,58 @@
+## ADDED Requirements
+
+### Requirement: Independent task scope and root selection
+
+For a named root or user-authorized new issue, IDD SHALL resolve scope
+chain by default or node by explicit prefix/flag or target task_scope config.
+Explicit selection wins over config. Node SHALL file follow-ups without
+executing them. Chain SHALL process eligible descendants in the same
+isolated cluster branch and PR. Internal children SHALL use node. Rest
+SHALL remain repository backlog selection; a request for unsupported
+chain-rest SHALL fail closed.
+
+#### Scenario: explicit node without chain
+
+- **WHEN** idd-all receives node #42 or #42 --scope node
+- **THEN** its normal single-issue pipeline runs, with no new cluster
+
+#### Scenario: default chain for user-authorized new issue
+
+- **WHEN** a new description is provided and scope is omitted
+- **THEN** the canonical issue creation phase runs once; the exact open issue
+  returned by GitHub becomes the root of the same chain invocation
+- **AND** uncertain creation stops for reconciliation rather than retrying
+
+#### Scenario: scope cannot be honored
+
+- **WHEN** chain is selected but native cloud, direct commit, an incompatible
+  flag or a non-clear existing-work guard prevents its execution
+- **THEN** the run stops before mutation, without silently switching to node
+
+### Requirement: Bounded admission and partial outcomes
+
+Cluster admission SHALL bind a typed spawn to the current root, reject
+duplicate, malformed and upstream tracking entries, and use existing
+same-file/same-skill/sister-bug eligibility. The total admission cap is ten,
+including roots and already admitted entries; depth is at most three.
+Bundle children SHALL obey the same cap/depth. Before running each admitted
+member, re-read open issue and existing-work status. Blocked members SHALL
+not be reported as successful. Do not run the user's working main checkout.
+
+#### Scenario: duplicate spawn and cross-cutting upstream tracker
+
+- **WHEN** a queued issue is spawned again, or upstream tracking is marked
+  same-file
+- **THEN** neither is admitted; a valid new eligible member may be admitted
+
+#### Scenario: a previously admitted member was removed from the queue
+
+- **WHEN** nine distinct members have been admitted, including a purged child
+- **THEN** admit at most one additional distinct member
+
+### Requirement: Cluster review boundary
+
+The frontdoor SHALL hand off to the existing cluster engine in review-only
+mode and report actual per-node outcomes. It SHALL NOT claim aggregate
+verification or automatically close or merge solely because member issues
+report verified. The separately required #393 aggregate gate MUST bind the
+final cluster head and every member before enabling automatic close.

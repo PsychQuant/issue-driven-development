@@ -1,11 +1,12 @@
 ---
 name: idd-all
 description: |
+  Named issue/description 預設 chain scope（相關衍生 issue 共一個 cluster PR），node scope 只解指定 issue；scope 由 Step 0.1 判定。Rest 獨立。
   自動串連 IDD 完整 workflow（issue → diagnose → implement → verify），按 pr_policy 解析 path 與 interaction 兩軸：PR + unattended（自動化、/loop friendly）或 direct-commit + attended（HITL、user 在 keyboard，sub-skill AskUserQuestion 自然 fire）。verify 乾淨通過、意圖確認過、而且沒有別人插手時就 merge（PR mode）或 push（direct-commit mode，限預設 branch）並跑 /idd-close，最後回報做了什麼與怎麼復原；guardrail 沒過、有還沒回答的釐清問題或未回應的略過紀錄、帶 --review 或 --in-chain 時停在 verified（tier 是哪一個不影響）；type=meeting 停在 diagnosed 或 planning，不 verify、不開 PR。Claude Code 雲端 session 一律走 PR path 並停在 verified（#416）。
   不帶 issue（或只寫 rest）時逐張跑 repo 裡每一張可以跑的 open issue，整個 run 走同一條 path：需要人的、已經有 PR 或 branch 的不跑，每張在一次 run 裡只試一次、結束時一份總報告（#478）。
   Use when: 想一次跑完整條 IDD pipeline、信任 6-AI verify 會抓錯、希望交出去就不用管（verify 乾淨就跑到 closed，沒過就停在 verified 回報原因）；HITL 模式則用於 solo repo 想被 sub-skill 諮詢的情境。
   防止的失敗：手動跑 5 個 idd-* skill 太繁瑣、忘記中間某一步、orchestration 一致性。
-argument-hint: "[#NNN | 'issue description' | rest] [--pr | --no-pr] [--review] [--keep-branch] [--accept-no-cross-model] [--cwd /path/to/clone] (empty 或 rest = 逐張跑每一張可以跑的 open issue; --no-pr 觸發 HITL direct-commit + attended; --review 停在 verified、不 merge 也不 close; --keep-branch 合併後保留這次 run 的 branch)"
+argument-hint: "[chain | node] [#NNN | 'issue description' | rest] [--scope chain|node] [--pr | --no-pr] [--review] [--keep-branch] [--accept-no-cross-model] [--cwd /path/to/clone] (empty 或 rest = 逐張跑每一張可以跑的 open issue; --no-pr 觸發 HITL direct-commit + attended; --review 停在 verified、不 merge 也不 close; --keep-branch 合併後保留這次 run 的 branch)"
 allowed-tools:
   - Bash(gh:*)
   - Bash(git:*)
@@ -38,7 +39,7 @@ allowed-tools:
 >   - `(direct-commit, attended)`: 留在當前 branch、不開 PR(verify 乾淨且在預設 branch 上時,Phase 5c push 並 close,#392);sub-skill 不收 unattended hint,native attended 行為(`AskUserQuestion`、`EnterPlanMode`、`Park/Apply` prompt)自然 fire。HITL 場景。
 > - **Attended assumes user in session**: attended interaction 模式下,idd-all **不**對 sub-skill `AskUserQuestion` / `EnterPlanMode` prompt 設任何 silent timeout。user 沒回應就一直等。Attended mode = user 在 keyboard 是契約前提;若 user 預期不在,該選 unattended。
 > - **Branch behavior follows path**: PR mode 從 default branch 開 `idd/<N>-<slug>` feature branch;direct-commit mode 留在 user 當前 checkout 的 branch(可能是 main、可能是 feature branch、可能是 wip/foo)。
-> - **Clean verify ends in merge and close**（#392）: verify gate（`scripts/verify-gate.py`，報告須寫出它審查的 commit）判定乾淨、而且 merge guardrail 全過時（全部在 `scripts/close-stage.py` 的同一個 process 裡檢查），PR mode squash-merge PR、direct-commit mode 在預設 branch 上 push，接著以 `ORCHESTRATED BY /idd-all` 指示呼叫 `/idd-close`，不先問人。merge 可 revert、close 可 reopen，依 Foresay 屬於 traceable：做完必須回報（`Done:`／`Undo:`）。gate 判定不乾淨或讀不出來、任一 guardrail 不過、意圖沒有確認過、run 開始後有別人插手、帶 `--review`、在 `--in-chain` 裡、或在 Claude Code 雲端 session 裡（#416）時，停在 verified 並回報 `Stopped:`（Phase 5c 的兩張表）。meeting issue 不跑 verify，停在 planning 或 diagnosed（見 Phase 6 meeting report）。
+> - **Node clean verify ends in merge and close**（#392）: verify gate（`scripts/verify-gate.py`，報告須寫出它審查的 commit）判定乾淨、而且 merge guardrail 全過時（全部在 `scripts/close-stage.py` 的同一個 process 裡檢查），PR mode squash-merge PR、direct-commit mode 在預設 branch 上 push，接著以 `ORCHESTRATED BY /idd-all` 指示呼叫 `/idd-close`，不先問人。merge 可 revert、close 可 reopen，依 Foresay 屬於 traceable：做完必須回報（`Done:`／`Undo:`）。gate 判定不乾淨或讀不出來、任一 guardrail 不過、意圖沒有確認過、run 開始後有別人插手、帶 `--review`、在 `--in-chain` 裡、或在 Claude Code 雲端 session 裡（#416）時，停在 verified 並回報 `Stopped:`（Phase 5c 的兩張表）。meeting issue 不跑 verify，停在 planning 或 diagnosed（見 Phase 6 meeting report）。
 > - **Fail-safe escalation**: 遇到 ambiguity 寧可 abort,絕不亂猜 — 但 SDD path 預設是「文件化 assumption 後繼續」(見 Phase 3b),不是 abort。Abort 是最後手段。
 
 ## 權限：這個 skill 自己做的事，與先問人的事（#392）
@@ -112,7 +113,7 @@ idd-all 不取代 atomic skills,而是包它們。每個 phase 仍透過 `Skill(
 
 ## Multi-issue batch mode（conflict-class-ordered，v2.83.0+，#182）
 
-`/idd-all #a #b #c`（≥2 個 distinct `#N`）= 對一個 backlog 做 **conflict-class-ordered sequential** drain。每個 issue 仍走完整 idd-all pipeline（Phase 1–6），只是**多了一個按 conflict class 排序的外圈**。
+`/idd-all node #a #b #c`（≥2 個 distinct `#N`）= 對一個 backlog 做 **conflict-class-ordered sequential** drain。每個 issue 仍走完整 idd-all pipeline（Phase 1–6），只是**多了一個按 conflict class 排序的外圈**。
 
 > **誠實邊界（CRITICAL）**：這個 mode 是 **sequential**，不是 concurrent。「在單一 session 內並發跑 N 個 stateful lane」目前**沒有真 primitive** —— within-window agent teams 在 [`references/worktree-isolation.md`](../../references/worktree-isolation.md) 是 **Deferred: Case A**，`TeamCreate` 已在 idd-verify 因 #47/#52 incident 廢棄。所以 batch mode **不宣稱並發執行**；conflict-class taxonomy 是「**當你（手動跨 session / worktree）並行、或未來有真 primitive 時**，什麼能安全並行」的前瞻性安全契約。詳見 [`references/parallel-orchestration.md`](../../references/parallel-orchestration.md)。
 
@@ -120,7 +121,7 @@ idd-all 不取代 atomic skills,而是包它們。每個 phase 仍透過 `Skill(
 
 1. 對每個 `#N` 讀最新 Diagnosis 的 `### Conflict Class`（emit 契約見 `idd-diagnose`）。缺 / 無法 parse → 預設 `D_diagnose_first` 並 **surface**（印出來），不靜默、不預設成 parallel class。
 2. 按 conflict-class discipline 排序處理順序：`E_verified_close`（cheap verify+close）與 `D_diagnose_first`（先 read-only diagnose、再 re-bucket）優先；`B_resource_serialize` / `C_shared_module_coord` 觸碰**同一具名資源**者相鄰序列化、不交錯；`A_parallel_safe` 之間順序不拘。同檔的 issue 視為一組（不拆開）。
-3. 逐一（sequential）跑 `/idd-all #N`。`A_parallel_safe` issue **可選**用 `scripts/idd-worktree.sh create <N>` 隔離工作樹，讓你**事後**能把這些 branch 手動並行推進；serialize-class 不隔離也安全（反正 sequential）。#480 起，spec preflight 在 linked worktree 裡對每一張 issue 都停下（Spectra 在那裡會寫進主工作樹），所以不要用這個選項；要隔離就改用 `python3 scripts/idd-clone.py create <N> --repo-root <dir>` 建的獨立 clone（#488）。
+3. 逐一（sequential）跑 `/idd-all node #N`。`A_parallel_safe` issue **可選**用 `scripts/idd-worktree.sh create <N>` 隔離工作樹，讓你**事後**能把這些 branch 手動並行推進；serialize-class 不隔離也安全（反正 sequential）。#480 起，spec preflight 在 linked worktree 裡對每一張 issue 都停下（Spectra 在那裡會寫進主工作樹），所以不要用這個選項；要隔離就改用 `python3 scripts/idd-clone.py create <N> --repo-root <dir>` 建的獨立 clone（#488）。
 4. 每張的終點與單張相同（#392）：verify 乾淨就 merge 並 close；停在 guardrail 的留在 verified；meeting 停在 diagnosed 或 planning。**PR mode** 的每一張結束後（不論有沒有 merge），先 `git -C "$CWD" checkout -q --no-overwrite-ignore <default> && git -C "$CWD" fetch -q origin <default> && git -C "$CWD" merge -q --ff-only --no-overwrite-ignore origin/<default>` 回到並更新預設 branch（不用 `git pull`：它不收這個旗標，會蓋掉 git 忽略的檔，#587），再開始下一張，任一步失敗就停止整批並回報是哪一張、哪一步。這一張在自己的 clone 裡跑時（`→ Working in:` 不是使用者開始時的目錄，#842）不做這兩個動作；每一張都從使用者開始時的目錄開始。**direct-commit** 的 batch 不切換 branch：每一張都留在使用者開始時的 branch（Phase 0.5 的契約）。
 
 不想自己列號碼時用下一節的 rest mode：它同樣依序跑，由程式挑選與排序。
@@ -236,7 +237,7 @@ idd-all 不取代 atomic skills,而是包它們。每個 phase 仍透過 `Skill(
 
    0 才進 Phase 3。1（有沒回答的問題、前提不成立或不確定、Diagnosis 沒有寫前提，或正文讀不出來）或 3（GitHub 讀不到）：這一張不實作、不推送、不開 PR，直接做第 5 步，原因寫它印出的那一行，然後換下一張；問題由人回答、還要不要做由人決定，不猜，也不自己改分數再試。4 照上面處理（結束這一次的呼叫）。中斷後接續 in flight 的 issue、而 Phase 3 還沒開始時，也先跑這一個指令。
 
-   然後從 Step 0.4 到 Phase 6，行為與在那個資料夾裡下 `/idd-all #N` 相同，包含它自己的 Phase 6 報告與清理，只有下面三處不同：path 與 interaction 用第 1 步的結果，rest 不接手已經有的工作，以及上面那個 Phase 3 之前的檢查。這一張的 `REVIEW_YN` 是 `next` 印出的 `review`（`yes` 或 `no`），`REVIEW_FLAG` 也照 `next` 的這個值設（`yes` 是 `--review`，`no` 是空字串；Phase 4 修不修 in-scope finding、進不進 Phase 5c 都看它），兩個都不從記憶或原始引數取；Step 0.7 把 `REVIEW_YN` 交給 `close-stage.py init`，`--rest-root` 給 `$REST_ROOT`、`--rest-token` 給 `$TOKEN`；Phase 5c 的 `close-stage.py run` 也帶 `--rest-token`。run 的狀態寫著 review、而 `init` 拿到的是 `no` 時，`init` 會拒絕。rest mode 下看的是 Step 0.7 **整個區塊**的結束碼，不是區塊裡第一次 `init` 的：`init` 以 3 結束時區塊會先 `settle-merge`（#668）。區塊以 10 結束是先前的 session 已經合併，直接到 5c.1 結案；以 0 以外、10 以外結束時這一張不往下跑：以 4 結束（token 不是這個 run 的，或這個 run 已經不在了）時照下面「整個 run 停下」的最後一列，不 reset；其他結束碼直接做第 5 步，原因寫區塊印的最後一行（拒絕的原因可能就是這個 run 已經不是這個 session 的）。`init` 先查 token、再看 review：被接手的 session 拿到的一定是 4。`close-stage.py` 照 `--rest-root` 讀這個 run 的狀態，而且只認 run 替這一張記下的那個資料夾、綁定這一張；在 `$REST_ROOT` 或它底下任何資料夾、或別張 issue 的資料夾裡對這一張呼叫它會被拒絕。close stage 在開始時查一次 token，merge 或 push 之前拿著這個 run 的鎖再查一次：被接手的 session 不會 merge、不會 push。token 不是這個 run 的（或沒給）時，`close-stage.py run` 什麼都不寫、以 3 結束，原因寫「another session has taken the rest run over」或「no token of the rest run was given」；這時照下面「整個 run 停下」的最後一列結束這一次的呼叫，不做 Phase 6 的清理、不 `record`。這一張的 `close-stage.py reset`（Step 0.4、Step 0.7、abort 職責、Phase 6 的清理）在 rest mode 都帶 `--rest-token "$TOKEN"`：在這個資料夾裡沒有這個 run 的 token，或這個資料夾的 run 已經不在了，`reset` 以 4 結束、什麼都不刪。這一張的清理（Phase 6、abort 職責、第 5 步）在 rest mode 只用一個指令 `close-stage.py reset --cwd "$CWD" --issue "$N" --rest-token "$TOKEN" --finish yes`：它拿著這個 run 的鎖、先查 token，再刪 run-state、結果檔、gate 的答案檔（`idd-all-gate-$N.json`）並清掉 unattended 標記；不另外 `clear_unattended`、不另外刪 gate 的檔，以免被接手的 session 在兩步之間刪掉接手者剛寫的東西。
+   然後從 Step 0.4 到 Phase 6，行為與在那個資料夾裡下 `/idd-all node #N` 相同，包含它自己的 Phase 6 報告與清理，只有下面三處不同：path 與 interaction 用第 1 步的結果，rest 不接手已經有的工作，以及上面那個 Phase 3 之前的檢查。這一張的 `REVIEW_YN` 是 `next` 印出的 `review`（`yes` 或 `no`），`REVIEW_FLAG` 也照 `next` 的這個值設（`yes` 是 `--review`，`no` 是空字串；Phase 4 修不修 in-scope finding、進不進 Phase 5c 都看它），兩個都不從記憶或原始引數取；Step 0.7 把 `REVIEW_YN` 交給 `close-stage.py init`，`--rest-root` 給 `$REST_ROOT`、`--rest-token` 給 `$TOKEN`；Phase 5c 的 `close-stage.py run` 也帶 `--rest-token`。run 的狀態寫著 review、而 `init` 拿到的是 `no` 時，`init` 會拒絕。rest mode 下看的是 Step 0.7 **整個區塊**的結束碼，不是區塊裡第一次 `init` 的：`init` 以 3 結束時區塊會先 `settle-merge`（#668）。區塊以 10 結束是先前的 session 已經合併，直接到 5c.1 結案；以 0 以外、10 以外結束時這一張不往下跑：以 4 結束（token 不是這個 run 的，或這個 run 已經不在了）時照下面「整個 run 停下」的最後一列，不 reset；其他結束碼直接做第 5 步，原因寫區塊印的最後一行（拒絕的原因可能就是這個 run 已經不是這個 session 的）。`init` 先查 token、再看 review：被接手的 session 拿到的一定是 4。`close-stage.py` 照 `--rest-root` 讀這個 run 的狀態，而且只認 run 替這一張記下的那個資料夾、綁定這一張；在 `$REST_ROOT` 或它底下任何資料夾、或別張 issue 的資料夾裡對這一張呼叫它會被拒絕。close stage 在開始時查一次 token，merge 或 push 之前拿著這個 run 的鎖再查一次：被接手的 session 不會 merge、不會 push。token 不是這個 run 的（或沒給）時，`close-stage.py run` 什麼都不寫、以 3 結束，原因寫「another session has taken the rest run over」或「no token of the rest run was given」；這時照下面「整個 run 停下」的最後一列結束這一次的呼叫，不做 Phase 6 的清理、不 `record`。這一張的 `close-stage.py reset`（Step 0.4、Step 0.7、abort 職責、Phase 6 的清理）在 rest mode 都帶 `--rest-token "$TOKEN"`：在這個資料夾裡沒有這個 run 的 token，或這個資料夾的 run 已經不在了，`reset` 以 4 結束、什麼都不刪。這一張的清理（Phase 6、abort 職責、第 5 步）在 rest mode 只用一個指令 `close-stage.py reset --cwd "$CWD" --issue "$N" --rest-token "$TOKEN" --finish yes`：它拿著這個 run 的鎖、先查 token，再刪 run-state、結果檔、gate 的答案檔（`idd-all-gate-$N.json`）並清掉 unattended 標記；不另外 `clear_unattended`、不另外刪 gate 的檔，以免被接手的 session 在兩步之間刪掉接手者剛寫的東西。
 
    **已經有 PR 或 branch 的 issue，rest 不接手**：`next` 已經問過一次；單張流程的 Step 0.5.1 在資料夾裡再問一次（兩次之間可能有人開了 PR）。它印出 `verdict=clear` 以外的任何結果（`resume`、`blocked`、`unknown`）時，不建 branch、不碰那個 PR、不提問：rest 不接手這一張，直接做第 5 步，傳給 `record` 的原因寫 `existing work: ` 加上 Step 0.5.1 印出的 outcome 與人接下來可以做的事，例如 `existing work: existing PR #77 — review that pull request`。那是先前的 run 或別人已經開始、停在某處的工作，由人決定怎麼接。
 
@@ -302,7 +303,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rest-queue.py" report --cwd "$REST_ROOT" 
 ### 這一節不做的事
 
 - 不平行。與批次模式相同，依序跑。
-- 途中新開的 issue 不併進同一個 PR：重讀清單時接住，各自跑單張流程、各自一個 PR。chain 成為預設是 #457。
+- 途中新開的 issue 不併進同一個 PR：重讀清單時接住，各自跑單張流程、各自一個 PR。rest 本身不併 PR；chain/node 為 named-root scope（#457）。
 - 不改單張流程的 verify 輪數上限（#423）。
 - 不重跑已經 verified 的 issue，也不接手已經有 PR、branch 或留下資料夾的 issue。rest 只靠 GitHub 上的資料，分不出一張 verified 的 issue 上次是不是已經交給人（例如帶 `--review` 留下等人看）；接手要先讓 close stage 把停止原因留在 GitHub 上，這件事在 #566（維護者 2026-11-15 的決定）。
 - 交出之後只重讀兩樣東西：Phase 3 之前的釐清問題（#666）與 Diagnosis 寫的前提分數（#673），都在第 4 步。交出之後才出現的外部帳號留言、Phase 3 開始之後才出現的釐清問題，不會讓 rest 停下那一張（中斷後接續 in flight 的 issue 時也一樣）。那一張照樣 implement、push、開 PR；只有 merge 之前，close stage 的檢查照樣擋。
@@ -324,7 +325,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rest-queue.py" report --cwd "$REST_ROOT" 
 - 兩個 session 不要跑同一個 rest run：`start`、`next`、`record`、`stop` 與 `report` 會鎖住 run 的狀態，第二個最多等 30 秒，等不到就以 4 結束。一個 run 由拿到它的 token 的那個 session 跑；`start --take-over` 換發 token 時，原本的 session 下一個指令以 4 結束，close stage 也不會替它 merge 或 push（開始時與那之前各查一次），那個 session 的這一次呼叫就此結束。兩次檢查之間（例如一個 phase 裡），被接手的 session 還可能在資料夾裡多做幾步；close stage 在本機的每一次寫入都拿著鎖、先查 token。merge 由第一個拿到 merged 答案的 session 結案：之後拿著別的 token 呼叫 close stage 的 session 會拿到 `closes` 為 false；原本的 session 沒有結案就停了時，接手的 session 以 `close-stage.py settle-merge` 把結案權轉過來（見 5c.1，#668）。close stage 的每一個寫入者，與 `here`、`where`，都用同一個判斷決定這個資料夾是不是 run 交出的那一個、能不能寫（clone 的記號、位置、run、token、綁定、issue）。程式分不出「同一個 session 壓縮後忘了 token」與「另一個 session」，所以 token 要寫進 task 描述。
 - 連同 `.git` 一起複製出來的資料夾（例如 `cp -R`）有同樣的記號，但不是 run 記下的那個資料夾：close stage 不在裡面寫入，`here` 也拒絕；搬走的 clone 一樣。
 - 不在 `$REST_ROOT` 的 repo fetch：既有工作的查詢在狀態資料夾裡它自己的 repo（`rest-check.git`）讀 `origin` 的 branch，`$REST_ROOT` 的 ref、tag 與 `FETCH_HEAD` 都不動，不論那裡的 fetch 設定是什麼。`rest-check.git` 留在狀態資料夾裡，下一次 run 接著用。
-- 不刪資料夾，也不把留下的資料夾接著做完：之後的 rest 看到某一張的資料夾還在就跳過它。列出這些資料夾各自查到的事實用 `rest-queue.py dirs`（見〈結束〉），它不刪。要接著做，進那個資料夾，在裡面指名那一張（`/idd-all #N`）；單張流程對已存在的 branch 不提問（#391）。
+- 不刪資料夾，也不把留下的資料夾接著做完：之後的 rest 看到某一張的資料夾還在就跳過它。列出這些資料夾各自查到的事實用 `rest-queue.py dirs`（見〈結束〉），它不刪。要接著做，進那個資料夾，在裡面指名那一張（`/idd-all node #N`）；單張流程對已存在的 branch 不提問（#391）。
 - bot 的留言不讓一張 issue 變成 `outsider`（與 close stage 相同）。把外部輸入轉貼成留言的 app，它帶進來的文字會被 diagnose 讀到。
 - 執行的帳號要有這個 repo 的寫入權：沒有的話 GitHub 不回答誰有寫入權，`start` 以 3 結束。
 - `close-stage.py` 在 `run` 開始時讀一次 rest 的 `--review`；之後（例如等 CI 的時候）另一個 session 才替這個 run 加上的 `--review`，這一張看不到（token 在 merge 之前會再查一次）。
@@ -373,7 +374,28 @@ rest mode 先建 `preflight`、`parse_review_flag` 與 `rest_run` 三項；每�
 
 #### Step 0.1: Argument Parsing
 
-先判定這次呼叫的形式（#478）。把收到的引數放在 `--` 後面，每個引數用單引號包住（引數本身含單引號時把它寫成 `'\''`，例如描述文字裡的 `don't`）；沒有引數就只寫 `--`。切法：`#N`、旗標（`--cwd` 與它的路徑是兩個）、單獨的 `rest`、檔案路徑各是一個引數；使用者用引號包住的一段，或一段沒有引號的描述文字，整段算一個引數：
+**Task scope（#457）**：named root 或新需求預設 `chain`；明確用 `node`
+只跑被指名的 issue，衍生 issue 照常建立但不執行。也接受
+`--scope chain|node`（只選一次）與目標 clone 的 `task_scope` 設定。
+scope 不等於 agent 數量、是否有人值守或 rest backlog selection。先把完整原始
+argv 交給只讀 helper；保留每個 argument 的邊界，不把 JSON 拼成 shell code：
+
+   ```bash
+   python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/idd-scope.py" -- <ARGS>
+   ```
+
+只認結束碼 0 的 JSON。 `route=refuse`、讀不到結果或 helper 不在就停止，
+不自行判斷 scope。用結果的 `argv` array 取代原始 argv（已移除 scope selector
+與 chain 專屬的 BFS）。`rest`、`node`、`internal-node` 進下方既有分類；
+`internal-node` 是 cluster worker 的單節點，不得再呼叫 chain。
+`chain-existing`／`chain-new` 先跑下方既有分類及 Step 0.2、0.3、0.35，
+**跳到 Step 0.36**，不跑 node 的 Step 0.4–6 或另外開 node PR。顯示 scope
+與來源（flag/config/default）。原先沒有引數或 `rest` 仍是 repository queue；
+這次不把整個 backlog 變成 cluster，明確要求 chain rest 時拒絕。
+Native cloud 目前只能明確指定 node（portable chain executor 另依 #988）。舊 cloud 說明中未帶 scope 的單張範例，遷移時補 `node`。
+
+
+再判定這次呼叫的形式（#478）。把 scope helper 回傳的已正規化引數放在 `--` 後面，每個引數用單引號包住（引數本身含單引號時把它寫成 `'\''`，例如描述文字裡的 `don't`）；沒有引數就只寫 `--`。切法：`#N`、旗標（`--cwd` 與它的路徑是兩個）、單獨的 `rest`、檔案路徑各是一個引數；使用者用引號包住的一段，或一段沒有引號的描述文字，整段算一個引數：
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rest-queue.py" args -- <ARGS>
@@ -392,14 +414,14 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rest-queue.py" args -- <ARGS>
 | `/idd-all`（可以只帶旗標，例如 `/idd-all --review`） | rest | 逐張跑每一張可以跑的 open issue，見 `## Rest mode` |
 | `/idd-all rest` | rest | 同上。`rest` 是保留字，只在它是唯一的位置引數時成立；標題就叫 rest 的新 issue 用 `/idd-issue` 開 |
 | `/idd-all rest #19`、`/idd-all --in-chain`（沒有 issue 號）、不認得的 `--` 旗標、`--cwd` 沒有給路徑、空的引數、單獨的 `last` | refuse | 拒絕並說明原因。不帶 issue 會開始一個無人值守的 run，所以打錯的旗標不會被當成沒看到。`last` 是這個模式最早被提出時用的字，現在的寫法是不帶引數或 `rest`；它不會被當成新 issue 的標題 |
-| `/idd-all #19` | from-issue | 直接從 #19 進 diagnose,mode 由 Phase 0.5 解析 |
+| `/idd-all node #19` | from-issue | 直接從 #19 進 diagnose，mode 由 Phase 0.5 解析；未指定 scope 的 named root 走 chain Step 0.36 |
 | `/idd-all #19 --pr` | from-issue, force PR | 強制 (PR, unattended) — v2.40.0 既有行為,/loop friendly |
-| `/idd-all #19 --no-pr` | from-issue, force HITL | 強制 (direct-commit, attended) — user 在 keyboard,sub-skill 自然問問題 |
+| `/idd-all node #19 --no-pr` | from-issue, force HITL | 強制 (direct-commit, attended) — user 在 keyboard,sub-skill 自然問問題 |
 | `/idd-all #19 --cwd /path/to/clone` | from-issue cross-repo | 在指定 local clone 跑(不依賴 session cwd);可與 `--pr/--no-pr` 並用 |
 | `/idd-all #19 --accept-no-cross-model` | from-issue | Codex 額度用完時不問，這次不含跨模型那一席照跑，不會自動合併（#629）。無人值守的 run 不帶也這樣做 |
 | `/idd-all #19 --keep-branch` | from-issue, keep the branch | 合併後保留這次 run 的 branch(#644);不帶時,PR 合併後遠端與本機的 branch 都會刪掉。可與其他旗標並用 |
-| `/idd-all #a #b #c` (≥2 issues) | **multi-issue batch** | conflict-class-**ordered sequential** backlog drain(見下方 `## Multi-issue batch mode`,v2.83.0+)|
-| `/idd-all "bug: foo doesn't work"` | from-scratch | 用該字串當 issue title 進 idd-issue |
+| `/idd-all node #a #b #c` (≥2 issues) | **multi-issue batch** | conflict-class-**ordered sequential** backlog drain(見下方 `## Multi-issue batch mode`,v2.83.0+)|
+| `/idd-all "bug: foo doesn't work"` | from-scratch chain | 用該字串進 canonical idd-issue，讀回 root 後進 Step 0.36 |
 | `/idd-all path/to/spec.md` | from-scratch | 把檔案當 issue 描述進 idd-issue |
 
 #### Step 0.2: Resolve Working Tree + Flags + Config(v2.46.0+ 擴充)
@@ -622,6 +644,51 @@ if ! bash -c 'type -P spectra || type -P spxa' >/dev/null 2>&1; then   # spxa: t
 fi
 ```
 
+#### Step 0.36: Native chain scope dispatch (#457)
+
+Only enter for the previously resolved `chain-existing` or `chain-new` route.
+This first integration retains the existing cluster engine's **review-only**
+boundary (including local runs); #393's aggregate close stage is deliberately
+not enabled until exact cluster-head verification and every-member close
+guards exist. Do not use the node close stage to merge a cluster.
+
+1. Run the Step 0.4 `close-stage.py place` location check with the target CWD;
+   no issue number for a new request. Require the target repo's push permission
+   to be explicitly true and verify the configured origin/default branch with
+   the actual GitHub API. Stop on unknown, inaccessible or wrong repo.
+2. With `chain-new`, call the same Phase 1 canonical `idd-issue` once, with
+   the router's single opaque description/file and `--target GITHUB_REPO`.
+   Preserve all confirmation/egress gates. Only accept the returned **actual**
+   GitHub issue number from a matching repo, re-read it (open, not a PR) and
+   retain its URL. If the creation response is uncertain, stop and reconcile
+   the original request; do not create a second issue. Now use that root
+   in the remaining steps. With `chain-existing`, use the router's root list.
+3. Re-read each root on the intended repo; open issues only. Use
+   `check-existing-work.sh --cwd CWD GITHUB_REPO <roots>` and require every
+   verdict `clear`; unknown, blocked or resume stops this new cluster
+   (a pre-existing branch/PR is a different handoff, never a new cluster).
+   Do not alter an existing worker's branch. Tracker roots may use the
+   engine's existing bundle expansion rules.
+4. Use `idd-clone.py create <lowest root> --repo-root CWD` for a standalone
+   clone; check `idd-clone.py list` first and stop if the destination is
+   already in use or cannot be established as a free new working folder.
+   Do not change, stash or switch the user's current checkout. In the
+   returned clone acquire `idd-tree-lock.sh acquire --repo CLONE --session-of "$PPID"`;
+   require exit 0. Recheck exact origin/default, clean tree and all roots'
+   clear existing-work verdict before proceeding. Keep the clone on stop.
+5. Call native internal `Skill(skill="issue-driven-dev:idd-all-chain", args=...)`
+   with the router's validated root numbers, one `--cwd` naming **that clone**
+   (replace any original cwd option), supported traversal/review flags,
+   and `--frontdoor`. For a new request insert the re-read root number.
+   Quote path/arguments separately. The internal engine runs its own
+   diagnosis/spec/actionability/verify gates, and invokes child
+   `/idd-all #N --in-chain` as node, not another cluster.
+6. Read back the actual cluster PR/branch and every member outcome; report
+   completed, filed-only, blocked and pending cluster review separately.
+   If nothing changed, no empty PR. If the engine cannot proceed, preserve
+   the issue URL, clone and any actual evidence. Release only this session's
+   clone lock. End this invocation here; do not enter node Phase 0.4 or 5c.
+
 #### Step 0.4: Resolve Issue Number
 
 - **from-issue mode**(`/idd-all #19`): 確認 issue #19 存在且 OPEN(`gh api "repos/$GITHUB_REPO/issues/19" --jq 'if .pull_request then "pull request" else .state end'`，印 `open`、`closed` 或 `pull request`：REST 的 `issues/N` 也回 PR); 不是 `open`，或讀不到 → abort。是 PR 時告訴使用者：驗證它用 `/idd-verify --pr 19`
@@ -688,7 +755,7 @@ fi
 # Claude Code cloud session (#416): idd_is_cloud_session, idd_cloud_interaction
 . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/cloud-session.sh" || abort "scripts/lib/cloud-session.sh is missing"
 if [ -n "$IN_CHAIN" ] && idd_is_cloud_session; then
-  abort "--in-chain does not run in a Claude Code cloud session: its commits are not pushed and are lost with the container. Run /idd-all #N, or /idd-all-chain from a local session."
+  abort "--in-chain does not run in a Claude Code cloud session: its commits are not pushed and are lost with the container. Run /idd-all node #N, or /idd-all chain from a local session."
 fi
 
 # 1. --in-chain flag (v2.55+ #44 chain context tuple) — highest precedence
@@ -867,7 +934,7 @@ fi
 | `resume` | 在該 PR／branch 上繼續：設 `RESUME_BRANCH` 為證據裡自家的 `idd/N-*` branch（`"local": true` 的那種只在這個 clone 裡：先前的 run 在 push 之前停下），下面的 branch setup 改為 checkout 它，不再從預設 branch 開新的 |
 | `blocked` | **attended**：用 **AskUserQuestion** 問三選一 —— (a) 接著在該 PR 上做、(b) 用 `idd-verify #N --pr P` 驗證它、(c) 忽略（在 issue body 加一行 `### Existing work: ignored #P by maintainer`）。選 (c) 才繼續往下；選 (a)(b) 不建 branch。**unattended**：**不**開始這張，印出 outcome，並把一行記進 `EXISTING_WORK_ITEMS`（Phase 6 會放進 `## Action items (require human review)`），然後結束這一張（批次繼續下一張） |
 
-blocked 的 outcome 文字：E1 → `existing PR #P`；E3 → `already merged in PR #P -> /idd-close #N`。Action items 的一行：`- #N: existing PR #P declares it — not started; review it (/idd-verify #N --pr P) or run /idd-all #N interactively`（E3：`- #N: already merged in PR #P — run /idd-close #N`）。
+blocked 的 outcome 文字：E1 → `existing PR #P`；E3 → `already merged in PR #P -> /idd-close #N`。Action items 的一行：`- #N: existing PR #P declares it — not started; review it (/idd-verify #N --pr P) or run /idd-all node #N interactively`（E3：`- #N: already merged in PR #P — run /idd-close #N`）。
 
 **清掉上一次 run 的狀態（#392）**：existing-work check 放行之後（`clear`、`unknown`、`resume`，或 attended 選了 (c)），先跑 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" reset --cwd "$CWD" --issue "$N"`（rest mode 另帶 `--rest-token "$TOKEN"`），刪掉這張 issue 上一次 run 留下的 run-state 與結果檔。它以 4 結束時，不論 rest mode 或指名 issue 的 run，這一次的呼叫就此結束、什麼都沒刪：這個資料夾是一個還沒結束的 rest run 替這一張建的，這一張是拿著那個 run 的 session 的（rest mode 照 `## Rest mode` 的「整個 run 停下」最後一列；指名 issue 時把它印的那一行告訴使用者）。排在這裡有兩個理由：之後 Step 0.7 若因 N 遺失而中止，close stage 讀不到上一次 run 的旗標（verify r3 #17、r5 #36）；同一個 clone 裡另一個還在等 CI 的 run 已經被上面的檢查擋下，不會被這裡清掉狀態（r4 #47）。from-scratch 在 Phase 1 建出 issue 之後跑。
 
@@ -2969,7 +3036,7 @@ merge 與 close 都完成時沒有下一步:Phase 6 的 `Done:` 是給人事後�
 
 只有回報裡出現 `Stopped:` 或 `Next:` 時,人才需要接手,做的就是那一行寫的事——通常是兩種之一:
 
-- **停在 verified**(gate 不乾淨、guardrail 沒過、帶 `--review`):看過 PR 或 commit、處理 `Stopped:` 寫的原因,merge 之後跑 `/idd-close #N`;或再跑一次 `/idd-all #N`。停在 CI 而 commit 沒變時,說一聲「#N 的 close stage 再跑一次」就好,不必重新 verify(#517)。
+- **停在 verified**(gate 不乾淨、guardrail 沒過、帶 `--review`):看過 PR 或 commit、處理 `Stopped:` 寫的原因,merge 之後跑 `/idd-close #N`;或再跑一次 `/idd-all node #N`。停在 CI 而 commit 沒變時,說一聲「#N 的 close stage 再跑一次」就好,不必重新 verify(#517)。
 - **已 merge、`/idd-close` 停下**:處理 close 停下的原因(例如 Step 1.6 的警告),再跑 `/idd-close #N`。
 
 ### meeting run(#383)

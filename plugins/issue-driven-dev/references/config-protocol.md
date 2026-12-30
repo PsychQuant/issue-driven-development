@@ -445,6 +445,14 @@ If a group's `when` matches AND a candidate's `when` matches, **groups take prec
 
 **Backward compatibility**: configs without `candidates` / `groups` / `ask_each_time` / `pr_policy` / `collaborators` work exactly as before — they're plain single-target configs. All new fields are additive.
 
+### `task_scope` field
+
+Optional `"chain"` (default for named root or new description) or `"node"`.
+Explicit `chain/node` selector or `--scope` has precedence. This changes
+which related issues are handled, not the agent count or attendance.
+See [task scope](idd-all-task-scope.md). Rest remains backlog selection.
+Invalid values stop rather than expand the run.
+
 ### `pr_policy` field
 
 Controls whether `idd-implement` opens a PR or commits directly.
