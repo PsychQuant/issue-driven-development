@@ -3,6 +3,8 @@
 
     printf '%s\\n' "$BODY" | IDD_NEW_STATUS="$NEW_STATUS" python3 current_status_splice.py
 
+    printf '%s\\n' "$BODY" | python3 current_status_splice.py phase      the phase of the block, for chain-outcome.sh (#891)
+
 stdin is the body; IDD_NEW_STATUS is the block Step 4 built (it begins with `---`). stdout is the new body.
 
 The body is read with the CommonMark parser the plugin already pins (markdown-it-py, scripts/requirements-egress.txt),
@@ -35,7 +37,7 @@ The seal has no key. It shows that something else than idd-update changed the bl
 it: who may edit the body can compute it again.
 
 Exit: 0 printed · 3 the result would not hold the block as its own heading: nothing printed · 4 markdown-it-py is not
-installed · 64 IDD_NEW_STATUS is empty.
+installed · 64 IDD_NEW_STATUS is empty. `phase`: 0 printed · 3 the body gives none (status_phase) · 4 as above.
 """
 import hashlib
 import os
@@ -48,6 +50,7 @@ import sys
 AUDIT_HEADINGS = ("Clarity Surface", "Linked-Context Siblings", "Chain pre-flight")
 SEAL_RE = re.compile(r"<!-- idd:status sha256=([0-9a-f]{64}) -->")
 MARK_RE = re.compile(r"<!-- idd:status-changed sha256=([0-9a-f]{64}) -->")
+PHASE_RE = re.compile(r"\*\*Phase\*\*: *([a-z-]+)(?!\S)")
 ONE_LINE_COMMENT = re.compile(r"<!--(?!-?>)(?:(?!--)[^\n])*-->")
 
 
@@ -176,7 +179,34 @@ def status_is_sealed(body):
     return agrees(status_block(tokens, plain, anchors[0]))
 
 
+def status_phase(body):
+    """The phase the one Current Status block of this body names, or None: no such block or more than one, or not exactly one
+    `**Phase**:` line in the text right below its heading, where idd-update writes it. What stands anywhere else in the body
+    (the original text of the issue, a code block, a quote, a `###` section of the block) is not the phase (#891)."""
+    plain = [l[:-1] if l.endswith("\r") else l for l in body.split("\n")]
+    if "\r" in "".join(plain):
+        return None
+    tokens = parse("\n".join(plain))
+    anchors = [line for line, tag in headings(tokens) if tag == "h2" and plain[line] == "## Current Status"]
+    if len(anchors) != 1:
+        return None
+    found, below = [], False
+    for i, tok in enumerate(tokens):
+        if tok.type == "heading_open" and tok.level == 0:
+            below = tok.map[0] == anchors[0]
+        elif below and tok.type == "paragraph_open" and tok.level == 0:
+            found += [m.group(1) for m in map(PHASE_RE.match, tokens[i + 1].content.split("\n")) if m]
+    return found[0] if len(found) == 1 else None
+
+
 def main():
+    if sys.argv[1:] == ["phase"]:
+        try:
+            phase = status_phase(sys.stdin.read())
+        except ImportError:
+            return 4
+        print(phase or "", end="\n" if phase else "")
+        return 0 if phase else 3
     status = os.environ.get("IDD_NEW_STATUS", "")
     if not status.strip():
         print("current_status_splice: IDD_NEW_STATUS is empty", file=sys.stderr)

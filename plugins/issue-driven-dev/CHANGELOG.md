@@ -487,9 +487,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   remote, and `auto_tag.enabled: false` was read as true. It now ends there in both cases, and also when the verdict was not
   filled in. `/idd-all-chain`, whose runs fix Blocking findings only, goes on past an issue that is left with In-scope fixes
   and no Blocking finding; the cluster pull request says that the issue is left open, and the final report names the rows
-  (`verify-gate.py` lists them in `in_scope_rows`). When one of the open rows is a security vulnerability, its root counts as
-  failed and the chain pushes nothing and opens no pull request; the report says how to go on. Changes
-  `idd-891-verdict-open-fix` and `idd-350-integration-findings-e`.
+  (`verify-gate.py` lists them in `in_scope_rows`). When one of the open rows is a security vulnerability, a row that waits
+  for a decision included, or when that was not ruled out for a commit the gate does not call clean, its root counts as
+  failed and the chain pushes nothing and opens no pull request; the report says how to go on. An issue counts as verified
+  in a chain only when the gate says so for the commit at `HEAD`, not by the Phase field alone. Changes
+  `idd-891-verdict-open-fix`, `idd-350-integration-findings-e` and `idd-891-integration-findings-h`.
 - **The two READMEs list what the basic flow needs (#951).** The root README said that the core has no dependencies. Its
   two install commands left the plugin unable to load, because the three plugins it depends on are in three other
   marketplaces, and `gh-egress.sh` sent nothing until its Markdown parser was installed. Both READMEs now give the same
