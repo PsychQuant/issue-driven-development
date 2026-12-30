@@ -551,7 +551,7 @@ tests:
 ---
 ### Requirement: The close stage stops when someone else became involved
 
-The close stage SHALL stop at verified when any of these holds (a closed list). After the run began (the creation time of its run state): an account other than the one running the session, and not a bot, posted or edited a comment on the issue, edited the issue body, added or removed a label, changed the title, or closed or reopened the issue; a comment on the issue by any account other than the one running the session was deleted. A run can go by a Diagnosis that is older than itself (requirement "A run that names its issue goes on from a diagnosis that still holds"): for the deletion of a comment, and for nothing else in this list, the time the run began SHALL then be replaced by the time the newest trusted Diagnosis was posted, and a time of it that cannot be read SHALL stop the close stage. This is checked when the close stage starts and again right before the merge or the push, so that no deletion falls between a check and the merge. At the close stage: the issue is not OPEN; the PR was not opened by the account running the session; the PR is a draft or its review decision is `CHANGES_REQUESTED`; the PR has a comment or a review from an account that is not a bot, or a label, title or state change by another account that is not a bot, or a description edit by another account; or any of these histories holds more entries than one read returns, so that entries after the time from which it is read could be missed. For a history read with a type filter (the issue's and the PR's timeline events), the count compared with the entries read SHALL be the number of entries that match the filter (GraphQL `filteredCount`), not the number of all entries of that history (`totalCount`, which also counts commits and comments), and an answer without that count SHALL stop the close stage. The PR checks SHALL run after the CI wait, right before the merge. The run read the issue when it started; anything that arrives later is intent it never read, and a comment deleted after diagnose read it may have steered the work.
+The close stage SHALL stop at verified when any of these holds (a closed list). After the run began (the creation time of its run state): an account other than the one running the session, and not a bot, posted or edited a comment on the issue, edited the issue body, added or removed a label, changed the title, or closed or reopened the issue; a comment on the issue by any account other than the one running the session was deleted. A run can go by a Diagnosis that is older than itself (requirement "A run that names its issue goes on from a diagnosis that still holds"): for the deletion of a comment, and for nothing else in this list, the time the run began SHALL be replaced by the time the earliest trusted Diagnosis that is still on the issue was posted, when that is older. A later Diagnosis does not move it: `idd-diagnose` reads every comment, the earlier Diagnoses included, so a Diagnosis written from a comment can steer the next one after that comment is gone. A deletion before the run began therefore stops the close stage also when the issue was diagnosed in full after it, and the reason SHALL say when the comment was deleted and when that earliest Diagnosis was posted. A time of a trusted Diagnosis that cannot be read SHALL stop the close stage. This is checked when the close stage starts and again right before the merge or the push, so that no deletion falls between a check and the merge. At the close stage: the issue is not OPEN; the PR was not opened by the account running the session; the PR is a draft or its review decision is `CHANGES_REQUESTED`; the PR has a comment or a review from an account that is not a bot, or a label, title or state change by another account that is not a bot, or a description edit by another account; or any of these histories holds more entries than one read returns, so that entries after the time from which it is read could be missed. For a history read with a type filter (the issue's and the PR's timeline events), the count compared with the entries read SHALL be the number of entries that match the filter (GraphQL `filteredCount`), not the number of all entries of that history (`totalCount`, which also counts commits and comments), and an answer without that count SHALL stop the close stage. When the issue has more such events than one read returns, the deleted comments SHALL be read once more alone, so that other events do not hide one; that history is then the one the time of the earliest Diagnosis applies to. The PR checks SHALL run after the CI wait, right before the merge. The run read the issue when it started; anything that arrives later is intent it never read, and a comment deleted after diagnose read it may have steered the work.
 
 #### Scenario: A teammate comments during the run
 
@@ -570,17 +570,25 @@ The close stage SHALL stop at verified when any of these holds (a closed list). 
 
 - **GIVEN** an account without write access commented, the Diagnosis was made and posted, and the account deleted the comment
 - **WHEN** a later `/idd-all #N` goes on from that Diagnosis and its close stage runs
-- **THEN** `idd-all` neither merges nor closes, and the reason says that a comment was deleted after the Diagnosis the run goes by was posted
+- **THEN** `idd-all` neither merges nor closes, and the reason says that a comment was deleted after the earliest Diagnosis on the issue was posted
+
+#### Scenario: An outsider deletes a comment between two Diagnoses
+
+- **GIVEN** a Diagnosis written from the comment of an account without write access, that comment deleted, and a second Diagnosis posted after that, before the run or by it
+- **WHEN** the close stage runs
+- **THEN** `idd-all` neither merges nor closes, because the second Diagnosis was made with the first in view
 
 ##### Example: a comment deleted before the run began
 
-The run began on 2026-12-25; the newest trusted Diagnosis is of 2026-01-01 unless the row says otherwise.
+The run began on 2026-12-25; the only trusted Diagnosis is of 2026-01-01 unless the row says otherwise.
 
 | Event on the issue | Result |
 | --- | --- |
 | a comment of another account, or of one GitHub does not name, deleted on 2026-01-02 | stopped |
 | the same, which GitHub shows only right before the merge | stopped |
-| the same, and a newer Diagnosis was posted after the deletion | not stopped |
+| the same, and a second Diagnosis was posted after the deletion, before the run or by it | stopped |
+| a comment of another account deleted on 2025-12-31, and two Diagnoses after that | not stopped |
+| a comment of another account deleted on 2025-12-20, and a Diagnosis of a teammate of 2025-12-01 as well | stopped |
 | a comment of another account deleted in 2020 | not stopped |
 | a comment of this account deleted on 2026-01-02 | not stopped |
 | a label added by another account on 2026-01-02 | not stopped |
@@ -610,8 +618,10 @@ The run began on 2026-12-25; the newest trusted Diagnosis is of 2026-01-01 unles
 | PR timeline, one commit only | 1 | 0 | 0 | — | not stopped |
 | PR timeline, 16 entries, one of them a close event | 16 | 1 | 1 | — | judged by that node |
 | PR timeline, more matching events than read | 150 | 150 | 100 | — | stopped |
-| issue timeline, more matching events than read | 150 | 150 | 100 | after the run began, or after the Diagnosis when that is older | stopped |
-| issue timeline, more matching events than read | 150 | 150 | 100 | before both | judged by the nodes read |
+| issue timeline, more matching events than read | 150 | 150 | 100 | after the run began | stopped |
+| issue timeline, more matching events than read | 150 | 150 | 100 | before the run began | judged by the nodes read; the deleted comments are read alone |
+| the deleted comments alone, more than read | 150 | 150 | 100 | after the earliest Diagnosis | stopped |
+| the deleted comments alone, more than read | 150 | 150 | 100 | before the run began and before that Diagnosis | judged by the nodes read |
 | either timeline, no `filteredCount` in the answer | 1 | absent | 0 | — | stopped |
 
 ---
@@ -2996,7 +3006,7 @@ An answer without one of these fields clears nothing. A run that no pass clears 
 
 A job that needs one that never started is skipped, and GitHub does not say whether a job was skipped for that or by its own condition. The skipped checks of the workflow runs of the jobs that never started (and those whose link names no workflow run) SHALL be named with them, as skipped and perhaps because of that; they SHALL NOT count as failed for being skipped.
 
-A read that fails says nothing about the commit. When GitHub does not give a job, its annotations or a workflow run this requirement asks for, or the list of the check runs cannot be read whole (a page fails, the number of runs is not the number GitHub gives, or the run of the check is not in it), the check it was asked for is not known. The close stage SHALL then stop in remote mode, name the check as not known, and SHALL NOT let the local CI gate stand in; it SHALL NOT record a failure of the commit for it, and the stage can run again without a person's word (`rerun` is `anytime`). A check that counts as failed in the same look SHALL be recorded, and only that one.
+A read that fails says nothing about the commit. When GitHub does not give a job, its annotations or a workflow run this requirement asks for, or the list of the check runs cannot be read whole (a page fails, the number of runs is not the number GitHub gives, or the run of the check is not in it), the check it was asked for is not known. The close stage SHALL then stop in remote mode, name the check as not known, say what GitHub answered (the message of `gh`, with the HTTP status) or what is not whole, and SHALL NOT let the local CI gate stand in; it SHALL NOT record a failure of the commit for it, and the stage can run again without a person's word (`rerun` is `anytime`). When the answer was 403 or 404 and not a rate limit, asking again does not help: the reason SHALL then send the person to the token of `gh`, which has to be able to read Actions and Checks of the repository, in place of only asking to run the stage again. A check that counts as failed in the same look SHALL be recorded, and only that one.
 
 In remote mode (the gate exits 10):
 
@@ -3053,6 +3063,8 @@ In local mode the remote checks do not decide; an entry of `remote_ci_failed` fo
 | What cannot be read | Close stage | Recorded as a failure |
 | --- | --- | --- |
 | the job of `bash32`, or its annotations | stopped: `bash32` is not known, `rerun` is `anytime` | nothing |
+| the job of `bash32`, with 403 or 404 | the same; the reason holds the answer and names the token | nothing |
+| the job of `bash32`, with 502, or with 403 for the rate limit | the same; the reason holds the answer and does not name the token | nothing |
 | the list of the check runs, or a job or workflow run on it | the same | nothing |
 | the job of `bash32`, while `suites` failed | stopped: failed `suites`, `bash32` is not known | `suites` |
 | the job of `bash32`, `ci.mode` is `local` | merged; `remote_ci_failed` says what cannot be read | nothing |
@@ -3222,7 +3234,7 @@ The verify gate SHALL report `only_quota_gap`: true only when the `Round check:`
 
 An unattended run SHALL NOT be able to decide this: `approval-line --without-cross-model yes --cwd <clone>`, which prints the line, SHALL print nothing while an unattended run is going on in the clone or when that cannot be told, nor in a Claude Code cloud session, and `run --accept-report` stops in each of these as before. It SHALL print nothing without the record either. `idd-comment` SHALL ask for that line only when the person's own words say that the round is merged without the seat.
 
-When the close stage refuses a round for which the gate says `only_quota_gap` and which has no Rejected, Needs decision or serious finding, and nobody decided, the reason SHALL say that a person may decide to merge without that seat and where it is written how. It SHALL do so whichever rule stops the round (the degraded verify, the quota that was used up when the run started, the answer of the stop mode), and SHALL NOT for a round with another gap, on the direct-commit path, or for an issue of a rest run. The `Next:` line of `idd-all` SHALL then ask for that decision and SHALL NOT lead to a merge by hand.
+When the close stage refuses a round that lacks only the cross-model seat, and nobody decided, the reason SHALL say that a person may decide to merge without that seat and where it is written how. A round lacks only that seat when all of these hold (a closed list): the gate says `only_quota_gap`; the report is clean, with the coverage complete and the severities compared, so that no Blocking finding and no In-scope fix finding above LOW is left; it has no In-scope fix finding at all when the run has a stop mode; and it has no Rejected, Needs decision or serious finding. A person can still decide to merge a round with a MEDIUM finding, by "A person can merge a verify round by a recorded decision"; the reason then does not call the seat the only thing missing. It SHALL do so whichever rule stops the round (the degraded verify, the quota that was used up when the run started, the answer of the stop mode), and SHALL NOT for any other round, on the direct-commit path, or for an issue of a rest run. The `Next:` line of `idd-all` SHALL then ask for that decision and SHALL NOT lead to a merge by hand.
 
 `merged_by_decision` SHALL carry `without_cross_model`, what the probe said, and name the gap among the rules set aside. The squash message SHALL say that no cross-model reviewer took part, and `idd-all` SHALL ask `idd-close` to say so in the closing summary.
 
@@ -3279,6 +3291,10 @@ When the close stage refuses a round for which the gate says `only_quota_gap` an
 | the same, with a stop mode | yes |
 | a Claude seat missing as well | no |
 | that seat missing, and a Rejected finding | no |
+| that seat missing, and a Blocking or In-scope fix finding of severity MEDIUM | no |
+| that seat missing, and an incomplete coverage line, or severities that were not compared | no |
+| that seat missing, and a LOW In-scope fix finding, without a stop mode | yes |
+| the same, with a stop mode | no |
 | that seat missing, direct-commit, or an issue of a rest run | no |
 
 ---

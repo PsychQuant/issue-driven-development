@@ -20,14 +20,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   directory (a new clone, a new cloud container) are fetched first. On any doubt the issue is
   diagnosed again, once also for a Diagnosis from before this version. The newest trusted comment says which phase the
   issue is in, not the Phase field of the body. Every check after the diagnosis runs as before, and so does `/idd-all`
-  without an issue number; only the look for a deleted comment begins earlier, at the Diagnosis the run goes by, so a comment
-  of another account that was deleted since then leaves the merge to a person. A new comment, title or commit does not lead to a new diagnosis: for that, run `/idd-diagnose #N`.
+  without an issue number; only the look for a deleted comment begins earlier, at the
+  earliest Diagnosis that is still on the issue, so a comment of another account that was deleted since then leaves the
+  merge to a person, also when the issue was diagnosed again after it: a new diagnosis reads the earlier ones. The reason
+  gives both dates. A new comment, title or commit does not lead to a new diagnosis: for that, run `/idd-diagnose #N`.
   A run that goes on with a branch that has commits does not leave it when ralph-loop is not installed: it stops there and
   asks for the plugin. A Spectra change the branch already has is not proposed a second time, and the open rows of the
-  newest Verify are repaired first; what a later Diagnosis or a maintainer's later decision asks for beyond it is made too. When `idd-diagnose` is called and posts no new Diagnosis, the run ends instead of going
-  on from the old one. When it cannot be read which Diagnosis is the newest, the run says that, and does not diagnose
-  before it is known. Changes `idd-350-idd-all-resume`, `idd-350-integration-findings-b`, `idd-350-integration-findings-e`
-  and `idd-891-integration-findings-h`.
+  newest Verify are repaired first; what a later Diagnosis or a maintainer's later decision asks for beyond it is made too.
+  When `idd-diagnose` is called and posts no new Diagnosis, the run ends instead of going on from the old one. When it
+  cannot be read which Diagnosis is the newest, the run says that, and does not diagnose before it is known. Changes
+  `idd-350-idd-all-resume`, `idd-350-integration-findings-b`, `idd-350-integration-findings-e`,
+  `idd-890-integration-findings-h` and `idd-891-integration-findings-h`.
 - **How to go on with an issue that needs a pull request which is verified but cannot be merged yet is written down
   (#907).** `references/pr-flow.md` says how to start its branch at that of the first issue, that the work stops after the
   implementation, and which `git rebase --onto` takes the first issue's commits out after the merge; before that rebase
@@ -148,8 +151,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that got no runner, or that GitHub did not start for a billing reason, stopped `/idd-all` as if CI were red. The close
   stage now asks GitHub: a job without any step whose annotation says that it was not started did not run, and
   everything else counts as failed. When GitHub does not answer that, the stage stops, records no failure of the commit and
-  can run again. `gh pr checks` lists only the newest run of each check,
-  so the stage then reads every check run of the commit: a check that failed before and was run again without being
+  can run again; the reason says what GitHub answered, and for a 403 or 404 that the token of `gh` has to be able to read
+  Actions and Checks. `gh pr checks` lists only the newest run of each check, so the stage then reads every check run of the commit: a check that failed before and was run again without being
   started counts as failed, and so does one that is skipped now and failed before. A job that failed and shares its name
   with one that passed counts as failed too, unless GitHub shows that the pass is the same job run again. When every
   check that did not pass never started, nothing is recorded against the commit. With a `ci.command` the local CI gate
@@ -159,7 +162,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   gate ran, the stage does not merge, also when that job passed, and can run again. Without a `ci.command` the run stops
   with the reason, the command that runs the jobs again, and how to set it. A check that really failed stops the run as
   before. In local mode `remote_ci_failed` says which entries did not start. `idd-ci-gate.sh` takes `--mode local` for
-  this. The run does not run a job again by itself. Change `idd-888-checks-that-did-not-run`.
+  this. The run does not run a job again by itself. Changes `idd-888-checks-that-did-not-run` and
+  `idd-890-integration-findings-h`.
 - **`/idd-all rest` handles the open pull requests first and the issues afterwards (#940).** On the PR path the run takes
   over the open pull requests it may, one at a time: opened by this account, with commits of this account only, from a branch
   `idd/N…` of this repository into the default branch, for exactly one open issue, not a draft, without a label, a requested

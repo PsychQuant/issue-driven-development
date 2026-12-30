@@ -12,7 +12,7 @@
 
 期限不再放寬：run 開始之後別人在 issue 或 PR 上做的事，close stage 照樣從 run 開始的時間讀起，會停；但它讀的不是全部的前提，隔得越久，「報告還對」就越不可靠。
 
-唯一從更早讀起的是被刪掉的留言（#350）：run 沿用比它早的 Diagnosis 時，從那一則 Diagnosis 貼出的時間讀起。Diagnosis 可能照那則留言寫，而留言已經看不到了，所以別的帳號在那之後有留言被刪，就停在 verified，由人審、由人合併。Diagnosis 讀 issue 到貼出之間被刪的，看不出來。
+唯一從更早讀起的是被刪掉的留言（#350）：從還在 issue 上、作者算數的**最早**一則 Diagnosis 貼出的時間讀起（它比 run 早的時候）。那一則可能照被刪的留言寫，而 `idd-diagnose` 重新診斷時會讀先前的 Diagnosis，所以不從最新的一則讀起。留言已經看不到了，別的帳號在那之後有留言被刪，就停在 verified，由人審、由人合併，reason 寫明是哪一天刪的、最早那則 Diagnosis 是哪一天貼的。代價是很久以前刪掉的一則，即使後來完整重新診斷過，也會擋下自動合併。Diagnosis 讀 issue 到貼出之間被刪的，看不出來。事件多到一次讀不完時，被刪的留言另外單獨讀一次，標籤之類的事件不會把它們擠掉。
 
 ## 怎麼跑
 
@@ -68,7 +68,7 @@ rest run 接手的 open PR（#940）沒有人點名，所以更嚴：`next` 交�
 
 GitHub 的回答少了這些欄位就不算蓋過。沒有蓋過的那一次：失敗就算失敗，沒有啟動就算沒有啟動，還沒有結束就等它。這些只在清單上有沒有啟動的 job 時才讀；沒有的話照舊以 `gh pr checks` 的清單為準，同名的 job 互相蓋住時看不出來。
 
-**讀不到不是失敗，也不是通過**：上面要讀的 job、註記、check run 清單或 workflow run，GitHub 沒有回答（例如 502）或清單不完整時，close stage 這一次停下，reason 寫 `not known:` 與是哪一個 check，本機閘門不代替。這不記成這個 commit 的 CI 失敗，`rerun` 是 `anytime`。同一次讀到別的 check 真的失敗時，只記那一個。
+**讀不到不是失敗，也不是通過**：上面要讀的 job、註記、check run 清單或 workflow run，GitHub 沒有回答（例如 502）或清單不完整時，close stage 這一次停下，reason 寫 `not known:`、是哪一個 check、GitHub 回答了什麼（例如 `HTTP 404`），本機閘門不代替。這不記成這個 commit 的 CI 失敗，`rerun` 是 `anytime`。同一次讀到別的 check 真的失敗時，只記那一個。回答是 403 或 404（流量限制除外）時，再跑幾次都一樣：reason 請人檢查 `gh` 的 token 能不能讀這個 repo 的 Actions 與 Checks，改好再跑。
 
 `needs` 的 job 沒有啟動時，後面的 job 會被略過，而 GitHub 不說明一個 job 是因為這樣，還是因為自己的條件而略過。同一個 workflow run 裡被略過的 check 只在 reason 與 `ci` 寫出名稱（`skipped, perhaps because of that`），不算失敗。
 
@@ -115,7 +115,7 @@ close stage 不合併的一輪，維護者可以決定照樣合併。只在他�
 
 ### 只差跨模型那一席（#890）
 
-額度用完時跑的 verify 少了跨模型那一席，close stage 不自己合併。只差這一席而停下時，reason 會寫出這條路（`a person may decide to merge without that seat`）；rest run 的一張與 direct-commit 沒有這條路，不會寫。維護者看過報告、明講沒有那一席也要合併時，照上面的順序做，差別只有核准的那一行：第 2 步的 `idd-comment` 再加 `--without-cross-model`，由 `approval-line --without-cross-model yes --cwd <那次 run 的 clone>` 印出：
+額度用完時跑的 verify 少了跨模型那一席，close stage 不自己合併。只差這一席而停下時，reason 會寫出這條路（`a person may decide to merge without that seat`）；還有 Blocking 或擋下合併的 In-scope fix、覆蓋率不完整、嚴重度沒有核對，或別的席位也缺時不寫；rest run 的一張與 direct-commit 沒有這條路，不會寫。維護者看過報告、明講沒有那一席也要合併時，照上面的順序做，差別只有核准的那一行：第 2 步的 `idd-comment` 再加 `--without-cross-model`，由 `approval-line --without-cross-model yes --cwd <那次 run 的 clone>` 印出：
 
 ```
 **Merge decision**: merge verify report `<id>` of commit `<40 字元>` without the cross-model seat (its quota was used up)

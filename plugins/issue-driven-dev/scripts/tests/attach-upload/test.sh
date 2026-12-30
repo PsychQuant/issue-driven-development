@@ -524,7 +524,7 @@ assert_eq "o9 no python3 on PATH has it: exit 1" 1 "$RC"; assert_grep "o9b ...an
 
 echo "── (n) a folder made from the main one: the setting of the main folder (#420, #880) ──"
 # spec-example: issue-attachments / the setting of the main folder counts in a folder made from it
-O="$(git_fixture_mktemp)/o.git" && git_fixture_init "$O" --bare -b main || exit 1
+O="$(git_fixture_mktemp)" || exit 1; O="$O/o.git"; git_fixture_init "$O" --bare -b main || exit 1
 main_with() { # [configuration] [its file] -> M, a main folder with a commit; the origin is a folder until `named`
   work; M="$R"; mkdir -p "$M/pkg/x"; echo x > "$M/pkg/x/a.txt"
   git -C "$M" config user.email dev@example.test; git -C "$M" config user.name Dev
@@ -533,8 +533,8 @@ main_with() { # [configuration] [its file] -> M, a main folder with a commit; th
   fresh; : > "$GH_STATE/release"; export GH_PRIVATE=true
 }
 at_github() { for d in "$M" "$R"; do git -C "$d" remote set-url origin https://github.com/o/r.git || exit 1; done; }
-a_worktree() { R="$(git_fixture_mktemp)/wt" && git -C "$M" worktree add -q -b "lane$N" "$R" main && at_github || exit 1; }
-a_clone() { R="$(git_fixture_mktemp)/c" && python3 "$HERE/../../idd-clone.py" create 7 --repo-root "$M" --dir "$R" >/dev/null 2>"$ERR" && at_github || exit 1; CFG="$(grep '^config:' "$ERR" | cut -c1-19)"; }
+a_worktree() { R="$(git_fixture_mktemp)" || exit 1; R="$R/wt"; git -C "$M" worktree add -q -b "lane$N" "$R" main && at_github || exit 1; }
+a_clone() { R="$(git_fixture_mktemp)" || exit 1; R="$R/c"; python3 "$HERE/../../idd-clone.py" create 7 --repo-root "$M" --dir "$R" >/dev/null 2>"$ERR" && at_github || exit 1; CFG="$(grep '^config:' "$ERR" | cut -c1-19)"; }
 give() { run --repo o/r --issue 7 --scrub-level warn --cwd "$R${1:-}" --file "$SHOT" --desc shot; }   # [folder below R]
 is_kept() { assert_eq "$1: kept, not uploaded" "0|local${TAB}issue_7_shot.png|0" "$RC|$(cut -f1,2 "$OUT")|$(release_calls)"; }
 is_sent() { assert_eq "$1: uploaded" "0|uploaded${TAB}issue_7_shot.png" "$RC|$(cut -f1,2 "$OUT")"; }
@@ -551,9 +551,9 @@ main_with "$LOCAL_CFG" "$SUBCFG"; printf '{"github_repo": "o/r"}\n' > "$M/$OLDJ"
 fresh; : > "$GH_STATE/release"; give; is_sent "n4b ...it does not count at the top"
 main_with "$LOCAL_CFG" "$SUBCFG"; mkdir -p "$M/.claude/.idd"; printf '{"github_repo": "o/r", "attachments_mode": "release"}\n' > "$M/.claude/.idd/local.json"; a_clone; give /pkg/x
 assert_eq "n5 the clone got the one at the top" "config: copied" "$(printf %s "$CFG" | cut -c1-14)"; is_kept "n5b ...and the one in the subfolder counts"
-git -C "$R" config user.email dev@example.test; W="$(git_fixture_mktemp)/w"; git -C "$R" worktree add -q -b w "$W" main || exit 1; R="$W"
+git -C "$R" config user.email dev@example.test; W="$(git_fixture_mktemp)" || exit 1; W="$W/w"; git -C "$R" worktree add -q -b w "$W" main || exit 1; R="$W"
 fresh; : > "$GH_STATE/release"; give /pkg/x; is_kept "n6 a linked worktree of that clone"
-main_with "$LOCAL_CFG"; R="$(git_fixture_mktemp)/rest"; git clone -q "$O" "$R"; printf '{"mark": "m", "root": "%s", "issue": 7}\n' "$M" > "$R/.git/idd-rest-mark"; at_github
+main_with "$LOCAL_CFG"; R="$(git_fixture_mktemp)" || exit 1; R="$R/rest"; git clone -q "$O" "$R"; printf '{"mark": "m", "root": "%s", "issue": 7}\n' "$M" > "$R/.git/idd-rest-mark"; at_github
 give; is_kept "n7 the clone of a rest run"
 main_with '{"github_repo": "o/r"'; a_worktree; give; is_stop "n8 the one of the main folder cannot be read"
 main_with '{"github_repo": "o/r", "attachment_mode": "local"}'; a_worktree; give; is_stop "n9 the main folder has a misspelt key"
@@ -563,7 +563,7 @@ mkdir -p "$R/.claude/.idd"; printf '{"github_repo": "o/r"}\n' > "$R/.claude/.idd
 mkdir -p "$M"; rm "$R/.claude/.idd/local.json"; echo '{' > "$R/.git/idd-clone-mark"; fresh; : > "$GH_STATE/release"; give; is_stop "n12 the mark of the clone cannot be read"
 main_with '{"github_repo": "o/r"}'; a_worktree; give; is_sent "n13 the main folder does not say local"
 main_with; a_worktree; give; is_sent "n14 nothing is configured in either"
-B="$(git_fixture_mktemp)"; git clone -q --bare "$O" "$B/b.git"; R="$B/lane"; git -C "$B/b.git" worktree add -q "$R" main; git -C "$R" remote set-url origin https://github.com/o/r.git || exit 1
+B="$(git_fixture_mktemp)" || exit 1; git clone -q --bare "$O" "$B/b.git"; R="$B/lane"; git -C "$B/b.git" worktree add -q "$R" main; git -C "$R" remote set-url origin https://github.com/o/r.git || exit 1
 fresh; : > "$GH_STATE/release"; give; is_sent "n15 a worktree of a bare repository, which has no main folder"
 # the place of the main folder is taken by something else, after the main folder moved away
 main_with "$LOCAL_CFG" "$OLDJ"; a_clone; mv "$M" "$M.moved"; mkdir "$M"; give; is_stop "n17 a folder that is no working tree stands where the main one was"

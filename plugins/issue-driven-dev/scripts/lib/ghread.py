@@ -131,6 +131,19 @@ def run_cmd(cmd, cwd=None, stdin=None):
     return proc.returncode, proc.stdout, proc.stderr
 
 
+def why_unread(exc):
+    """What GitHub, or this file, said when a read failed, in one short line: the part of an Unread or Stop after what was
+    read (`gh: Not Found (HTTP 404)`)."""
+    text = str(exc)
+    return " ".join((text.split(": ", 1)[1] if text.startswith("could not read ") and ": " in text else text).split())[:300]
+
+
+def refused(why):
+    """Whether a reason of why_unread is GitHub refusing this account (403, or 404 for what it may not see): asking again
+    does not help until the token may read it. A 403 for a rate limit is none."""
+    return bool(re.search(r"\(HTTP 40[34]\)", why)) and "rate limit" not in why.lower()
+
+
 def gh_json(args, what):
     rc, out, err = run_cmd([GH] + args)
     if rc != 0:
