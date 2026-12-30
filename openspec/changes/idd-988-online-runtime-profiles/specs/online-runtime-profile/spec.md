@@ -20,6 +20,26 @@ unchanged.
 - **WHEN** an explicit multi preflight has unavailable or unknown dispatch
 - **THEN** it exits 3 with a dispatch blocker, without silently changing to single
 
+### Requirement: Task scope is independent of agent dispatch and attendance
+
+Scope SHALL be chain (default) or node. Chain SHALL follow only canonically
+eligible spawned issues, at most ten issues in one cluster, subject to
+per-member actionability, ownership, dependencies and existing-work checks.
+Node SHALL execute only the selected issue, still recording follow-ups. A
+chain plan lacking verified chain-executor capability SHALL stop, not
+downgrade. Rest remains backlog selection, not a scope. Portable online
+runs SHALL NOT merge or close, even in chain mode.
+
+#### Scenario: explicit node on a single-agent host
+
+- **WHEN** node is selected and other required capabilities are available but the chain executor is unavailable
+- **THEN** the plan is ready, max_issues is one, and no dispatch or verification is implied
+
+#### Scenario: unavailable chain executor
+
+- **WHEN** default chain is selected and its executor is unknown or unavailable
+- **THEN** preflight reports a chain_executor blocker and does not run node instead
+
 ### Requirement: Capability observations do not authorize publication
 
 Plan input SHALL use closed enums and known capability keys. Missing observations
@@ -37,7 +57,7 @@ SHALL run independently against exact target and payload.
 ### Requirement: Exact-boundary draft handoff
 
 Handoff SHALL validate versioned receipt and freshly re-read issue/repo/PR,
-workflow revision, base/head, an open linked draft PR and open issue. A mismatch
+workflow revision, base/head, scope, exact ordered membership (root first), an open linked draft PR and every member open. A mismatch
 SHALL stop. A matching receipt MAY route to test or independent review according
 to recorded test status, never a verification verdict. Evidence must still be
 resolved by the next worker, and no new PR, merge or close is authorized.
@@ -51,6 +71,11 @@ resolved by the next worker, and no new PR, merge or close is authorized.
 
 - **WHEN** the current draft matches the receipt and recorded tests passed
 - **THEN** the output is resume-review, never verified
+
+#### Scenario: child state changed
+
+- **WHEN** a chain receipt lists the root and one child, but the child is closed, unknown or missing from current membership
+- **THEN** the handoff blocks without creating another PR or dropping the child
 
 ### Requirement: Direct-request intake and issue creation are one workflow
 

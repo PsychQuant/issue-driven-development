@@ -11,7 +11,7 @@ or completed independent review.
 ## What Changes
 
 - Add a shared, side-effect-free preflight and handoff contract with separate
-  environment, interaction, host and single/multi choices.
+  environment, interaction, host, single/multi and chain/node choices (chain default).
 - Add portable named-issue and direct-request intake entry guidance to the canonical skill, preserving
   unqualified Claude/local invocation.
 - Distinguish missing runtime capabilities, local test results and independent

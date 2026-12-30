@@ -3,27 +3,37 @@
 This contract complements the native [Claude Code cloud notes](claude-code-remote-tools.md).
 There is one IDD workflow, not three independently maintained copies.
 
-## Three separate choices
+## Four separate choices
 
 | Axis | Values | Meaning |
 | --- | --- | --- |
 | Environment | local / online | Local keeps the existing native contract; online uses an isolated branch/PR and never merges or closes. |
 | Interaction | attended / unattended | Whether a person is actually present to approve required actions. Unattended stops rather than inventing consent. |
 | Agent mode | single / multi / auto | Whether the host can dispatch other agents; single is not a weaker spec, privacy or publication gate. |
+| Task scope | chain / node | Chain (default) follows eligible related issues into one cluster PR; node processes only the selected issue and records follow-ups without executing them. |
 
 The online entry also selects a host profile: Claude, Codex or Dot. Profile names
 map tools, not model families or quality levels. Existing Claude native invocation
 remains unchanged. Explicit examples (candidate portable invocation):
 
 - `/idd-all #42 online --runtime claude --interaction attended --mode multi`
-- `/idd-all #42 online --runtime codex --interaction unattended --mode single`
+- `/idd-all #42 online --runtime codex --interaction unattended --mode single --scope node`
 - `/idd-all #42 online --runtime dot --interaction unattended --mode auto`
 
 For an existing issue, use a named issue. A direct user request may first enter
 the canonical issue creation phase as described below; continue on its returned
-issue number. Native cloud rest and chain remain refused; a scheduler may select one ready, unclaimed issue using an existing
-authorized Workboard/queue before calling the single-issue workflow. The helper
-does not do that selection, claim anything or make a remote write.
+issue number. Native cloud rest and the old native chain entry remain refused; a scheduler may
+select an unclaimed root using an authorized Workboard/queue. Rest is repository
+backlog selection, not a task-scope value. A portable chain executor must use
+the canonical spawn eligibility, per-root depth and ten-issue cap from
+[chain flow](chain-flow.md); the same cluster branch/PR includes each admitted
+member, regardless of whether execution is single or multi. Follow-ups that
+are unrelated, parked, blocked, claimed, or exceed the cap are filed only,
+with explicit residue. Do not auto-admit arbitrary linked issues.
+An unavailable or unproven chain executor blocks a chain plan; it never
+silently switches to node. A user can explicitly request node instead.
+The native default-chain migration is tracked separately in #457 (#393);
+neither native cloud nor an unimplemented adapter is declared chain-capable.
 
 ## Host mapping and actual capability evidence
 
@@ -54,6 +64,7 @@ git, credential, paid model, installation, or subprocess side effects.
   "schema_version": 1,
   "runtime": "dot",
   "mode": "single",
+  "scope": "node",
   "interaction": "unattended",
   "spec_required": true,
   "capabilities": {
@@ -68,6 +79,7 @@ git, credential, paid model, installation, or subprocess side effects.
     "egress_gate": "unknown",
     "publish_gate": "unknown",
     "durable_state": "available",
+    "chain_executor": "unavailable",
     "human_present": "unavailable"
   }
 }
@@ -77,7 +89,9 @@ Explicitly choose the detected host profile; do not pass runtime "auto" to the
 helper without detecting a real host. `mode: auto` resolves multi only if dispatch
 is observed available. An explicit multi request with no confirmed dispatch
 stops instead of switching to single. Explicit single never dispatches. Missing
-capabilities are unknown, not success. `spec_required` must come from the
+capabilities are unknown, not success. Scope defaults to chain; only a proven
+chain executor permits ready for that scope. Scope node does not require it.
+The plan reports max_issues of ten for chain and one for node. `spec_required` must come from the
 canonical spec preflight (including any actual repo-authorized exemption);
 a boolean in this input is not a spec exemption. Unknown spec applicability
 must be treated as required until established.
@@ -193,7 +207,10 @@ default entry, flags and gate semantics are not changed by this first contract.
 The producer records the schema of the receipt below with actual evidence;
 the next worker re-reads the PR/issue and pinned workflow commit and lease from
 the authoritative tools. Both IDs and all hashes must identify the same work.
-A runner must not replace missing evidence with guessed values. The receipt is
+For chain, the members list must be the exact ordered admission journal, root
+first, with at most ten distinct positive issue numbers. The receiving host
+re-reads all member states and exact PR membership; a root-only read is not enough.
+For node, members must contain the root only. A runner must not replace missing evidence with guessed values. The receipt is
 not an authority or successful gate record.
 
 ```json
@@ -208,6 +225,8 @@ not an authority or successful gate record.
     "head": "cccccccccccccccccccccccccccccccccccccccc",
     "mode": "single",
     "interaction": "unattended",
+    "scope": "node",
+    "members": [42],
     "review": "pending-independent",
     "test_status": "passed",
     "evidence": "fixture-test-run-17"
@@ -222,7 +241,10 @@ not an authority or successful gate record.
     "state": "open",
     "draft": true,
     "issue_state": "open",
-    "same_issue": true
+    "same_issue": true,
+    "scope": "node",
+    "members": [42],
+    "member_states": {"42": "open"}
   }
 }
 ```
@@ -230,7 +252,8 @@ not an authority or successful gate record.
 Run `scripts/online-runtime.py handoff` with the two objects. An exact matching
 open draft with compatible evidence yields a routing hint: `resume-review`
 for passed tests, `resume-tests` when failed, unknown or not run. Stale
-workflow/base/head, mismatched issue or PR, non-draft or closed PR/issue blocks
+workflow/base/head, mismatched issue or PR, non-draft or closed PR/issue, changed scope or changed ordered membership,
+or any unknown/closed member blocks
 the handoff. Do not rebase/reopen/modify someone else's branch to satisfy the
 helper. Reconcile stale state in canonical IDD. An opaque evidence identifier
 must be resolved and checked by the recipient, not trusted because it is in

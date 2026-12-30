@@ -11,7 +11,7 @@ SCRIPT = Path(__file__).resolve().parents[2] / "online-runtime.py"
 REV, BASE, HEAD, NEXT = (char * 40 for char in "abcd")
 CAPS = ["repo_read", "repo_write", "isolated_checkout", "test_runner",
         "dispatch", "independent_review", "cross_model_review", "spec_tool",
-        "egress_gate", "publish_gate", "durable_state", "human_present"]
+        "egress_gate", "publish_gate", "durable_state", "human_present", "chain_executor"]
 
 
 def request(runtime="dot", mode="auto", interaction="unattended", **overrides):
@@ -46,6 +46,31 @@ class Contract(unittest.TestCase):
                 self.assertFalse(out["close"])
                 self.assertEqual(out["status"], "ready")
                 self.assertFalse(out["verified"])
+
+    def test_scope_defaults_chain_independently_of_agent_mode(self):
+        for mode in ("single", "multi", "auto"):
+            out = self.plan(request(mode=mode))
+            self.assertEqual(out["scope"], "chain")
+            self.assertEqual(out["max_issues"], 10)
+            self.assertFalse(out["merge"])
+
+    def test_node_runs_without_chain_executor(self):
+        packet = request(chain_executor="unavailable")
+        packet["scope"] = "node"
+        out = self.plan(packet)
+        self.assertEqual(out["scope"], "node")
+        self.assertEqual(out["max_issues"], 1)
+
+    def test_chain_does_not_silently_fall_back_to_node(self):
+        for state in ("unavailable", "unknown"):
+            out = self.plan(request(chain_executor=state), rc=3)
+            self.assertEqual(out["scope"], "chain")
+            self.assertIn("chain_executor", out["blockers"])
+
+    def test_invalid_scope_is_rejected(self):
+        packet = request()
+        packet["scope"] = "rest"
+        self.assertEqual(call("plan", packet)[0], 2)
 
     def test_single_is_not_a_lesser_gate(self):
         out = self.plan(request(dispatch="unavailable", independent_review="unavailable", cross_model_review="unavailable"))
@@ -116,11 +141,11 @@ class Contract(unittest.TestCase):
 def handoff():
     receipt = {"schema_version": 1, "repo": "owner/repo", "issue": 988, "pr": 19,
                "workflow_revision": REV, "base": BASE, "head": HEAD,
-               "mode": "single", "interaction": "unattended",
+               "mode": "single", "interaction": "unattended", "scope": "node", "members": [988],
                "review": "pending-independent", "test_status": "passed", "evidence": "local-tests-13"}
     current = {"repo": "owner/repo", "issue": 988, "pr": 19, "workflow_revision": REV,
                "base": BASE, "head": HEAD, "state": "open", "draft": True, "issue_state": "open",
-               "same_issue": True}
+               "same_issue": True, "scope": "node", "members": [988], "member_states": {"988": "open"}}
     return {"receipt": receipt, "current": current}
 
 
@@ -153,6 +178,44 @@ class Handoff(unittest.TestCase):
                 p = handoff()
                 p["current"][field] = value
                 self.assertEqual(self.run_check(p, 3)["status"], "blocked")
+
+    def test_chain_resume_binds_all_members(self):
+        p = handoff()
+        p["receipt"].update(scope="chain", members=[988, 989])
+        p["current"].update(scope="chain", members=[988, 989], member_states={"988": "open", "989": "open"})
+        self.assertEqual(self.run_check(p, 0)["status"], "resume-review")
+        p["current"]["member_states"]["989"] = "closed"
+        self.assertIn("member_states", self.run_check(p, 3)["blockers"])
+
+    def test_chain_resume_cannot_drop_or_add_members(self):
+        p = handoff()
+        p["receipt"].update(scope="chain", members=[988, 989])
+        p["current"].update(scope="chain", members=[988], member_states={"988": "open"})
+        self.assertIn("members", self.run_check(p, 3)["blockers"])
+
+    def test_chain_limit_and_missing_member_state_fail_closed(self):
+        p = handoff()
+        p["receipt"].update(scope="chain", members=list(range(988, 999)))
+        self.assertEqual(call("handoff", p)[0], 2)
+        p = handoff()
+        p["current"]["member_states"] = {}
+        self.assertEqual(call("handoff", p)[0], 2)
+
+    def test_membership_scope_change_blocks(self):
+        p = handoff()
+        p["current"]["scope"] = "chain"
+        self.assertIn("scope", self.run_check(p, 3)["blockers"])
+
+    def test_unknown_child_state_never_resumes(self):
+        p = handoff()
+        p["receipt"].update(scope="chain", members=[988, 989])
+        p["current"].update(scope="chain", members=[988, 989], member_states={"988": "open", "989": "unknown"})
+        self.assertIn("member_states", self.run_check(p, 3)["blockers"])
+
+    def test_node_cannot_include_child(self):
+        p = handoff()
+        p["receipt"]["members"] = [988, 989]
+        self.assertEqual(call("handoff", p)[0], 2)
 
     def test_failed_tests_resume_tests_not_review(self):
         p = handoff()

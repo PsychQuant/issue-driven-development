@@ -2,10 +2,12 @@
 
 - [x] Add deterministic online profile/mode planning, approval-bound new-issue intake routing and exact-head draft handoff helper.
 - [x] Add offline fixtures for missing capabilities, single/multi, unknown inputs, stale receipts, new issue dedup and test/review routing.
+- [x] Resolve chain/node independently, require a proven chain executor, bind exact cluster membership in handoff.
 - [x] Document the portable entry and canonical gate/transport boundaries, leaving native default unchanged.
 
 ## 2. Host integrations (remaining)
 
+- [ ] Implement the actual portable chain executor with canonical bounded spawn admission, dedup and durable cluster journal; preserve the native #457 integration boundary.
 - [ ] Map real Codex and Dot host dispatch, shell/test, spec, user confirmation and durable-state operations.
 - [ ] Implement and verify equivalent exact-payload egress and publication adapters, including new issue creation/readback/resume and draft creation, in hosts without native authenticated gh.
 - [ ] Exercise one disposable issue/PR fixture through the whole canonical workflow and real CI with each available host; report unavailable hosts as blocked and preserve native rest/chain safeguards.

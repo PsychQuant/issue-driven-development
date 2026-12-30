@@ -15,16 +15,18 @@ VERSION = 1
 CAPABILITIES = (
     "repo_read", "repo_write", "isolated_checkout", "test_runner", "dispatch",
     "independent_review", "cross_model_review", "spec_tool", "egress_gate",
-    "publish_gate", "durable_state", "human_present",
+    "publish_gate", "durable_state", "human_present", "chain_executor",
 )
 STATES = ("available", "unavailable", "unknown")
 REQUIRED = ("repo_read", "repo_write", "isolated_checkout", "test_runner",
             "egress_gate", "publish_gate", "durable_state")
 PLAN = ("schema_version", "runtime", "mode", "interaction", "spec_required", "capabilities")
+SCOPES = ("chain", "node")
+CHAIN_LIMIT = 10
 RECEIPT = ("schema_version", "repo", "issue", "pr", "workflow_revision", "base", "head",
-           "mode", "interaction", "review", "test_status", "evidence")
+           "mode", "interaction", "scope", "members", "review", "test_status", "evidence")
 CURRENT = ("repo", "issue", "pr", "workflow_revision", "base", "head",
-           "state", "draft", "issue_state", "same_issue")
+           "state", "draft", "issue_state", "same_issue", "scope", "members", "member_states")
 SHA = re.compile(r"[0-9a-f]{40}")
 SHA256 = re.compile(r"[0-9a-f]{64}")
 REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
@@ -70,7 +72,8 @@ def version(value):
 
 
 def plan(data):
-    object_fields(data, PLAN)
+    object_fields(data, PLAN + ("scope",) if isinstance(data, dict) and "scope" in data else PLAN)
+    scope = one_of(data.get("scope", "chain"), SCOPES)
     version(data["schema_version"])
     runtime = one_of(data["runtime"], ("claude", "codex", "dot"))
     requested = one_of(data["mode"], ("auto", "single", "multi"))
@@ -84,6 +87,8 @@ def plan(data):
     caps = {key: one_of(caps.get(key, "unknown"), STATES) for key in CAPABILITIES}
     mode = ("multi" if caps["dispatch"] == "available" else "single") if requested == "auto" else requested
     needed = list(REQUIRED)
+    if scope == "chain":
+        needed.append("chain_executor")
     if spec_required:
         needed.append("spec_tool")
     if mode == "multi":
@@ -103,6 +108,7 @@ def plan(data):
     return {
         "schema_version": VERSION, "runtime": runtime, "environment": "online",
         "requested_mode": requested, "mode": mode, "interaction": interaction,
+        "scope": scope, "max_issues": CHAIN_LIMIT if scope == "chain" else 1,
         "capabilities": caps, "spec_required": spec_required,
         "path": "pr", "merge": False, "close": False,
         "dispatch": mode == "multi" and caps["dispatch"] == "available",
@@ -134,6 +140,17 @@ def identity(data):
             raise ValueError("expected full lowercase Git SHA")
 
 
+def chain_members(scope, members):
+    one_of(scope, SCOPES)
+    if not isinstance(members, list) or not 1 <= len(members) <= (CHAIN_LIMIT if scope == "chain" else 1):
+        raise ValueError("invalid scope membership")
+    for member in members:
+        positive_int(member)
+    if len(set(members)) != len(members):
+        raise ValueError("duplicate member")
+    return members
+
+
 def handoff(data):
     object_fields(data, ("receipt", "current"))
     receipt, current = data["receipt"], data["current"]
@@ -142,6 +159,14 @@ def handoff(data):
     version(receipt["schema_version"])
     identity(receipt)
     identity(current)
+    members = chain_members(receipt["scope"], receipt["members"])
+    observed = chain_members(current["scope"], current["members"])
+    if members[0] != receipt["issue"]:
+        raise ValueError("root must be first member")
+    states = current["member_states"]
+    object_fields(states, [str(n) for n in observed])
+    for state_value in states.values():
+        one_of(state_value, ("open", "closed", "unknown"))
     one_of(receipt["mode"], ("single", "multi"))
     one_of(receipt["interaction"], ("attended", "unattended"))
     one_of(receipt["review"], ("pending-independent", "pending-cross-model", "pending-canonical"))
@@ -152,8 +177,10 @@ def handoff(data):
     issue_state = one_of(current["issue_state"], ("open", "closed"))
     draft = boolean(current["draft"])
     same_issue = boolean(current["same_issue"])
-    reasons = [key for key in ("repo", "issue", "pr", "workflow_revision", "base", "head")
+    reasons = [key for key in ("repo", "issue", "pr", "workflow_revision", "base", "head", "scope", "members")
                if receipt[key] != current[key]]
+    if any(state_value != "open" for state_value in states.values()):
+        reasons.append("member_states")
     if state != "open":
         reasons.append("pr_state")
     if issue_state != "open":
