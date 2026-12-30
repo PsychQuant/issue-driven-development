@@ -216,12 +216,27 @@ CLONE_MARK = "idd-clone-mark"   # in the git directory of a clone idd-clone.py m
 REST_MARK = "idd-rest-mark"     # the same for the clone rest-queue.py makes for an issue (lib/reststate.py MARK_NAME)
 
 
+def one_origin(one, two):
+    """Whether origin names the same repository in both folders: by host and name, else by the address as it is written, a
+    path by the folder it leads to."""
+    said = []
+    for folder in (one, two):
+        rc, url, _ = git(folder, "remote", "get-url", "origin")
+        if rc != 0 or not url:
+            return False
+        host, name, over_ssh = gh_rest.parse_repo_url(url) or ("", "", False)
+        said.append(((gh_rest._ssh_host(host) if over_ssh else host).lower(), name.lower()) if name
+                    else url if "://" in url else os.path.realpath(os.path.join(folder, url)))
+    return said[0] == said[1]
+
+
 def made_from(cwd):
     """(top, main): the top of the working tree that holds `cwd`, and the main folder it was made from: for a linked
     worktree the main working tree, for a clone with one of the two marks above its `root`, for a submodule of either
     the same submodule there, when it is checked out. None when it is none of these (a main folder, a worktree of a
     bare repository, no repository). Raises NoMain when it is one and its main folder is not there or cannot be told
-    (#420, #880)."""
+    (#420, #880). The `root` of a mark counts only when it is the top of a git working tree with the origin of the clone:
+    any folder can stand where the main one was before it moved away."""
     rc, top, _ = git(cwd, "rev-parse", "--show-toplevel")
     if rc != 0 or not top:
         return None
@@ -243,11 +258,15 @@ def made_from(cwd):
         try:
             with open(path, encoding="utf-8") as fh:
                 root = json.load(fh)["root"]
-            if os.path.isabs(root) and os.path.isdir(root):
-                return top, root
+            there = os.path.isabs(root) and os.path.isdir(root)
         except (OSError, ValueError, KeyError, TypeError):
             raise mainworktree.NoMain(f"the mark {path}, which names the main folder of this clone, cannot be read")
-        raise mainworktree.NoMain(f"{root}, the main folder of the clone {top}, is not there")
+        if not there:
+            raise mainworktree.NoMain(f"{root}, the main folder of the clone {top}, is not there")
+        rc, own, _ = git(root, "rev-parse", "--show-toplevel")
+        if rc != 0 or os.path.realpath(own) != os.path.realpath(root) or not one_origin(root, top):
+            raise mainworktree.NoMain(f"{root}, where the main folder of the clone {top} was, is no working tree of its origin now")
+        return top, root
     rc, outer, _ = git(cwd, "rev-parse", "--show-superproject-working-tree")
     step = made_from(outer) if rc == 0 and outer else None
     if step:

@@ -565,6 +565,12 @@ main_with '{"github_repo": "o/r"}'; a_worktree; give; is_sent "n13 the main fold
 main_with; a_worktree; give; is_sent "n14 nothing is configured in either"
 B="$(git_fixture_mktemp)"; git clone -q --bare "$O" "$B/b.git"; R="$B/lane"; git -C "$B/b.git" worktree add -q "$R" main; git -C "$R" remote set-url origin https://github.com/o/r.git || exit 1
 fresh; : > "$GH_STATE/release"; give; is_sent "n15 a worktree of a bare repository, which has no main folder"
+# the place of the main folder is taken by something else, after the main folder moved away
+main_with "$LOCAL_CFG" "$OLDJ"; a_clone; mv "$M" "$M.moved"; mkdir "$M"; give; is_stop "n17 a folder that is no working tree stands where the main one was"
+assert_grep "n17b ...stderr says so" "is no working tree of its origin now" "$(cat "$ERR")"
+git_fixture_init "$M" -b main; git -C "$M" remote add origin https://github.com/o/other.git; give; is_stop "n18 a clone of another repository does"
+mkdir "$M/in"; printf '{"root": "%s", "issue": 7}\n' "$M/in" > "$R/.git/idd-clone-mark"; git -C "$M" remote set-url origin https://github.com/o/r.git; give; is_stop "n19 the mark names a folder inside a working tree"
+printf '{"root": "%s", "issue": 7}\n' "$M" > "$R/.git/idd-clone-mark"; git -C "$M" remote set-url origin git@github.com:O/r.git; give; is_sent "n20 its origin is the same repository, written another way"
 # a submodule of a worktree: the same submodule of the main folder
 main_with; S="$M"; main_with; git -C "$M" -c protocol.file.allow=always submodule add -q "file://$S" sub >/dev/null 2>&1; git -C "$M" commit -qm sub || exit 1; a_worktree
 git -C "$R" -c protocol.file.allow=always submodule --quiet update --init >/dev/null 2>&1; for d in "$M" "$R"; do git -C "$d/sub" remote set-url origin https://github.com/o/r.git || exit 1; done
