@@ -233,6 +233,45 @@ sed 's/^| `pii-phi-leak`/| pii-phi-leak/' "$REF" > "$W/plug/references/verify-pr
 assert_output_grep "… and names the file" "verify-profiles.md does not hold four lenses" "$W/err"; assert_file_absent "… no prompt" "$D/prompt_logic.md"
 mv "$W/plug/references/verify-profiles.md" "$W/aside"; copy_prose; assert_exit "no reference at all" 2 "$RC"
 
+# spectra-scenario: idd-verify / The change has a line that is not UTF-8 / what a prompt does with the bytes of the diff
+B="$(git_fixture_mktemp)" || exit 1; git_fixture_init "$B"
+printf '\264\372\270\325\n' > "$B/big5.txt"; echo x > "$B/a.txt"; git -C "$B" add -A; git -C "$B" commit -q -m b   # 測試 in Big5
+printf '\264\372\270\325 MORE\n' > "$B/big5.txt"; echo ASCIIMARK > "$B/a.txt"; git -C "$B" add -A; git -C "$B" commit -q -m h
+BB="$(git -C "$B" rev-parse HEAD~1)"; BH="$(git -C "$B" rev-parse HEAD)"; echo '[]' > "$COMMENTS"
+big5_round() { new_round; echo x | issue 7 T; vr context --dir "$D" --issues 7; vr history --dir "$D" --repo o/r --issues 7 --base "$BB" --head "$BH" --cwd "$B"
+  checks "$BB" "$BH"; rules code change; git -C "$B" diff "$BB" "$BH" > "$D/diff.patch"; }
+big5_round; require "the diff of a Big5 file is no UTF-8" bash -c '! iconv -f UTF-8 -t UTF-8 "$1" > /dev/null 2>&1' _ "$D/diff.patch"
+for r in $LENS4; do lens "$r" --profile code --cwd "$B"; assert_exit "a diff with a line that is not UTF-8: the prompt of $r" 0 "$RC"; done
+assert_output_grep "… names the diff" "The diff: $D/diff.patch." "$P"
+reports; lens devils-advocate --profile code --cwd "$B"; assert_exit "… that of the devil's advocate" 0 "$RC"
+vr codex-prompt --dir "$D"; assert_exit "… that of the cross-model seat" 0 "$RC"; T="$(cat "$D/codex-prompt.md")"
+assert_grep "… holds the rest of the diff" "+ASCIIMARK" "$T"; assert_grep "… and of that line" " MORE" "$T"
+assert_eq "… says before the mark what stands for the other bytes" 1 "$(sed '/^<<<DIFF_/q' "$D/codex-prompt.md" | grep -c 'is not UTF-8: each byte that does not read stands as U+FFFD')"
+git -C "$B" diff "$BB" "$BH" -- a.txt > "$D/diff.patch"; vr codex-prompt --dir "$D"; refute_output_grep "a diff that is UTF-8: no such sentence" "is not UTF-8" "$D/codex-prompt.md"
+lens logic --profile code --cwd "$B"; assert_exit "… and the file that is not there is still missed" 2 "$RC"; assert_grep "… by its name" "'big5.txt' (only in the change)" "$ERR"
+profile_round prose; printf '=== FILE: r.txt ===\n\264\372\n' > "$D/diff.patch"; other logic prose; assert_exit "a document that is not UTF-8" 0 "$RC"
+echo KEEP > "$D/findings_logic.md"; printf '=== FILE: r.txt ===\n\264\373\n' > "$D/diff.patch"; other logic prose
+assert_file_absent "… with one other byte it is another document: the report on the first is none of it" "$D/findings_logic.md"
+big5_round; rm "$D/diff.patch"; lens logic --profile code --cwd "$B"; assert_grep "a diff that is not there" "the diff (diff.patch) could not be read (FileNotFoundError)" "$ERR"
+vr codex-prompt --dir "$D"; assert_exit "… nor is there a cross-model prompt" 2 "$RC"
+: > "$D/diff.patch"; lens logic --profile code --cwd "$B"; assert_grep "… and one that is empty are told apart" "the diff (diff.patch) is empty" "$ERR"
+
+# spectra-scenario: idd-verify / A review without an issue / which record of external writes a round gets
+# the skill's own lines from the list of the issues to the file, with a scan that says which issue it read
+{ echo 'collect_external_writes() { echo "### Sister Bugs Filed"; echo "- EWOF$1"; }'; awk '/^EXTERNAL_WRITES=""$/{f=1} f; /^printf .*ew-block\.md/{exit}' "$SKILL"; } > "$W/collect.sh"
+require "the collector was found in the skill" grep -q 'ew-block.md"$' "$W/collect.sh"
+collect() { rm -f "$D/ew-block.md"; ERR="$(env -u REFD_ISSUES -u PR -u NUMBER VERIFY_DIR="$D" "$@" bash "$W/collect.sh" 2>&1)"; RC=$?; }
+any_round; collect REFD_ISSUES=; assert_exit "a review without an issue: the collector goes on" 0 "$RC"
+assert_output_grep "… nothing is recorded, and the block says so" "(none recorded.)" "$D/ew-block.md"
+vr context --dir "$D" --issues ""; vr history --dir "$D" --repo o/r --issues " " --base "$S0" --head "$S3" --cwd "$G"; take "$S0" "$S3"
+cp "$D/ew-block.md" "$W/aside"; checks "$S0" "$S3"; mv "$W/aside" "$D/ew-block.md"; rules code unreadable
+four; assert_exit "… and its reviewers get their prompts" 0 "$RC"; assert_output_grep "… with that record" "(none recorded.)" "$P"
+refused() { assert_exit "$1: refused" 1 "$RC"; assert_file_absent "… and there is no record" "$D/ew-block.md"; }
+collect; assert_true "a list that did not reach the shell: refused" "[ $RC != 0 ]"; assert_grep "… and says so" "REFD_ISSUES must be resolved" "$ERR"; assert_file_absent "… and there is no record" "$D/ew-block.md"
+collect REFD_ISSUES= PR=9; refused "a pull request always names an issue"
+collect REFD_ISSUES="7 8" PR=9; assert_exit "a pull request without an issue given: those it names" 0 "$RC"; assert_eq "… both are scanned" 2 "$(grep -c 'EWOF[78]$' "$D/ew-block.md")"
+new_round; collect REFD_ISSUES=; refused "a round of issue 7 with an empty list"
+
 # which diffs of git are read: the names and the versions, however the user's git writes them
 N="$(git_fixture_mktemp)" || exit 1; git_fixture_init "$N"
 ( cd "$N" || exit 1; seq 1 40 > old.txt; seq 50 90 > kept.txt; seq 100 140 > base.txt; echo x > run.sh; printf 'a\000b' > bin; echo x > "two words.txt"; echo x > gone; : > empty-gone

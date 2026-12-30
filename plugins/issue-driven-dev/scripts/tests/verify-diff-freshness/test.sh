@@ -55,13 +55,23 @@ awk '/^# >>> freshness-gate/{f=1;next} /^# <<< freshness-gate/{f=0} f' "$VERIFY"
 require "the gate's block was found in the skill" test -s "$GATE"
 git_fixture_init "$R" -b main; echo a > "$R/a"; git -C "$R" add a; git -C "$R" commit -qm a
 git -C "$R" checkout -q -b topic; echo b > "$R/a"; git -C "$R" commit -qam b; FROZEN=$(git -C "$R" rev-parse HEAD); git -C "$R" checkout -q main
-gate() { (cd "$R" && INPUT_SOURCE="$1" BRANCH="$2" FROZEN_SHA="$3" bash "$GATE" 2>&1); }
+# the block carries the two values it must have; run as written, or with a word that is no source, it stops
+# spec-example: idd-verify / what the freshness gate compares
+gate() { (cd "$R" && sed -e "s|^INPUT_SOURCE='[^']*'|INPUT_SOURCE='$1'|" -e "s|FROZEN_SHA='[^']*'|FROZEN_SHA='$3'|" "$GATE" > "$GATE.run" && BRANCH="$2" bash "$GATE.run" 2>&1); }
+stops() { OUT="$(cd "$R" && bash "$1" 2>&1)"; assert_exit "$2: it stops" 1 $?; assert_grep "… and says that nothing was compared" "nothing was compared" "$OUT"; }
+stops "$GATE" "run as written, no value filled in"
+HERE_SHA=$(git -C "$R" rev-parse HEAD)
+for bad in "" commits "pr|branch|local"; do sed -e "s/^INPUT_SOURCE='[^']*'/INPUT_SOURCE='$bad'/" -e "s/FROZEN_SHA='[^']*'/FROZEN_SHA='$HERE_SHA'/" "$GATE" > "$GATE.run"; stops "$GATE.run" "INPUT_SOURCE [$bad]"; done
+for bad in "" "<FROZEN_SHA>"; do sed -e "s/^INPUT_SOURCE='[^']*'/INPUT_SOURCE='branch'/" -e "s/FROZEN_SHA='[^']*'/FROZEN_SHA='$bad'/" "$GATE" > "$GATE.run"; stops "$GATE.run" "FROZEN_SHA [$bad], and a branch that is not there"; done
+gh() { echo "$PR_HEAD"; }; export -f gh; export PR_HEAD
+PR_HEAD="$FROZEN"; assert_eq "a pull request whose head is the one reviewed, another commit is checked out" "" "$(gate pr "" "$FROZEN")"
+PR_HEAD=0123456789012345678901234567890123456789; assert_grep "a pull request that got a commit, the reviewed one is checked out" "拒絕 aggregate" "$(gate pr "" "$HERE_SHA")"
 assert_eq "--branch, another branch is checked out: nothing moved" "" "$(gate branch topic "$FROZEN")"
-assert_eq "a local range: HEAD" "" "$(gate commits "" "$(git -C "$R" rev-parse HEAD)")"
+assert_eq "a local range: HEAD" "" "$(gate local "" "$(git -C "$R" rev-parse HEAD)")"
 git -C "$R" checkout -q topic; echo c > "$R/a"; git -C "$R" commit -qam c; git -C "$R" checkout -q main
 OUT="$(gate branch topic "$FROZEN")"; assert_grep "the reviewed branch got a commit: refused" "拒絕 aggregate" "$OUT"
 for step in BASE_SHA FROZEN_SHA spec-block.md history rules lens-prompt codex-prompt; do assert_grep "… and the re-freeze names $step" "$step" "$OUT"; done
 assert_grep "a branch that is gone is not taken for an unmoved one" "拒絕 aggregate" "$(gate branch gone "$FROZEN")"
-rm -f "$GATE"
+rm -f "$GATE" "$GATE.run"
 
 print_summary "verify-diff-freshness (#228)"

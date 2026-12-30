@@ -398,8 +398,13 @@ EW_OK=1
 #
 # A narrowing that produces no evidence of having narrowed is the same failure
 # this whole collector exists to prevent, one level up.
-: "${REFD_ISSUES:?REFD_ISSUES must be resolved by Step 0.5 (every input mode) and Step 0.7 (PR override) BEFORE the external-writes collector runs — a defaulted list scans the wrong set and says nothing about it}"
-if [ -z "${REFD_ISSUES// /}" ]; then
+#
+# One empty list IS resolved: a review without an issue (#887). Its round was made for none, it has no pull request, and
+# REFD_ISSUES reached this shell, empty. The loop runs zero times and the block says 「(none recorded.)」.
+EW_NEED="${PR:-}${REFD_ISSUES-unset}"
+case "${VERIFY_DIR##*/}" in idd-verify-none-*) ;; *) EW_NEED=yes ;; esac
+[ -z "$EW_NEED" ] || : "${REFD_ISSUES:?REFD_ISSUES must be resolved by Step 0.5 (every input mode) and Step 0.7 (PR override) BEFORE the external-writes collector runs — a defaulted list scans the wrong set and says nothing about it}"
+if [ -n "$EW_NEED" ] && [ -z "${REFD_ISSUES// /}" ]; then
   echo "✗ EW_LIST_EMPTY: the resolved issue list is empty — refusing to report an empty blast radius for a set that was never established" >&2
   exit 1
 fi
@@ -896,7 +901,7 @@ while IFS= read -r r; do case "$(git remote get-url "$r" 2>/dev/null)" in *[:/]"
 PR_BASE=$(gh pr view "$PR" --repo "$GITHUB_REPO" --json baseRefName -q .baseRefName) && [ -n "$PR_BASE" ] && git fetch -q "$PR_REMOTE" "refs/heads/$PR_BASE" \
   && PR_BASE_TIP=$(git rev-parse FETCH_HEAD) || { echo "The base branch of PR #$PR was not fetched (the reason is above) — abort"; exit 1; }
 git fetch -q "$PR_REMOTE" "pull/$PR/head" && git checkout -q --no-overwrite-ignore --detach FETCH_HEAD || { echo "The head of PR #$PR was not checked out (git's reason is above) — abort"; exit 1; }
-BASE_SHA=$(git merge-base "$PR_BASE_TIP" HEAD); FROZEN_SHA=$(git rev-parse HEAD); echo "BASE_SHA=$BASE_SHA FROZEN_SHA=$FROZEN_SHA"
+BASE_SHA=$(git merge-base "$PR_BASE_TIP" HEAD); FROZEN_SHA=$(git rev-parse HEAD); echo "BASE_SHA=$BASE_SHA FROZEN_SHA=$FROZEN_SHA ORIGINAL_BRANCH=$ORIGINAL_BRANCH"
 ```
 
 ### Step 0.7: PR ↔ issue 對應強制（PR mode only，v2.37.0+）
@@ -1247,11 +1252,15 @@ Merge / aggregate **之前**，驗證 ensemble 審的 snapshot 仍是出貨的 s
 
 ```bash
 # >>> freshness-gate
-# FROZEN_SHA 在 get_diff_and_issue 凍結 diff 時記錄；這裡從同一個來源再讀一次（Step 1 的表）
+# 換成這次的值，保留單引號：--commits、--since、uncommitted 都寫 local；FROZEN_SHA 是凍結 diff 時記的。從同一個來源再讀一次（Step 1 的表）
+INPUT_SOURCE='<pr|branch|local>'; FROZEN_SHA='<FROZEN_SHA>'
+stop() { echo "✗ Diff-freshness gate: $1 — nothing was compared, do not aggregate" >&2; exit 1; }
+case "$FROZEN_SHA" in ''|*[!0-9a-f]*) stop "FROZEN_SHA is not a commit: '$FROZEN_SHA'" ;; esac
 case "$INPUT_SOURCE" in
   pr) CURRENT_SHA=$(gh pr view "$PR" --repo "$GITHUB_REPO" --json headRefOid -q .headRefOid) ;;
   branch) CURRENT_SHA=$(git rev-parse --verify "$BRANCH^{commit}") ;;   # 不是 HEAD：checkout 的可能是別的 branch（#887）
-  *) CURRENT_SHA=$(git rev-parse HEAD) ;;
+  local) CURRENT_SHA=$(git rev-parse HEAD) ;;
+  *) stop "INPUT_SOURCE is '$INPUT_SOURCE', not pr, branch or local" ;;
 esac
 
 if [ "$CURRENT_SHA" != "$FROZEN_SHA" ]; then
@@ -1396,7 +1405,8 @@ wait
 Step 4 完成後 restore：
 
 ```bash
-git checkout -q --no-overwrite-ignore "$ORIGINAL_BRANCH"   # Step 0.5 記住的
+ORIGINAL_BRANCH='<ORIGINAL_BRANCH>'   # Step 0.5 印出的；保留單引號
+git checkout -q --no-overwrite-ignore "$ORIGINAL_BRANCH"
 ```
 
 格式（本地 / branch mode）：

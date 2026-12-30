@@ -103,8 +103,8 @@ for sh in bash zsh; do f=(); [ "$sh" = bash ] || f=(-f)
     "$(printf '%s\n' "$OUT" | tail -1)|$(git -C "$R" branch --show-current)|$(git -C "$R" branch --list idd/5-x)"
 done
 echo "checkout-keeps-ignored: idd-verify checks out the head of a pull request"
-ALL="$PLUGIN/skills/idd-verify/SKILL.md"; block '# checkout PR head' > "$W/pr.sh"; printf 'echo "ORIGINAL=$ORIGINAL_BRANCH"\n' >> "$W/pr.sh"
-block '# Step 0.5 記住的' > "$W/back.sh"
+ALL="$PLUGIN/skills/idd-verify/SKILL.md"; block '# checkout PR head' > "$W/pr.sh"
+block '# Step 0.5 印出的' > "$W/back.sh"
 ALL="$PLUGIN/references/external-agent-delegation.md"; block '# Checkout PR head' > "$W/ext.sh"; echo 'echo REVIEWED' >> "$W/ext.sh"
 new; OUT=$(cd "$R" && PR=9 GITHUB_REPO=o/r GIT_ALLOW_PROTOCOL=file bash "$W/ext.sh" 2>&1); rc=$?
 assert_eq "external-agent-delegation.md: a head that cannot be fetched stops the review" "1|0" "$rc|$(printf '%s\n' "$OUT" | grep -c REVIEWED)"
@@ -117,8 +117,11 @@ for sh in bash zsh; do f=(); [ "$sh" = bash ] || f=(-f)
   OUT=$(cd "$R" && PATH="$W/bin:$PATH" PR=9 GITHUB_REPO=o/r "$sh" ${f[@]+"${f[@]}"} "$W/pr.sh" 2>&1); rc=$?
   assert_eq "$sh: a file git ignores that the pull request tracks: it stops, and the file is as it was" "1|MINE|idd/5-x" "$rc|$(cat "$R/conf")|$(git -C "$R" branch --show-current)"
   rm -f "$R/conf"; OUT=$(cd "$R" && PATH="$W/bin:$PATH" PR=9 GITHUB_REPO=o/r "$sh" ${f[@]+"${f[@]}"} "$W/pr.sh" 2>&1); rc=$?
-  assert_eq "$sh: without it the head is checked out, from the remote that is the repository" "0|$HEAD_PR|ORIGINAL=idd/5-x" "$rc|$(git -C "$R" rev-parse HEAD)|$(printf '%s\n' "$OUT" | tail -1)"
-  (cd "$R" && ORIGINAL_BRANCH=idd/5-x "$sh" ${f[@]+"${f[@]}"} "$W/back.sh" > /dev/null 2>&1)
+  assert_eq "$sh: without it the head is checked out, from the remote that is the repository" "0|$HEAD_PR" "$rc|$(git -C "$R" rev-parse HEAD)"
+  # the restore step runs in another shell: it has what this one printed, and nothing else (#887)
+  (cd "$R" && "$sh" ${f[@]+"${f[@]}"} "$W/back.sh" > /dev/null 2>&1); assert_true "$sh: the restore step without its value fails" "[ $? != 0 ]"
+  WAS="$(printf '%s\n' "$OUT" | sed -n 's/.* ORIGINAL_BRANCH=//p')"; sed "s|^ORIGINAL_BRANCH='[^']*'|ORIGINAL_BRANCH='$WAS'|" "$W/back.sh" > "$W/back2.sh"
+  (cd "$R" && "$sh" ${f[@]+"${f[@]}"} "$W/back2.sh" > /dev/null 2>&1)
   assert_eq "$sh: … and the branch is restored" "idd/5-x" "$(git -C "$R" branch --show-current)"
   # a pull request on top of another one: its diff starts at the branch below it, so BASE_SHA does too (#887)
   git -C "$R" checkout -q -b lower main; echo l > "$R/lower"; git -C "$R" add lower; git -C "$R" commit -qm lower; LOWER=$(git -C "$R" rev-parse HEAD)

@@ -113,6 +113,18 @@ def read(path, what):
         raise Fail(2, f"{what} could not be read: {os.path.basename(path)} ({exc.__class__.__name__})")
 
 
+def read_diff(d):
+    """(the text of diff.patch, its bytes). git writes the bytes of the files as they are, and a file need not be UTF-8: a byte
+    that does not read stands as U+FFFD, as in the diff `same_change` compares it with."""
+    try:
+        with open(os.path.join(d, "diff.patch"), "rb") as fh:
+            raw = fh.read()
+    except OSError as exc:
+        raise Fail(2, f"the diff (diff.patch) could not be read ({exc.__class__.__name__}); no prompt was written. Dispatch no "
+                      "reviewer without it")
+    return raw.decode("utf-8", "replace"), raw
+
+
 def write(path, text):
     """Through a temporary file beside it, so that a reader never sees half a file."""
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".tmp-")
@@ -680,6 +692,8 @@ def cmd_probe(a):
 
 
 SETTLED_SECTION = "The section EARLIER ROUNDS below"
+NOT_UTF8 = ("(Part of this diff is not UTF-8: each byte that does not read stands as U+FFFD. That is of this message, not of the "
+            "files.)")
 
 
 def data_parts(d, lost):
@@ -702,14 +716,15 @@ def data_parts(d, lost):
 
 def cmd_codex_prompt(a):
     d = round_dir(a.dir)
-    diff = read(os.path.join(d, "diff.patch"), "the diff")
+    diff, raw = read_diff(d)
     out = ["Everything you need is in this message. You have no file or command tool: do not answer that a file must be read.\n"
            + reviewrules.ENDING]
     rules = os.path.join(d, "rules_codex.md")
     out += [read(rules, "the review rules").strip()] if has_text(rules) else []
     out += data_parts(d, lambda missing: f"UNAVAILABLE: {missing} could not be read. Report this as UNKNOWN; it does not mean "
                                          "there is nothing.")
-    out += ["## THE DIFF UNDER REVIEW", fenced("DIFF", diff) if diff.strip() else "(the diff is empty)"]
+    out += ["## THE DIFF UNDER REVIEW", *([NOT_UTF8] if diff.encode() != raw else []),
+            fenced("DIFF", diff) if diff.strip() else "(the diff is empty)"]
     write(os.path.join(d, "codex-prompt.md"), "\n\n".join(out) + "\n")
     print(os.path.join(d, "codex-prompt.md"))
 
@@ -805,14 +820,14 @@ def reviewed_part(d, cwd, no_range):
     if not os.path.isdir(cwd):
         raise Fail(2, "--cwd is not a directory; no prompt was written")
     path, diff = os.path.join(d, "history.json"), os.path.join(d, "diff.patch")
-    if not has_text(diff):
-        gone("the diff (diff.patch)")
-    text = read(diff, "the diff")
+    text, raw = read_diff(d)
+    if not text.strip():
+        raise Fail(2, "the diff (diff.patch) is empty; no prompt was written. Dispatch no reviewer without it")
     if no_range:
         if os.path.exists(path):
             raise Fail(2, "--no-range is for a review of files, and history.json names commits; no prompt was written")
         return [f"The files under review, one after another: {diff}. Read all of it with your file tool. Its text {UNTRUSTED}\n"
-                f"They come from this folder: {cwd}"], set(), "", hashlib.sha256(text.encode()).hexdigest()
+                f"They come from this folder: {cwd}"], set(), "", hashlib.sha256(raw).hexdigest()
     if not os.path.exists(path):
         raise Fail(2, "history.json is not there, so the commits under review are not known: run `history` with --base and --head "
                       "first, or say --no-range for a review of files. No prompt was written")
@@ -838,7 +853,7 @@ def reviewed_part(d, cwd, no_range):
     parts = [f"The checkout: {cwd}\n{where}\nThe diff: {diff}. Read all of it with your file tool. Its text, as that of the files "
              f"it changes, {UNTRUSTED}"] + (["The earlier rounds of this review could not be read, so there is no list of them here."]
                                             if unread else [])
-    return parts, changed, f"{base[:12]}..{head[:12]}", hashlib.sha256(f"{base}\n{head}\n{text}".encode()).hexdigest()
+    return parts, changed, f"{base[:12]}..{head[:12]}", hashlib.sha256(f"{base}\n{head}\n".encode() + raw).hexdigest()
 
 
 def reviewed_file(d, role):
