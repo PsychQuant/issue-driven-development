@@ -23,8 +23,9 @@ new() { # a branch of #7 with nothing of its own
   rm -rf "$R" "$LISTS"/*; : > "$LISTS/changes"; : > "$LISTS/parked"
   git_fixture_init "$R" -b main; git -C "$R" config user.email d@example.test; git -C "$R" config user.name D
   archive 2026-01-01-idd-7-earlier; git -C "$R" update-ref refs/remotes/origin/main HEAD; git -C "$R" checkout -q -b idd/7-x; }
-archive() { mkdir -p "$R/openspec/changes/archive/$1"; echo x > "$R/openspec/changes/archive/$1/tasks.md"; git -C "$R" add -A; git -C "$R" commit -qm "chore: archive $1 (#7)"; }
+archive() { mkdir -p "$R/openspec/changes/archive/$1"; echo x > "$R/openspec/changes/archive/$1/tasks.md"; git -C "$R" add -A; GIT_COMMITTER_DATE="${2:-2026-12-01T08:00:00+0000}" git -C "$R" commit -qm "chore: archive $1 (#7)"; }
 ask() { OUT=$(bash "$PLUGIN/scripts/spectra-resume.sh" --cwd "$R" --repo o/r --issue "${1:-7}" 2>&1); RC=$?; }
+AT=$'\n→ Phase 3b: the newest of them was archived at '
 want() { # name, exit code, line
   assert_eq "$1" "$2|$3" "$RC|$OUT"; }
 
@@ -33,8 +34,9 @@ echo "spectra-resume: what the branch has"
 new; ask; want "no change of #7 but one that already landed" 0 "→ Phase 3b: new"
 echo idd-7-login > "$LISTS/changes"; ask; want "an open change" 0 "→ Phase 3b: apply idd-7-login"
 new; echo idd-7-login > "$LISTS/parked"; ask; want "a parked change" 0 "→ Phase 3b: apply idd-7-login"
-new; archive 2026-12-01-idd-7-login; ask; want "archived on this branch" 0 "→ Phase 3b: archived idd-7-login"
-archive 2026-12-02-idd-7-fix1; ask; want "… and that of a repair round" 0 "→ Phase 3b: archived idd-7-login idd-7-fix1"
+new; archive 2026-12-01-idd-7-login; ask; want "archived on this branch" 0 "→ Phase 3b: archived idd-7-login${AT}2026-12-01T08:00:00Z"
+git -C "$R" commit -q --allow-empty -m "fix: later (#7)"; ask; want "… a later commit does not move the time" 0 "→ Phase 3b: archived idd-7-login${AT}2026-12-01T08:00:00Z"
+archive 2026-12-02-idd-7-fix1 2026-12-02T09:30:00+0800; ask; want "… and that of a repair round" 0 "→ Phase 3b: archived idd-7-login idd-7-fix1${AT}2026-12-02T01:30:00Z"
 echo idd-7-fix2 > "$LISTS/changes"; ask; want "archived, and the change of a repair round is open" 0 "→ Phase 3b: apply idd-7-fix2"
 new; echo idd-70-other > "$LISTS/changes"; archive 2026-12-01-idd-70-other; ask; want "changes of another issue" 0 "→ Phase 3b: new"
 
@@ -49,5 +51,10 @@ echo "spectra-resume: the text of idd-all"
 B3="$(sed -n '/^### Phase 3b: /,/^### Phase 4: /p' "$ALL")"
 at() { printf '%s\n' "$B3" | grep -nF -- "$1" | head -1 | cut -d: -f1; }
 assert_true "it is asked after the preflight and before discuss" '[ "$(at "#### Step 3b.0.5")" -lt "$(at "scripts/spectra-resume.sh")" ] && [ "$(at "scripts/spectra-resume.sh")" -lt "$(at "#### Step 3b.1:")" ]'
+# spectra-scenario: idd-pr-hitl-modes / the Diagnosis asks for more than the change of the branch / what Phase 3b does with what is asked for after the change
+row() { printf '%s\n' "$B3" | grep -F "| \`$1" | head -1; }
+for what in '這次重新診斷過' '比第二行印的封存時間新' '回答 `Needs decision` 的列也算' '沒有涵蓋的部分照契約第 7 步做成下一個 `idd-<N>-fix<k>`' 'Blocking'; do
+  assert_grep "archived: $what" "$what" "$(row archived)"; done
+assert_grep "apply: the change is held against the Diagnosis first" '先拿這個 change 與 Phase 2 的 Diagnosis' "$(row apply)"
 assert_grep "propose is given the name that is looked for" 'Change name: idd-${N}-' "$(printf '%s\n' "$B3" | sed -n '/^#### Step 3b.3/,/^#### Step 3b.4/p')"
 print_summary "spectra-resume (#350)"

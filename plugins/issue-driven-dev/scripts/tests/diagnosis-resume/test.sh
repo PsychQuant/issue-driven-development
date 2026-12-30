@@ -225,6 +225,14 @@ comment NONE stranger "$REPORT"; assert_eq "only an outsider posted a Diagnosis"
 comment MEMBER me "$REPORT"; assert_eq "a new one was posted, with the same words" 0 "$(posted "$U-101")"
 echo repos/o/r/issues/7/comments > "$S/fail"; assert_eq "the comments cannot be read" 3 "$(posted "$U-101")"; rm "$S/fail"
 assert_eq "the value was not filled in" 2 "$(posted '<URL>')"
+# spectra-scenario: idd-pr-hitl-modes / idd-diagnose refuses on an issue that has an old Diagnosis / what Phase 2 says when it cannot read which Diagnosis is the newest
+UNSURE="whether #7 has a new Diagnosis cannot be confirmed: put GITHUB_REPO, N and BEFORE back and run this block again"
+posted '<URL>' > /dev/null; assert_grep "… that is not said to be none" "$UNSURE" "$POUT"; refute_grep "… nor by the script" "no new Diagnosis was posted" "$POUT"
+echo repos/o/r/issues/7/comments > "$S/fail"; posted "$U-101" > /dev/null; rm "$S/fail"; assert_grep "… nor when the comments cannot be read" "$UNSURE" "$POUT"
+posted "$(jq -r '.[-1].html_url' "$S/comments.json")" > /dev/null; refute_grep "none was posted: that is sure" "cannot be confirmed" "$POUT"
+mkdir "$S/none"; echo 'raise ImportError("no parser")' > "$S/none/markdown_it.py"
+PNEW=$(PYTHONPATH="$S/none" python3 "$PLUGIN/scripts/diagnosis-resume.py" newest --repo o/r --issue 7 2>&1); assert_eq "it is found without the Markdown parser" "0 #7 newest Diagnosis: " "$? ${PNEW%http*}"
+PYTHONPATH="$S/none" python3 "$PLUGIN/scripts/diagnosis-resume.py" check --repo o/r --issue 7 --cwd "$WORK" > /dev/null 2>&1; assert_eq "… and check still needs it" 3 "$?"
 fresh; phase2; assert_eq "an issue without a Diagnosis" "1 none" "$SAYS $(before)"; assert_eq "… and still none" 1 "$(posted none)"
 comment MEMBER me "$REPORT"; assert_eq "… and its first one" 0 "$(posted none)"
 diagnosed; phase2; assert_eq "not diagnosed again: nothing to compare" "0 " "$SAYS $(before)"
@@ -233,7 +241,10 @@ echo "diagnosis-resume: what cannot be read is no answer"
 diagnosed; echo repos/o/r/issues/7/comments > "$S/fail"; is "the comments cannot be read" 3 ""
 echo repos/o/r/issues/7 > "$S/fail"; is "the body cannot be read" 3 ""
 rm "$S/fail"; is "a directory that is not there (CWD lost)" 2 "" "$W/none"
-OUT=$(bash -c "$(cut_block "$ALL" '>>> diagnosis-resume')" 2>&1); assert_grep "every value lost" "diagnosis-resume exited 2" "$OUT"
+AGAIN="put GITHUB_REPO, N, CWD and CLAUDE_PLUGIN_ROOT back and run this block again before any diagnosis"
+assert_grep "… it asks for the values, not for a diagnosis" "$AGAIN" "$OUT"
+echo repos/o/r/issues/7/comments > "$S/fail"; phase2; assert_grep "the newest Diagnosis is not known: no diagnosis yet" "is not known: run this block again before any diagnosis" "$OUT"; rm "$S/fail"
+OUT=$(bash -c "$(cut_block "$ALL" '>>> diagnosis-resume')" 2>&1); assert_grep "every value lost" "diagnosis-resume exited 2" "$OUT"; assert_grep "… it asks for them" "$AGAIN" "$OUT"
 
 echo "diagnosis-resume: the newest trusted comment says which phase it is"
 # spectra-scenario: idd-pr-hitl-modes / the Phase field and the newest comment disagree / the Phase field against the newest comment
@@ -313,6 +324,8 @@ line_of() { printf '%s\n' "$P2" | grep -nF -- "$1" | head -1 | cut -d: -f1; }
 assert_true "the check stands before the gate, and the gate before the guard of a run without a branch" \
   '[ "$(line_of ">>> diagnosis-resume")" -lt "$(line_of "scripts/actionability-gate.sh\" --repo")" ] && [ "$(line_of "scripts/actionability-gate.sh\" --repo")" -lt "$(line_of ">>> no-branch-guard")" ]'
 assert_true "the comparison stands before the gate" '[ "$(line_of ">>> diagnosis-posted")" -lt "$(line_of "scripts/actionability-gate.sh\" --repo")" ]'
+assert_grep "lost values cost no diagnosis" '| `2`：引數遺失 | **不呼叫** `idd-diagnose`' "$P2"
+assert_grep "a diagnosis is made only when its result can be told afterwards" '**呼叫之前要有 `#N newest Diagnosis:` 那一行**' "$P2"
 assert_grep "no exit line is no go" '或輸出裡沒有 `diagnosis-resume exited 0` 這一行' "$P2"
 assert_grep "Phase 3 takes up the findings of the Verify" 'Phase 3 先修那些列' "$P2"
 assert_grep "the score of the premise can be old" '沿用舊的 Diagnosis 時（#350）可以是很久以前的' "$P2"

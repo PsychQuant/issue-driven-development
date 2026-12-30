@@ -5,9 +5,10 @@
 #
 # Called by Phase 3b of /idd-all before discuss and propose. A run that goes on with a branch would else propose the same
 # change a second time. It writes nothing. A change belongs to issue N when it is named idd-<N>-… (references/spec-wrapper.md
-# step 3). One line on stdout, the first that holds (closed list):
+# step 3). On stdout the first line that holds (closed list):
 #   → Phase 3b: apply <change>       the issue has an open or parked change (spec-change.py open-change)
-#   → Phase 3b: archived <change>…   the commits that are not on origin's default branch archived one or more
+#   → Phase 3b: archived <change>…   the commits that are not on origin's default branch archived one or more. A second line says when the
+#                                    newest was, so that a Diagnosis made after it is not taken for done
 #   → Phase 3b: new                  neither
 #   → Phase 3b: stop: <reason>       it could not be told
 #
@@ -38,5 +39,7 @@ DEFAULT=$(gh api "repos/$REPO" --jq .default_branch 2>/dev/null) && [ -n "$DEFAU
 ADDED=$(git -C "$CWD_ARG" -c core.quotePath=false diff --no-renames --diff-filter=A --name-only "origin/$DEFAULT...HEAD" -- ":(top,glob)**/changes/archive/*-idd-$N-*/**" 2>/dev/null) \
   || stop "what this branch adds to origin/$DEFAULT could not be read"
 NAMES=$(printf '%s\n' "$ADDED" | sed -nE "s#.*/changes/archive/[0-9]{4}-[0-9]{2}-[0-9]{2}-(idd-$N-[^/]+)/.*#\1#p" | awk '!seen[$(0)]++' | tr '\n' ' ')
-[ -z "$NAMES" ] || { line "archived ${NAMES% }"; exit 0; }
+[ -z "$NAMES" ] || { line "archived ${NAMES% }"
+  AT=$(TZ=UTC git -C "$CWD_ARG" log -1 --no-merges --diff-filter=A --no-renames --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd "origin/$DEFAULT..HEAD" -- ":(top,glob)**/changes/archive/*-idd-$N-*/**" 2>/dev/null)
+  line "the newest of them was archived at ${AT:-an unknown time: hold the change against the Diagnosis}"; exit 0; }
 line "new"

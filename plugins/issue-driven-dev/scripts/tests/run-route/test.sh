@@ -11,7 +11,7 @@ mkdir "$W/bin"; export FIX="$W/fix"; mkdir "$FIX"
 cat > "$W/bin/gh" <<'GH'
 #!/usr/bin/env bash
 # the Diagnosis of an issue is $FIX/<n>; no such file: GitHub does not answer. The body is for Phase 6.
-# $FIX/<n>.html is the verify report of the issue, as GitHub renders it (#891).
+# $FIX/<n>.body is the whole issue body, else $FIX/phase its phase. $FIX/<n>.html is the verify report of the issue, as GitHub renders it (#891).
 case "$2" in
   user) echo o ;;
   graphql) echo '{"data": {"node": {"isMinimized": false}}}' ;;
@@ -21,7 +21,8 @@ case "$2" in
     jq -Rs --rawfile html "$FIX/$n.html" --arg n "$n" '[{body: ., author_association: "OWNER", login: "o"}]
       + (if $html == "" then [] else [{body: "## Verify: #\($n)", author_association: "OWNER", login: "o", id: 77, node_id: "N", body_html: $html,
            html_url: "https://github.com/o/r/issues/\($n)#issuecomment-77", created_at: "2026-12-01T00:00:00Z", updated_at: "2026-12-01T00:00:00Z"}] end)' < "$FIX/$n" ;;
-  repos/o/r/issues/*) printf '## Current Status\n\n**Phase**: diagnosed\n' ;;
+  repos/o/r/issues/*) [ ! -f "$FIX/${2##*/}.body" ] || { cat "$FIX/${2##*/}.body"; exit 0; }
+    printf '## Problem\n\nx\n\n---\n\n## Current Status\n\n**Phase**: %s\n**Last updated**: today\n' "$(cat "$FIX/phase" 2>/dev/null || echo diagnosed)" ;;
   *) exit 1 ;;
 esac
 GH
@@ -49,10 +50,13 @@ echo "run-route: the dispatch of the chain, as written"
 awk '/# <<< phase-dispatch/{exit} on{print} /# >>> phase-dispatch/{on=1}' "$PLUGIN/skills/idd-all-chain/SKILL.md" > "$W/dispatch.sh"
 assert_true "the dispatch was found" "[ \$(wc -l < '$W/dispatch.sh') -ge 20 ]"
 # spectra-scenario: idd-all-chain / verify FAIL in one root subtree halts only that subtree / the queue after a sub-run of root 5 ended
-# #5 and #6 are issues of root 5, #12 of root 12; CURRENT has ended with PHASE
+# #5 and #6 are issues of root 5, #12 of root 12; CURRENT has ended with the phase in its body; BEFORE: the commit it began at
+KEY=branch.idd/chain-5-x.iddwithheld; held() { git -C "$R" config --local --get-all "$KEY" | sort -u | tr '\n' ' '; }
+free() { git -C "$R" config --local --unset-all "$KEY" 2>/dev/null; }
 dispatch() { # shell current phase
-  local f=(); [ "$1" = bash ] || f=(-f)
-  CLAUDE_PLUGIN_ROOT="$PLUGIN" CWD="$R" GITHUB_REPO=o/r DEFAULT=main CURRENT="$2" PHASE="$3" SEC="${SEC-no}" "$1" ${f[@]+"${f[@]}"} -c '
+  local f=(); [ "$1" = bash ] || f=(-f); printf '%s' "$3" > "$FIX/phase"
+  CLAUDE_PLUGIN_ROOT="${OUTCOME_ROOT:-$PLUGIN}" CWD="$R" GITHUB_REPO=o/r DEFAULT=main CURRENT="$2" SEC="${SEC-no}" CLUSTER_BRANCH=idd/chain-5-x \
+    PRE_HEAD="${BEFORE-$(git -C "$R" rev-parse HEAD)}" "$1" ${f[@]+"${f[@]}"} -c '
     declare -A PROCESSED FAIL_ROOTS ROOT_ID_MAP 2>/dev/null   # bash 3.2 has no such maps: the numbers then index plain arrays
     FAILED_ROOTS=""; CHAINED_ORDER=(); FAILED_AT=(); MEETINGS=(); CURRENT_ROOT=5
     ROOT_ID_MAP[5]=5; ROOT_ID_MAP[6]=5; ROOT_ID_MAP[12]=12; QUEUE=(6 12)
@@ -66,7 +70,6 @@ for sh in bash zsh; do
   assert_eq "$sh: a bug that stopped at diagnosed is a failure, as before" "processed=failed queue=12 chained= meetings= went-on=0" "$(dispatch "$sh" 6 diagnosed)"
   assert_eq "$sh: needs-fix is a failure, whatever its Diagnosis says now" "processed=failed queue=12 chained= meetings= went-on=0" "$(dispatch "$sh" 7 needs-fix)"
   assert_eq "$sh: GitHub does not answer: a failure, not a meeting" "processed=failed queue=12 chained= meetings= went-on=0" "$(dispatch "$sh" 10 diagnosed)"
-  assert_eq "$sh: verified" "processed=verified queue=6 12 chained=6 meetings= went-on=1" "$(dispatch "$sh" 6 verified)"
 done
 
 # spec-example: idd-all-chain / which verify FAIL lets a root go on
@@ -80,23 +83,60 @@ verified_as() { # "counts" coverage commit [severity finding action]... → the 
     while [ "$#" -gt 0 ]; do k=$((k + 1)); printf '<tr><td>%s</td><td>%s</td><td>%s</td><td>da</td><td>%s</td></tr>' "$k" "$1" "$2" "$3"; shift 3; done
     printf '</tbody></table>'; } > "$FIX/6.html"; }
 WENT="processed=open queue=6 12 chained=6 meetings= went-on=1"; HALTED="processed=failed queue=12 chained= meetings= went-on=0"
-chain_after() { # name want [phase]
-  local sh; for sh in bash zsh; do assert_eq "$sh: $1" "$2" "$(dispatch "$sh" 6 "${3:-needs-fix}")"; done; }
+PASSED="processed=verified queue=6 12 chained=6 meetings= went-on=1"
+chain_after() { # name want [phase [what is withheld]]
+  local sh; for sh in bash zsh; do free; assert_eq "$sh: $1" "$2" "$(dispatch "$sh" 6 "${3-needs-fix}")"
+    [ "$#" -lt 4 ] || assert_eq "$sh: … withheld: ${4:-nothing}" "$4" "$(held)"; done; }
 ONE="0 blocking, 1 in-scope fix, 0 follow-up"; ROW=(MEDIUM "the message names no file" "In-scope fix")
 verified_as "$ONE" "2 / 2" "$HEAD_SHA" LOW "a comma" "In-scope fix"
 chain_after "0 Blocking, one LOW In-scope fix: the root goes on" "$WENT"
 verified_as "$ONE" "2 / 2" "$HEAD_SHA" "${ROW[@]}"
 chain_after "0 Blocking, one MEDIUM In-scope fix: the root goes on" "$WENT"
-OUT=$(CLAUDE_PLUGIN_ROOT="$PLUGIN" CWD="$R" GITHUB_REPO=o/r DEFAULT=main CURRENT=6 PHASE=needs-fix CURRENT_ROOT=5 SECURITY_LEFT=no \
+OUT=$(CLAUDE_PLUGIN_ROOT="$PLUGIN" CWD="$R" GITHUB_REPO=o/r DEFAULT=main CURRENT=6 CURRENT_ROOT=5 SECURITY_LEFT=no CLUSTER_BRANCH=idd/chain-5-x PRE_HEAD="" \
   bash -c 'for once in 1; do eval "$(cat "$1")"; done' _ "$W/dispatch.sh" 2>&1)
 assert_grep "… and the open row is named, with the report" "row 4 (MEDIUM): the message names no file — https://github.com/o/r/issues/6#issuecomment-77" "$OUT"
-chain_after "… not when the phase was not synced" "$HALTED" implemented
+chain_after "… not when the phase was not synced" "$HALTED" implemented ""
 verified_as "$ONE" "2 / 2" "$OTHER_SHA" "${ROW[@]}"; chain_after "… not on a report of another commit" "$HALTED"
 # spectra-scenario: idd-all-chain / a root is left with a security vulnerability / which rows keep the cluster branch in the clone
-KEY=branch.idd/chain-5-x.iddwithheld; held() { git -C "$R" config --local --get-all "$KEY" | sort -u | tr '\n' ' '; }
-assert_eq "nothing was withheld up to here" "" "$(held)"
-SEC=yes; chain_after "0 Blocking, and the open row is a security vulnerability: the root is halted" "$HALTED"; assert_eq "… and Phase 3 is told" "#6 " "$(held)"; git -C "$R" config --local --unset-all "$KEY"
-SEC=""; chain_after "… also when nobody said whether it is one" "$HALTED"; assert_eq "… and Phase 3 is told" "#6 " "$(held)"; git -C "$R" config --local --unset-all "$KEY"; unset SEC
+verified_as "$ONE" "2 / 2" "$HEAD_SHA" "${ROW[@]}"
+SEC=yes; chain_after "0 Blocking, and the open row is a security vulnerability: the root is halted" "$HALTED" needs-fix "#6 "
+for p in implemented "" verified; do chain_after "… with the phase '$p'" "$HALTED" "$p" "#6 "; done
+# spectra-scenario: idd-all-chain / a root is left with a security vulnerability / which runs without an answer keep the cluster branch in the clone
+SEC=""; chain_after "… also when nobody said whether it is one" "$HALTED" needs-fix "#6 "
+for p in implemented "" verified; do chain_after "… with the phase '$p'" "$HALTED" "$p" "#6 "; done
+verified_as "$ONE, 1 needs decision" "2 / 2" "$HEAD_SHA" "${ROW[@]}" HIGH b "Needs decision"
+SEC=yes; chain_after "the row a maintainer has to answer is one" "$HALTED" needs-fix "#6 "
+assert_grep "… and that row is asked about too" "Blocking, In-scope fix and Needs" "$(grep -B4 "^  SECURITY_LEFT=''" "$PLUGIN/skills/idd-all-chain/SKILL.md")"
+SEC=""; verified_as "$ONE" "2 / 2" "$OTHER_SHA" "${ROW[@]}"; chain_after "a report of another commit" "$HALTED" implemented "#6 "
+rm "$FIX/6.html"; BEFORE=$OTHER_SHA; chain_after "no report, and the run made a commit" "$HALTED" implemented "#6 "
+BEFORE=""; chain_after "… or it is not known where it began" "$HALTED" diagnosed "#6 "
+unset BEFORE; chain_after "stopped before any commit" "$HALTED" diagnosed ""
+mv "$FIX/6" "$W/6"; chain_after "… and GitHub does not answer" "$HALTED" diagnosed "#6 "; mv "$W/6" "$FIX/6"
+verified_as "$ONE" "2 / 2" "$HEAD_SHA" "${ROW[@]}"; chain_after "no commit, and a verify report that is not clean" "$HALTED" diagnosed "#6 "
+commit "fix: w (#6)"; HEAD_SHA=$(git -C "$R" rev-parse HEAD); rm "$FIX/6.html"
+chain_after "no new commit, and the branch has one of the issue" "$HALTED" implemented "#6 "
+free; assert_eq "a meeting that made no report" "processed=meeting queue=6 12 chained= meetings=5 went-on=1 " "$(dispatch bash 5 diagnosed) $(held)"
+OUTCOME_ROOT="$W/none"; chain_after "the script does not run" "$HALTED" verified "#6 "; unset OUTCOME_ROOT SEC
+
+# spectra-scenario: idd-all-chain / the issue body says verified and the commit is not / when a chained issue counts as verified
+echo "run-route: a verified phase counts with a clean gate only (#891)"
+passed() { verified_as "$@"; sed 's/<strong>FAIL/<strong>PASS/' "$FIX/6.html" > "$W/h"; mv "$W/h" "$FIX/6.html"; }
+NONE="0 blocking, 0 in-scope fix, 0 follow-up"
+passed "$NONE" "2 / 2" "$HEAD_SHA"; chain_after "a PASS about HEAD" "$PASSED" verified ""
+SEC=""; chain_after "… nobody has to say anything about its rows" "$PASSED" verified ""
+SEC=yes; chain_after "… unless a LOW row left in it is a security vulnerability" "$HALTED" verified "#6 "; unset SEC
+chain_after "a PASS about HEAD, and the phase was not synced" "$HALTED" implemented ""
+SEC=""; passed "$NONE" "2 / 2" "$OTHER_SHA"; chain_after "a PASS about another commit" "$HALTED" verified "#6 "
+rm "$FIX/6.html"; chain_after "no report" "$HALTED" verified "#6 "; unset SEC
+passed "$NONE" "2 / 2" "$HEAD_SHA"
+body() { printf "$1" > "$FIX/6.body"; }   # a printf format
+STATUS='## Current Status\n\n**Phase**: '
+body "## Problem\n\n**Phase**: verified\n\n---\n\n${STATUS}needs-fix\n\n### Key Decisions\n- d\n"; chain_after "a line of the original text says verified, the status needs-fix" "$HALTED"
+body "## Problem\n\n> **Phase**: needs-fix\n\n---\n\n${STATUS}verified\n**Last updated**: today\n\n### Key Decisions\n- **Phase**: created\n"; chain_after "the original text quotes another phase, the status says verified" "$PASSED"
+body "**Phase**: verified\n"; chain_after "no status section" "$HALTED"
+body "${STATUS}verified\n\n${STATUS}verified\n"; chain_after "two status sections" "$HALTED"
+body "\140\140\140\n${STATUS}verified\n\140\140\140\n"; chain_after "a status section in a code block" "$HALTED"
+rm "$FIX/6.body"; free
 assert_grep "the chain asks for that answer right before" "  SECURITY_LEFT=''" "$(grep -B1 '# >>> phase-dispatch' "$PLUGIN/skills/idd-all-chain/SKILL.md")"
 verified_as "$ONE" "1 / 2" "$HEAD_SHA" "${ROW[@]}"; chain_after "… not with a requirement that is not met" "$HALTED"
 verified_as "1 blocking, 1 in-scope fix, 0 follow-up" "2 / 2" "$HEAD_SHA" "${ROW[@]}" HIGH b Blocking
@@ -106,7 +146,7 @@ chain_after "a row waits for a maintainer: the root is halted" "$HALTED"
 verified_as "0 blocking, 2 in-scope fix, 0 follow-up" "2 / 2" "$HEAD_SHA" "${ROW[@]}"
 chain_after "the gate cannot read the report: the root is halted" "$HALTED"
 rm "$FIX/6.html"
-chain_after "no verify report: the root is halted" "$HALTED"
+chain_after "no verify report: the root is halted" "$HALTED"; free; rm "$FIX/phase"
 
 echo "run-route: the pull request and the final report of a chain with an issue left open, as written (#891)"
 python3 - "$PLUGIN/skills/idd-all-chain/SKILL.md" "$W" <<'PY'
@@ -145,9 +185,9 @@ for sh in bash zsh; do
   ended "$sh" pr.sh verified > /dev/null; PR=$(cat "$W/pr.txt" 2>/dev/null); rm -f "$W/pr.txt"
   assert_grep "$sh: nothing left open: the box is ticked, as before" "- [x] **Verify-gated**: per-issue verify PASS" "$PR"
   git -C "$W/o.git" update-ref -d refs/heads/idd/chain-5-x; git -C "$R" config --local "$KEY" "#6"
-  OUT=$(ended "$sh" pr.sh verified); assert_grep "$sh: a security vulnerability is open: no pull request" "No cluster PR: a security vulnerability is open at #6" "$OUT"
+  OUT=$(ended "$sh" pr.sh verified); assert_grep "$sh: a security vulnerability is open: no pull request" "No cluster PR: a security vulnerability is open, or not ruled out, at #6" "$OUT"
   assert_eq "$sh: … and nothing was pushed" "none " "$([ -e "$W/pr.txt" ] && echo some || echo none) $(git -C "$W/o.git" for-each-ref)"
-  OUT=$(ended "$sh" report.sh verified withheld); assert_grep "$sh: … the report says where the commits are" "a security vulnerability is open at #6 — the branch is only in this clone" "$OUT"
+  OUT=$(ended "$sh" report.sh verified withheld); assert_grep "$sh: … the report says where the commits are" "a security vulnerability is open, or not ruled out, at #6 — the branch is only in this clone" "$OUT"
   refute_grep "$sh: … and does not say that the cluster is ready" "ready to merge" "$OUT"; git -C "$R" config --local --unset-all "$KEY"
 done
 
