@@ -99,3 +99,37 @@ An intake routing helper SHALL NOT authorize a GitHub write.
 
 - **WHEN** a unique lookup names the same request but another payload digest
 - **THEN** intake blocks until reconciled, not a new issue or an automatic resume
+
+
+### Requirement: Durable one-shot local intake reservation
+
+The local intake writer SHALL require an owner-private persistent directory
+and a previously initialized, pinned journal identity. It SHALL validate
+the canonical intake observations and use one durable transaction that binds
+request ID, repository and original creation payload. Only one contender may
+receive dispatch_reserved=true after committing outcome-unknown. This is
+coordination, not creation authorization. A missing or invalid journal,
+changed identity/payload, ambiguous/unknown/closed lookup, or stale bound
+readback SHALL fail closed. Empty search results after reservation SHALL
+NOT authorize replay even across restarts. The same verified open issue
+may bind the record and resume without another POST. The journal SHALL
+NOT store credentials or issue bodies, and SHALL NOT claim coordination
+across separate hosts without a proven shared single-writer authority.
+
+#### Scenario: two callers with earlier empty lookup
+
+- **WHEN** two local processes use the same durable journal and stable request ID
+- **THEN** one durable reservation is emitted; the other waits for readback
+- **AND** the local fake host records exactly one dispatch attempt
+
+#### Scenario: accepted response lost
+
+- **WHEN** the server accepts that attempt but the readback is temporarily absent
+- **THEN** restart and repeated empty lookups cannot emit another reservation
+- **AND** an exact trusted open receipt later resumes the same issue
+
+#### Scenario: journal replaced or corrupted
+
+- **WHEN** the database is missing, reinitialized with a different identity,
+  malformed or its bound state inconsistent
+- **THEN** the adapter stops with no reservation and does not recreate it

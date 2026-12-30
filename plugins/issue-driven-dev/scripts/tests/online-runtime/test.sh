@@ -9,4 +9,5 @@ git_fixture_init "$FIXTURE/origin.git" --bare -b main
 git_fixture_init "$FIXTURE/work" -b main
 export IDD_ONLINE_RUNTIME_GIT="$FIXTURE"
 python3 -B "$HERE/test.py"; assert_exit "online-runtime Python tests" 0 "$?"
+python3 -I "$HERE/test_journal.py"; assert_exit "durable intake journal Python tests" 0 "$?"
 print_summary "online-runtime"

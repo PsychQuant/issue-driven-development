@@ -153,20 +153,60 @@ unattended creation must stop if the required exact approval is absent.
 }
 ```
 
-Only `create-candidate` permits considering the existing `idd-issue` phase,
-with fresh lookup, user approval and actual canonical egress gate/transport
-still required. If the lookup returns `unique`, supply the verified matching
-issue number, state and original exact payload digest; `resume-existing`
-routes to that issue instead of creating a second one. If title/body changed,
-reconcile against the authoritative approval and original receipt before
-routing; the helper rejects a different digest. Every result sets
-`create_authorized: false`: JSON approval observations cannot themselves
-grant authority. In a live adapter, create via canonical `idd-issue`, persist
-and re-read the issue receipt before diagnosis, then continue without
-requesting a separate "solve this issue" instruction. If a response was lost,
-look up by the durable key/readback first, not a blind retry. The helper
-implements the offline intake routing contract; actual gated create and
-readback integration is a remaining host-adapter task.
+The pure `intake` command is advisory only: `create-candidate` is not a
+dispatch reservation. A unique open matching issue can be considered for
+resume. For a live adapter, use a single durable writer before any gated POST:
+
+### Durable local intake reservation
+
+Prepare an owner-private (0700) **persistent** directory outside the committed
+checkout, with a known local filesystem that supports SQLite locking and
+durability. Initialize once, before accepting work, and durably retain the
+returned opaque journal identity in the approved adapter configuration:
+
+```bash
+python3 -I scripts/online-intake-journal.py init --journal-dir /absolute/private/intake
+python3 -I scripts/online-intake-journal.py claim --journal-dir /absolute/private/intake --journal-id <persisted-id> < observations.json
+```
+
+The claim command consumes the same approval/lookup packet as `intake`. Its
+SQLite transaction serializes workers sharing this same local journal,
+binding the stable request ID, canonical repository and original exact
+creation digest. The committed state is flushed **before** emitting a
+single `reserved-once` result with `dispatch_reserved: true`. Only that
+reservation may be handed to the **actual** canonical user approval, egress
+and issue-create gates; the helper never grants permission, runs GitHub,
+opens a PR or claims a test/review result. Do not replay it. If the gate
+stops, dispatch never happened, a timeout occurred, or the response was
+lost, the journal is conservatively `outcome-unknown`. Empty lookups
+return `await-readback`, even across process restarts; there is no automatic
+reset/release/retry. Unknown, ambiguous, mismatched or closed readback
+stops. A unique matching open issue and original creation receipt bind the
+same issue number, returning `resume-existing` without another reservation;
+a different number or missing bound readback fails closed.
+
+A host must preserve the original creation receipt/payload digest, separately
+from mutable issue title/body or Current Status updates. The marker and
+trusted lookup must cover the actual target repo, open and closed issues,
+and any earlier creation, not a search-only assertion. A new request ID is
+not a recovery mechanism. Retain the same journal path and identity on
+restart; a missing, corrupt, unsafe or substituted database is refused.
+Do not reinitialize to make a pending request disappear.
+
+This is a **single local filesystem / single writer authority** contract.
+Workers in separate hosts or independent cloud containers must route their
+intake to that same approved durable authority or stop; copying the DB,
+an ephemeral /tmp directory, or relying on a distributed filesystem with
+unproven SQLite locking is not a cross-host claim. No plaintext credentials,
+prompt or issue body are stored in the journal. A hostile same-UID process
+or removal of all durable identity/state is outside the guarantee.
+
+All decisions set `create_authorized: false`. After canonical gated
+`idd-issue`, persist and re-read the exact issue receipt before diagnosis,
+then continue without requesting a separate "solve this issue" instruction.
+The actual host transport, trusted lookup/readback and canonical gate
+integration are still required; offline reservation fixtures do not
+certify live dispatch.
 
 ## Workflow boundary
 
