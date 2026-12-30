@@ -87,7 +87,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `academic` work the same way; a profile of the configuration says how many lenses it has (`--lenses`). The workflow engine
   and the cross-model prompt are as before. A changed file that is not UTF-8 does not stop the round, and a review without an
   issue gets its reviewers. The check that the reviewed head did not move meanwhile stops when it was not told what was
-  reviewed; it compared the checkout with itself. Changes `idd-887-lens-prompt`, `idd-887-integration-findings-d`.
+  reviewed or cannot read its head; it compared the checkout with itself. Where git shows a changed text file only as
+  `Binary files … differ`, its lines are put into the diff, up to 200,000 bytes a round. The prompt of each seat names the files
+  whose content is still not shown, such as pictures; one that nobody read is reported as not reviewed. Changes
+  `idd-887-lens-prompt`, `idd-887-integration-findings-d`, `idd-887-integration-findings-h`.
 - **`/idd-all` says when a merge of the default branch put the issue's changelog entry below a released version (#897).**
   When a new version is released while a branch is open, git merges the entry of the branch into the section of that
   version, without a conflict. After such a merge `catch-up.sh` prints one more line, `→ Changelog: <path> line <n> is

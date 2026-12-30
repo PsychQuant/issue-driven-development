@@ -660,6 +660,8 @@ ${SPEC_BLOCK}"
 # settled.md 是資料（之前各輪的 finding 怎麼處理、Decision）；rules_<席位>.md 是 IDD 自己寫的規則，走 prompt、不放進資料檔。
 # 規則裡也有 reviewer 不能跑的指令（#893）：固定的一條，加上使用者自己那份設定檔的 verify_forbidden；那一欄讀不懂、或寫在被 git 追蹤的檔裡時 rules 停下，不派 reviewer
 # 沒有 git 範圍的 profile 不跑 history；它以 3 結束（讀不到）時照常往下，報告會寫明沒有查。$PR 只有 PR mode 有
+# show-text（#887）：git 只印「Binary files … differ」而內容是文字的檔，把內容補進 diff.patch；補不了的由兩種 prompt 點名
+[ -z "${BASE_SHA:-}" ] || python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" show-text --dir "$VERIFY_DIR" --cwd "${CWD:-$PWD}" --base "$BASE_SHA" --head "$FROZEN_SHA"
 [ -z "${BASE_SHA:-}" ] || python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" history --dir "$VERIFY_DIR" --repo "$GITHUB_REPO" --issues "$REFD_ISSUES ${PR:-}" --base "$BASE_SHA" --head "$FROZEN_SHA" --cwd "${CWD:-$PWD}"
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" rules --dir "$VERIFY_DIR" --profile "${VERIFY_PROFILE:-code}" ${SPEC_FORM:+--spec-form} ${SPEC_FORM:+"$SPEC_FORM"} --cwd "${CWD:-$PWD}" || exit 1
 [ ! -s "$VERIFY_DIR/settled.md" ] || CONTEXT_BLOCK="${CONTEXT_BLOCK}
@@ -1071,11 +1073,11 @@ gh pr diff $PR --repo $GITHUB_REPO > "$VERIFY_DIR/diff.patch"
 
 ```bash
 # >>> frozen-diff
-git -C "${CWD:-$PWD}" diff --no-ext-diff --no-color --submodule=short --ignore-submodules=none "$BASE_SHA" "$FROZEN_SHA" > "$VERIFY_DIR/diff.patch"
+git -C "${CWD:-$PWD}" diff --no-ext-diff --no-textconv --no-color --submodule=short --ignore-submodules=none "$BASE_SHA" "$FROZEN_SHA" > "$VERIFY_DIR/diff.patch"
 # <<< frozen-diff
 ```
 
-uncommitted 是工作樹對 `HEAD` 的全部改動（已經 `git add` 的也算）：`git -C "${CWD:-$PWD}" diff --no-ext-diff --no-color --submodule=short HEAD > "$VERIFY_DIR/diff.patch"`。
+uncommitted 是工作樹對 `HEAD` 的全部改動（已經 `git add` 的也算）：`git -C "${CWD:-$PWD}" diff --no-ext-diff --no-textconv --no-color --submodule=short HEAD > "$VERIFY_DIR/diff.patch"`。
 
 ```bash
 # 取 issue（每個 ref'd issue 都要抓；$(…) 是為了 zsh：它不切開沒加引號的變數）
