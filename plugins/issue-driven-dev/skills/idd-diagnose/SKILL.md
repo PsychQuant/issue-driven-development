@@ -132,7 +132,7 @@ fi
 NUMBER='<N>'; GITHUB_REPO='<OWNER/REPO>'; ANSWERS='<FILE>'; SCRUB_LEVEL='<SCRUB>'   # 區塊自己帶值（#414）；等級依 rules/privacy-scrubbing.md
 python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" repo="$GITHUB_REPO" file="$ANSWERS" scrub="$SCRUB_LEVEL" || exit 1
 stopped() { printf 'Diagnose stopped: clarity — #%s %s; no Diagnosis was written\n' "$NUMBER" "${1}"; exit 1; }
-abort() { printf 'ABORT: Step 0.5: %s; the answers are still in %s\n' "${1}" "$ANSWERS" >&2; stopped "got no answers written"; }
+abort() { printf 'ABORT: Step 0.5: %s; the answers are still in %s\n' "${1}" "$ANSWERS" >&2; stopped "got no answers written"; exit 1; }
 BODY=$(gh api "repos/$GITHUB_REPO/issues/$NUMBER" --jq '.body // ""') || abort "could not read issue #$NUMBER"
 NEW_BODY=$(printf '%s' "$BODY" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/clarity-rows.py" apply --answers "$ANSWERS") || abort "no answer was written"
 if [ "$NEW_BODY" != "$BODY" ]; then   # 全部選「稍後」時沒有東西要寫
