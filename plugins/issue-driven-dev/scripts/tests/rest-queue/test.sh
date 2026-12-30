@@ -988,9 +988,14 @@ case " $* " in
       echo 'fatal: repository not found' >&2
       exit 128
     fi
-    if [ "$SUBMODULE_FAILURE" = always ] || [ "$(wc -l < "$SUBMODULE_ATTEMPTS")" -eq 1 ]; then
-      echo 'error: RPC failed; curl 92 HTTP/2 stream 5 was not closed cleanly: CANCEL' >&2
+    # Exercise the two accepted diagnostics independently: either one can be
+    # the only diagnostic Git reports at the submodule boundary.
+    if [ "$SUBMODULE_FAILURE" = always ]; then
       echo "fetch-pack: unexpected disconnect while reading sideband packet (attempt $(wc -l < "$SUBMODULE_ATTEMPTS" | tr -d ' '))" >&2
+      exit 128
+    fi
+    if [ "$SUBMODULE_FAILURE" = once ] && [ "$(wc -l < "$SUBMODULE_ATTEMPTS")" -eq 1 ]; then
+      echo 'error: RPC failed; curl 92 HTTP/2 stream 5 was not closed cleanly: CANCEL' >&2
       exit 128
     fi;;
 esac
