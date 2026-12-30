@@ -42,7 +42,8 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import gh_rest  # noqa: E402  (split_repo: which repository a URL names)
 import mainworktree  # noqa: E402  (#865)
 
-GIT_ENV_DROPPED = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_PREFIX")
+GIT_ENV_DROPPED = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_PREFIX",
+                   "GIT_CONFIG")   # the last: rest-queue.py asks this module, and starts nothing with it (#667)
 WORKTREES = (".claude", "worktrees")
 PR_LIMIT = 1000   # pull requests asked for in the one list; a list that holds this many may have been cut
 PR_ORDER = ("OPEN", "MERGED", "CLOSED")
