@@ -156,7 +156,7 @@ is a call of its own, made by a person after the pull request is merged.
   branch as origin has it now; nothing is checked out.
 - **Not seen is not "none".** When the history cannot be completed, Steps 1, 1.55 and 1.6 say that they did not check. The
   head of a squash-merged pull request is on no branch of a new clone; Step 1.55 fetches it by its commit, and
-  asks origin for branches `idd/N-*` that an earlier run left there.
+  asks origin for the branches `idd/N` and `idd/N-*` that an earlier run left there.
 - **The session's hold counts (#778).** A `security` hold stops the close at the start; with `show-first`, or a match of the
   privacy line, the person sees the whole text and it is sent with `--shown`. Step 6.3 reports a stale document and commits
   nothing.

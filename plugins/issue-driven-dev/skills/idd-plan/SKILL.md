@@ -233,6 +233,7 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" comment "$NUMBER" --repo "$GIT
 ```bash
 NUMBER='<N>'; CWD='<CWD>'; GITHUB_REPO='<OWNER/REPO>'; LOCK_TAKEN='<yes|no>'
 python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" dir="$CWD" repo="$GITHUB_REPO" || exit 1
+case "$LOCK_TAKEN" in yes|no) ;; *) echo "✗ idd-plan: LOCK_TAKEN is not yes or no: fill it in and run this again; the tree lock was not given back" >&2; exit 1 ;; esac
 C_JSON=$(mktemp); PLAN='{"form": "unreadable"}'
 gh api "repos/$GITHUB_REPO/issues/$NUMBER/comments" --paginate > "$C_JSON" 2>/dev/null \
   && PLAN=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" plan --comments "$C_JSON" --authors writers-or-operator)

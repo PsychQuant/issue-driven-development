@@ -10,7 +10,7 @@
 
 `scripts/rest-queue.py args -- <argv>` SHALL classify an `/idd-all` invocation as `rest`, `other` or `refuse` and print one JSON line with the key `mode` (and `reason` for `refuse`). It SHALL exit 0 for `rest` and `other`, and 1 for `refuse`.
 
-Flags are `--pr`, `--no-pr`, `--review`, `--in-chain`, `--keep-branch` (#644), `--cwd <path>`, `--cwd=<path>`, `--stop <mode>` and `--stop=<mode>` (#595). The value of `--cwd` and of `--stop` is never a positional argument, whatever it looks like; whether a `--stop` value is a mode is decided by Step 0.2 of `idd-all`, not here. Every other argument that does not begin with `--` is a positional argument. A flag the single-issue pipeline reads SHALL be a flag here as well: the classification runs first, and a flag it refuses never reaches the step that reads it. The classification is this closed list, first match wins:
+Flags are `--pr`, `--no-pr`, `--review`, `--in-chain`, `--keep-branch` (#644), `--accept-no-cross-model` (#629), `--cwd <path>`, `--cwd=<path>`, `--stop <mode>` and `--stop=<mode>` (#595). The value of `--cwd` and of `--stop` is never a positional argument, whatever it looks like; whether a `--stop` value is a mode is decided by Step 0.2 of `idd-all`, not here. Every other argument that does not begin with `--` is a positional argument. A flag the single-issue pipeline reads SHALL be a flag here as well: the classification runs first, and a flag it refuses never reaches the step that reads it. The classification is this closed list, first match wins:
 
 1. An argument that begins with `--` and is not a flag, `--cwd` or `--stop` without a value, or a positional argument that is empty or holds only white space → `refuse`.
 2. Two or more positional arguments of which at least one is exactly `rest` → `refuse`.
@@ -61,51 +61,13 @@ Flags are `--pr`, `--no-pr`, `--review`, `--in-chain`, `--keep-branch` (#644), `
 | `last call for papers` given as one argument | other | not exactly `last` |
 | `#12 --in-chain` | other | chain call with an issue |
 | `#12 --keep-branch` | other | one issue, keeping its branch after the merge |
+| `--accept-no-cross-model` | rest | flags only: go on without the cross-model reviewer |
 | `#12 --stop early` | other | one issue with a stop mode; `early` is the value of `--stop` |
 | `--stop exhaustive-all` | rest | flags only, `--stop` consumes its value |
 | `--stop=early rest` | rest | the reserved word with a stop mode |
 | `--stop rest` | rest | `rest` is the value of `--stop`, not a positional argument |
 | `--stop` | refuse | flag without its value |
 | `#12 --stop --review` | refuse | `--stop` is followed by a flag, not by a value |
-
-
-<!-- @trace
-source: idd-478-fix12c
-updated: 2026-12-06
-code:
-  - plugins/issue-driven-dev/references/pr-flow.md
-  - plugins/issue-driven-dev/CLAUDE.md
-  - plugins/issue-driven-dev/references/usecase-routing.md
-  - plugins/issue-driven-dev/scripts/lib/stopmode.py
-  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
-  - plugins/issue-driven-dev/scripts/spec-change.py
-  - plugins/issue-driven-dev/.claude-plugin/plugin.json
-  - plugins/issue-driven-dev/references/config-protocol.md
-  - plugins/issue-driven-dev/scripts/close-stage.py
-  - .claude-plugin/marketplace.json
-  - plugins/issue-driven-dev/scripts/rest-queue.py
-  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
-  - plugins/issue-driven-dev/references/spec-wrapper.md
-  - docs/commands.md
-  - plugins/issue-driven-dev/scripts/lib/reststate.py
-  - plugins/issue-driven-dev/scripts/stop-mode-log.py
-  - plugins/issue-driven-dev/CHANGELOG.md
-  - README.md
-  - plugins/issue-driven-dev/skills/idd-clarify/SKILL.md
-  - plugins/issue-driven-dev/README.md
-  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
-tests:
-  - plugins/issue-driven-dev/scripts/tests/close-stage/fake-gh.py
-  - plugins/issue-driven-dev/scripts/tests/idd-all-phase4-count/test.sh
-  - plugins/issue-driven-dev/scripts/tests/spec-change/test.sh
-  - plugins/issue-driven-dev/scripts/tests/rest-queue/tables_check.py
-  - plugins/issue-driven-dev/scripts/tests/stop-mode-log/test.sh
-  - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
-  - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
-  - plugins/issue-driven-dev/scripts/tests/close-stage/run_parallel.py
-  - plugins/issue-driven-dev/scripts/tests/skill-arg-parsing/test.sh
-  - plugins/issue-driven-dev/scripts/tests/merge-and-close-contract/test.sh
--->
 
 ---
 ### Requirement: Every open issue falls into exactly one class
