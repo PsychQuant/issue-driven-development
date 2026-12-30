@@ -85,11 +85,12 @@ home; swapped 0.3.0; manifest 0.3.0; run
 assert_eq "without a recorded value the installed file is run as before, and nothing is asked" "0|idd-route swapped: stats .|" "$RC|$OUT|$(cat "$CURL_LOG")"
 
 echo "idd-route-wrapper: interrupted while it downloads"
-# python starts it, because a background job of this shell would ignore INT
+# python starts it with INT at its default, because a background job of this shell would ignore it
 interrupted() { # signal name → "<exit> <files left in ~/bin>" (exit is negative when the signal itself ended the wrapper)
   env HOME="$H" PATH="$W/bin:$PATH" SLOW=yes python3 -I - "$1" "$W/plugin/bin/idd-route-wrapper.sh" "$H/bin" <<'P'
 import os, signal, subprocess, sys, time
 name, wrapper, where = sys.argv[1:]
+signal.signal(signal.SIGINT, signal.SIG_DFL)   # ignored when this suite itself runs in the background, and handed on to the wrapper
 def parts():
     return [f for f in (os.listdir(where) if os.path.isdir(where) else []) if ".tmp." in f and os.path.getsize(os.path.join(where, f))]
 p = subprocess.Popen(["bash", wrapper, "stats"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
