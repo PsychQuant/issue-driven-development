@@ -938,8 +938,13 @@ def clone_into(cwd, top, st, flight, tfd, todo):
         except FileNotFoundError:
             pass
         else:   # #842: without its submodules the directory does not build; no password prompt, no hook
-            rc, _, err = pinned_run(tfd, [*GIT, "-c", "core.hooksPath=/dev/null", "submodule", "--quiet", "update", "--init",
-                                          "--recursive"], GIT_TERMINAL_PROMPT="0")
+            command = [*GIT, "-c", "core.hooksPath=/dev/null", "submodule", "--quiet", "update", "--init", "--recursive"]
+            rc, _, err = pinned_run(tfd, command, GIT_TERMINAL_PROMPT="0", LC_ALL="C")
+            # #984: a transport interruption can leave a partial checkout.
+            # Retry once, in the same pinned clone; never publish it unless
+            # recursive update succeeds. Do not retry an unrecognized error or a signal.
+            if rc > 0 and re.search(r"(?m)^(?:error: RPC failed; curl 92\b|(?:fatal: )?fetch-pack: unexpected disconnect\b)", err):
+                rc, _, err = pinned_run(tfd, command, GIT_TERMINAL_PROMPT="0", LC_ALL="C")
             if rc != 0:
                 raise GitFailed(f"could not check out the submodules in the directory of #{n}",
                                 one_line(err, 300) or "git exited " + str(rc), todo)

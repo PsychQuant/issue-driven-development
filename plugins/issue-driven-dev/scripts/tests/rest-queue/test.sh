@@ -974,7 +974,48 @@ assert_eq "a submodule that cannot be fetched: next exits 3 and hands out nothin
 assert_output_grep "a submodule that cannot be fetched: its reason says so" "could not check out the submodules in the directory of #5" "$S/err"
 assert_true "a submodule that cannot be fetched: nothing is at the place of the directory" '[ ! -e "$(dir_of 5)" ]'
 mv "$S/sub.gone" "$S/sub.git"
-GIT_CONFIG_GLOBAL="$S/allow" run next > "$S/out" 2> "$S/err"; rc=$?
+
+# Inject only a transient transport failure at the submodule command. The
+# success path still performs the real recursive checkout of the local remote.
+mkdir -p "$S/git-shim"
+REAL_GIT=$(command -v git)
+cat > "$S/git-shim/git" <<'GITSHIM'
+#!/usr/bin/env bash
+case " $* " in
+  *" submodule --quiet update --init --recursive "*)
+    printf 'attempt\n' >> "$SUBMODULE_ATTEMPTS"
+    if [ "$SUBMODULE_FAILURE" = permanent ]; then
+      echo 'fatal: repository not found' >&2
+      exit 128
+    fi
+    if [ "$SUBMODULE_FAILURE" = always ] || [ "$(wc -l < "$SUBMODULE_ATTEMPTS")" -eq 1 ]; then
+      echo 'error: RPC failed; curl 92 HTTP/2 stream 5 was not closed cleanly: CANCEL' >&2
+      echo "fetch-pack: unexpected disconnect while reading sideband packet (attempt $(wc -l < "$SUBMODULE_ATTEMPTS" | tr -d ' '))" >&2
+      exit 128
+    fi;;
+esac
+exec "$REAL_GIT" "$@"
+GITSHIM
+chmod +x "$S/git-shim/git"
+: > "$S/submodule-attempts"
+PATH="$S/git-shim:$PATH" REAL_GIT="$REAL_GIT" SUBMODULE_ATTEMPTS="$S/submodule-attempts" SUBMODULE_FAILURE=permanent \
+  GIT_CONFIG_GLOBAL="$S/allow" run next > "$S/out" 2> "$S/err"; rc=$?
+assert_eq "non-transient submodule error: next exits 3 and hands out nothing" "3|" "$rc|$(cat "$S/out")"
+assert_eq "non-transient submodule error: no retry" "1" "$(wc -l < "$S/submodule-attempts" | tr -d ' ')"
+assert_true "non-transient submodule error: no directory is published" '[ ! -e "$(dir_of 5)" ]'
+
+: > "$S/submodule-attempts"
+PATH="$S/git-shim:$PATH" REAL_GIT="$REAL_GIT" SUBMODULE_ATTEMPTS="$S/submodule-attempts" SUBMODULE_FAILURE=always \
+  GIT_CONFIG_GLOBAL="$S/allow" run next > "$S/out" 2> "$S/err"; rc=$?
+assert_eq "transient submodule failure twice: next exits 3 and hands out nothing" "3|" "$rc|$(cat "$S/out")"
+assert_eq "transient submodule failure twice: only two attempts" "2" "$(wc -l < "$S/submodule-attempts" | tr -d ' ')"
+assert_true "transient submodule failure twice: no directory is published" '[ ! -e "$(dir_of 5)" ]'
+assert_output_grep "transient submodule failure twice: the final reason is preserved" "attempt 2" "$S/err"
+
+: > "$S/submodule-attempts"
+PATH="$S/git-shim:$PATH" REAL_GIT="$REAL_GIT" SUBMODULE_ATTEMPTS="$S/submodule-attempts" SUBMODULE_FAILURE=once \
+  GIT_CONFIG_GLOBAL="$S/allow" run next > "$S/out" 2> "$S/err"; rc=$?
+assert_eq "transient submodule failure then recovery: two attempts" "2" "$(wc -l < "$S/submodule-attempts" | tr -d ' ')"
 assert_eq "a repository with a submodule: next hands out #5" "0|5" "$rc|$(jget next < "$S/out")"
 assert_eq "a repository with a submodule: the directory holds its content, and is clean" "s|" \
   "$(cat "$(dir_of 5)/lib/sub/s.txt" 2> /dev/null)|$(git -C "$(dir_of 5)" status --porcelain)"
