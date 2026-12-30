@@ -132,13 +132,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   issue belongs to: `/idd-issue` takes `--cwd` for it, and `/idd-all` passes it on. **From a folder that is no clone of the
   issue's repository and whose configuration does not name it, attachments are no longer uploaded without asking**: that
   repository may say `local`. In a linked worktree, and in a clone IDD made, `local` in the main folder's configuration counts
-  as well: such a folder often has no configuration of its own. The table stands above `## Current Status` in the issue body,
+  as well: such a folder often has no configuration of its own. When the main folder has something else in its place, or does
+  not have the folder and says `local` in another one, nothing is uploaded and the script stops. A configuration file that git
+  tracks cannot lift the `local` of a folder above it: a pull request can bring one. The table stands above `## Current Status` in the issue body,
   where `/idd-update` keeps it. The
   figures of `idd-implement` follow the setting too. The files are neither copied nor uploaded, only listed, without write
   access and when the working tree is of another repository than the issue. Only a working tree that has the files can read
   them, and nothing backs them up; `idd-worktree.sh cleanup`, which `/idd-close` calls, therefore leaves a worktree in place
   that holds attachments git does not track (exit 8), and `idd-clone.py cleanup` a clone, also when they are in a
-  subfolder. Changes `idd-420-local-attachments` and `idd-420-integration-findings-c`.
+  subfolder. Changes `idd-420-local-attachments`, `idd-420-integration-findings-c` and
+  `idd-887-integration-findings-h`.
 - **A remote check that GitHub never started no longer counts as a failed one (#888).** With `ci.mode: remote`, a job
   that got no runner, or that GitHub did not start for a billing reason, stopped `/idd-all` as if CI were red. The close
   stage now asks GitHub: a job without any step whose annotation says that it was not started did not run, and

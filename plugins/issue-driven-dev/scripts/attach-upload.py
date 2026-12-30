@@ -41,7 +41,9 @@ cases 1 and 2 below.
 In a linked worktree, and in a clone that idd-clone.py or rest-queue.py made, the configuration in effect at the same
 place of the main folder counts as well: `local` there means no upload, whatever is said here. The user's configuration is
 not tracked, so such a folder often lacks it, or has a copy of the one at the top only. When none is found here and it
-cannot be told which folder the main one is, the script stops (exit 2).
+cannot be told which folder the main one is, the script stops (exit 2). It stops as well when the main folder does not have
+the folder of DIR and says `local` in another folder there: a branch can have renamed the folder with the setting.
+A configuration that git tracks can come with a pull request: it never lifts a `local` of a folder above it.
 A setting that nothing would read stops the script (exit 2) instead of ending as an upload: a key that is a misspelling
 of attachments_mode (MODE_WORDS), the key anywhere but at the top or in an entry of `candidates`, and, when the file in
 effect has no attachments_mode at the top and it is the top that counts, one in a file of the same folder that ranks
@@ -93,6 +95,7 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, os.path.join(HERE, "lib"))
 import gh_rest  # noqa: E402
 from current_status_splice import add_above  # noqa: E402
+import configsource  # noqa: E402
 import local_attachments as local  # noqa: E402
 import mainworktree  # noqa: E402
 import workdirs  # noqa: E402
@@ -265,8 +268,8 @@ def same_repo(a, b):
 
 
 def main_places(cwd):
-    """The place `cwd` has in the main folder its working tree was made from, then in the one that was made from, …; the
-    nearest folder above it when it is not there. Raises NoMain (workdirs.made_from)."""
+    """(the place `cwd` has in the main folder its working tree was made from, whether it is there), then the same in the one
+    that was made from, …; the nearest folder above it when it is not there. Raises NoMain (workdirs.made_from)."""
     seen = set()
     while True:
         step = workdirs.made_from(cwd)
@@ -274,12 +277,23 @@ def main_places(cwd):
             return
         top, main = (os.path.realpath(d) for d in step)
         cwd = os.path.join(main, os.path.relpath(os.path.realpath(cwd), top))
+        there = os.path.isdir(cwd)
         while not os.path.isdir(cwd):
             cwd = os.path.dirname(cwd)
         if main in seen:
             return
         seen.add(main)
-        yield cwd
+        yield cwd, there
+
+
+def local_below(folder, repo):
+    """The nearest folder below `folder` whose configuration says `local` for the repository, or None. Not looked into: git
+    directories and working trees of their own."""
+    for here, dirs, files in os.walk(folder):
+        dirs[:] = sorted(d for d in dirs if d != ".git" and not os.path.lexists(os.path.join(here, d, ".git")))
+        if here != folder and any(os.path.lexists(os.path.join(here, name)) for name in CONFIG_FILES) and mode_at(here, repo)[0] == "local":
+            return here
+    return None
 
 
 def no_upload_wanted(opts):
@@ -288,10 +302,14 @@ def no_upload_wanted(opts):
         return True
     mode, opts["config"] = mode_at(opts["--cwd"], opts["--repo"])
     try:
-        for place in main_places(opts["--cwd"]):
+        for place, found in main_places(opts["--cwd"]):
             if mode == "local":
                 break
             there, _ = mode_at(place, opts["--repo"])
+            below = None if found or there == "local" else local_below(place, opts["--repo"])
+            if below:   # a branch can have renamed the folder that has the setting
+                raise Usage(f"the main folder has no {opts['--cwd']} and {MODE_KEY} is local in {below}, so it is not known whether "
+                            "the files may be uploaded: say --no-upload yes, or name a folder that the main folder has with --cwd")
             if there == "local":
                 print(f"ℹ attachments_mode is local in the main folder, at {place}: no upload from here either", file=sys.stderr)
             mode = there if there == "local" else mode or there
@@ -302,8 +320,19 @@ def no_upload_wanted(opts):
     return mode == "local"
 
 
+def tracked(folder, name):
+    """Whether git tracks the file `name` below `folder`, or a link or a submodule on the way to it: then a commit brought it,
+    not the user. In any letter case, as a file system can serve it (lib/configsource.py)."""
+    parts = name.split("/")
+    ways = {configsource.norm("/".join(parts[:k])) for k in range(1, len(parts) + 1)}
+    rc, out, _ = workdirs.git(folder, "ls-files", "-z", "--", f":(icase){parts[0]}")
+    return rc == 0 and any(configsource.norm(entry) in ways for entry in out.split("\0"))
+
+
 def mode_at(cwd, repo):
-    """(attachments_mode for the repository, the configuration) in effect in `cwd`; (None, None) when there is none."""
+    """(attachments_mode for the repository, the configuration) in effect in `cwd`; (None, None) when there is none. A
+    configuration git tracks can come with somebody's pull request: it can say `local`, and it does not lift the `local`
+    of a folder above it in the same working tree, nor hide the setting of a file beside it that ranks below it."""
     path = find_config("path", cwd)
     if path is None:
         return None, None   # find_config looked into the legacy .md files
@@ -322,12 +351,17 @@ def mode_at(cwd, repo):
         raise Usage(f"the IDD configuration {path} could not be read ({type(exc).__name__})")
     if not modes <= {"release", "local"}:
         raise Usage(f"attachments_mode in {path} is release or local")
-    if places == [conf] and MODE_KEY not in conf:
-        rank = [path.endswith("/" + name) for name in CONFIG_FILES].index(True)
-        folder = path[:-len(CONFIG_FILES[rank])]
+    rank = [path.endswith("/" + name) for name in CONFIG_FILES].index(True)
+    folder = path[:-len(CONFIG_FILES[rank])]
+    theirs = "local" not in modes and tracked(folder, CONFIG_FILES[rank])
+    if theirs or places == [conf] and MODE_KEY not in conf:
         for name in CONFIG_FILES[rank + 1:]:
             if os.path.lexists(folder + name):
                 refuse_mode_in(folder + name, f"{CONFIG_FILES[rank]} is there and ranks above it")
+    if theirs and os.path.realpath(workdirs.git(folder, "rev-parse", "--show-toplevel")[1] or folder) != os.path.realpath(folder):
+        if mode_at(os.path.dirname(folder.rstrip("/")), repo)[0] == "local":
+            print(f"ℹ attachments_mode is local above {path}, which git tracks: no upload", file=sys.stderr)
+            return "local", conf
     return ("local" if "local" in modes else "release"), conf
 
 
