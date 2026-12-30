@@ -25,7 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   A run that goes on with a branch that has commits does not leave it when ralph-loop is not installed: it stops there and
   asks for the plugin. A Spectra change the branch already has is not proposed a second time, and the open rows of the
   newest Verify are repaired first. When `idd-diagnose` is called and posts no new Diagnosis, the run ends instead of going
-  on from the old one. Changes `idd-350-idd-all-resume`, `idd-350-integration-findings-b` and `idd-350-integration-findings-e`.
+  on from the old one. When it cannot be read which Diagnosis is the newest, the run says that, and does not diagnose
+  before it is known. Changes `idd-350-idd-all-resume`, `idd-350-integration-findings-b`, `idd-350-integration-findings-e`
+  and `idd-891-integration-findings-h`.
 - **How to go on with an issue that needs a pull request which is verified but cannot be merged yet is written down
   (#907).** `references/pr-flow.md` says how to start its branch at that of the first issue, that the work stops after the
   implementation, and which `git rebase --onto` takes the first issue's commits out after the merge; before that rebase
