@@ -77,3 +77,18 @@ mode and report actual per-node outcomes. It SHALL NOT claim aggregate
 verification or automatically close or merge solely because member issues
 report verified. The separately required #393 aggregate gate MUST bind the
 final cluster head and every member before enabling automatic close.
+
+#### Scenario: Partial cluster and exact candidate handoff
+
+- **WHEN** a cluster has one verified member, a failed descendant with a
+  partial commit and a never-dispatched admitted member
+- **THEN** the PR identifies the full candidate merge-base and head,
+  enumerates all admitted members with their node phases, includes the
+  failed descendant's partial commit reference for review, and does not
+  count a reference from before the candidate range
+- **AND** it publishes the pinned candidate commit without force and
+  refuses PR creation if the pushed ref cannot be read back at that SHA
+- **AND** even legacy chain calls without the review flag report aggregate
+  verification as pending. Exact independent verification must re-read
+  actual PR base/head and all member evidence; this handoff is not PASS
+  or permission to merge, close, or claim execution ownership.

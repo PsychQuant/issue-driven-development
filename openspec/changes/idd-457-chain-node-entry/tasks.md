@@ -12,6 +12,11 @@
       refuse conflicting scope and unknown future chain options; retain
       unconfigured multi-ID legacy batch.
 
+- [x] Exact unverified cluster-range handoff captures all admitted phases and
+      partial failed descendants' commit references; pin the pushed SHA and
+      require exact remote readback before PR creation. Legacy chain cannot
+      imply aggregate PASS from per-node phases.
+
 ## Required before completing #457
 
 - [ ] Native execution acceptance: actual clean named/new root, existing work,

@@ -106,7 +106,7 @@ done
         for shell in ("bash", "zsh"):
             if shutil.which(shell) is None:
                 continue
-            for flag, failed in (("--review", False), ("", True)):
+            for flag, failed in (("--review", False), ("", True), ("", False)):
                 with self.subTest(shell=shell, flag=flag, failed=failed):
                     script = """
 set -u
@@ -132,6 +132,146 @@ printf '%s\n%s\n' "$REVIEW_CHECKLIST_LINE" "$REVIEW_COUNTS"
                     self.assertNotIn("[x] Diagnose", p.stdout)
                     if failed:
                         self.assertIn("#57", p.stdout)
+
+    def test_chain_pr_handoff_names_unverified_exact_range_and_every_admitted_member(self):
+        """Actual Phase 3 shell block, local bare origin only; no fake PASS."""
+        import os
+        import shutil
+        fixture = Path(os.environ["IDD_SCOPE_GIT_FIXTURE"])
+        block = SKILL.read_text().split("### Phase 3: Open cluster PR", 1)[1].split("```bash\n", 1)[1].split("\n```", 1)[0]
+        for shell in ("bash", "zsh"):
+            if shutil.which(shell) is None:
+                continue
+            for review, mode in (("", "normal"), ("--review", "normal"), ("", "moved"), ("", "missing"), ("", "multiroot")):
+                with self.subTest(shell=shell, review=review, mode=mode):
+                    with tempfile.TemporaryDirectory(dir=fixture) as d:
+                        root = Path(d)
+                        cwd = root / "repo"
+                        shutil.copytree(fixture / "template", cwd)
+                        def git(*args):
+                            return subprocess.check_output(["git", "-C", str(cwd), *args], text=True, stderr=subprocess.STDOUT).strip()
+                        git("commit", "--allow-empty", "-m", "old history #58")
+                        base = git("rev-parse", "HEAD")
+                        origin = root / "origin.git"
+                        git("clone", "--bare", str(cwd), str(origin))
+                        git("remote", "add", "origin", str(origin))
+                        branch = "idd/chain-42-test"
+                        git("checkout", "-b", branch)
+                        (cwd / "root.txt").write_text("root")
+                        git("add", "root.txt")
+                        git("commit", "-m", "implemented #42")
+                        root_head = git("rev-parse", "HEAD")
+                        (cwd / "partial.txt").write_text("partial")
+                        git("add", "partial.txt")
+                        git("commit", "-m", "partial #57")
+                        head = git("rev-parse", "HEAD")
+                        if mode == "moved":
+                            # Another actor changes the published ref after reception.
+                            hook = origin / "hooks" / "post-receive"
+                            hook.write_text(f"#!/bin/sh\ngit update-ref refs/heads/{branch} {base}\n")
+                            hook.chmod(0o700)
+                        manifest = root / "manifest.json"
+                        manifest.write_text(json.dumps({"spawned": [
+                            {"issue_number": 57, "spawned_by": "verify", "spawn_step": "1"},
+                            {"issue_number": 58, "spawned_by": "verify", "spawn_step": "1"},
+                        ]}))
+                        stub = root / "plugin" / "scripts"
+                        stub.mkdir(parents=True)
+                        script = SKILL.parents[2] / "scripts"
+                        for fname in ("block-values.py", "issue-ref.py"):
+                            shutil.copy2(script / fname, stub / fname)
+                        (stub / "lib").mkdir()
+                        shutil.copy2(script / "lib" / "issuerefs.py", stub / "lib" / "issuerefs.py")
+                        # Fake egress captures what the real Phase 3 sends, never calls GitHub.
+                        (stub / "gh-egress.sh").write_text(
+                            '#!/bin/bash\nwhile [ "$#" -gt 0 ]; do\n'
+                            'if [ "$1" = --body ]; then shift; printf "%s" "$1" > "$CAPTURE"; fi; shift; done\n'
+                            'echo https://example.invalid/pull/1\n', encoding="utf8")
+                        # Leave the authentic privacy parsing/tracing logic installed.
+                        body = root / "body"
+                        block_checked = block.replace("SCRUB_LEVEL='<SCRUB>'", "SCRUB_LEVEL='warn'")
+                        setup = r"""
+set -eu
+CWD=$1
+CLAUDE_PLUGIN_ROOT=$2
+MANIFEST=$3
+export CAPTURE=$4
+REVIEW_FLAG=$5
+DEFAULT=main
+CLUSTER_BRANCH=idd/chain-42-test
+GITHUB_REPO=fixture/repo
+N_ROOTS=1
+LOWEST_ROOT=42
+ROOT_ISSUES_SORTED=(42)
+TRAVERSAL=dfs
+declare -A ROOT_ID_MAP PROCESSED
+ROOT_ID_MAP[42]=42
+ROOT_ID_MAP[57]=42
+ROOT_ID_MAP[58]=42
+ROOT_ID_MAP[59]=42
+ROOT_ID_MAP[60]=42
+PROCESSED[42]=verified
+PROCESSED[57]=failed
+PROCESSED[59]=meeting
+PROCESSED[60]=tracker
+CHAINED_ORDER=(42)
+MEETINGS=(59)
+gh() { printf 'Synthetic title\n'; }
+"""
+                        if mode == "missing":
+                            setup += "\nunset 'ROOT_ID_MAP[57]'\n"
+                        if mode == "multiroot":
+                            setup += "\nROOT_ISSUES_SORTED=(42 57)\nROOT_ID_MAP[57]=57\nN_ROOTS=2\nIFS=$'\\n'\n"
+                        p = subprocess.run([shell, "-c", setup + block_checked, "_", str(cwd),
+                                            str(stub.parent), str(manifest), str(body), review],
+                                           text=True, capture_output=True)
+                        if mode == "missing":
+                            self.assertNotEqual(p.returncode, 0, p.stdout + p.stderr)
+                            self.assertIn("Missing cluster member state", p.stderr)
+                            self.assertFalse(body.exists())
+                            self.assertEqual(git("ls-remote", "origin", f"refs/heads/{branch}"), "")
+                            continue
+                        if mode == "moved":
+                            self.assertNotEqual(p.returncode, 0, p.stdout + p.stderr)
+                            self.assertIn("Published cluster head changed", p.stderr)
+                            self.assertFalse(body.exists())  # no second publication or PR creation
+                            self.assertEqual(git("rev-parse", branch), head)
+                            self.assertEqual(git("rev-parse", "main"), base)
+                            self.assertEqual(git("ls-remote", "origin", f"refs/heads/{branch}").split()[0], base)
+                            continue
+                        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+                        content = body.read_text()
+                        self.assertIn(f"{base}..{head}", content)
+                        self.assertIn("Review target (unverified)", content)
+                        for issue, phase in [(42, "verified"), (57, "failed"), (58, "not-run"), (59, "meeting"), (60, "tracker")]:
+                            self.assertIn(f"| #{issue} | {57 if mode == 'multiroot' and issue == 57 else 42} | {phase} |", content)
+                        self.assertIn(f"| #42 | 42 | verified | {root_head} |", content)
+                        self.assertIn(f"| #57 | {57 if mode == 'multiroot' else 42} | failed | {head} |", content)
+                        self.assertEqual(content.splitlines()[0], "Refs #42 #57 ")
+                        self.assertIn("| #58 | 42 | not-run | none |", content)
+                        self.assertNotIn("cluster ready to merge", content)
+                        self.assertIn("Pending: exact cluster-head review", content)
+                        self.assertEqual(git("rev-parse", "main"), base)
+                        self.assertEqual(git("ls-remote", "origin", f"refs/heads/{branch}").split()[0], head)
+
+    def test_legacy_chain_without_review_cannot_claim_aggregate_pass(self):
+        text = SKILL.read_text()
+        block = text.split("# Verify-gated terminal disposition", 1)[1].split("\ncat <<EOF", 1)[0]
+        block = "# Verify-gated terminal disposition" + block
+        script = r"""
+set -eu
+PR_URL=https://example.invalid/pull/1
+REVIEW_FLAG=""
+REFS_LIST="#42 #57"
+declare -A FAIL_ROOTS=()
+""" + block + r"""
+printf '%s\n%s\n' "$VERIFY_LINE" "$NEXT_STEPS"
+"""
+        out = subprocess.run(["bash", "-c", script], text=True, capture_output=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("pending exact cluster-head review", out.stdout)
+        self.assertNotIn("PASS across cluster", out.stdout)
+        self.assertNotIn("Merge https://", out.stdout)
 
     def test_depth_limit(self):
         out = self.run_block([spawn(51)], depth=3)

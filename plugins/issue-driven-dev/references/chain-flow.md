@@ -221,12 +221,12 @@ N>1: chain (multi-root): <N> issues — <lowest-root title>
 ## PR body schema (Phase 3)
 
 ```markdown
-Refs #<root_1> #<root_2> ... #<chained_1> #<chained_2> ...    (roots first, then spawns)
+Refs #<root_1> #<root_2> ... #<chained_1> #<chained_2> ...    (roots first, then verified spawns and failed descendants with commits)
 
 ## Summary
 
-(N=1) Cluster of <N> issues solved as one chain (root + auto-emergent spawn) via `/idd-all-chain` (v2.55+).
-(N>1) Multi-root chain (N=<N> roots: <comma-separated-roots>) solved as one cluster via `/idd-all-chain` (v2.60+, traversal=<mode>). Total <K> processed issues across all root subtrees.
+(N=1) Chain rooted at #<root>; <N> node runs reported verified (root + auto-emergent spawn) via `/idd-all-chain` (v2.55+).
+(N>1) Multi-root chain (N=<N> roots: <comma-separated-roots>) processed as one cluster via `/idd-all-chain` (v2.60+, traversal=<mode>). Total <K> processed issues across all root subtrees.
 
 ## Cluster overview
 
@@ -247,13 +247,32 @@ Refs #<root_1> #<root_2> ... #<chained_1> #<chained_2> ...    (roots first, then
 
 ...
 
+## All admitted members (node status, not aggregate)
+
+| Issue | Root | Node phase | Latest matching commit in candidate range |
+|---|---|---|---|
+| #<root> | <root> | verified | <full SHA> |
+| #<failed> | <root> | failed | <full SHA or none> |
+| #<pending> | <root> | not-run | none |
+
 ## Review status
 
-- [x] Diagnose ✓ for all <N> issues
-- [x] Implement ✓
-- [x] Verify ✓ (per-issue 6-AI ensemble)
-- [x] **Verify-gated**: per-issue verify PASS — cluster ready to merge → after merge, run /idd-close per issue to finalize the cluster (issues: #<root> #<chained_1> ...; per-issue closing summary, no auto-close trailer)
+**Review target (unverified)**: <merge-base SHA>..<candidate head SHA>
+Before independent aggregate verification, re-read the actual PR base/head and every admitted member; stale range or incomplete coverage requires a new review. Matching commit mentions are not evidence of verification.
+
+- [ ] **Pending: exact cluster-head review; per-member results are not an aggregate PASS**.
 ```
+
+The all-admitted table comes from the run's admission map, not just the
+verified order; failed/blocked, not-run (including purged), meeting and tracker
+entries stay visible. Only a matching issue reference **within the frozen
+candidate range** is displayed as a commit mention. Failed descendants with
+matching partial commits are included in Refs for PR-mode review. This is
+not proof of issue coverage. Push the pinned candidate SHA without force,
+read the remote branch back exactly, and stop before PR creation on mismatch
+or push failure. A later change of base/head invalidates the candidate;
+a fresh canonical independent review must bind every code member and the
+actual PR range. No status or SHA in this handoff grants merge authority.
 
 PR title MUST begin with `chain:` (distinguishes from `cluster:` prefix used by pre-known cluster-PR mode in `idd-implement`/`idd-verify`/`idd-close`).
 
@@ -265,7 +284,7 @@ The chain run terminates in one of these states:
 
 | Termination | Phase reached | Next user action |
 |-------------|---------------|------------------|
-| Queue empty, all verified | 4 (final report) | Review PR → merge → `/idd-close #<root> #<chained...>` |
+| Queue empty, all node runs verified | 4 (final report) | Independently review exact PR range and all members before any separate merge/close decision |
 | Verify FAIL on a chained issue | 2 (halt) | Inspect verify findings → recovery path from abort report |
 | `gh pr create` failure | 3 (partial) | Manual `gh pr create` against cluster branch |
 | Phase 0 pre-flight failure | 0 (no mutations) | Fix prerequisite (auth / clean tree / branch name collision) |

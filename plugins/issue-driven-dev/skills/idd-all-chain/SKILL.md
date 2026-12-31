@@ -4,7 +4,7 @@ description: |
   Drive root issue + auto-emergent spawned issues through ONE cluster branch + ONE review PR.
   Recursive shell over /idd-all — sub-skill spawns (sister bug / follow-up finding / tangential / sister concern) detected via spawn manifest, chain-eligible enqueued automatically.
   Use when: root issue likely ripples (refactor with sister bugs / spec change with cross-spec impact / multi-layer feature) and you want single PR review.
-  Stops at verified — never auto-close, /idd-close per issue still required.
+  Stops with a review handoff — node verification is not final-cluster verification; never auto-merge or auto-close.
   防止的失敗：root issue 修完就收工，過程中冒出來的 sister bug / follow-up 散成孤兒 issue，沒人記得要一起 review。
 argument-hint: "[#NNN ...] [--bfs] [--review] [--accept-no-cross-model] [--cwd /path/to/clone] e.g. '#28', '#A #B #C --bfs', '#28 --review' (--review opt-in re-opens Foresay confirmation loop at terminal report)"
 allowed-tools:
@@ -67,7 +67,7 @@ Take 1 root issue, recursively solve any chain-eligible spawned issues (from sub
 
 > **`/idd-all-chain` is a thin shell over `/idd-all`.** 90% of pipeline logic stays in `/idd-all` (Phase 0-6 unchanged); chain shell only orchestrates the recursion + cluster branch + cluster PR.
 
-> **Chain stops at verified, never at closed.** The chain keeps close as a human checkpoint: it stops at all-verified state — user runs `/idd-close #ROOT #SPAWN_1 #SPAWN_2 ...` to finalize each issue. (Single-issue `/idd-all` merges and closes after a clean verify since #392; whether the chain follows is #393. Its sub-runs carry `--in-chain`, which keeps them out of `/idd-all`'s close stage.)
+> **Chain stops at a PR review handoff, never at closed.** The chain keeps close as a human checkpoint. Per-node verification does not verify the final cluster head: hand off a PR for exact aggregate review before any separate merge or close decision. (Single-issue `/idd-all` merges and closes after a clean verify since #392; whether the chain follows is #393. Its sub-runs carry `--in-chain`, which keeps them out of `/idd-all`'s close stage.)
 
 > **Chain failure mode = halt + preserve.** If any chained `/idd-all #M --in-chain` ends with verify FAIL, halt the queue, preserve all partial commits on the cluster branch, print abort report. No rebase / revert.
 
@@ -98,7 +98,7 @@ Inherits `/idd-all` config protocol (walked-up `.claude/issue-driven-dev.local.j
 
 ```
 TaskCreate(name="preflight", description="Phase 0: 解析 args (≥1 root + optional --bfs/--review)、gh auth、確認每個 root issue 都 OPEN")
-TaskCreate(name="parse_review_flag", description="Phase 0: 解析 --review flag → $REVIEW_FLAG (Phase 2 chain loop 傳到 sub-/idd-all --in-chain;Phase 4 final report wording 切換 verify-gated default vs awaiting human acceptance;per #102 Foresay doctrine)")
+TaskCreate(name="parse_review_flag", description="Phase 0: 解析 --review flag → $REVIEW_FLAG (Phase 2 chain loop 傳到 sub-/idd-all --in-chain;Phase 4 always reports pending aggregate review; per-node review flag stays independent)")
 TaskCreate(name="privacy_scrub_gate", description="每次寫到 GitHub 之前：依 rules/privacy-scrubbing.md 解析 $SCRUB_LEVEL、對全文做語意自審，一律經 gh-egress.sh --scrub-attested 送出")
 TaskCreate(name="check_diagnosis_readiness", description="Phase 0.4 (v2.55+ #47, helper extracted v2.57+ #51, multi-root v2.60+ #46): invoke scripts/check-diagnosis-readiness.sh <github-repo> <root1> [<root2> ...] → JSON {ready/not_ready}; not_ready=0 → silent pass; not_ready>0 → AskUserQuestion 3-option (run /idd-diagnose first / proceed anyway / cancel). Placed before cluster branch / manifest creation so cancel has zero side effect.")
 TaskCreate(name="existing_work_check", description="Phase 0.4.1 (#366): 對每個 root 呼叫 scripts/check-existing-work.sh，在建 cluster branch 與 manifest 之前;blocked 的 root attended 問、unattended 從 chain 中剔除並記入 Action items;全被剔除則 exit 0")
@@ -685,18 +685,22 @@ echo "════════════════════════�
 ### Phase 3: Open cluster PR
 
 ```bash
+# Freeze the candidate range rather than promote an earlier node review.
+# The final PR reviewer must still fetch its current base/head and verify
+# every code member on that exact range; these SHAs are NOT a review receipt.
+REVIEW_HEAD=$(git -C "$CWD" rev-parse --verify "refs/heads/$CLUSTER_BRANCH^{commit}") || exit 1
+REVIEW_BASE=$(git -C "$CWD" merge-base "refs/heads/$DEFAULT" "$REVIEW_HEAD") || exit 1
+REVIEW_SIZE=$(git -C "$CWD" rev-list --count "$REVIEW_BASE..$REVIEW_HEAD") || exit 1
 # #384: a chain of meetings only made no commit: there is nothing to push, and no pull request to open
-if [ "$(git -C "$CWD" rev-list --count "$DEFAULT..$CLUSTER_BRANCH")" = 0 ]; then
+if [ "$REVIEW_SIZE" = 0 ]; then
   echo "→ No cluster PR: $CLUSTER_BRANCH has no commit. Set PR_URL=none and go on to Phase 4"; exit 0
 fi
 # The privacy level of the pull request's title and body (rules/privacy-scrubbing.md), filled in before the push (#832, #414)
 SCRUB_LEVEL='<SCRUB>'
 python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" scrub="$SCRUB_LEVEL" || exit 1
-# Push cluster branch
-git -C "$CWD" push -u origin "$CLUSTER_BRANCH"
 
 # Build refs list — roots first (in sorted order), then chained spawns in CHAINED_ORDER order
-# Note: CHAINED_ORDER already contains every processed issue including roots, but we surface
+# Note: CHAINED_ORDER contains the verified node runs, including verified roots; surface
 # roots-first for the Refs line per the spec contract.
 # A meeting is left out: a merged PR that names it would read as "already merged" the next time (#384).
 declare -a REFS_PARTS=()
@@ -711,6 +715,49 @@ for issue in "${CHAINED_ORDER[@]}"; do
   done
   [ $is_root -eq 0 ] && REFS_PARTS+=("$issue")
 done
+
+# Every admitted member (including failed or purged) is in the candidate
+# handoff. ROOT_ID_MAP contains admissions, not just successfully run nodes.
+if [ -n "${ZSH_VERSION:-}" ]; then
+  STATUS_KEYS=("${(@k)ROOT_ID_MAP}")
+else
+  STATUS_KEYS=("${!ROOT_ID_MAP[@]}")
+fi
+[ "${#STATUS_KEYS[@]}" -gt 0 ] || { echo "✗ Missing cluster admission state" >&2; exit 1; }
+# A missing member in an interrupted shell cannot silently shrink the review.
+if [ -n "${ZSH_VERSION:-}" ]; then
+  PROCESSED_KEYS=("${(@k)PROCESSED}")
+else
+  PROCESSED_KEYS=("${!PROCESSED[@]}")
+fi
+for member in "${ROOT_ISSUES_SORTED[@]}" "${PROCESSED_KEYS[@]}" "${CHAINED_ORDER[@]}"; do
+  [ -n "${ROOT_ID_MAP[$member]:-}" ] || { echo "✗ Missing cluster member state: #$member" >&2; exit 1; }
+done
+for member in "${CHAINED_ORDER[@]}"; do
+  [ "${PROCESSED[$member]:-}" = verified ] || { echo "✗ Inconsistent verified member: #$member" >&2; exit 1; }
+done
+MEMBER_ROWS=""
+while IFS= read -r member; do
+  case "$member" in ''|*[!0-9]*) echo "✗ Invalid cluster member" >&2; exit 1 ;; esac
+  IROOT="${ROOT_ID_MAP[$member]}"
+  case "$IROOT" in ''|*[!0-9]*) echo "✗ Invalid cluster root" >&2; exit 1 ;; esac
+  MEMBER_PHASE="${PROCESSED[$member]:-not-run}"
+  case "$MEMBER_PHASE" in verified|failed|meeting|tracker|not-run) ;; *) echo "✗ Invalid cluster phase" >&2; exit 1 ;; esac
+  REF_RE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-ref.py" "$member") || exit 1
+  HEAD_COMMIT=$(git -C "$CWD" log "$REVIEW_BASE..$REVIEW_HEAD" -E --grep="$REF_RE" -1 --format='%H') || exit 1
+  MEMBER_ROWS+="| #$member | $IROOT | $MEMBER_PHASE | ${HEAD_COMMIT:-none} |"$'\n'
+  if [ "$MEMBER_PHASE" = failed ]; then
+    # A failed descendant may have left partial commits. Include its reference
+    # so the later PR-mode reviewer sees the affected issue, not just successes.
+    if [ -n "$HEAD_COMMIT" ]; then
+      already_ref=0
+      for r in "${REFS_PARTS[@]}"; do
+        [ "$r" = "$member" ] && { already_ref=1; break; }
+      done
+      [ "$already_ref" = 1 ] || REFS_PARTS+=("$member")
+    fi
+  fi
+done < <(printf '%s\n' "${STATUS_KEYS[@]}" | sort -n)
 REFS_LIST=$(printf "#%s " "${REFS_PARTS[@]}")
 
 # Build per-issue collapsed sections + cluster overview rows (includes root_id column for multi-root)
@@ -721,7 +768,7 @@ LOWEST_ROOT_TITLE=$(gh issue view "$LOWEST_ROOT" -R "$GITHUB_REPO" --json title 
 for issue in "${CHAINED_ORDER[@]}"; do
   ITITLE=$(gh issue view "$issue" -R "$GITHUB_REPO" --json title -q .title)
   HEAD_COMMIT=""   # 有邊界的比對（#348）：#10 不取 #107 的 commit；建不出 pattern 就留空，不用會命中一切的空 --grep
-  REF_RE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-ref.py" "$issue") && HEAD_COMMIT=$(git -C "$CWD" log -E --grep="$REF_RE" -1 --format='%h')
+  REF_RE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-ref.py" "$issue") && HEAD_COMMIT=$(git -C "$CWD" log "$REVIEW_BASE..$REVIEW_HEAD" -E --grep="$REF_RE" -1 --format='%h')
   IROOT="${ROOT_ID_MAP[$issue]}"
 
   # Determine spawn source: if issue is a root, label "root"; else read from manifest
@@ -743,21 +790,14 @@ done
 # PR title dispatch on N (D6: PR title format)
 if [ $N_ROOTS -eq 1 ]; then
   PR_TITLE="chain: $LOWEST_ROOT_TITLE"
-  SUMMARY_LINE="Cluster of ${#CHAINED_ORDER[@]} issues solved as one chain (root #${LOWEST_ROOT} + auto-emergent spawn) via \`/idd-all-chain\` (v2.55+)."
+  SUMMARY_LINE="Chain rooted at #${LOWEST_ROOT}; ${#CHAINED_ORDER[@]} node runs reported verified (root + auto-emergent spawn) via \`/idd-all-chain\` (v2.55+)."
 else
   PR_TITLE="chain (multi-root): ${N_ROOTS} issues — $LOWEST_ROOT_TITLE"
-  SUMMARY_LINE="Multi-root chain (N=${N_ROOTS} roots: ${ROOT_ISSUES_SORTED[*]}) solved as one cluster via \`/idd-all-chain\` (v2.60+, traversal=${TRAVERSAL}). Total ${#CHAINED_ORDER[@]} processed issues across all root subtrees."
+  SUMMARY_LINE="Multi-root chain (N=${N_ROOTS} roots: ${ROOT_ISSUES_SORTED[*]}) processed as one cluster via \`/idd-all-chain\` (v2.60+, traversal=${TRAVERSAL}). Total ${#CHAINED_ORDER[@]} node runs reported verified across all root subtrees."
 fi
 
-# Compose review-state checklist line with explicit if/else BEFORE heredoc
-# interpolation (v2.65.1+ fix for the broken ${VAR:-word} mutex attempt that
-# this file shipped with — that idiom returns $VAR when set, not the
-# alternative branch, so the --review path leaked the literal `--review` at
-# the end of the rendered line. Build the line in a single var, then
-# interpolate, so the heredoc only sees the final string.)
-# The frontdoor already forces --review; do not rely on FRONTDOOR or the
-# failed-root variables surviving another Bash call. Derive the failed member
-# list from the same processed map the PR already uses (bash/zsh key syntax).
+# Compose review-state checklist line. Per-node phase never confers
+# aggregate PASS; this is a handoff even in legacy invocations without --review.
 FAILED_MEMBERS=""
 if [ -n "${ZSH_VERSION:-}" ]; then
   STATUS_KEYS=("${(@k)PROCESSED}")
@@ -769,13 +809,8 @@ for member in "${STATUS_KEYS[@]}"; do
     FAILED_MEMBERS="${FAILED_MEMBERS}${FAILED_MEMBERS:+ }#$member"
   fi
 done
-if [ -n "$REVIEW_FLAG" ] || [ -n "$FAILED_MEMBERS" ]; then
-  REVIEW_CHECKLIST_LINE="- [ ] **Pending: exact cluster-head review; per-member results are not an aggregate PASS**."
-  REVIEW_COUNTS="- ${#CHAINED_ORDER[@]} members reported verified by their node runs; failed/blocked members: ${FAILED_MEMBERS:-none}. Aggregate cluster verification still pending."
-else
-  REVIEW_CHECKLIST_LINE="- [x] **Verify-gated**: per-issue verify PASS — cluster ready to merge → after merge, run /idd-close per issue to finalize the cluster (issues: $REFS_LIST; per-issue closing summary, no auto-close trailer)"
-  REVIEW_COUNTS="- [x] Diagnose, implement and per-issue verify for ${#CHAINED_ORDER[@]} issues"
-fi
+REVIEW_CHECKLIST_LINE="- [ ] **Pending: exact cluster-head review; per-member results are not an aggregate PASS**."
+REVIEW_COUNTS="- ${#CHAINED_ORDER[@]} members reported verified by their node runs; failed/blocked members: ${FAILED_MEMBERS:-none}. Aggregate cluster verification still pending."
 PR_BODY=$(cat <<EOF
 Refs $REFS_LIST
 
@@ -792,7 +827,16 @@ $OVERVIEW_ROWS
 ## Per-issue details
 $DETAILS_BLOCKS
 
+## All admitted members (node status, not aggregate)
+
+| Issue | Root | Node phase | Latest matching commit in candidate range |
+|---|---|---|---|
+$MEMBER_ROWS
+
 ## Review status
+
+**Review target (unverified)**: $REVIEW_BASE..$REVIEW_HEAD
+Before independent aggregate verification, re-read the actual PR base/head and every admitted member; stale range or incomplete coverage requires a new review. Matching commit mentions are not evidence of verification.
 
 $REVIEW_COUNTS
 $REVIEW_CHECKLIST_LINE
@@ -802,6 +846,19 @@ $REVIEW_CHECKLIST_LINE
 🤖 Generated by /idd-all-chain. **Do NOT add GitHub close trailers** (Closes/Fixes/Resolves) — IDD discipline requires manual /idd-close per issue after merge to enforce checklist gate + per-issue closing summary.
 EOF
 )
+
+# Publish exactly the candidate commit (not a moving branch name). No force
+# or replay on failure; keep partial local work for reconciliation.
+git -C "$CWD" push -u origin "${REVIEW_HEAD}:refs/heads/$CLUSTER_BRANCH" || exit 1
+PUBLISHED_HEAD=$(git -C "$CWD" ls-remote --exit-code --refs origin "refs/heads/$CLUSTER_BRANCH") || exit 1
+[ "$PUBLISHED_HEAD" = "$(printf '%s\trefs/heads/%s' "$REVIEW_HEAD" "$CLUSTER_BRANCH")" ] || {
+  echo "✗ Published cluster head changed; reconcile before PR creation" >&2; exit 1
+}
+# A raw SHA refspec cannot set upstream itself. Restore the intended tracking
+# branch in the isolated clone when it exists; upstream is not a review gate.
+if git -C "$CWD" show-ref --verify --quiet "refs/remotes/origin/$CLUSTER_BRANCH"; then
+  git -C "$CWD" branch --set-upstream-to="origin/$CLUSTER_BRANCH" "$CLUSTER_BRANCH" || exit 1
+fi
 
 # （#832）PR 的標題與正文也經 gh-egress.sh 送出，隱私等級是這個區塊開頭填的 $SCRUB_LEVEL。
 # 結束碼 10 以上是 wrapper 拒絕了標題或正文（原因在它印的那幾行，改掉再送）；10 以下是 gh 失敗。
@@ -949,23 +1006,14 @@ if [ ${#MEETINGS[@]} -gt 0 ]; then   # the same next step /idd-all gives for a m
   for m in "${MEETINGS[@]}"; do echo "  ◆ #$m — an attended /idd-plan #$m for a Meeting Plan, or /idd-close #$m"; done
 fi
 
-# Verify-gated terminal disposition (v2.65.0+ #102) — dispatch on $REVIEW_FLAG
-# Build "Next" steps before the heredoc to avoid the ${VAR:-word} mutex pitfall
-# that PR #109 verify (F1) caught and that #108 doctrine now governs.
-if [ "${PR_URL:-none}" = none ]; then   # #384: no commit, so Phase 3 opened none
-  VERIFY_LINE="Verify:         nothing was verified — the cluster branch has no commit"
-  NEXT_STEPS="Next: nothing to merge; see the meetings and the failed roots above. The empty branch can go: git -C $CWD branch -D $CLUSTER_BRANCH"
-elif [ -n "$REVIEW_FLAG" ] || [ "${#FAIL_ROOTS[@]}" -gt 0 ]; then
-  VERIFY_LINE="Verify:         pending exact cluster-head review — see failed members above"
-  NEXT_STEPS="Next: review PR $PR_URL and the per-member evidence; do not merge or close from this run."
+# Verify-gated terminal disposition: the node phases do not prove the
+# final aggregate. --review changes node interaction, not this boundary.
+if [ "${PR_URL:-none}" = none ]; then
+  VERIFY_LINE="Verify:         no aggregate review — no cluster PR opened"
+  NEXT_STEPS="Next: inspect the meetings, failures and branch state before any separate action."
 else
-  VERIFY_LINE="Verify:         verify-gated PASS across cluster — cluster ready to merge"
-  NEXT_STEPS=$(cat <<NEXT
-Next:
-  1. Merge $PR_URL (squash recommended — single review surface)
-  2. /idd-close $REFS_LIST (per-issue closing summary required, no shortcut)
-NEXT
-)
+  VERIFY_LINE="Verify:         pending exact cluster-head review — see all admitted members in the PR"
+  NEXT_STEPS="Next: review PR $PR_URL against its current exact head and base; do not merge or close from this run."
 fi
 
 cat <<EOF
