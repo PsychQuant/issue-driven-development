@@ -16,4 +16,5 @@ git_fixture_init "$FIXTURE/execution/origin.git" --bare -b main
 git_fixture_init "$FIXTURE/execution/main" -b main
 export IDD_ONLINE_EXECUTION_GIT="$FIXTURE/execution"
 python3 -I "$HERE/test_execution.py"; assert_exit "fixed-local execution admission Python tests" 0 "$?"
+python3 -I "$HERE/test_draft_readback.py"; assert_exit "native fixed-local draft readback Python tests" 0 "$?"
 print_summary "online-runtime"

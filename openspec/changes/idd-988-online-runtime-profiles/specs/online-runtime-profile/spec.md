@@ -242,3 +242,24 @@ alone is not that integration.
 - **THEN** a restart or other contender cannot start again or reserve another POST
 - **AND** exact authoritative readback of the pinned open draft returns the original ID and head for handoff, not a review verdict
 - **AND** ambiguous, absent, stale or substituted receipt stays blocked.
+
+### Requirement: Fixed-local native draft readback
+
+A fixed-local GitHub.com coordinator SHALL reconcile from fresh authenticated
+REST observations, not caller-supplied PR status. It SHALL bind the frozen
+candidate and journal identity before reads, require the authorized writer,
+same numeric repository, exact head/base refs and commit SHAs, exact open
+member identities and exactly one linked open draft from all-state head and
+individual reads. Canonical Refs declarations SHALL match admitted members.
+It SHALL re-read refs/member and host identity and re-open the pinned journal
+before reconciliation. Unknown, closed, conflicting or moved observations
+SHALL remain held. No POST, dispatch, ownership transfer, verification,
+merge or close is authorized. Observations are not an atomic remote snapshot
+or proof of original payload approval or old-owner quiescence.
+
+#### Scenario: outcome unknown after draft publication
+
+- **GIVEN** a frozen publication candidate and the authorized actor's matching remote draft
+- **WHEN** a new invocation reads and reconciles that exact draft
+- **THEN** it returns the original PR identity and no second execution or publication reservation
+- **AND** a mismatched member, remote ref, or duplicate even closed draft blocks.

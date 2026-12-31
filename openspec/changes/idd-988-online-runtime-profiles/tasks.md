@@ -9,6 +9,7 @@
 - [x] Native fixed-writer dispatcher connects actual canonical egress to durable reservation, preserves a verified positive creation receipt and requires fresh exact readback before resume (fake REST fixtures).
 - [x] Native canonical egress accepts explicit draft creation; validates receipt and does not blindly retry unknown outcomes (offline fixture).
 - [x] Fixed-local root/child execution and one-shot draft reservation with pinned journal, candidate and receipt; offline two-selector race, isolated local Git branch/main WIP, and lost-report/mismatch fixtures. No Workboard lease replacement.
+- [x] Native fixed-local draft readback from exact pinned GitHub.com repository, writer, head/base refs, members and canonical PR declarations into the existing execution journal (fake REST); unknown remains held, no POST.
 - [x] Document the portable entry and canonical gate/transport boundaries, leaving native default unchanged.
 
 ## 2. Host integrations (remaining)

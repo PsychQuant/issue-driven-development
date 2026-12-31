@@ -388,6 +388,24 @@ A receipt is not quiescence, a verified result, or permission to redispatch
 or write to the same branch. No timeout-based takeover, auto release,
 generation-fencing or cross-host guarantee is implemented.
 
+For the GitHub.com fixed-local host, `scripts/online-draft-readback.py`
+connects this reconciliation step to actual read-only REST. Invoke it only
+after the canonical gated publication attempt, using `--authority fixed-local`,
+`--repo`, `--repo-id`, `--writer-id`, `--journal-dir` and `--journal-id`
+from trusted host configuration. Supply the frozen candidate on stdin
+(the same fields as prepare, without owner_token or any observed status).
+It checks the persisted candidate before any network read; then reads the
+pinned writer and repository, exact head and base refs, member issue IDs
+and states, an all-state head-filtered PR list, and the individual PR.
+The only accepted PR is an open draft from the pinned writer with exact
+same-repository head/base refs and SHAs and canonical Refs declarations
+for the admitted members. A second remote-ref/member/identity read and
+a fresh pinned journal transaction precede reconciliation. Any missing,
+closed, duplicate, changed, unknown or untrusted observation stops; no
+repeat POST or claim is emitted. This is a bounded readback, not an atomic
+GitHub snapshot, a payload-approval proof or old-owner quiescence. Host
+publication and exact payload binding remain separate required gates.
+
 Offline fixtures exercise two selectors racing at the reservation boundary
 with separate candidate clones, a real local bare Git branch and untouched
 human main/WIP, reciprocal root/child contention, and a crash simulation after
