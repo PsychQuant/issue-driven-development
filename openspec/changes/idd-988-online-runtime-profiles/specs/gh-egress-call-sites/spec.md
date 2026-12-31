@@ -65,3 +65,34 @@ Limits — the complete list: (1) `close-stage.py` still calls `gh pr create` an
 | `skills/idd-all-chain/SKILL.md` | `PR_URL=$(gh pr create -R "$GITHUB_REPO"` | `gh-egress.sh" pr-create …`, and the block stops when it fails |
 | `skills/idd-all/SKILL.md` Phase 5 | `gh api "repos/$GITHUB_REPO/pulls" -X POST …` and `gh api "repos/$GITHUB_REPO/pulls/…" -X PATCH …` | `gh-egress.sh" pr-create …` and `gh-egress.sh" pr-edit …`; `SCRUB_LEVEL` resolved in the block; the message says `10 or more` for a refusal |
 | `skills/idd-all/SKILL.md` Phase 5, rest run | — | `gh-egress.sh" check --title … --body-file …` before `close-stage.py push` |
+
+
+## ADDED Requirements
+
+### Requirement: Opt-in exact positive issue creation receipt
+
+The internal `create --intake-receipt REPO_ID:WRITER_ID:REQUEST_ID:PAYLOAD_SHA256`
+transport SHALL retain every existing canonical egress gate. It SHALL
+require explicit GitHub.com repository, pinned authenticated numeric
+repository and writer, exact digest of UTF-8 title + NUL + body, and exactly
+one standalone request marker. Metadata flags are not supported in this
+mode. The one issue POST SHALL send only the approved title and body.
+The full response SHALL match title/body byte-for-byte, open issue (not PR),
+numeric issue ID and number, actor, repository URL and issue URL. The same
+numeric repository and writer SHALL be re-checked before returning a
+compact positive receipt (no issue prose). Missing/mismatched response or
+transport failure SHALL require authoritative readback with no repeat POST.
+Legacy issue create retains the existing URL-only output. The opt-in
+transport does not grant approval or a reservation; only a canonically
+approved fixed writer with a winning durable claim may invoke it.
+
+#### Scenario: changed payload or writer
+
+- **WHEN** the declared approved digest, numeric writer/repository or actual request marker fails to match
+- **THEN** zero POSTs occur, no success receipt is emitted
+
+#### Scenario: positive response or unknown outcome
+
+- **WHEN** the single canonical gated POST returns matching creation identity and exact payload
+- **THEN** the receipt contains the stable numeric IDs, issue number and approved digest without issue prose
+- **AND** an uncertain response never yields a receipt or automatic POST replay

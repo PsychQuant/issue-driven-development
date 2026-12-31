@@ -171,3 +171,36 @@ SHALL NOT grant permission to repeat a journal-reserved dispatch.
 - **WHEN** a later readback changes one of those identities despite matching the visible repository, issue number or marker, or strips native identity
 - **THEN** the journal SHALL refuse to bind, resume or reserve another dispatch
 - **AND** a number-only or older journal SHALL NOT be upgraded or recreated from a later mutable readback alone
+
+
+### Requirement: Native fixed-writer create and positive receipt
+
+A native user-authenticated GitHub.com fixed writer SHALL require actual
+host-approved request bytes, a canonical privacy/hold/issue-preparation
+gate, pinned repository/user identity, persisted request ID and private
+journal identity. It SHALL obtain lookup itself; only the single existing
+durable reservation winner may invoke canonical egress, once. It SHALL
+record a validated original creation receipt on the existing reservation
+before subsequent live lookup; this SHALL NOT mark it unique or verified.
+A stale, edited, absent, ambiguous or identity-mismatched readback SHALL
+block continuation and SHALL NOT create another issue. A matching open
+all-state and individual readback MAY resume the issue without another
+POST. An unknown or refused egress attempt SHALL not be retried on absence.
+This primitive SHALL NOT assert the person's approval, manufacture a privacy
+attestation, bypass a hold, or authenticate a host.
+
+#### Scenario: actual fixed writer contenders
+
+- **GIVEN** the same durable request, approved payload, pinned identity and two concurrent callers
+- **WHEN** each invokes the native writer and the canonical egress fixture accepts one POST
+- **THEN** at most one POST occurs and the exact open issue is resumed only after fresh authoritative readback
+
+#### Scenario: positive creation response before edited readback
+
+- **WHEN** the canonical egress receives a matching positive response, but the live body changes before readback
+- **THEN** the original digest and numeric identity are durably recorded, resume blocks, and no second POST is sent
+
+#### Scenario: lost response and repeated absence
+
+- **WHEN** canonical egress has an uncertain response and subsequent lookups return none
+- **THEN** all restarts remain pending without replay; exact unique open readback may later resume

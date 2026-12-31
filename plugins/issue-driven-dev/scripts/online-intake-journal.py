@@ -114,7 +114,7 @@ def initialize(path, fd):
     return blocked(None, "initialized", journal_id=identity), 0
 
 
-def claim(path, fd, journal_id, packet):
+def claim(path, fd, journal_id, packet, *, positive_receipt=False, require_existing=False):
     # The pure contract validates exact approval plus trusted lookup observations.
     # No unapproved, ambiguous, closed or mismatched request creates a reservation.
     contract.digest(journal_id)
@@ -132,6 +132,8 @@ def claim(path, fd, journal_id, packet):
     found = decision["issue"]
     observed = packet["lookup"].get("native_identity")
     identities = (observed["repo_id"], observed["writer_id"], observed["issue_id"]) if observed is not None else (None, None, None)
+    if positive_receipt and (observed is None or found is None):
+        return blocked("invalid_positive_receipt"), 3
     db = connection(path, fd)
     try:
         # A single transaction is the local multi-process claim boundary. It
@@ -141,6 +143,10 @@ def claim(path, fd, journal_id, packet):
         if db.execute("PRAGMA user_version").fetchone()[0] != DB_SCHEMA or ident != (journal_id,):
             return blocked("journal_identity"), 3
         row = db.execute("SELECT repo, payload, state, issue, repo_id, writer_id, issue_id FROM requests WHERE request_id=?", (req,)).fetchone()
+        if (positive_receipt or require_existing) and row is None:
+            # Reconciliation must have a reservation. Never invent a
+            # dispatch history or reserve again after entering egress.
+            return blocked("missing_reservation"), 3
         if row is not None:
             if row[:2] != (repo, payload):
                 return blocked("request_identity"), 3
@@ -169,7 +175,7 @@ def claim(path, fd, journal_id, packet):
             # immutable creation receipt, not treat this journal as approval.
             if found != row[3]:
                 return blocked("bound_readback"), 3
-            return blocked(None, "resume-existing", found), 0
+            return blocked(None, "receipt-recorded" if positive_receipt else "resume-existing", found), 0
         if found is not None:
             if row is None:
                 db.execute("INSERT INTO requests VALUES (?, ?, ?, 'bound', ?, ?, ?, ?)",
@@ -177,7 +183,7 @@ def claim(path, fd, journal_id, packet):
             else:
                 db.execute("UPDATE requests SET state='bound', issue=?, issue_id=? WHERE request_id=?",
                            (found, identities[2], req))
-            outcome = blocked(None, "resume-existing", found)
+            outcome = blocked(None, "receipt-recorded" if positive_receipt else "resume-existing", found)
         elif row is not None:
             # It is unknowable whether a previous gate/POST ran or the server
             # accepted it. Even an empty, fresh lookup cannot authorize replay.
@@ -197,9 +203,41 @@ def claim(path, fd, journal_id, packet):
         db.close()
 
 
+def record_positive(path, fd, journal_id, packet):
+    """Persist the original actual egress response before a fresh readback.
+
+    Caller must obtain this packet directly from the fixed canonical create
+    transport, not from a user note, marker, or reconstructed mutable issue.
+    This records identity only: it does not certify uniqueness or grant resume.
+    """
+    contract.object_fields(packet, ("schema_version", "repo", "request_id", "payload_sha256",
+                                    "approval", "receipt"))
+    receipt = packet["receipt"]
+    contract.object_fields(receipt, ("schema_version", "status", "repo", "request_id",
+                                     "payload_sha256", "issue", "issue_state", "native_identity", "url"))
+    contract.version(receipt["schema_version"])
+    repo = contract.repo_name(packet["repo"])
+    number = contract.positive_int(receipt["issue"])
+    if (receipt["status"] != "created" or receipt["issue_state"] != "open"
+            or receipt["repo"] != repo or receipt["request_id"] != packet["request_id"]
+            or receipt["payload_sha256"] != packet["payload_sha256"]
+            or not isinstance(receipt["url"], str)
+            or receipt["url"].lower() != f"https://github.com/{repo}/issues/{number}".lower()):
+        return blocked("invalid_positive_receipt"), 3
+    # Reuse the exact-payload/native identity validator; this internal form
+    # does not assert that a scan of all issues has returned a unique match.
+    observation = {k: receipt[k] for k in ("repo", "request_id", "payload_sha256", "issue",
+                                           "issue_state", "native_identity")}
+    observation["status"] = "unique"
+    ledger_packet = {k: packet[k] for k in ("schema_version", "repo", "request_id",
+                                             "payload_sha256", "approval")}
+    ledger_packet["lookup"] = observation
+    return claim(path, fd, journal_id, ledger_packet, positive_receipt=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("init", "claim"))
+    parser.add_argument("command", choices=("init", "claim", "record-positive"))
     parser.add_argument("--journal-dir", required=True)
     parser.add_argument("--journal-id")
     args = parser.parse_args()
@@ -215,7 +253,7 @@ def main():
             if len(raw) > contract.MAX_INPUT:
                 raise ValueError("input exceeds limit")
             packet = json.loads(raw.decode("utf-8"), object_pairs_hook=contract.unique_object)
-            result, rc = claim(path, fd, args.journal_id, packet)
+            result, rc = (record_positive if args.command == "record-positive" else claim)(path, fd, args.journal_id, packet)
     except (OSError, ValueError, UnicodeError, RecursionError, OverflowError, sqlite3.Error):
         # Do not leak paths, SQL content, context or any user-provided text.
         result, rc = blocked("journal_unavailable_or_invalid"), 3

@@ -70,7 +70,7 @@ pull request with a raw `gh api -X POST`.
 
 `gh-egress.sh` accepts a closed list of flags and refuses any other with exit 14, instead of dropping it:
 
-- `create`: `--repo --title --body --body-file --label --assignee --milestone`
+- `create`: `--repo --title --body --body-file --label --assignee --milestone --intake-receipt` (the last is internal to the authorized fixed GitHub.com writer; only title/body, pinned IDs and exact digest, positive JSON receipt rather than URL; see [online runtime profiles](online-runtime-profiles.md))
 - `comment`: the issue (number or URL), `--repo --body --body-file`
 - `edit`: the issue, `--repo --title --body --body-file --add-label --remove-label --add-assignee --remove-assignee --milestone --remove-milestone --allow-heading-loss` (the last one is the transport's own: it skips the #345 read of the body the edit replaces, and never reaches gh)
 - `edit-comment`: the comment number, `--repo --body-file --allow-heading-loss` (the last one as for `edit`, for the comment it replaces; #858)

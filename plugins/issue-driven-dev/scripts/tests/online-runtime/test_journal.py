@@ -35,7 +35,7 @@ class Journal(unittest.TestCase):
 
     def call(self, command, data=None, *, directory=None, journal_id=None):
         argv = [sys.executable, "-I", str(SCRIPT), command, "--journal-dir", str(directory or self.directory)]
-        if command == "claim":
+        if command in ("claim", "record-positive"):
             argv += ["--journal-id", journal_id or self.journal_id]
         p = subprocess.run(argv, input="" if data is None else json.dumps(data), text=True,
                            capture_output=True, timeout=20)
@@ -141,6 +141,50 @@ class Journal(unittest.TestCase):
             self.assertFalse(self.claim(wrong, 3, "blocked")["dispatch_reserved"])
         self.assertTrue(self.claim(packet(), status="reserved-once")["dispatch_reserved"])
         self.assertFalse(self.claim(self.native(issue=42, issue_id=1042), 3, "blocked")["dispatch_reserved"])
+
+    def positive(self, number=42, issue_id=1042, writer_id=19):
+        data = self.native()
+        del data["lookup"]
+        data["receipt"] = {"schema_version": 1, "status": "created", "repo": "owner/repo",
+                           "request_id": REQ, "payload_sha256": PAYLOAD,
+                           "issue": number, "issue_state": "open",
+                           "native_identity": {"repo_id": 55, "writer_id": writer_id, "issue_id": issue_id},
+                           "url": f"https://github.com/owner/repo/issues/{number}"}
+        return data
+
+    def test_positive_receipt_requires_reservation_and_does_not_resume(self):
+        code, out = self.call("record-positive", self.positive())
+        self.assertEqual(code, 3)
+        self.assertFalse(out["dispatch_reserved"])
+        self.assertTrue(self.claim(self.native(), status="reserved-once")["dispatch_reserved"])
+        code, out = self.call("record-positive", self.positive(writer_id=20))
+        self.assertEqual(code, 3)
+        code, out = self.call("record-positive", self.positive())
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out["status"], "receipt-recorded")
+        self.assertFalse(out["dispatch_reserved"])
+        self.assertFalse(out["verified"])
+        self.assertEqual(out["issue"], 42)
+        self.assertFalse(self.claim(self.native(), 3)["dispatch_reserved"])
+        self.assertFalse(self.claim(self.native(issue=43, issue_id=1043), 3)["dispatch_reserved"])
+        self.assertEqual(self.call("record-positive", self.positive(42, 1043))[0], 3)
+        self.assertEqual(self.call("record-positive", self.positive())[1]["status"], "receipt-recorded")
+        self.assertEqual(self.claim(self.native(issue=42, issue_id=1042), status="resume-existing")["issue"], 42)
+
+    def test_positive_receipt_preserves_original_digest_if_body_changed(self):
+        self.claim(self.native(), status="reserved-once")
+        data = self.positive()
+        for key, value in (("url", "https://evil.example/owner/repo/issues/42"),
+                           ("status", "unique"), ("payload_sha256", "c"*64)):
+            changed = dict(data, receipt=dict(data["receipt"], **{key: value}))
+            self.assertEqual(self.call("record-positive", changed)[0], 3)
+        self.assertEqual(self.call("record-positive", data)[0], 0)
+        modified = self.native(issue=42, issue_id=1042)
+        modified["lookup"]["payload_sha256"] = "c"*64
+        self.assertEqual(self.claim(modified, 3)["blockers"], ["existing_issue_payload"])
+        with sqlite3.connect(self.directory / "intake.sqlite3") as db:
+            self.assertEqual(db.execute("SELECT payload, issue, issue_id FROM requests").fetchone(), (PAYLOAD, 42, 1042))
+        self.assertFalse(self.claim(self.native(), 3)["dispatch_reserved"])
 
     def test_old_schema_cannot_treat_missing_native_receipt_as_authority(self):
         self.assertTrue(self.claim(packet(), status="reserved-once")["dispatch_reserved"])

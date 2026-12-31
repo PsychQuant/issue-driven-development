@@ -9,6 +9,7 @@ It turns the `gh issue create|comment|edit` arguments the wrapper forwards, and 
 sessions block; REST works everywhere, so this is the transport in every environment (one path, no environment branch).
 
   create        gh api repos/R/issues -X POST --input - --jq .html_url               stdin {"title",…}
+                with --intake-receipt: fixed GitHub.com writer/repo, exact payload, one full JSON POST response
   comment       gh api repos/R/issues/N/comments -X POST --input - --jq .html_url    stdin {"body"}
   edit-comment  gh api repos/R/issues/comments/ID -X PATCH --input - --jq .html_url  stdin {"body"}
   edit          the label / assignee add & remove calls (--silent), then
@@ -35,9 +36,10 @@ counted (#858).
 
 A login GitHub does not assign is named in a warning on stderr; the exit code stays 0, because the issue was written.
 
-Stdout on success: one URL line (issue URL for create / edit, comment URL for comment / edit-comment); on failure
-stdout stays empty (gh's JSON error body goes to stderr with gh's message and an optional `hint:`). An answer without a
-URL is a failure.
+Stdout on success: one URL line (issue URL for ordinary create / edit, comment URL for comment / edit-comment);
+opt-in intake receipt emits compact original creation evidence instead, with no raw POST response. On failure
+stdout stays empty (ordinary gh's JSON error body goes to stderr with gh's message and an optional `hint:`;
+intake uses only a generic diagnostic). An answer without the required URL or receipt is a failure.
 Exit: 14 for anything this translator refuses (unsupported flag, missing title or issue, extra
 positional, unknown milestone or label, a list that is not CSV, no repository, both --body and --body-file); 12 when a
 body / title / body file is not UTF-8; 18 when an edit would drop a heading of the body (#345); otherwise the exit code
@@ -47,6 +49,7 @@ Matches `gh issue` where REST differs: labels must already exist (REST would sil
 lists are CSV; milestones match open milestones by title, ignoring case; `edit --milestone ""` removes the
 milestone; removing a label the issue does not carry is a no-op.
 """
+import hashlib
 import json
 import os
 import re
@@ -61,7 +64,8 @@ import heading_keep  # noqa: E402  (#345: the headings an edit would drop)
 VALUE_FLAGS = {
     "create": {"--repo": "repo", "-R": "repo", "--title": "title", "-t": "title", "--body": "body", "-b": "body",
                "--body-file": "body_file", "-F": "body_file", "--label": "label", "-l": "label",
-               "--assignee": "assignee", "-a": "assignee", "--milestone": "milestone", "-m": "milestone"},
+               "--assignee": "assignee", "-a": "assignee", "--milestone": "milestone", "-m": "milestone",
+               "--intake-receipt": "intake_receipt"},
     "comment": {"--repo": "repo", "-R": "repo", "--body": "body", "-b": "body", "--body-file": "body_file",
                 "-F": "body_file"},
     "edit": {"--repo": "repo", "-R": "repo", "--title": "title", "-t": "title", "--body": "body", "-b": "body",
@@ -112,6 +116,8 @@ def parse(verb, args):
         if key in LIST_KEYS:
             opts.setdefault(key, []).extend(csv_fields(value, flag))
         else:
+            if key == "intake_receipt" and key in opts:
+                raise Refuse("pass --intake-receipt once")
             opts[key] = value
 
     while i < len(args):
@@ -316,15 +322,108 @@ def issue_target(pos, opts, verb):
     return Target((host, repo), n)
 
 
+def create_intake_receipt(opts, body):
+    """Native fixed-user, exact-payload receipt from the actual gated POST.
+
+    The caller must already have canonical approval and the winning durable
+    reservation. This transport is not the approval, journal or a retry API.
+    It never infers authorization from a digest or from a successful read.
+    """
+    if set(opts) - {"repo", "title", "body", "body_file", "intake_receipt"}:
+        raise Refuse("intake receipt supports only title and body, not metadata changes")
+    spec = opts.get("repo", "")
+    if not re.fullmatch(r"(?:github\.com/)?[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", spec):
+        raise Refuse("intake receipt requires an explicit GitHub.com repository")
+    try:
+        host, repo = gh_rest.split_repo(spec)
+    except gh_rest.UsageError:
+        raise Refuse("invalid intake repository")
+    if host not in (None, "github.com"):
+        raise Refuse("intake receipt requires GitHub.com")
+    to = Target("github.com/" + repo)
+    pin = re.fullmatch(r"([1-9][0-9]{0,18}):([1-9][0-9]{0,18}):([0-9a-f]{64}):([0-9a-f]{64})",
+                       opts["intake_receipt"])
+    if not pin:
+        raise Refuse("invalid intake receipt binding")
+    repo_id, actor_id = map(int, pin.groups()[:2])
+    req, digest = pin.groups()[2:]
+
+    def positive_id(value):
+        return type(value) is int and 0 < value <= 2**63 - 1
+
+    title = opts["title"]
+    marker = f"<!-- idd:online-intake={req} -->"
+    actual = hashlib.sha256(title.encode("utf-8") + b"\0" + body.encode("utf-8")).hexdigest()
+    if (not positive_id(repo_id) or not positive_id(actor_id) or digest != actual
+            or "\0" in title or "\0" in body
+            or body.count(marker) != 1 or marker not in body.splitlines()):
+        raise Refuse("intake identity or exact approved title/body does not match")
+    web = f"https://github.com/{repo}"
+    api = f"https://api.github.com/repos/{repo}"
+
+    def identity_matches():
+        actor = gh_rest.api("user", "github.com")
+        details = gh_rest.api(f"repos/{repo}", "github.com")
+        return (isinstance(actor, dict) and isinstance(details, dict)
+                and positive_id(actor.get("id")) and actor["id"] == actor_id
+                and positive_id(details.get("id")) and details["id"] == repo_id
+                and isinstance(details.get("full_name"), str) and details["full_name"].lower() == repo.lower()
+                and isinstance(details.get("html_url"), str) and details["html_url"].lower() == web.lower())
+
+    try:
+        if not identity_matches():
+            raise Refuse("intake writer or repository identity changed; no POST sent")
+    except (gh_rest.GhError, ValueError, TypeError):
+        raise Refuse("intake writer or repository identity unavailable; no POST sent")
+
+    def unique_object(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("duplicate receipt key")
+            result[key] = value
+        return result
+
+    # The full positive response is the creation evidence. Never scrape a
+    # URL, replace the original payload with the current mutable body, or
+    # issue a second POST after an uncertain response.
+    try:
+        r = to.call("/issues", ["-X", "POST", "--input", "-"], {"title": title, "body": body})
+        if r.returncode == 0:
+            receipt = json.loads(r.stdout or "", object_pairs_hook=unique_object)
+            number, issue_id, user = receipt["number"], receipt["id"], receipt["user"]
+            url = receipt["html_url"]
+            if (positive_id(number) and positive_id(issue_id)
+                    and isinstance(user, dict) and positive_id(user.get("id")) and user["id"] == actor_id
+                    and "pull_request" not in receipt and receipt["state"] == "open"
+                    and receipt["title"] == title and receipt["body"] == body
+                    and isinstance(url, str) and url.lower() == f"{web}/issues/{number}".lower()
+                    and isinstance(receipt["repository_url"], str) and receipt["repository_url"].lower() == api.lower()
+                    and identity_matches()):
+                print(json.dumps({"schema_version": 1, "status": "created", "repo": repo,
+                                  "request_id": req, "payload_sha256": digest, "issue": number,
+                                  "issue_state": "open", "native_identity": {"repo_id": repo_id,
+                                  "writer_id": actor_id, "issue_id": issue_id}, "url": url}, sort_keys=True))
+                return 0
+    except (ValueError, TypeError, KeyError, AttributeError, OSError, RecursionError, gh_rest.GhError):
+        pass
+    # No raw response or diagnostic, which could repeat the issue text or
+    # credentials. The winning journal remains outcome-unknown.
+    print("✗ gh-egress: intake POST outcome not confirmed; readback required. No replay.", file=sys.stderr)
+    return 1
+
+
 def create(opts, pos):
     if pos:
         raise Refuse(f"`create` takes no positional arguments; got: {' '.join(pos)}")
     if not opts.get("title"):
         raise Refuse("`create` needs --title (the REST API requires a title)")
-    to = Target(opts.get("repo"))
+    to = None if "intake_receipt" in opts else Target(opts.get("repo"))
     body = body_of(opts)
     if body is None:   # non-interactive `gh issue create` refuses a missing body; it catches a body lost upstream
         raise Refuse("`create` needs --body or --body-file (gh issue create refuses without one when not interactive)")
+    if "intake_receipt" in opts:
+        return create_intake_receipt(opts, body)
     to.settle()
     payload = {"title": opts["title"], "body": body}
     if opts.get("label"):

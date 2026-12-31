@@ -204,9 +204,9 @@ or removal of all durable identity/state is outside the guarantee.
 All decisions set `create_authorized: false`. After canonical gated
 `idd-issue`, persist and re-read the exact issue receipt before diagnosis,
 then continue without requesting a separate "solve this issue" instruction.
-The actual host transport, trusted lookup/readback and canonical gate
-integration are still required; offline reservation fixtures do not
-certify live dispatch.
+The native fixed-writer adapter below connects these steps through the
+canonical egress entry point in offline fixtures. Live host authority,
+canonical issue preparation and full runtime verification remain required.
 
 ### Native GitHub.com readback adapter
 
@@ -251,7 +251,67 @@ until positive readback. A body edited after creation does not recreate an
 immutable original digest; stop until a separately trusted creation receipt
 can be reconciled. This is intentionally restricted to an authenticated
 GitHub.com user, not an App installation, Enterprise server or Dot connector.
-The real create gate/dispatch wiring and complete host intake remain pending.
+### Native fixed-writer egress and immutable creation receipt
+
+After canonical `idd-issue` preparation, actual request approval and the
+host's privacy/hold checks, a user-authenticated GitHub.com worker with the
+previously initialized, pinned journal may invoke:
+
+```bash
+python3 -I scripts/online-intake-native.py --repo owner/repo \
+  --repo-id <approved-numeric-repository-id> --writer-id <approved-numeric-user-id> \
+  --journal-dir /absolute/private/intake --journal-id <persisted-id> \
+  --scrub-attested <actual-privacy-tier> < approved-request.json
+```
+
+Use the exact approval-bound intake packet without `lookup`, adding the exact
+UTF-8 `title` and `body` fields (including the standalone request marker and
+final newline, if present). The adapter obtains lookup itself from the native
+read-only entry point. It validates the approval observation and original
+digest before lookup, and only the durable transaction winner invokes the
+fixed `gh-egress.sh create` entry point. It never constructs the person's
+approval or semantic review attestation. A real authorized host must supply
+both; the command is not a permission mechanism. A genuine attended
+`--shown` digest can be supplied to the canonical gate; the adapter never
+computes one to simulate consent. This initial writer supports only title
+and body, not label, milestone, mention or email-attestation workflows;
+requests requiring those additional semantics must use the appropriate
+canonical host gate or stop.
+
+The internal transport flag
+`--intake-receipt REPO_ID:WRITER_ID:REQUEST_ID:PAYLOAD_SHA256`
+does not replace the durable claim or other existing egress safeguards.
+It pins GitHub.com and checks the exact authenticated numeric writer and
+repository IDs before and after one POST. It rejects a wrong/changed target,
+marker, digest or metadata. A valid full creation response yields a
+`status: created` receipt with numeric issue ID, number, URL, exact original
+payload digest and pinned repo/writer identity, not the body itself. The
+legacy `create` URL-only response without this flag is unchanged. A missing,
+ambiguous, malformed or mismatched response emits no success receipt and
+never triggers a second POST. The watchdog owns its child process group;
+expiry leaves the outcome unknown, not conclusively rejected.
+
+The native adapter immediately records the verified positive receipt via
+the journal's `record-positive` operation. That operation requires the
+existing matching reservation and persists the original digest and numeric
+issue identity without claiming that the subsequent all-state lookup is
+unique. Its output is `receipt-recorded`, not permission to resume. The
+adapter must perform a fresh exact open all-state/individual readback
+matching the stored identity and digest before returning `resume-existing`.
+A later body edit, absent/duplicate issue, or wrong identity still blocks;
+the original receipt remains recorded and no replay is allowed. An unknown
+POST response can only be resolved via trusted fresh readback, and repeated
+absence never reauthorizes an attempt. There is no automatic retry/reset,
+cross-host guarantee, or authority to advance after a refusal. The preview
+journal database schema 2 is unchanged. Direct calls to the journal or
+transport are coordination/evidence primitives and must not be treated as
+an authorization or used to bypass the fixed writer.
+
+The native adapter is covered through the actual entry point and canonical
+egress with fake GitHub REST responses, not by live authenticated
+GitHub writes. Actual host confirmation adapters, end-to-end issue
+preparation, native chain, PR publication and independent exact-head review
+remain pending. It is not a GitHub App, Enterprise or Dot connector adapter.
 
 ## Workflow boundary
 
