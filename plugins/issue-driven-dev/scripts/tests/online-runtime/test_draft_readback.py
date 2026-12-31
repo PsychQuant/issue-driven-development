@@ -1,6 +1,8 @@
 """Actual read-only REST adapter binds a frozen execution candidate."""
 from copy import deepcopy
 import json
+import hashlib
+import importlib.util
 import os
 from pathlib import Path
 import subprocess
@@ -58,11 +60,19 @@ print(json.dumps(v))
             "scope":"chain","workflow_revision":REV,"members":[42,43],
             "member_ids":{"42":1042,"43":1043},"blocked_members":[],
             "branch":branch,"base_ref":"main","base":BASE,"head":HEAD,"remote_head":HEAD}
-        self.assertEqual(self.journal("prepare", dict(self.candidate, owner_token=self.owner["owner_token"]))[0], 0)
+        self.title, self.body = "Verified draft", "Solution\n\nRefs #42, #43\n"
+        self.candidate["publication"]={"writer_id":19,"text_sha256":
+            hashlib.sha256(self.title.encode()+b"\0"+self.body.encode()).hexdigest()}
+        self.approval={"status":"approved","candidate_sha256":hashlib.sha256(
+            b"idd-draft-candidate-v1\0"+json.dumps(self.candidate,sort_keys=True,
+            separators=(",",":"),ensure_ascii=True).encode("ascii")).hexdigest()}
+        self.prepared = dict(self.candidate,owner_token=self.owner["owner_token"],title=self.title,
+                             body=self.body,approval=self.approval)
+        self.assertEqual(self.journal("prepare", self.prepared)[0], 0)
         self.key = f"repos/{REPO}/pulls?" + urlencode({"state":"all","head":"owner:"+branch,"sort":"created","direction":"asc","per_page":100,"page":1})
         refrepo = {"id":55,"full_name":REPO}
         self.pr = {"number":88,"id":1088,"state":"open","draft":True,"html_url":WEB+"/pull/88",
-                   "body":"Solution\n\nRefs #42, #43\n","user":{"id":19},
+                   "title":"Verified draft","body":"Solution\n\nRefs #42, #43\n","user":{"id":19},
                    "base":{"ref":"main","sha":BASE,"repo":refrepo},
                    "head":{"ref":branch,"sha":HEAD,"repo":refrepo}}
         self.responses = {"user":{"id":19},f"repos/{REPO}":{"id":55,"full_name":REPO,"html_url":WEB},
@@ -104,7 +114,7 @@ print(json.dumps(v))
         self.assertTrue(all(p[0]=="api" and p[2:]==["--hostname","github.com"] for p in paths))
         self.assertTrue(any(p[1]==self.key for p in paths))
         self.assertTrue(any(p[1].endswith("/pulls/88") for p in paths))
-        self.assertEqual(self.journal("prepare",dict(self.candidate,owner_token=self.owner["owner_token"]))[0],3)
+        self.assertEqual(self.journal("prepare",self.prepared)[0],3)
 
     def test_unknown_and_duplicate_even_closed_never_replay(self):
         for rows in ([],[self.pr,dict(self.pr,number=89,id=1089,state="closed",html_url=WEB+"/pull/89")],{"fail":True}):
@@ -130,6 +140,40 @@ print(json.dumps(v))
         self.responses[self.key]=[self.pr]
         self.responses[f"repos/{REPO}/pulls/88"]=dict(self.pr,id=9000)
         self.call()
+
+    def test_exact_text_digest_does_not_replace_canonical_declaration_gate(self):
+        spec=importlib.util.spec_from_file_location("draft_adapter",ADAPTER)
+        mod=importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        for body in ("only context #42 #43","Refs #42","Refs #42 #43 #44",
+                     "Refs #42 #43\nCloses #42","```\nRefs #42 #43\n```"):
+            with self.subTest(body=body):
+                candidate=deepcopy(self.candidate)
+                candidate["publication"]["text_sha256"]=hashlib.sha256(
+                    self.title.encode()+b"\0"+body.encode()).hexdigest()
+                with self.assertRaisesRegex(ValueError,"declarations"):
+                    mod.pr_fields(dict(self.pr,body=body),REPO,55,19,candidate)
+        self.assertEqual(mod.pr_fields(self.pr,REPO,55,19,self.candidate)[:2],(88,1088))
+
+    def test_changed_title_or_body_preserving_refs_never_resumes(self):
+        for change in ({"title":"Different title"}, {"body":"Changed private content\n\nRefs #42, #43\n"}):
+            wrong=dict(self.pr,**change)
+            self.responses[self.key]=[wrong]
+            self.responses[f"repos/{REPO}/pulls/88"]=wrong
+            self.call()
+        self.responses[self.key]=[self.pr]
+        self.responses[f"repos/{REPO}/pulls/88"]=self.pr
+        self.call(0)
+
+    def test_writer_switch_cannot_rebind_unreported_draft(self):
+        changed=dict(self.pr,user={"id":20})
+        self.responses["user"]={"id":20}
+        self.responses[self.key]=[changed]
+        self.responses[f"repos/{REPO}/pulls/88"]=changed
+        self.call(writer=20)
+        self.call(writer=20,candidate=dict(self.candidate,publication=dict(
+            self.candidate["publication"],writer_id=20)))
+        self.assertFalse((self.dir/"calls").exists())
 
     def test_member_and_remote_ref_identity_must_match(self):
         key=f"repos/{REPO}/issues/43"

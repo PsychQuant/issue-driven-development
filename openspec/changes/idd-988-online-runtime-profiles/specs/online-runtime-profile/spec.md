@@ -218,7 +218,12 @@ SHALL block before checkout. The same root or admitted member SHALL NOT start
 another execution for a changed selector/scope. Refused owned children SHALL
 be retained separately as blocked/not-run; the candidate SHALL bind the exact
 ordered admitted membership and numeric issue identities, refused membership,
-branch, repo and base/head.
+branch, repo and base/head. The fixed-local publication reservation SHALL also
+bind the pinned numeric writer, exact UTF-8 title/body digest and approval
+observation for the full candidate digest. It SHALL reject missing/denied or
+mismatched approval and text before reserving publication; a digest is not
+independent proof of human authorization. An older journal without these
+bindings SHALL remain held pending trusted reconciliation, never be reset.
 
 A fixed-local owner SHALL freeze its candidate after actual remote head
 readback before requesting one gated draft publication. A timeout or lost
@@ -255,7 +260,11 @@ It SHALL re-read refs/member and host identity and re-open the pinned journal
 before reconciliation. Unknown, closed, conflicting or moved observations
 SHALL remain held. No POST, dispatch, ownership transfer, verification,
 merge or close is authorized. Observations are not an atomic remote snapshot
-or proof of original payload approval or old-owner quiescence.
+or independent proof of actual authorization or old-owner quiescence. Both
+list and individual PR reads SHALL match the original reserved text digest,
+not merely issue references. The configured writer SHALL match the durable
+writer binding before any remote read. A subsequent title/body edit requires
+a distinct reconciliation protocol instead of being treated as original text.
 
 #### Scenario: outcome unknown after draft publication
 
@@ -263,3 +272,11 @@ or proof of original payload approval or old-owner quiescence.
 - **WHEN** a new invocation reads and reconciles that exact draft
 - **THEN** it returns the original PR identity and no second execution or publication reservation
 - **AND** a mismatched member, remote ref, or duplicate even closed draft blocks.
+
+
+#### Scenario: publication text or writer changed after an uncertain POST
+
+- **GIVEN** a durable candidate reserved with exact approved title and body, base/head and numeric writer identity
+- **WHEN** the remote draft preserves the branch, SHAs and member Refs but its title, body or numeric writer differs from that reservation
+- **THEN** readback stays blocked, including on restart or a subsequent attempt with a different writer configuration
+- **AND** no replacement reservation, replay, verification or takeover is granted.

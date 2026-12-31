@@ -62,9 +62,9 @@ def pr_fields(row, repo, rid, writer, data):
         if (side["ref"] != ref or side["sha"] != sha
                 or not repo_identity(side["repo"], repo, rid)):
             raise ValueError("draft location or commit changed")
-    body = row["body"]
-    if not isinstance(body, str):
-        raise ValueError("missing draft body")
+    title, body = row["title"], row["body"]
+    if execution.text_digest(title, body) != data["publication"]["text_sha256"]:
+        raise ValueError("draft text differs from reserved publication")
     # Use the shared PR matching definition, not a second regex. Require
     # declared Refs for every admitted member; additional declarations stop.
     if (set(numbers(body)[0]) != set(data["members"])
@@ -72,7 +72,7 @@ def pr_fields(row, repo, rid, writer, data):
             or any(DECL.match(line) and not COMMIT_REFS.match(line) and numbers(line)[0]
                    for line in _outside_fences(body))):
         raise ValueError("draft declarations do not match admitted members")
-    return (n, pid, body)
+    return (n, pid, title, body)
 
 
 def member_states(repo, data):
@@ -126,7 +126,8 @@ def observe(repo, rid, writer, data):
     # Observations are synthesized only here, never accepted from the caller.
     return dict(data, status="unique", state="open", draft=True, same_issue=True,
                 head_repo_id=rid, base_repo_id=rid, member_states=states,
-                pr=selected[0], pr_id=selected[1])
+                pr=selected[0], pr_id=selected[1], observed_writer_id=writer,
+                observed_text_sha256=execution.text_digest(selected[2], selected[3]))
 
 
 def run(args, data):
@@ -134,13 +135,14 @@ def run(args, data):
     root, *_ = execution.candidate(data)
     repo, rid = contract.repo_name(args.repo), execution.number(args.repo_id)
     writer = execution.number(args.writer_id)
-    if args.authority != "fixed-local" or root[:2] != (repo.lower(), rid):
+    if (args.authority != "fixed-local" or root[:2] != (repo.lower(), rid)
+            or writer != data["publication"]["writer_id"]):
         raise ValueError("wrong fixed authority")
     ident = contract.digest(args.journal_id)
     path, fd = execution.journal.private_directory(args.journal_dir)
     try:
         def pinned(db):
-            if (db.execute("PRAGMA user_version").fetchone() != (1,)
+            if (db.execute("PRAGMA user_version").fetchone() != (2,)
                     or db.execute("SELECT journal_id FROM metadata WHERE id=1").fetchone() != (ident,)):
                 raise ValueError("wrong fixed authority journal")
             row, encoded = execution.match_run(db, data)

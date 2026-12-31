@@ -334,6 +334,8 @@ This initial primitive supports only same-repository code/issue ownership;
 cross-repository workflows need a separately proven mapping.
 It uses the same private-file/locking/durability checks as the intake journal
 but a separate `execution.sqlite3`. Never remove or recreate it to resume.
+Execution DB schema 2 requires a text-bound publication; older schema 1
+requires explicit trusted reconciliation, never an automatic migration or reset.
 All other commands take `--journal-dir` and `--journal-id` plus a versioned
 JSON object on stdin. Before checkout, a fixed-local authority supplies:
 
@@ -371,15 +373,27 @@ replace the chain's own eligibility, per-root depth or all-member manifest.
 After actual gated push and exact remote-head readback, `prepare` accepts the
 root/run/scope/revision, owner_token, ordered admitted `members`, matching numeric `member_ids` keyed by issue number, sorted
 `blocked_members`, branch, base_ref, base, head and remote_head (full SHA,
-equal to head). It freezes that candidate and returns `pr_reserved: true`
-only once; it does not authorize a PR POST. Canonical publication and egress
+equal to head). The candidate also requires `publication` containing
+`writer_id` (the pinned positive numeric GitHub writer ID) and
+`text_sha256` (SHA-256 of UTF-8 title, one NUL byte, UTF-8 body). The
+prepare-only fields `title`, `body` and `approval` must match. Approval
+is a trusted host observation with status "approved" and
+`candidate_sha256`: SHA-256 of ASCII `idd-draft-candidate-v1`, one NUL,
+then the candidate JSON (every shared field including publication, but
+without owner_token, title, body or approval; sorted keys, separators
+comma and colon with no spaces, ensure_ascii=True). The fixed host must
+obtain real authorization for exactly this candidate before passing that
+observation. The digest is not itself a grant, signature or privacy gate.
+It freezes the candidate, writer ID and hashes without storing prose and
+returns `pr_reserved: true` only once; it does not authorize a PR POST. Canonical publication and egress
 gates still apply, and the actual fixed-host adapter must prevent reuse of a
 reservation at the side-effect boundary. Failed or lost publication remains
 pending, not retryable. `reconcile` consumes the same candidate fields without
 owner_token, plus the authoritative observation status (unique), open PR
 state, draft=true, same_issue=true, numeric head_repo_id/base_repo_id,
 member_states (every admitted member still open), freshly observed member_ids,
-and actual pr/pr_id.
+actual pr/pr_id, and independently observed `observed_writer_id` and
+`observed_text_sha256` matching the frozen publication.
 Only a matching pinned remote branch, exact candidate and open unique linked
 draft returns `resume-existing-draft`; the durable PR identity cannot change.
 Return the matching identity and refused members, then separately use the
@@ -393,18 +407,24 @@ connects this reconciliation step to actual read-only REST. Invoke it only
 after the canonical gated publication attempt, using `--authority fixed-local`,
 `--repo`, `--repo-id`, `--writer-id`, `--journal-dir` and `--journal-id`
 from trusted host configuration. Supply the frozen candidate on stdin
-(the same fields as prepare, without owner_token or any observed status).
+(the same shared fields as prepare, without owner_token, approval, title,
+body or any observed status).
 It checks the persisted candidate before any network read; then reads the
 pinned writer and repository, exact head and base refs, member issue IDs
 and states, an all-state head-filtered PR list, and the individual PR.
 The only accepted PR is an open draft from the pinned writer with exact
 same-repository head/base refs and SHAs and canonical Refs declarations
-for the admitted members. A second remote-ref/member/identity read and
+for the admitted members, and exact reserved UTF-8 title/body digest. The
+configured writer must equal the writer frozen in the durable candidate,
+including before any network read. A second remote-ref/member/identity read and
 a fresh pinned journal transaction precede reconciliation. Any missing,
 closed, duplicate, changed, unknown or untrusted observation stops; no
 repeat POST or claim is emitted. This is a bounded readback, not an atomic
-GitHub snapshot, a payload-approval proof or old-owner quiescence. Host
-publication and exact payload binding remain separate required gates.
+GitHub snapshot, independent proof of actual human authorization or
+old-owner quiescence. A later legitimate PR text edit requires a separate
+reconciliation protocol; it cannot silently stand in for the original
+publication. The actual host publication gate and single POST dispatch
+remain to be wired.
 
 Offline fixtures exercise two selectors racing at the reservation boundary
 with separate candidate clones, a real local bare Git branch and untouched

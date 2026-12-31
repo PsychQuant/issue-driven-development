@@ -1,9 +1,11 @@
 """Fixed-local continuation and patrol must share one execution authority."""
 from concurrent.futures import ThreadPoolExecutor
 import json
+import hashlib
 import os
 from pathlib import Path
 import subprocess
+import sqlite3
 import sys
 import tempfile
 import threading
@@ -56,6 +58,14 @@ class Execution(unittest.TestCase):
         data.update(changes)
         if "member_ids" not in changes:
             data["member_ids"] = {str(n):1000+n for n in data["members"]}
+        body = "Refs " + " ".join("#"+str(n) for n in data["members"])
+        title = "Draft fixture"
+        data["publication"] = {"writer_id":19, "text_sha256":
+            hashlib.sha256(title.encode()+b"\0"+body.encode()).hexdigest()}
+        shared = {k:v for k,v in data.items() if k != "owner_token"}
+        digest = hashlib.sha256(b"idd-draft-candidate-v1\0"+json.dumps(
+            shared,sort_keys=True,separators=(",",":"),ensure_ascii=True).encode("ascii")).hexdigest()
+        data.update(title=title,body=body,approval={"status":"approved","candidate_sha256":digest})
         return data
 
     def admit(self, owner, child=CHILD):
@@ -64,13 +74,17 @@ class Execution(unittest.TestCase):
                                    "issue_state": "open", "existing_work": "clear"})
 
     def observed(self, owner, **changes):
-        data = {k: v for k, v in self.candidate(owner).items() if k != "owner_token"}
+        data = {k: v for k, v in self.candidate(owner).items() if k not in ("owner_token","title","body","approval")}
         data.update({"status": "unique", "state": "open", "draft": True, "same_issue": True,
                      "head_repo_id": 55, "base_repo_id": 55, "member_states": {"42": "open", "43": "open"},
                      "remote_head": HEAD, "pr": 88, "pr_id": 1088})
         data.update(changes)
         if "member_ids" not in changes:
             data["member_ids"] = {str(n):1000+n for n in data["members"]}
+        if "publication" not in changes and "members" in changes:
+            data["publication"]=self.candidate(owner, members=changes["members"])["publication"]
+        data.setdefault("observed_writer_id",data["publication"]["writer_id"])
+        data.setdefault("observed_text_sha256",data["publication"]["text_sha256"])
         return data
 
     def test_intake_and_patrol_barrier_one_start_one_candidate_one_draft(self):
@@ -143,6 +157,45 @@ class Execution(unittest.TestCase):
         self.assertEqual(self.call("reconcile", self.observed(owner))[0], 0)
         self.assertEqual(self.call("reconcile", self.observed(owner, pr_id=9999))[0], 3)
         self.assertEqual(self.call("reconcile", self.observed(owner, pr=89))[0], 3)
+
+    def test_approval_and_exact_text_bind_entire_candidate_before_reservation(self):
+        _, owner = self.reserve()
+        self.assertEqual(self.admit(owner)[0],0)
+        current = self.candidate(owner)
+        changes = [
+            {"approval":{"status":"missing","candidate_sha256":current["approval"]["candidate_sha256"]}},
+            {"approval":{"status":"denied","candidate_sha256":current["approval"]["candidate_sha256"]}},
+            {"approval":{"status":"approved","candidate_sha256":"d"*64}},
+            {"head":"d"*40,"remote_head":"d"*40},
+            {"base":"d"*40},
+            {"title":"Different title"},
+            {"body":"Different body, Refs #42 #43"},
+            {"publication":dict(current["publication"],writer_id=20)},
+            {"publication":dict(current["publication"],text_sha256="d"*64)},
+        ]
+        for change in changes:
+            with self.subTest(change=change):
+                code,result=self.call("prepare",dict(current,**change))
+                self.assertEqual(code,3,result)
+                self.assertFalse(result["pr_reserved"])
+        code,out=self.call("prepare",current)
+        self.assertEqual(code,0,out)
+        self.assertTrue(out["pr_reserved"])
+        for change in ({"observed_writer_id":20},{"observed_text_sha256":"d"*64},
+                       {"publication":dict(current["publication"],writer_id=20)}):
+            self.assertEqual(self.call("reconcile",self.observed(owner,**change))[0],3)
+        self.assertEqual(self.call("reconcile",self.observed(owner))[0],0)
+        self.assertEqual(self.call("prepare",self.candidate(owner))[0],3)
+
+    def test_old_schema_never_resumes_or_reinitializes_unbound_publication(self):
+        _,owner=self.reserve()
+        self.assertEqual(self.admit(owner)[0],0)
+        self.assertEqual(self.call("prepare",self.candidate(owner))[0],0)
+        with sqlite3.connect(self.directory/"execution.sqlite3") as db:
+            db.execute("PRAGMA user_version=1")
+        self.assertEqual(self.call("reconcile",self.observed(owner))[0],3)
+        self.assertEqual(self.call("init")[0],3)
+        self.assertEqual(self.reserve()[0],3)
 
     def test_owned_child_blocks_dispatch_and_cannot_disappear_from_candidate(self):
         _, child_owner = self.reserve(source="patrol", root=CHILD)

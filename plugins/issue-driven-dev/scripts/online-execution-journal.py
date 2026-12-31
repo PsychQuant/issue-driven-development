@@ -27,9 +27,9 @@ contract = journal.contract
 DB = "execution.sqlite3"
 ROOT = ("repo", "repo_id", "issue", "issue_id")
 SHARED = ("schema_version", "root", "run_id", "scope", "workflow_revision", "members", "member_ids", "blocked_members",
-          "branch", "base_ref", "base", "head", "remote_head")
+          "branch", "base_ref", "base", "head", "remote_head", "publication")
 OBSERVED = ("status", "state", "draft", "same_issue", "head_repo_id", "base_repo_id",
-            "member_states", "pr", "pr_id")
+            "member_states", "pr", "pr_id", "observed_writer_id", "observed_text_sha256")
 
 
 def response(status="blocked", reason=None, **kwargs):
@@ -93,7 +93,7 @@ def initialize(path, fd):
         db.execute("""CREATE TABLE refused (
             run_id TEXT NOT NULL, issue INTEGER NOT NULL, issue_id INTEGER NOT NULL,
             PRIMARY KEY(run_id,issue))""")
-        db.execute("PRAGMA user_version=1")
+        db.execute("PRAGMA user_version=2")
         db.execute("COMMIT")
         os.fsync(fd)
     finally:
@@ -128,6 +128,21 @@ def reserve(db, data):
                     branch=branch), 0
 
 
+def text_digest(title, body):
+    if (not isinstance(title, str) or not title or not isinstance(body, str)
+            or "\0" in title or "\0" in body):
+        raise ValueError("invalid publication text")
+    return hashlib.sha256(title.encode("utf-8") + b"\0" + body.encode("utf-8")).hexdigest()
+
+
+def approval_digest(data):
+    # Domain-separated canonical digest binds the entire candidate, including
+    # the exact writer, title/body hash, base/head SHA and admitted members.
+    raw = json.dumps({k: data[k] for k in SHARED}, sort_keys=True,
+                     separators=(",", ":"), ensure_ascii=True).encode("ascii")
+    return hashlib.sha256(b"idd-draft-candidate-v1\0" + raw).hexdigest()
+
+
 def candidate(data):
     contract.version(data["schema_version"])
     root = root_fields(data["root"])
@@ -150,7 +165,11 @@ def candidate(data):
         raise ValueError("invalid blocked member list")
     for n in blocked:
         number(n)
-    info = {"members": members, "member_ids": member_ids, "blocked_members": blocked, "base_ref": ref(data["base_ref"]), "base": sha(data["base"]),
+    publication = data["publication"]
+    contract.object_fields(publication, ("writer_id", "text_sha256"))
+    number(publication["writer_id"])
+    contract.digest(publication["text_sha256"])
+    info = {"candidate_sha256": approval_digest(data), "publication": publication, "members": members, "member_ids": member_ids, "blocked_members": blocked, "base_ref": ref(data["base_ref"]), "base": sha(data["base"]),
             "head": sha(data["head"])}
     if sha(data["remote_head"]) != info["head"] or info["base"] == info["head"]:
         raise ValueError("candidate remote head missing or no change")
@@ -203,12 +222,18 @@ def admit(db, data):
 
 
 def prepare(db, data):
-    contract.object_fields(data, SHARED + ("owner_token",))
+    contract.object_fields(data, SHARED + ("owner_token", "approval", "title", "body"))
     row, encoded = match_run(db, data)
     if row is None or not hmac.compare_digest(token_hash(data["owner_token"]), row[6]):
         return response(reason="wrong_run_owner"), 3
     if row[8] is not None:
         return response("await-reconciliation", "publication_already_reserved"), 3
+    approval = data["approval"]
+    contract.object_fields(approval, ("status", "candidate_sha256"))
+    if (approval["status"] != "approved"
+            or contract.digest(approval["candidate_sha256"]) != approval_digest(data)
+            or text_digest(data["title"], data["body"]) != data["publication"]["text_sha256"]):
+        return response(reason="publication_approval_or_text_mismatch"), 3
     owned = db.execute("SELECT issue,issue_id FROM owners WHERE run_id=? ORDER BY ordinal", (row[5],)).fetchall()
     admitted = [t[0] for t in owned]
     admitted_ids = {str(n): i for n, i in owned}
@@ -229,6 +254,9 @@ def reconcile(db, data):
     root = root_fields(data["root"])
     if row is None or row[8] != encoded:
         return response(reason="candidate_mismatch_or_not_prepared"), 3
+    if (number(data["observed_writer_id"]) != data["publication"]["writer_id"]
+            or contract.digest(data["observed_text_sha256"]) != data["publication"]["text_sha256"]):
+        return response(reason="publication_receipt_mismatch"), 3
     if number(data["head_repo_id"]) != root[1] or number(data["base_repo_id"]) != root[1]:
         return response(reason="wrong_draft_repository"), 3
     contract.object_fields(data["member_states"], [str(n) for n in data["members"]])
@@ -266,7 +294,7 @@ def main():
             db = journal.connection(path, fd, DB)
             try:
                 db.execute("BEGIN IMMEDIATE")
-                if (db.execute("PRAGMA user_version").fetchone() != (1,)
+                if (db.execute("PRAGMA user_version").fetchone() != (2,)
                         or db.execute("SELECT journal_id FROM metadata WHERE id=1").fetchone() != (ident,)):
                     raise ValueError("wrong fixed authority journal")
                 result, code = {"reserve": reserve, "admit": admit, "prepare": prepare, "reconcile": reconcile}[args.command](db, data)
