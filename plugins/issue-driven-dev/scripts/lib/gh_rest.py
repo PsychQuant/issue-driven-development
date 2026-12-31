@@ -210,11 +210,12 @@ class _Result:
         self.returncode, self.stdout, self.stderr = returncode, stdout, stderr
 
 
-def run_gh(args, stdin=None):
+def run_gh(args, stdin=None, *, strict=False):
     """Run gh with args (ghread.run_cmd). stdin: an open file to feed it, else nothing."""
     try:
         with open(os.devnull) as nothing:
-            return _Result(*ghread.run_cmd([gh_bin()] + args, stdin=nothing if stdin is None else stdin))
+            kwargs = {"errors": "strict"} if strict else {}
+            return _Result(*ghread.run_cmd([gh_bin()] + args, stdin=nothing if stdin is None else stdin, **kwargs))
     except ghread.Stop as exc:
         raise GhError(str(exc)) from exc
 

@@ -48,6 +48,9 @@ if post:
     if data.get('lost'):
         print('private diagnostic', file=sys.stderr)
         sys.exit(1)
+    if data.get('malformed'):
+        os.write(1, json.dumps(data['receipt'], ensure_ascii=False).encode().replace(bytes([239,191,189]), bytes([255])))
+        sys.exit(0)
     print(data.get('raw_receipt', json.dumps(data['receipt'])))
 else:
     if data.get('native') and ('/issues?' in key or key.endswith('/issues/42')):
@@ -62,7 +65,7 @@ else:
     result = data.get(key)
     if count > 1:
         result = data.get(key + ':after', result)
-    print(json.dumps(result))
+    print(data.get('raw_' + key, json.dumps(result)))
 """)
         self.stub.chmod(0o700)
         self.bodyfile = self.root / "body"
@@ -157,6 +160,21 @@ else:
         del self.data["user:after"]
         self.data["repos/" + REPO + ":after"] = {"id": 56, "full_name": REPO, "html_url": WEB}
         self.reject(1)
+
+    def test_invalid_utf8_is_not_original_issue_receipt(self):
+        body = BODY + "A replacement character \ufffd.\n"
+        self.bodyfile.write_bytes(body.encode())
+        self.data["receipt"]["body"] = body
+        digest = hashlib.sha256((TITLE + "\0" + body).encode()).hexdigest()
+        pin = f"55:19:{REQUEST}:{digest}"
+        p, _ = self.invoke(pin=pin)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.data["malformed"] = True
+        self.reject(1, pin=pin)
+
+    def test_duplicate_authority_json_rejected_before_post(self):
+        self.data["raw_user"] = '{"id":19,"id":19}'
+        self.reject(0)
 
     def test_existing_cloud_hold_blocks_before_post(self):
         hold = self.root / "hold"

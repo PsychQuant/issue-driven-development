@@ -111,7 +111,7 @@ def child_env(base=None):
     return {k: v for k, v in (os.environ if base is None else base).items() if k not in CHILD_ENV_DROPPED}
 
 
-def run_cmd(cmd, cwd=None, stdin=None):
+def run_cmd(cmd, cwd=None, stdin=None, *, errors="replace"):
     """Run one command: (exit code, stdout, stderr); Stop when it cannot be started. `stdin` is an open file, or None
     to leave the process's own. In a cloud session a gh call that needs GraphQL is refused here, with the reason,
     before it is sent (#416): GitHub answers it with a bare 403."""
@@ -119,7 +119,7 @@ def run_cmd(cmd, cwd=None, stdin=None):
         raise Stop(f"gh {' '.join(cmd[1:3])}: {cloudsession.GRAPHQL}")
     try:
         proc = subprocess.run(cmd, cwd=cwd, stdin=stdin, capture_output=True, text=True, encoding="utf-8",
-                              errors="replace",
+                              errors=errors,
                               env={k: v for k, v in child_env().items() if k not in GIT_PLACE_VARS})
     except OSError as exc:
         raise Stop(f"could not run {cmd[0]}: {exc.strerror or exc}")

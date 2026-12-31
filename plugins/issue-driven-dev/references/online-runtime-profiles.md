@@ -423,14 +423,32 @@ repeat POST or claim is emitted. This is a bounded readback, not an atomic
 GitHub snapshot, independent proof of actual human authorization or
 old-owner quiescence. A later legitimate PR text edit requires a separate
 reconciliation protocol; it cannot silently stand in for the original
-publication. The actual host publication gate and single POST dispatch
-remain to be wired.
+publication.
+
+The canonical egress transport now has an opt-in, exact positive receipt
+mode for this same fixed GitHub.com writer:
+`pr-create --draft --draft-receipt REPO_ID:WRITER_ID:BASE_SHA:HEAD_SHA:TEXT_SHA256:LOCATION_SHA256`.
+Only a winning, already-authorized host may invoke it. The last digest is
+SHA-256 of lowercase repo name + NUL + base ref + NUL + head branch
+(all UTF-8); text digest follows the frozen candidate contract. Same-repo
+safe branch names only, explicit repository, no fork or renamed target.
+All ordinary egress gates still apply. It reads numeric authority and exact
+remote refs before sending one draft POST and re-reads them after an exact
+open draft response. The receipt checks the PR number/id, URL, writer,
+both repo IDs/refs/SHAs, title/body and draft state (strict UTF-8 and unique JSON keys); only compact JSON evidence
+(no PR prose) is emitted. An unavailable/moved ref before sending is zero
+POSTs; a lost, changed or unavailable observation after sending remains
+outcome-unknown, no retry and no success receipt. Ref-name POSTs are not
+atomic compare-and-swap: concurrent branch moves between reads are not
+excluded. The canonical host still must bind this transport to the durable
+candidate, actual trusted publication gate and one winning dispatch before
+invoking the independent native readback.
 
 Offline fixtures exercise two selectors racing at the reservation boundary
 with separate candidate clones, a real local bare Git branch and untouched
 human main/WIP, reciprocal root/child contention, and a crash simulation after
 a fake draft POST. A live fixed authority that actually binds every host path
-and the real PR transport is still pending. Do not claim the helper alone
+and connects the pinned PR transport to the winning reservation is still pending. Do not claim the helper alone
 prevents uncontrolled external callers or independently authenticates host
 observations.
 

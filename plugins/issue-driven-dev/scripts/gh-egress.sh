@@ -80,7 +80,8 @@
 #     pr-create --repo/-R --title/-t --body/-b --body-file/-F --base/-B --head/-H [--draft], all of title, body, base and head
 #     pr-edit  <number|URL> --repo/-R --title/-t --body/-b --body-file/-F, at least one of title and body
 #   pr-create answers with the URL of the pull request it opened, pr-edit with that of the one it changed.
-#   Internal --intake-receipt emits exact positive creation JSON, not a URL; use only through the authorized fixed writer.
+#   Internal --intake-receipt and --draft-receipt emit exact positive creation JSON, not URLs; use only through the authorized fixed writer.
+#   --draft-receipt requires --draft and a repo/writer/base/head/text/location pin.
 #   If --draft is set, a verified draft receipt is required; uncertain POST outcomes require readback, not a retry. In a cloud
 #   session the commits leave through scripts/publish-gate.sh first; the digest --shown names is the same there and
 #   here: the title, then the body (--base and --head are not part of it).
@@ -269,13 +270,13 @@ while [ $# -gt 0 ]; do
         exit 14
       fi
       GH_ARGS+=("$arg"); shift; continue ;;
-    --repo|-R|-l|--label|-a|--assignee|-m|--milestone|--add-label|--remove-label|--add-assignee|--remove-assignee|--base|-B|--head|-H|--intake-receipt) # value flags ⊇ the REST transport's (drift-guarded in the gh-egress suite)
+    --repo|-R|-l|--label|-a|--assignee|-m|--milestone|--add-label|--remove-label|--add-assignee|--remove-assignee|--base|-B|--head|-H|--intake-receipt|--draft-receipt) # value flags ⊇ the REST transport's (drift-guarded in the gh-egress suite)
       # Each of these takes the next token as its value in gh and in the transport, so it does here too:
       # otherwise `--remove-label -b --body-file=x` had this parser scan one thing while the transport
       # sent another (#416 verify round 2). Metadata values are forwarded, not scanned.
       # --base and --head of a pull request (#832) are where it goes, like --repo: forwarded, not prose, and not part
       # of the digest --shown names, which is the title and the body as publish-gate.sh computes it.
-      GH_ARGS+=("$arg"); case "$arg" in --repo|-R|--base|-B|--head|-H|--intake-receipt) next_is="repo" ;; *) next_is="meta" ;; esac; shift; continue ;;
+      GH_ARGS+=("$arg"); case "$arg" in --repo|-R|--base|-B|--head|-H|--intake-receipt|--draft-receipt) next_is="repo" ;; *) next_is="meta" ;; esac; shift; continue ;;
     -b|--body|-t|--title)
       GH_ARGS+=("$arg")
       case "$arg" in -t|--title) next_is="title" ;; *) next_is="body" ;; esac

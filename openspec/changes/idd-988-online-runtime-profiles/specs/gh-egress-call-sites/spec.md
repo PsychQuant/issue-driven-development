@@ -78,7 +78,7 @@ repository and writer, exact digest of UTF-8 title + NUL + body, and exactly
 one standalone request marker. Metadata flags are not supported in this
 mode. The one issue POST SHALL send only the approved title and body.
 The full response SHALL match title/body byte-for-byte, open issue (not PR),
-numeric issue ID and number, actor, repository URL and issue URL. The same
+numeric issue ID and number, actor, repository URL and issue URL. All authority and receipt JSON SHALL use strict UTF-8 and reject duplicate keys. The same
 numeric repository and writer SHALL be re-checked before returning a
 compact positive receipt (no issue prose). Missing/mismatched response or
 transport failure SHALL require authoritative readback with no repeat POST.
@@ -96,3 +96,27 @@ approved fixed writer with a winning durable claim may invoke it.
 - **WHEN** the single canonical gated POST returns matching creation identity and exact payload
 - **THEN** the receipt contains the stable numeric IDs, issue number and approved digest without issue prose
 - **AND** an uncertain response never yields a receipt or automatic POST replay
+
+### Requirement: Opt-in exact positive draft receipt
+
+The internal `pr-create --draft --draft-receipt REPO_ID:WRITER_ID:BASE_SHA:HEAD_SHA:TEXT_SHA256:LOCATION_SHA256`
+SHALL retain every canonical egress gate. Explicit GitHub.com same-repo
+numeric authority, exact base/head commit refs, title-NUL-body digest and
+lowercase-repo-NUL-base-ref-NUL-head-ref digest are required. The winning,
+already-authorized fixed host alone may invoke this transport. It SHALL
+check the authority and refs before one POST with draft=true and again after
+an exact positive response. The response SHALL match numeric PR number/id,
+URL, open draft state, both numeric repo IDs and names, base/head refs/SHAs,
+writer and exact title/body, with strict UTF-8 and unique JSON keys. Emit a compact receipt, not raw PR prose.
+Legacy URL-only modes remain unchanged. A pin is not permission, a reservation,
+an atomic GitHub compare-and-swap, or a replacement for readback.
+
+#### Scenario: stale destination or failed policy
+
+- **WHEN** the pinned writer/repo/refs/text or usual egress policy fails before sending
+- **THEN** zero POSTs occur and no positive receipt is emitted
+
+#### Scenario: uncertain publication
+
+- **WHEN** the POST response is lost, mismatched, ambiguous, or a subsequent authority/ref check fails
+- **THEN** no positive receipt is emitted, authoritative readback is required, and there is no repeat POST or ready fallback
