@@ -103,8 +103,13 @@ def dispatch(args, data):
                     observed = candidate
             except (ValueError, TypeError, KeyError, OSError, UnicodeError, RecursionError, subprocess.TimeoutExpired):
                 pass
-            return journal.claim(path, fd, args.journal_id, dict(packet, lookup=observed),
-                                 require_existing=after_dispatch)
+            result, rc = journal.claim(path, fd, args.journal_id, dict(packet, lookup=observed),
+                                       require_existing=after_dispatch)
+            if rc == 0 and result["status"] == "resume-existing":
+                # This exact fresh readback was also bound in the durable
+                # intake ledger. It identifies the root, not ownership of it.
+                result["native_identity"] = observed["native_identity"]
+            return result, rc
 
         def reconcile():
             result, rc = read_and_claim(after_dispatch=True)

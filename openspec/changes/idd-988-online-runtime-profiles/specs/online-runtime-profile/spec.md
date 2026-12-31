@@ -204,3 +204,41 @@ attestation, bypass a hold, or authenticate a host.
 
 - **WHEN** canonical egress has an uncertain response and subsequent lookups return none
 - **THEN** all restarts remain pending without replay; exact unique open readback may later resume
+
+
+### Requirement: Common execution authority before checkout
+
+Direct intake continuation and periodic or named selection SHALL use one
+approved authority keyed by immutable repo/issue IDs, not by request IDs or
+per-clone state. A Workboard-backed path SHALL use the existing Workboard
+claim/lease and collector. An opt-in fixed-host primitive SHALL serialize the
+root reservation and each admitted chain member using the same owner-private,
+pinned persistent journal. A missing, mismatched or unavailable authority
+SHALL block before checkout. The same root or admitted member SHALL NOT start
+another execution for a changed selector/scope. Refused owned children SHALL
+be retained separately as blocked/not-run; the candidate SHALL bind the exact
+ordered admitted membership and numeric issue identities, refused membership,
+branch, repo and base/head.
+
+A fixed-local owner SHALL freeze its candidate after actual remote head
+readback before requesting one gated draft publication. A timeout or lost
+response SHALL NOT release execution or publication reservation. Authoritative
+exact unique open draft readback MAY resolve its identity without another POST;
+any mismatch or ambiguity SHALL retain the hold. This primitive SHALL NOT
+authorize publication, independently establish host identity, reassign a
+potentially live worker, or report verification. A live host adapter SHALL
+enforce the single scheduling and publishing paths; the offline primitive
+alone is not that integration.
+
+#### Scenario: independent selectors race one root
+
+- **WHEN** native intake has read back an approved new issue and patrol sees it as clear, and both reach the authority before checkout
+- **THEN** only one root run, branch and workspace may begin, and human main/WIP is unchanged
+- **AND** a member already owned by another run is reported blocked, not counted as completed
+
+#### Scenario: accepted draft with lost report
+
+- **WHEN** the winner freezes its exact pushed candidate and the draft response is lost
+- **THEN** a restart or other contender cannot start again or reserve another POST
+- **AND** exact authoritative readback of the pinned open draft returns the original ID and head for handoff, not a review verdict
+- **AND** ambiguous, absent, stale or substituted receipt stays blocked.

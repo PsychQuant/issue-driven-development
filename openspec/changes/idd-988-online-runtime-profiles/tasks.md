@@ -8,14 +8,16 @@
 - [x] Persist native numeric repository/writer/issue identity with the original digest; refuse identity substitution, downgrade, and unreconciled older journal schema.
 - [x] Native fixed-writer dispatcher connects actual canonical egress to durable reservation, preserves a verified positive creation receipt and requires fresh exact readback before resume (fake REST fixtures).
 - [x] Native canonical egress accepts explicit draft creation; validates receipt and does not blindly retry unknown outcomes (offline fixture).
+- [x] Fixed-local root/child execution and one-shot draft reservation with pinned journal, candidate and receipt; offline two-selector race, isolated local Git branch/main WIP, and lost-report/mismatch fixtures. No Workboard lease replacement.
 - [x] Document the portable entry and canonical gate/transport boundaries, leaving native default unchanged.
 
 ## 2. Host integrations (remaining)
 
+- [ ] Wire both native direct-continuation and patrol/named selectors into the same real execution authority before checkout; a board-backed host uses existing #909/#910 claim/collector, not a competing local ledger. Verify actual gated draft dispatch and quiescence/reconciliation; do not enable a second authority.
 - [ ] Implement the actual portable chain executor with canonical bounded spawn admission, dedup and durable cluster journal; preserve the native #457 integration boundary.
 - [ ] Map real Codex and Dot host dispatch, shell/test, spec, user confirmation and durable-state operations.
 - [ ] Implement and verify equivalent exact-payload egress and publication adapters, including durable reservation, creation/readback/resume and draft creation, in hosts without native authenticated gh; verify native adapter using actual approved host confirmation and semantics.
 - [ ] Exercise one disposable issue/PR fixture through the whole canonical workflow and real CI with each available host; report unavailable hosts as blocked and preserve native rest/chain safeguards.
 - [ ] Verify handoff of a real single-agent draft to independent review of the exact head; canonical verification and Spectra archive.
 
-The offline contract and fixed GitHub.com writer integration are implemented. Live host approval, additional canonical issue semantics, non-native adapters and full native acceptance are not certified by the fixtures.
+The offline contract, fixed GitHub.com writer integration and fixed-local execution reservation primitive are implemented. Live host approval, additional canonical issue semantics, non-native adapters and full native acceptance are not certified by the fixtures.

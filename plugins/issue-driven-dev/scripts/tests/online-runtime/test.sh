@@ -12,4 +12,8 @@ python3 -B "$HERE/test.py"; assert_exit "online-runtime Python tests" 0 "$?"
 python3 -I "$HERE/test_journal.py"; assert_exit "durable intake journal Python tests" 0 "$?"
 python3 -I "$HERE/test_lookup.py"; assert_exit "native intake lookup Python tests" 0 "$?"
 python3 -I "$HERE/test_create_receipt.py"; assert_exit "native intake create receipt Python tests" 0 "$?"
+git_fixture_init "$FIXTURE/execution/origin.git" --bare -b main
+git_fixture_init "$FIXTURE/execution/main" -b main
+export IDD_ONLINE_EXECUTION_GIT="$FIXTURE/execution"
+python3 -I "$HERE/test_execution.py"; assert_exit "fixed-local execution admission Python tests" 0 "$?"
 print_summary "online-runtime"

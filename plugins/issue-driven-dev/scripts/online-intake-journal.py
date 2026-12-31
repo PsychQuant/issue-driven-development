@@ -61,19 +61,19 @@ def private_file(fd, name, *, optional=False):
         raise ValueError("unsafe journal file")
 
 
-def connection(path, fd):
-    private_file(fd, DB)
-    private_file(fd, DB + "-journal", optional=True)
+def connection(path, fd, filename=DB):
+    private_file(fd, filename)
+    private_file(fd, filename + "-journal", optional=True)
     # Only rollback journaling is used; an unexpected WAL/SHM is a different
     # database state, not a fresh ledger.
-    for name in (DB + "-wal", DB + "-shm"):
+    for name in (filename + "-wal", filename + "-shm"):
         try:
             os.stat(name, dir_fd=fd, follow_symlinks=False)
         except FileNotFoundError:
             continue
         raise ValueError("unexpected journal sidecar")
     # mode=rw prevents SQLite from silently initializing a missing ledger.
-    db = sqlite3.connect((path / DB).as_uri() + "?mode=rw", uri=True,
+    db = sqlite3.connect((path / filename).as_uri() + "?mode=rw", uri=True,
                          isolation_level=None, timeout=10)
     try:
         db.execute("PRAGMA synchronous=FULL")

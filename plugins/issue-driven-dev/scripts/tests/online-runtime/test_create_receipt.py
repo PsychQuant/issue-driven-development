@@ -237,6 +237,39 @@ else:
         self.assertEqual(len(self.native_posts()), 1)
         code, out = self.native()
         self.assertEqual((code, out["status"], out["issue"]), (0, "resume-existing", 42))
+        self.assertEqual(out["native_identity"], {"repo_id": 55, "writer_id": 19, "issue_id": 1042})
+        self.assertEqual(len(self.native_posts()), 1)
+
+        # Creation and execution use distinct keys. The direct
+        # continuation uses the actual native readback, patrol obtains the
+        # same numeric issue identity from the fake server's persisted issue.
+        import threading
+        script = SCRIPT.with_name("online-execution-journal.py")
+        args = [sys.executable, "-I", str(script)]
+        common = ["--journal-dir", str(self.journal)]
+        init = subprocess.run(args + ["init"] + common, capture_output=True, text=True, check=True)
+        exec_id = json.loads(init.stdout)["journal_id"]
+        server_issue = json.loads((self.root / "created").read_text())
+        native_identity = out["native_identity"]
+        roots = [
+            ("intake", {"repo":REPO, "repo_id":native_identity["repo_id"], "issue":out["issue"],
+                        "issue_id":native_identity["issue_id"]}),
+            ("patrol", {"repo":REPO, "repo_id":self.data["repos/" + REPO]["id"],
+                        "issue":server_issue["number"], "issue_id":server_issue["id"]})]
+        barrier = threading.Barrier(2)
+        def enter(pair):
+            source, root = pair
+            packet = {"schema_version":1,"authority":"fixed-local","source":source,
+                      "root":root,"scope":"chain","workflow_revision":"a"*40,
+                      "existing_work":"clear","issue_state":"open"}
+            barrier.wait(timeout=5)
+            p = subprocess.run(args + ["reserve"] + common + ["--journal-id",exec_id],
+                               input=json.dumps(packet), capture_output=True, text=True, timeout=20)
+            return p.returncode, json.loads(p.stdout)
+        with ThreadPoolExecutor(2) as pool:
+            execution = list(pool.map(enter, roots))
+        self.assertCountEqual([rc for rc, _ in execution], [0, 3])
+        self.assertEqual(sum(result["execution_reserved"] for _,result in execution), 1)
         self.assertEqual(len(self.native_posts()), 1)
 
     def test_native_lost_response_and_two_empty_lookups_never_replay(self):

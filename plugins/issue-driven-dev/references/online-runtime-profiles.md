@@ -298,6 +298,8 @@ issue identity without claiming that the subsequent all-state lookup is
 unique. Its output is `receipt-recorded`, not permission to resume. The
 adapter must perform a fresh exact open all-state/individual readback
 matching the stored identity and digest before returning `resume-existing`.
+That success carries the freshly bound `native_identity` (numeric repo,
+writer and issue IDs), not an execution claim.
 A later body edit, absent/duplicate issue, or wrong identity still blocks;
 the original receipt remains recorded and no replay is allowed. An unknown
 POST response can only be resolved via trusted fresh readback, and repeated
@@ -313,6 +315,87 @@ GitHub writes. Actual host confirmation adapters, end-to-end issue
 preparation, native chain, PR publication and independent exact-head review
 remain pending. It is not a GitHub App, Enterprise or Dot connector adapter.
 
+## Single fixed-local execution authority (offline primitive)
+
+Issue creation deduplicates a request ID, not work on an issue. Before either
+direct continuation or a scheduled patrol creates an isolated checkout, both
+MUST enter the same approved scheduling authority using the immutable numeric
+repository and issue IDs from fresh readback. Never let a local clone or
+intake request ID confer ownership. When using a shared/local Workboard,
+use its existing claim/lease and collector (#909/#910); do not start this ledger
+alongside it. A fixed-local host that does not use Workboard may serialize
+both entry paths through this single persistent authority. The second host
+must forward to that authority or stop. Separate copied SQLite stores are not
+coordination, and a live host mapping is still required.
+
+Initialize `scripts/online-execution-journal.py init --journal-dir <private-absolute-dir>`
+once, and persist its distinct returned journal ID in host configuration.
+This initial primitive supports only same-repository code/issue ownership;
+cross-repository workflows need a separately proven mapping.
+It uses the same private-file/locking/durability checks as the intake journal
+but a separate `execution.sqlite3`. Never remove or recreate it to resume.
+All other commands take `--journal-dir` and `--journal-id` plus a versioned
+JSON object on stdin. Before checkout, a fixed-local authority supplies:
+
+```json
+{
+  "schema_version": 1,
+  "authority": "fixed-local",
+  "source": "intake",
+  "root": {"repo": "owner/repo", "repo_id": 55, "issue": 42, "issue_id": 1042},
+  "scope": "chain",
+  "workflow_revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "issue_state": "open",
+  "existing_work": "clear"
+}
+```
+
+Run `reserve` only using actual open identity and canonical existing-work
+observations; `source` may be intake, patrol, or named. The single winner
+receives `execution_reserved: true`, an opaque run ID, owner token, and branch
+name. Persist the token privately with the host run, never in a commit, PR,
+issue or user-visible log. Only this winner may begin the separately authorized
+workflow; other callers remain held, even after timeout or restart. This is
+not a transferable lease, credential or automatic claim recovery. Reopening
+an issue, changing scope, or choosing a different request ID is not a reset.
+
+For chain, use the canonical bounded spawn/depth/eligibility checks first,
+then `admit` with schema_version, root, run_id, owner_token, child (same shape
+as root), issue_state and existing_work. Only `member-admitted` is a new
+admission. Both root and child use the same numeric ownership index and the
+total cap is ten. An already-owned child returns `child-blocked` with its
+number, persists it as refused/not-run, and must be reported separately;
+do not count it as an admitted member or silently drop it. This does not
+replace the chain's own eligibility, per-root depth or all-member manifest.
+
+After actual gated push and exact remote-head readback, `prepare` accepts the
+root/run/scope/revision, owner_token, ordered admitted `members`, matching numeric `member_ids` keyed by issue number, sorted
+`blocked_members`, branch, base_ref, base, head and remote_head (full SHA,
+equal to head). It freezes that candidate and returns `pr_reserved: true`
+only once; it does not authorize a PR POST. Canonical publication and egress
+gates still apply, and the actual fixed-host adapter must prevent reuse of a
+reservation at the side-effect boundary. Failed or lost publication remains
+pending, not retryable. `reconcile` consumes the same candidate fields without
+owner_token, plus the authoritative observation status (unique), open PR
+state, draft=true, same_issue=true, numeric head_repo_id/base_repo_id,
+member_states (every admitted member still open), freshly observed member_ids,
+and actual pr/pr_id.
+Only a matching pinned remote branch, exact candidate and open unique linked
+draft returns `resume-existing-draft`; the durable PR identity cannot change.
+Return the matching identity and refused members, then separately use the
+normal handoff/test/evidence checks. Unknown or mismatched readback stays held.
+A receipt is not quiescence, a verified result, or permission to redispatch
+or write to the same branch. No timeout-based takeover, auto release,
+generation-fencing or cross-host guarantee is implemented.
+
+Offline fixtures exercise two selectors racing at the reservation boundary
+with separate candidate clones, a real local bare Git branch and untouched
+human main/WIP, reciprocal root/child contention, and a crash simulation after
+a fake draft POST. A live fixed authority that actually binds every host path
+and the real PR transport is still pending. Do not claim the helper alone
+prevents uncontrolled external callers or independently authenticates host
+observations.
+
 ## Workflow boundary
 
 After a ready plan, follow the same pinned issue → diagnose → implement →
@@ -320,7 +403,9 @@ verify → handoff phases in the existing canonical skills.
 
 1. Select and re-read named issue and open PRs, author associations, dependencies,
    existing work and lease; respect actionability/clarity, privacy/hold and
-   existing-work gates; no fresh work on an already claimed issue.
+   existing-work gates; no fresh work on an already claimed issue. Direct
+   continuation and patrol must use the same actual execution authority before
+   checkout (Workboard or fixed-local as above); if not wired, stop.
 2. Isolated checkout at fresh default-branch commit; no user's main checkout
    switch, spec change or dependency/runtime install without the canonical
    preflight. Stop on an unknown base, no real executable, or inappropriate
