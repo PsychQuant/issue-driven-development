@@ -7,6 +7,8 @@ coordinator is responsible for the completeness of its initial admissions.
 import argparse
 import hashlib
 import json
+import os
+import stat
 from pathlib import Path
 import re
 import subprocess
@@ -56,7 +58,109 @@ def positive_id(value):
     return type(value) is int and value > 0
 
 
-def member_sources(repo, rows, payloads):
+def member_comments(repo, repo_url, n, count, seen):
+    # Do not interpret a failed/truncated page as an empty list. The observed
+    # issue count is an additional completeness check on REST pagination.
+    require(type(count) is int and 0 <= count <= 10000, f"invalid comment count for #{n}")
+    comments = []
+    for page in range(1, count // 100 + 2):
+        path = f"repos/{repo}/issues/{n}/comments?per_page=100&page={page}"
+        batch = decode(run(["gh", "api", path]))
+        expected = min(100, count - len(comments))
+        require(isinstance(batch, list) and len(batch) == expected,
+                f"comment page missing or inconsistent for #{n}")
+        for obj in batch:
+            require(isinstance(obj, dict) and positive_id(obj.get("id"))
+                    and obj["id"] not in seen
+                    and obj.get("issue_url") == f"{repo_url}/issues/{n}"
+                    and isinstance(obj.get("body"), str)
+                    and all(isinstance(obj.get(k), str) and bool(obj[k])
+                            for k in ("created_at", "updated_at", "author_association"))
+                    and isinstance(obj.get("user"), dict)
+                    and positive_id(obj["user"].get("id"))
+                    and isinstance(obj["user"].get("login"), str),
+                    f"invalid comment identity or body for #{n}")
+            seen.add(obj["id"])
+            comments.append({k: obj[k] for k in
+                             ("id", "body", "created_at", "updated_at", "author_association")})
+            comments[-1]["user"] = {"id": obj["user"]["id"], "login": obj["user"]["login"]}
+    return comments
+
+
+def plain_filename(name):
+    return (isinstance(name, str) and bool(name) and name not in (".", "..")
+            and not name.startswith("-") and not any(c in name for c in "/\\")
+            and not any(ord(c) < 32 or ord(c) == 127 for c in name)
+            and name.casefold() not in (".gitignore", ".gitattributes", "_manifest.json"))
+
+
+def safe_local_file(path):
+    # Reject symlinks (including parent paths), devices, FIFOs and hardlinks;
+    # this is a local snapshot, not a way to read arbitrary files.
+    require(not path.is_symlink(), "attachment path is a symlink")
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        info = os.fstat(fd)
+        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, "attachment is not a private regular file")
+        return os.fdopen(fd, "rb")
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def member_attachments(directory, n, texts):
+    # Share the downloader's closed link detector; never request any URL
+    # here, even if the detector would allow the downloader to fetch it.
+    sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+    import attachment_links
+    urls = set()
+    for text in texts:
+        for url, verdict in attachment_links.scan(text or "", "github.com"):
+            require(verdict == "get", f"unread or unsafe attachment in #{n}")
+            urls.add(url)
+    folder = Path(directory).resolve()
+    for component in (".claude", ".idd", "attachments", f"issue-{n}"):
+        folder /= component
+        require(not folder.is_symlink(), f"symlink attachment directory for #{n}")
+        require(not folder.exists() or folder.is_dir(), f"invalid attachment directory for #{n}")
+    manifest = folder / "_manifest.json"
+    if not manifest.exists() and not manifest.is_symlink():
+        require(not urls, f"missing attachment manifest for #{n}")
+        return {"manifest_sha256": None, "files": []}
+    with safe_local_file(manifest) as f:
+        raw = f.read()
+    obj = decode(raw.decode("utf-8", errors="strict"))
+    require(isinstance(obj, dict) and type(obj.get("issue")) is int and obj["issue"] == n
+            and isinstance(obj.get("files"), list), f"invalid attachment manifest for #{n}")
+    seen_urls, seen_names, seen_inodes, results = set(), set(), set(), []
+    for row in obj["files"]:
+        require(isinstance(row, dict), f"invalid attachment entry for #{n}")
+        url, name, checksum, size = (row.get(k) for k in ("url", "filename", "sha256", "size_bytes"))
+        require("error" not in row and isinstance(url, str) and url in urls and url not in seen_urls
+                and plain_filename(name) and name.casefold() not in seen_names
+                and isinstance(checksum, str) and re.fullmatch(r"[0-9a-f]{64}", checksum)
+                and type(size) is int and size >= 0, f"invalid or extraneous attachment entry for #{n}")
+        seen_urls.add(url)
+        seen_names.add(name.casefold())
+        h = hashlib.sha256()
+        actual = 0
+        with safe_local_file(folder/name) as f:
+            info = os.fstat(f.fileno())
+            inode = (info.st_dev, info.st_ino)
+            require(inode not in seen_inodes, f"multiple attachment rows alias one file for #{n}")
+            seen_inodes.add(inode)
+            require(info.st_size == size, f"attachment bytes differ from manifest for #{n}")
+            for chunk in iter(lambda: f.read(1024*1024), b""):
+                h.update(chunk)
+                actual += len(chunk)
+        require(actual == size and h.hexdigest() == checksum, f"attachment bytes differ from manifest for #{n}")
+        results.append({"path": f".claude/.idd/attachments/issue-{n}/{name}",
+                        "size_bytes": size, "sha256": checksum})
+    require(seen_urls == urls, f"attachment list differs from manifest for #{n}")
+    return {"manifest_sha256": digest_bytes(raw), "files": results}
+
+
+def member_sources(directory, repo, rows, payloads, evidence):
     """Bind actual REST observations, not issue IDs supplied by a reviewer."""
     def api(path):
         obj = decode(run(["gh", "api", path]))
@@ -65,9 +169,11 @@ def member_sources(repo, rows, payloads):
     root = api(f"repos/{repo}")
     require(positive_id(root.get("id")) and isinstance(root.get("full_name"), str)
             and root["full_name"].casefold() == repo.casefold()
-            and isinstance(root.get("url"), str) and bool(root["url"]),
+            and isinstance(root.get("url"), str)
+            and root["url"].casefold() == f"https://api.github.com/repos/{repo}".casefold(),
             "invalid member repository identity")
     seen_ids = set()
+    seen_comments = set()
     sources = []
     for n in sorted(rows):
         obj = api(f"repos/{repo}/issues/{n}")
@@ -82,12 +188,17 @@ def member_sources(repo, rows, payloads):
         seen_ids.add(obj["id"])
         payload = {"title": obj["title"], "body": obj["body"]}
         payloads[n] = payload
+        comments = member_comments(repo, root["url"], n, obj.get("comments"), seen_comments)
+        attachments = member_attachments(directory, n, [obj["body"], *(c["body"] for c in comments)])
+        observed_evidence = {"number": n, "phase": rows[n]["phase"], "comments": comments, "attachments": attachments}
+        evidence[n] = observed_evidence
         sources.append({"number": n, "id": obj["id"], "state": obj["state"],
-                        "updated_at": obj["updated_at"], "requirements_sha256": digest_bytes(canonical(payload))})
+                        "updated_at": obj["updated_at"], "requirements_sha256": digest_bytes(canonical(payload)),
+                        "evidence_sha256": digest_bytes(canonical(observed_evidence))})
     return root["id"], root["url"], sources
 
 
-def observe(directory, repo, pr, payloads=None):
+def observe(directory, repo, pr, payloads=None, evidence=None):
     require(REPO.fullmatch(repo) and all(part not in (".", "..") for part in repo.split("/"))
             and re.fullmatch(NUM, pr), "invalid PR locator")
     raw = decode(run(["gh", "pr", "view", pr, "--repo", repo, "--json",
@@ -163,7 +274,8 @@ def observe(directory, repo, pr, payloads=None):
     require(all(issue in named for issue in code if rows[issue]["phase"] == "verified"
                 or (rows[issue]["phase"] == "failed" and rows[issue]["commit"] != "none")),
             "verified or partially committed member missing from Refs")
-    repo_id, repo_url, sources = member_sources(repo, rows, payloads if payloads is not None else {})
+    repo_id, repo_url, sources = member_sources(directory, repo, rows, payloads if payloads is not None else {},
+                                                    evidence if evidence is not None else {})
     # A closed code member cannot be presented as an independently verified
     # open delivery, even when the published node table said verified.
     held = sorted(set(held) | {x["number"] for x in sources
@@ -240,7 +352,7 @@ def validate_report_scope(snapshot, html, gate):
                 "independent canonical review is incomplete or not clean")
 
 
-def input_digests(folder, identity, payloads):
+def input_digests(folder, identity, payloads, evidence):
     files = {}
     for n in identity["code_members"]:
         path = folder / f"issue_{n}.json"
@@ -249,13 +361,19 @@ def input_digests(folder, identity, payloads):
         require(decode(raw.decode("utf-8", errors="strict")) == payloads[n],
                 f"review input for #{n} differs from frozen requirements")
         files[path.name] = digest_bytes(raw)
+    ev = folder / "chain-evidence.json"
+    require(ev.is_file() and not ev.is_symlink(), "missing canonical chain evidence")
+    raw = ev.read_bytes()
+    require(decode(raw.decode("utf-8", errors="strict")) == [evidence[n] for n in sorted(evidence)],
+            "canonical chain requirements inputs changed: evidence")
+    files[ev.name] = digest_bytes(raw)
     context = folder / "context.md"
     require(context.is_file() and not context.is_symlink(), "missing canonical requirements context")
     files[context.name] = digest_bytes(context.read_bytes())
     return {"snapshot_sha256": digest_bytes(canonical(identity)), "files": files}
 
 
-def materialize(folder, identity, payloads):
+def materialize(folder, identity, payloads, evidence):
     # Run the existing canonical requirement builder on precisely the verified
     # observation. Nothing gets substituted by a second porcelain read.
     seal = folder / "chain-review-inputs.json"
@@ -264,10 +382,14 @@ def materialize(folder, identity, payloads):
     for n in identity["code_members"]:
         with (folder / f"issue_{n}.json").open("xb") as f:
             f.write(canonical(payloads[n]) + b"\n")
+    evidence_path = folder / "chain-evidence.json"
+    with evidence_path.open("xb") as f:
+        f.write(canonical([evidence[n] for n in sorted(evidence)]) + b"\n")
     run([sys.executable, str(Path(__file__).resolve().with_name("verify-round.py")),
-         "context", "--dir", str(folder), "--issues", " ".join(map(str, identity["code_members"]))])
+         "context", "--dir", str(folder), "--issues", " ".join(map(str, identity["code_members"])),
+         "--chain-evidence"])
     with seal.open("xb") as f:
-        f.write(canonical(input_digests(folder, identity, payloads)) + b"\n")
+        f.write(canonical(input_digests(folder, identity, payloads, evidence)) + b"\n")
 
 
 def main():
@@ -277,8 +399,8 @@ def main():
         parser.add_argument("--" + key, required=True)
     a = parser.parse_args()
     try:
-        payloads = {}
-        result = observe(a.directory, a.repo, a.pr, payloads)
+        payloads, evidence = {}, {}
+        result = observe(a.directory, a.repo, a.pr, payloads, evidence)
         path = Path(a.snapshot)
         if a.mode == "freeze":
             # No overwrite: a restarted or stale review needs a new round directory.
@@ -289,11 +411,11 @@ def main():
             require(decode(path.read_text(encoding="utf-8")) == result,
                     "PR review scope changed since freeze")
             if result["kind"] == "chain" and a.mode == "materialize":
-                materialize(path.parent, result, payloads)
+                materialize(path.parent, result, payloads, evidence)
             elif result["kind"] == "chain" and a.mode == "check-inputs":
                 receipt = path.parent / "chain-review-inputs.json"
                 require(receipt.is_file() and not receipt.is_symlink()
-                        and decode(receipt.read_text(encoding="utf-8")) == input_digests(path.parent, result, payloads),
+                        and decode(receipt.read_text(encoding="utf-8")) == input_digests(path.parent, result, payloads, evidence),
                         "canonical chain requirements inputs changed since materialization")
         print(json.dumps(result))
     except (ValueError, OSError, subprocess.SubprocessError) as exc:

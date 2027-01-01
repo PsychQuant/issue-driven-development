@@ -1,5 +1,6 @@
 """Actual chain PR review source; fake gh exposes observations, real isolated git."""
 import importlib.util
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -37,6 +38,10 @@ class ReviewScope(unittest.TestCase):
 if [ "$1" = api ]; then
   case "$2" in
     repos/o/r) cat "$MEMBERS/repo.json";;
+    repos/o/r/issues/*/comments\\?*)
+      n=${2#repos/o/r/issues/}; n=${n%%/*}
+      page=${2##*page=}
+      cat "$MEMBERS/$n-comments-$page.json";;
     repos/o/r/issues/*) cat "$MEMBERS/${2##*/}.json";;
     *) exit 91;;
   esac
@@ -52,6 +57,7 @@ else exit 91; fi
         (self.members / "repo.json").write_text(json.dumps({"id": 100, "full_name": "o/r", "url": "https://api.github.com/repos/o/r"}))
         for n in (42, 43, 44, 45):
             self.save_member(n)
+            self.save_comments(n, [])
         self.pr = {"number": 9, "state": "OPEN", "headRefName": "idd/chain-42-test",
                    "baseRefName": "main", "baseRefOid": self.base, "headRefOid": self.head,
                    "body": self.body()}
@@ -60,9 +66,165 @@ else exit 91; fi
     def save_member(self, n, **updates):
         obj = {"id": 1000+n, "number": n, "state": "open", "title": f"Member {n}",
                "body": f"Requirement {n}", "repository_url": "https://api.github.com/repos/o/r",
-               "updated_at": "2027-01-01T10:00:00Z"}
+               "updated_at": "2027-01-01T10:00:00Z", "comments": 0}
         obj.update(updates)
         (self.members / f"{n}.json").write_text(json.dumps(obj))
+
+    def comment(self, n, cid, body):
+        return {"id": cid, "issue_url": f"https://api.github.com/repos/o/r/issues/{n}",
+                "body": body, "created_at": "2027-01-01T10:00:00Z",
+                "updated_at": "2027-01-01T10:00:00Z", "author_association": "MEMBER",
+                "user": {"id": 123, "login": "fixture"}}
+
+    def save_comments(self, n, rows):
+        self.save_member(n, comments=len(rows))
+        for i in range(len(rows)//100 + 1):
+            (self.members / f"{n}-comments-{i+1}.json").write_text(json.dumps(rows[100*i:100*(i+1)]))
+
+    def attachment(self, n, url, content=b"fixture attachment", filename="requirements.pdf"):
+        folder = self.cwd / ".claude/.idd/attachments" / f"issue-{n}"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder/filename).write_bytes(content)
+        manifest = folder/"_manifest.json"
+        manifest.write_text(json.dumps({"issue": n, "fetched_at": "2027-01-01T10:00:00Z",
+                           "fetched_by": "idd-diagnose", "files": [{"url": url, "filename":filename,
+                           "sha256": hashlib.sha256(content).hexdigest(), "size_bytes": len(content)}]}))
+        return folder, manifest
+
+    def test_paginated_comments_bind_child_requirements_and_actual_context(self):
+        rows = [self.comment(44, 10000+i, f"comment {i}") for i in range(100)]
+        rows.append(self.comment(44, 10100, "Late comment-only acceptance criterion"))
+        self.save_comments(44, rows)
+        self.freeze()
+        got = self.run_helper("materialize")
+        self.assertEqual(got.returncode, 0, got.stderr)
+        context = (self.root/"context.md").read_text()
+        self.assertIn("Late comment-only acceptance criterion", context)
+        self.assertEqual(self.run_helper("check-inputs").returncode, 0)
+        rows[-1]["body"] = "Edited comment-only acceptance criterion"
+        self.save_comments(44, rows)
+        self.assertNotEqual(self.run_helper("check-inputs").returncode, 0)
+
+    def test_same_head_comment_edit_after_freeze_blocks_materialize(self):
+        rows = [self.comment(45, 22000, "meeting decision")]
+        self.save_comments(45, rows)
+        result = self.freeze()
+        self.assertNotIn("meeting decision", json.dumps(result))
+        rows[0]["body"] = "changed meeting decision"
+        self.save_comments(45, rows)
+        self.assertNotEqual(self.run_helper("materialize").returncode, 0)
+        self.assertFalse((self.root/"context.md").exists())
+
+    def test_frozen_child_comment_and_attachment_reach_actual_codex_prompt(self):
+        url = "https://github.com/user-attachments/files/123/requirements.pdf"
+        self.save_comments(44, [self.comment(44, 30000, "Late acceptance " + url)])
+        self.attachment(44, url)
+        self.freeze()
+        self.assertEqual(self.run_helper("materialize").returncode, 0)
+        (self.root/"diff.patch").write_text("fixture diff")
+        got = subprocess.run(["python3", str(ROOT/"verify-round.py"), "codex-prompt", "--dir", str(self.root)],
+                             env=self.env, capture_output=True, text=True)
+        self.assertEqual(got.returncode, 0, got.stderr)
+        prompt = (self.root/"codex-prompt.md").read_text()
+        self.assertIn("Late acceptance", prompt)
+        self.assertIn(".claude/.idd/attachments/issue-44/requirements.pdf", prompt)
+        self.assertIn("text-only reviewers must report unread attachment content as UNKNOWN", prompt)
+        before_requirements = prompt.split("## THE REQUIREMENTS",1)[0]
+        self.assertIn("Do not claim that you read attachment bytes", before_requirements)
+        self.assertNotIn("Everything you need is in this message", before_requirements)
+
+    def test_same_size_wrong_attachment_digest_at_freeze_holds(self):
+        url = "https://github.com/user-attachments/files/123/requirements.pdf"
+        self.save_comments(44, [self.comment(44, 30000, url)])
+        folder, _ = self.attachment(44, url)
+        (folder/"requirements.pdf").write_bytes(b"X" * len(b"fixture attachment"))
+        self.assertNotEqual(self.run_helper().returncode, 0)
+        self.assertFalse(self.snapshot.exists())
+
+    def test_comment_identity_truncation_and_missing_page_hold(self):
+        rows = [self.comment(43, 20000+i, "requirement") for i in range(101)]
+        self.save_comments(43, rows)
+        last = self.members/"43-comments-2.json"
+        for changed in ([], [dict(rows[-1], issue_url="https://api.github.com/repos/o/r/issues/42")],
+                        [rows[0]], [dict(rows[-1], body=7)]):
+            with self.subTest(changed=changed):
+                last.write_text(json.dumps(changed))
+                self.assertNotEqual(self.run_helper().returncode, 0)
+                self.assertFalse(self.snapshot.exists())
+        last.unlink()
+        self.assertNotEqual(self.run_helper().returncode, 0)
+
+    def test_comment_attachment_missing_or_changed_bytes_hold(self):
+        url = "https://github.com/user-attachments/files/123/requirements.pdf"
+        self.save_comments(44, [self.comment(44, 30000, f"[criteria]({url})")])
+        self.assertNotEqual(self.run_helper().returncode, 0)
+        folder, manifest = self.attachment(44, url)
+        self.freeze()
+        got = self.run_helper("materialize")
+        self.assertEqual(got.returncode, 0, got.stderr)
+        self.assertIn(".claude/.idd/attachments/issue-44/requirements.pdf", (self.root/"context.md").read_text())
+        self.assertEqual(self.run_helper("check-inputs").returncode, 0)
+        (folder/"requirements.pdf").write_bytes(b"X" * len(b"fixture attachment"))
+        self.assertNotEqual(self.run_helper("check-inputs").returncode, 0)
+
+    def test_unsafe_unread_extraneous_and_symlink_attachment_hold(self):
+        for url in ("https://example.com/o/r/releases/download/tag/page.pdf",
+                    "https://github.com/user-attachments/files/123/%2e%2e",
+                    "https://github.com/user-attachments/files/123/requirements.pdf"):
+            self.save_comments(44, [self.comment(44, 30000, url)])
+            self.assertNotEqual(self.run_helper().returncode, 0)
+            self.assertFalse(self.snapshot.exists())
+        url = "https://github.com/user-attachments/files/123/requirements.pdf"
+        folder, manifest = self.attachment(44, url)
+        file = folder/"requirements.pdf"
+        other = self.root/"outside"
+        other.write_bytes(file.read_bytes())
+        file.unlink()
+        file.symlink_to(other)
+        self.assertNotEqual(self.run_helper().returncode, 0)
+        file.unlink()
+        file.write_bytes(other.read_bytes())
+        self.save_comments(44, [])
+        self.assertNotEqual(self.run_helper().returncode, 0)
+
+    def test_actual_post_block_holds_on_new_comment_and_attachment_bytes(self):
+        url = "https://github.com/user-attachments/files/123/requirements.pdf"
+        rows = [self.comment(44, 30000, url)]
+        self.save_comments(44, rows)
+        folder, _ = self.attachment(44, url)
+        self.freeze()
+        self.assertEqual(self.run_helper("materialize").returncode, 0)
+        # Even a valid-looking rendered aggregate cannot bypass the final
+        # production check when another member changes after materialize.
+        self.save_comments(44, rows + [self.comment(44, 30001, "new acceptance")])
+        self.assert_post_held("PR review scope changed since freeze", materialized=True)
+        shutil.rmtree(self.root/"round")
+        shutil.rmtree(self.root/"plugin")
+        self.save_comments(44, rows)
+        (folder/"requirements.pdf").write_bytes(b"changed after review")
+        self.assert_post_held("attachment bytes differ from manifest", materialized=True)
+
+    def test_actual_step1_5_chain_never_uses_root_only_moving_check(self):
+        self.freeze()
+        self.assertEqual(self.run_helper("materialize").returncode, 0)
+        shutil.copy2(self.snapshot, self.root/"pr-review-scope.json")
+        block = SKILL.read_text().split("### Step 1.5:",1)[1].split("```bash\n",1)[1].split("\n```",1)[0]
+        for shell in ("bash", "zsh"):
+            if shutil.which(shell):
+                got = subprocess.run([shell, "-c", "set -eu\n" + block], env=dict(
+                    self.env, INPUT_SOURCE="pr", CHAIN_KIND="chain", VERIFY_DIR=str(self.root),
+                    CWD=str(self.cwd), CLAUDE_PLUGIN_ROOT=str(ROOT.parent), GITHUB_REPO="o/r", PR="9"),
+                    capture_output=True, text=True)
+                self.assertEqual(got.returncode, 0, got.stderr)
+
+    def test_manifest_edit_after_freeze_even_with_valid_new_hash_holds(self):
+        url = "https://github.com/user-attachments/files/123/requirements.pdf"
+        self.save_comments(44, [self.comment(44, 30000, url)])
+        self.attachment(44, url)
+        self.freeze()
+        self.assertEqual(self.run_helper("materialize").returncode, 0)
+        self.attachment(44, url, b"replacement bytes with updated manifest")
+        self.assertNotEqual(self.run_helper("check-inputs").returncode, 0)
 
     def test_member_source_identity_and_body_changes_same_head_hold(self):
         result = self.freeze()
@@ -295,7 +457,7 @@ AskUserQuestion() { echo unexpected-question; exit 1; }
         (round_dir / "pointer_template.md").write_text("pointer to __MASTER_URL__\n")
         shutil.copy2(self.snapshot, round_dir / "pr-review-scope.json")
         if materialized:
-            for name in ["context.md", "chain-review-inputs.json", "issue_42.json", "issue_43.json", "issue_44.json"]:
+            for name in ["context.md", "chain-review-inputs.json", "chain-evidence.json", "issue_42.json", "issue_43.json", "issue_44.json"]:
                 shutil.copy2(self.root / name, round_dir / name)
         stub = self.root / "plugin" / "scripts"
         stub.mkdir(parents=True)

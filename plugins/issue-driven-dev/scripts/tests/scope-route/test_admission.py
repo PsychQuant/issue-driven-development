@@ -265,10 +265,12 @@ if sys.argv[1] == "api":
     path = sys.argv[2]
     if path == "repos/fixture/repo":
         result = {"id": 100, "full_name": "fixture/repo", "url": "https://api.github.com/repos/fixture/repo"}
+    elif "/comments?" in path:
+        result = []
     else:
         n = int(path.rsplit("/", 1)[1])
         result = {"id": 1000+n, "number": n, "title": f"Member {n}", "body": "Requirement",
-                  "state": "open", "updated_at": "2027-01-01T10:00:00Z", "repository_url": "https://api.github.com/repos/fixture/repo"}
+                  "state": "open", "comments": 0, "updated_at": "2027-01-01T10:00:00Z", "repository_url": "https://api.github.com/repos/fixture/repo"}
     print(json.dumps(result))
 else:
     print(open(os.environ["OBSERVATION"]).read())

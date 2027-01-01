@@ -309,10 +309,22 @@ Meetings and trackers remain separate. No user-selected subset can narrow
 this scope. Old/malformed chain handoffs hold; ordinary PRs retain their
 existing route. The snapshot also binds numeric repo/issue identities, observed
 state and update revision, and each member's title/body digest, including
-non-code members. At diff collection `materialize` re-observes the entire
+non-code members. For GitHub.com, it observes every member's paginated REST comment list
+(positive unique identities, exact issue URL, body/author/revision, count and
+complete page lengths; over 10,000 comments holds). The same attachment-link
+detector as the existing downloader reads all bodies and comments. Anything
+recognized as unread/unsafe, or missing from the local manifest, holds. Every
+manifest row must correspond one-to-one to a currently observed URL; the
+manifest bytes, plain unique local filenames, file size and SHA-256 are
+checked. Symlink/non-regular/hardlinked paths are rejected, and the helper
+does not fetch remote attachments. A previously valid manifest with no longer
+referenced entries also holds; regenerate it outside the review round. At diff collection `materialize` re-observes the entire
 snapshot and directly supplies canonical `issue_N.json` and `context.md`
 from those same checked requirements (no separate moving issue read). The
-round records hashes of the generated input files. Before dispatch, before
+fenced context includes all-member comment evidence and exact reviewer paths
+from `chain-evidence.json`. The round records hashes of the generated input
+files. Every file-capable reviewer must read the exact paths from the target
+clone; a text-only seat cannot claim attachment contents were read. Before dispatch, before
 aggregation and before posting, `check-inputs` repeats the observations and
 checks the recorded local inputs; changed or missing data requires a new
 round. Closed code members are held. The chain's canonical
@@ -324,9 +336,11 @@ aggregate PASS; rendered FAIL can report those blockers.
 This protects the observed published handoff, **not** the completeness or
 authenticity of a manifest already edited before first observation. Actual
 independent reviewers still run through the canonical gates. It is not a
-merge/close permission or a cross-host execution lease. Comment-only requirements,
-attachment bytes and manifest paths are not frozen by this change; their
-freshness must be handled independently. A transient edit restored between
+merge/close permission or a cross-host execution lease. This binds the existing
+local manifest and file bytes, not whether the remote server changes bytes
+behind an unchanged URL, or whether the manifest was already fabricated before
+first observation. It does not attest that reviewers actually read the bytes.
+A transient edit restored between
 reads and the race between the final GitHub read and posting a comment are
 not ruled out (no atomic GitHub read-and-comment transaction). The local
 round receipt detects accidental input drift, not a malicious coordinator
