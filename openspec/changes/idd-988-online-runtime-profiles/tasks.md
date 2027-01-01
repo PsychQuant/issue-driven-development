@@ -13,6 +13,7 @@
 - [x] Native fixed-local draft readback from exact pinned GitHub.com repository, writer, head/base refs, members and canonical PR declarations into the existing execution journal (fake REST); unknown remains held, no POST.
 - [x] Bind fixed-local draft approval to exact candidate, numeric writer and byte-exact title/body digest before reservation; reject modified content or writer in native readback and hold older unbound execution journals. No new host publishing path.
 - [x] Native fixed-local draft publication adapter: actual durable prepare winner, canonical exact gated POST, positive identity pin, independent readback, and no-replay fake REST tests; trusted host authorization remains external.
+- [x] Native fixed-local pre-checkout admission adapter: fresh pinned identity and canonical existing-work observation, single journal winner, post-claim recheck, and fake REST/real isolated Git race tests. Host selector/dispatch wiring and native chain-child admission remain pending.
 - [x] Document the portable entry and canonical gate/transport boundaries, leaving native default unchanged.
 
 ## 2. Host integrations (remaining)
@@ -24,4 +25,4 @@
 - [ ] Exercise one disposable issue/PR fixture through the whole canonical workflow and real CI with each available host; report unavailable hosts as blocked and preserve native rest/chain safeguards.
 - [ ] Verify handoff of a real single-agent draft to independent review of the exact head; canonical verification and Spectra archive.
 
-The offline contract, fixed GitHub.com writer integration and fixed-local execution reservation primitive are implemented. Live host approval, additional canonical issue semantics, non-native adapters and full native acceptance are not certified by the fixtures.
+The offline contract, fixed GitHub.com writer integration and fixed-local execution reservation primitive and native pre-checkout adapter are implemented. Live host approval, additional canonical issue semantics, non-native adapters and full native acceptance are not certified by the fixtures.

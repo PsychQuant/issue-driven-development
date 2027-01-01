@@ -19,4 +19,8 @@ python3 -I "$HERE/test_execution.py"; assert_exit "fixed-local execution admissi
 python3 -I "$HERE/test_draft_readback.py"; assert_exit "native fixed-local draft readback Python tests" 0 "$?"
 python3 -I "$HERE/test_draft_receipt.py"; assert_exit "native pinned draft receipt Python tests" 0 "$?"
 python3 -I "$HERE/test_draft_native.py"; assert_exit "native fixed-local draft publication Python tests" 0 "$?"
+git_fixture_init "$FIXTURE/native/owner/repo.git" --bare -b main
+git_fixture_init "$FIXTURE/native/main" -b main
+export IDD_ONLINE_NATIVE_GIT="$FIXTURE/native"
+python3 -I "$HERE/test_execution_native.py"; assert_exit "native fixed-local execution admission Python tests" 0 "$?"
 print_summary "online-runtime"

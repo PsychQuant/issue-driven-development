@@ -315,7 +315,7 @@ GitHub writes. Actual host confirmation adapters, end-to-end issue
 preparation, native chain, PR publication and independent exact-head review
 remain pending. It is not a GitHub App, Enterprise or Dot connector adapter.
 
-## Single fixed-local execution authority (offline primitive)
+## Single fixed-local execution authority (native admission adapter and journal)
 
 Issue creation deduplicates a request ID, not work on an issue. Before either
 direct continuation or a scheduled patrol creates an isolated checkout, both
@@ -336,8 +336,40 @@ It uses the same private-file/locking/durability checks as the intake journal
 but a separate `execution.sqlite3`. Never remove or recreate it to resume.
 Execution DB schema 2 requires a text-bound publication; older schema 1
 requires explicit trusted reconciliation, never an automatic migration or reset.
-All other commands take `--journal-dir` and `--journal-id` plus a versioned
-JSON object on stdin. Before checkout, a fixed-local authority supplies:
+All other journal commands take `--journal-dir` and `--journal-id`
+plus a versioned JSON object on stdin. For a trusted fixed GitHub.com host,
+the direct-intake, patrol and named selectors MUST enter
+`scripts/online-execution-native.py` with the same configured
+`--authority fixed-local --repo --repo-id --writer-id --journal-dir --journal-id`.
+The request contains only schema_version, root (numeric identities from the
+selector's fresh readback), source, scope and workflow_revision. The caller
+must not supply issue_state or existing_work; those are observations made by
+the adapter itself. Existing host authorization, eligibility/diagnosis and
+the pinned GitHub/git transport configuration remain prerequisites.
+
+The adapter reads the pinned writer, repo and exact open issue identity and
+creation time, creates an isolated temporary **bare observation repository**
+with an exact effective all-branches refspec (not a workflow checkout; inherited negative refspecs fail closed), and invokes the existing
+`check-existing-work.sh` using that exact issue metadata. The fixed-host
+read path explicitly targets GitHub.com; malformed or incomplete PR rows,
+duplicate JSON keys, wrong base repository identity, failed/truncated
+relevant reads, or a missing fetched default branch cannot mean clear.
+Use the canonical PR/branch evidence rules, not another matching algorithm.
+A closed issue, PR, existing branch to resume, unknown lookup, changed
+identity or invalid source cannot win a new claim. Only one journal
+transaction can reserve an issue across the three selectors; the winner
+repeats the actual remote observation before exposing its token and checks
+the original durable reservation again. A new blocker after reservation
+withholds the token and holds the run for trusted reconciliation, never
+restarts it. The adapter itself performs no checkout/dispatch or GitHub
+writes. It cannot see unpublished work outside the fixed authority or
+guarantee a simultaneous GitHub snapshot; other hosts must forward through
+this authority or use Workboard. The fixture exercises the real adapter,
+canonical lookup, local bare Git and two contenders with fake REST; it does
+not prove orchestration in a configured real Codex/Dot host.
+
+The internal journal `reserve` observation (not an alternative entry point)
+has the following shape:
 
 ```json
 {
@@ -352,7 +384,7 @@ JSON object on stdin. Before checkout, a fixed-local authority supplies:
 }
 ```
 
-Run `reserve` only using actual open identity and canonical existing-work
+The adapter runs `reserve` only using its actual open identity and canonical existing-work
 observations; `source` may be intake, patrol, or named. The single winner
 receives `execution_reserved: true`, an opaque run ID, owner token, and branch
 name. Persist the token privately with the host run, never in a commit, PR,

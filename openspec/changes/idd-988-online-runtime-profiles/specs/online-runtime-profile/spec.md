@@ -225,6 +225,20 @@ mismatched approval and text before reserving publication; a digest is not
 independent proof of human authorization. An older journal without these
 bindings SHALL remain held pending trusted reconciliation, never be reset.
 
+The trusted fixed-local pre-checkout adapter SHALL derive open/clear only
+from fresh pinned numeric repository/writer/issue readback and the canonical
+existing-work lookup; selector-supplied observations SHALL NOT authorize a
+reservation. It SHALL pin the GitHub.com read host and use an isolated bare
+observation repository with all remote branches, not a user's worktree or a
+workflow checkout. A missing PR body or merge state, malformed/ambiguous
+response, wrong repository or missing default branch SHALL NOT yield clear.
+Only the durable winner MAY expose an execution token after repeating
+the authoritative observations and checking the reservation. Uncertainty
+after a reservation SHALL hold that run without exposing a token or creating
+another reservation. Host eligibility, actual workflow authorization and
+dispatch integration remain separate requirements; this does not establish
+GitHub atomicity or cross-host visibility of unpublished work.
+
 A fixed-local owner SHALL freeze its candidate after actual remote head
 readback before requesting one gated draft publication. A timeout or lost
 response SHALL NOT release execution or publication reservation. Authoritative
@@ -240,6 +254,12 @@ alone is not that integration.
 - **WHEN** native intake has read back an approved new issue and patrol sees it as clear, and both reach the authority before checkout
 - **THEN** only one root run, branch and workspace may begin, and human main/WIP is unchanged
 - **AND** a member already owned by another run is reported blocked, not counted as completed
+
+#### Scenario: actual existing work changes or cannot be read
+
+- **WHEN** a source selects an open root but the canonical PR/branch check is blocked, resume, malformed or unavailable
+- **THEN** it receives no execution token or checkout reservation
+- **AND** if evidence changes after the one reservation, all selectors hold pending trusted reconciliation; no second execution starts.
 
 #### Scenario: accepted draft with lost report
 

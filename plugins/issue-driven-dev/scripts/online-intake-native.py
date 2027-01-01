@@ -39,11 +39,11 @@ def empty_observation(repo, request, status="none"):
             "issue": None, "issue_state": None, "payload_sha256": None}
 
 
-def fixed_call(command, timeout=120):
+def fixed_call(command, timeout=120, *, env=None):
     # Own the group so a watchdog expiry does not leave the fixed gh command
     # running after the caller has returned. A killed POST is still uncertain.
     with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                          stdin=subprocess.DEVNULL, start_new_session=True) as process:
+                          stdin=subprocess.DEVNULL, start_new_session=True, env=env) as process:
         try:
             stdout, _ = process.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:

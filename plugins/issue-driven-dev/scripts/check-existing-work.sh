@@ -51,7 +51,7 @@
 set -u
 IDD_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib"
 IDD_LIB="$IDD_LIB" IDD_GH_REST="$IDD_LIB/gh-rest.sh" exec python3 -I - "$@" <<'PY'
-import json, os, re, subprocess, sys
+import datetime, json, os, re, subprocess, sys
 
 GH_REST = ["bash", os.environ["IDD_GH_REST"]]
 # The matching rule has one definition, scripts/lib/issuerefs.py (#368); the idd-list index imports the same one.
@@ -259,6 +259,8 @@ if not skip_branches:
             default = next((d for d in ("main", "master") if d in branches), None)
     if default is None and not no_remote:
         errors.append("could not determine the default branch")
+    if gh_rest.fixed_existing_work() and (no_remote or default not in branches):
+        errors.append("fixed existing-work lookup did not fetch the default branch")
 
 merged_heads = {p["headRefOid"] for p in merged_prs}
 merged_heads |= code_heads   # squashed there: its branch is a leftover, whenever the issue was opened
@@ -281,6 +283,20 @@ if default:
 
 
 def reopened_after(n, when):
+    if gh_rest.fixed_existing_work():
+        # A partial/ambiguous event cannot excuse a merged declaration.
+        try:
+            events = gh_rest.pages(f"repos/{repo}/issues/{n}/events", "", "github.com",
+                                   "issue events", f"{repo}#{n}")
+            for event in events:
+                if not isinstance(event["event"], str) or not re.fullmatch(
+                        r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", event["created_at"]):
+                    raise ValueError("invalid issue event")
+                datetime.datetime.strptime(event["created_at"], "%Y-%m-%dT%H:%M:%SZ")
+            return any(e["event"] == "reopened" and e["created_at"] > when for e in events)
+        except (gh_rest.GhError, OSError, ValueError, TypeError, KeyError):
+            errors.append(f"gh api events for #{n} failed; reopen exception not applied")
+            return False
     r = run(["gh", "api", f"repos/{repo}/issues/{n}/events", "--paginate"])
     if r.returncode != 0:
         errors.append(f"gh api events for #{n} failed; reopen exception not applied")
