@@ -10,12 +10,12 @@ What a person gets who installs a plugin from this repository's marketplace: a v
 
 Each entry of `.claude-plugin/marketplace.json` SHALL install its plugin from a released version. Its `source` SHALL be a `git-subdir` with the https url of this repository, the directory of the plugin, and exactly one of these two:
 
-- `ref`: the release tag of the version of the entry, `<name>-v<version>`.
-- `sha`: a full commit id. This SHALL be used only for a version that was released without a tag.
+- `ref`: the release tag of the version of the entry, `<name>-v<version>`. The repository SHALL NOT have a branch of the same name, because Claude Code would install the branch.
+- `sha`: a full commit id. This SHALL be used only for a version that has no release tag, and it SHALL be the commit that set this version in `plugin.json`: a later commit can have the same version and other files.
 
-The `version` of the entry SHALL be the version in the plugin's `plugin.json` at that tag or commit. A path, a branch, and a source without `ref` and `sha` SHALL NOT be used: each of them installs the default branch or another moving commit. `plugin.json` on the default branch may hold a later version than the entry.
+The tag or commit SHALL be in the history of the default branch. The name and the `version` of the entry SHALL be those in the plugin's `plugin.json` there. A path, a branch, and a source without `ref` and `sha` SHALL NOT be used: each of them installs the default branch or another moving commit. `plugin.json` on the default branch may hold a later version than the entry.
 
-`scripts/marketplace-pins.py check` SHALL decide whether the entries do so. It SHALL ask the repository at the `url` for the tag or the commit, and not the local clone, because a tag that was not pushed is there for nobody else. CI SHALL run it on every pull request and on every push to the default branch.
+`scripts/marketplace-pins.py check` SHALL decide whether the entries do so. It SHALL ask the repository at the `url` for the tag or the commit, and not the local clone, because a tag that was not pushed is there for nobody else. When it cannot read that repository, it SHALL answer `unknown` and not `ok`. CI SHALL run it on every pull request and on every push to the default branch.
 
 #### Scenario: a pull request is merged before the next release
 
@@ -42,33 +42,41 @@ The `version` of the entry SHALL be the version in the plugin's `plugin.json` at
 
 ##### Example: the answer for each source
 
-- **GIVEN** a repository where the tag `issue-driven-dev-v1.0.0` holds 1.0.0, a later commit holds 2.0.0, and a branch is named `issue-driven-dev-v9.0.0`
+- **GIVEN** a repository where the tag `issue-driven-dev-v1.0.0` holds 1.0.0, a later commit on the default branch sets 2.0.0 and has no tag, another commit follows it, and a branch is named `issue-driven-dev-v9.0.0`
 
 | version of the entry | `source` | answer | exit code |
 | --- | --- | --- | --- |
-| 1.0.0 | the commit of the tag, as `sha` | `ok` | 0 |
+| 1.0.0 | `ref`: its tag | `ok` | 0 |
+| 2.0.0 | `sha`: the commit that set it | `ok` | 0 |
+| 2.0.0 | `sha`: the commit after it, where `plugin.json` still says 2.0.0 | `wrong` | 1 |
+| 1.0.0 | `sha`: the commit of its tag | `wrong` | 1 |
+| 3.0.0 | `sha` or `ref`: a commit of an open pull request, or a tag on it | `wrong` | 1 |
+| 2.0.0 | `sha`: a short id, the id of a tag and not of a commit, or an id that the repository does not have | `wrong` | 1 |
+| 2.0.1 | `sha`: the commit that set 2.0.0 | `wrong` | 1 |
 | 1.0.0 | a path | `wrong` | 1 |
 | 1.0.0 | a `github` source | `wrong` | 1 |
 | 1.0.0 | neither `ref` nor `sha`, or both | `wrong` | 1 |
 | 1.0.0 | `ref`: `main` | `wrong` | 1 |
 | 2.0.0 | `ref`: the tag of 1.0.0 | `wrong` | 1 |
-| 2.0.0 | `ref`: a tag that is not in the repository | `wrong` | 1 |
+| 2.0.0 | `ref`: a tag that is only in the local clone | `wrong` | 1 |
 | 9.0.0 | `ref`: the name of a branch that looks like a tag | `wrong` | 1 |
-| 1.0.0 | `sha`: a short id, or a commit that the repository does not have | `wrong` | 1 |
-| 1.0.0 | `sha`: the commit that holds 2.0.0 | `wrong` | 1 |
-| 1.0.0 | a path that is not there or leads out of the repository, or a url that is not https | `wrong` | 1 |
+| 1.0.0 | `ref`: its tag, while a branch of the same name exists | `wrong` | 1 |
+| 2.0.0 | a path that is not there or leads out of the repository, or a url that is not https | `wrong` | 1 |
 | 1.0.0 | a url that cannot be read | `unknown` | 2 |
 
+- **AND** an entry whose name is not the one in that `plugin.json` is `wrong`
+- **AND** every entry gets its line, and one that is `wrong` gives exit code 1 whatever the others are
 - **AND** a `marketplace.json` that is missing or lists no plugin gives exit code 2
 
 <!-- @trace
-source: idd-998-pin-install-source
+source: idd-998-fix1
 updated: 2027-01-01
 code:
   - .claude-plugin/marketplace.json
   - .github/workflows/tests.yml
   - README.md
   - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/README.md
   - plugins/issue-driven-dev/skills/idd-all/SKILL.md
   - scripts/marketplace-pins.py
 tests:
@@ -78,7 +86,7 @@ tests:
 ---
 ### Requirement: A release moves the entry and its tag together
 
-The commit that releases a version SHALL set the version in `plugin.json`, and in the entry both the version and the `ref`. The tag SHALL be that commit. The commit and the tag SHALL reach GitHub in one `git push --atomic`, because nobody can install the plugin while the entry names a tag that is not there. README SHALL give the commands.
+The commit that releases a version SHALL set the version in `plugin.json`, and in the entry both the version and the `ref`. The tag SHALL be that commit. The commit and the tag SHALL reach GitHub in one `git push --atomic`, because nobody can install the plugin while the entry names a tag that is not there. README SHALL give the commands, and say that a tag which a refused push left in the local clone is deleted before the next try.
 
 #### Scenario: a version is released
 
@@ -91,15 +99,17 @@ The commit that releases a version SHALL set the version in `plugin.json`, and i
 - **WHEN** the commands of README run
 - **THEN** the tag is that commit, the default branch has it, and the check prints `ok` with the new version
 - **AND** when the remote refuses the tag, because one of that name exists there, the default branch has not moved and the commands fail
+- **AND** while the local clone still has that tag, the commands fail again and push nothing
 
 <!-- @trace
-source: idd-998-pin-install-source
+source: idd-998-fix1
 updated: 2027-01-01
 code:
   - .claude-plugin/marketplace.json
   - .github/workflows/tests.yml
   - README.md
   - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/README.md
   - plugins/issue-driven-dev/skills/idd-all/SKILL.md
   - scripts/marketplace-pins.py
 tests:
