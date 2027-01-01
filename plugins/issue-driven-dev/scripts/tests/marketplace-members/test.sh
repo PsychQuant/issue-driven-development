@@ -410,6 +410,39 @@ assert_eq "an empty issue number: every plugin" "$ALL" "$(rows verdict)${TAB}$(r
 host_case --issue "31 --all"
 assert_eq "an issue number that is not a number: every plugin" "$ALL" "$(rows verdict)${TAB}$(rows candidate)${TAB}$(rows note)"
 
+# spec-example: distribution-detection / a host that installs its plugins from tags
+# the same host and the same commits; now the entries name released versions of this repository (#998)
+subdir() { printf '{"source":"git-subdir","url":"%s","path":"%s","ref":"v1"}' "$1" "$2"; }
+HOST_URL=https://github.com/acme/h2.git
+cp "$H/.claude-plugin/marketplace.json" "$W/h2.json"
+manifest "$H" "[{\"name\":\"alpha\",\"source\":$(subdir "$HOST_URL" plugins/alpha)},{\"name\":\"beta\",\"source\":$(subdir acme/h2 ./plugins/beta/)}]"
+host_case --issue 31
+assert_eq "tags, #31 (CLI and tests only): untouched" "untouched${TAB}${TAB}no plugin touched (skipped)" \
+  "$(rows verdict)${TAB}$(rows candidate)${TAB}$(rows detected)"
+host_case --issue 42
+assert_eq "tags, #42 (alpha): alpha only, with the note" \
+  "member${TAB}alpha${TAB}**Plugins touched by the commits citing #42**: alpha (of 2 in this marketplace)" \
+  "$(rows verdict)${TAB}$(rows candidate)${TAB}$(rows note)"
+host_case --issue 64
+assert_eq "tags, #64 (both plugins): both" "$ALL" "$(rows verdict)${TAB}$(rows candidate)${TAB}$(rows note)"
+OUT=$(scan --repo-root "$H" --cwd "$H/plugins/beta")
+assert_eq "tags: the plugin that holds the working directory comes first" "beta
+alpha" "$(rows candidate)"
+manifest "$H" "[{\"name\":\"alpha\",\"source\":$(subdir "$HOST_URL" plugins/alpha)},{\"name\":\"beta\",\"source\":\"./plugins/beta\"}]"
+host_case --issue 529
+assert_eq "a tag beside a path: read the same way" "member${TAB}beta" "$(rows verdict)${TAB}$(rows candidate)"
+manifest "$H" "[{\"name\":\"alpha\",\"source\":$(subdir "$HOST_URL" plugins/alpha)},{\"name\":\"other\",\"source\":$(subdir https://github.com/acme/other.git plugins/beta)}]"
+host_case --issue 529
+assert_eq "the same path in another repository is not a plugin of this one: nothing here was touched" "untouched${TAB}" \
+  "$(rows verdict)${TAB}$(rows candidate)"
+for path in plugins/gone ../h3 "$H/plugins/alpha" ""; do
+  manifest "$H" "[{\"name\":\"alpha\",\"source\":$(subdir "$HOST_URL" plugins/alpha)},{\"name\":\"beta\",\"source\":$(subdir "$HOST_URL" "$path")}]"
+  host_case --issue 31
+  assert_eq "tags, a path that is no directory of this repository ('${path#"$W"}'): nothing is narrowed" "$ALL" \
+    "$(rows verdict)${TAB}$(rows candidate)${TAB}$(rows note)"
+done
+cp "$W/h2.json" "$H/.claude-plugin/marketplace.json"
+
 # git cannot read the commits: a host directory that is not a repository
 mkdir -p "$W/nogit/plugins/alpha"
 manifest "$W/nogit" '[{"name":"alpha","source":"./plugins/alpha"}]'

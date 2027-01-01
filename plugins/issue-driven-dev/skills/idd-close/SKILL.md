@@ -1808,11 +1808,11 @@ When `DISTRIBUTION_TYPE` is plugin/MCP/CLI/mixed, the agent **first** composes t
 # Compose chain command(s) — referenced as $CHAIN_DESC in AskUserQuestion below.
 # For mixed types, this is two skills with explicit ordering (D3 v1).
 case "$DISTRIBUTION_TYPE" in
-  plugin)       CHAIN_DESC="/plugin-tools:plugin-update ${PLUGIN_NAME}" ;;
-  mcp)          CHAIN_DESC="/mcp-tools:mcp-deploy" ;;
-  cli)          CHAIN_DESC="/cli-tools:cli-deploy" ;;
-  plugin+mcp)   CHAIN_DESC="/mcp-tools:mcp-deploy → /plugin-tools:plugin-update ${PLUGIN_NAME}" ;;
-  plugin+cli)   CHAIN_DESC="/cli-tools:cli-deploy → /plugin-tools:plugin-update ${PLUGIN_NAME}" ;;
+  plugin)       CHAIN_DESC="/harness-devtools:plugin-update ${PLUGIN_NAME}" ;;
+  mcp)          CHAIN_DESC="/harness-devtools:mcp-deploy" ;;
+  cli)          CHAIN_DESC="/harness-devtools:cli-deploy" ;;
+  plugin+mcp)   CHAIN_DESC="/harness-devtools:mcp-deploy → /harness-devtools:plugin-update ${PLUGIN_NAME}" ;;
+  plugin+cli)   CHAIN_DESC="/harness-devtools:cli-deploy → /harness-devtools:plugin-update ${PLUGIN_NAME}" ;;
 esac
 ```
 
@@ -1831,11 +1831,11 @@ Per #45 Plan tier D3 + #66 audit dependency: until `plugin-update` Phase 1.5 cas
 
 | `DISTRIBUTION_TYPE` | Sync skill(s) to invoke (in order) |
 |---------------------|-----------------------------------|
-| `plugin` | `/plugin-tools:plugin-update <plugin-name>` |
-| `mcp` | `/mcp-tools:mcp-deploy` |
-| `cli` | `/cli-tools:cli-deploy` |
-| `plugin+mcp` | `/mcp-tools:mcp-deploy` → then `/plugin-tools:plugin-update <plugin-name>` |
-| `plugin+cli` | `/cli-tools:cli-deploy` → then `/plugin-tools:plugin-update <plugin-name>` |
+| `plugin` | `/harness-devtools:plugin-update <plugin-name>` |
+| `mcp` | `/harness-devtools:mcp-deploy` |
+| `cli` | `/harness-devtools:cli-deploy` |
+| `plugin+mcp` | `/harness-devtools:mcp-deploy` → then `/harness-devtools:plugin-update <plugin-name>` |
+| `plugin+cli` | `/harness-devtools:cli-deploy` → then `/harness-devtools:plugin-update <plugin-name>` |
 
 **Plugin name resolution**: `<plugin-name>` is the `name` field of the matched `marketplace.json` `plugins[]` entry, as `scripts/marketplace-members.py` prints it (`references/distribution-detection.md`).
 

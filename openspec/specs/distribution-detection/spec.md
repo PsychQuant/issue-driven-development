@@ -230,7 +230,7 @@ tests:
 Narrowing removes a sync offer without asking, so it SHALL happen only when all six of these hold. The list is closed; when any of them does not hold, the candidates SHALL be the ones the command prints without `--issue`, and a case SHALL NOT be narrowed by its likeness to one of these:
 
 1. `N` is a number.
-2. The `marketplace.json` that lists the candidates is the repository's own (`<root>/.claude-plugin/marketplace.json`), and every candidate is a path entry.
+2. The `marketplace.json` that lists the candidates is the repository's own (`<root>/.claude-plugin/marketplace.json`), and the directory of every candidate in the repository is known: a path entry, or a `git-subdir` of this repository whose `path` is a directory in it, whatever `ref` or `sha` it names.
 3. `<root>` is the top of a git working tree.
 4. The issue's change was found: a merged pull request that declares the issue and whose file list was read whole (only with `--github-repo`), or the commit lookup of `idd-close` Step 1.6 (`git log -E --grep` with the bounded pattern of `scripts/lib/issuerefs.py`, #348) finds at least one commit.
 5. What was found changed at least one file.
@@ -288,6 +288,22 @@ The wrapper half of the detection is not changed: a host with a release wrapper 
 - **WHEN** the scan runs with that issue's number
 - **THEN** the verdict is `member`, and the candidates and the note are those of the row
 
+##### Example: a host that installs its plugins from tags
+
+| entries of the host | the issue's commits changed | result |
+| --- | --- | --- |
+| `alpha` and `beta` as `git-subdir` of this repository with a `ref`, one by its URL and one as `OWNER/REPO` with the path `./plugins/beta/` | files outside both | `untouched` |
+| the same | `plugins/alpha/skills/trick.md`, `README.md` | `member`, candidate `alpha`, and the note that names it |
+| the same | a file in each | `member`, both plugins, no note |
+| `alpha` as above, `beta` as a path | `plugins/beta/c.md` | `member`, candidate `beta` |
+| `alpha` as above, `other` as `plugins/beta` of another repository | `plugins/beta/c.md` | `untouched`, since `other` is no plugin of this repository |
+| `alpha` as above, `beta` with a path that is missing, absolute, outside the repository or empty | files outside both | `member`, both plugins: nothing is narrowed |
+
+- **GIVEN** the host above with the entries of the row
+- **WHEN** the scan runs with the issue's number
+- **THEN** the result is the one of the row
+- **AND** the plugin whose directory holds the working directory is the first candidate, as with path entries
+
 ##### Example: no positive evidence keeps the answer
 
 - **GIVEN** the host above
@@ -323,19 +339,19 @@ The wrapper half of the detection is not changed: a host with a release wrapper 
 - **AND** without `--github-repo` the stand-in is not called and the note has no `read from` clause
 
 <!-- @trace
-source: idd-816-fix1
-updated: 2026-12-21
+source: idd-998-touched-plugin
+updated: 2027-01-02
 code:
-  - plugins/issue-driven-dev/scripts/marketplace-members.py
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/references/distribution-detection.md
+  - plugins/issue-driven-dev/references/worktree-isolation.md
+  - plugins/issue-driven-dev/scripts/ic-stale.py
+  - plugins/issue-driven-dev/scripts/idd-ci-gate.sh
   - plugins/issue-driven-dev/scripts/idd-clone.py
   - plugins/issue-driven-dev/scripts/lib/issueprs.py
-  - plugins/issue-driven-dev/references/worktree-isolation.md
-  - plugins/issue-driven-dev/scripts/idd-ci-gate.sh
-  - plugins/issue-driven-dev/references/distribution-detection.md
   - plugins/issue-driven-dev/scripts/lib/workdirs.py
+  - plugins/issue-driven-dev/scripts/marketplace-members.py
   - plugins/issue-driven-dev/skills/idd-all/SKILL.md
-  - plugins/issue-driven-dev/CHANGELOG.md
-  - plugins/issue-driven-dev/scripts/ic-stale.py
 tests:
   - plugins/issue-driven-dev/scripts/tests/issue-prs/test.sh
   - plugins/issue-driven-dev/scripts/tests/marketplace-members/test.sh

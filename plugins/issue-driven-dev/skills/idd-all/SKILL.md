@@ -842,7 +842,7 @@ fi
 # <<< cloud-start
 ```
 
-> **Subprocess hand-off（#123 契約訊號 2）**：unattended 模式下，idd-all 內部啟動的**真 subprocess**（如 plugin-tools `plugin-update`）必須在命令列前綴 `IDD_ALL_UNATTENDED=1`（state file 只對經 `is_unattended` 的 detector 有效；外部 plugin 讀 env var）。
+> **Subprocess hand-off（#123 契約訊號 2）**：unattended 模式下，idd-all 內部啟動的**真 subprocess**（如 harness-devtools `plugin-update`）必須在命令列前綴 `IDD_ALL_UNATTENDED=1`（state file 只對經 `is_unattended` 的 detector 有效；外部 plugin 讀 env var）。
 
 #### Step 0.5.1: Existing-work check（#366）
 

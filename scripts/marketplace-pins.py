@@ -83,8 +83,10 @@ def parts(entry, version, file_urls):
         raise Wrong('source needs exactly one of ref and sha')
     if not isinstance(url, str) or not re.match(r'(https|file)://[!-~]+\Z' if file_urls else r'https://[!-~]+\Z', url):
         raise Wrong('url is not an https url')
-    path = posixpath.normpath(path) if isinstance(path, str) else '.'   # plugins/p/ and ./plugins/p are plugins/p
-    if path == '.' or path.startswith(('/', '..')) or not path.isprintable():
+    path = path.rstrip('/') if isinstance(path, str) else '.'
+    last, path = posixpath.basename(path), posixpath.normpath(path)   # plugins/p/ and ./plugins/p are plugins/p
+    # Claude Code takes plugins/p/. and installs only the files directly in it, without the skills
+    if last in ('', '.', '..') or path == '.' or path.startswith(('/', '..')) or not path.isprintable():
         raise Wrong('path is not a directory inside the repository')
     tag = f"{entry['name']}-v{version}"
     if 'ref' in source and ref != tag:
