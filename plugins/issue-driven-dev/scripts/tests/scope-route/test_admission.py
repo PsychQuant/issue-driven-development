@@ -249,6 +249,29 @@ gh() { printf 'Synthetic title\n'; }
                         self.assertIn(f"| #57 | {57 if mode == 'multiroot' else 42} | failed | {head} |", content)
                         self.assertEqual(content.splitlines()[0], "Refs #42 #57 ")
                         self.assertIn("| #58 | 42 | not-run | none |", content)
+                        # Feed the actual Phase 3 PR body through the production
+                        # verifier source boundary. Neither reader invents a PASS.
+                        snapshot = root / "review-snapshot"
+                        fixture_pr = root / "pr.json"
+                        fixture_pr.write_text(json.dumps({"number": 1, "state": "OPEN",
+                            "headRefName": branch, "baseRefName": "main", "baseRefOid": base,
+                            "headRefOid": head, "body": content}))
+                        fakebin = root / "bin"
+                        fakebin.mkdir()
+                        fakegh = fakebin / "gh"
+                        fakegh.write_text('#!/bin/sh\ncat "$OBSERVATION"\n')
+                        fakegh.chmod(0o700)
+                        env = dict(os.environ, PATH=str(fakebin)+":"+os.environ["PATH"],
+                                   OBSERVATION=str(fixture_pr))
+                        observed = subprocess.run(["python3", "-I", str(script / "chain-review-scope.py"),
+                            "freeze", "--directory", str(cwd), "--repo", "fixture/repo", "--pr", "1",
+                            "--snapshot", str(snapshot)], capture_output=True, text=True, env=env)
+                        self.assertEqual(observed.returncode, 0, observed.stdout+observed.stderr)
+                        frozen = json.loads(observed.stdout)
+                        self.assertEqual(frozen["code_members"], [42,57,58])
+                        self.assertEqual(frozen["noncode_members"], [59,60])
+                        self.assertEqual(frozen["held_members"], [57,58])
+                        self.assertFalse(frozen["review_pass"])
                         self.assertNotIn("cluster ready to merge", content)
                         self.assertIn("Pending: exact cluster-head review", content)
                         self.assertEqual(git("rev-parse", "main"), base)

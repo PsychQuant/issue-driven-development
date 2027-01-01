@@ -17,6 +17,12 @@
       require exact remote readback before PR creation. Legacy chain cannot
       imply aggregate PASS from per-node phases.
 
+- [x] Consume the observed chain handoff in canonical PR verification: full
+      code-member scope, pinned Git diff, fresh PR body/base/head checks,
+      rendered per-member coverage and independent review gate. Hold known
+      incomplete candidates instead of posting aggregate PASS. Offline
+      fixtures only, no claims of live review or automatic close.
+
 ## Required before completing #457
 
 - [ ] Native execution acceptance: actual clean named/new root, existing work,

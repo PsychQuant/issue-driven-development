@@ -92,3 +92,21 @@ final cluster head and every member before enabling automatic close.
   verification as pending. Exact independent verification must re-read
   actual PR base/head and all member evidence; this handoff is not PASS
   or permission to merge, close, or claim execution ownership.
+
+
+### Requirement: Exact aggregate PR review input
+
+For a chain PR, `idd-verify` SHALL freeze the observed open PR body, head and base tip, actual merge-base, and all admitted member rows before dispatch. It SHALL review every admitted code member, including failed and not-run nodes; meetings and trackers SHALL be listed separately. A reference mention or a per-node verdict SHALL NOT imply aggregate review. A known chain with no readable manifest, stale range, missing member reference or incomplete history SHALL hold the review instead of falling back to optional Refs scope.
+
+The independent canonical review SHALL read the frozen Git range, not a moving remote diff. It SHALL re-observe the chain source before aggregation and immediately before publication. A changed body, base tip, head or member set SHALL require a new round. Its rendered report SHALL contain exactly one coverage section per code member, the precise scope and held/non-code lists, and a total equal to the per-member counts. A held member, incomplete coverage, missing cross-model review or degraded canonical gate SHALL NOT permit an aggregate PASS. With missing canonical rendering the chain report SHALL NOT be posted. No observation or report grants merge or close authority.
+
+#### Scenario: Partial descendant and purged queue item
+
+- **WHEN** the frozen handoff names a verified root, a failed descendant with a partial commit, a not-run member without a Refs trailer, and a meeting
+- **THEN** the review scope includes the first three code members; the meeting is recorded separately and the failed/not-run members remain held
+- **AND** an independent FAIL report may document all their coverage, but a PASS report cannot conceal either held member
+
+#### Scenario: Same head, changed PR body or base tip
+
+- **WHEN** the PR head stays constant but the member table, body or base tip changes after freezing
+- **THEN** the existing aggregate result cannot be posted; a fresh review round is required

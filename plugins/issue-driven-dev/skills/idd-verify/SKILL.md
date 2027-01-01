@@ -889,6 +889,19 @@ git fetch -q "$PR_REMOTE" "pull/$PR/head" && git checkout -q --no-overwrite-igno
 ### Step 0.7: PR ↔ issue 對應強制（PR mode only，v2.37.0+）
 
 ```bash
+# Chain PRs have a frozen handoff, not an optional list of body mentions.
+# Keep the observed source in the round directory; neither a node PASS nor
+# this read-only check is independent verification.
+CHAIN_SCOPE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/chain-review-scope.py" freeze --directory "${CWD:-$PWD}" --repo "$GITHUB_REPO" --pr "$PR" --snapshot "$VERIFY_DIR/pr-review-scope.json") || exit 1
+CHAIN_KIND=$(printf '%s' "$CHAIN_SCOPE" | jq -er 'if .kind == "chain" or .kind == "ordinary" then .kind else error("unknown scope") end') || exit 1
+if [ "$CHAIN_KIND" = chain ]; then
+  REFD_ISSUES=$(printf '%s' "$CHAIN_SCOPE" | jq -r '.code_members | map(tostring) | join(" ")') || exit 1
+  [ -n "$REFD_ISSUES" ] || exit 1
+  for ISSUE in $(printf '%s' "$USER_ISSUES"); do
+    printf '%s' "$CHAIN_SCOPE" | jq -e --arg i "$ISSUE" '.code_members | map(tostring) | index($i) != null' >/dev/null || { echo "Chain review cannot select a non-code or unadmitted member"; exit 1; }
+  done
+  echo "→ Chain exact review scope: $REFD_ISSUES (all admitted code members; no subset option)"
+else
 DISCOVERED=$(gh pr view $PR --repo $GITHUB_REPO --json body -q .body | grep -oE '#[0-9]+' | sort -u)
 # OVERRIDE the Step 0.5 default with the PR's own Refs — this is where a cluster
 # actually comes from. Step 0.5 already guaranteed a value, so this line widens
@@ -918,7 +931,10 @@ done
 # discovered 比 user 給的多 → AskUserQuestion 確認 scope
 EXTRA=$(comm -23 <(printf '%s\n' "$DISCOVERED") <(printf '%s\n' "$USER_ISSUES" | sort -u))
 [ -n "$EXTRA" ] && AskUserQuestion "PR also refs $EXTRA — verify those too, or scope to $USER_ISSUES only?"
+fi
 ```
+
+For a chain PR, the code-member scope is fixed, not a question. Read the snapshot's separate non-code and held members; no meeting/tracker is promoted to verified. If the original manifest is absent or stale, reconcile it before launching reviewers. The snapshot is an observation of the published handoff, not proof of initial membership completeness or a review receipt.
 
 ### Step 0.8: PR auto-close detection (PR mode only, #87 / #74 / #97)
 
@@ -1045,8 +1061,18 @@ fi
 
 ```bash
 # PR mode
+CHAIN_SCOPE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/chain-review-scope.py" check --directory "${CWD:-$PWD}" --repo "$GITHUB_REPO" --pr "$PR" --snapshot "$VERIFY_DIR/pr-review-scope.json") || exit 1
+CHAIN_KIND=$(printf '%s' "$CHAIN_SCOPE" | jq -er 'if .kind == "chain" or .kind == "ordinary" then .kind else error("unknown scope") end') || exit 1
+if [ "$CHAIN_KIND" = chain ]; then
+  BASE_SHA=$(printf '%s' "$CHAIN_SCOPE" | jq -r .base) || exit 1
+  FROZEN_SHA=$(printf '%s' "$CHAIN_SCOPE" | jq -r .head) || exit 1
+  REFD_ISSUES=$(printf '%s' "$CHAIN_SCOPE" | jq -r '.code_members | map(tostring) | join(" ")') || exit 1
+  git diff --no-ext-diff --no-textconv --stat "$BASE_SHA" "$FROZEN_SHA" || exit 1
+  git diff --no-ext-diff --no-textconv "$BASE_SHA" "$FROZEN_SHA" > "$VERIFY_DIR/diff.patch" || exit 1
+else
 git diff --stat origin/$DEFAULT_BRANCH...HEAD          # PR head 已 checkout
 gh pr diff $PR --repo $GITHUB_REPO > "$VERIFY_DIR/diff.patch"
+fi
 
 # 本地 mode
 git diff --stat                                         # uncommitted
@@ -1058,11 +1084,11 @@ git diff --stat origin/$DEFAULT_BRANCH...$BRANCH
 
 # 取 issue（每個 ref'd issue 都要抓；$(…) 是為了 zsh：它不切開沒加引號的變數）
 for I in $(printf '%s' "$REFD_ISSUES"); do
-  gh issue view $I --repo $GITHUB_REPO --json title,body > "$VERIFY_DIR/issue_$I.json"
+  gh issue view $I --repo $GITHUB_REPO --json title,body > "$VERIFY_DIR/issue_$I.json" || exit 1
 done
 
 # reviewer 讀的需求（#561、#349）：`## Current Status` 那一段留在外面；沒有 issue 的審查傳空字串
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" context --dir "$VERIFY_DIR" --issues "$REFD_ISSUES"
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" context --dir "$VERIFY_DIR" --issues "$REFD_ISSUES" || exit 1
 ```
 
 ### Step 1.5: 檢查 Attachment(下游,給 reviewer agents 用)
@@ -1372,6 +1398,9 @@ Merge / aggregate **之前**，驗證 ensemble 審的 snapshot 仍是出貨的 s
 
 ```bash
 # FROZEN_SHA 在 get_diff_and_issue 凍結 diff 時記錄（PR mode 用 PR head oid）
+if [ "$INPUT_SOURCE" = pr ]; then
+  python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/chain-review-scope.py" check --directory "${CWD:-$PWD}" --repo "$GITHUB_REPO" --pr "$PR" --snapshot "$VERIFY_DIR/pr-review-scope.json" >/dev/null || exit 1
+fi
 CURRENT_SHA=$([ "$INPUT_SOURCE" = "pr" ] \
   && gh pr view "$PR" --repo "$GITHUB_REPO" --json headRefOid -q .headRefOid \
   || git rev-parse HEAD)
@@ -1443,7 +1472,10 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" sources --dir "$VERIFY_D
 
 ```bash
 # 沒過就不貼（#489、#643）：印出的每一條改好 master.md 再跑；結束碼 3 是 GitHub 沒有渲染：可以貼，但嚴重度沒核對，不會自動合併
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" check --dir "$VERIFY_DIR" --report "$VERIFY_DIR/master.md" --repo "$GITHUB_REPO" --rows "$VERIFY_DIR/rows.json" --places "$VERIFY_DIR/places.json" --cwd "${CWD:-$PWD}" --expect-sha "$FROZEN_SHA" --expect-base "$BASE_SHA" || [ $? -eq 3 ] || exit 1
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" check --dir "$VERIFY_DIR" --report "$VERIFY_DIR/master.md" --repo "$GITHUB_REPO" --rows "$VERIFY_DIR/rows.json" --places "$VERIFY_DIR/places.json" --cwd "${CWD:-$PWD}" --expect-sha "$FROZEN_SHA" --expect-base "$BASE_SHA" --chain-review-snapshot "$VERIFY_DIR/pr-review-scope.json" || [ $? -eq 3 ] || exit 1
+# Re-observe chain body, exact live base/head and bounded member history after
+# verification, not just the head. Missing or changed source means no posting.
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/chain-review-scope.py" check --directory "${CWD:-$PWD}" --repo "$GITHUB_REPO" --pr "$PR" --snapshot "$VERIFY_DIR/pr-review-scope.json" >/dev/null || exit 1
 # 1. Post master to PR, capture URL（#483：PR 的留言也經 gh-egress.sh，PR 號當 issue 號；後面不接管線，失敗就停）
 MASTER_URL=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" comment $PR --repo $GITHUB_REPO --body-file "$VERIFY_DIR/master.md" --scrub-attested "$SCRUB_LEVEL") \
   || { echo "✗ master comment 沒有貼出（gh-egress 結束碼 $?）：不貼 pointer" >&2; exit 1; }
@@ -1558,6 +1590,8 @@ X / Y requirements addressed
 - Findings 表的最後一欄是 `Action`，每一列只填 `Blocking`、`In-scope fix`、`Follow-up`、`Rejected`、`Needs decision` 五者之一（規則見 Step 5a）。Severity 欄只寫一個等級，註解寫在 Finding 欄。
 - 儲存格裡的直線符號寫成 `\|`，放在 code span 裡也一樣：GitHub 照樣把它當成欄位分隔（#489）。
 - 一張表不要被空行切開；引用程式碼用 fence 時要成對關閉。
+
+Chain PR 的 scope 不能縮減；master 報告的 Scope coverage 中依凍結資料另外各寫一行 `Non-code members: #N, #M` 與 `Held members: #N, #M`（空集合寫 `none`，按號碼小到大）。`Verified scope:` 表示這輪審查的全部 code member 集合，不能省略 failed/not-run。每個 code member 的 `### #N — title` 下恰好一行 **Requirements coverage**，合計須等於總需求覆蓋率。此輪不允許把仍 held 的成員、缺席 cross-model、降級或未完整覆蓋稱為 aggregate PASS；仍可貼有完整逐張診斷的 FAIL 報告。先處理 held 成員並重建候選 handoff 才能再驗。GitHub render 不可用時 chain 報告不發布。普通 PR、原本的 #970 固定 group 路徑不改其報告要求。
 
 格式（PR mode，cluster 時 per-issue 分區段）：
 ```markdown

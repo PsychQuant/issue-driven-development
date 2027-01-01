@@ -298,3 +298,26 @@ The chain shell **never** auto-closes issues and **never** auto-merges PRs. Both
 - `references/batch-and-cluster.md` — pre-known cluster-PR mode (contrast: chain is auto-emergent)
 - `docs/design-patterns/default-dilemma.md` — why chain is a separate skill, not an `--chain` flag
 - `plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md` — implementation
+
+### Frozen PR review source (chain only)
+
+`idd-verify --pr <N>` uses `chain-review-scope.py freeze` to read the existing
+PR after checkout. The snapshot binds actual PR head/base tip, merge-base,
+body digest, complete observed member table and bounded issue references.
+Code members include failed and not-run nodes even if not named by Refs.
+Meetings and trackers remain separate. No user-selected subset can narrow
+this scope. Old/malformed chain handoffs hold; ordinary PRs retain their
+existing route. The verifier rechecks the snapshot at diff collection,
+before aggregation and before posting. The chain's canonical
+`verify-round.py check` also requires the rendered report's exact scope,
+held/non-code lists, and one coverage count per code member whose sum is
+the overall count. A held member or degraded independent review prevents
+aggregate PASS; rendered FAIL can report those blockers.
+
+This protects the observed published handoff, **not** the completeness or
+authenticity of a manifest already edited before first observation. Actual
+independent reviewers still run through the canonical gates. It is not a
+merge/close permission or a cross-host execution lease. Member issue-body
+and attachment edit reconciliation, and the race between the final GitHub
+read and posting a comment, are not solved by this snapshot (no atomic
+GitHub read-and-comment transaction).
