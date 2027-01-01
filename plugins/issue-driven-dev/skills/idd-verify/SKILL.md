@@ -659,6 +659,7 @@ ${SPEC_BLOCK}"
 # ── 之前各輪（#596）與審查規則（#798）──
 # settled.md 是資料（之前各輪的 finding 怎麼處理、Decision）；rules_<席位>.md 是 IDD 自己寫的規則，走 prompt、不放進資料檔。
 # 規則裡也有 reviewer 不能跑的指令（#893）：固定的一條，加上使用者自己那份設定檔的 verify_forbidden；那一欄讀不懂、或寫在被 git 追蹤的檔裡時 rules 停下，不派 reviewer
+# 設定檔有 verify_copy 時，rules 也用那個指令準備 reviewer 用的複本，路徑寫進規則；準備不成就停下。可能要幾分鐘，這次 Bash 呼叫的 timeout 設 600000（#893）
 # 沒有 git 範圍的 profile 不跑 history；它以 3 結束（讀不到）時照常往下，報告會寫明沒有查。$PR 只有 PR mode 有
 # show-text（#887）：git 只印「Binary files … differ」而內容是文字的檔，把內容補進 diff.patch；補不了的由兩種 prompt 點名
 [ -z "${BASE_SHA:-}" ] || python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" show-text --dir "$VERIFY_DIR" --cwd "${CWD:-$PWD}" --base "$BASE_SHA" --head "$FROZEN_SHA"

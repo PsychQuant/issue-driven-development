@@ -368,3 +368,36 @@ CWD="$G" VERIFY_DIR="$D" BASE_SHA="$S0" FROZEN_SHA="$S3" bash "$W/frozen.sh"; as
 git -C "$G" config --unset color.ui; git -C "$G" config --unset diff.external
 code logic; assert_exit "… its diff goes with the commits" 0 "$RC"; assert_output_grep "… and the prompt says how to read the head" "The head is NOT what is checked out there" "$P"
 git -C "$G" checkout -q "$S3"
+
+# spec-example: idd-verify / the copy the reviewers work in
+CF="$G/.claude/.idd/local.json"; mkdir -p "$G/.claude/.idd"
+with_copy() { # the value of verify_copy as JSON, [profile]
+  printf '{"github_repo": "o/r", "verify_copy": %s}\n' "$1" > "$CF"; set -- "${2:-code}"; [ "$1" != code ] || set -- code --spec-form change
+  vr rules --dir "$D" --cwd "$G" --profile "$@"; }
+no_copy() { # name, value, words of the reason
+  with_copy "$2"; assert_exit "verify_copy, $1: the round stops" 2 "$RC"; assert_grep "… and says why" "$3" "$ERR"
+  assert_file_absent "… no rules are left, of an earlier call neither" "$D/rules_logic.md"; }
+full_round; BEFORE="$(git -C "$G" status --porcelain -uno; git -C "$G" rev-parse HEAD)"
+with_copy '"rm a.sh && echo prepared > ready.txt"'; C="$D/copy"
+assert_exit "verify_copy: the rules are written" 0 "$RC"; assert_grep "… and the copy is named" "the reviewers work in the copy $C (verify_copy)" "$OUT"
+assert_eq "… the command ran in the copy, at the head under review" "no a.sh|prepared|$S3" "$([ -e "$C/a.sh" ] || echo "no a.sh")|$(cat "$C/ready.txt")|$(git -C "$C" rev-parse HEAD)"
+assert_eq "… and not in the checkout" "$BEFORE" "$(git -C "$G" status --porcelain -uno; git -C "$G" rev-parse HEAD)"
+assert_eq "… the copy has no remote" "" "$(git -C "$C" remote)"
+for r in $LENS4 devils-advocate; do assert_grep "$r: the rule names the copy" "The code under review is for you in $C, a copy" "$(flat "$D/rules_$r.md")"; done
+refute_grep "the cross-model seat, which runs nothing, is not told" "verify_copy" "$(cat "$D/rules_codex.md")"
+code logic; T="$(cat "$P")"; assert_exit "the prompt is built" 0 "$RC"
+assert_grep "… with the copy as the checkout" "The checkout: $C" "$T"; refute_grep "… and not the folder of the user" "The checkout: $G" "$T"
+assert_grep "… and how a file of the head is read" "read a file of it with \`git show <head>:<path>\`" "$T"
+with_copy '"exit 3"'; no_copy "a command that fails" '"exit 3"' "the command ended with 3"
+no_copy "not a text" '["make copy"]' "is not a command of at most"; no_copy "empty" '" "' "is not a command of at most"
+no_copy "a command that removes the repository" '"rm -rf .git"' "is not a repository that holds the head"
+export IDD_VERIFY_COPY_SECONDS=1; no_copy "a command that does not end" '"sleep 20"' "did not end within 1 seconds"; unset IDD_VERIFY_COPY_SECONDS
+full_round; hist "$S3"; python3 -c 'import json,sys; p=sys.argv[1]; h=json.load(open(p)); h["base"]=h["head"]; json.dump(h,open(p,"w"))' "$D/history.json"
+no_copy "the change is not committed" '"true"' "is not committed"
+new_round; no_copy "the commits are not known" '"true"' "the commits under review are not known"
+with_copy '"true"' prose; assert_exit "a review of files has no commits: no copy, and the round goes on" 0 "$RC"; assert_grep "… and says so" "is not used: this review has no commits" "$ERR"
+full_round; with_copy '"true"'; rm "$CF"; vr rules --dir "$D" --cwd "$G" --profile code --spec-form change
+code logic; assert_grep "the field is taken out: the next round works in the checkout again" "The checkout: $G" "$(cat "$P")"
+with_copy '"true"'; git -C "$G" add -f "$CF"; vr rules --dir "$D" --cwd "$G" --profile code --spec-form change
+assert_exit "a tracked file with verify_copy: the round stops, and its command does not run" 2 "$RC"; assert_grep "… and says why" "holds verify_copy and does not count: it is tracked by git" "$ERR"
+git -C "$G" rm -q --cached "$CF"; rm "$CF"

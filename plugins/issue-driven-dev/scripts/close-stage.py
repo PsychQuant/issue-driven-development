@@ -3257,7 +3257,8 @@ def cmd_settle(argv):
                   run it goes with are removed, so the next init starts from the arguments of this call
       merged      (0) the pull request is merged. `closes` true: this session closes the issue (claim mine). `closes`
                   false: another session does (claim other), or the claim could not be written (unwritten)
-      unsettled   (3) it cannot be read whether a merge happened: everything is kept
+      unsettled   (3) it cannot be read whether a merge happened, or the rest run of this directory recorded the issue or
+                  was stopped (#761): everything is kept
     A merge answered to a session whose token is no longer the run's is handed to the session that gives the run's token
     when GitHub reads the issue as open: a person makes sure the earlier session has stopped before a take-over (what a
     rest run does not guard against, 6), and a claim only says that a session once had the close, not that it made it.
@@ -3291,6 +3292,15 @@ def cmd_settle(argv):
             mine = mine_of(token)
             if kind in ("none", "other"):
                 return answer("none")
+            # #761: as push does. The token says whose directory this is; the close of a merge also needs the work to be
+            # going on. Once the run is over (its report), a call without a token settles what is left here.
+            rest = reststate.run_at(root) if root else None
+            flight = flight_of(rest, int(n)) if rest else None
+            if rest and (rest.get("stop") or not flight or not at_dir(flight, cwd)):
+                over = ("the rest run was stopped (rest-queue.py stop)" if rest.get("stop") else
+                        f"the rest run does not have #{n} in flight in this directory any more (it recorded the issue)")
+                return answer("unsettled", 3, reason=f"{over}, so it settles no merge here and everything is kept; read the pull "
+                              f"request, and when it is merged close the issue with /idd-close #{n}")
             if kind == "merged":
                 if prior.get("repo", repo) != repo or prior.get("issue", int(n)) != int(n):
                     return answer("unsettled", 3, reason="the result here records a merge of another repository or issue: it is kept")

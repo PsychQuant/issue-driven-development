@@ -137,7 +137,7 @@ git -C "$M/main" rm -q --cached .claude/.idd/local.json; git -C "$M/main" commit
 config_in "$M/main" "$USERS"; counts "an untracked one" "$M/main"
 chmod g+w "$M/main/.claude/.idd/local.json"; stops "one that others can write" "$M/main" "is writable by group or others"; chmod g-w "$M/main/.claude/.idd/local.json"
 track_in "$M/main/sub" '{"github_repo": "o/r"}'; counts "a tracked file nearer to the reviewed folder does not hide it" "$M/main/sub"
-assert_grep "… and that file is named" "sub/.claude/.idd/local.json is not read for verify_forbidden" "$ERR"
+assert_grep "… and that file is named" "sub/.claude/.idd/local.json is not read for verify_forbidden or verify_copy" "$ERR"
 git -C "$M/main" worktree add -q "$M/linked" -b review HEAD; counts "a linked worktree outside the main one" "$M/linked"
 track_in "$M/linked" "$PRS"; counts "… whose commit tracks a file with a list of its own" "$M/linked"
 # a clone of its own below the main one, as idd-clone.py makes it; the pull request tracks a file without the list
@@ -148,7 +148,7 @@ refute_output_grep "… does not get this one's list" "swift test" "$D/rules_log
 # a legacy .md, which find-idd-config.sh never answers with, hides nothing above it either
 mds_in() { mkdir -p "$1/.claude"; printf -- '---\ngithub_repo: o/r\n---\n%s\n' "${2:-}" > "$1/.claude/issue-driven-dev.local.md"; git -C "$1" add -f .claude; git -C "$1" commit -q -m "a tracked legacy file"; }
 C="$M/main/.claude/worktrees/c-md"; mkdir -p "$C"; repo_at "$C" o/r; mds_in "$C"; counts "a clone whose commit tracks a file of the oldest name" "$C"
-assert_grep "… and that file is named" "c-md/.claude/issue-driven-dev.local.md is not read for verify_forbidden" "$ERR"
+assert_grep "… and that file is named" "c-md/.claude/issue-driven-dev.local.md is not read for verify_forbidden or verify_copy" "$ERR"
 mkdir "$C/sub"; mds_in "$C/sub"; counts "… and one more in the reviewed folder" "$C/sub"
 mds_in "$C" "verify_forbidden: [x]"; stops "one that names the field" "$C" "only .claude/.idd/local.json counts"
 mkdir -p "$M/main/pkg"; mds_in "$M/main/pkg"; C="$M/main/pkg/c"; mkdir "$C"; repo_at "$C" o/r; mds_in "$C"; counts "… and one between the clone and the list" "$C"
@@ -161,7 +161,7 @@ git -C "$SUPER/top/lib" remote set-url origin https://github.com/o/lib.git
 OFF='{"github_repo": "o/top", "submodules": "off", "verify_forbidden": ["swift test"]}'
 config_in "$SUPER/top" "$OFF"; counts "a submodule, submodules off in the superproject" "$SUPER/top/lib"
 track_in "$SUPER/top/lib" '{"github_repo": "o/lib"}'; counts "… whose commit tracks a file without the list" "$SUPER/top/lib"
-assert_grep "… and that file is named" "lib/.claude/.idd/local.json is not read for verify_forbidden" "$ERR"
+assert_grep "… and that file is named" "lib/.claude/.idd/local.json is not read for verify_forbidden or verify_copy" "$ERR"
 git -C "$SUPER/top/lib" rm -q -r -f .claude; git -C "$SUPER/top/lib" commit -q -m gone; mds_in "$SUPER/top/lib"; counts "… or a file of the oldest name" "$SUPER/top/lib"
 config_in "$SUPER/top" "$USERS"; rm -f "$D"/rules_*.md; vr rules --dir "$D" --cwd "$SUPER/top/lib" --profile prose; assert_exit "submodules not off" 0 "$RC"
 assert_grep "… the superproject's list is not the submodule's, and a line says so" "no configuration that counts was found" "$OUT"

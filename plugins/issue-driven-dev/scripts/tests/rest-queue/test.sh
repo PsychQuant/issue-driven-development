@@ -2340,6 +2340,20 @@ OUT=$(settle_at --rest-token "$K"); rc=$?
 assert_eq "settle-merge with the earlier token: exits 4, and the result is as it was" "4|same" "$rc|$(sres_same)"
 OUT=$(settle_at); rc=$?
 assert_eq "settle-merge without a token while the run goes on: exits 4, and the result is as it was" "4|same" "$rc|$(sres_same)"
+RST="$(state_file)"; cp "$RST" "$S/run-before"
+for how in "stop|the rest run was stopped" "record|recorded the issue"; do   # #761: as push, which refuses both
+  python3 - "$RST" "${how%%|*}" <<'OVER_PY'
+import json, sys
+p, how = sys.argv[1:]; r = json.load(open(p))
+if how == "stop": r["stop"] = "a person stopped it"
+else: next(a for a in r["attempts"] if a["issue"] == 5)["outcome"] = "stopped"
+json.dump(r, open(p, "w"))
+OVER_PY
+  OUT=$(settle_at --rest-token "$L"); rc=$?
+  assert_eq "settle-merge, the run over for #5 (${how%%|*}): unsettled, and the result is as it was" "3|unsettled|same" "$rc|$(printf '%s' "$OUT" | jget status)|$(sres_same)"
+  assert_grep "… and the reason says why, and how the issue is closed" "${how##*|}.*/idd-close #5" "$(printf '%s' "$OUT" | jget reason)"
+  cp "$S/run-before" "$RST"
+done
 OUT=$(settle_at --rest-token "$L"); rc=$?
 assert_eq "settle-merge with the new token, #5 open: merged, closes true, claim mine" "0|merged|true|mine" "$rc|$(printf '%s' "$OUT" | jget status)|$(printf '%s' "$OUT" | jget closes)|$(printf '%s' "$OUT" | jget claim)"
 assert_eq "and the result says whose the close is now, and whose it was" "$(python3 -c 'import sys; sys.path.insert(0,sys.argv[1]); import reststate; print(reststate.digest(sys.argv[2])+"|"+reststate.digest(sys.argv[3]))' "$PLUGIN/scripts/lib" "$L" "$K")" "$(jfield "$SRES" answered_to)|$(jfield "$SRES" taken_from)"

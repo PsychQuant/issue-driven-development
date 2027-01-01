@@ -757,7 +757,7 @@ tests:
 ---
 ### Requirement: One check decides whether the config file may supply a command
 
-Whether `.claude/.idd/local.json` at a root is the user's own untracked file SHALL be decided by one implementation, `scripts/lib/configsource.py`, and by no other code. Its readers are a closed list of four: `idd-ci-gate.sh` (for `ci.command`), `project-test.py` (for `project_tests.test_command`), `verify-round.py` (for `verify_forbidden`, capability `idd-verify`) and `scripts/lib/configcopy.py` (before `idd-clone.py` or `rest-queue.py` copies the file's content into a clone it makes). Each reader SHALL pass its own way of running git, and SHALL keep its own answer to a refusal: the gate exits 4, `project-test.py` exits 6, `verify-round.py rules` exits 2 when the refused file holds `verify_forbidden` and passes over one that does not, `idd-clone.py` copies nothing, `rest-queue.py` hands out no issue. The gate SHALL load the module by its file name beside the script, and SHALL exit 4 without running anything when it cannot.
+Whether `.claude/.idd/local.json` at a root is the user's own untracked file SHALL be decided by one implementation, `scripts/lib/configsource.py`, and by no other code. Its readers are a closed list of four: `idd-ci-gate.sh` (for `ci.command`), `project-test.py` (for `project_tests.test_command`), `verify-round.py` (for `verify_forbidden` and `verify_copy`, capability `idd-verify`) and `scripts/lib/configcopy.py` (before `idd-clone.py` or `rest-queue.py` copies the file's content into a clone it makes). Each reader SHALL pass its own way of running git, and SHALL keep its own answer to a refusal: the gate exits 4, `project-test.py` exits 6, `verify-round.py rules` exits 2 when the refused file holds `verify_forbidden` and passes over one that does not, `idd-clone.py` copies nothing, `rest-queue.py` hands out no issue. The gate SHALL load the module by its file name beside the script, and SHALL exit 4 without running anything when it cannot.
 
 The check refuses in these cases, a closed list of eleven; a reader adds no condition of its own to this question:
 
@@ -781,7 +781,7 @@ The tracked check SHALL be asked from the root. Which root is asked stays with t
 
 - **GIVEN** a copy of the plugin whose `lib/configsource.py` refuses every file, and a repository whose config is acceptable
 - **WHEN** each of the readers runs from that copy
-- **THEN** the gate exits 4, `project-test.py plan` exits 6, `verify-round.py rules` exits 2 when the config holds `verify_forbidden`, and `idd-clone.py create` copies nothing
+- **THEN** the gate exits 4, `project-test.py plan` exits 6, `verify-round.py rules` exits 2 when the config holds `verify_forbidden` or `verify_copy`, and `idd-clone.py create` copies nothing
 
 ##### Example: what each reader does with a refusal
 
@@ -789,7 +789,7 @@ The tracked check SHALL be asked from the root. Which root is asked stays with t
 | --- | --- | --- |
 | `idd-ci-gate.sh status` | with `ci.command` | exit 4 |
 | `project-test.py plan` | with `project_tests.test_command` | exit 6 |
-| `verify-round.py rules` | with `verify_forbidden` | exit 2, no rules file |
+| `verify-round.py rules` | with `verify_forbidden` or `verify_copy` | exit 2, no rules file |
 | `verify-round.py rules` | without it | passes over it and names it |
 | `idd-clone.py create` | any | makes the clone and copies nothing |
 
