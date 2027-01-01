@@ -307,8 +307,15 @@ body digest, complete observed member table and bounded issue references.
 Code members include failed and not-run nodes even if not named by Refs.
 Meetings and trackers remain separate. No user-selected subset can narrow
 this scope. Old/malformed chain handoffs hold; ordinary PRs retain their
-existing route. The verifier rechecks the snapshot at diff collection,
-before aggregation and before posting. The chain's canonical
+existing route. The snapshot also binds numeric repo/issue identities, observed
+state and update revision, and each member's title/body digest, including
+non-code members. At diff collection `materialize` re-observes the entire
+snapshot and directly supplies canonical `issue_N.json` and `context.md`
+from those same checked requirements (no separate moving issue read). The
+round records hashes of the generated input files. Before dispatch, before
+aggregation and before posting, `check-inputs` repeats the observations and
+checks the recorded local inputs; changed or missing data requires a new
+round. Closed code members are held. The chain's canonical
 `verify-round.py check` also requires the rendered report's exact scope,
 held/non-code lists, and one coverage count per code member whose sum is
 the overall count. A held member or degraded independent review prevents
@@ -317,7 +324,10 @@ aggregate PASS; rendered FAIL can report those blockers.
 This protects the observed published handoff, **not** the completeness or
 authenticity of a manifest already edited before first observation. Actual
 independent reviewers still run through the canonical gates. It is not a
-merge/close permission or a cross-host execution lease. Member issue-body
-and attachment edit reconciliation, and the race between the final GitHub
-read and posting a comment, are not solved by this snapshot (no atomic
-GitHub read-and-comment transaction).
+merge/close permission or a cross-host execution lease. Comment-only requirements,
+attachment bytes and manifest paths are not frozen by this change; their
+freshness must be handled independently. A transient edit restored between
+reads and the race between the final GitHub read and posting a comment are
+not ruled out (no atomic GitHub read-and-comment transaction). The local
+round receipt detects accidental input drift, not a malicious coordinator
+rewriting every local artifact.

@@ -23,6 +23,12 @@
       incomplete candidates instead of posting aggregate PASS. Offline
       fixtures only, no claims of live review or automatic close.
 
+- [x] Bind every observed member's repo/issue numeric identity, current state,
+      update revision and title/body digest to the canonical requirements input;
+      materialize exactly from checked observations and check the sealed inputs
+      before dispatch, aggregate and publication. Attachment/comment-only input
+      freshness remains pending.
+
 ## Required before completing #457
 
 - [ ] Native execution acceptance: actual clean named/new root, existing work,

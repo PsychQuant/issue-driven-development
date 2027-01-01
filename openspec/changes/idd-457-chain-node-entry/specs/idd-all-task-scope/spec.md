@@ -110,3 +110,11 @@ The independent canonical review SHALL read the frozen Git range, not a moving r
 
 - **WHEN** the PR head stays constant but the member table, body or base tip changes after freezing
 - **THEN** the existing aggregate result cannot be posted; a fresh review round is required
+
+#### Scenario: Code or non-code member changes with the same PR head
+
+- **WHEN** a chain review freezes the actual member repository ID, issue IDs, states, observed update revisions, and title/body digests
+- **THEN** code member requirements JSON and canonical context SHALL be generated from the same successfully re-observed inputs, not a subsequent moving issue read
+- **AND** missing or changed issue observations, changed local materialized inputs or unavailable requirements SHALL hold dispatch, aggregation or publication until a new round
+- **AND** a code member already closed at freeze SHALL be held; meeting/tracker members remain non-code
+- **AND** the check SHALL NOT imply freshness of comment-only requirements, attachment bytes or an atomic GitHub read/post transaction

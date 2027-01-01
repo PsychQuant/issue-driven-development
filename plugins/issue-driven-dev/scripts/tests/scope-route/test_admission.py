@@ -259,7 +259,20 @@ gh() { printf 'Synthetic title\n'; }
                         fakebin = root / "bin"
                         fakebin.mkdir()
                         fakegh = fakebin / "gh"
-                        fakegh.write_text('#!/bin/sh\ncat "$OBSERVATION"\n')
+                        fakegh.write_text("""#!/usr/bin/env python3
+import json, os, sys
+if sys.argv[1] == "api":
+    path = sys.argv[2]
+    if path == "repos/fixture/repo":
+        result = {"id": 100, "full_name": "fixture/repo", "url": "https://api.github.com/repos/fixture/repo"}
+    else:
+        n = int(path.rsplit("/", 1)[1])
+        result = {"id": 1000+n, "number": n, "title": f"Member {n}", "body": "Requirement",
+                  "state": "open", "updated_at": "2027-01-01T10:00:00Z", "repository_url": "https://api.github.com/repos/fixture/repo"}
+    print(json.dumps(result))
+else:
+    print(open(os.environ["OBSERVATION"]).read())
+""")
                         fakegh.chmod(0o700)
                         env = dict(os.environ, PATH=str(fakebin)+":"+os.environ["PATH"],
                                    OBSERVATION=str(fixture_pr))

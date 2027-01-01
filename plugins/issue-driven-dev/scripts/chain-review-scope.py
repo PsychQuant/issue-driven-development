@@ -44,8 +44,52 @@ def run(args):
     return result.stdout.decode("utf-8", errors="strict")
 
 
-def observe(directory, repo, pr):
-    require(REPO.fullmatch(repo) and re.fullmatch(NUM, pr), "invalid PR locator")
+def digest_bytes(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+
+def canonical(value):
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+
+def positive_id(value):
+    return type(value) is int and value > 0
+
+
+def member_sources(repo, rows, payloads):
+    """Bind actual REST observations, not issue IDs supplied by a reviewer."""
+    def api(path):
+        obj = decode(run(["gh", "api", path]))
+        require(isinstance(obj, dict), "invalid member source observation")
+        return obj
+    root = api(f"repos/{repo}")
+    require(positive_id(root.get("id")) and isinstance(root.get("full_name"), str)
+            and root["full_name"].casefold() == repo.casefold()
+            and isinstance(root.get("url"), str) and bool(root["url"]),
+            "invalid member repository identity")
+    seen_ids = set()
+    sources = []
+    for n in sorted(rows):
+        obj = api(f"repos/{repo}/issues/{n}")
+        require(positive_id(obj.get("id")) and obj["id"] not in seen_ids
+                and type(obj.get("number")) is int and obj["number"] == n
+                and obj.get("repository_url") == root["url"] and "pull_request" not in obj
+                and obj.get("state") in ("open", "closed")
+                and isinstance(obj.get("title"), str)
+                and "body" in obj and (obj["body"] is None or isinstance(obj["body"], str))
+                and isinstance(obj.get("updated_at"), str) and bool(obj["updated_at"]),
+                f"invalid member source for #{n}")
+        seen_ids.add(obj["id"])
+        payload = {"title": obj["title"], "body": obj["body"]}
+        payloads[n] = payload
+        sources.append({"number": n, "id": obj["id"], "state": obj["state"],
+                        "updated_at": obj["updated_at"], "requirements_sha256": digest_bytes(canonical(payload))})
+    return root["id"], root["url"], sources
+
+
+def observe(directory, repo, pr, payloads=None):
+    require(REPO.fullmatch(repo) and all(part not in (".", "..") for part in repo.split("/"))
+            and re.fullmatch(NUM, pr), "invalid PR locator")
     raw = decode(run(["gh", "pr", "view", pr, "--repo", repo, "--json",
                       "number,state,headRefName,baseRefName,headRefOid,baseRefOid,body"]))
     require(isinstance(raw, dict) and type(raw.get("number")) is int and raw["number"] == int(pr)
@@ -119,7 +163,12 @@ def observe(directory, repo, pr):
     require(all(issue in named for issue in code if rows[issue]["phase"] == "verified"
                 or (rows[issue]["phase"] == "failed" and rows[issue]["commit"] != "none")),
             "verified or partially committed member missing from Refs")
-    identity.update(head=head, base=base, base_tip=base_tip,
+    repo_id, repo_url, sources = member_sources(repo, rows, payloads if payloads is not None else {})
+    # A closed code member cannot be presented as an independently verified
+    # open delivery, even when the published node table said verified.
+    held = sorted(set(held) | {x["number"] for x in sources
+                              if x["number"] in code and x["state"] != "open"})
+    identity.update(repo_id=repo_id, repo_url=repo_url, member_sources=sources, head=head, base=base, base_tip=base_tip,
                     head_ref=raw["headRefName"], base_ref=raw["baseRefName"],
                     body_sha256=hashlib.sha256(body.encode("utf-8")).hexdigest(),
                     members=[dict(issue=issue, **rows[issue]) for issue in sorted(rows)],
@@ -191,14 +240,45 @@ def validate_report_scope(snapshot, html, gate):
                 "independent canonical review is incomplete or not clean")
 
 
+def input_digests(folder, identity, payloads):
+    files = {}
+    for n in identity["code_members"]:
+        path = folder / f"issue_{n}.json"
+        require(path.is_file() and not path.is_symlink(), "missing canonical member input")
+        raw = path.read_bytes()
+        require(decode(raw.decode("utf-8", errors="strict")) == payloads[n],
+                f"review input for #{n} differs from frozen requirements")
+        files[path.name] = digest_bytes(raw)
+    context = folder / "context.md"
+    require(context.is_file() and not context.is_symlink(), "missing canonical requirements context")
+    files[context.name] = digest_bytes(context.read_bytes())
+    return {"snapshot_sha256": digest_bytes(canonical(identity)), "files": files}
+
+
+def materialize(folder, identity, payloads):
+    # Run the existing canonical requirement builder on precisely the verified
+    # observation. Nothing gets substituted by a second porcelain read.
+    seal = folder / "chain-review-inputs.json"
+    require(not seal.exists() and not (folder / "context.md").exists(),
+            "chain requirements already materialized; start a new round")
+    for n in identity["code_members"]:
+        with (folder / f"issue_{n}.json").open("xb") as f:
+            f.write(canonical(payloads[n]) + b"\n")
+    run([sys.executable, str(Path(__file__).resolve().with_name("verify-round.py")),
+         "context", "--dir", str(folder), "--issues", " ".join(map(str, identity["code_members"]))])
+    with seal.open("xb") as f:
+        f.write(canonical(input_digests(folder, identity, payloads)) + b"\n")
+
+
 def main():
     parser = argparse.ArgumentParser(allow_abbrev=False)
-    parser.add_argument("mode", choices=("freeze", "check"))
+    parser.add_argument("mode", choices=("freeze", "check", "materialize", "check-inputs"))
     for key in ("directory", "repo", "pr", "snapshot"):
         parser.add_argument("--" + key, required=True)
     a = parser.parse_args()
     try:
-        result = observe(a.directory, a.repo, a.pr)
+        payloads = {}
+        result = observe(a.directory, a.repo, a.pr, payloads)
         path = Path(a.snapshot)
         if a.mode == "freeze":
             # No overwrite: a restarted or stale review needs a new round directory.
@@ -208,6 +288,13 @@ def main():
         else:
             require(decode(path.read_text(encoding="utf-8")) == result,
                     "PR review scope changed since freeze")
+            if result["kind"] == "chain" and a.mode == "materialize":
+                materialize(path.parent, result, payloads)
+            elif result["kind"] == "chain" and a.mode == "check-inputs":
+                receipt = path.parent / "chain-review-inputs.json"
+                require(receipt.is_file() and not receipt.is_symlink()
+                        and decode(receipt.read_text(encoding="utf-8")) == input_digests(path.parent, result, payloads),
+                        "canonical chain requirements inputs changed since materialization")
         print(json.dumps(result))
     except (ValueError, OSError, subprocess.SubprocessError) as exc:
         print(f"chain review held: {exc}", file=sys.stderr)

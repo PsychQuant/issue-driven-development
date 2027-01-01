@@ -33,13 +33,94 @@ class ReviewScope(unittest.TestCase):
         self.fakebin = self.root / "bin"
         self.fakebin.mkdir()
         gh = self.fakebin / "gh"
-        gh.write_text("#!/bin/sh\n[ \"$1 $2 $3 $4 $5\" = 'pr view 9 --repo o/r' ] || exit 91\ncat \"$OBSERVATION\"\n")
+        gh.write_text("""#!/bin/sh
+if [ "$1" = api ]; then
+  case "$2" in
+    repos/o/r) cat "$MEMBERS/repo.json";;
+    repos/o/r/issues/*) cat "$MEMBERS/${2##*/}.json";;
+    *) exit 91;;
+  esac
+elif [ "$1 $2 $3 $4 $5" = 'pr view 9 --repo o/r' ]; then
+  cat "$OBSERVATION"
+else exit 91; fi
+""")
         gh.chmod(0o700)
         self.env = dict(os.environ, PATH=str(self.fakebin)+":"+os.environ["PATH"], OBSERVATION=str(self.observation))
+        self.members = self.root / "members"
+        self.members.mkdir()
+        self.env["MEMBERS"] = str(self.members)
+        (self.members / "repo.json").write_text(json.dumps({"id": 100, "full_name": "o/r", "url": "https://api.github.com/repos/o/r"}))
+        for n in (42, 43, 44, 45):
+            self.save_member(n)
         self.pr = {"number": 9, "state": "OPEN", "headRefName": "idd/chain-42-test",
                    "baseRefName": "main", "baseRefOid": self.base, "headRefOid": self.head,
                    "body": self.body()}
         self.save()
+
+    def save_member(self, n, **updates):
+        obj = {"id": 1000+n, "number": n, "state": "open", "title": f"Member {n}",
+               "body": f"Requirement {n}", "repository_url": "https://api.github.com/repos/o/r",
+               "updated_at": "2027-01-01T10:00:00Z"}
+        obj.update(updates)
+        (self.members / f"{n}.json").write_text(json.dumps(obj))
+
+    def test_member_source_identity_and_body_changes_same_head_hold(self):
+        result = self.freeze()
+        self.assertEqual(result["repo_id"], 100)
+        self.assertEqual([x["number"] for x in result["member_sources"]], [42,43,44,45])
+        for n, changed in ((44, {"body":"new requirement"}), (43, {"id":777}),
+                           (45, {"state":"closed"}), (42, {"title":"new title"})):
+            with self.subTest(member=n, changed=changed):
+                self.save_member(n, **changed)
+                self.assertNotEqual(self.run_helper("check").returncode, 0)
+                self.save_member(n)
+        self.assertEqual(self.run_helper("check").returncode, 0)
+        repo = self.members / "repo.json"
+        old = json.loads(repo.read_text())
+        repo.write_text(json.dumps(dict(old, id=9999)))
+        self.assertNotEqual(self.run_helper("check").returncode, 0)
+        repo.write_text(json.dumps(old))
+        (self.members / "44.json").unlink()
+        self.assertNotEqual(self.run_helper("check").returncode, 0)
+
+    def test_bad_observation_refuses(self):
+        for changed in ({"id":True}, {"number":99}, {"repository_url":"https://api.github.com/repos/wrong/r"},
+                        {"pull_request":{}}, {"body":7}, {"state":"unknown"}):
+            with self.subTest(changed=changed):
+                self.save_member(44, **changed)
+                self.snapshot.unlink(missing_ok=True)
+                self.assertNotEqual(self.run_helper().returncode, 0)
+                self.assertFalse(self.snapshot.exists())
+        self.save_member(44)
+
+    def test_materialized_requirements_are_actual_snapshot_inputs(self):
+        self.freeze()
+        got = self.run_helper("materialize")
+        self.assertEqual(got.returncode, 0, got.stderr)
+        context = self.root / "context.md"
+        text = context.read_text()
+        for n in (42,43,44):
+            self.assertIn(f"Requirement {n}", text)
+        self.assertNotIn("Requirement 45", text)
+        # The real Step 1 issue-fetch block must not overwrite canonical
+        # content or make another moving porcelain read for a chain.
+        block = SKILL.read_text().split("# 取 issue：Chain PR", 1)[1].split("\n```", 1)[0]
+        block = "# 取 issue：Chain PR" + block
+        for shell in ("bash", "zsh"):
+            if shutil.which(shell):
+                got = subprocess.run([shell, "-c", "set -eu\n" + block],
+                                     env=dict(self.env, INPUT_SOURCE="pr", CHAIN_KIND="chain",
+                                              VERIFY_DIR=str(self.root), REFD_ISSUES="42 43 44",
+                                              CLAUDE_PLUGIN_ROOT=str(ROOT.parent), GITHUB_REPO="o/r"),
+                                     capture_output=True, text=True)
+                self.assertEqual(got.returncode, 0, got.stderr)
+                self.assertEqual(context.read_text(), text)
+        self.assertEqual(self.run_helper("check-inputs").returncode, 0)
+        context.write_text(text.replace("Requirement 44", "injected stale requirement"))
+        self.assertNotEqual(self.run_helper("check-inputs").returncode, 0)
+        context.write_text(text)
+        (self.root/"issue_43.json").write_text('{"title":"changed","body":"changed"}')
+        self.assertNotEqual(self.run_helper("check-inputs").returncode, 0)
 
     def git(self, *args):
         return subprocess.check_output(["git", "-C", str(self.cwd), *args], text=True, stderr=subprocess.STDOUT).strip()
@@ -193,9 +274,29 @@ AskUserQuestion() { echo unexpected-question; exit 1; }
         self.freeze()
         self.pr["body"] = self.body().replace("| #44 | 42 | not-run | none |\n", "")
         self.save()
+        self.assert_post_held("PR review scope changed since freeze")
+
+    def test_actual_post_block_stops_before_egress_when_member_moves(self):
+        self.freeze()
+        self.save_member(44, body="new acceptance")
+        self.assert_post_held("PR review scope changed since freeze")
+
+    def test_actual_post_block_stops_if_materialized_context_changes(self):
+        self.freeze()
+        got = self.run_helper("materialize")
+        self.assertEqual(got.returncode, 0, got.stderr)
+        path = self.root / "context.md"
+        path.write_text(path.read_text() + "\nstale context\n")
+        self.assert_post_held("canonical chain requirements inputs changed", materialized=True)
+
+    def assert_post_held(self, reason, materialized=False):
         round_dir = self.root / "round"
         round_dir.mkdir()
+        (round_dir / "pointer_template.md").write_text("pointer to __MASTER_URL__\n")
         shutil.copy2(self.snapshot, round_dir / "pr-review-scope.json")
+        if materialized:
+            for name in ["context.md", "chain-review-inputs.json", "issue_42.json", "issue_43.json", "issue_44.json"]:
+                shutil.copy2(self.root / name, round_dir / name)
         stub = self.root / "plugin" / "scripts"
         stub.mkdir(parents=True)
         shutil.copy2(HELPER, stub / HELPER.name)
@@ -221,9 +322,13 @@ SCRUB_LEVEL=warn
         got = subprocess.run(["bash", "-c", script, "_", str(self.cwd), str(stub.parent), str(round_dir),
                               self.head, self.base], env=dict(self.env, POST_RECEIPT=str(receipt)),
                              text=True,capture_output=True)
+        self.assertFalse(receipt.exists(), "canonical egress executed despite changed source")
         self.assertNotEqual(got.returncode, 0)
-        self.assertIn("PR review scope changed since freeze", got.stderr)
-        self.assertFalse(receipt.exists())
+        self.assertIn(reason, got.stderr)
+
+    def test_closed_code_member_cannot_be_treated_as_ready(self):
+        self.save_member(42, state="closed")
+        self.assertEqual(self.freeze()["held_members"], [42,43,44])
 
     def test_skill_consumes_frozen_scope_and_checks_before_publication(self):
         text = SKILL.read_text()
@@ -232,8 +337,10 @@ SCRUB_LEVEL=warn
         post = text.split("#### PR mode（v2.37.0+）",1)[1].split("Pointer template:",1)[0]
         self.assertIn("chain-review-scope.py", route)
         self.assertIn("code_members", route)
-        self.assertIn("chain-review-scope.py", source)
-        self.assertIn("chain-review-scope.py", post.split("MASTER_URL=",1)[0])
+        self.assertIn('chain-review-scope.py" materialize', source)
+        self.assertIn('chain-review-scope.py" check-inputs', post.split("MASTER_URL=",1)[0])
+        dispatch = text.split("### Step 2: 平行啟動",1)[1].split("#### 2a.",1)[0]
+        self.assertIn('chain-review-scope.py" check-inputs', dispatch)
 
 if __name__ == "__main__":
     unittest.main()

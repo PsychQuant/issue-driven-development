@@ -1061,7 +1061,7 @@ fi
 
 ```bash
 # PR mode
-CHAIN_SCOPE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/chain-review-scope.py" check --directory "${CWD:-$PWD}" --repo "$GITHUB_REPO" --pr "$PR" --snapshot "$VERIFY_DIR/pr-review-scope.json") || exit 1
+CHAIN_SCOPE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/chain-review-scope.py" materialize --directory "${CWD:-$PWD}" --repo "$GITHUB_REPO" --pr "$PR" --snapshot "$VERIFY_DIR/pr-review-scope.json") || exit 1
 CHAIN_KIND=$(printf '%s' "$CHAIN_SCOPE" | jq -er 'if .kind == "chain" or .kind == "ordinary" then .kind else error("unknown scope") end') || exit 1
 if [ "$CHAIN_KIND" = chain ]; then
   BASE_SHA=$(printf '%s' "$CHAIN_SCOPE" | jq -r .base) || exit 1
@@ -1082,13 +1082,16 @@ git diff --stat $SINCE_REF                              # explicit --since
 # branch mode
 git diff --stat origin/$DEFAULT_BRANCH...$BRANCH
 
-# 取 issue（每個 ref'd issue 都要抓；$(…) 是為了 zsh：它不切開沒加引號的變數）
+# 取 issue：Chain PR 的 canonical materialize 已由同一次 fresh observation 產生所有 issue JSON 與 context.md。
+# 其他模式維持既有的 requirements 讀取。
+if [ "${INPUT_SOURCE:-}" != pr ] || [ "${CHAIN_KIND:-}" != chain ]; then
 for I in $(printf '%s' "$REFD_ISSUES"); do
   gh issue view $I --repo $GITHUB_REPO --json title,body > "$VERIFY_DIR/issue_$I.json" || exit 1
 done
 
 # reviewer 讀的需求（#561、#349）：`## Current Status` 那一段留在外面；沒有 issue 的審查傳空字串
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" context --dir "$VERIFY_DIR" --issues "$REFD_ISSUES" || exit 1
+fi
 ```
 
 ### Step 1.5: 檢查 Attachment(下游,給 reviewer agents 用)
@@ -1108,6 +1111,19 @@ Exit code:
 把 attachment 路徑列入 Step 2 的 reviewer prompt 作為 source-of-truth context(尤其 requirements reviewer 需要原始需求文件)。**禁止**只在 prompt 寫「issue 有附件」而不給具體 path — reviewer agents 看不到 path 等於沒附件。
 
 ### Step 2: 平行啟動 5 Reviewer Agents + Codex (v2.59.0+, #52)
+
+Chain PR must re-observe the member source (numeric repository/issue identities,
+state, title/body digest) and compare the materialized issue JSON + canonical
+context before dispatch. Do not regenerate a changed context inside an existing
+round. Attachment content and comment-only requirements still need a separate
+freshness contract.
+
+```bash
+if [ "$INPUT_SOURCE" = pr ]; then
+  python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/chain-review-scope.py" check-inputs --directory "${CWD:-$PWD}" --repo "$GITHUB_REPO" --pr "$PR" --snapshot "$VERIFY_DIR/pr-review-scope.json" >/dev/null || exit 1
+fi
+```
+
 
 **CRITICAL（v2.92+ #130 重排）: 第一波 5 個 tool calls（4 lens Agent + 1 Bash codex）同一 message 平行送出；Devil's Advocate 改由 coordinator 在 4 份 lens findings 檔全部就緒後「序列 spawn」** — 舊的「DA 與 lens 同波 + bash polling 等 sibling」模式已移除：DA 的 agent-active 時間 = polling 空轉 + read + review，比其他 lens 長 2-3 倍，跨過 socket timeout 窗（#119 R2 兩次 crash 462s/420s = #130 根因；2026-07-06 live 對照：polling DA 17 分鐘 vs sequenced DA 8.5 分鐘）。序列化後與 canonical engine 的 pipeline sequencing 對齊，polling 窗口整段消滅。
 
@@ -1399,7 +1415,7 @@ Merge / aggregate **之前**，驗證 ensemble 審的 snapshot 仍是出貨的 s
 ```bash
 # FROZEN_SHA 在 get_diff_and_issue 凍結 diff 時記錄（PR mode 用 PR head oid）
 if [ "$INPUT_SOURCE" = pr ]; then
-  python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/chain-review-scope.py" check --directory "${CWD:-$PWD}" --repo "$GITHUB_REPO" --pr "$PR" --snapshot "$VERIFY_DIR/pr-review-scope.json" >/dev/null || exit 1
+  python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/chain-review-scope.py" check-inputs --directory "${CWD:-$PWD}" --repo "$GITHUB_REPO" --pr "$PR" --snapshot "$VERIFY_DIR/pr-review-scope.json" >/dev/null || exit 1
 fi
 CURRENT_SHA=$([ "$INPUT_SOURCE" = "pr" ] \
   && gh pr view "$PR" --repo "$GITHUB_REPO" --json headRefOid -q .headRefOid \
@@ -1475,7 +1491,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" sources --dir "$VERIFY_D
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" check --dir "$VERIFY_DIR" --report "$VERIFY_DIR/master.md" --repo "$GITHUB_REPO" --rows "$VERIFY_DIR/rows.json" --places "$VERIFY_DIR/places.json" --cwd "${CWD:-$PWD}" --expect-sha "$FROZEN_SHA" --expect-base "$BASE_SHA" --chain-review-snapshot "$VERIFY_DIR/pr-review-scope.json" || [ $? -eq 3 ] || exit 1
 # Re-observe chain body, exact live base/head and bounded member history after
 # verification, not just the head. Missing or changed source means no posting.
-python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/chain-review-scope.py" check --directory "${CWD:-$PWD}" --repo "$GITHUB_REPO" --pr "$PR" --snapshot "$VERIFY_DIR/pr-review-scope.json" >/dev/null || exit 1
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/chain-review-scope.py" check-inputs --directory "${CWD:-$PWD}" --repo "$GITHUB_REPO" --pr "$PR" --snapshot "$VERIFY_DIR/pr-review-scope.json" >/dev/null || exit 1
 # 1. Post master to PR, capture URL（#483：PR 的留言也經 gh-egress.sh，PR 號當 issue 號；後面不接管線，失敗就停）
 MASTER_URL=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" comment $PR --repo $GITHUB_REPO --body-file "$VERIFY_DIR/master.md" --scrub-attested "$SCRUB_LEVEL") \
   || { echo "✗ master comment 沒有貼出（gh-egress 結束碼 $?）：不貼 pointer" >&2; exit 1; }
