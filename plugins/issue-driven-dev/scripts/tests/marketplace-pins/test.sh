@@ -128,7 +128,7 @@ pins "$T"; assert_exit "nor for a missing file" 2 "$RC"
 echo "── the commands of README"
 # spectra-scenario: plugin-release-source / a version is released / the commit and its tag
 BLOCK=$(awk '/^## 發布新版/{on=1; next} on && /^## /{exit} on && /^```bash/{code=1; next} code && /^```/{exit} code' "$REPO/README.md")
-V=$(printf '%s\n' "$BLOCK" | sed -n 's/^V=\([0-9.]*\).*/\1/p')
+V=$(printf '%s\n' "$BLOCK" | sed -n 's/^P=issue-driven-dev V=\([0-9.]*\)$/\1/p')
 require "README has the commands of a release, with a version" test -n "$V"
 release() { (cd "$W" && bash -c "$BLOCK"); }   # a cd that fails must not run them in the repository of the caller
 git -C "$W" checkout -q -- . && version "$V"; entries "$(entry "$V" "$(tag "issue-driven-dev-v$V")")"; commit "release $V" > /dev/null

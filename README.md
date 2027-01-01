@@ -32,7 +32,7 @@ parser 需要 Python 3.10 以上（macOS 內建的 `/usr/bin/python3` 是 3.9，
 
 裝到的是 `.claude-plugin/marketplace.json` 指定的正式版本，不是 `main`（#998）。這份 README 跟著 `main` 走，可能已經寫到還沒發布的改動。
 
-想試 `main`：先照上面裝好，再 clone 這個 repo，用 `--plugin-dir` 開 Claude Code。只有那一次 session 用 clone 裡的內容，裝好的版本不變。
+想試 `main`：先照上面裝好，再 clone 這個 repo，用 `--plugin-dir` 開 Claude Code。只有那一次 session 用 clone 裡的內容，裝好的版本不變。把 clone 的路徑或某個 branch 加成 marketplace 沒有這個效果：裝到的一樣是指定的正式版本。
 
 ```bash
 git clone https://github.com/PsychQuant/issue-driven-development.git
@@ -67,18 +67,18 @@ claude --plugin-dir issue-driven-development/plugins/issue-driven-dev
    - 那個 plugin 的 `.claude-plugin/plugin.json`：`version`
    - `marketplace.json` 那一項：`version`，以及 `source.ref`，寫成 `<plugin>-v<版本>`。`idd-route` 0.2.1 發布時沒有 tag，所以現在寫的是 `sha`；它下次發版時，把 `sha` 換成 `ref`
    - CHANGELOG 與兩份 README 的版本
-2. 在這個 commit 上打同名的 tag，和 `main` 一起推。`V` 換成要發布的版本：
+2. 在這個 commit 上打同名的 tag，和 `main` 一起推。`P` 是 plugin，`V` 是要發布的版本：
 
 ```bash
-V=7.2.0
-git tag "issue-driven-dev-v$V" && git push --atomic origin main "issue-driven-dev-v$V"
+P=issue-driven-dev V=7.2.0
+git tag "$P-v$V" && git push --atomic origin main "$P-v$V"
 ```
 
 3. 跑 `python3 scripts/marketplace-pins.py check`。它到 GitHub 確認每個 plugin 指定的是那個版本的 tag，tag 在 `main` 的歷史裡，而且那裡的版本和 `marketplace.json` 寫的相同。CI 的 `marketplace-pins` 跑的是同一支，所以先用 PR 準備發版的話，那個 PR 的這一項在 tag 推上去之前都是紅的。
 
-推不上去時，先用 `git tag -d "issue-driven-dev-v$V"` 刪掉本機的 tag，把 `main` 更新好，再從第 2 步重來。不刪的話，tag 還指著更新之前的 commit。
+推不上去時，先用 `git tag -d "$P-v$V"` 刪掉本機的 tag，把 `main` 更新好，再從第 2 步重來。不刪的話，tag 還指著更新之前的 commit。
 
-`--atomic` 讓 commit 與 tag 一起成功，或一起失敗。分開推的話，中間有一段時間 `marketplace.json` 指向不存在的 tag，所有人都裝不起來。`/harness-devtools:plugin-deploy` 不會改 `source.ref`，也是先推 commit 才打 tag，所以不要用它發布這個 repo 的 plugin。
+`--atomic` 讓 commit 與 tag 一起成功，或一起失敗。分開推的話，中間有一段時間 `marketplace.json` 指向不存在的 tag，所有人都裝不起來。`/harness-devtools:plugin-deploy` 與 `/harness-devtools:plugin-update` 不會改 `source.ref`，`plugin-deploy` 還是先推 commit 才打 tag，所以先不要用它們發布這個 repo 的 plugin。
 
 ## Why a separate marketplace?
 
