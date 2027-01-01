@@ -1,5 +1,6 @@
 """Fixed host claim, canonical existing-work lookup and one-shot admission."""
 import json
+import hashlib
 import os
 from pathlib import Path
 import sqlite3
@@ -247,6 +248,191 @@ print(json.dumps(config[key]))
         self.assert_held(self.call(ledger_id="d"*64))
         self.assert_held(self.call(packet=dict(self.packet,existing_work="clear",issue_state="open")))
         self.assertEqual(self.count(),0)
+
+    def child(self, owner, number=43, parent=ROOT, **changes):
+        child = dict(ROOT, issue=number, issue_id=1000+number)
+        self.responses[f"repos/{REPO}/issues/{number}"] = dict(
+            self.issue, number=number, id=1000+number,
+            html_url=f"https://github.com/{REPO}/issues/{number}")
+        entry = {"issue_number":number,"spawned_by":"idd-implement",
+                 "spawn_step":"Step 5.7","spawn_kind":"sister-bug",
+                 "same_file_as_root":False,"same_skill_as_root":False,
+                 "root_id":42,"filed_at":"2026-12-01T00:00:01Z","title":"fixture child"}
+        pkt = {"schema_version":1,"root":ROOT,"parent":parent,"child":child,
+               "run_id":owner["run_id"],"owner_token":owner["owner_token"],"spawn":entry}
+        pkt.update(changes)
+        return pkt
+
+    def owners(self):
+        with sqlite3.connect(self.ledger/"execution.sqlite3") as db:
+            return db.execute("SELECT issue,run_id FROM owners ORDER BY issue").fetchall()
+
+    def refused(self):
+        with sqlite3.connect(self.ledger/"execution.sqlite3") as db:
+            return db.execute("SELECT issue FROM refused ORDER BY issue").fetchall()
+
+    def test_native_child_and_patrol_race_one_owner(self):
+        owner = self.call()[1]
+        pkt = self.child(owner)
+        self.responses["barrier"] = True
+        child = self.start(packet=pkt)
+        patrol = self.start(packet=dict(self.packet,root=pkt["child"],source="patrol"))
+        results = [self.finish(child),self.finish(patrol)]
+        self.assertCountEqual([c for c,_ in results],[0,3],results)
+        self.assertEqual(len(self.owners()),2)
+        self.assertGreaterEqual(len((self.dir/"arrivals").read_text().splitlines()),2)
+        if results[0][0] == 0:
+            self.assertEqual(results[0][1]["status"],"member-admitted")
+            self.assertEqual(self.owners()[1],(43,owner["run_id"]))
+            self.assertEqual(self.refused(),[])
+        else:
+            self.assertEqual(self.refused(),[(43,)])
+        self.assert_held(self.call(packet=pkt))
+        self.assertEqual(len(self.owners()),2)
+
+    def test_native_child_existing_owner_is_reported_and_not_reassigned(self):
+        owner = self.call()[1]
+        pkt = self.child(owner)
+        other = self.call(packet=dict(self.packet,root=pkt["child"],source="patrol"))
+        self.assertEqual(other[0],0)
+        held = self.call(packet=pkt)
+        self.assert_held(held)
+        self.assertEqual(held[1]["blocked_member"],43)
+        self.assertEqual(self.owners(),[(42,owner["run_id"]),(43,other[1]["run_id"])])
+        self.assertEqual(self.refused(),[(43,)])
+
+    def test_native_child_cap_records_filed_only(self):
+        owner = self.call()[1]
+        # Preexisting durable, released children simulate eight prior
+        # completed admissions plus a ninth. The actual journal cap is
+        # independently tested through real per-member transactions.
+        with sqlite3.connect(self.ledger/"execution.sqlite3") as db:
+            for i,n in enumerate(range(50,59),1):
+                db.execute("INSERT INTO owners VALUES (?,?,?,?,?)",(55,1000+n,n,owner["run_id"],i))
+                db.execute("INSERT INTO native_nodes VALUES (?,?,?,?,?,?,1)",
+                           (owner["run_id"],1000+n,n,1042,1,19))
+        pkt = self.child(owner)
+        held = self.call(packet=pkt)
+        self.assert_held(held)
+        self.assertEqual(held[1]["blockers"],["chain_cap"])
+        self.assertEqual(self.refused(),[(43,)])
+        self.assertEqual(len(self.owners()),10)
+
+    def test_native_child_requires_actual_open_clear_and_records_refusal(self):
+        owner = self.call()[1]
+        pkt = self.child(owner)
+        self.responses["open"] = [dict(self.declaring(),body="Refs #43")]
+        self.assert_held(self.call(packet=pkt))
+        self.assertEqual(self.refused(),[(43,)])
+        self.assertEqual(len(self.owners()),1)
+        self.responses["open"] = []
+        repeated = self.call(packet=pkt)
+        self.assert_held(repeated)
+        self.assertEqual((repeated[1]["status"],repeated[1]["blocked_member"]),("child-blocked",43))
+        self.assertEqual(len(self.owners()),1)
+
+    def test_native_child_depth_derived_from_admitted_parent(self):
+        owner = self.call()[1]
+        parent = ROOT
+        for n in range(43,46):
+            pkt = self.child(owner,n,parent)
+            code,out = self.call(packet=pkt)
+            self.assertEqual((code,out["status"]),(0,"member-admitted"),out)
+            self.assertEqual(out["depth"],n-42)
+            parent = pkt["child"]
+        self.assert_held(self.call(packet=self.child(owner,46,parent)))
+        self.assertEqual(self.refused(),[(46,)])
+        self.assertEqual(len(self.owners()),4)
+
+    def test_native_child_invalid_claims_do_not_write_refusal(self):
+        owner = self.call()[1]
+        pkt = self.child(owner)
+        for changes in ({"owner_token":"d"*64},{"parent":dict(ROOT,issue=99,issue_id=1099)},
+                        {"existing_work":"clear"},{"child":dict(ROOT,repo_id=99)},
+                        {"spawn":dict(pkt["spawn"],root_id=99)}):
+            self.assert_held(self.call(packet=dict(pkt,**changes)))
+        self.assertEqual(self.owners(),[(42,owner["run_id"])])
+        self.assertEqual(self.refused(),[])
+
+    def test_native_child_ineligible_and_upstream_are_filed_only(self):
+        owner = self.call()[1]
+        a = self.child(owner,43)
+        a["spawn"]["spawn_kind"] = "tangential"
+        self.assert_held(self.call(packet=a))
+        b = self.child(owner,44)
+        b["spawn"].update(spawn_kind="upstream-tracking",same_file_as_root=True)
+        self.assert_held(self.call(packet=b))
+        self.assertEqual(self.owners(),[(42,owner["run_id"])])
+        self.assertEqual(self.refused(),[(43,),(44,)])
+
+    def journal(self, command, packet):
+        p = subprocess.run([sys.executable,"-I",str(JOURNAL),command,"--journal-dir",str(self.ledger),
+                            "--journal-id",self.identity],input=json.dumps(packet),text=True,capture_output=True)
+        return p.returncode,json.loads(p.stdout)
+
+    def prepare(self, owner, members, blocked=(), writer=19):
+        data = {"schema_version":1,"root":ROOT,"run_id":owner["run_id"],
+                "scope":"chain","workflow_revision":REV,"members":members,
+                "member_ids":{str(n):1000+n for n in members},"blocked_members":list(blocked),
+                "branch":owner["branch"],"base_ref":"main","base":"b"*40,"head":"c"*40,"remote_head":"c"*40}
+        body = "Refs "+" ".join("#"+str(n) for n in members)
+        title = "Draft fixture"
+        data["publication"] = {"writer_id":writer,"text_sha256":
+            hashlib.sha256(title.encode()+b"\0"+body.encode()).hexdigest()}
+        digest=hashlib.sha256(b"idd-draft-candidate-v1\0"+json.dumps(
+            data,sort_keys=True,separators=(",",":"),ensure_ascii=True).encode("ascii")).hexdigest()
+        data.update(owner_token=owner["owner_token"],title=title,body=body,
+                    approval={"status":"approved","candidate_sha256":digest})
+        return self.journal("prepare",data)
+
+    def test_native_child_raw_admit_cannot_bypass_actual_reads(self):
+        owner = self.call()[1]
+        pkt = self.child(owner)
+        raw = {k:pkt[k] for k in ("schema_version","root","run_id","owner_token","child")}
+        raw.update(issue_state="open",existing_work="clear")
+        self.assert_held(self.journal("admit",raw))
+        self.assertEqual(len(self.owners()),1)
+        self.assertEqual(self.call(packet=pkt)[0],0)
+
+    def test_native_child_refused_cannot_be_omitted_from_preparation(self):
+        owner = self.call()[1]
+        pkt = self.child(owner)
+        self.responses["open"] = [dict(self.declaring(),body="Refs #43")]
+        self.assert_held(self.call(packet=pkt))
+        self.assertEqual(self.prepare(owner,[42])[0],3)
+        self.assertEqual(self.prepare(owner,[42],[43],writer=99)[0],3)
+        self.assertEqual(self.prepare(owner,[42],[43])[0],0)
+
+    def test_native_child_wrong_writer_cannot_extend_run(self):
+        owner = self.call()[1]
+        pkt = self.child(owner)
+        self.responses["user"]["id"] = 99
+        self.assert_held(self.call(packet=pkt,writer=99))
+        self.assertEqual(len(self.owners()),1)
+        self.assertEqual(self.refused(),[])
+
+    def test_native_child_schema2_hold(self):
+        owner = self.call()[1]
+        pkt = self.child(owner)
+        with sqlite3.connect(self.ledger/"execution.sqlite3") as db:
+            db.execute("PRAGMA user_version=2")
+        self.assert_held(self.call(packet=pkt))
+        self.assertEqual(len(self.owners()),1)
+
+    def test_native_child_late_pr_holds_admission_and_cannot_parent(self):
+        owner = self.call()[1]
+        pkt = self.child(owner)
+        self.responses["late_pr"] = [dict(self.declaring(),body="Refs #43")]
+        result = self.call(packet=pkt)
+        self.assert_held(result)
+        self.assertEqual((result[1]["status"],result[1]["member"]),("member-held",43))
+        self.assertEqual(self.owners(),[(42,owner["run_id"]),(43,owner["run_id"])])
+        del self.responses["late_pr"]
+        self.assert_held(self.call(packet=pkt))
+        self.assert_held(self.call(packet=self.child(owner,44,pkt["child"])))
+        self.assertEqual(len(self.owners()),2)
+        self.assertEqual(self.prepare(owner,[42])[0],3)
+        self.assertEqual(self.prepare(owner,[42,43])[0],0)
 
     def test_issue_closes_during_observation_is_held(self):
         self.responses["late_close"]=True

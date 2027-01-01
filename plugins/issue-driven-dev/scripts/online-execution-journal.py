@@ -25,6 +25,7 @@ journal = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(journal)
 contract = journal.contract
 DB = "execution.sqlite3"
+DB_SCHEMA = 3
 ROOT = ("repo", "repo_id", "issue", "issue_id")
 SHARED = ("schema_version", "root", "run_id", "scope", "workflow_revision", "members", "member_ids", "blocked_members",
           "branch", "base_ref", "base", "head", "remote_head", "publication")
@@ -93,7 +94,14 @@ def initialize(path, fd):
         db.execute("""CREATE TABLE refused (
             run_id TEXT NOT NULL, issue INTEGER NOT NULL, issue_id INTEGER NOT NULL,
             PRIMARY KEY(run_id,issue))""")
-        db.execute("PRAGMA user_version=2")
+        # One authority, no competing lease: native parent relations and
+        # post-observation readiness live beside the same ownership index.
+        db.execute("""CREATE TABLE native_nodes (
+            run_id TEXT NOT NULL, issue_id INTEGER NOT NULL, issue INTEGER NOT NULL,
+            parent_id INTEGER, depth INTEGER NOT NULL CHECK(depth BETWEEN 0 AND 3),
+            writer_id INTEGER NOT NULL, ready INTEGER NOT NULL CHECK(ready IN (0,1)),
+            PRIMARY KEY(run_id,issue_id), UNIQUE(run_id,issue))""")
+        db.execute(f"PRAGMA user_version={DB_SCHEMA}")
         db.execute("COMMIT")
         os.fsync(fd)
     finally:
@@ -186,7 +194,7 @@ def match_run(db, data):
     return row, encoded
 
 
-def admit(db, data):
+def admit(db, data, *, native=False):
     contract.object_fields(data, ("schema_version", "root", "run_id", "owner_token", "child",
                                   "issue_state", "existing_work"))
     contract.version(data["schema_version"])
@@ -199,6 +207,8 @@ def admit(db, data):
     if (row is None or row[:3] != (root[0], root[2], "chain")
             or not hmac.compare_digest(token_hash(data["owner_token"]), row[3]) or row[4] is not None):
         return response(reason="invalid_chain_owner_or_frozen"), 3
+    if not native and db.execute("SELECT 1 FROM native_nodes WHERE run_id=?", (run_id,)).fetchone():
+        return response(reason="native_chain_requires_native_admission"), 3
     owners = db.execute("SELECT issue,issue_id,run_id FROM owners WHERE repo_id=? AND (issue=? OR issue_id=?)",
                         (child[1], child[2], child[3])).fetchall()
     if owners:
@@ -234,6 +244,11 @@ def prepare(db, data):
             or contract.digest(approval["candidate_sha256"]) != approval_digest(data)
             or text_digest(data["title"], data["body"]) != data["publication"]["text_sha256"]):
         return response(reason="publication_approval_or_text_mismatch"), 3
+    root = root_fields(data["root"])
+    native_root = db.execute("SELECT writer_id,ready FROM native_nodes WHERE run_id=? AND issue_id=?",
+                             (row[5],root[3])).fetchone()
+    if native_root is not None and native_root != (data["publication"]["writer_id"],1):
+        return response(reason="native_root_writer_or_readiness_mismatch"), 3
     owned = db.execute("SELECT issue,issue_id FROM owners WHERE run_id=? ORDER BY ordinal", (row[5],)).fetchall()
     admitted = [t[0] for t in owned]
     admitted_ids = {str(n): i for n, i in owned}
@@ -294,7 +309,7 @@ def main():
             db = journal.connection(path, fd, DB)
             try:
                 db.execute("BEGIN IMMEDIATE")
-                if (db.execute("PRAGMA user_version").fetchone() != (2,)
+                if (db.execute("PRAGMA user_version").fetchone() != (DB_SCHEMA,)
                         or db.execute("SELECT journal_id FROM metadata WHERE id=1").fetchone() != (ident,)):
                     raise ValueError("wrong fixed authority journal")
                 result, code = {"reserve": reserve, "admit": admit, "prepare": prepare, "reconcile": reconcile}[args.command](db, data)

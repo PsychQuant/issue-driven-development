@@ -73,7 +73,7 @@ def run(args, packet):
             db = execution.journal.connection(path, fd, execution.DB)
             try:
                 db.execute("BEGIN IMMEDIATE")
-                if (db.execute("PRAGMA user_version").fetchone() != (2,)
+                if (db.execute("PRAGMA user_version").fetchone() != (execution.DB_SCHEMA,)
                         or db.execute("SELECT journal_id FROM metadata WHERE id=1").fetchone() != (ident,)):
                     raise ValueError("wrong fixed authority journal")
                 row, encoded = execution.match_run(db, data)

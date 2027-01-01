@@ -268,6 +268,41 @@ alone is not that integration.
 - **AND** exact authoritative readback of the pinned open draft returns the original ID and head for handoff, not a review verdict
 - **AND** ambiguous, absent, stale or substituted receipt stays blocked.
 
+### Requirement: Fixed-local native chain-child admission
+
+For a trusted fixed-local coordinator forwarding a canonical fresh spawn
+event after a successfully processed parent, the native admission adapter
+SHALL validate the exact root/parent/child identifiers, original authority
+and writer, and canonical spawn shape and eligibility, excluding upstream
+tracking. It SHALL derive depth from the durable parent relation, enforce
+the existing depth and total member caps, and use the same ownership index
+as root selection. No selector-supplied open/clear status may authorize
+admission. It SHALL observe actual pinned open identities and canonical
+existing work before and after the single durable reservation. Filed-only
+or refused children remain separate from admitted members; a late or
+unconfirmed blocker preserves the admitted member as not-run and SHALL NOT
+release it as a parent or start it again. The raw journal admission SHALL
+NOT bypass the native adapter for native runs. Before candidate freeze the trusted host SHALL quiesce admission and reconcile all spawn events. The final draft includes
+all admitted and refused members and the pinned writer; none of these
+observations is a verification or publication permission. Provenance of
+the append-only spawn event, actual parent success, live host scheduling,
+host authorization and aggregate exact-head review remain separate
+prerequisites. The native adapter is not a full chain executor.
+
+#### Scenario: child and independent root selector race
+
+- **GIVEN** eligible child #43 of the native root and a patrol selector for #43
+- **WHEN** both obtain apparent clear evidence before racing to reserve
+- **THEN** exactly one ownership record wins; if the root selector wins the
+  child stays refused, not admitted
+- **AND** the chain root cannot silently omit the refused child from its candidate.
+
+#### Scenario: remote blocker after child reservation
+
+- **WHEN** the remote PR or identity changes after the native child's reservation
+- **THEN** no member-admitted result is returned and that member remains in
+  the admitted journal as not-run, cannot act as parent, and cannot be retried.
+
 ### Requirement: Fixed-local native draft readback
 
 A fixed-local GitHub.com coordinator SHALL reconcile from fresh authenticated

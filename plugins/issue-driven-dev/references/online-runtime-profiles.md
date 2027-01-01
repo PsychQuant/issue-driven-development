@@ -305,7 +305,7 @@ the original receipt remains recorded and no replay is allowed. An unknown
 POST response can only be resolved via trusted fresh readback, and repeated
 absence never reauthorizes an attempt. There is no automatic retry/reset,
 cross-host guarantee, or authority to advance after a refusal. The preview
-journal database schema 2 is unchanged. Direct calls to the journal or
+journal database uses the shared execution schema. Direct calls to the journal or
 transport are coordination/evidence primitives and must not be treated as
 an authorization or used to bypass the fixed writer.
 
@@ -334,8 +334,7 @@ This initial primitive supports only same-repository code/issue ownership;
 cross-repository workflows need a separately proven mapping.
 It uses the same private-file/locking/durability checks as the intake journal
 but a separate `execution.sqlite3`. Never remove or recreate it to resume.
-Execution DB schema 2 requires a text-bound publication; older schema 1
-requires explicit trusted reconciliation, never an automatic migration or reset.
+Execution DB schema 3 preserves the text-bound publication and adds durable native parent/depth/readiness to the same ownership authority. Older schemas 1 and 2 require explicit trusted reconciliation, never an automatic migration or reset.
 All other journal commands take `--journal-dir` and `--journal-id`
 plus a versioned JSON object on stdin. For a trusted fixed GitHub.com host,
 the direct-intake, patrol and named selectors MUST enter
@@ -393,14 +392,35 @@ workflow; other callers remain held, even after timeout or restart. This is
 not a transferable lease, credential or automatic claim recovery. Reopening
 an issue, changing scope, or choosing a different request ID is not a reset.
 
-For chain, use the canonical bounded spawn/depth/eligibility checks first,
-then `admit` with schema_version, root, run_id, owner_token, child (same shape
-as root), issue_state and existing_work. Only `member-admitted` is a new
-admission. Both root and child use the same numeric ownership index and the
-total cap is ten. An already-owned child returns `child-blocked` with its
-number, persists it as refused/not-run, and must be reported separately;
-do not count it as an admitted member or silently drop it. This does not
-replace the chain's own eligibility, per-root depth or all-member manifest.
+For a trusted fixed-local chain coordinator, send a child packet to the same
+native adapter/configuration after the canonical chain loop has observed a
+fresh append-only spawn event from a successfully processed parent, and the
+existing host authorization and diagnosis/eligibility gates allow it.
+Use schema_version, root, run_id, owner_token, parent and child (both the same
+numeric shape as root), and spawn (the exact v2 spawn entry described in
+[spawn manifest](spawn-manifest.md)). The host must establish that provenance
+and actual parent outcome; a supplied token or a spawn assertion is not an
+authorization or evidence of a verified parent.
+
+The adapter checks the known root and parent numeric identities, pinned
+writer and immutable run token, scopes the entry to the same root, rejects
+upstream-tracking, applies the canonical same-file/same-skill/sister-bug
+eligibility and derives depth from the durable released parent (maximum
+three). It reads actual open root/parent/child identity and canonical
+existing-work evidence for the child before reservation and repeats those
+observations before returning member-admitted. Same ownership index for
+root and child, cap ten. A refused eligible or filed-only child is recorded
+separately, including other-owner, non-clear evidence or cap, and is not
+admitted. A post-reservation blocker retains an admitted not-run member
+(member-held), never releases it as a parent or starts it again. Only a
+fresh successful member-admitted result permits separately authorized
+dispatch; an unknown/crashed response remains held. Raw journal admit is
+not an alternate route for native runs. The coordinator must quiesce admission and reconcile all spawn events before requesting a candidate freeze. The frozen draft must include all admitted and refused members and binds the pinned root writer.
+
+This adapter does not run Phase 2, establish spawn provenance or verify
+parent success, allocate workspace, dispatch models, or replace the
+canonical all-member manifest/review. Host integration and cross-host
+authority remain unproven. Board-backed hosts must use Workboard.
 
 After actual gated push and exact remote-head readback, `prepare` accepts the
 root/run/scope/revision, owner_token, ordered admitted `members`, matching numeric `member_ids` keyed by issue number, sorted
