@@ -76,6 +76,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   after the diagnosis. Change `idd-967-install-commands`.
 - **The `spec-change-process` suite passes when `PYTHONUNBUFFERED` is set (#968).** Python then reports a closed reader
   with another exit code, and one assertion failed. Tests only.
+- **A new installation gets the released version, not `main` (#998).** The marketplace named both plugins by a path, so
+  whoever installed `issue-driven-dev` 7.1.0 got what the default branch held that day, and a merged pull request was with
+  new users before anyone had decided to release it. The entries now name the release tag, and for `idd-route` 0.2.1, which
+  has no tag, its commit. Merged changes reach users with the next release. `scripts/marketplace-pins.py check` asks
+  GitHub whether the tag or commit is there and holds the version the marketplace says; CI runs it. Who already has a
+  later state of `main` under 7.1.0 keeps it until the next version. README says how to try `main` and how to release:
+  the commit and its tag are pushed together. Change `idd-998-pin-install-source`.
 
 ## [7.1.0] - 2026-12-23
 

@@ -30,6 +30,15 @@ parser 需要 Python 3.10 以上（macOS 內建的 `/usr/bin/python3` 是 3.9，
 
 會改變行為的 issue 還需要 Spectra 的指令，見下面的 Requirements。
 
+裝到的是上面表格裡的正式版本，不是 `main`（#998）。這份 README 跟著 `main` 走，可能已經寫到還沒發布的改動。
+
+想試 `main`：先照上面裝好，再 clone 這個 repo，用 `--plugin-dir` 開 Claude Code。只有那一次 session 用 clone 裡的內容，裝好的版本不變。
+
+```bash
+git clone https://github.com/PsychQuant/issue-driven-development.git
+claude --plugin-dir issue-driven-development/plugins/issue-driven-dev
+```
+
 ## Requirements
 
 走完基本流程（issue → diagnose → implement → verify → close）需要：
@@ -49,6 +58,25 @@ parser 需要 Python 3.10 以上（macOS 內建的 `/usr/bin/python3` 是 3.9，
 - **Claude Code 雲端 session 跑 `/idd-all`（#416，實驗性）** — 在雲端環境的 setup script 安裝 plugin 與 egress 依賴；GitHub 走 REST、verify 只有 Claude、停在 verified；合併之後，可以在有人在場的雲端 session 或本機跑 `/idd-close`。見 [`references/claude-code-remote-tools.md`](./plugins/issue-driven-dev/references/claude-code-remote-tools.md)
 
 完整 matrix 與 install 指令見 [`plugins/issue-driven-dev/README.md#requirements`](./plugins/issue-driven-dev/README.md#requirements)。
+
+## 發布新版
+
+使用者裝到哪一個版本，由 `.claude-plugin/marketplace.json` 的 `source` 決定（#998）。合併到 `main` 的改動，要等發版才會到使用者手上。
+
+1. 在 `main` 上用一個 commit 改好：
+   - 那個 plugin 的 `.claude-plugin/plugin.json`：`version`
+   - `marketplace.json` 那一項：`version`，以及 `source.ref`，寫成 `<plugin>-v<版本>`。`idd-route` 0.2.1 發布時沒有 tag，所以現在寫的是 `sha`；它下次發版時，把 `sha` 換成 `ref`
+   - CHANGELOG 與兩份 README 的版本
+2. 在這個 commit 上打同名的 tag，和 `main` 一起推。`V` 換成要發布的版本：
+
+```bash
+V=7.2.0
+git tag "issue-driven-dev-v$V" && git push --atomic origin main "issue-driven-dev-v$V"
+```
+
+3. 跑 `python3 scripts/marketplace-pins.py check`。它到 GitHub 確認每個 plugin 指定的 tag 存在，而且那裡的版本和 `marketplace.json` 寫的相同。CI 的 `marketplace-pins` 跑的是同一支。
+
+`--atomic` 讓 commit 與 tag 一起成功，或一起失敗。分開推的話，中間有一段時間 `marketplace.json` 指向不存在的 tag，所有人都裝不起來。`/harness-devtools:plugin-deploy` 不會改 `source.ref`，也是先推 commit 才打 tag，所以不要用它發布這個 repo 的 plugin。
 
 ## Why a separate marketplace?
 
