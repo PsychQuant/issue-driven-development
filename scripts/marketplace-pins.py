@@ -12,7 +12,8 @@ moment. An entry of .claude-plugin/marketplace.json is right when
   - its `source` is a git-subdir with an https url, the path of the plugin, and exactly one of `ref` and `sha`;
   - `ref` is the release tag `<name>-v<version>`, and no branch has that name (Claude Code would install the branch);
   - `sha`, for a version that was released without a tag, is the full id of the commit that set this version, and the
-    repository has no release tag of it. A later commit can hold the same version number and other files;
+    repository has no release tag of it: none of its parents has the version. A later commit can hold the same version
+    number and other files, and so can a merge of the default branch into a pull request;
   - the tag or the commit is in the history of the default branch, and plugin.json there has the name and version of the entry.
 
 plugin.json on the branch itself is not read: it may already have the version that is released next.
@@ -34,7 +35,7 @@ import subprocess
 import sys
 import tempfile
 
-TIMEOUT = 30   # seconds for one question to the server; each entry asks three
+TIMEOUT = 30   # seconds for one question to the server; an entry asks three or four
 # A hook of git sets these. They would lead git to the repository of the hook.
 ELSEWHERE = ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY', 'GIT_NAMESPACE', 'GIT_INDEX_FILE')
 
@@ -56,7 +57,7 @@ def git(store, *args):
     env = {k: v for k, v in os.environ.items() if k not in ELSEWHERE}
     env.update(GIT_TERMINAL_PROMPT='0', LC_ALL='C')
     try:
-        return subprocess.run(['git', '-C', store, *args], env=env, stdin=subprocess.DEVNULL, capture_output=True,
+        return subprocess.run(['git', '--git-dir', store, *args], env=env, stdin=subprocess.DEVNULL, capture_output=True,
                               encoding='utf-8', errors='replace', timeout=TIMEOUT)
     except subprocess.TimeoutExpired:
         raise Unknown(f'git {args[0]} did not finish in {TIMEOUT} s') from None
@@ -78,17 +79,17 @@ def parts(entry, version, file_urls):
     if not isinstance(source, dict) or source.get('source') != 'git-subdir':
         raise Wrong('source is not a git-subdir')
     url, path, ref, sha = (source.get(k) for k in ('url', 'path', 'ref', 'sha'))
+    if ('ref' in source) == ('sha' in source):   # a null counts: Claude Code refuses it
+        raise Wrong('source needs exactly one of ref and sha')
     if not isinstance(url, str) or not re.match(r'(https|file)://[!-~]+\Z' if file_urls else r'https://[!-~]+\Z', url):
         raise Wrong('url is not an https url')
-    if not isinstance(path, str) or path in ('', '.') or posixpath.normpath(path) != path or path.startswith(('/', '..')) \
-            or not path.isprintable():
+    path = posixpath.normpath(path) if isinstance(path, str) else '.'   # plugins/p/ and ./plugins/p are plugins/p
+    if path == '.' or path.startswith(('/', '..')) or not path.isprintable():
         raise Wrong('path is not a directory inside the repository')
-    if (ref is None) == (sha is None):
-        raise Wrong('source needs exactly one of ref and sha')
     tag = f"{entry['name']}-v{version}"
-    if sha is None and ref != tag:
+    if 'ref' in source and ref != tag:
         raise Wrong(f'ref is {ref}, the release tag of {version} is {tag}')
-    if sha is not None and not (isinstance(sha, str) and re.match(r'[0-9a-f]{40}\Z', sha)):
+    if 'sha' in source and not (isinstance(sha, str) and re.match(r'[0-9a-f]{40}\Z', sha)):
         raise Wrong('sha is not a full commit id')
     return url, path, tag, sha
 
@@ -113,7 +114,7 @@ def check(entry, root, file_urls):
         raise Wrong('the entry has no version')
     url, path, tag, sha = parts(entry, version, file_urls)
     with tempfile.TemporaryDirectory(dir=root) as store:
-        asked(store, 'git init', 'init', '--quiet', '--bare')
+        asked(store, 'git init', 'init', '--quiet', '--bare', '--object-format=sha1')   # whatever the default is here
         asked(store, 'git remote', 'remote', 'add', 'origin', url)
         refs = {}
         for line in asked(store, f'{url} could not be read', 'ls-remote', 'origin').splitlines():
@@ -140,7 +141,7 @@ def check(entry, root, file_urls):
             raise Wrong(f'{name} has no {path}/.claude-plugin/plugin.json')
         if there != (entry['name'], version):
             raise Wrong(f'{name} holds {there[0]} {there[1]}, the entry says {entry["name"]} {version}')
-        if sha is not None and parents[sha] and manifest(store, parents[sha][0], path) == there:
+        if sha is not None and any(manifest(store, parent, path) == there for parent in parents[sha]):
             raise Wrong(f'{sha} is not the commit that set {version}: the one before it has that version already')
         return name
 
@@ -151,6 +152,8 @@ def main():
     parser.add_argument('--repo-root', default=os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
     parser.add_argument('--file-urls', action='store_true')
     args = parser.parse_args()
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(errors='backslashreplace')   # a terminal without the letters of a name is no answer about it
     path = os.path.join(args.repo_root, '.claude-plugin', 'marketplace.json')
     try:
         with open(path, encoding='utf-8') as f:

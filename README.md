@@ -67,16 +67,18 @@ claude --plugin-dir issue-driven-development/plugins/issue-driven-dev
    - 那個 plugin 的 `.claude-plugin/plugin.json`：`version`
    - `marketplace.json` 那一項：`version`，以及 `source.ref`，寫成 `<plugin>-v<版本>`。`idd-route` 0.2.1 發布時沒有 tag，所以現在寫的是 `sha`；它下次發版時，把 `sha` 換成 `ref`
    - CHANGELOG 與兩份 README 的版本
+
+   發 `issue-driven-dev` 之前，先跑 `bash plugins/issue-driven-dev/scripts/release-idd-binary.sh check`。結束碼是 1 時，先照那支程式開頭的步驟發布執行檔。
 2. 在這個 commit 上打同名的 tag，和 `main` 一起推。`P` 是 plugin，`V` 是要發布的版本：
 
 ```bash
 P=issue-driven-dev V=7.2.0
-git tag "$P-v$V" && git push --atomic origin main "$P-v$V"
+git tag "$P-v$V" main && git push --atomic origin main "$P-v$V"
 ```
 
-3. 跑 `python3 scripts/marketplace-pins.py check`。它到 GitHub 確認每個 plugin 指定的是那個版本的 tag，tag 在 `main` 的歷史裡，而且那裡的版本和 `marketplace.json` 寫的相同。CI 的 `marketplace-pins` 跑的是同一支，所以先用 PR 準備發版的話，那個 PR 的這一項在 tag 推上去之前都是紅的。
+3. 跑 `python3 scripts/marketplace-pins.py check`。它到 GitHub 確認每個 plugin 指定的是那個版本的 tag，tag 在 `main` 的歷史裡，而且那裡的版本和 `marketplace.json` 寫的相同。CI 的 `marketplace-pins` 跑的是同一支，所以先用 PR 準備發版的話，那個 PR 的這一項會一直是紅的。不要用 GitHub 的按鈕合併它，改在 `main` 上做第 1、2 步：按鈕不會推 tag，從合併到 tag 推上去之間沒有人裝得起來。讀不到 GitHub 時它印 `unknown`，結束碼是 2，和你的改動無關，重跑就好。
 
-推不上去時，先用 `git tag -d "$P-v$V"` 刪掉本機的 tag，把 `main` 更新好，再從第 2 步重來。不刪的話，tag 還指著更新之前的 commit。
+推不上去時，先用 `git tag -d "$P-v$V"` 刪掉本機的 tag，把 `main` 更新好，再從第 2 步重來。不刪的話，tag 還指著更新之前的 commit。一個 commit 同時發兩個 plugin 時，兩個 tag 都打好，寫在同一個 `git push --atomic` 後面。
 
 `--atomic` 讓 commit 與 tag 一起成功，或一起失敗。分開推的話，中間有一段時間 `marketplace.json` 指向不存在的 tag，所有人都裝不起來。`/harness-devtools:plugin-deploy` 與 `/harness-devtools:plugin-update` 不會改 `source.ref`，`plugin-deploy` 還是先推 commit 才打 tag，所以先不要用它們發布這個 repo 的 plugin。
 

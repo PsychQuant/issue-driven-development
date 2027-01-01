@@ -21,8 +21,8 @@ URL=https://github.com/PsychQuant/issue-driven-development.git
 assert_eq "both plugins come from a directory of this repository" \
   "issue-driven-dev git-subdir $URL plugins/issue-driven-dev"$'\n'"idd-route git-subdir $URL plugins/idd-route" \
   "$(jq -r '.plugins[] | "\(.name) \(.source.source) \(.source.url) \(.source.path)"' "$REPO/.claude-plugin/marketplace.json")"
-OTHER=$(jq -r '.plugins[] | (.source.ref == "\(.name)-v\(.version)" and .source.sha == null) as $tag
-      | (.source.ref == null and (.source.sha // "" | test("^[0-9a-f]{40}$"))) as $commit
+OTHER=$(jq -r '.plugins[] | (.source.ref == "\(.name)-v\(.version)" and (.source | has("sha") | not)) as $tag
+      | ((.source | has("ref") | not) and (.source.sha // "" | test("^[0-9a-f]{40}$"))) as $commit
       | select(($tag or $commit) | not) | .name' "$REPO/.claude-plugin/marketplace.json"); RC=$?
 assert_eq "each names the release tag of its version, or one full commit id" "0 " "$RC $OTHER"
 assert_eq "CI asks GitHub about the real file, without the switch for file:// urls" "        run: python3 scripts/marketplace-pins.py check" \
@@ -56,7 +56,9 @@ MISSING=0123456789012345678901234567890123456789
 git -C "$W" checkout -q -b a-pull-request; version 3.0.0; OPEN=$(commit "set 3.0.0 in an open pull request")
 git -C "$W" tag issue-driven-dev-v3.0.0
 git -C "$W" push -q origin a-pull-request issue-driven-dev-v3.0.0
-git -C "$W" checkout -q main
+git -C "$W" checkout -q -b merged-later "$FIRST"; echo x > "$W/plugins/issue-driven-dev/feature.md"; commit "a pull request from before 2.0.0" > /dev/null
+git -C "$W" merge -q --no-edit "$SECOND"; UPDATED=$(git -C "$W" rev-parse HEAD)   # its first parent does not have 2.0.0
+git -C "$W" checkout -q main; git -C "$W" merge -q --no-ff --no-edit merged-later; git -C "$W" push -q origin main
 git -C "$W" tag issue-driven-dev-v2.0.0                          # here only, not pushed
 git -C "$W" tag -a -m "an annotated tag" issue-driven-dev-v1.0.0-rc "$FIRST" && git -C "$W" push -q origin issue-driven-dev-v1.0.0-rc
 OBJECT=$(git -C "$W" rev-parse issue-driven-dev-v1.0.0-rc)       # the id of the tag itself, which is no commit
@@ -70,6 +72,8 @@ IN_TAG="1.0.0 has the release tag issue-driven-dev-v1.0.0: name it as ref, not s
 row "the commit that set a version which has no tag" 2.0.0 "$(sha "$SECOND")" 0 "ok${TAB}2.0.0${TAB}$SECOND"
 row "a later commit with the same version and other files" 2.0.0 "$(sha "$THIRD")" 1 \
   "$W1$THIRD is not the commit that set 2.0.0: the one before it has that version already"
+row "a pull request that took the version in from the default branch, and was merged" 2.0.0 "$(sha "$UPDATED")" 1 \
+  "$W1$UPDATED is not the commit that set 2.0.0: the one before it has that version already"
 row "a commit of a version that has a tag" 1.0.0 "$(sha "$FIRST")" 1 "$W1$IN_TAG"
 row "a commit of an open pull request" 3.0.1 "$(sha "$OPEN")" 1 "$W1$OPEN $AWAY"
 row "a tag on a commit that the default branch does not have" 3.0.0 "$(tag issue-driven-dev-v3.0.0)" 1 "${W1}issue-driven-dev-v3.0.0 $AWAY"
@@ -81,6 +85,7 @@ row "a path" 1.0.0 '"./plugins/issue-driven-dev"' 1 "${W1}source is a path, so i
 row "another kind of source" 1.0.0 '{"source": "github", "repo": "a/b", "ref": "issue-driven-dev-v1.0.0"}' 1 "${W1}source is not a git-subdir"
 row "no ref and no sha" 1.0.0 "$(subdir '')" 1 "${W1}source needs exactly one of ref and sha"
 row "both" 1.0.0 "$(subdir ", \"ref\": \"issue-driven-dev-v1.0.0\", \"sha\": \"$FIRST\"")" 1 "${W1}source needs exactly one of ref and sha"
+row "a sha of null, which Claude Code refuses" 1.0.0 "$(subdir ', "ref": "issue-driven-dev-v1.0.0", "sha": null')" 1 "${W1}source needs exactly one of ref and sha"
 row "the default branch" 1.0.0 "$(tag main)" 1 "${W1}ref is main, $NOT_TAG"
 row "the version was raised and the tag was not" 2.0.0 "$(tag issue-driven-dev-v1.0.0)" 1 \
   "${W1}ref is issue-driven-dev-v1.0.0, the release tag of 2.0.0 is issue-driven-dev-v2.0.0"
@@ -92,6 +97,7 @@ row "a branch beside the tag of the same name" 1.0.0 "$(tag issue-driven-dev-v1.
 git -C "$W" push -q origin :refs/heads/issue-driven-dev-v1.0.0
 row "a folder that is not there" 2.0.0 "$(sha "$SECOND" | sed 's|plugins/issue-driven-dev|plugins/other|')" 1 \
   "$W1$SECOND has no plugins/other/.claude-plugin/plugin.json"
+row "another spelling of the folder" 1.0.0 "$(tag issue-driven-dev-v1.0.0 | sed 's|"plugins/issue-driven-dev"|"./plugins/issue-driven-dev/"|')" 0 "ok${TAB}1.0.0${TAB}issue-driven-dev-v1.0.0"
 row "a path out of the repository" 2.0.0 "$(sha "$SECOND" | sed 's|plugins/issue-driven-dev|../other|')" 1 \
   "${W1}path is not a directory inside the repository"
 row "a url of another kind" 2.0.0 "$(sha "$SECOND" | sed 's|file://|git@|')" 1 "${W1}url is not an https url"
@@ -103,6 +109,9 @@ OUT=$(python3 "$PINS" check --repo-root "$W" 2>&1); RC=$?
 assert_eq "without the switch a file:// url is wrong too" "1 wrong${TAB}issue-driven-dev${TAB}url is not an https url" "$RC $OUT"
 OUT=$(GIT_DIR="$T/nowhere" GIT_WORK_TREE="$T" python3 "$PINS" check --file-urls --repo-root "$W" 2>&1); RC=$?
 assert_eq "it asks the same when a hook of git runs it" "0 $RELEASED" "$RC $OUT"
+OUT=$(GIT_DEFAULT_HASH=sha256 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.bareRepository GIT_CONFIG_VALUE_0=explicit \
+  python3 "$PINS" check --file-urls --repo-root "$W" 2>&1); RC=$?
+assert_eq "… and whatever git is set to on this computer" "0 $RELEASED" "$RC $OUT"
 mkdir "$T/a b"; OUT=$(TMPDIR="$T/a b" python3 "$PINS" check --file-urls --repo-root "$W" 2>&1); RC=$?
 assert_eq "… and with a space in the path of the temporary folder" "0 $RELEASED" "$RC $OUT"
 mkdir "$T/empty"; OUT=$(PATH="$T/empty" "$(command -v python3)" "$PINS" check --file-urls --repo-root "$W" 2>&1); RC=$?
