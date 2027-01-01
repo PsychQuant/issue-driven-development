@@ -1,19 +1,24 @@
 #!/usr/bin/env python3
 """marketplace-pins.py — does every plugin of marketplace.json install a released version? (#998)
 
-Usage: marketplace-pins.py check [--repo-root DIR]      DIR: the repository, by default the one this file is in
+Usage: marketplace-pins.py check [--repo-root DIR] [--file-urls]
 
-A plugin whose `source` is a path, or names no tag, installs whatever the default branch holds at that moment. An entry
-of DIR/.claude-plugin/marketplace.json is right when
+  --repo-root  the repository, by default the one this file is in
+  --file-urls  accept file:// urls as well: only the suite marketplace-pins needs it
+
+A plugin whose `source` is a path, or names neither a tag nor a commit, installs whatever the default branch holds at that
+moment. An entry of .claude-plugin/marketplace.json is right when
 
   - its `source` is a git-subdir with an https url, the path of the plugin, and exactly one of `ref` and `sha`;
-  - `ref` is the release tag `<name>-v<version>`, or `sha` is a full commit id (a version that was released without a tag);
-  - that tag or commit is in the repository of the url, and plugin.json there has the name and the version of the entry.
+  - `ref` is the release tag `<name>-v<version>`, and no branch has that name (Claude Code would install the branch);
+  - `sha`, for a version that was released without a tag, is the full id of the commit that set this version, and the
+    repository has no release tag of it. A later commit can hold the same version number and other files;
+  - the tag or the commit is in the history of the default branch, and plugin.json there has the name and version of the entry.
 
-plugin.json on the branch is not read: it may already have the version that is released next.
+plugin.json on the branch itself is not read: it may already have the version that is released next.
 
-The last point is asked of the url itself, as Claude Code does, not of the local clone: a tag that was not pushed is not
-there for anyone else. So this needs the network (a `file://` url does not; the suite marketplace-pins uses one).
+All of it is asked of the url, as Claude Code does, not of the local clone: a tag that was not pushed is there for nobody
+else. So this needs the network.
 
 Prints one line for each entry, separated by tabs: `ok`, name, version, tag or commit; `wrong`, name, reason; `unknown`,
 name, reason (the repository could not be read, so nothing is known about the entry).
@@ -29,9 +34,9 @@ import subprocess
 import sys
 import tempfile
 
-TIMEOUT = 120
+TIMEOUT = 30   # seconds for one question to the server; each entry asks three
 # A hook of git sets these. They would lead git to the repository of the hook.
-ELSEWHERE = ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY', 'GIT_NAMESPACE')
+ELSEWHERE = ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY', 'GIT_NAMESPACE', 'GIT_INDEX_FILE')
 
 
 class Wrong(Exception):
@@ -40,6 +45,11 @@ class Wrong(Exception):
 
 class Unknown(Exception):
     """The repository of the entry could not be read."""
+
+
+def plain(text):
+    """The text with everything that a terminal or a CI log would act on written out."""
+    return ''.join(c if c.isprintable() else f'\\u{ord(c):04x}' for c in str(text))
 
 
 def git(store, *args):
@@ -52,94 +62,116 @@ def git(store, *args):
         raise Unknown(f'git {args[0]} did not finish in {TIMEOUT} s') from None
 
 
-def last_line(run):
-    return (run.stderr.strip().splitlines() or [f'git exit code {run.returncode}'])[-1]
+def asked(store, what, *args):
+    """What git answers. Raises Unknown when it cannot."""
+    run = git(store, *args)
+    if run.returncode != 0:
+        raise Unknown(f'{what}: {(run.stderr.strip().splitlines() or [f"git exit code {run.returncode}"])[-1]}')
+    return run.stdout
 
 
-def pin(entry, version):
-    """The url, the path and the ref to fetch, as the entry names them."""
+def parts(entry, version, file_urls):
+    """The url, the path, the release tag and the sha of an entry (None when it names the tag)."""
     source = entry.get('source')
     if isinstance(source, str):
         raise Wrong('source is a path, so it installs the default branch')
     if not isinstance(source, dict) or source.get('source') != 'git-subdir':
         raise Wrong('source is not a git-subdir')
     url, path, ref, sha = (source.get(k) for k in ('url', 'path', 'ref', 'sha'))
-    if not isinstance(url, str) or not re.match(r'(https|file)://[^\s]+\Z', url):
+    if not isinstance(url, str) or not re.match(r'(https|file)://[!-~]+\Z' if file_urls else r'https://[!-~]+\Z', url):
         raise Wrong('url is not an https url')
-    if not isinstance(path, str) or path in ('', '.') or posixpath.normpath(path) != path or path.startswith(('/', '..')):
+    if not isinstance(path, str) or path in ('', '.') or posixpath.normpath(path) != path or path.startswith(('/', '..')) \
+            or not path.isprintable():
         raise Wrong('path is not a directory inside the repository')
     if (ref is None) == (sha is None):
         raise Wrong('source needs exactly one of ref and sha')
-    if sha is not None:
-        if not isinstance(sha, str) or not re.match(r'[0-9a-f]{40}\Z', sha):
-            raise Wrong('sha is not a full commit id')
-        return url, path, sha
     tag = f"{entry['name']}-v{version}"
-    if ref != tag:
+    if sha is None and ref != tag:
         raise Wrong(f'ref is {ref}, the release tag of {version} is {tag}')
-    return url, path, f'refs/tags/{tag}'
+    if sha is not None and not (isinstance(sha, str) and re.match(r'[0-9a-f]{40}\Z', sha)):
+        raise Wrong('sha is not a full commit id')
+    return url, path, tag, sha
 
 
-def check(entry, store):
+def manifest(store, commit, path):
+    """The name and version in plugin.json of a commit; None when it has no such file."""
+    row = asked(store, f'{commit} could not be read', 'ls-tree', commit, '--', f'{path}/.claude-plugin/plugin.json').split()
+    if not row:
+        return None
+    text = asked(store, f'plugin.json of {commit} could not be read', 'cat-file', 'blob', row[2])
+    try:
+        plugin = json.loads(text)
+        return plugin['name'], plugin['version']
+    except (ValueError, TypeError, KeyError, RecursionError):
+        return None, None
+
+
+def check(entry, root, file_urls):
     """The tag or commit the entry installs. Raises Wrong or Unknown."""
     version = entry.get('version')
     if not isinstance(version, str) or not version:
         raise Wrong('the entry has no version')
-    url, path, want = pin(entry, version)
-    refs = git(store, 'ls-remote', '--', url)
-    if refs.returncode != 0:
-        raise Unknown(f'{url} could not be read: {last_line(refs)}')
-    short = want.removeprefix('refs/tags/')
-    if short != want and want not in (line.split('\t')[-1] for line in refs.stdout.splitlines()):
-        raise Wrong(f'the tag {short} is not in {url}')
-    got = git(store, 'fetch', '--quiet', '--depth', '1', '--no-tags', '--', url, want)
-    if got.returncode != 0:
-        if 'not our ref' in got.stderr:
-            raise Wrong(f'the commit {short} is not in {url}')
-        raise Unknown(f'{short} could not be fetched: {last_line(got)}')
-    manifest = git(store, 'show', f'FETCH_HEAD:{path}/.claude-plugin/plugin.json')
-    if manifest.returncode != 0:
-        raise Wrong(f'{short} has no {path}/.claude-plugin/plugin.json')
-    try:
-        plugin = json.loads(manifest.stdout)
-        there = (plugin['name'], plugin['version'])
-    except (ValueError, TypeError, KeyError):
-        raise Wrong(f'{path}/.claude-plugin/plugin.json of {short} has no name and version') from None
-    if there != (entry['name'], version):
-        raise Wrong(f'{short} holds {there[0]} {there[1]}, the entry says {version}')
-    return short
+    url, path, tag, sha = parts(entry, version, file_urls)
+    with tempfile.TemporaryDirectory(dir=root) as store:
+        asked(store, 'git init', 'init', '--quiet', '--bare')
+        asked(store, 'git remote', 'remote', 'add', 'origin', url)
+        refs = {}
+        for line in asked(store, f'{url} could not be read', 'ls-remote', 'origin').splitlines():
+            refs.setdefault(*reversed(line.split('\t', 1)))
+        commit = refs.get(f'refs/tags/{tag}^{{}}') or refs.get(f'refs/tags/{tag}')   # ^{}: the commit of an annotated tag
+        if sha is None:
+            if commit is None:
+                raise Wrong(f'the tag {tag} is not in {url}')
+            if f'refs/heads/{tag}' in refs:
+                raise Wrong(f'{url} has a branch named {tag} beside the tag, and Claude Code installs the branch')
+        elif commit is not None:
+            raise Wrong(f'{version} has the release tag {tag}: name it as ref, not sha')
+        name = tag if sha is None else sha
+        # the commits and folders of the default branch; the two files that are read come when they are asked for
+        asked(store, f'{url} could not be fetched', 'fetch', '--quiet', '--no-tags', '--filter=blob:none', 'origin',
+              'HEAD:refs/heads/default')
+        history = asked(store, 'the history could not be read', 'rev-list', '--parents', 'refs/heads/default')
+        parents = {line.split()[0]: line.split()[1:] for line in history.splitlines()}
+        commit = commit if sha is None else sha
+        if commit not in parents:
+            raise Wrong(f'{name} is not in the history of the default branch of {url}')
+        there = manifest(store, commit, path)
+        if there is None:
+            raise Wrong(f'{name} has no {path}/.claude-plugin/plugin.json')
+        if there != (entry['name'], version):
+            raise Wrong(f'{name} holds {there[0]} {there[1]}, the entry says {entry["name"]} {version}')
+        if sha is not None and parents[sha] and manifest(store, parents[sha][0], path) == there:
+            raise Wrong(f'{sha} is not the commit that set {version}: the one before it has that version already')
+        return name
 
 
 def main():
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument('command', choices=['check'])
     parser.add_argument('--repo-root', default=os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
-    root = parser.parse_args().repo_root
-    manifest = os.path.join(root, '.claude-plugin', 'marketplace.json')
+    parser.add_argument('--file-urls', action='store_true')
+    args = parser.parse_args()
+    path = os.path.join(args.repo_root, '.claude-plugin', 'marketplace.json')
     try:
-        with open(manifest, encoding='utf-8') as f:
+        with open(path, encoding='utf-8') as f:
             entries = json.load(f)['plugins']
         names = [entry['name'] for entry in entries]
-        if not names or not all(isinstance(n, str) and re.match(r'[\w.-]+\Z', n) for n in names):
+        if not names or not all(isinstance(n, str) and re.match(r'[A-Za-z0-9_.-]+\Z', n) for n in names):
             raise ValueError('no plugin, or a plugin without a name')
-    except (OSError, ValueError, TypeError, KeyError) as e:
-        print(f'marketplace-pins: {manifest} could not be read: {e}', file=sys.stderr)
+    except (OSError, ValueError, TypeError, KeyError, RecursionError) as e:
+        print(f'marketplace-pins: {plain(path)} could not be read: {plain(e)}', file=sys.stderr)
         return 2
     answers = set()
-    with tempfile.TemporaryDirectory() as store:
-        made = git(store, 'init', '--quiet', '--bare')
-        if made.returncode != 0:
-            print(f'marketplace-pins: {last_line(made)}', file=sys.stderr)
-            return 2
+    with tempfile.TemporaryDirectory() as root:
         for entry in entries:
             try:
-                row = ('ok', entry['name'], entry.get('version'), check(entry, store))
+                row = ('ok', entry['name'], entry.get('version'), check(entry, root, args.file_urls))
             except Wrong as e:
-                row = ('wrong', entry['name'], str(e))
-            except Unknown as e:
-                row = ('unknown', entry['name'], str(e))
+                row = ('wrong', entry['name'], e)
+            except (Unknown, OSError, ValueError) as e:   # the last two: git is not there, or an argument it cannot take
+                row = ('unknown', entry['name'], e)
             answers.add(row[0])
-            print('\t'.join(row))
+            print('\t'.join(map(plain, row)), flush=True)
     return 1 if 'wrong' in answers else 2 if 'unknown' in answers else 0
 
 

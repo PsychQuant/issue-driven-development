@@ -80,9 +80,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   whoever installed `issue-driven-dev` 7.1.0 got what the default branch held that day, and a merged pull request was with
   new users before anyone had decided to release it. The entries now name the release tag, and for `idd-route` 0.2.1, which
   has no tag, its commit. Merged changes reach users with the next release. `scripts/marketplace-pins.py check` asks
-  GitHub whether the tag or commit is there and holds the version the marketplace says; CI runs it. Who already has a
+  GitHub whether the entry names the release tag, or for a version without a tag the commit that set it, and whether that
+  is on the default branch with the version the marketplace says; CI runs it. Who already has a
   later state of `main` under 7.1.0 keeps it until the next version. README says how to try `main` and how to release:
-  the commit and its tag are pushed together. Change `idd-998-pin-install-source`.
+  the commit and its tag are pushed together. Changes
+  `idd-998-pin-install-source`, `idd-998-fix1`.
 
 ## [7.1.0] - 2026-12-23
 

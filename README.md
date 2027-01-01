@@ -26,11 +26,11 @@ python3 -m pip install -r ~/.claude/plugins/marketplaces/issue-driven-developmen
 
 四個 marketplace 都要加：`issue-driven-dev` 依賴的三個 plugin 在另外三個 marketplace，少了任何一個，Claude Code 就不載入 `issue-driven-dev`。依賴的 plugin 會跟著自動安裝。
 
-parser 需要 Python 3.10 以上（macOS 內建的 `/usr/bin/python3` 是 3.9，要另外裝一個）。pip 回 `externally-managed-environment` 時（Homebrew、Debian、Ubuntu 的 Python），在 pip 指令加上 `--user --break-system-packages`，這四個套件就只裝給你這個使用者。有設 `CLAUDE_CONFIG_DIR` 時，把路徑裡的 `~/.claude` 換成那個目錄。
+parser 需要 Python 3.10 以上（macOS 內建的 `/usr/bin/python3` 是 3.9，要另外裝一個）。pip 回 `externally-managed-environment` 時（Homebrew、Debian、Ubuntu 的 Python），在 pip 指令加上 `--user --break-system-packages`，這四個套件就只裝給你這個使用者。有設 `CLAUDE_CONFIG_DIR` 時，把路徑裡的 `~/.claude` 換成那個目錄。這份套件清單跟著 `main` 走；裝好的版本要的套件版本不同時，`gh-egress.sh` 會拒絕送出，並印出它那個版本的 pip 指令。
 
 會改變行為的 issue 還需要 Spectra 的指令，見下面的 Requirements。
 
-裝到的是上面表格裡的正式版本，不是 `main`（#998）。這份 README 跟著 `main` 走，可能已經寫到還沒發布的改動。
+裝到的是 `.claude-plugin/marketplace.json` 指定的正式版本，不是 `main`（#998）。這份 README 跟著 `main` 走，可能已經寫到還沒發布的改動。
 
 想試 `main`：先照上面裝好，再 clone 這個 repo，用 `--plugin-dir` 開 Claude Code。只有那一次 session 用 clone 裡的內容，裝好的版本不變。
 
@@ -74,7 +74,9 @@ V=7.2.0
 git tag "issue-driven-dev-v$V" && git push --atomic origin main "issue-driven-dev-v$V"
 ```
 
-3. 跑 `python3 scripts/marketplace-pins.py check`。它到 GitHub 確認每個 plugin 指定的 tag 存在，而且那裡的版本和 `marketplace.json` 寫的相同。CI 的 `marketplace-pins` 跑的是同一支。
+3. 跑 `python3 scripts/marketplace-pins.py check`。它到 GitHub 確認每個 plugin 指定的是那個版本的 tag，tag 在 `main` 的歷史裡，而且那裡的版本和 `marketplace.json` 寫的相同。CI 的 `marketplace-pins` 跑的是同一支，所以先用 PR 準備發版的話，那個 PR 的這一項在 tag 推上去之前都是紅的。
+
+推不上去時，先用 `git tag -d "issue-driven-dev-v$V"` 刪掉本機的 tag，把 `main` 更新好，再從第 2 步重來。不刪的話，tag 還指著更新之前的 commit。
 
 `--atomic` 讓 commit 與 tag 一起成功，或一起失敗。分開推的話，中間有一段時間 `marketplace.json` 指向不存在的 tag，所有人都裝不起來。`/harness-devtools:plugin-deploy` 不會改 `source.ref`，也是先推 commit 才打 tag，所以不要用它發布這個 repo 的 plugin。
 
