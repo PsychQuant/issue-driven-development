@@ -142,13 +142,28 @@ lock_start() { local s; s="$(field start)"; [ -n "$s" ] || s="$(field pid_start)
 # The start time of pid $1 now, read from the source of the recorded value $2: never the other one.
 start_now()  { case "$2" in proc:*) proc_start "$1" ;; *) pid_start "$1" ;; esac; }
 
+# Did pid $1 start more than an hour after the lock was written (#612)? Only for a lock that records no start time; no when
+# either time cannot be read. From `ps -o etime=` ([[dd-]hh:]mm:ss), which Linux and macOS both have. The hour: the wall
+# clock may have been set forward since, and a live session's lock must not be taken.
+started_after_lock() {
+  local written up; written="$(field epoch)"
+  case "$written" in ''|*[!0-9]*) return 1 ;; esac
+  up="$(LC_ALL=C ps -o etime= -p "$1" 2>/dev/null | head -1 | awk '
+    { gsub(/[ \t]/, "") } !/^([0-9]+-)?([0-9]+:)?[0-9]+:[0-9]+$/ { exit }
+    { d = 0; if (split($0, p, "-") == 2) { d = p[1]; $0 = p[2] } n = split($0, t, ":"); s = 0
+      for (i = 1; i <= n; i++) s = s * 60 + t[i]; printf "%d\n", d * 86400 + s }')"
+  [ -n "$up" ] || return 1
+  [ $(( $(now_epoch) - up )) -gt $(( written + 3600 )) ]
+}
+
 # Is the recorded holder still LIVE? pid liveness is primary; an unverifiable pid
 # (missing / non-numeric / 0, incl. the brief atomic-create window) falls back to
 # a freshness TTL on the stored epoch, then on the file mtime — a FRESH lock with
 # no usable pid is treated as held (someone mid-acquire), a STALE one as reclaimable.
 # With a valid pid the decision is this closed table (#540; no other rows):
 #   pid dead                                     -> stale
-#   pid alive, lock records no start time        -> live (old format)
+#   pid alive, no start time in the lock (old format), started over an hour after the lock was written -> stale (#612)
+#   pid alive, no start time in the lock, any other case                                              -> live
 #   pid alive, its source gives nothing now      -> live (fail closed)
 #   pid alive, same start time                   -> live
 #   pid alive, different start time              -> stale (pid reused)
@@ -158,7 +173,7 @@ holder_is_live() {
   if valid_pid "$hpid"; then
     kill -0 "$hpid" 2>/dev/null || return 1
     hstart="$(lock_start)"
-    [ -n "$hstart" ] || return 0
+    [ -n "$hstart" ] || { started_after_lock "$hpid" && return 1; return 0; }
     cur="$(start_now "$hpid" "$hstart")"
     [ -n "$cur" ] || return 0
     [ "$cur" = "$hstart" ] && return 0 || return 1

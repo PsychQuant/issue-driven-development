@@ -2366,11 +2366,11 @@ def local_instead(cwd, repo, sha, st, text, idle):
                f"the local CI gate cannot take their place ({CI_GATE_RESULTS.get(rc, 'an unknown code')}, exit {rc})")
         raise CIStop(f"guardrail 2 (CI checks) — {text}; no step of them ran, so no check of this commit has failed; "
                      f"{rerun_text(repo, idle)}; {how}")
-    rc = local_ci(cwd, sha, "--mode", "local")
+    rc, left = local_ci(cwd, sha, "--mode", "local")
     if rc != 0:
         word = CI_GATE_RESULTS.get(rc, "an unknown code")
         raise CIStop(f"guardrail 2 (CI) — {text}; the local CI gate ran in their place and ended with {word} (exit {rc}) "
-                     f"for {sha[:7]}; run scripts/idd-ci-gate.sh run --commit {sha[:7]} --mode local to see it",
+                     f"for {sha[:7]}; run scripts/idd-ci-gate.sh run --commit {sha[:7]} --mode local to see it{left}",
                      result=word if rc in (1, 2) else None)
     return passed
 
@@ -2414,14 +2414,14 @@ def ci_guardrail(cwd, sha, st):
     — Phase 4.5 ran that check on this commit already."""
     if stored_pass(cwd, sha, st):
         return "pass"
-    rc = local_ci(cwd, sha)
+    rc, left = local_ci(cwd, sha)
     if rc == 0:
         return "pass"
     if rc == 10:
         return "remote"
     word = CI_GATE_RESULTS.get(rc, "an unknown code")
     raise CIStop(f"guardrail 2 (CI) — the local CI gate ended with {word} (exit {rc}) "
-                 f"for {sha[:7]}; run scripts/idd-ci-gate.sh run --commit {sha[:7]} to see it",
+                 f"for {sha[:7]}; run scripts/idd-ci-gate.sh run --commit {sha[:7]} to see it{left}",
                  result=word if rc in (1, 2) else None)   # not-configured and error say nothing about the commit
 
 

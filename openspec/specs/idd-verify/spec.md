@@ -1129,7 +1129,7 @@ When the configuration cannot be looked for or read, is not one JSON object, or 
 ---
 ### Requirement: An archived change is not held against the code
 
-The documents of an archived change (`changes/archive/<date>-<name>/` in the spec directory) are never rewritten. Whenever the rules of a seat hold rules about the specs, they SHALL say so, SHALL say that such a document not agreeing with the code, the tests or the specs is no finding and gets no proposed fix, and SHALL say that the same error in a main spec is a finding, reported on the main spec with its file and line. Where the rules about the specs are left out, this one is left out too.
+The documents of an archived change (`changes/archive/<date>-<name>/` in the spec directory) are never rewritten. In the code profile the rules of every seat SHALL say so, whatever the issue declares about its specs, SHALL say that such a document not agreeing with the code, the tests or the specs is no finding and gets no proposed fix, and SHALL say that the same error in a main spec is a finding, reported on the main spec with its file and line.
 
 #### Scenario: An archived proposal is wider than the code
 
@@ -1143,7 +1143,8 @@ The documents of an archived change (`changes/archive/<date>-<name>/` in the spe
 | --- | --- |
 | `code`, `change` | an archived document that does not agree is no finding; the same error in the main spec is one, reported there |
 | `code`, `no-behaviour-change` | the same |
-| `code`, `legacy`, `third-party-clone` or `declined` | nothing about archived changes |
+| `code`, `legacy`, `third-party-clone` or `declined` | the same, without the other rules about the specs |
+| another profile | nothing about archived changes |
 
 ---
 ### Requirement: A program writes the prompt of each Claude seat

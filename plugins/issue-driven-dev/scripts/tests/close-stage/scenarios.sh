@@ -876,6 +876,11 @@ for rc in 1 2 3 4 10; do
   case "$rc" in 1|2) want=person ;; *) want=anytime ;; esac
   assert_eq "never started, the local CI gate exits $rc: rerun" "$want" "$(printf '%s' "$OUT" | field rerun)"
 done
+# spec-example: local-ci-gate / the reason of a stop names what may still be running
+pr_scenario left-running; ci_gate 2; printf 'idd-ci-gate: process group 4711 was not stopped and may still be running (the system refused the signal)\n' > "$S/gh/ci-gate.stderr"; run_stage
+stop_case "the gate could not stop its check" "to see it; process group 4711 was not stopped and may still be running"
+pr_scenario left-running-local; job_answer not-acquired bash32 51; checks 1 1 bash32:cancel:51; local_gate 0 2; printf 'idd-ci-gate: process group 4712 was not stopped and may still be running (the system refused the signal)\n' > "$S/gh/ci-gate.stderr"; run_stage
+stop_case "… nor in the place of the remote checks" "--mode local to see it; process group 4712 was not stopped and may still be running"
 pr_scenario idle-status-error; job_answer not-acquired bash32 51; checks 1 1 bash32:cancel:51; local_gate 4 0; run_stage
 stop_case "never started, the gate cannot read its configuration" "the local CI gate cannot take their place (error, exit 4)"
 pr_scenario idle-and-failed; job_answer not-acquired bash32 51; job_answer ran-and-failed suites 52; checks 1 1 bash32:cancel:51 suites:fail:52; local_gate 0 0; run_stage

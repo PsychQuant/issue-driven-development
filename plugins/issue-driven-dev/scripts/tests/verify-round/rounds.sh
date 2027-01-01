@@ -65,7 +65,7 @@ cp "$CONTRACT" "$W/plug/references/spec-wrapper.md"
 python3 "$VR_COPY" rules --dir "$D" --profile code --spec-form no-behaviour-change > /dev/null 2>&1; assert_exit "… the whole contract: written" 0 $?
 for f in legacy third-party-clone declined; do
   rules code "$f"; refute_grep "$f: no rule about the specs" "requirement in the specs" "$(flat "$D/rules_regression.md")"
-  refute_grep "$f: … nor about archived changes" "archived change" "$(flat "$D/rules_regression.md")"
+  for s in requirements logic security regression devils-advocate codex; do assert_grep "$f: … but $s is told that an archived change is not held against the code" "never rewritten" "$(flat "$D/rules_$s.md")"; done
 done
 rules prose ""; refute_grep "another profile without earlier rounds: no rule about specs or code" "requirement" "$(cat "$D/rules_logic.md")"
 assert_eq "… for a seat without a command tool: no rules" "" "$(cat "$D/rules_codex.md")"

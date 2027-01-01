@@ -195,7 +195,8 @@ def rules(seat, profile, form, settled, forbidden=(), token=""):
                 out.append(FALSE_EXEMPTION.format(quote=exemption()))
             else:
                 out += [UNSTATED, STOPS_EARLIER]
-            out += [MARKERS, NO_CHECK, ARCHIVED]
+            out += [MARKERS, NO_CHECK]
+        out.append(ARCHIVED)   # whatever the issue declares: the diff can hold an archived change (#901)
         out.append(HIDDEN.format(what=HIDDEN_CODEX if seat == "codex" else HIDDEN_CLAUDE))
         out.append(CODEX_REACHED if seat == "codex" else REACHED)
         if seat == "devils-advocate":

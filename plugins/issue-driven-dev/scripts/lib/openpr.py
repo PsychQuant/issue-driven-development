@@ -149,9 +149,10 @@ def opening_line(body):
 
 
 # What the pipeline posts on an issue by itself: a verify report or the pointer to one, the plan, the Implementation
-# Complete, the record of the CI gate; the dashboard and the follow-up table by their markers; a Diagnosis (lib/diagnosis.py).
+# Complete, the tasks of its change, the change an earlier run left open, the note that a plan was aborted, the record of the CI gate; the dashboard and the follow-up table by their markers; a Diagnosis (lib/diagnosis.py).
 PIPELINE_RE = re.compile(r"#{1,6}[ \t]*(?:[^\w\s#]+[ \t]*)?Verify(?:: #[0-9]| \(via PR #[0-9])"
-                         r"|## Implementation (?:Plan|Complete)(?![A-Za-z0-9_-])|## Local CI: ")
+                         r"|## Implementation (?:Plan|Complete)(?![A-Za-z0-9_-])|## Local CI: "
+                         r"|## Spec tasks \(change idd-|## Open change `|## Plan Aborted[ \t]*$")
 PIPELINE_MARKERS = ("<!-- idd:dashboard -->", "<!-- idd:followup-ledger ")
 
 

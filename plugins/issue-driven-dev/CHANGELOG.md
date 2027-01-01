@@ -285,6 +285,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The rows the verify of PR #962 left open, and the old locks of #612.** Change `idd-888-verify-962-low-rows`.
+  - The guardrail table of `/idd-all` said that a remote check that cannot be read counts as failed. It never did: the
+    close stage stops with `not known:` and records no failure (#888).
+  - Going on with a Plan issue while a person is there, `/idd-plan` now gets the address of the newest Verify with open
+    rows, puts those rows first in the plan, and hands them to `idd-implement` (#350).
+  - Reviewers are told that an archived change is not held against the code whatever the issue declares about its specs,
+    also `legacy`, `third-party-clone` and `declined` (#901).
+  - When the local CI gate could not stop its check, the close stage names the process group in the reason it stops (#884).
+  - A clone made with `idd-clone.py create --dir` is found again after the main folder was moved, and the mark of a clone
+    that is used again names the main folder where it is now (#880).
+  - `/idd-all rest` takes the comments `## Spec tasks (change …)`, ``## Open change `…` `` and `## Plan Aborted` for what
+    they are, comments of IDD, and no longer leaves the pull request to a person because of them (#940, #497).
+  - A tree lock of the old format, without a start time, no longer counts as held when its pid belongs to a process that
+    started more than an hour after the lock was written (#612).
+
 - **An issue of a rest run that takes longer than 24 hours can be merged (#911).** Nothing writes the state of a rest
   run while one issue is in flight, and after 24 hours the close stage no longer found the run: `rest-review` printed
   `unreadable`, and the issue stopped at verified although the session still held the run. For an issue whose record

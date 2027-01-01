@@ -3104,7 +3104,7 @@ bot-said|5:diag=premise1||said 5 bot:ci "done" 2026-11-25T00:00:00Z|-
 own-remark|5:diag=premise1||said 5 tester "wait with this one" 2026-11-25T00:00:00Z|this account commented on the issue
 own-remark-edited|5:diag=premise1||said 5 tester "wait with this one" 2026-10-01T00:00:00Z 2026-11-25T00:00:00Z|this account commented on the issue
 own-verify-remark|5:diag=premise1||said 5 tester "## Verify this by hand first" 2026-11-25T00:00:00Z|this account commented on the issue
-own-pipeline|5:diag=premise1||for b in "## Verify: #5 — round 1" "## Verify (via PR #77)" "<!-- idd:comment type=implementation-complete -->\n## Implementation Complete" "## Implementation Plan" "<!-- idd:dashboard -->\nx" "<!-- idd:followup-ledger v1 5 -->\nx" "## Local CI: pass"; do said 5 tester "\$b" 2026-11-25T00:00:00Z; done|-
+own-pipeline|5:diag=premise1||for b in "## Verify: #5 — round 1" "## Verify (via PR #77)" "<!-- idd:comment type=implementation-complete -->\n## Implementation Complete" "## Implementation Plan" "## Spec tasks (change idd-5-x)\n\n1. x" "## Open change \`idd-5-x\`\n\nx" "## Plan Aborted\n\nx" "<!-- idd:dashboard -->\nx" "<!-- idd:followup-ledger v1 5 -->\nx" "## Local CI: pass"; do said 5 tester "\$b" 2026-11-25T00:00:00Z; done|-
 own-decision-before|5:diag=premise1||said 5 tester "<!-- idd:comment type=decision date=2026-11-10 -->\n## Decision" 2026-11-10T00:00:00Z|-
 own-decision-after|5:diag=premise1||said 5 tester "<!-- idd:comment type=decision date=2026-11-25 -->\n## Decision" 2026-11-25T00:00:00Z|this account commented on the issue
 issue-edited|5:diag=premise1||printf '{"userContentEdits":{"totalCount":1,"nodes":[{"editedAt":"2026-11-25T00:00:00Z","editor":{"login":"alice"}}]}}' > "\$G/meta-5.json"|alice edited the issue text after

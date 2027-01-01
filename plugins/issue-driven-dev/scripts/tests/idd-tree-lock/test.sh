@@ -193,6 +193,7 @@ rm -rf "$R" "$SHIMDIR"
 #    acquire compares it. The decision table (closed list, 5 rows):
 #      pid dead                                     -> stale
 #      pid alive, lock records no start time        -> live (old format)
+#      pid alive, no start time, started over an hour after the lock was written -> stale (#612)
 #      pid alive, its source gives nothing now      -> live (fail closed)
 #      pid alive, same start time                   -> live
 #      pid alive, different start time              -> stale (pid reused)
@@ -227,6 +228,22 @@ plant "$R" "$HOLD" ""
 shim_acq "$SHIMDIR" "$R" new "$$"; assert_exit "f18a old-format lock (no pid_start), live pid -> held" 3 $?
 plant "$R" "$HOLD" "pid_start=$NL"
 shim_acq "$SHIMDIR" "$R" new "$$"; assert_exit "f18b empty pid_start, live pid -> held" 3 $?
+# spec-example: concurrent-session-tree-lock / a lock without a start time and a running PID
+NOW="$(date +%s)"
+aged() {   # name, what `ps -o etime=` prints, seconds since the lock was written ("" = no epoch), exit
+  mk_ps_shim "$SHIMDIR" "$2"
+  { printf 'holder=ghost\npid=%s\nheartbeat=z\n' "$HOLD"; [ -z "$3" ] || printf 'epoch=%s\n' "$((NOW - $3))"; } > "$R/.claude/.idd/tree-lock"
+  shim_acq "$SHIMDIR" "$R" new "$$"; assert_exit "$1" "$4" $?
+}
+aged "f18c no start time, the process is 5 minutes old, the lock two weeks -> reclaimed" "      05:00" 1209600 0
+aged "f18d … 3 days old -> reclaimed" "3-00:00:00" 1209600 0
+aged "f18e … older than the lock -> held" "20-01:02:03" 1209600 3
+aged "f18f … younger than the lock by less than an hour -> held" "05:00" 3000 3
+aged "f18g … its age cannot be read -> held" "-" 1209600 3
+aged "f18h … the lock has no epoch -> held" "05:00" "" 3
+printf 'holder=ghost\npid=%s\nheartbeat=z\nepoch=%s\n' "$HOLD" "$((NOW - 1209600))" > "$R/.claude/.idd/tree-lock"
+IDD_TREE_LOCK_PROC="$NOPROC" bash "$HELPER" reclaim-stale --repo "$R"
+refute "f18i the real ps: reclaim-stale drops such a lock" test -e "$R/.claude/.idd/tree-lock"
 mk_ps_shim "$SHIMDIR" FAIL
 plant "$R" "$HOLD" "pid_start=Sun Jan 4 08:00:00 2026$NL"
 shim_acq "$SHIMDIR" "$R" new "$$"; assert_exit "f19a ps fails -> held (fail closed)" 3 $?
