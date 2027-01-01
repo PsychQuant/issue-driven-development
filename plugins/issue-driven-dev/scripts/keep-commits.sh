@@ -56,6 +56,8 @@ if idd_is_cloud_session; then
 fi
 
 settled() { # the close stage's own answer about the present tip of the branch, over everything it adds to the default branch
+  # the record of another issue of a chain on this branch (#457): a verify of this issue says nothing about it
+  ! git -C "$CWD" config --local --get-all "$KEY" | grep '^#[0-9]' | grep -qvx "#$N" || return 1
   local def base; [ -n "$REPO" ] && def="$(gh api "repos/$REPO" --jq .default_branch 2>/dev/null)" \
     && base="$(git -C "$CWD" merge-base "origin/$def" "refs/heads/$BRANCH" 2>/dev/null)" && [ "$(python3 -I "$HERE/close-stage.py" gate --cwd "$CWD" --repo "$REPO" --issue "$N" \
     --sha "$(git -C "$CWD" rev-parse "refs/heads/$BRANCH")" --base "$base" --read-only yes 2>/dev/null | jq -r .settled 2>/dev/null)" = true ]; }

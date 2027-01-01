@@ -15,7 +15,7 @@ NO_REST = ("rest mode (/idd-all without an issue number) does not run in a Claud
            "merges and closes on its own — name one issue (/idd-all #N), which ends with a pull request at verified, or run "
            "rest mode from a local session")
 NO_CHAIN = ("--in-chain does not run in a Claude Code cloud session (CLAUDE_CODE_REMOTE=true): it commits without pushing, and "
-            "the commits are lost with the container — name one issue (/idd-all #N), or run /idd-all-chain from a local "
+            "the commits are lost with the container — name one issue (/idd-all #N); it chains other issues only in a local "
             "session")
 
 

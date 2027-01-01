@@ -15,13 +15,14 @@ loop stops and whether the run merges"):
   exhaustive-all       stop when Blocking and In-scope fix (LOW included) are 0; merge
   no mode              2 rounds unattended, 1 attended (a round is a verify attempt, one per HEAD
                        the gate judged); merge only a clean round within the limit; a run with --review
-                       or --in-chain also stops at a round with 0 Blocking (#654)
+                       also stops at a round with 0 Blocking (#654)
 
 The to-fix count is what the loop fixes: Blocking plus the In-scope fix findings above
-LOW. A run with --review or --in-chain never merges, whatever the table says. How deep it
-fixes is another question (#886, `fixes_blocking_only`): with a stop mode a --review run
-follows the table like any other run; without one it fixes Blocking only, and a sub-run of
-a chain always does, so there the count is Blocking (also in exhaustive-all).
+LOW. A run with --review or --in-chain never merges by itself, whatever the table says. How
+deep it fixes is another question (#886, `fixes_blocking_only`): with a stop mode a --review
+run follows the table like any other run; without one it fixes Blocking only, so there the
+count is Blocking. An issue of a chain follows the same two rules: the pull request it is in
+merges only when every issue of the chain passed (#457).
 
 The report's coverage and reviewers lines (#607), recorded in the round by the gate:
 - an incomplete coverage line (`X / Y requirements addressed`, X < Y) counts as one
@@ -67,10 +68,11 @@ def blocking(r):
 
 
 def fixes_blocking_only(st):
-    """Whether the run leaves its In-scope fix findings to a person (#886): a sub-run of a chain always, a --review run
-    only when it has no stop mode. --review says who merges; a stop mode says how deep to fix. FIX_IN_SCOPE in Phase 4 of
-    skills/idd-all/SKILL.md is the same rule."""
-    return bool(st.get("in_chain") or (st.get("review") and st.get("verify_stop") is None))
+    """Whether the run leaves its In-scope fix findings to a person (#886): a --review run that has no stop mode. --review
+    says who merges; a stop mode says how deep to fix. An issue of a chain fixes what its root would fix, because the
+    chain merges by itself when every issue passes (#457). FIX_IN_SCOPE in Phase 4 of skills/idd-all/SKILL.md is the
+    same rule."""
+    return bool(st.get("review") and st.get("verify_stop") is None)
 
 
 def to_fix(r, blocking_only, gap=True):
@@ -141,28 +143,29 @@ def _no_mode(st):
     k = len(st.get("attempts") or [])
     status = (st.get("last_gate") or {}).get("status")
     never_merges = bool(st.get("review") or st.get("in_chain"))
+    narrow = fixes_blocking_only(st)
     extra = {"round": k, "limit": limit}
     if k == 0:   # no gate result recorded yet (verify r3 #3): nothing to decide on
-        return _answer("stop", False, "no verify round is recorded in the run state yet", None, rounds, never_merges,
+        return _answer("stop", False, "no verify round is recorded in the run state yet", None, rounds, narrow,
                        decided=False, **extra)
     waiting = needs_decision(st, rounds)
     if waiting:
         return _answer("stop", False, f"round {k}: {waiting_rows(waiting)} waits for a maintainer's decision; a fix pass "
-                       "cannot settle it", None, rounds, never_merges, needs_decision=waiting.get("needs_decision_rows") or [], **extra)
+                       "cannot settle it", None, rounds, narrow, needs_decision=waiting.get("needs_decision_rows") or [], **extra)
     if status == "clean":
         if k > limit:
             return _answer("stop", False, f"round {k} is clean, but a run without a stop mode allows {limit} "
-                           "verify round(s)", None, rounds, never_merges, **extra)
-        return _answer("stop", not never_merges, f"round {k} is clean", None, rounds, never_merges, **extra)
+                           "verify round(s)", None, rounds, narrow, **extra)
+        return _answer("stop", not never_merges, f"round {k} is clean", None, rounds, narrow, **extra)
     cur = rounds[-1] if rounds else {}
-    if (never_merges and status == "not_clean" and _counted(cur) and cur["blocking"] == 0
+    if (fixes_blocking_only(st) and status == "not_clean" and _counted(cur) and cur["blocking"] == 0
             and cur.get("report_id") == (st.get("last_gate") or {}).get("report_id")):   # #654
-        return _answer("stop", False, f"round {k} has no Blocking finding, and a run with --review or --in-chain fixes "
-                       "Blocking findings only", None, rounds, never_merges, **extra)
+        return _answer("stop", False, f"round {k} has no Blocking finding, and a run with --review fixes "
+                       "Blocking findings only", None, rounds, narrow, **extra)
     if k >= limit:
         return _answer("stop", False, f"no stop mode: {limit} verify round(s) for an {interaction} run, and round {k} "
-                       f"is {status or 'not judged'}", None, rounds, never_merges, **extra)
-    return _answer("fix", False, f"no stop mode: round {k} of {limit} is {status or 'not judged'}", None, rounds, never_merges, **extra)
+                       f"is {status or 'not judged'}", None, rounds, narrow, **extra)
+    return _answer("fix", False, f"no stop mode: round {k} of {limit} is {status or 'not judged'}", None, rounds, narrow, **extra)
 
 
 def fix_key(st):

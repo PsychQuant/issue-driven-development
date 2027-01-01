@@ -1,0 +1,286 @@
+#!/usr/bin/env bash
+# chain — the issues a /idd-all run derives are solved on its branch, in its pull request (#457).
+# scripts/chain-queue.py with lib/chainstate.py, what scripts/close-stage.py does with a chain, manifest-append.sh, and the
+# texts that call them. gh is a stand-in (./gh), git is real. `test.sh <name>` runs one group.
+set -u
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PLUGIN="$(cd "$HERE/../../.." && pwd)"; ROOT="$(cd "$PLUGIN/../.." && pwd)"; SKILL="$PLUGIN/skills/idd-all/SKILL.md"
+. "$HERE/../../lib/assert-helpers.sh"
+. "$HERE/../../lib/git-fixture-helpers.sh"
+git_fixture_setup; trap 'git_fixture_cleanup' EXIT
+W=$(git_fixture_mktemp) || exit 1
+mkdir -p "$W/tmp" "$W/bin"; export TMPDIR="$W/tmp"; unset CLAUDE_CODE_REMOTE IDD_CHAIN_CURRENT_ROOT_ID
+printf '#!/bin/sh\nexec python3 "%s/gh" "$@"\n' "$HERE" > "$W/bin/gh"; python3 -c 'import os,sys; os.chmod(sys.argv[1], 0o755)' "$W/bin/gh"
+export PATH="$W/bin:$PATH" IDD_CLOSE_STAGE_TEST=1 IDD_SLEEP=0 IDD_CI_GATE="$HERE/../close-stage/fake-ci-gate.py"
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.test GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.test
+CQ="$PLUGIN/scripts/chain-queue.py"; CS="$PLUGIN/scripts/close-stage.py"
+ONLY="${1:-}"; group() { [ -z "$ONLY" ] || [ "$ONLY" = "$1" ] || return 1; echo "chain: $1"; }
+field() { python3 -c 'import json,sys
+d = json.loads(sys.stdin.read() or "{}")
+for k in sys.argv[1].split("."):
+    d = d.get(k, "<missing>") if isinstance(d, dict) else "<missing>"
+print(d if isinstance(d, str) else json.dumps(d))' "$1"; }
+
+scenario() { # name → C (clone on idd/7-x), FAKE_GH_DIR, BASE
+  S="$W/$1"; C="$S/clone"; mkdir -p "$S/gh" "$S/o"; export FAKE_GH_DIR="$S/gh" FAKE_REMOTE="$S/o/r.git"
+  git_fixture_init "$S/o/r.git" -b main --bare; git_fixture_init "$C" -b main
+  git -C "$C" remote add origin "$S/o/r.git"; echo base > "$C/f"; git -C "$C" add f; git -C "$C" commit -qm base; git -C "$C" push -q origin main
+  git -C "$C" checkout -q -b idd/7-x; BASE=$(git -C "$C" rev-parse HEAD); echo me > "$S/gh/login"; issue 7
+}
+head_of() { git -C "$C" rev-parse HEAD; }
+issue() { # number [state] [label] [body]
+  mkdir -p "$S/gh/$1"; echo me > "$S/gh/$1/login"
+  python3 -c 'import json,sys; n, state, label, body = (sys.argv[2:] + ["open", "", ""])[:4] if len(sys.argv) < 6 else sys.argv[2:6]
+json.dump({"number": int(n), "state": state or "open", "labels": [{"name": label}] if label else [], "body": body, "body_html": ""}, open(sys.argv[1], "w"))' \
+    "$S/gh/$1/issue.json" "$1" "${2:-open}" "${3:-}" "${4:-}"
+}
+phase() { issue "$1" open "" "## Current Status
+
+**Phase**: $2"; }
+init() { # issue [in-chain] [review] [stop] [path] [rest-root]
+  local b=idd/7-x; [ "${5:-PR}" = PR ] || b=main
+  python3 "$CS" init --cwd "$C" --repo o/r --issue "$1" --path "${5:-PR}" --requested-path "${5:-PR}" --interaction unattended --branch "$b" \
+    --default main --review "${3:-no}" --in-chain "${2:-no}" --stop "${4:-none}" --merged-branch delete --rest-root none --rest-token none > /dev/null
+}
+cq() { local c="$1" n="$2"; shift 2; python3 "$CQ" "$c" --cwd "$C" --repo o/r --issue "$n" "$@" 2>"$S/err"; }
+spawn() { # new-issue kind [root-id] : what a sub-skill does when it filed an issue
+  [ -d "$S/gh/$1" ] || issue "$1"
+  bash "$PLUGIN/scripts/manifest-append.sh" "$C" "$1" idd-verify "Phase 4" "$2" false false "a title" "${3:-7}" 2>"$S/err"
+}
+work() { # issue [subject]: a commit
+  echo "$RANDOM" >> "$C/f"; git -C "$C" commit -qam "${2:-feat: x (#$1)}"
+}
+report() { # issue from to [rows]: the verify report, and Phase 4's read of it
+  python3 "$HERE/report.py" "$S/gh/$1/comments.json" "$@"
+  python3 "$CS" gate --cwd "$C" --repo o/r --issue "$1" --base "$2" --sha "$3" > "$S/gate" 2>&1
+}
+solve_root() { init 7; cq start 7 --no-chain no > "$S/start"; work 7; report 7 "$BASE" "$(head_of)"; }
+solve() { # member [rows]: what /idd-all #M --in-chain does, as far as the scripts see it
+  local m="$1" from; shift; from=$(cq check "$m" --field before 2>/dev/null || python3 "$CQ" check --cwd "$C" --issue "$m" --field before)
+  init "$m" yes; work "$m"; phase "$m" verified; report "$m" "$from" "$(head_of)" "$@"
+}
+next_is() { # name issue|done
+  OUT=$(cq next 7); local key=issue; [ "$2" != done ] || key=do
+  assert_eq "$1" "$2" "$(printf '%s' "$OUT" | field "$key")"
+}
+left() { python3 "$CQ" report --cwd "$C" --issue 7 | python3 -c 'import json,sys; print("; ".join("#%d %s" % (x["issue"], x["why"]) for x in json.load(sys.stdin)["left_out"]))'; }
+
+# ── on or off ──────────────────────────────────────────────────────────────
+# spectra-scenario: idd-all-chain / a run chains unless it is told not to / when a run chains
+if group switch; then
+  scenario switch; init 7
+  on() { assert_grep "$1" "→ Chain: on" "$OUT"; assert_file_exists "$1: the manifest is there" "$C/.claude/.idd/state/chain-spawned-issues.json"; }
+  is_off() { assert_grep "$1" "→ Chain: off — $2" "$OUT"; assert_file_absent "$1: no manifest" "$C/.claude/.idd/state/chain-spawned-issues.json"
+    next_is "$1: next gives nothing" done; }
+  OUT=$(cq start 7 --no-chain no); on "nothing is said: on"
+  OUT=$(cq start 7 --no-chain yes); is_off "--no-chain" "--no-chain"
+  cq start 7 > /dev/null; assert_exit "the flag was lost: a usage error, never on" 2 $?
+  config() { mkdir -p "$C/.claude/.idd"; printf '%s' "$1" > "$C/.claude/.idd/local.json"; OUT=$(cq start 7 --no-chain no); rm "$C/.claude/.idd/local.json"; }
+  config '{"pr_policy": "always"}'; on "the field is absent"
+  config '{"chain": true}'; on "chain: true"
+  config '{"chain": false}'; is_off "chain: false" 'the configuration says "chain": false'
+  for bad in '"false"' '"no"' 0 null '{}' '[]'; do config "{\"chain\": $bad}"; is_off "chain: $bad" "chain in"; done
+  for bad in '' 'chain: false' '[]' '{} {}'; do config "$bad"; is_off "a configuration that reads '$bad'" "the configuration"; done
+  OUT=$(CLAUDE_CODE_REMOTE=true cq start 7 --no-chain no); assert_grep "a cloud session" "→ Chain: off — a Claude Code cloud session" "$OUT"
+  init 7 no no none direct-commit; OUT=$(cq start 7 --no-chain no); is_off "a direct commit" "a direct commit"
+  init 7; python3 - "$C/.claude/.idd/state/idd-all-run-7.json" <<'P'
+import json, sys
+st = json.load(open(sys.argv[1])); st["rest_root"] = "/somewhere"; json.dump(st, open(sys.argv[1], "w"))
+P
+  OUT=$(cq start 7 --no-chain no); is_off "rest mode" "rest mode has one issue in flight"
+  rm "$C/.claude/.idd/state/idd-all-run-7.json"; OUT=$(cq start 7 --no-chain no); is_off "no run state" "the run was not recorded"
+  assert_eq "the state folder does not show in git status" "" "$(git -C "$C" status --porcelain)"
+  cq start 7 --no-chain no --chain yes > /dev/null; assert_exit "an unknown flag is a usage error" 2 $?
+  cq start x --no-chain no > /dev/null; assert_exit "… and an issue that is no number" 2 $?
+fi
+
+# ── the queue ──────────────────────────────────────────────────────────────
+# spectra-scenario: idd-all-chain / derived issues are solved in the run that derived them / which filed issues join
+if group queue; then
+  scenario queue; solve_root
+  spawn 21 sister-bug; spawn 22 follow-up-finding; spawn 23 tangential; spawn 24 sister-concern; spawn 25 upstream-tracking; spawn 26 sister-bug; issue 26 closed
+  next_is "the first one that was filed" 21
+  assert_eq "… is called as part of the chain, without a question about the cross-model seat" "#21 --in-chain --cwd $C --accept-no-cross-model" "$(printf '%s' "$OUT" | field args)"
+  next_is "asked again before it ended: the same one" 21; assert_eq "… and says so" true "$(printf '%s' "$OUT" | field again)"
+  spawn 31 sister-bug 21; assert_exit "the running issue files under the root, with its own number" 0 $?
+  assert_eq "… root_id is the root" 7 "$(jq '.spawned[-1].root_id' "$C/.claude/.idd/state/chain-spawned-issues.json")"
+  spawn 32 sister-bug 99; assert_exit "an issue that is not of this chain is refused" 2 $?
+  solve 21; cq record 7 --member 21 --security-left no > /dev/null
+  next_is "what #21 filed comes first" 31
+  for m in 31 22 23 24; do [ "$m" = 31 ] || next_is "then #$m" "$m"; solve "$m"; cq record 7 --member "$m" --security-left no > /dev/null; done
+  next_is "then none" done
+  assert_eq "what was not solved is named, each with its reason" "#25 upstream-tracking: it does not belong to this change; #26 it is closed" "$(left)"
+  assert_file_absent "nothing can join any more: the manifest is gone" "$C/.claude/.idd/state/chain-spawned-issues.json"
+  assert_eq "the Refs line" "#7 #21 #31 #22 #23 #24" "$(python3 "$CQ" report --cwd "$C" --issue 7 | field refs)"
+
+  # spectra-scenario: idd-all-chain / the two limits / how far a chain goes
+  scenario limits; solve_root; for m in $(seq 21 32); do spawn "$m" tangential; done
+  for m in $(seq 21 29); do next_is "issue $((m - 19)) of 10" "$m"; solve "$m"; cq record 7 --member "$m" --security-left no > /dev/null; done
+  next_is "the eleventh is not run" done
+  assert_eq "… and stays filed" "#30 the limit of 10 issues; #31 the limit of 10 issues; #32 the limit of 10 issues" "$(left)"
+  scenario depth; solve_root; spawn 21 sister-bug
+  for m in 21 22 23; do next_is "level $((m - 20))" "$m"; spawn $((m + 1)) sister-bug "$m"; solve "$m"; cq record 7 --member "$m" --security-left no > /dev/null; done
+  next_is "level 4 is not run" done; assert_eq "… and is named" "#24 more than 3 levels below #7" "$(left)"
+fi
+
+# spectra-scenario: idd-all-chain / the chain begins only when the root passed
+if group begin; then
+  scenario begin; init 7; cq start 7 --no-chain no > /dev/null; work 7; report 7 "$BASE" "$(head_of)" "Blocking:HIGH:b"; spawn 21 sister-bug
+  next_is "the root did not pass: nothing is run" done
+  assert_eq "… and what it filed is named" "#21 the verify gate says not_clean for #7: the chain did not begin" "$(left)"
+  assert_eq "the run is no chain, and ends as before" false "$(python3 "$CQ" report --cwd "$C" --issue 7 | field chain)"
+  assert_eq "chain-check says so too" false "$(python3 "$CS" chain-check --cwd "$C" --repo o/r --issue 7 | field chain)"
+  scenario begin-mode; init 7 no no early; cq start 7 --no-chain no > /dev/null; work 7; report 7 "$BASE" "$(head_of)"  "In-scope fix:MEDIUM:x"; spawn 21 sister-bug
+  next_is "a stop mode that has still to fix" done
+  scenario begin-review; init 7 no yes; cq start 7 --no-chain no > /dev/null; work 7; report 7 "$BASE" "$(head_of)"; spawn 21 sister-bug
+  next_is "--review chains too" 21; assert_grep "… and its issues carry it" "--review" "$(printf '%s' "$OUT" | field args)"
+  scenario begin-run; solve_root; spawn 21 sister-bug; python3 "$CS" reset --cwd "$C" --issue 7; init 7
+  next_is "the chain of an earlier run went with it" done
+  scenario begin-branch; solve_root; spawn 21 sister-bug; git -C "$C" checkout -q main; cq next 7 > /dev/null
+  assert_exit "another branch is checked out: stop" 3 $?; assert_grep "… and say which" "the clone is on main, and the chain is on idd/7-x" "$(cat "$S/err")"
+fi
+
+# spectra-scenario: idd-all-chain / an epic is solved through its children
+if group epic; then
+  scenario epic; issue 7 open epic "## Children
+- [ ] #11 a
+- [x] #12 b
+- [ ] #13 c
+- [ ] #14 d"
+  issue 11; issue 12 closed; issue 13; issue 14
+  python3 "$CQ" epic --cwd "$C" --repo o/r --issue 7 --no-chain no > "$S/out"; assert_exit "an epic may be run" 0 $?
+  git -C "$C" branch idd/14-d; git -C "$C" checkout -q idd/14-d; work 14; git -C "$C" checkout -q idd/7-x
+  init 7; OUT=$(cq start 7 --no-chain no); assert_grep "on, for its children" "the open children of this epic are solved on idd/7-x" "$OUT"
+  next_is "the first open child, in the order of the body; no verify of the epic is asked for" 11
+  solve 11; spawn 21 sister-bug 11; cq record 7 --member 11 --security-left no > /dev/null
+  next_is "what a child derived" 21; solve 21; cq record 7 --member 21 --security-left no > /dev/null
+  next_is "a closed child is passed over" 13; solve 13; cq record 7 --member 13 --security-left no > /dev/null
+  next_is "the chain ends" done; assert_grep "a child that has a branch already is left alone" "#14 existing work:" "$(left)"
+  assert_eq "the epic is not in the Refs line" "#11 #21 #13" "$(python3 "$CQ" report --cwd "$C" --issue 7 | field refs)"
+  scenario epic-limit; issue 7 open epic "$(for m in $(seq 11 21); do echo "- [ ] #$m x"; done)"; for m in $(seq 11 21); do issue "$m"; done
+  init 7; cq start 7 --no-chain no > /dev/null; for m in $(seq 11 20); do next_is "child $((m - 10)) of 10: the epic does not count" "$m"; solve "$m"; cq record 7 --member "$m" --security-left no > /dev/null; done
+  next_is "the eleventh child stays" done; assert_eq "… with the reason" "#21 the limit of 10 issues" "$(left)"
+  may() { case "$*" in *--no-chain*) ;; *) set -- --no-chain no "$@" ;; esac; OUT=$(python3 "$CQ" epic --cwd "$C" --repo o/r --issue 7 "$@" 2>&1); }
+  may --no-chain yes; assert_exit "--no-chain: an epic is not run" 3 $?; assert_grep "… and says why" "--no-chain" "$OUT"
+  may --rest yes; assert_exit "nor in rest mode" 3 $?; may --in-chain yes; assert_exit "nor inside a chain" 3 $?
+  CLAUDE_CODE_REMOTE=true may; assert_exit "nor in a cloud session" 3 $?
+  issue 7 open north-star; may; assert_exit "nor a roadmap" 3 $?; issue 7; may; assert_exit "an ordinary issue is none" 3 $?
+  rm -r "$S/gh/7"; may; assert_exit "an issue that cannot be read" 1 $?
+  scenario epic-off; issue 7 open epic; init 7 no no none direct-commit; cq start 7 --no-chain no > "$S/out"; assert_exit "an epic with the chain off: the run stops" 3 $?
+  assert_grep "… and says what to do" "run its children by themselves" "$(cat "$S/err")"
+fi
+
+# spectra-scenario: idd-all-chain / a sub-run is what the chain runs now
+if group sub-run; then
+  scenario sub; solve_root; spawn 21 sister-bug; python3 "$CQ" check --cwd "$C" --issue 21 2> /dev/null; assert_exit "before its turn" 3 $?
+  next_is "in flight" 21; AT=$(head_of)
+  assert_eq "where its commits begin" "$AT" "$(python3 "$CQ" check --cwd "$C" --issue 21 --field before)"
+  python3 "$CQ" check --cwd "$C" --issue 7 2> /dev/null; assert_exit "the root is not one" 3 $?
+  init 21 yes; cq start 21 --no-chain no > "$S/out"; assert_eq "start of a sub-run says nothing and changes nothing" " true" "$(cat "$S/out") $([ -f "$C/.claude/.idd/state/chain-spawned-issues.json" ] && echo true)"
+  . "$PLUGIN/scripts/lib/unattended-state.sh"; mark_unattended "$C" idd-all
+  python3 "$CS" reset --cwd "$C" --issue 21 --finish yes --keep-stopped yes 2> "$S/err"; assert_exit "the sub-run cleans up" 0 $?
+  assert_file_exists "… its record stays for the close stage" "$C/.claude/.idd/state/idd-all-run-21.json"
+  is_unattended "$C"; assert_exit "… and the marker of the root" 0 $?
+  git -C "$C" checkout -q main; python3 "$CQ" check --cwd "$C" --issue 21 2> /dev/null; assert_exit "on another branch" 3 $?; git -C "$C" checkout -q idd/7-x
+  python3 "$CS" reset --cwd "$C" --issue 7 --finish yes --keep-stopped yes 2> /dev/null
+  assert_file_exists "a root that stopped keeps its chain: the close stage can run again" "$C/.claude/.idd/state/idd-all-chain-7.json"
+  assert_file_absent "… but nothing joins it any more" "$C/.claude/.idd/state/chain-spawned-issues.json"
+  python3 "$CS" reset --cwd "$C" --issue 7
+  assert_eq "a new run of the root starts with nothing of the old chain" "" "$(cd "$C/.claude/.idd/state" && ls | grep -v lock | grep -v unattended)"
+fi
+
+# spectra-scenario: idd-all-chain / an issue that does not pass ends the queue / what the chain does after each outcome
+if group outcome; then
+  scenario fail; solve_root; spawn 21 sister-bug; spawn 22 sister-bug; next_is "first" 21; solve 21 "Blocking:HIGH:b"; phase 21 needs-fix
+  OUT=$(cq record 7 --member 21 --security-left no); assert_grep "a Blocking finding: failed" "#21 failed" "$OUT"
+  TIP=$(head_of); next_is "the queue ends" done; assert_eq "the commits stay" "$TIP" "$(head_of)"
+  assert_eq "what was waiting is named" "#22 the chain stopped at #21" "$(left)"
+  assert_grep "the chain did not pass" "#21 did not pass" "$(python3 "$CQ" report --cwd "$C" --issue 7 | field why)"
+  scenario open; solve_root; spawn 21 sister-bug; spawn 22 sister-bug; next_is "first" 21; solve 21 "In-scope fix:MEDIUM:x"; phase 21 needs-fix
+  assert_grep "0 Blocking, an In-scope fix left: open" "#21 open — row 1 (MEDIUM): x" "$(cq record 7 --member 21 --security-left no)"
+  next_is "the others go on" 22; solve 22; cq record 7 --member 22 --security-left no > /dev/null; next_is "the end" done
+  assert_eq "… and the chain did not pass" "#21 ended as open" "$(python3 "$CQ" report --cwd "$C" --issue 7 | field why)"
+  scenario security; solve_root; spawn 21 sister-bug; next_is "first" 21; solve 21 "In-scope fix:MEDIUM:x"; phase 21 needs-fix
+  cq record 7 --member 21 --security-left yes > /dev/null
+  assert_eq "a security finding withholds the branch" "#21" "$(git -C "$C" config --local --get branch.idd/7-x.iddwithheld)"
+  # the gate of the root is settled for its own commit; the finding of #21 is not settled by that
+  git -C "$C" reset -q --hard HEAD~1
+  bash "$PLUGIN/scripts/keep-commits.sh" --check yes --cwd "$C" --issue 7 --branch idd/7-x --repo o/r > "$S/out"; assert_exit "a clean verify of the root does not clear it" 3 $?
+  scenario rewrite; solve_root; spawn 21 sister-bug; next_is "first" 21; git -C "$C" commit -q --amend -m "feat: y (#7)"
+  cq record 7 --member 21 --security-left no > "$S/out"; assert_grep "the run rewrote the branch: failed" "rewrote the branch" "$(cat "$S/out")"
+  cq record 7 --member 21 --security-left no > /dev/null; assert_exit "recorded twice: refused" 3 $?
+fi
+
+# ── the close stage ────────────────────────────────────────────────────────
+pr() { git -C "$C" push -q origin HEAD:idd/7-x 2> /dev/null
+  printf '[{"number": 9, "headRefName": "idd/7-x", "baseRefName": "main", "headRefOid": "%s", "title": "feat: thing (#7)", "url": "https://example.test/pr/9", "isCrossRepository": false}]' "$(head_of)" > "$S/gh/prs.json"
+  echo '{"state": "MERGED", "mergeCommit": {"oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}' > "$S/gh/after-merge-1.json"
+  echo '[{"name": "test", "bucket": "pass", "event": "pull_request"}]' > "$S/gh/checks-1.json"; }
+run() { pr; OUT=$(python3 "$CS" run --cwd "$C" --repo o/r --issue 7 --ci-timeout 0.5 --ci-grace 0 2> "$S/err"); RC=$?; }
+stops() { [ -z "${SHOW:-}" ] || echo "    $OUT"; assert_eq "$1: no merge" "stopped" "$(printf '%s' "$OUT" | field status)"; assert_grep "$1: the reason" "$2" "$(printf '%s' "$OUT" | field reason)"
+  assert_eq "$1: gh pr merge is not called" 0 "$(grep -c '"merge", "9"' "$S/gh/all.log")"; }
+chain_of_two() { # name [rows of #21]: a root and one member, both verified
+  scenario "$1"; shift; solve_root; spawn 21 sister-bug; cq next 7 > /dev/null; solve 21 "$@"; cq record 7 --member 21 --security-left no > /dev/null; cq next 7 > /dev/null; }
+# spectra-scenario: idd-all-chain / a chain merges when every issue in it passes / which chains merge
+if group merge; then
+  chain_of_two merged; assert_eq "chain-check: every issue passes" clean "$(python3 "$CS" chain-check --cwd "$C" --repo o/r --issue 7 | field state)"
+  run; assert_eq "every issue passes: merged" merged "$(printf '%s' "$OUT" | field status)"
+  assert_eq "the result names the issues" "[7, 21]" "$(printf '%s' "$OUT" | field issues)"
+  assert_output_grep "the squash message names them too" 'Refs #7 #21\n\nMerged by /idd-all after every issue of the chain passed' "$S/gh/all.log"
+  echo CLOSED > "$S/gh/21/issue-state"; echo CLOSED > "$S/gh/7/issue-state"
+  python3 - "$S/gh/21/comments.json" <<'P'
+import json, sys, time
+c = json.load(open(sys.argv[1])); c.append(dict(c[-1], id=1, body="## Closing Summary\n", created_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 60)))); json.dump(c, open(sys.argv[1], "w"))
+P
+  confirm() { python3 "$CS" confirm-close --cwd "$C" --repo o/r "$@" | field status; }
+  assert_eq "the close of #21 is confirmed against the merge of #7" closed "$(confirm --issue 21 --of 7)"
+  assert_eq "#22 is not in that merge" not_confirmed "$(confirm --issue 22 --of 7)"
+  assert_eq "#7 has no closing summary yet" not_confirmed "$(confirm --issue 7)"
+
+  chain_of_two member-open "In-scope fix:MEDIUM:x"; run; stops "an issue left open" "chain — #21"
+  chain_of_two low "In-scope fix:LOW:x"; run; assert_eq "LOW rows alone do not hold it" merged "$(printf '%s' "$OUT" | field status)"
+  assert_eq "… and are counted" 1 "$(printf '%s' "$OUT" | field low_in_scope)"
+  scenario unfinished; solve_root; spawn 21 sister-bug; spawn 22 sister-bug; cq next 7 > /dev/null; solve 21; cq record 7 --member 21 --security-left no > /dev/null
+  run; stops "the queue is not done" "the chain did not end"
+  cq next 7 > /dev/null; run; stops "an issue is in flight" "the run of #22 did not end"
+  chain_of_two late; work 21; run; stops "a commit after the last verify" "came after the last verify of the chain"
+  chain_of_two later-report; report 21 "$(git -C "$C" rev-parse HEAD~1)" "$(head_of)" "Blocking:HIGH:b"; run; stops "a newer report of #21 fails" "#21: guardrail 1 (verify gate) — not_clean"
+  chain_of_two other-range; python3 - "$S/gh/21/comments.json" "$BASE" <<'P'
+import json, re, sys
+c = json.load(open(sys.argv[1])); c[-1]["body_html"] = re.sub(r"<code>[0-9a-f]+\.\.", f"<code>{sys.argv[2]}..", c[-1]["body_html"]); json.dump(c, open(sys.argv[1], "w"))
+P
+  run; stops "the report of #21 is about other commits" "#21: guardrail 1"
+  scenario foreign; solve_root; spawn 21 sister-bug; cq next 7 > /dev/null; AT=$(head_of); init 21 yes; work 21 "feat: nothing said"; phase 21 verified; report 21 "$AT" "$(head_of)"
+  cq record 7 --member 21 --security-left no > /dev/null; cq next 7 > /dev/null; run; stops "a commit that names no issue" "do not reference #21"
+  scenario wrong-name; solve_root; spawn 21 sister-bug; cq next 7 > /dev/null; AT=$(head_of); init 21 yes; work 21 "feat: y (#7)"; phase 21 verified; report 21 "$AT" "$(head_of)"
+  cq record 7 --member 21 --security-left no > /dev/null; cq next 7 > /dev/null; run; stops "a commit of #21 that names the root only" "do not reference #21"
+  chain_of_two outsider; python3 - "$S/gh/21/comments.json" <<'P'
+import json, sys
+c = json.load(open(sys.argv[1])); c.append(dict(c[-1], id=5, body="stop", body_html="<p>stop</p>", user={"login": "other", "type": "User"})); json.dump(c, open(sys.argv[1], "w"))
+P
+  run; stops "somebody wrote on #21" "#21: "
+  chain_of_two moved; git -C "$C" checkout -q main; echo z > "$C/z"; git -C "$C" add z; git -C "$C" commit -qm "other (#55)"; git -C "$C" push -q origin main; git -C "$C" checkout -q idd/7-x
+  run; stops "another pull request landed meanwhile" "the branch is behind main"
+  chain_of_two damaged; echo '{"schema": 1}' > "$C/.claude/.idd/state/idd-all-chain-7.json"; run; stops "a chain state that cannot be used is not read as no chain" "chain — its record cannot be used"
+  assert_eq "… and the pull request promises nothing" "true not_clean" "$(python3 "$CS" chain-check --cwd "$C" --repo o/r --issue 7 > "$S/cc"; field chain < "$S/cc") $(field state < "$S/cc")"
+  chain_of_two decision; pr; OUT=$(python3 "$CS" run --cwd "$C" --repo o/r --issue 7 --accept-report 701 --max-severity LOW 2> /dev/null); stops "a decision about one report" "a decision names one report of one issue"
+  scenario alone; solve_root; cq next 7 > /dev/null; run; assert_eq "no derived issue: merged as before" merged "$(printf '%s' "$OUT" | field status)"
+  assert_eq "… and the result has no list" "<missing>" "$(printf '%s' "$OUT" | field issues)"
+  assert_output_grep "… and the message is as before" 'Refs #7\n\nMerged by /idd-all after a clean verify' "$S/gh/all.log"
+  scenario epic-merge; issue 7 open epic "- [ ] #11 a"; issue 11; echo '[]' > "$S/gh/7/comments.json"; init 7; cq start 7 --no-chain no > /dev/null; cq next 7 > /dev/null; solve 11
+  cq record 7 --member 11 --security-left no > /dev/null; cq next 7 > /dev/null; run; assert_eq "an epic without a Diagnosis: its children merge" merged "$(printf '%s' "$OUT" | field status)"
+  assert_eq "… and the epic is not among the issues to close" "[11]" "$(printf '%s' "$OUT" | field issues)"
+  python3 "$CS" reset --cwd "$C" --issue 7 --finish yes --keep-stopped yes; assert_eq "the clean-up takes the whole chain" "" "$(cd "$C/.claude/.idd/state" && ls | grep -v lock)"
+fi
+
+# spectra-scenario: idd-pr-hitl-modes / an issue of a chain fixes what its root would fix
+if group depth-of-fixing; then
+  scenario fixing; solve_root; spawn 21 sister-bug; cq next 7 > /dev/null; solve 21 "In-scope fix:MEDIUM:x"
+  nxt() { python3 "$CS" next --cwd "$C" --repo o/r --issue 21 --read-only yes | field "$1"; }
+  assert_eq "an In-scope fix is fixed in a chain too" fix "$(nxt decision)"
+  scenario clean-sub; solve_root; spawn 21 sister-bug; cq next 7 > /dev/null; solve 21
+  assert_eq "a clean round stops" "stop false" "$(nxt decision) $(nxt merge)"
+  scenario review-sub; solve_root; spawn 21 sister-bug; cq next 7 > /dev/null; AT=$(head_of); init 21 yes yes; work 21; report 21 "$AT" "$(head_of)" "In-scope fix:MEDIUM:x"
+  assert_eq "with --review it is left to a person, as before" stop "$(nxt decision)"
+fi
+print_summary chain
