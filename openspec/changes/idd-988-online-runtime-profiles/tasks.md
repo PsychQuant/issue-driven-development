@@ -12,6 +12,7 @@
 - [x] Canonical opt-in same-repo pinned draft POST receipt with before/after authority/ref checks and exact positive response (fake REST); no replay or legacy-mode regression.
 - [x] Native fixed-local draft readback from exact pinned GitHub.com repository, writer, head/base refs, members and canonical PR declarations into the existing execution journal (fake REST); unknown remains held, no POST.
 - [x] Bind fixed-local draft approval to exact candidate, numeric writer and byte-exact title/body digest before reservation; reject modified content or writer in native readback and hold older unbound execution journals. No new host publishing path.
+- [x] Native fixed-local draft publication adapter: actual durable prepare winner, canonical exact gated POST, positive identity pin, independent readback, and no-replay fake REST tests; trusted host authorization remains external.
 - [x] Document the portable entry and canonical gate/transport boundaries, leaving native default unchanged.
 
 ## 2. Host integrations (remaining)

@@ -65,6 +65,11 @@ def pr_fields(row, repo, rid, writer, data):
     title, body = row["title"], row["body"]
     if execution.text_digest(title, body) != data["publication"]["text_sha256"]:
         raise ValueError("draft text differs from reserved publication")
+    declarations(body, data)
+    return (n, pid, title, body)
+
+
+def declarations(body, data):
     # Use the shared PR matching definition, not a second regex. Require
     # declared Refs for every admitted member; additional declarations stop.
     if (set(numbers(body)[0]) != set(data["members"])
@@ -72,7 +77,6 @@ def pr_fields(row, repo, rid, writer, data):
             or any(DECL.match(line) and not COMMIT_REFS.match(line) and numbers(line)[0]
                    for line in _outside_fences(body))):
         raise ValueError("draft declarations do not match admitted members")
-    return (n, pid, title, body)
 
 
 def member_states(repo, data):
@@ -95,10 +99,7 @@ def refs(repo, data):
             raise ValueError("remote branch changed")
 
 
-def observe(repo, rid, writer, data):
-    identity(repo, rid, writer)
-    refs(repo, data)
-    member_states(repo, data)
+def draft_rows(repo, data):
     rows = []
     owner = repo.split("/")[0]
     for page in range(1, lookup.PAGE_LIMIT + 1):
@@ -114,6 +115,14 @@ def observe(repo, rid, writer, data):
             break
     else:
         raise ValueError("incomplete draft list")
+    return rows
+
+
+def observe(repo, rid, writer, data):
+    identity(repo, rid, writer)
+    refs(repo, data)
+    member_states(repo, data)
+    rows = draft_rows(repo, data)
     if len(rows) != 1:
         raise ValueError("draft not observed")
     selected = pr_fields(rows[0], repo, rid, writer, data)

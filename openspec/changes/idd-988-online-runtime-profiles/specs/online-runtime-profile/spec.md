@@ -280,3 +280,37 @@ a distinct reconciliation protocol instead of being treated as original text.
 - **WHEN** the remote draft preserves the branch, SHAs and member Refs but its title, body or numeric writer differs from that reservation
 - **THEN** readback stays blocked, including on restart or a subsequent attempt with a different writer configuration
 - **AND** no replacement reservation, replay, verification or takeover is granted.
+
+
+### Requirement: Fixed-local native draft publication adapter
+
+An already-authorized trusted GitHub.com fixed-local coordinator SHALL use
+the same execution journal and exact prepare packet, not a standalone
+publication grant or a new authority. It SHALL validate the owner, pinned
+authority, approval observation, exact publication text and admitted Refs
+before publication and read fresh repo/writer, base/head, member issue
+identities and the all-state branch PR list before a first reservation. A
+preexisting PR or ambiguous/unavailable read SHALL block first dispatch.
+Only the one durable prepare winner SHALL call the canonical gated pinned
+draft transport after repeating remote preflight. On an exact positive
+creation receipt it SHALL pin the original PR number and numeric ID before
+fresh list/individual reconciliation; a substituted identity SHALL NOT
+resume. Loss, timeout, refusal, restart and empty readback SHALL NOT replay
+the POST. Output SHALL NOT expose tokens or manuscript/PR text, grant
+verification, ownership transfer, merge or close. The actual host's
+authorization and canonical pre-checkout/dispatch integration remain
+required; no cross-host claim or atomic GitHub ref CAS is asserted.
+
+#### Scenario: competing authorized local invocations
+
+- **GIVEN** two invocations of the same fixed host with the exact authorized candidate and owner
+- **WHEN** both independently observe no PR before racing to reserve publication
+- **THEN** at most one actual gated draft POST occurs
+- **AND** subsequent invocations reconcile only the exact same candidate and PR.
+
+#### Scenario: positive reply, temporarily absent list
+
+- **GIVEN** the exact gated transport returns a positive receipt but fresh PR listing is temporarily empty
+- **WHEN** the candidate later appears with a different PR numeric ID
+- **THEN** reconciliation remains held and no further POST occurs
+- **AND** the original receipt identity can resume only after fresh exact readback.

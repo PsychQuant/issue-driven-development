@@ -20,7 +20,9 @@ API = "https://api.github.com/repos/" + REPO
 ROOT = {"repo": REPO, "repo_id": 55, "issue": 42, "issue_id": 1042}
 HEAD, BASE, REV = "a"*40, "b"*40, "c"*40
 
-class DraftReadback(unittest.TestCase):
+class DraftFixture:
+    prepare_on_setup = True
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -68,7 +70,8 @@ print(json.dumps(v))
             separators=(",",":"),ensure_ascii=True).encode("ascii")).hexdigest()}
         self.prepared = dict(self.candidate,owner_token=self.owner["owner_token"],title=self.title,
                              body=self.body,approval=self.approval)
-        self.assertEqual(self.journal("prepare", self.prepared)[0], 0)
+        if self.prepare_on_setup:
+            self.assertEqual(self.journal("prepare", self.prepared)[0], 0)
         self.key = f"repos/{REPO}/pulls?" + urlencode({"state":"all","head":"owner:"+branch,"sort":"created","direction":"asc","per_page":100,"page":1})
         refrepo = {"id":55,"full_name":REPO}
         self.pr = {"number":88,"id":1088,"state":"open","draft":True,"html_url":WEB+"/pull/88",
@@ -105,6 +108,8 @@ print(json.dumps(v))
         self.assertNotIn("sensitive diagnosis",p.stderr)
         return out
 
+
+class DraftReadback(DraftFixture, unittest.TestCase):
     def test_lost_post_readback_is_read_only_and_durable(self):
         for _ in range(2):
             out = self.call(0)

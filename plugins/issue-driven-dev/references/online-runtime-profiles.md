@@ -440,9 +440,31 @@ both repo IDs/refs/SHAs, title/body and draft state (strict UTF-8 and unique JSO
 POSTs; a lost, changed or unavailable observation after sending remains
 outcome-unknown, no retry and no success receipt. Ref-name POSTs are not
 atomic compare-and-swap: concurrent branch moves between reads are not
-excluded. The canonical host still must bind this transport to the durable
-candidate, actual trusted publication gate and one winning dispatch before
-invoking the independent native readback.
+excluded. The fixed-local adapter `scripts/online-draft-native.py` composes the
+one-shot execution reservation, exact gated transport, and native readback
+for the same trusted GitHub.com user. Invoke it only inside the fixed
+coordinator after actual authorization and canonical publication preflight;
+`--authority fixed-local`, numeric repo and writer IDs, journal directory
+and identity, and egress attestations must come from trusted host
+configuration. Pass the exact prepare packet (including owner token,
+approval observation and title/body) on stdin. This is not a standalone
+approval service or a public endpoint. It verifies the candidate digest,
+exact title/body and canonical admitted Refs before any network access,
+checks the matching private journal and owner, then independently reads
+authority, head/base, member IDs/states and all-state PRs for the branch.
+Any existing PR (even closed), unavailable observation or stale candidate
+before the first reservation prevents publishing. Only the durable
+`prepare` winner enters the actual egress, with fresh preflight again.
+The gate uses the exact SHA/location/text pin; an exact positive receipt
+pins the numeric PR identity before fresh list and individual readback.
+The adapter emits no PR prose or owner token. If a response is lost,
+readback is empty, the preflight fails after reservation, or the process
+restarts, it never repeats POST. A subsequent run with the same frozen
+candidate and owner can only reconcile; changed content cannot override
+the reservation. A matching open draft returns only the handoff identity,
+not verification or another dispatch grant. No actual host approval
+provider or pre-checkout claim integration is supplied here; bounded
+readback is not atomic CAS, quiescence or Workboard generation fencing.
 
 Offline fixtures exercise two selectors racing at the reservation boundary
 with separate candidate clones, a real local bare Git branch and untouched
