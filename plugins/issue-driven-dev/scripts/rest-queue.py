@@ -1225,7 +1225,7 @@ def sorted_out(st, prs, lst, me):
             (p["isDraft"], "it is a draft"),
             (author != me, f"it was opened by {one_line(author or 'an account GitHub does not name', 80)}, not by the account of this run"),
             (bool(waits), waits),
-            (n is None, f"it declares {len(declared)} issues ({nums(declared[:PATHS_KEPT])}), and the close stage takes one"
+            (n is None, f"it declares {len(declared)} issues ({nums(declared[:PATHS_KEPT])}), and a rest run takes one"
                         if declared else "it declares no issue (a line that starts with Refs and names one)"),
             (issuerefs.numbers(p["body"], issuerefs.COMMIT_REFS)[0] != declared,
              "its merge would close its issue by itself (a line that starts with Closes, Fixes or Resolves)"),

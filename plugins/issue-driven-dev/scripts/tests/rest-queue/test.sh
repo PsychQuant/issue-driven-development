@@ -3115,6 +3115,7 @@ commit-by-nobody|5:diag=premise1||commit_by null null|GitHub does not say which 
 commit-not-listed|5:diag=premise1||more_work "more (#5)"; printf '[]' > "\$G/pr-commits-77.json"|GitHub does not say which account made commit
 commit-on-the-web|5:diag=premise1||commit_by '"tester"' '"web-flow"'|-
 commit-without-the-number|5:diag=premise1||more_work "wip, not finished"|do not name #5
+commit-of-a-group|5:diag=premise1||more_work "third (#5, #9)"|were made for an issue that this run does not name: #9
 commit-closes|5:diag=premise1||more_work "more (#5), fixes #9"|a close keyword next to an issue reference in commit(s)
 branch-has-main|5:diag=premise1||more_work "on main (#9)" m.txt m main; git -C "\$S/other" checkout -q idd/5-x; git -C "\$S/other" merge -q -m "Merge main" main; more_work "more (#5)"|-
 edits-ci|5:diag=premise1||more_work "ci (#5)" .github/workflows/x.yml "on: push"|it edits CI (.github/workflows/x.yml)
@@ -3126,7 +3127,7 @@ merge-queue|5:diag=premise1||: > "\$G/merge-queue"|uses a merge queue
 branch-moved|5:diag=premise1||git -C "\$S/other" checkout -q idd/5-x; git -C "\$S/other" commit -q --allow-empty -m "x (#5)"; git -C "\$S/other" push -q origin idd/5-x 2> /dev/null|its branch was moved or deleted
 branch-deleted|5:diag=premise1||git -C "\$S/other" push -q origin :idd/5-x 2> /dev/null|its branch was moved or deleted
 cloud|5:diag=premise1|body="Refs #5\n\nThis run was made in a Claude Code cloud session: it never merges or closes"||a cloud session opened it
-two-issues|5:diag=premise1|body="Refs #5, #9"||it declares 2 issues (#5 #9)
+two-issues|5:diag=premise1|body="Refs #5, #9"||it declares 2 issues (#5 #9), and a rest run takes one
 no-issue|5:diag=premise1|body="about #5"||it declares no issue
 closes|5:diag=premise1|body="Closes #5"||its merge would close its issue by itself
 other-branch|5:diag=premise1|headRefName="batch/x"||its branch batch/x is not one of #5

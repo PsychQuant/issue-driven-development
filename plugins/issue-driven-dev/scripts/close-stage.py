@@ -2839,6 +2839,7 @@ def refused_before(cwd, repo, default, sha, n, title, body):
         published = list(dict.fromkeys(releases_on_push(cwd, tip, default) + releases_on_push(cwd, sha, default)))
         changed_ci = touches_ci(cwd, base, sha)
         foreign, _, hits = not_named(cwd, tip, base, sha, n)
+        strays = left_out_reason(left_out(cwd, base, sha, scan_commits(cwd, base, sha)[0], [int(n)]))   # as run_pr asks for one issue
         owners = codeowners(cwd, default)
     except Stop as exc:
         raise Unread(str(exc))
@@ -2848,6 +2849,8 @@ def refused_before(cwd, repo, default, sha, n, title, body):
         return f"it edits CI ({', '.join(changed_ci[:3])}): a person merges workflow changes"
     if foreign:
         return f"commit(s) {', '.join(foreign[:5])} do not name #{n}"
+    if strays:
+        return strays
     if hits:
         return f"a close keyword next to an issue reference in commit(s) {', '.join(hits[:5])}"
     if owners or asks(title, body):

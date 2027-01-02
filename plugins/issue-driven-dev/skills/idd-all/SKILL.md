@@ -384,7 +384,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rest-queue.py" report --cwd "$REST_ROOT" 
 - 除了〈先處理 open PR〉交出的那幾張，不重跑已經 verified 的 issue，也不接手已經有 PR、branch 或留下資料夾的 issue。rest 只靠 GitHub 上的資料，分不出一張 verified 的 issue 上次是不是已經交給人（例如帶 `--review` 留下等人看）；接手要先讓 close stage 把停止原因留在 GitHub 上，這件事在 #566（維護者 2026-11-15 的決定）。
 - 交出之後只重讀兩樣東西：Phase 3 之前的釐清問題（#666）與 Diagnosis 寫的前提分數（#673），都在第 4 步。交出之後才出現的外部帳號留言、Phase 3 開始之後才出現的釐清問題，不會讓 rest 停下那一張（中斷後接續 in flight 的 issue 時也一樣）。那一張照樣 implement、push、開 PR；只有 merge 之前，close stage 的檢查照樣擋。
 - 沒有接手的 open PR（不論誰開的）宣告的 issue，rest 記為 `existing work`，不跑它。
-- 不接手涵蓋好幾張 issue 的 PR、branch 不是 `idd/N` 的 PR、疊在別的 PR 上的 PR（#940）：close stage 一次只收一張 issue、只合併進預設 branch。這些由人處理。
+- 不接手涵蓋好幾張 issue 的 PR、branch 不是 `idd/N` 的 PR、疊在別的 PR 上的 PR（#940）：rest 一次只接一張 issue，close stage 只合併進預設 branch。這些由人處理；用 `--one-pr` 開的那一種，再跑一次同樣的命令就會接著做（#914）。
 - 不 rebase、不 `--force`：direct-commit 要推時 `origin` 有這個資料夾沒有的 commit，那一張就停下（#583）。推接手的 PR 的 branch 時，`close-stage.py push` 帶 `--force-with-lease=<branch>:<剛讀到的 commit>`（#940）：它先確認那個 commit 已經在要推的內容裡，所以不會蓋掉任何東西；用它是為了讓 `origin` 在那條 branch 剛被刪掉或剛有人推過時拒絕這次 push。
 - 資料夾裡沒有 `$REST_ROOT` 被 git 忽略的本機檔（`node_modules`、`.env`、本機的設定檔）：它是從 `origin` clone 的。需要那些檔才能 build 或跑測試的 repo，那一張會停在 implement、verify 或 CI，資料夾留著（rest 不刪任何資料夾）。
 - `$REST_ROOT` 本機的 git hook 與本機的 git 設定不帶進資料夾，只帶 `user.name` 與 `user.email`（封閉清單）。
