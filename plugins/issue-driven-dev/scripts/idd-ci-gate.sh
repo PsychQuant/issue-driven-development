@@ -128,25 +128,25 @@ def repo_roots(cwd):
                     'repository (git clone), set ci.command there, and run the gate in it')
 
 
-def load_configsource():
-    """lib/configsource.py, the check this gate shares with project-test.py and idd-clone.py (#841). The gate's
-    Python comes from stdin under -I, which keeps the script's directory out of the import path, so the module is
-    loaded by its file name beside this script. Without it nothing is checked, so nothing runs."""
+def load_lib(name, what):
+    """A module this gate shares with other scripts: lib/configsource.py, the check that project-test.py and
+    idd-clone.py ask too (#841), or lib/submodules.py, which rest-queue.py asks too (#984). The gate's Python comes
+    from stdin under -I, which keeps the script's directory out of the import path, so the module is loaded by its file
+    name beside this script. Without it nothing is checked, so nothing runs."""
     import importlib.util
-    path = os.path.join(SELF_DIR, 'lib', 'configsource.py') if SELF_DIR else ''
+    path = os.path.join(SELF_DIR, 'lib', f'{name}.py') if SELF_DIR else ''
     try:
-        spec = importlib.util.spec_from_file_location('configsource', path)
+        spec = importlib.util.spec_from_file_location(name, path)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         return module
     except Exception as e:
-        finish('error', f'cannot load the config check that belongs to this gate (lib/configsource.py beside the script): '
-                        f'{type(e).__name__}')
+        finish('error', f'cannot load {what} that belongs to this gate (lib/{name}.py beside the script): {type(e).__name__}')
 
 
 def check_config(root):
     """Refuse the config unless it is this user's own, not reachable through a link, and untracked."""
-    source = load_configsource()
+    source = load_lib('configsource', 'the config check')
 
     def run_git(where, *args):     # the gate's own git: its guards and its cleaned environment
         got = git(where, *args)
@@ -336,28 +336,15 @@ def exit_text(code):
     return f'{code} — the check was ended by signal {name}; it did not end by itself, so this is not the commit failing a test'
 
 
-def gitlinks(top):
-    """{path: commit} for every gitlink the HEAD of the repository at `top` records; None when git cannot say."""
-    got = git(top, 'ls-tree', '-r', '-z', 'HEAD')
-    if got.returncode != 0:
-        return None
-    links = {}
-    for entry in got.stdout.split('\0'):
-        meta, tab, path = entry.partition('\t')
-        if tab and meta.startswith('160000 '):
-            links[path] = meta.split()[2]
-    return links
+submodules = load_lib('submodules', 'the reading of submodules')
 
 
-def module_paths(top):
-    """[(name, path)] of the submodules that .gitmodules of the work tree at `top` names; [] when it cannot be read."""
-    listed = git(top, 'config', '-f', '.gitmodules', '-z', '--get-regexp', r'^submodule\..*\.path$')
-    found = []
-    for entry in listed.stdout.split('\0') if listed.returncode == 0 else []:
-        key, newline, value = entry.partition('\n')
-        if newline:
-            found.append((key[len('submodule.'):-len('.path')], value))
-    return found
+def asking(top):
+    """git in the repository at `top`, as lib/submodules.py calls it."""
+    def run(*args):
+        got = git(top, *args)
+        return got.returncode, got.stdout
+    return run
 
 
 def borrow_submodules(cwd, checkout, log_path, deadline, env):
@@ -366,23 +353,16 @@ def borrow_submodules(cwd, checkout, log_path, deadline, env):
     (<git directory>/modules/<name>) is cloned with that repository as a reference: objects on disk are not fetched.
     The URL is still asked. Anything that goes wrong here is put back to "not tried", and the plain step that
     follows clones it as before; the result of the check never depends on this function."""
-    common = git(cwd, 'rev-parse', '--path-format=absolute', '--git-common-dir')
     own = git(checkout, 'rev-parse', '--absolute-git-dir')
-    links = gitlinks(checkout)
-    if common.returncode != 0 or own.returncode != 0 or not links:
+    if own.returncode != 0:
         return
-    held = os.path.realpath(os.path.join(common.stdout.strip(), 'modules'))
-    wanted = [(name, path, os.path.realpath(os.path.join(held, name))) for name, path in module_paths(checkout)
-              # The name comes from the commit: it must stay below the two modules directories.
-              if path in links and not any(part in ('', '.', '..') for part in name.split('/'))]
-    wanted = [(name, path, reference) for name, path, reference in wanted
-              if reference.startswith(held + os.sep) and os.path.isdir(os.path.join(reference, 'objects'))]
+    wanted = submodules.lent(asking(cwd), asking(checkout))
     # `git submodule init` without a path registers what `update --init` would: the update below, without --init,
     # then leaves out the submodules git would leave out (not active, update=none), as the plain step does.
     if not wanted or run_group(['git', *GIT_GUARD, 'submodule', 'init'], checkout, log_path,
                                max(deadline - time.monotonic(), 1), env, mode='ab') != 0:
         return
-    for name, path, reference in wanted:
+    for name, path, commit, reference in wanted:
         left = deadline - time.monotonic()
         if left <= 0:
             return
@@ -391,7 +371,7 @@ def borrow_submodules(cwd, checkout, log_path, deadline, env):
                          checkout, log_path, left, env, mode='ab')
         # With the clone's objects at hand git checks out a commit the URL never offered. Without them the step
         # fails on such a commit, so the commit must be reachable from what this clone got from the URL.
-        offered = git(sub, 'rev-list', '--count', links[path], '--not', '--remotes', '--tags') \
+        offered = git(sub, 'rev-list', '--count', commit, '--not', '--remotes', '--tags') \
             if code == 0 and os.path.lexists(os.path.join(sub, '.git')) else None
         if offered is None or offered.returncode != 0 or offered.stdout.strip() != '0':
             shutil.rmtree(os.path.join(own.stdout.strip(), 'modules', name), ignore_errors=True)
@@ -467,7 +447,7 @@ def why_left_out(top, path, head, sha):
     def conf(*args):
         got = git(top, 'config', *args)
         return got.stdout.strip() if got.returncode == 0 else None
-    names = [n for n, p in module_paths(top) if p == path] if os.path.lexists(os.path.join(top, '.gitmodules')) else []
+    names = [n for n, p in submodules.module_paths(asking(top)) if p == path] if os.path.lexists(os.path.join(top, '.gitmodules')) else []
     name = names[-1] if names else None
     if name is None:
         return 'it has no entry in .gitmodules'
@@ -487,7 +467,7 @@ def left_out(top, prefix, optional, found):
     """#826: `git submodule update` exits 0 and leaves out a submodule whose update is none or that is not active.
     Appends (path from the checkout's root, reason) for every gitlink below `top`, at any depth, that is not
     checked out at the commit its repository records. A path in `optional` is not looked at, nor anything below it."""
-    links = gitlinks(top)
+    links = submodules.gitlinks(asking(top))
     if links is None:
         found.append((prefix.rstrip('/') or '.', 'git could not list what the commit records'))
         return
