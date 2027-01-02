@@ -505,7 +505,7 @@ cs = json.load(open(sys.argv[1])); cs[0]["body"] = cs[0]["body"].replace("### Co
 json.dump(cs, open(sys.argv[1], "w"))
 EOF
 }
-# spec-example: idd-pr-hitl-modes / result by tier and interaction
+# spec-example: idd-pr-hitl-modes / result by tier
 # Decision of 2026-11-10 (#392 comment 6761899504): the tier does not decide the merge (spec Example "result by tier and
 # interaction"). An unreadable tier still stops.
 pr_scenario named-premise-6; set_premise "- **Premise**: 6 — gone"; run_stage
@@ -2075,7 +2075,7 @@ assert_eq "exhaustive-all round 7 at zero: merge" True "$(nx merge)"
 write_rounds exhaustive-all unattended no "5,0,0;5,0,0;5,0,0;5,0,0"; next_run
 assert_eq "exhaustive-all has no round limit and no progress rule" fix "$(nx decision)"
 
-# spec: an attended run with a stop mode fixes on its own
+# spec: a direct-commit run with a stop mode fixes on its own
 new_scenario stop-attended; write_rounds early attended no "1,0,0"; next_run
 assert_eq "attended early with 1 Blocking in round 1: fix" fix "$(nx decision)"
 

@@ -1061,7 +1061,7 @@ assert_eq "diagnosis type: a large Diagnosis under set -euo pipefail returns mee
 #    phase to planning") ──
 IA_="$SKILLS/idd-all/SKILL.md"; IP_="$SKILLS/idd-plan/SKILL.md"; IM_="$SKILLS/idd-implement/SKILL.md"
 IL_="$SKILLS/idd-list/SKILL.md"; IU_="$SKILLS/idd-update/SKILL.md"
-# spectra-scenario: meeting-issue-type / attended orchestration plans a meeting issue
+# spectra-scenario: meeting-issue-type / a run stops at diagnosed
 assert_output_grep "idd-all: a meeting dispatch row comes before the tier rows"   '| `TYPE=meeting` · `VEXIT=0` |' "$IA_"
 # verify #383 r1 (#16): a Meeting Plan is optional — the item names both next steps
 assert_output_grep "idd-all: unattended meeting action item names /idd-plan or /idd-close" 'NEXT="next: /idd-plan #${RN} for a Meeting Plan, or /idd-close #${RN}' "$IA_"

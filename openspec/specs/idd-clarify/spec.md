@@ -411,6 +411,15 @@ In a run of `idd-all` each row SHALL be printed as a question of the run (capabi
 - **WHEN** the run printed the question and nobody answered in time
 - **THEN** the row reads `deferred` with the registered reason, the table has the Reason column, the run goes on, and the issue is not merged by itself
 
+##### Example: what is written
+
+| The row and its table | After `defer` |
+| --- | --- |
+| a table without a Reason column | the column is added, and only this row has a value in it |
+| several rows of two tables | each table gets the column once |
+| a table with the column, a row with too few cells | the cell is added and filled |
+| an answer `defer` with a reason of its own | refused (2), nothing written |
+
 #### Scenario: The rows of a scan are asked
 
 - **GIVEN** a scan that wrote two `surfaced` rows, with a person present
