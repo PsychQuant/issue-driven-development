@@ -10,6 +10,7 @@ from datetime import datetime
 from importlib import import_module
 import json
 import hmac
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -137,6 +138,18 @@ def admit_child(transaction, packet, repo, rid, writer, root):
     run_id = contract.digest(packet["run_id"])
     token = execution.token_hash(packet["owner_token"])
     eligible = spawn_eligible(packet["spawn"], root, child)
+    # The exact event already observed by the trusted host is pinned prior
+    # to external reads. This is not proof that the worker produced it.
+    spawn_digest = hashlib.sha256(json.dumps(packet["spawn"],sort_keys=True,
+        separators=(",",":"),ensure_ascii=True).encode("ascii")).hexdigest()
+
+    def finish_spawn(db, disposition):
+        changed = db.execute("UPDATE native_spawns SET disposition=? WHERE run_id=? AND child_id=? "
+            "AND issue=? AND parent_id=? AND spawn_sha256=? AND disposition='pending'",
+            (disposition,run_id,child[3],child[2],parent[3],spawn_digest))
+        if changed.rowcount != 1:
+            raise ValueError("native spawn admission intent changed")
+
 
     def parent_depth(db):
         run = db.execute("SELECT repo,issue,scope,token_hash,candidate FROM runs "
@@ -163,6 +176,7 @@ def admit_child(transaction, packet, repo, rid, writer, root):
         if owned and owned[0][2]==run_id:
             return execution.response(reason="child_already_admitted"),3
         db.execute("INSERT OR IGNORE INTO refused VALUES (?,?,?)",(run_id,child[2],child[3]))
+        finish_spawn(db,"refused")
         return execution.response("child-blocked",reason,blocked_member=child[2]),3
 
     def precheck(db):
@@ -178,6 +192,15 @@ def admit_child(transaction, packet, repo, rid, writer, root):
             if owned != [(child[2],child[3])]:
                 raise ValueError("admitted member identity changed")
             return depth, execution.response("member-held","child_already_admitted_no_restart",member=child[2])
+        intent = db.execute("SELECT child_id,issue,parent_id,spawn_sha256,disposition FROM native_spawns "
+            "WHERE run_id=? AND (child_id=? OR issue=?)",(run_id,child[3],child[2])).fetchall()
+        if intent:
+            if len(intent)!=1 or intent[0][:4] != (child[3],child[2],parent[3],spawn_digest):
+                raise ValueError("native spawn identity changed")
+            # No repeat even when the previous caller died before reservation.
+            return depth, execution.response("member-held","native_spawn_already_observed_no_restart",member=child[2])
+        db.execute("INSERT INTO native_spawns VALUES (?,?,?,?,?,'pending')",
+                   (run_id,child[3],child[2],parent[3],spawn_digest))
         return depth, None
 
     depth, blocked = transaction(precheck)
@@ -213,6 +236,8 @@ def admit_child(transaction, packet, repo, rid, writer, root):
         if code:
             if result.get("blockers") == ["chain_cap"]:
                 return refused(db,"chain_cap")
+            if result["status"] == "child-blocked":
+                finish_spawn(db,"refused")
             return result,code
         db.execute("INSERT INTO native_nodes VALUES (?,?,?,?,?,?,0)",
                    (run_id,child[3],child[2],parent[3],depth,writer))
@@ -228,6 +253,9 @@ def admit_child(transaction, packet, repo, rid, writer, root):
         observe()
     except (OSError, ValueError, TypeError, KeyError, AttributeError, UnicodeError,
             RecursionError, OverflowError, readback.gh_rest.GhError, subprocess.TimeoutExpired):
+        # Only a positively observed no-dispatch outcome becomes terminal.
+        # A crash before this transaction remains pending and blocks freeze.
+        transaction(lambda db: finish_spawn(db,"held"))
         return execution.response("member-held","child_post_admission_observation_failed",
                                   member=child[2],depth=depth),3
 
@@ -240,6 +268,7 @@ def admit_child(transaction, packet, repo, rid, writer, root):
         if row != (child[2],parent[3],depth,writer,0):
             raise ValueError("child reservation changed")
         db.execute("UPDATE native_nodes SET ready=1 WHERE run_id=? AND issue_id=?", (run_id,child[3]))
+        finish_spawn(db,"admitted")
         return execution.response("member-admitted",member=child[2],depth=depth),0
     try:
         return transaction(release)

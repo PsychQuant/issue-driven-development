@@ -25,7 +25,7 @@ journal = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(journal)
 contract = journal.contract
 DB = "execution.sqlite3"
-DB_SCHEMA = 3
+DB_SCHEMA = 4
 ROOT = ("repo", "repo_id", "issue", "issue_id")
 SHARED = ("schema_version", "root", "run_id", "scope", "workflow_revision", "members", "member_ids", "blocked_members",
           "branch", "base_ref", "base", "head", "remote_head", "publication")
@@ -101,6 +101,14 @@ def initialize(path, fd):
             parent_id INTEGER, depth INTEGER NOT NULL CHECK(depth BETWEEN 0 AND 3),
             writer_id INTEGER NOT NULL, ready INTEGER NOT NULL CHECK(ready IN (0,1)),
             PRIMARY KEY(run_id,issue_id), UNIQUE(run_id,issue))""")
+        # Record an observed native child attempt *before* remote reads. An
+        # interrupted attempt is not a completed or absent member. The same
+        # transaction serializes admission intent against candidate freeze.
+        db.execute("""CREATE TABLE native_spawns (
+            run_id TEXT NOT NULL, child_id INTEGER NOT NULL, issue INTEGER NOT NULL,
+            parent_id INTEGER NOT NULL, spawn_sha256 TEXT NOT NULL,
+            disposition TEXT NOT NULL CHECK(disposition IN ('pending','admitted','refused','held')),
+            PRIMARY KEY(run_id,child_id), UNIQUE(run_id,issue))""")
         db.execute(f"PRAGMA user_version={DB_SCHEMA}")
         db.execute("COMMIT")
         os.fsync(fd)
@@ -250,6 +258,19 @@ def prepare(db, data):
     if native_root is not None and native_root != (data["publication"]["writer_id"],1):
         return response(reason="native_root_writer_or_readiness_mismatch"), 3
     owned = db.execute("SELECT issue,issue_id FROM owners WHERE run_id=? ORDER BY ordinal", (row[5],)).fetchall()
+    if native_root is not None:
+        spawns = db.execute("SELECT issue,child_id,disposition FROM native_spawns WHERE run_id=?", (row[5],)).fetchall()
+        if any(state == "pending" for _,_,state in spawns):
+            return response(reason="native_spawn_admission_unresolved"), 3
+        # A terminal record is only valid when reflected by the actual same
+        # authority's ownership/refusal rows. Do not freeze a missing record.
+        nodes = db.execute("SELECT issue,issue_id,ready FROM native_nodes WHERE run_id=? AND issue_id<>?",
+                           (row[5],root[3])).fetchall()
+        terminal = {(n,i,"admitted" if ready else "held") for n,i,ready in nodes}
+        terminal.update((n,i,"refused") for n,i in db.execute(
+            "SELECT issue,issue_id FROM refused WHERE run_id=?",(row[5],)))
+        if (set(spawns) != terminal or {(n,i) for n,i,_ in nodes} != set(owned[1:])):
+            return response(reason="native_spawn_disposition_mismatch"), 3
     admitted = [t[0] for t in owned]
     admitted_ids = {str(n): i for n, i in owned}
     refused = [t[0] for t in db.execute("SELECT issue FROM refused WHERE run_id=? ORDER BY issue", (row[5],))]

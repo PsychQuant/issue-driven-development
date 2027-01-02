@@ -7,6 +7,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 SCRIPTS = Path(__file__).resolve().parents[2]
@@ -88,6 +89,12 @@ if '/pulls?' in key:
     if label=='open':
         (d/'saw-open-list').touch()
         with (d/'open-list-reads').open('a') as f: f.write('read\\n')
+    if label=='open' and config.get('pause_at') == len((d/'open-list-reads').read_text().splitlines()):
+        (d/'paused').touch()
+        deadline=time.monotonic()+15
+        while not (d/'unpause').exists():
+            if time.monotonic()>deadline: sys.exit(96)
+            time.sleep(.01)
     if config.get('barrier') and label=='open':
         with (d/'arrivals').open('a+') as f:
             fcntl.flock(f,fcntl.LOCK_EX)
@@ -509,6 +516,104 @@ print(json.dumps(config[key]))
         data.update(owner_token=owner["owner_token"],title=title,body=body,
                     approval={"status":"approved","candidate_sha256":digest})
         return self.journal("prepare",data)
+
+    def pause_child(self, owner, *, after_reserve=False):
+        pkt = self.child(owner)
+        previous = len((self.dir/"open-list-reads").read_text().splitlines())
+        self.responses["pause_at"] = previous + (2 if after_reserve else 1)
+        child = self.start(packet=pkt)
+        self.addCleanup(lambda: child.poll() is not None or child.kill())
+        deadline = time.monotonic()+10
+        while not (self.dir/"paused").exists():
+            self.assertIsNone(child.poll(), "child exited before observation barrier")
+            self.assertLess(time.monotonic(),deadline,"child did not reach observation barrier")
+            time.sleep(.01)
+        return pkt,child
+
+    def test_native_prepare_holds_spawn_before_reservation(self):
+        owner = self.call()[1]
+        pkt,child = self.pause_child(owner)
+        try:
+            self.assertEqual(self.owners(),[(42,owner["run_id"])])
+            result = self.prepare(owner,[42])
+            self.assertEqual(result[0],3,result)
+        finally:
+            (self.dir/"unpause").touch()
+            child_result=self.finish(child)
+        self.assertEqual(child_result[0],0,child_result)
+        self.assertEqual(self.prepare(owner,[42,43])[0],0)
+
+    def test_native_prepare_holds_spawn_during_post_reservation_read(self):
+        owner = self.call()[1]
+        pkt,child = self.pause_child(owner,after_reserve=True)
+        try:
+            self.assertEqual(len(self.owners()),2)
+            result=self.prepare(owner,[42,43])
+            self.assertEqual(result[0],3,result)
+        finally:
+            (self.dir/"unpause").touch()
+            child_result=self.finish(child)
+        self.assertEqual(child_result[0],0,child_result)
+        self.assertEqual(self.prepare(owner,[42,43])[0],0)
+
+    def test_native_crash_before_reservation_holds_and_cannot_replay(self):
+        owner = self.call()[1]
+        pkt,child=self.pause_child(owner)
+        child.kill()
+        (self.dir/"unpause").touch()
+        child.communicate(timeout=15)
+        self.assertEqual(len(self.owners()),1)
+        result=self.prepare(owner,[42])
+        self.assertEqual(result[0],3,result)
+        self.assert_held(self.call(packet=pkt))
+        self.assertEqual(len(self.owners()),1)
+        self.assertEqual(self.prepare(owner,[42])[0],3)
+
+    def test_native_duplicate_pending_spawn_never_restarts_observation(self):
+        owner = self.call()[1]
+        pkt,child=self.pause_child(owner)
+        try:
+            calls=(self.dir/"calls").read_text()
+            self.assert_held(self.call(packet=pkt))
+            self.assert_held(self.call(packet=dict(pkt,spawn=dict(pkt["spawn"],title="changed"))))
+            self.assertEqual((self.dir/"calls").read_text(),calls)
+            self.assertEqual(self.prepare(owner,[42])[0],3)
+        finally:
+            (self.dir/"unpause").touch()
+            result=self.finish(child)
+        self.assertEqual(result[0],0,result)
+        self.assertEqual(self.prepare(owner,[42,43])[0],0)
+
+    def test_native_crash_after_reservation_is_not_a_known_held_member(self):
+        owner=self.call()[1]
+        pkt,child=self.pause_child(owner,after_reserve=True)
+        child.kill()
+        (self.dir/"unpause").touch()
+        child.communicate(timeout=15)
+        self.assertEqual(len(self.owners()),2)
+        self.assertEqual(self.prepare(owner,[42,43])[0],3)
+        self.assert_held(self.call(packet=pkt))
+        self.assertEqual(self.prepare(owner,[42,43])[0],3)
+
+    def test_native_prepare_requires_matching_terminal_record(self):
+        owner=self.call()[1]
+        self.assertEqual(self.call(packet=self.child(owner))[0],0)
+        with sqlite3.connect(self.ledger/"execution.sqlite3") as db:
+            db.execute("UPDATE native_spawns SET disposition='held'")
+        self.assertEqual(self.prepare(owner,[42,43])[0],3)
+        with sqlite3.connect(self.ledger/"execution.sqlite3") as db:
+            db.execute("DELETE FROM native_spawns")
+        self.assertEqual(self.prepare(owner,[42,43])[0],3)
+
+    def test_native_child_schema3_hold(self):
+        owner=self.call()[1]
+        pkt=self.child(owner)
+        before=(self.dir/"calls").read_text()
+        with sqlite3.connect(self.ledger/"execution.sqlite3") as db:
+            db.execute("PRAGMA user_version=3")
+        self.assert_held(self.call(packet=pkt))
+        self.assertEqual((self.dir/"calls").read_text(),before)
+        self.assertEqual(self.prepare(owner,[42])[0],3)
 
     def test_native_child_raw_admit_cannot_bypass_actual_reads(self):
         owner = self.call()[1]

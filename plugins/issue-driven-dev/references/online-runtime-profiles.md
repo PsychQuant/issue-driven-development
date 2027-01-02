@@ -371,7 +371,7 @@ This initial primitive supports only same-repository code/issue ownership;
 cross-repository workflows need a separately proven mapping.
 It uses the same private-file/locking/durability checks as the intake journal
 but a separate `execution.sqlite3`. Never remove or recreate it to resume.
-Execution DB schema 3 preserves the text-bound publication and adds durable native parent/depth/readiness to the same ownership authority. Older schemas 1 and 2 require explicit trusted reconciliation, never an automatic migration or reset.
+Execution DB schema 4 preserves text-bound publication and native parent/depth/readiness, and records each native child admission intent in the same ownership authority. Older schemas 1–3 require explicit trusted reconciliation, never an automatic migration or reset.
 All other journal commands take `--journal-dir` and `--journal-id`
 plus a versioned JSON object on stdin. For a trusted fixed GitHub.com host,
 the direct-intake, patrol and named selectors MUST enter
@@ -453,7 +453,9 @@ admitted. A post-reservation blocker retains an admitted not-run member
 (member-held), never releases it as a parent or starts it again. Only a
 fresh successful member-admitted result permits separately authorized
 dispatch; an unknown/crashed response remains held. Raw journal admit is
-not an alternate route for native runs. The coordinator must quiesce admission and reconcile all spawn events before requesting a candidate freeze. The frozen draft must include all admitted and refused members and binds the pinned root writer.
+not an alternate route for native runs. Before any child observation, the same authority records the exact spawn digest, parent and child identities as a pending admission intent. A known refusal, post-admission hold, or successful admission resolves it in the corresponding ownership transaction. Duplicate requests never restart pending observation; a process crash while pending remains blocked, even if there is no owner row yet. `prepare` holds while any recorded admission is pending and requires terminal dispositions to match all owner/refusal rows. It cannot freeze a parent-only candidate midway through child preflight, or a candidate with a child still undergoing post-reservation reads.
+
+This is **admission quiescence for submitted events only**, not successful dispatch or completed chain work. The coordinator still must stop producing events, prove successful parent execution and reconcile its complete append-only spawn source and all actual dispatch outcomes before requesting freeze; an omitted or not-yet-submitted event or lost dispatch response is not established by this journal. The frozen draft must include all admitted and refused members and binds the pinned root writer.
 
 This adapter does not run Phase 2, establish spawn provenance or verify
 parent success, allocate workspace, dispatch models, or replace the
