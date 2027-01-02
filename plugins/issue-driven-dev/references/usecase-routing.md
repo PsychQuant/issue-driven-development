@@ -56,7 +56,7 @@
 | **10** | Spectra-warranted — 公開 API / protocol，有 spec contract | `idd-diagnose` 判 Spectra → `spectra-discuss` → `spectra-propose` → `spectra-apply` → 封存（idd-all Step 3b.6，#480）→ `idd-verify` → `idd-close` | （chain 由 spectra skills 接力）| `rules/sdd-integration.md` |
 | **11** | 一氣呵成跑完整個流程（unattended） | `idd-all #98 --pr`（或 `pr_policy: always`） | v2.46.0+：`idd-all` 從 `pr_policy` + `--pr/--no-pr` 解析 `(path, interaction)` tuple;不帶 flag 且 config 缺則默認 `(PR, unattended)`（v2.40.0 backward compat）；verify 乾淨就 merge 並 close（#392，`--review` 停在 verified）；合併後刪掉這次 run 的 branch（#644，`--keep-branch` 保留）| [pr-flow.md](pr-flow.md) |
 | **11b** | 一氣呵成跑完,HITL（attended,sub-skill 可問問題）| `idd-all #98 --no-pr`（或 `pr_policy: never`）| v2.46.0+:解析為 `(direct-commit, attended)`,留在當前 branch、不開 PR;verify 乾淨且在預設 branch 上時 push 並 close(#392) | [pr-flow.md](pr-flow.md) |
-| **12** | Verify 後有 blocking findings，要進入修復迴圈 | `idd-verify #98 --loop` | `--loop`（ralph-loop 自動驗-修迴圈，每輪用完整 6-AI）| `skills/idd-verify/SKILL.md` |
+| **12** | Verify 後有 blocking findings，要進入修復迴圈 | `idd-verify #98 --loop` | `--loop`（ralph-loop 自動驗-修迴圈，第一輪是完整 6-AI，小修正之後的一輪可以是三席）| `skills/idd-verify/SKILL.md` |
 | **13** | 只想要快速 Codex review（不開 5-Claude team）| `idd-verify #98 codex` | `codex`（engine 切換）| `skills/idd-verify/SKILL.md` |
 | **14** | 只想要 5-Claude team review（不跑 Codex）| `idd-verify #98 team` | `team`（engine 切換）| `skills/idd-verify/SKILL.md` |
 | **15** | 通用 code review（無對應 issue）| `idd-verify` | （無 issue 號碼）| `skills/idd-verify/SKILL.md` |

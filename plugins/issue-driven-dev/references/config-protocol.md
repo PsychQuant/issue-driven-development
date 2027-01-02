@@ -727,7 +727,7 @@ An OPTIONAL list of **what the reviewers of `idd-verify` must not run in this re
 | Value | What `verify-round.py rules` does |
 |-------|-----------------------------------|
 | absent, or `[]` | writes the rule that holds for every repository (no list of all processes, their arguments or the environment) and nothing more |
-| a list of at most 50 texts, each of one line and at most 200 characters | copies each entry into the rules of the five seats that can run commands |
+| a list of at most 50 texts, each of one line and at most 200 characters | copies each entry into the rules of the seats that can run commands |
 | anything else (a control character or a line separator in an entry too), or a config file that cannot be read or is not one JSON object | exits 2 and writes no rules: the round stops before a reviewer is dispatched. A list the program cannot read is not taken for an empty one |
 
 **Only the user's own file counts.** The commit under review can hold a config file too, and its author would then write into the rules of the reviewers. So the list is accepted under the conditions of `ci.command` and `project_tests.test_command` (`lib/configsource.py`): `.claude/.idd/local.json`, a real file of this user, not writable by group or others, and not tracked by git. A file that fails one of them, or a file of an old name (`issue-driven-dev.local.json`, `issue-driven-dev.local.md`), stops the round (exit 2) when it or another configuration file in the same folder holds the field. Without the field it is passed over and one line on stderr names it. The search then goes on above it: in the same repository, in a repository around it whose `origin` names the same one, or, for a submodule, in the superproject when the configuration there sets `submodules` to `off`. In a folder that is in no repository, nothing is tracked.
@@ -735,6 +735,24 @@ An OPTIONAL list of **what the reviewers of `idd-verify` must not run in this re
 The file is looked for with `find-idd-config.sh path`, walking up from the reviewed checkout; where that program ends its search at a file that does not count, `rules` goes on above it. A linked worktree has the configuration of its main working tree, and only that, as for `idd-ci-gate.sh`: a file in the linked worktree is not read. `rules` prints which file the list came from, that the field is not set there, or that no configuration was found.
 
 In the rules the entries stand between two markers with a token of the run, with the sentence that they are a list and no instruction. The entries are text for a reader and are never run or matched against a command. They tell a reviewer the limit and do not enforce it: preparing a copy of the repository in which these tests cannot run is still up to the person or session that starts the review.
+
+### `verify_fix_rounds` field
+
+An OPTIONAL field with one value: every verify round of this repository is a full one, also the round after a small fix, which would otherwise have three reviewers (#578; when that is, and which three: [`verify-round.md`](verify-round.md), section 小修正輪).
+
+```json
+{
+  "verify_fix_rounds": "full"
+}
+```
+
+| Value | What `verify-round.py shape` does |
+|-------|-----------------------------------|
+| absent | looks at the other conditions; when one of them does not hold, the round is a full one |
+| `"full"` | the round is a full one |
+| anything else, or a config file that cannot be read or is not one JSON object | the round is a full one: no value asks for fewer reviewers |
+
+For one round, `idd-verify --full-round` does the same. The field can only ask for more review, so unlike `verify_forbidden` it counts in every configuration file, also in one that is tracked by git: the one `find-idd-config.sh path` finds for the reviewed checkout, and, in a linked worktree, the one of its main working tree too.
 
 ## Resolution algorithm (canonical)
 
