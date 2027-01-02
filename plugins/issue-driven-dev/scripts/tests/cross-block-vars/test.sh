@@ -196,6 +196,50 @@ ROWS
 } > "$TMP/nested.md"
 assert_grep "a block after one whose here-document holds fences is still scanned" '9: AFTER_IT' "$(reads "$TMP/nested.md")"
 
+echo "A3e. a fence in a quote"
+{
+  printf '%s\n' "> ${F}bash" '> gh issue close "$NUMBER"' '>' '> cat <<EOF' '> body' '> EOF' '> echo "$GITHUB_REPO"' "> $F" ''   # line 1
+  printf '%s\n' ">> ${F}sh" '>> echo "$TAG_DIR"' '> the inner quote ends here, and the fence with it' "${F}bash" 'echo "$AFTER_IT"' "$F" ''   # lines 10, 13
+  printf '%s\n' "${F}bash" 'cat <<EOF' "> $F" 'EOF' 'echo "$NOT_CLOSED_BY_IT"' "$F" ''                                 # line 17
+  printf '%s\n' "> $F" '> python3 "${CLAUDE_PLUGIN_ROOT}/scripts/x.py" "$CWD"' "> $F" '' "> ${F}text" '> echo "$N"' "> $F"   # line 24
+} > "$TMP/quote.md"
+assert_eq "the reads of a fence in a quote are found, and the fence ends with its quote" \
+  "1: NUMBER GITHUB_REPO|10: TAG_DIR|13: AFTER_IT|17: NOT_CLOSED_BY_IT|24: CWD|unlabelled 24" "$(reads "$TMP/quote.md" | tr '\n' '|' | sed 's/|$//')"
+# #642: random files with a fixed seed, through scan.py itself. The same file with some of its fences in a quote has to
+# give the same report: every fence at its line, with the same reads.
+cat > "$TMP/rand.py" <<'PY'
+import json, os, random, subprocess, sys
+out, scan, seed = sys.argv[1], sys.argv[2], 414
+rng, files = random.Random(seed), {}
+LABELS = ["bash", "bash", "sh", "shell", "bash {.copy}", "", "", "text", "markdown"]
+LINES = ['gh issue view "$%s"', 'echo "> $%s"', '> "$%s"', 'cat <<EOF\nbody $%s\nEOF', "cat <<'EOF'\n$%s\nEOF", '# $%s', '',
+         'A=1; echo "$A$%s"', 'f() { echo "$1$%s"; }', 'f x', '  echo "$%s"', 'Skill(skill="x", args="$%s")']
+def quoted(line, depth):
+    marks = (rng.choice(["> ", "> ", ">"]) if line[:1] != " " else "> " for _ in range(depth))
+    return rng.choice(["", "", " ", "  "]) * bool(depth) + "".join(marks) + line
+for k in range(300):
+    lines = {"plain": [], "quote": []}
+    for _ in range(rng.randint(1, 6)):
+        indent, depth = rng.choice(["", "", "  ", "    "]), rng.choice([0, 1, 1, 2])
+        body = "\n".join(t % ("V%d" % rng.randint(1, 9)) if "%s" in t else t for t in rng.choices(LINES, k=rng.randint(1, 6)))
+        block = [indent + ln for ln in ["```" + rng.choice(LABELS), *body.split("\n"), "```"]]
+        lines["plain"] += [*block, "", "Some text.", ""]
+        lines["quote"] += [*(quoted(ln, depth) for ln in block), "", "Some text.", ""]
+    for kind, text in lines.items():
+        os.makedirs("%s/%s/idd-%d" % (out, kind, k))
+        with open("%s/%s/idd-%d/SKILL.md" % (out, kind, k), "w", encoding="utf-8") as f:
+            f.write("\n".join(text))
+    files["idd-%d" % k] = "\n".join(lines["quote"])
+plain, quote = (json.loads(subprocess.run([sys.executable, "-I", scan, "scan", "%s/%s" % (out, kind)], capture_output=True,
+                                          text=True, check=True).stdout) for kind in ("plain", "quote"))
+bad = [k for k in files if plain[k] != quote[k]]
+print("%d files, more than 300 reads: %s, other reports: %d" % (len(files), sum(r["pairs"] for r in plain.values()) > 300, len(bad)))
+if bad:
+    print("seed %d, the first one:\n%s\nplain: %s\nquote: %s" % (seed, files[bad[0]], plain[bad[0]], quote[bad[0]]))
+PY
+assert_eq "300 random files: a quote around a fence changes nothing in the report" "300 files, more than 300 reads: True, other reports: 0" \
+  "$(python3 -I "$TMP/rand.py" "$TMP/rand" "$SCAN" 2>&1)"
+
 echo "A4. the check: over the limit fails, at or under passes, every skill is judged"
 mkdir -p "$TMP/skills/idd-a" "$TMP/skills/idd-b" "$TMP/skills/idd-verify"
 cp "$TMP/bad.md" "$TMP/skills/idd-a/SKILL.md"; cp "$TMP/good.md" "$TMP/skills/idd-b/SKILL.md"; cp "$TMP/bad.md" "$TMP/skills/idd-verify/SKILL.md"

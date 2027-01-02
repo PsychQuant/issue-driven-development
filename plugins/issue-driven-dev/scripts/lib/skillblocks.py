@@ -2,9 +2,10 @@
 
 Each Bash tool call is a new shell: only the working directory survives. A variable or a function that another block
 set is missing when a block is run as written. This module finds the fenced blocks of a SKILL.md and says what each one
-takes from outside. Used by scripts/tests/cross-block-vars/scan.py.
+takes from outside. Used by these suites of scripts/tests: cross-block-vars (scan.py), cloud-session (text-check.py) and
+skill-abort-defined. Run all three after a change here.
 
-`fences(text)`       every fenced block: (line of the opening fence, language or "", body).
+`fences(text)`       every fenced block, in a quote (`> `) too: (line of the opening fence, language or "", body).
 `is_bash(label)`     the labels that stand for bash: `bash`, `sh` or `shell`, in any case, attributes after them or not.
 `blocks(text)`       the fenced blocks with such a label: (line, body).
 `shell_like(body)`   a fence without a language that holds shell all the same: it runs a script of the plugin, a line of it
@@ -24,7 +25,8 @@ Known limits (text order, not control flow): a function body that reads a name t
 reported; an assignment inside a branch that did not run is trusted; `eval` is not followed; a `)` of a `case` pattern
 inside `$( … )` ends that substitution early; `name() ( … )` is not seen as a function body; a function of a file that
 only another block sources is not reported, nor is a call inside `<( … )`; an argument after a function whose last line
-is `done }` or `fi }` counts as the function's own. Fences of `~~~` are not read.
+is `done }`, `fi }` or `esac }` counts as the function's own. Fences of `~~~` are not read, nor is one that begins
+behind a list marker (`- ```bash`).
 """
 import os
 import re
@@ -465,26 +467,31 @@ def lost_calls(bodies, plugin):
 
 
 def fences(text):
-    """(line of the opening fence, its language or "", body) of every block fenced with backticks."""
+    """(line of the opening fence, its language or "", body) of every block fenced with backticks, in a quote too."""
     out, lines, i = [], text.split("\n"), 0
     while i < len(lines):
-        m = re.match(r"^(\s*)(`{3,})[ \t]*([^`]*?)\s*$", lines[i])
+        m = re.match(r"^((?:\s*> ?)*)(\s*)(`{3,})[ \t]*([^`]*?)\s*$", lines[i])
         if not m:
             i += 1
             continue
-        indent, fence, lang, j = m.group(1), m.group(2), m.group(3), i + 1
-        while j < len(lines) and not re.match(r"^\s*" + fence + r"`*\s*$", lines[j]):
+        quote = re.compile(r"(?:\s*> ?){%d}" % m.group(1).count(">"))   # a line without these marks ends the quote
+        indent, fence, lang, inside, j = m.group(2), m.group(3), m.group(4), [], i + 1
+        while j < len(lines):
+            marks = quote.match(lines[j])
+            if not marks or re.match(r"^\s*" + fence + r"`*\s*$", lines[j][marks.end():]):
+                break
+            inside.append(lines[j][marks.end():])
             j += 1
         # The closing line of a block whose here-document holds fences is left over and looks like an opening one
         # without a language. Read as one it would hide the next block: a fence with a language inside gives it away.
-        if not lang and any(re.match(r"^\s*`{3,}[ \t]*[^`\s]", ln) for ln in lines[i + 1:j]):
+        if not lang and any(re.match(r"^\s*`{3,}[ \t]*[^`\s]", ln) for ln in inside):
             i += 1
             continue
         # a fence inside a list is indented, and so is its body: take the indent off, or the
         # end line of a here-document in it is never recognised
-        body = [ln[len(indent):] if ln.startswith(indent) else ln for ln in lines[i + 1:j]]
+        body = [ln[len(indent):] if ln.startswith(indent) else ln for ln in inside]
         out.append((i + 1, lang, "\n".join(body) + "\n"))
-        i = j + 1
+        i = j + 1 if j < len(lines) and quote.match(lines[j]) else j
     return out
 
 
