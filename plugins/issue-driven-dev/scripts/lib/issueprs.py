@@ -7,7 +7,8 @@ of the merged ones, scripts/ic-stale.py reads their commits.
 
 Where the pull requests are looked for — `place(cwd, issue_repo)`, only these four, no fifth is inferred:
     same        origin of the clone is the issue's repository (scripts/origin-repo.py): that repository, and a
-                pull request cites the issue as `#N` (the guards of references/pr-issue-matching.md).
+                pull request cites the issue as `#N` (the guards of references/pr-issue-matching.md) or by the full
+                form `OWNER/REPO#N` of that repository (#993).
     other       origin is another repository on github.com (a separate code repository, a fork, an unrelated clone
                 used with --repo): that repository, and a pull request cites the issue only by the full form
                 `OWNER/REPO#N` of the issue's repository. A bare `#N` there is that repository's own number.
@@ -169,7 +170,9 @@ def lookup(cwd, issue_repo, n, state):
     if kind not in ("same", "other"):
         return {"kind": kind, "repo": repo, "complete": False, "prs": None}
     home = gh_rest.split_repo(issue_repo)[1]
-    rx = reference(n) if kind == "same" else reference(n, home)
+    rx = reference(n, home)
+    if kind == "same":   # there `#n` and the full form are the same issue, as in the commits (issuerefs.git_ere, #993)
+        rx = re.compile(f"{reference(n).pattern}|{rx.pattern}", re.I)
     complete, prs = find(repo, state, rx, issue_created(issue_repo, n))
     return {"kind": kind, "repo": repo, "complete": complete, "prs": prs}
 

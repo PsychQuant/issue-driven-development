@@ -19,7 +19,7 @@ It is believed only when all of these hold (a closed list):
   3. no open or merged pull request declares the issue, in R and, when `origin` of DIR is another repository on
      github.com, in that one (lib/issueprs.py), and those lists were read whole;
   4. no commit of any ref of the clone at DIR, nor of origin's default branch as fetched now, cites the issue
-     (`#N` with the guards of lib/issuerefs.py, or `R#N`), and the clone is not shallow.
+     (`#N` or `R#N`, as lib/issuerefs.py defines it for commits), and the clone is not shallow.
 
 stdout — one line `repository change: <word> — <reason>`, the word one of these four:
   none          all four hold. Exit 0.
@@ -121,9 +121,8 @@ def commits(cwd, repo, n):
         tip = (git(cwd, "rev-parse", "-q", "--verify", "FETCH_HEAD^{commit}") or "").strip()
     if not tip:
         return "unread", "the default branch of origin could not be read"
-    own = "".join("\\" + c if c in issuerefs.ERE_SPECIAL else c for c in issueprs.name_of(repo))
-    got = git(cwd, "log", "-1", "--format=%h", "-i", "-E", "--grep=" + issuerefs.git_ere(n),
-              "--grep=(^|[^A-Za-z0-9_./-])%s#%d([^0-9]|$)" % (own, n), "--all", tip)
+    got = git(cwd, "log", "-1", "--format=%h", "-E", "--grep=" + issuerefs.git_ere(n, repo=issueprs.name_of(repo)),
+              "--all", tip)
     if got is None:
         return "unread", "the history could not be searched"
     return ("refuted", f"commit {got.strip()} cites it") if got.strip() else None

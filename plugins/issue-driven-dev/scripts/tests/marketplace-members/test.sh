@@ -586,7 +586,7 @@ gh_put "repos/acme/h2/$MERGED" '[]'
 OUT=$(scan_gh --repo-root "$H131" --issue 131 --github-repo acme/h2)
 assert_eq "acme/h2#131 in the local history is a commit of #131: beta only" "member${TAB}beta" "$(rows verdict)${TAB}$(rows candidate)"
 assert_eq "...and the note names the commit it read" \
-  "**Plugins touched by the commits citing #131**: beta (of 2 in this marketplace)" "$(rows note)"
+  "**Plugins touched by the commits citing #131**: beta (of 2 in this marketplace); read from the local history (no merged pull request declares #131)" "$(rows note)"
 OUT=$(scan_gh --repo-root "$H131" --issue 131)
 assert_eq "...without --github-repo nobody said whose issue it is: every plugin stays" "$ALL" "$(rows verdict)${TAB}$(rows candidate)${TAB}$(rows note)"
 H132="$W/h132"

@@ -58,7 +58,7 @@ does not say which plugin the change is about.
 The merged pull request (#816). The local history can lack the issue's commits (a squash merge on GitHub, a default
 branch that was not updated), and an older commit that only mentions the number then stood for the issue. With
 --github-repo R (the repository the issue lives in) the merged pull requests that DECLARE the issue are looked up
-first (lib/issueprs.py: in R when origin of DIR is R, in origin's repository by the full form R#N when origin is
+first (lib/issueprs.py: in R by #N or R#N when origin of DIR is R, in origin's repository by R#N only when origin is
 another repository on github.com), and the files of each are read from GitHub. Only these outcomes, no other:
     a declaring pull request, files read whole     its files count, with the local commits' files
     a declaring pull request, files or list cut    nothing is narrowed; a `Commits read` note says so
@@ -66,7 +66,8 @@ another repository on github.com), and the files of each are read from GitHub. O
     the lookup failed, or origin is no github.com  the local history alone, as before #816; the note says so
     repository
 A local commit cites the number when its message holds `#N` not after a repository-reference character and not
-before a digit, or R's own `R#N` (the guards of references/pr-issue-matching.md; `#31` does not find `#310`).
+before a digit, or, with --github-repo R, R's own `R#N` (the guards of references/pr-issue-matching.md; `#31` does not
+find `#310`, and `#31` with another repository in front is another issue).
 Without --github-repo nothing is asked of GitHub.
 
 stdout — tab-separated rows, exit 0:
@@ -172,10 +173,11 @@ class Scan:
             return None
         # the merged pull requests that declare the issue, read from GitHub (#816)
         pulls, pull_files, why = "", set(), ""
+        own = None   # the repository the issue lives in, whose R#N counts in the local history too (#993)
         if github_repo:
             why = "the merged pull requests could not be read"
             try:
-                gh_rest.split_repo(github_repo)
+                own = issueprs.name_of(github_repo)
                 got = issueprs.lookup(self.root, github_repo, issue, "merged")
                 declared = sorted((p for p in got["prs"] or [] if p["declared"]), key=lambda p: p["number"])
                 where = issueprs.name_of(got["repo"]) if got["repo"] else ""
@@ -199,8 +201,8 @@ class Scan:
                     why = f"no merged pull request declares #{issue}"
             except (issueprs.Unread, gh_rest.UsageError, gh_rest.GhError, OSError):
                 pass
-        # the local history: the commits that cite the number, bounded (#348): #31 does not find #310
-        grep = "--grep=" + issuerefs.git_ere(int(issue))
+        # the local history: the commits that cite the number, bounded (#348): #31 does not find #310; R#31 does (#993)
+        grep = "--grep=" + issuerefs.git_ere(int(issue), repo=own)
         commits = git_lines(self.root, ["log", "-E", grep, "--format=%h"])
         files = git_lines(self.root, ["log", "-E", grep, "--name-only", "--format=", "-z", "--no-renames",
                                       "--diff-merges=first-parent"], separator="\0")
