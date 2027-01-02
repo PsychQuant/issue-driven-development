@@ -157,7 +157,7 @@ tests:
 
 Every line outside the block, and the block of every other marker, SHALL stay as it is. Only a last line without its newline is ended before the block is appended.
 
-This holds for a file with LF line ends in which the last line of a block stands behind its first line. For another file it is not promised, a known limit: with CRLF line ends a second block can be added, and with the last line of the block only before its first line, the lines behind the first line can be lost. The helper then exits 0 all the same.
+This holds for a file with LF line ends in which the text of these two lines stands in no other line, and every first line has its own last line before the next first line. For another file it is not promised, a known limit: with CRLF line ends a second block can be added, and behind a first line without a last line of its own, the lines up to the next last line, or to the end of the file, can be lost. When that happens, the helper exits 0 all the same.
 
 With `--direction exclude` the arguments SHALL be written as they are. With `--direction re-include` each argument is a path, and the block SHALL hold the lines for every folder on the way to it (`!a`, `a/*`, `!a/b`, `a/b/*`, `!a/b/c`), because git does not look for a file in a folder that is ignored.
 
@@ -178,7 +178,7 @@ With `--direction exclude` the arguments SHALL be written as they are. With `--d
 
 #### Scenario: A path below an ignored folder is re-included
 
-- **WHEN** `.gitignore` ignores a folder and the helper re-includes a path below it
+- **WHEN** a line such as `.claude/` in `.gitignore` ignores a folder, and the helper writes the re-include block of a path below it behind that line
 - **THEN** git sees the path again, and the other files of the folder stay ignored
 
 ##### Example: the chain of a nested path
@@ -194,7 +194,7 @@ When git ignores the run log `.claude/.idd/issue-runs/`, Stage 4.5 of `idd-issue
 
 Afterwards git SHALL see the run log when all that ignored it was a rule for a folder above it, such as `.claude/`, that stands before the block in `.gitignore`, or in `info/exclude` or the user's global ignore file, which count less than `.gitignore`. A rule that matches the file itself (`*.jsonl`, `.claude/**`) still ignores it, and so does a rule such as `.claude/.idd/` that stands behind a block that is already up to date. The branch does not look whether it worked and reports success there too, a known limit.
 
-Every other new file below the `.claude/` at the top is ignored afterwards, by the line `.claude/*` of the block, unless a later rule of the user says otherwise. Where the whole folder was ignored before, that changes nothing; where only a part of it was, a new skill or rule that git saw before is now ignored, which is also a known limit. A `.claude/` in a folder further down is the other way round, a known limit too: a rule `.claude/` or `.claude` ignored it as well, the line `!.claude` of the block re-includes it, and git then sees its files, a `settings.local.json` among them, unless another rule ignores them.
+Every other new file below the `.claude/` at the top is ignored afterwards, by the lines `.claude/*` and `.claude/.idd/*` of the block, unless a rule of the user that counts more says otherwise. Where the whole folder was ignored before, that changes nothing; where only a part of it was, a new skill or rule that git saw before is now ignored, which is also a known limit. A `.claude/` in a folder further down is the other way round, a known limit too: a rule `.claude/` or `.claude` ignored it as well, the line `!.claude` of the block re-includes it, and git then sees its files, a `settings.local.json` among them, unless another rule ignores them.
 
 In a clone of a repository the user may not write to, Stage 4.5 SHALL NOT offer this, whatever ignores the run log, because the file belongs to someone else: the two choices SHALL be to keep the run log on this machine and to stop (#193). The stage SHALL find out again whose clone it is in, because a variable of Step 0.5.E does not reach it. A permission it cannot read SHALL count as no write access; a login it cannot read counts as in the capability `third-party-target`: as the user's own repository without a connection, and as a login that is not the owner after an HTTP error.
 
@@ -202,7 +202,7 @@ Whether a run log may be committed at all is decided before this (capability `id
 
 #### Scenario: The run log is ignored in the user's own repository
 
-- **WHEN** the user picks the carve-out in a repository whose `.gitignore` ignores `.claude/`
+- **WHEN** the user picks the carve-out at the top of a repository in which only the line `.claude/` of `.gitignore` ignores the run log
 - **THEN** the run log can be committed, and the other files below the `.claude/` at the top stay out
 
 ##### Example: the run log and its neighbours
@@ -224,7 +224,7 @@ Whether a run log may be committed at all is decided before this (capability `id
 #### Scenario: A block from before the helper
 
 - **WHEN** the carve-out branch runs on a `.gitignore` with a block of the format before #192
-- **THEN** that block is gone, the new one is there once, and the lines around it are still there
+- **THEN** that block is gone, the new one is there once, and every other line is still there except `.claude/` and `.claude`
 
 ##### Example: the older block is replaced once
 
@@ -234,7 +234,7 @@ Whether a run log may be committed at all is decided before this (capability `id
 
 #### Scenario: The run log is ignored in someone else's clone
 
-- **WHEN** git ignores the run log in a clone of a repository the user may not write to
+- **WHEN** git ignores the run log in a clone of a repository the user may not write to, and the login of the user is known
 - **THEN** the carve-out is not among the choices, and `.gitignore` stays as it is
 
 ##### Example: whose clone the gate is in
@@ -245,7 +245,7 @@ Whether a run log may be committed at all is decided before this (capability `id
 | another owner | the permission cannot be read | yes |
 | another owner | permission `READ`, and no connection for the login | no |
 | another owner | permission `READ`, and an HTTP error for the login | yes |
-| an organization | permission `WRITE` | no |
+| an organization | permission `WRITE`, `MAINTAIN` or `ADMIN` | no |
 | the user | permission `ADMIN` | no |
 | the user | an HTTP error for the login, and the permission cannot be read | yes |
 

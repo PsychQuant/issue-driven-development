@@ -45,9 +45,15 @@ case "$what" in
   "repo view") case "${S_VIEW:-ok} $fields" in
                  down\ *|"noperm viewerPermission") echo "HTTP 502: Bad Gateway (https://api.github.com/graphql)" >&2; exit 1 ;;
                esac
-               # the parent has an id, a name and an owner, and no nameWithOwner
-               parent=null; [ "${S_FORK:-false}" = false ] || parent='{"id":"R_1","name":"up","owner":{"id":"U_1","login":"them"}}'
-               j=$(printf '{"isFork":%s,"isPrivate":false,"parent":%s,"viewerPermission":"%s"}' "${S_FORK:-false}" "$parent" "${S_PERM-READ}" |
+               # the parent has an id, a name and an owner, and no nameWithOwner; gh-rest.sh, which answers in a Claude
+               # Code cloud session, prints one (S_FORK=rest)
+               fork=true
+               case "${S_FORK:-false}" in
+                 false) fork=false; parent=null ;;
+                 rest)  parent='{"name":"up","nameWithOwner":"them/up","owner":{"login":"them"}}' ;;
+                 *)     parent='{"id":"R_1","name":"up","owner":{"id":"U_1","login":"them"}}' ;;
+               esac
+               j=$(printf '{"isFork":%s,"isPrivate":false,"parent":%s,"viewerPermission":"%s"}' "$fork" "$parent" "${S_PERM-READ}" |
                  jq -c --arg f ",$fields," 'with_entries(select(.key as $k | $f | contains(",\($k),")))') ;;
   *) echo "unexpected gh call: $what" >&2; exit 1 ;;
 esac
@@ -119,8 +125,9 @@ for sh in $(printf '%s' "$SHELLS"); do L="${sh#"$TMP"/sh/}"; for f in issue conf
   case $f in config) read=E-TP admin=E1 ;; issue) read=none admin=none ;; esac   # idd-issue: E-TP and E1 only for "no fork"
   assert_eq "[$L] $f: a fork is not taken for one, because gh names no nameWithOwner" "kind=$read quiet" "$(say $f fork S_FORK=true S_PERM=READ) $(noticed)"
   assert_eq "[$L] $f: ...nor is one the user may write to" "kind=$admin quiet"   "$(say $f fork S_FORK=true S_PERM=ADMIN) $(noticed)"
-  assert_eq "[$L] $f: with a parent that is named, the fork would come first" "kind=E2" \
-    "$(IS_FORK=true UPSTREAM=them/up IS_THIRD_PARTY=true "$sh" "$TMP/$f.cases")"
+  for p in READ ADMIN; do
+    assert_eq "[$L] $f: a fork whose parent the answer names, $p" "kind=E2 quiet" "$(say $f fork S_FORK=rest S_PERM=$p) $(noticed)"
+  done
 done; done
 # spectra-scenario: third-party-target / A permission that cannot be read / the permission is missing
 for sh in $(printf '%s' "$SHELLS"); do L="${sh#"$TMP"/sh/}"; for f in issue config; do
@@ -173,7 +180,9 @@ for sh in $(printf '%s' "$SHELLS"); do L="${sh#"$TMP"/sh/}"
   assert_eq "[$L] no connection for the login"    "third=false" "$(say gate up S_PERM=READ S_LOGIN=offline)"
   assert_eq "[$L] an HTTP error for the login"    "third=true"  "$(say gate up S_PERM=READ S_LOGIN=refused)"
   assert_eq "[$L] ...and for the permission, in the user's own repository" "third=true" "$(say gate own S_VIEW=down S_LOGIN=refused)"
-  assert_eq "[$L] write access"                   "third=false" "$(say gate org S_PERM=WRITE)"
+  for p in WRITE MAINTAIN ADMIN; do
+    assert_eq "[$L] write access, $p"             "third=false" "$(say gate org S_PERM=$p)"
+  done
   assert_eq "[$L] the user's own repository"      "third=false" "$(say gate own S_PERM=ADMIN)"
 done
 assert_eq "in someone else's clone the gate offers two answers, and the carve-out is neither" \
@@ -228,7 +237,7 @@ for sh in $(printf '%s' "$SHELLS"); do L="${sh#"$TMP"/sh/}"; for f in excl-confi
   assert_eq "[$L] $f: the chosen target, and no pull requests" "me/track me never" "$(jq -r '"\(.github_repo) \(.github_owner) \(.pr_policy)"' "$C")"
   require   "[$L] $f: git ignores the configuration" git -C "$R" check-ignore -q .claude/.idd/local.json
   for old in json md; do require "[$L] $f: ...the older name too, .$old" git -C "$R" check-ignore -q ".claude/issue-driven-dev.local.$old"; done
-  assert_eq "[$L] $f: git status is empty, so the tracked .gitignore is as it was" "" "$(git -C "$R" status --porcelain)"
+  assert_eq "[$L] $f: git status is empty, so the tracked .gitignore is as it was" "" "$(git -C "$R" status --porcelain -uall)"
   assert_eq "[$L] $f: the block is in the exclude file of the clone" 1 "$(grep -c '^# >>> IDD third-party clone config (#192) >>>$' "$R/.git/info/exclude")"
   mkdir -p "$R/pkg/a"; (cd "$R/pkg/a" && TARGET=me/track "$sh" "$TMP/files.sh" && "$sh" "$TMP/$f.sh") > /dev/null 2>&1
   assert_eq "[$L] $f: below the top of the clone git lists it: the patterns count from the top" "?? pkg/a/.claude/.idd/local.json" "$(git -C "$R" status --porcelain -uall)"
@@ -250,7 +259,11 @@ refute_output_grep "config-protocol.md: idd-all follows pr_policy, it does not e
 refute_output_grep "README.md: nor does it say so there" 'explicitly enforces `--pr`' "$PLUGIN/README.md"
 # file | the start of the line | what it is about
 while IFS='|' read -r d start what; do
-  assert_grep "$(basename "$d"): $what names the exception of #192" "#192" "$(grep -F -- "$start" "$d")"
+  line=$(grep -F -- "$start" "$d")
+  assert_grep "$(basename "$d"): $what names the exception of #192" "#192" "$line"
+  case "$what" in "the path of a rest run"*)   # a rest run that could work needs write access, so only this is left of it
+    require "$(basename "$d"): ...and only for a permission that was not read" grep -qE '(could not be read|讀不到你有沒有寫入權)[^#]*#192' <<< "$line" ;;
+  esac
 done <<LINES
 $PLUGIN/README.md|\`idd-close\` adds a Step 1.5 **PR Gate Check**|the path of idd-all
 $PLUGIN/CLAUDE.md|4. Config 缺省|the order of decisions

@@ -249,7 +249,7 @@ If no config is found anywhere on the path:
 ORIGIN=$(git remote get-url origin 2>/dev/null | sed -E 's#(\.git)?$##; s#.*[:/]([^/]+/[^/]+)$#\1#')
 ```
 
-Then run the **fork-aware + third-party detection** (only `idd-issue` does this; other skills just use origin or prompt). Resolution order (first match wins): **E2 fork → E-TP third-party → E1 own**.
+Then run the **fork-aware + third-party detection** (only `idd-issue` and `idd-config init` do this; other skills just use origin or prompt). Resolution order (first match wins): **E2 fork → E-TP third-party → E1 own**.
 
 #### Third-party clone detection (#192)
 
@@ -829,7 +829,7 @@ The steps that search, and take the current name first. This list is closed — 
 
 ## When skills should write back to config
 
-Only `idd-issue` writes back to config, and only in these specific cases:
+`idd-config init` writes the config because the user asked for it. Of the other skills only `idd-issue` writes back to config, and only in these specific cases:
 
 1. **First-run fork detection** chose a target and there was no prior config — write the chosen target to `$PWD/.claude/.idd/local.json` (v2.35.0+; legacy `.claude/issue-driven-dev.local.json` MUST NOT be written for new installs)
 2. **First-run non-fork** auto-resolved origin — write to `$PWD/.claude/.idd/local.json`

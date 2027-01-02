@@ -404,7 +404,7 @@ Next:
 
 | Situation | Behavior |
 |---|---|
-| Issue doesn't exist | abort with `gh issue view #N` exit code passthrough |
+| Issue doesn't exist, or the body cannot be read in Step 3 | abort with exit 1, whatever `gh` exited with; gh's message is above it, nothing is written |
 | Library file missing | abort with explicit path; suggest reinstall plugin |
 | Empty `--status` reason | warning but proceed(reason 是 SHOULD,不是 SHALL)|
 | `--status` row index out-of-range | abort with valid indices listed |
@@ -413,7 +413,7 @@ Next:
 | Step 6.5 的答案對不上列（`clarity-rows.py apply` 結束碼 5：列出之後正文被改過） | 什麼都沒有寫，答案檔還在；重跑 `list` 再對一次（`references/clarity-questions.md`） |
 | Step 6.5 寫回答案時 `gh-egress.sh edit` 以 11 結束 | 什麼都沒有寫，答案檔還在。擋下的是答案裡的 `@login`，正文原本就有的已經帶在 `--mention-attested`；把答案檔裡那個 `@` 拿掉再重跑（`references/clarity-questions.md`） |
 | `gh-egress.sh edit` 結束碼不是 0 | abort，正文未變更。10：整份正文（含別人寫的部分）有家目錄的絕對路徑；11：有未確認的 `@login`；13：`$SCRUB_LEVEL` 沒有解析；15：`$NEW_BODY` 是空的（跨工具呼叫遺失）；低於 10：gh 自己失敗。修掉原因後重跑 |
-| Already-resolved row + same action | idempotent — overwrite reason / no-op,exit 0 |
+| Row already decided + same action | exit 0; the cell gets the time and the reason of this call, and what it held before is gone |
 | Race condition(body 改變)| acceptable — last-write-wins（edit 是整份覆寫）|
 
 ## Behavior contracts

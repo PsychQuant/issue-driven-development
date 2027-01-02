@@ -61,7 +61,7 @@ When tuple is `(direct-commit, unattended)` resolved from `--in-chain`, `idd-all
 
 #### Scenario: backward-compatible default (no flag, no config)
 
-- **GIVEN** no `pr_policy` config exists, the repo is not a fork, and the user may write to it
+- **GIVEN** no `pr_policy` config exists, and GitHub says that the repo is not a fork and that the user may write to it
 - **AND** user invokes `idd-all #42` with no `--pr` / `--no-pr` flag (the typical `/loop` automation shape)
 - **WHEN** Phase 0.5 mode resolution runs
 - **THEN** `idd-all` resolves `(path, interaction) = (PR, unattended)` and prints `→ Path: PR (unattended) — pr_policy absent (v2.40.0 default)` before Phase 1
@@ -69,7 +69,7 @@ When tuple is `(direct-commit, unattended)` resolved from `--in-chain`, `idd-all
 
 #### Scenario: someone else's clone and no pr_policy
 
-- **GIVEN** no `pr_policy` config exists, the repo is not a fork, and the user can only read it
+- **GIVEN** no `pr_policy` config exists, the login of the user is known, and GitHub says that the repo is not a fork and that the user can only read it
 - **WHEN** user invokes `idd-all #42` with no `--pr` / `--no-pr` flag
 - **THEN** `idd-all` resolves `(path, interaction) = (direct-commit, attended)` and prints `→ Path: direct-commit (attended) — third-party clone, no push access (#192)` before Phase 1
 

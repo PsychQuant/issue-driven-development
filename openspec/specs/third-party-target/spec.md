@@ -445,7 +445,7 @@ Three limits are known, outside a Claude Code cloud session:
 
 - No fork is taken for one. `gh repo view --json parent` prints the `id`, the `name` and the `owner` of the parent and no `nameWithOwner`, so the login and the permission decide for a fork too.
 - `idd-issue` writes down 2 and 3 only for a repository that GitHub says is no fork. For a fork, and when `gh repo view` fails, none of its three conditions holds, and which question comes is up to the model.
-- An HTTP error is taken for a login. When `gh api user` prints nothing, because GitHub cannot be reached, the login is not known and the repository counts as the user's own. When GitHub answers with an HTTP error, `gh` prints that answer where the login is read: it is not the owner, so the permission alone decides, also in the user's own repository.
+- An HTTP error is taken for a login. When `gh api user` prints nothing, because GitHub cannot be reached, the login is not known, so no repository counts as someone else's. When GitHub answers with an HTTP error, `gh` prints that answer where the login is read: it is not the owner, so the permission alone decides, also in the user's own repository.
 
 In someone else's clone both skills SHALL ask, with the same three choices: that repository, with the warning that everybody can see the issue there; a repository of the user's own for tracking, which the user names and which neither skill makes; or no issues on GitHub, and then there is no target and the user is told that the skills which need GitHub cannot be used there. In the user's own repository `origin` SHALL be taken without a question.
 
@@ -453,7 +453,7 @@ The question itself is asked by the model, and no test runs it. What the two ski
 
 #### Scenario: The kind of clone decides which question comes
 
-- **WHEN** `idd-issue` runs without a configuration, or `idd-config init` runs, in a clone of a repository that the user can only read
+- **WHEN** Step 0.5.E of `idd-issue` or `idd-config init` runs in a clone of a repository that GitHub says is no fork and that the user can only read, and the login of the user is known
 - **THEN** the three choices for someone else's clone are asked, and not the three choices for a fork
 
 ##### Example: whose clone it is
@@ -467,16 +467,16 @@ The login is `me`. "No case" says that none of the conditions that `idd-issue` w
 | `them/up` | `READ` or `TRIAGE` | someone else's | someone else's |
 | `org/up`, a fork of `them/up` | `READ` | someone else's | no case |
 | `org/up`, a fork of `them/up` | `ADMIN` | the user's own | no case |
+| `org/up`, a fork, and the answer names `them/up` as `scripts/lib/gh-rest.sh` does | `READ` or `ADMIN` | a fork | a fork |
 
 - **GIVEN** the clone of the row, and the answers that `gh` gives there
 - **WHEN** the detection of the skill and the conditions of its cases run, in bash and in `zsh -f`
 - **THEN** the case is the one of the row, and nothing is on stderr
-- **AND** with a parent that is named, the conditions of both skills take the fork first, also in someone else's repository
 
 #### Scenario: A permission that cannot be read
 
-- **WHEN** GitHub does not say what the user may do in a repository of another owner
-- **THEN** it is treated as someone else's, and the user is told why
+- **WHEN** outside a Claude Code cloud session the login of the user is known, and GitHub does not say what the user may do in a repository of another owner
+- **THEN** the user is told so, and the repository counts as someone else's, for `idd-issue` only when GitHub says that it is no fork
 
 ##### Example: the permission is missing
 
@@ -504,9 +504,9 @@ The login is `me`. "No case" says that none of the conditions that `idd-issue` w
 ---
 ### Requirement: The configuration of someone else's clone stays out of that repository
 
-When the user picked a target in someone else's clone, the configuration SHALL go to `.claude/.idd/local.json` in the folder the skill runs in, and SHALL hold `"pr_policy": "never"`, because nothing shows that a branch could be pushed there. The folder `.claude/.idd/` and the older names `.claude/issue-driven-dev.local.json` and `.claude/issue-driven-dev.local.md` SHALL be written to the exclude file that `git rev-parse --git-path info/exclude` names, through `scripts/git-ignore-block.sh`; `idd-issue` and `idd-config` SHALL use the same marker, so that the file holds one block. No tracked file SHALL be changed, and so not `.gitignore` either: a change there is a change of someone else's repository. There is one exception, a known limit: a configuration file that the repository already tracks is changed, because the exclude file does not count for a tracked file.
+When the user picked a target in someone else's clone, the configuration SHALL go to `.claude/.idd/local.json` in the folder the skill runs in, and SHALL hold `"pr_policy": "never"`, because nothing shows that a branch could be pushed there. The folder `.claude/.idd/` and the older names `.claude/issue-driven-dev.local.json` and `.claude/issue-driven-dev.local.md` SHALL be written to the exclude file that `git rev-parse --git-path info/exclude` names, through `scripts/git-ignore-block.sh`; `idd-issue` and `idd-config` SHALL use the same marker, so that the file holds one block. No tracked file SHALL be changed, and so not `.gitignore` either: a change there is a change of someone else's repository. An exception is a configuration file that the repository already tracks, a known limit: it is changed, because the exclude file does not count for a tracked file.
 
-This keeps the configuration out of sight at the top of the clone only, a known limit: the three patterns have a slash in the middle, so git reads them from the top of the work tree. A configuration that is written in a folder below the top is not ignored, and `git status` lists it.
+This keeps the configuration out of sight at the top of the clone only, a known limit: the three patterns have a slash in the middle, so git reads them from the top of the work tree. They do not ignore a configuration that is written in a folder below the top, and `git status -uall` lists it unless another rule ignores it.
 
 `idd-issue` SHALL do this only when `scripts/target-place.py remember` says `write` (requirement "A target is stored only in a clone or a fork of it").
 
@@ -514,17 +514,17 @@ This keeps the configuration out of sight at the top of the clone only, a known 
 
 #### Scenario: The configuration of someone else's clone
 
-- **WHEN** the user picks a target at the top of a clone of a repository that the user can only read and that tracks no configuration
-- **THEN** the next run finds the configuration, and git sees no new or changed file
+- **WHEN** the user picks a target in someone else's clone that tracks no configuration and ignores none by a rule of its own
+- **THEN** the next run there finds the configuration; git sees no new or changed file when the skill ran at the top of the clone, and the configuration when it ran below the top
 
 ##### Example: git does not see the configuration
 
-| Where the skill runs | What `git status` lists afterwards |
+| Where the skill runs | What `git status -uall` lists afterwards |
 | --- | --- |
 | the top of the clone | nothing |
 | the folder `pkg/a` of it | `pkg/a/.claude/.idd/local.json` |
 
 - **GIVEN** a clone with a tracked `.gitignore`, and the target `me/track`
 - **WHEN** the configuration of `idd-config` and the exclude call of `idd-config` or of `idd-issue` run there, in bash and in `zsh -f`
-- **THEN** `git status` lists what the row says
+- **THEN** `git status -uall` lists what the row says
 - **AND** at the top `.claude/.idd/local.json` holds `me/track` and `"pr_policy": "never"`, git ignores it and the two older names, and the exclude file holds the block once
