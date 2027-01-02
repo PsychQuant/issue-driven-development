@@ -1377,7 +1377,7 @@ fi
 
 ```bash
 # $SCRUB_LEVEL 是 Step 0.6 解析出來的值。變數不跨 Bash 呼叫：這裡是空的時候 script 當成 enforce（不上傳）。
-# $EMAIL_ATTESTED 是使用者確認過可以貼出的 email 地址（建 issue 時帶過 --email-attested 的那一份），沒有就不帶。
+# $EMAIL_ATTESTED 是使用者確認過可以貼出的 email 地址與家目錄路徑（建 issue 時帶過 --email-attested 的那一份），沒有就不帶。
 # PUBLIC_POLICY=upload 只在使用者明說要上傳到這個 repo 時設（公開，或 --check 答 mode-unknown），CREATE_RELEASE=yes 只在使用者同意建立 release 時設。
 CWD='<CWD>'   # --cwd 給的路徑，沒有帶就是 session 所在的資料夾：設定 attachments_mode 從這裡讀，只存本機的檔案放這裡（#420）
 python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" dir="$CWD" || exit 1
@@ -1397,9 +1397,11 @@ IDD_CALLER=idd-issue python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/attach-upload.py"
 | 沒有 `--file` | 不呼叫 gh | （無） | 無 |
 | 下面兩列都不成立 | release 不存在就建立；每個檔以 ASCII 檔名上傳，撞名就換名、不覆蓋（#286） | `uploaded<TAB>檔名<TAB>URL` | 用 `gh-egress.sh edit` 把每個 URL 寫進 issue body：圖片（`.png`/`.jpg`/`.gif`）寫 `![desc](url)`，其他寫 `[desc](url)`。正文有先前留下的「未上傳」清單時，同一次刪掉那兩個 `idd:attachments-not-uploaded` 標記與中間那一段 |
 | 設定 `attachments_mode` 是 `local`，或 `--no-upload yes`（#420） | 不建立 release、不上傳；檔案複製到 `.claude/.idd/attachments/issue-N/`（git 忽略，只追蹤 `_manifest.json`），經 `gh-egress.sh` 在 issue body 加 `### Local attachments（僅存本機的附件）` 表格（檔名、相對路徑、SHA-256） | `local<TAB>檔名<TAB>路徑<TAB>bytes<TAB>SHA-256` | Step 5 的報告寫明哪些附件只存在這台機器、別人讀不到、git 不會備份，請使用者把 `.gitignore`（有改動時）與 manifest commit；stderr 有 `⚠`（雲端 session）就轉告要另外存檔 |
-| 沒有寫入權（`enforce`、空的、不認得的值）；不上傳而執行目錄不屬於 issue 所在的 repo（#420）；不知道 issue 所在 repo 的 `attachments_mode`（執行目錄不是它的 clone，設定也沒有提到它，#420）或公開 repo，而使用者沒有說要上傳；或 owner 不是執行者的帳號、沒有 release 而使用者沒有同意建立 | 不建立 release、不上傳；經 `gh-egress.sh` 在 issue body 加一段「未上傳」清單（檔名、大小、SHA-256，不含本機路徑）；stderr 一行說明原因與檔案在本機的位置 | `not-uploaded<TAB>檔名<TAB>bytes<TAB>SHA-256` | Step 5 的報告寫明哪些附件沒有上傳、原因，以及 stderr 列的本機位置 |
+| 沒有寫入權（`enforce`、空的、不認得的值）；在雲端 session（#958，不論旗標怎麼帶）；不上傳而執行目錄不屬於 issue 所在的 repo（#420）；不知道 issue 所在 repo 的 `attachments_mode`（執行目錄不是它的 clone，設定也沒有提到它，#420）或公開 repo，而使用者沒有說要上傳；或 owner 不是執行者的帳號、沒有 release 而使用者沒有同意建立 | 不建立 release、不上傳；經 `gh-egress.sh` 在 issue body 加一段「未上傳」清單（檔名、大小、SHA-256，不含本機路徑）；stderr 一行說明原因與檔案在本機的位置 | `not-uploaded<TAB>檔名<TAB>bytes<TAB>SHA-256` | Step 5 的報告寫明哪些附件沒有上傳、原因，以及 stderr 列的本機位置 |
 
-exit 0 是上面四種之一；exit 1 是上傳或複製失敗，或「未上傳」清單寫不進 issue body（這時 issue 上沒有任何附件的紀錄，照實回報）；exit 2 是呼叫方式錯了、設定讀不出來、`attachments_mode` 不是 `release` 或 `local`、或這個設定寫在沒有人讀的地方（鍵拼錯、寫在順位較低的設定檔），什麼都沒做：把 stderr 轉給使用者，不要拿掉旗標重跑。
+exit 0 是上面四種之一；exit 1 是上傳或複製失敗，或「未上傳」清單寫不進 issue body（這時 issue 上沒有任何附件的紀錄，照實回報；雲端 session 照下一段）；exit 2 是呼叫方式錯了、設定讀不出來、`attachments_mode` 不是 `release` 或 `local`、或這個設定寫在沒有人讀的地方（鍵拼錯、寫在順位較低的設定檔），什麼都沒做：把 stderr 轉給使用者，不要拿掉旗標重跑。
+
+雲端 session 裡，寫進 issue body 的整份文字可能要先給人看（#778）。這時是 exit 1、沒有寫入，stderr 寫出那份全文留在哪個檔。同時印了 `--shown` 的摘要值、而且有人在場時：把那個檔**完整**給人看，他同意後同一個呼叫加上 `--shown '<印出的值>'` 再跑一次；值照抄，不要自己算。沒有人在場、或沒有印摘要值（`security` hold、credential、檢查跑不起來）時不寫：把那個檔裡的清單（檔名、大小、SHA-256）放進 Step 5 的報告。
 
 #### 命名規則
 

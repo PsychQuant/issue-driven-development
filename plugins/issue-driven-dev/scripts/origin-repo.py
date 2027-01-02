@@ -32,7 +32,6 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "lib"))
-import cloudsession  # noqa: E402
 import gh_rest  # noqa: E402
 import ghread   # noqa: E402
 
@@ -50,12 +49,7 @@ def repo_of(url):
     if ghread.TEST and url.startswith("/"):
         m = re.search(r"([^/]+/[^/]+?)(?:\.git)?/?$", url)
         return ("github.com", m.group(1)) if m else None
-    if cloudsession.is_cloud():   # the git proxy of a cloud session stands for github.com, as in idd_cloud_origin_check (#779)
-        m = re.fullmatch(r"https?://(?:[^/@]*@)?(?:127\.0\.0\.1|localhost)(?::[0-9]+)?/(?:[^?#]*/)?([^/?#]+/[^/?#]+?)(?:\.git)?/?", url, re.I)
-        if m:
-            got = gh_rest.parse_repo_url("https://github.com/" + m.group(1))
-            return got and got[:2]
-    got = gh_rest.parse_repo_url(url)
+    got = gh_rest.parse_origin_url(url)   # in a cloud session its git proxy stands for github.com (#779)
     if not got:
         return None
     host, name, over_ssh = got

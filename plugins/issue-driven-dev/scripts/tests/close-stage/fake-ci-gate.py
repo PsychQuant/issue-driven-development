@@ -29,5 +29,7 @@ if sys.argv[1:2] == ["status"]:   # #659: what the gate would run now — the co
 p = os.path.join(d, f"ci-gate{local}.rc")
 rc = int(open(p).read().strip()) if os.path.exists(p) else (3 if local else 10)
 names = {0: "pass", 1: "fail", 2: "timeout", 3: "not-configured", 4: "error", 10: "remote"}
+if os.path.exists(os.path.join(d, "ci-gate.stderr")):   # what the gate says on stderr (#884)
+    sys.stderr.write(open(os.path.join(d, "ci-gate.stderr")).read())
 print(f"RESULT={names.get(rc, 'unknown')}")
 sys.exit(rc)

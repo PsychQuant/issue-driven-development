@@ -20,9 +20,15 @@ The round's files live in one directory. Every value arrives as an argument: a B
                                      and the content is text (#887); exit 3: git could not say, diff.patch is as it was
   rules --dir D --profile P [--spec-form F] [--cwd C]
                                      rules_<seat>.md: IDD's own review rules, for the prompt of each seat (#798), with what
-                                     `verify_forbidden` in the user's own configuration for C says must not be run (#893)
-  probe --codex-call P [--dir D] [--model M] [--max-time S]
-                                     one short request: can the cross-model seat run? (#629) exit 0 yes ·
+                                     `verify_forbidden` in the user's own configuration for C says must not be run (#893);
+                                     `verify_copy` there is a command that prepares the copy in D the reviewers work in
+  codex-profile [--cwd C]            {"model", "effort", "max_time", "from", "seat"} for the seat, by the profile contract of
+                                     codex-pro for the project at C (#971): the values, the layer each is from, and what the
+                                     Engine line of the report says of them. The values and layers also go to stderr, for a
+                                     person. exit 2, with the reason: they cannot be resolved
+  probe --codex-call P [--dir D] [--model M] [--cwd C] [--max-time S]
+                                     one short request: can the cross-model seat run? (#629) Without M it names the model
+                                     that codex-profile gives for C. exit 0 yes ·
                                      10 its quota is used up · 11 cannot tell (dispatch the seat as usual). The answer is
                                      kept in D: without it `check` leaves no record of a seat missing for its quota (#890)
   codex-prompt --dir D               codex-prompt.md: everything the cross-model seat needs, in one file (#349)
@@ -56,6 +62,7 @@ import re
 import secrets
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -66,6 +73,7 @@ sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "lib"))
 import codexprobe  # noqa: E402
+import codexprofile  # noqa: E402
 import configsource  # noqa: E402
 import folderid  # noqa: E402
 import gh_rest  # noqa: E402
@@ -210,7 +218,7 @@ def cmd_new(a):
         try:
             if old != made and own_round(old) and newest(old) < time.time() - SWEEP_DAYS * 86400:
                 remove_probe(old)
-                shutil.rmtree(old)
+                remove_tree(old)
                 print(f"verify-round: removed a round left {SWEEP_DAYS} days ago or longer: {name}", file=sys.stderr)
         except OSError:
             continue   # another session may be removing it
@@ -285,6 +293,18 @@ def remove_probe(d):
     return True
 
 
+def remove_tree(path):
+    """Remove a folder, also when a command left folders in it without write permission (Go's module cache does, #893)."""
+    with contextlib.suppress(OSError):
+        os.chmod(path, 0o700)
+    for root, folders, _ in os.walk(path):   # a folder is made readable before the walk goes into it; links are not followed
+        for full in (os.path.join(root, name) for name in folders):
+            if not os.path.islink(full):
+                with contextlib.suppress(OSError):
+                    os.chmod(full, 0o700)
+    shutil.rmtree(path)
+
+
 def cmd_remove(a):
     if not os.path.lexists(a.dir):
         print("verify-round: the directory is already gone")
@@ -292,7 +312,10 @@ def cmd_remove(a):
     if not own_round(a.dir):
         raise Fail(1, "not a directory that `new` made; nothing was removed")
     probe_gone = remove_probe(a.dir)
-    shutil.rmtree(a.dir)
+    try:
+        remove_tree(a.dir)
+    except OSError as exc:
+        raise Fail(2, f"the round's directory could not be removed ({exc.strerror}): {a.dir}")
     if not probe_gone:   # the round is gone; the folder its link led to is named above
         raise Fail(2, "removed the round's directory; its probe folder is left (named above)")
     print("verify-round: removed the round's directory and its probe folder")
@@ -306,6 +329,9 @@ def round_dir(path):
 
 
 # ── the engine ─────────────────────────────────────────────────────────────
+
+NO_HOOKS = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false")
+
 
 def git(cwd, *args, text=True):
     return subprocess.run(["git", "-C", cwd, *args], capture_output=True, text=text, stdin=subprocess.DEVNULL, env=git_env())
@@ -536,6 +562,8 @@ def cmd_history(a):
 
 
 FORBIDDEN_MAX, ENTRIES_MAX = 200, 50
+FIELDS = ("verify_forbidden", "verify_copy")   # what this program reads from the configuration (#893)
+COPY_COMMAND_MAX, COPY_SECONDS = 2000, int(os.environ.get("IDD_VERIFY_COPY_SECONDS", "480"))   # the tests shorten the wait
 NAMES = (configsource.CONFIG_REL, ".claude/issue-driven-dev.local.json", ".claude/issue-driven-dev.local.md")   # find-idd-config.sh
 
 
@@ -617,44 +645,163 @@ def nearest(start):
         folder = os.path.dirname(folder)
 
 
-def forbidden(cwd):
-    """(the entries of `verify_forbidden`, what to print about them) for the checkout `cwd` (#893). Only the user's own
-    untracked file counts: the commit under review can hold a tracked one, and its author would write into the rules of the
-    reviewers. A linked worktree has the configuration of its main working tree, as for the CI gate. A folder whose file does
-    not count stops the round when a configuration file in it names the field; without the field it is passed over, so that it
-    hides no list above it, in this repository or around it. A list that cannot be read, or that is not what
-    references/config-protocol.md says, stops the round too."""
+def users_config(cwd):
+    """(what the user's configuration for the checkout `cwd` says, its path), or ({}, None) when there is none that counts
+    (#893). Only the user's own untracked file counts: the commit under review can hold a tracked one, and its author would
+    write into the rules of the reviewers, or name a command to run. A linked worktree has the configuration of its main working
+    tree, as for the CI gate. A folder whose file does not count stops the round when a configuration file in it names one of
+    FIELDS; without them it is passed over, so that it hides no list above it, in this repository or around it. A file that
+    cannot be read stops the round too."""
     try:
         main = mainworktree.find(cwd, mainworktree._git)
     except mainworktree.NoMain:
         main = top_of(cwd)
     near = start = os.path.realpath(cwd if main == top_of(cwd) else main)
-    none = [], "verify_forbidden: no configuration that counts was found, so the rules name no command of this repository"
     while True:
         found = config_above(start)
         path = found or nearest(start)
         root = path[:path.rindex("/.claude/")] or "/" if path else ""
         # what the helper finds from the reviewed folder is judged by it, the rest here
         if not path or not (found and start == near or same_repository(near, root) or submodule_of(near, root)):
-            return none
+            return {}, None
         config = load(path) if path.endswith(".json") else read(path, "the configuration")
         why = not_the_users(root, path)
         if not why:
-            break
+            return config, path
         for f in (os.path.join(root, n) for n in NAMES):
-            if os.path.lexists(f) and "verify_forbidden" in (config if f == path else read(f, "the configuration")):
-                raise Fail(2, f"{f} holds verify_forbidden and does not count: {not_the_users(root, f)}. Only the user's own "
-                              "untracked file does; no rules were written")
-        print(f"verify-round: {path} is not read for verify_forbidden: {why}", file=sys.stderr)
+            if os.path.lexists(f):
+                text = config if f == path else read(f, "the configuration")
+                held = [name for name in FIELDS if name in text]
+                if held:
+                    raise Fail(2, f"{f} holds {held[0]} and does not count: {not_the_users(root, f)}. Only the user's own "
+                                  "untracked file does; no rules were written")
+        print(f"verify-round: {path} is not read for {' or '.join(FIELDS)}: {why}", file=sys.stderr)
         if root == "/":
-            return none
+            return {}, None
         near, start = root, os.path.dirname(root)
+
+
+def forbidden(config, path):
+    """(the entries of `verify_forbidden`, what to print about them). A list that is not what references/config-protocol.md says
+    stops the round."""
+    if path is None:
+        return [], "verify_forbidden: no configuration that counts was found, so the rules name no command of this repository"
     entries = config.get("verify_forbidden", [])
     if not isinstance(entries, list) or len(entries) > ENTRIES_MAX or not all(map(readable, entries)):
         raise Fail(2, f"verify_forbidden in {path} is not a list of at most {ENTRIES_MAX} texts, each of one line and at most "
                       f"{FORBIDDEN_MAX} characters; no rules were written")
     return [e.strip() for e in entries], (f"entries of verify_forbidden in them: {len(entries)}, from {path}" if entries
                                           else f"verify_forbidden is not set in {path}")
+
+
+def drop_rules(d):
+    """Remove what an earlier `rules` wrote, before anything can stop this one: `lens-prompt` would go by it."""
+    try:
+        for name in [f"rules_{seat}.md" for seat in reviewrules.SEATS] + ["copy.json", "copy"]:
+            old = os.path.join(d, name)
+            if os.path.isdir(old) and not os.path.islink(old):
+                remove_tree(old)
+            elif os.path.lexists(old):
+                os.unlink(old)
+    except OSError as exc:
+        raise Fail(2, f"what an earlier call left could not be removed ({exc.strerror}): {old}; no rules were written")
+
+
+def link_out(place, head):
+    """A symbolic link of the commit `head`, checked out at `place`, that leads out of it or into its .git, or None. The command
+    would delete or write there, and the author of the commit chose the link."""
+    top = os.path.realpath(place)
+    for entry in git(place, "ls-tree", "-r", "-z", "--full-tree", head, text=False).stdout.split(b"\0"):
+        if entry.startswith(b"120000 "):
+            name = os.fsdecode(entry.split(b"\t", 1)[1])
+            inside = os.path.relpath(os.path.realpath(os.path.join(top, name)), top).split(os.sep)
+            if inside[0] in ("..", ".git"):
+                return name
+    return None
+
+
+def review_copy(d, cwd, config, path, profile):
+    """(the folder, the head) of the copy the reviewers work in, made by the command in `verify_copy`, or None when the field is
+    not set (#893). A clone in the round's directory, checked out at the head under review; the command runs in it, and what it
+    leaves is committed on top of the head, so that a clone of the copy or a `git checkout -- .` does not bring back what it took
+    out. Whatever goes wrong stops the round: a reviewer without the copy could run what the person wanted out of reach."""
+    place, record = os.path.join(os.path.abspath(d), "copy"), os.path.join(d, "copy.json")
+    command = config.get("verify_copy")
+    if command is None:
+        return None
+    if not isinstance(command, str) or not command.strip() or len(command) > COPY_COMMAND_MAX or "\0" in command:
+        raise Fail(2, f"verify_copy in {path} is not a command of at most {COPY_COMMAND_MAX} characters; no rules were written")
+    no = f"verify_copy in {path}: %s, so there is no copy for the reviewers; no rules were written"
+    try:
+        history = json.loads(read(os.path.join(d, "history.json"), "the commits under review"))
+        base, head = history["base"], history["head"]
+        if not all(re.fullmatch(r"[0-9a-f]{40}", sha) for sha in (base, head)):
+            raise ValueError
+    except (Fail, ValueError, KeyError, TypeError):
+        if profile != "code" and not os.path.exists(os.path.join(d, "history.json")):
+            print(f"verify-round: verify_copy in {path} is not used: this review has no commits to make a copy of", file=sys.stderr)
+            return None
+        raise Fail(2, no % "the commits under review are not known (run `history` first)")
+    if base == head:
+        raise Fail(2, no % "the change under review is not committed, and a copy holds only commits")
+    log = os.path.join(d, "copy.log")
+    source = top_of(cwd) or cwd
+    # no hook: with a relative core.hooksPath of the user, git would run one the commit under review brings
+    steps = [(cwd, *NO_HOOKS, "clone", "--quiet", "--shared", "--no-checkout", "--", source, place),
+             (place, "config", "core.hooksPath", "/dev/null"), (place, "config", "core.fsmonitor", "false"),
+             # a shallow source shares no objects, and its clone has only what a ref reaches
+             (place, *NO_HOOKS, "fetch", "--quiet", "--no-tags", "--update-shallow", source, base, head),
+             (place, *NO_HOOKS, "checkout", "--quiet", "--no-overwrite-ignore", "--detach", head),
+             (place, "remote", "remove", "origin")]   # the folder of the user: nothing is pushed there
+    for step in steps:
+        if "fetch" in step and all(git(place, "cat-file", "-e", f"{sha}^{{commit}}").returncode == 0 for sha in (base, head)):
+            continue
+        ran = git(*step)
+        if ran.returncode != 0:
+            why = (ran.stderr.strip().splitlines() or [f"git ended with {ran.returncode}"])[-1][:300]
+            raise Fail(2, no % f"the clone could not be made at the head under review ({why})")
+    link = link_out(place, head)
+    if link is not None:
+        raise Fail(2, no % f"the head under review has a symbolic link that leads out of the copy ({link!r}), and the command "
+                           "could delete or write there")
+    try:
+        with open(log, "wb") as out:
+            done = subprocess.Popen(["bash", "-c", command], cwd=place, stdin=subprocess.DEVNULL, stdout=out, stderr=out,
+                                    env=git_env(), start_new_session=True)
+            done.wait(timeout=COPY_SECONDS)
+    except subprocess.TimeoutExpired:
+        with contextlib.suppress(OSError):   # with what it started, which could still change the copy
+            os.killpg(done.pid, signal.SIGKILL)
+        raise Fail(2, no % f"the command did not end within {COPY_SECONDS} seconds (its output: {log})")
+    except OSError as exc:
+        raise Fail(2, no % f"the command could not be started ({exc.strerror})")
+    if done.returncode != 0:
+        raise Fail(2, no % f"the command ended with {done.returncode} (its output: {log})")
+    if os.path.islink(place) or git(place, "cat-file", "-e", f"{head}^{{commit}}").returncode != 0 \
+            or os.path.realpath(top_of(place) or "") != os.path.realpath(place):
+        raise Fail(2, no % "what the command left is not a repository that holds the head under review")
+    if git(place, *NO_HOOKS, "add", "-A").returncode != 0 or git(
+            place, *NO_HOOKS, "-c", "user.name=verify-round", "-c", "user.email=verify-round@localhost", "-c", "commit.gpgSign=false",
+            "commit", "--quiet", "--no-verify", "--allow-empty", "-m", "prepared by verify_copy").returncode != 0:
+        raise Fail(2, no % "what the command left could not be committed there")
+    write(record, json.dumps({"copy": place, "head": head}) + "\n")
+    return place, head
+
+
+def copy_of(d, head):
+    """The copy `rules` recorded in the round's directory, or None. One of another head, or one that is gone, stops the prompt."""
+    path = os.path.join(d, "copy.json")
+    if not os.path.exists(path):
+        return None
+    try:
+        record = json.loads(read(path, "the record of the copy"))
+        copy, of = record["copy"], record["head"]
+    except (ValueError, KeyError, TypeError):
+        raise Fail(2, "the record of the copy (copy.json) cannot be read: run `rules` again. No prompt was written")
+    if of != head or not os.path.isdir(copy):
+        raise Fail(2, f"the copy of the reviewers {'is gone' if of == head else f'is of the commit {of}, not of {head}'}: run "
+                      "`rules` again. No prompt was written")
+    return copy
 
 
 def readable(entry):
@@ -674,23 +821,40 @@ def cmd_rules(a):
         raise Fail(64, f"--profile code needs --spec-form, one of {', '.join(reviewrules.SPEC_FORMS)}")
     settled = os.path.join(os.path.abspath(d), "settled.md")
     texts, token = {}, f"FORBIDDEN_{secrets.token_hex(12)}"
-    never, said = forbidden(a.cwd or os.getcwd())
+    cwd = a.cwd or os.getcwd()
+    drop_rules(d)
+    config, path = users_config(cwd)
+    never, said = forbidden(config, path)
+    copy = review_copy(d, cwd, config, path, a.profile)
     for seat in reviewrules.SEATS:
         where = "" if not os.path.exists(settled) else SETTLED_SECTION if seat == "codex" else settled_place(d)
         try:
-            texts[seat] = reviewrules.rules(seat, a.profile, a.spec_form, where, never, token)
+            texts[seat] = reviewrules.rules(seat, a.profile, a.spec_form, where, never, token, copy)
         except reviewrules.NoContract as why:
             raise Fail(2, f"{why}, so the declared exemption cannot be reviewed; no rules were written")
     for seat, text in texts.items():
         write(os.path.join(d, f"rules_{seat}.md"), text)
-    print(f"rules_<seat>.md written for {', '.join(reviewrules.SEATS)}; {said}")
+    print(f"rules_<seat>.md written for {', '.join(reviewrules.SEATS)}; {said}"
+          + (f"; the reviewers work in the copy {copy[0]} (verify_copy)" if copy else ""))
+
+
+def cmd_codex_profile(a):
+    cwd = a.cwd or os.getcwd()
+    try:
+        values, source = codexprofile.resolve(cwd)
+    except codexprofile.NoProfile as exc:
+        raise Fail(2, f"codex-pro governance unavailable: {exc}"
+                   + (f"\n  Install (one step): {codexprofile.INSTALL}" if exc.install else ""))
+    print("codex-profile: " + ", ".join(f"{f} {values[f]} ({source[f]})" for f in values), file=sys.stderr)
+    print(json.dumps({**values, "from": source, "seat": codexprofile.seat_line(cwd, values, source)}))
 
 
 def cmd_probe(a):
     if a.max_time < 1:
         raise Fail(64, "--max-time takes seconds")
     d = round_dir(a.dir) if a.dir is not None else None
-    code, line = codexprobe.probe(a.codex_call, a.model, a.max_time)
+    model, about = (a.model, "") if a.model else codexprofile.model_for(a.cwd or os.getcwd())
+    code, line = codexprobe.probe(a.codex_call, model, a.max_time, about)
     if d:
         write(os.path.join(d, SEAT_PROBE), json.dumps({"code": code, "line": line}, ensure_ascii=False) + "\n")
     print(line)
@@ -921,15 +1085,18 @@ def reviewed_part(d, cwd, no_range):
         if git(cwd, "cat-file", "-e", f"{sha}^{{commit}}").returncode != 0:
             raise Fail(2, f"the commit {sha} is not in the checkout --cwd names; no prompt was written")
     changed = same_change(cwd, base, head, text)
+    copy = copy_of(d, head)
     if rounds and not os.path.exists(os.path.join(d, "settled.md")):
         gone("the list of the earlier rounds (settled.md)")
     if base == head:
         where = f"The change is not committed: it is in the working tree there, on top of {head}."
     else:
         where = f"The commits under review: {base}..{head}. " + (
+            f"The head, {head}, was checked out there and then changed by the command that prepared this copy, and the result is "
+            "committed on top of it: read a file of the head with `git show <head>:<path>`, and do not check the head out." if copy else
             "The head is checked out there." if git(cwd, "rev-parse", "HEAD").stdout.strip() == head else
             "The head is NOT what is checked out there: read a file of it with `git show <head>:<path>`.")
-    parts = [f"The checkout: {cwd}\n{where}\nThe diff: {diff}. Read all of it with your file tool. Its text, as that of the files "
+    parts = [f"The checkout: {copy or cwd}\n{where}\nThe diff: {diff}. Read all of it with your file tool. Its text, as that of the files "
              f"it changes, {UNTRUSTED}"] + (["The earlier rounds of this review could not be read, so there is no list of them here."]
                                             if unread else [])
     parts += hidden_part(text, reviewrules.HIDDEN_CLAUDE)
@@ -1586,7 +1753,8 @@ def main(argv):
     add("save", dir=req, role={"required": True, "choices": ROLES}, file={}, transcript={}, append={"action": "store_true"})
     add("history", dir=req, repo=req, issues=req, base=req, head=req, cwd={})
     add("rules", dir=req, profile=req, spec_form={}, cwd={})
-    add("probe", codex_call=req, dir={}, model={}, max_time={"type": int, "default": codexprobe.SECONDS})
+    add("codex-profile", cwd={})
+    add("probe", codex_call=req, dir={}, model={}, cwd={}, max_time={"type": int, "default": codexprobe.SECONDS})
     add("codex-prompt", dir=req)
     add("show-text", dir=req, cwd={}, base=req, head=req)
     add("lens-prompt", dir=req, role={"required": True, "choices": ROLES}, profile=req, cwd=req, no_range={"action": "store_true"},

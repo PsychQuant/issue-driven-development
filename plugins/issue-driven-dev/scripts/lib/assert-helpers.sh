@@ -82,8 +82,18 @@ _ah_grep() { # F|E needle [file] — haystack on stdin when no file → prints f
     *) echo error ;;
   esac
 }
+# A needle is one line (#487). grep takes a pattern that holds a newline as several patterns,
+# and one that matches is enough: assert_grep passed on a text of which only the first line was
+# there. So every helper fails on such a needle. Compare a text of several lines as a whole:
+#   assert_true "name" '[[ "$HAYSTACK" == *"$TEXT"* ]]'
+_ah_one_line() { # name needle → 1, and a failure is counted, when the needle holds a newline
+  case "$2" in
+    *$'\n'*) fail "$1" "the needle holds a newline, and grep would look for any one of its lines: [$2]"; return 1 ;;
+  esac
+}
 _ah_find() { # name kind(F|E) needle haystack want(found|absent) failure-text
-  local got; got=$(_ah_grep "$2" "$3" <<<"$4")
+  local got; _ah_one_line "$1" "$3" || return 0
+  got=$(_ah_grep "$2" "$3" <<<"$4")
   if [ "$got" = "$5" ]; then pass "$1"
   elif [ "$got" = error ]; then fail "$1" "the search could not run (grep or the here-string failed): [$3]"
   else fail "$1" "$6: [$3]"; fi
@@ -114,6 +124,7 @@ refute_grep_re() { # name ere_pattern haystack
 # an unreadable capture is a broken test, never a silent pass.
 assert_output_grep() { # name needle file
   if [ ! -r "$3" ]; then fail "$1" "output file missing/unreadable: $3"; return; fi
+  _ah_one_line "$1" "$2" || return 0
   case "$(_ah_grep F "$2" "$3")" in
     found) pass "$1" ;;
     absent) fail "$1" "needle not found in $3: [$2]" ;;
@@ -122,6 +133,7 @@ assert_output_grep() { # name needle file
 }
 refute_output_grep() { # name needle file
   if [ ! -r "$3" ]; then fail "$1" "output file missing/unreadable: $3"; return; fi
+  _ah_one_line "$1" "$2" || return 0
   case "$(_ah_grep F "$2" "$3")" in
     absent) pass "$1" ;;
     found) fail "$1" "needle unexpectedly found in $3: [$2]" ;;
