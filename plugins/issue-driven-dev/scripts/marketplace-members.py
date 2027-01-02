@@ -40,7 +40,7 @@ the answer is the one without --issue (the list is closed):
     1. N is a number;
     2. the marketplace.json that lists the candidates is DIR's own (DIR/.claude-plugin/marketplace.json), and the
        directory of every candidate in DIR is known: a path entry, or a `git-subdir` of this repository whose `path`
-       is a directory in it;
+       is a directory in it with files that git tracks;
     3. DIR is the top of a git working tree;
     4. the issue's change was found: a merged pull request that declares the issue and whose file list was read
        whole (only with --github-repo R, below), or `git log -E --grep` with the bounded pattern of
@@ -263,11 +263,14 @@ class Scan:
 
     def subdir(self, path):
         """(directory, the path as written) of a `git-subdir` of this repository, which its `path` names from the
-        repository root; (None, None) when that is no directory in the repository as it is checked out (#998)."""
+        repository root; (None, None) when that is no directory in the repository as it is checked out (#998), or
+        git tracks nothing in it: then it is left from a plugin that was renamed, or it is build output."""
         if not isinstance(path, str) or not path or os.path.isabs(path) or _CONTROL.search(path):
             return None, None
         directory = os.path.realpath(os.path.join(self.root, path))
         if not os.path.isdir(directory) or not self.inside_root(directory):
+            return None, None
+        if not git_lines(self.root, ["ls-files", "-z", "--", ":(literal)" + os.path.relpath(directory, self.root)], separator="\0"):
             return None, None
         return directory, os.path.normpath(path)
 

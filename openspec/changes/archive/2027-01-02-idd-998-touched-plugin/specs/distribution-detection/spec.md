@@ -7,7 +7,7 @@
 Narrowing removes a sync offer without asking, so it SHALL happen only when all six of these hold. The list is closed; when any of them does not hold, the candidates SHALL be the ones the command prints without `--issue`, and a case SHALL NOT be narrowed by its likeness to one of these:
 
 1. `N` is a number.
-2. The `marketplace.json` that lists the candidates is the repository's own (`<root>/.claude-plugin/marketplace.json`), and the directory of every candidate in the repository is known: a path entry, or a `git-subdir` of this repository whose `path` is a directory in it, whatever `ref` or `sha` it names.
+2. The `marketplace.json` that lists the candidates is the repository's own (`<root>/.claude-plugin/marketplace.json`), and the directory of every candidate in the repository is known: a path entry, or a `git-subdir` of this repository whose `path` is a directory in it with files that git tracks, whatever `ref` or `sha` it names.
 3. `<root>` is the top of a git working tree.
 4. The issue's change was found: a merged pull request that declares the issue and whose file list was read whole (only with `--github-repo`), or the commit lookup of `idd-close` Step 1.6 (`git log -E --grep` with the bounded pattern of `scripts/lib/issuerefs.py`, #348) finds at least one commit.
 5. What was found changed at least one file.
@@ -75,6 +75,7 @@ The wrapper half of the detection is not changed: a host with a release wrapper 
 | `alpha` as above, `beta` as a path | `plugins/beta/c.md` | `member`, candidate `beta` |
 | `alpha` as above, `other` as `plugins/beta` of another repository | `plugins/beta/c.md` | `untouched`, since `other` is no plugin of this repository |
 | `alpha` as above, `beta` with a path that is missing, absolute, outside the repository or empty | files outside both | `member`, both plugins: nothing is narrowed |
+| `alpha` as above, `beta` with the path of a folder that holds no file of git: the plugin was renamed, or the folder is build output | files outside both | `member`, both plugins: nothing is narrowed |
 
 - **GIVEN** the host above with the entries of the row
 - **WHEN** the scan runs with the issue's number

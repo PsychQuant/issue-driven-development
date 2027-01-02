@@ -435,12 +435,14 @@ manifest "$H" "[{\"name\":\"alpha\",\"source\":$(subdir "$HOST_URL" plugins/alph
 host_case --issue 529
 assert_eq "the same path in another repository is not a plugin of this one: nothing here was touched" "untouched${TAB}" \
   "$(rows verdict)${TAB}$(rows candidate)"
-for path in plugins/gone ../h3 "$H/plugins/alpha" ""; do
+mkdir -p "$W/h3" "$H/plugins/gamma/__pycache__"; : > "$H/plugins/gamma/__pycache__/x.pyc"   # h3 is outside; git tracks nothing in gamma
+for path in plugins/gone ../h3 "$H/plugins/alpha" "" plugins/gamma; do
   manifest "$H" "[{\"name\":\"alpha\",\"source\":$(subdir "$HOST_URL" plugins/alpha)},{\"name\":\"beta\",\"source\":$(subdir "$HOST_URL" "$path")}]"
   host_case --issue 31
   assert_eq "tags, a path that is no directory of this repository ('${path#"$W"}'): nothing is narrowed" "$ALL" \
     "$(rows verdict)${TAB}$(rows candidate)${TAB}$(rows note)"
 done
+rm -rf "$W/h3" "$H/plugins/gamma"
 cp "$W/h2.json" "$H/.claude-plugin/marketplace.json"
 
 # git cannot read the commits: a host directory that is not a repository

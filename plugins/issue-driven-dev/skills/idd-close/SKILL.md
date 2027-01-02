@@ -1758,7 +1758,7 @@ A repository that holds its own `.claude-plugin/marketplace.json` and its plugin
 This turns a question into a silent skip, so it happens only on positive evidence. All six conditions hold, or nothing is narrowed and the candidates are the ones without `--issue`. The list is closed; a case that resembles one of these does not narrow:
 
 1. `$NUMBER` is a number.
-2. The `marketplace.json` that lists the candidates is the repository's own, and every candidate is a path entry. A marketplace above the repository and a `github`, `url` or `git-subdir` entry are not a host.
+2. The `marketplace.json` that lists the candidates is the repository's own, and the directory of every candidate in the repository is known: a path entry, or a `git-subdir` of this repository whose `path` is a directory in it with files that git tracks, whatever `ref` or `sha` it names (#998). A marketplace above the repository and a `github` or `url` entry are not a host.
 3. `$REPO_ROOT` is the top of a git working tree.
 4. The issue's change was found: a merged pull request that declares the issue and whose file list was read whole (#816), or the commit lookup of Step 1.6 (bounded, #348: `git log -E --grep` with the pattern of `scripts/issue-ref.py`) finds at least one commit. Nothing found, or git failing, is not evidence that nothing was touched.
 5. What was found changed at least one file.
