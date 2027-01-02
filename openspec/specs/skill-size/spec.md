@@ -10,7 +10,7 @@ Keeps a `SKILL.md` that was made smaller from growing back: its steps belong in 
 
 The suite `skill-size` SHALL hold each `SKILL.md` that has a row in `scripts/tests/skill-size/limits.tsv` to the number of bytes in that row, and SHALL fail when the file is larger. A change that makes a skill smaller by moving its steps into `scripts/` or its reasons into `references/` SHALL give the skill its row: the size it has then, rounded up to the next multiple of 4096.
 
-The reason in a row SHALL read `<limit in KB> KB since #<issue>: <why>`, with the KB of the limit in the same row. A limit that is raised therefore needs its reason written again, and the suite finds one that was not from the file alone, also in a checkout that holds a single commit.
+The reason in a row SHALL read `<limit in KB> KB since #<issue>: <why>`, with the KB of the limit in the same row. A limit that is raised therefore makes the suite fail until its reason was touched as well, and the suite sees that from the file alone, also in a checkout that holds a single commit. It does not see whether more than the number in the reason was written again: that is for the review.
 
 A skill without a row SHALL NOT be judged; the suite names it. What is moved and what stays is not something the suite can judge: it stops growth, and does not say that the text that is left is the right one.
 
@@ -39,6 +39,7 @@ A skill without a row SHALL NOT be judged; the suite names it. What is moved and
 | --- | --- | --- |
 | 12288 | `8 KB since #7: two steps are scripts now` | fails |
 | 12288 | `12 KB since #9: a new step asks two questions` | passes |
+| 12288 | `12 KB since #7: two steps are scripts now`, only the number was changed | passes: the suite does not see it |
 | 12288 | none, no words after the issue, or no issue | fails |
 | 9000 | any | fails: not a multiple of 4096 |
 
@@ -56,7 +57,7 @@ A skill without a row SHALL NOT be judged; the suite names it. What is moved and
 - **AND** a file of limits or a folder of skills that cannot be read ends with exit 2
 
 <!-- @trace
-source: idd-781-idd-close-smaller
+source: idd-781-fix1
 updated: 2027-01-02
 code:
   - plugins/issue-driven-dev/scripts/tests/skill-size/check.py
