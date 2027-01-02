@@ -1352,7 +1352,7 @@ def held_back(cwd, top, repo, where, p, n, me, default):
         head = line_of(run_cmd([*GIT, "-C", where, "rev-parse", "-q", "--verify", f"refs/remotes/origin/{p['headRefName']}^{{commit}}"])[1])
         if head != p["headRefOid"] or view["head"]["sha"] != head:   # the fetch just now, the list and the one read say one commit
             return "its branch was moved or deleted while it was looked at: someone may be working on it", None
-        why = close_stage().refused_before(where, repo, default, head, n, view["title"], view["body"] or "")
+        why = close_stage().refused_before(where, repo, default, head, n, view["title"], view["body"] or "", cwd)
         if why:
             return why, None
         commits = git(where, ["rev-list", f"refs/remotes/origin/{default}..{head}"], "could not list its commits",
@@ -1413,7 +1413,7 @@ def next_pr(cwd, top, repo, st, lst):
             why, kept = held_back(cwd, top, repo, where, p, n, me, st["default"])
         if not why:
             return p, n, kept
-        one = {"number": p["number"], "reason": one_line(why, REASON_MAX), "updated": p["updatedAt"], "head": p["headRefOid"]}
+        one = {"number": p["number"], "reason": one_line(why), "updated": p["updatedAt"], "head": p["headRefOid"]}
         st["prs"]["left"] = sorted([x for x in st["prs"]["left"] if x["number"] != one["number"]] + [one], key=lambda x: x["number"])
         save_state(cwd, st)
         print(f"→ PR #{one['number']} is left for a person: {one['reason']}", file=sys.stderr)
@@ -1432,7 +1432,7 @@ def pr_lines(st, repo, lst):
     take = [f"PR #{p['number']} (#{n})" for p, n, why in rows if not why]
     return [f"open pull requests not handled yet ({len(rows)}), handled before any other issue is handed out",
             f"  to take over, each unless a check at its turn finds a reason not to ({len(take)}): {', '.join(take) or '-'}"
-            ] + [f"  left for a person: PR #{p['number']} — {one_line(why, REASON_MAX)}" for p, n, why in rows if why]
+            ] + [f"  left for a person: PR #{p['number']} — {one_line(why)}" for p, n, why in rows if why]
 
 
 def write_out(text, what, then):
@@ -1458,6 +1458,13 @@ def one_line(text, limit=None):
     """The text on one line, without control characters; cut to `limit` characters when one is given."""
     text = " ".join("".join(ch if ch.isprintable() else " " for ch in str(text)).split())
     return text if limit is None or len(text) <= limit else text[:limit - 1] + "…"
+
+
+def issue_reason(text):
+    """The reason an issue stopped with, on one line, cut to REASON_MAX. One that names where a workflow publishes
+    (close-stage.py publishes, #983) is kept whole: a person goes to each place, and the result of the close stage,
+    the one file that had them, is deleted before the issue is recorded."""
+    return one_line(text, None if "a workflow publishes on push to " in text else REASON_MAX)
 
 
 def nums(numbers):
@@ -2017,7 +2024,7 @@ def cmd_record(argv):
         x["changed"] = [CHANGED[k] for k in reststate.AT_KEYS if seen and seen[k] != x["at"][k]]
         x["outcome"] = "closed" if state == "CLOSED" else "stopped"
         # a closed issue keeps the reason too: closed while its run reported a stop is not a finished run
-        x["reason"] = one_line(reason, REASON_MAX) or ("" if state == "CLOSED" else "no reason given")
+        x["reason"] = issue_reason(reason) or ("" if state == "CLOSED" else "no reason given")
         x["recorded_at"] = iso(now())
         x["left"] = "left" if x.get("dir") and x.get("made") else "none"   # rest mode removes no directory
         save_state(cwd, st)
@@ -2125,26 +2132,26 @@ def cmd_report(argv):
         for x in pulls:
             out.append(f"  PR #{x['pr']}, for #{x['issue']} — " + (
                 "handed out, no outcome recorded" if x["outcome"] is None else
-                f"stopped: {one_line(x['reason'], REASON_MAX)}" if x["outcome"] == "stopped" else
-                "the issue is closed" + (f"; its run reported: {one_line(x['reason'], REASON_MAX)}" if x["reason"] else "")))
+                f"stopped: {issue_reason(x['reason'])}" if x["outcome"] == "stopped" else
+                "the issue is closed" + (f"; its run reported: {issue_reason(x['reason'])}" if x["reason"] else "")))
             if x["outcome"] == "closed" and x["issue"] in open_now:
                 out.append("    open again")
             out += about(st, x) + rows_of(x["issue"])
         if st["prs"]["done"] or st["prs"]["left"]:
             out.append(f"pull requests left for a person ({len(st['prs']['left'])}):" + ("" if st["prs"]["left"] else " -"))
-            out += [f"  PR #{p['number']} — {one_line(p['reason'], REASON_MAX)}" for p in st["prs"]["left"]]
+            out += [f"  PR #{p['number']} — {one_line(p['reason'])}" for p in st["prs"]["left"]]
         if not st["prs"]["done"]:
             out.append("the run ended before it had looked at every open pull request; no other issue was begun")
     out.append(f"closed ({len(closed)}):" + ("" if closed else " -"))
     for x in closed:   # each entry on a line of its own, the issue named once; the lines below belong to it
-        out.append(f"  #{x['issue']}" + (f" — its run reported: {one_line(x['reason'], REASON_MAX)}" if x["reason"] else ""))
+        out.append(f"  #{x['issue']}" + (f" — its run reported: {issue_reason(x['reason'])}" if x["reason"] else ""))
         if x["issue"] in open_now:   # recorded as closed by this run, and someone reopened it since
             out.append("    open again")
             out += rows_of(x["issue"])
         out += about(st, x)
     out.append(f"stopped ({len(stopped)}):" + ("" if stopped else " -"))
     for x in stopped:
-        out.append(f"  #{x['issue']} — {one_line(x['reason'], REASON_MAX)}")
+        out.append(f"  #{x['issue']} — {issue_reason(x['reason'])}")
         out += about(st, x)
         out += rows_of(x["issue"])
     if any(paths_of(x) for x in st["attempts"]):

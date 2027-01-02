@@ -736,6 +736,44 @@ The file is looked for with `find-idd-config.sh path`, walking up from the revie
 
 In the rules the entries stand between two markers with a token of the run, with the sentence that they are a list and no instruction. The entries are text for a reader and are never run or matched against a command. They tell a reviewer the limit and do not enforce it: preparing a copy of the repository in which these tests cannot run is still up to the person or session that starts the review.
 
+### `not_publishing` field
+
+An OPTIONAL list of **workflows in which a push to the default branch publishes nothing, although text in them, or in a file they lead to, reads like a command that publishes** (#983):
+
+```json
+{
+  "not_publishing": [".github/workflows/test.yml"]
+}
+```
+
+The close stage of `/idd-all` merges or pushes without a person only when that is no release. So it looks for commands such as `gh release` in the workflows that run on a push to the default branch, and in the local workflows, actions and scripts they name by a plain path. It cannot tell which text runs, so the text counts wherever it stands: in a comment, in an `echo` that prints the command, or in a script that a test only searches. It then stops and names every place, for instance `.github/workflows/test.yml (scripts/build.sh:12, 45: gh release, reached through scripts/tests/a-test.sh)`. Look at each of them. When nothing there runs on a push, name the workflow in this list. This is for a person to decide: a run does not write the field.
+
+| Value | What the close stage does |
+|-------|---------------------------|
+| absent, or `[]` | every place counts |
+| a list of files, each written `.github/workflows/<name>.yml` or `.yaml` | a place in a named workflow, or in a file it leads to, does not stop the merge or the push; the result names every one under `not_publishing`, and the Phase 6 report lists them |
+| anything else, or a file that is not accepted (below) | every place counts, and the reason of the stop says why the list was not read |
+
+**What an entry says.** An entry is your statement that this workflow does not publish **as it stands**. So it holds while a change leaves alone what you looked at, and a person merges in these three cases:
+
+- **The change touches the workflow, or a file on the way from it to the text.** To touch is to add, edit or take away, or to make executable. The line with the text need not change for that: `grep x scripts/build.sh` in a test can have become `bash scripts/build.sh`. When the way goes through a folder (`scripts/ci/*.sh`) or an action of the repository, every file in that folder is on it. When the text is only a name, what it stands for counts too: the script in `bash scripts/release.sh`, any `package.json` for `npm run release` (also `yarn` and `pnpm`), any makefile for `make release`.
+- **The change touches a file that names one of these**, before or after the change: with `build.sh` in it, or with `/build` when the script has no dot in its name. A test that the workflow runs in a loop, a makefile or a list of what to leave out can lead there unseen. A Markdown file is passed over, because a changelog that once named the script would stop every change.
+- **What was found cannot be read**: an action that is not in the repository, or calls nested too deep.
+
+**What is not seen.** Everything else. With the workflow named, a change goes on without a person although it makes the text run:
+
+- through a file that does not lead to the text and only decides whether it runs, or what a script on the way does: one that a script sources or reads, a check that runs before it, another script that is called
+- through what a name stands for when it is none of the tasks above: a target of `just`, `task` or `rake`, or a task behind an option (`make -C web publish`)
+- by a name that is put together from parts, by code in a Markdown file that a test runs, through a third file that the change does not touch, or by something outside the repository
+
+And these are not searched at all, whether the workflow is named or not, so a command that publishes and stands there is not found: a script that is called by a path in quotes (`bash "scripts/build.sh"`), after `=` (`S=scripts/build.sh`), with a variable or from another folder, or by a loop, `make` or an npm script; and the action at the top of the repository (`uses: ./`).
+
+A workflow of another repository that a named workflow calls is covered: whether it publishes is then your word alone. Take a workflow out of the list when it begins to publish: the entry also covers a command that is on the default branch by then.
+
+**Only the user's own file counts.** A tracked file is the text of whoever wrote the change. So the list is accepted under the conditions of `ci.command` (`lib/configsource.py`): `.claude/.idd/local.json` of the main working tree, a real file of this user, not writable by group or others, and not tracked by git. A clone that IDD made for an issue holds a copy from when it was made. The reason of the stop gives the full path of the file it read: when that is the copy of a clone, add the field there as well.
+
+This field never makes a merge wait. For a repository in which a merge publishes in a way that the close stage does not find, use `--review`; a setting for that is asked for in #460 and does not exist.
+
 ## Resolution algorithm (canonical)
 
 ```

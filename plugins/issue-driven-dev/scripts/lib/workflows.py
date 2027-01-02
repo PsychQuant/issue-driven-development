@@ -9,9 +9,15 @@ Reading GitHub Actions triggers here is a heuristic, so every unknown answers
 an `on:` this reader cannot follow, quoted keys it does not recognise, inline
 mappings, negated or bracketed branch patterns, a reusable workflow in another
 repository. Standard library only (PyYAML is not guaranteed).
+
+Text counts wherever it stands, also in a comment or in an `echo`: which text
+runs cannot be told for sure. So every place is named, and the user can say of a
+workflow that nothing there runs (`not_publishing`, #983; publishes).
 """
 
+import bisect
 import re
+from typing import NamedTuple
 
 # Text that publishes when found in a workflow, in a local reusable workflow or
 # composite action it calls, or in a local script one of its `run:` steps calls.
@@ -23,12 +29,13 @@ RELEASE_RE = re.compile(
     r"\bpublish\b|\bdeploy\b|\brelease\.(?:sh|py|js|mjs|ts|rb)\b",
     re.IGNORECASE,
 )
+# What defines the task that such a text names, in lower case: {how the text begins: files, in any folder}
+TASK_FILES = {**dict.fromkeys(("npm run", "yarn", "pnpm"), ("package.json",)), "make": ("makefile", "gnumakefile")}
 REMOTE_WORKFLOW_RE = re.compile(r"uses:\s*[\"']?([\w.-]+/[\w.-]+/\.github/workflows/[^\s@\"']+)@")
 LOCAL_USES_RE = re.compile(r"uses:\s*[\"']?\./([^\s@\"']+)")
 LOCAL_SCRIPT_RE = re.compile(r"(?:^|[\s;&|(])(?:bash\s+|sh\s+|python3?\s+|node\s+)?\.?/?((?:scripts|bin|tools|\.github)/[\w./-]+)")
 KEY_RE = re.compile(r"""^(["']?)([A-Za-z_][\w-]*)\1\s*:\s*(.*?)\s*(?:#.*)?$""")
 ITEM_RE = re.compile(r"""^-\s*(["']?)([^"'#]*?)\1\s*(?:#.*)?$""")
-
 
 NOT_ON_MERGE = {"schedule", "workflow_dispatch", "repository_dispatch", "issues", "issue_comment", "discussion",
                 "discussion_comment", "label", "milestone", "watch", "fork", "gollum", "public",
@@ -216,54 +223,125 @@ def runs_on_every_pr(text, default):
     return False
 
 
+class Place(NamedTuple):
+    """Text that publishes, or something that cannot be read and counts as if it did."""
+    lines: list             # the numbers of all lines of the file that have it, in order
+    route: tuple            # the files that lead there, the workflow first; empty for a place in the workflow itself
+    files: set              # what is on the way to it: its own file, every one that leads there, and a script or an action
+                            # that its own file leads to and whose path has the text
+    readable: bool
+
+
 def publishing(files, read, default):
-    """Workflows that publish on a push to `default`, each with why.
+    """{(workflow, file, text): Place} for what publishes on a push to `default`.
 
     files: [(path, text)] of .github/workflows; read(path) returns a file's text
-    at the same commit, or None when it does not exist.
+    at the same commit, the list of the names in a folder, or None when there is
+    neither.
     """
     by_path = dict(files)
-    hits = []
-    for path, text in files:
-        if not runs_on_default_push(text, default):
-            continue
-        why = _walk(text, by_path, read, set(), 0)
-        if why:
-            hits.append(f"{path} ({why})")
-    return hits
+    return {(workflow, file, what): place for workflow, text in files if runs_on_default_push(text, default)
+            for (file, what), place in _places(workflow, by_path, read).items()}
 
 
-def _walk(text, by_path, read, seen, depth):
-    """Why this text publishes, following local workflows, actions and scripts (r6 #2); None when it does not."""
-    if depth > MAX_DEPTH:
-        return "calls nested too deep to read"
-    remote = REMOTE_WORKFLOW_RE.findall(text)
-    if remote:
-        return f"calls {remote[0]}, a workflow in another repository"
-    m = RELEASE_RE.search(text)
-    if m:
-        return m.group(0)
-    for local in LOCAL_USES_RE.findall(text):
-        local = local.rstrip("/")
-        if local in seen:
+def _places(workflow, by_path, read):
+    """{(file, text): Place} of one workflow, following local workflows, actions and scripts (r6 #2), the nearest files first."""
+    named_by = {workflow: []}       # {file: the files that name it}, the first one on the shortest way from the workflow
+    queue, found = [(workflow, by_path[workflow], 0)], {}
+    for path, body, depth in queue:     # it grows on the way
+        if isinstance(body, list):      # a folder: the names in it are searched
+            for name in filter(RELEASE_RE.search, body):
+                found[f"{path}/{name.rstrip('/')}", "its name"] = (set(), path, True)
             continue
-        seen.add(local)
-        body = by_path.get(local)
-        if body is None:
-            body = next((b for b in (read(f"{local}/{n}") for n in ("action.yml", "action.yaml")) if b is not None), None)
-        if body is None:
-            return f"uses ./{local}, which cannot be read"
-        why = _walk(body, by_path, read, seen, depth + 1)
-        if why:
-            return why
-    for script in LOCAL_SCRIPT_RE.findall(text):
-        script = script.rstrip("/")
-        if script in seen:
-            continue
-        seen.add(script)
-        body = read(script)
-        if body is not None:
-            why = _walk(body, by_path, read, seen, depth + 1)
-            if why:
-                return why
-    return None
+        ends = [m.start() for m in re.finditer("\n", body)]
+
+        def place(m, what, readable=True):
+            line = bisect.bisect_left(ends, m.start(1) if m.lastindex else m.start()) + 1
+            found.setdefault((path, " ".join(what.split())), (set(), path, readable))[0].add(line)
+
+        def follow(m, name, text_of):
+            if name == workflow:
+                return      # it runs, whoever names it
+            if name in named_by:
+                named_by[name].append(path)
+            elif text_of is not None and depth == MAX_DEPTH:
+                place(m, "calls nested too deep to read", readable=False)
+            elif text_of is not None:
+                named_by[name] = [path]
+                queue.append((name, text_of, depth + 1))
+
+        for m in REMOTE_WORKFLOW_RE.finditer(body):
+            place(m, f"calls {m.group(1)}, a workflow in another repository")
+        for m in RELEASE_RE.finditer(body):
+            place(m, m.group(0))
+        for m in LOCAL_USES_RE.finditer(body):
+            local = m.group(1).rstrip("/")
+            names = [local] if local in by_path else [f"{local}/action.yml", f"{local}/action.yaml"]
+            name, text_of = next(((n, t) for n, t in ((n, by_path.get(n) or read(n)) for n in names) if t is not None), ("", None))
+            if text_of is None:
+                place(m, f"uses ./{local}, which cannot be read", readable=False)
+                continue
+            follow(m, name, text_of)
+            if name != local and name in named_by:      # an action: everything in its folder has a hand in what it does
+                named_by.setdefault(local, [path])
+                named_by[name].append(local)
+        for m in LOCAL_SCRIPT_RE.finditer(body):
+            name = m.group(1).rstrip("/")
+            follow(m, name, None if name in named_by else read(name))
+    places = {}
+    for (file, what), (lines, seen_in, readable) in found.items():
+        way, files = [seen_in], [seen_in]
+        while named_by[way[0]]:
+            way.insert(0, named_by[way[0]][0])
+        for f in files:      # it grows on the way
+            files += set(named_by[f]) - set(files)
+        files += [f for f, by in named_by.items() if seen_in in by and what.lower() in f.lower()]
+        places[file, what] = Place(sorted(lines), tuple(f for f in way if f != file), set(files), readable)
+    return places
+
+
+def publishes(trees, default, named=(), changed=(), texts=dict):
+    """(what counts, what `named` took off, whether naming one more workflow would take something off) for a push that moves
+    `default`; the first two are {workflow: its places as one text}.
+
+    trees: (files, read), as `publishing` takes them, of the default branch and of the same with the change. Both count:
+    a change can add publishing to a script that a push workflow already runs (r6 #13). named: the workflows of which the
+    user says that they publish nothing as they stand (`not_publishing`, #983). changed: the paths of the files that the
+    change adds, takes away or gives another text or mode. texts() returns {path: its texts before and after} for them; it
+    is called only when the paths do not decide. A place of a named workflow counts all the same when the change touches
+    what the user looked at (_touched), and when it is something that cannot be read.
+    """
+    (old_files, old_read), (new_files, new_read) = trees
+    places, gone = publishing(new_files, new_read, default), publishing(old_files, old_read, default)
+    counted, excused, would_help = {}, {}, False
+    for key in [*places, *(k for k in gone if k not in places)]:        # first the line numbers that a person finds
+        (workflow, file, what), p = key, places.get(key) or gone[key]
+        lines = ", ".join(map(str, p.lines))
+        text = (f"line {lines}" if file == workflow else f"{file}:{lines}" if lines else file) + f": {what}"
+        text += f", reached through {', '.join(p.route[1:])}" if p.route[1:] else ""
+        text += "" if key in places else f", only on {default}"
+        files = {file} | p.files | (gone[key].files if key in gone else set())
+        touched = _touched(what, files, changed, texts) if p.readable else ""
+        still = ("which does not cover what cannot be read" if not p.readable else
+                 f"but the change touches {touched}" if touched else "")
+        if workflow in named and still:
+            text += f" (named in not_publishing, {still})"
+        would_help = would_help or not (still or workflow in named)
+        (excused if workflow in named and not still else counted).setdefault(workflow, []).append(text)
+    return *({w: "; ".join(texts) for w, texts in x.items()} for x in (counted, excused)), would_help
+
+
+def _touched(what, files, changed, texts):
+    """A file of the change for which the user's word about the text `what` does not hold, or ''. `files`: what is on the
+    way to it. The change touches one of them, or anything in such a folder, or what defines the task; or it touches a
+    file that names one of them, before or after: a loop, `make` or a path with a variable can lead there unseen. A
+    Markdown file is passed over: a changelog that once named the script would stop every change."""
+    task = TASK_FILES.get(what.lower().rpartition(" ")[0], ())
+    near = [path for path in sorted(changed) if path.rsplit("/", 1)[-1].lower() in task or
+            any(path == f or path.startswith(f"{f}/") for f in files)]
+    if near:
+        return near[0]
+    # a name as a whole word; one without a dot is an ordinary word too, so a "/" has to stand before it
+    names = "|".join((r"(?<![\w.-])" if "." in n else "(?<=/)") + re.escape(n) for n in {f.rsplit("/", 1)[-1] for f in files})
+    named = re.compile(rf"(?:{names})(?![\w-]|\.\w)", re.ASCII)
+    return next((path for path, both in sorted(texts().items()) if not path.endswith(".md") and any(map(named.search, both))), "")

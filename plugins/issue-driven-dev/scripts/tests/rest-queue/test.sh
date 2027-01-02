@@ -2854,6 +2854,14 @@ assert_eq "record: a closed issue keeps the reason its run reported" "closed|Sto
 run report > "$S/report.out" 2>&1
 assert_true "report: the closed issue is listed under closed" 'grep -A1 -E "^closed \(1\):$" "$S/report.out" | grep -q "^  #5 — "'
 assert_output_grep "report: followed by what its run reported" "#5 — its run reported: Stopped: /idd-close did not finish" "$S/report.out"
+# spectra-scenario: idd-pr-hitl-modes / the reason says where the text is / the reason of an issue in rest mode
+new publishes-reason 5 9
+run start --path PR --review no > /dev/null 2>&1; run next > /dev/null
+LINE="Stopped: a workflow publishes on push to main: merging is a release — run with --review: .github/workflows/w.yml ($(printf 'scripts/%s.sh:2: gh release, reached through scripts/tests/a-test.sh; ' a b c d e)line 9: vercel)"
+OUT=$(run record --issue 5 --reason "$LINE")
+assert_eq "record: a reason that names where a workflow publishes is kept to its end (#983)" "stopped|$LINE" "$(printf '%s' "$OUT" | jget outcome)|$(printf '%s' "$OUT" | jget reason)"
+run report > "$S/report.out" 2>&1
+assert_output_grep "report: and is printed to its end (#983)" "  #5 — $LINE" "$S/report.out"
 # spec-example: idd-all-rest / a reason on standard input is taken as it is
 new stdin-reason 5 9
 run start --path PR --review no > /dev/null 2>&1; run next > /dev/null
@@ -3055,7 +3063,7 @@ assert_eq "direct-commit: and next goes on with the issues" "9" "$(run next 2> /
 # name | issue #5 | what the pull request #77 has besides | what is done before start | the reason
 OTHER='{"login":"alice","__typename":"User"}'
 DIAG1='## Diagnosis\n\n### Type\nbug\n\n### Complexity\nSimple\n\n### Premise\n- **Premise**: 1 — read'
-PUBLISHES=$'on:\n  push:\n    branches: [main]\njobs:\n  r:\n    steps:\n      - run: npm publish'
+PUBLISHES=$'on:\n  push:\n    branches: [main]\njobs:\n  r:\n    steps:\n      - run: npm publish\n      - run: twine upload dist/*\n      - run: docker push o/r\n      - run: kubectl apply -f k8s.yml\n      - run: gh release create v1'
 while IFS='|' read -r name spec extra before want; do
   this_row || continue
   pr_case "left-$name" "$spec"
@@ -3070,6 +3078,12 @@ while IFS='|' read -r name spec extra before want; do
   fi
   assert_eq "left ($name): it is not taken over, and the run goes on with the issues" "0|<missing>|true" "$rc|$(printf '%s' "$OUT" | jget pr)|$(prs_state | jget done)"
   assert_grep "left ($name): the reason says why" "$want" "$(left_reason 77)"
+  # spectra-scenario: idd-pr-hitl-modes / the reason says where the text is / the reason in rest mode
+  if [ "$name" = publishes ]; then   # #983: a long one, and it ends with what the first 300 characters do not hold
+    assert_true "left ($name): the reason is longer than 300 characters" '[ "$(left_reason 77 | wc -m)" -gt 300 ]'
+    assert_grep_re "left ($name): the reason is kept to its end" "; line 11: gh release, only on main\\)$" "$(left_reason 77)"
+    assert_grep "left ($name): the report prints it to its end" "$(left_reason 77)" "$(run report 2>&1)"
+  fi
   assert_true "left ($name): no directory was made for its issue" '[ ! -e "$(dir_of 5)" ] || [ "$name" = directory ]'
 done <<EOT
 clean|5:diag=premise1|||-
@@ -3118,7 +3132,8 @@ commit-without-the-number|5:diag=premise1||more_work "wip, not finished"|do not 
 commit-closes|5:diag=premise1||more_work "more (#5), fixes #9"|a close keyword next to an issue reference in commit(s)
 branch-has-main|5:diag=premise1||more_work "on main (#9)" m.txt m main; git -C "\$S/other" checkout -q idd/5-x; git -C "\$S/other" merge -q -m "Merge main" main; more_work "more (#5)"|-
 edits-ci|5:diag=premise1||more_work "ci (#5)" .github/workflows/x.yml "on: push"|it edits CI (.github/workflows/x.yml)
-publishes|5:diag=premise1||more_work "rel" .github/workflows/r.yml "\$PUBLISHES" main|a workflow publishes on push to main
+publishes|5:diag=premise1||more_work "rel" .github/workflows/r.yml "\$PUBLISHES" main; ci_config "\$T" '{"ci": {"mode": "remote"}, "not_publishing": ["r.yml"]}'|a workflow publishes on push to main: merging is a release (not_publishing was not read: in 
+publishes-not|5:diag=premise1||more_work "rel" .github/workflows/r.yml "\$PUBLISHES" main; ci_config "\$T" '{"ci": {"mode": "remote"}, "not_publishing": [".github/workflows/r.yml"]}'|-
 codeowners|5:diag=premise1||more_work "own" .github/CODEOWNERS "* @alice" main|the default branch has .github/CODEOWNERS
 mentions|5:diag=premise1|body="Refs #5\n\nthanks @alice"||mentions an account
 closes-inside|5:diag=premise1|body="Refs #5\n\nThis closes #9 as well"||a close keyword next to an issue reference in the title or the body
