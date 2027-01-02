@@ -248,10 +248,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   needs a test that carries its marker, or a line that says why none can be written; the older ones were left as they
   were. This is the first batch of those: the tests of `correction-archive`, `mention-markdown-safety` and
   `in-place-correction` (one of its requirements is left for later) now carry the marker that `spec-change.py links`
-  reads, and for fifteen Scenarios the test was first extended, so that it checks all the Scenario says. `links` against
+  reads, and for nineteen Scenarios the test was first extended, so that it checks all the Scenario says. `links` against
   the empty tree lists 112 items, 132 before. The requirement about the verify profiles no longer calls the `code`
-  profile the same byte for byte: the four lenses, the input detection and the freshness gate are as they are without
-  profiles, and the spec context is added. No behaviour changes. Change `idd-487-code-profile-wording`.
+  profile the same byte for byte; it names what defines its four lenses, their tasks, its input and its freshness gate,
+  and says that the spec context is given in addition. The grep helpers of the suites (`assert_grep`,
+  `assert_output_grep` and the other four) now fail on a needle of several lines: `grep` is content with any one of
+  them, so the check that the regression reviewer gets its own task passed with another reviewer's task in its place.
+  No behaviour of a skill changes. Changes `idd-487-code-profile-wording` and `idd-487-fix1`.
 - **The merge-completeness specification names the false listing of a commit that sets a line back which main also edited
   (#920).** When the branch changes a line and sets it back to its merge-base value, and main gave that line a third value
   before the squash, `/idd-close` Step 1.55 lists the commit although everything landed. That was already known deviation
