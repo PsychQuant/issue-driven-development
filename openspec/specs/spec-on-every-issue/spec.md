@@ -735,6 +735,8 @@ When the session account can write to the repository and the preflight finds nei
 
 Only cause 8 SHALL carry the `install` field with the value `npm`; the others SHALL carry `"install": ""`. On Linux the message SHALL NOT name `brew`. On macOS the messages of causes 4 to 8 SHALL also name the desktop app and `brew install --cask spectra-app`. Linux with a C library other than glibc is not told apart: npm fails there, and the install step stops on that. The preflight SHALL accept `--platform <system>-<processor>` and `--appdir <directory>` for tests, which replace the detected platform and `/Applications`; a wrapper SHALL NOT pass them.
 
+In a Claude Code cloud session, as `scripts/lib/cloudsession.py` decides, the message of cause 8 SHALL also say that an install made there is gone with the session, and that a person who accepts the licence for their own cloud sessions puts the command into the setup script of their cloud environment, and SHALL name the section of `references/claude-code-remote-tools.md` that says how. The messages of the other causes SHALL be the same there as elsewhere. IDD SHALL NOT put the command into the setup script for anybody: installing it accepts a licence, and that is for each person to decide.
+
 #### Scenario: A Linux machine with Node.js and npm
 
 - **GIVEN** a repository the account can write to on Linux x64, Node.js 22.14.0 and npm on PATH, and neither `spectra` nor `spxa`
@@ -758,6 +760,24 @@ Only cause 8 SHALL carry the `install` field with the value `npm`; the others SH
 | `linux-riscv64` | no | no | `v22.14.0` | yes | (empty) | `no build for this platform` | `brew` |
 
 Every row prints `install-spectra`, exits 1, prints one JSON line, and its message begins with `install Spectra`.
+
+#### Scenario: A cloud session in which npm can install it
+
+- **GIVEN** a cloud session in a repository the account can write to, with Node.js 22.14.0 and npm on PATH, and neither `spectra` nor `spxa`
+- **WHEN** the preflight runs
+- **THEN** its message says what it says elsewhere, and how the command gets into every cloud session of the person who accepts the licence
+
+##### Example: what the message adds in a cloud session
+
+| `CLAUDE_CODE_REMOTE` | `node --version` prints | `npm` | `install` | The message |
+| --- | --- | --- | --- | --- |
+| not set, `1` or `TRUE` | `v22.14.0` | yes | `npm` | says nothing of a cloud session |
+| `true` | `v22.14.0` | yes | `npm` | the one above, and before its last clause that an install made there does not last, that who accepts the licence puts the command into the setup script, and the name of a section of `references/claude-code-remote-tools.md` |
+| `true` | (no `node`) | yes | (empty) | the one of cause 4, nothing added |
+| `true` | `v22.13.9` | yes | (empty) | the one of cause 6, nothing added |
+| `true` | `v22.14.0` | no | (empty) | the one of cause 7, nothing added |
+
+The section the message names holds the command in its one bash block, the licence's address, the words "that you own or control", the version of Node.js, that IDD never adds the line, and `IDD_SKIP_SPECTRA_UPDATE=1`. All rows are on Linux x64.
 
 ---
 ### Requirement: An attended run installs spxa after the person agrees once
