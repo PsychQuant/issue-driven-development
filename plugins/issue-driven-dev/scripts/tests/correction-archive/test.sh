@@ -138,6 +138,7 @@ refute "gh is not called for an invalid id" test -e "$WORK/gh_args"
 # what the helper opens, as python itself reports it (mode bits would not stop a read by root); its own code is left out
 cat >"$WORK/opens.py" <<'EOF'
 import runpy, sys
+sys.dont_write_bytecode = True  # python would open files of its own for it
 seen, sys.argv = [], sys.argv[1:]
 sys.addaudithook(lambda event, args: seen.append(str(args[0])) if event == "open" else None)
 try:
