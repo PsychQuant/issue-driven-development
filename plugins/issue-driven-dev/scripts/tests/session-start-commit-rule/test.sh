@@ -83,7 +83,7 @@ fi
 # --- the ceiling holds for all SessionStart hooks together (#905) --------------
 # spectra-scenario: user-rule-injection / Drift guard enforces alignment / the lines of a session that starts after a compaction
 # Every command of hooks.json that runs on a compaction is run as it stands there, for a session that used IDD skills.
-SS_TMP=$(mktemp -d)
+SS_TMP=$(mktemp -d) || { echo "FATAL: mktemp -d failed" >&2; exit 1; }
 printf '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Skill","input":{"skill":"idd-all"}}]}}\n' > "$SS_TMP/transcript"
 printf '{"hook_event_name":"SessionStart","source":"compact","transcript_path":"%s"}' "$SS_TMP/transcript" > "$SS_TMP/in"
 python3 - "$HOOKS_JSON" > "$SS_TMP/commands" <<'PYEOF'
