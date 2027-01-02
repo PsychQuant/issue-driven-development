@@ -13,7 +13,7 @@ python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" repo=
 
 執行的人把 placeholder 換成這次的值，**保留單引號**（值在檢查之前不會被 shell 展開）。值裡的單引號寫成 `'\''`（結束引號、一個跳脫的單引號、再開引號），例如 `'/work/it'\''s'`：不這樣寫，值在 helper 檢查之前就提早結束引號，剩下的部分會被 shell 當成指令讀（PR #854）。沒填、空的、形狀不對，helper 以 1 結束，區塊在這裡停下。
 
-placeholder 與種類是封閉列舉，只有這十二種，不得自創：
+helper 認得的種類是封閉列舉，只有這十二種，不得自創：
 
 | placeholder | 種類 | 值 |
 |---|---|---|
@@ -38,16 +38,21 @@ placeholder 與種類是封閉列舉，只有這十二種，不得自創：
 
 下一個區塊要用的結果，這個區塊要**印出來**（`echo "SCRUB_LEVEL=$SCRUB_LEVEL"`）。只設變數的區塊等於沒有做。
 
-其他值的做法（只有這三種）：
+上表以外的值，placeholder 的名稱說明要填什麼（`'<SOURCE_TYPE>'`、`'<TASKS_FILE>'`、`'<RUN_ID or none>'`），由區塊自己檢查：空的、或還是 placeholder，就說明原因並停下。只有這幾種：
 
 - 模型寫的內文（留言、報告）：先用 Write 寫成檔案，區塊用 `'<FILE>'` 帶路徑，不放在 shell 變數裡。
 - 只有這個區塊認得的幾個詞（檔案類型、一個決定）：區塊自己用 `case` 比對，其他的值落到 `*)`，說明原因並停下。
+- 有固定樣子、helper 沒有的值（前面的區塊印出的 `RUN_ID`、`50,51` 這樣的清單）：區塊自己比對樣子。
+- 檔案不在也要往下走的路徑（貼上的圖片、`--tasks-file`）：不用 `file`，區塊自己看檔案在不在。
+- 設定檔裡的文字（label 的名稱與說明）：不填進區塊，區塊自己用 `jq` 讀設定檔。
 - 一次呼叫裡建的暫存目錄：只在那一次呼叫裡用。建目錄、使用、清理寫在同一個區塊。
+
+從 JSON 檔取值的區塊，先確認檔案讀得到、裡面只有一個 JSON 值（`jq -s` 之後看 `length`）、要用的欄位都在。要建立的檔案已經在那裡就停下，不覆寫。
 
 ## 檢查
 
-`scripts/tests/cross-block-vars` 掃每個 SKILL.md 的 bash 區塊，找出「讀了本區塊沒有設的變數」，逐 skill 記在 `limits.tsv`，數量只准減少。改掉一處就把那個 skill 的數字調低；新的 skill 從 0 開始，沒有例外的 skill。一起算的還有：只有別的區塊才定義的 function、function 外面的 `$@` 與 `$1`，以及沒有標語言、內容是 shell 的區塊裡的讀取。環境變數的白名單在 `scripts/lib/skillblocks.py`；`GITHUB_REPO` 不在裡面，也不得加入。
+`scripts/tests/cross-block-vars` 掃每個 SKILL.md 標成 `bash` 的區塊（`sh` 與 `shell` 一樣），找出「讀了本區塊沒有設的變數」，逐 skill 記在 `limits.tsv`，數量只准減少。改掉一處就把那個 skill 的數字調低；新的 skill 從 0 開始，沒有例外的 skill。一起算的還有：只有別的區塊才定義的 function、function 外面的 `$@` 與 `$1`，以及沒有標語言、內容是 shell 的區塊：它的讀取之外再多算一個，要標上語言。掃描看得到更多寫法時重新量，數字可以因此變大，原因寫在那一行的註解。環境變數的白名單在 `scripts/lib/skillblocks.py`；`GITHUB_REPO` 不在裡面，也不得加入。
 
-有工具呼叫（`Skill(`、`AskUserQuestion(`）的區塊 Bash 跑不動：標成 `text`，不標 `bash`。標成 `bash` 的會多算一個。
+有工具呼叫（`Skill(`、`AskUserQuestion(`，在一行的哪個位置都算）的區塊 Bash 跑不動：標成 `text`，不標 `bash`。標成 `bash` 的會多算一個。
 
 `scripts/tests/self-contained-gates` 把已經改好的閘門從 SKILL.md 切出來，在新的 shell 執行：照字面要停下，填入後要執行。改一個閘門時在那裡加一段。

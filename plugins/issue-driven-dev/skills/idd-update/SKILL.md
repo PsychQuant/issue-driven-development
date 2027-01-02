@@ -268,7 +268,7 @@ checkbox 的檔案」，樹內不出現任何外部工具的目錄名。
 
 ##### 圍籬：路徑必須落在當前 git toplevel 之內（normative）
 
-給了 `--tasks-file` 就執行這一段。區塊以 1 結束＝有值沒填：填好重跑。路徑被拒絕時照樣以 0 結束，原因印在 stderr，這一次視同未給 flag。只採用它印出來的那個路徑（`→ --tasks-file 採用：…`）；沒有這一行就沒有檔案可用。
+給了 `--tasks-file` 就執行這一段。兩個值都是路徑：值裡的單引號寫成 `'\''`（[`self-contained-blocks.md`](../../references/self-contained-blocks.md)）。區塊以 1 結束＝有值沒填：填好重跑。路徑被拒絕時照樣以 0 結束，原因印在 stderr，這一次視同未給 flag。只採用它印出來的那個路徑（`→ --tasks-file 採用：…`）；沒有這一行就沒有檔案可用。
 
 ```bash
 CWD='<CWD>'; TASKS_FILE='<TASKS_FILE>'
