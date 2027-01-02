@@ -96,9 +96,9 @@ changes, so one more GET; `edit` refuses a pull request. A login GitHub does not
   `verify_stop.mode` in the config) it fixes as deep as the mode says and still stops at verified (#886).
 - **Rest mode and `--in-chain` are refused** at Step 0.1, with what to do instead.
 - **However it ends before Phase 5**, the run keeps its commits with one step, `scripts/keep-commits.sh`: it pushes the
-  branch, without a pull request, unless a finding is a security finding or the commit check of #778 has a doubt: the
+  branch, unless a finding is a security finding or the commit check of #778 has a doubt: the
   commits may hold a secret, so a person looks first. A run whose branch setup made no branch (a meeting, #662) has nothing
-  to keep: the step says so and pushes nothing, also when the user has an `idd/N-…` branch checked out. The line it prints goes into the report. A branch withheld that way is remembered in the clone and no later
+  to keep: the step says so and pushes nothing, also when the user has an `idd/N-…` branch checked out. The line it prints goes into the report. `scripts/deliver.py stop` (#903) calls it and then opens a draft pull request with the receipt of the run ([`run-receipt.md`](run-receipt.md)). The step also runs once when implement is done, before verify, so that a container that is recycled meanwhile loses nothing. A branch withheld that way is remembered in the clone and no later
   push publishes it, until the person says that it may be published. A complete clean verify of the present commit clears
   it too, but a cloud verify is Claude-only and does not count as complete.
 - **Without a local CI command the remote CI decides.** A new container has no `.claude/.idd/local.json`, so
@@ -134,7 +134,7 @@ changes, so one more GET; `edit` refuses a pull request. A login GitHub does not
 | 3 | sub-skill; spec preflight, issue text, spec close-out | mapping above; `gh-rest.sh repo-view`, `GET issues/N`, `GET repos/R` |
 | 4 | type guard; `idd-verify`; `close-stage.py gate`, `next` | `GET issues/N/comments`; mapping above; `GET user`, `GET issues/N/comments` (whether the report is hidden is its `minimized` field); none |
 | 4.5 | repository facts; `idd-ci-gate.sh`; the record | `GET repos/R`; none; `gh-egress.sh comment` |
-| any stop before 5 pushes | `keep-commits.sh` → `publish-gate.sh` | `GET repos/R`, `GET user`; `git ls-remote` and `git fetch` of the default branch, `git push SHA:refs/heads/B` |
+| any stop before 5 pushes | `deliver.py stop` → `keep-commits.sh` → `publish-gate.sh`; the draft | `GET repos/R`, `GET user`; `git ls-remote` and `git fetch` of the default branch, `git push SHA:refs/heads/B`; `GET issues/N`, `GET pulls?head=`, `POST pulls` or `PATCH pulls/P` |
 | 5 | type guard, default branch; `rest-review`, `gate`, `next`, `pr-check`; `publish-gate.sh` (the push, #778); the pull request | `GET issues/N/comments`, `GET repos/R`; git; as in 4, `pr-check` uses git only; `GET user`, `GET pulls?head=`, `POST pulls` or `PATCH pulls/P` |
 | 5c | not entered; `run`, `confirm-close`, `delete-branch` refuse | none |
 | 6 | deferred records | `GET issues/N`, `GET issues/N/comments` |

@@ -270,7 +270,7 @@ tests:
 
 `scripts/gh-egress.sh` SHALL take two verbs for pull requests, and the text they send SHALL pass every gate an issue write passes, in a local session and in a cloud session: the attestation (`--scrub-attested`), the home-path net and the `~/.claude.json` net on the title and the body, the mention net on the body, the empty-body guard, the email net, and in a cloud session the privacy line and the hold of the session. The exit codes SHALL be those of the other verbs: 10 and more is a refusal of the wrapper, a code below 10 is that of `gh`.
 
-- `pr-create --repo R --title T (--body B | --body-file F) --base D --head H` SHALL open a pull request with one `POST repos/R/pulls` whose JSON holds `title`, `body`, `head` and `base`, after one read of the repository, and SHALL print the URL GitHub answers with on one line. Title, body, base and head are all required; a positional argument and every other flag SHALL be refused with exit 14.
+- `pr-create --repo R --title T (--body B | --body-file F) --base D --head H [--draft]` SHALL open a pull request with one `POST repos/R/pulls` whose JSON holds `title`, `body`, `head` and `base`, after one read of the repository, and SHALL print the URL GitHub answers with on one line. With `--draft`, which takes no value, the JSON also holds `"draft": true`, and an answer that does not say that the pull request is a draft SHALL be a failure: no URL on stdout, no second request, no ordinary pull request instead. Title, body, base and head are all required; a positional argument and every other flag SHALL be refused with exit 14.
 - `pr-edit <number|URL> [--repo R] [--title T] [--body B | --body-file F]` SHALL change the title, the body or both with one `PATCH repos/R/pulls/N`, after one read of that pull request; when the read fails nothing is written. At least one of title and body is required. It overwrites, so the empty-body guard SHALL apply to it as to `edit`: a body of fewer than 10 visible characters is refused with exit 15 unless `--allow-empty-body` is given.
 
 `--base` and `--head` SHALL take the next argument as their value, as the transport does, and SHALL NOT be part of the digest `--shown` names: that digest is the title and then the body, the same one `scripts/publish-gate.sh` computes for the pull request text, so that one approval of the person serves both.
@@ -299,7 +299,9 @@ Limits — the complete list: (1) `close-stage.py` still calls `gh pr create` an
 | the same with `@victim` in the body | exit 11 |
 | the same with a body of white space | exit 15 |
 | the same with an email address, at `enforce` | exit 10 |
-| the same without `--base`, `--head`, `--title` or a body; with a positional; with `--label bug`; with `--draft`; with two bodies | exit 14 |
+| the same without `--base`, `--head`, `--title` or a body; with a positional; with `--label bug`; with `--draft=false`; with two bodies | exit 14 |
+| the first call with `--draft` | exit 0; the JSON also holds `"draft": true` |
+| the same with a home path in the body | exit 10 |
 | `pr-create --repo o/r --title T --base -b --body-file=<a file with a home path>` (also `-B`, `--head`, `-H`) | exit 10: the file is still scanned |
 | `comment 5 --repo o/r --base main --body "a comment"` | exit 14 |
 | `pr-edit 7 --repo o/r --body "a refreshed body, long enough"` | exit 0; one read of `repos/o/r/pulls/7`, then one `PATCH` with `{"body"}` |

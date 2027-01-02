@@ -88,6 +88,8 @@ Subcommands
         Phase 5 of an issue of a rest run (#478 r15): under the lock of the run, decide (the token, the
         hand-out and its binding), check origin, and push the branch, in one command. B is a branch of issue N
         (scripts/lib/branchname.py, 64 otherwise). Exit 0 pushed, 4 refused, 3 failed.
+        With the pull request files, --draft yes opens it as a draft, and --ready yes takes the draft mark off the open
+        one (#903); not both. A line `draft: yes` follows `pr: <url>` while it is a draft.
   place --cwd C --issue N [--rest-token K]
         Only checks (#478): exit 4, with the reason, where init, reset, gate and run would refuse for the
         token at C — C, or a folder above it, is the directory a rest run that has not ended made for N, and

@@ -21,6 +21,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `scripts/run-questions.py` and `references/run-questions.md`. Not tried yet: whether what you type on a phone or in the
   browser reaches the run while it waits; the reference says what to do where it does not. Change
   `idd-918-questions-do-not-block`.
+- **`/idd-all` leaves a pull request wherever it stops (#903).** Until now a run that stopped before its end said so in the
+  session only. Now, on the PR path, it pushes the branch and opens a **draft** pull request with a receipt: where it
+  stopped, why, what verify said, what is not done, who is needed and what comes next, with the questions of the run and a
+  JSON block for programs. A run that stopped before its first commit adds one commit that changes no file, because GitHub
+  opens no pull request without one. The next run of the issue goes on with the same branch and the same pull request, and
+  takes the draft mark off when verify passes (in a cloud session a person does that). The ordinary pull request has a
+  receipt as well, which then says how the close stage ended. The reason is always one of a fixed list; no error text is
+  copied. Nothing is opened after a security finding, when the commits or the text hold something private, when a person
+  has to look first, or when the account cannot push: the run says so. **Locally this pushes commits that verify has not
+  passed**, for example after a failed CI gate; they are scanned for credentials and private text before, which does not
+  find a vulnerability in the code. In a cloud session the commits are also pushed once when implement is done, so that a
+  container that is recycled during verify loses nothing. New: `scripts/deliver.py` and `references/run-receipt.md`.
+  `gh-egress.sh pr-create` takes `--draft`. Change `idd-903-every-stop-delivers-a-pr`.
 - **`/idd-all #N` on an issue that is half done goes on from its diagnosis and does not make it again (#350).** It keeps
   the newest Diagnosis when an author who counts wrote it, `idd-diagnose` finished it, and since then the issue body has
   not changed, its type is still the one the labels and the body give, and the issue was neither closed with a summary nor
