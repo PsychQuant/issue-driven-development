@@ -570,7 +570,7 @@ In a cloud session every push of the run's commits (Phase 5's, and that of `scri
 | a show-first hold, attended, this commit approved | pushed |
 | a privacy doubt in the pull request text | exit 3; `--shown` of the body alone: exit 3; `--shown` of the title and the body: allowed |
 | a privacy line in the title, `--shown` of the body alone | exit 3 |
-| `pr-check` asks (CODEOWNERS), unattended, Phase 5 | nothing pushed, no pull request |
+| `pr-check` asks (an owner in CODEOWNERS for a changed path), unattended, Phase 5 | nothing pushed, no pull request |
 
 ---
 ### Requirement: A cloud session keeps one hold that the places of egress read
