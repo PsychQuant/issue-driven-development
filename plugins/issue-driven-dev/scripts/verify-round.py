@@ -700,6 +700,8 @@ def cmd_evidence(a):
     for old in (rule, data):
         if os.path.exists(old):
             os.unlink(old)
+    if a.evidence not in (None,) + evidencemode.MODES:   # also when no issue is named
+        raise Fail(2, f"--evidence is {a.evidence!r}; the valid values are {' and '.join(evidencemode.MODES)}. Dispatch no reviewer")
     parts, found, asked = [], [], []
     for n in a.issues.split():
         if not re.fullmatch(r"[0-9]+", n):
@@ -1632,7 +1634,7 @@ def main(argv):
     add("save", dir=req, role={"required": True, "choices": ROLES}, file={}, transcript={}, append={"action": "store_true"})
     add("history", dir=req, repo=req, issues=req, base=req, head=req, cwd={})
     add("rules", dir=req, profile=req, spec_form={}, cwd={})
-    add("evidence", dir=req, repo=req, issues=req, evidence={"choices": evidencemode.MODES}, cwd={})   # refused also when no issue is named
+    add("evidence", dir=req, repo=req, issues=req, evidence={}, cwd={})
     add("probe", codex_call=req, dir={}, model={}, max_time={"type": int, "default": codexprobe.SECONDS})
     add("codex-prompt", dir=req)
     add("show-text", dir=req, cwd={}, base=req, head=req)
