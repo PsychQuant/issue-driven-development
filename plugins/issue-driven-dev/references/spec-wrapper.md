@@ -74,14 +74,14 @@ Spectra 的指令是 `spectra`（桌面版）或 `spxa`（npm 套件 `@kaochenlo
 第 2 步決定要寫規格之後跑一次，在 propose 之前，也在下面的「建立規格目錄」之前（Bash 工具的 timeout 600000）：
 
 ```bash
-bash "${CLAUDE_PLUGIN_ROOT}/scripts/spectra-current.sh"
+cd "$CWD" && bash "${CLAUDE_PLUGIN_ROOT}/scripts/spectra-current.sh"
 ```
 
 把它印的行轉給人，然後照原來的流程往下，不停下，也不問人。下面兩種情況先重跑一次本步的 preflight 區塊，照它的答案做：印了 `→ spectra update: failed:`，或沒有印出 `→ spectra update:` 就結束（例如時限到了）。正在用的那一份還能用時，答案和原來一樣，照樣往下。無人值守的 run 也跑：安裝那一題說過之後會自動更新；人自己裝的，README 寫了怎麼關掉。第一次安裝仍照上一段，無人值守時不裝。
 
-- 一天最多檢查一次，記在 `~/.cache/idd/spectra-check/`（有設 `XDG_CACHE_HOME` 時在它底下）以日期為名的空資料夾。只更新正在用的那一份：npm 全域安裝的 `spxa`，或 Homebrew 裝的桌面版，而且版本的第一個數字相同（`spxa` 裡的 Spectra 也一樣）；其他情況只說一聲。npm 的新版先裝在原來那一份旁邊，印得出 skill 內文才換上，所以下載時或中斷之後，原來的版本都還能用。人可以設 `IDD_SKIP_SPECTRA_UPDATE=1` 整個關掉。
+- 一天最多檢查一次，記在 `~/.cache/idd/spectra-check/`（有設 `XDG_CACHE_HOME` 時在它底下）以日期為名的空資料夾。只更新正在用的那一份：npm 全域安裝的 `spxa`，或 Homebrew 裝的桌面版，而且版本的第一個數字相同（`spxa` 裡的 Spectra 也一樣）；其他情況只說一聲，`spxa` 新版的授權條款不同時也是，由人自己讀過再更新。npm 的新版先裝在原來那一份旁邊，印得出 skill 內文才換上；桌面版先留一份複本，新版不能用就放回去。人可以設 `IDD_SKIP_SPECTRA_UPDATE=1` 整個關掉。
 - 不必寫規格、preflight 回 `third-party` 或 `declined`、或照上表要停下的 status，都不跑。
-- 例外是 `install-spectra` 而 `message` 以 `update Spectra:` 開頭：要寫規格就先跑這一段，再重跑一次本步的 preflight 區塊，照它的答案做；仍然是這個答案就停下。只做一次。`/idd-all` 在 Phase 0 問到這個答案時（`scripts/spec-preflight-early.sh`）印一行就往下走，留到這裡更新；更新關掉時才停在那裡。
+- 例外是 `install-spectra` 而 `message` 以 `update Spectra:` 開頭：要寫規格就先跑這一段，再重跑一次本步的 preflight 區塊，照它的答案做；仍然是這個答案就停下。只做一次。`/idd-all` 在 Phase 0 問到這個答案時（`scripts/spec-preflight-early.sh`）印一行就往下走，留到這裡更新；它不查那一份更新得了嗎，所以更新不了的也會往下走，到這裡才停。更新關掉時就停在那裡。
 - `→ spectra desktop app:` 那一行是說桌面版裝了、用的卻是 npm 的指令，並寫出改用桌面版的做法。由人決定，不替人改連結。
 
 ### 建立規格目錄（#503）

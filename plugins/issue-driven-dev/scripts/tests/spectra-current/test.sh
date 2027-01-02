@@ -21,17 +21,25 @@ PKG='@kaochenlong/spxa'
 
 # ── stand-ins ───────────────────────────────────────────────────────────────
 mkdir -p "$W/sys" "$W/fake"
-for t in bash python3 jq git date mkdir rmdir uname tr cat grep mktemp mv find; do ln -s "$(type -P "$t")" "$W/sys/$t"; done
+for t in bash python3 jq git date mkdir rmdir uname tr cat grep mktemp mv cp find; do ln -s "$(type -P "$t")" "$W/sys/$t"; done
 ln -s /bin/rm "$W/sys/rm"   # by its place: an `rm` before it on PATH can be a wrapper that looks for the next one
 # put FOLDER VERSION: the npm package as npm leaves it. Its launcher prints the text of a skill, unless BROKEN names the
-# version (the package for the processor is missing), or the version and the skill. It names the version of Spectra it
-# carries as the real one does: 3.1.0, or 4.0.0 for the versions in CORE4.
+# version (npm did not install the package for the processor), or the version and the skill. It names the version of Spectra it
+# carries as the real one does: 3.1.0, or 4.0.0 for the versions in CORE4. The licence is the one of the package for the
+# processor: other terms for the versions in TERMS2, and no file for `<version>:none` in it. STOP names a version that
+# sends SIGTERM to the script when it is run in the place of the installed one. Each run is a line `ran` of the log.
 cat > "$W/put" <<'SH'
 #!/bin/sh
-/bin/mkdir -p "$1/bin"
+/bin/mkdir -p "$1/bin" "$1/node_modules/@kaochenlong/spxa-here"
 printf '{"name": "x", "version": "%s"}\n' "$2" > "$1/package.json"
+terms=1; case " ${TERMS2:-} " in *" $2 "*) terms=2 ;; esac
+echo MIT > "$1/LICENSE"; echo "the terms, version $terms" > "$1/node_modules/@kaochenlong/spxa-here/LICENSE"
+case " ${TERMS2:-} " in *" $2:none "*) /bin/rm "$1/node_modules/@kaochenlong/spxa-here/LICENSE" ;; esac
+case " ${BROKEN:-} " in *" $2 "*) /bin/rm -r "$1/node_modules" ;; esac
 printf '#!/bin/sh\nv=%s\n' "$2" > "$1/bin/spxa"
 /bin/cat >> "$1/bin/spxa" <<'LAUNCHER'
+[ -z "${LOG:-}" ] || echo "ran $v $0" >> "$LOG"
+case "${STOP:-}:$0" in "$v:"*/.idd-update.*) ;; "$v:"*) kill -TERM "$(/bin/cat "$T/run")"; exit 1 ;; esac
 core=3.1.0; case " ${CORE4:-} " in *" $v "*) core=4.0.0 ;; esac
 case " ${BROKEN:-} " in *" $v "*) exit 1 ;; esac
 [ "$1" != --version ] || { echo "spxa $v (core $core)"; exit 0; }
@@ -44,11 +52,13 @@ SH
 # npm: LATEST is the version it names (empty: offline), REFUSE the versions it cannot install, MOVED the one whose package
 # has its launcher in another place, NPM_SAYS another global folder. Like the real one it takes an installed package away
 # before it downloads the next; MEANWHILE is a command that runs at that moment ($RUN is the script), and the line
-# `meanwhile:` of the log is what another run of the machine finds then.
+# `meanwhile:` of the log is what another run of the machine finds then. A call without -g, which would read the .npmrc of
+# the repository, is an error, and noted for the whole suite.
 cat > "$W/fake/npm" <<'SH'
 #!/bin/sh
 echo "npm $*" >> "$LOG"
 echo "npm error about $HOME" >&2
+case " $* " in *" -g "*) ;; *) echo "npm $*" >> "$W/without-g"; exit 9 ;; esac
 case "$1 $2" in
   "prefix -g") echo "${NPM_SAYS:-$T/prefix}"; exit 0 ;;
   "config get") echo "$T/prefix/etc/npmrc"; exit 0 ;;
@@ -60,6 +70,7 @@ to="$T/prefix"; v=""; last=""
 for a in "$@"; do [ "$last" != --prefix ] || to="$a"; case "$a" in @*) v="${a##*@}" ;; esac; last="$a"; done
 echo "added 2 packages to $HOME"
 case " ${REFUSE:-} " in *" $v "*) exit 1 ;; esac
+echo "$PPID" > "$T/run"
 at="$to/lib/node_modules/@kaochenlong/spxa"; /bin/rm -rf "$at"
 echo "meanwhile: $("$T/prefix/bin/spxa" --version 2>/dev/null)" >> "$LOG"
 if [ -n "${MEANWHILE:-}" ]; then RUN=$PPID; export RUN; /bin/sh -c "$MEANWHILE" || exit 1; fi
@@ -82,7 +93,8 @@ echo "pgrep $*" >> "$LOG"
 printf '%s\n' "${PROCS:-}" | grep -E -- "$2"
 SH
 # brew: CASK is the version it offers (empty: nothing newer), BREW_FAILS an upgrade that changes nothing. As Homebrew
-# does, `outdated` with a name exits 1 when that cask is outdated.
+# does, `outdated` with a name exits 1 when that cask is outdated, and an upgrade takes the app away before it puts the new
+# one there; MEANWHILE is a command that runs at that moment, as for npm.
 mkdir -p "$W/brew"
 cat > "$W/brew/brew" <<'SH'
 #!/bin/sh
@@ -93,7 +105,8 @@ case "$*" in
   "outdated --cask --greedy --json=v2 spectra-app")
     [ -n "${CASK:-}" ] || { echo '{"formulae": [], "casks": []}'; exit 0; }
     printf '{"formulae": [], "casks": [{"name": "spectra-app", "installed_versions": ["1.0.0"], "current_version": "%s"}]}\n' "$CASK"; exit 1 ;;
-  "upgrade --cask spectra-app") [ -z "${BREW_FAILS:-}" ] || exit 1; "$W/bundle" "$APP" "$CASK" ;;
+  "upgrade --cask spectra-app") [ -z "${BREW_FAILS:-}" ] || exit 1; /bin/rm -rf "$APP"
+    if [ -n "${MEANWHILE:-}" ]; then RUN=$PPID; export RUN; /bin/sh -c "$MEANWHILE" || exit 1; fi; "$W/bundle" "$APP" "$CASK" ;;
   *) exit 9 ;;
 esac
 SH
@@ -103,6 +116,7 @@ cat > "$W/bundle" <<'SH'
 /bin/mkdir -p "$1/Contents/MacOS"
 printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>CFBundleExecutable</key><string>app</string><key>CFBundleShortVersionString</key><string>%s</string></dict></plist>\n' "$2" > "$1/Contents/Info.plist"
 "$W/put" "$1/Contents/made" "$2"; /bin/mv "$1/Contents/made/bin/spxa" "$1/Contents/MacOS/spectra"
+/bin/ln -sfn MacOS "$1/Contents/Current"
 SH
 chmod +x "$W/put" "$W/bundle" "$W/fake/npm" "$W/fake/gh" "$W/fake/pgrep" "$W/brew/brew"
 
@@ -133,6 +147,9 @@ row() { # label line [lines]: exit 0, the line, nothing else on stdout, nothing 
 have() { jq -r .version "$T/prefix/lib/node_modules/$PKG/package.json"; }
 calls() { { grep "^$1" "$LOG" || [ "$?" = 1 ]; } | paste -s -d '|' -; }
 STAY=', and set IDD_SKIP_SPECTRA_UPDATE=1 to stay there'
+why() { # [skill]: the command that shows a person why 0.3.0 was not taken, and leaves the installed version alone
+  printf '%s' 'To see why, in a folder of its own: d=$(mktemp -d); npm install -g --prefix "$d" --ignore-scripts '"$PKG"'@0.3.0 && "$d/bin/spxa" instructions --skill '"${1:-propose}"
+}
 
 # ── npm ─────────────────────────────────────────────────────────────────────
 echo "spectra-current: the copy that npm installed"
@@ -169,22 +186,40 @@ npm_has 0.3.0-beta.1; go LATEST=0.3.0; row "a prerelease is installed" "skipped:
 assert_true "… nothing was written" "[ ! -e '$T/me/.cache' ]"
 
 npm_has 0.2.1; go LATEST=0.3.0 REFUSE=0.3.0
-row "npm cannot install it" "failed: 0.3.0 could not be installed; 0.2.1 stays. To see why: npm install -g $PKG@0.3.0"
+row "npm cannot install it" "failed: 0.3.0 could not be installed; 0.2.1 stays. $(why)"
 assert_eq "… the old one is there, and nothing is left beside it" "0.2.1 spxa" "$(have) $(ls -A "$SCOPE")"
 npm_has 0.2.1; go LATEST=0.3.0 MEANWHILE="exit 1"
-row "npm stops halfway" "failed: 0.3.0 could not be installed; 0.2.1 stays. To see why: npm install -g $PKG@0.3.0"; assert_eq "… the old one is there" "0.2.1 spxa" "$(have) $(ls -A "$SCOPE")"
+row "npm stops halfway" "failed: 0.3.0 could not be installed; 0.2.1 stays. $(why)"; assert_eq "… the old one is there" "0.2.1 spxa" "$(have) $(ls -A "$SCOPE")"
 for b in 0.3.0 0.3.0:propose 0.3.0:verify 0.3.0:blank 0.3.0:exit; do
-  npm_has 0.2.1; go LATEST=0.3.0 BROKEN="$b"
-  row "npm ends well, and the new version does not run ($b)" "failed: 0.3.0 does not run here; 0.2.1 stays. To see why: npm install -g $PKG@0.3.0"
+  npm_has 0.2.1; go LATEST=0.3.0 BROKEN="$b"; lacks=propose; [ "$b" != 0.3.0:verify ] || lacks=verify
+  row "npm ends well, and the new version does not run ($b)" "failed: 0.3.0 does not run here; 0.2.1 stays. $(why "$lacks")"
   assert_eq "… the old one was never taken away, and is all there is" "0.2.1 1 spxa" "$(have) $(grep -c '^npm i' "$LOG") $(ls -A "$SCOPE")"
 done
+TRY="d=${LINE#*: d=}"; mkdir "$T/tmp"
+for sh in bash zsh; do
+  shp=$(type -P "$sh") || { echo "  - SKIP no $sh here"; continue; }
+  for v in BROKEN=0.3.0:exit REFUSE=0.3.0; do
+    SAID=$(cd "$T/repo" && env -i HOME="$T/me" TMPDIR="$T/tmp" PATH="$ON" W="$W" T="$T" LOG="$LOG" "$v" "$shp" -c "$TRY" 2>&1)
+    want="error: no text"; [ "$v" != REFUSE=0.3.0 ] || want="added 2 packages to $T/me"   # the last line of the stand-in
+    assert_eq "$sh: the command it prints shows why, and the installed version stays ($v)" "$want|0.2.1 spxa" "$(printf '%s\n' "$SAID" | tail -n 1)|$(have) $(ls -A "$SCOPE")"
+  done
+done
+npm_has 0.2.1; mkdir "$T/stuck"; printf '#!/bin/sh\nexit 1\n' > "$T/stuck/mktemp"; chmod +x "$T/stuck/mktemp"; ON="$T/stuck:$ON"; go LATEST=0.3.0
+row "npm's folder cannot be written to" "0.3.0 is out, 0.2.1 stays: nothing can be written beside it. To take it: npm install -g $PKG@0.3.0"; assert_eq "… nothing is installed" "0.2.1 " "$(have) $(calls 'npm i')"
+LICENCE=https://github.com/kaochenlong/spectra-app/blob/main/npm/spxa/native/LICENSE
+for t in 0.3.0 0.3.0:none; do
+  npm_has 0.2.1; go LATEST=0.3.0 TERMS2="$t"
+  row "its licence is not the one of the installed version ($t)" "0.3.0 is out, 0.2.1 stays: its licence terms are not the same, and IDD accepts none for you. Read them: $LICENCE - and when you accept them, update it yourself: npm install -g $PKG@0.3.0"
+  assert_eq "… nothing is replaced, and the new one did not run" "0.2.1 spxa 0" "$(have) $(ls -A "$SCOPE") $(grep -c '^ran 0.3.0' "$LOG")"
+done
+assert_grep "… the address is the one the preflight names" "SPXA_LICENCE = \"$LICENCE\"" "$(cat "$PLUGIN/scripts/spec-change.py")"
 npm_has 0.2.1; go LATEST=0.3.0 CORE4=0.3.0
 row "it carries another major version of Spectra itself" "0.3.0 is out, 0.2.1 stays: it carries another major version of Spectra. To take it: npm install -g $PKG@0.3.0"
 assert_eq "… nothing is replaced" "0.2.1 spxa" "$(have) $(ls -A "$SCOPE")"
 npm_has 0.2.1; go LATEST=0.3.0 CORE4="0.2.1 0.3.0"; row "… the installed one carries that version already" "updated from 0.2.1 to 0.3.0. To go back: npm install -g $PKG@0.2.1$STAY"
 NOT_THERE="failed: 0.3.0 does not run in the place of 0.2.1"
 npm_has 0.2.1; go LATEST=0.3.0 MOVED=0.3.0
-row "it runs in the folder beside it and not in its place" "$NOT_THERE; 0.2.1 stays. To take it: npm install -g $PKG@0.3.0"
+row "it runs in the folder beside it and not in its place" "$NOT_THERE; 0.2.1 stays"
 assert_eq "… the old one is back and runs" "0.2.1 spxa spxa 0.2.1 (core 3.1.0)" "$(have) $(ls -A "$SCOPE") $("$T/prefix/bin/spxa" --version)"
 npm_has 0.2.1; mkdir "$T/stuck"; printf '#!/bin/sh\ncase "$1" in */old) exit 1 ;; esac\nexec /bin/mv "$@"\n' > "$T/stuck/mv"; chmod +x "$T/stuck/mv"; ON="$T/stuck:$ON"
 go LATEST=0.3.0 MOVED=0.3.0; row "… and the old one cannot be put back" "$NOT_THERE, and 0.2.1 could not be put back. Run: npm install -g $PKG@0.2.1"
@@ -201,13 +236,25 @@ for s in TERM KILL; do
   assert_eq "… the installed version is there, and the preflight asked again says so" "0.2.1 ready " "$(have) $(pf)"
   [ "$s" = KILL ] || assert_eq "… and nothing is left beside it" spxa "$(ls -A "$SCOPE")"
 done
-LEFT="$(ls -d "$SCOPE"/.idd-update.*)"; mkdir "$SCOPE/.idd-update.young"; touch -t 200101010000 "$LEFT"; mv "$DAYS"/* "$DAYS/2001-01-01"; go LATEST=0.3.0
-row "what a killed update left does not disturb a later one" "updated from 0.2.1 to 0.3.0. To go back: npm install -g $PKG@0.2.1$STAY"
-assert_eq "… which takes it away, and no folder of a run that may still work" ".idd-update.young spxa" "$(ls -A "$SCOPE" | paste -s -d ' ' -)"
+BUSY="skipped: another run is updating it, or was cut off less than two days ago"
+LEFT="$(ls -d "$SCOPE"/.idd-update.*)"; rm -r "$DAYS"; go LATEST=0.3.0; row "what a killed update left looks like a run that still works" "$BUSY"
+assert_eq "… so nothing changes" "0.2.1 ${LEFT##*/} spxa" "$(have) $(ls -A "$SCOPE" | paste -s -d ' ' -)"
+touch -t 200101010000 "$LEFT"; rm -r "$DAYS"; go LATEST=0.3.0; row "… and once it is old, it does not disturb an update" "updated from 0.2.1 to 0.3.0. To go back: npm install -g $PKG@0.2.1$STAY"
+assert_eq "… which takes it away" spxa "$(ls -A "$SCOPE")"
+npm_has 0.2.1; go LATEST=0.3.0 MEANWHILE='kill -TERM $RUN; while kill -0 $RUN 2>/dev/null; do /bin/sleep 0.1; done'
+for i in $(seq 50); do [ ! -e "$(echo "$SCOPE"/.idd-update.*)/bin/spxa" ] || break; sleep 0.1; done
+assert_eq "SIGTERM, and npm goes on alone: its folder is left, and the installed version works" "yes 0.2.1 ready " "$([ -e "$(echo "$SCOPE"/.idd-update.*)/bin/spxa" ] && echo yes) $(have) $(pf)"
+npm_has 0.2.1; go LATEST=0.3.0 STOP=0.3.0
+assert_eq "SIGTERM while the new version is tried in its place: the run ends without a line" "yes []" "$([ "$RC" -gt 128 ] && echo yes) [$OUT]"
+assert_eq "… and the one before is back" "0.2.1 spxa ready " "$(have) $(ls -A "$SCOPE") $(pf)"
 npm_has 0.2.1
 go LATEST=0.3.0 MEANWHILE="MEANWHILE= bash '$CUR' --platform linux-x64 > '$T/beside'; python3 '$RUN_ROOT/scripts/spec-change.py' preflight --cwd '$W/spec' --can-write yes --platform linux-x64 >> '$T/beside'"
 assert_eq "another run during the download: it finds the command, and its preflight is ready" '→ spectra update: checked today already|{"status": "ready", "message": ""}' "$(paste -s -d '|' - < "$T/beside")"
 row "… and the first one updates" "updated from 0.2.1 to 0.3.0. To go back: npm install -g $PKG@0.2.1$STAY"
+npm_has 0.2.1; go LATEST=0.3.0 MEANWHILE="MEANWHILE= XDG_CACHE_HOME='$T/c2' bash '$CUR' --platform linux-x64 > '$T/beside'"
+assert_eq "another run that has not checked that day, such as one after midnight" "→ spectra update: $BUSY" "$(cat "$T/beside")"
+row "… the first one updates" "updated from 0.2.1 to 0.3.0. To go back: npm install -g $PKG@0.2.1$STAY"; assert_eq "… and that is the version that is there" "0.3.0 spxa" "$(have) $(ls -A "$SCOPE")"
+npm_has 0.2.1; go LATEST=0.3.0 MEANWHILE="'$W/put' '$SCOPE/spxa' 0.2.5"; row "somebody installs another version during the download" "skipped: the installed version is no longer 0.2.1"; assert_eq "… it stays" "0.2.5 spxa" "$(have) $(ls -A "$SCOPE")"
 
 echo "spectra-current: a copy that is left alone"
 left() { # label line: the line, no call that installs or asks for a version, nothing below the home folder
@@ -282,7 +329,29 @@ app_has 3.0.0 brew; go RELEASE=v4.0.0 CASK=4.0.0; row "another first number" "4.
 app_has 3.1.0 brew; go RELEASE=v3.1.1 CASK=4.0.0; row "Homebrew offers another first number" "3.1.1 is out, 3.1.0 stays: Homebrew does not offer a newer one yet"
 app_has 3.0.0 brew; go CASK=3.1.1; row "GitHub does not answer" "failed: GitHub did not name a released version; 3.0.0 stays"; assert_eq "… Homebrew is not called" "" "$(calls brew)"
 app_has 3.0.0 brew; go RELEASE=v3.1.1 CASK=3.1.1 BREW_FAILS=1; row "Homebrew cannot install it" "failed: Homebrew did not install 3.1.1; 3.0.0 stays. To see why: $UP"
-app_has 3.0.0 brew; go RELEASE=v3.1.1 CASK=3.1.1 BROKEN=3.1.1; row "the new version does not run" "failed: Spectra does not run after the update to 3.1.1. Run: brew reinstall --cask spectra-app"
+# spectra-scenario: spec-on-every-issue / The desktop app does not run after its update / what an update of the desktop app that goes wrong leaves
+appw() { echo "$(appv) $(ls -A "$T/apps" | paste -s -d ' ' -) $(readlink "$APP/Contents/Current") $("$T/bin/spectra" --version) $(pf "${1:-}")"; }
+WHOLE="3.0.0 Spectra.app MacOS spxa 3.0.0 (core 3.1.0) ready "
+BACK="failed: Spectra does not run after the update to 3.1.1; 3.0.0 is back, from a copy"
+app_has 3.0.0 brew; assert_eq "before: the preflight is ready" "$WHOLE" "$(appw)"
+go RELEASE=v3.1.1 CASK=3.1.1 BROKEN=3.1.1; row "the new version does not run" "$BACK"; assert_eq "… the one before is there, whole, and alone" "$WHOLE" "$(appw 3.1.1)"
+rm -r "$DAYS"; go RELEASE=v3.1.1; row "… the next day Homebrew, which counts 3.1.1 as installed, offers nothing" "3.1.1 is out, 3.0.0 stays: Homebrew does not offer a newer one yet"
+app_has 3.0.0 brew; go RELEASE=v3.1.1 CASK=3.1.1 MEANWHILE="exit 1"; row "Homebrew takes the app away and then fails" "$BACK"; assert_eq "… the one before is there" "$WHOLE" "$(appw)"
+app_has 3.0.0 brew; go RELEASE=v3.1.1 CASK=3.1.1 MEANWHILE='kill -TERM $RUN; exit 1'
+assert_eq "SIGTERM while Homebrew works: the run ends without a line, and the one before is there" "yes [] $WHOLE" "$([ "$RC" -gt 128 ] && echo yes) [$OUT] $(appw)"
+app_has 3.0.0 brew; go RELEASE=v3.1.1 CASK=3.1.1 MEANWHILE='kill -KILL $RUN; exit 1'
+assert_eq "SIGKILL: the app is as Homebrew left it, and the copy is beside it" "gone 3.0.0" "$([ -e "$APP" ] || echo gone) $(APP="$(echo "$T/apps"/.idd-update.*)/old" && appv)"
+NO_COPY="3.1.1 is out, 3.0.0 stays: no copy of it can be made, and the new one may not run. To take it: $UP"
+for t in cp mktemp; do
+  app_has 3.0.0 brew; mkdir "$T/stuck"; ON="$T/stuck:$ON"   # cp stops halfway, as on a full disk
+  printf '#!/bin/sh\n[ "$1" != -RPp ] || /bin/mkdir "$3"\nexit 1\n' > "$T/stuck/$t"; chmod +x "$T/stuck/$t"; go RELEASE=v3.1.1 CASK=3.1.1
+  row "no copy can be made ($t fails)" "$NO_COPY"; refute_grep "… nothing is installed" "$UP" "$(cat "$LOG")"; assert_eq "… and nothing is left" "$WHOLE" "$(appw)"
+done
+app_has 3.0.0 brew; mkdir "$T/apps/.idd-update.other"; go RELEASE=v3.1.1 CASK=3.1.1; row "another run is at it" "$BUSY"; refute_grep "… nothing is installed" "$UP" "$(cat "$LOG")"
+assert_eq "… the app stays, and the folder of that run" "3.0.0 .idd-update.other Spectra.app ready " "$(appv) $(ls -A "$T/apps" | paste -s -d ' ' -) $(pf)"
+app_has 3.0.0 brew; mkdir "$T/stuck"; printf '#!/bin/sh\ncase "$1" in */old) exit 1 ;; esac\nexec /bin/mv "$@"\n' > "$T/stuck/mv"; chmod +x "$T/stuck/mv"; ON="$T/stuck:$ON"
+go RELEASE=v3.1.1 CASK=3.1.1 BROKEN=3.1.1; KEPT="$(echo "$T/apps"/.idd-update.*)/old"
+row "the one before cannot be put back" "failed: Spectra does not run after the update to 3.1.1, and 3.0.0 could not be put back. It is in $KEPT"; assert_eq "… it is there, and the preflight says what is missing" "3.0.0 install-spectra install Spectra" "$(APP="$KEPT" && appv) $(pf)"
 app_has 3.0.0 brew; echo x > "$APP/Contents/Info.plist"; go RELEASE=v3.1.1 CASK=3.1.1; left "the version of the app cannot be read" "skipped: the installed version cannot be read, or is not a released one"
 
 # ── a desktop app that is installed and not used ────────────────────────────
@@ -325,7 +394,7 @@ go LATEST=0.3.0 BROKEN=0.2.1; row "the update" "updated from 0.2.1 to 0.3.0. To 
 assert_eq "after: ready" "ready " "$(pf 0.2.1)"
 npm_has 0.2.1; go LATEST=0.2.1 BROKEN=0.2.1; row "there is no newer version" "0.2.1 is up to date"
 assert_eq "… the preflight answers the same" "install-spectra update Spectra:" "$(pf 0.2.1)"
-npm_has 0.2.1; go LATEST=0.3.0 BROKEN="0.2.1 0.3.0"; row "the new one does not run either" "failed: 0.3.0 does not run here; 0.2.1 stays. To see why: npm install -g $PKG@0.3.0"
+npm_has 0.2.1; go LATEST=0.3.0 BROKEN="0.2.1 0.3.0"; row "the new one does not run either" "failed: 0.3.0 does not run here; 0.2.1 stays. $(why)"
 assert_eq "… the preflight answers the same" "install-spectra update Spectra:" "$(pf 0.2.1)"
 
 echo "spectra-current: where it is called"
@@ -337,28 +406,40 @@ assert_exit "the contract has one bash block for it, in a section of its own" 0 
 for sh in bash zsh; do
   shp=$(type -P "$sh") || { echo "  - SKIP no $sh here"; continue; }
   npm_has 0.2.1; : > "$LOG"
-  OUT=$(cd "$T/repo" && env -i HOME="$T/me" PATH="$ON" W="$W" T="$T" LOG="$LOG" LATEST=0.3.0 CLAUDE_PLUGIN_ROOT="$PLUGIN" "$shp" "$W/block.sh" 2>&1); RC=$?
-  assert_eq "$sh: the block, as written, does it" "0 0.3.0 1" "$RC $(have) $(printf '%s\n' "$OUT" | grep -c '^→ spectra update: updated from 0.2.1 to 0.3.0')"
+  block() { OUT=$(cd "$T" && env -i HOME="$T/me" PATH="$ON" W="$W" T="$T" LOG="$LOG" LATEST=0.3.0 CLAUDE_PLUGIN_ROOT="$PLUGIN" CWD="$T/repo" "$shp" "$W/block.sh" 2>&1); RC=$?; }
+  block; assert_eq "$sh: the block, as written, does it" "0 0.3.0 1" "$RC $(have) $(printf '%s\n' "$OUT" | grep -c '^→ spectra update: updated from 0.2.1 to 0.3.0')"
+  npm_has 0.2.1; "$W/put" "$T/repo/node_modules/$PKG" 0.1.1; mkdir "$T/repo/node_modules/.bin"; ln -s "../$PKG/bin/spxa" "$T/repo/node_modules/.bin/spxa"; ON="./node_modules/.bin:$ON"
+  block; assert_eq "$sh: … a relative entry of PATH is seen from the folder of the run, not of the session" "0 0.2.1 → spectra update: $TWO" "$RC $(have) $OUT"
 done
+# Whole sentences: a word of each would still be there when the sentence says the opposite
+says() { assert_eq "$1" 1 "$(grep -cF -- "$2" <<< "$3")"; }   # label sentence text
 SEC="$(cat "$W/section")"
-assert_grep "the contract says when: the issue is going to leave a spec" "第 2 步決定要寫規格" "$SEC"
-assert_grep "… before a spec directory is made" "建立規格目錄" "$SEC"
-assert_grep "… with which time limit" "timeout 600000" "$SEC"
-assert_grep "… that the run goes on without a question" "把它印的行轉給人，然後照原來的流程往下，不停下，也不問人。" "$SEC"
-assert_grep "… and the two cases in which the preflight is asked again first" "下面兩種情況先重跑一次本步的 preflight 區塊，照它的答案做：印了 \`→ spectra update: failed:\`，或沒有印出 \`→ spectra update:\` 就結束" "$SEC"
-assert_grep "… when it is not run" "- 不必寫規格、preflight 回 \`third-party\` 或 \`declined\`、或照上表要停下的 status，都不跑。" "$SEC"
-ASK="$(grep -F -- '- `→ spectra install: ask`' "$REF")"
-assert_grep "the question before the first install says what follows from a yes" "之後一天最多檢查一次有沒有新版並自動更新，無人值守的 run 也會" "$ASK"; assert_grep "… and how to turn it off" "IDD_SKIP_SPECTRA_UPDATE=1" "$ASK"
-assert_grep "… and what to do with a message that asks for an update" '`update Spectra:`' "$SEC"
-assert_grep "… how to turn it off" "IDD_SKIP_SPECTRA_UPDATE=1" "$SEC"
-assert_grep "the table of step 1 sends that message there" "$NAME" "$(grep -F '| `install-spectra` |' "$REF")"
+says "the contract says when it is run, and with which time limit" "第 2 步決定要寫規格之後跑一次，在 propose 之前，也在下面的「建立規格目錄」之前（Bash 工具的 timeout 600000）：" "$SEC"
+says "… that the run goes on without a question" "把它印的行轉給人，然後照原來的流程往下，不停下，也不問人。" "$SEC"
+says "… the two cases in which the preflight is asked again first" "下面兩種情況先重跑一次本步的 preflight 區塊，照它的答案做：印了 \`→ spectra update: failed:\`，或沒有印出 \`→ spectra update:\` 就結束（例如時限到了）。正在用的那一份還能用時，答案和原來一樣，照樣往下。" "$SEC"
+says "… that an unattended run does it too, and not the first install" "無人值守的 run 也跑：安裝那一題說過之後會自動更新；人自己裝的，README 寫了怎麼關掉。第一次安裝仍照上一段，無人值守時不裝。" "$SEC"
+says "… how often" "- 一天最多檢查一次，記在 \`~/.cache/idd/spectra-check/\`（有設 \`XDG_CACHE_HOME\` 時在它底下）以日期為名的空資料夾。" "$SEC"
+says "… what is updated, and what is not" "只更新正在用的那一份：npm 全域安裝的 \`spxa\`，或 Homebrew 裝的桌面版，而且版本的第一個數字相同（\`spxa\` 裡的 Spectra 也一樣）；其他情況只說一聲，\`spxa\` 新版的授權條款不同時也是，由人自己讀過再更新。" "$SEC"
+says "… what is left when the new version does not run" "npm 的新版先裝在原來那一份旁邊，印得出 skill 內文才換上；桌面版先留一份複本，新版不能用就放回去。" "$SEC"
+says "… how to turn it off" "人可以設 \`IDD_SKIP_SPECTRA_UPDATE=1\` 整個關掉。" "$SEC"
+says "… when it is not run" "- 不必寫規格、preflight 回 \`third-party\` 或 \`declined\`、或照上表要停下的 status，都不跑。" "$SEC"
+says "… what to do with a message that asks for an update" "- 例外是 \`install-spectra\` 而 \`message\` 以 \`update Spectra:\` 開頭：要寫規格就先跑這一段，再重跑一次本步的 preflight 區塊，照它的答案做；仍然是這個答案就停下。只做一次。" "$SEC"
+says "… what Phase 0 of /idd-all does with that message" "印一行就往下走，留到這裡更新；它不查那一份更新得了嗎，所以更新不了的也會往下走，到這裡才停。更新關掉時就停在那裡。" "$SEC"
+says "… that the person decides about the hidden app" "由人決定，不替人改連結。" "$SEC"
+says "the table of step 1 sends that message there" "\`update Spectra:\` 開頭的，是找到的指令印不出它的 skill 內文，要更新，#648；先照「$NAME」更新，再跑一次 preflight，仍然這樣才停下，#747" "$(grep -F '| `install-spectra` |' "$REF")"
+says "the question before the first install says what follows from a yes, and how to turn it off" "也說明 IDD 之後一天最多檢查一次有沒有新版並自動更新，無人值守的 run 也會，設 \`IDD_SKIP_SPECTRA_UPDATE=1\` 可以關掉（#747）。" "$(grep -F -- '- `→ spectra install: ask`' "$REF")"
 for s in idd-implement idd-plan idd-all; do
   f="$PLUGIN/skills/$s/SKILL.md"
   assert_eq "$s points to the section once, and holds no copy of the call" "1 0" "$(grep -c "$NAME" "$f") $(grep -c 'spectra-current' "$f")"
 done
-ALL_AT="$(sed -n '/^#### Step 3b.0: /,/^#### Step 3b.0.5: /p' "$PLUGIN/skills/idd-all/SKILL.md")"
-assert_grep "idd-all does it in its own spec preflight" "$NAME" "$ALL_AT"; assert_grep "… and looks the table up with the new status" "重跑上面的區塊，用新的 status 查下表" "$ALL_AT"
-assert_grep "idd-implement does it in Step 0.6, when the issue leaves a spec" "會改變行為就寫規格（change 名稱 \`idd-<N>-<slug>\`），先照契約第 1 步的「$NAME」跑一次" "$(sed -n '/^### Step 0.6: /,/^### Step 1: /p' "$PLUGIN/skills/idd-implement/SKILL.md")"
-assert_grep "idd-plan does it in Step 2, when the issue leaves a spec" "要寫規格就照契約第 1 步的「$NAME」跑一次" "$(sed -n '/^### Step 2: /,/^### Step 2.5: /p' "$PLUGIN/skills/idd-plan/SKILL.md")"
+at_step() { sed -n "/^$2/,/^$3/p" "$PLUGIN/skills/$1/SKILL.md"; }
+says "idd-all does it in its own spec preflight, and looks the table up with the new status" "這個 tier 一定寫規格：回 \`ready\`、\`init-openspec\`，或 \`message\` 以 \`update Spectra:\` 開頭的 \`install-spectra\` 時，照下表做之前先照契約第 1 步的「$NAME」跑一次（#747）；那一段說要重跑 preflight 時，重跑上面的區塊，用新的 status 查下表。" "$(at_step idd-all '#### Step 3b.0: ' '#### Step 3b.0.5: ')"
+IMPL="$(at_step idd-implement '### Step 0.6: ' '### Step 1: ')"
+says "idd-implement does it in Step 0.6, when the issue leaves a spec" "會改變行為就寫規格（change 名稱 \`idd-<N>-<slug>\`），先照契約第 1 步的「$NAME」跑一次，接著照那一段往下，不停下來問（#747）；" "$IMPL"
+says "… and before it stops for a command that is too old" "其他的 \`install-spectra\` 停下（\`message\` 以 \`update Spectra:\` 開頭時先照契約更新一次，#747）。" "$IMPL"
+says "idd-plan does it in Step 2, when the issue leaves a spec" "再決定這張 issue 留下什麼，要寫規格就照契約第 1 步的「$NAME」跑一次（#747）。" "$(at_step idd-plan '### Step 2: ' '### Step 2.5: ')"
+
+# npm_has … go: every stand-in of npm in this suite noted a call without -g
+assert_eq "every call of npm had -g, so no .npmrc of the repository was read" "" "$(cat "$W/without-g" 2>/dev/null)"
 
 print_summary "spectra-current"
