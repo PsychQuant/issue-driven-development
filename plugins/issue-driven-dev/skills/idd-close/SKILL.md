@@ -1557,7 +1557,7 @@ The contract is [`references/distribution-detection.md`](../../references/distri
 Run it in the working tree of the repository whose change was closed: that is the one it judges. `<CWD>` is the folder of this close in the same repository: it says which plugin comes first when there are several, and the commits and pull requests of an issue that says it left no change are looked for there.
 
 ```bash
-python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/distribution-sync.py" detect --cwd '<CWD>' --issue '<N>' --github-repo '<OWNER/REPO>'
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/distribution-sync.py" detect --cwd='<CWD>' --issue='<N>' --github-repo='<OWNER/REPO>'
 ```
 
 It prints one JSON object:
@@ -1591,7 +1591,7 @@ fi
 echo "remote CI on ${SHA:-?}: $TOTAL check(s); not green: ${NOT_GREEN:-none}"
 ```
 
-Not green (a failing or running check, or `UNREADABLE`) → do not offer the sync: report those checks, [record](#record) with `--choice held`, and go on with the next step, 6.7. **Zero checks is not green either:** they may not have registered yet, or remote CI may not be running at all. Ask the user whether this repository really has no remote CI; proceed only if they say so, and put that into the audit with `--note`.
+Not green (a failing or running check, or `UNREADABLE`) → do not offer the sync: report those checks, [record](#record) with `--choice='held'`, and go on with the next step, 6.7. **Zero checks is not green either:** they may not have registered yet, or remote CI may not be running at all. Ask the user whether this repository really has no remote CI; proceed only if they say so, and put that into the audit with `--note`.
 
 > **ORCHESTRATED BY /idd-all**（#392）：args 沒有 `UNATTENDED MODE` 時照常詢問；有的話不問，取 `skip — I'll sync manually later`，要跑的命令列進輸出（見〈Orchestrated close〉）。
 
@@ -1602,21 +1602,21 @@ Not green (a failing or running check, or `UNREADABLE`) → do not offer the syn
 > "Issue #`<N>` closed. Detected distribution type: **`<type>`**. Sync to user-facing channel?"
 >
 > The labels are the values of `options`, in this order (default = first):
-> - **`chain to … now`** (`--choice chain`): invoke the skills of `chain` one after the other with the Skill tool, not in bash; a binary goes before the plugin that points at it
-> - **`skip — I'll sync manually later`** (`--choice skip`): the command is in the audit; the close is complete
-> - **`not applicable — this issue doesn't ship`** (`--choice not-applicable`): e.g. a test infra fix, an internal refactor, a docs-only change that reaches no user
+> - **`chain to … now`** (`--choice='chain'`): invoke the skills of `chain` one after the other with the Skill tool, not in bash; a binary goes before the plugin that points at it
+> - **`skip — I'll sync manually later`** (`--choice='skip'`): the command is in the audit; the close is complete
+> - **`not applicable — this issue doesn't ship`** (`--choice='not-applicable'`): e.g. a test infra fix, an internal refactor, a docs-only change that reaches no user
 
-The person can also answer in their own words, such as "only the binary, not the plugin". Do what they say, and give `record` those words: `--choice '<the words>'`. What came of it goes into `--note`. AskUserQuestion and the Skill tool are tools of the agent: neither can stand in a bash block (#47).
+The person can also answer in their own words, such as "only the binary, not the plugin". Do what they say, and give `record` those words, on one line: `--choice='<the words>'`. What came of it goes into a `--note`. AskUserQuestion and the Skill tool are tools of the agent: neither can stand in a bash block (#47).
 
 #### Record
 
 Whatever the outcome, append the `### Distribution Sync` audit to the closing comment of Step 4:
 
 ```bash
-python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/distribution-sync.py" record --repo '<OWNER/REPO>' --comment-id '<COMMENT_ID>' --detected '<FILE>' --scrub-attested '<SCRUB>'
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/distribution-sync.py" record --repo='<OWNER/REPO>' --comment-id='<COMMENT_ID>' --detected='<FILE>' --scrub-attested='<SCRUB>'
 ```
 
-`<COMMENT_ID>` is the number Step 4 printed for this issue, `<FILE>` is `saved`, `<SCRUB>` the privacy level of Step 4. Add to the same command, each only when it applies: `--choice` (only when `ask` was `true`), `--candidate <K>`, `--note '<one line>'`, and `--mention-attested '<names>'` with the list Step 4 passed: the whole comment is sent again through `gh-egress.sh`, which refuses a name nobody confirmed (exit 11). A value with `<` or `>` in it is refused as a placeholder nobody filled in, so write a note without them; a `'` in a value is written `'\''`.
+`<COMMENT_ID>` is the number Step 4 printed for this issue, `<FILE>` is `saved`, `<SCRUB>` the privacy level of Step 4. Add to the same command, each only when it applies: `--choice` (only when `ask` was `true`), `--candidate='<K>'`, `--note='<one line>'` (once for each line, when there are several), and `--mention-attested='<names>'` with the list Step 4 passed: the whole comment is sent again through `gh-egress.sh`, which refuses a name nobody confirmed (exit 11). Keep the `=`: after a blank, a value that begins with `-` is taken for an option. A value with `<` or `>` in it is refused as a placeholder nobody filled in: in the person's words and in a note, write an arrow `->` as `→`, and put the other uses into words. A `'` in a value is written `'\''`.
 
 #### Failure-mode summary
 

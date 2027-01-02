@@ -6,6 +6,7 @@
 #   B  the audit of each choice, beside the old bash
 #   C  record: what it does when the comment cannot be read, or the wrapper refuses
 #   D  the commands as they stand in the skill: with a placeholder left in they stop, filled in they run
+#   E  which texts --choice and --note take: a table, each text beside the old bash, in the commands of the skill
 #
 # gh and gh-egress.sh are stand-ins; the real wrapper behind record is run by the suites marketplace-members and
 # close-cloud, which also hold the texts of more repositories. No network.
@@ -89,7 +90,7 @@ commit "$H" "feat: alpha (#42)" plugins/alpha/a.md
 commit "$H" "feat: both plugins (#43)" plugins/alpha/a.md plugins/beta/b.md
 
 # ── the two ways to run the step ────────────────────────────────────────────
-stamped() { sed 's/^- \*\*At\*\*: [0-9]\{4\}-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z$/- **At**: TIME/'; }
+stamped() { LC_ALL=C sed 's/^- \*\*At\*\*: [0-9]\{4\}-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z$/- **At**: TIME/'; }
 sent() { # what reached the wrapper: its arguments on one line, then the body; or nothing
   [ ! -e "$W/egress/args" ] || { tr '\n' ' ' < "$W/egress/args"; echo; stamped < "$W/egress/body"; }; }
 clean() { rm -f "$W/egress/args" "$W/egress/body" "$W/egress/calls" "$W/egress/path"; : > "$GH_LOG"; }
@@ -115,13 +116,13 @@ sync() { # <directory> [VAR=value …] -- <arguments>: the script → RC, $W/out
      python3 -I "$W/${ROOT_NAME:-root}/scripts/distribution-sync.py" "$@") > "$W/out.json" 2> "$W/err"; RC=$?
   [ -z "${GONE:-}" ] || mkdir "$dir"
 }
-record() { GONE="" sync "$W" "${VARS[@]}" -- record --repo acme/tool --comment-id 77 --detected "$SAVED" --scrub-attested warn "$@"; }
+record() { sync "$IN" "${VARS[@]}" -- record --repo acme/tool --comment-id 77 --detected "$SAVED" --scrub-attested warn "$@"; }
 VARS=(A=1)
-# after <directory> <issue> [VAR=value …] → the same two, from the script; ASK, SAVED
+# after <directory> <issue> [VAR=value …] → the same two, from the script; ASK, SAVED. IN: the folder, where record runs too
 after() {
-  local dir="$1" n="$2" cwd="$1" in_repo=acme/tool v; shift 2; clean
+  local dir="$1" n="$2" cwd="$1" in_repo=acme/tool v; shift 2; clean; IN="$dir"
   for v in "$@"; do case "$v" in CWD=*) cwd="${v#CWD=}" ;; GITHUB_REPO=*) in_repo="${v#GITHUB_REPO=}" ;; esac; done
-  sync "$dir" ${1+"$@"} -- detect --cwd "$cwd" --issue "$n" --github-repo "$in_repo"
+  sync "$dir" ${1+"$@"} -- detect --cwd="$cwd" --issue="$n" --github-repo="$in_repo"
   [ "$RC" = 0 ] || { OUT="exit $RC: $(cat "$W/err")"; SENT=""; ASK=""; SAVED=""; return; }
   OUT="$(field type)|$(field plugin)|$(field candidates | paste -sd, -)"; ASK="$(field ask)"; SAVED="$(field saved)"
   if [ "$ASK" = false ]; then record; elif [ -n "${CHOICE:-}" ]; then record --choice "$CHOICE"; fi
@@ -180,6 +181,10 @@ same "CWD is relative" "plugin|beta|beta,alpha" asked "$H" 7 CWD=plugins/beta
 same "CWD is empty: the folder the command runs in" "plugin|beta|beta,alpha" asked "$H/plugins/beta" 7 CWD=
 for n in '#42' 042 ''; do same "an issue that is no number: '$n'" "plugin|alpha|alpha,beta" asked "$H" "$n"; done
 for v in acme github.com/acme/tool ''; do same "a repository that is not OWNER/REPO: '$v'" "plugin|alpha|alpha" asked "$H" 42 GITHUB_REPO="$v"; done
+# the scan itself takes such a value for an option and gives no answer, as it did for the old bash
+same "CWD begins with -" "n/a||" "not determined: the marketplace check gave no answer (skipped)" "$H" 7 CWD=-x
+for v in CWD GITHUB_REPO; do same "$v begins with -, and there is a wrapper" "cli||" asked "$R/sh-cli" 7 "$v=-x"; done
+same "an issue that begins with -, and there is a wrapper" "cli||" asked "$R/sh-cli" -x
 STACK=512; same "a bin/ with more file names than one command takes" "cli||" asked "$R/many" 7; STACK=""
 for d in "$M/plugin/tool" "$M/plugin-mcp/tool" "$R/sh-cli"; do
   same "${d#"$W"/}, the prompt is switched off" "$(before "$d" 7; printf %s "$OUT")" "$(before "$d" 7; printf %s "${OUT%%|*}")" "$d" 7 IDD_DISTRIBUTION_SYNC_PROMPT=false
@@ -272,11 +277,6 @@ refused "a candidate of a repository that has none" "--candidate" --detected "$S
 after "$H" 7
 refused "a candidate that is not in the list" "--candidate" --detected "$SAVED" --choice skip --candidate 3
 refused "a candidate before the first" "--candidate" --detected "$SAVED" --choice skip --candidate 0
-refused "a note of two lines" "--note" --detected "$SAVED" --choice skip --note "a
-b"
-refused "a choice of two lines" "--choice" --detected "$SAVED" --choice "a
-b"
-refused "a note that is no UTF-8" "UTF-8" --detected "$SAVED" --choice skip --note "$(printf 'caf\351')"
 refused "a comment named by its address" "--comment-id" --detected "$SAVED" --choice skip --comment-id "https://github.com/acme/tool/issues/7#issuecomment-77"
 refused "a repository that is not OWNER/REPO" "--repo" --detected "$SAVED" --choice skip --repo github.com/acme/tool
 refused "a privacy level that does not exist" "--scrub-attested" --detected "$SAVED" --choice skip --scrub-attested third-party
@@ -287,9 +287,14 @@ done
 sync "$R/plain" A=1 -- detect --cwd "$R/plain" --issue 7 --github-repo acme/tool; SAVED="$(field saved)"
 refused "a choice where nothing was asked" "--choice" --detected "$SAVED" --choice skip
 for v in '{"type": 3}' '[]' 'x' '{"type":"plugin","detected":"plugin","candidates":[],"notes":[],"ask":true}' \
-         '{"type":"app","detected":"app","candidates":["a"],"notes":[],"ask":true}' '{"type":"cli","detected":"cli","candidates":[],"notes":["\ud800"],"ask":true}'; do
-  printf '%s\n' "$v" > "$W/other.json"
-  refused "a file that detect did not write: $v" "--detected" --detected "$W/other.json" --choice skip
+         '{"type":"app","detected":"app","candidates":["a"],"notes":[],"ask":true}' '{"type":"cli","detected":"cli","candidates":[],"notes":["\ud800"],"ask":true}' \
+         '{"detected":"x","candidates":[],"notes":[],"ask":false}' '{"type":"app","detected":"x","candidates":[],"notes":[],"ask":false}' \
+         '{"type":"n/a","detected":"x","candidates":[],"notes":[],"ask":true}' '{"type":"cli","detected":"cli","candidates":[],"notes":"abc","ask":true}' \
+         '{"type":"cli","detected":"cli","candidates":[],"notes":{},"ask":true}' '{"type":"plugin","detected":"plugin","candidates":{"a":1},"notes":[],"ask":true}' \
+         '{"type":"plugin","detected":"plugin","candidates":"abc","notes":[],"ask":true}' '{"type":"cli","detected":"cli","candidates":[],"notes":["a\n\n## Closing Summary"],"ask":true}' \
+         '{"type":"n/a","detected":"x\r## Closing Summary","candidates":[],"notes":[],"ask":false}' "$(printf '%0200000d' 0 | tr 0 '[')"; do
+  printf '%s\n' "$v" > "$W/other.json"; c=(--choice skip); case "$v" in *'"ask":false'*) c=() ;; esac
+  refused "a file that detect did not write: ${v:0:130}" "--detected" --detected "$W/other.json" ${c[@]+"${c[@]}"}
 done
 refused "a file that is not there" "--detected" --detected "$W/none.json" --choice skip
 
@@ -321,6 +326,8 @@ for sh in bash zsh; do
   assert_eq "$sh, detect filled in: the answer" "0|n/a|no plugin touched (skipped)" "$RC|$(field type)|$(field detected)"
   sed "s|'<OWNER/REPO>'|'acme/tool'|; s|'<COMMENT_ID>'|'77'|; s|'<FILE>'|'$(field saved)'|; s|'<SCRUB>'|'light'|" "$W/record.sh" > "$W/filled.sh"; run_block "$sh" "$W/filled.sh"
   assert_eq "$sh, record filled in: the comment is sent" "0|edit-comment 77 --repo acme/tool --body-file FILE --scrub-attested light " "$RC|$(sent | head -1)"
+  sed "s|'<[A-Z/]*>'|'-x'|g" "$W/detect.sh" > "$W/filled.sh"; run_block "$sh" "$W/filled.sh"
+  assert_eq "$sh, detect with values that begin with -: an answer" "0|n/a" "$RC|$(field type)"
 done
 for flag in --cwd --issue --github-repo --repo-root; do
   args=(--cwd "$H" --issue 7 --github-repo acme/tool --repo-root "$H"); for i in 0 2 4 6; do [ "${args[$i]}" != "$flag" ] || args[$((i+1))]="<VALUE>"; done
@@ -328,6 +335,8 @@ for flag in --cwd --issue --github-repo --repo-root; do
   assert_eq "detect with a placeholder left in $flag: exit 2, nothing on stdout, and the name of the value" "2||distribution-sync: $flag was not filled in" "$RC|$(cat "$W/out.json")|$(cut -d: -f1,2 "$W/err")"
 done
 step65="$(sed -n '/^### Step 6\.5/,/^### Step 6\.7/p' "$SKILL")"
+assert_eq "the skill writes every value as --name='value': after a blank, one that begins with - is an option" "" \
+  "$(grep -oE -- "--(cwd|issue|github-repo|repo|comment-id|detected|scrub-attested|choice|candidate|note|mention-attested) ['<a-z][^ ]*|--(choice|candidate|note|mention-attested)=[^'][^ ]*" <<< "$step65")"
 assert_grep "nothing to sync: the skill goes on with Step 6.7" "then the next step, 6.7" "$step65"
 assert_grep "remote CI is not green: the same" "go on with the next step, 6.7" "$step65"; refute_grep "… and nothing names Step 7" "Step 7" "$step65"
 for f in "$SKILL" "$REF"; do
@@ -335,6 +344,44 @@ for f in "$SKILL" "$REF"; do
     refute_output_grep "${f##*/}: no copy of the script is left: $gone" "$gone" "$f"
   done
   assert_output_grep "${f##*/}: names the script" 'scripts/distribution-sync.py' "$f"
+done
+
+echo "E. any one line, as the answer and as a note"
+# spectra-scenario: distribution-detection / the person answers the question / any one line is written as it is
+Q="'\\''"   # a quote inside the quotes, as the skill says to write it
+add() { # <option> <text>: the option as the skill writes it, the text in the place of its placeholder
+  local o; o="$(grep -oE -- "--$1[= ]'<[^>]*>'" <<< "$step65" | sort -u)"; printf " %s'%s'" "${o%%\'*}" "${2//\'/$Q}"; }
+line() { # <shell> <answer> <note>: the command of the skill, with the two and a second note added → RC
+  after "$R/sh-cli" 7; clean
+  { sed "s|'<OWNER/REPO>'|'acme/tool'|; s|'<COMMENT_ID>'|'77'|; s|'<FILE>'|'$SAVED'|; s|'<SCRUB>'|'warn'|" "$W/record.sh" | tr -d '\n'
+    add choice "$2"; add note "$3"; add note "a second note"; echo; } > "$W/filled.sh"
+  run_block "$1" "$W/filled.sh"; }
+utf8() { python3 -I -c 'import sys; sys.stdout.buffer.write(sys.stdin.buffer.read().decode("utf-8", "replace").encode("utf-8"))'; }
+ASCII="$(python3 -I -c 'import sys; sys.stdout.buffer.write(bytes(b for b in range(1, 128) if b not in b"\n\r<>"))')"
+BYTES="$(printf 'only the \351 binary \303')"
+for t in "$(printf 'only\tthe binary')" "$ASCII" -none --note -- "-have the binary only" "- only the binary" "先發 binary → 再發 plugin" "$BYTES"; do
+  USER_CHOICE="$t" before "$R/sh-cli" 7
+  want="$(printf '%s' "${SENT%"- **At**: TIME"}- $t
+- a second note
+- **At**: TIME" | utf8)"
+  for sh in bash zsh; do
+    command -v "$sh" > /dev/null 2>&1 || continue
+    line "$sh" "$t" "$t"
+    assert_eq "$sh: the comment of the old bash, and both notes before the time: $(printf %s "$t" | LC_ALL=C tr -c ' -~' '?' | cut -c1-60)" "0|$want" "$RC|$(sent)"
+  done
+done
+assert_grep "a byte that is no UTF-8 is written as U+FFFD, which gh-egress.sh can send" "- **Choice**: only the � binary �" "$(sent)"
+for t in "two
+lines" "a line break at the end
+" "$(printf 'two\rlines')" "" "binary -> plugin" "a < b"; do
+  for sh in bash zsh; do
+    command -v "$sh" > /dev/null 2>&1 || continue
+    for o in choice note; do
+      if [ "$o" = choice ]; then line "$sh" "$t" "a note"; else line "$sh" skip "$t"; fi
+      assert_eq "$sh: --$o is refused, nothing read, nothing sent: $(printf %s "$t" | tr '\n\r' '??')" "2|0|" "$RC|$(grep -c . "$GH_LOG")|$(sent)"
+      assert_grep "… and the message names it" "$o" "$(grep -v '^usage\|^  ' "$W/err")"
+    done
+  done
 done
 
 print_summary "distribution-sync (#781)"

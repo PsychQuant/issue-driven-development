@@ -6,9 +6,10 @@ The mechanical half of idd-close Step 6.5 (references/distribution-detection.md)
 and the skills that publish.
 
 usage:
-  distribution-sync.py detect --cwd DIR --issue N [--github-repo R] [--repo-root DIR]
-  distribution-sync.py record --repo R --detected FILE --scrub-attested LEVEL [--comment-id ID]
-                       [--choice chain|skip|not-applicable|held|TEXT] [--candidate K] [--note TEXT] [--mention-attested LIST]
+  distribution-sync.py detect --cwd=DIR --issue=N [--github-repo=R] [--repo-root=DIR]
+  distribution-sync.py record --repo=R --detected=FILE --scrub-attested=LEVEL [--comment-id=ID]
+                       [--choice=chain|skip|not-applicable|held|TEXT] [--candidate=K] [--note=TEXT]... [--mention-attested=LIST]
+Write a value with `=`: after a blank, one that begins with `-` is taken for an option.
 
 detect judges the repository the command runs in (the top of its working tree, else the current directory), or the one of
 --repo-root. --cwd says which of several plugins is meant, and it names the clone no-repo-change.py reads (#866). A DIR of
@@ -27,9 +28,10 @@ but its own answer, one JSON object on stdout, which it also keeps in a file for
 
 record appends the `### Distribution Sync` audit to the closing comment ID, through gh-egress.sh.
   --choice           what was decided, only when ask is true: one of the three answers, `held` when remote CI is not green,
-                     or any other text: the answer of the person in their own words, which is written as it is
+                     or TEXT: the answer of the person in their own words
   --candidate        the plugin that was picked, as its place in `candidates` (1 is the first, which is the default)
-  --note             one more line of the audit, such as `**Remote CI**: none, the user confirmed it`
+  --note             one more line of the audit, such as `**Remote CI**: none, the user confirmed it`; can be given again
+  TEXT               any one line, written as it is; only bytes that are not UTF-8 become U+FFFD
   --mention-attested the names Step 4 confirmed: the whole comment is sent again, and without them it is refused (exit 11)
 A comment that cannot be read or changed is a warning on stderr and exit 0: the issue is closed already, and a lost audit
 does not hold anything. After exit 16 or 17 of the wrapper (a cloud session that shows its texts first, #778) the text is
@@ -63,6 +65,7 @@ TYPES = ("plugin", "mcp", "cli", "plugin+mcp", "plugin+cli")
 # how an answer begins, and what the audit then says of it; the person's own words can begin like one of them, or like none
 OUTCOME = (("chain to ", "invoked `%s`, see chained skill output above"), ("skip", "pending — run `%s` when ready"),
            ("not applicable", "this fix doesn't reach user-facing distribution surface"))
+LINE_BREAK = re.compile(r"[\r\n]")
 NOT_ASKED = "prompt skipped (IDD_DISTRIBUTION_SYNC_PROMPT=false, per IC_R011-style rollback)"
 
 
@@ -177,27 +180,29 @@ def detect(args):
 
 # ── record ──────────────────────────────────────────────────────────────────
 def saved_answer(path):
-    """What detect kept in this file, or None when it is not that."""
+    """What detect kept in this file, or None when it lacks something of what is read below."""
     try:
         with open(path, encoding="utf-8") as f:
             a = json.load(f)
-        ok = (isinstance(a["detected"], str) and isinstance(a["ask"], bool) and isinstance(a.get("choice", ""), str)
-              and all(isinstance(x, str) for k in ("candidates", "notes") for x in a[k])
-              and (not a["ask"] or a["type"] in TYPES and (len(a["candidates"]) > 0 or not a["type"].startswith("plugin"))))
-    except (OSError, ValueError, KeyError, TypeError):
+        text = "".join([a["detected"], a.get("choice", "")] + a["candidates"] + a["notes"])   # a TypeError for any other type
+        text.encode("utf-8")   # a ValueError for half of a surrogate pair
+        ok = (not LINE_BREAK.search(text) and isinstance(a["ask"], bool)
+              and (a["type"] in TYPES or a["type"] == "n/a" and not a["ask"])
+              and (len(a["candidates"]) > 0 or not a["type"].startswith("plugin")))
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
         return None
     return a if ok else None
 
 
-def audit(answer, choice, candidate, note):
+def audit(answer, choice, candidate, notes):
     """(the block that is appended, ""), or (None, why) when the call does not fit the answer."""
     kind, names = answer["type"], answer["candidates"]
     if not answer["ask"]:
-        if choice or candidate is not None:
+        if choice is not None or candidate is not None:
             return None, "nothing was asked about this repository: call it without --choice and --candidate"
         lines = ["**Detected**: " + answer["detected"]] + (["**Choice**: " + answer["choice"]] if "choice" in answer else [])
     else:
-        if not choice:
+        if choice is None:
             return None, "--choice is missing: the answer of the person, or held"
         if candidate is not None and not (kind.startswith("plugin") and 1 <= candidate <= len(names)):
             return None, "--candidate %d is not in the list of %d" % (candidate, len(names) if kind.startswith("plugin") else 0)
@@ -209,7 +214,7 @@ def audit(answer, choice, candidate, note):
             label = options_of(chain).get(choice, choice)
             outcome = next((text for start, text in OUTCOME if label.startswith(start)), "")
             lines += ["**Choice**: " + label, "**Outcome**: " + outcome.replace("%s", " → ".join(chain))]
-    lines += answer["notes"] + ([note] if note else [])
+    lines += answer["notes"] + notes
     now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     return "\n\n### Distribution Sync\n\n" + "".join("- %s\n" % line for line in lines + ["**At**: " + now]), ""
 
@@ -271,11 +276,7 @@ def record(args):
     text, why = audit(answer, args.choice, args.candidate, args.note)
     if text is None:
         return wrong(why)
-    try:
-        text = text.encode("utf-8")
-    except UnicodeEncodeError:
-        return wrong("the audit would not be text in UTF-8: look at --choice, --note and the file of --detected")
-    if append(args, text):
+    if append(args, text.encode("utf-8")):
         remove(args.detected)
     return 0
 
@@ -294,6 +295,14 @@ def block_values():
     return module
 
 
+def one_line(value):
+    """TEXT of --choice and --note. Bytes that are not UTF-8 become U+FFFD: gh-egress.sh sends nothing else."""
+    text = os.fsencode(value).decode("utf-8", "replace")   # fsencode: argv was decoded as the locale says
+    if not text or LINE_BREAK.search(text):
+        raise argparse.ArgumentTypeError("a text of one line is needed")
+    return text
+
+
 def main(argv):
     sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     ap = argparse.ArgumentParser(prog="distribution-sync.py", allow_abbrev=False)
@@ -308,16 +317,17 @@ def main(argv):
     r.add_argument("--comment-id", default="")
     r.add_argument("--detected", required=True)
     r.add_argument("--scrub-attested", required=True)
-    r.add_argument("--choice", default="")
+    r.add_argument("--choice", type=one_line)
     r.add_argument("--candidate", type=int)
-    r.add_argument("--note", default="")
+    r.add_argument("--note", type=one_line, action="append", default=[])
     r.add_argument("--mention-attested", default="")
     args = ap.parse_args(argv)
     check = block_values()
     for name, value in vars(args).items():
-        why = check.unfilled(value) if isinstance(value, str) else None
-        if why:
-            return wrong("--%s %s" % (name.replace("_", "-"), why))
+        for text in value if isinstance(value, list) else [value]:
+            why = check.unfilled(text) if isinstance(text, str) else None
+            if why:
+                return wrong("--%s %s" % (name.replace("_", "-"), why))
     if args.what == "detect":   # any other value is for the scan to judge, as it always was
         return detect(args)
     for name, kind in (("repo", "repo"), ("scrub_attested", "scrub")):
@@ -326,9 +336,6 @@ def main(argv):
             return wrong("--%s %s" % (name.replace("_", "-"), why))
     if args.comment_id and not re.fullmatch(r"[0-9]{1,20}", args.comment_id):
         return wrong("--comment-id is not the number of a comment: %r" % args.comment_id[:40])
-    for name in ("choice", "note"):
-        if re.search(r"[\x00-\x1f\x7f]", getattr(args, name)):
-            return wrong("--%s is one line" % name)
     return record(args)
 
 
