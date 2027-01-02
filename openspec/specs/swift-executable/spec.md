@@ -186,7 +186,7 @@ The `source` line of the record SHALL be the SHA-256 over the tracked files of t
 - When stdout is closed or nobody reads it, the exit code is 120 and stderr is empty. Python exits 0 when it is closed, and 120 with a message on stderr when nobody reads it.
 - The output is always UTF-8. Python writes in the encoding of the locale and fails for a character that it does not have; for half of a surrogate pair the two can also differ when the locale does not exist or `PYTHONUTF8` is set.
 - A SIGINT ends both programs by that signal, after what was to be put back is put back. Python prints a traceback on stderr then, the Swift program nothing.
-- A pattern that needs more than 10,000,000 steps ends the Swift program with exit code 1 and a line on stderr that names the limit; Python goes on. In what the program reads that takes about ten million characters: that many blanks at the end of one line, or that much text behind one `<!-- @trace` without an end.
+- A pattern that needs more than 10,000,000 steps ends the Swift program with exit code 1 and a line on stderr that names the limit; Python goes on. In what the program reads that takes about ten million blanks at the end of one line, or about five million characters behind one `<!-- @trace` without an end.
 
 #### Scenario: A subcommand is called with the same input
 
@@ -319,6 +319,27 @@ tests:
   - plugins/issue-driven-dev/scripts/tests/spectra-install/test.sh
   - plugins/issue-driven-dev/scripts/tests/spec-change-parity/test.sh
   - plugins/issue-driven-dev/scripts/tests/run-all-tests-self/test.sh
+-->
+
+
+<!-- @trace
+source: idd-912-fix2
+updated: 2027-01-02
+code:
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/references/spec-wrapper.md
+  - plugins/issue-driven-dev/scripts/spec-change.py
+  - plugins/issue-driven-dev/scripts/tests/spec-change-parity/make-cases.py
+  - plugins/issue-driven-dev/scripts/tests/spec-stage/random_specs.py
+  - plugins/issue-driven-dev/scripts/tests/spec-stage/test.sh
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/ArchiveSettle.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/Delta.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/Links.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/Markdown.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/Patterns.swift
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/Requirements.swift
+  - plugins/issue-driven-dev/swift/Tests/fixtures/make_python_text.py
+  - plugins/issue-driven-dev/swift/Tests/fixtures/python-text.json
 -->
 
 ---
