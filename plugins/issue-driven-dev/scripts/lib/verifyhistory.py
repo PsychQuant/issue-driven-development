@@ -222,8 +222,14 @@ def came_from(cwd, at, base, head, last):
     return LAST_FIX if last and not is_ancestor(cwd, commit, last) else THIS_CHANGE
 
 
+def parts(where):
+    """(path, ":line" or "") of a place."""
+    return re.fullmatch(r"(.*?)(:[0-9]+)?", where, re.DOTALL).groups("")
+
+
 def locate(cwd, rows, places, base, head, last):
-    """The places of this round's rows to fix. `places`: {row: {"at": "path", "path:line" or "none", "kind": "…"}}."""
+    """The places of this round's rows to fix. `places`: {row: {"at": "path", "path:line" or "none", "kind": "…"}}. The path may
+    be written as `./a` or from the root of the disk; it is kept as git names it (#981)."""
     out, bad = [], []
     for r in to_fix(rows):
         p = places.get(r["row"])
@@ -237,14 +243,16 @@ def locate(cwd, rows, places, base, head, last):
             bad.append(f"{name}: the kind is a short name of the defect (up to {KIND_MAX} characters, without | ` < > # and "
                        "not starting with an Action)")
             continue
-        path = re.sub(r":[0-9]+$", "", at)
+        path, line = parts(at)
+        path = os.path.relpath(os.path.join(cwd, path), cwd)
         try:
-            if re.search(r"[|`\n]", at):
+            if re.search(r"[|`\r\n]", at):
                 raise Stop("the path holds a character a table cannot show")
-            if at != "none" and not git(cwd, "ls-tree", "-r", "--name-only", head, "--", path):
+            # with `./`: git reads a path that starts with `:` as something else than a name
+            if at != "none" and not git(cwd, "ls-tree", "-r", "--name-only", head, "--", "./" + path):
                 raise Stop("no such file at the reviewed commit; a file that is missing is `\"at\": \"none\"`")
-            out.append({"row": r["row"], "where": at, "kind": kind,
-                        "from": NO_LINE if at == "none" else came_from(cwd, at, base, head, last)})
+            out.append({"row": r["row"], "where": path + line, "kind": kind,
+                        "from": NO_LINE if at == "none" else came_from(cwd, path + line, base, head, last)})
         except Stop as exc:
             bad.append(f"{name}: {at} could not be found at the reviewed commit ({exc})")
     if bad:
@@ -253,16 +261,28 @@ def locate(cwd, rows, places, base, head, last):
 
 
 def path_of(place):
-    return re.sub(r":[0-9]+$", "", place["where"])
+    return parts(place["where"])[0]
+
+
+def names_at(cwd, commit):
+    """{a path as a report gives it back: the path} of every file of `commit`; each path also stands for itself. A report shows
+    a path in a code span, so GitHub changes nothing in it: only what `norm` levels is lost when it is read."""
+    names = [entry.partition("\t")[2] for entry in git(cwd, "ls-tree", "-r", "-z", commit).split("\0") if entry]
+    return {**{rendered.norm(n): n for n in names}, **{n: n for n in names}}
 
 
 def with_gone(cwd, rounds, head):
-    """The places of every earlier round, each with `gone`: its file was at the head of that round and is not at the head of
-    the next one, renamed or written again under another name. A path that a report does not show as it is was never there,
-    so it is not gone."""
-    files = [set(git(cwd, "ls-tree", "-r", "--name-only", "-z", h).split("\0")) for h in [r["head"] for r in rounds] + [head]]
-    return [[dict(p, gone=path_of(p) in here and path_of(p) not in later) for p in r["places"]]
-            for r, here, later in zip(rounds, files, files[1:])]
+    """The places of every earlier round, each with the path git names at the head of that round, and with `gone`: that file is
+    not at the head of the next round. A path that names no file there (reports had no code spans before #981, and GitHub drew
+    `__init__.py` in bold) stays as it was read, and it is not gone."""
+    files, out = [names_at(cwd, h) for h in [r["head"] for r in rounds] + [head]], []
+    for r, here, later in zip(rounds, files, files[1:]):
+        out.append([])
+        for p in r["places"]:
+            read, line = parts(p["where"])
+            path = here.get(read) or here.get(read.strip(), read)
+            out[-1].append(dict(p, where=path + line, gone=path in here and later.get(path) != path))
+    return out
 
 
 def again(before, now):
@@ -282,11 +302,11 @@ def convergence(rounds):
     if len(rounds) >= 3 and all(r and all(p["from"] == LAST_FIX for p in r) for r in rounds[-2:]):
         return "going round", "what held the last two rounds came from the fix before each of them"
     if len(rounds) >= 3:
-        same = sorted((path_of(x), path_of(y), path_of(z), z["kind"].casefold())
-                      for x in rounds[-3] for y in rounds[-2] if again(x, y) for z in rounds[-1] if again(y, z))
-        if same:
-            *paths, kind = same[0]
-            files = ", then ".join("./" + path for path, _ in itertools.groupby(paths))
+        same = [(path_of(x), path_of(y), path_of(z), z["kind"].casefold())
+                for x in rounds[-3] for y in rounds[-2] if again(x, y) for z in rounds[-1] if again(y, z)]
+        if same:   # the fewest files: a defect that is still in its own file did not move to another one
+            *paths, kind = min(same, key=lambda found: (len(set(found[:3])), found))
+            files = ", then ".join(f"`./{path}`" for path, _ in itertools.groupby(paths))
             return "going round", f"{kind} in {files} in each of the last three rounds"
     return "no loop seen", ""
 
@@ -309,7 +329,8 @@ def size_line(cwd, base, head, last):
 
 
 def section(cwd, history, rows, places, base, head):
-    """The lines of this round's `Rounds so far` section."""
+    """The lines of this round's `Rounds so far` section. What a later round compares, the place and the kind, stands in a code
+    span: GitHub draws everything else as Markdown, and `__init__.py` would come back as another name (#981)."""
     rounds = history.get("rounds") or []
     last = rounds[-1] if rounds else None
     own = locate(cwd, rows, places, base, head, last["head"] if last else None)
@@ -317,7 +338,7 @@ def section(cwd, history, rows, places, base, head):
     out = [TITLE, "", size_line(cwd, base, head, last), "", "| " + " | ".join(COLUMNS) + " |", "|" + "---|" * len(COLUMNS)]
     for k, found in enumerate(every, 1):
         held = to_fix(rounds[k - 1]["rows"]) if k <= len(rounds) else own
-        out += [f"| {k} | {p['row']} | {p['where'] if p['where'] == 'none' else './' + p['where']} | {p['kind']} | {p['from']} |"
+        out += [f"| {k} | {p['row']} | {p['where'] if p['where'] == 'none' else '`./' + p['where'] + '`'} | `{p['kind']}` | {p['from']} |"
                 for p in found] or [f"| {k} | - | {'not recorded' if held else 'nothing to fix'} | - | - |"]
     gaps = [k for k, r in enumerate(rounds, 1) if k > len(every) - 3 and to_fix(r["rows"]) and not r["places"]]
     unread = history.get("unread") or (f"the report of round {gaps[-1]} does not say where its findings are" if gaps else "")

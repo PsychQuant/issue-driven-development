@@ -1,0 +1,122 @@
+"""Any file name goes through three verify rounds and is still the same file (#981).
+
+    any-path.py <verify-round.py> <comment.py> <round folder> <empty git repository>
+
+COUNT names are made at random, with one seed: letters and digits among characters that Markdown, GitHub or the reader of a
+report treats in a way of its own. A few fixed names come before them. One defect is in each file in rounds 1 and
+2. The fix after round 2 renames every second file. Every report is written by `check` and read back by `history` from what
+the stand-in for GitHub draws. The table of round 3 has to list every file of rounds 1 and 2 as git names it. For the first
+LOOPS names, round 3 has the defect in that file only, and has to say that the rounds go round, with the names of the files:
+one report says it of one defect, so each takes a report of its own. Prints what did not hold, with the seed, and exits 1."""
+import json
+import os
+import random
+import subprocess
+import sys
+import unicodedata
+
+vr, comment, folder, repo = sys.argv[1:5]
+SEED, COUNT, LOOPS = 981, 40, 8
+PLAIN = "abcz0129"
+ODD = list("_*~()[]!<>&;#@:$\\'\"+=-., \t") + ["__", "**", "--", "  ", "&lt;", "（", "）", "＿", "：", "１", "é", "e\u0301", "\u200d", "\u00ad", "規", "🙂"]
+rnd = random.Random(SEED)
+
+
+def git(*args, stdin=None):
+    return subprocess.run(["git", "-C", repo, *args], input=stdin, stdout=subprocess.PIPE, check=True, encoding="utf-8").stdout.strip()
+
+
+def levelled(name):
+    """What is left of a name when full-width letters, spaces and characters without a width are levelled: two names that
+    differ in nothing else may be taken for each other, so only one of them is used."""
+    return "".join(c for c in unicodedata.normalize("NFKC", name) if unicodedata.category(c) != "Cf" and not c.isspace()).casefold()
+
+
+def part():
+    return "".join(rnd.choice(ODD) if rnd.random() < 0.6 else rnd.choice(PLAIN) for _ in range(rnd.randint(2, 9)))
+
+
+names, seen = ["pkg/__init__.py", "src/__tests__/day.js", "docs/規則（一）.md", "src/index.ts", ":(top) a.txt"], set()
+while len(names) < COUNT:
+    parts = [part() for _ in range(rnd.randint(1, 3))]
+    if all(p.strip(". \t\u200d\u00ad") and p.casefold() != ".git" for p in parts):
+        names.append("/".join(parts))
+names = [n for n in names if not (levelled(n) in seen or seen.add(levelled(n)))]
+
+
+def commit(files):
+    """A commit that holds `files` ({name: text}), made without writing them into the folder: not every file system has every name."""
+    blobs = {text: git("hash-object", "-w", "--stdin", stdin=text) for text in set(files.values())}
+    git("rm", "-r", "-q", "--cached", "--ignore-unmatch", ".")
+    git("update-index", "-z", "--add", "--index-info", stdin="".join(f"100644 {blobs[t]}\t{n}\0" for n, t in files.items()))
+    git("commit", "-q", "--allow-empty", "-m", "x")
+    return git("rev-parse", "HEAD")
+
+
+def kind(i):
+    """The name of the defect in file `i`. One holds what Markdown draws in bold, in a file with a plain name."""
+    return f"kind {i}" + (" of __this__" if i == 3 else "")
+
+
+git("config", "core.precomposeunicode", "false")   # macOS: `e` with its accent apart stays two characters
+moved = {n: f"new/{k}.txt" if k % 2 == 0 else n for k, n in enumerate(names)}
+old = {"zz-old.sh": "old\n"}
+base = commit(old)
+heads = [commit({**old, **{n: "one\n" for n in names}}), commit({**old, **{n: "one\ntwo\n" for n in names}}),
+         commit({**old, **{moved[n]: "one\ntwo\n" for n in names}})]
+
+
+def run(*args):
+    done = subprocess.run([sys.executable, vr, *args], capture_output=True, encoding="utf-8")
+    if done.returncode:
+        sys.exit(f"any-path.py: seed {SEED}: {args[0]} exited {done.returncode}: {done.stderr.strip()[-600:]}\nnames: {names!r}")
+    return done.stdout
+
+
+def spelled(name):
+    """The place as a coordinator may write it: all of these name the same file."""
+    return rnd.choice([name, "./" + name, os.path.join(repo, name)])
+
+
+def check(head, places):
+    """`check` writes the report about `head`: one Blocking row for each of `places` ([path, kind])."""
+    rows = "".join(f"| {k} | HIGH | x | logic | Blocking |\n" for k in range(1, len(places) + 1))
+    report = os.path.join(folder, "master.md")
+    with open(report, "w", encoding="utf-8") as fh:
+        fh.write(f"## Verify: #7\n\n### Engine\nmanual\n6 / 6 reviewers completed\n\n### Aggregate\n**FAIL** — {len(places)} blocking, 0 in-scope fix, 0 "
+                 f"follow-up\n\n**Reviewed**: `{base}..{head}`\n\n### 要求覆蓋率\n1 / 1 requirements addressed\n\n### Findings（合併後）\n"
+                 f"| # | Severity | Finding | Source | Action |\n|---|---|---|---|---|\n{rows}\n### Scope Check\nnone\n")
+    with open(os.path.join(folder, "places.json"), "w", encoding="utf-8") as fh:
+        json.dump({str(k): {"at": spelled(path) + ":1", "kind": kind} for k, (path, kind) in enumerate(places, 1)}, fh)
+    said = json.loads(run("check", "--dir", folder, "--report", report, "--repo", "o/r", "--rows", os.path.join(folder, "rows.json"), "--places",
+                          os.path.join(folder, "places.json"), "--cwd", repo, "--expect-base", base, "--expect-sha", head).strip().splitlines()[-1])
+    with open(report, encoding="utf-8", newline="\n") as fh:
+        return fh.read(), said
+
+
+posted = []
+for k, head in enumerate(heads):
+    with open(os.environ["COMMENTS"], "w", encoding="utf-8") as fh:
+        subprocess.run([sys.executable, comment, *posted], stdout=fh, check=True)
+    run("history", "--dir", folder, "--repo", "o/r", "--issues", "7", "--base", base, "--head", head, "--cwd", repo)
+    if k < 2:
+        text, _ = check(head, [(n, kind(i)) for i, n in enumerate(names)])
+        path = os.path.join(folder, f"round{k + 1}.md")
+        with open(path, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
+        posted += [str(k + 1), "me", "OWNER", path]
+
+bad = []   # compared without the marks of a code span: what counts is the name, not how the report writes it
+for i, n in enumerate(names[:LOOPS]):
+    text, said = check(heads[2], [(moved[n], kind(i)), ("zz-old.sh", "older")])
+    text, files = text.replace("`", ""), f"./{n}" + (f", then ./{moved[n]}" if moved[n] != n else "")
+    if f"\nConvergence: going round ({kind(i)} in {files} in each of the last three rounds)\n" not in text:
+        bad.append(f"{n!r} → {moved[n]!r}: {text[text.index('Convergence:'):].strip()}")
+    elif not said.get("loop"):
+        bad.append(f"{n!r}: the gate does not see the loop: {said.get('loop')!r}")
+for k in (1, 2):
+    bad += [f"{n!r} is not in the table of round 3 as it is, for round {k}" for i, n in enumerate(names)
+            if f"| {k} | {i + 1} | ./{n}:1 | {kind(i)} |" not in text]
+if bad:
+    sys.exit(f"any-path.py: seed {SEED}, {len(bad)} did not hold:\n" + "\n".join(bad))
+print(f"{len(names)} names")

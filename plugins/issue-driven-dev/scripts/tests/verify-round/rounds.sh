@@ -332,6 +332,9 @@ for rounds, want in [
     ([[p("parse:1", "date", E)], [p("summary:1", "date", F), p("z:1", "y", E)], [p("batch:1", "date", F), p("z:2", "w", E)]], "going round"),
 ]:
     assert v.convergence(rounds)[0] == want, (rounds, v.convergence(rounds))
+# the file held all three rounds, and the last fix wrote the same kind in another one too: the defect did not move
+why = v.convergence([[p("c:1", "q", E)], [p("c:1", "q", E)], [p("b:1", "q", F), p("c:1", "q", E)]])[1]
+assert why == "q in `./c` in each of the last three rounds", why
 text = "a\n\n### Scope Check\nnone\n"
 assert v.without_section(text) == text
 assert v.without_section("a\n\n" + v.TITLE + "\n\nx\n\n### Next\ny\n") == "a\n\n### Next\ny\n"
@@ -362,16 +365,16 @@ printf '{"1": {"at": "a.sh:4", "kind": "quoting"}}' > "$D/places.json"; GH_DOWN=
 assert_exit "… with the place: exit 3, as before" 3 "$RC"; assert_output_grep "… and the section is in it" "Convergence: going round" "$D/master.md"
 # spectra-scenario: idd-verify / A fix that adds to the change / what a report says about the rounds
 mine '{"1": {"at": "a.sh:4", "kind": "Quoting"}}'; assert_exit "a third round on the same defect: posted" 0 "$RC"; M="$(cat "$D/master.md")"
-assert_grep "the line was written by the last fix, from git" '| 3 | 1 | ./a.sh:4 | Quoting | the last fix |' "$M"
-assert_grep "the rounds before it are listed from their reports" '| 2 | 1 | ./a.sh:3 | quoting | the last fix |' "$M"
+assert_grep "the line was written by the last fix, from git" '| 3 | 1 | `./a.sh:4` | `Quoting` | the last fix |' "$M"
+assert_grep "the rounds before it are listed from their reports" '| 2 | 1 | `./a.sh:3` | `quoting` | the last fix |' "$M"
 assert_grep "the size of the change, and that it grew" "Size of the change: 1 files, +3 -0 (last round: +2 -0; it grew" "$M"
 assert_grep "the rounds go round" "Convergence: going round (" "$M"
 assert_grep "… and the gate hands on why" '"loop": "what held the last two rounds' "$OUT"
 check_here; assert_eq "checked again: one section" 1 "$(grep -c '^### Rounds so far' "$D/master.md")"
 mine '{"1": {"at": "a.sh:1", "kind": "quoting"}}'
-assert_output_grep "a line of the base is said to be older than this change" '| ./a.sh:1 | quoting | before this change |' "$D/master.md"
+assert_output_grep "a line of the base is said to be older than this change" '| `./a.sh:1` | `quoting` | before this change |' "$D/master.md"
 mine '{"1": {"at": "none", "kind": "a missing test"}}'
-assert_output_grep "something missing has no line" '| none | a missing test | no line given |' "$D/master.md"
+assert_output_grep "something missing has no line" '| none | `a missing test` | no line given |' "$D/master.md"
 report '**PASS** — 0 blocking, 0 in-scope fix, 0 follow-up'; ranged; echo '{}' > "$D/places.json"; check_here
 assert_exit "a clean report with the section is posted" 0 "$RC"; assert_grep "… and stays clean for the gate" '"status": "clean"' "$OUT"
 cp "$U/history.json" "$D/history.json"; mine '{"1": {"at": "a.sh:4", "kind": "quoting"}}'
@@ -386,9 +389,11 @@ R="$(git_fixture_mktemp)" || exit 1; git_fixture_init "$R"; mkdir "$R/pkg"
 commit_r() { git -C "$R" add -A; git -C "$R" commit -q -m "$1"; git -C "$R" rev-parse HEAD; }
 lines_r() { local n; for n in guard.py pkg/__init__.py other.sh; do printf '%s\n' "$@" | sed "s|^|$n |" > "$R/$n"; done; }
 lines_r old; R0=$(commit_r base); lines_r old one; R1=$(commit_r "feat: one"); lines_r old one two; R2=$(commit_r "fix: round 1")
-moved() { # name, the file of rounds 1 and 2, what the fix after round 2 does, the place and the kind in round 3, the line of the report
-  old_report "$W/m1" "$R0" "$R1" '| 1 | HIGH | wrong day | logic | Blocking |'; places_in "$W/m1" "1 | 1 | ./$2:2 | day missing | an earlier part of this change"
-  old_report "$W/m2" "$R0" "$R2" '| 1 | HIGH | wrong day | logic | Blocking |'; places_in "$W/m2" "2 | 1 | ./$2:3 | day missing | the last fix"
+moved() { # name, the file of rounds 1 and 2, what the fix after round 2 does, the place and the kind in round 3, the line of the
+  # report[, the place in round 2 when it is another]. PLAIN=1: the reports of rounds 1 and 2 have no code spans, as before #981
+  local q='`' from="the last fix"; [ -z "${PLAIN:-}" ] || q=""; [ -z "${7:-}" ] || from="an earlier part of this change"
+  old_report "$W/m1" "$R0" "$R1" '| 1 | HIGH | wrong day | logic | Blocking |'; places_in "$W/m1" "1 | 1 | $q./$2:2$q | ${q}day missing$q | an earlier part of this change"
+  old_report "$W/m2" "$R0" "$R2" '| 1 | HIGH | wrong day | logic | Blocking |'; places_in "$W/m2" "2 | 1 | $q./${7:-$2:3}$q | ${q}day missing$q | $from"
   python3 "$W/comment.py" 1 me OWNER "$W/m1" 2 me OWNER "$W/m2" > "$COMMENTS"
   git -C "$R" checkout -q -B fix "$R2"; ( cd "$R" && eval "$3" ); R3=$(commit_r "fix: round 2")
   vr history --dir "$D" --repo o/r --issues 7 --base "$R0" --head "$R3" --cwd "$R"
@@ -400,20 +405,36 @@ moved() { # name, the file of rounds 1 and 2, what the fix after round 2 does, t
   assert_exit "$1: posted" 0 "$RC"; assert_eq "… and the line" "$6" "$(grep '^Convergence:' "$D/master.md")"; }
 REWRITE='git rm -q guard.py; echo "let day = 1" > Guard.swift'
 moved "deleted, and written again in another language" guard.py "$REWRITE" Guard.swift:1 "day missing" \
-  "Convergence: going round (day missing in ./guard.py, then ./Guard.swift in each of the last three rounds)"
+  'Convergence: going round (day missing in `./guard.py`, then `./Guard.swift` in each of the last three rounds)'
 assert_grep "… and the gate hands on why" '"loop": "day missing in ./guard.py, then ./Guard.swift in each' "$OUT"
 moved "renamed, the line as it was" guard.py 'git mv guard.py days.py' days.py:2 "day missing" \
-  "Convergence: going round (day missing in ./guard.py, then ./days.py in each of the last three rounds)"
-assert_output_grep "… which an earlier part of the change wrote" '| 3 | 1 | ./days.py:2 | day missing | an earlier part of this change |' "$D/master.md"
+  'Convergence: going round (day missing in `./guard.py`, then `./days.py` in each of the last three rounds)'
+assert_output_grep "… which an earlier part of the change wrote" '| 3 | 1 | `./days.py:2` | `day missing` | an earlier part of this change |' "$D/master.md"
 moved "deleted, but another kind of defect in the new file" guard.py "$REWRITE" Guard.swift:1 "no help text" "Convergence: no loop seen"
 moved "still there, and the same kind on an old line of another file" guard.py 'echo x > new.txt' other.sh:2 "day missing" "Convergence: no loop seen"
-# GitHub draws __init__ in bold, so the path read back from the report is that of no file: it is not gone for that
-moved "a path GitHub draws in another way" pkg/__init__.py 'echo x > new.txt' other.sh:2 "day missing" "Convergence: no loop seen"
+moved "deleted with nothing in its place, and the same kind on an old line of another file" guard.py 'git rm -q guard.py' other.sh:2 "day missing" \
+  'Convergence: going round (day missing in `./guard.py`, then `./other.sh` in each of the last three rounds)'
+# what counts is whether the file was gone when round 2 was reviewed, not whether it is by now
+moved "deleted only after round 2, which was in the other file already" guard.py 'git rm -q guard.py' other.sh:2 "day missing" "Convergence: no loop seen" other.sh:2
+PLAIN=1 moved "reports posted before the places were code spans" guard.py 'git mv guard.py days.py' days.py:2 "day missing" \
+  'Convergence: going round (day missing in `./guard.py`, then `./days.py` in each of the last three rounds)'
+# GitHub drew __init__ in bold there, so the path read back is that of no file: it is not gone for that
+PLAIN=1 moved "… with a path GitHub drew in another way" pkg/__init__.py 'echo x > new.txt' other.sh:2 "day missing" "Convergence: no loop seen"
 moved "… and a path git refuses does not hold the round" ../guard.py 'echo x > new.txt' other.sh:2 "day missing" "Convergence: no loop seen"
+# spectra-scenario: idd-verify / The file was written again in another language / a path is read back as git names it
+A="$(git_fixture_mktemp)" || exit 1; git_fixture_init "$A"
+OUT="$(python3 "$HERE/any-path.py" "$VR" "$W/comment.py" "$D" "$A" 2>&1)"; RC=$?
+[ "$RC" = 0 ] || printf '%s\n' "$OUT"
+assert_exit "files with names made at random: each is followed from round to round under the name git has" 0 "$RC"
 # what the coordinator reads: the order of the fix, where a scenario comes from, how a kind is named
 LOOP_DOC="$(sed -n '/^## 報告寫 `Convergence: going round` 時/,$p' "$PLUGIN/references/fix-rounds.md")"
 assert_grep "a loop: the first step looks at the rule itself" "1. **先看規則本身" "$LOOP_DOC"
+for a in replaced kept "not one rule"; do assert_grep "… and ends in a line of the plan: $a" "**Rule**: $a: " "$LOOP_DOC"; done
+assert_grep "… and a scenario somebody asked for is not deleted without asking" "人要求過的情境，問過人才刪" "$LOOP_DOC"
 assert_grep "each fix round: a new scenario needs a source" "新增情境之前，先說出是誰要的" "$(cat "$PLUGIN/references/fix-rounds.md")"
+assert_grep "… which the example of a reviewer is not" "reviewer 舉的例子不是來源" "$(cat "$PLUGIN/references/fix-rounds.md")"
+for f in references/spec-wrapper.md skills/idd-all/SKILL.md; do
+  assert_grep "… and where a fix is told to add an Example, it is told so: $f" "fix-rounds.md)〈修正時〉第 6 點" "$(grep '^.*Blocking 的修正要留下' "$PLUGIN/$f")"; done
 assert_grep "the skill says how a kind is named" '類別寫壞掉的那一條規則' "$(cat "$V")"
 
 # spectra-scenario: idd-verify / A row left for another issue / the next report keeps a row that was not fixed
@@ -451,14 +472,16 @@ assert_grep "the step that merges the findings says who copies the row" '都抄�
 # a file the change deleted is not at the reviewed commit
 H="$(git_fixture_mktemp)" || exit 1; git_fixture_init "$H"
 echo x > "$H/gone.sh"; git -C "$H" add -A; git -C "$H" commit -q -m b; HB=$(git -C "$H" rev-parse HEAD)
-git -C "$H" rm -q gone.sh; echo y > "$H/kept.sh"; git -C "$H" add -A; git -C "$H" commit -q -m h; HH=$(git -C "$H" rev-parse HEAD)
-assert_eq "a place in a file the change deleted is refused" "refused" "$(python3 - "$PLUGIN/scripts/lib" "$H" "$HB" "$HH" <<'PY'
+git -C "$H" rm -q gone.sh; echo y > "$H/kept.sh"; printf y > "$H/a|b"; printf y > "$H/a\`b"; printf y > "$H/a"$'\r'"b"; git -C "$H" add -A; git -C "$H" commit -q -m h; HH=$(git -C "$H" rev-parse HEAD)
+assert_eq "a place in a file the change deleted is refused, and so is a path no table can show" "accepted refused refused refused refused" "$(python3 - "$PLUGIN/scripts/lib" "$H" "$HB" "$HH" <<'PY'
 import sys; sys.path.insert(0, sys.argv[1]); import verifyhistory as v
 rows = [{"row": "1", "severity": "HIGH", "action": "Blocking"}]
-try:
-    v.locate(sys.argv[2], rows, {"1": {"at": "gone.sh", "kind": "k"}}, sys.argv[3], sys.argv[4], None); print("accepted")
-except v.BadPlaces:
-    print("refused")
+def told(at):
+    try:
+        v.locate(sys.argv[2], rows, {"1": {"at": at, "kind": "k"}}, sys.argv[3], sys.argv[4], None); return "accepted"
+    except v.BadPlaces:
+        return "refused"
+print(*map(told, ("kept.sh", "gone.sh", "a|b", "a" + chr(96) + "b", "a\rb")))
 PY
 )"
 
