@@ -177,11 +177,11 @@ same "no distribution: the switch changes nothing" "n/a||" "$NOT" "$R/plain" 7 I
 echo "B. after the question"
 # spectra-scenario: distribution-detection / the person answers the question / the audit of each choice
 CHAINS=(
-  "$M/plugin/tool|/plugin-tools:plugin-update tool"
-  "$R/sh-mcp|/mcp-tools:mcp-deploy"
-  "$R/sh-cli|/cli-tools:cli-deploy"
-  "$M/plugin-mcp/tool|/mcp-tools:mcp-deploy → /plugin-tools:plugin-update tool"
-  "$M/plugin-cli/tool|/cli-tools:cli-deploy → /plugin-tools:plugin-update tool"
+  "$M/plugin/tool|/harness-devtools:plugin-update tool"
+  "$R/sh-mcp|/harness-devtools:mcp-deploy"
+  "$R/sh-cli|/harness-devtools:cli-deploy"
+  "$M/plugin-mcp/tool|/harness-devtools:mcp-deploy → /harness-devtools:plugin-update tool"
+  "$M/plugin-cli/tool|/harness-devtools:cli-deploy → /harness-devtools:plugin-update tool"
 )
 for row in "${CHAINS[@]}"; do
   d="${row%%|*}"; chain="${row#*|}"; name="${d#"$W"/}"
@@ -208,7 +208,7 @@ It crashed: \`\$(echo x)\` 100% \"q\" — 修好了
 - **Marketplace entries not judged**: pkg (source type npm names no repository to compare)
 - **At**: TIME" "$(sent | tail -n +2)"
 after "$H" 7; record --choice skip --candidate 2 --note "**Candidates**: 2, the second was picked"
-assert_grep "another candidate: the command names it" '- **Outcome**: pending — run `/plugin-tools:plugin-update beta` when ready' "$(sent)"
+assert_grep "another candidate: the command names it" '- **Outcome**: pending — run `/harness-devtools:plugin-update beta` when ready' "$(sent)"
 assert_eq "… and the caller's own line stands before the time" '- **Candidates**: 2, the second was picked|- **At**: TIME|' "$(sent | tail -2 | tr '\n' '|')"
 assert_eq "the answer that was recorded is removed, and so is the text that was sent" "gone " "$([ -e "$SAVED" ] || echo gone) $(ls "$W/scratch" | grep idd-close-patch)"
 

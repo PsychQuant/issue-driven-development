@@ -55,7 +55,7 @@ import gh_rest  # noqa: E402
 # together in a variable, so a line that holds one of these counts. New forms: references/distribution-detection.md.
 RELEASE = (r"gh release download|gh api[[:space:]]+.*/releases|api\.github\.com/.*/releases"
            r"|github\.com/.*/releases/(download|tags|latest)")
-DEPLOY = {"mcp": "/mcp-tools:mcp-deploy", "cli": "/cli-tools:cli-deploy"}
+DEPLOY = {"mcp": "/harness-devtools:mcp-deploy", "cli": "/harness-devtools:cli-deploy"}
 OUTCOME = {"chain": "invoked `%s`, see chained skill output above", "skip": "pending — run `%s` when ready",
            "not-applicable": "this fix doesn't reach user-facing distribution surface"}
 NOT_ASKED = "prompt skipped (IDD_DISTRIBUTION_SYNC_PROMPT=false, per IC_R011-style rollback)"
@@ -124,7 +124,7 @@ def infer_distribution_type(is_plugin, root):
 def chain_of(kind, plugin):
     """The skills that publish, in their order: the binary first, then the plugin that points at it (D3)."""
     return [DEPLOY[k] for k in kind.split("+") if k in DEPLOY] + (
-        ["/plugin-tools:plugin-update " + plugin] if kind.startswith("plugin") else [])
+        ["/harness-devtools:plugin-update " + plugin] if kind.startswith("plugin") else [])
 
 
 def options_of(chain):

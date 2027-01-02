@@ -3,11 +3,11 @@
 # Compose chain command(s) — referenced as $CHAIN_DESC in AskUserQuestion below.
 # For mixed types, this is two skills with explicit ordering (D3 v1).
 case "$DISTRIBUTION_TYPE" in
-  plugin)       CHAIN_DESC="/plugin-tools:plugin-update ${PLUGIN_NAME}" ;;
-  mcp)          CHAIN_DESC="/mcp-tools:mcp-deploy" ;;
-  cli)          CHAIN_DESC="/cli-tools:cli-deploy" ;;
-  plugin+mcp)   CHAIN_DESC="/mcp-tools:mcp-deploy → /plugin-tools:plugin-update ${PLUGIN_NAME}" ;;
-  plugin+cli)   CHAIN_DESC="/cli-tools:cli-deploy → /plugin-tools:plugin-update ${PLUGIN_NAME}" ;;
+  plugin)       CHAIN_DESC="/harness-devtools:plugin-update ${PLUGIN_NAME}" ;;
+  mcp)          CHAIN_DESC="/harness-devtools:mcp-deploy" ;;
+  cli)          CHAIN_DESC="/harness-devtools:cli-deploy" ;;
+  plugin+mcp)   CHAIN_DESC="/harness-devtools:mcp-deploy → /harness-devtools:plugin-update ${PLUGIN_NAME}" ;;
+  plugin+cli)   CHAIN_DESC="/harness-devtools:cli-deploy → /harness-devtools:plugin-update ${PLUGIN_NAME}" ;;
 esac
 
 # Build outcome line per choice. Match against the AskUserQuestion option labels
