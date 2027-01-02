@@ -2,8 +2,8 @@
 # dispatch-model suite (#205, #207, #219, #264; written when the changes were archived, #482) — which model the agents of
 # idd-verify and of the diagnose fan-out run on, and which backend idd-verify takes. The model block of the skill is run
 # as it is written; the backend chain is pseudo-code that a model follows, so its version test is run and its text read.
-# The two kinds of agent of #515 are text that a model follows too: what is read is which list names an agent, that the
-# skills point at the lists, and which reports have the line about such agents.
+# The two kinds of agent of #515 are text that a model follows too: what is read is which list names an agent, what each
+# place that dispatches says about the model, who asks the user, and which reports have the line about such agents.
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLUGIN="$(cd "$HERE/../../.." && pwd)"
@@ -57,7 +57,7 @@ assert_grep "the contract says that no agent inherits the session's model" "永�
 echo "dispatch-model: an agent that does the main agent's own work"
 PAR="$PLUGIN/references/parallel-orchestration.md"; WRAP="$PLUGIN/references/spec-wrapper.md"
 ALL="$PLUGIN/skills/idd-all/SKILL.md"; CHAIN_SKILL="$PLUGIN/skills/idd-all-chain/SKILL.md"; IMPL="$PLUGIN/skills/idd-implement/SKILL.md"
-COPIES="$PLUGIN/references/spectra-skills"
+PLAN_SKILL="$PLUGIN/skills/idd-plan/SKILL.md"; COPIES="$PLUGIN/references/spectra-skills"
 part() { # file, heading → the text below that heading, up to the next heading of its level or above
   awk -v h="$2" 'function level(x) {match(x, /^#+/); return RLENGTH}
     !f {if ($0 == h) {f = 1; n = level(h)}; next}
@@ -67,6 +67,7 @@ names() { sed -n 's/^- \*\*\([^*]*\)\*\*.*/\1/p' <<<"$1"; }   # the kinds of age
 MODELS="$(part "$PAR" '## Dispatch model')"
 READS="$(part "$PAR" '### Agents that read and report (#205)')"
 WORKS="$(part "$PAR" "### Agents that do the main agent's own work (#515)")"
+TOLD="$(part "$PAR" '### What is said about them (#515)')"
 assert_eq "the section has the two lists and what is said about such agents" \
   "### Agents that read and report (#205)|### Agents that do the main agent's own work (#515)|### What is said about them (#515)|" \
   "$(grep '^### ' <<<"$MODELS" | tr '\n' '|')"
@@ -81,10 +82,12 @@ driver of the cross-model seat
 fan-out investigator
 fan-out synthesis
 fan-out skeptic
-\`spectra-audit\` lens" "$(names "$READS")"
+\`spectra-audit\` lens
+Explore agent of \`/idd-plan\`" "$(names "$READS")"
 assert_eq "these agents do the main agent's own work" "whole issue
+filing or clarifying an issue
 diagnosis
-plan
+draft of a plan
 implementation
 fix of a verify finding
 sync of a delta spec into the main specs" "$(names "$WORKS")"
@@ -95,27 +98,54 @@ FAMILIES="$(sed -n 's/^  \([a-z|]*\)) : ;;.*/\1/p' <<<"$BLOCK" | tr '|' ' ')"
 assert_true "the names idd-verify takes can be read" "[ -n \"\$FAMILIES\" ]"
 for m in $FAMILIES; do assert_grep "… $m is a family it can name" "\`$m\`" "$WORKS"; done
 assert_grep "… without IDD_AGENT_MODEL" '`IDD_AGENT_MODEL` is not read' "$WORKS"
-assert_grep "… and without an effort" 'no `effort` is passed' "$WORKS"
-for c in 'none of these four' '`CLAUDE_CODE_SUBAGENT_MODEL_FORCE` is on' 'The user named a model'; do assert_grep "exception: $c" "$c" "$WORKS"; done
+assert_grep "… and without an effort, so that of the session counts" "No \`effort\` is passed: on the session's own model the agent works at the effort picked in the session" "$WORKS"
+for c in 'none of these four' 'The user named a model'; do assert_grep "exception: $c" "$c" "$WORKS"; done
+FORCE="$(grep -F 'CLAUDE_CODE_SUBAGENT_MODEL_FORCE' <<<"$MODELS")"
+assert_grep "a forced model counts for both lists" 'no `model` can be passed to an agent of either list' "$FORCE"
+assert_grep "an agent of the second list that dispatches one goes by its own model" 'takes its own model for that of the session' "$WORKS"
+assert_grep "an agent that a skill starts by its frontmatter is on neither list" '`context: fork`' "$MODELS"
 
-# spectra-scenario: parallel-orchestration / A `[P]` task of a change
+# spectra-scenario: parallel-orchestration / An agent cannot ask the user / who runs a skill that asks questions
+ASKS="$(grep -F 'An agent cannot ask the user anything.' <<<"$WORKS")"
+assert_grep "attended: the main agent runs a skill that asks" 'In an attended run the main agent therefore runs the skills that ask questions itself' "$ASKS"
+assert_grep "… and an agent that meets a question hands it back" 'stops and hands it back' "$ASKS"
+assert_grep "unattended: an agent may run it, and its prompt has the directive" 'Only when the run itself is unattended may an agent run such a skill, with the `UNATTENDED MODE` directive in its prompt' "$ASKS"
+assert_grep "… not the marker, which belongs to the folder" 'never with `mark_unattended`' "$ASKS"
+assert_eq "no other line of the section gives an agent the signal" "$ASKS" "$(grep -iE 'unattended (signal|mode)|mark_unattended' <<<"$MODELS")"
+assert_grep "/idd-plan is not handed over in any run" '`/idd-plan` itself is not handed over' "$(grep -F '**draft of a plan**' <<<"$WORKS")"
+
+# Each place that dispatches such an agent: one line has the link, #515 and the rule in these words, so that a line that
+# names the other model is not taken for it.
 LINK='parallel-orchestration.md#dispatch-model'
-for f in "$WRAP" "$ALL" "$IMPL"; do
-  assert_eq "$(basename "$(dirname "$f")")/$(basename "$f"): one line says which model a [P] task gets" 1 \
-    "$(grep -F '[P]' "$f" | grep -F "$LINK" | grep -cF '#515')"
-done
-assert_grep "… spec-wrapper.md in step 4, where it calls spectra-apply" "$LINK" "$(part "$WRAP" '## 4. Apply')"
-assert_grep "… /idd-all where it calls spectra-apply" "$LINK" "$(part "$ALL" '#### Step 3b.4: Apply')"
+says() { # name, text, the words
+  assert_eq "$1" 1 "$(grep -F "$LINK" <<<"$2" | grep -F '#515' | grep -cF -- "$3")"
+}
+# spectra-scenario: parallel-orchestration / A `[P]` task of a change
+says "spec-wrapper.md step 4: a [P] task gets the family of the session" "$(part "$WRAP" '## 4. Apply')" \
+  '它把 `[P]` task 派給 agent 時，每一支都寫明 `model`，用主 session 當下的 model 家族，不用 `IDD_AGENT_MODEL`'
+says "/idd-implement Step 3: the same, also for an agent that implements" "$(part "$IMPL" '### Step 3: TDD 執行 + Task tracking（v2.90.0+ #209: superpowers delegation）')" \
+  '實作、寫測試或 `spectra-apply` 的 `[P]` task 交給另一支 agent 時，派的時候寫明 `model`，用主 session 當下的 model 家族，不用 `IDD_AGENT_MODEL`'
+says "/idd-all Step 3b.4: the same" "$(part "$ALL" '#### Step 3b.4: Apply')" \
+  "dispatches an agent for a \`[P]\` task, name its \`model\`: the family of the session's model, not \`IDD_AGENT_MODEL\`"
+says "/idd-all: the work of a phase" "$(cat "$ALL")" '派的時候寫明 `model`，用主 session 當下的 model 家族，並說一句派了什麼、用哪個 model'
+says "/idd-all-chain: a part of the chain" "$(cat "$CHAIN_SKILL")" "is dispatched with an explicit \`model\`, the family of the session's model"
+says "/idd-diagnose: a diagnosis that is no fan-out" "$(cat "$DIAG")" '它用主 session 當下的 model 家族，不用 `IDD_AGENT_MODEL`'
+says "/idd-verify: the fix of a finding" "$(cat "$VERIFY")" '不用 `$AGENT_MODEL`，用主 session 當下的 model 家族'
+says "/idd-plan: the draft of a plan" "$(cat "$PLAN_SKILL")" '計畫的草稿交給另一支 agent 寫時，派的時候寫明 `model`，用主 session 當下的 model 家族'
 P_LINE="$(grep -F 'dispatch consecutive `[P]` tasks' "$COPIES/spectra-apply/SKILL.md")"
-assert_grep "the reference copy of spectra-apply says the same" '#515' "$P_LINE"
+assert_grep "the reference copy of spectra-apply says the same" "each carrying an explicit \`model\`: the family of the session's model" "$P_LINE"
 refute_grep "… and no longer sends a [P] task to IDD_AGENT_MODEL" 'IDD_AGENT_MODEL' "$P_LINE"
 S_LINE="$(grep -F 'invoke spectra-sync-specs' "$COPIES/spectra-archive/SKILL.md")"
-assert_grep "the reference copy of spectra-archive syncs on the family of the session" '#515' "$S_LINE"
-refute_grep "… and no longer on opus" 'model: "opus"' "$S_LINE"
+assert_grep "the reference copy of spectra-archive syncs on the family of the session" "model: the family of the session's model" "$S_LINE"
+refute_grep "… and no longer by IDD_AGENT_MODEL" 'IDD_AGENT_MODEL' "$S_LINE"
 assert_grep "the agents of spectra-audit stay with #205" '(`IDD_AGENT_MODEL` else `opus`; #205' "$(cat "$COPIES/spectra-audit/SKILL.md")"
-for f in "$ALL" "$CHAIN_SKILL" "$IMPL" "$DIAG" "$VERIFY"; do
-  assert_grep "$(basename "$(dirname "$f")") points at the second list" '#515' "$(grep -F "$LINK" "$f")"
-done
+
+# spectra-scenario: parallel-orchestration / The session changes model while an agent runs
+assert_grep "at dispatch: the work, the issue and the model" '**At dispatch**, one sentence: what the agent does, for which issue, and its model' "$TOLD"
+assert_grep "after a change of model: the next message names the agents on the old one" 'the next message names the agents that still run on the old one' "$TOLD"
+assert_grep "… and a later message with more work does not change it" 'also when a later message gives it more work' "$TOLD"
+assert_grep "… and it is left running" 'It is not stopped and not started again' "$TOLD"
+assert_grep "… and the next one is on the new family" 'Agents dispatched from then on carry the new family' "$TOLD"
 
 # spectra-scenario: parallel-orchestration / The report names the agents and their model / the reports with an Agents line
 PHASE6="$(part "$ALL" '### Phase 6: Report and Stop (mode-aware)')"
@@ -128,9 +158,11 @@ assert_eq "stopped: after the steps, before Stopped:" 'Done:Agents:Stopped:Next:
 assert_eq "--review on the PR path, also in a cloud session" 'Verify:Agents:Next:' "$(keys '✓ idd-all complete (PR mode, --review)')"
 assert_eq "--review on direct-commit" 'Verify:Agents:Next:' "$(keys '✓ idd-all complete (direct-commit mode — HITL, --review)')"
 assert_eq "a meeting issue: no such line" 'Next:' "$(keys '✓ idd-all stopped (type=meeting)')"
-AGENTS="$(grep -E '^ *Agents:' <<<"$PHASE6")"
-assert_eq "each line says how many, the family and the work" 4 "$(grep -cF '${K} on ${FAMILY} (${WORK})' <<<"$AGENTS")"
-assert_eq "… and how many are still on the model from before" 4 "$(grep -cF '${K2} still on ${OLD_FAMILY} (${WORK2})' <<<"$AGENTS")"
-assert_eq "… and is left out when there was none" 4 "$(grep -cF "(only when an agent did the main agent's own work;" <<<"$AGENTS")"
-assert_grep "the report of /idd-all-chain has the line too" '`Agents:`' "$(part "$CHAIN_SKILL" '### Phase 4: Final report and stop')"
+assert_eq "the four are left out when there was none" 4 "$(grep -cE "^ *Agents: +\\$\\{AGENTS\\} +\\(only when an agent did the main agent's own work\\)$" <<<"$PHASE6")"
+REPORTED="$(grep -F '**In the report**' <<<"$TOLD")"
+assert_grep "one entry for each model, with the reason for another one" '`Agents: 2 on fable (diagnosis, implementation); 1 on sonnet (tests; named by the user)`' "$REPORTED"
+assert_grep "numbers that nobody can tell are not taken for none" '`Agents: not known`' "$REPORTED"
+assert_grep "a meeting issue has no such line" 'a meeting issue has none' "$REPORTED"
+assert_eq "/idd-all says so where the templates are" 1 "$(grep -F "$LINK" <<<"$PHASE6" | grep -F '`Agents: not known`' | grep -cF '沒有派過就不印')"
+assert_grep "the report of /idd-all-chain has the line too" '派過代替主 agent 做事的 agent 時，加一行 `Agents:`，寫法與 `/idd-all` 的報告相同，數字是整條 chain 的合計；沒有派過就不印（#515）' "$(part "$CHAIN_SKILL" '### Phase 4: Final report and stop')"
 print_summary dispatch-model
