@@ -584,7 +584,7 @@ for args in "" "--branch idd/7-x"; do keep --security unverified $args
 step '--security "$SECURITY"' 'export CLAUDE_CODE_REMOTE=true'; assert_eq "… nor by the step of the skill" "none 0" "$(keptrow)"
 keep --security yes; assert_eq "… a security finding still holds the session" "0 none security" "$RC $(git -C "$O" rev-parse -q --verify refs/heads/idd/7-x || echo none) $( . "$LIB/cloud-session.sh"; idd_cloud_hold_kind )"; rm -f "$IDD_CLOUD_HOLD"
 ( . "$LIB/no-branch-run.sh"; idd_no_branch_clear "$C" 7 ); keep --security unverified; assert_eq "… and a later run with a branch keeps its commits" "0 kept 0" "$RC $(keptrow)"
-assert_grep "the abort list names that exception" '沒有 branch 的 run（#662）不 push' "$(grep '^- 雲端 session（#416）：清理之前' "$ALL")"
+assert_grep "the abort list names that exception" '沒有 branch 的 run（#662）不 push' "$(grep '^- PR path（#903，雲端也一樣，#416）：清理之前' "$ALL")"
 
 new lost; git checkout -q -b idd/7-x; tuple "" attended idd/7-x; step 'PRC_DIR='
 assert_exit "Phase 5 without PATH_AXIS stops" 1 "$RC"; assert_grep "… and says that nothing was pushed" "nothing was pushed" "$OUT"
