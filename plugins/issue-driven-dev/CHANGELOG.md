@@ -12,10 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A `CODEOWNERS` file no longer keeps every pull request of `/idd-all` from being opened (#982).** The run asks first only
   when a path it changed has an owner other than the account of the run, or when the file cannot be read or judged; the
   reason names the paths and no owner. It looks at the same before a push to a pull request that is open, and before rest
-  mode takes one over. A later rule that takes an owner back is not looked at, so it can ask when GitHub would not.
+  mode takes one over; a push to a pull request into another branch than the default one asks as well. After a person agreed
+  in the conversation, `pr-check --person-agreed yes` lets a run that names its issue push to its open pull request. A later rule that takes an owner back is not looked at, so it can ask when GitHub would not.
   `rest-queue.py start` says when the repository has such a file, and `--codeowners-agreed` records that a person agreed,
-  for that run alone, that owners are asked for a review. A pull request that waits for a review by a person or a team is
-  not merged any more, also one the run opened itself: the issue stops at verified. Change `idd-982-codeowners-by-path`.
+  for that run alone, that owners are asked for a review; pull requests that only an owner held back are looked at again. A
+  pull request that changes a file with an owner, or waits for a review by a person or a team, is not merged by the run any
+  more, also one the run opened itself and whoever agreed: the issue stops at verified. Change `idd-982-codeowners-by-path`.
 - **`/idd-all #N` on an issue that is half done goes on from its diagnosis and does not make it again (#350).** It keeps
   the newest Diagnosis when an author who counts wrote it, `idd-diagnose` finished it, and since then the issue body has
   not changed, its type is still the one the labels and the body give, and the issue was neither closed with a summary nor

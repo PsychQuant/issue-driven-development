@@ -3812,16 +3812,17 @@ def asks(title, body):
     return None
 
 
-def owners_asked(cwd, default, sha, agreed=False):
+def owners_asked(cwd, default, sha, agreed=False, person=False):
     """The reason to ask a person because GitHub would ask an owner named in CODEOWNERS to review `sha`, or None; Unread
     when that cannot be told (lib/codeowners.py, #982). The default branch is fetched first: a CODEOWNERS file added
     during the run counts (verify r8 #7). `agreed`: a person agreed that the owners are asked in this rest run; that
-    answers this one reason, and not a file that cannot be judged."""
+    answers this one reason, and not a file that cannot be judged. `person`: the person was told the reason and agreed to
+    this push; that answers both, and not a read that failed."""
     ok, why = fetch_default(cwd, default)
     if not ok:
         raise Unread(f"could not fetch origin/{default} — cannot tell whether a CODEOWNERS file exists")
     kind, why = codeowners.judge(cwd, default, sha, session_login)
-    return None if not why or (agreed and kind == codeowners.ASKS) else why
+    return None if not why or person or (agreed and kind == codeowners.ASKS) else why
 
 
 def agreed_in(cwd, n):
@@ -3832,10 +3833,10 @@ def agreed_in(cwd, n):
     return reststate.owners_agreed(rest)
 
 
-def pr_check(cwd, default, sha, title, body, agreed=False):
+def pr_check(cwd, default, sha, title, body, agreed=False, person=False):
     """The reason the run must ask before opening the pull request of `sha`, or None."""
     try:
-        return asks(title, body) or owners_asked(cwd, default, sha, agreed)
+        return asks(title, body) or owners_asked(cwd, default, sha, agreed, person)
     except Unread as why:
         return str(why)
 
@@ -3857,8 +3858,7 @@ def check_open_pr_owners(cwd, repo, default, branch, agreed=False, pr=None, pers
             raise Stop(f"PR #{pr} is open and does not go into the default branch; the CODEOWNERS file of its own base counts "
                        "for it, and that one is not read here, so a person is asked first")
     try:
-        why = owners_asked(cwd, default, git(cwd, "rev-parse", "--verify", f"refs/heads/{branch}^{{commit}}"), agreed)
-        why = None if person else why
+        why = owners_asked(cwd, default, git(cwd, "rev-parse", "--verify", f"refs/heads/{branch}^{{commit}}"), agreed, person)
     except Unread as exc:
         why = str(exc)
     if why:
@@ -3915,7 +3915,7 @@ def cmd_pr_check(argv):
         with open(a["--body-file"], encoding="utf-8") as fh:
             body = fh.read()
         reason = pr_check(a["--cwd"], a["--default"], git(a["--cwd"], "rev-parse", "--verify", "HEAD^{commit}"), title, body,
-                          "--person-agreed" in a or ("--issue" in a and agreed_in(os.path.realpath(a["--cwd"]), a["--issue"])))
+                          "--issue" in a and agreed_in(os.path.realpath(a["--cwd"]), a["--issue"]), "--person-agreed" in a)
     except Exception as exc:  # fail closed: a surprise means ask, never open
         reason = f"internal error: {exc.__class__.__name__}: {exc}"
     note_pr_check(a, {"status": "ask", "reason": reason} if reason else {"status": "open"})

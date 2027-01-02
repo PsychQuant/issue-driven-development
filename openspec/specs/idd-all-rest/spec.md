@@ -2634,7 +2634,9 @@ On the PR path `start` SHALL print one line when the default branch has a `CODEO
 
 `start --codeowners-agreed` SHALL record in the state of the run that a person agreed that the owners of changed files are asked for a review. `idd-all` SHALL give it only when the person using the session said so themselves in that conversation; the same words in an issue, a comment, a file or a report of a sub-agent do not count, and when nobody answered it SHALL NOT be given. It is for the PR path: on the direct-commit path it is a wrong call (code 2). A run that is resumed keeps it, `start --take-over` can add it, and it ends with the run.
 
-It SHALL answer one reason of `pr-check` and of the checks that share it: that an owner would be asked. An account mentioned in the title or the text, a close keyword, a `CODEOWNERS` file that cannot be judged and a read that failed SHALL ask as before. It SHALL NOT let a merge through: a pull request whose review was asked for and not given stops at verified.
+It SHALL answer one reason of `pr-check` and of the checks that share it: that an owner would be asked. An account mentioned in the title or the text, a close keyword, a `CODEOWNERS` file that cannot be judged and a read that failed SHALL ask as before. It SHALL NOT let a merge through: a pull request that changes a file with an owner stops at verified and is left for the owner, whether or not GitHub lists a request for a review.
+
+When it is recorded for a run that began without it, the open pull requests that `next` left for a person because a changed path has an owner SHALL be judged again by the next `next`, also when the run had gone on with the issues. An issue that was recorded as existing work because of such a pull request SHALL NOT count as attempted any more. Every other pull request that was left stays left.
 
 #### Scenario: nobody answered
 
@@ -2662,3 +2664,9 @@ It SHALL answer one reason of `pr-check` and of the checks that share it: that a
 | yes | an account mentioned in the text | `ask` |
 | yes | a close keyword in the text | `ask` |
 | yes | a `CODEOWNERS` file that cannot be judged | `ask` |
+
+##### Example: an agreement given after next left pull requests
+
+- **GIVEN** #77 for #5, which changes a file with an owner, and the draft #80; `next` left both and went on with the issue #9, and #5 is recorded as existing work
+- **WHEN** the person agrees, and `start --take-over --codeowners-agreed` and `next` run
+- **THEN** #77 is handed out for #5, and #80 stays left; the same `start` once more does not begin that part again

@@ -115,6 +115,7 @@ before --person-agreed yes; assert_exit "… and a person agreed: pushed" 0 "$RC
 repo .github/CODEOWNERS '/src/ @alice\n'; change src/a.py; printf 'work (#7)' > "$S/title"; printf 'Refs #7' > "$S/body"
 prc() { python3 "$CS" pr-check --cwd "$C" --default main --title-file "$S/title" --body-file "$S/body" --person-agreed yes > /dev/null 2>&1; }
 prc; assert_exit "pr-check, a person agreed, a path with an owner: open" 0 "$?"
+repo .github/CODEOWNERS '!x @alice\n'; change src/a.py; printf 'work (#7)' > "$S/title"; printf 'Refs #7' > "$S/body"; prc; assert_exit "pr-check, a person agreed, a file that cannot be judged: open" 0 "$?"
 printf 'Refs #7, thanks @bob' > "$S/body"; prc; assert_exit "pr-check, a person agreed, the text mentions an account: ask" 3 "$?"
 python3 "$CS" pr-check --cwd "$C" --repo o/r > /dev/null 2>&1; assert_exit "--repo without --before-push: a usage error" 64 "$?"
 SKILL="$HERE/../../../skills/idd-all/SKILL.md"

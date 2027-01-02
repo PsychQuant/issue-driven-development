@@ -13,7 +13,9 @@
 - 新的 `scripts/lib/codeowners.py` 判斷改到的路徑有沒有別的 owner，三個呼叫端都用它。讀不到、讀不懂都問人。
 - PR 已經開著時，push 之前也問同一件事。
 - `rest-queue.py start` 說出這個 repo 有 `CODEOWNERS`；`--codeowners-agreed` 記下人對這一個 run 的同意，只回答這一個理由。
-- close stage 合併之前多讀有沒有還沒完成的 review 請求，有就停在 verified（維護者 2027-01-01 的決定）。
+- close stage 合併之前多讀有沒有還沒完成的 review 請求，也再問一次改到的路徑有沒有別的 owner；有就停在 verified 留給 owner，看不看得到請求都一樣（維護者 2027-01-01 的決定）。owner 沒有寫入權時也停，這是實作的選擇。
+- 指名 issue 的 run 要 push 到自己的 open PR 而會請到人時，人在對話裡同意後帶 `--person-agreed yes`。
+- `keep-commits.sh` 不看 owner：commit 只在那個容器裡，弄丟更糟。
 
 ## Non-Goals
 
@@ -24,7 +26,7 @@
 ## Success Criteria
 
 - 改到的檔沒有別的 owner 時，`pr-check` 回 `open`。
-- 有人被請 review 的 PR 不會自動合併。
+- 有人被請 review 的 PR，與改到有別的 owner 的檔的 PR，都不會自動合併。
 
 ## Impact
 

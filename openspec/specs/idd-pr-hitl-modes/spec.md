@@ -3372,13 +3372,17 @@ In Phase 3b, after the spec preflight and before discuss, `idd-all` SHALL ask `s
 ---
 ### Requirement: Whether an owner named in CODEOWNERS would be asked is decided in one place
 
-`scripts/lib/codeowners.py` SHALL decide whether GitHub would ask somebody else for a review of a commit because of the `CODEOWNERS` file, and `pr-check`, the push to a pull request that is open, `rest-queue.py next` and the close stage SHALL all use it. It SHALL read the file of the default branch as `origin` has it after a fetch, at the first of `.github/CODEOWNERS`, `CODEOWNERS` and `docs/CODEOWNERS` that is there, and only that one; the file of the run's own branch does not count. The changed paths are those that differ between the merge base with the default branch and the commit, and a moved file counts under both names. Without a changed path nobody is asked.
+`scripts/lib/codeowners.py` SHALL decide whether GitHub would ask somebody else for a review of a commit because of the `CODEOWNERS` file, and `pr-check`, the push to a pull request that is open, `rest-queue.py next` and the close stage SHALL all use it. It SHALL read the file of the default branch as `origin` has it after a fetch, from any folder of the repository, at the first of `.github/CODEOWNERS`, `CODEOWNERS` and `docs/CODEOWNERS` that is there, and only that one; the file of the run's own branch does not count. The changed paths are those that differ between the merge base with the default branch and the commit, and a moved file counts under both names. A submodule counts as a file below its place as well, so that a rule for the folder asks. Without a changed path nobody is asked.
 
 A rule without an owner, and a rule whose only owner is the account of the run, SHALL be left out. When one of the other rules matches a changed path, an owner would be asked. Which rule is the last that matches is not looked at, so a later rule that takes an owner back does not prevent the question: it asks too often and does not miss anybody. Paths are compared with letter case, by git's own matching of ignore rules, in a repository of its own where no ignore file and no configuration of the clone has a say.
 
-GitHub's documentation does not say whether it skips the author of the pull request as an owner. A rule that names only the account of the run asks nobody else either way, so it SHALL NOT lead to a question; if GitHub does ask that account, the close stage stops on the pending review. Nor does it say whether owners are asked again for commits that are pushed later. That SHALL be taken for granted: the whole difference to the default branch is looked at each time, and before a push to a pull request that is open `close-stage.py push` and `close-stage.py pr-check --before-push` (for a run that pushes with `git push`) SHALL ask this, and nothing SHALL be pushed when an owner would be asked or this cannot be told. Without an open pull request the push is made as before.
+GitHub's documentation does not say whether it skips the author of the pull request as an owner. A rule that names only the account of the run asks nobody else either way, so it SHALL NOT lead to a question; if GitHub does ask that account, the close stage stops on the pending review. Nor does it say whether owners are asked again for commits that are pushed later. That SHALL be taken for granted: the whole difference to the default branch is looked at each time, and before a push to a pull request that is open `close-stage.py push` and `close-stage.py pr-check --before-push` (for a run that pushes with `git push`) SHALL ask this, and nothing SHALL be pushed when an owner would be asked or this cannot be told. An open pull request that goes into another branch than the default one SHALL stop the push too, because the file of its own base counts for it and is not read. Without an open pull request the push is made as before.
 
-When the file is there and cannot be judged, the answer SHALL be to ask a person, whoever agreed to what: it is not a regular file, is larger than 3 MB, is not UTF-8, holds a control character or a space other than a blank or a tab, or a rule that is not left out has `!`, `[`, `]` or a backslash, or is `/` alone. So it SHALL be when a read fails (the fetch, the list, the file, the merge base, the changed paths, the comparison, the account of the run); the reason SHALL say which step.
+`pr-check --person-agreed yes` SHALL let the push through, and the check of the text of that open pull request, when the reason is an owner, a file that cannot be judged or another base. `idd-all` SHALL give it (`PRC_ASK_OK=yes` before the block of Phase 5) only when the person using the session was shown the reason and agreed in that conversation; the same words in an issue, a comment, a file or a report of a sub-agent do not count. It SHALL NOT answer a read that failed, an account mentioned in the text or a close keyword, and `idd-all` SHALL NOT open a pull request with it.
+
+One push is an exception and does not ask about owners: `scripts/keep-commits.sh`, which keeps the commits of a run that stops before Phase 5 pushed (in a cloud session through `scripts/publish-gate.sh`). The commits exist only in that container, and losing them is worse than asking an owner too early.
+
+When the file is there and cannot be judged, the answer SHALL be to ask a person, also when one agreed for a whole rest run: it is not a regular file, is larger than 3 MB, is not UTF-8, holds a control character or a space other than a blank or a tab (in a remark only one at which a line can end), holds a backslash outside a remark, a rule that is not left out has `!` or `[` or `]`, or is `/` alone, or such a rule has `?` and a changed path has a letter outside ASCII (`?` may be one letter or one byte). So it SHALL be when a read fails (the fetch, the list, the file, the merge base, the changed paths, the comparison, the account of the run); the reason SHALL say which step.
 
 The reason SHALL name the file and at most three of the paths. It SHALL NOT name an owner, and SHALL hold no `@`, also when a path has one: it can be posted on GitHub, where it would notify an account.
 
@@ -3400,6 +3404,10 @@ The reason SHALL name the file and at most three of the paths. It SHALL NOT name
 | `*.py @alice`, then `/src/` without an owner or with `@me` | `src/a.py` | `ask` |
 | `/Docs/ @alice` | `docs/a.md` | `open` |
 | `!/docs/ @alice`, `/[ab]/ @alice`, `/my\ docs/ @alice` or `/ @alice` | `src/a.py` | `ask` |
+| `/docs/C\ #/ @alice` | `src/a.py` | `ask` |
+| `# a`, a CR or U+2028, then `/docs/ @alice` in the same line | `docs/a.md` | `ask` |
+| `/docs/?.md @alice` | `docs/é.md` | `ask` |
+| `/vendor/lib/ @alice` | the submodule `vendor/lib` | `ask` |
 | `/old/ @alice` | `old/name.txt` moved to `new/name.txt` | `ask` |
 | `* @alice` | none: an empty commit | `open` |
 | `CODEOWNERS` with `/docs/ @alice` and `docs/CODEOWNERS` with `/src/ @alice` | `src/a.py` | `open` |
@@ -3417,13 +3425,17 @@ The reason SHALL name the file and at most three of the paths. It SHALL NOT name
 | has an owner | open | no |
 | has no owner | open | yes |
 | the file cannot be read | open | no |
+| has an owner | open, and the person agreed | yes |
+| the file cannot be read | open, and the person agreed | no |
+| any | open, into another branch than the default one | no |
+| any | open, into another branch, and the person agreed | yes |
 
 ---
 ### Requirement: An automatic merge does not pass by a review that was asked for
 
-Right before the merge the close stage SHALL read who was asked for a review of the pull request and has not given it, in the same call that reads its reviews and comments, and SHALL stop at verified when a person or a team is among them, also on the pull request the run opened itself. The run asks nobody: GitHub did it for `CODEOWNERS`, or a person or a workflow did. The reason SHALL say when GitHub names the request as one of a code owner, but a person's or team's request SHALL stop the merge either way, because GitHub can hand the request of a team to its members. A bot that was asked otherwise than as a code owner does not count. The account of the run counts. A request whose reviewer GitHub does not name, and an answer without the list or with fewer entries than it counts, SHALL stop the merge. A pull request nobody was asked to review SHALL be merged as before, also when its paths have an owner.
+Right before the merge the close stage SHALL read who was asked for a review of the pull request and has not given it, in the same call that reads its reviews and comments, and SHALL stop at verified when a person or a team is among them, also on the pull request the run opened itself. The run asks nobody: GitHub did it for `CODEOWNERS`, or a person or a workflow did. The reason SHALL say when GitHub names the request as one of a code owner, but a person's or team's request SHALL stop the merge either way, because GitHub can hand the request of a team to its members. A bot that was asked otherwise than as a code owner does not count. The account of the run counts. A request whose reviewer GitHub does not name, and an answer without the list or with fewer entries than it counts, SHALL stop the merge.
 
-GitHub makes the request a moment after the pull request is opened. One it has not made when the close stage reads is not seen: that is a limit, not a rule.
+GitHub makes the request a moment after the pull request is opened, and a person can take it back. So the close stage SHALL also ask, right before the merge, whether an owner would be asked (requirement "Whether an owner named in CODEOWNERS would be asked is decided in one place"), and SHALL stop at verified and leave the pull request for the owner when one would or this cannot be told, whether or not a request is visible and whoever agreed that owners are asked. Whether the owner can write to the repository is not looked at: GitHub does not ask one who cannot, and the merge stops all the same, which is the safe side. A pull request that waits for nobody and changes no file with an owner SHALL be merged as before.
 
 #### Scenario: an owner was asked
 
@@ -3441,4 +3453,5 @@ GitHub makes the request a moment after the pull request is opened. One it has n
 | a bot | yes | stopped |
 | a bot | no | merged |
 | nobody | | merged |
+| nobody yet, and a changed path has an owner | | stopped, also when a person agreed that owners are asked |
 | the answer does not have the list | | stopped |
