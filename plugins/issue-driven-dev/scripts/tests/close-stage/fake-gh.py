@@ -40,6 +40,7 @@ Files read (all optional unless the call needs them):
   commits.json          commits
   merge.rc              exit code of gh pr merge (default 0)
   on-merge.sh           run once (bash) when gh pr merge is called — e.g. to look at what is written before the merge
+  on-people.sh          run once (bash) when the people of the pull request are read, the last read on the PR path that can change something
   after-merge-<k>.json  `gh pr view --json state,mergeCommit` answers in order; the last repeats
   pr-view.json          `gh pr view --json state,headRefName,headRefOid,isCrossRepository` (default: the state of
                         after-merge-1.json with the head branch, head commit and fork flag of prs.json)
@@ -97,6 +98,10 @@ if argv[:2] == ["api", "graphql"]:
     if "mergeQueue" in q:
         print(read("mq.json", '{"data":{"repository":{"mergeQueue":null}}}')); sys.exit(0)
     if "pullRequest" in q:
+        hook = os.path.join(d, "on-people.sh")
+        if os.path.exists(hook):
+            os.rename(hook, hook + ".done")
+            subprocess.run(["bash", hook + ".done"], capture_output=True)
         print(answer(read("pr-people.json", '{"data":{"repository":{"pullRequest":{"author":{"login":"me"},"isDraft":false,'
                    '"reviewDecision":null,"reviews":{"totalCount":0,"nodes":[]},"comments":{"totalCount":0,"nodes":[]},'
                    '"userContentEdits":{"totalCount":0,"nodes":[]},'

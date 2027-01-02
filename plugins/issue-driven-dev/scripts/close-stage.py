@@ -22,6 +22,7 @@ Subcommands
         N (compared as a folder, however it is spelt), init writes nothing there without the token of that
         run, with R none as well, and exits 4 before any usage error. On the PR path of a rest run B must be a
         branch of issue N, by the rule push goes by (64 otherwise, #935).
+        After the record it prints one line with what the repository says about merging (.claude/.idd/repo.json, #460).
         Every value is required: a value lost between tool calls is a usage
         error (64), never a silent "no" (#392 verify r2 #3).
   gate  --cwd C --repo O/R --issue N --sha SHA [--base SHA] [--run-id ID]
@@ -169,7 +170,9 @@ Modules (scripts/lib/): ghread.py reads GitHub and git and fails closed;
 intent.py decides whether the intent was confirmed and whether anyone else got
 involved; workflows.py decides whether a push to the default branch publishes;
 rendered.py reads GitHub's rendering of a comment, shared with verify-gate.py;
-openpr.py holds the rules for a pull request that was open before the rest run (#940).
+openpr.py holds the rules for a pull request that was open before the rest run (#940);
+reposettings.py reads the settings of the repository from the default branch of origin (#460): init prints what they say,
+and run merges and pushes nothing when they leave that to a person or cannot be used.
 """
 
 import contextlib
@@ -193,6 +196,7 @@ import openpr  # noqa: E402  scripts/lib/openpr.py — the open pull request a r
 import commentauthor  # noqa: E402  scripts/lib/commentauthor.py — whose comment counts (#840)
 import codexprobe  # noqa: E402  scripts/lib/codexprobe.py — can the cross-model seat run? (#629)
 import quotaseat  # noqa: E402  scripts/lib/quotaseat.py — the record of a round that lacks only that seat (#890)
+import reposettings  # noqa: E402  scripts/lib/reposettings.py — does the repository leave merges to a person? (#460)
 import workflows  # noqa: E402  scripts/lib/workflows.py — does a push to the default branch publish?
 import rendered  # noqa: E402  scripts/lib/rendered.py
 import branchname  # noqa: E402  scripts/lib/branchname.py — is this a branch of the issue? (#935)
@@ -775,6 +779,16 @@ def ended_here(n, token):
     return ("this folder belongs to a rest run that has not ended (the reason above names the issue it was made for): end "
             "this invocation (no record, no stop, no report). When you named the issue yourself, end that rest run first "
             "(give /idd-all without an issue to resume it, or call rest-queue.py report), or run the issue in another clone")
+
+
+def cmd_init_and_say(argv):
+    """init, and after it one line about the setting of the repository (#460), before the run does anything: it takes no
+    lock and changes neither the record nor the exit code. The close stage reads the setting again by itself."""
+    rc = cmd_init(argv)
+    if rc == 0:
+        cwd = os.path.realpath(raw_flag(argv, "--cwd"))
+        print(reposettings.line(*reposettings.auto_merge_now(cwd, raw_flag(argv, "--default")), cwd))
+    return rc
 
 
 def init_by_place(a, cwd, n, root):
@@ -2437,6 +2451,16 @@ def check_merge_queue(repo, branch):
         raise Stop(f"{branch} uses a merge queue; the close stage merges only directly — merge it through the queue by hand")
 
 
+def check_repo_setting(cwd, default, tip=None, doing="merging"):
+    """Stop unless the repository lets a run merge (#460), as its file says in `tip`, the commit the default branch of
+    origin was just read at; without `tip` origin is read now. Asked when the stage begins, and last of all before the
+    merge or the push."""
+    word, why = reposettings.auto_merge(cwd, tip, default) if tip else reposettings.auto_merge_now(cwd, default)
+    if word != reposettings.MERGE:
+        raise Stop(f"repository setting — {why}: not {doing}; the run stays at verified, and a person "
+                   f"{'merges' if doing == 'merging' else 'pushes'}")
+
+
 def pr_base(cwd, repo, default, sha):
     """Fetch the default branch and check what a merge onto its tip would do; return the tip.
 
@@ -2444,6 +2468,7 @@ def pr_base(cwd, repo, default, sha):
     wait can last 15 minutes and other PRs land meanwhile (r4 #1, #32, #38, #45).
     """
     tip = default_tip(cwd, default)
+    check_repo_setting(cwd, default, tip)
     if not holds(cwd, sha, tip):
         raise Stop(f"the branch is behind {default} (new commits landed during the run) — the merged tree was never "
                    "reviewed; update the branch and verify again")
@@ -2821,6 +2846,7 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False, a
         if any(again[k] != accept[k] for k in again):
             raise Stop("--accept-report: the decision changed while the close stage ran — not merging")
     before_landing(cwd, repo, n, st, sha, partial)
+    check_repo_setting(cwd, default)
 
     held = guard() if guard else None   # the token of the rest run, read again under its lock (#478)
     try:
@@ -2925,6 +2951,7 @@ def run_direct(st, cwd, repo, n, partial, guard=None, retry=False):
     if cur != default:
         raise Stop(f"the fix is on '{cur}', not on the default branch '{default}' — not pushing, not closing")
     base = default_tip(cwd, default)
+    check_repo_setting(cwd, default, base, "pushing")
     head = git(cwd, "rev-parse", "HEAD")
     if not holds(cwd, head, base):
         raise Stop(f"origin/{default} has commits this clone does not — not pushing (no automatic rebase)")
@@ -2963,6 +2990,7 @@ def run_direct(st, cwd, repo, n, partial, guard=None, retry=False):
         raise Stop("HEAD or the branch changed while the checks ran — not pushing")
     before_landing(cwd, repo, n, st, head, partial)
     check_push_rules(repo, default)   # again, last of all: a rule can be set while local CI runs
+    check_repo_setting(cwd, default, doing="pushing")   # and so can this one
     held = guard(act="push", doing="pushing") if guard else None   # the token of the rest run, read again under its lock (#583)
     try:
         partial.update({"verified_sha": head, "push_attempted": True, "push_from": base, "push_to": head, "count": len(commits),
@@ -3863,7 +3891,7 @@ def cmd_pr_check(argv):
     return 0
 
 
-HANDLERS = {"rest-review": cmd_rest_review, "init": cmd_init, "reset": cmd_reset, "gate": cmd_gate, "next": cmd_next,
+HANDLERS = {"rest-review": cmd_rest_review, "init": cmd_init_and_say, "reset": cmd_reset, "gate": cmd_gate, "next": cmd_next,
             "place": cmd_place, "push": cmd_push, "handover": cmd_handover,
             "pr-check": cmd_pr_check, "delete-branch": cmd_delete_branch,
             "run": cmd_run, "approval-line": cmd_approval_line, "settle-merge": cmd_settle, "confirm-close": cmd_confirm}

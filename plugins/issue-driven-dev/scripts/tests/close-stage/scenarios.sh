@@ -199,6 +199,30 @@ assert_eq "GIT_DIR of another repository: delete-branch deletes the branch of --
 assert_eq "GIT_DIR of another repository: that repository is as it was" "$OTHER main" "$(git -C "$S/other" rev-parse HEAD) $(git -C "$S/other" branch --show-current)"
 pr_scenario review; init_state PR PR yes no; run_stage; stop_case "--review" "--review"
 pr_scenario chain; init_state PR PR no yes; run_stage; stop_case "--in-chain" "--in-chain"
+# spec-example: idd-pr-hitl-modes / when the close stage meets the repository setting (#460)
+# merge_setting <text> [branch] → .claude/.idd/repo.json with that text in one commit: on origin's default branch, or on the branch checked out in the clone
+merge_setting() {
+  local d="$S/setting"; rm -rf "$d"; git clone -q "$S/o/r.git" "$d"; mkdir -p "$d/.claude/.idd"; printf '%s' "$1" > "$d/.claude/.idd/repo.json"
+  git -C "$d" add -f .claude/.idd/repo.json; git -C "$d" commit -q -m "setting"; git -C "$d" push -q origin main
+}
+pr_scenario setting-hold; merge_setting '{"auto_merge": false}'; run_stage; stop_case "the repository leaves merges to a person" "repository setting — auto_merge is false in .claude/.idd/repo.json on origin/main"
+assert_eq "the repository leaves merges to a person: CI is not run for it" "0" "$(calls_with '"ci-gate", "run"')"
+pr_scenario setting-bad; merge_setting '{"auto_merge": "no"}'; run_stage; stop_case "a setting that cannot be used" "cannot be used: auto_merge is not true or false"
+new_scenario setting-true; merge_setting '{"auto_merge": true}'; git -C "$C" pull -q origin main; git -C "$C" checkout -q -b idd/7-x
+mkdir -p "$C/.claude/.idd"; printf '{"auto_merge": false}' > "$C/.claude/.idd/repo.json"; git -C "$C" add -f .claude/.idd/repo.json; work_commit "feat: thing (#7)"
+pr_fixture "$SHA"; verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE"; init_state PR; run_stage; merged_status "what the branch of the run itself writes into the file does not count"
+pr_scenario setting-during-ci; printf '%s\n' ". '$S/hook.sh'" > "$S/gh/on-ci-gate.sh"
+{ printf 'S=%q\n' "$S"; declare -f merge_setting; echo "merge_setting '{\"auto_merge\": false}'"; } > "$S/hook.sh"; run_stage; stop_case "set while CI ran" "repository setting — auto_merge is false"
+pr_scenario setting-last; printf '%s\n' ". '$S/hook.sh'" > "$S/gh/on-people.sh"
+{ printf 'S=%q\n' "$S"; declare -f merge_setting; echo "merge_setting '{\"auto_merge\": false}'"; } > "$S/hook.sh"; run_stage; stop_case "set after the default branch was read for the last time but one" "repository setting — auto_merge is false"
+pr_scenario setting-init; merge_setting '{"auto_merge": false}'
+python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch idd/7-x --default main --review no --in-chain no --stop none --merged-branch delete --rest-root none --rest-token none > "$S/init.out" 2>&1
+assert_exit "init with the setting: the run is recorded" 0 "$?"
+assert_output_grep "init prints what the repository says before the work starts" "→ Repository setting: auto_merge is false in .claude/.idd/repo.json on origin/main — a run stops at verified here" "$S/init.out"
+git -C "$C" remote set-url origin "$S/gone.git"
+python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch idd/7-x --default main --review no --in-chain no --stop none --merged-branch delete --rest-root none --rest-token none > "$S/init.out" 2>&1
+assert_exit "init where origin cannot be read: the run is recorded all the same" 0 "$?"
+assert_output_grep "init where origin cannot be read: it says so" "→ Repository setting: .claude/.idd/repo.json on origin/main cannot be read" "$S/init.out"
 pr_scenario degraded; init_state direct-commit PR; run_stage; stop_case "a run downgraded from PR mode" "downgraded"
 pr_scenario nostate; rm -f "$C/.claude/.idd/state/idd-all-run-7.json"; run_stage; stop_case "no run state" "no run state"
 pr_scenario stale; python3 - "$C/.claude/.idd/state/idd-all-run-7.json" <<'EOF'
@@ -1523,6 +1547,10 @@ direct_scenario dhappy; run_stage
 assert_eq "direct: pushed" "pushed" "$(printf '%s' "$OUT" | field status)"
 assert_eq "direct: the remote has the verified commit" "$SHA" "$(git -C "$S/o/r.git" rev-parse main)"
 assert_eq "direct: the CI gate ran on the verified commit" "1" "$(calls_with "\"ci-gate\", \"run\", \"--commit\", \"$SHA\"")"
+direct_scenario setting-direct; merge_setting '{"auto_merge": false}'; BASE=$(git -C "$S/o/r.git" rev-parse main); run_stage; stop_case "direct: the repository leaves pushes to a person" "repository setting — auto_merge is false in .claude/.idd/repo.json on origin/main: not pushing"
+assert_eq "direct: the repository leaves pushes to a person: nothing was pushed" "$BASE" "$(git -C "$S/o/r.git" rev-parse main)"
+direct_scenario setting-direct-ci; printf '%s\n' ". '$S/hook.sh'" > "$S/gh/on-ci-gate.sh"
+{ printf 'S=%q\n' "$S"; declare -f merge_setting; echo "merge_setting '{\"auto_merge\": false}'"; } > "$S/hook.sh"; run_stage; stop_case "direct: set while CI ran" "repository setting — auto_merge is false"
 direct_scenario dci-pass; echo 0 > "$S/gh/ci-gate.rc"; run_stage
 assert_eq "direct: local CI passes: pushed" "pushed" "$(printf '%s' "$OUT" | field status)"
 direct_scenario dci-stored-pass; echo 1 > "$S/gh/ci-gate.rc"; stored_ci "$SHA" pass aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; run_stage

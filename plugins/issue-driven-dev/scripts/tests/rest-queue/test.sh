@@ -3050,6 +3050,22 @@ run start --path direct-commit --requested-path direct-commit --review no > "$S/
 assert_output_grep "direct-commit: the pull request is listed with the reason" "left for a person: PR #77 — this run is on the direct-commit path, which takes no pull request over" "$S/start.out"
 assert_eq "direct-commit: and next goes on with the issues" "9" "$(run next 2> /dev/null | jget next)"
 
+# ── block: the-repository-setting ──
+echo "── the setting of the repository that leaves merges to a person (#460) ──"
+# spectra-scenario: idd-all-rest / a rest run in a repository that leaves merges to a person / the setting is false
+pr_case setting-hold; open_pr 77 idd/5-x 5; repo_setting '{"auto_merge": false}'; refs_of > "$S/refs-before"
+run start --path PR --review no > "$S/start.out" 2>&1; assert_exit "setting: start begins the run" 0 "$?"
+assert_output_grep "setting: start prints it" "→ Repository setting: auto_merge is false in .claude/.idd/repo.json on origin/main" "$S/start.out"
+refute_output_grep "setting: and does not promise a merge" "is merged and closed" "$S/start.out"
+assert_output_grep "setting: no open pull request is to be taken over" "left for a person: PR #77 — auto_merge is false in .claude/.idd/repo.json on origin/main" "$S/start.out"
+assert_eq "setting: it was read without a fetch into the working tree the run was started in" "$(cat "$S/refs-before")" "$(refs_of)"
+assert_eq "setting: next hands out an issue, not the pull request; its review flag is as the run was started" "9|<missing>|no" "$(nextf next pr review)"
+assert_eq "setting: the pull request is kept for the report" '{"done":true,"left":[{"number":77,"reason":"auto_merge is false in .claude/.idd/repo.json on origin/main"}]}' "$(prs_state)"
+pr_case setting-later; open_pr 77 idd/5-x 5; run start --path PR --review no > "$S/start.out" 2>&1
+assert_output_grep "setting, none: start says so" "→ Repository setting: there is no .claude/.idd/repo.json on origin/main" "$S/start.out"
+repo_setting '{"auto_merge": '
+assert_eq "setting, added after start and not valid: next takes no pull request over" "9|<missing>" "$(nextf next pr)"
+
 # ── block: the-pull-requests-left-for-a-person (rows) ──
 # spectra-scenario: idd-all-rest / a pull request a person has to look at / what holds a pull request back
 # name | issue #5 | what the pull request #77 has besides | what is done before start | the reason
