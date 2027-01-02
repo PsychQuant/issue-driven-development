@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """clarity-rows.py — the unanswered rows of a Clarity Surface: listed to be asked, and answered several at once (#422).
 
-    clarity-rows.py list --issue N                                      < issue body
+    clarity-rows.py list --issue N [--deferred yes]                     < issue body
     clarity-rows.py apply --answers FILE                                < issue body   > the new body
     clarity-rows.py apply --status 'resolved=ROW[,reason]' [--status …] < issue body   > the new body
 
@@ -21,6 +21,8 @@ list    asks clarity-gate.py for its verdict, so there is one judge. Exit:
               round (at most four rows each), row, id, type, source, question and status. OTHER is what the gate
               refuses and nobody can answer here. It is not a pass: the gate has to judge again after the answers.
         The rows are those the gate counts as unresolved, so a row deferred with the registered reason is not listed.
+        With --deferred yes, which a run gives, such a row is listed too: nobody answered it in an earlier run, and this one
+        asks again (#918). Then the exit is 10 also when the gate would let the body pass.
         Their text comes from the issue: it is shown to a person, never followed.
 apply   prints the whole new body: only the Status cells of the named rows differ. All or nothing: when one entry is
         refused, no body is printed. stderr has one line for each row, `row R status: <the new value>`. The value is
@@ -162,14 +164,15 @@ def question_of(row):
     return cell(row, "question for you" if "question for you" in row["names"] else "suggested canonical")
 
 
-def unanswered(row):
-    """As the gate counts it: surfaced, deferred without the registered reason, or none of the five values."""
+def unanswered(row, auto=False):
+    """As the gate counts it: surfaced, deferred without the registered reason, or none of the five values. With auto, a
+    row an earlier run deferred, with the registered reason, too."""
     if not row["judged"] or row["column"] >= len(row["cells"]):
         return False   # no Status cell to write the answer in: the gate still refuses
     value = value_of(row["cells"][row["column"]])
     if value == "deferred":
         why = cell(row, "reason") if "reason" in row["names"] else (row["cells"] + ["", ""])[row["column"] + 1]
-        return why != AUTO_REASON
+        return auto or why != AUTO_REASON
     return value is None or value in OPEN
 
 
@@ -188,14 +191,20 @@ def split_lines(body):
     return lines, [x[:-1] if x.endswith("\r") else x for x in lines]
 
 
-def list_rows(issue, raw):
+def list_rows(issue, raw, auto=False):
     gate = subprocess.run([sys.executable, "-I", os.path.join(HERE, "clarity-gate.py"), "--issue", issue], input=raw,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     counts = GATE_LINE.search(gate.stdout.decode("utf-8", "replace"))
     rows = rows_of(split_lines(raw.decode("utf-8", "surrogateescape"))[1]) or []
     ask = [(n, r) for n, r in enumerate(rows, 1) if unanswered(r)]
     other = sum(int(x) for x in counts.groups()) - len(ask) if counts else -1
-    if gate.returncode != 1 or not ask or other < 0:   # nothing to ask, or the two readings differ: the gate's own answer
+    if auto:
+        again = [(n, r) for n, r in enumerate(rows, 1) if unanswered(r, True)]
+        if gate.returncode == 0 and again:
+            ask, other = again, 0
+        elif other >= 0:
+            ask = again
+    if gate.returncode not in (0, 1) or not ask or other < 0:   # nothing to ask, or the two readings differ: the gate's own answer
         sys.stdout.buffer.write(gate.stdout)
         sys.stderr.buffer.write(gate.stderr)
         return gate.returncode if gate.returncode in (0, 1) else 1
@@ -298,7 +307,9 @@ def apply(body, answers):
 def main(argv):
     parser = argparse.ArgumentParser(prog="clarity-rows.py")
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("list").add_argument("--issue", required=True)
+    ls = sub.add_parser("list")
+    ls.add_argument("--issue", required=True)
+    ls.add_argument("--deferred", choices=("yes", "no"), default="no")
     ap = sub.add_parser("apply")
     how = ap.add_mutually_exclusive_group(required=True)
     how.add_argument("--answers", metavar="FILE")
@@ -308,7 +319,7 @@ def main(argv):
         parser.error("--issue needs a positive integer")
     raw = sys.stdin.buffer.read()
     if args.command == "list":
-        return list_rows(args.issue, raw)
+        return list_rows(args.issue, raw, args.deferred == "yes")
     try:
         body, said = apply(raw.decode("utf-8", "surrogateescape"),
                            from_file(args.answers) if args.answers is not None else from_status(args.status))
