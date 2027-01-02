@@ -301,7 +301,7 @@ echo "remember: ${REMEMBER:-skip}"
   ".claude/.idd/" ".claude/issue-driven-dev.local.json" ".claude/issue-driven-dev.local.md"
 ```
 
-   helper 是 idempotent（重跑不重複、stale block 原地替換）。寫完 `git check-ignore .claude/.idd/local.json` 應回報 ignored、`git status` 不該出現任何 IDD 檔。target 用 `git rev-parse --git-path info/exclude` 而不是 `--git-dir` 拼出來的路徑:linked worktree 裡 `--git-dir` 是 `.git/worktrees/<name>`,git 不讀那底下的 `info/exclude`,只讀所有 worktree 共用的那一份（#446）。為什麼用 `.git/info/exclude` 不改 `.gitignore`:後者是 tracked 檔,改它＝在對方 history 疊 commit＝污染;前者住 `.git/` 內、永不 push、別人 clone 拿不到。
+   helper 是 idempotent（重跑不重複；內容有變時刪掉舊的區塊，新的接在檔尾）。寫完 `git check-ignore .claude/.idd/local.json` 應回報 ignored、`git status` 不該出現任何 IDD 檔。target 用 `git rev-parse --git-path info/exclude` 而不是 `--git-dir` 拼出來的路徑:linked worktree 裡 `--git-dir` 是 `.git/worktrees/<name>`,git 不讀那底下的 `info/exclude`,只讀所有 worktree 共用的那一份（#446）。為什麼用 `.git/info/exclude` 不改 `.gitignore`:後者是 tracked 檔,改它＝在對方 history 疊 commit＝污染;前者住 `.git/` 內、永不 push、別人 clone 拿不到。
 
 下次執行時 walked-up config 已存在,走 Step 0.5.B → C 路徑,不再詢問。
 
@@ -1524,7 +1524,7 @@ Step 4.7 sister sweep 讀 body **AFTER** Step 4.6 已 append annotation,所以 s
 
 **Why mandatory not advisory**:per design D2 + #135 v4 — clarity 是 first-class quality axis,不該被 silent skip。`--multi-finding` 的 skip 是 narrow exemption(cost prevention),不是 escape hatch。
 
-**Backward compat for unattended mode**:`/idd-all` UNATTENDED MODE directive 下 Step 4.6 仍 auto-delegate。`/idd-clarify` 自己處理 unattended decision(per sister #137 contract,deferred — 暫定 fail-fast)。
+**Backward compat for unattended mode**:`/idd-all` UNATTENDED MODE directive 下 Step 4.6 仍 auto-delegate。`/idd-clarify` 自己判定 unattended（Step 4.8.A，判定的契約在 [`references/unattended-contract.md`](../../references/unattended-contract.md)）：列寫成 `deferred`，不發問。
 
 ### Step 4.7: Linked-Context Sister Sweep
 
@@ -2793,7 +2793,7 @@ $ idd-issue --bundle-mode ordered transcript.srt
 3. **避免 skill 數量爆炸**:IDD 已 14+ skills,新增 cognitive cost 不值得 ~30% 獨特功能
 4. **Naming controversy 自然消解**:不需起 new noun(fanout/dispatch/triage),descriptive 命名「multi-finding source mode」即可
 
-設計 trade-off 完整紀錄見 `openspec/changes/add-multi-finding-source-mode-to-idd-issue/design.md` D1-D7。
+設計 trade-off 完整紀錄見 `openspec/changes/archive/2026-05-10-add-multi-finding-source-mode-to-idd-issue/design.md` D1-D7。
 
 ## 來源文件規則
 

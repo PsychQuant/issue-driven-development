@@ -418,7 +418,7 @@ Spectra skills are not part of the IDD plugin and don't share the same automatic
 
 - [IC_R010](https://github.com/kiki830621/ai_martech_global_scripts/issues/515) — `confidence:exploratory` routing for academic / brainstorm material
 - [MP029](https://github.com/kiki830621/ai_martech_global_scripts/issues/) — Verify first before claiming
-- [#148 design.md](../../openspec/changes/idd-ic-r011-default-file/design.md) — Default-flip 5 decisions + per-site treatment matrix + escape hatch semantic shift rationale
+- [#148 design.md](../../../openspec/changes/archive/2026-05-25-idd-ic-r011-default-file/design.md) — Default-flip 5 decisions + per-site treatment matrix + escape hatch semantic shift rationale
 
 ---
 

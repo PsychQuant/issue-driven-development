@@ -19,7 +19,10 @@ Resolution precedence (first match wins):
 5. `pr_policy: always` → `(PR, unattended)`
 6. `pr_policy: never` → `(direct-commit, attended)`
 7. `pr_policy: ask` (explicitly set) → `AskUserQuestion`; first answer locks the tuple for the invocation. In rest mode (capability `idd-all-rest`) the question is asked once, before the run starts, and is which path the whole run takes
-8. `pr_policy` absent (no config file, or field missing) → `(PR, unattended)` — v2.40.0 backward-compat default; protects existing `/loop` automation callers from interactive hang
+8. `pr_policy` absent, and GitHub does not show that the user may write to the repository (someone else's clone, #192) → `(direct-commit, attended)`, because nothing shows that a branch could be pushed. This is so when the login of the user is known and is not the owner, and the permission of the user is none of `WRITE`, `MAINTAIN` and `ADMIN`. A permission that cannot be read counts as none, a known limit: why it could not be read is not known, and the user may be able to write, yet the notice says `no push access` as for `READ`. An HTTP error of `gh api user` counts as a login that is not the owner (capability `third-party-target`). Only this default gives way: every step above comes first
+9. `pr_policy` absent otherwise (no config file, or field missing) → `(PR, unattended)` — v2.40.0 backward-compat default; protects existing `/loop` automation callers from interactive hang
+
+When GitHub does not say whether the repository is a fork, step 4 applies, with a warning.
 
 A Claude Code cloud session is looked at between steps 3 and 4: it resolves to `(PR, attended)` when a person attends it and to `(PR, unattended)` otherwise, whatever the repository and `pr_policy` say, because a commit that was not pushed is lost with the container. The run then stops at verified as with `--review`.
 
@@ -58,11 +61,42 @@ When tuple is `(direct-commit, unattended)` resolved from `--in-chain`, `idd-all
 
 #### Scenario: backward-compatible default (no flag, no config)
 
-- **GIVEN** no `pr_policy` config exists and the repo is not a fork
+- **GIVEN** no `pr_policy` config exists, and GitHub says that the repo is not a fork and that the user may write to it
 - **AND** user invokes `idd-all #42` with no `--pr` / `--no-pr` flag (the typical `/loop` automation shape)
 - **WHEN** Phase 0.5 mode resolution runs
 - **THEN** `idd-all` resolves `(path, interaction) = (PR, unattended)` and prints `→ Path: PR (unattended) — pr_policy absent (v2.40.0 default)` before Phase 1
 - **AND** does NOT invoke `AskUserQuestion`; absent-config callers never hang waiting for interactive input
+
+#### Scenario: someone else's clone and no pr_policy
+
+- **GIVEN** no `pr_policy` config exists, the login of the user is known, and GitHub says that the repo is not a fork and that the user can only read it
+- **WHEN** user invokes `idd-all #42` with no `--pr` / `--no-pr` flag
+- **THEN** `idd-all` resolves `(path, interaction) = (direct-commit, attended)` and prints `→ Path: direct-commit (attended) — third-party clone, no push access (#192)` before Phase 1
+
+##### Example: only an absent pr_policy gives way
+
+The login is `me`, outside a Claude Code cloud session.
+
+| repository | permission | flag | `pr_policy` | result |
+| --- | --- | --- | --- | --- |
+| `them/up` | `READ` | none | absent | `(direct-commit, attended)`, third-party clone |
+| `org/x` | cannot be read | none | absent | `(direct-commit, attended)`, third-party clone |
+| `them/up` | empty | none | absent | `(direct-commit, attended)`, third-party clone |
+| `me/own` | `ADMIN` | none | absent | `(PR, unattended)`, the default |
+| `org/x` | `WRITE` or `MAINTAIN` | none | absent | `(PR, unattended)`, the default |
+| `them/up`, no connection for the login | `READ` | none | absent | `(PR, unattended)`, the default |
+| `them/up`, an HTTP error for the login | `READ` | none | absent | `(direct-commit, attended)`, third-party clone |
+| `me/own`, an HTTP error for the login | `ADMIN` | none | absent | `(PR, unattended)`, the default |
+| `them/up` | `READ` | none | `always` | `(PR, unattended)` |
+| `them/up` | `READ` | none | `never` | `(direct-commit, attended)` |
+| `them/up` | `READ` | `--pr` | absent | `(PR, unattended)` |
+| `them/up` | `READ` | `--no-pr` | absent | `(direct-commit, attended)` |
+| a fork of `them/up` | `READ` | none | absent | `(PR, unattended)`, fork detected |
+| `them/up`, `gh repo view` fails | cannot be read | none | absent | `(PR, unattended)`, taken for a fork, with the warning |
+
+- **GIVEN** the repository, permission, flag and config of the row
+- **WHEN** the resolution block of Step 0.5 runs, in bash and in `zsh -f`
+- **THEN** it ends with the result of the row
 
 #### Scenario: explicit ask requires user choice
 
@@ -112,31 +146,6 @@ When tuple is `(direct-commit, unattended)` resolved from `--in-chain`, `idd-all
 - **GIVEN** the environment, flag and config of the row
 - **WHEN** the resolution block of Step 0.5 runs
 - **THEN** it ends with the result of the row
-
-
-<!-- @trace
-source: idd-583-rest-direct-commit
-updated: 2026-12-22
-code:
-  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
-  - plugins/issue-driven-dev/scripts/rest-queue.py
-  - plugins/issue-driven-dev/references/parallel-orchestration.md
-  - plugins/issue-driven-dev/CLAUDE.md
-  - plugins/issue-driven-dev/README.md
-  - plugins/issue-driven-dev/scripts/close-stage.py
-  - plugins/issue-driven-dev/references/batch-and-cluster.md
-  - plugins/issue-driven-dev/references/pr-flow.md
-  - docs/commands.md
-  - plugins/issue-driven-dev/references/usecase-routing.md
-  - plugins/issue-driven-dev/scripts/lib/reststate.py
-  - docs/workflows.md
-  - plugins/issue-driven-dev/CHANGELOG.md
-tests:
-  - plugins/issue-driven-dev/scripts/tests/cloud-session/test.sh
-  - plugins/issue-driven-dev/scripts/tests/rest-queue/lib.sh
-  - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
-  - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
--->
 
 ---
 ### Requirement: PR path preserves v2.40.0 behavior

@@ -254,7 +254,7 @@ If no config is found anywhere on the path:
 ORIGIN=$(git remote get-url origin 2>/dev/null | sed -E 's#(\.git)?$##; s#.*[:/]([^/]+/[^/]+)$#\1#')
 ```
 
-Then run the **fork-aware + third-party detection** (only `idd-issue` does this; other skills just use origin or prompt). Resolution order (first match wins): **E2 fork → E-TP third-party → E1 own**.
+Then run the **fork-aware + third-party detection** (only `idd-issue` and `idd-config init` do this; other skills just use origin or prompt). Resolution order (first match wins): **E2 fork → E-TP third-party → E1 own**.
 
 #### Third-party clone detection (#192)
 
@@ -295,7 +295,7 @@ which every IDD skill runs before `gh issue create/comment/edit` egress. The
 | **private** | `isPrivate=true` | **LIGHT** — no block on ordinary identifiers |
 
 Adding `isPrivate` **resolves the push-permission proxy residue** flagged at
-`add-third-party-clone-setup/design.md:145`: push-permission alone conflated
+`openspec/changes/archive/2027-01-02-add-third-party-clone-setup/design.md:145`: push-permission alone conflated
 own-public with own-private, so the gate could not differentiate their strictness.
 With `isPrivate` folded in, own-public → WARN and private → LIGHT split cleanly.
 (The semantic residue — "is *this* name/content private?" — is separate and stays
@@ -478,7 +478,7 @@ Controls whether `idd-implement` opens a PR or commits directly.
 
 **Override priority** (highest first): `--pr` / `--no-pr` flag > fork detection > `pr_policy` config > `ask` default.
 
-`idd-all` always enforces `--pr` regardless of `pr_policy`. Full path contract: [pr-flow.md](pr-flow.md).
+`idd-all` follows the same field, but when it is absent nobody is asked: the run takes the PR path, or commits directly when GitHub does not show that you may write to the repository (#192). Full path contract: [pr-flow.md](pr-flow.md).
 
 ### `ci` field (#465)
 
@@ -858,7 +858,7 @@ The steps that search, and take the current name first. This list is closed — 
 
 ## When skills should write back to config
 
-Only `idd-issue` writes back to config, and only in these specific cases:
+`idd-config init` writes the config because the user asked for it. Of the other skills only `idd-issue` writes back to config, and only in these specific cases:
 
 1. **First-run fork detection** chose a target and there was no prior config — write the chosen target to `$PWD/.claude/.idd/local.json` (v2.35.0+; legacy `.claude/issue-driven-dev.local.json` MUST NOT be written for new installs; a person who wants the configuration in git for cloud sessions moves it there, #960)
 2. **First-run non-fork** auto-resolved origin — write to `$PWD/.claude/.idd/local.json`

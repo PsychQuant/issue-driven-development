@@ -28,7 +28,9 @@ When `idd-implement` (or any IDD skill that needs to know the path) starts, reso
 6. Config: pr_policy = "ask"     → AskUserQuestion (explicitly set)
 7. Default (no config / field absent, not fork) → consumer-specific:
    - idd-implement → AskUserQuestion (treat absent as ask)
-   - idd-all       → PR path, unattended (v2.40.0 backward-compat default; protects /loop callers)
+   - idd-all       → direct-commit path, attended, when GitHub does not show that you may write to the
+                     repository (someone else's clone, #192); otherwise PR path, unattended (v2.40.0
+                     backward-compat default; protects /loop callers)
 ```
 
 > **Why idd-implement and idd-all diverge on absent config**: idd-implement is invoked single-issue per-call, often interactively — defaulting absent to `ask` is fine, the user is already at the prompt. idd-all is the orchestrator typically called by automation (`/loop`, scheduled cron). Defaulting absent to `ask` would hang fire-and-forget callers. The divergence is intentional; both consumers honor explicit `pr_policy` values identically.
@@ -283,7 +285,8 @@ The check is signal-based, not state-based: if a PR ref exists, IDD assumes PR p
 | `pr_policy: always` | `(PR, unattended)` | Config-driven |
 | `pr_policy: never` | `(direct-commit, attended)` | Config-driven HITL |
 | `pr_policy: ask` (explicitly set) | first answer locks both axes | Interactive prompt via `AskUserQuestion` (Claude tool) |
-| `pr_policy` absent (no config / field missing) | `(PR, unattended)` | v2.40.0 backward-compat default; `/loop` callers never hang |
+| `pr_policy` absent, someone else's clone (#192) | `(direct-commit, attended)` | Your login is known, you are not the owner, and your permission is none of `WRITE`, `MAINTAIN`, `ADMIN`. One that could not be read counts as none, so the `no push access` of the notice can be wrong. Gives way to every row above |
+| `pr_policy` absent otherwise (no config / field missing) | `(PR, unattended)` | v2.40.0 backward-compat default; `/loop` callers never hang |
 
 **Why "two axes from one source"**: a `(PR, attended)` mix would mean opening a PR but pausing on every sub-skill prompt — defeats automation on a local machine, where no rule produces it. A `(direct-commit, unattended)` mix would mean fire-and-forget commits to whatever branch the user happened to be on — too dangerous. The two paired tuples cover the real-world use cases (`/loop` automation vs solo HITL); orthogonal flags would just multiply the failure modes. If a future use case demands a mixed tuple, an explicit `--attended/--unattended` flag can be added without restructuring this contract.
 

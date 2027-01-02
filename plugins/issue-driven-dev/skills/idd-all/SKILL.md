@@ -208,7 +208,7 @@ if [ "$(gh api "repos/$GITHUB_REPO" --jq .permissions.push 2>/dev/null)" = true 
 
 ### 流程
 
-整個 run 走同一條 path（#583）。**PR**（unattended，預設）：每一張在自己的資料夾、自己的 branch 上跑，以 PR 交出去。**direct-commit**（attended，只在使用者選了它）：每一張 commit 在自己資料夾的預設 branch 上，中途的提問照常問人，verify 乾淨就推上去並結案；停下的那一張，commit 只留在它的資料夾、不 push。沒裝 ralph-loop 而被降級的不是使用者選的，`start` 拒絕開始並說明怎麼做。
+整個 run 走同一條 path（#583）。**PR**（unattended，預設）：每一張在自己的資料夾、自己的 branch 上跑，以 PR 交出去。**direct-commit**（attended，只在使用者選了它，或沒有 `pr_policy` 又讀不到你有沒有寫入權時，#192）：每一張 commit 在自己資料夾的預設 branch 上，中途的提問照常問人，verify 乾淨就推上去並結案；停下的那一張，commit 只留在它的資料夾、不 push。沒裝 ralph-loop 而被降級的不是使用者選的，`start` 拒絕開始並說明怎麼做。
 
 **rest 不在啟動它的那個工作樹裡做事。** 每一張 issue 跑在 `rest-queue.py next` 替它建的資料夾裡：`<repo 頂層>/.claude/worktrees/rest-<N>/`，一個獨立的 clone（不是 git 的 linked worktree：Spectra 在 linked worktree 裡會寫進主工作樹）。啟動 rest 的那個工作樹可以在任何 branch 上、可以有沒 commit 的改動，rest run 進行中人或別的 session 也可以繼續在那裡工作：rest 不在那裡 commit、stash、checkout，也不搬、不刪那裡的檔。
 
@@ -2704,7 +2704,7 @@ esac
 > - **發佈偵測是清單（維護者接受的限制，#392 第 7 輪後）**：清單外的發佈指令（`make ship`、`rsync`、遠端 action、repo 根目錄的 script）偵測不到，merge 就會發佈。會這樣發佈的 repo 帶 `--review`，repo 層級的設定在 #460。
 > - **workflow 以外的發佈管道不偵測**：預設 branch 由 plugin marketplace 直接服務（`.claude-plugin/marketplace.json` 的 `source` 是路徑，或沒有指定 tag 或 commit；本 repo 從 #998 起指定發布的 tag 或 commit，不在此列）、GitHub Pages 從 branch 部署、Vercel／Netlify 的 Git 整合，merge 就是把改動交給下一個安裝或部署的人。這類 repo 要帶 `--review`，或等 #460 決定怎麼偵測。push 時跑的 workflow 呼叫的 script，只看 `scripts/`、`bin/`、`tools/`、`.github/` 底下的（改動前後兩份都看），放在別處的不偵測。
 > - **`/idd-all` 仍可被模型自己呼叫**：「`/idd-all #N` 本身就是確認」的前提是人下了這個指令；把 idd-all 限定為只由人呼叫的工作在 #457。模型不帶 issue 呼叫時，開始的是逐張跑每一張可以跑的 open issue 的 rest run（#478）。
-> - **attended 是依 path 推出來的**：`--no-pr`、`pr_policy: never` 的 run 標為 attended。以 `claude -p` 或排程無人值守地跑 attended 模式，就沒有人回答 Plan 核准與 sub-skill 的問題；無人值守時用 PR mode。
+> - **attended 是依 path 推出來的**：`--no-pr`、`pr_policy: never`，以及沒有 `pr_policy`、GitHub 也沒有說你能寫入（#192）的 run 標為 attended。以 `claude -p` 或排程無人值守地跑 attended 模式，就沒有人回答 Plan 核准與 sub-skill 的問題；無人值守時用 PR mode。
 > - **unattended 的 Plan tier 沒有人核准計畫**（2026-11-10 的決定接受的代價）：unattended run 遇到 Plan tier 是跳過 `/idd-plan` 直接實作的，close stage 不再因此停下，實作出來的東西只有 verify 把關。
 > - **Decision comment 回應紀錄**：任何 Decision comment 都會讓它之前的略過紀錄不再擋 merge（也讓它之前的 Proposed Corrections 不再列入 `proposed_corrections`），不檢查它回應的是哪一則。照威脅模型，Decision comment 只記錄人說的話（`idd-comment --type decision`），不由 run 自己決定貼。
 
@@ -3147,7 +3147,7 @@ Phase 0.5 印 `→ Path: PR (unattended) — pr_policy absent (v2.40.0 default)`
 /idd-all rest --review
 ```
 
-整個 run 走同一條 path（預設 PR，`--no-pr` 是 direct-commit）。`rest-queue.py start` 先印出清單（要跑的 issue 號與順序、等人回答的、blocked、已經 verified 的），接著每一張在自己的資料夾（`.claude/worktrees/rest-<N>/`，一個獨立的 clone）跑完整的單張流程，跑完之後資料夾留著，總報告列出每一個，由人看過之後刪掉；啟動 rest 的工作樹不動，可以照常在裡面工作。`--review` 讓每一張都停在 verified。結束時 `rest-queue.py report` 印一份總報告。中斷後 24 小時內再下同一個指令（旗標相同），`start` 會說有還沒結束的 run；確定沒有別的 session 在跑它，說要接手，就以 `start --take-over` 接續。
+整個 run 走同一條 path（預設 PR；`--no-pr` 是 direct-commit，沒有 `pr_policy` 又讀不到你有沒有寫入權時也是，#192）。`rest-queue.py start` 先印出清單（要跑的 issue 號與順序、等人回答的、blocked、已經 verified 的），接著每一張在自己的資料夾（`.claude/worktrees/rest-<N>/`，一個獨立的 clone）跑完整的單張流程，跑完之後資料夾留著，總報告列出每一個，由人看過之後刪掉；啟動 rest 的工作樹不動，可以照常在裡面工作。`--review` 讓每一張都停在 verified。結束時 `rest-queue.py report` 印一份總報告。中斷後 24 小時內再下同一個指令（旗標相同），`start` 會說有還沒結束的 run；確定沒有別的 session 在跑它，說要接手，就以 `start --take-over` 接續。
 
 ### Trace 5: `(PR, attended)` — Claude Code 雲端 session，有人在場（#416）
 

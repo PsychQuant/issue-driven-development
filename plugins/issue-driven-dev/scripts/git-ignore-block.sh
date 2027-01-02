@@ -7,7 +7,7 @@
 #   - idd-issue Stage 4.5 jsonl carve-out (#55) — direction=re-include,
 #     target .gitignore (re-include a run-log path whose parent dir is excluded)
 #
-# See: openspec change add-third-party-clone-setup design.md D4.
+# See: openspec/changes/archive/2027-01-02-add-third-party-clone-setup/design.md D4.
 #
 # Usage:
 #   git-ignore-block.sh --target <file> --marker <marker-line> \
@@ -20,10 +20,10 @@
 #                          excluded (git "cannot re-include a file if a parent
 #                          directory of that file is excluded" rule).
 #
-# Idempotent: same marker + body → no-op; same marker, different body → replace
-# the block in place; surrounding user content preserved. The block is bracketed
-# by BEGIN/END sentinels derived from the marker, so replacement is exact (no
-# fragile pattern state-machine).
+# Idempotent: same marker + body → no-op; same marker, different body → the old
+# block is removed and the new one goes to the end of the file; surrounding user
+# content preserved. The block is bracketed by BEGIN/END sentinels derived from
+# the marker, so the removal is exact (no fragile pattern state-machine).
 #
 # Targets (#194, #431, #447) — the helper only writes git ignore files:
 #   <git-dir>/info/exclude  the git dir must be a real directory that git

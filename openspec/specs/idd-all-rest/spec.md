@@ -2254,7 +2254,7 @@ tests:
 ---
 ### Requirement: A rest run takes one path for all its issues
 
-A rest run SHALL take one of two paths, and this list is closed: `PR`, which is unattended, and `direct-commit`, which is attended (#583). `start` SHALL store the path in the run state, `next` SHALL print it as `path` with every issue, and every issue of the run SHALL take it. A resumed run keeps its path. The path is resolved by the one table of every `/idd-all` run (capability `idd-pr-hitl-modes`), whose default stays `PR`: a rest run is on the direct-commit path only when the user chose it, with `--no-pr`, with `pr_policy: never`, or as the answer to the question of `pr_policy: ask`. A path that is only what a run was downgraded to starts no rest run. In a Claude Code cloud session rest mode is refused on either path (capability `cloud-session-runtime`).
+A rest run SHALL take one of two paths, and this list is closed: `PR`, which is unattended, and `direct-commit`, which is attended (#583). `start` SHALL store the path in the run state, `next` SHALL print it as `path` with every issue, and every issue of the run SHALL take it. A resumed run keeps its path. The path is resolved by the one table of every `/idd-all` run (capability `idd-pr-hitl-modes`), whose default stays `PR`: a rest run is on the direct-commit path only when the user chose it, with `--no-pr`, with `pr_policy: never`, or as the answer to the question of `pr_policy: ask`, and in one case that nobody chose: without `pr_policy`, when GitHub does not show that the user may write (step 8 of that table, #192). A run that has an issue to work on needs an account with write access all the same (requirement "Start prints the list and resumes an unfinished run"), so it is in this case only when the user may write and the permission could not be read. A path that is only what a run was downgraded to starts no rest run. In a Claude Code cloud session rest mode is refused on either path (capability `cloud-session-runtime`).
 
 On the direct-commit path an issue SHALL run in a directory of its own like any other, on the default branch of that clone; no branch and no pull request is made for it. The questions of its steps are asked as in an attended run that names the issue. When its verify is clean and every guardrail of the direct-commit path holds, the close stage SHALL push its commits to the default branch of `origin`, and `idd-all` closes the issue. The commits of an issue that stops SHALL stay in its directory: no step pushes them, the clean-up of the issue and `record` leave them there, and since the directory of the following issue is a new clone of `origin`, no push of another issue holds them. When `origin` has commits the directory does not, the close stage SHALL stop the issue at verified; it SHALL NOT rebase and SHALL NOT push with force.
 
@@ -2343,21 +2343,6 @@ While the outcome of a push of an issue of a rest run is open, `reset` SHALL kee
 - **GIVEN** an unfinished run on one path
 - **WHEN** `start --take-over` runs with the other path
 - **THEN** it exits 3, its reason line names both paths, and the run state is unchanged
-
-<!-- @trace
-source: idd-583-fix2
-updated: 2026-12-22
-code:
-  - plugins/issue-driven-dev/scripts/lib/reststate.py
-  - plugins/issue-driven-dev/CHANGELOG.md
-  - plugins/issue-driven-dev/scripts/close-stage.py
-  - plugins/issue-driven-dev/scripts/rest-queue.py
-  - plugins/issue-driven-dev/references/close-stage-rerun.md
-  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
-tests:
-  - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
-  - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
--->
 
 ---
 ### Requirement: The directory of an issue has the configuration of the run
