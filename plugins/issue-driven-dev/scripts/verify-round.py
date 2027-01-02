@@ -12,7 +12,7 @@ The round's files live in one directory. Every value arrives as an argument: a B
   partial --dir D [--stopped RUN]    what the seats of the workflow engine saved before the run ended (#417): for the terminal,
                                      never a report. --stopped: the run is over, so the next round may go on with this one
   resumable --dir D                  after the inputs of the round D are written: one line of JSON with the kept round of the
-                                     same issue and the same inputs whose engine run did not finish, or why there is none
+                                     same issue number and inputs whose engine run did not finish, or why there is none
                                      (#417). The round it names is taken over: no other session is given it
   context --dir D [--issues "N M"]   context.md: the requirements of each issue, without its workflow status (#561)
   attachments --dir D --cwd C [--no-range]
@@ -389,8 +389,18 @@ def cmd_partial(a):
     print("\n".join(line for x in seats for line in enginerecords.told(x, d)) or "No partial results: this round has none saved.")
     if run is not None:
         write(os.path.join(d, enginerecords.STOPPED), run + "\n")
-        again = " to go on from what was saved" if round_issue(d) and enginerecords.unfinished(d, seats) else ""
+        again = " to go on from what was saved" if round_issue(d) and enginerecords.comparable(d) and enginerecords.unfinished(d, seats) else ""
         print(f"Verify stopped: workflow engine run {run} did not finish — run the same /idd-verify again{again}")
+
+
+def last_change(d):
+    """When something in the round at `d` changed last, or in its own probe folder, where its seats work: a link to another place.
+    Probes can be trees that cannot be walked (#590); then it is not known, and counts as now."""
+    link = os.path.join(d, PROBE)
+    try:
+        return max(newest(d), newest(os.readlink(link)) if os.path.islink(link) and own_probe(os.readlink(link), d) else 0)
+    except (OSError, RecursionError):
+        return time.time()
 
 
 def take_over(old, new):
@@ -400,7 +410,7 @@ def take_over(old, new):
         return changed
     with open(os.path.join(old, MARK), encoding="utf-8") as fh:
         fcntl.flock(fh, fcntl.LOCK_EX)   # of two sessions that ask at once, the second sees what the first changed
-        mark, quiet = os.path.join(old, enginerecords.STOPPED), max(0, int((time.time() - newest(old)) // 60))
+        mark, quiet = os.path.join(old, enginerecords.STOPPED), max(0, int((time.time() - last_change(old)) // 60))
         if not os.path.lexists(mark) and quiet < enginerecords.BUSY:
             return (f"it may still be running: something in it changed {quiet} minute(s) ago, and no mark says that it is over. When you "
                     f"know that it is, run `python3 {shlex.quote(os.path.abspath(__file__))} partial --dir {shlex.quote(old)} "
@@ -428,26 +438,25 @@ def cmd_resumable(a):
     missing = [n for n in enginerecords.NEEDED if not os.path.isfile(os.path.join(d, n))]
     if missing:
         raise Fail(2, f"{missing[0]} is not there: ask after the inputs of the round are written; a review of files is never gone on with")
-    issue, kept, why = round_issue(d), [], []
-    for name in os.listdir(os.path.dirname(d)) if issue else []:
+    issue, kept, why, known = round_issue(d), [], [], enginerecords.comparable(d)
+    for name in os.listdir(os.path.dirname(d)) if issue and known else []:
         old = os.path.join(os.path.dirname(d), name)
         with contextlib.suppress(OSError):   # another session may be removing it
             if old != d and round_issue(old) == issue and own_round(old):
-                seats = enginerecords.seats(old)
-                kept += [(newest(old), old, seats)] if enginerecords.unfinished(old, seats) else []
-    for _, old, seats in sorted(kept, key=lambda k: k[0], reverse=True):
+                seats = enginerecords.unfinished(old, enginerecords.seats(old))
+                kept += [(last_change(old), old, seats)] if seats else []
+    for _, old, seats in sorted(kept, reverse=True):
         try:
             reason = take_over(old, d)
         except OSError as exc:
             reason = f"it could not be read ({exc.__class__.__name__})"
         if reason is None:
-            print(json.dumps({"round": old, "seats": enginerecords.unfinished(old, seats),
-                              "finished": [x["name"] for x in seats if x["done"]],
-                              "why": "the issue, the diff, the commits, the earlier rounds and the rules are the same"}))
+            print(json.dumps({"round": old, "seats": seats, "why": "every input of the review is the same"}))
             return
-        why.append(f"{os.path.basename(old)}: {reason}")
-    print(json.dumps({"round": None, "seats": [], "finished": [],
-                      "why": "; ".join(why) or "no round of this issue with saved results is left"}))
+        why.append(f"{os.path.basename(old)}, kept for a #{issue}, of this repository or another: {reason}")
+    print(json.dumps({"round": None, "seats": 0, "why": "; ".join(why) or (
+        "no round is kept that can be gone on with" if known else "the checkout holds more or something else than the commits under review, "
+        "so nothing says that what the seats read there is the same as before")}))
 
 
 # ── what the reviewers read ────────────────────────────────────────────────
@@ -606,6 +615,14 @@ def cmd_save(a):
 
 # ── the earlier rounds and the review rules ────────────────────────────────
 
+def all_committed(cwd, base, head):
+    """Whether two commits say all that is under review and in the checkout: `head` is checked out there, and git shows nothing that is
+    not committed (#417). What git ignores is not looked at."""
+    ran = git(cwd, "status", "--porcelain=v2", "--branch", "--untracked-files=normal", "--ignore-submodules=none", text=False)
+    said = ran.stdout.splitlines()
+    return ran.returncode == 0 and base != head and f"# branch.oid {head}".encode() in said and all(x.startswith(b"# ") for x in said)
+
+
 def cmd_history(a):
     """A history that cannot be read does not hold the round: the reviewers get no list, and the report says so. The commits
     under review are kept with it, for the prompts (#887)."""
@@ -616,7 +633,8 @@ def cmd_history(a):
             os.unlink(old)
     if not all(re.fullmatch(r"[0-9]+", n) for n in a.issues.split()) or not all(re.fullmatch(r"[0-9a-f]{40}", s) for s in (a.base, a.head)):
         raise Fail(64, "--issues takes numbers, --base and --head take full commits")
-    cwd, reviewed = a.cwd or os.getcwd(), {"base": a.base, "head": a.head}
+    cwd = a.cwd or os.getcwd()
+    reviewed = {"base": a.base, "head": a.head, "committed": all_committed(cwd, a.base, a.head)}
     try:
         got = verifyhistory.collect(cwd, a.repo, a.issues.split(), a.base, a.head)
         text = verifyhistory.settled_text(cwd, got, a.head) if got["rounds"] else ""

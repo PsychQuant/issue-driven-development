@@ -78,13 +78,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `/idd-verify` lists on the terminal how far each reviewer came and what it found (for Codex: where its answer is), posts
   nothing, tags nothing, keeps the round and ends with `Verify stopped: workflow engine …`; `/idd-all` stops there. The next
   `/idd-verify` of the same issue compares the kept round with the new one, and goes on with it when the diff, the commits, the
-  issue, the earlier rounds, the attachments and the review rules are the same; else it starts from the beginning and names
-  what differs. A round without the mark that it is over is left alone until nothing in it has changed for 60 minutes, since
-  another session may still work in it; a person who is there is asked first. The reviewers that had not finished go on; those
-  that had are run again by the engine, which can use the quota of Codex a second time. The Engine line of the report names the
-  reviewers that went on and those that could not save. A review of files (`--file`, `--dir`) and one with an older engine work
-  as before, and start from the beginning after they were cut off. New in `scripts/verify-round.py`: `partial` and `resumable`.
-  Changes `idd-417-engine-checkpoint`, `idd-417-fix1`.
+  issue, the earlier rounds, the list of attachments and the review rules are the same; else it starts from the beginning and
+  names what differs. A review whose input cannot be compared always starts from the beginning: files (`--file`, `--dir`),
+  changes that are not committed, and commits with something uncommitted beside them in the checkout. A round without the mark
+  that it is over is left alone until nothing in it has changed for 60 minutes, since another session may still work in it; a
+  person who is there is asked first. The reviewers that had not finished go on; those that had are run again by the engine,
+  which can use the quota of Codex a second time. The Engine line of the report names the reviewers that went on and those that
+  could not save. With an older engine a round starts from the beginning, as before. New in `scripts/verify-round.py`:
+  `partial` and `resumable`. Changes `idd-417-engine-checkpoint`, `idd-417-fix1`, `idd-417-fix2`.
 - **`/idd-all` says when a merge of the default branch put the issue's changelog entry below a released version (#897).**
   When a new version is released while a branch is open, git merges the entry of the branch into the section of that
   version, without a conflict. After such a merge `catch-up.sh` prints one more line, `→ Changelog: <path> line <n> is

@@ -2,16 +2,18 @@
 
 From 2.26.0 on, each seat of parallel-ai-agents writes down what it finds while it works, one file for each seat, in the folder
 it is given; the format is in that plugin's references/checkpoint-protocol.md. Every seat can write into the round's directory,
-so what stands there is data: it is shown on the terminal and never posted, and a round is gone on with only when its inputs are
-those of the round that was just prepared.
+so what stands there is data: it is shown on the terminal and never posted. A round is gone on with only when every input of the
+review is that of the round just prepared; one with an input that cannot be compared is never gone on with.
 """
 import json
 import os
 import re
 
+from reviewrules import SEATS
+
 FOLDER = "pai-checkpoint"
 CONTEXT, DA_FOCUS = "engine-context.md", "engine-da-focus.md"   # the two inputs of the engine that no other file of a round holds
-HISTORY = "history.json"     # the commits under review; a review of files has none
+HISTORY = "history.json"     # the commits under review, and whether they are all there was to read; a review of files has none
 STOPPED = "engine-stopped"   # the run of this round is over: the next one may go on with it
 BUSY = 60                    # minutes without a change in a round after which it counts as over without that mark
 SEVERITIES = ("CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO")
@@ -20,7 +22,7 @@ SIZE_MAX, LINE_MAX = 5_000_000, 300
 INPUTS = {"diff.patch": "the diff", HISTORY: "the commits under review or the earlier rounds", "context.md": "the text of the issue",
           "settled.md": "the earlier rounds and decisions", "ew-block.md": "the writes outside the diff",
           "spec-block.md": "the spec checks", CONTEXT: "the context of the reviewers, with the list of attachments",
-          DA_FOCUS: "what the devil's advocate is told"}
+          DA_FOCUS: "what the devil's advocate is told", **{f"rules_{seat}.md": "the review rules" for seat in SEATS}}
 NEEDED = ("diff.patch", HISTORY, "context.md", CONTEXT, DA_FOCUS)
 
 
@@ -74,13 +76,22 @@ def records(x):
     return len(x["findings"]) + x["checked"] + x["runs"]
 
 
+def comparable(d):
+    """Whether two commits say all that the seats of the round at `d` could read of the repository: `history` found nothing else in
+    the checkout. A seat reads the files there, so else one of them can have changed without a trace in any input of the round."""
+    try:
+        with open(os.path.join(d, HISTORY), encoding="utf-8") as fh:
+            return json.load(fh)["committed"] is True
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        return False
+
+
 def unfinished(d, saved):
-    """The names of those of its seats `saved` that the next run goes on with; the engine starts one that had finished over. None
-    in a review of files: no commit says that what those seats read beside the files is still the same. None either once the round
-    has the findings of the engine, a report, or that of a seat of the manual fan-out, which would count as one of the next run."""
-    held = os.listdir(d)
-    over = HISTORY not in held or any(n == "master.md" or n.startswith("findings") for n in held)
-    return [] if over else [x["name"] for x in saved if records(x) and not x["done"]]
+    """How many of its seats `saved` the next run goes on with. Only a seat with a lens counts: the engine starts one that had
+    finished over, with them the devil's advocate, who reads what they found, and whether Codex runs is decided anew. None once the
+    round has the findings of the engine, a report, or that of a seat of the manual fan-out, which would count as one of the next run."""
+    over = any(n == "master.md" or n.startswith("findings") for n in os.listdir(d))
+    return 0 if over else sum(x["name"].startswith("review:") and records(x) > 0 and not x["done"] for x in saved)
 
 
 def told(x, d):
@@ -93,8 +104,8 @@ def told(x, d):
 
 
 def pieces(d, name):
-    """An input of the round at `d`, cut at what is another text in every round: the name of the directory and the marks IDD put
-    around the text of others. A number stands for each, so that no text anyone wrote can be taken for one. None: not there."""
+    """An input of the round at `d`, cut at what is another text in every round: the name of the directory and the random end of the
+    marks IDD put around the text of others. A number stands for each, so that no text anyone wrote can be taken for one. None: not there."""
     path = os.path.join(d, name)
     if not os.path.isfile(path):
         return None
@@ -108,14 +119,13 @@ def pieces(d, name):
             mark = None if line == mark + ">>>" else mark
         elif re.fullmatch(r"<<<[A-Z_]+_[0-9a-f]{24}", line):
             mark = line[3:]
-            own.append(mark)
+            own.append(mark[-24:])
     return [own.index(x) if x in own else x for x in re.split("(" + "|".join(map(re.escape, own)) + ")", text)]
 
 
 def difference(old, new):
     """The first input that is not the same in both rounds, in words; None when they are all the same."""
-    rules = sorted({n for d in (old, new) for n in os.listdir(d) if re.fullmatch(r"rules_[a-z-]+\.md", n)})
-    for name in [*INPUTS, *rules]:
+    for name, what in INPUTS.items():
         if pieces(old, name) != pieces(new, name):
-            return f"{INPUTS.get(name, 'the review rules')} ({name}) is not the same"
+            return f"{what} ({name}) is not the same"
     return None
