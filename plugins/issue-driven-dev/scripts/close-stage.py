@@ -13,7 +13,7 @@ Subcommands
   init  --cwd C --repo O/R --issue N --path PR|direct-commit --requested-path PR|direct-commit
         --interaction attended|unattended --branch B --default D --review yes|no --in-chain yes|no
         --stop none|early|exhaustive-blocking|exhaustive-all --merged-branch delete|keep
-        --rest-root R|none --rest-token K|none
+        --rest-root R|none --rest-token K|none [--evidence credible|sourced|none]
         Step 0.7: record the run's flags in C/.claude/.idd/state/idd-all-run-N.json, with the stop mode
         (#595), an empty round record, and whether the run deletes its branch after the merge (#644).
         For an issue of a rest run, R is the directory the run was started in and K its token: C must be
@@ -23,7 +23,9 @@ Subcommands
         run, with R none as well, and exits 4 before any usage error. On the PR path of a rest run B must be a
         branch of issue N, by the rule push goes by (64 otherwise, #935).
         Every value is required: a value lost between tool calls is a usage
-        error (64), never a silent "no" (#392 verify r2 #3).
+        error (64), never a silent "no" (#392 verify r2 #3). --evidence alone can be left out (#625): it is the flag
+        of the run as it was given, none when there was none; `run` works the mode out from it, the label and the
+        configuration.
   gate  --cwd C --repo O/R --issue N --sha SHA [--base SHA] [--run-id ID]
         Read the newest verify report this account posted on the issue since
         the run began, as GitHub renders it (body_html), and judge it with
@@ -191,6 +193,7 @@ import cloudsession  # noqa: E402  scripts/lib/cloudsession.py — is this a Cla
 import reststate  # noqa: E402  scripts/lib/reststate.py — what the state of a rest run is
 import openpr  # noqa: E402  scripts/lib/openpr.py — the open pull request a rest run goes on with (#940)
 import commentauthor  # noqa: E402  scripts/lib/commentauthor.py — whose comment counts (#840)
+import evidencemode  # noqa: E402  scripts/lib/evidencemode.py — a source behind every statement, when the issue asks (#625)
 import codexprobe  # noqa: E402  scripts/lib/codexprobe.py — can the cross-model seat run? (#629)
 import quotaseat  # noqa: E402  scripts/lib/quotaseat.py — the record of a round that lacks only that seat (#890)
 import workflows  # noqa: E402  scripts/lib/workflows.py — does a push to the default branch publish?
@@ -656,7 +659,7 @@ def cmd_rest_review(argv):
 def cmd_init(argv):
     keys = ["--cwd", "--repo", "--issue", "--path", "--requested-path", "--interaction", "--branch",
             "--default", "--review", "--in-chain", "--stop", "--merged-branch", "--rest-root", "--rest-token"]
-    a = parse(argv, {k: "value" for k in keys + ["--codex-call"]})   # --codex-call: optional (#629)
+    a = parse(argv, {k: "value" for k in keys + ["--codex-call", "--evidence"]})   # these two are optional (#629, #625)
     cwd0, issue0 = raw_flag(argv, "--cwd"), raw_flag(argv, "--issue")
     if cwd0 and os.path.isdir(cwd0) and re.match(r"^[0-9]+$", issue0 or ""):
         # The place first (#478): in the directory that a rest run made for this issue nothing is written without the
@@ -695,6 +698,8 @@ def cmd_init(argv):
         return usage("--stop must be none, " + ", ".join(MODES))
     if a["--merged-branch"] not in MERGED_BRANCH:
         return usage("--merged-branch must be delete or keep")
+    if a.get("--evidence", "none") not in ("none",) + evidencemode.MODES:
+        return usage("--evidence must be none, " + " or ".join(evidencemode.MODES))
     cwd = os.path.realpath(a["--cwd"])
     n = int(a["--issue"])
     root = a["--rest-root"]
@@ -847,6 +852,8 @@ def write_record(a, cwd, root):
         # #659: where the local CI gate leaves its result for this run to accept (ci_guardrail). Chosen here, not passed in.
         "ci_results": os.path.dirname(spath),
     }
+    if a.get("--evidence", "none") != "none":   # #625: the flag of the run; the label can be set after this
+        state["evidence"] = a["--evidence"]
     # #629: the cross-model seat is probed once, before the run does anything. A used-up quota holds for the whole run:
     # the run goes on to the pull request, and no automatic merge follows, also when a later round has the seat again.
     if a.get("--codex-call"):
@@ -2030,6 +2037,21 @@ def check_age(st, n):
         raise Stop(f"the run state is older than 24 hours (an earlier run's) — not merging; {again}")
 
 
+def check_evidence(cwd, repo, n, st, issue):
+    """The gate /idd-close has (#625), asked before there is something to close: an issue that asks for a source behind
+    every statement waits until no row of `### Unsourced claims` is open. Looked at when the stage starts and, for an issue
+    that asked by then, right before the merge or the push. Any other issue: nothing. Returns whether the issue asks."""
+    try:
+        mode, _ = evidencemode.resolve(st.get("evidence"), repo, labels=[x["name"] for x in issue.get("labels") or []], cwd=cwd)
+    except evidencemode.Refused as why:
+        raise Stop(f"evidence mode — {why}")
+    left = evidencemode.open_rows(issue.get("body") or "") if mode == "sourced" else []
+    if left:
+        raise Stop("the issue asks for a source behind every statement, and its table `### Unsourced claims` is not settled: "
+                   + "; ".join(left))
+    return mode == "sourced"
+
+
 def before_landing(cwd, repo, n, st, sha, partial):
     """The last look at the run itself, right before the merge or the push: its record is still this run's, it is not too
     old by now, and no failure of CI on this commit was recorded since this call looked (#517)."""
@@ -2041,6 +2063,8 @@ def before_landing(cwd, repo, n, st, sha, partial):
         partial["rerun"] = "person"
         raise Stop(f"guardrail 2 (CI) — a failure of {sha[:7]} was recorded while the close stage ran; it is run again only when "
                    "a person asks for it (close-stage.py run --retry yes)")
+    if st.get("asks_for_sources"):
+        check_evidence(cwd, repo, n, st, issue_view(repo, n))
 
 
 def load_state(cwd, repo, n):
@@ -3192,6 +3216,7 @@ def run_locked(a, timeout, grace):
         check_issue_authors(repo, meta)
         check_others(me, since, comments, meta)
         corrections = check_intent(repo, n, st, comments, issue)
+        st["asks_for_sources"] = check_evidence(cwd, repo, n, st, issue)
         if st.get("rest_root") not in (None, "none"):   # no person named the issue (#673)
             check_premise(comments)
         partial["proposed_corrections"] = corrections   # in the result written before the merge call too

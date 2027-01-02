@@ -115,8 +115,11 @@ if argv[0] == "api" and "/collaborators/" in argv[1]:
     print(read(f"perm-{login}.json", '{"permission":"admin","role_name":"admin"}')); sys.exit(0)
 import re
 if argv[0] == "api" and re.match(r"^repos/[^/]+/[^/]+/issues/\d+$", argv[1]):
-    print(json.dumps({"state": "open", "title": "t", "labels": [], "body": read("issue-body", ""),
-                      "body_html": read("issue-body.html", "")})); sys.exit(0)
+    reads = int(read("issue.count", "0")) + 1   # issue-body-later: the body from the second read on (#625)
+    open(os.path.join(d, "issue.count"), "w").write(str(reads))
+    body = read("issue-body-later") if reads > 1 else None
+    print(json.dumps({"state": "open", "title": "t", "labels": json.loads(read("issue-labels.json", "[]")),
+                      "body": read("issue-body", "") if body is None else body, "body_html": read("issue-body.html", "")})); sys.exit(0)
 if argv[0] == "api" and re.match(r"^repos/o/r/pulls/9/commits", argv[1]):
     print(read("pr-accounts.json", "[]")); sys.exit(0)
 if argv[:2] == ["api", "repos/o/r/pulls/9"]:
