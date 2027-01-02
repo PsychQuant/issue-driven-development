@@ -38,6 +38,7 @@ enum Patterns {
         #"\s*+(?:<!-- idd:comment type=implementation-complete -->|## Implementation Complete(?![A-Za-z0-9_-]))"#)
     static let plan = pattern(#"\s*+## Implementation Plan(?=[ \t(\r\n]|$)"#)
     static let approvedPlan = pattern(#"\s*+## Implementation Plan \(Plan tier\)[ \t]*+\r?(?:\n|$)"#)
+    static let unanswered = pattern(#"^ {0,3}\*\*Approval\*\*:[ \t]*+nobody answered[ \t]*+$"#)
     static let planLine = pattern(#"^ {0,3}\*\*Spec plan\*\*:(.*)$"#)
     static let noChange = pattern(#"^no behaviour change( \([a-d]\))?$"#)
     static let proposed = pattern(#"^proposed \(change ([a-z0-9]+(?:-[a-z0-9]+)*)\)$"#)

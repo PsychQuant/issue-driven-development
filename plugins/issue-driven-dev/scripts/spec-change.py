@@ -84,12 +84,15 @@ file) and exits with a fixed code. A usage error prints to stderr and exits 64.
       What does the newest Implementation Plan by a writer (with --authors writers-or-operator: or by the
       account running this, as for ic) say on its **Spec plan**: line?
       {"form": proposed|change|no-behaviour-change|third-party-clone|declined|none|invalid|mismatch, "change": "...",
-       "approved_plan": true|false, "heading": "...", "reason": "..."}   exit 0, 1 (invalid, mismatch), 2 (unreadable; no JSON)
+       "approved_plan": true|false, "unanswered": true|false, "heading": "...", "reason": "..."}   exit 0, 1 (invalid, mismatch), 2 (unreadable; no JSON)
       heading (#510): the first line of the comment that was read, "" when there is none; comment_id: its id (null
       when there is none), which a caller that edits the plan uses.
-      approved_plan (#500): that plan is the one idd-plan posted and the maintainer approved: its heading
+      approved_plan (#500): that plan is the one idd-plan posted and the one to go by: a person approved it, or a
+      run went on with it because nobody answered (`unanswered` says which). Its heading
       line is exactly `## Implementation Plan (Plan tier)` and its form is change, no-behaviour-change,
       third-party-clone or declined. idd-implement posts no plan of its own then.
+      unanswered (#918): the plan has the line `**Approval**: nobody answered` outside a code block. No person approved
+      it: never report it as approved by one.
       --spec-change <name>: the change name a caller handed over. When the plan line does not say
       `change <name>`, the form is `mismatch` (exit 1) and `change` is what the plan line names.
 
@@ -1297,7 +1300,19 @@ def plan_of(body):
 
 
 APPROVED_HEADING_RE = re.compile(r"\s*## Implementation Plan \(Plan tier\)[ \t]*\r?(?:\n|$)")
+UNANSWERED_RE = re.compile(r"^ {0,3}\*\*Approval\*\*:[ \t]*nobody answered[ \t]*$")   # written by idd-plan Step 5 (#918)
 APPROVED_FORMS = ("change", "no-behaviour-change", "third-party-clone", "declined")
+
+
+def nobody_answered(body):
+    """Whether a run went on with this plan without an answer: its **Approval**: line says so, outside a code block."""
+    fence = None
+    for line in lines_of(body):
+        inside_before = fence is not None
+        fence, delimiter = fence_step(line, fence)
+        if not inside_before and not delimiter and UNANSWERED_RE.match(line):
+            return True
+    return False
 
 
 def cmd_plan(argv):
@@ -1319,17 +1334,18 @@ def cmd_plan(argv):
         if PLAN_RE.match(body) and rule.counts(c):
             chosen, chosen_id = body, c.get("id") if isinstance(c.get("id"), int) else None
     if chosen is None:
-        form, change, approved, heading = "none", "", False, ""
+        form, change, approved, unanswered, heading = "none", "", False, False, ""
         reason = "no Implementation Plan comment by a writer" + (" or by the account running this" if mode == AUTHORS[1] else "")
     else:
         form, change, reason = plan_of(chosen)
         approved = bool(APPROVED_HEADING_RE.match(chosen)) and form in APPROVED_FORMS
+        unanswered = nobody_answered(chosen)
         heading = lines_of(chosen.lstrip())[0].strip()
     if want is not None and form != "invalid" and not (form == "change" and change == want):
         said = f"change {change}" if form == "change" else form
         form, reason = "mismatch", f"the caller handed over the change {want}, but the newest plan says {said}"
-    return emit({"form": form, "change": change, "approved_plan": approved, "heading": heading, "comment_id": chosen_id,
-                 "reason": reason},
+    return emit({"form": form, "change": change, "approved_plan": approved, "unanswered": unanswered, "heading": heading,
+                 "comment_id": chosen_id, "reason": reason},
                 1 if form in ("invalid", "mismatch") else 0)
 
 

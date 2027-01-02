@@ -72,6 +72,11 @@ struct PlanLine {
 
     static let approvedForms: Set<Str> = ["change", "no-behaviour-change", "third-party-clone", "declined"]
 
+    /// Whether a run went on with this plan without an answer: its `**Approval**:` line says so (#918)
+    static func nobodyAnswered(_ body: Str) throws -> Bool {
+        try Markdown.marked(body).lines.contains { try !$0.isFenced && Patterns.unanswered.matchAtStart($0.line) != nil }
+    }
+
     static func read(_ body: Str) throws -> PlanLine {
         func invalid(_ reason: Str) -> PlanLine { PlanLine(form: "invalid", reason: reason) }
         let values = try Markdown.marked(body).lines.filter { !$0.isFenced }
@@ -113,10 +118,11 @@ extension SpecChange {
         var line = PlanLine(
             form: "none",
             reason: "no Implementation Plan comment by a writer" + (asksOperator ? " or by the account running this" : ""))
-        var (isApproved, heading, id) = (false, Str.empty, JSONValue.null)
+        var (isApproved, isUnanswered, heading, id) = (false, false, Str.empty, JSONValue.null)
         if let chosen = try Comments.newest(comments, Patterns.plan, &rule) {
             line = try PlanLine.read(chosen.body)
             isApproved = try Patterns.approvedPlan.matchAtStart(chosen.body) != nil && PlanLine.approvedForms.contains(line.form)
+            isUnanswered = try PlanLine.nobodyAnswered(chosen.body)
             heading = try Markdown.lines(chosen.body.stripStart())[0].strip()
             switch chosen.comment["id"] {
             case .integer(let digits)?: id = .integer(digits)
@@ -133,7 +139,8 @@ extension SpecChange {
         return try emit(
             [
                 "form": .string(line.form), "change": .string(line.change), "approved_plan": .bool(isApproved),
-                "heading": .string(heading), "comment_id": id, "reason": .string(line.reason),
+                "unanswered": .bool(isUnanswered), "heading": .string(heading), "comment_id": id,
+                "reason": .string(line.reason),
             ], line.form == "invalid" || line.form == "mismatch" ? 1 : 0)
     }
 }

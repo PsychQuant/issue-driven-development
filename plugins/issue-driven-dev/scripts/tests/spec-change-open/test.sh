@@ -138,6 +138,12 @@ pc '## Implementation Plan (Plan tier) draft' 'change idd-7-x'; assert_eq "anoth
 pc '## Implementation Plan (Plan tier)' 'change idd-7-x' NONE; assert_eq "a Plan-tier plan by an account without write access: false" false "$(f .approved_plan)"
 pc '## Implementation Plan (Plan tier)' 'bogus'; assert_exit "an invalid plan line: exit 1" 1 "$RC"; assert_eq "…approved_plan false" false "$(f .approved_plan)"
 printf '[]' > "$WORK/pc.json"; OUT=$(python3 "$SC" plan --comments "$WORK/pc.json"); assert_eq "no plan at all: false" false "$(f .approved_plan)"
+# #918: a run went on with the plan because nobody answered: the plan to go by, and no person approved it
+pc '## Implementation Plan (Plan tier)' 'change idd-7-x'; assert_eq "a person approved: unanswered is false" false "$(f .unanswered)"
+pc '## Implementation Plan (Plan tier)' 'change idd-7-x\n**Approval**: nobody answered' OWNER --spec-change idd-7-x
+assert_eq "nobody answered: the plan is still the one to go by, and the answer says that nobody approved it" "0 change true true" "$RC $(f '.form + " " + (.approved_plan | tostring) + " " + (.unanswered | tostring)')"
+pc '## Implementation Plan (Plan tier)' 'change idd-7-x\n```\n**Approval**: nobody answered\n```'; assert_eq "… not when the line is quoted in a code block" false "$(f .unanswered)"
+assert_output_grep "idd-plan writes that very line" '`**Approval**: nobody answered`' "$PLUGIN/skills/idd-plan/SKILL.md"
 pc '## Implementation Plan (Plan tier)' 'change idd-7-x' OWNER --spec-change idd-7-x
 assert_exit "--spec-change with the name of the plan line: exit 0" 0 "$RC"; assert_eq "…no mismatch reported" "" "$(f .reason)"
 pc '## Implementation Plan (Plan tier)' 'change idd-7-x' OWNER --spec-change idd-7-y

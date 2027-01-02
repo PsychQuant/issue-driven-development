@@ -134,6 +134,10 @@ plan = "## Implementation Plan (Plan tier)\n\n"
 case("plan-approved", "plan", "--comments", "c.json", files={"c.json": comments(plan + "**Spec plan**: proposed (change idd-7-x)\n")})
 case("plan-other", "plan", "--comments", "c.json", "--spec-change", "idd-7-y",
      files={"c.json": comments(plan + "**Spec plan**: proposed (change idd-7-x)\n")})
+case("plan-unanswered", "plan", "--comments", "c.json",
+     files={"c.json": comments(plan + "**Spec plan**: change idd-7-x\n**Approval**: nobody answered\n")})
+case("plan-unanswered-quoted", "plan", "--comments", "c.json",
+     files={"c.json": comments(plan + "**Spec plan**: change idd-7-x\n```\n**Approval**: nobody answered\n```\n")})
 case("plan-no-line", "plan", "--comments", "c.json", files={"c.json": comments(plan + "text")})
 
 # archive-ref and link-base: .claude/.idd/local.json is the config of the repository
