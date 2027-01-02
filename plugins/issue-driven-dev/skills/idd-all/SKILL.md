@@ -2317,7 +2317,7 @@ Step 0.7 印 `→ Chain: off`、`TYPE=meeting`、帶 `--in-chain` 時跳過。�
 
 compaction 之後接著做：再跑第 1 步。`"again": true` 表示那一張還沒記下結果：它的 issue 上已經有這次 run 的 verify 報告就做第 3 步，否則重做第 2 步。狀態都在 `$CWD/.claude/.idd/state/idd-all-chain-N.json`，不靠記憶。
 
-這次 run 自己是 attended 時（Step 0.5 的 `→ Path:`），chain 一結束就跑 `. "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh" && list_not_sent "$CWD"; clear_unattended "$CWD"`：chain 裡的每一張都不問人，所以設了 unattended 標記，後面的步驟有人在場。印出的 `Not sent:` 各行記下，寫進 Phase 6。
+這次 run 自己是 attended 時（Step 0.5 的 `→ Path:`；rest mode 沒有 chain，不會走到這裡），chain 一結束就跑 `. "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh" && list_not_sent "$CWD"; clear_unattended "$CWD"`：chain 裡的每一張都不問人，所以設了 unattended 標記，後面的步驟有人在場。印出的 `Not sent:` 各行記下，寫進 Phase 6。
 
 ### Phase 4.5: CI gate（#465）
 
