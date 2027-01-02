@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # chain — the issues a /idd-all run derives are solved on its branch, in its pull request (#457).
 # scripts/chain-queue.py with lib/chainstate.py, what scripts/close-stage.py does with a chain, manifest-append.sh, and the
-# texts that call them. gh is a stand-in (./gh), git is real. `test.sh <name>` runs one group.
+# texts that call them. gh is a stand-in (./gh), git is real. `test.sh <name>` runs one group; without a name every
+# group runs, as many at the same time as there are cores, each in a process of its own.
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLUGIN="$(cd "$HERE/../../.." && pwd)"; ROOT="$(cd "$PLUGIN/../.." && pwd)"; SKILL="$PLUGIN/skills/idd-all/SKILL.md"
@@ -65,6 +66,17 @@ next_is() { # name issue|done
 }
 left() { python3 "$CQ" report --cwd "$C" --issue 7 | python3 -c 'import json,sys; print("; ".join("#%d %s" % (x["issue"], x["why"]) for x in json.load(sys.stdin)["left_out"]))'; }
 
+if [ -z "$ONLY" ]; then   # every group: one after another they take about ten minutes
+  GROUPS_ALL=$(sed -n 's/^if group \([a-z-]*\); then$/\1/p' "$HERE/test.sh")
+  printf '%s\n' "$GROUPS_ALL" | xargs -P "$(python3 -c 'import os; print(os.cpu_count() or 1)')" -I{} sh -c 'bash "$1" "$2" > "$3/$2.log" 2>&1; echo $? > "$3/$2.rc"' sh "$HERE/test.sh" {} "$W"
+  for g in $GROUPS_ALL; do
+    cat "$W/$g.log"; rc=$(cat "$W/$g.rc" 2> /dev/null); p=$(sed -n 's/^PASS: //p' "$W/$g.log" | tail -1); f=$(sed -n 's/^FAIL: //p' "$W/$g.log" | tail -1)
+    PASS=$((PASS + ${p:-0})); FAIL=$((FAIL + ${f:-0}))
+    # a group that stopped half way has no summary, or an exit code without a failed check
+    if [ "${f:-0}" -gt 0 ]; then FAILURES+=("in $g")
+    elif [ "$rc" != 0 ] || [ "${p:-0}" -eq 0 ]; then fail "the group $g ran to its end" "exit ${rc:-none}, ${p:-no} checks"; fi
+  done
+else
 # ── on or off ──────────────────────────────────────────────────────────────
 # spectra-scenario: idd-all-chain / a run chains unless it is told not to / when a run chains
 if group switch; then
@@ -563,9 +575,10 @@ i["body"] = "\n".join(sealed(i["body"].split("\n"), 0, [])); json.dump(i, open(p
   done
   scenario closed-since; solve_root; spawn 21 sister-bug; child 21; cq next 7 > /dev/null; issue 21 closed; again7; verify7; next_is "a verified issue somebody closed: nothing runs" done; run; stops "… and a person decides" "#21 ended as open"
   # the run goes on in another clone
-  chain_of_two moved; mkdir -p "$S/to/.claude/.idd/state"
+  chain_of_two moved-run; mkdir -p "$S/to/.claude/.idd/state"
   python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import chainstate; chainstate.move(sys.argv[2], sys.argv[3], 7, "idd/7-z")' "$PLUGIN/scripts/lib" "$C" "$S/to"
   assert_eq "a run that moves takes the records of its issues along" "idd/7-z idd/7-z" \
     "$(jq -r .branch "$S/to/.claude/.idd/state/idd-all-run-21.json") $(jq -r .branch "$S/to/.claude/.idd/state/idd-all-chain-7.json")"
+fi
 fi
 print_summary chain
