@@ -41,13 +41,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   opens the pull request and stops there. The pull request says that its commits are not verified; the report has
   `Stopped:` with the reason and the time the quota resets, and `Next:` with how to go on. `/idd-all #N` goes on after the
   reset: it keeps a Diagnosis that still holds, does only what is left, verifies, merges and closes. A later
-  `/idd-all rest` takes such a pull request over too, once the directory an earlier rest run left for the issue is gone and
-  its branch is checked out nowhere; the pull request of a run with `--review` or a stop mode still waits for a person.
+  `/idd-all rest` takes such a pull request over too, once the directory an earlier rest run left for the issue is gone, its
+  branch is checked out nowhere and the issue has no clone of its own; the pull request of a run with `--review` or a stop
+  mode still waits for a person. Before such a run pushes, `scripts/earlier-verify.py` reads the newest verify report on the
+  issue: with an open row that is a security vulnerability, or a report that cannot be read, nothing is pushed and no pull
+  request is opened; with a `Needs decision` or a `Rejected` row, or when the pull request said before that a person
+  decides, its text still says so.
   After `/idd-verify #N --pr P` a person merges, because its report is a comment on the pull request. In a rest run the
   reason in the total report names the pull request and `/idd-all #N`. `close-stage.py init` takes the decision
   (`--on-quota`) and records it, and `close-stage.py run` merges nothing for such a run. `--accept-no-cross-model` goes on
   for one run. Without the field nothing changes; attended runs, sub-runs of a chain and cloud sessions do not stop.
-  Change `idd-882-codex-quota-stop`.
+  Changes `idd-882-codex-quota-stop`, `idd-882-fix1`.
 - **An issue whose work is on the branch of another issue says so, and `/idd-all` names the command to run first (#755).**
   When the solution is to finish and merge the branch of #M, `idd-diagnose` writes `工作在 #M 的分支上` in the Diagnosis and
   `idd-update` puts it into `### Blocking` of the body. `/idd-all #N` stopped there before too; it now adds that

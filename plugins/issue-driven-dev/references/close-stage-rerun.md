@@ -6,7 +6,7 @@
 
 全部成立（封閉列舉，不得依性質相似類推）：
 
-1. 這次 run 指名 issue（不是 rest run 的一張），不帶 `--review`、`--in-chain`，沒有停在 verify 之前（#882；那種 run 只有維護者用 `--accept-report` 記下的決定能合併），也沒有 merge 或 push 過。Phase 6 的 `reset … --keep-stopped yes` 只替這種 run（與停在 verify 之前的 run）留下 run-state 與結果檔。下一次 `/idd-all #N` 開始時會刪掉它們。
+1. 這次 run 指名 issue（不是 rest run 的一張），不帶 `--review`、`--in-chain`，沒有停在 verify 之前（#882；那種 run 只有維護者的決定能合併：照下面〈維護者決定合併一輪沒過的 verify〉做，跑第 3 步之前先跑一次 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" gate --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" --sha <報告審過的完整 commit>`，它把那一輪記進 run-state，沒有這筆紀錄時 `--accept-report` 會停下），也沒有 merge 或 push 過。Phase 6 的 `reset … --keep-stopped yes` 只替這種 run（與停在 verify 之前的 run）留下 run-state 與結果檔。下一次 `/idd-all #N` 開始時會刪掉它們。
 2. run 沒有過期：從最後一輪 verify 算起不超過 24 小時；沒有停止模式的 run 另外不超過建立後 7 天（最多兩輪 verify，更久的是先前某次 run 留下的紀錄）。
 3. branch 的 HEAD 就是 verify 審過的 commit。有新的 commit 就要再一輪 verify。
 
