@@ -191,13 +191,13 @@ printf '%s\n' "$NEW_BODY" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/clarity-ga
 
 ### Step 1: 讀取 Issue
 
-讀正文**之前**先跑下面這一段，記下它印的 `#N diagnosed-body: <64 個字元>`（#350）。它是這時候的正文的 digest，不含 `idd-update` 管的 `## Current Status`（那一塊被別的東西改過時，digest 含「改過」這件事，所以那一塊也要讀；正文有 `<!-- idd:status-changed … -->` 那一行時，被換掉的字只在 GitHub 的編輯紀錄裡，讀得到就讀，讀不到就在 `### Root Cause / Analysis` 寫明）；Step 5 把它寫進 Diagnosis，之後 `/idd-all #N` 才看得出正文有沒有變。順序不能反過來：先讀正文再算，中間的改動就看不出來。只跑這一次；讀不到就不記，Step 5 不寫，診斷照常做。
+讀正文**之前**先跑下面這一段，記下它印的 `#N diagnosed-body: <64 個字元>`（#350）。它是這時候的正文的 digest，不含 `idd-update` 管的 `## Current Status`（那一塊被別的東西改過時，digest 含「改過」這件事，所以那一塊也要讀；正文有 `<!-- idd:status-changed … -->` 那一行時，被換掉的字只在 GitHub 的編輯紀錄裡，讀得到就讀，讀不到就在 `### Root Cause / Analysis` 寫明）；Step 5 把它寫進 Diagnosis，之後 `/idd-all #N` 才看得出正文有沒有變。順序不能反過來：先讀正文再算，中間的改動就看不出來。只跑這一次；讀不到就不記，Step 5 不寫，診斷照常做。使用者給了 `--evidence` 時，`body-digest` 那一行加上 `--evidence` 與那個值（#625）：證據模式也算進 digest。
 
 ```bash
 # >>> diagnosed-body
-NUMBER='<N>'; GITHUB_REPO='<OWNER/REPO>'   # 區塊自己帶值（#414）：換成這次的 issue 號與 repo，保留單引號
-python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" repo="$GITHUB_REPO" || exit 1
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/diagnosis-resume.py" body-digest --repo "$GITHUB_REPO" --issue "$NUMBER" \
+NUMBER='<N>'; GITHUB_REPO='<OWNER/REPO>'; CWD='<CWD>'   # 區塊自己帶值（#414），保留單引號；CWD 是 `--cwd` 的資料夾，沒有帶就是目前的資料夾
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" repo="$GITHUB_REPO" dir="$CWD" || exit 1
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/diagnosis-resume.py" body-digest --repo "$GITHUB_REPO" --issue "$NUMBER" --cwd "$CWD" \
   || echo "→ #$NUMBER diagnosed-body: none — Step 5 writes no stamp, and the next /idd-all diagnoses again"
 # <<< diagnosed-body
 ```

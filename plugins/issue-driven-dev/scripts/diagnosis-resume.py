@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """diagnosis-resume.py — may /idd-all #N go on from the Diagnosis the issue has, or is it diagnosed again? (#350)
 
-    diagnosis-resume.py body-digest --repo R --issue N          idd-diagnose Step 1, before it reads the issue
+    diagnosis-resume.py body-digest --repo R --issue N --cwd DIR [--evidence MODE]   idd-diagnose Step 1, before it reads the issue
     diagnosis-resume.py stamp --digest HEX < comment > stamped  idd-diagnose Step 5, when the diagnosis is finished
-    diagnosis-resume.py check --repo R --issue N --cwd DIR      idd-all Phase 2
+    diagnosis-resume.py check --repo R --issue N --cwd DIR [--evidence MODE]         idd-all Phase 2
     diagnosis-resume.py newest --repo R --issue N [--after URL|none]   idd-all Phase 2, around idd-diagnose
 
 The body of an issue is changed by every phase: idd-update rewrites `## Current Status`, often with the account of the
@@ -26,8 +26,11 @@ do, and both are read from text that REST returns (a cloud session has no GraphQ
 The body without that block is what idd-update keeps: the digest is of the body idd-update would write with an empty
 block, so its own work (the block, the blank lines around it, an audit block it moves up) never changes the digest. A
 body idd-update does not write (HTML above the block, two such headings) has no part of its own: the digest is of all of it.
-The heading and the table of `### Unsourced claims` are left out as well (#625): idd-diagnose adds rows after it read the
-body, and a row that is settled asks for nothing new.
+For an issue that asks for sources (--evidence, its label, or the configuration in DIR; lib/evidencemode.py, #625) the heading
+and the table of `### Unsourced claims` are left out as well, when they are exactly as IDD writes them: idd-diagnose adds rows
+after it read the body, and a row that is settled asks for nothing new. That digest also holds the mode, so a Diagnosis that
+was made without sources does not stand for an issue that asks for them, nor the other way round. For every other issue the
+digest is what it was before there were two modes.
 
 check goes on from the Diagnosis only when every condition holds; anything else, and anything that cannot be read, means
 that the issue is diagnosed again. The reasons are a closed list:
@@ -40,6 +43,7 @@ that the issue is diagnosed again. The reasons are a closed list:
   type-differs   its `### Type` is not the type the labels and the body give now (issue-labels.py type-signals), the labels
                  are of two types, or the type cannot be told
   no-tier        it is not a meeting, and its Complexity names no tier (missing, unreadable, or a deferral)
+  evidence-differs  the body is the one that was diagnosed, for the other of the two evidence modes
   body-changed   the body is not the one that was diagnosed
   status-changed the Current Status block is not as idd-update wrote it, or the one before it was not: what a person wrote
                  there is not told apart
@@ -113,13 +117,22 @@ ADDRESS_RE = re.compile(r"https://\S+#issuecomment-[0-9]+")
 OUTSIDERS_SHOWN = 20
 
 
-def body_digest(body, marked=True):
-    """The digest of a body without its Current Status block and its table of claims without a source. `marked` False:
-    also without the mark of a change that went with an earlier block."""
-    body = evidencemode.without_table(body)
+def asks_for_sources(issue, repo, cwd, flag):
+    try:
+        return evidencemode.resolve(flag, repo, labels=[x["name"] for x in issue.get("labels") or []], cwd=cwd)[0] == "sourced"
+    except evidencemode.Refused as why:
+        raise Stop(f"the evidence mode is not known: {why}")
+
+
+def body_digest(body, sourced=False, marked=True):
+    """The digest of a body without its Current Status block; for an issue that asks for sources (`sourced`), of that mode
+    and the body without its table of claims as well. `marked` False: also without the mark of a change that went with an
+    earlier block."""
+    if sourced:
+        body = evidencemode.without_table(body)
     with contextlib.redirect_stderr(io.StringIO()):   # why idd-update would not write this body is not asked here
         code, text = splice.splice(body, "---\n\n## Current Status", marked)
-    return splice.text_digest((text if code == 0 else body).split("\n")), code == 0
+    return splice.text_digest(["evidence mode: sourced"] * sourced + (text if code == 0 else body).split("\n")), code == 0
 
 
 def has_summary(body):
@@ -259,7 +272,7 @@ def after(comments, at, rule):
     return lines
 
 
-def check(repo, n, cwd):
+def check(repo, n, cwd, flag=None):
     """(reason, lines to print after the first one, the newest phase comment, the Phase field of the body)."""
     if REST_FOLDER_RE.search(os.path.realpath(cwd)):
         return "rest", [], "none", "none"
@@ -294,9 +307,12 @@ def check(repo, n, cwd):
         return "type-differs", lines, newest, phase
     if not routable(report, kind):
         return "no-tier", lines, newest, phase
-    digest, managed = body_digest(body)
+    sourced = asks_for_sources(issue, repo, cwd, flag)
+    digest, managed = body_digest(body, sourced)
     if digest != stamp:
-        return "status-changed" if body_digest(body, marked=False)[0] == stamp else "body-changed", lines, newest, phase
+        reason = ("evidence-differs" if body_digest(body, not sourced)[0] == stamp else
+                  "status-changed" if body_digest(body, sourced, marked=False)[0] == stamp else "body-changed")
+        return reason, lines, newest, phase
     if managed and splice.status_is_sealed(body) is False:
         return "status-changed", lines, newest, phase
     rc, _ = helper([sys.executable, "-I", os.path.join(SCRIPTS, "clarity-gate.py"), "--issue", str(n)], stdin=body + "\n")
@@ -307,9 +323,9 @@ def check(repo, n, cwd):
     lines.append(f"→ #{n} is not diagnosed again: the Diagnosis of {comments[at].get('created_at')} is finished and the body has not "
                  f"changed since — {comments[at].get('html_url')}")
     lines.append(f"→ The Diagnosis is what was true when it was made: {age(repo, comments[at])}")
-    if managed and not rule.counts(issue):
-        lines.append(f"→ The author of #{n} cannot write to the repository, and can change Current Status and seal it again: "
-                     "nothing is decided from its text")
+    if not rule.counts(issue):
+        theirs = ["Current Status and seal it again"] * managed + [f"the table `{evidencemode.HEADING}`"] * (sourced and evidencemode.without_table(body) != body)
+        lines += [f"→ The author of #{n} cannot write to the repository, and can change {what}: nothing is decided from its text" for what in theirs]
     return "unchanged", lines + quoted("diagnosis", report) + after(comments, at, rule), newest, phase
 
 
@@ -338,8 +354,9 @@ def main(argv):
             continue
         p.add_argument("--repo", required=True)
         p.add_argument("--issue", required=True)
-        if name == "check":
+        if name in ("body-digest", "check"):
             p.add_argument("--cwd", required=True)
+            p.add_argument("--evidence")
         if name == "newest":
             p.add_argument("--after")
     args = ap.parse_args(argv)
@@ -351,7 +368,7 @@ def main(argv):
             ap.error("--issue is not an issue number")
         if not re.fullmatch(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+", args.repo):
             ap.error("--repo is not owner/name")
-        if args.cmd == "check" and not os.path.isdir(args.cwd):
+        if args.cmd in ("body-digest", "check") and not os.path.isdir(args.cwd):
             ap.error("--cwd is not a directory")
         if args.cmd == "newest" and args.after is not None and args.after != "none" and not ADDRESS_RE.fullmatch(args.after):
             ap.error("--after is not what newest printed before")
@@ -370,7 +387,8 @@ def main(argv):
             issue = gh_json(["api", f"repos/{args.repo}/issues/{args.issue}"], f"issue #{args.issue}")
             if not isinstance(issue, dict) or "body" not in issue:
                 raise Stop(f"GitHub's answer for #{args.issue} is not an issue")
-            print(f"#{args.issue} diagnosed-body: {body_digest(issue['body'] or '')[0]}")
+            sourced = asks_for_sources(issue, args.repo, args.cwd, args.evidence)
+            print(f"#{args.issue} diagnosed-body: {body_digest(issue['body'] or '', sourced)[0]}")
             return 0
         if args.cmd == "newest":
             now_newest = newest_diagnosis(args.repo, args.issue)
@@ -379,7 +397,7 @@ def main(argv):
                 print(f"→ #{args.issue}: no new Diagnosis was posted")
                 return 1
             return 0
-        reason, lines, newest, phase = check(args.repo, args.issue, args.cwd)
+        reason, lines, newest, phase = check(args.repo, args.issue, args.cwd, args.evidence)
     except (Stop, ImportError) as exc:
         print(f"diagnosis-resume: {exc}", file=sys.stderr)
         return 3

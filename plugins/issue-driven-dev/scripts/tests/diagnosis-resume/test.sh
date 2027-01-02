@@ -61,7 +61,7 @@ export PATH="$BIN:$PATH" IDD_GH_BIN="$BIN/gh" CLAUDE_PLUGIN_ROOT="$ROOT"
 
 cut_block() { # file, the text that names the block → its commands, with the values of issue #7 in place of the placeholders
   awk -v k="$2" '/^ *```bash$/{buf=""; f=1; next} f && /^ *```$/{if (index(buf, k)) {printf "%s", buf; exit} f=0; next} f{buf=buf $0 "\n"}' "$1" \
-    | sed -e "s#'<N>'#'7'#; s#'<OWNER/REPO>'#'o/r'#; s#'<enforce|warn|light>'#'warn'#"
+    | sed -e "s#'<N>'#'7'#; s#'<OWNER/REPO>'#'o/r'#; s#'<enforce|warn|light>'#'warn'#; s#'<CWD>'#'$WORK'#"
 }
 comment() { # association, login, body [, date] → a new comment; its id in $ID
   ID=$(jq 'length + 101' "$S/comments.json")
@@ -129,15 +129,32 @@ update implemented; is "… and idd-update ran after that" 0 unchanged
 printf '%s' "$MORE" >> "$S/body"; update implemented; is "… and a person wrote there once more" 1 body-changed
 diagnosed; printf '%s' "$MORE" >> "$S/body"; read_digest; comment MEMBER me "$REPORT"; stamp "$ID"; update diagnosed; is "diagnosed from the body that still had the addition" 0 unchanged
 diagnosed; printf '%s' "$MORE" >> "$S/body"; read_digest; printf '\nand more' >> "$S/body"; comment MEMBER me "$REPORT"; stamp "$ID"; update diagnosed; is "… and more was added while it was diagnosed" 1 body-changed
-# The table `### Unsourced claims` (#625): idd-diagnose adds its rows after it read the body, and a row that is settled asks
-# for nothing new. What else a person writes there counts.
+# The table `### Unsourced claims` (#625): where an issue asks for sources, idd-diagnose adds its rows after it read the body,
+# and a row that is settled asks for nothing new. What else a person writes there counts, and so does all of it elsewhere.
 # spectra-scenario: idd-pr-hitl-modes / a second run on an issue that was diagnosed / rows of the table of claims without a source
-fresh; read_digest; assert_eq "a body without the table has the digest it always had" 216f3ea36895 "${VALUE:0:12}"
 claim() { printf '[{"claim": "%s", "why": "not looked up"}]' "$1" > "$S/claims"; python3 -I "$PLUGIN/scripts/evidence.py" rows add --file "$S/claims" < "$S/body" > "$S/b2" && mv "$S/b2" "$S/body"; }
 settle() { python3 -I "$PLUGIN/scripts/evidence.py" rows set --row "$1" --status withdrawn < "$S/body" > "$S/b2" && mv "$S/b2" "$S/body"; }
-fresh; read_digest; comment MEMBER me "$REPORT"; claim "it is slow"; stamp "$ID"; update diagnosed; is "rows were added while it was diagnosed" 0 unchanged
+fresh; read_digest; assert_eq "credible: a body has the digest it had before there were two modes" 216f3ea36895 "${VALUE:0:12}"
+claim "it is slow"; read_digest; assert_eq "… and so has one with such a table: all of it counts" 0ce6f666a609 "${VALUE:0:12}"
+fresh; read_digest; comment MEMBER me "$REPORT"; claim "it is slow"; stamp "$ID"; update diagnosed; is "credible: a row that came after it is a change like any other" 1 body-changed
+slow() { fresh; labels evidence:sourced; read_digest; comment MEMBER me "$REPORT"; claim "it is slow"; stamp "$ID"; update diagnosed; }   # an issue that asks for sources, with one row
+slow; is "sourced: rows were added while it was diagnosed" 0 unchanged
 claim "it is old"; settle 1; update implemented; is "… one more row, and one settled" 0 unchanged
-sub "| open |" "| open |"$'\n\n'"And it must log the error."; is "… and a sentence below the table" 1 body-changed
+refute_grep "… the author can write: nothing about the table" "Unsourced claims" "$OUT"
+issue_is '{"author_association": "NONE", "user": {"login": "stranger"}}'; is "… the author cannot" 0 unchanged
+assert_grep "… then nothing is decided from its rows" 'can change the table `### Unsourced claims`: nothing is decided from its text' "$OUT"
+slow; sub "| open |" "| open |"$'\n\n'"And it must log the error."; is "… and a sentence below the table" 1 body-changed
+slow; sub "### Unsourced claims" "### Unsourced claims, and it must log the error"; is "… and a word behind the heading" 1 body-changed
+slow; sub "| open |" "| open | it must log the error |"; is "… and a fifth cell" 1 body-changed
+# what the other mode was diagnosed for is not what this one asks for
+diagnosed; labels evidence:sourced; is "diagnosed as credible, and the label was set after it" 1 evidence-differs
+slow; labels; is "diagnosed as sourced, and the label was taken off" 1 evidence-differs
+mkdir -p "$WORK/.claude/.idd/state"; echo '{"evidence": "sourced"}' > "$WORK/.claude/.idd/state/idd-all-run-7.json"
+diagnosed; is "diagnosed as credible, and this run has --evidence sourced" 1 evidence-differs
+slow; labels; is "… the flag counts without the label" 0 unchanged; rm -rf "$WORK/.claude"
+mkdir -p "$WORK/.claude/.idd"; echo '{"evidence_modes": "sourced"}' > "$WORK/.claude/.idd/local.json"; fresh; read_digest
+assert_eq "a mode that cannot be read gives no digest" "" "$VALUE"; rm -rf "$WORK/.claude"; diagnosed
+mkdir -p "$WORK/.claude/.idd"; echo '{"evidence_modes": "sourced"}' > "$WORK/.claude/.idd/local.json"; phase2; assert_eq "… and the issue is diagnosed again" "3" "$SAYS"; rm -rf "$WORK/.claude"
 diagnosed; printf '\n- and it must log the error' >> "$S/body"; is "a line was added at the end, below Current Status" 1 status-changed
 diagnosed; sub "### Blocking"$'\n'"- (none)" "### Blocking"$'\n'"- waits for #9"; is "a person wrote a blocker" 1 status-changed
 diagnosed; python3 -c 'import re,sys; p=sys.argv[1]; s=open(p).read(); open(p,"w").write(re.sub(r"<!-- idd:status .*-->\n", "", s))' "$S/body"; is "Current Status without its seal (an older idd-update)" 1 status-changed
