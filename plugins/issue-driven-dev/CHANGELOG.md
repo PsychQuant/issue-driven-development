@@ -497,6 +497,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (#998).** `marketplace-members.py` read the directory of a plugin from path entries alone (#574), so in such a
   repository every close offered every plugin. A `git-subdir` entry of the repository itself now counts with its `path`.
   The skills that it names have their present prefix, `harness-devtools:`. Change `idd-998-touched-plugin`.
+- **The verify gate knows both titles of a cross-model seat without a result (#966).** The workflow engine reports such a
+  seat as `cross-model pass incomplete` when `codex-call` failed, and as `cross-model agent did not complete` when the agent
+  that drives it did not get to its end. `verify-gate.py` looked for the first only: a report with the second in its table, a
+  full reviewers line and `Round check: cross-model completed` was no degraded verify, and `/idd-all` merged it. Both titles
+  now set `process_gaps`. The second is never read as a used-up quota, so a decision cannot merge such a round without the
+  seat (#890). `idd-verify` and `references/verify-round.md` say what each title means. Change `idd-966-second-seat-title`.
+- **The quota probe at the start of `/idd-all` names the model, as the probe of every verify round does (#971).** It gave
+  `codex-call` no `--model`. A `codex-call` that requires one refuses such a call before it sends anything, so a used-up
+  quota was read as `cannot tell` and the run could merge by itself once the quota was back. The model, the effort and the
+  time limit now come from one program, `verify-round.py codex-profile` (`scripts/lib/codexprofile.py`): `defaults.json` of
+  codex-pro, then `~/.codex-pro/profile.yaml`, then `.codex-pro/profile.yaml` of the project, exactly at `--cwd`. Until now
+  `idd-verify` had the session read these files each time. The program prints the layer of each value, and the Engine line of
+  the report names the model and the effort of the seat, and says so when the file of the project set them, because that
+  file can come with the commit under review. A value that is not one plain word, a `max_time` above 3600 seconds and a
+  `profile.yaml` in a form that is not read (a flow map, a quoted name, `max-time`, `model = x`, every name indented) are
+  refused, and no lower layer stands in for them. When no model can be resolved the probe still asks once, without one, and
+  its line says why; `idd-verify` stops there, as before. When a probe cannot tell, its line names the model it asked with.
+  The probe of `/idd-all-chain` now has its command written down and names the model too. `codex-call` no longer gets
+  `GIT_CONFIG` from the caller of a probe. Change `idd-971-quota-probe-names-the-model`.
 
 ## [7.2.0] - 2027-01-02
 

@@ -17,7 +17,11 @@ import rendered
 
 REASON = "its quota is used up"                     # what `seat --skipped quota` records
 ROUND = f"Round check: cross-model not run ({REASON});"   # … and how the line of the report begins then
-GAP = f"codex: cross-model pass incomplete — {REASON}"    # the one item below `### Process Gaps`
+# The titles of the INFO finding that stands for a cross-model seat without a result (#966): codex-call reported a failure (its
+# reason is in the body), or the agent that drives codex-call did not get to its end (an error, or it was skipped). Only the
+# first can be a used-up quota; the second is a gap like any other, and STAND_IN_RE below reads it as one.
+PASS_INCOMPLETE, AGENT_INCOMPLETE = "cross-model pass incomplete", "cross-model agent did not complete"
+GAP = f"codex: {PASS_INCOMPLETE} — {REASON}"    # the one item below `### Process Gaps`
 # The end of the probe's line may follow (codexprobe.classify), and nothing else: another gap must not hide in this item.
 GAP_RE = re.compile(re.escape(GAP) + r"(?:; it resets at \d{4}-\d{2}-\d{2} \d{2}:\d{2}[+-]\d{4}|; the answer gives no reset time)?")
 # Words that say, or may say, that someone else did the review of a seat that failed (idd-verify Step 2.5c and 2.5d). A report
@@ -50,6 +54,11 @@ def path_of(d, head, text):
 def drop(d, head, text):
     with contextlib.suppress(FileNotFoundError):
         os.unlink(path_of(d, head, text))
+
+
+def names_missing_seat(text):
+    """Whether a text holds one of the two titles, in any case."""
+    return any(title in text.lower() for title in (PASS_INCOMPLETE, AGENT_INCOMPLETE))
 
 
 def stand_in(text):

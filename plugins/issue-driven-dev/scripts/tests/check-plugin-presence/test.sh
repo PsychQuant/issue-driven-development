@@ -417,6 +417,6 @@ for f in "$VERIFY_SKILL" "$COMMENT_SKILL"; do
 done
 
 assert_output_grep "#824: idd-verify asks for parallel-ai-agents with its floor" 'locate --plugin parallel-ai-agents --marketplace parallel-ai-agents --min "$MIN_PAI"' "$VERIFY_SKILL"
-assert_output_grep "#824: … and for codex-pro" 'locate --plugin codex-pro --marketplace codex-pro --min "$MIN_CODEX_PRO"' "$VERIFY_SKILL"
+assert_output_grep "#824: … and for codex-pro, in the one resolver (#971)" 'plugin_dirs.locate("codex-pro", "codex-pro", MIN_CODEX_PRO)' "$HERE/../../lib/codexprofile.py"
 
 print_summary "check-plugin-presence"
