@@ -195,7 +195,7 @@ Every GitHub call that `/idd-all #N` makes in a cloud session from its own bash 
 
 - **GIVEN** the skills, the spec wrapper, the reference, `gh_rest.py` and `gh_egress_rest.py`
 - **WHEN** they are compared
-- **THEN** no bash block of `idd-all` or of the spec wrapper that runs in a cloud session has porcelain; the reference maps every porcelain form and field of the other skills, and lists the fields and flags the code has; ten skills have the runtime note, `idd-close` with its own blocks among them, and four the stop note
+- **THEN** no bash block of `idd-all` or of the spec wrapper that runs in a cloud session has porcelain; the reference maps every porcelain form and field of the other skills, and lists the fields and flags the code has; fourteen skills have the runtime note, `idd-close`, `idd-comment`, `idd-edit`, `idd-config` and `idd-reorganize` with their own blocks among them, and four the stop note
 
 
 <!-- @trace
@@ -767,6 +767,365 @@ tests:
   - plugins/issue-driven-dev/scripts/tests/cloud-session/fake-gh.py
   - plugins/issue-driven-dev/scripts/tests/close-cloud/test.sh
 -->
+
+---
+### Requirement: idd-comment and idd-edit run in a cloud session as typed
+
+`/idd-comment` and `/idd-edit` SHALL run in a Claude Code cloud session, typed as in a local session and without any preparation by the person (#958). What they check before a text leaves SHALL be the same in both places, and nothing SHALL be loosened: what cannot be read SHALL count as the strict answer, and a check that cannot run SHALL stop the post.
+
+`scripts/cloud-post-prep.sh` SHALL run before anything else, from Step 0.3 of `idd-comment` and from `run-start` of `scripts/idd-edit-helper.py`. Outside a cloud session it SHALL do nothing. In a cloud session it SHALL stop, with a last line `<skill> stopped: <reason>` and before anything is posted or changed, when the session has a `security` hold (#778), when the repository is not known or cannot be read, or when the versions pinned in `scripts/requirements-egress.txt` are missing and cannot be installed; `run-start` SHALL then exit 1. The install SHALL be the one of `/idd-close` (`scripts/lib/cloud-post.sh`). For `idd-edit` the first `python3` on `PATH`, which runs the helper, SHALL be one that loads the packages; for `idd-comment` any `python3` on `PATH` SHALL do, because `gh-egress.sh` looks for one (#580). When a script of this preparation, or of the one of `/idd-close`, cannot load `scripts/lib/cloud-session.sh`, it SHALL exit 2 and SHALL NOT read that as "not a cloud session". It SHALL end with the privacy level of the repository, read over REST with the fields `viewerPermission` and `isPrivate`; a permission that is absent or cannot be read SHALL be `enforce`. A session nobody attends SHALL NOT be stopped by it: whether to go on without a person is decided elsewhere (#918).
+
+In a cloud session a mention SHALL be checked against `repos/R/assignees`, every page of it, because the collaborators, the organization members and `users/LOGIN` cannot be read there. A login that is not in it, and any mention when it cannot be read, SHALL stop the post. The list holds logins only: a name that matches no login SHALL NOT be resolved, and the person is asked for the login.
+
+What does not last SHALL be said. `prepare` of a `--correct` SHALL print `ARCHIVE=container-only` before the write, and say that the text from before is afterwards in the edit history on GitHub; the correction itself SHALL be made in place, as in a local session. The backup of the other modes and the Spectra bookmark of `idd-comment` SHALL be named as gone with the container. The advice to switch to another GitHub account SHALL read, in a cloud session, to run from a local session of that account.
+
+The reopen of `/idd-close` SHALL hand its comment to `/idd-comment` in a cloud session as in a local one, so that its Step 6 updates the Current Status. It SHALL make the session ready for that comment before it reopens the issue, so that an issue is not reopened without its reason.
+
+#### Scenario: a person comments and corrects in a new cloud session
+
+- **WHEN** a person runs `/idd-comment #7 --type note` and then `/idd-edit … --correct` in a new cloud session
+- **THEN** the packages are installed, the comment is posted, the correction is made, and no call was refused for GraphQL
+
+##### Example: a cloud session is made ready for a comment or an edit
+
+| session | state | `cloud-post-prep.sh` |
+| --- | --- | --- |
+| cloud, attended | parser missing | installs the pinned versions once, exit 0, last line `SCRUB=…` |
+| cloud, attended | parser there | only `SCRUB=…`, exit 0 |
+| cloud, attended, for `idd-comment` | another `python3` on `PATH` has the parser, the first one not | installs nothing, exit 0 |
+| cloud, attended, for `idd-edit` | another `python3` on `PATH` has the parser, the first one not | installs into the first one; exit 1 when that fails |
+| any | `scripts/lib/cloud-session.sh` is missing | exit 2, and names the file |
+| cloud, attended | the install fails | exit 1, `idd-comment stopped: …` |
+| cloud, attended | a `security` hold | exit 1, `idd-comment stopped: …` |
+| cloud, attended | a `show-first` hold | says that every text is shown first, exit 0 |
+| cloud, attended | the repository is not attached | exit 1, with the hint to attach it |
+| cloud, `CLAUDE_CODE_SESSION_ATTENDED` unset, `0` or `true` | any | says that a question nobody answers is a no, exit 0 |
+| local | any | silent, exit 0 |
+
+- **GIVEN** the state of the row
+- **WHEN** the script runs
+- **THEN** it ends as the row says
+
+##### Example: the privacy level of a cloud session
+
+| repository | write access | level |
+| --- | --- | --- |
+| public | yes | `warn` |
+| private | yes | `light` |
+| public or private | no | `enforce` |
+| cannot be read | not known | `enforce` |
+
+- **GIVEN** a cloud session and the repository of the row
+- **WHEN** `cloud-post-prep.sh`, or `run-start` of the helper, runs
+- **THEN** it prints the level of the row, and no call was refused
+
+##### Example: a comment is posted from a new container
+
+- **GIVEN** a container without the packages, and a `gh` that answers REST and refuses porcelain, GraphQL and search
+- **WHEN** Step 4 of `idd-comment` runs, then Step 0.3 and Step 4 again, then Step 4 for each other type
+- **THEN** the first posts nothing, the others post one comment each, and no call was refused; when the install fails nothing is written
+
+##### Example: a mention is checked against the assignees
+
+| the comment holds | result |
+| --- | --- |
+| the login of someone an issue can be assigned to | posted |
+| another login | not posted, and it is named |
+| a login, and the list cannot be read | not posted |
+
+- **GIVEN** a cloud session
+- **WHEN** Step 4 runs
+- **THEN** it ends as the row says
+
+##### Example: every mode of idd-edit runs to its end over REST
+
+- **GIVEN** a new container and a `gh` that refuses GraphQL
+- **WHEN** the step blocks of `idd-edit` run for `--append`, `--replace`, `--prepend-note` and `--correct` of a comment, and for `--append` and `--correct` of an issue body
+- **THEN** each ends with `RESULT=edited`, `ARCHIVE=container-only` is printed before the write of a `--correct`, and no call was refused
+
+##### Example: an errata of the person's own comment is a correction
+
+- **GIVEN** a comment by the account of the session and one by someone else
+- **WHEN** `validate-target … --correct` runs for each, and then the steps of `idd-edit` for the first
+- **THEN** the first answers 0 and the comment is corrected, and the second answers 4 and does not advise to switch accounts there
+
+##### Example: a reopen in a cloud session updates the Current Status
+
+- **GIVEN** the closed issue #7 with a Current Status that says closed
+- **WHEN** the reopen block of `idd-close`, Step 4 of `idd-comment` and the write of `idd-update` run
+- **THEN** the issue is open, the reason is posted once, and the Current Status is the new one; when the session cannot be made ready for the comment, the issue stays closed
+
+---
+### Requirement: A comment or an edit of a cloud session leaves as the person saw it
+
+`idd_cloud_may_post FILE [SHOWN]` of `scripts/lib/cloud-session.sh` SHALL answer, before a write, what `gh-egress.sh` would answer to that text: it may be sent (exit 0, always outside a cloud session), a person has to see all of it first (exit 3, with the digest `--shown` names), or it is refused (exit 1, with the reason). It SHALL refuse a `security` hold, a credential, a scan that could not run, and, when nobody attends, every text a person would have to see. It SHALL NOT print a line of the file. `gh-egress.sh` SHALL still decide on what it sends.
+
+`idd-comment` SHALL send a text that was refused with exit 16 or 17 only after the person saw the whole of it, unchanged and with the digest that was printed. `prepare` of the helper SHALL print that digest as `SHOWN=` with the preview, and `apply` SHALL write such a text only with `--shown` and that value; without it, or with another one, `apply` SHALL exit 2, record nothing and write nothing, so that it can be run again. A text that is refused SHALL be refused before anything is archived. The text of a `--correct` holds the backup id where its preview says that it is assigned later: the helper SHALL send it only when nothing else differs from the preview. `correct-prepare` and `correct-apply`, the same two steps without a run, SHALL print and take the digest in the same way.
+
+`restore`, and the recovery by hand that `skills/idd-edit/SKILL.md` documents, SHALL ask the same question before they write. They replace the whole text of today, what others wrote there included: in a cloud session nobody attends they SHALL write nothing, whatever the hold and the text say.
+
+An edit that is written only after a question SHALL be refused by `prepare` with `REASON=unattended` in a cloud session nobody attends: `--append`, `--replace`, `--prepend-note`, and a `--correct` at `enforce` or of a reply that quotes user-pasted points (#272). A question that got no answer SHALL count as a no.
+
+#### Scenario: a session that shows its texts first
+
+- **WHEN** the session has a `show-first` hold and a person attends it
+- **THEN** a comment, an edit and a restore are written only after the person saw or read that text and agreed
+
+##### Example: a comment the person saw is the comment that is sent
+
+- **GIVEN** an attended cloud session with a `show-first` hold
+- **WHEN** Step 4 of `idd-comment` runs, then with the printed digest and another text, then with it and the same text
+- **THEN** the first two post nothing and exit 17, and the third posts the comment; with a `security` hold nothing is posted
+
+##### Example: an edit is applied after the person saw the whole preview
+
+| mode | `apply` | result |
+| --- | --- | --- |
+| `--append`, `--correct` | without `--shown` | exit 2, nothing written, archived or recorded |
+| `--append`, `--correct` | `--shown` of another text | exit 2, the same |
+| `--append`, `--correct` | `--shown` with the printed value | edited |
+| any | a `security` hold set after the preview | refused, `REASON=egress`, nothing archived |
+
+- **GIVEN** an attended cloud session with a `show-first` hold and a prepared edit
+- **WHEN** `apply` runs as in the row
+- **THEN** it ends as the row says; without a hold, a text with an email address asks the same, and a credential is refused by `prepare`
+
+##### Example: restore and the recovery by hand ask the hold
+
+| hold | `--shown` | result |
+| --- | --- | --- |
+| `security` | any | exit 4, nothing sent |
+| none or `show-first`, nobody attends | none | exit 4, nothing sent, no digest |
+| `show-first` | none | exit 4, nothing sent, `SHOWN=` printed, no line of the archived text |
+| `show-first` | the printed value | restored |
+| none, the archived text holds an email address | none | as `show-first` |
+| none | none | restored |
+
+- **GIVEN** a cloud session and an archived version
+- **WHEN** `restore <backup-id>` runs as in the row
+- **THEN** it ends as the row says, and the recovery by hand from a backup writes and refuses in the same cases
+
+##### Example: what has to be asked is not written when nobody attends
+
+| edit | `prepare` |
+| --- | --- |
+| `--append`, `--replace`, `--prepend-note` | refused, `REASON=unattended` |
+| `--correct` at `enforce` | refused, `REASON=unattended` |
+| `--correct` of a reply that quotes user-pasted points | refused, `REASON=unattended` |
+| `--correct` at `warn` | prepared |
+
+- **GIVEN** a cloud session nobody attends
+- **WHEN** `prepare` runs for the edit of the row
+- **THEN** it answers as the row says
+
+---
+### Requirement: idd-config in a cloud session answers as locally or says that it cannot
+
+The four subcommands of `/idd-config` SHALL run in a Claude Code cloud session, typed as in a local session (#960). Every bash block of the skill that calls `gh repo` SHALL source `scripts/lib/cloud-gh.sh`. Every block that writes the file SHALL carry its target itself and SHALL stop, writing nothing, when it was not filled in. Outside a cloud session what the blocks answer, and the bytes of the file `init` writes, SHALL be as before, with exactly these exceptions, which SHALL NOT be extended by similarity: the detection stops when no `OWNER/REPO` can be read, the lookup says where the target comes from, and `validate` looks up the repository a legacy `.md` names.
+
+In a cloud session `init` SHALL read fork, parent and permission of `origin` over REST and SHALL decide with them as locally. When the repository cannot be read, or the answer names no permission of the account for a repository of another owner, it SHALL print `Init stopped: ` with the reason, SHALL exit 1, and SHALL write nothing, `.git/info/exclude` included; it SHALL NOT take the repository for someone else's, which stays the answer locally. In a cloud session and locally, slashes at the end of the URL of `origin` SHALL NOT matter; when what is read from the URL is not a plain `OWNER/REPO`, `init` SHALL print `Init stopped: `, SHALL exit 1, SHALL ask GitHub nothing and SHALL write nothing. The URL SHALL NOT be printed, because it can hold a credential. When the login of the account cannot be read, the permission alone SHALL decide.
+
+In a cloud session `init` SHALL, before it writes, print `write=no` or `write=yes` with what the person has to know. It SHALL print `write=no`, and no file SHALL be made, only when the target is what `find-idd-config.sh repo` answers, no configuration is in effect, and neither an upstream nor a pull request policy is to be stored. With `write=yes` it SHALL say that a file reaches the next container only when it is committed and pushed, that the skill does not commit it, that the file to commit is `.claude/issue-driven-dev.local.json` because `idd-ci-gate.sh` exits 4 when `.claude/.idd/local.json` is tracked, that `git check-ignore` tells whether a rule ignores that file, and that `ci`, `verify_forbidden`, `verify_copy`, `project_tests.test_command` (these four are read only from the untracked `.claude/.idd/local.json`) and `collaborators[].email` are not to be committed; when an upstream is to be stored it SHALL also say to keep the file off branches that go upstream; for someone else's repository it SHALL say instead that the file stays in this container and is not to be committed.
+
+`validate` SHALL print for a repository that is not attached to the session that it was not checked, and SHALL count that neither as a warning nor as a failure. `show` and `which` SHALL take the configuration and the target from `scripts/find-idd-config.sh`, SHALL print the target also when there is no configuration, and SHALL print where it comes from, as `repo --source` answers.
+
+#### Scenario: a first setup in a cloud session
+
+- **WHEN** a person runs `/idd-config init` in a cloud session, in a repository of an organization they can write to, without a configuration
+- **THEN** it is taken for a repository of theirs, no `"pr_policy": "never"` is written, and the person is told that no file is needed
+
+##### Example: whose repository it is, read over REST
+
+| `origin` | fork | parent | someone else's |
+| --- | --- | --- | --- |
+| the person's own repository | no | none | no |
+| a repository of an organization the person can write to | no | none | no |
+| a fork the person owns | yes | named | no |
+| a repository the person can only read | no | none | yes |
+
+- **GIVEN** a `gh` that answers REST and refuses porcelain, GraphQL and search
+- **WHEN** the detection of `init` runs in a cloud session, and with a `gh` that answers porcelain in a local one
+- **THEN** both say the same about fork and someone else's, as in the row; the cloud session names the parent, and no call of it was refused
+
+##### Example: init stops where GitHub did not say
+
+- **GIVEN** a cloud session, and an `origin` that is not attached to it, or one of another owner whose answer has no permission
+- **WHEN** the detection of `init` runs
+- **THEN** it exits 1 with a line `Init stopped: …`, and the files of the clone, `.git/info/exclude` included, are what they were
+
+##### Example: the URL of origin is never printed
+
+| `origin` | what `init` reads |
+| --- | --- |
+| `https://me:s3cret@github.com/org/team/` | `org/team` |
+| `https://me:s3cret@github.com/org/team.git/` | `org/team` |
+| `https://s3cret@github.com/me/own//` | `me/own` |
+| `https://s3cret@github.com/team` | nothing: it stops |
+| `https://me:s3cret@github.com/` | nothing: it stops |
+| `https://github.com/org/team?token=s3cret` | nothing: it stops |
+
+- **GIVEN** a clone with the `origin` of the row
+- **WHEN** the detection of `init` runs, in a cloud session and locally
+- **THEN** it does as the row says, and neither the URL nor `s3cret` is in what it prints
+
+##### Example: what init says before it writes
+
+| target | also set | configuration in effect | in a cloud session |
+| --- | --- | --- | --- |
+| `origin` | nothing | none | `write=no` |
+| `origin`, at the git proxy | nothing | none | `write=no` |
+| another repository | nothing | none | `write=yes`, commit the old path, ask `git check-ignore`, keep the four fields out |
+| `origin` | an upstream | none | `write=yes`, keep it off branches that go upstream |
+| `origin` | `"pr_policy": "never"` | none | `write=yes`, stays in the container |
+| `origin` | nothing | names another repository, or cannot be read | `write=yes` |
+
+- **GIVEN** the state of the row
+- **WHEN** the block before the file is written runs
+- **THEN** it prints what the row says; in a local session it prints `write=yes` and nothing else
+
+##### Example: the fields that stop a run from the committed file
+
+| the committed `.claude/issue-driven-dev.local.json` also holds | `project-test.py plan` | `verify-round.py rules` |
+| --- | --- | --- |
+| nothing | exit 0 | exit 0 |
+| `project_tests.test_command` | exit 6 | exit 0 |
+| `verify_forbidden` | exit 0 | exit 2 |
+| `verify_copy` | exit 0 | exit 2 |
+
+- **GIVEN** a clone whose only configuration is that file, tracked by git
+- **WHEN** the two scripts run in it
+- **THEN** they exit as the row says
+
+##### Example: the file for someone else's repository
+
+- **GIVEN** the block that writes the configuration for a clone of someone else's repository
+- **WHEN** it runs as written, and then with the target filled in
+- **THEN** the first exits 1 and writes nothing, and the second writes the target and `"pr_policy": "never"`
+
+##### Example: show and which with an origin at the git proxy
+
+- **GIVEN** a cloud session and a clone without a configuration whose `origin` is `http://local_proxy@127.0.0.1:41729/git/org/team`
+- **WHEN** the lookup block of `show` and `which` runs
+- **THEN** it prints `config=none`, `target=org/team` and `source=origin`
+
+##### Example: show and which say where the target comes from
+
+| configuration files | `config` | `target` | `source` |
+| --- | --- | --- | --- |
+| `local.json` with `github_repo` | that file | its `github_repo` | that file |
+| `local.json` without it, the legacy `.md` names one | `local.json` | that of the `.md` | the `.md` |
+| only the legacy `.md` | `none` | its `github_repo` | the `.md` |
+
+- **GIVEN** a clone with the files of the row
+- **WHEN** the lookup block of `show` and `which` runs
+- **THEN** it prints the three values
+
+##### Example: validate and a repository that is not attached
+
+- **GIVEN** a cloud session and a configuration that names two attached repositories and one that is not
+- **WHEN** the block of `validate` that looks the repositories up runs
+- **THEN** the attached ones are said to exist, the third not to have been checked, and the block exits 0
+
+---
+### Requirement: idd-reorganize lists what was built on an issue, or says what it could not read
+
+`/idd-reorganize` SHALL run in a Claude Code cloud session, typed as in a local session and without any preparation by the person (#959). Step 2 SHALL list what was built on the issue with one command in both places, `scripts/reorganize-downstream.py list --repo R --issue N --cwd DIR`, which SHALL write nothing to GitHub and check nothing out. It SHALL read these five sources, a closed list:
+
+| source | what it lists |
+| --- | --- |
+| `comments` | every comment of the issue, with its id |
+| `references` | the issues and pull requests of the `cross-referenced` events of `GET repos/R/issues/N/timeline`, every page, each once; no text search. With them its sub-issues, its parent, and the issues it blocks or is blocked by, when the issue says it has some |
+| `commits` | the commits that name the issue, by the pattern of `scripts/issue-ref.py` or as `R#N` (under the name that was given and the one the repository has now), on `HEAD` and on every branch the clone knows, whatever its name; in a cloud session on every branch origin has as well. Then those that the timeline names (`referenced`, `closed`) and that are not among them |
+| `branches` | `idd/N`, `idd/N-*`, and `idd/cluster-*` and `idd/chain-*` with N among their numbers: those the clone knows and, in a cloud session, those origin has |
+| `changes` | the Spectra changes, open or archived, that carry the issue's number in their name or name the issue in their text: in the working tree and on the same branches as the commits. A change that is in the working tree and names the issue only on a branch is listed too |
+
+A number that only looks like the issue's (`#41` for `#416`, `x#N`, `other/x#N`) SHALL NOT bring anything into the list. In a local session origin is not asked, and the three sources of the clone SHALL say so. The skill SHALL name what the list cannot hold, a closed list: a number in a code span or block, a repository the login cannot see, a change that is only on a deleted branch, and, in a local session, what was pushed since the last fetch. In a cloud session the rest of a shallow history SHALL be fetched first (`scripts/cloud-close-prep.sh history`).
+
+What was not seen SHALL NOT read as absent. Each source SHALL say how many items were read, or `NOT READ` with the reason, and what was found before it failed SHALL still be listed. A source that was read in part SHALL be `NOT READ`: a clone that stays shallow, in a local session too; origin that does not answer in a cloud session; the commit of a branch that could not be fetched; the issue itself not read; fewer comments, sub-issues or blocked issues than GitHub counts; a reference without its issue; a recorded commit that does not say which it is; a pull request linked by hand, which REST counts and does not name. The commits SHALL be `NOT READ` when the timeline was not read. The three sources of the clone SHALL be `NOT READ` when `origin` of the clone is another repository, a separate code repository included, or does not read as one; the old name of a repository that was renamed is not another one. When a source was not read the command SHALL exit 3 and name the sources in its last line. Step 2 SHALL then stop and ask the person, and SHALL NOT go on to the rulings by itself; when nobody attends it SHALL end there.
+
+The Re-baseline comment SHALL leave through `scripts/gh-egress.sh`, after `scripts/cloud-post-prep.sh --for idd-reorganize` made the session ready (Step 0.3) and, in the same Bash call as the post, `reorganize-downstream.py check` passed. The command SHALL keep the result of the last list per issue, with the clone it read and its origin. `check` SHALL refuse the comment when there is no list of the last 24 hours, when a source that was not read has no line of its own below the heading `### 沒有查的來源` that begins ``- `<source>`：沒有讀到`` followed by a punctuation mark or nothing, or when a source was not read and nobody attends the cloud session. Fenced code and HTML comments SHALL NOT count. Both commands SHALL print the lines that are needed. When nobody attends, the proposed corrections SHALL be listed and not made.
+
+#### Scenario: a premise turns out wrong in a new cloud session
+
+- **WHEN** a person runs `/idd-reorganize #7` in a new cloud session
+- **THEN** Step 2 lists what a whole local clone lists, the Re-baseline comment is posted after the person agreed to what has to be shown, and no call was refused for GraphQL
+
+##### Example: the same list from a whole local clone and from a new cloud clone
+
+- **GIVEN** issue #7 with two comments, a timeline of two pages that names a merged and a closed pull request, an issue and an issue of another repository, commits on `main` and on `idd/7-wip`, changes in the working tree, in the archive and on that branch, a branch `idd/cluster-parsers` with a commit and a change of #7, neighbours of #70, and a `gh` that answers REST and refuses porcelain, GraphQL and search
+- **WHEN** the block of Step 2 runs in a whole clone as a local session, and in a new clone of depth 1 as a cloud session
+- **THEN** both exit 0 with the same items in every source, nothing of #70 among them, and no call was refused; what was merged after the clone was made is listed too, and the clone stands where it stood
+
+##### Example: work on a branch whose name does not say the issue
+
+| where the work is | what is listed |
+| --- | --- |
+| a commit of #7 and a change that names #7 on `idd/cluster-parsers` | the commit, and the change with that branch |
+| `idd-70-b` is in the working tree, and names #7 only on `idd/cluster-6-7` | the branch, and the change with that branch |
+| a local clone on an old branch, with the newer default branch as `origin/main` only | the commits of the default branch |
+| a commit the timeline names, whose branch was deleted | the commit, as recorded by GitHub |
+
+- **GIVEN** the row
+- **WHEN** the block of Step 2 runs
+- **THEN** the list holds what the row says, and exits 0
+
+##### Example: the comment of a session that shows its texts first
+
+- **GIVEN** an attended cloud session with a `show-first` hold and a complete list
+- **WHEN** the block of Step 4 runs, then again with the printed digest
+- **THEN** the first posts nothing and prints the digest, and the second posts the comment
+
+#### Scenario: a source of the list cannot be read
+
+- **WHEN** GitHub or git does not answer for one source of the list
+- **THEN** the step stops and names that source, and no comment is posted that does not name it
+
+##### Example: each source that cannot be read stops the list
+
+| what fails | `NOT READ` |
+| --- | --- |
+| the comments, or fewer are read than GitHub counts | `comments` |
+| the issue itself | `comments`, `references` |
+| a reference without its issue, a pull request linked by hand, fewer sub-issues than the issue says, the issues it blocks | `references` |
+| the timeline | `references`, `commits` |
+| the rest of a shallow history cannot be fetched; `git log` fails; a recorded commit does not say which it is | `commits` |
+| origin does not give its default branch | `commits`, `changes` |
+| origin does not list its branches | `commits`, `branches`, `changes` |
+| the commit of a branch cannot be fetched | `commits`, `changes` |
+| the spec directory of the working tree or of a branch, or the changes on a branch, cannot be read | `changes` |
+| the directory is not a git repository | `commits`, `branches`, `changes` |
+
+- **GIVEN** a cloud session where the row fails
+- **WHEN** the block of Step 2 runs
+- **THEN** it exits 3, the last line names the sources of the row, each with its reason, and every other source is listed
+
+##### Example: the comment names what was not read
+
+| last list of the issue | the comment | posted |
+| --- | --- | --- |
+| none, or older than 24 hours, or it does not read | any | no |
+| complete | any | yes |
+| `commits` not read | does not name it | no |
+| `commits` not read | names it elsewhere, in a code block, or in an HTML comment | no |
+| `commits` not read | a line below the heading that names two sources, or says that it was read | no |
+| `commits` not read | the printed line below `### 沒有查的來源` | yes |
+| `commits` not read, nobody attends | any | no |
+
+- **GIVEN** the list and the comment of the row
+- **WHEN** the block of Step 4 runs in a cloud session
+- **THEN** the comment is posted or not, as the row says
+
+##### Example: a clone of another repository
+
+| origin of the clone | the three sources of the clone |
+| --- | --- |
+| `o/r` under its old name | read; commits that have the old name are listed too |
+| another repository | `NOT READ`, with its name; what was found is listed all the same |
+| none | `NOT READ` |
+
+- **GIVEN** issue #7 of `o/r` and a list with a gap in `commits`
+- **WHEN** Step 2 runs again in the clone of the row, then the block of Step 4 with a comment that names no gap
+- **THEN** the sources are as the row says, and a whole clone of another repository does not clear the gap: the comment is not posted
 
 ---
 ### Requirement: The short API key prefix counts in three forms

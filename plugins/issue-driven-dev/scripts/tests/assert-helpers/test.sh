@@ -139,4 +139,22 @@ assert_eq "set -e: assert_grep fails on an absent needle and the shell goes on" 
 assert_eq "set -e: refute_output_grep passes on an absent needle" "PASS=1 FAIL=0" "$(errexit /nonexistent refute_output_grep "$WORK/hay.txt")"
 assert_eq "set -e: a search that fails is a failure and the shell goes on" "PASS=0 FAIL=1" "$(errexit "$WORK/broken" refute_grep 'a haystack')"
 
+# 10. #487: every helper refuses a needle of several lines. grep reads it as several needles, one a line, and one of them is
+#     enough to find it: a check of a text of three lines passed as soon as its first line was there.
+cat > "$WORK/lines.sh" <<'LINES'
+set -eu
+. "$1"
+"$2" "probe" "$3" "$4" > "$5" 2>&1
+printf 'PASS=%s FAIL=%s\n' "$PASS" "$FAIL"
+LINES
+HAY=$'line one\nline two'; printf '%s\n' "$HAY" > "$WORK/two-lines.txt"
+for helper in assert_grep assert_grep_re assert_output_grep refute_grep refute_grep_re refute_output_grep; do
+  # the needle each of them used to pass on: one of its lines is there, none of them is there
+  case "$helper" in assert_*) NEEDLE=$'line one\nnowhere' ;; *) NEEDLE=$'not here\nnowhere' ;; esac
+  case "$helper" in *_output_*) IN="$WORK/two-lines.txt" ;; *) IN="$HAY" ;; esac
+  assert_eq "$helper fails on a needle of two lines, also under set -e" "PASS=0 FAIL=1" \
+    "$(bash "$WORK/lines.sh" "$HERE/../../lib/assert-helpers.sh" "$helper" "$NEEDLE" "$IN" "$WORK/said" 2>/dev/null)"
+  assert_output_grep "… and says why" "the needle holds a newline" "$WORK/said"
+done
+
 print_summary "assert-helpers"
