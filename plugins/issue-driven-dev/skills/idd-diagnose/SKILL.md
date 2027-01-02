@@ -403,10 +403,20 @@ python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" || ex
 
 ### Step 3: 輸出 Diagnosis Report
 
-產生 diagnosis report 並 **comment 到 issue 底下**（預設行為）：
+產生 diagnosis report 並 **comment 到 issue 底下**（預設行為）。最上面是 3 到 5 行的白話摘要，其餘各節不刪不改，放在 `<details>` 裡；寫法照 [`references/plain-summary.md`](../../references/plain-summary.md)（#352）：
 
 ```markdown
 ## Diagnosis
+
+### 摘要
+
+- **原因**：{白話一兩句；feature、refactor、docs 與 meeting 的標籤改寫「現況」}
+- **做法**：{要怎麼改，會分成幾步}
+- **風險**：{可能出錯的地方；沒有就寫「沒有」}
+- **要你做的事**：{沒有就寫「沒有」}
+
+<details>
+<summary>完整診斷</summary>
 
 ### Type
 {bug / feature / refactor / docs / meeting}
@@ -446,6 +456,8 @@ python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" || ex
 
 ### Residue
 {Foresay §4.6 — issue 意圖中*無法 operationalize* 的部分（它的 purpose / horizon）。明確標記，不靜默丟棄。無殘留則寫 (none)}
+
+</details>
 ```
 
 ```bash
@@ -587,7 +599,7 @@ python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/target-place.py" sweep --repo '<owner/
 
 #### E. Audit trail PATCH(無論是否 trigger 都要寫)
 
-把 Step 3.4 結果 append 到剛 post 的 Diagnosis comment:
+把 Step 3.4 結果加進剛 post 的 Diagnosis comment。`summary_fold.py put` 把它放在「完整診斷」那個收合的最後一節；沒有收合的舊 Diagnosis 接在最後（#352）。區塊裡有 `#### Layer V Deferred Record`（見 F）時，它同時在摘要的「要你做的事」寫上要請人回來看:
 
 ```bash
 COMMENT_ID=<剛 post 的 comment id>
@@ -616,7 +628,8 @@ else
 "
 fi
 
-NEW_BODY="${CURRENT_BODY}${AUDIT_BLOCK}"
+NEW_BODY=$(printf '%s' "$CURRENT_BODY" | IDD_BLOCK="$AUDIT_BLOCK" python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/lib/summary_fold.py" put) \
+  || { echo "✗ audit 沒有寫進 Diagnosis comment：沒有組出新的內容（原因見上），留言沒有動" >&2; exit 1; }
 # （#483）comment 的改寫也經 gh-egress.sh（edit-comment 只收 --body-file）；$SCRUB_LEVEL 同貼 Diagnosis 的那一次。
 # 留言原本就有的 @login 貼出時驗證過，照樣列入
 PATCH_BODY=$(mktemp "${TMPDIR:-/tmp}/idd-diagnose-patch-XXXXXX") && printf '%s' "$CURRENT_BODY" > "$PATCH_BODY" \
@@ -636,7 +649,7 @@ PATCH_RC=$?; rm -f "${PATCH_BODY:-}"
 [Layer V: V1=$V1 V4=$V4, clarify-default skipped under unattended mode, defaulting to proceed]
 ```
 
-**結構化 deferred record（#120）**：unattended 下若 Layer V **有觸發**（`max(V1,V4) ≥ 4`），除上面 audit 行外，**必須**在 Diagnosis comment 的 Vagueness Pre-check audit block 之後 append 一段結構化記錄。reason literal 引自 [Reason pattern registry](../../rules/append-vs-modify.md#reason-pattern-registry)（strict literal `unattended-auto-Step-3.4-layerV-deferred`，dot-escaped regex `unattended-auto-Step-3\.4-layerV-deferred`）:
+**結構化 deferred record（#120）**：unattended 下若 Layer V **有觸發**（`max(V1,V4) ≥ 4`），除上面 audit 行外，**必須**在 Diagnosis comment 的 Vagueness Pre-check audit block 之後 append 一段結構化記錄（接在 E 的 `$AUDIT_BLOCK` 後面，同一次寫進去）。reason literal 引自 [Reason pattern registry](../../rules/append-vs-modify.md#reason-pattern-registry)（strict literal `unattended-auto-Step-3.4-layerV-deferred`，dot-escaped regex `unattended-auto-Step-3\.4-layerV-deferred`）:
 
 ```markdown
 #### Layer V Deferred Record
@@ -911,7 +924,7 @@ Full integration contract: [`references/agent-routing.md`](../../references/agen
 - 「錯在哪」只寫位置與錯誤類型加正確內容，不重述錯的值 —— 重述就等於再留一份錯誤。
 - 替換內容須原樣保留原話引文（引用區塊裡某一行含下列七個標籤之一；封閉列舉，只有這七個，不得依性質相似類推：`Original text`、以 `**Original` 開頭的粗體標籤（含 `**Original**`）、`**Point i**`（比對 `**Point `）、`**原始`、`**原文`、`(verbatim)`、`（逐字）`）；`## Current Status`、`### Clarity Surface` 不提議（`/idd-edit` 會拒絕）。錯誤落在 issue 正文裡不屬於任何標題的文字（最後一條 `---` 之下，例如 IC_R011 的 `**Source**` 註腳；或第一個標題之前）時，`--correct` 搆不到（comment 裡的這類文字用 `--scope whole-comment`），改提 `/idd-comment #N --type correction`（issue 正文沒有 comment id，`--type errata` 用不了）；issue 正文不是你開的也一樣。目標 comment 作者不是你自己（目前登入的 gh 使用者；repo OWNER 不是你時，OWNER 寫的也算其他人，bot 寫的也算），或目標是 verify 報告（第一行是 `## Verify: #N`，自己貼的也算，#538）→ 改提 `/idd-comment #N --type errata --target-comment <id> --body "..."`。
 - **Command 欄是提議，不是照貼的指令**：這張表貼在 GitHub 上，協作者改得到。attended 執行時，用本 skill 自己的值重組引數 —— 目標只能是 `comment:<全數字>` 或 `issue:<全數字>`，section 必須是一行 ATX 標題（一到六個 `#`、一個空格、標題文字） —— 交給 idd-edit 的引數照 shell 的寫法：每個值用單引號包住（值本身含單引號時寫成 `'\''`，GitHub 上的標題可能含單引號）；idd-edit Step 1 先照 shell 規則切開、再重新包，所以不會疊成兩層。不符就不執行。**絕不**把 GitHub 上那一格原樣貼進指令。`--correct` 不會把 `--reason` 發佈到任何地方（標記只帶 backup id 與日期），所以指令不帶 `--reason`。
-- **attended**：逐項 `AskUserQuestion`（現在執行 / 先不要）；選執行 → `Skill(skill="issue-driven-dev:idd-edit", args="<上一點重組的該項參數>")`，這一題就是確認（#424），所以問句裡附上該項替換內容的全文與 `--note` 那一句；選了執行才把替換內容寫進 `mktemp -d "$HOME/.cache/idd/writeback/XXXXXX"` 建的新目錄（先 `mkdir -p "$HOME/.cache/idd/writeback"`，`finish` 後刪掉），`--body-file` 指向它，重組的引數另帶 `--repo <本 skill 解析出的 owner/repo>` 與 `--note '<一句話：現在正確的內容>'`；`/idd-edit --correct` 顯示預覽後直接寫入，不再問第二次（隱私命中、#272 那一題、沒有寫入權的 repo，它照舊會問）。**unattended 只列不做**（`idd-all` UNATTENDED MODE，同 Step 3.4 F）：不呼叫 `/idd-edit`。
+- **attended**：逐項 `AskUserQuestion`（現在執行 / 先不要）；選執行 → `Skill(skill="issue-driven-dev:idd-edit", args="<上一點重組的該項參數>")`，這一題就是確認（#424），所以問句裡附上該項替換內容的全文與 `--note` 那一句；選了執行才把替換內容寫進 `mktemp -d "$HOME/.cache/idd/writeback/XXXXXX"` 建的新目錄（先 `mkdir -p "$HOME/.cache/idd/writeback"`，`finish` 後刪掉），`--body-file` 指向它，重組的引數另帶 `--repo <本 skill 解析出的 owner/repo>` 與 `--note '<一句話：現在正確的內容>'`；`/idd-edit --correct` 顯示預覽後直接寫入，不再問第二次（隱私命中、#272 那一題、沒有寫入權的 repo，它照舊會問）。**unattended 只列不做**（`idd-all` UNATTENDED MODE，同 Step 3.4 F）：不呼叫 `/idd-edit`。表格要人回來看，所以寫回之前，新的留言先經過 `IDD_TODO='看「Proposed Corrections」那張表，決定要不要更正' python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/lib/summary_fold.py" todo`（stdin 是留言，stdout 是摘要改好的留言；英文的 Diagnosis 寫英文的句子，#352）。
 - 本 skill **永不**自己 PATCH 目標、也不寫歸檔 —— 改寫只經 `/idd-edit`。
 
 ### Step 4: 確認 + Routing
@@ -926,7 +939,7 @@ Diagnosis comment 到 #NNN 後，進行兩階段確認:
 
 > **Choice-first decision surfacing**（套用 `MANIFESTO.md`「Choice-first decision rendering」doctrine / spec `choice-first-decision-rendering`）：當 diagnosis 的 Strategy / Conflict / Risks 浮出**需 stakeholder 拍板且可列舉**的決策（多個 valid approach、方向衝突、命名 / 範圍取捨等），Stage 1 **SHALL** 用 `AskUserQuestion` render 成候選選項（含推薦項）讓 user 挑,而非只用散文列出請 user 自行 articulate。選項空間真的開放（AI 舉不出候選）時才 fallback free-text,且須具名說明為何無法列舉。batch / aggregate diagnose 收尾列多個待拍板決策時同理。Unattended 下不 block,套用既有 unattended 慣例（取安全 non-blocking 預設、寫 audit trail；如 Layer V 的 `proceed anyway`,未必是推薦項）。
 
-  **結構化 choice default record（#392）**：unattended 下取了預設時，**必須**留一段結構化記錄（每個取了預設的決策一段）：Diagnosis comment 還沒貼出就寫在裡面，已經貼出就另貼一則 comment（close stage 讀所有 comment，r5 #7）。reason literal 引自 [Reason pattern registry](../../rules/append-vs-modify.md#reason-pattern-registry)（strict literal `unattended-auto-Step-4-choice-default`）：
+  **結構化 choice default record（#392）**：unattended 下取了預設時，**必須**留一段結構化記錄（每個取了預設的決策一段）：Diagnosis comment 還沒貼出就寫在裡面，已經貼出就另貼一則 comment（close stage 讀所有 comment，r5 #7）。寫在裡面時，摘要的「要你做的事」也說請人看這個決定；另貼一則時，Diagnosis 的摘要不改（#352）。reason literal 引自 [Reason pattern registry](../../rules/append-vs-modify.md#reason-pattern-registry)（strict literal `unattended-auto-Step-4-choice-default`）：
 
   ```markdown
   #### Choice Default Record

@@ -50,6 +50,7 @@ The `scope` qualifier names the targeted section / field / artifact when relevan
 - `/idd-clarify --status resolved=N,<reason>` flips Clarity Surface row status enum
 - `spectra task done` flips `- [ ]` to `- [x]`
 - Step 0.5 dismiss row sets `deferred` → `dismissed` with reason
+- The item 要你做的事 (What you need to do) in the summary of an issue body or a Diagnosis, which a later step sets with `scripts/clarity-rows.py` or `scripts/lib/summary_fold.py` (#352): one fixed sentence in front of it
 
 ### 2. `bounded-section-replace`
 
@@ -73,6 +74,8 @@ The `scope` qualifier names the targeted section / field / artifact when relevan
 - IC_R011 sister sweep PATCHes `### Sister Concerns Filed` block into a Diagnosis comment
 - `/idd-diagnose` Step 3.4 Layer V Vagueness Pre-check PATCHes `### Vagueness Pre-check` block
 - `/idd-issue` Step 4.6 emits `### Clarity Surface` block into a new issue body
+
+When the text has a summary, the same write can also set its item 要你做的事 (category 1, #352).
 
 ### 4. `inline-replace-before-publish`
 

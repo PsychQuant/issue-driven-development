@@ -165,6 +165,41 @@ assert_grep "the gate refuses the surfaced row before the update" "VERDICT=refus
 assert_eq "...and after it" "$(gate "$BEFORE")" "$(gate "$AFTER")"
 assert_eq "a second update gives the same body" "$AFTER<END>" "$(splice "$AFTER")"
 
+# #352: a body idd-issue writes has a summary on top and the rest in one fold. A whole fold does not stop an update.
+# spectra-scenario: append-vs-modify-discipline / A body whose details are in a fold / which folds stand above Current Status
+SUM=$'## 摘要\n\n- **問題**：x\n- **要的結果**：y\n- **要你做的事**：沒有'
+FOLD=$'<details>\n<summary>原文與細節</summary>\n\n## Problem\n\n> **Original text**:\n> 「z」\n\n## Impact\n- a\n- b\n\n</details>'
+audit_out "fold: a body without a Current Status keeps summary and fold" "$SUM"$'\n\n'"$FOLD" "$SUM"$'\n\n'"$FOLD"
+audit_out "fold: the next update replaces the status below it" "$SUM"$'\n\n'"$FOLD"$'\n\n'"$OLD" "$SUM"$'\n\n'"$FOLD"
+audit_out "fold: a Clarity Surface between the fold and the old status is kept" "$SUM"$'\n\n'"$FOLD"$'\n\n'"$CLAR"$'\n\n'"$OLD" "$SUM"$'\n\n'"$FOLD"$'\n\n'"$CLAR"
+audit_out "fold: a Clarity Surface below the old status moves to below the fold" "$SUM"$'\n\n'"$FOLD"$'\n\n'"$OLD"$'\n\n'"$CLAR" "$SUM"$'\n\n'"$FOLD"$'\n\n'"$CLAR"
+audit_out "fold: two whole ones, one after the other" "$FOLD"$'\n\n'"$FOLD"$'\n\n'"$OLD" "$FOLD"$'\n\n'"$FOLD"
+MARKED=$'<details>\n<summary>t</summary>\n\n## Problem\n\n'"$M"$'\n\ntext\n\n</details>'
+audit_out "fold: a marker of /idd-edit --correct in it" "$MARKED"$'\n\n'"$OLD" "$MARKED"
+# the kept lines hold their CR; the new block has none
+OUT="$(splice "$(printf '%s\n\n%s\n\n%s' "$SUM" "$FOLD" "$OLD" | sed 's/$/\r/')")"; OUT="${OUT%<END>}"
+assert_eq "fold: CRLF, every line of it stays as it was" "$(printf '%s\n\n%s' "$SUM" "$FOLD" | sed 's/$/\r/')"$'\n\n'"$NEW_STATUS" "$(printf '%s\n' "$OUT" | no_seal)"
+TIGHT=$'<details>\n<summary>t</summary>\n\n## Impact\n\ntext\n</details>'
+audit_out "fold: no blank line above its </details>, which ends it there all the same" "$TIGHT"$'\n\n'"$OLD" "$TIGHT"
+audit_out "fold: a tag in a code block of it is text" "$(printf '<details>\n<summary>t</summary>\n\n```html\n</details>\n```\n\n</details>')"$'\n\n'"$OLD" "$(printf '<details>\n<summary>t</summary>\n\n```html\n</details>\n```\n\n</details>')"
+folded() { printf '<details>\n<summary>t</summary>\n\n%s\n\n</details>\n\n%s' "$1" "$OLD"; }   # a fold around $1, then the old status
+refused "fold: the old Current Status is inside it" $'<details>\n<summary>t</summary>\n\ntext\n\n## Current Status\nold status\n\n</details>'
+assert_grep "…and it says which fold does not stop an update" "Only a whole fold is no obstacle" "$(cat "$TMP/err")"
+refused "fold: no </details>" $'<details>\n<summary>t</summary>\n\ntext\n\n'"$OLD"
+refused "fold: a </details> alone" $'text\n\n</details>\n\n'"$OLD"
+refused "fold: a code block in it that is not closed" "$(folded $'```\nx')"
+refused "fold: another <details> in it" "$(folded $'<details>\n<summary>u</summary>\n\nx\n\n</details>')"
+refused "fold: a tag inside a line of it" "$(folded 'a<br>b')"
+refused "fold: another HTML block in it" "$(folded '<div>x</div>')"
+refused "fold: text on the line of its </details>" $'<details>\n<summary>t</summary>\n\ntext\n\n</details> more\n\n'"$OLD"
+refused "fold: no blank line after its </details>" $'<details>\n<summary>t</summary>\n\ntext\n\n</details>\nmore\n\n'"$OLD"
+refused "fold: no <summary>" $'<details>\n\ntext\n\n</details>\n\n'"$OLD"
+refused "fold: a tag in the <summary>" $'<details>\n<summary><b>t</b></summary>\n\ntext\n\n</details>\n\n'"$OLD"
+refused "fold: text right below the <summary>, without a blank line" $'<details>\n<summary>t</summary>\ntext\n\n</details>\n\n'"$OLD"
+refused "fold: open and already spread out" $'<details open>\n<summary>t</summary>\n\ntext\n\n</details>\n\n'"$OLD"
+refused "fold: in a list" $'- <details>\n  <summary>t</summary>\n\n  text\n\n  </details>\n\n'"$OLD"
+refused "fold: closed inside a list" $'<details>\n<summary>t</summary>\n\n- a\n\n  </details>\n\n'"$OLD"
+
 # #871: the lookup before work starts reads `**PR**:` below Current Status, and every idd-* skill rebuilds that block
 # spectra-scenario: idd-existing-work-lookup / Current Status is rebuilt after a PR was named in it / what an update does with the **PR** lines
 TEMPLATE="$(awk '/^### Step 4: /{s=1} s&&/^```markdown$/{f=1; next} f&&/^```$/{exit} f' "$SKILL")"

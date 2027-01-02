@@ -196,6 +196,10 @@ mkdir -p "$W/.claude/worktrees/rest-7"; diagnosed; is "a rest run, which names n
 diagnosed $'## Problem\n\n<details>\n\nlog\n\n</details>'; is "a body idd-update does not write" 0 unchanged
 printf '\nmore' >> "$S/body"; is "… after an edit of it" 1 body-changed
 diagnosed $'## Problem\n\n<details>\n\nlog\n\n</details>\n\n## Current Status\n\nold'; is "… with a Current Status in it that has no seal" 0 unchanged
+# a body with a summary on top and the rest in one fold (#352) is one idd-update writes
+diagnosed $'## 摘要\n\n- **問題**：x\n\n<details>\n<summary>原文與細節</summary>\n\n'"$ORIGINAL"$'\n\n</details>'; is "a body with its details in a fold" 0 unchanged
+assert_grep "… idd-update wrote its status below the fold" "## Current Status" "$(cat "$S/body")"
+printf '\nmore' >> "$S/body"; is "… and what a person adds below it is seen" 1 status-changed
 # an audit block that stood below Current Status moves up when idd-update runs (#791): no word of it changes
 SIBS=$'### Linked-Context Siblings Filed\n\nFiled: #8'
 diagnosed "$ORIGINAL"$'\n\n---\n\n## Current Status\n\n**Phase**: created\n\n'"$SIBS"; is "idd-update moved an audit block up" 0 unchanged
@@ -286,6 +290,17 @@ assert_eq "a comment that cannot be read is not written (#833)" "1 $REPORT" "$RC
 : > "$S/net"; diagnosed "" "${REPORT/A missing check./A missing check, see @alice and @bob-2.}"
 assert_eq "a Diagnosis that mentions somebody gets its stamp" "→ #7: the Diagnosis is marked as finished" "$(stamp "$DID"; printf '%s' "$OUT" | tail -n 1)"
 is "… and the next run goes on from it" 0 unchanged
+# #580: a python3 without the Markdown parser at the front of PATH, from a project's .venv/bin for example
+# spectra-scenario: mention-markdown-safety / A project's virtual environment stands first on PATH / what the steps write then
+python3 -m venv --without-pip "$W/venv" || exit 1
+mkdir "$W/nopy"; for d in $(printf '%s' "$PATH" | tr ':' ' '); do for f in "$d"/*; do case "${f##*/}" in python*) ;; *) [ -e "$W/nopy/${f##*/}" ] || ln -s "$f" "$W/nopy/${f##*/}" ;; esac; done; done
+BY="${REPORT/A missing check./A missing check, see @alice and @bob-2.}"
+fresh; read_digest; A="$VALUE"; PATH="$W/venv/bin:$PATH" read_digest; assert_eq "a later python3 on PATH has the parser: Step 1 prints the same digest" "$A" "$VALUE"
+comment MEMBER me "$BY"; PATH="$W/venv/bin:$PATH" stamp 101
+assert_eq "… and Step 5 writes the stamp" "0 1 $BY" "$RC $(jq -r '.[0].body' "$S/comments.json" | grep -c diagnosed-body) $(jq -r '.[0].body' "$S/comments.json" | sed 2d)"
+fresh; read_digest; comment MEMBER me "$BY"; PATH="$W/venv/bin:$W/nopy" stamp 101
+assert_eq "… no python3 on PATH has it: no stamp, the comment as it was, and what is missing" "1 1 $BY" "$RC $(printf '%s\n' "$OUT" | grep -c 'no python3 on PATH has markdown-it-py') $(jq -r '.[0].body' "$S/comments.json")"
+PATH="$W/venv/bin:$W/nopy" read_digest; assert_eq "… and Step 1 prints no digest" "" "$VALUE"
 rm "$S/net"; fresh; read_digest; comment MEMBER me "$REPORT"
 VALUE=none; stamp 101; assert_eq "a value Step 1 did not print is refused" "1 $REPORT" "$RC $(jq -r '.[0].body' "$S/comments.json")"
 echo false > "$S/push"; read_digest; stamp 101; assert_eq "a repository the user cannot write to gets no stamp (#364)" "0 $REPORT" "$RC $(jq -r '.[0].body' "$S/comments.json")"

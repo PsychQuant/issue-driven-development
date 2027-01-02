@@ -279,6 +279,103 @@ CRLF=$(printf '%s' "$SIX" | sed "s/$/$(printf '\r')/")
 apply "$CRLF" --status resolved=5,x
 assert_eq "C15 CRLF line ends stay" "1" "$(printf '%s' "$CRLF" | diff - "$W/new" | grep -c '^>.*'"$(printf '\r')"'$')"
 
+# #352: an issue body opens with a summary whose last item says what a person has to do
+# spectra-scenario: idd-clarify / The summary of the body follows the rows / what the summary asks for
+SUMMED='## 摘要
+
+- **問題**：x
+- **要你做的事**：沒有
+
+<details>
+<summary>原文與細節</summary>
+
+## Problem
+
+- **要你做的事**：沒有
+
+</details>
+
+'
+ASK='回答下面 Clarity Surface 表裡還沒回答的問題'
+QUOTED='## Problem
+
+> 使用者的原話
+> - **要你做的事**：沒有
+
+## Expected'
+item() { grep -E '^- \*\*(要你做的事|What you need to do)' "$W/new" | head -n 1 | sed -E 's/^- \*\*[^*]*\*\*(：|:) *//'; }
+summary() { printf '%s' "$1" | python3 -I "$ROWS" summary > "$W/new" 2> "$W/err"; RC=$?; }   # body → $W/new, $RC
+WAITS="$SUMMED${SIX#*text??}"
+summary "$WAITS"; assert_eq "C16 rows without an answer: the item asks for them, and nothing else changes" "0|- **要你做的事**：$ASK" "$RC|$(changed "$WAITS")"
+cp "$W/new" "$W/asks"; summary "$(cat "$W/asks")"; assert_true "C17 … a second time changes nothing" 'cmp -s "$W/asks" "$W/new"'
+apply "$(cat "$W/asks")" --status resolved=1,x --status resolved=3,x; assert_eq "C18 apply, rows are left: it still asks" "$ASK" "$(item)"
+apply "$(cat "$W/asks")" --status resolved=1,x --status resolved=3,x --status resolved=4,x --status dismissed=5,x --status resolved=6,x
+assert_eq "C19 apply, every row has an answer: nothing is asked any more" "0|沒有" "$RC|$(item)"
+assert_eq "C20 … the line in the fold is not the item" 1 "$(tail -n +6 "$W/new" | grep -c '^- \*\*要你做的事\*\*：沒有$')"
+apply "$WAITS" --answers "$W/later.json"; assert_true "C21 later for every row → the same body, byte for byte" 'printf "%s" "$WAITS" | cmp -s - "$W/new"'
+OWN="${WAITS/：沒有/：選一個做法。}"
+summary "$OWN"; assert_eq "C22 what was asked before stays, behind it" "$ASK；選一個做法。" "$(item)"
+apply "$(cat "$W/new")" --status resolved=1,x --status resolved=3,x --status resolved=4,x --status dismissed=5,x --status resolved=6,x
+assert_eq "C23 … and alone again when every row has an answer" "選一個做法。" "$(item)"
+EN="${SUMMED/- \*\*要你做的事\*\*：沒有/- **What you need to do**: Nothing}"; EN="${EN/原文與細節/Original text and details}"
+for row in surfaced "deferred | $AUTO" resolved open; do
+  summary "$EN### Clarity Surface
+
+$H5
+| a | x | ? | $row |"
+  want='Answer the open questions in the Clarity Surface table below'; [ "$row" != resolved ] || want=Nothing
+  assert_eq "C24 in English, a row that is $row" "$want" "$(item)"
+done
+for body in "$SIX" "$SUMMED"; do summary "$body"; assert_true "C25 a body without a summary, or without a row: the same, byte for byte" 'printf "%s" "$body" | cmp -s - "$W/new"'; done
+# #580: a python3 without the Markdown parser (-S), at the front of PATH from a project's .venv/bin for example
+mkdir "$W/nopkg"; printf '#!/bin/sh\nexec "%s" -S "$@"\n' "$(command -v python3)" > "$W/nopkg/python3"; chmod +x "$W/nopkg/python3"
+bare() { # the PATH it looks at, body, arguments … → $W/new, $RC
+  local path="$1" body="$2"; shift 2; printf '%s' "$body" | PATH="$path" PYTHONNOUSERSITE=1 python3 -I "$ROWS" "$@" > "$W/new" 2> "$W/err"; RC=$?; }
+bare "$W/nopkg" "$WAITS" summary; assert_eq "C26 no python3 on PATH has the parser: exit 6, and no body" "6|" "$RC|$(cat "$W/new")"
+bare "$W/nopkg" "$SIX" apply --status resolved=1,x
+assert_eq "C27 … a body without a summary needs none" "0|yes" "$RC|$(grep -q 'resolved @' "$W/new" && echo yes)"
+bare "$W/nopkg:$PATH" "$WAITS" summary; assert_eq "C28 the first python3 has no parser, a later one on PATH has: the summary asks" "0|$ASK" "$RC|$(item)"
+bare "$W/nopkg:$PATH" "$(cat "$W/asks")" apply --status resolved=1,x --status resolved=3,x --status resolved=4,x --status dismissed=5,x --status resolved=6,x
+assert_eq "C29 … and the answers are written" "0|沒有" "$RC|$(item)"
+LIST="${WAITS/：沒有/：$'\n'  - 選 A 或 B}"   # what it asks stands in a list below the item
+summary "$LIST"; assert_eq "C30 an item with a list below it: the sentence, and the list as it was" "$ASK|1" "$(item)|$(grep -c '^  - 選 A 或 B$' "$W/new")"
+apply "$(cat "$W/new")" --status resolved=1,x --status resolved=3,x --status resolved=4,x --status dismissed=5,x --status resolved=6,x
+assert_eq "C31 … and when every row has an answer the item is as it was, not 沒有" "|1" "$(item)|$(grep -c '^  - 選 A 或 B$' "$W/new")"
+# /idd-issue --multi-finding drafts such rows itself and does not run Step 4.6 (PR #1012, round 2)
+MULTI="$(grep -F 'multi-finding 裡還沒回答的問題怎麼記（#837）' "$SK/idd-issue/SKILL.md" | grep -o 'python3 -I [^`]*clarity-rows\.py" summary')"
+printf '%s' "$SUMMED### Clarity Surface
+
+$H4
+| ambiguity | \"a\" | one? | surfaced |
+
+---
+> **Surfaced via**: /idd-issue multi-finding mode" > "$W/draft"
+CLAUDE_PLUGIN_ROOT="$PLUGIN" bash -c "${MULTI:-false}" < "$W/draft" > "$W/new" 2> "$W/err"; RC=$?
+assert_eq "C32 a multi-finding draft with a row: the command of that step makes the summary ask for the answer" "0|- **要你做的事**：$ASK" "$RC|$(changed "$(cat "$W/draft")")"
+apply "$(cat "$W/new")" --status resolved=1,x; assert_eq "C33 … and after the answer it asks nothing" "0|沒有" "$RC|$(item)"
+ALL_ANSWERED=(--status resolved=1,x --status resolved=3,x --status resolved=4,x --status dismissed=5,x --status resolved=6,x)
+summary "${WAITS/：沒有/：$'\n\n'  - 選 A 或 B}"; apply "$(cat "$W/new")" "${ALL_ANSWERED[@]}"
+assert_eq "C34 … also with a blank line between the item and its list" "|1" "$(item)|$(grep -c '^  - 選 A 或 B$' "$W/new")"
+# somebody edited the body so that it has no whole fold any more: the sentence cannot be taken back, and that is said
+NOT='the summary was not changed'
+for how in 's/^<\/details>$/&\nand more/' 's/^## Problem$/&\n\nuse <details> here/'; do
+  sed "$how" "$W/asks" > "$W/edited"; apply "$(cat "$W/edited")" "${ALL_ANSWERED[@]}"
+  assert_eq "C35 every row has an answer and the fold is not whole: the answers are written, the sentence stays, and one line says so" "0|$ASK|1" "$RC|$(item)|$(grep -c "$NOT" "$W/err")"
+  apply "$(sed "s/$ASK/沒有/" "$W/edited")" "${ALL_ANSWERED[@]}"
+  assert_eq "C36 … without the sentence there is nothing to say" "0|沒有|0" "$RC|$(item)|$(grep -c "$NOT" "$W/err")"
+done
+
+# spectra-scenario: idd-clarify / Update mode does not affect other rows / what an answer changes
+LAST="### Clarity Surface
+
+$H4
+| ambiguity | \"a\" | one? | resolved @ 2026-12-01T00:00:00Z |
+| ambiguity | \"b\" | two? | surfaced |"
+apply "$LAST" --status resolved=2,x; assert_eq "C37 a body without a summary: the Status cell of that row" '0|| ambiguity | "b" | two? | resolved @ T (reason: x) |' "$RC|$(changed "$LAST")"
+summary "$SUMMED$LAST"; cp "$W/new" "$W/asks"; apply "$(cat "$W/asks")" --status resolved=2,x
+assert_eq "C38 … with a summary, and no row is left: that cell, and the item" '0|- **要你做的事**：沒有
+| ambiguity | "b" | two? | resolved @ T (reason: x) |' "$RC|$(changed "$(cat "$W/asks")")"
+
 # ── the blocks, as written, with stand-ins for gh and gh-egress.sh ──
 mkdir -p "$W/bin" "$W/root" "$W/home" "$W/clone/sub"
 git_fixture_init "$W/clone"
@@ -312,6 +409,7 @@ cut_block idd-diagnose '### Step 0.5: Clarity Surface PR Gate' 1 > "$W/gate.sh"
 CWD_VALUE="$W/clone/sub" cut_block idd-diagnose '### Step 0.5: Clarity Surface PR Gate' 1 > "$W/gate-sub.sh"
 CWD_VALUE="$W/gone" cut_block idd-diagnose '### Step 0.5: Clarity Surface PR Gate' 1 > "$W/gate-gone.sh"
 cut_block idd-diagnose '### Step 0.5: Clarity Surface PR Gate' 2 > "$W/gate-answers.sh"
+cut_block idd-clarify '### Step 6: ' 1 > "$W/scan.sh"
 cut_block idd-clarify '### Step 6.5: ' 1 > "$W/ask.sh"
 CWD_VALUE="$W/gone" cut_block idd-clarify '### Step 6.5: ' 1 > "$W/ask-gone.sh"
 cut_block idd-clarify '### Step 6.5: ' 2 > "$W/ask-answers.sh"
@@ -363,6 +461,8 @@ DONE="### Clarity Surface
 $H4
 | ambiguity | \"a\" | ? | resolved |"
 
+python3 -m venv --without-pip "$W/venv" || exit 1   # a python3 without the Markdown parser; nopy: every program but python
+mkdir "$W/nopy"; for d in $(printf '%s' "$PATH" | tr ':' ' '); do for f in "$d"/*; do case "${f##*/}" in python*) ;; *) [ -e "$W/nopy/${f##*/}" ] || ln -s "$f" "$W/nopy/${f##*/}" ;; esac; done; done
 SHELLS="bash"; command -v zsh >/dev/null 2>&1 && SHELLS="bash zsh"
 [ "$SHELLS" = "bash zsh" ] || echo "SKIP: zsh is not installed" >&2
 for sh in $SHELLS; do
@@ -442,6 +542,16 @@ for sh in $SHELLS; do
   run "$sh" gate-answers REAL_NET="$PLUGIN/scripts/gh-egress.sh"
   assert_eq "D30 a body with @login of its own: the answers are written" "0|yes" "$RC|$(sent)"
   assert_grep "D31 … with exactly those logins attested" "--mention-attested=alice,bob-2 " "$(cat "$SENT.args" 2>/dev/null)"
+  # spectra-scenario: mention-markdown-safety / A project's virtual environment stands first on PATH / what the steps write then
+  VENV="$W/venv/bin:$W/bin"; NET="$PLUGIN/scripts/gh-egress.sh"
+  printf '%s' "$SUMMED$MENTIONED" > "$BODY_FILE"; answers resolved resolved
+  run "$sh" gate-answers REAL_NET="$NET" PATH="$VENV:$PATH"
+  assert_eq "D36 the first python3 has no Markdown parser, a later one on PATH has: the same" "0|yes|1" "$RC|$(sent)|$(grep -c -- '--mention-attested=alice,bob-2 ' "$SENT.args" 2>/dev/null)"
+  for body in "$SUMMED$MENTIONED" "$MENTIONED"; do
+    printf '%s' "$body" > "$BODY_FILE"; run "$sh" gate-answers REAL_NET="$NET" PATH="$VENV:$W/nopy"
+    assert_eq "D37 … no python3 on PATH has it: nothing is sent, and it says what is missing" "1|no|yes" "$RC|$(sent)|$(grep -q 'no python3 on PATH has markdown-it-py' "$W/err" && echo yes)"
+  done
+  printf '%s' "$MENTIONED" > "$BODY_FILE"; answers resolved resolved
   sed 's/chosen/ask @carol/' "$W/answers.json" > "$W/x" && mv "$W/x" "$W/answers.json"
   run "$sh" gate-answers REAL_NET="$PLUGIN/scripts/gh-egress.sh"
   assert_eq "D32 a login the answer adds is not attested: refused, nothing sent" "1|no" "$RC|$(sent)"
@@ -450,7 +560,16 @@ for sh in $SHELLS; do
   printf '%s' "$TWO" > "$BODY_FILE"; answers resolved resolved; run "$sh" gate-answers
   refute_grep "D35 a body without a mention: no attestation" "--mention-attested" "$(cat "$SENT.args" 2>/dev/null)"
 
-  echo "E. idd-clarify Step 6.5 ($sh)"
+  echo "E. idd-clarify Step 6 and Step 6.5 ($sh)"
+  run "$sh" scan NUMBER=42 GITHUB_REPO=o/r SCRUB_LEVEL=warn NEW_BODY="$WAITS"; cp "$SENT" "$W/new" 2>/dev/null
+  assert_eq "E0 the write of a scan: the summary asks for the answers (#352)" "0|$ASK" "$RC|$(item)"
+  run "$sh" scan NUMBER=42 GITHUB_REPO=o/r SCRUB_LEVEL=warn NEW_BODY="$WAITS" REAL_NET="$NET" PATH="$VENV:$PATH"; cp "$SENT" "$W/new" 2>/dev/null
+  assert_eq "E0 … also when the first python3 has no Markdown parser and a later one on PATH has" "0|yes|$ASK" "$RC|$(sent)|$(item)"
+  # spectra-scenario: idd-clarify / Source blockquote untouched
+  # spectra-scenario: idd-clarify / Pre-existing heading untouched
+  QUOTING="${WAITS/## Problem/$QUOTED}"
+  run "$sh" scan NUMBER=42 GITHUB_REPO=o/r SCRUB_LEVEL=warn NEW_BODY="$QUOTING"; cp "$SENT" "$W/new" 2>/dev/null
+  assert_eq "E0 … the quotation and the sections of the body stay as they are" "0|- **要你做的事**：$ASK" "$RC|$(changed "$QUOTING")"
   # spectra-scenario: idd-clarify / The rows of a scan are asked / after a scan
   run "$sh" ask
   assert_eq "E1 after the scan the unanswered rows are listed" "10|1 2" "$RC|$(field row)"
@@ -473,6 +592,10 @@ for sh in $SHELLS; do
   printf '%s' "$MENTIONED" > "$BODY_FILE"; answers resolved resolved
   run "$sh" ask-answers REAL_NET="$PLUGIN/scripts/gh-egress.sh"
   assert_eq "E14 a body with @login of its own: the answers are written" "0|yes" "$RC|$(sent)"
+  printf '%s' "$SUMMED$MENTIONED" > "$BODY_FILE"; answers resolved resolved
+  run "$sh" ask-answers REAL_NET="$NET" PATH="$VENV:$PATH"
+  assert_eq "E15 the first python3 has no Markdown parser, a later one on PATH has: the same" "0|yes|1" "$RC|$(sent)|$(grep -c -- '--mention-attested=alice,bob-2 ' "$SENT.args" 2>/dev/null)"
+  run "$sh" ask-answers REAL_NET="$NET" PATH="$VENV:$W/nopy"; assert_eq "E16 … no python3 on PATH has it: nothing is sent" "1|no" "$RC|$(sent)"
   printf '%s' "$DONE" > "$BODY_FILE"; run "$sh" ask; assert_exit "E8 no unanswered row → 0" 0 "$RC"
 done
 

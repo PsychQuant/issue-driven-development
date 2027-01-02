@@ -56,11 +56,18 @@ idd-issue source.docx       # auto-trigger when source contains ≥2 findings
 Issue body 分為兩個區域：
 
 ```markdown
+## 摘要               ← 不動（#352；舊的 issue 沒有摘要與收合，直接從 ## Problem 開始）
+
+<details>
+<summary>原文與細節</summary>
+
 ## Problem            ← 不動（原始記錄）
 ## Type               ← 不動
 ## Expected           ← 不動
 ## Actual             ← 不動
 ## Impact             ← 不動
+
+</details>
 
 ---
 
@@ -347,7 +354,7 @@ Managed zone 錨在 **`## Current Status` heading**，**不是**第一個 `---`�
 
 **Branch B — body 無 `## Current Status`**：把新區塊接在 body 結尾，**保留所有既有內容**，不論 body 有幾個 `---`、`---` 下是什麼。
 
-**接合規則（兩個分支都一樣，#413）**：先去掉 body 結尾的換行，再以 `\n\n` 接上 Step 4 組好的區塊（以 `---` 開頭）。body 的最後一行絕不能直接接著 `---`：CommonMark 會把「段落的最後一行＋`---`」讀成 setext 標題，之後 `/idd-edit --correct` 就拒絕更正 Current Status 上一節。GitHub 網頁編輯的 body 常常沒有結尾換行，經過 `$(...)` 取得的 body 更是一律被刪掉結尾換行，所以不能依賴 body 自帶換行。Branch A 照同樣規則重接。舊版 Branch B 寫出的 setext 形狀（本 repo 有 23 個）保留原樣：只看正文分不出那是舊版接錯的，還是人寫的標題，不得自行改動正文。正文有兩個以上 `## Current Status`、`## Current Status` 之後還有 `#`／`##` 標題（IDD 寫的區塊只有 `###` 小節）、要保留的部分有 HTML（單行且完整的 `<!-- … -->` 除外，`/idd-edit --correct` 會留下這種標記）、或有單獨的 CR 時，不寫入，留給人處理。
+**接合規則（兩個分支都一樣，#413）**：先去掉 body 結尾的換行，再以 `\n\n` 接上 Step 4 組好的區塊（以 `---` 開頭）。body 的最後一行絕不能直接接著 `---`：CommonMark 會把「段落的最後一行＋`---`」讀成 setext 標題，之後 `/idd-edit --correct` 就拒絕更正 Current Status 上一節。GitHub 網頁編輯的 body 常常沒有結尾換行，經過 `$(...)` 取得的 body 更是一律被刪掉結尾換行，所以不能依賴 body 自帶換行。Branch A 照同樣規則重接。舊版 Branch B 寫出的 setext 形狀（本 repo 有 23 個）保留原樣：只看正文分不出那是舊版接錯的，還是人寫的標題，不得自行改動正文。正文有兩個以上 `## Current Status`、`## Current Status` 之後還有 `#`／`##` 標題（IDD 寫的區塊只有 `###` 小節）、要保留的部分有 HTML（只有兩種除外：單行且完整的 `<!-- … -->`，`/idd-edit --correct` 會留下這種標記；`idd-issue` 寫的那種完整的收合區塊，裡面沒有別的 HTML，#352）、或有單獨的 CR 時，不寫入，留給人處理。
 
 ```bash
 # NEW_STATUS = Step 4 組好的區塊（以 `---` 開頭）。這段要在同一個 Bash 呼叫裡跑完：shell 狀態不跨呼叫（#414），
@@ -373,11 +380,11 @@ fi
 # level-2 heading `Current Status`; what is above it is kept verbatim, joined with one blank line (#413). When the joined
 # block would not be such a heading of its own, or the kept part has HTML or a lone CR (where GitHub ends an HTML block
 # cannot be told from CommonMark), nothing is written: the one-line `<!-- idd:edit … -->` markers of
-# /idd-edit are fine. Below the heading it writes a seal, `<!-- idd:status sha256=… -->` (#350): /idd-all sees by it
+# /idd-edit are fine, and so is the whole `<details>` fold idd-issue writes around the details (#352). Below the heading it writes a seal, `<!-- idd:status sha256=… -->` (#350): /idd-all sees by it
 # whether something else changed the block since. When the block it replaces was changed, a second line says so,
 # `<!-- idd:status-changed sha256=… -->`: a Diagnosis from before that change no longer holds. Never write or copy either line yourself.
 if ! UPDATED_BODY=$(printf '%s\n' "$BODY" | IDD_NEW_STATUS="$NEW_STATUS" python3 "${CLAUDE_PLUGIN_ROOT}/scripts/lib/current_status_splice.py"); then
-  echo "✗ idd-update Step 5: the Current Status block could not be joined to the body of #$NUMBER (the reason is above: a code block or an HTML comment the body leaves open, HTML above Current Status, or a lone carriage return) — body not changed; a person looks at the body" >&2
+  echo "✗ idd-update Step 5: the Current Status block could not be joined to the body of #$NUMBER (the reason is above: a code block or an HTML comment the body leaves open, HTML above Current Status other than a whole fold, or a lone carriage return) — body not changed; a person looks at the body" >&2
   exit 1
 fi
 # Send in this same call — UPDATED_BODY does not survive into another Bash call (#414).

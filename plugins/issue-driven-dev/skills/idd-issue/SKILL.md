@@ -539,7 +539,7 @@ echo "  3) 全部存好後告訴我「ok」，skill 會接手 Step 4"
 
 1. **Fetch**：以 reference 的 single-discussion query 讀 title / body / url / author / category / `answerChosenAt` / node `id`（回文用）
 2. **已答警示**：`answerChosenAt != null` → 印 warning「此 discussion 已有選定答案（可能已解決）」但**不擋**（人已顯式指名，人判斷）
-3. **Seed 草稿 body**：開頭插入 `## Provenance` 段 — Discussion URL + author + category + **opening post 的 verbatim blockquote**；title 預設沿用 discussion title（Step 2 可改）。**引用由指令產生，不逐行手打（#372）**：照 reference「引用由指令產生」一節，把 opening post 過 `sed -e 's/^/> /' -e 's/^> $/>/'` 寫進 `$DISC_QUOTE_FILE`。opening post 是第三方文字，漏掉一行的 `>` 就可能讓 gate 讀不到這張 issue 自己的 `### Blocking`
+3. **Seed 草稿 body**：加上 `## Provenance` 段，放在正文最後、收合的 `</details>` 之後（#352）— Discussion URL + author + category + **opening post 的 verbatim blockquote**；title 預設沿用 discussion title（Step 2 可改）。**引用由指令產生，不逐行手打（#372）**：照 reference「引用由指令產生」一節，把 opening post 過 `sed -e 's/^/> /' -e 's/^> $/>/'` 寫進 `$DISC_QUOTE_FILE`。opening post 是第三方文字，漏掉一行的 `>` 就可能讓 gate 讀不到這張 issue 自己的 `### Blocking`
 4. **正常 pipeline**：其餘照 Step 2 起流程走（type / priority / privacy gate / gh-egress）— seeding 不繞過任何既有 gate
 5. **Back-reference 回文（建案成功後）**：draft 回文 `Filed as <issue-url> — follow-up there.`，**draft-and-confirm**：
    - **attended**：AskUserQuestion 確認 → 才跑 reference 的 `addDiscussionComment` mutation
@@ -695,8 +695,20 @@ Type 對應的 label 名稱是封閉列舉，只有這五列，不得依性質�
 
 兩段放在同一次 Bash 呼叫裡跑：先組 body，再建立。shell 變數不會留到下一次工具呼叫（#414）。
 
+正文最上面是 3 到 5 行的白話摘要，原本的各節不刪不改，放在下面的 `<details>` 裡（#352）。寫法照 [`references/plain-summary.md`](../../references/plain-summary.md)：收合的那幾行與空行照抄，裡面不再放其他 HTML，否則 `idd-update` 不會更新 Current Status；要逐字引用的原文有 HTML 時不改它，那一段引用放到 `</details>` 下面，自成一節 `## Original text`。group、bundle 的 child 與 multi-finding 建立的 issue 也一樣；之後加進正文的東西（附件、Clarity Surface、註腳）接在 `</details>` 之後，中間空一行。
+
 ```bash
 BODY="$(cat <<'EOF'
+## 摘要
+
+- **問題**：{白話一兩句}
+- **要的結果**：{做完之後會怎樣}
+- **怎麼算完成**：{來源沒有說就不寫這一行}
+- **要你做的事**：{沒有就寫「沒有」}
+
+<details>
+<summary>原文與細節</summary>
+
 ## Problem
 
 > **Original text**:
@@ -716,6 +728,8 @@ BODY="$(cat <<'EOF'
 
 ## Impact
 ...
+
+</details>
 EOF
 )"
 ```
@@ -782,21 +796,34 @@ printf '%s\n' "$NUMBER"   # the one line on stdout: bundle mode takes the number
 
 建立失敗就停在這裡，Step 5 回報失敗原因（gh-egress 已把 gh 的訊息或拒絕原因印在上面）；之後的 Step 3.5～4.6 都需要一個真的 issue 號（#412）。
 
-**`--from-discussion`（#372）**：`## Provenance` 裡的原文引用**不重打**，接 Step 1.7 產生的檔案。shell 變數不會留到下一次工具呼叫：先把 `DISC_QUOTE_FILE` 設回 Step 1.7 印出的路徑，與下面的區塊放在同一次呼叫裡。讀不到檔案就不建立 issue；再驗檔案每一行仍以 `>` 開頭，然後組 body。這一段取代上面組 body 的區塊，後面在同一次呼叫裡接上面的建立區塊（URL 擷取與號碼檢查照舊，#412）：
+**`--from-discussion`（#372）**：`## Provenance` 裡的原文引用**不重打**，接 Step 1.7 產生的檔案。shell 變數不會留到下一次工具呼叫：先把 `DISC_QUOTE_FILE` 設回 Step 1.7 印出的路徑，與下面的區塊放在同一次呼叫裡。讀不到檔案就不建立 issue；再驗檔案每一行仍以 `>` 開頭，然後組 body。引用要逐字照抄，所以 `## Provenance` 整節放在收合下面，不管裡面有什麼：別人寫的 `</details>` 在收合裡會提早結束它（#352）。這一段取代上面組 body 的區塊，後面在同一次呼叫裡接上面的建立區塊（URL 擷取與號碼檢查照舊，#412）：
 
 ```bash
 [ -r "${DISC_QUOTE_FILE:-}" ] || { echo "✗ no provenance quote file (DISC_QUOTE_FILE='${DISC_QUOTE_FILE:-}') — give the path Step 1.7 printed, or make the quote again; not filing" >&2; exit 1; }
 if grep -qv '^>' "$DISC_QUOTE_FILE"; then echo "✗ provenance quote has a line without the leading > — not filing" >&2; exit 1; fi
 # PROVENANCE_SOURCE_LINE = reference 格式裡以「> Source:」開頭的那一行
+# the label line of the quote has no blank line after it, so /idd-edit --correct protects the post (#410)
+# one command on each line: bash 5.2 and 5.3 lose the `;` of `{ a; b; }` below a here-document in $( ), and with it the quote
 BODY="$(
-  # the label line is part of the quote (no blank line after it), so /idd-edit --correct protects the post (#410)
-  printf '## Provenance\n\n%s\n\n> **原文（opening post，逐字）**：\n' "$PROVENANCE_SOURCE_LINE"
-  cat "$DISC_QUOTE_FILE"
-  printf '\n'
   cat <<'EOF'
+## 摘要
+
+- **問題**：{白話一兩句}
+- **要的結果**：{做完之後會怎樣}
+- **怎麼算完成**：{來源沒有說就不寫這一行}
+- **要你做的事**：{沒有就寫「沒有」}
+
+<details>
+<summary>原文與細節</summary>
+
 ## Problem
 {其餘段落照上面的模板}
+
+</details>
+
 EOF
+  printf '## Provenance\n\n%s\n\n> **原文（opening post，逐字）**：\n' "$PROVENANCE_SOURCE_LINE"
+  cat "$DISC_QUOTE_FILE"
 )"
 ```
 
@@ -1468,7 +1495,7 @@ done
 | Telegram chat / Apple Mail / Apple Notes | auto-delegate `/idd-clarify` |
 | `--multi-finding` mode | **SKIP**(per design D3 — 每 finding sub-invocation 跑會 multiply prompt) |
 
-**multi-finding 裡還沒回答的問題怎麼記（#837）**：這個 mode 不跑 `/idd-clarify`，草擬正文時手上有使用者還沒回答的問題，就在那張 issue 的正文末段照 [`/idd-clarify` Step 5a](../idd-clarify/SKILL.md) 的格式寫 `### Clarity Surface` 區塊：表頭照抄、一列一個問句，Status 只寫 `surfaced`。`open`、`pending` 這類其他的值，`/idd-diagnose` Step 0.5 會擋下。沒有這種問題就不寫這個區塊。
+**multi-finding 裡還沒回答的問題怎麼記（#837）**：這個 mode 不跑 `/idd-clarify`，草擬正文時手上有使用者還沒回答的問題，就在那張 issue 的正文末段照 [`/idd-clarify` Step 5a](../idd-clarify/SKILL.md) 的格式寫 `### Clarity Surface` 區塊：表頭照抄、一列一個問句，Status 只寫 `surfaced`。`open`、`pending` 這類其他的值，`/idd-diagnose` Step 0.5 會擋下。沒有這種問題就不寫這個區塊。寫了這個區塊，建立之前把草擬好的正文從 stdin 交給 `python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/clarity-rows.py" summary`，用它印出的正文去建立：摘要的「要你做的事」由它寫（#352），草擬時不自己寫這些問題。它不是以 0 結束時，那張 issue 不建立，記成失敗。
 
 **Procedure**:
 
@@ -1497,7 +1524,8 @@ else
     if [ "$C46_ACCESS" != write ]; then
       echo "⚠ /idd-clarify failed (exit $CLARIFY_EXIT)；對 $GITHUB_REPO 沒有寫入權，正文不加 placeholder — say so in the Step 5 report; continuing to Step 4.7" >&2
     elif CURRENT_BODY=$(gh issue view "$NEW_ISSUE_NUMBER" --repo "$GITHUB_REPO" --json body --jq '.body') \
-       && bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit "$NEW_ISSUE_NUMBER" --repo "$GITHUB_REPO" --body "${CURRENT_BODY}${DEFERRED_BLOCK}" --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"}; then
+       && NEW_BODY=$(printf '%s' "${CURRENT_BODY}${DEFERRED_BLOCK}" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/clarity-rows.py" summary) \
+       && bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit "$NEW_ISSUE_NUMBER" --repo "$GITHUB_REPO" --body "$NEW_BODY" --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"}; then
       echo "⚠ /idd-clarify failed (exit $CLARIFY_EXIT) — appended deferred placeholder; continuing to Step 4.7" >&2
     else
       echo "⚠ /idd-clarify failed (exit $CLARIFY_EXIT) and the placeholder was not written: the body of #$NEW_ISSUE_NUMBER was not read or the write was refused (see above) — say so in the Step 5 report; continuing to Step 4.7" >&2
@@ -1919,7 +1947,7 @@ drafted body（含 footer）在 dispatch 前過 repo-aware privacy gate:
 
 | Action | Command |
 |--------|---------|
-| `create` | `bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" create --repo "$GITHUB_REPO" --title ... --body ... --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"}`(body 含 footer) |
+| `create` | `bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" create --repo "$GITHUB_REPO" --title ... --body ... --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"}`(body 含 footer；有 `### Clarity Surface` 的先過 `clarity-rows.py summary`，見 Step 4.6) |
 | `comment` | `bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" comment $N --repo "$GITHUB_REPO" --body ... --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"}`(body 含 footer) |
 | `edit` | `bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit $N --repo "$GITHUB_REPO" --body "$NEW_BODY_WITH_FOOTER" --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"}` |
 | `update` | call `idd-update` skill on #N |

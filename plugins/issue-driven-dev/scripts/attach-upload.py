@@ -106,6 +106,7 @@ from current_status_splice import add_above  # noqa: E402
 import configsource  # noqa: E402
 import local_attachments as local  # noqa: E402
 import mainworktree  # noqa: E402
+import parser_python  # noqa: E402
 import workdirs  # noqa: E402
 
 MARK_OPEN = "<!-- idd:attachments-not-uploaded -->"
@@ -517,28 +518,15 @@ def block(files, reason):
             f"| File | Bytes | SHA-256 |\n|---|---|---|\n{rows}\n{MARK_CLOSE}")
 
 
-OTHER_PYTHON = """import json, sys
-sys.path.insert(0, sys.argv[1])
-from current_status_splice import add_above
-print(json.dumps(add_above(*json.load(sys.stdin))))"""
-
-
 def above_status(body, text):
-    """add_above. Without a `## Current Status` line there is no such place, and the Markdown parser is not needed. This
-    python3 can lack it, one at the front of PATH from a project's .venv/bin for example: then the first later one on PATH
-    that has it is asked, as gh-egress.sh does (#580). Raises ImportError when none has."""
+    """add_above. Without a `## Current Status` line there is no such place, and the Markdown parser is not needed. When this
+    python3 lacks it, the first one on PATH that has it is asked (lib/parser_python.py, #580). Raises ImportError when none has."""
     if not re.search(r"(?m)^## Current Status\r?$", body):
         return None
     try:
         return add_above(body, text)
     except ImportError:
-        for folder in os.environ.get("PATH", "").split(os.pathsep):
-            other = os.path.join(folder, "python3")
-            if os.path.isabs(folder) and os.path.isfile(other) and os.access(other, os.X_OK):
-                p = run([other, "-I", "-c", OTHER_PYTHON, os.path.join(HERE, "lib")], input=json.dumps([body, text]).encode())
-                if p.returncode == 0:
-                    return json.loads(p.stdout)
-        raise
+        return parser_python.call("current_status_splice", "add_above", body, text)
 
 
 def record_in_body(opts, make, marks):
@@ -562,8 +550,8 @@ def record_in_body(opts, make, marks):
                 new = above_status(body[:a].rstrip("\r\n") + "\n\n" + body[b + len(marks[1]):].lstrip("\r\n"), text) or new
         else:
             new = above_status(body, text) or body.rstrip("\n") + "\n\n" + text + "\n"
-    except ImportError:
-        print("attach-upload: no python3 on PATH has markdown-it-py (scripts/requirements-egress.txt)", file=sys.stderr)
+    except ImportError as exc:
+        print(f"attach-upload: {exc}", file=sys.stderr)
         return False
     level = opts["--scrub-level"] if opts["--scrub-level"] in ("warn", "light") else "enforce"
     fd, path = tempfile.mkstemp(prefix="idd-attach-body-", suffix=".md")   # mode 0600

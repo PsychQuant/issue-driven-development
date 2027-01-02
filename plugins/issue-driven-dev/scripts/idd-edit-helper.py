@@ -78,6 +78,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "lib"))
 import cloudsession  # noqa: E402  (is this a Claude Code cloud session, #416)
 import mainworktree  # noqa: E402  (where the main working tree is, #865)
+import parser_python  # noqa: E402  (a python3 that has the Markdown parser, #580)
 
 # ── R4/R5 helpful messages (constants, must match bash reference substrings) ──
 R4_MSG = (
@@ -1735,10 +1736,12 @@ def _existing_mentions(path):
     with open(path, "rb") as fh:
         data = fh.read()
     proc = subprocess.run([sys.executable, scanner], input=data, capture_output=True)
-    if proc.returncode != 0:
-        err("ERROR: the mention scan failed (install scripts/requirements-egress.txt)")
+    try:   # when this python3 cannot scan, the first one on PATH that has the parser does, as for gh-egress.sh (#580)
+        text = (proc.stdout.decode("utf-8", errors="replace") if proc.returncode == 0
+                else parser_python.call("mention_scan_text", "scan_text", data.decode("utf-8")))
+    except (ImportError, ValueError, subprocess.CalledProcessError) as exc:
+        err(f"ERROR: the mention scan failed: {exc}")
         return False, ""
-    text = proc.stdout.decode("utf-8", errors="replace")
     logins = sorted({m for m in re.findall(r"(?:^|[^A-Za-z0-9_])@([A-Za-z0-9][A-Za-z0-9-]*)", text)})
     return True, ",".join(logins)
 

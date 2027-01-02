@@ -111,8 +111,8 @@ gh api graphql -f query='mutation($id:ID!,$body:String!){
 
 ### 引用由指令產生，不逐行手打（#372）
 
-opening post 是任何帳號都能寫的第三方文字，而它放在新 issue body 的最上面、`## Current Status`
-之前。讓它不被當成 issue 結構的，只有每一行開頭的 `>`。這件事原本只是一句「逐行 `>`」的
+opening post 是任何帳號都能寫的第三方文字，而它放在新 issue body 裡、`## Current Status`
+之前、收合的下面（#352，[`plain-summary.md`](plain-summary.md)）。讓它不被當成 issue 結構的，只有每一行開頭的 `>`。這件事原本只是一句「逐行 `>`」的
 文字規則，由模型一行一行照做；漏掉一行就夠了：引用裡一行沒加 `>` 的
 ```` ```x``` is how I wrote it ````，會讓 actionability gate 的 reader 開一個永遠不關的 fence，
 讀不到後面真正的 `### Blocking`，而 GitHub 照常把那個 blocker 顯示出來（PR #318 第 6 輪
