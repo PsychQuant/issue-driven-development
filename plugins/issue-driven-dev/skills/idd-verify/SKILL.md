@@ -185,6 +185,8 @@ esac
 > **Fail-loud（不靜默回退）**：使用者顯式設了覆蓋值就代表在意跑在哪個 model 上——typo 時安靜換成 opus 比直接失敗更糟。pai canonical 引擎內另有第二層兜底（absent/非法 → opus），只為 legacy caller 沒傳 `agentModel` 的路徑存在；互動路徑一律在這裡先擋（workflow 層對「顯式非法值」同樣 throw——兩層都 fail-loud；只有「沒傳」才回退 opus）。Codex lens 的 gpt-5.x 端不受此參數影響（跨模型驗證本來就刻意用不同 model family），但**驅動** codex-call 的 Bash-agent 本身照樣以 `$AGENT_MODEL` 派發。
 >
 > **方向性注意**：預設 opus 的降負載效益只在 session tier **高於** opus 時成立（#205 事故 session 為 Fable 級；live 證實 run wf_6c1d8ee6-5f3——fable session + `agentModel:'opus'` → 六個 agent transcript 全記錄 `claude-opus-4-8`，是真降級）。session 本身跑 sonnet/haiku 時，預設 opus 反而是**升級**——要壓低成本請顯式 `IDD_AGENT_MODEL=sonnet` 或 `haiku`。
+>
+> **只管 reviewer**：修 finding 的 agent 代替主 agent 做事，不用 `$AGENT_MODEL`，用主 session 當下的 model 家族（[`references/parallel-orchestration.md`](../../references/parallel-orchestration.md#dispatch-model) 第二份清單，#515）。
 
 **Backend 解析鏈（兩層：Tier 1 canonical → Tier 2 manual fan-out；#207 原為三層，#219 刪除 vendored fallback；原 D4）**：
 

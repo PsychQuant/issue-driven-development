@@ -137,6 +137,8 @@ echo "→ idd-plan: Meeting Plan of #$NUMBER: $PLAN_ID"
 
 依 Strategy 起草詳細的 Implementation Plan。**比 idd-implement Step 2 的 plan 更詳盡**，因為這份 plan 是要過 user 在 plan mode UI 審查的，是 deliberation tier 的核心 artifact。
 
+計畫的草稿交給另一支 agent 寫時，派的時候寫明 `model`，用主 session 當下的 model 家族；先讀程式碼的 Explore agent 照 `IDD_AGENT_MODEL`：[`references/parallel-orchestration.md`](../../references/parallel-orchestration.md#dispatch-model) 的兩份清單（#515）。
+
 **方向在哪裡定案（#443，非 meeting）**：superpowers 要求進 plan mode 之前先 brainstorm，已經做過就不必。IDD 的 Diagnosis 就是做這件事的地方，所以 Implementation Plan 要有剛好一行 `Brainstorm:` 記下來，貼留言時就寫好，在 `EnterPlanMode` 之前。這一步在下面的查詢與〈開著的 change 先問〉之前做：方向未定時這次 run 就結束，不能先問人、先丟掉或先貼出 change。先判斷是哪一種（封閉列舉，不得依性質相似類推第四種）：
 
 | 最新受信任的 Diagnosis | 做什麼 |

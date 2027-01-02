@@ -39,7 +39,8 @@ harness-devtools 的 `plugin-update` Phase 0.5 讀 **env var**——idd-all 呼�
 
 兩個訊號都沒有時一律判成有人在場。這個判定的前提是**啟動 skill 的那一方能看到選項框並回答**。由別的 agent 或 subagent 代跑的 `/idd-diagnose`、`/idd-clarify`、`/idd-issue`，如果沒有設訊號，也會被判成有人在場而發問，卻沒有人回答。
 
-- 代跑的一方負責設訊號：同一條命令列前綴 `IDD_ALL_UNATTENDED=1`，或 `mark_unattended`；只能傳文字時，帶 `UNATTENDED MODE` directive。
+- 有人在場的 run 不給 agent 任何訊號：會發問的 skill 由主 agent 自己跑（[`parallel-orchestration.md`](parallel-orchestration.md#dispatch-model)，#515）。
+- run 本身無人值守時，代跑的一方負責設訊號：prompt 或 args 帶 `UNATTENDED MODE` directive，啟動真的 subprocess 時改在同一條命令列前綴 `IDD_ALL_UNATTENDED=1`。有些 bash 區塊只讀標記，讀不到 directive，所以在自己的資料夾（例如另一個 clone）工作的 agent 先在那裡 `mark_unattended`，做完先交回那裡的 `Not sent:` 各行，再 `clear_unattended`。與 run 共用的資料夾只由 run 設標記，再設一次會清空 `Not sent:` 的清單。
 - 沒有設訊號時，`/idd-clarify` Step 6.5 與 `/idd-diagnose` Step 0.5 發問之後沒有得到回答，或 `AskUserQuestion` 用不了，那幾列當作選了「稍後」：維持未回答，`/idd-diagnose` 拒絕。不設等待時限，也不代答。
 - 所以判錯的代價是停下來，不會是帶著沒回答的問題往下走。
 

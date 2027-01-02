@@ -536,6 +536,8 @@ Routing **先看 `$VEXIT`**（gate 判定），`0` 才依 `$TIER` 決定行為�
 
 > **有 change 時（#480）**：pre-flight 照常跑（superpowers 的 TDD 紀律不變），然後照契約第 4 步：change 被 park 時先 `spectra unpark`，再照契約第 4 步跑 `spec-change.py scrub-authors`（park 會把 change 移出工作樹，#611），然後 `Skill(skill="spectra-apply", args="<change 名稱>")`（無人值守時 args 附上契約第 3 步那一段；跑法與 propose 相同，照契約第 1 步的「呼叫 Spectra 的 skill」選，#560）逐項做 `tasks.md`：每個 Example 的測試先寫、先看到它失敗，測試檔帶 `spectra-scenario: <capability> / <Scenario 標題> / <Example title>` 標記（契約第 3 步，#795）。下面的逐項流程用在沒有 change 的 issue（宣告 `no behaviour change`、`third-party clone`）。
 
+實作、寫測試或 `spectra-apply` 的 `[P]` task 交給另一支 agent 時，派的時候寫明 `model`，用主 session 當下的 model 家族，不用 `IDD_AGENT_MODEL`：[`references/parallel-orchestration.md`](../../references/parallel-orchestration.md#dispatch-model) 第二份清單（#515）。
+
 每個變更項依序執行：
 
 0. **TaskUpdate → `in_progress`**（開始做這一項之前）
