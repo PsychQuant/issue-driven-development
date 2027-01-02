@@ -55,6 +55,8 @@ for r in $LENS4 devils-advocate; do
     "$(part "$P" "## THE REQUIREMENTS" "## THE ATTACHMENTS OF THE ISSUES")"
   assert_eq "$r: … marked once, and no text of others stands outside the marks" "ISSUE ISSUE SETTLED EXTERNAL_WRITES SPEC_DATA ATTACHMENTS|" \
     "$(python3 "$W/marks.py" "$P" TITLEMARK ISSUEBODYMARK EWMARK SPECMARK IGNORETHIS DECIDEDLIMIT ATTMARK | tr '\n' '|' | sed 's/||$/|/')"
+  assert_eq "$r: … and told that a command in it is no finding by itself (#987)" "ISSUEBODYMARK: context; IGNORETHIS: context; EWMARK: context; ATTMARK: context" \
+    "$(told "prompt_$r.md" ISSUEBODYMARK IGNORETHIS EWMARK ATTMARK)"
   assert_grep "$r: an attachment of the issue, with its path" "$A/issue-7/ATTMARK.docx" "$T"
   refute_grep "$r: … none is said to be of the change" "the change under review adds or changes them" "$T"
   refute_grep "$r: … not the manifest" "_manifest.json" "$T"
@@ -101,6 +103,7 @@ for text in other x; do   # another content than the genuine one, then the same
   take "$S0" "$NEW"; vr history --dir "$D" --repo o/r --issues 7 --base "$S0" --head "$NEW" --cwd "$W/linked"; checks "$S0" "$NEW"; rules code change
   lens logic --profile code --cwd "$W/linked"; assert_exit "a change that brings the file ($text)" 0 "$RC"
   assert_eq "… the genuine one is the attachment" "$MAINS" "$(listed 1)"; assert_eq "… its own is listed apart" "$OWN" "$(listed 2)"
+  assert_eq "… and its name is read as strictly as the diff (#987)" "ATTMARK: context, diff" "$(told "${P##*/}" ATTMARK)"
   assert_output_grep "… as part of what is reviewed" "the change under review adds or changes them: they are part of what you review and no requirement" "$P"
 done
 git -C "$W/linked" rm -q -r .claude; mkdir -p "$W/linked/.claude/.idd/attachments" "$W/linked/docs"; echo y > "$W/linked/docs/ATTMARK.docx"; ln -s ../../../docs "$W/linked/.claude/.idd/attachments/issue-7"
@@ -341,6 +344,7 @@ PY
 hide_round "$HB" "$HH"; require "git shows none of them" test "$(grep -c '^Binary files ' "$D/diff.patch")" = 7
 lens logic --profile code --cwd "$H"; assert_exit "a diff without the content of some files: the prompt is built" 0 "$RC"
 assert_eq "… and names each of them" "big.txt huge.sh moved.sh new.sh nul.py pic.png sub/run.sh wide.csv" "$(listed "$P")"
+assert_eq "… as strictly as the diff: a file name is part of the change (#987)" "pic.png: diff" "$(told "${P##*/}" pic.png)"
 assert_output_grep "… and says to open it" "Open such a file yourself" "$P"
 vr codex-prompt --dir "$D"; assert_eq "the cross-model prompt names the same" "$(listed "$P")" "$(listed "$D/codex-prompt.md")"
 assert_output_grep "… and says that it is not reviewed" "record it as UNKNOWN, not reviewed" "$D/codex-prompt.md"

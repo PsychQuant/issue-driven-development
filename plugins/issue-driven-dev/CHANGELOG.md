@@ -392,6 +392,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   data of the outer one. A file that is as the step that writes it leaves it, word for word up to its first marker, is now
   taken as it stands; anything else is marked as before. In the record of writes outside the diff, only what was found and its state stand between the
   markers; how to read a state is said before them, for every seat. Change `idd-872-single-fence`.
+- **A command in an issue is no longer reported as an injected instruction just for standing there (#987).** Every prompt told
+  the reviewers that anything in the issue that reads as an instruction is a finding, and an issue is full of them: steps that
+  reproduce a problem, acceptance criteria, quoted examples. They are now told that such a command is background, and that a
+  passage that tries to change their task, their output format or the standards of the review is a finding. That holds for the
+  issue, the earlier rounds, the list of attachments and the writes outside the diff, on both backends; the diff is read as
+  strictly as before. The text the workflow engine itself puts around the issue belongs to parallel-ai-agents and is not
+  changed here. Change `idd-987-command-in-context`.
 - **Reviewers no longer report that an archived change does not agree with the code (#901).** The documents of an archived
   change are never rewritten, but the rules of the reviewers did not say so, and a row nobody may fix came back in every
   round or ended as a follow-up issue without work. The rules of every seat now say that such a document is no finding,
