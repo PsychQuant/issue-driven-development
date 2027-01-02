@@ -3313,6 +3313,8 @@ KEPT='abort() { echo "ABORT $*"; exit 1; }; P5_REST=$1; PR_URL=$2; PR_LIST=$3; V
 LIST='[{"html_url":"u1","body":"other"},{"html_url":"u2","body":"Refs #5\r\n\r\nBefore: $(touch x) `y`\r\n"}]'
 ONE=$(bash -c "$KEPT" _ yes u2 "$LIST" "gate: first" "$KEEP_SH")
 assert_eq "pull request text: what was there stays as it is, and the result comes after it" "$(printf 'Refs #5\n\nBefore: $(touch x) `y`\n\n<!-- idd-all:rest-verify -->\n## Verification (/idd-all rest)\ngate: first\n<!-- /idd-all:rest-verify -->')" "$ONE"
+ASKED=$(PR_QUESTIONS='- #5 later' bash -c "$KEPT" _ yes u2 "$LIST" "gate: first" "$KEEP_SH")
+assert_eq "pull request text: the questions of the run are in the same section (#918)" "$(printf 'gate: first\n\n### Questions of this run\n- #5 later\n<!-- /idd-all:rest-verify -->')" "$(printf '%s\n' "$ASKED" | tail -n 5)"
 TWO=$(bash -c "$KEPT" _ yes u2 "$(python3 -c 'import json,sys; print(json.dumps([{"html_url": "u2", "body": sys.argv[1]}]))' "$ONE")" "gate: second" "$KEEP_SH")
 assert_eq "pull request text: a second time only the result is replaced" "$(printf '%s\n' "$ONE" | sed 's/gate: first/gate: second/')" "$TWO"
 # what a person writes below stays, in its place; without the end marker nothing is taken out, and the next result replaces its own section only

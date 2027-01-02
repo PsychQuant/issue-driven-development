@@ -2390,7 +2390,7 @@ EOF
       { line[NR] = $(0) }
       $(0) == "<!-- idd-all:rest-verify -->" { begun = NR }
       $(0) == "<!-- /idd-all:rest-verify -->" && begun { from = begun; to = NR; begun = 0 }
-      function section() { print "<!-- idd-all:rest-verify -->\n## Verification (/idd-all rest)\n" ENVIRON["REST_VERIFY_LINE"] "\n\n### Questions of this run\n" ENVIRON["REST_QUESTIONS"] "\n<!-- /idd-all:rest-verify -->" }
+      function section() { print "<!-- idd-all:rest-verify -->\n## Verification (/idd-all rest)\n" ENVIRON["REST_VERIFY_LINE"] (ENVIRON["REST_QUESTIONS"] == "" ? "" : "\n\n### Questions of this run\n" ENVIRON["REST_QUESTIONS"]) "\n<!-- /idd-all:rest-verify -->" }
       END {
         for (i = 1; i <= NR; i++) { if (i == from) section(); if (!from || i < from || i > to) print line[i] }
         if (!from) { print ""; section() }
