@@ -214,7 +214,7 @@ printf '%s\n' "$*" >> "$RUN/egress.log"; while [ $# -gt 0 ]; do [ "$1" = --body 
 exit "${EGRESS_RC:-0}"
 STUB
 # #363: Step 4.6 asks whether the user may write to the repository (scripts/target-place.py access); here they may
-ln -s "$PLUGIN_ROOT/scripts/target-place.py" "$RUN/plugin/scripts/target-place.py"; ln -s "$PLUGIN_ROOT/scripts/lib" "$RUN/plugin/scripts/lib"
+ln -s "$PLUGIN_ROOT/scripts/target-place.py" "$RUN/plugin/scripts/target-place.py"; ln -s "$PLUGIN_ROOT/scripts/lib" "$RUN/plugin/scripts/lib"; ln -s "$PLUGIN_ROOT/scripts/idd-edit-helper.py" "$RUN/plugin/scripts/idd-edit-helper.py"
 printf '#!/usr/bin/env bash\n[ "$1 $2" = "api repos/o/r" ] && { echo "{\\"permissions\\":{\\"push\\":true}}"; exit 0; }\n[ "${GH_RC:-0}" = 0 ] || { echo "{\"message\":\"Server Error\"}"; echo "HTTP 502 (stub)" >&2; exit 1; }\ncat "$RUN/body"\n' > "$RUN/gh.stub"
 install -m 755 "$RUN/gh.stub" "$RUN/bin/gh" || exit 1
 export RUN
@@ -228,6 +228,11 @@ printf 'the diagnosis\n' > "$RUN/body"
 block "$RUN/diag.sh"
 assert_eq "idd-diagnose audit: written, exit 0" 0 "$BRC"
 assert_output_grep "idd-diagnose audit: the comment keeps its text" "the diagnosis" "$RUN/sent"
+refute_output_grep "idd-diagnose audit: a comment without a mention attests none" "--mention-attested" "$RUN/egress.log"
+printf 'the diagnosis, see @alice and @bob-2\n' > "$RUN/body"; block "$RUN/diag.sh" V1_REASONING='as @carol says'
+assert_output_grep "idd-diagnose audit: the logins of the posted Diagnosis are attested, one the audit adds is not (#350)" "--mention-attested=alice,bob-2" "$RUN/egress.log"
+assert_eq "idd-diagnose audit: ... and no other" "" "$(grep -o -- '--mention-attested=.*carol' "$RUN/egress.log")"
+printf 'the diagnosis\n' > "$RUN/body"
 block "$RUN/diag.sh" EGRESS_RC=10
 assert_eq "idd-diagnose audit: the wrapper's refusal is the block's exit status" 10 "$BRC"
 assert_output_grep "idd-diagnose audit: ...and stderr says so" "10" "$RUN/err"

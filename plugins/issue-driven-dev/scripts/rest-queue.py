@@ -124,6 +124,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(HERE, "lib"))
+import branchname  # noqa: E402  which branch names are an issue's own, as the push asks it (#935)
 import intent  # noqa: E402  open clarity rows, the close stage's reading
 import openpr  # noqa: E402  which open pull request a rest run goes on with (#940), shared with the close stage
 import issuerefs  # noqa: E402  the one definition of "this text references issue N" (#368)
@@ -132,6 +133,7 @@ import mainworktree  # noqa: E402  where that file is when --cwd is a linked wor
 import rendered  # noqa: E402  GitHub's rendering of a body
 import reststate  # noqa: E402  what a run state is: read here and by the close stage
 import tracker  # noqa: E402  what makes an issue a tracker (#357): a label, or Phase: tracking in the body
+import workdirs  # noqa: E402  where a clone of an issue is when its place was given (#880)
 from reststate import STATE_NAME, STATE_TTL, STATE_VERSION  # noqa: E402
 import cloudsession  # noqa: E402  scripts/lib/cloudsession.py (#416)
 from ghread import (TEST, Stop, Unread, can_write, gh_json, gh_paginated, html_root, iso, issue_comments, issue_view,  # noqa: E402
@@ -1220,7 +1222,7 @@ def sorted_out(st, prs, lst, me):
                         if declared else "it declares no issue (a line that starts with Refs and names one)"),
             (issuerefs.numbers(p["body"], issuerefs.COMMIT_REFS)[0] != declared,
              "its merge would close its issue by itself (a line that starts with Closes, Fixes or Resolves)"),
-            (not re.fullmatch(rf"idd/{n}(?:-[A-Za-z0-9._-]+)?", p["headRefName"]),   # as close-stage.py push takes it
+            (n is not None and not branchname.is_own(n, p["headRefName"]),   # as close-stage.py push takes it
              f"its branch {head} is not one of #{n} (idd/{n} or idd/{n}-…)"),
             (cls is None, f"#{n}, which it declares, is not an open issue"),
             # verified is no obstacle here: an issue stands there because its pull request was not merged
@@ -1263,6 +1265,14 @@ def worked_on_here(cwd, top, where, n, p):
                           for folder in dict.fromkeys((top, main_of(top)[0])))):
         if os.path.lexists(place):
             return f"{what} is there: {place} — rest mode removes no directory"
+    try:
+        given = workdirs.given_places(cwd).get(n)   # one that `idd-clone.py create --dir` made (#880)
+    except workdirs.PlacesUnreadable as why:
+        return f"the record of the clones other sessions made could not be read, so it is not known whether another session works on #{n}: {one_line(why, 200)}"
+    if given:
+        return (f"a clone another session made for it is there: {one_line(given, 200)}" if os.path.lexists(given) else
+                f"a clone another session made for it was put at {one_line(given, 200)} and is not there now: it may have been moved, "
+                "with commits that are nowhere else (idd-clone.py create says how to take it back or forget it)")
     began = reststate.age(os.path.join(state_dir(cwd), f"idd-all-run-{n}.json"), now())
     if began is not None and began < STATE_TTL and not os.path.lexists(os.path.join(state_dir(cwd), f"idd-all-result-{n}.json")):
         return f"an /idd-all run of #{n} wrote its record in this working tree less than 24 hours ago and no result: it may be going on"
@@ -1368,7 +1378,7 @@ def other_work(where, repo, n, p):
         raise Unread(f"could not read whether there is other work on #{n}: {one_line('; '.join(failed) or reason or 'no answer', 200)}")
     if verdict == "blocked" or verdict == "resume":
         others = [e["ref"] for e in answer["issues"][str(n)]["evidence"]
-                  if e["kind"] in ("E1", "E3", "E4") and not e.get("excused") and e.get("pr") != p["number"] and e.get("branch") != p["headRefName"]]
+                  if (e["kind"] in ("E1", "E3", "E4") or e["kind"] == "E7" and e["trusted"]) and not e.get("excused") and e.get("pr") != p["number"] and e.get("branch") != p["headRefName"]]
         if verdict == "blocked" or others:
             return f"there is other work on #{n}: {one_line(', '.join(others) or reason, 200)}"
     if limits:

@@ -225,7 +225,16 @@ done
 touch "$FX/fail_author"; : > "$FX/calls.log"
 assert_eq "E7: the author cannot be read → listed, and unknown, not clear" "unknown ['E7']" "$(e7 OWNER "$(status '**PR**: #327')")"
 assert_grep "E7: … the reason says so" "the author of issue #387 could not be read; what its body names (PR #327) was not counted" "$(said "d['issues']['387']['reason']")"
-rm -f "$FX/fail_author"
+assert_eq "E7: … and errors names the failed read once, which is no limit" "['the author of issue #387 could not be read; what its body names (PR #327) was not counted'] []" "$(said "'%s %s' % (d['errors'], d['limits'])")"
+# spectra-scenario: idd-existing-work-lookup / a read about one issue failed / the author of an issue that has work of its own
+# with a branch of its own the verdict is resume: the failed read stands in errors all the same
+assert_eq "E7: the author cannot be read, and the issue has a branch of its own → resume" "resume ['E4', 'E7']" "$(git -C "$W/work" push -q origin main:refs/heads/idd/387-own 2> /dev/null; : > "$FX/calls.log"; e7 OWNER "$(status '**PR**: #327')")"
+assert_grep "E7: … errors says that something was not read" "the author of issue #387 could not be read" "$(said "d['errors']")"
+git -C "$W/work" push -q origin :idd/387-own 2> /dev/null
+# errors is of the whole call: what could not be read about one issue decides nothing about the next one
+issue 388 OPEN $ISSUE_T; : > "$FX/calls.log"; run 387 388 > "$W/e7.json"
+assert_eq "E7: … another issue of the same call is judged by itself" "unknown clear" "$(verdict "$(cat "$W/e7.json")" 387) $(verdict "$(cat "$W/e7.json")" 388)"
+rm -f "$FX/fail_author" "$FX/issue_388.json"
 for l in '**PR**: #330' '**PR**: #999' '**PR**: other/repo#327' '**PR**: https://github.com/other/repo/pull/327' '**PR**: #3270' \
          '**PRs**: #327' 'the PR is #327' '- `1a2b3c4` fix: x (#327)'; do
   assert_eq "E7: $l → nothing" "clear []" "$(e7 OWNER "$(status "$l")")"

@@ -300,6 +300,9 @@ for s in idd-diagnose idd-implement; do
   blk "$sh" "$f" "s|'<N>'|'2'|g" "s|'<OWNER/REPO>'|'o/r'|g"
   assert_true "$s: filled in, a tracker → stops (exit $RC)" "[ $RC -ne 0 ]"
   assert_grep "$s: … and names the issue" "#2" "$OUT"
+  case "$s" in idd-diagnose*)   # spectra-scenario: idd-diagnose-clarity-gate / Another step stops the diagnosis / the last line of the other stops
+    assert_grep "$s: … the last line is the one /idd-all ends its run on (#422)" "Diagnose stopped: tracker — #2 " "$(printf '%s\n' "$OUT" | tail -n 1)" ;;
+  esac
 done
 done
 

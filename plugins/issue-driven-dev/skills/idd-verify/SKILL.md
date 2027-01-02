@@ -218,7 +218,7 @@ CP_DEFAULTS="$(printf '%s' "$CP" | jq -r '.dir')/references/defaults.json"
 若 [ "$(printf '%s' "$CP" | jq -r '.status')" != ok ] 或 [ ! -f "$CP_DEFAULTS" ]:
     abort（fail-fast，無 soft fallback —— 靜默跑錯 model 比失敗糟，#205 判準）:
     "✗ codex-pro governance unavailable（$CP 的 reason；它是 ok 時就是 defaults.json 缺檔）"
-    "  Install (one step): claude plugin install codex-pro@codex-pro"
+    "  Install (one step): claude plugin marketplace add PsychQuant/codex-pro && claude plugin install codex-pro@codex-pro"
 # 解析（per contract §2：defaults.json 起底 → ~/.codex-pro/profile.yaml → ./.codex-pro/profile.yaml，per-field 高層蓋低層）：
 CODEX_MODEL / CODEX_EFFORT / CODEX_MAX_TIME ← python3 讀 $CP_DEFAULTS 起底，再逐層疊 profile.yaml 同名欄位（扁平 YAML regex parse，同 codex-pro 慣例、不依賴 PyYAML）
 # （Tier 2 manual fan-out 消費 $PAI_CODEX_CALL 與治理三值；pai 連 cache 都缺席時 codex leg 無 executable →
@@ -398,8 +398,13 @@ EW_OK=1
 #
 # A narrowing that produces no evidence of having narrowed is the same failure
 # this whole collector exists to prevent, one level up.
-: "${REFD_ISSUES:?REFD_ISSUES must be resolved by Step 0.5 (every input mode) and Step 0.7 (PR override) BEFORE the external-writes collector runs — a defaulted list scans the wrong set and says nothing about it}"
-if [ -z "${REFD_ISSUES// /}" ]; then
+#
+# One empty list IS resolved: a review without an issue (#887). Its round was made for none, it has no pull request, and
+# REFD_ISSUES reached this shell, empty. The loop runs zero times and the block says 「(none recorded.)」.
+EW_NEED="${PR:-}${REFD_ISSUES-unset}"
+case "${VERIFY_DIR##*/}" in idd-verify-none-*) ;; *) EW_NEED=yes ;; esac
+[ -z "$EW_NEED" ] || : "${REFD_ISSUES:?REFD_ISSUES must be resolved by Step 0.5 (every input mode) and Step 0.7 (PR override) BEFORE the external-writes collector runs — a defaulted list scans the wrong set and says nothing about it}"
+if [ -n "$EW_NEED" ] && [ -z "${REFD_ISSUES// /}" ]; then
   echo "✗ EW_LIST_EMPTY: the resolved issue list is empty — refusing to report an empty blast radius for a set that was never established" >&2
   exit 1
 fi
@@ -655,6 +660,8 @@ ${SPEC_BLOCK}"
 # settled.md 是資料（之前各輪的 finding 怎麼處理、Decision）；rules_<席位>.md 是 IDD 自己寫的規則，走 prompt、不放進資料檔。
 # 規則裡也有 reviewer 不能跑的指令（#893）：固定的一條，加上使用者自己那份設定檔的 verify_forbidden；那一欄讀不懂、或寫在被 git 追蹤的檔裡時 rules 停下，不派 reviewer
 # 沒有 git 範圍的 profile 不跑 history；它以 3 結束（讀不到）時照常往下，報告會寫明沒有查。$PR 只有 PR mode 有
+# show-text（#887）：git 只印「Binary files … differ」而內容是文字的檔，把內容補進 diff.patch；補不了的由兩種 prompt 點名
+[ -z "${BASE_SHA:-}" ] || python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" show-text --dir "$VERIFY_DIR" --cwd "${CWD:-$PWD}" --base "$BASE_SHA" --head "$FROZEN_SHA"
 [ -z "${BASE_SHA:-}" ] || python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" history --dir "$VERIFY_DIR" --repo "$GITHUB_REPO" --issues "$REFD_ISSUES ${PR:-}" --base "$BASE_SHA" --head "$FROZEN_SHA" --cwd "${CWD:-$PWD}"
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" rules --dir "$VERIFY_DIR" --profile "${VERIFY_PROFILE:-code}" ${SPEC_FORM:+--spec-form} ${SPEC_FORM:+"$SPEC_FORM"} --cwd "${CWD:-$PWD}" || exit 1
 [ ! -s "$VERIFY_DIR/settled.md" ] || CONTEXT_BLOCK="${CONTEXT_BLOCK}
@@ -739,7 +746,7 @@ PAI_ENGINE="${PAI_DIR}/workflows/ensemble-workflow.js"
 否則:
     印 fail-fast 安裝指引（#219 — vendored fork 已刪除，per deep-integration-over-hardcode「不留平行複本」；成熟條件見 #207 Residue 對照）:
       "⚠ canonical pai-ensemble unavailable（$PAI_WHY（缺席、過舊、宣告的目錄讀不到版本） / workflows/ensemble-workflow.js 缺檔 / workflow primitive 不可用 / 引擎複製不了或 Workflow 拒絕那個 scriptPath（#472）——印出是哪一項，不籠統）"
-      "  Install (one step): claude plugin install parallel-ai-agents@psychquant-claude-plugins"
+      "  Install (one step): claude plugin marketplace add PsychQuant/parallel-ai-agents && claude plugin install parallel-ai-agents@parallel-ai-agents"
       "  Falling back to manual fan-out（品質等價：同 4 lens + DA + Codex，較慢）"
     findings = Step 2 manual fan-out
     BACKEND_DESC="manual fan-out (4 lens Agents + sequenced DA, model: ${AGENT_MODEL}) + Codex (gpt-5.x, run_in_background)"
@@ -787,7 +794,7 @@ TaskCreate(name="spawn_sequenced_da", description="#130: 4 份 lens 報告都存
 TaskCreate(name="wait_for_claude_agents", description="#504: 每個 reviewer 完成的通知到了，就把它回傳的文字原樣存檔：verify-round.py save --dir $VERIFY_DIR --role <role>。交出報告的判準是「有回傳的文字」，不是 reviewer 寫了檔。之後用下方鐵律的 findings-presence 迴圈核對（每個路徑各自 [ -s ]，不用 findings_*.md glob，#328；DA 在 sequenced spawn 後另計）;缺者進 Step 2.5 Recovery Protocol")
 TaskCreate(name="recovery_protocol", description="Step 2.5 (#52, #504): 沒有回傳報告的 reviewer → 重派一次，指向同一個 prompt_<role>.md;第二次仍沒有 → coordinator self-review for that role + 在 master report 標 process gap")
 TaskCreate(name="wait_for_codex", description="等 Codex 背景任務完成,讀 $VERIFY_DIR/codex.md")
-TaskCreate(name="freshness_gate", description="Step 2.9 (#228): merge/aggregate 前比對 FROZEN_SHA vs 當前 HEAD（PR mode: PR head oid）— 不一致 → 拒絕 aggregate,要求 re-freeze + 補審 delta round;一致才放行 merge")
+TaskCreate(name="freshness_gate", description="Step 2.9 (#228): merge/aggregate 前比對 FROZEN_SHA 與受審來源現在的 head（PR 比它在 GitHub 的 head，--branch 比那條 branch 的 head，其餘比 HEAD）— 不一致 → 拒絕 aggregate,要求 re-freeze + 補審 delta round;一致才放行 merge")
 TaskCreate(name="merge_findings", description="合併 6 個來源 findings 去重,severity 取最高")
 TaskCreate(name="propose_corrections", description="Step 3.5 (#351): findings 證明 issue body / 既有 comment 已發表的敘述有錯 → master report 加 ### Proposed Corrections（目標、段落、錯在哪、/idd-edit ... --correct 指令）；attended 報告貼出後逐項 AskUserQuestion，unattended 只列不做；絕不自己 PATCH 目標或寫歸檔")
 TaskCreate(name="check_report", description="Step 4 (#489, #537, #632, #643): verify-round.py sources → 寫 rows.json → verify-round.py check；結束碼 0（或 3）才貼")
@@ -896,7 +903,7 @@ while IFS= read -r r; do case "$(git remote get-url "$r" 2>/dev/null)" in *[:/]"
 PR_BASE=$(gh pr view "$PR" --repo "$GITHUB_REPO" --json baseRefName -q .baseRefName) && [ -n "$PR_BASE" ] && git fetch -q "$PR_REMOTE" "refs/heads/$PR_BASE" \
   && PR_BASE_TIP=$(git rev-parse FETCH_HEAD) || { echo "The base branch of PR #$PR was not fetched (the reason is above) — abort"; exit 1; }
 git fetch -q "$PR_REMOTE" "pull/$PR/head" && git checkout -q --no-overwrite-ignore --detach FETCH_HEAD || { echo "The head of PR #$PR was not checked out (git's reason is above) — abort"; exit 1; }
-BASE_SHA=$(git merge-base "$PR_BASE_TIP" HEAD); FROZEN_SHA=$(git rev-parse HEAD); echo "BASE_SHA=$BASE_SHA FROZEN_SHA=$FROZEN_SHA"
+BASE_SHA=$(git merge-base "$PR_BASE_TIP" HEAD); FROZEN_SHA=$(git rev-parse HEAD); echo "BASE_SHA=$BASE_SHA FROZEN_SHA=$FROZEN_SHA ORIGINAL_BRANCH=$ORIGINAL_BRANCH"
 ```
 
 ### Step 0.7: PR ↔ issue 對應強制（PR mode only，v2.37.0+）
@@ -1066,11 +1073,11 @@ gh pr diff $PR --repo $GITHUB_REPO > "$VERIFY_DIR/diff.patch"
 
 ```bash
 # >>> frozen-diff
-git -C "${CWD:-$PWD}" diff --no-ext-diff --no-color --submodule=short --ignore-submodules=none "$BASE_SHA" "$FROZEN_SHA" > "$VERIFY_DIR/diff.patch"
+git -C "${CWD:-$PWD}" diff --no-ext-diff --no-textconv --no-color --submodule=short --ignore-submodules=none "$BASE_SHA" "$FROZEN_SHA" > "$VERIFY_DIR/diff.patch"
 # <<< frozen-diff
 ```
 
-uncommitted 是工作樹對 `HEAD` 的全部改動（已經 `git add` 的也算）：`git -C "${CWD:-$PWD}" diff --no-ext-diff --no-color --submodule=short HEAD > "$VERIFY_DIR/diff.patch"`。
+uncommitted 是工作樹對 `HEAD` 的全部改動（已經 `git add` 的也算）：`git -C "${CWD:-$PWD}" diff --no-ext-diff --no-textconv --no-color --submodule=short HEAD > "$VERIFY_DIR/diff.patch"`。
 
 ```bash
 # 取 issue（每個 ref'd issue 都要抓；$(…) 是為了 zsh：它不切開沒加引號的變數）
@@ -1247,19 +1254,25 @@ Merge / aggregate **之前**，驗證 ensemble 審的 snapshot 仍是出貨的 s
 
 ```bash
 # >>> freshness-gate
-# FROZEN_SHA 在 get_diff_and_issue 凍結 diff 時記錄；這裡從同一個來源再讀一次（Step 1 的表）
+# 換成這次的值，保留單引號：--commits、--since、uncommitted 都寫 local；FROZEN_SHA 是凍結 diff 時記的。從同一個來源再讀一次（Step 1 的表）
+INPUT_SOURCE='<pr|branch|local>'; FROZEN_SHA='<FROZEN_SHA>'
+PR='<PR>'; GITHUB_REPO='<OWNER/REPO>'; BRANCH='<BRANCH>'   # pr 要前兩個，branch 要最後一個；用不到的留著不換
+stop() { echo "✗ Diff-freshness gate: ${1} — nothing was compared, do not aggregate" >&2; exit 1; }
+case "$FROZEN_SHA" in ''|*[!0-9a-f]*) stop "FROZEN_SHA is not a commit: '$FROZEN_SHA'" ;; esac
 case "$INPUT_SOURCE" in
   pr) CURRENT_SHA=$(gh pr view "$PR" --repo "$GITHUB_REPO" --json headRefOid -q .headRefOid) ;;
   branch) CURRENT_SHA=$(git rev-parse --verify "$BRANCH^{commit}") ;;   # 不是 HEAD：checkout 的可能是別的 branch（#887）
-  *) CURRENT_SHA=$(git rev-parse HEAD) ;;
+  local) CURRENT_SHA=$(git rev-parse HEAD) ;;
+  *) stop "INPUT_SOURCE is '$INPUT_SOURCE', not pr, branch or local" ;;
 esac
+case "$CURRENT_SHA" in ''|*[!0-9a-f]*) stop "the head of the $INPUT_SOURCE under review could not be read" ;; esac
 
 if [ "$CURRENT_SHA" != "$FROZEN_SHA" ]; then
-  echo "✗ Diff-freshness gate: HEAD 已從 ${FROZEN_SHA:0:7} 移到 ${CURRENT_SHA:0:7} — ensemble verdicts 描述的是舊 snapshot。"
+  echo "✗ Diff-freshness gate: 受審的 head 已從 ${FROZEN_SHA:0:7} 移到 ${CURRENT_SHA:0:7} — ensemble verdicts 描述的是舊 snapshot。"
   echo "  拒絕 aggregate。補救：re-freeze + 對 delta 補審一輪（R2 round）：照順序重做 get_diff_and_issue（diff、BASE_SHA、FROZEN_SHA）、"
   echo "  規格對照（spec-block.md）、verify-round.py history、rules、五席的 lens-prompt（codex-prompt 也重做），再重派，"
   echo "  或 revert mid-review commits 後重比對。不得把 stale verdicts 轉貼到未審的 HEAD。"
-  # abort aggregate — findings 保留為 R1 素材,不作最終 verdict
+  exit 1   # abort aggregate — findings 保留為 R1 素材,不作最終 verdict
 fi
 # <<< freshness-gate
 ```
@@ -1396,7 +1409,8 @@ wait
 Step 4 完成後 restore：
 
 ```bash
-git checkout -q --no-overwrite-ignore "$ORIGINAL_BRANCH"   # Step 0.5 記住的
+ORIGINAL_BRANCH='<ORIGINAL_BRANCH>'   # Step 0.5 印出的；保留單引號
+git checkout -q --no-overwrite-ignore "$ORIGINAL_BRANCH"
 ```
 
 格式（本地 / branch mode）：

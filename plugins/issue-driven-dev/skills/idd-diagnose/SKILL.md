@@ -62,8 +62,8 @@ Aggregate report 在最後輸出（每個 issue 的 complexity 判定 + comment 
 **在動任何事之前**先用 `TaskCreate` 為這個 stage 建 todo list:
 
 ```
-TaskCreate(name="read_issue", description="先跑 Step 1 的 diagnosed-body 區塊（#350），再 gh issue view #NNN 讀 title/body/labels/comments；跑 Step 1 的 Type 訊號區塊（#385）與本文 meeting 的採信判斷，照印出的 RESOLVED 決定 `### Type`；本文宣告 meeting 而查不到作者身分時停下（#397）")
 TaskCreate(name="clarity_gate_check", description="Step 0.5 (v2.71.0+, #135): read the issue body for ### Clarity Surface unresolved rows; with a person present ask them first (AskUserQuestion, references/clarity-questions.md, #422), refuse if any is left per IC clarity axis hard-refuse rule (类比 PR Gate Check / idd-all-chain #119); backward compat: silent proceed if block absent (legacy pre-v2.71.0 issue)")
+TaskCreate(name="read_issue", description="先跑 Step 1 的 diagnosed-body 區塊（#350），再 gh issue view #NNN 讀 title/body/labels/comments；跑 Step 1 的 Type 訊號區塊（#385）與本文 meeting 的採信判斷，照印出的 RESOLVED 決定 `### Type`；本文宣告 meeting 而查不到作者身分時停下（#397）")
 TaskCreate(name="existing_work", description="Step 1.6 (#366): 呼叫 scripts/check-existing-work.sh，把證據寫進 Diagnosis 的 `### Existing work`（含 unknown 與 (none)）;只報告，任何 verdict 都不停止")
 TaskCreate(name="download_attachments", description="偵測 issue body/comments 的 attachment URL 全部下載到 .claude/.idd/attachments/issue-NNN/,寫 _manifest.json,parse(MCP-first: che-word-mcp / che-pdf-mcp / Read for images)。依 rules/process-attachments.md。忽略附件 = 忽略來源,違反鐵律。")
 TaskCreate(name="diagnose_by_type", description="依 issue type 做診斷: bug→RCA / feature→需求分析 / refactor→現狀分析 / docs→敘述性審查 / meeting→Phase A/B/C 審議 Strategy（見 Step 3 meeting-adapted Diagnosis）")
@@ -82,6 +82,8 @@ TaskCreate(name="auto_update_body", description="Step 5: 跑 /idd-update #NNN �
 
 特別提醒:**`post_diagnosis_report` 必須 comment 到 GitHub**,不是只在對話中回答。歷史上多次看到「診斷完但忘了 comment」→ 下次回來看不到脈絡。**`auto_update_body` 同樣常被漏跑** — 跟 idd-close 2.18.0 同樣的坑（narrative Auto-Update section 沒被升成強制 step），於 2.18.1 修正 idd-close、本次（2.19.0）一併修 idd-diagnose。
 
+**沒有貼 Diagnosis 就停下的每一處**，回報的最後一行都是區塊印的 `Diagnose stopped: <原因> — #N …`（區塊沒印就自己寫）：沒有這一行，`/idd-all` 會照舊的 Diagnosis 往下做（#397、#422）。`block-values:` 說值沒填好時不算停下，填好重跑。
+
 **v2.32.0+ tagging 規則**：若 diagnosis comment 中要 @-tag 任何人（例如要通知 owner 看 root cause），**必須**遵循 [`rules/tagging-collaborators.md`](../../rules/tagging-collaborators.md) 5 步協定（gh api → fuzzy match → AskUserQuestion fallback → @login 不用 display name → post 前 verify）。違反 = 通知錯人，不可逆。
 
 ---
@@ -94,7 +96,7 @@ tracker（`--bundle-mode` 的 Epic、north-star roadmap）不 diagnose，直接�
 NUMBER='<N>'; GITHUB_REPO='<OWNER/REPO>'   # 區塊自己帶值（#414）：換成這次的 issue 號與 repo，保留單引號
 python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" repo="$GITHUB_REPO" || exit 1
 # exit 0 = not a tracker. 3 = a tracker. 1 = could not be read. Both stop, before any read-and-write step.
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/tracker-check.py" check --repo "$GITHUB_REPO" "$NUMBER" || { echo "Step 0.4: tracker-check exited $? for #$NUMBER — not diagnosed"; exit 1; }
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/tracker-check.py" check --repo "$GITHUB_REPO" "$NUMBER" || { echo "Diagnose stopped: tracker — #$NUMBER (tracker-check exited $?); no Diagnosis was written"; exit 1; }
 ```
 
 ### Step 0.5: Clarity Surface PR Gate (v2.71.0+, PsychQuant/issue-driven-development#135)
@@ -110,25 +112,27 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/tracker-check.py" check --repo "$GITHUB_R
 ```bash
 NUMBER='<N>'; GITHUB_REPO='<OWNER/REPO>'; CWD='<CWD>'   # 區塊自己帶值（#414），保留單引號；CWD 是 `--cwd` 的資料夾，沒有帶就是目前的資料夾，寫絕對路徑
 python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" repo="$GITHUB_REPO" dir="$CWD" || exit 1
+stopped() { printf 'Diagnose stopped: clarity — #%s %s; no Diagnosis was written\n' "$NUMBER" "${1}"; exit 1; }
 # Read the issue body. A read that fails is not "no block": the step stops (#322).
 BODY=$(gh issue view "$NUMBER" --repo "$GITHUB_REPO" --json body --jq '.body') \
-  || { echo "✗ Step 0.5: could not read issue #$NUMBER — the Clarity Surface gate was not evaluated" >&2; exit 1; }
+  || { echo "✗ Step 0.5: could not read issue #$NUMBER — the Clarity Surface gate was not evaluated" >&2; stopped "could not be read"; }
 if ! . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh" || ! type is_unattended_for >/dev/null 2>&1 || is_unattended_for "$CWD" \
    || [ "$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/target-place.py" access --repo "$GITHUB_REPO")" != write ]; then
   # Nobody to ask, no way to tell, or nowhere to write an answer. The reader prints one `clarity #N: VERDICT=…` line and exits 1 on refuse.
-  printf '%s\n' "$BODY" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/clarity-gate.py" --issue "$NUMBER" || exit 1
+  printf '%s\n' "$BODY" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/clarity-gate.py" --issue "$NUMBER" || stopped "has Clarity rows without an answer"
 else
   # A person is here (#422): the same reader's verdict, but where it would refuse, the rows to ask now, with exit 10.
-  printf '%s\n' "$BODY" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/clarity-rows.py" list --issue "$NUMBER" || exit $?
+  printf '%s\n' "$BODY" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/clarity-rows.py" list --issue "$NUMBER" || { [ $? != 10 ] || exit 10; stopped "has Clarity rows that cannot be asked"; }
 fi
 ```
 
-**只有結束碼 0 才往下走。** 結束碼 1 是拒絕，停在這裡。**結束碼 10 是還沒有判定，不是通過**：現在就照 [`references/clarity-questions.md`](../../references/clarity-questions.md) 用 `AskUserQuestion` 問印出的每一列，每列一題、每輪最多 4 題、每題都有「稍後」；不把列抄成散文請使用者打字，也不改請他自己打 `--status` 指令。沒有人回答的列記成「稍後」。答案檔寫好之後跑下面這一段：它一次寫回，再用同一個閘門判一次，還有未回答的列（包含選「稍後」的）就以 1 結束，不 diagnose。呼叫者帶了 `UNATTENDED MODE` directive 時不問，結束碼 10 就當作拒絕。
+**只有結束碼 0 才往下走。** 結束碼 1 是拒絕，停在這裡。**結束碼 10 是還沒有判定，不是通過**：現在就照 [`references/clarity-questions.md`](../../references/clarity-questions.md) 用 `AskUserQuestion` 問印出的每一列，每列一題、每輪最多 4 題、每題都有「稍後」；不把列抄成散文請使用者打字，也不改請他自己打 `--status` 指令。沒有人回答的列記成「稍後」。答案檔寫好之後跑下面這一段：它一次寫回，再用同一個閘門判一次，還有未回答的列（包含選「稍後」的）就以 1 結束，不 diagnose。呼叫者帶了 `UNATTENDED MODE` directive 時不問，結束碼 10 就當作拒絕，自己印 `Diagnose stopped: clarity — #N …`。
 
 ```bash
 NUMBER='<N>'; GITHUB_REPO='<OWNER/REPO>'; ANSWERS='<FILE>'; SCRUB_LEVEL='<SCRUB>'   # 區塊自己帶值（#414）；等級依 rules/privacy-scrubbing.md
 python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" repo="$GITHUB_REPO" file="$ANSWERS" scrub="$SCRUB_LEVEL" || exit 1
-abort() { printf 'ABORT: Step 0.5: %s; the answers are still in %s\n' "${1}" "$ANSWERS" >&2; exit 1; }
+stopped() { printf 'Diagnose stopped: clarity — #%s %s; no Diagnosis was written\n' "$NUMBER" "${1}"; exit 1; }
+abort() { printf 'ABORT: Step 0.5: %s; the answers are still in %s\n' "${1}" "$ANSWERS" >&2; stopped "got no answers written"; exit 1; }
 BODY=$(gh api "repos/$GITHUB_REPO/issues/$NUMBER" --jq '.body // ""') || abort "could not read issue #$NUMBER"
 NEW_BODY=$(printf '%s' "$BODY" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/clarity-rows.py" apply --answers "$ANSWERS") || abort "no answer was written"
 if [ "$NEW_BODY" != "$BODY" ]; then   # 全部選「稍後」時沒有東西要寫
@@ -139,7 +143,7 @@ if [ "$NEW_BODY" != "$BODY" ]; then   # 全部選「稍後」時沒有東西要�
   bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit "$NUMBER" --repo "$GITHUB_REPO" --body "$NEW_BODY" --scrub-attested "$SCRUB_LEVEL" ${KNOWN:+--mention-attested="$KNOWN"} \
     || abort "gh-egress.sh edit did not write them (exit $?, see above)"
 fi
-printf '%s\n' "$NEW_BODY" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/clarity-gate.py" --issue "$NUMBER" || exit 1
+printf '%s\n' "$NEW_BODY" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/clarity-gate.py" --issue "$NUMBER" || stopped "has Clarity rows without an answer"
 ```
 
 寫回被拒、訊息是 `exit 11` 時，擋下的是答案裡的 `@login`（正文原本就有的不擋）：照 [`references/clarity-questions.md`](../../references/clarity-questions.md)〈怎麼記〉改答案檔，重跑同一個區塊。
@@ -323,8 +327,11 @@ printf '%s' "$EW_JSON" | jq -r --arg n "$NUMBER" '.issues[$n] // {verdict:"unkno
 **Pre-flight（強制）** — per spec `superpowers-integration`「Dual pre-flight at delegation sites」：
 
 ```bash
+NUMBER='<N>'
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" || exit 1
 "${CLAUDE_PLUGIN_ROOT}/scripts/check-plugin-presence.sh" \
-  claude-plugins-official superpowers systematic-debugging || exit 1
+  claude-plugins-official superpowers systematic-debugging \
+  || { echo "Diagnose stopped: superpowers — #$NUMBER (see above); no Diagnosis was written"; exit 1; }
 ```
 
 缺 plugin 或缺目標 skill → helper 印出含一步安裝指令（`claude plugin install superpowers@claude-plugins-official`）的錯誤，**立即 abort**。不做內建 fallback、不 silent degrade（#209 D2）。**注意（#209 F10 → #212 已解）**：pre-flight 現亦查 `claude plugin list --json` 的 enabled 狀態 — installed-but-disabled 會在 pre-flight 即 exit 3 並印一步 `claude plugin enable` 指令；claude CLI 缺席時 graceful degrade 回磁碟檢查（警告可見）。
@@ -611,8 +618,10 @@ fi
 
 NEW_BODY="${CURRENT_BODY}${AUDIT_BLOCK}"
 # （#483）comment 的改寫也經 gh-egress.sh（edit-comment 只收 --body-file）；$SCRUB_LEVEL 同貼 Diagnosis 的那一次。
-PATCH_BODY=$(mktemp "${TMPDIR:-/tmp}/idd-diagnose-patch-XXXXXX") && printf '%s' "$NEW_BODY" > "$PATCH_BODY" \
-  && bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit-comment "$COMMENT_ID" --repo "$GITHUB_REPO" --body-file "$PATCH_BODY" --scrub-attested "$SCRUB_LEVEL" >/dev/null
+# 留言原本就有的 @login 貼出時驗證過，照樣列入
+PATCH_BODY=$(mktemp "${TMPDIR:-/tmp}/idd-diagnose-patch-XXXXXX") && printf '%s' "$CURRENT_BODY" > "$PATCH_BODY" \
+  && KNOWN=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-edit-helper.py" existing-mentions "$PATCH_BODY") && printf '%s' "$NEW_BODY" > "$PATCH_BODY" \
+  && bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit-comment "$COMMENT_ID" --repo "$GITHUB_REPO" --body-file "$PATCH_BODY" --scrub-attested "$SCRUB_LEVEL" ${KNOWN:+--mention-attested="$KNOWN"} >/dev/null
 PATCH_RC=$?; rm -f "${PATCH_BODY:-}"
 [ "$PATCH_RC" -eq 0 ] || { echo "✗ audit 沒有寫進 Diagnosis comment（結束碼 ${PATCH_RC}）" >&2; exit "$PATCH_RC"; }
 ```
@@ -767,10 +776,10 @@ Diagnosis 完成 + Step 3.4 Vagueness Pre-check 結束後（`type=meeting` 已�
 > ```
 > → 先照 references/spec-wrapper.md 第 1 步跑 spec preflight（ready 才往下；third-party 改走 /idd-implement；其餘停下）
 > → /spectra-discuss   （或依 opt-out 條件走 /spectra-propose）
-> ⚠ Spectra 路徑不產生任何 phase-bearing comment，所以 apply 之後：
+> ⚠ Spectra 路徑不產生任何 phase-bearing comment，所以 apply 之後跟 Claude 說「#N 做完了」，由 Claude：
 >    照 references/spec-wrapper.md 第 5、6 步收尾（spectra-verify → 封存 → commit → links／archived），
->    貼一則帶標記與 **Spec**: 行的 Implementation Complete，並跑
->    /idd-update #N --tasks-file openspec/changes/archive/<日期>-<change-name>/tasks.md
+>    貼一則帶標記與 **Spec**: 行的 Implementation Complete，再自己呼叫 idd-update，args 帶
+>    #N --tasks-file openspec/changes/archive/<日期>-<change-name>/tasks.md
 > ```
 >
 > **為什麼需要這一行**：`idd-update` 的 phase 推斷靠掃 comment 標題（`## Diagnosis` / `## Implementation Plan` / `## Implementation Complete` / `## Verify` / `## Closing Summary`），而 `/spectra-discuss`、`/spectra-propose`、`/spectra-apply` **一則都不產生** —— 進度記在 `openspec/changes/<name>/tasks.md`，那個檔案 IDD 看不到。於是 phase 凍在 `diagnosed`，而 `idd-close` 的 authoritative-source 解析會一路 fallback 到第 3 層，掃到 **Diagnosis 的 Strategy checklist** —— 一份 pre-implementation 清單，實作做完了它也還是全未打勾。
@@ -986,9 +995,11 @@ case "$COMMENT_ID" in ''|*[!0-9]*) echo "✗ Step 5: COMMENT_ID is not a comment
 STAMP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/idd-diagnose-stamp-XXXXXX") || exit 1
 trap 'rm -rf "$STAMP_DIR"' EXIT
 # gh's exit code decides, never its output: the text of an error must not be written back as the Diagnosis (#833)
+# the logins of the Diagnosis were attested when it was posted
 gh api "repos/$GITHUB_REPO/issues/comments/$COMMENT_ID" --jq '.body // ""' > "$STAMP_DIR/old" \
+  && KNOWN=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-edit-helper.py" existing-mentions "$STAMP_DIR/old") \
   && python3 "${CLAUDE_PLUGIN_ROOT}/scripts/diagnosis-resume.py" stamp --digest "$DIAGNOSED_BODY" < "$STAMP_DIR/old" > "$STAMP_DIR/new" \
-  && bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit-comment "$COMMENT_ID" --repo "$GITHUB_REPO" --body-file "$STAMP_DIR/new" --scrub-attested "$SCRUB_LEVEL" > /dev/null \
+  && bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit-comment "$COMMENT_ID" --repo "$GITHUB_REPO" --body-file "$STAMP_DIR/new" --scrub-attested "$SCRUB_LEVEL" ${KNOWN:+--mention-attested="$KNOWN"} > /dev/null \
   || { echo "✗ Step 5: #$NUMBER: the Diagnosis got no stamp (reason above); it is unchanged, and the next /idd-all diagnoses again" >&2; exit 1; }
 echo "→ #$NUMBER: the Diagnosis is marked as finished"
 # <<< stamp-diagnosis

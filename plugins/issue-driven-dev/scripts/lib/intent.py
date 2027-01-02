@@ -10,9 +10,11 @@ import os
 import re
 
 import clarity
+import commentauthor
+import diagnosis
 import rendered
 from ghread import (Stop, TRUSTED, Unread, can_write, comment_editor, connection, entry_count, first_line, gh_json, html_root,
-                    in_window, latest_diagnosis, run_cmd, ts)
+                    in_window, iso, latest_diagnosis, run_cmd, ts)
 
 SCRIPTS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # Reason literals of the structured records an unattended run leaves when it
@@ -97,7 +99,9 @@ def last_releases(issue, labels):
 
 
 def issue_meta(repo, n):
-    """Author, body edits and comment deletions of the issue, in one GraphQL read."""
+    """Author, body edits and events of the issue, in one GraphQL read. When it has more events than that read returns,
+    a second one asks for the deleted comments alone (`deletions`, a `timelineItems` of its own): check_others looks for
+    them over a longer time than for the rest, and labels must not push them out of the newest 100 (#350)."""
     owner, name = repo.split("/", 1)
     q = ("query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){issue(number:$n)"
          "{state author{login} editor{login} lastEditedAt userContentEdits(first:100){totalCount nodes{editedAt editor{login __typename}}}"
@@ -108,6 +112,15 @@ def issue_meta(repo, n):
     issue = ((data.get("data") or {}).get("repository") or {}).get("issue")
     if not isinstance(issue, dict):
         raise Unread("could not read the issue's author, edits and deleted comments — not merging")
+    conn = issue.get("timelineItems") or {}
+    if (conn.get("filteredCount") or 0) > len(conn.get("nodes") or []):   # an answer without the count: connection stops on it
+        q = ("query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){issue(number:$n){"
+             + timeline_selection(("COMMENT_DELETED_EVENT",)) + "}}}")
+        data = gh_json(["api", "graphql", "-f", f"query={q}", "-f", f"o={owner}", "-f", f"r={name}", "-F", f"n={n}"],
+                       "the issue's deleted comments")
+        issue["deletions"] = ((data.get("data") or {}).get("repository") or {}).get("issue")
+        if not isinstance(issue["deletions"], dict):
+            raise Unread("could not read the issue's deleted comments — not merging")
     return issue
 
 
@@ -156,6 +169,32 @@ def check_issue_authors(repo, meta):
             raise Stop(f"the issue's {role} {login} has no write access — a person reviews and merges this one")
 
 
+def trusted_diagnoses(comments, operator):
+    """The trusted Diagnosis comments that are still on the issue (lib/diagnosis.py), in the order of `comments`.
+    `operator`: as in commentauthor.Rule."""
+    rule = commentauthor.Rule(operator)
+    return [c for c in comments if diagnosis.is_diagnosis(c.get("body")) and rule.counts(c)]
+
+
+def posted_at(comment):
+    """When a Diagnosis was posted, in seconds."""
+    at = ts(comment.get("created_at"))
+    if not at:
+        raise Unread("could not read when the Diagnosis was posted")
+    return at
+
+
+def newest_diagnosis(comments, operator):
+    """(when it was posted in seconds, its id) of the newest trusted Diagnosis, or None without one."""
+    found = trusted_diagnoses(comments, operator)
+    return (posted_at(found[-1]), found[-1].get("id")) if found else None
+
+
+def first_diagnosis(comments, operator):
+    """When the earliest trusted Diagnosis that is still on the issue was posted, in seconds, or None without one."""
+    return min((posted_at(c) for c in trusted_diagnoses(comments, operator)), default=None)
+
+
 def check_others(me, since, comments, meta, when="after the run started", known=None):
     """Nobody but this account touched the issue after the run began (#392 verify r4 #4, #48).
 
@@ -167,6 +206,13 @@ def check_others(me, since, comments, meta, when="after the run started", known=
     stays at verified. Bots are exempt: a repo admin installed them. This
     account's own comments are the run's, and cannot be told apart from a
     person typing as this account (a known limit).
+
+    A run can go by a Diagnosis that is older than itself (#350, scripts/diagnosis-resume.py), and idd-diagnose reads every
+    comment, the earlier Diagnoses included. For a deleted comment, and for nothing else, the window therefore begins at the
+    earliest trusted Diagnosis still on the issue when that is older than `since`: it may have been written from the
+    comment, a later one from it, and the comment is not there any more for anyone to see. The price: a deletion of long ago
+    stops the merge also when the issue was diagnosed in full since. It is asked here, where every merge and push asks
+    right before it lands, and not before the run began: no deletion falls in between.
 
     For a pull request the run did not open (#940, lib/openpr.py) `since` is earlier than the run, `when` says what it is
     in the reason, and `known` is the id of the Diagnosis it begins with: that one was read, only an edit of it is new.
@@ -195,14 +241,21 @@ def check_others(me, since, comments, meta, when="after the run started", known=
         if who != me and (e.get("editor") or {}).get("__typename") != "Bot" and in_window(e.get("editedAt"), since):
             raise Stop(f"{who or 'an unknown account'} edited the issue text {when} — "
                        "a person reviews and merges this one")
-    for d in connection(meta, "timelineItems", since, "createdAt", "the issue's timeline"):
-        if not in_window(d.get("createdAt"), since):
+    first = first_diagnosis(comments, me)
+    read_since = since if first is None else min(since, first)
+    for d in connection(meta.get("deletions") or meta, "timelineItems", read_since, "createdAt", "the issue's timeline"):
+        if d.get("__typename") != "CommentDeletedEvent":
             continue
-        if d.get("__typename") == "CommentDeletedEvent":
-            who = (d.get("deletedCommentAuthor") or {}).get("login")
-            if who != me:
+        who = (d.get("deletedCommentAuthor") or {}).get("login")
+        if who != me and in_window(d.get("createdAt"), read_since):
+            if in_window(d.get("createdAt"), since):
                 raise Stop(f"a comment by {who or 'an unknown account'} was deleted {when} — "
                            "the run may have read it; a person reviews and merges this one")
+            raise Stop(f"a comment by {who or 'an unknown account'} was deleted on {iso(ts(d.get('createdAt')))[:10]}, after the "
+                       f"earliest Diagnosis still on the issue was posted ({iso(first)[:10]}) — that Diagnosis may have been "
+                       "written from it, and a later one reads the earlier; a person reviews and merges this one")
+    for d in connection(meta, "timelineItems", since, "createdAt", "the issue's timeline"):
+        if d.get("__typename") == "CommentDeletedEvent" or not in_window(d.get("createdAt"), since):
             continue
         login, bot = event_account(d)
         if login != me and not bot:

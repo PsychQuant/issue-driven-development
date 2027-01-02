@@ -43,6 +43,21 @@ assert_grep "README: verify ensemble marked IDD-unique"           "$IDD_UNIQUE" 
 assert_grep "idd-diagnose: design-heavy hand-off pointer"         "superpowers:brainstorming" "$D"
 assert_grep "idd-issue: summary-step hand-off pointer"            "superpowers:brainstorming" "$I"
 
+# The pre-flight of the root cause analysis, run as written: without superpowers no Diagnosis is written, and the last
+# line says so, because /idd-all ends its run of the issue on it (#422, #397).
+# spectra-scenario: idd-diagnose-clarity-gate / Another step stops the diagnosis / the last line of the other stops
+PF=$(mktemp -d "${TMPDIR:-/tmp}/idd-staging-XXXXXX") || exit 1
+mkdir -p "$PF/scripts"; cp "$PLUGIN_ROOT/scripts/block-values.py" "$PF/scripts/"
+awk '/^```bash$/{buf=""; f=1; next} f && /^```$/{if (index(buf, "superpowers systematic-debugging")) {printf "%s", buf; exit} f=0; next} f{buf=buf $0 "\n"}' "$DIAGNOSE" | sed "s/'<N>'/'7'/" > "$PF/block.sh"
+for code in 0 3; do
+  printf '#!/usr/bin/env bash\necho "claude plugin install" >&2\nexit %s\n' "$code" > "$PF/scripts/check-plugin-presence.sh"; chmod +x "$PF/scripts/check-plugin-presence.sh"
+  OUT=$(CLAUDE_PLUGIN_ROOT="$PF" bash "$PF/block.sh" 2>/dev/null); RC=$?
+  if [ "$code" = 0 ]; then assert_eq "idd-diagnose pre-flight: superpowers is there → goes on, silent" "0|" "$RC|$OUT"
+  else assert_eq "idd-diagnose pre-flight: superpowers is missing → stops, and the last line says so" \
+    "1|Diagnose stopped: superpowers — #7" "$RC|$(printf '%s\n' "$OUT" | tail -n 1 | grep -o '^Diagnose stopped: superpowers — #7')"; fi
+done
+rm -rf "$PF"
+
 # No self-built staging skill is added (mechanical filesystem check).
 assert_file_absent "no idd-brainstorm skill exists"  "$PLUGIN_ROOT/skills/idd-brainstorm"
 assert_file_absent "no idd-write-plan skill exists"  "$PLUGIN_ROOT/skills/idd-write-plan"

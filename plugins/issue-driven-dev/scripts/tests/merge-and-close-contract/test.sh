@@ -265,6 +265,9 @@ assert_grep "Phase 6: … on the default branch and up to date: /idd-close reads
 assert_grep "Phase 6: … otherwise: first the commands that bring the default branch up" '先給 `git -C ${CWD} checkout --no-overwrite-ignore ${DEFAULT} && git -C ${CWD} fetch origin && git -C ${CWD} merge --ff-only --no-overwrite-ignore origin/${DEFAULT}`，再給 `/idd-close #N`' "$P6"
 assert_grep "Phase 6: … and says what a diverged default branch needs" '本機的預設 branch 與 `origin` 分岔時這一步會失敗' "$P6"
 assert_grep "Phase 6: a remote branch recorded as unknown is reported as not confirmed" 'deletion not confirmed — <reason>' "$P6"
+# #890: the words Phase 6 looks for are the ones close-stage.py writes
+assert_grep "Phase 6: Next asks whether to merge without the cross-model seat, and names how" '`Stopped:` 的 reason 有 `a person may decide to merge without that seat` 時（只差跨模型那一席，#890），`Next:` 不寫成手動 merge' "$P6"
+assert_grep "close-stage.py writes those words" 'a person may decide to merge without that "' "$(cat "$PLUGIN/scripts/close-stage.py")"
 assert_grep "Phase 6: a side left as deleting is reported as interrupted" '那一邊寫 `deletion interrupted`，還原指令照 `restore` 列，`Next:` 寫明再跑一次 5c.4 的區塊' "$P6"
 assert_grep "Phase 6: … in both cases: the run's commits are at the pull request's head" '兩種情況都寫明這次 run 的 commit 在 PR 的 head' "$P6"
 refute_grep "Phase 6: the sentence that said the clone is always on the default branch is gone" '`Next:` 另外寫明：clone 已經在預設 branch' "$P6"
