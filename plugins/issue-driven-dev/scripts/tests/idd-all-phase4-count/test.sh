@@ -284,11 +284,24 @@ NOREPORT='{"status":"unparseable","reason":"no report","comment_id":null}'; NONE
 CLEAN='{"status":"clean","settled":true,"comment_id":5}'; GO='{"mode":null,"merge":true,"rounds":[]}'
 # spectra-scenario: idd-pr-hitl-modes / An overnight run waits for the complete verify / what the pull request says
 stop_init "$C/probe-call" unattended no no "$S"
-for review in no yes; do
-  BODY="$(pr_text "$NOREPORT" "$NONE" "$review")"
-  assert_grep "review $review: the text says that nothing was verified" "**These commits are not verified**: the Codex quota was used up when this run started; it resets at 20" "$BODY"
-  assert_grep "… that a person decides, in the words that hold a later rest run back (#940)" "will not merge this PR; a person decides" "$BODY"
-  assert_grep "… how to go on from verify" "run /idd-verify #7 --pr with the number of this pull request" "$BODY"
+EARLY='{"mode":"early","merge":false,"rounds":[]}'
+cp "$ST" "$C/quota.json"; jq '.verify_stop = "early"' "$C/quota.json" > "$ST"
+assert_eq "next says the stop mode of a run that has no verify round: the text goes by it" "early false 0" \
+  "$(python3 "$CS" next --cwd "$C" --repo o/r --issue 7 --read-only yes | jq -r '"\(.mode) \(.merge) \(.rounds | length)"')"
+cp "$C/quota.json" "$ST"
+for how in "no|$NONE" "yes|$NONE" "no|$EARLY"; do
+  review="${how%%|*}"; BODY="$(pr_text "$NOREPORT" "${how#*|}" "$review")"
+  assert_grep "review $review, next ${how#*|}: the text says that nothing was verified" "**These commits are not verified**: the Codex quota was used up when this run started; it resets at 20" "$BODY"
+  if [ "$how" = "no|$NONE" ]; then
+    assert_grep "… that a later rest run may go on with it, in the words that rule knows (#940)" "This run did not merge this PR; a later /idd-all rest run may verify them on this branch and merge it." "$BODY"
+    refute_grep "… and not that a person decides" "a person decides" "$BODY"
+    assert_grep "… how to go on at once" "after the reset, run /idd-all #7." "$BODY"
+  else
+    assert_grep "… that a person decides, in the words that hold a later rest run back (#940)" "will not merge this PR; a person decides" "$BODY"
+    refute_grep "… and not that a rest run may" "rest run may" "$BODY"
+    assert_grep "… how to go on, with what was asked of this run" "after the reset, run /idd-all #7 again with the same flags" "$BODY"
+  fi
+  refute_grep "… it does not send to a verify whose report no run merges over" "/idd-verify" "$BODY"
   assert_grep "… and the box is not ticked" "- [ ] Verify — not run" "$BODY"
   refute_grep "… and it points to no report" "latest verify report" "$BODY"
   refute_grep "… and does not read as ready" "ready to merge" "$BODY"
@@ -311,13 +324,24 @@ para() { awk -v h="$1" 'index($0, h) == 1 {f=1} f && /^(\*\*|#|這行|PR 沒有)
 P6="$(para '**停在 verify 之前的 run（#882）**')"
 assert_grep "Phase 6: Stopped: is the line of Phase 4" '`Stopped:` 照抄 Phase 4 印的 `before verify — …`' "$P6"
 assert_grep "… Done: does not call the pull request verified" 'opened PR #${PR} (not verified)' "$P6"
-assert_grep "… Next: verifies the pull request" '`/idd-verify #${N} --pr ${PR}`' "$P6"
+# spectra-scenario: idd-pr-hitl-modes / An overnight run waits for the complete verify / the ways to go on
+NEXT="$(printf '%s\n' "$P6" | grep '^- ')"
+assert_eq "… Next: has three ways, in this order: the run again, a rest run, a verify for a person who merges" '/idd-all #${N}|/idd-all rest|/idd-verify #${N} --pr ${PR}' \
+  "$(printf '%s\n' "$NEXT" | grep -oE '/idd-all rest|/idd-(all|verify) #[$][{]N[}]( --pr [$][{]PR[}])?' | awk '!seen[$0]++' | head -3 | paste -sd '|' -)"
+assert_grep "… the run again takes the Diagnosis as it is and does only what is left (#350)" "Diagnosis 還成立就直接沿用，實作只做剩下的部分" "$(printf '%s\n' "$NEXT" | sed -n 1p)"
+assert_grep "… with the flags of the run that stopped" "同樣的旗標" "$(printf '%s\n' "$NEXT" | sed -n 1p)"
+assert_grep_re "… a rest run only when the directory of the issue is gone and its branch is checked out nowhere" 'worktrees/rest-[$][{]N[}].*刪掉.*checkout' "$(printf '%s\n' "$NEXT" | sed -n 2p)"
+assert_grep_re "… after the verify a person merges: its report is a comment on the pull request" '留言.*由人合併' "$(printf '%s\n' "$NEXT" | sed -n 3p)"
 assert_grep_re "… a fix is pushed before it is verified again: /idd-implement does not push while the pull request is open" \
   '/idd-implement #[$][{]N[}].*git -C [$][{]CWD[}] push origin [$][{]BRANCH[}].*再驗' "$P6"
-assert_grep "… or the whole run again" '`/idd-all #${N}`' "$P6"
+GO_ON="$(grep -F '**Going on.**' "$PLUGIN/references/config-protocol.md" | grep -F '/idd-all rest')"
+assert_eq "config-protocol.md names the same three, in the same order" '/idd-all #N|/idd-all rest|/idd-verify #N --pr <P>' \
+  "$(printf '%s\n' "$GO_ON" | grep -oE '/idd-all rest|/idd-(all|verify) #N( --pr <P>)?' | awk '!seen[$0]++' | head -3 | paste -sd '|' -)"
+refute_grep_re "… and no longer says that the diagnosis or the implementation runs again" 'through Phase 2 and Phase 3 again|照 Phase 2 與 Phase 3 走過' "$GO_ON$P6"
 REST_SAY="$(grep -F '停在 verify 之前的那一張（#882）' "$SKILL" | grep -o '`; PR #<P> [^`]*`' | tr -d '`')"
 assert_eq "a rest run: the reason it records also has the pull request and the command" \
-  "; PR #<P> is open and not verified: after the reset run /idd-verify #<N> --pr <P>" "$REST_SAY"
+  "; PR #<P> is open and not verified: after the reset run /idd-all #<N>" "$REST_SAY"
+assert_grep "… with --review when the run has it, or that command would merge" '這個 run 帶 `--review` 時，結尾再加 ` --review`' "$(grep -F '停在 verify 之前的那一張（#882）' "$SKILL")"
 stop_init "$C/probe-call" unattended no no "$S"; LINE="$(phase4)$REST_SAY"
 assert_eq "… and the whole of it fits in the total report" "$LINE" \
   "$(python3 -c 'import importlib.util as u,sys; s=u.spec_from_file_location("rq", sys.argv[1]); m=u.module_from_spec(s); s.loader.exec_module(m); print(m.one_line(sys.argv[2], m.REASON_MAX))' "$PLUGIN/scripts/rest-queue.py" "$LINE")"

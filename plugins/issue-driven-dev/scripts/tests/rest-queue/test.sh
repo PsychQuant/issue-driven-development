@@ -42,6 +42,9 @@ p = "/x/test.sh"; pat = r.unset_pattern(sys.argv[2].replace("@", r.PROBE), p)
 print("none" if pat is None else "|".join(pat.findall(sys.argv[3])))' "$HERE" "$1" "$2"
 }
 in_place_of_python() { sh -c 'printf "%s|%s|%s" "${PYTHONCOERCECLOCALE-unset}" "${IDD_RQ_COERCE-unset}" "${1##*/}"' sh "$1"; exit; }   # for the check of the line that starts the runner
+# the line of a run that stopped before verify (#882), as Phase 5 writes it for #5: block the-skill-and-the-pull-requests holds it against the skill
+UNVERIFIED_LINE="Verify gate: not run. **These commits are not verified**: the Codex quota was used up when this run started; it resets at 2026-12-25 03:00 +0000, and this run was set to stop before verify in that case. This run did not merge this PR; a later /idd-all rest run may verify them on this branch and merge it. To go on at once after the reset, run /idd-all #5."
+UNVERIFIED="body=\"Refs #5\\n\\n## Verification\\n$UNVERIFIED_LINE\""
 looked_at() { grep -c -e "pulls/$1\"" -e "p=$1\"" "$G/calls.log"; }   # number → how many reads of that one pull request are in the log
 kept_again() { # label key=JSON (or '') pull request → after that field of #71 changed (state and list as they were before): what next takes over
   cp "$S/state.json" "$(state_file)"; cp "$G/prs-open.json" "$S/prs-before.json"; [ -z "$2" ] || set_pr 71 "$2"
@@ -2975,6 +2978,20 @@ assert_output_grep "pull requests, resumed after that part: start says that it i
 run stop --reason "x" > /dev/null 2>&1; run report > "$S/report.out" 2>&1
 assert_output_grep "report: a pull request that stopped has its reason" "  PR #77, for #5 — stopped: Stopped: verify gate: not_clean" "$S/report.out"
 
+# spectra-scenario: idd-all-rest / a later rest run goes on with a pull request that was not verified / two rest runs
+pr_case prs-unverified; open_pr 77 idd/5-x 5 "$UNVERIFIED"
+run start --path PR --review no > /dev/null 2>&1
+assert_eq "not verified (#882): the text holds no rest run back" "77" "$(run next 2> /dev/null | jget pr)"
+run record --issue 5 --reason "Stopped: before verify — the Codex quota was used up when this run started" > /dev/null 2>&1
+set_pr 77 "$UNVERIFIED" 'updatedAt="2026-12-24T00:00:00Z"'   # as Phase 5 wrote it once more
+assert_eq "not verified: this run does not take it over a second time" "9" "$(run next 2> /dev/null | jget next)"
+run record --issue 9 --reason x > /dev/null 2>&1; run next > /dev/null 2>&1; run report > /dev/null 2>&1
+run start --path PR --review no > /dev/null 2>&1; run next > /dev/null 2>&1
+assert_grep "not verified: the next run leaves it while the directory of #5 is there" "a directory an earlier rest run left is there" "$(left_reason 77)"
+run report > /dev/null 2>&1; rm -rf "$(dir_of 5)"
+run start --path PR --review no > /dev/null 2>&1
+assert_eq "not verified: and takes it over once a person removed that directory" "77" "$(run next 2> /dev/null | jget pr)"
+
 pr_case prs-ended; open_pr 77 idd/5-x 5
 run start --path PR --review no > /dev/null 2>&1; run next > /dev/null 2>&1; run stop --reason "x" > /dev/null 2>&1; run report > "$S/report.out" 2>&1
 assert_output_grep "report: a run that ended in that part says so" "the run ended before it had looked at every open pull request" "$S/report.out"
@@ -3070,7 +3087,7 @@ while IFS='|' read -r name spec extra before want; do
   fi
   assert_eq "left ($name): it is not taken over, and the run goes on with the issues" "0|<missing>|true" "$rc|$(printf '%s' "$OUT" | jget pr)|$(prs_state | jget done)"
   assert_grep "left ($name): the reason says why" "$want" "$(left_reason 77)"
-  assert_true "left ($name): no directory was made for its issue" '[ ! -e "$(dir_of 5)" ] || [ "$name" = directory ]'
+  assert_true "left ($name): no directory was made for its issue" '[ ! -e "$(dir_of 5)" ] || [ "${name%directory}" != "$name" ]'
 done <<EOT
 clean|5:diag=premise1|||-
 verified|5:diag=premise1,html=body-verified|||-
@@ -3087,6 +3104,7 @@ decides-wrapped|5:diag=premise1|body="Refs #5\n\nLeft open. A person\ndecides."|
 ready|5:diag=premise1|body="Refs #5\n\n- [x] **Verify-gated**: verify PASS — ready to merge → after merge, run /idd-close"||its text leaves the merge to a person
 gate-unknown|5:diag=premise1|body="Refs #5\n\n- **Verify gate**: something new"||a line about the verify gate that does not say
 goes-on|5:diag=premise1|body="Refs #5\n\nVerify gate: not_clean (see the latest verify report on issue #5): findings are left to fix. This run did not merge this PR; a later /idd-all rest run may fix them on this branch and merge it."||-
+not-verified|5:diag=premise1|$UNVERIFIED||-
 merges-next|5:diag=premise1|body="Refs #5\n\nVerify gate clean — see the verify report on issue #5. /idd-all merges this PR next if CI and the close-stage guardrails pass."||-
 reviewer|5:diag=premise1||printf '{"requested_reviewers":[{"login":"alice"}]}' > "\$G/pr-view-77.json"|PR #77 waits for a review by alice
 team|5:diag=premise1||printf '{"requested_teams":[{"slug":"core"}]}' > "\$G/pr-view-77.json"|PR #77 waits for a review by team core
@@ -3154,10 +3172,12 @@ named-itself|5:diag=premise1,status=#77,assoc=OWNER|||-
 old-merged|5:diag=premise1||merged_before 150 2020-06-01T00:00:00Z|-
 too-many-merged|5:diag=premise1||merged_before 1000 2020-06-01T00:00:00Z|other work on #5 could not be ruled out: merged PR list reached its limit (1000)
 checked-out|5:diag=premise1||git -C "\$T" fetch -q origin; git -C "\$T" checkout -q -b idd/5-x origin/idd/5-x|has idd/5-x checked out: someone may be working there
+not-verified-checked-out|5:diag=premise1|$UNVERIFIED|git -C "\$T" fetch -q origin; git -C "\$T" checkout -q -b idd/5-x origin/idd/5-x|has idd/5-x checked out: someone may be working there
 local-same|5:diag=premise1||git -C "\$T" fetch -q origin; git -C "\$T" branch -q idd/5-x origin/idd/5-x|-
 local-ahead|5:diag=premise1||git -C "\$T" fetch -q origin; git -C "\$T" checkout -q -b idd/5-x origin/idd/5-x; git -C "\$T" commit -q --allow-empty -m "more (#5)"; git -C "\$T" checkout -q main|the local branch idd/5-x has commits that the pull request does not have
 local-commit|5:diag=premise1||git -C "\$T" checkout -q -b idd/8-many; git -C "\$T" commit -q --allow-empty -m "also (#5)"; git -C "\$T" checkout -q main|the local branch idd/8-many has a commit of #5 (
 directory|5:diag=premise1||mkdir -p "\$(dir_of 5)"|a directory an earlier rest run left is there
+not-verified-directory|5:diag=premise1|$UNVERIFIED|mkdir -p "\$(dir_of 5)"|a directory an earlier rest run left is there
 clone|5:diag=premise1||mkdir -p "\$T/.claude/worktrees/clone-5"|a clone another session made for it is there
 clone-of-the-main-tree|5:diag=premise1||git -C "\$T" worktree add -q -b other "\$S/second" 2> /dev/null; mkdir -p "\$T/.claude/worktrees/clone-5"; T="\$S/second"|a clone another session made for it is there
 clone-at-a-given-place|5:diag=premise1||given_clone 5|a clone another session made for it is there: /
@@ -3255,7 +3275,7 @@ rows_end
 # ── block: the-skill-and-the-pull-requests ──
 echo "── the skill, for an issue handed out for its open pull request (#940) ──"
 # spectra-scenario: idd-all-rest / the text of a pull request says when it waits for a person / every text Phase 5 can write
-LINE_SH=$(skill_part verify-line); MARK_SH=$(skill_part waits-mark)
+LINE_SH=$(skill_part verify-line); NOT_SH=$(skill_part no-verify-line); MARK_SH=$(skill_part waits-mark)
 assert_true "verify line: the skill has the two parts" '[ "$(printf "%s\n" "$LINE_SH" | grep -c VERIFY_LINE=)" = 7 ] && [ "$(printf "%s\n" "$MARK_SH" | grep -c .)" -ge 6 ]'
 LINE_OF='cloud=$1; RUN_REVIEW=$2; VERIFY_STATE=$3; STOP_MODE_RUN=$4; STOP_MERGE=$5; GATE_OUT=$6; NEXT_OUT="{\"reason\":\"w\"}"; N=5; idd_is_cloud_session() { [ "$cloud" = yes ]; }; eval "$7"; eval "$8"; printf "%s" "$VERIFY_LINE"'
 TO_FIX='"needs_decision":0,"rejected":0,"high_follow_up":0,"process_gaps":false'
@@ -3290,6 +3310,25 @@ yes|yes|not_clean|none|no|$TO_FIX|waits
 yes|no|not_clean|none|no|$TO_FIX|waits
 yes|no|not_clean|early|yes|$TO_FIX|waits
 EOT
+# #882: a run that stopped before verify writes its own line over that one, whatever the gate said
+assert_true "not verified: the skill has that part" '[ "$(printf "%s\n" "$NOT_SH" | grep -c VERIFY_LINE=)" = 3 ]'
+mkdir -p "$WORK/nv/.claude/.idd/state"; echo '{"stop_before_verify": "the Codex quota was used up when this run started; it resets at 2026-12-25 03:00 +0000"}' > "$WORK/nv/.claude/.idd/state/idd-all-run-5.json"
+while IFS='|' read -r cloud review state mode merge want; do
+  TEXT=$(CWD="$WORK/nv" bash -c "$LINE_OF" _ "$cloud" "$review" "$state" "$mode" "$merge" "{$TO_FIX}" "$LINE_SH" "$NOT_SH
+$MARK_SH")
+  assert_grep "not verified (cloud $cloud, review $review, $state, stop mode '$mode'): the text says so" "**These commits are not verified**: the Codex quota was used up" "$TEXT"
+  assert_eq "not verified (cloud $cloud, review $review, $state, stop mode '$mode'): a later rest run reads" "$want" "$(text_reads "$TEXT")"
+  case "$cloud|$review|$mode" in "no|no|none") NOT_VERIFIED=$TEXT ;; esac
+done <<'EOT'
+no|no|unparseable|none|no|free
+no|no|clean|none|yes|free
+no|no|unparseable|early|no|waits
+no|no|unparseable||no|waits
+no|yes|unparseable|none|no|waits
+no|unknown|unparseable|none|no|waits
+yes|no|unparseable|none|no|waits
+EOT
+assert_eq "not verified: the line the pull requests above carry is the one the skill writes" "$UNVERIFIED_LINE" "$NOT_VERIFIED"
 # the texts of the versions before this change, word for word (idd-all at 6e97ade, idd-all before #392), and those other skills write today
 while IFS='|' read -r want line; do
   assert_eq "earlier text: '$(printf '%s' "$line" | cut -c1-90)…' reads" "$want" "$(text_reads "$line")"
@@ -3316,6 +3355,11 @@ ONE=$(bash -c "$KEPT" _ yes u2 "$LIST" "gate: first" "$KEEP_SH")
 assert_eq "pull request text: what was there stays as it is, and the result comes after it" "$(printf 'Refs #5\n\nBefore: $(touch x) `y`\n\n<!-- idd-all:rest-verify -->\n## Verification (/idd-all rest)\ngate: first\n<!-- /idd-all:rest-verify -->')" "$ONE"
 TWO=$(bash -c "$KEPT" _ yes u2 "$(python3 -c 'import json,sys; print(json.dumps([{"html_url": "u2", "body": sys.argv[1]}]))' "$ONE")" "gate: second" "$KEEP_SH")
 assert_eq "pull request text: a second time only the result is replaced" "$(printf '%s\n' "$ONE" | sed 's/gate: first/gate: second/')" "$TWO"
+# #882: a pull request a rest run took over and could not verify: the section says so, and the next rest run goes on with it
+UPPER=$(bash -c "$KEPT" _ yes u2 "$LIST" "Verify gate: not_clean (see the latest verify report on issue #5): findings are left to fix. This run did not merge this PR; a later /idd-all rest run may fix them on this branch and merge it." "$KEEP_SH")
+NOW=$(text_over "$UPPER" "$UNVERIFIED_LINE")
+assert_eq "pull request text: one that was taken over and not verified says it in the section, once" "1|0" "$(printf '%s\n' "$NOW" | grep -cF "$UNVERIFIED_LINE")|$(printf '%s\n' "$NOW" | grep -c not_clean)"
+assert_eq "pull request text: and a later rest run may go on with it" "free" "$(text_reads "$NOW")"
 # what a person writes below stays, in its place; without the end marker nothing is taken out, and the next result replaces its own section only
 NOTE=$(printf '%s\n\n## Note\nHold: wait for the release on Monday' "$ONE")
 assert_eq "pull request text: what a person added below stays" "$(printf '%s\n' "$NOTE" | sed 's/gate: first/gate: \\1 \& "second"/')" "$(text_over "$NOTE" 'gate: \1 & "second"')"

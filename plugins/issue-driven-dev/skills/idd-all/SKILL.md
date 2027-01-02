@@ -191,7 +191,7 @@ if [ "$(gh api "repos/$GITHUB_REPO" --jq .permissions.push 2>/dev/null)" = true 
 - 不是 draft，是執行的這個帳號開的。別的帳號開的由人處理，有寫入權也一樣：close stage 本來就不合併別人開的 PR，這裡不放寬。
 - 沒有請任何人或 team review，沒有 assign 給別人，也沒有任何 label（不論誰加的）。
 - 要合併進去的每一個 commit，GitHub 都說是這個帳號寫的、commit 的（在網頁上 commit 的由 GitHub 代為 commit，也算）。GitHub 認不出帳號的不算；雲端 session 的 commit 掛在 `claude` 這個帳號下，也不算。
-- 正文沒有把合併留給人。認的字句是封閉清單（`scripts/lib/openpr.py`）：帶 `--review`、雲端 session、`will not merge this PR`、`a person decides`、`ready to merge`；以 `Verify gate` 開頭的行，只認「接著會合併」與「還有 finding 要修、之後的 rest 可以接手」兩種，其他都留給人。用別的話寫的「先不要合併」認不出來：請改成 draft、加 label，或在 PR 上留言。
+- 正文沒有把合併留給人。認的字句是封閉清單（`scripts/lib/openpr.py`）：帶 `--review`、雲端 session、`will not merge this PR`、`a person decides`、`ready to merge`；以 `Verify gate` 開頭的行，只認「接著會合併」、「還有 finding 要修、之後的 rest 可以接手」與「還沒有 verify、之後的 rest 可以驗證」（#882）三種，其他都留給人。用別的話寫的「先不要合併」認不出來：請改成 draft、加 label，或在 PR 上留言。
 - 標題沒有說先不要合併。認的字也是封閉清單（同一個檔）：`WIP`、`DNM`、`do not merge`、`don't merge` 出現在標題任何地方都算；`Draft`、`Hold` 只有當成標記時才算（寫在括號裡，或在開頭後面接冒號）。大小寫、全形標點不影響。
 - 正文以 `Refs` 宣告恰好一張 issue，沒有以 close 關鍵字開頭的行，branch 是那一張的 `idd/N` 或 `idd/N-…`（只有 `idd/N-` 也算，#935）。
 - 那一張 issue 開著，類別是 `candidate` 或 `verified`（停在 verified 正是因為 PR 還沒合併）。
@@ -300,6 +300,7 @@ if [ "$(gh api "repos/$GITHUB_REPO" --jq .permissions.push 2>/dev/null)" = true 
    - Step 0.7 照做，`BRANCH` 是那條 branch。
    - 跑上面的 `recheck`。1 或 3 就不往下，直接做第 5 步，原因寫它印的那一行。
    - 跳過 Phase 1 到 Phase 3b，以及 Phase 3a 之後〈接回實際工作的目錄與 branch〉那一段（沒有 implement 換過目錄）。從 Phase 4 開始：先跟上預設 branch，再 verify；要修的 finding 在這條 branch 上修，修好再 verify，輪數上限照舊。
+   - Phase 4 的第一段印出 `Stopped: before verify` 時（#882），這一張停在那裡：那個 PR 的正文寫明沒有 verify 過，原因在總報告。同一個 run 不再交出它；人刪掉它的資料夾之後，之後的 rest 會再接手。
    - Phase 5 把修正推到同一條 branch，更新那個 PR，不開新的；PR 原來的正文留著，只換兩個記號之間那一段 `/idd-all rest` 的結果。PR 已經關掉、branch 已經刪掉、有別人 push 過，或有人在這段時間表示反對（要求修改、在 PR 或 issue 上留言、加 label、改標題等），`close-stage.py push` 以 3 結束，什麼都不推、PR 的正文也不改：這一張停下，原因寫它印的那一行。Phase 5c、Phase 6 與第 5 步照舊。
    - 任何一步停下，就是這一張停下：PR 開著，原因在總報告，下一個照跑。
 
@@ -317,7 +318,7 @@ if [ "$(gh api "repos/$GITHUB_REPO" --jq .permissions.push 2>/dev/null)" = true 
 
    `here` 或清理的 `reset` 以 4 結束：照下面「整個 run 停下」的最後一列結束這一次的呼叫，不 `record`（這一張已經是另一個 session 的）。以 1 結束：這個資料夾不是 run 替這一張建、綁定這一張的那一個，可能是別的 session 的，所以不清標記、不跑單張流程、不在裡面寫任何東西；原因是目前的目錄時照「整個 run 停下」目前的目錄那一列，其他原因就照下面 `record`，原因寫 `here` 印的那一行。清理的 `reset` 以 3 結束（鎖檔打不開、標記清不掉）：照樣做下面的 `record`，把 `reset` 印的那一行加進原因；標記可能還留在那個資料夾裡，rest 本來就不刪資料夾，總報告會列出它。
 
-   這一張的 Phase 6 報告有 `Stopped:` 時，把那一行從標準輸入傳給 `record`（abort 時傳 abort 的原因）；close stage 回 merged、`closes` 是 false 而 `claim` 是 `other` 時，原因照 5c.1 跑 `settle-merge` 之後的答案寫（沒有接成就是那裡的 `Stopped:` 那一行；issue 已經關了就不必有原因），不寫成由停掉的 session 結案；`claim` 是 `unwritten` 時傳 Phase 6 的那一行 `Stopped:`（沒有 session 拿著結案權，不能寫成由別的 session 結案）；issue 已經結案而報告仍有 `Stopped:` 時照樣傳，總報告會把它列在 closed 那一筆底下。停在 verify 之前的那一張（#882），PR 開成時在那一行後面接上 `; PR #<P> is open and not verified: after the reset run /idd-verify #<N> --pr <P>`（`<P>` 換成 PR 號，`<N>` 換成 issue 號）：總報告只有原因，沒有 `Next:`。沒有原因可傳，就不帶 `--reason-stdin`，也不必有 heredoc。結果是 closed 還是 stopped 由 helper 自己向 GitHub 讀，不在這裡判斷。下面這一段刻意不縮排：heredoc 的結束行要從行首開始，縮排了就不會結束。
+   這一張的 Phase 6 報告有 `Stopped:` 時，把那一行從標準輸入傳給 `record`（abort 時傳 abort 的原因）；close stage 回 merged、`closes` 是 false 而 `claim` 是 `other` 時，原因照 5c.1 跑 `settle-merge` 之後的答案寫（沒有接成就是那裡的 `Stopped:` 那一行；issue 已經關了就不必有原因），不寫成由停掉的 session 結案；`claim` 是 `unwritten` 時傳 Phase 6 的那一行 `Stopped:`（沒有 session 拿著結案權，不能寫成由別的 session 結案）；issue 已經結案而報告仍有 `Stopped:` 時照樣傳，總報告會把它列在 closed 那一筆底下。停在 verify 之前的那一張（#882），PR 開成時在那一行後面接上 `; PR #<P> is open and not verified: after the reset run /idd-all #<N>`（`<P>` 換成 PR 號，`<N>` 換成 issue 號；這個 run 帶 `--review` 時，結尾再加 ` --review`）：總報告只有原因，沒有 `Next:`。沒有原因可傳，就不帶 `--reason-stdin`，也不必有 heredoc。結果是 closed 還是 stopped 由 helper 自己向 GitHub 讀，不在這裡判斷。下面這一段刻意不縮排：heredoc 的結束行要從行首開始，縮排了就不會結束。
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rest-queue.py" record --cwd "$REST_ROOT" --repo "$GITHUB_REPO" --issue "$N" --token "$TOKEN" --reason-stdin <<'IDD_REASON'
@@ -2450,13 +2451,21 @@ elif [ "$PATH_AXIS" = "PR" ]; then
     VERIFY_BOX="[x]"; VERIFY_LINE="Verify gate clean — see the verify report on issue #${N}. /idd-all merges this PR next if CI and the close-stage guardrails pass."
   fi
   # <<< verify-line
+  # >>> no-verify-line
   # #882: a run that stopped before verify has no report to point to: the text says that nothing was verified, whatever the
-  # gate found, and leaves the merge to a person in the words of the other cases
+  # gate found. A later rest run may take the pull request over, which begins with a verify (#940); not after --review or
+  # with a stop mode: those leave it to a person, in the words of the other cases
   NO_VERIFY=$(jq -r '.stop_before_verify // empty' "$CWD/.claude/.idd/state/idd-all-run-$N.json" 2>/dev/null) || NO_VERIFY=""
   if [ -n "$NO_VERIFY" ]; then
     VERIFY_STATE="not run"
-    VERIFY_BOX="[ ]"; VERIFY_LINE="Verify gate: not run. **These commits are not verified**: ${NO_VERIFY}, and this run was set to stop before verify in that case. It will not merge this PR; a person decides. To go on from verify, without a new diagnosis or implementation: after the reset, run /idd-verify #${N} --pr with the number of this pull request."
+    VERIFY_BOX="[ ]"; VERIFY_LINE="Verify gate: not run. **These commits are not verified**: ${NO_VERIFY}, and this run was set to stop before verify in that case."
+    if [ "$RUN_REVIEW" = no ] && [ "$STOP_MODE_RUN" = none ]; then
+      VERIFY_LINE="${VERIFY_LINE} This run did not merge this PR; a later /idd-all rest run may verify them on this branch and merge it. To go on at once after the reset, run /idd-all #${N}."
+    else
+      VERIFY_LINE="${VERIFY_LINE} It will not merge this PR; a person decides. To go on after the reset, run /idd-all #${N} again with the same flags."
+    fi
   fi
+  # <<< no-verify-line
   # >>> waits-mark
   # #940: a later rest run takes over the open PRs of this account, and tells one that waits for a person by these words
   # and those of the texts above that leave it to one (scripts/lib/openpr.py): in the text whatever the gate said
@@ -2853,10 +2862,11 @@ Undo:                                                   (only when something was
 
 結果檔的 status 是 `stopped`、而 `merge_attempted` 或 `push_attempted` 的值是 `true` 時，merge 或 push 可能已經發生（例如 merge 成功但讀不到確認，或 helper 在呼叫之後被中斷）：照 reason 回報，並列出 `Undo:`。值是 `"refused"` 時，GitHub 拒絕了 merge 或 push、什麼都沒落地，不列 `Undo:`（verify r4 #23）。
 
-**停在 verify 之前的 run（#882）**：不論帶不帶 `--review` 都用上面這個樣板，不用「awaiting human acceptance」那一份，那一份說的是驗證過的 run。`Stopped:` 照抄 Phase 4 印的 `before verify — …`（有額度重置的時間就在裡面），`Done:` 寫 `opened PR #${PR} (not verified)`，`Next:` 寫兩個做法：
+**停在 verify 之前的 run（#882）**：不論帶不帶 `--review` 都用上面這個樣板，不用「awaiting human acceptance」那一份，那一份說的是驗證過的 run。`Stopped:` 照抄 Phase 4 印的 `before verify — …`（有額度重置的時間就在裡面），`Done:` 寫 `opened PR #${PR} (not verified)`，`Next:` 照這個順序寫三個做法：
 
-- 額度重置之後跑 `/idd-verify #${N} --pr ${PR}`：只驗證這個 PR，不重做診斷與實作。乾淨就由人合併，再跑 `/idd-close #${N}`。有要修的，在這條 branch 上用 `/idd-implement #${N}` 修，跑 `git -C ${CWD} push origin ${BRANCH}`，再驗一次：PR 已經開著時 `/idd-implement` 不 push，而 `--pr` 驗的是 GitHub 上的 PR head，沒有 push 的修正不會被驗到。
-- 想要自動修正與合併，額度重置之後再跑一次 `/idd-all #${N}`：它接續這條 branch 與這個 PR，重新探測，額度回來了就照常 verify、合併、結案。它會照 Phase 2 與 Phase 3 走過診斷與實作。
+- 額度重置之後再跑一次 `/idd-all #${N}`，帶同樣的旗標：它接續這條 branch 與這個 PR，重新探測。Diagnosis 還成立就直接沿用，實作只做剩下的部分（#350），然後照常 verify、合併、結案。
+- 這樣的 PR 有好幾個時，`/idd-all rest` 也會接手（#940）。先前的 rest 替那一張留下的 `.claude/worktrees/rest-${N}` 要先由人看過並刪掉，這個 repo 也不能有工作樹 checkout 著它的 branch（指名 issue 的 run 停下時，clone 就在那條 branch 上）。帶 `--review` 或有停止模式的 run 開的 PR，rest 不接手。
+- 要由人合併時跑 `/idd-verify #${N} --pr ${PR}`：只驗證這個 PR，不重做診斷與實作。它的報告是 PR 上的一則留言，而 PR 上有人留言時（這個帳號也算），run 不合併它，所以之後 `/idd-all` 與 rest 都不會再合併這個 PR。乾淨就由人合併，再跑 `/idd-close #${N}`。有要修的，在這條 branch 上用 `/idd-implement #${N}` 修，跑 `git -C ${CWD} push origin ${BRANCH}`，再驗一次：PR 已經開著時 `/idd-implement` 不 push，而 `--pr` 驗的是 GitHub 上的 PR head，沒有 push 的修正不會被驗到。
 
 PR 沒有開成時（CI 閘門沒過、`pr-check` 回 `ask`），`Stopped:` 寫那一道的原因，另加一句這些 commit 也沒有 verify 過。
 
@@ -3052,7 +3062,7 @@ fi
 | spectra-apply 留下 unfinished tasks | 不 abort — Phase 4 verify 會抓出來 |
 | 到輪數上限仍有 Blocking（沒有停止模式） | 開 PR，正文寫明還沒過，Phase 5c 不 merge；`Stopped:` 之後逐列列出剩下的 finding。其中有安全漏洞才 abort、不 push |
 | `idd-verify` 以 `Verify stopped:` 結束（#629） | 沒有 verify 過：不修、不 push、不開 PR，commits 留在 branch；只清這次 run 自己的紀錄（#634） |
-| 無人值守、動工前額度就用完、config 設 `cross_model_quota: stop-before-verify`（#882） | 不 verify；照常過 Phase 4.5，push、開 PR，正文寫明沒有 verify 過；Phase 5c 不 merge；`Stopped:` 寫原因與重置時間，`Next:` 寫怎麼從 verify 接著跑 |
+| 無人值守、動工前額度就用完、config 設 `cross_model_quota: stop-before-verify`（#882） | 不 verify；照常過 Phase 4.5，push、開 PR，正文寫明沒有 verify 過；Phase 5c 不 merge；`Stopped:` 寫原因與重置時間，`Next:` 寫怎麼接著跑 |
 | 停止模式停下而不合併（#595） | 開 PR、寫明 `next` 的原因，Phase 5c 不 merge。帶 `--review` 而 gate 乾淨時，PR 正文與沒有停止模式的 `--review` run 相同；剩下的列裡有安全漏洞就 abort、不 push（#886） |
 | `--in-chain` 或 rest mode 用在 Claude Code 雲端 session（#416） | Step 0.1 拒絕，照 `reason` 告訴使用者改怎麼跑 |
 | 雲端 session 沒裝 ralph-loop 而 interaction 是 unattended（#416） | Step 0.6 收掉剛建的 branch 後 abort，不降級；印出要加進 setup script 的那一行 |
