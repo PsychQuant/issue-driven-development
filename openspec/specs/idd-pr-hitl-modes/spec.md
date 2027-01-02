@@ -19,7 +19,7 @@ Resolution precedence (first match wins):
 5. `pr_policy: always` → `(PR, unattended)`
 6. `pr_policy: never` → `(direct-commit, attended)`
 7. `pr_policy: ask` (explicitly set) → `AskUserQuestion`; first answer locks the tuple for the invocation. In rest mode (capability `idd-all-rest`) the question is asked once, before the run starts, and is which path the whole run takes
-8. `pr_policy` absent, and the user may not write to the repository (someone else's clone, #192) → `(direct-commit, attended)`, because a branch could not be pushed. This is so when the login of the user is known and is not the owner, and the permission of the user is none of `WRITE`, `MAINTAIN` and `ADMIN`; a permission that cannot be read counts as none. Only this default gives way: every step above comes first
+8. `pr_policy` absent, and GitHub does not show that the user may write to the repository (someone else's clone, #192) → `(direct-commit, attended)`, because nothing shows that a branch could be pushed. This is so when the login of the user is known and is not the owner, and the permission of the user is none of `WRITE`, `MAINTAIN` and `ADMIN`. A permission that cannot be read counts as none, a known limit: why it could not be read is not known, and the user may be able to write, yet the notice says `no push access` as for `READ`. An HTTP error of `gh api user` counts as a login that is not the owner (capability `third-party-target`). Only this default gives way: every step above comes first
 9. `pr_policy` absent otherwise (no config file, or field missing) → `(PR, unattended)` — v2.40.0 backward-compat default; protects existing `/loop` automation callers from interactive hang
 
 When GitHub does not say whether the repository is a fork, step 4 applies, with a warning.
@@ -80,10 +80,13 @@ The login is `me`, outside a Claude Code cloud session.
 | repository | permission | flag | `pr_policy` | result |
 | --- | --- | --- | --- | --- |
 | `them/up` | `READ` | none | absent | `(direct-commit, attended)`, third-party clone |
-| `them/up` | cannot be read | none | absent | `(direct-commit, attended)`, third-party clone |
+| `org/x` | cannot be read | none | absent | `(direct-commit, attended)`, third-party clone |
+| `them/up` | empty | none | absent | `(direct-commit, attended)`, third-party clone |
 | `me/own` | `ADMIN` | none | absent | `(PR, unattended)`, the default |
 | `org/x` | `WRITE` | none | absent | `(PR, unattended)`, the default |
-| `them/up`, the login cannot be read | `READ` | none | absent | `(PR, unattended)`, the default |
+| `them/up`, no connection for the login | `READ` | none | absent | `(PR, unattended)`, the default |
+| `them/up`, an HTTP error for the login | `READ` | none | absent | `(direct-commit, attended)`, third-party clone |
+| `me/own`, an HTTP error for the login | `ADMIN` | none | absent | `(PR, unattended)`, the default |
 | `them/up` | `READ` | none | `always` | `(PR, unattended)` |
 | `them/up` | `READ` | none | `never` | `(direct-commit, attended)` |
 | `them/up` | `READ` | `--pr` | absent | `(PR, unattended)` |

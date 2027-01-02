@@ -157,6 +157,8 @@ tests:
 
 Every line outside the block, and the block of every other marker, SHALL stay as it is. Only a last line without its newline is ended before the block is appended.
 
+This holds for a file with LF line ends in which the last line of a block stands behind its first line. For another file it is not promised, a known limit: with CRLF line ends a second block can be added, and with the last line of the block only before its first line, the lines behind the first line can be lost. The helper then exits 0 all the same.
+
 With `--direction exclude` the arguments SHALL be written as they are. With `--direction re-include` each argument is a path, and the block SHALL hold the lines for every folder on the way to it (`!a`, `a/*`, `!a/b`, `a/b/*`, `!a/b/c`), because git does not look for a file in a folder that is ignored.
 
 #### Scenario: A block is written again
@@ -188,9 +190,13 @@ With `--direction exclude` the arguments SHALL be written as they are. With `--d
 ---
 ### Requirement: The carve-out for the run log is not offered in someone else's clone
 
-When git ignores the run log `.claude/.idd/issue-runs/`, Stage 4.5 of `idd-issue` may offer to re-include it in the `.gitignore` of the repository. When the user picks that, the branch SHALL write the re-include block of that path through the helper, with the marker `IDD jsonl run-log carve-out (#55)`, and remove a line that is exactly `.claude/`. Afterwards the run log SHALL be trackable and every other file below `.claude/` SHALL still be ignored. A block of the format before #192, which is the line `# IDD multi-finding run log carve-out (idd-issue Stage 4.5, #55)` with the comments and patterns behind it, SHALL be removed first; the lines of the user around it SHALL stay.
+When git ignores the run log `.claude/.idd/issue-runs/`, Stage 4.5 of `idd-issue` may offer to re-include it in the `.gitignore` of the repository. When the user picks that, the branch SHALL write the re-include block of that path through the helper, with the marker `IDD jsonl run-log carve-out (#55)`, and remove every line that is exactly `.claude/` or `.claude`. A block of the format before #192, which is the line `# IDD multi-finding run log carve-out (idd-issue Stage 4.5, #55)` with the comments and patterns behind it, SHALL be removed first; the other lines of the user SHALL stay.
 
-In a clone of a repository the user may not write to, Stage 4.5 SHALL NOT offer this, whatever ignores the run log, because the file belongs to someone else: the two choices SHALL be to keep the run log on this machine and to stop (#193). The stage SHALL find out again whose clone it is in, because a variable of Step 0.5.E does not reach it. A permission it cannot read SHALL count as no write access; a login it cannot read counts as the user's own repository, as in the capability `third-party-target`.
+Afterwards git SHALL see the run log when all that ignored it was a rule for a folder above it, such as `.claude/`, that stands before the block in `.gitignore`, or in `info/exclude` or the user's global ignore file, which count less than `.gitignore`. A rule that matches the file itself (`*.jsonl`, `.claude/**`) still ignores it, and so does a rule such as `.claude/.idd/` that stands behind a block that is already up to date. The branch does not look whether it worked and reports success there too, a known limit.
+
+Every other new file below `.claude/` is ignored afterwards, by the line `.claude/*` of the block, unless a later rule of the user says otherwise. Where the whole folder was ignored before, that changes nothing; where only a part of it was, a new skill or rule that git saw before is now ignored, which is also a known limit.
+
+In a clone of a repository the user may not write to, Stage 4.5 SHALL NOT offer this, whatever ignores the run log, because the file belongs to someone else: the two choices SHALL be to keep the run log on this machine and to stop (#193). The stage SHALL find out again whose clone it is in, because a variable of Step 0.5.E does not reach it. A permission it cannot read SHALL count as no write access; a login it cannot read counts as in the capability `third-party-target`: as the user's own repository without a connection, and as a login that is not the owner after an HTTP error.
 
 Whether a run log may be committed at all is decided before this (capability `idd-issue-multi-finding-source`).
 
@@ -201,9 +207,19 @@ Whether a run log may be committed at all is decided before this (capability `id
 
 ##### Example: the run log and its neighbours
 
-- **GIVEN** a `.gitignore` with the one line `.claude/`
+| What ignores the run log | `.claude/skills/new/SKILL.md` before | The run log afterwards |
+| --- | --- | --- |
+| `.claude/` in `.gitignore` | ignored | seen by git |
+| `.claude` in `.gitignore` | ignored | seen by git |
+| `.claude/` in `.git/info/exclude` | ignored | seen by git |
+| `.claude/.idd/` in `.gitignore` | seen by git | seen by git |
+| `*.jsonl` in `.gitignore` | seen by git | ignored |
+| `.claude/**` in `.gitignore` | ignored | ignored |
+| `.claude/.idd/` in `.gitignore`, behind the block | ignored | ignored |
+
+- **GIVEN** a repository with the one rule of the row, and in the last row the block of an earlier run before it
 - **WHEN** the carve-out branch of Stage 4.5 runs
-- **THEN** git does not ignore `.claude/.idd/issue-runs/x.jsonl`, it still ignores `.claude/other/y`, and the line `.claude/` is gone
+- **THEN** the run log is as the row says, `.claude/skills/new/SKILL.md` is ignored, `.gitignore` has no line `.claude/` or `.claude`, and the decision is still `add-exception`
 
 #### Scenario: A block from before the helper
 
@@ -227,9 +243,11 @@ Whether a run log may be committed at all is decided before this (capability `id
 | --- | --- | --- |
 | another owner | permission `READ` | yes |
 | another owner | the permission cannot be read | yes |
-| another owner | the login cannot be read | no |
+| another owner | permission `READ`, and no connection for the login | no |
+| another owner | permission `READ`, and an HTTP error for the login | yes |
 | an organization | permission `WRITE` | no |
 | the user | permission `ADMIN` | no |
+| the user | an HTTP error for the login, and the permission cannot be read | yes |
 
 - **GIVEN** the clone of the row
 - **WHEN** the detection of the gate runs, in bash and in `zsh -f`
