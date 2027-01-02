@@ -2932,7 +2932,7 @@ abort 時:
 - `close-stage.py reset --cwd "$CWD" --issue "$N"`（#392 — 不留這次 run 的 run-state 給下一次 run 讀；只用在指名 issue 的 run，rest mode 改用下一項帶 `--rest-token` 的指令；還沒跑到 Step 0.7 的 run 不跑這一項：它沒有自己的紀錄，那裡的檔是別的 run 的，#620）
 - rest mode 不做上面兩項，改用一個指令 `close-stage.py reset --cwd "$CWD" --issue "$N" --rest-token "$TOKEN" --finish yes`：它拿著 run 的鎖、先查 token，再刪 run-state、結果檔、gate 的答案檔並清掉標記；以 4 結束時什麼都沒刪（標記也還在），這一次的呼叫就此結束
 - 例外（#602 r2）：`stop_replaced`（gate 或 `next` 帶 `replaced: true`）不跑上面的清理。那時 run-state 與 unattended 旗標屬於取代它的那一次 run，刪掉會讓那一次 run 也停下；只回報 `Stopped:` 與原因。Phase 6 的〈清理〉照跑：它帶這次 run 的 `run_id`，紀錄是取代者的就以 4 結束、什麼都不刪；紀錄已經不在（例如有人手動 `reset`）時只清標記（#620）
-- PR path（#903，雲端也一樣，#416）：清理之前先跑 Phase 4〈停下也交出 PR〉的那一步（Phase 4.5 的區塊已經自己呼叫過時不必再跑），把它印的 `Delivery` 那一行寫進回報。還沒有 branch、沒有 branch 的 run（#662）與不能公開的情況由它自己判斷
+- PR path（#903，雲端也一樣，#416）：清理之前先跑 Phase 4〈停下也交出 PR〉的那一步（Phase 4.5 的區塊已經自己呼叫過時不必再跑），把它印的 `Delivery` 那一行寫進回報。沒有 branch 的 run（#662）不 push，不能公開的也不開 PR，都由那一步自己判斷
 - 印出 `run-questions.py report --issue "$N"` 的每一行，再跑 `run-questions.py end`（rest 與批次的單張帶 `--join yes`，#918）。不跑 `end` 的話，這個 session 之後的 `AskUserQuestion` 會被拒絕
 - TaskList 標記當前 phase 為 in_progress(不要 mark completed)
 - 顯示「自己手動接手」的具體命令(例:`/idd-verify #19` 或 `gh pr create ...`)

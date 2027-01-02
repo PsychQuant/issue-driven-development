@@ -149,7 +149,7 @@ if rest[0] == "labels" and len(rest) == 2 and rest[1] in ("bug", "enhancement"):
 if rest[0] == "pulls" and len(rest) == 1:
     if method == "POST":
         n = 77 + len(state["pulls"])
-        pr = {"number": n, "title": fields["title"], "body": fields["body"], "state": "open", "draft": False,
+        pr = {"number": n, "title": fields["title"], "body": fields["body"], "state": "open", "draft": fields.get("draft") is True,
               "html_url": f"https://github.com/o/r/pull/{n}", "user": {"login": "me"}, "created_at": now, "merged_at": None,
               "head": {"ref": fields["head"], "sha": "0" * 40, "repo": {"id": 1}},
               "base": {"ref": fields["base"], "repo": {"id": 1}}}

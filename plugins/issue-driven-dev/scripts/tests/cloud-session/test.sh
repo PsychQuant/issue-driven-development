@@ -235,7 +235,8 @@ SH=bash
 step() { # needle [leading code] → runs the block as the Bash tool does, each in a shell of its own; what the model
          # carries from one call to the next is kept in $W/vars. The output is in OUT, the exit code in RC.
   local b; b="$(block "$1")"; [ -n "$b" ] || { fail "idd-all has a bash block with: $1" "not found in SKILL.md"; OUT=""; RC=99; return; }
-  { [ ! -f "$W/vars" ] || cat "$W/vars"; printf '%s\n' "${2:-}"; printf '%s\n' "$b" | sed 's/^  N="19" .*$/  N=7/; s/<OWNER.REPO>/o\/r/; s/^Skill(skill=.*/echo "CALLED ${IMPL_ARGS:-}"/'
+  { [ ! -f "$W/vars" ] || cat "$W/vars"; printf '%s\n' "${2:-}"; printf '%s\n' "$b" | sed 's/^  N="19" .*$/  N=7/; s/<OWNER.REPO>/o\/r/; s/^Skill(skill=.*/echo "CALLED ${IMPL_ARGS:-}"/' \
+      | sed "s/'<N>'/7/; s#'<CWD>'#'$C'#; s/^REASON=''/REASON='other'/; ${FILL:-}"   # a block that carries its own values (#414)
     printf ': > "%s"\nfor v in %s; do eval "x=\\${$v-}"; printf "%%s=%%q\\n" "$v" "$x" >> "%s"; done\n' "$W/vars" "$VARS" "$W/vars"; } > "$W/block.sh"
   [ -e "$W/spectra-bin/spectra" ] || { mkdir -p "$W/spectra-bin"; printf '#!/bin/sh\necho ok\n' > "$W/spectra-bin/spectra"; python3 -c 'import os,sys; os.chmod(sys.argv[1], 0o755)' "$W/spectra-bin/spectra"; }   # … and Spectra is installed
   OUT="$(cd "$C" && PATH="$W/spectra-bin:$PATH" CLAUDE_PLUGIN_ROOT="${ROOT:-$PLUGIN}" N=7 $SH "$W/block.sh" 2>&1)"; RC=$?; }
@@ -488,22 +489,26 @@ echo "cloud-session: commits are kept"
 MEETING='## Diagnosis\n\n### Type\nmeeting\n\n### Complexity\n\nSimple\n'
 keptrow() { # name — the state after a stop: what of idd/7-x is on origin, and how many pull requests there are
   printf '%s %s' "$(git -C "$O" rev-parse -q --verify refs/heads/idd/7-x > /dev/null && { [ "$(git -C "$O" rev-parse refs/heads/idd/7-x)" = "$(git rev-parse idd/7-x)" ] && echo kept || echo other; } || echo none)" "$(st 'len(d["pulls"])')"; }
-stopcase() { # name needle setup
-  local where; for where in true ""; do
+stopcase() { # name needle setup [what the pull request says]: with the fourth, the block hands over a draft by itself (#903)
+  local where there; for where in true ""; do
     DIAG_WAS="$DIAG"; [ "$3" != meeting ] && [ "$3" != unwind ] || DIAG="$MEETING"
     new "stop-$1-${where:-local}"; DIAG="$DIAG_WAS"; git checkout -q -b idd/7-x
     if [ "$3" = unwind ]; then mkdir -p .claude/.idd/attachments/issue-7; echo '{}' > .claude/.idd/attachments/issue-7/manifest.json; : > .git/info/exclude; printf '.claude/.idd/local.json\n' > .git/info/exclude
     else git commit -q --allow-empty -m "fix: x (#7)"; fi
     case "$3" in cifail) printf '{"ci":{"command":"false"}}\n' > .claude/.idd/local.json ;; cierror) printf '{"ci":{"mode":"bogus"}}\n' > .claude/.idd/local.json ;;
       comments) echo repos/o/r/issues/7/comments > "$CLOUD_GH/fail" ;; repo) echo repos/o/r > "$CLOUD_GH/fail" ;; esac
-    tuple PR unattended idd/7-x; step "$2" "export CLAUDE_CODE_REMOTE=$where"; rm -f "$CLOUD_GH/fail"
+    tuple PR unattended idd/7-x; step "$2" "export CLAUDE_CODE_REMOTE=$where IDD_CLOSE_STAGE_TEST=1 IDD_TEST_ORIGIN_ROOT='$W'"; rm -f "$CLOUD_GH/fail"
+    if [ -n "${4:-}" ]; then
+      assert_eq "$1, ${where:+cloud}${where:-local}: the branch is on origin, with a draft that says why" "kept 1 True $4" \
+        "$(keptrow) $(st 'd["pulls"][0]["draft"]') $(st 'd["pulls"][0]["body"]' | python3 "$PLUGIN/scripts/deliver.py" read | jq -r .reason)"; continue
+    fi
     if [ -n "$where" ]; then
       assert_eq "$1, cloud: the branch is on origin, no pull request" "kept 0" "$(keptrow)"; assert_grep "… and the output says so" "pushed idd/7-x" "$OUT"
     else assert_eq "$1, local: nothing is pushed, as before" "none 0" "$(keptrow)"; refute_grep "… and nothing is said about it" "in this container" "$OUT"; fi
   done; }
 stopcase "Phase 4, the issue became a meeting" 'P4_TYPE=unknown' meeting
-stopcase "Phase 4.5, the CI command fails" 'GATE_RECORD=' cifail
-stopcase "Phase 4.5, the gate cannot run" 'GATE_RECORD=' cierror
+stopcase "Phase 4.5, the CI command fails" 'GATE_RECORD=' cifail ci-failed
+stopcase "Phase 4.5, the gate cannot run" 'GATE_RECORD=' cierror ci-error
 stopcase "Phase 5, the issue became a meeting" 'PRC_DIR=' meeting
 stopcase "Phase 5, the comments cannot be read" 'PRC_DIR=' comments
 stopcase "the meeting unwind, with its manifest commit" 'UW_TYPE=' unwind
@@ -526,7 +531,9 @@ for s in yes "" maybe; do
   assert_grep "… and the line says where the commits are" "They exist only in this container" "$OUT"
 done
 tuple PR unattended idd/7-x; step '--security "$SECURITY"' 'export CLAUDE_CODE_REMOTE=true'; assert_eq "the step of the skill, SECURITY not filled in: not pushed" "none 0" "$(keptrow)"
-keep --security no; assert_eq "BRANCH lost: the only branch of #7 is found" "0 kept 0" "$RC $(keptrow)"
+rm -f "$IDD_CLOUD_HOLD"; FILL="s/^SECURITY=''/SECURITY='unverified'/"; step '--security "$SECURITY"' 'export CLAUDE_CODE_REMOTE=true'; FILL=""
+assert_eq "… filled in: pushed, with a draft" "kept 1" "$(keptrow)"; git push -q origin :idd/7-x 2> /dev/null
+keep --security no; assert_eq "BRANCH lost: the only branch of #7 is found" "0 kept 1" "$RC $(keptrow)"
 keep --security yes; assert_eq "nothing new since: nothing to say no to" 0 "$RC"; assert_grep "… and the line says so" "has no commit that is not on origin" "$OUT"
 # a refusal is remembered (PR #773 review): withheld, then an early stop, then a verify
 # spec-example: cloud-session-runtime / a withheld branch stays withheld until a complete clean verify or the person clears it
