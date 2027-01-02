@@ -15,8 +15,8 @@ unset CLAUDE_PLUGIN_ROOT IDD_GH_BIN GH_TOKEN GH_REPO GH_HOST CLAUDE_CODE_REMOTE 
 . "$HERE/fixture.sh"; cond_repo >/dev/null 2>&1; export PATH="$W/bin:$PATH"
 printf '## Closing Summary\n\nThe crash is gone.\n' > "$W/summary.md"
 
-ask() { # [more arguments] → OUT, RC; DIR, SUM and WHO replace the clone, the summary and who attends
-  OUT="$(CLAUDE_CODE_REMOTE="${REMOTE-true}" CLAUDE_CODE_SESSION_ATTENDED="${WHO-}" python3 -I "$PLUGIN/scripts/close-conditions.py" \
+ask() { # [more arguments] → OUT, RC; DIR and SUM replace the clone and the summary
+  OUT="$(CLAUDE_CODE_REMOTE="${REMOTE-true}" python3 -I "$PLUGIN/scripts/close-conditions.py" \
          --repo o/r --issue 7 --cwd "${DIR:-$W/clone}" --summary "${SUM:-$W/summary.md}" "$@" 2>&1)"; RC=$?; }
 failing() { printf '%s\n' "$OUT" | sed -n 's/^\([0-9]*\) does not hold — .*/\1/p' | tr '\n' ' ' | sed 's/ $//'; }
 # The cases of a table run a few at a time, each with its own state and clone: `start ID CHANGE [PATH that does not answer]`
@@ -76,7 +76,7 @@ assert_eq "… the last line names the step" 1 "$(last | grep -c '^Close stopped
 # 5: an attachment that no manifest of this container knows
 cond_state 'issue["body"] += "\n![shot](https://github.com/user-attachments/assets/0aaaaaaa-1111-2222-3333-444444444444)\n"'
 ask; assert_eq "item 5: an attachment, and no manifest in this container" "1 [5]" "$RC [$(failing)]"
-REMOTE="" ask; refute_grep "… on the person's own machine that is today's 'nothing was handled'" "^5 does not hold" "$OUT"
+REMOTE="" ask; refute_grep_re "… on the person's own machine that is today's 'nothing was handled'" "^5 does not hold" "$OUT"
 # 7: a commit of the pull request that is not on the default branch
 git clone -q "$W/o/r.git" "$W/late"; git -C "$W/late" fetch -q origin refs/pull/9/head; git -C "$W/late" checkout -q -b late FETCH_HEAD
 echo more > "$W/late/more.txt"; git -C "$W/late" add -A; git -C "$W/late" commit -q -m "one more"; LATE="$(git -C "$W/late" rev-parse HEAD)"
@@ -102,7 +102,7 @@ i=100; while IFS='|' read -r want count text; do i=$((i + 1)); start "$i" "$(pri
 i=100; while IFS='|' read -r want count text; do
   i=$((i + 1)); got "$i"; assert_eq "'$text' ($count): items that do not hold: [$want]" "$want" "$(failing)"
 done < "$W/gaps"
-got 101; assert_grep "… and the line says what belongs in the summary" "^10 holds — .*the cross-model seat did not review" "$OUT"
+got 101; assert_grep_re "… and the line says what belongs in the summary" "^10 holds — .*the cross-model seat did not review" "$OUT"
 
 echo "close-conditions: what cannot be read does not hold"
 cat > "$W/unread" <<'ROWS'
@@ -116,17 +116,8 @@ cond_state; echo repos/o/r/issues/7/comments > "$CLOUD_GH/fail"; ask
 assert_eq "the comments of the issue do not answer: not one of the items that read them holds" "1 1" "$RC $(failing | grep -cE '^1 3 5 .*8 9 10 11$')"
 rm -f "$CLOUD_GH/fail"
 
-echo "close-conditions: what a person went past"
-cond_state 'pr["merged_by"] = None'
-WHO=1 ask --accepted 2; assert_eq "a person accepted item 2" "0 1" "$RC $(printf '%s\n' "$OUT" | grep -c '^2 accepted — ')"
-WHO=1 ask --accepted 11; assert_eq "one that nobody accepted still stops" "1 [2]" "$RC [$(failing)]"
-ask --accepted 2; assert_eq "nobody attends the session: --accepted does not count" "1 [2]" "$RC [$(failing)]"
-cond_state 'ic["body"] = ic["body"].replace("- [x] add", "- [ ] add"); d["pulls"].insert(0, pull(10, "open", "Refs #7", "2" * 40, None))'
-WHO=1 ask --accepted 3,6,8; assert_eq "what always stopped the close cannot be accepted" "1 [3 6]" "$RC [$(failing)]"
-cond_state; printf 'kind=security\nreason=r1\n' > "$IDD_CLOUD_HOLD"; WHO=1 ask --accepted 12; assert_eq "nor can a security hold" "1 [12]" "$RC [$(failing)]"; rm -f "$IDD_CLOUD_HOLD"
-
 echo "close-conditions: the rest"
-for bad in "--issue 7x" "--accepted 13" "--scrub-level none" "--nope 1"; do
+for bad in "--issue 7x" "--accepted 2" "--scrub-level none" "--nope 1"; do
   # shellcheck disable=SC2086
   OUT="$(python3 -I "$PLUGIN/scripts/close-conditions.py" --repo o/r --cwd "$W/clone" --summary none $bad 2>&1)"; assert_eq "usage: $bad" 2 "$?"; done
 assert_eq "the pattern of a test file is the one of Step 1.6" \

@@ -2,11 +2,11 @@
 """close-conditions.py — may /idd-close close this issue without asking anybody? (#918)
 
 usage:
-  close-conditions.py --repo R --issue N --cwd DIR --summary FILE|none [--scrub-level L] [--accepted 2,7]
+  close-conditions.py --repo R --issue N --cwd DIR --summary FILE|none [--scrub-level L]
 
 R: the repository the issue lives in. DIR: the clone. FILE: the closing summary as it will be posted; `none` before it is
 written, and then item 12 says that the text was not checked yet. L: the privacy level it is posted at (enforce, the
-default, warn or light). --accepted: the items a person who is there said to go past.
+default, warn or light).
 
 The twelve items are a closed list; nothing is added or left out because it is alike. What cannot be read does not hold.
 
@@ -25,15 +25,11 @@ The twelve items are a closed list; nothing is added or left out because it is a
   11  after the merge nobody else commented on the issue or its pull requests, and the issue was not opened again
   12  the session holds no posts, and the checks of gh-egress.sh find nothing in the summary
 
-stdout: one line for each item, `<n> holds — <why>` or `<n> does not hold — <why>` (`<n> accepted — <why>` for one of
---accepted), then `result: …`. When an item that nobody accepted does not hold, the last line is
-`Close stopped: <step> (item <n>) — <why>`, for the first such item.
+stdout: one line for each item, `<n> holds — <why>` or `<n> does not hold — <why>`, then `result: …`. When an item does not
+hold, the last line is `Close stopped: <step> (item <n>) — <why>`, for the first such item.
 
-Exit 0: all hold, or the ones that do not were accepted · 1: not · 2: usage.
-
---accepted is for what a person could go past before this script, so it does not count for the items in HARD, which always
-stopped the close, for a `security` hold, nor in a cloud session that nobody attends (CLAUDE_CODE_SESSION_ATTENDED is not
-1). Whether it was a person who said so cannot be seen here: that is up to the skill.
+Exit 0: all hold · 1: not · 2: usage. There is no argument to go past an item: a person who is there is asked by the skill,
+and what they say does not become an answer of this script.
 
 It reads and decides; it writes nothing to GitHub and nothing into the working tree. It fetches the default branch, and a
 head of a pull request that the clone does not have, without making a branch or a tag.
@@ -65,15 +61,10 @@ from verifyhistory import POINTER_RE, REPORT_RE, opening   # noqa: E402
 
 STEPS = {1: "Step 0", 2: "Step 1.55", 3: "Step 0", 4: "Step 1", 5: "Step 1.4", 6: "Step 1.5", 7: "Step 1.55", 8: "Step 1.57",
          9: "Step 1.6", 10: "Step 3.8", 11: "Step 3.8", 12: "Step 4"}
-HARD = (3, 6, 8)   # Steps 0, 1.5 and 1.57 refuse whoever asks
 
 
 class No(Exception):
     """The item does not hold; the message says why."""
-
-
-class Security(No):
-    """… and no person can accept it."""
 
 
 def shown(text):
@@ -603,7 +594,7 @@ def item_12(case):
         rc, kind, _ = run("bash", "-c", '. "$0"; idd_cloud_hold_kind; idd_cloud_hold_reason', os.path.join(LIB, "cloud-session.sh"))
         kind, _, why = kind.partition("\n")
         if kind != "none":
-            raise (No if kind == "show-first" else Security)(f"this session holds its posts ({shown(kind) or 'unreadable'}): {shown(why)}")
+            raise No(f"this session holds its posts ({shown(kind) or 'unreadable'}): {shown(why)}")
     if case.summary is None:
         return "no hold; the summary is not written yet, so its text was not checked"
     rc, _, err = helper("gh-egress.sh", "check", "--body-file", case.summary, "--scrub-attested", case.level)
@@ -617,15 +608,14 @@ ITEMS = {n: globals()[f"item_{n}"] for n in range(1, 13)}
 
 
 def main(argv):
-    allowed, opts, i = {"--repo", "--issue", "--cwd", "--summary", "--scrub-level", "--accepted"}, {}, 0
+    allowed, opts, i = {"--repo", "--issue", "--cwd", "--summary", "--scrub-level"}, {}, 0
     while i < len(argv) and argv[i] in allowed and argv[i] not in opts and i + 1 < len(argv):
         opts[argv[i]] = argv[i + 1]
         i += 2
-    accepted, summary = opts.get("--accepted", ""), opts.get("--summary", "")
+    summary = opts.get("--summary", "")
     ok = (i == len(argv) and {"--repo", "--issue", "--cwd", "--summary"} <= set(opts) and os.path.isdir(opts["--cwd"])
           and re.fullmatch(r"[1-9][0-9]{0,8}", opts["--issue"]) and (summary == "none" or os.path.isfile(summary))
-          and opts.get("--scrub-level", "enforce") in ("enforce", "warn", "light")
-          and re.fullmatch(r"(?:(?:[1-9]|1[0-2])(?:,(?:[1-9]|1[0-2]))*)?", accepted))
+          and opts.get("--scrub-level", "enforce") in ("enforce", "warn", "light"))
     if ok:
         try:
             gh_rest.split_repo(opts["--repo"])
@@ -633,27 +623,18 @@ def main(argv):
             ok = False
     if not ok:
         print("close-conditions: usage: close-conditions.py --repo R --issue N --cwd DIR --summary FILE|none "
-              "[--scrub-level enforce|warn|light] [--accepted 2,7]", file=sys.stderr)
+              "[--scrub-level enforce|warn|light]", file=sys.stderr)
         return 2
-    if cloudsession.is_cloud() and os.environ.get("CLAUDE_CODE_SESSION_ATTENDED") != "1" and accepted:
-        print("note: nobody attends this cloud session, so --accepted does not count")
-        accepted = ""
-    accepted = {int(n) for n in accepted.split(",") if n} - set(HARD)
     case = Case(opts["--repo"], int(opts["--issue"]), os.path.abspath(opts["--cwd"]),
                 None if summary == "none" else os.path.abspath(summary), opts.get("--scrub-level", "enforce"))
     left, first = [], ""
     with tempfile.TemporaryDirectory(prefix="idd-close-conditions-") as case.scratch:
         for n, item in ITEMS.items():
-            may_accept = True
             try:
                 word, why = "holds", item(case)
             except Exception as exc:   # whatever could not be read does not hold
-                may_accept = not isinstance(exc, Security)
                 known = isinstance(exc, (No, issueprs.Unread, gh_rest.GhError, ghread.Stop))
                 word, why = "does not hold", " ".join((str(exc) if known else f"it could not be read ({exc.__class__.__name__})").split())
-            if word != "holds" and n in accepted and may_accept:
-                word = "accepted"
-            elif word != "holds":
                 left.append(n)
                 first = first or f"Close stopped: {STEPS[n]} (item {n}) — {why}"
             print(f"{n} {word} — {why}", flush=True)

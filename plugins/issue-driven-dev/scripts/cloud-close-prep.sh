@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
 # cloud-close-prep.sh — make a Claude Code cloud session ready for /idd-close, so that nobody has to (#779).
 #
-# Usage: cloud-close-prep.sh --repo OWNER/REPO [--cwd DIR]
+# Usage: cloud-close-prep.sh --repo OWNER/REPO [--issue N] [--cwd DIR]
 #
 # Outside a cloud session it prints nothing and exits 0. In a cloud session it takes these steps, in this order:
-#   1. nobody attends the session                → stop. A closing summary notifies the people who follow the issue and
-#                                                  cannot be called back, and the warnings of Steps 1.55 and 1.6 need a
-#                                                  person's judgement (the questions of a run never time out).
+#   1. nobody attends the session, no --issue    → stop: there is no issue whose conditions could be read (the use that only
+#                                                  reopens an issue passes none).
 #   2. this session holds its posts (#778)       → a security hold stops; show-first is said, because gh-egress.sh will
 #                                                  refuse every text the person has not seen.
 #   3. the repository cannot be read over REST   → stop, with the hint of gh-rest.sh (attach the repository).
@@ -15,8 +14,12 @@
 #      session. The gate itself is unchanged: when the install fails this stops, before anything is posted.
 #   5. the clone is shallow                      → fetch the rest of the history once. When that fails it says so and goes
 #                                                  on; the steps that read commits ask again (exit 0 is not "whole").
+#   6. nobody attends the session                → ask close-conditions.py (#918). A closing summary notifies the people who
+#                                                  follow the issue and cannot be called back, so without a person it is
+#                                                  posted only when all twelve conditions hold; else stop with the first
+#                                                  one that does not.
 #
-# Exit: 0 ready (or not a cloud session) · 1 stopped; the last line is `Close stopped: Step 0 — <reason>` · 2 usage.
+# Exit: 0 ready (or not a cloud session) · 1 stopped; the last line is `Close stopped: <step> — <reason>` · 2 usage.
 #   cloud-close-prep.sh history [--cwd DIR]   only step 5, silent when the history is whole: exit 0 when it is whole (or
 #                                             this is not a cloud session), 3 when it is not and could not be fetched.
 #   cloud-close-prep.sh tip [--cwd DIR]       in a cloud session, fetch the default branch and print its commit when HEAD
@@ -27,12 +30,12 @@ set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/lib/cloud-session.sh" || exit 2
 
-MODE=all; REPO=""; DIR="$PWD"
+MODE=all; REPO=""; ISSUE=""; DIR="$PWD"
 case "${1:-}" in history|tip) MODE="$1"; shift ;; esac
 while [ $# -gt 0 ]; do
   case "$1" in
-    --repo|--cwd) [ $# -ge 2 ] || { echo "cloud-close-prep: $1 needs a value" >&2; exit 2; }
-                  if [ "$1" = --repo ]; then REPO="$2"; else DIR="$2"; fi; shift 2 ;;
+    --repo|--cwd|--issue) [ $# -ge 2 ] || { echo "cloud-close-prep: $1 needs a value" >&2; exit 2; }
+                  case "$1" in --repo) REPO="$2" ;; --issue) ISSUE="$2" ;; *) DIR="$2" ;; esac; shift 2 ;;
     *) echo "cloud-close-prep: unknown argument '$1'" >&2; exit 2 ;;
   esac
 done
@@ -64,7 +67,7 @@ if [ "$MODE" = tip ]; then
 fi
 [ -n "$REPO" ] || stop "the repository of the issue is not known (GITHUB_REPO is empty)"
 
-[ "$(idd_cloud_interaction)" = attended ] || stop "nobody attends this cloud session. A closing summary notifies people and cannot be called back, and its warnings need a person: run /idd-close in a session you are in, cloud or local"
+[ -n "$ISSUE" ] || [ "$(idd_cloud_interaction)" = attended ] || stop "nobody attends this cloud session, and without a person /idd-close only closes an issue whose twelve conditions hold: run this in a session you are in, cloud or local"
 
 case "$(idd_cloud_hold_kind)" in
   security) stop "an earlier run in this session found a security problem, and nothing is posted until a person checked it and cleared the hold: $(idd_cloud_hold_reason)" ;;
@@ -95,4 +98,8 @@ if ! parser_ready; then
 fi
 
 whole_history || :
+if [ "$(idd_cloud_interaction)" != attended ]; then
+  echo "→ Nobody attends this cloud session: the issue is closed only when all twelve conditions hold"
+  python3 -I "$HERE/close-conditions.py" --repo "$REPO" --issue "$ISSUE" --cwd "$DIR" --summary none || exit 1
+fi
 exit 0
