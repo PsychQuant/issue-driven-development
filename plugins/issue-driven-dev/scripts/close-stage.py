@@ -1087,8 +1087,9 @@ def refreshed(repo, url, body_file):
 
 
 def open_prs_of(repo, branch, author=None):
-    """The open pull requests from `branch` of the repository (not a fork's), each with its url; of `author` alone when given."""
-    prs = gh_json(["pr", "list", "--repo", repo, "--head", branch, "--state", "open", "--json", "url,isCrossRepository,author"],
+    """The open pull requests from `branch` of the repository (not a fork's), each with its url and base; of `author` alone when given."""
+    prs = gh_json(["pr", "list", "--repo", repo, "--head", branch, "--state", "open",
+                   "--json", "url,isCrossRepository,baseRefName,author"],
                   "the open pull requests of the branch")
     return [p for p in (prs if isinstance(prs, list) else []) if isinstance(p, dict) and p.get("isCrossRepository") is False
             and (author is None or (p.get("author") or {}).get("login") == author) and p.get("url")]
@@ -2074,7 +2075,7 @@ def check_origin(cwd, repo):
 
 
 def workflow_files(cwd, ref):
-    rc, out, err = run_cmd([GIT, "-C", cwd, "ls-tree", "-r", "-z", "--name-only", ref, "--", ".github/workflows"])
+    rc, out, err = run_cmd([GIT, "-C", cwd, "ls-tree", "--full-tree", "-r", "-z", "--name-only", ref, "--", ".github/workflows"])
     if rc != 0:
         raise Stop(f"could not list the workflows at {ref[:12]}: {err.strip()[:200]}")
     files = []
@@ -2811,6 +2812,10 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False, a
         check_taken_over(st, cwd, repo, n, took, base, sha, comments)
         check_no_ci_failure(st, cwd, n, took, sha, comments, None, partial)
     check_pr_people(repo, pr["number"], me)
+    # #982: whoever agreed that owners are asked, the merge is theirs; GitHub may not list the request yet, or not any more
+    owners = owners_asked(cwd, default, sha)
+    if owners:
+        raise Stop(f"PR #{pr['number']} is left for the owner, whether or not GitHub lists a request for a review: {owners}")
     remote, again_first = {}, ""
     if local == "pass":
         failed, pending, changed, idle = remote_checks_once(repo, pr["number"], sha, seen())
@@ -3835,18 +3840,28 @@ def pr_check(cwd, default, sha, title, body, agreed=False):
         return str(why)
 
 
-def check_open_pr_owners(cwd, repo, default, branch, agreed=False, pr=None):
+def check_open_pr_owners(cwd, repo, default, branch, agreed=False, pr=None, person=False):
     """Before a push of `branch`: Stop when a pull request of it is open (`pr`: the one that is known to be) and GitHub
     may ask an owner named in CODEOWNERS to review what is pushed (#982). GitHub does not document whether it asks again
-    for later commits, so it is taken to do so. What cannot be told stops as well. Without an open pull request the
-    push asks nobody, and pr-check comes before one is opened."""
+    for later commits, so it is taken to do so. What cannot be told stops as well; so does a pull request into another branch than the
+    default one, because the CODEOWNERS file of that branch counts for it. Without an open pull request the push asks
+    nobody, and pr-check comes before one is opened. `person`: the person using the session was told the reason and agreed
+    to this push; a read that failed stops all the same."""
+    if pr is None:
+        prs = open_prs_of(repo, branch)
+        if not prs:
+            return
+        other = next((p for p in prs if p.get("baseRefName") != default), None)
+        pr = (other or prs[0])["url"].rsplit("/", 1)[-1]
+        if other and not person:
+            raise Stop(f"PR #{pr} is open and does not go into the default branch; the CODEOWNERS file of its own base counts "
+                       "for it, and that one is not read here, so a person is asked first")
     try:
         why = owners_asked(cwd, default, git(cwd, "rev-parse", "--verify", f"refs/heads/{branch}^{{commit}}"), agreed)
+        why = None if person else why
     except Unread as exc:
         why = str(exc)
-    if why and pr is None:
-        pr = next((p["url"].rsplit("/", 1)[-1] for p in open_prs_of(repo, branch)), None)
-    if why and pr is not None:
+    if why:
         raise Stop(f"PR #{pr} is open, and a push to it may ask an owner for a review, so a person is asked first: {why}")
 
 
@@ -3866,16 +3881,17 @@ def note_pr_check(a, answer):
 
 
 def before_push(a):
-    """pr-check --cwd C --repo O/R --before-push B, for a run that names its issue, which pushes with git push: may B be
-    pushed without asking, or is its pull request open and a push may ask an owner for a review (check_open_pr_owners)?"""
-    if set(a) != {"--cwd", "--repo", "--before-push"} or not os.path.isdir(a["--cwd"]) or not REPO_RE.match(a["--repo"]) \
+    """pr-check --cwd C --repo O/R --before-push B [--person-agreed yes], for a run that names its issue, which pushes with
+    git push: may B be pushed without asking, or is its pull request open and a push may ask an owner for a review
+    (check_open_pr_owners)?"""
+    if set(a) - {"--person-agreed"} != {"--cwd", "--repo", "--before-push"} or a.get("--person-agreed", "yes") != "yes" or not os.path.isdir(a["--cwd"]) or not REPO_RE.match(a["--repo"]) \
             or not ref_format_ok(a["--cwd"], a["--before-push"]):   # any name git takes: the run only reads it
-        return usage("pr-check --before-push <branch> needs --cwd <dir> and --repo owner/repo, and nothing else")
+        return usage("pr-check --before-push <branch> needs --cwd <dir> and --repo owner/repo, takes --person-agreed yes, and nothing else")
     try:
         default = (gh_json(["api", f"repos/{a['--repo']}"], f"the default branch of {a['--repo']}") or {}).get("default_branch")
         if not isinstance(default, str) or not BRANCH_RE.match(default):
             raise Stop(f"could not read the default branch of {a['--repo']}")
-        check_open_pr_owners(a["--cwd"], a["--repo"], default, a["--before-push"])
+        check_open_pr_owners(a["--cwd"], a["--repo"], default, a["--before-push"], person="--person-agreed" in a)
     except Exception as exc:   # fail closed, as pr-check does
         reason = str(exc) if isinstance(exc, Stop) else f"internal error: {exc.__class__.__name__}: {exc}"
         print(json.dumps({"status": "ask", "reason": reason}, ensure_ascii=False))
@@ -3886,20 +3902,20 @@ def before_push(a):
 
 def cmd_pr_check(argv):
     a = parse(argv, {"--cwd": "value", "--default": "value", "--title-file": "value", "--body-file": "value",
-                     "--issue": "value", "--rest-token": "value", "--before-push": "value", "--repo": "value"})
+                     "--issue": "value", "--rest-token": "value", "--before-push": "value", "--repo": "value", "--person-agreed": "value"})
     if a is not None and "--before-push" in a:
         return before_push(a)
-    if a is None or "--repo" in a or not re.match(r"^[0-9]+$", a.get("--issue", "0")) or not (a.get("--cwd") and os.path.isdir(a["--cwd"])) or not BRANCH_RE.match(a.get("--default", "")) \
+    if a is None or "--repo" in a or a.get("--person-agreed", "yes") != "yes" or not re.match(r"^[0-9]+$", a.get("--issue", "0")) or not (a.get("--cwd") and os.path.isdir(a["--cwd"])) or not BRANCH_RE.match(a.get("--default", "")) \
             or not all(a.get(k) and os.path.isfile(a[k]) for k in ("--title-file", "--body-file")):
-        return usage("pr-check needs --cwd --default (a branch name) --title-file --body-file (existing files), optionally --issue <digits>; "
-                     "or --cwd --repo owner/repo --before-push <branch>")
+        return usage("pr-check needs --cwd --default (a branch name) --title-file --body-file (existing files), optionally --issue <digits> "
+                     "and --person-agreed yes; or --cwd --repo owner/repo --before-push <branch>")
     try:
         with open(a["--title-file"], encoding="utf-8") as fh:
             title = fh.read()
         with open(a["--body-file"], encoding="utf-8") as fh:
             body = fh.read()
         reason = pr_check(a["--cwd"], a["--default"], git(a["--cwd"], "rev-parse", "--verify", "HEAD^{commit}"), title, body,
-                          "--issue" in a and agreed_in(os.path.realpath(a["--cwd"]), a["--issue"]))
+                          "--person-agreed" in a or ("--issue" in a and agreed_in(os.path.realpath(a["--cwd"]), a["--issue"])))
     except Exception as exc:  # fail closed: a surprise means ask, never open
         reason = f"internal error: {exc.__class__.__name__}: {exc}"
     note_pr_check(a, {"status": "ask", "reason": reason} if reason else {"status": "open"})

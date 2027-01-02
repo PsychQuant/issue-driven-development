@@ -22,7 +22,8 @@
 #   --branch    the branch of the run. Lost or empty: the branch named idd/N or idd/N-*, when there is exactly one.
 #   In a cloud session the push is made by scripts/publish-gate.sh (#778): it checks the session's hold, origin and every
 #   commit from the confirmed default branch to the tip, and pushes that tip as TIP:refs/heads/B, without tags or
-#   submodules; anything but its exit 0 is not a push. A security finding also writes the session's security hold.
+#   submodules; anything but its exit 0 is not a push. Whether CODEOWNERS names an owner is not asked, also when the pull
+#   request is open (#982): losing the commits is worse than asking an owner too early. A security finding also writes the session's security hold.
 #
 # One `→` or `⚠` line on stdout, for the report (and the lines of the publish gate when it said no). Exit:
 #   0  nothing to do, or pushed          1  the push failed          3  not pushed on purpose

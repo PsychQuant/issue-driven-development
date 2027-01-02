@@ -37,7 +37,8 @@ start   begins a run and prints the list and the token of the run. A run whose l
         On the PR path it says when the default branch has a CODEOWNERS file (#982), since an issue that changes a file with
         an owner then stops before its pull request; it holds nothing back. --codeowners-agreed records for this run that a
         person agreed that those owners are asked for a review; only a person's own answer in the conversation is one. A run
-        that is resumed keeps it. It answers no other reason of pr-check, and a pull request whose review is pending is not merged.
+        that is resumed keeps it. It answers no other reason of pr-check, and the run merges no pull request that changes a
+        file with an owner. Given to a run that has begun, it brings the open pull requests back that only an owner held back.
 next    hands out the open pull requests first (#940), each as the one issue it declares, with "pr" and "resume_branch" beside
         "next": those of this account, from a branch idd/N or idd/N-… of this repository into the default branch, that
         nothing holds back (sorted_out, held_back and lib/openpr.py: closed lists; every other one is kept for the report
@@ -1427,6 +1428,20 @@ def next_pr(cwd, top, repo, st, lst):
     return None
 
 
+def owners_agreed_now(st):
+    """A person agreed, for a run that had begun without it, that owners are asked (#982): the pull requests next left for a
+    person because of an owner are judged anew. An issue that was recorded as existing work because of such a pull request
+    is no attempt any more: its pull request is what it is handed out for."""
+    if st.get("prs") is None:
+        return
+    back = {x["number"] for x in st["prs"]["left"] if codeowners.for_an_owner(x["reason"])}
+    if not back:
+        return
+    st["prs"] = {"done": False, "left": [x for x in st["prs"]["left"] if x["number"] not in back]}
+    st["attempts"] = [x for x in st["attempts"] if x.get("dir") or x.get("pr") or not x["reason"].startswith(EXISTING_WORK)
+                      or not back & {int(n) for n in re.findall(r"#(\d+)", x["reason"])}]
+
+
 def pr_lines(st, repo, lst):
     """What start says about the open pull requests: read before the run state is written, so that a list that cannot be
     read leaves no run behind."""
@@ -1654,9 +1669,11 @@ def cmd_start(argv):
         st = {"version": STATE_VERSION, "repo": repo, "path": path, "default": default, "origin": origin_url(top, repo),
               "review": review, "started_at": iso(now()), "updated_at": "", "attempts": [], "stop": None,
               "prs": {"done": False, "left": []}}   # the open pull requests come before the issues (#940)
-    pulls = pr_lines(st, repo, lst)
     if a.get("--codeowners-agreed"):
+        if not reststate.owners_agreed(st):
+            owners_agreed_now(st)
         st["codeowners_agreed"] = iso(now())
+    pulls = pr_lines(st, repo, lst)
     token = secrets.token_hex(12)   # printed once, below; the state keeps only its digest
     st["token_digest"] = reststate.digest(token)
     ensure_dirs_ignored(top)   # the directory of each issue is made below the top: git is not to list it there
@@ -1715,8 +1732,8 @@ def owners_lines(st):
     if st["path"] != "PR":
         return []
     if reststate.owners_agreed(st):
-        return ["CODEOWNERS: a person agreed that the owners of changed files are asked for a review in this run; a pull request "
-                "whose review is pending is not merged, and its issue stops at verified"]
+        return ["CODEOWNERS: a person agreed that the owners of changed files are asked for a review in this run; it merges no pull "
+                "request that changes such a file: the owner does, and its issue stops at verified"]
     found, unread = None, ""
     for path in codeowners.PLACES:   # GitHub uses the first
         try:

@@ -2558,15 +2558,17 @@ python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch idd/5-x --rest-t
 assert_eq "push with the pull request, none open: exits 0, origin has the branch, and it prints the URL" "0|yes|pr: https://github.com/o/r/pull/77" "$?|$(on_origin)|$(grep '^pr:' "$S/out")"
 assert_true "push with the pull request, none open: gh pr create was asked for the head idd/5-x on main" 'grep "\"pr\", \"create\"" "$G/calls.log" | grep -F "\"--head\", \"idd/5-x\"" | grep -qF "\"--base\", \"main\""'
 push_setup push-pr-open; printf 't\n' > "$S/title"; printf 'b\n' > "$S/body"
-printf '[{"url":"https://github.com/o/r/pull/12","isCrossRepository":false,"author":{"login":"tester"}}]\n' > "$G/prs-open.json"; : > "$G/calls.log"
+printf '[{"url":"https://github.com/o/r/pull/12","isCrossRepository":false,"baseRefName":"main","author":{"login":"tester"}}]\n' > "$G/prs-open.json"; : > "$G/calls.log"
 python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch idd/5-x --rest-token "$K" --base main --pr-title-file "$S/title" --pr-body-file "$S/body" > "$S/out" 2> "$S/err"
 assert_eq "push with the pull request, one open of this account: exits 0 and prints its URL" "0|pr: https://github.com/o/r/pull/12" "$?|$(grep '^pr:' "$S/out")"
 assert_true "push with the pull request, one open: its body is refreshed and none is opened" 'grep -q "\"pr\", \"edit\", \"https://github.com/o/r/pull/12\"" "$G/calls.log" && ! grep -q "\"pr\", \"create\"" "$G/calls.log"'
+push_setup push-other-base; printf '[{"url":"https://github.com/o/r/pull/12","isCrossRepository":false,"baseRefName":"release","author":{"login":"tester"}}]\n' > "$G/prs-open.json"   # #982
+python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch idd/5-x --rest-token "$K" > /dev/null 2> "$S/err"; assert_eq "push, a pull request into another branch open: exits 3 and nothing is pushed" "3|no" "$?|$(on_origin)"
 for who in tester alice; do   # #982: whoever opened it, a push may ask an owner; without an open pull request it asks nobody
   push_setup "push-owner-$who"; owners_on_main "$T" '/w.txt @alice'
   python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch idd/5-x --rest-token "$K" > /dev/null 2>&1; assert_eq "push of a path with an owner, no pull request open: exits 0" "0|yes" "$?|$(on_origin)"
   printf 'x\n' >> "$D/w.txt"; git -C "$D" -c user.email=t@example.test -c user.name=t commit -q -am "w (#5)"; WAS=$(git --git-dir "$(origin_of "$T")" rev-parse idd/5-x)
-  printf '[{"url":"https://github.com/o/r/pull/12","isCrossRepository":false,"author":{"login":"%s"}}]\n' "$who" > "$G/prs-open.json"
+  printf '[{"url":"https://github.com/o/r/pull/12","isCrossRepository":false,"baseRefName":"main","author":{"login":"%s"}}]\n' "$who" > "$G/prs-open.json"
   python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch idd/5-x --rest-token "$K" > /dev/null 2> "$S/err"
   assert_eq "push of a path with an owner, a pull request of $who open: exits 3 and nothing is pushed" "3|$WAS" "$?|$(git --git-dir "$(origin_of "$T")" rev-parse idd/5-x)"
   assert_output_grep "push of a path with an owner: says which pull request" "PR #12 is open" "$S/err"
@@ -2975,6 +2977,19 @@ assert_grep "report: its directory is named under it" "its directory: $D" "$(gre
 assert_grep "report: the one that is left, with the reason" "  PR #80 — it is a draft" "$(grep -A1 -F 'pull requests left for a person (1):' "$S/report.out")"
 assert_output_grep "report: the closed issues are those handed out without a pull request" "closed (0): -" "$S/report.out"
 assert_output_grep "report: and so are the stopped ones" "stopped (2):" "$S/report.out"
+
+# spec-example: idd-all-rest / an agreement given after next left pull requests
+pr_case prs-agreed-later; open_pr 77 idd/5-x 5; pr_branch idd/7-y > /dev/null; open_pr 80 idd/7-y 7 isDraft=true; more_work "own" CODEOWNERS "/w-5-x.txt @alice" main
+run start --path PR --review no > /dev/null 2>&1; run next > "$S/out" 2> "$S/err"
+assert_grep "agreed later: first the one with an owner is left" "PR #77 is left for a person: the default branch has CODEOWNERS with an owner for" "$(cat "$S/err")"
+run record --issue "$(jget next < "$S/out")" --reason "Stopped: x" > /dev/null 2>&1; assert_eq "agreed later: and its issue is existing work" stopped "$(attempt 5 outcome)"
+run start --path PR --review no --take-over --codeowners-agreed > "$S/start.out" 2>&1
+assert_output_grep "agreed later: start says that it is taken over now" "finds a reason not to (1): PR #77 (#5)" "$S/start.out"
+assert_eq "agreed later: only the one that CODEOWNERS held back is judged anew" '{"done":false,"left":[{"number":80,"reason":"it is a draft"}]}' "$(prs_state)"
+assert_eq "agreed later: next hands it out" "77" "$(run next 2> "$S/err" | jget pr)"
+run record --issue 5 --reason "Stopped: x" > /dev/null 2>&1; run next > /dev/null 2>&1
+run start --path PR --review no --take-over --codeowners-agreed > /dev/null 2>&1
+assert_eq "agreed again: that part of the run does not begin once more" true "$(prs_state | jq .done)"
 
 pr_case prs-stopped; open_pr 77 idd/5-x 5
 run start --path PR --review no > /dev/null 2>&1; run next > /dev/null 2>&1

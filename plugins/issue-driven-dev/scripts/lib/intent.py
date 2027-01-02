@@ -497,7 +497,8 @@ def check_pr_people(repo, pr, me, bots_ask=False):
     did, for CODEOWNERS, or a person or a workflow did. They are not told apart: GitHub can hand the request of a team to
     its members, and whether `asCodeOwner` stays true then is not documented. Only a bot asked otherwise than as an owner
     does not count. This account counts as well: whether GitHub skips the author as an owner is not documented either.
-    GitHub makes the request a moment after the pull request is opened; one it has not made yet cannot be seen.
+    GitHub makes the request a moment after the pull request is opened; one it has not made yet cannot be seen here, so the
+    close stage also asks lib/codeowners.py right before the merge.
     """
     owner, name = repo.split("/", 1)
     actor = "createdAt actor{login __typename}"

@@ -3,6 +3,7 @@
 # the default branch name somebody else for a path that the run changed? gh is close-stage/fake-gh.py; git is real.
 
 set -u
+unset CLAUDE_CODE_REMOTE   # what a run on a person's own machine does
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 . "$HERE/../../lib/assert-helpers.sh"
 . "$HERE/../../lib/git-fixture-helpers.sh"
@@ -25,9 +26,9 @@ put() { mkdir -p "$(dirname "$C/$1")"; printf "$2" > "$C/$1"; }
 change() { # path… → one commit that changes them
   local p; for p in "$@"; do put "$p" "$COUNT\n"; done; git -C "$C" add -A; git -C "$C" commit -q -m "work (#7)"
 }
-check() { # → STATUS, REASON
+check() { # [folder below the clone] → STATUS, REASON
   printf 'work (#7)' > "$S/title"; printf 'Refs #7' > "$S/body"
-  python3 "$CS" pr-check --cwd "$C" --default main --title-file "$S/title" --body-file "$S/body" > "$S/out" 2> "$S/err"
+  python3 "$CS" pr-check --cwd "$C${1:+/$1}" --default main --title-file "$S/title" --body-file "$S/body" > "$S/out" 2> "$S/err"
   STATUS=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["status"])' "$S/out")
   REASON=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("reason", ""))' "$S/out")
 }
@@ -60,6 +61,12 @@ a byte order mark|\357\273\277/docs/ @alice\n|docs/a.md|ask
 [ ] in a rule with an owner|/[ab]/ @alice\n|src/a.py|ask
 a backslash in a rule with an owner|/my\\ docs/ @alice\n|src/a.py|ask
 / alone with an owner|/ @alice\n|src/a.py|ask
+a backslash before a blank and a hash, in a rule with an owner|/docs/C\\ #/ @alice\n|src/a.py|ask
+a line that ends in CR alone, behind a remark|# a\r/docs/ @alice\n|docs/a.md|ask
+a line separator in a remark|# a\342\200\250/docs/ @alice\n|docs/a.md|ask
+a wide blank in a remark|# a\343\200\200b\n/docs/ @alice\n|src/a.py|open
+? and a changed path with a letter outside ASCII|/docs/?.md @alice\n|docs/é.md|ask
+? and a changed path in ASCII|/docs/?.md @alice\n|docs/ab.md|open
 a byte that is no UTF-8|/d\377/ @alice\n|src/a.py|ask
 ROWS
 
@@ -75,6 +82,14 @@ assert_eq "no path is changed: nobody is asked" open "$STATUS"
 repo .github/CODEOWNERS '/docs/ @alice\n'; git -C "$C" checkout -q main; change docs/a.md; git -C "$C" push -q origin main; git -C "$C" checkout -q idd/7-x; change src/a.py; check
 assert_eq "what the default branch changed meanwhile is not the run's" open "$STATUS"
 
+repo .github/CODEOWNERS '/docs/ @alice\n'; change docs/a.md src/a.py; check src
+assert_eq "--cwd below the top: the file and the paths are those of the whole repository" ask "$STATUS"
+for rule in /vendor/lib/ /vendor/lib '/vendor/**'; do
+  repo .github/CODEOWNERS "$rule @alice\n"; git -C "$C" update-index --add --cacheinfo "160000,$(git -C "$C" rev-parse HEAD),vendor/lib"; git -C "$C" commit -q -m "bump (#7)"; check
+  assert_eq "a submodule is changed, and $rule has an owner" ask "$STATUS"
+  assert_grep "… and the reason names it as it is in the repository" "owner for vendor/lib: " "$REASON"
+done
+
 echo "codeowners: the reason"
 repo .github/CODEOWNERS '* @alice\n'; change 'p/0@alice/1' p/2 p/3 p/4; check
 assert_grep "the reason names the file" "the default branch has .github/CODEOWNERS" "$REASON"
@@ -83,16 +98,29 @@ refute_grep "the reason holds no @ (it can be posted on GitHub)" "@" "$REASON"
 
 echo "codeowners: before a push (a run that names its issue)"
 # spec-example: idd-pr-hitl-modes / a push to an open pull request
-before() { python3 "$CS" pr-check --cwd "$C" --repo o/r --before-push idd/7-x > "$S/out" 2> "$S/err"; RC=$?; REASON=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("reason", ""))' "$S/out"); }
-OPEN='[{"url":"https://github.com/o/r/pull/12","isCrossRepository":false,"author":{"login":"me"}}]'
+before() { python3 "$CS" pr-check --cwd "$C" --repo o/r --before-push idd/7-x "$@" > "$S/out" 2> "$S/err"; RC=$?; REASON=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("reason", ""))' "$S/out"); }
+OPEN='[{"url":"https://github.com/o/r/pull/12","isCrossRepository":false,"baseRefName":"main","author":{"login":"me"}}]'
 repo .github/CODEOWNERS '/src/ @alice\n'; change src/a.py; before; assert_exit "a path with an owner, no pull request open: pushed" 0 "$RC"
 printf '%s' "$OPEN" > "$S/gh/prs.json"; before; assert_exit "a path with an owner, the pull request open: not pushed" 3 "$RC"
 assert_grep "… and the reason names it" "PR #12 is open, and a push to it may ask an owner for a review" "$REASON"
 repo .github/CODEOWNERS '/docs/ @alice\n'; change src/a.py; printf '%s' "$OPEN" > "$S/gh/prs.json"; before; assert_exit "no path with an owner, the pull request open: pushed" 0 "$RC"
 printf '%s' "$OPEN" > "$S/gh/prs.json"; git -C "$C" remote set-url origin "$S/gone.git"; before; assert_exit "the file cannot be read, the pull request open: not pushed" 3 "$RC"
+before --person-agreed yes; assert_exit "… and a person agreed: a read that failed still holds it back" 3 "$RC"
+repo .github/CODEOWNERS '/src/ @alice\n'; change src/a.py; printf '%s' "$OPEN" > "$S/gh/prs.json"; before --person-agreed yes; assert_exit "a path with an owner, the pull request open, a person agreed: pushed" 0 "$RC"
+before --person-agreed no; assert_exit "--person-agreed takes yes alone" 64 "$RC"
+repo - ''; change src/a.py; printf '%s' "$OPEN" | sed 's/"main"/"release"/' > "$S/gh/prs.json"; before; assert_exit "the pull request goes into another branch: not pushed" 3 "$RC"
+assert_grep "… and the reason says so" "PR #12 is open and does not go into the default branch" "$REASON"
+before --person-agreed yes; assert_exit "… and a person agreed: pushed" 0 "$RC"
+# the text of the open pull request is refreshed after that push: the same word answers the owners there, and nothing else
+repo .github/CODEOWNERS '/src/ @alice\n'; change src/a.py; printf 'work (#7)' > "$S/title"; printf 'Refs #7' > "$S/body"
+prc() { python3 "$CS" pr-check --cwd "$C" --default main --title-file "$S/title" --body-file "$S/body" --person-agreed yes > /dev/null 2>&1; }
+prc; assert_exit "pr-check, a person agreed, a path with an owner: open" 0 "$?"
+printf 'Refs #7, thanks @bob' > "$S/body"; prc; assert_exit "pr-check, a person agreed, the text mentions an account: ask" 3 "$?"
 python3 "$CS" pr-check --cwd "$C" --repo o/r > /dev/null 2>&1; assert_exit "--repo without --before-push: a usage error" 64 "$?"
 SKILL="$HERE/../../../skills/idd-all/SKILL.md"
 assert_true "idd-all asks before its own push, and stops when told to" '[ "$(grep -n -- "--before-push" "$SKILL" | head -1 | cut -d: -f1)" -lt "$(grep -n "git -C \"\$CWD\" push --no-follow-tags" "$SKILL" | head -1 | cut -d: -f1)" ]'
+
+assert_eq "… and both checks of that step take the person's word" 2 "$(grep -c -- '+--person-agreed} ${PRC_' "$SKILL")"
 
 echo "codeowners: what cannot be read asks, and says which step"
 unread() { assert_eq "$1: ask" ask "$STATUS"; assert_grep "$1: the reason says so" "$2" "$REASON"; }

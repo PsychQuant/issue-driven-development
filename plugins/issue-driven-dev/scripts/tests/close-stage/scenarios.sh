@@ -567,6 +567,8 @@ pr_scenario body-bot; echo '{"data":{"repository":{"issue":{"state":"OPEN","auth
 run_stage; merged_case "a bot edited the issue text during the run, as the spec exempts bots (r7 #22)"
 pr_scenario release-once $'on:\n  push:\n    branches: [main]\njobs:\n  r:\n    steps:\n      - run: npm publish\n'; run_stage
 assert_eq "a publishing workflow is named once (r7 #39)" 1 "$(printf '%s' "$OUT" | field reason | grep -o 'w.yml' | wc -l | tr -d ' ')"
+new_scenario release-from-below $'on:\n  push:\n    branches: [main]\njobs:\n  r:\n    steps:\n      - run: npm publish\n'; git -C "$C" checkout -q -b idd/7-x; work_commit "feat: thing (#7)"   # --cwd is a folder below the top (#982)
+pr_fixture "$SHA"; verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE"; mkdir "$C/sub"; C="$C/sub"; init_state PR; run_stage; stop_case "a publishing workflow, --cwd below the top" "publishes on push"
 pr_scenario edited-after; echo '{"data":{"repository":{"issue":{"state":"OPEN","author":{"login":"me"},"editor":{"login":"me"},"userContentEdits":{"totalCount":2,"nodes":[{"editedAt":"2099-01-01T00:00:00Z","editor":{"login":"teammate"}},{"editedAt":"2099-01-01T00:00:01Z","editor":{"login":"me"}}]},"timelineItems":{"totalCount":2,"filteredCount":0,"nodes":[]}}}}}' > "$S/gh/authors.json"
 run_stage; stop_case "the issue text edited by someone else after the run started" "edited the issue text"
 pr_scenario deleted-after; echo '{"data":{"repository":{"issue":{"state":"OPEN","author":{"login":"me"},"editor":null,"userContentEdits":{"nodes":[]},"timelineItems":{"totalCount":5,"filteredCount":1,"nodes":[{"__typename":"CommentDeletedEvent","createdAt":"2099-01-01T00:00:00Z","deletedCommentAuthor":{"login":"stranger"}}]}}}}}' > "$S/gh/authors.json"
@@ -4304,7 +4306,7 @@ took_scenario took-owners; codeowners_on_main '* @alice'; git -C "$C" fetch -q o
 rm -f "$S/gh/comments.json"; verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE"; set_premise "- **Premise**: 1 — src/thing.py still does it"; rest_stage
 stop_case "taken over: the default branch has CODEOWNERS" "PR #9 was open before this run, and a person is asked first: the default branch has CODEOWNERS"
 took_scenario took-owners-elsewhere; codeowners_on_main '/docs/ @alice'; on_main_again; pr_accounts_all; rest_stage; merged_case "taken over: CODEOWNERS names no owner for a changed path"
-took_scenario took-owners-agreed; codeowners_on_main '* @alice'; on_main_again; pr_accounts_all; owners_agreed; rest_stage; merged_case "taken over: a person agreed, and GitHub asked nobody"
+took_scenario took-owners-agreed; codeowners_on_main '* @alice'; on_main_again; pr_accounts_all; owners_agreed; rest_stage; stop_case "taken over: a person agreed, and GitHub shows no request: the owner merges it" "PR #9 is left for the owner"
 took_scenario took-asked; python3 -c 'import json,sys; p=sys.argv[1]; s=json.load(open(p)); s["pr_check"]={"status":"ask","reason":"the reason"}; json.dump(s, open(p,"w"))' "$C/.claude/.idd/state/idd-all-run-7.json"; rest_stage
 stop_case "taken over: pr-check asked a person" "PR #9 was open before this run, and pr-check asks a person: the reason"
 took_scenario took-meanwhile; printf 'echo '"'"'{"labels":[{"name":"hold"}]}'"'"' > %q\n' "$S/gh/pr-rest.json" > "$S/gh/on-checks.sh"; rest_stage
@@ -4340,6 +4342,10 @@ asked not-named '[{"asCodeOwner":true,"requestedReviewer":null}]' "waits for a r
 asked bot-owner '[{"asCodeOwner":true,"requestedReviewer":{"__typename":"Bot"}}]' ", an owner in CODEOWNERS"
 asked bot '[{"asCodeOwner":false,"requestedReviewer":{"__typename":"Bot"}}]'
 asked unread null "could not read whose review PR #9 waits for"
+rest_scenario owned; codeowners_on_main '* @alice'; on_main_again; owners_agreed; rest_stage
+stop_case "rest: a person agreed, and no request is there yet: the merge is left to the owner" "PR #9 is left for the owner"
+rest_scenario owned-elsewhere; codeowners_on_main '/docs/ @alice'; on_main_again; rest_stage; merged_case "rest: no changed path has an owner"
+pr_scenario owned-named; codeowners_on_main '* @alice'; on_main_again; run_stage; stop_case "named: a changed path has an owner, and no request is there" "PR #9 is left for the owner"
 rest_scenario asked-rest; owners_agreed; review_asked '[{"asCodeOwner":true,"requestedReviewer":{"__typename":"User","login":"alice"}}]'; rest_stage
 stop_case "rest: a person agreed that owners are asked, and one was: the merge is left to a person" "PR #9 waits for a review by alice"
 # spec-example: idd-all-rest / what a person's agreement about CODEOWNERS answers
