@@ -23,7 +23,7 @@ This contract specifies how `/idd-close` Step 6.5 detects whether the closing re
 
 ## Detection helpers
 
-The marketplace half has one implementation, `scripts/marketplace-members.py`; `idd-close/SKILL.md` Step 6.5 and `scripts/lib/resolve-plugin-candidates.sh` call it and hold no copy of its logic. The wrapper half (`has_binary_wrapper`, `infer_distribution_type`) is written out here and inlined in Step 6.5; `scripts/tests/distribution-detection` runs both copies.
+The marketplace half has one implementation, `scripts/marketplace-members.py`; `scripts/distribution-sync.py` and `scripts/lib/resolve-plugin-candidates.sh` call it and hold no copy of its logic. The wrapper half and the joining of the two are in `scripts/distribution-sync.py`, which `idd-close/SKILL.md` Step 6.5 calls.
 
 ### `marketplace-members.py scan --repo-root DIR [--cwd DIR] [--issue N [--github-repo R]]` (#549, #574, #816)
 
@@ -71,7 +71,7 @@ A URL is never printed: it can hold a credential.
 | `detected` + text | The text of the `- **Detected**:` audit line when nothing is distributed: `not a distribution repo (skipped)` for `none`, `not determined: N marketplace entry/entries could not be judged (skipped)` for `undetermined`, `no plugin touched (skipped)` for `untouched`. Absent for `member` |
 | `note` + text | Further audit bullets, for any verdict: `**Marketplace entries not judged**: name (reason); …` when there is an `unjudged` row; `**Commits read**: <what was read> changed no plugin source directory and not .claude-plugin/marketplace.json` for `untouched`; `**Plugins touched by <what was read>**: names (of M in this marketplace)` when a host's candidates were narrowed to some of them; `**Commits read**: … could not be read whole; the candidates were not narrowed` when a declaring pull request exists and its files (or the list of pull requests) were not read whole. `<what was read>` is `the K commit(s) citing #N (short hashes)` for the local history alone, `merged PR #P of OWNER/REPO (F files) and the K commit(s) citing #N in the local history (short hashes)` with a pull request, and with `--github-repo` a note about the local history alone ends with `; read from the local history (<why>)` (#816) |
 
-**Callers.** `is_plugin_marketplace_member` is "there is a `candidate` row"; `resolve_plugin_name` is the first `candidate` row; the Step 6.5 caller contract for several candidates is unchanged (0 → not a plugin close; 1 → proceed; more than one, attended → AskUserQuestion with the first three and Other; unattended → the first, with an audit note). A caller that gets no rows at all (the scan did not run) writes `not determined: the marketplace check gave no answer (skipped)`. Tests: `scripts/tests/marketplace-members/`, `scripts/tests/resolve-plugin-candidates/`, and the Step 6.5 block as written in `scripts/tests/distribution-detection/`.
+**Callers.** The repository is a plugin when there is a `candidate` row, and the plugin's name is the first one; the Step 6.5 caller contract for several candidates is unchanged (0 → not a plugin close; 1 → proceed; more than one, attended → AskUserQuestion with the first three and Other; unattended → the first, with an audit note). A caller that gets no rows at all (the scan did not run) writes `not determined: the marketplace check gave no answer (skipped)`. Tests: `scripts/tests/marketplace-members/`, `scripts/tests/resolve-plugin-candidates/`, and `scripts/distribution-sync.py` in `scripts/tests/distribution-sync/`.
 
 **A marketplace host (#574, #816).** A repository that holds its own `marketplace.json` and its plugins was `plugin` for every close, whatever the issue changed. With `--issue N` the candidates are narrowed to the plugins whose source directory holds a file that the issue's change touched; when it touched no plugin the verdict is `untouched`, and with no wrapper in `bin/` the distribution type is `n/a`. This turns a sync offer into a silent skip, so it happens only on positive evidence. All six conditions hold, or nothing is narrowed and the answer is the one without `--issue`. The list is closed, and a case is not narrowed by its likeness to one of these:
 
@@ -102,101 +102,44 @@ Every changed path is read: a moved file counts at its old and its new path (for
 
 **History.** Until #549 this was a jq filter, written out here and in Step 6.5, that kept string sources only (`select(type == "string")`): 37 of 37 marketplaces inspected at the time used strings, so an object source was skipped without an error. The first real one (a `git-subdir` entry) was closed with `not a distribution repo` in its audit.
 
-### `has_binary_wrapper(repo_root) -> bool`
+### `distribution-sync.py` (#781)
 
-Scan every regular file directly under `$REPO_ROOT/bin/` (not recursive) for known distribution patterns. The extension does not decide: a wrapper that is run as a bare command has none (`bin/che-keychain`), and a `*.sh` glob never saw it (#344).
+`idd-close` Step 6.5 calls `scripts/distribution-sync.py`, and holds no copy of what it does. `detect` joins the two halves and prints the type, the plugin, the further audit lines and whether there is something to ask; `record` appends the `### Distribution Sync` audit to the closing comment through `gh-egress.sh`. Its docstring lists every field and option. Until #781 the same steps were bash in Step 6.5, and the wrapper half was written out here a second time. What is found and what is written did not change; `scripts/tests/distribution-sync` runs the old bash beside the script.
 
-```bash
-has_binary_wrapper() {
-  local repo_root="$1"
-  local bin_dir="$repo_root/bin"
-
-  [ -d "$bin_dir" ] || { echo "false"; return; }
-
-  # Real-world wrappers (e.g. `che-apple-mail-mcp-wrapper.sh`, `agent-cacher`)
-  # construct GitHub URLs in variables (`API_URL=https://api.github.com/...`,
-  # `asset_url="https://github.com/.../releases/download/..."`) then call
-  # curl on a separate line. Line-anchored regex misses these. The pattern
-  # below matches any line containing GitHub release URL patterns OR explicit
-  # `gh release download` / `gh api .../releases` invocations.
-  # Match either explicit gh CLI invocations or GitHub URL patterns. Use .* between
-  # github.com and `releases` to accept variable-substituted single-segment paths
-  # (e.g. `https://github.com/${GITHUB_REPO}/releases/...` where the variable holds
-  # the full `owner/repo`); grep is line-based so .* won't span lines.
-  local pattern='gh release download|gh api[[:space:]]+.*/releases|api\.github\.com/.*/releases|github\.com/.*/releases/(download|tags|latest)'
-
-  # Glob may not match — guard with a 2>/dev/null + null-check.
-  # `*`, not `*.sh` (#344). `[ -f ]` leaves directories out; `-I` leaves binary
-  # files out, so a compiled binary that happens to embed a release URL is not
-  # read as a wrapper script.
-  local match="" f
-  shopt -s nullglob 2>/dev/null
-  for f in "$bin_dir"/*; do
-    [ -f "$f" ] || continue
-    if grep -qIE "$pattern" "$f" 2>/dev/null; then
-      match="$f"
-      break
-    fi
-  done
-  shopt -u nullglob 2>/dev/null
-
-  [ -n "$match" ] && echo "true" || echo "false"
-}
-```
+**The wrapper half.** Every regular file directly under `$REPO_ROOT/bin/` is read (not recursive, hidden files aside) for known distribution patterns. The extension does not decide: a wrapper that is run as a bare command has none (`bin/che-keychain`), and a `*.sh` glob never saw it (#344). `grep -I` leaves compiled binaries out, so one that happens to embed a release URL is not read as a wrapper script. When a file matches, the kind is `mcp` if the name of any of those files contains `mcp`, else `cli`.
 
 **Why `bin/` only**: build/dev scripts typically live under `scripts/` or `Sources/`;user-facing distribution wrappers conventionally live under `bin/`. False-positive on a non-distribution file in `bin/` is covered by AskUserQuestion `not applicable` opt-out (see Step 6.5 prose).
 
-**Detection keywords (broadened from v1)**: matches:
+**Detection keywords (broadened from v1)**. Real-world wrappers put the URL together in a variable and call `curl` on another line, so a line that holds the pattern counts, wherever it stands. Matches:
 - `gh release download` — explicit GitHub CLI download
 - `gh api[[:space:]]+.*/releases` — GitHub API via gh CLI
-- `api\.github\.com/repos/.../releases` — direct REST API URL (real-world pattern: `che-apple-mail-mcp-wrapper.sh`)
-- `github\.com/.../releases/(download|tags|latest)` — public release URLs (real-world pattern: `cacher-mcp-wrapper.sh` `asset_url=`)
+- `api\.github\.com/.*/releases` — direct REST API URL (real-world pattern: `che-apple-mail-mcp-wrapper.sh`)
+- `github\.com/.*/releases/(download|tags|latest)` — public release URLs, also with a variable for `owner/repo` (real-world pattern: `cacher-mcp-wrapper.sh` `asset_url=`)
 
 Empirically validated: matches all 13 PsychQuant MCP wrappers + `idd-route` CLI wrapper. Future patterns (wget, npm) covered by Extension protocol below.
 
-### `infer_distribution_type(repo_root, github_repo) -> string`
+**The type** is one of `plugin` / `mcp` / `cli` / `plugin+mcp` / `plugin+cli` / `n/a`: `plugin` when the scan has a `candidate` row, then the kind of the wrapper when there is one.
 
-Orchestrator returning one of: `plugin` / `mcp` / `cli` / `plugin+mcp` / `plugin+cli` / `n/a`.
+### The audit line when nothing is distributed
 
-```bash
-infer_distribution_type() {
-  local repo_root="$1"
-  local github_repo="$2"
+When the type is `n/a`, the `- **Detected**:` line has only these texts, and a case is not given one of them by its likeness to another (#549):
 
-  local is_plugin=$(is_plugin_marketplace_member "$repo_root" "$github_repo")
-  local has_wrapper=$(has_binary_wrapper "$repo_root")
+| Text | When |
+|------|------|
+| `not a distribution repo (skipped)` | The scan ran and judged: no `marketplace.json` on the way up to `$HOME`, or every entry of the ones found names an existing directory outside this repository or another repository. And no wrapper in `bin/`. |
+| `no plugin touched (skipped)` | A marketplace host, and this issue's change (its merged pull request, and the local commits citing it) changed no plugin source directory and not `.claude-plugin/marketplace.json` (#574, #816). A `- **Commits read**:` bullet names the pull request and the commits read, and says so when only the local history was read. And no wrapper in `bin/`. |
+| `no change in the repository (skipped)` | The issue was done without a change in the repository: `scripts/no-repo-change.py` answered `none` (#866). It asks for the line `**Repository change**: none` in the newest Implementation Complete, a checklist with every item ticked, and no pull request and no commit of the issue. |
+| `not determined: N marketplace entry/entries could not be judged (skipped)` | The scan found at least one entry it did not judge, and no entry that is this repository. A `- **Marketplace entries not judged**:` bullet names each entry with the reason. |
+| `not determined: the marketplace check gave no answer (skipped)` | The scan did not run or printed no `detected` row (an unreadable script, a crash, a folder that is gone). |
+| `not determined: a marketplace lists this repository but the plugin name could not be read (skipped)` | The scan listed a candidate and its name came back empty. |
 
-  local binary_kind=""
-  if [ "$has_wrapper" = "true" ]; then
-    # MCP vs CLI heuristic via file name — over the same files has_binary_wrapper
-    # reads, so an extensionless `bin/che-transport-mcp` is `mcp`, not `cli` (#344)
-    local f mcp_match=""
-    for f in "$repo_root/bin"/*; do
-      [ -f "$f" ] || continue
-      case "${f##*/}" in *mcp*) mcp_match="$f"; break ;; esac
-    done
-    if [ -n "$mcp_match" ]; then
-      binary_kind="mcp"
-    else
-      binary_kind="cli"
-    fi
-  fi
+"Not judged" is not "not a member". The `note` rows of the scan are bullets of every audit the step writes, also when a sync is offered, so an entry that was not judged is on record whatever the outcome.
 
-  if [ "$is_plugin" = "true" ] && [ -n "$binary_kind" ]; then
-    echo "plugin+$binary_kind"
-  elif [ "$is_plugin" = "true" ]; then
-    echo "plugin"
-  elif [ -n "$binary_kind" ]; then
-    echo "$binary_kind"
-  else
-    echo "n/a"
-  fi
-}
-```
+The scan reads only the `marketplace.json` files on the way up from the repository root. A marketplace kept somewhere else (the usual place for one that lists a plugin by `github` or `git-subdir`) is not found, and the audit then reads `not a distribution repo`.
 
 ## D3 — Mixed-type handling (v1: explicit ordering, fallback-safe)
 
-When `infer_distribution_type` returns `plugin+mcp` or `plugin+cli`, **chain BOTH skills with explicit ordering**: binary-deploy first (`mcp-deploy` or `cli-deploy`), then `plugin-update` to bump plugin shell pointing at the new binary version.
+When the type is `plugin+mcp` or `plugin+cli`, **chain BOTH skills with explicit ordering**: binary-deploy first (`mcp-deploy` or `cli-deploy`), then `plugin-update` to bump plugin shell pointing at the new binary version.
 
 **Rationale (v1)**: ordering binary-first is correctness-safe regardless of whether `plugin-update` cascades. If cascade exists (per `common-plugins.md` claim), calling binary-deploy first means `plugin-update`'s Phase 1.5 detection sees the already-bumped binary and skips its own cascade prompt (idempotent). If cascade doesn't exist or has changed, calling both ensures both shells stay in sync — exact anti-pattern #45 was designed to prevent.
 
@@ -206,14 +149,14 @@ When `infer_distribution_type` returns `plugin+mcp` or `plugin+cli`, **chain BOT
 
 ## Skill resolution table (v1)
 
-| `infer_distribution_type` returns | Sync skills to chain (in order) |
+| Type | Sync skills to chain (in order) |
 |----------------------------------|---------------------------------|
 | `plugin` | `/harness-devtools:plugin-update <plugin-name>` |
 | `mcp` | `/harness-devtools:mcp-deploy` |
 | `cli` | `/harness-devtools:cli-deploy` |
 | `plugin+mcp` | `/harness-devtools:mcp-deploy` → then `/harness-devtools:plugin-update <plugin-name>` |
 | `plugin+cli` | `/harness-devtools:cli-deploy` → then `/harness-devtools:plugin-update <plugin-name>` |
-| `n/a` | — silent skip, no chain; the audit line is the `detected` row of the scan |
+| `n/a` | — silent skip, no chain; the audit line is one of the texts above |
 
 **Plugin name resolution** (when `<plugin-name>` is needed): the first `candidate` row of `marketplace-members.py scan`, which is the `name` field of the matched `marketplace.json` entry.
 
@@ -235,19 +178,15 @@ Rationale: CI / batch runs need disable to avoid AskUserQuestion blocking. Patte
 
 The marketplace half is extended in `scripts/marketplace-members.py` alone (a new source form is added to its closed list, to the table above and to `scripts/tests/marketplace-members`). For the wrapper half: if a user's wrapper uses unlisted keyword (e.g. `wget`, `npm install`, `brew install`):
 
-1. **Update the regex in TWO places** (helpers are inlined in skill, not sourced from this doc):
-   - `has_binary_wrapper` regex in this contract (canonical spec)
-   - `has_binary_wrapper` regex inlined in `plugins/issue-driven-dev/skills/idd-close/SKILL.md` Step 6.5 detection block
+1. Add it to the pattern in `scripts/distribution-sync.py` (`RELEASE`), with a case in `scripts/tests/distribution-sync`
 2. Document the new pattern in this contract under "Detection keywords" section
 3. Smoke-test against the repo that has the unusual wrapper
 
-**Rationale**: this contract is the canonical spec — Step 6.5 inlines the algorithm rather than sourcing the doc at runtime (skills don't `source` reference markdown). Two-location update is unavoidable until skills gain a doc-import mechanism;the contract doc is the source of truth that drift checks should compare against.
-
 ## Test fixtures (manual smoke matrix)
 
-(`scripts/tests/distribution-detection` runs `has_binary_wrapper` and `infer_distribution_type` as written here and in `idd-close` Step 6.5 — wrapper detection and the MCP/CLI name heuristic. The marketplace half is run by `scripts/tests/marketplace-members`; rows 1 and 4 below remain a manual check of real repositories.)
+(`scripts/tests/distribution-detection` runs the wrapper detection and the MCP/CLI name heuristic of `scripts/distribution-sync.py`. The marketplace half is run by `scripts/tests/marketplace-members`; rows 1 and 4 below remain a manual check of real repositories.)
 
-| # | Repo | Setup | `infer_distribution_type` returns |
+| # | Repo | Setup | Type |
 |---|------|-------|-----------------------------------|
 | 1 | `issue-driven-dev` plugin via marketplace | `cd ~/Developer/issue-driven-development;` `marketplace.json` ancestor at `~/Developer/psychquant-claude-plugins/.claude-plugin/marketplace.json` lists this repo | `plugin` |
 | 2 | Pure MCP binary | `cd ~/Developer/some-mcp;` `bin/some-mcp-wrapper.sh` contains `gh release download` | `mcp` |
@@ -260,10 +199,11 @@ The marketplace half is extended in `scripts/marketplace-members.py` alone (a ne
 - `idd-close/SKILL.md` Step 6.5 — primary consumer of this contract
 - `che-claude-config/rules/common-release-flow.md` — complementary release-tier trigger (post-release marketplace sync)
 - `references/ic-r011-checkpoint.md` — canonical 3-option AskUserQuestion pattern that Step 6.5 conforms to
+- `scripts/distribution-sync.py` — what Step 6.5 calls (#781)
 - `scripts/marketplace-members.py` — the marketplace half (#549)
 - PsychQuant/issue-driven-development#66 — audit of `common-plugins.md` plugin-update Phase 1.5 cascade claim that D3 superset rule depends on
 - PsychQuant/issue-driven-development#62 — test infra follow-up (will eventually validate the smoke matrix above)
 
 ## Versioning
 
-This contract is **v1**. Breaking changes (e.g. adding required fields to `infer_distribution_type` output) increment to v2 and require coordinated update of all consumers (currently only `idd-close/SKILL.md`).
+This contract is **v1**. Breaking changes (e.g. a new type) increment to v2 and require coordinated update of all consumers (currently only `idd-close/SKILL.md`). Out of scope for v1: the same detection could power an earlier prompt in `idd-implement`, when the PR is opened.

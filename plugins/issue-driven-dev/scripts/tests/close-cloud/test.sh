@@ -244,10 +244,16 @@ step "$W/c3" 'DIAG_PICK=$(gh issue view' 'echo "RESIDUE=$RESIDUE_CONTENT"'
 assert_grep "Step 3.6: the residue of the trusted Diagnosis" "RESIDUE=- old logs stay" "$OUT"; assert_grep "… and the stranger's was passed over" "passed over 1 newer" "$OUT"
 step "$W/c3" 'gh issue close $NUMBER'
 assert_eq "Step 4: one closing summary, and the issue is closed" "0 1 closed" "$RC $(st 'sum(c["body"].startswith("## Closing Summary") for c in d["comments"]["7"])') $(st 'd["issues"]["7"]["state"]')"
+assert_grep "… and it prints the number of the summary and of its issue, which Step 6.5 needs (#781)" "→ closing comment of #7: $(st 'd["comments"]["7"][-1]["id"]')" "$OUT"
 printf '#!/usr/bin/env bash\necho "$*" >> "%s/route.log"\n' "$W" > "$W/bin/idd-route"; chmod +x "$W/bin/idd-route"
 step "$W/c3" '# >>> routing-outcome'; assert_grep "Step 4.5: the outcome is read over REST" "--issue 7 --issue-repo o/r --outcome merged" "$(cat "$W/route.log" 2>/dev/null)"
 step "$W/c3" 'NOT_GREEN=""; TOTAL=0'; assert_grep "Step 6.5, the CI gate: what cannot be read is not green" "not green: UNREADABLE commit" "$OUT"
-step "$W/c3" 'patch_closing_comment_append() {'; assert_eq "Step 6.5, the detection: runs to its end" 0 "$RC"
+step65() { # detect | record [arguments added to the command] → OUT, RC; SAVED after detect
+  local sub="$1"; shift
+  block "distribution-sync.py\" $sub" | sed "s#'<CWD>'#'$W/c3'#; s#'<N>'#'7'#; s#'<OWNER/REPO>'#'o/r'#; s#'<COMMENT_ID>'#'${CID:-}'#; s#'<FILE>'#'${SAVED:-}'#; s#'<SCRUB>'#'light'#; /./s#\$# $*#" > "$W/step.sh"
+  OUT="$(cd "$W/c3" && CLAUDE_CODE_REMOTE=true CLAUDE_CODE_SESSION_ATTENDED=1 bash "$W/step.sh" 2>&1)"; RC=$?
+  [ "$sub" != detect ] || SAVED="$(printf '%s\n' "$OUT" | sed -n 's/^  "saved": "\(.*\)"$/\1/p')"; }
+step65 detect; assert_eq "Step 6.5, the detection: runs to its end, nothing to sync" "0 1" "$RC $(printf '%s\n' "$OUT" | grep -c '"ask": false')"
 assert_eq "no call of any block was refused" "" "$(calls | grep '^REJECT')"
 
 state open yes; step "$W/c3" 'EW_JSON=$(bash' 'echo "OPEN=$OPEN_PRS"'
@@ -331,11 +337,8 @@ shown() { block 'gh issue close $NUMBER' | sed "s/^CLOSING_SHOWN=\"\"\$/CLOSING_
   OUT="$(cd "$W/c3" && CLAUDE_CODE_REMOTE=true CLAUDE_CODE_SESSION_ATTENDED=1 NUMBER=7 GITHUB_REPO=o/r SCRUB_LEVEL=light CLOSING_COMMENT="$1" bash "$W/shown.sh" 2>&1)"; RC=$?; }
 shown $'## Closing Summary\nand a line nobody saw'; assert_eq "another text with that digest is refused" "1 open" "$RC $(st 'd["issues"]["7"]["state"]')"
 shown "## Closing Summary"; assert_eq "the text the person saw is posted, and the issue is closed" "0 closed" "$RC $(st 'd["issues"]["7"]["state"]')"
-awk '/^patch_closing_comment_append\(\) \{$/{f=1} f{print} f && /^}$/{exit}' "$SKILL" | sed "s#\${CLAUDE_PLUGIN_ROOT}#$PLUGIN#g" > "$W/patch.sh"
 CID="$(st 'd["comments"]["7"][-1]["id"]')"
-patch() { printf '%s\n' "patch_closing_comment_append \"\$1\"" | cat "$W/patch.sh" - > "$W/patch2.sh"
-  OUT="$(CLAUDE_CODE_REMOTE=true CLAUDE_CODE_SESSION_ATTENDED=1 GITHUB_REPO=o/r SCRUB_LEVEL=light CLOSING_COMMENT_ID="$CID" bash "$W/patch2.sh" "$1" 2>&1)"; }
-patch $'\n\n### Distribution Sync\n\nrun x'
+step65 detect; step65 record; assert_eq "Step 6.5: a refusal does not stop the close" 0 "$RC"
 assert_grep "Step 6.5: refused, and says what to send after the person agreed" "show the person the whole text and, after they agree" "$OUT"
 SUM="$(printf '%s\n' "$OUT" | sed -n 's/.*send exactly this text again with --shown \([0-9a-f]\{64\}\)$/\1/p')"
 CMD="$(printf '%s\n' "$OUT" | sed -n 's/.*send exactly that file: gh-egress.sh //p' | sed "s/THAT_VALUE/$SUM/")"

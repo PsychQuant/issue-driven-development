@@ -4,7 +4,7 @@
 The marketplace half of idd-close Step 6.5 (references/distribution-detection.md). It was a jq filter written
 out in four places that kept only entries whose `source` is a string: an entry with an object source was dropped
 before it was looked at, and the closing comment then said `not a distribution repo` about a repository the check
-had not judged. This is the one implementation; the skill, the reference and scripts/lib call it.
+had not judged. This is the one implementation; scripts/distribution-sync.py (Step 6.5, #781) and scripts/lib call it.
 
 Usage:
     marketplace-members.py scan --repo-root DIR [--cwd DIR] [--issue N [--github-repo R]]

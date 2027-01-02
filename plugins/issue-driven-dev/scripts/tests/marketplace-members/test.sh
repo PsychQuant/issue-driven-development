@@ -667,21 +667,20 @@ assert_eq "undetermined: one verdict row, first" "1:verdict${TAB}undetermined" "
 OUT=$(scan --repo-root "$H" --issue 31)
 assert_eq "untouched: one verdict row, first" "1:verdict${TAB}untouched" "$(verdict_first)"
 
-# ── the Step 6.5 block of idd-close, as written ─────────────────────────────
-# spec-example: distribution-detection / the audit line of idd-close Step 6.5
+# ── the Step 6.5 commands of idd-close, as written ──────────────────────────
+# spectra-scenario: distribution-detection / the only entry is an npm source / the audit line of idd-close Step 6.5
 SKILL="$PLUGIN/skills/idd-close/SKILL.md"
-awk '
-  /^# <<< distribution-detection[[:space:]]*$/ { exit }
-  inblk { print }
-  /^# >>> distribution-detection[[:space:]]*$/ { inblk = 1 }
-' "$SKILL" > "$W/block.sh"
-require "the Step 6.5 block is between its markers" grep -q '^infer_distribution_type() {' "$W/block.sh"
-require "the block calls the one implementation" grep -qF 'scripts/marketplace-members.py" scan' "$W/block.sh"
-refute_output_grep "the block has no string-only filter left" 'select(type == "string")' "$W/block.sh"
-refute_output_grep "the block has no jq read of marketplace.json left" '.plugins[]' "$W/block.sh"
-require "the block gives the scan the issue number" grep -qF -- '--issue "$NUMBER"' "$W/block.sh"
-require "the block gives the scan the repository the issue lives in (#816)" grep -qF -- '--github-repo "${GITHUB_REPO:-}"' "$W/block.sh"
-printf '%s\n' 'printf "TYPE=%s\nNAME=%s\n" "$DISTRIBUTION_TYPE" "$PLUGIN_NAME"' >> "$W/block.sh"
+for sub in detect record; do grep -F "distribution-sync.py\" $sub " "$SKILL" > "$W/$sub.tpl"; done
+require "the two commands of Step 6.5 are in the skill, once each" test "$(grep -c . "$W/detect.tpl") $(grep -c . "$W/record.tpl")" = "1 1"
+DSYNC="$PLUGIN/scripts/distribution-sync.py"
+require "the script behind them calls the one implementation" grep -qF '"marketplace-members.py", "scan"' "$DSYNC"
+refute_output_grep "the script has no string-only filter" 'select(type == "string")' "$DSYNC"
+refute_output_grep "the script does not read marketplace.json itself" 'marketplace.json' "$DSYNC"
+require "the script gives the scan the issue number and the repository the issue lives in (#816)" grep -qF -- '"--issue", issue,' "$DSYNC"
+require "… the repository too" grep -qF -- '"--github-repo", repo)' "$DSYNC"
+# The block that runs: the two commands with their values filled in. Without a question `record` follows at once, as the
+# skill says; TYPE and NAME are what the old block set.
+field() { python3 -I -c 'import json,sys; v = json.load(open(sys.argv[1], encoding="utf-8"))[sys.argv[2]]; print(json.dumps(v) if isinstance(v, bool) else v)' "$W/answer.json" "$1"; }
 
 # A stand-in for gh, first on PATH.
 mkdir -p "$W/stub"
@@ -712,12 +711,19 @@ for d in Library/Python .local; do
   if [ -d "$HOME/$d" ]; then mkdir -p "$W/$(dirname "$d")" && ln -s "$HOME/$d" "$W/$d"; fi
 done
 step65() { # shell, repository directory, [VAR=value …] → OUT (TYPE=/NAME= lines), BODY (the patched comment, or empty)
-  local shell="$1" dir="$2" norc=""; shift 2
+  local shell="$1" dir="$2" norc="" n=42 cwd="$2" v; shift 2
+  for v in "$@"; do case "$v" in NUMBER=*) n="${v#*=}" ;; CWD=*) cwd="${v#*=}" ;; esac; done
   # zsh -f: the user's startup files are not read (one of them can put the real gh in front of the stand-in)
   case "$shell" in */zsh) norc=-f ;; esac
   rm -f "$W/patched.json"
-  OUT=$(cd "$dir" && env HOME="$W" PATH="$W/stub:$PATH" CLAUDE_PLUGIN_ROOT="$PLUGIN" GITHUB_REPO=acme/tool SCRUB_LEVEL=warn \
-        CLOSING_COMMENT_ID=77 NUMBER=42 GH_PATCHED="$W/patched.json" "$@" "$shell" $norc "$W/block.sh" 2>"$W/block.err")
+  sed "s|'<CWD>'|'$cwd'|; s|'<N>'|'$n'|; s|'<OWNER/REPO>'|'acme/tool'|" "$W/detect.tpl" > "$W/block.sh"
+  (cd "$dir" && env HOME="$W" PATH="$W/stub:$PATH" TMPDIR="$W/scratch" CLAUDE_PLUGIN_ROOT="$PLUGIN" "$@" "$shell" $norc "$W/block.sh" >"$W/answer.json" 2>"$W/block.err")
+  OUT="TYPE=$(field type)
+NAME=$(field plugin)"
+  if [ "$(field ask)" = false ]; then
+    sed "s|'<OWNER/REPO>'|'acme/tool'|; s|'<COMMENT_ID>'|'77'|; s|'<FILE>'|'$(field saved)'|; s|'<SCRUB>'|'warn'|" "$W/record.tpl" > "$W/block.sh"
+    (cd "$dir" && env HOME="$W" PATH="$W/stub:$PATH" TMPDIR="$W/scratch" GH_PATCHED="$W/patched.json" CLAUDE_PLUGIN_ROOT="$PLUGIN" "$@" "$shell" $norc "$W/block.sh" >>"$W/block.err" 2>&1)
+  fi
   BODY=""
   if [ -f "$W/patched.json" ]; then
     BODY=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["body"])' "$W/patched.json")
@@ -737,11 +743,12 @@ manifest "$W/e2e-mcp" '[{"name":"tool","source":{"source":"github","repo":"acme/
 mkdir -p "$W/e2e-mcp/tool/bin"
 printf '#!/bin/sh\ngh release download v1 --repo acme/tool\n' > "$W/e2e-mcp/tool/bin/tool-mcp-wrapper.sh"
 # a plugin root without the scan; the audit still goes out through the wrapper (#483)
-mkdir -p "$W/empty-plugin-root/scripts"
+mkdir -p "$W/empty-plugin-root/scripts" "$W/scratch"
+for f in distribution-sync.py block-values.py lib; do ln -s "$PLUGIN/scripts/$f" "$W/empty-plugin-root/scripts/$f"; done
 printf 'exec bash %q "$@"\n' "$PLUGIN/scripts/gh-egress.sh" > "$W/empty-plugin-root/scripts/gh-egress.sh"
 # a plugin root whose no-repo-change.py answers `none` (its own suite tests when it does), everything else as it is
 mkdir -p "$W/no-change-root/scripts"
-for f in gh-egress.sh marketplace-members.py lib; do ln -s "$PLUGIN/scripts/$f" "$W/no-change-root/scripts/$f"; done
+for f in distribution-sync.py block-values.py gh-egress.sh marketplace-members.py lib; do ln -s "$PLUGIN/scripts/$f" "$W/no-change-root/scripts/$f"; done
 printf 'import sys\nsys.exit(0 if sys.argv[1:] and "97" in sys.argv else 1)\n' > "$W/no-change-root/scripts/no-repo-change.py"
 NOTE_NPM='- **Marketplace entries not judged**: pkg (source type npm names no repository to compare)'
 
@@ -752,7 +759,7 @@ for shell in "${SHELLS[@]}"; do
   step65 "$shell" "$W/e2e-member/tool"
   assert_eq "$sh_name: git-subdir member → plugin, with the entry's name" "TYPE=plugin
 NAME=dropbox-fix" "$OUT"
-  assert_eq "$sh_name: git-subdir member → the block leaves the audit to the prompt" "" "$BODY"
+  assert_eq "$sh_name: git-subdir member → the audit waits for the answer" "" "$BODY"
 
   # with the prompt switched off, the audit carries the note about the other entry
   step65 "$shell" "$W/e2e-member/tool" IDD_DISTRIBUTION_SYNC_PROMPT=false
@@ -797,7 +804,7 @@ NAME=tool" "$OUT"
   assert_eq "$sh_name: host → plugin, first candidate" "TYPE=plugin
 NAME=alpha" "$OUT"
 
-  # spec-example: distribution-detection / the audit of a host close
+  # spectra-scenario: distribution-detection / the only entry is an npm source / the audit of a host close
   # a host, and the issue's commits touched no plugin: nothing to sync, and the audit says why (#574)
   step65 "$shell" "$H" NUMBER=31
   assert_eq "$sh_name: host, #31 touched no plugin → n/a" "TYPE=n/a
@@ -819,7 +826,7 @@ NAME=alpha" "$OUT"
   assert_eq "$sh_name: host, #64 touched both, cwd in beta → plugin beta first" "TYPE=plugin
 NAME=beta" "$OUT"
 
-  # spec-example: distribution-detection / the audit of an issue that left no change
+  # spectra-scenario: distribution-detection / the only entry is an npm source / the audit of an issue that left no change
   step65 "$shell" "$H" NUMBER=97 CLAUDE_PLUGIN_ROOT="$W/no-change-root"
   assert_eq "$sh_name: host, #97 is done and left no change → n/a, nobody is asked" "TYPE=n/a
 NAME=" "$OUT"

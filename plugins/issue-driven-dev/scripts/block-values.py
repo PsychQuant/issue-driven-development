@@ -43,12 +43,17 @@ def shown(value):
     return text if len(text) <= 60 else text[:60] + "..."
 
 
+def unfilled(value):
+    """Why the value is taken for a placeholder that was left as it is, or None."""
+    return "was not filled in: the block still has the placeholder %s" % shown(value) if "<" in value or ">" in value else None
+
+
 def problem(kind, value):
     """Why the value is refused, or None."""
     if value.strip() == "":
         return "is empty"
-    if "<" in value or ">" in value:
-        return "was not filled in: the block still has the placeholder %s" % shown(value)
+    if unfilled(value):
+        return unfilled(value)
     if kind == "issue":
         return None if ISSUE_RE.fullmatch(value) else "is not an issue number (digits only, no #): %s" % shown(value)
     if kind == "issues":

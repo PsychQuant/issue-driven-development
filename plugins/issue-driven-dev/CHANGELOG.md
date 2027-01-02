@@ -277,6 +277,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `spectra-discuss` an empty or an older Diagnosis. The routing tables of the three skills are keyed on `VEXIT` and `TIER`,
   the fields that are printed. A repository whose owner has `_` in the name (GitHub Enterprise Managed Users) is accepted by
   `scripts/block-values.py`. Change `idd-370-gate-script`.
+- **`/idd-close` is shorter, and it does not grow back without a stated reason (#781).** What Step 6.5 finds out about the
+  distribution of a repository, and what it writes into the closing comment, is one tested script,
+  `scripts/distribution-sync.py`; `references/distribution-detection.md` no longer holds a second copy of half of it. The
+  reasons behind `--retroactive` are in `references/close-retroactive.md`. The SKILL.md went from 192,616 to 164,877
+  bytes. For the same repository the skill asks, finds and writes what it did before, except for this: Step 4 prints one
+  line more, the number of the closing comment and of its issue. A command of Step 6.5 with a placeholder left in it,
+  which is any value with `<` or `>` in it, stops instead of running with that text. A comment number, a repository or a
+  privacy level that cannot be used is named before GitHub is asked, where it used to be a warning after a failed call.
+  An answer in the person's own words and a note are written as they are when they are one line: one with a line break,
+  with `<` or `>`, or an empty one stops the command, and bytes that are not UTF-8 become U+FFFD, where the whole audit
+  used to be lost. `--note` can be given more than once. After "nothing to sync" and after a sync that is held back
+  the skill goes on with Step 6.7, the cleanup of the issue's clone and worktree; the text used to name Step 7 and so
+  skipped it. A new check, `scripts/tests/skill-size`, holds the SKILL.md to a size, and a limit that is raised fails
+  until the reason in its row names the new one; the other skills join it when they are shortened. Changes
+  `idd-781-idd-close-smaller`, `idd-781-fix1`, `idd-781-fix2`.
 - **`/idd-update` writes "nothing blocks" one way (#336).** The actionability gate reads `### Blocking`, and earlier status
   blocks said "no blocker" in more than 35 spellings. The section is now exactly `- (none)`, with any explanation on the next
   line; before the body is sent, the gate's own helper checks it (`idd_blocking_written`), and a different spelling, a

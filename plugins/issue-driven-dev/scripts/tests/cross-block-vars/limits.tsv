@@ -5,7 +5,7 @@
 idd-all-chain	52	# +1 (#357): Phase 3 reads PROCESSED to leave a tracker root out of the Refs line
 idd-ask	5
 idd-clarify	12
-idd-close	55
+idd-close	44
 idd-comment	17
 idd-config	0
 idd-diagnose	33

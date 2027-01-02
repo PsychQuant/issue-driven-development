@@ -120,63 +120,27 @@ rm -f "$MEETING_COMMENTS"
 
 ### Precondition 分類（#295）—— helper 能否決哪些，以及它不能做什麼
 
-**Normative source 是 [`scripts/check-closed-without-summary.sh`](../../scripts/check-closed-without-summary.sh) 的 `CLASSIFY` filter**；本節是它的散文鏡像，兩者衝突時以該 script 為準。
+helper 把這張 issue 的 comment 分成五類。定義、已知盲點與由來見 [`references/close-retroactive.md`](../../references/close-retroactive.md)；判準以 [`scripts/check-closed-without-summary.sh`](../../scripts/check-closed-without-summary.sh) 為準。
 
-**判準只有兩個原始動作，不解析 markdown**（#295 R5）：
+| 印出的 `class` | 怎麼做 |
+|---|---|
+| `compliant` | **abort**：已經補過，或本來就有 |
+| `casing` | **abort**：summary **在**，要做的是把 heading 正規化成 `## Closing Summary`，不是再貼一份 |
+| `present` | **abort**：helper 不判斷它是真 summary 還是引述，請人看。真的是 summary 就拆成獨立 comment；只是引述就由人自己貼一份，或先改寫引述再跑。沒有跳過這一類的 flag |
+| `mentioned` | **abort**：找得到那兩個字，沒認出 heading。讀 comment 再決定 |
+| `unrecognised` | ⚠️ **否決沒有觸發 —— 這不是放行**。接手的是你：讀完 comment 再決定 |
 
-1. **「有沒有」**（normative source 的 `present_re` / `bare_re`）—— 把**所有** comment 的**原始文字**逐行看，有沒有任何一行**看起來像** closing-summary heading。判準刻意寬鬆：不分大小寫、任何縮排、blockquote 前綴、1-6 個井號（含全形＃）、井號與字之間的裝飾字元（emoji）、字間的 NBSP／全形空格／零寬空格；另外也認「整行基本上就是那兩個字」的形式（setext 標題、粗體偽標題）。fence 或 HTML comment 內的一樣算。**regex 字面不在此複述** —— 五輪的分岔全部來自散文複述了一份會過期的副本；要看確切形式請讀 normative source 的 `def present_re` / `def bare_re`。
-2. **「開頭是不是」** —— 某則 comment 跳過空行與整行 HTML marker 後的**第一行**，是不是那個 heading。
-
-| 分類 | 判準 | `--retroactive` |
-|---|---|---|
-| `compliant` | 某則 comment 的首行以 canonical `## Closing Summary` 開頭 | **abort** —— 「已 remediate 過 / 本來就有」 |
-| `casing` | 某則 comment 的首行是該 heading 但非 canonical 形式（大小寫、縮排、`_v2` 等） | **abort** —— 訊息：summary **在**，要做的是把 heading 正規化成 `## Closing Summary`，不是再貼一份 |
-| `present` | heading 出現在某處，但沒有任何 comment 以它開頭 | **abort** —— 訊息：**未經驗證**，這一端不判斷它是真 summary 還是引述；請人工看過再決定 |
-| `mentioned` | 沒有認出任何 heading，但正規化後找得到那兩個相鄰的字 | **abort** —— 訊息：**沒認出 heading**。兩種情況混在這一類且本工具不區分：純散文提及（「我忘了寫 closing summary」），以及辨識器跟不上的真 heading。讀 comment 再決定 |
-| `unrecognised` | **所有 comment 的原始文字裡都找不到**那樣的一行 | ⚠️ **否決沒有觸發 —— 這不是放行**。helper 到此為止，接手的是你：讀完 comment 再決定 |
-
-> **已知盲點（明講，未修）**：判定只讀 **comments**。若有人把 summary 寫進 **issue body** 而非 comment，這裡會判 `missing` —— 跑下去就會貼出重複內容。那不是本 skill 的產出路徑（Step 4 發的是 comment），但後果落在破壞性那一側，所以 draft 前請順手看一眼 body。
-
-**為什麼 precondition 不能只用 `startswith`**（#295 的核心）：`--audit-closes` 與本 precondition 共用同一個 marker，所以偵測端的假陽性**不只是噪音，會直接變成不可逆動作** —— 在一張已經有完整 summary 的 issue 上再貼一份。實測某 repo 43 張 closed issue 有 **11 張**（26%）首行是 `## Closing summary` 或 summary 併在別的 comment 裡：舊 precondition 會**全部放行**。那一次是操作者在 draft 前手動核對才攔下來的；契約裡沒有任何一層會擋。
-
-**為什麼判準退回「有沒有」而不是「是不是真的」**（R5 的方向決定）：第 1 到第 4 輪都試圖用 jq 解析 markdown 來分辨真 summary 與引述（fence、HTML comment、縮排、section 邊界）。每加一個機制就長出自己的單向失敗，而且**全部朝同一個方向**：parser 跟不上的真 summary 被判成 `missing`，也就是當時唯一放行不可逆動作的那一類。四輪共找到九種形狀，且清單還在長。所以現在**引述與真 summary 一律當成「有」**。代價明寫：一張只在引述裡提到 marker 的 issue，不再被報成 missing —— 那是漏報，是便宜的方向。
-
-> **這段的結論在 round 12 被收窄了。** 當時寫的是「貴的方向現在**結構上到不了**」；那句話對放寬後的辨識器成立，對**辨識器本身**不成立 —— 只要「認不出來」還能授權，貴的方向就永遠在一次沒想到的形狀之外。真正把它關掉的不是這裡的寬鬆判準，是 helper 交出許可權（見「許可由讀者供給」）。寬鬆判準現在的作用是**加強否決**，不再是唯一的防線。
-
-**`casing` / `present` 是 abort 不是 warn，但理由不同**：
-
-- `casing` —— 首行就是 heading，位置對、形式不對。該做的是**正規化 heading**，不是 retroactive reconstruct。
-- `present` —— 這一端**不做判斷**。人工看過後：真的是 summary → 拆成獨立 comment；只是引述 → 該 issue 其實欠一份 summary，用 `--retroactive --force-present`… **沒有這種 flag**：正確做法是人工貼一份，或先把引述改寫掉再跑。
-
-兩者放行都等於用「補 audit trail」的名義製造重複 audit trail。
+helper 只讀 comment，所以 draft 之前也看一眼 issue body：有人把 summary 寫在那裡的話，不要再貼一份。
 
 #### 這個 veto 必須**執行**，不是讀完上表自己判（強制，v2.110.0）
-
-在此之前上表只是散文：沒有任何 runtime 擋得住一個忽略它的執行，機械判定只存在於 helper、而本 skill **並未呼叫它**。也就是說**七輪 verify 的全部成果，要等 agent 剛好讀到那張表才生效**。現在改成真的跑：
 
 ```bash
 # draft 之前跑一次；要 post 之前**再跑一次**（防 stale list / race / double-post）。
 # 退出碼是**否決權**，不是許可 —— 不要改讀 stdout 的散文再自己決定要不要 abort：
-#   1  → 已分類，且不是「沒認出來」（compliant / casing / present / mentioned）→ abort
-#         注意 mentioned **不是**「認出了 marker」：它是「找得到那兩個字、但沒有
-#         認出 heading」。gate 訊息本身就這樣寫，這行別再說成相反的意思。
+#   1  → compliant / casing / present / mentioned → abort
 #   2  → 無法判定（未 CLOSED / 截斷 / 抓取或解析失敗）→ abort
 #   10 → 沒認出 marker → 否決沒觸發。**還不能 post**，往下走到「許可由讀者供給」。
-# 沒有 rc == 0 這個東西：helper 在 gate 模式下不會回 0（回 0 是它自己的內部錯誤）。
-# `${CLAUDE_PLUGIN_ROOT}` 必須有值，**沒有 CWD-relative fallback**。原本用的是
-# shell 的「未設就取預設值」寫法、預設值是一個**相對路徑**——它從當前工作目錄
-# 解析 gate 的執行檔，而 `/idd-close` 跑在使用者的 repo 裡。任何一個 clone 下來
-# 的 repo 只要在那個相對位置自備一個同名檔，就同時拿到「任意程式碼執行」與
-# 「無條件放行」。（那個 literal 不在這裡逐字重寫：prose-drift 測試會掃它，而
-# 把被禁的字面寫進說明正是機械檢查第一個踩到的東西。）
-#
-# 我上一版加的「helper 不在就 abort」關掉了**缺席**那個洞，卻打開了**被替換**
-# 這個。這兩者是同一個問題的兩半：gate 的身分必須來自安裝位置，不能來自被稽核
-# 的那棵樹。
-# `:?` only demands NON-EMPTY, and non-empty is not the property that matters.
-# Set CLAUDE_PLUGIN_ROOT to a RELATIVE path and the gate resolves against $PWD —
-# which is the repo being audited, the exact hole the `:?` was added to close.
-# One character short of the fix it was written to be.
+# 沒有 rc == 0 這個東西。gate 的路徑只能來自安裝位置：相對路徑會從被稽核的 repo 解析，那裡可以自備一個同名檔。
 case "${CLAUDE_PLUGIN_ROOT:?未設 —— 中止：gate 的路徑不得從當前工作目錄解析（被稽核的 repo 可以自備一個同名檔）}" in
   /*) : ;;
   *)  echo "✗ CLAUDE_PLUGIN_ROOT 必須是絕對路徑（現在是 '${CLAUDE_PLUGIN_ROOT}'）—— 相對路徑會從被稽核的 repo 解析 gate" >&2; exit 1 ;;
@@ -192,34 +156,19 @@ if [ "$GATE_RC" -ne 10 ]; then
 fi
 ```
 
-**`rc != 10` 一律 abort**，**包含所有「不確定」的情況**（抓不到、讀不完整、不是 CLOSED、helper 不在）。動作不可逆時 fail-closed 是唯一安全的預設；把不確定讀成「大概沒有 summary 吧」正是會貼出重複內容的那條路。**helper 不在就跳過 veto** 是同一個錯誤的另一種形狀。
+**`rc != 10` 一律 abort**，**包含所有「不確定」的情況**（抓不到、讀不完整、不是 CLOSED、helper 不在）：動作不可逆，不確定不能讀成「大概沒有 summary 吧」。
 
 **而 `rc == 10` 什麼都沒放行。** 它只表示否決沒有觸發。往下走之前，先讀下一節。
 
-helper 的 `--issue N` 模式另外做了一件審計模式沒做的事：它用 REST `--paginate` 抓 comment，**不走** `--json comments` 那條硬上限 100 則、且回**最舊** 100 則的路。closing summary 依定義是**最新**一則，所以審計端是事後修補截斷，gate 端是根本不走那條壞路。
+#### 許可由讀者供給（round 12）
 
-**順序固定**：canonical 首行**最先判**，所以 `## Closing Summary (retroactive — …)`（本 skill 自己產出的 heading）落在 `compliant` 而非被 `casing` 分支搶走 —— 那正是 idempotency 依賴的行為。**已知且接受**：`## Closing Summary (draft, do not use)` 同樣讀成 compliant，因此不會被報出來。要擋它就得去界定 heading 尾端，那正是 R5 移除掉的那種解析，而殘留誤差是漏報、不是重複貼文。
-
-#### 許可由讀者供給（round 12 —— 為什麼 helper 交出了這一半）
-
-**這個 helper 有權否決，沒有權批准。** 兩個方向不是同一種陳述：
-
-| 方向 | 是什麼 | 錯了會怎樣 |
-|---|---|---|
-| 「marker **在**」 | **觀察** —— 辨識器比對到了東西 | 只會比對過頭 → 少補一次 audit trail（便宜） |
-| 「marker **不在**」 | 從「辨識器沒認出來」得到的**推論** | 真摘要換個形狀就中 → 貼出重複內容（不可逆） |
-
-十二輪 verify 全部失敗在**第二個方向、而且只有第二個**。那不是運氣差，是問題的形狀：「讀者會不會看到一個 heading」問的是**算繪後**的結果，而算繪是多對一、preimage 無界的——任何在原始位元上比對的東西，都不可能給出否定的答案。round 10 把形狀比對換成 renderer 式正規化，只買到一輪：正規化仍然是辨識器，round 12 用 `## Clos<b>ing</b> Summary`（剝 tag 時寫進一個**空白**，而 renderer 是**串接**）與 `## 結案摘要`（用這個 repo 自己的語言手寫的摘要）把它打穿。
-
-所以許可改由能回答這個問題的東西供給——**一個讀者**。`rc == 10` 之後，往下走**必須**做完這三件事：
+**這個 helper 有權否決，沒有權批准**：它沒認出來，不等於沒有。能回答「有沒有摘要」的是一個讀者。`rc == 10` 之後，往下走**必須**做完這三件事：
 
 1. **讀完該 issue 的全部 comment**（不是掃 heading，是讀內容）。你是語言模型，這正是你比 jq 強的地方；helper 的正規化文字**不能**替代這一步。
 2. **在 draft 裡明寫依據**——讀了幾則 comment、每一則是什麼（diagnosis / implementation complete / 閒聊 / 已經是摘要），以及憑什麼認定沒有結案摘要。寫不出這段就是還沒做，不要 post。
 3. **拿到人的確認才 post**。這一步**不可關閉**（Step 3 那格的「強制，無無人值守路徑」）。
 
 **一眼就該收手的訊號**（helper 依定義看不到它們，因為它只認那兩個英文字）：任何一則 comment 在講「這件事做完了、根因是什麼、改了哪些檔」，不管它的標題是 `## 結案摘要`、`## 完成`、`## Wrap-up`，或根本沒有標題。**那就是一份結案摘要**，不要因為 helper 沒認出來就再貼一份。
-
-**代價，明講**：`--retroactive` 不再有無人值守路徑。batch（`#34 #36 #38`）仍然可用，但**逐筆**都要走完上面三步，不能一次確認全部。這是這次改動唯一的損失，而它換掉的是一個十二輪都沒能修好、且每次失敗都不可逆的授權來源。
 
 ### Verification honesty 鐵律（#176 verify DA-1）
 
@@ -484,7 +433,7 @@ TaskCreate(name="open_corrections", description="Step 3.7 (#377): 跑 scripts/op
 TaskCreate(name="publish_and_close", description="經 gh-egress.sh comment 派送 closing summary（#226，--scrub-attested）+ gh issue close")
 TaskCreate(name="auto_update_body", description="跑 /idd-update #NNN 把 issue body 的 Current Status phase 改 closed（Step 6，常被漏）")
 TaskCreate(name="doc_sync_sweep", description="Step 6.3 (v2.92+, #220): git ls-files case-insensitive 枚舉 README*/CLAUDE.md（含 localized 變體）→ per-file staleness 語意判定（以本 issue diff+summary 為據）→ 更新 commit 或 surface 到 closing summary「### Doc-sync 檢查」段；結果必留痕（N files checked 一行）")
-TaskCreate(name="distribution_sync_chain_detection", description="Step 6.5 (v2.56.0+, #45): infer_distribution_type detection per references/distribution-detection.md; if hit → AskUserQuestion 3-option (chain to plugin-update/mcp-deploy/cli-deploy / skip — manual later / not applicable); patch closing comment with ### Distribution Sync section. Silent skip for non-distribution repos. IDD_DISTRIBUTION_SYNC_PROMPT=false env var bypasses prompt entirely (still 1-line audit).")
+TaskCreate(name="distribution_sync_chain_detection", description="Step 6.5 (v2.56.0+, #45): scripts/distribution-sync.py detect per references/distribution-detection.md; if hit → AskUserQuestion 3-option (chain to plugin-update/mcp-deploy/cli-deploy / skip — manual later / not applicable); patch closing comment with ### Distribution Sync section. Silent skip for non-distribution repos. IDD_DISTRIBUTION_SYNC_PROMPT=false env var bypasses prompt entirely (still 1-line audit).")
 TaskCreate(name="worktree_gc", description="Step 6.7 (v2.75.0+, #167): best-effort worktree GC — bash ${CLAUDE_PLUGIN_ROOT}/scripts/idd-worktree.sh cleanup <N>; absent helper or dirty-refuse (exit 5) → one-line warning; worktree with submodules or another git repository in it (exit 7), or with attachments git does not track (exit 8, #420), is left in place, the helper says so + close still completes; the issue's standalone clone goes first (idd-clone.py cleanup <N>, #836); never blocks close")
 TaskCreate(name="release_tree_lock", description="Step 6.8 (v2.85.0+, #183): best-effort release of the shared working-tree lock from idd-implement Step 0.4 — bash ${CLAUDE_PLUGIN_ROOT}/scripts/idd-tree-lock.sh release --repo <cwd> --session-of <PPID>; holder-scoped + idempotent; show released / already-free / different-holder outcomes and warn on absent helper or removal failure; stale lock otherwise auto-reclaimed by next acquire via PID liveness. Never blocks close")
 TaskCreate(name="report_result", description="輸出關閉後的 issue URL 與 commits chain")
@@ -1349,7 +1298,7 @@ python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/open-corrections.py" --repo "$GITHUB_R
 ### Step 4: 發佈並關閉
 
 ```bash
-# Capture the comment URL → ID for downstream PATCH (Step 6.5 Distribution Sync audit trail).
+# Capture the comment URL → ID, printed for Step 6.5: its `record` appends the Distribution Sync audit to this comment.
 # IMPORTANT: don't use `2>&1 | tail -1` — that mixes stderr into stdout, and gh's
 # deprecation/warning messages can interleave with the URL, leading to a garbage ID.
 # `gh issue comment` prints ONLY the comment URL to stdout on success;errors go to stderr.
@@ -1374,6 +1323,7 @@ if [ -z "$CLOSING_COMMENT_ID" ]; then
   echo "ERROR: failed to extract comment ID from URL: $CLOSING_COMMENT_URL" >&2
   exit 1
 fi
+echo "→ closing comment of #$NUMBER: $CLOSING_COMMENT_ID"
 
 gh issue close $NUMBER --repo $GITHUB_REPO || {
   echo "ERROR: the closing comment is posted ($CLOSING_COMMENT_URL) but #$NUMBER is still open — do not run this block again, it would post a second summary. Only close it: gh issue close $NUMBER --repo $GITHUB_REPO (in a cloud session, in the same call after: . ${CLAUDE_PLUGIN_ROOT}/scripts/lib/cloud-gh.sh)" >&2
@@ -1595,235 +1545,28 @@ echo "→ doc-sync sweep: $(printf '%s\n' "$DOC_FILES" | grep -c .) file(s) enum
 
 ### Step 6.5: Distribution Sync chain (v2.56.0+, #45)
 
-> **Monorepo host 消歧（v2.92+, #68）**：marketplace host（一個 repo 多個 plugin）會有多個候選。下方 detection 的 `$PLUGIN_CANDIDATES` 是全部候選，一行一個，最貼近 cwd 的在前；`$PLUGIN_NAME` 是第一個。0 個候選 → 不是 plugin 的結案；1 個 → 照常；多於 1 個 → 有人在場時用 AskUserQuestion（前三個加 Other），無人在場時取第一個並在 audit 註明。在 marketplace host 裡，候選只剩這張 issue 的改動碰到的 plugin（#574；先讀已合併的 PR，#816；六個條件見下方〈A marketplace host〉）。
+**Why this step**: in a plugin / MCP / CLI repo the fix is in the default branch, but the channel users install from (marketplace.json, a binary release) needs a sync of its own. Without a checkpoint that rests on somebody's memory, and the fix never reaches anyone (`che-apple-mail-mcp#72`).
 
-**Compliance**: this step implements close-tier distribution-sync checkpoint per IC_R011-style 3-option AskUserQuestion + audit trail pattern (canonical reference: [`references/ic-r011-checkpoint.md`](../../references/ic-r011-checkpoint.md)). Complements `che-claude-config/rules/common-release-flow.md` (release-tier trigger).
+**Placement**: after Step 6 and Step 6.3, when the issue is closed. It is a follow-up action, not a gate: nothing here holds or reopens the issue.
 
-**Why this step**: for plugin/MCP/CLI repos, fix lands in main but user-facing distribution channel (marketplace.json / binary release) needs separate sync. Without Step 6.5 mechanical checkpoint, "marketplace.json sync" relies on user memory → 「修了卻沒修」 anti-pattern (e.g. `che-apple-mail-mcp#72` PR #75 merged but marketplace.json not bumped → users `/plugin update` got old binary).
+The contract is [`references/distribution-detection.md`](../../references/distribution-detection.md): what counts as distributed, which plugins of a marketplace host are candidates, every text the `- **Detected**:` line can have, and which skills publish what. The detection and the write to the closing comment are one tested script, `scripts/distribution-sync.py` (#781). Here stay the order of the steps, the remote-CI gate and the question, which follows the 3-option pattern of [`references/ic-r011-checkpoint.md`](../../references/ic-r011-checkpoint.md).
 
-**Rule**: Step 6 (auto-update phase=closed) completes → Step 6.5 runs detection. If detection returns `n/a` → silent skip + an audit whose `- **Detected**:` line is one of the texts listed under 〈The audit line when nothing is distributed〉 below. Otherwise AskUserQuestion 3-option per IC_R011 canonical pattern.
+#### Detection
 
-**Placement rationale**: phase=closed locks audit at Step 6 (lifecycle gate complete);Step 6.5 is follow-up action not lifecycle gate. The closing comment's `### Distribution Sync` section heading clearly separates from main summary so audit trail timeline is unambiguous.
-
-#### Detection (bash) — define helpers inline, then call
-
-Per [`references/distribution-detection.md`](../../references/distribution-detection.md) canonical contract. **Helpers MUST be defined before first call** — the silent-skip path below references them, so define-then-call ordering matters (bash treats undefined function calls as `command not found` exit 127).
+Run it in the working tree of the repository whose change was closed: that is the one it judges. `<CWD>` is the folder of this close in the same repository: it says which plugin comes first when there are several, and the commits and pull requests of an issue that says it left no change are looked for there.
 
 ```bash
-# >>> distribution-detection
-# ── Step 6.5 prelude: resolve REPO_ROOT (must be non-empty before helpers fire) ──
-# Earlier steps don't define REPO_ROOT. Detection helpers depend on absolute path
-# resolution + walk-up — empty input causes infinite loops in `dirname` and false
-# positives via `cd "" && pwd`. Resolve from git first;fallback to PWD.
-REPO_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
-if [ -z "$REPO_ROOT" ] || [ ! -d "$REPO_ROOT" ]; then
-  echo "WARN: cannot resolve REPO_ROOT — Step 6.5 silent-skip" >&2
-  AUDIT_LINE="
-
-### Distribution Sync
-
-- **Detected**: skipped (REPO_ROOT not resolvable — likely not in git work tree)
-- **At**: $(date -u +%Y-%m-%dT%H:%M:%SZ)
-"
-  # Note: patch_closing_comment_append requires CLOSING_COMMENT_ID to be set;
-  # if it's also empty, the helper warns and returns without aborting close.
-  # Agent: skip remaining Step 6.5 logic, advance to Step 7 in skill order.
-fi
-
-# ── Helpers (inlined from references/distribution-detection.md) ──
-
-# patch_closing_comment_append — appends a markdown block to the closing comment
-# captured in Step 4 ($CLOSING_COMMENT_ID). All silent-skip and prompt-resolution
-# paths in this step call this helper, so define it FIRST.
-patch_closing_comment_append() {
-  local append_block="${1}"
-  local existing
-  existing=$(gh api "/repos/${GITHUB_REPO}/issues/comments/${CLOSING_COMMENT_ID}" -q .body 2>/dev/null) || {
-    echo "WARN: gh api fetch failed for comment $CLOSING_COMMENT_ID — audit trail PATCH skipped" >&2
-    return 0
-  }
-  # Per-run path. It used to be a FIXED name directly under the temp directory
-  # — no per-run component at all, not even `$$` — holding the full body that
-  # is about to be PATCHed into someone's issue comment. Two sessions running
-  # /idd-close at the same time overwrite each other's payload, and the failure
-  # is silent in the worst direction: the PATCH succeeds, with the other run's
-  # text. Exactly the criterion #288 wrote down, in a file that scan never
-  # reached.
-  PATCH_BODY=$(mktemp "${TMPDIR:-/tmp}/idd-close-patch-XXXXXX") || {
-    echo "WARN: cannot create a scratch file — audit trail PATCH skipped" >&2; return 0; }
-  printf '%s%s' "${existing}" "${append_block}" > "$PATCH_BODY"
-  # （#483）comment 的改寫也經 gh-egress.sh（edit-comment 只收 --body-file）。整則重送、整則重掃：Step 4 帶過
-  # --mention-attested <名單> 的話，這一行補上同一個旗標與名單，否則原本確認過的 @login 會被拒（結束碼 11）。
-  bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit-comment "$CLOSING_COMMENT_ID" --repo "$GITHUB_REPO" \
-    --body-file "$PATCH_BODY" --scrub-attested "$SCRUB_LEVEL" >/dev/null || {
-    local rc=$?
-    echo "WARN: the closing comment was not updated (gh-egress exit $rc) — audit trail incomplete" >&2
-    case "$rc" in 16|17)   # a cloud session that shows its texts first (#778): the exact text is kept, so it can be sent after the person agreed
-      echo "The text is kept in $PATCH_BODY. Only when the message above names a --shown value: show the person the whole text and, after they agree, send exactly that file: gh-egress.sh edit-comment $CLOSING_COMMENT_ID --repo $GITHUB_REPO --body-file '$PATCH_BODY' --shown THAT_VALUE --scrub-attested $SCRUB_LEVEL" >&2
-      return 0 ;;
-    esac
-  }
-  rm -f "$PATCH_BODY"
-}
-
-# ── Marketplace half: one scan, by the one implementation (#549) ──
-# scripts/marketplace-members.py judges path sources and the object sources `github`, `url` and
-# `git-subdir`; its rows (verdict / candidate / unjudged / detected / note) are listed in
-# references/distribution-detection.md. A scan that did not run leaves no `detected` row, and the
-# audit then says "not determined": a check that did not judge never reads as "not a distribution repo".
-# --issue: in a marketplace host, only the plugins this issue's change touched are candidates (#574).
-# --github-repo: the issue's merged pull request is read first, the local history is the fallback (#816).
-MARKET_SCAN=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/marketplace-members.py" scan \
-  --repo-root "$REPO_ROOT" --cwd "${CWD:-$PWD}" --issue "$NUMBER" --github-repo "${GITHUB_REPO:-}") || MARKET_SCAN=""
-market_rows() {
-  local key="${1}"
-  printf '%s\n' "$MARKET_SCAN" | awk -F'\t' -v k="$key" '$(1) == k { print $(2) }'
-}
-PLUGIN_CANDIDATES=$(market_rows candidate)
-NA_DETECTED=$(market_rows detected | head -1)
-[ -n "$NA_DETECTED" ] || NA_DETECTED="not determined: the marketplace check gave no answer (skipped)"
-# further audit bullets (entries the scan did not judge, the commits it read in a host): written into every
-# audit block of this step
-MARKET_NOTES=$(market_rows note | sed 's/^/- /')
-[ -z "$MARKET_NOTES" ] || MARKET_NOTES="$MARKET_NOTES
-"
-
-# is_plugin_marketplace_member / resolve_plugin_name — answered from the scan above
-is_plugin_marketplace_member() { [ -n "$PLUGIN_CANDIDATES" ] && echo "true" || echo "false"; }
-resolve_plugin_name() { printf '%s\n' "$PLUGIN_CANDIDATES" | head -1; }
-
-# has_binary_wrapper — scan every regular file in bin/ for GitHub release patterns (line-agnostic).
-# `*`, not `*.sh`: a wrapper run as a bare command has no extension (#344). -I skips binary files.
-has_binary_wrapper() {
-  local repo_root="${1}"
-  local bin_dir="$repo_root/bin"
-  [ -d "$bin_dir" ] || { echo "false"; return; }
-  local pattern='gh release download|gh api[[:space:]]+.*/releases|api\.github\.com/.*/releases|github\.com/.*/releases/(download|tags|latest)'
-  local match="" f
-  shopt -s nullglob 2>/dev/null
-  for f in "$bin_dir"/*; do
-    [ -f "$f" ] || continue
-    if grep -qIE "$pattern" "$f" 2>/dev/null; then match="$f"; break; fi
-  done
-  shopt -u nullglob 2>/dev/null
-  [ -n "$match" ] && echo "true" || echo "false"
-}
-
-# infer_distribution_type — orchestrator returning plugin/mcp/cli/plugin+mcp/plugin+cli/n/a
-infer_distribution_type() {
-  local repo_root="${1}"
-  local is_plugin=$(is_plugin_marketplace_member "$repo_root")
-  local has_wrapper=$(has_binary_wrapper "$repo_root")
-  local binary_kind=""
-  if [ "$has_wrapper" = "true" ]; then
-    # same files has_binary_wrapper reads: an extensionless `bin/foo-mcp` is mcp too (#344)
-    local f mcp_match=""
-    for f in "$repo_root/bin"/*; do
-      [ -f "$f" ] || continue
-      case "${f##*/}" in *mcp*) mcp_match="$f"; break ;; esac
-    done
-    [ -n "$mcp_match" ] && binary_kind="mcp" || binary_kind="cli"
-  fi
-  if [ "$is_plugin" = "true" ] && [ -n "$binary_kind" ]; then
-    echo "plugin+$binary_kind"
-  elif [ "$is_plugin" = "true" ]; then echo "plugin"
-  elif [ -n "$binary_kind" ]; then echo "$binary_kind"
-  else echo "n/a"; fi
-}
-
-# ── Detection invocation ──
-DISTRIBUTION_TYPE=$(infer_distribution_type "$REPO_ROOT")
-# #866: done without a change in the repository → nothing can be published
-if [ "$DISTRIBUTION_TYPE" != "n/a" ] && python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/no-repo-change.py" \
-     --cwd "${CWD:-$PWD}" --repo "${GITHUB_REPO:-}" --issue "${NUMBER:-}" >/dev/null 2>&1; then
-  DISTRIBUTION_TYPE="n/a"; NA_DETECTED="no change in the repository (skipped)"
-fi
-# Returns: plugin / mcp / cli / plugin+mcp / plugin+cli / n/a
-
-# Resolve plugin name when applicable (required for plugin-update <name> chain).
-# Empty string for pure mcp/cli/n/a — caller branches handle empty case.
-PLUGIN_NAME=""
-case "$DISTRIBUTION_TYPE" in
-  plugin|plugin+*)
-    PLUGIN_NAME=$(resolve_plugin_name "$REPO_ROOT")
-    if [ -z "$PLUGIN_NAME" ]; then
-      # Detection said plugin but there is no name — demote to n/a so we don't
-      # fire AskUserQuestion with a malformed chain command. The audit says
-      # "not determined", not "not a distribution repo".
-      echo "WARN: distribution type=$DISTRIBUTION_TYPE but plugin name unresolvable — demoting to n/a" >&2
-      DISTRIBUTION_TYPE="n/a"
-      NA_DETECTED="not determined: a marketplace lists this repository but the plugin name could not be read (skipped)"
-    fi
-    ;;
-esac
-
-# Silent skip: nothing to sync. $NA_DETECTED is one of the texts listed below this block.
-if [ "$DISTRIBUTION_TYPE" = "n/a" ]; then
-  AUDIT_LINE="
-
-### Distribution Sync
-
-- **Detected**: $NA_DETECTED
-${MARKET_NOTES}- **At**: $(date -u +%Y-%m-%dT%H:%M:%SZ)
-"
-  patch_closing_comment_append "$AUDIT_LINE"
-  # Silent skip — proceed to Step 7 (do NOT use `exit 0` here; in markdown-skill
-  # context that would terminate the entire close flow including Step 7 batch
-  # close special rules. Instead, the agent reading this skill branches at
-  # agent level: `n/a` path is complete, advance to Step 7 in skill order.)
-fi
-
-# Silent skip: env var rollback (overrides prompt for distribution-detected repos)
-if [ "$DISTRIBUTION_TYPE" != "n/a" ] && [ "$IDD_DISTRIBUTION_SYNC_PROMPT" = "false" ]; then
-  AUDIT_LINE="
-
-### Distribution Sync
-
-- **Detected**: $DISTRIBUTION_TYPE
-- **Choice**: prompt skipped (IDD_DISTRIBUTION_SYNC_PROMPT=false, per IC_R011-style rollback)
-${MARKET_NOTES}- **At**: $(date -u +%Y-%m-%dT%H:%M:%SZ)
-"
-  patch_closing_comment_append "$AUDIT_LINE"
-  # Same agent-level advance: skip prompt, proceed to Step 7.
-fi
-# <<< distribution-detection
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/distribution-sync.py" detect --cwd='<CWD>' --issue='<N>' --github-repo='<OWNER/REPO>'
 ```
 
-##### The audit line when nothing is distributed
+It prints one JSON object:
 
-When `DISTRIBUTION_TYPE` is `n/a`, the `- **Detected**:` line is `$NA_DETECTED`. It has only these texts, and a case is not given one of them by its likeness to another (#549):
-
-| Text | When |
-|------|------|
-| `not a distribution repo (skipped)` | The scan ran and judged: no `marketplace.json` on the way up to `$HOME`, or every entry of the ones found names an existing directory outside this repository or another repository. And no wrapper in `bin/`. |
-| `no plugin touched (skipped)` | A marketplace host, and this issue's change (its merged pull request, and the local commits citing it) changed no plugin source directory and not `.claude-plugin/marketplace.json` (#574, #816, below). A `- **Commits read**:` bullet names the pull request and the commits read, and says so when only the local history was read. |
-| `no change in the repository (skipped)` | The issue was done without a change in the repository: `scripts/no-repo-change.py` answered `none` (#866). It asks for the line `**Repository change**: none` in the newest Implementation Complete, a checklist with every item ticked, and no pull request and no commit of the issue. |
-| `not determined: N marketplace entry/entries could not be judged (skipped)` | The scan found at least one entry it did not judge, and no entry that is this repository. A `- **Marketplace entries not judged**:` bullet names each entry with the reason. |
-| `not determined: the marketplace check gave no answer (skipped)` | The scan did not run or printed no `detected` row (no `python3`, an unreadable script, a crash). |
-| `not determined: a marketplace lists this repository but the plugin name could not be read (skipped)` | The scan listed a candidate and its name came back empty. |
-
-"Not judged" is not "not a member". The source forms the scan judges are a closed list, kept in [`references/distribution-detection.md`](../../references/distribution-detection.md): a path string (a bare name is read under `metadata.pluginRoot` when the marketplace sets one, #815), and the object types `github`, `url` and `git-subdir`. An entry of any other form, a string that names no existing directory, an entry whose repository cannot be read, and every object entry when this repository's `origin` cannot be read are not judged. The same bullet is written when a sync is offered (`$MARKET_NOTES` in every audit block of this step), so an entry that was not judged is on record whatever the outcome.
-
-The scan reads only the `marketplace.json` files on the way up from the repository root. A marketplace kept somewhere else (the usual place for one that lists a plugin by `github` or `git-subdir`) is not found, and the audit then reads `not a distribution repo`.
-
-##### A marketplace host: only the plugins this issue touched (#574)
-
-A repository that holds its own `.claude-plugin/marketplace.json` and its plugins used to be `plugin` for every close, also for an issue whose commits changed only a CLI or a test baseline. The scan now narrows the candidates to the plugins whose source directory holds a file that this issue's change touched. When it touched no plugin, the plugin half is empty: with no wrapper in `bin/` the type is `n/a`, no sync is offered, and the audit reads `no plugin touched (skipped)`. The wrapper half is unchanged, so a host with a wrapper is still `mcp` or `cli`.
-
-This turns a question into a silent skip, so it happens only on positive evidence. All six conditions hold, or nothing is narrowed and the candidates are the ones without `--issue`. The list is closed; a case that resembles one of these does not narrow:
-
-1. `$NUMBER` is a number.
-2. The `marketplace.json` that lists the candidates is the repository's own, and the directory of every candidate in the repository is known: a path entry, or a `git-subdir` of this repository whose `path` is a directory in it with files that git tracks, whatever `ref` or `sha` it names (#998). A marketplace above the repository and a `github` or `url` entry are not a host.
-3. `$REPO_ROOT` is the top of a git working tree.
-4. The issue's change was found: a merged pull request that declares the issue and whose file list was read whole (#816), or the commit lookup of Step 1.6 (bounded, #348: `git log -E --grep` with the pattern of `scripts/issue-ref.py`) finds at least one commit. Nothing found, or git failing, is not evidence that nothing was touched.
-5. What was found changed at least one file.
-6. When no candidate was touched: every entry of that `marketplace.json` is accounted for. None was left not judged, and every path entry is a directory in the repository. Otherwise the change may be about the entry that is not accounted for, and the candidates stay as they were.
-
-**The merged pull request is read first (#816).** The local history can lack the issue's commits (a squash merge on GitHub, a default branch that was not updated); an older commit that only mentions the number then stood for the issue. The scan looks up the merged pull requests that declare `#$NUMBER` and reads their files from GitHub; the files of the local commits citing the number are added (more files can only add a touched plugin). The outcomes, the place the pull requests are looked for, and the bounded match of the number are a closed table in [`references/distribution-detection.md`](../../references/distribution-detection.md); the `- **Commits read**:` and `- **Plugins touched by …**:` bullets say which source was read. When a declaring pull request exists and its files could not be read whole, nothing is narrowed and the bullet says so.
-
-Every changed path is read: a moved file counts at its old and its new path, and a merge commit counts with what it changed against its first parent. When the change touched `.claude-plugin/marketplace.json` itself, every candidate is kept: the file does not say which plugin the change is about. When some plugins were touched and some were not, a `- **Plugins touched by …**:` bullet lists them, and the candidate rules above (one, or several) apply to that list. The local lookup is the bounded one of Step 1.6 (#348): a commit that only mentions the number counts, and `#31` does not find `#310`. A wrong skip needs both: no declaring pull request was read, and `HEAD` does not hold all of the issue's own commits (a local branch that was not updated after the merge). The `- **Commits read**:` bullet names what was used, so that case is visible in the audit.
-
-If detection returned a real type AND env var didn't suppress → first run the remote-CI gate below, then enter the AskUserQuestion deliberation moment described below.
+| Field | What to do |
+|---|---|
+| `ask` is `false` | There is nothing to sync, or `IDD_DISTRIBUTION_SYNC_PROMPT=false` switched the question off. Ask nothing, skip the remote-CI gate: [record](#record) without `--choice`, then the next step, 6.7 |
+| `ask` is `true` | `type` is the distribution type. First the remote-CI gate, then the question |
+| `candidates` has more than one name while `ask` is `true` and `type` begins with `plugin` (a marketplace host, #68) | Attended: AskUserQuestion which plugin is meant, the first three and Other; give its place in the list to `record` as `--candidate`, and write its name where `chain` and `options` name the first. Unattended: the first one, and `--note` says that it was taken from several |
+| `chain`, `options`, `saved` | The skills that publish, in their order; the label of each answer, by the word `--choice` takes; the file `record` reads |
 
 #### Remote CI gate before a release (#465)
 
@@ -1847,110 +1590,41 @@ fi
 echo "remote CI on ${SHA:-?}: $TOTAL check(s); not green: ${NOT_GREEN:-none}"
 ```
 
-Not green (a failing or running check, or `UNREADABLE`) → do not offer the sync: report those checks, write `- **Detected**: $DISTRIBUTION_TYPE; held, remote CI not green` as the `### Distribution Sync` audit (with `$MARKET_NOTES` under it when it is not empty), and skip to Step 7. **Zero checks is not green either:** they may not have registered yet, or remote CI may not be running at all. Ask the user whether this repository really has no remote CI; proceed only if they say so, and record that in the audit.
+Not green (a failing or running check, or `UNREADABLE`) → do not offer the sync: report those checks, [record](#record) with `--choice='held'`, and go on with the next step, 6.7. **Zero checks is not green either:** they may not have registered yet, or remote CI may not be running at all. Ask the user whether this repository really has no remote CI; proceed only if they say so, and put that into the audit with `--note`.
 
 > **ORCHESTRATED BY /idd-all**（#392）：args 沒有 `UNATTENDED MODE` 時照常詢問；有的話不問，取 `skip — I'll sync manually later`，要跑的命令列進輸出（見〈Orchestrated close〉）。
 
-#### AskUserQuestion 3-option (prose — NOT a bash function call)
+#### AskUserQuestion 3-option
 
 > **雲端 session（#779）**：不問，取 `skip — I'll sync manually later`，要在本機跑的指令寫進 audit 與完成回報。
 
-> **Why prose**: AskUserQuestion is a Claude Code agent-level tool, not a bash function. Embedding `AskUserQuestion(...)` inside fenced bash was a category error caught in #47 P1 finding 2 (idd-all-chain Step 0.4). Same pattern applies here — agent reads bash detection, branches at agent level on `DISTRIBUTION_TYPE != "n/a"`, then handles deliberation as prose.
-
-When `DISTRIBUTION_TYPE` is plugin/MCP/CLI/mixed, the agent **first** composes the chain command from the resolution table below using `$DISTRIBUTION_TYPE` and `$PLUGIN_NAME` (set in Detection invocation), then invokes **AskUserQuestion** per IC_R011 canonical 3-option pattern:
-
-```bash
-# Compose chain command(s) — referenced as $CHAIN_DESC in AskUserQuestion below.
-# For mixed types, this is two skills with explicit ordering (D3 v1).
-case "$DISTRIBUTION_TYPE" in
-  plugin)       CHAIN_DESC="/harness-devtools:plugin-update ${PLUGIN_NAME}" ;;
-  mcp)          CHAIN_DESC="/harness-devtools:mcp-deploy" ;;
-  cli)          CHAIN_DESC="/harness-devtools:cli-deploy" ;;
-  plugin+mcp)   CHAIN_DESC="/harness-devtools:mcp-deploy → /harness-devtools:plugin-update ${PLUGIN_NAME}" ;;
-  plugin+cli)   CHAIN_DESC="/harness-devtools:cli-deploy → /harness-devtools:plugin-update ${PLUGIN_NAME}" ;;
-esac
-```
-
-Then AskUserQuestion:
-
-> "Issue #${NUMBER} closed. Detected distribution type: **${DISTRIBUTION_TYPE}**. Sync to user-facing channel?"
+> "Issue #`<N>` closed. Detected distribution type: **`<type>`**. Sync to user-facing channel?"
 >
-> Options (default = first):
-> - **`chain to ${CHAIN_DESC} now`** — invoke the resolved skill(s) at agent level (Skill tool, NOT bash);outcome recorded in audit trail
-> - **`skip — I'll sync manually later`** — record `### Distribution Sync Pending` audit + provide manual command;close completes
-> - **`not applicable — this issue doesn't ship`** — record `### Distribution Sync — Not Applicable`;e.g. test infra fix, internal refactor, docs-only change that doesn't reach user
+> The labels are the values of `options`, in this order (default = first):
+> - **`chain to … now`** (`--choice='chain'`): invoke the skills of `chain` one after the other with the Skill tool, not in bash; a binary goes before the plugin that points at it
+> - **`skip — I'll sync manually later`** (`--choice='skip'`): the command is in the audit; the close is complete
+> - **`not applicable — this issue doesn't ship`** (`--choice='not-applicable'`): e.g. a test infra fix, an internal refactor, a docs-only change that reaches no user
 
-#### D3 Skill resolution table (v1: explicit ordering, fallback-safe)
+The person can also answer in their own words, such as "only the binary, not the plugin". Do what they say, and give `record` those words, on one line: `--choice='<the words>'`. What came of it goes into a `--note`. AskUserQuestion and the Skill tool are tools of the agent: neither can stand in a bash block (#47).
 
-Per #45 Plan tier D3 + #66 audit dependency: until `plugin-update` Phase 1.5 cascade is empirically confirmed (see #66), v1 chains BOTH skills explicitly for mixed types — binary-deploy first, then plugin-update.
+#### Record
 
-| `DISTRIBUTION_TYPE` | Sync skill(s) to invoke (in order) |
-|---------------------|-----------------------------------|
-| `plugin` | `/harness-devtools:plugin-update <plugin-name>` |
-| `mcp` | `/harness-devtools:mcp-deploy` |
-| `cli` | `/harness-devtools:cli-deploy` |
-| `plugin+mcp` | `/harness-devtools:mcp-deploy` → then `/harness-devtools:plugin-update <plugin-name>` |
-| `plugin+cli` | `/harness-devtools:cli-deploy` → then `/harness-devtools:plugin-update <plugin-name>` |
-
-**Plugin name resolution**: `<plugin-name>` is the `name` field of the matched `marketplace.json` `plugins[]` entry, as `scripts/marketplace-members.py` prints it (`references/distribution-detection.md`).
-
-**Why ordering matters for mixed types**: bumping the binary first means `plugin-update`'s Phase 1.5 dependency check (if cascade exists) sees the already-bumped binary and skips its own cascade prompt — idempotent. If `plugin-update` doesn't cascade (per #66 audit risk), explicit ordering ensures both shells are still in sync. Either way safer than relying on superset behavior unverified.
-
-**v1 caller-flag note**: Step 6.5 v1 invokes target skill **without** `--source-issue` flag (caller skills in `psychquant-claude-plugins` repo don't yet support it — sister issue tracks). Graceful: target skills ignore unknown flags. Audit trail still complete via closing comment patch.
-
-#### Audit trail PATCH (any choice)
-
-Regardless of user's choice, PATCH the closing comment (captured in Step 4 as `$CLOSING_COMMENT_ID`) to append `### Distribution Sync` section. The `patch_closing_comment_append` helper was defined inline at the top of this Step 6.5 detection block (above) — reuse it here.
+Whatever the outcome, append the `### Distribution Sync` audit to the closing comment of Step 4:
 
 ```bash
-# Build outcome line per choice. Match against the AskUserQuestion option labels
-# emitted in the prose section above (substring match on the leading verb works
-# because options have distinct first words: "chain", "skip", "not applicable").
-case "$USER_CHOICE" in
-  "chain to "*)
-    # Invoke target skill(s) via Skill(...) tool at agent level (NOT inside this
-    # bash block — the Skill tool is a Claude Code agent-level tool). Per D3
-    # mixed-type ordering: for plugin+mcp/plugin+cli, invoke binary-deploy
-    # first, then plugin-update. Capture outcome summary from each invocation.
-    OUTCOME="invoked \`${CHAIN_DESC}\`, see chained skill output above"
-    ;;
-  "skip"*)
-    OUTCOME="pending — run \`${CHAIN_DESC}\` when ready"
-    ;;
-  "not applicable"*)
-    OUTCOME="this fix doesn't reach user-facing distribution surface"
-    ;;
-esac
-
-AUDIT_BLOCK="
-
-### Distribution Sync
-
-- **Detected**: ${DISTRIBUTION_TYPE}
-- **Choice**: ${USER_CHOICE}
-- **Outcome**: ${OUTCOME}
-${MARKET_NOTES}- **At**: $(date -u +%Y-%m-%dT%H:%M:%SZ)
-"
-
-patch_closing_comment_append "$AUDIT_BLOCK"
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/distribution-sync.py" record --repo='<OWNER/REPO>' --comment-id='<COMMENT_ID>' --detected='<FILE>' --scrub-attested='<SCRUB>'
 ```
+
+`<COMMENT_ID>` is the number Step 4 printed for this issue, `<FILE>` is `saved`, `<SCRUB>` the privacy level of Step 4. Add to the same command, each only when it applies: `--choice` (only when `ask` was `true`), `--candidate='<K>'`, `--note='<one line>'` (once for each line, when there are several), and `--mention-attested='<names>'` with the list Step 4 passed: the whole comment is sent again through `gh-egress.sh`, which refuses a name nobody confirmed (exit 11). Keep the `=`: after a blank, a value that begins with `-` is taken for an option. A value with `<` or `>` in it is refused as a placeholder nobody filled in: in the person's words and in a note, write an arrow `->` as `→`, and put the other uses into words. A `'` in a value is written `'\''`.
 
 #### Failure-mode summary
 
 | Scenario | Behavior |
 |----------|----------|
-| `REPO_ROOT` cannot be resolved (rare — `pwd` fallback covers non-git case;this branch fires only when both `git rev-parse` AND `pwd` fail or return non-existent dir) | Silent skip + 1-line audit `(REPO_ROOT not resolvable)`;close still completes |
-| Non-distribution repo (detection returns `n/a`, the scan judged every entry) | Silent skip + audit `not a distribution repo (skipped)` |
-| Marketplace host, the issue's change touched no plugin, no wrapper in `bin/` (#574, #816) | Silent skip + audit `no plugin touched (skipped)`, with the pull request and commits read |
-| Detection returns `n/a` and the marketplace scan did not judge (an entry of a form outside the closed list, an unreadable repository or origin, a scan that did not run) | Silent skip + audit `not determined: …`, with the entries named (#549). Never `not a distribution repo` |
-| `IDD_DISTRIBUTION_SYNC_PROMPT=false` | Silent skip + 1-line audit citing env var |
-| Detection hit + user picks `chain` | Skill invoked + outcome appended to audit trail |
-| Detection hit + user picks `skip` | Manual command recorded for later use |
-| Detection hit + user picks `not applicable` | Reason recorded;close completes cleanly |
-| `gh api PATCH` fails (network / auth) | `patch_closing_comment_append` prints warning to stderr;close still proceeds (audit trail loss is non-blocking) |
-| Plugin name resolution fails (a candidate row with no name) | Demote `DISTRIBUTION_TYPE` to `n/a` + WARN to stderr;close completes via the `n/a` path with the audit `not determined: a marketplace lists this repository but the plugin name could not be read (skipped)` |
-
-> **Future hook for `idd-implement` Step 5.x early-surface**: same `infer_distribution_type` helper could power an earlier prompt (at PR-open time rather than close time). Out of scope for #45 v1 — separate follow-up if value confirmed.
+| Exit 2, no JSON or nothing written | A value in the command is wrong; stderr says which. Put it right and run it again |
+| The marketplace scan did not run, or an entry could not be judged | The audit says `not determined: …` and names the entry (#549), never `not a distribution repo` |
+| The closing comment cannot be read or changed (network, auth, a refusal of `gh-egress.sh`) | A `WARN:` line and exit 0: pass it on. The close is complete, only the audit is missing |
+| A cloud session that shows its texts first (`gh-egress.sh` exit 16 or 17, #778) | The text is kept, and the command that sends it is printed. Show the person the whole text first |
 
 ### Step 6.7: Worktree Garbage Collection (v2.75.0+, #167)
 
