@@ -14,7 +14,10 @@ enum Requirements {
     /// strict (the head revision): a heading meant as a requirement that does not parse as `### Requirement: <name>` is
     /// an error, not an absent requirement (verify round 1 of #480), and so is a name used twice in the capability
     /// (round 2: the second block silently replaced the first).
-    static func read(_ text: Str, strict: Bool = false) throws -> Ordered<Requirement> {
+    ///
+    /// whole: a block goes on to the next requirement or `##` heading, as Spectra's archive replaces it. Without it, as
+    /// `links` reads a requirement, every heading up to the third level ends it.
+    static func read(_ text: Str, strict: Bool = false, whole: Bool = false) throws -> Ordered<Requirement> {
         var found = Ordered<Requirement>()
         var open: (name: Str, lines: [Str], plain: [Str])?
 
@@ -39,7 +42,8 @@ enum Requirements {
                     throw Fail(
                         "cannot parse the requirement heading \(line.strip().repr); write it as `### Requirement: <name>`")
                 }
-                let endsBlock = try heading != nil || Patterns.headingToThird.matchAtStart(line) != nil
+                let end = whole ? Patterns.section : Patterns.headingToThird
+                let endsBlock = try heading != nil || end.matchAtStart(line) != nil
                 if endsBlock {
                     try close()
                     open = heading.map { ($0[1], [line], []) }

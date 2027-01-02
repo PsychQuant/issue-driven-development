@@ -126,16 +126,18 @@ file) and exits with a fixed code. A usage error prints to stderr and exits 64.
       After `spectra archive <name>`, before its commit: do the main specs hold what the change said? mismatch,
       with nothing written, when the text of a `##` section of a delta, or of the main spec at HEAD, is not in the
       main spec, when an added or modified requirement is not there with the text of the delta, when a rename or a
-      removal did not happen, or when a code fence in the main spec never closes. Otherwise: a main spec that this change left without any requirement is removed
-      (with its directory when that is empty; a `.gitkeep` keeps an empty specs/), and the trace blocks of this
-      change keep only files changed by the commits that name the issue and are not on the remote's default
-      branch (tracked files when no commit names it; the issue's own files, those git still tracks, when none of the
-      listed ones is left).
+      removal did not happen, when a code fence in the main spec never closes, or when a requirement holds lines of a
+      trace block that cannot be read as one, because the name of a file broke it. Otherwise: a main spec that this
+      change left without any requirement is removed (with its directory when that is empty; a `.gitkeep` keeps an empty
+      specs/), and the trace blocks of this change keep only files changed by the commits that name the issue and are not
+      on the remote's default branch (tracked files when no commit names it; the issue's own files, those git still
+      tracks, when none of the listed ones is left).
       A requirement that the change modified or renamed gets back the trace blocks of earlier changes that it had at HEAD
       and lost in the archive, in front of the block of this change. An added one gets none, also under a name that was
       used before. An added or modified requirement without a block of this change gets one that lists the issue's own
       files. `trace_written` names the requirements that got a block, as `<capability> / <requirement>`, `trace_missing`
-      the added and modified ones whose block is not there or lists nothing, because there is no file to list.
+      the added and modified ones whose block is not there or lists nothing, because there is no file to list. When a code
+      fence at HEAD never closes, it names as `<capability> / source: <change>` the earlier blocks that are gone as well.
       `.gitignore` is put back when the only change since HEAD is that Spectra took its own line out of it, and so is
       the newline at the end of a main spec (#789). `commit` lists the paths that belong to this archive, for `git add`;
       `outside` every other path git reports: work of somebody else, or something else the archive touched.
@@ -543,8 +545,11 @@ def fence_after(text, fence=None):
     return fence
 
 
-def requirements(text, strict=False):
+def requirements(text, strict=False, whole=False):
     """{name: (block text, lines of the block outside code fences)} for the `### Requirement:` blocks.
+
+    whole: a block goes on to the next requirement or `##` heading, as Spectra's archive replaces it. Without it, as `links`
+    reads a requirement, every heading up to the third level ends it.
 
     strict (the head revision): a heading meant as a requirement that does not parse as
     `### Requirement: <name>` is an error, not an absent requirement (verify round 1 of #480), and so is
@@ -570,7 +575,7 @@ def requirements(text, strict=False):
             if strict and REQ_LIKE_RE.match(line) and not (r and r.group(1)):
                 raise Fail(f"cannot parse the requirement heading {line.strip()!r}; "
                            "write it as `### Requirement: <name>`")
-            if r or re.match(r"^ {0,3}#{1,3} ", line):
+            if r or (H2_RE.match(line) if whole else re.match(r"^ {0,3}#{1,3} ", line)):
                 close()
                 name, buf, plain = (r.group(1), [line], []) if r else (None, [], [])
                 continue
@@ -1356,9 +1361,10 @@ DELTA_OP_RE = re.compile(r"^(ADDED|MODIFIED|REMOVED|RENAMED) Requirements$", re.
 RENAME_LINE_RE = re.compile(r"^\s*(?:[-*]\s+)?(FROM|TO):\s*(.*?)\s*$")
 NOT_APPLIED_RE = re.compile(r"declares \d+ \w+ operation\(s\) but \d+ applied")
 # A trace block: its first line, lines that are neither a code fence, a heading nor another first line and do not end a
-# comment, and its end. So a text that only shows how a block begins is none (#912, #913).
+# comment, and its end. So a text that only shows how a block begins is none (#912, #913); `unread` finds one that the name
+# of a file breaks.
 TRACE_RE = re.compile(r"(?m)^<!-- @trace\n"
-                      r"((?:(?![^\S\n]*(?:`{3}|~{3})| {0,3}#{1,6} |<!-- @trace\r?\n|.*-->)[^\r\n]*\r?\n)*)-->")
+                      r"((?:(?![^\S\n]*(?:`{3}|~{3})| {0,3}#{1,6} |<!-- @trace\r?\n|.*-->)[^\n]*\n)*)-->")
 
 
 def sections(text):
@@ -1386,6 +1392,7 @@ class Delta:
         self.names = {"ADDED": [], "MODIFIED": [], "REMOVED": []}
         self.blocks = {}   # requirement name → its lines below the heading, for ADDED and MODIFIED
         self.plain = {}    # the same names → those lines without code fences
+        self.changed = []  # the lines of the ADDED and MODIFIED sections
         self.renames, self.bad_renames, self.other, self.text = [], [], [], {}
         for title, lines in sections(text):
             m = DELTA_OP_RE.match(title)
@@ -1402,6 +1409,7 @@ class Delta:
                 found = requirements("\n".join(lines))
                 self.names[op] += list(found)
                 if op != "REMOVED":
+                    self.changed += lines
                     self.blocks.update({name: lines_of(block)[1:] for name, (block, _) in found.items()})
                     self.plain.update({name: plain for name, (_, plain) in found.items()})
 
@@ -1550,6 +1558,24 @@ def spec_mismatches(cap, delta, main, head):
     return out
 
 
+def unread(text, name):
+    """{requirement: how many of its lines outside trace blocks begin or end one, or say that it is one of this change}"""
+    left = requirements(TRACE_RE.sub("", text), whole=True)
+    return {n: sum(x in ("<!-- @trace", f"source: {name}") or x.startswith("-->") for x in lines_of(block))
+            for n, (block, _) in left.items()}
+
+
+def broken_traces(cap, name, delta, main, head):
+    """The requirements of the change that hold more such lines than the text they had before the archive: there the name of
+    a file broke a trace block, and the names in it would stay without a word. Spectra writes its lines without `\\r`."""
+    now, said = unread(main, name), unread("\n".join(delta.changed), name)
+    was = unread(head if "\r\n" in main else head.replace("\r\n", "\n"), name)
+    new_of, before = dict(delta.renames), {new: was.get(old, 0) for old, new in delta.renames}
+    before.update({n if n in now else new_of.get(n): count for n, count in said.items()})
+    return [f"{cap}: the requirement `{n}` holds lines of a trace block that cannot be read as one (the name of a file in it "
+            "can be the reason)" for n, count in before.items() if now.get(n, 0) > count]
+
+
 def default_ref(top):
     """The remote's default branch as this clone last saw it, or "" (no remote, or none of the three names)."""
     for ref in ("refs/remotes/origin/HEAD", "refs/remotes/origin/main", "refs/remotes/origin/master"):
@@ -1611,13 +1637,13 @@ def retrace(text, name, mine, tracked, files):
 NOT_LISTED_RE = re.compile("--!?>|[\n\r\ud800-\udfff]")   # a path that would end the comment or its line, or is not UTF-8
 
 
-def trace_blocks(text):
-    """[(the `source:` line, or the whole block when it has none, the block)] of the trace blocks of a requirement that
-    stand outside code fences, in their order."""
+def trace_blocks(text, shown=False):
+    """[(the `source:` line, or the whole block when it has none, the block)] of the trace blocks of a text that stand
+    outside code fences (shown: also of those inside), in their order."""
     found, fence, at = [], None, 0
     for m in TRACE_RE.finditer(text):
         fence, at = fence_after(text[at:m.start()], fence), m.start()
-        if fence is None:
+        if fence is None or shown:
             found.append(m.group(0))
     return [(next((l for l in b.split("\n") if l.startswith("source: ")), b), b) for b in found]
 
@@ -1632,8 +1658,8 @@ def put_traces(text, blocks):
         inside_before = fence is not None
         fence, delimiter = fence_step(line, fence)
         fenced = inside_before or delimiter
-        if not fenced and re.match(r"^ {0,3}#{1,3} ", line):
-            m = REQ_RE.match(line)
+        m = None if fenced else REQ_RE.match(line)
+        if m or not fenced and H2_RE.match(line):   # as far as requirements(whole=True) reads it
             name = m.group(1) if m and m.group(1) not in at else None   # of two with one name the first counts
         if name not in blocks or at.get(name, (0, False))[1]:
             continue
@@ -1649,12 +1675,13 @@ def put_traces(text, blocks):
 
 
 def settle_traces(text, head, delta, name, day, files):
-    """(the text, the requirements that got a trace block, the added or modified ones without a file in theirs).
+    """(the text, the requirements that got a trace block, the added or modified ones without a file in theirs and the
+    `source:` lines of blocks that are lost).
 
     A modified or renamed requirement gets back the blocks that earlier changes left at HEAD (#913); an added one is new,
     also under a name that was used before. An added or modified one gets a block of this change that lists files, when the
     archive wrote none (#915): Spectra writes none when the work was committed before."""
-    now, before, source = requirements(text), requirements(head), f"source: {name}"
+    now, before, source = requirements(text, whole=True), requirements(head, whole=True), f"source: {name}"
     new_of, old_of = dict(delta.renames), {new: old for old, new in delta.renames}
     own = "\n".join(["<!-- @trace", source, f"updated: {day}", "code:"] + [f"  - {p}" for p in files] + ["-->"])
     changed = [n if n in now else new_of[n] for op in ("ADDED", "MODIFIED") for n in delta.names[op]]
@@ -1670,7 +1697,11 @@ def settle_traces(text, head, delta, name, day, files):
             missing.append(n)
         if new:
             written[n] = new, next(iter(mine), "")
-    return put_traces(text, written), list(written), missing
+    text = put_traces(text, written)
+    if fence_after(head) is not None:   # behind it a block cannot be told from one that is only shown: say what is gone
+        every = "\n".join(lines_of(text))
+        missing += [s for s, b in trace_blocks("\n".join(lines_of(head)), shown=True) if s != source and b not in every]
+    return text, list(written), missing
 
 
 VECTOR_LINE_RE = re.compile(rb"\.vector-search\.db\*\s*$")
@@ -1723,7 +1754,7 @@ def cmd_archive_settle(argv):
             main = None if raw is None else raw.decode("utf-8")
             at_head = git(top, "show", f"HEAD:{rel}", check=False)
             head = at_head.stdout.decode("utf-8", "replace") if at_head.returncode == 0 else ""
-            mismatch += spec_mismatches(cap, delta, main, head)
+            mismatch += spec_mismatches(cap, delta, main, head) + broken_traces(cap, name, delta, main or "", head)
             if main is not None:
                 mains.append((rel, cap, main, delta, head))
         if mismatch:

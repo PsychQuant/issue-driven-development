@@ -53,6 +53,7 @@ struct ArchiveSettle {
             let shown = try Git.run(top, "show", "HEAD:\(path)", check: false)
             let head = shown.code == 0 ? Str(replacing: shown.output) : ""
             mismatch += try delta.mismatches(capability, main: main ?? "", head: head)
+            mismatch += try delta.brokenTraces(capability, of: name, main: main ?? "", head: head)
             if let main {
                 mains.append(MainSpec(path: path, capability: capability, text: main, delta: delta, head: head))
             }
@@ -139,15 +140,15 @@ struct ArchiveSettle {
         return (new, dropped)
     }
 
-    /// The trace blocks of a requirement that stand outside code fences, in their order, each with its `source:` line, or
-    /// with the whole block when it has none
-    private func traceBlocks(_ text: Str) throws -> [(source: Str, block: Str)] {
+    /// The trace blocks of a text that stand outside code fences (shown: also those inside), in their order, each with its
+    /// `source:` line, or with the whole block when it has none
+    private func traceBlocks(_ text: Str, shown: Bool = false) throws -> [(source: Str, block: Str)] {
         var fence: Markdown.Fence?
         var end = 0
         return try Patterns.trace.matches(in: text).compactMap { match in
             fence = try Markdown.fence(after: text[end..<match.range.lowerBound], fence)
             end = match.range.lowerBound
-            if fence != nil { return nil }
+            if fence != nil && !shown { return nil }
             return (match[0].split("\n").first { $0.hasPrefix("source: ") } ?? match[0], match[0])
         }
     }
@@ -161,8 +162,10 @@ struct ArchiveSettle {
         var places: [Str: (line: Int, inFront: Bool)] = [:]
         var open: Str?
         for (at, (line, isFenced)) in marked.enumerated() {
-            if !isFenced, try Patterns.headingToThird.matchAtStart(line) != nil {
-                open = try Patterns.requirement.matchAtStart(line)?[1]
+            let heading = isFenced ? nil : try Patterns.requirement.matchAtStart(line)
+            // as far as Requirements.read(whole: true) reads it
+            if try heading != nil || !isFenced && Patterns.section.matchAtStart(line) != nil {
+                open = heading?[1]
                 if let name = open, places[name] != nil { open = nil }  // of two with one name the first counts
             }
             guard let name = open, let (_, own) = blocks[name], places[name]?.inFront != true else { continue }
@@ -180,7 +183,8 @@ struct ArchiveSettle {
         return zip(lines, parts).map { $0 + $1.end }.joined("")
     }
 
-    /// The text, the requirements that got a trace block, and the added or modified ones without a file in theirs
+    /// The text, the requirements that got a trace block, and the added or modified ones without a file in theirs with the
+    /// `source:` lines of blocks that are lost
     ///
     /// A modified or renamed requirement gets back the blocks that earlier changes left at HEAD (#913); an added one is
     /// new, also under a name that was used before. An added or modified one gets a block of this change that lists
@@ -188,8 +192,8 @@ struct ArchiveSettle {
     private func settleTraces(
         _ text: Str, head: Str, _ delta: Delta, _ day: Str, _ files: [Str]
     ) throws -> (Str, written: [Str], missing: [Str]) {
-        let now = try Requirements.read(text)
-        let before = try Requirements.read(head)
+        let now = try Requirements.read(text, whole: true)
+        let before = try Requirements.read(head, whole: true)
         let source = "source: \(name)" as Str
         let list = files.map { "  - \($0)" as Str }
         let own = (["<!-- @trace", source, "updated: \(day)", "code:"] + list + ["-->"]).joined("\n")
@@ -214,7 +218,14 @@ struct ArchiveSettle {
             }
             if !new.isEmpty { written.set(requirement, (new, mine.first?.block)) }
         }
-        return (try putTraces(text, written), written.keys, missing)
+        let settled = try putTraces(text, written)
+        // behind such a fence a block cannot be told from one that is only shown: say what is gone
+        if try Markdown.fence(after: head) != nil {
+            let every = try Markdown.lines(settled).joined("\n")
+            missing += try traceBlocks(Markdown.lines(head).joined("\n"), shown: true)
+                .filter { $0.source != source && !every.contains($0.block) }.map(\.source)
+        }
+        return (settled, written.keys, missing)
     }
 
     /// Spectra's archive takes its own `<dir>/.vector-search.db*` line out of .gitignore (#789). Puts the file back when
@@ -292,6 +303,38 @@ extension Delta {
             out.append("\(capability): a code fence in the main spec never closes")
         }
         return out
+    }
+}
+
+extension Delta {
+    /// The requirements of the change that hold more lines of trace blocks that are none than the text they had before the
+    /// archive: there the name of a file broke a block, and the names in it would stay without a word. Spectra writes its
+    /// lines without `\r`.
+    func brokenTraces(_ capability: Str, of name: Str, main: Str, head: Str) throws -> [Str] {
+        let now = try Self.unread(main, name)
+        let was = try Self.unread(main.contains("\r\n") ? head : head.replacing("\r\n", with: "\n"), name)
+        let newNames = Dictionary(renames.map { ($0.old, $0.new) }) { $1 }
+        var before = Ordered<Int>()
+        for (old, new) in renames { before.set(new, was[old] ?? 0) }
+        for (old, count) in try Self.unread(changed.joined("\n"), name).entries {
+            if let name = now.contains(old) ? old : newNames[old] { before.set(name, count) }
+        }
+        return before.entries.filter { now[$0.key] ?? 0 > $0.value }.map {
+            "\(capability): the requirement `\($0.key)` holds lines of a trace block that cannot be read as one (the name of a "
+                + "file in it can be the reason)"
+        }
+    }
+
+    /// For each requirement how many of its lines outside trace blocks begin or end one, or say that it is one of the change
+    private static func unread(_ text: Str, _ name: Str) throws -> Ordered<Int> {
+        var counts = Ordered<Int>()
+        let left = try Patterns.trace.replace(in: text) { _ in .empty }
+        for (requirement, block) in try Requirements.read(left, whole: true).entries {
+            counts.set(requirement, try Markdown.lines(block.block).count { line in
+                line == "<!-- @trace" || line == "source: \(name)" || line.hasPrefix("-->")
+            })
+        }
+        return counts
     }
 }
 

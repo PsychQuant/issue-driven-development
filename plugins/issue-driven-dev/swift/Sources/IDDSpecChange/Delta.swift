@@ -12,6 +12,8 @@ struct Delta {
     private(set) var blocks: [Str: [Str]] = [:]
     /// The same without code fences
     private(set) var plain = Ordered<[Str]>()
+    /// The lines of the ADDED and MODIFIED sections
+    private(set) var changed: [Str] = []
     private(set) var renames: [Rename] = []
     /// The renames that the archive does not apply
     private(set) var badRenames: [Rename] = []
@@ -39,6 +41,7 @@ struct Delta {
                 removed += found.keys
                 continue
             }
+            changed += lines
             for (name, requirement) in found.entries {
                 blocks[name] = Array(try Markdown.lines(requirement.block).dropFirst())
                 plain.set(name, requirement.plain)

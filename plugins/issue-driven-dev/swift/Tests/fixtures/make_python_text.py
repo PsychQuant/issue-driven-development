@@ -239,7 +239,7 @@ SPEC_CHANGE = [
     )),
     ("search", r"declares \d+ \w+ operation\(s\) but \d+ applied", "x: declares 2 MODIFIED operation(s) but 1 applied."),
     ("search", r"declares \d+ \w+ operation\(s\) but \d+ applied", "declares two MODIFIED operation(s) but 1 applied"),
-    *(("finditer", r"(?m)^<!-- @trace\n((?:(?![^\S\n]*(?:`{3}|~{3})| {0,3}#{1,6} |<!-- @trace\r?\n|.*-->)[^\r\n]*\r?\n)*)-->", t)
+    *(("finditer", r"(?m)^<!-- @trace\n((?:(?![^\S\n]*(?:`{3}|~{3})| {0,3}#{1,6} |<!-- @trace\r?\n|.*-->)[^\n]*\n)*)-->", t)
       for t in TRACES),
     # An issue in a commit message, with and without the name of the repository
     *(("finditer", p, t) for t in REFERENCES for p in (

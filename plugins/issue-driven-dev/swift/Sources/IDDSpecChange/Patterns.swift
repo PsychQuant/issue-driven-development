@@ -52,7 +52,7 @@ enum Patterns {
     // a trace block: its first line, lines that are neither a code fence, a heading nor another first line and do not end
     // a comment, and its end
     static let trace = pattern(
-        #"(?m)^<!-- @trace\n((?:(?![^\S\n]*(?:`{3}|~{3})| {0,3}#{1,6} |<!-- @trace\r?\n|.*-->)[^\r\n]*\r?\n)*)-->"#)
+        #"(?m)^<!-- @trace\n((?:(?![^\S\n]*(?:`{3}|~{3})| {0,3}#{1,6} |<!-- @trace\r?\n|.*-->)[^\n]*\n)*)-->"#)
 
     // files
     static let specDirectory = pattern(#"^spec_dir:(.*)$"#)

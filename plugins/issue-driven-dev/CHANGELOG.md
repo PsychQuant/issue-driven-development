@@ -455,14 +455,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`spec-change.py links`) compared the text with the block in it, so a change that corrected only the files listed there
   got findings about tests that had been missing before it. It now leaves out trace blocks, blank lines and separator lines,
   as `archive-settle` does. A text that only shows how a block begins, in a code fence for example, is no block for either
-  of them: `archive-settle` could take it for one and delete the list items behind it. Changes `idd-912-links-ignore-trace`
-  and `idd-912-fix1`.
+  of them: `archive-settle` could take it for one and delete the list items behind it. When the name of a file, such as one
+  that holds `-->`, breaks the block that Spectra wrote, `archive-settle` answers `mismatch` and writes nothing, so the other
+  names in that block do not reach the commit. Changes `idd-912-links-ignore-trace`, `idd-912-fix1` and `idd-912-fix2`.
 - **A requirement keeps its trace blocks when a later change modifies it (#913).** `spectra archive` replaces a modified
   requirement together with the trace blocks that earlier changes left behind it, and nothing said so. `archive-settle`
   now compares with the last commit and puts them back, also when the requirement got a new name, and names the
-  requirements under `trace_written`. Blocks that were lost before this version are not looked up in the history. When a
-  code fence in the main spec never closes, the answer is `mismatch` and nothing is written. Changes
-  `idd-913-put-back-trace-blocks` and `idd-912-fix1`.
+  requirements under `trace_written`. A `###` heading in the text of a requirement does not end it here. Blocks that were
+  lost before this version are not looked up in the history. When a code fence in the main spec never closes, the answer is
+  `mismatch` and nothing is written; when only the last commit had such a fence, `trace_missing` names the blocks that are
+  gone. Changes `idd-913-put-back-trace-blocks`, `idd-912-fix1` and `idd-912-fix2`.
 - **A new or changed requirement gets a trace block although the work was committed before the archive (#915).** Spectra
   writes none when the working tree is clean, which is the normal case in IDD, and the answer was `ok` without a word.
   `archive-settle` now writes it, with the files that the issue's commits changed and git still tracks, and names the
@@ -471,7 +473,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   count), or when its commits changed only specs, deleted files or files whose name cannot stand in the block. A list
   that held nothing of the issue is filled with the same files, so a deleted file is no longer among them, and a file
   name that is not UTF-8 no longer ends the program and leaves an empty spec. Requirements that have no block today get
-  none until a change touches them. Changes `idd-915-write-missing-trace-blocks` and `idd-912-fix1`.
+  none until a change touches them. Changes `idd-915-write-missing-trace-blocks`, `idd-912-fix1` and `idd-912-fix2`.
 - **A verify round with no Blocking finding and an In-scope fix above LOW is a FAIL, and the check says so (#891).** Which
   verdict to write was left to the session, and both were posted. With PASS, a round that still had something to fix got the
   `idd-<N>-verified` tag. `idd-verify` now names the verdict, and `verify-round.py check` refuses a report that says PASS and
