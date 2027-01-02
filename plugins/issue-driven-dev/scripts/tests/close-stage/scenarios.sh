@@ -4845,15 +4845,46 @@ if sys.argv[2] != "-":
 json.dump(st, open(sys.argv[1], "w"))
 EOF
 }
+gate_of_group() { OUT=$(IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" gate --cwd "$C" --repo $REPO --issue $N --sha "$SHA" --base "$(base_of "$SHA")" "$@"); RC=$?; }
 group_scenario group-broken-record; for value in '"8 80"' '""' '{}' 0 false null '[]' '[8, true]'; do
   record_group "$value"; run_stage; stop_case "group: the record says $value, which is no list of issue numbers" "not readable in the record of this run"
 done
+record_group '"8 80"'; gate_of_group --run-id "$(field run_id < "$C/.claude/.idd/state/idd-all-run-7.json")"
+assert_eq "group: … and the gate of this run says that, not that the record is gone or another run's" \
+  "2|unparseable|1|<missing>" "$RC|$(printf '%s' "$OUT" | field status)|$(printf '%s' "$OUT" | field reason | grep -c 'the other issues of the pull request (group) are not readable in the record of this run')|$(printf '%s' "$OUT" | field replaced)"
+gate_of_group --run-id 0123456789abcdef
+assert_eq "group: … a gate of another run still says that its run was replaced" "2|True" "$RC|$(printf '%s' "$OUT" | field replaced)"
 # a section that says the issue was not looked at, or not all of it, is no review of it
+gate_refuses_80() { # what — and the gate of Phase 4 says so already
+  gate_of_group; assert_eq "group: $1: the gate says so" "2|unparseable|1" "$RC|$(printf '%s' "$OUT" | field status)|$(printf '%s' "$OUT" | field reason | grep -c '#80')"
+}
 group_scenario group-no-coverage "80="; run_stage; stop_case "group: a section without a coverage line" "exactly one complete line 'Requirements coverage: X/X' in the section of #80"
+gate_refuses_80 "a section without a coverage line"
 group_scenario group-part-coverage "80=1/3"; run_stage; stop_case "group: the section of one issue covers a part of its requirements" "exactly one complete line 'Requirements coverage: X/X' in the section of #80"
+gate_refuses_80 "1/3 in a report that says PASS"
 group_scenario group-zero-coverage "80=0/0"; run_stage; stop_case "group: … or none" "exactly one complete line 'Requirements coverage: X/X' in the section of #80"
+gate_refuses_80 "0/0"
 group_scenario group-next-section "80="; sections 9; run_stage; stop_case "group: the line of the next section does not count for this one" "in the section of #80"
-gate_of_group() { OUT=$(IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" gate --cwd "$C" --repo $REPO --issue $N --sha "$SHA" --base "$(base_of "$SHA")"); RC=$?; }
+# only what the report says itself counts, not what it quotes, folds away or strikes out
+group_scenario group-drawn; cp "$S/gh/comments.json" "$S/drawn.json"
+drawn() { # html — in the report, % is #80's section, which stands nowhere else
+  python3 - "$S/drawn.json" "$S/gh/comments.json" "$1" <<'EOF'
+import json, sys
+cs = json.load(open(sys.argv[1])); html = cs[-1]["body_html"]; at = html.rindex('<h3><a href="https://example.test/80">')
+cs[-1]["body_html"] = html[:at] + sys.argv[3].replace("%", html[at:]); json.dump(cs, open(sys.argv[2], "w"))
+EOF
+  gate_of_group; printf '%s' "$RC|$(printf '%s' "$OUT" | field status)|$(printf '%s' "$OUT" | field reason | grep -c '#80')"
+}
+assert_eq "group: the section of #80 with the heading as GitHub wraps it" "0|clean|0" "$(drawn '<div class="markdown-heading"><h3>#80 — a title</h3><a href="#80"></a></div><p>Requirements coverage: 1/1</p>')"
+none_drawn() { assert_eq "group: no section of #80: $1" "2|unparseable|1" "$(drawn "$1")"; }
+none_drawn '<blockquote>%</blockquote>'
+none_drawn '<details><summary>round 1</summary>%</details>'
+none_drawn '<ul><li>%</li></ul>'
+none_drawn '<h3>#80 — a title</h3><table><tbody><tr><td>Requirements coverage: 1/1</td></tr></tbody></table>'
+none_drawn '<h3>#80 — a title</h3><blockquote><p>Requirements coverage: 1/1</p></blockquote>'
+none_drawn '<h3>#80 — a title</h3><p><del>Requirements coverage: 1/1</del></p>'
+none_drawn '<h3><del>#80 — a title</del></h3><p>Requirements coverage: 1/1</p>'
+assert_eq "group: a quoted section beside its own does not count: its own is complete" "0|clean|0" "$(drawn '<h3>#80 — a title</h3><blockquote><h3>#80 — round 1</h3><p>Requirements coverage: 1/3</p></blockquote><p>Requirements coverage: 1/1</p>')"
 VERDICT="**FAIL** — 1 blocking, 0 in-scope fix" ROWS="Blocking:x" group_scenario group-fail "80=1/3"; gate_of_group
 assert_eq "group: a FAIL report may say that a part is missing: the round is judged, and fixed as any other" "1|not_clean|False" "$RC|$(printf '%s' "$OUT" | field status)|$(printf '%s' "$OUT" | field coverage_complete)"
 VERDICT="**FAIL** — 1 blocking, 0 in-scope fix" ROWS="Blocking:x" group_scenario group-fail-no-line "80="; gate_of_group
@@ -4865,6 +4896,9 @@ group_scenario group-one-left-out; record_group '[8]'; run_stage; stop_case "gro
 group_out=$(group_init 8); assert_eq "group: init says so at the start, and records nothing" "5|1" "$?|$(grep -c 'made for an issue that this run does not name: #80' "$S/err")"
 assert_eq "group: … a run that does not merge is recorded as before" "0" "$(init_state PR PR yes; echo $?)"
 group_out=$(group_init "8 80"); assert_eq "group: … and so is the whole group" 0 $?
+rm -f "$C/.claude/.idd/state/idd-all-run-7.json"; group_out=$(group_init none); RC=$?
+assert_eq "group: init of a run of #7 alone: the same, and nothing is recorded" "5|1|no" "$RC|$(grep -c 'made for an issue that this run does not name: #8, #80' "$S/err")|$([ -e "$C/.claude/.idd/state/idd-all-run-7.json" ] && echo yes || echo no)"
+assert_output_grep "group: … and it says what to do when the number is only a related issue or a pull request" 'only a related issue or a pull request: reword the subject (rules/commit-issue-reference.md)' "$S/err"
 taken_back() { # path — a commit made for #80 on that path of the branch, taken back by a second one; the run is of #7 alone
   echo x >> "$C/$1"; git -C "$C" add "$1"; git -C "$C" commit -q -m "fix: other (#7, #80)"; git -C "$C" revert --no-edit HEAD > /dev/null
   git -C "$C" commit -q --amend -m "take it out again (#7)"; SHA=$(git -C "$C" rev-parse HEAD); pr_fixture "$SHA"; rm "$S/gh/comments.json"; verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE"; run_stage

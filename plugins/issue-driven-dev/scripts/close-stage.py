@@ -207,6 +207,7 @@ from intent import (check_intent, check_premise, check_issue_authors, check_meet
                     check_pr_people, is_decision, issue_meta)
 from issuegroup import group_of  # noqa: E402  scripts/lib/issuegroup.py — the other issues of a pull request with several (#914)
 from openpr import Unread, opening_line  # noqa: E402
+from verifyhistory import standing  # noqa: E402
 from stopmode import MODES, answered_fix, decide, fix_key, waiting_rows  # noqa: E402  scripts/lib/stopmode.py — when the fix loop stops (#595)
 
 WRITE_PERMS = {"WRITE", "MAINTAIN", "ADMIN"}
@@ -577,11 +578,16 @@ SECTION_COVERAGE_RE = re.compile(r"^Requirements coverage ?: ?(\d+) ?/ ?(\d+)(?!
 
 def section_coverage(html):
     """{issue: [(X, Y), …]} — the sections of a verify report on several issues (a heading whose text begins with `#N`), and
-    the `Requirements coverage: X/Y` lines of each, down to the next heading of its level or above, or of another issue."""
+    the `Requirements coverage: X/Y` lines of each, down to the next heading of its level or above, or of another issue.
+    Only the report's own headings and text lines count: nothing in a quote, a list, a table or a folded part, and nothing
+    struck out. It may quote an earlier round there."""
     found, at, opened = {}, None, 0
-    for node, run, _ in rendered.lines(rendered.parse(html)):
-        text, level = rendered.line_text(run), rendered.heading_level(node)
+    root = rendered.parse(html)
+    for node, run, top in rendered.lines(root):
+        text, level = rendered.norm(standing(run)), rendered.heading_level(node)
         if level is not None:
+            if node.parent is not root and not (rendered.heading_level(node.parent) and node.parent.parent is root):   # GitHub's wrapper
+                continue
             m = re.match(r"#([0-9]+)", text)
             if m:
                 at, opened = int(m.group(1)), level
@@ -589,7 +595,7 @@ def section_coverage(html):
             elif level <= opened:
                 at = None
             continue
-        m = SECTION_COVERAGE_RE.match(text)
+        m = SECTION_COVERAGE_RE.match(text) if top else None
         if m and at is not None:
             found[at].append((int(m.group(1)), int(m.group(2))))
     return found
@@ -623,7 +629,8 @@ def left_out_reason(strays):
     issues = ", ".join(f"#{m}" for m in dict.fromkeys(m for _, extra in strays for m in extra))
     return (f"commit(s) {', '.join(c for c, _ in strays)} on the branch were made for an issue that this run does not name: {issues}, "
             "whose work would be merged without a look at that issue. Name every issue of the group again (--one-pr), or take "
-            "those commits out of the branch")
+            "those commits out of the branch; when a number in the parenthesis at the end of the subject is only a related issue "
+            "or a pull request: reword the subject (rules/commit-issue-reference.md)")
 
 
 # ── init ───────────────────────────────────────────────────────────────────
@@ -1623,13 +1630,17 @@ def run_since(cwd, n):
 
 def run_identity(cwd, n):
     """The run a gate reads for: its start time and its run_id (#602), both None when there is no readable record, and
-    the other issues of its pull request (#914)."""
+    the other issues of its pull request (#914), or the Stop that says why they cannot be read."""
     try:
         with open(state_path(cwd, n), encoding="utf-8") as fh:
             st = json.load(fh)
-        return {"created_at": parse_iso(st["created_at"]), "run_id": st.get("run_id"), "group": group_of(st)}
+        ident = {"created_at": parse_iso(st["created_at"]), "run_id": st.get("run_id")}
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return {"created_at": None, "run_id": None, "group": []}
+    try:
+        return dict(ident, group=group_of(st))
+    except Stop as exc:
+        return dict(ident, group=exc)
 
 
 RUN_ID_RE = re.compile(r"^[0-9a-f]{16}$")
@@ -1687,6 +1698,8 @@ def cmd_gate(argv):
     try:
         ident = ident or run_identity(a["--cwd"], a["--issue"])
         since, run_id = ident["created_at"], ident["run_id"]
+        if isinstance(ident["group"], Stop):
+            raise ident["group"]
         rc, result = judge_report(a["--repo"], a["--issue"], a["--sha"], a.get("--base"), since, ident["group"])
     except Stop as exc:
         rc, result = 2, {"status": "unparseable", "reason": str(exc)}
