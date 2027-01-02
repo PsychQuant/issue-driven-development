@@ -887,6 +887,81 @@ assert_eq "a pattern grep cannot use (exit 2) is an error of the scan (2), not a
 assert_eq "… and a file that cannot be read too" 2 "$(_idd_cloud_grep 'x' "$W/none" > /dev/null; echo $?)"
 assert_eq "the secret scan finds a token" hit "$(printf '%s\n' "${A}abcdef123456" > "$W/text"; idd_cloud_secret_scan "$W/text" > /dev/null && echo none || echo hit)"
 assert_eq "… and not an email address" none "$(printf 'a%sb.example\n' "$AT" > "$W/text"; idd_cloud_secret_scan "$W/text" > /dev/null && echo none || echo hit)"
+# spectra-scenario: cloud-session-runtime / a template describes a risk / a key prefix inside an English word
+# Freeze the two original lines. Moving or rewording the templates must not remove these cases. Words and keys are put
+# together from $KP, so that a cloud session with an older version of the check can still publish this file.
+plan_text="{列出 ri${KP}sensitive boundary 怎麼 mitigate。例：concurrency → serial execution / migration → idempotent / save-durability → atomic rename / etc.}"
+diagnosis_text="- **觸及 ri${KP}sensitive 邊界** — concurrency、migrations、backward-compat shims、security-critical paths、save-durability、ordering semantics、atomic operations、irreversible side effects"
+sample_key="${KP}ant-api03-abcdef"; vendor_key="${KP}ant-api03-AbCdEf0123-AbCdEf0123-AbCdEf0123"; plain_key="${KP}AbCdEf0123456789AbCdEf01"
+other_key="${KP}other-AbCdEf0123456789AbCdEf01"   # the word of a vendor the check does not know
+for scan in idd_cloud_secret_scan idd_cloud_privacy_scan; do
+  for prose in "$plan_text" "$diagnosis_text" "fix: parent-process order" "ta${KP}list-item" \
+      "asteri${KP}separated lists, kio${KP}settings and di${KP}internationalization" \
+      "ri${KP}or-benefit-assessment, de${KP}proj-settings-page and ta${KP}admin-panel-sorts-by-date" \
+      "idd/12-ri${KP}sensitive-boundary-text-of-the-two-templates-in-the-plan"; do
+    printf '%s\n' "$prose" > "$W/text"
+    result="$("$scan" "$W/text")"; rc=$?
+    assert_eq "$scan accepts ordinary text ($prose)" "0 " "$rc $result"
+  done
+  for line in "$sample_key" "key=$sample_key" "金鑰$sample_key" "Ä$sample_key" "one\\n$sample_key" "$plan_text ($sample_key)" "$diagnosis_text ${A}abcdef123456"; do
+    printf '%s\n%s\n' "$plan_text" "$line" > "$W/text"
+    result="$("$scan" "$W/text")"; rc=$?
+    assert_eq "$scan still prints only the line with the key" "1 2:$line" "$rc $result"
+  done
+  "$scan" "$W/missing-text" >/dev/null
+  assert_exit "$scan fails closed on unreadable input" 2 $?
+done
+# spectra-scenario: cloud-session-runtime / a key stands right behind other text / what may stand right before a key
+UTF8="$(locale -a 2> /dev/null | grep -iE '^(C|en_US)\.utf-?8$' | head -1)"
+behind() { # what it is, the text right before the key → both scans print all three keys, in the C and in a UTF-8 locale
+  local scan loc result rc
+  printf '%s\n' "$plan_text" "$2$vendor_key" "$2$plain_key" "$2$other_key" > "$W/text"
+  for scan in idd_cloud_secret_scan idd_cloud_privacy_scan; do for loc in C "${UTF8:-C.UTF-8}"; do
+    result="$(export LC_ALL="$loc"; "$scan" "$W/text")"; rc=$?
+    assert_eq "$scan ($loc): a key right behind $1" "1 2:$2$vendor_key"$'\n'"3:$2$plain_key"$'\n'"4:$2$other_key" "$rc $result"
+  done; done
+}
+behind 'a literal \n' 'one\n'
+behind 'a literal \t' 'one\t'
+behind 'a literal \r\n' 'one\r\n'
+behind 'the color code of a terminal' $'\033[32m'
+behind 'an encoded equals sign (%3D)' 'url?key%3D'
+behind 'an encoded equals sign (\u003d)' 'key\u003d'
+behind 'an encoded colon (\x3A)' 'key\x3A'
+behind 'a name that ends in a consonant' 'TOKEN'
+behind 'a byte that is no valid UTF-8' $'caf\351'
+# behind a vowel letter only the two long forms count
+behind 'an encoded colon (\u003a)' 'key\u003a'
+behind 'an encoded line break (%0A)' 'one%0A'
+behind 'a name that ends in a vowel' 'the_value'
+# spectra-scenario: cloud-session-runtime / a key stands right behind other text / the lengths of the two long forms
+secret() { printf '%s\n' "$1" > "$W/text"; if idd_cloud_secret_scan "$W/text" > /dev/null; then echo none; else echo hit; fi; }
+chars32=Ab-3Ab-3Ab-3Ab-3Ab-3Ab-3Ab-3Ab-3
+for vendor in ant proj svcacct admin or-v1 lf; do
+  assert_eq "behind a vowel: $vendor and 32 characters are a key, 31 are not" "hit none" \
+    "$(secret "value$KP$vendor-$chars32") $(secret "value$KP$vendor-${chars32%?}")"
+done
+assert_eq "behind a vowel: 24 letters and digits in a row are a key, 23 are not, nor 32 characters with hyphens" "hit none none" \
+  "$(secret "value$plain_key") $(secret "value${plain_key%?}") $(secret "value$KP$chars32")"
+assert_eq "… the 24 count behind a word that is no listed vendor too, and with more of the key behind them, 23 do not" "hit hit none" \
+  "$(secret "value$other_key") $(secret "value$other_key-end") $(secret "value${other_key%?}")"
+# spectra-scenario: cloud-session-runtime / a key stands right behind other text / a key in a file with bytes that are no text
+RB="$W/bytes"; git_fixture_init "$RB" -b main; git -C "$RB" commit -q --allow-empty -m base; BB=$(git -C "$RB" rev-parse HEAD)
+commitbytes() { git -C "$RB" add -A; git -C "$RB" commit -q -m bytes; idd_cloud_commit_doubts "$RB" "$BB" HEAD > "$W/d"; RC=$?; BB=$(git -C "$RB" rev-parse HEAD); }
+for loc in C "${UTF8:-C.UTF-8}"; do
+  printf 'caf\351%s\n' "$vendor_key" > "$RB/latin-$loc"; LC_ALL="$loc" commitbytes
+  assert_eq "($loc) an added line with a byte that is no valid UTF-8 and a key is a secret" "1 doubt: secret: +caf$vendor_key" "$RC $(head -1 "$W/d" | LC_ALL=C tr -d '\351')"
+done
+# git calls a file text when its first 8000 bytes hold no NUL; "a" stands before "b" in the difference
+{ printf '%09000d\n' 0; printf 'x\000y\n'; } > "$RB/a"; echo "$vendor_key" > "$RB/b"; commitbytes
+assert_eq "a NUL byte far down in one file does not hide the key in the next" "1 doubt: secret: +$vendor_key" "$RC $(head -1 "$W/d")"
+printf 'x\000y %s\n' "$sample_key" > "$W/text"; result="$(idd_cloud_secret_scan "$W/text" 2>&1)"; rc=$?
+assert_eq "a key on the line of a NUL byte is printed, and nothing besides it" "1 1:xy $sample_key" "$rc $result"
+# spectra-scenario: cloud-session-runtime / a comment is posted / a key and ordinary prose in a comment
+new comment989
+say() { CLAUDE_CODE_REMOTE=true bash "$PLUGIN/scripts/gh-egress.sh" comment 7 --repo o/r --body "$1" --scrub-attested light > /dev/null 2>&1; echo "$? $(st 'len(d["comments"]["7"])') $(idd_cloud_hold_kind)"; }
+assert_eq "a comment of ordinary prose is posted, without a hold" "0 2 none" "$(say "$plan_text")"
+assert_eq "… with a key behind a literal line break it is refused" "16 2 none" "$(say "$plan_text\\n$sample_key")"
 # spec-example: cloud-session-runtime / a submodule is read from the raw difference
 R3="$W/subm"; git_fixture_init "$R3" -b main; git -C "$R3" commit -q --allow-empty -m base; SB=$(git -C "$R3" rev-parse HEAD)
 git -C "$R3" update-index --add --cacheinfo "160000,$SB,vendor/lib"; git -C "$R3" commit -q -m "add a gitlink"
@@ -905,6 +980,30 @@ echo nonsense > "$IDD_CLOUD_HOLD"; assert_eq "a file that cannot be read is secu
 PG="$PLUGIN/scripts/publish-gate.sh"
 gate() { OUT="$(CLAUDE_CODE_REMOTE=true CLAUDE_CODE_SESSION_ATTENDED="${PG_ATT:-}" bash "$PG" --cwd "$C" --issue 7 --branch idd/7-x --repo o/r "$@" 2>&1)"; RC=$?; }
 onorigin() { git -C "$O" rev-parse -q --verify refs/heads/idd/7-x 2>/dev/null || echo none; }
+# spectra-scenario: cloud-session-runtime / the gate scans both commits and pull requests / a key and ordinary prose at the publish gate
+for where in prose message addition title body; do
+  new "boundary-$where"; git checkout -q -b idd/7-x
+  message="$plan_text"; addition="$diagnosis_text"; title="$diagnosis_text"; body="$plan_text"
+  case "$where" in
+    message) message="$message $sample_key" ;;
+    addition) addition="$addition %3A$other_key" ;;
+    title) title="$title $sample_key" ;;
+    body) body="$body $sample_key" ;;
+  esac
+  printf '%s\n' "$addition" > notes; git add notes; git commit -q -m "$message"
+  printf '%s\n' "$title" > "$W/pt"; printf '%s\n' "$body" > "$W/pb"; tip=$(git rev-parse HEAD)
+  gate --sha "$tip" --title-file "$W/pt" --body-file "$W/pb" --push yes
+  if [ "$where" = prose ]; then
+    assert_eq "ordinary prose in all four places passes without a hold" "0 none $tip" "$RC $(idd_cloud_hold_kind) $(onorigin)"
+  else
+    assert_eq "a key in the $where holds the session and stops the push" "3 security none" "$RC $(idd_cloud_hold_kind) $(onorigin)"
+    assert_eq "… the branch is withheld at that commit" "$tip" "$(git config --local --get branch.idd/7-x.iddwithheld)"
+  fi
+done
+new latin989; git checkout -q -b idd/7-x; printf 'caf\351%s\n' "$vendor_key" > notes; git add notes; git commit -q -m "feat: notes (#7)"
+LC_ALL="${UTF8:-C.UTF-8}" gate --sha "$(git rev-parse HEAD)" --push yes; OUT="$(printf '%s\n' "$OUT" | LC_ALL=C tr -d '\351')"
+assert_eq "a key in a line that is no valid UTF-8 holds the session too" "3 security none $(git rev-parse HEAD)" "$RC $(idd_cloud_hold_kind) $(onorigin) $(git config --local --get branch.idd/7-x.iddwithheld)"
+assert_grep "… and the line is shown" "doubt: secret: +caf$vendor_key" "$OUT"
 new pg1; git checkout -q -b idd/7-x; git commit -q --allow-empty -m "fix: one (#7)"; S1=$(git rev-parse HEAD)
 gate --sha "$S1" --push yes; assert_eq "the frozen commit, the branch's tip, is pushed" "0 $S1" "$RC $(onorigin)"
 # spec-example: cloud-session-runtime / the frozen commit is the branch's tip
