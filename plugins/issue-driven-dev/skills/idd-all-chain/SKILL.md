@@ -465,6 +465,8 @@ CHAIN_MAX_ISSUES=10
 
 DFS (default) pushes new spawns to **front** of queue (rich subtree first); BFS pushes to **back** (level-by-level across roots). Per-root verify FAIL halts only that root's subtree — other roots' subtrees continue. A verify FAIL with 0 Blocking findings, whose only rows to fix are `In-scope fix`, does not halt its root (#891): `--in-chain` runs fix Blocking findings only, so nothing went wrong in that run; the issue goes into the PR, and Phase 3 and Phase 4 say that its rows are open. Per-root `CHAIN_MAX_DEPTH=3` independently; `CHAIN_MAX_ISSUES=10` global cap.
 
+An agent that does a part of this work in your place (diagnosing, implementing, fixing what a verify found) is dispatched with an explicit `model`, the family of the session's model: the second list of [`references/parallel-orchestration.md`](../../references/parallel-orchestration.md#dispatch-model) (#515).
+
 ```bash
 while [ ${#QUEUE[@]} -gt 0 ]; do
   # Global cap check (max-issues=10 applies to total across all root subtrees)
@@ -772,7 +774,7 @@ echo "→ Cluster PR opened: $PR_URL"
 
 ### Phase 4: Final report and stop
 
-報告的最後、清理之前，印出 `. "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh" && list_not_sent "$CWD"` 的每一行，以及 Step 0.4 印過的 `proceed-anyway audit not written` 各行（#483、#427；`references/unattended-contract.md`〈Not sent〉）。
+報告的最後、清理之前，印出 `. "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh" && list_not_sent "$CWD"` 的每一行，以及 Step 0.4 印過的 `proceed-anyway audit not written` 各行（#483、#427；`references/unattended-contract.md`〈Not sent〉）。在這些之前，派過代替主 agent 做事的 agent 時，加一行 `Agents:`，寫法與 `/idd-all` 的報告相同，數字是整條 chain 的合計；沒有派過就不印（#515）。
 
 Phase 4 emits a forest-tree visualization (one tree per root) plus a per-root PASS/FAIL summary plus a flat list of filed-only-not-chained issues. Status icons: `✓` PASS, `✗` FAIL, `△` verify FAIL with 0 Blocking findings, went on with In-scope fixes left open (#891), `⊘` filed but unprocessed (cap or eligibility).
 

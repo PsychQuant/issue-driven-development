@@ -15,7 +15,48 @@ This discipline has **two halves with very different maturity**, and conflating 
 
 So **`idd-all #a #b #c` batch mode is sequential, not concurrent.** The same holds for rest mode (`/idd-all` with no issue, or `rest`; #478): it runs the open issues that are ready one at a time. The conflict-class taxonomy below is a **forward-looking safety contract**: it tells you what is safe to parallelize *when you do so manually* (separate Claude sessions / worktrees) or *when a real concurrent-lane primitive eventually lands*. It does NOT assert that any skill auto-parallelizes stateful work today. Do not write a spec or skill that `SHALL`s a concurrency engine that does not exist.
 
-**Dispatch model（#205）**：本契約下派發的每個 agent（workflow `agent()` 或 manual `Agent()`）SHALL 帶顯式 `model`——依 idd-verify 的 dispatch-model 規則解析（`IDD_AGENT_MODEL` else `opus`，非法值 fail-loud）——永不隱式繼承 session 的 main-loop model。
+## Dispatch model
+
+Every agent that an IDD skill dispatches (workflow `agent()` or manual `Agent()`) SHALL carry an explicit `model`; it never inherits the session's model implicitly（永不隱式繼承）. Which value it carries depends on what the agent does. An agent that does work the main agent would otherwise have to do itself is on the second list below; one that checks such work, or looks at a question from one more side, is on the first.
+
+Both lists are closed. A skill that is to dispatch another kind of agent adds it to one of them first; a kind that is on neither is not treated as one of them because it resembles an entry.
+
+This section says how an agent is dispatched when one is. It does not make any skill run issues at the same time: what the table above defers stays deferred.
+
+### Agents that read and report (#205)
+
+- **verify reviewer**: each lens of `/idd-verify`, on both backends
+- **Devil's Advocate** of `/idd-verify`
+- **driver of the cross-model seat**: the agent that runs Codex for `/idd-verify`; the model of Codex itself is another setting
+- **fan-out investigator** of `/idd-diagnose`, one for each subsystem
+- **fan-out synthesis**: the agent that merges what the investigators found
+- **fan-out skeptic**: the agents that try to refute a hypothesis
+- **`spectra-audit` lens**: its three agents
+
+`model` is the value of `IDD_AGENT_MODEL`, and `opus` when it is not set; any other value than `sonnet`, `opus`, `haiku` or `fable` stops. The block that resolves it is in [`idd-verify`](../skills/idd-verify/SKILL.md)〈Dispatch model 解析〉. There are many of these agents and they read a lot, so they do not follow the session to a more expensive model.
+
+### Agents that do the main agent's own work (#515)
+
+- **whole issue**: from the diagnosis to the pull request, or several of these steps in one agent
+- **diagnosis** of an issue by one agent in place of the main agent; that is no fan-out
+- **plan**: the Implementation Plan of an issue
+- **implementation**: all of it or a part, an agent that only writes the tests and an agent for one `[P]` task of `spectra-apply` included
+- **fix of a verify finding**
+- **sync of a delta spec into the main specs**
+
+`model` is the family of the session's model at the moment of dispatch: `fable`, `opus`, `sonnet` or `haiku`, never a version. The size of the work does not matter. `IDD_AGENT_MODEL` is not read, and no `effort` is passed: Claude Code chooses it. Three cases differ:
+
+- The family of the session is none of these four: leave `model` out and say so. Claude Code then chooses: the model in the definition of the agent, else `CLAUDE_CODE_SUBAGENT_MODEL`, else the model of the session.
+- `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` is on: no `model` can be passed. Say which model the agent runs on.
+- The user named a model for such an agent in the conversation: use that one.
+
+An agent that runs `/idd-diagnose` or another skill that asks questions cannot show them to anybody. Give it the unattended signal, see [`unattended-contract.md`](unattended-contract.md)〈判成有人在場，但沒有人能回答〉 (#422).
+
+### What is said about them (#515)
+
+- **At dispatch**, one sentence: what the agent does, for which issue, and its model, for example "An agent implements #12, model `fable`."
+- **When the session changed its model** while such an agent runs: the next message says which agents are still on the old one. An agent that runs cannot change its model; it is not stopped and not started again. Agents dispatched from then on carry the new family.
+- **In the report** that `/idd-all` prints for an issue, and in the one of `/idd-all-chain`: one line `Agents:` with their number, model and work, because each of them costs what the model of the session costs. No line when there was none.
 
 ## Why the taxonomy exists — the hard part is physical-resource serialization
 

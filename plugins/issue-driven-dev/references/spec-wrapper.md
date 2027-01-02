@@ -231,7 +231,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" delta-check --cwd "$CWD" 
 
 印 `ok` 就往下。印 `fix` 時照每一項的 `what` 改那個 `file`（例如把會被丟掉的 `##` 段落搬到它說的地方，改名改成會套用的寫法），再跑一次；這是自己寫的 delta，直接改，不停下問人。最多改兩次，還不是 `ok` 就停下回報。印 `error` 或沒有輸出就停下回報。
 
-然後 `Skill(skill="spectra-apply", args="<change 名稱>")`（無人值守時附上第 3 步那一段）。每個 Example 的測試先寫、先看到它失敗，再寫程式。進度記在 change 的 `tasks.md`，不另外建 TaskList。
+然後 `Skill(skill="spectra-apply", args="<change 名稱>")`（無人值守時附上第 3 步那一段）。它把 `[P]` task 派給 agent 時，每一支都寫明 `model`，用主 session 當下的 model 家族，不用 `IDD_AGENT_MODEL`：[`parallel-orchestration.md`](parallel-orchestration.md#dispatch-model) 第二份清單（#515）。每個 Example 的測試先寫、先看到它失敗，再寫程式。進度記在 change 的 `tasks.md`，不另外建 TaskList。
 
 ## 5. Close-out（verify 之前，順序固定）
 
