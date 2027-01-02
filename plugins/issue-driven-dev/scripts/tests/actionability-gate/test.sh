@@ -1563,14 +1563,14 @@ refute_output_grep "reference: the question is no longer open" 'Whether this fie
 BF_="$ROOT/plugins/idd-route/skills/idd-route-backfill/SKILL.md"
 assert_true "idd-route-backfill: the skill is there" "[ -s '$BF_' ]"
 refute_output_grep "idd-route-backfill: no 'fall back Simple' parsing rule" 'fall back Simple' "$BF_"
-assert_output_grep "idd-route-backfill: the Complexity rule says it is not the gate's verdict" '盡力而為的對照值，不是 gate 的判定' "$BF_"
+assert_output_grep "idd-route-backfill: the Complexity rule says it is not the gate's verdict" '- **Complexity**: 一律是 `--default-complexity` 的值；這個 skill 不傳它，所以是 `Simple`。盡力而為的對照值，不是 gate 的判定' "$BF_"
 assert_output_grep "idd-route-backfill: the pinned binary does not read the diagnosis and writes Simple each time" '不讀 Diagnosis，也不經過 issue-driven-dev 的 `idd_parse_complexity`（`scripts/lib/actionability.sh`）：每一筆都寫 `Simple`' "$BF_"
 assert_output_grep "idd-route-backfill: a backfilled Simple may be any tier, or a diagnosis without a usable one" 'Diagnosis 寫的可能是 `Simple`、`Plan`、`Spectra`，也可能沒有可用的 tier' "$BF_"
 refute_output_grep "idd-route-backfill: nothing says that Complexity was read from the diagnosis" '從 diagnosis comment 的' "$BF_"
-assert_output_grep "idd-route-backfill: it must not route an issue" '不得用它判斷 issue 能不能動' "$BF_"
+assert_output_grep "idd-route-backfill: it must not route an issue" '這一欄只供統計，不得用它判斷 issue 能不能動、該走哪個 skill' "$BF_"
 assert_output_grep "idd-route-backfill: what the binary owes, for a diagnosis with a tier" '寫 `idd_parse_complexity` 給的 tier' "$BF_"
 assert_output_grep "idd-route-backfill: what the binary owes, for the three results without a tier" 'exit 3、4、5）寫 `unknown`，不寫 `Simple`' "$BF_"
-assert_output_grep "idd-route-backfill: the user is told after a run" '回填的 Complexity 是對照值' "$BF_"
+assert_output_grep "idd-route-backfill: the user is told after a run" '回報結果時附這一行：`回填的 Complexity 是對照值' "$BF_"
 
 # ── #445: a verify round that failed does not hold the next fix round ────────
 # spec-example: actionability-gate / what idd-update writes after a verify that failed

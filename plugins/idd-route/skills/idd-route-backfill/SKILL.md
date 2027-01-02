@@ -1,7 +1,7 @@
 ---
 name: idd-route-backfill
 description: |
-  一次性 seed routing-stats.jsonl — 從 GH 歷史 verify comments 數出 blocking / medium / low findings，每張留言看起來跑過 verify 的已關 issue 寫一筆過去資料；complexity、round_trips、outcome 是固定值，不是從留言讀的。先試算筆數，使用者同意才寫入。
+  一次性 seed routing-stats.jsonl — 從 GH 歷史 verify comments 數出 blocking / medium / low findings，每張留言看起來跑過 verify 的已關 issue 寫一筆過去資料；agent 名稱、complexity、round_trips、outcome 是固定值，不是從留言讀的。先試算筆數，使用者同意才寫入。
   Cold start 救星：新 marketplace 跑 idd-diagnose 就有資料推薦（只限 Simple 的小改動）、不只 static heuristic。
   Use when: 新 repo 第一次裝 idd-route；已有歷史 verify comments 但都在 GH issue 上沒寫進 stats.jsonl；想補做之前手動 verify 的記錄。
   防止的失敗：永遠在 cold start fallback；過去手動 verify 的 30 個 outcome 都浪費掉。
@@ -58,7 +58,7 @@ STATS="$REPO_PATH/.claude/.idd/routing-stats.jsonl"
 
 1. 第一次照 `DRY_RUN='yes'` 跑，什麼都不寫。把 `backfilled`（會寫入的筆數）與三個 `skipped_` 的筆數告訴使用者，附上〈Agent 欄的意思〉的那兩點，以及這三點（見〈解析規則〉）：
    - 除非報告用 `P1` 或 `BLOCKING`，紀錄的分數是最高的 1.0：一個 agent 有 5 筆、而且都是這樣的紀錄時，小的 `Simple` issue 的推薦上，別的 agent 最多與它同分。滿 5 筆之後，這種 issue 也不再看 global 的紀錄。codex 的回填紀錄不影響推薦：寫的是舊名稱，不在候選裡。
-   - 每張 issue 讀的是最後一則看起來像 verify report 的留言（內文有 `Verify:` 就算），Closing Summary 與 PR 模式的指標留言也算，所以有些紀錄的數字不是 verify report 的。
+   - 每張 issue 讀的是最後一則看起來像 verify report 的留言（內文有 `Verify:`、`Verify Report` 或 `Verify (via PR` 就算），Closing Summary 與 PR 模式的指標留言也算，所以有些紀錄的數字不是 verify report 的。
    - 執行檔不看留言是誰寫的：公開的 repo 裡，任何帳號的留言都可能取代真的報告。
 2. `backfilled` 大於 0 才用 AskUserQuestion 問要不要寫入；問句寫出掃的 repo（`GH_REPO`）與要寫的檔案（`stats_file`）。同意就把 `DRY_RUN` 改成 `'no'`、其他值不變，再跑一次；不同意就結束。
 3. 結束碼不是 0，或指令被停掉時，把印出的訊息告訴使用者，不當成 0 筆（找不到 `gh` 時也會印 `"backfilled": 0`）。`DRY_RUN='no'` 的那一次可能已經寫入一部分；再跑時會跳過已寫的。

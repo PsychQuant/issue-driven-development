@@ -899,7 +899,7 @@ The block ends with one line, `→ idd-route recommend: …`:
 ### Recommended Agent: <recommended>
 **Confidence**: <confidence>  (0.0-1.0; lower = less data, take with grain of salt)
 **Data source**: <data_source>  (per_repo / global / static_heuristic)
-**Expected**: <round_trips> avg round trips, <blocking> avg blocking, <merge_rate>% merge rate
+**Expected**: <round_trips> avg round trips, <blocking> avg blocking, <merge_rate × 100>% merge rate
 **Reasoning**: <reasoning>
 
 **Compare**:

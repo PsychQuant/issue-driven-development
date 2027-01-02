@@ -71,7 +71,7 @@ Markdown 兩個表：
 - **Avg round trips**：1.0 代表 first-try pass；2.0 代表平均要 v1 → v2 才 land
 - **Avg blocking**：每次 verify 平均的 blocking findings 數
 - **Merge%**：在這 bucket 內最終 merge 比例（非 abandoned / reverted）
-- **回填的紀錄**：`/idd-route:backfill` 寫的每一筆，輪數都是 1、outcome 都是 `merged`、改動都是 0 行（Scope 是 `small`）、Complexity 都是 `Simple`，不是從 issue 讀的，所以 1.0 與 100% 對它們沒有上面說的意思。它們和真實的紀錄一起平均，表裡沒有標示
+- **回填的紀錄**：`/idd-route:backfill` 寫的每一筆，輪數都是 1、outcome 都是 `merged`、改動都是 0 行（Scope 是 `small`）、Complexity 都是 `Simple`，不是從 issue 讀的，所以 1.0 與 100% 對它們沒有上面說的意思。Agent 是固定的名稱，不是實際的模型。blocking 只數嚴重度是 `P1` 或 `BLOCKING` 的列，不數 `HIGH` 與 `CRITICAL`，所以現在的報告在那裡是 0。它們和真實的紀錄一起平均，表裡沒有標示
 
 ## 沒資料時
 
