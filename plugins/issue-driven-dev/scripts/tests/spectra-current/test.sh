@@ -424,7 +424,7 @@ says "… what is left when the new version does not run" "npm 的新版先裝�
 says "… how to turn it off" "人可以設 \`IDD_SKIP_SPECTRA_UPDATE=1\` 整個關掉。" "$SEC"
 says "… when it is not run" "- 不必寫規格、preflight 回 \`third-party\` 或 \`declined\`、或照上表要停下的 status，都不跑。" "$SEC"
 says "… what to do with a message that asks for an update" "- 例外是 \`install-spectra\` 而 \`message\` 以 \`update Spectra:\` 開頭：要寫規格就先跑這一段，再重跑一次本步的 preflight 區塊，照它的答案做；仍然是這個答案就停下。只做一次。" "$SEC"
-says "… what Phase 0 of /idd-all does with that message" "印一行就往下走，留到這裡更新；它不查那一份更新得了嗎，所以更新不了的也會往下走，到這裡才停。更新關掉時就停在那裡。" "$SEC"
+says "… what Phase 0 of /idd-all does with that message" "印一行就往下走，留到這裡更新；它不查那一份能不能更新，所以更新不了的也會往下走，到這裡才停。更新關掉時就停在那裡。" "$SEC"
 says "… that the person decides about the hidden app" "由人決定，不替人改連結。" "$SEC"
 says "the table of step 1 sends that message there" "\`update Spectra:\` 開頭的，是找到的指令印不出它的 skill 內文，要更新，#648；先照「$NAME」更新，再跑一次 preflight，仍然這樣才停下，#747" "$(grep -F '| `install-spectra` |' "$REF")"
 says "the question before the first install says what follows from a yes, and how to turn it off" "也說明 IDD 之後一天最多檢查一次有沒有新版並自動更新，無人值守的 run 也會，設 \`IDD_SKIP_SPECTRA_UPDATE=1\` 可以關掉（#747）。" "$(grep -F -- '- `→ spectra install: ask`' "$REF")"
@@ -439,7 +439,7 @@ says "idd-implement does it in Step 0.6, when the issue leaves a spec" "會改�
 says "… and before it stops for a command that is too old" "其他的 \`install-spectra\` 停下（\`message\` 以 \`update Spectra:\` 開頭時先照契約更新一次，#747）。" "$IMPL"
 says "idd-plan does it in Step 2, when the issue leaves a spec" "再決定這張 issue 留下什麼，要寫規格就照契約第 1 步的「$NAME」跑一次（#747）。" "$(at_step idd-plan '### Step 2: ' '### Step 2.5: ')"
 
-# npm_has … go: every stand-in of npm in this suite noted a call without -g
+# The stand-in of npm notes such a call in every run of this suite
 assert_eq "every call of npm had -g, so no .npmrc of the repository was read" "" "$(cat "$W/without-g" 2>/dev/null)"
 
 print_summary "spectra-current"
