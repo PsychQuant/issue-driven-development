@@ -297,6 +297,12 @@ SUMMED='## 摘要
 
 '
 ASK='回答下面 Clarity Surface 表裡還沒回答的問題'
+QUOTED='## Problem
+
+> 使用者的原話
+> - **要你做的事**：沒有
+
+## Expected'
 item() { grep -E '^- \*\*(要你做的事|What you need to do)' "$W/new" | head -n 1 | sed -E 's/^- \*\*[^*]*\*\*(：|:) *//'; }
 summary() { printf '%s' "$1" | python3 -I "$ROWS" summary > "$W/new" 2> "$W/err"; RC=$?; }   # body → $W/new, $RC
 WAITS="$SUMMED${SIX#*text??}"
@@ -501,6 +507,11 @@ for sh in $SHELLS; do
   echo "E. idd-clarify Step 6 and Step 6.5 ($sh)"
   run "$sh" scan NUMBER=42 GITHUB_REPO=o/r SCRUB_LEVEL=warn NEW_BODY="$WAITS"; cp "$SENT" "$W/new" 2>/dev/null
   assert_eq "E0 the write of a scan: the summary asks for the answers (#352)" "0|$ASK" "$RC|$(item)"
+  # spectra-scenario: idd-clarify / Source blockquote untouched
+  # spectra-scenario: idd-clarify / Pre-existing heading untouched
+  QUOTING="${WAITS/## Problem/$QUOTED}"
+  run "$sh" scan NUMBER=42 GITHUB_REPO=o/r SCRUB_LEVEL=warn NEW_BODY="$QUOTING"; cp "$SENT" "$W/new" 2>/dev/null
+  assert_eq "E0 … the quotation and the sections of the body stay as they are" "0|- **要你做的事**：$ASK" "$RC|$(changed "$QUOTING")"
   # spectra-scenario: idd-clarify / The rows of a scan are asked / after a scan
   run "$sh" ask
   assert_eq "E1 after the scan the unanswered rows are listed" "10|1 2" "$RC|$(field row)"
