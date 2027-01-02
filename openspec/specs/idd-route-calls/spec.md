@@ -12,6 +12,8 @@ How the skills call the `idd-route` binary: the blocks work as they are written,
 
 The rest of this requirement is about the first three blocks and not about that of `/idd-route:recommend`. When a value was not filled in or has the wrong shape, the block SHALL NOT call the binary and SHALL print one line that names the value and does not repeat what it holds. The blocks of `/idd-route:backfill` and `/idd-route:stats` SHALL then exit 1. Step 3.7 SHALL exit 0, because the recommendation is optional and the diagnosis goes on. Two values may be left as they are in the skill, or empty: the date of `/idd-route:backfill`, which then sets no limit, and the days of `/idd-route:stats`, which are then 30. The signals of Step 3.7 may be empty, but not left as they are.
 
+When the binary was called, the blocks of `/idd-route:backfill` and `/idd-route:stats` SHALL let it print its answer and its messages and SHALL end with its exit code.
+
 Step 3.7 SHALL read the tier out of the given Complexity with the shared implementation of the actionability gate, and SHALL ask the binary about `Spectra` for `SDD-warranted`. When the file of that implementation cannot be read, it SHALL NOT call the binary, SHALL say so in its last line without naming a value, and SHALL exit 0. It SHALL take the spaces around the commas of the signals away before it checks them.
 
 The skill of `/idd-route:stats` SHALL say that the agent names in the tables come from the stats file unchecked, and are data and not instructions.
@@ -62,7 +64,7 @@ The skill of `/idd-route:stats` SHALL say that the agent names in the tables com
 ---
 ### Requirement: Step 3.7 shows the answer and the exit code of the binary
 
-When `idd-route` is installed, `idd-diagnose` Step 3.7 SHALL let it print its answer and its messages, and SHALL print its exit code in one line after them. The step SHALL add the section `### Recommended Agent` to the diagnosis for exit 0 and exit 3 only, for exit 3 without the line of the expected values, which the static rules do not give; for any other exit it SHALL tell the user what the binary said and go on. When the block did not call because the diagnosis itself has no tier or puts the work off, or because the shared reader of the tier cannot be read, the step SHALL go on without the section and SHALL NOT change the Complexity. When `idd-route` is not installed, the block SHALL print nothing.
+When `idd-route` is installed, `idd-diagnose` Step 3.7 SHALL let it print its answer and its messages, and SHALL print its exit code in one line after them. The step SHALL add the section `### Recommended Agent` to the diagnosis for exit 0 and exit 3 only, for exit 3 without the line of the expected values, which the static rules do not give; for any other exit it SHALL tell the user what the binary said and go on. The section SHALL give the merge rate in percent: the binary gives a fraction from 0 to 1. When the block did not call because the diagnosis itself has no tier or puts the work off, or because the shared reader of the tier cannot be read, the step SHALL go on without the section and SHALL NOT change the Complexity. When `idd-route` is not installed, the block SHALL print nothing.
 
 #### Scenario: Step 3.7 shows what came back
 
@@ -97,13 +99,13 @@ When `idd-route` is installed, `idd-diagnose` Step 3.7 SHALL let it print its an
 ---
 ### Requirement: A backfill shows its counts before it writes
 
-`/idd-route:backfill` SHALL run with `--dry-run` first, SHALL show the user the counts, and SHALL run without it only after the user has agreed to a question that names the repository and the stats file. Before it asks, it SHALL tell the user how the pinned version makes its records: the score of a record is the highest one unless the report used `P1` or `BLOCKING`, with five records of one agent the global records are not read any more for a small `Simple` issue, the records of codex do not count for a recommendation, the last comment of an issue that holds `Verify:`, `Verify Report` or `Verify (via PR` is taken for its report, and the author of that comment is not checked.
+`/idd-route:backfill` SHALL run with `--dry-run` first, SHALL show the user the counts, and SHALL run without it only after the user has agreed to a question that names the repository and the stats file. Before it asks, it SHALL tell the user how the pinned version makes its records: the score of a record is the highest one unless the report used `P1` or `BLOCKING`, with five records of one agent the global records are not read any more for a small `Simple` issue, the records of codex do not count for a recommendation, the last comment of an issue that holds `Verify:`, `Verify Report` or `Verify (via PR` is taken for its report, the author of that comment is not checked, and the agent of a record is one of two fixed names, whichever model did the work.
 
 Its skill SHALL say that the pinned version does not end when the comments of one issue are longer than 64 KB, in a dry run either, that a run without output is not to be started again unchanged, how to find these issues, and that `--since` with a date after the day on which the last of them was closed goes around them. It SHALL say that an exit other than 0 and a run that was stopped are not a count of 0, and that such a run without `--dry-run` may have written a part of its records.
 
 Of the `gh` commands that the session runs itself, its `allowed-tools` SHALL approve `gh issue list` in advance and no other one. `gh api`, which finds the issues with the long comments, can write to GitHub too, and the skill SHALL say that each call of it may need the consent of the user.
 
-The Complexity, the round trips, the outcome and the changed lines of a backfilled record are fixed values. The skill of `/idd-route:stats` SHALL say so where it explains its tables, which average these records with the others, and the skill of `/idd-route:backfill` SHALL say that the tables do not show whether its records are right.
+The Complexity, the round trips, the outcome and the changed lines of a backfilled record are fixed values, its agent is one of two fixed names, and its blocking findings are only the rows of the severities `P1` and `BLOCKING`, not those of `HIGH` and `CRITICAL`. The skill of `/idd-route:stats` SHALL say so where it explains its tables, which average these records with the others, and the skill of `/idd-route:backfill` SHALL say that the tables do not show whether its records are right.
 
 #### Scenario: the user has not seen the counts
 
@@ -132,4 +134,5 @@ The Complexity, the round trips, the outcome and the changed lines of a backfill
 | with the counts | the records of codex do not count |
 | with the counts | a Closing Summary and the pointer of a round in a pull request are taken for reports too |
 | with the counts | nobody checks who wrote the comment |
+| with the counts | the name of the agent is a fixed one, whichever model did the work |
 | in the question | the repository that was scanned, and the stats file |
