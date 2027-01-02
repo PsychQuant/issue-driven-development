@@ -4410,7 +4410,7 @@ assert_true "rest: the lock held only from the CI wait on — it was taken durin
 stop_case "rest: the lock held only from the CI wait on — the recheck before the merge does not get it" "so its token cannot be checked again before the merge"
 assert_eq "rest: and nothing was merged" "0" "$(calls_with 'pr merge')"
 # the wait for that lock can be long: the setting of the repository is read after it (#460)
-setting_at_recheck() { # the setting reaches origin when the lock of the rest run is taken for the last look at the token
+setting_at_recheck() { # → $S/stage.py, the close stage for which the setting reaches origin when the lock of the rest run is taken for the last look at the token
   { printf 'S=%q\n' "$S"; declare -f merge_setting; echo "merge_setting '{\"auto_merge\": false}'"; } > "$S/hook.sh"
   python3 - "$CS" "$S" <<'HOOK_PY'
 import os, sys
@@ -4433,9 +4433,9 @@ sys.argv[0] = {cs!r}
 runpy.run_path({cs!r}, run_name="__main__")
 """)
 HOOK_PY
-  CS="$S/stage.py"
 }
-rest_scenario setting-after-lock; setting_at_recheck; rest_stage
+# for this one call: a CS that stayed would take the scenarios after it out of sight of the watcher of ../spawn-audit
+rest_scenario setting-after-lock; setting_at_recheck; CS="$S/stage.py" rest_stage
 stop_case "rest: the setting came while the stage waited for the lock of the rest run" "repository setting — auto_merge is false"
 # spec-example: idd-all-rest / the close stage writes under the lock of the run
 hold() { hold_lock; }
