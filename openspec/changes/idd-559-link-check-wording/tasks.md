@@ -7,4 +7,4 @@
 
 ## 2. 說明
 
-- [ ] 2.1 [after: 1.1, 1.2, 1.3] `CHANGELOG.md` 一筆
+- [x] 2.1 [after: 1.1, 1.2, 1.3] `CHANGELOG.md` 一筆

@@ -282,6 +282,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   When your config sets `exhaustive-all`, a `--review` run can take more rounds than before, since that mode has no
   round limit. Without a stop mode nothing changes, and a sub-run of `/idd-all-chain` still fixes Blocking findings
   only. The argument hint of `/idd-all` now names `--stop`. Change `idd-886-stop-mode-review-depth`.
+- **The specification of `spec-change.py` names four cases that it left open (#559).** A damaged object in a submodule
+  ends the search of the link check with any exit code other than 0 or 1; the specification said 128, which the program
+  does not ask for. An object there that only a replace ref supplies counts as lacking. A path under the specs that is
+  not valid UTF-8 is an error at the base revision as well as at the head. `links`, `archived` and `preflight` answer in
+  a clone whose folder name is not valid UTF-8; in a linked worktree of such a clone `preflight` still ends with a
+  decoding error. No answer changes. Change `idd-559-link-check-wording`.
 
 ### Fixed
 
