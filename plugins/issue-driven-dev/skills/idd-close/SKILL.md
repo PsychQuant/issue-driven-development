@@ -1172,6 +1172,8 @@ for (bullet, reason) in WARNINGS:
 
 > **run 裡（#918）**：照 [`references/run-questions.md`](../../references/run-questions.md)印出這一題（`--site follow-up`，`default:` 是下一段的預設），不等；有人在送出之前回答就照他的。
 >
+> **自己結案時（Step 0.7，#918）**：不問、不開 issue，只列出。
+>
 > **ORCHESTRATED BY /idd-all**（#392）：不問，取 IC_R011 預設（`file all`；`AI_LOW_BAR_ISSUE_FILING=false` 或 `# Disable IC_R011` 時 implicit (a) skip），結果列進輸出（見〈Orchestrated close〉）。下面「SHOULD-tier、default 不 flip」的規則只適用於沒有這個指示的手動結案。
 
 **SHOULD-tier (not SHALL)**: Per canonical Section 6, closure is a wrap-up moment, NOT a deliberation moment. Default-flip from v2.72.0+ does NOT apply here.
@@ -1304,6 +1306,8 @@ fi
 #### AskUserQuestion 3-option (prose — NOT a bash function call)
 
 > **run 裡（#918）**：照 [`references/run-questions.md`](../../references/run-questions.md)印出這一題（`--site residue`，`default:` 是下一段的預設），不等；有人在送出之前回答就照他的。
+>
+> **自己結案時（Step 0.7，#918）**：不問，取 `still residue — acknowledge as-is`，原文列進完成回報。
 >
 > **ORCHESTRATED BY /idd-all**（#392）：不問，取 `still residue — acknowledge as-is`，residue 原文列進輸出（見〈Orchestrated close〉）。
 
@@ -1657,6 +1661,8 @@ echo "→ doc-sync sweep: $(printf '%s\n' "$DOC_FILES" | grep -c .) file(s) enum
 
 #### 6.3.3 處置
 
+> **自己結案時（Step 0.7，#918）**：同樣不 commit，只列出。
+>
 > **ORCHESTRATED BY /idd-all**（#392）：不 commit；過時的文件一律照「過時但無法自動判定」那一列處理（見〈Orchestrated close〉）。
 
 | 判定 | 動作 |
@@ -1923,6 +1929,8 @@ echo "remote CI on ${SHA:-?}: $TOTAL check(s); not green: ${NOT_GREEN:-none}"
 
 Not green (a failing or running check, or `UNREADABLE`) → do not offer the sync: report those checks, write `- **Detected**: $DISTRIBUTION_TYPE; held, remote CI not green` as the `### Distribution Sync` audit (with `$MARKET_NOTES` under it when it is not empty), and skip to Step 7. **Zero checks is not green either:** they may not have registered yet, or remote CI may not be running at all. Ask the user whether this repository really has no remote CI; proceed only if they say so, and record that in the audit.
 
+> **自己結案時（Step 0.7，#918）**：不問，取 `skip — I'll sync manually later`，要跑的命令列進完成回報。
+>
 > **ORCHESTRATED BY /idd-all**（#392）：args 沒有 `UNATTENDED MODE` 時照常詢問；有的話不問，取 `skip — I'll sync manually later`，要跑的命令列進輸出（見〈Orchestrated close〉）。
 
 #### AskUserQuestion 3-option (prose — NOT a bash function call)

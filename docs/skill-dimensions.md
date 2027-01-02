@@ -150,7 +150,7 @@ IDD plugin 已累積 14+ skills(`idd-issue` / `idd-diagnose` / `idd-implement` /
 **Values**:
 - `Attended-only` — Stage 2 picker / EnterPlanMode / `/spectra-discuss`(必須 user 在場回應)
 - `Unattended-capable` — `idd-implement`(TDD loop)/ `idd-verify`(6-AI ensemble,no user interaction)/ `idd-list` / `idd-route`
-- `Hybrid (attended preferred, unattended degraded)` — `idd-all`(Plan tier 的 attended / unattended 分流見 `skills/idd-all/SKILL.md` 的 dispatch table,此處不複述)/ `idd-all-chain` Phase 0.4
+- `Hybrid (attended preferred, unattended degraded)` — `idd-close`(12 項條件全部成立才自己結案,否則不貼、不關、說出哪一項,#918)/ `idd-all`(Plan tier 的 attended / unattended 分流見 `skills/idd-all/SKILL.md` 的 dispatch table,此處不複述)/ `idd-all-chain` Phase 0.4
 
 **為什麼重要**:Hybrid skills 是 D1(Separation vs Automation)的衝突 hotspot — unattended mode 容易 silent-bypass deliberation moment。
 
@@ -184,7 +184,7 @@ IDD plugin 已累積 14+ skills(`idd-issue` / `idd-diagnose` / `idd-implement` /
 - `Closure-defining` — **唯一只有 `idd-close`**。Two-tier gate(structural + semantic)後才視為 closed
 - `Closure-non-defining` — 其他全部 skills。最多 advance phase,但不宣告 DONE
 
-**為什麼重要**:Closure axis 是 IDD 跟 TDD/SDD 的核心差別。`idd-close` 不可被 swallow / 不可 auto(no auto-close even after 6/6 verify PASS)。
+**為什麼重要**:Closure axis 是 IDD 跟 TDD/SDD 的核心差別。`idd-close` 不可被 swallow / 不可只憑 verify PASS 就結案:沒有人在場時,`skills/idd-close/SKILL.md` Step 0.7 的 12 項條件(verify PASS 是其中一項)要全部成立,closing summary 照寫(#918)。
 
 **Cross-link**:MANIFESTO § Two-dimension model(Verification × Closure)。
 
@@ -229,7 +229,7 @@ IDD plugin 已累積 14+ skills(`idd-issue` / `idd-diagnose` / `idd-implement` /
 | `idd-plan` | Sep | Sub | Delib | W | Fwd | S | SHALL (EnterPlanMode gate) | Att-only | Sk | Cl-non |
 | `idd-implement` | Sep | Atom | Exec | W | Fwd | S | SHALL TDD | Unatt-capable | Sk | Cl-non |
 | `idd-verify` | Sep | Atom | Exec | W | Bwd | S | SHALL (6-AI ensemble) | Unatt-capable | Sk + flags | Cl-non |
-| `idd-close` | Sep | Atom | Exec | W | Bwd | S / Batch | SHALL two-tier gate | Att-only | Sk | **Cl-def** (唯一) |
+| `idd-close` | Sep | Atom | Exec | W | Bwd | S / Batch | SHALL two-tier gate | Hybrid | Sk | **Cl-def** (唯一) |
 | `idd-update` | Sep | Atom | Side | W | Fwd | S / Batch | SHALL phase sync | Unatt-capable | Sk | Cl-non |
 | `idd-comment` | Sep | Atom | Side | W | Fwd | S / Batch | SHOULD template | Unatt-capable | Sk + flags | Cl-non |
 | `idd-edit` | Sep | Atom | Side | W | (任) | S / Batch | SHALL preview before write | Att-only | Sk | Cl-non |
@@ -260,7 +260,7 @@ Dimensions **不正交** — 某些值組合互相 reinforce,某些互相 confli
 | D3=Delib + D8=Unatt | **Conflict** | 違反 Foresay P1。`idd-all-chain` Phase 0.4 unattended auto-proceed 是此 conflict 的 hotspot |
 | D6=Ch + D7=SHALL Layer V | **Reinforce risk-mitigation** | Chain 風險高 → Layer V 應該強制 block,不該 advisory |
 | D9=Flag + D2=Atom | **Reinforce** | 加 flag 不該升 atomic 成 orchestrator(D9 trilemma 通常 push 你開 separate skill) |
-| D10=Cl-def + D8=Unatt | **Hard conflict** | `idd-close` 永不該 unattended(MANIFESTO 鐵律)|
+| D10=Cl-def + D8=Unatt | **Conflict** | closing summary 貼出去收不回。`idd-close` 只在 12 項條件由程式逐項確認成立時才無人結案,讀不到就是不成立(#918)|
 
 ---
 

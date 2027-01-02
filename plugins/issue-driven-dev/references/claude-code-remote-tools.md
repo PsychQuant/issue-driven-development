@@ -59,7 +59,7 @@ its exit code, never by its output.
 | `gh label list --repo R` | `gh api "repos/R/labels?per_page=100" --paginate --jq '.[].name'` |
 | `gh label create NAME …` | `gh api repos/R/labels -X POST -f name=NAME -f color=… -f description=…` |
 | `gh issue close N --reason "not planned"`, only where the skill cleans up an issue it made itself | `gh api repos/R/issues/N -X PATCH -f state=closed -f state_reason=not_planned` |
-| `gh issue close N`, `gh issue reopen N`, only in `idd-close` | `scripts/lib/cloud-gh.sh` sends the PATCH (`state_reason` `completed`, `reopened`) and exits 1 unless GitHub answers with the new state; refused when nobody attends or the session has a `security` hold |
+| `gh issue close N`, `gh issue reopen N`, only in `idd-close` | `scripts/lib/cloud-gh.sh` sends the PATCH (`state_reason` `completed`, `reopened`) and exits 1 unless GitHub answers with the new state; refused when the session has a `security` hold; when nobody attends, a reopen is refused and a close needs the twelve conditions of `close-conditions.py` (#918) |
 | `gh release download TAG -p FILE`, public repository | `curl -fL -o FILE https://github.com/R/releases/download/TAG/FILE`, without a token |
 | `gh release view`, `gh release create`, `gh release upload` (attachments) | not verified in a cloud session; when one fails, say that the attachment was not uploaded |
 | `gh auth status` | `gh auth status \|\| gh api user --jq .login`: the first always fails in a cloud session, the second asks the API the run will use |
@@ -142,12 +142,15 @@ changes, so one more GET; `edit` refuses a pull request. A login GitHub does not
 ## `idd-close`
 
 `/idd-close #N` is typed as in a local session and needs no preparation (#779). `/idd-all` still ends at verified: closing
-is a call of its own, made by a person after the pull request is merged.
+is a call of its own, made after the pull request is merged.
 
-- **`scripts/cloud-close-prep.sh` runs first**, from the block before Step 0. It stops the close when nobody attends the
-  session or the repository cannot be read. It installs the packages of `scripts/requirements-egress.txt` when no `python3`
+- **`scripts/cloud-close-prep.sh` runs first**, from the block before Step 0. It stops the close when
+  the repository cannot be read. It installs the packages of `scripts/requirements-egress.txt` when no `python3`
   on `PATH` loads them; when that fails the close stops before anything is posted, because the comment check is never
   skipped. It fetches the rest of a shallow history.
+- **When nobody attends, `scripts/close-conditions.py` decides (#918).** It reads the twelve conditions of Step 0.7 of the
+  skill, item by item; what cannot be read does not hold. It is asked before Step 0, and again with the text of the
+  summary before that is posted. One that does not hold stops the close, and nobody is waited for.
 - **`scripts/lib/cloud-gh.sh` answers the porcelain.** Each block sources it. In a cloud session it defines a shell function
   `gh` for the forms the blocks use; a form it does not know goes to the real `gh` and its 403. Locally `gh`
   stays the command.
@@ -184,7 +187,7 @@ These stop and say why. Run them from a local session.
 | `idd-issue --blocked-by` as a native relation | GraphQL mutation | GitHub's 403 is printed; the blockquote in the body is still written |
 | `--target` or a group issue in a repository that is not attached | the session is bound to its repositories | `hint: this cloud session cannot reach R; attach the repository …` |
 | the tags `idd-N-baseline` and `idd-N-verified` | the proxy refuses tag pushes | the graceful-skip warning of the step |
-| `idd-close` in a session nobody attends | a closing summary cannot be called back, and its warnings need a person | `Close stopped: Step 0 — nobody attends this cloud session …` |
+| `idd-close` in a session nobody attends, when one of its twelve conditions does not hold | a closing summary cannot be called back, and what is left needs a person | `Close stopped: <step> (item <n>) — …` |
 | `idd-comment`, `idd-edit`, `idd-config`, `idd-reorganize` | not ported: outside the `/idd-all` path | their porcelain fails with GitHub's 403; what they send through `gh-egress.sh` works |
 | attachments (`process-attachments.sh download`), uploads (`gh release upload`) | they authenticate with `gh auth token`, a placeholder there | not verified, for a public repository either: a release file downloads there without a token (#896), but the script sends the placeholder along. A failed download is recorded in the manifest and reported |
 
