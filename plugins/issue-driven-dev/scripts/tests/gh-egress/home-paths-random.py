@@ -39,7 +39,7 @@ def touching(rng, names):
     person, name = some(rng, WORD, 4, 9), some(rng, WORD, 4, 9)
     ahead = rng.choice(["", r"\n", r"\r", r"\t", person + rng.choice("._-")])
     account = ahead.lstrip("\\") + two[0]
-    if {account.lower(), name.lower()} & (names | set(SHARED)) or account.lower() == name.lower():
+    if {account.lower(), name.lower()} & (names | set(SHARED)):
         return touching(rng, names)
     names |= {account.lower(), name.lower()}
     return one + ahead + two + name, [first + account, second + name]
