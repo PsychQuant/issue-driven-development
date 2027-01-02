@@ -22,6 +22,7 @@
 |---|---|---|
 | `anytime` | 等到時限 check 還沒跑完（`remote_ci_pending` 列出是哪幾個）、本機閘門沒設定指令或自己出錯 | check 跑完、設定補好之後，再跑 5c.1 的區塊 |
 | `anytime` | 沒過的遠端 check 都是 GitHub 沒有啟動的 job，也沒有設定 `ci.command`（見〈遠端 check 沒有啟動〉） | 照 reason 的指令在 GitHub 上重跑，跑完之後再跑 5c.1 的區塊 |
+| `anytime` | repo 要求的平台還缺哪一個（reason 寫 `guardrail 2 (platforms)`，`platforms_waiting` 列出平台，#919） | 在那個平台的機器上補好紀錄、或指定的 check 變綠之後，再跑 5c.1 的區塊；補之前再跑沒有用 |
 | `anytime` | GitHub 沒有回答某個 check 有沒有啟動、先前有沒有失敗（reason 寫 `not known:`） | 直接再跑 5c.1 的區塊 |
 | `anytime` | 本機閘門代替沒有啟動的 check 通過了，但合併前再讀時遠端 check 變了 | 等遠端的 check 有結果，再跑 5c.1 的區塊；那時照新的結果決定 |
 | `person` | 這個 commit 沒過檢查（本機 `fail`、`timeout`，或遠端 check 失敗） | 只在人明說要再跑一次時，5c.1 的指令加 `--retry yes` |

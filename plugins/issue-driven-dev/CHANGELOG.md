@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A merge can wait for a pass on another platform (#919).** Name the platforms in `.claude/.idd/repo.json` on the default
+  branch, for example `{"platforms": ["linux", {"name": "macos", "check": "swift-macos"}]}`. `/idd-all` still opens its pull
+  request, and its text lists each platform: passed, did not pass, or not yet and what to run there. The close stage merges
+  or pushes only when the commit it is at passed on all of them, and otherwise stops with `waiting for macos`. Two things
+  count: the record of the CI gate on the issue, which now names its platform, by an account that can write; or the named
+  check, when it ended in success. `/idd-all rest` takes no pull request over that waits for another machine. Without the
+  field nothing changes but that one line of the record. A run whose own CI gate fails still opens no pull request (#903).
 - **A repository can leave every merge to a person (#460).** Put `{"auto_merge": false}` into `.claude/.idd/repo.json` on
   the default branch, for instance because a merge there is a release. `/idd-all` then does all its work, opens the pull
   request and stops at verified; a direct-commit run keeps its commits in the clone. The file is read from the default

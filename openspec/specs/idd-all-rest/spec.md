@@ -2447,8 +2447,9 @@ Which pull requests a run takes over SHALL be decided by `rest-queue.py`, in asc
 11. The existing-work check answers `resume` for the issue and finds no other pull request and no other branch. A pull request that the Current Status of the issue names (E7) is another one, unless the author of the issue cannot write to the repository. The check is asked to read up to 1000 pull requests of each of its two lists; when a list is longer and the rest of it could hold work on the issue, the pull request is left for a person with that reason.
 12. Its branch on `origin` is at the commit the list named.
 13. In the repository at `--cwd` nothing says that someone works on the issue: no working tree has a branch of the issue checked out; no local branch of the issue, and no commit of it on another local `idd/` branch, holds a commit that the pull request does not have; nothing is at the place of the directory of the issue, or of a clone `idd-implement` made for it, in the main working tree or where `idd-clone.py create --dir` recorded it (`idd-clone-places`); no clone of the issue is recorded that is not at its place now, because it may have been moved with commits that are nowhere else; and no record of an `/idd-all` run of the issue is there that is less than 24 hours old and has no result. When the record of those clones cannot be read, the pull request is left for a person. A run on another machine is not seen; there the merge at the verified commit only, and a push that never overwrites a commit, protect its work.
-14. No record says that its head commit failed its CI: such a commit is run again only when a person asks for it (#517), and nobody asked here. The records are: in the state folder of each working tree of the repository at `--cwd`, the failures in the run state of the issue, its result when it names this commit as one that failed (`ci_failed_commit`) or names none and says that a person has to ask (`rerun` is `person`), and what the CI gate stored for this commit; and the newest trusted comment on the issue that opens with `## Local CI:` and names this commit, when it says anything but `pass`. A record that is there and cannot be read holds the pull request back.
+14. No record says that its head commit failed its CI: such a commit is run again only when a person asks for it (#517), and nobody asked here. The records are: in the state folder of each working tree of the repository at `--cwd`, the failures in the run state of the issue, its result when it names this commit as one that failed (`ci_failed_commit`) or names none and says that a person has to ask (`rerun` is `person`), and what the CI gate stored for this commit; and the newest trusted comment on the issue that opens with `## Local CI:` and names this commit, when it says anything but `pass`; of comments that name their platform, the newest of each platform. A record that is there and cannot be read holds the pull request back.
 15. The repository does not leave merges to a person (capability `idd-pr-hitl-modes`, requirement "A repository can leave every merge to a person"). This is asked before anything is read of the pull request alone: its verify would end at a close stage that merges nothing. An `origin` that cannot be read is an answer that cannot be read, as below.
+16. Its head commit waits for no platform but the one of this machine (capability `local-ci-gate`, requirement "A repository can ask for a pass on several platforms"): on every other one it has passed, or the check named for it is running. This is asked last. What is left for it alone is judged again when the run is taken over, as requirement "A rest run follows the merge setting of the repository" says of the setting.
 
 The title of a pull request leaves the merge to a person when it holds `WIP`, `DNM`, `do not merge` or `don't merge` as words of their own, or `Draft` or `Hold` as a tag: in brackets, or at the beginning with a colon after it (or alone). Letter case, full-width punctuation and the form of the apostrophe do not count. The list is closed (`scripts/lib/openpr.py`).
 
@@ -2645,3 +2646,16 @@ In rest mode the text of a pull request that is open already SHALL be kept when 
 | `{"auto_merge": false}` before `start` | left for a person, with the setting as the reason | #9 |
 | a broken file after `start` | to take over | #9 |
 | a broken file after `start`, corrected before `start --take-over` | to take over, by the second `start` | #5 with #77, by the next `next` |
+
+#### Scenario: a pull request that waits for another platform
+
+- **GIVEN** #5 with an open pull request the run could take over, #9 without one, and a repository that asks for the platforms of the row
+- **WHEN** the run asks for its first issue
+- **THEN** it gets the one of the row
+
+##### Example: the other platform
+
+| `platforms` | What `next` hands out first |
+| --- | --- |
+| the one of this machine and another, without evidence for the other | #9; #77 is left for a person: waiting for the other |
+| the one of this machine alone | #5 with #77 |
