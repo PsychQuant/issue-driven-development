@@ -438,7 +438,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the IDD skills the session used and the command. It is a reminder: nothing checks that the section was read. Outside
   `auto` mode Claude Code can ask before the command runs, because four of the seven skills do not allow `python3`
   (`idd-all-chain`, `idd-close`, `idd-issue`, `idd-verify`). The two SessionStart hooks together still print at most five
-  lines; for that, two lines of the commit rules became one. Change `idd-905-rules-of-long-skills-after-compaction`.
+  lines; for that, two lines of the commit rules became one. In `idd-implement` a code block that shows other code blocks
+  ended too early, which hid Step 5.2 and Step 5.5 behind it; it has a longer fence now, and a test reads the code blocks
+  of every skill. Changes `idd-905-rules-of-long-skills-after-compaction` and `idd-905-fix1`.
 - **A follow-up issue is filed also when the repository lacks the labels `confidence:confirmed` and `priority:P3`
   (#881).** The filing command that five skills follow (`references/ic-r011-checkpoint.md` section 1.2) and the one for a
   residue in `idd-close` always passed both, and a label that does not exist refuses the whole create; GitHub's default
