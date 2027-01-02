@@ -48,7 +48,7 @@ folder of the plugin. All of it goes out with the release, so somebody has to kn
 
 installed installs the plugin from the marketplace into an empty configuration, as somebody new does, and compares it. One
 row: `ok`, `wrong` or `unknown`, and before it a row `warning` for each warning of Claude Code, such as a dependency of another
-marketplace, which an empty configuration does not know. For a source that is a path Claude Code records the tip of the default branch: a later commit
+marketplace, which an empty configuration does not know, and for each error that it has when it loads the plugin. For a source that is a path Claude Code records the tip of the default branch: a later commit
 with the same files of the plugin is `ok` too. Exit code 0, 1, 2. It uses the network and leaves the configuration of the user
 alone.
 
@@ -83,14 +83,14 @@ STEPS = re.compile(r"#{1,4}\s+.*(\breleas(e|ing)\b(?! notes)|\bpublish(ing)?\b|�
 STEP_FILES = re.compile(r"(README[^/]*|CONTRIBUTING|RELEASING|RELEASE|CLAUDE|AGENTS)\.md\Z", re.I)
 MERGE_SUBJECT = re.compile(r"Merge pull request #(\d{1,9}) from ")
 BANG = re.compile(r"[a-z]+(\([^)]*\))?!: ")
-# the word as a mark: bold, in brackets, in a heading or at the start of an entry; a sentence about the word is none. In small
-# letters it is one at the start of an entry or a heading and in brackets, when it is not about breaking something
-MARK = re.compile(r"\*\*\W*BREAKING\b|[(\[（]BREAKING\b|^#+\s.*\bBREAKING\b|^[-*+]\s+\W*BREAKING\b|\bBREAKING[ -]CHANGES?\s*:"
-                  r"|(?i:(?:^(?:#+|[-*+])\s+[^\w`]*|[(\[（])breaking(?:[ -]changes?\b|\s+for\b|\s*[^\w\s`]|\s*$))")
+# the word as a mark: bold, in brackets, in a heading or at the start of an entry; a sentence about the word is none, and nor is
+# code. In small letters it is one at the start of an entry or a heading and in brackets, when it is not about breaking something
+MARK = re.compile(r"\*\*\W*BREAKING\b|[(\[（【]BREAKING\b|^#+\s.*\bBREAKING\b|^[-*+]\s+\W*BREAKING\b"
+                  r"|(?<!\b[Nn]o )(?<!\b[Nn]on-)\bBREAKING[ -]CHANGES?\s*:"
+                  r"|(?i:(?:^(?:#+|[-*+])\s+\W*|[(\[（【])breaking(?:[ -]changes?\b|\s+for\b|\s*[^\w\s]|\s*$))")
+CODE = re.compile(r"`[^`\n]*`")
 ADDED = re.compile(r"###\s+(added|新增)", re.I)
 HEADING = re.compile(r"(#{1,6})\s")
-# the issues a commit or a pull request says it is about, wherever in a line: `- a second thing. Refs #5, #6`
-SAYS = re.compile(r"(?<![\w-])(?:refs?|close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b:?\s+#\d+(?!\d)(?:(?:\s*[,、&]\s*|\s+and\s+)#\d+(?!\d))*", re.I)
 ENTRY = re.compile(r"[-*+] ")
 SUBJECT = "\x1f"
 LINK, SUBMODULE = "120000", "160000"     # modes of git
@@ -155,9 +155,9 @@ class Repo:
 
     def said(self, text, rx=issuerefs.DECL):
         """The issue numbers that a text says it is about. Code is an example and says nothing."""
-        text = self.own.sub("#", text)
-        outside = re.sub(r"`[^`\n]*`", "`", "\n".join(issuerefs._outside_fences(text)))
-        return set(issuerefs.numbers(text, rx)[0]) | set(issuerefs.numbers("\n".join(SAYS.findall(outside)))[1])
+        text = re.sub(r"<!--.*?-->", "", self.own.sub("#", text), flags=re.S)      # such as the hints of a template
+        outside = CODE.sub("x", "\n".join(issuerefs._outside_fences(text)))
+        return set(issuerefs.numbers(text, rx)[0]) | set(issuerefs.numbers("\n".join(issuerefs.SAYS.findall(outside)))[1])
 
     def file(self, commit, path, links=5):
         """The text of a file of a commit; None when it has none there. A link to another file of the commit is followed."""
@@ -240,7 +240,11 @@ class Plugin:
     def folder_at(self, commit):
         """The folder the plugin had in an earlier commit: marketplace.json of then knows it, also when it was renamed since."""
         if self.repo.file(commit, MARKETPLACE) is not None:
-            for entry, places in listed(self.repo, commit):
+            try:
+                then = listed(self.repo, commit)
+            except Unread:      # it was broken then: what is known is the folder of today
+                then = []
+            for entry, places in then:
                 here = isinstance(entry.get("source"), str) or repository_of(entry.get("source")) in self.repo.names
                 if entry["name"] == self.name and here and standing(self.repo, places, commit):
                     return standing(self.repo, places, commit)
@@ -261,8 +265,9 @@ class Plugin:
         found, folder, start = None, self.folder, self.repo.head
         while folder:
             for commit in self.repo.git("log", "--first-parent", "--format=%H", start, "--", f":(top,literal){below(folder, MANIFEST)}").split():
-                if self.version(commit, folder) != self.head_version:
-                    folder = None
+                then = self.version(commit, folder)
+                if then != self.head_version:
+                    folder = folder if then is None else None       # None: the folder was not there, so it had another name
                     break
                 found = commit
             before = self.repo.git("rev-list", "--first-parent", "--max-count=2", found).split()[1:] if folder and found else []
@@ -276,6 +281,11 @@ class Plugin:
         """What came into the default branch since, newest first: a merge or a squashed pull request is one of them."""
         out = self.repo.git("log", "--first-parent", "--format=%H %P", f"{self.base}..{self.repo.head}", "--", *self.paths)
         return [line.split() for line in out.splitlines()]
+
+    def history(self):
+        """{commit: (time, number of parents)} of everything that came into the default branch since."""
+        out = self.repo.git("log", "--first-parent", "--format=%H %ct %P", f"{self.base}..{self.repo.head}")
+        return {c: (int(time), len(parents)) for c, time, *parents in map(str.split, out.splitlines())}
 
 
 def listed(repo, commit=None):
@@ -404,14 +414,14 @@ class Changelog:
         gone = sum(bool(ENTRY.match(x)) and x not in today for x in then)
         return [short(x[2:].strip(), 120) for x in new][:max(len(new) - gone, 0)]
 
-    def below(self, heading):
-        """[(line, has it text below it)] of the headings of the pending sections that match. A deeper heading ends none."""
+    def below(self, fits):
+        """[(line, has it text below it)] of the headings of the pending sections that fit. A deeper heading ends none."""
         found, depth = [], None
         for line in self.pending:
             m = HEADING.match(line)
             if m and (depth is None or len(m.group(1)) <= depth):
                 depth = None
-                if heading.search(line):
+                if fits(line):
                     depth = len(m.group(1))
                     found.append([line, False])
             elif not m and line.strip() and depth is not None:
@@ -420,12 +430,16 @@ class Changelog:
 
     def added(self):
         """Is there an entry under a heading Added?"""
-        return any(text for _, text in self.below(ADDED))
+        return any(text for _, text in self.below(ADDED.match))
+
+    @staticmethod
+    def mark(line):
+        return bool(MARK.search(CODE.sub("x", line)))
 
     def marked(self):
         """The lines that are marked BREAKING. A heading with nothing below it is none."""
-        full = {line for line, text in self.below(MARK) if text}
-        return [x for x in self.pending if MARK.search(x) and (x in full or not HEADING.match(x))]
+        full = {line for line, text in self.below(self.mark) if text}
+        return [x for x in self.pending if self.mark(x) and (x in full or not HEADING.match(x))]
 
     def says(self, numbers):
         return "pending" if numbers & self.pending_numbers else "released" if numbers & self.released_numbers else "no"
@@ -614,7 +628,7 @@ class Landing:
             self.refs |= repo.named(subject) | repo.said(body, issuerefs.COMMIT_REFS)
             self.bang = self.bang or bool(BANG.match(subject) or re.search(r"^BREAKING[ -]CHANGE: ", f"{subject}\n{body}", re.M))
         m = MERGE_SUBJECT.match(self.title)
-        self.maybe = int(m.group(1)) if m else None
+        self.maybe = int(m.group(1)) if m and len(parents) > 1 else None      # a title is no proof: GitHub is asked about the others
         names = repo.git("diff-tree", "-r", "-z", "--no-commit-id", "--no-renames", "--name-only",
                          *([parents[0], commit] if parents else ["--root", commit]), "--", *plugin.paths)
         self.folders = collections.Counter()
@@ -628,9 +642,9 @@ class Landing:
         return ", ".join(f"{k} {n}" if n > 1 else k for k, n in sorted(self.folders.items()))
 
     def same_rebase(self, last):
-        """Did GitHub write this commit together with `last`, the merge commit of a pull request? `Rebase and merge` writes all
-        its commits at once, and the pull request names only the last one."""
-        return len(self.parents) == len(last.parents) == 1 and 0 <= last.time - self.time <= 10
+        """Did GitHub write this commit together with the merge commit of a pull request, given as (time, number of parents)?
+        `Rebase and merge` writes all its commits at once, and the pull request names only the last one."""
+        return bool(last) and len(self.parents) == last[1] == 1 and 0 <= last[0] - self.time <= 10
 
     def take(self, other):
         self.refs |= other.refs
@@ -689,12 +703,12 @@ def check_one(plugin, github, checks):
             x.pull = x.maybe
         else:
             others.append(x)    # also one whose title ends with a number: somebody may have written that
-    here = {x.commit: x for x in landings}
+    history = plugin.history()      # also what did not change this plugin: the last commit of a pull request may be one of those
     for x, pulls in zip(others, gh_rest.each(lambda x: github.pull_of(x.commit), others)):
         if isinstance(pulls, Unread):
             complete = bool(row("unknown", pulls))
         else:       # its own pull request; or one whose last commit is here and that brought this one too
-            x.pull = pulls.get(x.commit) or next((n for c, n in pulls.items() if c in here and x.same_rebase(here[c])), None)
+            x.pull = pulls.get(x.commit) or next((n for c, n in pulls.items() if x.same_rebase(history.get(c))), None)
     first = {}
     for x in list(landings):
         if x.pull and first.setdefault(x.pull, x) is not x:
@@ -899,6 +913,16 @@ def same_files(args, commit):
     return then == now
 
 
+def broken(text, full, known):
+    """What `claude plugin list --json` says against the installed plugin. A dependency that the install named already is left out."""
+    try:
+        errors = next(p for p in json.loads(text) if p["id"] == full).get("errors") or []
+    except (ValueError, KeyError, TypeError, AttributeError, StopIteration):
+        return ["`claude plugin list --json` did not answer, so it is not known whether the plugin loads"]
+    return [e for e in map(str, errors if isinstance(errors, list) else [errors])
+            if not any(name in known for name in re.findall(r'"([^"\s]+@[^"\s]+)"', e))]
+
+
 def installed(args):
     claude = os.environ.get("IDD_CLAUDE_BIN", "claude")
     with tempfile.TemporaryDirectory() as home:
@@ -911,6 +935,8 @@ def installed(args):
                                       text=True, encoding="utf-8", errors="replace", timeout=600)
             except (OSError, subprocess.SubprocessError) as e:
                 raise Unread(f"claude plugin {words[0]}: {e}") from None
+            if words[0] == "list":
+                return done.stdout
             if done.returncode != 0:
                 said = done.stderr.strip() or done.stdout.strip()       # the progress is on stdout, the reason on stderr
                 raise Unread(f"claude plugin {words[0]}: {(said.splitlines() or ['no message'])[-1]}")
@@ -928,6 +954,8 @@ def installed(args):
             warnings = run("install", full)
             found = read("installed_plugins.json")["plugins"][full][0]
             version, commit = found.get("version"), found.get("gitCommitSha") or ""
+            warnings = [x[x.index("Warning:") + 8:].strip() for x in warnings]
+            warnings += broken(run("list", "--json"), full, " ".join(warnings))
         except (Unread, KeyError, IndexError, TypeError, AttributeError) as e:
             row("unknown", args.plugin, e if isinstance(e, Unread) else "the records of Claude Code could not be read")
             return 2
@@ -940,7 +968,7 @@ def installed(args):
             return 2
     same = version == args.version and (commit == args.commit or bool(note))
     for line in warnings:
-        row("warning", args.plugin, line[line.index("Warning:") + 8:].strip())
+        row("warning", args.plugin, line)
     row("ok" if same else "wrong", args.plugin, version, commit, *(note if same else (f"expected {args.version} {args.commit}",)))
     return 0 if same else 1
 

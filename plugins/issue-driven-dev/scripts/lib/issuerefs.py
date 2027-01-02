@@ -10,6 +10,9 @@ Two layers, and no third:
 
 A declaration is "this PR addresses the issue"; a mention is context and decides nothing (#366).
 
+scripts/release-scope.py asks another question, what a release is about, and nothing is blocked by its answer. For it `SAYS`
+also finds the numbers behind such a word elsewhere in the text. No other caller reads that (#1004).
+
 Users: scripts/check-existing-work.sh (one number at a time: `precise`, `declares`), scripts/pr-ref-index.py
 (every number of a body: `numbers`) and scripts/issue-ref.py (the same guards as a pattern for `git log -E --grep`,
 `git_ere`, #348). They read the same rule below; scripts/tests/issue-refs and scripts/tests/commit-issue-ref hold them
@@ -20,6 +23,9 @@ import re
 GUARD = r'(?<![A-Za-z0-9_/-])'                     # what may not stand before `#`
 DECL = re.compile(r'^\s*(refs|closes|fixes|resolves)\b', re.I)
 COMMIT_REFS = re.compile(r'^\s*refs\b', re.I)      # a commit message declares with `Refs` only (E6)
+# `- a second thing. **Closes** #5, #6`, or the word and then a list of numbers below it
+SAYS = re.compile(r'(?<![\w-])(?:refs?|close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b\**:?\**'
+                  r'(?:\s+#\d+(?!\d)(?:(?:\s*[,、&]\s*|\s+and\s+)#\d+(?!\d))*|\s*\n(?:\s*[-*+]\s+#\d+(?!\d)[^\n#]*)+)', re.I)
 FENCE = re.compile(r'^\s*(`{3,}|~{3,})(.*)$')     # a fence line: its run of backticks or tildes, then the rest
 
 

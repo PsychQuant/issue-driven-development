@@ -26,9 +26,9 @@ if [ -f "$f" ]; then cat "$f"; else echo "gh: Not Found (HTTP 404)" >&2; exit 1;
 STUB
 cat > "$W/claude-stub" <<'STUB'
 #!/usr/bin/env bash
-# claude plugin marketplace add SOURCE · claude plugin install NAME@MARKET
+# claude plugin marketplace add SOURCE · claude plugin install NAME@MARKET · claude plugin list --json
 case "$CLAUDE_CONFIG_DIR${CLAUDE_CODE_PLUGIN_CACHE_DIR-}" in ''|"$HOME/.claude"|*/of-the-user) echo "the configuration of the user was used" >&2; exit 9 ;; esac
-echo "Working…"      # the progress is on stdout, the reason of a failure on stderr
+[ "$2" = list ] || echo "Working…"      # the progress is on stdout, the reason of a failure on stderr
 mkdir -p "$CLAUDE_CONFIG_DIR/plugins"; cd "$CLAUDE_CONFIG_DIR/plugins" || exit 9
 case "$2" in
   marketplace) [ "$4" = acme/shop ] || { echo "no marketplace at $4" >&2; exit 1; }
@@ -36,6 +36,7 @@ case "$2" in
   install) [ "$3" = alpha@shop-market ] || { echo "Plugin $3 not found" >&2; exit 1; }
            printf '{"plugins": {"%s": [{"version": "1.3.0", "gitCommitSha": "%s"}]}}' "$3" "$INSTALLED" > installed_plugins.json
            [ -z "${WARN:-}" ] || echo "⚠ Warning: $WARN" ;;
+  list) all='[{"id": "alpha@shop-market", "errors": ['"${BROKEN:-}"']}]'; printf '%s' "${LIST:-$all}" ;;
 esac
 STUB
 chmod +x "$W/gh-stub" "$W/claude-stub"
@@ -174,6 +175,8 @@ note '### Added
 
 - Something (#6)'; number "an entry under a deeper heading below Added" "minor|1.3.0" "x (#6)"
 g rm -q -r plugins/alpha/skills/one; number "a skill is gone" "major|2.0.0" "x (#6)"
+for n in 1 2 3 4 5 6 7 8 9; do skill "plugins/alpha/skills/a-skill-with-quite-a-long-name-$n"; done; number "many new skills" "minor|1.3.0" "x (#6)"
+assert_grep "number: … and each of them is named" "/a-skill-with-quite-a-long-name-9" "$(of new)"
 g rm -q plugins/alpha/agents/helper.md; number "an agent is gone" "major|2.0.0" "x (#6)"
 g rm -q plugins/alpha/commands/go.md; number "a command is gone" "major|2.0.0" "x (#6)"
 echo '{}' > "$R/plugins/alpha/.mcp.json"; number "an MCP server is gone" "major|2.0.0" "x (#6)"
@@ -188,10 +191,11 @@ note '### Breaking
 
 - Breaking a long line in two works (#6)
 - One line that **breaking** is in, and (breaking a rule) (#6)
-- \`breaking\` is a word of the configuration (#6)
+- `breaking` is a word of the configuration, `**BREAKING**: x` and `BREAKING CHANGE: x` too (#6)
+- No BREAKING CHANGE: fine (#6)
 - No breaking changes (#6)'; number "an empty heading Breaking, and sentences with the word in small letters" "patch|1.2.1" "x (#6)"
-for line in '- **Breaking:** x (#6)' '- **Breaking for direct consumers**: x (#6)' '- Breaking change: x (#6)' '- The other name（breaking）。 (#6)' '- x [breaking] (#6)'; do
-  note "$line"; number "marked in small letters: $line" "major|2.0.0" "x (#6)"
+for line in '- 移除舊指令（BREAKING）(#6)' '- 移除舊指令【BREAKING】(#6)' '- **Breaking:** x (#6)' '- **Breaking for direct consumers**: x (#6)' '- Breaking change: x (#6)' '- The other name（breaking）。 (#6)' '- x [breaking] (#6)'; do
+  note "$line"; number "marked: $line" "major|2.0.0" "x (#6)"
 done
 note '### Breaking changes
 
@@ -248,7 +252,14 @@ for how in "tag alpha-v1.2.0" "the commit that set the version, there is no tag"
   assert_eq "a renamed folder, $how: the version, and what was merged before" "$BASE12|$how 3 gone: /two  2.0.0" \
     "$(of published | cut -d'|' -f2,3) $(of change | grep -c .) $(of breaks) $(of new) $(of suggest | cut -d'|' -f2)"
 done
+START; market "$(entry alpha 1.2.0 '"./plugins/alpha"')"; commit "by path"; g rm -q -r plugins/alpha/skills/two; commit "no more two (#6)"; direct
+g mv plugins/alpha plugins/omega; market "$(entry alpha 1.2.0 '"./plugins/omega"')"; commit "move"; direct
+g mv plugins/omega plugins/alpha; market "$(entry alpha 1.2.0 '"./plugins/alpha"')"; commit "move back"; push; direct
+run --plugin alpha; assert_eq "a folder that was renamed and back: what was merged before" "$BASE12 gone: /two" "$(of published | cut -d'|' -f2) $(of breaks)"
 g push -q origin "$BASE:refs/tags/alpha-v1.2.0"
+START; echo '{ "name": ' > "$R/.claude-plugin/marketplace.json"; commit "broken"; A1=$(g rev-parse HEAD)
+market "$(entry alpha 1.2.0 "$(subdir acme/shop plugins/alpha "\"sha\": \"$A1\"")")"; echo f > "$R/plugins/alpha/a.sh"; commit "a (#6)"; push; direct; run --plugin alpha
+assert_eq "a marketplace.json that was broken in the published commit" "0 1.2.0 patch" "$RC $(of published | cut -d'|' -f1) $(of suggest | cut -d'|' -f1)"
 
 # ── what a change, an entry and an issue are ────────────────────────────────
 # spectra-scenario: idd-release / A person asks what the next version holds / what names an issue
@@ -281,6 +292,12 @@ assert_eq "what names an issue: … a change that could not be read is not calle
   "no-changelog|these changes name no issue, and no entry names their pull request: $(g rev-parse --short=12 HEAD~3)" "$(of problem | grep 'name no issue')"
 assert_exit "what names an issue: … and the exit code says it" 1 "$RC"
 
+START; mkdir -p "$R/docs"; echo f > "$R/plugins/alpha/a.sh"; commit "part one"; A1=$(g rev-parse HEAD); echo f > "$R/docs/x"; commit "part two"; A2=$(g rev-parse HEAD); merged 32 "$A1" "$A2"
+echo f > "$R/plugins/alpha/b.sh"; commit "Merge pull request #30 from acme/by-hand"; direct
+pull 32 "Rebased" '<!-- such as: Closes #6 -->\n**Closes** #21\n\nFixes:\n\n- #22 the first\n- #23'; push; run --plugin alpha
+assert_eq "what names an issue: a rebased pull request whose last commit is beside the plugin, and a title written by hand" \
+  "$(g rev-parse --short=12 HEAD)|Merge pull request #30 from acme/by-hand|b.sh|names no issue; PR #30
+PR #32|Rebased|a.sh|#21, #22, #23" "$(of change)"
 # main merged into the branch of a pull request: the numbers in the title of that merge are those of other changes
 START; g checkout -q -b topic2; echo f > "$R/plugins/alpha/a.sh"; commit "fix: a (#21)"; g checkout -q -b inner; echo f > "$R/plugins/alpha/i.sh"; commit "no number"
 g checkout -q topic2; echo f > "$R/plugins/alpha/t.sh"; commit "more"; g merge -q --no-ff -m "Merge PR #31: what was left (#24)" inner
@@ -473,6 +490,12 @@ INSTALLED=$LAST inst acme/shop alpha 1.3.0 "$BASE"; assert_eq "installed: a late
 INSTALLED=$BASE inst acme/shop alpha 1.3.0 "$LATER"; assert_eq "installed: an earlier commit, with the same files" "1" "$RC"
 WARN='dependency "x@y" was not installed' inst acme/shop alpha 1.3.0 $SHA7
 assert_eq "installed: a warning of Claude Code is passed on" "0 alpha|dependency \"x@y\" was not installed" "$RC $(of warning)"
+WARN='dependency "x@y" was not installed' BROKEN='"Dependency \"x@y\" is not installed", "Dependency \"z@y\" is not installed", "Hook load failed"' inst acme/shop alpha 1.3.0 $SHA7
+assert_eq "installed: … and why it does not load, without what was said already" "0 alpha|dependency \"x@y\" was not installed
+alpha|Dependency \"z@y\" is not installed
+alpha|Hook load failed" "$RC $(of warning)"
+LIST='error: unknown option' inst acme/shop alpha 1.3.0 $SHA7
+assert_eq "installed: a Claude Code that does not say whether it loads" "0 1" "$RC $(of warning | grep -c 'not known whether the plugin loads')"
 CLAUDE_CODE_PLUGIN_CACHE_DIR="$W/of-the-user" inst acme/shop alpha 1.3.0 $SHA7; assert_exit "installed: another folder for plugins that the user set is left alone" 0 "$RC"
 inst acme/shop alpha 1.3.0 "$BASE12" 2>/dev/null; assert_exit "installed: a commit that is not whole" 2 "$RC"
 CLONE="$W/none" inst acme/shop alpha 1.3.0 "$BASE"; assert_eq "installed: another commit, and no clone to compare it" "2 1" "$RC $(of unknown | grep -c 'was not compared')"
@@ -518,6 +541,12 @@ for word in 'moved … after the check' 'has the commits of this checkout alread
   assert_grep "… and the program says it" "${word#*… }" "$(cat "$SCRIPT")"
 done
 assert_eq "the program has no other problem" 8 "$(grep -oE '"problem", "[a-z-]+"' "$SCRIPT" | sort -u | grep -c .)"
+part() { awk -v h="$1" '$0 ~ "^### " h { on = 1; next } on && /^### / { exit } on' "$SKILL"; }    # the text of one step
+for want in 'Step 2:|每一列都要自己對一次' 'Step 2:|先讀那幾列指到的段落' 'Step 2:|執行檔先發布' 'Step 3:|雲端 session 一定有一列' 'Step 4:|再跑一次 Step 3 的 `ready`，commit 用同一個' \
+            'Step 4:|再跑一次 `ready`，這次加上 `--prepared`' 'Step 4:|`local` 的每一列' 'Step 5:|先再跑一次 Step 3 的 `ready`，commit 用同一個，加上 `--prepared`' \
+            'Step 5:|不 rebase' 'Step 5:|什麼都不拿掉' 'Step 5:|`git log --oneline origin/<預設 branch>..HEAD`：只有這次發版的 commit 才往下' 'Step 6:|發布之後要做的'; do
+  assert_grep "what the spec asks of the skill, ${want%%|*} ${want#*|}" "${want#*|}" "$(part "${want%%|*}")"
+done
 refute_grep_re "the skill pushes and tags nothing by itself" '^ *git (push|tag)|`git (push|tag [^-])' "$(cat "$SKILL")"
 
 print_summary "release-scope"

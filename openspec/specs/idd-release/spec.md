@@ -12,7 +12,7 @@ What a person sees before a new version of a plugin goes out, who decides, and h
 
 What is installed now SHALL be read from the entry: the commit of its `ref` when that is a tag, or its `sha`; for a path, and for a `ref` that is a branch, the release tag of the version, and without one the commit that set the version. An entry of another repository is not one of this repository; an earlier name of this repository is this repository. When the folder of the plugin was renamed since, the folder of then counts for what was there then.
 
-Each pull request or direct commit that changed the folder of the plugin on the default branch SHALL be one row `change`, with the issues it is about: a number in the title, a line that starts with a word such as `Refs`, and a number behind such a word elsewhere in the text, also as `OWNER/REPO#N` or as an address of this repository. Code and a title that somebody wrote are no proof of a pull request or an issue: GitHub says which pull request brought a commit. A merge of the default branch into the branch of a pull request says with its title what it brought, and not what the change is about; a merge of another branch into it says what the change is about. The rows `problem` SHALL name what does not fit: no entry at all, an issue or a change that no entry names, an entry that a released version got after its release and not one that only reads differently, an issue that is still open, usage that stops working while no entry is marked BREAKING, a check of the branch that has not passed, a version on the branch that is higher than the installed one, and a tag that the entry names and that is not there. A line that the published commit already has in its changelog SHALL NOT count as an entry of the next version. The word BREAKING is a mark in bold, in brackets, in a heading and at the start of an entry; a sentence about the word is none. In small letters it is a mark in brackets and at the start of an entry or a heading, when it stands alone or as `breaking change` or `breaking for …`. A heading with nothing below it is none. One mark ends the problem `unmarked`: whether each thing that stops working has its entry, `/idd-release` SHALL say after reading both lists.
+Each pull request or direct commit that changed the folder of the plugin on the default branch SHALL be one row `change`, with the issues it is about: a number in the title, a line that starts with a word such as `Refs`, and a number behind such a word elsewhere in the text or in the list below it, also as `OWNER/REPO#N` or as an address of this repository. Code, a comment of HTML and a title that somebody wrote are no proof of it: GitHub says which pull request brought a commit. A merge of the default branch into the branch of a pull request says with its title what it brought, and not what the change is about; a merge of another branch into it says what the change is about. The rows `problem` SHALL name what does not fit: no entry at all, an issue or a change that no entry names, an entry that a released version got after its release and not one that only reads differently, an issue that is still open, usage that stops working while no entry is marked BREAKING, a check of the branch that has not passed, a version on the branch that is higher than the installed one, and a tag that the entry names and that is not there. A line that the published commit already has in its changelog SHALL NOT count as an entry of the next version. The word BREAKING is a mark in bold, in brackets, in a heading and at the start of an entry; a sentence about the word is none, and code is none. In small letters it is a mark in brackets and at the start of an entry or a heading, when it stands alone or as `breaking change` or `breaking for …`. A heading with nothing below it is none. One mark ends the problem `unmarked`: whether each thing that stops working has its entry, `/idd-release` SHALL say after reading both lists.
 
 A plugin that downloads an executable SHALL have a row `binary` for each sign of that: a version in `plugin.json`, or a file below `bin/` or `hooks/` that downloads a release. `/idd-release` SHALL then suggest the number of the release of that executable, unless the repository describes another way. Every heading of the files in the root of the repository that is about its own releases SHALL be a row `steps`. `/idd-release` SHALL read those sections before a person decides, and say what has to be done before the release.
 
@@ -39,8 +39,10 @@ A plugin that downloads an executable SHALL have a row `binary` for each sign of
 | --- | --- |
 | a commit that no pull request brought, with `Refs #21` in its text | #21 |
 | a pull request whose text has `- a thing. Refs acme/shop#21` and `- this fixes #22, #23`, and #24 in its title | #21 to #24 |
-| `Refs #6` in code, or `other/repo#6` | not #6 |
-| the two commits of a pull request that was rebased | one row, the pull request |
+| `Refs #6` in code, `<!-- Closes #6 -->`, or `other/repo#6` | not #6 |
+| `**Closes** #21`, or `Fixes:` with the list `- #22 the first`, `- #23` below it | #21 to #23 |
+| a commit written by hand, `Merge pull request #30 from acme/x`, for which GitHub names no pull request | the commit, which names that pull request |
+| the two commits of a pull request that was rebased, also when only the first one changed the plugin | one row, the pull request |
 | `Merge main (#22)` inside a pull request | not #22 |
 | `Merge PR #31: … (#24)` inside a pull request | #24, and it names PR #31 |
 | a commit that no pull request brought, and its title ends with the number of a merged one | the commit, which names that pull request |
@@ -92,8 +94,8 @@ The row `suggest` SHALL hold the lowest version number that the facts allow, wit
 | a skill, a command, an agent or an MCP server is gone | `major`, 2.0.0 |
 | a skill can no longer be typed, or Claude can no longer run it | `major`, 2.0.0 |
 | a new entry that is marked BREAKING, a commit `feat!:`, or a commit with the footer `BREAKING CHANGE:` | `major`, 2.0.0 |
-| an entry that starts with `**Breaking:**` or has `(breaking)` in it, or one below `### Breaking changes` | `major`, 2.0.0 |
-| an entry that only speaks of the word BREAKING, or of breaking something; an empty heading `### Breaking` | not raised |
+| an entry that starts with `**Breaking:**` or has `(breaking)` or `（BREAKING）` in it, or one below `### Breaking changes` | `major`, 2.0.0 |
+| an entry that only speaks of the word BREAKING, also in code, or of breaking something; an empty heading `### Breaking` | not raised |
 | an option is gone from an `argument-hint` | `patch`, 1.2.1, with a row `look` |
 | `plugin.json` on the branch says 1.3.0 already | counted from 1.2.0, with the problem `raised` |
 | a skill of a plugin at 0.4.0 is gone | `major`, 0.5.0 |
@@ -175,7 +177,7 @@ The steps the repository describes for its own releases SHALL be followed, also 
 ---
 ### Requirement: A released version is installed once more
 
-After a release `release-scope.py installed` SHALL install the plugin from its marketplace into an empty configuration, as somebody new does, and compare the version and the commit with the released ones. For a source that is a path Claude Code records the tip of the default branch, so a later commit of that branch in which the folder of the plugin is the same SHALL count as the released one. It SHALL leave the configuration of the user alone, and SHALL pass on what Claude Code warns about, such as a dependency it did not find. When they differ, `/idd-release` SHALL say what is installed, SHALL NOT delete the tag or force a push, and the repair is the next version.
+After a release `release-scope.py installed` SHALL install the plugin from its marketplace into an empty configuration, as somebody new does, and compare the version and the commit with the released ones. For a source that is a path Claude Code records the tip of the default branch, so a later commit of that branch in which the folder of the plugin is the same SHALL count as the released one. It SHALL leave the configuration of the user alone, and SHALL pass on what Claude Code warns about, such as a dependency it did not find, and the errors it has when it loads the plugin: a plugin of the right version that does not load is no good release. When they differ, `/idd-release` SHALL say what is installed, SHALL NOT delete the tag or force a push, and the repair is the next version.
 
 #### Scenario: A released version is installed once more
 
@@ -187,6 +189,7 @@ After a release `release-scope.py installed` SHALL install the plugin from its m
 | installed | answer | exit code |
 | --- | --- | --- |
 | the version and the commit | `ok` | 0 |
+| the same, and Claude Code cannot load it, such as for a hook that is broken | a row `warning` for each error, and `ok` | 0 |
 | the version, and a later commit of the default branch with the same files of the plugin | `ok`, and it says so | 0 |
 | another version, or another commit | `wrong`, with what was expected | 1 |
 | the version and another commit, and the clone cannot be read to compare them | `unknown`, with the reason | 2 |
