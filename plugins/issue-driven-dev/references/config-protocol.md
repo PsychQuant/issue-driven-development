@@ -691,6 +691,38 @@ This is another file than the configuration above. `.claude/.idd/local.json` bel
 
 **With other settings.** Either of `--review` and this file stops a run, and no flag sets the file aside. `pr_policy` says how the work is handed over, this file who merges it: with `never` and `auto_merge: false` the commits stay in the clone. A rest run takes no open pull request over, does every issue and leaves each at verified; several pull requests are then open at once and can conflict. Their text says that a person merges, so a later rest run leaves them alone also after the setting is gone.
 
+#### `platforms`: pass on more than one platform before a merge (#919)
+
+A run tests on one machine. When a part of the tests can only run elsewhere, name every platform a commit has to pass on:
+
+```json
+{
+  "platforms": ["linux", {"name": "macos", "check": "swift-macos"}]
+}
+```
+
+The names are `linux`, `macos` and `windows`. WSL is `linux`. The file holds no command: what runs on a platform is the `ci.command` in the `local.json` of a machine with it, so the Linux machine can run a part and the Mac the whole. Without the field nothing waits; the pull request then says in one line on which platform the commit was tested, or that no local CI ran and why.
+
+The run opens its pull request as always, and the text lists each platform. The close stage merges only when the commit has passed on all of them. That needs a pull request: on the direct-commit path no other machine sees the commit before the push, so with another platform than its own in the list the run says at the start that it cannot finish there (use `--pr`). Two things count, both for the commit the pull request is at now, so a new commit needs new ones:
+
+- **a record of the CI gate** on the issue that names the platform and says `pass`, posted by an account that can write to the repository. Phase 4.5 of `/idd-all` posts it. The newest one for the platform decides, and one that does not say `pass` holds the merge.
+- **the check named in `check`**, when every newest run of that name ended in `success`. Skipped, cancelled and never started are no pass. The close stage waits for one that is still running, and for one that has not appeared while other checks of the commit run. One that failed holds the merge also when a record says `pass`. Use this for a platform your GitHub Actions cover, and for one whose machine has `ci.mode: remote`, which writes no record.
+
+What the text of a pull request says does not count. Nor does a pass the close stage sees in its own run of the gate: when the record of this machine could not be posted, it stops and says so, and the record has to be posted. While something is missing the run stops with `waiting for macos`. To add it, run `/idd-all #N` on a Mac. To run only the CI gate there and post its record (`<P>` is the pull request, in a clone with `ci.command` set):
+
+```bash
+CWD='<DIR>'; PR='<P>'
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" dir="$CWD" issue="$PR" || exit 1
+git -C "$CWD" fetch -q origin "refs/pull/$PR/head" || exit 1
+OUT=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/idd-ci-gate.sh" run --commit "$(git -C "$CWD" rev-parse FETCH_HEAD)" --cwd "$CWD"); printf '%s\n' "$OUT"
+RECORD=$(printf '%s\n' "$OUT" | sed -n 's/^RECORD=//p')
+[ -n "$RECORD" ] && cat "$RECORD"   # read it before it is posted: with ci.post_output_tail it quotes output
+```
+
+Then post the file named after `RECORD=` on the issue with `gh-egress.sh comment <N> --repo <OWNER/REPO> --body-file <file> --scrub-attested <level>` and run `/idd-all #N` where the run was. A record another account posts while a run is going on stops that run's merge like any comment of another person; a run that begins after it does not stop for it.
+
+A rest run leaves a pull request alone that waits for a platform other than that of its own machine. Only passing is checked, not what was tested, and a squash commit itself runs on no platform.
+
 **Further fields.** The reader is `scripts/lib/reposettings.py`. A new setting is a new field there. A version of IDD that does not know a field treats the file as unreadable and merges nothing.
 
 ### `project_tests` field

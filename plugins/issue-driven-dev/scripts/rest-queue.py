@@ -144,7 +144,9 @@ sys.path.insert(0, os.path.join(HERE, "lib"))
 import branchname  # noqa: E402  which branch names are an issue's own, as the push asks it (#935)
 import codeowners  # noqa: E402  where a CODEOWNERS file can be (#982)
 import intent  # noqa: E402  open clarity rows, the close stage's reading
+import platformname  # noqa: E402  the name of the platform of this machine (#919)
 import reposettings  # noqa: E402  does the repository leave merges to a person? (#460), shared with the close stage
+import platforms  # noqa: E402  on which platforms did its commit pass? (#919), shared with the close stage
 import openissues  # noqa: E402  the open issues over REST, where GraphQL is blocked (#995)
 import openpr  # noqa: E402  which open pull request a rest run goes on with (#940), shared with the close stage
 import issuerefs  # noqa: E402  the one definition of "this text references issue N" (#368)
@@ -1461,6 +1463,17 @@ def held_back(cwd, top, repo, where, p, n, me, default, agreed=False):
     return why, None if why else {"opened": iso(opened), "since": iso(since), "diagnosis": known}
 
 
+def waits_for_platform(repo, where, p, n, default):
+    """'' or the platforms its head commit has to pass on before a merge and has not (#919). This machine's own is not
+    counted: the run records it, unless the newest record says that the commit failed here. Nor is a check that is
+    running. held_back fetched origin into `where`."""
+    with bare_allowed():
+        needed = reposettings.platforms(where, f"refs/remotes/origin/{default}", default)
+    left = [s for s in platforms.open_ones(platforms.states(repo, p["headRefOid"], needed, issue_comments(repo, n)))
+            if s[1] != platforms.GOING and (s[1] == platforms.FAIL or s[0] != platformname.here())]
+    return platforms.reason(left, p["headRefOid"], n) if left else ""
+
+
 def other_work(where, repo, n, p):
     """'' when the existing-work check finds this pull request and its branch for the issue and nothing else; otherwise what
     else there is, or the limit of the check that hides it. A read of the check that failed is no reason to leave the pull
@@ -1541,6 +1554,9 @@ def next_pr(cwd, top, repo, st, lst):
         if not why:
             where = where or check_repo(cwd, st["origin"])
             why, kept = held_back(cwd, top, repo, where, p, n, me, st["default"], reststate.owners_agreed(st))
+            if not why:   # last: its verify would end at a close stage that waits for a machine this one is not
+                why = waits_for_platform(repo, where, p, n, st["default"])
+                by_setting = bool(why)
         if not why:
             st["prs"]["left"] = [x for x in st["prs"]["left"] if x["number"] != p["number"]]   # it is not left any more
             return p, n, kept

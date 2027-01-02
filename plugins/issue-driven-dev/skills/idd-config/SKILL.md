@@ -334,10 +334,10 @@ Final (if user accepts switch): PsychQuant/psychquant-claude-plugins
 
 ### `repo`
 
-顯示或寫入 repo 自己的設定 `.claude/.idd/repo.json`（#460）。它和上面的 config 是兩個檔：這一份進 git，每個 run 都照它，不論在哪台機器、由誰開始。現在只有一個欄位 `auto_merge`：`false` 表示合併與推送預設 branch 都由人做。完整說明見 [config-protocol](../../references/config-protocol.md) 的〈`.claude/.idd/repo.json`〉。
+顯示或寫入 repo 自己的設定 `.claude/.idd/repo.json`（#460）。它和上面的 config 是兩個檔：這一份進 git，每個 run 都照它，不論在哪台機器、由誰開始。欄位有兩個：`auto_merge` 是 `false` 表示合併與推送預設 branch 都由人做；`platforms` 列出合併前 commit 必須通過的平台（#919）。這個指令只寫 `auto_merge`，`platforms` 由人直接編輯那個檔。完整說明見 [config-protocol](../../references/config-protocol.md) 的〈`.claude/.idd/repo.json`〉。
 
 ```bash
-/idd-config repo                     # origin 的預設 branch 現在怎麼說
+/idd-config repo                     # origin 的預設 branch 現在怎麼說（兩個欄位都印）
 /idd-config repo auto_merge false    # 寫進工作樹
 ```
 

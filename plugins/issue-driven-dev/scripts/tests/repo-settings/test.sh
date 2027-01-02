@@ -39,6 +39,21 @@ row '[false]' 1 "not a JSON object"
 row '{"auto_merge": false' 1 "not valid JSON"
 row '' 1 "not valid JSON"
 
+# spec-example: local-ci-gate / what the field platforms may hold (#919)
+row '{"platforms": ["linux", "macos"]}' 0 "→ Platforms: a run merges a commit only after it passed on linux and macos"
+row '{"platforms": ["linux", {"name": "macos", "check": "swift-macos"}]}' 0 "passed on linux and macos"
+row '{"auto_merge": false, "platforms": ["windows"]}' 3 "auto_merge is false"
+row '{"platforms": []}' 1 "platforms is not a list with at least one platform"
+row '{"platforms": "macos"}' 1 "platforms is not a list"
+row '{"platforms": ["mac"]}' 1 "none of linux, macos, windows"
+row '{"platforms": [["macos"]]}' 1 "none of linux, macos, windows"
+row '{"platforms": ["macos", {"name": "macos", "check": "x"}]}' 1 "names a platform twice"
+row '{"platforms": [{"name": "macos"}]}' 1 "has an entry that is not"
+row '{"platforms": [{"name": "macos", "check": "a`b"}]}' 1 "has an entry that is not"
+assert_eq "the name of this platform" "linux macos windows windows freebsd14" "$(python3 -B -c '
+import sys; sys.path.insert(0, sys.argv[1]); from platformname import here
+print(*map(here, ("linux", "darwin", "win32", "cygwin", "freebsd14")))' "$HERE/../../lib")"
+
 git -C "$WORK/w" rm -q --cached "$F"; rm "$WORK/w/$F"; ln -s no-such-file "$WORK/w/$F"
 git -C "$WORK/w" add "$F"; git -C "$WORK/w" commit -q -m link; git -C "$WORK/w" push -q origin trunk
 show; assert_exit "a symbolic link: not readable" 1 "$RC"; assert_output_grep "a symbolic link: said" "not a regular file" "$WORK/out"

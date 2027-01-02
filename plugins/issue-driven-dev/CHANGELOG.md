@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A merge can wait for a pass on another platform (#919).** Name the platforms in `.claude/.idd/repo.json` on the default
+  branch, for example `{"platforms": ["linux", {"name": "macos", "check": "swift-macos"}]}`. `/idd-all` still opens its pull
+  request, and its text lists each platform: passed, did not pass, or not yet and what to run there. The close stage merges
+  or pushes only when the commit it is at passed on all of them, and otherwise stops with `waiting for macos`. Two things
+  count: the record of the CI gate on the issue, which now names its platform, by an account that can write; or the named
+  check, when it ended in success. A named check that failed holds the merge also when a record says `pass`. Without a pull
+  request (`--no-pr`) no other machine sees the commit, so the run says at the start that it needs one. `/idd-all rest`
+  takes no pull request over that waits for another machine. New in every repository: the pull request says in one line on
+  which platform the commit was tested, or that no local CI ran and why. Without the field nothing else changes. A run whose own CI gate fails still opens no pull request (#903).
 - **Questions do not hold a `/idd-all` run (#918).** A run prints each question with its options and with what it does
   when nobody answers, goes on with the rest, and waits only at the step that needs the answer: 120 seconds, once for the
   whole run. You answer by typing, also later: then the run changes the work. This is the same on the PR path and with
