@@ -941,7 +941,10 @@ def absent(found, installed, full, known):
         return []       # a plugin needs no plugin.json, and a broken one is an error of the list
     names = []
     for n in needs if isinstance(needs, list) else []:
-        name, market = (n.get("name"), n.get("marketplace")) if isinstance(n, dict) else (str(n).partition("@")[0], str(n).partition("@")[2])
+        if isinstance(n, dict):
+            name, market = n.get("name"), n.get("marketplace")
+        else:       # name, name@marketplace, and a range of versions behind either, such as `name@^1.0.0`
+            name, _, market = re.sub(r"@[\^~<>=*][^@]*\Z", "", str(n)).partition("@")
         names.append(f"{name}@{market or full.partition('@')[2]}")
     return [f'dependency "{n}" is not installed, and the install did not say so: does allowCrossMarketplaceDependenciesOn of '
             "marketplace.json name its marketplace?" for n in names if n not in installed and n not in known]

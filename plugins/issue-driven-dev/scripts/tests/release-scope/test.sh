@@ -297,7 +297,7 @@ assert_exit "what names an issue: … and the exit code says it" 1 "$RC"
 
 START; mkdir -p "$R/docs"; echo f > "$R/plugins/alpha/a.sh"; commit "part one"; A1=$(g rev-parse HEAD); echo f > "$R/docs/x"; commit "part two"; A2=$(g rev-parse HEAD); merged 32 "$A1" "$A2"
 echo f > "$R/plugins/alpha/b.sh"; commit "Merge pull request #30 from acme/by-hand"; direct
-pull 32 "Rebased" '<!-- such as: Closes #6 -->\n**Closes** #21, and the text `<!--`\n\nFixes:\n\n- #22 the first (see #7)\n- [x] #23\n\nIt ends with `-->`.'; push; run --plugin alpha
+pull 32 "Rebased" '<!-- such as: Closes #6 -->\n**Closes** #21, and the text `<!--`\n\nFixes: \r\n\r\n- #22 the first (see #7)\r\n- [x] #23\r\n\r\nIt ends with `-->`.'; push; run --plugin alpha
 assert_eq "what names an issue: a rebased pull request whose last commit is beside the plugin, and a title written by hand" \
   "$(g rev-parse --short=12 HEAD)|Merge pull request #30 from acme/by-hand|b.sh|names no issue; PR #30
 PR #32|Rebased|a.sh|#21, #22, #23" "$(of change)"
@@ -497,7 +497,7 @@ WARN='dependency "x@y" was not installed' BROKEN='"Dependency \"x@y\" is not ins
 assert_eq "installed: … and why it does not load, without what was said already" "0 alpha|dependency \"x@y\" was not installed
 alpha|Dependency \"z@y\" is not installed
 alpha|Hook load failed" "$RC $(of warning)"
-NEEDS='"there", {"name": "x", "marketplace": "y"}, {"name": "zz", "marketplace": "other"}' WARN='dependency "x@y" was not installed' BROKEN='"Dependency \"x@y\" is not installed"' \
+NEEDS='"there", "there@^1.0.0", "there@shop-market@~1.0", {"name": "x", "marketplace": "y"}, {"name": "zz", "marketplace": "other"}' WARN='dependency "x@y" was not installed' BROKEN='"Dependency \"x@y\" is not installed"' \
   inst acme/shop alpha 1.3.0 $SHA7
 assert_eq "installed: a dependency that is missing and that Claude Code does not name" "0 alpha|dependency \"x@y\" was not installed
 alpha|dependency \"zz@other\" is not installed, and the install did not say so: does allowCrossMarketplaceDependenciesOn of marketplace.json name its marketplace?" "$RC $(of warning)"

@@ -25,6 +25,7 @@ DECL = re.compile(r'^\s*(refs|closes|fixes|resolves)\b', re.I)
 COMMIT_REFS = re.compile(r'^\s*refs\b', re.I)      # a commit message declares with `Refs` only (E6)
 WORDS = re.compile(r'(?<![\w-])(?:refs?|close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b\*{0,2}:?\*{0,2}', re.I)
 INLINE = re.compile(r'\s{1,9}#\d+(?!\d)(?:(?:\s{0,9}[,、&]\s{0,9}|\s{1,9}and\s{1,9})#\d+(?!\d))*', re.I)
+LINE_END = re.compile(r'[ \t\r]{0,9}\n')
 ITEM = re.compile(r'\s{0,9}(?:[-*+]|\d{1,3}[.)])\s{1,9}(?:\[[ xX]\]\s{1,9})?(#\d+)(?!\d)[^\n]*')
 FENCE = re.compile(r'^\s*(`{3,}|~{3,})(.*)$')     # a fence line: its run of backticks or tildes, then the rest
 
@@ -117,7 +118,8 @@ def behind(text):
         if at:
             _found(at.group(), seen, out)
             continue
-        item = ITEM.match(text, m.end()) if text[m.end():m.end() + 1] == "\n" else None
+        end = LINE_END.match(text, m.end())
+        item = end and ITEM.match(text, end.end())
         while item:
             _found(item.group(1), seen, out)
             item = ITEM.match(text, item.end())
