@@ -328,7 +328,7 @@ A bash block of `idd-all` SHALL stop, and not go on with a guess, when the shell
 | --- | --- | --- |
 | Step 0.5 | the default branch, or the issue title | stops; no branch is made |
 | Step 0.6, cloud | the ralph-loop plugin | stops; back on the default branch, the empty branch removed |
-| Step 0.6, local | the ralph-loop plugin | degrades to `(direct-commit, attended)` |
+| Step 0.6, local | the ralph-loop plugin | degrades to `(direct-commit, attended)`; a group of several issues (`--one-pr`) stops instead (capability `idd-all-issue-group`) |
 | Step 0.6 | the ralph-loop plugin, and the default branch cannot be read | stops; does not degrade |
 | Step 0.6, cloud or local | the ralph-loop plugin, on a branch with a commit of its own (`resume`, `take-branch.sh`) | stops; still on the branch, with its commits |
 | Step 0.6, cloud or local | the ralph-loop plugin, and how many commits the branch has | stops; still on the branch |
