@@ -22,6 +22,8 @@ allowed-tools:
 
 # /idd-all — 自動 IDD Pipeline
 
+> **context 壓縮過之後（#905）**：這份檔案只剩開頭，後面步驟的規則不見了。不要憑摘要的記憶做：做每一步之前，先讀那一節。`python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/skill-section.py" idd-all "Phase 4"` 印出 Phase 4；不給標題時印目錄。
+
 > **Cloud session（#416）**：在 Claude Code 雲端 session（`CLAUDE_CODE_REMOTE=true`）裡，GitHub GraphQL 被封鎖：本 skill 的 `gh issue|pr|label|repo` porcelain 與 `gh auth status` 依 [`references/claude-code-remote-tools.md`](../../references/claude-code-remote-tools.md) 改走 REST（讀取用 `scripts/lib/gh-rest.sh`，issue 寫入仍經 `scripts/gh-egress.sh`）。
 >
 > 雲端的這個 skill 與本機有四點不同，其餘相同：(1) 一律走 PR path（direct-commit 會隨 container 消失），有人在場時是 `(PR, attended)`；(2) 一律像帶了 `--review`：push、開 PR、停在 verified，**不 merge、不 close**，並明說；(3) 不帶 issue 的 rest mode 與 `--in-chain` 在 Step 0.1 就拒絕；(4) 貼出與 push 之前多幾道檢查，見〈雲端 session：先看清單〉（#778，原本是另外存的 `idd-online`，已併進這裡）。本檔自己的 bash 區塊在雲端會跑到的 GitHub 讀寫都已經是 REST，不必翻譯。

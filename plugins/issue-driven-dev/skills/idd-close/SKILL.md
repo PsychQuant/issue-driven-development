@@ -16,6 +16,8 @@ allowed-tools:
 
 # /close — 結案
 
+> **context 壓縮過之後（#905）**：這份檔案只剩開頭，後面步驟的規則不見了。不要憑摘要的記憶做：做每一步之前，先讀那一節。`python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/skill-section.py" idd-close "Step 3.5"` 印出 Step 3.5；不給標題時印目錄。
+
 寫 closing comment，然後關閉 issue。三分鐘的紀錄，省三十分鐘的考古。
 
 > **Cloud session（#416）**：在 Claude Code 雲端 session（`CLAUDE_CODE_REMOTE=true`）裡，GitHub GraphQL 被封鎖；本 skill 的 bash 區塊自己處理，照原文執行，**不要**自己改寫（和其他 skill 不同）。對照與原因見 [`references/claude-code-remote-tools.md`](../../references/claude-code-remote-tools.md)。

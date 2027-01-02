@@ -42,6 +42,8 @@ allowed-tools:
 
 # /idd-all-chain — Auto-Emergent Multi-Issue Solve
 
+> **context 壓縮過之後（#905）**：這份檔案只剩開頭，後面步驟的規則不見了。不要憑摘要的記憶做：做每一步之前，先讀那一節。`python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/skill-section.py" idd-all-chain "Phase 3"` 印出 Phase 3；不給標題時印目錄。
+
 Take 1 root issue, recursively solve any chain-eligible spawned issues (from sub-skill sister sweeps / verify follow-ups / mid-plan tangentials / sister concerns), all on **ONE cluster branch** and reviewed via **ONE PR**.
 
 ## Bundle epic 的 children 自動入列（#81）
