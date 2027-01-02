@@ -22,7 +22,8 @@
 |---|---|---|
 | `anytime` | 等到時限 check 還沒跑完（`remote_ci_pending` 列出是哪幾個）、本機閘門沒設定指令或自己出錯 | check 跑完、設定補好之後，再跑 5c.1 的區塊 |
 | `anytime` | 沒過的遠端 check 都是 GitHub 沒有啟動的 job，也沒有設定 `ci.command`（見〈遠端 check 沒有啟動〉） | 照 reason 的指令在 GitHub 上重跑，跑完之後再跑 5c.1 的區塊 |
-| `anytime` | repo 要求的平台還缺哪一個（reason 寫 `guardrail 2 (platforms)`，`platforms_waiting` 列出平台，#919） | 在那個平台的機器上補好紀錄、或指定的 check 變綠之後，再跑 5c.1 的區塊；補之前再跑沒有用 |
+| `anytime` | repo 要求的平台還缺哪一個（reason 寫 `guardrail 2 (platforms)`，`platforms_waiting` 列出平台，#919） | 在那個平台的機器上補好紀錄、或指定的 check 變綠之後，再跑 5c.1 的區塊；補之前再跑沒有用。reason 說閘門在這台機器過了而紀錄不在 issue 上時，缺的是這台的紀錄：補貼就好 |
+| 沒有這一欄 | 同上，但 run 走 direct-commit，而且缺的有別的平台（#919） | 再跑沒有用：commit 只在這個 clone，別台機器看不到。要開 PR（`/idd-all #N --pr`） |
 | `anytime` | GitHub 沒有回答某個 check 有沒有啟動、先前有沒有失敗（reason 寫 `not known:`） | 直接再跑 5c.1 的區塊 |
 | `anytime` | 本機閘門代替沒有啟動的 check 通過了，但合併前再讀時遠端 check 變了 | 等遠端的 check 有結果，再跑 5c.1 的區塊；那時照新的結果決定 |
 | `person` | 這個 commit 沒過檢查（本機 `fail`、`timeout`，或遠端 check 失敗） | 只在人明說要再跑一次時，5c.1 的指令加 `--retry yes` |
@@ -30,7 +31,7 @@
 
 人只要說「#N 的 close stage 再跑一次」。run 自己不重跑失敗的檢查：偶發失敗的測試重跑幾次總會過，那樣通過的不是證據。沒有次數上限，每一次都要人說；人說的那一次若只是等到時限而停（`anytime`），再跑不必重問，下一次失敗才用掉。`Next:` 寫成問題，例如「本機 CI 在這個 commit 上失敗了 1 次，要再跑一次嗎？」。
 
-rest run 接手的 open PR（#940）沒有人點名，所以更嚴：`next` 交出之前、close stage 開始時與合併前都看有沒有紀錄說這個 commit 沒過 CI，有就停，`--retry yes` 也不放行。紀錄是封閉列舉：run-state 的 `ci_failures`、結果檔的 `ci_failed_commit`（沒過 CI 的那個 commit；之後的呼叫停在別的原因時也留著）、閘門存下的 `idd-ci-gate-<sha>.json`，以及 issue 上最新一則受信任、寫著這個 commit 的 `## Local CI:` 留言。要再試就由人指名 `/idd-all #N`。
+rest run 接手的 open PR（#940）沒有人點名，所以更嚴：`next` 交出之前、close stage 開始時與合併前都看有沒有紀錄說這個 commit 沒過 CI，有就停，`--retry yes` 也不放行。紀錄是封閉列舉：run-state 的 `ci_failures`、結果檔的 `ci_failed_commit`（沒過 CI 的那個 commit；之後的呼叫停在別的原因時也留著）、閘門存下的 `idd-ci-gate-<sha>.json`，以及 issue 上受信任、寫著這個 commit 的 `## Local CI:` 留言中每個平台最新的一則（沒寫平台的紀錄蓋過它之前的每一則）。要再試就由人指名 `/idd-all #N`。
 
 結果帶 `ci_attempt`（這是同一個 commit 的第幾次）與 `ci_earlier_failures`（先前每一次的結果與時間）。Phase 6 的回報寫出第幾次；`ci_earlier_failures` 不是空的時，呼叫 `/idd-close` 的指示多一句，請它在 `### Verification` 列出每一次的結果。
 

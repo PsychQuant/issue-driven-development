@@ -701,14 +701,14 @@ A run tests on one machine. When a part of the tests can only run elsewhere, nam
 }
 ```
 
-The names are `linux`, `macos` and `windows`. WSL is `linux`. The file holds no command: what runs on a platform is the `ci.command` in the `local.json` of a machine with it, so the Linux machine can run a part and the Mac the whole. Without the field nothing changes.
+The names are `linux`, `macos` and `windows`. WSL is `linux`. The file holds no command: what runs on a platform is the `ci.command` in the `local.json` of a machine with it, so the Linux machine can run a part and the Mac the whole. Without the field nothing waits; the pull request then says in one line on which platform the commit was tested, or that no local CI ran and why.
 
-The run opens its pull request as always, and the text lists each platform. The close stage merges (or pushes) only when the commit has passed on all of them. Two things count, both for the commit the pull request is at now, so a new commit needs new ones:
+The run opens its pull request as always, and the text lists each platform. The close stage merges only when the commit has passed on all of them. That needs a pull request: on the direct-commit path no other machine sees the commit before the push, so with another platform than its own in the list the run says at the start that it cannot finish there (use `--pr`). Two things count, both for the commit the pull request is at now, so a new commit needs new ones:
 
 - **a record of the CI gate** on the issue that names the platform and says `pass`, posted by an account that can write to the repository. Phase 4.5 of `/idd-all` posts it. The newest one for the platform decides, and one that does not say `pass` holds the merge.
-- **the check named in `check`**, when every newest run of that name ended in `success`. Skipped, cancelled and never started are no pass. The close stage waits for one that is still running. Use this for a platform your GitHub Actions cover, and for one whose machine has `ci.mode: remote`, which writes no record.
+- **the check named in `check`**, when every newest run of that name ended in `success`. Skipped, cancelled and never started are no pass. The close stage waits for one that is still running, and for one that has not appeared while other checks of the commit run. One that failed holds the merge also when a record says `pass`. Use this for a platform your GitHub Actions cover, and for one whose machine has `ci.mode: remote`, which writes no record.
 
-What the text of a pull request says does not count. While something is missing the run stops with `waiting for macos`. To add it, run `/idd-all #N` on a Mac. To run only the CI gate there and post its record (`<P>` is the pull request, in a clone with `ci.command` set):
+What the text of a pull request says does not count. Nor does a pass the close stage sees in its own run of the gate: when the record of this machine could not be posted, it stops and says so, and the record has to be posted. While something is missing the run stops with `waiting for macos`. To add it, run `/idd-all #N` on a Mac. To run only the CI gate there and post its record (`<P>` is the pull request, in a clone with `ci.command` set):
 
 ```bash
 CWD='<DIR>'; PR='<P>'

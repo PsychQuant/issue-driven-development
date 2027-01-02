@@ -6,10 +6,11 @@
 
 ## What Changes
 
-- `.claude/.idd/repo.json` 多一個選填的欄位 `platforms`：合併前必須通過的平台，可以附上遠端 check 的名稱。沒有這個欄位的 repo 照舊。
+- `.claude/.idd/repo.json` 多一個選填的欄位 `platforms`：合併前必須通過的平台，可以附上遠端 check 的名稱。沒有這個欄位的 repo，合併照舊。
 - CI 閘門的紀錄與存檔寫明在哪個平台跑。
 - close stage 合併或推送前，對每個平台找綁在目前 commit 上的證據：issue 上的閘門紀錄，或指定的 check。缺一個就停，原因寫 `waiting for <平台>`。
-- PR 正文列出每個平台：通過、沒過、還沒有，以及要在那裡跑什麼。
+- PR 正文列出每個平台：通過、沒過、還沒有，以及要在那裡跑什麼。沒有這個欄位的 repo，正文有一行寫 commit 在哪個平台測過；雲端沒有設定 `ci.command` 時，兩種 repo 的正文都寫明沒有跑本機 CI。
+- direct-commit 推上去之前別台機器看不到 commit，所以清單有別的平台時，`init` 一開始就說這條 path 做不完、要開 PR。
 - rest run 不接手還在等別的平台的 open PR。
 
 ## Non-Goals
@@ -19,8 +20,6 @@
 - 閘門沒過時也開 PR，以及在所有平台通過之前維持 draft。現在閘門回 1 仍然不開 PR，缺平台的 PR 也不是 draft。
 - 閘門失敗時在 merge-base 多跑一次，把「base 也失敗」寫進回執。回執是 #903 的格式。
 - GitHub 寫入不可用時的 `delivery pending`。
-
-沒有宣告平台的 repo，PR 正文不加任何一行，「這個雲端 session 沒有跑本機 CI」仍然只在 run 的報告裡。
 
 ## Impact
 

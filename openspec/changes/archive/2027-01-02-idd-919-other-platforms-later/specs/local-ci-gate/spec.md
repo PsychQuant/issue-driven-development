@@ -2,16 +2,18 @@
 
 ### Requirement: A repository can ask for a pass on several platforms
 
-A repository SHALL be able to name the platforms a commit has to pass on before a run merges it (#919), in the field `platforms` of `.claude/.idd/repo.json`, read as requirement "A repository can leave every merge to a person" of `idd-pr-hitl-modes` says: from the default branch of `origin`, so a pull request cannot change the list for itself. The names are `linux`, `macos` and `windows` (closed list), each at most once. An entry SHALL be a name, or an object with `name` and `check`, the name of a GitHub check that runs on that platform. Any other value makes the file unreadable. The field SHALL hold no command. In a repository without the field nothing waits and nothing more is printed or written into a pull request.
+A repository SHALL be able to name the platforms a commit has to pass on before a run merges it (#919), in the field `platforms` of `.claude/.idd/repo.json`, read as requirement "A repository can leave every merge to a person" of `idd-pr-hitl-modes` says: from the default branch of `origin`, so a pull request cannot change the list for itself. The names are `linux`, `macos` and `windows` (closed list), each at most once. An entry SHALL be a name, or an object with `name` and `check`, the name of a GitHub check that runs on that platform. Any other value makes the file unreadable. The field SHALL hold no command. In a repository without the field nothing waits and `init` prints nothing more.
 
 A commit has passed on a platform in exactly two cases, both about that commit alone:
 
 1. The newest record of the CI gate on the issue that names the commit and the platform, by an account that can write to the repository, says `pass`.
-2. There is no such record, the entry names a check, and every newest run of that name on the commit ended in `success`. A check that was skipped, was cancelled or never started is no pass.
+2. There is no such record (of any result), the entry names a check, and every newest run of that name on the commit ended in `success`. A check that was skipped, was cancelled or never started is no pass.
 
-A newest record that says anything but `pass` SHALL hold the merge whatever the check says. A record that names no platform, and the text of a pull request, SHALL count for nothing here.
+A newest record that says anything but `pass` SHALL hold the merge whatever the check says. A named check SHALL be read also when there is a record, and a newest run of it that ended in `failure` or `timed_out` SHALL hold the merge whatever the record says; a job GitHub never started (#888) did not fail. A record that names no platform, and the text of a pull request, SHALL count for nothing here.
 
-`close-stage.py run` SHALL stop after CI, and before any merge or push, when the commit has not passed on every platform named, with a reason that names the missing ones, `platforms_waiting` in the result and `rerun` `anytime`. On the PR path it SHALL first wait, no longer than for remote checks, while nothing is missing but a named check that is still running or has not appeared yet. Right before the merge or the push it SHALL stop when the list is another one than it checked. Evidence that cannot be read SHALL stop it. `close-stage.py init` and `repo-settings.py show` SHALL print one more line that names the platforms. The pull request `idd-all` opens SHALL have a section with one line for each platform: passed, did not pass, or no pass yet and what to run there; `scripts/platform-evidence.py` writes it, also in a cloud session.
+`close-stage.py run` SHALL stop after CI, and before any merge or push, when the commit has not passed on every platform named, with a reason that names the missing ones, `platforms_waiting` in the result and `rerun` `anytime`. On the direct-commit path no other machine can see the commit before the push: when another platform than the one of this machine is missing there, the reason SHALL say that the path cannot finish and that a pull request is needed, and the result SHALL have no `rerun`; `init` on that path SHALL say the same before the work when the list names another platform. A pass of the CI gate in the close stage itself is no evidence: when the record of this machine is missing although its gate passed, the reason SHALL say so and that the record has to be posted. On the PR path the stage SHALL first wait, no longer than for remote checks, while nothing is missing but a named check that is still running or has not appeared yet; one that has not appeared is waited for while other checks of the commit still run, and for the grace time after that. A read that fails ends the wait, and the check after it decides. Right before the merge or the push it SHALL stop when the list is another one than it checked. Evidence that cannot be read SHALL stop it, with `rerun` `anytime`. `close-stage.py init` and `repo-settings.py show` SHALL print one more line that names the platforms. The pull request `idd-all` opens SHALL have a section with one line for each platform: passed, did not pass, or no pass yet and what to run there; `scripts/platform-evidence.py` writes it, also in a cloud session.
+
+The pull request SHALL also say where the local CI gate ran on the commit: in a repository without the field in one line, and with the field in one more line when no local CI ran in this clone. The platform comes from the records on the issue, or from the result the gate stored in the clone when there is none. When `ci.command` is not set (the usual case in a cloud session) or `ci.mode` is `remote`, the line SHALL say that no local CI ran and why.
 
 Of records that name their platform, the newest of each platform SHALL count where a failed commit is not run again (`lib/openpr.py`): a pass on one platform does not clear a failure on another.
 
@@ -48,11 +50,31 @@ The evidence says that the command of that machine passed, not what the command 
 | a record that says `pass` and names no platform | stops: waiting for macos |
 | a record that says `pass` by an account that cannot write | stops |
 | a record that says `pass`, and after it one that says `fail` | stops: macos did not pass |
+| a record that says `pass`, and the named check ended in `failure` | stops: macos did not pass |
+| a record that says `pass`, and the named check never started | merges |
 | the named check ended in `success` | merges |
 | the named check is running and ends in `success` while the stage waits | merges |
+| the named check is not there while another check runs, and ends in `success` after that one | merges |
+| the checks of the commit cannot be read | stops; the stage can run again |
 | the named check never started, was skipped, or is not there | stops: waiting for macos |
 | none, and the branch of the pull request takes `macos` off the list | stops: waiting for macos |
-| none, on the direct-commit path | pushes nothing |
+| none, on the direct-commit path | pushes nothing: a pull request is needed |
+
+#### Scenario: the pull request says where the commit was tested
+
+- **GIVEN** a repository without the field `platforms`
+- **WHEN** `platform-evidence.py` writes its part of the pull request
+- **THEN** it is the one line of the row
+
+##### Example: the line about the local CI gate
+
+| What is there | The line |
+| --- | --- |
+| a record for `macos` that says `pass` | passed on macos, with a link to the record |
+| no record, and the gate stored a pass for `linux` in the clone | passed on linux, and no record of it on the issue was found |
+| neither, in a cloud session without `ci.command` | not run in this cloud session, where `ci.command` is not set |
+| neither, and `ci.mode` is `remote` | not run here, because `ci.mode` is `remote` |
+| neither, and a command is set | no result was found |
 
 ## MODIFIED Requirements
 
