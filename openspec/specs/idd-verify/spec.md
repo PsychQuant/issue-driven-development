@@ -935,7 +935,9 @@ tests:
 
 For a review of a git range, `scripts/verify-round.py check` SHALL write a table of every round so far: for each row that held the round (the Blocking rows, or, without any, the In-scope fix rows above LOW) its file and line, the kind of defect, and where the line came from. The coordinator gives the place and the kind of each such row of the round; a missing one, or a place whose file is not at the reviewed commit (a deleted file included; a missing file is the place `none`), refuses the report, also when GitHub does not render the report, in which case the rows are read from the markdown. The kind SHALL name the rule that is broken, not the subject it belongs to, and SHALL repeat the name of an earlier round only when the same rule is broken again. Where the line came from SHALL be read from git, never judged: before the change, an earlier part of the change, or the last fix.
 
-Below the table the report SHALL state one of four things: `first round`; `no loop seen`; `going round`, with the reason; `not checked`, with the reason, when the earlier rounds could not be read or one of the last ones did not record its places. The rounds go round in exactly two cases, and in no other: everything that held each of the last two rounds came from the fix before it; or the same kind of defect held each of the last three rounds, at three places of which each follows the one of the round before. A place follows an earlier one in exactly three cases, and in no other: it is in the same file; it is on a line that the fix between the two rounds wrote; or the file of the earlier place was at the commit its round reviewed and is not at the commit of the next round (renamed, or written again under another name). When the files differ, the reason SHALL name them in the order of the rounds.
+The report SHALL name a file as git does, however the coordinator wrote the path (`./a.py`, an absolute path), and SHALL write the path in a code span, so that GitHub shows it unchanged; a path that cannot stand in a table so (it holds a backtick, a `|` or a line break) refuses the report. A path read back from an earlier report SHALL be replaced by the name git has for that file at the commit the round reviewed. The kind, which is compared as well, is written in a code span too. Reading a report levels full-width and half-width forms, runs of spaces and characters without a width, so two files of one commit whose names differ in nothing else can be taken for each other. A report posted without code spans (before #981) is read as well; a path that GitHub drew in another way there names no file, and it is not counted as gone.
+
+Below the table the report SHALL state one of four things: `first round`; `no loop seen`; `going round`, with the reason; `not checked`, with the reason, when the earlier rounds could not be read or one of the last ones did not record its places. The rounds go round in exactly two cases, and in no other: everything that held each of the last two rounds came from the fix before it; or the same kind of defect held each of the last three rounds, at three places of which each follows the one of the round before. A place follows an earlier one in exactly three cases, and in no other: it is in the same file; it is on a line that the fix between the two rounds wrote; or the file of the earlier place was at the commit its round reviewed and is not at the commit of the next round (renamed, written again under another name, or deleted). When the files differ, the reason SHALL name them in the order of the rounds; when there is more than one way to follow the defect, it SHALL name one with the fewest files, so that a defect that stayed in its file is not said to have moved.
 
 Whether a place follows another SHALL be read from their paths and from git, and whether two kinds are the same from their names alone. So the report cannot tell one rule that was broken three times from three unrelated defects that share a wide name and follow each other: the fix looks at that first (capability `idd-pr-hitl-modes`, "Rounds that go round get one fix that writes the spec first"). The line says how the next fix is made; it does not change a severity, an Action, or whether a round may be merged.
 
@@ -980,13 +982,19 @@ Whether a place follows another SHALL be read from their paths and from git, and
 
 ##### Example: what became of the file of the earlier rounds
 
-| The fix after round 2 | The kind in round 3 | `Convergence:` |
+| The fix after round 2 | The kind in round 3 | `Convergence:`, as GitHub shows it |
 | --- | --- | --- |
 | deleted `guard.py` and wrote `Guard.swift` | the same, in `Guard.swift` | `going round (… in ./guard.py, then ./Guard.swift in each of the last three rounds)`, and the gate hands the reason on |
 | renamed `guard.py` to `days.py`, the line unchanged | the same, on that line | `going round (… in ./guard.py, then ./days.py in each of the last three rounds)` |
 | deleted `guard.py` and wrote `Guard.swift` | another, in `Guard.swift` | `no loop seen` |
 | left `guard.py` as it is | the same, on an old line of another file | `no loop seen` |
-| left `pkg/__init__.py` as it is; GitHub draws that path in another way, so the posted reports name a file that never was | the same, on an old line of another file | `no loop seen` |
+| left `pkg/__init__.py` as it is; the reports of rounds 1 and 2 were posted without code spans, so they name a file that never was | the same, on an old line of another file | `no loop seen` |
+
+##### Example: a path is read back as git names it
+
+| The files of rounds 1 and 2 | The fix after round 2 | Round 3 |
+| --- | --- | --- |
+| 40 files, with names made at random from letters, digits and characters that Markdown, GitHub or the reading of a report treats in a way of its own, `pkg/__init__.py`, `src/__tests__/day.js` and `docs/規則（一）.md` among them; each place written as git names it, with `./` before it, or as an absolute path | renames every second file and leaves the others | the table lists every file of rounds 1 and 2 as git names it; for eight of them, the same kind in that file alone is `going round`, with the names git has |
 
 
 <!-- @trace
