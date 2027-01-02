@@ -1117,6 +1117,18 @@ for before in '路徑' '`' '(' '"' 'log=' 'host:' '-I' '-L' '{"line":"failed\n' 
   idn check --body "see ${before}$WH\alice\x.log" "${ATTE[@]}"
   assert_exit "enforce: a Windows home path directly after $before is refused" 10 "$RC"
 done
+# two paths that touch: the drive letter of the second one ends the first account name too, and both are named
+while IFS='|' read -r first text; do
+  idn check --body "see $text" "${ATTE[@]}"
+  assert_exit "enforce: two paths that touch, $text: refused" 10 "$RC"
+  assert_grep "… and the second one is named" 'home path: C:\Users\bob' "$(cat "$WORK/err")"
+  idn check --body "see $text" --email-attested "$first" "${ATTE[@]}"
+  assert_exit "… and refused with $first confirmed" 10 "$RC"
+done <<'ROWS'
+C:\Users\nC|{"dirs":"C:\\Users\nC:\\Users\\bob\\x"}
+C:\Users\C|C:\Users\C:\Users\bob\x
+C:\Users\alice.C|C:\Users\alice.C:\Users\bob\x
+ROWS
 # an account name may start with a digit or an underscore
 for who in 7alice _alice; do
   idn check --body "see $LH/$who/x.log" "${ATTE[@]}"; assert_exit "enforce: the Linux account $who is found" 10 "$RC"
@@ -1174,6 +1186,7 @@ https://example.com/?next=$LH/news
 https://example.com/路徑$LH/news
 $WH\\All Users\\x
 $WH\\CONTAI~1\\x
+{"cwd":"C:\\\\Users\\nDone"}
 ROWS
 # a confirmed path
 idn comment 5 --repo o/r --body "see $LH/alice/x.log" --email-attested "$LH/alice" "${ATTE[@]}"

@@ -24,8 +24,31 @@ def some(rng, chars, least, most):
     return "".join(rng.choice(chars) for _ in range(rng.randint(least, most)))
 
 
+def windows(rng):
+    """(a Windows path up to the account name, the same as the check names it)"""
+    drive, users = rng.choice(string.ascii_letters), rng.choice(["Users", "users", "USERS", "uSeRs"])
+    one, two = some(rng, "\\/", 1, 3), some(rng, "\\/", 1, 3)
+    if one.endswith("/") and two == "/":
+        users = "users"    # with these capitals and one slash behind it is the macOS form: another check refuses it first
+    return f"{drive}:{one}{users}{two}", f"{drive}:\\{users}\\"
+
+
+def touching(rng, names):
+    """Two Windows paths with nothing between them: the drive letter of the second one ends the first account too."""
+    (one, first), (two, second) = windows(rng), windows(rng)
+    person, name = some(rng, WORD, 4, 9), some(rng, WORD, 4, 9)
+    ahead = rng.choice(["", r"\n", r"\r", r"\t", person + rng.choice("._-")])
+    account = ahead.lstrip("\\") + two[0]
+    if {account.lower(), name.lower()} & (names | set(SHARED)) or account.lower() == name.lower():
+        return touching(rng, names)
+    names |= {account.lower(), name.lower()}
+    return one + ahead + two + name, [first + account, second + name]
+
+
 def piece(rng, names):
-    """(text, the value the check must name, or None)"""
+    """(text, the values the check must name)"""
+    if rng.randrange(8) == 0:
+        return touching(rng, names)
     form = rng.choice(["linux", "windows"])
     counts, before = True, ""
     how = rng.randrange(4)
@@ -52,12 +75,8 @@ def piece(rng, names):
     if form == "linux":
         root = value = "/home" + "/"
     else:
-        drive, users = rng.choice(string.ascii_letters), rng.choice(["Users", "users", "USERS", "uSeRs"])
-        one, two = some(rng, "\\/", 1, 3), some(rng, "\\/", 1, 3)
-        if one.endswith("/") and two == "/":
-            users = "users"    # with these capitals and one slash behind it is the macOS form: another check refuses it first
-        root, value = f"{drive}:{one}{users}{two}", f"{drive}:\\{users}\\"
-    return lead + before + root + name + after + tail, value + name if counts else None
+        root, value = windows(rng)
+    return lead + before + root + name + after + tail, [value + name] if counts else []
 
 
 def main(script):
@@ -69,12 +88,12 @@ def main(script):
                               capture_output=True, text=True, encoding="utf-8", stdin=subprocess.DEVNULL)
         line = next((ln for ln in done.stderr.splitlines() if "REFUSED" in ln), "")
         named = [v.replace("home path: ", "", 1) for v in line.partition(" or a home path: ")[2].split("; ") if v]
-        wrong = [(p, v) for p, v in pieces if v and v not in named]
-        more = sorted(set(named) - {v for _, v in pieces})
+        wrong = [(p, v) for p, values in pieces for v in values if v not in named]
+        more = sorted(set(named) - {v for _, values in pieces for v in values})
         if done.returncode != 10 or wrong or more or len(named) != len(set(named)):
             bad += 1
             print(f"seed {seed}: exit {done.returncode}; not named: {wrong}; named, and not built to count: {more}; {line[:80]}")
-    print(f"{TEXTS * PIECES} paths in {TEXTS} texts (seeds 1 to {TEXTS}), {bad} texts wrong")
+    print(f"{TEXTS * PIECES} lines in {TEXTS} texts (seeds 1 to {TEXTS}), {bad} texts wrong")
     return 1 if bad else 0
 
 
