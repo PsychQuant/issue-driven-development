@@ -44,6 +44,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is posted. History that cannot be read is reported as not checked, not as "no commit". The distribution sync is left
   for a local session, with its commands in the closing summary. Step 4 now fails when the issue did not close after the
   summary was posted. `/idd-all` in the cloud still ends at verified. Changes `idd-779-idd-close-cloud` and `idd-779-fix1`.
+- **Spectra is kept up to date (#747).** Before a run writes a spec, and at most once a day, IDD looks whether the copy of
+  Spectra it uses has a newer version. An `spxa` in npm's global folder is updated within the same major version, in an
+  unattended run too; when the new version does not run, the one before is installed again. The desktop app is updated when
+  Homebrew installed it and it is not open; otherwise the run says that a newer version is out. A failure never stops a
+  run, and `IDD_SKIP_SPECTRA_UPDATE=1` turns all of it off. When the desktop app is installed but the npm command is the
+  one in use, the run says so and how to change it. Change `idd-747-spectra-current`.
 - **A place for the programs of the plugin that move to Swift, and nothing that uses it yet (#896).** `swift/` is one
   package that makes one executable, `idd`; it has only `idd version`. `scripts/idd` starts the version that
   `swift/release.txt` names: from the cache, by a download whose SHA-256 is the recorded one, or by a build on the

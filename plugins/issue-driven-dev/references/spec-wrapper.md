@@ -49,7 +49,7 @@ fi
 | `third-party` | 照沒有這份契約時的方式實作，不建立 `openspec/`；Implementation Complete 寫 `**Spec**: third-party clone` |
 | `declined` | 這個 repo 的擁有者在 IDD 設定寫了 `"spec": "none"`（#626，見 [`config-protocol.md`](config-protocol.md)）：與 `third-party` 相同，不建立規格目錄；Implementation Complete 寫 `**Spec**: declined by the repository owner`。只有 preflight 回這個 status 時才能這樣宣告 |
 | `linked-worktree` | 停下，不建立任何 artifact、不 commit。Spectra 在 linked worktree 裡會寫進主工作樹。改在主工作樹或獨立 clone 裡跑（`/idd-all` 在 Step 0.5 就停下，並印出建 clone 的指令，#880；主工作樹被別的 session 佔用時，`idd-implement` Step 0.4 會用 `scripts/idd-clone.py` 建一個，#488）。在 clone 裡，Spectra 的指令先 `cd` 到 clone 再下 |
-| `install-spectra` | 先做第 2 步的判斷（#544）：不必寫規格就宣告 `no behaviour change` 往下，不裝任何東西。要寫規格才處理：印了 `→ spectra install: ask` 時照下面的「安裝 Spectra 的指令」做；其他情況停下，把 `message` 原樣轉給使用者（`update Spectra:` 開頭的，是找到的指令印不出它的 skill 內文，要更新，#648） |
+| `install-spectra` | 先做第 2 步的判斷（#544）：不必寫規格就宣告 `no behaviour change` 往下，不裝任何東西。要寫規格才處理：印了 `→ spectra install: ask` 時照下面的「安裝 Spectra 的指令」做；其他情況停下，把 `message` 原樣轉給使用者（`update Spectra:` 開頭的，是找到的指令印不出它的 skill 內文，要更新，#648；先照「保持 Spectra 最新」更新，再跑一次 preflight，仍然這樣才停下，#747） |
 | `init-openspec` | 先做第 2 步的判斷（#544）：不必寫規格就宣告 `no behaviour change` 往下，不建規格目錄。要寫規格就由這次 run 自己建，照下面的「建立規格目錄」，不停下來請人做（#503） |
 | `error`、exit 64、沒有輸出、不是一行 JSON、上面沒列的 status、或印了 `✗ spec preflight:`、`✗ spectra install:` | 停下，回報 |
 
@@ -68,6 +68,22 @@ Spectra 的指令是 `spectra`（桌面版）或 `spxa`（npm 套件 `@kaochenlo
 
   印出 `✗ spectra install:` 就停下，把那一行與 npm 最後幾行輸出轉給人（Linux 的 musl 系統沒有對應的版本，會停在這裡）。npm 成功就重跑一次本步的 preflight 區塊，照上表處理；仍是 `install-spectra` 就停下，告訴人 npm 裝好了但 `spxa` 不在 PATH 上：把 `npm prefix -g` 印出的目錄底下的 `bin` 加進 PATH 再跑。不問第二次。
 - 沒有寫入權的 clone（`third-party`）不裝任何東西。安裝不建連結、不寫狀態檔，也不跑裝好的指令。
+
+### 保持 Spectra 最新（#747）
+
+第 2 步決定要寫規格之後跑一次，在 propose 之前，也在下面的「建立規格目錄」之前（Bash 工具的 timeout 600000）：
+
+```bash
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/spectra-current.sh"
+```
+
+把它印的行轉給人，然後照原來的流程往下：不管那一行說什麼都不停下，也不問人。無人值守的 run 也跑，因為安裝當時已經有人同意；第一次安裝仍照上一段，無人值守時不裝。
+
+- 一天最多檢查一次，記在 `~/.cache/idd/spectra-check/`（有設 `XDG_CACHE_HOME` 時在它底下）以日期為名的空資料夾。只更新正在用的那一份：npm 全域安裝的 `spxa`，或 Homebrew 裝的桌面版，而且版本的第一個數字相同；其他情況只說一聲。npm 的新版印不出 skill 內文時裝回原來的版本。人可以設 `IDD_SKIP_SPECTRA_UPDATE=1` 整個關掉。
+- 不必寫規格、preflight 回 `third-party` 或 `declined`、或照上表要停下的 status，都不跑。
+- 例外是 `install-spectra` 而 `message` 以 `update Spectra:` 開頭：要寫規格就先跑這一段，再重跑一次本步的 preflight 區塊，照它的答案做；仍然是這個答案就停下。只做一次。`/idd-all` 在 Phase 0 問到這個答案時（`scripts/spec-preflight-early.sh`）照舊停在那裡，不更新。
+- 沒有印出 `→ spectra update:` 就結束（例如時限到了）：更新可能停在一半，重跑一次本步的 preflight 區塊，照它的答案做。
+- `→ spectra desktop app:` 那一行是說桌面版裝了、用的卻是 npm 的指令，並寫出改用桌面版的做法。由人決定，不替人改連結。
 
 ### 建立規格目錄（#503）
 

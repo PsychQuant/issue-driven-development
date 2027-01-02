@@ -109,7 +109,9 @@ changes, so one more GET; `edit` refuses a pull request. A login GitHub does not
   install the command, or the issue may be a meeting (#646). The desktop app that installs the command exists for macOS
   and Windows, so a Linux container does not have it unless your setup script provides it. Spectra's npm package
   (`@kaochenlong/spxa`) runs on Linux and names the command `spxa`, which IDD calls when `spectra` is absent (#742): an attended run offers to install it once, and the
-  setup script below can install it ahead (Node.js 22.14 or newer). A clone you cannot write to needs no Spectra.
+  setup script below can install it ahead (Node.js 22.14 or newer). A clone you cannot write to needs no Spectra. A new
+  container has no note of a check, so the first issue that writes a spec looks for a newer version (#747); that asks
+  `registry.npmjs.org`, and without an answer the run goes on with the version it has.
 - **What it checks before it posts or pushes (#778).** The rules are in `skills/idd-all/SKILL.md`, section
   〈雲端 session：先看清單〉; the decisions are made where text and commits leave the container. `gh-egress.sh` scans the
   exact text it sends (exit 16) and reads the session's hold (`$HOME/.claude/.idd/cloud-hold`, exit 17: `security`

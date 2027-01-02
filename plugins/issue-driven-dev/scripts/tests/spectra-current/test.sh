@@ -1,0 +1,301 @@
+#!/usr/bin/env bash
+# spectra-current suite (#747) — scripts/spectra-current.sh brings the copy of Spectra in use up to date, at most one
+# check a day, and never stops a run; references/spec-wrapper.md calls it when an issue is going to leave a spec.
+#
+# No network, and no real npm, brew, gh, pgrep or Spectra: every run gets a PATH of stand-ins written here and a few
+# system tools, and a home folder of its own.
+#
+# Usage: bash test.sh   (exit 0 = all pass, 1 = any fail)
+set -u
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PLUGIN="$(cd "$HERE/../../.." && pwd)"
+. "$HERE/../../lib/assert-helpers.sh"
+. "$HERE/../../lib/git-fixture-helpers.sh"
+. "$HERE/../../lib/version-under-test.sh"  # IDD_TEST_BIN: the Swift version of spec-change.py (#744)
+git_fixture_setup
+W=$(git_fixture_mktemp) || exit 1; export W
+RUN_ROOT="$(plugin_under_test "$PLUGIN" "$W")" || exit 1
+CUR="$PLUGIN/scripts/spectra-current.sh"
+REF="$PLUGIN/references/spec-wrapper.md"
+PKG='@kaochenlong/spxa'
+
+# ── stand-ins ───────────────────────────────────────────────────────────────
+mkdir -p "$W/sys" "$W/fake"
+for t in bash python3 jq git date mkdir rmdir uname tr cat grep; do ln -s "$(type -P "$t")" "$W/sys/$t"; done
+# put FOLDER VERSION: the npm package as npm leaves it. Its launcher prints the text of a skill, unless BROKEN names the
+# version (the package for the processor is missing), or the version and the skill.
+cat > "$W/put" <<'SH'
+#!/bin/sh
+/bin/mkdir -p "$1/bin"
+printf '{"name": "x", "version": "%s"}\n' "$2" > "$1/package.json"
+printf '#!/bin/sh\nv=%s\n' "$2" > "$1/bin/spxa"
+/bin/cat >> "$1/bin/spxa" <<'LAUNCHER'
+[ "$1 $2" = "instructions --skill" ] || exit 1
+case " ${BROKEN:-} " in *" $v "*|*" $v:$3 "*) exit 1 ;; *" $v:blank "*) echo; exit 0 ;; esac
+echo "the text of $3"
+LAUNCHER
+/bin/chmod 755 "$1/bin/spxa"
+SH
+# npm: LATEST is the version it names (empty: offline), REFUSE the versions it cannot install, LOST the one whose install
+# takes the package away, NPM_SAYS another global folder
+cat > "$W/fake/npm" <<'SH'
+#!/bin/sh
+echo "npm $*" >> "$LOG"
+echo "npm error about $HOME" >&2
+case "$1 $2" in
+  "prefix -g") echo "${NPM_SAYS:-$T/prefix}" ;;
+  "view -g") [ -n "${LATEST:-}" ] || exit 1; printf '"%s"\n' "$LATEST" ;;
+  "install -g")
+    echo "added 2 packages to $HOME"; v="${3##*@}"
+    [ "${LOST:-}" != "$v" ] || { /bin/rm -r "$T/prefix/lib/node_modules/@kaochenlong/spxa"; exit 1; }
+    case " ${REFUSE:-} " in *" $v "*) exit 1 ;; esac
+    "$W/put" "$T/prefix/lib/node_modules/@kaochenlong/spxa" "$v" ;;
+  *) exit 9 ;;
+esac
+SH
+# gh: RELEASE is the tag of the newest release of the desktop app (empty: GitHub does not answer)
+cat > "$W/fake/gh" <<'SH'
+#!/bin/sh
+echo "gh $*" >> "$LOG"
+[ "$*" = "api repos/kaochenlong/spectra-app/releases/latest --jq .tag_name" ] && [ -n "${RELEASE:-}" ] || exit 1
+echo "$RELEASE"
+SH
+# pgrep: PROCS are the command lines of the running processes; PGREP_RC a failure of pgrep itself
+cat > "$W/fake/pgrep" <<'SH'
+#!/bin/sh
+echo "pgrep $*" >> "$LOG"
+[ -z "${PGREP_RC:-}" ] || exit "$PGREP_RC"
+[ "$1" = -f ] || exit 1   # no process has the name Spectra: the app's own is `app`
+printf '%s\n' "${PROCS:-}" | grep -E -- "$2"
+SH
+# brew: CASK is the version it offers (empty: nothing newer), BREW_FAILS an upgrade that changes nothing. As Homebrew
+# does, `outdated` with a name exits 1 when that cask is outdated.
+mkdir -p "$W/brew"
+cat > "$W/brew/brew" <<'SH'
+#!/bin/sh
+echo "brew $*${HOMEBREW_NO_AUTO_UPDATE:+ (no auto-update)}${HOMEBREW_NO_INSTALL_CLEANUP:+ (no cleanup)}" >> "$LOG"
+echo "brew text about $HOME" >&2
+case "$*" in
+  --caskroom) echo "$T/Caskroom" ;;
+  "outdated --cask --greedy --json=v2 spectra-app")
+    [ -n "${CASK:-}" ] || { echo '{"formulae": [], "casks": []}'; exit 0; }
+    printf '{"formulae": [], "casks": [{"name": "spectra-app", "installed_versions": ["1.0.0"], "current_version": "%s"}]}\n' "$CASK"; exit 1 ;;
+  "upgrade --cask spectra-app") [ -z "${BREW_FAILS:-}" ] || exit 1; "$W/bundle" "$APP" "$CASK" ;;
+  *) exit 9 ;;
+esac
+SH
+# bundle FOLDER VERSION: the desktop app, as far as the script looks at it
+cat > "$W/bundle" <<'SH'
+#!/bin/sh
+/bin/mkdir -p "$1/Contents/MacOS"
+printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>CFBundleExecutable</key><string>app</string><key>CFBundleShortVersionString</key><string>%s</string></dict></plist>\n' "$2" > "$1/Contents/Info.plist"
+"$W/put" "$1/Contents/made" "$2"; /bin/mv "$1/Contents/made/bin/spxa" "$1/Contents/MacOS/spectra"
+SH
+chmod +x "$W/put" "$W/bundle" "$W/fake/npm" "$W/fake/gh" "$W/fake/pgrep" "$W/brew/brew"
+
+N=0
+fresh() { # a new machine: T with an empty home, a repository, and nothing installed
+  N=$((N + 1)); T="$W/m$N"; LOG="$T/log"; DAYS="$T/me/.cache/idd/spectra-check"; ON="$W/fake:$W/sys"
+  mkdir -p "$T/me" "$T/repo" "$T/apps" "$T/prefix/bin"; : > "$LOG"
+}
+npm_has() { # VERSION: npm installed the package
+  fresh; "$W/put" "$T/prefix/lib/node_modules/$PKG" "$1"; ln -s "../lib/node_modules/$PKG/bin/spxa" "$T/prefix/bin/spxa"; ON="$T/prefix/bin:$ON"
+}
+app_has() { # VERSION [brew]: the desktop app is in use, its command linked onto PATH; brew: Homebrew installed it
+  fresh; APP="$T/apps/Spectra.app"; "$W/bundle" "$APP" "$1"; mkdir -p "$T/bin"; ln -s "$APP/Contents/MacOS/spectra" "$T/bin/spectra"
+  ON="$T/bin:$W/brew:$ON"
+  [ "${2:-}" != brew ] || { mkdir -p "$T/Caskroom/spectra-app/1.0.0"; ln -s "$APP" "$T/Caskroom/spectra-app/1.0.0/Spectra.app"; }
+}
+PLAT=linux-x64
+go() { # [VAR=value …] → OUT, RC, LINE (what follows `→ spectra update: `); the calls of the stand-ins are in $LOG
+  : > "$LOG"
+  OUT=$(cd "$T/repo" && env -i HOME="$T/me" PATH="$ON" W="$W" T="$T" LOG="$LOG" APP="${APP:-}" ${1+"$@"} \
+        bash "$CUR" --platform "$PLAT" --appdir "$T/apps" 2>"$T/err" </dev/null); RC=$?
+  LINE=$(printf '%s\n' "$OUT" | sed -n 's/^→ spectra update: //p')
+}
+row() { # label line [lines]: exit 0, the line, nothing else on stdout, nothing on stderr
+  assert_eq "$1" "$2" "$LINE"
+  assert_eq "… exit 0, ${3:-1} line(s), nothing on stderr" "0 ${3:-1} []" "$RC $(printf '%s\n' "$OUT" | grep -c .) [$(cat "$T/err")]"
+}
+have() { jq -r .version "$T/prefix/lib/node_modules/$PKG/package.json"; }
+calls() { { grep "^$1" "$LOG" || [ "$?" = 1 ]; } | paste -s -d '|' -; }
+STAY=', and set IDD_SKIP_SPECTRA_UPDATE=1 to stay there'
+
+# ── npm ─────────────────────────────────────────────────────────────────────
+echo "spectra-current: the copy that npm installed"
+# spectra-scenario: spec-on-every-issue / npm installed an older version / what happens to a copy that npm installed
+npm_has 0.2.1; go LATEST=0.3.0
+row "a newer version is installed" "updated from 0.2.1 to 0.3.0. To go back: npm install -g $PKG@0.2.1$STAY"
+assert_eq "… it is there" 0.3.0 "$(have)"
+assert_eq "… npm was asked for the newest version and told to install that version, not the tag" \
+  "npm view -g $PKG dist-tags.latest --json --fetch-timeout=20000 --fetch-retries=0|npm install -g $PKG@0.3.0" "$(calls 'npm [vi]')"
+refute_grep "… nothing that npm printed is passed on" "$T" "$OUT"
+go LATEST=0.4.0
+row "the same day again" "checked today already"; assert_eq "… npm is not asked for a version" "" "$(calls 'npm [vi]')"; assert_eq "… and nothing changes" 0.3.0 "$(have)"
+mv "$DAYS"/* "$DAYS/2001-01-01"; go LATEST=0.4.0
+row "another day" "updated from 0.3.0 to 0.4.0. To go back: npm install -g $PKG@0.3.0$STAY"
+assert_eq "… the folder of the other day is gone" "$(date -u +%Y-%m-%d)" "$(ls "$DAYS")"
+
+npm_has 0.3.0; go LATEST=0.3.0; row "the newest version already" "0.3.0 is up to date"; assert_eq "… nothing is installed" "" "$(calls 'npm i')"
+npm_has 0.3.1; go LATEST=0.3.0; row "npm names an older one" "0.3.1 is up to date"; assert_eq "… nothing is installed" "" "$(calls 'npm i')"
+npm_has 0.9.9; go LATEST=0.10.0; row "0.10.0 is newer than 0.9.9" "updated from 0.9.9 to 0.10.0. To go back: npm install -g $PKG@0.9.9$STAY"
+npm_has 0.2.1; go LATEST=1.0.0
+row "another first number" "1.0.0 is out, 0.2.1 stays: it is another major version. To take it: npm install -g $PKG@1.0.0"
+assert_eq "… nothing is installed" "" "$(calls 'npm i')"
+for v in 0.3.0-beta.1 latest 00.3.0 '0.3.0 x' 'x\n0.3.0'; do
+  npm_has 0.2.1; go LATEST="$v"; row "npm names $v" "failed: npm did not name a released version; 0.2.1 stays"; assert_eq "… nothing is installed" "" "$(calls 'npm i')"
+done
+npm_has 0.2.1; go; row "offline" "failed: npm did not name a released version; 0.2.1 stays"
+go LATEST=0.3.0; row "… and not tried again that day" "checked today already"
+npm_has 0.3.0-beta.1; go LATEST=0.3.0; row "a prerelease is installed" "skipped: the installed version cannot be read, or is not a released one"
+assert_true "… nothing was written" "[ ! -e '$T/me/.cache' ]"
+
+npm_has 0.2.1; go LATEST=0.3.0 REFUSE=0.3.0
+row "npm cannot install it" "failed: 0.3.0 could not be installed; 0.2.1 stays. To see why: npm install -g $PKG@0.3.0"
+assert_eq "… the old one is not installed a second time" "npm install -g $PKG@0.3.0" "$(calls 'npm i')"
+npm_has 0.2.1; go LATEST=0.3.0 LOST=0.3.0
+row "npm stops halfway and the package is gone" "failed: 0.3.0 could not be installed; 0.2.1 is back"; assert_eq "… it is there" 0.2.1 "$(have)"
+for b in 0.3.0 0.3.0:propose 0.3.0:verify 0.3.0:blank; do
+  npm_has 0.2.1; go LATEST=0.3.0 BROKEN="$b"
+  row "npm ends well, and the new version does not run ($b)" "failed: 0.3.0 was installed and does not run; 0.2.1 is back"
+  assert_eq "… the old one was installed again" "0.2.1 npm install -g $PKG@0.3.0|npm install -g $PKG@0.2.1" "$(have) $(calls 'npm i')"
+done
+npm_has 0.2.1; go LATEST=0.3.0 BROKEN=0.3.0 REFUSE=0.2.1
+row "… and the old one cannot be put back" "failed: 0.3.0 was installed and does not run, and 0.2.1 could not be put back. Run: npm install -g $PKG@0.2.1"
+assert_eq "… the new one is still there" 0.3.0 "$(have)"
+
+echo "spectra-current: a copy that is left alone"
+left() { # label line: the line, no call that installs or asks for a version, nothing below the home folder
+  row "$1" "$2"; assert_eq "… nothing was asked or installed" "" "$(calls 'npm [vi]')$(calls gh)$(calls 'brew ')"
+  assert_eq "… and nothing was written" "" "$(ls -A "$T/me")"
+}
+fresh; go LATEST=0.3.0; left "no command" "skipped: there is no \`spectra\` or \`spxa\` on PATH"
+OTHER="npm did not install it into its global folder, and it is not the command of Spectra.app"
+fresh; mkdir -p "$T/mybin"; "$W/put" "$T/own" 0.2.1; ln -s "$T/own/bin/spxa" "$T/mybin/spectra"; ON="$T/mybin:$ON"
+go LATEST=0.3.0; left "a program of one's own" "skipped: $OTHER"
+fresh; "$W/put" "$T/repo/node_modules/$PKG" 0.2.1; ln -s "$T/repo/node_modules/$PKG/bin/spxa" "$T/prefix/bin/spxa"; ON="$T/prefix/bin:$ON"
+go LATEST=0.3.0; left "the package of a project" "skipped: $OTHER"
+npm_has 0.2.1; go LATEST=0.3.0 NPM_SAYS="$T/other"; left "npm's global folder is another one" "skipped: $OTHER"
+npm_has 0.2.1; go LATEST=0.3.0 IDD_SKIP_SPECTRA_UPDATE=1; left "turned off" "off (IDD_SKIP_SPECTRA_UPDATE=1)"
+npm_has 0.2.1; printf '#!/bin/sh\necho ran > "%s"\n' "$T/ran" > "$T/repo/spectra"; chmod +x "$T/repo/spectra"
+ON=".:$ON"; go LATEST=0.3.0; row "a relative entry of PATH is not looked in" "updated from 0.2.1 to 0.3.0. To go back: npm install -g $PKG@0.2.1$STAY"
+assert_true "… the repository's file did not run" "[ ! -e '$T/ran' ]"
+npm_has 0.2.1; BASH_AT="$(type -P bash)"
+OUT=$(cd "$T/repo" && env -i HOME="$T/me" PATH=. "$BASH_AT" "$CUR" 2>&1); RC=$?
+assert_eq "a PATH without an absolute entry" "0 → spectra update: skipped: PATH holds no absolute directory" "$RC $OUT"
+
+echo "spectra-current: one check a day, also for two runs at once"
+npm_has 0.2.1; mkdir -p "$DAYS"; mkfifo "$DAYS/$(date -u +%Y-%m-%d)"; go LATEST=0.3.0
+row "something else has the name of the day" "checked today already"
+npm_has 0.2.1; echo x > "$T/me/.cache"; go LATEST=0.3.0; row "the day cannot be noted" "skipped: the check cannot be noted in the cache folder"
+assert_eq "… and npm is not asked" "" "$(calls 'npm [vi]')"
+npm_has 0.2.1; go LATEST=0.2.1 XDG_CACHE_HOME="$T/cache"; assert_true "XDG_CACHE_HOME is used" "[ -d '$T/cache/idd/spectra-check' ] && [ ! -e '$T/me/.cache' ]"
+npm_has 0.2.1; go LATEST=0.2.1 XDG_CACHE_HOME=relative; assert_true "a relative one is not" "[ -d '$DAYS' ] && [ -z \"\$(ls -A '$T/repo')\" ]"
+npm_has 0.2.1; go LATEST=0.3.0 HOME=; row "no home folder" "skipped: the check cannot be noted in the cache folder"
+npm_has 0.2.1; mkdir -p "$DAYS/2001-01-01" "$DAYS/mine"; echo x > "$DAYS/2001-01-01/kept"; go LATEST=0.2.1
+assert_eq "only empty folders of other days are removed" "2001-01-01 $(date -u +%Y-%m-%d) mine" "$(ls "$DAYS" | paste -s -d ' ' -)"
+npm_has 0.2.1
+for i in 1 2; do
+  (cd "$T/repo" && env -i HOME="$T/me" PATH="$ON" W="$W" T="$T" LOG="$LOG" LATEST=0.3.0 bash "$CUR" --platform linux-x64 > "$T/out$i" 2>&1) &
+done; wait
+assert_eq "two runs at once: one of them asks npm" 1 "$(grep -c '^npm view' "$LOG")"
+assert_eq "… and the other says so" 1 "$(cat "$T/out1" "$T/out2" | grep -c '^→ spectra update: checked today already$')"
+
+# ── the desktop app ─────────────────────────────────────────────────────────
+echo "spectra-current: the desktop app"
+# spectra-scenario: spec-on-every-issue / The desktop app is in use / what happens to the desktop app
+PLAT=darwin-arm64
+appv() { python3 -c 'import plistlib, sys; print(plistlib.load(open(sys.argv[1], "rb"))["CFBundleShortVersionString"])' "$APP/Contents/Info.plist"; }
+UP='brew upgrade --cask spectra-app'
+app_has 3.0.0 brew; go RELEASE=v3.1.1 CASK=3.1.1
+row "Homebrew installed it, it is older and closed" "updated from 3.0.0 to 3.1.1 with Homebrew"; assert_eq "… it is there" 3.1.1 "$(appv)"
+assert_eq "… Homebrew may refresh itself to compare, and not again to install; it cleans up nothing" \
+  "brew --caskroom|brew outdated --cask --greedy --json=v2 spectra-app|$UP (no auto-update) (no cleanup)" "$(calls brew)"
+go RELEASE=v3.2.0 CASK=3.2.0; row "the same day again" "checked today already"; assert_eq "… nobody is asked" "" "$(calls gh)$(calls brew)"
+app_has 3.1.1 brew; go RELEASE=v3.1.1 CASK=3.1.1; row "the app updated itself, and Homebrew does not know" "3.1.1 is up to date"; assert_eq "… Homebrew is not called" "" "$(calls brew)"
+app_has 3.1.0 brew; go RELEASE=v3.1.1 CASK=3.0.9; row "Homebrew offers an older one than the app" "3.1.1 is out, 3.1.0 stays: Homebrew does not offer a newer one yet"
+refute_grep "… and nothing is installed" "$UP" "$(cat "$LOG")"
+app_has 3.1.0 brew; go RELEASE=v3.1.1; row "Homebrew does not have it yet" "3.1.1 is out, 3.1.0 stays: Homebrew does not offer a newer one yet"
+OPEN="3.1.1 is out, 3.0.0 stays: Spectra is open, or it cannot be told. Close it and run: $UP"
+app_has 3.0.0 brew; go RELEASE=v3.1.1 CASK=3.1.1 PROCS="$APP/Contents/MacOS/app"; row "the app is open" "$OPEN"; assert_eq "… it stays" 3.0.0 "$(appv)"
+app_has 3.0.0 brew; go RELEASE=v3.1.1 CASK=3.1.1 PGREP_RC=3; row "pgrep fails" "$OPEN"; assert_eq "… it stays" 3.0.0 "$(appv)"
+GET="Homebrew did not install this app. Get it from https://github.com/kaochenlong/spectra-app/releases/latest"
+app_has 3.0.0; go RELEASE=v3.1.1 CASK=3.1.1; row "Homebrew did not install it" "3.1.1 is out, 3.0.0 stays: $GET"; refute_grep "… nothing is installed" "$UP" "$(cat "$LOG")"
+app_has 3.0.0; "$W/bundle" "$T/other/Spectra.app" 3.0.0; mkdir -p "$T/Caskroom/spectra-app/3.0.0"; ln -s "$T/other/Spectra.app" "$T/Caskroom/spectra-app/3.0.0/Spectra.app"
+go RELEASE=v3.1.1 CASK=3.1.1; row "Homebrew installed another copy, not the one in use" "3.1.1 is out, 3.0.0 stays: $GET"
+app_has 3.0.0; ON="$T/bin:$W/fake:$W/sys"; go RELEASE=v3.1.1; row "there is no Homebrew" "3.1.1 is out, 3.0.0 stays: $GET"
+app_has 3.0.0 brew; go RELEASE=v4.0.0 CASK=4.0.0; row "another first number" "4.0.0 is out, 3.0.0 stays: it is another major version. Get it from https://github.com/kaochenlong/spectra-app/releases/latest"
+app_has 3.1.0 brew; go RELEASE=v3.1.1 CASK=4.0.0; row "Homebrew offers another first number" "3.1.1 is out, 3.1.0 stays: Homebrew does not offer a newer one yet"
+app_has 3.0.0 brew; go CASK=3.1.1; row "GitHub does not answer" "failed: GitHub did not name a released version; 3.0.0 stays"; assert_eq "… Homebrew is not called" "" "$(calls brew)"
+app_has 3.0.0 brew; go RELEASE=v3.1.1 CASK=3.1.1 BREW_FAILS=1; row "Homebrew cannot install it" "failed: Homebrew did not install 3.1.1; 3.0.0 stays. To see why: $UP"
+app_has 3.0.0 brew; go RELEASE=v3.1.1 CASK=3.1.1 BROKEN=3.1.1; row "the new version does not run" "failed: Spectra does not run after the update to 3.1.1. Run: brew reinstall --cask spectra-app"
+app_has 3.0.0 brew; echo x > "$APP/Contents/Info.plist"; go RELEASE=v3.1.1 CASK=3.1.1; left "the version of the app cannot be read" "skipped: the installed version cannot be read, or is not a released one"
+
+# ── a desktop app that is installed and not used ────────────────────────────
+echo "spectra-current: the desktop app is installed, and the npm command is used"
+# spectra-scenario: spec-on-every-issue / The desktop app is installed and the npm command is used / when the hidden desktop app is named
+hint() { printf '%s\n' "$OUT" | sed -n 's/^→ spectra desktop app: //p'; }
+npm_has 0.3.0; "$W/bundle" "$T/me/Applications/Spectra.app" 3.1.1; go LATEST=0.3.0
+row "only spxa, the app in the Applications folder of the home folder" "0.3.0 is up to date" 2
+assert_eq "… named, with the command" "installed in ~/Applications, but IDD uses the command of the npm package. To use the app: ln -s ~/Applications/Spectra.app/Contents/MacOS/spectra <a directory on PATH>/spectra" "$(hint)"
+assert_grep "… before the line about the update" "→ spectra desktop app: " "$(printf '%s\n' "$OUT" | sed -n 1p)"
+go LATEST=0.3.0; row "… and on every run, not once a day" "checked today already" 2
+npm_has 0.3.0; "$W/bundle" "$T/apps/Spectra.app" 3.1.1; mkdir -p "$T/me/my bin"; ln -s "$T/prefix/bin/spxa" "$T/me/my bin/spectra"; ON="$T/me/my bin:$ON"
+go LATEST=0.3.0; row "a link \`spectra\` of one's own to spxa" "0.3.0 is up to date" 2
+assert_grep "… the command replaces that link" "ln -sfn " "$(hint)"; assert_grep "… and names it" ' ~/my\ bin/spectra' "$(hint)"
+CMD="$(hint)"; CMD="${CMD#*To use the app: }"; HOME="$T/me" bash -c "$CMD"
+assert_eq "… and works when it is run" "$T/apps/Spectra.app/Contents/MacOS/spectra" "$(readlink "$T/me/my bin/spectra")"
+go LATEST=0.3.0 RELEASE=v3.1.1; row "… afterwards the app is the one in use" "checked today already"
+PLAT=linux-x64; npm_has 0.3.0; "$W/bundle" "$T/apps/Spectra.app" 3.1.1; go LATEST=0.3.0; row "not on macOS: no such line" "0.3.0 is up to date"
+PLAT=darwin-arm64; npm_has 0.3.0; go LATEST=0.3.0; row "no desktop app: no such line" "0.3.0 is up to date"
+npm_has 0.3.0; "$W/bundle" "$T/apps/Spectra.app" 3.1.1; go LATEST=0.3.0 IDD_SKIP_SPECTRA_UPDATE=1; row "turned off: no such line" "off (IDD_SKIP_SPECTRA_UPDATE=1)"
+app_has 3.1.1; go RELEASE=v3.1.1; row "the app is the one in use: no such line" "3.1.1 is up to date"
+
+fresh; for a in "--what x" "--platform" "x"; do
+  OUT=$(env -i HOME="$T/me" PATH="$ON" bash "$CUR" $a 2>/dev/null); RC=$?; assert_eq "[$a] is exit 64, with nothing on stdout" "64 []" "$RC [$OUT]"
+done
+
+# ── the contract ────────────────────────────────────────────────────────────
+echo "spectra-current: a command that prints no skill text is updated, and the preflight asked again"
+# spectra-scenario: spec-on-every-issue / The command in use is too old for the wrapper / the preflight after the update
+mkdir -p "$W/spec/openspec/specs"; git_fixture_init "$W/spec" -b main
+pf() { env -i HOME="$T/me" PATH="$ON" BROKEN=0.2.1 python3 "$RUN_ROOT/scripts/spec-change.py" preflight --cwd "$W/spec" --can-write yes --platform linux-x64 \
+  | jq -r '"\(.status) \(.message[0:15])"'; }
+PLAT=linux-x64; npm_has 0.2.1
+assert_eq "before: the preflight asks for an update" "install-spectra update Spectra:" "$(pf)"
+go LATEST=0.3.0 BROKEN=0.2.1; row "the update" "updated from 0.2.1 to 0.3.0. To go back: npm install -g $PKG@0.2.1$STAY"
+assert_eq "after: ready" "ready " "$(pf)"
+npm_has 0.2.1; go LATEST=0.2.1 BROKEN=0.2.1; row "there is no newer version" "0.2.1 is up to date"
+assert_eq "… the preflight answers the same" "install-spectra update Spectra:" "$(pf)"
+npm_has 0.2.1; go LATEST=0.3.0 BROKEN="0.2.1 0.3.0"; row "the new one does not run either" "failed: 0.3.0 was installed and does not run; 0.2.1 is back"
+assert_eq "… the preflight answers the same" "install-spectra update Spectra:" "$(pf)"
+
+echo "spectra-current: where it is called"
+# spectra-scenario: spec-on-every-issue / An issue that needs no spec / where the update is called
+NAME='保持 Spectra 最新'
+awk -v h="### $NAME" 'index($0, h) == 1 {f=1; next} f && /^##/ {exit} f' "$REF" > "$W/section"
+awk '/^```bash$/{b=1; n++; next} b && /^```$/{b=0} b; END {exit n != 1}' "$W/section" > "$W/block.sh"
+assert_exit "the contract has one bash block for it, in a section of its own" 0 "$?"
+for sh in bash zsh; do
+  shp=$(type -P "$sh") || { echo "  - SKIP no $sh here"; continue; }
+  npm_has 0.2.1; : > "$LOG"
+  OUT=$(cd "$T/repo" && env -i HOME="$T/me" PATH="$ON" W="$W" T="$T" LOG="$LOG" LATEST=0.3.0 CLAUDE_PLUGIN_ROOT="$PLUGIN" "$shp" "$W/block.sh" 2>&1); RC=$?
+  assert_eq "$sh: the block, as written, does it" "0 0.3.0 1" "$RC $(have) $(printf '%s\n' "$OUT" | grep -c '^→ spectra update: updated from 0.2.1 to 0.3.0')"
+done
+SEC="$(cat "$W/section")"
+assert_grep "the contract says when: the issue is going to leave a spec" "第 2 步決定要寫規格" "$SEC"
+assert_grep "… before a spec directory is made" "建立規格目錄" "$SEC"
+assert_grep "… with which time limit" "timeout 600000" "$SEC"
+assert_grep "… that the run goes on" "不停下" "$SEC"
+assert_grep "… what to do when the call ends without its line" "重跑一次本步的 preflight 區塊" "$SEC"
+assert_grep "… and what to do with a message that asks for an update" '`update Spectra:`' "$SEC"
+assert_grep "… how to turn it off" "IDD_SKIP_SPECTRA_UPDATE=1" "$SEC"
+assert_grep "the table of step 1 sends that message there" "$NAME" "$(grep -F '| `install-spectra` |' "$REF")"
+for s in idd-implement idd-plan idd-all; do
+  f="$PLUGIN/skills/$s/SKILL.md"
+  assert_eq "$s points to the section once, and holds no copy of the call" "1 0" "$(grep -c "$NAME" "$f") $(grep -c 'spectra-current' "$f")"
+done
+assert_grep "idd-all does it in its own spec preflight" "$NAME" "$(sed -n '/^#### Step 3b.0: /,/^#### Step 3b.0.5: /p' "$PLUGIN/skills/idd-all/SKILL.md")"
+assert_grep "idd-implement does it in Step 0.6" "$NAME" "$(sed -n '/^### Step 0.6: /,/^### Step 1: /p' "$PLUGIN/skills/idd-implement/SKILL.md")"
+
+print_summary "spectra-current"
