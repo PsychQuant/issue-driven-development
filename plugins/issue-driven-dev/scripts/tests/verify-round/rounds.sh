@@ -344,7 +344,7 @@ old_report "$W/r2" "$S0" "$S2" '| 1 | HIGH | again | logic | Blocking |'
 places_in "$W/r2" '1 | 1 | ./a.sh:2 | quoting | an earlier part of this change' '2 | 1 | ./a.sh:3 | quoting | the last fix'
 python3 "$W/comment.py" 1 me OWNER "$W/r1" 2 me OWNER "$W/r2" > "$COMMENTS"
 hist "$S3"
-ranged() { sed "s/^### 要求覆蓋率/**Reviewed**: \`$S0..$S3\`\\
+ranged() { sed "s/^### 要求覆蓋率/**Reviewed**: \`${1:-$S0}..${2:-$S3}\`\\
 \\
 &/" "$D/master.md" > "$W/m"; cat "$W/m" > "$D/master.md"; }
 check_here() { vr check --dir "$D" --report "$D/master.md" --repo o/r --rows "$D/rows.json" --places "$D/places.json" --cwd "$G" --expect-base "$S0" --expect-sha "$S3"; }
@@ -394,9 +394,7 @@ moved() { # name, the file of rounds 1 and 2, what the fix after round 2 does, t
   vr history --dir "$D" --repo o/r --issues 7 --base "$R0" --head "$R3" --cwd "$R"
   # row 2 is on a line of the base: not all that holds round 3 came from the last fix
   report '**FAIL** — 2 blocking, 0 in-scope fix, 0 follow-up' '| 1 | HIGH | wrong day | logic | Blocking |' '| 2 | HIGH | older | logic | Blocking |'
-  sed "s/^### 要求覆蓋率/**Reviewed**: \`$R0..$R3\`\\
-\\
-&/" "$D/master.md" > "$W/m"; cat "$W/m" > "$D/master.md"
+  ranged "$R0" "$R3"
   printf '{"1": {"at": "%s", "kind": "%s"}, "2": {"at": "other.sh:1", "kind": "older"}}' "$4" "$5" > "$D/places.json"
   vr check --dir "$D" --report "$D/master.md" --repo o/r --rows "$D/rows.json" --places "$D/places.json" --cwd "$R" --expect-base "$R0" --expect-sha "$R3"
   assert_exit "$1: posted" 0 "$RC"; assert_eq "… and the line" "$6" "$(grep '^Convergence:' "$D/master.md")"; }
