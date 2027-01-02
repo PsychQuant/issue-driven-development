@@ -17,6 +17,8 @@
 #                              for a person to settle). A cloud verify is degraded, so there only the person clears it.
 #     --person-approved SHA    the person was shown the commits up to SHA (the tip) and said that they may be published.
 #   --check pushes nothing: exit 0 when the record allows a push, 3 when it does not.
+#   A run without a branch (#662, lib/no-branch-run.sh) has no commits: the branch checked out, idd/N-… or not, is the
+#   user's. One line and exit 0, whatever --branch says; a security finding still holds the session. --check does not ask.
 #   --branch    the branch of the run. Lost or empty: the branch named idd/N or idd/N-*, when there is exactly one.
 #   In a cloud session the push is made by scripts/publish-gate.sh (#778): it checks the session's hold, origin and every
 #   commit from the confirmed default branch to the tip, and pushes that tip as TIP:refs/heads/B, without tags or
@@ -27,6 +29,7 @@
 #   2  which branch to push could not be told (no branch, another name, more than one)
 set -u
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/cloud-session.sh"
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/no-branch-run.sh"
 
 CWD="" N="" BRANCH="" SECURITY="" REPO="" APPROVED="" CHECK=""
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -62,6 +65,11 @@ lost() { printf '⚠ The commits of this run were not pushed: %s. %s.\n' "$2" "$
 
 case "$N" in ''|*[!0-9]*) lost 2 "the issue number is '$N'" ;; esac
 [ -n "$CWD" ] && git -C "$CWD" rev-parse --git-dir > /dev/null 2>&1 || lost 2 "'$CWD' is not a git repository (--cwd)"
+if [ "$CHECK" != yes ]; then
+  idd_no_branch_run "$CWD" "$N"
+  case $? in 1) ;; 0) echo "→ This run of #$N made no branch: there is nothing of it to keep."; exit 0 ;;
+    *) lost 2 "whether this run of #$N made a branch cannot be told" ;; esac
+fi
 if [ -z "$BRANCH" ]; then
   BRANCH="$(git -C "$CWD" for-each-ref --format='%(refname:short)' "refs/heads/idd/$N" "refs/heads/idd/$N-*")"
 fi

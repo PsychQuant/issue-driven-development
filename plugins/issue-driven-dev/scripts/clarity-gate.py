@@ -8,7 +8,8 @@ Reads the issue body on stdin, finds every `### Clarity Surface` block and decid
 
 Stdout, one line (every field is from a closed set or a count):
     clarity #N: VERDICT=proceed|refuse BLOCK=yes|no SURFACED=a DEFERRED_LEGACY=b DEFERRED_AUTO=c UNRECOGNISED=d
-Stderr: the refusal, or the line about auto-deferred rows, or the line about a body without a block.
+Stderr: the refusal (a row it names carries its number over the whole body, the one `/idd-clarify --status` takes: as
+clarity-rows.py counts, #422), or the line about auto-deferred rows, or the line about a body without a block.
 Exit: 0 proceed · 1 refuse · 2 usage.
 
 --check-block: is every row of the new block one that the readers understand? Exit 0 (nothing printed) when the text is one
@@ -146,7 +147,8 @@ def judge(body):
     counts = {"surfaced": 0, "legacy": 0, "auto": 0, "unrecognised": 0}
     unread = []   # one line of the message for each row that could not be judged
     blocks, open_fence = blocks_of(body)
-    for block in blocks:
+    number = 0    # of the row over the whole body, as clarity-rows.py counts them for --status
+    for at, block in enumerate(blocks):
         headed = 0   # tables of this block that have a header
         for above, header, rows in tables_of(block):
             for row in above:
@@ -155,14 +157,17 @@ def judge(body):
             headed += header is not None
             status = names.index("status") if "status" in names else None
             reason = names.index("reason") if "reason" in names else None
-            for k, row in enumerate(rows, 1):
+            for row in rows:
+                numbered = status is not None or (at == 0 and header is not None and headed == 1)
+                number += numbered
+                name = f"row {number}" if numbered else "a row of a later block"
                 if status is not None:
                     cells = cells_of(row)
                     cell = cells[status] if status < len(cells) else None
                     value = value_of(cell) if cell is not None else None
                     if value is None:
                         counts["unrecognised"] += 1
-                        unread.append(f"row {k}: " + ("(no Status cell)" if cell is None else f'Status "{shown(cell)}"'))
+                        unread.append(f"{name}: " + ("(no Status cell)" if cell is None else f'Status "{shown(cell)}"'))
                     elif value == "surfaced":
                         counts["surfaced"] += 1
                     elif value == "deferred":
@@ -171,7 +176,7 @@ def judge(body):
                         counts["auto" if why == AUTO_REASON else "legacy"] += 1
                 elif header is not None and headed == 1:
                     counts["unrecognised"] += 1
-                    unread.append(f"row {k}: (the table has no Status column)")
+                    unread.append(f"{name}: (the table has no Status column)")
                 else:
                     count_loose(row, counts)
     if open_fence is not None:
@@ -238,6 +243,7 @@ def main(argv):
         print(f"\nResolve via:\n"
               f"  - /idd-clarify #{n} --status resolved=<idx>,<reason>\n"
               f"  - /idd-clarify #{n} --status dismissed=<idx>,<reason>\n"
+              f"    (<idx>: rows are counted over the whole issue body, from 1)\n"
               f"  - LINE/email domain expert and update issue body manually\n\n"
               f"Then re-run /idd-diagnose #{n}.", file=err)
         return 1

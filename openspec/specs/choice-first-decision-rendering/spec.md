@@ -15,7 +15,7 @@ This doctrine is the normative generalization of the Foresay Confirmation Protoc
 
 **Scope boundary**: this requirement governs **decision / clarification points** only. It does NOT govern pure informational notices, progress reports, or status output (those are not decisions and need no choices).
 
-No executable check: the doctrine is carried out by the model that follows each skill's SKILL.md at its decision points; no program renders or withholds the choices, so there is nothing a test can run.
+No executable check: the doctrine is carried out by the model that follows each skill's SKILL.md at its decision points; no program renders or withholds the choices, so there is nothing a test can run. One application has a check: for the unanswered rows of a Clarity Surface the blocks of the skills print what is to be asked and do not pass before the answers are in (#422).
 
 #### Scenario: Enumerable decision renders choices
 
@@ -50,6 +50,20 @@ No executable check: the doctrine is carried out by the model that follows each 
 
 - **WHEN** `idd-diagnose` Step 4 (confirm + routing) surfaces stakeholder decisions to the human (e.g. an aggregate report listing decisions that need a human to pick a direction) AND those decisions are enumerable
 - **THEN** the skill SHALL render them via `AskUserQuestion` rather than listing them in prose for the human to articulate a response to
+
+#### Scenario: Unanswered Clarity rows render choices
+
+- **WHEN** a person is present and the body of an issue has unanswered `### Clarity Surface` rows after `/idd-clarify` scanned it, when `/idd-issue` delegated that scan, or at Step 0.5 of `/idd-diagnose`
+- **THEN** each row SHALL be one `AskUserQuestion` question with candidate answers and a choice `later`, at most four a round, and the skill SHALL NOT list the rows in prose or hand the person `--status` commands to complete
+- **AND** `later` SHALL leave the row unanswered: it is the choice not to answer now, not a default that lets the pipeline go on
+
+##### Example: where the rows are asked
+
+| place | asks as `references/clarity-questions.md` says |
+| --- | --- |
+| `idd-clarify` Step 6.5 | yes |
+| `idd-issue` Step 4.6 | yes, through the `/idd-clarify` it delegates to |
+| `idd-diagnose` Step 0.5 | yes, before it refuses |
 
 <!-- @trace
 source: idd-569-unattended-example

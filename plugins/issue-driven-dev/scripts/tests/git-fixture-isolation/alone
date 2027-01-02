@@ -1,0 +1,1 @@
+It runs the other suites itself, as many at the same time as there are cores and 8 at most (#466).

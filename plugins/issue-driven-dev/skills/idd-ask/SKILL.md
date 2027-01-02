@@ -1,5 +1,6 @@
 ---
 name: idd-ask
+user-invocable: false
 description: |
   對 issues、comments、linked PRs 與 Discussions 做 grounded 問答，包含 open、closed 與 answered 來源。
   Use when: 想還原決策理由、查歷史脈絡或了解運作方式；讀 top-N 全文後合成有引用的答案。

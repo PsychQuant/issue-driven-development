@@ -4,7 +4,9 @@
 
 Data-driven agent routing for IDD methodology. Wraps the [`PsychQuant/idd-route-swift`](https://github.com/PsychQuant/idd-route-swift) Swift binary, distributed via plugin auto-download (`bin/idd-route-wrapper.sh`).
 
-Recommends the best agent (Codex GPT-5.5 xhigh / Claude Opus 4.7 / Sonnet 4.6 / Haiku 4.5) for each new IDD issue based on observed track record per `(complexity, scope_class)` bucket with exponential decay. Falls back to a static heuristic rubric on cold start (< 5 data points in bucket).
+Recommends the best agent (Codex, or one of the Claude models) for each new IDD issue based on observed track record per `(complexity, scope_class)` bucket with exponential decay. Falls back to a static heuristic rubric on cold start (< 5 data points in bucket).
+
+The candidates are the agents recorded in the stats files, printed by `scripts/route-candidates.py` of the `issue-driven-dev` plugin (PsychQuant/issue-driven-development#950). Do not write a list of models into a skill or a document here. That plugin is not declared as a dependency, because everything else here works without it: `/idd-route:recommend` says how to install it when it is missing, and takes `--candidates` instead.
 
 ## Skills
 
@@ -22,9 +24,15 @@ Recommends the best agent (Codex GPT-5.5 xhigh / Claude Opus 4.7 / Sonnet 4.6 / 
 
 Source: [`PsychQuant/idd-route-swift`](https://github.com/PsychQuant/idd-route-swift) — universal arm64+x86_64 macOS Swift binary.
 
-Distribution: `bin/idd-route-wrapper.sh` reads `binaries.idd-route.version` from `plugin.json`, compares against `~/bin/.idd-route.version` sidecar, atomic-downloads from GH release if stale. Mirrors `che-word-mcp-wrapper.sh` pattern. Uses `gh api` if available (auth'd, high rate limit), falls back to plain `curl` (60/hr unauth limit).
+Distribution: `bin/idd-route-wrapper.sh` reads `binaries.idd-route.version` from `plugin.json`, compares against `~/bin/.idd-route.version` sidecar, atomic-downloads from GH release if stale. It downloads the asset of that version with `curl -f` from its fixed address, and no other release: when it is missing, nothing is installed and no version is recorded (#463).
 
-Current pinned version: **v0.2.0** (record / recommend / stats / summarize commands; v0.3.0 will add update-outcome + backfill).
+**SHA-256.** Before the file is made executable it is compared with `binaries.idd-route.sha256` of `plugin.json`. Another file is not installed and nothing is run. The wrapper compares the file in `~/bin` on every run too: another file, an older version included, is downloaded again, and it is not run when that fails (exit 1). While the field is missing, the installed file is not compared, and a download is installed with one line that says it was not checked. A program that calls `~/bin/idd-route` directly gets no check. Record it whenever `binaries.idd-route.version` changes, in the same commit, from the release the maintainer built:
+
+```bash
+curl -fsSL https://github.com/PsychQuant/idd-route-swift/releases/download/v<version>/idd-route | shasum -a 256
+```
+
+The pinned version is `binaries.idd-route.version` in [`.claude-plugin/plugin.json`](.claude-plugin/plugin.json); it is not repeated here.
 
 ## Stats data flow
 
@@ -63,8 +71,7 @@ Schema (all optional):
   "enabled": true,
   "global_mirror": true,
   "decay_half_life_days": 30,
-  "min_data_points": 5,
-  "candidates": ["codex-xhigh", "claude-opus-4.7"]
+  "min_data_points": 5
 }
 ```
 

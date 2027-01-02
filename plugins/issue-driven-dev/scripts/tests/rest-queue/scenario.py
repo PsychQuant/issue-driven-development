@@ -7,8 +7,10 @@ ISSUE is `number[:key=value[,key=value…]]`. Keys:
   author=LOGIN (default me; `none` = the account is gone)   editor=LOGIN (the body was edited by LOGIN)
   edited=yes (the body was edited and GitHub returns no account for the editor)
   labels=a+b                                                html=FIXTURE (fixtures/FIXTURE.html and .md)
-  diag=Simple|Plan|Spectra|meeting|parked|premise1…6                    (a trusted Diagnosis comment)
+  diag=Simple|Plan|Spectra|meeting|parked|premise1…6|premisehidden      (a trusted Diagnosis comment)
   blocking=TEXT                                             (a non-empty ### Blocking in the body)
+  status=TEXT                                               (a line `**PR**: TEXT` under ## Current Status in the body)
+  assoc=ASSOCIATION                                         (the author_association REST gives for the author of the issue)
   comments=N                                                (total comment count the query reports)
   commenter=LOGIN                                           (one more comment, by that account)
   bot=NAME                                                  (one more comment, by a bot account)
@@ -34,6 +36,7 @@ DIAG = {
 
 for score in range(1, 7):   # diag=premise4: a Diagnosis that says how far the premise of the issue still holds (#673)
     DIAG[f"premise{score}"] = DIAG["Simple"] + f"\n### Premise\n- **Premise**: {score} — src/old.py of the body (line 3) is read\n"
+DIAG["premisehidden"] = DIAG["Simple"] + "\n<!--\n### Premise\n- **Premise**: 1 — an example\n-->\n"   # GitHub draws none of it (#761)
 
 
 def fixture(name, ext):
@@ -75,6 +78,8 @@ def node(spec, out_dir):
         body, html = fixture(opts["html"], "md"), fixture(opts["html"], "html")
     if "blocking" in opts:
         body += f"\n---\n\n## Current Status\n\n**Phase**: diagnosed\n\n### Blocking\n- {opts['blocking']}\n"
+    if "status" in opts:
+        body += f"\n---\n\n## Current Status\n\n**Phase**: verified\n**PR**: {opts['status']}\n"
     comments, total = [], 0
     if "diag" in opts:
         comments = [{"authorAssociation": "MEMBER", "body": DIAG[opts["diag"]], "author": user("me")}]
@@ -105,7 +110,7 @@ def node(spec, out_dir):
         "editor": {"login": opts["editor"]} if "editor" in opts else None,
         "lastEditedAt": "2026-11-01T00:00:00Z" if ("editor" in opts or opts.get("edited") == "yes") else None,
         "labels": {"totalCount": len(labels), "nodes": [{"name": l} for l in labels]},
-        "body": body, "bodyHTML": html,
+        "body": body, "bodyHTML": html, "assoc": opts.get("assoc", ""),   # the last one: for REST only
         "comments": {"totalCount": total, "nodes": comments},
         "timelineItems": timeline(opts),
     }
