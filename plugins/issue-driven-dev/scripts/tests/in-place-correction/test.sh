@@ -610,6 +610,8 @@ unset IDD_EDIT_HELPER_TEST_MODE IDD_EDIT_HELPER_GH_MOCK
 printf 'Thanks @alice and `@bob`, mail user@host.\n' >"$WORK/mentions.md"
 run_helper g11 existing-mentions "$WORK/mentions.md"
 assert_eq "only the live mention is listed" "alice" "$(cat "$WORK/g11.out")"
+PYTHONPATH="$WORK/fakemd" run_helper g11b existing-mentions "$WORK/mentions.md"
+assert_eq "the python3 that runs it has another version of the parser: the one on PATH that has the pinned one lists them (#580)" "0|alice" "$RC|$(cat "$WORK/g11b.out")"
 
 # G12. skill contracts
 assert_output_grep "correct-prepare runs the egress check before anything is archived" '_egress(["check", "--body-file", preview' "$HELPER"

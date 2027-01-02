@@ -229,6 +229,14 @@ block "$RUN/diag.sh"
 assert_eq "idd-diagnose audit: written, exit 0" 0 "$BRC"
 assert_output_grep "idd-diagnose audit: the comment keeps its text" "the diagnosis" "$RUN/sent"
 refute_output_grep "idd-diagnose audit: a comment without a mention attests none" "--mention-attested" "$RUN/egress.log"
+# spectra-scenario: routing-vagueness-layer / Untriggered case still records scores / what the section says
+SCORED=(V1=5 V4=4 V1_REASONING=r1 V4_REASONING=r4 max_score=5 USER_CHOICE="clarify now" EFFECT_DESCRIPTION="clarification appended to issue body")
+section() { sed -n '/^### Vagueness Pre-check$/,$p' "$RUN/sent" | sed 's/\*\*//g' | grep '^- ' | paste -sd '|' -; }
+block "$RUN/diag.sh" "${SCORED[@]}" trigger=true
+assert_eq "idd-diagnose audit: triggered: the scores, the choice and the effect" \
+  "- V1: 5 — r1|- V4: 4 — r4|- Triggered: yes (max=5)|- User choice: clarify now|- Effect: clarification appended to issue body" "$(section)"
+block "$RUN/diag.sh" "${SCORED[@]}" V1=2 V4=3 trigger=false
+assert_eq "idd-diagnose audit: not triggered: the scores all the same" "- V1: 2 — r1|- V4: 3 — r4|- Triggered: no — both axes ≤ 3" "$(section)"
 printf 'the diagnosis, see @alice and @bob-2\n' > "$RUN/body"; block "$RUN/diag.sh" V1_REASONING='as @carol says'
 assert_output_grep "idd-diagnose audit: the logins of the posted Diagnosis are attested, one the audit adds is not (#350)" "--mention-attested=alice,bob-2" "$RUN/egress.log"
 assert_eq "idd-diagnose audit: ... and no other" "" "$(grep -o -- '--mention-attested=.*carol' "$RUN/egress.log")"

@@ -103,6 +103,13 @@ assert b.startswith(head + "| resolved @ 20") and b.endswith(r"(reason: it is $\
 print("one cell")
 PY
   assert_eq "$sh: clarify --status changes the Status cell of that row and nothing else" "one cell" "$(cat "$W/v")"
+  # the same body below a summary that asks for the answers; row 2 is the last one without one (#352)
+  TODO='- **要你做的事**：'; ASK='回答下面 Clarity Surface 表裡還沒回答的問題'
+  printf '## 摘要\n\n%s\n\n<details>\n<summary>原文與細節</summary>\n\n%s\n\n</details>\n\n%s\n\n%s' "$TODO$ASK" "$TEX" "${CLAR/| surfaced |/| resolved |}" "$REST" > "$BODY_FILE"
+  run "$sh" "$W/clarify.sh" NUMBER=5 STATUS_RAW=resolved=2
+  assert_eq "$sh: clarify --status in a body with a summary changes that cell and the item of the summary" "0|$TODO沒有|| terminology | \"b\" | what? | resolved @ T |" \
+    "$RC|$(diff "$BODY_FILE" "$SENT" | sed -n 's/^> //p' | sed 's/@ [0-9TZ:-]*/@ T/' | paste -sd '|' -)"
+  printf '%s\n\n%s\n\n%s' "$TEX" "$CLAR" "$REST" > "$BODY_FILE"
   run "$sh" "$W/clarify.sh" NUMBER=5 STATUS_RAW=resolved=9
   assert_eq "$sh: a row that does not exist stops, and nothing is written" "1|no" "$RC|$(sent)"
   assert_output_grep "$sh: ...and the valid rows are printed" "rows 1..2" "$W/err"

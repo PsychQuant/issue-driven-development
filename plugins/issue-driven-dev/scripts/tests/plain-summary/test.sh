@@ -170,12 +170,46 @@ a code block in a quote|> ```html\n> </details>\n> ```
 a code span over two lines|write `a\nb </details>` here
 EOF
 assert_eq "C17 no blank line above the </details>" "$TOP$IN$END" "$(into "$TOP"$'\n</details>')"
-# #580: a python3 without the parser (-S), at the front of PATH from a project's .venv/bin for example
-mkdir "$W/nopkg"; printf '#!/bin/sh\nexec "%s" -S "$@"\n' "$(command -v python3)" > "$W/nopkg/python3"; chmod +x "$W/nopkg/python3"
-bare() { printf '%s' "$TOP$END" | PATH="$1" IDD_BLOCK="$BLOCK" PYTHONNOUSERSITE=1 python3 -I "$PLUGIN/scripts/lib/summary_fold.py" put 2> "$W/err"; }   # the PATH it looks at
-assert_eq "C18 the first python3 has no Markdown parser, a later one on PATH has: as C1" "$TOP$IN$END" "$(bare "$W/nopkg:$PATH")"
-OUT=$(bare "$W/nopkg"); RC=$?
-assert_eq "C19 no python3 on PATH has one: exit 4, nothing printed, and the reason" "4||1" "$RC|$OUT|$(grep -c 'no python3 on PATH has markdown-it-py' "$W/err")"
+# #580: a python3 without the parser at the front of PATH, from a project's .venv/bin for example. The whole step, as its block
+# runs it with the real scripts; gh is a stand-in that keeps the one comment in $W/comment
+# spectra-scenario: mention-markdown-safety / A project's virtual environment stands first on PATH / what the steps write then
+mkdir "$W/bin" "$W/nopy"; export W
+cat > "$W/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+case " $* " in *" PATCH "*) jq -j .body > "$W/sent" && mv "$W/sent" "$W/comment"; echo "https://github.com/o/r/issues/7#issuecomment-9"; exit ;; esac
+while [ $# -gt 1 ]; do [ "$1" != --jq ] || { jq -Rsr '{body: ., html_url: "https://github.com/o/r/issues/7#issuecomment-9"} | '"$2" < "$W/comment"; exit; }; shift; done
+exit 1
+STUB
+chmod +x "$W/bin/gh"
+for d in $(printf '%s' "$PATH" | tr ':' ' '); do for f in "$d"/*; do case "${f##*/}" in python*) ;; *) [ -e "$W/nopy/${f##*/}" ] || ln -s "$f" "$W/nopy/${f##*/}" ;; esac; done; done
+python3 -m venv --without-pip "$W/venv" || exit 1
+VENV="$W/venv/bin:$W/bin"
+bash_after "$SK/idd-diagnose/SKILL.md" '#### E. Audit trail PATCH' 'AUDIT_BLOCK' | sed 's/^COMMENT_ID=<.*/COMMENT_ID=9/' \
+  | awk '{ print } /^fi$/ && !done { print "AUDIT_BLOCK=\"$AUDIT_BLOCK\"$REC"; done = 1 }' > "$W/step34.sh"   # Step 3.4 F: the record goes behind the audit
+step34() { # PATH, comment → the exit status, and the comment after it
+  printf '%s' "$2" > "$W/comment"
+  PATH="$1" CLAUDE_PLUGIN_ROOT="$PLUGIN" IDD_CLAUDE_JSON="$W/none" GITHUB_REPO=o/r SCRUB_LEVEL=warn trigger=true V1=5 REC=$'\n#### Layer V Deferred Record\n\n- **Reason**: unattended-auto-Step-3.4-layerV-deferred\n' \
+    "$BASH" "$W/step34.sh" > "$W/out" 2> "$W/err"; echo "$?"; cat "$W/comment"
+}
+FOLDED="${TOP/- \*\*原因\*\*：x/- **原因**：x$'\n'- **要你做的事**：沒有}"$'\n\nsee @alice and @bob-2'"$END"
+ASKED="$(step34 "$W/bin:$PATH" "$FOLDED")"
+assert_eq "C18 Step 3.4 with a deferred record: the audit ends the fold, and the summary asks" "0|### V|####|</d|0" \
+  "${ASKED%%$'\n'*}|$(printf '%s\n' "$ASKED" | grep -oE '^(### V|####|</d)' | paste -sd '|' -)|$(printf '%s\n' "$ASKED" | grep -c '：沒有$')"
+assert_eq "C18 … the first python3 has no Markdown parser, a later one on PATH has: the same" "$ASKED" "$(step34 "$VENV:$PATH" "$FOLDED")"
+for body in "$FOLDED" "$OLD"; do
+  assert_eq "C18 … no python3 on PATH has it: the step stops, and the comment is as it was" "1"$'\n'"$body" "$(step34 "$VENV:$W/nopy" "$body")"
+  assert_eq "C18 … it says what is missing" "1|1" "$(grep -c 'no python3 on PATH has markdown-it-py' "$W/err")|$(grep -c '^✗ audit 沒有寫進' "$W/err")"
+done
+bare() { printf '%s' "$TOP$END" | PATH="$1" IDD_BLOCK="$BLOCK" python3 -I "$PLUGIN/scripts/lib/summary_fold.py" put 2> "$W/err"; }   # the PATH it looks at
+OUT=$(bare "$VENV:$W/nopy"); RC=$?
+assert_eq "C19 summary_fold.py alone, no python3 on PATH has one: exit 4, nothing printed, and the reason" "4||1" "$RC|$OUT|$(grep -c 'no python3 on PATH has markdown-it-py' "$W/err")"
+# a parser of another version counts as none: it may find other folds (this one finds nothing)
+python3 -m venv --without-pip "$W/venv3" && SITE="$("$W/venv3/bin/python3" -c 'import site; print(site.getsitepackages()[0])')" && mkdir "$SITE/markdown_it" || exit 1
+printf '__version__ = "3.0.0"\nclass MarkdownIt:\n    def __init__(self, *a): pass\n    def enable(self, *a): return self\n    def parse(self, *a): return []\n' > "$SITE/markdown_it/__init__.py"
+assert_eq "C21 Step 3.4, the first python3 has the parser in another version, a later one the pinned one: as C18" "$ASKED" "$(step34 "$W/venv3/bin:$W/bin:$PATH" "$FOLDED")"
+cp -R "$PLUGIN/scripts/lib" "$W/lib"; rm -rf "$W/lib/__pycache__"
+printf '%s' "$TOP$END" | PATH="$VENV:$PATH" IDD_BLOCK="$BLOCK" python3 -I "$W/lib/summary_fold.py" put > "$W/out" 2>&1
+assert_eq "C22 asking another python3 leaves no compiled file behind" "$TOP$IN$END|" "$(cat "$W/out")|$(ls "$W/lib/__pycache__" 2>/dev/null)"
 # text anybody can write takes no time that grows with its square (PR #1012, round 2)
 python3 - "$PLUGIN/scripts" > "$W/out" 2>&1 <<'PY2'; rc=$?
 import os, subprocess, sys
@@ -198,7 +232,9 @@ refute_grep "D2 … and no longer says that there is nothing" "；沒有" "$(pri
 assert_eq "D3 … the record is the last section of the fold" "#### Layer V Deferred Record|</details>" "$(printf '%s\n' "$OUT" | grep -E '^(#|</d)' | tail -n 2 | paste -sd '|' -)"
 assert_eq "D4 … and nothing else changed" "" "$(diff <(into "$(with_item '- **要你做的事**：沒有')" $'\n### Vagueness Pre-check\n\n- **V1**: 2\n\n#### Another\n\n- **Reason**: unattended-auto-Step-3.4-layerV-deferred\n' | grep -v '^- \*\*要你\|^####') <(printf '%s\n' "$OUT" | grep -v '^- \*\*要你\|^####'))"
 assert_grep "D5 what was asked before is kept, behind it" "；選一個做法。" "$(into "$(with_item '- **要你做的事**：選一個做法。')" "$REC" | item)"
-assert_grep "D6 in English" "use \`/idd-clarify\` to add to it" "$(into "$(with_item '- **What you need to do**: Nothing.')" "$REC" | item)"
+for word in Nothing. None; do
+  assert_eq "D6 in English, in place of $word" "Part of the request is unclear|to add to it" "$(into "$(with_item "- **What you need to do**: $word")" "$REC" | item | sed -E 's/^(Part of the request is unclear).*(to add to it)$/\1|\2/')"
+done
 assert_eq "D7 a block without the record leaves the item" "沒有" "$(into "$(with_item '- **要你做的事**：沒有')" | item)"
 assert_eq "D8 a second time changes nothing" "$(printf '%s\n' "$OUT" | item)" "$(into "$OUT" "$REC" | item)"
 assert_eq "D9 an older Diagnosis without a summary gets the record, and no summary" "$OLD"$'\n\n'"$(printf '%s' "$REC" | sed '1d')" "$(into "$OLD" "$REC")"
