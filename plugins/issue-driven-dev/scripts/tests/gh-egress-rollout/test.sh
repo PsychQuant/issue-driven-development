@@ -204,8 +204,8 @@ python3 "$SCAN" --bogus >/dev/null 2>&1; assert_eq "an unknown argument is a usa
 
 # ── #427: two blocks, run as written ──
 # spec-example: gh-egress-call-sites / what the two audit blocks do with a failed read and a failed write
-fence_after() { # file, text of a heading: the first bash block below it
-  awk -v h="$2" 'index($0, h) && !on { on = 1; next } on && /^```bash/ { f = 1; next } f && /^```/ { exit } f { print }' "$1"
+fence_after() { # file, text of a heading: the first bash block below it, or a text one: a block with a tool call (#414)
+  awk -v h="$2" 'index($0, h) && !on { on = 1; next } on && /^```(bash|text)/ { f = 1; next } f && /^```/ { exit } f { print }' "$1"
 }
 RUN="$FX/run"; mkdir -p "$RUN/bin" "$RUN/plugin/scripts"
 cp "$PLUGIN_ROOT/scripts/issue-body.py" "$RUN/plugin/scripts/"   # the chain audit composes the body with it (#802)
@@ -361,10 +361,9 @@ assert_output_grep "idd-all: the final report lists what was not sent" 'list_not
 # spectra-scenario: privacy-scrubbing-gate / policy rule exists as a sibling rule
 for n in "**ENFORCE**" "**WARN**" "**LIGHT**" "redaction diff" "sanitize_source_label"; do assert_output_grep "privacy-scrubbing.md holds $n" "$n" "$PS"; done
 # spectra-scenario: privacy-scrubbing-gate / the level of a repository
-LEVEL="$(awk '/^```bash$/{b=1; buf=""; next} b && /^```$/{b=0; if (buf ~ /SCRUB_LEVEL="enforce" ;;/) {printf "%s", buf; exit} next} b {buf = buf $0 "\n"}' "$SK/idd-issue/SKILL.md")"
-lv() { GITHUB_REPO=o/r RJSON="$1" bash -c 'gh() { printf "%s" "$RJSON"; }; unset SCRUB_LEVEL
-'"$LEVEL"'
-printf "%s" "$SCRUB_LEVEL"'; }
+LEVEL="$(awk '/^```bash$/{b=1; buf=""; next} b && /^```$/{b=0; if (buf ~ /SCRUB_LEVEL="enforce" ;;/) {printf "%s", buf; exit} next} b {buf = buf $0 "\n"}' "$SK/idd-issue/SKILL.md" | sed "s|'<OWNER/REPO>'|'o/r'|")"
+lv() { CLAUDE_PLUGIN_ROOT="$PLUGIN_ROOT" RJSON="$1" bash -c 'gh() { printf "%s" "$RJSON"; }; unset SCRUB_LEVEL
+'"$LEVEL" | sed -n 's/^SCRUB_LEVEL=//p'; }   # the level the block prints for the blocks that write (#414)
 assert_eq "one's own public repository" warn "$(lv '{"viewerPermission": "ADMIN", "isPrivate": false}')"
 assert_eq "one's own private repository" light "$(lv '{"viewerPermission": "WRITE", "isPrivate": true}')"
 assert_eq "somebody else's" enforce "$(lv '{"viewerPermission": "READ", "isPrivate": false}')"
