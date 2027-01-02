@@ -222,8 +222,9 @@ assert_grep "e15 ...stderr names the asset" "upload failed: issue_10_shot.png" "
 
 # the release that is made is one /releases/latest never leads to; one that is there already is left as it is (#945)
 # spectra-scenario: issue-attachments / the first attachment of a repository with a released program / how the release for attachments is created
-made() { # the releases gh was asked to create or edit, each with the options that keep it from being the latest
-  awk '$1 == "release" && ($2 == "create" || $2 == "edit") { o = $2 " " $3; for (i = 4; i <= NF; i++) if ($i ~ /^--(prerelease|latest)/) o = o " " $i; print o }' "$GH_LOG"
+made() { # every call for a release but view and upload, through gh api too; of gh release, the options that keep it from being the latest
+  awk '$1 == "release" && $2 != "view" && $2 != "upload" { o = $2 " " $3; for (i = 4; i <= NF; i++) if ($i ~ /^--(prerelease|latest)/) o = o " " $i; print o }
+       $1 != "release" && /\/releases/' "$GH_LOG"
 }
 fresh; run --repo o/r --issue 10 --scrub-level warn --file "$SRC/shot one.png"
 assert_eq   "e24 one's own repository: created as a prerelease and not as the latest" "uploaded|create attachments --prerelease --latest=false" "$(cut -f1 "$OUT")|$(made)"
