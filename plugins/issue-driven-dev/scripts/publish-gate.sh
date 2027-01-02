@@ -90,10 +90,10 @@ DOUBTS="$(idd_cloud_commit_doubts "$CWD" "$BASE" "$SHA")"; D_RC=$?
 [ "$D_RC" -le 1 ] || stop 2 "the commits of $BRANCH could not be checked:
 $(printf '%s\n' "$DOUBTS" | grep '^doubt: error: ')"
 if [ "$D_RC" != 0 ]; then
-  if printf '%s\n' "$DOUBTS" | grep -q '^doubt: secret: '; then
+  if printf '%s\n' "$DOUBTS" | LC_ALL=C grep -aq '^doubt: secret: '; then   # bytes: a line in another encoding too (#989)
     secret_found
     stop 3 "a credential is in the commits of $BRANCH: it is never published, whoever approves. Rewrite the commits, then run again.
-$(printf '%s\n' "$DOUBTS" | grep '^doubt: ')"
+$(printf '%s\n' "$DOUBTS" | LC_ALL=C grep -a '^doubt: ')"
   fi
   if [ "$OK_SHA" != yes ]; then
     git -C "$CWD" config --local "branch.$BRANCH.iddwithheld" "$SHA" 2>/dev/null

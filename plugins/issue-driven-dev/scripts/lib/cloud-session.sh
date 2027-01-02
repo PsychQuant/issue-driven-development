@@ -63,16 +63,21 @@ idd_cloud_interaction() {
 # TEST OVERRIDE (test-only; never set in production): IDD_TEST_ORIGIN_ROOT — a local path below it passes the origin check.
 
 # a home or temporary path, a credential, an email address; the credential part is IDD_CLOUD_SECRET_RE as well
-# The short prefix can occur inside "risk-sensitive" (#989). Spell out the letters at its left boundary
-# because a range such as [A-Z] includes accented letters in some locales.
-IDD_CLOUD_SECRET_RE='gh[opsur]_[A-Za-z0-9]|github[_]pat_|(^|[^ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz])sk-[A-Za-z0-9_-]{8}|AKIA[0-9A-Z]{8}|Bearer +[A-Za-z0-9]|PRIVATE[ ]KEY|://[^/@[:space:]]+:[^/@[:space:]]+@'
+# The two letters and the hyphen an API key starts with also stand in ordinary compounds: risk, task, disk or kiosk and a
+# second word (#989). Nearly every English word that ends in them has a vowel before them, so behind a byte that is no
+# vowel eight characters are enough. Behind a vowel only two long forms count, which prose hardly has: the word of a
+# known vendor and 32 characters, or 24 letters and digits in a row.
+IDD_CLOUD_KEY_RE='(^|[^AEIOUaeiou])sk-[A-Za-z0-9_-]{8}|sk-(ant|proj|svcacct|admin|or-v1|lf)-[A-Za-z0-9_-]{32}|sk-[A-Za-z0-9]{24}'
+IDD_CLOUD_SECRET_RE='gh[opsur]_[A-Za-z0-9]|github[_]pat_|'"$IDD_CLOUD_KEY_RE"'|AKIA[0-9A-Z]{8}|Bearer +[A-Za-z0-9]|PRIVATE[ ]KEY|://[^/@[:space:]]+:[^/@[:space:]]+@'
 IDD_CLOUD_PRIVACY_RE='/(Users|home)/[^/<[:space:]]|/(root|mnt|private|tmp|var/folders)/|'"$IDD_CLOUD_SECRET_RE"'|[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z]'
 
 _idd_cloud_grep() { # pattern file [plain] → the matching lines (with line numbers unless plain); 0 none, 1 some, 2 the
-                   # scan itself failed (the file cannot be read, grep exits 2): an error no approval releases (#778)
+                   # scan itself failed (the file cannot be read, grep exits 2): an error no approval releases (#778).
+                   # LC_ALL=C and -a: it reads bytes in every locale, so neither a byte that is no valid character nor a
+                   # NUL hides a line (#989)
   [ -r "${2:-}" ] || { printf 'cannot read %s\n' "${2:-}"; return 2; }
   local out rc
-  if [ "${3:-}" = plain ]; then out="$(grep -E -- "$1" "$2")"; else out="$(grep -nE -- "$1" "$2")"; fi; rc=$?
+  if [ "${3:-}" = plain ]; then out="$(LC_ALL=C grep -aE -- "$1" "$2")"; else out="$(LC_ALL=C grep -anE -- "$1" "$2")"; fi; rc=$?
   case "$rc" in
     0) printf '%s\n' "$out"; return 1 ;;
     1) return 0 ;;
@@ -95,13 +100,14 @@ idd_cloud_commit_doubts() {
      || ! "${g[@]}" --format='%an <%ae>%n%cn <%ce>' "$range" > "$tmp/ids" 2>/dev/null; then
     rm -rf "$tmp"; echo "doubt: error: the commits $range cannot be read"; return 2
   fi
-  # the messages, and the lines the range adds: a removed or unchanged line is not published by this push
-  if ! { cat "$tmp/msgs" && { grep -E '^\+' "$tmp/diff"; [ $? -le 1 ]; }; } > "$tmp/added"; then
+  # the messages, and the lines the range adds (read as bytes, as in _idd_cloud_grep): a removed or unchanged line is not
+  # published by this push
+  if ! { cat "$tmp/msgs" && { LC_ALL=C grep -aE '^\+' "$tmp/diff"; [ $? -le 1 ]; }; } > "$tmp/added"; then
     rm -rf "$tmp"; echo "doubt: error: the added lines of $range cannot be collected"; return 2
   fi
   _idd_cloud_scan_as() { # label pattern file
     hits="$(_idd_cloud_grep "$2" "$3" plain)"; k=$?
-    case "$k" in 0) ;; 1) printf '%s\n' "$hits" | sed "s/^/doubt: $1: /"; rc=1 ;; *) printf '%s\n' "$hits" | sed 's/^/doubt: error: /'; err=1 ;; esac
+    case "$k" in 0) ;; 1) printf '%s\n' "$hits" | LC_ALL=C sed "s/^/doubt: $1: /"; rc=1 ;; *) printf '%s\n' "$hits" | sed 's/^/doubt: error: /'; err=1 ;; esac
   }
   _idd_cloud_scan_as secret "$IDD_CLOUD_SECRET_RE" "$tmp/added"
   _idd_cloud_scan_as "privacy line" "$IDD_CLOUD_PRIVACY_RE" "$tmp/added"
