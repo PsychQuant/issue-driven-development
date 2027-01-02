@@ -69,6 +69,8 @@ allowed-tools:
 
 ```bash
 # #386: the deliverable is the latest Meeting Plan (else Strategy) written by OWNER / MEMBER / COLLABORATOR.
+NUMBER='<N>'; GITHUB_REPO='<OWNER/REPO>'   # this close's values (#414)
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" repo="$GITHUB_REPO" || exit 1
 MEETING_COMMENTS=$(mktemp)
 if gh api "repos/$GITHUB_REPO/issues/$NUMBER/comments" --paginate > "$MEETING_COMMENTS" 2>/dev/null; then
   MEETING_SRC=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/meeting-deliverable.py" --comments-file "$MEETING_COMMENTS"); MEETING_RC=$?
@@ -76,7 +78,10 @@ else
   MEETING_SRC=''; MEETING_RC=2
 fi
 rm -f "$MEETING_COMMENTS"
+printf 'MEETING_RC=%s\n%s\n' "$MEETING_RC" "$MEETING_SRC"
 ```
+
+區塊印出 `MEETING_RC` 與 `MEETING_SRC`；沒有印出 `MEETING_RC` 就是沒有檢查，**擋 close**。
 
 | `MEETING_RC` | 意義 | 動作 |
 |---|---|---|
@@ -1271,12 +1276,19 @@ When `RESIDUE_TRIGGER == "true"`, AskUserQuestion per IC_R011 canonical pattern.
 #### File issues (if user picks `file`)
 
 ```bash
-# Loop per-item: if residue has multiple distinct items (decided via inline AskUserQuestion for picker)
-for item in $(printf '%s' "$selected_items"); do
+# ITEMS: the items the person picked, as a JSON list written with the Write tool:
+# [{"type": "bug", "title": "<description>", "body_file": "<absolute path of the body, written with the Write tool>"}]
+NUMBER='<N>'; GITHUB_REPO='<OWNER/REPO>'; SCRUB_LEVEL='<SCRUB>'; ITEMS='<FILE>'
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" repo="$GITHUB_REPO" scrub="$SCRUB_LEVEL" file="$ITEMS" || exit 1
+COUNT=$(jq -e 'if type == "array" and length > 0 and all(.[]; [.type, .title, .body_file] | all(type == "string" and . != "")) then length
+  else error("not a list of items that each have type, title and body_file") end' "$ITEMS") || { echo "✗ Step 3.6: nothing was filed (the message above says why)" >&2; exit 1; }
+I=0
+while [ "$I" -lt "$COUNT" ]; do
+  TYPE=$(jq -r ".[$I].type" "$ITEMS"); TITLE=$(jq -r ".[$I].title" "$ITEMS"); BODY_FILE=$(jq -r ".[$I].body_file" "$ITEMS"); I=$((I + 1))
   # （#881）每個 label 先對 repo 檢查，只帶存在的：少一個 label，整個 create 就被拒絕。沒帶上的寫在 stderr，列進完成回報。
   LABEL_ARGS=()
   if LABELS=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-labels.py" resolve --repo "$GITHUB_REPO" \
-      --type "<type>" --label confidence:confirmed --label priority:P3); then :; else
+      --type "$TYPE" --label confidence:confirmed --label priority:P3); then :; else
     echo "⚠ labels could not be checked (issue-labels.py exit $?) — creating the issue without labels" >&2; LABELS=""
   fi
   while IFS= read -r LABEL_LINE; do
@@ -1284,13 +1296,13 @@ for item in $(printf '%s' "$selected_items"); do
   done <<LABELS_EOF
 $LABELS
 LABELS_EOF
-  # （#427）經 gh-egress.sh 建立：內文先過 rules/privacy-scrubbing.md 的自審，$SCRUB_LEVEL 與 Step 4 相同，
-  # 與這一行放在同一次工具呼叫。被拒或失敗的那一項不是 Filed：audit 記 Not filed，不拿空的 issue 號往下用。
-  NEW_ISSUE_URL=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" create --repo "$GITHUB_REPO" \
-    --title "[<type>] <description> (residue from #${NUMBER})" \
-    --body "$BODY_WITH_RESIDUE_QUOTE_AND_SOURCE_LINK" \
+  # （#427）經 gh-egress.sh 建立：內文先過 rules/privacy-scrubbing.md 的自審，$SCRUB_LEVEL 與 Step 4 相同。
+  # 被拒或失敗的那一項不是 Filed：audit 記 Not filed，不拿空的 issue 號往下用。
+  if NEW_ISSUE_URL=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" create --repo "$GITHUB_REPO" \
+    --title "[$TYPE] $TITLE (residue from #$NUMBER)" \
+    --body-file "$BODY_FILE" \
     ${LABEL_ARGS[@]+"${LABEL_ARGS[@]}"} \
-    --scrub-attested "$SCRUB_LEVEL") || echo "Not filed: <description> — gh-egress exit $?" >&2
+    --scrub-attested "$SCRUB_LEVEL"); then echo "Filed: $NEW_ISSUE_URL"; else echo "Not filed: $TITLE — gh-egress exit $?" >&2; fi
 done
 ```
 
