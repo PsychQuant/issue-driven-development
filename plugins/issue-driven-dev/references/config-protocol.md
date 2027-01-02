@@ -290,7 +290,7 @@ which every IDD skill runs before `gh issue create/comment/edit` egress. The
 | **private** | `isPrivate=true` | **LIGHT** — no block on ordinary identifiers |
 
 Adding `isPrivate` **resolves the push-permission proxy residue** flagged at
-`add-third-party-clone-setup/design.md:145`: push-permission alone conflated
+`openspec/changes/archive/2027-01-02-add-third-party-clone-setup/design.md:145`: push-permission alone conflated
 own-public with own-private, so the gate could not differentiate their strictness.
 With `isPrivate` folded in, own-public → WARN and private → LIGHT split cleanly.
 (The semantic residue — "is *this* name/content private?" — is separate and stays

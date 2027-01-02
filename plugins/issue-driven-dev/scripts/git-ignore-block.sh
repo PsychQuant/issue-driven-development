@@ -7,7 +7,7 @@
 #   - idd-issue Stage 4.5 jsonl carve-out (#55) — direction=re-include,
 #     target .gitignore (re-include a run-log path whose parent dir is excluded)
 #
-# See: openspec change add-third-party-clone-setup design.md D4.
+# See: openspec/changes/archive/2027-01-02-add-third-party-clone-setup/design.md D4.
 #
 # Usage:
 #   git-ignore-block.sh --target <file> --marker <marker-line> \

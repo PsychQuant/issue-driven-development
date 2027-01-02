@@ -82,7 +82,7 @@ call (no extra round-trip):
 | **LIGHT** | `isPrivate=true` | do **not** block ordinary identifiers; still honor the CLAUDE.md "raw third-party verbatim content does not go to remote" rule |
 
 Adding `isPrivate` resolves the residue flagged at
-`add-third-party-clone-setup/design.md:145` — push-permission alone was a proxy
+`openspec/changes/archive/2027-01-02-add-third-party-clone-setup/design.md:145` — push-permission alone was a proxy
 that conflated own-public with own-private; the gate can now give them different
 strictness. (The *semantic* residue — "is this specific name/content private?" —
 does not disappear; it is the acknowledged consequence of LLM-semantic detection,
