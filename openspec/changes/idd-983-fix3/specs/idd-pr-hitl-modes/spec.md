@@ -166,7 +166,7 @@ The reason SHALL advise a person who has looked there to name the workflow when 
 
 | The stop | The reason |
 | --- | --- |
-| for a place that the change does not touch | says that a person who has looked can name the workflow, and in which file |
+| of a change that touches no file the search opened, and adds no such text | says that a person who has looked can name the workflow, and in which file |
 | for something that cannot be read | does not advise it |
 | of a change that edits a file the search opened, or adds such text | does not advise it |
 | for a workflow that is named already | does not advise it, and says which file the change touches, which text it adds to which file, or that the place cannot be read |

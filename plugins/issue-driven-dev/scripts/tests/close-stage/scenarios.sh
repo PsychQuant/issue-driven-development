@@ -1281,7 +1281,7 @@ stop_case "a change adds publishing to a script a push workflow runs (r6 #13)" "
 # #983: which text counts is ../publishing-workflows/; here, that the stage asks it of the two commits and of the user's own file.
 on_ci() { # name scripts/build.sh-on-main what-the-change-does local.json PR|direct-commit → CI on main runs a test, which names the build script
   new_scenario "${1//[^a-z]/-}" $'on: push\njobs:\n  t:\n    steps:\n      - run: bash scripts/tests/a-test.sh\n'; mkdir -p "$C/scripts/tests" "$C/.claude/.idd"
-  printf '#!/bin/bash\ngrep -q x scripts/build.sh\n' > "$C/scripts/tests/a-test.sh"; printf "$2" > "$C/scripts/build.sh"; echo build.sh > "$C/scripts/skip.txt"
+  printf '#!/bin/bash\ngrep -q x scripts/build.sh\n' > "$C/scripts/tests/a-test.sh"; printf "$2" > "$C/scripts/build.sh"
   git -C "$C" add scripts; git -C "$C" commit -q -m scripts; git -C "$C" push -q origin main
   [ "$5" = PR ] && git -C "$C" checkout -q -b idd/7-x
   [ -z "$4" ] || { printf '%s\n' "$4" > "$C/.claude/.idd/local.json"; chmod go-w "$C/.claude" "$C/.claude/.idd" "$C/.claude/.idd/local.json"; }
@@ -1296,10 +1296,10 @@ for row in "a comment and a command two scripts deep|$RELEASES|:||merging is a r
   "how to say that it does not run|$RELEASES|:||can name the workflow in not_publishing of @C@/.claude/.idd/local.json" \
   "a named workflow|$RELEASES|:|$QUIET|" "a named workflow, and the change brings a command|$RELEASES|echo npm publish >> scripts/build.sh|$QUIET|the change touches scripts/build.sh" \
   "a named workflow, and the change makes the script executable|$RELEASES|chmod +x scripts/build.sh|$QUIET|the change touches scripts/build.sh" \
-  "a named workflow, and a test that nothing names runs the script|$RELEASES|echo 'bash scripts/build.sh' > scripts/tests/b-test.sh|$QUIET|the change touches scripts/tests/b-test.sh" \
-  "a named workflow, and the change makes a link to the script|$RELEASES|ln -s ../build.sh scripts/tests/b-test.sh|$QUIET|the change touches scripts/tests/b-test.sh" \
-  "a named workflow, and the change takes the script off a list|$RELEASES|echo old.sh > scripts/skip.txt|$QUIET|the change touches scripts/skip.txt" \
-  "a named workflow, and the change edits what an npm script does|npm run release:check\n|echo {} > package.json; git add package.json|$QUIET|scripts/build.sh:1: npm run release, reached through scripts/tests/a-test.sh (named in not_publishing, but the change touches package.json)" \
+  "a named workflow, and a command in a test that nothing names|$RELEASES|echo 'npm publish' > scripts/tests/b-test.sh|$QUIET|the change adds npm publish to scripts/tests/b-test.sh" \
+  "a named workflow, and a command in the script of a step|./release.sh --check\n|echo npm publish > release.sh; git add release.sh|$QUIET|scripts/build.sh:1: release.sh, reached through scripts/tests/a-test.sh (named in not_publishing, but the change adds npm publish to release.sh)" \
+  "a named workflow, and a command in an npm script|yarn run deploy --dry-run\n|printf '{\"scripts\": {\"deploy\":\n\"npm publish\"}}' > package.json; git add package.json|$QUIET|deploy, reached through scripts/tests/a-test.sh (named in not_publishing, but the change adds deploy to package.json)" \
+  "a named workflow, and a command in a make target|make build deploy\n|printf 'x:\n\tnpm publish\n' > Makefile; git add Makefile|$QUIET|deploy, reached through scripts/tests/a-test.sh (named in not_publishing, but the change adds npm publish to Makefile)" \
   "a list that has a workflow with a space in its name too|$RELEASES|:|{\"not_publishing\": [\".github/workflows/My tests.yml\", \".github/workflows/w.yml\"]}|" \
   "a command in a script that the change edits|$RELEASES|echo true >> scripts/build.sh||$AT" \
   "an action that is not there|uses: ./up\n|:||scripts/build.sh:1: uses ./up, which cannot be read, reached through scripts/tests/a-test.sh" \
@@ -1313,15 +1313,39 @@ for row in "a comment and a command two scripts deep|$RELEASES|:||merging is a r
   on_ci "$a" "$b" "$c" "$d" PR
   if [ -n "$e" ]; then stop_case "$a (#983)" "${e//@C@/$(cd "$C" && pwd -P)}"; else merged_case "$a (#983)"; fi
   [ "$a" != "a named workflow" ] || assert_eq "the result says what not_publishing took off (#983)" "$AT" "$(printf '%s' "$OUT" | python3 -c 'import json,sys; print(*(f"{w} ({x})" for w, x in json.load(sys.stdin)["not_publishing"].items()))')"
-  [ "$a" != "a file in a folder that is named" ] || refute_grep "the change brought the file, so the reason does not speak of not_publishing (#983)" "not_publishing" "$(printf '%s' "$OUT" | field reason)"
-  case "$a" in "a comment and a command two scripts deep"|"how to say that it does not run") continue ;; esac   # the two with that advice
+  case "$a" in "a comment and a command two scripts deep"|"how to say that it does not run"|"a file in a folder that is named") continue ;; esac   # those with that advice
   refute_grep "$a (#983): to name the workflow would change nothing, so the reason does not advise it" "can name the workflow" "$(printf '%s' "$OUT" | field reason)"
 done
-on_ci "a change of many files" "$RELEASES" 'for i in $(seq 40); do echo true > "scripts/f$i.sh"; done' "$QUIET" PR; merged_case "a named workflow, and a change of 40 other files (#983)"
-assert_eq "… git is not asked for each of the 40 (#983)" "True" "$(python3 -c 'import importlib.util as u, subprocess, sys
+ask_stage() { # a Python expression with the module as m, the git calls so far as calls and the arguments as a → its value
+  python3 -c 'import importlib.util as u, subprocess, sys
 calls, run = [], subprocess.run; subprocess.run = lambda *a, **k: calls.append(a) or run(*a, **k)
-s = u.spec_from_file_location("close_stage", sys.argv[1]); m = u.module_from_spec(s); s.loader.exec_module(m)
-why, excused = m.publishes(sys.argv[2], "main", *sys.argv[3:], "merging"); print(bool(excused) and not why and len(calls) < 40 or len(calls))' "$CS" "$C" "$(base_of "$SHA")" "$SHA")"
+s = u.spec_from_file_location("close_stage", sys.argv[1]); m = u.module_from_spec(s); s.loader.exec_module(m); print(eval(sys.argv[2], {"m": m, "calls": calls, "a": sys.argv[3:]}))' "$CS" "$@"
+}
+on_ci "a change of many files" "${RELEASES}npm publish\n" 'for i in $(seq 40); do echo true > "scripts/f$i.sh"; done' "$QUIET" PR; merged_case "a named workflow, and a change of 40 other files (#983)"
+assert_eq "… git is not asked for each of the 40, and for the added lines once, whatever the number of places (#983)" "('', 1, True, 1)" \
+  "$(ask_stage '(lambda why, excused: (why, str(excused).count(";"), len(calls) < 40, sum("-U0" in c for c, *_ in calls)))(*m.publishes(a[0], "main", *a[1:], "merging"))' "$C" "$(base_of "$SHA")" "$SHA")"
+on_ci "a clone that IDD made" "$RELEASES" : "" PR; git_fixture_init "$S/main" -b main; mkdir -p "$S/main/.claude/worktrees"; mv "$C" "$S/main/.claude/worktrees/rest-7"; C="$S/main/.claude/worktrees/rest-7"
+assert_grep "in a clone that IDD made, the reason names the file of the main working tree too (#983)" \
+  "can name the workflow in not_publishing of $(cd "$C" && pwd -P)/.claude/.idd/local.json and of $(cd "$S/main" && pwd -P)/.claude/.idd/local.json, from which" "$(ask_stage 'm.publishes(a[0], "main", *a[1:], "merging")[0]' "$C" "$(base_of "$SHA")" "$SHA")"
+# #983: the lines that a change adds, as git gives them, whatever its configuration and the names of the files are
+new_scenario added-lines; echo npm publish > "$C/old.sh"; printf '* -diff\n' > "$C/.gitattributes"; git -C "$C" add .; git -C "$C" commit -q -m files; OLD=$(git -C "$C" rev-parse HEAD)
+git -C "$C" config color.ui always; git -C "$C" config diff.noprefix true; git -C "$C" config diff.external false
+while IFS='|' read -r a b c; do
+  git -C "$C" checkout -q -f -B row "$OLD"; (cd "$C" && eval "$b"); git -C "$C" add -A; git -C "$C" commit -q -m row
+  assert_eq "$a (#983)" "$c" "$(ask_stage 'm.added_publishing(*a)' "$C" "$OLD" "$(git -C "$C" rev-parse HEAD)")"
+done <<'EOF'
+an added line is found, also in a file that git takes for binary|printf 'true\n\0npm  publish\nnpm publish\n' > a.sh|publish to a.sh
+one that looks like the head of a file|printf 'true\n++ npm publish\n' > a.sh|npm publish to a.sh
+one in a file with a space and a letter outside ASCII in its name|echo npm publish > "né w.sh"|npm publish to né w.sh
+one after a lone carriage return|printf 'run:\r  npm publish\n' > a.yml|npm publish to a.yml
+one behind a Markdown file|echo npm publish > a.md; echo npm publish > b.sh|npm publish to b.sh
+one of a Markdown file alone is passed over|echo npm publish > "a b.md"; echo npm publish > "é.md"|
+a file that gets another name is a new one|git mv old.sh new.sh|npm publish to new.sh
+the target of a link|ln -s release.sh x|release.sh to x
+a line that is taken away is none|echo true > old.sh|
+a name of a file is none|echo true > release.sh; echo true > "npm publish"|
+another mode is none|chmod +x old.sh|
+EOF
 pr_scenario quoted-decision; diag_fixture diag-layerv; python3 - "$S/gh/comments.json" <<'EOF'
 import json, sys
 cs = json.load(open(sys.argv[1]))

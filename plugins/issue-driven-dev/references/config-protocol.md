@@ -746,31 +746,27 @@ An OPTIONAL list of **workflows in which a push to the default branch publishes 
 }
 ```
 
-The close stage of `/idd-all` merges or pushes without a person only when that is no release. So it looks for commands such as `gh release` in the workflows that run on a push to the default branch, and in the local workflows, actions and scripts they name by a plain path. It cannot tell which text runs, so the text counts wherever it stands: in a comment, in an `echo` that prints the command, or in a script that a test only searches. It then stops and names every place, for instance `.github/workflows/test.yml (scripts/build.sh:12, 45: gh release, reached through scripts/tests/a-test.sh)`. Look at each of them. When nothing there runs on a push, name the workflow in this list. This is for a person to decide: a run does not write the field.
+The close stage of `/idd-all` merges or pushes without a person only when that is no release. So it looks for commands such as `gh release` in the workflows that run on a push to the default branch, and in the local workflows, actions and scripts (below `scripts/`, `bin/`, `tools/` or `.github/`) they name by a plain path. It cannot tell which text runs, so the text counts wherever it stands: in a comment, in an `echo` that prints the command, or in a script that a test only searches. It then stops and names every place, for instance `.github/workflows/test.yml (scripts/build.sh:12, 45: gh release, reached through scripts/tests/a-test.sh)`. Look at each of them. When nothing there runs on a push, name the workflow in this list. This is for a person to decide: a run does not write the field.
 
 | Value | What the close stage does |
 |-------|---------------------------|
 | absent, or `[]` | every place counts |
-| a list of files, each written `.github/workflows/<name>.yml` or `.yaml` | a place in a named workflow, or in a file it leads to, does not stop the merge or the push; the result names every one under `not_publishing`, and the Phase 6 report lists them |
+| a list of files below `.github/workflows/`, each written as the reason names it | a place in a named workflow, or in a file it leads to, does not stop the merge or the push; the result names every one under `not_publishing`, and the Phase 6 report lists them |
 | anything else, or a file that is not accepted (below) | every place counts, and the reason of the stop says why the list was not read |
 
-**What an entry says.** An entry is your statement that this workflow does not publish **as it stands**. So it holds while a change leaves alone what you looked at, and a person merges in these three cases:
+**What an entry says.** An entry is your statement that this workflow does not publish **as it stands**. So a person still merges in these three cases:
 
-- **The change touches the workflow, or a file on the way from it to the text.** To touch is to add, edit or take away, or to make executable. The line with the text need not change for that: `grep x scripts/build.sh` in a test can have become `bash scripts/build.sh`. When the way goes through a folder (`scripts/ci/*.sh`) or an action of the repository, every file in that folder is on it. When the text is only a name, what it stands for counts too: the script in `bash scripts/release.sh`, any `package.json` for `npm run release` (also `yarn` and `pnpm`), any makefile for `make release`.
-- **The change touches a file that names one of these**, before or after the change: with `build.sh` in it, or with `/build` when the script has no dot in its name. A test that the workflow runs in a loop, a makefile or a list of what to leave out can lead there unseen. A Markdown file is passed over, because a changelog that once named the script would stop every change.
+- **The change touches the workflow, or a file that the search opened on its way from it**: it adds, edits or takes away the file, or makes it executable. The line with the text need not change for that: `grep x scripts/build.sh` in a test can have become `bash scripts/build.sh`.
+- **The change adds a line that reads like publishing**, to any file, in a comment too. Only Markdown files are left out, because a changelog that names a command would stop every change.
 - **What was found cannot be read**: an action that is not in the repository, or calls nested too deep.
 
-**What is not seen.** Everything else. With the workflow named, a change goes on without a person although it makes the text run:
+**What is not seen.** Nothing else of the change is looked at, so it goes on without a person when it publishes in a way that is not on the list, or when it only makes a command run that is there already, through a file that the search did not open, for instance with a call of a script that published before.
 
-- through a file that does not lead to the text and only decides whether it runs, or what a script on the way does: one that a script sources or reads, a check that runs before it, another script that is called
-- through what a name stands for when it is none of the tasks above: a target of `just`, `task` or `rake`, or a task behind an option (`make -C web publish`)
-- by a name that is put together from parts, by code in a Markdown file that a test runs, through a third file that the change does not touch, or by something outside the repository
-
-And these are not searched at all, whether the workflow is named or not, so a command that publishes and stands there is not found: a script that is called by a path in quotes (`bash "scripts/build.sh"`), after `=` (`S=scripts/build.sh`), with a variable or from another folder, or by a loop, `make` or an npm script; and the action at the top of the repository (`uses: ./`).
+And these are not searched at all, whether the workflow is named or not, so a command that publishes and stands there is not found: a script in a folder other than those four; one that is called by a path in quotes (`bash "scripts/build.sh"`), after `=` (`S=scripts/build.sh`), with a variable, from another folder (`cd scripts && ./build.sh`), through a symbolic link, or with `.`, `..` or `//` in the path (`scripts/v1/../build.sh`); one that is not in the commit; one that a loop, `make` or an npm script calls; and the action at the top of the repository (`uses: ./`).
 
 A workflow of another repository that a named workflow calls is covered: whether it publishes is then your word alone. Take a workflow out of the list when it begins to publish: the entry also covers a command that is on the default branch by then.
 
-**Only the user's own file counts.** A tracked file is the text of whoever wrote the change. So the list is accepted under the conditions of `ci.command` (`lib/configsource.py`): `.claude/.idd/local.json` of the main working tree, a real file of this user, not writable by group or others, and not tracked by git. A clone that IDD made for an issue holds a copy from when it was made. The reason of the stop gives the full path of the file it read: when that is the copy of a clone, add the field there as well.
+**Only the user's own file counts.** A tracked file is the text of whoever wrote the change. So the list is accepted under the conditions of `ci.command` (`lib/configsource.py`): `.claude/.idd/local.json` of the main working tree, a real file of this user, not writable by group or others, and not tracked by git. A clone that IDD made for an issue holds a copy from when it was made. The reason of the stop gives the full path of the file it read. When that is the copy of a clone below `.claude/worktrees/`, it names the file of the main working tree too: add the field in both, because the clone of the next issue gets a new copy from there.
 
 This field never makes a merge wait. For a repository in which a merge publishes in a way that the close stage does not find, use `--review`; a setting for that is asked for in #460 and does not exist.
 

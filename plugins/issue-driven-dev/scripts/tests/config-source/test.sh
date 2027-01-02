@@ -111,6 +111,8 @@ print(*named, path.replace(sys.argv[3], "MAIN"), why.replace(sys.argv[3], "MAIN"
 GATE_REPO="$R"; repo; MAIN="$R"; cfg '{"not_publishing":[".github/workflows/test.yml"]}'
 not_publishing "$PLUGIN"; assert_eq "fixture: the real close-stage.py accepts the config" ".github/workflows/test.yml|MAIN/.claude/.idd/local.json|" "$OUT"
 not_publishing "$STUB"; assert_eq "close-stage.py takes the shared check's refusal: no workflow is named, and it says why" "MAIN/.claude/.idd/local.json|MAIN/refused-by-the-stub is writable by group or others" "$OUT"
+cfg '{"not_publishing":[".github/workflows/README.md"]}'; not_publishing "$PLUGIN"   # the reason of a stop can name such a file too
+assert_eq "close-stage.py takes every file below .github/workflows" ".github/workflows/README.md|MAIN/.claude/.idd/local.json|" "$OUT"; cfg '{"not_publishing":[".github/workflows/test.yml"]}'
 git -C "$R" worktree add -q "$W/linked$n" -b "linked$n" 2> /dev/null; R="$W/linked$n"
 not_publishing "$PLUGIN"; assert_eq "… in a linked worktree the file is that of the main working tree" ".github/workflows/test.yml|MAIN/.claude/.idd/local.json|" "$OUT"
 repo; MAIN="$R"; not_publishing "$PLUGIN"; assert_eq "… no file is no reason to speak of one" "MAIN/.claude/.idd/local.json|" "$OUT"

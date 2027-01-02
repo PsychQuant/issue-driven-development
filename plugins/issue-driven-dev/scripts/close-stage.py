@@ -215,7 +215,6 @@ RUN_MAX = 7 * 24 * 3600   # #576: how long a run without a stop mode can go on, 
 REMOTE_WAIT = 3600        # #811: the wait for remote checks when the CI gate names none (its own default)
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
-WORKFLOW_RE = re.compile(r"\.github/workflows/[^/\x00-\x1f\x7f]+\.ya?ml")
 MERGED_BRANCH = ("delete", "keep")   # #644: what the run does with its branch once its pull request is merged
 # A close keyword next to an issue reference in any form GitHub acts on:
 # `#N`, `owner/repo#N`, or an issue/PR URL. Unlike idd-verify Step 0.8's
@@ -2092,26 +2091,22 @@ def read_at(cwd, ref, path):
     return out if rc == 0 else None
 
 
-def changed_texts(cwd, old, new):
-    """{path: its texts at the two commits} for every path that differs between them, read by one git process. The text of a
-    symbolic link is its target (`git grep` would leave it out); a submodule has none."""
-    raw = git(cwd, "diff-tree", "-r", "-z", "--no-renames", old, new).split("\0")   # ":<mode> <mode> <id> <id> <letter>", path, …
-    sides = []
-    for meta, path in zip(raw[::2], raw[1::2]):
-        meta = meta[1:].split()
-        sides += [(path, blob) for mode, blob in zip(meta[:2], meta[2:4]) if mode not in ("000000", "160000")]
-    end = f"end-{secrets.token_hex(16)}"   # no object has this name: cat-file says so on a line, after each text
-    with tempfile.TemporaryFile("w+") as asked:
-        asked.write("".join(f"{blob}\n{end}\n" for _, blob in sides))
-        asked.seek(0)
-        rc, out, err = run_cmd([GIT, "-C", cwd, "cat-file", "--batch"], stdin=asked)
-    found = out.split(f"\n{end} missing\n")
-    if rc != 0 or len(found) != len(sides) + 1 or not all(t.startswith(f"{blob} blob ") for t, (_, blob) in zip(found, sides)):
-        raise Stop(f"could not read the files that differ between {old[:12]} and {new[:12]}: {err.strip()[:200]}")
-    texts = {}
-    for text, (path, _) in zip(found, sides):
-        texts.setdefault(path, []).append(text.partition("\n")[2])
-    return texts
+def added_publishing(cwd, old, new):
+    """The first text that reads like publishing in a line that the change from `old` to `new` adds, and its file, as "<text>
+    to <path>", or ''. A Markdown file is passed over: a changelog that names a command would stop every change."""
+    mark = secrets.token_hex(16)   # no line of a file can pass for the name of the next file
+    path = ""
+    # -a: also what .gitattributes calls binary. No lines around a change and no renames: what is no header and does not begin
+    # with "-" was added, or is the rest of a line that a lone carriage return breaks in two here, and that counts too.
+    for line in git(cwd, "-c", "core.quotePath=false", "diff-tree", "-r", "-p", "-U0", "-a", "--no-renames", "--no-ext-diff",
+                    "--no-textconv", f"--dst-prefix={mark}/", old, new).split("\n"):
+        if mark in line:
+            path = line.partition(f"{mark}/")[2].rstrip('\t"') if line.startswith("+++ ") else path
+        elif not line.startswith(("-", "@@ ")) and not path.endswith(".md"):
+            m = workflows.RELEASE_RE.search(line)
+            if m:
+                return f"{' '.join(m.group(0).split())} to {path}"
+    return ""
 
 
 def not_publishing(cwd):
@@ -2136,7 +2131,7 @@ def not_publishing(cwd):
     if not isinstance(config, dict):
         return [], path, f"{path} is not one JSON object"
     named = config.get("not_publishing", [])
-    if not isinstance(named, list) or not all(isinstance(w, str) and WORKFLOW_RE.fullmatch(w) for w in named):
+    if not isinstance(named, list) or not all(isinstance(w, str) and w.startswith(".github/workflows/") for w in named):
         return [], path, f"in {path} it is no list of files such as .github/workflows/test.yml"
     return named, path, ""
 
@@ -2149,14 +2144,16 @@ def publishes(cwd, default, before, after, doing, config_cwd=None):
     base = git(cwd, "merge-base", before, after)   # in rest mode a branch can be behind `before`
     trees = [(workflow_files(cwd, ref), functools.lru_cache(maxsize=None)(functools.partial(read_at, cwd, ref))) for ref in (before, after)]
     counted, excused, would_help = workflows.publishes(trees, default, named, changed_paths(cwd, base, after),
-                                                       functools.lru_cache(maxsize=None)(lambda: changed_texts(cwd, base, after)))
+                                                       functools.lru_cache(maxsize=None)(lambda: added_publishing(cwd, base, after)))
     if not counted:
         return "", excused
     why = f"a workflow publishes on push to {default}: {doing}" + (f" (not_publishing was not read: {unread})" if unread else "")
     why += ": " + ", ".join(f"{w} ({places})" for w, places in counted.items())
     if would_help and not unread:   # a list that is not read takes nothing off, whatever a person adds to it
+        around = path.rpartition("/.claude/worktrees/")[0]   # a clone that IDD made: the next one gets its copy from the main working tree
         why += (f"; a person who has looked there and found that nothing of it runs on a push can name the workflow in "
-                f"not_publishing of {path} — a run does not do that by itself")
+                f"not_publishing of {path}" + (f" and of {not_publishing(around)[1]}, from which the next clone is given its copy" if around else "")
+                + " — a run does not do that by itself")
     return why, excused
 
 
