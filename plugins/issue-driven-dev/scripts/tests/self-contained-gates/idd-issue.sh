@@ -137,7 +137,7 @@ export IDD_ALL_UNATTENDED=1|ask|skip-commit
 export CI=1|committed|committed
 export CI=1|third-party-local|third-party-local
 ROWS
-answer "export CI=1" ""; assert_true "I8 an empty value → stops (exit $RC)" "[ $RC -ne 0 ]"
+for word in "" whatever skip-commit; do answer "export CI=1" "$word"; assert_exit "I8 '$word' is no word of the detection → stops" 1 "$RC"; done
 require "I7 the block of the decision was found" block "$I" '"add-exception")'
 as_written I7 "JSONL_GITIGNORE_DECISION="
 decide() { new_shell "$sh" "$G" "s|'<DECISION>'|'$1'|" "s|'<RUN_ID or none>'|'$2'|" "s|'<FILE or none>'|'$3'|"; }

@@ -2001,7 +2001,8 @@ Recovery workflow:
 # After the detection of Stage 4.5, before AskUserQuestion. The decision: the word the detection printed.
 JSONL_GITIGNORE_DECISION='<DECISION>'
 case "$JSONL_GITIGNORE_DECISION" in
-  ''|*'<'*) echo "✗ Stage 4.5: JSONL_GITIGNORE_DECISION was not filled in: write the word the detection printed" >&2; exit 1 ;;
+  ask|committed|not-applicable|bypass-env-var|third-party-local) ;;
+  *) echo "✗ Stage 4.5: JSONL_GITIGNORE_DECISION was not filled in, or is no word the detection prints: '$JSONL_GITIGNORE_DECISION'" >&2; exit 1 ;;
 esac
 . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh"
 if [ "$JSONL_GITIGNORE_DECISION" = ask ] && { is_unattended "$(git rev-parse --show-toplevel 2>/dev/null || pwd)" || [ -n "${CI:-}" ]; }; then
