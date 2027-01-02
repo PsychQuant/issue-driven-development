@@ -445,7 +445,7 @@ def judge(html, expect_sha=None, expect_base=None):
              "max_severity": max_severity([sev for _, sev, _, _ in values]),
              "only_quota_gap": quota_gap_only(root, all_lines, round_lines),
              "needs_decision_rows": [{"row": row, "finding": text[:200]} for value, _, row, text in values if value == "Needs decision"],
-             # the rows /idd-all-chain names when it goes on past them (#891)
+             # the rows a chain names when it goes on past them (#891)
              "in_scope_rows": [{"row": row, "severity": sev, "finding": text[:200]} for value, sev, row, text in values if value == "In-scope fix"]}
 
     pairs = [("needs decision" if k.lower().startswith("need") else k.lower(), int(v)) for v, k in COUNT_RE.findall(verdict_text)]

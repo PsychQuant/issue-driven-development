@@ -892,7 +892,6 @@ code:
   - plugins/issue-driven-dev/scripts/idd-ci-gate.sh
   - plugins/issue-driven-dev/scripts/spec-preflight-early.sh
   - plugins/issue-driven-dev/skills/idd-all/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
   - plugins/issue-driven-dev/references/config-protocol.md
 tests:
   - plugins/issue-driven-dev/scripts/tests/idd-ci-gate/test.sh

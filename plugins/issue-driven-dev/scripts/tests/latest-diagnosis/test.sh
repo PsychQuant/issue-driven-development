@@ -158,8 +158,6 @@ for f in "$SK"/*/SKILL.md; do
   refute_output_grep "$n: no private prefix match on the Diagnosis heading (regex)" '(?m)^## Diagnosis' "$f"
 done
 assert_output_grep "the reference names the helper" 'which comment is the Diagnosis in `scripts/latest-diagnosis.py`' "$PLUGIN/references/actionability-gate.md"
-assert_output_grep "check-diagnosis-readiness takes the heading rule from the shared module" 'diagnosis.is_diagnosis' "$PLUGIN/scripts/check-diagnosis-readiness.sh"
-refute_output_grep "…and carries no pattern of its own" 'test("(?m)' "$PLUGIN/scripts/check-diagnosis-readiness.sh"
 
 # spec-example: actionability-gate / the close stage picks the comment the route picked
 echo "latest-diagnosis: the close stage picks the comment the route picked (#458, #444)"

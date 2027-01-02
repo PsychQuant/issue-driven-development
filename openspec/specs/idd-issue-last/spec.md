@@ -210,7 +210,6 @@ code:
   - plugins/issue-driven-dev/scripts/routing-record.py
   - plugins/issue-driven-dev/scripts/lib/issuerefs.py
   - plugins/issue-driven-dev/scripts/target-place.py
-  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
   - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
   - plugins/issue-driven-dev/scripts/run-log-local.sh
   - plugins/issue-driven-dev/CHANGELOG.md

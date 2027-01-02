@@ -488,7 +488,6 @@ code:
   - plugins/issue-driven-dev/scripts/routing-record.py
   - plugins/issue-driven-dev/scripts/target-place.py
   - plugins/issue-driven-dev/scripts/run-log-local.sh
-  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
   - plugins/issue-driven-dev/scripts/pr-ref-index.py
   - plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md
   - plugins/issue-driven-dev/skills/idd-issue/SKILL.md

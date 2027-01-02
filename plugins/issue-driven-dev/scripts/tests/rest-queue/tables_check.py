@@ -47,6 +47,8 @@ ARG_ROWS = [
     (["rest in peace"], "other"),
     (["last call for papers"], "other"),
     (["#12", "--in-chain"], "other"),
+    (["rest", "--no-chain"], "rest"),
+    (["#12", "--no-chain"], "other"),
     (["#12", "--keep-branch"], "other"),
     (["--accept-no-cross-model"], "rest"),
     (["#12", "--stop", "early"], "other"),
@@ -82,7 +84,7 @@ def args_oracle(positionals, flags, unknown):
 
 check("args: the reason for last names rest", True, "rest" in rq.classify_args(["last"])[1])
 WORDS = ["rest", "#12", "some text", "last", ""]
-FLAGS = ["--pr", "--no-pr", "--review", "--in-chain", "--keep-branch", "--cwd", "--stop"]
+FLAGS = ["--pr", "--no-pr", "--review", "--in-chain", "--no-chain", "--keep-branch", "--cwd", "--stop"]
 for k in range(3):
     for positionals in itertools.product(WORDS, repeat=k):
         for r in range(len(FLAGS) + 1):

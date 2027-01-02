@@ -67,8 +67,7 @@ skill source tree；既有 `SKILL.md` 可以繼續使用 Claude-native tool cont
 **Orchestrator skill**：
 | Skill | 防止的失敗 | 用途 |
 |-------|-----------|------|
-| `idd-all` | 手動跑 5 個 idd-* 太繁瑣、容易漏步驟、orchestration 一致性 | 一鍵跑完 issue→diagnose→implement→verify。v2.46.0+ **從 `pr_policy` + `--pr/--no-pr` 解析 `(path, interaction)` tuple**：`(PR, unattended)` = feature branch + push + PR + sub-skill UNATTENDED MODE（v2.40.0 default + `/loop` friendly）；`(direct-commit, attended)` = 留當前 branch + 不開 PR + sub-skill native attended（HITL）。verify gate 判定乾淨、guardrail 全過就 merge（PR）或在預設 branch 上 push（direct-commit），再以 `ORCHESTRATED BY /idd-all` 跑 `/idd-close`，回報 `Done:`／`Undo:`（#392）；沒過就停在 verified 回報 `Stopped:`；v4.3.0+ 設了停止模式（`--stop` 或 config `verify_stop.mode`）時，要不要再修、停下時合不合併由 `close-stage.py next` 依模式回答，不乾淨的一輪也可能合併（#595）；`--review` 停在 verified、不 merge 不 close。Spectra path 走 discuss→propose→apply chain — v2.46.0。v2.83.0+ **multi-issue batch mode**（`idd-all #a #b #c`）= conflict-class-**ordered sequential** backlog drain（#182；真並發 stateful lane 為 **deferred**——within-window agent teams 是 worktree-isolation 的 Case A、TeamCreate 已廢棄；conflict-class taxonomy 是「手動/未來並行」的安全契約，見 [`references/parallel-orchestration.md`](references/parallel-orchestration.md)）。不帶 issue（或單獨的 `rest`）= **rest mode**（#478）：`scripts/rest-queue.py` 把每張 open issue 分進九類之一，只逐張跑 candidate，path（預設 PR；使用者選了才是 direct-commit，#583）與 `--review` 存在 run 的狀態裡，每一張在自己的資料夾（`.claude/worktrees/rest-<N>/` 的 clone）跑、啟動的工作樹不動，rest 不刪資料夾、報告列出每一個由人刪（各位置的處理見 `references/working-tree-writers.md`），已有 PR 或 branch 的記為 existing work 不接手（#566），最後印一份總報告。**合併後刪掉這次 run 的 branch**（#644）：close stage 合併 PR 之後，遠端與本機的 branch 在 tip 等於 PR head 時刪掉（遠端那一條另外要沒有別的 open PR 用到它），回報附還原指令；`--keep-branch` 或 config `merged_branch: keep` 保留 |
-| `idd-all-chain` | Root issue 衍生鏈被切成 N 個獨立 PR,reviewer 失去 holistic view;手動逐一跑 `/idd-all #M` 太繁瑣 | **chain-solve mode**(v2.55.0+ single-root,v2.60.0+ multi-root):驅動 root issue + auto-emergent spawn(sub-skill sister sweep / verify follow-up / mid-plan tangential / sister concern)through ONE cluster branch + ONE review PR。Thin shell over `/idd-all`,內部 recursive 用 `--in-chain` flag 推導 4th mode tuple `(direct-commit, unattended)`。v2.60.0+ 支援 multi-root invocation(`#A #B #C`)+ DFS/BFS traversal mode(`--bfs` opt-in,default DFS)。Hard caps:per-root depth=3、global max-issues=10(v2.60.0+, was 2/5)。Eligibility = same-file OR same-skill OR sister-bug。Verify FAIL = per-root halt(continue 其他 root subtree)+ preserve commits。停在 verified、永不 auto-close。Spawn manifest v2 at `.claude/.idd/state/chain-spawned-issues.json`(含 root_issues/traversal/per-spawn root_id),4 sub-skill 共同 conformant write |
+| `idd-all` | 手動跑 5 個 idd-* 太繁瑣、容易漏步驟、orchestration 一致性 | 一鍵跑完 issue→diagnose→implement→verify。v2.46.0+ **從 `pr_policy` + `--pr/--no-pr` 解析 `(path, interaction)` tuple**：`(PR, unattended)` = feature branch + push + PR + sub-skill UNATTENDED MODE（v2.40.0 default + `/loop` friendly）；`(direct-commit, attended)` = 留當前 branch + 不開 PR + sub-skill native attended（HITL）。verify gate 判定乾淨、guardrail 全過就 merge（PR）或在預設 branch 上 push（direct-commit），再以 `ORCHESTRATED BY /idd-all` 跑 `/idd-close`，回報 `Done:`／`Undo:`（#392）；沒過就停在 verified 回報 `Stopped:`；v4.3.0+ 設了停止模式（`--stop` 或 config `verify_stop.mode`）時，要不要再修、停下時合不合併由 `close-stage.py next` 依模式回答，不乾淨的一輪也可能合併（#595）；`--review` 停在 verified、不 merge 不 close。Spectra path 走 discuss→propose→apply chain — v2.46.0。v2.83.0+ **multi-issue batch mode**（`idd-all #a #b #c`）= conflict-class-**ordered sequential** backlog drain（#182；真並發 stateful lane 為 **deferred**——within-window agent teams 是 worktree-isolation 的 Case A、TeamCreate 已廢棄；conflict-class taxonomy 是「手動/未來並行」的安全契約，見 [`references/parallel-orchestration.md`](references/parallel-orchestration.md)）。不帶 issue（或單獨的 `rest`）= **rest mode**（#478）：`scripts/rest-queue.py` 把每張 open issue 分進九類之一，只逐張跑 candidate，path（預設 PR；使用者選了才是 direct-commit，#583）與 `--review` 存在 run 的狀態裡，每一張在自己的資料夾（`.claude/worktrees/rest-<N>/` 的 clone）跑、啟動的工作樹不動，rest 不刪資料夾、報告列出每一個由人刪（各位置的處理見 `references/working-tree-writers.md`），已有 PR 或 branch 的記為 existing work 不接手（#566），最後印一份總報告。**合併後刪掉這次 run 的 branch**（#644）：close stage 合併 PR 之後，遠端與本機的 branch 在 tip 等於 PR head 時刪掉（遠端那一條另外要沒有別的 open PR 用到它），回報附還原指令；`--keep-branch` 或 config `merged_branch: keep` 保留。**Chain 是預設**（#457）：途中衍生的 issue 與 epic 的 children 在同一條 branch、同一個 PR 解，每一張都通過 verify 才合併並逐張結案；`--no-chain` 或 config `"chain": false` 關掉，rest mode、雲端與 direct-commit 不 chain，見下方 § Chain |
 
 ## Use-Case Routing（v2.37.0+）
 
@@ -179,32 +178,27 @@ diagnose 判斷 Complexity → Simple 走 implement，SDD-warranted 預設走 sp
 `idd-all` 走 SDD path 時(v2.28.0+)會把 discuss → propose → apply 三步串成 unattended chain — 每步用 args 傳 hint 抑制 spectra 的 AskUserQuestion checkpoint。手動跑 SDD path 仍維持 attended（每個 spectra-* 自己會問 user）。
 ```
 
-### Chain-Solve Mode (v2.55.0+)
+### Chain（`/idd-all` 的預設，#457）
 
-當 root issue 解到一半,sub-skill spawn 出 follow-up issue(sister bug / verify follow-up / mid-plan tangential / sister concern)時,**`/idd-all-chain #N`** 自動把 root + auto-emergent spawn 整鏈拉進**單一 cluster branch + 單一 review PR**:
+一張 issue 解到一半,sub-skill 開出的 issue(sister bug / verify follow-up / mid-plan tangential / sister concern)接著在同一條 branch 上解,進同一個 PR。不問人、不用旗標:
 
 ```
-/idd-all-chain #28
-  ├─ Phase 0: 建 idd/chain-28-<slug> branch + 初始化 spawn manifest
-  ├─ Phase 2: queue=[#28] → /idd-all #28 --in-chain
-  │   └─ idd-implement Step 5.7 spawn #34 (sister-bug, same skill) → manifest 記下
-  │       → eligibility check pass → enqueue
-  ├─ Phase 2: pop #34 → /idd-all #34 --in-chain → ...
-  ├─ Phase 3: 開 cluster PR (title prefix `chain:`, collapsed details per issue)
-  └─ Phase 4: STOP — user 接手 review → merge → /idd-close #28 #34 ...
+/idd-all #28
+  ├─ Phase 1-4: #28 照單張流程解完、驗證通過（途中開了 #34，記進 spawn manifest）
+  ├─ Phase 4.2: chain-queue.py next → /idd-all #34 --in-chain → record（#34 開了 #41，排到最前面）→ #41 → done
+  ├─ Phase 5:   一次 push，一個 PR：Refs #28 #34 #41
+  └─ Phase 5c:  三張都通過才 merge，再逐張 /idd-close；有一張沒過就停在 verified
 ```
-
-跟既有 mechanism 的關係:
 
 | Mechanism | When | Issue scope | PR scope |
 |-----------|------|-------------|----------|
-| `/idd-all #N` | Single issue lifecycle | 1 pre-known | 1 PR |
-| `/idd-implement #N #M --pr` (cluster-PR) | Multi-issue user-pre-known | N pre-known | 1 PR |
-| **`/idd-all-chain #N`** | **Root + auto-emergent ripple** | **1 root + N hot-emergent** | **1 PR** |
+| `/idd-all #N` | 一張 issue,連同它帶出來的 | 1 + 途中衍生的 | 1 PR |
+| `/idd-all #EPIC` | epic 還開著的 children | children + 途中衍生的(epic 自己不實作、不結案) | 1 PR |
+| `/idd-implement #N #M --pr` (cluster-PR) | 人已經知道要一起做的幾張 | N pre-known | 1 PR |
 
-Hard caps(寫死,v2.60.0+ 多 root 配套放寬):per-root `chain_max_depth=3`、global `chain_max_issues=10`(舊版 single-root 為 2/5)。Eligibility = `same_file_as_root OR same_skill_as_root OR spawn_kind="sister-bug"`(不 eligible 仍 file 為 follow-up issue,但不 chain solve)。Verify FAIL = per-root halt(同 root_id 從 QUEUE 移除,其他 root subtree 繼續)+ preserve commits + Phase 4 per-root PASS/FAIL report。永不 auto-close、永不 auto-merge。
+硬上限(寫死):一次 10 張(含根 issue)、衍生 3 層。`upstream-tracking` 不接。沒接的照樣開著,回報逐張列出原因。關掉:`--no-chain`(一次)、config `"chain": false`(一直);rest mode、雲端 session、direct-commit 一律關。要不要跑、跑哪一張由 `scripts/chain-queue.py` 決定,能不能合併由 `scripts/close-stage.py` 決定。
 
-完整契約見 [`references/chain-flow.md`](references/chain-flow.md)(chain shell algorithm)+ [`references/spawn-manifest.md`](references/spawn-manifest.md)(spawn manifest cross-skill schema)。設計理由見 `docs/design-patterns/default-dilemma.md`(為何不是 `/idd-all --chain` flag)。
+完整契約見 [`references/chain-flow.md`](references/chain-flow.md) 與 [`references/spawn-manifest.md`](references/spawn-manifest.md)。為什麼原本是獨立的 skill、後來改成預設,見 `docs/design-patterns/default-dilemma.md`。
 
 ### SDD 和 TDD 都是 IDD 的特例
 

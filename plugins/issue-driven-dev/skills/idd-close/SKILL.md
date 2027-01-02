@@ -1295,7 +1295,7 @@ done
 
 Body MUST contain `**Source**: residue from #${NUMBER} at /idd-close time (Step 3.6)` for traceability.
 
-**這一步不寫 chain 的 spawn manifest（#539）**。`scripts/manifest-append.sh` 的 `spawned-by` 與 `spawn-kind` 是封閉列舉（`references/spawn-manifest.md`），`idd-close` 與 residue follow-up 都不在裡面，不得類推加進去：residue follow-up 是結案時才開的，而 chain 停在 verified、不自己結案，等到有人結案時，能把它排進佇列的那一次 chain 已經結束。這裡原本有一段呼叫，帶的兩個值都不被接受，script 以結束碼 2 結束，錯誤被 `2>/dev/null || true` 吞掉；那段已經拿掉。
+**這一步不寫 chain 的 spawn manifest（#539）**。`scripts/manifest-append.sh` 的 `spawned-by` 與 `spawn-kind` 是封閉列舉（`references/spawn-manifest.md`），`idd-close` 與 residue follow-up 都不在裡面，不得類推加進去：residue follow-up 是結案時才開的，而結案在合併之後：那時 chain 已經結束，manifest 也已經刪掉，沒有佇列可以排進去。這裡原本有一段呼叫，帶的兩個值都不被接受，script 以結束碼 2 結束，錯誤被 `2>/dev/null || true` 吞掉；那段已經拿掉。
 
 #### Audit trail PATCH
 
@@ -1855,7 +1855,7 @@ Not green (a failing or running check, or `UNREADABLE`) → do not offer the syn
 
 > **雲端 session（#779）**：不問，取 `skip — I'll sync manually later`，要在本機跑的指令寫進 audit 與完成回報。
 
-> **Why prose**: AskUserQuestion is a Claude Code agent-level tool, not a bash function. Embedding `AskUserQuestion(...)` inside fenced bash was a category error caught in #47 P1 finding 2 (idd-all-chain Step 0.4). Same pattern applies here — agent reads bash detection, branches at agent level on `DISTRIBUTION_TYPE != "n/a"`, then handles deliberation as prose.
+> **Why prose**: AskUserQuestion is a Claude Code agent-level tool, not a bash function. Embedding `AskUserQuestion(...)` inside fenced bash was a category error caught in #47 P1 finding 2 (the diagnosis question of a skill that is gone, #457). Same pattern applies here — agent reads bash detection, branches at agent level on `DISTRIBUTION_TYPE != "n/a"`, then handles deliberation as prose.
 
 When `DISTRIBUTION_TYPE` is plugin/MCP/CLI/mixed, the agent **first** composes the chain command from the resolution table below using `$DISTRIBUTION_TYPE` and `$PLUGIN_NAME` (set in Detection invocation), then invokes **AskUserQuestion** per IC_R011 canonical 3-option pattern:
 

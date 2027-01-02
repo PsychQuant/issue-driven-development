@@ -96,7 +96,9 @@ Subcommands
         (lib/unattended-state.sh; --run-id R: only the record of that run, else exit 4; 4 as well when another run made
         the state folder since the first look), under the same locks: the whole clean-up of an issue
         in one command, which rest mode uses, and Phase 6 of a run that names its issue (#620): with --keep-stopped yes the
-        run and the result of a run that stopped without a merge stay (stopped_to_resume). In the directory of an issue that a rest
+        run and the result of a run that stopped without a merge stay (stopped_to_resume). What goes takes the chain of the
+        run along (#457): its state, the spawn manifest and the records of the issues it ran. With --finish yes, for an issue a
+        chain runs now, nothing is removed: its record and the marker are the chain's. In the directory of an issue that a rest
         run made, K must be the token of that run, and a token given where that run can
         no longer be found is refused too (exit 4 otherwise: nothing is removed). run likewise writes nothing for such an issue without that token. Every write for an issue of a
         rest run (init's record, run's removal and its result, reset's removals) is made holding the lock of that run,
@@ -114,7 +116,13 @@ Subcommands
         what comes next, then init again. Prints one JSON line. Exit 0: none, not-merged (the result and its run
         are removed) or merged (closes says whether this session closes the issue); 3 unsettled, all is kept; 4 the
         token is refused at C; 64 usage.
-  confirm-close --cwd C --repo O/R --issue N
+  chain-check --cwd C --repo O/R --issue N
+        For the text of the pull request (#457): does every issue of the chain of N pass guardrail 1? Prints one JSON line:
+        chain (other issues were solved in this run), state (none, clean, not_clean) and reason. `run` asks the same again
+        and merges a chain only when every issue in it passes; the squash message names them all, and the result lists them
+        as `issues`. Exit 0, 64 usage.
+  confirm-close --cwd C --repo O/R --issue N [--of R]
+        --of: N is an issue of the chain of R, whose run merged (#457).
         After /idd-close: the issue is CLOSED and a comment by this account
         that opens with the canonical '## Closing Summary' heading was posted
         after the merge or push recorded in the result file. Exit 0 confirmed,
@@ -202,6 +210,7 @@ from ghread import (CI_GATE, CI_GATE_RESULTS, GH, GIT, JOB_LINK_RE, SLEEP, TEST,
 from intent import (check_intent, check_premise, check_issue_authors, check_meeting, check_others,  # noqa: E402
                     check_pr_people, is_decision, issue_meta)
 from openpr import Unread, opening_line  # noqa: E402
+import chainstate  # noqa: E402  the chain of a run (#457): read here, written by chain-queue.py
 from stopmode import MODES, answered_fix, decide, fix_key, waiting_rows  # noqa: E402  scripts/lib/stopmode.py — when the fix loop stops (#595)
 
 WRITE_PERMS = {"WRITE", "MAINTAIN", "ADMIN"}
@@ -1143,7 +1152,28 @@ def reset_files(cwd, n, token, keep_stopped):
     if keep_stopped and stopped_to_resume(cwd, n):
         return [], (f"close-stage: reset kept the run of #{n} and its result: nothing was merged, and the close stage can run "
                     "again for the same commit while the run is not older than 24 hours (counted from its last verify round)")
-    return [p for p in (state_path(cwd, n), result_path(cwd, n)) if os.path.lexists(p)], ""
+    try:   # #457: the chain goes with the run it was merged by, with the records of the issues it ran. One that holds
+        # issues, run or waiting, and was not merged stays: the next run of #n takes them up or stops
+        # (chain-queue.py start). So does a state that cannot be read, which nobody may take for "no chain"
+        try:
+            st = chainstate.read(cwd, n)
+            stays = chainstate.holds(st)
+        except chainstate.Unusable:
+            stays = True
+        chain = [] if stays and result_kind(cwd, n)[0] != "merged" else chainstate.files(cwd, n)
+    except chainstate.Unusable as exc:
+        raise Stop(str(exc))
+    return [p for p in (state_path(cwd, n), result_path(cwd, n)) if os.path.lexists(p)] + chain, ""
+
+
+def in_a_chain(cwd, n):
+    """The root of the chain that runs issue n here now, for a record a sub-run of a chain wrote; None otherwise (#457)."""
+    rec = the_record(cwd, n) or {}
+    try:
+        held = chainstate.holding(cwd, n, rec.get("branch"))
+    except chainstate.Unusable:
+        return None
+    return held["root"] if held and rec.get("in_chain") else None
 
 
 def cmd_reset(argv):
@@ -1155,6 +1185,11 @@ def cmd_reset(argv):
     finish = "--finish" in a   # also the unattended marker: the whole clean-up of the issue, in one command
     cwd, n = os.path.realpath(a["--cwd"]), int(a["--issue"])
     root = rest_root_of(cwd, n)
+    chain = in_a_chain(cwd, n) if finish else None
+    if chain:   # the close stage of the root reads this record, and the marker is the root's: both go with its clean-up
+        print(f"close-stage: reset kept the run of #{n} and the unattended marker: they belong to the chain of #{chain}",
+              file=sys.stderr)
+        return 0
     try:
         with (rest_lock(root) if root else contextlib.nullcontext()):   # the token and the removal under one lock
             why = displaced_in(cwd, n, a.get("--rest-token"))
@@ -1213,6 +1248,9 @@ def cmd_reset(argv):
                 if finish or os.path.lexists(answer):   # #639: looked at again under the lock; removed as the gate does (#623)
                     invalidate_gate_answer(a["--cwd"], a["--issue"])
                 if finish:   # the marker's own clear (#123)
+                    spawned = chainstate.manifest_path(cwd, n)
+                    if spawned:   # also of a run whose record stays: nothing joins its chain any more (#457)
+                        os.unlink(spawned)
                     clear_marker(cwd)
             finally:
                 if lock is not None:
@@ -1299,6 +1337,7 @@ def cmd_handover(argv):
                     os.unlink(path)
             if rec:
                 write_state(to, n, dict(rec, branch=branch, ci_results=state_dir(to)))
+                chainstate.move(cwd, to, n, branch)   # #457
         marker = safe_path(os.path.join(state_dir(cwd), MARKER))
         if os.path.isfile(marker):
             with open(marker, encoding="utf-8") as src, \
@@ -1309,7 +1348,7 @@ def cmd_handover(argv):
             with state_lock(cwd, n):
                 os.unlink(state_path(cwd, n))
         clear_marker(cwd)
-    except (Stop, OSError) as exc:
+    except (Stop, chainstate.Unusable, OSError, ValueError) as exc:
         print(f"close-stage: handover failed: {exc}", file=sys.stderr)
         return 3
     print(json.dumps({"cwd": to, "branch": branch, "run_state": "moved" if rec else "none", "left_on": left_on or None},
@@ -2008,7 +2047,7 @@ def merge_gate(st, rc, gate, sha, accept=None):
 
 # ── run: shared checks ─────────────────────────────────────────────────────
 
-def check_age(st, n):
+def check_age(st, n, others=()):
     """Stop when the run is too old to merge or push for (#576). Asked when the stage starts and again right before the
     merge or the push: the CI wait in between can last an hour and more."""
     try:
@@ -2017,9 +2056,10 @@ def check_age(st, n):
         raise Stop("the run state has no readable creation time — not merging")
     # A run can be long (several verify rounds, a wait for a person), so its age counts from the last verify round it
     # recorded (#595 for stop modes, #576 for every run). What came after the run began is still read from its start.
-    if st.get("rounds"):
+    # `others`: the runs of the issues of its chain, which were verified after it (#457).
+    if any(r.get("rounds") for r in (st, *others)):
         try:
-            last = parse_iso(st["rounds"][-1]["at"])
+            last = max(parse_iso(r["rounds"][-1]["at"]) for r in (st, *others) if r.get("rounds"))
         except (KeyError, ValueError, TypeError):
             raise Stop("the run state has no readable time for its last verify round — not merging")
     again = f"run the same /idd-all command for #{n} again, with the flags you used"
@@ -2038,7 +2078,7 @@ def before_landing(cwd, repo, n, st, sha, partial):
     cur = read_state(cwd, repo, n)
     if (cur.get("run_id"), cur.get("created_at")) != (st.get("run_id"), st.get("created_at")):
         raise Stop("the run state was replaced while the close stage ran — not merging or pushing")
-    check_age(cur, n)
+    check_age(cur, n, chain_runs(cwd, repo, n, cur))
     if ci_failed(cur, sha) != (partial.get("ci_earlier_failures") or []):
         partial["rerun"] = "person"
         raise Stop(f"guardrail 2 (CI) — a failure of {sha[:7]} was recorded while the close stage ran; it is run again only when "
@@ -2050,8 +2090,144 @@ def load_state(cwd, repo, n):
         st = read_state(cwd, repo, n)
     except Stop as exc:
         raise Stop(f"{exc} (Step 0.7 records the run's flags) — not merging")
-    check_age(st, n)
+    check_age(st, n, chain_runs(cwd, repo, n, st))
     return st
+
+
+# ── a chain: the other issues of the same pull request (#457) ──────────────
+
+def chain_of(cwd, n, st):
+    """The chain of this run when it solved other issues, its root is an epic, or it did not end; else None. Stop when it
+    cannot be used."""
+    if st.get("path") != "PR":
+        return None
+    try:
+        chain = chainstate.read(cwd, n)
+    except chainstate.Unusable as exc:
+        raise Stop(f"chain — its record cannot be used: {exc}")
+    if not chainstate.active(chain):
+        return None
+    if chain["run_id"] != st.get("run_id") or chain["branch"] != st.get("branch"):
+        raise Stop("chain — the record here is of another run or another branch")
+    return chain
+
+
+def member_run(cwd, repo, n, st, m):
+    """The run of a chain's issue as the close stage judges it: it may merge now, and the quota the root found used up
+    counts for it, because only the root asked (#633)."""
+    rec = read_state(cwd, repo, m["issue"])
+    if rec.get("in_chain") is not True or rec.get("branch") != st.get("branch"):
+        raise Stop(f"chain — the run recorded for #{m['issue']} is not the one of the chain of #{n}")
+    return dict(rec, in_chain=False, review=False, cross_model_quota=st.get("cross_model_quota"))
+
+
+def chain_runs(cwd, repo, n, st):
+    chain = chain_of(cwd, n, st)
+    return [] if chain is None else [member_run(cwd, repo, n, st, m) for m in chain["members"] if m["outcome"] == "verified"]
+
+
+def chain_passed(chain):
+    why = chainstate.why_not(chain)
+    if why:
+        raise Stop(f"chain — {why}: a chain merges only when every issue in it passes verify")
+
+
+def chain_parts(cwd, repo, n, st, chain, base, sha):
+    """[(issue, its run, from, to)]: the commits each verify report of the chain is about. Together they are all of
+    base..sha, so every commit was reviewed in one of them: each range begins where the ones before it ended, or earlier,
+    and a member of an earlier run of #n can lie inside the range of #n, which its new run verified again."""
+    within = lambda a, b: a == b or run_cmd([GIT, "-C", cwd, "merge-base", "--is-ancestor", a, b])[0] == 0
+    parts = [(m["issue"], member_run(cwd, repo, n, st, m), m["before"], m["after"]) for m in chain["members"]]
+    at = base
+    if not chain["epic"]:
+        at = chain["root_to"] or sha
+        parts.insert(0, (int(n), st, base, at))
+    # by where each begins in the history: an issue that ran again is the last of the members, and begins where its first run did
+    for m in sorted(chain["members"], key=lambda m: int(git(cwd, "rev-list", "--count", f"{base}..{m['before']}"))):
+        if within(m["after"], at):
+            continue
+        if not within(m["before"], at):
+            raise Stop(f"chain — the commits {at[:7]}..{m['before'][:7]} before #{m['issue']} were reviewed in no verify of the chain")
+        at = m["after"]
+    if at != sha:
+        raise Stop(f"chain — the commits {at[:7]}..{sha[:7]} came after the last verify of the chain")
+    return parts
+
+
+def chain_names(cwd, n, chain, base, sha):
+    """(foreign, known, hits) of base..sha, as not_named says them, for a chain: a commit that a run of an issue made has to
+    name that issue, every other one #n. Stop for one that does not."""
+    theirs = set()
+    for m in chain["members"]:
+        for start, end in m["ranges"]:
+            theirs |= {c[:7] for c in git(cwd, "log", "--format=%H", f"{start}..{end}").split()}
+            bad = not_named(cwd, start, start, end, m["issue"])[0]
+            if bad:
+                raise Stop(f"commit(s) {', '.join(bad)} of the run of #{m['issue']} do not reference #{m['issue']} — not merging")
+    foreign, known, hits = not_named(cwd, base, base, sha, n)
+    foreign = [c for c in foreign if c not in theirs]
+    if foreign:
+        raise Stop(f"commit(s) {', '.join(foreign)} of the run of #{n} do not reference #{n} — not merging")
+    return [], [c for c in known if c not in theirs], hits
+
+
+def chain_gate(cwd, repo, n, st, chain, base, sha):
+    """Guardrail 1 for a chain: every issue in it passes, by the rules a run of that issue alone has to pass; otherwise
+    Stop with the first that does not. Returns (the parts, the gate answers)."""
+    chain_passed(chain)
+    parts, gates = chain_parts(cwd, repo, n, st, chain, base, sha), []
+    for issue, rec, start, end in parts:
+        rc, gate = judge_report(repo, issue, end, start, parse_iso(rec["created_at"]))
+        try:
+            merge_gate(rec, rc, gate, end)
+        except Unread:
+            raise
+        except Stop as exc:
+            raise Stop(f"#{issue}: {exc}")
+        gates.append(gate)
+    return parts, gates
+
+
+def chain_people(cwd, repo, n, st, me, chain):
+    """Nobody else got involved with an issue of the chain, and its intent was confirmed: what run asks for its own issue.
+    Asked too for each epic whose list said which issues join. An issue waited before its run began, and the chain had
+    decided by then that it joins: what somebody wrote meanwhile counts as well (`since`).
+    Returns the number of comments with Proposed Corrections nobody answered."""
+    left = 0
+    todo = [(e["issue"], None, e["since"]) for e in chain["epics"]] \
+        + [(m["issue"], member_run(cwd, repo, n, st, m), m["since"]) for m in chain["members"]]
+    for issue, rec, since in todo:
+        comments, meta = issue_comments(repo, issue), issue_meta(repo, issue)
+        try:
+            check_issue_authors(repo, meta)
+            check_others(me, min(parse_iso(since), parse_iso(rec["created_at"])) if rec else parse_iso(since), comments, meta)
+            if rec:
+                check_meeting(comments)
+                left += check_intent(repo, issue, rec, comments, issue_view(repo, issue))
+        except Unread:
+            raise
+        except Stop as exc:
+            raise Stop(f"#{issue}: {exc}")
+    return left
+
+
+def cmd_chain_check(argv):
+    a = parse(argv, {"--cwd": "value", "--repo": "value", "--issue": "value"})
+    if a is None or not common_ok(a):
+        return usage("chain-check needs --cwd <dir> --repo owner/repo --issue <digits>")
+    cwd, repo, n = os.path.realpath(a["--cwd"]), a["--repo"], a["--issue"]
+    out = {"chain": False, "state": "none", "reason": ""}
+    try:
+        st = read_state(cwd, repo, n)
+        chain = chain_of(cwd, n, st)
+        if chain:
+            out = {"chain": True, "state": "clean", "reason": ""}
+            sha = git(cwd, "rev-parse", "HEAD")
+            chain_gate(cwd, repo, n, dict(st, review=False), chain, git(cwd, "merge-base", f"origin/{st['default']}", sha), sha)
+    except Exception as exc:   # fail closed: the text of the pull request does not promise a merge
+        out = {"chain": True, "state": "not_clean", "reason": str(exc)}
+    print(json.dumps(out, ensure_ascii=False))
+    return 0
 
 
 def check_origin(cwd, repo):
@@ -2745,8 +2921,17 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False, a
         check_taken_over(st, cwd, repo, n, took, base, sha, comments)
         check_no_ci_failure(st, cwd, n, took, sha, comments, earlier, partial)
 
-    rc, gate = judge_report(repo, n, sha, base, since)
-    merge_gate(st, rc, gate, sha, accept)
+    chain = chain_of(cwd, n, st)
+
+    def verified():   # guardrail 1, asked twice: [(issue, run, from, to)] and the gate answers
+        if chain:
+            if chain_of(cwd, n, st) != chain:
+                raise Stop("chain — its record changed while the close stage ran")
+            return chain_gate(cwd, repo, n, st, chain, base, sha)
+        rc, gate = judge_report(repo, n, sha, base, since)
+        merge_gate(st, rc, gate, sha, accept)
+        return [(int(n), st, base, sha)], [gate]
+    parts, gates = verified()
 
     # Local CI decides; remote checks are waited for only in remote mode. With a local pass they are read once,
     # right before the merge, and reported (capability local-ci-gate: they do not block the merge decision).
@@ -2769,7 +2954,7 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False, a
                    + ", ".join(str(r.get("url", "?")) for r in refs))
     # The PR's commits, read from local git over the exact range (local HEAD == PR head was checked
     # above): `gh pr view --json commits` is capped and would leave later commits unscanned (r3 #2).
-    foreign, known, hits = not_named(cwd, base, base, sha, n)
+    foreign, known, hits = chain_names(cwd, n, chain, base, sha) if chain else not_named(cwd, base, base, sha, n)
     if known:
         partial["commits_on_default"] = known
     if foreign:
@@ -2781,7 +2966,11 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False, a
 
     subject = f"{pr.get('title') or ''} (#{pr['number']})"
     how = f"stop mode {st['verify_stop']}" if st.get("verify_stop") else "a clean verify"
+    gate = gates[0]
     body = f"Refs #{n}\n\nMerged by /idd-all after {how}: {gate.get('verify_url')}\n"
+    if chain:
+        body = (f"Refs {' '.join('#' + str(i) for i in chainstate.issues(chain))}\n\nMerged by /idd-all after every issue of the chain passed "
+                "verify:\n" + "".join(f"- {g.get('verify_url')}\n" for g in gates))
     if accept:   # the message says so for good: a person decided, and what was set aside for it (#641)
         partial["merged_by_decision"] = dict(accept)
         body = (f"Refs #{n}\n\nMerged by the maintainer's decision ({accept['decision']}) after the verify report "
@@ -2793,11 +2982,13 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False, a
 
     # The CI wait can take minutes: everything that can change meanwhile is read again right before the merge.
     base = pr_base(cwd, repo, default, sha)
-    rc, gate = judge_report(repo, n, sha, base, since)
-    merge_gate(st, rc, gate, sha, accept)
+    parts, gates = verified()
+    gate = gates[0]
     me = session_login()
     comments = issue_comments(repo, n)
     check_others(me, since, comments, issue_meta(repo, n))
+    if chain:
+        chain_people(cwd, repo, n, st, me, chain)
     if st.get("rest_root") not in (None, "none"):   # the Diagnosis can have changed during the wait as well (#673)
         check_premise(comments)
     if took:
@@ -2828,7 +3019,8 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False, a
     try:
         partial.update({"pr": pr["number"], "pr_url": pr.get("url"), "verified_sha": sha, "reviewed_base": base,
                         "verify_url": gate.get("verify_url"), "ci": ci, "local_ci": local,
-                        "low_in_scope": gate.get("low_in_scope") or 0, "default": default, **remote,
+                        "low_in_scope": sum(g.get("low_in_scope") or 0 for g in gates), "default": default, **remote,
+                        **({"issues": chainstate.issues(chain), "verify_urls": [g.get("verify_url") for g in gates]} if chain else {}),
                         "merge_attempted": True, "repo": repo, "issue": int(n)})   # what a merge found from it reports (#478)
         # Written before the merge call: if this process dies after GitHub merged, the
         # result still says a merge may have happened (r4 #34).
@@ -2873,7 +3065,8 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False, a
     return {"status": "merged", "pr": pr["number"], "pr_url": pr.get("url"), "merge_sha": merge_sha,
             "merged_at": view.get("mergedAt"),
             "verified_sha": sha, "reviewed_base": base, "verify_url": gate.get("verify_url"), "ci": ci,
-            "local_ci": local, "low_in_scope": gate.get("low_in_scope") or 0, "default": default, **remote, **ci_tries(partial),
+            "local_ci": local, "low_in_scope": sum(g.get("low_in_scope") or 0 for g in gates), "default": default, **remote, **ci_tries(partial),
+            **({"issues": partial["issues"], "verify_urls": partial["verify_urls"]} if chain else {}),
             **({"merged_by_decision": partial["merged_by_decision"]} if accept else {}),
             **({"commits_on_default": partial["commits_on_default"]} if "commits_on_default" in partial else {})}
 
@@ -3173,7 +3366,7 @@ def run_locked(a, timeout, grace):
         if stopped_run(cwd, int(n), st.get("rest_root")):
             raise Stop("the rest run was stopped (rest-queue.py stop): it merges nothing more and pushes nothing more — the run stays at verified")
         if st.get("in_chain"):
-            raise Stop("--in-chain: /idd-all-chain owns the cluster PR (no merge, no close)")
+            raise Stop("--in-chain: the issue is part of a chain, and the run of its root merges (no merge, no close)")
         if st.get("path") != st.get("requested_path"):
             raise Stop(f"the run was downgraded from {st.get('requested_path')} to {st.get('path')} "
                        "(ralph-loop missing) — stays at verified; a person decides where the change goes")
@@ -3193,10 +3386,16 @@ def run_locked(a, timeout, grace):
         check_meeting(comments)
         check_issue_authors(repo, meta)
         check_others(me, since, comments, meta)
-        corrections = check_intent(repo, n, st, comments, issue)
+        chain = chain_of(cwd, n, st)
+        corrections = check_intent(repo, n, st, comments, issue, epic=bool(chain and chain["epic"]))
+        if chain:   # #457: what the run asks for its own issue it asks for each of the others
+            chain_passed(chain)
+            corrections += chain_people(cwd, repo, n, st, me, chain)
         if st.get("rest_root") not in (None, "none"):   # no person named the issue (#673)
             check_premise(comments)
         partial["proposed_corrections"] = corrections   # in the result written before the merge call too
+        if chain and "--accept-report" in a:
+            raise Stop("--accept-report: a decision names one report of one issue, and this pull request holds a chain — a person merges it")
         accept = accept_request(cwd, n, st, a, comments) if "--accept-report" in a else None
         if st.get("path") == "PR":
             result = run_pr(st, cwd, repo, n, timeout, grace, partial, guard, retry="--retry" in a, accept=accept,
@@ -3348,19 +3547,21 @@ def cmd_settle(argv):
 
 
 def cmd_confirm(argv):
-    a = parse(argv, {"--cwd": "value", "--repo": "value", "--issue": "value"})
-    if a is None or not common_ok(a):
-        return usage("confirm-close needs --cwd --repo --issue")
+    a = parse(argv, {"--cwd": "value", "--repo": "value", "--issue": "value", "--of": "value"})
+    if a is None or not common_ok(a) or not re.match(r"^[0-9]+$", a.get("--of", "0")):
+        return usage("confirm-close needs --cwd --repo --issue, and for an issue of a chain --of <the issue of the run>")
     if cloudsession.is_cloud():   # #416
         print(json.dumps({"status": "not_confirmed", "reason": cloudsession.NO_MERGE}, ensure_ascii=False))
         return 3
     cwd, repo, n = a["--cwd"], a["--repo"], a["--issue"]
     try:
         try:
-            with open(result_path(cwd, n), encoding="utf-8") as fh:
+            with open(result_path(cwd, a.get("--of", n)), encoding="utf-8") as fh:
                 res = json.load(fh)
         except (OSError, ValueError):
             raise Stop("no close-stage result for this issue")
+        if int(n) not in (res.get("issues") or [int(a.get("--of", n))]):   # #457
+            raise Stop(f"the run of #{a.get('--of', n)} merged no work of #{n}")
         if res.get("status") not in ("merged", "pushed") or not res.get("done_at"):
             raise Stop("the close stage did not merge or push, so there is nothing to confirm")
         # GitHub's own clock where GitHub recorded the event (the merge); the local clock, with slack, for a push.
@@ -3878,7 +4079,7 @@ def cmd_pr_check(argv):
 
 HANDLERS = {"rest-review": cmd_rest_review, "init": cmd_init, "reset": cmd_reset, "gate": cmd_gate, "next": cmd_next,
             "place": cmd_place, "push": cmd_push, "handover": cmd_handover,
-            "pr-check": cmd_pr_check, "delete-branch": cmd_delete_branch,
+            "chain-check": cmd_chain_check, "pr-check": cmd_pr_check, "delete-branch": cmd_delete_branch,
             "run": cmd_run, "approval-line": cmd_approval_line, "settle-merge": cmd_settle, "confirm-close": cmd_confirm}
 # The commands that take the token of a rest run (closed list): init with a rest root; run for an issue whose record
 # names one or whose directory is that of an issue a rest run made; reset in such a directory; gate and next, which
@@ -3892,7 +4093,7 @@ REST_TOKEN = ("init", "run", "reset", "gate", "next", "settle-merge")
 
 def main(argv):
     if not argv:
-        return usage("subcommand required: init | reset | handover | gate | next | pr-check | run | approval-line | settle-merge | confirm-close | delete-branch")
+        return usage("subcommand required: init | reset | handover | gate | next | chain-check | pr-check | run | approval-line | settle-merge | confirm-close | delete-branch")
     sub, rest = argv[0], argv[1:]
     if sub not in HANDLERS:
         return usage(f"unknown subcommand '{sub}'")

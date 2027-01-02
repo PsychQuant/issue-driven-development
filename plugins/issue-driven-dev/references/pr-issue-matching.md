@@ -88,7 +88,7 @@ REF_RE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-ref.py" "$NUMBER") || e
 git log --oneline -E --grep="$REF_RE"
 ```
 
-`--then " scope"` 讓一段文字接在號碼後面（`#N scope`）。呼叫點：`idd-update` Step 3、`idd-close` Step 1 與 Step 1.6（含 `scripts/close-final-state.py`，它以 `-E` 讀 pattern）、`idd-issue` Step 4.8、`idd-verify` Step 0.5、`idd-all-chain` 的報告、`idd-report`、`idd-reorganize` Step 2（由 `scripts/reorganize-downstream.py` 呼叫，#959），以及 `scripts/marketplace-members.py`（縮小發布候選，直接 import 模組）。`idd-verify` Step 0.7 比對的是已經抽出的 `#N` 清單，用整行比對（`grep -qx`）。`scripts/tests/commit-issue-ref` 檢查以上各點。
+`--then " scope"` 讓一段文字接在號碼後面（`#N scope`）。呼叫點：`idd-update` Step 3、`idd-close` Step 1 與 Step 1.6（含 `scripts/close-final-state.py`，它以 `-E` 讀 pattern）、`idd-issue` Step 4.8、`idd-verify` Step 0.5、`idd-report`、`idd-reorganize` Step 2（由 `scripts/reorganize-downstream.py` 呼叫，#959），以及 `scripts/marketplace-members.py`（縮小發布候選，直接 import 模組）。`idd-verify` Step 0.7 比對的是已經抽出的 `#N` 清單，用整行比對（`grep -qx`）。`scripts/tests/commit-issue-ref` 檢查以上各點。
 
 ## 為什麼不用 GitHub 記下的引用（timeline 的 `cross-referenced`）
 
@@ -122,7 +122,7 @@ issue 所在的 repo 與放程式的 repo 是兩個 repo 時（issue tracker 與
 | 位置 | 用途 | 方式 | 誤配後果 |
 |---|---|---|---|
 | `skills/idd-all/SKILL.md` Step 0.4 | 開工前檢查（PR 模式在建 branch 之前） | helper | 重複診斷與實作 |
-| `skills/idd-all-chain/SKILL.md` Phase 0.4 | 開工前檢查 | helper | 同上 |
+| `scripts/chain-queue.py` | epic 的 child 進 chain 之前（已有 PR 或 branch 的不接，#457） | helper | 同上 |
 | `skills/idd-implement/SKILL.md` 入口 | 直接被呼叫時的開工前檢查 | helper | 同上 |
 | `skills/idd-diagnose/SKILL.md` Step 1 之後 | 寫進 Diagnosis 的 `### Existing work`，只報告 | helper | 診斷漏掉已有的 PR |
 | `skills/idd-close/SKILL.md` Step 1.5 | PR gate | helper（gate 語意不變：E1 與 E2 都擋） | 誤以為有未 merge 的 PR → **擋住合法的 close** |

@@ -99,16 +99,16 @@ assert_output_grep "ic-r011 §4.2: a follow-up that was not filed leaves an audi
 # The wrapper has to accept the verb the procedure now names.
 assert_output_grep "gh-egress.sh documents the create verb" "gh-egress.sh <create|" "$PLUGIN_ROOT/scripts/gh-egress.sh"
 
-# ── #427: the four writes #226 never reached ──
-# spec-example: gh-egress-call-sites / the four writes that went around the wrapper
-for sk in idd-plan idd-clarify idd-all-chain; do
+# ── #427: the writes #226 never reached ──
+# spec-example: gh-egress-call-sites / the writes that went around the wrapper
+for sk in idd-plan idd-clarify; do
   assert_output_grep "$sk: routes egress via gh-egress.sh (#427)" "gh-egress.sh" "$SK/$sk/SKILL.md"
   assert_output_grep "$sk: carries a scrub attestation (#427)"    "--scrub-attested" "$SK/$sk/SKILL.md"
 done
-for sk in idd-clarify idd-all-chain; do
+for sk in idd-clarify; do
   assert_output_grep "$sk: cites privacy-scrubbing rule for \$SCRUB_LEVEL" "privacy-scrubbing" "$SK/$sk/SKILL.md"
 done
-for sk in idd-plan idd-clarify idd-close idd-all-chain; do
+for sk in idd-plan idd-clarify idd-close; do
   assert_output_grep "$sk: Step 0 has a privacy_scrub_gate task (#427)" 'TaskCreate(name="privacy_scrub_gate"' "$SK/$sk/SKILL.md"
 done
 refute_output_grep "idd-plan: raw Implementation Plan comment gone" \
@@ -122,19 +122,15 @@ refute_output_grep "idd-close: raw residue follow-up create gone" \
 assert_output_grep "idd-close: the residue follow-up is filed via gh-egress.sh create" \
   'NEW_ISSUE_URL=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" create --repo "$GITHUB_REPO"' "$SK/idd-close/SKILL.md"
 assert_output_grep "idd-close: a residue follow-up that was not filed is not recorded as filed" "Not filed: " "$SK/idd-close/SKILL.md"
-refute_output_grep "idd-all-chain: raw root-body edit gone" \
-  'gh issue edit "$ROOT_ISSUE" -R "$GITHUB_REPO" --body "$NEW_BODY"' "$SK/idd-all-chain/SKILL.md"
-assert_output_grep "idd-all-chain: a body that could not be read is not overwritten" 'audit not written' "$SK/idd-all-chain/SKILL.md"
 
 # ── #832: a pull request's title and body go through the wrapper too ──
 # spec-example: gh-egress-call-sites / the pull request writes that went around the wrapper
 REFS="$PLUGIN_ROOT/references"
-for f in "$SK/idd-implement/SKILL.md" "$SK/idd-all-chain/SKILL.md" "$REFS/pr-flow.md"; do
+for f in "$SK/idd-implement/SKILL.md" "$REFS/pr-flow.md"; do
   n="${f#"$PLUGIN_ROOT"/}"
   assert_output_grep "$n: the pull request is opened through gh-egress.sh pr-create" 'scripts/gh-egress.sh" pr-create ' "$f"
   refute_output_grep "$n: no raw gh pr create with a body is left" 'gh pr create --title "$PR_TITLE" --body "$PR_BODY"' "$f"
 done
-refute_output_grep "idd-all-chain: the raw cluster pull request line is gone" 'PR_URL=$(gh pr create -R "$GITHUB_REPO"' "$SK/idd-all-chain/SKILL.md"
 P5="$(awk '/^### Phase 5: /{on=1} /^### Phase 5c/{on=0} on' "$SK/idd-all/SKILL.md")"
 assert_grep "idd-all Phase 5: a new pull request is opened through pr-create" 'scripts/gh-egress.sh" pr-create ' "$P5"
 assert_grep "idd-all Phase 5: an open one is refreshed through pr-edit" 'scripts/gh-egress.sh" pr-edit ' "$P5"
@@ -202,13 +198,12 @@ assert_eq "fixture: the twenty raw writes and no other line" \
 python3 "$SCAN" --root "$FX/nowhere" >/dev/null 2>&1; assert_eq "a root with no skills directory is a usage error (exit 2)" 2 $?
 python3 "$SCAN" --bogus >/dev/null 2>&1; assert_eq "an unknown argument is a usage error (exit 2)" 2 $?
 
-# ── #427: two blocks, run as written ──
-# spec-example: gh-egress-call-sites / what the two audit blocks do with a failed read and a failed write
+# ── #427: the audit block, run as written ──
+# spec-example: gh-egress-call-sites / what the audit block does with a failed read and a failed write
 fence_after() { # file, text of a heading: the first bash block below it
   awk -v h="$2" 'index($0, h) && !on { on = 1; next } on && /^```bash/ { f = 1; next } f && /^```/ { exit } f { print }' "$1"
 }
 RUN="$FX/run"; mkdir -p "$RUN/bin" "$RUN/plugin/scripts"
-cp "$PLUGIN_ROOT/scripts/issue-body.py" "$RUN/plugin/scripts/"   # the chain audit composes the body with it (#802)
 cat > "$RUN/plugin/scripts/gh-egress.sh" <<'STUB'
 printf '%s\n' "$*" >> "$RUN/egress.log"; while [ $# -gt 0 ]; do [ "$1" = --body ] && printf '%s' "$2" > "$RUN/sent"; [ "$1" = --body-file ] && cat "$2" > "$RUN/sent"; shift; done
 exit "${EGRESS_RC:-0}"
@@ -223,7 +218,6 @@ block() { # block file, then VAR=value …: run it as one Bash call
   env PATH="$RUN/bin:$PATH" CLAUDE_PLUGIN_ROOT="$RUN/plugin" GITHUB_REPO=o/r SCRUB_LEVEL=warn TMPDIR="$RUN" "$@" bash "$b" > "$RUN/out" 2> "$RUN/err"; BRC=$?
 }
 fence_after "$SK/idd-diagnose/SKILL.md" '#### E. Audit trail PATCH' | sed 's/^COMMENT_ID=<.*/COMMENT_ID=9/' > "$RUN/diag.sh"
-fence_after "$SK/idd-all-chain/SKILL.md" '##### proceed-anyway audit trail PATCH (bash)' > "$RUN/chain.sh"
 printf 'the diagnosis\n' > "$RUN/body"
 block "$RUN/diag.sh"
 assert_eq "idd-diagnose audit: written, exit 0" 0 "$BRC"
@@ -258,16 +252,6 @@ refute "idd-issue Step 4.6: a body that could not be read is not overwritten" te
 assert_output_grep "idd-issue Step 4.6: ...and one line says so" "the placeholder was not written: the body of #5" "$RUN/err"
 assert_eq "idd-issue Step 4.6: ...and the skill goes on" 0 "$BRC"
 assert_output_grep "ic-r011: the audit PATCH reads first and stops when it cannot" "讀不到就不寫" "$IC"
-: > "$RUN/body"
-block "$RUN/chain.sh" ROOT_ISSUE=5
-assert_output_grep "idd-all-chain audit: an issue with a title only gets the audit block" "diagnosis bypassed" "$RUN/sent"
-block "$RUN/chain.sh" ROOT_ISSUE=5 GH_RC=1
-refute "idd-all-chain audit: a body that could not be read is not overwritten" test -e "$RUN/egress.log"
-assert_output_grep "idd-all-chain audit: ...and the line Phase 4 lists is printed" "proceed-anyway audit not written" "$RUN/err"
-assert_eq "idd-all-chain audit: ...and the chain goes on" 0 "$BRC"
-block "$RUN/chain.sh" ROOT_ISSUE=5 EGRESS_RC=11
-assert_eq "idd-all-chain audit: a refused write does not stop the chain" 0 "$BRC"
-assert_output_grep "idd-all-chain audit: ...and prints the line with the wrapper's status" "gh-egress exit 11" "$RUN/err"
 
 # ── #881: the two follow-up creates carry only labels the repository has; run as written ──
 # Both passed `confidence:confirmed` and `priority:P3` unchecked. In a repository without them (GitHub's default) the

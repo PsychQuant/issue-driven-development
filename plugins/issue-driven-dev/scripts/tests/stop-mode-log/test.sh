@@ -309,7 +309,7 @@ RBBEFORE=$(cd "$RB" && find cwd home | LC_ALL=C sort)
 (cd "$RB/cwd" && env -i PATH="$RB/bin" HOME="$RB/home" CALLS="$RB/calls" TRACE="$RB/trace" CWD="$RB/cwd" N=41 \
   GITHUB_REPO=o/r CLAUDE_PLUGIN_ROOT=/plugin /bin/bash "$RB/runner.sh") >"$RB/out" 2>"$RB/err"; RBRC=$?
 assert_eq "the gate block run with stand-ins: exit 0, and no command it calls is missing" "0 0" "$RBRC $(grep -c 'not found' "$RB/err")"
-assert_eq "… it calls gh, git three times, jq and python3, and nothing else" "gh git git git jq python3" \
+assert_eq "… it calls gh, git three times, jq twice and python3, and nothing else" "gh git git git jq jq python3" \
   "$(awk '{printf "%s%s", (NR > 1 ? " " : ""), $1}' "$RB/calls" 2>/dev/null)"
 RBSUB=$(python3 - "$RB/calls" <<'EOF'
 import re, sys

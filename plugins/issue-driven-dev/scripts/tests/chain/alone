@@ -1,0 +1,1 @@
+It runs as many of its groups at the same time as there are cores: beside other suites both get slower and nearer to their limits (#457).

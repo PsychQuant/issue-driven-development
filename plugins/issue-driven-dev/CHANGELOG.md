@@ -251,6 +251,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **BREAKING: `/idd-all` solves the issues it files on the way, and the skill `/idd-all-chain` is gone (#457).** After
+  #N passed its verify, the sister bugs, follow-up findings, tangential observations and sister concerns that its run
+  filed are diagnosed, implemented and verified too, on the same branch and in the same pull request; so are the open
+  children of an epic when #N is one. Nobody is asked and no flag is needed. The pull request is merged, and every issue
+  closed, when every issue in it passed its own verify; otherwise everything stops at verified, with the reason.
+  `--no-chain` turns it off for one run, `"chain": false` in the configuration for good; then a derived issue is filed
+  and left for a run of its own, as before. Two limits stay and no flag raises them: 10 issues and 3 levels. The chain
+  is also off in rest mode, where one issue is in flight at a time and a derived issue is handed out with a pull request
+  of its own, in a Claude Code cloud session, which never merges, in a direct-commit run, and when the configuration
+  cannot be read. An epic itself is never implemented or closed; a north-star roadmap still stops every run.
+  Instead of `/idd-all-chain #N` run `/idd-all #N`; there is no alias. Gone with the skill: several roots in one pull
+  request (`/idd-all #a #b` makes one for each), `--bfs`, the branches `idd/chain-*`, the question about issues without a
+  Diagnosis, and the rule that only a finding about the same file joined. An issue of a chain now fixes its In-scope
+  findings as its root does, no longer the Blocking ones only. An issue joins only when its author, the last editor of its
+  body and everybody who commented can write to the repository, and the list of an epic is read only when its author and
+  last editor can; children inside HTML comments no longer count, wherever `tracker-check.py` reads them. One issue that
+  fails now ends the whole queue, where `/idd-all-chain` ended only the part below its root. When a chain was not merged,
+  `/idd-all #N` again takes its issues up while the branch still holds their commits, and stops with what to do when the
+  branch was rewritten; one whose text was changed after its verify runs again. The pull request has one table with the outcome of each issue, and no longer a collapsed section
+  for each issue or the step that filed it. Change `idd-457-chain-into-idd-all`.
 - **`/idd-all rest` reaches the first issue nobody works on without a full check for each one before it (#954).** `next`
   ran the existing-work check once for every candidate, and each run fetched the branches and both lists of pull requests
   again. It now asks about the first candidate by itself and, when that one has work, about all the others in one call (at
@@ -340,8 +360,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (or of a cloud run). In-scope fix findings the mode leaves are listed in the report, and when a finding left is a
   security vulnerability nothing is pushed. This holds for a cloud session and for rest mode with `--review` as well.
   When your config sets `exhaustive-all`, a `--review` run can take more rounds than before, since that mode has no
-  round limit. Without a stop mode nothing changes, and a sub-run of `/idd-all-chain` still fixes Blocking findings
-  only. The argument hint of `/idd-all` now names `--stop`. Change `idd-886-stop-mode-review-depth`.
+  round limit. Without a stop mode nothing changes. The argument hint of `/idd-all` now names `--stop`. Change `idd-886-stop-mode-review-depth`.
 
 ### Fixed
 
@@ -422,7 +441,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   bidi controls. Change `idd-639-gate-answer-error-paths`.
 - **An issue whose title has no English letter or digit gets the branch `idd/<N>` (#935).** The name was `idd/<N>-`,
   which `/idd-all` in rest mode refused to push at the very end, after implement and verify. The name is now made and
-  judged in one place, `scripts/lib/branchname.py`, for `/idd-all`, `/idd-all-chain`, `/idd-implement` and
+  judged in one place, `scripts/lib/branchname.py`, for `/idd-all`, `/idd-implement` and
   `idd-worktree.sh`; a title of both languages keeps its English words (`idd/<N>-pdf`), and a title that could not be read
   stops before a branch is made. Rest mode checks the name of the branch before the diagnosis, by the rule of the push.
   A run that is on `idd/<N>-` goes on with it and can push it; nothing has to be renamed. `/idd-all` and
@@ -596,10 +615,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that were posted before still read. After the fix of such a row verify runs once more; LOW rows need no new round. The
   verdict also did not stop the step that tags: after "no verified tag" it went on and tagged a FAIL round, here and on the
   remote, and `auto_tag.enabled: false` was read as true. It now ends there in both cases, and also when the verdict was not
-  filled in. `/idd-all-chain`, whose runs fix Blocking findings only, goes on past an issue that is left with In-scope fixes
-  and no Blocking finding; the cluster pull request says that the issue is left open, and the final report names the rows
+  filled in. A chain of `/idd-all` (#457) goes on past an issue that is left with In-scope fixes and no Blocking finding,
+  and is not merged; the pull request says that the issue is left open, and the final report names the rows
   (`verify-gate.py` lists them in `in_scope_rows`). When one of the open rows is a security vulnerability, a row that waits
-  for a decision included, or when that was not ruled out for a commit the gate does not call clean, its root counts as
+  for a decision included, or when that was not ruled out for a commit the gate does not call clean, the issue counts as
   failed and the chain pushes nothing and opens no pull request; the report says how to go on. An issue counts as verified
   in a chain only when the gate says so for the commit at `HEAD`, not by the Phase field alone. Changes
   `idd-891-verdict-open-fix`, `idd-350-integration-findings-e` and `idd-891-integration-findings-h`.
@@ -630,8 +649,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `profile.yaml` in a form that is not read (a flow map, a quoted name, `max-time`, `model = x`, every name indented) are
   refused, and no lower layer stands in for them. When no model can be resolved the probe still asks once, without one, and
   its line says why; `idd-verify` stops there, as before. When a probe cannot tell, its line names the model it asked with.
-  The probe of `/idd-all-chain` now has its command written down and names the model too. `codex-call` no longer gets
-  `GIT_CONFIG` from the caller of a probe. Change `idd-971-quota-probe-names-the-model`.
+  The issues of a chain (#457) make no probe of their own. `codex-call` no longer gets `GIT_CONFIG` from the caller of a
+  probe. Change `idd-971-quota-probe-names-the-model`.
 
 ## [7.2.0] - 2027-01-02
 

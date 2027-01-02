@@ -3,7 +3,7 @@
 #
 # Usage: run-route.sh --cwd <clone> --repo <owner/repo> --issue <N> [--base <ref>]
 #
-# /idd-all-chain asks after each issue, and Phase 6 of /idd-all for its Action items, so that both go by the same
+# the chain of /idd-all asks after each issue (chain-outcome.sh), and its Phase 6 for the Action items, so that both go by the same
 # answer. One word on stdout, always with exit 0 (2 is usage). Closed list, first match wins:
 #   code     the branch checked out in <clone> has a commit of this issue that is not on <ref>: its subject ends with
 #            (#N), or a line of its message is `Refs #N`. The commit that records the attachment manifest of a meeting

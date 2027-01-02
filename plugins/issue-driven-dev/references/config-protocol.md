@@ -635,7 +635,7 @@ An OPTIONAL object choosing **when `/idd-all`'s verify-and-fix loop stops, and w
 | `"exhaustive-all"` | Blocking and In-scope fix (LOW included) are both 0 — **no round limit** | yes |
 | anything else | treated as absent; `/idd-all` prints one line saying the value was ignored | — |
 
-The to-fix count is Blocking plus the In-scope fix findings above LOW/INFO/P3. A run with `--review` or `--in-chain` never merges, whatever the last column says. With a mode, from this field or from `--stop`, a `--review` run counts and fixes the same findings as any other run (#886); without one it fixes Blocking only. A sub-run of a chain (`--in-chain`) always counts and fixes Blocking only.
+The to-fix count is Blocking plus the In-scope fix findings above LOW/INFO/P3. A run with `--review` never merges, whatever the last column says; an issue of a chain is merged by the close stage of the issue the run was started on (#457). With a mode, from this field or from `--stop`, a `--review` run counts and fixes the same findings as any other run (#886); without one it fixes Blocking only. An issue of a chain (`--in-chain`) follows the same rule as the run it belongs to.
 
 **Override.** `/idd-all --stop <mode>` replaces the config value for that run. A `--stop` value outside the three stops `/idd-all` before Phase 1: it is the user's explicit request, mistyped. A bad config value only falls back to the absent behavior, which is the stricter one.
 
@@ -644,6 +644,29 @@ The to-fix count is Blocking plus the In-scope fix findings above LOW/INFO/P3. A
 **Trade-off note（自動合併不乾淨的 commit）.** 有模式時，`early` 與 `exhaustive-blocking` 在 Blocking 為 0 時合併**最後一輪審過的 commit**，即使 verify 還有 In-scope fix 沒修；剩下的列合成一張 follow-up issue。這是把「只有乾淨才合併」（#392）換成「收斂了、沒有 Blocking 就合併」。`exhaustive-all` 沒有輪數上限，成本與時間沒有界線，靠回報裡每一輪的 to-fix count 看出是否在空轉。預設（不設）不變。
 
 **Record of each run (#603).** A run with a mode appends one JSON line when its loop ends (any `next` answer other than fix) to `~/.claude/.idd/stop-mode-runs.jsonl`, or to the path in `IDD_STOP_LOG`: repository, issue, the run's `created_at`, mode, decision, whether `next` answered merge (`next_merge`), `decided`, reason, the run's interaction, `review` and `in_chain`, and each round's status, counts, to-fix count and report id. The file is outside every repository, created with mode 0600, and never posted. A run another `/idd-all` replaced (#602) writes nothing; so does a run whose gate answer cannot be used (the Phase 4 gate block keeps it in `.claude/.idd/state/idd-all-gate-N.json`, because the `next` block is another Bash call: a missing or unreadable file, or one from another round, writes no record and says so). `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/stop-mode-log.py" summary` (or `summary --json`) groups the runs by mode — runs, how many `next` answered merge, rounds, to-fix sequences, stop reasons — counting each run once. A merge answer is not a merged PR: the close stage can still stop the run (#607). It does not say how many findings a round fixed versus newly found (derive that from the report ids) or whether a merged run later needed a follow-up.
+
+### `chain` field
+
+An OPTIONAL boolean choosing **whether a `/idd-all` run also solves the issues it files on the way, and the children of an epic, on the same branch and in the same pull request** (#457; the contract is `openspec/specs/idd-all-chain`, the prose is [`chain-flow.md`](chain-flow.md)):
+
+```json
+{
+  "chain": false
+}
+```
+
+| `chain` | What `/idd-all #N` does |
+|---------|-------------------------|
+| absent | the same as `true` |
+| `true` | derived issues (`sister-bug`, `follow-up-finding`, `tangential`, `sister-concern`) and the open children of an epic are solved after #N, at most 10 issues and 3 levels. The pull request is merged only when every issue passed verify |
+| `false` | only #N is solved. Derived issues are filed and stay open; an epic is not run |
+| anything else, or a config file that is not exactly one JSON object or cannot be read | treated as `false`; the line `→ Chain: off — …` says why |
+
+**Which config.** The first IDD config file found walking up from the clone, as for `merged_branch`.
+
+**Override.** `/idd-all --no-chain` turns the chain off for one run. There is no flag that turns it on against the config, and none that raises the limits. In rest mode, in a Claude Code cloud session and on the direct-commit path the chain is off whatever this field says.
+
+**Trade-off note.** A chain makes a pull request larger, and one issue that does not pass keeps the others from being merged. A repository whose reviewers want one issue in each pull request sets `false`. A value that cannot be read turns the chain off, because the other direction would put more into a pull request than was asked for.
 
 ### `merged_branch` field
 
@@ -666,7 +689,7 @@ An OPTIONAL string choosing **what a `/idd-all` run does with its branch once th
 
 **Override.** `/idd-all --keep-branch` keeps the branch for that run whatever the config says. There is no flag that forces a deletion: a config that says `keep` is not overridden by a run. A flag that begins with `--keep` and is not exactly `--keep-branch` (a typo such as `--keep-branches`) stops the run before Phase 1.
 
-**What is never deleted.** A branch whose pull request is open or was closed without a merge, a branch whose tip is not the pull request's head commit, a remote branch that another open pull request uses as its head or its base, a local name that is a symbolic ref, a local branch checked out in another worktree, a local branch the clone could leave only by overwriting a file git does not track, either branch when the clone's `origin` is not the repository, and any branch that is not the run's own. `--review`, `--in-chain` and `direct-commit` runs and `meeting` issues merge no pull request in the close stage, so this field has no effect on them.
+**What is never deleted.** A branch whose pull request is open or was closed without a merge, a branch whose tip is not the pull request's head commit, a remote branch that another open pull request uses as its head or its base, a local name that is a symbolic ref, a local branch checked out in another worktree, a local branch the clone could leave only by overwriting a file git does not track, either branch when the clone's `origin` is not the repository, and any branch that is not the run's own. `--review` and `direct-commit` runs and `meeting` issues merge no pull request in the close stage, so this field has no effect on them.
 
 **Restoring.** The Phase 6 report lists the commands: `git fetch origin refs/pull/<P>/head:refs/heads/<branch>`, then `git push origin <head commit>:refs/heads/<branch>` (the commit the result record holds, not the local branch). They depend on GitHub keeping `refs/pull/<P>/head` for a merged pull request.
 

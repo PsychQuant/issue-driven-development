@@ -6,8 +6,6 @@
 # (placeholders not filled in) the block has to stop with a non-zero exit before its gate line;
 # with the placeholders filled in it has to evaluate the gate. Before #414:
 #   idd-implement Step 0.37      looped over an empty ISSUE_NUMBERS: zero lookups, exit 0
-#   idd-all-chain Step 0.4.1     the same, over ROOT_ISSUES_SORTED
-#   idd-all-chain Step 0.4.5     (( N_ROOTS > 10 )) with N_ROOTS empty is false: the cap passed
 #   idd-diagnose  Step 0.5       stopped, but only because gh failed on an empty number
 #   idd-comment   Step 2.5–4     the scratch directory with the collaborator list was removed when
 #                                the call that made it ended; the verify and post blocks could not read it
@@ -69,7 +67,7 @@ mkdir -p "$TMP/it's here"; printf 'Plain, from a folder whose name has a quote.\
 : > "$TMP/comment-empty.md"
 FILL_N="s|'<N>'|'42'|g"; FILL_REPO="s|'<OWNER/REPO>'|'o/r'|g"; FILL_CWD="s|'<CWD>'|'$TMP/work'|g"
 
-# spec-example: skill-block-values / the six blocks in a new shell
+# spec-example: skill-block-values / the four blocks in a new shell
 # spec-example: skill-block-values / what is posted
 for sh in bash zsh; do
   command -v "$sh" >/dev/null 2>&1 || { echo "SKIP: $sh is not installed" >&2; continue; }
@@ -96,29 +94,6 @@ for sh in bash zsh; do
   assert_grep "B6 … with the directory and repo of the block" "stub $TMP/work o/r" "$OUT"
   run_block "$sh" "s|'<N …>'|''|g" "$FILL_REPO" "$FILL_CWD"
   assert_true "B7 an empty list → stops, it is not a check that found nothing (exit $RC)" "[ $RC -ne 0 ]"
-
-  echo "C. idd-all-chain Step 0.4.1 ($sh)"
-  require "C0 the block was found" block "$SK/idd-all-chain/SKILL.md" "check-existing-work.sh"
-  run_block "$sh"
-  assert_true "C1 as written → stops (exit $RC)" "[ $RC -ne 0 ]"
-  refute_grep "C2 … and prints no verdict" "verdict=" "$OUT"
-  run_block "$sh" "s|'<N …>'|'3 9'|g" "$FILL_REPO" "$FILL_CWD"
-  assert_exit "C3 filled in → the lookup runs" 0 "$RC"
-  assert_grep "C4 … for every root" "#9 verdict=clear" "$OUT"
-
-  echo "D. idd-all-chain Step 0.4.5 ($sh)"
-  require "D0 the block was found" block "$SK/idd-all-chain/SKILL.md" "CHAIN_MAX_ISSUES=10"
-  run_block "$sh"
-  assert_true "D1 as written → stops (exit $RC)" "[ $RC -ne 0 ]"
-  assert_grep "D2 … because a value was not filled in, not because of the cap" "not filled in" "$OUT"
-  run_block "$sh" "s|'<N …>'|'1 2 3 4 5 6 7 8 9 10 11'|g"
-  assert_true "D3 eleven roots → refused (exit $RC)" "[ $RC -ne 0 ]"
-  assert_grep "D4 … with the count" "11 roots exceeds" "$OUT"
-  assert_grep "D5 … and the roots listed for the batch path" "#1 #2 #3" "$OUT"
-  run_block "$sh" "s|'<N …>'|'1 2 3 4 5 6 7 8 9 10'|g"
-  assert_exit "D6 ten roots → passes" 0 "$RC"
-  run_block "$sh" "s|'<N …>'|'7'|g"
-  assert_exit "D7 one root → passes" 0 "$RC"
 
   echo "E. idd-comment Step 2.5: the collaborator list ($sh)"
   GHB="$TMP/collab.json"

@@ -63,7 +63,6 @@ code:
   - plugins/issue-driven-dev/references/bundle-flags.md
   - plugins/issue-driven-dev/skills/idd-all/SKILL.md
   - plugins/issue-driven-dev/scripts/rest-queue.py
-  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
   - plugins/issue-driven-dev/skills/idd-list/SKILL.md
   - plugins/issue-driven-dev/scripts/lib/tracker.py
   - plugins/issue-driven-dev/references/north-star-tracker.md
@@ -118,7 +117,6 @@ code:
   - plugins/issue-driven-dev/references/bundle-flags.md
   - plugins/issue-driven-dev/skills/idd-all/SKILL.md
   - plugins/issue-driven-dev/scripts/rest-queue.py
-  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
   - plugins/issue-driven-dev/skills/idd-list/SKILL.md
   - plugins/issue-driven-dev/scripts/lib/tracker.py
   - plugins/issue-driven-dev/references/north-star-tracker.md
@@ -134,11 +132,11 @@ tests:
 ---
 ### Requirement: The skills that start work do not run a tracker
 
-A tracker SHALL NOT be diagnosed, implemented or verified. `/idd-all` (for an issue it is given, `--in-chain` included, and for every issue of rest mode), `/idd-diagnose` (for every issue it is given, also when called directly, before its Clarity gate), `/idd-implement` (for every issue it is given) and `/idd-verify` (for the issue the user names) SHALL ask `scripts/tracker-check.py check` before they create anything for the issue, and SHALL stop for that issue when the script does not exit 0. The skills SHALL NOT decide by themselves from a label or from the body. `/idd-all-chain` Phase 0.4 SHALL NOT ask whether a tracker root has a Diagnosis (the loop queues its children instead); a root that `tracker-check.py` cannot read SHALL be asked about as before.
+A tracker SHALL NOT be diagnosed, implemented or verified. `/idd-all` (for an issue it is given, `--in-chain` included, and for every issue of rest mode), `/idd-diagnose` (for every issue it is given, also when called directly, before its Clarity gate), `/idd-implement` (for every issue it is given) and `/idd-verify` (for the issue the user names) SHALL ask `scripts/tracker-check.py check` before they create anything for the issue, and SHALL stop for that issue when the script does not exit 0. The skills SHALL NOT decide by themselves from a label or from the body. One case goes on: `/idd-all #N` on an epic in a run that may chain (`scripts/chain-queue.py epic`, capability `idd-all-chain`). The epic itself is still not diagnosed, implemented or verified; its open children are. A north-star roadmap SHALL stop every run.
 
 `tracker-check.py check --repo <owner/repo> <N>...` SHALL print one line per issue and exit with one of these codes (closed list): 0 when none of the issues is a tracker; 3 when at least one is a tracker and every issue was read; 1 when an issue could not be read, a body that GitHub did not render included, unless a tracker label already decides; 2 for a usage error, in which case nothing is read from GitHub. Exit 1 takes precedence over exit 3.
 
-The line of a tracker SHALL say that it is not diagnosed, implemented or verified. When the body of the tracker holds task-list entries that start with an issue number, outside code blocks, the line SHALL count how many of these children are closed and name the open ones; a child that could not be read SHALL be listed as unknown and SHALL NOT count as closed. When every child is closed and the tracker is open, the line SHALL say that the tracker can be closed with `/idd-close`. The line SHALL NOT name any other skill.
+The line of a tracker SHALL say that it is not diagnosed, implemented or verified. When the body of the tracker holds task-list entries that start with an issue number, outside code blocks and HTML comments (one that is not closed runs to the end of the body; `<!--` in a code span begins none), the line SHALL count how many of these children are closed and name the open ones; a child that could not be read SHALL be listed as unknown and SHALL NOT count as closed. When every child is closed and the tracker is open, the line SHALL say that the tracker can be closed with `/idd-close`. The line SHALL NOT name any other skill.
 
 #### Scenario: /idd-all is given the Epic of a bundle
 
@@ -185,7 +183,6 @@ code:
   - plugins/issue-driven-dev/scripts/run-log-local.sh
   - plugins/issue-driven-dev/scripts/target-place.py
   - plugins/issue-driven-dev/references/north-star-tracker.md
-  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
   - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
   - plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md
   - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
@@ -206,34 +203,21 @@ tests:
 ---
 ### Requirement: A tracker in the queue of a chain is not run and its open children are queued
 
-When the issue `/idd-all-chain` takes from its queue is a tracker (`scripts/tracker-check.py check` exits 3), the chain SHALL NOT call `/idd-all` for it and SHALL NOT count it as a failure. It SHALL record the issue as a tracker and put the open children of the tracker in front of the queue, in the order the body of the tracker lists them, each under the root of the tracker and one level below it. A child that already has a place in the chain (a root of its own, or an issue already queued or run) SHALL NOT be queued a second time. An issue for which the script exits with another code SHALL go on as before.
+When an issue in the queue of a chain (capability `idd-all-chain`) is an epic, that is a tracker as `scripts/tracker-check.py` decides it but not a north-star roadmap, the chain SHALL NOT run it and SHALL NOT count it as a failure. When the author or the last editor of the epic cannot write to the repository, its children SHALL NOT be queued, and the epic is listed with that reason (capability `idd-all-chain`, requirement "Only text of people who can write decides what a chain solves"). Otherwise it SHALL put the open children of the epic in front of the queue, in the order the body of the epic lists them, each one level below it. The same holds for the root, when the root is an epic. A child that already has a place in the chain SHALL NOT be queued a second time. A north-star roadmap in the queue SHALL be left out with that reason and its children SHALL NOT be queued. An issue that cannot be read SHALL be left out with that reason.
 
-`tracker-check.py children --repo <owner/repo> <N>` SHALL print the open children of the tracker, one number per line, in the order of the body. A closed child SHALL be left out; a child whose state cannot be read SHALL be left out and named on stderr. It SHALL exit 0, 1 when the tracker itself cannot be read, and 2 for a usage error, more than one issue number included.
+`tracker-check.py children --repo <owner/repo> <N>` SHALL print the open children of the tracker, one number per line, in the order of the body, by the same rule about code blocks and HTML comments. A closed child SHALL be left out; a child whose state cannot be read SHALL be left out and named on stderr. It SHALL exit 0, 1 when the tracker itself cannot be read, and 2 for a usage error, more than one issue number included.
 
-A tracker root SHALL be left out of the `Refs` line of the cluster pull request, as a meeting is, and the reports of the chain SHALL label it as a tracker.
+An epic SHALL be left out of the `Refs` line of the pull request, and the report SHALL name it as an epic.
 
 #### Scenario: the root of the chain is the Epic of an ordered bundle
 
-- **WHEN** `/idd-all-chain #4` runs, #4 is a tracker, and its body lists #5 (open), #6 (closed) and #7 (open) in this order
-- **THEN** `/idd-all` is not called for #4, and it is called for #5 and then for #7, both under root #4
-
-##### Example: what the chain runs
-
-| Queue at the start | Trackers | Issues run, in order (issue:root:depth) |
-| ------------------ | -------- | --------------------------------------- |
-| #4 (children #5 open, #6 closed, #7 open) | #4 | 5:4:1, 7:4:1 |
-| #1, #4 | #4 | 1:1:0, 5:4:1, 7:4:1 |
-| #5, #4 | #4 | 5:5:0, 7:4:1 |
-| #12 (its only child is closed) | #12 | (none) |
-| #2 (label `epic`, no task list) | #2 | (none) |
-| #1 (a plain issue) | (none) | 1:1:0 |
-| #99 (cannot be read) | (none) | 99:99:0 (left to `/idd-all`, which stops on it) |
+- **WHEN** `/idd-all #4` runs, #4 is an epic, and its body lists #5 (open), #6 (closed) and #7 (open) in this order
+- **THEN** no phase runs for #4 itself; #5 and then #7 are run with `--in-chain` on the branch of #4, and the `Refs` line is `#5 #7`
 
 <!-- @trace
 source: idd-357-fix1
 updated: 2026-12-21
 code:
-  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
   - plugins/issue-driven-dev/scripts/tracker-check.py
   - plugins/issue-driven-dev/CHANGELOG.md
 tests:

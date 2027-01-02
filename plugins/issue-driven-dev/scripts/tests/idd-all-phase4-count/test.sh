@@ -199,7 +199,7 @@ echo "── the start-up probe is not run in a sub-run of a chain (#633)"
 mkdir -p "$C/pai/.claude-plugin" "$C/pai/bin"; printf '{"name":"parallel-ai-agents","version":"2.26.0"}' > "$C/pai/.claude-plugin/plugin.json"
 awk '/# >>> start-probe/{f=1;next} /# <<< start-probe/{f=0} f' "$SKILL" > "$C/start-probe.sh"
 probe_call() { IN_CHAIN_YN="$1" IDD_PLUGIN_DIRS="$C/pai" CLAUDE_PLUGIN_ROOT="$PLUGIN" bash -c '. "$1"; printf "%s" "$PROBE_CALL"' _ "$C/start-probe.sh"; }
-# spec-example: idd-all-chain / a sub-run of a chain does not probe again
+# spec-example: idd-all-chain / an issue of a chain does not probe again
 assert_eq "a run of its own probes" "$C/pai/bin/codex-call" "$(probe_call no)"
 assert_eq "a sub-run of a chain does not" "" "$(probe_call yes)"
 
@@ -240,7 +240,7 @@ assert_eq "every mode, with and without --review and --in-chain" 16 "$(printf '%
 assert_eq "… the loop fixes In-scope fix findings exactly when next counts them" "" "$(printf '%s\n' "$OUT" | grep -v -e 'loop=True next=True$' -e 'loop=False next=False$')"
 assert_grep "--review with a stop mode fixes them" "exhaustive-all review=True chain=False: loop=True" "$OUT"
 assert_grep "--review without one does not" "none review=True chain=False: loop=False" "$OUT"
-assert_grep "a sub-run of a chain does not" "exhaustive-all review=False chain=True: loop=False" "$OUT"
+assert_grep "an issue of a chain fixes them as its root does (#457)" "exhaustive-all review=False chain=True: loop=True" "$OUT"
 
 # a finding left when the mode stops: the check the merge had now also covers the run whose pull request a person merges
 # spectra-scenario: idd-pr-hitl-modes / A stop mode decides how deep a --review run fixes / a security finding left when the mode stops

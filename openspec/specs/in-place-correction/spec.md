@@ -708,7 +708,6 @@ code:
   - plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md
   - plugins/issue-driven-dev/CHANGELOG.md
   - plugins/issue-driven-dev/skills/idd-close/SKILL.md
-  - plugins/issue-driven-dev/scripts/issue-body.py
   - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
   - plugins/issue-driven-dev/scripts/idd-edit-helper.py
 tests:
@@ -716,7 +715,6 @@ tests:
   - plugins/issue-driven-dev/scripts/tests/close-semantic-final-state/test.sh
   - plugins/issue-driven-dev/scripts/tests/prepend-note-placement/check.py
   - plugins/issue-driven-dev/scripts/tests/manifest-append-callers/test.sh
-  - plugins/issue-driven-dev/scripts/tests/issue-body/test.sh
   - plugins/issue-driven-dev/scripts/tests/residue-prepend-note/test.sh
   - plugins/issue-driven-dev/scripts/tests/stage45-carveout-migration/test.sh
   - plugins/issue-driven-dev/scripts/tests/prepend-note-placement/test.sh

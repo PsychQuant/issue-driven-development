@@ -125,7 +125,7 @@ for f in "$SKILLS"/*/SKILL.md "$SKILLS"/../references/*.md; do
     done
   done
 done
-assert_true "the blocks of the skills were found (the scan is not empty)" "[ $total -ge 20 ]"
+assert_true "the blocks of the skills were found (the scan is not empty)" "[ $total -ge 18 ]"
 
 # #437: the block of idd-issue that checks the plugin of a source, run as written, with a plugin that is missing.
 python3 - "$SKILLS/idd-issue/SKILL.md" > "$W/source.sh" <<'PY'

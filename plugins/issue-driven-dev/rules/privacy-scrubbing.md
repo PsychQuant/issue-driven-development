@@ -181,7 +181,7 @@ layer on top**, not a replacement.
 
 Every IDD egress skill (`idd-issue`, `idd-comment`, `idd-edit`, `idd-diagnose`,
 `idd-implement`, `idd-plan`, `idd-update`, `idd-clarify`, `idd-close`,
-`idd-verify`, `idd-all-chain`, and the multi-finding Stage 4 dispatch) MUST:
+`idd-verify`, `idd-all`, and the multi-finding Stage 4 dispatch) MUST:
 
 1. **Reference this rule in its Step 0 Bootstrap Stage task list** (a
    `privacy_scrub_gate` task) so the self-review is a tracked, non-silent step.

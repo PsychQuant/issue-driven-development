@@ -179,13 +179,15 @@ The `idd-worktree.sh list` helper SHALL print one line per existing IDD worktree
 ---
 ### Requirement: Per-issue PR convergence
 
-Parallel IDD pipelines SHALL converge as N independent feature branches producing N pull requests — one branch and one PR per issue. The worktree-isolation convention SHALL NOT merge multiple worktree branches into a single shared cluster branch. Work that must land as a single clustered PR SHALL use the existing sequential `/idd-all-chain`, which is the designated single-cluster-PR path.
+Parallel IDD pipelines SHALL converge as N independent feature branches producing N pull requests — one branch and one PR per issue. The worktree-isolation convention SHALL NOT merge multiple worktree branches into a single shared cluster branch. Work that must land as a single clustered PR SHALL be done one issue after the other on one branch: by the chain of `/idd-all`, or by cluster-PR mode of `idd-implement`.
 
 #### Scenario: Two parallel issues yield two PRs
 
 - **GIVEN** issue 12 runs in `.claude/worktrees/idd-12/` and issue 34 runs in `.claude/worktrees/idd-34/`
 - **WHEN** each pipeline reaches its PR step
 - **THEN** two independent PRs are opened, one per issue, with no merge-back into a shared branch
+
+No executable check: a convention for the sessions that run the pipelines; no program sees both of them.
 
 ---
 ### Requirement: Every working folder of a repository can be listed
@@ -272,7 +274,7 @@ tests:
 ---
 ### Requirement: A linked worktree is offered only for work the spec preflight does not stop
 
-`scripts/spec-change.py preflight` answers `linked-worktree` and stops in a git linked worktree, after it has answered `third-party` for an account that cannot write to the repository and `declined` for a repository whose configuration says `"spec": "none"`. The texts of the plugin SHALL therefore offer a linked worktree from `idd-worktree.sh` for exactly three kinds of work, and SHALL NOT add a fourth by likeness: (1) a repository the account cannot write to; (2) a repository whose owner keeps no specs; (3) work that runs none of `idd-implement`, `idd-plan`, `idd-all` and `idd-all-chain`. `references/worktree-isolation.md` SHALL hold this list in one section, and SHALL point at it before its description of the `idd-worktree.sh` helper and in its multi-window usage pattern.
+`scripts/spec-change.py preflight` answers `linked-worktree` and stops in a git linked worktree, after it has answered `third-party` for an account that cannot write to the repository and `declined` for a repository whose configuration says `"spec": "none"`. The texts of the plugin SHALL therefore offer a linked worktree from `idd-worktree.sh` for exactly three kinds of work, and SHALL NOT add a fourth by likeness: (1) a repository the account cannot write to; (2) a repository whose owner keeps no specs; (3) work that runs none of `idd-implement`, `idd-plan` and `idd-all`. `references/worktree-isolation.md` SHALL hold this list in one section, and SHALL point at it before its description of the `idd-worktree.sh` helper and in its multi-window usage pattern.
 
 For every other case a text that tells a session to work in a folder of its own SHALL name the standalone clone of `scripts/idd-clone.py create`. This applies to (a closed list): the concurrent-session isolation rules of `references/pr-flow.md`; the batch steps and the taxonomy of `references/parallel-orchestration.md`; the parallel pattern of `references/cross-repo-cwd.md`; the isolation note of `idd-implement` Step 0.5. The note on worktree-branch acceptance in `idd-implement` Step 0.5 SHALL say that taking up the branch does not mean the run goes on in a linked worktree, and SHALL point at the section. The acceptance of a branch `idd/<N>-…` itself is unchanged.
 

@@ -58,7 +58,8 @@ for path in sorted(glob.glob(os.path.join(plugin, "skills", "*", "SKILL.md"))):
         args = re.findall(r'"([^"]*)"', " ".join(lines[i:i + 3]))[1:]      # after the script's own path
         by, kind = (args + ["", "", "", "", ""])[2], (args + ["", "", "", "", ""])[4]
         # idd-diagnose files two kinds, so the kind is the one the caller sets; unset it is refused by the script
-        ok = by == skill and by in bys and (kind in kinds or (skill == "idd-diagnose" and kind == "${SPAWN_KIND:-}"))
+        # the follow-up issues of a verify report are filed by Phase 4 of idd-all, as the finding of idd-verify (#457)
+        ok = (by == skill or (skill, by) == ("idd-all", "idd-verify")) and by in bys and (kind in kinds or (skill == "idd-diagnose" and kind == "${SPAWN_KIND:-}"))
         print("%s %s spawned-by=%s spawn-kind=%s" % ("OK" if ok else "BAD", skill, by, kind))
         # the whole command: its continued lines joined (#812)
         j = i
@@ -102,6 +103,29 @@ kind_sent() { # SPAWN_KIND value -> the fifth argument the script was given
 }
 # spec-example: idd-spawn-manifest / the kind idd-diagnose records
 for k in sister-concern upstream-tracking ''; do assert_eq "idd-diagnose passes the kind that was chosen ('$k')" "$k" "$(kind_sent "$k")"; done
+
+echo "manifest-append-callers: what an append writes"
+M="$WORK/repo/.claude/.idd/state/chain-spawned-issues.json"; mkdir -p "${M%/*}"
+manifest() { printf '{"schema_version": %s, "session_id": "s", "root_issues": [28], "traversal": "dfs", "in_flight": 34, "spawned": []}\n' "$1" > "$M"; }
+add() { bash "$MA" "$WORK/repo" "$@" > /dev/null 2> "$WORK/err.txt"; RC=$?; }
+# spectra-scenario: idd-spawn-manifest / an issue the chain runs files another one
+manifest 2; add 41 idd-implement "Step 5.7" sister-bug true false "a \"title\"" 34
+assert_eq "filed by the issue in flight: recorded under the root, every field" '0 [41,"idd-implement","Step 5.7","sister-bug",true,false,28,"a \"title\""]' \
+  "$RC $(jq -c '.spawned[0] | [.issue_number, .spawned_by, .spawn_step, .spawn_kind, .same_file_as_root, .same_skill_as_root, .root_id, .title]' "$M")"
+require "... filed_at is a UTC time" bash -c 'jq -r ".spawned[0].filed_at" "$1" | grep -qE "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$"' _ "$M"
+add 42 idd-verify "Phase 4" follow-up-finding false false t 28; assert_eq "the next one is added behind it" "[41,42]" "$(jq -c '[.spawned[].issue_number]' "$M")"
+# spectra-scenario: idd-spawn-manifest / write completes atomically
+INODE=$(stat -c %i "$M" 2>/dev/null || stat -f %i "$M"); exec 8< "$M"   # a reader that opened the old file goes on with all of it
+add 43 idd-plan "Step 2.5" tangential false false t 28
+assert_eq "a reader of the old file sees all of it, a new one all of the new one" "2 3" "$(jq '.spawned | length' <&8) $(jq '.spawned | length' "$M")"; exec 8<&-
+refute "... because another file took its place" test "$INODE" = "$(stat -c %i "$M" 2>/dev/null || stat -f %i "$M")"
+assert_eq "... and no temporary file is left" chain-spawned-issues.json "$(ls "${M%/*}")"
+# spectra-scenario: idd-spawn-manifest / helper rejects eight-argument invocation under v2
+add 44 idd-verify "Phase 4" follow-up-finding false false t; assert_eq "eight arguments: refused, nothing added" "2 3" "$RC $(jq '.spawned | length' "$M")"
+# spectra-scenario: idd-spawn-manifest / v1 manifest on disk causes fail-fast
+manifest 1; cp "$M" "$WORK/v1"; add 44 idd-verify "Phase 4" follow-up-finding false false t 28
+assert_exit "a manifest of schema 1 is refused" 1 "$RC"; require "... and stays as it was" cmp -s "$WORK/v1" "$M"
+assert_grep "... both versions are named" "Expected: 2" "$(cat "$WORK/err.txt")"; assert_grep "... and the one that is there" "Actual: 1" "$(tr -s ' ' < "$WORK/err.txt")"
 
 echo "manifest-append-callers: the reference says the same"
 REF="$PLUGIN/references/spawn-manifest.md"

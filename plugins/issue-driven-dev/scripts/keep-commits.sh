@@ -16,7 +16,9 @@
 #     --repo R                 the gate answers `settled` for the present tip (close-stage.py: clean, not degraded, nothing
 #                              for a person to settle). A cloud verify is degraded, so there only the person clears it.
 #     --person-approved SHA    the person was shown the commits up to SHA (the tip) and said that they may be published.
-#   --check pushes nothing: exit 0 when the record allows a push, 3 when it does not.
+#   --check pushes nothing: exit 0 when the record allows a push, 3 when it does not. It also exits 3 while an issue of a
+#   chain of #N runs or its outcome was not recorded, and when the state of that chain cannot be read (#457): nobody said
+#   yet whether its commits hold a security vulnerability. --person-approved for the present tip answers that too.
 #   A run without a branch (#662, lib/no-branch-run.sh) has no commits: the branch checked out, idd/N-… or not, is the
 #   user's. One line and exit 0, whatever --branch says; a security finding still holds the session. --check does not ask.
 #   --branch    the branch of the run. Lost or empty: the branch named idd/N or idd/N-*, when there is exactly one.
@@ -56,6 +58,8 @@ if idd_is_cloud_session; then
 fi
 
 settled() { # the close stage's own answer about the present tip of the branch, over everything it adds to the default branch
+  # the record of another issue of a chain on this branch (#457): a verify of this issue says nothing about it
+  ! git -C "$CWD" config --local --get-all "$KEY" | grep '^#[0-9]' | grep -qvx "#$N" || return 1
   local def base; [ -n "$REPO" ] && def="$(gh api "repos/$REPO" --jq .default_branch 2>/dev/null)" \
     && base="$(git -C "$CWD" merge-base "origin/$def" "refs/heads/$BRANCH" 2>/dev/null)" && [ "$(python3 -I "$HERE/close-stage.py" gate --cwd "$CWD" --repo "$REPO" --issue "$N" \
     --sha "$(git -C "$CWD" rev-parse "refs/heads/$BRANCH")" --base "$base" --read-only yes 2>/dev/null | jq -r .settled 2>/dev/null)" = true ]; }
@@ -82,12 +86,22 @@ case "$BRANCH" in
 esac
 git -C "$CWD" show-ref --verify --quiet "refs/heads/$BRANCH" || lost 2 "there is no local branch '$BRANCH'"
 
+if [ "$CHECK" = yes ] && { [ -z "$APPROVED" ] || [ "$APPROVED" != "$(git -C "$CWD" rev-parse "refs/heads/$BRANCH")" ]; }; then
+  RUNS="$(python3 -I "$HERE/chain-queue.py" report --cwd "$CWD" --issue "$N" 2>/dev/null | jq -r '.in_flight // "none"' 2>/dev/null)"
+  if [ "$RUNS" != none ]; then
+    case "$RUNS" in ''|unknown) why="the state of the chain of #$N cannot be read" ;; *) why="the run of #$RUNS in the chain of #$N has no recorded outcome" ;; esac
+    printf '⚠ NOT pushed: %s, so nobody said whether the commits of %s leave a security vulnerability. Record how that run ended (/idd-all Phase 4.2, step 3), or a person who checked the commits says that they may be published (--person-approved <the tip>).\n' "$why" "$BRANCH"
+    exit 3
+  fi
+fi
+
 KEY="branch.$BRANCH.iddwithheld"
 if git -C "$CWD" config --local --get "$KEY" > /dev/null; then
   if [ -n "$APPROVED" ] && [ "$APPROVED" = "$(git -C "$CWD" rev-parse "refs/heads/$BRANCH")" ]; then why="the person approved $APPROVED"
   elif [ "$SECURITY" != yes ] && settled; then why="verify of its present commit is clean"
   else
-    printf '⚠ NOT pushed: commits of %s were withheld because of a security finding or a doubt in its commits. %s. A clean, complete verify of the present commit clears this, or a person who checked them says that they may be published (--person-approved <the tip>).\n' "$BRANCH" "$LOST"
+    OF="$(git -C "$CWD" config --local --get-all "$KEY" | grep -oE '^#[0-9]+' | sort -u | grep -vx "#$N" | tr '\n' ' ' | sed 's/ $//')"   # issues of a chain (#457)
+    printf '⚠ NOT pushed: commits of %s were withheld because of a security finding or a doubt in its commits'"${OF:+ (of $OF, which ran in the chain of #$N)}"'. %s. A clean, complete verify of the present commit '"${OF:+for $OF }"'clears this, or a person who checked them says that they may be published (--person-approved <the tip>).\n' "$BRANCH" "$LOST"
     exit 3
   fi
   git -C "$CWD" config --local --unset-all "$KEY" || lost 3 "the record $KEY could not be cleared"

@@ -8,7 +8,7 @@ A bash block of a SKILL.md runs in a new shell and cannot read a variable anothe
 
 ### Requirement: A block checks the values it carries
 
-Each of the six blocks that requirement "The gates that carry their own values stop when a value is missing" lists SHALL pass every value it carries to `scripts/block-values.py KIND=VALUE …` before it uses the value, and SHALL stop when the helper does not exit 0. A block that hands its literals to another helper that checks them (as the `idd-edit` blocks do) is outside this requirement.
+Each of the four blocks that requirement "The gates that carry their own values stop when a value is missing" lists SHALL pass every value it carries to `scripts/block-values.py KIND=VALUE …` before it uses the value, and SHALL stop when the helper does not exit 0. A block that hands its literals to another helper that checks them (as the `idd-edit` blocks do) is outside this requirement.
 
 The kinds are a closed list of six, and no other kind SHALL be accepted: `issue` (one issue number: digits, no leading zero, no `#`), `issues` (one or more issue numbers separated by blanks), `repo` (`owner/name`), `dir` (an absolute path of a directory that exists), `file` (an absolute path of a regular file that exists and is not empty), `scrub` (the privacy level a write is attested at: exactly `enforce`, `warn` or `light`).
 
@@ -57,26 +57,24 @@ tests:
 ---
 ### Requirement: The gates that carry their own values stop when a value is missing
 
-These blocks, a closed list of six, SHALL carry every value they use as a single-quoted placeholder inside the block and SHALL NOT read a variable that another block set: `idd-diagnose` Step 0.5 (the Clarity Surface gate); `idd-implement` Step 0.37 (the existing-work check); `idd-all-chain` Step 0.4.1 (the existing-work check); `idd-all-chain` Step 0.4.5 (the cap on the number of roots); `idd-comment` Step 2.5 (the collaborator list); `idd-comment` Step 4 (verify the mentions and post).
+These blocks, a closed list of four, SHALL carry every value they use as a single-quoted placeholder inside the block and SHALL NOT read a variable that another block set: `idd-diagnose` Step 0.5 (the Clarity Surface gate); `idd-implement` Step 0.37 (the existing-work check); `idd-comment` Step 2.5 (the collaborator list); `idd-comment` Step 4 (verify the mentions and post).
 
-Run as written in a new shell, each of them SHALL end with a non-zero exit before it evaluates its gate, looks anything up, or posts. An empty list of issues SHALL stop the two existing-work checks and the cap: a loop that runs zero times is not a check that found nothing, and an empty count is not a count of zero.
+Run as written in a new shell, each of them SHALL end with a non-zero exit before it evaluates its gate, looks anything up, or posts. An empty list of issues SHALL stop the existing-work check: a loop that runs zero times is not a check that found nothing.
 
 `idd-implement` Step 0.37 SHALL NOT be run when the skill was called with `--existing-work-checked`.
 
-#### Scenario: The cap on the number of roots
+#### Scenario: The existing-work check
 
-- **GIVEN** the `idd-all-chain` Step 0.4.5 block cut out of the skill
-- **WHEN** it is run in a new shell with the placeholder left as written
+- **GIVEN** the `idd-implement` Step 0.37 block cut out of the skill
+- **WHEN** it is run in a new shell with the placeholders left as written
 - **THEN** it ends with a non-zero exit and says a value was not filled in
 
-##### Example: the six blocks in a new shell
+##### Example: the four blocks in a new shell
 
 | Block | As written | Filled in |
 | --- | --- | --- |
 | `idd-diagnose` Step 0.5 | stops, no verdict of proceed | prints the reader's verdict for that issue |
 | `idd-implement` Step 0.37 | stops, no verdict line | one verdict line per issue; an empty list stops |
-| `idd-all-chain` Step 0.4.1 | stops, no verdict line | one verdict line per root |
-| `idd-all-chain` Step 0.4.5 | stops | eleven roots are refused with the count and the roots; ten roots pass |
 | `idd-comment` Step 2.5 | stops | prints the collaborators |
 | `idd-comment` Step 4 | stops, nothing is posted | posts the body of the file |
 
@@ -89,7 +87,6 @@ code:
   - plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md
   - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
   - plugins/issue-driven-dev/references/self-contained-blocks.md
-  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
   - plugins/issue-driven-dev/skills/idd-comment/SKILL.md
   - plugins/issue-driven-dev/CHANGELOG.md
   - plugins/issue-driven-dev/scripts/block-values.py

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Test: an issue body goes through idd-clarify, idd-all-chain and idd-diagnose byte for byte, in bash and in zsh (#802).
+# Test: an issue body goes through idd-clarify and idd-diagnose byte for byte, in bash and in zsh (#802).
 #
 # The Bash tool runs the user's shell, zsh on macOS. The echo of zsh reads backslash sequences in its argument: `\nu`
 # becomes a line break, and `\c` ends the output. Three steps passed an issue body through `echo "$VAR"`; a body with
@@ -10,13 +10,12 @@ set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLUGIN="$(cd "$HERE/../../.." && pwd)"
 . "$PLUGIN/scripts/lib/assert-helpers.sh"
-HELPER="$PLUGIN/scripts/issue-body.py"
 W=$(mktemp -d) || { echo "FATAL: mktemp -d failed" >&2; exit 1; }
 trap 'rm -rf "$W"' EXIT
 
 mkdir -p "$W/bin" "$W/root/scripts"
 mkdir -p "$W/root/scripts/lib"
-cp "$HELPER" "$PLUGIN/scripts/clarity-gate.py" "$PLUGIN/scripts/clarity-rows.py" "$W/root/scripts/"
+cp "$PLUGIN/scripts/clarity-gate.py" "$PLUGIN/scripts/clarity-rows.py" "$W/root/scripts/"
 cp "$PLUGIN/scripts/lib/"*.py "$PLUGIN/scripts/lib/unattended-state.sh" "$W/root/scripts/lib/"   # the gate imports clarity.py (#835); target-place.py its REST helpers
 cp "$PLUGIN/scripts/target-place.py" "$W/root/scripts/"   # Step 6 of idd-clarify asks it whether the user may write (#363)
 mkdir -p "$W/home"   # where a local record of a third-party issue would go: never the real one
@@ -38,7 +37,6 @@ fence_after() { # file, heading text -> the first ```bash block after it
   awk -v h="$2" 'index($0, h) == 1 { on = 1 } on && /^```bash/ { f = 1; next } f && /^```/ { exit } f' "$1"
 }
 SK="$PLUGIN/skills"
-fence_after "$SK/idd-all-chain/SKILL.md" '##### proceed-anyway audit trail PATCH (bash)' > "$W/chain.sh"
 { echo 'abort() { printf "ABORT: %s\n" "$*" >&2; exit 1; }'
   echo 'STATUS_ARGS=(--status "$STATUS_RAW")'   # as Step 1 collects it (suite skill-arg-parsing); an array is not exported
   fence_after "$SK/idd-clarify/SKILL.md" '### Step 3: Read issue body'
@@ -49,7 +47,7 @@ cp "$PLUGIN/scripts/block-values.py" "$W/root/scripts/"
 fence_after "$SK/idd-diagnose/SKILL.md" '### Step 0.5: Clarity Surface PR Gate' \
   | sed -e "s|'<N>'|'5'|" -e "s|'<OWNER/REPO>'|'o/r'|" -e "s|'<CWD>'|'$W'|" > "$W/gate.sh"
 require "the gate block has no placeholder left" bash -c '! grep -q "<N>\|<OWNER/REPO>\|<CWD>" "$1"' _ "$W/gate.sh"
-for f in chain clarify gate; do require "the $f block was found" grep -q 'python3 -I' "$W/$f.sh"; done
+for f in clarify gate; do require "the $f block was found" grep -q 'python3 -I' "$W/$f.sh"; done
 
 run() { # shell, block, NAME=value… -> RC; the body written is in $SENT
   local sh="$1" block="$2"; shift 2; rm -f "$SENT"
@@ -80,16 +78,6 @@ SHELLS="bash"; command -v zsh >/dev/null 2>&1 && SHELLS="bash zsh"
 for sh in $SHELLS; do
   echo "$sh"
   printf '%s\n\n%s\n\n%s' "$TEX" "$CLAR" "$REST" > "$BODY_FILE"
-  run "$sh" "$W/chain.sh" ROOT_ISSUE=5
-  assert_eq "$sh: the chain audit block exits 0" 0 "$RC"
-  python3 -I - "$BODY_FILE" "$SENT" > "$W/v" 2>&1 <<'PY'
-import re, sys
-old, new = (open(p, "rb").read().decode() for p in sys.argv[1:3])
-m = re.search(r"### Chain pre-flight: diagnosis bypassed\n.*?default\n\n(?=---\n)", new, re.S)
-print("kept" if m and new[:m.start()] + new[m.end():] == old else "changed")
-PY
-  assert_eq "$sh: without the audit block, what the chain writes is the body it read" kept "$(cat "$W/v")"
-
   run "$sh" "$W/clarify.sh" NUMBER=5 'STATUS_RAW=resolved=1,it is $\cdot$ | not \nu'
   assert_eq "$sh: clarify --status exits 0" 0 "$RC"
   python3 -I - "$BODY_FILE" "$SENT" > "$W/v" 2>&1 <<'PY'
@@ -113,16 +101,6 @@ PY
   assert_eq "$sh: the clarity gate sees the block after \\cdot and refuses" 1 "$RC"
   assert_output_grep "$sh: ...with both rows" "SURFACED=2" "$W/out"
 done
-
-echo "insert-audit"
-ins() { printf '%s' "$1" | IDD_BLOCK=$'\n### A\n\n- x' python3 -I "$HELPER" insert-audit; }
-assert_eq "above the first ---" $'a\n\n### A\n\n- x\n\n---\n\nb\n\n---' "$(ins $'a\n\n---\n\nb\n\n---')"
-assert_eq "no ---: on top, with one of its own" $'### A\n\n- x\n\n---\n\nbody' "$(ins body)"
-assert_eq "a setext underline is not a separator" $'### A\n\n- x\n\n---\n\nTitle\n---\nb' "$(ins $'Title\n---\nb')"
-printf 'a\r\n\r\n---\r\nb' > "$W/crlf"
-IDD_BLOCK='### A' python3 -I "$HELPER" insert-audit < "$W/crlf" > "$W/crlf.out"
-assert_true "CRLF lines stay as they were" 'printf "a\r\n\r\n### A\n\n---\r\nb" | cmp -s - "$W/crlf.out"'
-printf body | IDD_BLOCK='' python3 -I "$HELPER" insert-audit > "$W/out" 2>/dev/null; assert_exit "an empty block → 2" 2 $?
 
 echo "the Status cell of a row (clarity-rows.py apply --status, #422)"
 ROWS="$PLUGIN/scripts/clarity-rows.py"

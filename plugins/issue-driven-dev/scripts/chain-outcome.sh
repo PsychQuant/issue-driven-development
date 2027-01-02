@@ -4,7 +4,7 @@
 # Usage: chain-outcome.sh --cwd <clone> --repo <owner/repo> --issue <N> --base <ref> --branch <cluster branch>
 #          --before <commit> --security-left <yes|no|"">
 #
-# /idd-all-chain calls it after each sub-run. --before is the commit at HEAD when the sub-run began. --security-left is the
+# chain-queue.py record calls it after each issue of a chain (#457). --before is the commit at HEAD when the sub-run began. --security-left is the
 # judgement only the model can make: `no` when none of the Blocking, In-scope fix and Needs decision rows of the newest
 # verify report about HEAD is a security vulnerability; anything but `no` counts as yes.
 #

@@ -205,23 +205,15 @@ run remove --repo-root "$M"; assert_exit "there is no subcommand that removes: e
 NOREPO="$(git_fixture_mktemp)" || exit 1; run list --repo-root "$NOREPO"; assert_exit "outside a repository: exit 3" 3 "$RC"
 
 # the texts that send people here
-REF="$PLUGIN/references/worktree-isolation.md"; CHAIN="$PLUGIN/skills/idd-all-chain/SKILL.md"
+REF="$PLUGIN/references/worktree-isolation.md"
 assert_output_grep "the reference names the command" 'scripts/idd-workdirs.py" list --repo-root' "$REF"
 assert_output_grep "…and says it removes nothing" "只列出，不刪" "$REF"
 assert_output_grep "…and that removing a worktree deletes its own reflog (#863)" "logs/HEAD" "$REF"
 refute_output_grep "…not that the reflog still has the commits afterwards" "就只剩 reflog 找得到" "$REF"
-# spec-example: idd-all-chain / where the cluster branch is isolated
-STEP05="$(awk '/^#### Step 0\.5: /{f=1; next} f && /^#{2,4} /{f=0} f' "$CHAIN")"
-assert_grep "idd-all-chain Step 0.5 makes the clone with idd-clone.py" 'scripts/idd-clone.py" create <lowest root> --repo-root "$CWD"' "$STEP05"
-assert_grep "…says the chain is started again in it" "--cwd <the folder it prints>" "$STEP05"
-assert_grep "…names the place" ".claude/worktrees/clone-<lowest root>/" "$STEP05"
-assert_grep "…and who removes it" '`idd-close` of' "$STEP05"
-assert_grep "…from where" 'run from the main folder' "$STEP05"
-assert_grep "…and still refuses to clear a shared tree" "NEVER manually" "$STEP05"
-refute_grep "idd-all-chain no longer prefers a git worktree add without a place" 'Prefer an isolated `git worktree add`' "$(cat "$CHAIN")"
-SEC="$(awk '/^## Cluster branch/{f=1; next} f && /^## /{f=0} f' "$REF")"
-assert_grep "the reference says where the clone of a chain is" 'clone-<最小的 root 號>/' "$SEC"
-assert_grep "…that idd-close of that root removes it" 'idd-clone.py cleanup' "$SEC"
+# spec-example: idd-all-chain / where a chain runs
+SEC="$(awk '/^## Chain 在哪裡跑/{f=1; next} f && /^## /{f=0} f' "$REF")"
+assert_grep "the reference says where the clone of a chain is" 'clone-<N>/' "$SEC"
+assert_grep "…that idd-close of that issue removes it" 'idd-clone.py cleanup' "$SEC"
 assert_grep "…when it runs from the main folder" '從主資料夾執行' "$SEC"
 assert_grep "…and that a hand-made worktree is only listed" 'git worktree add' "$SEC"
 

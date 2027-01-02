@@ -24,7 +24,7 @@ This document is the **canonical mechanical anchor** that every alignment-eligib
 
 ## 1. Default Behavior — File by Default (Filing Checkpoint Sites)
 
-When a SHALL-tier filing checkpoint site surfaces tangential discoveries, the skill SHALL file each candidate by default — without first asking the user. This default applies to **filing checkpoints**(see Section 6 eligibility), NOT to all IC_R011-shaped 3-option patterns (e.g. `idd-all-chain` Phase 0.4 diagnosis-readiness gate is structurally similar but is not a filing checkpoint).
+When a SHALL-tier filing checkpoint site surfaces tangential discoveries, the skill SHALL file each candidate by default — without first asking the user. This default applies to **filing checkpoints**(see Section 6 eligibility), NOT to all IC_R011-shaped 3-option patterns (a question whether to diagnose first has the same shape but is not a filing checkpoint).
 
 ### 1.1 Default file path (procedure)
 

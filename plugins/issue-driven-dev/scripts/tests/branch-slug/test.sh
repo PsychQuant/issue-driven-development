@@ -120,7 +120,6 @@ print(next(b for b in re.findall(r"(?ms)^```bash\n(.*?)^```", text) if sys.argv[
 PY
 }
 block "$PLUGIN/skills/idd-implement/SKILL.md" 'EXPECTED=' | sed "s#'<N>'#'19'#; s#'<OWNER/REPO>'#'o/r'#" > "$TMP/implement.sh"
-block "$PLUGIN/skills/idd-all-chain/SKILL.md" 'CLUSTER_BRANCH=' > "$TMP/chain.sh"
 { block "$PLUGIN/references/pr-flow.md" 'BRANCH=$(' | sed 's/^N=42 .*/N=19/'; echo 'echo "$BRANCH"'; } > "$TMP/pr-flow.sh"
 SHELLS=bash; command -v zsh > /dev/null 2>&1 && SHELLS="bash zsh"
 SEQ=0
@@ -134,25 +133,16 @@ run() { # block; zsh -f: without it zsh reads ~/.zshenv, which can put the real 
   local f=""; [ "$SH_" != zsh ] || f=-f
   OUT=$(cd "$R" && env -u DEFAULT_BRANCH GITHUB_REPO=o/r CWD="$R" "$SH_" $f "$1" 2>&1); RC=$?; ON=$(git -C "$R" branch --show-current)
 }
-chain() { # roots, lowest first
-  { printf 'ROOT_ISSUES_SORTED=(%s); N_ROOTS=%s; LOWEST_ROOT=%s; TRAVERSAL=dfs\n' "$*" "$#" "$1"; cat "$TMP/chain.sh"; } > "$TMP/chain-run.sh"
-  run "$TMP/chain-run.sh"
-}
-HASH=$(printf '44-45-50' | shasum -a 256 | cut -c1-8)
 for SH_ in $SHELLS; do
   for row in '修正匯出時的錯誤|' '修正 PDF 匯出|-pdf' 'Weekly sync|-weekly-sync'; do
     t="${row%%|*}"; s="${row#*|}"
     repo "$t"; run "$TMP/implement.sh";  assert_eq "$SH_, idd-implement: [$t]" "0|idd/19$s" "$RC|$ON"
     run "$TMP/implement.sh";             assert_eq "$SH_, idd-implement again, on that branch: goes on" "0|idd/19$s" "$RC|$ON"
     repo "$t"; run "$TMP/pr-flow.sh";    assert_eq "$SH_, pr-flow: [$t]" "0|idd/19$s" "$RC|$OUT"
-    # spectra-scenario: idd-all-chain / the lowest root's title has no slug
-    repo "$t"; chain 28;                 assert_eq "$SH_, idd-all-chain, one root: [$t]" "0|idd/chain-28$s" "$RC|$ON"
-    repo "$t"; chain 44 45 50;           assert_eq "$SH_, idd-all-chain, three roots: [$t]" "0|idd/chain-multi-$HASH$s" "$RC|$ON"
   done
   for b in implement pr-flow; do
     repo x; rm "$GH_TITLE"; run "$TMP/$b.sh"; assert_eq "$SH_, $b: the title cannot be read → stops, no branch" "1|main" "$RC|$ON"
   done
-  repo x; rm "$GH_TITLE"; chain 28;      assert_eq "$SH_, idd-all-chain: the title cannot be read → stops, no branch" "1|main" "$RC|$ON"
   repo x; : > "$GH_TITLE.down"; run "$TMP/implement.sh"; rm "$GH_TITLE.down"
   assert_eq "$SH_, idd-implement: the default branch cannot be read → stops, no branch" "1|main|" "$RC|$ON|$(git -C "$R" branch --list 'idd/*')"
   # spectra-scenario: idd-worktree-isolation / Non-matching branch is not auto-accepted / the branch the folder is on

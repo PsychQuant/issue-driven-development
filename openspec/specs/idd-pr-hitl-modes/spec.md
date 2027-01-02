@@ -2,17 +2,17 @@
 
 ## Purpose
 
-Defines how an IDD orchestrator skill (`idd-all`, `idd-all-chain`) resolves two run-shape axes — **path** (PR vs direct-commit) and **interaction** (attended / human-in-the-loop vs unattended) — from a single source of truth (`pr_policy` config plus the `--pr` / `--no-pr` / `--in-chain` flags), so the two axes never split into duplicate config surfaces. Each resolved `(path, interaction)` tuple shapes whether a run opens a PR and whether sub-skills may ask the user questions. Consumed by `idd-all` (v2.40.0+) and `idd-all-chain` (v2.55.0+).
+Defines how `idd-all`, for an issue a person names and for the issues of its chain (capability `idd-all-chain`), resolves two run-shape axes — **path** (PR vs direct-commit) and **interaction** (attended / human-in-the-loop vs unattended) — from a single source of truth (`pr_policy` config plus the `--pr` / `--no-pr` / `--in-chain` flags), so the two axes never split into duplicate config surfaces. Each resolved `(path, interaction)` tuple shapes whether a run opens a PR and whether sub-skills may ask the user questions. Consumed by `idd-all` (v2.40.0+).
 
 ## Requirements
 
 ### Requirement: Mode resolution from pr_policy and flags
 
-`idd-all` SHALL resolve a `(path, interaction)` tuple at Phase 0.5 from the existing `pr_policy` config field, `--pr` / `--no-pr` per-invocation flags, and the new `--in-chain` per-invocation flag introduced in v2.55.0+. The two axes MUST derive from a single source of truth — either `pr_policy` or `--in-chain` — to prevent duplicate config surfaces.
+`idd-all` SHALL resolve a `(path, interaction)` tuple at Phase 0.5 from the existing `pr_policy` config field, `--pr` / `--no-pr` per-invocation flags, and the `--in-chain` flag, which `idd-all` itself gives to the issues of its chain. The two axes MUST derive from a single source of truth — either `pr_policy` or `--in-chain` — to prevent duplicate config surfaces.
 
 Resolution precedence (first match wins):
 
-1. `--in-chain` flag → `(direct-commit, unattended)` — chain context tuple introduced for `/idd-all-chain` recursive invocations
+1. `--in-chain` flag → `(direct-commit, unattended)` — the tuple of an issue that a chain runs
 2. `--pr` flag → `(PR, unattended)`
 3. `--no-pr` flag → `(direct-commit, attended)`; in a Claude Code cloud session (capability `cloud-session-runtime`) it does not count, the cloud rule below applies, and the notice says that it was overridden
 4. Fork detected (`gh repo view --json isFork` returns true) → `(PR, unattended)` regardless of config
@@ -29,7 +29,7 @@ In a Claude Code cloud session `--in-chain` MUST be refused, because its commits
 
 The `--in-chain` flag MUST NOT be combined with `--pr` or `--no-pr` in the same invocation. Combining them MUST cause `idd-all` to abort with a conflict error before Phase 0.3 universal pre-flight gates run.
 
-When tuple is `(direct-commit, unattended)` resolved from `--in-chain`, `idd-all` Phase 0.5 MUST skip PR-mode branch creation (no `git checkout -b idd/<N>-<slug>`) and remain on the current branch (assumed to be a cluster branch managed by the calling `/idd-all-chain` shell). Phase 5.5 PR creation MUST be skipped entirely (the cluster PR is opened by `/idd-all-chain` Phase 3 after the chain queue completes).
+When tuple is `(direct-commit, unattended)` resolved from `--in-chain`, `idd-all` Phase 0.5 MUST skip PR-mode branch creation (no `git checkout -b idd/<N>-<slug>`) and remain on the current branch, which MUST be the branch of a chain that has this issue in flight (`chain-queue.py check`); otherwise the run MUST stop before anything is made. Push and PR creation MUST be skipped entirely: the run of the root opens one pull request when its chain has ended.
 
 #### Scenario: explicit --no-pr flag
 
@@ -75,13 +75,13 @@ When tuple is `(direct-commit, unattended)` resolved from `--in-chain`, `idd-all
 
 #### Scenario: in-chain flag resolves to chain-context tuple
 
-- **GIVEN** user has a cluster branch `idd/chain-28-foo` checked out (e.g. from `/idd-all-chain` Phase 0)
-- **WHEN** the chain shell invokes `idd-all #34 --in-chain`
+- **GIVEN** `idd/28-foo` is checked out, and the chain of #28 has #34 in flight on it
+- **WHEN** the run of #28 invokes `idd-all #34 --in-chain`
 - **THEN** `idd-all` resolves `(path, interaction) = (direct-commit, unattended)`
 - **AND** prints `→ Path: direct-commit (unattended) — flag=--in-chain` before Phase 1
-- **AND** Phase 0.5 PR-mode branch creation is skipped; the invocation remains on `idd/chain-28-foo`
+- **AND** Phase 0.5 PR-mode branch creation is skipped; the invocation remains on `idd/28-foo`
 - **AND** sub-skills receive an `UNATTENDED MODE` directive suppressing `AskUserQuestion`
-- **AND** Phase 5.5 PR creation is skipped (the cluster PR is opened later by `/idd-all-chain`)
+- **AND** PR creation is skipped (the run of #28 opens the pull request later)
 
 #### Scenario: in-chain flag conflicts with --pr or --no-pr
 
@@ -366,7 +366,7 @@ In PR mode, `idd-all` SHALL run the existing-work check for each issue before Ph
 ---
 ### Requirement: Clean verify leads to merge and close
 
-After verify, `idd-all` SHALL ask the verify gate whether the latest verify round is clean. When the gate reports `clean` (for a run with a stop mode: when requirement "A configured stop mode decides when the fix loop stops and whether the run merges" allows the merge), the path is `PR`, and every merge guardrail passes, `idd-all` SHALL squash-merge the PR, fetch the remote default branch, and invoke `/idd-close #<N>` with the orchestrated directive, without asking the user first. When the path is `direct-commit`, the push-then-close behaviour of the requirement "Direct-commit path stays on current branch and skips PR" applies. `idd-all` SHALL NOT merge or close when the run carries `--review`, when it runs with `--in-chain`, or when the issue type is `meeting`. Every check that guards the merge or the push SHALL run in the same process as the merge or the push, and the run's flags SHALL be read from a run-state record written when the mode is resolved, not from shell state or the model's memory. Every value in that record SHALL be given explicitly when it is written (a lost value is an error, never a default that allows merging); a missing or foreign record, or one more than 24 hours old, SHALL stop the close stage. The age is measured from the last verify round the record holds, or from the record's creation when it holds none, so that a long run is not stopped by its own length. A run without a stop mode, which has two rounds at most, SHALL also stop when its record was created more than 7 days ago. The age SHALL be checked when the close stage starts and again right before the merge or the push. What happened after the run began is read from the record's creation, whatever its age. The close stage SHALL also stop when the run was downgraded from the PR path (a missing ralph-loop), when the issue's author or the last editor of its body lacks write access to the repository, when the fetch or push URL of the clone's `origin` is not `github.com/<repo>`, and when a workflow publishes on a push to the default branch. Publishing detection is a named limit (maintainer decision after verify round 7): it reads the workflow files for a list of known publishing steps and treats a trigger it cannot read as publishing, so a release path that is not on the list (a `make` target, `rsync`, a remote action, a script at the repository root) is not detected and the merge publishes. A repository whose merges publish in such a way SHALL be run with `--review`.
+After verify, `idd-all` SHALL ask the verify gate whether the latest verify round is clean. When the gate reports `clean` (for a run with a stop mode: when requirement "A configured stop mode decides when the fix loop stops and whether the run merges" allows the merge), the path is `PR`, and every merge guardrail passes, `idd-all` SHALL squash-merge the PR, fetch the remote default branch, and invoke `/idd-close #<N>` with the orchestrated directive, without asking the user first. When the path is `direct-commit`, the push-then-close behaviour of the requirement "Direct-commit path stays on current branch and skips PR" applies. `idd-all` SHALL NOT merge or close when the run carries `--review`, when it runs with `--in-chain` (the run of the root merges and closes for the whole chain, capability `idd-all-chain`), or when the issue type is `meeting`. Every check that guards the merge or the push SHALL run in the same process as the merge or the push, and the run's flags SHALL be read from a run-state record written when the mode is resolved, not from shell state or the model's memory. Every value in that record SHALL be given explicitly when it is written (a lost value is an error, never a default that allows merging); a missing or foreign record, or one more than 24 hours old, SHALL stop the close stage. The age is measured from the last verify round the record holds, or from the record's creation when it holds none, so that a long run is not stopped by its own length. A run without a stop mode, which has two rounds at most, SHALL also stop when its record was created more than 7 days ago. The age SHALL be checked when the close stage starts and again right before the merge or the push. What happened after the run began is read from the record's creation, whatever its age. The close stage SHALL also stop when the run was downgraded from the PR path (a missing ralph-loop), when the issue's author or the last editor of its body lacks write access to the repository, when the fetch or push URL of the clone's `origin` is not `github.com/<repo>`, and when a workflow publishes on a push to the default branch. Publishing detection is a named limit (maintainer decision after verify round 7): it reads the workflow files for a list of known publishing steps and treats a trigger it cannot read as publishing, so a release path that is not on the list (a `make` target, `rsync`, a remote action, a script at the repository root) is not detected and the merge publishes. A repository whose merges publish in such a way SHALL be run with `--review`.
 
 #### Scenario: Clean verify on the PR path
 
@@ -392,7 +392,7 @@ After verify, `idd-all` SHALL ask the verify gate whether the latest verify roun
 
 - **GIVEN** the run carries `--in-chain`
 - **WHEN** verify completes clean
-- **THEN** `idd-all` neither merges nor closes, leaving the cluster PR to `/idd-all-chain`
+- **THEN** that run neither merges nor closes; the close stage of the root does, when every issue of the chain passes
 
 #### Scenario: A run without a stop mode that waited for a person
 
@@ -627,7 +627,13 @@ The run began on 2026-12-25; the only trusted Diagnosis is of 2026-01-01 unless 
 ---
 ### Requirement: Unattended fix loop covers in-scope findings with a two-round limit
 
-This requirement applies to a run without a stop mode; a run with one follows requirement "A configured stop mode decides when the fix loop stops and whether the run merges". When the resolved interaction is `unattended` and the verify gate reports `not_clean`, `idd-all` SHALL fix every Blocking finding, and every In-scope fix finding unless the run carries `--review` or `--in-chain` (those runs never merge and keep the Blocking-only scope), in the same branch and run verify again, for at most 2 verify rounds in total (one fix pass between them). The number of rounds already run SHALL be read from the run-state record, not from the model's memory; every new commit the verify gate judged, and every new report on the same commit, counts as one round, also when its report was missing or could not be read or the fix pass made no commit. The close stage SHALL stop, without merging, an unattended run without a stop mode whose record holds more than 2 rounds, or whose newest verify report is not in the record, an empty record included, or whose record holds fewer attempts than rounds. When the run-state record cannot be read, or `next` answers undecided (its printed answer carries `decided: false`) with nothing recorded yet (round 0), a run without a stop mode SHALL count its rounds itself, as before the record existed, and from that round on SHALL keep counting itself for the rest of the run, not taking `next`'s count again (next counts only the rounds it recorded); the run stops at its own limit. Such a run has a round that is not in the record, so the close stage does not merge it. An undecided answer at a later round (next could not record a fix answer) is a stop that Phase 4 takes as it is. If the gate still reports `not_clean` after the second verify round, `idd-all` SHALL stop at verified without merging or closing. When the resolved interaction is `attended`, `idd-all` SHALL NOT fix findings automatically; it SHALL hand the findings back to the user, and merge and close only follow a later round that the gate reports `clean`. When the gate reports `clean` with `low_in_scope` above zero, `idd-all` SHALL NOT change the branch for those findings (the commit that merges is the commit the round reviewed); it SHALL file them together as one follow-up issue before the close stage.
+This requirement applies to a run without a stop mode; a run with one follows requirement "A configured stop mode decides when the fix loop stops and whether the run merges". When the resolved interaction is `unattended` and the verify gate reports `not_clean`, `idd-all` SHALL fix every Blocking finding, and every In-scope fix finding unless the run carries `--review` (such a run never merges and keeps the Blocking-only scope), in the same branch and run verify again, for at most 2 verify rounds in total (one fix pass between them). The number of rounds already run SHALL be read from the run-state record, not from the model's memory; every new commit the verify gate judged, and every new report on the same commit, counts as one round, also when its report was missing or could not be read or the fix pass made no commit. The close stage SHALL stop, without merging, an unattended run without a stop mode whose record holds more than 2 rounds, or whose newest verify report is not in the record, an empty record included, or whose record holds fewer attempts than rounds. When the run-state record cannot be read, or `next` answers undecided (its printed answer carries `decided: false`) with nothing recorded yet (round 0), a run without a stop mode SHALL count its rounds itself, as before the record existed, and from that round on SHALL keep counting itself for the rest of the run, not taking `next`'s count again (next counts only the rounds it recorded); the run stops at its own limit. Such a run has a round that is not in the record, so the close stage does not merge it. An undecided answer at a later round (next could not record a fix answer) is a stop that Phase 4 takes as it is. If the gate still reports `not_clean` after the second verify round, `idd-all` SHALL stop at verified without merging or closing. When the resolved interaction is `attended`, `idd-all` SHALL NOT fix findings automatically; it SHALL hand the findings back to the user, and merge and close only follow a later round that the gate reports `clean`. When the gate reports `clean` with `low_in_scope` above zero, `idd-all` SHALL NOT change the branch for those findings (the commit that merges is the commit the round reviewed); it SHALL file them together as one follow-up issue before the close stage.
+
+#### Scenario: an issue of a chain fixes what its root would fix
+
+- **GIVEN** #21 runs in the chain of #7, without a stop mode
+- **WHEN** its first round has 0 Blocking and one MEDIUM In-scope fix finding
+- **THEN** `next` answers fix; with `--review` it answers stop, and the chain is not merged
 
 #### Scenario: Second round comes back clean
 
@@ -1108,7 +1114,7 @@ tests:
 
 A run has a stop mode when the `--stop <mode>` flag of `idd-all`, or else the `verify_stop.mode` field of the resolved IDD config, names one of `early`, `exhaustive-blocking` or `exhaustive-all`. The flag takes precedence over the config. A flag with any other value SHALL stop `idd-all` before Phase 1 with a message naming the three values; so SHALL a `--stop` given more than once, and a bare `--stop` followed by another flag, which is never taken as its value. A config value outside the three SHALL be treated as no stop mode, and `idd-all` SHALL print one line saying so. The resolved mode, or its absence, SHALL be written into the run-state record when the mode is resolved and SHALL be read from there afterwards.
 
-Each time `close-stage.py gate` reads a verify report that has not been read in this run, it SHALL append one round to the round record of the run-state record: the round number, the reviewed commit, the counts `blocking`, `in_scope` and `low_in_scope`, and whether the report's coverage line and reviewers line are complete; the latest gate result SHALL carry the two as well. Reading the same report again SHALL NOT add a round. The to-fix count of a round is `blocking + in_scope - low_in_scope`; for a run that carries `--in-chain`, and for a run that carries `--review` and has no stop mode, it is `blocking`.
+Each time `close-stage.py gate` reads a verify report that has not been read in this run, it SHALL append one round to the round record of the run-state record: the round number, the reviewed commit, the counts `blocking`, `in_scope` and `low_in_scope`, and whether the report's coverage line and reviewers line are complete; the latest gate result SHALL carry the two as well. Reading the same report again SHALL NOT add a round. The to-fix count of a round is `blocking + in_scope - low_in_scope`; for a run that carries `--review` and has no stop mode, it is `blocking`.
 
 After each round of a run with a stop mode, `idd-all` SHALL ask `close-stage.py next` whether to fix and verify again, and SHALL follow its answer; the model SHALL NOT decide this itself. `next` SHALL answer from the run-state record only (the mode, the round record and the latest gate result among it, and the other parts of it the rules below name, such as earlier `fix` answers and `--review` or `--in-chain`):
 
@@ -1116,9 +1122,9 @@ After each round of a run with a stop mode, `idd-all` SHALL ask `close-stage.py 
 |---|---|---|
 | `early` | the to-fix count is 0, or, from round 2 on, it is not lower than the previous round's | when `blocking` is 0 |
 | `exhaustive-blocking` | `blocking` is 0, or `blocking` was not lower than the previous round's in each of the last two rounds | when `blocking` is 0 |
-| `exhaustive-all` | `blocking` is 0 and `in_scope` is 0, LOW findings included; for a run that carries `--in-chain`, `blocking` is 0 | always |
+| `exhaustive-all` | `blocking` is 0 and `in_scope` is 0, LOW findings included | always |
 
-`--review` and the stop mode are two settings. A run that carries `--review` and has a stop mode, from the flag or from the config, SHALL stop where the table says and SHALL fix the same findings as a run without `--review`: Blocking and In-scope fix. It SHALL NOT merge on any stop and SHALL NOT close the issue. When its gate is clean, its pull request SHALL carry the same text as that of a `--review` run without a stop mode, and in a cloud session as that of any cloud run. When the mode stops while a Blocking or In-scope fix finding that is a security vulnerability is left, the run SHALL end without a push, as SHALL a run that would merge; other In-scope fix findings left SHALL be counted in the run report, which SHALL name the verify report that lists them. A run that carries `--in-chain`, with or without `--review`, SHALL fix Blocking findings only in every mode. The loop of `idd-all` and `next` SHALL follow the same rule for which findings are fixed.
+`--review` and the stop mode are two settings. A run that carries `--review` and has a stop mode, from the flag or from the config, SHALL stop where the table says and SHALL fix the same findings as a run without `--review`: Blocking and In-scope fix. It SHALL NOT merge on any stop and SHALL NOT close the issue. When its gate is clean, its pull request SHALL carry the same text as that of a `--review` run without a stop mode, and in a cloud session as that of any cloud run. When the mode stops while a Blocking or In-scope fix finding that is a security vulnerability is left, the run SHALL end without a push, as SHALL a run that would merge; other In-scope fix findings left SHALL be counted in the run report, which SHALL name the verify report that lists them. A run that carries `--in-chain` SHALL follow the same rules as the run its chain belongs to, and its merge answer is the close stage's to use: it does not merge by itself. The loop of `idd-all` and `next` SHALL follow the same rule for which findings are fixed.
 
 An incomplete coverage line (`X / Y requirements addressed` with X lower than Y, or a round that records no such line) SHALL count as one Blocking finding in every rule of this table, the to-fix count included, so that the loop fixes it under the same stop rules and a stop merges only when the line is complete, as the close stage requires. When the round's reviewers line is incomplete (`R / T reviewers completed` with R lower than T), a stop that the table lets merge SHALL be answered without a merge, with that reason: a fix does not complete a degraded verify. A line SHALL count as complete only when the newest round and the latest gate read of the same report both record it complete, since reading a report again adds no round; a latest read that records nothing about the line (written by a gate from before this rule) does not confirm it. When the gate reads a recorded round's report again and finds a line incomplete, that round's record SHALL keep the line incomplete from then on, also after later rounds are recorded, while a read of it that is `unparseable` finds nothing about either line and SHALL leave the round's record as it was; and before the gate replaces the latest gate result, a line that result leaves incomplete (a value it does not carry included) SHALL be kept incomplete in the round of its report the same way, unless that result was `unparseable`, so that later rounds compare against it; the round's counts are not changed. A run without a stop mode SHALL keep its counts: the round summaries `next` gives for it do not add the coverage gap.
 
@@ -1273,12 +1279,12 @@ tests:
 - **WHEN** the close stage runs after round 2
 - **THEN** it stops without merging, and the reason names the HIGH In-scope fix finding
 
-#### Scenario: exhaustive-all in a chain counts Blocking only
+#### Scenario: exhaustive-all counts In-scope fixes in a chain too
 
 - **GIVEN** a run with stop mode `exhaustive-all` that carries `--in-chain`
 - **AND** its round 1 has 0 Blocking and 2 In-scope fix findings
 - **WHEN** `close-stage.py next` runs
-- **THEN** it answers stop without merging, and the reason says the round has no Blocking finding
+- **THEN** it answers fix, as for a run without `--in-chain`
 
 <!-- @trace
 source: idd-595-fix1
@@ -1373,7 +1379,7 @@ tests:
 | `--review` | `exhaustive-blocking` | `0,3,0` | stop, no merge | `3` |
 | `--review` | no stop mode | `0,3,0` | stop, no merge | `0` |
 | `--review` | no stop mode, unattended | `1,3,0` then `1,3,0` | stop, no merge | `1 1` |
-| `--in-chain`, with or without `--review` | none, or any of the three | `0,3,0` | stop, no merge | `0` |
+| `--in-chain` | none, or any of the three | as the same run without `--in-chain` | the same answer, no merge | the same counts |
 
 ##### Example: the pull request text of a clean run that does not merge
 
@@ -1549,7 +1555,7 @@ When `/idd-all` runs with a stop mode and `close-stage.py next` answers anything
 ---
 ### Requirement: The close stage deletes the run's merged branch
 
-After `close-stage.py run` merged the pull request of a run, and after the `/idd-close` call that follows it has returned (whether or not it closed the issue), `idd-all` SHALL run `close-stage.py delete-branch --cwd <clone> --repo <owner/repo> --issue <N>` without asking the user first. `idd-all` SHALL NOT run it for a run whose close stage did not merge a pull request: a run that carries `--review` or `--in-chain`, a `direct-commit` run, a `meeting` issue, or a run whose close stage stopped.
+After `close-stage.py run` merged the pull request of a run, and after the `/idd-close` call that follows it has returned (whether or not it closed the issue), `idd-all` SHALL run `close-stage.py delete-branch --cwd <clone> --repo <owner/repo> --issue <N>` without asking the user first. `idd-all` SHALL NOT run it for a run whose close stage did not merge a pull request: a run that carries `--review`, an issue of a chain (the run of the root does it once), a `direct-commit` run, a `meeting` issue, or a run whose close stage stopped.
 
 A run deletes its merged branch unless it was told to keep it. `idd-all` SHALL take `keep` from the flag `--keep-branch`, or else from the field `merged_branch` of the resolved IDD config (the first IDD config file found walking up from the clone; a config file further up, the user's own included, is not read), whose values are `delete` and `keep`: an absent field is `delete`, and any other value is `keep` with a warning that names the value. A config file that is not exactly one JSON object (an empty file, a file with only whitespace, several JSON values, a value that is not an object, text that is not JSON) is `keep` with a warning too: only no config file, or one object without the field, is `delete`. The flag takes precedence over the config. An argument that begins with `--keep` and is not exactly `--keep-branch` SHALL stop `idd-all` before Phase 1 with a message that names `--keep-branch`, so that a mistyped flag does not end in a deletion. The parsing block SHALL stop by itself, with exit status 64: it SHALL NOT rely on a function defined outside the block. `close-stage.py init` SHALL require `--merged-branch delete|keep` and SHALL write the value to the run-state record as `merged_branch`; without it, or with another value, `init` SHALL fail with a usage error and write no record.
 
@@ -1870,7 +1876,7 @@ tests:
 ---
 ### Requirement: The spec preflight is asked before anything is made
 
-`idd-all` SHALL run `scripts/spec-preflight-early.sh` after it printed the path and before it writes the unattended marker, takes the tree lock, or makes a branch. The helper SHALL ask `spec-change.py preflight`, the one `idd-implement` asks, and write nothing. Rest mode SHALL ask before the run starts, where every answer is one line and none stops the run, because the queue can hold issues that need no spec, and again for each issue it hands out, where a stop is the stop of that issue; a batch of named issues SHALL ask once, with every issue; `idd-all-chain` SHALL ask once, before its cluster branch, and its sub-runs SHALL NOT ask.
+`idd-all` SHALL run `scripts/spec-preflight-early.sh` after it printed the path and before it writes the unattended marker, takes the tree lock, or makes a branch. The helper SHALL ask `spec-change.py preflight`, the one `idd-implement` asks, and write nothing. Rest mode SHALL ask before the run starts, where every answer is one line and none stops the run, because the queue can hold issues that need no spec, and again for each issue it hands out, where a stop is the stop of that issue; a batch of named issues SHALL ask once, with every issue. A run with `--in-chain` SHALL NOT ask: the run of the root did.
 
 The helper SHALL stop (exit 3) only on an answer that is certain to stop code work later: `init-openspec` while `spec-change.py` has no `init` subcommand, `linked-worktree`, or `install-spectra` in an unattended run or when npm cannot install it. `init-openspec` with such a subcommand SHALL go on (the run makes the directory on the branch of the issue), and so SHALL `declined` (the configuration says the repository writes no spec). It SHALL go on (exit 0, with one line) in every other case, among them an answer or a permission that could not be read, and SHALL go on when one of the issues is a meeting, which writes no spec. An issue is a meeting when its latest trusted Diagnosis says so or, when it has none, when its own text gives the type meeting. A missing argument is exit 2 and SHALL NOT read as go on.
 
@@ -1906,7 +1912,6 @@ code:
   - plugins/issue-driven-dev/scripts/idd-ci-gate.sh
   - plugins/issue-driven-dev/scripts/spec-preflight-early.sh
   - plugins/issue-driven-dev/skills/idd-all/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
   - plugins/issue-driven-dev/references/config-protocol.md
 tests:
   - plugins/issue-driven-dev/scripts/tests/idd-ci-gate/test.sh
@@ -2139,7 +2144,6 @@ source: idd-782-rounds-that-go-round
 updated: 2026-12-20
 code:
   - plugins/issue-driven-dev/references/config-protocol.md
-  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
   - plugins/issue-driven-dev/skills/idd-comment/SKILL.md
   - plugins/issue-driven-dev/skills/idd-update/SKILL.md
   - plugins/issue-driven-dev/CHANGELOG.md
@@ -2278,7 +2282,7 @@ tests:
 ---
 ### Requirement: A run that never merges stops when no Blocking finding is left
 
-For a run with `--review` or `--in-chain` and without a stop mode, `next` SHALL answer `stop` with `merge: false` when the newest verify round is `not_clean` with 0 Blocking findings, whatever the round number, and SHALL record no fix answer. The reason SHALL say that such a run fixes Blocking findings only. The `to_fix` count of every round of such a run SHALL be its Blocking count. A round whose report could not be read SHALL keep the rounds that are left.
+For a run with `--review` and without a stop mode, `next` SHALL answer `stop` with `merge: false` when the newest verify round is `not_clean` with 0 Blocking findings, whatever the round number, and SHALL record no fix answer. The reason SHALL say that such a run fixes Blocking findings only. The `to_fix` count of every round of such a run SHALL be its Blocking count. A round whose report could not be read SHALL keep the rounds that are left.
 
 #### Scenario: A review run with in-scope findings only
 
@@ -2370,7 +2374,7 @@ tests:
 ---
 ### Requirement: The close stage can run again on the same commit
 
-At the end of a run Phase 6 SHALL keep the run-state record and the result of a run that names its issue, carries neither `--review` nor `--in-chain`, and merged or pushed nothing; it SHALL remove them otherwise, and the next `/idd-all` of the issue SHALL remove them when it starts. While the record is not too old, `close-stage.py run` SHALL be able to run again on it: every check SHALL be made again, the verify report of the run still counts, and no new verify round is needed while the head of the branch is the reviewed commit.
+At the end of a run Phase 6 SHALL keep the run-state record and the result of a run that names its issue, does not carry `--review`, and merged or pushed nothing; it SHALL remove them otherwise (those of an issue of a chain go with the records of its root), and the next `/idd-all` of the issue SHALL remove them when it starts. While the record is not too old, `close-stage.py run` SHALL be able to run again on it: every check SHALL be made again, the verify report of the run still counts, and no new verify round is needed while the head of the branch is the reviewed commit.
 
 When the CI guardrail fails on a commit (the local gate ends with fail or timeout, or a remote check failed), the close stage SHALL record the failure for that commit in the run state, and SHALL NOT check that commit again unless `run` carries `--retry yes`, which `idd-all` SHALL pass only when a person asked for another try. The person's word SHALL hold until the next failure of that commit: an attempt that ended only because the checks had not finished goes on without `--retry yes`. Only one close stage SHALL run for an issue in a clone at a time: a second call SHALL stop, change nothing and write no result. Right before the merge or the push the close stage SHALL read the record again and SHALL stop when it holds a failure of the commit that was not there when the stage looked. A stop that says nothing about the commit (the checks had not ended, GitHub never started those that did not pass, the gate has no command, the gate could not run) SHALL NOT be recorded as a failure, and the stage can run again without a person's word. The result SHALL say which it is (`rerun`: `person` or `anytime`), which attempt on the commit it was (`ci_attempt`), and the earlier failures (`ci_earlier_failures`); the closing summary SHALL list every attempt.
 
@@ -3149,7 +3153,7 @@ In local mode the remote checks do not decide; an entry of `remote_ci_failed` fo
 ---
 ### Requirement: The branch name of an issue is made and judged in one place
 
-The branch name of an issue SHALL be made by `scripts/lib/branchname.py` from the number and the title, and by nothing else: `idd/<N>-<slug>`, where the slug is the title in lower case with every run of characters other than ASCII letters and digits turned into one `-`, at most 40 characters, without a `-` at either end; and `idd/<N>`, without a `-`, when nothing of the title is left. The branch setup of `idd-all`, `idd-implement`, the branch naming of `references/pr-flow.md`, and the slugs of `idd-all-chain` and `idd-worktree.sh` SHALL use it. A blank title is one that was lost on the way, since GitHub has no issue without a title: no name SHALL be made from it, and the caller SHALL stop before a branch is made. `idd-worktree.sh` works without a title too (gh is not available, for example) and then uses the bare form; a blank title is no title there, and a blank `--slug` stops it (capability `idd-worktree-isolation`).
+The branch name of an issue SHALL be made by `scripts/lib/branchname.py` from the number and the title, and by nothing else: `idd/<N>-<slug>`, where the slug is the title in lower case with every run of characters other than ASCII letters and digits turned into one `-`, at most 40 characters, without a `-` at either end; and `idd/<N>`, without a `-`, when nothing of the title is left. The branch setup of `idd-all`, `idd-implement`, the branch naming of `references/pr-flow.md`, and the slugs of `idd-worktree.sh` SHALL use it. A blank title is one that was lost on the way, since GitHub has no issue without a title: no name SHALL be made from it, and the caller SHALL stop before a branch is made. `idd-worktree.sh` works without a title too (gh is not available, for example) and then uses the bare form; a blank title is no title there, and a blank `--slug` stops it (capability `idd-worktree-isolation`).
 
 The same module SHALL say whether a name is a branch of issue `N` that may be pushed: `idd/<N>`, or `idd/<N>-` followed by ASCII letters, digits, `.`, `_` and `-`, without `..` and not ending in `.` or `.lock`. `close-stage.py` asks it (capability `idd-all-rest`). Every step that looks for the branch of an issue by its name SHALL read `idd/<N>` as well as `idd/<N>-…`.
 
@@ -3214,7 +3218,7 @@ When `scripts/spec-preflight-early.sh` stops on `linked-worktree` (exit 3), it S
 
 Without an issue number (a run from scratch) the command SHALL carry `<N>` and a line before it SHALL say to file the issue first. Where no main working tree can be found, one line SHALL say so, and no command SHALL be printed.
 
-The helper SHALL NOT make the clone, and neither SHALL an unattended run of `idd-all`: the usual place is in the main folder, and a run cannot see that it was told not to write there. `idd-all` and `idd-all-chain` SHALL pass all the lines on. No other stop, and no answer that goes on, prints these lines.
+The helper SHALL NOT make the clone, and neither SHALL an unattended run of `idd-all`: the usual place is in the main folder, and a run cannot see that it was told not to write there. `idd-all` SHALL pass all the lines on. No other stop, and no answer that goes on, prints these lines.
 
 #### Scenario: An agent starts the run in its own worktree
 
@@ -3387,7 +3391,7 @@ In Phase 3b, after the spec preflight and before discuss, `idd-all` SHALL ask `s
 ---
 ### Requirement: The start-up probe names the model of the cross-model seat
 
-The probe that `close-stage.py init --codex-call` makes SHALL name the model that the cross-model seat is to run with, resolved for the directory given with `--cwd` by the function that `verify-round.py codex-profile` and `verify-round.py probe` use (`idd-verify`, requirement "Codex channel is fully dependency-resolved"). When no model can be resolved, `init` SHALL make the probe without one and SHALL write the run state all the same, and the line it prints SHALL say why there was no model. When it named a model and cannot tell, the line SHALL name that model and its layer. What the line says when the quota is used up SHALL end with the reset time, or with the words that there is none. Without `--codex-call` nothing is resolved. The probe that `idd-all-chain` makes for its sub-runs SHALL be `verify-round.py probe`, which names the model in the same way.
+The probe that `close-stage.py init --codex-call` makes SHALL name the model that the cross-model seat is to run with, resolved for the directory given with `--cwd` by the function that `verify-round.py codex-profile` and `verify-round.py probe` use (`idd-verify`, requirement "Codex channel is fully dependency-resolved"). When no model can be resolved, `init` SHALL make the probe without one and SHALL write the run state all the same, and the line it prints SHALL say why there was no model. When it named a model and cannot tell, the line SHALL name that model and its layer. What the line says when the quota is used up SHALL end with the reset time, or with the words that there is none. Without `--codex-call` nothing is resolved. A sub-run of a chain (`--in-chain`) makes no probe of its own: the one its root made holds for it (capability `idd-all-chain`).
 
 #### Scenario: A codex-call without a model of its own
 

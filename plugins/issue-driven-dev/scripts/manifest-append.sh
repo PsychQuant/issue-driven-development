@@ -2,7 +2,7 @@
 # manifest-append.sh — append a spawn entry to chain-spawned-issues.json
 #
 # Used by 4 spawning sub-skills (idd-implement / idd-verify / idd-plan / idd-diagnose)
-# under chain context (when /idd-all-chain has initialized the manifest file).
+# under chain context (when /idd-all has initialized the manifest file, scripts/chain-queue.py start, #457).
 #
 # Usage:
 #   manifest-append.sh <repo-root> <issue-number> <spawned-by> <spawn-step> \
@@ -32,7 +32,8 @@ Arguments:
   same-file      true | false (does spawn target same source files as the specific root?)
   same-skill     true | false (does spawn target same skill / module as the specific root?)
   title          spawned issue title (raw)
-  root-id        positive integer (must be one of the values in the manifest's top-level root_issues array)
+  root-id        positive integer: the root of the chain (root_issues in the manifest), or the issue the chain runs now
+                 (in_flight), which is recorded under that root
 
 If the manifest file does not exist, the script exits 0 silently
 (chain context not active, sub-skill should continue baseline behavior).
@@ -102,11 +103,16 @@ EOF
   exit 1
 fi
 
+# The issue a chain runs now files under the root of the chain (#457): a sub-skill knows the issue it works on, and an
+# environment variable does not reach its next Bash call
+ROOT_ID=$(jq -r --argjson rid "$ROOT_ID" 'if .in_flight == $rid then .root_issues[0] else $rid end' "$MANIFEST" 2>/dev/null)
+case "$ROOT_ID" in ''|*[!0-9]*) echo "✗ the manifest $MANIFEST cannot be read" >&2; exit 1 ;; esac
+
 # Validate root_id is one of the values in the manifest's root_issues array
 if ! jq -e --argjson rid "$ROOT_ID" '.root_issues | index($rid)' "$MANIFEST" >/dev/null 2>&1; then
   ROOT_ISSUES_LIST=$(jq -r '.root_issues | join(", ")' "$MANIFEST" 2>/dev/null)
   cat >&2 <<EOF
-✗ root-id $ROOT_ID is not in the manifest's root_issues array.
+✗ root-id $ROOT_ID is not in the manifest's root_issues array, and is not the issue the chain runs now.
   File: $MANIFEST
   root_issues: [$ROOT_ISSUES_LIST]
 

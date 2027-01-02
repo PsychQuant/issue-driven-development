@@ -316,7 +316,6 @@ source: idd-616-stops-earlier-is-medium
 updated: 2026-12-20
 code:
   - plugins/issue-driven-dev/skills/idd-comment/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
   - plugins/issue-driven-dev/CHANGELOG.md
   - plugins/issue-driven-dev/skills/idd-update/SKILL.md
   - plugins/issue-driven-dev/references/config-protocol.md
@@ -469,7 +468,6 @@ code:
   - plugins/issue-driven-dev/skills/idd-update/SKILL.md
   - plugins/issue-driven-dev/scripts/plugin-dirs.py
   - plugins/issue-driven-dev/CHANGELOG.md
-  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
   - plugins/issue-driven-dev/references/config-protocol.md
 tests:
   - plugins/issue-driven-dev/scripts/tests/skill-arg-parsing/test.sh
@@ -791,7 +789,6 @@ code:
   - plugins/issue-driven-dev/scripts/lib/reviewrules.py
   - plugins/issue-driven-dev/references/fix-rounds.md
   - plugins/issue-driven-dev/scripts/plugin-dirs.py
-  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
   - plugins/issue-driven-dev/scripts/verify-gate.py
   - plugins/issue-driven-dev/scripts/lib/verifyhistory.py
   - plugins/issue-driven-dev/CHANGELOG.md
@@ -960,7 +957,6 @@ code:
   - plugins/issue-driven-dev/CHANGELOG.md
   - plugins/issue-driven-dev/skills/idd-comment/SKILL.md
   - plugins/issue-driven-dev/scripts/plugin-dirs.py
-  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
   - plugins/issue-driven-dev/references/config-protocol.md
 tests:
   - plugins/issue-driven-dev/scripts/tests/skill-arg-parsing/test.sh
@@ -1097,7 +1093,6 @@ code:
   - plugins/issue-driven-dev/skills/idd-update/SKILL.md
   - plugins/issue-driven-dev/scripts/plugin-dirs.py
   - plugins/issue-driven-dev/CHANGELOG.md
-  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
   - plugins/issue-driven-dev/references/config-protocol.md
 tests:
   - plugins/issue-driven-dev/scripts/tests/skill-arg-parsing/test.sh

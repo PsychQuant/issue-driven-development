@@ -150,7 +150,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/issue-overlap.py" --repo "$GITHUB_REPO" -
 
 ### Step 0.37: Existing-work check — 先於 tree-lock 與建 branch（#366）
 
-被 `idd-all` 或 `idd-all-chain` 呼叫時，它們已經做過，會帶 `--existing-work-checked`，本步**整步略過**（否則同一張 issue 被問兩次）。**直接被呼叫**（使用者自己跑 `/idd-implement #N`）時，在 Step 0.4 取 tree-lock、Step 0.5 `git checkout -b` 之前先問「這張 issue 是否已有 PR 或 branch 在處理」。對每個 `#N`：
+被 `idd-all` 呼叫時，它已經做過，會帶 `--existing-work-checked`，本步**整步略過**（否則同一張 issue 被問兩次）。**直接被呼叫**（使用者自己跑 `/idd-implement #N`）時，在 Step 0.4 取 tree-lock、Step 0.5 `git checkout -b` 之前先問「這張 issue 是否已有 PR 或 branch 在處理」。對每個 `#N`：
 
 ```bash
 # 帶 --existing-work-checked 時不跑這個區塊。區塊自己帶值（#414）：換成這次的 issue 號（空白分隔）、repo 與工作目錄，保留單引號
@@ -793,10 +793,10 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" pr-create --title "$PR_TITLE" 
 **Per-step deviation**:
 - **Reproduction trace evidence**: surface candidates from session log + grep paths + TDD reproduction trace (not just diffs). 2026-05-03 cluster pattern `#510 → #518 → #520` (gen_*.R / fix_wiser / _build.R, 3 separate same-pattern bugs each required user manual reminder to file) motivates the SHALL strength here — without mechanical checkpoint, AI spirit-alignment drifts.
 - **Source footer** (per canonical §7): each filed issue body MUST contain `**Source**: surfaced during /idd-implement #$NNN reproduction (Step 5.7)`.
-- **Chain manifest write** (additive, v2.55+ #44 / v2.60+ #46 schema v2): when chain context is active, also append a machine-readable entry per [`references/spawn-manifest.md`](../../references/spawn-manifest.md). Sister bugs from same-cause reproduction are typically `same_skill=true`. Root id: prefer `IDD_CHAIN_CURRENT_ROOT_ID` env var, fallback to `$NNN`; if both unset/empty, skip manifest write explicitly (defensive guard per #46 L2):
+- **Chain manifest write** (additive, v2.55+ #44 / v2.60+ #46 schema v2): when chain context is active, also append a machine-readable entry per [`references/spawn-manifest.md`](../../references/spawn-manifest.md). Sister bugs from same-cause reproduction are typically `same_skill=true`. Root id: `$NNN`, the issue this skill works on; the script records it under the root of the chain (#457). Unset, the write is skipped:
 
   ```bash
-  ROOT_ID_FOR_MANIFEST="${IDD_CHAIN_CURRENT_ROOT_ID:-${NNN:-}}"
+  ROOT_ID_FOR_MANIFEST="${NNN:-}"   # the issue this skill works on (#457)
   if [ -n "$ROOT_ID_FOR_MANIFEST" ]; then
     bash "${CLAUDE_PLUGIN_ROOT}/scripts/manifest-append.sh" \
       "$REPO_ROOT" "$NEW_ISSUE" "idd-implement" "Step 5.7 sister bug sweep" \

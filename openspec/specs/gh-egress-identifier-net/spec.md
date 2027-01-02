@@ -64,7 +64,6 @@ code:
   - plugins/issue-driven-dev/scripts/process-attachments.sh
   - plugins/issue-driven-dev/scripts/attach-upload.py
   - plugins/issue-driven-dev/scripts/lib/egress_body.py
-  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
   - plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md
 tests:
   - plugins/issue-driven-dev/scripts/tests/followup-ledger/test.sh

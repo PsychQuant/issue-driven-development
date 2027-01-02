@@ -106,7 +106,7 @@ assert_grep "Phase 5c runs it in the background, not split over calls" "run_in_b
 assert_grep "Step 0.7 records the run state" "close-stage.py\" init" "$ALL_TXT"
 refute_grep "no hard-coded issue number in the PR body template" "guardrails pass (#392)" "$ALL_TXT"
 refute_grep "no hard-coded issue number in the idd-close directive" "close stage of #392" "$ALL_TXT"
-assert_grep "idd-close is called with --repo" "#\$N --repo \$GITHUB_REPO" "$STAGE"
+assert_grep "idd-close is called with --repo" "#\$CLOSE_N --repo \$GITHUB_REPO" "$STAGE"
 
 echo "idd-all: round-2 fixes stay in the text"
 assert_grep "Step 0.7 passes --review as an explicit yes/no" '--review "$REVIEW_YN"' "$ALL_TXT"

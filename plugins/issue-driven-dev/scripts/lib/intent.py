@@ -13,7 +13,7 @@ import clarity
 import commentauthor
 import diagnosis
 import rendered
-from ghread import (Stop, TRUSTED, Unread, can_write, comment_editor, connection, entry_count, first_line, gh_json, html_root,
+from ghread import (Stop, TRUSTED, Unread, can_write, comment_editor, connection, entry_count, first_line, gh_json, html_root, issue_comments,
                     in_window, iso, latest_diagnosis, run_cmd, ts)
 
 SCRIPTS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -167,6 +167,35 @@ def check_issue_authors(repo, meta):
     for role, login in (("author", author), ("last editor", editor)):
         if login and not can_write(repo, login):
             raise Stop(f"the issue's {role} {login} has no write access — a person reviews and merges this one")
+
+
+def outsider(repo, n, commenters=True):
+    """Why the text of issue n is not taken without a person, or '' (#457): its author, the last editor of its body and, with
+    `commenters`, everybody who commented have to be able to write. It is the rule by which rest mode leaves an issue out
+    (class outsider, scripts/rest-queue.py); bots are exempt among the commenters. What cannot be read is a reason too."""
+    def writes(login):
+        try:
+            return can_write(repo, login)
+        except Stop as exc:
+            if "HTTP 404" in str(exc):   # not a collaborator GitHub knows
+                return False
+            raise
+    try:
+        meta = issue_meta(repo, n)
+        author, editor = ((meta.get(k) or {}).get("login") for k in ("author", "editor"))
+        if not author or (not editor and body_was_edited(meta)):
+            return f"GitHub does not name its {'last editor' if author else 'author'}"
+        who = [("author", author), ("last editor", editor)]
+        if commenters:
+            who += [("commenter", c.get("login") or "") for c in issue_comments(repo, n) if c.get("type") != "Bot"]
+        for role, login in who:
+            if role == "commenter" and not login:
+                return "GitHub does not name an account that commented on it"
+            if login and not writes(login):
+                return f"its {role} {login} has no write access"
+    except Stop as exc:
+        return f"who wrote it could not be read: {exc}"
+    return ""
 
 
 def trusted_diagnoses(comments, operator):
@@ -413,7 +442,7 @@ def open_clarity_row(issue):
     return rows[0] if rows else None
 
 
-def check_intent(repo, n, st, comments, issue):
+def check_intent(repo, n, st, comments, issue, epic=False):
     """Merge without a person only when the intent was confirmed (#392 decisions 6566557673, 6567272352, 6568180861,
     and of 2026-11-10: 6761657951, 6761899504). Returns the number of comments whose Proposed Corrections nobody answered.
 
@@ -439,6 +468,7 @@ def check_intent(repo, n, st, comments, issue):
     counted and returned, and the run report says they were not applied.
     The Stage 1 strategy confirmation an unattended diagnose performs itself
     counts as attention, not as a skipped confirmation (decision 6568180861).
+    `epic`: the issue only lists the ones that were solved (#457). Nobody diagnosed it, so no tier is asked for.
     """
     for c in comments:
         login = c.get("login") or ""
@@ -451,13 +481,14 @@ def check_intent(repo, n, st, comments, issue):
     if row is not None:
         raise Stop(f"the issue has an open question (a clarity row still surfaced or deferred: {row[:80]}) — intent not "
                    "confirmed; a person reviews and merges this one")
-    diag = latest_diagnosis(comments)
-    if not diag:
-        raise Stop("no trusted Diagnosis on the issue — intent not confirmed")
-    rc, out, err = run_cmd(["bash", "-c", '. "$1/lib/actionability.sh" && idd_parse_complexity "$2"', "_", SCRIPTS, diag])
-    tier = out.strip() if rc == 0 else ""
-    if not tier:
-        raise Stop("the latest Diagnosis has no readable Complexity tier — intent not confirmed")
+    if not epic:
+        diag = latest_diagnosis(comments)
+        if not diag:
+            raise Stop("no trusted Diagnosis on the issue — intent not confirmed")
+        rc, out, err = run_cmd(["bash", "-c", '. "$1/lib/actionability.sh" && idd_parse_complexity "$2"', "_", SCRIPTS, diag])
+        tier = out.strip() if rc == 0 else ""
+        if not tier:
+            raise Stop("the latest Diagnosis has no readable Complexity tier — intent not confirmed")
     decided = max([ts(c.get("created_at")) for c in comments
                    if c.get("type") != "Bot" and is_decision(c)]
                   or [0])

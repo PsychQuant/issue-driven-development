@@ -8,7 +8,7 @@
 
 ## TL;DR
 
-IDD plugin 已累積 14+ skills(`idd-issue` / `idd-diagnose` / `idd-implement` / `idd-verify` / `idd-close` / `idd-update` / `idd-comment` / `idd-edit` / `idd-list` / `idd-plan` / `idd-report` / `idd-all` / `idd-all-chain` / `idd-route` / ...)。
+IDD plugin 已累積 14+ skills(`idd-issue` / `idd-diagnose` / `idd-implement` / `idd-verify` / `idd-close` / `idd-update` / `idd-comment` / `idd-edit` / `idd-list` / `idd-plan` / `idd-report` / `idd-all` / `idd-route` / ...)。
 
 各 skill 在以下 10+ 個設計**向度**上各自有立場。本文件**橫切**:每個向度是一個 axis,每個 skill 在 axis 上有一個值。
 
@@ -117,7 +117,7 @@ IDD plugin 已累積 14+ skills(`idd-issue` / `idd-diagnose` / `idd-implement` /
 - `Single` — 1 issue per invocation(most skills baseline)
 - `Batch` — N issue,各自獨立執行(`idd-diagnose #34 #36 #38`)
 - `Cluster` — N issue + 1 PR(`idd-implement #34 #36 --pr`,共用 branch + cluster diff)
-- `Chain` — 1 root + auto-emergent spawn(`idd-all-chain #34`,遞迴 spawn manifest)
+- `Chain` — 1 root + auto-emergent spawn(`idd-all #34` 的預設,經 spawn manifest,#457)
 
 **為什麼重要**:
 - Batch 對 deliberation skill 安全(N 個獨立 diagnose,各 user-reviewable)
@@ -150,7 +150,7 @@ IDD plugin 已累積 14+ skills(`idd-issue` / `idd-diagnose` / `idd-implement` /
 **Values**:
 - `Attended-only` — Stage 2 picker / EnterPlanMode / `/spectra-discuss`(必須 user 在場回應)
 - `Unattended-capable` — `idd-implement`(TDD loop)/ `idd-verify`(6-AI ensemble,no user interaction)/ `idd-list` / `idd-route`
-- `Hybrid (attended preferred, unattended degraded)` — `idd-all`(Plan tier 的 attended / unattended 分流見 `skills/idd-all/SKILL.md` 的 dispatch table,此處不複述)/ `idd-all-chain` Phase 0.4
+- `Hybrid (attended preferred, unattended degraded)` — `idd-all`(Plan tier 的 attended / unattended 分流見 `skills/idd-all/SKILL.md` 的 dispatch table,此處不複述)
 
 **為什麼重要**:Hybrid skills 是 D1(Separation vs Automation)的衝突 hotspot — unattended mode 容易 silent-bypass deliberation moment。
 
@@ -166,7 +166,7 @@ IDD plugin 已累積 14+ skills(`idd-issue` / `idd-diagnose` / `idd-implement` /
 
 **Values**:
 - `Flag` — `--bundle-mode` / `--parent` / `--blocked-by` / `--multi-finding` / `--review` / `--cwd`
-- `Separate skill` — `/idd-all-chain` vs `/idd-all --chain`(rejected per default-dilemma)
+- `Separate skill` — 2026-05 的 `/idd-all-chain`(#457 之後併回 `/idd-all` 成為預設,見 default-dilemma § 後續)
 
 **為什麼重要**:flag 路徑成本是「default 設計 tax × every invocation」,separate skill 路徑成本是「skill 數量 cognitive cost」。**N 大時 separate skill 反而便宜**。
 
@@ -243,7 +243,6 @@ IDD plugin 已累積 14+ skills(`idd-issue` / `idd-diagnose` / `idd-implement` /
 | `idd-report` | Sep | Atom | Side | W | Bwd | S | SHALL aggregate | Att | Sk | Cl-non |
 | `idd-route` | (n/a) | Atom | n/a | R (recommend) / W (record) | (查) | S | n/a | Unatt-capable | Sk | Cl-non |
 | `idd-all` | **Auto (Hyb degraded)** ⚠ | Orch | (跨 D / E / Side) | W | (跨) | S / Batch (v2.83 conflict-class ordered) / Cluster | mostly SHALL but soft Phase 0.4 | Hyb | Sk + flags | Cl-non |
-| `idd-all-chain` | **Auto × N (Hyb degraded)** ⚠ | Orch | (跨) | W | (跨) | Ch (1 root + N spawn) | mostly SHALL but soft Phase 0.4 | Hyb | Sk + flags | Cl-non |
 
 ⚠ = D1 design tension（#122 原 framing）— 已由 path-catalog 裁決取代：不強制 Sup，改為本 catalog 把各 path 的 risk 顯式列出、discipline 在 user 選 path 時 explicit（見 workflows.md Anti-patterns + #120 的 Layer V deferred-record 機制）。
 
@@ -258,7 +257,7 @@ Dimensions **不正交** — 某些值組合互相 reinforce,某些互相 confli
 | D1=Sep + D3=Delib + D7=SHALL | **Reinforce** | `idd-diagnose`、`idd-plan`(deliberation moment 必該 separation 且 mandatory) |
 | D1=Auto + D8=Unatt | **Reinforce** | `idd-implement`(unattended TDD 是合理 automation) |
 | D1=Sep + D8=Unatt | **Conflict** | 純 separation skill 通常需要 attended;若 unattended,degraded mode 必須明示 |
-| D3=Delib + D8=Unatt | **Conflict** | 違反 Foresay P1。`idd-all-chain` Phase 0.4 unattended auto-proceed 是此 conflict 的 hotspot |
+| D3=Delib + D8=Unatt | **Conflict** | 違反 Foresay P1。（原本的 hotspot `idd-all-chain` Phase 0.4 已隨 skill 移除,#457） |
 | D6=Ch + D7=SHALL Layer V | **Reinforce risk-mitigation** | Chain 風險高 → Layer V 應該強制 block,不該 advisory |
 | D9=Flag + D2=Atom | **Reinforce** | 加 flag 不該升 atomic 成 orchestrator(D9 trilemma 通常 push 你開 separate skill) |
 | D10=Cl-def + D8=Unatt | **Hard conflict** | `idd-close` 永不該 unattended(MANIFESTO 鐵律)|

@@ -201,7 +201,6 @@ code:
   - plugins/issue-driven-dev/references/bundle-flags.md
   - plugins/issue-driven-dev/skills/idd-all/SKILL.md
   - plugins/issue-driven-dev/scripts/rest-queue.py
-  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
   - plugins/issue-driven-dev/skills/idd-list/SKILL.md
   - plugins/issue-driven-dev/scripts/lib/tracker.py
   - plugins/issue-driven-dev/references/north-star-tracker.md
