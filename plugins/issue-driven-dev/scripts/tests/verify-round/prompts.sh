@@ -41,6 +41,7 @@ for r in $LENS4 devils-advocate; do
   assert_grep "$r: its own task" "$(task_of "$r")" "$T"
   assert_eq "$r: … and no task of another seat" 1 "$(grep -c '^你的任務：' "$P")"
   assert_grep "$r: its rules" "$(sed -n '2p' "$D/rules_$r.md")" "$T"
+  assert_eq "$r: only the requirements reviewer counts for each of the two issues (#914)" "$([ "$r" = requirements ] && echo 1 || echo 0)" "$(grep -cF '`#7: X of Y`, `#8: X of Y`' <<<"$T")"
   assert_grep "$r: … the one about the earlier rounds names the section" "The section EARLIER ROUNDS below lists what earlier verify rounds" "$T"
   refute_grep "$r: … and not the file" "settled.md" "$T"
   assert_grep "$r: what it must not run" "Do not list all processes" "$T"

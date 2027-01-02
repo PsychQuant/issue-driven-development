@@ -675,10 +675,11 @@ def cmd_rules(a):
     settled = os.path.join(os.path.abspath(d), "settled.md")
     texts, token = {}, f"FORBIDDEN_{secrets.token_hex(12)}"
     never, said = forbidden(a.cwd or os.getcwd())
+    issues = context_issues(d) if os.path.exists(os.path.join(d, "context.md")) else []
     for seat in reviewrules.SEATS:
         where = "" if not os.path.exists(settled) else SETTLED_SECTION if seat == "codex" else settled_place(d)
         try:
-            texts[seat] = reviewrules.rules(seat, a.profile, a.spec_form, where, never, token)
+            texts[seat] = reviewrules.rules(seat, a.profile, a.spec_form, where, never, token, issues)
         except reviewrules.NoContract as why:
             raise Fail(2, f"{why}, so the declared exemption cannot be reviewed; no rules were written")
     for seat, text in texts.items():

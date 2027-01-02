@@ -1142,7 +1142,7 @@ Exit code（審查好幾張 issue 時是最嚴重的那一個，不是 0 的各�
 
 附件是 source-of-truth context(尤其 requirements reviewer 需要原始需求文件),每一席都要拿到**具體 path**：看不到 path 等於沒附件。manual fan-out 的 prompt 檔由 `lens-prompt` 列出這些檔(#887)：每張 issue 的 `.claude/.idd/attachments/issue-NNN/`,受審的 checkout 與它的主工作目錄都找,不必手填；同名而內容不同的兩份都列，受審的改動自己帶進來的另外列，並說明它不是需求。它列的是磁碟上有的檔；沒有抓到的照上面的結束碼在 final report 註明。stderr 標「這個工作目錄沒有」的檔案(#420)，主工作目錄有的由 `lens-prompt` 列出那個路徑，其餘在 final report 寫明 reviewer 讀不到哪一個。
 
-**審查好幾張 issue 時（#914）**：Step 2a 樣板裡的 `Issue #${NUMBER}: ${TITLE}` 換成每一張各一個，附件路徑也每一張各列；`context.md` 已經含每一張的標題與正文。「issue 的每個要求」指每一張的，requirements reviewer 逐張寫出覆蓋了幾項，Step 4 每一節的 `Requirements coverage` 取自那裡。
+**審查好幾張 issue 時（#914）**：`context.md`、附件清單與規則都已經含每一張，不必手填。`code` profile 的 requirements reviewer 會逐張寫一行 `#N: X of Y`（`rules` 寫在它的規則裡，兩種 backend 都讀得到），Step 4 每一節的 `Requirements coverage` 取自那一行。
 
 ### Step 2: 平行啟動 5 Reviewer Agents + Codex (v2.59.0+, #52)
 

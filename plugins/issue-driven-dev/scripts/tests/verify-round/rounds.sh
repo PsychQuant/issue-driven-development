@@ -70,6 +70,18 @@ done
 rules prose ""; refute_grep "another profile without earlier rounds: no rule about specs or code" "requirement" "$(cat "$D/rules_logic.md")"
 assert_eq "… for a seat without a command tool: no rules" "" "$(cat "$D/rules_codex.md")"
 
+# spectra-scenario: idd-verify / Two issues are reviewed together / what the requirements reviewer is asked for
+EACH='`#7: X of Y`, `#8: X of Y`'
+rules code change; mkdir "$W/without"; cp "$D"/rules_*.md "$W/without/"
+new_round; echo x | issue 7 T; vr context --dir "$D" --issues 7; rules code change
+for s in requirements logic security regression devils-advocate codex; do assert_true "one issue, $s: the rules are the same as before the issues are known" "cmp -s '$W/without/rules_$s.md' '$D/rules_$s.md'"; done
+echo x | issue 8 T; vr context --dir "$D" --issues "7 8"; rules code change
+assert_eq "two issues, requirements: one rule more, which asks for a count for each issue" "1|1" \
+  "$(diff "$W/without/rules_requirements.md" "$D/rules_requirements.md" | grep -c '^[<>]')|$(diff "$W/without/rules_requirements.md" "$D/rules_requirements.md" | grep '^> - This review covers 2 issues: #7, #8\.' | grep -cF "$EACH")"
+for s in logic security regression devils-advocate codex; do assert_true "two issues, $s: nothing changes" "cmp -s '$W/without/rules_$s.md' '$D/rules_$s.md'"; done
+rules prose ""; refute_grep "two issues under another profile: every seat reads that file, so it asks for no count" "$EACH" "$(cat "$D/rules_requirements.md")"
+new_round
+
 # spectra-scenario: idd-verify / A test that reaches a person's data / what a reviewer is told not to run
 SEATS5="requirements logic security regression devils-advocate"
 F="$(git_fixture_mktemp)" || exit 1; git_fixture_init "$F"; mkdir -p "$F/.claude/.idd" "$F/sub"
