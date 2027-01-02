@@ -842,40 +842,58 @@ python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/target-place.py" sweep --repo '<owner/
 
 If `idd-route` is installed (`command -v idd-route`), call it for an agent recommendation based on observed track record + the static heuristic fallback. The recommendation is informational — user accepts or overrides during Step 4 routing. **Skip silently if binary missing.**
 
+Put the three values of this diagnosis in place of the placeholders first, and keep the single quotes (a `'` in a value becomes `'\''`). The signals are words of the controlled vocabulary in the idd-route plugin's `references/signal-vocabulary.md`, for example `explicit_acceptance`, `single_handler`, `sibling_sweep_needed`, `design_negotiation`, `cross_repo`, `breaking_change`, `requires_changelog`, `public_api`, `hot_context`.
+
 ```bash
 # >>> route-recommend
+COMPLEXITY='<tier>'        # the first line under ### Complexity of this diagnosis
+SCOPE_LOC='<lines>'        # how many lines the Strategy will change, a rough estimate in digits
+SIGNALS='<signal,signal>'  # the signals that apply, separated by commas; nothing between the quotes when none does
+
 if command -v idd-route &>/dev/null; then
   REPO_PATH=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
   STATS="$REPO_PATH/.claude/.idd/routing-stats.jsonl"
   GLOBAL="$HOME/.cache/idd-route/stats.jsonl"
 
-  # Detect signals from issue body + diagnosis (controlled vocabulary in
-  # idd-route plugin's references/signal-vocabulary.md). Common signals:
-  # explicit_acceptance, single_handler, sibling_sweep_needed, design_negotiation,
-  # cross_repo, breaking_change, requires_changelog, public_api, hot_context, etc.
-  SIGNALS="..."  # comma-separated, derived from your diagnosis
+  # The reader of the gate takes the tier out of the line; SDD-warranted is the former name of Spectra.
+  TIER=$(. "${CLAUDE_PLUGIN_ROOT}/scripts/lib/actionability.sh" &&
+    idd_parse_complexity "$(printf '### Complexity\n%s\n' "$COMPLEXITY")" 2>/dev/null) || TIER=""
+  [ "$TIER" != SDD-warranted ] || TIER=Spectra
+  SIGNALS=$(printf '%s\n' "$SIGNALS" | sed 's/ *, */,/g')
 
-  # Estimate scope LOC from diagnosis Strategy (rough — counting bullets,
-  # mentioned files, etc.)
-  SCOPE_LOC="..."
+  if [ ! -r "${CLAUDE_PLUGIN_ROOT}/scripts/lib/actionability.sh" ]; then
+    echo "→ idd-route recommend: not called: scripts/lib/actionability.sh of this plugin cannot be read"
+  elif [ -z "$TIER" ]; then
+    echo "→ idd-route recommend: not called: COMPLEXITY gives no tier (Simple, Plan or Spectra)"
+  elif ! [[ "$SCOPE_LOC" =~ ^[0-9]+$ ]]; then
+    echo "→ idd-route recommend: not called: SCOPE_LOC is not a whole number"
+  elif ! [[ "$SIGNALS" =~ ^([a-z][a-z0-9_]*(,[a-z][a-z0-9_]*)*)?$ ]]; then
+    echo "→ idd-route recommend: not called: SIGNALS is not a list of signal words separated by commas"
+  else
+    # The agents recorded so far, so a new model is a candidate from its first record (#950).
+    CANDIDATES=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/route-candidates.py" "$STATS" "$GLOBAL") || CANDIDATES="codex-xhigh,claude"
 
-  # The agents recorded so far, so a new model is a candidate from its first record (#950).
-  CANDIDATES=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/route-candidates.py" "$STATS" "$GLOBAL") || CANDIDATES="codex-xhigh,claude"
-
-  RECOMMENDATION=$(idd-route recommend \
-    --stats-file "$STATS" \
-    --global-stats-file "$GLOBAL" \
-    --complexity "$COMPLEXITY" \
-    --scope-loc-estimate "$SCOPE_LOC" \
-    --signals "$SIGNALS" \
-    --candidates "$CANDIDATES" \
-    2>&1)
-  EXIT=$?  # 0=warm data-driven, 3=cold static heuristic, other=error
+    idd-route recommend \
+      --stats-file "$STATS" \
+      --global-stats-file "$GLOBAL" \
+      --complexity "$TIER" \
+      --scope-loc-estimate "$SCOPE_LOC" \
+      --signals "$SIGNALS" \
+      --candidates "$CANDIDATES"
+    echo "→ idd-route recommend: exit $? (0: from recorded rounds, 3: from the static rules, other: no recommendation)"
+  fi
 fi
 # <<< route-recommend
 ```
 
-If recommendation succeeded, append a section to the diagnosis comment:
+The block ends with one line, `→ idd-route recommend: …`:
+
+- `exit 0`: append the section below to the diagnosis comment, from the JSON above that line.
+- `exit 3`: the same without the line `**Expected**`: the static rules have no recorded rounds to expect anything from.
+- `not called: …` because the diagnosis itself has no tier (a meeting) or puts the work off (`Simple when triggered`): no section, and do not change the Complexity. Go on with the diagnosis.
+- `not called: … cannot be read`: the installation of this plugin is incomplete, and the values are not the reason: no section, and do not change the Complexity. Tell the user the line, and go on with the diagnosis.
+- `not called: …` for another reason: a value was not filled in or has the wrong shape. Correct the one it names and run the block again.
+- any other exit: no section. Tell the user the message above the line, and go on with the diagnosis.
 
 ```markdown
 ### Recommended Agent: <recommended>

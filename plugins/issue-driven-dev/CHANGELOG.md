@@ -261,7 +261,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pull request edited by hand, then a squash that drops it without a conflict), and two fixtures pin both. No behaviour
   changes.
 - **A pull request runs its bash 3.2 suites on Linux and no longer waits for a macOS runner for them (#965).** The CI job
-  `bash32` took a macOS runner for every commit of a pull request and was its slowest check. It now runs the same nine
+  `bash32` took a macOS runner for every commit of a pull request and was its slowest check. It now runs the same
   suites on Linux, with the bash 3.2.57 of the official image, pinned by its digest. After a merge to `main` it runs them
   on Linux and on macOS, so what only Apple's bash or the BSD `sed`, `awk` and `grep` show is seen after the merge, not
   before. The job `swift-macos` still needs a macOS runner on a pull request, and `bash32-full.yml` stays as it was.
@@ -326,6 +326,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   recommendation fell back to the static rubric. `scripts/route-candidates.py` now reads the names from the repo's stats
   file and the global one, one for each version family; a new model needs no edit. `/idd-route:recommend` uses the same
   script. Change `idd-950-route-candidates-from-records`.
+- **`idd-diagnose` shows the recommendation of `idd-route` (#964).** The block of Step 3.7 read a Complexity that nobody
+  had set, so the binary refused the call, and it kept the message and the exit code to itself: the diagnosis went on
+  without `### Recommended Agent`, as if there were no recommendation. The block now carries the Complexity, the estimated
+  lines and the signals at its start, prints what the binary answers and its exit code, and when a value is missing or
+  wrong it prints which one and does not call. A meeting or a diagnosis that puts the work off gets no recommendation.
+  When the file of this plugin that reads the tier is missing, the block says that and does not blame the Complexity.
+  Without `idd-route` it still prints nothing. The new `idd-route-blocks` suite runs the blocks of both plugins as they
+  are written, against the options that the pinned version has. Changes `idd-964-route-blocks`, `idd-964-fix1` and
+  `idd-964-fix2`.
 - **`/idd-all` no longer asks for a clean working tree or makes a branch for an issue that is already diagnosed as a
   meeting (#662).** In PR mode it stopped at uncommitted changes, or on another branch, before it had read the type. It
   now reads the latest trusted Diagnosis first and leaves the tree and its branch alone when that says meeting, to the end

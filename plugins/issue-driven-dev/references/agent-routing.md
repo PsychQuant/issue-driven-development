@@ -36,7 +36,7 @@ idd-close     ─→  ~/bin/idd-route update-outcome ... --outcome merged|abando
 ## Hard binary requirement: `~/bin/idd-route`
 
 - Skills check binary existence with `command -v idd-route`
-- If missing: log `idd-route not installed; recommendation skipped` to stderr, **proceed without recommendation** (don't break IDD flow)
+- If missing: print nothing and **go on** without a recommendation or a record (don't break IDD flow)
 - Install via:
   - Recommended: `claude plugin install idd-route@issue-driven-development` (auto-downloads via wrapper)
   - Manual: `harness-devtools:cli-install PsychQuant/idd-route-swift`
@@ -49,7 +49,7 @@ idd-close     ─→  ~/bin/idd-route update-outcome ... --outcome merged|abando
 
 Runs after Step 3.5 (Complexity Assessment) and before Step 4 (Confirm + Routing).
 
-The block in `skills/idd-diagnose/SKILL.md` Step 3.7 is the one to copy; this file does not repeat it. Two of its values are filled in by the session that runs the diagnosis, not by a program: the signals (words of the controlled vocabulary, see below) and the estimate of the changed lines, read from the Strategy of the diagnosis. The call is `idd-route recommend` with the stats file of the working tree, the global stats file, the Complexity, that estimate, the signals and the candidates. Exit 0 is a recommendation from recorded rounds, 3 is the static fallback, anything else is an error. On 0 or 3 the diagnosis comment gets a `### Recommended Agent` section.
+The block in `skills/idd-diagnose/SKILL.md` Step 3.7 is the one to copy; this file does not repeat it. Three of its values are filled in at the start of the block by the session that runs the diagnosis, not by a program: the Complexity of the diagnosis, the estimate of the changed lines, read from its Strategy, and the signals (words of the controlled vocabulary, see below). When one is missing or has the wrong shape, the binary is not called and one line names it. The call is `idd-route recommend` with the stats file of the working tree, the global stats file, the Complexity, that estimate, the signals and the candidates. The block prints what the binary answers and then its exit code: 0 is a recommendation from recorded rounds, 3 is the static fallback, anything else is an error. On 0 or 3 the diagnosis comment gets a `### Recommended Agent` section.
 
 The candidates are the agents recorded in the two stats files, one name for each version family of the binary, printed by [`scripts/route-candidates.py`](../scripts/route-candidates.py) (#950). No list of models is kept anywhere: a new model becomes a candidate with its first record. When no codex or no Claude agent is recorded, `codex-xhigh` or `claude` stands for that side, for the static rubric. `/idd-route:recommend` uses the same script.
 
@@ -142,7 +142,7 @@ Detection is heuristic; false positives are OK (signal vocabulary is information
 | `~/.cache/idd-route/disabled` flag file | Skills skip all `idd-route` calls entirely |
 | `<repo>/.claude/idd-route.json` `{"enabled": false}` | Per-project skip |
 | `~/.cache/idd-route/config.json` `{"global_mirror": false}` | Per-machine: don't mirror to global |
-| Uninstall `idd-route` plugin (binary missing) | Skills auto-skip with stderr log |
+| Uninstall `idd-route` plugin (binary missing) | Skills skip the calls and print nothing |
 
 ---
 
