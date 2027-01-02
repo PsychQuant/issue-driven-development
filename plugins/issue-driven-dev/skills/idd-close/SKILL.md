@@ -6,7 +6,7 @@ description: |
   支援 cluster close（v2.34.0+）：多個 #N（如 `#34 #36 #38`）共用 PR 的 cluster 一次關閉，**每個 issue 各寫獨立 closing summary**（不偷懶合併）。
   Use when: verify 通過後、commit 之後。
   防止的失敗：修完了但三個月後沒人知道當時做了什麼。
-argument-hint: "#issue [#issue ...] e.g. '#42' or '#34 #36 #38' (cluster close after merge) | --retroactive [--via <channel>] (remediate an already-closed issue that carries no closing summary — the helper can only VETO this, never authorise it; you must read the comment set and get human confirmation. See Precondition 分類)"
+argument-hint: "#issue [#issue ...] [--evidence credible|sourced] e.g. '#42' or '#34 #36 #38' (cluster close after merge) | --retroactive [--via <channel>] (remediate an already-closed issue that carries no closing summary — the helper can only VETO this, never authorise it; you must read the comment set and get human confirmation. See Precondition 分類)"
 allowed-tools:
   - Bash(gh:*)
   - Bash(git:*)
@@ -97,7 +97,7 @@ rm -f "$MEETING_COMMENTS"
 | 正常 `/idd-close` step | `--retroactive` 行為 |
 |------------------------|----------------------|
 | Step 0 之前（讀 issue type，#385） | **照常**，但只用來選 Step 2 的 summary 格式（`TYPE=meeting` 用 meeting 變體，其他用五段式）；印出 `Close stopped: Step 0` 時不貼 retroactive summary |
-| Step 0 / 1.5 / 1.55 / 1.57 / 1.6 gates | **跳過**（issue 已關，gate moot；非 force bypass。Step 1.57 的封存檢查也一樣：issue 已關，沒有結案可擋。Step 1.55 的 merge 完整性檢查同理：它問的是「現在能不能關」，而 issue 早就關了；補寫的摘要也不宣稱 branch 的內容都已落地）|
+| Step 0 / 1.5 / 1.55 / 1.57 / 1.58 / 1.6 gates | **跳過**（issue 已關，gate moot；非 force bypass。Step 1.57 的封存檢查也一樣：issue 已關，沒有結案可擋。Step 1.55 的 merge 完整性檢查同理：它問的是「現在能不能關」，而 issue 早就關了；補寫的摘要也不宣稱 branch 的內容都已落地）|
 | Step 0.5 task list | **照常**（建立這一次要跑的步驟清單；跳過的步驟不建）|
 | Step 1 前置條件 | 由下一列的 Precondition **取代**（正常流程要 issue 是 open；這個模式要它已經 CLOSED 而且沒有結案摘要）|
 | **Precondition**（retroactive 專屬）| **兩段，缺一不可**。(a) **執行** `check-closed-without-summary.sh --issue N`：`rc != 10` 一律 abort。(b) `rc == 10` **不是許可** —— 你必須自己讀完該 issue 的全部 comment 才能決定，並把依據寫進 draft（見下方「許可由讀者供給」）。draft 前一次、post 前再一次（防 stale list / race / double-post）。|
@@ -255,7 +255,7 @@ helper 的 `--issue N` 模式另外做了一件審計模式沒做的事：它用
 - **Residue 記為殘留**：這是 #392 Clarity Surface 第 4 列的決定（2026-10-14），與手動流程的預設（#304：開 follow-up issue）不同。residue 原文會出現在 idd-all 的回報裡，人看得到；要開 issue 就照回報手動開。
 - **6.3 不 commit**：merge 之後才加的 commit 沒有經過 verify，自動 merge 路徑不讓未經 verify 的改動進預設 branch。
 
-其餘步驟照常執行：〈Step 0 之前〉讀不到 issue type（#385）、Step 0 checklist gate、Step 1.5 PR gate 與 Step 1.57 spec archive gate 擋下時就是停下、不 close；Step 1.55 查不到已合併的 PR 或讀不到預設 branch（#375、#494）只印一行說明、照常往下；Step 3 的確認照「明確呼叫時可省略」處理（idd-all 不會帶 `--retroactive`）；Step 0 之後的清單過時提示（#817）與 Step 3.7 還沒處理的更正提議（#377）不是停點，印出的行列進輸出、照常往下。
+其餘步驟照常執行：〈Step 0 之前〉讀不到 issue type（#385）、Step 0 checklist gate、Step 1.5 PR gate、Step 1.57 spec archive gate 與 Step 1.58 證據 gate 擋下時就是停下、不 close；Step 1.55 查不到已合併的 PR 或讀不到預設 branch（#375、#494）只印一行說明、照常往下；Step 3 的確認照「明確呼叫時可省略」處理（idd-all 不會帶 `--retroactive`）；Step 0 之後的清單過時提示（#817）與 Step 3.7 還沒處理的更正提議（#377）不是停點，印出的行列進輸出、照常往下。
 
 停下而沒有 close 時，輸出的最後一行是 `Close stopped: <step> — <reason>`，idd-all 照抄進它的 `Stopped:`。
 
@@ -476,6 +476,7 @@ TaskCreate(name="check_attachments", description="確認 closing comment 即將�
 TaskCreate(name="check_open_prs", description="Step 1.5: gh pr list 找引用 #NNN 的 open PR；若有 unmerged PR → refuse close")
 TaskCreate(name="merge_completeness_gate", description="Step 1.55 (v2.84.0+, #184): resolve issue branch via merged-PR headRefOid (SHA — survives GitHub branch-delete-on-merge) → local idd/<N> or idd/<N>-* → VISIBLE skip note; bash ${CLAUDE_PLUGIN_ROOT}/scripts/check-merge-completeness.sh --branch <sha> --baseline origin/<default> (clean at once when the tip has the head's content; else finds the commit where the branch landed, then checks each commit's effects there in place by two-way diffs; the commits it cannot place at a landing commit are checked at the tip by line presence, #399); rc=3 orphans → AskUserQuestion 3-option (close anyway / abort+land / mis-detection), warn-only; rc=4 (could not verify — reason from the helper's stderr) / no-branch print a note (never silent). Never hard-blocks.")
 TaskCreate(name="spec_archive_gate", description="Step 1.57 (#480): 最新一則由有寫入權的帳號貼的 Implementation Complete → spec-change.py archived --ref origin/<default>（程式 repo 沒有 remote、設定 spec_archive 指到本機 branch 時改用本機 branch，#547）；pass 才往下，refuse / error 停下、不 close；沒有 Implementation Complete 的 issue 不受這一道檢查")
+TaskCreate(name="evidence_gate", description="Step 1.58 (#625): 要求每一句都有來源的 issue，`### Unsourced claims` 有一列沒有結清就停下、不 close；其他 issue 沒有輸出，直接往下")
 TaskCreate(name="semantic_gate_check", description="Step 1.6: 對每個 - [x] bullet 做 keyword extraction → 驗證對應 artifact 真存在/有 commit。Warn-only。")
 TaskCreate(name="draft_closing_comment", description="起草 closing summary：code issue（bug/feature/refactor/docs）用 Problem / Root Cause / Solution / Verification / Changes 五段式；`type=meeting` 用 decision→action mapping（每個決策 → follow-up action + owner），不用五段式、不跑 ### Verification、不要求 /idd-verify TDD pass（見上方「Meeting close」段 + Step 2 meeting 變體）；type 以〈Step 0 之前〉印出的那一行為準（#385）")
 TaskCreate(name="review_with_user", description="顯示 closing comment 給使用者確認。一般 close 在使用者已明確下 /idd-close 時可省略；**--retroactive 不得省略**——那條路徑上 helper 已經交出許可權，人是唯一還在判斷的一層")
@@ -880,6 +881,19 @@ printf '%s\n' "$GATE" | jq -r '"→ spec archive gate: \(.status) \(.reason)"'
 | 沒有輸出、不是 JSON、或上面沒列的 status | 停下、不 close，回報印出的內容 |
 
 這一道和 Step 1.5 一樣是硬性的：不問人、沒有略過的選項。有人在場時要結案，先把 change 封存進預設 branch，或修正 Implementation Complete 的宣告。
+
+### Step 1.58: 證據 gate（#625）
+
+issue 要求每一句事實陳述都有來源時（[`references/evidence-modes.md`](../../references/evidence-modes.md)），表格裡有一列沒有結清就不結案。每張 issue 一次，`type=meeting` 也一樣；使用者給了 `--evidence` 就在 `gate` 那一行加上 `--flag` 與那個值：
+
+```bash
+NUMBER='<N>'; GITHUB_REPO='<OWNER/REPO>'; WORKDIR='<CWD>'   # this close's values (#414)
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" repo="$GITHUB_REPO" dir="$WORKDIR" || exit 1
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/evidence.py" gate --repo "$GITHUB_REPO" --issue "$NUMBER" --cwd "$WORKDIR" \
+  || { echo "Close stopped: Step 1.58 — see above for what is missing in #$NUMBER"; exit 1; }
+```
+
+沒有輸出就往下。停下時把印出的每一列告訴使用者：找到來源，或撤回那一句，照那份檔案結清之後重跑。這一道和 Step 1.57 一樣不問人、沒有略過的選項。
 
 ### Step 1.6: Semantic Checklist Gate (v2.29.0+)
 

@@ -706,7 +706,7 @@ code:
 ---
 ### Requirement: The review rules reach a seat in its prompt
 
-The rules IDD gives the reviewers SHALL be IDD's own text, written by `scripts/verify-round.py rules` as one file for each of the six seats (the four lenses, the devil's advocate, the cross-model seat), and SHALL reach a seat through its prompt: the lens focus and the devil's-advocate focus on the workflow backend, the prompt file `verify-round.py lens-prompt` writes for the seat on the manual fan-out, which the message that dispatches the seat names as its prompt, and the text before the first marker of the cross-model prompt on both. The files that hold the issue, the diff, the specs and the comments SHALL hold no rule: they tell the reader to treat their content as data. Under the `code` profile the rules about the specs are left out when the issue's declaration is legacy, `third-party clone` or `declined by the repository owner`.
+The rules IDD gives the reviewers SHALL be IDD's own text, written by `scripts/verify-round.py rules` as one file for each of the six seats (the four lenses, the devil's advocate, the cross-model seat), and SHALL reach a seat through its prompt: the lens focus and the devil's-advocate focus on the workflow backend, the prompt file `verify-round.py lens-prompt` writes for the seat on the manual fan-out, which the message that dispatches the seat names as its prompt, and the text before the first marker of the cross-model prompt on both. The files that hold the issue, the diff, the specs and the comments SHALL hold no rule: they tell the reader to treat their content as data. Under the `code` profile the rules about the specs are left out when the issue's declaration is legacy, `third-party clone` or `declined by the repository owner`. For an issue that asks for a source behind every statement, `verify-round.py evidence` SHALL write one more file of rules, which reaches the seat `requirements` alone, behind its own rules (capability `evidence-modes`); for any other issue the files and the prompts are the same as without it.
 
 #### Scenario: The spec context no longer reads as an injected instruction
 
@@ -731,42 +731,6 @@ The rules IDD gives the reviewers SHALL be IDD's own text, written by `scripts/v
 | `code`, `no-behaviour-change` | any behaviour change is HIGH, a check that only stops the program earlier included |
 | `code`, `legacy`, `third-party-clone` or `declined` | none |
 | `prose`, no earlier round | none; the five seats that can run commands get only what they must not run, the cross-model seat an empty file |
-
-<!-- @trace
-source: idd-798-rules-apart-from-data
-updated: 2026-12-20
-code:
-  - plugins/issue-driven-dev/scripts/lib/codexprobe.py
-  - plugins/issue-driven-dev/references/config-protocol.md
-  - docs/commands.md
-  - plugins/issue-driven-dev/scripts/verify-round.py
-  - plugins/issue-driven-dev/skills/idd-comment/SKILL.md
-  - plugins/issue-driven-dev/references/verify-round.md
-  - plugins/issue-driven-dev/scripts/rest-queue.py
-  - plugins/issue-driven-dev/skills/idd-update/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
-  - plugins/issue-driven-dev/scripts/lib/stopmode.py
-  - plugins/issue-driven-dev/scripts/close-stage.py
-  - plugins/issue-driven-dev/scripts/lib/reviewrules.py
-  - plugins/issue-driven-dev/references/fix-rounds.md
-  - plugins/issue-driven-dev/scripts/plugin-dirs.py
-  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
-  - plugins/issue-driven-dev/scripts/verify-gate.py
-  - plugins/issue-driven-dev/scripts/lib/verifyhistory.py
-  - plugins/issue-driven-dev/CHANGELOG.md
-tests:
-  - plugins/issue-driven-dev/scripts/tests/check-plugin-presence/test.sh
-  - plugins/issue-driven-dev/scripts/tests/spec-wrapper-contract/test.sh
-  - plugins/issue-driven-dev/scripts/tests/spec-stage/test.sh
-  - plugins/issue-driven-dev/scripts/tests/skill-arg-parsing/test.sh
-  - plugins/issue-driven-dev/scripts/tests/verify-round/rounds.sh
-  - plugins/issue-driven-dev/scripts/tests/idd-all-phase4-count/test.sh
-  - plugins/issue-driven-dev/scripts/tests/verify-round/test.sh
-  - plugins/issue-driven-dev/scripts/tests/actionability-gate/test.sh
-  - plugins/issue-driven-dev/scripts/tests/reply-calibrate-header/test.sh
-  - plugins/issue-driven-dev/scripts/tests/repo-current-name/test.sh
--->
 
 ---
 ### Requirement: A finding says how its code is reached

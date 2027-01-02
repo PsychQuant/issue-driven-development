@@ -10,9 +10,9 @@
 
 `scripts/rest-queue.py args -- <argv>` SHALL classify an `/idd-all` invocation as `rest`, `other` or `refuse` and print one JSON line with the key `mode` (and `reason` for `refuse`). It SHALL exit 0 for `rest` and `other`, and 1 for `refuse`.
 
-Flags are `--pr`, `--no-pr`, `--review`, `--in-chain`, `--keep-branch` (#644), `--accept-no-cross-model` (#629), `--cwd <path>`, `--cwd=<path>`, `--stop <mode>` and `--stop=<mode>` (#595). The value of `--cwd` and of `--stop` is never a positional argument, whatever it looks like; whether a `--stop` value is a mode is decided by Step 0.2 of `idd-all`, not here. Every other argument that does not begin with `--` is a positional argument. A flag the single-issue pipeline reads SHALL be a flag here as well: the classification runs first, and a flag it refuses never reaches the step that reads it. The classification is this closed list, first match wins:
+Flags are `--pr`, `--no-pr`, `--review`, `--in-chain`, `--keep-branch` (#644), `--accept-no-cross-model` (#629), `--cwd <path>`, `--cwd=<path>`, `--stop <mode>`, `--stop=<mode>` (#595), `--evidence <mode>` and `--evidence=<mode>` (#625). The value of `--cwd`, `--stop` and `--evidence` is never a positional argument, whatever it looks like; whether a `--stop` value is a mode is decided by Step 0.2 of `idd-all`, not here. A value of `--evidence` that is neither `credible` nor `sourced` is refused here already, and the reason names both (capability `evidence-modes`). Every other argument that does not begin with `--` is a positional argument. A flag the single-issue pipeline reads SHALL be a flag here as well: the classification runs first, and a flag it refuses never reaches the step that reads it. The classification is this closed list, first match wins:
 
-1. An argument that begins with `--` and is not a flag, `--cwd` or `--stop` without a value, or a positional argument that is empty or holds only white space → `refuse`.
+1. An argument that begins with `--` and is not a flag, `--cwd`, `--stop` or `--evidence` without a value, another value of `--evidence` than the two, or a positional argument that is empty or holds only white space → `refuse`.
 2. Two or more positional arguments of which at least one is exactly `rest` → `refuse`.
 3. No positional argument, or exactly one positional argument that is exactly `rest`: `refuse` when `--in-chain` is present, otherwise `rest`.
 4. Exactly one positional argument that is exactly `last` → `refuse`, with a reason that names `rest`. `last` is the word the request for this mode first used; it is not a mode and SHALL NOT be read as the description of a new issue.
@@ -42,7 +42,7 @@ Flags are `--pr`, `--no-pr`, `--review`, `--in-chain`, `--keep-branch` (#644), `
 | (empty) | rest | no positional argument |
 | `rest` | rest | the reserved word alone |
 | `--pr` | rest | flags only |
-| `--review --cwd /tmp/x` | rest | flags only, `--cwd` consumes its value |
+| `--review --cwd <path>` | rest | flags only, `--cwd` consumes its value |
 | `rest --no-pr` | rest | reserved word with a flag |
 | `rest #12` | refuse | `rest` with another positional argument |
 | `#12 rest` | refuse | order does not matter |
@@ -68,6 +68,11 @@ Flags are `--pr`, `--no-pr`, `--review`, `--in-chain`, `--keep-branch` (#644), `
 | `--stop rest` | rest | `rest` is the value of `--stop`, not a positional argument |
 | `--stop` | refuse | flag without its value |
 | `#12 --stop --review` | refuse | `--stop` is followed by a flag, not by a value |
+| `#12 --evidence sourced` | other | one issue with an evidence mode |
+| `--evidence=credible` | rest | flags only |
+| `#12 --evidence soruced` | refuse | neither of the two values; the reason names both |
+| `--evidence=Sourced` | refuse | the values are written in lower case |
+| `--evidence` | refuse | flag without its value |
 
 ---
 ### Requirement: Every open issue falls into exactly one class

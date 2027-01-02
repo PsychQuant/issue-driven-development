@@ -530,6 +530,37 @@ pr_scenario clarity-quoted; clarity_fixture clarity-quoted; run_stage; stop_case
 pr_scenario clarity-other-heading; clarity_fixture clarity-other-heading; run_stage; stop_case "an open row under another heading" "open question"
 pr_scenario clarity-resolved-mentions; clarity_fixture clarity-resolved-mentions; run_stage
 merged_case "resolved rows whose other cells say deferred or surfaced"
+# #625: an issue that asks for a source behind every statement is not merged while a row of its table is open. The mode is
+# worked out again here: from the flag init recorded, the label, the configuration.
+claims() { # [issue-body-later] status… → the body of the issue (or the one from the second read on), one row for each status
+  local to=issue-body n=0 st
+  if [ "$1" = issue-body-later ]; then to="$1"; shift; fi
+  printf '## Actual\n\n### Unsourced claims\n\n| # | Claim | Why no source yet | Status |\n|---|---|---|---|\n' > "$S/gh/$to"
+  for st in "$@"; do n=$((n + 1)); printf '| %s | claim %s | not looked up | %s |\n' "$n" "$n" "$st" >> "$S/gh/$to"; done
+  echo '<h2>Actual</h2>' > "$S/gh/issue-body.html"
+}
+labelled() { echo '[{"name": "evidence:sourced"}]' > "$S/gh/issue-labels.json"; }
+evidence_state() { # value → init once more, with --evidence
+  python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch idd/7-x --default main \
+    --review no --in-chain no --stop none --merged-branch delete --rest-root none --rest-token none --evidence "$1" >/dev/null 2>"$S/err"
+}
+# spectra-scenario: evidence-modes / The merge waits for the same rows / An open row, an open row of an issue that asks for nothing
+pr_scenario evidence-open; claims 'withdrawn 2026-11-27' open; labelled; run_stage; stop_case "an open row, by the label" "row 2 is open: claim 2"
+pr_scenario claims-credible; claims open; run_stage; merged_case "the same row in an issue that did not ask for sources"
+assert_eq "credible: nothing about the mode is printed or recorded" "" "$({ printf '%s' "$OUT"; cat "$S/err" "$C/.claude/.idd/state/idd-all-run-7.json"; } | grep -i evidence)"
+assert_eq "… and the issue is read as often as before" 1 "$(cat "$S/gh/issue.count")"
+pr_scenario evidence-settled; claims 'withdrawn 2026-11-27' 'sourced 2026-11-27: `[file: a.py@0d21b017:L3]`'; labelled; run_stage; merged_case "sourced, and every row is settled"
+pr_scenario evidence-no-table; labelled; run_stage; merged_case "sourced, and no table"
+pr_scenario evidence-flag; claims open; evidence_state sourced; run_stage; stop_case "an open row, by the flag init recorded" "row 1 is open"
+pr_scenario evidence-flag-off; claims open; labelled; evidence_state credible; run_stage; merged_case "the flag credible wins over the label"
+pr_scenario evidence-flag-none; claims open; labelled; evidence_state none; run_stage; stop_case "--evidence none is no flag: the label counts" "row 1 is open"
+pr_scenario evidence-config; claims open; echo '{"github_repo": "o/r", "evidence_mode": "sourced"}' > "$C/.claude/.idd/local.json"; run_stage
+stop_case "an open row, by the configuration" "row 1 is open"
+pr_scenario evidence-typo; echo '{"github_repo": "o/r", "evidence_mode": "soruced"}' > "$C/.claude/.idd/local.json"; run_stage
+stop_case "a misspelt value in the configuration is not read as credible" "the valid values are credible and sourced"
+# spectra-scenario: evidence-modes / A row opened while the checks run / The body changes between the two looks
+pr_scenario evidence-later; claims 'withdrawn 2026-11-27'; claims issue-body-later 'withdrawn 2026-11-27' open; labelled; run_stage; stop_case "a row opened while the checks ran" "row 2 is open"
+pr_scenario evidence-init; for bad in soruced '' sourced-only; do evidence_state "$bad"; assert_exit "init --evidence '$bad' is a usage error" 64 $?; done
 others_comment() { # login type created-offset-seconds
   python3 - "$S/gh/comments.json" "$1" "$2" "$3" <<'EOF'
 import json, sys, time
@@ -1523,6 +1554,8 @@ direct_scenario dhappy; run_stage
 assert_eq "direct: pushed" "pushed" "$(printf '%s' "$OUT" | field status)"
 assert_eq "direct: the remote has the verified commit" "$SHA" "$(git -C "$S/o/r.git" rev-parse main)"
 assert_eq "direct: the CI gate ran on the verified commit" "1" "$(calls_with "\"ci-gate\", \"run\", \"--commit\", \"$SHA\"")"
+direct_scenario evidence-direct; claims open; labelled; BASE_MAIN=$(git -C "$S/o/r.git" rev-parse main); run_stage
+stop_case "direct: an open row" "row 1 is open"; no_push "direct: an open row"
 direct_scenario dci-pass; echo 0 > "$S/gh/ci-gate.rc"; run_stage
 assert_eq "direct: local CI passes: pushed" "pushed" "$(printf '%s' "$OUT" | field status)"
 direct_scenario dci-stored-pass; echo 1 > "$S/gh/ci-gate.rc"; stored_ci "$SHA" pass aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; run_stage

@@ -80,6 +80,7 @@
 | **31** | **issue 已 closed 但事情還要做**（當時判定不用做、事後改變主意 — 合法回程）| 說「重開 #N，因為…」，由 Claude 跑：`gh issue reopen #N` → `idd-comment --type note` 記重啟理由（它自己同步 phase）→ 依「當時為何關」從 diagnose（前提變了）或 implement（純延後）接 | （無 — 全為既有命令組合；判準表見 idd-close SKILL `## Reopen / resume path`）| `skills/idd-close/SKILL.md`（#278）|
 | **32** | **需要外部事實 / 文獻 / 生態系調查**（diagnosis 品質依賴 repo 之外的事實；#277，v2.102.2+）| 手動跑 Claude **Deep Research** → `/idd-comment #N --type note` 回填（摘要 + 連結，不貼全文）→ 續 `idd-diagnose`。順序：**接在 diagnose 上**，非 plan 之後 | （無 — 非綁定；`idd-diagnose` 遇訊號會印 pointer）| `skills/idd-diagnose/SKILL.md`「外部事實蒐集」段；邊界表見下 |
 | **33** | 一次盤點發現好幾件事卡在同一個前提，要一個地方討論「哪些事一起決定」（#775）| `/idd-issue last`（剛才談的同一個主題）或 `/idd-issue last #N #M …`（指名的 issue）→ 一張 `type=meeting` 的討論 issue；已經有同一主題的就補一則留言 | `last` 是 `idd-issue` 的引數，不是新的 skill | [issue-last.md](issue-last.md) |
+| **34** | 要發表的稿件、補充材料或公開報告：issue 裡的每一句事實陳述都要有讀者打得開的來源（#625）| 照平常的流程，`/idd-issue` 開的時候帶旗標；issue 貼上標籤之後，之後的 skill 自己認得 | `--evidence sourced`（或標籤 `evidence:sourced`、設定 `evidence_mode`）| [evidence-modes.md](evidence-modes.md) |
 
 ### 內部 corpus vs 外部世界 — 查詢工具邊界表（#277）
 

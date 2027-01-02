@@ -303,6 +303,11 @@ the release: they are copied to `.claude/.idd/attachments/issue-<N>/`, git ignor
 SHA-256. `--no-upload` does it for one `/idd-issue` or `/idd-comment`. Only a machine that has the files can read them, and
 nothing backs them up (#420).
 
+`"evidence_mode": "sourced"`, or `--evidence sourced` for one call, asks for a source behind every factual statement of an
+issue and its Diagnosis, for work that will be published: the statements without one are listed on the issue, `/idd-verify`
+opens every source, and the issue is not merged or closed while one is missing (#625). See
+[references/evidence-modes.md](references/evidence-modes.md).
+
 ### Discussions intake bridge（v2.95.0, #221）
 
 GitHub Discussions（Q&A / Ideas）是 Issues 之外的真實 intake channel — 本 plugin 現在能看到它：`idd-list --discussions`（**opt-in**）surface actionable 的 Discussions（未答 `answerChosenAt: null`、未被任何 issue 引用、Discussions 停用時優雅 no-op），`idd-issue --from-discussion <url|number>` 把一則 Discussion seed 成 issue（`## Provenance` + 原文 verbatim blockquote），建案後的 back-reference 回文 **draft-and-confirm**（unattended 絕不 auto-post）。**鐵律：絕不 auto-file** — bridge 只 surface，人來判斷。契約 + GraphQL 樣板：[references/discussions-intake.md](references/discussions-intake.md)。

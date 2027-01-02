@@ -5,7 +5,7 @@ description: |
   不帶 issue（或只寫 rest）時逐張跑 repo 裡每一張可以跑的 open issue，整個 run 走同一條 path：先接手這個帳號自己開、可以接手的 open PR（審、修、合併，#940），再做 issue；需要人的、已經有別的 PR 或 branch 的不跑，每張在一次 run 裡只試一次、結束時一份總報告（#478）。
   Use when: 想一次跑完整條 IDD pipeline、信任 6-AI verify 會抓錯、希望交出去就不用管（verify 乾淨就跑到 closed，沒過就停在 verified 回報原因）；HITL 模式則用於 solo repo 想被 sub-skill 諮詢的情境。
   防止的失敗：手動跑 5 個 idd-* skill 太繁瑣、忘記中間某一步、orchestration 一致性。
-argument-hint: "[#NNN | 'issue description' | rest] [--pr | --no-pr] [--review] [--stop <mode>] [--keep-branch] [--accept-no-cross-model] [--cwd /path/to/clone] (empty 或 rest = 逐張跑每一張可以跑的 open issue; --no-pr 觸發 HITL direct-commit + attended; --review 停在 verified、不 merge 也不 close; --stop early、exhaustive-blocking 或 exhaustive-all = verify 迴圈修到哪裡停; --keep-branch 合併後保留這次 run 的 branch)"
+argument-hint: "[#NNN | 'issue description' | rest] [--pr | --no-pr] [--review] [--stop <mode>] [--keep-branch] [--accept-no-cross-model] [--evidence credible|sourced] [--cwd /path/to/clone] (empty 或 rest = 逐張跑每一張可以跑的 open issue; --no-pr 觸發 HITL direct-commit + attended; --review 停在 verified、不 merge 也不 close; --stop early、exhaustive-blocking 或 exhaustive-all = verify 迴圈修到哪裡停; --keep-branch 合併後保留這次 run 的 branch)"
 allowed-tools:
   - Bash(gh:*)
   - Bash(git:*)
@@ -465,6 +465,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rest-queue.py" args -- <ARGS>
 | `/idd-all #19 --no-pr` | from-issue, force HITL | 強制 (direct-commit, attended) — user 在 keyboard,sub-skill 自然問問題 |
 | `/idd-all #19 --cwd /path/to/clone` | from-issue cross-repo | 在指定 local clone 跑(不依賴 session cwd);可與 `--pr/--no-pr` 並用 |
 | `/idd-all #19 --accept-no-cross-model` | from-issue | Codex 額度用完時不問，這次不含跨模型那一席照跑，不會自動合併（#629）。無人值守的 run 不帶也這樣做 |
+| `/idd-all #19 --evidence sourced` | from-issue | 每一句事實陳述都要有來源，還有一列沒有來源時不合併、不結案（#625）；`--evidence credible` 讓這次不檢查。別的值是 `refuse` |
 | `/idd-all #19 --keep-branch` | from-issue, keep the branch | 合併後保留這次 run 的 branch(#644);不帶時,PR 合併後遠端與本機的 branch 都會刪掉。可與其他旗標並用 |
 | `/idd-all #a #b #c` (≥2 issues) | **multi-issue batch** | conflict-class-**ordered sequential** backlog drain(見下方 `## Multi-issue batch mode`,v2.83.0+)|
 | `/idd-all "bug: foo doesn't work"` | from-scratch | 用該字串當 issue title 進 idd-issue |
@@ -490,6 +491,7 @@ ACCEPT_NO_XM=""   # "" | "1" — set by --accept-no-cross-model (#629)
 STOP_FLAG=""      # "" | early | exhaustive-blocking | exhaustive-all — set by --stop (#595)
 STOP_GIVEN=""     # one "1" per --stop: an empty value is a mistake, not "no flag"; two are a mistake too
 KEEP_BRANCH=""    # "" | "1" — set by --keep-branch (#644): the run keeps its branch after the merge
+EVIDENCE=""       # "" | credible | sourced — set by --evidence (#625)
 # #598: a shift loop, not `for ((i=0; i<${#ARGS[@]}; i++))` — zsh arrays start at 1, so an index loop from 0
 # never reads the last argument under zsh (the shell of Claude Code's Bash tool).
 while [ $# -gt 0 ]; do
@@ -527,6 +529,8 @@ while [ $# -gt 0 ]; do
     --keep*)
       # #644 verify r1: a mistyped --keep-branch is not ignored. Ignoring it ends in the deletion the flag was for.
       abort "unknown flag '$arg' — to keep the run's branch after the merge, pass --keep-branch" ;;
+    --evidence=*) EVIDENCE="${arg#--evidence=}"; EVIDENCE="${EVIDENCE:-(no value)}" ;;
+    --evidence)   EVIDENCE="${1:-(no value)}"; [ $# -gt 0 ] && shift ;;   # another flag taken as the value is refused below
     --stop=*)   STOP_GIVEN="${STOP_GIVEN}1"; STOP_FLAG="${arg#--stop=}" ;;
     --stop)     # the value is the next argument, unless that is another flag (verify r2 #4: never swallow --review)
                 STOP_GIVEN="${STOP_GIVEN}1"
@@ -540,6 +544,7 @@ case "$STOP_FLAG" in
   '') [ -z "$STOP_GIVEN" ] || abort "--stop needs a value: early, exhaustive-blocking or exhaustive-all" ;;
   *) abort "--stop must be early, exhaustive-blocking or exhaustive-all (got '$STOP_FLAG')" ;;
 esac
+case "$EVIDENCE" in ''|credible|sourced) ;; *) abort "--evidence must be credible or sourced (got '$EVIDENCE')" ;; esac
 # <<< arg-parse
 
 # 1b. Cloud session (#416): the run behaves as if --review was given. The close stage records it that way too
@@ -632,7 +637,10 @@ else
 fi
 echo "→ Merged branch: $MERGED_BRANCH — $MERGED_BRANCH_SRC"
 # <<< merged-branch
+[ -z "$EVIDENCE" ] || echo "→ Evidence: $EVIDENCE — flag=--evidence"   # #625: the value to put back when the variable is lost
 ```
+
+> **證據模式（#625）**：使用者給了 `--evidence` 時，這次 run 呼叫 `idd-issue`、`idd-diagnose`、`idd-verify`、`idd-close` 的 args 都加上同一個 `--evidence <值>`（Phase 4 與 5c.2 的區塊從 run-state 讀它）；沒有給就不加，由標籤與設定決定。見 [`references/evidence-modes.md`](../../references/evidence-modes.md)。
 
 > **停止模式（#595）**：`none`（沒有設定）時 verify 迴圈與合併條件與 #595 之前相同。三種模式的判定表在 Phase 4，config 欄位在 [`references/config-protocol.md`](../../references/config-protocol.md) 的 `verify_stop` 一節。帶 `--review` 時模式只決定修到哪裡，run 仍然不合併、不結案；想修完 In-scope fix 再由人合併，用 `--review --stop exhaustive-all`（#886）。
 
@@ -1212,7 +1220,7 @@ run_init() {
   python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" init --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" \
     --path "$PATH_AXIS" --requested-path "$REQUESTED_PATH" --interaction "$INTERACTION" \
     --branch "$BRANCH" --default "$DEFAULT_BRANCH" --review "$REVIEW_YN" --in-chain "$IN_CHAIN_YN" \
-    --stop "$STOP_MODE" --merged-branch "$MERGED_BRANCH" --rest-root "$REST_ROOT_OR_NONE" --rest-token "$REST_TOKEN_OR_NONE" \
+    --stop "$STOP_MODE" --merged-branch "$MERGED_BRANCH" --rest-root "$REST_ROOT_OR_NONE" --rest-token "$REST_TOKEN_OR_NONE" --evidence "${EVIDENCE:-none}" \
     ${PROBE_CALL:+--codex-call} ${PROBE_CALL:+"$PROBE_CALL"}
 }
 # >>> start-probe
@@ -1974,6 +1982,7 @@ if idd_is_cloud_session || [ "$(jq -r 'if (.review or .in_chain) then "no" else 
 else
   VERIFY_ARGS="#$N --cwd $CWD"
 fi
+EV=$(jq -r '.evidence // empty' "$RUN_STATE" 2>/dev/null); [ -z "$EV" ] || VERIFY_ARGS="$VERIFY_ARGS --evidence $EV"   # #625
 if [ "$INTERACTION" = "unattended" ]; then
   VERIFY_ARGS="$VERIFY_ARGS
 
@@ -2608,7 +2617,8 @@ RESULT="$CWD/.claude/.idd/state/idd-all-result-$N.json"
 STATUS=$(jq -r '.status // "missing"' "$RESULT" 2>/dev/null || echo missing)
 case "$STATUS" in merged|pushed) ;; *) echo "Stopped: the close stage ended with '$STATUS' — not calling /idd-close"; exit 0 ;; esac
 INTER=$(jq -r '.interaction // "unknown"' "$RESULT")
-CLOSE_ARGS="#$N --repo $GITHUB_REPO
+EV=$(jq -r '.evidence // empty' "$CWD/.claude/.idd/state/idd-all-run-$N.json" 2>/dev/null)   # #625: the flag of this run, when it had one
+CLOSE_ARGS="#$N --repo $GITHUB_REPO${EV:+ --evidence $EV}
 
 ORCHESTRATED BY /idd-all — the close stage of the issue-driven-dev plugin's idd-all skill (Phase 5c). Do not ask the user at the stop points; apply the defaults of this skill's 'Orchestrated close' section. List every default you applied. If you stop without closing, end with exactly one line: 'Close stopped: <step> — <reason>'. The repository is the local clone at $CWD: run every git command of this skill there (git -C $CWD, WORKDIR=$CWD), not in the session's working directory."
 if [ "$INTER" != "attended" ]; then   # unknown counts as unattended: skipping a sync is the safe direction

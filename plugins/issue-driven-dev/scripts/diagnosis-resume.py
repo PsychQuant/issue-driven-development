@@ -26,6 +26,8 @@ do, and both are read from text that REST returns (a cloud session has no GraphQ
 The body without that block is what idd-update keeps: the digest is of the body idd-update would write with an empty
 block, so its own work (the block, the blank lines around it, an audit block it moves up) never changes the digest. A
 body idd-update does not write (HTML above the block, two such headings) has no part of its own: the digest is of all of it.
+The heading and the table of `### Unsourced claims` are left out as well (#625): idd-diagnose adds rows after it read the
+body, and a row that is settled asks for nothing new.
 
 check goes on from the Diagnosis only when every condition holds; anything else, and anything that cannot be read, means
 that the issue is diagnosed again. The reasons are a closed list:
@@ -76,6 +78,7 @@ SCRIPTS = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(SCRIPTS, "lib"))
 import current_status_splice as splice  # noqa: E402
 import diagnosis  # noqa: E402
+import evidencemode  # noqa: E402
 from commentauthor import TRUSTED, Rule, association, login  # noqa: E402
 from ghread import Stop, gh_json, gh_paginated, in_window, iso, now, operator_login, ts  # noqa: E402
 from verifyhistory import opening  # noqa: E402
@@ -111,8 +114,9 @@ OUTSIDERS_SHOWN = 20
 
 
 def body_digest(body, marked=True):
-    """The digest of a body without its Current Status block. `marked` False: also without the mark of a change that went
-    with an earlier block."""
+    """The digest of a body without its Current Status block and its table of claims without a source. `marked` False:
+    also without the mark of a change that went with an earlier block."""
+    body = evidencemode.without_table(body)
     with contextlib.redirect_stderr(io.StringIO()):   # why idd-update would not write this body is not asked here
         code, text = splice.splice(body, "---\n\n## Current Status", marked)
     return splice.text_digest((text if code == 0 else body).split("\n")), code == 0

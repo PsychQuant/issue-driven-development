@@ -100,6 +100,7 @@ manual fan-out 的五份 prompt 由 `lens-prompt --role <席位>` 從這一輪�
   - 還是沒有內容的檔（包括 `GIT binary patch` 與 git-lfs 的 pointer），`lens-prompt` 與 `codex-prompt` 在 `NOT SHOWN` 逐一點名，檔名在標記裡。Claude 席位要自己打開；跨模型那一席打不開。沒有讀到的檔記為 UNKNOWN，並以 `FINDING INFO: not reviewed: <path>` 回報。同一條規則也在 `rules` 裡，所以 workflow 引擎的 lens 也收到。
 - **沒有 issue 的審查**：這一輪的目錄不是為某張 issue 建的、沒有 PR、`REFD_ISSUES` 傳到了那個 shell 而且是空的，三者都成立時 `ew-block.md` 寫 `(none recorded.)`，照常派席；其他的空清單照舊停下。
 - **附件**：列出每張 issue 的 `.claude/.idd/attachments/issue-<N>/` 裡磁碟上有的檔。linked worktree 裡沒有未追蹤的檔，所以主工作目錄也找；同名而內容相同的只列一次，內容不同時兩份都列並說明。受審的改動自己帶進來的檔（或把那個資料夾換成 link）不是需求：另外列一段，不會取代主工作目錄裡同名的那一份。
+- **issue 要求每一句都有來源時**（#625）：`rules` 之後的 `evidence` 寫 `rules_sources.md` 與 `sources.md`，`lens-prompt` 只接進 `requirements` 那一席；其他 issue 它什麼都不寫。見 [`evidence-modes.md`](evidence-modes.md)。
 - **少了什麼就停，不漏掉**：diff、需求、diff 外的寫入、規格對照、規則是空的或讀不到；commit 不明、不在 checkout 裡，或與 diff 不是同一個改動；這一輪是為某張 issue 建的而 `context.md` 沒有它（`context` 自己也會拒絕）；`history.json` 記著之前的輪而 `settled.md` 不見；規則與 `settled.md` 對不上（`rules` 在 `history` 之前跑）；`spec-block.md` 是別的 profile 或別的 commit 的；Devil's Advocate 要讀的報告少一份。以 2 結束，說明少了哪一項，舊的那一份 prompt 也刪掉，不會被誤派。跨模型那一席照舊寫 `UNAVAILABLE`：引擎也用它的 prompt，那條路不經過 `lens-prompt`。
 - 之前各輪讀不到（`history` 以 3 結束）時照常產生，prompt 寫明這次沒有清單。
 - **報告跟著它審的那一份 diff**：`reviewed_<席位>` 記著 prompt 是為哪一份 diff 與 commit 產生的。為另一份產生 prompt 時，那一席原來的報告改名成 `earlier_<席位>_*.md`，留著但不再算；有一席的 prompt 還是舊的，就不產生 Devil's Advocate 的。
