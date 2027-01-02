@@ -154,13 +154,18 @@ for w in 'agentModel: $AGENT_MODEL' 'codexModel: $CODEX_MODEL' 'codexEffort: $CO
   assert_grep "what this run decides is never taken from the kept round: ${w%%:*}" "$w" "$CALL"; done
 awk '/^# >>> engine-unfinished/{f=1;next} /^# <<< engine-unfinished/{f=0} f' "$SKILL" > "$W/unfinished.sh"
 require "the block for an engine that did not finish was found in the skill" test -s "$W/unfinished.sh"
-again; rm "$OLD/engine-stopped"; vr engine-copy --from "$E" --session "$R"; COPY="$OUT"
+SESSION="$(git_fixture_mktemp)" || exit 1; git_fixture_init "$SESSION"
+again; rm "$OLD/engine-stopped"; vr engine-copy --from "$E" --session "$SESSION"; COPY="$OUT"
+require "a copy of the engine was made" test -f "$COPY"
 OUT=$(cd "$W" && CLAUDE_PLUGIN_ROOT="$PLUGIN" bash "$W/unfinished.sh" 2>&1); assert_true "its values not filled in: it stops" "[ $? -ne 0 ]"; assert_file_absent "… and marks nothing" "$OLD/engine-stopped"
 sed -e "s|'<VERIFY_DIR>'|'$OLD'|" -e "s|'<Run ID>'|'wf_9'|" -e "s|'<PAI_ENGINE_COPY>'|'$COPY'|" "$W/unfinished.sh" > "$W/filled.sh"
 OUT=$(cd "$W" && CLAUDE_PLUGIN_ROOT="$PLUGIN" bash "$W/filled.sh" 2>&1); assert_exit "filled in, it runs" 0 $?
 assert_grep "… and shows the partial results" "  HIGH: half" "$OUT"
 assert_grep "… and the line /idd-all stops at" "Verify stopped: workflow engine run wf_9 did not finish" "$(printf '%s\n' "$OUT" | tail -1)"
 assert_file_absent "… the copy of the engine is gone" "$COPY"; assert_true "… and the round is kept, with its mark" "[ -f '$OLD/engine-stopped' ]"
+sed "s|'$COPY'|'$W/no-copy.js'|" "$W/filled.sh" > "$W/wrong.sh"; OUT=$(cd "$W" && CLAUDE_PLUGIN_ROOT="$PLUGIN" bash "$W/wrong.sh" 2>&1)
+assert_grep "a path that is no copy of the engine: it says so" "not an engine copy" "$OUT"
+assert_grep "… and the partial results and the last line are there all the same" "HIGH: half Verify stopped: workflow engine run wf_9" "$(printf '%s\n' "$OUT" | grep -oE 'HIGH: half|Verify stopped: workflow engine run wf_9' | tr '\n' ' ')"
 # spectra-scenario: idd-verify / The directory is gone at aggregation / what becomes of a round's directory
 assert_file_exists "… with what the seats saved" "$(ls "$OLD/$CHECKPOINT"/review_requirements-*.partial.jsonl)"
 vr remove --dir "$OLD"; assert_exit "remove deletes the round" 0 "$RC"; assert_file_absent "… with all the engine saved in it" "$OLD"

@@ -792,7 +792,7 @@ Workflow 給了 Run ID 之後，run 失敗、被停止，或沒有回傳 finding
 # >>> engine-unfinished
 VERIFY_DIR='<VERIFY_DIR>'; RUN_ID='<Run ID>'; PAI_ENGINE_COPY='<PAI_ENGINE_COPY>'
 python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" dir="$VERIFY_DIR" || exit 1
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" engine-remove --path "$PAI_ENGINE_COPY" || exit 1
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" engine-remove --path "$PAI_ENGINE_COPY"   # 刪不掉時它會說明；部分結果照樣要列出來
 # 在 terminal 列出各席次存下的部分結果，並在這一輪寫下「run 已經結束」的標記：下一次 /idd-verify 才接得下去
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" partial --dir "$VERIFY_DIR" --stopped "$RUN_ID"
 # <<< engine-unfinished
