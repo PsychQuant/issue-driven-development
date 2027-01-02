@@ -14,7 +14,7 @@ No comment is certain in a file of another kind, and in one whose first line beg
 
 The reason of a stop SHALL name each place: the file, the line, the text, and the files through which the workflow leads there. It SHALL name at most three places of a workflow and say how many more there are, SHALL name the same text of a file once, also when both commits have it, and SHALL say so of a place that only the tip of the default branch has.
 
-`not_publishing` is an optional list of workflow files in the user's own untracked `.claude/.idd/local.json` of the main working tree (capability `local-ci-gate`, requirement "One check decides whether the config file may supply a command"). A place of a workflow that it names SHALL NOT stop the merge or the push as long as the file that holds the text, and every file from which that one is reached, are the same in both commits. It SHALL count when one of them differs, and it SHALL count when it is something that cannot be read: an action that is not in the repository, or calls nested too deep. A file that is not accepted, and a value that is no such list, SHALL take nothing off, and the reason SHALL say why. What was taken off SHALL be in the result of the merge or the push as `not_publishing` and in the run report. `idd-all` SHALL NOT write the field itself.
+`not_publishing` is an optional list of workflow files in the user's own untracked `.claude/.idd/local.json` of the main working tree (capability `local-ci-gate`, requirement "One check decides whether the config file may supply a command"). A place of a workflow that it names SHALL NOT stop the merge or the push as long as the change leaves the file that holds the text, and every file from which that one is reached, as they are. What the change does to a file SHALL be read from the commit where it left the default branch, which in rest mode can be older than the tip. The place SHALL count when the change gives one of these files another text, adds it or takes it away, and when it is something that cannot be read: an action that is not in the repository, or calls nested too deep. A file that is not accepted, and a value that is no such list, SHALL take nothing off, and the reason SHALL say why. What was taken off SHALL be in the result of the merge or the push as `not_publishing` and in the run report. `idd-all` SHALL NOT write the field itself.
 
 #### Scenario: CI runs a script that names another one
 
@@ -68,7 +68,7 @@ The reason of a stop SHALL name each place: the file, the line, the text, and th
 | an action that is not in the repository | its line, and `uses ./up, which cannot be read` |
 | a script more than five calls deep | the line that names it, and `calls nested too deep to read` |
 | a text that the change moves to another line | the new line, once |
-| a text that the change takes away | the old line, and `before the change` |
+| a text that the change takes away | the old line, and `only on main` |
 
 #### Scenario: the user says that a workflow does not publish
 
@@ -85,6 +85,7 @@ The reason of a stop SHALL name each place: the file, the line, the text, and th
 | edits `scripts/build.sh` | stops, and names it |
 | makes another script lead to `scripts/build.sh`, or no longer lead there | stops, and names that script |
 | edits the workflow | stops, and names it |
+| touches none of these files, and the default branch got another text of the test since the change began | goes on, and the result names the place |
 | the workflow uses an action that is not in the repository | stops |
 | the workflow calls one of another repository | goes on, and the result names it |
 | the list names another workflow | stops |
