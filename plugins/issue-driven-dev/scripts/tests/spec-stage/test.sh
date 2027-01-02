@@ -491,6 +491,8 @@ begins "a code fence shows the first line" "\`\`\`\n$BEGIN\n\`\`\`"
 begins "a code fence shows a part, cut short" "~~~markdown\n$BEGIN\nsource: idd-7-x\n...\n~~~"
 begins "its end stands behind the name of a file" "\`\`\`\n$BEGIN\nsource: idd-7-x\ncode:\n  - b.py -->\n\`\`\`"
 begins "outside a code fence, a heading or the next block follows" "$BEGIN\nsource: idd-7-x"
+TAIL="\n$BEGIN\nsource: idd-7-x\n\nMore text.\n"; arch "$MOD$TAIL" "$HA" "$P0$MORE$TAIL"; settle
+assert_eq "it stands in the changed requirement: the block of this change goes behind the text, not in front of it" "$(printf '%b' "$P0$MORE$TAIL\n\n$OWN\n")" "$(cat "$(CAP)")"
 begins "a code fence shows a whole block" "\`\`\`$T_\`\`\`"
 PAD=$(python3 -c 'print("<!-- @trace\\n" * 40000, end="")')   # #912: each of these was read up to the end of the spec, for minutes
 repo; mkdir -p "$R/openspec/specs/cap"; printf '%b' "$P0$REQ_A\n$PAD" > "$R/openspec/specs/cap/spec.md"; commit; B=$(git -C "$R" rev-parse HEAD); echo "One more." >> "$R/openspec/specs/cap/spec.md"; commit
