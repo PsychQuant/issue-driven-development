@@ -289,7 +289,7 @@ refused "a choice where nothing was asked" "--choice" --detected "$SAVED" --choi
 for v in '{"type": 3}' '[]' 'x' '{"type":"plugin","detected":"plugin","candidates":[],"notes":[],"ask":true}' \
          '{"type":"app","detected":"app","candidates":["a"],"notes":[],"ask":true}' '{"type":"cli","detected":"cli","candidates":[],"notes":["\ud800"],"ask":true}'; do
   printf '%s\n' "$v" > "$W/other.json"
-  refused "a file that detect did not write: $v" "" --detected "$W/other.json" --choice skip
+  refused "a file that detect did not write: $v" "--detected" --detected "$W/other.json" --choice skip
 done
 refused "a file that is not there" "--detected" --detected "$W/none.json" --choice skip
 
