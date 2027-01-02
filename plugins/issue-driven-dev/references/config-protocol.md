@@ -485,7 +485,7 @@ Which check decides that a commit passes CI. Read only from the repository's own
 | Field | Default | Meaning |
 |-------|---------|---------|
 | `mode` | `local` | `local` runs `command` on this machine; `remote` runs nothing and the caller follows remote CI. Applies to every repo. In `remote` mode a `command` is used for one thing: the close stage of `idd-all` runs it when GitHub never started the remote checks that did not pass (#888) |
-| `command` | (none) | Shell command, run from a clean checkout of the commit. Not set → exit 3: attended runs ask, unattended runs stop |
+| `command` | (none) | Shell command, run from a clean checkout of the commit. Not set → exit 3: the run asks, and stops when nobody answers |
 | `timeout_seconds` | `3600` | Positive integer. Exceeding it counts as failure |
 | `remote_wait_seconds` | `3600` | Whole number from 1 to 86400. In `remote` mode, how long the close stage of `idd-all` waits for the pull request's remote checks (#811). Raise it for a repository whose checks take longer, such as a CodeQL analysis of Swift |
 | `post_output_tail` | `false` | `true` adds the last 40 output lines to the failure record that gets posted. Output can hold secrets, so leave it off for public repositories |
@@ -623,7 +623,7 @@ An OPTIONAL object choosing **when `/idd-all`'s verify-and-fix loop stops, and w
 
 | `mode` | Stops when | Merges on that stop |
 |--------|-----------|---------------------|
-| absent | unattended after 2 verify rounds, attended after 1 — the behavior before #595, unchanged | only a clean round |
+| absent | after 2 verify rounds, on both paths (#918) | only a clean round |
 | `"early"` | the to-fix count is 0, or, from round 2 on, it is not lower than the previous round's | when Blocking is 0 |
 | `"exhaustive-blocking"` | Blocking is 0, or Blocking was not lower than the round before in each of the last two rounds | when Blocking is 0 |
 | `"exhaustive-all"` | Blocking and In-scope fix (LOW included) are both 0 — **no round limit** | yes |
@@ -633,7 +633,7 @@ The to-fix count is Blocking plus the In-scope fix findings above LOW/INFO/P3. A
 
 **Override.** `/idd-all --stop <mode>` replaces the config value for that run. A `--stop` value outside the three stops `/idd-all` before Phase 1: it is the user's explicit request, mistyped. A bad config value only falls back to the absent behavior, which is the stricter one.
 
-**What a mode changes.** With a mode, attended runs fix and re-verify on their own as unattended runs do (a security vulnerability is still handed back), and the run-state record's 24-hour age counts from the last verify round instead of the run's start.
+**What a mode changes.** With a mode the loop goes on for as long as the mode says (a security vulnerability is still handed back), and the run-state record's 24-hour age counts from the last verify round instead of the run's start.
 
 **Trade-off note（自動合併不乾淨的 commit）.** 有模式時，`early` 與 `exhaustive-blocking` 在 Blocking 為 0 時合併**最後一輪審過的 commit**，即使 verify 還有 In-scope fix 沒修；剩下的列合成一張 follow-up issue。這是把「只有乾淨才合併」（#392）換成「收斂了、沒有 Blocking 就合併」。`exhaustive-all` 沒有輪數上限，成本與時間沒有界線，靠回報裡每一輪的 to-fix count 看出是否在空轉。預設（不設）不變。
 

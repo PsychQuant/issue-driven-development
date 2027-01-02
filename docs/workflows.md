@@ -407,7 +407,7 @@ idd-edit comment:NNN --append --body "..."
 
 - **Use case**:autonomous 持續執行;適合 well-bounded simple issues
 - **Mode**:Unattended
-- **Risks**:**極高** — deliberation 完全 absent。Plan tier 在 unattended 下**不會卡住,但也不會被審**:`idd-all` 的 dispatch table 把它降級走 Phase 3a `/idd-implement`(見 `skills/idd-all/SKILL.md`,那裡是 normative source),final report 標 `[Plan tier deliberation skipped under unattended mode]`。**沉默地少了一道 approval gate,比卡住更難察覺** —— issue 模糊 / multi-step 時尤其危險。
+- **Risks**:**極高** — 沒有人在場回答。Plan tier **不會卡住,但計畫可能沒有人看過**:`idd-all` 照樣寫計畫、貼上 issue,等一次 120 秒,沒人回答就照計畫做(#918,見 `skills/idd-all/SKILL.md`);沒核准的計畫不擋合併,報告與 PR 會寫明沒有人核准。issue 模糊時另外有一道:沒回答的釐清問題會讓 run 停在合併之前。
 
 #### P-cron-autopilot
 
@@ -571,7 +571,7 @@ Q1: 是 single issue 還是 multi issues?
 
 > `/loop /idd-all #N`(其中 #N diagnose 後 verdict = Plan)
 
-**Wrong**:unattended 下 Plan tier 會被**降級**而不是卡住(見 `skills/idd-all/SKILL.md` 的 dispatch table),所以 deliberation 是**沉默地**消失的 —— 比卡住更難察覺。應改 verdict 為 Simple,或拒絕進 loop。
+**Wrong**:沒有人在場時,計畫等 120 秒就照做,沒有人審過(#918)—— 只在報告與 PR 上看得到「沒有人核准」。要審計畫就先自己跑 `/idd-plan #N`,核准後再交給 `/idd-all`。
 
 ### A3. P-chain-from-root 多 root 用 batch 跑
 

@@ -85,16 +85,16 @@ changes, so one more GET; `edit` refuses a pull request. A login GitHub does not
 
 ## `idd-all`
 
-- **PR path, always.** A commit that was not pushed is lost with the container. The interaction follows
-  `idd_cloud_interaction`; `--no-pr` is overridden with a notice; `--pr` is `(PR, unattended)` as anywhere. Spec:
-  `idd-pr-hitl-modes`.
+- **PR path, always.** A commit that was not pushed is lost with the container. `--no-pr` stops the run before anything
+  is made (#918); `pr_policy: never` does not apply there, and the run says so. Spec: `idd-pr-hitl-modes`.
+- **Questions do not block the run (#918).** As anywhere, it prints them, goes on and waits once. What leaves the container
+  for good (a hold of #778, an approved tip or pull request text) also needs `CLAUDE_CODE_SESSION_ATTENDED=1` and the
+  person's answer in the question list, for that exact subject; silence sends nothing.
 - **It stops at verified.** A cloud run behaves as if `--review` was given: it pushes, opens the pull request and says
   that it never merges or closes. `close-stage.py init` records every cloud run as a `--review` run, and `run`,
   `confirm-close` and `delete-branch` refuse on their own, so a lost flag cannot merge. With a stop mode (`--stop`, or
   `verify_stop.mode` in the config) it fixes as deep as the mode says and still stops at verified (#886).
 - **Rest mode and `--in-chain` are refused** at Step 0.1, with what to do instead.
-- **Without ralph-loop** a `(PR, unattended)` run removes the branch it made and stops; it does not degrade to
-  direct-commit.
 - **However it ends before Phase 5**, the run keeps its commits with one step, `scripts/keep-commits.sh`: it pushes the
   branch, without a pull request, unless a finding is a security finding or the commit check of #778 has a doubt: the
   commits may hold a secret, so a person looks first. A run whose branch setup made no branch (a meeting, #662) has nothing
@@ -105,10 +105,10 @@ changes, so one more GET; `edit` refuses a pull request. A login GitHub does not
   `idd-ci-gate.sh` answers 3 (not configured). In a cloud session that counts as remote mode: the run pushes and opens the
   pull request, and the report says that no local CI ran. A gate that fails, times out or cannot run still stops it.
 - **The spec stage needs the `spectra` CLI (#480).** In a repository you can write to, Step 0.35 warns when `spectra` is
-  missing, and the spec preflight of Step 0.5 stops the run before anything is made, unless a person attends and npm can
-  install the command, or the issue may be a meeting (#646). The desktop app that installs the command exists for macOS
+  missing, and the spec preflight of Step 0.5 stops the run before anything is made, unless a person agrees to install the command
+  with npm there, or the issue may be a meeting (#646). The desktop app that installs the command exists for macOS
   and Windows, so a Linux container does not have it unless your setup script provides it. Spectra's npm package
-  (`@kaochenlong/spxa`) runs on Linux and names the command `spxa`, which IDD calls when `spectra` is absent (#742): an attended run offers to install it once, and the
+  (`@kaochenlong/spxa`) runs on Linux and names the command `spxa`, which IDD calls when `spectra` is absent (#742): a run asks once whether to install it, and the
   setup script below can install it ahead (Node.js 22.14 or newer). A clone you cannot write to needs no Spectra.
 - **What it checks before it posts or pushes (#778).** The rules are in `skills/idd-all/SKILL.md`, section
   〈雲端 session：先看清單〉; the decisions are made where text and commits leave the container. `gh-egress.sh` scans the

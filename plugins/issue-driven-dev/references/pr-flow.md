@@ -272,28 +272,26 @@ The check is signal-based, not state-based: if a PR ref exists, IDD assumes PR p
 
 ## `idd-all` path resolution (v2.46.0+)
 
-`idd-all` consumes `pr_policy` per the **same precedence chain as `idd-implement`** for explicit values; the orchestrator's `interaction` axis (`attended` vs `unattended`) is derived from the same source so a single `pr_policy` value drives both. The one intentional divergence is on absent config (no file or no field) — see "Why idd-implement and idd-all diverge on absent config" above.
+`idd-all` consumes `pr_policy` per the **same precedence chain as `idd-implement`** for explicit values; it decides the path only. The `interaction` axis is always `unattended` (#918): on both paths a run prints its questions, goes on, and waits once, where an answer is needed. The one intentional divergence is on absent config (no file or no field) — see "Why idd-implement and idd-all diverge on absent config" above.
 
 | Resolved | `(path, interaction)` | When |
 |----------|----------------------|------|
 | `--pr` flag | `(PR, unattended)` | Explicit override; matches v2.40.0 default + `/loop` automation |
-| `--no-pr` flag | `(direct-commit, attended)` | Explicit HITL override; overridden with a notice in a Claude Code cloud session |
-| Claude Code cloud session (#416) | `(PR, attended)` when `CLAUDE_CODE_SESSION_ATTENDED=1`, else `(PR, unattended)` | Before the fork probe and `pr_policy`; the run stops at verified as with `--review`. `--in-chain` is refused there |
+| `--no-pr` flag | `(direct-commit, unattended)` | Explicit override; refused in a Claude Code cloud session (#918) |
+| Claude Code cloud session (#416) | `(PR, unattended)` | Before the fork probe and `pr_policy`; the run stops at verified as with `--review`. `--in-chain` is refused there |
 | Fork detected | `(PR, unattended)` | Always — overrides `pr_policy: never` |
 | `pr_policy: always` | `(PR, unattended)` | Config-driven |
-| `pr_policy: never` | `(direct-commit, attended)` | Config-driven HITL |
-| `pr_policy: ask` (explicitly set) | first answer locks both axes | Interactive prompt via `AskUserQuestion` (Claude tool) |
+| `pr_policy: never` | `(direct-commit, unattended)` | Config-driven |
+| `pr_policy: ask` (explicitly set) | the answer, or `PR` when nobody answers | A printed question of the run (#918) |
 | `pr_policy` absent (no config / field missing) | `(PR, unattended)` | v2.40.0 backward-compat default; `/loop` callers never hang |
 
-**Why "two axes from one source"**: a `(PR, attended)` mix would mean opening a PR but pausing on every sub-skill prompt — defeats automation on a local machine, where no rule produces it. A `(direct-commit, unattended)` mix would mean fire-and-forget commits to whatever branch the user happened to be on — too dangerous. The two paired tuples cover the real-world use cases (`/loop` automation vs solo HITL); orthogonal flags would just multiply the failure modes. If a future use case demands a mixed tuple, an explicit `--attended/--unattended` flag can be added without restructuring this contract.
-
-**`(PR, attended)` in a cloud session (#416)**: the person is there (web or mobile) but the container is temporary, so the work has to leave it as a pushed branch and a pull request while the sub-skills keep asking. Both axes still come from one source, `scripts/lib/cloud-session.sh`; a missing attended signal means `unattended`, because the questions of an attended run never time out. Full contract: [`claude-code-remote-tools.md`](claude-code-remote-tools.md).
+**Why one interaction (#918)**: before #918 the direct-commit path waited at every question without a limit, and the PR path asked nothing. Now both ask the same way: the questions go into the run's question list and are printed, the run goes on with each question's default, and it waits once, 120 seconds, where an answer is needed. What a person has to agree to is not done on silence. An unanswered question about what the issue means keeps the merge or the push from happening. Details: `skills/idd-all/SKILL.md` 〈提問不擋住 run〉 and [`unattended-contract.md`](unattended-contract.md).
 
 **End of the run (#392)**: in both tuples, a clean verify gate leads to the close stage — `(PR, …)` squash-merges the PR after the CI, auto-close-trap and squash-message guardrails pass; `(direct-commit, …)` pushes only when the current branch is the default branch, after scanning the outgoing commits for close keywords — and then runs `/idd-close` with the `ORCHESTRATED BY /idd-all` directive. After it merged the PR, `(PR, …)` also deletes the run's branch, on the remote and in the clone, unless the run carries `--keep-branch` or the config sets `merged_branch: keep` (#644). `--review`, `--in-chain` and a Claude Code cloud session (#416) stop at verified. Details: `skills/idd-all/SKILL.md` Phase 5c.
 
-**Rest mode (#583)**: `/idd-all` without an issue resolves the tuple once, by the same table, and every issue of the run takes it. `pr_policy: ask` asks once, for the whole run. A tuple that was downgraded because ralph-loop is missing starts no rest run.
+**Rest mode (#583)**: `/idd-all` without an issue resolves the tuple once, by the same table, and every issue of the run takes it. `pr_policy: ask` asks once, for the whole run.
 
-**Resolved-tuple notice**: `idd-all` MUST print one line before any state-mutating action, e.g. `→ Path: direct-commit (attended) — pr_policy=never`. The notice line cites the precedence reason (flag, fork, or config) so the user can see which gate fired.
+**Resolved-tuple notice**: `idd-all` MUST print one line before any state-mutating action, e.g. `→ Path: direct-commit (unattended) — pr_policy=never`. The notice line cites the precedence reason (flag, fork, or config) so the user can see which gate fired.
 
 ## Why this lives in references, not in each SKILL.md
 
