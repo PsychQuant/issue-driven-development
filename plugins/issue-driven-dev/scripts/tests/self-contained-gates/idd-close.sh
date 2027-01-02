@@ -36,7 +36,7 @@ assert_eq "L2 … and both addresses are printed for the closing summary" "Filed
 FAIL_WRITE=1; file_items "$TWO"; FAIL_WRITE=""
 assert_grep "L2 the first one is refused → said, with its title" "Not filed: old logs stay — gh-egress exit 1" "$OUT"
 assert_grep "L2 … and the second one is still filed" "Filed: https://github.com/o/r/issues/102" "$OUT"
-for bad in '[]' '{}' 'not json' '[{"type":"bug","title":"x"}]' '[{"type":"bug","title":"","body_file":"/x"}]'; do
+for bad in '[]' '{}' 'not json' "$TWO $TWO" '[{"type":"bug","title":"x"}]' '[{"type":"bug","title":"","body_file":"/x"}]'; do
   file_items "$bad"
   assert_true "L2 the list is $bad → stops (exit $RC)" "[ $RC -ne 0 ]"
   assert_eq "L2 … and files nothing" "" "$(cat "$WROTE" 2>/dev/null)"
