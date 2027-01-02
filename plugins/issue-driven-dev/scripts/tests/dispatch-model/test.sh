@@ -158,7 +158,7 @@ assert_eq "stopped: after the steps, before Stopped:" 'Done:Agents:Stopped:Next:
 assert_eq "--review on the PR path, also in a cloud session" 'Verify:Agents:Next:' "$(keys '✓ idd-all complete (PR mode, --review)')"
 assert_eq "--review on direct-commit" 'Verify:Agents:Next:' "$(keys '✓ idd-all complete (direct-commit mode — HITL, --review)')"
 assert_eq "a meeting issue: no such line" 'Next:' "$(keys '✓ idd-all stopped (type=meeting)')"
-assert_eq "the four are left out when there was none" 4 "$(grep -cE "^ *Agents: +\\$\\{AGENTS\\} +\\(only when an agent did the main agent's own work\\)$" <<<"$PHASE6")"
+assert_eq "the four are left out when there was none" 4 "$(grep -cE "^ *Agents: +\\$\\{AGENTS\\} +\\(left out when there was none\\)$" <<<"$PHASE6")"
 REPORTED="$(grep -F '**In the report**' <<<"$TOLD")"
 assert_grep "one entry for each model, with the reason for another one" '`Agents: 2 on fable (diagnosis, implementation); 1 on sonnet (tests; named by the user)`' "$REPORTED"
 assert_grep "numbers that nobody can tell are not taken for none" '`Agents: not known`' "$REPORTED"

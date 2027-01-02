@@ -110,7 +110,7 @@ rest mode（`## Rest mode`，#478）沒有新的對外動作：每一張 issue �
 
 idd-all 不取代 atomic skills,而是包它們。每個 phase 仍透過 `Skill(skill=...)` 呼叫對應的 atomic skill,所有 sub-skill 的 stage TaskList、auto-update、IDD 紀律都繼承下來。
 
-把某個 phase 的工作交給另一支 agent 做時（診斷、寫計畫、實作、修 verify 找到的問題），派的時候寫明 `model`，用主 session 當下的 model 家族，並說一句派了什麼、用哪個 model：[`references/parallel-orchestration.md`](../../references/parallel-orchestration.md#dispatch-model) 第二份清單（#515）。reviewer 不在內。
+把某個 phase 的工作交給另一支 agent 做時（診斷、計畫的草稿、實作、修 verify 找到的問題），派的時候寫明 `model`，用主 session 當下的 model 家族，並說一句派了什麼、用哪個 model：[`references/parallel-orchestration.md`](../../references/parallel-orchestration.md#dispatch-model) 第二份清單（#515）。reviewer 不在內。
 
 ## Multi-issue batch mode（conflict-class-ordered，v2.83.0+，#182）
 
@@ -2764,7 +2764,7 @@ Done:
   left open: ${PC} comment(s) list Proposed Corrections that were not applied              (only when proposed_corrections > 0)
   remote CI: ${failed check names} failed while local CI passed                            (only when remote_ci_failed is not empty; "not readable" → say the remote checks could not be read; list remote_ci_pending as still running)
   remote CI: ${checks} did not start (${reason GitHub gives})                                (for each entry of remote_ci_failed that says "did not start", instead of "failed"; when `ci` says that the local CI gate decided in their place, add "; the local CI gate decided instead and passed", and copy the names `ci` gives as "skipped, perhaps because of that"; an entry that says "an earlier run of it ended with …" failed)
-Agents: ${K} on ${FAMILY} (${WORK}); ${K2} still on ${OLD_FAMILY} (${WORK2})        (only when an agent did the main agent's own work; from ";" on only when the session changed its model meanwhile)
+Agents: ${AGENTS}        (left out when there was none)
 Undo:
   gh issue reopen ${N}
   git -C ${CWD} checkout --no-overwrite-ignore ${DEFAULT} && git -C ${CWD} fetch origin && git -C ${CWD} merge --ff-only --no-overwrite-ignore origin/${DEFAULT}
@@ -2779,7 +2779,7 @@ branch 那一行與還原指令取自結果檔的 `branch_cleanup`（5c.4 的 `d
 
 merge 與 push 的欄位取自 `$CWD/.claude/.idd/state/idd-all-result-$N.json`（`pr`、`merge_sha`、`push_from`、`push_to`、`count`、`verify_url`，`ci`（本機閘門代替沒有啟動的遠端 check 時寫明原因），以及只在不是 0 或空的時候才列的 `low_in_scope`、`proposed_corrections`、`remote_ci_failed`、`remote_ci_pending`）；closing summary 連結取自 5c.3 `confirm-close` 印出的 `summary_url`；follow-up 取自 Phase 4 開的 issue 加上 `/idd-close` 列出的；residue、distribution sync 取自 `/idd-close` 列出的預設。`changed` 取自 `git diff --shortstat ${MERGE_SHA}^ ${MERGE_SHA}`（direct-commit：`${PUSH_FROM} ${PUSH_TO}`）；`verify` 照抄 verify 報告的 `### Engine` 那一行。Spectra tier 的 change 在 Step 3b.6 已經封存在 branch 上，merge 之後不需要再封存（#480）。
 
-`Agents:` 那一行（四份樣板都一樣，#515）只算代替主 agent 做事的 agent，也就是 [`references/parallel-orchestration.md`](../../references/parallel-orchestration.md#dispatch-model) 第二份清單的那些；reviewer 已經寫在 `verify` 那一行。例如 `Agents: 2 on fable (diagnosis, implementation); 1 still on opus (implementation)`。沒有派過就不印這一行。
+`Agents:` 那一行（四份樣板都一樣，#515）照 [`references/parallel-orchestration.md`](../../references/parallel-orchestration.md#dispatch-model)〈What is said about them〉寫：只算代替主 agent 做事的 agent，一個 model 一段，例如 `Agents: 2 on fable (diagnosis, implementation)`；說不準時印 `Agents: not known`，沒有派過就不印。reviewer 已經寫在 `verify` 那一行。
 
 停下時（gate 不乾淨、guardrail 沒過、push 被拒、`/idd-close` 停下、Phase 4 在最後一輪仍有 Blocking、停止模式停下而不合併），`Done:` 只列實際做到的步驟，接著一行 `Stopped:`，原因照抄 Phase 4 或 Phase 5c 印出的那一行；有停止模式時另加上面那行 `stop mode:`：
 
@@ -2788,7 +2788,7 @@ merge 與 push 的欄位取自 `$CWD/.claude/.idd/state/idd-all-result-$N.json`�
 
 Done:
   ${only what happened, e.g. "opened PR #${PR}" or "merged PR #${PR} into ${DEFAULT} as ${MERGE_SHA}"}
-Agents: ${K} on ${FAMILY} (${WORK}); ${K2} still on ${OLD_FAMILY} (${WORK2})        (only when an agent did the main agent's own work; from ";" on only when the session changed its model meanwhile)
+Agents: ${AGENTS}        (left out when there was none)
 Stopped: ${guardrail or stop point} — ${reason, verbatim}
 Next: ${one line for the human, e.g. "review PR #${PR}; after merging it run /idd-close #${N}" or "run /idd-close #${N}"}
 Undo:                                                   (only when something was merged or pushed — same steps as above)
@@ -2815,7 +2815,7 @@ PR mode：
   PR:           ${PR_URL}
   Verify:       gate ${VERIFY_STATE} — awaiting human acceptance (re-opened confirmation loop per --review)
   Follow-ups:   ${FOLLOWUP_ISSUE_LIST or "(none)"}
-  Agents:       ${K} on ${FAMILY} (${WORK}); ${K2} still on ${OLD_FAMILY} (${WORK2})        (only when an agent did the main agent's own work; from ";" on only when the session changed its model meanwhile)
+  Agents:       ${AGENTS}        (left out when there was none)
 
 Next: review PR ${PR_URL}, merge after acceptance, then run /idd-close #${N}
 ```
@@ -2834,7 +2834,7 @@ direct-commit mode：
   Commits:      ${COMMIT_COUNT} (implementation + ${FIX_ROUND_COUNT} verify-fix rounds)
   Verify:       verify-gated ${VERIFY_STATE} — awaiting human acceptance (re-opened confirmation loop per --review)
   Follow-ups:   ${FOLLOWUP_ISSUE_LIST or "(none)"}
-  Agents:       ${K} on ${FAMILY} (${WORK}); ${K2} still on ${OLD_FAMILY} (${WORK2})        (only when an agent did the main agent's own work; from ";" on only when the session changed its model meanwhile)
+  Agents:       ${AGENTS}        (left out when there was none)
 
 Next: review last ${COMMIT_COUNT} commits (git log -${COMMIT_COUNT}), then run /idd-close #${N}
 ```
