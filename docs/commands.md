@@ -577,7 +577,7 @@ The devil's advocate reads the four reports, so 2.5b and 2.5c for a missing lens
 | `--no-pr` | `(direct-commit, attended)` |
 | `--review` | Stop at `verified`: no merge, no close ("awaiting human acceptance" wording). Without a stop mode only Blocking findings are fixed |
 | `--stop <mode>` | When the verify-and-fix loop stops: `early`, `exhaustive-blocking` or `exhaustive-all` (config: `verify_stop.mode`, #595). Together with `--review` it says how deep to fix and a person still merges: `--review --stop exhaustive-all` fixes the In-scope fix findings too (#886) |
-| `--accept-no-cross-model` | When the Codex quota is used up, go on without the cross-model reviewer and without asking; such a run is never merged automatically. An unattended run does this by itself (#629) |
+| `--accept-no-cross-model` | When the Codex quota is used up, go on without the cross-model reviewer and without asking; such a run is never merged automatically. An unattended run does this by itself (#629), unless `"cross_model_quota": "stop-before-verify"` is in the IDD config: then it opens the pull request, says in it that nothing was verified, and stops before verify; the flag overrides that for one run (#882) |
 | `--keep-branch` | Keep the run's branch after the merge. Without it the branch is deleted, remote and local, and the report lists the commands that restore it (#644) |
 | `--cwd /path/to/clone` | Cross-repo |
 

@@ -34,9 +34,10 @@ LEFT_TO_A_PERSON = (
     ("a person decides", "its text says that a person decides whether it is merged"),
     ("ready to merge", "its text leaves the merge to a person (ready to merge)"),
 )
-# A line that begins with "Verify gate" is Phase 5's. These two say that no person is waited for; any other is held back.
+# A line that begins with "Verify gate" is Phase 5's. These three say that no person is waited for; any other is held back.
 GOES_ON = ("/idd-all merges this pr next if ci and the close-stage guardrails pass",
-           "a later /idd-all rest run may fix them on this branch and merge it")
+           "a later /idd-all rest run may fix them on this branch and merge it",
+           "a later /idd-all rest run may verify them on this branch and merge it")   # a run that stopped before verify (#882)
 
 # The words by which its title does (closed list; letter case, wide punctuation and the form of the apostrophe do not count).
 # WIP, DNM, "do not merge" and "don't merge" count anywhere in it; Draft and Hold are ordinary words too, so they count only
