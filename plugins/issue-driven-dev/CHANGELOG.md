@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The reads that `/idd-all` without an issue number needs in a Claude Code cloud session (#995, first of two parts).**
+  It is still refused there. The code can now read the open issues over REST, with a cache, so that a list after the first
+  asks only about the issues that changed. REST does not say who edited a body last: an issue that was changed is run only
+  when its newest Diagnosis vouches for this very text (#350); the others are not run, and the list says that it cannot be
+  told. A clone without a CI command counts as one whose remote CI decides. Locally nothing changes. Change
+  `idd-995-rest-reads`.
 - **`/idd-all` without an issue number leaves an issue alone while an issue it depends on is open (#1000).** It reads
   GitHub's own dependencies and the line `> Blocked by #M` that `/idd-issue --blocked-by` writes, and the list and the
   report name what each issue waits for, also when two wait for each other. When the prerequisite is closed, the same run
@@ -226,6 +232,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A "show it to me first" in a cloud session stays until the session ends (#995).** The next `/idd-all #N` cleared every
+  such hold at its start, also one the person had asked for or the environment requires. Those two now count for the whole
+  session, and the run prints the reason; the other five count for the issue they were found in, as the next issue needs
+  them gone. A security finding stops the whole session as before. Change `idd-995-rest-reads`.
 - **A probe of the cross-model seat says when its call could not be ended (#885).** When the time of the probe was up and
   the system refused the signal, `codex-call` went on until its own limit, and the line was that of any other timeout. The
   line of `verify-round.py probe` and `close-stage.py init` now also says `the call (pid N) could not be ended`. The answer
