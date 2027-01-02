@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [7.2.0] - 2027-01-02
+
+`/idd-close` runs in a cloud session, and the marketplace installs released versions only; no breaking change.
+
 ### Added
 
 - **`/idd-close` runs in a Claude Code cloud session (#779).** It was the one step of the flow that still needed a local
@@ -82,11 +86,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   0.2.1, which has no tag, its commit. Merged changes reach users with the next release. `scripts/marketplace-pins.py
   check` asks GitHub whether the entry names the release tag, or for a version without a tag the commit that set it, and
   whether that is on the default branch with the version the marketplace says; CI runs it. Who installed a later state
-  of `main` under 7.1.0 with `claude plugin install` keeps it until the next version, unless they uninstall and install
-  again. A plugin that was added on claude.ai follows the marketplace instead, by what its documentation says, and can
-  go back to 7.1.0 at its next update. Who added a local clone as the marketplace no longer runs the files of the clone:
-  `claude --plugin-dir` does that. README says how to try `main` and how to release: the commit and its tag are pushed
-  together. Changes `idd-998-pin-install-source`, `idd-998-fix1`, `idd-998-fix2`.
+  of `main` under 7.1.0 gets this version with the next update. Who added a local clone as the marketplace no longer runs
+  the files of the clone: `claude --plugin-dir` does that. README says how to try `main` and how to release: the commit
+  and its tag are pushed together. Changes `idd-998-pin-install-source`, `idd-998-fix1`, `idd-998-fix2`.
 
 ## [7.1.0] - 2026-12-23
 
