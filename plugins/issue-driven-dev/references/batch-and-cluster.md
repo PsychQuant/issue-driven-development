@@ -96,6 +96,8 @@ Multi-`Refs` is allowed and encouraged when one commit genuinely addresses multi
 One PR per cluster, opened by `idd-implement` (PR path) or whatever phase first triggers PR creation. PR body MUST include:
 
 ```markdown
+Refs #34 #36 #38
+
 ## Cluster
 
 This PR addresses:
@@ -107,7 +109,9 @@ This PR addresses:
 the closing comment for each issue in the cluster.)
 ```
 
-PR title: `cluster: {slug}` (e.g., `cluster: sanitizer-hardening`) so reviewers know it's multi-issue without scrolling.
+The first line is what the existing-work check takes for "this PR works on the issue" ([pr-issue-matching.md](pr-issue-matching.md)); a list item is only a mention there.
+
+PR title: `cluster: {slug} (#34 #36 #38)` (e.g., `cluster: sanitizer-hardening (#34 #36 #38)`) so reviewers know it's multi-issue, and which issues, without scrolling.
 
 ### Per-skill cluster behavior
 

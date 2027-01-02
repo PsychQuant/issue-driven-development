@@ -9,7 +9,8 @@
 #
 # Both blocks are cut out of the text and run as they are written, in a new shell each time: real git with a local bare
 # origin, a stand-in gh, and a stand-in gh-egress.sh that keeps the title and the body it was given. Every row runs in
-# bash and in zsh, and in the /bin/bash 3.2 of macOS where it is there; the CI job bash32 runs the whole suite with 3.2.
+# the bash on PATH and in zsh, and in the /bin/bash 3.2 of macOS where it is there. Without a bash 3.2, one check at the
+# end holds the form that 3.2 cannot read out of the two blocks.
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLUGIN="$(cd "$HERE/../../.." && pwd)"
@@ -267,5 +268,12 @@ mkdir -p "$TMP/scan/references"
 printf 'X=$(cat <<EOF\n${A} and {what the model writes}\nEOF\n)\n' > "$TMP/scan/references/a.md"
 assert_eq "the scan sees a text to fill in" "references/a.md:2: \${A} and {what the model writes}" "$(python3 -I "$TMP/scan.py" "$TMP/scan")"
 assert_eq "no unquoted here-document has a text to fill in" "" "$(python3 -I "$TMP/scan.py" "$PLUGIN")"
+
+echo "the form bash 3.2 cannot read"
+python3 -I "$TMP/fill.py" "$IMPL" 'PR_BY_CALLER=""' "$TMP/impl.sh" && python3 -I "$TMP/fill.py" "$FLOW" 'pr-create --title' "$TMP/flow.sh"
+assert_exit "the two blocks are there" 0 $?
+for b in impl flow; do
+  refute_output_grep "$b: no here-document inside a command substitution" '$(cat <<' "$TMP/$b.sh"
+done
 
 print_summary "pr-text-no-expansion"
