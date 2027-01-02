@@ -94,7 +94,7 @@ v0.3.0 有一個缺陷：一張 issue 的留言加起來超過 64 KB（`gh` 印�
 - **skipped_no_verify**: 沒有一則留言有〈解析規則〉的那三種字樣
 - **skipped_unparseable**: v0.3.0 永遠是 0，讀不成的都算在 `skipped_no_verify`
 
-跑完建議跟 `/idd-route:stats` 確認 bucket 看起來合理。
+跑完可以用 `/idd-route:stats` 看每個 agent 現在有幾筆。回填的紀錄在那裡一定是 `Simple`、`small`、1 輪、`merged`，所以那兩個表看不出這些紀錄對不對。
 
 回報結果時附這一行：`回填的 Complexity 是對照值：這個版本不讀 Diagnosis，每一筆都寫 Simple`。
 
