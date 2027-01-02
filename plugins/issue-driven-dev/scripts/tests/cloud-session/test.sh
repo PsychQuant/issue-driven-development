@@ -236,7 +236,7 @@ step() { # needle [leading code] → runs the block as the Bash tool does, each 
          # carries from one call to the next is kept in $W/vars. The output is in OUT, the exit code in RC.
   local b; b="$(block "$1")"; [ -n "$b" ] || { fail "idd-all has a bash block with: $1" "not found in SKILL.md"; OUT=""; RC=99; return; }
   { [ ! -f "$W/vars" ] || cat "$W/vars"; printf '%s\n' "${2:-}"; printf '%s\n' "$b" | sed 's/^  N="19" .*$/  N=7/; s/<OWNER.REPO>/o\/r/; s/<yes|no|replace>/'"${JOIN:-no}"'/; s/^Skill(skill=.*/echo "CALLED ${IMPL_ARGS:-}"/' \
-      | sed "s/'<N>'/7/; s#'<CWD>'#'$C'#; s/^REASON=''/REASON='other'/; ${FILL:-}"   # a block that carries its own values (#414)
+      | sed "s/'<N>'/7/; s#'<CWD>'#'$C'#; s/^REASON=''/REASON='other'/; s/^STAGE=''/STAGE='implement'/; ${FILL:-}"   # a block that carries its own values (#414)
     printf ': > "%s"\nfor v in %s; do eval "x=\\${$v-}"; printf "%%s=%%q\\n" "$v" "$x" >> "%s"; done\n' "$W/vars" "$VARS" "$W/vars"; } > "$W/block.sh"
   [ -e "$W/spectra-bin/spectra" ] || { mkdir -p "$W/spectra-bin"; printf '#!/bin/sh\necho ok\n' > "$W/spectra-bin/spectra"; python3 -c 'import os,sys; os.chmod(sys.argv[1], 0o755)' "$W/spectra-bin/spectra"; }   # … and Spectra is installed
   OUT="$(cd "$C" && PATH="$W/spectra-bin:$PATH" CLAUDE_PLUGIN_ROOT="${ROOT:-$PLUGIN}" N=7 $SH "$W/block.sh" 2>&1)"; RC=$?; }
@@ -466,6 +466,14 @@ git checkout -q main; git push -q origin "$(git commit-tree -p main -m other 'ma
 git fetch -q origin; step 'PR-mode-only preconditions' 'RESUME_BRANCH=idd/7-earlier'
 assert_exit "… one that went another way on origin: stops" 1 "$RC"; assert_grep "… saying so" "have different commits" "$OUT"
 
+# #903: a branch that only holds the receipt of a stopped run, with a default branch that went on since
+new receiptonly; git checkout -q -b idd/7-earlier; git commit -q --allow-empty -m "chore: hand over (#7)" -m "Idd-Receipt: no file is changed"; git push -q origin idd/7-earlier 2>/dev/null
+git checkout -q main; echo newer > newer.txt; git add newer.txt; git commit -q -m newer; git push -q origin main 2>/dev/null; git fetch -q origin; tuple PR attended ""
+step 'PR-mode-only preconditions' 'RESUME_BRANCH=idd/7-earlier'; assert_eq "a branch that only holds a receipt goes on from the default branch as it is now" "0 idd/7-earlier newer" "$RC $(git branch --show-current) $(cat newer.txt 2>/dev/null)"
+# #460: which word the receipt of Phase 5 gets for a repository that leaves every merge to a person, or whose setting cannot be read
+p5review() { RUN_REVIEW="$1"; REVIEW_WHY="$2"; eval "$(grep -E '^  case "(\$RUN_REVIEW" in no\||\$\{REVIEW_WHY:-\}" in)' "$ALL")"; echo "$P5_REVIEW"; }
+assert_eq "--review, a setting, one that cannot be read, nothing" "yes setting setting no" "$(p5review yes "") $(p5review yes "a setting of this repository leaves every merge to a person") $(p5review yes "the setting of this repository for merges cannot be read") $(p5review no "")"
+
 # spectra-scenario: idd-pr-hitl-modes / The user has just configured the local CI gate / what the clean check of the branch setup counts
 # #904: the CI gate tells the user to write .claude/.idd/local.json and takes only an untracked one, so that file is no reason to stop
 echo "cloud-session: the user's own IDD configuration and the clean check (#904)"
@@ -666,6 +674,13 @@ BASE=$(g rev-parse HEAD)
 g checkout -q -b side; echo x > "$R/s"; g add s; g commit -q -m side; g checkout -q main
 g merge -q --no-ff --no-commit side > /dev/null 2>&1; echo "only in the merge $HM/x" > "$R/m"; g add m; g commit -q -m merge
 assert_eq "what only a merge commit adds is a doubt" 1 "$(doubts)"; assert_output_grep "… named" "+only in the merge $HM/x" "$W/d"
+BASE=$(g rev-parse HEAD); g commit -q --allow-empty -m "feat: t (#7)" -m "Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>"   # #903
+assert_eq "the trailer Claude Code writes is no doubt" 0 "$(doubts)"
+g commit -q --allow-empty -m "feat: u (#7)" -m "Co-Authored-By: Somebody <somebody@example.test>"; assert_eq "… the address of a person is" 1 "$(doubts)"
+g checkout -q -b own "$BASE"; echo mine > "$R/own"; g add own; g commit -q -m own; g checkout -q -b base2 "$BASE"; mkdir -p "$R/.github"; echo "x $HM/z" > "$R/.github/w"; g add .github
+g -c user.email=else@example.test commit -q -m "of the default branch"; PUB=$(g rev-parse HEAD); g checkout -q own; g merge -q --no-edit base2 > /dev/null 2>&1
+assert_eq "what the merge brings from the default branch, which is public, is no doubt" 0 "$(idd_cloud_commit_doubts "$R" "$BASE" HEAD "$PUB" > "$W/d"; echo $?)"
+assert_eq "… and without that word it is" 1 "$(doubts)"; g checkout -q main
 BASE=$(g rev-parse HEAD); g commit -q --allow-empty -m "fix: y (#7)" -m "- notes in $HM/someone"
 assert_eq "a message line that starts with a dash is read" 1 "$(doubts)"
 BASE=$(g rev-parse HEAD); printf 'a\000b' > "$R/bin"; g add bin; g commit -q -m binary

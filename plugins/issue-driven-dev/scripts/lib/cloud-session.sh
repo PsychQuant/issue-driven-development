@@ -31,11 +31,13 @@ idd_cloud_interaction() {
 #                                          error of the scan itself: no approval releases it)
 #   idd_cloud_secret_scan FILE             the same for the subset that is a credential (a token, a key, a bearer value,
 #                                          a URL with a password): a person's consent never publishes one
-#   idd_cloud_commit_doubts DIR BASE TIP   print one `doubt:` line per thing in the commits BASE..TIP that a person must
+#   idd_cloud_commit_doubts DIR BASE TIP [PUBLIC]   print one `doubt:` line per thing in the commits BASE..TIP (without
+#                                          the ones PUBLIC, a commit that origin has already, holds too) that a person must
 #                                          see before a push, then one `identity:` line per author and committer; exit 0
 #                                          when there is no doubt, 1 otherwise, 2 when the check itself failed (its lines
-#                                          are `doubt: error:`; no approval releases them). Every commit is read against each parent
-#                                          (merge commits included), not the final difference: what one commit adds and a
+#                                          are `doubt: error:`; no approval releases them). Every commit is read, not the final
+#                                          difference; of a merge commit, what differs from every parent, because the rest
+#                                          is in a commit of the range or public already (#903): what one commit adds and a
 #                                          later one removes is pushed too. Doubts: a privacy line in a message or an
 #                                          added line (`doubt: secret:` when it is a credential); a binary file, a Git
 #                                          LFS pointer; a submodule (mode 160000 in the raw difference, not display text);
@@ -91,19 +93,30 @@ _idd_cloud_grep() { # pattern file [plain] → the matching lines (with line num
 idd_cloud_privacy_scan() { _idd_cloud_grep "$IDD_CLOUD_PRIVACY_RE" "${1:-}"; }
 idd_cloud_secret_scan() { _idd_cloud_grep "$IDD_CLOUD_SECRET_RE" "${1:-}"; }
 
+_idd_cloud_merge_lines() { # the combined difference of merge commits → the lines that no parent has, each with one +
+  LC_ALL=C awk '/^diff / { n = 0 } /^@@@+ / { n = index($0, " ") - 2; next }
+    /^Binary files / { print "Binary files of a merge differ" }
+    !n && /^\+\+\+ / { print }
+    n && substr($0, 1, n) ~ /^\++$/ { print "+" substr($0, n + 1) }'
+}
+
 idd_cloud_commit_doubts() {
   # exit 0 no doubt; 1 doubts a person may see and approve; 2 the check itself failed (`doubt: error:` lines): no approval
   # releases that (#778). Every git call is checked on its own, never through a pipe whose last command hides it.
-  local dir="$1" range="$2..$3" rc=0 err=0 tmp hits self ids own k
+  local dir="$1" range="$2..$3" public="${4:+^$4}" rc=0 err=0 tmp hits self ids own k
   local g=(git -C "$dir" -c core.quotepath=false log --no-color --no-textconv --no-ext-diff --submodule=short --ignore-submodules=none)
   tmp="$(mktemp -d)" || { echo "doubt: error: no temporary directory for the check"; return 2; }
-  if ! "${g[@]}" --format=%B "$range" > "$tmp/msgs" 2>/dev/null \
-     || ! "${g[@]}" -p -m --format= "$range" > "$tmp/diff" 2>/dev/null \
-     || ! "${g[@]}" -m --raw --no-abbrev --no-renames --format= "$range" > "$tmp/raw" 2>/dev/null \
-     || ! "${g[@]}" -m --no-renames --name-only --format= -z "$range" > "$tmp/names" 2>/dev/null \
-     || ! "${g[@]}" --format='%an <%ae>%n%cn <%ce>' "$range" > "$tmp/ids" 2>/dev/null; then
+  if ! "${g[@]}" --format=%B "$range" ${public:+"$public"} > "$tmp/msgs" 2>/dev/null \
+     || ! "${g[@]}" -p --no-merges --format= "$range" ${public:+"$public"} > "$tmp/diff" 2>/dev/null \
+     || ! "${g[@]}" -p --merges -c --format= "$range" ${public:+"$public"} > "$tmp/merges" 2>/dev/null \
+     || ! _idd_cloud_merge_lines < "$tmp/merges" >> "$tmp/diff" \
+     || ! "${g[@]}" -c --raw --no-abbrev --no-renames --format= "$range" ${public:+"$public"} > "$tmp/raw" 2>/dev/null \
+     || ! "${g[@]}" -c --no-renames --name-only --format= -z "$range" ${public:+"$public"} > "$tmp/names" 2>/dev/null \
+     || ! "${g[@]}" --format='%an <%ae>%n%cn <%ce>' "$range" ${public:+"$public"} > "$tmp/ids" 2>/dev/null \
+     || ! LC_ALL=C sed -E 's/^(Co-[Aa]uthored-[Bb]y: [^<]*)<noreply@anthropic\.com>[[:space:]]*$/\1/' "$tmp/msgs" > "$tmp/msgs1" || ! mv "$tmp/msgs1" "$tmp/msgs"; then
     rm -rf "$tmp"; echo "doubt: error: the commits $range cannot be read"; return 2
   fi
+  # (the sed above: the address in the trailer that Claude Code writes is nobody's; the rest of that line is read)
   # the messages, and the lines the range adds: a removed or unchanged line is not published by this push
   if ! { cat "$tmp/msgs" && { grep -E '^\+' "$tmp/diff"; [ $? -le 1 ]; }; } > "$tmp/added"; then
     rm -rf "$tmp"; echo "doubt: error: the added lines of $range cannot be collected"; return 2
@@ -115,8 +128,8 @@ idd_cloud_commit_doubts() {
   _idd_cloud_scan_as secret "$IDD_CLOUD_SECRET_RE" "$tmp/added"
   _idd_cloud_scan_as "privacy line" "$IDD_CLOUD_PRIVACY_RE" "$tmp/added"
   _idd_cloud_scan_as "content not shown, open it in that commit" '^Binary files .* differ$|^\+version https://git-lfs\.github\.com/spec' "$tmp/diff"
-  # a submodule: mode 160000 on either side of a raw line, against every parent
-  _idd_cloud_scan_as "submodule, its commits are not read here" '^:([0-7]{6} )*160000 ' "$tmp/raw"
+  # a submodule: mode 160000 on either side of a raw line, of a merge one that no parent has
+  _idd_cloud_scan_as "submodule, its commits are not read here" '^::*([0-7]{6} )*160000 ' "$tmp/raw"
   if hits="$(python3 -I -c 'import sys; names = open(sys.argv[1], "rb").read().split(b"\0")
 print("\n".join(sorted({repr(n.decode("utf-8", "backslashreplace"))[1:-1] for n in names if n == b".github" or n.startswith(b".github/")})))' "$tmp/names")"; then
     [ -z "$hits" ] || { printf '%s\n' "$hits" | sed 's/^/doubt: runs in CI once pushed: /'; rc=1; }
