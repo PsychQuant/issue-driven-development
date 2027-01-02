@@ -36,7 +36,7 @@ skill source tree；既有 `SKILL.md` 可以繼續使用 Claude-native tool cont
 
 ## Skills
 
-**人只打四個命令（#457，封閉列舉，不得依性質類推第五個）**：`/idd-issue`、`/idd-all`、`/idd-list`、`/idd-close`。其他 skill 的 frontmatter 都有 `user-invocable: false`：不在 `/` 選單，人在訊息開頭打 `/name` 不會執行，Claude 與其他 skill 照常呼叫。不設 `disable-model-invocation`，設了連 Claude 都不能呼叫。新增 skill 時預設要有這一行；入口有增減時，同一個變更改本段、`README.md`、`references/usecase-routing.md` 與 `skill-description-contract` suite。
+**人只打五個命令（#457、#1004，封閉列舉，不得依性質類推第六個）**：`/idd-issue`、`/idd-all`、`/idd-list`、`/idd-close`、`/idd-release`。其他 skill 的 frontmatter 都有 `user-invocable: false`：不在 `/` 選單，人在訊息開頭打 `/name` 不會執行，Claude 與其他 skill 照常呼叫。不設 `disable-model-invocation`，設了連 Claude 都不能呼叫。新增 skill 時預設要有這一行；入口有增減時，同一個變更改本段、`README.md`、`references/usecase-routing.md` 與 `skill-description-contract` suite。
 
 不叫使用者自己跑 `/idd-update`：需要同步現況的 skill 自己呼叫它。
 
@@ -53,6 +53,7 @@ skill source tree；既有 `SKILL.md` 可以繼續使用 Claude-native tool cont
 **輔助 skills（流程外與 comment 管理）**：
 | Skill | 防止的失敗 | 用途 |
 |-------|-----------|------|
+| `idd-release` | 改動漏在 changelog 之外、現有用法失效卻沒有標 BREAKING、版本號選小了 | 用 marketplace 發布自己 plugin 的 repo：列出上一版之後合併的改動與對不上的地方、建議版本號（`scripts/release-scope.py`）；人選了「發布」才交給 `harness-devtools:plugin-deploy`，再裝一次確認。無人值守時只印檢查；`/idd-all`、`/loop` 不發布（#1004）|
 | `idd-update` | Issue body 過時，要讀完所有 comments 才知道現狀 | 同步 body Current Status 區塊 |
 | `idd-list` | 不知道有什麼要做、漏掉卡 verify 的 issue | 列出 open issues 含 IDD phase + 建議 next action |
 | `idd-find` | 重複 diagnose 已解過的問題；忘記舊 fix 在哪 | 語意查找 open+closed 全語料（GitHub relevance + phase/PR overlay）；surfacing-only、read-only（v2.97.0+，#139）|
@@ -527,8 +528,8 @@ IDD 不是把 TDD + SDD + issue tracking 拼在一起的 combo —
 
 ## Development
 
-- Update after changes: `/plugin-tools:plugin-update issue-driven-dev`
-- Health check: `/plugin-tools:plugin-health`
+- Release a version: `/idd-release` (#1004); the steps of this repository are in its README, 〈發布新版〉. Merged changes reach users only then (#998)
+- Health check: `/harness-devtools:plugin-health`
 - 發 plugin 新版之前跑 `bash scripts/release-idd-binary.sh check`（#896）：`swift/` 改過而還沒有對應的執行檔時以 1 結束，先照該程式開頭的步驟發執行檔
 - Swift 程式（`swift/`）的規則：外來文字一律經 `IDDText`，相依套件用確切版本，不得以 69 結束；每搬一支 helper，它的正規式要進 `make_python_text.py` 的表，並通過 `scripts/port-parity.sh`
 

@@ -20,6 +20,7 @@
 | [`/idd-implement`](#idd-implement) | TDD implementation with scope guard | `#N [#N ...] [--pr \| --no-pr] [--cwd ...] [--with-skill ...] [--extra '...']` |
 | [`/idd-verify`](#idd-verify) | 6-AI cross verify (5 Claude reviewers + Codex) | `#N [#N ...] [engine] [--loop] [--pr N] [--commits N] [--branch X] [--since REF] [--cwd ...]` |
 | [`/idd-close`](#idd-close) | Closing summary + close (refuses on unchecked items) | `#N [#N ...]` |
+| [`/idd-release`](#idd-release) | What the next version of your plugin holds, and its release when you say so | `[plugin]` |
 | [`/idd-update`](#idd-update) | Sync issue body Current Status block | `#N [#N ...]` |
 | [`/idd-report`](#idd-report) | Aggregate progress report to GitHub Discussions | `#N ... \| source:file \| milestone:name [@tag ...]` |
 | [`/idd-all`](#idd-all) | Run the whole pipeline (issue → closed after a clean verify); with no issue, every open issue that is ready | `[#N \| 'desc' \| rest] [--pr \| --no-pr] [--review] [--keep-branch] [--cwd ...]` |
@@ -34,7 +35,7 @@
 
 > **Slash-syntax note**: in Claude Code the canonical invocation prefix is `/`, not `:` — `/ralph-loop` not `/ralph:loop`. The `:` form is shorthand for plugin namespace, not the command syntax.
 >
-> **Four commands are for typing (#457)**: `/idd-issue`, `/idd-all`, `/idd-list` and `/idd-close`. Every other `/idd-*` command of `issue-driven-dev` on this page is a skill that Claude runs (`user-invocable: false`): it is not in the `/` menu, and Claude Code does not run it when a message starts with it. Say what you want ("just diagnose #42"), or put the command with its flags in a sentence ("please run /idd-verify #42 --pr 99"). The syntax below is what Claude passes. The `/idd-route-*` commands belong to another plugin and are typed as before.
+> **Five commands are for typing (#457, #1004)**: `/idd-issue`, `/idd-all`, `/idd-list`, `/idd-close` and `/idd-release`. Every other `/idd-*` command of `issue-driven-dev` on this page is a skill that Claude runs (`user-invocable: false`): it is not in the `/` menu, and Claude Code does not run it when a message starts with it. Say what you want ("just diagnose #42"), or put the command with its flags in a sentence ("please run /idd-verify #42 --pr 99"). The syntax below is what Claude passes. The `/idd-route-*` commands belong to another plugin and are typed as before.
 >
 > **Native vs plugin autonomous loops**: `/goal` (condition-driven) and `/loop` (schedule-driven) are **Claude Code built-ins** and should be preferred over `ralph-loop` for new work. `ralph-loop` predates them; the IDD skills that previously documented `--loop` as a ralph-loop call now work equally well with `/goal` (e.g. `/goal idd-verify --pr 94 exits PASS`).
 
@@ -513,6 +514,24 @@ The devil's advocate reads the four reports, so 2.5b and 2.5c for a missing lens
 **Workflow position**: last step in the standard IDD pipeline. A declared Spectra change is archived on the branch before verify (#480); `idd-close` Step 1.57 checks that the archive is on the default branch.
 
 **Spec**: [`skills/idd-close/SKILL.md`](../plugins/issue-driven-dev/skills/idd-close/SKILL.md)
+
+---
+
+### `/idd-release`
+
+**Goal**: Before a version goes out, see what it holds and decide. For a repository that publishes its own plugins with `.claude-plugin/marketplace.json`.
+
+**Syntax**: `/idd-release [plugin]`. Without a name it takes every plugin that changed since its last version.
+
+**What it shows**, for each plugin: the merged pull requests and their issues as changed usage, new, fixed and internal; what does not fit (no changelog entry, an entry under a version that is out already, an issue that is still open, usage that breaks without a BREAKING mark, CI that has not passed); the lowest version number that fits, with the reason; and the command to try it first.
+
+**Decision points**: one question per plugin: publish, not now, or deal with one item first. Nothing is changed, committed or pushed before you choose to publish. Without a person it prints the check and stops. `/idd-all` and `/loop` never publish.
+
+**Publishing** runs on your own computer, because a cloud session cannot push a tag. `/idd-release` writes the changelog section and the README versions, then `/harness-devtools:plugin-deploy` (3.5.0 or later) raises the version, moves the tag in `marketplace.json` and pushes the commit and the tag together. Last, the plugin is installed once into an empty configuration and compared with what was published.
+
+**When**: several pull requests are merged and you wonder whether to release.
+
+**Spec**: [`skills/idd-release/SKILL.md`](../plugins/issue-driven-dev/skills/idd-release/SKILL.md)
 
 ---
 

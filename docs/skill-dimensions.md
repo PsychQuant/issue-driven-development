@@ -231,6 +231,7 @@ IDD plugin 已累積 14+ skills(`idd-issue` / `idd-diagnose` / `idd-implement` /
 | `idd-implement` | Sep | Atom | Exec | W | Fwd | S | SHALL TDD | Unatt-capable | Sk | Cl-non |
 | `idd-verify` | Sep | Atom | Exec | W | Bwd | S | SHALL (6-AI ensemble) | Unatt-capable | Sk + flags | Cl-non |
 | `idd-close` | Sep | Atom | Exec | W | Bwd | S / Batch | SHALL two-tier gate | Att-only | Sk | **Cl-def** (唯一) |
+| `idd-release` | **Sep**（人決定發版） | Atom | Delib + Side | R，人選了發布才 W | Bwd | S | SHALL 人選了才發布 | Att；Unatt 只印檢查 | Sk | 發布在 `plugin-deploy` |
 | `idd-update` | Sep | Atom | Side | W | Fwd | S / Batch | SHALL phase sync | Unatt-capable | Sk | Cl-non |
 | `idd-comment` | Sep | Atom | Side | W | Fwd | S / Batch | SHOULD template | Unatt-capable | Sk + flags | Cl-non |
 | `idd-edit` | Sep | Atom | Side | W | (任) | S / Batch | SHALL preview before write | Att-only | Sk | Cl-non |
