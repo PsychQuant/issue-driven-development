@@ -181,7 +181,7 @@ codeowners.py decides whether GitHub would ask an owner named in CODEOWNERS for 
 reposettings.py reads the settings of the repository from the default branch of origin (#460): init prints what they say,
 and run merges and pushes nothing when they leave that to a person or cannot be used;
 platforms.py says on which of the platforms the repository asks for the commit passed (#919): run merges and pushes nothing
-while one is missing (rerun anytime, and `platforms_waiting` names them).
+while one is missing (`platforms_waiting` names them; rerun anytime, except for a commit no other machine can see).
 """
 
 import contextlib
@@ -209,6 +209,7 @@ import codexprobe  # noqa: E402  scripts/lib/codexprobe.py — can the cross-mod
 import quotaseat  # noqa: E402  scripts/lib/quotaseat.py — the record of a round that lacks only that seat (#890)
 import reposettings  # noqa: E402  scripts/lib/reposettings.py — does the repository leave merges to a person? (#460)
 import platforms  # noqa: E402  scripts/lib/platforms.py — on which platforms did the commit pass? (#919)
+import platformname  # noqa: E402  scripts/lib/platformname.py — which one this machine is (#919)
 import workflows  # noqa: E402  scripts/lib/workflows.py — does a push to the default branch publish?
 import rendered  # noqa: E402  scripts/lib/rendered.py
 import branchname  # noqa: E402  scripts/lib/branchname.py — is this a branch of the issue? (#935)
@@ -807,6 +808,10 @@ def cmd_init_and_say(argv):
         needed = reposettings.platform_line(cwd, raw_flag(argv, "--default"))
         if needed:
             print(needed)
+        if raw_flag(argv, "--path") == "direct-commit" and raw_flag(argv, "--in-chain") != "yes":   # a chain opens the PR itself
+            why = reposettings.direct_line(cwd, raw_flag(argv, "--default"))
+            if why:
+                print(why)
     return rc
 
 
@@ -2521,22 +2526,31 @@ def check_repo_setting(cwd, default, tip=None, doing="merging"):
 
 def wait_for_platforms(cwd, repo, n, default, base, sha, timeout, grace):
     """Wait while a check named for a platform is still running and nothing else is missing (#919): a check of the pull request
-    the run just opened takes its time, and one that has not appeared is waited for during `grace`. Decides nothing."""
+    the run just opened takes its time. One that has not appeared is waited for while other checks of the commit still run
+    (it can need them), and during `grace` after that. Decides nothing."""
     needed, start = reposettings.platforms(cwd, base, default), now()
+    ran = start   # when something was last seen running
     if not any(check for _, check in needed):
         return
     limit, checks = remote_wait(cwd, timeout), dict(needed)
     while True:
-        left = platforms.open_ones(platforms.states(repo, sha, needed, issue_comments(repo, n)))
+        try:
+            left = platforms.open_ones(platforms.states(repo, sha, needed, issue_comments(repo, n)))
+        except Stop:   # check_platforms reads it again, and says what a person can do
+            return
         going = [s for s in left if s[1] == platforms.GOING]
-        absent = [s for s in left if s not in going and checks[s[0]] and s[1] == platforms.WAITING and now() - start < grace]
+        if going:
+            ran = now()
+        absent = [s for s in left if s not in going and checks[s[0]] and s[1] == platforms.WAITING and now() - ran < grace]
         if not left or len(going) + len(absent) < len(left) or now() - start >= limit:
             return
         time.sleep(20 * SLEEP)
 
 
-def check_platforms(cwd, repo, n, default, tip, sha, comments, partial):
-    """Stop unless `sha` passed on every platform the file of the repository asks for in `tip` (#919). Returns what it asks for."""
+def check_platforms(cwd, repo, n, default, tip, sha, comments, partial, local, direct=False):
+    """Stop unless `sha` passed on every platform the file of the repository asks for in `tip` (#919). Returns what it asks for.
+    `local`: what the CI gate of this machine said; its pass is no evidence without the record on the issue. `direct`: the
+    commit is in this clone alone, so running the stage again helps only when nothing but this machine's record is missing."""
     needed = reposettings.platforms(cwd, tip, default)
     try:
         left = platforms.open_ones(platforms.states(repo, sha, needed, comments))
@@ -2544,8 +2558,11 @@ def check_platforms(cwd, repo, n, default, tip, sha, comments, partial):
         partial["rerun"] = "anytime"
         raise Stop(f"guardrail 2 (platforms) — {exc}")
     if left:
-        partial.update(rerun="anytime", platforms_waiting=[s[0] for s in left])
-        raise Stop(f"guardrail 2 (platforms) — {platforms.reason(left, sha, n)}")
+        here = platformname.here()
+        partial["platforms_waiting"] = [s[0] for s in left]
+        if not direct or all(s[0] == here for s in left):
+            partial["rerun"] = "anytime"
+        raise Stop(f"guardrail 2 (platforms) — {platforms.reason(left, sha, n, here if local == 'pass' else '', direct)}")
     return needed
 
 
@@ -2926,7 +2943,7 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False, a
     owners = owners_asked(cwd, default, sha)
     if owners:
         raise Stop(f"PR #{pr['number']} is left for the owner, whether or not GitHub lists a request for a review: {owners}")
-    needed = check_platforms(cwd, repo, n, default, base, sha, comments, partial)
+    needed = check_platforms(cwd, repo, n, default, base, sha, comments, partial, local)
     remote, again_first = {}, ""
     if local == "pass":
         failed, pending, changed, idle = remote_checks_once(repo, pr["number"], sha, seen())
@@ -3077,7 +3094,7 @@ def run_direct(st, cwd, repo, n, partial, guard=None, retry=False):
     check_others(session_login(), since, comments, issue_meta(repo, n))
     if st.get("rest_root") not in (None, "none"):   # the Diagnosis can have changed meanwhile too, as in run_pr (#673, #583)
         check_premise(comments)
-    needed = check_platforms(cwd, repo, n, default, base, head, comments, partial)
+    needed = check_platforms(cwd, repo, n, default, base, head, comments, partial, local, direct=True)
     # Everything below names `head`, never HEAD: another session can move HEAD
     # or switch the branch while the checks run (#392 verify r2 #1).
     commits, foreign, trapped = scan_commits(cwd, base, head, n)

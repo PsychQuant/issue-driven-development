@@ -118,6 +118,8 @@ EOF
 }
 PASS_LINE="**PASS** — 0 blocking, 0 follow-up"
 MAC_CHECK='{"platforms": ["linux", {"name": "macos", "check": "swift-macos"}]}'; BOTH='{"platforms": ["linux", "macos"]}'   # #919
+HERE_ONE=$(python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import platformname; print(platformname.here())' "$HERE/../../lib")   # the platform of this machine, and one it is not
+TWO="{\"platforms\": [\"$HERE_ONE\", \"windows\"]}"
 SEATLESS="without the cross-model seat (its quota was used up)"   # #890: how a decision, and a report, name that one gap
 ONLY_GAP="codex: cross-model pass incomplete — its quota is used up"
 SEAT_WAY="a person may decide to merge without that seat, and the close stage then merges (references/close-stage-rerun.md, #890)"
@@ -297,24 +299,58 @@ if k < 3:
     pages[0]["check_runs"][0].update(status="in_progress", conclusion=None)
 EOF
 CI_TIMEOUT=60 run_stage; merged_case "the check named for macos ends while the stage waits for it"
+new_scenario platform-check-needs; platform_case "$MAC_CHECK"; checks 1 0 swift-macos:pass:52   # a job behind `needs:`: until the third look only the job before it is there
+cat > "$S/gh/check-runs.py" <<'EOF'
+seen = os.path.join(d, "looks"); k = int(read("looks", "0")) + 1; open(seen, "w").write(str(k))
+if k < 3:
+    pages[0]["check_runs"][0].update(name="build", status="in_progress", conclusion=None)
+EOF
+CI_TIMEOUT=60 run_stage; merged_case "the check named for macos begins only after another one has ended"
+new_scenario platform-check-red; platform_case "$MAC_CHECK"; platform_record macos pass; checks 1 1 swift-macos:fail:52; job_answer ran-and-failed swift-macos 52; run_stage
+stop_case "the named check failed, and a record says pass" "guardrail 2 (platforms) — macos did not pass on commit"; assert_grep "the named check failed, and a record says pass: which one" 'the check `swift-macos` ended with failure' "$(printf '%s' "$OUT" | field reason)"
+new_scenario platform-check-red-idle; platform_case "$MAC_CHECK"; platform_record macos pass; checks 1 1 swift-macos:fail:52; job_answer not-acquired swift-macos 52 failure "$BILLING"; run_stage
+merged_case "a record says pass, and the named check never started (#888)"
 new_scenario platform-check-skipped; platform_case "$MAC_CHECK"; checks 1 0 swift-macos:skipping:52; run_stage; waits_for "the check named for macos was skipped" macos "ended with skipped"
 new_scenario platform-pr; set_first '{}'; git -C "$C" checkout -q main; merge_setting "$BOTH"; git -C "$C" pull -q origin main; git -C "$C" checkout -q -B idd/7-x
 mkdir -p "$C/.claude/.idd"; printf '{"platforms": ["linux"]}' > "$C/.claude/.idd/repo.json"; git -C "$C" add -f .claude/.idd/repo.json; work_commit "feat: thing (#7)"
 pr_fixture "$SHA"; rm -f "$S/gh/comments.json"; verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE"; init_state PR; ci_gate 0; platform_record linux pass; run_stage; waits_for "the pull request itself takes macos off the list" macos "no CI record of this commit"
 new_scenario platform-last; platform_case '{"platforms": ["linux"]}'; printf '%s\n' ". '$S/hook.sh'" > "$S/gh/on-people.sh"
 { printf 'S=%q\n' "$S"; declare -f merge_setting; echo "merge_setting '{\"platforms\": [\"macos\"]}'"; } > "$S/hook.sh"; run_stage; stop_case "the list changed right before the merge" "the platforms the repository asks for changed while the close stage ran"
-new_scenario platform-unread; platform_case "$MAC_CHECK"; echo 1 > "$S/gh/check-runs.rc"; run_stage; stop_case "the checks cannot be read" "could not read the checks of"
-new_scenario platform-direct; set_first "$BOTH" direct-commit; ci_gate 0; platform_record linux pass; BASE=$(git -C "$S/o/r.git" rev-parse main); run_stage; waits_for "direct: no record for macos" macos "no CI record of this commit"
-assert_eq "direct: no record for macos: nothing was pushed" "$BASE" "$(git -C "$S/o/r.git" rev-parse main)"
+new_scenario platform-unread; platform_case "$MAC_CHECK"; echo 1 > "$S/gh/check-runs.rc"; run_stage; stop_case "the checks cannot be read" "guardrail 2 (platforms) — could not read the checks of"
+assert_eq "the checks cannot be read: the stage can run again" anytime "$(printf '%s' "$OUT" | field rerun)"
+direct_init() { python3 "$CS" init --questions "$QL" --cwd "$C" --repo $REPO --issue $N --path "${1:-direct-commit}" --requested-path "${1:-direct-commit}" --interaction unattended --branch "${2:-main}" --default main --review no --in-chain no --stop none --merged-branch delete --rest-root none --rest-token none; }
+new_scenario platform-direct; set_first "$TWO" direct-commit; ci_gate 0; platform_record "$HERE_ONE" pass; BASE=$(git -C "$S/o/r.git" rev-parse main)
+assert_grep "direct: init says before the work that this path cannot finish" "→ Platforms: this run cannot finish on the direct-commit path: its commits have to pass on windows first" "$(direct_init)"
+run_stage; stop_case "direct: no record for the other platform" "guardrail 2 (platforms) — waiting for windows"
+assert_grep "direct: it asks for a pull request" "this path cannot finish: a pull request is needed (/idd-all #7 --pr)" "$(printf '%s' "$OUT" | field reason)"
+refute_grep "direct: and sends nobody to another machine" "On such a machine" "$(printf '%s' "$OUT" | field reason)"
+assert_eq "direct: running the stage again does not help" "<missing> ['windows']" "$(printf '%s' "$OUT" | field rerun) $(printf '%s' "$OUT" | field platforms_waiting)"
+assert_eq "direct: nothing was pushed" "$BASE" "$(git -C "$S/o/r.git" rev-parse main)"
+new_scenario platform-direct-here; set_first "{\"platforms\": [\"$HERE_ONE\"]}" direct-commit; ci_gate 0; refute_grep "direct, only this platform: init does not send the run away" "cannot finish" "$(direct_init)"
+run_stage; waits_for "direct: the record of this machine is missing" "$HERE_ONE" "its record is not on the issue: post it"
+new_scenario platform-unposted; set_first "$TWO"; ci_gate 0; platform_record windows pass; run_stage; waits_for "the record of this machine was not posted" "$HERE_ONE" "The CI gate passed on this machine ($HERE_ONE), but its record is not on the issue: post it"
+refute_grep "the record of this machine was not posted: no other machine is asked for" "such a machine" "$(printf '%s' "$OUT" | field reason)"
 new_scenario platform-text; platform_case "$MAC_CHECK"; checks 1 0 suites:pass:52
 platform_text() { IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$HERE/../../platform-evidence.py" --cwd "$C" --repo $REPO --issue $N --sha "$SHA" --default main > "$S/text" 2>&1; RC=$?; }
 platform_text; assert_exit "text of the pull request: written" 0 "$RC"
 assert_output_grep "text of the pull request: linux passed, with the record" "- linux: passed; its CI record on the issue says pass ([record](https://example.test/r" "$S/text"
 assert_output_grep "text of the pull request: macos is missing, and what to do" "- macos: no pass yet; the check \`swift-macos\` has not run on this commit. The check \`swift-macos\` decides, or on a machine with macos that has \`ci.command\` set, run \`/idd-all #7\`" "$S/text"
 assert_eq "text of the pull request: a later rest run does not read it as left to a person" "" "$(python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import openpr; print(openpr.waits(open(sys.argv[2]).read()))' "$HERE/../../lib" "$S/text")"
-pr_scenario platform-none; platform_text; assert_eq "a repository that asks for no platform: the text has nothing more" "0|" "$RC|$(cat "$S/text")"
+# spec-example: local-ci-gate / the line about the local CI gate (#919)
+new_scenario platform-text-cloud; platform_case "$MAC_CHECK"; rm -f "$S/gh/comments.json"; verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE"; echo 3 > "$S/gh/ci-gate-status.rc"; CLAUDE_CODE_REMOTE=true platform_text
+assert_output_grep "a list, and a cloud session without a command: the platform is missing" "- linux: no pass yet" "$S/text"
+assert_output_grep "a list, and a cloud session without a command: and why" "Local CI: not run in this cloud session, where \`ci.command\` is not set; the remote CI decides" "$S/text"
+text_is() { assert_eq "$1" "0|Local CI of commit \`$SHA\`: $2" "$RC|$(cat "$S/text")"; }
+pr_scenario platform-none; platform_text; text_is "no list, no result" "no result was found"
+echo 3 > "$S/gh/ci-gate-status.rc"; CLAUDE_CODE_REMOTE=true platform_text; text_is "no list, a cloud session without a command" "not run in this cloud session, where \`ci.command\` is not set; the remote CI decides"
+assert_eq "no list: a later rest run does not read the line as left to a person" "" "$(python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import openpr; print(openpr.waits(open(sys.argv[2]).read()))' "$HERE/../../lib" "$S/text")"
+echo 10 > "$S/gh/ci-gate-status.rc"; platform_text; text_is "no list, ci.mode is remote" "not run here, because \`ci.mode\` is \`remote\`; the remote CI decides"
+printf '{"commit": "%s", "platform": "linux", "result": "pass"}' "$SHA" > "$C/.claude/.idd/state/idd-ci-gate-$SHA.json"; platform_text; text_is "no list, the record was not posted" "passed on linux (no record of it on the issue was found)"
+platform_record macos pass; platform_text
+assert_grep "no list, a record: the platform and the record" "Local CI of commit \`$SHA\`: passed on macos ([record](https://example.test/r" "$(cat "$S/text")"
 pr_scenario platform-init; merge_setting "$BOTH"
-assert_grep "init says which platforms a merge waits for" "→ Platforms: a run merges a commit only after it passed on linux and macos" "$(python3 "$CS" init --questions "$QL" --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch idd/7-x --default main --review no --in-chain no --stop none --merged-branch delete --rest-root none --rest-token none)"
+assert_grep "init says which platforms a merge waits for" "→ Platforms: a run merges a commit only after it passed on linux and macos" "$(direct_init PR idd/7-x)"
+refute_grep "init: a pull request can wait for another machine" "cannot finish" "$(python3 "$CS" init --questions "$QL" --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch idd/7-x --default main --review no --in-chain no --stop none --merged-branch delete --rest-root none --rest-token none)"
 pr_scenario setting-init; merge_setting '{"auto_merge": false}'
 python3 "$CS" init --questions "$QL" --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch idd/7-x --default main --review no --in-chain no --stop none --merged-branch delete --rest-root none --rest-token none > "$S/init.out" 2>&1
 assert_exit "init with the setting: the run is recorded" 0 "$?"

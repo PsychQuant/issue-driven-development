@@ -144,6 +144,17 @@ def platform_line(cwd, default):
     return f"→ Platforms: a run merges a commit only after it passed on {' and '.join(name for name, _ in needed)} ({PATH})" if needed else ""
 
 
+def direct_line(cwd, default):
+    """The line for a run on the direct-commit path, before it works: with another platform than this machine's in the list
+    it cannot push, for no other machine sees its commits. "" when it can, or when the file cannot be used."""
+    try:
+        others = [name for name, _ in platforms(cwd, f"{REF}{default}", default) if name != platformname.here()]
+    except Stop:
+        return ""
+    return (f"→ Platforms: this run cannot finish on the direct-commit path: its commits have to pass on {' and '.join(others)} first, "
+            "and no other machine sees them before the push. A pull request is needed: run it with --pr") if others else ""
+
+
 def line(word, why, cwd=None):
     """The one line a run prints about it before it begins. `cwd`: a working tree, in which a file that is not on origin is
     pointed out (the person who wrote it may think that it counts)."""
