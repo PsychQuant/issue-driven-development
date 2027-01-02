@@ -1988,6 +1988,20 @@ The blocks that are put back SHALL be as they were at HEAD, byte for byte, in th
 | the first row, with lines that end in `\r\n` | modifies `Alpha`; no block | the block of `idd-1-x`, once |
 | any row | `archive-settle` a second time | no byte changes, and `trace_written` is empty |
 
+
+<!-- @trace
+source: idd-913-put-back-trace-blocks
+updated: 2027-01-02
+code:
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/references/spec-wrapper.md
+  - plugins/issue-driven-dev/references/working-tree-writers.md
+  - plugins/issue-driven-dev/scripts/spec-change.py
+  - plugins/issue-driven-dev/scripts/tests/spec-change-parity/make-cases.py
+  - plugins/issue-driven-dev/scripts/tests/spec-stage/test.sh
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/ArchiveSettle.swift
+-->
+
 ---
 ### Requirement: Every requirement of a change names the files of its issue
 
