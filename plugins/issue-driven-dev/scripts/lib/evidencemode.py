@@ -210,6 +210,7 @@ def resolve(flag=None, repo=None, number=None, cwd=".", labels=None):
 
 HEADING = "### Unsourced claims"
 HEADER = "| # | Claim | Why no source yet | Status |\n|---|---|---|---|"
+DASHES = re.compile(r"(?=.*-)[ \t>:-]*\|[ \t>|:-]*")   # the line below the header of a table
 SECTION_END = re.compile(r"^ {0,3}#{1,3}(?:[ \t]|$)")
 ANY_HEADING = re.compile(r"^[ \t>]*#{1,6}(?:[ \t]|$)")
 SETTLED = re.compile(r"(sourced|withdrawn) ([0-9]{4}-[0-9]{2}-[0-9]{2})(?:: (.+))?")
@@ -237,18 +238,24 @@ def titled(line):
 def table(plain):
     """The Block from the lines of a body without line ends; None when nothing in the body looks like one. It has one form:
     the heading, blank lines, the two lines of HEADER, and a row with four cells on every line up to the next blank one. A
-    row that stood anywhere else would be read by nobody, so anything that looks like a part of it raises Unreadable. A
-    line in a closed code fence is an example; a fence that is never closed hides nothing."""
+    row that stood anywhere else would be read by nobody, so anything that looks like a part of it raises Unreadable: its
+    header, any row between it and the next heading, and a row with one of the statuses that is in no table at all. A line
+    in a closed code fence is an example; a fence that is never closed hides nothing."""
     rows_py = script("clarity-rows")
     hidden, _ = rows_py.fenced(plain)
     seen = [k for k in range(len(plain)) if k not in hidden]
     barred = [k for k in seen if rows_py.CELL_BAR.search(plain[k])]
-    heads, headers = [k for k in seen if titled(plain[k])], [k for k in barred if "whynosourceyet" in letters(plain[k])]
+    heads, like, top = [k for k in seen if titled(plain[k])], [], 0
+    for n, k in enumerate(barred):
+        top = top if n and barred[n - 1] == k - 1 else k   # the first of the rows that stand together
+        cells, other = rows_py.cells_of(plain[k]), DASHES.fullmatch("".join(plain[top + 1:top + 2]))   # other: they have a header
+        if "whynosourceyet" in letters(plain[k]) or not other and len(cells) > 3 and letters(cells[-1]).startswith(STATUSES):
+            like.append(k)
 
     def refuse(k, why):
         raise Unreadable(f"line {k + 1} of the body: {why}. The table has one form, see {REFERENCE}")
     if not heads:
-        return refuse(headers[0], f"the table has no heading `{HEADING}`") if headers else None
+        return refuse(like[0], f"a part of the table, and no heading `{HEADING}`") if like else None
     head = heads[0]
     if plain[head].rstrip() != HEADING:
         refuse(head, f"the heading is not `{HEADING}`")
@@ -267,8 +274,8 @@ def table(plain):
         end += 1
     close = next((k for k in seen if k >= end and SECTION_END.match(plain[k])), len(plain))
     for k in barred:
-        if k not in range(first, end) and (k in headers or end <= k < close):
-            refuse(k, "this is no row of the table, which ends above it" if k >= end else "the header of the table stands there as well")
+        if k not in range(first, end) and (k in like or end <= k < close):
+            refuse(k, "it looks like a part of the table and stands outside of it")
     return Block(head, first, end, rows)
 
 
@@ -325,7 +332,7 @@ def open_rows(body):
 
 # ---- the pointers
 
-START = re.compile(r"\[\s*(file|command|document|web|said)\s*:", re.I)   # what begins so is meant as one
+START = re.compile(r"\[\s*(file|command|document|web|said)\s*[:：]", re.I)   # what begins so is meant as one
 DAY = r"(?P<day>[0-9]{4}-[0-9]{2}-[0-9]{2})"
 FORMS = {   # closed: the five kinds of the reference, without the bracket and the word in front
     "file": re.compile(r"(?P<path>.*\S)@(?P<commit>[0-9a-f]{7,40}):L(?P<first>[0-9]+)(?:-L?(?P<last>[0-9]+))?"),

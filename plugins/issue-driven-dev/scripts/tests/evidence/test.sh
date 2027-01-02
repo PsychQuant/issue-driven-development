@@ -461,8 +461,11 @@ a second table below a subheading~@T\n\n@H\n| 1 | a | b | withdrawn 2026-11-27 |
 a row with a cell too many~@T\n\n@H\n| 1 | a | b | withdrawn 2026-11-27 | open |
 a row without its first bar~@T\n\n@H\n1 | a | b | open |
 text right below the table~@T\n\n@H\n| 1 | a | b | withdrawn 2026-11-27 |\ntext
+a row below the next heading~@T\n\n@H\n| 1 | a | b | withdrawn 2026-11-27 |\n\n### Next\n\n| 2 | a | b | open |
+a row above the title~@R\n\n@T\n\n@H\n| 1 | a | b | withdrawn 2026-11-27 |
+a row and no table~## Actual\n\n@R
 ROWS
-gate $'## Actual\n\nNo unsourced claims here, and | a bar.\n\n| Claim | Status |\n|---|---|\n| a | open |\n'; assert_eq "h8 a sentence and another table of the body are neither" "0||" "$RC|$OUT|$ERR"
+gate $'## Actual\n\nNo unsourced claims here, and | a bar.\n\n| # | Task | Owner | Status |\n|---|---|---|---|\n| 1 | a | b | open |\n'; assert_eq "h8 a sentence and another table of the body are neither" "0||" "$RC|$OUT|$ERR"
 n=0
 while IFS= read -r status; do n=$((n + 1))
   gate "$(body "| 1 | a | b | $status |")"; assert_eq "h9.$n status '$status': not settled" "1 1" "$RC $(printf '%s\n' "$OUT" | grep -c '^row 1 ')"
@@ -494,6 +497,7 @@ done <<'ROWS'
 [File: a.py@@S:L1]
 [file:a.py@@S:L1]
 [ file: a.py@@S:L1]
+[document：smith2020, p. 3]
 [web:https://example.org/a]
 [command: grep -c "]" x]
 [document: 10.1000/xyz, p. 3, p. 4]

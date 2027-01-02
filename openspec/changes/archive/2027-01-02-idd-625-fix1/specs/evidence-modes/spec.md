@@ -19,7 +19,7 @@
 
 ### Requirement: What was asked for and cannot be read counts as open
 
-In `sourced` nothing SHALL pass without a word because it could not be read. Whatever was asked for and cannot be read SHALL be named, and SHALL count as open: never as `credible`, never as settled, never as a source. This holds for the mode (a flag whose value was lost, a field that is misspelt or stands in a file or a place that does not count), for the table and each of its rows, and for a pointer. Each of them has one written form, and what resembles it without being it SHALL be refused and SHALL NOT be passed over as another text. A pointer in its form whose content is not there SHALL be `broken` for `evidence.py pointers`, whose result the seat of `/idd-verify` gets; the gate looks at the form alone.
+In `sourced` nothing SHALL pass without a word because it could not be read. Whatever was asked for and cannot be read SHALL be named, and SHALL count as open: never as `credible`, never as settled, never as a source. This holds for the mode (a flag whose value was lost, a field that is misspelt or stands in a file or a place that does not count), for the table and each of its rows, and for a pointer. Each of them has one written form, and what resembles it without being it SHALL be refused and SHALL NOT be passed over as another text. A pointer in its form whose content is not there SHALL be `broken` for `evidence.py pointers`, whose result the seat of `/idd-verify` gets; the gate looks at the form alone. Two things are only named, as the first requirement says, and do not count as asked for: another label that begins with `evidence:`, and a main folder that cannot be told.
 
 #### Scenario: What was asked for and cannot be read is said
 
@@ -52,6 +52,7 @@ The issue has no label unless the row says so.
 | two columns `Status`, three columns, a row with a cell too many or without its first bar | stops, and names the line |
 | the heading without a table, or with the table in a code block | stops, and names the line |
 | a blank line inside the table, text right below it, a second table below a subheading | stops, and names the line |
+| a row above the heading, below the next heading, or in a body without the table | stops, and names the line |
 | a sentence that holds the two words, and a table about something else | passes |
 | `sourced` with two pointers, with a word behind the pointer, with a command, or on a day to come | stops, and names the row |
 | `withdrawn` on a day to come, with a word or a pointer behind it, in bold or with a capital | stops, and names the row |
@@ -62,7 +63,7 @@ Adding a claim to a table of another form exits 3 and prints no body. To the hea
 
 | Pointer | Result |
 | --- | --- |
-| its word with a capital, no blank behind the colon, a blank behind the bracket | `broken` |
+| its word with a capital, no blank behind the colon, a full-width colon, a blank behind the bracket | `broken` |
 | a command with a single bracket | `broken`, not cut off at that bracket |
 | a document or a copy whose place is a DOI, also as `doi:…` or an address, or with a second page behind it | `broken` |
 | a copy whose place is the address of the page | `broken` |
@@ -217,7 +218,7 @@ A source SHALL be written behind the statement it supports as one of these five 
 | a web page | `[web: <address>, read <YYYY-MM-DD>, copy: <where the copy is stored>]` |
 | something the user said | `[said: 「<the words>」, <YYYY-MM-DD>]` |
 
-Where a document or a copy is stored SHALL be a path inside the repository or an id in a catalogue. An absolute path, a path that begins with `~`, a variable or a quotation mark, and one that leaves the repository SHALL be refused: it means something on one machine only and shows the name of a folder of its user. So SHALL an address and a place in `.git`. A DOI says which document it is, not where it is stored, and SHALL NOT count as that place, neither of a document nor of a copy. What stands at that path SHALL be a file that git tracks, or one below `.claude/.idd/attachments/issue-<N>/`; only `pointers` asks that. The address of a web page SHALL be one of the public web, as far as its text tells: not one of this machine or a private network. A date SHALL be a day that has come, here or a time zone ahead. Copies of documents and web pages SHALL stay on the machine and SHALL NOT be uploaded, whatever `attachments_mode` says.
+Where a document or a copy is stored SHALL be a path inside the repository or an id in a catalogue. An absolute path, a path that begins with `~`, a variable or a quotation mark, and one that leaves the repository SHALL be refused: it means something on one machine only and shows the name of a folder of its user. So SHALL an address (anything with `://`) and a place in `.git`. A DOI says which document it is, not where it is stored, and SHALL NOT count as that place, neither of a document nor of a copy. What stands at that path SHALL be a file that git tracks, or one below `.claude/.idd/attachments/issue-<N>/`; only `pointers` asks that. The address of a web page SHALL be one of the public web, as far as its text tells: not one of this machine or a private network. A date SHALL be a day that has come, here or a time zone ahead. Copies of documents and web pages SHALL stay on the machine and SHALL NOT be uploaded, whatever `attachments_mode` says.
 
 `evidence.py pointers` SHALL print one line for each pointer outside code blocks: `broken` with the reason, `ok` for a file whose commit, path and lines git has, and `open it` for what only a reader can judge. For a commit that a shallow clone does not hold it SHALL say `open it` and name the commit to fetch. What begins like a pointer, in capitals or with other blanks as well, and has none of the five forms SHALL be `broken`, not left out.
 
@@ -289,7 +290,7 @@ Where a document or a copy is stored SHALL be a path inside the repository or an
 
 In `sourced`, a factual statement without a source SHALL NOT be written as text of the issue or the Diagnosis. It SHALL be a row of the table `### Unsourced claims` in the body of the issue, with the columns `#`, `Claim`, `Why no source yet` and `Status`. The status SHALL be one of three, with nothing else in the cell: `open`; `sourced <YYYY-MM-DD>: <pointer>`, with one pointer; `withdrawn <YYYY-MM-DD>`. A command SHALL NOT settle a row: the table has no room for its output, which goes into a file that the pointer names. A question, a request and a judgement are no factual statements.
 
-The table SHALL have one form: the heading, blank lines, the two lines of the header, and a row with four cells on every line up to the next blank one. A body that holds something like a part of it in another form or a second time SHALL count as one whose table cannot be read, and the line SHALL be named. Like a part of it are: a line with only the words of the heading, and a heading that holds them; a row with the column `Why no source yet`; and a line with a bar between the table and the next heading of its level or above.
+The table SHALL have one form: the heading, blank lines, the two lines of the header, and a row with four cells on every line up to the next blank one. A body that holds something like a part of it in another form or a second time SHALL count as one whose table cannot be read, and the line SHALL be named. Like a part of it are: a line with only the words of the heading, and a heading that holds them; a row with the column `Why no source yet`; a line with a bar between the table and the next heading of its level or above; and, anywhere, a row of four or more cells whose last one begins with one of the three statuses and that has no header of its own.
 
 `evidence.py rows` SHALL add and settle rows on a body given on stdin and SHALL change the table only: every other line stays byte for byte. A new table SHALL stand above the `---` of `## Current Status`, or at the end of a body without that block. A claim that is open in the table already SHALL NOT be added again. When the table cannot be read or its place cannot be told, no body SHALL be printed.
 

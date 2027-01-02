@@ -58,7 +58,7 @@ def report(turn, wrong, text):
 
 
 ROWS = ["| {} | settled | w | withdrawn 2026-11-27 |", "| {} | sure | w | sourced 2026-11-27: `[document: smith, p. 3]` |", "| {} | OPEN | w | open |"]
-NOISE = ["", "", "text", "#### A", "###### B | c", "| a | b |", "|---|---|", "| # | Claim | Why no source yet | Status |", "> quote", "```", "<!-- x -->"]
+NOISE = ["", "", "text", "#### A", "\n### Next", "###### B | c", "| a | b |", "|---|---|", "| # | Claim | Why no source yet | Status |", "> quote", "```", "<!-- x -->"]
 TITLES = ["### Unsourced claims"] * 6 + ["## Unsourced claims", "### **Unsourced claims**", "### 2. Unsourced Claims", "Unsourced claims", "> ### Unsourced claims", "###  unsourced  claims:"]
 for turn in range(1500):
     block = [rng.choice(TITLES), ""] + ev.em.HEADER.split("\n") + [row.format(k) for k, row in enumerate([rng.choice(ROWS) for _ in range(3)] + [ROWS[2]], 1)]
