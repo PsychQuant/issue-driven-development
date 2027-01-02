@@ -1948,6 +1948,18 @@ When the title of an issue has no ASCII letter or digit, the slug of the change 
 | one word of its text and the trace block | `missing` |
 | only a trace block shown inside a code fence | `ok` |
 
+
+<!-- @trace
+source: idd-912-links-ignore-trace
+updated: 2027-01-02
+code:
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/spec-change.py
+  - plugins/issue-driven-dev/scripts/tests/spec-change-parity/make-cases.py
+  - plugins/issue-driven-dev/scripts/tests/spec-stage/test.sh
+  - plugins/issue-driven-dev/swift/Sources/IDDSpecChange/Links.swift
+-->
+
 ---
 ### Requirement: A trace block that the archive took out is put back
 
