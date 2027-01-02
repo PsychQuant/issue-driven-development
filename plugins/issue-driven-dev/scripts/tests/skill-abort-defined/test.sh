@@ -38,14 +38,14 @@ DEF = re.compile(r'^\s*(' + NAME + r')\(\)\s*\{')
 lines = open(path, encoding='utf-8').read().split('\n')
 i = 0
 while i < len(lines):
-    m = re.match(r'^\s*```(\w*)', lines[i])
+    m = re.match(r'^\s*(`{3,})(\w*)', lines[i])
     if not m:
         i += 1
         continue
     j = i + 1
-    while j < len(lines) and not re.match(r'^\s*```', lines[j]):
+    while j < len(lines) and not re.match(r'^\s*' + m.group(1), lines[j]):
         j += 1
-    if m.group(1) == 'bash':
+    if m.group(2) == 'bash':
         calls, defs, k = {}, {}, i + 1
         while k < j:
             s = lines[k].strip()
@@ -88,9 +88,15 @@ true || abort_other "defined under another name"
 ```text
 abort with: a block that is not bash
 ```
+````bash
+true || echo '
+```markdown
+```
+' || abort "in a block with a longer fence, behind a block that it shows"
+````
 MD
 assert_eq "the scanner finds a call in a case label and a name of its own, and wants a definition of that name" \
-  "1:abort:0 7:abort_other:0 10:abort_other:0" \
+  "1:abort:0 7:abort_other:0 10:abort_other:0 17:abort:0" \
   "$(scan "$W/shapes.md" "$W/shapes.defs" | awk -F'\t' '{printf "%s%s:%s:%s", (NR>1?" ":""), $1, $2, $4}')"
 
 require "zsh is installed (the blocks run in the user's shell, usually zsh)" command -v zsh

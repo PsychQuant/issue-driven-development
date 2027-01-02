@@ -22,6 +22,8 @@ allowed-tools:
 
 # /diagnose — 理解問題
 
+> **context 壓縮過之後（#905）**：這份檔案只剩開頭，後面步驟的規則不見了。不要憑摘要的記憶做：做每一步之前，先讀那一節。`python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/skill-section.py" idd-diagnose "Step 5"` 印出 Step 5；不給標題時印目錄。
+
 > **Cloud session（#416）**：在 Claude Code 雲端 session（`CLAUDE_CODE_REMOTE=true`）裡，GitHub GraphQL 被封鎖：本 skill 的 `gh issue|pr|label|repo` porcelain 與 `gh auth status` 依 [`references/claude-code-remote-tools.md`](../../references/claude-code-remote-tools.md) 改走 REST（讀取用 `scripts/lib/gh-rest.sh`，issue 寫入仍經 `scripts/gh-egress.sh`）。
 
 在寫任何一行 code 之前，先確認你真的理解問題。
