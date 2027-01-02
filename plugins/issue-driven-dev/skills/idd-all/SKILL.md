@@ -38,7 +38,7 @@ allowed-tools:
 >   - `(direct-commit, attended)`: 留在當前 branch、不開 PR(verify 乾淨且在預設 branch 上時,Phase 5c push 並 close,#392);sub-skill 不收 unattended hint,native attended 行為(`AskUserQuestion`、`EnterPlanMode`、`Park/Apply` prompt)自然 fire。HITL 場景。
 > - **Attended assumes user in session**: attended interaction 模式下,idd-all **不**對 sub-skill `AskUserQuestion` / `EnterPlanMode` prompt 設任何 silent timeout。user 沒回應就一直等。Attended mode = user 在 keyboard 是契約前提;若 user 預期不在,該選 unattended。
 > - **Branch behavior follows path**: PR mode 從 default branch 開 `idd/<N>-<slug>` feature branch;direct-commit mode 留在 user 當前 checkout 的 branch(可能是 main、可能是 feature branch、可能是 wip/foo)。
-> - **Clean verify ends in merge and close**（#392）: verify gate（`scripts/verify-gate.py`，報告須寫出它審查的 commit）判定乾淨、而且 merge guardrail 全過時（全部在 `scripts/close-stage.py` 的同一個 process 裡檢查），PR mode squash-merge PR、direct-commit mode 在預設 branch 上 push，接著以 `ORCHESTRATED BY /idd-all` 指示呼叫 `/idd-close`，不先問人。merge 可 revert、close 可 reopen，依 Foresay 屬於 traceable：做完必須回報（`Done:`／`Undo:`）。gate 判定不乾淨或讀不出來、任一 guardrail 不過、意圖沒有確認過、run 開始後有別人插手、帶 `--review`、在 `--in-chain` 裡、或在 Claude Code 雲端 session 裡（#416）時，停在 verified 並回報 `Stopped:`（Phase 5c 的兩張表）。meeting issue 不跑 verify，停在 planning 或 diagnosed（見 Phase 6 meeting report）。
+> - **Clean verify ends in merge and close**（#392）: verify gate（`scripts/verify-gate.py`，報告須寫出它審查的 commit）判定乾淨、而且 merge guardrail 全過時（全部在 `scripts/close-stage.py` 的同一個 process 裡檢查），PR mode squash-merge PR、direct-commit mode 在預設 branch 上 push，接著以 `ORCHESTRATED BY /idd-all` 指示呼叫 `/idd-close`，不先問人。merge 可 revert、close 可 reopen，依 Foresay 屬於 traceable：做完必須回報（`Done:`／`Undo:`）。gate 判定不乾淨或讀不出來、任一 guardrail 不過、意圖沒有確認過、run 開始後有別人插手、帶 `--review`、repo 的設定把合併留給人（#460）、在 `--in-chain` 裡、或在 Claude Code 雲端 session 裡（#416）時，停在 verified 並回報 `Stopped:`（Phase 5c 的兩張表）。meeting issue 不跑 verify，停在 planning 或 diagnosed（見 Phase 6 meeting report）。
 > - **Fail-safe escalation**: 遇到 ambiguity 寧可 abort,絕不亂猜 — 但 SDD path 預設是「文件化 assumption 後繼續」(見 Phase 3b),不是 abort。Abort 是最後手段。
 
 ## 權限：這個 skill 自己做的事，與先問人的事（#392）
@@ -66,6 +66,7 @@ allowed-tools:
 | 刪除其他的 branch（PR 還開著或沒合併就關掉、tip 不等於 PR 的 head、還有別的 open PR 用到它、不是這次 run 的 branch），或任何 `--force`。唯一的例外是上表刪除已合併 branch 時的 `--force-with-lease=<branch>:<驗證過的 PR head>`：它只在 tip 還是那個 commit 時才刪，比不帶更保守（#650） | 上面的 commit 可能別處都沒有；被 GitHub 關掉或改了 base 的 PR，把 branch 還原也復原不了 |
 | 發布：`gh release`、marketplace 同步、baseline 以外的 tag | 已經到使用者手上 |
 | 帶 `--review` 的 run 的合併與結案 | 由人做：這個旗標的意思就是人要先看 |
+| repo 的設定（`.claude/.idd/repo.json` 的 `auto_merge`）是 `false` 或讀不出來時的合併、推送預設 branch 與結案（#460） | 維護者說了這個 repo 的合併收不回，例如合併就是發佈 |
 
 還沒回答的釐清問題不是操作，是意圖確認：由人回答，run 停在那裡（Phase 5c 的意圖那一列）。
 
@@ -187,6 +188,7 @@ if [ "$(gh api "repos/$GITHUB_REPO" --jq .permissions.push 2>/dev/null)" = true 
 
 能不能接手由 `rest-queue.py` 判斷，不由模型判斷。全部成立才接手，封閉列舉，不得依性質相似類推：
 
+- repo 的設定沒有把合併留給人（`.claude/.idd/repo.json`，#460）：`auto_merge` 是 `false` 或讀不出來時，一個都不接手，否則每次都白跑一輪 verify。
 - run 走 PR path；PR 的 branch 在這個 repo（不是 fork），要合併進預設 branch，也沒有別的 open PR 疊在它的 branch 上。
 - 不是 draft，是執行的這個帳號開的。別的帳號開的由人處理，有寫入權也一樣：close stage 本來就不合併別人開的 PR，這裡不放寬。
 - 沒有請任何人或 team review，沒有 assign 給別人，也沒有任何 label（不論誰加的）。
@@ -237,7 +239,7 @@ if [ "$(gh api "repos/$GITHUB_REPO" --jq .permissions.push 2>/dev/null)" = true 
 
    它印出這個 run 的 token（`token: ` 那一行），只印這一次：把值寫進 `rest_run` 的 task 描述（例如 `token=<值>`），之後每個指令前設 `TOKEN=<值>`。context 壓縮之後要靠 task 描述，shell 變數留不住。它把 path、`--review`、它向 GitHub 讀到的預設 branch、`$REST_ROOT` 的 `origin` URL 與 token 的 digest 存進 run 的狀態（token 本身不存）。之後每一張都從這個 URL clone：run 開始之後才改 `$REST_ROOT` 的 `origin`，不影響這個 run。
 
-   24 小時內有還沒結束的 run 時，`start` 以 4 結束、什麼都不改：那個 run 可能還有另一個 session 在跑。把它印的那一行告訴使用者，這一次的呼叫就此結束。只有使用者在這次對話裡說要接手那個 run，才用同樣的旗標加 `--take-over` 再跑一次 `start`（程式分不出另一個 session 還在不在跑，所以這不由模型自己判斷）：它接續那個 run（旗標相同），試過的 issue 不會再跑，並印出新的 token，舊的作廢，原本拿著舊 token 的 session 下一個指令就以 4 結束。接續時 `--review` 只能加上、不能拿掉（先前的 run 帶了、這次沒帶，照樣每一張停在 verified；它會印一行說明），要拿掉就讓那個 run 以報告結束。它不看 `$REST_ROOT` 的工作樹在哪個 branch、有沒有改動。git 還不會忽略 `.claude/worktrees/` 時，它把規則加進本機的 `.git/info/exclude`。以 3 結束時照下面「整個 run 停下」的第一列處理：path 是降級來的、或與接手的 run 不同、`--cwd` 不是 repo 的頂層、頂層的路徑有印不出原樣的字元、git 不會忽略 `.claude/.idd/state/`（上面那一行加不進去，例如 `info/exclude` 是 symbolic link；它會說明要在哪裡加）、執行的帳號沒有這個 repo 的寫入權、清單讀不到、環境裡設了指向 repo 位置的 git 變數或 `GIT_CONFIG`（見「這一節不做的事」）、`$REST_ROOT` 的 `origin`（fetch 或 push URL）不是 `$GITHUB_REPO`、`IDD_STOP_LOG` 指到這個工作樹裡，本機 CI 閘門沒有設定或不能用（#856；它印出怎麼設定。attended 時照 Step 0.65 問指令，寫進 `$REST_ROOT` 再 `start`），或它的輸出寫不出去（這時 run 的狀態照舊，先前的 token 仍然有效）。清單把本機已經有 `idd/N` branch、或先前的 run 留下資料夾的 candidate 另列一行：它們輪到時會被記為 existing work，不會跑。清單也寫出 open PR 哪些會先接手（輪到時還會再查一次）、哪些留給人與原因（#940）。
+   24 小時內有還沒結束的 run 時，`start` 以 4 結束、什麼都不改：那個 run 可能還有另一個 session 在跑。把它印的那一行告訴使用者，這一次的呼叫就此結束。只有使用者在這次對話裡說要接手那個 run，才用同樣的旗標加 `--take-over` 再跑一次 `start`（程式分不出另一個 session 還在不在跑，所以這不由模型自己判斷）：它接續那個 run（旗標相同），試過的 issue 不會再跑，並印出新的 token，舊的作廢，原本拿著舊 token 的 session 下一個指令就以 4 結束。接續時 `--review` 只能加上、不能拿掉（先前的 run 帶了、這次沒帶，照樣每一張停在 verified；它會印一行說明），要拿掉就讓那個 run 以報告結束。它不看 `$REST_ROOT` 的工作樹在哪個 branch、有沒有改動。git 還不會忽略 `.claude/worktrees/` 時，它把規則加進本機的 `.git/info/exclude`。以 3 結束時照下面「整個 run 停下」的第一列處理：path 是降級來的、或與接手的 run 不同、`--cwd` 不是 repo 的頂層、頂層的路徑有印不出原樣的字元、git 不會忽略 `.claude/.idd/state/`（上面那一行加不進去，例如 `info/exclude` 是 symbolic link；它會說明要在哪裡加）、執行的帳號沒有這個 repo 的寫入權、清單讀不到、環境裡設了指向 repo 位置的 git 變數或 `GIT_CONFIG`（見「這一節不做的事」）、`$REST_ROOT` 的 `origin`（fetch 或 push URL）不是 `$GITHUB_REPO`、`IDD_STOP_LOG` 指到這個工作樹裡，本機 CI 閘門沒有設定或不能用（#856；它印出怎麼設定。attended 時照 Step 0.65 問指令，寫進 `$REST_ROOT` 再 `start`），或它的輸出寫不出去（這時 run 的狀態照舊，先前的 token 仍然有效）。清單把本機已經有 `idd/N` branch、或先前的 run 留下資料夾的 candidate 另列一行：它們輪到時會被記為 existing work，不會跑。清單也寫出 open PR 哪些會先接手（輪到時還會再查一次）、哪些留給人與原因（#940）。`→ Repository setting:` 那一行是 repo 自己對合併的設定（#460）：它把合併留給人時，每一張都停在 verified，下一張照跑。
 
 3. 取下一張：
 
@@ -1250,6 +1252,8 @@ fi
        python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" reset --cwd "$CWD" --issue "$N" ${REST_TOKEN_ARG[@]+"${REST_TOKEN_ARG[@]}"}; [ $? != 4 ] || { echo "Step 0.7: reset exited 4 — this directory belongs to a rest run that has not ended: end this invocation (no record, no stop, no report)"; exit 4; }   # a failed init leaves no run state
        [ ! -e "$CWD/.claude/.idd/state/idd-all-run-$N.json" ] || { echo "Stopped: Step 0.7: the record of an earlier run of #$N is still at $CWD and could not be removed: this run does not go on with its flags"; exit 3; }; }
 ```
+
+`init` 最後印出的 `→ Repository setting:` 那一行原樣給使用者看（#460）：它說 `origin` 的預設 branch 上，這個 repo 有沒有把合併留給人（`.claude/.idd/repo.json`，見 [`config-protocol.md`](../../references/config-protocol.md)）。把合併留給人、或設定讀不出來，都不擋工作：run 照常做到 verified，能不能合併由 close stage 自己再讀。
 
 `init` 印出的 `run_id:` 那一行記下來：Phase 4 的每一次 gate 與 `next` 都要帶它（#618），另一個 `/idd-all` 中途換掉這張 issue 的紀錄時才認得出來。
 
@@ -2371,6 +2375,17 @@ elif [ "$PATH_AXIS" = "PR" ]; then
   fi
   # A report that no longer reads (edited or hidden after Phase 4) is not merged, stop mode or not (verify r5 #5)
   case "$VERIFY_STATE" in unparseable*) STOP_MERGE=no ;; esac
+  # >>> repo-setting
+  # #460: the repository can leave every merge to a person; the gate above is asked as for any run that can merge
+  if [ "$RUN_REVIEW" = no ]; then
+    python3 "${CLAUDE_PLUGIN_ROOT}/scripts/repo-settings.py" show --cwd "$CWD" --default "$DEFAULT_BRANCH"
+    case "$?" in
+      0) ;;
+      3) RUN_REVIEW=yes; REVIEW_WHY="a setting of this repository leaves every merge to a person" ;;
+      *) RUN_REVIEW=yes; REVIEW_WHY="the setting of this repository for merges cannot be read" ;;
+    esac
+  fi
+  # <<< repo-setting
   # >>> verify-line
   if [ "$STOP_MODE_RUN" != none ] && [ "$STOP_MERGE" = yes ] && [ "$VERIFY_STATE" != clean ] && [ "$RUN_REVIEW" = no ]; then
     VERIFY_BOX="[x]"; VERIFY_LINE="Verify gate: ${VERIFY_STATE}, and stop mode ${STOP_MODE_RUN} stops here with a merge (see the latest verify report on issue #${N}). /idd-all merges this PR next if CI and the close-stage guardrails pass; the findings left are listed in a follow-up issue."
@@ -2387,7 +2402,7 @@ elif [ "$PATH_AXIS" = "PR" ]; then
   elif idd_is_cloud_session; then   # #416: a person merges, and only Claude verified
     VERIFY_BOX="[x]"; VERIFY_LINE="Verify gate clean — ready to merge → after merge, run /idd-close to finalize this issue. This run was made in a Claude Code cloud session: it never merges or closes, and its verify is Claude-only (the Codex leg did not run)."
   elif [ "$RUN_REVIEW" != no ]; then   # --review, or the run state cannot be read: a person merges
-    VERIFY_BOX="[x]"; VERIFY_LINE="Verify gate clean — ready to merge → after merge, run /idd-close to finalize this issue (this run carries --review: no automatic merge)."
+    VERIFY_BOX="[x]"; VERIFY_LINE="Verify gate clean — ready to merge → after merge, run /idd-close to finalize this issue (${REVIEW_WHY:-this run carries --review}: no automatic merge)."
   else
     VERIFY_BOX="[x]"; VERIFY_LINE="Verify gate clean — see the verify report on issue #${N}. /idd-all merges this PR next if CI and the close-stage guardrails pass."
   fi
@@ -2396,8 +2411,8 @@ elif [ "$PATH_AXIS" = "PR" ]; then
   # #940: a later rest run takes over the open PRs of this account, and tells one that waits for a person by these words
   # and those of the texts above that leave it to one (scripts/lib/openpr.py): in the text whatever the gate said
   if idd_is_cloud_session; then WAITS=" This run was made in a Claude Code cloud session: it never merges or closes."
-  elif [ "$RUN_REVIEW" != no ]; then WAITS=" A person looks first: this run carries --review."; else WAITS=""; fi
-  case "$VERIFY_LINE" in *"it never merges or closes"*|*"this run carries --review"*) ;; *) VERIFY_LINE="${VERIFY_LINE}${WAITS}" ;; esac
+  elif [ "$RUN_REVIEW" != no ]; then WAITS=" A person looks first: ${REVIEW_WHY:-this run carries --review}."; else WAITS=""; fi
+  case "$VERIFY_LINE" in *"it never merges or closes"*|*"${REVIEW_WHY:-this run carries --review}"*) ;; *) VERIFY_LINE="${VERIFY_LINE}${WAITS}" ;; esac
   # <<< waits-mark
 
   # #892: 三個 {...} 由模型填。heredoc 的結尾字加了引號，shell 不展開內容：反引號、$ 與引號照原樣寫，不跳脫。
@@ -2551,11 +2566,12 @@ verify 乾淨（有停止模式時：`next` 對最後一輪回 stop 並 merge，
 
 **所有檢查與 merge／push 都在 `scripts/close-stage.py run` 這一個 process 裡**。檢查不能放在 skill 的 bash 區塊：每個區塊是一次獨立的 tool call，一個區塊判了 `Stopped` 再 `exit 0`，擋不住下一個區塊的 `gh pr merge`（#383 r2 #12，#392 verify r1 #9）；shell 變數也不跨呼叫存活。helper 需要的值從 Step 0.7 寫下的 run-state 檔與 GitHub 讀，不從模型的記憶讀。
 
-**不 merge、不 close 的情況**——封閉列舉，只有這九種，不得依性質相似類推：
+**不 merge、不 close 的情況**——封閉列舉，只有這十種，不得依性質相似類推：
 
 | 情況 | 誰擋 | 結果 |
 |---|---|---|
 | 帶 `--review`，或在 Claude Code 雲端 session 裡（#416：`init` 一律記成帶 `--review`，`run`、`confirm-close`、`delete-branch` 在雲端也各自拒絕） | helper（讀 run-state） | `Stopped: --review …`；Phase 6 用「awaiting human acceptance」措辭 |
+| repo 的設定把合併留給人，或讀不出來（`origin` 的預設 branch 上的 `.claude/.idd/repo.json`，`auto_merge` 是 `false`；#460） | helper（開始時與 merge 或 push 之前各讀一次） | `Stopped: repository setting — …`；PR 照開，不是 draft，direct-commit 的 commit 留在本機。由人合併或推送，再 `/idd-close`。沒有強制合併的旗標，`--accept-report` 也不能越過它 |
 | `--in-chain` | helper（讀 run-state） | cluster PR 由 `/idd-all-chain` 處理 |
 | Step 0.6 把 PR mode 降成 direct-commit（沒裝 ralph-loop） | helper（run-state 的 requested path 與 path 不同） | 停在 verified：使用者要的是 PR review，不是直接推上預設 branch |
 | `type=meeting` | helper（重讀最新受信任 Diagnosis） | meeting 不 merge、不 push；正常不會到這裡（Phase 2 直接到 Phase 6） |
@@ -2565,7 +2581,7 @@ verify 乾淨（有停止模式時：`next` 對最後一輪回 stop 並 merge，
 | Phase 4 留下 `STOP_REASON` | helper 的 guardrail 1 再判一次 gate（有停止模式時再問一次判定表） | `Stopped: guardrail 1 (verify gate) …` 或 `Stopped: guardrail 1 (stop mode <mode>) …` |
 | Phase 4 或 Phase 5 已 abort | — | 照 abort 職責處理（見 Failure Modes） |
 
-即使模型漏看上表直接呼叫 helper，前八種也會被 helper 自己擋下。
+即使模型漏看上表直接呼叫 helper，前九種也會被 helper 自己擋下。
 
 #### 5c.1 跑 helper
 
@@ -2695,8 +2711,8 @@ esac
 > - **本機 CI 對同一個 commit 只跑一次（#659）**：Phase 4.5 跑一次（擋 push 與開 PR），close stage 沿用閘門替同一個 commit、同一個指令留下的 pass。沿用不了時（Phase 4.5 之後多了 commit、`ci.command` 改過、Phase 4.5 是上一次 run 跑的、run-state 的資料夾當時不在或沒有被 git 忽略，或結果檔讀不到），close stage 照舊自己再跑一次。
 > - **run-state 有期限，過了就要重新 verify，HEAD 與 merge base 沒變也一樣（#588、#576）**：從最後一輪 verify 算起 24 小時；沒有停止模式的 run 另外不超過建立後 7 天。期限內再跑一次 close stage 不必重新 verify，做法與理由見 [`references/close-stage-rerun.md`](../../references/close-stage-rerun.md)。
 > - **verify 報告格式走樣就停**：gate 只認 `idd-verify` 樣板的寫法（恰好一行判定、Findings 表、覆蓋率行、reviewers 行）。2026-11-10 拿本 repo 80 份既有的 verify 報告（都早於這份樣板）給 gate 讀，76 份是 `unparseable`。照樣板寫的報告才會自動 merge，其他一律停在 verified 由人處理。
-> - **發佈偵測是清單（維護者接受的限制，#392 第 7 輪後）**：清單外的發佈指令（`make ship`、`rsync`、遠端 action、repo 根目錄的 script）偵測不到，merge 就會發佈。會這樣發佈的 repo 帶 `--review`，repo 層級的設定在 #460。
-> - **workflow 以外的發佈管道不偵測**：預設 branch 由 plugin marketplace 直接服務（例如本 repo 的 `.claude-plugin/marketplace.json`）、GitHub Pages 從 branch 部署、Vercel／Netlify 的 Git 整合，merge 就是把改動交給下一個安裝或部署的人。這類 repo 要帶 `--review`，或等 #460 決定怎麼偵測。push 時跑的 workflow 呼叫的 script，只看 `scripts/`、`bin/`、`tools/`、`.github/` 底下的（改動前後兩份都看），放在別處的不偵測。
+> - **發佈偵測是清單（維護者接受的限制，#392 第 7 輪後）**：清單外的發佈指令（`make ship`、`rsync`、遠端 action、repo 根目錄的 script）偵測不到，merge 就會發佈。會這樣發佈的 repo 用 `/idd-config repo` 把合併留給人（#460），或每次帶 `--review`。
+> - **workflow 以外的發佈管道不偵測**：預設 branch 由 plugin marketplace 直接服務（例如本 repo 的 `.claude-plugin/marketplace.json`）、GitHub Pages 從 branch 部署、Vercel／Netlify 的 Git 整合，merge 就是把改動交給下一個安裝或部署的人。這類 repo 要由維護者用 `/idd-config repo` 設定（#460，程式不猜），或每次帶 `--review`。push 時跑的 workflow 呼叫的 script，只看 `scripts/`、`bin/`、`tools/`、`.github/` 底下的（改動前後兩份都看），放在別處的不偵測。
 > - **`/idd-all` 仍可被模型自己呼叫**：「`/idd-all #N` 本身就是確認」的前提是人下了這個指令；把 idd-all 限定為只由人呼叫的工作在 #457。模型不帶 issue 呼叫時，開始的是逐張跑每一張可以跑的 open issue 的 rest run（#478）。
 > - **attended 是依 path 推出來的**：`--no-pr`、`pr_policy: never` 的 run 標為 attended。以 `claude -p` 或排程無人值守地跑 attended 模式，就沒有人回答 Plan 核准與 sub-skill 的問題；無人值守時用 PR mode。
 > - **unattended 的 Plan tier 沒有人核准計畫**（2026-11-10 的決定接受的代價）：unattended run 遇到 Plan tier 是跳過 `/idd-plan` 直接實作的，close stage 不再因此停下，實作出來的東西只有 verify 把關。

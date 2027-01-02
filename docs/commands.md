@@ -10,7 +10,7 @@
 
 | Command | One-liner | Args / flags |
 |---------|-----------|-------------|
-| [`/idd-config`](#idd-config) | Inspect / init / validate `.claude/issue-driven-dev.local.json` | `[show \| init \| validate \| which]` |
+| [`/idd-config`](#idd-config) | Inspect / init / validate `.claude/issue-driven-dev.local.json` | `[show \| init \| validate \| which \| repo]` |
 | [`/idd-list`](#idd-list) | List issues + IDD phase + suggested next action | `[--state ...] [--label ...] [--limit N] [--target ...]` |
 | [`/idd-issue`](#idd-issue) | Create a well-documented GitHub issue | `[description \| path/to/.docx] [--target ...] [--parent N] [--blocked-by M,...] [--bundle-mode ordered\|unordered] [--mention login]` |
 | [`/idd-comment`](#idd-comment) | Add template-guided comment (decision / note / question / correction / link / errata / reply) | `#N [#N ...] --type=<type> [options]` |
@@ -99,7 +99,7 @@
 
 **Goal**: Manage IDD's target-repo config (`.claude/issue-driven-dev.local.json`). No issues touched; no state mutated outside the config file.
 
-**Syntax**: `/idd-config [show | init | validate | which]`
+**Syntax**: `/idd-config [show | init | validate | which | repo [auto_merge true|false]]`
 
 **Options**:
 
@@ -109,6 +109,7 @@
 | `init` | Interactive: pick `github_repo`, fork-aware menu (Upstream / Own fork / Both) when origin is a fork, write the file |
 | `validate` | Schema-check current config (predicates well-formed, candidates resolvable) |
 | `which` | Walk up from `$PWD` and print the first `.claude/issue-driven-dev.local.json` found, plus whether predicates would re-route the resolution |
+| `repo` | Print whether this repository leaves every merge to a person (`.claude/.idd/repo.json` on the default branch of `origin`), or write that field; it counts once the file is on that branch |
 
 **When**: first-run setup; debugging monorepo predicate routing; verifying schema before relying on it.
 

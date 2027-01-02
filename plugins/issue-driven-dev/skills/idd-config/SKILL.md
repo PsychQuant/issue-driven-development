@@ -3,11 +3,11 @@ name: idd-config
 user-invocable: false
 description: |
   管理 IDD 的 target-repo config（`.claude/issue-driven-dev.local.json`）。
-  四個 subcommand：show（預設）/ init / validate / which。
+  五個 subcommand：show（預設）/ init / validate / which / repo（這個 repo 要不要由人合併，#460）。
   按 [config-protocol](../../references/config-protocol.md) 操作；不開 issue、不改其他狀態。
   Use when: 第一次 setup、看當前 target、debug monorepo predicate routing、驗證 schema 合法。
   防止的失敗：跑 idd-issue 才發現 config 缺、predicate 寫錯只在實際 issue 創建時才報、不知 cwd 落在哪個 candidate / group。
-argument-hint: "[show | init | validate | which]"
+argument-hint: "[show | init | validate | which | repo [auto_merge true|false]]"
 allowed-tools:
   - Bash(gh:*)
   - Bash(git:*)
@@ -15,6 +15,7 @@ allowed-tools:
   - Bash(cat:*)
   - Bash(test:*)
   - Bash(find:*)
+  - Bash(python3:*)
   - Read
   - Write
   - AskUserQuestion
@@ -43,6 +44,7 @@ allowed-tools:
 - `init`
 - `validate`
 - `which`
+- `repo`（#460）
 
 > **Submodule boundary (#162)**：`which` 執行時同時跑 `scripts/lib/resolve-submodule-route.sh`（source 後呼叫 `resolve_submodule_route <submodules值>`）並顯示偵測結果 — cwd 在 submodule 內時，顯示將路由到 submodule origin 還是 parent config（依 `submodules` key，預設 `auto`）。
 
@@ -330,6 +332,33 @@ Final (assuming user picks default): kiki830621/collaboration_guo_analysis
 Final (if user accepts switch): PsychQuant/psychquant-claude-plugins
 ```
 
+### `repo`
+
+顯示或寫入 repo 自己的設定 `.claude/.idd/repo.json`（#460）。它和上面的 config 是兩個檔：這一份進 git，每個 run 都照它，不論在哪台機器、由誰開始。現在只有一個欄位 `auto_merge`：`false` 表示合併與推送預設 branch 都由人做。完整說明見 [config-protocol](../../references/config-protocol.md) 的〈`.claude/.idd/repo.json`〉。
+
+```bash
+/idd-config repo                     # origin 的預設 branch 現在怎麼說
+/idd-config repo auto_merge false    # 寫進工作樹
+```
+
+顯示：
+
+```bash
+CWD='<DIR>'
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" dir="$CWD" || exit 1
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/repo-settings.py" show --cwd "$CWD"
+```
+
+寫入（只在使用者要求時；`VALUE` 是 `true` 或 `false`）：
+
+```bash
+CWD='<DIR>'; VALUE='<true|false>'
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" dir="$CWD" || exit 1
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/repo-settings.py" set auto_merge "$VALUE" --cwd "$CWD"
+```
+
+把它印的每一行轉給使用者。**寫好不等於生效**：要 commit 並進到 `origin` 的預設 branch 才算數；git 忽略這個路徑時（很多 repo 忽略 `.claude/`），第一次 `git add` 要加 `-f`，`git status` 不會提醒。commit 與 push 由使用者決定，這裡不替他做。
+
 ## Cross-skill 影響（informational, this skill 不動）
 
 `idd-issue` Step 0.5.E 邏輯仍保留以維持 backward compat，但 SKILL.md 應加一句「也可預先用 `/idd-config init` 建好」。等所有 idd-* skills 都引用統一 helper 後，可在 v3.0 把 fork-detection 從 idd-issue 抽掉。
@@ -339,7 +368,7 @@ Final (if user accepts switch): PsychQuant/psychquant-claude-plugins
 - **不開 issue**：不論 subcommand 都不呼叫 `gh issue create`
 - **不改 GitHub state**：純 local config 操作（`gh repo view` 只是 read 驗證）
 - **不寫 `~/.claude/`**：global config 在 config-protocol 還沒設計好，先不做
-- **不替你 commit `.claude/issue-driven-dev.local.json`**：那是 user 的 local 決定，且該檔通常 gitignored
+- **不替你 commit `.claude/issue-driven-dev.local.json`**：那是 user 的 local 決定，且該檔通常 gitignored。`repo` 寫的 `.claude/.idd/repo.json` 也不替你 commit，但它要 commit 才有用
 
 ## 與其他 IDD skills 的關係
 

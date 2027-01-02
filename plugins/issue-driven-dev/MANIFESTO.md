@@ -162,6 +162,8 @@ Normative spec：capability `choice-first-decision-rendering`（見 `openspec/ch
 
 `--review` **不是 quality gate** —— 它是 **orchestrator-scope** opt-in 重開 confirmation loop (per #108 DA3)。Verify 的 falsifiability 不受影響；改變的只是「user 還想自己再過一次」的 explicit 表態。`--review` 是 per-invocation flag，**不是** standing config field —— 一個 exception 不該升格成 standing policy。
 
+repo 的設定 `.claude/.idd/repo.json`（`{"auto_merge": false}`，#460）說的是另一件事，與上一句不衝突。`--review` 是「這一次我想再看」；這個設定是「**這個 repo 的合併收不回**」，例如合併到預設 branch 就是發佈。下一節說 auto-merge 合法是因為可以復原，已經送出去的版本不行，所以這種 repo 每一次都由人合併。它由維護者 commit 在 repo 裡，不是某個人的偏好。
+
 ### auto-merge 的合法性與限制
 
 clean verify 之上 auto-merge **是合法的**，理由有兩個，並列（#392）：

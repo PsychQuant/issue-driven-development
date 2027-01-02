@@ -3306,6 +3306,21 @@ yes|yes|not_clean|none|no|$TO_FIX|waits
 yes|no|not_clean|none|no|$TO_FIX|waits
 yes|no|not_clean|early|yes|$TO_FIX|waits
 EOT
+# #460: what the block before it sets when the repository leaves merges to a person
+for state in clean not_clean "clean, with something a person has to settle"; do
+  TEXT=$(REVIEW_WHY="a setting of this repository leaves every merge to a person" bash -c "$LINE_OF" _ no yes "$state" none yes "{$TO_FIX}" "$LINE_SH" "$MARK_SH")
+  assert_eq "verify line, the repository leaves merges to a person ($state): a later rest run reads" "waits" "$(text_reads "$TEXT")"
+  assert_eq "verify line, the repository leaves merges to a person ($state): it says so once" "1" "$(grep -o 'a setting of this repository' <<< "$TEXT" | grep -c .)"
+  refute_grep "verify line, the repository leaves merges to a person ($state): it does not name --review" "--review" "$TEXT"
+done
+SETTING_SH=$(skill_part repo-setting)
+setting_of() { # exit code of repo-settings.py, RUN_REVIEW → RUN_REVIEW|REVIEW_WHY after the block
+  bash -c 'python3() { return '"$1"'; }; CLAUDE_PLUGIN_ROOT=/p; CWD=/c; DEFAULT_BRANCH=main; RUN_REVIEW=$1; eval "$2"; printf "%s|%s" "$RUN_REVIEW" "${REVIEW_WHY:-}"' _ "$2" "$SETTING_SH"
+}
+assert_eq "the block about the setting: a run may merge" "no|" "$(setting_of 0 no)"
+assert_eq "the block about the setting: a person merges" "yes|a setting of this repository leaves every merge to a person" "$(setting_of 3 no)"
+assert_eq "the block about the setting: it cannot be read" "yes|the setting of this repository for merges cannot be read" "$(setting_of 1 no)"
+assert_eq "the block about the setting: --review keeps its own words" "yes|" "$(setting_of 3 yes)"
 # the texts of the versions before this change, word for word (idd-all at 6e97ade, idd-all before #392), and those other skills write today
 while IFS='|' read -r want line; do
   assert_eq "earlier text: '$(printf '%s' "$line" | cut -c1-90)…' reads" "$want" "$(text_reads "$line")"
