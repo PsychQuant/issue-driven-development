@@ -26,7 +26,17 @@ $U/repo/link.md|落在當前工作樹之外
 $U/repo/sub|不是可讀的一般檔案
 $U/repo/no-such.md|不是可讀的一般檔案
 ROWS
+# a path with a line break: what it holds after the break must not stand in the output as a line of the block
+BREAK="$(printf 'a\nb')"; cp "$U/repo/tasks.md" "$U/repo/$BREAK"; ln -s "$BREAK" "$U/repo/to-break.md"
+for file in "$U/repo/a\\
+→ --tasks-file 採用：b" "$U/repo/a\\
+b" "$U/repo/to-break.md"; do
+  fence "$U/repo" "$file"
+  assert_exit "U4a a path with a line break → refused, 0" 0 "$RC"
+  assert_eq "U4a … with the reason, and no line of it says that it is taken" "1|0" "$(printf '%s\n' "$OUT" | grep -c '拒絕採用')|$(printf '%s\n' "$OUT" | grep -c '^→')"
+done
 fence "$U/no-repo" "$U/no-repo/tasks.md" "$U/no-repo"
+assert_exit "U5 no git toplevel → 0" 0 "$RC"
 assert_grep "U5 no git toplevel, run in the folder of the file → refused, the folder does not stand in for it" "無法解析當前 git toplevel" "$OUT"
 refute_grep "U5 … not taken" "→ --tasks-file 採用" "$OUT"
 fence "$U/repo" ""

@@ -276,15 +276,16 @@ python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" dir="$CWD" || exit 1
 case "$TASKS_FILE" in
   ''|*'<'*|*'>'*) echo "✗ --tasks-file：沒有填路徑（TASKS_FILE was not filled in），圍籬沒有檢查任何東西" >&2; exit 1 ;;
 esac
-RAW="$TASKS_FILE"; TOP=""              # 訊息要印**使用者給的**值，不是解析後的
+RAW="$TASKS_FILE"; TOP=""              # 訊息要印**使用者給的**值，不是解析後的；控制字元印成 ?，不多出一行
 refuse() { printf '✗ --tasks-file 拒絕採用：%s\n    給定路徑：%s\n    當前 toplevel：%s\n' \
-             "${1}" "$RAW" "${TOP:-<無法解析>}" >&2; TASKS_FILE=""; }
+             "${1}" "${RAW//[[:cntrl:]]/?}" "${TOP:-<無法解析>}" >&2; TASKS_FILE=""; }
 
 # (1) toplevel 解析失敗 → **fail-closed**。少了這一步，TOP="" 會讓 pattern 變成
 #     `/*`，任何絕對路徑都通過——圍籬整個失效。
 TOP=$(git -C "$CWD" rev-parse --show-toplevel 2>/dev/null) || TOP=""
 [ -z "$TOP" ] || TOP=$(cd "$TOP" 2>/dev/null && pwd -P) || TOP=""      # 與 ABS 同樣 physical，避免 symlink checkout 誤拒；`cd ""` 會留在原地，空的不要送進去
 [ -n "$TOP" ] || { refuse "無法解析當前 git toplevel"; }
+case "$TASKS_FILE" in *[[:cntrl:]]*) refuse "路徑裡有控制字元（例如換行）" ;; esac
 
 # (2) 必須是**可讀的一般檔案**——目錄（例如 toplevel 本身）不是 checklist
 [ -n "$TASKS_FILE" ] && [ -f "$TASKS_FILE" ] && [ -r "$TASKS_FILE" ] \
@@ -295,6 +296,7 @@ TOP=$(git -C "$CWD" rev-parse --show-toplevel 2>/dev/null) || TOP=""
 if [ -n "$TASKS_FILE" ]; then
   ABS=$(readlink -f "$TASKS_FILE" 2>/dev/null || python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$TASKS_FILE")
   case "$ABS/" in
+    *[[:cntrl:]]*) refuse "解析後的路徑裡有控制字元（例如換行）" ;;
     "$TOP/"*) : ;;                     # 通過
     *) refuse "落在當前工作樹之外" ;;   # 不 emit，但**不中止** idd-update 其餘工作
   esac
