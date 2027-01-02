@@ -72,19 +72,20 @@ Flags are `--pr`, `--no-pr`, `--review`, `--in-chain`, `--keep-branch` (#644), `
 ---
 ### Requirement: Every open issue falls into exactly one class
 
-`rest-queue.py` SHALL put every open issue of the repository into exactly one of nine classes by this ordered table, first match wins:
+`rest-queue.py` SHALL put every open issue of the repository into exactly one of ten classes by this ordered table, first match wins:
 
 1. `outsider` — the account that opened the issue, the last editor of its body, the author of any of its comments, or an account that released the issue last has no write access to the repository, or one of these accounts cannot be read. A comment by a bot account does not count, as in the close stage, and neither does a release by one.
 2. `tracker` — the issue is a tracker by the one rule of the `north-star-tracker` capability: it carries the label `north-star` or `epic`, or the first `Phase` line that GitHub's rendering of its body shows outside code blocks has the value `tracking`.
 3. `unreadable` — the body of the issue has text and GitHub returns no rendering of it that this helper can read.
 4. `needs-person` — the issue body shows at least one open clarity row.
 5. `parked` — the actionability gate puts the issue in its `parked` group.
-6. `blocked` — the actionability gate puts the issue in its `blocked` group.
+6. `blocked` — the actionability gate puts the issue in its `blocked` group, or the issue waits for an open issue it depends on (requirement "An issue waits for the issues it depends on").
 7. `meeting` — the latest trusted Diagnosis records the type `meeting`.
 8. `verified` — the first `Phase` line that GitHub's rendering of the body shows outside code blocks has the value `verified`.
-9. `candidate` — every other issue.
+9. `dependencies-unread` — what the issue depends on could not be read (the same requirement).
+10. `candidate` — every other issue.
 
-Only `candidate` issues are run. The table SHALL be held as ordered data, and the classification SHALL be a pure function of these inputs: author has write access, last editor has write access, every commenter has write access, every account that released the issue last has write access, tracker (by label or by the `Phase` line), body rendering readable, open clarity row present, gate group (`actionable`, `parked`, `blocked`, `undiagnosed`), Diagnosis type is `meeting`, phase is `verified`.
+Only `candidate` issues are run. The table SHALL be held as ordered data, and the classification SHALL be a pure function of these inputs: author has write access, last editor has write access, every commenter has write access, every account that released the issue last has write access, tracker (by label or by the `Phase` line), body rendering readable, open clarity row present, gate group (`actionable`, `parked`, `blocked`, `undiagnosed`), waits for an open issue, Diagnosis type is `meeting`, phase is `verified`, dependencies unread. The dependencies SHALL be read only for an issue that no other input holds back; for the others both inputs about them are false. `dependencies-unread` SHALL be listed only when an issue is in it.
 
 The input "last editor has write access" SHALL be true when the body was never edited (GitHub reports neither a last editor nor a time of a last edit), true when GitHub names the last editor and that account has write access, and false in every other case: a body that was edited by an account GitHub does not return is treated as edited by an account without write access.
 
@@ -156,6 +157,21 @@ The judgements SHALL come from the existing implementations: open clarity rows f
 | yes | yes | yes | yes | no | yes | no | actionable | no | yes | verified |
 | yes | yes | yes | yes | no | yes | no | actionable | no | no | candidate |
 | yes | yes | yes | yes | no | yes | no | undiagnosed | no | no | candidate |
+
+In each row above the issue waits for no issue, and its dependencies could be read.
+
+##### Example: where a dependency decides
+
+The accounts of every row have write access and the body can be read.
+
+| tracker | open clarity row | gate group | waits for an open issue | meeting | verified | dependencies unread | class |
+| ------- | ---------------- | ---------- | ----------------------- | ------- | -------- | ------------------- | ----- |
+| no | no | actionable | yes | no | no | no | blocked |
+| no | no | undiagnosed | yes | no | yes | yes | blocked |
+| no | no | actionable | no | no | no | yes | dependencies-unread |
+| no | no | actionable | no | no | yes | yes | verified |
+| no | yes | actionable | yes | no | no | yes | needs-person |
+| yes | no | actionable | yes | no | no | yes | tracker |
 
 ##### Example: edited by an account that cannot be read
 
@@ -258,6 +274,8 @@ The run order SHALL contain exactly the `candidate` issues. Candidates whose gat
 `rest-queue.py` SHALL read all open issues with one paginated GraphQL query. For an issue that has more comments than the query returned, it SHALL read all comments of that issue before choosing its latest trusted Diagnosis; when that second read returns fewer comments than the query said the issue has, the read has failed. When any page fails, a response lacks an expected field, a permission read fails for a reason other than the account not being found, or an `actionability.sh` function reports misuse, the command SHALL exit with code 3, print one reason line on stderr, and SHALL NOT print a list on stdout.
 
 An issue whose body has text for which GitHub returns no rendering this helper can read is not a failed read, and neither is an issue whose rendering this helper fails to read for any other reason. The command SHALL give that issue the class `unreadable`, or `outsider` when the issue holds text from an account without write access, and SHALL classify and order every other issue as usual. An issue whose label removals and reopenings were not all returned by the query, or hold an event that cannot be read, is not a failed read either: it has the class `outsider` (requirement "Every open issue falls into exactly one class"). An answer in which an issue has no list of these events, or no count of them, lacks an expected field.
+
+The counts of the dependencies of the open issues SHALL be read with one further REST list of the open issues, and only when an issue is left that nothing else holds back. When that list cannot be read, the command SHALL fail as for a failed page. When the dependencies of one issue cannot be read, only that issue is held back.
 
 #### Scenario: a failed page fails the whole command
 
@@ -2029,11 +2047,11 @@ When the state of the run that a source names is there but cannot be used (not a
 ---
 ### Requirement: An issue is looked at again between its diagnosis and its implementation
 
-The class of an issue is decided before it is handed out, so a question that its diagnosis writes into its body is not in it. `rest-queue.py recheck --cwd C --repo O/R --issue N --token K` SHALL read the issue in flight again and SHALL exit with code 0 only when its body, as GitHub renders it, shows no open clarity row (`open_clarity_rows` of `scripts/lib/intent.py`, the one implementation) and its newest trusted Diagnosis gives its premise a score of 1 to 3 (requirement "The Diagnosis says whether the premise of the issue still holds"). It SHALL exit with code 1 and one reason line when the body shows an open row (the line holds the questions), when the body cannot be read as GitHub renders it, when the score is 4 to 6 (the line gives the score and its reason), when the Diagnosis gives no score, and when `N` is not the issue in flight; with code 3 when GitHub cannot be read; and with code 4 when the token is not the one of the run. It writes nothing.
+The class of an issue is decided before it is handed out, so a question that its diagnosis writes into its body is not in it. `rest-queue.py recheck --cwd C --repo O/R --issue N --token K` SHALL read the issue in flight again and SHALL exit with code 0 only when its body, as GitHub renders it, shows no open clarity row (`open_clarity_rows` of `scripts/lib/intent.py`, the one implementation), it waits for no open issue and its dependencies can be read (requirement "An issue waits for the issues it depends on"), and its newest trusted Diagnosis gives its premise a score of 1 to 3 (requirement "The Diagnosis says whether the premise of the issue still holds"). It SHALL exit with code 1 and one reason line when the body shows an open row (the line holds the questions), when the body cannot be read as GitHub renders it, when the issue waits for an open issue or its dependencies cannot be read (the line says which), when the score is 4 to 6 (the line gives the score and its reason), when the Diagnosis gives no score, and when `N` is not the issue in flight; with code 3 when GitHub cannot be read; and with code 4 when the token is not the one of the run. It writes nothing.
 
 In rest mode `idd-all` SHALL run `recheck` after Phase 2 and before Phase 3 of every issue, and SHALL go on to Phase 3 only when it exits with code 0. On 1 and on 3 it SHALL NOT implement the issue, push a branch or open a pull request: it records the issue as stopped with the line `recheck` printed and goes on with the next one; the question, or whether the issue is still worth doing, is for a person; `idd-all` SHALL NOT guess it and SHALL NOT change the score and try again. On 4 it ends the invocation. A run that was interrupted before Phase 3 runs it too.
 
-Nothing but the body and the Diagnosis is read again after the hand-out: a comment by an account without write access, and a question that comes up after Phase 3 began, do not stop the issue; the close stage stops the merge for them, as it does for a run that names the issue. A run that names its issue does not run `recheck`.
+Nothing but the body, the dependencies and the Diagnosis is read again after the hand-out: a comment by an account without write access, and a question that comes up after Phase 3 began, do not stop the issue; the close stage stops the merge for them, as it does for a run that names the issue. A run that names its issue does not run `recheck`.
 
 #### Scenario: the diagnosis of an issue asks a person something
 
@@ -2053,6 +2071,68 @@ Nothing but the body and the Diagnosis is read again after the hand-out: a comme
 - **GIVEN** a rest run at `T` with candidates #5 and #9, in which `next` handed out #5, whose Diagnosis gives its premise the score 1
 - **WHEN** `recheck` runs as each row says, in this order, and `record` takes the line of the second row as the reason of #5 before the third
 - **THEN** it exits as the row says, and `next` hands out #9 after the `record`
+
+---
+### Requirement: An issue waits for the issues it depends on
+
+Rest mode SHALL NOT run an issue while an issue it depends on is open (#1000). A dependency is recorded in two places and either one is enough: GitHub's own list (`issues/N/dependencies/blocked_by` of REST, asked for only when the issue's `issue_dependencies_summary` counts one), and a line of the body that is exactly `Blocked by #M` in a quote at the top level of the body as GitHub renders it, which is what `/idd-issue --blocked-by` writes. Such words in a code block, an HTML comment, a list, a quote in a quote or outside a quote are no dependency. `scripts/lib/dependencies.py` SHALL be the one implementation.
+
+The state of a prerequisite SHALL be what GitHub says of it, also in another repository. One that is closed holds nothing back; when it was closed for another reason than that it was completed (`not planned`, a duplicate), the list and the report SHALL say so. The dependencies of an issue SHALL count as unread when GitHub's list or the state of an issue named in the body cannot be read, when GitHub shows fewer entries than it counts or gives no count, when the number in the body is a pull request or no issue, and when a line of such a quote begins with `Blocked by`, in any letter case, and is not that exact line. An issue that waits for an open issue has the class `blocked`, whatever else is unread.
+
+The list, and the report for an issue that was not run, SHALL name the open issues each one waits for, SHALL say when issues wait for each other and which ones, and SHALL give the reason when the dependencies are unread, without calling that issue blocked. Dependencies SHALL NOT change the order of the candidates. `next` reads the list anew each time, so an issue whose prerequisite was closed is handed out in the same run.
+
+An open pull request whose issue waits for an open issue, or whose dependencies are unread, SHALL NOT be taken over, also when the issue stands at the phase `verified`; the reason SHALL say so, and a later `next` of that part of the run SHALL look at it again.
+
+#### Scenario: a prerequisite that stands at verified
+
+- **WHEN** #6 depends on #5, and #5 is open at the phase `verified`
+- **THEN** #6 is `blocked`, it is not handed out, and the list and the report say `#6 waits for #5`
+
+##### Example: the two records of a dependency say the same
+
+- **GIVEN** open issues #5, #6 whose body begins with `> Blocked by #5`, #7 for which GitHub's list names #5, and #8 with both
+- **WHEN** the list is produced
+- **THEN** #6, #7 and #8 are `blocked`, each with the words `waits for #5`, and the run order is 5
+
+##### Example: an issue whose prerequisite is closed is run in the same run
+
+- **GIVEN** a run with #5 at the phase `verified`, #6 that depends on #5, and #9
+- **WHEN** `next` runs, #9 is recorded, #5 is closed, and `next` runs again
+- **THEN** the first `next` hands out #9 and the second #6
+
+##### Example: issues that wait for each other
+
+- **GIVEN** #1 and #2 that depend on each other, and #6 that depends on #1
+- **WHEN** the list is produced
+- **THEN** all three are `blocked`; for #1 it says that it waits for #2 and that #1 and #2 wait for each other, and for #6 only that it waits for #1
+
+##### Example: a dependency that cannot be read
+
+| what #5 depends on | class | the list says |
+| --- | --- | --- |
+| an open issue of another repository | blocked | waits for that issue |
+| a closed issue of another repository | candidate | nothing |
+| an issue closed as not planned | candidate | that it was closed as not planned |
+| GitHub answers 403, 404 or 502 for its list | dependencies-unread | what GitHub answered |
+| GitHub counts 2 and shows 1 | dependencies-unread | that the others cannot be seen |
+| `> Blocked by #40`, and there is no #40 | dependencies-unread | what GitHub answered |
+| `> Blocked by #5 and #6`, `> blocked by #5` or `> Blocked by o/r#5` | dependencies-unread | that line |
+
+- **GIVEN** an issue #5 that nothing else holds back, and other open issues
+- **WHEN** the list is produced
+- **THEN** it exits 0, #5 is as the row says and the other issues are classified as usual
+
+##### Example: a dependency that came after the issue was handed out
+
+- **GIVEN** #5 in flight with a Diagnosis whose premise holds, and a dependency on the open #8 that was added since
+- **WHEN** `recheck` runs for #5
+- **THEN** it exits 1 and its line says that #5 waits for #8
+
+##### Example: an open pull request whose issue waits for another one
+
+- **GIVEN** open pull requests #70 for #5 and #71 for #7, where #5 depends on #7
+- **WHEN** `next` runs, #7 is closed, and `next` runs again
+- **THEN** the first hands out #71, the second #70
 
 ---
 ### Requirement: The directories of issues can be listed for a person
@@ -2455,7 +2535,7 @@ The text of a pull request leaves the merge to a person when it holds one of the
 
 Rule 1 as to the branch and the base, rules 2, 3, 7, 8 and 14, rule 6 as to who touched the pull request, and the answer of `pr-check` SHALL hold again when the close stage begins and right before the merge, with the same functions and counted from the same time, which the run state keeps with the issue; a pull request that `pr-check` asked about is not merged. For rule 14 the close stage reads the state folder of its own directory and that of the working tree the run was started in, and the result an earlier close stage of the run left: a failure of this very run counts, and the result keeps naming the commit whatever a later call stops on. The run SHALL go on only with the pull request that was handed out. `close-stage.py push` SHALL push only while that pull request is open, rule 1 as to the branch and the base, rules 2, 3 and 7 and rule 6 as to who touched the pull request hold, and its branch is on `origin` at a commit that is part of what is pushed, and SHALL have git hold the push to that commit (a lease; since the commit is part of what is pushed, nothing is overwritten); `close-stage.py run` SHALL merge only when it is the one open pull request from its branch. Neither SHALL open a pull request for such an issue or make its branch again: the issue stops with the reason.
 
-`next` SHALL write every other open pull request into the run state with the reason a person is needed as soon as it is known, print it on standard error, and go on: it does not stop the run, and its issue is recorded as existing work when its turn comes. A later `next` of the run SHALL NOT judge such a pull request again and SHALL make no read for it, unless the list of the open pull requests says that it has another head commit or was updated since; `start` names it with that reason. A pull request that this run took over is not taken over again. When none is left to take over, this part of the run is over for good: a pull request opened later is not looked at, and the first other issue is handed out in a clone of the default branch as `origin` has it then, with every pull request merged before.
+`next` SHALL write every other open pull request into the run state with the reason a person is needed as soon as it is known, print it on standard error, and go on: it does not stop the run, and its issue is recorded as existing work when its turn comes. A later `next` of the run SHALL NOT judge such a pull request again and SHALL make no read for it, unless the pull request was left only because its issue waits for another one (requirement "An issue waits for the issues it depends on"), or the list of the open pull requests says that it has another head commit or was updated since; `start` names it with that reason. A pull request that this run took over is not taken over again. When none is left to take over, this part of the run is over for good: a pull request opened later is not looked at, and the first other issue is handed out in a clone of the default branch as `origin` has it then, with every pull request merged before.
 
 The list of the open pull requests SHALL be read page by page to its end. When it, or an answer that decides about one of them, cannot be read, `start` SHALL begin no run and `next` SHALL hand out nothing and record nothing but the pull requests it had left for a person before that read, each with code 3: what could not be read is never taken for no pull request, nor for a reason to leave one. A read that failed inside the existing-work check, which is every entry of its `errors` that is not in its `limits`, is such an answer; the limits are not.
 

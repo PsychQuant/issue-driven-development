@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`/idd-all` without an issue number leaves an issue alone while an issue it depends on is open (#1000).** It reads
+  GitHub's own dependencies and the line `> Blocked by #M` that `/idd-issue --blocked-by` writes, and the list and the
+  report name what each issue waits for, also when two wait for each other. When the prerequisite is closed, the same run
+  goes on with the issue; one that was closed as not planned no longer holds it back, and the report says so. When the
+  dependencies cannot be read, or the line names no issue that can be told, the issue is not run and the report says that.
+  They are read again before the implementation, and before an open pull request of an issue is taken over. One more
+  request for each 100 open issues, and one or more for an issue that has dependencies. Change
+  `idd-1000-rest-dependencies`.
 - **`/idd-all #N` on an issue that is half done goes on from its diagnosis and does not make it again (#350).** It keeps
   the newest Diagnosis when an author who counts wrote it, `idd-diagnose` finished it, and since then the issue body has
   not changed, its type is still the one the labels and the body give, and the issue was neither closed with a summary nor

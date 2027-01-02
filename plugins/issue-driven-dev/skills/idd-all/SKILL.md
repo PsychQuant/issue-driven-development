@@ -174,9 +174,10 @@ if [ "$(gh api "repos/$GITHUB_REPO" --jq .permissions.push 2>/dev/null)" = true 
 | `unreadable` | 正文有字，但 GitHub 沒有給出讀得到的渲染結果（例如正文只有一段 HTML 註解）。這一張不跑，其他張照常 |
 | `needs-person` | 正文有還沒回答的釐清問題 |
 | `parked` | actionability gate 判為 parked |
-| `blocked` | `### Blocking` 有內容 |
+| `blocked` | `### Blocking` 有內容，或它依賴的 issue 還開著（GitHub 原生的依賴，或正文的 `> Blocked by #M`；#1000）。在等哪一張寫在清單與報告裡；以「not planned」結案的前置不再擋，報告會寫明 |
 | `meeting` | 最新受信任 Diagnosis 的 type 是 meeting |
 | `verified` | Current Status 的 Phase 是 verified：它已經停在那裡等人，要處理就指名 `/idd-all #N` |
+| `dependencies-unread` | 它依賴什麼讀不到，或 `> Blocked by` 那一行看不出是哪一張（#1000） |
 | `candidate` | 其餘。已經診斷過的先跑，再來是沒診斷的，各自依 issue 號由小到大 |
 
 第一類排在最前面，是因為指名 `#N` 時是人選了那一張，rest 沒有人選；close stage 對作者與留言者的檢查只擋 merge，擋不到 implement、push 與開 PR。
@@ -204,7 +205,7 @@ if [ "$(gh api "repos/$GITHUB_REPO" --jq .permissions.push 2>/dev/null)" = true 
 
 這些在 `next` 交出之前查一次。push 之前再查 PR 還開著、branch 還在、沒有別人 push，也再查一次標題、正文、label、review，以及 PR 與 issue 上的留言；close stage 開始時與合併前再查一次這些、commit、`CODEOWNERS` 與 CI 的紀錄。run 進行中有人關掉 PR、刪掉 branch 或表示反對，這一張就停下：不 push、不改 PR 的正文、不重開 PR，也不重建 branch。
 
-其他的 PR 留給人，一判斷完原因就記在 run 的狀態裡，列在總報告，不停下 run；同一個 run 之後的 `next` 不再判斷它，除非 PR 清單說它更新過或換了 head commit；它們的 issue 照舊記為 `existing work`。PR 的清單、或決定其中一個的答案讀不到時（`check-existing-work.sh` 裡任何一次讀取失敗也算），`start` 或 `next` 以 3 結束：讀不到不等於沒有 PR，也不是把 PR 留給人的原因。全部看過之後這一段就結束，之後才開的 PR 不再接手，第一張 issue 從那時的預設 branch 開始，已經合併的 PR 都在裡面。direct-commit 的 run 不接手任何 PR，只列出來。在這個功能之前開始的 run 沒有這一段，照原來的方式跑完。
+其他的 PR 留給人，一判斷完原因就記在 run 的狀態裡，列在總報告，不停下 run；同一個 run 之後的 `next` 不再判斷它，除非 PR 清單說它更新過或換了 head commit，或它的 issue 只是在等另一張（#1000）；它們的 issue 照舊記為 `existing work`。PR 的清單、或決定其中一個的答案讀不到時（`check-existing-work.sh` 裡任何一次讀取失敗也算），`start` 或 `next` 以 3 結束：讀不到不等於沒有 PR，也不是把 PR 留給人的原因。全部看過之後這一段就結束，之後才開的 PR 不再接手，第一張 issue 從那時的預設 branch 開始，已經合併的 PR 都在裡面。direct-commit 的 run 不接手任何 PR，只列出來。在這個功能之前開始的 run 沒有這一段，照原來的方式跑完。
 
 ### 流程
 
@@ -292,7 +293,7 @@ if [ "$(gh api "repos/$GITHUB_REPO" --jq .permissions.push 2>/dev/null)" = true 
    python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rest-queue.py" recheck --cwd "$REST_ROOT" --repo "$GITHUB_REPO" --issue "$N" --token "$TOKEN"
    ```
 
-   0 才進 Phase 3。1（有沒回答的問題、前提不成立或不確定、Diagnosis 沒有寫前提，或正文讀不出來）或 3（GitHub 讀不到）：這一張不實作、不推送、不開 PR，直接做第 5 步，原因寫它印出的那一行，然後換下一張；問題由人回答、還要不要做由人決定，不猜，也不自己改分數再試。4 照上面處理（結束這一次的呼叫）。中斷後接續 in flight 的 issue、而 Phase 3 還沒開始時，也先跑這一個指令。
+   0 才進 Phase 3。1（有沒回答的問題、它依賴的 issue 還開著或依賴讀不到、前提不成立或不確定、Diagnosis 沒有寫前提，或正文讀不出來）或 3（GitHub 讀不到）：這一張不實作、不推送、不開 PR，直接做第 5 步，原因寫它印出的那一行，然後換下一張；問題由人回答、還要不要做由人決定，不猜，也不自己改分數再試。4 照上面處理（結束這一次的呼叫）。中斷後接續 in flight 的 issue、而 Phase 3 還沒開始時，也先跑這一個指令。
 
    **接手 open PR 的那一張（#940）**：`next` 印出 `pr` 與 `resume_branch` 時，診斷與實作先前已經做完，PR 也開著，所以只跑下面這些，其餘照本步：
 
