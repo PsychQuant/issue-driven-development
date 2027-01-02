@@ -207,7 +207,7 @@ esac
 
 完整契約見 [`references/worktree-isolation.md`](../../references/worktree-isolation.md) § Tree-lock。
 
-> **在 clone 裡（#488）**：之後每一步都在 `$CWD` 做，Spectra 的指令先 `cd "$CWD"` 再下（它沒有目錄選項）。clone 從 origin 的預設 branch 開始，主資料夾還沒 push 的 commit 不在裡面。helper 印的 `config:` 那一行說明主資料夾的設定檔有沒有帶過去。clone 的內容、`ci` 的條件與結束碼見 [`references/worktree-isolation.md`](../../references/worktree-isolation.md) § Standalone clone。
+> **在 clone 裡（#488）**：之後每一步都在 `$CWD` 做，Spectra 的指令先 `cd "$CWD"` 再下（它沒有目錄選項）。clone 從 origin 的預設 branch 開始，主資料夾還沒 push 的 commit 不在裡面。helper 印的 `config:` 那一行說明主資料夾的設定檔有沒有帶過去，`hooks:` 那一行說明主資料夾會跑的 git hook 在 clone 裡會不會跑（#997）：帶過去的話，這裡的 commit 與 push 也可能被 hook 擋下，照 hook 說的修，不用 `--no-verify` 繞過。clone 的內容、`ci` 的條件與結束碼見 [`references/worktree-isolation.md`](../../references/worktree-isolation.md) § Standalone clone。
 
 ### Step 0.5: Resolve PR vs Direct-commit Path
 
@@ -755,6 +755,8 @@ if [ -n "$EXISTING_PR" ]; then
     exit 0
 fi
 
+# #997: one line when the main folder runs a git hook that does not run here (git itself says nothing); never stops the push
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-clone.py" hooks --cwd .
 git push -u origin "$BRANCH"
 
 PR_TITLE=$(gh issue view "$NUMBER" --repo "$GITHUB_REPO" --json title -q .title)
@@ -781,6 +783,8 @@ EOF
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" pr-create --title "$PR_TITLE" --body "$PR_BODY" \
     --base "$DEFAULT_BRANCH" --head "$BRANCH" --repo "$GITHUB_REPO" --scrub-attested "$SCRUB_LEVEL"
 ```
+
+區塊印出 `hooks:` 開頭的一行時，那一行列的 git hook 沒有在這次 push 跑：把它照抄進給人的回報，不寫「push 之前的檢查已過」。會跑 `pre-push` 的 repo，push 可能比一次工具呼叫的時間上限還久：用 `run_in_background` 執行這個區塊，等它完成的通知，等的時候不再 push 一次（#997）。
 
 完整 PR body template + branch naming + 禁止 trailers 的理由見 [pr-flow.md](../../references/pr-flow.md)。
 

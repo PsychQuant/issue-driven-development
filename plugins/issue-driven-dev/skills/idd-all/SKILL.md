@@ -377,7 +377,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rest-queue.py" report --cwd "$REST_ROOT" 
 - 不接手涵蓋好幾張 issue 的 PR、branch 不是 `idd/N` 的 PR、疊在別的 PR 上的 PR（#940）：close stage 一次只收一張 issue、只合併進預設 branch。這些由人處理。
 - 不 rebase、不 `--force`：direct-commit 要推時 `origin` 有這個資料夾沒有的 commit，那一張就停下（#583）。推接手的 PR 的 branch 時，`close-stage.py push` 帶 `--force-with-lease=<branch>:<剛讀到的 commit>`（#940）：它先確認那個 commit 已經在要推的內容裡，所以不會蓋掉任何東西；用它是為了讓 `origin` 在那條 branch 剛被刪掉或剛有人推過時拒絕這次 push。
 - 資料夾裡沒有 `$REST_ROOT` 被 git 忽略的本機檔（`node_modules`、`.env`、本機的設定檔）：它是從 `origin` clone 的。需要那些檔才能 build 或跑測試的 repo，那一張會停在 implement、verify 或 CI，資料夾留著（rest 不刪任何資料夾）。
-- `$REST_ROOT` 本機的 git hook 與本機的 git 設定不帶進資料夾，只帶 `user.name` 與 `user.email`（封閉清單）。
+- `$REST_ROOT` 本機的 git hook 與本機的 git 設定不帶進資料夾，只帶 `user.name` 與 `user.email`（封閉清單）。`$REST_ROOT` 會跑、這裡不會跑的 hook，Phase 5 在 push 之前印成一行（#997）。
 - 資料夾是從 `origin` 的預設 branch 建的：`$REST_ROOT` 本機還沒推的 commit 不在裡面。
 - 不支援 shell 不會留在 `cd` 之後的目錄的環境（已知限制，維護者 2026-11-22 接受，#478 comment 7069013462）：依 shell 目錄做事的步驟會落在 `$REST_ROOT`，其中 Spectra 沒有指定專案根目錄的選項，會改到那裡已追蹤的檔。`here` 檢查它被執行時 shell 在哪裡，所以在第 4 步開頭與 Phase 2 到 Phase 5 之前擋得住；同一個 phase 裡、兩次工具呼叫之間 shell 若被重設，擋不住，報告裡「工作樹變了」那一行是事後才看得到的，而且只看得到 git 列出來的變化。
 - **rest 不防的事（封閉列舉，只有這六類，不得依性質相似類推第七類；維護者 2026-12-07 的四次決定，#478 comment 7460906836、7465651418、7472261406、7474647761）**：
@@ -2275,6 +2275,8 @@ esac
 
 > **`TYPE=meeting` → 跳過 push 與 PR**(#383):meeting 沒有 code branch 可推,不論 PR 或 direct-commit mode 都不 push、不開 PR(雲端 session 只 push branch 保留 commit,不開 PR:Phase 4〈雲端保留 commit〉)。meeting run 在 Phase 2 就跳到 Phase 6,不會進到這裡;進到這裡才讀到 meeting,代表 Phase 2 之後 type 被改了,下方 guard fail-closed:不 push、不開 PR、abort(r5 #11)。
 
+> **repo 的 git hook（#997）**：在主資料夾，或 `idd-clone.py create` 帶了 `core.hooksPath` 的 clone 裡，`git push` 會先跑 `pre-push`，可能比一次工具呼叫的時間上限還久。repo 有 `pre-push` 時用 `run_in_background` 執行下面的區塊，等它完成的通知，等的時候不再 push 一次。hook 沒過時 `git push` 失敗，區塊停在 `git push failed`，不開 PR：把 hook 印的內容寫進回報，不用 `--no-verify` 繞過。區塊印出 `hooks:` 開頭的一行時，主資料夾會跑、而這個資料夾不會跑的 hook 就是那一行列的；它只提示，不擋 push，Phase 6 照抄那一行。
+
 **Conditional push + PR creation** (#3 Task 3.2 — replaces earlier `goto Phase 6` pseudocode that wasn't valid bash; structural conditional with explicit comment instead):
 
 ```bash
@@ -2291,6 +2293,7 @@ elif [ "$PATH_AXIS" = "direct-commit" ] && idd_is_cloud_session; then
   abort "Phase 5: PATH_AXIS is 'direct-commit' in a cloud session, which always takes the PR path — nothing was pushed. Set PATH_AXIS=PR, take BRANCH from the line '→ Branch:' of Step 0.5, and run this block again"
 elif [ "$PATH_AXIS" = "direct-commit" ]; then
   echo "→ direct-commit path: skipping PR (a push, if any, happens in Phase 5c after a clean verify)"
+  python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-clone.py" hooks --cwd "$CWD"   # #997: as on the PR path below
   # No-op — fall through to Phase 5c below.
 elif [ "$PATH_AXIS" = "PR" ]; then
   # #383 verify r2: meeting 不 push、不開 PR。guard 與 push 在同一個 shell、同一個分支裡 ——
@@ -2317,6 +2320,8 @@ elif [ "$PATH_AXIS" = "PR" ]; then
   # under the lock of the run (the token, the hand-out and its binding, origin, the issue's branch). Rest mode is the run
   # that has the token of a rest run; a run that names an issue in a folder a rest run left pushes as any other (r16 #10).
   if [ -n "${TOKEN:-}${REST_ROOT:-}" ]; then P5_REST=yes; else P5_REST=no; fi
+  # #997: git says nothing when a hook of the main folder does not run here. One line names it; it never stops the push
+  python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-clone.py" hooks --cwd "$CWD"
   if [ "$P5_REST" = no ]; then
     # a folder a rest run made: a run that has not ended still holds it, and this session has no token of it — the
     # place check says so (exit 4: end this invocation), before anything is pushed
@@ -2643,7 +2648,7 @@ exit 不是 0 時印 `Stopped: /idd-close did not finish (<reason>); the merge o
 
 #### 5c.4 刪掉這次 run 的 branch（#644）
 
-helper 的結果是 `"merged"` 時才做（`closes` 是 `false` 時不做，見 5c.1），排在 5c.2 與 5c.3 之後，**不論結案有沒有完成**：條件是 PR 已經合併，不是 issue 已經結案。`"pushed"`（direct-commit）、`"stopped"`、帶 `--review` 或 `--in-chain` 的 run 與 meeting 都不做，它們沒有由 close stage 合併的 PR。
+helper 的結果是 `"merged"` 時才做（`closes` 是 `false` 時不做，見 5c.1），排在 5c.2 與 5c.3 之後，**不論結案有沒有完成**：條件是 PR 已經合併，不是 issue 已經結案。`"pushed"`（direct-commit）、`"stopped"`、帶 `--review` 或 `--in-chain` 的 run 與 meeting 都不做，它們沒有由 close stage 合併的 PR。刪掉遠端 branch 也是一次 push：會跑 `pre-push` 的 repo 與 Phase 5 一樣，用 `run_in_background` 執行下面的區塊並等它的通知（#997）。
 
 ```bash
 # >>> delete-branch
@@ -2735,6 +2740,10 @@ Phase 2 走 meeting 列的 run 不印 Run report 樣板——那些樣板宣稱�
 #### 遠端 CI 紅燈（#465）
 
 本機閘門通過（exit 0）而遠端 check 失敗時，報告列出失敗的 check 名稱與連結，**不算阻擋合併**：本機模式下遠端 CI 只回報。`remote_ci_failed` 裡寫著 `did not start` 的那一項沒有跑過（#888），照寫原因，不寫成失敗。查不到 PR 或還沒有結果時照實寫，不寫成通過。
+
+#### 這次 push 沒有跑的 git hook（#997）
+
+Phase 5 印過 `hooks:` 開頭的那一行時，不論用下面哪一份報告都照抄它，自成一行。這次 run 就不寫「push 之前的檢查已過」這類的話：那一行列的 hook 沒有跑，本機的 CI 閘門有沒有跑是另一件事，照它自己的結果寫。
 
 #### Run report（PR 與 direct-commit 共用，#392）
 

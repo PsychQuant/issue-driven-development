@@ -422,6 +422,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the rule since #613, #648 and #513: follow the text that Spectra's command prints, in the clone the run works in. The
   two calls that `idd-implement` writes itself (propose and apply) did not name it, so a session without those skills
   could still end at `Unknown skill`. No new skill and no wrapper. Change `idd-560-implement-names-the-rule`.
+- **A clone that `idd-clone.py` makes runs the git hooks of the main folder when they are in a folder the repository
+  tracks, and says so when they do not run (#997).** `git clone` leaves `core.hooksPath` behind and git prints nothing
+  when there is no hook, so a push from the clone looked as if `pre-push` had passed. `create` now sets the value when
+  the clone can run the same hooks, and prints a line that begins `hooks:`. Before they push, `/idd-all`,
+  `idd-implement` and `/idd-all-chain` ask the new `idd-clone.py hooks --cwd <dir>`, which names the hooks that do not
+  run there (hooks in `.git/hooks`, an absolute path, the folder of a rest run), and the report repeats the line; the
+  push is made all the same. What you may notice: a hook can now stop a commit or a push in such a clone, and a push
+  there takes as long as in the main folder; that includes the tag of a manual `/idd-verify` and the deletion of the
+  merged branch. A clone made before this update keeps its settings. Change `idd-997-hooks-in-the-clone`.
 - **On Linux the tree lock no longer depends on the wall clock to tell a live holder from a reused pid (#612).** The
   start time that `ps` prints there is computed from the boot time, which may move when the clock is stepped; the lock of a
   live session could then be taken for a stale one. Where `/proc/<pid>/stat` can be read, the lock now records its field
