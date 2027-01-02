@@ -35,6 +35,8 @@ import sys; sys.path.insert(0, sys.argv[1]); import reviewrules as r; print(r.TA
 PY
 }
 # spec-example: idd-verify / where the review rules are
+# spectra-scenario: idd-verify / default invocation is unchanged / the lenses of the default profile
+# (the skill's command above, which wrote the prompts of the four lenses, was given no profile)
 for r in $LENS4 devils-advocate; do
   P="$D/prompt_$r.md"; T="$(cat "$P")"
   assert_grep "$r: the first line says how long the file is" "It has $(wc -l < "$P" | tr -d ' ') lines: read to the last one" "$(head -1 "$P")"
