@@ -13,6 +13,7 @@ BV="$PLUGIN/scripts/block-values.py"
 TMP=$(mktemp -d) || { echo "FATAL: mktemp -d failed" >&2; exit 1; }
 trap 'rm -rf "$TMP"' EXIT
 run() { OUT=$(python3 -I "$BV" "$@" 2>"$TMP/err"); RC=$?; ERR=$(cat "$TMP/err"); }
+silent() { assert_eq "$1, nothing on stdout" "$2|" "$RC|$OUT"; }   # <what> <exit code>: only a list is printed
 
 assert_file_exists "the helper exists" "$BV"
 
@@ -91,7 +92,7 @@ for v in '<SCRUB>' '' strict Warn 'warn light'; do run scrub="$v"; assert_exit "
 echo "C‴. pr, sha, branch, axis, mode, yesno"
 SHA=0123456789abcdef0123456789abcdef01234567
 while read -r want arg; do
-  run "$arg"; assert_exit "C18 $arg → $want" "$want" "$RC"
+  run "$arg"; silent "C18 $arg → $want" "$want"
 done <<ROWS
 0 pr=7
 1 pr=#7
@@ -125,7 +126,7 @@ assert_eq "C19 a refused pull request is called one" "block-values: pr is not a 
 # the rules are those of git: every name is given to both
 while IFS= read -r name; do
   git check-ref-format --branch "$name" >/dev/null 2>&1 && want=0 || want=1
-  run branch="$name"; assert_exit "C20 branch '$name': as git answers ($want)" "$want" "$RC"
+  run branch="$name"; silent "C20 branch '$name': as git answers ($want)" "$want"
 done <<'ROWS'
 main
 idd/414-silent-gates
@@ -156,13 +157,13 @@ a[b
 a\b
 a@{b
 ROWS
-run branch=@; assert_exit "C21 @ is how git writes HEAD, not a branch → 1" 1 "$RC"
-run branch="$(printf 'a\tb')"; assert_exit "C21 a control character in a branch name → 1" 1 "$RC"
-run branch="$(printf 'a\177b')"; assert_exit "C21 … DEL too" 1 "$RC"
+run branch=@; silent "C21 @ is how git writes HEAD, not a branch → 1" 1
+run branch="$(printf 'a\tb')"; silent "C21 a control character in a branch name → 1" 1
+run branch="$(printf 'a\177b')"; silent "C21 … DEL too" 1
 
 echo "C⁗. one kind, more than one value"
-run dir="$TMP" dir=/ file="$TMP/body.md" file="$TMP/file"; assert_exit "C22 two directories and two files → 0" 0 "$RC"
-run dir="$TMP" dir=; assert_exit "C23 the second one empty → 1" 1 "$RC"
+run dir="$TMP" dir=/ file="$TMP/body.md" file="$TMP/file"; silent "C22 two directories and two files → 0" 0
+run dir="$TMP" dir=; silent "C23 the second one empty → 1" 1
 assert_eq "C24 … and the message says which" "block-values: dir (2nd) is empty" "$(printf '%s\n' "$ERR" | head -1)"
 run dir='<CWD>' issue= dir="$TMP" dir=x
 assert_eq "C25 each refused one by its place among its kind; a kind given once has none" "dir (1st)|issue is|dir (3rd)" \
