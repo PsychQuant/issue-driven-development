@@ -165,10 +165,12 @@ parallel-ai-agents 從 2.26.0 起，引擎的每個席次邊做邊存下結果�
 
 | 條件 | 不成立時 |
 |---|---|
-| diff、兩個 commit、issue 正文、之前各輪與 Decision、diff 以外的寫入、規格檢查、附件清單、Devil's Advocate 的指示、審查規則，都和新的一輪相同（只有 IDD 自己放的標記後面那 24 個隨機字元與這一輪目錄的名稱可以不同） | 從頭跑，`why` 說出第一個不同的是哪一項 |
-| 輸入比對得出來：審的是兩個不同的 commit，而且準備那一輪時，checkout 就停在受審的 head，沒有還沒 commit 的改動或新檔（`history` 記在 `history.json` 的 `committed`）。席次會讀 checkout 裡的檔，所以有別的東西時，那些檔改了看不出來。還沒 commit 的改動、`--file`、`--dir` 的審查都不接著做 | 從頭跑 |
+| diff、兩個 commit、issue 正文、之前各輪與 Decision、diff 以外的寫入、規格檢查、附件的清單與內容、Devil's Advocate 的指示、審查規則，都和新的一輪相同（只有 IDD 自己放的標記後面那 24 個隨機字元與這一輪目錄的名稱可以不同） | 從頭跑，`why` 說出第一個不同的是哪一項 |
+| 兩輪準備的時候，checkout 都只有受審的 commit，加上 IDD 自己的檔（見下）：審的是兩個不同的 commit，checkout 停在受審的 head，沒有別的改過、stage 過或沒有追蹤的檔，也沒有叫 git 略過別的檔（`skip-worktree`、`assume-unchanged`；sparse checkout 沒有放出來的檔不算，submodule 裡面的不查）。`history` 記在 `history.json` 的 `committed`，git 說不出來就是不知道。席次會讀 checkout 裡的檔，所以有別的東西時，那些檔改了看不出來。還沒 commit 的改動、`--file`、`--dir` 的審查都不接著做 | 從頭跑。不論是哪一輪，`why` 給同一個原因，說是留著的還是新的那一輪，並指向 `git status`；不說檔名，因為檔名可能是席次取的 |
 | 至少一個 lens 席次存下了結果而還沒有做完（只剩 Devil's Advocate 或 Codex 時不算：前者讀的是其他席次的結論，做完的席次會重做；後者這次不一定會跑），而且引擎還沒有回傳（沒有 `findings.json`，也沒有 `master.md`），也沒有改走 manual fan-out 存下的報告（`findings_<席位>.md`） | 從頭跑 |
-| 有「run 已經結束」的標記；沒有標記時，它的目錄與它自己的探針資料夾 60 分鐘內沒有任何變動 | 從頭跑。它可能還在跑：兩個 session 共用一輪會混在一起，先做完的還會刪掉目錄（#288）。`why` 印出標記它的指令；有人在場時，skill 派席次之前先問要不要標記它、再問一次 |
+| 有「run 已經結束」的標記；沒有標記時，它的目錄與它自己的探針資料夾 60 分鐘內沒有任何變動。讀不到最後的變動時間時（例如探針資料夾裡有太深的目錄），算不知道，不接 | 從頭跑。它可能還在跑：兩個 session 共用一輪會混在一起，先做完的還會刪掉目錄（#288）。`why` 印出標記它的指令；有人在場時，skill 派席次之前先問要不要標記它、再問一次 |
+
+IDD 自己的檔只有這些，在 checkout 或它的子資料夾裡都算：`.claude/.idd/state/` 底下的；git 沒有追蹤的 `.claude/.idd/local.json`；`.claude/.idd/attachments/issue-<N>/` 裡 git 沒有追蹤的檔，不含再下一層的資料夾；`.claude/.idd/routing-stats.jsonl`，沒有追蹤，或改過而沒有 stage。其中會告訴席次的都比對：`verify_forbidden` 在審查規則裡；附件清單後面的那一行是它們內容的 SHA-256，有一個讀不出來就當成不同。名單在 `verify-round.py` 的 `OWN_FILES`。git 忽略的其他檔不看。
 
 接著做的是舊的那一輪，新準備的那一輪刪掉。接走時標記用掉，所以兩個 session 同時問，只有一個接得到。舊的那一輪裡關於 Codex 席位的紀錄、答案與探測結果，換成新的這一輪的：報告只說這一次的情形。探針資料夾不是它自己的那一個時，換一個新的。要從頭跑，就先 `remove --dir <舊的一輪>`。
 
@@ -176,6 +178,6 @@ parallel-ai-agents 從 2.26.0 起，引擎的每個席次邊做邊存下結果�
 - 引擎用席次讀到的文字認出紀錄，所以呼叫引擎時 `contextBlock` 與 Devil's Advocate 的那一段要從 `engine-context.md` 與 `engine-da-focus.md` 原樣交出去。文字不同的席次只是從頭做，報告不會錯。報告的 Engine 行寫出引擎說接著做的是哪些席次、哪些沒有存下結果。
 - 引擎自己也寫一份 `pai-checkpoint/args.json`。它最後才寫，早一點中斷時還沒有；席次也寫得到它。所以接著做時不用它，用上面那兩個檔，而且先和新的一輪比對過。
 - `agentModel`、`codexModel`、`codexEffort`、`codexEnabled` 用這一次的值，不沿用上一次的。
-- 比對能防止把別的 diff 的結果混進來，不能證明紀錄沒有被席次改過。git 忽略的檔不比對：附件比的是清單，不是內容。
-- `resumable` 的回答只說有幾席接著做，不含席次寫的文字；不接的原因也不說留著的是同一張 issue，因為別的 repo 也有同一個號碼。
+- 比對能防止把別的 diff 的結果混進來，不能證明紀錄沒有被席次改過。
+- `resumable` 的回答說有幾席存下了結果而還沒做完，以及由引擎決定哪幾席接著做：模型或文字不同的席次，引擎從頭做。它不含席次寫的文字，名稱不是 `new` 會取的目錄也不算一輪；不接的原因也不說留著的是同一張 issue，因為別的 repo 也有同一個號碼。
 - 雲端 container 被回收時，這一輪的目錄也不在了，只能從頭跑。

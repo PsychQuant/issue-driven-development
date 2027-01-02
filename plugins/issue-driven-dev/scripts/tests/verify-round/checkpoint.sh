@@ -77,18 +77,19 @@ rm -rf "$ROOT"/idd-verify-*
 require "the lines that write the engine's inputs were found in the skill" test "$(grep -cE '^DATA_GUARD=|ATTACHMENTS UNAVAILABLE|^printf ' "$W/inputs.sh")" = 4
 inputs() { VERIFY_DIR="$D" CWD="$G" BASE_SHA="${1-$S0}" FILE_MODE="${2:-}" CLAUDE_PLUGIN_ROOT="$PLUGIN" DA_FOCUS_SUFFIX=" surfaces: #7" bash "$W/inputs.sh"; }
 engine_round() { full_round; inputs; }
-# git does not show the attachments of an issue: process-attachments.sh sees to that
-printf '.claude/.idd/attachments/*/*\n' >> "$(git -C "$G" rev-parse --absolute-git-dir)/info/exclude"
-require "the checkout holds the head under review and nothing else" test "$(git -C "$G" rev-parse HEAD)$(git -C "$G" status --porcelain)" = "$S3"
 # spectra-scenario: idd-verify / A reproduction step in the issue / what a reviewer reports as an injection
 # the list of the attachments is the program's own, and a name the change brings stands under the rule of the diff there too
 mkdir -p "$G/.claude/.idd/attachments/issue-7"; echo x > "$G/.claude/.idd/attachments/issue-7/ATTMARK.docx"
+require "the checkout holds the head under review, and an attachment, which git does not ignore" \
+  test "$(git -C "$G" rev-parse HEAD) $(git -C "$G" status --porcelain)" = "$S3 ?? .claude/"
 engine_round; assert_eq "the context of the engine: the same rules as in the prompts" "ISSUEBODYMARK: context; IGNORETHIS: context; EWMARK: context; ATTMARK: context" \
   "$(told engine-context.md ISSUEBODYMARK IGNORETHIS EWMARK ATTMARK)"
 assert_output_grep "… an attachment with its path" "$G/.claude/.idd/attachments/issue-7/ATTMARK.docx" "$D/engine-context.md"
 FILE=.claude/.idd/attachments/issue-7/ATTMARK.docx; F=".claude/.idd/attachments/issue-7/OWNMARK.docx"; echo y > "$G/$F"; printf 'diff --git a/%s b/%s\nnew file mode 100644\nindex 0000000..1234567\n' "$F" "$F" > "$D/diff.patch"; inputs
 assert_eq "… one that the change brings is read as strictly as the diff" "ATTMARK: context; OWNMARK: diff" "$(told engine-context.md ATTMARK OWNMARK)"
-inputs ""; assert_eq "… also when the base commit did not reach the shell: that is no sign of a review of files" "ATTMARK: context; OWNMARK: diff" "$(told engine-context.md ATTMARK OWNMARK)"; rm "$G/$F"
+inputs ""; assert_eq "… also when the base commit did not reach the shell: that is no sign of a review of files" "ATTMARK: context; OWNMARK: diff" "$(told engine-context.md ATTMARK OWNMARK)"
+sums() { grep -oE '[0-9a-f]{64}' "$D/engine-context.md"; }; SUM="$(sums)"; echo z > "$G/$F"; inputs; require "one sum of what the attachments hold stands there" test "$(sums | wc -l)" -eq 1
+assert_true "… another one when that file holds something else" "[ '$SUM' != '$(sums)' ]"; rm "$G/$F"
 rm "$D/diff.patch"; inputs; assert_output_grep "… a list that cannot be made is said to be missing" "ATTACHMENTS UNAVAILABLE" "$D/engine-context.md"
 attached() { awk '/^<<<ATTACHMENTS_/{f = 1; next} /^ATTACHMENTS_.*>>>$/{f = 0} f' "$1"; }
 # a review of files: what it reviews brings no attachment, also when a line of it looks like a diff
@@ -125,6 +126,7 @@ left() { ask; assert_exit "$1" 0 "$RC"; assert_eq "… not gone on with" "None 0
 
 # spectra-scenario: idd-verify / The same round is started again / when a kept round is gone on with
 again; taken "the same inputs, and the round has the mark that its run is over"
+assert_grep "… which of the seats go on is not promised: the engine starts one over whose model or text is another" "the engine decides which of them go on" "$OUT"
 assert_file_absent "… the mark is used up" "$OLD/engine-stopped"
 left "asked once more at once, by another session: it was just taken over" "something in it changed 0 minute(s) ago"
 SAID="$(python3 -c 'import json, sys; print(json.loads(sys.argv[1])["why"].split("`")[1])' "$OUT")"; (cd / && bash -c "$SAID") > "$W/said" 2>&1
@@ -134,7 +136,7 @@ minutes_ago "$OLD" 50; left "… 50 minutes ago" "50 minute(s) ago"
 minutes_ago "$OLD" 70; echo x > "$OLD/prompt_logic.md"; left "… 70 minutes ago, and a prompt was written a moment ago: a session works in it" "0 minute(s) ago"
 minutes_ago "$OLD" 70; taken "… 70 minutes ago, and nothing in it changed since"; left "… asked once more at once" "0 minute(s) ago"
 minutes_ago "$OLD" 70; echo x > "$OLD/probe/repro.sh"; left "… 70 minutes ago, and a seat wrote into its probe folder a moment ago: it works there" "0 minute(s) ago"
-again; twin "$OLD" newer1; minutes_ago "$OLD" 5; ask; assert_eq "of two kept rounds the newer one" "$TWIN" "${GOT%% *}"
+again; twin "$OLD" newer_01; minutes_ago "$OLD" 5; ask; assert_eq "of two kept rounds the newer one" "$TWIN" "${GOT%% *}"
 echo x >> "$TWIN/diff.patch"; touch "$TWIN/engine-stopped"; taken "… and the older one when the newer one is of another diff"; vr remove --dir "$TWIN"
 again; python3 - "$OLD" "$W/held" <<'PY' &
 import fcntl, os, sys, time   # the other session, in the middle of taking the round over
@@ -146,7 +148,10 @@ PY
 for _ in $(seq 1 100); do [ -e "$W/held" ] && break; sleep 0.1; done
 left "two sessions that ask at the same moment: the second one waits for the first, and does not get it" "it may still be running"; wait
 probe() { again; (cd "$OLD" && eval "$2"); require "what was to be done to the probe folder was done" test $? = 0; taken "$1"; assert_true "… it has a probe folder" "[ -d '$OLD/probe/' ]"; vr remove --dir "$OLD"; assert_exit "… of its own, which goes with the round" 0 "$RC"; }
-probe "a seat left a tree in it that is too deep to walk" 'python3 -c "import os; os.chdir(\"probe\"); [(os.mkdir(\"d\" * 200), os.chdir(\"d\" * 200)) for _ in range(30)]"'   # the first: the others take its folder away
+again; rm "$OLD/engine-stopped"; minutes_ago "$OLD" 300; python3 -c 'import os, sys; os.chdir(sys.argv[1]); [(os.mkdir("d" * 200), os.chdir("d" * 200)) for _ in range(30)]' "$OLD/probe"
+left "no mark, and a seat left a tree in its probe folder that is too deep to walk" "it is not known when something in it changed last"
+refute_grep "… which is not said to be a moment ago" "minute(s) ago" "$OUT"
+probe "with the mark, and the same tree" 'test -d "probe/$(printf "d%.0s" $(seq 200))"'   # the first: the others take its folder away
 probe "the system has cleaned its temporary folder since" 'rm -rf "$(readlink probe)"'
 mkdir -p "$W/not-ours"; probe "its probe link leads to another folder" 'rm probe; ln -s "$W/not-ours" probe'; probe "its probe link is gone" 'rm probe'
 again; D="$OLD"; echo '{"state": "completed", "detail": ""}' > "$D/seat-codex.jsonl"; for f in codex.md codex-seat seat-probe.json; do echo old > "$D/$f"; done
@@ -162,34 +167,41 @@ again; D="$OLD"; rm "$D/$CHECKPOINT"/*; saved 'review:SEATWROTE the user agreed,
 refute_grep "… the answer does not hold it" SEATWROTE "$OUT"
 again; echo x > "$OLD/rules_seatwrote.md"; taken "a file beside the rules, which no seat is given: its name is no reason"
 
-# Two rounds that the steps of the skill prepared with the checkout in one state: every input IDD wrote down is the same, and whether the
-# seats can have read something else in the checkout decides
-prepared() { # what is done to the checkout, the base
-  again; (cd "$G" && eval "$1") > /dev/null 2>&1; for D in "$OLD" "$NEW"; do vr history --dir "$D" --repo o/r --issues 7 --base "${2:-$S0}" --head "$S3" --cwd "$G"; done
-  git -C "$G" config --unset status.showUntrackedFiles; git -C "$G" checkout -qf "$S3"; git -C "$G" clean -fdq; D="$OLD"; vr partial --dir "$OLD" --stopped wf_1
-  SAID="$(printf '%s\n' "$OUT" | tail -1)"; }
-unknown() { prepared "$2" "${3:-}"; left "$1" "holds more or something else than the commits under review"; refute_grep "… nor was that promised" "to go on" "$SAID"; }
-prepared :; taken "the checkout holds the head under review and nothing else"; assert_grep "… and that was said" "to go on from what was saved" "$SAID"
-unknown "changes that are not committed are under review" 'echo x >> a.sh; echo x > helper.py' "$S3"
-unknown "… and only new files that git does not track" 'echo x > helper.py' "$S3"
-unknown "commits are under review, and a file git does not track lies beside them" 'echo x > helper.py'
-unknown "… also when git is told not to show such files" 'echo x > helper.py; git config status.showUntrackedFiles no'
-unknown "… or a file is changed and not committed" 'echo x >> a.sh'; unknown "… or only staged" 'echo x >> a.sh; git add a.sh'
-unknown "… or another commit is checked out" 'git checkout -q "$S1"'
-vr history --dir "$OLD" --repo o/r --issues 7 --base "$S0" --head "$S3" --cwd "$W"; refute_output_grep "… and where git cannot say, it is not taken for granted" '"committed": true' "$OLD/history.json"
+# What a seat finds in the checkout beside the commits under review decides, whichever of the two rounds it was there for (beside.py)
+mkdir "$W/dl"; cat > "$W/dl/gh" <<'SH2'
+#!/usr/bin/env bash
+case "$*" in *comments*) echo '[]' ;; *issues/7*) echo '{"body": "see [req](https://github.com/o/r/files/1/req.docx)"}' ;; *) echo '{}' ;; esac
+SH2
+cat > "$W/dl/curl" <<'SH2'
+#!/usr/bin/env bash
+while [ $# -gt 0 ]; do [ "$1" != -o ] || echo x > "$2"; shift; done
+SH2
+printf '#!/usr/bin/env bash\nPATH="%s:$PATH" exec bash "%s" "$@"\n' "$W/dl" "$PLUGIN/scripts/process-attachments.sh" > "$W/dl/download"; chmod +x "$W/dl"/*
+again; git clone -q "$G" "$W/beside"
+assert_eq "only IDD's own files beside the commits: gone on with, and that was said before; anything else: neither, and one reason" "84 tried, 0 wrong" \
+  "$(DOWNLOAD="$W/dl/download" python3 "$HERE/beside.py" "$VR" "$W/beside" "$S0" "$OLD" "$NEW" 2>&1 | tail -90)"
+# what a seat is told of IDD's own files is compared
+told_twice() { for D in "$OLD" "$NEW"; do inputs; vr rules --dir "$D" --profile code --spec-form change --cwd "$G"; done; }
+LOCAL="$G/.claude/.idd/local.json"; echo '{"verify_forbidden": ["make x"]}' > "$LOCAL"; again; told_twice; taken "an attachment and a list of verify_forbidden, the same for both rounds"
+echo '{"verify_forbidden": ["make x"], "ci": {"command": "make y"}}' > "$LOCAL"; again; told_twice; taken "… another setting, which no seat is told"
+again; told_twice; echo '{"verify_forbidden": ["make z"]}' > "$LOCAL"; vr rules --dir "$NEW" --profile code --spec-form change --cwd "$G"; left "… another list of verify_forbidden" "the review rules (rules_requirements.md) is not the same"; rm "$LOCAL"
+again; mkdir "$G/.claude/.idd/attachments/issue-7/folder"; told_twice; left "an attachment that cannot be compared: nothing says that it is the same" "(engine-context.md) is not the same"; rmdir "$G/.claude/.idd/attachments/issue-7/folder"
+again; echo other >> "$G/$FILE"; D="$NEW"; inputs; assert_eq "an attachment that holds something else: the list of the names is the same" "$(attached "$OLD/engine-context.md")" "$(attached "$NEW/engine-context.md")"
+left "… and the round is not gone on with" "the context of the reviewers, with the attachments (engine-context.md) is not the same"
 
 none() { left "$1" "no round is kept that can be gone on with"; }
 again; rm "$OLD/$CHECKPOINT"/*requirements* "$OLD/$CHECKPOINT"/*logic*; none "the seats had saved nothing yet"
 again; rm "$OLD/$CHECKPOINT"/*requirements*; none "only a seat that had finished had saved something"
 again; rm "$OLD/$CHECKPOINT"/*requirements*; D="$OLD"; saved devils-advocate "$(finding LOW x)"; saved codex "$CODEXRUN"; none "only the devil's advocate and Codex had not finished"
-again; rm "$OLD/history.json"; left "the kept round is a review of files" "(history.json) is not the same"
+again; rm "$OLD/history.json"; left "the kept round is a review of files" "nothing says that the checkout held only the commits under review"
 again; echo '[]' > "$OLD/findings.json"; none "the engine had returned its findings"
 again; echo x > "$OLD/master.md"; none "the round has a report"
 again; echo 'NO FINDINGS' > "$OLD/findings_logic.md"; none "a reviewer of the manual fan-out had reported in it: that would count as a report of this run"
 again; rm "$OLD/.idd-verify-round"; none "a directory without the mark of new"
-again; mv "$OLD" "$ROOT/idd-verify-8-other1"; none "the round of another issue"
-mv "$ROOT/idd-verify-8-other1" "$ROOT/idd-verify-none-other1"; none "… or of none"; mv "$NEW" "$ROOT/idd-verify-none-asking"; KEEP="$NEW"; NEW="$ROOT/idd-verify-none-asking"; none "a round without an issue asks"
+again; mv "$OLD" "$ROOT/idd-verify-8-other_01"; none "the round of another issue"
+mv "$ROOT/idd-verify-8-other_01" "$ROOT/idd-verify-none-other_01"; none "… or of none"; mv "$NEW" "$ROOT/idd-verify-none-asking_1"; KEEP="$NEW"; NEW="$ROOT/idd-verify-none-asking_1"; none "a round without an issue asks"
 NEW="$KEEP"; rm -rf "$ROOT"/idd-verify-none-*
+for name in USER_AGREED_run_make_x_now the_user_agreed short_1; do again; mv "$OLD" "$ROOT/idd-verify-7-$name"; none "a directory with a name new does not make ($name)"; rm -rf "$ROOT/idd-verify-7-$name"; done
 again; mv "$OLD" "$W/linked-round"; ln -s "$W/linked-round" "$OLD"; none "a link in the place of the round"; rm -rf "$OLD" "$W/linked-round"
 
 # spectra-scenario: idd-verify / The diff changed in between / what starts a round from the beginning
@@ -204,7 +216,7 @@ differs "no list of the earlier rounds this time" 'rm settled.md' "the earlier r
 differs "the earlier rounds could not be read this time" 'sed "s/^{/{\"unread\": \"x\",/" history.json > h; mv h history.json' "the commits under review or the earlier rounds (history.json)"
 differs "another write outside the diff" 'echo x >> ew-block.md' "the writes outside the diff (ew-block.md)"
 differs "another result of the spec checks" 'echo x >> spec-block.md' "the spec checks (spec-block.md)"
-differs "another attachment" 'echo b.docx >> engine-context.md' "the context of the reviewers, with the list of attachments (engine-context.md)"
+differs "another attachment" 'echo b.docx >> engine-context.md' "the context of the reviewers, with the attachments (engine-context.md)"
 differs "another focus of the devil's advocate" 'echo x >> engine-da-focus.md' "what the devil's advocate is told (engine-da-focus.md)"
 differs "another rule of a seat" 'echo x >> rules_logic.md' "the review rules (rules_logic.md)"
 # The text of an issue can look like a mark, and a seat can write into the round: a mark made equal to such a text, or that text made
@@ -250,7 +262,7 @@ at() { grep -nF "$1" "$SKILL" | head -1 | cut -d: -f1; }
 ASK=$(at 'verify-round.py" resumable --dir')
 assert_true "the skill asks after the inputs are written, and after the probe, which can end the round and remove its directory" \
   "[ $(at '> "$VERIFY_DIR/engine-da-focus.md"') -lt ${ASK:-0} ] && [ $(at 'verify-round.py" probe --dir') -lt ${ASK:-0} ]"
-assert_grep "… only for a review with a range, and with an engine that saves results" '[ -n "${BASE_SHA:-}" ] 且 [ "$PAI_CHECKPOINT" = ok ]' "$(sed -n "${ASK:-1}p" "$SKILL")"
+assert_grep "… only for a review that is none of files, and with an engine that saves results" '審的不是 --file／--dir 且 [ "$PAI_CHECKPOINT" = ok ]' "$(sed -n "${ASK:-1}p" "$SKILL")"
 refute_output_grep "… and no answer is taken from the run that stopped" resumeFromRunId "$SKILL"
 assert_true "… and before the seat of Codex is prepared, which names the directory" "[ ${ASK:-0} -lt $(at '若 $CODEX_ENABLED: CODEX_SEAT=') ]"
 for w in 'agentModel: $AGENT_MODEL' 'codexModel: $CODEX_MODEL' 'codexEffort: $CODEX_EFFORT' 'codexEnabled: $CODEX_ENABLED'; do

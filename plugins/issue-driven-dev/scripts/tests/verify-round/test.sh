@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # verify-round suite — scripts/verify-round.py, the mechanical parts of one /idd-verify round
 # (#349, #378, #472, #489, #504, #537, #561, #632, #643, #743, #872, #987; rounds.sh: #514, #596, #616, #629, #634, #647, #782, #798;
-# prompts.sh: #887; checkpoint.sh: #417).
+# prompts.sh: #887; checkpoint.sh and its table beside.py: #417).
 # `gh` is a stand-in that renders markdown with the pinned parser; codex-call is a stand-in that records its arguments.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -28,8 +28,8 @@ assert_eq "it is below the user's cache, not the system's temporary folder" "$RO
 echo x > "$D/diff.patch"
 vr remove --dir "$D"; assert_exit "remove: the directory of a round" 0 "$RC"; assert_file_absent "… is gone" "$D"
 vr remove --dir "$D"; assert_exit "remove again: nothing to do" 0 "$RC"
-mkdir -p "$ROOT/other" "$W/idd-verify-7-abcdef"; echo keep > "$ROOT/other/f"; ln -s "$A" "$ROOT/idd-verify-7-linked"; mkdir "$ROOT/idd-verify-7-nomark"
-for p in "$ROOT/other" "$W/idd-verify-7-abcdef" "$ROOT/idd-verify-7-linked" "$ROOT/idd-verify-7-nomark" "$ROOT" "$HOME"; do
+mkdir -p "$ROOT/other" "$W/idd-verify-7-abcdefgh"; echo keep > "$ROOT/other/f"; ln -s "$A" "$ROOT/idd-verify-7-linked_1"; mkdir "$ROOT/idd-verify-7-nomark_1"
+for p in "$ROOT/other" "$W/idd-verify-7-abcdefgh" "$ROOT/idd-verify-7-linked_1" "$ROOT/idd-verify-7-nomark_1" "$ROOT" "$HOME"; do
   vr remove --dir "$p"; assert_exit "remove refuses ${p##*/}" 1 "$RC"; assert_true "… and leaves it" "[ -e '$p' ]"
 done
 python3 - "$A" <<'PY'
@@ -38,7 +38,7 @@ d, old = sys.argv[1], time.time() - 15 * 86400
 for n in os.listdir(d): os.utime(os.path.join(d, n), (old, old), follow_symlinks=False)   # the probe link itself (#590)
 os.utime(d, (old, old))
 PY
-new_round; assert_file_absent "new: a round left 15 days ago is removed" "$A"; assert_true "… a directory without the mark is not" "[ -d '$ROOT/idd-verify-7-nomark' ]"
+new_round; assert_file_absent "new: a round left 15 days ago is removed" "$A"; assert_true "… a directory without the mark is not" "[ -d '$ROOT/idd-verify-7-nomark_1' ]"
 B="$D"; python3 -c 'import os,sys,time; o=time.time()-15*86400; os.utime(sys.argv[1],(o,o))' "$B"   # its mark is new
 new_round; assert_true "new: a round with a file of this week is kept" "[ -d '$B' ]"
 vr new --issue ""; assert_true "a review without an issue gets one too" "[ -d '$OUT' ]"

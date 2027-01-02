@@ -724,13 +724,13 @@ PROBE_NOTE=" Probe dir: $VERIFY_DIR/probe — any test data or probe you make go
 # 把印出的那一行告訴使用者。結束碼 0 或 11（分不清）→ 照常派出；10（額度用完）→ 照 references/verify-round.md〈額度用完時〉：
 # attended 沒帶 --accept-no-cross-model 就先問，unattended 沒帶就在這裡停下；接受的話 CODEX_ENABLED=false，seat 記 quota
 若 $CODEX_ENABLED: python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" probe --dir "$VERIFY_DIR" --codex-call "$PAI_CODEX_CALL" --model "$CODEX_MODEL"
-# ── 上一次的引擎沒有跑完時接著做（#417）：只在這次會用引擎（下面 Tier 1 的條件成立）、$PAI_CHECKPOINT 是 ok，而且有 git 範圍時問 ──
+# ── 上一次的引擎沒有跑完時接著做（#417）：只在這次會用引擎（下面 Tier 1 的條件成立）、$PAI_CHECKPOINT 是 ok，而且審的不是 --file／--dir 時問 ──
 # 放在探測之後：探測說停下時刪掉的是剛準備的這一輪，不是留著的那一輪。印一行 JSON，round 是一個目錄時：告訴使用者接著做哪一輪
-# （seats 是接著做的有幾席），對剛準備的這一輪跑 verify-round.py remove，再把 VERIFY_DIR 換成 round，之後每一步都用它
+# （seats 是存下了結果而還沒做完的有幾席；其中哪幾席接著做，由引擎決定），對剛準備的這一輪跑 verify-round.py remove，再把 VERIFY_DIR 換成 round，之後每一步都用它
 # （DIFF_FILE、$PROBE_NOTE、兩個引擎輸入檔、rules_<席位>.md 也是它的）。round 是 null，或結束碼不是 0：用剛準備的這一輪，把 why 告訴
 # 使用者。why 說留著的一輪可能還在跑、而且有人在場時，派席次之前先問他：確定它停了，就照 why 印的指令標記，再問一次 resumable。
 # 規則在 references/verify-round.md〈引擎沒有跑完時〉
-若 Tier 1 的條件成立 且 [ -n "${BASE_SHA:-}" ] 且 [ "$PAI_CHECKPOINT" = ok ]: python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" resumable --dir "$VERIFY_DIR"
+若 Tier 1 的條件成立 且 審的不是 --file／--dir 且 [ "$PAI_CHECKPOINT" = ok ]: python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" resumable --dir "$VERIFY_DIR"
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" codex-prompt --dir "$VERIFY_DIR"
 若 $CODEX_ENABLED: CODEX_SEAT=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" codex-seat --dir "$VERIFY_DIR" --codex-call "$PAI_CODEX_CALL")
 否則: python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" seat --dir "$VERIFY_DIR" --skipped cloud   # 探測說額度用完時寫 quota；使用者同意這輪不含跨模型的其他情況寫 declined；engine team 寫 team

@@ -5,7 +5,7 @@
 
 ## 2. 實作
 
-- [x] 2.1 [after: 1.1, 1.2] requirement「An engine run that did not finish leaves partial results, not a report」：`verify-round.py` 的 `OWN_FILES` 與 `all_committed`，附件清單前面的 SHA-256，`lib/enginerecords.py` 的 `difference` 對兩輪給同一個原因；驗證：`verify-round` suite 0 失敗
+- [x] 2.1 [after: 1.1, 1.2] requirement「An engine run that did not finish leaves partial results, not a report」：`verify-round.py` 的 `OWN_FILES` 與 `all_committed`，附件清單後面的 SHA-256，`lib/enginerecords.py` 的 `difference` 對兩輪給同一個原因；驗證：`verify-round` suite 0 失敗
 - [x] 2.2 [after: 2.1] 同一條 requirement：不知道什麼時候有變動時照實說，回答說由引擎決定哪幾席接著做，只認 `new` 會取的名稱；驗證：`verify-round` suite 0 失敗
 
 ## 3. 收尾

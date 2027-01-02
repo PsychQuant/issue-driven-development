@@ -2,8 +2,8 @@
 
 From 2.26.0 on, each seat of parallel-ai-agents writes down what it finds while it works, one file for each seat, in the folder
 it is given; the format is in that plugin's references/checkpoint-protocol.md. Every seat can write into the round's directory,
-so what stands there is data: it is shown on the terminal and never posted. A round is gone on with only when every input of the
-review is that of the round just prepared; one with an input that cannot be compared is never gone on with.
+so what stands there is data: it is shown on the terminal and never posted. A round is gone on with only when what its seats could
+read is what those of the round just prepared can read: what IDD gives them is compared, and the checkout held nothing else.
 """
 import json
 import os
@@ -21,7 +21,7 @@ SIZE_MAX, LINE_MAX = 5_000_000, 300
 # What the seats read, and what it is called when it is not the same in two rounds
 INPUTS = {"diff.patch": "the diff", HISTORY: "the commits under review or the earlier rounds", "context.md": "the text of the issue",
           "settled.md": "the earlier rounds and decisions", "ew-block.md": "the writes outside the diff",
-          "spec-block.md": "the spec checks", CONTEXT: "the context of the reviewers, with the list of attachments",
+          "spec-block.md": "the spec checks", CONTEXT: "the context of the reviewers, with the attachments",
           DA_FOCUS: "what the devil's advocate is told", **{f"rules_{seat}.md": "the review rules" for seat in SEATS}}
 NEEDED = ("diff.patch", HISTORY, "context.md", CONTEXT, DA_FOCUS)
 
@@ -78,7 +78,7 @@ def records(x):
 
 def comparable(d):
     """Whether two commits say all that the seats of the round at `d` could read of the repository: `history` found nothing else in
-    the checkout. A seat reads the files there, so else one of them can have changed without a trace in any input of the round."""
+    the checkout but IDD's own files. A seat reads the files there, so else one can have changed without a trace in any input."""
     try:
         with open(os.path.join(d, HISTORY), encoding="utf-8") as fh:
             return json.load(fh)["committed"] is True
@@ -124,7 +124,12 @@ def pieces(d, name):
 
 
 def difference(old, new):
-    """The first input that is not the same in both rounds, in words; None when they are all the same."""
+    """Why the seats of the one round can have read something else than those of the other, in words; None when they cannot."""
+    for d, which in ((old, "kept"), (new, "new")):
+        if not comparable(d):
+            return (f"nothing says that the checkout held only the commits under review and IDD's own files when the {which} round was "
+                    "prepared, so its seats can have read something else there; `git status` shows what is there now, but not a file "
+                    "that git was told to pass over")
     for name, what in INPUTS.items():
         if pieces(old, name) != pieces(new, name):
             return f"{what} ({name}) is not the same"
