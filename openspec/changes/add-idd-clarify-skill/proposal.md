@@ -13,6 +13,8 @@ IDD skill graph 目前只覆蓋兩個 quality axis:
 
 **Recursive evidence**(本 session 4 instances):D06 group registry collision(#815)/ v3 design Step 4.8 collision(scout 抓到)/ `df_qef_customer_attributes` 來源未指定 / Design 三輪過抽象。每一次都需要 user push back。Codify `idd-clarify` 後 AI 不會繼續犯這類 — 而是 surface 給 user dismiss / resolve。
 
+**GitHub-side tracker**: #135
+
 ## What Changes
 
 新增 **composable primitive `/idd-clarify`** + 既有 skills 兩處 patch:
@@ -59,3 +61,22 @@ IDD skill graph 目前只覆蓋兩個 quality axis:
   - Modified: `plugins/issue-driven-dev/plugin.json` — minor version bump(new skill = backward compat additive)
   - Modified: `plugins/issue-driven-dev/README.md` — 加 idd-clarify 進 skill matrix + changelog row
   - Modified: `plugins/issue-driven-dev/MANIFESTO.md` — 加 三軸 framing 進 quality-axis section(若無則新建)
+
+## 封存前的更新（2027-01-02，#952）
+
+這個 change 的程式早就出貨了，只有封存沒有做。delta 的 11 條 requirement 逐條和主規格比對過內容，只留下主規格還缺、而且現在仍然成立的 3 條，改寫成現在的行為，歸到現有的 `idd-clarify`：
+
+| 原來的 requirement | 結果 |
+|---|---|
+| idd-clarify standalone primitive surfacing | 主規格 `idd-clarify` 已經有；第三欄後來由 #294 改成「Question for you」 |
+| idd-clarify status resolution interface | 主規格已經有，只缺改變決定時保留原來的狀態與時間，補成「A status change keeps the earlier status and its time」 |
+| idd-clarify operates on existing issues only | 缺，補成「/idd-clarify works on an existing issue only」 |
+| idd-clarify terminology library reload per invocation | 缺，補成「The terminology library is read again on every run」 |
+| idd-diagnose Step 0.5 Clarity Surface PR Gate | 主規格 `idd-diagnose-clarity-gate` 已經有 |
+| idd-diagnose Step 0.5 backward compat for legacy issues | 同上 |
+| idd-diagnose Step 0.5 unattended-mode contract deferred to sister | 過時：#137 已經定案，契約在 `references/unattended-contract.md` |
+| idd-issue Step 4.6 auto-delegate to idd-clarify | 主規格 `idd-clarify` 已經有 |
+| idd-issue Step 4.6 failure handling | 主規格 `third-party-target` 與 `idd-clarify` 已經有 |
+| idd-diagnose 與 idd-issue 的 Bootstrap TaskCreate entry（2 條） | 只規定一行文字怎麼寫，是實作細節，不搬 |
+
+T9 到 T11 是合併之後才能做的實測，沒有照原文做過。現在由 `clarify-unattended`、`clarity-gate`、`clarity-rows`、`clarity-block-and-row`、`third-party-target` 這五個 suite 與之後的實際使用取代。

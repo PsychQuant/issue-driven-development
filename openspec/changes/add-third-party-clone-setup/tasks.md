@@ -24,7 +24,8 @@
 
 ## 3. idd-issue Step 0.5.E third-party branch
 
-- [~] 3.1 Detection logic lives as inline skill pseudocode in Step 0.5.E (same as existing E1/E2 — not unit-tested independently). The testable extracted portion (the ignore-block write) is covered by task 1's `git-ignore-block` test suite. A dedicated harness for the detection branch would require extracting detection into a script — reasonable follow-up, not done this pass.
+- [x] 3.1 Detection logic lives as inline skill pseudocode in Step 0.5.E (same as existing E1/E2 — not unit-tested independently). The testable extracted portion (the ignore-block write) is covered by task 1's `git-ignore-block` test suite. A dedicated harness for the detection branch would require extracting detection into a script — reasonable follow-up, not done this pass.
+  - **結案（2027-01-02，#952）**：suite `third-party-clone` 從 SKILL.md 切出偵測區塊執行，不必先抽成 script。
 - [x] 3.2 Implement hybrid detection — refined: `viewerPermission` folded into the existing `gh repo view` call (owner-mismatch pre-filter → permission ∈ {WRITE,MAINTAIN,ADMIN}=own), ordered after E2. Zero extra API round-trip even on mismatch.
 - [x] 3.3 Implement 3-option routing (E-TP: upstream + visibility warning / tracking repo via --target, no auto-create / local-only)
 - [x] 3.4 On chosen option: write `.claude/.idd/local.json` (github_repo + `pr_policy: never`) + call `git-ignore-block.sh` (direction=exclude, target=`.git/info/exclude`, pattern `.claude/.idd/` + legacy)
@@ -37,12 +38,14 @@
 
 ## 5. idd-config init parity
 
-- [~] 5.1 Detection + routing is inline skill pseudocode (mirrors Step 0.5.E); shared write path is the task-1-tested helper. No separate harness this pass (same rationale as 3.1).
+- [x] 5.1 Detection + routing is inline skill pseudocode (mirrors Step 0.5.E); the shared write path is the helper that the suite of task 1 tests. No separate harness this pass (same rationale as 3.1).
+  - **結案（2027-01-02，#952）**：同 3.1，含寫出的設定與 exclude 呼叫。
 - [x] 5.2 Implement parity — idd-config init gains E-TP branch (fork → third-party → E1) + E-TP write recipe (new-path config + pr_policy never + git-ignore-block.sh); bootstrap task descriptions updated.
 
 ## 6. idd-all Phase 0.5 third-party default
 
-- [~] 6.1 Resolution is inline skill pseudocode; precedence doc updated (entry 7.5). No separate harness this pass (same rationale as 3.1).
+- [x] 6.1 Resolution is inline skill pseudocode; precedence doc updated (entry 7.5). No separate harness this pass (same rationale as 3.1).
+  - **結案（2027-01-02，#952）**：suite `third-party-clone` 執行 Phase 0.5 的區塊。
 - [x] 6.2 Implement — Phase 0.5 IS_FORK=false branch gains third-party detection; overrides ONLY the `absent` default → `(direct-commit, attended)`; explicit `--pr`/`--no-pr` (top) and explicit pr_policy always/never still win. Precedence list gains entry 7.5.
 
 ## 7. Backward-compat regression
@@ -53,5 +56,6 @@
 
 ## 8. Version + changelog
 
-- [~] 8.1 Bump plugin version — DEFERRED to release cut (change not fully complete: task 2 pending). plugin.json stays 2.86.0 for now.
+- [x] 8.1 Bump plugin version — DEFERRED to release cut (change not fully complete: task 2 pending). plugin.json stays 2.86.0 for now.
+  - **結案（2027-01-02，#952）**：後來的發布已經做完；這個功能早就在已發布的版本裡。
 - [x] 8.2 CHANGELOG `[Unreleased]` entry referencing #192

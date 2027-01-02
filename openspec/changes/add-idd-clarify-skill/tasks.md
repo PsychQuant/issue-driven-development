@@ -53,23 +53,26 @@
    - Current(check) → v2.71.0(minor bump — new skill = backward compat additive)
    - 更新 plugin description 加 idd-clarify
 
-- [~] T9. Self-test:跑 `/idd-clarify <existing-issue-#N>` against ai_martech_global_scripts #804(或 fixture issue) — **deferred to post-merge smoke**
+- [x] T9. Self-test:跑 `/idd-clarify <existing-issue-#N>` against ai_martech_global_scripts #804(或 fixture issue) — **deferred to post-merge smoke**
    - 驗證 6 個 seed pattern 至少 detect 「特徵值 + K-means context」這一條(real-data integration smoke)
    - 驗證 `--status dismissed=N` 跟 `--status resolved=N` 都正確 PATCH
    - 驗證 dismissed → resolved transition 保留歷史
    - **Skip reason**: requires plugin reload — Claude Code session 載入的是 pre-merge plugin version,新 skill 檔案在 disk 但 runtime 尚未 wire。post-merge `claude plugin update issue-driven-dev` 後 user 手動 smoke。本 PR 保留 SKILL.md 內 4 個 Example sections 作為手動 smoke test plan。
+   - **結案（2027-01-02，#952）**：不照原文執行。`--status` 的寫回與狀態改變時保留歷史由 suite `clarity-rows`、`clarity-block-and-row` 與 `issue-body` 檢查；偵測由模型判斷，靠之後的實際使用。
 
-- [~] T10. Self-test idd-issue Step 4.6:跑 `/idd-issue` 對 doc source(fixture .docx) — **deferred to post-merge smoke**
+- [x] T10. Self-test idd-issue Step 4.6:跑 `/idd-issue` 對 doc source(fixture .docx) — **deferred to post-merge smoke**
    - 驗證 new issue body 末段含 `### Clarity Surface` annotation block
    - 驗證 `--multi-finding` mode 跑同 source 時 skip Step 4.6
    - 驗證 idd-clarify fail simulation(temp rename library file)→ deferred placeholder 寫入
    - **Skip reason**: 同 T9 — Step 4.6 是 SKILL.md prose patch,需 plugin reload 後 idd-issue 才會 delegate 新 step。手動 smoke per spec idd-issue-clarity-step scenarios。
+   - **結案（2027-01-02，#952）**：不照原文執行。Step 4.6 的委派與失敗時的處理由 suite `third-party-target` 檢查，無人值守時的寫法由 `clarify-unattended` 檢查。
 
-- [~] T11. Self-test idd-diagnose Step 0.5:跑 `/idd-diagnose <N>` — **deferred to post-merge smoke**
+- [x] T11. Self-test idd-diagnose Step 0.5:跑 `/idd-diagnose <N>` — **deferred to post-merge smoke**
    - Against issue with surfaced row → exit non-zero with REFUSE message
    - Against issue with all dismissed → proceed normally
    - Against legacy issue (no block) → proceed normally with log line
    - **Skip reason**: 同 T9 — Step 0.5 是 SKILL.md prose patch。手動 smoke per spec idd-diagnose-clarity-gate scenarios(4 個 Behavior scenarios + backward compat scenario)。
+   - **結案（2027-01-02，#952）**：不照原文執行。Step 0.5 的拒絕、放行與沒有區塊的舊 issue 由 suite `clarity-gate` 與 `clarity-rows` 檢查。
 
 ## Phase 5: Cross-co Verify(per IC_P002 commercial consumer impact)
 

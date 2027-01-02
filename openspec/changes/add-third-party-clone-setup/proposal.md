@@ -38,3 +38,22 @@ IDD 的 target-resolution（`idd-issue` Step 0.5.E）目前只有兩條 branch�
 - `idd-third-party-clone-detection`: `idd-issue` Step 0.5.E 新增 third-party clone branch — hybrid 偵測（owner-mismatch cheap pre-filter → push-permission probe），偵測到時走 3-option routing（upstream / 自己的 tracking repo via `--target`+config / local-only），排序在 fork E2 之後、E1 之前；`/idd-config init` parity；backward compat 保證 E1 與 fork 路徑不變。
 - `idd-third-party-config-placement`: 文件化並實作 config-placement × ignore-mechanism 矩陣 — third-party clone 預設 `.git/info/exclude` 擋 `.claude/.idd/` + `pr_policy: never`；`idd-all` Phase 0.5 對 third-party 套用 `pr_policy: never` 預設；config-protocol mechanism 5 收錄偵測條款。
 - `git-ignore-block-writer-helper`: 抽出一個 idempotent、marker-delimited 的 git ignore-block writer primitive，以參數區分目標檔（`.gitignore` vs `.git/info/exclude`）與方向（re-include vs exclude）+ 處理 git「parent-dir-excluded」quirk；Stage 4.5 #55 carve-out 重構為呼叫此 primitive，行為位元等價。
+
+## 封存前的更新（2027-01-02，#952）
+
+這個 change 的程式早就出貨了，只有封存沒有做。delta 的 9 條 requirement 逐條和主規格比對過內容，仍然成立的改寫成現在的行為，歸到三份現有的主規格：
+
+| 原來的 requirement | 結果 |
+|---|---|
+| shared idempotent git ignore-block writer primitive | `git-ignore-block-writer-helper`：「The helper keeps one block for each marker」。內容有變的區塊不是原地換掉，是刪掉舊的、把新的接在檔尾 |
+| Stage 4.5 carve-out refactor preserves behavior | 同一份：「The carve-out for the run log is not offered in someone else's clone」，含一次性的遷移與 #193 |
+| idd-issue Step 0.5.E third-party clone detection branch | `third-party-target`：「Someone else's clone is recognised before the target is asked」。機制過時：不再另外查 push 權限，看同一次 `gh repo view` 的 `viewerPermission` |
+| idd-issue third-party routing options、idd-config init third-party parity | 併入上面那一條 |
+| third-party clone config-placement defaults | `third-party-target`：「The configuration of someone else's clone stays out of that repository」 |
+| config-protocol documents the placement matrix | 併入上面那一條，不單獨規定文件要有表格 |
+| idd-issue Step 0 Bootstrap reflects third-party detection | 只規定一行文字怎麼寫，是實作細節，不搬 |
+| idd-all Phase 0.5 third-party pr_policy default | `idd-pr-hitl-modes`：「Mode resolution from pr_policy and flags」多一步。主規格原來寫沒有 `pr_policy` 就一律走 PR，和出貨的程式矛盾；以程式為準，因為沒有寫入權就推不上去 |
+
+讀不到登入帳號時，程式把 repo 當成使用者自己的。主規格照寫這個限制，沒有改程式。
+
+3.1、5.1、6.1 當時沒有寫的測試，現在由 suite `third-party-clone` 補上：它從三個 SKILL.md 切出區塊，在 bash 與 zsh 裡照原樣執行。
