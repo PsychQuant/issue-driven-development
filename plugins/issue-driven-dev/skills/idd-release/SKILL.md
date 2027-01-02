@@ -112,7 +112,7 @@ python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/release-scope.py" check --repo-root "$
 | `late` | 條目寫進了已經發布的版本底下 | 搬到 `[Unreleased]` |
 | `unmarked` | 現有用法失效，沒有條目標 BREAKING | 在那個條目標上 |
 | `open` | PR 合併了，issue 還開著 | 做完的用 `/idd-close`；只做一部分的說出來。不擋發布 |
-| `ci` | 那個 commit 的 CI 沒有全過 | 還在跑就等；失敗就先修；`ci` 列是 `none` 時說出這個 repo 沒有 CI，不用等 |
+| `ci` | 那個 commit 的 CI 沒有全過 | 還在跑就等；失敗就先修。沒有檢查也沒有 workflow：說出這個 repo 沒有 CI，不用等。沒有檢查但有 workflow：剛推上去時還沒出現，過幾分鐘再看一次，還是沒有就說出來 |
 | `raised` | 預設 branch 上的版本號比裝到的高 | 這次的號碼不能比它低 |
 | `not-there` | `marketplace.json` 指定的 tag 不存在，現在沒有人裝得起來 | 先處理這一項 |
 
@@ -141,7 +141,7 @@ if is_unattended_for "$CWD"; then echo "UNATTENDED: print the check, ask nothing
 2. 先不發。
 3. 先處理：`<最重要的一項>`。
 
-`ready` 有任何一列 `stop` 時不列「發布」，說明要先處理什麼；雲端 session 一定有一列，因為雲端推不了 tag。建議的選項：有 `stop` 或 `unknown`，或有 `empty`、`late`、`unmarked`、`ci`（`none` 不算）、`not-there` 之一，或 repo 的步驟裡有還沒做的時，建議「先處理」；其他情況建議「發布」。
+`ready` 有任何一列 `stop` 時不列「發布」，說明要先處理什麼；雲端 session 一定有一列，因為雲端推不了 tag。建議的選項：有 `stop` 或 `unknown`，或有 `empty`、`late`、`unmarked`、`ci`（沒有 CI 的 repo 不算）、`not-there` 之一，或 repo 的步驟裡有一項要在發版之前做、Step 4 與 `plugin-deploy` 都不會做、現在還沒做時，建議「先處理」；其他情況建議「發布」。
 
 - **先不發**：結束。
 - **先處理**：changelog 的條目與 BREAKING 標記可以跟著發版的 commit 一起改，所以把要改的文字給人看，回到這一題。其他的用原本的 skill 做：結案用 `/idd-close`，要改程式就開 issue。做完從 Step 1 重來。
@@ -153,7 +153,7 @@ if is_unattended_for "$CWD"; then echo "UNATTENDED: print the check, ask nothing
 3. 改 `CHANGELOG.md`：`## [Unreleased]` 留著，在它下面加 `## [<版本>] - <今天的日期>`，把條目移過去；補上人同意補的條目與 BREAKING 標記。沒有 `CHANGELOG.md` 就不建。
 4. 改 README 裡寫著這個 plugin 版本的地方。不改 `plugin.json` 與 `marketplace.json`，那是下一步的事。
 5. commit，**不推**。訊息用 `chore: prepare <plugin> <版本>`，issue 的寫法照 [`rules/commit-issue-reference.md`](../../rules/commit-issue-reference.md)。
-6. 再跑一次 `ready`，這次加上 `--prepared`。`local` 的每一列都會跟著這一版推出去，所以一列一列看：只能是這次的 commit，而且只改 changelog、README 與版本號。有別的就先給人看，他沒有同意就不往下。
+6. 再跑一次 `ready`，這次加上 `--prepared`。`local` 的每一列（包括 `not committed`）都會跟著這一版推出去，所以一列一列看：只能是這次的 commit，而且只改 changelog、README 與版本號。有別的就先給人看，他沒有同意就不往下。
 
 ### Step 5: 發布
 
@@ -171,7 +171,7 @@ if is_unattended_for "$CWD"; then echo "UNATTENDED: print the check, ask nothing
 **拿掉這次的 commit**，照順序：
 
 1. `git log --oneline origin/<預設 branch>..HEAD`：只有這次發版的 commit 才往下。有別的就不動，列給使用者看。
-2. `git status --short`：這次改到一半、還沒有 commit 的檔案（changelog、README、`plugin.json`、`marketplace.json`），一個一個寫出名字，用 `git restore --staged --worktree -- <檔案>` 還原。別的檔案不是這次改的，不動。
+2. `git status --short`：這次改到一半、還沒有 commit 的檔案（changelog、README，和 `plugin-deploy` 改過版本號的檔案：`plugin.json`、`marketplace.json`，有的 plugin 還有 `package.json`、`pyproject.toml`、`Version.swift` 這類），先用 `git diff` 看過，一個一個寫出名字，用 `git restore --staged --worktree -- <檔案>` 還原。別的檔案不是這次改的，不動。
 3. `git reset --keep origin/<預設 branch>`。它拒絕時什麼都沒有改，說出是哪個檔案擋住。
 4. 本機有這次的 tag 而 `git ls-remote --tags origin <tag>` 沒有印出東西時，`git tag -d <tag>`；留著的話，下一次發同一個號碼會停下來。
 

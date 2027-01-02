@@ -63,7 +63,7 @@ claude --plugin-dir issue-driven-development/plugins/issue-driven-dev
 
 使用者裝到哪一個版本，由 `.claude-plugin/marketplace.json` 的 `source` 決定（#998）。合併到 `main` 的改動，要等發版才會到使用者手上。
 
-用 `/harness-devtools:plugin-deploy`（`harness-devtools` 3.5.0 以上），在本機、更新到最新的 `main` 上做：
+在本機、更新到最新的 `main` 上，跑 `/idd-release`（#1004）。它先列出這一版涵蓋什麼、有什麼對不上、建議哪個版本號，人選了「發布」，才照下面的步驟做，最後再裝一次確認。發布的那一步用 `/harness-devtools:plugin-deploy`（`harness-devtools` 3.5.0 以上）。不用 `/idd-release` 時，自己照順序做：
 
 1. 發 `issue-driven-dev` 時，先跑 `bash plugins/issue-driven-dev/scripts/release-idd-binary.sh check`。結束碼是 1 時，先照那支程式開頭的步驟發布執行檔，更新本機的 `main`，再跑一次到結束碼是 0。要在第 2 步之前做：`main` 上有還沒推的 commit 時，執行檔發不出去。
 2. 在那個 plugin 的 `CHANGELOG.md` 的 `[Unreleased]` 下面加上這一版的標題（`## [<版本>] - <日期>`），把它的 README 與這個檔案裡的版本也改好，commit，不用推。

@@ -188,6 +188,7 @@ note '### Breaking
 
 - Breaking a long line in two works (#6)
 - One line that **breaking** is in, and (breaking a rule) (#6)
+- \`breaking\` is a word of the configuration (#6)
 - No breaking changes (#6)'; number "an empty heading Breaking, and sentences with the word in small letters" "patch|1.2.1" "x (#6)"
 for line in '- **Breaking:** x (#6)' '- **Breaking for direct consumers**: x (#6)' '- Breaking change: x (#6)' '- The other name（breaking）。 (#6)' '- x [breaking] (#6)'; do
   note "$line"; number "marked in small letters: $line" "major|2.0.0" "x (#6)"
@@ -282,10 +283,10 @@ assert_exit "what names an issue: … and the exit code says it" 1 "$RC"
 
 # main merged into the branch of a pull request: the numbers in the title of that merge are those of other changes
 START; g checkout -q -b topic2; echo f > "$R/plugins/alpha/a.sh"; commit "fix: a (#21)"; g checkout -q -b inner; echo f > "$R/plugins/alpha/i.sh"; commit "no number"
-g checkout -q topic2; echo f > "$R/plugins/alpha/t.sh"; commit "more"; g merge -q --no-ff -m "Merge pull request #31 from acme/inner" inner
+g checkout -q topic2; echo f > "$R/plugins/alpha/t.sh"; commit "more"; g merge -q --no-ff -m "Merge PR #31: what was left (#24)" inner
 g checkout -q main; echo f > "$R/plugins/alpha/b.sh"; commit "fix: b (#22)"; direct; g checkout -q topic2; g merge -q --no-ff -m "Merge main (#22, #23) into topic2" main
 g checkout -q main; g merge -q --no-ff -m "Merge pull request #11 from acme/topic2" topic2; push; run --plugin alpha
-assert_eq "what names an issue: not the title of a merge of main" "PR #11|Fix a thing|a.sh, i.sh, t.sh|#21; PR #31
+assert_eq "what names an issue: not the title of a merge of main" "PR #11|Fix a thing|a.sh, i.sh, t.sh|#21, #24; PR #31
 $(g rev-parse --short=12 HEAD^1)|fix: b (#22)|b.sh|#22" "$(of change)"
 g branch -q -D topic2 inner
 
@@ -334,7 +335,9 @@ ci_case "one failed" "$GREEN, {\"name\": \"b\", \"status\": \"completed\", \"con
 passed|1" "ci|not every check of the branch has passed"
 ci_case "one is running" "{\"name\": \"b\", \"status\": \"in_progress\"}" "running|b
 passed|0" "ci|not every check of the branch has passed"
-ci_case "none" "" "none" "ci|GitHub has no check for this commit"
+ci_case "none" "" "none" "ci|GitHub has no check for this commit, and there are no workflows"
+mkdir -p "$R/.github/workflows"; echo x > "$R/.github/workflows/t.yml"; commit "ci (#6)"; push; direct
+ci_case "none yet" "" "none" "ci|GitHub has no check for this commit, and there are workflows: it may be too early"
 ci_case "one of two with the same name failed" "{\"name\": \"suites\", \"status\": \"completed\", \"conclusion\": \"failure\"}, $GREEN" "failed|suites
 passed|0" "ci|not every check of the branch has passed"
 checks "$GREEN"; put "/commits/$(g rev-parse HEAD)/status?per_page=100" '{"statuses": [{"context": "old", "state": "failure"}]}'; run --plugin alpha
@@ -428,6 +431,10 @@ echo x > "$R/plugins/alpha/wip.sh"; commit "wip: half done"
 ready "a commit that is not of this release is shown too" "local	$(g rev-parse --short=12 HEAD)	wip: half done	plugins/alpha/wip.sh
 local	$(g rev-parse --short=12 HEAD~1)	prepare	extra
 ok	main	$BASE12" "$BASE12" --prepared; g reset -q --hard HEAD~1
+echo x > "$R/plugins/alpha/wip.sh"; manifest plugins/alpha 1.3.0; git -C "$R" mv extra extra2
+ready "what is not committed is shown too" "local	$(g rev-parse --short=12 HEAD)	prepare	extra
+local	not committed		extra, extra2, plugins/alpha/.claude-plugin/plugin.json, plugins/alpha/wip.sh
+ok	main	$BASE12" "$BASE12" --prepared; g reset -q --hard; rm "$R/plugins/alpha/wip.sh"
 git clone -q "$W/o.git" "$W/other"; git -C "$W/other" commit -q --allow-empty -m "feat!: of somebody else"; git -C "$W/other" push -q origin main
 NEXT=$(git -C "$W/other" rev-parse HEAD)
 MOVED="main moved to $(printf %.12s "$NEXT") after the check: start again
