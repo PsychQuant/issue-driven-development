@@ -461,6 +461,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `spectra coverage` still lists each Scenario itself, an entry whose `example` is `null`. `references/spec-wrapper.md`
   now says that this is expected and needs no marker, that an entry with the name of an Example is one without the
   marker, and that the link check decides. Change `idd-899-coverage-scenario-entry`.
+- **Two changes that were done are archived, and the spec of `idd-all` no longer contradicts it (#952).**
+  `add-idd-clarify-skill` (#135) and `add-third-party-clone-setup` (#192) had shipped long ago and still stood under
+  `openspec/changes/`. What the main specs lacked of them, and is still true, is now in `idd-clarify`,
+  `git-ignore-block-writer-helper`, `third-party-target` and `idd-pr-hitl-modes`, written as the code behaves today. The
+  last one said that a missing `pr_policy` always means a pull request; in a repository you cannot write to, `idd-all`
+  commits locally, and the spec, `references/pr-flow.md` and `docs/commands.md` now say so. `config-protocol.md` no
+  longer says that `idd-all` ignores `pr_policy`. New suites `third-party-clone` and `clarify-existing-issue` run the
+  blocks of the skills; no skill behaves differently. Changes `add-idd-clarify-skill` and `add-third-party-clone-setup`.
 - **The spec contract says what to do when an archive is done again after `git reset` (#902).** The snapshot of the
   archive that was undone is ignored by git and stays, so `spectra archive` stopped with "Archive recovery snapshot
   already exists" and a run without a person ended there. Step 5 now has a block that moves the snapshot aside, without
