@@ -368,7 +368,13 @@ A run that ends without a merge can leave the commits of several issues on its b
 - It holds none of them and no commit names them, or all of them are on the default branch: the run SHALL begin with nothing of them and SHALL say so.
 - Anything else, and a state that cannot be read: the run SHALL stop before it does anything, SHALL say what a person can do, and SHALL delete nothing.
 
-An issue that was taken up SHALL stay on the `Refs` line and SHALL be asked at the merge as in any chain. One that was `verified` SHALL NOT run again. One that was `failed` or `open` SHALL run again after the root passed, with a verify that begins where its first run began, and what had not run yet SHALL run after it. The list of an epic SHALL be read again. An issue whose run never ended SHALL be `failed`, and the branch SHALL be withheld for it until its run is judged. With the chain off in the new run nothing more SHALL run, and the issues that were taken up stay.
+An issue that was taken up SHALL stay on the `Refs` line and SHALL be asked at the merge as in any chain. One that was `verified` SHALL NOT run again while its verify still stands. One that was `failed` or `open` SHALL run again after the root passed, with a verify that begins where its first run began, and what had not run yet, also because the root had not passed, SHALL run after it. What people wrote on an issue that only waited SHALL count from the new run on, because that run reads it. An issue whose run never ended SHALL be `failed`, and the branch SHALL be withheld for it until its run is judged. When the run begins with nothing of the earlier issues and the branch holds no commit of theirs, the records that withheld the branch for them SHALL be removed. With the chain off in the new run nothing more SHALL run, and the issues that were taken up stay.
+
+A verify of a `verified` issue no longer stands when the body of the issue, without its Current Status block, is not the one it had when its outcome was recorded; when the record of its run is gone; or when the root is an epic and that verify is older than 24 hours. Such an issue SHALL be `open` from then on and SHALL run again. When its body cannot be read, the run SHALL stop.
+
+The list of an epic SHALL be read again. When an issue whose commits are on the branch is no open child of it any more, the queue SHALL end with that reason, and the chain SHALL NOT be merged without a person. What another account wrote on an epic, or changed in it, since its list was first read SHALL count in every later run that takes up its children.
+
+`start`, called again by the same run, SHALL change nothing. When the run of the root moves to another clone, the records of the issues of its chain SHALL move with it.
 
 The verify of the root in the new run is about the whole branch, so it covers a merge of the default branch and the commits of the other issues too. An epic has no such verify: when the default branch moved on, its branch is left to a person. Every commit SHALL name the issue whose run made it, and every other commit the root.
 
@@ -384,6 +390,14 @@ The verify of the root in the new run is about the whole branch, so it covers a 
 | --- | --- |
 | both verified, and the default branch moved on | merges it in, verifies the whole branch for #7, and merges `Refs #7 #21` |
 | #21 failed, #22 waited | #21 runs again from where it first began, then #22 |
+| #7 itself did not pass, and it had filed #21 | #21 runs after #7 passed |
+| #21 verified, and its text was changed since | #21 runs again after #7 passed |
+| #21 verified, and only its Current Status changed | #21 does not run again |
+| an epic with #11 `open` and #12 verified | #11 runs again, and both are merged |
+| an epic whose #11 was verified 25 hours ago | #11 is verified again, then merged |
+| an epic with #11 verified, and #11 is off its list now | not merged, a person decides |
+| an epic a colleague wrote on during the first run | not merged, a person decides |
+| a colleague answered on #22 while it waited | #22 runs, and the answer does not stop the merge |
 | the session died while #21 ran | nothing is published until #21 is judged; #21 runs again |
 | #21 failed, and the new run has `--no-chain` | nothing more runs, `Refs #7 #21`, not merged |
 | the branch was made anew from the default branch | begins with #7 alone |

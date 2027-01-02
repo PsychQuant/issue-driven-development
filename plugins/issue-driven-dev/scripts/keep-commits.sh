@@ -100,7 +100,8 @@ if git -C "$CWD" config --local --get "$KEY" > /dev/null; then
   if [ -n "$APPROVED" ] && [ "$APPROVED" = "$(git -C "$CWD" rev-parse "refs/heads/$BRANCH")" ]; then why="the person approved $APPROVED"
   elif [ "$SECURITY" != yes ] && settled; then why="verify of its present commit is clean"
   else
-    printf '⚠ NOT pushed: commits of %s were withheld because of a security finding or a doubt in its commits. %s. A clean, complete verify of the present commit clears this, or a person who checked them says that they may be published (--person-approved <the tip>).\n' "$BRANCH" "$LOST"
+    OF="$(git -C "$CWD" config --local --get-all "$KEY" | grep -oE '^#[0-9]+' | sort -u | grep -vx "#$N" | tr '\n' ' ' | sed 's/ $//')"   # issues of a chain (#457)
+    printf '⚠ NOT pushed: commits of %s were withheld because of a security finding or a doubt in its commits'"${OF:+ (of $OF, which ran in the chain of #$N)}"'. %s. A clean, complete verify of the present commit '"${OF:+for $OF }"'clears this, or a person who checked them says that they may be published (--person-approved <the tip>).\n' "$BRANCH" "$LOST"
     exit 3
   fi
   git -C "$CWD" config --local --unset-all "$KEY" || lost 3 "the record $KEY could not be cleared"

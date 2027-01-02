@@ -53,7 +53,7 @@ def new(repo, root, run_id, branch, epic):
             "absorbed": 0,           # entries of the manifest that were read
             "begun": False, "done": False, "halted": "",
             "in_flight": None,       # the entry of the queue, with before (where its verify begins) and from (HEAD when it was given out)
-            "members": [],           # in the order they ran: the same, with after, outcome, phase, note and ranges: [from, to] of
+            "members": [],           # in the order they ran: the same, with after, outcome, phase, note, body and ranges: [from, to] of
                                      # the commits its own runs made; more than one when a later run of the root took it up again
             "left_out": []}          # [{issue, parent, why}]: filed, and not solved here
 
@@ -85,6 +85,11 @@ def in_order(m):
 def good(m):
     return in_order(m) and bool(SHA_RE.match(str(m.get("after")))) and m.get("outcome") in OUTCOMES \
         and isinstance(m.get("ranges"), list) and all(isinstance(r, list) and len(r) == 2 for r in m["ranges"])
+
+
+def holds(st):
+    """Whether a later run of the root has something to take up: issues it ran, or issues that waited for their turn."""
+    return bool(st) and bool(st["members"] or st["in_flight"] or st["queue"] or any(x.get("waiting") for x in st["left_out"]))
 
 
 def worked(m):
@@ -215,15 +220,17 @@ def files(cwd, n):
 
 
 def move(cwd, to, n, branch):
-    """The run of root n goes on in another clone (close-stage.py handover): its chain and its manifest go along."""
-    st = read(cwd, n)
-    if st is None:
+    """The run of root n goes on in another clone (close-stage.py handover): its chain goes along, with its manifest and the
+    records of its issues, which the merge asks for."""
+    if read(cwd, n) is None:
         return
-    spawned = manifest_path(cwd, n)
-    todo = [(path_of(cwd, n), path_of(to, n), dict(st, branch=branch))]
-    if spawned:
-        with open(spawned, encoding="utf-8") as fh:
-            todo.append((spawned, os.path.join(folder(to), MANIFEST), json.load(fh)))
+    todo = []
+    for path in files(cwd, n):
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+        if isinstance(data, dict) and "branch" in data:
+            data["branch"] = branch
+        todo.append((path, os.path.join(folder(to), os.path.basename(path)), data))
     for _, new_place, data in todo:
         with open(new_place, "w", encoding="utf-8") as fh:
             json.dump(data, fh, ensure_ascii=False, indent=1)

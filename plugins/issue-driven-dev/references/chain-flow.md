@@ -110,8 +110,9 @@ What taking up means:
 
 - The pull request still names every issue (`Refs`), and the merge still asks every issue.
 - The new verify of #N is about the whole branch, from the merge base to the head, so it reviews a merge of the default branch and the commits of the other issues too. That is the way out when `the branch is behind` stopped the first run. An epic has no verify of its own, so there it is no way out: a person brings the branch up to date, looks at it and merges.
-- A `verified` issue is not run again. Its own report and its run record count as before.
-- A `failed` or `open` issue runs again after #N passed, and its verify begins where its first run began. What waited runs after it. An epic's list is read anew.
+- A `verified` issue is not run again. Its own report and its run record count as before. It is `open` instead and runs again when its text was changed since (Current Status does not count), when the record of its run is gone, and, for an epic, when its verify is older than 24 hours.
+- A `failed` or `open` issue runs again after #N passed, and its verify begins where its first run began. What waited runs after it, also what #N filed before its own verify failed. People's comments on an issue that waited count from the new run on, which reads them.
+- An epic's list is read anew. An issue that is solved on the branch and is no open child any more ends the chain: a person decides about its commits. What somebody else wrote on the epic during the first run still stops the merge; no later run forgets it.
 - An issue whose run died is `failed` with the note `its run did not end`, its branch is withheld until somebody answers for it, and it runs again.
 - With the chain off in the second run (`--no-chain`) nothing more is run. The issues stay in `Refs`, and one that did not pass still stops the merge.
 - A commit that #N's second run makes names #N, as in any run.

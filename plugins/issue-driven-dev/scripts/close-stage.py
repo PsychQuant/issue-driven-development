@@ -1153,11 +1153,11 @@ def reset_files(cwd, n, token, keep_stopped):
         return [], (f"close-stage: reset kept the run of #{n} and its result: nothing was merged, and the close stage can run "
                     "again for the same commit while the run is not older than 24 hours (counted from its last verify round)")
     try:   # #457: the chain goes with the run it was merged by, with the records of the issues it ran. One that holds
-        # issues and was not merged stays: their commits are on the branch, and the next run of #n takes them up or stops
+        # issues, run or waiting, and was not merged stays: the next run of #n takes them up or stops
         # (chain-queue.py start). So does a state that cannot be read, which nobody may take for "no chain"
         try:
             st = chainstate.read(cwd, n)
-            stays = bool(st and (st["members"] or st["in_flight"]))
+            stays = chainstate.holds(st)
         except chainstate.Unusable:
             stays = True
         chain = [] if stays and result_kind(cwd, n)[0] != "merged" else chainstate.files(cwd, n)
@@ -2142,7 +2142,8 @@ def chain_parts(cwd, repo, n, st, chain, base, sha):
     if not chain["epic"]:
         at = chain["root_to"] or sha
         parts.insert(0, (int(n), st, base, at))
-    for m in chain["members"]:
+    # by where each begins in the history: an issue that ran again is the last of the members, and begins where its first run did
+    for m in sorted(chain["members"], key=lambda m: int(git(cwd, "rev-list", "--count", f"{base}..{m['before']}"))):
         if within(m["after"], at):
             continue
         if not within(m["before"], at):

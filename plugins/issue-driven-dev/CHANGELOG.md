@@ -260,7 +260,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   last editor can; children inside HTML comments no longer count, wherever `tracker-check.py` reads them. One issue that
   fails now ends the whole queue, where `/idd-all-chain` ended only the part below its root. When a chain was not merged,
   `/idd-all #N` again takes its issues up while the branch still holds their commits, and stops with what to do when the
-  branch was rewritten. The pull request has one table with the outcome of each issue, and no longer a collapsed section
+  branch was rewritten; one whose text was changed after its verify runs again. The pull request has one table with the outcome of each issue, and no longer a collapsed section
   for each issue or the step that filed it. Change `idd-457-chain-into-idd-all`.
 - **`/idd-all rest` reaches the first issue nobody works on without a full check for each one before it (#954).** `next`
   ran the existing-work check once for every candidate, and each run fetched the branches and both lists of pull requests

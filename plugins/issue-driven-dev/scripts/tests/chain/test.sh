@@ -434,7 +434,16 @@ if group owner; then
 fi
 
 # spectra-scenario: idd-all-chain / a stopped chain is taken up by the next run of its root / what the next run does
-past() { sed -i -E "s/\"(created|updated)_at\": \"$(date -u -d +1day +%Y)-[^\"]*\"/\"\1_at\": \"$(date -u -d -1minute +%Y-%m-%dT%H:%M:%SZ)\"/g" "$S/gh/$1/comments.json"; }   # its reports are of an earlier run
+past() { # issue: its reports, which ./report.py dates a day ahead, are of an earlier run
+  python3 - "$S/gh/$1/comments.json" <<'P'
+import json, sys, time
+at = lambda s: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + s)); c = json.load(open(sys.argv[1]))
+for x in c:
+    for k in ("created_at", "updated_at"):
+        x[k] = at(-60) if x[k] > at(3600) else x[k]
+json.dump(c, open(sys.argv[1], "w"))
+P
+}
 again7() { past 7; python3 "$CS" reset --cwd "$C" --issue 7 2> /dev/null; init 7; OUT=$(cq start 7 --no-chain "${1:-no}"); RC=$?; }
 verify7() { report 7 "$(git -C "$C" merge-base origin/main HEAD)" "$(head_of)" "$@"; }
 if group rerun; then
@@ -464,5 +473,52 @@ if group rerun; then
   chain_of_two landed; git -C "$C" push -q origin HEAD:main; git -C "$C" fetch -q origin; again7; assert_eq "merged meanwhile: begins anew" "#7" "$(refs)"
   # a commit of the new run that names neither
   chain_of_two unnamed; again7; work 7 "feat: nothing said"; verify7; cq next 7 > /dev/null; run; stops "a commit of the new run that names no issue" "do not reference #7"
+fi
+# spectra-scenario: idd-all-chain / a stopped chain is taken up by the next run of its root / what the next run does (what changed since)
+if group rerun-doubt; then
+  epic_of() { issue 7 open epic "$(for m in "$@"; do echo "- [ ] #$m x"; done)"; for m in "$@"; do [ -d "$S/gh/$m" ] || issue "$m"; done; }
+  epic() { scenario "$1"; shift; epic_of "$@"; echo '[]' > "$S/gh/7/comments.json"; init 7; cq start 7 --no-chain no > /dev/null; }
+  child() { next_is "the child #$1" "$1"; solve "$@"; rec "$1" > /dev/null; }
+  status() { printf '%s' "$OUT" | field status; }
+  # what somebody wrote on an epic is not forgotten by the next run
+  epic objection 11; child 11; cq next 7 > /dev/null; says 7 colleague; sleep 1
+  run; stops "a colleague wrote on the epic" "colleague commented"
+  again7; cq next 7 > /dev/null; run; stops "… and the next run does not forget it" "colleague commented"
+  # a member whose text, record or place in the epic changed since
+  chain_of_two edited; issue 21 open "" "do something else"; again7; assert_grep "the text of a verified issue changed: it runs again" "#21 run (again)" "$OUT"
+  verify7; next_is "… after the root" 21; assert_grep "… and counts as open until then" '"outcome": "open"' "$(python3 "$CQ" report --cwd "$C" --issue 7)"
+  past 21; solve 21; rec 21 > /dev/null; next_is "… once" done; run; assert_eq "… then it is merged" merged "$(status)"
+  chain_of_two status-only; phase 21 implemented; again7; verify7; next_is "Current Status alone changed: nothing runs again" done
+  chain_of_two record-lost; rm "$C/.claude/.idd/state/idd-all-run-21.json"; again7; verify7; next_is "the record of its run is gone: it runs again" 21
+  chain_of_two unreadable; mv "$S/gh/21/issue.json" "$S/gone"; again7; assert_exit "its text cannot be read: the run stops" 3 "$RC"
+  epic delisted 11 12; child 11; child 12 "Blocking:HIGH:b"; epic_of 12; again7
+  next_is "a child that is off the list, with its commits on the branch: the chain ends" done; assert_grep "… and says so" "#11 of an earlier run is no open child of #7 any more" "$OUT"
+  run; stops "… and a person decides" "no open child"
+  # an epic can be merged by a second run
+  epic order 11 12; next_is "#11" 11; solve 11 "In-scope fix:MEDIUM:x"; phase 11 needs-fix; rec 11 > /dev/null; child 12; cq next 7 > /dev/null
+  again7; past 11; child 11; next_is "the end" done; run
+  assert_eq "an open child ran again after a verified one: merged" "merged [12, 11]" "$(status) $(printf '%s' "$OUT" | field issues)"
+  epic aged 11; child 11; cq next 7 > /dev/null; R11="$C/.claude/.idd/state/idd-all-run-11.json"
+  jq --arg at "$(date -u -d '25 hours ago' +%Y-%m-%dT%H:%M:%SZ)" '.rounds[-1].at = $at' "$R11" > "$S/r11"; cp "$S/r11" "$R11"
+  again7; past 11; child 11; next_is "the end" done; run; assert_eq "the verify of a child is a day old: it is verified again, and merged" merged "$(status)"
+  # what waited
+  scenario waited; solve_root; spawn 21 sister-bug; spawn 22 sister-bug; cq next 7 > /dev/null; solve 21 "Blocking:HIGH:b"; phase 21 needs-fix; rec 21 > /dev/null; cq next 7 > /dev/null
+  says 22 colleague; cp "$S/gh/22/comments.json" "$S/said"; sleep 1; again7; verify7; past 21; next_is "#21 again" 21; solve 21; rec 21 > /dev/null; next_is "then #22" 22
+  rm "$S/gh/22/comments.json"; solve 22; jq -s '.[1] + .[0]' "$S/gh/22/comments.json" "$S/said" > "$S/both"; cp "$S/both" "$S/gh/22/comments.json"
+  rec 22 > /dev/null; cq next 7 > /dev/null; run; assert_eq "an answer on an issue that waited, before this run read it, does not stop the merge" merged "$(status)"
+  scenario root-failed; init 7; cq start 7 --no-chain no > /dev/null; work 7; report 7 "$BASE" "$(head_of)" "Blocking:HIGH:b"; spawn 21 sister-bug; next_is "the root did not pass" done
+  python3 "$CS" reset --cwd "$C" --issue 7 --finish yes --keep-stopped yes 2> /dev/null; again7; assert_grep "what it filed waits for the next run" "#21 waited" "$OUT"
+  work 7; verify7; next_is "… which runs it" 21
+  scenario twice; solve_root; spawn 21 sister-bug; OUT=$(cq start 7 --no-chain no); assert_grep "start twice in one run: on" "→ Chain: on" "$OUT"; next_is "… and what was filed is still there" 21
+  # a mark of commits that are gone
+  held_now() { bash "$PLUGIN/scripts/keep-commits.sh" --check yes --cwd "$C" --issue 7 --branch idd/7-x --repo o/r > "$S/out"; }
+  chain_of_two unmarked; git -C "$C" config --local --add branch.idd/7-x.iddwithheld "#21"; again7
+  held_now; assert_exit "the commits of #21 are there: withheld" 3 $?; assert_grep "… and the line names #21" "of #21, which ran in the chain of #7" "$(cat "$S/out")"
+  git -C "$C" reset -q --hard "$BASE"; again7; assert_eq "they are gone: so is the mark" "" "$(git -C "$C" config --local --get-all branch.idd/7-x.iddwithheld)"
+  # the run goes on in another clone
+  chain_of_two moved; mkdir -p "$S/to/.claude/.idd/state"
+  python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import chainstate; chainstate.move(sys.argv[2], sys.argv[3], 7, "idd/7-z")' "$PLUGIN/scripts/lib" "$C" "$S/to"
+  assert_eq "a run that moves takes the records of its issues along" "idd/7-z idd/7-z" \
+    "$(jq -r .branch "$S/to/.claude/.idd/state/idd-all-run-21.json") $(jq -r .branch "$S/to/.claude/.idd/state/idd-all-chain-7.json")"
 fi
 print_summary chain
