@@ -510,7 +510,7 @@ for seed in $SEEDS; do
   assert_eq "… and writes nothing the second time" "ok|0||||same" "$(says)|$(f '.untraced | join(",")')|$(diff -r "$W/once-$seed" "$R/openspec" > /dev/null && echo same)"
 done
 
-echo "spec-stage: a main spec whose code fence never closes (#913)"
+echo "spec-stage: a main spec with a code fence that stays open (#913)"
 # a row of the Example `what the main specs hold after the archive`
 OPENED="$MORE\n\`\`\`\nx\n"
 open_end() { # label, delta, main spec at HEAD, main spec after the archive
