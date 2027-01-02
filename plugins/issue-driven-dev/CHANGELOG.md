@@ -469,7 +469,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that IDD does not install Spectra there "yet (#745)". The tool that was to come to Windows had been taken out before any
   release had it (#742), and in another repository `#745` is another issue. The message now says that IDD does not install
   Spectra on Windows and gives the npm command, as before. None of the preflight's messages about a missing Spectra
-  command names an issue. Change `idd-745-windows-message`.
+  command names an issue, and neither does the warning that `/idd-all` prints before it in Step 0.35. Changes
+  `idd-745-windows-message` and `idd-745-fix3`.
 - **`/idd-close` offers a sync only for the plugins an issue touched, also when the marketplace installs them from tags
   (#998).** `marketplace-members.py` read the directory of a plugin from path entries alone (#574), so in such a
   repository every close offered every plugin. A `git-subdir` entry of the repository itself now counts with its `path`.

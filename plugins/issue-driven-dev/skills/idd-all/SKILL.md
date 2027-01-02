@@ -681,10 +681,10 @@ abort() { printf 'ABORT: %s\n' "$*" >&2; exit 1; }
 if ! bash -c 'type -P spectra || type -P spxa' >/dev/null 2>&1; then   # spxa: the npm package (#742)
   . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/cloud-session.sh"
   if ! idd_is_cloud_session; then
-    echo "⚠ spectra CLI not on PATH — in a repository you can write to, any issue that writes a spec stops at the spec preflight (#480)."
+    echo "⚠ spectra CLI not on PATH — in a repository you can write to, any issue that writes a spec stops at the spec preflight."
     echo "  Pre-empt: install the Spectra plugin/CLI before long unattended runs (npm install -g @kaochenlong/spxa@latest). An attended run offers that install when Node.js 22.14+ and npm are present and no desktop app is installed; an unattended run never installs."
   elif [ "$(gh api "repos/$GITHUB_REPO" --jq .permissions.push)" != false ]; then   # unreadable: warn too
-    echo "⚠ spectra command not found in this cloud session, and you can write to $GITHUB_REPO: an unattended run stops at the spec preflight of Step 0.5, before anything is made (#480, #742, #646). An attended run offers to install Spectra's command with npm when Node.js 22.14+ and npm are present."
+    echo "⚠ spectra command not found in this cloud session, and you can write to $GITHUB_REPO: an unattended run stops at the spec preflight of Step 0.5, before anything is made. An attended run offers to install Spectra's command with npm when Node.js 22.14+ and npm are present."
     echo "  Spectra's desktop app has no Linux build. Run the issue from a local session that has the command, or install it in the setup script of the environment (npm install -g @kaochenlong/spxa@latest)."
   fi
 fi
