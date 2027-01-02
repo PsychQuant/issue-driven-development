@@ -184,6 +184,14 @@ start = ("a", {"openspec/specs/cap/spec.md": SPEC, ".gitignore": "x\nopenspec/.v
 case("archive-settle-ok", *settled, commits=[start, ("b (#7)", {"é.py": "1", "a.py": "1"})], files={
     ".gitignore": "x\n", archive + "specs/cap/spec.md": settle, archive + "proposal.md": "x",
     "openspec/specs/cap/spec.md": SPEC + "\n" + TRACE + "\n"})
+# HEAD has a trace block of an earlier change on both requirements; the archive left none
+earlier = TRACE.replace("idd-7-x", "idd-1-x")
+before = SPEC.replace("| a | b |\n", f"| a | b |\n\n\n{earlier}\n") + f"\n{earlier}\n"
+beta = "### Requirement: Beta\n\nIt SHALL be new.\n"
+three = f"{delta}\n## ADDED Requirements\n\n{beta}\n## RENAMED Requirements\n\n- FROM: ### Requirement: 中文 \x1c\n  TO: ### Requirement: 改名\n"
+after = SPEC.split("### Requirement: Alpha")[0] + delta.split("\n\n", 1)[1] + "\n---\n" + SPEC.split("---\n")[1].replace("中文 \x1c", "改名")
+case("archive-settle-traces", *settled, commits=[("a", {"openspec/specs/cap/spec.md": before}), ("b (#7)", {"a.py": "1"})],
+     files={archive + "specs/cap/spec.md": three, "openspec/specs/cap/spec.md": f"{after}\n---\n{beta}"})
 case("archive-settle-mismatch", *settled, commits=[start], files={archive + "specs/cap/spec.md": delta})
 case("archive-settle-none", *settled, commits=[start])
 

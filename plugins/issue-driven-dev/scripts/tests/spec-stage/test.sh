@@ -8,7 +8,8 @@
 #   init         the spec directory is made and committed by the run (#503)
 #   delta-check  what an archive would drop or not apply, found while the change is still open (#557, #617)
 #   archive-settle  the main specs hold what the change said (#557, #617); a capability left without a
-#                requirement is removed (#664); the trace blocks name only files of the issue (#678)
+#                requirement is removed (#664); the trace blocks name only files of the issue (#678); those of
+#                earlier changes are put back (#913)
 #   the contract's Implementation Complete carries the checklist (#551)
 #
 # Fixture specs use the made-up capability `cap`, so the markers inside them never name a real Example.
@@ -396,6 +397,38 @@ old7 refs/remotes/origin/main "work (#7)"; settle; assert_eq "an old commit on t
 old7 "" "work (o/issues#7)"; cfg '{"github_repo": "o/issues"}'; settle; assert_eq "no remote, the issue named with its repository: a bare number does not count" "a.py" "$(listed)"
 arch "## ADDED Requirements\n\n$REQ_B" "$P0$REQ_A" "$P0$REQ_A\n$REQ_B"; tr_ mail/private.md | sed 's/idd-7-x/idd-6-y/' >> "$R/openspec/specs/cap/spec.md"; BEFORE="$(cat "$R/openspec/specs/cap/spec.md")"; settle
 assert_eq "the block of another change is left alone" "$BEFORE" "$(cat "$R/openspec/specs/cap/spec.md")"
+
+echo "spec-stage: the trace blocks of earlier changes stay (#913)"
+# spectra-scenario: spec-on-every-issue / a later change modifies a requirement that has a block / which trace blocks come back after the archive
+CAP() { printf '%s' "$R/openspec/specs/cap/spec.md"; }
+bl() { printf '<!-- @trace\\nsource: %s\\nupdated: 2026-01-01\\ncode:\\n  - %s\\ntests:\\n  - t.sh\\n-->' "$1" "$2"; }   # source file → a block, for %b
+older() { # requirement → the changes named by its trace blocks, without the one being archived
+  awk -v r="### Requirement: $1" '{sub(/\r$/, "")} $0 == r {on = 1; next} /^### /{on = 0} on && /^source: / && $2 != "idd-7-x" {print $2}' "$(CAP)" | paste -s -d ' ' -
+}
+back() { # label, delta, main spec at HEAD, main spec after the archive, requirement, want: the older blocks it has then
+  arch "$2" "$3" "$4"; settle; assert_eq "$1 → ${6:-none}" "ok|$6" "$(f .status)|$(older "$5")"
+  cp "$(CAP)" "$W/once.md"; settle; assert_eq "… a second run writes nothing" "[]|same" "$(f '.trace_written | tostring')|$(cmp -s "$W/once.md" "$(CAP)" && echo same)"
+}
+OLD1="$(bl idd-1-x one.py)"; OLD2="$(bl idd-2-y two.py)"; OWN='<!-- @trace\nsource: idd-7-x\nupdated: 2026-01-02\ncode:\n  - a.py\n-->'
+HA="$P0$REQ_A"; MORE='### Requirement: Alpha\n\nIt SHALL do more.\n'; MOD="## MODIFIED Requirements\n\n$MORE"; END="\n---\n$REQ_B"
+MOVE="## RENAMED Requirements\n\n- FROM: ### Requirement: Alpha\n  TO: ### Requirement: Omega\n"; OMEGA='### Requirement: Omega\n\nIt SHALL.\n'
+back "modified, its block is gone" "$MOD" "$HA\n\n$OLD1\n$END" "$P0$MORE$END" Alpha idd-1-x
+assert_eq "… byte for byte" "$(printf '%b' "$OLD1")" "$(awk '/^<!-- @trace$/{b = ""} {b = b $0 "\n"} /^-->$/ && b ~ /\nsource: idd-1-x\n/ {printf "%s", b}' "$(CAP)")"
+assert_eq "… Beta was not touched" "" "$(older Beta)"
+arch "$MOD" "$HA\n\n$OLD1\n$END" "$P0$MORE$END"; settle; assert_eq "… and the answer names the requirement" "cap / Alpha" "$(f '.trace_written | join(",")')"
+back "modified, only the block of this change" "$MOD" "$HA\n\n$OLD1\n$END" "$P0$MORE\n\n$OWN\n$END" Alpha idd-1-x
+assert_eq "… it stands in front of that one, and nothing else changed" "$(printf '%b' "$P0$MORE\n\n$OLD1\n\n\n$OWN\n$END")" "$(cat "$(CAP)")"
+back "it had two blocks" "$MOD" "$HA\n\n$OLD1\n\n\n$OLD2\n$END" "$P0$MORE$END" Alpha "idd-1-x idd-2-y"
+back "the delta copied the block" "$MOD\n\n$OLD1\n" "$HA\n\n$OLD1\n$END" "$P0$MORE\n\n$OLD1\n$END" Alpha idd-1-x
+back "renamed, the block is gone" "$MOVE" "$HA\n\n$OLD1\n$END" "$P0$OMEGA$END" Omega idd-1-x
+assert_eq "… behind its last line, and nothing else changed" "$(printf '%b' "$P0$OMEGA\n\n$OLD1\n$END")" "$(cat "$(CAP)")"
+back "renamed and modified" "$MOVE\n${MOD/Alpha/Omega}" "$HA\n\n$OLD1\n$END" "$P0${MORE/Alpha/Omega}$END" Omega idd-1-x
+back "renamed, and a new Alpha added: the block goes to Omega" "$MOVE\n## ADDED Requirements\n\n$MORE" "$HA\n\n$OLD1\n$END" "$P0$OMEGA$END\n---\n$MORE" Omega idd-1-x
+assert_eq "… and not to the new Alpha" "" "$(older Alpha)"
+back "removed, and a new Alpha added" "## REMOVED Requirements\n\n$REQ_A\n## ADDED Requirements\n\n$MORE" "$HA\n\n$OLD1\n$END" "$P0$REQ_B\n---\n$MORE" Alpha ""
+back "a block only inside a code fence" "$MOD" "$HA\n\`\`\`\n$OLD1\n\`\`\`\n$END" "$P0$MORE$END" Alpha ""
+assert_grep "the contract says what trace_written names" '`trace_written`' "$S5C"
+CR="$P0$MORE$END"; back "lines that end in a carriage return and a line feed" "$MOD" "${HA//\\n/\\r\\n}\r\n\r\n${OLD1//\\n/\\r\\n}\r\n${END//\\n/\\r\\n}" "${CR//\\n/\\r\\n}" Alpha idd-1-x
 
 echo "spec-stage: what the archive changes outside the change (#789)"
 # spec-example: spec-on-every-issue / what archive-settle does with files outside the change

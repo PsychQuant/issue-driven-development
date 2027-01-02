@@ -494,6 +494,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`spec-change.py links`) compared the text with the block in it, so a change that corrected only the files listed there
   got findings about tests that had been missing before it. It now leaves out trace blocks, blank lines and separator lines,
   as `archive-settle` does. Change `idd-912-links-ignore-trace`.
+- **A requirement keeps its trace blocks when a later change modifies it (#913).** `spectra archive` replaces a modified
+  requirement together with the trace blocks that earlier changes left behind it, and nothing said so. `archive-settle`
+  now compares with the last commit and puts them back, also when the requirement got a new name, and names the
+  requirements under `trace_written`. Blocks that were lost before this version are not looked up in the history.
+  Change `idd-913-put-back-trace-blocks`.
 - **A verify round with no Blocking finding and an In-scope fix above LOW is a FAIL, and the check says so (#891).** Which
   verdict to write was left to the session, and both were posted. With PASS, a round that still had something to fix got the
   `idd-<N>-verified` tag. `idd-verify` now names the verdict, and `verify-round.py check` refuses a report that says PASS and
