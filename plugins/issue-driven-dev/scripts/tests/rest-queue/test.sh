@@ -1624,7 +1624,7 @@ printf '.claude/.idd/state/idd-all-rest.json\n' > "$T/.git/info/exclude"
 run start --path PR --review no > /dev/null 2> "$S/err"; assert_exit "start: ignoring only the run state file is not enough (the folder holds other state)" 3 "$?"
 assert_output_grep "start: and the reason names the folder" ".claude/.idd/state/" "$S/err"
 
-# spec-example: idd-all-rest / a run that was downgraded to direct-commit is refused
+# spec-example: idd-all-rest / a run on a path nobody asked for is refused
 new downgraded 5
 rq start --cwd "$T" --repo "$REPO" --path direct-commit --requested-path PR --review no > "$S/out" 2> "$S/err"; rc=$?
 assert_exit "downgraded: start exits 3" 3 "$rc"
@@ -3386,7 +3386,7 @@ assert_eq "skill: one row is about the start that fails before a run exists" "1"
 assert_grep "skill: that row says no run exists yet" "還沒有 run" "$FAILED_START"
 assert_grep_re "skill: and to call neither stop nor report" '不呼叫 `stop` 與 `report`' "$FAILED_START"
 assert_grep "skill: and to tell the user the reason" "告訴使用者" "$FAILED_START"
-assert_grep "skill: a path that was only downgraded to is among its causes" "path 是降級來的" "$FAILED_START"
+assert_grep "skill: a path that is not the one of the run is among its causes" "path 與接手的 run 不同" "$FAILED_START"
 refute_grep "skill: and a working tree that is not clean is not" "乾淨" "$FAILED_START"
 # spec-example: idd-all-rest / the skill goes on to the report when stop fails
 STOP3=$(printf '%s\n' "$STOPS" | grep -E '^\| `next` 或 `record` 以 3 結束')
@@ -3481,12 +3481,9 @@ L_HERE5=$(printf '%s\n' "$RECORD5" | grep -n -F 'rest-queue.py" here' | head -1 
 assert_true "skill: and that here is in the same block, before it" "[ ${L_HERE5:-0} -gt 0 ] && [ ${L_HERE5:-0} -lt ${L_CLR:-0} ]"
 assert_grep "skill: a here that exits 1 there neither clears the marker nor runs the pipeline" "不清標記" "$(printf '%s\n' "$RECORD5" | grep -F '以 1 結束')"
 assert_eq "skill: no line of the rest section clears a marker in another way" "0" "$(printf '%s\n' "$REST" | grep -c 'clear_unattended "')"
-# every other line of the skill that clears the marker says that rest mode does not, but for the attended branch of
-# Step 0.5, which a rest run (unattended) does not take
+# every other line of the skill that clears the marker says that rest mode does not
 assert_eq "skill: every line that clears the marker outside the rest section names rest mode" "" \
-  "$(grep -n 'clear_unattended "' "$SKILL" | grep -v 'rest mode' | grep -v -E '^[0-9]+:  clear_unattended "\$CWD"$')"
-assert_eq "skill: and the one line left is the attended branch of Step 0.5" "else" \
-  "$(grep -B1 -E '^  clear_unattended "\$CWD"$' "$SKILL" | head -1 | tr -d ' ')"
+  "$(grep -n 'clear_unattended "' "$SKILL" | grep -v 'rest mode')"
 assert_grep "skill: the step that records the issue goes on to record when its reset exits 3" "清理的 \`reset\` 以 3 結束" "$(printf '%s\n' "$FLOW" | awk '/^5\. /{f=1} f')"
 assert_grep "skill: Step 0.5.1 ends the invocation on a reset that exits 4, in a run that names the issue too" "不論 rest mode 或指名 issue 的 run" "$(awk '/^#### Step 0.5.1:/{f=1} f&&/^#### Step 0.6/{exit} f' "$SKILL")"
 assert_grep "skill: the clean-up of Phase 6 names reset --finish yes for rest mode" 'rest mode 不在這裡 reset：改在下面 Cleanup 那一步，用一個指令 `reset --cwd "$CWD" --issue "$N" --rest-token "$TOKEN" --finish yes`' "$(cat "$SKILL")"

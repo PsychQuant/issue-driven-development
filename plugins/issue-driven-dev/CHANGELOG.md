@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Questions do not hold a `/idd-all` run (#918).** A run prints each question with its options and with what it does
+  when nobody answers, goes on with the rest, and waits only at the step that needs the answer: 120 seconds, once for the
+  whole run. You answer by typing, also later: then the run changes the work. This is the same on the PR path and with
+  `--no-pr`, locally and in a cloud session. What silence means goes by the question. About what the issue means, the run
+  takes the default and does not merge. About how the run goes on, a plan to approve among them, it takes the default and
+  merges as usual. What needs your agreement (a push that was held back, a pull request that notifies people, a new issue
+  from a cloud session, an installation) is not done. The report and the pull request list every question with its
+  outcome. The close stage reads the list when it starts and again right before the merge, and does not merge when it
+  cannot be read. While a run goes on, a hook refuses the question window and the plan window, which would hold it. New:
+  `scripts/run-questions.py` and `references/run-questions.md`. Not tried yet: whether what you type on a phone or in the
+  browser reaches the run while it waits; the reference says what to do where it does not. Change
+  `idd-918-questions-do-not-block`.
 - **`/idd-all #N` on an issue that is half done goes on from its diagnosis and does not make it again (#350).** It keeps
   the newest Diagnosis when an author who counts wrote it, `idd-diagnose` finished it, and since then the issue body has
   not changed, its type is still the one the labels and the body give, and the issue was neither closed with a summary nor
@@ -24,8 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   earliest Diagnosis that is still on the issue, so a comment of another account that was deleted since then leaves the
   merge to a person, also when the issue was diagnosed again after it: a new diagnosis reads the earlier ones. The reason
   gives both dates. A new comment, title or commit does not lead to a new diagnosis: for that, run `/idd-diagnose #N`.
-  A run that goes on with a branch that has commits does not leave it when ralph-loop is not installed: it stops there and
-  asks for the plugin. A Spectra change the branch already has is not proposed a second time, and the open rows of the
+  A Spectra change the branch already has is not proposed a second time, and the open rows of the
   newest Verify are repaired first; what a later Diagnosis or a maintainer's later decision asks for beyond it is made too.
   When `idd-diagnose` is called and posts no new Diagnosis, the run ends instead of going on from the old one. When it
   cannot be read which Diagnosis is the newest, the run says that, and does not diagnose before it is known. Changes
@@ -218,6 +229,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`/idd-all` works the same way with and without a pull request (#918).** With `--no-pr` or `pr_policy: never` it no
+  longer stops at every question, and without a stop mode it fixes findings itself for up to two verify rounds, where it
+  used to hand them back after the first. An issue of the Plan tier goes through `/idd-plan` on both paths: the plan is
+  posted, you can object, and without an answer it is carried out. A meeting issue stops at diagnosed on both paths;
+  `/idd-plan #N` writes its Meeting Plan. `/idd-all` no longer needs the `ralph-loop` plugin and never changes its path
+  because it is missing; `/idd-verify --loop` still needs it. Change `idd-918-questions-do-not-block`.
+- **In a cloud session `/idd-all --no-pr` stops at the start (#918).** Before, it opened a pull request all the same. An
+  approval you give during a run counts only for the commit or the text you were shown, and only when it was recorded in
+  the list of questions. Change `idd-918-questions-do-not-block`.
 - **A probe of the cross-model seat says when its call could not be ended (#885).** When the time of the probe was up and
   the system refused the signal, `codex-call` went on until its own limit, and the line was that of any other timeout. The
   line of `verify-round.py probe` and `close-stage.py init` now also says `the call (pid N) could not be ended`. The answer

@@ -8,7 +8,7 @@ Defines how IDD recognises a Claude Code cloud session, how it reaches GitHub th
 
 ### Requirement: Two environment variables say what a cloud session is
 
-The plugin SHALL decide whether it runs in a Claude Code cloud session, and whether a person attends it, from the environment only. `idd_is_cloud_session` of `scripts/lib/cloud-session.sh` SHALL succeed exactly when `CLAUDE_CODE_REMOTE` is the string `true`; `idd_cloud_interaction` SHALL print `attended` exactly when `CLAUDE_CODE_SESSION_ATTENDED` is the string `1`, and `unattended` otherwise, an unset variable included. `scripts/lib/cloudsession.py` SHALL make the first decision the same way for Python code. Nothing SHALL infer a cloud session from a GitHub error. Unattended is the safe answer because the questions of an attended run never time out.
+The plugin SHALL decide whether it runs in a Claude Code cloud session, and whether a person attends it, from the environment only. `idd_is_cloud_session` of `scripts/lib/cloud-session.sh` SHALL succeed exactly when `CLAUDE_CODE_REMOTE` is the string `true`; `idd_cloud_interaction` SHALL print `attended` exactly when `CLAUDE_CODE_SESSION_ATTENDED` is the string `1`, and `unattended` otherwise, an unset variable included. `scripts/lib/cloudsession.py` SHALL make the first decision the same way for Python code. Nothing SHALL infer a cloud session from a GitHub error. Whether a person attends does not decide whether a run asks or waits: every run prints its questions and goes on (capability `run-questions`, #918). It is a condition of letting something out that cannot be taken back (requirement "The publish gate releases nothing it could not check, and nothing unattended"), and there unattended is the safe answer.
 
 #### Scenario: a session nobody attends
 
@@ -287,7 +287,7 @@ In a cloud session the answer 3 of the local CI gate (no command configured) SHA
 ---
 ### Requirement: What a cloud session cannot run is refused at the start
 
-In a cloud session `rest-queue.py args` SHALL answer `refuse`, with the reason and what to do instead, for a call that means rest mode and for one with `--in-chain`; every other subcommand of `rest-queue.py` SHALL exit 3 with the reason and change nothing. `idd-find`, `idd-ask`, `idd-report` and `idd-discuss` SHALL carry a note that makes them stop there and say why, and `scripts/lib/discussions_api.py` SHALL refuse before it starts `gh`.
+In a cloud session `rest-queue.py args` SHALL answer `refuse`, with the reason and what to do instead, for a call that means rest mode, for one with `--in-chain` and for one with `--no-pr` (#918); every other subcommand of `rest-queue.py` SHALL exit 3 with the reason and change nothing. `idd-find`, `idd-ask`, `idd-report` and `idd-discuss` SHALL carry a note that makes them stop there and say why, and `scripts/lib/discussions_api.py` SHALL refuse before it starts `gh`.
 
 #### Scenario: no issue number in a cloud session
 
@@ -300,7 +300,8 @@ In a cloud session `rest-queue.py args` SHALL answer `refuse`, with the reason a
 | --- | --- |
 | none, `rest`, or `--review` alone | `refuse`, naming `/idd-all #N` |
 | `#7 --in-chain` | `refuse`: the commits are lost with the container |
-| `#7`, `#7 --no-pr`, `#7 #9` | `other` |
+| `#7 --no-pr` | `refuse`: the commits are lost with the container; names the same command without `--no-pr` |
+| `#7`, `#7 #9` | `other` |
 
 - **GIVEN** a cloud session
 - **WHEN** `rest-queue.py args --` runs with the arguments of the row
@@ -315,7 +316,7 @@ In a cloud session `rest-queue.py args` SHALL answer `refuse`, with the reason a
 ---
 ### Requirement: A lost answer stops a cloud run
 
-A bash block of `idd-all` SHALL stop, and not go on with a guess, when the shell state it depends on was lost or GitHub did not answer: Step 0.5 without the path, the default branch or the issue title, Step 0.6 without the mode or without the default branch it would return to, Phase 3a without the mode, Step 5.5 of `idd-implement` without an answer to whether its caller opens the pull request, and Phase 5 without the path, a branch of the issue, the default branch or the login of the session. Step 0.5 SHALL print the branch it made or took. In a cloud session Phase 5 SHALL refuse the path `direct-commit`. Names that come from the repository SHALL enter a request encoded and a `jq` program as values. In a cloud session Step 0.6 SHALL NOT degrade an unattended run without the ralph-loop plugin to direct-commit: it removes the branch it made and stops, with the install command. In a cloud session and in a local one, when the branch of the run has a commit that is not on origin's default branch, or the commits cannot be counted, Step 0.6 SHALL NOT leave that branch, delete it or degrade: it stops on it and asks for the plugin to be installed. Where Spectra's command (`spectra` or `spxa`) is missing, the spec preflight SHALL give its usual answer, `install-spectra`: an unattended run stops there, and an attended run may install `spxa` with npm as the spec contract states. In a cloud session with write access Step 0.35 SHALL say so beforehand, as a warning.
+A bash block of `idd-all` SHALL stop, and not go on with a guess, when the shell state it depends on was lost or GitHub did not answer: Step 0.5 without the path, the default branch or the issue title, Phase 3a without the mode, Step 5.5 of `idd-implement` without an answer to whether its caller opens the pull request, and Phase 5 without the path, a branch of the issue, the default branch or the login of the session. Step 0.5 SHALL print the branch it made or took. In a cloud session Phase 5 SHALL refuse the path `direct-commit`. Names that come from the repository SHALL enter a request encoded and a `jq` program as values. `idd-all` SHALL NOT depend on the ralph-loop plugin: it fixes and verifies again by itself, and no run changes its path because that plugin is missing (#918). Where Spectra's command (`spectra` or `spxa`) is missing, the spec preflight SHALL give its usual answer, `install-spectra`: the run stops there unless a person agrees to install `spxa` with npm as the spec contract states. In a cloud session with write access Step 0.35 SHALL say so beforehand, as a warning.
 
 #### Scenario: GitHub answers with an error
 
@@ -327,13 +328,6 @@ A bash block of `idd-all` SHALL stop, and not go on with a guess, when the shell
 | block | what is missing | result |
 | --- | --- | --- |
 | Step 0.5 | the default branch, or the issue title | stops; no branch is made |
-| Step 0.6, cloud | the ralph-loop plugin | stops; back on the default branch, the empty branch removed |
-| Step 0.6, local | the ralph-loop plugin | degrades to `(direct-commit, attended)` |
-| Step 0.6 | the ralph-loop plugin, and the default branch cannot be read | stops; does not degrade |
-| Step 0.6, cloud or local | the ralph-loop plugin, on a branch with a commit of its own (`resume`, `take-branch.sh`) | stops; still on the branch, with its commits |
-| Step 0.6, cloud or local | the ralph-loop plugin, and how many commits the branch has | stops; still on the branch |
-| Step 0.6 | the path | stops |
-| Step 0.6 | the ralph-loop plugin, and the name of the issue's branch while it is checked out | stops; does not degrade |
 | Step 0.5, making the branch | the path | stops; no branch is made and the block does not end with 0 |
 | Phase 3a | the path or the interaction | stops; `idd-implement` is not called |
 | Step 5.5 of `idd-implement` | whether the arguments hold `--pr-by-caller` | stops; nothing is pushed |
@@ -357,7 +351,7 @@ A bash block of `idd-all` SHALL stop, and not go on with a guess, when the shell
 
 - **GIVEN** a cloud session without the `spectra` command
 - **WHEN** Step 0.35 runs for a repository you can write to, and for one you cannot
-- **THEN** the first prints that an unattended run stops at the spec preflight of Step 0.5, before anything is made, and that an attended run with Node.js 22.14 or newer and npm can install the command, without naming `brew`, and goes on; the second prints nothing
+- **THEN** the first prints that the run stops at the spec preflight of Step 0.5, before anything is made, unless a person agrees to install the command with npm there (Node.js 22.14 or newer), without naming `brew`, and goes on; the second prints nothing
 
 
 <!-- @trace
@@ -394,11 +388,11 @@ In a cloud session `idd-verify` SHALL NOT start the Codex leg, on either backend
 ---
 ### Requirement: A cloud run posts and pushes without asking unless a show-first condition holds
 
-In a cloud session `/idd-all` SHALL post its comments (its own and those of the sub-skills it calls), replace the `## Current Status` block, write the dashboard, push the branch and open the pull request without asking first, and its report SHALL list each of these actions with its address and how to undo it, notifications that cannot be called back included. When a condition of the Example "when the texts are shown first" holds, the steps it holds back SHALL wait: an attended run SHALL show the person the whole text those steps would make public (for a push, the list of commits and the size of their changes, and the lines themselves when they are the reason) and SHALL go on only with their consent; an unattended run SHALL NOT take those steps and SHALL report them under `Stopped:`. Steps it does not hold back go on. The conditions are a closed list of seven; a case that only resembles one of them SHALL NOT be added. A new issue (from scratch, or a follow-up finding of Phase 4) SHALL be shown before it is opened in a cloud session; an unattended run SHALL NOT open it and SHALL list it in the report. At the start (Step 0.5) a cloud run SHALL stop before it makes anything when the session cannot push to the repository, when origin fails the check of requirement "A cloud push sends only the branch, to the repository, after every commit it adds was read", or, in an unattended run, when the issue or a comment has an author outside OWNER, MEMBER and COLLABORATOR or the authors cannot be read; an attended run SHALL say then that every text is shown first. After the actionability gate of Phase 2 routed code work, a cloud run SHALL read the premise score of the newest trusted Diagnosis and SHALL stop at diagnosed when it is 4 or more, or when the comments cannot be read. A local run SHALL do none of this.
+In a cloud session `/idd-all` SHALL post its comments (its own and those of the sub-skills it calls), replace the `## Current Status` block, write the dashboard, push the branch and open the pull request without asking first, and its report SHALL list each of these actions with its address and how to undo it, notifications that cannot be called back included. When a condition of the Example "when the texts are shown first" holds, the run SHALL show the person the whole text the steps it holds back would make public (for a push, the list of commits and the size of their changes, and the lines themselves when they are the reason) as a question of the run (capability `run-questions`), and SHALL take those steps only with their consent; without it, and in a session nobody attends, it SHALL NOT take them and SHALL report them under `Stopped:`. Steps it does not hold back go on. The conditions are a closed list of seven; a case that only resembles one of them SHALL NOT be added. A new issue (from scratch, or a follow-up finding of Phase 4) SHALL be shown before it is opened in a cloud session; without the person's consent the run SHALL NOT open it and SHALL list it in the report. At the start (Step 0.5) a cloud run SHALL stop before it makes anything when the session cannot push to the repository, when origin fails the check of requirement "A cloud push sends only the branch, to the repository, after every commit it adds was read", or, in a session nobody attends, when the issue or a comment has an author outside OWNER, MEMBER and COLLABORATOR or the authors cannot be read; in a session a person attends the run SHALL say then that every text is shown first. After the actionability gate of Phase 2 routed code work, a cloud run SHALL read the premise score of the newest trusted Diagnosis and SHALL stop at diagnosed when it is 4 or more, or when the comments cannot be read. A local run SHALL do none of this.
 
-#### Scenario: an outsider commented on the issue of an unattended cloud run
+#### Scenario: an outsider commented on the issue of a cloud run nobody attends
 
-- **GIVEN** an unattended cloud session and issue #7 with a comment by a bot
+- **GIVEN** a cloud session nobody attends and issue #7 with a comment by a bot
 - **WHEN** Step 0.5 runs
 - **THEN** the run stops before it makes a branch, naming the login
 
@@ -416,7 +410,7 @@ In a cloud session `/idd-all` SHALL post its comments (its own and those of the 
 
 ##### Example: what a cloud run checks at the start
 
-| Session | Interaction | State | Step 0.5 |
+| Session | The session | State | Step 0.5 |
 | --- | --- | --- | --- |
 | cloud | unattended | issue and comments by members, push access, origin on GitHub | goes on, prints nothing |
 | cloud | unattended | a comment by a bot (`NONE`) | exit 1, names the login |
@@ -496,7 +490,7 @@ Before a text is posted in a cloud session, the agent SHALL read it sentence by 
 ---
 ### Requirement: A cloud push sends only the branch, to the repository, after every commit it adds was read
 
-In a cloud session every push of the run's commits (Phase 5's, and that of `scripts/keep-commits.sh` after an early stop) SHALL be made by `scripts/publish-gate.sh`, and only its exit 0 SHALL be a push; any other code SHALL leave the commits local. The gate SHALL check, in this order, and stop at the first that fails: the session's hold (a `security` hold stops whatever is approved; a `show-first` hold stops an unattended run, and an attended one unless the commit and the pull request text were approved); the branch's withheld record (only an approval of that commit releases it); origin, through `idd_cloud_origin_check`, whose every fetch and push URL, as git will use it after `insteadOf`, SHALL go to `github.com` or the session's git proxy (`127.0.0.1`, `localhost`) and end in the repository (`.git` and case ignored), a local path SHALL be refused, and its reason SHALL NOT print the URL; the default branch, confirmed by GitHub and by origin, where anything that cannot be read stops (exit 2) and no tracking ref is guessed; every commit from the merge-base of that branch and the frozen commit, through `idd_cloud_commit_doubts`; the pull request title and body, through the privacy line. The commit check SHALL read each commit against each parent, merge commits included: the messages and the added lines through the privacy line (`doubt: secret:` for a credential), and as doubts a binary file, a Git LFS pointer, a submodule (mode 160000 in the raw difference, `--submodule=short --ignore-submodules=none` where diff text is read), a path below `.github/` (read separated by NUL, so that no quoted name slips past; a list that cannot be read is a doubt), and an author or committer whose address is not exactly the session's git identity, the session's own `<id>+<login>@users.noreply.github.com`, or `noreply@github.com`; the repository's diff drivers SHALL NOT hide a line. A doubt SHALL record the branch as withheld and print its lines. `--person-approved` SHALL name the commit the person was shown, and SHALL release only that commit: a later tip is checked and shown again. A credential in the commits or in the pull request text SHALL NOT be released by any approval. `--shown` SHALL be `idd_cloud_shown_sum` of the title file and the body file, so that a doubt in the title is released only when the title was shown. In `keep-commits.sh` an approval SHALL count only when it names the present tip, and SHALL NOT lift `--security yes`. The gate SHALL push the frozen commit as `SHA:refs/heads/BRANCH`, never the moving branch, with no tag, whatever `push.followTags` says, and no submodule. Phase 5 SHALL run `pr-check` on the final title and body before the push; when it asks, an unattended run SHALL NOT push, and an attended one SHALL push only after the person agreed to that reason and that text. Outside a cloud session the gate SHALL refuse (exit 64); Phase 5's local push SHALL keep `--no-follow-tags --recurse-submodules=no`.
+In a cloud session every push of the run's commits (Phase 5's, and that of `scripts/keep-commits.sh` after an early stop) SHALL be made by `scripts/publish-gate.sh`, and only its exit 0 SHALL be a push; any other code SHALL leave the commits local. The gate SHALL check, in this order, and stop at the first that fails: the session's hold (a `security` hold stops whatever is approved; a `show-first` hold stops an unattended run, and an attended one unless the commit and the pull request text were approved); the branch's withheld record (only an approval of that commit releases it); origin, through `idd_cloud_origin_check`, whose every fetch and push URL, as git will use it after `insteadOf`, SHALL go to `github.com` or the session's git proxy (`127.0.0.1`, `localhost`) and end in the repository (`.git` and case ignored), a local path SHALL be refused, and its reason SHALL NOT print the URL; the default branch, confirmed by GitHub and by origin, where anything that cannot be read stops (exit 2) and no tracking ref is guessed; every commit from the merge-base of that branch and the frozen commit, through `idd_cloud_commit_doubts`; the pull request title and body, through the privacy line. The commit check SHALL read each commit against each parent, merge commits included: the messages and the added lines through the privacy line (`doubt: secret:` for a credential), and as doubts a binary file, a Git LFS pointer, a submodule (mode 160000 in the raw difference, `--submodule=short --ignore-submodules=none` where diff text is read), a path below `.github/` (read separated by NUL, so that no quoted name slips past; a list that cannot be read is a doubt), and an author or committer whose address is not exactly the session's git identity, the session's own `<id>+<login>@users.noreply.github.com`, or `noreply@github.com`; the repository's diff drivers SHALL NOT hide a line. A doubt SHALL record the branch as withheld and print its lines. `--person-approved` SHALL name the commit the person was shown, and SHALL release only that commit: a later tip is checked and shown again. A credential in the commits or in the pull request text SHALL NOT be released by any approval. `--shown` SHALL be `idd_cloud_shown_sum` of the title file and the body file, so that a doubt in the title is released only when the title was shown. In `keep-commits.sh` an approval SHALL count only when it names the present tip, and SHALL NOT lift `--security yes`. The gate SHALL push the frozen commit as `SHA:refs/heads/BRANCH`, never the moving branch, with no tag, whatever `push.followTags` says, and no submodule. Phase 5 SHALL run `pr-check` on the final title and body before the push; when it asks, the run SHALL push only after the person agreed to that reason and that text, and without an answer SHALL NOT push. Outside a cloud session the gate SHALL refuse (exit 64); Phase 5's local push SHALL keep `--no-follow-tags --recurse-submodules=no`.
 
 #### Scenario: a later commit removes what an earlier one added
 
@@ -620,7 +614,7 @@ A cloud run SHALL replace the `## Current Status` block through `idd-update`, wh
 ---
 ### Requirement: The publish gate releases nothing it could not check, and nothing unattended
 
-In a cloud session `scripts/publish-gate.sh` SHALL stop (exit 2) when `--sha` is not the present tip of `refs/heads/BRANCH`, or the branch is not there, and SHALL still push the frozen commit as `SHA:refs/heads/BRANCH`. An error of the commit check (`doubt: error:`: a temporary directory or file that cannot be made, a git log that fails, also one a later command of a pipe would have hidden, a grep that exits 2) or of the scan of the pull request text SHALL stop it (exit 2), whatever is approved. In an unattended session `--person-approved` and `--shown` SHALL count for nothing, in the gate and in `keep-commits.sh`: what needs an approval stops there. A credential found in the commits or in the pull request text SHALL write the session's `security` hold as well as the branch's withheld record. `keep-commits.sh --security yes` SHALL write the `security` hold first, before it looks at the branch, the withheld record, an approval or whether anything is ahead of origin. Phase 5 SHALL stop on any exit of `keep-commits.sh --check` but 0, locally too.
+In a cloud session `scripts/publish-gate.sh` SHALL stop (exit 2) when `--sha` is not the present tip of `refs/heads/BRANCH`, or the branch is not there, and SHALL still push the frozen commit as `SHA:refs/heads/BRANCH`. An error of the commit check (`doubt: error:`: a temporary directory or file that cannot be made, a git log that fails, also one a later command of a pipe would have hidden, a grep that exits 2) or of the scan of the pull request text SHALL stop it (exit 2), whatever is approved. In an unattended session `--person-approved` and `--shown` SHALL count for nothing, in the gate and in `keep-commits.sh`: what needs an approval stops there. While a run of `idd-all` goes on, an approval SHALL also count only when the question list of the session holds the person's consent to exactly that commit or digest (requirement "An approval in a run needs the consent in the question list"). A credential found in the commits or in the pull request text SHALL write the session's `security` hold as well as the branch's withheld record. `keep-commits.sh --security yes` SHALL write the `security` hold first, before it looks at the branch, the withheld record, an approval or whether anything is ahead of origin. Phase 5 SHALL stop on any exit of `keep-commits.sh --check` but 0, locally too.
 
 #### Scenario: an approval in an unattended session
 
@@ -671,6 +665,30 @@ In a cloud session `scripts/publish-gate.sh` SHALL stop (exit 2) when `--sha` is
 | 2 | stops: nothing pushed, no pull request |
 
 ---
+### Requirement: An approval in a run needs the consent in the question list
+
+While a run of `idd-all` goes on in the session, `--person-approved` and `--shown` of `scripts/publish-gate.sh`, `--shown` of `scripts/gh-egress.sh` and the approval given to `scripts/keep-commits.sh` SHALL count only when `run-questions.py released` finds, in the question list of the session, a consent question for exactly that commit or digest that the person answered with yes. This SHALL only refuse: every condition that held before (`CLAUDE_CODE_SESSION_ATTENDED` is `1`, the commit is the present tip, no credential) still holds. When the list cannot be read, or the marker of a run is there and no list, an approval SHALL NOT count. With no run going on the approval counts as before.
+
+#### Scenario: An approval in a run needs the consent in the question list
+
+- **GIVEN** a cloud session a person attends, a run that is going on, and a commit with a doubt
+- **WHEN** the gate runs with `--person-approved` naming that commit
+- **THEN** it pushes only when the list says that the person agreed to that commit
+
+##### Example: what the list says and what the approval is worth
+
+| Run | Question list | The approval |
+| --- | --- | --- |
+| going on | the person agreed to this commit or digest | counts |
+| going on | asked, no answer | does not count |
+| going on | the person said no | does not count |
+| going on | the person agreed to another commit or digest | does not count |
+| going on | cannot be read | does not count |
+| its marker is there | none | does not count |
+| none | none | counts, as before |
+
+---
+
 ### Requirement: idd-close runs in a cloud session a person attends
 
 `/idd-close #N` SHALL run in a Claude Code cloud session that a person attends, typed as in a local session and without any preparation by that person (#779). Its gates SHALL be the same text in both places. `/idd-all` SHALL still end at verified there: closing is a call of its own.

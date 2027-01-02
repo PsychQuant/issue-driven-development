@@ -15,6 +15,8 @@ This doctrine is the normative generalization of the Foresay Confirmation Protoc
 
 **Scope boundary**: this requirement governs **decision / clarification points** only. It does NOT govern pure informational notices, progress reports, or status output (those are not decisions and need no choices).
 
+While a run of `idd-all` goes on, the candidates SHALL be printed as a question of the run (capability `run-questions`) instead of through `AskUserQuestion`, which would hold the run (#918). The candidate list, the recommended option and the named exception stay the same.
+
 No executable check: the doctrine is carried out by the model that follows each skill's SKILL.md at its decision points; no program renders or withholds the choices, so there is nothing a test can run. One application has a check: for the unanswered rows of a Clarity Surface the blocks of the skills print what is to be asked and do not pass before the answers are in (#422).
 
 #### Scenario: Enumerable decision renders choices
@@ -36,7 +38,7 @@ No executable check: the doctrine is carried out by the model that follows each 
 
 #### Scenario: Unattended mode auto-proceeds without blocking
 
-- **WHEN** a skill runs under unattended mode (no human present, e.g. `/idd-all #N --pr`, `/loop`; signalled to sub-skills via the `UNATTENDED MODE` directive)
+- **WHEN** a skill runs under unattended mode (no run with a question list goes on and nobody is to be waited for, e.g. `/idd-all-chain` or an agent that runs the skill for somebody else; signalled to sub-skills via the `UNATTENDED MODE` directive)
 - **THEN** the skill SHALL NOT block on `AskUserQuestion`
 - **AND** the skill SHALL apply a safe non-blocking default per its existing unattended convention — the conservative proceed-style option that does not itself require a human, which is NOT necessarily the human-facing recommended option — and record the auto-decision in the audit trail, mirroring idd-diagnose Layer V's `proceed anyway` default
 
