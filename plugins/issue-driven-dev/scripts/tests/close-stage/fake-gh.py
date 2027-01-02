@@ -35,7 +35,7 @@ Files read (all optional unless the call needs them):
   earlier-runs.json     check runs of the head that `gh pr checks` no longer shows (#888). `gh api …/commits/<sha>/check-runs`
                         answers with those of the last `gh pr checks` answer that link to a job, and, only when it asks for
                         filter=all, with these too; two on a page. check-runs.py changes the pages (python on `pages`);
-                        check-runs.rc fails after the first page
+                        check-runs.rc fails after the first page, with what check-runs.err says
   refs.json             closingIssuesReferences
   commits.json          commits
   merge.rc              exit code of gh pr merge (default 0)
@@ -175,7 +175,8 @@ if listed:
         k -= 1
     ends = {"pass": "success", "fail": "failure", "cancel": "cancelled", "skipping": "skipped"}
     runs = [{"id": int(c["link"].rsplit("/", 1)[1]), "name": c["name"], "head_sha": listed.group(1),
-             "status": "completed" if c["bucket"] in ends else "in_progress", "conclusion": ends.get(c["bucket"]), "details_url": c["link"]}
+             "status": "completed" if c["bucket"] in ends else "in_progress", "conclusion": ends.get(c["bucket"]), "details_url": c["link"],
+             "app": {"id": 15368, "slug": "github-actions"}, "started_at": "2026-12-24T14:00:00Z"}
             for c in json.loads(read(f"checks-{k}.json", "[]")) if "/job/" in (c.get("link") or "")]
     if "filter=all" in listed.group(2).split("&"):
         runs += json.loads(read("earlier-runs.json", "[]"))
@@ -185,7 +186,7 @@ if listed:
         out = subprocess.run(["jq", "-c", argv[argv.index("--jq") + 1]], input=json.dumps(page), capture_output=True, text=True)
         sys.stdout.write(out.stdout)
         if out.returncode or read("check-runs.rc"):
-            sys.stderr.write("gh: Server Error (HTTP 502)\n"); sys.exit(1)
+            sys.stderr.write(read("check-runs.err", "gh: Server Error (HTTP 502)\n")); sys.exit(1)
     sys.exit(0)
 if argv[0] == "api" and argv[1].endswith("/protection"):
     if read("protection.json") is None and read("protection.err") is None:

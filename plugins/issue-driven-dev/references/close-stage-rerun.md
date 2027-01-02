@@ -22,7 +22,7 @@
 |---|---|---|
 | `anytime` | 等到時限 check 還沒跑完（`remote_ci_pending` 列出是哪幾個）、本機閘門沒設定指令或自己出錯 | check 跑完、設定補好之後，再跑 5c.1 的區塊 |
 | `anytime` | 沒過的遠端 check 都是 GitHub 沒有啟動的 job，也沒有設定 `ci.command`（見〈遠端 check 沒有啟動〉） | 照 reason 的指令在 GitHub 上重跑，跑完之後再跑 5c.1 的區塊 |
-| `anytime` | GitHub 沒有回答某個 check 有沒有啟動、先前有沒有失敗（reason 寫 `not known:`） | 直接再跑 5c.1 的區塊 |
+| `anytime` | GitHub 沒有回答某個 check 有沒有啟動、先前或同名的 job 有沒有失敗（reason 寫 `not known:`） | 直接再跑 5c.1 的區塊 |
 | `anytime` | 本機閘門代替沒有啟動的 check 通過了，但合併前再讀時遠端 check 變了 | 等遠端的 check 有結果，再跑 5c.1 的區塊；那時照新的結果決定 |
 | `person` | 這個 commit 沒過檢查（本機 `fail`、`timeout`，或遠端 check 失敗） | 只在人明說要再跑一次時，5c.1 的指令加 `--retry yes` |
 | 沒有這一欄 | 停在別的一道 | 原因處理好之後再跑 5c.1 的區塊 |
@@ -54,21 +54,25 @@ rest run 接手的 open PR（#940）沒有人點名，所以更嚴：`next` 交�
 
 時間很短不算證據。被人取消、因為有較新的 run 而取消，註記不是這兩句，照舊算沒過。
 
-`gh pr checks` 每個 check 只列一次，就是最新的那一次。失敗的 job 重跑一次而沒有啟動，清單上就只剩「沒有啟動」。所以只要有 job 沒有啟動，就讀這個 commit 的每一次 check run（`commits/<sha>/check-runs?filter=all`，每一頁）。最新一次沒有通過、也不是還在跑的 check（包括現在被略過的，和清單上已經沒有的），下面任何一項成立就算失敗（封閉列舉，不得依性質相似類推）：
+`gh pr checks` 每個 check 只列一次，就是最新的那一次。失敗的 job 重跑一次而沒有啟動，清單上就只剩「沒有啟動」；兩個同名的 job，清單上只剩較晚開始的那一個。所以有 job 沒有啟動時，以及清單上全部通過或略過時（#1031），都讀這個 commit 的每一次 check run（`commits/<sha>/check-runs?filter=all`，每一頁）。清單本身已經有失敗、或還有 check 在跑時不讀：它已經足以停下，或還要等。最新一次沒有通過、也不是還在跑的 check（包括現在被略過的，和清單上已經沒有的），下面任何一項成立就算失敗（封閉列舉，不得依性質相似類推）：
 
 1. 同名的 check run 有一次不是以 `success`、`skipped`、`neutral` 結束，而且照上面四項不是沒有啟動。
 2. 這次 run 記過它在這個 commit 上失敗（`ci_earlier_failures`）。加 `--retry yes` 也一樣，要等它在 GitHub 上真的跑完。
 
-先前的某一次還沒有結束時，和還在跑的 check 一樣等它。
+現在被略過的 check，先前失敗的每一次都被後來的通過蓋過時（判斷方法見下一段），這兩項都不算。
 
-**通過的 check 也可能蓋住另一個同名的 job**：同一個 workflow 的兩個 job、名稱沒有用到變數的 matrix、兩個 `name:` 相同的 workflow 檔，在清單上可能只剩一項。所以清單上全部通過的名稱，也要看這個 commit 上其他同名的 check run。通過的那一次只在 API 顯示是「同一個 job 重跑」時才蓋得過先前的，下面兩項都要成立（封閉列舉，不得依性質相似類推）：
+先前的某一次還沒有結束時，和還在跑的 check 一樣等它；它結束之後，「90 秒沒有變化」重新算，因為 `needs` 它的 job 這時才會出現。
+
+**通過的 check 也可能蓋住另一個同名的 job**：同一個 workflow 的兩個 job、名稱沒有用到變數的 matrix、兩個 `name:` 相同的 workflow 檔，在清單上可能只剩一項。所以清單上全部通過或略過的名稱，也要看這個 commit 上其他同名的 check run。通過的那一次只在 API 顯示是「同一個 job 重跑」時才蓋得過先前的，下面兩項都要成立（封閉列舉，不得依性質相似類推）：
 
 1. 某個 workflow run 最新的 attempt（`actions/jobs/<id>` 的 `run_attempt`）裡，這個名稱的 job 全部以 `success` 結束，而且個數不少於要蓋過的那一次所在的 attempt。
 2. 那個 attempt 是同一個 workflow run 裡較晚的，或屬於另一個 workflow run，而兩者的 workflow、event、branch 相同，編號較大（`actions/runs/<id>` 的 `workflow_id`、`event`、`head_branch`、`run_number`）。
 
-GitHub 的回答少了這些欄位就不算蓋過。沒有蓋過的那一次：失敗就算失敗，沒有啟動就算沒有啟動，還沒有結束就等它。這些只在清單上有沒有啟動的 job 時才讀；沒有的話照舊以 `gh pr checks` 的清單為準，同名的 job 互相蓋住時看不出來。
+不是這個 repo 的 GitHub Actions job 的 check run（其他 App 回報的）沒有 attempt，也沒有 workflow run：同一個 App（`app.id`）、同一個名稱、較晚開始（`started_at`）的那一次以 `success` 結束，才蓋得過先前的。job 與這種 check run 互相不能蓋過。
 
-**讀不到不是失敗，也不是通過**：上面要讀的 job、註記、check run 清單或 workflow run，GitHub 沒有回答（例如 502）或清單不完整時，close stage 這一次停下，reason 寫 `not known:`、是哪一個 check、GitHub 回答了什麼（例如 `HTTP 404`），本機閘門不代替。這不記成這個 commit 的 CI 失敗，`rerun` 是 `anytime`。同一次讀到別的 check 真的失敗時，只記那一個。回答是 403 或 404（流量限制除外）時，再跑幾次都一樣：reason 請人檢查 `gh` 的 token 能不能讀這個 repo 的 Actions 與 Checks，改好再跑。
+GitHub 的回答少了這些欄位就不算蓋過。沒有蓋過的那一次：失敗就算失敗，沒有啟動就算沒有啟動，還沒有結束就等它。
+
+**讀不到不是失敗，也不是通過**：上面要讀的 job、註記、check run 清單或 workflow run，GitHub 沒有回答（例如 502）或清單不完整時，close stage 這一次停下，reason 寫 `not known:`、是哪一個 check（清單上全部通過時，是其他同名的 job）、GitHub 回答了什麼（例如 `HTTP 404`），本機閘門不代替。這不記成這個 commit 的 CI 失敗，`rerun` 是 `anytime`。同一次讀到別的 check 真的失敗時，只記那一個。回答是 403 或 404（流量限制除外）時，再跑幾次都一樣：reason 請人檢查 `gh` 的 token 能不能讀這個 repo 的 Actions 與 Checks，改好再跑。
 
 `needs` 的 job 沒有啟動時，後面的 job 會被略過，而 GitHub 不說明一個 job 是因為這樣，還是因為自己的條件而略過。同一個 workflow run 裡被略過的 check 只在 reason 與 `ci` 寫出名稱（`skipped, perhaps because of that`），不算失敗。
 

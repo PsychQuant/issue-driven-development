@@ -497,6 +497,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   so `ci.timeout_seconds` had no effect. It now ends about ten seconds after that limit at the latest, still with exit 2
   (timeout), and says on stderr which process group was not stopped and may still be running. Only
   the process the gate started is looked at, and `idd-all` says so. Change `idd-884-gate-bounded-wait`.
+- **When remote CI decides, a CI job that failed is no longer hidden by one of the same name that passed (#1031).** With
+  `ci.mode` `remote`, `/idd-all` asked `gh pr checks`, which lists one job of each name, the newest, and merged when
+  everything on that list had passed. Two workflows with a job `build`, or a matrix whose job name has no variable in it,
+  could so hide the one that failed. Before such a merge it now reads every check run of the commit, which is one more
+  read from GitHub. A job that failed counts unless the same job passed when it was run again; a check of another app
+  counts unless a later one of that app passed. A failed check that the list does not show any more stops the merge too.
+  The reason names the check, and it waits for a hidden job that is still running. When GitHub does not give the check
+  runs, it stops, records no failure and can simply run again. With local CI nothing is held up; the report names the
+  hidden failure. Change `idd-1031-complete-check-runs`.
 - **The test of the probe that cannot end its call also looks at the clock (#889).** It added up the limits of
   `Popen.wait` and `time.sleep`, so a program that waited in another way (`os.waitpid` in a loop, `select`) passed however
   long it took. `probe-end.py` now also fails when more than 30 seconds go by between the end of the time of the call and

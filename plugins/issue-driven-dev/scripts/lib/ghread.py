@@ -405,16 +405,35 @@ def never_started_once(repo, sha, check, known):
 
 
 FOUND_NOTHING = ("success", "skipped", "neutral")   # how a check run ends that has nothing against the commit
-RUNS_JQ = "[.total_count] + (.check_runs | map({id, name, head_sha, status, conclusion, link: .details_url}))"
+RUNS_JQ = "[.total_count] + (.check_runs | map({id, name, head_sha, status, conclusion, started_at, link: .details_url, app: .app.id}))"
+
+
+def ended_badly(run):
+    """Whether a check run of earlier_failures ended in a way that has something against the commit."""
+    return run.get("status") == "completed" and run.get("conclusion") not in FOUND_NOTHING
+
+
+def job_link(repo, run):
+    """The link of a check run that is a job of GitHub Actions in this repository (a match of JOB_LINK_RE), None for any other."""
+    link = JOB_LINK_RE.fullmatch(str(run.get("link") or ""))
+    return link if link and link.group(1).lower() == repo.lower() and link.group(3) == str(run["id"]) else None
+
+
+def passed_later(run, runs):
+    """Whether one of `runs` is a later success of the same app (#1031). For a check run that is no job of GitHub Actions: such
+    a run has no attempt and no workflow run to compare. Without the app or a time there is no later one."""
+    began, app = ts(run.get("started_at")), run.get("app")
+    return began > 0 and type(app) is int and any(
+        r.get("conclusion") == "success" and r.get("app") == app and ts(r.get("started_at")) > began for r in runs)
 
 
 def job_attempt(repo, sha, run, known):
     """(the workflow run, its attempt) of a check run of earlier_failures that is a job of GitHub Actions, as the job says
     (`run_attempt`): a second attempt lists every job of the workflow run again, those that did not run again too. Raises
     Stop when it is no such job or the answer is not that job's."""
-    link, key = JOB_LINK_RE.fullmatch(str(run.get("link") or "")), ("attempt", str(run["id"]))
+    link, key = job_link(repo, run), ("attempt", str(run["id"]))
     if key not in known:
-        if not link or link.group(1).lower() != repo.lower() or link.group(3) != str(run["id"]):
+        if not link:
             raise Stop(f"the check run {run['id']} links to no job of {repo}")
         job = gh_json(["api", f"repos/{repo}/actions/jobs/{run['id']}"], f"the job {run['id']}")
         if not isinstance(job, dict) or [str(job.get(k)) for k in ("id", "run_id")] != [str(run["id"]), link.group(2)] \
@@ -444,17 +463,21 @@ def not_cleared(repo, sha, runs, known):
     and `gh pr checks` then lists one of them. So a pass clears another run only when it is shown to be of the same job run
     again. These count: every job of the name in the newest attempt of a workflow run passed, they are at least as many as
     in the attempt of the run to clear, and that newest attempt is a later one of the same workflow run, or is of a newer
-    run of the same workflow, event and branch. An answer that says less clears nothing; Unread is raised when GitHub gave
-    none."""
-    ended_badly = [r for r in runs if r.get("status") == "completed" and r.get("conclusion") not in FOUND_NOTHING]
-    if not ended_badly:
-        return set()
+    run of the same workflow, event and branch. A check run that is no job of GitHub Actions is cleared by passed_later, among
+    such runs only (#1031): a job clears none of them, and none of them clears a job. An answer that says less clears nothing;
+    Unread is raised when GitHub gave none."""
+    others = [r for r in runs if not job_link(repo, r)]
+    left = {r["id"] for r in others if ended_badly(r) and not passed_later(r, others)}
+    runs = [r for r in runs if job_link(repo, r)]
+    bad = [r for r in runs if ended_badly(r)]
+    if not bad or not any(r.get("conclusion") == "success" for r in runs):   # without a pass there is nothing to ask GitHub
+        return left | {r["id"] for r in bad}
     try:
         place = {r["id"]: job_attempt(repo, sha, r, known) for r in runs}
     except Unread:
         raise
     except Stop:
-        return {r["id"] for r in ended_badly}
+        return left | {r["id"] for r in bad}
     jobs = {}   # workflow run → attempt → how the jobs of the name ended
     for r in runs:
         jobs.setdefault(place[r["id"]][0], {}).setdefault(place[r["id"]][1], []).append(r.get("conclusion"))
@@ -472,26 +495,30 @@ def not_cleared(repo, sha, runs, known):
             raise
         except Stop:
             return False
-    return {r["id"] for r in ended_badly if not cleared(*place[r["id"]])}
+    return left | {r["id"] for r in bad if not cleared(*place[r["id"]])}
 
 
-def earlier_failures(repo, sha, passed, running, jobs, known):
+def earlier_failures(repo, sha, settled, running, links, known):
     """What `gh pr checks` does not show (#888): it lists one run of each check, the newest, so a job that failed, was run
     again and then never started reads as never started alone. Every check run of the commit is read (`filter=all`; the
     default of the REST API is the newest of each name as well), except those of the names in `running`. Of the names in
-    `passed`, a run that a pass clears (not_cleared) does not count. Returns
+    `settled` (everything listed passed or was skipped), a run that a pass clears (not_cleared) does not count. Returns
     ({name: how it ended} for the names with a run that ended in any way but FOUND_NOTHING and is not one that GitHub
-    never started, the names with a run that has not ended, and [name, what GitHub says, workflow run, job] of the runs
-    of names in `passed` that GitHub never started). `jobs`: ids of jobs of this commit; an answer without one
-    of them is not whole. Raises Stop when the list, or what GitHub says of a run on it, cannot be read whole."""
+    never started, the names with a run that has not ended, [name, what GitHub says, workflow run, job] of the runs
+    of names in `settled` that GitHub never started, and the names in `settled` of which a pass clears every run that ended
+    so). `links`: the links of the listed checks that name a job (matches of JOB_LINK_RE); an answer without one
+    of them, by the job or by the link, is not whole. Raises Stop when the list, or what GitHub says of a run on it, cannot
+    be read whole."""
     what = f"every check run of {sha[:7]}"
     answer = gh_paginated(f"repos/{repo}/commits/{sha}/check-runs?filter=all&per_page=100", RUNS_JQ, what)
     totals, runs = [x for x in answer if not isinstance(x, dict)], [x for x in answer if isinstance(x, dict)]
     ids = {str(r.get("id")) for r in runs}
-    if not totals or any(t != len(runs) for t in totals) or len(ids) != len(runs) or not ids.issuperset(jobs) \
+    shown = ids | {r.get("link") for r in runs}
+    if not totals or any(t != len(runs) for t in totals) or len(ids) != len(runs) or any(shown.isdisjoint((m.group(3), m.group(0))) for m in links) \
             or any(r.get("head_sha") != sha or not isinstance(r.get("name"), str) for r in runs):
         raise Stop(f"could not read {what}: the answer is not whole")
-    counting = set().union(*(not_cleared(repo, sha, [r for r in runs if r["name"] == name], known) for name in passed))
+    counting = set().union(*(not_cleared(repo, sha, [r for r in runs if r["name"] == name], known) for name in settled))
+    cleared = {r["name"] for r in runs if r["name"] in settled and ended_badly(r)} - {r["name"] for r in runs if r["id"] in counting}
     failed, going, idle = {}, [], []
     for run in runs:
         name, ended = run["name"], run.get("conclusion")
@@ -499,12 +526,12 @@ def earlier_failures(repo, sha, passed, running, jobs, known):
             continue
         if run.get("status") != "completed":
             going.append(name)
-        elif ended not in FOUND_NOTHING and (name not in passed or run["id"] in counting):
+        elif ended_badly(run) and (name not in settled or run["id"] in counting):
             link, bucket = JOB_LINK_RE.fullmatch(str(run.get("link") or "")), {"failure": "fail", "cancelled": "cancel"}.get(ended)
             said = link and bucket and link.group(3) == str(run["id"]) and never_started_once(
                 repo, sha, {"name": name, "bucket": bucket, "event": "check run", "link": run["link"]}, known)
             if not said:
                 failed.setdefault(name, str(ended))
-            elif name in passed:
+            elif name in settled:
                 idle.append([name, *said])
-    return {name: ended for name, ended in failed.items() if name not in going}, list(dict.fromkeys(going)), idle
+    return {name: ended for name, ended in failed.items() if name not in going}, list(dict.fromkeys(going)), idle, cleared
