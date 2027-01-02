@@ -254,20 +254,24 @@ No executable check: the same as above.
 ---
 ### Requirement: An agent that does the main agent's own work runs on the session's model family
 
-Every agent that an IDD skill dispatches SHALL carry an explicit `model`. What the agent does decides the value, by the two closed lists of `references/parallel-orchestration.md`, section `Dispatch model`. A kind of agent that is on neither list SHALL be added to one before a skill dispatches it, and SHALL NOT be treated as one of them because it resembles an entry.
+Every agent that an IDD skill dispatches with `agent()` or `Agent()` SHALL carry an explicit `model`. What the agent does decides the value, by the two closed lists of `references/parallel-orchestration.md`, section `Dispatch model`. A kind of agent that is on neither list SHALL be added to one before a skill dispatches it, and SHALL NOT be treated as one of them because it resembles an entry. An agent that Claude Code starts because a skill has `context: fork` is not dispatched this way and is outside this requirement. While `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` is on, no `model` can be passed to an agent of either list, and the main agent SHALL name the model the agents run on.
 
 - An agent that reads and reports SHALL carry the value of `IDD_AGENT_MODEL`, and `opus` when it is not set, as the capability `idd-verify` resolves it.
-- An agent that does work the main agent would otherwise do itself SHALL carry the family of the session's model at the moment of dispatch: `fable`, `opus`, `sonnet` or `haiku`. The size of the work does not matter. `IDD_AGENT_MODEL` SHALL NOT be read for it, and no `effort` SHALL be passed.
+- An agent that does work the main agent would otherwise do itself SHALL carry the family of the session's model at the moment of dispatch: `fable`, `opus`, `sonnet` or `haiku`. The size of the work does not matter. `IDD_AGENT_MODEL` SHALL NOT be read for it, and no `effort` SHALL be passed. On the model of the session such an agent then works at the effort picked in the session, unless the user set another one for agents; Claude chose to leave it so, and it can be changed later.
 
-Three cases differ for the second kind. When the family of the session is none of the four, the agent SHALL be dispatched without a `model`, and the main agent SHALL say so. While `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` is on, no `model` can be passed, and the main agent SHALL name the model the agent runs on. When the user named a model in the conversation, that one SHALL be used.
+Two cases differ for the second kind. When the family of the session is none of the four, the agent SHALL be dispatched without a `model`, and the main agent SHALL say so. When the user named a model in the conversation, that one SHALL be used. An agent that dispatches one of the second kind itself SHALL take its own model for that of the session.
 
-When it dispatches such an agent, the main agent SHALL say what the agent does, for which issue and on which family. When the model of the session changes while such an agent runs, the next message SHALL name the agents that are still on the old family; they SHALL NOT be stopped or started again, and agents dispatched afterwards SHALL carry the new family. The report that `/idd-all` prints for an issue and the report of `/idd-all-chain` SHALL have a line `Agents:` with the number of such agents, their family and their work when at least one was dispatched, and no such line otherwise; the report of a meeting issue has none.
+An agent cannot ask the user anything. In an attended run the main agent SHALL therefore run the skills that ask questions itself and hand over only work without a question in it; an agent that meets one all the same SHALL stop and hand it back. An agent SHALL run such a skill only when the run itself is unattended, with the `UNATTENDED MODE` directive in its prompt; `mark_unattended` SHALL NOT be called for it, because that marker belongs to the folder and not to the agent. `/idd-plan` SHALL NOT be handed over in any run, because an agent cannot enter plan mode; an agent can write the draft of the plan.
+
+When it dispatches an agent of the second kind, the main agent SHALL say what the agent does, for which issue and on which family. An agent keeps the model it was dispatched with, also when a later message gives it more work. When the model of the session changes, the next message SHALL name the agents that still run on the old family, and the main agent SHALL say it again when it gives more work to one that had ended. They SHALL NOT be stopped or started again, and agents dispatched afterwards SHALL carry the new family.
+
+The report that `/idd-all` prints for an issue and the report of `/idd-all-chain` SHALL have a line `Agents:` when the main agent dispatched at least one of the second kind, and no such line when there was none; the report of a meeting issue has none. The line SHALL give, for each model, the number of agents, the model and their work, and the reason when that model is not the family of the session at that time. No file records these numbers: when the session cannot tell them, the line SHALL be `Agents: not known`.
 
 Each place where IDD calls `spectra-apply` (`references/spec-wrapper.md` step 4, `idd-implement` Step 3 and `/idd-all` Step 3b.4) SHALL say that an agent for a `[P]` task is of the second kind.
 
 This requirement says how an agent is dispatched when one is; it does not ask any skill to work on issues at the same time.
 
-No executable check: what is passed and said at a dispatch is done by the model that follows the text; the `dispatch-model` suite reads the lists, the places that point at them and the report templates.
+No executable check: what is passed and said at a dispatch is done by the model that follows the text; the `dispatch-model` suite reads the lists, what each place that dispatches says about the model, and the report templates.
 
 #### Scenario: The work of the agent decides its model
 
@@ -286,9 +290,11 @@ No executable check: what is passed and said at a dispatch is done by the model 
 | fan-out synthesis | reads and reports |
 | fan-out skeptic | reads and reports |
 | `spectra-audit` lens | reads and reports |
+| Explore agent of `/idd-plan` | reads and reports |
 | whole issue | the main agent's own work |
+| filing or clarifying an issue | the main agent's own work |
 | diagnosis | the main agent's own work |
-| plan | the main agent's own work |
+| draft of a plan | the main agent's own work |
 | implementation | the main agent's own work |
 | fix of a verify finding | the main agent's own work |
 | sync of a delta spec into the main specs | the main agent's own work |
@@ -298,6 +304,19 @@ No executable check: what is passed and said at a dispatch is done by the model 
 - **GIVEN** a session on Fable, `IDD_AGENT_MODEL` not set, and a change whose `tasks.md` has two `[P]` tasks in a row
 - **WHEN** `idd-implement` calls `spectra-apply` and the two tasks are dispatched as agents
 - **THEN** both carry `fable`, not `opus`
+
+#### Scenario: An agent cannot ask the user
+
+- **GIVEN** an attended run on an issue that is too vague to diagnose without a question
+- **WHEN** the main agent wants to hand the diagnosis to an agent
+- **THEN** the main agent runs `/idd-diagnose` itself and the user is asked; no agent gets the `UNATTENDED MODE` directive
+
+##### Example: who runs a skill that asks questions
+
+| Run | `/idd-diagnose`, or another skill that asks | The directive in the prompt of an agent | `/idd-plan` |
+| --- | --- | --- | --- |
+| attended | the main agent | none | the main agent |
+| unattended | the main agent or an agent | `UNATTENDED MODE` | never an agent |
 
 #### Scenario: The session changes model while an agent runs
 
@@ -313,9 +332,9 @@ No executable check: what is passed and said at a dispatch is done by the model 
 
 #### Scenario: The report names the agents and their model
 
-- **GIVEN** a run in which one agent made the Diagnosis and one implemented it, both on `fable`
+- **GIVEN** a session on Fable in which one agent made the Diagnosis and one implemented it, both on `fable`, and a third wrote the tests on `sonnet` because the user had said so
 - **WHEN** the run ends and the report is printed
-- **THEN** the report has the line `Agents: 2 on fable (diagnosis, implementation)`
+- **THEN** the report has the line `Agents: 2 on fable (diagnosis, implementation); 1 on sonnet (tests; named by the user)`
 
 ##### Example: the reports with an Agents line
 
