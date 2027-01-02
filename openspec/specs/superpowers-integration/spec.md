@@ -269,5 +269,5 @@ The plan template holds the line once, before `### Files & Changes`.
 #### Scenario: The direction is still open
 
 - **GIVEN** a Diagnosis that lists two scopes and chooses neither
-- **WHEN** `/idd-all` in attended mode reaches `/idd-plan`
+- **WHEN** `/idd-all` reaches `/idd-plan`
 - **THEN** no plan is posted, plan mode is not entered, and the run ends with the line that names `/idd-diagnose`

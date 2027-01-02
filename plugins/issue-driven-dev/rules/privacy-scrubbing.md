@@ -178,6 +178,9 @@ Every IDD egress skill (`idd-issue`, `idd-comment`, `idd-edit`, `idd-diagnose`,
    is a hard error for a single dispatch; in warn-continue batch dispatch
    (multi-finding Stage 4) it is recorded as a non-dispatched action and does
    NOT abort the remaining actions.
+   In a `/idd-all` run (#918) the redaction diff is printed and asked about as
+   [`references/run-questions.md`](../references/run-questions.md) says
+   (`--site privacy-redaction`); without an answer item 5 applies.
 5. **Unattended, and the post needs a person first** (the ENFORCE confirmation,
    the reply layer-3 confirmation): do not send it. Record one line and go on —
    `references/unattended-contract.md` § Not sent (#483).

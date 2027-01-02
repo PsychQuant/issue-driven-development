@@ -133,7 +133,7 @@ for sh in "bash" "zsh -f"; do
   # shellcheck disable=SC2086
   assert_eq "$sh: an unattended run goes on without the seat" "--accept-no-cross-model #7 --cwd /x" "$(accept unattended "" $sh)"
   # shellcheck disable=SC2086
-  assert_eq "$sh: an attended run is asked" "#7 --cwd /x" "$(accept attended "" $sh)"
+  assert_eq "$sh: lost state changes nothing (#918)" "--accept-no-cross-model #7 --cwd /x" "$(accept "" "" $sh)"
   # shellcheck disable=SC2086
   assert_eq "$sh: … unless the person gave the flag" "--accept-no-cross-model #7 --cwd /x" "$(accept attended 1 $sh)"
 done
@@ -161,7 +161,7 @@ printf '#!/usr/bin/env bash\necho %s >&2; exit 1\n' "'error: HTTP 429: {\"type\"
 chmod +x "$C/probe-call"
 init_with_probe() {
   rm -f "$ST"
-  python3 "$CS" init --cwd "$C" --repo o/r --issue 7 --path PR --requested-path PR --interaction unattended --branch idd/7 \
+  python3 "$CS" init --questions unavailable --cwd "$C" --repo o/r --issue 7 --path PR --requested-path PR --interaction unattended --branch idd/7 \
     --default main --review no --in-chain no --stop none --merged-branch keep --rest-root none --rest-token none \
     --codex-call "$1" > "$C/init.out" 2>&1
 }

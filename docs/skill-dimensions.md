@@ -148,9 +148,10 @@ IDD plugin 已累積 14+ skills(`idd-issue` / `idd-diagnose` / `idd-implement` /
 **定義**:skill 是否能在無 user TTY 環境(CI / `/loop` / autonomous mode)執行。
 
 **Values**:
-- `Attended-only` — Stage 2 picker / EnterPlanMode / `/spectra-discuss`(必須 user 在場回應)
+- `Attended-only` — 單獨跑時的 Stage 2 picker / EnterPlanMode / `/spectra-discuss`(必須 user 在場回應)
 - `Unattended-capable` — `idd-implement`(TDD loop)/ `idd-verify`(6-AI ensemble,no user interaction)/ `idd-list` / `idd-route`
-- `Hybrid (attended preferred, unattended degraded)` — `idd-all`(Plan tier 的 attended / unattended 分流見 `skills/idd-all/SKILL.md` 的 dispatch table,此處不複述)/ `idd-all-chain` Phase 0.4
+- `Asks without stopping` — `idd-all`(#918):每一題都印出來問，整個 run 只等一次 2 分鐘，沒人回答照那一題的預設；沒回答的釐清問題擋合併，要同意的動作不做
+- `Hybrid (attended preferred, unattended degraded)` — `idd-all-chain` Phase 0.4
 
 **為什麼重要**:Hybrid skills 是 D1(Separation vs Automation)的衝突 hotspot — unattended mode 容易 silent-bypass deliberation moment。
 

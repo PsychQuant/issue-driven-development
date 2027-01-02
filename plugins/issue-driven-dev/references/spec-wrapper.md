@@ -59,7 +59,7 @@ fi
 
 Spectra 的指令是 `spectra`（桌面版）或 `spxa`（npm 套件 `@kaochenlong/spxa`）；preflight 兩個都認。`message` 寫出裝不起來的原因（桌面版已裝但指令不在 PATH、Windows、平台不支援、沒有 Node.js、Node.js 太舊、沒有 npm）；只有可以用 npm 安裝時，JSON 才帶 `"install": "npm"`，區塊才印 `→ spectra install:`。
 
-- `→ spectra install: not in an unattended run`：不裝，停下，把 `message` 轉給人（裡面有安裝指令）。
+- `→ spectra install: not in an unattended run`：不裝，停下，把 `message` 轉給人（裡面有安裝指令）。`/idd-all` 的 run 裡（#918）停下之前照 [`run-questions.md`](run-questions.md)問一次（`--site install-spxa`，說明安裝即表示接受 Spectra 的授權）；明確同意就照下一項安裝，沒人回答就停下。
 - `→ spectra install: ask`：用 AskUserQuestion 問一次要不要用 npm 安裝 Spectra 的指令 `spxa`，說明安裝即表示接受 Spectra 的授權（`message` 裡有授權條款的網址）。不同意就停下，把 `message` 轉給人。問不到人（例如 headless 的 `claude -p`、AskUserQuestion 不能用）或人沒有回答，都當作不同意，停下。同意就用一次 Bash 呼叫（timeout 600000）跑下面這一段。指令照抄這裡，不從 preflight 的輸出取：
 
   ```bash

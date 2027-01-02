@@ -129,7 +129,7 @@ close stage 不合併的一輪，維護者可以決定照樣合併。只在他�
 
 擱置的只有「降級」這一件事，上面的其他檢查照做，包括嚴重度上限、`Rejected`、CI、別人插手。這種 run 也常超過兩輪：兩輪的上限本來就在表的第一條裡，兩個理由可以同時擱置。合併之前紀錄與核准再讀一次。
 
-無人值守的 run 不能做這個決定：標記還在時 `approval-line` 不印這一行，`run --accept-report` 也拒絕；雲端 session 也一樣。workflow 引擎跑的一輪沒有紀錄，不能用這條路。紀錄留在做 verify 的那個 clone，換一個 clone 就沒有；run 過期（〈什麼時候可以〉第 2 項）也一樣要再跑一輪。
+無人值守的 run 不能做這個決定：標記還在時 `approval-line` 不印這一行，`run --accept-report` 也拒絕；雲端 session 也一樣。workflow 引擎跑的一輪沒有紀錄，不能用這條路。紀錄留在做 verify 的那個 clone，換一個 clone 就沒有；run 過期（〈什麼時候可以〉第 2 項）也一樣要再跑一輪。repo 的設定把合併留給人時（`.claude/.idd/repo.json` 的 `auto_merge`，#460），`run --accept-report` 一樣不合併：由人自己合併，或先改設定。
 
 結果的 `merged_by_decision` 多一欄 `without_cross_model`（探測那一行），squash 訊息寫 `No cross-model reviewer took part in that verify`，交給 `/idd-close` 的指示請它在 `### Verification` 寫明。
 

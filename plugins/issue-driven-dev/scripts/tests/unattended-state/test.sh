@@ -116,7 +116,7 @@ NOGIT="$(git_fixture_mktemp)" || exit 1; touch "$NOGIT/.claude"; mark_unattended
 assert_exit "neither can be written: mark_unattended says so with its exit code" 1 "$rc"
 assert_grep "… and one line that names the file" "could not be written ($NOGIT/.claude/.idd/state/unattended.json)" "$(cat "$G/err")"
 tree init
-python3 "$HERE/../../close-stage.py" init --cwd "$G/init" --repo o/r --issue 5 --path PR --requested-path PR --interaction attended \
+python3 "$HERE/../../close-stage.py" init --questions unavailable --cwd "$G/init" --repo o/r --issue 5 --path PR --requested-path PR --interaction attended \
   --branch idd/5-x --default main --review no --in-chain no --stop none --merged-branch delete --rest-root none --rest-token none > "$G/out" 2>&1; rc=$?
 assert_eq "close-stage.py init: the run state is written and git status shows nothing" "0|yes|" \
   "$rc|$([ -s "$G/init/.claude/.idd/state/idd-all-run-5.json" ] && echo yes)|$(git -C "$G/init" status --porcelain)"

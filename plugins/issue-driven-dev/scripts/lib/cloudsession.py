@@ -17,6 +17,9 @@ NO_REST = ("rest mode (/idd-all without an issue number) does not run in a Claud
 NO_CHAIN = ("--in-chain does not run in a Claude Code cloud session (CLAUDE_CODE_REMOTE=true): it commits without pushing, and "
             "the commits are lost with the container — name one issue (/idd-all #N), or run /idd-all-chain from a local "
             "session")
+NO_NO_PR = ("--no-pr does not run in a Claude Code cloud session (CLAUDE_CODE_REMOTE=true): a cloud run always ends with a "
+            "pull request, because commits that stay on a local branch are lost with the container — give the same command "
+            "without --no-pr, or run it from a local session")
 
 
 def is_cloud():

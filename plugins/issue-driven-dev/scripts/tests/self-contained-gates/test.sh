@@ -68,6 +68,7 @@ printf 'Thanks @alice.\n\n\n' > "$TMP/comment-trailing.md"
 mkdir -p "$TMP/it's here"; printf 'Plain, from a folder whose name has a quote.\n' > "$TMP/it's here/comment.md"
 : > "$TMP/comment-empty.md"
 FILL_N="s|'<N>'|'42'|g"; FILL_REPO="s|'<OWNER/REPO>'|'o/r'|g"; FILL_CWD="s|'<CWD>'|'$TMP/work'|g"
+FILL_DIRECTIVE="s/'<yes|no>'/'no'/g"
 
 # spec-example: skill-block-values / the six blocks in a new shell
 # spec-example: skill-block-values / what is posted
@@ -80,7 +81,7 @@ for sh in bash zsh; do
   assert_true "A1 as written → stops (exit $RC)" "[ $RC -ne 0 ]"
   refute_grep "A2 … without a verdict of proceed" "VERDICT=proceed" "$OUT"
   assert_grep "A3 … and says a value was not filled in" "not filled in" "$OUT"
-  run_block "$sh" "$FILL_N" "$FILL_REPO" "$FILL_CWD"
+  run_block "$sh" "$FILL_N" "$FILL_REPO" "$FILL_CWD" "$FILL_DIRECTIVE"
   assert_exit "A4 filled in → the gate is evaluated and goes on" 0 "$RC"
   assert_grep "A5 … for that issue" "clarity #42: VERDICT=proceed" "$OUT"
 

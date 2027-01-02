@@ -3,7 +3,7 @@
 #
 # WHY THIS EXISTS
 #
-# #292 moved Plan-tier routing so that ATTENDED /idd-all calls /idd-plan (the
+# #292 moved Plan-tier routing so that ATTENDED /idd-all called /idd-plan (since #918 every run does; a sub-run of a chain does not) (the
 # EnterPlanMode gate lives there, not in /idd-implement). idd-all was updated;
 # idd-plan's "與 idd-all 的整合" section was not, and it stated the old rule as
 # a UNIVERSAL: "idd-all 不該走 Plan path". Its unattended half was right — the
@@ -62,19 +62,19 @@ trap 'exit 143' TERM
 PLAN=$(cat "$PLUGIN/skills/idd-plan/SKILL.md")
 ALL=$(cat "$PLUGIN/skills/idd-all/SKILL.md")
 
-# The normative side first. If idd-all ever stops routing attended Plan to
+# The normative side first. If idd-all ever stops routing Plan to
 # /idd-plan, the reader-side assertions below are pinning fiction — so they are
 # asserted against the source, not assumed.
-assert_grep "idd-all routes attended Plan tier to /idd-plan" \
-  'attended → Phase 3p: `/idd-plan`' "$ALL"
-assert_grep "idd-all downgrades Plan tier only under unattended" \
-  'unattended → Phase 3a: idd-implement' "$ALL"
+assert_grep "idd-all routes the Plan tier of a run to /idd-plan (#918)" \
+  'run → Phase 3p: `/idd-plan`' "$ALL"
+assert_grep "idd-all skips the plan only in a chain, or when there is one" \
+  '`--in-chain`，或已經有計畫的 → Phase 3a: idd-implement' "$ALL"
 
 # The reader side.
 refute_grep "idd-plan no longer states the blanket 'idd-all must not take the Plan path'" \
   "idd-all 不該走 Plan path**。Plan tier 的核心價值" "$PLAN"
-assert_grep "idd-plan splits the two interaction modes" "attended | unattended" "$PLAN"
-assert_grep "idd-plan says the downgrade is unattended-only" "降級只發生在 unattended" "$PLAN"
+assert_grep "idd-plan splits a run and a sub-run of a chain" "的 run | \`--in-chain\` 的 sub-run" "$PLAN"
+assert_grep "idd-plan says when the plan is skipped" "跳過計畫只發生在" "$PLAN"
 assert_grep "idd-plan defers to idd-all as the normative source" \
   "normative source 是" "$PLAN"
 

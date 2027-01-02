@@ -485,7 +485,7 @@ Which check decides that a commit passes CI. Read only from the repository's own
 | Field | Default | Meaning |
 |-------|---------|---------|
 | `mode` | `local` | `local` runs `command` on this machine; `remote` runs nothing and the caller follows remote CI. Applies to every repo. In `remote` mode a `command` is used for one thing: the close stage of `idd-all` runs it when GitHub never started the remote checks that did not pass (#888) |
-| `command` | (none) | Shell command, run from a clean checkout of the commit. Not set → exit 3: attended runs ask, unattended runs stop |
+| `command` | (none) | Shell command, run from a clean checkout of the commit. Not set → exit 3: the run asks, and stops when nobody answers |
 | `timeout_seconds` | `3600` | Positive integer. Exceeding it counts as failure |
 | `remote_wait_seconds` | `3600` | Whole number from 1 to 86400. In `remote` mode, how long the close stage of `idd-all` waits for the pull request's remote checks (#811). Raise it for a repository whose checks take longer, such as a CodeQL analysis of Swift |
 | `post_output_tail` | `false` | `true` adds the last 40 output lines to the failure record that gets posted. Output can hold secrets, so leave it off for public repositories |
@@ -623,7 +623,7 @@ An OPTIONAL object choosing **when `/idd-all`'s verify-and-fix loop stops, and w
 
 | `mode` | Stops when | Merges on that stop |
 |--------|-----------|---------------------|
-| absent | unattended after 2 verify rounds, attended after 1 — the behavior before #595, unchanged | only a clean round |
+| absent | after 2 verify rounds, on both paths (#918) | only a clean round |
 | `"early"` | the to-fix count is 0, or, from round 2 on, it is not lower than the previous round's | when Blocking is 0 |
 | `"exhaustive-blocking"` | Blocking is 0, or Blocking was not lower than the round before in each of the last two rounds | when Blocking is 0 |
 | `"exhaustive-all"` | Blocking and In-scope fix (LOW included) are both 0 — **no round limit** | yes |
@@ -633,7 +633,7 @@ The to-fix count is Blocking plus the In-scope fix findings above LOW/INFO/P3. A
 
 **Override.** `/idd-all --stop <mode>` replaces the config value for that run. A `--stop` value outside the three stops `/idd-all` before Phase 1: it is the user's explicit request, mistyped. A bad config value only falls back to the absent behavior, which is the stricter one.
 
-**What a mode changes.** With a mode, attended runs fix and re-verify on their own as unattended runs do (a security vulnerability is still handed back), and the run-state record's 24-hour age counts from the last verify round instead of the run's start.
+**What a mode changes.** With a mode the loop goes on for as long as the mode says (a security vulnerability is still handed back), and the run-state record's 24-hour age counts from the last verify round instead of the run's start.
 
 **Trade-off note（自動合併不乾淨的 commit）.** 有模式時，`early` 與 `exhaustive-blocking` 在 Blocking 為 0 時合併**最後一輪審過的 commit**，即使 verify 還有 In-scope fix 沒修；剩下的列合成一張 follow-up issue。這是把「只有乾淨才合併」（#392）換成「收斂了、沒有 Blocking 就合併」。`exhaustive-all` 沒有輪數上限，成本與時間沒有界線，靠回報裡每一輪的 to-fix count 看出是否在空轉。預設（不設）不變。
 
@@ -665,6 +665,33 @@ An OPTIONAL string choosing **what a `/idd-all` run does with its branch once th
 **Restoring.** The Phase 6 report lists the commands: `git fetch origin refs/pull/<P>/head:refs/heads/<branch>`, then `git push origin <head commit>:refs/heads/<branch>` (the commit the result record holds, not the local branch). They depend on GitHub keeping `refs/pull/<P>/head` for a merged pull request.
 
 **Trade-off note.** A value the run cannot read keeps the branch, so a typo costs a leftover branch and never a deletion. The other direction is not symmetric: when the rules of the person running `/idd-all` do not allow deleting branches, they have to say so with `--keep-branch` or this field, because the deletion is done by the helper and not by the model.
+
+### `.claude/.idd/repo.json`: the settings of a repository (#460)
+
+This is another file than the configuration above. `.claude/.idd/local.json` belongs to one clone and is usually not tracked, so another machine, another person and a new cloud container do not have it. `.claude/.idd/repo.json` is tracked, and every run of IDD in the repository follows it:
+
+```json
+{
+  "auto_merge": false
+}
+```
+
+| `auto_merge` on the default branch of `origin` | A run with a clean verify |
+|-----------------|-----------------|
+| no file, or no such field | merges (or pushes) and closes, as without the file |
+| `true` | the same |
+| `false` | stops at verified: a person merges the pull request, or pushes the commits of a direct-commit run, and runs `/idd-close #N` |
+| anything else, a field of another name, a field given twice, broken JSON, a symbolic link, a `.claude` or `.claude/.idd` that is a link or a submodule, or `origin` cannot be read | stops at verified and says why |
+
+**When to set it.** When reaching the default branch is a release: a plugin marketplace that serves that branch, GitHub Pages from a branch, a Vercel or Netlify integration, a release command the close stage does not know. The close stage recognizes only workflows that publish on a push; it does not guess the others. To look at one run before it merges, use `--review`.
+
+**Where it is read.** From the default branch of `origin`, fetched at that moment: when the run is recorded (one line, `→ Repository setting: …`), in the close stage after the verify gate accepted the round, and right before the merge or the push. Neither the working tree nor the branch of the run counts, so a pull request cannot change the rule for its own merge.
+
+**Ignored paths.** Many repositories ignore `.claude/`, and a third-party clone ignores `.claude/.idd/`. That does not matter for reading, nor after the file is tracked. The first `git add` needs `-f`, and `git status` does not remind you. `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/repo-settings.py" set auto_merge false --cwd <clone>` writes the file and says what is left to do; `show --cwd <clone>` prints what `origin` says.
+
+**With other settings.** Either of `--review` and this file stops a run, and no flag sets the file aside. `pr_policy` says how the work is handed over, this file who merges it: with `never` and `auto_merge: false` the commits stay in the clone. A rest run takes no open pull request over, does every issue and leaves each at verified; several pull requests are then open at once and can conflict. Their text says that a person merges, so a later rest run leaves them alone also after the setting is gone.
+
+**Further fields.** The reader is `scripts/lib/reposettings.py`. A new setting is a new field there. A version of IDD that does not know a field treats the file as unreadable and merges nothing.
 
 ### `project_tests` field
 

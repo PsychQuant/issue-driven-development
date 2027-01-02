@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Defines how an IDD orchestrator skill (`idd-all`, `idd-all-chain`) resolves two run-shape axes — **path** (PR vs direct-commit) and **interaction** (attended / human-in-the-loop vs unattended) — from a single source of truth (`pr_policy` config plus the `--pr` / `--no-pr` / `--in-chain` flags), so the two axes never split into duplicate config surfaces. Each resolved `(path, interaction)` tuple shapes whether a run opens a PR and whether sub-skills may ask the user questions. Consumed by `idd-all` (v2.40.0+) and `idd-all-chain` (v2.55.0+).
+Defines how an IDD orchestrator skill (`idd-all`, `idd-all-chain`) resolves the **path** of a run (PR vs direct-commit) from a single source of truth (`pr_policy` config plus the `--pr` / `--no-pr` / `--in-chain` flags). The **interaction** is always `unattended`: no run stops and waits for a person (#918); how it asks is capability `run-questions`. Consumed by `idd-all` (v2.40.0+) and `idd-all-chain` (v2.55.0+).
 
 ## Requirements
 
@@ -14,16 +14,18 @@ Resolution precedence (first match wins):
 
 1. `--in-chain` flag → `(direct-commit, unattended)` — chain context tuple introduced for `/idd-all-chain` recursive invocations
 2. `--pr` flag → `(PR, unattended)`
-3. `--no-pr` flag → `(direct-commit, attended)`; in a Claude Code cloud session (capability `cloud-session-runtime`) it does not count, the cloud rule below applies, and the notice says that it was overridden
+3. `--no-pr` flag → `(direct-commit, unattended)`; in a Claude Code cloud session (capability `cloud-session-runtime`) the run stops before it makes anything and says what to do instead (#918)
 4. Fork detected (`gh repo view --json isFork` returns true) → `(PR, unattended)` regardless of config
 5. `pr_policy: always` → `(PR, unattended)`
-6. `pr_policy: never` → `(direct-commit, attended)`
-7. `pr_policy: ask` (explicitly set) → `AskUserQuestion`; first answer locks the tuple for the invocation. In rest mode (capability `idd-all-rest`) the question is asked once, before the run starts, and is which path the whole run takes
+6. `pr_policy: never` → `(direct-commit, unattended)`
+7. `pr_policy: ask` (explicitly set) → a question of the run (capability `run-questions`): the answer is the path of the invocation, and without an answer the path is `PR`. In rest mode (capability `idd-all-rest`) the question is asked once, before the run starts, and is which path the whole run takes
 8. `pr_policy` absent (no config file, or field missing) → `(PR, unattended)` — v2.40.0 backward-compat default; protects existing `/loop` automation callers from interactive hang
 
-A Claude Code cloud session is looked at between steps 3 and 4: it resolves to `(PR, attended)` when a person attends it and to `(PR, unattended)` otherwise, whatever the repository and `pr_policy` say, because a commit that was not pushed is lost with the container. The run then stops at verified as with `--review`.
+The interaction is `unattended` in every row (#918): it says that the run does not stop and wait, not that nobody is there. How a run asks, waits and goes on is the same on both paths (capability `run-questions`), and only the path depends on the flags and the configuration. `idd-all` SHALL write the unattended marker on both paths.
 
-The resolved tuple MUST be printed as a one-line notice before any state-mutating action, e.g. `→ Path: direct-commit (attended) — pr_policy=never` or `→ Path: direct-commit (unattended) — flag=--in-chain`.
+A Claude Code cloud session is looked at between steps 3 and 4: it resolves to `(PR, unattended)`, whether or not a person attends it and whatever the repository and `pr_policy` say, because a commit that was not pushed is lost with the container; where `pr_policy` is `never`, the notice says that it does not apply there. The run then stops at verified as with `--review`.
+
+The resolved tuple MUST be printed as a one-line notice before any state-mutating action, e.g. `→ Path: direct-commit (unattended) — pr_policy=never` or `→ Path: direct-commit (unattended) — flag=--in-chain`.
 
 In a Claude Code cloud session `--in-chain` MUST be refused, because its commits are not pushed.
 
@@ -34,14 +36,14 @@ When tuple is `(direct-commit, unattended)` resolved from `--in-chain`, `idd-all
 #### Scenario: explicit --no-pr flag
 
 - **WHEN** user invokes `idd-all #42 --no-pr`
-- **THEN** `idd-all` resolves `(path, interaction) = (direct-commit, attended)`
-- **AND** prints `→ Path: direct-commit (attended) — flag=--no-pr` before Phase 1
+- **THEN** `idd-all` resolves `(path, interaction) = (direct-commit, unattended)`
+- **AND** prints `→ Path: direct-commit (unattended) — flag=--no-pr` before Phase 1
 
 #### Scenario: pr_policy=never config
 
 - **GIVEN** `.claude/issue-driven-dev.local.json` contains `"pr_policy": "never"`
 - **WHEN** user invokes `idd-all #42` with no `--pr` / `--no-pr` flag
-- **THEN** `idd-all` resolves `(path, interaction) = (direct-commit, attended)`
+- **THEN** `idd-all` resolves `(path, interaction) = (direct-commit, unattended)`
 
 #### Scenario: fork forces PR path
 
@@ -64,14 +66,14 @@ When tuple is `(direct-commit, unattended)` resolved from `--in-chain`, `idd-all
 - **THEN** `idd-all` resolves `(path, interaction) = (PR, unattended)` and prints `→ Path: PR (unattended) — pr_policy absent (v2.40.0 default)` before Phase 1
 - **AND** does NOT invoke `AskUserQuestion`; absent-config callers never hang waiting for interactive input
 
-#### Scenario: explicit ask requires user choice
+#### Scenario: explicit ask asks and does not block
 
 - **GIVEN** `.claude/issue-driven-dev.local.json` contains `"pr_policy": "ask"` (explicitly set, not omitted)
 - **AND** user invokes `idd-all #42` with no `--pr` / `--no-pr` flag
 - **AND** the repo is not a fork
 - **WHEN** Phase 0.5 mode resolution runs
-- **THEN** `idd-all` invokes the `AskUserQuestion` Claude tool with two options (PR vs direct-commit)
-- **AND** the first answer locks the tuple for the invocation
+- **THEN** `idd-all` prints a question with two options (PR and direct-commit) and waits for it as capability `run-questions` says
+- **AND** the answer is the path of the invocation; without an answer it is `PR`
 
 #### Scenario: in-chain flag resolves to chain-context tuple
 
@@ -100,13 +102,13 @@ When tuple is `(direct-commit, unattended)` resolved from `--in-chain`, `idd-all
 
 | `CLAUDE_CODE_REMOTE` | attended signal | flag | `pr_policy` | result |
 | --- | --- | --- | --- | --- |
-| `true` | `1` | none | `never` | `(PR, attended)` |
+| `true` | `1` | none | `never` | `(PR, unattended)`, and the notice says that `pr_policy=never` does not apply |
 | `true` | unset | none | `never` | `(PR, unattended)` |
-| `true` | `1` | none | `always` | `(PR, attended)` |
-| `true` | `1` | `--no-pr` | `always` | `(PR, attended)`, and the notice says that `--no-pr` was overridden |
+| `true` | `1` | none | `always` | `(PR, unattended)` |
+| `true` | `1` | `--no-pr` | `always` | stops |
 | `true` | `1` | `--pr` | `never` | `(PR, unattended)` |
 | `true` | `1` | `--in-chain` | `never` | stops |
-| unset | unset | `--no-pr` | `always` | `(direct-commit, attended)` |
+| unset | unset | `--no-pr` | `always` | `(direct-commit, unattended)` |
 | unset | unset | `--in-chain` | `always` | `(direct-commit, unattended)` |
 
 - **GIVEN** the environment, flag and config of the row
@@ -141,7 +143,7 @@ tests:
 ---
 ### Requirement: PR path preserves v2.40.0 behavior
 
-When the resolved path is `PR`, `idd-all` SHALL behave identically to v2.40.0 up to and including PR creation: enforce a feature branch off the default branch, pass an unattended hint to every sub-skill invocation when the interaction is `unattended` (on the PR path it is `attended` only in a Claude Code cloud session that a person attends), push the branch, and create a PR after verify PASS. `idd-all` SHALL be the one that pushes and opens the pull request: it SHALL call `idd-implement`, directly or through `idd-plan`, with `--pr-by-caller`, and `idd-implement` SHALL then neither push nor open one, so that no pull request exists before verify and `pr-check` have run. After the PR is created, the run SHALL continue under the requirement "Clean verify leads to merge and close"; callers such as `/loop` automation therefore observe the issue closed, not left open at verified, unless the run carries `--review`, stops at a guardrail, or stops because its intent was not confirmed or someone else became involved (requirements "The close stage merges only runs whose intent was confirmed" and "The close stage stops when someone else became involved").
+When the resolved path is `PR`, `idd-all` SHALL behave identically to v2.40.0 up to and including PR creation: enforce a feature branch off the default branch, pass an unattended hint to every sub-skill invocation, push the branch, and create a PR after verify PASS. `idd-all` SHALL be the one that pushes and opens the pull request: it SHALL call `idd-implement`, directly or through `idd-plan`, with `--pr-by-caller`, and `idd-implement` SHALL then neither push nor open one, so that no pull request exists before verify and `pr-check` have run. After the PR is created, the run SHALL continue under the requirement "Clean verify leads to merge and close"; callers such as `/loop` automation therefore observe the issue closed, not left open at verified, unless the run carries `--review`, stops at a guardrail, or stops because its intent was not confirmed or someone else became involved (requirements "The close stage merges only runs whose intent was confirmed" and "The close stage stops when someone else became involved").
 
 #### Scenario: PR path enforces feature branch
 
@@ -226,88 +228,14 @@ The local CI gate can run for as long as its own time limit (`ci.timeout_seconds
 - **THEN** `idd-all` does not push and does not close, and the run report contains `Stopped:` stating that the fix is not on the default branch
 
 ---
-### Requirement: Attended interaction permits sub-skill questions
-
-When the resolved interaction is `attended`, `idd-all` SHALL NOT inject any `UNATTENDED MODE` directive into sub-skill invocation args. Each sub-skill's own attended-by-default behavior — `/idd-plan`'s `EnterPlanMode` approval, `spectra-discuss` multi-turn pacing, `spectra-propose` Step 10 Park/Apply prompt, `idd-implement` `AskUserQuestion` checkpoints — MUST take effect natively. The one exception is `/idd-close` invoked by the close stage: it carries the `ORCHESTRATED BY /idd-all` directive in both interactions, so its stop points take the defaults that requirement "idd-close honors the orchestrated directive from idd-all" lists instead of asking; only its distribution-sync question is still asked when the interaction is attended.
-
-> The Plan-tier gate lives in `/idd-plan`, not in `idd-implement` (`#292`). Which phase invokes which skill is stated once, in `skills/idd-all/SKILL.md`'s dispatch table; this spec constrains the *directive injection* and defers to that table for routing.
-
-#### Scenario: attended mode allows EnterPlanMode
-
-- **GIVEN** resolved interaction is `attended`
-- **AND** Phase 2 diagnose returns Complexity = `Plan`
-- **WHEN** Phase 3p invokes `/idd-plan` (per the dispatch table in `skills/idd-all/SKILL.md`)
-- **THEN** the args string contains no `UNATTENDED MODE` directive
-- **AND** `/idd-plan` triggers `EnterPlanMode` for user approval, then chains to `idd-implement`
-
-#### Scenario: attended mode allows spectra-discuss multi-turn
-
-- **GIVEN** resolved interaction is `attended`
-- **AND** Phase 2 diagnose returns Complexity = `Spectra`
-- **WHEN** Phase 3b invokes `spectra-discuss`
-- **THEN** the args string contains no `UNATTENDED MODE` directive
-- **AND** `spectra-discuss` paces the discussion across multiple turns using `AskUserQuestion` per its native default
-
-#### Scenario: attended close stage applies idd-close's defaults
-
-- **GIVEN** resolved interaction is `attended` and the verify gate reports `clean`
-- **WHEN** the close stage invokes `/idd-close`
-- **THEN** the args carry the `ORCHESTRATED BY /idd-all` directive and no `UNATTENDED MODE` directive
-- **AND** `/idd-close` does not ask at Step 1.55, 1.6, 3.5, 3.6 or 6.3, and asks at Step 6.5 when it detects a distribution
-
----
-### Requirement: No silent timeout on sub-skill questions
-
-`idd-all` SHALL NOT impose any silent timeout on sub-skill `AskUserQuestion` or `EnterPlanMode` prompts when running in attended interaction mode. The skill documentation MUST state explicitly that attended mode assumes a user is in session.
-
-#### Scenario: attended mode honors indefinite wait
-
-- **GIVEN** resolved interaction is `attended`
-- **AND** a sub-skill issues an `AskUserQuestion`
-- **WHEN** the user does not respond for 30 minutes
-- **THEN** `idd-all` does not abort, kill, or auto-answer the prompt; the sub-skill remains paused awaiting user input
-
-
-<!-- @trace
-source: idd-all-hitl-mode
-updated: 2026-05-04
-code:
-  - plugins/issue-driven-dev/references/usecase-routing.md
-  - .agents/skills/spectra-debug/SKILL.md
-  - plugins/issue-driven-dev/CHANGELOG.md
-  - plugins/issue-driven-dev/skills/idd-plan/SKILL.md
-  - .claude-plugin/marketplace.json
-  - plugins/issue-driven-dev/CLAUDE.md
-  - plugins/issue-driven-dev/references/ic-r011-checkpoint.md
-  - .agents/skills/spectra-ask/SKILL.md
-  - AGENTS.md
-  - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
-  - .agents/skills/spectra-commit/SKILL.md
-  - .agents/skills/spectra-discuss/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
-  - .agents/skills/spectra-archive/SKILL.md
-  - CLAUDE.md
-  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
-  - plugins/issue-driven-dev/references/pr-flow.md
-  - .agents/skills/spectra-audit/SKILL.md
-  - .agents/skills/spectra-apply/SKILL.md
-  - .agents/skills/spectra-propose/SKILL.md
-  - plugins/issue-driven-dev/.claude-plugin/plugin.json
-  - .spectra.yaml
-  - plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md
-  - .agents/skills/spectra-ingest/SKILL.md
--->
-
----
 ### Requirement: Documentation reflects two-mode contract
 
-The `idd-all` SKILL.md frontmatter `argument-hint` and `description` SHALL document the new mode matrix. `references/pr-flow.md` SHALL include an additive section stating that `idd-all` consumes `pr_policy` identically to `idd-implement`. The skill body SHALL include at least one usage trace per resolved tuple — a `(PR, unattended)` example and a `(direct-commit, attended)` example.
+The `idd-all` SKILL.md frontmatter `argument-hint` and `description` SHALL document the new mode matrix. `references/pr-flow.md` SHALL include an additive section stating that `idd-all` consumes `pr_policy` identically to `idd-implement`. The skill body SHALL include at least one usage trace per path — a `(PR, unattended)` example and a `(direct-commit, unattended)` example.
 
 #### Scenario: argument-hint mentions --no-pr
 
 - **WHEN** a user reads the `idd-all` SKILL.md frontmatter
-- **THEN** the `argument-hint` field includes `--no-pr` and a one-line description of the HITL direct-commit mode it triggers
+- **THEN** the `argument-hint` field includes `--no-pr` and a one-line description of the direct-commit path it triggers
 
 #### Scenario: pr-flow.md cross-references idd-all
 
@@ -366,7 +294,7 @@ In PR mode, `idd-all` SHALL run the existing-work check for each issue before Ph
 ---
 ### Requirement: Clean verify leads to merge and close
 
-After verify, `idd-all` SHALL ask the verify gate whether the latest verify round is clean. When the gate reports `clean` (for a run with a stop mode: when requirement "A configured stop mode decides when the fix loop stops and whether the run merges" allows the merge), the path is `PR`, and every merge guardrail passes, `idd-all` SHALL squash-merge the PR, fetch the remote default branch, and invoke `/idd-close #<N>` with the orchestrated directive, without asking the user first. When the path is `direct-commit`, the push-then-close behaviour of the requirement "Direct-commit path stays on current branch and skips PR" applies. `idd-all` SHALL NOT merge or close when the run carries `--review`, when it runs with `--in-chain`, or when the issue type is `meeting`. Every check that guards the merge or the push SHALL run in the same process as the merge or the push, and the run's flags SHALL be read from a run-state record written when the mode is resolved, not from shell state or the model's memory. Every value in that record SHALL be given explicitly when it is written (a lost value is an error, never a default that allows merging); a missing or foreign record, or one more than 24 hours old, SHALL stop the close stage. The age is measured from the last verify round the record holds, or from the record's creation when it holds none, so that a long run is not stopped by its own length. A run without a stop mode, which has two rounds at most, SHALL also stop when its record was created more than 7 days ago. The age SHALL be checked when the close stage starts and again right before the merge or the push. What happened after the run began is read from the record's creation, whatever its age. The close stage SHALL also stop when the run was downgraded from the PR path (a missing ralph-loop), when the issue's author or the last editor of its body lacks write access to the repository, when the fetch or push URL of the clone's `origin` is not `github.com/<repo>`, and when a workflow publishes on a push to the default branch. Publishing detection is a named limit (maintainer decision after verify round 7): it reads the workflow files for a list of known publishing steps and treats a trigger it cannot read as publishing, so a release path that is not on the list (a `make` target, `rsync`, a remote action, a script at the repository root) is not detected and the merge publishes. A repository whose merges publish in such a way SHALL be run with `--review`.
+After verify, `idd-all` SHALL ask the verify gate whether the latest verify round is clean. When the gate reports `clean` (for a run with a stop mode: when requirement "A configured stop mode decides when the fix loop stops and whether the run merges" allows the merge), the path is `PR`, and every merge guardrail passes, `idd-all` SHALL squash-merge the PR, fetch the remote default branch, and invoke `/idd-close #<N>` with the orchestrated directive, without asking the user first. When the path is `direct-commit`, the push-then-close behaviour of the requirement "Direct-commit path stays on current branch and skips PR" applies. `idd-all` SHALL NOT merge or close when the run carries `--review`, when it runs with `--in-chain`, when the issue type is `meeting`, or when the repository leaves merges to a person (requirement "A repository can leave every merge to a person"). Every check that guards the merge or the push SHALL run in the same process as the merge or the push, and the run's flags SHALL be read from a run-state record written when the mode is resolved, not from shell state or the model's memory. Every value in that record SHALL be given explicitly when it is written (a lost value is an error, never a default that allows merging); a missing or foreign record, or one more than 24 hours old, SHALL stop the close stage. The age is measured from the last verify round the record holds, or from the record's creation when it holds none, so that a long run is not stopped by its own length. A run without a stop mode, which has two rounds at most, SHALL also stop when its record was created more than 7 days ago. The age SHALL be checked when the close stage starts and again right before the merge or the push. What happened after the run began is read from the record's creation, whatever its age. The close stage SHALL also stop when the path of the run is not the one that was asked for, when the issue's author or the last editor of its body lacks write access to the repository, when the fetch or push URL of the clone's `origin` is not `github.com/<repo>`, and when a workflow publishes on a push to the default branch. Publishing detection is a named limit (maintainer decision after verify round 7): it reads the workflow files for a list of known publishing steps and treats a trigger it cannot read as publishing, so a release path that is not on the list (a `make` target, `rsync`, a remote action, a script at the repository root) is not detected and the merge publishes. A repository whose merges publish in such a way SHALL leave them to a person by its setting, or be run with `--review`.
 
 #### Scenario: Clean verify on the PR path
 
@@ -436,7 +364,7 @@ tests:
 ---
 ### Requirement: The close stage merges only runs whose intent was confirmed
 
-The close stage SHALL merge, push or close only when the run's intent was confirmed. It SHALL read the issue and its comments as GitHub renders them (`body_html`), and SHALL stop at verified, with the PR left open, when any of these holds (a closed list): a comment on the issue was posted by an account without write access to the repository, bots excepted; the issue body shows an open clarity question, read wherever GitHub shows it and whatever heading stands above it (in a table with a `Status` header, a row whose Status cell starts with `surfaced` or `deferred`; in a table without one, a row with a cell that is exactly `surfaced` or `deferred`; outside any table, a line with pipes whose cell starts with one of the two words; and under a Clarity Surface heading, as the diagnosis gate reads it, a row whose Status is none of `surfaced`, `deferred`, `resolved`, `dismissed` and `passed`, an empty cell included, and every row of the first table there when it has no `Status` column); the Diagnosis that idd-all Phase 2 routes on (the newest trusted comment with a `## Diagnosis` line) has no readable Complexity tier; or any comment shows a record line `- **Reason**: <literal>` whose literal is `unattended-auto-Step-3.4-layerV-deferred` or `unattended-auto-Step-4-choice-default` and no Decision comment was posted after it. A Decision comment records what a person decided; it answers every record posted before it. The tier of the Diagnosis SHALL NOT stop the close stage: an unattended run that implemented a Plan, Spectra or SDD-warranted issue merges and closes like any other when every check passes (decision of 2026-11-10, comment 6761899504, which replaces that item of decision 6566557673). Proposed Corrections that an unattended run listed and nobody answered SHALL NOT stop the close stage either; the close stage SHALL count the comments that show a Proposed Corrections section with content after the latest Decision comment, put that count in its result as `proposed_corrections`, and the run report SHALL say how many there are and that they were not applied (decision of 2026-11-10, comment 6761657951). Foresay's traceable branch requires the intent to be clear and the action reversible; unattended runs skip intent confirmations on purpose and record that they did, and comments and attachments steer diagnose and implement. The Stage 1 strategy confirmation an unattended diagnose performs itself is attention, not a skipped confirmation, and is not on the list (decision of 2026-11-02, comment 6568180861). The threat model is an orchestrator that can be wrong, not one that deceives: these checks stop honest mistakes, and they cannot stop an orchestrator that deliberately mislabels a finding, omits a record or posts a Decision on its own.
+The close stage SHALL merge, push or close only when the run's intent was confirmed. It SHALL read the issue and its comments as GitHub renders them (`body_html`), and SHALL stop at verified, with the PR left open, when any of these holds (a closed list): a comment on the issue was posted by an account without write access to the repository, bots excepted; the issue body shows an open clarity question, read wherever GitHub shows it and whatever heading stands above it (in a table with a `Status` header, a row whose Status cell starts with `surfaced` or `deferred`; in a table without one, a row with a cell that is exactly `surfaced` or `deferred`; outside any table, a line with pipes whose cell starts with one of the two words; and under a Clarity Surface heading, as the diagnosis gate reads it, a row whose Status is none of `surfaced`, `deferred`, `resolved`, `dismissed` and `passed`, an empty cell included, and every row of the first table there when it has no `Status` column); the Diagnosis that idd-all Phase 2 routes on (the newest trusted comment with a `## Diagnosis` line) has no readable Complexity tier; any comment shows a record line `- **Reason**: <literal>` whose literal is `unattended-auto-Step-3.4-layerV-deferred` or `unattended-auto-Step-4-choice-default` and no Decision comment was posted after it; or the question list of the run holds the merge (requirement "An unreadable question list prevents the merge" of capability `run-questions`: a question about what the issue means has no answer, an answer is not in the work yet, or the list cannot be read). A plan that nobody approved is a question of the run and SHALL NOT stop the close stage (decision on #918). A Decision comment records what a person decided; it answers every record posted before it. The tier of the Diagnosis SHALL NOT stop the close stage: an unattended run that implemented a Plan, Spectra or SDD-warranted issue merges and closes like any other when every check passes (decision of 2026-11-10, comment 6761899504, which replaces that item of decision 6566557673). Proposed Corrections that an unattended run listed and nobody answered SHALL NOT stop the close stage either; the close stage SHALL count the comments that show a Proposed Corrections section with content after the latest Decision comment, put that count in its result as `proposed_corrections`, and the run report SHALL say how many there are and that they were not applied (decision of 2026-11-10, comment 6761657951). Foresay's traceable branch requires the intent to be clear and the action reversible; unattended runs skip intent confirmations on purpose and record that they did, and comments and attachments steer diagnose and implement. The Stage 1 strategy confirmation an unattended diagnose performs itself is attention, not a skipped confirmation, and is not on the list (decision of 2026-11-02, comment 6568180861). The threat model is an orchestrator that can be wrong, not one that deceives: these checks stop honest mistakes, and they cannot stop an orchestrator that deliberately mislabels a finding, omits a record or posts a Decision on its own.
 
 #### Scenario: A comment by someone without write access
 
@@ -451,7 +379,7 @@ The close stage SHALL merge, push or close only when the run's intent was confir
 - **WHEN** the close stage runs
 - **THEN** the result is the one in the table below
 
-##### Example: result by tier and interaction
+##### Example: result by tier
 
 | Tier in the latest Diagnosis | Interaction | Result |
 | --- | --- | --- |
@@ -459,8 +387,7 @@ The close stage SHALL merge, push or close only when the run's intent was confir
 | `Plan` | unattended | merged |
 | `Spectra` | unattended | merged |
 | `SDD-warranted` | unattended | merged |
-| `Plan` | attended | merged |
-| no readable tier | either | stopped |
+| no readable tier | unattended | stopped |
 
 #### Scenario: Proposed Corrections nobody answered
 
@@ -551,7 +478,7 @@ tests:
 ---
 ### Requirement: The close stage stops when someone else became involved
 
-The close stage SHALL stop at verified when any of these holds (a closed list). After the run began (the creation time of its run state): an account other than the one running the session, and not a bot, posted or edited a comment on the issue, edited the issue body, added or removed a label, changed the title, or closed or reopened the issue; a comment on the issue by any account other than the one running the session was deleted. A run can go by a Diagnosis that is older than itself (requirement "A run that names its issue goes on from a diagnosis that still holds"): for the deletion of a comment, and for nothing else in this list, the time the run began SHALL be replaced by the time the earliest trusted Diagnosis that is still on the issue was posted, when that is older. A later Diagnosis does not move it: `idd-diagnose` reads every comment, the earlier Diagnoses included, so a Diagnosis written from a comment can steer the next one after that comment is gone. A deletion before the run began therefore stops the close stage also when the issue was diagnosed in full after it, and the reason SHALL say when the comment was deleted and when that earliest Diagnosis was posted. A time of a trusted Diagnosis that cannot be read SHALL stop the close stage. This is checked when the close stage starts and again right before the merge or the push, so that no deletion falls between a check and the merge. At the close stage: the issue is not OPEN; the PR was not opened by the account running the session; the PR is a draft or its review decision is `CHANGES_REQUESTED`; the PR has a comment or a review from an account that is not a bot, or a label, title or state change by another account that is not a bot, or a description edit by another account; or any of these histories holds more entries than one read returns, so that entries after the time from which it is read could be missed. For a history read with a type filter (the issue's and the PR's timeline events), the count compared with the entries read SHALL be the number of entries that match the filter (GraphQL `filteredCount`), not the number of all entries of that history (`totalCount`, which also counts commits and comments), and an answer without that count SHALL stop the close stage. When the issue has more such events than one read returns, the deleted comments SHALL be read once more alone, so that other events do not hide one; that history is then the one the time of the earliest Diagnosis applies to. The PR checks SHALL run after the CI wait, right before the merge. The run read the issue when it started; anything that arrives later is intent it never read, and a comment deleted after diagnose read it may have steered the work.
+The close stage SHALL stop at verified when any of these holds (a closed list). After the run began (the creation time of its run state): an account other than the one running the session, and not a bot, posted or edited a comment on the issue, edited the issue body, added or removed a label, changed the title, or closed or reopened the issue; a comment on the issue by any account other than the one running the session was deleted. A run can go by a Diagnosis that is older than itself (requirement "A run that names its issue goes on from a diagnosis that still holds"): for the deletion of a comment, and for nothing else in this list, the time the run began SHALL be replaced by the time the earliest trusted Diagnosis that is still on the issue was posted, when that is older. A later Diagnosis does not move it: `idd-diagnose` reads every comment, the earlier Diagnoses included, so a Diagnosis written from a comment can steer the next one after that comment is gone. A deletion before the run began therefore stops the close stage also when the issue was diagnosed in full after it, and the reason SHALL say when the comment was deleted and when that earliest Diagnosis was posted. A time of a trusted Diagnosis that cannot be read SHALL stop the close stage. This is checked when the close stage starts and again right before the merge or the push, so that no deletion falls between a check and the merge. At the close stage: the issue is not OPEN; the PR was not opened by the account running the session; the PR is a draft or its review decision is `CHANGES_REQUESTED`; a review of the PR was asked for and not given yet (requirement "An automatic merge does not pass by a review that was asked for"); the PR has a comment or a review from an account that is not a bot, or a label, title or state change by another account that is not a bot, or a description edit by another account; or any of these histories holds more entries than one read returns, so that entries after the time from which it is read could be missed. For a history read with a type filter (the issue's and the PR's timeline events), the count compared with the entries read SHALL be the number of entries that match the filter (GraphQL `filteredCount`), not the number of all entries of that history (`totalCount`, which also counts commits and comments), and an answer without that count SHALL stop the close stage. When the issue has more such events than one read returns, the deleted comments SHALL be read once more alone, so that other events do not hide one; that history is then the one the time of the earliest Diagnosis applies to. The PR checks SHALL run after the CI wait, right before the merge. The run read the issue when it started; anything that arrives later is intent it never read, and a comment deleted after diagnose read it may have steered the work.
 
 #### Scenario: A teammate comments during the run
 
@@ -627,7 +554,7 @@ The run began on 2026-12-25; the only trusted Diagnosis is of 2026-01-01 unless 
 ---
 ### Requirement: Unattended fix loop covers in-scope findings with a two-round limit
 
-This requirement applies to a run without a stop mode; a run with one follows requirement "A configured stop mode decides when the fix loop stops and whether the run merges". When the resolved interaction is `unattended` and the verify gate reports `not_clean`, `idd-all` SHALL fix every Blocking finding, and every In-scope fix finding unless the run carries `--review` or `--in-chain` (those runs never merge and keep the Blocking-only scope), in the same branch and run verify again, for at most 2 verify rounds in total (one fix pass between them). The number of rounds already run SHALL be read from the run-state record, not from the model's memory; every new commit the verify gate judged, and every new report on the same commit, counts as one round, also when its report was missing or could not be read or the fix pass made no commit. The close stage SHALL stop, without merging, an unattended run without a stop mode whose record holds more than 2 rounds, or whose newest verify report is not in the record, an empty record included, or whose record holds fewer attempts than rounds. When the run-state record cannot be read, or `next` answers undecided (its printed answer carries `decided: false`) with nothing recorded yet (round 0), a run without a stop mode SHALL count its rounds itself, as before the record existed, and from that round on SHALL keep counting itself for the rest of the run, not taking `next`'s count again (next counts only the rounds it recorded); the run stops at its own limit. Such a run has a round that is not in the record, so the close stage does not merge it. An undecided answer at a later round (next could not record a fix answer) is a stop that Phase 4 takes as it is. If the gate still reports `not_clean` after the second verify round, `idd-all` SHALL stop at verified without merging or closing. When the resolved interaction is `attended`, `idd-all` SHALL NOT fix findings automatically; it SHALL hand the findings back to the user, and merge and close only follow a later round that the gate reports `clean`. When the gate reports `clean` with `low_in_scope` above zero, `idd-all` SHALL NOT change the branch for those findings (the commit that merges is the commit the round reviewed); it SHALL file them together as one follow-up issue before the close stage.
+This requirement applies to a run without a stop mode; a run with one follows requirement "A configured stop mode decides when the fix loop stops and whether the run merges". When the verify gate reports `not_clean`, `idd-all` SHALL, on both paths, fix every Blocking finding, and every In-scope fix finding unless the run carries `--review` or `--in-chain` (those runs never merge and keep the Blocking-only scope), in the same branch and run verify again, for at most 2 verify rounds in total (one fix pass between them). The number of rounds already run SHALL be read from the run-state record, not from the model's memory; every new commit the verify gate judged, and every new report on the same commit, counts as one round, also when its report was missing or could not be read or the fix pass made no commit. The close stage SHALL stop, without merging, an unattended run without a stop mode whose record holds more than 2 rounds, or whose newest verify report is not in the record, an empty record included, or whose record holds fewer attempts than rounds. When the run-state record cannot be read, or `next` answers undecided (its printed answer carries `decided: false`) with nothing recorded yet (round 0), a run without a stop mode SHALL count its rounds itself, as before the record existed, and from that round on SHALL keep counting itself for the rest of the run, not taking `next`'s count again (next counts only the rounds it recorded); the run stops at its own limit. Such a run has a round that is not in the record, so the close stage does not merge it. An undecided answer at a later round (next could not record a fix answer) is a stop that Phase 4 takes as it is. If the gate still reports `not_clean` after the second verify round, `idd-all` SHALL stop at verified without merging or closing. Before the fix pass `idd-all` SHALL print what it is about to fix as a question of the run (capability `run-questions`) and SHALL go on without waiting for an answer; an answer that leaves a finding to the person ends the loop at verified. A security vulnerability is still handed back to the person. When the gate reports `clean` with `low_in_scope` above zero, `idd-all` SHALL NOT change the branch for those findings (the commit that merges is the commit the round reviewed); it SHALL file them together as one follow-up issue before the close stage.
 
 #### Scenario: Second round comes back clean
 
@@ -649,12 +576,12 @@ This requirement applies to a run without a stop mode; a run with one follows re
 - **WHEN** Phase 4 reads the gate
 - **THEN** the gate reports `clean` with `low_in_scope` 2, `idd-all` makes no fix commit, files one follow-up issue listing both findings, and proceeds to the close stage with the reviewed commit
 
-#### Scenario: Attended run with findings
+#### Scenario: A direct-commit run with findings
 
-- **GIVEN** resolved interaction is `attended`
-- **AND** verify reports 1 Blocking finding
+- **GIVEN** the path is `direct-commit`
+- **AND** verify round 1 reports 1 Blocking finding
 - **WHEN** Phase 4 evaluates the result
-- **THEN** `idd-all` reports the finding to the user and makes no automatic fix commit
+- **THEN** `idd-all` prints the finding as a question, fixes it without waiting, and runs verify round 2, as on the PR path
 
 #### Scenario: A third round is caught by the close stage
 
@@ -962,7 +889,7 @@ tests:
 ---
 ### Requirement: idd-close honors the orchestrated directive from idd-all
 
-When `/idd-close` is invoked with the `ORCHESTRATED BY /idd-all` directive, it SHALL apply these defaults instead of asking the user: when Step 1.55 reports commits not on the default branch, or Step 1.6 reports any warning (a checked item without a matching commit or artifact, a checked item whose file the issue added and then deleted, or a final-state check that could not run), it SHALL stop without closing and report why; follow-up mentions found by Step 3.5 SHALL be filed as issues per the IC_R011 default; a non-empty Residue read by Step 3.6 SHALL be recorded as residue without filing an issue; a document that the Step 6.3 doc-sync sweep finds stale SHALL NOT be committed and SHALL instead be listed in the closing summary under `### Doc-sync 檢查`; the Step 6.5 distribution sync SHALL ask the user when the interaction is attended and SHALL be skipped, with the command to run listed in the report, when the interaction is unattended. Without the directive, `/idd-close` SHALL behave exactly as before.
+When `/idd-close` is invoked with the `ORCHESTRATED BY /idd-all` directive, it SHALL apply these defaults instead of asking the user: when Step 1.55 reports commits not on the default branch, or Step 1.6 reports any warning (a checked item without a matching commit or artifact, a checked item whose file the issue added and then deleted, or a final-state check that could not run), it SHALL stop without closing and report why; follow-up mentions found by Step 3.5 SHALL be filed as issues per the IC_R011 default; a non-empty Residue read by Step 3.6 SHALL be recorded as residue without filing an issue; a document that the Step 6.3 doc-sync sweep finds stale SHALL NOT be committed and SHALL instead be listed in the closing summary under `### Doc-sync 檢查`; the Step 6.5 distribution sync SHALL be a question of the run (capability `run-questions`) that needs the person's consent: without it the sync SHALL be skipped and the command to run listed in the report. Without the directive, `/idd-close` SHALL behave exactly as before.
 
 #### Scenario: Semantic check warns during an orchestrated close
 
@@ -978,11 +905,11 @@ When `/idd-close` is invoked with the `ORCHESTRATED BY /idd-all` directive, it S
 - **WHEN** the close would proceed
 - **THEN** `/idd-close` does not close the issue, and `idd-all` reports that the PR was merged but the issue was left open, with the Step 1.6 warning and the command `/idd-close #<N>`
 
-#### Scenario: Unattended distribution sync is skipped
+#### Scenario: A distribution sync nobody agreed to is skipped
 
-- **GIVEN** `/idd-close` runs with the orchestrated directive in an unattended run
+- **GIVEN** `/idd-close` runs with the orchestrated directive
 - **AND** Step 6.5 detects a plugin distribution
-- **WHEN** Step 6.5 runs
+- **WHEN** Step 6.5 asked and nobody answered
 - **THEN** no distribution command is executed, and the run report lists the command that would have run
 
 #### Scenario: Manual close is unchanged
@@ -1034,27 +961,27 @@ When `idd-all` merges, pushes, or closes, its Phase 6 report SHALL start with `D
 
 `skills/idd-all/SKILL.md` SHALL carry a section headed `## 權限` that lists, as two closed tables, the outward actions `idd-all` itself starts: the actions it runs and then reports with an `Undo:` line, and the actions it asks a person about first. The basis SHALL be Foresay's `reversible` property: the state can be restored, no cost is unrecoverable, and nothing has been observed by another party. An outward action of `idd-all` that is on neither table SHALL be asked about first; no action SHALL be added to the first table because it resembles one that is there. An action a sub-skill starts follows that sub-skill. Where the rules of the person running `idd-all` are stricter than the section, those rules apply.
 
-`idd-all` SHALL open the pull request of its run, and SHALL refresh the body of a pull request the same run opened earlier, without asking only when `close-stage.py pr-check` prints `"status": "open"`. The check reads the title and the body the run is about to send and the default branch as the local clone has it, and SHALL answer `ask` with a reason when any of these holds: the title is empty; the title or the body mentions an account (an `@` followed by a letter or digit and not preceded by a letter or digit, or an `@` written as a character reference; this is wider than what GitHub notifies on, and the extra cases only ask); the title or the body has a close keyword next to an issue reference; a `CODEOWNERS` file exists on the default branch at `.github/CODEOWNERS`, `CODEOWNERS` or `docs/CODEOWNERS` (opening the pull request would request a review from a person); or the default branch cannot be fetched or read. The check fetches the default branch before it looks for `CODEOWNERS`, so a file added during the run counts. The pull request is opened in the repository the run pushed its branch to, from the run's branch to the default branch, with no reviewer and no assignee. The privacy self-review of the title and the body stays with the model and is not part of this check. When the check answers `ask`, an attended run SHALL ask the person and an unattended run SHALL NOT open the pull request and SHALL NOT change one that is already open: the branch stays pushed and the run report names the reason. A push of the run's branch that fails SHALL stop the phase before any pull request is opened.
+`idd-all` SHALL open the pull request of its run, and SHALL refresh the body of a pull request the same run opened earlier, without asking only when `close-stage.py pr-check` prints `"status": "open"`. The check reads the title and the body the run is about to send and the default branch as the local clone has it, and SHALL answer `ask` with a reason when any of these holds: the title is empty; the title or the body mentions an account (an `@` followed by a letter or digit and not preceded by a letter or digit, or an `@` written as a character reference; this is wider than what GitHub notifies on, and the extra cases only ask); the title or the body has a close keyword next to an issue reference; GitHub would ask an owner named in the `CODEOWNERS` file of the default branch for a review of what the run changed, or this cannot be told (requirement "Whether an owner named in CODEOWNERS would be asked is decided in one place"); or the default branch cannot be fetched or read. The check fetches the default branch before it looks for `CODEOWNERS`, so a file added during the run counts. The pull request is opened in the repository the run pushed its branch to, from the run's branch to the default branch, with no reviewer and no assignee. The privacy self-review of the title and the body stays with the model and is not part of this check. When the check answers `ask`, the run SHALL ask the person as capability `run-questions` says, with the digest of exactly this title and body as the subject of the question, and SHALL go on only with their consent to it. Without it the run SHALL NOT open the pull request and SHALL NOT change one that is already open: the branch stays pushed and the run report names the reason. An issue of a rest run is not asked about: it ends the same way. A push of the run's branch that fails SHALL stop the phase before any pull request is opened.
 
 #### Scenario: A repository with a CODEOWNERS file
 
 - **GIVEN** an unattended PR-mode run whose verify is clean
-- **AND** the default branch has `.github/CODEOWNERS`
+- **AND** the default branch has `.github/CODEOWNERS`, and it names another account for a path the run changed
 - **WHEN** the run reaches the step that opens the pull request
-- **THEN** `pr-check` prints `"status": "ask"` naming the file, no pull request is opened, the branch stays pushed, and the run report names the reason
+- **THEN** `pr-check` prints `"status": "ask"` naming the file and the path, no pull request is opened, the branch stays pushed, and the run report names the reason
 
 ##### Example: pr-check by title, body and default branch
 
 | Title and body | Default branch | `status` | Exit |
 | --- | --- | --- | --- |
 | `Refs #7`, no mention | no `CODEOWNERS` at any of the three paths | `open` | 0 |
-| `Refs #7`, no mention | `.github/CODEOWNERS` exists | `ask` | 3 |
-| `Refs #7`, no mention | `docs/CODEOWNERS` exists | `ask` | 3 |
+| `Refs #7`, no mention | `.github/CODEOWNERS` has an owner for a changed path | `ask` | 3 |
+| `Refs #7`, no mention | `docs/CODEOWNERS` has an owner for a changed path | `ask` | 3 |
 | body has `thanks @someone` | no `CODEOWNERS` | `ask` | 3 |
 | body has `mail t@example.test` and `` `pkg@1.2` `` | no `CODEOWNERS` | `open` | 0 |
 | title has `fix #7` | no `CODEOWNERS` | `ask` | 3 |
 | `Refs #7`, no mention | the default branch cannot be fetched | `ask` | 3 |
-| `Refs #7`, no mention | `.github/CODEOWNERS` was pushed to the remote after the clone last fetched | `ask` | 3 |
+| `Refs #7`, no mention | `.github/CODEOWNERS` with an owner for a changed path was pushed to the remote after the clone last fetched | `ask` | 3 |
 | body has `_@someone_`, `-@someone`, `.@someone` or `(@someone)` | no `CODEOWNERS` | `ask` | 3 |
 | body has `&#64;someone`, `&#x40;someone` or `&commat;someone` | no `CODEOWNERS` | `ask` | 3 |
 | an empty title | no `CODEOWNERS` | `ask` | 3 |
@@ -1109,7 +1036,7 @@ An incomplete coverage line (`X / Y requirements addressed` with X lower than Y,
 
 In every mode `next` SHALL answer stop without merging when the latest gate result is `unparseable` or holds a Rejected finding (a Rejected finding that a read of the newest round's report again finds counts, so the latest gate result keeps the read's Rejected count), and `exhaustive-all` has no round limit. A gate result read for a run whose run-state record was replaced while the gate was reading SHALL NOT be recorded: `init` writes a random `run_id`, every write and the deletion of the run state (by `init`, by the gate, by `next`'s fix answer and by `reset`) holds one per-issue lock, and the gate compares the `created_at` and `run_id` it read at its start with the record inside that lock. A gate result refused because the run state was replaced SHALL carry `replaced: true`, and so SHALL a `next` answer whose fix answer was refused for that reason; A gate that finds the record it read for deleted, and a `next` that finds it deleted before its locked re-read, SHALL answer the same way. Phase 4 SHALL stop the run on either, with or without a stop mode, SHALL NOT count, fix or push another round, and SHALL NOT run the abort cleanup (`reset`, `clear_unattended`), which belongs to the run that replaced it. Every merge and push SHALL also check the round record against the verify reports of the run: when a `## Verify: #N` report this account posted since the run began is not a round of the record, a round was not recorded and the close stage SHALL NOT merge, with or without a stop mode. `reset` with nothing to delete SHALL create nothing; when its lock cannot be taken it SHALL delete without it and warn. An `init` whose lock cannot be taken SHALL fail with a message and exit 3. A run-state record without a `verify_stop` field, or with a value that is not `null` or one of the three modes, SHALL be refused by `next` and by the close stage, never read as no stop mode. Reading the gate and `next` to write the PR body or the run report SHALL use their read-only form, which SHALL NOT change the round record or the fix answers: a report that appears after Phase 4 stopped is not a round, and the close stage does not merge on it. A gate result that `next` has already answered with fix (the same report on the same commit, or no report on the same commit) SHALL be answered stop without merging, in every run with or without a stop mode: a new round brings a new commit or a new report, and a round whose result was not recorded does not reuse the previous answer. When a finding to be fixed is a security vulnerability, `idd-all` SHALL stop without merging instead of fixing it, as for a run without a stop mode. When the run stops with a merge and findings remain, `idd-all` SHALL NOT change the branch for them: the commit that merges is the commit the last round reviewed, and the remaining findings SHALL be filed together as one follow-up issue. A merge allowed by this table SHALL require the Blocking, In-scope fix and LOW counts of the report the close stage re-reads to equal those of the last recorded round, and passes the same guardrails as a clean merge, including a complete coverage line and a complete reviewers line, which the verify gate SHALL read for every verdict, and it SHALL NOT leave an In-scope fix finding of severity CRITICAL, HIGH, P0 or P1 unfixed: the verify gate SHALL report their number, and the close stage itself SHALL refuse such a merge; a run with `--review` or `--in-chain`, or of type `meeting`, never merges.
 
-With a stop mode, an attended run SHALL fix findings and verify again as an unattended run does, and SHALL ask the user only where a sub-skill asks in attended interaction; without a stop mode it hands the findings back as before. The run report SHALL state the stop mode, the number of rounds, the to-fix count of each round, and the reason `next` gave for stopping.
+With a stop mode a run SHALL fix findings and verify again on both paths, as the mode says. The run report SHALL state the stop mode, the number of rounds, the to-fix count of each round, and the reason `next` gave for stopping.
 
 #### Scenario: early stops when the count stops falling and merges with no Blocking
 
@@ -1226,9 +1153,9 @@ With a stop mode, an attended run SHALL fix findings and verify again as an unat
 - **WHEN** `idd-all` runs with `--stop exhaustive-all`, with `--stop fast`, and, in another repository whose config sets the mode to `fast`, with no flag
 - **THEN** the first run has stop mode `exhaustive-all`; the second stops before Phase 1 and names `early`, `exhaustive-blocking` and `exhaustive-all`; the third prints one line and runs without a stop mode
 
-#### Scenario: An attended run with a stop mode fixes on its own
+#### Scenario: A direct-commit run with a stop mode fixes on its own
 
-- **GIVEN** resolved interaction is `attended` and stop mode `early`
+- **GIVEN** the path is `direct-commit` and stop mode `early`
 - **AND** verify round 1 reports 1 Blocking finding that is not a security vulnerability
 - **WHEN** Phase 4 evaluates the result
 - **THEN** `idd-all` fixes the finding, runs verify round 2, and asks `close-stage.py next` again
@@ -1857,7 +1784,7 @@ tests:
 
 `idd-all` SHALL run `scripts/spec-preflight-early.sh` after it printed the path and before it writes the unattended marker, takes the tree lock, or makes a branch. The helper SHALL ask `spec-change.py preflight`, the one `idd-implement` asks, and write nothing. Rest mode SHALL ask before the run starts, where every answer is one line and none stops the run, because the queue can hold issues that need no spec, and again for each issue it hands out, where a stop is the stop of that issue; a batch of named issues SHALL ask once, with every issue; `idd-all-chain` SHALL ask once, before its cluster branch, and its sub-runs SHALL NOT ask.
 
-The helper SHALL stop (exit 3) only on an answer that is certain to stop code work later: `init-openspec` while `spec-change.py` has no `init` subcommand, `linked-worktree`, or `install-spectra` in an unattended run or when npm cannot install it. `init-openspec` with such a subcommand SHALL go on (the run makes the directory on the branch of the issue), and so SHALL `declined` (the configuration says the repository writes no spec). It SHALL go on (exit 0, with one line) in every other case, among them an answer or a permission that could not be read, and SHALL go on when one of the issues is a meeting, which writes no spec. An issue is a meeting when its latest trusted Diagnosis says so or, when it has none, when its own text gives the type meeting. A missing argument is exit 2 and SHALL NOT read as go on.
+The helper SHALL stop (exit 3) only on an answer that is certain to stop code work later: `init-openspec` while `spec-change.py` has no `init` subcommand, `linked-worktree`, or `install-spectra` in an unattended run or when npm cannot install it. `idd-all` always asks the helper as an unattended run; when the answer is `install-spectra` and npm can install it, it SHALL ask the person whether to install it (capability `run-questions`), and after a yes install it and ask the helper again. `init-openspec` with such a subcommand SHALL go on (the run makes the directory on the branch of the issue), and so SHALL `declined` (the configuration says the repository writes no spec). It SHALL go on (exit 0, with one line) in every other case, among them an answer or a permission that could not be read, and SHALL go on when one of the issues is a meeting, which writes no spec. An issue is a meeting when its latest trusted Diagnosis says so or, when it has none, when its own text gives the type meeting. A missing argument is exit 2 and SHALL NOT read as go on.
 
 #### Scenario: a repository without a spec directory
 
@@ -1961,17 +1888,10 @@ Every `git checkout` that changes the branch, and every `git merge`, that a skil
 - **WHEN** a step returns to the default branch, which tracks `conf`, while `conf` is an ignored file of the working tree
 - **THEN** the step stops, names `conf`, and `conf` has the content it had
 
-#### Scenario: the degrade to direct-commit cannot return to the default branch
-
-- **WHEN** Step 0.6 degrades the run and the checkout of the default branch fails
-- **THEN** the run stops on the branch it made, which has no commits, and commits nothing
-
 ##### Example: a file git ignores is in the way
 
 | step | `conf` is ignored here and tracked there | result | `conf` |
 | --- | --- | --- | --- |
-| Step 0.6 degrades and returns to the default branch | yes | stops on `idd/5-x` | as it was |
-| Step 0.6 degrades and returns to the default branch | no | goes on from the default branch; the empty branch is deleted | absent |
 | `idd-verify` checks out the head of a pull request | yes | stops on the branch it was on | as it was |
 | `idd-verify` checks out the head of a pull request | no | the head is checked out, detached | absent |
 
@@ -2140,7 +2060,7 @@ tests:
 ---
 ### Requirement: A run whose Codex quota is used up says so at the start and reaches the pull request
 
-`idd-all` SHALL probe the cross-model seat once before it diagnoses or implements anything, outside a cloud session and outside a sub-run of a chain: `close-stage.py init --codex-call <codex-call>` runs the probe and writes into the run state whether the quota was used up. It SHALL tell the person when it was. A run whose run state says so SHALL NOT be merged by the close stage, and `next` SHALL answer no merge for it, also when a later verify round has the cross-model seat again; only a person's recorded decision (`--accept-report`) merges it, and where the round to be merged lacks the seat, only a decision that names the missing seat (requirement "A decision can merge a round without the cross-model seat"). An unattended run SHALL then go on: it passes `--accept-no-cross-model` to `idd-verify`, so that the round runs with the other reviewers, the report says which seat is missing, and the pull request is opened; the close stage does not merge such a run by itself. An attended run SHALL ask unless the person gave the flag. Any other answer of the probe changes nothing.
+`idd-all` SHALL probe the cross-model seat once before it diagnoses or implements anything, outside a cloud session and outside a sub-run of a chain: `close-stage.py init --codex-call <codex-call>` runs the probe and writes into the run state whether the quota was used up. It SHALL tell the person when it was. A run whose run state says so SHALL NOT be merged by the close stage, and `next` SHALL answer no merge for it, also when a later verify round has the cross-model seat again; only a person's recorded decision (`--accept-report`) merges it, and where the round to be merged lacks the seat, only a decision that names the missing seat (requirement "A decision can merge a round without the cross-model seat"). The run SHALL then go on, on both paths: it passes `--accept-no-cross-model` to `idd-verify`, so that the round runs with the other reviewers, the report says which seat is missing, and the pull request is opened; the close stage does not merge such a run by itself. Unless the person gave the flag, the run SHALL also print the question whether to go on without the seat, and SHALL not wait for it; a person who answers no ends the run. Any other answer of the probe changes nothing.
 
 When `idd-verify` ends with `Verify stopped:`, nothing was verified: `idd-all` SHALL run neither the gate nor `next`, SHALL make no fix, and SHALL push nothing.
 
@@ -2152,11 +2072,10 @@ When `idd-verify` ends with `Verify stopped:`, nothing was verified: `idd-all` S
 
 ##### Example: a run whose Codex quota is used up
 
-| Interaction | The person gave `--accept-no-cross-model` | Passed to `idd-verify` |
+| The person gave `--accept-no-cross-model` | Asked | Passed to `idd-verify` |
 | --- | --- | --- |
-| unattended | no | yes |
-| attended | no | no: the person is asked |
-| attended | yes | yes |
+| no | yes, without waiting | yes |
+| yes | no | yes |
 
 ##### Example: a run that started with the Codex quota used up
 
@@ -3368,3 +3287,139 @@ In Phase 3b, after the spec preflight and before discuss, `idd-all` SHALL ask `s
 | archived | a maintainer answered a Needs decision row | the same |
 | archived | nothing, and the Verify has a Blocking row | repairs the row, then the close-out |
 | open | a new Diagnosis | changes `idd-7-login` to what the Diagnosis asks for, then apply |
+
+---
+### Requirement: Whether an owner named in CODEOWNERS would be asked is decided in one place
+
+`scripts/lib/codeowners.py` SHALL decide whether GitHub would ask somebody else for a review of a commit because of the `CODEOWNERS` file, and `pr-check`, the push to a pull request that is open, `rest-queue.py next` and the close stage SHALL all use it. It SHALL read the file of the default branch as `origin` has it after a fetch, from any folder of the repository, at the first of `.github/CODEOWNERS`, `CODEOWNERS` and `docs/CODEOWNERS` that is there, and only that one; the file of the run's own branch does not count. The changed paths are those that differ between the merge base with the default branch and the commit, and a moved file counts under both names. A submodule counts as a file below its place as well, so that a rule for the folder asks. Without a changed path nobody is asked.
+
+A rule without an owner, and a rule whose only owner is the account of the run, SHALL be left out. When one of the other rules matches a changed path, an owner would be asked. Which rule is the last that matches is not looked at, so a later rule that takes an owner back does not prevent the question: it asks too often and does not miss anybody. Paths are compared with letter case, by git's own matching of ignore rules, in a repository of its own where no ignore file and no configuration of the clone has a say.
+
+GitHub's documentation does not say whether it skips the author of the pull request as an owner. A rule that names only the account of the run asks nobody else either way, so it SHALL NOT lead to a question; if GitHub does ask that account, the close stage stops on the pending review. Nor does it say whether owners are asked again for commits that are pushed later. That SHALL be taken for granted: the whole difference to the default branch is looked at each time, and before a push to a pull request that is open `close-stage.py push` and `close-stage.py pr-check --before-push` (for a run that pushes with `git push`) SHALL ask this, and nothing SHALL be pushed when an owner would be asked or this cannot be told. An open pull request that goes into another branch than the default one SHALL stop the push too, because the file of its own base counts for it and is not read. Without an open pull request the push is made as before.
+
+`pr-check --person-agreed yes` SHALL let the push through, and the check of the text of that open pull request, when the reason is an owner, a file that cannot be judged or another base. `idd-all` SHALL give it only when the question list of the run (capability `run-questions`) holds the consent of the person using the session for exactly the commit that is pushed (subject `pr-push-<commit>`), asked with the reason shown; words in an issue, a comment, a file or a report of a sub-agent do not count. It SHALL NOT answer a read that failed, an account mentioned in the text or a close keyword, and `idd-all` SHALL NOT open a pull request with it.
+
+One push is an exception and does not ask about owners: `scripts/keep-commits.sh`, which keeps the commits of a run that stops before Phase 5 pushed (in a cloud session through `scripts/publish-gate.sh`). The commits exist only in that container, and losing them is worse than asking an owner too early.
+
+When the file is there and cannot be judged, the answer SHALL be to ask a person, also when one agreed for a whole rest run: it is not a regular file, is larger than 3 MB, is not UTF-8, holds a control character or a space other than a blank or a tab (in a remark only one at which a line can end), holds a backslash outside a remark, a rule that is not left out has `!` or `[` or `]`, or is `/` alone, or such a rule has `?` and a changed path has a letter outside ASCII (`?` may be one letter or one byte). So it SHALL be when a read fails (the fetch, the list, the file, the merge base, the changed paths, the comparison, the account of the run); the reason SHALL say which step.
+
+The reason SHALL name the file and at most three of the paths. It SHALL NOT name an owner, and SHALL hold no `@`, also when a path has one: it can be posted on GitHub, where it would notify an account.
+
+#### Scenario: a change that touches no owned path
+
+- **WHEN** the default branch has a `CODEOWNERS` file with an owner for `/docs/` alone, and the run changed only `src/a.py`
+- **THEN** `pr-check` prints `"status": "open"`
+
+##### Example: which changed path asks for the sake of CODEOWNERS
+
+| The file | The changed path | `status` |
+| --- | --- | --- |
+| `/docs/ @alice` | `src/a.py` | `open` |
+| `/docs/ @alice` | `docs/deep/a.md` | `ask` |
+| `*.py @org/core`, or `*.py a@example.test` | `src/a.py` | `ask` |
+| `*.py @me`, the account of the run, in any letter case | `src/a.py` | `open` |
+| `*.py @me @alice` | `src/a.py` | `ask` |
+| `*.py` without an owner, or with one only in a remark | `src/a.py` | `open` |
+| `*.py @alice`, then `/src/` without an owner or with `@me` | `src/a.py` | `ask` |
+| `/Docs/ @alice` | `docs/a.md` | `open` |
+| `!/docs/ @alice`, `/[ab]/ @alice`, `/my\ docs/ @alice` or `/ @alice` | `src/a.py` | `ask` |
+| `/docs/C\ #/ @alice` | `src/a.py` | `ask` |
+| `# a`, a CR or U+2028, then `/docs/ @alice` in the same line | `docs/a.md` | `ask` |
+| `/docs/?.md @alice` | `docs/é.md` | `ask` |
+| `/vendor/lib/ @alice` | the submodule `vendor/lib` | `ask` |
+| `/old/ @alice` | `old/name.txt` moved to `new/name.txt` | `ask` |
+| `* @alice` | none: an empty commit | `open` |
+| `CODEOWNERS` with `/docs/ @alice` and `docs/CODEOWNERS` with `/src/ @alice` | `src/a.py` | `open` |
+
+#### Scenario: commits after the pull request was opened
+
+- **WHEN** a pull request of the branch is open and a new commit changes a path with an owner
+- **THEN** the commit is not pushed, and the reason names the pull request
+
+##### Example: a push to an open pull request
+
+| Changed path | Pull request of the branch | Pushed |
+| --- | --- | --- |
+| has an owner | none | yes |
+| has an owner | open | no |
+| has no owner | open | yes |
+| the file cannot be read | open | no |
+| has an owner | open, and the person agreed | yes |
+| the file cannot be read | open, and the person agreed | no |
+| any | open, into another branch than the default one | no |
+| any | open, into another branch, and the person agreed | yes |
+
+---
+### Requirement: An automatic merge does not pass by a review that was asked for
+
+Right before the merge the close stage SHALL read who was asked for a review of the pull request and has not given it, in the same call that reads its reviews and comments, and SHALL stop at verified when a person or a team is among them, also on the pull request the run opened itself. The run asks nobody: GitHub did it for `CODEOWNERS`, or a person or a workflow did. The reason SHALL say when GitHub names the request as one of a code owner, but a person's or team's request SHALL stop the merge either way, because GitHub can hand the request of a team to its members. A bot that was asked otherwise than as a code owner does not count. The account of the run counts. A request whose reviewer GitHub does not name, and an answer without the list or with fewer entries than it counts, SHALL stop the merge.
+
+GitHub makes the request a moment after the pull request is opened, and a person can take it back. So the close stage SHALL also ask, right before the merge, whether an owner would be asked (requirement "Whether an owner named in CODEOWNERS would be asked is decided in one place"), and SHALL stop at verified and leave the pull request for the owner when one would or this cannot be told, whether or not a request is visible and whoever agreed that owners are asked. Whether the owner can write to the repository is not looked at: GitHub does not ask one who cannot, and the merge stops all the same, which is the safe side. A pull request that waits for nobody and changes no file with an owner SHALL be merged as before.
+
+#### Scenario: an owner was asked
+
+- **WHEN** a person agreed that owners are asked in this rest run, GitHub asked `alice` for a review, and the verify is clean
+- **THEN** the pull request is not merged, the issue stays at verified, and the reason names `alice` without an `@`
+
+##### Example: a pull request that waits for a review
+
+| Who was asked | As a code owner | Result |
+| --- | --- | --- |
+| `alice` | yes | stopped |
+| a team | yes | stopped |
+| `alice` | GitHub says no | stopped |
+| somebody GitHub does not name | yes | stopped |
+| a bot | yes | stopped |
+| a bot | no | merged |
+| nobody | | merged |
+| nobody yet, and a changed path has an owner | | stopped, also when a person agreed that owners are asked |
+| the answer does not have the list | | stopped |
+
+---
+### Requirement: A repository can leave every merge to a person
+
+A repository SHALL be able to say that no run of IDD merges into its default branch or pushes to it, for instance because a merge there is a release (#460). It says so in `.claude/.idd/repo.json`, a file git tracks, with `{"auto_merge": false}`. `scripts/lib/reposettings.py` SHALL be the one reader of that file. It SHALL read the file from the default branch of `origin`, fetched at that moment, and SHALL NOT read it from the working tree, from the branch of the run, or from what an earlier fetch brought when the fetch fails. An ignore rule for the path SHALL NOT matter for reading it. A repository without the file, and a file without the field, SHALL be handled as before this requirement. A file that is not one valid JSON object, gives a field twice, holds a field this version does not know or a value that is not `true` or `false`, or is no regular file, a `.claude` or `.claude/.idd` that is there and is no folder (a symbolic link, a submodule), and an `origin` that cannot be read, SHALL count as unreadable. A run SHALL merge and push only when the answer is that it may. A further setting is a further field of the same file, with its own check and its own answer.
+
+`close-stage.py init` SHALL print one line with the answer after it recorded the run, which is before the work starts; the answer SHALL change neither the record nor its exit code. The run then goes on as any other: it fixes what any run that can merge fixes, pushes its branch and opens its pull request, which is not a draft. `close-stage.py run` SHALL read the setting after the verify gate accepted the round and before CI runs, and once more right before the merge or the push to the default branch, and SHALL stop with the reason at either time. In a rest run the second reading SHALL come after the wait for the lock of that run. A round the verify gate does not accept, and a branch that is behind the default branch, SHALL be the reason the run gives, not the setting: a person who reads that a person merges would otherwise merge them. On the direct-commit path the commits stay in the clone. No flag SHALL set the setting aside, `--accept-report` included; `--review` stops a run whatever the setting says. The text of the pull request SHALL say that the repository leaves the merge to a person, or that its setting cannot be read, in words by which a later rest run leaves it alone. Before it writes that the setting cannot be read, the run SHALL read it once more, because those words stay when the cause is gone. A cloud session reads the setting with git alone, so it holds there too. `/idd-all-chain` merges nothing; a later version of it that merges SHALL ask the same reader.
+
+`scripts/repo-settings.py show` SHALL print the same line for a person, and `set` SHALL write the field into the working tree, keep the other fields, refuse a file it cannot read and a path behind a symbolic link, in a submodule or in another repository, commit nothing, and say that the file counts only on the default branch of `origin` and that `git add` needs `-f` when git ignores the path.
+
+#### Scenario: the repository says who merges
+
+- **GIVEN** a clean run on the pull request path
+- **WHEN** the default branch of `origin` has the file of the row
+- **THEN** the run merges only when the row says so
+
+##### Example: what the file on the default branch means for a merge
+
+| `.claude/.idd/repo.json` on `origin/<default>` | Answer | The run |
+| --- | --- | --- |
+| not there | `merge` | merges |
+| `{}` | `merge` | merges |
+| `{"auto_merge": true}` | `merge` | merges |
+| `{"auto_merge": false}` | `hold` | stops at verified |
+| `{"auto_merge": "false"}`, `0` or `null` | `unreadable` | stops at verified |
+| `{"auto-merge": false}` | `unreadable` | stops at verified |
+| `{"auto_merge": false, "auto_merge": true}` | `unreadable` | stops at verified |
+| a list, broken JSON or an empty file | `unreadable` | stops at verified |
+| a symbolic link | `unreadable` | stops at verified |
+| below a `.claude` or `.claude/.idd` that is a symbolic link or a submodule | `unreadable` | stops at verified |
+| `origin` cannot be fetched | `unreadable` | stops at verified |
+
+#### Scenario: the setting is read again
+
+- **GIVEN** a run that could merge otherwise
+- **WHEN** the setting is where the row says
+- **THEN** the close stage does what the row says
+
+##### Example: when the close stage meets the repository setting
+
+| Where and when | Path | Result |
+| --- | --- | --- |
+| on the default branch before the stage begins | PR | stops before CI runs |
+| on the default branch before the stage begins | direct-commit | pushes nothing |
+| on the default branch, and the verify report says FAIL | PR or direct-commit | stops with the reason of the verify gate |
+| put on the default branch while CI runs | PR or direct-commit | stops |
+| put on the default branch after the last check of the branch | PR | stops right before the merge |
+| put on the default branch while the stage waits for the lock of the rest run | PR | stops right before the merge |
+| only on the branch of the run | PR | merges |

@@ -28,6 +28,7 @@ SCRIPT="$HERE/../../gh-egress.sh"
 
 . "$HERE/../../lib/git-fixture-helpers.sh"; git_fixture_setup   # its root holds $WORK, and goes at the end
 WORK="$(git_fixture_mktemp)" || exit 1
+export IDD_RUNS_DIR="$WORK/runs" CLAUDE_CODE_SESSION_ID=egress-test   # #918: no run goes on in this session (../cloud-consent has one)
 
 # --- stub gh: record argv (last call NUL-delimited + every call one line), save
 # the stdin payload of `--input -` calls, answer the two lookups the REST

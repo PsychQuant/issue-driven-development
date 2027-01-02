@@ -143,7 +143,8 @@ Foresay 的「Read-Only for Humans」在 IDD 落成一條具體的 cross-skill �
 理由：當 AI 已經能列出選項，請 user 從白紙寫答案是把 enumeration 的認知負擔推回給人。人**挑選**比**articulate**更確定、更快，也更能讓 AI 的「我理解的選項空間」攤開受檢（misframe 一眼可抓）。
 
 - **Scope**：限**決策 / 澄清點**，不含純資訊提示、進度回報、status 輸出（那些不是決策，不 render 選項）。
-- **Unattended**：unattended 模式（無人在場，如 `/idd-all #N --pr`、`/loop`；經 `UNATTENDED MODE` directive 通知 sub-skill）下不 block —— 套用該 skill 既有的 unattended 慣例：取**安全的 non-blocking 預設**（無人可挑時最保守、能繼續的選項，**未必**等於給人看的推薦項）並寫 audit trail。例：Layer V unattended 取 `proceed anyway`（而非 max_score 5/6 時需要人的推薦項 `clarify` / `escalate`）。
+- **`/idd-all` 的 run（#918）**：問題不擋住 run。問題印出來並記進這個 run 的問題清單，run 照每題的預設往下走，只在需要答案的那一步等一次 120 秒；人隨時可以打字回答。沒回答的意圖問題擋住合併；要人同意才做的事，沒有回答就不做。
+- **Unattended**：沒有問題清單的 unattended 模式（如 `/idd-all-chain`、別的 agent 代跑；經 `UNATTENDED MODE` directive 通知 sub-skill）下不 block —— 套用該 skill 既有的 unattended 慣例：取**安全的 non-blocking 預設**（無人可挑時最保守、能繼續的選項，**未必**等於給人看的推薦項）並寫 audit trail。例：Layer V unattended 取 `proceed anyway`（而非 max_score 5/6 時需要人的推薦項 `clarify` / `escalate`）。
 - **既有 instance**：`idd-diagnose` Step 3.4 Layer V D.1（vagueness `clarify now` render 候選詮釋）是這條 doctrine 的一個 application；doctrine 是 single source of truth，D.1 引用它而非另立規則。還沒回答的 Clarity 列是另一個 application（#422）：`idd-clarify` 掃描之後、`idd-issue` 委派它的時候、`idd-diagnose` Step 0.5 的閘門，都用選項框問，每列一題，每題都有「稍後」。這一個不靠模型記得：閘門的區塊在有人在場時印出要問的列、不放行，寫回答案之後再判一次（`references/clarity-questions.md`）。
 
 > **觸發事件（#190）**：一次 `idd-diagnose` batch 收尾時，AI 用**散文**列了 4 個待 stakeholder 拍板的決策、反問「要不要做成選項」。User：「需要 clarify 的部分，與其要我說，不如給我幾個選擇我比較確定。」散文列決策 = choice-first 沒在 Layer V 以外 fire。本 doctrine 把它從「AI 自覺」升為跨 skill 規範。
@@ -161,6 +162,8 @@ Normative spec：capability `choice-first-decision-rendering`（見 `openspec/ch
 罕見情境裡，user 想對自己 issue 起疑（"我可能 issue 寫錯了"），可以用 `--review` flag 重開 confirmation loop：idd-all 停在 verified，不 merge 也不 close，Phase 6 報告改用 `verify-gated PASS — awaiting human acceptance (re-opened confirmation loop per --review)`。
 
 `--review` **不是 quality gate** —— 它是 **orchestrator-scope** opt-in 重開 confirmation loop (per #108 DA3)。Verify 的 falsifiability 不受影響；改變的只是「user 還想自己再過一次」的 explicit 表態。`--review` 是 per-invocation flag，**不是** standing config field —— 一個 exception 不該升格成 standing policy。
+
+repo 的設定 `.claude/.idd/repo.json`（`{"auto_merge": false}`，#460）說的是另一件事，與上一句不衝突。`--review` 是「這一次我想再看」；這個設定是「**這個 repo 的合併收不回**」，例如合併到預設 branch 就是發佈。下一節說 auto-merge 合法是因為可以復原，已經送出去的版本不行，所以這種 repo 每一次都由人合併。它由維護者 commit 在 repo 裡，不是某個人的偏好。
 
 ### auto-merge 的合法性與限制
 

@@ -2,7 +2,7 @@
 
 > Spec date: 2026-05-19 · `issue-driven-dev` **2.60.0** · `idd-route` **0.2.0** · `ralph-loop` **1.0.0**
 >
-> Single-page reference for all configured `idd-*` commands, the `idd-route-*` agent-routing helpers, and the `ralph-loop` integration used by `--loop` / unattended modes. Each command lists **Goal**, **Syntax**, every **Option / Flag** with what it actually does, **Decision points** (AskUserQuestion branches), **Workflow position**, and a link to the canonical `SKILL.md` (treat that as source of truth — this page is the index).
+> Single-page reference for all configured `idd-*` commands, the `idd-route-*` agent-routing helpers, and the `ralph-loop` integration used by `/idd-verify --loop` (`/idd-all` needs no plugin for its verify-and-fix rounds, #918). Each command lists **Goal**, **Syntax**, every **Option / Flag** with what it actually does, **Decision points** (AskUserQuestion branches), **Workflow position**, and a link to the canonical `SKILL.md` (treat that as source of truth — this page is the index).
 
 ---
 
@@ -10,7 +10,7 @@
 
 | Command | One-liner | Args / flags |
 |---------|-----------|-------------|
-| [`/idd-config`](#idd-config) | Inspect / init / validate `.claude/issue-driven-dev.local.json` | `[show \| init \| validate \| which]` |
+| [`/idd-config`](#idd-config) | Inspect / init / validate `.claude/issue-driven-dev.local.json` | `[show \| init \| validate \| which \| repo]` |
 | [`/idd-list`](#idd-list) | List issues + IDD phase + suggested next action | `[--state ...] [--label ...] [--limit N] [--target ...]` |
 | [`/idd-issue`](#idd-issue) | Create a well-documented GitHub issue | `[description \| path/to/.docx] [--target ...] [--parent N] [--blocked-by M,...] [--bundle-mode ordered\|unordered] [--mention login]` |
 | [`/idd-comment`](#idd-comment) | Add template-guided comment (decision / note / question / correction / link / errata / reply) | `#N [#N ...] --type=<type> [options]` |
@@ -100,7 +100,7 @@
 
 **Goal**: Manage IDD's target-repo config (`.claude/issue-driven-dev.local.json`). No issues touched; no state mutated outside the config file.
 
-**Syntax**: `/idd-config [show | init | validate | which]`
+**Syntax**: `/idd-config [show | init | validate | which | repo [auto_merge true|false]]`
 
 **Options**:
 
@@ -110,6 +110,7 @@
 | `init` | Interactive: pick `github_repo`, fork-aware menu (Upstream / Own fork / Both) when origin is a fork, write the file |
 | `validate` | Schema-check current config (predicates well-formed, candidates resolvable) |
 | `which` | Walk up from `$PWD` and print the first `.claude/issue-driven-dev.local.json` found, plus whether predicates would re-route the resolution |
+| `repo` | Print whether this repository leaves every merge to a person (`.claude/.idd/repo.json` on the default branch of `origin`), or write that field; it counts once the file is on that branch |
 
 **When**: first-run setup; debugging monorepo predicate routing; verifying schema before relying on it.
 
@@ -578,7 +579,7 @@ The devil's advocate reads the four reports, so 2.5b and 2.5c for a missing lens
 
 ### `/idd-all`
 
-**Goal**: Run the entire pipeline (issue → diagnose → plan-or-direct → implement → verify) in one call. Resolves a `(path, interaction)` tuple from `pr_policy` so the same `pr_policy:never` user gets `(direct-commit, attended)` (HITL — sub-skills are free to AskUserQuestion) and `pr_policy:always` user gets `(PR, unattended)` (automation-friendly; sub-skills suppress AskUserQuestion). When the verify gate reports clean and the merge guardrails pass, it merges the PR (PR mode) or pushes to the default branch (direct-commit mode) and runs `/idd-close` itself, then reports `Done:` and `Undo:` (#392). After it merged the PR it also deletes the run's branch, on the remote and in the clone, each only while its tip is the PR's head commit (the remote one also only while no other open PR uses it); when the local branch is deleted, the clone is on the default branch afterwards; `--keep-branch`, or `"merged_branch": "keep"` in the IDD config, keeps the branch (#644). Otherwise it stops at `verified` and reports `Stopped:`.
+**Goal**: Run the entire pipeline (issue → diagnose → plan-or-direct → implement → verify) in one call. `pr_policy` and the flags choose the path: `never` is direct-commit, `always` is a pull request. On both paths questions do not block the run (#918): it prints them, goes on with their defaults and waits once, 120 seconds, where an answer is needed; you can answer at any time by typing. An unanswered question about what the issue means keeps the merge from happening, and what needs your agreement is not done without it. When the verify gate reports clean and the merge guardrails pass, it merges the PR (PR mode) or pushes to the default branch (direct-commit mode) and runs `/idd-close` itself, then reports `Done:` and `Undo:` (#392). After it merged the PR it also deletes the run's branch, on the remote and in the clone, each only while its tip is the PR's head commit (the remote one also only while no other open PR uses it); when the local branch is deleted, the clone is on the default branch afterwards; `--keep-branch`, or `"merged_branch": "keep"` in the IDD config, keeps the branch (#644). Otherwise it stops at `verified` and reports `Stopped:`.
 
 **In a cloud session**: cloud sessions run `/idd-all` itself, from the plugin the setup script installs; it ends at `verified` with a pull request, and asks first only for the conditions it lists (#416, #778).
 
@@ -590,13 +591,13 @@ The devil's advocate reads the four reports, so 2.5b and 2.5c for a missing lens
 |---|---|
 | `#N` | Skip Phase 1 (issue already exists) and go on from the current phase: a finished, trusted Diagnosis is kept when the issue body and its type have not changed since and the issue was not closed or opened again, else the issue is diagnosed again (#350); an existing `idd/N-*` branch is gone on with |
 | `'description'` | Phase 1 creates the issue from this description first |
-| _(empty)_, or the single word `rest` | **Rest mode (#478)**: no question about which issue to run is asked (with `pr_policy: ask`, one question: which path the whole run takes). On the PR path the run first takes over, one at a time, the open pull requests it may (#940): opened by this account, with commits of this account only, not a draft, from a branch `idd/N…` of this repository into the default branch, for exactly one open issue, without a conflict, and with nothing that says a person is to look first (a text that leaves the merge to a person, a label, a requested review, a review or comment on it, something said on its issue since) or is working on it. To keep one for yourself, make it a draft, give it a label or comment on it. Each is verified, fixed on its own branch and verified again when there are findings, and merged by the same close stage. Every other pull request is listed with the reason and left for a person. Then the remaining open issues that are ready (`candidate`) are run one at a time, each through the same pipeline; the others (waiting for a person, parked, blocked, meeting, verified, opened or commented on by an account without write access, trackers, unreadable) are not run and are listed in one report at the end, together with every issue that has another pull request or a branch (`existing work`: rest does not take it over, #566). The whole run takes one path. By default that is the PR path, unattended: every issue whose verify is clean is merged and closed. With `--no-pr` or `pr_policy: never` it is direct-commit, with a person present (#583): the questions of each issue are asked as usual, an issue whose verify is clean is pushed to the default branch and closed, and the commits of an issue that stops stay in its own directory, are never part of another issue's push, and are named in the report. When origin has commits the directory does not, the issue stops: nothing is rebased or force-pushed. There is no cap on the number of issues. Each issue runs in a directory of its own, a clone below `.claude/worktrees/rest-<N>/`; the working tree the run was started in is not used, can be on any branch with changes, and can be worked in while the run goes. Rest mode removes no directory: the report names the directory of every issue, and you delete it after looking at it (it may hold commits that were not pushed or changes that were not committed). A later rest run does not take up an issue whose directory is still there, nor, unless it takes over its pull request, one with a pull request, a branch or the phase verified; going on with such work is for a person (#566). Two sessions are not to run the same rest run: its commands lock the run state. `--review` is stored with the run: a later `/idd-all` that resumes the run can add it and cannot drop it, so resume with the same flags. A path that was downgraded to direct-commit because the ralph-loop plugin is missing was chosen by nobody: rest mode then refuses to start and says what to do. The account that runs it needs write access to the repository. The run state lives in `.claude/.idd/state/`, which git must ignore. Name an issue to run only that one |
+| _(empty)_, or the single word `rest` | **Rest mode (#478)**: no question about which issue to run is asked (with `pr_policy: ask`, one question: which path the whole run takes). On the PR path the run first takes over, one at a time, the open pull requests it may (#940): opened by this account, with commits of this account only, not a draft, from a branch `idd/N…` of this repository into the default branch, for exactly one open issue, without a conflict, and with nothing that says a person is to look first (a text that leaves the merge to a person, a label, a requested review, a review or comment on it, something said on its issue since) or is working on it. To keep one for yourself, make it a draft, give it a label or comment on it. Each is verified, fixed on its own branch and verified again when there are findings, and merged by the same close stage. Every other pull request is listed with the reason and left for a person. Then the remaining open issues that are ready (`candidate`) are run one at a time, each through the same pipeline; the others (waiting for a person, parked, blocked, meeting, verified, opened or commented on by an account without write access, trackers, unreadable) are not run and are listed in one report at the end, together with every issue that has another pull request or a branch (`existing work`: rest does not take it over, #566). The whole run takes one path. By default that is the PR path: every issue whose verify is clean is merged and closed. With `--no-pr` or `pr_policy: never` it is direct-commit (#583): an issue whose verify is clean is pushed to the default branch and closed, and the commits of an issue that stops stay in its own directory, are never part of another issue's push, and are named in the report. When origin has commits the directory does not, the issue stops: nothing is rebased or force-pushed. There is no cap on the number of issues. Each issue runs in a directory of its own, a clone below `.claude/worktrees/rest-<N>/`; the working tree the run was started in is not used, can be on any branch with changes, and can be worked in while the run goes. Rest mode removes no directory: the report names the directory of every issue, and you delete it after looking at it (it may hold commits that were not pushed or changes that were not committed). A later rest run does not take up an issue whose directory is still there, nor, unless it takes over its pull request, one with a pull request, a branch or the phase verified; going on with such work is for a person (#566). Two sessions are not to run the same rest run: its commands lock the run state. `--review` is stored with the run: a later `/idd-all` that resumes the run can add it and cannot drop it, so resume with the same flags. On both paths the questions are printed and the run goes on; it waits for an answer once, for the whole run (#918). The account that runs it needs write access to the repository. The run state lives in `.claude/.idd/state/`, which git must ignore. Name an issue to run only that one |
 | `rest` with an issue or a description, `--in-chain` without an issue, an unknown `--` flag, `--cwd` without a path, an empty argument, the single word `last` | Refused with the reason; nothing runs (`last` is not a mode: use no argument or `rest`) |
 | `--pr` | `(PR, unattended)` |
-| `--no-pr` | `(direct-commit, attended)` |
+| `--no-pr` | `(direct-commit, unattended)`; refused in a cloud session (#918) |
 | `--review` | Stop at `verified`: no merge, no close ("awaiting human acceptance" wording). Without a stop mode only Blocking findings are fixed |
 | `--stop <mode>` | When the verify-and-fix loop stops: `early`, `exhaustive-blocking` or `exhaustive-all` (config: `verify_stop.mode`, #595). Together with `--review` it says how deep to fix and a person still merges: `--review --stop exhaustive-all` fixes the In-scope fix findings too (#886) |
-| `--accept-no-cross-model` | When the Codex quota is used up, go on without the cross-model reviewer and without asking; such a run is never merged automatically. An unattended run does this by itself (#629) |
+| `--accept-no-cross-model` | When the Codex quota is used up, go on without the cross-model reviewer and without asking; such a run is never merged automatically. A run does this by itself (#629, #918) |
 | `--keep-branch` | Keep the run's branch after the merge. Without it the branch is deleted, remote and local, and the report lists the commands that restore it (#644) |
 | `--cwd /path/to/clone` | Cross-repo |
 
@@ -605,11 +606,11 @@ The devil's advocate reads the four reports, so 2.5b and 2.5c for a missing lens
 | Precedence | Outcome | Note |
 |---|---|---|
 | `--pr` | `(PR, unattended)` | Per-invocation flag |
-| `--no-pr` | `(direct-commit, attended)` | Per-invocation flag |
+| `--no-pr` | `(direct-commit, unattended)` | Per-invocation flag; refused in a cloud session |
 | Fork detected | `(PR, unattended)` | Overrides `pr_policy:never` |
 | `pr_policy: always` | `(PR, unattended)` | Config |
-| `pr_policy: never` | `(direct-commit, attended)` | Config |
-| `pr_policy: ask` (explicit) | first answer locks both axes | AskUserQuestion |
+| `pr_policy: never` | `(direct-commit, unattended)` | Config |
+| `pr_policy: ask` (explicit) | the answer, or PR when nobody answers | A printed question |
 | `pr_policy` absent | `(PR, unattended)` | v2.40 default — `/loop` callers never hang |
 
 **Actionability gate** (3.1.0+, #316): after `/idd-diagnose` (Phase 2), `/idd-all` asks the shared gate ([`references/actionability-gate.md`](../plugins/issue-driven-dev/references/actionability-gate.md)) before it hands the issue to plan, implement or Spectra. A not-actionable issue aborts the run there with the reason and the original text (Complexity line, label name, or first `### Blocking` bullet); the line is never cut to a tier or downgraded, so `Simple when triggered` does not reach `/idd-implement`. When the diagnosis left no `### Complexity` section, the run aborts with the reason `complexity-missing` and says that the diagnosis gave no Complexity verdict: a person reads the Diagnosis and diagnoses again. The remedies are the same as for `/idd-implement`. In rest mode, issues the gate puts in the parked or blocked group before the run are not run and appear in the end report under those names; an issue that its own diagnosis leaves not actionable is recorded as stopped, with the reason.
@@ -661,7 +662,7 @@ See [`references/spawn-manifest.md`](../plugins/issue-driven-dev/references/spaw
 | Stop hook | The previous turn finishes | Your own script or prompt decides |
 | [`ralph-loop`](#ralph-loop) (plugin) | The previous turn finishes | `--completion-promise` substring detected, or `--max-iterations` hit |
 
-For IDD workflows specifically: `/idd-verify --loop` and `/idd-all` `(PR, unattended)` historically called `ralph-loop`. With native `/goal` available, you can do the same thing with `/goal idd-verify --pr 94 exits PASS` — no plugin needed.
+For IDD workflows specifically: `/idd-verify --loop` and `/idd-all` `(PR, unattended)` historically called `ralph-loop`; `/idd-all` no longer does (#918). With native `/goal` available, you can do the same thing with `/goal idd-verify --pr 94 exits PASS` — no plugin needed.
 
 ---
 
@@ -771,7 +772,7 @@ Session holds up to 50 scheduled tasks. Times are local timezone. Recurring task
 
 ## External: `ralph-loop` (legacy)
 
-> External plugin (`ralph-loop@claude-plugins-official`, v1.0.0). **Largely superseded by built-in `/goal` and `/loop`** as of Claude Code 2.1.x. Listed for completeness — older IDD docs reference it, and `idd-verify --loop` / `idd-all` `(PR, unattended)` still wire it up. New work should default to `/goal`.
+> External plugin (`ralph-loop@claude-plugins-official`, v1.0.0). **Largely superseded by built-in `/goal` and `/loop`** as of Claude Code 2.1.x. Listed for completeness — older IDD docs reference it, and `idd-verify --loop` still wires it up. New work should default to `/goal`.
 
 ### `/ralph-loop`
 
@@ -787,7 +788,7 @@ Session holds up to 50 scheduled tasks. Times are local timezone. Recurring task
 | `--max-iterations N` | Hard cap on iterations (default = generous; depends on plugin version) |
 | `--completion-promise TEXT` | Stop when assistant output contains this substring — used by IDD as the `verified` sentinel for `--loop` |
 
-**Workflow position**: invoked manually for arbitrary loop-driven workflows; auto-invoked by `/idd-verify --loop` and `/idd-all` when `(PR, unattended)`.
+**Workflow position**: invoked manually for arbitrary loop-driven workflows; auto-invoked by `/idd-verify --loop`.
 
 **Spec**: `~/.claude/plugins/marketplaces/claude-plugins-official/plugins/ralph-loop/commands/ralph-loop.md`
 

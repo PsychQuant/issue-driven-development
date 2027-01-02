@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Questions do not hold a `/idd-all` run (#918).** A run prints each question with its options and with what it does
+  when nobody answers, goes on with the rest, and waits only at the step that needs the answer: 120 seconds, once for the
+  whole run. You answer by typing, also later: then the run changes the work. This is the same on the PR path and with
+  `--no-pr`, locally and in a cloud session. What silence means goes by the question. About what the issue means, the run
+  takes the default and does not merge. About how the run goes on, a plan to approve among them, it takes the default and
+  merges as usual. What needs your agreement (a push that was held back, a pull request that notifies people, a new issue
+  from a cloud session, an installation) is not done. The report and the pull request list every question with its
+  outcome. The close stage reads the list when it starts and again right before the merge, and does not merge when it
+  cannot be read. While a run goes on, a hook refuses the question window and the plan window, which would hold it. New:
+  `scripts/run-questions.py` and `references/run-questions.md`. The pull request shows neither your words nor the text of
+  a question that asks for your agreement. When you say that you are still reading, the wait begins anew. You can answer
+  after the run too; the next run asks again about a clarity question nobody answered. A run that was broken off does not
+  silence a skill you call afterwards: that skill ends the leftover list and asks as always. Not tried yet: whether what you type on a phone or in the
+  browser reaches the run while it waits; the reference says what to do where it does not. Change
+  `idd-918-questions-do-not-block`.
 - **`/idd-release`: what the next version holds, and a person decides whether it goes out (#1004).** For a repository that
   publishes its own plugins with `.claude-plugin/marketplace.json`. It lists every merge since the installed version with
   its pull request and issues, and what does not fit: no changelog entry, an entry under a version that is out already, an
@@ -18,6 +33,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   end the plugin is installed once into an empty configuration and compared. Publishing needs your own computer, because a
   cloud session cannot push a tag. Without a person, `/idd-release` prints the check and ends. The facts come from the new
   `scripts/release-scope.py`. Change `idd-1004-idd-release`.
+- **A `CODEOWNERS` file no longer keeps every pull request of `/idd-all` from being opened (#982).** The run asks first only
+  when a path it changed has an owner other than the account of the run, or when the file cannot be read or judged; the
+  reason names the paths and no owner. It looks at the same before a push to a pull request that is open, and before rest
+  mode takes one over; a push to a pull request into another branch than the default one asks as well. After a person agreed
+  in the conversation, `pr-check --person-agreed yes` lets a run that names its issue push to its open pull request. A later rule that takes an owner back is not looked at, so it can ask when GitHub would not.
+  `rest-queue.py start` says when the repository has such a file, and `--codeowners-agreed` records that a person agreed,
+  for that run alone, that owners are asked for a review; pull requests that only an owner held back are looked at again. A
+  pull request that changes a file with an owner, or waits for a review by a person or a team, is not merged by the run any
+  more, also one the run opened itself and whoever agreed: the issue stops at verified. Change `idd-982-codeowners-by-path`.
+- **A repository can leave every merge to a person (#460).** Put `{"auto_merge": false}` into `.claude/.idd/repo.json` on
+  the default branch, for instance because a merge there is a release. `/idd-all` then does all its work, opens the pull
+  request and stops at verified; a direct-commit run keeps its commits in the clone. The file is read from the default
+  branch of `origin`, so it holds on every machine and for everyone, and a branch cannot change it for its own merge: once
+  when the run is recorded, which prints one line, after the verify gate, and right before the merge or the push. No
+  file and no such field change nothing. A file that cannot be used, a misspelled field included, or an `origin` that
+  cannot be read means no merge, with the reason. `/idd-all rest` takes no open pull request over in such a repository and
+  leaves each issue at verified. `/idd-config repo` shows the setting and writes it; the first `git add` needs `-f` where
+  git ignores `.claude/`. `--review` stays the switch for one run.
+- **The reads that `/idd-all` without an issue number needs in a Claude Code cloud session (#995, first of two parts).**
+  It is still refused there. The code can now read the open issues over REST, with a cache, so that a list after the first
+  asks only about the issues that changed. REST does not say who edited a body last: an issue that was changed is run only
+  when its newest Diagnosis vouches for this very text (#350); the others are not run, and the list says that it cannot be
+  told. A clone without a CI command counts as one whose remote CI decides. Locally nothing changes. Change
+  `idd-995-rest-reads`.
+- **`/idd-all` without an issue number leaves an issue alone while an issue it depends on is open (#1000).** It reads
+  GitHub's own dependencies and the line `> Blocked by #M` that `/idd-issue --blocked-by` writes, and the list and the
+  report name what each issue waits for, also when two wait for each other. When the prerequisite is closed, the same run
+  goes on with the issue, or with its open pull request; one that was closed as not planned no longer holds it back, and
+  the report says so. One that was closed as a duplicate still does, until the dependency points at the other issue. The
+  line may carry a reason (`> Blocked by #M — reason`). When the
+  dependencies cannot be read, or the line names no issue that can be told, the issue is not run and the report says that.
+  They are read again before the implementation, and before an open pull request of an issue is taken over. One more
+  request for each 100 open issues, and one or more for an issue that has dependencies. Change
+  `idd-1000-rest-dependencies`.
 - **`/idd-all #N` on an issue that is half done goes on from its diagnosis and does not make it again (#350).** It keeps
   the newest Diagnosis when an author who counts wrote it, `idd-diagnose` finished it, and since then the issue body has
   not changed, its type is still the one the labels and the body give, and the issue was neither closed with a summary nor
@@ -33,8 +82,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   earliest Diagnosis that is still on the issue, so a comment of another account that was deleted since then leaves the
   merge to a person, also when the issue was diagnosed again after it: a new diagnosis reads the earlier ones. The reason
   gives both dates. A new comment, title or commit does not lead to a new diagnosis: for that, run `/idd-diagnose #N`.
-  A run that goes on with a branch that has commits does not leave it when ralph-loop is not installed: it stops there and
-  asks for the plugin. A Spectra change the branch already has is not proposed a second time, and the open rows of the
+  A Spectra change the branch already has is not proposed a second time, and the open rows of the
   newest Verify are repaired first; what a later Diagnosis or a maintainer's later decision asks for beyond it is made too.
   When `idd-diagnose` is called and posts no new Diagnosis, the run ends instead of going on from the old one. When it
   cannot be read which Diagnosis is the newest, the run says that, and does not diagnose before it is known. Changes
@@ -204,6 +252,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`/idd-all` works the same way with and without a pull request (#918).** With `--no-pr` or `pr_policy: never` it no
+  longer stops at every question, and without a stop mode it fixes findings itself for up to two verify rounds, where it
+  used to hand them back after the first. An issue of the Plan tier goes through `/idd-plan` on both paths: the plan is
+  posted, you can object, and without an answer it is carried out. A meeting issue stops at diagnosed on both paths;
+  `/idd-plan #N` writes its Meeting Plan. `/idd-all` no longer needs the `ralph-loop` plugin and never changes its path
+  because it is missing; `/idd-verify --loop` still needs it. Change `idd-918-questions-do-not-block`.
+- **In a cloud session `/idd-all --no-pr` stops at the start (#918).** Before, it opened a pull request all the same. An
+  approval you give during a run counts only for the commit or the text you were shown, and only when it was recorded in
+  the list of questions. Change `idd-918-questions-do-not-block`.
+- **A "show it to me first" in a cloud session stays until the session ends (#995).** The next `/idd-all #N` cleared every
+  such hold at its start, also one the person had asked for or the environment requires. Those two now count for the whole
+  session, and the run prints the reason; the other five count for the issue they were found in, also when it is run
+  again, and are cleared when another issue begins. A security finding stops the whole session as before. Change `idd-995-rest-reads`.
 - **A probe of the cross-model seat says when its call could not be ended (#885).** When the time of the probe was up and
   the system refused the signal, `codex-call` went on until its own limit, and the line was that of any other timeout. The
   line of `verify-round.py probe` and `close-stage.py init` now also says `the call (pid N) could not be ended`. The answer

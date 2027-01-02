@@ -12,11 +12,11 @@
 
 ## 不問的情況（封閉列舉，只有這三種，不得依性質相似類推）
 
-1. 無人值守：`is_unattended_for <這次工作的資料夾>`（[`unattended-contract.md`](unattended-contract.md)）成立，呼叫者帶了 `UNATTENDED MODE` directive，或判定的程式讀不到、分不出有沒有人在場。
+1. 無人值守，而且這個 session 沒有進行中的 `/idd-all` run（有的話照〈`/idd-all` 的 run 裡〉）：`is_unattended_for <這次工作的資料夾>`（[`unattended-contract.md`](unattended-contract.md)）成立，呼叫者帶了 `UNATTENDED MODE` directive，或判定的程式讀不到、分不出有沒有人在場。
 2. 對那個 repo 沒有寫入權（`target-place.py access` 不是 `write`）：答案沒有地方寫。
 3. 沒有要問的列。
 
-登記理由的自動延後列（`unattended-auto-Step-4.6-deferred`）不擋閘門，`list` 不會列出它。使用者要回頭處理時用 `/idd-clarify #N --status`。
+登記理由的自動延後列（`unattended-auto-Step-4.6-deferred`）不擋閘門，`list` 不會列出它；`/idd-all` 的 run 帶 `--deferred yes`，會再問一次（#918）。使用者要回頭處理時用 `/idd-clarify #N --status`。
 
 ## 怎麼問
 
@@ -47,6 +47,18 @@
 
 **「稍後」是維持未回答**：那一列一個字都不動，`/idd-diagnose` 照樣擋。它不是放行，也不是新的狀態。
 
+## `/idd-all` 的 run 裡（#918）
+
+由 run 呼叫（args 帶 `UNATTENDED MODE` directive），而且 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run-questions.py" active` 以 0 結束時：不呼叫 `AskUserQuestion`（hook 會拒絕），改成印出來，等一次，往下做。整套做法在 [`run-questions.md`](run-questions.md)；這裡只寫 Clarity 列的部分。
+
+1. 每一列登記一題：`ask --site clarity-row --issue N`，題目與選項照上面的規則寫，不放「稍後」，`default:` 寫「記成 deferred，往下做，不自動合併」。把印出的內容照抄到回覆裡。
+2. 診斷就要用到答案，所以對其中一題跑 `wait`，照 `run-questions.md` 的等法。一次等待涵蓋這幾列。
+   先前的 run 記成 `deferred` 的列也在 `list --deferred yes` 印出的清單裡：那時沒有人回答，這一次再問。
+3. 有人回答的列，用 `answer --redo no` 記下他的原話，答案檔寫 `resolved` 或 `dismissed`。印出 `away` 之後沒有回答的列，跑 `default`，答案檔寫 `{"row": …, "id": "…", "action": "defer"}`，不寫 `reason`：寫回時由程式填登記的理由。
+4. 之後才有人回答已經 `defer` 的列：先 `answer --redo yes|no`，再用 `/idd-clarify #N --status resolved=<列號>,<答案>` 寫回正文。正文的列還沒改，close stage 就不合併。
+
+`defer` 只有 run 可以寫，而且只在時限到了之後。人選的「稍後」不是 `defer`。
+
 ## 怎麼記
 
 用 Write 工具寫一個 repo 以外的暫存檔，內容是 JSON 陣列，每列一筆；`row` 與 `id` 照抄 `list` 印的：
@@ -59,7 +71,7 @@
 ]
 ```
 
-- `action` 只有 `resolved`、`dismissed`、`later` 三個。前兩個必須有 `reason`：使用者選的那個選項，或他打的字，照他的意思寫成一句，不加自己的推論。
+- 人的選擇只有 `resolved`、`dismissed`、`later` 三個 `action`。前兩個必須有 `reason`：使用者選的那個選項，或他打的字，照他的意思寫成一句，不加自己的推論。
 - 每問完一輪就把那一輪加進同一個檔案；全部問完才跑寫回的區塊，一次寫回。中途被打斷時，已經問到的答案還在檔案裡。
 - `reason` 裡不寫 `@login`：`gh-egress.sh` 會以 11 擋下，表格裡加反引號也擋。寫名字、不寫 `@`；要通知那個人，另外用 `/idd-comment`。已經被擋下時，把答案檔裡那個 `@` 拿掉，重跑同一個區塊。正文原本就有的 `@login` 由區塊自己帶進 `--mention-attested`，不用處理；正文裡寫成 `&#64;login` 這類編碼的仍會以 11 擋下，要先改正文。
 - `reason` 會寫進 issue 正文，寫回之前照 [`rules/privacy-scrubbing.md`](../rules/privacy-scrubbing.md) 對整份正文做語意自審。

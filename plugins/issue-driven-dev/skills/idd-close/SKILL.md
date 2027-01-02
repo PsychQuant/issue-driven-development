@@ -247,7 +247,7 @@ helper 的 `--issue N` 模式另外做了一件審計模式沒做的事：它用
 | Step 3.5 closing summary 裡有 follow-up 關鍵字 | 照 IC_R011 預設：開 issue（等同 `file all`）；使用者設了 `AI_LOW_BAR_ISSUE_FILING=false`，或 repo 的 CLAUDE.md 有 `# Disable IC_R011` 時，改為 implicit (a) skip 並寫 audit 字面（同 unattended fall-back：要先問的人不在，就不開）。開了或略過的都列進輸出 |
 | Step 3.6 Diagnosis 的 Residue 非空 | 記為殘留、不開 issue（等同 `still residue — acknowledge as-is`），原文列進輸出 |
 | Step 6.3 doc-sync 判定某份文件過時 | 不 commit；照「過時但無法自動判定」那一列，在 closing summary 追加 `### Doc-sync 檢查` 並列進輸出 |
-| Step 6.5 distribution sync | 有人在場（args 沒有 `UNATTENDED MODE`）時照常詢問；無人在場時略過（等同 `skip — I'll sync manually later`），輸出要跑的命令 |
+| Step 6.5 distribution sync | 在 `/idd-all` 的 run 裡照 [`references/run-questions.md`](../../references/run-questions.md)問（`--site distribution`，#918），明確同意才發布。沒人回答、或沒有問題清單時略過（等同 `skip — I'll sync manually later`），輸出要跑的命令 |
 
 幾個預設的理由：
 
@@ -784,6 +784,8 @@ baseline 是 fetch 成功之後的 `FETCH_HEAD`，不是 `origin/<default>`（�
 
 > **ORCHESTRATED BY /idd-all**（#392）：不問，停下、不 close，原因寫進輸出（見〈Orchestrated close〉）。
 
+> **run 裡（#918）**：停下之前先照 [`references/run-questions.md`](../../references/run-questions.md)問（`--site close-warning`，附上警告與三個選項）。明確選了繼續才往下 close，並照那一列加註記；沒人回答照上面停下。
+
 **RC=3 → AskUserQuestion**（3 選項，warn-only，不阻擋）：
 
 | 選項 | 行為 |
@@ -1057,6 +1059,8 @@ for (bullet, reason) in WARNINGS:
 |     | (b) **Investigate** — abort,user 自己去 verify 那些 bullet 真假 |
 |     | (c) **Edit checklist** — 改 `- [x]` 為 `- [~]` + reason,重跑 idd-close。警告是「由本 issue 新增、之後刪除(或改名)」時,清單是寫下之後才過時的:補貼一則新的 `## Implementation Complete`、把該項改成 `- [-]` 並寫原因(改名的把 path 改成新名),再重跑 idd-close。Step 0 只讀最新一則,所以要補貼新的一則,不是改舊的 |
 
+**run 裡（#918）**：照 [`references/run-questions.md`](../../references/run-questions.md)問（`--site close-warning`，附上警告）。明確選了 Proceed 才往下；沒人回答就停下、不 close（見〈Orchestrated close〉）。
+
 **為什麼不像 structural gate 那樣硬 refuse**:keyword extraction 有 false positive — 例如「為 X 加 regression test」的 commit 可能在更早的 PR 已合進 main、不在 #NNN 的 commit log 裡。硬 refuse 會把合理 case 卡死。Warn + AskUser 讓 user 表態,既保留可疑信號又不阻擋 legitimate close。
 
 > **Falsifiability claim 的 footnote**:Step 1.6 落地後,`idd-close` 同時做 structural check (gate v2.17.0) + semantic check (gate v2.29.0),前者保 audit completeness、後者保 audit truthfulness。IDD 的 falsifiability surface = TDD's (test pass/fail,繼承自 idd-implement Step 3) ∪ SDD's (spec/code conformance,繼承自 spectra-apply) ∪ checklist semantic verification (Step 1.6) — strict superset 兩者。
@@ -1113,6 +1117,8 @@ for (bullet, reason) in WARNINGS:
 
 **Per IC_R011 follow-up filing checkpoint** (see [`references/ic-r011-checkpoint.md`](../../references/ic-r011-checkpoint.md))。
 
+> **run 裡（#918）**：照 [`references/run-questions.md`](../../references/run-questions.md)印出這一題（`--site follow-up`，`default:` 是下一段的預設），不等；有人在送出之前回答就照他的。
+>
 > **ORCHESTRATED BY /idd-all**（#392）：不問，取 IC_R011 預設（`file all`；`AI_LOW_BAR_ISSUE_FILING=false` 或 `# Disable IC_R011` 時 implicit (a) skip），結果列進輸出（見〈Orchestrated close〉）。下面「SHOULD-tier、default 不 flip」的規則只適用於沒有這個指示的手動結案。
 
 **SHOULD-tier (not SHALL)**: Per canonical Section 6, closure is a wrap-up moment, NOT a deliberation moment. Default-flip from v2.72.0+ does NOT apply here.
@@ -1244,6 +1250,8 @@ fi
 
 #### AskUserQuestion 3-option (prose — NOT a bash function call)
 
+> **run 裡（#918）**：照 [`references/run-questions.md`](../../references/run-questions.md)印出這一題（`--site residue`，`default:` 是下一段的預設），不等；有人在送出之前回答就照他的。
+>
 > **ORCHESTRATED BY /idd-all**（#392）：不問，取 `still residue — acknowledge as-is`，residue 原文列進輸出（見〈Orchestrated close〉）。
 
 When `RESIDUE_TRIGGER == "true"`, AskUserQuestion per IC_R011 canonical pattern. Surface the captured `$RESIDUE_CONTENT` so the user sees the exact text being acknowledged:
@@ -1855,6 +1863,8 @@ Not green (a failing or running check, or `UNREADABLE`) → do not offer the syn
 #### AskUserQuestion 3-option (prose — NOT a bash function call)
 
 > **雲端 session（#779）**：不問，取 `skip — I'll sync manually later`，要在本機跑的指令寫進 audit 與完成回報。
+>
+> **run 裡（#918）**：照 [`references/run-questions.md`](../../references/run-questions.md)問（`--site distribution`）。明確同意才發布；沒人回答取 `skip — I'll sync manually later`。
 
 > **Why prose**: AskUserQuestion is a Claude Code agent-level tool, not a bash function. Embedding `AskUserQuestion(...)` inside fenced bash was a category error caught in #47 P1 finding 2 (idd-all-chain Step 0.4). Same pattern applies here — agent reads bash detection, branches at agent level on `DISTRIBUTION_TYPE != "n/a"`, then handles deliberation as prose.
 

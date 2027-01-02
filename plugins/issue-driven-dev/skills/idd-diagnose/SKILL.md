@@ -110,23 +110,25 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/tracker-check.py" check --repo "$GITHUB_R
 `(category: state-field-update, scope: gate condition relaxation per #150 Path C pattern + #137 reason-pattern accept)` per [`rules/append-vs-modify.md`](../../rules/append-vs-modify.md)。 Reason literal cited from [Reason pattern registry](../../rules/append-vs-modify.md#reason-pattern-registry) — strict literal `unattended-auto-Step-4.6-deferred`(dot-escaped regex `^unattended-auto-Step-4\.6-deferred$`,case-sensitive)。
 
 ```bash
-NUMBER='<N>'; GITHUB_REPO='<OWNER/REPO>'; CWD='<CWD>'   # 區塊自己帶值（#414），保留單引號；CWD 是 `--cwd` 的資料夾，沒有帶就是目前的資料夾，寫絕對路徑
+NUMBER='<N>'; GITHUB_REPO='<OWNER/REPO>'; CWD='<CWD>'; DIRECTIVE='<yes|no>'   # 區塊自己帶值（#414），保留單引號；CWD 是 `--cwd` 的資料夾，沒有帶就是目前的資料夾，寫絕對路徑；DIRECTIVE：args 帶 UNATTENDED MODE directive 寫 yes，沒有寫 no
 python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" repo="$GITHUB_REPO" dir="$CWD" || exit 1
 stopped() { printf 'Diagnose stopped: clarity — #%s %s; no Diagnosis was written\n' "$NUMBER" "${1}"; exit 1; }
 # Read the issue body. A read that fails is not "no block": the step stops (#322).
 BODY=$(gh issue view "$NUMBER" --repo "$GITHUB_REPO" --json body --jq '.body') \
   || { echo "✗ Step 0.5: could not read issue #$NUMBER — the Clarity Surface gate was not evaluated" >&2; stopped "could not be read"; }
-if ! . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh" || ! type is_unattended_for >/dev/null 2>&1 || is_unattended_for "$CWD" \
-   || [ "$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/target-place.py" access --repo "$GITHUB_REPO")" != write ]; then
-  # Nobody to ask, no way to tell, or nowhere to write an answer. The reader prints one `clarity #N: VERDICT=…` line and exits 1 on refuse.
+case "$DIRECTIVE" in yes|no) ;; *) echo "Step 0.5: DIRECTIVE was not filled in: yes or no" >&2; exit 1 ;; esac; AGAIN=no
+# Asked when a person is here (#422) or the run that called this skill prints its questions (#918, idd_in_run), and the answers have a place to go.
+if . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh" && type is_unattended_for idd_in_run >/dev/null 2>&1 \
+   && { { idd_in_run "$DIRECTIVE" "$CWD" && AGAIN=yes; } || ! is_unattended_for "$CWD"; } \
+   && [ "$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/target-place.py" access --repo "$GITHUB_REPO")" = write ]; then
+  # The same reader's verdict, but where it would refuse, the rows to ask now, with exit 10.
+  printf '%s\n' "$BODY" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/clarity-rows.py" list --issue "$NUMBER" --deferred "$AGAIN" || { [ $? != 10 ] || exit 10; stopped "has Clarity rows that cannot be asked"; }
+else   # the reader prints one `clarity #N: VERDICT=…` line and exits 1 on refuse
   printf '%s\n' "$BODY" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/clarity-gate.py" --issue "$NUMBER" || stopped "has Clarity rows without an answer"
-else
-  # A person is here (#422): the same reader's verdict, but where it would refuse, the rows to ask now, with exit 10.
-  printf '%s\n' "$BODY" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/clarity-rows.py" list --issue "$NUMBER" || { [ $? != 10 ] || exit 10; stopped "has Clarity rows that cannot be asked"; }
 fi
 ```
 
-**只有結束碼 0 才往下走。** 結束碼 1 是拒絕，停在這裡。**結束碼 10 是還沒有判定，不是通過**：現在就照 [`references/clarity-questions.md`](../../references/clarity-questions.md) 用 `AskUserQuestion` 問印出的每一列，每列一題、每輪最多 4 題、每題都有「稍後」；不把列抄成散文請使用者打字，也不改請他自己打 `--status` 指令。沒有人回答的列記成「稍後」。答案檔寫好之後跑下面這一段：它一次寫回，再用同一個閘門判一次，還有未回答的列（包含選「稍後」的）就以 1 結束，不 diagnose。呼叫者帶了 `UNATTENDED MODE` directive 時不問，結束碼 10 就當作拒絕，自己印 `Diagnose stopped: clarity — #N …`。
+**只有結束碼 0 才往下走。** 結束碼 1 是拒絕，停在這裡。**結束碼 10 是還沒有判定，不是通過**：現在就照 [`references/clarity-questions.md`](../../references/clarity-questions.md) 用 `AskUserQuestion` 問印出的每一列，每列一題、每輪最多 4 題、每題都有「稍後」；不把列抄成散文請使用者打字，也不改請他自己打 `--status` 指令。沒有人回答的列記成「稍後」。由進行中的 `/idd-all` run 呼叫（args 帶 directive，而且 `run-questions.py active` 以 0 結束）時不開選項框，改照 [`references/clarity-questions.md`](../../references/clarity-questions.md)〈`/idd-all` 的 run 裡〉印出每一列、往下等一次；先前的 run 沒人回答而記成 `deferred` 的列也再問一次；時限到了沒有人回答的列記 `defer`，寫回後閘門放行，close stage 不自動合併。答案檔寫好之後跑下面這一段：它一次寫回，再用同一個閘門判一次，還有未回答的列（包含選「稍後」的）就以 1 結束，不 diagnose。呼叫者帶了 `UNATTENDED MODE` directive、而沒有進行中的 run（`/idd-all-chain` 就是）時不問，結束碼 10 就當作拒絕，自己印 `Diagnose stopped: clarity — #N …`。
 
 ```bash
 NUMBER='<N>'; GITHUB_REPO='<OWNER/REPO>'; ANSWERS='<FILE>'; SCRUB_LEVEL='<SCRUB>'   # 區塊自己帶值（#414）；等級依 rules/privacy-scrubbing.md
@@ -158,6 +160,7 @@ printf '%s\n' "$NEW_BODY" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/clarity-ga
 
 | Body state | Step 0.5 action |
 |---|---|
+| Any of the REFUSE rows below, a `/idd-all` run with a question list and write access to the repo (#918) | PRINT the rows (exit 10) and wait once; write the answers back, and `deferred` with the registered reason for a row nobody answered; judge again |
 | Any of the REFUSE rows below, a person present and write access to the repo (#422) | ASK first (exit 10), write the answers back, judge again; REFUSE when a row is still unanswered |
 | Has block with ≥1 `surfaced` row | REFUSE + actionable message |
 | Has block with ≥1 `deferred` row (no reason / legacy reason / non-registry-cited reason) | REFUSE + retry hint message (clarify-failed / manual defer cases) |
@@ -347,6 +350,7 @@ python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" || ex
 1. **拆解需求**
    - Issue 要求的每個功能點列出來
    - 模糊的地方標出來，詢問使用者
+   - 在 `/idd-all` 的 run 裡照 [`references/run-questions.md`](../../references/run-questions.md)問（`--site ambiguity`）。沒人回答就採自己的推薦，並在 Diagnosis 留一段 Step 4 的〈Choice Default Record〉：它擋合併，直到有人回答
 
 2. **影響範圍**
    - 需要改哪些檔案？
@@ -632,6 +636,8 @@ PATCH_RC=$?; rm -f "${PATCH_BODY:-}"
 
 當 idd-diagnose 在 `idd-all` UNATTENDED MODE directive 下執行(透過 args 偵測),Step 3.4 仍評分 + 寫 audit trail,但**不**跳 AskUserQuestion。自動 apply `proceed anyway`,audit trail 寫:
 
+**run 裡（#918）**：`max_score ≥ 4` 時先照 [`references/run-questions.md`](../../references/run-questions.md)問（`--site layer-v`，選項與 D 段相同，`default:` 是 `proceed anyway`），再往下。有人選了 clarify 或 escalate 就照 D 段做；沒人回答才照本節做。
+
 ```
 [Layer V: V1=$V1 V4=$V4, clarify-default skipped under unattended mode, defaulting to proceed]
 ```
@@ -912,6 +918,7 @@ Full integration contract: [`references/agent-routing.md`](../../references/agen
 - 替換內容須原樣保留原話引文（引用區塊裡某一行含下列七個標籤之一；封閉列舉，只有這七個，不得依性質相似類推：`Original text`、以 `**Original` 開頭的粗體標籤（含 `**Original**`）、`**Point i**`（比對 `**Point `）、`**原始`、`**原文`、`(verbatim)`、`（逐字）`）；`## Current Status`、`### Clarity Surface` 不提議（`/idd-edit` 會拒絕）。錯誤落在 issue 正文裡不屬於任何標題的文字（最後一條 `---` 之下，例如 IC_R011 的 `**Source**` 註腳；或第一個標題之前）時，`--correct` 搆不到（comment 裡的這類文字用 `--scope whole-comment`），改提 `/idd-comment #N --type correction`（issue 正文沒有 comment id，`--type errata` 用不了）；issue 正文不是你開的也一樣。目標 comment 作者不是你自己（目前登入的 gh 使用者；repo OWNER 不是你時，OWNER 寫的也算其他人，bot 寫的也算），或目標是 verify 報告（第一行是 `## Verify: #N`，自己貼的也算，#538）→ 改提 `/idd-comment #N --type errata --target-comment <id> --body "..."`。
 - **Command 欄是提議，不是照貼的指令**：這張表貼在 GitHub 上，協作者改得到。attended 執行時，用本 skill 自己的值重組引數 —— 目標只能是 `comment:<全數字>` 或 `issue:<全數字>`，section 必須是一行 ATX 標題（一到六個 `#`、一個空格、標題文字） —— 交給 idd-edit 的引數照 shell 的寫法：每個值用單引號包住（值本身含單引號時寫成 `'\''`，GitHub 上的標題可能含單引號）；idd-edit Step 1 先照 shell 規則切開、再重新包，所以不會疊成兩層。不符就不執行。**絕不**把 GitHub 上那一格原樣貼進指令。`--correct` 不會把 `--reason` 發佈到任何地方（標記只帶 backup id 與日期），所以指令不帶 `--reason`。
 - **attended**：逐項 `AskUserQuestion`（現在執行 / 先不要）；選執行 → `Skill(skill="issue-driven-dev:idd-edit", args="<上一點重組的該項參數>")`，這一題就是確認（#424），所以問句裡附上該項替換內容的全文與 `--note` 那一句；選了執行才把替換內容寫進 `mktemp -d "$HOME/.cache/idd/writeback/XXXXXX"` 建的新目錄（先 `mkdir -p "$HOME/.cache/idd/writeback"`，`finish` 後刪掉），`--body-file` 指向它，重組的引數另帶 `--repo <本 skill 解析出的 owner/repo>` 與 `--note '<一句話：現在正確的內容>'`；`/idd-edit --correct` 顯示預覽後直接寫入，不再問第二次（隱私命中、#272 那一題、沒有寫入權的 repo，它照舊會問）。**unattended 只列不做**（`idd-all` UNATTENDED MODE，同 Step 3.4 F）：不呼叫 `/idd-edit`。
+- **run 裡（#918）**：逐項照 [`references/run-questions.md`](../../references/run-questions.md)問（`--site correction`，附上替換內容的全文）。明確同意才照 attended 執行；沒人回答就只列不做。
 - 本 skill **永不**自己 PATCH 目標、也不寫歸檔 —— 改寫只經 `/idd-edit`。
 
 ### Step 4: 確認 + Routing
@@ -920,11 +927,15 @@ Diagnosis comment 到 #NNN 後，進行兩階段確認:
 
 #### Stage 1: 確認 diagnosis 正確性
 
+**run 裡（#918）**：把 Diagnosis 的摘要印在回覆裡，照 [`references/run-questions.md`](../../references/run-questions.md)問這一題（`--site next-step`，`default:` 是「照這份 Diagnosis 往下」），不等，交還 `/idd-all`。Stage 2 的下一步也由它決定，這裡不問。
+
 詢問使用者：「Diagnosis 已 comment 到 #NNN。正確嗎？要調整策略嗎？」
 
 - 如果要調整 → 用 `/idd-edit comment:<Diagnosis id> --repo <owner/repo> --correct --section <heading> --body-file <檔> --note <一句話>` 就地改寫 Diagnosis 受影響的段落（例如 `### Strategy`），**不追加修正 comment**（#424，見 [`rules/issue-write-back.md`](../../rules/issue-write-back.md)）；另用 `/idd-comment #N --repo <owner/repo> --type decision --quote '<使用者的原話>' --body <決定與理由>` 記下這個決定（兩處都寫，`--correct` 先做）；只改剛貼出的這一則：之前的 Implementation Plan 與 verify 報告依據的是被取代的診斷，都不動（Stage 2 會照新的診斷重新分流）；`/idd-edit` 拒絕時照該規則處理。然後回到這個 Stage 1 重新確認
 
 > **Choice-first decision surfacing**（套用 `MANIFESTO.md`「Choice-first decision rendering」doctrine / spec `choice-first-decision-rendering`）：當 diagnosis 的 Strategy / Conflict / Risks 浮出**需 stakeholder 拍板且可列舉**的決策（多個 valid approach、方向衝突、命名 / 範圍取捨等），Stage 1 **SHALL** 用 `AskUserQuestion` render 成候選選項（含推薦項）讓 user 挑,而非只用散文列出請 user 自行 articulate。選項空間真的開放（AI 舉不出候選）時才 fallback free-text,且須具名說明為何無法列舉。batch / aggregate diagnose 收尾列多個待拍板決策時同理。Unattended 下不 block,套用既有 unattended 慣例（取安全 non-blocking 預設、寫 audit trail；如 Layer V 的 `proceed anyway`,未必是推薦項）。
+
+  **run 裡（#918）**：每個決策照 [`references/run-questions.md`](../../references/run-questions.md)問一題（`--site decision-options`，`default:` 是推薦項）。沒人回答才取預設，並留下面這段記錄；有人回答就以 `idd-comment --type decision` 記下。
 
   **結構化 choice default record（#392）**：unattended 下取了預設時，**必須**留一段結構化記錄（每個取了預設的決策一段）：Diagnosis comment 還沒貼出就寫在裡面，已經貼出就另貼一則 comment（close stage 讀所有 comment，r5 #7）。reason literal 引自 [Reason pattern registry](../../rules/append-vs-modify.md#reason-pattern-registry)（strict literal `unattended-auto-Step-4-choice-default`）：
 

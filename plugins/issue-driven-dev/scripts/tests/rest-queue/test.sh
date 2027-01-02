@@ -47,6 +47,9 @@ kept_again() { # label key=JSON (or '') pull request → after that field of #71
   cp "$S/state.json" "$(state_file)"; cp "$G/prs-open.json" "$S/prs-before.json"; [ -z "$2" ] || set_pr 71 "$2"
   assert_eq "kept: $1" "$3" "$(run next 2> /dev/null | jget pr)"; cp "$S/prs-before.json" "$G/prs-open.json"; rm -rf "$(dir_of 7)" "$(dir_of 9)"
 }
+setting_of() { # exit code of repo-settings.py, RUN_REVIEW → RUN_REVIEW|REVIEW_WHY after the block
+  bash -c 'python3() { return '"$1"'; }; sleep() { :; }; CLAUDE_PLUGIN_ROOT=/p; CWD=/c; DEFAULT_BRANCH=main; RUN_REVIEW=$1; eval "$2"; printf "%s|%s" "$RUN_REVIEW" "${REVIEW_WHY:-}"' _ "$2" "$SETTING_SH"
+}
 last3() { tail -3 "$1" | tr '\n' '|' | sed 's/|$//'; }
 recheck_premise() { # ISSUE spec of #5 → the exit code of recheck, and its reason line in $S/err
   new "premise-$1" 5; run start --path PR --review no > /dev/null 2>&1; run next > /dev/null 2>&1; issues "5${2:+:$2}"
@@ -93,11 +96,11 @@ init() { # review [directory] [rest root] [token] → close-stage.py init for #5
         # --rest-root T, and the token of the run when the rest root is not none)
   local rr="${3:-$T}" tk="${4:-}"
   [ -n "$tk" ] || { [ "$rr" = none ] && tk=none || tk=$(run_token); }
-  python3 "$CS" init --cwd "${2:-$(dir_of 5)}" --repo "$REPO" --issue 5 --path PR --requested-path PR --interaction unattended --branch idd/5-x --default main --review "$1" --in-chain no --stop none --merged-branch delete --rest-root "$rr" --rest-token "$tk"
+  python3 "$CS" init --questions unavailable --cwd "${2:-$(dir_of 5)}" --repo "$REPO" --issue 5 --path PR --requested-path PR --interaction unattended --branch idd/5-x --default main --review "$1" --in-chain no --stop none --merged-branch delete --rest-root "$rr" --rest-token "$tk"
 }
 init_on() { # path requested-path interaction → close-stage.py init for #5 in its directory, with the token of the run
   local b=main; [ "$1" != PR ] || b=idd/5-x   # on the PR path the branch is one of the issue (#935)
-  python3 "$CS" init --cwd "$(dir_of 5)" --repo "$REPO" --issue 5 --path "$1" --requested-path "$2" --interaction "$3" --branch "$b" --default main --review no --in-chain no --stop none --merged-branch delete --rest-root "$T" --rest-token "$(run_token)"
+  python3 "$CS" init --questions unavailable --cwd "$(dir_of 5)" --repo "$REPO" --issue 5 --path "$1" --requested-path "$2" --interaction "$3" --branch "$b" --default main --review no --in-chain no --stop none --merged-branch delete --rest-root "$T" --rest-token "$(run_token)"
 }
 path_row() { # path-of-the-run path requested-path interaction exit → init for #5 with them, in the run of this scenario
   init_on "$2" "$3" "$4" > /dev/null 2>&1; assert_exit "a run on the $1 path: init with $2, requested $3, $4 exits $5" "$5" "$?"
@@ -219,6 +222,11 @@ spelt() { # how → the directory of #5 spelt that way, or nothing when this sys
 }
 push_setup() { new "$1" 5 9; begin; K=$(run_token); D=$(dir_of 5); git -C "$D" checkout -q -b idd/5-x; printf 'w\n' > "$D/w.txt"; git -C "$D" add w.txt; git -C "$D" -c user.email=t@example.test -c user.name=t commit -q -m "w (#5)"; }
 on_origin() { git --git-dir "$(origin_of "$T")" rev-parse -q --verify refs/heads/idd/5-x > /dev/null 2>&1 && echo yes || echo no; }
+agreed() { jq -r 'has("codeowners_agreed")' "$(state_file)"; }   # does the state say that a person agreed (#982)
+owners_on_main() { # tree line → origin's main has a CODEOWNERS with that line
+  rm -rf "$S/owners"; git clone -q "$(origin_of "$1")" "$S/owners" 2> /dev/null; printf '%s\n' "$2" > "$S/owners/CODEOWNERS"; git -C "$S/owners" add CODEOWNERS
+  git -C "$S/owners" -c user.email=t@example.test -c user.name=t commit -q -m owners; git -C "$S/owners" push -q origin HEAD:main 2> /dev/null
+}
 on_origin_ref() { git --git-dir "$(origin_of "$T")" rev-parse -q --verify "$1" > /dev/null 2>&1 && echo yes || echo no; }
 first_para() { awk -v h="$1" 'index($0, h) == 1 {f=1; next} f && NF {p=1; print; next} f && p {exit}' "$SKILL"; }
 line_of() { printf '%s\n' "$REST" | grep -n -F -- "$1" | head -1 | cut -d: -f1; }
@@ -227,7 +235,7 @@ step07() { # init's code [rest root] [token] → the exit code of the block; the
   : > "$STUB/log"
   env -i STUB_RC2="${RC2:-0}" STUB_RESET_RC="${RESET_RC:-0}" STUB_SETTLE="${SETTLE:-}" STUB_SETTLE_RC="${SETTLE_RC:-0}" PATH="$STUB/bin:$PYDIR:/usr/bin:/bin" HOME="$WORK" CLAUDE_PLUGIN_ROOT="$STUB" STUB_LOG="$STUB/log" STUB_RC="$1" \
     N=5 CWD="$WORK/x" GITHUB_REPO=o/r PATH_AXIS=PR REQUESTED_PATH=PR INTERACTION=unattended BRANCH=idd/5-x \
-    REVIEW_YN=no IN_CHAIN_YN=no STOP_MODE=none MERGED_BRANCH=delete REST_ROOT="${2:-}" TOKEN="${3:-}" \
+    REVIEW_YN=no IN_CHAIN_YN=no STOP_MODE=none MERGED_BRANCH=delete QUESTIONS=unavailable REST_ROOT="${2:-}" TOKEN="${3:-}" \
     bash -c "$B07" > "$STUB/out" 2>&1
 }
 ran() { tr '\n' ' ' < "$STUB/log" | sed 's/ $//'; }
@@ -235,7 +243,7 @@ step07_at() { # CWD init's code → as step07, with CWD given and every value of
   : > "$STUB/log"
   env -i PATH="$STUB/bin:$PYDIR:/usr/bin:/bin" HOME="$WORK" CLAUDE_PLUGIN_ROOT="$STUB" STUB_LOG="$STUB/log" STUB_RC="$2" \
     N=5 CWD="$1" GITHUB_REPO=o/r PATH_AXIS=PR REQUESTED_PATH=PR INTERACTION=unattended BRANCH=idd/5-x \
-    REVIEW_YN=no IN_CHAIN_YN=no STOP_MODE=none MERGED_BRANCH=delete bash -c "$B07" > /dev/null 2>&1
+    REVIEW_YN=no IN_CHAIN_YN=no STOP_MODE=none MERGED_BRANCH=delete QUESTIONS=unavailable bash -c "$B07" > /dev/null 2>&1
 }
 step04() { # place's code [token] → the exit code of the Step 0.4 block
   : > "$STUB/log"
@@ -1437,7 +1445,7 @@ assert_eq "root through a link: next prints the directory below the real path" "
 D=$(printf '%s' "$OUT" | jget dir)
 (cd "$D" && python3 "$RQ" here --cwd "$D" --repo "$REPO" --issue 5 --token "$K") > /dev/null 2>&1; assert_exit "root through a link: here exits 0 at the directory next printed" 0 "$?"
 (cd "$S/link/.claude/worktrees/rest-5" && python3 "$RQ" here --cwd "$S/link/.claude/worktrees/rest-5" --repo "$REPO" --issue 5 --token "$K") > /dev/null 2>&1; assert_exit "root through a link: here exits 1 for the directory named through the link" 1 "$?"
-python3 "$PLUGIN/scripts/close-stage.py" init --cwd "$D" --repo "$REPO" --issue 5 --path PR --requested-path PR --interaction unattended --branch idd/5-x --default main --review no --in-chain no --stop none --merged-branch delete --rest-root "$S/link" --rest-token "$K" > /dev/null 2>&1; assert_exit "root through a link: init takes the rest root through the link" 0 "$?"
+python3 "$PLUGIN/scripts/close-stage.py" init --questions unavailable --cwd "$D" --repo "$REPO" --issue 5 --path PR --requested-path PR --interaction unattended --branch idd/5-x --default main --review no --in-chain no --stop none --merged-branch delete --rest-root "$S/link" --rest-token "$K" > /dev/null 2>&1; assert_exit "root through a link: init takes the rest root through the link" 0 "$?"
 rq record --cwd "$S/link" --repo "$REPO" --issue 5 --token "$K" --reason x > /dev/null 2>&1; assert_exit "root through a link: record exits 0" 0 "$?"
 
 new root-same 5 9
@@ -1624,12 +1632,11 @@ printf '.claude/.idd/state/idd-all-rest.json\n' > "$T/.git/info/exclude"
 run start --path PR --review no > /dev/null 2> "$S/err"; assert_exit "start: ignoring only the run state file is not enough (the folder holds other state)" 3 "$?"
 assert_output_grep "start: and the reason names the folder" ".claude/.idd/state/" "$S/err"
 
-# spec-example: idd-all-rest / a run that was downgraded to direct-commit is refused
+# spec-example: idd-all-rest / a run on a path nobody asked for is refused
 new downgraded 5
 rq start --cwd "$T" --repo "$REPO" --path direct-commit --requested-path PR --review no > "$S/out" 2> "$S/err"; rc=$?
 assert_exit "downgraded: start exits 3" 3 "$rc"
-assert_output_grep "downgraded: its reason line names the plugin that is missing" "ralph-loop" "$S/err"
-assert_output_grep "downgraded: and the path nobody chose" "downgraded to direct-commit" "$S/err"
+assert_output_grep "downgraded: its reason line names the path that was asked for, and the one nobody chose" "asked for the PR path and would go on the direct-commit path" "$S/err"
 assert_output_grep "downgraded: it says that --no-pr takes the place of --pr" "in place of --pr" "$S/err"
 assert_file_absent "downgraded: no run state file exists" "$(state_file)"
 assert_file_absent "downgraded: gh was not called" "$G/calls.log"
@@ -2058,7 +2065,7 @@ for sub in ${CMDS%%|*}; do
 done
 init no "" "$T" "$NO_TOKEN_YET" > /dev/null 2>&1; assert_exit "token table: close-stage.py init with a rest root and a token that is not the run's exits 4" 4 "$?"
 assert_eq "token table: and writes no run state" "no" "$(runstate)"
-python3 "$CS" init --cwd "$D" --repo "$REPO" --issue 5 --path PR --requested-path PR --interaction unattended --branch b --default main --review no --in-chain no --stop none --merged-branch delete --rest-root "$T" > /dev/null 2>&1
+python3 "$CS" init --questions unavailable --cwd "$D" --repo "$REPO" --issue 5 --path PR --requested-path PR --interaction unattended --branch b --default main --review no --in-chain no --stop none --merged-branch delete --rest-root "$T" > /dev/null 2>&1
 assert_exit "token table: close-stage.py init with a rest root and no --rest-token, at the place of #5, exits 4 (the place comes first)" 4 "$?"
 require "token table: the run state is as it was after close-stage.py init" cmp -s "$S/before.json" "$(state_file)"
 CSCMDS=$(python3 - "$CS" <<'TABLE_PY'
@@ -2140,7 +2147,7 @@ for row in "holds refused" "heldrecorded refused" "heldsub refused" "ended goes"
   done
   if [ "$want" = goes ]; then   # run after init, as /idd-all #5 runs them: past the place and the review, at its own first guardrail (#681)
     restore "named-table-$what"; without init > /dev/null 2>&1
-    assert_grep "named run ($what): run after init stops at a guardrail of its own, not for the rest run" "the close stage runs only where it can write" "$(without run 2> /dev/null | jget reason)"
+    assert_grep "named run ($what): run after init stops at a guardrail of its own, not for the rest run" "this run has no question list" "$(without run 2> /dev/null | jget reason)"
   fi
 done
 rows_end
@@ -2216,10 +2223,10 @@ fi
 # init looks at the place first: in the directory of #5, a call that is wrong in another way gets 4, not a usage error
 row_setup "init-place-first" taken
 restore "init-place-first"; before=$(fp)
-python3 "$CS" init --cwd "$D" --repo "" --issue 5 --path PR --requested-path PR --interaction unattended --branch idd/5-x --default main --review no --in-chain no --stop none --merged-branch delete --rest-root none --rest-token none > /dev/null 2>&1
+python3 "$CS" init --questions unavailable --cwd "$D" --repo "" --issue 5 --path PR --requested-path PR --interaction unattended --branch idd/5-x --default main --review no --in-chain no --stop none --merged-branch delete --rest-root none --rest-token none > /dev/null 2>&1
 assert_exit "init at the place of #5, taken over, with an empty --repo and no token: exits 4" 4 "$?"
 assert_eq "init at the place of #5: and changes nothing" "$before" "$(fp)"
-python3 "$CS" init --cwd "$D" --repo "$REPO" --issue 5 --path PR --requested-path PR --interaction unattended --branch idd/5-x --default main --review no --in-chain no --stop none --merged-branch delete --rest-root none --rest-token "$K" > /dev/null 2>&1
+python3 "$CS" init --questions unavailable --cwd "$D" --repo "$REPO" --issue 5 --path PR --requested-path PR --interaction unattended --branch idd/5-x --default main --review no --in-chain no --stop none --merged-branch delete --rest-root none --rest-token "$K" > /dev/null 2>&1
 assert_exit "init at the place of #5, taken over, with the earlier token and the rest root lost: exits 4" 4 "$?"
 assert_eq "init at the place of #5: and changes nothing" "$before" "$(fp)"
 
@@ -2352,7 +2359,7 @@ python3 -c 'import json,sys; sys.path.insert(0,sys.argv[3]); import reststate; j
 run start --path PR --review no --take-over > /dev/null 2>&1
 BLOCK07=$(awk '/^#### Step 0.7:/{f=1} f&&/^```bash/{g=1; next} g&&/^```/{exit} g' "$SKILL")
 OUT=$(cd "$D" && env FAKE_GH_DIR="$G" CLAUDE_PLUGIN_ROOT="$PLUGIN" N=5 CWD="$D" GITHUB_REPO="$REPO" \
-  PATH_AXIS=PR REQUESTED_PATH=PR INTERACTION=unattended BRANCH=idd/5-x REVIEW_YN=no IN_CHAIN_YN=no STOP_MODE=none MERGED_BRANCH=delete REST_ROOT="$T" TOKEN="$(run_token)" \
+  PATH_AXIS=PR REQUESTED_PATH=PR INTERACTION=unattended BRANCH=idd/5-x REVIEW_YN=no IN_CHAIN_YN=no STOP_MODE=none MERGED_BRANCH=delete QUESTIONS=unavailable REST_ROOT="$T" TOKEN="$(run_token)" \
   bash -c "$BLOCK07" 2>&1); rc=$?
 assert_eq "after a take-over the block of Step 0.7 settles the merge and hands its close to this session: exits 10, closes true" "10|true" "$rc|$(printf '%s\n' "$OUT" | sed -n 's/^Step 0.7 settle-merge (exit 0): //p' | jget closes)"
 echo CLOSED > "$G/state-5"   # /idd-close has run: the session that took over confirms the close with the result it was given
@@ -2531,7 +2538,7 @@ assert_exit "push: the branch of another issue whose number begins with 5: exits
 # spectra-scenario: idd-all-rest / the branch of an issue whose title has no slug / the names push and init take
 for b in idd/5 idd/5-; do   # idd/5: a title in Chinese (#935). idd/5-: the same title in a run that began before that
   new "push-bare$b" 5 9; begin; K=$(run_token); D=$(dir_of 5); git -C "$D" checkout -q -b "$b"; printf 'w\n' > "$D/w.txt"; git -C "$D" add w.txt; git -C "$D" -c user.email=t@example.test -c user.name=t commit -q -m "w (#5)"
-  python3 "$CS" init --cwd "$D" --repo "$REPO" --issue 5 --path PR --requested-path PR --interaction unattended --branch "$b" --default main --review no --in-chain no --stop none --merged-branch delete --rest-root "$T" --rest-token "$K" > /dev/null 2> "$S/err"
+  python3 "$CS" init --questions unavailable --cwd "$D" --repo "$REPO" --issue 5 --path PR --requested-path PR --interaction unattended --branch "$b" --default main --review no --in-chain no --stop none --merged-branch delete --rest-root "$T" --rest-token "$K" > /dev/null 2> "$S/err"
   assert_eq "init: $b is a branch of #5: exits 0 and records it" "0|$b" "$?|$(jq -r .branch "$D/.claude/.idd/state/idd-all-run-5.json" 2> /dev/null)"
   printf 't\n' > "$S/title"; printf 'b\n' > "$S/body"; : > "$G/calls.log"
   python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch "$b" --rest-token "$K" --base main --pr-title-file "$S/title" --pr-body-file "$S/body" > "$S/out" 2> "$S/err"
@@ -2540,7 +2547,7 @@ for b in idd/5 idd/5-; do   # idd/5: a title in Chinese (#935). idd/5-: the same
 done
 push_setup init-name; rm -f "$D/.claude/.idd/state/idd-all-run-5.json"
 for b in 'idd/5-修正' idd/50 other 'idd/5-x.lock'; do
-  python3 "$CS" init --cwd "$D" --repo "$REPO" --issue 5 --path PR --requested-path PR --interaction unattended --branch "$b" --default main --review no --in-chain no --stop none --merged-branch delete --rest-root "$T" --rest-token "$K" > /dev/null 2> "$S/err"; RC=$?
+  python3 "$CS" init --questions unavailable --cwd "$D" --repo "$REPO" --issue 5 --path PR --requested-path PR --interaction unattended --branch "$b" --default main --review no --in-chain no --stop none --merged-branch delete --rest-root "$T" --rest-token "$K" > /dev/null 2> "$S/err"; RC=$?
   assert_eq "init: $b, which push would refuse at the end, is refused before the work: exits 64 and records nothing" "64|no" "$RC|$(runstate)"
   assert_output_grep "init: … and it says which names are taken" "is not the branch of issue #5 (idd/5 or idd/5-<words>)" "$S/err"
   python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch "$b" --rest-token "$K" > /dev/null 2>&1; assert_exit "push: $b: exits 64, the same rule" 64 "$?"
@@ -2553,10 +2560,21 @@ python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch idd/5-x --rest-t
 assert_eq "push with the pull request, none open: exits 0, origin has the branch, and it prints the URL" "0|yes|pr: https://github.com/o/r/pull/77" "$?|$(on_origin)|$(grep '^pr:' "$S/out")"
 assert_true "push with the pull request, none open: gh pr create was asked for the head idd/5-x on main" 'grep "\"pr\", \"create\"" "$G/calls.log" | grep -F "\"--head\", \"idd/5-x\"" | grep -qF "\"--base\", \"main\""'
 push_setup push-pr-open; printf 't\n' > "$S/title"; printf 'b\n' > "$S/body"
-printf '[{"url":"https://github.com/o/r/pull/12","isCrossRepository":false,"author":{"login":"tester"}}]\n' > "$G/prs-open.json"; : > "$G/calls.log"
+printf '[{"url":"https://github.com/o/r/pull/12","isCrossRepository":false,"baseRefName":"main","author":{"login":"tester"}}]\n' > "$G/prs-open.json"; : > "$G/calls.log"
 python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch idd/5-x --rest-token "$K" --base main --pr-title-file "$S/title" --pr-body-file "$S/body" > "$S/out" 2> "$S/err"
 assert_eq "push with the pull request, one open of this account: exits 0 and prints its URL" "0|pr: https://github.com/o/r/pull/12" "$?|$(grep '^pr:' "$S/out")"
 assert_true "push with the pull request, one open: its body is refreshed and none is opened" 'grep -q "\"pr\", \"edit\", \"https://github.com/o/r/pull/12\"" "$G/calls.log" && ! grep -q "\"pr\", \"create\"" "$G/calls.log"'
+push_setup push-other-base; printf '[{"url":"https://github.com/o/r/pull/12","isCrossRepository":false,"baseRefName":"release","author":{"login":"tester"}}]\n' > "$G/prs-open.json"   # #982
+python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch idd/5-x --rest-token "$K" > /dev/null 2> "$S/err"; assert_eq "push, a pull request into another branch open: exits 3 and nothing is pushed" "3|no" "$?|$(on_origin)"
+for who in tester alice; do   # #982: whoever opened it, a push may ask an owner; without an open pull request it asks nobody
+  push_setup "push-owner-$who"; owners_on_main "$T" '/w.txt @alice'
+  python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch idd/5-x --rest-token "$K" > /dev/null 2>&1; assert_eq "push of a path with an owner, no pull request open: exits 0" "0|yes" "$?|$(on_origin)"
+  printf 'x\n' >> "$D/w.txt"; git -C "$D" -c user.email=t@example.test -c user.name=t commit -q -am "w (#5)"; WAS=$(git --git-dir "$(origin_of "$T")" rev-parse idd/5-x)
+  printf '[{"url":"https://github.com/o/r/pull/12","isCrossRepository":false,"baseRefName":"main","author":{"login":"%s"}}]\n' "$who" > "$G/prs-open.json"
+  python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch idd/5-x --rest-token "$K" > /dev/null 2> "$S/err"
+  assert_eq "push of a path with an owner, a pull request of $who open: exits 3 and nothing is pushed" "3|$WAS" "$?|$(git --git-dir "$(origin_of "$T")" rev-parse idd/5-x)"
+  assert_output_grep "push of a path with an owner: says which pull request" "PR #12 is open" "$S/err"
+done
 push_setup push-pr-taken; printf 't\n' > "$S/title"; printf 'b\n' > "$S/body"; run start --path PR --review no --take-over > /dev/null 2>&1; : > "$G/calls.log"
 python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch idd/5-x --rest-token "$K" --base main --pr-title-file "$S/title" --pr-body-file "$S/body" > /dev/null 2>&1
 assert_eq "push with the pull request, the run taken over, the earlier token: exits 4 and origin does not have the branch" "4|no" "$?|$(on_origin)"
@@ -2829,14 +2847,14 @@ assert_output_grep "here first: and says the token is not the one of this rest r
 
 # spec-example: idd-all-rest / an issue of a rest run runs on the path of its run
 new rest-path-pr 5 9; begin
-path_row PR direct-commit direct-commit attended 64
+path_row PR direct-commit direct-commit unattended 64
 path_row PR PR direct-commit unattended 64
 path_row PR PR PR unattended 0
 new rest-path-direct 5 9; begin_direct
 path_row direct-commit PR PR unattended 64
-path_row direct-commit direct-commit PR attended 64
-path_row direct-commit direct-commit direct-commit unattended 64
-path_row direct-commit direct-commit direct-commit attended 0
+path_row direct-commit direct-commit PR unattended 64
+path_row direct-commit direct-commit direct-commit attended 64
+path_row direct-commit direct-commit direct-commit unattended 0
 new review-elsewhere 5 9
 run start --path PR --review no > /dev/null 2>&1; run next > /dev/null 2>&1; init no > /dev/null 2>&1
 python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); r["rest_root"]="none"; json.dump(r, open(sys.argv[2],"w"))' "$(dir_of 5)/.claude/.idd/state/idd-all-run-5.json" "$T/.claude/.idd/state/idd-all-run-5.json"   # as if the issue had been recorded where the run was started
@@ -2962,6 +2980,19 @@ assert_grep "report: the one that is left, with the reason" "  PR #80 — it is 
 assert_output_grep "report: the closed issues are those handed out without a pull request" "closed (0): -" "$S/report.out"
 assert_output_grep "report: and so are the stopped ones" "stopped (2):" "$S/report.out"
 
+# spec-example: idd-all-rest / an agreement given after next left pull requests
+pr_case prs-agreed-later; open_pr 77 idd/5-x 5; pr_branch idd/7-y > /dev/null; open_pr 80 idd/7-y 7 isDraft=true; more_work "own" CODEOWNERS "/w-5-x.txt @alice" main
+run start --path PR --review no > /dev/null 2>&1; run next > "$S/out" 2> "$S/err"
+assert_grep "agreed later: first the one with an owner is left" "PR #77 is left for a person: the default branch has CODEOWNERS with an owner for" "$(cat "$S/err")"
+run record --issue "$(jget next < "$S/out")" --reason "Stopped: x" > /dev/null 2>&1; assert_eq "agreed later: and its issue is existing work" stopped "$(attempt 5 outcome)"
+run start --path PR --review no --take-over --codeowners-agreed > "$S/start.out" 2>&1
+assert_output_grep "agreed later: start says that it is taken over now" "finds a reason not to (1): PR #77 (#5)" "$S/start.out"
+assert_eq "agreed later: only the one that CODEOWNERS held back is judged anew" '{"done":false,"left":[{"number":80,"reason":"it is a draft"}]}' "$(prs_state)"
+assert_eq "agreed later: next hands it out" "77" "$(run next 2> "$S/err" | jget pr)"
+run record --issue 5 --reason "Stopped: x" > /dev/null 2>&1; run next > /dev/null 2>&1
+run start --path PR --review no --take-over --codeowners-agreed > /dev/null 2>&1
+assert_eq "agreed again: that part of the run does not begin once more" true "$(prs_state | jq .done)"
+
 pr_case prs-stopped; open_pr 77 idd/5-x 5
 run start --path PR --review no > /dev/null 2>&1; run next > /dev/null 2>&1
 K=$(run_token); run start --path PR --review no --take-over > "$S/start.out" 2>&1
@@ -3028,6 +3059,21 @@ rm "$G/issue-5.author-fail"; mv "$S/issues-before.json" "$G/issues.json"; mv "$S
 mv "$T.origin" "$S/away"; unread "the branches of origin"; mv "$S/away" "$T.origin"
 assert_eq "unread: once everything can be read, it is taken over, also where git takes a bare repository only by its name" "5|77" "$(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.bareRepository GIT_CONFIG_VALUE_0=explicit run next 2> /dev/null | python3 -c 'import json,sys; o=json.load(sys.stdin); print("%s|%s" % (o["next"], o.get("pr")))')"
 
+# spec-example: idd-all-rest / what start says of a CODEOWNERS file
+new owners-none 5; run start --path PR --review no > "$S/out" 2>&1; refute_output_grep "start, no CODEOWNERS file: nothing is said" "CODEOWNERS" "$S/out"
+new owners-there 5; mkdir -p "$G/contents/docs"; : > "$G/contents/CODEOWNERS"; : > "$G/contents/docs/CODEOWNERS"
+run start --path PR --review no > "$S/out" 2>&1; assert_exit "start, a CODEOWNERS file: the run begins" 0 "$?"
+assert_output_grep "start, a CODEOWNERS file: it names the one GitHub uses" "the default branch has CODEOWNERS. An issue that changes a file with an owner" "$S/out"
+assert_eq "start, a CODEOWNERS file: nobody agreed, and nothing is recorded" false "$(agreed)"
+run start --path PR --review no --take-over --codeowners-agreed > "$S/out" 2>&1; assert_eq "start --codeowners-agreed: it is recorded" true "$(agreed)"
+assert_output_grep "start --codeowners-agreed: and said" "a person agreed that the owners of changed files are asked for a review in this run" "$S/out"
+run start --path PR --review no --take-over > "$S/out" 2>&1; assert_eq "start --take-over without it: the run keeps it" true "$(agreed)"
+run report > /dev/null 2>&1; run start --path PR --review no > "$S/out" 2>&1; assert_eq "the next run: a person is asked anew" false "$(agreed)"
+new owners-unread 5; : > "$G/contents.fail"; run start --path PR --review no > "$S/out" 2>&1; assert_exit "start, the file cannot be read: the run begins" 0 "$?"
+assert_output_grep "start, the file cannot be read: it says so" "it was not read whether the default branch has one" "$S/out"
+new owners-direct 5; : > "$G/contents.fail"; run start --path direct-commit --requested-path direct-commit --review no --codeowners-agreed > "$S/out" 2>&1; assert_exit "start --codeowners-agreed on the direct-commit path: a usage error" 2 "$?"
+run start --path direct-commit --requested-path direct-commit --review no > "$S/out" 2>&1; refute_output_grep "start on the direct-commit path: nothing is said of CODEOWNERS" "CODEOWNERS" "$S/out"
+
 pr_case prs-pages 5:diag=premise1; printf '1' > "$G/pr-page-size"
 open_pr 71 a 8; open_pr 72 b 8; open_pr 77 idd/5-x 5
 run start --path PR --review no > /dev/null 2>&1; printf '3' > "$G/pr-fail-page"
@@ -3049,6 +3095,27 @@ pr_case prs-direct; open_pr 77 idd/5-x 5
 run start --path direct-commit --requested-path direct-commit --review no > "$S/start.out" 2>&1
 assert_output_grep "direct-commit: the pull request is listed with the reason" "left for a person: PR #77 — this run is on the direct-commit path, which takes no pull request over" "$S/start.out"
 assert_eq "direct-commit: and next goes on with the issues" "9" "$(run next 2> /dev/null | jget next)"
+
+# ── block: the-repository-setting ──
+echo "── the setting of the repository that leaves merges to a person (#460) ──"
+# spectra-scenario: idd-all-rest / a rest run in a repository that leaves merges to a person / the setting is false
+pr_case setting-hold; open_pr 77 idd/5-x 5; repo_setting '{"auto_merge": false}'; refs_of > "$S/refs-before"
+run start --path PR --review no > "$S/start.out" 2>&1; assert_exit "setting: start begins the run" 0 "$?"
+assert_output_grep "setting: start prints it" "→ Repository setting: auto_merge is false in .claude/.idd/repo.json on origin/main" "$S/start.out"
+refute_output_grep "setting: and does not promise a merge" "is merged and closed" "$S/start.out"
+assert_output_grep "setting: no open pull request is to be taken over" "left for a person: PR #77 — auto_merge is false in .claude/.idd/repo.json on origin/main" "$S/start.out"
+assert_eq "setting: it was read without a fetch into the working tree the run was started in" "$(cat "$S/refs-before")" "$(refs_of)"
+assert_eq "setting: next hands out an issue, not the pull request; its review flag is as the run was started" "9|<missing>|no" "$(nextf next pr review)"
+assert_eq "setting: the pull request is kept for the report" '{"done":true,"left":[{"number":77,"reason":"auto_merge is false in .claude/.idd/repo.json on origin/main"}]}' "$(prs_state)"
+pr_case setting-later; open_pr 77 idd/5-x 5; run start --path PR --review no > "$S/start.out" 2>&1
+assert_output_grep "setting, none: start says so" "→ Repository setting: there is no .claude/.idd/repo.json on origin/main" "$S/start.out"
+repo_setting '{"auto_merge": '
+assert_eq "setting, added after start and not valid: next takes no pull request over" "9|<missing>" "$(nextf next pr)"
+# the setting is no property of the pull request: once it is corrected, a resumed run takes the pull request over
+repo_setting '{"auto_merge": true}'; run record --issue 9 --reason x > /dev/null 2>&1
+run start --path PR --review no --take-over > "$S/start.out" 2>&1
+assert_output_grep "setting, corrected: start of the resumed run has the pull request to take over" "finds a reason not to (1): PR #77 (#5)" "$S/start.out"
+assert_eq "setting, corrected: and next hands it out" "5|77" "$(nextf next pr)"
 
 # ── block: the-pull-requests-left-for-a-person (rows) ──
 # spectra-scenario: idd-all-rest / a pull request a person has to look at / what holds a pull request back
@@ -3120,6 +3187,8 @@ branch-has-main|5:diag=premise1||more_work "on main (#9)" m.txt m main; git -C "
 edits-ci|5:diag=premise1||more_work "ci (#5)" .github/workflows/x.yml "on: push"|it edits CI (.github/workflows/x.yml)
 publishes|5:diag=premise1||more_work "rel" .github/workflows/r.yml "\$PUBLISHES" main|a workflow publishes on push to main
 codeowners|5:diag=premise1||more_work "own" .github/CODEOWNERS "* @alice" main|the default branch has .github/CODEOWNERS
+codeowners-elsewhere|5:diag=premise1||more_work "own" .github/CODEOWNERS "/docs/ @alice" main|-
+codeowners-unclear|5:diag=premise1||more_work "own" .github/CODEOWNERS "!x @alice" main|is not known
 mentions|5:diag=premise1|body="Refs #5\n\nthanks @alice"||mentions an account
 closes-inside|5:diag=premise1|body="Refs #5\n\nThis closes #9 as well"||a close keyword next to an issue reference in the title or the body
 merge-queue|5:diag=premise1||: > "\$G/merge-queue"|uses a merge queue
@@ -3248,6 +3317,9 @@ own-remark|said 5 tester "wait with this one" 2026-11-25T00:00:00Z|idd/5-x|this 
 own-report|said 5 tester "## Verify: #5 — round 1" 2026-11-25T00:00:00Z|idd/5-x|-
 people-unread|: > "$G/pr-people-77.fail"|idd/5-x|could not read the reviews and comments of PR #77
 titled|set_pr 77 'title="[WIP] work"'|idd/5-x|its title says that it is not to be merged yet
+owner|more_work "own" CODEOWNERS "/fix.txt @alice" main|idd/5-x|PR #77 is open, and a push to it may ask an owner for a review
+owner-elsewhere|more_work "own" CODEOWNERS "/docs/ @alice" main|idd/5-x|-
+owner-agreed|more_work "own" CODEOWNERS "/fix.txt @alice" main; run start --path PR --review no --take-over --codeowners-agreed > /dev/null 2>&1|idd/5-x|-
 other-branch|git -C "$D" branch idd/5-other|idd/5-other|#5 was handed out for PR #77 from idd/5-x, not from idd/5-other
 EOT
 rows_end
@@ -3290,6 +3362,19 @@ yes|yes|not_clean|none|no|$TO_FIX|waits
 yes|no|not_clean|none|no|$TO_FIX|waits
 yes|no|not_clean|early|yes|$TO_FIX|waits
 EOT
+# #460: what the block before it sets when the repository leaves merges to a person
+for state in clean not_clean "clean, with something a person has to settle"; do
+  TEXT=$(REVIEW_WHY="a setting of this repository leaves every merge to a person" bash -c "$LINE_OF" _ no yes "$state" none yes "{$TO_FIX}" "$LINE_SH" "$MARK_SH")
+  assert_eq "verify line, the repository leaves merges to a person ($state): a later rest run reads" "waits" "$(text_reads "$TEXT")"
+  assert_eq "verify line, the repository leaves merges to a person ($state): it says so once" "1" "$(grep -o 'a setting of this repository' <<< "$TEXT" | grep -c .)"
+  refute_grep "verify line, the repository leaves merges to a person ($state): it does not name --review" "--review" "$TEXT"
+done
+SETTING_SH=$(skill_part repo-setting)
+assert_eq "the block about the setting: a run may merge" "no|" "$(setting_of 0 no)"
+assert_eq "the block about the setting: a person merges" "yes|a setting of this repository leaves every merge to a person" "$(setting_of 3 no)"
+assert_eq "the block about the setting: one failed read is tried again before the text says so for good" "no|" "$(setting_of '$((CALLS++ == 0))' no)"
+assert_eq "the block about the setting: it cannot be read" "yes|the setting of this repository for merges cannot be read" "$(setting_of 1 no)"
+assert_eq "the block about the setting: --review keeps its own words" "yes|" "$(setting_of 3 yes)"
 # the texts of the versions before this change, word for word (idd-all at 6e97ade, idd-all before #392), and those other skills write today
 while IFS='|' read -r want line; do
   assert_eq "earlier text: '$(printf '%s' "$line" | cut -c1-90)…' reads" "$want" "$(text_reads "$line")"
@@ -3314,6 +3399,8 @@ KEPT='abort() { echo "ABORT $*"; exit 1; }; P5_REST=$1; PR_URL=$2; PR_LIST=$3; V
 LIST='[{"html_url":"u1","body":"other"},{"html_url":"u2","body":"Refs #5\r\n\r\nBefore: $(touch x) `y`\r\n"}]'
 ONE=$(bash -c "$KEPT" _ yes u2 "$LIST" "gate: first" "$KEEP_SH")
 assert_eq "pull request text: what was there stays as it is, and the result comes after it" "$(printf 'Refs #5\n\nBefore: $(touch x) `y`\n\n<!-- idd-all:rest-verify -->\n## Verification (/idd-all rest)\ngate: first\n<!-- /idd-all:rest-verify -->')" "$ONE"
+ASKED=$(PR_QUESTIONS='- #5 later' bash -c "$KEPT" _ yes u2 "$LIST" "gate: first" "$KEEP_SH")
+assert_eq "pull request text: the questions of the run are in the same section (#918)" "$(printf 'gate: first\n\n### Questions of this run\n- #5 later\n<!-- /idd-all:rest-verify -->')" "$(printf '%s\n' "$ASKED" | tail -n 5)"
 TWO=$(bash -c "$KEPT" _ yes u2 "$(python3 -c 'import json,sys; print(json.dumps([{"html_url": "u2", "body": sys.argv[1]}]))' "$ONE")" "gate: second" "$KEEP_SH")
 assert_eq "pull request text: a second time only the result is replaced" "$(printf '%s\n' "$ONE" | sed 's/gate: first/gate: second/')" "$TWO"
 # what a person writes below stays, in its place; without the end marker nothing is taken out, and the next result replaces its own section only
@@ -3351,7 +3438,7 @@ assert_grep "skill: Step 0.1 says an unquoted description is one argument" "整�
 assert_grep "skill: the rest section does not take over existing work" 'existing work: ' "$REST"
 assert_grep_re "skill: and every verdict other than clear is recorded so" '`verdict=clear` 以外的任何結果' "$REST"
 assert_grep "skill: without a question" "不提問" "$(printf '%s\n' "$REST" | grep -F 'verdict=clear')"
-STEP051=$(awk '/^#### Step 0\.5\.1/{f=1} f&&/^#### Step 0\.6/{exit} f' "$SKILL")
+STEP051=$(awk '/^#### Step 0\.5\.1/{f=1} f&&/^#### Step 0\.6[0-9]?/{exit} f' "$SKILL")
 assert_grep "skill: Step 0.5.1 points at the rest rule" '## Rest mode' "$STEP051"
 STOPS=$(printf '%s\n' "$REST" | awk '/^### 整個 run 停下/{f=1; next} f&&/^### /{exit} f' | grep -E '^\| ' | sed -n '2,$p')   # the header row is dropped; the |---| line never matches
 assert_eq "skill: the whole-run stop table has six rows" "6" "$(printf '%s\n' "$STOPS" | grep -c '^| ')"
@@ -3387,7 +3474,7 @@ assert_eq "skill: one row is about the start that fails before a run exists" "1"
 assert_grep "skill: that row says no run exists yet" "還沒有 run" "$FAILED_START"
 assert_grep_re "skill: and to call neither stop nor report" '不呼叫 `stop` 與 `report`' "$FAILED_START"
 assert_grep "skill: and to tell the user the reason" "告訴使用者" "$FAILED_START"
-assert_grep "skill: a path that was only downgraded to is among its causes" "path 是降級來的" "$FAILED_START"
+assert_grep "skill: a path that is not the one of the run is among its causes" "path 與接手的 run 不同" "$FAILED_START"
 refute_grep "skill: and a working tree that is not clean is not" "乾淨" "$FAILED_START"
 # spec-example: idd-all-rest / the skill goes on to the report when stop fails
 STOP3=$(printf '%s\n' "$STOPS" | grep -E '^\| `next` 或 `record` 以 3 結束')
@@ -3403,7 +3490,7 @@ L_STARTCMD=$(printf '%s\n' "$FLOW" | grep -n -F 'rest-queue.py" start' | head -1
 K=$(printf '%s\n' "$FLOW" | sed -n "1,${L_STARTCMD:-1}p" | grep -E '^[0-9]+\. ' | tail -1 | sed -E 's/^([0-9]+)\..*/\1/')   # the numbered step that calls start
 STEP1=$(printf '%s\n' "$FLOW" | awk -v a="$((K - 1))" -v b="$K" '$0 ~ "^" a "\\. " {f=1} f && $0 ~ "^" b "\\. " {exit} f')   # the one before it
 assert_true "skill: there is a numbered step before the one that calls start" '[ "${K:-0}" -ge 2 ] && [ -n "$STEP1" ]'
-for step in '0\.2' '0\.3' '0\.35' '0\.5' '0\.6'; do
+for step in '0\.2' '0\.3' '0\.35' '0\.5'; do
   assert_grep_re "skill: that step names Step $step" "Step $step([^0-9.]|\$)" "$STEP1"
 done
 assert_grep "skill: and says it runs once" "只做一次" "$(printf '%s\n' "$STEP1" | sed -n '1p')"
@@ -3418,11 +3505,9 @@ assert_grep "skill: and not a remembered one" "不從記憶" "$RUN_STEP"
 assert_grep "skill: record takes its reason on standard input" "--reason-stdin" "$(printf '%s\n' "$REST" | grep -F 'rest-queue.py" record')"
 assert_grep "skill: and so does stop" "--reason-stdin" "$(printf '%s\n' "$REST" | grep -F 'rest-queue.py" stop')"
 refute_grep "skill: no reason is passed as a shell argument in the rest section" "--reason '" "$REST"
-# spec-example: idd-all-rest / Step 0.5 and Step 0.6 point at the rest rule
-for step in "#### Step 0.5:" "#### Step 0.6:"; do
-  assert_grep "skill: the first paragraph of $step names the rest section" '## Rest mode' "$(first_para "$step")"
-  assert_grep "skill: and says a rest run does not resolve the path again" "不再重新解析" "$(first_para "$step")"
-done
+# spec-example: idd-all-rest / Step 0.5 points at the rest rule
+assert_grep "skill: the first paragraph of Step 0.5 names the rest section" '## Rest mode' "$(first_para "#### Step 0.5:")"
+assert_grep "skill: and says a rest run does not resolve the path again" "不再重新解析" "$(first_para "#### Step 0.5:")"
 # spec-example: idd-all-rest / the skill's record command works as written
 new skill-block 5 9
 run start --path PR --review no > /dev/null 2>&1; run next > /dev/null
@@ -3482,12 +3567,9 @@ L_HERE5=$(printf '%s\n' "$RECORD5" | grep -n -F 'rest-queue.py" here' | head -1 
 assert_true "skill: and that here is in the same block, before it" "[ ${L_HERE5:-0} -gt 0 ] && [ ${L_HERE5:-0} -lt ${L_CLR:-0} ]"
 assert_grep "skill: a here that exits 1 there neither clears the marker nor runs the pipeline" "不清標記" "$(printf '%s\n' "$RECORD5" | grep -F '以 1 結束')"
 assert_eq "skill: no line of the rest section clears a marker in another way" "0" "$(printf '%s\n' "$REST" | grep -c 'clear_unattended "')"
-# every other line of the skill that clears the marker says that rest mode does not, but for the attended branch of
-# Step 0.5, which a rest run (unattended) does not take
+# every other line of the skill that clears the marker says that rest mode does not
 assert_eq "skill: every line that clears the marker outside the rest section names rest mode" "" \
-  "$(grep -n 'clear_unattended "' "$SKILL" | grep -v 'rest mode' | grep -v -E '^[0-9]+:  clear_unattended "\$CWD"$')"
-assert_eq "skill: and the one line left is the attended branch of Step 0.5" "else" \
-  "$(grep -B1 -E '^  clear_unattended "\$CWD"$' "$SKILL" | head -1 | tr -d ' ')"
+  "$(grep -n 'clear_unattended "' "$SKILL" | grep -v 'rest mode')"
 assert_grep "skill: the step that records the issue goes on to record when its reset exits 3" "清理的 \`reset\` 以 3 結束" "$(printf '%s\n' "$FLOW" | awk '/^5\. /{f=1} f')"
 assert_grep "skill: Step 0.5.1 ends the invocation on a reset that exits 4, in a run that names the issue too" "不論 rest mode 或指名 issue 的 run" "$(awk '/^#### Step 0.5.1:/{f=1} f&&/^#### Step 0.6/{exit} f' "$SKILL")"
 assert_grep "skill: the clean-up of Phase 6 names reset --finish yes for rest mode" 'rest mode 不在這裡 reset：改在下面 Cleanup 那一步，用一個指令 `reset --cwd "$CWD" --issue "$N" --rest-token "$TOKEN" --finish yes`' "$(cat "$SKILL")"
@@ -3508,9 +3590,9 @@ for f in "$PLUGIN/MANIFESTO.md" "$PLUGIN/README.md" "$PLUGIN/skills/idd-issue/SK
 done
 assert_grep "skill: outside text is not put into a shell argument" "不放進 shell 的引數" "$REST"
 refute_grep_re "skill: no reason template in double quotes" '--reason "<' "$REST"
-CLASSROWS=$(printf '%s\n' "$REST" | grep -E '^\| `(outsider|tracker|unreadable|needs-person|parked|blocked|meeting|verified|candidate)` ')
-assert_eq "skill: the class table has the nine classes" "9" "$(printf '%s\n' "$CLASSROWS" | grep -c '^| ')"
-assert_eq "skill: in the order of the decision table" "outsider tracker unreadable needs-person parked blocked meeting verified candidate" "$(printf '%s\n' "$CLASSROWS" | sed -E 's/^\| `([a-z-]+)`.*/\1/' | tr '\n' ' ' | sed 's/ $//')"
+CLASSROWS=$(printf '%s\n' "$REST" | grep -E '^\| `(outsider|tracker|unreadable|needs-person|parked|blocked|meeting|verified|editor-unknown|dependencies-unread|candidate)` ')
+assert_eq "skill: the class table has the eleven classes" "11" "$(printf '%s\n' "$CLASSROWS" | grep -c '^| ')"
+assert_eq "skill: in the order of the decision table" "outsider tracker unreadable needs-person parked blocked meeting verified editor-unknown dependencies-unread candidate" "$(printf '%s\n' "$CLASSROWS" | sed -E 's/^\| `([a-z-]+)`.*/\1/' | tr '\n' ' ' | sed 's/ $//')"
 assert_grep "skill: the mode is resolved once" '只問一次' "$REST"
 PHASE6=$(awk '/^### Phase 6/{f=1} f&&/^#### /{exit} f' "$SKILL")
 assert_grep "skill: Phase 6 sends a rest run back to the rest section" '## Rest mode' "$PHASE6"
@@ -3728,7 +3810,7 @@ assert_eq "direct: two commits that were not pushed: next hands out the same dir
 run start --path direct-commit --requested-path direct-commit --review no --take-over > /dev/null 2>&1
 assert_eq "direct: after a take-over as well" "5|true|$D|2" "$(nextf next in_flight dir ahead)"
 assert_eq "direct: and the commits are there as they were" "$TIP" "$(git -C "$D" rev-parse HEAD)"
-init_on direct-commit direct-commit attended > /dev/null 2>&1
+init_on direct-commit direct-commit unattended > /dev/null 2>&1
 printf '{"status": "stopped", "push_attempted": true}\n' > "$D/.claude/.idd/state/idd-all-result-5.json"
 assert_eq "direct: a push that was started there: the close stage is run again" "2|close-stage" "$(nextf ahead resume)"
 printf '{"status": "stopped", "push_attempted": "refused"}\n' > "$D/.claude/.idd/state/idd-all-result-5.json"
