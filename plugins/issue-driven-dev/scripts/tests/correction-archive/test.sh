@@ -145,8 +145,9 @@ assert_exit "restore succeeds" 0 "$RC"
 require "gh received the archived bytes on stdin" cmp -s "$WORK/old.md" "$WORK/gh_stdin"
 assert_output_grep "gh targets the comment endpoint" "repos/o/r/issues/comments/5805214375" "$WORK/gh_args"
 assert_output_grep "stdout names the target URL" "https://github.com/o/r/issues/1#issuecomment-5805214375" "$WORK/d4.out"
-assert_output_grep "stdout reports a byte count" "bytes" "$WORK/d4.out"
+assert_output_grep "stdout reports a byte count" "($(wc -c <"$WORK/old.md" | tr -d ' ') bytes)" "$WORK/d4.out"
 refute_output_grep "stdout never carries archived content" "$SECRET" "$WORK/d4.out"
+refute_output_grep "... not its second line either" "second line" "$WORK/d4.out"
 refute_output_grep "stderr never carries archived content" "$SECRET" "$WORK/d4.err"
 assert_eq "mode is back to 0000 after restore" "0o0" "$(mode_of "$ARCH/$ID1.md")"
 
@@ -191,6 +192,8 @@ expect_deny notebook  '{"tool_name":"NotebookEdit","tool_input":{"notebook_path"
 expect_deny bash      '{"tool_name":"Bash","tool_input":{"command":"cat .claude/.idd/archive/edits/x.md"}}'
 expect_deny pwsh      '{"tool_name":"PowerShell","tool_input":{"command":"Get-Content .claude\\.idd\\archive\\edits\\x.md"}}'
 assert_output_grep "deny reason points to restore" "restore" "$WORK/hook-read.out"
+assert_output_grep "... says what the directory holds" "holds the prior versions" "$WORK/hook-read.out"
+assert_output_grep "... and that reading it brings the error back" "bring the error back" "$WORK/hook-read.out"
 
 # #351 round 11: idd-edit's --reason is prose; a reason that mentions the archive (round 18: fail-closed — such cases are denied now)
 # (the correction of #351's own Expected would) does not read it
@@ -512,6 +515,7 @@ refute "no -2 file written" test -e "$CI/.claude/.idd/archive/edits/comment-5-20
 
 # F5. hook: path-segment matching, dot-dot, prefix, unlock flag (round 18: every word is scanned, messages included)
 expect_deny  commit   '{"tool_name":"Bash","tool_input":{"command":"git commit -m \"keep .claude/.idd/archive/ out of git\""}}'
+assert_output_grep "the denial says to pass the text from a file" "with -F or --body-file" "$WORK/hook-commit.out"
 expect_deny  ghbody   '{"tool_name":"Bash","tool_input":{"command":"gh issue comment 351 --body \"archive lives in .claude/.idd/archive/edits\""}}'
 expect_deny  dotdot   '{"tool_name":"Bash","tool_input":{"command":"cat .claude/x/../.idd/archive/edits/a.md"}}'
 expect_deny  dblslash '{"tool_name":"Bash","tool_input":{"command":"cat .claude//.idd/archive/edits/a.md"}}'
@@ -566,6 +570,7 @@ printf 'victim' >"$WORK/victim.txt"
 ln -s "$WORK/victim.txt" "$OR/.claude/.idd/archive/edits/comment-12-20261009T100000Z.repo"
 run_in "$OR" h1a archive comment 11 --from-file "$WORK/old.md" --repo o/r
 assert_eq "an orphan sidecar pushes the id to -2" "comment-11-20261009T100000Z-2" "$(cat "$WORK/h1a.out")"
+assert_file_exists "... and the entry is written under that name" "$OR/.claude/.idd/archive/edits/comment-11-20261009T100000Z-2.md"
 assert_eq "the orphan sidecar is untouched" "someone/else" "$(cat "$OR/.claude/.idd/archive/edits/comment-11-20261009T100000Z.repo")"
 run_in "$OR" h1b archive comment 12 --from-file "$WORK/old.md" --repo o/r
 assert_eq "a symlinked sidecar is not written through" "victim" "$(cat "$WORK/victim.txt")"

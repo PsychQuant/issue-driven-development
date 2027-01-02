@@ -653,13 +653,15 @@ mkrec comment-251.json kiki830621 MEMBER "$SECTION_BODY"
 start a10a comment:250 comment:251 --correct --section "## Notes" --body-file "$WORK/fix.md"
 h a10ap prepare --run "$RUN" --target comment:250
 h a10ad discard --run "$RUN" --target comment:250
-touch -t 202610010000 "$RUN"
+python3 -c 'import os, sys, time; t = time.time() - 2 * 86400; os.utime(sys.argv[1], (t, t))' "$RUN"
 h a10aq prepare --run "$RUN" --target comment:251
-assert_exit "a run idle for days is prepared again, not swept" 0 "$RC"
+assert_exit "a run idle for two days is prepared again, not swept" 0 "$RC"
 require "the run directory is still there" test -d "$RUN"
 h a10ar discard --run "$RUN" --target comment:251
 h a10af finish --run "$RUN"
 assert_exit "and finish still reads it (both declined → 9)" 9 "$RC"
+assert_output_grep "... and reports the first target" "DECLINED comment:250" "$WORK/a10af.out"
+assert_output_grep "... and the second" "DECLINED comment:251" "$WORK/a10af.out"
 # --scope is checked at start in every mode
 h a10b run-start --default-repo o/r -- comment:100 --append --scope bogus --body-file "$WORK/fix.md" --reason r
 assert_exit "--append with a --scope other than whole-comment is refused at start (exit 3)" 3 "$RC"

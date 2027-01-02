@@ -266,8 +266,24 @@ require "BODY_INPUT after eval equals the file byte for byte" cmp -s "$WORK/ml.m
 refute "eval executed nothing from the body" test -e "$WORK/PWNED_MARKER"
 
 # E2. target and flag combinations
+# start_run <label> <the /idd-edit arguments...>: run-start, the command /idd-edit runs first, in a repository of its own
+# and with a gh that leaves a trace
+mkdir -p "$WORK/e2repo" "$WORK/e2bin"; git_fixture_init "$WORK/e2repo"
+printf '#!/bin/sh\n: >"%s/e2-gh-called"\n' "$WORK" >"$WORK/e2bin/gh"; chmod +x "$WORK/e2bin/gh"
+start_run() {
+  local label="$1"; shift
+  (cd "$WORK/e2repo" && PATH="$WORK/e2bin:$PATH" python3 "$HELPER" run-start --default-repo o/r -- "$@") >"$WORK/$label.out" 2>"$WORK/$label.err"
+  RC=$?
+}
+nothing_happened() { # name
+  refute "$1: gh is not called, so nothing is fetched or written" test -e "$WORK/e2-gh-called"
+  refute "$1: nothing is archived" test -e "$WORK/e2repo/.claude"
+}
 run_helper e2a parse-args issue:351 comment:5 --correct --section "## X" --body x --reason r
 assert_exit "issue + comment targets → exit 2" 2 "$RC"
+start_run e2s issue:351 comment:5 --correct --section "## Expected" --body x
+assert_exit "... from run-start as well" 2 "$RC"
+nothing_happened "... issue + comment"
 run_helper e2b parse-args issue:351 issue:352 --correct --section "## X" --body x --reason r
 assert_exit "two issue targets → exit 2" 2 "$RC"
 run_helper e2c parse-args comment:1 --correct --scope whole-comment --section "## X" --body x --reason r
@@ -279,6 +295,8 @@ printf '{"login":"kiki830621","assoc":"MEMBER"}' >"$WORK/m-member.json"
 printf '{"login":"outsider","assoc":"NONE"}' >"$WORK/m-out.json"
 IDD_EDIT_HELPER_GH_MOCK="$WORK/m-member.json" run_helper e3a validate-target 5805214375 o/r false
 assert_exit "MEMBER comment by the authenticated user passes" 0 "$RC"
+IDD_EDIT_HELPER_GH_MOCK="$WORK/m-member.json" run_helper e3a2 validate-target 5805214375 o/r false --correct
+assert_exit "... for --correct as well" 0 "$RC"
 export IDD_EDIT_HELPER_GH_MOCK="$WORK/m-out.json"
 run_helper e3b validate-target issue:42 o/r false
 assert_exit "issue opened by an outside reporter → exit 4" 4 "$RC"
@@ -400,6 +418,12 @@ assert_eq "a replacement that repeats the heading does not duplicate it" "1" "$(
 
 run_helper f7b parse-args comment:1 --correct --section "Expected" --body x --reason r
 assert_exit "--section that is not a heading → exit 2" 2 "$RC"
+start_run f7s comment:1 --correct --section "Expected" --body-file "$WORK/r-fix.md"
+assert_exit "... from run-start as well" 2 "$RC"
+nothing_happened "... not a heading"
+start_run f7t comment:1 --correct --section "## Expected" --body-file "$WORK/r-fix.md"
+assert_exit "control: the same command with a heading starts a run" 0 "$RC"
+require "control: ... and calls gh" test -e "$WORK/e2-gh-called"
 run_helper f7c parse-args comment:1 --correct --section "##Expected" --body x --reason r
 assert_exit "--section without a space after the hashes → exit 2" 2 "$RC"
 run_helper f7d parse-args comment:1 --replace --section "Expected" --body x --reason r
@@ -412,6 +436,8 @@ assert_output_grep "re-correcting keeps the earlier marker" "comment-1-20261001T
 assert_output_grep "re-correcting adds the new marker" "comment-1-20261016T000000Z" "$WORK/f8.out"
 assert_eq "the new marker is the last line of the section" "$MARK" \
   "$(awk '/^## Next/{exit} NF{last=$0} END{print last}' "$WORK/f8.out")"
+assert_eq "... and the earlier one stands before it" "$OLDMARK" \
+  "$(awk '/^## Next/{exit} NF{before=last; last=$0} END{print before}' "$WORK/f8.out")"
 printf 'whole\n\n%s\n' "$OLDMARK" >"$WORK/whole-old.md"
 run_helper f8b compose-correction "$WORK/whole-old.md" - "$WORK/r-fix.md" "$MARK"
 assert_output_grep "whole-comment re-correction keeps the earlier marker" "comment-1-20261001T000000Z" "$WORK/f8b.out"
@@ -545,6 +571,8 @@ assert_exit "section-replace refuses a repeated heading" 9 "$RC"
 printf 'x\000;touch %s/PWNED' "$WORK" >"$WORK/nul.md"
 run_helper g2a parse-args comment:1 --correct --scope whole-comment --body-file "$WORK/nul.md" --reason r
 assert_exit "a body file with a NUL byte → exit 5" 5 "$RC"
+( cd "$WORK" && eval "$(cat "$WORK/g2a.out")" ) 2>/dev/null
+refute "... and a caller that evaluates the output runs nothing from the file" test -e "$WORK/PWNED"
 run_helper g2b parse-args comment:1 --correct --scope whole-comment --body "$(printf 'a\001b')" --reason r
 assert_output_grep "a control character goes through ANSI-C quoting" "BODY_INPUT=\$'a\\x01b'" "$WORK/g2b.out"
 

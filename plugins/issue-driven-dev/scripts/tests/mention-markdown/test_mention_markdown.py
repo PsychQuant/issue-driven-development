@@ -50,6 +50,15 @@ class MentionMarkdownTests(unittest.TestCase):
             args += ['--mention-attested', attested]
         result = subprocess.run(args, env=env or self.env, text=True, capture_output=True)
         self.assertEqual(result.returncode, expected, repr(body) + '\n' + result.stderr)
+        return result
+
+    def with_fake_gh(self, env):
+        """env with a gh that only leaves a file behind, and the path of that file."""
+        marker = self.work / 'dispatched'
+        fake = self.work / 'gh'
+        fake.write_text('#!/bin/sh\nprintf done > "$DISPATCH_MARKER"\necho https://github.com/o/r/issues/5\n')
+        fake.chmod(0o755)
+        return dict(env, IDD_GH_BIN=str(fake), DISPATCH_MARKER=str(marker)), marker
 
     def test_invalid_delimiters_cannot_hide_mentions(self):
         for body in [
@@ -287,11 +296,7 @@ class MentionMarkdownTests(unittest.TestCase):
         self.check('@&#97;lice', 12, env=env)
 
     def test_check_and_issue_dispatch_share_the_same_refusal(self):
-        marker = self.work / 'dispatched'
-        fake = self.work / 'gh'
-        fake.write_text('#!/bin/sh\nprintf done > "$DISPATCH_MARKER"\necho https://github.com/o/r/issues/5\n')
-        fake.chmod(0o755)
-        env = dict(self.env, IDD_GH_BIN=str(fake), DISPATCH_MARKER=str(marker))
+        env, marker = self.with_fake_gh(self.env)
         for verb in ['check', 'comment']:
             for body in ['```text\n```not-a-close\n```\n@octocat',
                          '`text @octocat ``']:
@@ -331,8 +336,13 @@ class MentionMarkdownTests(unittest.TestCase):
 
     def test_parser_import_failure_refuses_even_clean_body(self):
         (self.work / 'markdown_it.py').write_text('raise ImportError("fixture unavailable")\n')
-        env = self.injected()
-        self.check('ordinary prose', 12, env=env)
+        env, marker = self.with_fake_gh(self.injected())
+        for verb in ['check', 'comment']:
+            with self.subTest(verb=verb):
+                result = self.check('ordinary prose', 12, env=env, verb=verb)
+                self.assertIn('No python3 on PATH loads the pinned Markdown parser', result.stderr)
+                self.assertIn('requirements-egress.txt', result.stderr)
+                self.assertFalse(marker.exists())
 
     def test_another_python3_on_path_scans_when_the_first_cannot_load_the_parser(self):
         # spec-example: mention-markdown-safety / which python3 runs the scan

@@ -52,6 +52,7 @@ helper() {
 }
 printf 'right text\n' >"$WORK/fix.md"
 TMPFIX="$(git_fixture_mktemp "$TMPDIR/idd-cf-body-XXXXXX")" || exit 1; printf 'right text\n' >"$TMPFIX/fix.md"
+writes() { grep -c -- '-X PATCH' "$FAKE_GH_STORE/calls.log"; }   # how many writes gh was asked for so far
 count_work() { find "$TMPDIR" -maxdepth 1 -name 'idd-correct-*' -user "$(id -u)" 2>/dev/null | wc -l | tr -d ' '; }
 SECTION_BODY='## Notes
 wrong text
@@ -77,6 +78,9 @@ body_of comment-100.json >"$WORK/e1.body"
 assert_output_grep "the comment holds the corrected text" "right text" "$WORK/e1.body"
 refute_output_grep "the wrong text is gone from the comment" "wrong text" "$WORK/e1.body"
 assert_output_grep "the marker names the backup id" "backup-id=\"$E1ID\"" "$WORK/e1.body"
+E1M="$(grep -F '<!-- idd:edit ' "$WORK/e1.body")"
+assert_grep_re "... in the documented form" 'backup-id="(comment|issue)-[0-9]+(-body)?-[0-9]{8}T[0-9]{6}Z(-[0-9]+)?"' "$E1M"
+refute_grep "... and holds no path" "/" "$E1M"
 assert_output_grep "the rest of the comment is kept" "keep me" "$WORK/e1.body"
 refute "the working directory is removed" test -e "$E1W"
 
@@ -158,9 +162,12 @@ assert_eq "result is unverified" "unverified" "$(val RESULT "$WORK/e6a.out")"
 
 # ── E7. target cannot be read ──────────────────────────────────────────────
 echo "E7. fetch failure"
+E7_BEFORE="$(writes)"
 helper e7 correct-prepare --target comment:999 --repo o/r --section "## Notes" --body-file "$WORK/fix.md" --scrub-attested warn
 assert_exit "prepare refuses" 4 "$RC"
 assert_eq "reason is fetch-failed" "fetch-failed" "$(val REASON "$WORK/e7.out")"
+refute "nothing is archived" sh -c "ls '$ARCH' 2>/dev/null | grep -q comment-999"
+assert_eq "no write reached gh" "$E7_BEFORE" "$(writes)"
 
 # ── E8. issue body ─────────────────────────────────────────────────────────
 echo "E8. issue body section"
@@ -268,6 +275,8 @@ mkrec comment-205.json kiki830621 MEMBER "$SECTION_BODY"
 (cd "$NG" && python3 "$HELPER" correct-prepare --target comment:205 --repo o/r --section "## Notes" --body-file "$WORK/fix.md" --scrub-attested warn) >"$WORK/r5.out" 2>"$WORK/r5.err"
 assert_exit "outside a git work tree prepare refuses" 4 "$?"
 assert_eq "reason is archive" "archive" "$(val REASON "$WORK/r5.out")"
+assert_eq "... before the preview" "" "$(val PREVIEW "$WORK/r5.out")"
+assert_eq "... and the comment keeps its body" "$SECTION_BODY" "$(body_of comment-205.json)"
 
 # R6.6 a setext heading inside the corrected range is refused
 mkrec comment-206.json kiki830621 MEMBER "### Root Cause
@@ -365,6 +374,7 @@ helper r85a correct-apply --work "$(val WORK "$WORK/r85p.out")" --state "$(val S
 rm -f "$FAKE_GH_STORE/fail-after-patch"
 assert_exit "a landed write with a gh error exits 7" 7 "$RC"
 assert_eq "it is reported unverified" "unverified" "$(val RESULT "$WORK/r85a.out")"
+assert_file_exists "... with the id of its backup" "$ARCH/$(val BACKUP_ID "$WORK/r85a.out").md"
 
 # R8.6 a working directory left for more than a day is removed by the next prepare
 STALE="$(git_fixture_mktemp "$TMPDIR/idd-correct-XXXXXX")" || exit 1; : >"$STALE/state.json"; touch -t 202001010000 "$STALE"
