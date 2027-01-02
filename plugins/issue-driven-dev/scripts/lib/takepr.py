@@ -2,11 +2,13 @@
 
 pr-takeover.py asks before anything is changed; close-stage.py asks when it records the run (init), before the push of
 Phase 5 (taken-pr), and when it merges (run). The rules are those of a pull request that a rest run finds by itself
-(openpr.py), and naming it relaxes three of them, no more (closed list):
+(openpr.py), and naming it relaxes three of them, no more (closed list; what it relaxes beside openpr.py is in
+references/pr-takeover.md):
 
   the text may leave the merge to a person   (--review, a cloud session, "ready to merge"): the person who named it decided
-  a commit may be by an account of ACCOUNTS  a cloud session commits as `claude`. Anyone who can push can write that author,
-                                             so it is no proof by itself: the pull request has to be by this account as well
+  a commit may be by an account of ACCOUNTS  a cloud session commits as `claude`, whoever runs it. Anyone who can push can write
+                                             that author, so it is no proof by itself: the pull request has to be by this
+                                             account as well, and pr-takeover.py names such commits
   it may be a draft                          until the merge: the close stage merges none, and nobody here marks it ready
 
 The name of its branch and a conflict with the default branch are no rules of openpr.py: pr-takeover.py asks neither.
@@ -24,7 +26,7 @@ import issuerefs
 import openpr
 from ghread import Stop, gh_paginated, git, run_cmd
 
-ACCOUNTS = ("claude",)   # whose commits count as this account's: what a Claude Code cloud session commits as
+ACCOUNTS = ("claude",)   # whose commits are let through as well: what every Claude Code cloud session commits as
 
 
 class Refused(Stop):
@@ -68,9 +70,9 @@ def still_open(repo, took, default, me, draft=True):
 
 
 def messages(cwd, span):
-    """[(commit, its message)] of a range."""
-    log = git(cwd, "log", "--format=%H%x00%B%x1e", span)
-    return [tuple(c.strip("\n").split("\x00", 1)) for c in log.split("\x1e") if c.strip()]
+    """[(commit, its message)] of a range. NUL is the one character that no message can hold."""
+    parts = git(cwd, "log", "-z", "--format=%H%x00%B", span).split("\x00")
+    return list(zip(parts[::2], parts[1::2]))
 
 
 OWN_BRANCH_RE = re.compile(r"idd/([0-9]+)(?:-.*)?$")

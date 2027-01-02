@@ -42,6 +42,11 @@ class Unread(Stop):
     before it hands an open pull request out (#940): a judgement is that one's reason, a failed read ends the command."""
 
 
+class NotKnown(Stop):
+    """A judgement that rests on something that is there and could not be read. A Stop like any other for the close stage and for
+    rest mode, which leaves the pull request for a person; pr-takeover.py answers `unread` to the person who named one (#996)."""
+
+
 def no_userinfo(url):
     """The URL without its user and password part: the messages below are printed and written to the result file.
     Everything up to the last @ before the path goes: a password can hold an @ itself. An SCP-like address
@@ -266,11 +271,11 @@ def latest_diagnosis(comments):
 def html_root(html, raw=""):
     """GitHub's rendering; text without a rendering stops rather than reads as empty (r6 #9)."""
     if not html and (raw or "").strip():
-        raise Stop("GitHub returned no rendering for the issue or a comment — not merging")
+        raise NotKnown("GitHub returned no rendering for the issue or a comment — not merging")
     try:
         return rendered.parse(html or "")
     except ValueError:
-        raise Stop("could not read GitHub's rendering of the issue or a comment — not merging")
+        raise NotKnown("could not read GitHub's rendering of the issue or a comment — not merging")
 
 
 def entry_count(conn, name, what):

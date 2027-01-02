@@ -3,7 +3,7 @@ that one? (#940)
 
 rest-queue.py next asks before it hands the pull request out (before a verify is spent on it); close-stage.py push asks
 before it pushes, and close-stage.py run asks when it begins and again right before the merge. One set of rules for the
-three. Every function returns nothing when nothing holds the pull request back, and raises
+three. Every function returns when nothing holds the pull request back, and raises
 
   Stop    a person is needed; the message says why
   Unread  (a Stop) what decides it could not be read
@@ -21,7 +21,7 @@ import commentauthor
 import diagnosis
 import intent
 import reststate
-from ghread import Stop, Unread, gh_json, gh_paginated, in_window, operator_login
+from ghread import NotKnown, Stop, Unread, gh_json, gh_paginated, in_window, operator_login
 
 # ── what its text says ─────────────────────────────────────────────────────
 
@@ -126,17 +126,22 @@ def check_open(view, branch, default, me, let=()):
 def check_accounts(repo, number, commits, me, also=()):
     """Every commit of `commits` (full ids: what a merge would bring in) is by this account, as GitHub tells it: its author,
     and its committer, or GitHub itself for a commit made on the web site. One that GitHub knows no account for, or does
-    not list for the pull request, counts as another person's. `also`: accounts that count as this one (lib/takepr.py)."""
+    not list for the pull request, counts as another person's. `also`: accounts that are let through too (lib/takepr.py);
+    returns the commits that one of them made."""
     mine = (me, *also)
     known = {c.get("sha"): c for c in gh_paginated(
         f"repos/{repo}/pulls/{number}/commits?per_page=100",
         "[.[] | {sha, author: .author.login, committer: .committer.login}]", f"the commits of PR #{number}") if isinstance(c, dict)}
+    by_others = []
     for sha in commits:
         who = known.get(sha) or {}
         if who.get("author") not in mine or who.get("committer") not in (*mine, "web-flow"):
             other = next((x for x in (who.get("author"), who.get("committer")) if x not in (*mine, "web-flow", None)), None)
             raise Stop(f"commit {sha[:7]} of PR #{number} is by {other}, not by this account" if other else
                        f"GitHub does not say which account made commit {sha[:7]} of PR #{number}")
+        if who["author"] in also or who["committer"] in also:
+            by_others.append(sha)
+    return by_others
 
 
 # ── what was said since ────────────────────────────────────────────────────
@@ -229,7 +234,7 @@ def check_ci(number, n, sha, comments, places, result=None):
             if kind == "none":
                 continue
             if kind != "ok" or not isinstance(data, dict) or not isinstance(data.get("ci_failures") or [], list):
-                raise Stop(f"{name} in {place} cannot be read, so it is not known whether the head of PR #{number} failed CI before")
+                raise NotKnown(f"{name} in {place} cannot be read, so it is not known whether the head of PR #{number} failed CI before")
             for one in data.get("ci_failures") or []:
                 if isinstance(one, dict) and one.get("sha") == sha:
                     failed(f"{one.get('result')}, {one.get('at')}, as an earlier run recorded")

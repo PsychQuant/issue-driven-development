@@ -13,7 +13,7 @@ import clarity
 import commentauthor
 import diagnosis
 import rendered
-from ghread import (Stop, TRUSTED, Unread, can_write, comment_editor, connection, entry_count, first_line, gh_json, html_root,
+from ghread import (NotKnown, Stop, TRUSTED, Unread, can_write, comment_editor, connection, entry_count, first_line, gh_json, html_root,
                     in_window, iso, latest_diagnosis, run_cmd, ts)
 
 SCRIPTS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -128,7 +128,7 @@ def check_meeting(comments):
     body = latest_diagnosis(comments)
     rc, out, err = run_cmd(["bash", "-c", '. "$1/lib/actionability.sh" && idd_diagnosis_type "$2"', "_", SCRIPTS, body])
     if rc != 0:
-        raise Stop("could not re-read the Diagnosis type")
+        raise NotKnown("could not re-read the Diagnosis type")
     if out.strip() == "meeting":
         raise Stop("the latest trusted Diagnosis records type meeting — meeting issues are never merged or pushed")
 
@@ -160,7 +160,7 @@ def check_issue_authors(repo, meta):
     author = (meta.get("author") or {}).get("login")
     editor = (meta.get("editor") or {}).get("login")
     if not author:
-        raise Stop("could not read the issue's author — not merging")
+        raise NotKnown("could not read the issue's author — not merging")
     if not editor and body_was_edited(meta):
         raise Stop("the issue text was edited and GitHub returns no account for its last editor — "
                    "a person reviews and merges this one")
@@ -413,7 +413,7 @@ def open_clarity_row(issue):
     return rows[0] if rows else None
 
 
-def check_intent(repo, n, st, comments, issue):
+def check_intent(repo, n, st, comments, issue, diagnosed=True):
     """Merge without a person only when the intent was confirmed (#392 decisions 6566557673, 6567272352, 6568180861,
     and of 2026-11-10: 6761657951, 6761899504). Returns the number of comments whose Proposed Corrections nobody answered.
 
@@ -439,6 +439,8 @@ def check_intent(repo, n, st, comments, issue):
     counted and returned, and the run report says they were not applied.
     The Stage 1 strategy confirmation an unattended diagnose performs itself
     counts as attention, not as a skipped confirmation (decision 6568180861).
+    `diagnosed`: no before the run has diagnosed the issue (#996, pr-takeover.py):
+    a Diagnosis that is missing or has no readable tier is not asked about yet.
     """
     for c in comments:
         login = c.get("login") or ""
@@ -452,11 +454,11 @@ def check_intent(repo, n, st, comments, issue):
         raise Stop(f"the issue has an open question (a clarity row still surfaced or deferred: {row[:80]}) — intent not "
                    "confirmed; a person reviews and merges this one")
     diag = latest_diagnosis(comments)
-    if not diag:
+    if not diag and diagnosed:
         raise Stop("no trusted Diagnosis on the issue — intent not confirmed")
     rc, out, err = run_cmd(["bash", "-c", '. "$1/lib/actionability.sh" && idd_parse_complexity "$2"', "_", SCRIPTS, diag])
     tier = out.strip() if rc == 0 else ""
-    if not tier:
+    if not tier and diagnosed:
         raise Stop("the latest Diagnosis has no readable Complexity tier — intent not confirmed")
     decided = max([ts(c.get("created_at")) for c in comments
                    if c.get("type") != "Bot" and is_decision(c)]
