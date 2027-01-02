@@ -2972,7 +2972,7 @@ assert_eq "--review, exhaustive-blocking, no Blocking finding: stop, no merge" "
 assert_eq "--review, no stop mode: Blocking only" "stop False 0" "$(depth yes no none "0,3,0")"
 assert_eq "--review, no stop mode, the round limit holds" "stop False 1 1" "$(depth yes no none "1,3,0;1,3,0")"
   for mode in none early exhaustive-blocking exhaustive-all; do   # indented: run_parallel.py starts a new scenario at a top-level for
-    assert_eq "--in-chain, $mode: the same as the run of a root" "$(depth no no $mode "0,3,0")" "$(depth no yes $mode "0,3,0")"
+    assert_eq "--in-chain, $mode: as deep as the run of a root, and no merge" "$(depth no no $mode "0,3,0" | sed 's/True/False/')" "$(depth no yes $mode "0,3,0")"
     assert_eq "--review --in-chain, $mode: the same as --review alone" "$(depth yes no $mode "0,3,0")" "$(depth yes yes $mode "0,3,0")"
   done
 # the depth changes nothing about the merge: a --review run that fixed everything is still left for a person

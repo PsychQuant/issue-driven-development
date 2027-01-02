@@ -476,7 +476,7 @@ With a stop mode, an attended run SHALL fix findings and verify again as an unat
 | `--review` | `exhaustive-blocking` | `0,3,0` | stop, no merge | `3` |
 | `--review` | no stop mode | `0,3,0` | stop, no merge | `0` |
 | `--review` | no stop mode, unattended | `1,3,0` then `1,3,0` | stop, no merge | `1 1` |
-| `--in-chain` | none, or any of the three | as the same run without `--in-chain` | the same answer | the same counts |
+| `--in-chain` | none, or any of the three | as the same run without `--in-chain` | the same answer, no merge | the same counts |
 
 ##### Example: the pull request text of a clean run that does not merge
 

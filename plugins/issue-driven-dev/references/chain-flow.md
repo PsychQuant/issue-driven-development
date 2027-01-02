@@ -81,6 +81,7 @@ Two limits to know:
 
 - When another pull request reaches the default branch during the chain, the close stage stops at `the branch is behind`. It does not merge the default branch in, because nobody would have reviewed that commit for any of the issues.
 - A decision to merge one report (`--accept-report`) is for one issue and is refused for a chain.
+- A stop mode (#595) decides how deep each issue is fixed. An issue beside the root whose loop it ends with an In-scope fix left is `open`, not `verified`, so the chain is not merged; for a run of one issue the same answer merges.
 
 ## Related
 
