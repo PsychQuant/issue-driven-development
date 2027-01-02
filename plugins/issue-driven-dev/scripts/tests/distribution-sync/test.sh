@@ -1,0 +1,294 @@
+#!/usr/bin/env bash
+# Test: scripts/distribution-sync.py — the mechanical half of idd-close Step 6.5 (#781).
+#
+#   A  the script and the bash it took the place of (before-781/) give the same type, plugin, candidates and comment for
+#      the same repository, and each case has the expected answer written out here too
+#   B  the audit of each choice, beside the old bash
+#   C  record: what it does when the comment cannot be read, or the wrapper refuses
+#   D  the commands as they stand in the skill: with the placeholders left in they stop, filled in they run
+#
+# gh and gh-egress.sh are stand-ins; the real wrapper behind record is run by the suites marketplace-members and
+# close-cloud, which also hold the texts of more repositories. No network.
+set -u
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PLUGIN="$(cd "$HERE/../../.." && pwd)"
+. "$PLUGIN/scripts/lib/assert-helpers.sh"
+. "$PLUGIN/scripts/lib/git-fixture-helpers.sh"; git_fixture_setup
+W="$(git_fixture_mktemp)" || exit 1
+unset CLAUDE_PLUGIN_ROOT IDD_GH_BIN GH_REPO CWD NUMBER GITHUB_REPO IDD_DISTRIBUTION_SYNC_PROMPT CLAUDE_CODE_REMOTE
+SKILL="$PLUGIN/skills/idd-close/SKILL.md"
+REF="$PLUGIN/references/distribution-detection.md"
+
+# ── stand-ins ───────────────────────────────────────────────────────────────
+mkdir -p "$W/bin" "$W/scratch" "$W/egress"
+cat > "$W/bin/gh" <<'GH'
+#!/bin/sh
+# the closing comment 77 of acme/tool, and nothing else
+echo "$*" >> "$GH_LOG"
+[ "$*" = "api /repos/acme/tool/issues/comments/77 -q .body" ] || exit 1
+[ "${GH_FAILS:-0}" = 0 ] || exit 1
+printf '## Closing Summary\n\n### Problem\n\nIt crashed: `$(echo x)` 100%% "q" — 修好了\n\n\n'
+GH
+plugin_root() { # name → a plugin root with every script of the plugin and a stand-in for gh-egress.sh
+  local r="$W/$1" f; mkdir -p "$r/scripts"
+  for f in "$PLUGIN"/scripts/*; do case "${f##*/}" in gh-egress.sh|tests) ;; *) ln -s "$f" "$r/scripts/${f##*/}" ;; esac; done
+  cat > "$r/scripts/gh-egress.sh" <<'E'
+#!/usr/bin/env bash
+# keeps its arguments, and the body file under a fixed name; exits with EGRESS_RC
+n=0; printf 'call\n' >> "$EGRESS/calls"; : > "$EGRESS/args"
+while [ $# -gt 0 ]; do
+  if [ "$1" = --body-file ]; then cp "$2" "$EGRESS/body"; printf '%s\n' "$2" > "$EGRESS/path"; printf -- '--body-file\nFILE\n' >> "$EGRESS/args"; shift
+  else printf '%s\n' "$1" >> "$EGRESS/args"; fi
+  shift
+done
+echo "the wrapper's own word"
+exit "${EGRESS_RC:-0}"
+E
+  chmod +x "$r/scripts/gh-egress.sh"
+}
+/bin/chmod +x "$W/bin/gh"
+export GH_LOG="$W/gh.log" EGRESS="$W/egress"; : > "$GH_LOG"
+plugin_root root
+plugin_root no-scan; rm "$W/no-scan/scripts/marketplace-members.py"
+plugin_root no-change; rm "$W/no-change/scripts/no-repo-change.py"; printf 'import sys\nsys.exit(0)\n' > "$W/no-change/scripts/no-repo-change.py"
+plugin_root nameless; rm "$W/nameless/scripts/marketplace-members.py"
+printf 'print("verdict\\tmember\\ncandidate\\t\\ncandidate\\tsecond")\n' > "$W/nameless/scripts/marketplace-members.py"
+
+# ── repositories ────────────────────────────────────────────────────────────
+manifest() { mkdir -p "$1/.claude-plugin"; printf '{"name":"m","plugins":%s}\n' "$2" > "$1/.claude-plugin/marketplace.json"; }
+repo() { git_fixture_init "$1" -b main; git -C "$1" commit -q --allow-empty -m init; git -C "$1" remote add origin "https://github.com/acme/tool.git"; }
+wrapper() { mkdir -p "$1/bin"; printf '#!/bin/sh\n%s\n' "${3:-gh release download v1 --repo acme/tool}" > "$1/bin/$2"; }
+commit() { # directory, message, file … — a commit that changes these files
+  local d="$1" m="$2" f; shift 2
+  for f in "$@"; do mkdir -p "$d/$(dirname "$f")"; echo x >> "$d/$f"; done
+  git -C "$d" add -A; git -C "$d" commit -q -m "$m"
+}
+R="$W/r"; M="$W/market"; mkdir -p "$R" "$M"
+for d in plain empty-bin sh-mcp sh-cli bare-cli bare-mcp named-only binary nested; do repo "$R/$d"; done
+mkdir -p "$R/empty-bin/bin" "$R/nested/bin/lib" "$R/sh-cli/src/deep"
+wrapper "$R/sh-mcp" some-mcp-wrapper.sh
+wrapper "$R/sh-cli" install.sh 'curl -L https://github.com/acme/tool/releases/latest/download/tool'
+wrapper "$R/bare-cli" che-keychain 'API_URL="https://api.github.com/repos/acme/tool/releases/tags/v1"'
+wrapper "$R/bare-mcp" che-transport-mcp 'asset_url="https://github.com/${GITHUB_REPO}/releases/download/v1/tool"'
+wrapper "$R/named-only" not-a-wrapper-mcp.sh 'echo mcp'
+printf 'gh release download v1\n' > "$R/nested/bin/lib/fetch"; printf 'gh release download v1\n' > "$R/nested/bin/.hidden"
+mkdir -p "$R/binary/bin"; printf '\177ELF\002\001\000gh release download v1\000\n' > "$R/binary/bin/tool"
+mkdir -p "$W/no-git"; wrapper "$W/no-git" fetch
+NPM='{"name":"pkg","source":{"source":"npm","package":"@acme/pkg"}}'; SELF='{"name":"tool","source":{"source":"github","repo":"acme/tool"}}'
+for d in plugin plugin-mcp plugin-cli npm; do mkdir -p "$M/$d"; repo "$M/$d/tool"; done
+manifest "$M/plugin" "[$SELF,$NPM]"; manifest "$M/plugin-mcp" "[$SELF]"; manifest "$M/plugin-cli" "[$SELF]"; manifest "$M/npm" "[$NPM]"
+wrapper "$M/plugin-mcp/tool" tool-mcp; wrapper "$M/plugin-cli/tool" tool
+H="$W/host"; repo "$H"
+manifest "$H" '[{"name":"alpha","source":"./plugins/alpha"},{"name":"beta","source":"./plugins/beta"}]'
+commit "$H" "chore: two plugins" plugins/alpha/a.md plugins/beta/b.md
+commit "$H" "feat: a flag (#31)" cli/main.swift
+commit "$H" "feat: alpha (#42)" plugins/alpha/a.md
+
+# ── the two ways to run the step ────────────────────────────────────────────
+stamped() { sed 's/^- \*\*At\*\*: [0-9]\{4\}-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z$/- **At**: TIME/'; }
+sent() { # what reached the wrapper: its arguments on one line, then the body; or nothing
+  [ ! -e "$W/egress/args" ] || { tr '\n' ' ' < "$W/egress/args"; echo; stamped < "$W/egress/body"; }; }
+clean() { rm -f "$W/egress/args" "$W/egress/body" "$W/egress/calls" "$W/egress/path"; : > "$GH_LOG"; }
+field() { python3 -I -c 'import json,sys
+v = json.load(open(sys.argv[1], encoding="utf-8"))[sys.argv[2]]
+print("\n".join(v.values() if isinstance(v, dict) else v) if isinstance(v, (list, dict)) else json.dumps(v) if isinstance(v, bool) else v)' "$W/out.json" "$1"; }
+
+# before <directory> <issue> [VAR=value …] → OUT (type, plugin, candidates), SENT. ROOT_NAME: the plugin root.
+before() {
+  local dir="$1" n="$2"; shift 2; clean
+  { tail -n +5 "$HERE/before-781/detection.sh"
+    printf '%s\n' 'printf "%s|%s|%s" "$DISTRIBUTION_TYPE" "$PLUGIN_NAME" "$(printf "%s" "$PLUGIN_CANDIDATES" | tr "\n" ",")" > "$ANSWER"'
+    [ -z "${USER_CHOICE:-}" ] || cat "$HERE/before-781/after-the-question.sh"; } > "$W/before.sh"
+  (cd "$dir" && { [ -z "${GONE:-}" ] || rmdir "$dir"; } && env HOME="$W" PATH="$W/bin:$PATH" TMPDIR="$W/scratch" CLAUDE_PLUGIN_ROOT="$W/${ROOT_NAME:-root}" ANSWER="$W/answer" \
+     USER_CHOICE="${USER_CHOICE:-}" NUMBER="$n" GITHUB_REPO=acme/tool SCRUB_LEVEL=warn CLOSING_COMMENT_ID=77 "$@" bash "$W/before.sh") > "$W/before.out" 2> "$W/before.err"
+  OUT="$(cat "$W/answer")"; SENT="$(sent)"; [ -z "${GONE:-}" ] || mkdir "$dir"
+}
+sync() { # <directory> [VAR=value …] -- <arguments>: the script → RC, $W/out.json, $W/err
+  local dir="$1" vars; shift; vars=()
+  while [ "$1" != -- ]; do vars+=("$1"); shift; done; shift
+  (cd "$dir" && { [ -z "${GONE:-}" ] || rmdir "$dir"; } && env HOME="$W" PATH="$W/bin:$PATH" TMPDIR="$W/scratch" ${vars[@]+"${vars[@]}"} \
+     python3 -I "$W/${ROOT_NAME:-root}/scripts/distribution-sync.py" "$@") > "$W/out.json" 2> "$W/err"; RC=$?
+  [ -z "${GONE:-}" ] || mkdir "$dir"
+}
+record() { GONE="" sync "$W" "${VARS[@]}" -- record --repo acme/tool --comment-id 77 --detected "$SAVED" --scrub-attested warn "$@"; }
+VARS=(A=1)
+# after <directory> <issue> [VAR=value …] → the same two, from the script; ASK, SAVED
+after() {
+  local dir="$1" n="$2" cwd="$1" v; shift 2; clean
+  for v in "$@"; do case "$v" in CWD=*) cwd="${v#CWD=}" ;; esac; done
+  sync "$dir" ${1+"$@"} -- detect --cwd "$cwd" --issue "$n" --github-repo acme/tool
+  [ "$RC" = 0 ] || { OUT="exit $RC: $(cat "$W/err")"; SENT=""; ASK=""; SAVED=""; return; }
+  OUT="$(field type)|$(field plugin)|$(field candidates | paste -sd, -)"; ASK="$(field ask)"; SAVED="$(field saved)"
+  if [ "$ASK" = false ]; then record; elif [ -n "${CHOICE:-}" ]; then record --choice "$CHOICE"; fi
+  SENT="$(sent)"
+}
+# same <what> <type|plugin|candidates> <text the comment gets, or "asked"> <directory> <issue> [VAR=value …]
+same() {
+  local what="$1" want="$2" text="$3" old oldsent; shift 3
+  before "$@"; old="$OUT"; oldsent="$SENT"
+  after "$@"
+  assert_eq "$what: the answer" "$want" "$OUT"
+  assert_eq "$what: … is the one of the old bash" "$old" "$OUT"
+  if [ "$text" = asked ]; then
+    assert_eq "$what: … somebody is asked, nothing is written yet" "true||" "$ASK|$SENT|$oldsent"
+  else
+    assert_grep "$what: … the comment says why" "- **Detected**: $text" "$SENT"
+    assert_eq "$what: … the same arguments and the same comment as the old bash sent" "$oldsent" "$SENT"
+  fi
+}
+
+echo "A. the same answer as the bash that stood in the skill"
+# spectra-scenario: distribution-detection / a close in a repository that is not distributed / the script answers as the block did
+NOT='not a distribution repo (skipped)'
+same "no marketplace, no bin/" "n/a||" "$NOT" "$R/plain" 7
+same "an empty bin/" "n/a||" "$NOT" "$R/empty-bin" 7
+same "an MCP wrapper" "mcp||" asked "$R/sh-mcp" 7
+same "a CLI wrapper, from a folder below the root" "cli||" asked "$R/sh-cli/src/deep" 7
+same "a wrapper without an extension" "cli||" asked "$R/bare-cli" 7
+same "an MCP wrapper without an extension" "mcp||" asked "$R/bare-mcp" 7
+same "a file named mcp without a release address" "n/a||" "$NOT" "$R/named-only" 7
+same "a compiled binary with a release address in it" "n/a||" "$NOT" "$R/binary" 7
+same "the address only in a folder of bin/ and in a hidden file" "n/a||" "$NOT" "$R/nested" 7
+same "a folder that is no git repository" "cli||" asked "$W/no-git" 7
+same "a plugin" "plugin|tool|tool" asked "$M/plugin/tool" 7
+same "a plugin with an MCP wrapper" "plugin+mcp|tool|tool" asked "$M/plugin-mcp/tool" 7
+same "a plugin with a CLI wrapper" "plugin+cli|tool|tool" asked "$M/plugin-cli/tool" 7
+same "an entry that is not judged" "n/a||" "not determined: 1 marketplace entry could not be judged (skipped)" "$M/npm/tool" 7
+same "a host, no plugin touched" "n/a||" "no plugin touched (skipped)" "$H" 31
+same "a host, one plugin touched" "plugin|alpha|alpha" asked "$H" 42
+same "a host, two candidates" "plugin|alpha|alpha,beta" asked "$H" 7
+same "a host, CWD in the second plugin" "plugin|beta|beta,alpha" asked "$H" 7 CWD="$H/plugins/beta"
+same "the command runs in one repository, CWD names another: the first is judged" "cli||" asked "$R/sh-cli" 7 CWD="$H/plugins/beta"
+ROOT_NAME=no-change; same "the issue left no change" "n/a||alpha,beta" "no change in the repository (skipped)" "$H" 7
+ROOT_NAME=no-scan; same "the scan did not run" "n/a||" "not determined: the marketplace check gave no answer (skipped)" "$M/plugin/tool" 7
+same "the scan did not run, and there is a wrapper" "mcp||" asked "$M/plugin-mcp/tool" 7
+ROOT_NAME=nameless; same "a candidate without a name" "n/a||,second" "not determined: a marketplace lists this repository but the plugin name could not be read (skipped)" "$R/plain" 7
+assert_grep "… and a warning says so" "WARN: distribution type=plugin but plugin name unresolvable" "$(cat "$W/before.err")"
+ROOT_NAME=root
+mkdir "$W/gone"; GONE=1; same "the folder the command runs in was deleted" "n/a||" "not determined: the marketplace check gave no answer (skipped)" "$W/gone" 7 CWD="$W"; GONE=""
+for d in "$M/plugin/tool" "$M/plugin-mcp/tool" "$R/sh-cli"; do
+  same "${d#"$W"/}, the prompt is switched off" "$(before "$d" 7; printf %s "$OUT")" "$(before "$d" 7; printf %s "${OUT%%|*}")" "$d" 7 IDD_DISTRIBUTION_SYNC_PROMPT=false
+done
+assert_grep "… the comment says who switched it off" "- **Choice**: prompt skipped (IDD_DISTRIBUTION_SYNC_PROMPT=false, per IC_R011-style rollback)" "$SENT"
+same "no distribution: the switch changes nothing" "n/a||" "$NOT" "$R/plain" 7 IDD_DISTRIBUTION_SYNC_PROMPT=false
+
+echo "B. after the question"
+# spectra-scenario: distribution-detection / the person answers the question / the audit of each choice
+CHAINS=(
+  "$M/plugin/tool|/plugin-tools:plugin-update tool"
+  "$R/sh-mcp|/mcp-tools:mcp-deploy"
+  "$R/sh-cli|/cli-tools:cli-deploy"
+  "$M/plugin-mcp/tool|/mcp-tools:mcp-deploy → /plugin-tools:plugin-update tool"
+  "$M/plugin-cli/tool|/cli-tools:cli-deploy → /plugin-tools:plugin-update tool"
+)
+for row in "${CHAINS[@]}"; do
+  d="${row%%|*}"; chain="${row#*|}"; name="${d#"$W"/}"
+  for c in "chain|chain to $chain now" "skip|skip — I'll sync manually later" "not-applicable|not applicable — this issue doesn't ship"; do
+    USER_CHOICE="${c#*|}" before "$d" 7; old="$SENT"
+    CHOICE="${c%%|*}" after "$d" 7
+    assert_grep "$name, ${c%%|*}: the comment holds the label" "- **Choice**: ${c#*|}" "$SENT"
+    assert_eq "$name, ${c%%|*}: the same comment as the old bash sent" "$old" "$SENT"
+  done
+  after "$d" 7
+  assert_eq "$name: the labels to offer, and the skills in their order" \
+    "chain to $chain now|skip — I'll sync manually later|not applicable — this issue doesn't ship|$chain" "$(field options | paste -sd'|' -)|$(field chain | awk 'NR>1{printf " → "}{printf "%s",$0}')"
+done
+after "$M/plugin/tool" 7; record --choice held
+assert_eq "remote CI is not green: held, with the note of the scan" "## Closing Summary
+
+### Problem
+
+It crashed: \`\$(echo x)\` 100% \"q\" — 修好了
+
+### Distribution Sync
+
+- **Detected**: plugin; held, remote CI not green
+- **Marketplace entries not judged**: pkg (source type npm names no repository to compare)
+- **At**: TIME" "$(sent | tail -n +2)"
+after "$H" 7; record --choice skip --candidate 2 --note "**Candidates**: 2, the second was picked"
+assert_grep "another candidate: the command names it" '- **Outcome**: pending — run `/plugin-tools:plugin-update beta` when ready' "$(sent)"
+assert_eq "… and the caller's own line stands before the time" '- **Candidates**: 2, the second was picked|- **At**: TIME|' "$(sent | tail -2 | tr '\n' '|')"
+assert_eq "the answer that was recorded is removed, and so is the text that was sent" "gone " "$([ -e "$SAVED" ] || echo gone) $(ls "$W/scratch" | grep idd-close-patch)"
+
+echo "C. record: what does not go through is said, and the close goes on"
+# spectra-scenario: distribution-detection / the closing comment cannot be changed / a lost audit does not stop the close
+said() { sed "s#$W/scratch/idd-close-patch-[A-Za-z0-9_]*#KEPT#g" "$1"; }   # stderr, the name of the kept file aside
+after "$R/sh-cli" 7; : > "$GH_LOG"
+sync "$W" A=1 -- record --repo acme/tool --detected "$SAVED" --choice skip --scrub-attested warn
+assert_eq "no --comment-id: exit 0, nothing read, nothing sent" "0|0|" "$RC|$(grep -c . "$GH_LOG")|$(sent)"
+assert_grep "… and a warning" "WARN: no closing comment was named" "$(cat "$W/err")"
+export GH_FAILS=1; before "$R/plain" 7; old="$(said "$W/before.err")"; after "$R/plain" 7; unset GH_FAILS
+assert_eq "the comment cannot be read: exit 0, nothing sent" "0|" "$RC|$SENT"
+assert_eq "… with the warning of the old bash" "WARN: gh api fetch failed for comment 77 — audit trail PATCH skipped|$old" "$(said "$W/err")|$(said "$W/err")"
+for code in 1 10 11 16 17; do
+  export EGRESS_RC=$code
+  rm -f "$W/scratch"/idd-close-patch-*; before "$R/plain" 7; old="$(said "$W/before.err")"; oldkept="$(ls "$W/scratch" | grep -c idd-close-patch)"
+  rm -f "$W/scratch"/idd-close-patch-*; after "$R/plain" 7; unset EGRESS_RC
+  assert_eq "the wrapper ends with $code: exit 0, and the words of the old bash" "0|$old" "$RC|$(said "$W/err")"
+  assert_grep "… which name the code" "WARN: the closing comment was not updated (gh-egress exit $code) — audit trail incomplete" "$(cat "$W/err")"
+  assert_eq "… and the text is kept when the old bash kept it" "$oldkept" "$(ls "$W/scratch" | grep -c idd-close-patch)"
+done
+KEPT="$(ls "$W/scratch"/idd-close-patch-* 2>/dev/null)"
+assert_eq "a text that has to be shown first is kept whole" "$(cat "$W/egress/body"; echo .)" "$(cat "$KEPT"; echo .)"
+VARS=(EGRESS_RC=17); after "$R/sh-cli" 7; record --choice skip --mention-attested alice,bob; VARS=(A=1)
+assert_eq "the names that were confirmed in Step 4 go along" "edit-comment 77 --repo acme/tool --body-file FILE --scrub-attested warn --mention-attested alice,bob " "$(sent | head -1)"
+assert_grep "… and into the command for after the person agreed" "--shown THAT_VALUE --scrub-attested warn --mention-attested 'alice,bob'" "$(cat "$W/err")"
+refused() { # what, expected word on stderr, arguments of record
+  local what="$1" word="$2"; shift 2; clean; sync "$W" A=1 -- record --repo acme/tool --comment-id 77 --scrub-attested warn "$@"
+  assert_eq "$what: exit 2, nothing read, nothing sent" "2|0|" "$RC|$(grep -c . "$GH_LOG")|$(sent)"; assert_grep "… and says why" "$word" "$(cat "$W/err")"; }
+after "$R/sh-cli" 7
+refused "a question that was not answered" "--choice" --detected "$SAVED"
+refused "a choice that does not exist" "--choice" --detected "$SAVED" --choice later
+refused "a candidate of a repository that has none" "--candidate" --detected "$SAVED" --choice skip --candidate 1
+after "$H" 7
+refused "a candidate that is not in the list" "--candidate" --detected "$SAVED" --choice skip --candidate 3
+refused "a note of two lines" "--note" --detected "$SAVED" --choice skip --note "a
+b"
+sync "$R/plain" A=1 -- detect --cwd "$R/plain" --issue 7 --github-repo acme/tool; SAVED="$(field saved)"
+refused "a choice where nothing was asked" "--choice" --detected "$SAVED" --choice skip
+echo '{"type": 3}' > "$W/other.json"
+refused "a file that detect did not write" "--detected" --detected "$W/other.json" --choice skip
+
+echo "D. the commands in the skill"
+# spectra-scenario: distribution-detection / a command of the skill is run as it is written / placeholders stop the two commands
+cut_command() { # <subcommand> → the fenced bash block of the skill that runs it
+  python3 -I - "$SKILL" "distribution-sync.py\" $1" <<'PY'
+import re, sys
+hits = [b for b in re.findall(r"^```bash\n(.*?)^```", open(sys.argv[1], encoding="utf-8").read(), re.S | re.M) if sys.argv[2] in b]
+print(hits[0] if len(hits) == 1 else "echo %d blocks\n" % len(hits), end="")
+PY
+}
+for sub in detect record; do
+  cut_command "$sub" > "$W/$sub.sh"
+  assert_eq "$sub: the block is one command, so that a rule can name it (#341)" "1|python3 -I \"\${CLAUDE_PLUGIN_ROOT}/scripts/distribution-sync.py\" $sub" \
+    "$(grep -c . "$W/$sub.sh")|$(sed "s/\(distribution-sync.py\" $sub\).*/\1/" "$W/$sub.sh")"
+done
+run_block() { # <shell> <file> → RC, $W/out.json, $W/err; a new shell in the host, as the Bash tool runs it
+  local f=""; case "$1" in */zsh|zsh) f=-f ;; esac
+  (cd "$H" && env HOME="$W" PATH="$W/bin:$PATH" TMPDIR="$W/scratch" CLAUDE_PLUGIN_ROOT="$W/root" "$1" $f "$2") > "$W/out.json" 2> "$W/err"; RC=$?; }
+for sh in bash zsh; do
+  command -v "$sh" > /dev/null 2>&1 || { echo "SKIP: $sh is not installed" >&2; continue; }
+  for sub in detect record; do
+    clean; run_block "$sh" "$W/$sub.sh"
+    assert_eq "$sh, $sub as it is written: stops, prints nothing, asks nobody" "2||0" "$RC|$(cat "$W/out.json")|$(grep -c . "$GH_LOG")"
+    assert_grep "… and names the placeholder" "was not filled in" "$(cat "$W/err")"
+  done
+  sed "s|'<CWD>'|'$H'|; s|'<N>'|'31'|; s|'<OWNER/REPO>'|'acme/tool'|" "$W/detect.sh" > "$W/filled.sh"; run_block "$sh" "$W/filled.sh"
+  assert_eq "$sh, detect filled in: the answer" "0|n/a|no plugin touched (skipped)" "$RC|$(field type)|$(field detected)"
+  sed "s|'<OWNER/REPO>'|'acme/tool'|; s|'<COMMENT_ID>'|'77'|; s|'<FILE>'|'$(field saved)'|; s|'<SCRUB>'|'light'|" "$W/record.sh" > "$W/filled.sh"; run_block "$sh" "$W/filled.sh"
+  assert_eq "$sh, record filled in: the comment is sent" "0|edit-comment 77 --repo acme/tool --body-file FILE --scrub-attested light " "$RC|$(sent | head -1)"
+done
+for bad in "--issue|12 x" "--issue|#7" "--cwd|relative" "--github-repo|acme"; do
+  flag="${bad%%|*}"; value="${bad#*|}"
+  args=(--cwd "$H" --issue 7 --github-repo acme/tool); for i in 0 2 4; do [ "${args[$i]}" != "$flag" ] || args[$((i+1))]="$value"; done
+  sync "$H" A=1 -- detect "${args[@]}"
+  assert_eq "detect $flag '$value': exit 2, nothing on stdout" "2|" "$RC|$(cat "$W/out.json")"
+done
+for f in "$SKILL" "$REF"; do
+  for gone in 'patch_closing_comment_append' 'has_binary_wrapper() {' 'infer_distribution_type() {' 'MARKET_SCAN' 'CHAIN_DESC'; do
+    refute_output_grep "${f##*/}: no copy of the script is left: $gone" "$gone" "$f"
+  done
+  assert_output_grep "${f##*/}: names the script" 'scripts/distribution-sync.py' "$f"
+done
+
+print_summary "distribution-sync (#781)"

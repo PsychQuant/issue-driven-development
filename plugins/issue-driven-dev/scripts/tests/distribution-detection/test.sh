@@ -1,17 +1,13 @@
 #!/usr/bin/env bash
-# Test: has_binary_wrapper and the MCP/CLI name heuristic of idd-close Step 6.5 (#344).
+# Test: the wrapper half of scripts/distribution-sync.py — which file in bin/ is a release wrapper, and whether it is an
+# MCP server or a CLI (#344).
 #
 # WHY THIS EXISTS
 #
-# `has_binary_wrapper` looked only at `bin/*.sh`. A wrapper that is run as a
-# bare command has no extension — `bin/che-keychain` — so the glob never saw
-# it, the function said `false`, and the distribution-sync offer never appeared
-# for that plugin. The function is written out twice, in
-# references/distribution-detection.md (the contract) and inlined in
-# skills/idd-close/SKILL.md Step 6.5, and nothing ran either copy.
-#
-# Both copies are cut out of their files as written and run on the same
-# fixtures; they must give the same answers.
+# The check looked only at `bin/*.sh`. A wrapper that is run as a bare command has no extension — `bin/che-keychain` —
+# so the glob never saw it, the answer was `false`, and the distribution-sync offer never appeared for that plugin. The
+# check was written out twice, in the reference and in idd-close Step 6.5, and nothing ran either copy. Since #781 there
+# is one, in the script. The two functions are run on the fixtures below; the whole command is run by distribution-sync.
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLUGIN="$(cd "$HERE/../../.." && pwd)"
@@ -20,36 +16,20 @@ PLUGIN="$(cd "$HERE/../../.." && pwd)"
 TMP=$(mktemp -d) || { echo "FATAL: mktemp -d failed" >&2; exit 1; }
 trap 'rm -rf "$TMP"' EXIT
 
-fn() { # file function-name → the function, from its opening line to the first line that is just `}`
-  awk -v name="$2" '
-    !on && $0 == name "() {" { on = 1 }
-    on { print }
-    on && $0 == "}" { exit }
-  ' "$1"
-}
-
-SOURCES=(
-  "contract:$PLUGIN/references/distribution-detection.md"
-  "idd-close:$PLUGIN/skills/idd-close/SKILL.md"
-)
-for entry in "${SOURCES[@]}"; do
-  name="${entry%%:*}"; file="${entry#*:}"
-  {
-    # the marketplace half is not under test here: it is answered by $IS_PLUGIN
-    printf 'is_plugin_marketplace_member() { echo "${IS_PLUGIN:-false}"; }\n'
-    fn "$file" has_binary_wrapper
-    fn "$file" infer_distribution_type
-    printf '"$@"\n'
-  } > "$TMP/$name.sh"
-  require "$name: has_binary_wrapper was found" grep -q '^has_binary_wrapper() {' "$TMP/$name.sh"
-  require "$name: infer_distribution_type was found" grep -q '^infer_distribution_type() {' "$TMP/$name.sh"
-  require "$name: the two functions parse" bash -n "$TMP/$name.sh"
-  refute_output_grep "$name: the scan is not limited to *.sh" '/*.sh' "$TMP/$name.sh"
-  # The marketplace half has one implementation, scripts/marketplace-members.py (#549): neither file
-  # carries a copy of it. Its behaviour is run by scripts/tests/marketplace-members.
-  require "$name: names scripts/marketplace-members.py" grep -qF 'scripts/marketplace-members.py' "$file"
-  refute_output_grep "$name: marketplace.json is not read with jq here" "jq -r '.plugins[]" "$file"
+SCRIPT="$PLUGIN/scripts/distribution-sync.py"
+refute_output_grep "the scan is not limited to *.sh" '*.sh' "$SCRIPT"
+for f in references/distribution-detection.md skills/idd-close/SKILL.md; do
+  # The marketplace half has one implementation, scripts/marketplace-members.py (#549), run by scripts/tests/marketplace-members
+  refute_output_grep "$f: marketplace.json is not read with jq here" "jq -r '.plugins[]" "$PLUGIN/$f"
 done
+ask() { # has_binary_wrapper <repository> | infer_distribution_type <repository> <marketplace member: true|false>
+  python3 -I - "$SCRIPT" "$@" <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("dsync", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+if sys.argv[2] == "has_binary_wrapper": print(str(m.has_binary_wrapper(sys.argv[3])).lower())
+else: print(m.infer_distribution_type(sys.argv[4] == "true", sys.argv[3]))
+PY
+}
 
 URL_API='API_URL="https://api.github.com/repos/acme/tool/releases/tags/v1"'
 URL_DL='asset_url="https://github.com/${GITHUB_REPO}/releases/download/v1/tool"'
@@ -106,7 +86,7 @@ R=$(mk mixed-names); mkdir -p "$R/bin"
 printf '#!/bin/sh\n%s\n' "$GH_DL" > "$R/bin/fetch"
 printf '#!/bin/sh\necho serve\n' > "$R/bin/serve-mcp"
 
-# repo-name  has_binary_wrapper  infer(IS_PLUGIN=false)  infer(IS_PLUGIN=true)
+# repo-name  has_binary_wrapper  the type, no marketplace lists it  the type, a marketplace lists it
 CASES="
 no-bin        false n/a  plugin
 empty-bin     false n/a  plugin
@@ -122,33 +102,15 @@ spaced        true  cli  plugin+cli
 mixed-names   true  mcp  plugin+mcp
 "
 
-for entry in "${SOURCES[@]}"; do
-  name="${entry%%:*}"
-  while read -r repo want_wrapper want_kind want_plugin_kind; do
-    [ -n "$repo" ] || continue
-    d="$TMP/repos/$repo"
-    assert_eq "$name: has_binary_wrapper($repo)" "$want_wrapper" \
-      "$(bash "$TMP/$name.sh" has_binary_wrapper "$d" 2>&1)"
-    assert_eq "$name: infer_distribution_type($repo)" "$want_kind" \
-      "$(IS_PLUGIN=false bash "$TMP/$name.sh" infer_distribution_type "$d" acme/tool 2>&1)"
-    assert_eq "$name: infer_distribution_type($repo), marketplace member" "$want_plugin_kind" \
-      "$(IS_PLUGIN=true bash "$TMP/$name.sh" infer_distribution_type "$d" acme/tool 2>&1)"
-  done <<EOF
+while read -r repo want_wrapper want_kind want_plugin_kind; do
+  [ -n "$repo" ] || continue
+  d="$TMP/repos/$repo"
+  assert_eq "has_binary_wrapper($repo)" "$want_wrapper" "$(ask has_binary_wrapper "$d" 2>&1)"
+  assert_eq "infer_distribution_type($repo)" "$want_kind" "$(ask infer_distribution_type "$d" false 2>&1)"
+  assert_eq "infer_distribution_type($repo), marketplace member" "$want_plugin_kind" "$(ask infer_distribution_type "$d" true 2>&1)"
+done <<EOF
 $CASES
 EOF
-done
-
-# The scan leaves the caller's glob setting as it found it (the function turns
-# nullglob on and off again): a no-match glob afterwards is still a literal.
-for entry in "${SOURCES[@]}"; do
-  name="${entry%%:*}"
-  {
-    fn "${entry#*:}" has_binary_wrapper
-    printf 'has_binary_wrapper "$1" >/dev/null\nset -- "$1"/no-such-*\nprintf "%%s" "$#:${1##*/}"\n'
-  } > "$TMP/$name-glob.sh"
-  assert_eq "$name: nullglob is off again after the scan" "1:no-such-*" \
-    "$(bash "$TMP/$name-glob.sh" "$TMP/repos/bare-cli" 2>&1)"
-done
 
 print_summary "distribution-detection"
 exit $?
