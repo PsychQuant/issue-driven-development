@@ -99,19 +99,34 @@ assert_true "the names idd-verify takes can be read" "[ -n \"\$FAMILIES\" ]"
 for m in $FAMILIES; do assert_grep "… $m is a family it can name" "\`$m\`" "$WORKS"; done
 assert_grep "… without IDD_AGENT_MODEL" '`IDD_AGENT_MODEL` is not read' "$WORKS"
 assert_grep "… and without an effort, so that of the session counts" "No \`effort\` is passed: on the session's own model the agent works at the effort picked in the session" "$WORKS"
-for c in 'none of these four' 'The user named a model'; do assert_grep "exception: $c" "$c" "$WORKS"; done
+assert_grep "exception: no name to pass" '- The family of the session is none of these four: leave `model` out and say so.' "$WORKS"
+assert_grep "exception: a model of the user" '- The user named a model for such an agent in the conversation: use that one.' "$WORKS"
 FORCE="$(grep -F 'CLAUDE_CODE_SUBAGENT_MODEL_FORCE' <<<"$MODELS")"
-assert_grep "a forced model counts for both lists" 'no `model` can be passed to an agent of either list' "$FORCE"
-assert_grep "an agent of the second list that dispatches one goes by its own model" 'takes its own model for that of the session' "$WORKS"
-assert_grep "an agent that a skill starts by its frontmatter is on neither list" '`context: fork`' "$MODELS"
+assert_grep "a forced model counts for both lists" 'no `model` can be passed to an agent of either list. Say which model the agents run on.' "$FORCE"
+assert_grep "an agent of the second list that dispatches one goes by its own model" 'An agent that dispatches one of these itself takes its own model for that of the session.' "$WORKS"
+assert_grep "an agent that a skill starts by its frontmatter is on neither list" 'because a skill has `context: fork`, such as `spectra-verify`, is not dispatched this way and is on neither.' "$MODELS"
+assert_grep "a [P] task belongs to the implementation" 'an agent for one `[P]` task of `spectra-apply` included' "$(grep -F '**implementation**' <<<"$WORKS")"
+refute_grep "… and not to the agents that read and report" '[P]' "$READS"
+assert_grep "a part of a diagnosis belongs to the diagnosis" 'or a part of one: reading the code for it, or writing its draft; that is no fan-out' "$(grep -F '**diagnosis**' <<<"$WORKS")"
 
 # spectra-scenario: parallel-orchestration / An agent cannot ask the user / who runs a skill that asks questions
 ASKS="$(grep -F 'An agent cannot ask the user anything.' <<<"$WORKS")"
-assert_grep "attended: the main agent runs a skill that asks" 'In an attended run the main agent therefore runs the skills that ask questions itself' "$ASKS"
-assert_grep "… and an agent that meets a question hands it back" 'stops and hands it back' "$ASKS"
+MARKS="$(grep -F 'read the marker of a folder' <<<"$WORKS")"
+assert_grep "attended: the main agent runs a skill that asks" 'In an attended run the main agent therefore runs the skills that ask questions itself, those of a whole issue included, hands over only work without a question in it, and gives no agent an unattended signal.' "$ASKS"
+assert_grep "… and of a diagnosis only a part can be handed over" 'Of a diagnosis, such work is reading the code or writing the draft.' "$ASKS"
+assert_grep "… and an agent that meets a question hands it back" 'An agent that meets a question all the same stops and hands it back.' "$ASKS"
 assert_grep "unattended: an agent may run it, and its prompt has the directive" 'Only when the run itself is unattended may an agent run such a skill, with the `UNATTENDED MODE` directive in its prompt' "$ASKS"
-assert_grep "… not the marker, which belongs to the folder" 'never with `mark_unattended`' "$ASKS"
-assert_eq "no other line of the section gives an agent the signal" "$ASKS" "$(grep -iE 'unattended (signal|mode)|mark_unattended' <<<"$MODELS")"
+assert_grep "… a folder shared with the run is marked by the run only" 'In a folder that the agent shares with the run, only the run sets it' "$MARKS"
+assert_grep "… an agent in its own folder marks that one" 'In a folder of its own, such as a clone, the agent of an unattended run calls `mark_unattended` there before it starts.' "$MARKS"
+assert_grep "… and clears it when its Not sent: lines are handed over" 'At its end it hands over the `Not sent:` lines of that folder, for the report of the run, and then calls `clear_unattended` there.' "$MARKS"
+assert_eq "no other line of the section gives an agent the signal" "$ASKS
+$MARKS" "$(grep -iE 'unattended (signal|mode)|mark_unattended' <<<"$MODELS")"
+SIGNAL="$(part "$PLUGIN/references/unattended-contract.md" '## 判成有人在場，但沒有人能回答（#422）')"
+assert_grep "the contract: no signal in an attended run" '- 有人在場的 run 不給 agent 任何訊號：會發問的 skill 由主 agent 自己跑（[`parallel-orchestration.md`](parallel-orchestration.md#dispatch-model)，#515）。' "$SIGNAL"
+assert_grep "… the directive in an unattended one" '- run 本身無人值守時，代跑的一方負責設訊號：prompt 或 args 帶 `UNATTENDED MODE` directive' "$SIGNAL"
+assert_grep "… the marker in the agent's own folder" '在自己的資料夾（例如另一個 clone）工作的 agent 先在那裡 `mark_unattended`，做完先交回那裡的 `Not sent:` 各行，再 `clear_unattended`。' "$SIGNAL"
+assert_grep "… and not in a shared one" '與 run 共用的資料夾只由 run 設標記' "$SIGNAL"
+assert_eq "… and no other line of it sets one" 1 "$(grep -cE 'mark_unattended|IDD_ALL_UNATTENDED' <<<"$SIGNAL")"
 assert_grep "/idd-plan is not handed over in any run" '`/idd-plan` itself is not handed over' "$(grep -F '**draft of a plan**' <<<"$WORKS")"
 
 # Each place that dispatches such an agent: one line has the link, #515 and the rule in these words, so that a line that
@@ -128,10 +143,14 @@ says "/idd-implement Step 3: the same, also for an agent that implements" "$(par
 says "/idd-all Step 3b.4: the same" "$(part "$ALL" '#### Step 3b.4: Apply')" \
   "dispatches an agent for a \`[P]\` task, name its \`model\`: the family of the session's model, not \`IDD_AGENT_MODEL\`"
 says "/idd-all: the work of a phase" "$(cat "$ALL")" '派的時候寫明 `model`，用主 session 當下的 model 家族，並說一句派了什麼、用哪個 model'
+says "… and not a reviewer" "$(cat "$ALL")" '第二份清單（#515）。reviewer 不在內。'
+says "… and in an attended run only what has no question in it" "$(cat "$ALL")" '有人在場時只交出沒有問題要問的部分，`/idd-diagnose` 這類會發問的 skill 由你自己跑。'
 says "/idd-all-chain: a part of the chain" "$(cat "$CHAIN_SKILL")" "is dispatched with an explicit \`model\`, the family of the session's model"
 says "/idd-diagnose: a diagnosis that is no fan-out" "$(cat "$DIAG")" '它用主 session 當下的 model 家族，不用 `IDD_AGENT_MODEL`'
+says "… which is handed over whole only in an unattended run" "$(cat "$DIAG")" '只有無人值守的 run 才把整個診斷交給一支 agent；有人在場時只交出讀程式或寫草稿。'
 says "/idd-verify: the fix of a finding" "$(cat "$VERIFY")" '不用 `$AGENT_MODEL`，用主 session 當下的 model 家族'
 says "/idd-plan: the draft of a plan" "$(cat "$PLAN_SKILL")" '計畫的草稿交給另一支 agent 寫時，派的時候寫明 `model`，用主 session 當下的 model 家族'
+says "… and the Explore agent before it" "$(cat "$PLAN_SKILL")" '先讀程式碼的 Explore agent 照 `IDD_AGENT_MODEL`：'
 P_LINE="$(grep -F 'dispatch consecutive `[P]` tasks' "$COPIES/spectra-apply/SKILL.md")"
 assert_grep "the reference copy of spectra-apply says the same" "each carrying an explicit \`model\`: the family of the session's model" "$P_LINE"
 refute_grep "… and no longer sends a [P] task to IDD_AGENT_MODEL" 'IDD_AGENT_MODEL' "$P_LINE"
@@ -147,6 +166,13 @@ assert_grep "… and a later message with more work does not change it" 'also wh
 assert_grep "… and it is left running" 'It is not stopped and not started again' "$TOLD"
 assert_grep "… and the next one is on the new family" 'Agents dispatched from then on carry the new family' "$TOLD"
 
+# spectra-scenario: parallel-orchestration / The report names the agents and their model / what the line says
+REPORTED="$(grep -F '**In the report**' <<<"$TOLD")"
+assert_grep "one entry for each model, with the reason for another one" 'one entry for each model. An entry on another model than the session has when the report is printed says why: `Agents: 2 on fable (diagnosis, implementation); 1 on sonnet (tests; named by the user)`' "$REPORTED"
+assert_grep "… also when the session changed after the dispatch" '`Agents: 1 on opus (implementation; dispatched before the session changed to fable); 1 on fable (fix)`' "$REPORTED"
+assert_grep "a family without a name is default, with that reason" '`Agents: 1 on default (fix; the family of the session has no name to pass)`' "$REPORTED"
+assert_grep "numbers that nobody can tell are not taken for none" 'the line is `Agents: not known`. No line when there was none.' "$REPORTED"
+
 # spectra-scenario: parallel-orchestration / The report names the agents and their model / the reports with an Agents line
 PHASE6="$(part "$ALL" '### Phase 6: Report and Stop (mode-aware)')"
 template() { # first line → the report template that begins with it
@@ -159,9 +185,6 @@ assert_eq "--review on the PR path, also in a cloud session" 'Verify:Agents:Next
 assert_eq "--review on direct-commit" 'Verify:Agents:Next:' "$(keys '✓ idd-all complete (direct-commit mode — HITL, --review)')"
 assert_eq "a meeting issue: no such line" 'Next:' "$(keys '✓ idd-all stopped (type=meeting)')"
 assert_eq "the four are left out when there was none" 4 "$(grep -cE "^ *Agents: +\\$\\{AGENTS\\} +\\(left out when there was none\\)$" <<<"$PHASE6")"
-REPORTED="$(grep -F '**In the report**' <<<"$TOLD")"
-assert_grep "one entry for each model, with the reason for another one" '`Agents: 2 on fable (diagnosis, implementation); 1 on sonnet (tests; named by the user)`' "$REPORTED"
-assert_grep "numbers that nobody can tell are not taken for none" '`Agents: not known`' "$REPORTED"
 assert_grep "a meeting issue has no such line" 'a meeting issue has none' "$REPORTED"
 assert_eq "/idd-all says so where the templates are" 1 "$(grep -F "$LINK" <<<"$PHASE6" | grep -F '`Agents: not known`' | grep -cF '沒有派過就不印')"
 assert_grep "the report of /idd-all-chain has the line too" '派過代替主 agent 做事的 agent 時，加一行 `Agents:`，寫法與 `/idd-all` 的報告相同，數字是整條 chain 的合計；沒有派過就不印（#515）' "$(part "$CHAIN_SKILL" '### Phase 4: Final report and stop')"
