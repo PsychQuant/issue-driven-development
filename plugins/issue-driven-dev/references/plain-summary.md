@@ -57,7 +57,7 @@ issue 正文、Diagnosis 與 verify 報告越寫越長，人讀不到重點。�
 | Diagnosis 的 `#### Layer V Deferred Record` | `scripts/lib/summary_fold.py put` |
 | 無人值守時 Diagnosis 的 `### Proposed Corrections` | `scripts/lib/summary_fold.py todo` |
 
-沒有摘要的舊文字不會多出摘要。有收合而找不到那一行時（例如冒號寫在粗體裡），摘要不動，程式在 stderr 說一行，要加的內容照樣加上。
+沒有摘要的舊文字不會多出摘要。有收合而找不到那一行時（例如冒號寫在粗體裡），摘要不動，程式在 stderr 說一行，要加的內容照樣加上；答完之後拿不掉那一句時也說一行。
 
 不涵蓋：無人值守的 `idd-diagnose` Step 4 取了預設決策、而 Diagnosis 已經貼出時，`#### Choice Default Record` 是另一則 comment，摘要不提；`/idd-all` 最後的報告會列出來。
 

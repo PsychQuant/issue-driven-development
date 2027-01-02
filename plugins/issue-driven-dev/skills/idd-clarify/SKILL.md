@@ -58,7 +58,7 @@ idd-diagnose (Step 0.5 PR Gate)    ← 有人在場先問；還有 unresolved ro
 /idd-clarify #42 --cwd /path/to/clone     → cross-repo invocation(per references/cross-repo-cwd.md)
 ```
 
-`--status` update mode `(category: state-field-update, scope: "### Clarity Surface" row status field)` — 修改 named row 的 status enum field(resolved / dismissed),row 內 prose 不動。 依 [`rules/append-vs-modify.md`](../../rules/append-vs-modify.md)。
+`--status` update mode `(category: state-field-update, scope: "### Clarity Surface" row status field)` — 修改 named row 的 status enum field(resolved / dismissed),row 內 prose 不動；正文開頭有摘要時，它的「要你做的事」那一項也跟著改（#352）。 依 [`rules/append-vs-modify.md`](../../rules/append-vs-modify.md)。
 
 `--status` 是給腳本與非互動用的介面，不問問題。可以帶多個，一次寫回；其中一個不對就全部不寫（#422）。列號從 1 起算，正文裡有第二個 `### Clarity Surface` 區塊（掃描過兩次）時接著往下數。
 
@@ -214,6 +214,7 @@ LIBRARY_CONTENT=$(cat "$LIBRARY_FILE")
 
 - **不** 修改 source blockquote(以 `>` 開頭的 line)— 只 annotate 在 body 末段加新 section
 - **不** 修改任何既存 `### ` heading 內容
+- 唯一的例外：body 有摘要時，Step 6 寫答案的那次寫入也改摘要的「要你做的事」(#352)
 
 **Three-class scan**:
 
@@ -305,9 +306,10 @@ printf '%s\n' "$CLARITY_BLOCK" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/clari
 ```bash
 # #656, #437: the block stops by itself; it does not rely on an abort defined somewhere else
 abort() { printf 'ABORT: %s\n' "$*" >&2; exit 1; }
-# 讀 --status、找列、換 Status 那一格、組出整份新正文都在 helper（#422、#343、#322、#802）：其他位元組不動，不經過 echo。
-# stderr 一列印一行 `row N status: <新的值>`（Step 7 用）；action 不是 resolved／dismissed 或列號不是數字結束碼 2，
-# 找不到區塊 3，列號不存在 4 並列出合法的列號。任何一個不對，全部不寫。
+# 讀 --status、找列、換 Status 那一格、組出整份新正文都在 helper（#422、#343、#322、#802）：除了那一格與摘要的「要你做的事」
+# 那一項（#352），其他位元組不動，不經過 echo。stderr 一列印一行 `row N status: <新的值>`（Step 7 用）；action 不是
+# resolved／dismissed 或列號不是數字結束碼 2，找不到區塊 3，列號不存在 4 並列出合法的列號，正文有摘要而 PATH 上沒有
+# python3 有釘版的 Markdown parser 6。任何一個不對，全部不寫。
 NEW_BODY=$(printf '%s' "$BODY" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/clarity-rows.py" apply "${STATUS_ARGS[@]}") \
   || abort "the Clarity Surface of #$NUMBER was not updated (the reason is above); the body is unchanged"
 ```
@@ -414,6 +416,7 @@ Next:
 | 帶多個 `--status`，其中一個不對 | abort，全部不寫 |
 | Step 6.5 的答案對不上列（`clarity-rows.py apply` 結束碼 5：列出之後正文被改過） | 什麼都沒有寫，答案檔還在；重跑 `list` 再對一次（`references/clarity-questions.md`） |
 | Step 6.5 寫回答案時 `gh-egress.sh edit` 以 11 結束 | 什麼都沒有寫，答案檔還在。擋下的是答案裡的 `@login`，正文原本就有的已經帶在 `--mention-attested`；把答案檔裡那個 `@` 拿掉再重跑（`references/clarity-questions.md`） |
+| `clarity-rows.py` 結束碼 6（正文有摘要，而 PATH 上沒有一個 `python3` 有釘版的 Markdown parser） | 什麼都沒有寫；照 stderr 說的裝好 `scripts/requirements-egress.txt`，再重跑同一步 |
 | `gh-egress.sh edit` 結束碼不是 0 | abort，正文未變更。10：整份正文（含別人寫的部分）有家目錄的絕對路徑；11：有未確認的 `@login`；13：`$SCRUB_LEVEL` 沒有解析；15：`$NEW_BODY` 是空的（跨工具呼叫遺失）；低於 10：gh 自己失敗。修掉原因後重跑 |
 | Already-resolved row + same action | idempotent — overwrite reason / no-op,exit 0 |
 | Race condition(body 改變)| acceptable — last-write-wins（edit 是整份覆寫）|

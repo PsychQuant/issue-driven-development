@@ -284,8 +284,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   summary; once every question has its answer, the sentence is gone. A discussion post is copied word for word below the
   fold, so that nothing in it can end the fold. Text that was already posted is not changed. An older version
   of the plugin refuses to write the Current Status block into a body of the new form; nothing is lost then, and updating
-  the plugin lets it write. The rules for the summary are in `references/plain-summary.md`.
-  Changes `idd-352-plain-summary`, `idd-352-fix1` and `idd-352-fix2`.
+  the plugin lets it write. The rules for the summary are in `references/plain-summary.md`. When the first `python3` on
+  `PATH` has no Markdown parser, one from a project's `.venv` for example, `idd-diagnose` and `idd-clarify` now ask a later
+  one that has it. Until now they left out the Vagueness Pre-check and the mark of a finished Diagnosis then, and your
+  answers to the Clarity questions when the issue body mentions somebody.
+  Changes `idd-352-plain-summary`, `idd-352-fix1`, `idd-352-fix2` and `idd-352-fix3`.
 
 ### Fixed
 

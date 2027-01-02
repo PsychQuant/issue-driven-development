@@ -75,6 +75,8 @@ The `scope` qualifier names the targeted section / field / artifact when relevan
 - `/idd-diagnose` Step 3.4 Layer V Vagueness Pre-check PATCHes `### Vagueness Pre-check` block
 - `/idd-issue` Step 4.6 emits `### Clarity Surface` block into a new issue body
 
+When the text has a summary, the same write can also set its item 要你做的事 (category 1, #352).
+
 ### 4. `inline-replace-before-publish`
 
 **Definition**: Modify occurs in the *draft phase before publish*. Once published (committed to GitHub or written to disk as final artifact), the content falls under `append-only` discipline.
