@@ -51,7 +51,7 @@ this:
   and the archive of a correction is gone with the container: the text from before is then in GitHub's edit history.
 - **The spec stage needs the `spectra` or `spxa` command**, which a Linux container does not have by itself: in a
   repository you can write to, an attended run offers to install `spxa` when npm can, and an unattended run stops
-  there after the diagnosis. See the reference.
+  at the start, before the diagnosis. See the reference.
 
 This is experimental: `/idd-all` from start to end in a cloud session has not been tried yet. The setup script, the
 mapping and what was checked are in the [reference](references/claude-code-remote-tools.md).
@@ -113,7 +113,7 @@ instead ("please run /idd-verify #42"), with its flags if you need them.
 |-------|---------|
 | `idd-issue` | Create well-documented GitHub Issue with original quotes and images. `/idd-issue last` (or `last #N #M …`) gathers the topic just discussed into one `meeting` issue |
 | `idd-diagnose` | Find root cause (bug) or analyze requirements (feature/refactor) |
-| `idd-plan` | Approval gate before TDD — presents the Implementation Plan via `EnterPlanMode` and waits for your OK; for a code issue that changes behaviour, `idd-implement` then proposes the light spec change (#480; approving the proposal itself in plan mode is #497). **Runs after `idd-diagnose`, never instead of it**: you reach it when the diagnosis routes the issue to Plan tier (the middle ground between `Simple` direct-implement and the full `Spectra` spec path). Invoking it on an undiagnosed issue aborts — run `/idd-diagnose #N` first (v2.36.0+) |
+| `idd-plan` | Approval gate before TDD — presents the Implementation Plan via `EnterPlanMode` and waits for your OK; for a code issue that changes behaviour, `idd-implement` then proposes the light spec change (#480); a change that an interrupted run left open is first shown on the issue or discarded, as you choose (#497). **Runs after `idd-diagnose`, never instead of it**: you reach it when the diagnosis routes the issue to Plan tier (the middle ground between `Simple` direct-implement and the full `Spectra` spec path). Invoking it on an undiagnosed issue aborts — run `/idd-diagnose #N` first (v2.36.0+) |
 | `idd-implement` | Scope-disciplined implementation with TDD; leaves a spec change for every issue that changes behaviour (light Spectra propose → apply → archive on the branch), or declares `no behaviour change` (#480). It cannot write a spec change from a git linked worktree, where Spectra writes into the main tree: it stops there; use the main tree or a standalone clone |
 | `idd-verify` | Independent verification — 5 Claude reviewer agents + cross-model Codex leg (gpt-5.x; executable from pai, governance from codex-pro per #264). `--profile code/prose/academic` + `--file`/`--dir` for non-code deliverables (#258, v2.97+) |
 | `idd-close` | Closing comment documenting problem, root cause, solution, verification; refuses while the declared spec change is not archived on the default branch (#480) |
@@ -213,6 +213,7 @@ See `references/config-protocol.md` (in-plugin) for the full algorithm.
 
 | Version | Date | Changes |
 |---------|------|---------|
+| v7.2.0 | 2027-01-02 | **`/idd-close` 在雲端 session 直接打就能用**（[#779](https://github.com/PsychQuant/issue-driven-development/issues/779)）— 不用先準備；沒有人在場時，在貼出任何東西之前停下。另含：只改文字的 issue 不再因為「現有測試不用改」結不了案（#874）、宣告不改行為的 issue 照定義審（#876）、在 submodule 的 linked worktree 裡更正留言時保留原文（#875）、跨模型席次的探測逾時不再中斷整個 run（#877）、照著安裝說明做就裝得起來（#951、#967）、marketplace 只裝發布過的版本（#998） |
 | v7.1.0 | 2026-12-23 | **有本機 CI 設定的 repo，`/idd-all` 不帶 issue 又能一路跑到開 PR**（[#856](https://github.com/PsychQuant/issue-driven-development/issues/856)）— 每張 issue 的副本拿得到你的設定，而且確認 git 會忽略它才留下。另含：不帶 issue 時可以選擇直接推到預設分支（#583）、開工前也查另一個程式 repo 的 PR（#861）、沒有改檔案就完成的 issue 不記成放棄（#866）、更多步驟不在沒有寫入權的 repo 留下痕跡（#859）、整則改寫留言時不丟標題（#858）、結案檢查不漏看只差在中文字的檔名（#532） |
 | v7.0.0 | 2026-12-22 | **BREAKING：IDD 設定只套用在自己的 repo**（[#830](https://github.com/PsychQuant/issue-driven-development/issues/830)）— 放在一般上層資料夾、底下有好幾個 repo 的 `.claude/.idd/local.json` 不再套用到那些 repo；沒有自己設定的 repo 用它的 `origin`。另含：無人值守的 `/idd-all` 用 `auto` 權限模式並一路跑到開 PR（#341、#629、#782）、`/idd-issue last`（#775）、close stage 撐得過很長或被中斷的 run（#576、#517）、改寫 issue 正文時不丟標題（#345）、對沒有寫入權的 repo 不留 IDD 痕跡（#363、#364、#429）、skill 區塊在 zsh 與 bash 3.2 都能跑、位置參數不再被 skill 引數改寫（#362） |
 | v6.0.0 | 2026-12-07 | **BREAKING：`/idd-all` 不帶 issue（或單字 `rest`）會跑完可以跑的 open issue**（[#478](https://github.com/PsychQuant/issue-driven-development/issues/478)）— 不再問問題，直接一張一張走單張流程（PR path），每張在 `.claude/worktrees/` 底下自己的 clone 裡跑，啟動的工作樹不動；要人的、parked、blocked、已經有 PR 或 branch 的不跑，列進最後的總報告。規格 capability `idd-all-rest` |
@@ -335,7 +336,7 @@ IDD 遵循「**深度整合 >> hard-coded**」原則（#209/#214）：生態系�
 | `codex-pro`（codex-pro marketplace） | **Hard dependency**（#264）— codex 治理 single source（`defaults.json` + profile.yaml 契約，MIN 0.7.0） | Verify 跨模型盲驗 lens 的 model/effort/max-time 治理（gpt-5.x，世代 pin 只在 codex-pro 一處） | 缺席 **fail-fast abort** + 一步安裝指令；絕不靜默 fallback 舊 model |
 | `che-word-mcp` / `che-telegram-mcp` / `che-apple-mail-mcp` / `che-apple-notes-mcp` | Optional per source type（#27） | `idd-issue` 來源 adapter（docx / Telegram / Mail / Notes） | 該 source type **fail-fast** + 結構化安裝指引（見下方 Optional 表） |
 
-三個 hard dependency 缺任何一個，Claude Code 就不載入本 plugin。表中的缺席行為是執行時的第二層檢查，例如 plugin 以 `--plugin-dir` 載入，或版本過舊。
+三個 hard dependency 缺任何一個，Claude Code 就不載入本 plugin。表中的缺席行為是執行時的第二層檢查，例如依賴的 plugin 以 `--plugin-dir` 載入而沒有設 `IDD_PLUGIN_DIRS`，或版本過舊。
 
 ## Requirements
 
@@ -346,7 +347,7 @@ IDD 遵循「**深度整合 >> hard-coded**」原則（#209/#214）：生態系�
 - [OpenAI Codex CLI](https://github.com/openai/codex) installed (for `idd-verify`)
 - ChatGPT Pro account (for the Codex cross-model lens, gpt-5.x — model governed by codex-pro's defaults.json), signed in with `codex login`, and Swift at `/usr/bin/swift` (on macOS: the Xcode Command Line Tools), which runs the `codex-call` of `parallel-ai-agents`. Without them the report says that the cross-model seat did not complete. A cloud session does not run this seat
 - `git`, `jq` and `python3` 3.10 or later: the pinned parser below needs it, and the `/usr/bin/python3` of macOS is 3.9
-- **The Markdown parser of `gh-egress.sh`** (#332), in the versions that [`scripts/requirements-egress.txt`](scripts/requirements-egress.txt) pins: the text of every issue, comment and pull request goes through that gate. Without the parser, or with another version, it refuses to send (exit 12) and lists each `python3` on `PATH` that it tried; it uses the first one that loads the parser. The command is in [Quick Start](#quick-start). When pip answers `externally-managed-environment` (the Python of Homebrew, Debian or Ubuntu), add `--user --break-system-packages` to it: the four packages are then installed for your user only. In a checkout of this repository the file is `plugins/issue-driven-dev/scripts/requirements-egress.txt`. In a cloud session `/idd-close` installs it by itself
+- **The Markdown parser of `gh-egress.sh`** (#332), in the versions that [`scripts/requirements-egress.txt`](scripts/requirements-egress.txt) pins: the text of every issue, comment and pull request goes through that gate. Without the parser, or with another version, it refuses to send (exit 12) and lists each `python3` on `PATH` that it tried; it uses the first one that loads the parser. `/idd-update` and `/idd-edit` read issue text with the first `python3` on `PATH` only, so install the parser into that one. The command is in [Quick Start](#quick-start); with `CLAUDE_CONFIG_DIR` set, write that directory in place of `~/.claude`. That copy of the file follows `main`: when the installed version pins other versions, the refusal prints the pip command for the installed one. When pip answers `externally-managed-environment` (the Python of Homebrew, Debian or Ubuntu), add `--user --break-system-packages` to it: the four packages are then installed for your user only. In a checkout of this repository the file is `plugins/issue-driven-dev/scripts/requirements-egress.txt`. In a cloud session `/idd-close` installs it by itself
 - **Spectra's command**, for an issue that changes behaviour (#480, #742): `spectra` from the desktop app, or `spxa` from npm (`npm install -g @kaochenlong/spxa@latest`, Node.js 22.14 or newer; installing it accepts Spectra's licence). With neither, an attended run asks whether to install `spxa` when npm can install it here; otherwise, and in an unattended run, it stops and says why. An issue declared `no behaviour change`, a repository you cannot write to and a repository whose IDD configuration has `"spec": "none"` do not need it
 - The plugins `superpowers`, `parallel-ai-agents` and `codex-pro`: `plugin.json` declares them as `dependencies`, and Claude Code installs them with this plugin when the marketplaces `claude-plugins-official`, `parallel-ai-agents` and `codex-pro` have been added. When one is missing, Claude Code does not load `issue-driven-dev`
 - The executable `idd` (#896), for the programs of the plugin that are written in Swift. It has `idd version` and, since #744, `idd spec-change`, which does what `scripts/spec-change.py` does. **No skill or hook uses it yet**: they run the Python program, so nothing has to be installed now. `scripts/idd` gets it at the first start and starts it from the cache after that, without a network:
@@ -420,7 +421,7 @@ IDD pipeline stage 對照 superpowers counterpart。**pre-implementation staging
 
 ### Sister plugins
 
-- [`idd-route`](../idd-route) — Data-driven agent routing (Codex / Claude Opus / Sonnet / Haiku) per IDD issue。`idd-diagnose` Step 3.7 偵測到 `idd-route` 已裝就會自動呼叫做 enrichment;沒裝則 silently skip。**非必要**,純粹增強 routing 建議品質。Install: `claude plugin install idd-route@issue-driven-development`
+- [`idd-route`](../idd-route) — Data-driven agent routing per IDD issue，候選是統計檔裡記錄過的 agent（#950）。`idd-diagnose` Step 3.7 偵測到 `idd-route` 已裝就會自動呼叫做 enrichment;沒裝則 silently skip。**非必要**,純粹增強 routing 建議品質。Install: `claude plugin install idd-route@issue-driven-development`
 
 ### Security model (v2.54+, #41)
 

@@ -242,7 +242,7 @@ tests:
 ---
 ### Requirement: With a person present the gate asks before it refuses
 
-Step 0.5 SHALL decide with `is_unattended_for` of `scripts/lib/unattended-state.sh` whether a person is present. It SHALL ask it about the folder the run works in, which the block carries as a value (the `--cwd` of the call, else the current folder): the session may be in another one, and the marker of an unattended `/idd-all` run is in the folder that run works in. The marker counts in that folder, at the top of its repository, and in the same two places of the session. When nobody is present, when that cannot be decided because the detector cannot be loaded, or when the user cannot write to the repository of the issue or that cannot be read, the step SHALL behave as before this requirement: the exit code, the output and the message are those of `scripts/clarity-gate.py`, and nothing is asked.
+Step 0.5 SHALL decide with `is_unattended_for` of `scripts/lib/unattended-state.sh` whether a person is present. It SHALL ask it about the folder the run works in, which the block carries as a value (the `--cwd` of the call, else the current folder): the session may be in another one, and the marker of an unattended `/idd-all` run is in the folder that run works in. The marker counts in that folder, at the top of its repository, and in the same two places of the session. When nobody is present, when that cannot be decided because the detector cannot be loaded, or when the user cannot write to the repository of the issue or that cannot be read, the step SHALL behave as before this requirement: the exit code, the output and the message are those of `scripts/clarity-gate.py`, a refusal followed by the line of requirement "A diagnosis that stops SHALL end with the line idd-all waits for", and nothing is asked.
 
 With a person present the first block of the step SHALL hand the body to `scripts/clarity-rows.py list` (capability `idd-clarify`). It exits 0 only when the gate proceeds. When rows can be asked it prints them and exits 10, which is neither a pass nor the refusal: the skill SHALL ask them with `AskUserQuestion`, one question for each row, at most four a round, each with a choice `later`, as `references/clarity-questions.md` says. A caller that passed the `UNATTENDED MODE` directive is not asked: 10 is then a refusal.
 
@@ -312,7 +312,51 @@ The body holds `@alice`, `@bob-2` and `@code` in backticks; the write goes throu
 
 | body | unattended, or no write access |
 | --- | --- |
-| two `surfaced` rows | exit, output and message of `clarity-gate.py`: refused |
+| two `surfaced` rows | exit, output and message of `clarity-gate.py`: refused, then the line `Diagnose stopped: clarity — #42 …` |
 | one row deferred with the registered reason | the same: proceeds with the warning |
 | all rows resolved | the same: proceeds |
 | no block | the same: proceeds with the log line |
+
+---
+### Requirement: A diagnosis that stops SHALL end with the line idd-all waits for
+
+When `/idd-diagnose` stops and has written no Diagnosis, the last line of its report SHALL begin with `Diagnose stopped:` and SHALL name the reason and the issue. `/idd-all` ends its run of that issue on this line (capability `meeting-issue-type`); without it the run would go on from a Diagnosis that was already on the issue.
+
+The blocks that stop SHALL print the line as the last line of their standard output: Step 0.4 when `scripts/tracker-check.py` does not exit 0; both blocks of Step 0.5 when the gate refuses, the issue body cannot be read, the rows cannot be listed or the answers are not written; and the pre-flight of the root cause analysis when the plugin or the skill it delegates to is not there. The line of a missing author lookup (capability `meeting-issue-type`) stays as it is. Where no block prints the line, the skill SHALL write it itself: when an exit 10 of Step 0.5 counts as a refusal, and at any other stop without a Diagnosis.
+
+A block SHALL NOT print the line when it goes on, when it exits 10 to have rows asked, or when a value was not filled in: such a block is filled in and run again.
+
+#### Scenario: Step 0.5 refuses inside a run of idd-all
+
+- **GIVEN** an issue with an older Diagnosis and an unanswered Clarity row
+- **WHEN** `/idd-all` has it diagnosed again and Step 0.5 refuses
+- **THEN** the last line is `Diagnose stopped: clarity — #N …`, and the run ends there and does not go on from the older Diagnosis
+
+##### Example: the last line of a block that refuses
+
+Both blocks of Step 0.5 run as written for issue 42, with stand-ins for `gh` and `gh-egress.sh`; the body has two `surfaced` rows.
+
+| block | what happens | `Diagnose stopped: clarity — #42 …` |
+| --- | --- | --- |
+| first, nobody to ask | the gate refuses | the last line |
+| first | the body cannot be read | the last line |
+| first, a person present | exit 10, the rows are listed | not printed |
+| first | the folder does not exist | not printed |
+| second | every row left for later | the last line |
+| second | the write is refused | the last line |
+| second | both rows answered | not printed |
+
+#### Scenario: Another step stops the diagnosis
+
+- **WHEN** Step 0.4 finds a tracker, or superpowers is not installed when the root cause analysis starts
+- **THEN** the last line begins with `Diagnose stopped:` and names the issue
+
+##### Example: the last line of the other stops
+
+| step | the last line begins with |
+| --- | --- |
+| Step 0.4, issue 2 is a tracker | `Diagnose stopped: tracker — #2` |
+| the pre-flight for issue 7, superpowers is missing | `Diagnose stopped: superpowers — #7` |
+| the same, superpowers is there | nothing is printed |
+
+---

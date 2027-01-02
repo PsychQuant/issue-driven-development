@@ -16,7 +16,7 @@ HELPER="$PLUGIN/scripts/diagnosis-resume.py"
 # ── the stub GitHub: $S/body, $S/comments.json (REST shape), $S/issue.json (the other fields of the issue), $S/events.json,
 #    $S/commits (how many since the Diagnosis), $S/fail (one path that answers 502 per line) ──
 S="$W/state"; BIN="$W/bin"; ROOT="$W/root"; WORK="$W/clone"; mkdir -p "$S" "$BIN" "$ROOT/scripts" "$WORK" "$W/home"
-export S HOME="$W/home"
+export S HOME="$W/home" REAL_NET="$PLUGIN/scripts/gh-egress.sh"
 cat > "$BIN/gh" <<'STUB'
 #!/usr/bin/env bash
 [ "$1" = api ] || { echo "unexpected gh $*" >&2; exit 1; }
@@ -41,6 +41,8 @@ for f in "$PLUGIN/scripts/"*; do case "${f##*/}" in gh-egress.sh|process-attachm
 cat > "$ROOT/scripts/gh-egress.sh" <<'STUB'
 #!/usr/bin/env bash
 verb="$1" target="$2"; shift 2; [ ! -e "$S/refuse" ] || { echo "gh-egress: refused" >&2; exit 17; }
+# with $S/net the real checks of the script run first, on what the block passes (all but --repo and its value)
+if [ -e "$S/net" ] && [ "$verb" = edit-comment ]; then [ "$1" = --repo ] || exit 2; bash "$REAL_NET" check "${@:3}" || exit; fi
 while [ $# -gt 0 ]; do case "$1" in --body) printf '%s' "$2" > "$S/new"; shift 2 ;; --body-file) cp "$2" "$S/new"; shift 2 ;; *) shift ;; esac; done
 case "$verb" in
   edit) cp "$S/new" "$S/body" ;;
@@ -210,11 +212,39 @@ echo x > "$D/log.txt"; is "every file is there" 0 unchanged; assert_eq "… fetc
 : > "$D/_manifest.json"; is "a list that cannot be read" 1 unchanged; assert_eq "… fetches none" "check 7 idd-all;" "$(tr '\n' ';' < "$S/files")"; rm -r "$WORK/.claude"
 fresh; is "no diagnosis to go on from" 1 no-diagnosis; assert_eq "… asks for no files" "" "$(cat "$S/files")"
 
+echo "diagnosis-resume: idd-diagnose was called and posted nothing (#397, #422)"
+# spectra-scenario: idd-pr-hitl-modes / idd-diagnose refuses on an issue that has an old Diagnosis / what idd-diagnose left behind
+before() { sed -n 's/^#7 newest Diagnosis: //p' <<<"$OUT"; }
+posted() { # the value of BEFORE → what the block after idd-diagnose says about its exit code
+  POUT=$(GITHUB_REPO=o/r N=7 bash -c "$(cut_block "$ALL" '>>> diagnosis-posted' | sed "s|^BEFORE='[^']*'|BEFORE='$1'|")" 2>&1); sed -n 's/^→ Phase 2: a new Diagnosis: exited //p' <<<"$POUT"; }
+U=https://github.com/o/r/issues/7#issuecomment
+diagnosed; sub "crashes" "stops"; phase2; assert_eq "diagnosed again: the block names the Diagnosis there is" "1 $U-101" "$SAYS $(before)"
+assert_eq "nothing was posted" 1 "$(posted "$U-101")"
+comment MEMBER me "Which of the two is it?"; assert_eq "only a question was posted" 1 "$(posted "$U-101")"
+comment NONE stranger "$REPORT"; assert_eq "only an outsider posted a Diagnosis" 1 "$(posted "$U-101")"
+comment MEMBER me "$REPORT"; assert_eq "a new one was posted, with the same words" 0 "$(posted "$U-101")"
+echo repos/o/r/issues/7/comments > "$S/fail"; assert_eq "the comments cannot be read" 3 "$(posted "$U-101")"; rm "$S/fail"
+assert_eq "the value was not filled in" 2 "$(posted '<URL>')"
+# spectra-scenario: idd-pr-hitl-modes / idd-diagnose refuses on an issue that has an old Diagnosis / what Phase 2 says when it cannot read which Diagnosis is the newest
+UNSURE="whether #7 has a new Diagnosis cannot be confirmed: put GITHUB_REPO, N and BEFORE back and run this block again"
+posted '<URL>' > /dev/null; assert_grep "… that is not said to be none" "$UNSURE" "$POUT"; refute_grep "… nor by the script" "no new Diagnosis was posted" "$POUT"
+echo repos/o/r/issues/7/comments > "$S/fail"; posted "$U-101" > /dev/null; rm "$S/fail"; assert_grep "… nor when the comments cannot be read" "$UNSURE" "$POUT"
+posted "$(jq -r '.[-1].html_url' "$S/comments.json")" > /dev/null; refute_grep "none was posted: that is sure" "cannot be confirmed" "$POUT"
+mkdir "$S/none"; echo 'raise ImportError("no parser")' > "$S/none/markdown_it.py"
+PNEW=$(PYTHONPATH="$S/none" python3 "$PLUGIN/scripts/diagnosis-resume.py" newest --repo o/r --issue 7 2>&1); assert_eq "it is found without the Markdown parser" "0 #7 newest Diagnosis: " "$? ${PNEW%http*}"
+PYTHONPATH="$S/none" python3 "$PLUGIN/scripts/diagnosis-resume.py" check --repo o/r --issue 7 --cwd "$WORK" > /dev/null 2>&1; assert_eq "… and check still needs it" 3 "$?"
+fresh; phase2; assert_eq "an issue without a Diagnosis" "1 none" "$SAYS $(before)"; assert_eq "… and still none" 1 "$(posted none)"
+comment MEMBER me "$REPORT"; assert_eq "… and its first one" 0 "$(posted none)"
+diagnosed; phase2; assert_eq "not diagnosed again: nothing to compare" "0 " "$SAYS $(before)"
+
 echo "diagnosis-resume: what cannot be read is no answer"
 diagnosed; echo repos/o/r/issues/7/comments > "$S/fail"; is "the comments cannot be read" 3 ""
 echo repos/o/r/issues/7 > "$S/fail"; is "the body cannot be read" 3 ""
 rm "$S/fail"; is "a directory that is not there (CWD lost)" 2 "" "$W/none"
-OUT=$(bash -c "$(cut_block "$ALL" '>>> diagnosis-resume')" 2>&1); assert_grep "every value lost" "diagnosis-resume exited 2" "$OUT"
+AGAIN="put GITHUB_REPO, N, CWD and CLAUDE_PLUGIN_ROOT back and run this block again before any diagnosis"
+assert_grep "… it asks for the values, not for a diagnosis" "$AGAIN" "$OUT"
+echo repos/o/r/issues/7/comments > "$S/fail"; phase2; assert_grep "the newest Diagnosis is not known: no diagnosis yet" "is not known: run this block again before any diagnosis" "$OUT"; rm "$S/fail"
+OUT=$(bash -c "$(cut_block "$ALL" '>>> diagnosis-resume')" 2>&1); assert_grep "every value lost" "diagnosis-resume exited 2" "$OUT"; assert_grep "… it asks for them" "$AGAIN" "$OUT"
 
 echo "diagnosis-resume: the newest trusted comment says which phase it is"
 # spectra-scenario: idd-pr-hitl-modes / the Phase field and the newest comment disagree / the Phase field against the newest comment
@@ -252,6 +282,11 @@ fresh; comment MEMBER me "## Something else"; stamp "$ID"; assert_eq "a comment 
 fresh; read_digest; comment MEMBER me "$REPORT"; echo repos/o/r/issues/comments/101 > "$S/fail"; stamp 101; rm "$S/fail"
 assert_eq "a comment that cannot be read is not written (#833)" "1 $REPORT" "$RC $(jq -r '.[0].body' "$S/comments.json")"
 : > "$S/refuse"; stamp 101; rm "$S/refuse"; assert_eq "a write that is refused: the block says so" "1 1" "$RC $(printf '%s\n' "$OUT" | grep -c '^✗ Step 5: #7: the Diagnosis got no stamp')"
+# The logins of a Diagnosis were attested when it was posted; the stamp adds none, so they do not stop it (#350, #117).
+: > "$S/net"; diagnosed "" "${REPORT/A missing check./A missing check, see @alice and @bob-2.}"
+assert_eq "a Diagnosis that mentions somebody gets its stamp" "→ #7: the Diagnosis is marked as finished" "$(stamp "$DID"; printf '%s' "$OUT" | tail -n 1)"
+is "… and the next run goes on from it" 0 unchanged
+rm "$S/net"; fresh; read_digest; comment MEMBER me "$REPORT"
 VALUE=none; stamp 101; assert_eq "a value Step 1 did not print is refused" "1 $REPORT" "$RC $(jq -r '.[0].body' "$S/comments.json")"
 echo false > "$S/push"; read_digest; stamp 101; assert_eq "a repository the user cannot write to gets no stamp (#364)" "0 $REPORT" "$RC $(jq -r '.[0].body' "$S/comments.json")"
 fresh; read_digest; A="$VALUE"; sub "crashes" "stops"; read_digest; assert_true "another body has another digest" '[ -n "$A" ] && [ -n "$VALUE" ] && [ "$A" != "$VALUE" ]'
@@ -288,6 +323,9 @@ P2="$(sed -n '/^### Phase 2: Diagnose/,/^#### meeting 分派前/p' "$ALL")"
 line_of() { printf '%s\n' "$P2" | grep -nF -- "$1" | head -1 | cut -d: -f1; }
 assert_true "the check stands before the gate, and the gate before the guard of a run without a branch" \
   '[ "$(line_of ">>> diagnosis-resume")" -lt "$(line_of "scripts/actionability-gate.sh\" --repo")" ] && [ "$(line_of "scripts/actionability-gate.sh\" --repo")" -lt "$(line_of ">>> no-branch-guard")" ]'
+assert_true "the comparison stands before the gate" '[ "$(line_of ">>> diagnosis-posted")" -lt "$(line_of "scripts/actionability-gate.sh\" --repo")" ]'
+assert_grep "lost values cost no diagnosis" '| `2`：引數遺失 | **不呼叫** `idd-diagnose`' "$P2"
+assert_grep "a diagnosis is made only when its result can be told afterwards" '**呼叫之前要有 `#N newest Diagnosis:` 那一行**' "$P2"
 assert_grep "no exit line is no go" '或輸出裡沒有 `diagnosis-resume exited 0` 這一行' "$P2"
 assert_grep "Phase 3 takes up the findings of the Verify" 'Phase 3 先修那些列' "$P2"
 assert_grep "the score of the premise can be old" '沿用舊的 Diagnosis 時（#350）可以是很久以前的' "$P2"

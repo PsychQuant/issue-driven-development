@@ -515,6 +515,8 @@ while [ ${#QUEUE[@]} -gt 0 ]; do
   # Capture pre-invocation manifest length
   PRE_LEN=$(jq '.spawned | length' "$MANIFEST")
 
+  PRE_HEAD=$(git -C "$CWD" rev-parse HEAD)   # chain-outcome.sh tells a run that added nothing by it (#891)
+
   # Invoke /idd-all in chain context. Export current root_id so sub-skills can
   # propagate it to manifest-append.sh (per D1 schema v2 root_id field).
   # Propagate $REVIEW_FLAG (v2.65+ #102) so each per-issue Phase 6 report also
@@ -525,35 +527,31 @@ while [ ${#QUEUE[@]} -gt 0 ]; do
   Skill(skill="issue-driven-dev:idd-all", args="#$CURRENT --in-chain --cwd $CWD${REVIEW_FLAG:+ $REVIEW_FLAG}${ACCEPT_NO_XM:+ $ACCEPT_NO_XM}")
   unset IDD_CHAIN_CURRENT_ROOT_ID
 
-  # Determine /idd-all completion state — read latest verify comment phase
-  PHASE=$(gh issue view "$CURRENT" -R "$GITHUB_REPO" --json body -q .body \
-      | grep -oE 'Phase\*\*: [a-z-]+' | head -1 | awk '{print $NF}')
-
+  # Filled in after the sub-run, as Phase 4 of /idd-all judges it: no when none of the Blocking, In-scope fix and Needs
+  # decision rows of the newest verify report of #$CURRENT about HEAD is a security vulnerability, yes when one is. Without
+  # such a report, or in doubt, it stays empty: only a gate that says clean then lets the branch be published.
+  SECURITY_LEFT=''
   # >>> phase-dispatch
-  # #384: a meeting ends at diagnosed on purpose: it did not fail, and nothing else of its root is dropped for it
-  ROUTE=code
-  [ "$PHASE" = verified ] || ROUTE=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/run-route.sh" --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$CURRENT" --base "$DEFAULT")
-  # #891: a run in a chain fixes Blocking findings only. One that ends at needs-fix with 0 Blocking did all it may do, so
-  # its root goes on and the rows it left are named. `gate` reads the newest report of this account with verify-gate.py, and
-  # only one about HEAD. OPEN stays empty, and the issue is a failure as before, when it cannot be read, a requirement
-  # is not met or a row waits for a maintainer.
-  OPEN=""
-  [ "$PHASE" != needs-fix ] || OPEN=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" gate --cwd "$CWD" --repo "$GITHUB_REPO" \
-      --issue "$CURRENT" --sha "$(git -C "$CWD" rev-parse HEAD)" --read-only yes \
-    | jq -r 'select(.status == "not_clean" and .blocking == 0 and .needs_decision == 0 and .coverage_complete == true and .in_scope > 0)
-        | (.in_scope_rows | map("row \(.row) (\(.severity)): \(.finding[:80])") | join("; ")) + " — " + .verify_url')
-  case "$ROUTE:$PHASE${OPEN:+:open}" in
-    meeting:*)
+  # How the run ended (scripts/chain-outcome.sh): the Phase field together with the gate for HEAD, a meeting (#384), a verify
+  # FAIL that left In-scope fixes only (#891). It also writes the record that keeps the branch in the clone; when it cannot, so
+  # does this block, and the root is a failure.
+  ENDED=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/chain-outcome.sh" --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$CURRENT" --base "$DEFAULT" \
+      --branch "$CLUSTER_BRANCH" --before "$PRE_HEAD" --security-left "$SECURITY_LEFT") || {
+    ENDED="failed unknown"
+    git -C "$CWD" config --local --add "branch.$CLUSTER_BRANCH.iddwithheld" "#$CURRENT" || echo "⚠ the record for Phase 3 could not be written: do not push this branch"; }
+  HOW=$(printf '%s\n' "$ENDED" | sed -n '1s/ .*//p'); PHASE=$(printf '%s\n' "$ENDED" | sed -n '1s/^[^ ]* //p'); OPEN=$(printf '%s\n' "$ENDED" | sed -n 2p)
+  case "$HOW" in
+    meeting)
       PROCESSED[$CURRENT]="meeting"
       MEETINGS+=("$CURRENT")
-      echo "◆ #$CURRENT is a meeting (phase=${PHASE:-not synced}): nothing was implemented or verified; it waits for a person, and the rest of root #$CURRENT_ROOT goes on"
+      echo "◆ #$CURRENT is a meeting (phase=$PHASE): nothing was implemented or verified; it waits for a person, and the rest of root #$CURRENT_ROOT goes on"
       ;;
-    *:verified)
+    verified)
       PROCESSED[$CURRENT]="verified"
       CHAINED_ORDER+=("$CURRENT")
       echo "✓ #$CURRENT verified (root_id=$CURRENT_ROOT)"
       ;;
-    *:needs-fix:open)
+    open)
       PROCESSED[$CURRENT]="open: $OPEN"
       CHAINED_ORDER+=("$CURRENT")
       printf '%s\n' "△ #$CURRENT verify FAIL with 0 Blocking — In-scope fixes left open, root #$CURRENT_ROOT goes on: $OPEN"
@@ -563,7 +561,7 @@ while [ ${#QUEUE[@]} -gt 0 ]; do
       FAIL_ROOTS[$CURRENT_ROOT]=1
       FAILED_ROOTS="$FAILED_ROOTS #$CURRENT_ROOT"
       FAILED_AT+=("$CURRENT")
-      echo "✗ #$CURRENT verify FAIL (phase=$PHASE) — halting root #$CURRENT_ROOT subtree"
+      echo "✗ #$CURRENT did not end at a verified commit (phase=$PHASE) — halting root #$CURRENT_ROOT subtree"
 
       # Per-root halt (Q4 Option C, D4): remove from QUEUE all pending issues
       # whose owning root == CURRENT_ROOT. Other roots' subtrees continue.
@@ -645,6 +643,11 @@ echo "════════════════════════�
 # #384: a chain of meetings only made no commit: there is nothing to push, and no pull request to open
 if [ "$(git -C "$CWD" rev-list --count "$DEFAULT..$CLUSTER_BRANCH")" = 0 ]; then
   echo "→ No cluster PR: $CLUSTER_BRANCH has no commit. Set PR_URL=none and go on to Phase 4"; exit 0
+fi
+# #891: Phase 2 recorded an issue whose commits may hold an open security vulnerability: a push would publish it
+WITHHELD=$(git -C "$CWD" config --local --get-all "branch.$CLUSTER_BRANCH.iddwithheld" | tr '\n' ' ')
+if [ -n "$WITHHELD" ]; then
+  echo "→ No cluster PR: a security vulnerability is open, or not ruled out, at ${WITHHELD% }, and nothing of $CLUSTER_BRANCH was pushed. Set PR_URL=withheld and go on to Phase 4"; exit 0
 fi
 # The privacy level of the pull request's title and body (rules/privacy-scrubbing.md), filled in before the push (#832, #414)
 SCRUB_LEVEL='<SCRUB>'
@@ -918,6 +921,15 @@ fi
 if [ "${PR_URL:-none}" = none ]; then   # #384: no commit, so Phase 3 opened none
   VERIFY_LINE="Verify:         nothing was verified — the cluster branch has no commit"
   NEXT_STEPS="Next: nothing to merge; see the meetings and the failed roots above. The empty branch can go: git -C $CWD branch -D $CLUSTER_BRANCH"
+elif [ "$PR_URL" = withheld ]; then   # #891: Phase 3 pushed nothing
+  VERIFY_LINE="Verify:         a security vulnerability is open, or not ruled out, at $(git -C "$CWD" config --local --get-all "branch.$CLUSTER_BRANCH.iddwithheld" | tr '\n' ' ')— the branch is only in this clone"
+  NEXT_STEPS=$(cat <<NEXT
+Next:
+  1. Read the findings and check the commits of $CLUSTER_BRANCH: do not push it before that
+  2. Repair them on that branch and run /idd-verify on those issues
+  3. When the commits may be public: git -C $CWD config --local --unset-all branch.$CLUSTER_BRANCH.iddwithheld, then push the branch and open the PR by hand
+NEXT
+)
 elif [ -n "$OPEN_LIST" ]; then   # #891
   VERIFY_LINE="Verify:         not every issue passed — In-scope fixes are left open, see the rows above"
   NEXT_STEPS=$(cat <<NEXT
@@ -1012,6 +1024,7 @@ EOF
 | Chained verify FAIL (single root subtree) | Phase 2 halt that root's subtree only; other root subtrees continue; commits preserved; Phase 4 per-root FAIL/PASS report |
 | Chained verify FAIL (the only root subtree) | Equivalent to halting the whole queue; commits preserved; Phase 4 report shows single root FAIL |
 | Chained verify FAIL with 0 Blocking, only `In-scope fix` rows left to fix (#891) | The root goes on: the issue goes into the cluster PR as `needs-fix`, and the PR and the Phase 4 report say which rows are open. Not when the newest report cannot be read or is not about HEAD, a requirement is not met, or a row is `Needs decision`: that is a failed root |
+| Chained verify FAIL with a security vulnerability among its Blocking or In-scope fix rows (#891) | A failed root, also with 0 Blocking. Phase 3 pushes nothing and opens no PR, also when other roots passed; the commits stay on the cluster branch in this clone and Phase 4 says how to go on |
 | Chain depth > 3 (per root) | Spawn filed (sub-skill audit trail) but NOT enqueued, chain continues |
 | Chain total issues > 10 | Same — filed only, not enqueued, chain continues |
 | Chain total roots > 10 at Phase 0 (v2.71+, #119) | Phase 0.4.5 fail-fast refuse with anti-pattern A3 cite (no cluster branch / no manifest created) |

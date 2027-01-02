@@ -119,6 +119,9 @@ keep_or_stop() {
 TMP=""
 CURL_PID=""
 clean_up() {
+    set +u
+    # the signal can come after curl was started and before its process number was noted
+    [[ "$CURL_PID" != starting ]] || CURL_PID=$!
     [[ -z "$CURL_PID" ]] || { kill "$CURL_PID"; wait "$CURL_PID"; } 2>/dev/null
     [[ -z "$TMP" ]] || rm -f "$TMP"
 }
@@ -128,6 +131,7 @@ trap 'exit 143' TERM
 
 fetch() { # url file
     local rc
+    CURL_PID=starting
     curl -fsSL --proto '=https' --proto-redir '=https' --max-time 300 "$1" -o "$2" 2>/dev/null &
     CURL_PID=$!
     wait "$CURL_PID"
