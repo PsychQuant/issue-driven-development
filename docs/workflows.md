@@ -116,7 +116,7 @@ idd-issue → idd-all #N
 ```
 
 - **Use case**:trusted automation context;user 接受 internal diagnose 走 Layer V `proceed anyway` default
-- **Mode**:Hybrid degraded(unattended diagnose / attended Plan gate)
+- **Mode**:不停下來等人(診斷的釐清問題與 Plan 的核准都印出來問，整個 run 等一次 2 分鐘；沒人回答就照預設往下，#918)
 - **觸發點數**:2
 - **Assumptions**:user 信任 AI 對 issue 的 internal diagnose 不會 misalign
 - **Risks**:**中-高** — deliberation moment 被 swallow;若 issue body 模糊,AI auto-proceed 可能 mis-route

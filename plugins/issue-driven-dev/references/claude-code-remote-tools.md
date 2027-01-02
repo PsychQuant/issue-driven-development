@@ -20,8 +20,9 @@ Source `scripts/lib/cloud-session.sh`; Python code imports `scripts/lib/cloudses
 | `CLAUDE_CODE_SESSION_ATTENDED` is exactly `1` | a person is attending (`idd_cloud_interaction` prints `attended`) |
 | anything else, unset included | not cloud, or `unattended` |
 
-Unattended is the safe side: the questions of an attended run never time out, so a session nobody watches would wait
-forever. Never infer a cloud session from a GitHub error.
+Whether a person attends does not decide whether a run asks or waits: every run prints its questions and waits once
+(#918). It is a condition of letting something out that cannot be taken back, and there unattended is the safe side: no
+approval counts. Never infer a cloud session from a GitHub error.
 
 ## GitHub access in a cloud session
 
@@ -213,7 +214,6 @@ claude plugin marketplace add anthropics/claude-plugins-official
 claude plugin marketplace add PsychQuant/parallel-ai-agents
 claude plugin marketplace add PsychQuant/codex-pro
 claude plugin install issue-driven-dev@issue-driven-development
-claude plugin install ralph-loop@claude-plugins-official
 python3 -m pip install markdown-it-py==4.0.0 linkify-it-py==2.0.3 uc-micro-py==2.0.0 mdurl==0.1.2
 ```
 

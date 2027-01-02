@@ -18,7 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from a cloud session, an installation) is not done. The report and the pull request list every question with its
   outcome. The close stage reads the list when it starts and again right before the merge, and does not merge when it
   cannot be read. While a run goes on, a hook refuses the question window and the plan window, which would hold it. New:
-  `scripts/run-questions.py` and `references/run-questions.md`. Not tried yet: whether what you type on a phone or in the
+  `scripts/run-questions.py` and `references/run-questions.md`. The pull request shows neither your words nor the text of
+  a question that asks for your agreement. When you say that you are still reading, the wait begins anew. You can answer
+  after the run too; the next run asks again about a clarity question nobody answered. A run that was broken off does not
+  silence a skill you call afterwards: that skill ends the leftover list and asks as always. Not tried yet: whether what you type on a phone or in the
   browser reaches the run while it waits; the reference says what to do where it does not. Change
   `idd-918-questions-do-not-block`.
 - **`/idd-all #N` on an issue that is half done goes on from its diagnosis and does not make it again (#350).** It keeps
