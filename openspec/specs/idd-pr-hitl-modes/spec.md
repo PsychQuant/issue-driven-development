@@ -740,7 +740,7 @@ tests:
 ---
 ### Requirement: Merge guardrails gate every automatic merge
 
-Before an automatic merge, `idd-all` SHALL check, in order: the PR's branch is not behind the default branch and does not change `.github/workflows` or `.github/actions`; the newest verify comment this account posted on the issue since the run began is a `## Verify: #<N>` report that was not edited after it was posted and is not hidden, the gate reports `clean` for it with no `Rejected` finding, no Follow-up finding of severity CRITICAL, HIGH, P0 or P1, and no sign of a degraded verify (`process_gaps`), and its reviewed range runs from the merge base of the default branch and the PR head to the PR head; every commit in that range references the issue as `#<N>` or brings nothing of its own into the squash (requirement "Commits whose changes are already on the default branch do not stop the merge"); after the CI wait and right before the merge, the default branch SHALL be fetched again and the branch, publishing, CI-edit, merge-queue and verify-gate checks SHALL run again; the local CI gate (`idd-ci-gate.sh run --commit <verified head>`, capability `local-ci-gate`) exits 0, or it exits 10 (remote mode) and every check reported by `gh pr checks` has succeeded (or the local CI gate stands in for checks that GitHub never started, requirement "A remote check that never started is not a failed check"), waiting for pending checks at most as long as `ci.remote_wait_seconds` says (an hour when it is not set; `--ci-timeout` of the call wins) and naming those still pending in the result as `remote_ci_pending`, accepting a result only after the set of checks has stayed unchanged for a 90-second grace period, requiring at least one `pull_request` check when a workflow runs on every pull request, and treating a PR with no checks as passing only when no such workflow exists; any other exit code of the gate (1 fail, 2 timeout, 3 not configured, 4 error, or a code outside the list) SHALL stop the close stage; when the gate exits 0, the close stage SHALL read the PR's remote checks once without waiting, SHALL put the names of failed or cancelled ones in its result as `remote_ci_failed` (with the reason GitHub gives for one that never started) and of pending ones as `remote_ci_pending` (`remote_ci_failed` reads `not readable` when the checks could not be read), and SHALL NOT stop on any of them; the PR body has no closing reference and no commit subject or body (read from local git over the reviewed range, not from a capped list) carries a `close`, `fix`, or `resolve` keyword before an issue reference (`#<digits>`, `owner/repo#<digits>`, or an issue or pull-request URL, a preceding hyphen or slash included); and the squash subject and body that `idd-all` composes reference the issue only as `Refs #<N>` and pass the same scan. The PR SHALL come from this repository (not a fork) and the default branch SHALL have no merge queue. The merge SHALL be pinned to the verified head commit (`--match-head-commit`), and `idd-all` SHALL confirm that the PR is `MERGED` with a merge commit before invoking `/idd-close`; a PR still open after the merge call SHALL have auto-merge disabled and the run SHALL stop, and a merge it cannot confirm SHALL be reported as possibly merged. If any check fails, `idd-all` SHALL NOT merge, SHALL stop at verified, and SHALL name the failed guardrail in the run report.
+Before an automatic merge, `idd-all` SHALL check, in order: the PR's branch is not behind the default branch and does not change `.github/workflows` or `.github/actions`; the newest verify comment this account posted on the issue since the run began is a `## Verify: #<N>` report that was not edited after it was posted and is not hidden, the gate reports `clean` for it with no `Rejected` finding, no Follow-up finding of severity CRITICAL, HIGH, P0 or P1, and no sign of a degraded verify (`process_gaps`), and its reviewed range runs from the merge base of the default branch and the PR head to the PR head; every commit in that range references the issue as `#<N>` or brings nothing of its own into the squash (requirement "Commits whose changes are already on the default branch do not stop the merge"); after the CI wait and right before the merge, the default branch SHALL be fetched again and the branch, publishing, CI-edit, merge-queue and verify-gate checks SHALL run again; the local CI gate (`idd-ci-gate.sh run --commit <verified head>`, capability `local-ci-gate`) exits 0, or it exits 10 (remote mode) and every check reported by `gh pr checks` has succeeded and no other check run of the commit counts against it, judged as the requirement "A check is judged by every check run of its name" says (or the local CI gate stands in for checks that GitHub never started, requirement "A remote check that never started is not a failed check"), waiting for pending checks at most as long as `ci.remote_wait_seconds` says (an hour when it is not set; `--ci-timeout` of the call wins) and naming those still pending in the result as `remote_ci_pending`, accepting a result only after the set of checks has stayed unchanged for a 90-second grace period, requiring at least one `pull_request` check when a workflow runs on every pull request, and treating a PR with no checks as passing only when no such workflow exists; any other exit code of the gate (1 fail, 2 timeout, 3 not configured, 4 error, or a code outside the list) SHALL stop the close stage; when the gate exits 0, the close stage SHALL read the PR's remote checks once without waiting, SHALL put the names of failed or cancelled ones in its result as `remote_ci_failed` (with the reason GitHub gives for one that never started) and of pending ones as `remote_ci_pending` (`remote_ci_failed` reads `not readable` when the checks could not be read), and SHALL NOT stop on any of them; the PR body has no closing reference and no commit subject or body (read from local git over the reviewed range, not from a capped list) carries a `close`, `fix`, or `resolve` keyword before an issue reference (`#<digits>`, `owner/repo#<digits>`, or an issue or pull-request URL, a preceding hyphen or slash included); and the squash subject and body that `idd-all` composes reference the issue only as `Refs #<N>` and pass the same scan. The PR SHALL come from this repository (not a fork) and the default branch SHALL have no merge queue. The merge SHALL be pinned to the verified head commit (`--match-head-commit`), and `idd-all` SHALL confirm that the PR is `MERGED` with a merge commit before invoking `/idd-close`; a PR still open after the merge call SHALL have auto-merge disabled and the run SHALL stop, and a merge it cannot confirm SHALL be reported as possibly merged. If any check fails, `idd-all` SHALL NOT merge, SHALL stop at verified, and SHALL name the failed guardrail in the run report.
 
 #### Scenario: A CI check fails in remote mode
 
@@ -3005,23 +3005,11 @@ A failed or cancelled check that `gh pr checks` lists SHALL count as never start
 
 In every other case the check SHALL count as failed; an answer that GitHub did not give is no such case (see below). A short duration and a cancellation SHALL NOT be evidence. Of the annotation only plain words of that sentence SHALL be passed on.
 
-`gh pr checks` lists one run of each check, the newest, so a job that failed, was run again and then never started reads as never started alone. When a check never started, the close stage SHALL therefore read every check run of the commit (`repos/<repo>/commits/<sha>/check-runs` with `filter=all`, every page). A check whose newest run neither passed nor is still running, one that is skipped now or not listed any more included, SHALL count as failed when either of these holds (a closed list):
-
-1. a check run of its name on this commit ended in any way other than `success`, `skipped` or `neutral`, and is not itself one that GitHub never started by the list above;
-2. the run state records that the close stage of this run saw it fail on this commit (`ci_failures`).
-
-An earlier run that has not ended SHALL be waited for like a pending check.
-
-A name does not say which job it is: two jobs of a workflow, the jobs of a matrix and two workflow files can share one, and `gh pr checks` lists one entry for each name, workflow name and event. So for a check whose listed runs all passed, every other check run of its name on this commit SHALL be judged as well, unless a pass clears it. A pass clears a run only when the API shows that the same job was run again, by all of these (a closed list):
-
-1. in the newest attempt of a workflow run (`run_attempt` of `actions/jobs/<id>`) every job of the name ended in `success`, and they are at least as many as in the attempt of the run to clear;
-2. that attempt is a later one of the same workflow run, or belongs to another workflow run of the same workflow, event and branch with a higher number (`workflow_id`, `event`, `head_branch` and `run_number` of `actions/runs/<id>`).
-
-An answer without one of these fields clears nothing. A run that no pass clears SHALL count as failed when it ended in any way other than `success`, `skipped` or `neutral`, as never started when GitHub never started it by the list above, and as pending when it has not ended. All this is read only when a listed check never started; without one the list of `gh pr checks` decides, as before.
+`gh pr checks` lists one run of each check, the newest, so a job that failed, was run again and then never started reads as never started alone. Every check SHALL therefore be judged by every check run of the commit, as the requirement "A check is judged by every check run of its name" says. That requirement takes from this one which check run never started.
 
 A job that needs one that never started is skipped, and GitHub does not say whether a job was skipped for that or by its own condition. The skipped checks of the workflow runs of the jobs that never started (and those whose link names no workflow run) SHALL be named with them, as skipped and perhaps because of that; they SHALL NOT count as failed for being skipped.
 
-A read that fails says nothing about the commit. When GitHub does not give a job, its annotations or a workflow run this requirement asks for, or the list of the check runs cannot be read whole (a page fails, the number of runs is not the number GitHub gives, or the run of the check is not in it), the check it was asked for is not known. The close stage SHALL then stop in remote mode, name the check as not known, say what GitHub answered (the message of `gh`, with the HTTP status) or what is not whole, and SHALL NOT let the local CI gate stand in; it SHALL NOT record a failure of the commit for it, and the stage can run again without a person's word (`rerun` is `anytime`). When the answer was 403 or 404 and not a rate limit, asking again does not help: the reason SHALL then send the person to the token of `gh`, which has to be able to read Actions and Checks of the repository, in place of only asking to run the stage again. A check that counts as failed in the same look SHALL be recorded, and only that one.
+A read that fails says nothing about the commit. When GitHub does not give a job, its annotations or a workflow run this requirement asks for, or the list of the check runs cannot be read whole (a page fails, the number of runs is not the number GitHub gives, or a listed job is not in it), the check it was asked for is not known. The close stage SHALL then stop in remote mode, name the check as not known, say what GitHub answered (the message of `gh`, with the HTTP status) or what is not whole, and SHALL NOT let the local CI gate stand in; it SHALL NOT record a failure of the commit for it, and the stage can run again without a person's word (`rerun` is `anytime`). When the answer was 403 or 404 and not a rate limit, asking again does not help: the reason SHALL then send the person to the token of `gh`, which has to be able to read Actions and Checks of the repository, in place of only asking to run the stage again. A check that counts as failed in the same look SHALL be recorded, and only that one.
 
 In remote mode (the gate exits 10):
 
@@ -3408,3 +3396,113 @@ The quota is used up in every row. In the last one the `codex-call` answers a mo
 | requires `--model` | installed, with a profile in the project | the model of the profile | true | the quota is used up |
 | requires `--model` | installed, and the profile of the project says `--output` | none | false | no model could be resolved, and why; cannot tell |
 | gets a refusal of the model | installed | the model of `defaults.json` | false | that model and `defaults.json`; cannot tell |
+
+---
+### Requirement: A check is judged by every check run of its name
+
+`gh pr checks` lists one entry for each name, workflow name and event: the run that began last. A name does not say which job it is: two jobs of a workflow, the jobs of a matrix and two workflow files can share one. An entry can therefore hide a failure of the same job before it was run again, and a failure of another job of that name. The close stage SHALL read every check run of the commit (`repos/<repo>/commits/<sha>/check-runs` with `filter=all`, every page) and judge the checks by them in two cases:
+
+1. every listed check passed or was skipped (`neutral` reads as skipped there), so that the list alone would let the commit pass;
+2. a listed check never started (requirement "A remote check that never started is not a failed check").
+
+In every other case the list alone stops the close stage or makes it wait, and it SHALL NOT read the check runs. It SHALL read them once for each state of the list, and again as long as one of them has not ended.
+
+A check run has something against the commit when it ended in any way other than `success`, `skipped` or `neutral`. What such a run counts for depends on the listed check of its name:
+
+1. a listed run of the name is still running: nothing, because the new run decides;
+2. every listed run of the name passed or was skipped: unless a pass clears it, the check counts as never started when GitHub never started that run, by the list of the requirement named above, and as failed otherwise;
+3. any other check, one whose newest run never started and one that is not listed any more included: the check counts as failed, unless GitHub never started that run.
+
+A listed check that neither passed nor is still running SHALL also count as failed when the run state records that the close stage of this run saw it fail on this commit (`ci_failures`), unless it was skipped, GitHub still lists what failed, and a pass clears every such run.
+
+A check run that has not ended SHALL be waited for like a pending check, also behind a listed one that passed. When it has ended, the time for which the set of checks must stay unchanged SHALL begin again, because a job that needs it is created only then.
+
+A pass clears a job of GitHub Actions in this repository only when the API shows that the same job was run again, by all of these (a closed list):
+
+1. in the newest attempt of a workflow run (`run_attempt` of `actions/jobs/<id>`) every job of the name ended in `success`, and they are at least as many as in the attempt of the run to clear;
+2. that attempt is a later one of the same workflow run, or belongs to another workflow run of the same workflow, event and branch with a higher number (`workflow_id`, `event`, `head_branch` and `run_number` of `actions/runs/<id>`).
+
+A check run that is no such job (an app reports it) has no attempt and no workflow run. A pass clears it only by all of these (a closed list):
+
+1. the pass is a check run of the same name and the same app (`app.id`) that is no such job either, and it ended in `success`;
+2. it began later (`started_at`).
+
+An answer without one of these fields clears nothing, and neither does a run that was skipped.
+
+When the check runs cannot be read whole, or a job or workflow run that decides whether a pass clears cannot be read, the close stage SHALL stop as the requirement named above says for a read that fails: nothing is recorded against the commit, and the stage can run again without a person's word. When no listed check never started, the reason SHALL say that the other jobs with the names of the listed checks are not known. In local mode the remote checks are read by the same rule and do not decide: `remote_ci_failed` SHALL hold what counts as failed or never started, and what is not known.
+
+#### Scenario: Two workflows have a job of the same name
+
+- **GIVEN** `ci.mode` is `remote`, and two workflow files that each have a job `build`
+- **AND** one of them failed, and the other began later and passed, so `gh pr checks` lists only the pass
+- **WHEN** the close stage runs the CI guardrail
+- **THEN** it reads every check run of the commit, stops with `failed: build`, and says that another run of that name failed
+
+##### Example: what the list of checks hides when nothing on it failed
+
+`ci.mode` is `remote` and `ci.command` is not set.
+
+| Listed | Other check runs of the commit | Close stage | `rerun` |
+| --- | --- | --- | --- |
+| `build` passed | `build` of another workflow, or of the same workflow run, failed | stopped: failed `build` | `person` |
+| `build` passed in a later attempt of the workflow run | `build` failed | merged | — |
+| `build` passed in a newer run of the workflow, for the same event and branch | `build` failed | merged | — |
+| `build` passed | `build` failed in a run of the workflow for another event | stopped: failed `build` | `person` |
+| `build` passed | `build` of another workflow is still running | waits; stopped at the time limit | `anytime` |
+| `build` passed | `build` of another workflow never started | stopped: `build` did not start | `anytime` |
+| `build` skipped | `build` failed, and passed in a newer run of the workflow | merged, also when this run recorded the failure | — |
+| `build` skipped | `build` failed | stopped: failed `build` | `person` |
+| `build` skipped | `build` never started | stopped: `build` did not start | `anytime` |
+| `build` skipped | none, and this run recorded `failed: build` for the commit | stopped: failed `build` | `person` |
+| `lint` passed, `build` not listed any more | `build` failed | stopped: failed `build` | `person` |
+| `build` failed, `suites` passed | `suites` failed | stopped: failed `build`; the check runs are not read | `person` |
+| `build` still running, `suites` passed | `suites` failed | waits; the check runs are not read | `anytime` |
+
+#### Scenario: An app reports a check again
+
+- **GIVEN** a check `scan` that an app reports, and that is no job of GitHub Actions
+- **WHEN** it failed, and a later check run of the same app and name passed
+- **THEN** the failure does not count, and the close stage goes on
+
+##### Example: which later check run of an app clears an earlier one
+
+| Check runs of the name | Close stage |
+| --- | --- |
+| failed, then a later one of the same app passed | goes on |
+| failed between two of the same app that passed | goes on |
+| passed, then a later one failed | stopped: failed |
+| failed, and one that began at the same time passed | stopped: failed |
+| failed, then a later one of another app passed, or a later one of the same app was skipped | stopped: failed |
+| failed, then one passed, and the app is missing on both, or the start time on one of them | stopped: failed |
+| a job of GitHub Actions failed, then a later check run that is no job passed | stopped: failed |
+
+#### Scenario: The list of the check runs cannot be read
+
+- **GIVEN** every listed check passed, and GitHub does not give the check runs of the commit
+- **WHEN** the close stage runs the CI guardrail, and runs again when GitHub answers
+- **THEN** the first run stops and records no failure of the commit, and the second goes on without `--retry yes`
+
+##### Example: what the close stage does without the list of the check runs
+
+Every listed check passed.
+
+| What is wrong | `ci.mode` | Close stage | Recorded as a failure |
+| --- | --- | --- | --- |
+| a page fails, fewer runs than GitHub counts, or a listed job is missing | `remote` | stopped: the other jobs of the listed names are not known, `rerun` is `anytime` | nothing |
+| the same, with 403 | `remote` | the same; the reason names the token | nothing |
+| a page fails | `local` | merged; `remote_ci_failed` says what cannot be read | nothing |
+| nothing; `build` of another workflow failed | `local` | merged; `remote_ci_failed` names `build` | nothing |
+
+#### Scenario: A hidden run ends and a job that needs it begins
+
+- **GIVEN** every listed check passed, and another run of `build` is still going
+- **WHEN** it passes, and `deploy`, which needs it, is created after that and fails
+- **THEN** the close stage does not merge in between: it stops with `failed: deploy`
+
+##### Example: when the time without a change begins again
+
+| The list | Behind it | Grace period over since the list last changed | Close stage |
+| --- | --- | --- | --- |
+| `build` passed | `build` still running | yes | waits |
+| the same | `build` has just passed | yes | waits for one more grace period |
+| `build` passed, `deploy` failed | — | — | stopped: failed `deploy` |
