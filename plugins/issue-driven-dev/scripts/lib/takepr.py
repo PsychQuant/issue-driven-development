@@ -9,16 +9,20 @@ Phase 5 (taken-pr), and when it merges (run). The rules are those of a pull requ
                                              so it is no proof by itself: the pull request has to be by this account as well
   it may be a draft                          until the merge: the close stage merges none, and nobody here marks it ready
 
+The name of its branch and a conflict with the default branch are no rules of openpr.py: pr-takeover.py asks neither.
+
 Every function returns when nothing holds the pull request back, and raises Stop or Unread as openpr.py does. Refused is a
 Stop that also says what a person can do (`next`).
 """
 
+import os
 import re
 
+import branchname
 import cloudsession
 import issuerefs
 import openpr
-from ghread import Stop, gh_paginated, git
+from ghread import Stop, gh_paginated, git, run_cmd
 
 ACCOUNTS = ("claude",)   # whose commits count as this account's: what a Claude Code cloud session commits as
 
@@ -27,6 +31,33 @@ class Refused(Stop):
     def __init__(self, why, then):
         super().__init__(why)
         self.next = then
+
+
+def recorded(state):
+    """The pull request that the run of an issue took over ({"pr", "branch", "head"}, which close-stage.py init --take-pr wrote
+    into its run state), or None. Stop when the record is there and is not one that init writes."""
+    took = (state or {}).get("take_pr")
+    if took is None:
+        return None
+    if not (isinstance(took, dict) and type(took.get("pr")) is int and isinstance(took.get("branch"), str) and took["branch"]):
+        raise Stop("the run state has a take_pr that is not a pull request and its branch (edited?)")
+    return took
+
+
+def own_branch(state, n, branch):
+    """Is `branch` the branch of a run of issue n (#996)? The one answer for every place that pushes a run's branch or merges
+    into it: (yes or no, the number of the pull request when the branch is the one that the run took over). The names
+    of the issue are its own (branchname.is_own), and so is the branch of the pull request that the run state records. The default
+    branch never is. Without a run state, or with one that cannot be read, the names alone decide."""
+    try:
+        took = recorded(state)
+    except Stop:
+        took = None
+    if state and branch == state.get("default"):
+        return False, None
+    if took and branch == took["branch"]:
+        return True, took["pr"]
+    return branchname.is_own(n, branch), None
 
 
 def still_open(repo, took, default, me, draft=True):
@@ -76,6 +107,15 @@ def issue_of(view, commits):
         if found:
             raise Refused(f"PR #{pr} declares #{n}, and its commit {sha[:7]} names {shown(dict.fromkeys(found))}", settle)
     return n
+
+
+def check_cloud_origin(cwd, repo):
+    """origin of the clone goes to `repo`, by the check of the publish gate (cloud-session.sh): in a Claude Code cloud session it
+    is the git proxy of the session, which ghread.origin_mismatch does not take."""
+    lib = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cloud-session.sh")
+    rc, out, _ = run_cmd(["bash", "-c", '. "$1" && idd_cloud_origin_check "$2" "$3"', "_", lib, cwd, repo])
+    if rc != 0:
+        raise Stop(" ".join(out.split()) or "where origin goes cannot be read")
 
 
 TOUCHED = {"labeled": "labelled", "unlabeled": "unlabelled", "renamed": "retitled", "convert_to_draft": "turned to draft",
