@@ -279,6 +279,53 @@ CRLF=$(printf '%s' "$SIX" | sed "s/$/$(printf '\r')/")
 apply "$CRLF" --status resolved=5,x
 assert_eq "C15 CRLF line ends stay" "1" "$(printf '%s' "$CRLF" | diff - "$W/new" | grep -c '^>.*'"$(printf '\r')"'$')"
 
+# #352: an issue body opens with a summary whose last item says what a person has to do
+# spectra-scenario: idd-clarify / The summary of the body follows the rows / what the summary asks for
+SUMMED='## 摘要
+
+- **問題**：x
+- **要你做的事**：沒有
+
+<details>
+<summary>原文與細節</summary>
+
+## Problem
+
+- **要你做的事**：沒有
+
+</details>
+
+'
+ASK='回答下面 Clarity Surface 表裡還沒回答的問題'
+item() { grep -E '^- \*\*(要你做的事|What you need to do)' "$W/new" | head -n 1 | sed -E 's/^- \*\*[^*]*\*\*(：|:) *//'; }
+summary() { printf '%s' "$1" | python3 -I "$ROWS" summary > "$W/new" 2> "$W/err"; RC=$?; }   # body → $W/new, $RC
+WAITS="$SUMMED${SIX#*text??}"
+summary "$WAITS"; assert_eq "C16 rows without an answer: the item asks for them, and nothing else changes" "0|- **要你做的事**：$ASK" "$RC|$(changed "$WAITS")"
+cp "$W/new" "$W/asks"; summary "$(cat "$W/asks")"; assert_true "C17 … a second time changes nothing" 'cmp -s "$W/asks" "$W/new"'
+apply "$(cat "$W/asks")" --status resolved=1,x --status resolved=3,x; assert_eq "C18 apply, rows are left: it still asks" "$ASK" "$(item)"
+apply "$(cat "$W/asks")" --status resolved=1,x --status resolved=3,x --status resolved=4,x --status dismissed=5,x --status resolved=6,x
+assert_eq "C19 apply, every row has an answer: nothing is asked any more" "0|沒有" "$RC|$(item)"
+assert_eq "C20 … the line in the fold is not the item" 1 "$(tail -n +6 "$W/new" | grep -c '^- \*\*要你做的事\*\*：沒有$')"
+apply "$WAITS" --answers "$W/later.json"; assert_true "C21 later for every row → the same body, byte for byte" 'printf "%s" "$WAITS" | cmp -s - "$W/new"'
+OWN="${WAITS/：沒有/：選一個做法。}"
+summary "$OWN"; assert_eq "C22 what was asked before stays, behind it" "$ASK；選一個做法。" "$(item)"
+apply "$(cat "$W/new")" --status resolved=1,x --status resolved=3,x --status resolved=4,x --status dismissed=5,x --status resolved=6,x
+assert_eq "C23 … and alone again when every row has an answer" "選一個做法。" "$(item)"
+EN="${SUMMED/- \*\*要你做的事\*\*：沒有/- **What you need to do**: Nothing}"; EN="${EN/原文與細節/Original text and details}"
+for row in surfaced "deferred | $AUTO" resolved open; do
+  summary "$EN### Clarity Surface
+
+$H5
+| a | x | ? | $row |"
+  want='Answer the open questions in the Clarity Surface table below'; [ "$row" != resolved ] || want=Nothing
+  assert_eq "C24 in English, a row that is $row" "$want" "$(item)"
+done
+for body in "$SIX" "$SUMMED"; do summary "$body"; assert_true "C25 a body without a summary, or without a row: the same, byte for byte" 'printf "%s" "$body" | cmp -s - "$W/new"'; done
+printf '%s' "$WAITS" | python3 -I -S "$ROWS" summary > "$W/new" 2> "$W/err"; RC=$?
+assert_eq "C26 no Markdown parser: exit 6, and no body" "6|" "$RC|$(cat "$W/new")"
+printf '%s' "$SIX" | python3 -I -S "$ROWS" apply --status resolved=1,x > "$W/new" 2> "$W/err"; RC=$?
+assert_eq "C27 … a body without a summary needs none" "0|yes" "$RC|$(grep -q 'resolved @' "$W/new" && echo yes)"
+
 # ── the blocks, as written, with stand-ins for gh and gh-egress.sh ──
 mkdir -p "$W/bin" "$W/root" "$W/home" "$W/clone/sub"
 git_fixture_init "$W/clone"
@@ -312,6 +359,7 @@ cut_block idd-diagnose '### Step 0.5: Clarity Surface PR Gate' 1 > "$W/gate.sh"
 CWD_VALUE="$W/clone/sub" cut_block idd-diagnose '### Step 0.5: Clarity Surface PR Gate' 1 > "$W/gate-sub.sh"
 CWD_VALUE="$W/gone" cut_block idd-diagnose '### Step 0.5: Clarity Surface PR Gate' 1 > "$W/gate-gone.sh"
 cut_block idd-diagnose '### Step 0.5: Clarity Surface PR Gate' 2 > "$W/gate-answers.sh"
+cut_block idd-clarify '### Step 6: ' 1 > "$W/scan.sh"
 cut_block idd-clarify '### Step 6.5: ' 1 > "$W/ask.sh"
 CWD_VALUE="$W/gone" cut_block idd-clarify '### Step 6.5: ' 1 > "$W/ask-gone.sh"
 cut_block idd-clarify '### Step 6.5: ' 2 > "$W/ask-answers.sh"
@@ -450,7 +498,9 @@ for sh in $SHELLS; do
   printf '%s' "$TWO" > "$BODY_FILE"; answers resolved resolved; run "$sh" gate-answers
   refute_grep "D35 a body without a mention: no attestation" "--mention-attested" "$(cat "$SENT.args" 2>/dev/null)"
 
-  echo "E. idd-clarify Step 6.5 ($sh)"
+  echo "E. idd-clarify Step 6 and Step 6.5 ($sh)"
+  run "$sh" scan NUMBER=42 GITHUB_REPO=o/r SCRUB_LEVEL=warn NEW_BODY="$WAITS"; cp "$SENT" "$W/new" 2>/dev/null
+  assert_eq "E0 the write of a scan: the summary asks for the answers (#352)" "0|$ASK" "$RC|$(item)"
   # spectra-scenario: idd-clarify / The rows of a scan are asked / after a scan
   run "$sh" ask
   assert_eq "E1 after the scan the unanswered rows are listed" "10|1 2" "$RC|$(field row)"

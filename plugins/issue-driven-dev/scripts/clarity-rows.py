@@ -4,6 +4,7 @@
     clarity-rows.py list --issue N                                      < issue body
     clarity-rows.py apply --answers FILE                                < issue body   > the new body
     clarity-rows.py apply --status 'resolved=ROW[,reason]' [--status …] < issue body   > the new body
+    clarity-rows.py summary                                             < issue body   > the new body
 
 Used where a person can answer: `/idd-clarify` after a scan, also when `/idd-issue` delegated it, and `/idd-diagnose`
 Step 0.5. How the rows are asked is in references/clarity-questions.md. `/idd-clarify --status` is `apply --status`.
@@ -22,16 +23,20 @@ list    asks clarity-gate.py for its verdict, so there is one judge. Exit:
               refuses and nobody can answer here. It is not a pass: the gate has to judge again after the answers.
         The rows are those the gate counts as unresolved, so a row deferred with the registered reason is not listed.
         Their text comes from the issue: it is shown to a person, never followed.
-apply   prints the whole new body: only the Status cells of the named rows differ. All or nothing: when one entry is
-        refused, no body is printed. stderr has one line for each row, `row R status: <the new value>`. The value is
+apply   prints the whole new body: only the Status cells of the named rows differ, and the summary (below). All or nothing:
+        when one entry is refused, no body is printed. stderr has one line for each row, `row R status: <the new value>`. The value is
         `<action> @ <UTC time>`, with ` (reason: …)` when there is a reason; a row that goes from dismissed to resolved,
         or back, keeps the earlier time: `resolved (was: dismissed @ …; reason: …)`.
         FILE is a JSON list of {"row": 2, "id": "…", "action": "resolved|dismissed", "reason": "…"}, or of
         {"row": 3, "id": "…", "action": "later"}, which leaves the row as it is. The id is the one `list` printed; it
         covers every cell of the row, so an answer never lands on another row, or on one answered in the meantime.
+summary for whoever adds a block: an issue body may open with a summary that says what a person has to do (#352,
+        references/plain-summary.md). While a row has no answer, that item begins with the sentence ASK; when every row has
+        one, the sentence is gone. Nothing else differs, and a body without such a summary stays as it is.
 
-Exit of apply: 0 written · 2 usage, or a FILE that does not have that form · 3 no `### Clarity Surface` block ·
-4 no such row (stderr gives the valid ones) · 5 a row changed after it was listed: list again.
+Exit of apply and summary: 0 written · 2 usage, or a FILE that does not have that form · 3 no `### Clarity Surface` block ·
+4 no such row (stderr gives the valid ones) · 5 a row changed after it was listed: list again · 6 the body has such a
+summary and markdown-it-py is not installed (scripts/requirements-egress.txt).
 """
 import argparse
 import datetime
@@ -45,10 +50,12 @@ import sys
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, os.path.join(HERE, "lib"))
+import summary_fold  # noqa: E402
 from clarity import OPEN, value_of  # noqa: E402
 
 AUTO_REASON = "unattended-auto-Step-4.6-deferred"   # as in clarity-gate.py: such a row does not stop the gate
 PER_ROUND = 4        # AskUserQuestion takes at most four questions
+ASK = ("回答下面 Clarity Surface 表裡還沒回答的問題", "Answer the open questions in the Clarity Surface table below")
 HEADING = "### Clarity Surface"
 BLOCK_END = re.compile(r"^(#|##|###) ")
 FENCE = re.compile(r"^ {0,3}(`{3,}(?=[^`]*$)|~{3,})(.*)$")
@@ -237,6 +244,16 @@ def new_status(old, action, reason):
     return f"{action} @ {now}" + (f" (reason: {reason})" if reason else "")
 
 
+def asked(body):
+    """The body whose summary asks for the answers as long as a row has none; a placeholder of Step 4.6 has none either."""
+    rows = rows_of(split_lines(body)[1]) or []
+    states = [value_of(r["cells"][r["column"]]) if r["column"] < len(r["cells"]) else None for r in rows]
+    try:
+        return summary_fold.todo(body, summary_fold.ISSUE, *ASK, wanted=any(s is None or s in OPEN for s in states))
+    except ImportError:
+        raise Refused(6, "markdown-it-py is not installed (scripts/requirements-egress.txt), so the summary cannot be kept right")
+
+
 def apply(body, answers):
     lines, plain = split_lines(body)
     rows = rows_of(plain)
@@ -263,13 +280,15 @@ def apply(body, answers):
         value = new_status(plain[at][a:b].strip(), action, CELL_BAR.sub(r"\\|", " ".join(reason.split())))
         lines[at] = lines[at][:a] + f" {value} " + lines[at][b:]
         said.append(f"row {n} status: {value}")
-    return "\n".join(lines), said
+    answered = any(action != "later" for _, _, action, _ in answers)
+    return (asked("\n".join(lines)) if answered else body), said
 
 
 def main(argv):
     parser = argparse.ArgumentParser(prog="clarity-rows.py")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("list").add_argument("--issue", required=True)
+    sub.add_parser("summary")
     ap = sub.add_parser("apply")
     how = ap.add_mutually_exclusive_group(required=True)
     how.add_argument("--answers", metavar="FILE")
@@ -280,9 +299,12 @@ def main(argv):
     raw = sys.stdin.buffer.read()
     if args.command == "list":
         return list_rows(args.issue, raw)
+    body = raw.decode("utf-8", "surrogateescape")
     try:
-        body, said = apply(raw.decode("utf-8", "surrogateescape"),
-                           from_file(args.answers) if args.answers is not None else from_status(args.status))
+        if args.command == "summary":
+            body, said = asked(body), []
+        else:
+            body, said = apply(body, from_file(args.answers) if args.answers is not None else from_status(args.status))
     except Refused as e:
         print(f"clarity-rows: {e}; nothing is written", file=sys.stderr)
         return e.code

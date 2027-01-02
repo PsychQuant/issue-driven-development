@@ -214,7 +214,7 @@ printf '%s\n' "$*" >> "$RUN/egress.log"; while [ $# -gt 0 ]; do [ "$1" = --body 
 exit "${EGRESS_RC:-0}"
 STUB
 # #363: Step 4.6 asks whether the user may write to the repository (scripts/target-place.py access); here they may
-ln -s "$PLUGIN_ROOT/scripts/target-place.py" "$RUN/plugin/scripts/target-place.py"; ln -s "$PLUGIN_ROOT/scripts/lib" "$RUN/plugin/scripts/lib"; ln -s "$PLUGIN_ROOT/scripts/idd-edit-helper.py" "$RUN/plugin/scripts/idd-edit-helper.py"
+ln -s "$PLUGIN_ROOT/scripts/target-place.py" "$RUN/plugin/scripts/target-place.py"; ln -s "$PLUGIN_ROOT/scripts/clarity-rows.py" "$RUN/plugin/scripts/clarity-rows.py"; ln -s "$PLUGIN_ROOT/scripts/lib" "$RUN/plugin/scripts/lib"; ln -s "$PLUGIN_ROOT/scripts/idd-edit-helper.py" "$RUN/plugin/scripts/idd-edit-helper.py"
 printf '#!/usr/bin/env bash\n[ "$1 $2" = "api repos/o/r" ] && { echo "{\\"permissions\\":{\\"push\\":true}}"; exit 0; }\n[ "${GH_RC:-0}" = 0 ] || { echo "{\"message\":\"Server Error\"}"; echo "HTTP 502 (stub)" >&2; exit 1; }\ncat "$RUN/body"\n' > "$RUN/gh.stub"
 install -m 755 "$RUN/gh.stub" "$RUN/bin/gh" || exit 1
 export RUN
@@ -253,6 +253,12 @@ block "$RUN/diag.sh" trigger=true V1=4
 assert_eq "idd-diagnose audit: a folded Diagnosis, exit 0" 0 "$BRC"
 assert_eq "idd-diagnose audit: ...the audit is the last section of the fold" \
   "### 摘要|<details>|### Residue|### Vagueness Pre-check|- **V1**: 4 — |</details>|---" "$(grep -E '^(###|</?details>|- \*\*V1|---)' "$RUN/sent" | paste -sd '|' -)"
+# spectra-scenario: plain-summary / A later step leaves something to do / what the summary asks then
+printf '## Diagnosis\n\n### 摘要\n\n- **要你做的事**：沒有\n\n<details>\n<summary>完整診斷</summary>\n\n### Residue\n(none)\n\n</details>\n' > "$RUN/body"
+awk '{ print } /^fi$/ && !done { print "AUDIT_BLOCK=\"$AUDIT_BLOCK\"$REC"; done = 1 }' "$RUN/diag.sh" > "$RUN/diag-rec.sh"   # Step 3.4 F: the record goes behind the audit
+block "$RUN/diag-rec.sh" trigger=true V1=5 REC=$'\n#### Layer V Deferred Record\n\n- **Reason**: unattended-auto-Step-3.4-layerV-deferred\n'
+assert_eq "idd-diagnose audit: a deferred record, the last section of the fold, and the summary no longer says that there is nothing to do" \
+  "0|### Vagueness Pre-check|#### Layer V Deferred Record|</details>|0" "$BRC|$(grep -E '^(### V|####|</d)' "$RUN/sent" | paste -sd '|' -)|$(grep -c '要你做的事\*\*：沒有' "$RUN/sent")"
 block "$RUN/diag.sh" CLAUDE_PLUGIN_ROOT="$RUN/none"
 assert_eq "idd-diagnose audit: a new text that could not be made, exit 1" 1 "$BRC"
 refute "idd-diagnose audit: ...the Diagnosis is not overwritten" test -e "$RUN/egress.log"
@@ -263,6 +269,9 @@ printf 'the issue\n' > "$RUN/body"
 block "$RUN/clar.sh" NEW_ISSUE_NUMBER=5
 assert_output_grep "idd-issue Step 4.6: the body keeps its text" "the issue" "$RUN/sent"
 assert_output_grep "idd-issue Step 4.6: ...and gains the placeholder" "Clarity Surface (deferred" "$RUN/sent"
+printf '## 摘要\n\n- **要你做的事**：沒有\n\n<details>\n<summary>原文與細節</summary>\n\n## Problem\nx\n\n</details>\n' > "$RUN/body"
+block "$RUN/clar.sh" NEW_ISSUE_NUMBER=5
+assert_output_grep "idd-issue Step 4.6: ...which the summary asks a person to answer (#352)" "- **要你做的事**：回答下面 Clarity Surface 表裡還沒回答的問題" "$RUN/sent"
 block "$RUN/clar.sh" NEW_ISSUE_NUMBER=5 GH_RC=1
 refute "idd-issue Step 4.6: a body that could not be read is not overwritten" test -e "$RUN/egress.log"
 assert_output_grep "idd-issue Step 4.6: ...and one line says so" "the placeholder was not written: the body of #5" "$RUN/err"

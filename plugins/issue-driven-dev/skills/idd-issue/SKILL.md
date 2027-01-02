@@ -1525,7 +1525,8 @@ else
     if [ "$C46_ACCESS" != write ]; then
       echo "⚠ /idd-clarify failed (exit $CLARIFY_EXIT)；對 $GITHUB_REPO 沒有寫入權，正文不加 placeholder — say so in the Step 5 report; continuing to Step 4.7" >&2
     elif CURRENT_BODY=$(gh issue view "$NEW_ISSUE_NUMBER" --repo "$GITHUB_REPO" --json body --jq '.body') \
-       && bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit "$NEW_ISSUE_NUMBER" --repo "$GITHUB_REPO" --body "${CURRENT_BODY}${DEFERRED_BLOCK}" --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"}; then
+       && NEW_BODY=$(printf '%s' "${CURRENT_BODY}${DEFERRED_BLOCK}" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/clarity-rows.py" summary) \
+       && bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit "$NEW_ISSUE_NUMBER" --repo "$GITHUB_REPO" --body "$NEW_BODY" --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"}; then
       echo "⚠ /idd-clarify failed (exit $CLARIFY_EXIT) — appended deferred placeholder; continuing to Step 4.7" >&2
     else
       echo "⚠ /idd-clarify failed (exit $CLARIFY_EXIT) and the placeholder was not written: the body of #$NEW_ISSUE_NUMBER was not read or the write was refused (see above) — say so in the Step 5 report; continuing to Step 4.7" >&2

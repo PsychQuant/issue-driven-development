@@ -328,6 +328,8 @@ if [ "$CLARITY_ACCESS" != write ]; then
   echo "ℹ 對 $GITHUB_REPO 沒有寫入權：Clarity Surface 只顯示在上面，不寫進 #$NUMBER 的正文，也不存檔。"
   exit 0
 fi
+# #352: an issue body opens with a summary that says what a person has to do; it asks for the answers as long as a row has none
+NEW_BODY=$(printf '%s' "$NEW_BODY" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/clarity-rows.py" summary) || abort "#$NUMBER was not changed (the reason is above)"
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit "$NUMBER" --repo "$GITHUB_REPO" --body "$NEW_BODY" --scrub-attested "$SCRUB_LEVEL" \
   || abort "gh-egress.sh edit 結束碼 $?：正文沒有變更（見 Failure modes）"
 ```

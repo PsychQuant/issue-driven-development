@@ -34,7 +34,7 @@ SHELLS="bash /bin/bash"; command -v zsh > /dev/null 2>&1 && SHELLS="$SHELLS $TMP
 
 # ── a plugin root whose egress is a recorder; every other script is the real one ──
 ROOT="$TMP/root"; mkdir -p "$ROOT/scripts" "$TMP/bin" "$TMP/api"
-for f in target-place.py find-idd-config.sh git-ignore-block.sh lib; do ln -s "$PLUGIN/scripts/$f" "$ROOT/scripts/$f"; done
+for f in target-place.py clarity-rows.py find-idd-config.sh git-ignore-block.sh lib; do ln -s "$PLUGIN/scripts/$f" "$ROOT/scripts/$f"; done
 cat > "$ROOT/scripts/gh-egress.sh" <<'STUB'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$EGRESS_LOG"
