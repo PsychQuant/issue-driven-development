@@ -48,13 +48,19 @@ def command(argv, env):
     return out
 
 
-def issue(repo, rid, writer, root):
+def issue(repo, rid, writer, root, intake_binding=None):
     readback.identity(repo, rid, writer)
     row = readback.read(f"repos/{repo}/issues/{root[2]}")
     readback.lookup.validate_row(row, repo)
     if ("pull_request" in row or row["number"] != root[2]
             or row["id"] != root[3] or row["state"] != "open"):
         raise ValueError("selected issue no longer matches")
+    if intake_binding is not None:
+        request, digest = intake_binding
+        marker = f"<!-- idd:online-intake={request} -->"
+        if (not readback.lookup.candidate(row, repo, writer, marker)
+                or execution.text_digest(row["title"], row["body"]) != digest):
+            raise ValueError("intake payload no longer matches approved request")
     created = row["created_at"]
     if not isinstance(created, str) or not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", created):
         raise ValueError("issue creation time unavailable")
@@ -242,7 +248,7 @@ def admit_child(transaction, packet, repo, rid, writer, root):
                                   member=child[2],depth=depth),3
 
 
-def run(args, packet):
+def run(args, packet, *, intake_binding=None):
     is_child = isinstance(packet,dict) and "child" in packet
     if not is_child:
         contract.object_fields(packet, ("schema_version", "root", "source", "scope", "workflow_revision"))
@@ -252,6 +258,13 @@ def run(args, packet):
     ident = contract.digest(args.journal_id)
     if args.authority != "fixed-local" or root[:2] != (repo.lower(), rid):
         raise ValueError("wrong fixed authority")
+    if not is_child and packet["source"] == "intake" and intake_binding is None:
+        raise ValueError("intake must enter through the canonical scheduling adapter")
+    if intake_binding is not None:
+        if is_child or packet["source"] != "intake":
+            raise ValueError("intake binding only valid for intake root")
+        for value in intake_binding:
+            contract.digest(value)
     if not is_child:
         contract.one_of(packet["source"], ("intake", "patrol", "named"))
         contract.one_of(packet["scope"], contract.SCOPES)
@@ -279,9 +292,9 @@ def run(args, packet):
             return admit_child(transaction,packet,repo,rid,writer,root)
 
         def observe():
-            created = issue(repo, rid, writer, root)
+            created = issue(repo, rid, writer, root, intake_binding)
             clear(repo, root, created)
-            if issue(repo, rid, writer, root) != created:
+            if issue(repo, rid, writer, root, intake_binding) != created:
                 raise ValueError("selected issue changed during read")
 
         def occupied(db):

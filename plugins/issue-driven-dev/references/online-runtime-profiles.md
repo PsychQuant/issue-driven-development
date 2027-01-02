@@ -104,6 +104,43 @@ malformed inputs are refused. The plan always reports `verified: false`,
 `publish_candidate: false`, `merge: false`, `close: false`.
 A host's observations are not signed receipts and cannot grant capabilities.
 
+## Fixed-local root scheduling entry
+
+Only a host with the actual canonical gates and the person's required approval
+may invoke `scripts/online-schedule-native.py`. The host pins the same private
+execution authority directory and journal ID for all selectors, GitHub.com repo
+and numeric writer identity, workflow revision, and resolved scope. Workboard
+is a separate existing authority: do not create another ledger for it.
+
+- `--source intake` consumes the canonical approved intake title/body packet
+  (not a caller-supplied create or resume result), with the configured
+  `--intake-journal-dir`, `--intake-journal-id`, `--scrub-attested` and, when
+  required, `--shown`. It checks the existing execution journal before any
+  create, calls the native intake adapter directly, and derives the root from
+  its fresh durable numeric receipt. No new execution starts while the
+  create outcome is unknown. No separate create or reserve is called by the host.
+- `--source named` or `--source patrol` consumes only
+  `{"schema_version":1,"issue":42}` from an already-authorized selection.
+  The host must still apply the canonical rest/actionability/ownership gates
+  when choosing a patrol candidate; the adapter does not select a backlog.
+  It reads the repository, writer and issue identities instead of trusting a
+  supplied numeric issue ID or caller assertion of open/clear.
+- All three directly call the same native execution admission before
+  checkout, with its canonical existing-work observation and post-reservation
+  read. Intake additionally checks the exact approved title/body digest and
+  marker on those reads. A durable claim withheld after a failed observation
+  remains held, even on restart; it cannot be treated as a new opportunity.
+
+Exit 0, `reserved-once` with `execution_reserved:true`, returns the exact
+root with the existing one-shot run/branch/token receipt. It does **not**
+authorize checkout, dispatch, publishing, merging, closing or review. Exit 3
+must stop without dispatch, even if an issue was created. The trusted host
+must retain the original approved intake packet/key for reconciliation.
+This is a fixed-local scheduling entry, not a real Codex/Dot/Claude scheduler,
+cross-host claim, new approval provider or chain executor. Earlier low-level
+native adapters below are implementation details; don't synthesize their
+observations or bypass this entry for a new root.
+
 ## From a new request to the same IDD run
 
 `/idd-all "description" online --runtime dot --interaction attended --mode single`
@@ -338,12 +375,13 @@ Execution DB schema 3 preserves the text-bound publication and adds durable nati
 All other journal commands take `--journal-dir` and `--journal-id`
 plus a versioned JSON object on stdin. For a trusted fixed GitHub.com host,
 the direct-intake, patrol and named selectors MUST enter
-`scripts/online-execution-native.py` with the same configured
-`--authority fixed-local --repo --repo-id --writer-id --journal-dir --journal-id`.
-The request contains only schema_version, root (numeric identities from the
-selector's fresh readback), source, scope and workflow_revision. The caller
-must not supply issue_state or existing_work; those are observations made by
-the adapter itself. Existing host authorization, eligibility/diagnosis and
+`scripts/online-schedule-native.py` (see the fixed-local root scheduling
+entry above) with the same configured execution authority. The scheduling
+entry internally calls `scripts/online-execution-native.py` with the numeric
+root from the actual intake receipt or issue read, source, scope and workflow
+revision; direct low-level intake root packets without the canonical binding
+are refused. The caller must not supply issue_state or existing_work; those
+are observations made by the adapter itself. Existing host authorization, eligibility/diagnosis and
 the pinned GitHub/git transport configuration remain prerequisites.
 
 The adapter reads the pinned writer, repo and exact open issue identity and

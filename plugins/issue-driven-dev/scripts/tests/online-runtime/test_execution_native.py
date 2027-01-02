@@ -41,7 +41,7 @@ class NativeExecution(unittest.TestCase):
         p = subprocess.run([sys.executable, "-I", str(JOURNAL), "init", "--journal-dir", str(self.ledger)],
                            text=True, capture_output=True, check=True)
         self.identity = json.loads(p.stdout)["journal_id"]
-        self.packet = {"schema_version":1,"root":ROOT,"source":"intake","scope":"chain","workflow_revision":REV}
+        self.packet = {"schema_version":1,"root":ROOT,"source":"named","scope":"chain","workflow_revision":REV}
         self.issue = {"number":42,"id":1042,"state":"open","created_at":"2026-12-01T00:00:00Z",
                       "repository_url":f"https://api.github.com/repos/{REPO}",
                       "html_url":f"https://github.com/{REPO}/issues/42","body":"fixture"}
@@ -53,7 +53,7 @@ class NativeExecution(unittest.TestCase):
 from pathlib import Path
 d=Path(os.environ['FIXTURE_ROOT'])
 args=sys.argv[1:]
-if args[0]!='api' or '-X' in args or '--method' in args: sys.exit(91)
+if args[0]!='api' or '--method' in args: sys.exit(91)
 if config_host := os.environ.get('FIXTURE_REQUIRE_HOST'):
     if args[-2:] != ['--hostname',config_host]: sys.exit(95)
 key=args[1]
@@ -61,12 +61,33 @@ with (d/'calls').open('a') as f:
     fcntl.flock(f,fcntl.LOCK_EX)
     f.write(key+'\\n')
 config=json.loads((d/'responses').read_text())
+if '-X' in args:
+    if not config.get('intake') or key != 'repos/owner/repo/issues' or args[2:-2] != ['-X','POST','--input','-']:
+        sys.exit(91)
+    payload=json.load(sys.stdin)
+    row=dict(config['repos/owner/repo/issues/42'], title=payload['title'], body=payload['body'], user={'id':19})
+    try:
+        with (d/'created').open('x') as f: json.dump(row,f)
+    except FileExistsError: sys.exit(93)
+    if config.get('lost'): sys.exit(1)
+    print(json.dumps(row)); sys.exit(0)
+if config.get('intake') and ('/issues?' in key or key.endswith('/issues/42')):
+    row=json.loads((d/'created').read_text()) if (d/'created').exists() and config.get('visible',True) else None
+    if row and ((config.get('late_edit') and (d/'saw-open-list').exists())
+                or (config.get('late_edit_after_reserve') and (d/'open-list-reads').exists()
+                    and len((d/'open-list-reads').read_text().splitlines())>=2)):
+        row['body'] += 'edited after selection'
+    print(json.dumps(([row] if row else []) if '/issues?' in key else row))
+    sys.exit(0)
 if '/pulls?' in key:
     from urllib.parse import parse_qs,urlparse
     q=parse_qs(urlparse(key).query)
     label='open' if q.get('state')==['open'] else 'merged'
     if config.get('fail_'+label): sys.exit(1)
     rows=config[label]
+    if label=='open':
+        (d/'saw-open-list').touch()
+        with (d/'open-list-reads').open('a') as f: f.write('read\\n')
     if config.get('barrier') and label=='open':
         with (d/'arrivals').open('a+') as f:
             fcntl.flock(f,fcntl.LOCK_EX)
@@ -138,6 +159,110 @@ print(json.dumps(config[key]))
         self.assertEqual(code,3,out)
         self.assertFalse(out["execution_reserved"],out)
         self.assertNotIn("owner_token",out)
+
+    def setup_schedule(self):
+        self.intake_ledger=self.dir/"intake"
+        self.intake_ledger.mkdir(mode=0o700)
+        script=SCRIPTS/"online-intake-journal.py"
+        out=subprocess.check_output([sys.executable,"-I",str(script),"init",
+                                     "--journal-dir",str(self.intake_ledger)],text=True)
+        self.intake_id=json.loads(out)["journal_id"]
+        self.responses["intake"]=True
+        request="b"*64
+        title="New issue"
+        body=f"## Problem\nFixture only.\n<!-- idd:online-intake={request} -->\n"
+        digest=hashlib.sha256((title+"\0"+body).encode()).hexdigest()
+        self.intake_packet={"schema_version":1,"repo":REPO,"request_id":request,
+                            "payload_sha256":digest,"title":title,"body":body,
+                            "approval":{"status":"approved","repo":REPO,"request_id":request,
+                                        "payload_sha256":digest}}
+        (self.dir/"claude.json").write_text("{}")
+        self.env.update(IDD_CLAUDE_JSON=str(self.dir/"claude.json"),
+                        FIXTURE_REQUIRE_HOST="github.com")
+
+    def schedule_start(self,source="intake",*,ledger_id=None,packet=None):
+        nxt=self.dir/"responses.next"
+        nxt.write_text(json.dumps(self.responses)); nxt.replace(self.dir/"responses")
+        args=[sys.executable,"-I",str(SCRIPTS/"online-schedule-native.py"),
+              "--authority","fixed-local","--repo",REPO,"--repo-id","55","--writer-id","19",
+              "--journal-dir",str(self.ledger),"--journal-id",ledger_id or self.identity,
+              "--scope","chain","--workflow-revision",REV,"--source",source]
+        if source=="intake":
+            args += ["--intake-journal-dir",str(self.intake_ledger),"--intake-journal-id",self.intake_id,
+                     "--scrub-attested","warn"]
+        data = self.intake_packet if source=="intake" else {"schema_version":1,"issue":42}
+        p=subprocess.Popen(args,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
+                           text=True,env=self.env)
+        p.stdin.write(json.dumps(data if packet is None else packet)); p.stdin.close(); p.stdin=None
+        return p
+
+    def schedule(self,**kwargs): return self.finish(self.schedule_start(**kwargs))
+
+    def test_schedule_intake_and_patrol_one_root(self):
+        self.setup_schedule()
+        # First actually create and bind the issue, but lose visibility before the
+        # execution adapter can make a reservation.
+        self.responses.update(lost=True,visible=False)
+        self.assert_held(self.schedule())
+        self.assertTrue((self.dir/"created").exists())
+        self.assertEqual(self.count(),0)
+        self.responses.update(visible=True,barrier=True)
+        one=self.schedule_start()
+        two=self.schedule_start(source="patrol")
+        results=[self.finish(one),self.finish(two)]
+        self.assertCountEqual([c for c,_ in results],[0,3],results)
+        self.assertEqual(self.count(),1)
+        self.assertEqual(len([r for r in results if r[1]["execution_reserved"]]),1)
+        self.assertTrue(all(r[1].get("root",ROOT)==ROOT for r in results))
+        self.assert_held(self.schedule(source="named"))
+        self.assert_held(self.schedule())
+        self.assertEqual(sum(x=="repos/owner/repo/issues" for x in (self.dir/"calls").read_text().splitlines()),1)
+
+    def test_schedule_invalid_execution_authority_prevents_issue_creation(self):
+        self.setup_schedule()
+        self.assert_held(self.schedule(ledger_id="e"*64))
+        self.assertFalse((self.dir/"created").exists())
+        self.assertEqual(self.count(),0)
+
+    def test_schedule_intake_edit_between_readback_and_admission_holds(self):
+        self.setup_schedule()
+        self.responses["late_edit"]=True
+        self.assert_held(self.schedule())
+        self.assertTrue((self.dir/"created").exists())
+        self.assertEqual(self.count(),0)
+        self.assert_held(self.schedule())
+        self.assertEqual(self.count(),0)
+
+    def test_schedule_intake_edit_after_reservation_withholds_owner_permanently(self):
+        self.setup_schedule()
+        self.responses["late_edit_after_reserve"]=True
+        self.assert_held(self.schedule())
+        self.assertTrue((self.dir/"created").exists())
+        self.assertEqual(self.count(),1)
+        with sqlite3.connect(self.ledger/"execution.sqlite3") as db:
+            self.assertEqual(db.execute("SELECT ready FROM native_nodes").fetchall(),[(0,)])
+        self.responses["late_edit_after_reserve"]=False
+        self.assert_held(self.schedule())
+        self.assert_held(self.schedule(source="patrol"))
+        self.assertEqual(self.count(),1)
+        self.assertEqual(sum(x=="repos/owner/repo/issues" for x in (self.dir/"calls").read_text().splitlines()),1)
+
+    def test_raw_intake_root_cannot_bypass_canonical_schedule(self):
+        self.assert_held(self.call(packet=dict(self.packet,source="intake")))
+        self.assertEqual(self.count(),0)
+        self.assertFalse((self.dir/"calls").exists())
+
+    def test_schedule_named_reads_actual_identity_and_rejects_forged_packet(self):
+        self.setup_schedule()
+        self.responses.pop("intake")
+        self.assert_held(self.schedule(source="named",packet={"schema_version":1,"issue":42,"issue_id":999}))
+        self.assertEqual(self.count(),0)
+        code,out=self.schedule(source="named")
+        self.assertEqual(code,0,out)
+        self.assertEqual(out["root"],ROOT)
+        self.assertTrue(out["execution_reserved"])
+        self.assertEqual(self.count(),1)
+        self.assertFalse((self.dir/"created").exists())
 
     def declaring(self):
         return {"number":88,"body":"Refs #42","created_at":"2026-12-02T00:00:00Z",
