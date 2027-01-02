@@ -666,6 +666,33 @@ An OPTIONAL string choosing **what a `/idd-all` run does with its branch once th
 
 **Trade-off note.** A value the run cannot read keeps the branch, so a typo costs a leftover branch and never a deletion. The other direction is not symmetric: when the rules of the person running `/idd-all` do not allow deleting branches, they have to say so with `--keep-branch` or this field, because the deletion is done by the helper and not by the model.
 
+### `.claude/.idd/repo.json`: the settings of a repository (#460)
+
+This is another file than the configuration above. `.claude/.idd/local.json` belongs to one clone and is usually not tracked, so another machine, another person and a new cloud container do not have it. `.claude/.idd/repo.json` is tracked, and every run of IDD in the repository follows it:
+
+```json
+{
+  "auto_merge": false
+}
+```
+
+| `auto_merge` on the default branch of `origin` | A run with a clean verify |
+|-----------------|-----------------|
+| no file, or no such field | merges (or pushes) and closes, as without the file |
+| `true` | the same |
+| `false` | stops at verified: a person merges the pull request, or pushes the commits of a direct-commit run, and runs `/idd-close #N` |
+| anything else, a field of another name, a field given twice, broken JSON, a symbolic link, a `.claude` or `.claude/.idd` that is a link or a submodule, or `origin` cannot be read | stops at verified and says why |
+
+**When to set it.** When reaching the default branch is a release: a plugin marketplace that serves that branch, GitHub Pages from a branch, a Vercel or Netlify integration, a release command the close stage does not know. The close stage recognizes only workflows that publish on a push; it does not guess the others. To look at one run before it merges, use `--review`.
+
+**Where it is read.** From the default branch of `origin`, fetched at that moment: when the run is recorded (one line, `→ Repository setting: …`), in the close stage after the verify gate accepted the round, and right before the merge or the push. Neither the working tree nor the branch of the run counts, so a pull request cannot change the rule for its own merge.
+
+**Ignored paths.** Many repositories ignore `.claude/`, and a third-party clone ignores `.claude/.idd/`. That does not matter for reading, nor after the file is tracked. The first `git add` needs `-f`, and `git status` does not remind you. `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/repo-settings.py" set auto_merge false --cwd <clone>` writes the file and says what is left to do; `show --cwd <clone>` prints what `origin` says.
+
+**With other settings.** Either of `--review` and this file stops a run, and no flag sets the file aside. `pr_policy` says how the work is handed over, this file who merges it: with `never` and `auto_merge: false` the commits stay in the clone. A rest run takes no open pull request over, does every issue and leaves each at verified; several pull requests are then open at once and can conflict. Their text says that a person merges, so a later rest run leaves them alone also after the setting is gone.
+
+**Further fields.** The reader is `scripts/lib/reposettings.py`. A new setting is a new field there. A version of IDD that does not know a field treats the file as unreadable and merges nothing.
+
 ### `project_tests` field
 
 An OPTIONAL object choosing **how IDD runs the tests of the project it works on, when IDD composes the command itself** (#467; the command comes from `scripts/project-test.py`, the contract is `openspec/specs/project-test-policy`, the prose is [`project-tests.md`](project-tests.md)):

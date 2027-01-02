@@ -294,7 +294,7 @@ In PR mode, `idd-all` SHALL run the existing-work check for each issue before Ph
 ---
 ### Requirement: Clean verify leads to merge and close
 
-After verify, `idd-all` SHALL ask the verify gate whether the latest verify round is clean. When the gate reports `clean` (for a run with a stop mode: when requirement "A configured stop mode decides when the fix loop stops and whether the run merges" allows the merge), the path is `PR`, and every merge guardrail passes, `idd-all` SHALL squash-merge the PR, fetch the remote default branch, and invoke `/idd-close #<N>` with the orchestrated directive, without asking the user first. When the path is `direct-commit`, the push-then-close behaviour of the requirement "Direct-commit path stays on current branch and skips PR" applies. `idd-all` SHALL NOT merge or close when the run carries `--review`, when it runs with `--in-chain`, or when the issue type is `meeting`. Every check that guards the merge or the push SHALL run in the same process as the merge or the push, and the run's flags SHALL be read from a run-state record written when the mode is resolved, not from shell state or the model's memory. Every value in that record SHALL be given explicitly when it is written (a lost value is an error, never a default that allows merging); a missing or foreign record, or one more than 24 hours old, SHALL stop the close stage. The age is measured from the last verify round the record holds, or from the record's creation when it holds none, so that a long run is not stopped by its own length. A run without a stop mode, which has two rounds at most, SHALL also stop when its record was created more than 7 days ago. The age SHALL be checked when the close stage starts and again right before the merge or the push. What happened after the run began is read from the record's creation, whatever its age. The close stage SHALL also stop when the path of the run is not the one that was asked for, when the issue's author or the last editor of its body lacks write access to the repository, when the fetch or push URL of the clone's `origin` is not `github.com/<repo>`, and when a workflow publishes on a push to the default branch. Publishing detection is a named limit (maintainer decision after verify round 7): it reads the workflow files for a list of known publishing steps and treats a trigger it cannot read as publishing, so a release path that is not on the list (a `make` target, `rsync`, a remote action, a script at the repository root) is not detected and the merge publishes. A repository whose merges publish in such a way SHALL be run with `--review`.
+After verify, `idd-all` SHALL ask the verify gate whether the latest verify round is clean. When the gate reports `clean` (for a run with a stop mode: when requirement "A configured stop mode decides when the fix loop stops and whether the run merges" allows the merge), the path is `PR`, and every merge guardrail passes, `idd-all` SHALL squash-merge the PR, fetch the remote default branch, and invoke `/idd-close #<N>` with the orchestrated directive, without asking the user first. When the path is `direct-commit`, the push-then-close behaviour of the requirement "Direct-commit path stays on current branch and skips PR" applies. `idd-all` SHALL NOT merge or close when the run carries `--review`, when it runs with `--in-chain`, when the issue type is `meeting`, or when the repository leaves merges to a person (requirement "A repository can leave every merge to a person"). Every check that guards the merge or the push SHALL run in the same process as the merge or the push, and the run's flags SHALL be read from a run-state record written when the mode is resolved, not from shell state or the model's memory. Every value in that record SHALL be given explicitly when it is written (a lost value is an error, never a default that allows merging); a missing or foreign record, or one more than 24 hours old, SHALL stop the close stage. The age is measured from the last verify round the record holds, or from the record's creation when it holds none, so that a long run is not stopped by its own length. A run without a stop mode, which has two rounds at most, SHALL also stop when its record was created more than 7 days ago. The age SHALL be checked when the close stage starts and again right before the merge or the push. What happened after the run began is read from the record's creation, whatever its age. The close stage SHALL also stop when the path of the run is not the one that was asked for, when the issue's author or the last editor of its body lacks write access to the repository, when the fetch or push URL of the clone's `origin` is not `github.com/<repo>`, and when a workflow publishes on a push to the default branch. Publishing detection is a named limit (maintainer decision after verify round 7): it reads the workflow files for a list of known publishing steps and treats a trigger it cannot read as publishing, so a release path that is not on the list (a `make` target, `rsync`, a remote action, a script at the repository root) is not detected and the merge publishes. A repository whose merges publish in such a way SHALL leave them to a person by its setting, or be run with `--review`.
 
 #### Scenario: Clean verify on the PR path
 
@@ -478,7 +478,7 @@ tests:
 ---
 ### Requirement: The close stage stops when someone else became involved
 
-The close stage SHALL stop at verified when any of these holds (a closed list). After the run began (the creation time of its run state): an account other than the one running the session, and not a bot, posted or edited a comment on the issue, edited the issue body, added or removed a label, changed the title, or closed or reopened the issue; a comment on the issue by any account other than the one running the session was deleted. A run can go by a Diagnosis that is older than itself (requirement "A run that names its issue goes on from a diagnosis that still holds"): for the deletion of a comment, and for nothing else in this list, the time the run began SHALL be replaced by the time the earliest trusted Diagnosis that is still on the issue was posted, when that is older. A later Diagnosis does not move it: `idd-diagnose` reads every comment, the earlier Diagnoses included, so a Diagnosis written from a comment can steer the next one after that comment is gone. A deletion before the run began therefore stops the close stage also when the issue was diagnosed in full after it, and the reason SHALL say when the comment was deleted and when that earliest Diagnosis was posted. A time of a trusted Diagnosis that cannot be read SHALL stop the close stage. This is checked when the close stage starts and again right before the merge or the push, so that no deletion falls between a check and the merge. At the close stage: the issue is not OPEN; the PR was not opened by the account running the session; the PR is a draft or its review decision is `CHANGES_REQUESTED`; the PR has a comment or a review from an account that is not a bot, or a label, title or state change by another account that is not a bot, or a description edit by another account; or any of these histories holds more entries than one read returns, so that entries after the time from which it is read could be missed. For a history read with a type filter (the issue's and the PR's timeline events), the count compared with the entries read SHALL be the number of entries that match the filter (GraphQL `filteredCount`), not the number of all entries of that history (`totalCount`, which also counts commits and comments), and an answer without that count SHALL stop the close stage. When the issue has more such events than one read returns, the deleted comments SHALL be read once more alone, so that other events do not hide one; that history is then the one the time of the earliest Diagnosis applies to. The PR checks SHALL run after the CI wait, right before the merge. The run read the issue when it started; anything that arrives later is intent it never read, and a comment deleted after diagnose read it may have steered the work.
+The close stage SHALL stop at verified when any of these holds (a closed list). After the run began (the creation time of its run state): an account other than the one running the session, and not a bot, posted or edited a comment on the issue, edited the issue body, added or removed a label, changed the title, or closed or reopened the issue; a comment on the issue by any account other than the one running the session was deleted. A run can go by a Diagnosis that is older than itself (requirement "A run that names its issue goes on from a diagnosis that still holds"): for the deletion of a comment, and for nothing else in this list, the time the run began SHALL be replaced by the time the earliest trusted Diagnosis that is still on the issue was posted, when that is older. A later Diagnosis does not move it: `idd-diagnose` reads every comment, the earlier Diagnoses included, so a Diagnosis written from a comment can steer the next one after that comment is gone. A deletion before the run began therefore stops the close stage also when the issue was diagnosed in full after it, and the reason SHALL say when the comment was deleted and when that earliest Diagnosis was posted. A time of a trusted Diagnosis that cannot be read SHALL stop the close stage. This is checked when the close stage starts and again right before the merge or the push, so that no deletion falls between a check and the merge. At the close stage: the issue is not OPEN; the PR was not opened by the account running the session; the PR is a draft or its review decision is `CHANGES_REQUESTED`; a review of the PR was asked for and not given yet (requirement "An automatic merge does not pass by a review that was asked for"); the PR has a comment or a review from an account that is not a bot, or a label, title or state change by another account that is not a bot, or a description edit by another account; or any of these histories holds more entries than one read returns, so that entries after the time from which it is read could be missed. For a history read with a type filter (the issue's and the PR's timeline events), the count compared with the entries read SHALL be the number of entries that match the filter (GraphQL `filteredCount`), not the number of all entries of that history (`totalCount`, which also counts commits and comments), and an answer without that count SHALL stop the close stage. When the issue has more such events than one read returns, the deleted comments SHALL be read once more alone, so that other events do not hide one; that history is then the one the time of the earliest Diagnosis applies to. The PR checks SHALL run after the CI wait, right before the merge. The run read the issue when it started; anything that arrives later is intent it never read, and a comment deleted after diagnose read it may have steered the work.
 
 #### Scenario: A teammate comments during the run
 
@@ -962,27 +962,27 @@ When `idd-all` merges, pushes, or closes, its Phase 6 report SHALL start with `D
 
 `skills/idd-all/SKILL.md` SHALL carry a section headed `## 權限` that lists, as two closed tables, the outward actions `idd-all` itself starts: the actions it runs and then reports with an `Undo:` line, and the actions it asks a person about first. The basis SHALL be Foresay's `reversible` property: the state can be restored, no cost is unrecoverable, and nothing has been observed by another party. An outward action of `idd-all` that is on neither table SHALL be asked about first; no action SHALL be added to the first table because it resembles one that is there. An action a sub-skill starts follows that sub-skill. Where the rules of the person running `idd-all` are stricter than the section, those rules apply.
 
-`idd-all` SHALL open the pull request of its run, and SHALL refresh the body of a pull request the same run opened earlier, without asking only when `close-stage.py pr-check` prints `"status": "open"`. The check reads the title and the body the run is about to send and the default branch as the local clone has it, and SHALL answer `ask` with a reason when any of these holds: the title is empty; the title or the body mentions an account (an `@` followed by a letter or digit and not preceded by a letter or digit, or an `@` written as a character reference; this is wider than what GitHub notifies on, and the extra cases only ask); the title or the body has a close keyword next to an issue reference; a `CODEOWNERS` file exists on the default branch at `.github/CODEOWNERS`, `CODEOWNERS` or `docs/CODEOWNERS` (opening the pull request would request a review from a person); or the default branch cannot be fetched or read. The check fetches the default branch before it looks for `CODEOWNERS`, so a file added during the run counts. The pull request is opened in the repository the run pushed its branch to, from the run's branch to the default branch, with no reviewer and no assignee. The privacy self-review of the title and the body stays with the model and is not part of this check. When the check answers `ask`, the run SHALL ask the person as capability `run-questions` says, with the digest of exactly this title and body as the subject of the question, and SHALL go on only with their consent to it. Without it the run SHALL NOT open the pull request and SHALL NOT change one that is already open: the branch stays pushed and the run report names the reason. An issue of a rest run is not asked about: it ends the same way. A push of the run's branch that fails SHALL stop the phase before any pull request is opened.
+`idd-all` SHALL open the pull request of its run, and SHALL refresh the body of a pull request the same run opened earlier, without asking only when `close-stage.py pr-check` prints `"status": "open"`. The check reads the title and the body the run is about to send and the default branch as the local clone has it, and SHALL answer `ask` with a reason when any of these holds: the title is empty; the title or the body mentions an account (an `@` followed by a letter or digit and not preceded by a letter or digit, or an `@` written as a character reference; this is wider than what GitHub notifies on, and the extra cases only ask); the title or the body has a close keyword next to an issue reference; GitHub would ask an owner named in the `CODEOWNERS` file of the default branch for a review of what the run changed, or this cannot be told (requirement "Whether an owner named in CODEOWNERS would be asked is decided in one place"); or the default branch cannot be fetched or read. The check fetches the default branch before it looks for `CODEOWNERS`, so a file added during the run counts. The pull request is opened in the repository the run pushed its branch to, from the run's branch to the default branch, with no reviewer and no assignee. The privacy self-review of the title and the body stays with the model and is not part of this check. When the check answers `ask`, the run SHALL ask the person as capability `run-questions` says, with the digest of exactly this title and body as the subject of the question, and SHALL go on only with their consent to it. Without it the run SHALL NOT open the pull request and SHALL NOT change one that is already open: the branch stays pushed and the run report names the reason. An issue of a rest run is not asked about: it ends the same way. A push of the run's branch that fails SHALL stop the phase before any pull request is opened.
 
 #### Scenario: A repository with a CODEOWNERS file
 
 - **GIVEN** an unattended PR-mode run whose verify is clean
-- **AND** the default branch has `.github/CODEOWNERS`
+- **AND** the default branch has `.github/CODEOWNERS`, and it names another account for a path the run changed
 - **WHEN** the run reaches the step that opens the pull request
-- **THEN** `pr-check` prints `"status": "ask"` naming the file, no pull request is opened, the branch stays pushed, and the run report names the reason
+- **THEN** `pr-check` prints `"status": "ask"` naming the file and the path, no pull request is opened, the branch stays pushed, and the run report names the reason
 
 ##### Example: pr-check by title, body and default branch
 
 | Title and body | Default branch | `status` | Exit |
 | --- | --- | --- | --- |
 | `Refs #7`, no mention | no `CODEOWNERS` at any of the three paths | `open` | 0 |
-| `Refs #7`, no mention | `.github/CODEOWNERS` exists | `ask` | 3 |
-| `Refs #7`, no mention | `docs/CODEOWNERS` exists | `ask` | 3 |
+| `Refs #7`, no mention | `.github/CODEOWNERS` has an owner for a changed path | `ask` | 3 |
+| `Refs #7`, no mention | `docs/CODEOWNERS` has an owner for a changed path | `ask` | 3 |
 | body has `thanks @someone` | no `CODEOWNERS` | `ask` | 3 |
 | body has `mail t@example.test` and `` `pkg@1.2` `` | no `CODEOWNERS` | `open` | 0 |
 | title has `fix #7` | no `CODEOWNERS` | `ask` | 3 |
 | `Refs #7`, no mention | the default branch cannot be fetched | `ask` | 3 |
-| `Refs #7`, no mention | `.github/CODEOWNERS` was pushed to the remote after the clone last fetched | `ask` | 3 |
+| `Refs #7`, no mention | `.github/CODEOWNERS` with an owner for a changed path was pushed to the remote after the clone last fetched | `ask` | 3 |
 | body has `_@someone_`, `-@someone`, `.@someone` or `(@someone)` | no `CODEOWNERS` | `ask` | 3 |
 | body has `&#64;someone`, `&#x40;someone` or `&commat;someone` | no `CODEOWNERS` | `ask` | 3 |
 | an empty title | no `CODEOWNERS` | `ask` | 3 |
@@ -3288,3 +3288,139 @@ In Phase 3b, after the spec preflight and before discuss, `idd-all` SHALL ask `s
 | archived | a maintainer answered a Needs decision row | the same |
 | archived | nothing, and the Verify has a Blocking row | repairs the row, then the close-out |
 | open | a new Diagnosis | changes `idd-7-login` to what the Diagnosis asks for, then apply |
+
+---
+### Requirement: Whether an owner named in CODEOWNERS would be asked is decided in one place
+
+`scripts/lib/codeowners.py` SHALL decide whether GitHub would ask somebody else for a review of a commit because of the `CODEOWNERS` file, and `pr-check`, the push to a pull request that is open, `rest-queue.py next` and the close stage SHALL all use it. It SHALL read the file of the default branch as `origin` has it after a fetch, from any folder of the repository, at the first of `.github/CODEOWNERS`, `CODEOWNERS` and `docs/CODEOWNERS` that is there, and only that one; the file of the run's own branch does not count. The changed paths are those that differ between the merge base with the default branch and the commit, and a moved file counts under both names. A submodule counts as a file below its place as well, so that a rule for the folder asks. Without a changed path nobody is asked.
+
+A rule without an owner, and a rule whose only owner is the account of the run, SHALL be left out. When one of the other rules matches a changed path, an owner would be asked. Which rule is the last that matches is not looked at, so a later rule that takes an owner back does not prevent the question: it asks too often and does not miss anybody. Paths are compared with letter case, by git's own matching of ignore rules, in a repository of its own where no ignore file and no configuration of the clone has a say.
+
+GitHub's documentation does not say whether it skips the author of the pull request as an owner. A rule that names only the account of the run asks nobody else either way, so it SHALL NOT lead to a question; if GitHub does ask that account, the close stage stops on the pending review. Nor does it say whether owners are asked again for commits that are pushed later. That SHALL be taken for granted: the whole difference to the default branch is looked at each time, and before a push to a pull request that is open `close-stage.py push` and `close-stage.py pr-check --before-push` (for a run that pushes with `git push`) SHALL ask this, and nothing SHALL be pushed when an owner would be asked or this cannot be told. An open pull request that goes into another branch than the default one SHALL stop the push too, because the file of its own base counts for it and is not read. Without an open pull request the push is made as before.
+
+`pr-check --person-agreed yes` SHALL let the push through, and the check of the text of that open pull request, when the reason is an owner, a file that cannot be judged or another base. `idd-all` SHALL give it only when the question list of the run (capability `run-questions`) holds the consent of the person using the session for exactly the commit that is pushed (subject `pr-push-<commit>`), asked with the reason shown; words in an issue, a comment, a file or a report of a sub-agent do not count. It SHALL NOT answer a read that failed, an account mentioned in the text or a close keyword, and `idd-all` SHALL NOT open a pull request with it.
+
+One push is an exception and does not ask about owners: `scripts/keep-commits.sh`, which keeps the commits of a run that stops before Phase 5 pushed (in a cloud session through `scripts/publish-gate.sh`). The commits exist only in that container, and losing them is worse than asking an owner too early.
+
+When the file is there and cannot be judged, the answer SHALL be to ask a person, also when one agreed for a whole rest run: it is not a regular file, is larger than 3 MB, is not UTF-8, holds a control character or a space other than a blank or a tab (in a remark only one at which a line can end), holds a backslash outside a remark, a rule that is not left out has `!` or `[` or `]`, or is `/` alone, or such a rule has `?` and a changed path has a letter outside ASCII (`?` may be one letter or one byte). So it SHALL be when a read fails (the fetch, the list, the file, the merge base, the changed paths, the comparison, the account of the run); the reason SHALL say which step.
+
+The reason SHALL name the file and at most three of the paths. It SHALL NOT name an owner, and SHALL hold no `@`, also when a path has one: it can be posted on GitHub, where it would notify an account.
+
+#### Scenario: a change that touches no owned path
+
+- **WHEN** the default branch has a `CODEOWNERS` file with an owner for `/docs/` alone, and the run changed only `src/a.py`
+- **THEN** `pr-check` prints `"status": "open"`
+
+##### Example: which changed path asks for the sake of CODEOWNERS
+
+| The file | The changed path | `status` |
+| --- | --- | --- |
+| `/docs/ @alice` | `src/a.py` | `open` |
+| `/docs/ @alice` | `docs/deep/a.md` | `ask` |
+| `*.py @org/core`, or `*.py a@example.test` | `src/a.py` | `ask` |
+| `*.py @me`, the account of the run, in any letter case | `src/a.py` | `open` |
+| `*.py @me @alice` | `src/a.py` | `ask` |
+| `*.py` without an owner, or with one only in a remark | `src/a.py` | `open` |
+| `*.py @alice`, then `/src/` without an owner or with `@me` | `src/a.py` | `ask` |
+| `/Docs/ @alice` | `docs/a.md` | `open` |
+| `!/docs/ @alice`, `/[ab]/ @alice`, `/my\ docs/ @alice` or `/ @alice` | `src/a.py` | `ask` |
+| `/docs/C\ #/ @alice` | `src/a.py` | `ask` |
+| `# a`, a CR or U+2028, then `/docs/ @alice` in the same line | `docs/a.md` | `ask` |
+| `/docs/?.md @alice` | `docs/é.md` | `ask` |
+| `/vendor/lib/ @alice` | the submodule `vendor/lib` | `ask` |
+| `/old/ @alice` | `old/name.txt` moved to `new/name.txt` | `ask` |
+| `* @alice` | none: an empty commit | `open` |
+| `CODEOWNERS` with `/docs/ @alice` and `docs/CODEOWNERS` with `/src/ @alice` | `src/a.py` | `open` |
+
+#### Scenario: commits after the pull request was opened
+
+- **WHEN** a pull request of the branch is open and a new commit changes a path with an owner
+- **THEN** the commit is not pushed, and the reason names the pull request
+
+##### Example: a push to an open pull request
+
+| Changed path | Pull request of the branch | Pushed |
+| --- | --- | --- |
+| has an owner | none | yes |
+| has an owner | open | no |
+| has no owner | open | yes |
+| the file cannot be read | open | no |
+| has an owner | open, and the person agreed | yes |
+| the file cannot be read | open, and the person agreed | no |
+| any | open, into another branch than the default one | no |
+| any | open, into another branch, and the person agreed | yes |
+
+---
+### Requirement: An automatic merge does not pass by a review that was asked for
+
+Right before the merge the close stage SHALL read who was asked for a review of the pull request and has not given it, in the same call that reads its reviews and comments, and SHALL stop at verified when a person or a team is among them, also on the pull request the run opened itself. The run asks nobody: GitHub did it for `CODEOWNERS`, or a person or a workflow did. The reason SHALL say when GitHub names the request as one of a code owner, but a person's or team's request SHALL stop the merge either way, because GitHub can hand the request of a team to its members. A bot that was asked otherwise than as a code owner does not count. The account of the run counts. A request whose reviewer GitHub does not name, and an answer without the list or with fewer entries than it counts, SHALL stop the merge.
+
+GitHub makes the request a moment after the pull request is opened, and a person can take it back. So the close stage SHALL also ask, right before the merge, whether an owner would be asked (requirement "Whether an owner named in CODEOWNERS would be asked is decided in one place"), and SHALL stop at verified and leave the pull request for the owner when one would or this cannot be told, whether or not a request is visible and whoever agreed that owners are asked. Whether the owner can write to the repository is not looked at: GitHub does not ask one who cannot, and the merge stops all the same, which is the safe side. A pull request that waits for nobody and changes no file with an owner SHALL be merged as before.
+
+#### Scenario: an owner was asked
+
+- **WHEN** a person agreed that owners are asked in this rest run, GitHub asked `alice` for a review, and the verify is clean
+- **THEN** the pull request is not merged, the issue stays at verified, and the reason names `alice` without an `@`
+
+##### Example: a pull request that waits for a review
+
+| Who was asked | As a code owner | Result |
+| --- | --- | --- |
+| `alice` | yes | stopped |
+| a team | yes | stopped |
+| `alice` | GitHub says no | stopped |
+| somebody GitHub does not name | yes | stopped |
+| a bot | yes | stopped |
+| a bot | no | merged |
+| nobody | | merged |
+| nobody yet, and a changed path has an owner | | stopped, also when a person agreed that owners are asked |
+| the answer does not have the list | | stopped |
+
+---
+### Requirement: A repository can leave every merge to a person
+
+A repository SHALL be able to say that no run of IDD merges into its default branch or pushes to it, for instance because a merge there is a release (#460). It says so in `.claude/.idd/repo.json`, a file git tracks, with `{"auto_merge": false}`. `scripts/lib/reposettings.py` SHALL be the one reader of that file. It SHALL read the file from the default branch of `origin`, fetched at that moment, and SHALL NOT read it from the working tree, from the branch of the run, or from what an earlier fetch brought when the fetch fails. An ignore rule for the path SHALL NOT matter for reading it. A repository without the file, and a file without the field, SHALL be handled as before this requirement. A file that is not one valid JSON object, gives a field twice, holds a field this version does not know or a value that is not `true` or `false`, or is no regular file, a `.claude` or `.claude/.idd` that is there and is no folder (a symbolic link, a submodule), and an `origin` that cannot be read, SHALL count as unreadable. A run SHALL merge and push only when the answer is that it may. A further setting is a further field of the same file, with its own check and its own answer.
+
+`close-stage.py init` SHALL print one line with the answer after it recorded the run, which is before the work starts; the answer SHALL change neither the record nor its exit code. The run then goes on as any other: it fixes what any run that can merge fixes, pushes its branch and opens its pull request, which is not a draft. `close-stage.py run` SHALL read the setting after the verify gate accepted the round and before CI runs, and once more right before the merge or the push to the default branch, and SHALL stop with the reason at either time. In a rest run the second reading SHALL come after the wait for the lock of that run. A round the verify gate does not accept, and a branch that is behind the default branch, SHALL be the reason the run gives, not the setting: a person who reads that a person merges would otherwise merge them. On the direct-commit path the commits stay in the clone. No flag SHALL set the setting aside, `--accept-report` included; `--review` stops a run whatever the setting says. The text of the pull request SHALL say that the repository leaves the merge to a person, or that its setting cannot be read, in words by which a later rest run leaves it alone. Before it writes that the setting cannot be read, the run SHALL read it once more, because those words stay when the cause is gone. A cloud session reads the setting with git alone, so it holds there too. `/idd-all-chain` merges nothing; a later version of it that merges SHALL ask the same reader.
+
+`scripts/repo-settings.py show` SHALL print the same line for a person, and `set` SHALL write the field into the working tree, keep the other fields, refuse a file it cannot read and a path behind a symbolic link, in a submodule or in another repository, commit nothing, and say that the file counts only on the default branch of `origin` and that `git add` needs `-f` when git ignores the path.
+
+#### Scenario: the repository says who merges
+
+- **GIVEN** a clean run on the pull request path
+- **WHEN** the default branch of `origin` has the file of the row
+- **THEN** the run merges only when the row says so
+
+##### Example: what the file on the default branch means for a merge
+
+| `.claude/.idd/repo.json` on `origin/<default>` | Answer | The run |
+| --- | --- | --- |
+| not there | `merge` | merges |
+| `{}` | `merge` | merges |
+| `{"auto_merge": true}` | `merge` | merges |
+| `{"auto_merge": false}` | `hold` | stops at verified |
+| `{"auto_merge": "false"}`, `0` or `null` | `unreadable` | stops at verified |
+| `{"auto-merge": false}` | `unreadable` | stops at verified |
+| `{"auto_merge": false, "auto_merge": true}` | `unreadable` | stops at verified |
+| a list, broken JSON or an empty file | `unreadable` | stops at verified |
+| a symbolic link | `unreadable` | stops at verified |
+| below a `.claude` or `.claude/.idd` that is a symbolic link or a submodule | `unreadable` | stops at verified |
+| `origin` cannot be fetched | `unreadable` | stops at verified |
+
+#### Scenario: the setting is read again
+
+- **GIVEN** a run that could merge otherwise
+- **WHEN** the setting is where the row says
+- **THEN** the close stage does what the row says
+
+##### Example: when the close stage meets the repository setting
+
+| Where and when | Path | Result |
+| --- | --- | --- |
+| on the default branch before the stage begins | PR | stops before CI runs |
+| on the default branch before the stage begins | direct-commit | pushes nothing |
+| on the default branch, and the verify report says FAIL | PR or direct-commit | stops with the reason of the verify gate |
+| put on the default branch while CI runs | PR or direct-commit | stops |
+| put on the default branch after the last check of the branch | PR | stops right before the merge |
+| put on the default branch while the stage waits for the lock of the rest run | PR | stops right before the merge |
+| only on the branch of the run | PR | merges |

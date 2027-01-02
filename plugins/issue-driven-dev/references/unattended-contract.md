@@ -8,8 +8,10 @@
 
 | 情況 | 怎麼分 | 要問人的時候 |
 |------|--------|--------------|
-| `/idd-all` 的 run | `scripts/run-questions.py active` 回 0：這個 session 有進行中的問題清單 | 登記到清單（`ask --site … --issue …`）、把問題印出來、照預設往下走；只在需要答案的那一步等一次（`wait`）。`AskUserQuestion` 與 `EnterPlanMode` 由 hook 擋下 |
+| `/idd-all` 的 run | args 帶 `UNATTENDED MODE` directive，而且 `scripts/run-questions.py active` 回 0：這個 session 有進行中的問題清單（兩項一起判斷用 `idd_in_run`，見下） | 登記到清單（`ask --site … --issue …`）、把問題印出來、照預設往下走；只在需要答案的那一步等一次（`wait`）。`AskUserQuestion` 與 `EnterPlanMode` 由 hook 擋下 |
 | 沒有清單的 run：`/idd-all-chain`、別的 agent 代跑 | `active` 回 4 | 照各 skill 原本的無人值守規則：不問、記下來、不代答 |
+
+清單還開著、而 skill 沒有帶 directive：是使用者自己叫的，清單是被中斷的 run 留下的。`idd_in_run no <資料夾>` 結束那一份，並拿掉那個 run 在這個資料夾留下的標記，skill 照常問人。
 
 問題清單讀不到時不當作「沒有問題」：不合併、不推送、不送出。規格：`openspec/specs/run-questions/spec.md`。
 
@@ -18,14 +20,14 @@
 1. **State file** `.claude/.idd/state/unattended.json`（primary，harness 內跨 tool-call 持久）
    - Schema：`{"active":true,"by":"idd-all","started_at":"<UTC ISO8601>"}`
    - **TTL 24h**：`started_at` 超齡或檔案損毀 → 視為 stale，偵測方警告 + 自動清除 + 判 ATTENDED（crashed orchestrator 不得讓後續 attended session 永久誤判）
-2. **Env var** `IDD_ALL_UNATTENDED=1`（compat layer — 給真 subprocess 的 hand-off，如 idd-all 內部啟動 plugin-tools `plugin-update` 時在命令列前綴）。Bash tool 的 fresh-shell 特性使它無法跨 tool call 存活——僅限單一命令列生命週期。
+2. **Env var** `IDD_ALL_UNATTENDED=1`（compat layer — 給真 subprocess 的 hand-off，如 idd-all 內部啟動 harness-devtools `plugin-update` 時在命令列前綴）。Bash tool 的 fresh-shell 特性使它無法跨 tool call 存活——僅限單一命令列生命週期。
 
 ## 三方責任
 
 | 角色 | 責任 | 載體 |
 |------|------|------|
 | **Setter** | 每個 run 開始時 `mark_unattended`，兩條 path 都寫（#918）；對 subprocess 呼叫在命令列前綴 env var | `idd-all` Phase 0.5（chain 模式由 `idd-all-chain` Phase 0 代行）|
-| **Detector** | 一律經 `scripts/lib/unattended-state.sh` 的 `is_unattended <repo_root>`（env var 先、file 次、TTL 防呆內建）；不得自行 grep 檔案或檢查 TTY。skill 可能從別的資料夾啟動時用 `is_unattended_for <這次工作的資料夾>`：那個資料夾、它所在 repo 的頂層、目前的資料夾與它的頂層，任何一處有訊號就算（#422） | `idd-clarify` Step 4.8.A 與 Step 6.5、`idd-diagnose` Step 0.5（#422）、`idd-issue` Stage 4.5、`references/spec-wrapper.md` 第 3 步（#480）、IC_R011 checkpoint、（跨 plugin）plugin-tools Phase 0.5 讀 env var 即可 |
+| **Detector** | 一律經 `scripts/lib/unattended-state.sh` 的 `is_unattended <repo_root>`（env var 先、file 次、TTL 防呆內建）；不得自行 grep 檔案或檢查 TTY。skill 可能從別的資料夾啟動時用 `is_unattended_for <這次工作的資料夾>`：那個資料夾、它所在 repo 的頂層、目前的資料夾與它的頂層，任何一處有訊號就算（#422） | `idd-clarify` Step 4.8.A 與 Step 6.5、`idd-diagnose` Step 0.5（#422）、`idd-issue` Stage 4.5、`references/spec-wrapper.md` 第 3 步（#480）、IC_R011 checkpoint、（跨 plugin）harness-devtools Phase 0.5 讀 env var 即可 |
 | **Cleanup** | Phase 6 terminal report 與 Action items 之後 + **每一條 abort path** `clear_unattended`；`idd-all` 的 Phase 6 經 `close-stage.py reset --finish yes` 清，帶這次 run 的 `--run-id`，不清取代它的 run 的標記；還沒跑到 Step 0.7 就停下的 run 沒有紀錄，只用 `clear_unattended` 清自己寫的標記（#620） | `idd-all` / `idd-all-chain` |
 
 ## Helper API（`scripts/lib/unattended-state.sh`）
@@ -36,15 +38,16 @@ mark_unattended "$CWD" "idd-all"    # setter
 is_unattended "$CWD" && echo un     # detector（exit 0 = unattended）
 is_unattended_for "$CWD" && echo un # 同一個判定，session 可能在別的資料夾（#422）
 clear_unattended "$CWD"             # cleanup
+idd_in_run yes "$CWD"               # 這個 skill 是不是由有問題清單的 run 呼叫的（#918）；第一個值是 args 有沒有帶 directive
 ```
 
 `mark_unattended` 寫入之前先讓 git 忽略 `.claude/.idd/state/`（本機的 `info/exclude`，#564），所以目標 repo 不必自己有這條規則。`.claude/` 寫不進去時（例如 Bash 沙箱），標記寫在這個工作樹自己的 git 目錄（`<git dir>/idd-unattended.json`），`is_unattended` 與 `clear_unattended` 都認得它（#404）。兩個地方都寫不進去才回 1 並印一行：run 照常往下走，那一行寫進最後的 Action items。
 
 測試：`scripts/tests/unattended-state/test.sh`（9 斷言：mark/clear/env-compat/stale-TTL/corrupt）。
 
-## Cross-plugin 對接（plugin-tools #60 detector）
+## Cross-plugin 對接（harness-devtools #60 detector）
 
-plugin-tools 的 `plugin-update` Phase 0.5 讀 **env var**——idd-all 呼叫它時以 `IDD_ALL_UNATTENDED=1 <cmd>` 前綴滿足（本契約第 2 訊號）。plugin-tools 側文件 cross-reference 的更新屬 psychquant-claude-plugins repo（#123 Residue）。
+harness-devtools 的 `plugin-update` Phase 0.5 讀 **env var**——idd-all 呼叫它時以 `IDD_ALL_UNATTENDED=1 <cmd>` 前綴滿足（本契約第 2 訊號）。harness-devtools 側文件 cross-reference 的更新屬 psychquant-claude-plugins repo（#123 Residue）。
 
 ## 判成有人在場，但沒有人能回答（#422）
 

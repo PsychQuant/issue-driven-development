@@ -21,7 +21,8 @@ O="$W/o/r.git"; C="$W/clone"; git_fixture_init "$O" --bare -b main; git_fixture_
 git remote add origin "$O"; git commit -q --allow-empty -m base; git push -q origin main 2> /dev/null
 git checkout -q -b idd/7-x; git commit -q --allow-empty -m "feat: x (#7)"; TIP="$(git rev-parse HEAD)"
 
-run_begins() { python3 -I "$RQ" begin --repo o/r > /dev/null; }
+export TMPDIR="$W/tmp"; mkdir "$TMPDIR"   # the mark of a run that could not write its list goes there
+run_begins() { LIST="$(python3 -I "$RQ" begin --repo o/r | sed -n 's/^→ questions: //p')"; }
 asked() { printf 'May this leave?\n' | python3 -I "$RQ" ask --site "$1" --issue 7 --subject "$2" > /dev/null; }
 says() { echo "$1, go" | python3 -I "$RQ" answer --id "${2:-q1}" --consent "$1" > /dev/null; }
 # each door: what it lets out is tried with an approval the person is said to have given
@@ -46,7 +47,7 @@ says yes; assert_eq "agreed: posted" "0 1" "$(post)"
 printf 'another text\n' > "$W/body"; TEXT="$(idd_cloud_shown_sum "$W/none" "$W/body")"; assert_eq "the text changed: refused" "17 0" "$(post)"
 printf 'the whole text\n' > "$W/body"; TEXT="$(idd_cloud_shown_sum "$W/none" "$W/body")"
 assert_eq "agreed, but the session is not attended: refused" "17 0" "$(CLAUDE_CODE_SESSION_ATTENDED=0 post)"
-cp "$W/runs/s-1.json" "$W/keep"; printf '{' > "$W/runs/s-1.json"; assert_eq "a list that cannot be read: refused" "17 0" "$(post)"; cp "$W/keep" "$W/runs/s-1.json"
+cp "$LIST" "$W/keep"; printf '{' > "$LIST"; assert_eq "a list that cannot be read: refused" "17 0" "$(post)"; cp "$W/keep" "$LIST"
 
 echo "publish-gate"
 asked cloud-push "$TIP"; assert_eq "the commit: no answer" "3" "$(gate)"
@@ -58,11 +59,15 @@ git commit -q --allow-empty -m "feat: y (#7)"; TIP="$(git rev-parse HEAD)"; asse
 echo "keep-commits"
 idd_cloud_hold_clear; assert_eq "nobody agreed to this commit: not pushed" "3 none" "$(keep)"
 asked cloud-push "$TIP"; assert_eq "no answer: not pushed" "3 none" "$(keep)"
+cp "$LIST" "$W/keep"; python3 -I "$RQ" end > /dev/null; assert_eq "the run ended without an answer: not pushed" "3 none" "$(keep)"; cp "$W/keep" "$LIST"
 says yes q4; assert_eq "agreed: pushed" "0 $TIP" "$(keep)"
 
 echo "a run without a list"
 hold; rm -rf "$W/runs"; . "$PLUGIN/scripts/lib/unattended-state.sh"; mark_unattended "$C" idd-all
 assert_eq "the marker of a run and no list: refused" "17 0 3" "$(post) $(gate)"
 clear_unattended "$C"; assert_eq "no marker: as before" "0 1" "$(post)"
+: > "$W/runs"; python3 -I "$RQ" begin --repo o/r > /dev/null 2>&1; rm "$W/runs"   # the list could not be written, and the run works in another clone
+assert_eq "the list could not be written, and no marker is here: refused" "17 0 3" "$(post) $(gate)"
+python3 -I "$RQ" end > /dev/null; assert_eq "that run is over: as before" "0 1" "$(post)"
 assert_eq "a session without an id: refused" "17 0" "$(unset CLAUDE_CODE_SESSION_ID; post)"
 print_summary

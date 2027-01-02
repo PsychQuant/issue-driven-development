@@ -235,7 +235,7 @@ SH=bash
 step() { # needle [leading code] → runs the block as the Bash tool does, each in a shell of its own; what the model
          # carries from one call to the next is kept in $W/vars. The output is in OUT, the exit code in RC.
   local b; b="$(block "$1")"; [ -n "$b" ] || { fail "idd-all has a bash block with: $1" "not found in SKILL.md"; OUT=""; RC=99; return; }
-  { [ ! -f "$W/vars" ] || cat "$W/vars"; printf '%s\n' "${2:-}"; printf '%s\n' "$b" | sed 's/^  N="19" .*$/  N=7/; s/<OWNER.REPO>/o\/r/; s/^Skill(skill=.*/echo "CALLED ${IMPL_ARGS:-}"/'
+  { [ ! -f "$W/vars" ] || cat "$W/vars"; printf '%s\n' "${2:-}"; printf '%s\n' "$b" | sed 's/^  N="19" .*$/  N=7/; s/<OWNER.REPO>/o\/r/; s/<yes|no|replace>/'"${JOIN:-no}"'/; s/^Skill(skill=.*/echo "CALLED ${IMPL_ARGS:-}"/'
     printf ': > "%s"\nfor v in %s; do eval "x=\\${$v-}"; printf "%%s=%%q\\n" "$v" "$x" >> "%s"; done\n' "$W/vars" "$VARS" "$W/vars"; } > "$W/block.sh"
   [ -e "$W/spectra-bin/spectra" ] || { mkdir -p "$W/spectra-bin"; printf '#!/bin/sh\necho ok\n' > "$W/spectra-bin/spectra"; python3 -c 'import os,sys; os.chmod(sys.argv[1], 0o755)' "$W/spectra-bin/spectra"; }   # … and Spectra is installed
   OUT="$(cd "$C" && PATH="$W/spectra-bin:$PATH" CLAUDE_PLUGIN_ROOT="${ROOT:-$PLUGIN}" N=7 $SH "$W/block.sh" 2>&1)"; RC=$?; }
@@ -243,7 +243,7 @@ var() { sed -n "s/^$1=//p" "$W/vars"; }
 
 # spec-example: cloud-session-runtime / a cloud run ends with an open pull request at verified
 whole_run() { # name [stop mode of the config, #886]
-  echo "cloud-session: the whole run, $1"
+  echo "cloud-session: the whole run, $1"; python3 -I "$PLUGIN/scripts/run-questions.py" end > /dev/null
   local B H body stop=""; B=idd/7-fix-the-login-crash; [ -z "${2:-}" ] || stop=",\"verify_stop\":{\"mode\":\"$2\"}"
   new "run-$1"; rm -f "$W/vars"; printf '{"pr_policy":"never","ci":{"command":"true"}%s}\n' "$stop" > .claude/.idd/local.json
   step '>>> cloud-review' 'set -- "#7" --cwd "$PWD"'; assert_exit "Step 0.2" 0 "$RC"
@@ -258,6 +258,7 @@ whole_run() { # name [stop mode of the config, #886]
   step 'PR-mode-only preconditions'; assert_exit "Step 0.5: the branch is made" 0 "$RC"; assert_grep "… and printed" "→ Branch: $B" "$OUT"
   assert_eq "… named from the issue title" "$B" "$(git branch --show-current)"
   step '>>> begin-questions'; assert_exit "Step 0.25: the question list begins (#918)" 0 "$RC"; echo "QUESTIONS=$(printf '%s\n' "$OUT" | sed -n 's/^→ questions: //p')" >> "$W/vars"
+  printf 'Go on with this plan?\ndefault: implement it\n' | python3 -I "$PLUGIN/scripts/run-questions.py" ask --site plan-approval --issue 7 --subject p1 > /dev/null
   step 'run_init() {' 'REVIEW_YN=no'; assert_exit "Step 0.7, with the review value lost" 0 "$RC"
   assert_eq "… the run is recorded with review all the same" True "$(field review < .claude/.idd/state/idd-all-run-7.json)"
   step 'scripts/actionability-gate.sh'; assert_grep "Phase 2: the gate reads the diagnosis, the labels and the body" "gate #7: VEXIT=0 TIER=Simple" "$OUT"
@@ -278,6 +279,8 @@ whole_run() { # name [stop mode of the config, #886]
   assert_grep "… whose text says that the run never merges or closes" "it never merges or closes" "$body"
   assert_grep "… how many commits it has (#892)" "- [x] Implement (1 commits)" "$body"
   assert_grep "… and that verify was Claude-only" "Claude-only (the Codex leg did not run)" "$body"
+  assert_grep "… and what the run asked, with what it did without an answer (#918)" "(issue 7, plan-approval): \`Go on with this plan?\`
+  - no answer — \`implement it\`" "$body"
   assert_grep "… and that it is ready to merge, a stop mode or not (#886)" "Verify gate clean — ready to merge" "$body"
   step 'PRC_DIR='; assert_grep "Phase 5 again: the open pull request is reused" "reusing https://github.com/o/r/pull/77" "$OUT"
   assert_eq "… no second one" 1 "$(st 'len(d["pulls"])')"
@@ -438,6 +441,20 @@ step 'PRC_DIR='; assert_exit "Phase 5 with a branch named $odd" 0 "$RC"
 step 'PRC_DIR='; assert_grep "… again: its pull request is found" "reusing https://github.com/o/r/pull/77" "$OUT"; assert_eq "… and stays the only one" 1 "$(st 'len(d["pulls"])')"
 echo user > "$CLOUD_GH/fail"; step 'PRC_DIR='; rm "$CLOUD_GH/fail"
 assert_exit "Phase 5 when GET user fails: stops" 1 "$RC"; assert_eq "… and opens no second pull request" 1 "$(st 'len(d["pulls"])')"
+
+# #982: a run that names its issue, on a person's own machine, goes on with its open pull request and changed a file with an owner
+new ownerpush; git checkout -q -b idd/7-x; git commit -q --allow-empty -m "fix: x (#7)"; tuple PR unattended idd/7-x; step 'PRC_DIR='; assert_eq "the pull request is open" "0 1" "$RC $(st 'len(d["pulls"])')"
+git checkout -q main; echo '/f.txt @someone' > CODEOWNERS; git add CODEOWNERS; git commit -q -m owners; git push -q origin main 2>/dev/null; git checkout -q idd/7-x; echo more >> f.txt; git commit -q -am "fix: y (#7)"; WAS=$(git rev-parse origin/idd/7-x)
+step 'PRC_DIR='; assert_eq "nobody agreed: stops, and nothing is pushed" "1 $WAS" "$RC $(git ls-remote origin refs/heads/idd/7-x | cut -f1)"
+assert_grep "… and says what to ask a person" "site pr-check --subject pr-push-$(git rev-parse HEAD)" "$OUT"
+step 'PRC_DIR=' 'PRC_ASK_OK=yes'; assert_eq "a variable of the shell is not the word of a person: nothing is pushed (#918)" "1 $WAS" "$RC $(git ls-remote origin refs/heads/idd/7-x | cut -f1)"
+owneranswer() { python3 -I "$PLUGIN/scripts/run-questions.py" "$@" > /dev/null; }
+owneranswer begin --repo o/r
+OQ=$(printf 'Push it? An owner may be asked for a review.\n' | python3 -I "$PLUGIN/scripts/run-questions.py" ask --site pr-check --issue 7 --subject "pr-push-$(git rev-parse HEAD)" | sed -n 's/^→ id: \(q[0-9]*\).*/\1/p')
+step 'PRC_DIR='; assert_eq "asked and no answer yet: nothing is pushed" "1 $WAS" "$RC $(git ls-remote origin refs/heads/idd/7-x | cut -f1)"
+echo "yes, push it" | owneranswer answer --id "$OQ" --consent yes; step 'PRC_DIR='; owneranswer end
+assert_eq "the person agreed: pushed" "0 $(git rev-parse HEAD)" "$RC $(git ls-remote origin refs/heads/idd/7-x | cut -f1)"
+assert_grep "… and the text of the pull request is refreshed" "reusing https://github.com/o/r/pull/77 (body refreshed)" "$OUT"
 
 # a local branch of a run that stopped before its push (check-existing-work.sh answers resume)
 new resume; git checkout -q -b idd/7-earlier; git commit -q --allow-empty -m "fix: half (#7)"; H=$(git rev-parse HEAD); git checkout -q main
@@ -795,6 +812,17 @@ new start1; startcase unattended; assert_exit "issue and comments by members, pu
 outside NONE; startcase unattended; assert_exit "a comment by an outsider, unattended: stops" 1 "$RC"; assert_grep "… naming the login" "a-bot" "$OUT"
 startcase attended; assert_exit "… attended: goes on" 0 "$RC"; assert_grep "… saying that every text is shown first" "show-first" "$OUT"
 startcase unattended ""; assert_eq "… locally: nothing, as before" "0 " "$RC $OUT"
+assert_eq "… the hold is the one of this issue" "scope=issue" "$(sed -n 2p "$IDD_CLOUD_HOLD")"
+assert_eq "… and names it" "issue=7" "$(sed -n 3p "$IDD_CLOUD_HOLD")"
+new start5; printf 'kind=show-first\nscope=issue\nissue=7\nreason=item 5: .github/\n' > "$IDD_CLOUD_HOLD"
+startcase unattended; assert_eq "the same issue again: its own hold stays" "0 issue=7" "$RC $(sed -n 3p "$IDD_CLOUD_HOLD" 2> /dev/null)"
+assert_grep "… and the run says so" "item 5: .github/" "$OUT"
+printf 'kind=show-first\nscope=issue\nissue=5\nreason=item 5: .github/\n' > "$IDD_CLOUD_HOLD"
+startcase unattended; assert_eq "another issue: the hold of an earlier one is gone" "0 gone" "$RC $([ -e "$IDD_CLOUD_HOLD" ] && echo there || echo gone)"
+printf 'kind=show-first\nscope=run\nreason=item 1: the person said so\n' > "$IDD_CLOUD_HOLD"; startcase unattended
+assert_eq "a hold for the whole run stays at the start of an issue" "0 scope=run" "$RC $(sed -n 2p "$IDD_CLOUD_HOLD" 2> /dev/null)"
+assert_grep "… and the run says so" "item 1: the person said so" "$OUT"
+outside NONE; startcase attended; assert_eq "… also when the issue has a reason of its own" "scope=run" "$(sed -n 2p "$IDD_CLOUD_HOLD")"; rm -f "$IDD_CLOUD_HOLD"
 new start2; echo repos/o/r/issues/7/comments > "$CLOUD_GH/fail"; startcase unattended; rm "$CLOUD_GH/fail"
 assert_exit "authors that cannot be read count as outside" 1 "$RC"
 new start3; python3 -I -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["repo"]["permissions"]["push"]=False; json.dump(d, open(p,"w"))' "$CLOUD_GH/state.json"
@@ -855,6 +883,22 @@ idd_cloud_hold_set security "a finding"; idd_cloud_hold_set show-first "later"; 
 idd_cloud_hold_clear 2> /dev/null; assert_eq "… nor cleared without the person" security "$(idd_cloud_hold_kind)"
 idd_cloud_hold_clear security; assert_eq "… cleared when the person says so" none "$(idd_cloud_hold_kind)"
 echo nonsense > "$IDD_CLOUD_HOLD"; assert_eq "a file that cannot be read is security" security "$(idd_cloud_hold_kind)"; rm -f "$IDD_CLOUD_HOLD"
+# spec-example: cloud-session-runtime / how long a hold counts
+held() { printf '%s %s' "$(idd_cloud_hold_kind)" "$(idd_cloud_hold_scope)"; }
+assert_eq "no hold: no scope" "none none" "$(held)"
+idd_cloud_hold_set show-first "item 3: an outsider" issue 7; assert_eq "a show-first hold for the issue" "show-first issue" "$(held)"
+idd_cloud_hold_set show-first "item 1: the person said so"; assert_eq "one for the whole run replaces it (the scope when none is named)" "show-first run item 1: the person said so" "$(held) $(idd_cloud_hold_reason)"
+idd_cloud_hold_set show-first "item 5: .github/" issue 7; assert_eq "… and is not narrowed to an issue, nor its reason replaced" "show-first run item 1: the person said so" "$(held) $(idd_cloud_hold_reason)"
+idd_cloud_hold_clear issue 8; assert_eq "the next issue does not clear it" "0 show-first run" "$? $(held)"
+idd_cloud_hold_clear; assert_eq "… the person does" "none none" "$(held)"
+idd_cloud_hold_set show-first "item 3" issue 7; idd_cloud_hold_clear issue 7; assert_eq "the same issue again does not clear its own" "show-first issue" "$(held)"
+idd_cloud_hold_clear issue; assert_eq "… nor does a call that names no issue" "show-first issue" "$(held)"
+idd_cloud_hold_clear issue 8; assert_eq "another issue does" "none none" "$(held)"
+idd_cloud_hold_set show-first "item 3" issue; idd_cloud_hold_clear issue 8; assert_eq "a hold that names no issue stays" "0 show-first issue" "$? $(held)"; idd_cloud_hold_clear
+idd_cloud_hold_set security "a finding" issue 7; idd_cloud_hold_clear issue 8; assert_eq "a security hold is always for the whole run" "0 security run" "$? $(held)"; rm -f "$IDD_CLOUD_HOLD"
+printf 'kind=show-first\nreason=from before the scope\n' > "$IDD_CLOUD_HOLD"; assert_eq "a file without a scope: the whole run" "show-first run" "$(held)"
+idd_cloud_hold_clear issue 8; assert_eq "… so it stays" "show-first run" "$(held)"; rm -f "$IDD_CLOUD_HOLD"
+idd_cloud_hold_set show-first x issu 2> /dev/null; assert_eq "a scope that is none is refused, and nothing is written" "64 none none" "$? $(held)"
 
 # spec-example: cloud-session-runtime / what the publish gate lets out
 PG="$PLUGIN/scripts/publish-gate.sh"
@@ -952,9 +996,30 @@ idd_cloud_hold_clear security
 # spec-example: cloud-session-runtime / pr-check asks before the push
 new ask; git checkout -q -b idd/7-x; git commit -q --allow-empty -m "fix: x (#7)"; mkdir -p .github; echo '* @someone' > .github/CODEOWNERS
 git add .github; git commit -q -m "chore: owners (#7)"; git push -q origin HEAD:main 2>/dev/null; git fetch -q origin
+echo more >> f.txt; git commit -q -am "fix: y (#7)"   # a path with an owner (#982)
 tuple PR unattended idd/7-x; step 'PRC_DIR=' 'export CLAUDE_CODE_REMOTE=true'
 assert_eq "pr-check asks (CODEOWNERS), unattended: nothing pushed, no pull request" "1 none 0" "$RC $(onorigin) $(st 'len(d["pulls"])')"
 assert_grep "… saying so" "nothing was pushed and no PR opened" "$OUT"
+# #918: the text of the pull request holds the question list, and the person agrees to that text: asking and answering do not change it
+RUNQ() { python3 -I "$PLUGIN/scripts/run-questions.py" "$@" > /dev/null; }
+phase5() { step 'PRC_DIR=' 'export CLAUDE_CODE_REMOTE=true CLAUDE_CODE_SESSION_ATTENDED=1'; SUBJ="$(printf '%s\n' "$OUT" | sed -n 's/.*--site pr-check --subject \(pr-check-[0-9a-f]*\).*/\1/p')"; }
+RUNQ begin --repo o/r; printf 'Which one?\ndefault: the first\n' | RUNQ ask --site decision-options --issue 7
+phase5; FIRST="$SUBJ"; assert_eq "pr-check asks in a run: not pushed yet" "1 none" "$RC $(onorigin)"
+Q="$(echo "May this pull request notify the code owners?" | python3 -I "$PLUGIN/scripts/run-questions.py" ask --site pr-check --issue 7 --subject "$FIRST" | sed -n 's/^→ id: \(q[0-9]*\).*/\1/p')"
+phase5; assert_eq "asked: the text is the same, and silence is no consent" "1 none yes" "$RC $(onorigin) $([ -n "$FIRST" ] && [ "$FIRST" = "$SUBJ" ] && echo yes)"
+echo "yes, open it" | RUNQ answer --id "$Q" --consent yes
+phase5; assert_eq "agreed: pushed, one pull request" "0 1" "$RC $(st 'len(d["pulls"])')"
+assert_grep "… which lists the other question" "no answer — \`the first\`" "$(st 'd["pulls"][0]["body"]')"
+refute_grep "… and not the one about itself" "$Q (" "$(st 'd["pulls"][0]["body"]')"
+RUNQ end
+# the list of a batch goes on when one of its issues stops at the start of a cloud run
+RUNQ begin --repo o/r; new batchstop; git remote set-url --push origin "$W/elsewhere/x/y.git"; JOIN=yes startcase attended
+assert_exit "one issue of a batch stops at the start" 1 "$RC"; RUNQ active; assert_exit "… and the question list of the batch goes on" 0 $?
+JOIN=no startcase attended; RUNQ active; assert_exit "… a run of its own ends its list" 4 $?
+# begin over the list of a run that has not ended
+RUNQ begin --repo o/r; step '>>> begin-questions'; assert_exit "Step 0.25 over an open list stops" 1 "$RC"; refute_grep "… without calling it unavailable" "unavailable" "$OUT"
+JOIN=yes step '>>> begin-questions'; assert_exit "… JOIN=yes goes on with it" 0 "$RC"; JOIN=replace step '>>> begin-questions'; assert_exit "… JOIN=replace takes its place" 0 "$RC"; RUNQ end
+JOIN='<yes|no|replace>' step '>>> begin-questions'; assert_exit "… a JOIN that was not filled in stops" 1 "$RC"
 
 assert_output_grep "idd-verify writes the security hold before it posts a report in a cloud session" 'idd_cloud_hold_set security' "$SK/idd-verify/SKILL.md"
 assert_output_grep "idd-all: an outward action the flow does not list is a question of the run, and not done without an answer (#918)" '這一節與上面兩張表都沒有列出的對外動作**：照〈提問不擋住 run〉問（`--site other-action`）；沒人同意就不做' "$ALL"

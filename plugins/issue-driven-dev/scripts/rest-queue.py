@@ -4,6 +4,7 @@
   rest-queue.py args   -- <the arguments /idd-all was called with>
   rest-queue.py list   --repo O/R [--json]
   rest-queue.py start  --cwd C --repo O/R --path PR|direct-commit [--requested-path P] --review yes|no [--take-over]
+                       [--codeowners-agreed]
   rest-queue.py next   --cwd C --repo O/R --token K
   rest-queue.py where  --cwd C --repo O/R --token K
   rest-queue.py here   --cwd D --repo O/R --issue N --token K
@@ -33,6 +34,13 @@ start   begins a run and prints the list and the token of the run. A run whose l
         CI gate has no configuration for this repository (idd-ci-gate.sh status, #856); and it writes the state only after its whole output was written, so that a token nobody got never counts.
         The open pull requests are read here too (#940): it prints which of them the run takes over before any issue, and why
         a person is needed for each of the others. A list that cannot be read begins no run.
+        On the PR path it says when the default branch has a CODEOWNERS file (#982), since an issue that changes a file with
+        an owner then stops before its pull request; it holds nothing back. --codeowners-agreed records for this run that a
+        person agreed that those owners are asked for a review; only a person's own answer in the conversation is one. A run
+        that is resumed keeps it. It answers no other reason of pr-check, and the run merges no pull request that changes a
+        file with an owner. Given to a run that has begun, it brings the open pull requests back that only an owner held back.
+        One line says what the repository itself says about merging (.claude/.idd/repo.json on the default branch of origin,
+        #460): when no run merges here, next takes no open pull request over and every issue stops at verified.
 next    hands out the open pull requests first (#940), each as the one issue it declares, with "pr" and "resume_branch" beside
         "next": those of this account, from a branch idd/N or idd/N-… of this repository into the default branch, that
         nothing holds back (sorted_out, held_back and lib/openpr.py: closed lists; every other one is kept for the report
@@ -59,7 +67,7 @@ here    exits 0 when D is the directory this run made for issue N, bound to it, 
         place, R/.claude/worktrees/rest-<N>. A D that is not there is a reason line (exit 1), not a wrong call.
 recheck reads the issue in flight again after it was diagnosed and before it is implemented (#666): exit 0 when its body
         shows no open clarity question and its newest trusted Diagnosis says that its premise still holds (a score
-        of 1 to 3, #673); exit 1, with a reason line that holds the questions or the score, when it shows one, when
+        of 1 to 3, #673), and it waits for no other issue (#1000); exit 1, with a reason line that holds the questions or the score, when it shows one, when
         the premise may no longer hold or the Diagnosis does not say, or when the body cannot be read as GitHub renders it. The skill then records the issue as stopped with that line.
 record  writes the outcome of the issue in flight: closed when GitHub says the issue is closed, stopped otherwise.
         It does nothing to the directory of the issue: rest mode removes no directory, the report names it.
@@ -76,6 +84,10 @@ dirs    lists what is at the place of a directory of an issue below C/.claude/wo
         nothing and does not say whether a directory can be deleted. What cannot be read is said to be unread (exit 0);
         exit 3 when the folder of the directories is behind a symbolic link or cannot be listed.
 
+An issue that depends on an open one (GitHub's own list, or a line `> Blocked by #M` of its body) is blocked, and the list
+and the report say what it waits for; when that cannot be read it is not run either (lib/dependencies.py, #1000). An issue it
+depended on that was closed as not planned holds nothing back, and the report says so; one that was closed as a duplicate does.
+
 Every open issue falls into exactly one class, by TABLE (first match wins). Only candidates are run:
 those with a Diagnosis first, then the others, each by ascending issue number.
 
@@ -83,6 +95,10 @@ The judgements are not made here: open clarity rows and the accounts that releas
 epic or north-star off, or reopened it; #571) come from lib/intent.py, the gate group and the Diagnosis type from
 lib/actionability.sh, write access and the trusted Diagnosis from lib/ghread.py, existing work from
 check-existing-work.sh.
+
+The code for a cloud session, which main refuses until the rest of #995 is done: the open issues are read over REST
+(lib/openissues.py), an issue of which it cannot be told who edited its body last is not run and the list says so, and a
+repository without a CI configuration counts as one whose remote CI decides.
 
 The open issues are read completely or not at all: one failed page, one missing field or one helper
 that reports misuse ends the command without a list. One issue whose body GitHub does not render is not
@@ -120,14 +136,19 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(HERE, "lib"))
 import branchname  # noqa: E402  which branch names are an issue's own, as the push asks it (#935)
+import codeowners  # noqa: E402  where a CODEOWNERS file can be (#982)
 import intent  # noqa: E402  open clarity rows, the close stage's reading
+import reposettings  # noqa: E402  does the repository leave merges to a person? (#460), shared with the close stage
+import openissues  # noqa: E402  the open issues over REST, where GraphQL is blocked (#995)
 import openpr  # noqa: E402  which open pull request a rest run goes on with (#940), shared with the close stage
 import issuerefs  # noqa: E402  the one definition of "this text references issue N" (#368)
+import dependencies  # noqa: E402  what an issue waits for (#1000)
 import configcopy  # noqa: E402  the user's local.json, taken along into the directory of an issue (#856)
 import mainworktree  # noqa: E402  where that file is when --cwd is a linked worktree (#865)
 import rendered  # noqa: E402  GitHub's rendering of a body
@@ -205,9 +226,11 @@ TABLE = (
     ("unreadable", lambda f: not f["readable"]),
     ("needs-person", lambda f: f["open_clarity"]),
     ("parked", lambda f: f["group"] == "parked"),
-    ("blocked", lambda f: f["group"] == "blocked"),
+    ("blocked", lambda f: f["group"] == "blocked" or f["waits"]),
     ("meeting", lambda f: f["meeting"]),
     ("verified", lambda f: f["verified"]),
+    ("editor-unknown", lambda f: f["edit_doubt"]),
+    ("dependencies-unread", lambda f: f["deps_unread"]),
     ("candidate", lambda f: True),
 )
 CLASSES = tuple(name for name, _ in TABLE)
@@ -216,6 +239,8 @@ LABELS = {
     "needs-person": "waiting for a person",
     "blocked": "blocked",
     "verified": "already verified",
+    "editor-unknown": "it cannot be told who edited the body last, so nobody vouches for the text",
+    "dependencies-unread": "what the issue depends on could not be read",
     "unreadable": "the body has text but GitHub returned no rendering of it",
     "parked": "parked",
     "meeting": "meeting",
@@ -223,7 +248,8 @@ LABELS = {
     "outsider": ("holds text from an account without write access (author, last editor or a commenter), or such an account "
                  "was the last to release it (parking-lot, epic or north-star taken off, or the issue reopened)"),
 }
-NOT_RUN = ("blocked", "verified", "unreadable", "parked", "meeting", "tracker", "outsider")   # the order they are listed in
+NOT_RUN = ("blocked", "dependencies-unread", "editor-unknown", "verified", "unreadable", "parked", "meeting", "tracker", "outsider")   # the order they are listed in
+ONLY_WHEN_ANY = ("dependencies-unread", "editor-unknown")   # classes that are not listed while no issue is in them
 # What the report adds to a class whose issues go on only when a person names them.
 REPORT_NOTES = {"verified": ", continues when it is named (/idd-all #N)"}
 EXISTING_WORK = "existing work:"   # how idd-all starts the reason of an issue it did not take over
@@ -240,7 +266,7 @@ GIT_CONFIG_FILE_VARS = ("GIT_CONFIG",)
 
 def classify(facts):
     """The class of an issue, from: author_writes, editor_writes, commenters_write, releasers_write, tracker, readable,
-    open_clarity, group, meeting, verified."""
+    open_clarity, group, waits, meeting, verified, edit_doubt, deps_unread."""
     for name, test in TABLE:
         if test(facts):
             return name
@@ -454,15 +480,19 @@ phase_of = tracker.phase_of   # the first Phase line GitHub shows outside code b
 
 
 def read_classes(repo):
-    """[{number, class, group, questions}] for every open issue."""
-    nodes = read_issues(repo)
-    comments = {node["number"]: comments_of(repo, node) for node in nodes}
+    """[{number, class, group, questions, why, released}] for every open issue."""
+    if cloudsession.is_cloud():   # GraphQL is blocked there (#995); the nodes are the same, but for the last editor
+        nodes, comments = openissues.read(repo)
+    else:
+        nodes = read_issues(repo)
+        comments = {node["number"]: comments_of(repo, node) for node in nodes}
     groups = gate_groups(nodes, comments)
-    out = []
+    out, free, roots = [], {}, {}   # free: the issues nothing but a dependency can hold back; roots: the bodies as GitHub renders them
     for node in nodes:
         number = node["number"]
         group, dtype = groups[number]
         author = (node["author"] or {}).get("login")
+        app = (node["author"] or {}).get("type") == "Bot"   # REST names an app `x[bot]` and refuses to say what it may write; GraphQL's `x` has no write access
         # GitHub returns no editor both for a body nobody edited and for one edited by an account it cannot
         # return; only the time of the last edit tells them apart. Edited by an unknown account = not trusted.
         edited = node["lastEditedAt"] is not None or node["editor"] is not None
@@ -470,7 +500,7 @@ def read_classes(repo):
         # can do both without write access. None: the events of this issue could not be read completely.
         released = intent.last_releases(node, HELD_LABELS)
         facts = {
-            "author_writes": writes(repo, author),
+            "author_writes": not app and writes(repo, author),
             "editor_writes": not edited or writes(repo, (node["editor"] or {}).get("login")),
             # bots are exempt, as in the close stage: a repository admin installed them
             "commenters_write": all(c.get("type") == "Bot" or writes(repo, c.get("login")) for c in comments[number]),
@@ -479,6 +509,8 @@ def read_classes(repo):
             "tracker": bool(tracker.signal([l["name"] for l in node["labels"]["nodes"]], "")),
             "group": group,
             "meeting": dtype == "meeting",
+            "edit_doubt": bool(node.get("edit_doubt")),   # REST names no editor; the query does, and editor_writes judges it
+            "waits": False, "deps_unread": False,   # read below, and only where they decide (#1000)
         }
         # The accounts are judged above without the rendering. A body GitHub does not render (text, but an
         # empty rendering: one HTML comment is enough) is one issue this run cannot read, not a failed read
@@ -487,12 +519,66 @@ def read_classes(repo):
             root = html_root(node["bodyHTML"], node["body"])
             rows = intent.open_clarity_rows({"body_html": node["bodyHTML"], "body": node["body"]})
             phase, readable = phase_of(root), True
+            roots[number] = root
         except Exception:   # Stop, or anything else the rendering of this one body set off (a nesting too deep, …)
             rows, phase, readable = [], "", False
         facts.update(readable=readable, open_clarity=bool(rows), verified=phase == "verified",
                      tracker=facts["tracker"] or bool(tracker.signal([], phase)))
-        out.append({"number": number, "class": classify(facts), "group": group, "questions": rows})
+        out.append({"number": number, "class": classify(facts), "group": group, "questions": rows, "why": "", "released": ""})
+        if out[-1]["class"] in ("candidate", "editor-unknown"):
+            free[number] = (out[-1], facts)
+    add_dependencies(repo, nodes, free, roots)
     return out
+
+
+def add_dependencies(repo, nodes, free, roots):
+    """Read what the issues in `free` ({number: (its entry, its facts)}) depend on and classify them again (#1000).
+    An issue that is held back by something else is asked about only when one of them waits for it, to name the issues that
+    wait for each other: its class says why it is not run."""
+    if not free:
+        return
+    reader = dependencies.Reader(repo, [node["number"] for node in nodes])
+    summaries = {node["number"]: node["deps"] for node in nodes} if "deps" in nodes[0] else dependencies.summaries(repo)
+    doubts = {node["number"]: node.get("edit_doubt") or "" for node in nodes}
+    found, todo = {}, list(free)
+    while todo:
+        n = todo.pop()
+        if n in roots and n not in found:
+            found[n] = reader.read(n, summaries.get(n), roots[n])
+            todo += [m for m, where in found[n]["open"] if where == repo]
+    rings = dependencies.rings({n: [m for m, where in got["open"] if where == repo] for n, got in found.items()})
+    for n, (entry, facts) in free.items():
+        facts.update(waits=bool(found[n]["open"] or found[n]["duplicate"]), deps_unread=bool(found[n]["unread"]))
+        entry.update({"class": classify(facts), "why": reader.says(found[n], rings.get(n, ())), "released": reader.let_go(found[n])})
+        if entry["class"] == "editor-unknown":
+            entry["why"] = doubts[n]
+
+
+def default_branch(repo):
+    """The name of the default branch as GitHub has it, or None."""
+    what = f"the default branch of {repo}"
+    if cloudsession.is_cloud():   # `gh repo view` and `gh issue view` ask GraphQL (#995)
+        return gh_json(["api", f"repos/{repo}"], what).get("default_branch")
+    ref = gh_json(["repo", "view", repo, "--json", "defaultBranchRef"], what).get("defaultBranchRef") or {}
+    return ref.get("name") if isinstance(ref, dict) else None
+
+
+def state_of(repo, n):
+    """OPEN or CLOSED, as GitHub has the issue now."""
+    what = f"the state of #{n}"
+    if cloudsession.is_cloud():
+        return str(gh_json(["api", f"repos/{repo}/issues/{n}"], what).get("state")).upper()
+    return gh_json(["issue", "view", str(n), "--repo", repo, "--json", "state"], what).get("state")
+
+
+def waiting_for(repo, n, issue):
+    """Why the issue is not to be worked on now because of what it depends on; '' when nothing holds it back. Unread when a
+    read failed that may work the next time: that is no verdict. `issue`: as issue_view reads it. Asked where the class of the issue does not say it: one in flight, and one that stands at verified."""
+    reader = dependencies.Reader(repo)
+    found = reader.read(n, issue.get("issue_dependencies_summary"), html_root(issue.get("body_html"), issue.get("body")))
+    if found["failed"] and not found["open"] and not found["duplicate"]:
+        raise Unread(f"could not read what #{n} depends on: {found['unread']}")
+    return reader.says(found)
 
 
 def listing(repo):
@@ -503,7 +589,9 @@ def listing(repo):
     others = sorted(i["number"] for i in candidates if i["group"] != "actionable")
     return {"repo": repo, "open": len(issues), "classes": classes, "order": diagnosed + others, "diagnosed": diagnosed,
             "questions": {str(i["number"]): [one_line(q) for q in i["questions"]]   # the whole row, so a long Source does not cut off the question
-                          for i in issues if i["class"] == "needs-person"}}
+                          for i in issues if i["class"] == "needs-person"},
+            "why": {str(i["number"]): one_line(i["why"], REASON_MAX) for i in issues if i["why"]},
+            "released": {str(i["number"]): one_line(i["released"], REASON_MAX) for i in issues if i["released"]}}
 
 
 # ── run state ──────────────────────────────────────────────────────────────
@@ -987,7 +1075,8 @@ def clone_into(cwd, top, st, flight, tfd, todo):
         # copied: the one it was copied from can have changed since gate_configured (review of PR #869).
         top_main, run = main_of(cwd)
         kind, got = configcopy.read(top_main, os.getuid(), run)
-        why = ("there is none any more" if kind == "none" else got if kind == "refused" else
+        why = ("" if kind == "none" and cloudsession.is_cloud() else   # nothing to take along: remote CI decides (gate_answer)
+               "there is none any more" if kind == "none" else got if kind == "refused" else
                configcopy.write(tfd, got[0], lambda _root, *args: in_pinned(tfd, list(args))))
         step()
         if why:
@@ -1094,8 +1183,9 @@ def gate_configured(cwd, then):
 
 def gate_answer(rc, err, then):
     """Stop unless the exit code of idd-ci-gate.sh status says that a command is configured or remote CI decides. A change
-    from one of the two to the other between two calls is no reason to stop."""
-    if rc in (0, 10):
+    from one of the two to the other between two calls is no reason to stop. In a cloud session no configuration means that
+    remote CI decides, as for a run that names its issue (#995): a new container never has the untracked file."""
+    if rc in (0, 10) or rc == 3 and cloudsession.is_cloud():
         return
     said = one_line(re.sub(r"(?m)^idd-ci-gate: ", "", err), 500) or f"the gate exited {rc} without a reason"
     what = "the CI gate is not configured for this repository" if rc == 3 else "the CI gate cannot run here"
@@ -1175,6 +1265,7 @@ PR_QUERY = ("query($o:String!,$r:String!,$c:String){repository(owner:$o,name:$r)
             "pullRequests(states:OPEN,first:%d,after:$c,orderBy:{field:CREATED_AT,direction:ASC}){"
             "pageInfo{hasNextPage endCursor} nodes{%s author{login}}}}}" % (PAGE, " ".join(PR_FIELDS)))
 MERGEABLE_ASKS = 5   # GitHub works out `mergeable` after it was asked for it
+DECLARED_WAITS = ", which it declares: "   # in the reason of a pull request that is left only because of a dependency of its issue (#1000)
 PR_LIMIT = 1000      # pull requests of each list the existing-work check reads for one that is open: 100 are not enough for an older issue
 
 
@@ -1225,6 +1316,7 @@ def sorted_out(st, prs, lst, me):
             (n is not None and not branchname.is_own(n, p["headRefName"]),   # as close-stage.py push takes it
              f"its branch {head} is not one of #{n} (idd/{n} or idd/{n}-…)"),
             (cls is None, f"#{n}, which it declares, is not an open issue"),
+            (cls in ("blocked", "dependencies-unread") and str(n) in lst["why"], f"#{n}{DECLARED_WAITS}{lst['why'].get(str(n))}"),
             # verified is no obstacle here: an issue stands there because its pull request was not merged
             (cls not in ("candidate", "verified"), f"#{n}, which it declares, is not to be run: {LABELS.get(cls)}"),
         ) if holds), "")))
@@ -1322,7 +1414,7 @@ def bare_allowed():
             os.environ["GIT_CONFIG_COUNT"] = count
 
 
-def held_back(cwd, top, repo, where, p, n, me, default):
+def held_back(cwd, top, repo, where, p, n, me, default, agreed=False):
     """(why a person is needed for the pull request, None), or ('', what the attempt keeps of it) when this run may take it
     over now. Stop (Unread among them) when what decides it cannot be read. The judgements are the close stage's own
     (lib/intent.py, lib/openpr.py, close-stage.py), asked before a verify is spent on a pull request that it would refuse."""
@@ -1336,13 +1428,15 @@ def held_back(cwd, top, repo, where, p, n, me, default):
         openpr.check_talk(repo, number, me, opened, since, known, comments, meta)
         openpr.check_ci(number, n, p["headRefOid"], comments, state_dirs(cwd))
         intent.check_issue_authors(repo, meta)
-        intent.check_intent(repo, n, {}, comments, issue_view(repo, n))
+        issue = issue_view(repo, n)
+        intent.check_intent(repo, n, {}, comments, issue)
         intent.check_premise(comments)
+        waits = waiting_for(repo, n, issue)   # the list does not say it of an issue at verified (#1000)
     except Unread:
         raise
     except Stop as why:
         return str(why), None
-    why = conflicts(repo, p)
+    why = f"#{n}{DECLARED_WAITS}{waits}" if waits else conflicts(repo, p)
     if why:
         return why, None
     why = other_work(where, repo, n, p)   # it fetches the branches of origin into `where`
@@ -1352,7 +1446,7 @@ def held_back(cwd, top, repo, where, p, n, me, default):
         head = line_of(run_cmd([*GIT, "-C", where, "rev-parse", "-q", "--verify", f"refs/remotes/origin/{p['headRefName']}^{{commit}}"])[1])
         if head != p["headRefOid"] or view["head"]["sha"] != head:   # the fetch just now, the list and the one read say one commit
             return "its branch was moved or deleted while it was looked at: someone may be working on it", None
-        why = close_stage().refused_before(where, repo, default, head, n, view["title"], view["body"] or "")
+        why = close_stage().refused_before(where, repo, default, head, n, view["title"], view["body"] or "", agreed)
         if why:
             return why, None
         commits = git(where, ["rev-list", f"refs/remotes/origin/{default}..{head}"], "could not list its commits",
@@ -1387,48 +1481,105 @@ def other_work(where, repo, n, p):
 
 
 def left_before(st, p):
-    """Why this run left the pull request for a person already; '' when it did not, or when the pull request has another head
+    """Why this run left the pull request for a person already; '' when it did not, when its issue waited for another one (that
+    one can be closed by now, #1000), or when the pull request has another head
     commit or was updated since (as the list says that is read anyway): it is judged once more then."""
-    return next((x["reason"] for x in st["prs"]["left"] if x["number"] == p["number"]
+    return next((x["reason"] for x in st["prs"]["left"] if x["number"] == p["number"] and not x.get("waits")
                  and x.get("updated") == p["updatedAt"] and x.get("head") == p["headRefOid"]), "")
+
+
+def forget_setting(st):
+    """A start that takes the run over: the setting of the repository (#460) says nothing about a pull request, and it can have
+    been corrected since. What was left for it alone is judged once more, and so is its issue, which next recorded as existing
+    work for that pull request and made no directory for."""
+    prs = st.get("prs") or {}
+    again = {x["setting"]: x["number"] for x in prs.get("left", []) if x.get("setting")}   # issue → its pull request
+    if again:
+        prs.update(done=False, left=[x for x in prs["left"] if not x.get("setting")])
+        st["attempts"] = [x for x in st["attempts"] if x["issue"] not in again or x.get("made") or x.get("pr")
+                          or not str(x.get("reason")).startswith("existing work: ")]
+
+
+def merges_held(cwd, st):
+    """(the word and the reason of reposettings.auto_merge for the default branch of origin now; why no run merges here, or '') (#460). Read in
+    the repository of the existing-work check (check_repo): the one the run was started in is not fetched. Unread when
+    origin cannot be read."""
+    where = check_repo(cwd, st["origin"])
+    with bare_allowed():
+        word, why = reposettings.auto_merge(where, reposettings.fetch(where, st["default"]), st["default"])
+    return word, why, "" if word == reposettings.MERGE else why
+
+
+def waiting_prs(st):
+    """{pull request: its issue} of those left only because the issue waits for another one (#1000)."""
+    return {x["number"]: x["waits"] for x in (st.get("prs") or {}).get("left", []) if x.get("waits")}
 
 
 def next_pr(cwd, top, repo, st, lst):
     """(pull request, its issue, what the attempt keeps of it) for the first open pull request this run takes over now, or
     None when there is none. Every pull request before it that a person is needed for is written into the state with the
-    reason as soon as that is known, and no later call judges it again (left_before)."""
-    prs, where = read_prs(repo), None
+    reason as soon as that is known, and no later call judges it again (left_before). Once all were looked at
+    (`done`), only those whose issue waits for another one are: one opened since is none of this part of the run."""
+    prs, where, held = read_prs(repo), None, None
     me = session_login() if prs else ""
     attempted = {x["issue"] for x in st["attempts"]}
     done = {x.get("pr") for x in st["attempts"]}
     there = {p["number"] for p in prs} - done   # one that is not open any more is nothing to list
     st["prs"]["left"] = [x for x in st["prs"]["left"] if x["number"] in there]
+    again = waiting_prs(st)
     for p, n, why in sorted_out(st, prs, lst, me):
+        if st["prs"]["done"] and p["number"] not in again:
+            continue
+        by_setting = False
         if p["number"] in done or left_before(st, p):   # this run had it already: the report says what became of it
             continue
         if not why and n in attempted:
             why = f"this run attempted #{n} already, for another pull request"
+        if not why:   # before anything is read of it: its verify would end at a close stage that merges nothing (#460)
+            held = merges_held(cwd, st)[2] if held is None else held
+            why, by_setting = held, bool(held)
         if not why:
             where = where or check_repo(cwd, st["origin"])
-            why, kept = held_back(cwd, top, repo, where, p, n, me, st["default"])
+            why, kept = held_back(cwd, top, repo, where, p, n, me, st["default"], reststate.owners_agreed(st))
         if not why:
+            st["prs"]["left"] = [x for x in st["prs"]["left"] if x["number"] != p["number"]]   # it is not left any more
             return p, n, kept
-        one = {"number": p["number"], "reason": one_line(why, REASON_MAX), "updated": p["updatedAt"], "head": p["headRefOid"]}
+        one = {"number": p["number"], "reason": one_line(why, REASON_MAX), "updated": p["updatedAt"], "head": p["headRefOid"],
+               **({"setting": n} if by_setting else {}),   # its issue: forget_setting
+               **({"waits": n} if DECLARED_WAITS in why else {})}
+        known = one in st["prs"]["left"]   # one that still waits was said before
         st["prs"]["left"] = sorted([x for x in st["prs"]["left"] if x["number"] != one["number"]] + [one], key=lambda x: x["number"])
         save_state(cwd, st)
-        print(f"→ PR #{one['number']} is left for a person: {one['reason']}", file=sys.stderr)
+        if not known:
+            print(f"→ PR #{one['number']} is left for a person: {one['reason']}", file=sys.stderr)
     return None
 
 
-def pr_lines(st, repo, lst):
-    """What start says about the open pull requests: read before the run state is written, so that a list that cannot be
+def owners_agreed_now(st):
+    """A person agreed, for a run that had begun without it, that owners are asked (#982): the pull requests next left for a
+    person because of an owner are judged anew. An issue that was recorded as existing work because of such a pull request
+    is no attempt any more: its pull request is what it is handed out for."""
+    if st.get("prs") is None:
+        return
+    back = {x["number"] for x in st["prs"]["left"] if codeowners.for_an_owner(x["reason"])}
+    if not back:
+        return
+    st["prs"] = {"done": False, "left": [x for x in st["prs"]["left"] if x["number"] not in back]}
+    st["attempts"] = [x for x in st["attempts"] if x.get("dir") or x.get("pr") or not x["reason"].startswith(EXISTING_WORK)
+                      or not back & {int(n) for n in re.findall(r"#(\d+)", x["reason"])}]
+
+
+def pr_lines(st, repo, lst, held=""):
+    """What start says about the open pull requests (`held`: why the repository lets no run merge, or ''): read before the run state is written, so that a list that cannot be
     read leaves no run behind."""
     if st.get("prs") is None:
         return ["this run began before rest mode looked at open pull requests: it goes on with the issues, and an issue with a pull request is existing work"]
     if st["prs"]["done"]:
-        return ["open pull requests: this run has looked at them already; it goes on with the issues"]
+        waiting = [f"PR #{p} (#{n})" for p, n in waiting_prs(st).items()]
+        return ["open pull requests: this run has looked at them already; it goes on with the issues"
+                + (f", and looks again at each next at those whose issue waits for another one: {', '.join(waiting)}" if waiting else "")]
     prs, done = read_prs(repo), {x.get("pr") for x in st["attempts"]}   # those the run had already are in the report
-    rows = [(p, n, left_before(st, p) or why) for p, n, why in sorted_out(st, prs, lst, session_login() if prs else "") if p["number"] not in done]
+    rows = [(p, n, left_before(st, p) or why or held) for p, n, why in sorted_out(st, prs, lst, session_login() if prs else "") if p["number"] not in done]
     take = [f"PR #{p['number']} (#{n})" for p, n, why in rows if not why]
     return [f"open pull requests not handled yet ({len(rows)}), handled before any other issue is handed out",
             f"  to take over, each unless a check at its turn finds a reason not to ({len(take)}): {', '.join(take) or '-'}"
@@ -1488,15 +1639,34 @@ def list_lines(lst, attempted=(), branches=None, dirs=None, commits=None):
     diagnosed = sum(1 for n in todo if n in lst["diagnosed"])
     lines = [f"open issues: {lst['open']}",
              f"to run ({len(todo)}): {nums(todo)}",
-             f"  diagnosed {diagnosed}, not diagnosed {len(todo) - diagnosed}"]
+             f"  diagnosed {diagnosed}, not diagnosed {len(todo) - diagnosed}"] + released_lines(lst, todo)
     if local:
         lines.append(f"candidates with a local branch or a directory an earlier run kept, recorded as existing work when their turn comes ({len(local)}): {nums(local)}"
                      + "".join(f"; #{n} has commits on {one_line(commits[n][0][0], 120)}" for n in local if n in (commits or {}) and n not in (branches or {})))
     if attempted:
         lines.append(f"already attempted in this run ({len(attempted)}): {nums(sorted(attempted))}")
     for name in ("needs-person",) + NOT_RUN:
-        lines.append(f"{LABELS[name]} ({len(lst['classes'][name])}): {nums(lst['classes'][name])}")
+        if lst["classes"][name] or name not in ONLY_WHEN_ANY:
+            lines.append(f"{LABELS[name]} ({len(lst['classes'][name])}): {nums(lst['classes'][name])}")
+        lines += why_lines(lst, lst["classes"][name])
     return lines
+
+
+def why_lines(lst, numbers):
+    """A line for each of these issues that a dependency holds back: what it waits for, or what could not be read (#1000);
+    and one line for all those of which for the same reason it cannot be told who edited the body (#995)."""
+    lines, doubts = [], {}
+    for n in numbers:
+        if n in lst["classes"]["editor-unknown"]:
+            doubts.setdefault(lst["why"][str(n)], []).append(n)
+        elif str(n) in lst["why"]:
+            lines.append(f"  #{n} {lst['why'][str(n)]}")
+    return lines + [f"  {nums(same)}: {why}" for why, same in doubts.items()]
+
+
+def released_lines(lst, numbers):
+    """A line for each of these issues that depended on one that was closed without having been done."""
+    return [f"  #{n} depended on {lst['released'][str(n)]}: it waits for it no longer" for n in numbers if str(n) in lst["released"]]
 
 
 # ── commands ───────────────────────────────────────────────────────────────
@@ -1567,9 +1737,10 @@ def cmd_list(argv):
 
 
 def cmd_start(argv):
-    a = common(argv, {"--cwd", "--repo", "--path", "--requested-path", "--review"}, ["--cwd", "--repo", "--path", "--review"], {"--take-over"})
+    a = common(argv, {"--cwd", "--repo", "--path", "--requested-path", "--review"}, ["--cwd", "--repo", "--path", "--review"],
+               {"--take-over", "--codeowners-agreed"})
     if a is None or a["--review"] not in ("yes", "no"):
-        return usage("start --cwd C --repo O/R --path PR|direct-commit [--requested-path P] --review yes|no [--take-over]")
+        return usage("start --cwd C --repo O/R --path PR|direct-commit [--requested-path P] --review yes|no [--take-over] [--codeowners-agreed]")
     cwd, repo, path, review = a["--cwd"], a["--repo"], a["--path"], a["--review"] == "yes"
     # the steps of an issue's pipeline would use them, whichever directory they run in (kind 2 of the spec's closed list);
     # every one that is set is named in one answer, so that the user unsets them once (#674)
@@ -1588,6 +1759,8 @@ def cmd_start(argv):
                    "branch, give the command with --no-pr (in place of --pr when the command has it) and the other flags kept")
     if path == "direct-commit" and "--requested-path" not in a:   # said, not assumed: a lost value looks the same here
         return usage("start --path direct-commit takes --requested-path too: the path of the line '→ requested path:'")
+    if path == "direct-commit" and a.get("--codeowners-agreed"):
+        return usage("start --codeowners-agreed is for the PR path: the direct-commit path opens no pull request, so no owner is asked")
     top = ensure_top(cwd)   # before anything is written, the state folder included
     log = os.environ.get("IDD_STOP_LOG")
     if log and not os.path.isabs(log):   # the close stage of each issue resolves it in the directory of the issue
@@ -1636,16 +1809,24 @@ def cmd_start(argv):
                        + (f"; a close stage that is already running for #{flight['issue']} is not stopped by it (it read the flag "
                           "when it started)" if flight else ""))
         st["review"] = st["review"] or review
+        forget_setting(st)
     else:
-        default = gh_json(["repo", "view", repo, "--json", "defaultBranchRef"],
-                          f"the default branch of {repo}").get("defaultBranchRef") or {}
-        default = default.get("name") if isinstance(default, dict) else None
+        default = default_branch(repo)
         if not isinstance(default, str) or not branch_name_ok(cwd, default):
             raise Stop(f"could not read the default branch of {repo} from GitHub")
         st = {"version": STATE_VERSION, "repo": repo, "path": path, "default": default, "origin": origin_url(top, repo),
               "review": review, "started_at": iso(now()), "updated_at": "", "attempts": [], "stop": None,
               "prs": {"done": False, "left": []}}   # the open pull requests come before the issues (#940)
-    pulls = pr_lines(st, repo, lst)
+    if a.get("--codeowners-agreed"):
+        if not reststate.owners_agreed(st):
+            owners_agreed_now(st)
+        st["codeowners_agreed"] = iso(now())
+    try:
+        setting, said, held = merges_held(cwd, st)
+    except Stop as exc:   # the run begins all the same: next and the close stage read it again
+        setting, said = reposettings.UNREADABLE, str(exc)
+        held = said
+    pulls = pr_lines(st, repo, lst, held)
     token = secrets.token_hex(12)   # printed once, below; the state keeps only its digest
     st["token_digest"] = reststate.digest(token)
     ensure_dirs_ignored(top)   # the directory of each issue is made below the top: git is not to list it there
@@ -1663,7 +1844,9 @@ def cmd_start(argv):
                    "at its next command")
     direct = st["path"] == "direct-commit"
     out.append("review: " + ("yes — every issue stops at verified, nothing is " + ("pushed" if direct else "merged") if st["review"]
+                             else "no — but the repository leaves that to a person: every issue stops at verified (next line)" if held
                              else "no — an issue whose verify is clean is " + ("pushed to the default branch" if direct else "merged") + " and closed"))
+    out.append(reposettings.line(setting, said, top))
     if direct:
         out.append(f"path: direct-commit — no pull request; every issue commits on {one_line(st['default'], 60)} in its own directory, the "
                    "questions of its steps are asked, and the commits of an issue that stops stay in its directory")
@@ -1685,7 +1868,7 @@ def cmd_start(argv):
     mine = {x["issue"] for x in st["attempts"] if x.get("dir")}   # the directories of this run are not existing work
     commits, compared = idd_commits(cwd, st["default"])
     out.append("\n".join(list_lines(lst, attempted, branches, {n: p for n, p in kept_dirs(top).items() if n not in mine}, commits)))
-    out += pulls
+    out += pulls + owners_lines(st)
     if not compared:
         out.append(f"the commits of the local idd/ branches were not looked at: this repository has no {one_line(st['default'], 60)} to compare them with")
     out.append("a candidate with a pull request or a branch on GitHub is not run either: it is recorded as existing work when its turn comes"
@@ -1696,6 +1879,33 @@ def cmd_start(argv):
               "does not count")
     save_state(cwd, st)   # a resumed run too: starting is activity, and the 24 hours count from the last one
     return 0
+
+
+def owners_lines(st):
+    """What start says of a CODEOWNERS file on the default branch (#982), on the PR path alone: it holds nothing back. Which
+    issue changes a file with an owner is known once it is implemented; pr-check looks at the paths then."""
+    if st["path"] != "PR":
+        return []
+    if reststate.owners_agreed(st):
+        return ["CODEOWNERS: a person agreed that the owners of changed files are asked for a review in this run; it merges no pull "
+                "request that changes such a file: the owner does, and its issue stops at verified"]
+    found, unread = None, ""
+    for path in codeowners.PLACES:   # GitHub uses the first
+        try:
+            gh_json(["api", f"repos/{st['repo']}/contents/{path}?ref={urllib.parse.quote(st['default'], safe='')}"], path)
+            found = path
+            break
+        except Unread as exc:
+            if "(HTTP 404)" not in str(exc):
+                unread = one_line(exc, 200)
+                break
+    if unread:
+        return [f"CODEOWNERS: it was not read whether the default branch has one ({unread}); each pull request is checked before it is opened"]
+    if not found:
+        return []
+    return [f"CODEOWNERS: the default branch has {found}. An issue that changes a file with an owner (this account alone does not "
+            "count) stops before its pull request, because opening it asks that person for a review; the others go on. When a "
+            "person agrees to that for the whole run, give start again with the same flags, --take-over and --codeowners-agreed"]
 
 
 def state_written_within(cwd, seconds):
@@ -1824,7 +2034,9 @@ def cmd_next(argv):
                      "branch": on if mine else None, "path": path, "review": review, **taken_over(flight),
                      **(where_it_stood(flight, st["default"]) if path == "direct-commit" else {})})
     lst = listing(repo)
-    while st.get("prs") and not st["prs"]["done"]:   # the open pull requests first (#940); a list that cannot be read ends the command
+    # The open pull requests first (#940), and later those whose issue waited for another one, which can be closed by now
+    # (#1000); a list that cannot be read ends the command.
+    while st.get("prs") and (not st["prs"]["done"] or waiting_prs(st)):
         found = next_pr(cwd, top, repo, st, lst)
         if found is None:
             st["prs"]["done"] = True
@@ -1838,7 +2050,7 @@ def cmd_next(argv):
             return emit({"next": n, "in_flight": False, "dir": flight["dir"], "root": root, "path": path, "review": review,
                          **taken_over(flight)})
     attempted = {x["issue"] for x in st["attempts"]}
-    todo = [n for n in lst["order"] if n not in attempted]
+    todo = [n for n in lst["order"] if n not in attempted and n not in waiting_prs(st).values()]   # not existing work while its pull request waits
     branches, commits = idd_branches(cwd), idd_commits(cwd, st["default"])[0]
     where = None   # the repository of the existing-work check, made once for this call
     while todo:
@@ -1859,7 +2071,7 @@ def cmd_next(argv):
             save_state(cwd, st)
             print(f"→ #{n} is not handed out: {one_line(found, REASON_MAX)}", file=sys.stderr)
             continue
-        flight = hand_out(cwd, top, st, n)
+        flight = hand_out(cwd, top, st, n, **({"released": lst["released"][str(n)]} if str(n) in lst["released"] else {}))
         if not flight:   # its place was taken while it was made: the following candidate
             continue
         test_sleep("AFTER_MAKE")
@@ -1972,6 +2184,9 @@ def cmd_recheck(argv):
     if rows:
         return refuse(f"#{n} has {len(rows)} open question(s) for a person, so it is not implemented: "
                       + " ‖ ".join(one_line(row, 600) for row in rows))
+    waits = waiting_for(repo, n, issue)   # one that was added, or opened again, since the issue was handed out (#1000)
+    if waits:
+        return refuse(f"#{n} {waits} — it is not implemented")
     said = intent.premise(issue_comments(repo, n))   # #673: what the diagnosis says of the premise of the issue
     if said is None:   # not read as "it holds"
         return refuse(f"the Diagnosis of #{n} does not say whether the premise of the issue still holds (### Premise, "
@@ -2011,7 +2226,7 @@ def cmd_record(argv):
     elif x is None or x["issue"] != n:
         return refuse(f"#{n} is not the issue in flight" + (f" (#{x['issue']} is)" if x else " (none is)"))
     if not again:
-        state = gh_json(["issue", "view", str(n), "--repo", repo, "--json", "state"], f"the state of #{n}").get("state")
+        state = state_of(repo, n)
         if state not in ("OPEN", "CLOSED"):
             raise Stop(f"could not read the state of #{n}")
         seen = root_now(cwd) if x.get("at") else None   # what a helper can see of this working tree, against the hand-out
@@ -2090,6 +2305,8 @@ def about(st, x):
     """The lines under the entry of an attempt: every path of the closed list the report names (paths_of), each as it
     is on a line of its own, the commits that are only there (not_pushed), and the working tree the run was started in when it changed while the issue ran."""
     lines = [f"    {label}: {p}" for label, p in paths_of(x)] + not_pushed(st, x)
+    if x.get("released"):
+        lines.append(f"    it depended on {x['released']}: it did not wait for it")
     if x.get("changed"):
         lines.append(f"    while it ran, this working tree changed ({', '.join(x['changed'])}); rest mode does not write "
                      "there: when that was neither you nor another session, look at it")
@@ -2172,7 +2389,9 @@ def cmd_report(argv):
             out += rows_of(n)
         for name in NOT_RUN:
             rest = [n for n in lst["classes"][name] if n not in attempted]
-            out.append(f"not run — {LABELS[name]}{REPORT_NOTES.get(name, '')} ({len(rest)}): {nums(rest)}")
+            if rest or name not in ONLY_WHEN_ANY:
+                out.append(f"not run — {LABELS[name]}{REPORT_NOTES.get(name, '')} ({len(rest)}): {nums(rest)}")
+            out += why_lines(lst, rest)
         left = [n for n in lst["order"] if n not in attempted]
         if left:
             out.append(f"still to run ({len(left)}): {nums(left)}")

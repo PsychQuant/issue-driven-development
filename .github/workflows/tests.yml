@@ -45,13 +45,28 @@ jobs:
       - name: Run spectra-archive-post-ic tests
         if: matrix.shard == 1
         run: bash .claude/scripts/tests/spectra-archive-post-ic/test.sh
+  # What a new user installs (#998): every plugin of marketplace.json at a released version. The suite marketplace-pins
+  # tests the program without the network; this job runs it on the real file and asks GitHub for the tag or the commit.
+  marketplace-pins:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Every plugin installs a released version
+        run: python3 scripts/marketplace-pins.py check
   bash32:
     # macOS ships bash 3.2 as /bin/bash, and the plugin's scripts run with it on a Mac without another bash. The job
-    # above has bash 5 only. These suites broke under 3.2 once (#532, #785), and the last two run the gate script, which
+    # `suites` has bash 5. These suites broke under 3.2 once (#532, #785), and the last two run the gate script, which
     # is new shell code that every routing skill calls (#370); they run here with bash 3.2 first on PATH,
     # so that every nested `bash` is 3.2 as well. Intel: pull requests waited for hours for an Apple silicon runner, and
     # GitHub cancelled their jobs (#972). 60 minutes: close-stage alone takes 28 there.
-    runs-on: macos-26-intel
+    # A pull request runs them on Linux only, so that it waits for no macOS runner here. A push to main runs them on
+    # macOS as well, with Apple's bash and the BSD sed, awk and grep (#965).
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(github.event_name == 'push' && '["ubuntu-latest", "macos-26-intel"]' || '["ubuntu-latest"]') }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -60,6 +75,22 @@ jobs:
           python-version: "3.12"
       - name: Install egress parser and skill test dependencies
         run: python3 -m pip install PyYAML==6.0.2 -r plugins/issue-driven-dev/scripts/requirements-egress.txt
+      - name: Install zsh
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q zsh
+      # bash 3.2.57 from the official image. It is built with musl: its loader comes along, and the .path file tells the
+      # loader where to find the library that this bash needs.
+      - name: Put bash 3.2 in the place of /bin/bash
+        if: runner.os == 'Linux'
+        env:
+          IMAGE: bash:3.2@sha256:cf0cad9724a4ef6abc3a94e83bb3b7622770ed3063f4a4827339c0ab62d2b643
+        run: |
+          dir="$RUNNER_TEMP/bash-image"
+          docker run --rm -v "$dir:/out" "$IMAGE" cp -L /usr/local/bin/bash /lib/ld-musl-x86_64.so.1 /usr/lib/libncursesw.so.6 /out
+          sudo cp "$dir/ld-musl-x86_64.so.1" /lib/
+          echo "$dir" | sudo tee /etc/ld-musl-x86_64.path
+          sudo mount --bind "$dir/bash" /usr/bin/bash
+          echo LANG=C.UTF-8 >> "$GITHUB_ENV"   # rest-queue needs a UTF-8 locale
       - name: Run these suites with bash 3.2
         run: |
           mkdir -p "$RUNNER_TEMP/bash32" && ln -s /bin/bash "$RUNNER_TEMP/bash32/bash"

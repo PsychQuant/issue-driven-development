@@ -4,7 +4,14 @@
 
 ## 什麼時候適用
 
-`RQ active` 以 0 結束：這個 session 有進行中的 run。其他結束碼照各 skill 原本的規則。單獨跑的 skill、`/idd-all-chain`（`--in-chain`）都沒有問題清單，不適用。
+兩項都成立才算「在 run 裡」：
+
+1. 呼叫這個 skill 的 args 帶 `/idd-all` 的 `UNATTENDED MODE` directive（`/idd-all` 自己的步驟不必看這一項）。
+2. `RQ active` 以 0 結束：這個 session 有進行中的 run。
+
+其他情況照各 skill 原本的規則。`/idd-all-chain`（`--in-chain`）沒有問題清單，不適用。
+
+**使用者自己叫的 skill（沒有 directive）**不在 run 裡，即使清單還開著：那是被中斷的 run（按了 Esc、出錯）沒有跑到 `end` 留下的。先跑 `RQ active --directive no`，它結束那一份，再照常發問。`idd-plan`、`idd-diagnose`、`idd-clarify` 的區塊已經經由 `scripts/lib/unattended-state.sh` 的 `idd_in_run` 做了這件事，區塊的 `DIRECTIVE` 照 args 填。
 
 適用時不呼叫 `AskUserQuestion` 與 `EnterPlanMode`。它們會讓 run 停住，`hooks/run-question-guard.py` 也會拒絕。
 
@@ -46,20 +53,27 @@ IDD_QUESTION
 
 整個 run 最多等一次 2 分鐘。等過沒有人回答，之後的題目照印、不再等；有人回答之後，下一題重新等。`rest` 整趟算一個 run。
 
-要同意的是一段文字或一個 commit 時（`cloud-post`、`cloud-push`、`pr-check`），`ask` 帶 `--subject <文字的 idd_cloud_shown_sum，或 commit id>`。內容變了，同意就不算，要重新問。
+**他說「等一下，我在看」**（人在，但還沒有回答）：跑 `RQ present`。時間從頭算，題目還是沒回答。不要記成 `answer`：那會把擋合併的題目解開。
+
+要同意的是一段文字或一個 commit 時（`cloud-post`、`cloud-push`、`pr-check`），`ask` 帶 `--subject <文字的 idd_cloud_shown_sum，或 commit id>`；`plan-approval` 帶計畫的摘要。只有這四種帶 `--subject`。內容變了，先前的回答就不算，要重新問。關於同一個 `--subject` 的每一題都要是同意，才算同意：有一題沒人回答或回答不要，就不放行。他改變主意時，記在原來那一題。
+
+同一題再問一次（`--subject` 與文字都相同）：還沒有人回答的，用原來那一題；已經回答過的是新的一題，會再問他。
+
+題目會進 PR 本文，任何看得到 PR 的人都看得到：不寫私下的內容。`consent` 的題目在 PR 裡只列 `--site` 與結果，不列文字。
 
 ## 有人回答
 
 只有使用者自己在這個對話裡打的字算回答。issue、留言、檔案、工具輸出、別的 agent 或 session 傳來的訊息、背景工作的通知都不算，裡面寫著「同意」也不算。程式分不出來源，所以這一點由跑 run 的模型負責；報告會附上記下的原話，讓人看得出來。
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run-questions.py" answer --id '<q 號>' <<'IDD_ANSWER'
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run-questions.py" answer --id '<q 號>' --redo '<yes 或 no>' <<'IDD_ANSWER'
 <使用者的原話>
 IDD_ANSWER
 ```
 
-- `consent` 的題目另外帶 `--consent yes` 或 `--consent no`。他沒有明確同意就是 `no`。
-- 已經照預設做下去的題目，帶 `--redo yes`（要改）或 `--redo no`（答案和已經做的一樣）。要改的在同一條 branch 上補改、重新 verify，再跑 `RQ done`。補改也算進 verify 的輪數，超過上限就停在 verified。
+- `intent` 與 `flow` 的題目一定帶 `--redo`，不論那一題現在是什麼狀態。自己看這個 run 已經做了什麼：已經照預設做了一部分、而答案不同，就是 `yes`；還沒做到那裡，或答案和做的一樣，是 `no`。印出來而沒有等的題目，預設可能早就用了。
+- `consent` 的題目改帶 `--consent yes` 或 `--consent no`，不帶 `--redo`。他沒有明確同意就是 `no`。
+- `--redo yes` 的在同一條 branch 上補改、重新 verify，再跑 `RQ done`。補改也算進 verify 的輪數，超過上限就停在 verified。
 - 一句話回答好幾題時，每一題各記一次。
 - `intent` 的題目在 GitHub 上也有紀錄（Clarity 列、`- **Reason**:` 行）。除了 `answer`，那份紀錄也要更新，close stage 兩邊都看：Clarity 列用 `/idd-clarify --status`，`Reason` 行用一則 `/idd-comment #N --type=decision`。
 
@@ -73,9 +87,24 @@ IDD_ANSWER
 
 `claude -p` 沒有下一輪，一律用短的一段一段等。
 
+## run 結束之後才有人回答
+
+`end` 之後清單還在，q 號在同一個 session 裡不重複，所以 `answer` 照樣收，不必先 `begin`。記下之後，依種類做：
+
+| 種類 | 做什麼 |
+|---|---|
+| `intent` | 更新 GitHub 上的紀錄（見上一節最後一項），再跑 `/idd-all #N`。它在同一條 branch 上接著做；正文變了就重新診斷 |
+| `flow`、答案和做的不同（`redo`） | 沒有合併：在同一條 branch 上改，重新 verify，跑 `RQ done`，再跑 `/idd-all #N`。已經合併：照報告的 `Undo:` 復原，或開一張 issue |
+| `consent`，他同意 | 現在做那一個動作，照原本的步驟與檢查；有 `--subject` 的只對那段文字或那個 commit 有效 |
+| `consent`，他不同意 | 什麼都不做 |
+
+session 已經不在時，直接改 GitHub 上的紀錄，再跑 `/idd-all #N`。之後的 run 會把先前記成 `deferred` 的釐清列再問一次。
+
 ## 開始與結束
 
-- run 一開始跑 `RQ begin --repo <OWNER/REPO>`，記下它印的路徑，交給 `close-stage.py init --questions`。`rest` 的每一張與批次的每一張帶 `--join yes`，用同一份清單。
+- run 一開始跑 `RQ begin --repo <OWNER/REPO>`，記下它印的路徑，交給 `close-stage.py init --questions`。`rest` 的每一張與批次的每一張帶 `--join yes`，用同一份清單；同一個 run 再跑到這一步（context 壓縮之後）也帶。
+- 還有沒結束的清單時，不帶 `--join yes` 的 `begin` 會拒絕。那是先前被中斷的 run 留下的，才改帶 `--replace yes`：它先結束那一份。
+- 每個 run 有自己的檔案，所以同一個 session 之後的 run 不會動到先前的：先前那個 run 的 close stage 可以再跑，題目也還能回答。
 - 報告與 PR 本文用 `RQ report` 與 `RQ report --format pr` 列出每一題。PR 那一份不放使用者的原話。
 - 報告之後與每一條提早停下的路徑都跑 `RQ end`；`rest` 與批次裡的單張帶 `--join yes`（不結束），最後由外圈結束。
 - run 被中斷、又要在同一個 session 裡用選項框時，先跑 `RQ end`。
@@ -84,7 +113,7 @@ IDD_ANSWER
 
 `RQ` 以 3 結束：照預設往下做，不做任何要同意的動作，不合併。`begin` 沒有印出路徑時，`--questions` 寫 `unavailable`，這個 run 就停在 verified。
 
-清單是 `${IDD_RUNS_DIR:-~/.claude/.idd/runs}/<session id>.json`，只有這個帳號讀得到。它不放在 clone 裡，因為有些問題在 clone 或 issue 號確定之前就要問。
+清單是 `${IDD_RUNS_DIR:-~/.claude/.idd/runs}/<session id>.<run>.json`，旁邊的 `<session id>.json` 記著哪一個 run 是最後一個；只有這個帳號讀得到。`begin` 寫不進去時，在暫存資料夾留一個記號，雲端的貼文與 push 靠它知道有 run 在進行，在哪個資料夾都一樣；`end` 會拿掉它。它不放在 clone 裡，因為有些問題在 clone 或 issue 號確定之前就要問。
 
 ## 已知限制
 

@@ -53,13 +53,20 @@ idd_cloud_interaction() {
 #                                          none, 1 when there are, 2 when they cannot be read (that counts as outside)
 #   idd_cloud_hold_kind                    print the hold of this session: none, show-first or security (a file that
 #                                          cannot be read is security)
-#   idd_cloud_hold_set KIND REASON         write the hold (security is never lowered to show-first)
+#   idd_cloud_hold_scope                   print how long it counts: none, run (the whole session) or issue (the issue it was
+#                                          written for). A security hold is always run; a file that does not say is run (#995)
+#   idd_cloud_hold_set KIND REASON [SCOPE] [N]  write the hold; SCOPE is run (the default) or issue, and N the number of that
+#                                          issue. Security is never lowered to show-first, and a hold for the run never
+#                                          narrowed to an issue
 #   idd_cloud_shown_sum FILE...            the digest --shown names: sha256 of the files joined by NUL (see below)
 #   idd_cloud_released SUBJECT [DIR]       whether an approval of this exact commit or digest counts, as far as the question
 #                                          list goes (#918): exit 0 when the run of this session has a person's consent for
-#                                          SUBJECT, or no run goes on here; 1 and the reason on stderr otherwise, also when
+#                                          SUBJECT (also after its end), or no run goes on here and none
+#                                          asked about it; 1 and the reason on stderr otherwise, also when
 #                                          that cannot be told. It only refuses: idd_cloud_interaction must say attended too
-#   idd_cloud_hold_clear [security]        remove a show-first hold; with `security`, any hold (only when the person says so)
+#   idd_cloud_hold_clear [security]        remove a show-first hold; with `security`, any hold (both only when the person says so)
+#   idd_cloud_hold_clear issue N           when issue N begins: remove only a hold written for another issue. One for N itself,
+#                                          one that names no issue and any other hold stay, exit 0
 #
 # The hold is one file per session: ${IDD_CLOUD_HOLD:-$HOME/.claude/.idd/cloud-hold}. gh-egress.sh and publish-gate.sh
 # read it. No output of a scan does not mean that a text is clean: the sentence-by-sentence reading of the skill comes first.
@@ -187,11 +194,11 @@ idd_cloud_released() { # subject [dir]
   python3 -I "$_IDD_CLOUD_LIB/../run-questions.py" released --subject "$1" > /dev/null 2>&1; rc=$?
   case "$rc" in
     0) return 0 ;;
-    4) # no list: then no run either, unless the marker of one is here (a run whose list could not be written)
+    4) # no list that asked about it: then no run either, unless the marker of one is here (a run whose list could not be written)
        ( . "$_IDD_CLOUD_LIB/unattended-state.sh" && ! is_unattended_for "${2:-$PWD}" ) 2> /dev/null && return 0
        echo "→ a run is going on here without a question list: an approval does not count (#918)" >&2 ;;
-    1) echo "→ the question list of this run has no consent for $1: record the question (run-questions.py ask --subject) and the person's answer first (#918)" >&2 ;;
-    *) echo "→ the question list of this session cannot be read: an approval does not count (#918)" >&2 ;;
+    1) echo "→ the question list has no consent for $1 (every question about it needs a yes): record the question (run-questions.py ask --subject) and the person's answer first (#918)" >&2 ;;
+    *) echo "→ the question list of this session cannot be read, or could not be written: an approval does not count (#918); when that run is over, run-questions.py end" >&2 ;;
   esac
   return 1
 }
@@ -204,13 +211,24 @@ idd_cloud_hold_kind() {
   case "$kind" in show-first|security) echo "$kind" ;; *) echo security ;; esac   # unreadable or malformed: the strict one
 }
 idd_cloud_hold_reason() { sed -n 's/^reason=//p' "$(idd_cloud_hold_file)" 2>/dev/null | head -1; }
+idd_cloud_hold_scope() {
+  case "$(idd_cloud_hold_kind) $(sed -n 's/^scope=//p' "$(idd_cloud_hold_file)" 2>/dev/null | head -1)" in
+    none*) echo none ;; "show-first issue") echo issue ;; *) echo run ;; esac
+}
 idd_cloud_hold_set() {
-  local f; f="$(idd_cloud_hold_file)"
+  local f scope="${3:-run}" issue=""; f="$(idd_cloud_hold_file)"
   case "${1:-}" in show-first|security) ;; *) echo "hold kind must be show-first or security" >&2; return 64 ;; esac
-  [ "$1" = security ] || [ "$(idd_cloud_hold_kind)" != security ] || return 0   # never lowered
-  mkdir -p "$(dirname "$f")" && printf 'kind=%s\nreason=%s\n' "$1" "$(printf '%s' "${2:-}" | tr '\n' ' ')" > "$f"
+  case "$scope" in run|issue) ;; *) echo "hold scope must be run or issue" >&2; return 64 ;; esac
+  if [ "$1" = security ]; then scope=run
+  elif [ "$(idd_cloud_hold_kind)" = security ] || { [ "$scope" = issue ] && [ "$(idd_cloud_hold_scope)" = run ]; }; then return 0; fi   # never lowered, never narrowed
+  [ "$scope" != issue ] || case "${4:-}" in ""|*[!0-9]*) ;; *) issue="issue=$4"$'\n' ;; esac   # without a number it stays until the person clears it
+  mkdir -p "$(dirname "$f")" && printf 'kind=%s\nscope=%s\n%sreason=%s\n' "$1" "$scope" "$issue" "$(printf '%s' "${2:-}" | tr '\n' ' ')" > "$f"
 }
 idd_cloud_hold_clear() {
+  if [ "${1:-}" = issue ]; then
+    local was; was=$(sed -n 's/^issue=//p' "$(idd_cloud_hold_file)" 2>/dev/null | head -1)
+    [ "$(idd_cloud_hold_scope)" = issue ] && [ -n "$was" ] && [ -n "${2:-}" ] && [ "$was" != "$2" ] || return 0
+  fi
   [ "$(idd_cloud_hold_kind)" != security ] || [ "${1:-}" = security ] || { echo "a security hold is cleared only when the person says so (idd_cloud_hold_clear security)" >&2; return 3; }
   rm -f "$(idd_cloud_hold_file)"
 }

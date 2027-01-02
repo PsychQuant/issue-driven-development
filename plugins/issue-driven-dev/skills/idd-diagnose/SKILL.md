@@ -110,25 +110,25 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/tracker-check.py" check --repo "$GITHUB_R
 `(category: state-field-update, scope: gate condition relaxation per #150 Path C pattern + #137 reason-pattern accept)` per [`rules/append-vs-modify.md`](../../rules/append-vs-modify.md)。 Reason literal cited from [Reason pattern registry](../../rules/append-vs-modify.md#reason-pattern-registry) — strict literal `unattended-auto-Step-4.6-deferred`(dot-escaped regex `^unattended-auto-Step-4\.6-deferred$`,case-sensitive)。
 
 ```bash
-NUMBER='<N>'; GITHUB_REPO='<OWNER/REPO>'; CWD='<CWD>'   # 區塊自己帶值（#414），保留單引號；CWD 是 `--cwd` 的資料夾，沒有帶就是目前的資料夾，寫絕對路徑
+NUMBER='<N>'; GITHUB_REPO='<OWNER/REPO>'; CWD='<CWD>'; DIRECTIVE='<yes|no>'   # 區塊自己帶值（#414），保留單引號；CWD 是 `--cwd` 的資料夾，沒有帶就是目前的資料夾，寫絕對路徑；DIRECTIVE：args 帶 UNATTENDED MODE directive 寫 yes，沒有寫 no
 python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" repo="$GITHUB_REPO" dir="$CWD" || exit 1
 stopped() { printf 'Diagnose stopped: clarity — #%s %s; no Diagnosis was written\n' "$NUMBER" "${1}"; exit 1; }
 # Read the issue body. A read that fails is not "no block": the step stops (#322).
 BODY=$(gh issue view "$NUMBER" --repo "$GITHUB_REPO" --json body --jq '.body') \
   || { echo "✗ Step 0.5: could not read issue #$NUMBER — the Clarity Surface gate was not evaluated" >&2; stopped "could not be read"; }
-# Asked when a person is here (#422) or a run prints its questions (#918), and the answers have a place to go.
-if { python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/run-questions.py" active >/dev/null 2>&1 \
-     || { . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh" && type is_unattended_for >/dev/null 2>&1 && ! is_unattended_for "$CWD"; }; } \
+case "$DIRECTIVE" in yes|no) ;; *) echo "Step 0.5: DIRECTIVE was not filled in: yes or no" >&2; exit 1 ;; esac; AGAIN=no
+# Asked when a person is here (#422) or the run that called this skill prints its questions (#918, idd_in_run), and the answers have a place to go.
+if . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh" && type is_unattended_for idd_in_run >/dev/null 2>&1 \
+   && { { idd_in_run "$DIRECTIVE" "$CWD" && AGAIN=yes; } || ! is_unattended_for "$CWD"; } \
    && [ "$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/target-place.py" access --repo "$GITHUB_REPO")" = write ]; then
   # The same reader's verdict, but where it would refuse, the rows to ask now, with exit 10.
-  printf '%s\n' "$BODY" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/clarity-rows.py" list --issue "$NUMBER" || { [ $? != 10 ] || exit 10; stopped "has Clarity rows that cannot be asked"; }
-else
-  # The reader prints one `clarity #N: VERDICT=…` line and exits 1 on refuse.
+  printf '%s\n' "$BODY" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/clarity-rows.py" list --issue "$NUMBER" --deferred "$AGAIN" || { [ $? != 10 ] || exit 10; stopped "has Clarity rows that cannot be asked"; }
+else   # the reader prints one `clarity #N: VERDICT=…` line and exits 1 on refuse
   printf '%s\n' "$BODY" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/clarity-gate.py" --issue "$NUMBER" || stopped "has Clarity rows without an answer"
 fi
 ```
 
-**只有結束碼 0 才往下走。** 結束碼 1 是拒絕，停在這裡。**結束碼 10 是還沒有判定，不是通過**：現在就照 [`references/clarity-questions.md`](../../references/clarity-questions.md) 用 `AskUserQuestion` 問印出的每一列，每列一題、每輪最多 4 題、每題都有「稍後」；不把列抄成散文請使用者打字，也不改請他自己打 `--status` 指令。沒有人回答的列記成「稍後」。有進行中的 `/idd-all` run（`run-questions.py active` 以 0 結束）時不開選項框，改照 [`references/clarity-questions.md`](../../references/clarity-questions.md)〈`/idd-all` 的 run 裡〉印出每一列、往下等一次；時限到了沒有人回答的列記 `defer`，寫回後閘門放行，close stage 不自動合併。答案檔寫好之後跑下面這一段：它一次寫回，再用同一個閘門判一次，還有未回答的列（包含選「稍後」的）就以 1 結束，不 diagnose。呼叫者帶了 `UNATTENDED MODE` directive、而沒有進行中的 run（`/idd-all-chain` 就是）時不問，結束碼 10 就當作拒絕，自己印 `Diagnose stopped: clarity — #N …`。
+**只有結束碼 0 才往下走。** 結束碼 1 是拒絕，停在這裡。**結束碼 10 是還沒有判定，不是通過**：現在就照 [`references/clarity-questions.md`](../../references/clarity-questions.md) 用 `AskUserQuestion` 問印出的每一列，每列一題、每輪最多 4 題、每題都有「稍後」；不把列抄成散文請使用者打字，也不改請他自己打 `--status` 指令。沒有人回答的列記成「稍後」。由進行中的 `/idd-all` run 呼叫（args 帶 directive，而且 `run-questions.py active` 以 0 結束）時不開選項框，改照 [`references/clarity-questions.md`](../../references/clarity-questions.md)〈`/idd-all` 的 run 裡〉印出每一列、往下等一次；先前的 run 沒人回答而記成 `deferred` 的列也再問一次；時限到了沒有人回答的列記 `defer`，寫回後閘門放行，close stage 不自動合併。答案檔寫好之後跑下面這一段：它一次寫回，再用同一個閘門判一次，還有未回答的列（包含選「稍後」的）就以 1 結束，不 diagnose。呼叫者帶了 `UNATTENDED MODE` directive、而沒有進行中的 run（`/idd-all-chain` 就是）時不問，結束碼 10 就當作拒絕，自己印 `Diagnose stopped: clarity — #N …`。
 
 ```bash
 NUMBER='<N>'; GITHUB_REPO='<OWNER/REPO>'; ANSWERS='<FILE>'; SCRUB_LEVEL='<SCRUB>'   # 區塊自己帶值（#414）；等級依 rules/privacy-scrubbing.md

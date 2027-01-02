@@ -46,9 +46,9 @@ spawn_audit_bad() { # → the BAD lines of the watcher's log, counted; a log tha
   [ -z "$bad" ] || printf '%s\n' "$bad" | LC_ALL=C sort | uniq -c
 }
 # The question list every run of this suite records (#918): a run with one answered question. A case about the list makes its own.
-QL="$WORK/questions.json"; QLAPSE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+QL="$WORK/questions.json"; QLAPSE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"; export CLAUDE_CODE_SESSION_ID=s
 question_file() { # file [class-site state [issue]] → a list of the run r1 with that one question
-  printf '{"schema":1,"run":"%s","session":"s","repo":"o/r","started_at":"%s","updated_at":"%s","ended_at":%s,"wait_started_at":null,"away":false,"questions":[{"id":"q1","issue":%s,"site":"%s","class":"%s","question":"what is slow","options":[],"default":"d","state":"%s","answer":null,"consent":null,"subject":null,"asked_at":"%s","settled_at":null}]}' \
+  printf '{"schema":1,"run":"%s","session":"s","first":1,"repo":"o/r","started_at":"%s","updated_at":"%s","ended_at":%s,"wait_started_at":null,"away":false,"questions":[{"id":"q1","issue":%s,"site":"%s","class":"%s","question":"what is slow","options":[],"default":"d","state":"%s","answer":null,"consent":null,"subject":null,"asked_at":"%s","settled_at":null}]}' \
     "${QRUN:-r1}" "$QLAPSE" "$QLAPSE" "${QEND:-null}" "${4:-7}" "${2:-ambiguity}" "$(case "${2:-ambiguity}" in (ambiguity|layer-v) echo intent;; (plan-approval) echo flow;; (*) echo consent;; esac)" "${3:-answered}" "$QLAPSE" > "$1"
 }
 question_file "$QL"
@@ -221,11 +221,47 @@ pr_scenario questions-broken; with_list; printf '{' > "$QL"; run_stage; stop_cas
 pr_scenario questions-replaced; with_list; QRUN=r2 question_file "$QL"; run_stage; stop_case "the list of another run" "another run"
 pr_scenario questions-unavailable; QL=unavailable; init_state PR; run_stage; stop_case "a run whose list could not be made" "no question list"
 pr_scenario questions-ended; QL="$S/q"; QEND='"2026-01-01T00:00:00Z"' question_file "$QL"; init_state PR; run_stage; stop_case "a list that had ended when the run began" "no question list"
+pr_scenario questions-foreign; QL="$S/q"; question_file "$QL"; CLAUDE_CODE_SESSION_ID=other init_state PR; run_stage; stop_case "the list of another session" "no question list"
+pr_scenario questions-stale; QL="$S/q"; question_file "$QL"; sed -i.bak -E 's/"updated_at":"[^"]*"/"updated_at":"2026-01-01T00:00:00Z"/' "$QL"; init_state PR; run_stage; stop_case "a list nobody wrote to for a day" "no question list"
 pr_scenario questions-old-record; python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); del d["questions"]; json.dump(d, open(p, "w"))' "$C/.claude/.idd/state/idd-all-run-7.json"; run_stage; stop_case "a run an earlier version recorded" "no question list"
 pr_scenario questions-late; with_list; question_file "$S/late" ambiguity redo; printf 'cp "%s" "%s"\n' "$S/late" "$QL" > "$S/gh/on-checks.sh"; run_stage; stop_case "an answer that came while CI ran" "does not follow the answer"
 pr_scenario questions-none; QL=none; init_state PR; assert_exit "init: --questions none without --in-chain yes" 64 $?
 init_state PR PR no yes; assert_exit "init: ...with it" 0 $?
 QL=relative; init_state PR; assert_exit "init: a path that is not absolute" 64 $?
+# spec-example: idd-pr-hitl-modes / when the close stage meets the repository setting (#460)
+# merge_setting <text> [branch] → .claude/.idd/repo.json with that text in one commit: on origin's default branch, or on the branch checked out in the clone
+merge_setting() {
+  local d="$S/setting"; rm -rf "$d"; git clone -q "$S/o/r.git" "$d"; mkdir -p "$d/.claude/.idd"; printf '%s' "$1" > "$d/.claude/.idd/repo.json"
+  git -C "$d" add -f .claude/.idd/repo.json; git -C "$d" commit -q -m "setting"; git -C "$d" push -q origin main
+}
+set_first() { # text [path] → with that setting on origin's default branch before the work of the run began: a scenario of that path, ready to merge or to push
+  merge_setting "$1"; git -C "$C" pull -q origin main; [ "${2:-PR}" != PR ] || git -C "$C" checkout -q -b idd/7-x
+  work_commit "feat: thing (#7)"; pr_fixture "$SHA"; verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE"; init_state "${2:-PR}"
+}
+new_scenario setting-hold; set_first '{"auto_merge": false}'; run_stage; stop_case "the repository leaves merges to a person" "repository setting — auto_merge is false in .claude/.idd/repo.json on origin/main"
+assert_eq "the repository leaves merges to a person: CI is not run for it" "0" "$(calls_with '"ci-gate", "run"')"
+new_scenario setting-bad; set_first '{"auto_merge": "no"}'; run_stage; stop_case "a setting that cannot be used" "cannot be used: auto_merge is not true or false"
+new_scenario setting-true; merge_setting '{"auto_merge": true}'; git -C "$C" pull -q origin main; git -C "$C" checkout -q -b idd/7-x
+mkdir -p "$C/.claude/.idd"; printf '{"auto_merge": false}' > "$C/.claude/.idd/repo.json"; git -C "$C" add -f .claude/.idd/repo.json; work_commit "feat: thing (#7)"
+pr_fixture "$SHA"; verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE"; init_state PR; run_stage; merged_status "what the branch of the run itself writes into the file does not count"
+pr_scenario setting-during-ci; printf '%s\n' ". '$S/hook.sh'" > "$S/gh/on-ci-gate.sh"
+{ printf 'S=%q\n' "$S"; declare -f merge_setting; echo "merge_setting '{\"auto_merge\": false}'"; } > "$S/hook.sh"; run_stage; stop_case "set while CI ran" "the branch is behind main"
+pr_scenario setting-last; printf '%s\n' ". '$S/hook.sh'" > "$S/gh/on-people.sh"
+{ printf 'S=%q\n' "$S"; declare -f merge_setting; echo "merge_setting '{\"auto_merge\": false}'"; } > "$S/hook.sh"; run_stage; stop_case "set after the default branch was read for the last time but one" "repository setting — auto_merge is false"
+# a failed verify is the reason the person has to hear: the setting is no reason of its own then
+setting_failed() { # label path → the setting is there, and the newest verify report says FAIL
+  set_first '{"auto_merge": false}' "$2"; rm -f "$S/gh/comments.json"; verify_comment me "$SHA" "$(base_of "$SHA")" "**FAIL** — 1 blocking" "Blocking:a broken thing"; run_stage
+  stop_case "$1" "guardrail 1 (verify gate)"; refute_grep "$1: the setting does not hide it" "repository setting" "$(printf '%s' "$OUT" | field reason)"
+}
+new_scenario setting-failed; setting_failed "the setting and a failed verify" PR
+pr_scenario setting-init; merge_setting '{"auto_merge": false}'
+python3 "$CS" init --questions "$QL" --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch idd/7-x --default main --review no --in-chain no --stop none --merged-branch delete --rest-root none --rest-token none > "$S/init.out" 2>&1
+assert_exit "init with the setting: the run is recorded" 0 "$?"
+assert_output_grep "init prints what the repository says before the work starts" "→ Repository setting: auto_merge is false in .claude/.idd/repo.json on origin/main — a run stops at verified here" "$S/init.out"
+git -C "$C" remote set-url origin "$S/gone.git"
+python3 "$CS" init --questions "$QL" --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch idd/7-x --default main --review no --in-chain no --stop none --merged-branch delete --rest-root none --rest-token none > "$S/init.out" 2>&1
+assert_exit "init where origin cannot be read: the run is recorded all the same" 0 "$?"
+assert_output_grep "init where origin cannot be read: it says so" "→ Repository setting: .claude/.idd/repo.json on origin/main cannot be read" "$S/init.out"
 pr_scenario nostate; rm -f "$C/.claude/.idd/state/idd-all-run-7.json"; run_stage; stop_case "no run state" "no run state"
 pr_scenario stale; python3 - "$C/.claude/.idd/state/idd-all-run-7.json" <<'EOF'
 import json, sys
@@ -593,6 +629,8 @@ pr_scenario body-bot; echo '{"data":{"repository":{"issue":{"state":"OPEN","auth
 run_stage; merged_case "a bot edited the issue text during the run, as the spec exempts bots (r7 #22)"
 pr_scenario release-once $'on:\n  push:\n    branches: [main]\njobs:\n  r:\n    steps:\n      - run: npm publish\n'; run_stage
 assert_eq "a publishing workflow is named once (r7 #39)" 1 "$(printf '%s' "$OUT" | field reason | grep -o 'w.yml' | wc -l | tr -d ' ')"
+new_scenario release-from-below $'on:\n  push:\n    branches: [main]\njobs:\n  r:\n    steps:\n      - run: npm publish\n'; git -C "$C" checkout -q -b idd/7-x; work_commit "feat: thing (#7)"   # --cwd is a folder below the top (#982)
+pr_fixture "$SHA"; verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE"; mkdir "$C/sub"; C="$C/sub"; init_state PR; run_stage; stop_case "a publishing workflow, --cwd below the top" "publishes on push"
 pr_scenario edited-after; echo '{"data":{"repository":{"issue":{"state":"OPEN","author":{"login":"me"},"editor":{"login":"me"},"userContentEdits":{"totalCount":2,"nodes":[{"editedAt":"2099-01-01T00:00:00Z","editor":{"login":"teammate"}},{"editedAt":"2099-01-01T00:00:01Z","editor":{"login":"me"}}]},"timelineItems":{"totalCount":2,"filteredCount":0,"nodes":[]}}}}}' > "$S/gh/authors.json"
 run_stage; stop_case "the issue text edited by someone else after the run started" "edited the issue text"
 pr_scenario deleted-after; echo '{"data":{"repository":{"issue":{"state":"OPEN","author":{"login":"me"},"editor":null,"userContentEdits":{"nodes":[]},"timelineItems":{"totalCount":5,"filteredCount":1,"nodes":[{"__typename":"CommentDeletedEvent","createdAt":"2099-01-01T00:00:00Z","deletedCommentAuthor":{"login":"stranger"}}]}}}}}' > "$S/gh/authors.json"
@@ -1549,6 +1587,11 @@ direct_scenario dhappy; run_stage
 assert_eq "direct: pushed" "pushed" "$(printf '%s' "$OUT" | field status)"
 assert_eq "direct: the remote has the verified commit" "$SHA" "$(git -C "$S/o/r.git" rev-parse main)"
 assert_eq "direct: the CI gate ran on the verified commit" "1" "$(calls_with "\"ci-gate\", \"run\", \"--commit\", \"$SHA\"")"
+new_scenario setting-direct; set_first '{"auto_merge": false}' direct-commit; BASE=$(git -C "$S/o/r.git" rev-parse main); run_stage; stop_case "direct: the repository leaves pushes to a person" "repository setting — auto_merge is false in .claude/.idd/repo.json on origin/main: not pushing"
+assert_eq "direct: the repository leaves pushes to a person: nothing was pushed" "$BASE" "$(git -C "$S/o/r.git" rev-parse main)"
+new_scenario setting-direct-failed; setting_failed "direct: the setting and a failed verify" direct-commit
+direct_scenario setting-direct-ci; printf '%s\n' ". '$S/hook.sh'" > "$S/gh/on-ci-gate.sh"
+{ printf 'S=%q\n' "$S"; declare -f merge_setting; echo "merge_setting '{\"auto_merge\": false}'"; } > "$S/hook.sh"; run_stage; stop_case "direct: set while CI ran" "repository setting — auto_merge is false"
 direct_scenario dci-pass; echo 0 > "$S/gh/ci-gate.rc"; run_stage
 assert_eq "direct: local CI passes: pushed" "pushed" "$(printf '%s' "$OUT" | field status)"
 direct_scenario dci-stored-pass; echo 1 > "$S/gh/ci-gate.rc"; stored_ci "$SHA" pass aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; run_stage
@@ -1683,7 +1726,7 @@ new_scenario prc-plain; plain_pr; prc
 assert_eq "pr-check: no mention, no CODEOWNERS → open" open "$(printf '%s' "$PRC" | field status)"
 assert_exit "pr-check: open exits 0" 0 "$RC"
 for where in .github/CODEOWNERS CODEOWNERS docs/CODEOWNERS; do
-  new_scenario "prc-co-$(printf '%s' "$where" | tr -c 'A-Za-z' '-')"; codeowners "$where"; plain_pr; prc
+  new_scenario "prc-co-$(printf '%s' "$where" | tr -c 'A-Za-z' '-')"; codeowners "$where"; git -C "$C" checkout -q -b idd/7-x; work_commit "x (#7)"; plain_pr; prc
   assert_eq "pr-check: $where on the default branch → ask" ask "$(printf '%s' "$PRC" | field status)"
   assert_exit "pr-check: $where → exit 3" 3 "$RC"
   assert_grep "pr-check: the reason names $where" "$where" "$(printf '%s' "$PRC" | field reason)"
@@ -1744,7 +1787,7 @@ new_scenario prc-empty-title; plain_pr; TITLE=""; prc
 assert_eq "pr-check: an empty title → ask" ask "$(printf '%s' "$PRC" | field status)"
 assert_grep "pr-check: the reason says the title is empty" "title is empty" "$(printf '%s' "$PRC" | field reason)"
 new_scenario prc-stale; git clone -q "$S/o/r.git" "$S/other"; mkdir -p "$S/other/.github"; echo '* @someone' > "$S/other/.github/CODEOWNERS"
-git -C "$S/other" add .github; git -C "$S/other" commit -q -m codeowners; git -C "$S/other" push -q origin main; plain_pr; prc
+git -C "$S/other" add .github; git -C "$S/other" commit -q -m codeowners; git -C "$S/other" push -q origin main; git -C "$C" checkout -q -b idd/7-x; work_commit "x (#7)"; plain_pr; prc
 assert_eq "pr-check: a CODEOWNERS pushed after the clone was made is seen (the check fetches) → ask" ask "$(printf '%s' "$PRC" | field status)"
 new_scenario prc-nofetch; git -C "$C" remote set-url origin "$S/gone.git"; plain_pr; prc
 assert_eq "pr-check: the default branch cannot be fetched → ask" ask "$(printf '%s' "$PRC" | field status)"
@@ -3089,7 +3132,7 @@ pr_scenario stop-runid
 assert_grep "init: the run state carries a run_id" '"run_id": "' "$(cat "$C/.claude/.idd/state/idd-all-run-7.json")"
 # spec-example: idd-pr-hitl-modes / a round that names its run
 pr_scenario run-id; RID=$(state_val 'st["run_id"]'); OTHER=0123456789abcdef   # #618
-assert_grep "init prints the run_id" "run_id: " "$(python3 "$CS" init --questions "$QL" --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch idd/7-x --default main --review no --in-chain no --stop none --merged-branch keep --rest-root none --rest-token none | tail -1)"
+assert_grep "init prints the run_id" "run_id: " "$(python3 "$CS" init --questions "$QL" --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch idd/7-x --default main --review no --in-chain no --stop none --merged-branch keep --rest-root none --rest-token none | grep "^run_id: ")"
 RID=$(state_val 'st["run_id"]')   # … and the value it printed is accepted below
 id_gate() { G=$(IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" gate --cwd "$C" --repo $REPO --issue $N --sha "$SHA" --base "$(base_of "$SHA")" --run-id "$1" --write-answer yes 2>/dev/null); RC=$?; }
 id_next() { NX=$(python3 "$CS" next --cwd "$C" --repo $REPO --issue $N --run-id "$1" 2>/dev/null); RC=$?; }
@@ -4263,6 +4306,7 @@ cs.insert(1, {"id": 80, "html_url": "u80", "user": {"login": "me", "type": "User
 json.dump(cs, open(sys.argv[1], "w"))
 EOF
 }
+pr_accounts_all() { git -C "$C" rev-list origin/main..HEAD | python3 -c 'import json,sys; print(json.dumps([{"sha": s, "author": "me", "committer": "me"} for s in sys.stdin.read().split()]))' > "$S/gh/pr-accounts.json"; }   # every commit of PR #9 is by this account
 commits_by() { # author committer → GitHub's accounts of the commit of PR #9
   printf '[{"sha":"%s","author":%s,"committer":%s}]' "$SHA" "$1" "$2" > "$S/gh/pr-accounts.json"
 }
@@ -4319,9 +4363,17 @@ took_scenario took-label; echo '{"labels":[{"name":"hold"}]}' > "$S/gh/pr-rest.j
 took_scenario took-text; echo '{"body":"Refs #7\n\nA person decides."}' > "$S/gh/pr-rest.json"; rest_stage; stop_case "taken over: its text leaves it to a person" "a person decides"
 took_scenario took-accounts; commits_by '"alice"' '"me"'; rest_stage; stop_case "taken over: a commit by someone else" "of PR #9 is by alice"
 took_scenario took-unknown; commits_by null null; rest_stage; stop_case "taken over: a commit GitHub knows no account for" "GitHub does not say which account made commit"
-took_scenario took-owners; other_work CODEOWNERS "owners (#8)"; git -C "$C" fetch -q origin; git -C "$C" merge -q --no-edit origin/main; SHA=$(git -C "$C" rev-parse HEAD); pr_fixture "$SHA"
+codeowners_on_main() { ( cd "$S" && rm -rf up && git clone -q o/r.git up && cd up && printf '%s\n' "$1" > CODEOWNERS && git add CODEOWNERS && git commit -q -m "owners (#8)" && git push -q origin main ); }   # the file's one line
+owners_agreed() { python3 -c 'import json,sys; p=sys.argv[1]; s=json.load(open(p)); s["codeowners_agreed"]="2026-12-01T00:00:00Z"; json.dump(s, open(p,"w"))' "$RR/.claude/.idd/state/idd-all-rest.json"; }   # a person agreed in this rest run (#982)
+on_main_again() { # the branch of PR #9 takes origin's main in, and is judged again
+  git -C "$C" fetch -q origin; git -C "$C" merge -q --no-edit origin/main; SHA=$(git -C "$C" rev-parse HEAD); pr_fixture "$SHA"; commits_by '"me"' '"me"'
+  rm -f "$S/gh/comments.json"; verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE"; set_premise "- **Premise**: 1 — src/thing.py still does it"
+}
+took_scenario took-owners; codeowners_on_main '* @alice'; git -C "$C" fetch -q origin; git -C "$C" merge -q --no-edit origin/main; SHA=$(git -C "$C" rev-parse HEAD); pr_fixture "$SHA"
 rm -f "$S/gh/comments.json"; verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE"; set_premise "- **Premise**: 1 — src/thing.py still does it"; rest_stage
 stop_case "taken over: the default branch has CODEOWNERS" "PR #9 was open before this run, and a person is asked first: the default branch has CODEOWNERS"
+took_scenario took-owners-elsewhere; codeowners_on_main '/docs/ @alice'; on_main_again; pr_accounts_all; rest_stage; merged_case "taken over: CODEOWNERS names no owner for a changed path"
+took_scenario took-owners-agreed; codeowners_on_main '* @alice'; on_main_again; pr_accounts_all; owners_agreed; rest_stage; stop_case "taken over: a person agreed, and GitHub shows no request: the owner merges it" "PR #9 is left for the owner"
 took_scenario took-asked; python3 -c 'import json,sys; p=sys.argv[1]; s=json.load(open(p)); s["pr_check"]={"status":"ask","reason":"the reason"}; json.dump(s, open(p,"w"))' "$C/.claude/.idd/state/idd-all-run-7.json"; rest_stage
 stop_case "taken over: pr-check asked a person" "PR #9 was open before this run, and pr-check asks a person: the reason"
 took_scenario took-meanwhile; printf 'echo '"'"'{"labels":[{"name":"hold"}]}'"'"' > %q\n' "$S/gh/pr-rest.json" > "$S/gh/on-checks.sh"; rest_stage
@@ -4344,6 +4396,33 @@ rest_stage; stop_case "taken over: and once more" "failed CI before"; assert_eq 
 took_scenario took-ci-meanwhile; ci_comment fail; cp "$S/gh/comments.json" "$S/later.json"; ci_comment_undo='import json,sys; p=sys.argv[1]; cs=json.load(open(p)); json.dump([c for c in cs if c["id"] != 80], open(p,"w"))'; python3 -c "$ci_comment_undo" "$S/gh/comments.json"
 printf 'cp %q %q\n' "$S/later.json" "$S/gh/comments.json" > "$S/gh/on-checks.sh"; rest_stage; stop_case "taken over: a failure recorded on the issue while the close stage waited" "failed CI before (fail"
 took_scenario took-ci-anytime; echo 4 > "$S/gh/ci-gate.rc"; rest_stage; echo 0 > "$S/gh/ci-gate.rc"; rest_stage; merged_case "taken over: a gate that could not run says nothing of the commit"
+# spec-example: idd-pr-hitl-modes / a pull request that waits for a review
+review_asked() { printf '%s' "$1" > "$S/gh/review-requests.json"; }   # the nodes of reviewRequests
+asked() { # name nodes [reason; none: merged] — a run that names its issue (not one line that begins with pr_scenario: a block would begin there)
+  pr_scenario "asked-$1"; ci_gate 0; review_asked "$2"; run_stage
+  if [ -n "${3:-}" ]; then stop_case "asked for a review: $1" "$3"; else merged_case "asked for a review: $1"; fi
+}
+asked owner '[{"asCodeOwner":true,"requestedReviewer":{"__typename":"User","login":"alice"}}]' "PR #9 waits for a review by alice, an owner in CODEOWNERS"
+asked team '[{"asCodeOwner":true,"requestedReviewer":{"__typename":"Team"}}]' "PR #9 waits for a review by a team, an owner in CODEOWNERS"
+asked not-as-owner '[{"asCodeOwner":false,"requestedReviewer":{"__typename":"User","login":"alice"}}]' "PR #9 waits for a review by alice —"
+asked not-named '[{"asCodeOwner":true,"requestedReviewer":null}]' "waits for a review by somebody GitHub does not name"
+asked bot-owner '[{"asCodeOwner":true,"requestedReviewer":{"__typename":"Bot"}}]' ", an owner in CODEOWNERS"
+asked bot '[{"asCodeOwner":false,"requestedReviewer":{"__typename":"Bot"}}]'
+asked unread null "could not read whose review PR #9 waits for"
+rest_scenario owned; codeowners_on_main '* @alice'; on_main_again; owners_agreed; rest_stage
+stop_case "rest: a person agreed, and no request is there yet: the merge is left to the owner" "PR #9 is left for the owner"
+rest_scenario owned-elsewhere; codeowners_on_main '/docs/ @alice'; on_main_again; rest_stage; merged_case "rest: no changed path has an owner"
+S=; pr_scenario owned-named; codeowners_on_main '* @alice'; on_main_again; run_stage; stop_case "named: a changed path has an owner, and no request is there" "PR #9 is left for the owner"   # not at the start of the line: a block would begin there
+rest_scenario asked-rest; owners_agreed; review_asked '[{"asCodeOwner":true,"requestedReviewer":{"__typename":"User","login":"alice"}}]'; rest_stage
+stop_case "rest: a person agreed that owners are asked, and one was: the merge is left to a person" "PR #9 waits for a review by alice"
+# spec-example: idd-all-rest / what a person's agreement about CODEOWNERS answers
+rest_prc() { PRC=$(IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" pr-check --cwd "$C" --default main --issue $N --rest-token "$RTOKEN" --title-file "$S/title.txt" --body-file "$S/body.txt" 2>/dev/null); PRC=$(printf '%s' "$PRC" | field status); }
+rest_scenario agreed; codeowners_on_main '* @alice'; plain_pr; printf '%s' "$TITLE" > "$S/title.txt"; printf '%s' "$BODY" > "$S/body.txt"
+rest_prc; assert_eq "rest: nobody agreed: pr-check asks" ask "$PRC"
+owners_agreed; rest_prc; assert_eq "rest: a person agreed: pr-check does not ask for the owner" open "$PRC"
+printf 'Refs #7, thanks @someone' > "$S/body.txt"; rest_prc; assert_eq "rest: a person agreed, and the text mentions an account: it asks" ask "$PRC"
+printf 'Refs #7, closes #7' > "$S/body.txt"; rest_prc; assert_eq "rest: a person agreed, and the text closes an issue: it asks" ask "$PRC"
+printf 'Refs #7' > "$S/body.txt"; codeowners_on_main '!x @alice'; rest_prc; assert_eq "rest: a person agreed, and the file cannot be judged: it asks" ask "$PRC"
 rest_scenario rest-no-token; rest_stage -
 stop_case "rest: without --rest-token" "no token of the rest run was given"
 rest_scenario rest-other-token; retoken "$OTHER"; rest_stage
@@ -4396,6 +4475,34 @@ during_ci hold_lock -; IDD_REST_LOCK_WAIT=1 rest_stage; release_lock
 assert_true "rest: the lock held only from the CI wait on — it was taken during the CI wait" '[ -e "$S/gh/on-checks.sh.done" ]'
 stop_case "rest: the lock held only from the CI wait on — the recheck before the merge does not get it" "so its token cannot be checked again before the merge"
 assert_eq "rest: and nothing was merged" "0" "$(calls_with 'pr merge')"
+# the wait for that lock can be long: the setting of the repository is read after it (#460)
+setting_at_recheck() { # → $S/stage.py, the close stage for which the setting reaches origin when the lock of the rest run is taken for the last look at the token
+  { printf 'S=%q\n' "$S"; declare -f merge_setting; echo "merge_setting '{\"auto_merge\": false}'"; } > "$S/hook.sh"
+  python3 - "$CS" "$S" <<'HOOK_PY'
+import os, sys
+cs, s = sys.argv[1:3]
+open(os.path.join(s, "stage.py"), "w").write(f"""import os, runpy, subprocess, sys
+sys.path.insert(0, os.path.join(os.path.dirname({cs!r}), "lib"))
+import reststate
+real = reststate.lock
+def lock(*a, **k):
+    fd = real(*a, **k)
+    if os.path.exists({s!r} + "/calls-done"):
+        return fd
+    import traceback
+    if any(f.name == "rest_recheck" for f in traceback.extract_stack()):
+        open({s!r} + "/calls-done", "w").close()
+        subprocess.run(["bash", {s!r} + "/hook.sh"], check=True, capture_output=True)
+    return fd
+reststate.lock = lock
+sys.argv[0] = {cs!r}
+runpy.run_path({cs!r}, run_name="__main__")
+""")
+HOOK_PY
+}
+# for this one call: a CS that stayed would take the scenarios after it out of sight of the watcher of ../spawn-audit
+rest_scenario setting-after-lock; setting_at_recheck; CS="$S/stage.py" rest_stage
+stop_case "rest: the setting came while the stage waited for the lock of the rest run" "repository setting — auto_merge is false"
 # spec-example: idd-all-rest / the close stage writes under the lock of the run
 hold() { hold_lock; }
 # the run and the result of #7 in the directory of the scenario that runs now (C changes with each scenario)
