@@ -780,7 +780,7 @@ master report 的 PASS / FAIL 由 coordinator 分類之後依 Findings 表的 `A
 
 **在動任何事之前**先用 `TaskCreate` 為這個 stage 建 todo list:
 
-```
+```text
 TaskCreate(name="resolve_input_source", description="Step 0.5: 解析 --pr / --commits / --branch / --since flag；都沒帶就跑 auto-detect（count Refs #N commits since origin/<default>，再 gh pr list 找 open PR），有歧義時 AskUserQuestion 確認")
 TaskCreate(name="gate_pr_correspondence", description="Step 0.7: PR mode 下強制檢查 issue↔PR 對應 — gh pr view --json body 抓 Refs #N，跟 user 指定的 issue 比對；PR 沒任何 Refs 或 user issue 不在 set 內 → abort 並告訴使用者怎麼修")
 TaskCreate(name="scan_pr_body_and_commits_trailers", description="Step 0.8: PR mode 下兩 source 偵測 auto-close trap — (1) gh pr view --json closingIssuesReferences 查 PR body 是否 linked-to-auto-close（GitHub 權威解析、所有 trailer 形式），(2) gh pr view --json commits 對每個 commit messageBody 跑 trap regex（補上 GitHub 不預計算的 commit-body channel — squash 後字串 land 在 main 觸發 auto-close）。任一非空則 warn — bypass /idd-close gate。Warn-only，不 abort")
@@ -833,7 +833,7 @@ TaskCreate(name="triage_followup_issues", description="Step 5b (#753): 對每一
 
 依 [external-agent-delegation.md](../../references/external-agent-delegation.md) resolution algorithm：
 
-```
+```text
 0. --file <path> / --dir <path>  → file mode（#258；與 1–4 互斥，同時給 → abort with usage）
    - 讀檔組 input bundle（單檔直接放；--dir 遞迴串接、`=== FILE: <relpath> ===` 分隔）
    - 不做 git checkout / branch restore（無 git 假設；posting target 仍照 config-protocol 解析）

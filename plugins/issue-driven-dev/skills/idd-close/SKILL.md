@@ -467,7 +467,7 @@ python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/ic-stale.py" --repo "$GITHUB_REPO" --i
 
 Gate check 通過後,用 `TaskCreate` 為 close stage 建 todo list(收到 `ORCHESTRATED BY /idd-all` 指示時照常建立,`merge_completeness_gate`、`semantic_gate_check`、`closing_followup_keyword_scan`、`residue_acknowledgement`、doc-sync、`distribution_sync_chain_detection` 的停點取〈Orchestrated close〉的預設,#392):
 
-```
+```text
 TaskCreate(name="read_issue_type", description="Step 0 之前 (#385): 跑〈Step 0 之前：讀 issue type〉的區塊，每張 issue 一次；印出的 close type #N: TYPE=… 決定之後走 meeting 分支或一般流程（最新受信任 Diagnosis 的 ### Type；label 與本文不決定）；Close stopped 就停下、不 close")
 TaskCreate(name="checklist_staleness_hint", description="Step 0 通過後 (#817): 跑 scripts/ic-stale.py，印出的行原樣呈現；只是提示，不問人、不擋結案，orchestrated close 只列進輸出")
 TaskCreate(name="privacy_scrub_gate", description="每次寫到 GitHub 之前：依 rules/privacy-scrubbing.md 解析 $SCRUB_LEVEL、對全文做語意自審，一律經 gh-egress.sh --scrub-attested 送出")

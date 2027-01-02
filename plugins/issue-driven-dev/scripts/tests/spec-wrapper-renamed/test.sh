@@ -39,7 +39,7 @@ assert_eq "the item sits in the list of what the propose args state" 1 \
 
 echo "spec-wrapper-renamed: idd-all's propose arguments, evaluated"
 # The lines of Step 3b.3's block that build PROPOSE_ARGS, up to the call of the skill (which is not shell).
-awk '/^#### Step 3b\.3: /{s=1} /^#### Step 3b\.4/{s=0} s && /^```bash$/{b=1; next} b && /^Skill\(/{exit} b && /^```$/{exit} b {print}' "$ALL" > "$W/args.sh"
+awk '/^#### Step 3b\.3: /{s=1} /^#### Step 3b\.4/{s=0} s && /^```text$/{b=1; next} b && /^Skill\(/{exit} b && /^```$/{exit} b {print}' "$ALL" > "$W/args.sh"
 assert_true "Step 3b.3 has a block that builds PROPOSE_ARGS" "grep -q '^PROPOSE_ARGS=' '$W/args.sh'"
 for mode in attended unattended; do
   OUT="$(N=7 ISSUE_TITLE=t INTERACTION=$mode bash --norc --noprofile -c '. "$1"; printf "%s\n" "$PROPOSE_ARGS"' _ "$W/args.sh" 2>"$W/err")"

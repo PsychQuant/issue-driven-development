@@ -1186,7 +1186,7 @@ Lean-v1 **只有兩個** trigger（design Q1 自身建議的預設）：
 
 命中任一 → 在 bootstrap list 補一個 **conditional** stage task（只有命中才建；標準 case 不建）：
 
-```
+```text
 TaskCreate(name="discussion_metadata_helper",
            description="Step 3.5 (#141): detection 命中 → advisory assignee / label / milestone。surface-only，unattended 絕不 auto-set outward-facing metadata。")
 ```
@@ -1202,7 +1202,7 @@ TaskCreate(name="discussion_metadata_helper",
 
 候選 **只來自 body 內已通過 [`rules/tagging-collaborators.md`](../../rules/tagging-collaborators.md) 5-step protocol 的 `@login`**（Step 2.6 已驗證的 set）—— 不重新猜、不從 memory 撈。
 
-```
+```text
 AskUserQuestion:
   "偵測到討論型 issue，body 內驗證過的 recipient：@<login>。設為 assignee？"
   options:
@@ -1470,7 +1470,7 @@ done
 
 **Procedure**:
 
-```bash
+```text
 # Skip in --multi-finding mode
 if [ -n "$MULTI_FINDING_MODE" ]; then
   echo "→ Step 4.6 skipped: --multi-finding mode (per #135 v4 design D3)"

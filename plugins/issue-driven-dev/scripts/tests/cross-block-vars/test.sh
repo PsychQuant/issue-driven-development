@@ -10,8 +10,9 @@
 #
 # scan.py finds those reads. This suite
 #   A. proves the scan sees what it exists to stop, and does not report the legal forms;
-#   B. holds every skill to the number of reads in limits.tsv (idd-edit and idd-discuss at 0).
-#      A skill over its number fails. The skills scan.py marks EXEMPT are listed, not judged.
+#   B. holds every skill to the number in limits.tsv (idd-edit and idd-discuss at 0). A skill over its
+#      number fails. No skill is exempt.
+# The lexer is scripts/lib/skillblocks.py.
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLUGIN="$(cd "$HERE/../../.." && pwd)"
@@ -25,7 +26,9 @@ trap 'rm -rf "$TMP"' EXIT
 reads() { python3 -I "$SCAN" file "$1" | python3 -I -c 'import json,sys
 r = json.load(sys.stdin)
 for v in r["violations"]: print("%d: %s" % (v["line"], " ".join(v["vars"])))
-for v in r["pseudo"]: print("pseudo %d: %s" % (v["line"], " ".join(v["vars"])))'; }
+for v in r["pseudo"]: print("pseudo %d: %s" % (v["line"], " ".join(v["vars"])))
+for n in r.get("unlabelled", []): print("unlabelled %d" % n)'; }
+pairs() { python3 -I "$SCAN" file "$1" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["pairs"])'; }
 
 F='```'
 echo "A. the scan sees what it exists to stop"
@@ -84,30 +87,95 @@ echo "A2. the legal forms are not reported"
 } > "$TMP/good.md"
 assert_eq "values set in the block, env names, single quotes, quoted here-documents, comments, loop variables" "" "$(reads "$TMP/good.md")"
 
-echo "A3. pseudo-code blocks are listed, not counted"
+echo "A3. a bash block with a tool call is counted: Bash cannot run it, so it is labelled text"
+# spectra-scenario: skill-block-values / A block that Bash cannot run is labelled bash / what the scan counts
 printf '%s\n' "${F}bash" 'Skill(skill="idd-update", args="#$NUMBER")' 'echo "$GITHUB_REPO"' "$F" > "$TMP/pseudo.md"
 assert_eq "a block with a tool call is listed with what it reads" 'pseudo 1: NUMBER GITHUB_REPO' "$(reads "$TMP/pseudo.md")"
-assert_eq "and adds nothing to the count" "0" "$(python3 -I "$SCAN" file "$TMP/pseudo.md" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["pairs"])')"
+assert_eq "and counts as one more than its reads" "3" "$(pairs "$TMP/pseudo.md")"
+printf '%s\n' "${F}bash" 'AskUserQuestion(question="Go on?")' "$F" > "$TMP/pseudo0.md"
+assert_eq "a tool call alone, without a read, counts as one" "1" "$(pairs "$TMP/pseudo0.md")"
+printf '%s\n' "${F}text" 'Skill(skill="idd-update", args="#$NUMBER")' "$F" > "$TMP/text.md"
+assert_eq "the same block labelled text is not scanned" "0 " "$(pairs "$TMP/text.md") $(reads "$TMP/text.md")"
 
-echo "A4. the check: over the limit fails, at or under passes, an exempt skill is listed"
+echo "A3b. a function another block defines"
+mkdir -p "$TMP/plug/skills/idd-f" "$TMP/plug/scripts/lib"
+printf 'from_lib() { echo "lib $1"; }\n' > "$TMP/plug/scripts/lib/f.sh"
+{
+  printf '%s\n' "${F}bash" 'label_there() { echo "${1}"; }' 'label_there x' 'from_lib() { echo here; }' "$F" ''         # line 1: defines, and calls its own
+  printf '%s\n' "${F}bash" 'if label_there "x"; then echo yes; fi' "$F" ''                                          # line 7
+  printf '%s\n' "${F}bash" 'OUT=$(label_there x) || ! label_there y' "$F" ''                                        # line 11
+  printf '%s\n' "${F}bash" 'echo label_there "label_there x"   # label_there' "$F" ''                               # line 15: the name only
+  printf '%s\n' "${F}bash" '. "${CLAUDE_PLUGIN_ROOT}/scripts/lib/f.sh"' 'from_lib a' "$F" ''                         # line 19: from the file it sources
+  printf '%s\n' "${F}bash" 'from_lib a' "$F" ''                                                                     # line 24
+  printf '%s\n' "${F}bash" 'no_such_function a' "$F" ''                                                              # line 28: no block defines it
+  printf '%s\n' "${F}bash" 'case "${X:-}" in' '  yes|label_there) echo p ;;' '  no) (label_there "$Y") ;;' 'esac' "$F"   # line 32: a pattern, then a call
+} > "$TMP/plug/skills/idd-f/SKILL.md"
+OUT=$(reads "$TMP/plug/skills/idd-f/SKILL.md")
+assert_grep "a call after if is reported" '7: label_there()' "$OUT"
+assert_grep "a call inside \$( … ) and after ! is reported, once" '11: label_there()' "$OUT"
+assert_grep "the function of a file is missing where the block does not source that file" '24: from_lib()' "$OUT"
+assert_grep "a call in an arm of a case is reported" '32: X Y label_there()' "$OUT"
+printf '%s\n' "${F}bash" 'label_there() { :; }' "$F" '' "${F}bash" 'case a in' '  yes|label_there) echo p ;;' 'esac' "$F" > "$TMP/plug/skills/idd-f/arm.md"
+assert_eq "the pattern of the arm is not a call" "" "$(reads "$TMP/plug/skills/idd-f/arm.md")"
+assert_eq "its own function, the name as an argument, a sourced function and an unknown command are not reported" "4" "$(printf '%s\n' "$OUT" | grep -c .)"
+
+echo "A3c. the arguments of the skill do not reach a block"
+{
+  printf '%s\n' "${F}bash" 'for a in "$@"; do echo "$a"; done; echo "$* $# ${1:-}"' "$F" ''                         # line 1
+  printf '%s\n' "${F}bash" 'f() {' '  while [ $# -gt 0 ]; do echo "$1 ${2} $* $@"; shift; done' '  if true; then { echo "$1"; }; fi' '}' 'f a b' "$F" ''   # line 5
+  printf '%s\n' "${F}bash" 'set -- a b' 'echo "$1 $#"' "$F" ''                                                      # line 13
+  printf '%s\n' "${F}bash" 'g() { echo "$1"; }' 'g "${2}"' "$F" ''                                                  # line 18
+  printf '%s\n' "${F}bash" "awk '{ print \$1 }' f; echo \"\$? \$\$ \$0 \${#LIST}\"; LIST=x" "$F"               # line 23
+} > "$TMP/args.md"
+OUT=$(reads "$TMP/args.md")
+assert_grep "\$@, \$*, \$# and \${1:-} outside a function are reads" '1: $@ $* $# $1' "$OUT"
+assert_grep "one after the function ends is a read" '18: $2' "$OUT"
+assert_grep "the text of awk, \$?, \$\$ and \$0 are not" '23: LIST' "$OUT"
+assert_eq "inside a function, and after set --, they are the block's own" "3" "$(printf '%s\n' "$OUT" | grep -c .)"
+
+echo "A3d. a fence without a language"
+{
+  printf '%s\n' "$F" 'python3 "${CLAUDE_PLUGIN_ROOT}/scripts/x.py" "$NUMBER"' "$F" ''                              # line 1
+  printf '%s\n' "$F" 'RANGE=$(git log "$BASE_SHA")' "$F" ''                                                        # line 5
+  printf '%s\n' "$F" '→ Path: PR (unattended)' 'costs $FIVE' "$F" ''                                               # line 9: output, not shell
+  printf '%s\n' "${F}markdown" 'A=$B' "$F"                                                                         # line 14: says what it is
+} > "$TMP/nolabel.md"
+OUT=$(reads "$TMP/nolabel.md")
+assert_eq "one that holds shell is listed and its reads count like those of a bash block" \
+  "1: NUMBER|5: BASE_SHA|unlabelled 1|unlabelled 5" "$(printf '%s' "$OUT" | tr '\n' '|')"
+# a here-document that holds fences ends the block early; the line that was meant to close it must not hide the next block
+{
+  printf '%s\n' "${F}bash" 'cat <<EOF' "${F}markdown" 'x' "$F" 'EOF' "$F" ''
+  printf '%s\n' "${F}bash" 'echo "$AFTER_IT"' "$F"                                                                 # line 9
+} > "$TMP/nested.md"
+assert_grep "a block after one whose here-document holds fences is still scanned" '9: AFTER_IT' "$(reads "$TMP/nested.md")"
+
+echo "A4. the check: over the limit fails, at or under passes, every skill is judged"
 mkdir -p "$TMP/skills/idd-a" "$TMP/skills/idd-b" "$TMP/skills/idd-verify"
 cp "$TMP/bad.md" "$TMP/skills/idd-a/SKILL.md"; cp "$TMP/good.md" "$TMP/skills/idd-b/SKILL.md"; cp "$TMP/bad.md" "$TMP/skills/idd-verify/SKILL.md"
-printf 'idd-a\t9\nidd-b\t0\n' > "$TMP/at.tsv"
+printf 'idd-a\t9\nidd-b\t0\nidd-verify\t9\n' > "$TMP/at.tsv"
 OUT=$(python3 -I "$SCAN" check "$TMP/skills" "$TMP/at.tsv"); RC=$?
 assert_exit "9 reads against a limit of 9 passes" 0 "$RC"
-assert_grep "the exempt skill is listed with its count and is not judged" 'LISTED  idd-verify' "$OUT"
-printf 'idd-a\t8\nidd-b\t0\n' > "$TMP/over.tsv"
+assert_grep "idd-verify, once exempt, is judged like the others" 'OK      idd-verify' "$OUT"
+printf 'idd-a\t8\nidd-b\t0\nidd-verify\t9\n' > "$TMP/over.tsv"
 OUT=$(python3 -I "$SCAN" check "$TMP/skills" "$TMP/over.tsv"); RC=$?
 assert_exit "9 reads against a limit of 8 fails" 1 "$RC"
 assert_grep "the failure names the block and the variables" 'line 6: NUMBER GITHUB_REPO' "$OUT"
-printf 'idd-a\t12\nidd-b\t0\n' > "$TMP/slack.tsv"
+printf 'idd-a\t12\nidd-b\t0\nidd-verify\t9\n' > "$TMP/slack.tsv"
 OUT=$(python3 -I "$SCAN" check "$TMP/skills" "$TMP/slack.tsv"); RC=$?
 assert_exit "under the limit passes" 0 "$RC"
 assert_grep "and says which number to lower the limit to" 'lower the limit to 9' "$OUT"
-printf 'idd-a\t9\n' > "$TMP/missing.tsv"
+printf 'idd-a\t9\nidd-verify\t9\n' > "$TMP/missing.tsv"
 python3 -I "$SCAN" check "$TMP/skills" "$TMP/missing.tsv" >/dev/null; assert_exit "a skill with no line in the limits file fails" 1 "$?"
-printf 'idd-a\t9\nidd-b\t0\nidd-verify\t99\n' > "$TMP/exempt.tsv"
-python3 -I "$SCAN" check "$TMP/skills" "$TMP/exempt.tsv" >/dev/null; assert_exit "an exempt skill with a limit fails (it is one or the other)" 1 "$?"
+printf 'idd-a\t9\nidd-b\t0\n' > "$TMP/exempt.tsv"
+OUT=$(python3 -I "$SCAN" check "$TMP/skills" "$TMP/exempt.tsv"); assert_exit "idd-verify without a line fails like any other skill" 1 "$?"
+assert_grep "… and the message names it" 'FAIL    idd-verify' "$OUT"
+mkdir -p "$TMP/tool/idd-t"; cp "$TMP/pseudo0.md" "$TMP/tool/idd-t/SKILL.md"; printf 'idd-t\t0\n' > "$TMP/tool.tsv"
+OUT=$(python3 -I "$SCAN" check "$TMP/tool" "$TMP/tool.tsv"); assert_exit "a tool call in a bash block fails a skill at 0" 1 "$?"
+assert_grep "… and the message says what to do" 'line 1: a tool call in a bash block: label it text' "$OUT"
+cp "$TMP/nolabel.md" "$TMP/tool/idd-t/SKILL.md"; printf 'idd-t\t2\n' > "$TMP/tool.tsv"
+OUT=$(python3 -I "$SCAN" check "$TMP/tool" "$TMP/tool.tsv"); assert_exit "two reads in fences without a language, a limit of 2: passes" 0 "$?"
+assert_grep "… and the fence is listed with its line" 'line 5: shell in a fence without a language' "$OUT"
 python3 -I "$SCAN" check "$TMP/no-such-dir" "$TMP/at.tsv" >/dev/null 2>&1; assert_exit "a skills directory that cannot be read is exit 2, not a pass" 2 "$?"
 python3 -I "$SCAN" check "$TMP/skills" "$TMP/no-such-file" >/dev/null 2>&1; assert_exit "a limits file that cannot be read is exit 2" 2 "$?"
 printf 'idd-a nine\n' > "$TMP/garbled.tsv"
@@ -118,8 +186,10 @@ OUT=$(python3 -I "$SCAN" check "$PLUGIN/skills" "$HERE/limits.tsv" 2>&1); RC=$?
 printf '%s\n' "$OUT" | sed 's/^/    /'
 assert_exit "no skill is over its limit" 0 "$RC"
 assert_grep_re "idd-edit stays at 0" '^idd-edit[[:space:]]+0$' "$(cat "$HERE/limits.tsv")"
-assert_grep "GITHUB_REPO is never an environment name" 'False' "$(python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import scan; print(scan.is_env("GITHUB_REPO"))' "$HERE")"
-EXEMPT=$(python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import scan; print(" ".join(sorted(scan.EXEMPT)))' "$HERE")
-assert_eq "the exempt list is these five skills and no other" "idd-all idd-issue idd-list idd-update idd-verify" "$EXEMPT"
+assert_grep "GITHUB_REPO is never an environment name" 'False' "$(python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import skillblocks; print(skillblocks.is_env("GITHUB_REPO"))' "$PLUGIN/scripts/lib")"
+# the folders with a SKILL.md, each judged (OK, LOWER or FAIL) and none only listed
+SKILLS=$(for d in "$PLUGIN"/skills/*/; do [ ! -f "$d/SKILL.md" ] || basename "$d"; done | sort | tr '\n' ' ')
+JUDGED=$(printf '%s\n' "$OUT" | awk '$1 == "OK" || $1 == "LOWER" || $1 == "FAIL" { print $2 }' | sort | tr '\n' ' ')
+assert_eq "no skill is exempt" "$SKILLS" "$JUDGED"
 
 print_summary "cross-block-vars"

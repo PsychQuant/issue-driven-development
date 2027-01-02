@@ -328,7 +328,7 @@ assert_grep "open-change: falls back to spxa when spectra is not on PATH" '"chan
 assert_grep "open-change: prefers spectra when both are" '"change": "idd-5-from-spectra"' "$(found "$W/both-names")"
 chooses "contract step 4" "$(cat "$W/step4.sh")"
 chooses "contract step 5" "$(cat "$W/step5.sh")"
-chooses "idd-all tasks lookup" "$(awk '/^```bash$/{b=1; buf=""; next} b && /^```$/{b=0; if (buf ~ /instructions apply --change/) {printf "%s", buf; exit} next} b {buf = buf $0 "\n"}' "$ALL")"
+chooses "idd-all tasks lookup" "$(awk '/^```text$/{b=1; buf=""; next} b && /^```$/{b=0; if (buf ~ /instructions apply --change/) {printf "%s", buf; exit} next} b {buf = buf $0 "\n"}' "$ALL")"
 S035=$(block_of "$ALL" '^#### Step 0.35: ')
 assert_grep "idd-all Step 0.35 warns only when neither spectra nor spxa is on PATH" 'type -P spxa' "$S035"
 assert_grep "… and says when an attended run offers the install (fix1)" "Node.js 22.14" "$S035"

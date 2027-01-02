@@ -1545,7 +1545,7 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/ci-preflight.sh" --stage implement --interac
 
 依 Phase 0.5 的 `(PATH_AXIS, INTERACTION)` 條件組 invocation args。**Args 構造遵守「two axes derived from one source」原則**(見 spec `idd-pr-hitl-modes`「Attended interaction permits sub-skill questions」requirement):
 
-```bash
+```text
 # The tuple is shell state: a lost one would leave out --pr and --pr-by-caller, and idd-implement would push before verify (#416)
 case "${PATH_AXIS:-}:${INTERACTION:-}" in
   PR:unattended|PR:attended|direct-commit:unattended|direct-commit:attended) ;;
@@ -1713,7 +1713,7 @@ session 沒有 `spectra-discuss`、`instructions --skill discuss` 又印不出�
 
 Build args conditionally — **inline comment cross-references "Attended interaction permits sub-skill questions" requirement**(Task 4.4):
 
-```bash
+```text
 DISCUSS_ARGS="Topic: ${ISSUE_TITLE} (#${N})
 
 Context (from issue body + diagnosis):
@@ -1768,7 +1768,7 @@ else:  # INTERACTION == "attended"
 
 #### Step 3b.3: Propose
 
-```bash
+```text
 PROPOSE_ARGS="<conclusion line from Step 3b.2>
 
 Change name: idd-${N}-<slug of the title; 'change' when it has none>. A later run finds the change by it (#350).
@@ -1824,7 +1824,7 @@ Before anything is committed, remove the author's address that Spectra wrote int
 
 If the change is parked, unpark it first (`spectra unpark "<change-name>"`, or `spxa unpark` when only `spxa` is on PATH, #742). Then run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" scrub-authors --cwd "$CWD"` before `spectra-apply`, and `delta-check`, as [`references/spec-wrapper.md`](../../references/spec-wrapper.md) step 4 does (#611, #557). `spectra park` moves a change out of the working tree, so the run after propose may not have seen it. Anything other than `ok` stops the run.
 
-```bash
+```text
 APPLY_ARGS="<change-name from Step 3b.3>
 
 Issue ref: #${N}"
@@ -1863,7 +1863,7 @@ authoritative source，會 fallback 去掃 diagnosis 當初寫的 pre-implementa
 本步補上第二層（`## Current Status > ### Tasks`，producer 見
 [`idd-update`](../idd-update/SKILL.md) 的 Step 4）：
 
-```bash
+```text
 # 路徑用「查」不用「組」——組路徑只是把佈局知識換個位置，對方改佈局會靜默失效。
 # **在 $CWD 下執行**——registry 的選擇已知與 cwd 有關，不可用繼承來的工作目錄。
 SPECTRA=$(bash -c 'type -P spectra || type -P spxa')   # #742: the executable, as the preflight finds it (spxa: the npm package)
