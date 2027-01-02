@@ -1474,7 +1474,7 @@ The token of the run is issued by `start` (requirement "Start prints the list an
 
 `rest-queue.py where --cwd R --repo O/R --token K` SHALL print the directory of the issue in flight, when it was recorded as made, and nothing else, and exit 0. It SHALL exit with code 1 when no issue is in flight with a directory that was made, or when that directory is not there or is not bound to the issue, and say which; and with code 4 when `K` is not the token of the run. It reads the run state and takes no lock.
 
-When the clone cannot be made (git fails, the temporary folder cannot be made, or the clone is not a repository of its own on the default branch), `next` SHALL exit with code 3, and the issue stays in flight with its directory recorded as not yet made.
+When the clone cannot be made (git fails, also after the tries that the requirement "A directory that cannot be made is tried again before the run stops" names, the temporary folder cannot be made, or the clone is not a repository of its own on the default branch), `next` SHALL exit with code 3, and the issue stays in flight with its directory recorded as not yet made.
 
 `rest-queue.py here --cwd D --repo O/R --issue N --token K` SHALL exit with code 0 only when all of these hold (closed list): `D`, made absolute and not resolved, is `R/.claude/worktrees/rest-N` for a working tree `R` whose run has `N` in flight, recorded as made at `D`; `K` is the token of that run; no symbolic link is on the way to `D` from `R`, `D` included; `D` is the top of a repository of its own; `D` is bound to the issue; and the current directory of the process, which is the shell's directory when the skill runs it, is `D`. When the token does not hold, it SHALL exit with code 4 and say that another session has taken the run over; it SHALL compare the token before it looks at the issue in flight, so that a token that is not the run's gets code 4 also after the run has handed out another issue. Otherwise it SHALL exit with code 1 and say in its reason line what does not hold, and which directory the issue runs in when it knows one; a `D` that is not there is such a case, not a wrong call.
 
@@ -1613,20 +1613,12 @@ At its place, before it hands the directory out, `next` SHALL also check that th
 - **WHEN** `next` runs again under that configuration
 - **THEN** it exits 0, the issue is marked as made, and the push URL stored with it is the one at the place
 
-
 <!-- @trace
-source: idd-856-rest-ci-configuration
-updated: 2026-12-22
+source: idd-984-fix1
+updated: 2027-01-02
 code:
-  - plugins/issue-driven-dev/scripts/lib/configcopy.py
-  - plugins/issue-driven-dev/scripts/idd-clone.py
   - plugins/issue-driven-dev/scripts/rest-queue.py
-  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
-  - plugins/issue-driven-dev/references/working-tree-writers.md
-  - plugins/issue-driven-dev/references/config-protocol.md
-  - plugins/issue-driven-dev/CHANGELOG.md
 tests:
-  - plugins/issue-driven-dev/scripts/tests/rest-queue/lib.sh
   - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
 -->
 
@@ -2195,11 +2187,11 @@ One function of `scripts/lib/intent.py` SHALL read the score, from the newest tr
 ---
 ### Requirement: The directory of an issue holds its submodules
 
-`next` SHALL check out the submodules of the clone it makes for an issue, at any depth, without a password prompt and without running a hook, before the clone is moved to its place. When git cannot do it, also after the tries that the requirement "A directory that cannot be made is tried again before the run stops" names, `next` SHALL exit `3` with a reason that names the submodules and gives git's words, as it does when the clone itself fails, and SHALL hand out nothing.
+`next` SHALL check out the submodules of the clone it makes for an issue, at any depth, without a password prompt and without running a hook, before the clone is moved to its place. When git cannot do it, also after the tries that the requirement "A directory that cannot be made is tried again before the run stops" names, `next` SHALL exit `3` with a reason that names the submodules and gives git's words, as it does when the clone itself fails, and SHALL hand out nothing. A file of a submodule that git cannot write is such a failure, in every try: git has then moved `HEAD` all the same, and `next` SHALL NOT take the submodule for checked out because a later git command finds nothing to do.
 
-When the commit of the clone records a submodule whose repository is at `modules/<name>` below the common git directory of the repository at `--cwd`, `next` SHALL copy the objects from there into the clone and fetch only what is missing (#984), and the directory SHALL NOT depend on that repository afterwards. Which copies may be used SHALL be decided by one implementation, `scripts/lib/submodules.py`, which the CI gate asks as well. The name of a submodule comes from the commit, so a name that leads to a folder outside `modules` SHALL NOT be used.
+When the commit of the clone records a submodule whose repository is at `modules/<name>` below the common git directory of the repository at `--cwd`, `next` SHALL copy the objects from there into the clone and fetch only what is missing (#984), and the directory SHALL NOT depend on that repository afterwards. Which submodules of the commit that repository holds SHALL be decided by one implementation, `scripts/lib/submodules.py`, which the CI gate asks as well. The name of a submodule comes from the commit, so a name that leads to a folder outside `modules` SHALL NOT be used. Of the copies that are there `next` SHALL pass over a shallow one, because git refuses it.
 
-This only saves time; it SHALL NOT decide whether the directory can be made. A shallow copy SHALL be passed over, because git refuses it. When git cannot use a copy for another reason, `next` SHALL fetch that submodule and the ones after it in the same try, without a wait and without a message. A commit that only the copy has, and that the submodule's own repository was never given, SHALL NOT be checked out. The submodules of a submodule are always fetched.
+This only saves time; it SHALL NOT decide whether the directory can be made. When git cannot use a copy, `next` SHALL fetch that submodule and the ones after it in the same try, without a wait and without a message. A commit that only the copy has, and that the submodule's own repository was never given, SHALL NOT be checked out. The submodules of a submodule are always fetched.
 
 #### Scenario: a repository with a submodule
 
@@ -2212,6 +2204,7 @@ This only saves time; it SHALL NOT decide whether the directory can be made. A s
 | --- | --- | --- |
 | cannot be fetched | exits 3, prints nothing on stdout | not made |
 | can be fetched, and has a submodule of its own | exits 0 and names the issue | holds the content of both, and `git status` is empty |
+| can be fetched, and has a file that git cannot write; the repository at `--cwd` has the submodule checked out, or has not | exits 3 after three tries, prints nothing on stdout | not made |
 
 #### Scenario: the repository the run was started in has the submodule
 
@@ -2239,12 +2232,10 @@ The default branch has the submodule `one`, and in the rows that name it `two` a
 - **THEN** it names `in` and no other
 
 <!-- @trace
-source: idd-984-submodule-retry
+source: idd-984-fix1
 updated: 2027-01-02
 code:
   - plugins/issue-driven-dev/scripts/rest-queue.py
-  - plugins/issue-driven-dev/scripts/lib/submodules.py
-  - plugins/issue-driven-dev/scripts/idd-ci-gate.sh
 tests:
   - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
 -->
@@ -2656,11 +2647,13 @@ In rest mode the text of a pull request that is open already SHALL be kept when 
 ---
 ### Requirement: A directory that cannot be made is tried again before the run stops
 
-When `git clone`, or the checkout of the submodules, fails while `next` makes the directory of an issue, `next` SHALL try it again, up to three times in all: 10 seconds after the first failure and 60 seconds after the second. What git says SHALL NOT decide it: the words for a connection that breaks are too many to list (#984). Two failures SHALL NOT be tried again: a git command that a signal ended, and a `git clone` that left something in its folder, because a second one would only say that the folder is not empty.
+When `git clone`, or the checkout of the submodules, fails while `next` makes the directory of an issue, `next` SHALL try it again, up to three times in all: 10 seconds after the first failure and 60 seconds after the second. What git says SHALL NOT decide it: the words for a connection that breaks are too many to list (#984). Two failures SHALL NOT be tried again: a git command that a signal ended, or that exits with a code above 128, which is how git says that a signal ended a program below it; and a `git clone` that left something other than a repository in its folder, because a second one would only say that the folder is not empty.
 
-Another try goes on in the same temporary folder. A submodule that is there SHALL NOT be fetched again. A submodule that an earlier try cloned and did not check out SHALL get its files: git clones all submodules of a level before it checks the first one out, and a later `git submodule update` takes such a submodule for up to date and leaves it empty.
+Another try goes on in the same temporary folder. The repository, and a submodule whose commit is there, SHALL NOT be fetched again. When `git clone` got the repository and could not check out every file (a filter such as Git LFS fetches some of them), the next try SHALL check the files out in the repository that is there.
 
-Before each further try `next` SHALL print one line on stderr that begins with `→` and gives the step that failed, git's words, and the seconds until the next try. After the last one it SHALL exit `3`, with one line that begins with `rest-queue: `, says how many tries there were and gives git's words in the last of them. No line SHALL show the user or the password of a URL. Nothing is at the place of the directory, and the issue stays in flight, so a later `next` of the run makes its directory. `next` SHALL NOT go on to another issue: every directory is made from the same `origin`, and the next one would fail in the same place.
+The files of the submodules SHALL be checked out anew, at any depth, in every further try, and in the same try after a copy that git could not use. To go on with the files that are there would hide that some are missing: git moves `HEAD` also when it could not write a file, and clones all submodules of a level before it checks the first one out, and a later `git submodule update` compares commits only and takes both for up to date.
+
+Before each further try `next` SHALL print one line on stderr that begins with `→` and gives the step that failed, git's words, and the seconds until the next try. After the last one it SHALL exit `3`, with one line that begins with `rest-queue: `, says how many tries there were and gives git's words in the last of them. No line SHALL show the user or the password of a URL: what stands between `://` and the last `@` of the same word is left out. An account that `ssh` names in words of its own (`user@host: Permission denied`) is not part of a URL, and MAY be shown. Nothing is at the place of the directory, and the issue stays in flight, so a later `next` of the run makes its directory. `next` SHALL NOT go on to another issue: every directory is made from the same `origin`, and the next one would fail in the same place.
 
 `idd-all` SHALL run `next` in the background and start no other command of the run before it has ended, because to make a directory can take longer than one foreground command may, and a `next` that is ended begins again from nothing. Where nothing can run in the background, it SHALL run `next` in the foreground with a limit of 600000 ms.
 
@@ -2677,11 +2670,15 @@ The run has the candidates #5 and #9, and `next` is about to make the directory 
 | --- | --- | --- |
 | `git clone`, once, with `early EOF` | 2, 10 seconds apart | hands out #5; one `→` line gives git's words |
 | the checkout of the submodules, once, with `curl 56` | 2, 10 seconds apart | hands out #5 with the content of the submodule |
-| either of them, every time, with a URL that has a password | 3, 10 and 60 seconds apart | exits 3 with nothing on stdout; the last line is the reason with `in 3 tries` and git's words in the third try; no line has the password; #5 stays in flight and #9 is not tried |
+| a filter that fetches a file of the repository, once | 2, 10 seconds apart | hands out #5 with the file; the repository is cloned once |
+| the same filter, every time | 3, 10 and 60 seconds apart | exits 3 with git's words; the repository is cloned once |
+| either `git clone` or the submodules, every time, with a URL whose password holds a `/` | 3, 10 and 60 seconds apart | exits 3 with nothing on stdout; the last line is the reason with `in 3 tries` and git's words in the third try; no line has the password; #5 stays in flight and #9 is not tried |
 | nothing any more, after that | 1 | hands out #5 |
-| either of them, ended by a signal | 1 | exits 3 |
+| either of them, ended by a signal, or with exit code 137 because a signal ended a program below it | 1 | exits 3 |
 | `git clone`, and a file is left in its folder | 1 | exits 3 with git's words |
 | the last submodule of a level, in the first try; the last one a level below, in the second | 3 | hands out #5; every submodule has its files, `git status` is empty, and none was fetched twice |
+| the last submodule of a level, in the first try; the commit also has a gitlink that `.gitmodules` does not name, and `submodule.active` is `.` | 2 | hands out #5; every submodule that `.gitmodules` names has its files |
+| the checkout of the submodules, in the first try; the git directory of the clone is gone after it | 3 | exits 3; the submodule that is checked out at `--cwd` is on its branch, with its files, as before |
 
 #### Scenario: the skill calls next
 
@@ -2695,11 +2692,10 @@ The run has the candidates #5 and #9, and `next` is about to make the directory 
 - **THEN** the step that calls `next` names `run_in_background`, says that no other command of the run begins before `next` has ended, and gives 600000 ms as the limit in the foreground; and the row about `next` exiting with code 3 says that the directory was tried three times, why no other issue is tried, and that the line which begins with `rest-queue: ` is the one to copy
 
 <!-- @trace
-source: idd-984-submodule-retry
+source: idd-984-fix1
 updated: 2027-01-02
 code:
   - plugins/issue-driven-dev/scripts/rest-queue.py
-  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
 tests:
   - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
 -->
