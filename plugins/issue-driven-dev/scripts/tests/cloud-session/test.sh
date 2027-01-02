@@ -477,6 +477,14 @@ step 'PRC_DIR='; assert_grep "… again: its pull request is found" "reusing htt
 echo user > "$CLOUD_GH/fail"; step 'PRC_DIR='; rm "$CLOUD_GH/fail"
 assert_exit "Phase 5 when GET user fails: stops" 1 "$RC"; assert_eq "… and opens no second pull request" 1 "$(st 'len(d["pulls"])')"
 
+# #982: a run that names its issue, on a person's own machine, goes on with its open pull request and changed a file with an owner
+new ownerpush; git checkout -q -b idd/7-x; git commit -q --allow-empty -m "fix: x (#7)"; tuple PR unattended idd/7-x; step 'PRC_DIR='; assert_eq "the pull request is open" "0 1" "$RC $(st 'len(d["pulls"])')"
+git checkout -q main; echo '/f.txt @someone' > CODEOWNERS; git add CODEOWNERS; git commit -q -m owners; git push -q origin main 2>/dev/null; git checkout -q idd/7-x; echo more >> f.txt; git commit -q -am "fix: y (#7)"; WAS=$(git rev-parse origin/idd/7-x)
+step 'PRC_DIR='; assert_eq "nobody agreed: stops, and nothing is pushed" "1 $WAS" "$RC $(git ls-remote origin refs/heads/idd/7-x | cut -f1)"
+assert_grep "… and says what a person can answer" "run this block again with PRC_ASK_OK=yes" "$OUT"
+step 'PRC_DIR=' 'PRC_ASK_OK=yes'; assert_eq "the person agreed: pushed" "0 $(git rev-parse HEAD)" "$RC $(git ls-remote origin refs/heads/idd/7-x | cut -f1)"
+assert_grep "… and the text of the pull request is refreshed" "reusing https://github.com/o/r/pull/77 (body refreshed)" "$OUT"
+
 # a local branch of a run that stopped before its push (check-existing-work.sh answers resume)
 new resume; git checkout -q -b idd/7-earlier; git commit -q --allow-empty -m "fix: half (#7)"; H=$(git rev-parse HEAD); git checkout -q main
 tuple PR attended ""; step 'EW_JSON='; assert_eq "Step 0.5.1: a branch that is only in this clone → resume" resume "$(var EW_VERDICT)"
