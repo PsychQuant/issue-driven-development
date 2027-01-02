@@ -53,7 +53,7 @@ Before its first write the wrapper SHALL read what it is about to change (the re
 | `create --title T --body x --project Roadmap` | exit 14, naming `--project`; no call |
 | `create --title T --body x --label missing`, a label the repository does not have | exit 14; no issue is created |
 | `comment 5 -b "--title=cc @victim"` | exit 11: the mention gate reads the value |
-| `edit 5 --remove-label -b --body-file=F`, F holding a home path | exit 10: the file is the body, and it was read |
+| `edit 5 --remove-label -b --body-file=F`, F holding a macOS home path | exit 10: the file is the body, and it was read |
 | `edit 5 --body "<a long text>" --body ""` | exit 14: one body |
 
 - **GIVEN** a stand-in `gh` that records its calls
@@ -71,7 +71,7 @@ Before its first write the wrapper SHALL read what it is about to change (the re
 | `--repo` or issue | `GH_REPO` | remotes of the directory | the call |
 | --- | --- | --- | --- |
 | `github.com/o/r`, or an issue URL of `github.com` | — | — | `o/r`, `--hostname github.com` |
-| none | — | `origin` at `git@ghe.example.com:o/r.git` | `o/r`, `--hostname ghe.example.com` |
+| none | — | `origin` at the ssh address of `o/r` on `ghe.example.com` | `o/r`, `--hostname ghe.example.com` |
 | none | — | `origin` `me/fork` and `upstream` `o/r` | `o/r`; `me/fork` once `gh repo set-default` marked `origin` |
 | none | `ghe2.example.com/a/b` | any | `a/b`, `--hostname ghe2.example.com` |
 | none | — | `origin` at `git@work:o/r.git`, where ssh resolves `work` to `github.com`, alone or beside another remote | `o/r`, `--hostname github.com` |
