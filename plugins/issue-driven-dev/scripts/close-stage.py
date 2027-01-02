@@ -169,7 +169,8 @@ Modules (scripts/lib/): ghread.py reads GitHub and git and fails closed;
 intent.py decides whether the intent was confirmed and whether anyone else got
 involved; workflows.py decides whether a push to the default branch publishes;
 rendered.py reads GitHub's rendering of a comment, shared with verify-gate.py;
-openpr.py holds the rules for a pull request that was open before the rest run (#940).
+openpr.py holds the rules for a pull request that was open before the rest run (#940);
+codeowners.py decides whether GitHub would ask an owner named in CODEOWNERS for a review (#982).
 """
 
 import contextlib
@@ -191,6 +192,7 @@ import cloudsession  # noqa: E402  scripts/lib/cloudsession.py — is this a Cla
 import reststate  # noqa: E402  scripts/lib/reststate.py — what the state of a rest run is
 import openpr  # noqa: E402  scripts/lib/openpr.py — the open pull request a rest run goes on with (#940)
 import commentauthor  # noqa: E402  scripts/lib/commentauthor.py — whose comment counts (#840)
+import codeowners  # noqa: E402  scripts/lib/codeowners.py — would GitHub ask an owner for a review? (#982)
 import codexprobe  # noqa: E402  scripts/lib/codexprobe.py — can the cross-model seat run? (#629)
 import quotaseat  # noqa: E402  scripts/lib/quotaseat.py — the record of a round that lacks only that seat (#890)
 import workflows  # noqa: E402  scripts/lib/workflows.py — does a push to the default branch publish?
@@ -985,7 +987,8 @@ def cmd_push(argv):
     the run does not have N in flight there or was stopped (#669), or a check, the push or the pull request fails. A change to the
     clone while this command runs, or between two commands, is what a rest run does not guard against (a18, a21). An issue
     handed out for its open pull request (#940) is pushed only while that pull request and its branch are there as they
-    were (still_there): neither is ever made again."""
+    were (still_there): neither is ever made again. A branch whose pull request is open is not pushed when GitHub may ask
+    an owner named in CODEOWNERS for it, unless a person agreed to that for this run (check_open_pr_owners, #982)."""
     keys = {"--cwd": "value", "--repo": "value", "--issue": "value", "--branch": "value", "--rest-token": "value",
             "--base": "value", "--pr-title-file": "value", "--pr-body-file": "value"}
     a = parse(argv, keys)
@@ -1027,6 +1030,7 @@ def cmd_push(argv):
                 raise Stop("the rest run was stopped (rest-queue.py stop): nothing is pushed after that")
             check_origin(cwd, a["--repo"])
             view, lease = still_there(cwd, a["--repo"], flight, branch, rest["default"]) if flight.get("pr") else (None, [])
+            check_open_pr_owners(cwd, a["--repo"], rest["default"], branch, reststate.owners_agreed(rest), flight.get("pr"))
             rc, out, err = run_cmd([GIT, "-C", cwd, "push", "--no-follow-tags", "--recurse-submodules=no", *lease,
                                     "--set-upstream", "origin",
                                     f"refs/heads/{branch}:refs/heads/{branch}"])
@@ -1082,14 +1086,19 @@ def refreshed(repo, url, body_file):
     return url
 
 
+def open_prs_of(repo, branch, author=None):
+    """The open pull requests from `branch` of the repository (not a fork's), each with its url; of `author` alone when given."""
+    prs = gh_json(["pr", "list", "--repo", repo, "--head", branch, "--state", "open", "--json", "url,isCrossRepository,author"],
+                  "the open pull requests of the branch")
+    return [p for p in (prs if isinstance(prs, list) else []) if isinstance(p, dict) and p.get("isCrossRepository") is False
+            and (author is None or (p.get("author") or {}).get("login") == author) and p.get("url")]
+
+
 def pull_request_of(cwd, repo, branch, base, title_file, body_file):
     """The pull request that hands the branch over: the open one of this account from `branch` (not a fork's) is
     given the body; otherwise one is opened with the title and the body. Its URL; Stop when either fails."""
     me = session_login()
-    prs = gh_json(["pr", "list", "--repo", repo, "--head", branch, "--state", "open", "--json", "url,isCrossRepository,author"],
-                  "the open pull requests of the branch")
-    own = [p for p in (prs if isinstance(prs, list) else []) if isinstance(p, dict) and p.get("isCrossRepository") is False
-           and (p.get("author") or {}).get("login") == me and p.get("url")]
+    own = open_prs_of(repo, branch, me)
     if own:
         return refreshed(repo, own[0]["url"], body_file)
     with open(title_file, encoding="utf-8") as fh:
@@ -2666,7 +2675,7 @@ def check_taken_over(st, cwd, repo, n, took, base, sha, comments):
         raise Stop(f"PR #{took['pr']} was open before this run, and pr-check asks a person: {asked.get('reason')}")
     me, default = session_login(), st["default"]
     view = as_handed_out(repo, n, took, default, me, comments)
-    why = pr_check(cwd, default, view["title"], view["body"] or "")
+    why = pr_check(cwd, default, sha, view["title"], view["body"] or "", agreed_in(cwd, n))
     if why:
         raise Stop(f"PR #{took['pr']} was open before this run, and a person is asked first: {why}")
     openpr.check_accounts(repo, took["pr"], git(cwd, "rev-list", f"{base}..{sha}").split(), me)
@@ -2684,18 +2693,18 @@ def check_no_ci_failure(st, cwd, n, took, sha, comments, earlier, partial):
         raise Stop(f"guardrail 2 (CI) — {why}")
 
 
-def refused_before(cwd, repo, default, sha, n, title, body):
+def refused_before(cwd, repo, default, sha, n, title, body, agreed=False):
     """'' when nothing that can be seen now would make the close stage refuse to merge `sha`, a commit of an open pull
     request, for issue n; otherwise the first reason (#940). rest-queue.py next asks before a verify is spent; `cwd` is a
-    repository that has the commit and origin's default branch. The checks are those of run_pr and pr-check. Unread when
-    git or GitHub gives no answer."""
+    repository that has the commit and origin's default branch; `agreed`: as for owners_asked. The checks
+    are those of run_pr and pr-check. Unread when git or GitHub gives no answer."""
     try:
         tip = default_tip(cwd, default)
         base = git(cwd, "merge-base", tip, sha)
         published = list(dict.fromkeys(releases_on_push(cwd, tip, default) + releases_on_push(cwd, sha, default)))
         changed_ci = touches_ci(cwd, base, sha)
         foreign, _, hits = not_named(cwd, tip, base, sha, n)
-        owners = codeowners(cwd, default)
+        owners = owners_asked(cwd, default, sha, agreed)
     except Stop as exc:
         raise Unread(str(exc))
     if published:
@@ -3777,7 +3786,6 @@ def cmd_delete_branch(argv):
 # unless it notifies a person or would close the issue on merge. The privacy self-review of the
 # text is the model's; this check covers what a program can decide.
 
-CODEOWNERS_PATHS = (".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS")
 # An @ before a letter or digit, unless a letter or digit comes right before it (an e-mail address, a version
 # pin such as pkg@1.2). Wider than what GitHub notifies on (code spans count too): the extra cases only ask.
 # An @ written as a character reference is counted whatever follows it.
@@ -3799,31 +3807,47 @@ def asks(title, body):
     return None
 
 
-def codeowners(cwd, default):
-    """The reason to ask when the default branch has a CODEOWNERS file, or None; Unread when that cannot be told."""
-    ref = f"refs/remotes/origin/{default}"
-    # Read the default branch as the remote has it now: a CODEOWNERS file added during the run counts (verify r8 #7).
-    rc, out, err = run_cmd([GIT, "-C", cwd, "fetch", "-q", "origin", f"+refs/heads/{default}:{ref}"])
-    if rc != 0:
+def owners_asked(cwd, default, sha, agreed=False):
+    """The reason to ask a person because GitHub would ask an owner named in CODEOWNERS to review `sha`, or None; Unread
+    when that cannot be told (lib/codeowners.py, #982). The default branch is fetched first: a CODEOWNERS file added
+    during the run counts (verify r8 #7). `agreed`: a person agreed that the owners are asked in this rest run; that
+    answers this one reason, and not a file that cannot be judged."""
+    ok, why = fetch_default(cwd, default)
+    if not ok:
         raise Unread(f"could not fetch origin/{default} — cannot tell whether a CODEOWNERS file exists")
-    rc, out, err = run_cmd([GIT, "-C", cwd, "rev-parse", "--verify", "--quiet", ref + "^{commit}"])
-    if rc != 0:
-        raise Unread(f"could not read origin/{default} in the local clone — cannot tell whether a CODEOWNERS file exists")
-    rc, out, err = run_cmd([GIT, "-C", cwd, "ls-tree", "-z", "--name-only", ref, "--"] + list(CODEOWNERS_PATHS))
-    if rc != 0:
-        raise Unread(f"could not list origin/{default} — cannot tell whether a CODEOWNERS file exists")
-    found = [path for path in out.split("\0") if path]
-    if found:
-        return f"the default branch has {found[0]}: opening the pull request would request a review from a person"
-    return None
+    kind, why = codeowners.judge(cwd, default, sha, session_login)
+    return None if not why or (agreed and kind == codeowners.ASKS) else why
 
 
-def pr_check(cwd, default, title, body):
-    """The reason the run must ask before opening the pull request, or None."""
+def agreed_in(cwd, n):
+    """True when issue n runs at this --cwd for a rest run in which a person agreed that the owners named in CODEOWNERS are
+    asked for a review (rest-queue.py start --codeowners-agreed, #982). False for any other run, and when it cannot be read."""
+    root = (the_record(cwd, int(n)) or {}).get("rest_root")
+    rest = None if root in (None, "none") else by_record(cwd, int(n), root)[1]
+    return reststate.owners_agreed(rest)
+
+
+def pr_check(cwd, default, sha, title, body, agreed=False):
+    """The reason the run must ask before opening the pull request of `sha`, or None."""
     try:
-        return asks(title, body) or codeowners(cwd, default)
+        return asks(title, body) or owners_asked(cwd, default, sha, agreed)
     except Unread as why:
         return str(why)
+
+
+def check_open_pr_owners(cwd, repo, default, branch, agreed=False, pr=None):
+    """Before a push of `branch`: Stop when a pull request of it is open (`pr`: the one that is known to be) and GitHub
+    may ask an owner named in CODEOWNERS to review what is pushed (#982). GitHub does not document whether it asks again
+    for later commits, so it is taken to do so. What cannot be told stops as well. Without an open pull request the
+    push asks nobody, and pr-check comes before one is opened."""
+    try:
+        why = owners_asked(cwd, default, git(cwd, "rev-parse", "--verify", f"refs/heads/{branch}^{{commit}}"), agreed)
+    except Unread as exc:
+        why = str(exc)
+    if why and pr is None:
+        pr = next((p["url"].rsplit("/", 1)[-1] for p in open_prs_of(repo, branch)), None)
+    if why and pr is not None:
+        raise Stop(f"PR #{pr} is open, and a push to it may ask an owner for a review, so a person is asked first: {why}")
 
 
 def note_pr_check(a, answer):
@@ -3841,18 +3865,41 @@ def note_pr_check(a, answer):
         print(f"close-stage: pr-check: its answer is not in the run state ({exc})", file=sys.stderr)
 
 
+def before_push(a):
+    """pr-check --cwd C --repo O/R --before-push B, for a run that names its issue, which pushes with git push: may B be
+    pushed without asking, or is its pull request open and a push may ask an owner for a review (check_open_pr_owners)?"""
+    if set(a) != {"--cwd", "--repo", "--before-push"} or not os.path.isdir(a["--cwd"]) or not REPO_RE.match(a["--repo"]) \
+            or not BRANCH_RE.match(a["--before-push"]):
+        return usage("pr-check --before-push <branch> needs --cwd <dir> and --repo owner/repo, and nothing else")
+    try:
+        default = (gh_json(["api", f"repos/{a['--repo']}"], f"the default branch of {a['--repo']}") or {}).get("default_branch")
+        if not isinstance(default, str) or not BRANCH_RE.match(default):
+            raise Stop(f"could not read the default branch of {a['--repo']}")
+        check_open_pr_owners(a["--cwd"], a["--repo"], default, a["--before-push"])
+    except Exception as exc:   # fail closed, as pr-check does
+        reason = str(exc) if isinstance(exc, Stop) else f"internal error: {exc.__class__.__name__}: {exc}"
+        print(json.dumps({"status": "ask", "reason": reason}, ensure_ascii=False))
+        return 3
+    print(json.dumps({"status": "open"}))
+    return 0
+
+
 def cmd_pr_check(argv):
     a = parse(argv, {"--cwd": "value", "--default": "value", "--title-file": "value", "--body-file": "value",
-                     "--issue": "value", "--rest-token": "value"})
-    if a is None or not re.match(r"^[0-9]+$", a.get("--issue", "0")) or not (a.get("--cwd") and os.path.isdir(a["--cwd"])) or not BRANCH_RE.match(a.get("--default", "")) \
+                     "--issue": "value", "--rest-token": "value", "--before-push": "value", "--repo": "value"})
+    if a is not None and "--before-push" in a:
+        return before_push(a)
+    if a is None or "--repo" in a or not re.match(r"^[0-9]+$", a.get("--issue", "0")) or not (a.get("--cwd") and os.path.isdir(a["--cwd"])) or not BRANCH_RE.match(a.get("--default", "")) \
             or not all(a.get(k) and os.path.isfile(a[k]) for k in ("--title-file", "--body-file")):
-        return usage("pr-check needs --cwd --default (a branch name) --title-file --body-file (existing files), optionally --issue <digits>")
+        return usage("pr-check needs --cwd --default (a branch name) --title-file --body-file (existing files), optionally --issue <digits>; "
+                     "or --cwd --repo owner/repo --before-push <branch>")
     try:
         with open(a["--title-file"], encoding="utf-8") as fh:
             title = fh.read()
         with open(a["--body-file"], encoding="utf-8") as fh:
             body = fh.read()
-        reason = pr_check(a["--cwd"], a["--default"], title, body)
+        reason = pr_check(a["--cwd"], a["--default"], git(a["--cwd"], "rev-parse", "--verify", "HEAD^{commit}"), title, body,
+                          "--issue" in a and agreed_in(os.path.realpath(a["--cwd"]), a["--issue"]))
     except Exception as exc:  # fail closed: a surprise means ask, never open
         reason = f"internal error: {exc.__class__.__name__}: {exc}"
     note_pr_check(a, {"status": "ask", "reason": reason} if reason else {"status": "open"})

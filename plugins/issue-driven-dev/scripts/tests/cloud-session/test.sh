@@ -990,6 +990,7 @@ idd_cloud_hold_clear security
 # spec-example: cloud-session-runtime / pr-check asks before the push
 new ask; git checkout -q -b idd/7-x; git commit -q --allow-empty -m "fix: x (#7)"; mkdir -p .github; echo '* @someone' > .github/CODEOWNERS
 git add .github; git commit -q -m "chore: owners (#7)"; git push -q origin HEAD:main 2>/dev/null; git fetch -q origin
+echo more >> f.txt; git commit -q -am "fix: y (#7)"   # a path with an owner (#982)
 tuple PR unattended idd/7-x; step 'PRC_DIR=' 'export CLAUDE_CODE_REMOTE=true'
 assert_eq "pr-check asks (CODEOWNERS), unattended: nothing pushed, no pull request" "1 none 0" "$RC $(onorigin) $(st 'len(d["pulls"])')"
 assert_grep "… saying so" "nothing was pushed and no PR opened" "$OUT"
