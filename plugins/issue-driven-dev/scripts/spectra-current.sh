@@ -131,9 +131,9 @@ update_app() {
   got=$(app_version)
   released "$got" && works "$CMD" && RUNS=yes
   settle
-  [ "$got" != "$OLD" ] || say "failed: Homebrew did not install $cask; $OLD stays. To see why: $upgrade"
-  [ -z "$RUNS" ] || say "updated from $OLD to $got with Homebrew"
+  [ -z "$RUNS" ] || [ "$got" = "$OLD" ] || say "updated from $OLD to $got with Homebrew"
   [ "$(app_version)" = "$OLD" ] || say "failed: Spectra does not run after the update to $cask, and $OLD could not be put back. It is in $(shown "$STAGE/old")"
+  [ "$got" != "$OLD" ] || say "failed: Homebrew did not install $cask; $OLD stays. To see why: $upgrade"
   say "failed: Spectra does not run after the update to $cask; $OLD is back, from a copy"
 }
 
