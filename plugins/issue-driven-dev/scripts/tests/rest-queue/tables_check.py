@@ -126,6 +126,17 @@ CLASS_ROWS = [
 ]
 KEYS = ("author_writes", "editor_writes", "commenters_write", "releasers_write", "tracker", "readable", "open_clarity", "group", "meeting",
         "verified")
+# spec-example: idd-all-rest / where a dependency decides (#1000)
+# tracker, open clarity, gate group, waits for an open issue, meeting, verified, dependencies unread → class
+DEPENDENCY_ROWS = [
+    (NO, NO, "actionable", YES, NO, NO, NO, "blocked"),
+    (NO, NO, "undiagnosed", YES, NO, YES, YES, "blocked"),
+    (NO, NO, "actionable", NO, NO, NO, YES, "dependencies-unread"),
+    (NO, NO, "actionable", NO, NO, YES, YES, "verified"),
+    (NO, YES, "actionable", YES, NO, NO, YES, "needs-person"),
+    (YES, NO, "actionable", YES, NO, NO, YES, "tracker"),
+]
+OTHERS = dict.fromkeys(("author_writes", "editor_writes", "commenters_write", "releasers_write", "readable"), YES)
 
 
 def classify(facts):
@@ -137,7 +148,10 @@ def classify(facts):
 
 
 for row in CLASS_ROWS:
-    check(f"class {row[:-1]}", row[-1], classify(dict(zip(KEYS, row[:-1]))))
+    check(f"class {row[:-1]}", row[-1], classify(dict(zip(KEYS, row[:-1]), waits=NO, deps_unread=NO)))
+for row in DEPENDENCY_ROWS:
+    check(f"class with a dependency {row[:-1]}", row[-1], classify(dict(zip(
+        ("tracker", "open_clarity", "group", "waits", "meeting", "verified", "deps_unread"), row[:-1]), **OTHERS)))
 
 
 def class_oracle(f):
@@ -151,24 +165,26 @@ def class_oracle(f):
         return "needs-person"
     if f["group"] == "parked":
         return "parked"
-    if f["group"] == "blocked":
+    if f["group"] == "blocked" or f["waits"]:
         return "blocked"
     if f["meeting"]:
         return "meeting"
     if f["verified"]:
         return "verified"
+    if f["deps_unread"]:
+        return "dependencies-unread"
     return "candidate"
 
 
 EXPECTED_CLASSES = ("outsider", "tracker", "unreadable", "needs-person", "parked", "blocked", "meeting", "verified",
-                    "candidate")
-check("the table lists the nine classes in order", EXPECTED_CLASSES, tuple(name for name, _ in rq.TABLE))
+                    "dependencies-unread", "candidate")
+check("the table lists the ten classes in order", EXPECTED_CLASSES, tuple(name for name, _ in rq.TABLE))
 check("CLASSES matches the table", EXPECTED_CLASSES, tuple(rq.CLASSES))
 check("every class has a label", set(EXPECTED_CLASSES), set(rq.LABELS))
 combos = 0
 for values in itertools.product((YES, NO), (YES, NO), (YES, NO), (YES, NO), (YES, NO), (YES, NO), (YES, NO),
-                                ("actionable", "parked", "blocked", "undiagnosed"), (YES, NO), (YES, NO)):
-    facts = dict(zip(KEYS, values))
+                                ("actionable", "parked", "blocked", "undiagnosed"), (YES, NO), (YES, NO), (YES, NO), (YES, NO)):
+    facts = dict(zip(KEYS + ("waits", "deps_unread"), values))
     combos += 1
     got = classify(facts)
     check(f"class of {values}", class_oracle(facts), got)
@@ -178,8 +194,9 @@ for values in itertools.product((YES, NO), (YES, NO), (YES, NO), (YES, NO), (YES
         check(f"candidate has no hold-back {values}", True,
               facts["author_writes"] and facts["editor_writes"] and facts["commenters_write"] and facts["releasers_write"]
               and not facts["tracker"] and facts["readable"] and not facts["open_clarity"]
-              and facts["group"] in ("actionable", "undiagnosed") and not facts["meeting"] and not facts["verified"])
-check("2048 combinations were checked", 2048, combos)
+              and facts["group"] in ("actionable", "undiagnosed") and not facts["meeting"] and not facts["verified"]
+              and not facts["waits"] and not facts["deps_unread"])
+check("8192 combinations were checked", 8192, combos)
 
 for line in failures:
     print("FAIL " + line)

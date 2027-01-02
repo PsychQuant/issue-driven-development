@@ -43,6 +43,14 @@ Files read (all optional unless the call needs them):
   tags.json            the tags of the repository as `rest-queue.py dirs` asks for them: a list of {ref, sha}
                        (default: none); tags.fail: the read fails
   issue-<n>.pr         when present, number n is a pull request (the answer for it carries `pull_request`)
+  deps-<n>.json        what issue n depends on, as GitHub's own list has it (#1000): a list of {number, state[, state_reason]
+                       [, repo]} (default: none); deps-<n>.fail: that read fails with the text of the file; deps-total-<n>:
+                       how many GitHub counts (default: as many as the list has; `none`: the answer has no count)
+  deps-summary.fail    when present, the read of the counts of the open issues fails
+  closed-<n>           number n is no open issue but one that was closed, for the reason in the file (`completed`, `not_planned`)
+  elsewhere-<n>        number n was moved to another repository, where it is open: the file holds `owner/name number`
+  no-graphql           when present, GraphQL is refused as in a cloud session
+  rest-listing.fail    when present, the REST list of the open issues fails; events-<n>.fail, comments-<n>.fail likewise (#995)
 Every call is appended to calls.log as one JSON array.
 """
 import html, json, os, re, subprocess, sys
@@ -66,7 +74,56 @@ def field(name):
     return None
 
 
+def counted(n):
+    """issue_dependencies_summary of issue n."""
+    got = json.loads(read(f"deps-{n}.json", "[]"))
+    total = (read(f"deps-total-{n}", str(len(got))) or "").strip()
+    return {} if total == "none" else {"issue_dependencies_summary": {
+        "blocked_by": sum(x["state"] == "open" for x in got), "total_blocked_by": int(total), "blocking": 0, "total_blocking": 0}}
+
+
+def account(who):
+    """An account of a GraphQL answer as REST has it."""
+    return who and {"login": who["login"], "type": who.get("__typename", "User")}
+
+
+if argv[:1] == ["api"] and len(argv) > 1 and argv[1].startswith("repos/o/r/issues?"):
+    full = any("full+json" in a for a in argv)
+    if read("rest-listing.fail" if full else "deps-summary.fail") is not None:
+        sys.stderr.write("fake gh: HTTP 502\n"); sys.exit(1)
+    size, got = int(read("page-size", "100")), []
+    for x in json.loads(read("issues.json", "[]")):
+        n = x["number"]
+        got.append({"number": n, **counted(n)} if not full else {
+            "number": n, "user": account(x["author"]), "created_at": x.get("created", "2026-10-01T00:00:00Z"),
+            "updated_at": x.get("updated", "2026-10-02T00:00:00Z"), "comments": x["comments"]["totalCount"],
+            "labels": [{"name": l["name"]} for l in x["labels"]["nodes"]], "body": x["body"] or None, "body_html": x["bodyHTML"] or None,
+            **({"pull_request": {}} if read(f"issue-{n}.pr") is not None else {}), **counted(n)})
+    for i in range(0, max(len(got), 1), size):   # one JSON list for each page, as --paginate --jq prints them
+        print(json.dumps(got[i:i + size]))
+    sys.exit(0)
+
+if argv[:1] == ["api"] and len(argv) > 1 and re.search(r"/issues/\d+/dependencies/blocked_by", argv[1]):
+    n = argv[1].split("/issues/")[1].split("/")[0]
+    if read(f"deps-{n}.fail") is not None:
+        sys.stderr.write(read(f"deps-{n}.fail") or "fake gh: HTTP 502\n"); sys.exit(1)
+    print(json.dumps([{"number": x["number"], "state": x["state"], "state_reason": x.get("state_reason"),
+                       "repository_url": "https://api.github.com/repos/" + x.get("repo", "o/r")} for x in json.loads(read(f"deps-{n}.json", "[]"))]))
+    sys.exit(0)
+
+if argv[:1] == ["api"] and len(argv) > 1 and re.search(r"/issues/\d+$", argv[1]):
+    n = argv[1].split("/")[-1]
+    if read(f"closed-{n}") is not None:
+        print(json.dumps({"number": int(n), "state": "closed", "state_reason": read(f"closed-{n}").strip(),
+                          "repository_url": "https://api.github.com/repos/o/r"})); sys.exit(0)
+    if read(f"elsewhere-{n}") is not None:
+        where, there = read(f"elsewhere-{n}").split()
+        print(json.dumps({"number": int(there), "state": "open", "state_reason": None,
+                          "repository_url": "https://api.github.com/repos/" + where})); sys.exit(0)
+
 if argv[:2] == ["api", "graphql"]:
+    if read("no-graphql") is not None:
+        sys.stderr.write("gh: GitHub GraphQL is not available in this session (HTTP 403)\n"); sys.exit(1)
     query = field("query") or ""
     if query.count("{") != query.count("}"):   # a real gh would get a syntax error
         sys.stderr.write("fake gh: unbalanced GraphQL\n"); sys.exit(1)
@@ -155,7 +212,7 @@ if argv[:1] == ["api"] and len(argv) > 1 and "/issues/" in argv[1] and argv[1].s
         sys.stderr.write("gh: Server Error (HTTP 500)\n"); sys.exit(1)
     print(json.dumps({"number": n, **({"author_association": node["assoc"]} if node.get("assoc") else {}), "state": (read(f"state-{n}", "OPEN") or "OPEN").strip().lower(), "title": node.get("title", ""),
                       **({"pull_request": {}} if read(f"issue-{n}.pr") is not None else {}),
-                      "created_at": (read(f"created-{n}", "2020-01-01T00:00:00Z") or "").strip(), "labels": [], "body": node["body"], "body_html": node["bodyHTML"]})); sys.exit(0)
+                      "created_at": (read(f"created-{n}", "2020-01-01T00:00:00Z") or "").strip(), "labels": [], **counted(n), "body": node["body"], "body_html": node["bodyHTML"]})); sys.exit(0)
 
 if argv[:2] == ["repo", "view"]:
     print(json.dumps({"defaultBranchRef": {"name": (read("default-branch", "main") or "main").strip()}})); sys.exit(0)

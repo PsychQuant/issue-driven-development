@@ -59,7 +59,7 @@ here    exits 0 when D is the directory this run made for issue N, bound to it, 
         place, R/.claude/worktrees/rest-<N>. A D that is not there is a reason line (exit 1), not a wrong call.
 recheck reads the issue in flight again after it was diagnosed and before it is implemented (#666): exit 0 when its body
         shows no open clarity question and its newest trusted Diagnosis says that its premise still holds (a score
-        of 1 to 3, #673); exit 1, with a reason line that holds the questions or the score, when it shows one, when
+        of 1 to 3, #673), and it waits for no other issue (#1000); exit 1, with a reason line that holds the questions or the score, when it shows one, when
         the premise may no longer hold or the Diagnosis does not say, or when the body cannot be read as GitHub renders it. The skill then records the issue as stopped with that line.
 record  writes the outcome of the issue in flight: closed when GitHub says the issue is closed, stopped otherwise.
         It does nothing to the directory of the issue: rest mode removes no directory, the report names it.
@@ -75,6 +75,10 @@ dirs    lists what is at the place of a directory of an issue below C/.claude/wo
         linked working trees), and what was not looked at. No token, no run state, no lock; it fetches nothing, writes
         nothing and does not say whether a directory can be deleted. What cannot be read is said to be unread (exit 0);
         exit 3 when the folder of the directories is behind a symbolic link or cannot be listed.
+
+An issue that depends on an open one (GitHub's own list, or a line `> Blocked by #M` of its body) is blocked, and the list
+and the report say what it waits for; when that cannot be read it is not run either (lib/dependencies.py, #1000). An issue it
+depended on that was closed as not planned holds nothing back, and the report says so.
 
 Every open issue falls into exactly one class, by TABLE (first match wins). Only candidates are run:
 those with a Diagnosis first, then the others, each by ascending issue number.
@@ -128,6 +132,7 @@ import branchname  # noqa: E402  which branch names are an issue's own, as the p
 import intent  # noqa: E402  open clarity rows, the close stage's reading
 import openpr  # noqa: E402  which open pull request a rest run goes on with (#940), shared with the close stage
 import issuerefs  # noqa: E402  the one definition of "this text references issue N" (#368)
+import dependencies  # noqa: E402  what an issue waits for (#1000)
 import configcopy  # noqa: E402  the user's local.json, taken along into the directory of an issue (#856)
 import mainworktree  # noqa: E402  where that file is when --cwd is a linked worktree (#865)
 import rendered  # noqa: E402  GitHub's rendering of a body
@@ -205,9 +210,10 @@ TABLE = (
     ("unreadable", lambda f: not f["readable"]),
     ("needs-person", lambda f: f["open_clarity"]),
     ("parked", lambda f: f["group"] == "parked"),
-    ("blocked", lambda f: f["group"] == "blocked"),
+    ("blocked", lambda f: f["group"] == "blocked" or f["waits"]),
     ("meeting", lambda f: f["meeting"]),
     ("verified", lambda f: f["verified"]),
+    ("dependencies-unread", lambda f: f["deps_unread"]),
     ("candidate", lambda f: True),
 )
 CLASSES = tuple(name for name, _ in TABLE)
@@ -216,6 +222,7 @@ LABELS = {
     "needs-person": "waiting for a person",
     "blocked": "blocked",
     "verified": "already verified",
+    "dependencies-unread": "what the issue depends on could not be read",
     "unreadable": "the body has text but GitHub returned no rendering of it",
     "parked": "parked",
     "meeting": "meeting",
@@ -223,7 +230,8 @@ LABELS = {
     "outsider": ("holds text from an account without write access (author, last editor or a commenter), or such an account "
                  "was the last to release it (parking-lot, epic or north-star taken off, or the issue reopened)"),
 }
-NOT_RUN = ("blocked", "verified", "unreadable", "parked", "meeting", "tracker", "outsider")   # the order they are listed in
+NOT_RUN = ("blocked", "dependencies-unread", "verified", "unreadable", "parked", "meeting", "tracker", "outsider")   # the order they are listed in
+ONLY_WHEN_ANY = ("dependencies-unread",)   # classes that are not listed while no issue is in them
 # What the report adds to a class whose issues go on only when a person names them.
 REPORT_NOTES = {"verified": ", continues when it is named (/idd-all #N)"}
 EXISTING_WORK = "existing work:"   # how idd-all starts the reason of an issue it did not take over
@@ -240,7 +248,7 @@ GIT_CONFIG_FILE_VARS = ("GIT_CONFIG",)
 
 def classify(facts):
     """The class of an issue, from: author_writes, editor_writes, commenters_write, releasers_write, tracker, readable,
-    open_clarity, group, meeting, verified."""
+    open_clarity, group, waits, meeting, verified, deps_unread."""
     for name, test in TABLE:
         if test(facts):
             return name
@@ -454,11 +462,11 @@ phase_of = tracker.phase_of   # the first Phase line GitHub shows outside code b
 
 
 def read_classes(repo):
-    """[{number, class, group, questions}] for every open issue."""
+    """[{number, class, group, questions, why, released}] for every open issue."""
     nodes = read_issues(repo)
     comments = {node["number"]: comments_of(repo, node) for node in nodes}
     groups = gate_groups(nodes, comments)
-    out = []
+    out, free = [], {}   # free: the issues nothing but a dependency can hold back, with their bodies as GitHub renders them
     for node in nodes:
         number = node["number"]
         group, dtype = groups[number]
@@ -479,6 +487,7 @@ def read_classes(repo):
             "tracker": bool(tracker.signal([l["name"] for l in node["labels"]["nodes"]], "")),
             "group": group,
             "meeting": dtype == "meeting",
+            "waits": False, "deps_unread": False,   # read below, and only where they decide (#1000)
         }
         # The accounts are judged above without the rendering. A body GitHub does not render (text, but an
         # empty rendering: one HTML comment is enough) is one issue this run cannot read, not a failed read
@@ -491,8 +500,31 @@ def read_classes(repo):
             rows, phase, readable = [], "", False
         facts.update(readable=readable, open_clarity=bool(rows), verified=phase == "verified",
                      tracker=facts["tracker"] or bool(tracker.signal([], phase)))
-        out.append({"number": number, "class": classify(facts), "group": group, "questions": rows})
+        out.append({"number": number, "class": classify(facts), "group": group, "questions": rows, "why": "", "released": ""})
+        if out[-1]["class"] == "candidate":
+            free[number] = (out[-1], facts, root)
+    add_dependencies(repo, nodes, free)
     return out
+
+
+def add_dependencies(repo, nodes, free):
+    """Read what the issues in `free` ({number: (its entry, its facts, its body)}) depend on and classify them again (#1000).
+    An issue that is held back by something else is not asked about: its class says that, and it is not run either way."""
+    if not free:
+        return
+    reader, summaries = dependencies.Reader(repo, [node["number"] for node in nodes]), dependencies.summaries(repo)
+    found = {n: reader.read(n, summaries.get(n), root) for n, (_, _, root) in free.items()}
+    rings = dependencies.rings({n: [m for m, where in got["open"] if where == repo] for n, got in found.items()})
+    for n, (entry, facts, _) in free.items():
+        facts.update(waits=bool(found[n]["open"]), deps_unread=bool(found[n]["unread"]))
+        entry.update({"class": classify(facts), "why": reader.says(found[n], rings.get(n, ())), "released": reader.let_go(found[n])})
+
+
+def waiting_for(repo, n, issue):
+    """Why the issue is not to be worked on now because of what it depends on; '' when nothing holds it back. `issue`: as
+    issue_view reads it. Asked where the class of the issue does not say it: one in flight, and one that stands at verified."""
+    reader = dependencies.Reader(repo)
+    return reader.says(reader.read(n, issue.get("issue_dependencies_summary"), html_root(issue.get("body_html"), issue.get("body"))))
 
 
 def listing(repo):
@@ -503,7 +535,9 @@ def listing(repo):
     others = sorted(i["number"] for i in candidates if i["group"] != "actionable")
     return {"repo": repo, "open": len(issues), "classes": classes, "order": diagnosed + others, "diagnosed": diagnosed,
             "questions": {str(i["number"]): [one_line(q) for q in i["questions"]]   # the whole row, so a long Source does not cut off the question
-                          for i in issues if i["class"] == "needs-person"}}
+                          for i in issues if i["class"] == "needs-person"},
+            "why": {str(i["number"]): one_line(i["why"], REASON_MAX) for i in issues if i["why"]},
+            "released": {str(i["number"]): one_line(i["released"], REASON_MAX) for i in issues if i["released"]}}
 
 
 # ── run state ──────────────────────────────────────────────────────────────
@@ -1175,6 +1209,7 @@ PR_QUERY = ("query($o:String!,$r:String!,$c:String){repository(owner:$o,name:$r)
             "pullRequests(states:OPEN,first:%d,after:$c,orderBy:{field:CREATED_AT,direction:ASC}){"
             "pageInfo{hasNextPage endCursor} nodes{%s author{login}}}}}" % (PAGE, " ".join(PR_FIELDS)))
 MERGEABLE_ASKS = 5   # GitHub works out `mergeable` after it was asked for it
+DECLARED_WAITS = ", which it declares: "   # in the reason of a pull request that is left only because of a dependency of its issue (#1000)
 PR_LIMIT = 1000      # pull requests of each list the existing-work check reads for one that is open: 100 are not enough for an older issue
 
 
@@ -1225,6 +1260,7 @@ def sorted_out(st, prs, lst, me):
             (n is not None and not branchname.is_own(n, p["headRefName"]),   # as close-stage.py push takes it
              f"its branch {head} is not one of #{n} (idd/{n} or idd/{n}-…)"),
             (cls is None, f"#{n}, which it declares, is not an open issue"),
+            (cls in ("blocked", "dependencies-unread") and str(n) in lst["why"], f"#{n}{DECLARED_WAITS}{lst['why'].get(str(n))}"),
             # verified is no obstacle here: an issue stands there because its pull request was not merged
             (cls not in ("candidate", "verified"), f"#{n}, which it declares, is not to be run: {LABELS.get(cls)}"),
         ) if holds), "")))
@@ -1336,13 +1372,15 @@ def held_back(cwd, top, repo, where, p, n, me, default):
         openpr.check_talk(repo, number, me, opened, since, known, comments, meta)
         openpr.check_ci(number, n, p["headRefOid"], comments, state_dirs(cwd))
         intent.check_issue_authors(repo, meta)
-        intent.check_intent(repo, n, {}, comments, issue_view(repo, n))
+        issue = issue_view(repo, n)
+        intent.check_intent(repo, n, {}, comments, issue)
         intent.check_premise(comments)
+        waits = waiting_for(repo, n, issue)   # the list does not say it of an issue at verified (#1000)
     except Unread:
         raise
     except Stop as why:
         return str(why), None
-    why = conflicts(repo, p)
+    why = f"#{n}{DECLARED_WAITS}{waits}" if waits else conflicts(repo, p)
     if why:
         return why, None
     why = other_work(where, repo, n, p)   # it fetches the branches of origin into `where`
@@ -1387,9 +1425,10 @@ def other_work(where, repo, n, p):
 
 
 def left_before(st, p):
-    """Why this run left the pull request for a person already; '' when it did not, or when the pull request has another head
+    """Why this run left the pull request for a person already; '' when it did not, when its issue waited for another one (that
+    one can be closed by now, #1000), or when the pull request has another head
     commit or was updated since (as the list says that is read anyway): it is judged once more then."""
-    return next((x["reason"] for x in st["prs"]["left"] if x["number"] == p["number"]
+    return next((x["reason"] for x in st["prs"]["left"] if x["number"] == p["number"] and not x.get("waits")
                  and x.get("updated") == p["updatedAt"] and x.get("head") == p["headRefOid"]), "")
 
 
@@ -1413,10 +1452,13 @@ def next_pr(cwd, top, repo, st, lst):
             why, kept = held_back(cwd, top, repo, where, p, n, me, st["default"])
         if not why:
             return p, n, kept
-        one = {"number": p["number"], "reason": one_line(why, REASON_MAX), "updated": p["updatedAt"], "head": p["headRefOid"]}
+        one = {"number": p["number"], "reason": one_line(why, REASON_MAX), "updated": p["updatedAt"], "head": p["headRefOid"],
+               **({"waits": True} if DECLARED_WAITS in why else {})}
+        known = one in st["prs"]["left"]   # one that still waits was said before
         st["prs"]["left"] = sorted([x for x in st["prs"]["left"] if x["number"] != one["number"]] + [one], key=lambda x: x["number"])
         save_state(cwd, st)
-        print(f"→ PR #{one['number']} is left for a person: {one['reason']}", file=sys.stderr)
+        if not known:
+            print(f"→ PR #{one['number']} is left for a person: {one['reason']}", file=sys.stderr)
     return None
 
 
@@ -1488,15 +1530,27 @@ def list_lines(lst, attempted=(), branches=None, dirs=None, commits=None):
     diagnosed = sum(1 for n in todo if n in lst["diagnosed"])
     lines = [f"open issues: {lst['open']}",
              f"to run ({len(todo)}): {nums(todo)}",
-             f"  diagnosed {diagnosed}, not diagnosed {len(todo) - diagnosed}"]
+             f"  diagnosed {diagnosed}, not diagnosed {len(todo) - diagnosed}"] + released_lines(lst, todo)
     if local:
         lines.append(f"candidates with a local branch or a directory an earlier run kept, recorded as existing work when their turn comes ({len(local)}): {nums(local)}"
                      + "".join(f"; #{n} has commits on {one_line(commits[n][0][0], 120)}" for n in local if n in (commits or {}) and n not in (branches or {})))
     if attempted:
         lines.append(f"already attempted in this run ({len(attempted)}): {nums(sorted(attempted))}")
     for name in ("needs-person",) + NOT_RUN:
-        lines.append(f"{LABELS[name]} ({len(lst['classes'][name])}): {nums(lst['classes'][name])}")
+        if lst["classes"][name] or name not in ONLY_WHEN_ANY:
+            lines.append(f"{LABELS[name]} ({len(lst['classes'][name])}): {nums(lst['classes'][name])}")
+        lines += why_lines(lst, lst["classes"][name])
     return lines
+
+
+def why_lines(lst, numbers):
+    """A line for each of these issues that a dependency holds back: what it waits for, or what could not be read (#1000)."""
+    return [f"  #{n} {lst['why'][str(n)]}" for n in numbers if str(n) in lst["why"]]
+
+
+def released_lines(lst, numbers):
+    """A line for each of these issues that depended on one that was closed without having been done."""
+    return [f"  #{n} depended on {lst['released'][str(n)]}: it waits for it no longer" for n in numbers if str(n) in lst["released"]]
 
 
 # ── commands ───────────────────────────────────────────────────────────────
@@ -1858,7 +1912,7 @@ def cmd_next(argv):
             save_state(cwd, st)
             print(f"→ #{n} is not handed out: {one_line(found, REASON_MAX)}", file=sys.stderr)
             continue
-        flight = hand_out(cwd, top, st, n)
+        flight = hand_out(cwd, top, st, n, **({"released": lst["released"][str(n)]} if str(n) in lst["released"] else {}))
         if not flight:   # its place was taken while it was made: the following candidate
             continue
         test_sleep("AFTER_MAKE")
@@ -1971,6 +2025,9 @@ def cmd_recheck(argv):
     if rows:
         return refuse(f"#{n} has {len(rows)} open question(s) for a person, so it is not implemented: "
                       + " ‖ ".join(one_line(row, 600) for row in rows))
+    waits = waiting_for(repo, n, issue)   # one that was added, or opened again, since the issue was handed out (#1000)
+    if waits:
+        return refuse(f"#{n} {waits} — it is not implemented")
     said = intent.premise(issue_comments(repo, n))   # #673: what the diagnosis says of the premise of the issue
     if said is None:   # not read as "it holds"
         return refuse(f"the Diagnosis of #{n} does not say whether the premise of the issue still holds (### Premise, "
@@ -2089,6 +2146,8 @@ def about(st, x):
     """The lines under the entry of an attempt: every path of the closed list the report names (paths_of), each as it
     is on a line of its own, the commits that are only there (not_pushed), and the working tree the run was started in when it changed while the issue ran."""
     lines = [f"    {label}: {p}" for label, p in paths_of(x)] + not_pushed(st, x)
+    if x.get("released"):
+        lines.append(f"    it depended on {x['released']}: it did not wait for it")
     if x.get("changed"):
         lines.append(f"    while it ran, this working tree changed ({', '.join(x['changed'])}); rest mode does not write "
                      "there: when that was neither you nor another session, look at it")
@@ -2171,7 +2230,9 @@ def cmd_report(argv):
             out += rows_of(n)
         for name in NOT_RUN:
             rest = [n for n in lst["classes"][name] if n not in attempted]
-            out.append(f"not run — {LABELS[name]}{REPORT_NOTES.get(name, '')} ({len(rest)}): {nums(rest)}")
+            if rest or name not in ONLY_WHEN_ANY:
+                out.append(f"not run — {LABELS[name]}{REPORT_NOTES.get(name, '')} ({len(rest)}): {nums(rest)}")
+            out += why_lines(lst, rest)
         left = [n for n in lst["order"] if n not in attempted]
         if left:
             out.append(f"still to run ({len(left)}): {nums(left)}")

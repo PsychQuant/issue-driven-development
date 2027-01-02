@@ -10,6 +10,8 @@ ISSUE is `number[:key=value[,key=value…]]`. Keys:
   diag=Simple|Plan|Spectra|meeting|parked|premise1…6|premisehidden      (a trusted Diagnosis comment)
   blocking=TEXT                                             (a non-empty ### Blocking in the body)
   status=TEXT                                               (a line `**PR**: TEXT` under ## Current Status in the body)
+  by=M[+M…]                                                 (one line `> Blocked by #M` for each at the top of the body; #1000)
+  quote=TEXT                                                (a quote with that one line at the top of the body)
   assoc=ASSOCIATION                                         (the author_association REST gives for the author of the issue)
   comments=N                                                (total comment count the query reports)
   commenter=LOGIN                                           (one more comment, by that account)
@@ -76,6 +78,8 @@ def node(spec, out_dir):
     body, html = "A plain issue. SECRET-BODY-TEXT\n", "<p dir=\"auto\">A plain issue. SECRET-BODY-TEXT</p>"
     if "html" in opts:
         body, html = fixture(opts["html"], "md"), fixture(opts["html"], "html")
+    for line in [f"Blocked by #{m}" for m in opts.get("by", "").split("+") if m] + ([opts["quote"]] if "quote" in opts else []):
+        body, html = f"> {line}\n\n{body}", f'<blockquote>\n<p dir="auto">{line}</p>\n</blockquote>\n{html}'
     if "blocking" in opts:
         body += f"\n---\n\n## Current Status\n\n**Phase**: diagnosed\n\n### Blocking\n- {opts['blocking']}\n"
     if "status" in opts:
