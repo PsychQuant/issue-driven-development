@@ -63,7 +63,8 @@ RESERVED_TLDS = ("example", "test", "invalid", "localhost")
 # after a compiler's -I and -L and the escaped line end of a log. ASCII classes: a path directly after a Chinese word counts.
 # Which forms are missed and which are refused by mistake: capability gh-egress-identifier-net.
 # `[/]`: no line here looks like a home path to the scan of the added lines (lib/cloud-session.sh).
-ACCOUNT = r"([A-Za-z0-9_][A-Za-z0-9_.-]*)"
+# only looked at, not taken: the end of an account can be the drive letter of the next path, when two of them touch
+ACCOUNT = r"(?=([A-Za-z0-9_][A-Za-z0-9_.-]*))"
 AFTER_LETTER = r"(?<=-[IL])|(?<=\\[nrt])"
 LINUX_HOME = re.compile(r"(?:" + AFTER_LETTER + r"|(?<=file://)|(?<==@)|(?<![A-Za-z0-9_.~$}/)\]%@#]))(/home[/])" + ACCOUNT)
 # `[\\/]+`: JSON doubles the backslash, and some programs write slashes or mix the two
