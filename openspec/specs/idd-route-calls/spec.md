@@ -1,0 +1,92 @@
+# idd-route-calls Specification
+
+## Purpose
+
+How the skills call the `idd-route` binary: the blocks work as they are written, with the version of the binary that the plugin pins, and nobody has to guess why a call gave nothing.
+
+## Requirements
+
+### Requirement: The blocks that call idd-route run as written against the pinned version
+
+`/idd-route:backfill`, `/idd-route:stats` and `idd-diagnose` Step 3.7 SHALL each make their call from one bash block that carries the values of the run at its start, in single quotes, and that takes none of them from an earlier block or from the environment. The blocks that call `backfill`, `stats` or `recommend`, that of `/idd-route:recommend` included, SHALL use only options that the version named by `binaries.idd-route.version` in the plugin's `plugin.json` declares. The test that holds the list of these options SHALL name the version it was read from and SHALL fail when `plugin.json` names another one.
+
+When a value was not filled in or has the wrong shape, the block SHALL NOT call the binary and SHALL print one line that names the value. The blocks of `/idd-route:backfill` and `/idd-route:stats` SHALL then exit 1. Step 3.7 SHALL exit 0, because the recommendation is optional and the diagnosis goes on.
+
+Step 3.7 SHALL read the tier out of the given Complexity with the shared implementation of the actionability gate, and SHALL ask the binary about `Spectra` for `SDD-warranted`.
+
+#### Scenario: a block runs in a new shell
+
+- **GIVEN** an empty environment, except `PATH`, `HOME` and `CLAUDE_PLUGIN_ROOT`
+- **WHEN** the block runs with its placeholders filled in and nothing else changed
+- **THEN** the binary gets a call it accepts, and its answer is printed
+
+##### Example: what the binary is called with
+
+| Block | Values | Call |
+| --- | --- | --- |
+| `/idd-route:backfill` | repository, folder | `backfill`, the stats file of that folder, `--dry-run`, no `--since` |
+| `/idd-route:backfill` | … and a date | the same with `--since` |
+| `/idd-route:stats` | folder, `60` | `stats`, the stats file, half-life 60 |
+| `/idd-route:stats` | folder; the days empty or left as the placeholder | the same with half-life 30 |
+| Step 3.7 | `Simple`, `40`, two signals | `recommend` for `Simple`, 40 lines and these signals |
+| Step 3.7 | `Simple`, `40`, no signal | the same with an empty list of signals |
+| Step 3.7 | `Plan via Layer P (ordered steps)` | `recommend` for `Plan` |
+| Step 3.7 | `SDD-warranted` | `recommend` for `Spectra` |
+| `/idd-route:recommend` | all five values | `recommend`, no option that the version does not have |
+
+- **AND** a folder whose path holds a space arrives as one argument, under bash 3.2, a newer bash and zsh
+
+#### Scenario: a value is missing or wrong
+
+- **WHEN** the block runs and one of its values was left as the placeholder, is empty although it is needed, or has the wrong shape
+- **THEN** the binary is not called, and one line says which value
+
+##### Example: which values stop the call
+
+| Block | Value | Exit | Named in the line |
+| --- | --- | --- | --- |
+| `/idd-route:backfill` | the repository left as it is, or `r` without an owner | 1 | `GH_REPO` |
+| `/idd-route:backfill`, `/idd-route:stats` | the folder left as it is, or one that does not exist | 1 | `REPO_PATH` |
+| `/idd-route:backfill` | `April` as the date | 1 | `SINCE` |
+| `/idd-route:backfill` | `false` for the dry run | 1 | `DRY_RUN` |
+| `/idd-route:stats` | `month` for the days | 1 | `DECAY` |
+| Step 3.7 | no Complexity, `Medium`, or `Simple when triggered` | 0 | `COMPLEXITY` |
+| Step 3.7 | no estimate, or `~40` | 0 | `SCOPE_LOC` |
+| Step 3.7 | the signals left as they are, or a sentence | 0 | `SIGNALS` |
+
+---
+### Requirement: Step 3.7 shows the answer and the exit code of the binary
+
+When `idd-route` is installed, `idd-diagnose` Step 3.7 SHALL let it print its answer and its messages, and SHALL print its exit code in one line after them. The step SHALL add the section `### Recommended Agent` to the diagnosis for exit 0 and exit 3 only; for any other exit it SHALL tell the user what the binary said and go on. When `idd-route` is not installed, the block SHALL print nothing.
+
+#### Scenario: Step 3.7 shows what came back
+
+- **WHEN** the block of Step 3.7 has run with its three values
+- **THEN** what the next step reads is on the screen and not in a variable, and the block exits 0
+
+##### Example: what the block prints for each exit
+
+| The binary | Printed |
+| --- | --- |
+| exit 0, recorded rounds | its JSON, then a line with `exit 0` |
+| exit 3, the static rules | its JSON, then a line with `exit 3` |
+| exit 64, for an option it does not have | its message, then a line with `exit 64` |
+| is not installed | nothing |
+
+---
+### Requirement: A backfill shows its counts before it writes
+
+`/idd-route:backfill` SHALL run with `--dry-run` first, SHALL show the user the counts, and SHALL run without it only after the user has agreed. Its skill SHALL say that the pinned version does not end when the comments of one issue are longer than 64 KB, in a dry run either, that a run without output is not to be started again unchanged, and that `--since` with a later date goes around that issue.
+
+#### Scenario: the user has not seen the counts
+
+- **WHEN** the block of `/idd-route:backfill` runs as the skill has it
+- **THEN** nothing is written to the stats file
+
+##### Example: when a record is written
+
+| `DRY_RUN` in the block | The call |
+| --- | --- |
+| `yes`, as the skill has it | with `--dry-run` |
+| `no`, after the user agreed | without it |
+| anything else | none |
