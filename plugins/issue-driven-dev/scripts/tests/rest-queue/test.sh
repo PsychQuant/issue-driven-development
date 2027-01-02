@@ -47,6 +47,9 @@ kept_again() { # label key=JSON (or '') pull request → after that field of #71
   cp "$S/state.json" "$(state_file)"; cp "$G/prs-open.json" "$S/prs-before.json"; [ -z "$2" ] || set_pr 71 "$2"
   assert_eq "kept: $1" "$3" "$(run next 2> /dev/null | jget pr)"; cp "$S/prs-before.json" "$G/prs-open.json"; rm -rf "$(dir_of 7)" "$(dir_of 9)"
 }
+setting_of() { # exit code of repo-settings.py, RUN_REVIEW → RUN_REVIEW|REVIEW_WHY after the block
+  bash -c 'python3() { return '"$1"'; }; CLAUDE_PLUGIN_ROOT=/p; CWD=/c; DEFAULT_BRANCH=main; RUN_REVIEW=$1; eval "$2"; printf "%s|%s" "$RUN_REVIEW" "${REVIEW_WHY:-}"' _ "$2" "$SETTING_SH"
+}
 last3() { tail -3 "$1" | tr '\n' '|' | sed 's/|$//'; }
 recheck_premise() { # ISSUE spec of #5 → the exit code of recheck, and its reason line in $S/err
   new "premise-$1" 5; run start --path PR --review no > /dev/null 2>&1; run next > /dev/null 2>&1; issues "5${2:+:$2}"
@@ -3314,9 +3317,6 @@ for state in clean not_clean "clean, with something a person has to settle"; do
   refute_grep "verify line, the repository leaves merges to a person ($state): it does not name --review" "--review" "$TEXT"
 done
 SETTING_SH=$(skill_part repo-setting)
-setting_of() { # exit code of repo-settings.py, RUN_REVIEW → RUN_REVIEW|REVIEW_WHY after the block
-  bash -c 'python3() { return '"$1"'; }; CLAUDE_PLUGIN_ROOT=/p; CWD=/c; DEFAULT_BRANCH=main; RUN_REVIEW=$1; eval "$2"; printf "%s|%s" "$RUN_REVIEW" "${REVIEW_WHY:-}"' _ "$2" "$SETTING_SH"
-}
 assert_eq "the block about the setting: a run may merge" "no|" "$(setting_of 0 no)"
 assert_eq "the block about the setting: a person merges" "yes|a setting of this repository leaves every merge to a person" "$(setting_of 3 no)"
 assert_eq "the block about the setting: it cannot be read" "yes|the setting of this repository for merges cannot be read" "$(setting_of 1 no)"
