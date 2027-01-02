@@ -104,7 +104,7 @@ cause() { # label PATH-dirs platform app(yes|no) node-out install contains... --
   assert_eq "$label — one JSON line" 1 "$(printf '%s\n' "$OUT" | grep -c .)"
   assert_eq "$label — install is '$want'" "$want" "$(printf '%s' "$OUT" | field install)"
   assert_eq "$label — the message begins with 'install Spectra'" "install Spectra" "$(printf '%s' "$msg" | cut -c1-15)"
-  refute_grep_re "$label — the message names no issue (#745)" '#[0-9]' "$msg"
+  refute_grep_re "$label — the message names no issue (#745)" '#[0-9]|/issues/|GH-[0-9]|[Ii]ssue [0-9]' "$msg"
   local mode=in n
   for n in "$@"; do
     if [ "$n" = -- ]; then mode=out; continue; fi
@@ -131,6 +131,9 @@ cause "Linux, no npm" sys:node linux-x64 no v22.14.0 "" \
   '`npm` is not on PATH' -- "brew"
 cause "Windows" sys:node:npm windows-x64 no v22.14.0 "" \
   "does not install it on Windows" "$NPM_CMD" -- "brew" "yet"
+# The whole message: a promise to install there later can be worded in many ways (#745).
+assert_eq "Windows — the whole message" "install Spectra: IDD does not install it on Windows; install it yourself (\`$NPM_CMD\`) and run the wrapper again; the spec change is not optional in a repository you can write to" \
+  "$(printf '%s' "$OUT" | field message)"
 cause "a processor without a build" sys:node:npm linux-riscv64 no v22.14.0 "" \
   "no build for this platform" -- "brew"
 pf sys:spectra darwin-arm64 "$W/apps-with"
