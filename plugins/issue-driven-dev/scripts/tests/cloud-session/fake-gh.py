@@ -4,7 +4,7 @@ goes through GraphQL — every porcelain command, `gh api graphql` — or the se
 is a line `REJECT <arguments>` in $CLOUD_GH/calls.log, so a call on the path that was not ported fails the suite.
 
 State, $CLOUD_GH/state.json: {"repo": {…}, "repos": {"a/b": {…}}, "issues": {"7": {…}}, "comments": {"7": […]}, "pulls": […],
-"timeline": {"7": […]}, "links": {"7": {"sub_issues": […], "dependencies/blocking": […]}}, "commits": {"<sha>": {…}}, "renamed": {"old/name": "o/r"}} in REST shapes; a GET under an old name is redirected, as GitHub does it.
+"timeline": {"7": […]}, "links": {"7": {"sub_issues": […], "dependencies/blocking": […]}}, "commits": {"<sha>": {…}}, "renamed": {"old/name": "o/r"}, "permissions": {"<login>": "read"}} in REST shapes; a GET under an old name is redirected, as GitHub does it.
 $CLOUD_GH/fail holds one path per line; a GET of such a path answers 404 with GitHub's JSON error on stdout, as `gh api`
 prints it. Writes change the state. Nothing here reaches a network.
 """
@@ -123,6 +123,8 @@ if parts[:3] != ["repos", "o", "r"]:
 rest = parts[3:]
 if not rest:
     out(state["repo"])
+if rest[0] == "collaborators" and len(rest) == 3 and rest[2] == "permission":   # one account: the proxy lets it through (#1029)
+    out({"permission": state.get("permissions", {}).get(rest[1], "none")})
 if rest == ["assignees"]:   # logins, no names
     out(page([{"login": login, "type": "User"} for login in state.get("assignees", ["me"])]))
 if rest[0] == "issues" and len(rest) == 2 and rest[1] in state["issues"]:

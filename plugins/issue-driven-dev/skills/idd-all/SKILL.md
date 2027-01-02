@@ -968,7 +968,7 @@ if [ "$PATH_AXIS" = "PR" ]; then
   # checked out is the user's, whatever its name is. A type that is not known yet, or cannot be read, takes the way below.
   . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/no-branch-run.sh" && idd_no_branch_clear "$CWD" "$N" || abort "the branch setup cannot go on (reason above)."
   if BS_PAGES=$(gh api "repos/$GITHUB_REPO/issues/$N/comments" --paginate --jq '[.[] | {body, author_association, login: .user.login}]') \
-     && BS_LATEST=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/latest-diagnosis.py" <<<"$BS_PAGES") \
+     && BS_LATEST=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/latest-diagnosis.py" --repo "$GITHUB_REPO" <<<"$BS_PAGES") \
      && . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/actionability.sh" && [ "$(idd_diagnosis_type "$BS_LATEST")" = meeting ] \
      && idd_no_branch_set "$CWD" "$N"; then
     BRANCH=""
@@ -1366,7 +1366,7 @@ case $? in
   1) ;;
   0) NB_TYPE="not readable"
      if NB_PAGES=$(gh api "repos/$GITHUB_REPO/issues/$N/comments" --paginate --jq '[.[] | {body, author_association, login: .user.login}]') \
-        && NB_LATEST=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/latest-diagnosis.py" <<<"$NB_PAGES") \
+        && NB_LATEST=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/latest-diagnosis.py" --repo "$GITHUB_REPO" <<<"$NB_PAGES") \
         && . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/actionability.sh"; then NB_TYPE=$(idd_diagnosis_type "$NB_LATEST"); fi
      [ "$NB_TYPE" = meeting ] || { echo "FATAL: Phase 2: this run made no branch, because #$N was a meeting when it began, and the type of its latest trusted Diagnosis is now: $NB_TYPE — nothing was implemented and nothing was changed on the branch that is checked out; run /idd-all #$N again, which checks the working tree and makes the branch" >&2; exit 1; }
      echo "→ #$N is still a meeting; this run has no branch: only the meeting row of the table applies" ;;
@@ -1410,8 +1410,8 @@ fi
 . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/cloud-session.sh" || { echo "FATAL: Phase 2: scripts/lib/cloud-session.sh is missing" >&2; exit 1; }
 if idd_is_cloud_session; then
   PREMISE=unreadable
-  if CP_COMMENTS=$(gh api "repos/$GITHUB_REPO/issues/$N/comments" --paginate --jq '.[] | {assoc: .author_association, body}'); then
-    PREMISE=$(printf '%s\n' "$CP_COMMENTS" | jq -s -c . | python3 -I -B -c 'import json, sys; sys.path.insert(0, sys.argv[1]); import intent; p = intent.premise(json.load(sys.stdin)); print("none" if p is None else p[0])' "${CLAUDE_PLUGIN_ROOT}/scripts/lib") || PREMISE=unreadable
+  if CP_COMMENTS=$(gh api "repos/$GITHUB_REPO/issues/$N/comments" --paginate --jq '.[] | {assoc: .author_association, login: .user.login, body}'); then
+    PREMISE=$(printf '%s\n' "$CP_COMMENTS" | jq -s -c . | python3 -I -B -c 'import json, sys; sys.path.insert(0, sys.argv[1]); import intent; p = intent.premise(json.load(sys.stdin), sys.argv[2]); print("none" if p is None else p[0])' "${CLAUDE_PLUGIN_ROOT}/scripts/lib" "$GITHUB_REPO") || PREMISE=unreadable
   fi
   case "$PREMISE" in
     [1-3]) echo "→ Cloud: the Diagnosis gives the premise $PREMISE of 6 — go on" ;;
@@ -1454,7 +1454,7 @@ fi
 UW_PAGES=$(gh api "repos/$GITHUB_REPO/issues/$N/comments" --paginate --jq '[.[] | {body, author_association, login: .user.login}]') \
   || { echo "⚠ meeting unwind: could not read the Diagnosis type of #$N (comment fetch failed) — branch left as is; if #$N is a meeting issue, commit .claude/.idd/attachments/issue-$N on the idd/$N-* branch and return to the default branch by hand"; exit 0; }
 # jq 讀不了 comment 清單時與 fetch 失敗同樣處理；helper 拿到一個參數恆 exit 0（r6 #12）
-UW_LATEST=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/latest-diagnosis.py" <<<"$UW_PAGES") \
+UW_LATEST=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/latest-diagnosis.py" --repo "$GITHUB_REPO" <<<"$UW_PAGES") \
   || { echo "⚠ meeting unwind: the comment list of #$N is not readable — branch left as is; if #$N is a meeting issue, commit .claude/.idd/attachments/issue-$N on the idd/$N-* branch and return to the default branch by hand"; exit 0; }
 UW_TYPE=$(idd_diagnosis_type "$UW_LATEST")
 [ "$UW_TYPE" = meeting ] || { echo "→ #$N: the trusted Diagnosis says '$UW_TYPE', not meeting — no unwind"; exit 0; }
@@ -1709,7 +1709,7 @@ ISSUE_BODY=$(jq -r '.body // ""' <<<"$ISSUE_JSON" | head -50)
 PAGES=$(gh api "repos/$GITHUB_REPO/issues/$N/comments" --paginate \
     --jq '[.[] | {body, author_association, login: .user.login}]') \
     || { echo "FATAL: Step 3b.1: could not read the comments of #$N" >&2; exit 1; }
-DIAGNOSIS=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/latest-diagnosis.py" <<<"$PAGES") \
+DIAGNOSIS=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/latest-diagnosis.py" --repo "$GITHUB_REPO" <<<"$PAGES") \
     || { echo "FATAL: Step 3b.1: the comments of #$N are not readable" >&2; exit 1; }
 ```
 
@@ -1942,7 +1942,7 @@ if [ -z "${GITHUB_REPO:-}" ]; then
   echo "⚠ Phase 4: GITHUB_REPO is empty (shell state lost) — cannot re-read the Diagnosis type of #$N; continuing into verify on the route Phase 2 chose"
 elif ! P4_PAGES=$(gh api "repos/$GITHUB_REPO/issues/$N/comments" --paginate --jq '[.[] | {body, author_association, login: .user.login}]'); then
   echo "⚠ Phase 4: comment fetch failed — cannot re-read the Diagnosis type of #$N; continuing into verify on the route Phase 2 chose"
-elif ! P4_LATEST=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/latest-diagnosis.py" <<<"$P4_PAGES"); then
+elif ! P4_LATEST=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/latest-diagnosis.py" --repo "$GITHUB_REPO" <<<"$P4_PAGES"); then
   echo "⚠ Phase 4: the comment list of #$N is not readable — cannot re-read the Diagnosis type; continuing into verify on the route Phase 2 chose"
 else
   P4_TYPE=$(idd_diagnosis_type "$P4_LATEST")
@@ -2312,7 +2312,7 @@ elif [ "$PATH_AXIS" = "PR" ]; then
   P5_PAGES=$(gh api "repos/$GITHUB_REPO/issues/$N/comments" --paginate --jq '[.[] | {body, author_association, login: .user.login}]') \
     || { echo "FATAL: Phase 5: comment fetch failed — not pushing" >&2; keep; exit 1; }
   # 錯誤處理掛在會失敗的 jq 那一步；helper 拿到一個參數恆 exit 0（r6 #12）
-  P5_LATEST=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/latest-diagnosis.py" <<<"$P5_PAGES") || { echo "FATAL: Phase 5: the comment list is not readable — not pushing" >&2; keep; exit 1; }
+  P5_LATEST=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/latest-diagnosis.py" --repo "$GITHUB_REPO" <<<"$P5_PAGES") || { echo "FATAL: Phase 5: the comment list is not readable — not pushing" >&2; keep; exit 1; }
   P5_TYPE=$(idd_diagnosis_type "$P5_LATEST")
   # meeting run 不會到這裡（Phase 2 → Phase 6）；到這裡才讀到 meeting = Phase 2 之後 type 被改了：fail-closed（r5 #11）
   if [ "$P5_TYPE" = meeting ]; then echo "FATAL: Phase 5: the latest trusted Diagnosis of #$N now records meeting, but Phase 2 routed this run as code work — not pushing, no PR; any commits this run made stay on $BRANCH (check git log). Re-run /idd-diagnose #$N, then decide by hand (r5 #11)" >&2; keep; exit 1; fi
@@ -2913,7 +2913,7 @@ elif [ -z "$RN" ]; then
   fi
 elif [ -n "${GITHUB_REPO:-}" ] && . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/actionability.sh" \
      && MT_PAGES=$(gh api "repos/$GITHUB_REPO/issues/$RN/comments" --paginate --jq '[.[] | {body, author_association, login: .user.login}]') \
-     && MT_LATEST=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/latest-diagnosis.py" <<<"$MT_PAGES"); then
+     && MT_LATEST=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/latest-diagnosis.py" --repo "$GITHUB_REPO" <<<"$MT_PAGES"); then
   if [ "$(idd_diagnosis_type "$MT_LATEST")" = meeting ]; then
     if printf '%s\n' "${EXISTING_WORK_ITEMS:-}" | grep -qE "^- #${RN}: (existing PR #[0-9]+ (declares it|is named in its Current Status) — not started|already merged in PR #[0-9]+)"; then
       :   # Step 0.5.1 stopped it before diagnose; its own line above says why

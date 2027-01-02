@@ -37,5 +37,5 @@ for c in sys.stdin.read().split("\x1e"):
 sys.exit(1)' "$N"; then echo code; exit 0; fi
 . "$HERE/lib/actionability.sh" 2>/dev/null \
   && PAGES=$(gh api "repos/$REPO/issues/$N/comments" --paginate --jq '[.[] | {body, author_association, login: .user.login}]' 2>/dev/null) \
-  && LATEST=$(python3 "$HERE/latest-diagnosis.py" <<<"$PAGES" 2>/dev/null) || { echo unknown; exit 0; }
+  && LATEST=$(python3 "$HERE/latest-diagnosis.py" --repo "$REPO" <<<"$PAGES" 2>/dev/null) || { echo unknown; exit 0; }
 [ "$(idd_diagnosis_type "$LATEST")" = meeting ] && echo meeting || echo other

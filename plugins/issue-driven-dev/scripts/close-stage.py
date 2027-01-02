@@ -2799,7 +2799,7 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False, a
     comments = issue_comments(repo, n)
     check_others(me, since, comments, issue_meta(repo, n))
     if st.get("rest_root") not in (None, "none"):   # the Diagnosis can have changed during the wait as well (#673)
-        check_premise(comments)
+        check_premise(comments, repo)
     if took:
         check_taken_over(st, cwd, repo, n, took, base, sha, comments)
         check_no_ci_failure(st, cwd, n, took, sha, comments, None, partial)
@@ -2950,7 +2950,7 @@ def run_direct(st, cwd, repo, n, partial, guard=None, retry=False):
     comments = issue_comments(repo, n)
     check_others(session_login(), since, comments, issue_meta(repo, n))
     if st.get("rest_root") not in (None, "none"):   # the Diagnosis can have changed meanwhile too, as in run_pr (#673, #583)
-        check_premise(comments)
+        check_premise(comments, repo)
     # Everything below names `head`, never HEAD: another session can move HEAD
     # or switch the branch while the checks run (#392 verify r2 #1).
     commits, foreign, trapped = scan_commits(cwd, base, head, n)
@@ -3190,12 +3190,12 @@ def run_locked(a, timeout, grace):
         comments = issue_comments(repo, n)
         meta = issue_meta(repo, n)
         issue = issue_view(repo, n)
-        check_meeting(comments)
+        check_meeting(comments, repo)
         check_issue_authors(repo, meta)
         check_others(me, since, comments, meta)
         corrections = check_intent(repo, n, st, comments, issue)
         if st.get("rest_root") not in (None, "none"):   # no person named the issue (#673)
-            check_premise(comments)
+            check_premise(comments, repo)
         partial["proposed_corrections"] = corrections   # in the result written before the merge call too
         accept = accept_request(cwd, n, st, a, comments) if "--accept-report" in a else None
         if st.get("path") == "PR":

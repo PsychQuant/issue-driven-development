@@ -293,9 +293,9 @@ def read_issue(repo, n, tree):
     try:
         comments = ghread.gh_paginated(f"repos/{repo}/issues/{n}/comments",
                                        "[.[] | {body, author_association, login: .user.login}]", f"the comments of #{n}")
+        body, ignored = diagnosis.latest(comments, ghread.operator_login, ghread.writes_in(repo))
     except ghread.Stop as exc:
         return "", "", nothing, shown(exc)
-    body, ignored = diagnosis.latest(comments, ghread.operator_login)
     if not body:
         return "", "", nothing, "no Diagnosis by a trusted author" + (f" ({ignored} by others not read)" if ignored else "")
     key, note = conflict_class(body)

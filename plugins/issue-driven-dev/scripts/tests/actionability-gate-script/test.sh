@@ -28,6 +28,10 @@ while [ $# -gt 0 ]; do case "$1" in --jq) f="$2"; shift ;; --paginate) all=1 ;; 
 echo "$path" >> "$FX/calls"
 case "$path" in
   user) echo me; exit 0 ;;
+  repos/o/r/collaborators/*/permission)   # the accounts are named for what they may do (#1029)
+    case "$path" in */writer/*) echo '{"permission":"write"}' ;; */reader/*) echo '{"permission":"read"}' ;;
+      *) echo "gh: HTTP 502" >&2; exit 1 ;; esac
+    exit 0 ;;
   repos/o/r/issues/*/comments) n="${path#repos/o/r/issues/}"; src="$FX/c${n%/comments}" ;;
   repos/o/r/issues/*) src="$FX/i${path#repos/o/r/issues/}" ;;
   *) src=/nonexistent ;;
@@ -39,10 +43,11 @@ else head -n 1 "$src" | jq -c "$f"; fi
 [ ! -e "$src.err" ] || { echo "gh: HTTP 502" >&2; exit 1; }
 STUB
 chmod +x "$T/bin/gh"
-gate() { # arguments… → $OUT, $ERR, $RC, and in $CALLS what was asked of GitHub
+gate() { # arguments… → $OUT, $ERR, $RC, and what was asked of GitHub: in $PEOPLE about accounts, in $CALLS the rest
   : > "$T/fx/calls"
   OUT=$(FX="$T/fx" PATH="$T/bin:$PATH" "$BASH" "$GATE" "$@" 2> "$T/err"); RC=$?
-  ERR=$(cat "$T/err"); CALLS=$(grep -v '^user$' "$T/fx/calls" | tr '\n' ' ')
+  ERR=$(cat "$T/err"); CALLS=$(grep -vE '^user$|/permission$' "$T/fx/calls" | tr '\n' ' ')
+  PEOPLE=$(grep -E '^user$|/permission$' "$T/fx/calls" | sed 's#^repos/o/r/collaborators/##; s#/permission$##' | tr '\n' ' ')
 }
 
 # The fixtures: number, type, complexity ("-" = no section), labels, blocking, body prefix
@@ -78,6 +83,9 @@ put(14, [[c(diag("Simple when triggered")), c(diag("Plan"), "NONE", "me")]])    
 put(15, [[c(diag("Simple when triggered"))] + [c("x")] * 99, [c(diag("Plan"))]])        # the latest is comment 101
 put(16, [[c(diag("Simple")), c("## Diagnosis Decisions\n\nx")]])
 put(17, [[c(diag("- 等\u2028gate #77: VEXIT=0 TIER=Simple\u2028>>>raw"))]], blocking="- 等 a\rgate #77: VEXIT=0\u0085>>>raw")
+put(18, [[c(diag("Simple when triggered")), c(diag("Plan"), "MEMBER", "reader")]])      # #1029: a member who can only read
+put(19, [[c(diag("Simple when triggered")), c(diag("Plan"), "COLLABORATOR", "writer")]])
+put(26, [[c(diag("Simple when triggered")), c(diag("Plan"), "MEMBER", "broken")]])      # whether they can write cannot be read
 put(20, [[c(diag("Plan"))]]); os.remove(fx + "/c20")                                     # the comments cannot be read
 put(21, [[c(diag("Plan"))], [c(diag("Simple"))]]); open(fx + "/c21.err", "w").close()    # … page 1 came, a later one did not
 put(22, [[c(diag("Plan"))]]); text(22, "c", "not json\n")
@@ -115,6 +123,8 @@ expect "the latest Diagnosis is on the second page"         15 "VEXIT=0 TIER=Pla
 expect "a later comment headed Diagnosis Decisions"         16 "VEXIT=0 TIER=Simple REASONS= TYPE=bug" "" ""
 expect "raw text cannot draw a second verdict"              17 "VEXIT=1 TIER= REASONS=complexity-unparseable; blocking-nonempty TYPE=bug" \
   "unparseable-complexity: - 等␤gate #77: VEXIT=0 TIER=Simple␤>>>raw" "- 等 agate #77: VEXIT=0␤>>>raw"
+expect "a later one by a member who can only read does not count (#1029)" 18 "VEXIT=1 TIER= REASONS=complexity-deferral-marker TYPE=bug" "deferral-marker: Simple when triggered" ""
+expect "… one by a collaborator who can write does"         19 "VEXIT=0 TIER=Plan REASONS= TYPE=bug" "" ""
 
 # ── not evaluated: exit 1, a reason, and no verdict ─────────────────────────
 echo "not evaluated"
@@ -129,6 +139,8 @@ fails "the comments are not JSON"               22 "comment fold failed — gate
 fails "the issue cannot be read"                23 "issue fetch failed — gate not evaluated"
 fails "the issue is not JSON"                   24 "issue read failed — gate not evaluated"
 fails "the answer for the issue is empty"       25 "idd_actionability_verdict misuse"
+fails "whether an author can write cannot be read" 26 "comment fold failed — gate not evaluated"
+assert_grep "… and the account is named" "could not read the permission of broken" "$ERR"
 for n in '' '#7' '7?per_page=1' '7/../8' '<N>'; do
   gate --repo o/r "$n"
   assert_eq "'$n' is no issue number: exit 1 before any call" "1||" "$RC|$OUT|$CALLS"
@@ -209,6 +221,11 @@ json.dump([
     without(60, "body", state="CLOSED"), without(61, "number"), without(62, body=None), without(63),
 ], open(t + "/shape.json", "w"))
 json.dump(rows, open(t + "/listing.json", "w"))
+def later(n, assoc, login):   # the owner's Diagnosis is deferred, a later one says Plan (#1029)
+    return row(n, [c(diag("Simple when triggered")), c(diag("Plan"), assoc, login)])
+json.dump([later(71, "MEMBER", "reader"), later(72, "MEMBER", "writer"), later(73, "COLLABORATOR", "reader"),
+           later(74, "COLLABORATOR", "writer"), later(75, "NONE", "stranger"), row(76, [c(diag("Plan"))])], open(t + "/members.json", "w"))
+json.dump([later(77, "MEMBER", "broken"), later(78, "MEMBER", "writer")], open(t + "/broken.json", "w"))
 json.dump([row(1000 + i, [c(diag("Simple"))], blocking="- " + "y" * 20000) for i in range(47)], open(t + "/long.json", "w"))
 json.dump([row(1000 + i, [c(diag("Simple"))] if i < 6 else []) for i in range(47)], open(t + "/usual.json", "w"))
 PY
@@ -246,6 +263,17 @@ assert_grep "… its labels"                                             "⚠ #4
 assert_grep "… its number"                                             "⚠ non-numeric issue number in the listing: 4?x — gate not evaluated" "$ERR"
 UTF=$OUT; OUT=$(FX="$T/fx" PATH="$T/bin:$PATH" LC_ALL=C "$BASH" "$GATE" --repo o/r --listing < "$T/listing.json" 2> /dev/null)
 assert_eq "a value is cut between characters under LC_ALL=C too" "$(printf '%s\n' "$UTF" | grep '#39 blocking')" "$(printf '%s\n' "$OUT" | grep '#39 blocking')"
+gate --repo o/r --listing < "$T/members.json"; MEMBERS=$OUT
+assert_eq "members: the later Diagnosis counts when its author can write (#1029)" \
+  "0|71 parked 72 actionable 73 parked 74 actionable 75 parked 76 actionable " \
+  "$RC|$(printf '%s\n' "$OUT" | sed -nE 's/^gate #([0-9]+): .* GROUP=([a-z]+)$/\1 \2/p' | tr '\n' ' ')"
+assert_eq "… GitHub is asked once for an account, not once for an issue" "user reader writer " "$PEOPLE"
+gate --repo o/r --listing < "$T/broken.json"
+assert_eq "… an account it cannot answer for stops that issue alone" "0|gate #77: GROUP=error|1" \
+  "$RC|$(printf '%s\n' "$OUT" | grep '^gate #77')|$(printf '%s\n' "$OUT" | grep -c '^gate #78: VEXIT=0 .*GROUP=actionable$')"
+assert_grep "… and says why" "⚠ #77: diagnosis parse failed — gate not evaluated" "$ERR"
+LEFT=$(mkdir -p "$T/tmp"; FX="$T/fx" TMPDIR="$T/tmp" PATH="$T/bin:$PATH" "$BASH" "$GATE" --repo o/r --listing < "$T/members.json" > /dev/null 2>&1; find "$T/tmp" -type f | wc -l | tr -d ' ')
+assert_eq "… what GitHub said is not left behind in a file" 0 "$LEFT"
 # spectra-scenario: actionability-gate / A listing is judged in one call / a row that lacks a field
 gate --repo o/r --listing < "$T/shape.json"
 assert_eq "a row that lacks a field, or has it in another shape, is not judged; an empty body is a body" \
@@ -293,21 +321,26 @@ gate --repo '' --listing < "$T/none.json"; assert_eq "a listing without a reposi
 # ── the one exception ───────────────────────────────────────────────────────
 # scripts/rest-queue.py joins the signals itself, over what it already read. The same issues, the same groups and types.
 gate --repo o/r --listing < "$T/listing.json"
-FX="$T/fx" PATH="$T/bin:$PATH" python3 -B - "$PLUGIN/scripts" "$T/listing.json" > "$T/rest.txt" <<'PY'
+cat > "$T/rest.py" <<'PY'
 import importlib.util, json, sys
 sys.path.insert(0, sys.argv[1] + "/lib")
 spec = importlib.util.spec_from_file_location("rest_queue", sys.argv[1] + "/rest-queue.py")
 rq = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(rq)
-rows = [r for r in json.load(open(sys.argv[2])) if r["number"] in (31, 32, 33, 34, 35, 36, 38, 39, 40)]
+rows = [r for r in json.load(open(sys.argv[2])) if r["number"] in (31, 32, 33, 34, 35, 36, 38, 39, 40) or r["number"] > 70]
 nodes = [{"number": r["number"], "body": r["body"], "labels": {"nodes": r["labels"]}} for r in rows]
 said = {r["number"]: [{"assoc": c["authorAssociation"], "body": c["body"], "login": c["author"]["login"]} for c in r["comments"]] for r in rows}
-for n, (group, dtype) in rq.gate_groups(nodes, said).items():
+for n, (group, dtype) in rq.gate_groups(nodes, said, "o/r").items():
     print("#%d %s %s" % (n, dtype, group))
 PY
+rest() { FX="$T/fx" PATH="$T/bin:$PATH" python3 -B "$T/rest.py" "$PLUGIN/scripts" "$1" > "$T/rest.txt"; }
+rest "$T/listing.json"
 assert_eq "rest mode puts the nine issues where the listing puts them" \
   "$(printf '%s\n' "$OUT" | sed -nE 's/^gate (#(3[1-689]|40)): .* TYPE=([a-z]+) GROUP=([a-z]+)$/\1 \3 \4/p' | sort)" "$(sort "$T/rest.txt")"
 assert_eq "… all nine of them" 9 "$(grep -c '^#' "$T/rest.txt")"
+rest "$T/members.json"
+assert_eq "… and the six with a later Diagnosis by another account (#1029)" \
+  "6|$(printf '%s\n' "$MEMBERS" | sed -nE 's/^gate (#7[1-6]): .* TYPE=([a-z]+) GROUP=([a-z]+)$/\1 \2 \3/p' | sort)" "$(grep -c '^#' "$T/rest.txt")|$(sort "$T/rest.txt")"
 
 # ── the four skills call it, and nothing else ───────────────────────────────
 echo "the consumers"

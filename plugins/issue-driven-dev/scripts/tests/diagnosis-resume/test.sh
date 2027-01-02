@@ -27,6 +27,8 @@ if grep -qxF -- "$path" "$S/fail" 2>/dev/null; then echo '{"message":"Server Err
 case "$path" in
   repos/o/r) printf '{"full_name":"o/r","permissions":{"push":%s,"pull":true}}' "$(cat "$S/push")" ;;
   user) echo '{"login":"me"}' ;;
+  repos/o/r/collaborators/peer/permission) echo '{"permission":"write"}' ;;    # two members of the organisation (#1029)
+  repos/o/r/collaborators/reader/permission) echo '{"permission":"read"}' ;;
   repos/o/r/issues/7) jq -Rs --slurpfile f "$S/issue.json" '{number: 7, title: "t", body: .} + $f[0]' < "$S/body" ;;
   repos/o/r/issues/7/comments|repos/o/r/issues/7/comments\?per_page=100\&page=1) cat "$S/comments.json" ;;
   repos/o/r/issues/7/events) cat "$S/events.json" ;;
@@ -109,7 +111,7 @@ diagnosed; assert_eq "idd-diagnose Step 5 writes the stamp" "0 1" "$RC $(jq -r '
 is "nothing happened" 0 unchanged
 assert_grep "… the text of the Diagnosis is printed for the phases after it" "  │ A missing check." "$OUT"
 assert_grep "… and where it stands" "https://github.com/o/r/issues/7#issuecomment-101" "$OUT"
-assert_eq "… only REST was asked" "repos/o/r/commits?since=2026-12-01T08:00:00Z&per_page=100 repos/o/r/issues/7 repos/o/r/issues/7/comments repos/o/r/issues/7/comments?per_page=100&page=1" "$(sort -u "$S/calls" | tr '\n' ' ' | sed 's/ $//')"
+assert_eq "… only REST was asked" "repos/o/r/commits?since=2026-12-01T08:00:00Z&per_page=100 repos/o/r/issues/7 repos/o/r/issues/7/comments repos/o/r/issues/7/comments?per_page=100&page=1 user" "$(sort -u "$S/calls" | tr '\n' ' ' | sed 's/ $//')"
 assert_eq "… the last line is the exit code that counts" "→ Phase 2: diagnosis-resume exited 0" "$(printf '%s\n' "$OUT" | tail -1)"
 DAYS=$(python3 -c 'import calendar, time; print(int((time.time() - calendar.timegm((2026, 12, 1, 8, 0, 0))) // 86400))')
 assert_grep "… how old it is, and what came to the default branch since" "it is $DAYS days old, and 3 commits came to the default branch since" "$OUT"
@@ -162,6 +164,11 @@ fresh; read_digest; comment NONE stranger "$REPORT"$'\n\n'"<!-- idd:diagnosed-bo
 diagnosed; comment NONE stranger "$REPORT"; is "an outsider's Diagnosis after the trusted one" 0 unchanged
 fresh; read_digest; comment MEMBER me "$REPORT"; update diagnosed; is "a diagnosis that was broken off before its last step" 1 not-stamped
 diagnosed; comment MEMBER peer "$REPORT"; is "a newer trusted Diagnosis without a stamp" 1 not-stamped
+fresh; read_digest; comment MEMBER reader "$REPORT"$'\n\n'"<!-- idd:diagnosed-body sha256=$VALUE -->"; is "only a Diagnosis by a member who can only read (#1029)" 1 no-diagnosis
+diagnosed; comment MEMBER reader "$REPORT"; is "a Diagnosis by a member who can only read after the trusted one" 0 unchanged
+assert_grep "… it goes on from the trusted one" "the body has not changed since — https://github.com/o/r/issues/7#issuecomment-101" "$OUT"
+assert_grep "… and names the other among the comments that do not count" "→   https://github.com/o/r/issues/7#issuecomment-102 by reader" "$OUT"
+echo repos/o/r/collaborators/reader/permission > "$S/fail"; is "… whether they can write cannot be read" 3 ""; rm "$S/fail"
 diagnosed "" "$(swap "$REPORT" '### Complexity\nSimple\n\n' '')"; is "a Diagnosis without a Complexity" 1 no-tier
 diagnosed "" "$(swap "$REPORT" Simple 'Simple when triggered')"; is "a Complexity that defers" 1 no-tier
 MEET="$(swap "$REPORT" 'Type\nbug' 'Type\nmeeting')"; diagnosed "" "$MEET"; labels meeting; is "a meeting" 0 unchanged
@@ -222,6 +229,7 @@ diagnosed; sub "crashes" "stops"; phase2; assert_eq "diagnosed again: the block 
 assert_eq "nothing was posted" 1 "$(posted "$U-101")"
 comment MEMBER me "Which of the two is it?"; assert_eq "only a question was posted" 1 "$(posted "$U-101")"
 comment NONE stranger "$REPORT"; assert_eq "only an outsider posted a Diagnosis" 1 "$(posted "$U-101")"
+comment MEMBER reader "$REPORT"; assert_eq "… or a member who can only read (#1029)" 1 "$(posted "$U-101")"
 comment MEMBER me "$REPORT"; assert_eq "a new one was posted, with the same words" 0 "$(posted "$U-101")"
 echo repos/o/r/issues/7/comments > "$S/fail"; assert_eq "the comments cannot be read" 3 "$(posted "$U-101")"; rm "$S/fail"
 assert_eq "the value was not filled in" 2 "$(posted '<URL>')"

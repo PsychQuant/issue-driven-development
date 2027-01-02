@@ -81,7 +81,7 @@ fi
 for n in $ISSUES; do
   PAGES=$(gh api "repos/$REPO/issues/$n/comments" --paginate --jq '[.[] | {body, author_association, login: .user.login}]' 2>/dev/null) || PAGES=""
   TYPE=none
-  if [ -n "$PAGES" ] && LATEST=$(python3 "$HERE/latest-diagnosis.py" <<<"$PAGES" 2>/dev/null); then TYPE=$(idd_diagnosis_type "$LATEST" 2>/dev/null); fi
+  if [ -n "$PAGES" ] && LATEST=$(python3 "$HERE/latest-diagnosis.py" --repo "$REPO" <<<"$PAGES" 2>/dev/null); then TYPE=$(idd_diagnosis_type "$LATEST" 2>/dev/null); fi
   if [ "${TYPE:-none}" = none ] && gh api "repos/$REPO/issues/$n" --jq '.body // ""' 2>/dev/null | tr -d '\r' \
        | awk 'tolower($0) ~ /^##+[ \t]*type[ \t]*:?[ \t]*meeting/ {f=1} want && NF {if (tolower($1) ~ /^[*`]*meeting/) f=1; want=0} tolower($0) ~ /^##+[ \t]*type[ \t]*:?[ \t]*$/ {want=1} END {exit !f}'; then
     TYPE=meeting

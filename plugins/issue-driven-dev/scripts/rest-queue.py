@@ -407,7 +407,7 @@ def comments_of(repo, node):
              "login": (c["author"] or {}).get("login"), "type": (c["author"] or {}).get("__typename")} for c in got]
 
 
-def gate_groups(nodes, comments):
+def gate_groups(nodes, comments, repo):
     """{issue number: (gate group, Diagnosis type)}, from lib/actionability.sh."""
     if not nodes:
         return {}
@@ -417,7 +417,7 @@ def gate_groups(nodes, comments):
             d = os.path.join(work, str(node["number"]))
             os.mkdir(d)
             put(os.path.join(d, "body"), node["body"])
-            put(os.path.join(d, "diag"), latest_diagnosis(comments[node["number"]]))
+            put(os.path.join(d, "diag"), latest_diagnosis(comments[node["number"]], repo))
             put(os.path.join(d, "park"), "yes" if any(l["name"] == PARKING_LABEL for l in node["labels"]["nodes"]) else "no")
         rc, out, err = run_cmd(["bash", "-c", GATE_SH, "_", HERE, work])
     finally:
@@ -463,7 +463,7 @@ def read_classes(repo):
     """[{number, class, group, questions}] for every open issue."""
     nodes = read_issues(repo)
     comments = {node["number"]: comments_of(repo, node) for node in nodes}
-    groups = gate_groups(nodes, comments)
+    groups = gate_groups(nodes, comments, repo)
     out = []
     for node in nodes:
         number = node["number"]
@@ -1423,12 +1423,12 @@ def held_back(cwd, top, repo, where, p, n, me, default):
         view = openpr.read(repo, number)
         openpr.check_open(view, p["headRefName"], default, me)
         comments, meta = issue_comments(repo, n), intent.issue_meta(repo, n)
-        since, known = openpr.window(comments, opened)
+        since, known = openpr.window(comments, opened, repo)
         openpr.check_talk(repo, number, me, opened, since, known, comments, meta)
         openpr.check_ci(number, n, p["headRefOid"], comments, state_dirs(cwd))
         intent.check_issue_authors(repo, meta)
         intent.check_intent(repo, n, {}, comments, issue_view(repo, n))
-        intent.check_premise(comments)
+        intent.check_premise(comments, repo)
     except Unread:
         raise
     except Stop as why:
@@ -2101,7 +2101,7 @@ def cmd_recheck(argv):
     if rows:
         return refuse(f"#{n} has {len(rows)} open question(s) for a person, so it is not implemented: "
                       + " ‖ ".join(one_line(row, 600) for row in rows))
-    said = intent.premise(issue_comments(repo, n))   # #673: what the diagnosis says of the premise of the issue
+    said = intent.premise(issue_comments(repo, n), repo)   # #673: what the diagnosis says of the premise of the issue
     if said is None:   # not read as "it holds"
         return refuse(f"the Diagnosis of #{n} does not say whether the premise of the issue still holds (### Premise, "
                       "idd-diagnose Step 2.5) — it is not implemented; a person decides")

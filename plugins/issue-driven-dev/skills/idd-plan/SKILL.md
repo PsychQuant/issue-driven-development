@@ -154,7 +154,7 @@ NUMBER='<N>'; GITHUB_REPO='<OWNER/REPO>'
 python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" repo="$GITHUB_REPO" || exit 1
 # the same choice as Step 1 (scripts/latest-diagnosis.py); the address goes last in each body, so it comes out last
 DIAG_URL=$(gh api "repos/$GITHUB_REPO/issues/$NUMBER/comments" --paginate --jq '[.[] | {body: ((.body // "") + "\n\n" + .html_url), author_association, login: .user.login}]' \
-  | python3 "${CLAUDE_PLUGIN_ROOT}/scripts/latest-diagnosis.py" | tail -n 1)
+  | python3 "${CLAUDE_PLUGIN_ROOT}/scripts/latest-diagnosis.py" --repo "$GITHUB_REPO" | tail -n 1)
 case "$DIAG_URL" in https://*"#issuecomment-"*) echo "→ Diagnosis: $DIAG_URL" ;; *) echo "✗ idd-plan: the address of the Diagnosis could not be read; stopping" >&2 ;; esac
 ```
 

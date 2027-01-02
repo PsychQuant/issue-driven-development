@@ -194,10 +194,36 @@ _WRITE_CACHE = {}
 
 
 def can_write(repo, login):
-    if login not in _WRITE_CACHE:
+    key = (repo, login)
+    if key not in _WRITE_CACHE:
         data = gh_json(["api", f"repos/{repo}/collaborators/{login}/permission"], f"the permission of {login}")
-        _WRITE_CACHE[login] = (data.get("permission") in ("admin", "write")) or (data.get("role_name") in WRITE_ROLES)
-    return _WRITE_CACHE[login]
+        _WRITE_CACHE[key] = (data.get("permission") in ("admin", "write")) or (data.get("role_name") in WRITE_ROLES)
+    return _WRITE_CACHE[key]
+
+
+_LOGIN_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*(?:\[bot\])?")   # `_`: a login that a company gives (managed users)
+_REFUSED = {}
+
+
+def writes_in(repo):
+    """The function that says whether the author of a Diagnosis can write to `repo` (commentauthor.Rule `writes`, #1029), or
+    None without a repository. An account is asked about once per process. No account of that name (HTTP 404), and text
+    that is no login: no. GitHub does not let this account ask (HTTP 403, and no rate limit): yes, because then there is
+    only the association to go by, as before. Any other failure raises Unread: an answer that is not known is no "no"."""
+    def writes(login):
+        key = (repo, login.lower())
+        if key not in _REFUSED:
+            if not _LOGIN_RE.fullmatch(login):
+                return False
+            try:
+                return can_write(repo, login)
+            except Unread as exc:
+                why = why_unread(exc)
+                if not refused(why):
+                    raise
+                _REFUSED[key] = "(HTTP 403)" in why
+        return _REFUSED[key]
+    return writes if repo is not None else None
 
 
 def issue_comments(repo, n):
@@ -257,10 +283,10 @@ def operator_login():
     return _OPERATOR[0]
 
 
-def latest_diagnosis(comments):
+def latest_diagnosis(comments, repo=None):
     """The comment idd-all Phase 2 routed on (r5 #11). Which comment is a Diagnosis and whose counts is decided by
-    lib/diagnosis.py, the one rule of every reader (#458, #444)."""
-    return diagnosis.latest(comments, operator_login)[0]
+    lib/diagnosis.py, the one rule of every reader (#458, #444); on `repo` GitHub says who can write (#1029)."""
+    return diagnosis.latest(comments, operator_login, writes_in(repo))[0]
 
 
 def html_root(html, raw=""):

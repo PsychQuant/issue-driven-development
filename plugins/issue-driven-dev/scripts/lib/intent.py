@@ -14,7 +14,7 @@ import commentauthor
 import diagnosis
 import rendered
 from ghread import (Stop, TRUSTED, Unread, can_write, comment_editor, connection, entry_count, first_line, gh_json, html_root,
-                    in_window, iso, latest_diagnosis, run_cmd, ts)
+                    in_window, iso, latest_diagnosis, run_cmd, ts, writes_in)
 
 SCRIPTS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # Reason literals of the structured records an unattended run leaves when it
@@ -124,8 +124,8 @@ def issue_meta(repo, n):
     return issue
 
 
-def check_meeting(comments):
-    body = latest_diagnosis(comments)
+def check_meeting(comments, repo=None):
+    body = latest_diagnosis(comments, repo)
     rc, out, err = run_cmd(["bash", "-c", '. "$1/lib/actionability.sh" && idd_diagnosis_type "$2"', "_", SCRIPTS, body])
     if rc != 0:
         raise Stop("could not re-read the Diagnosis type")
@@ -169,13 +169,6 @@ def check_issue_authors(repo, meta):
             raise Stop(f"the issue's {role} {login} has no write access — a person reviews and merges this one")
 
 
-def trusted_diagnoses(comments, operator):
-    """The trusted Diagnosis comments that are still on the issue (lib/diagnosis.py), in the order of `comments`.
-    `operator`: as in commentauthor.Rule."""
-    rule = commentauthor.Rule(operator)
-    return [c for c in comments if diagnosis.is_diagnosis(c.get("body")) and rule.counts(c)]
-
-
 def posted_at(comment):
     """When a Diagnosis was posted, in seconds."""
     at = ts(comment.get("created_at"))
@@ -184,15 +177,19 @@ def posted_at(comment):
     return at
 
 
-def newest_diagnosis(comments, operator):
-    """(when it was posted in seconds, its id) of the newest trusted Diagnosis, or None without one."""
-    found = trusted_diagnoses(comments, operator)
-    return (posted_at(found[-1]), found[-1].get("id")) if found else None
+def newest_diagnosis(comments, operator, repo=None):
+    """(when it was posted in seconds, its id) of the newest trusted Diagnosis, or None without one. `operator`: as in
+    commentauthor.Rule; `repo`: as in latest_diagnosis."""
+    found = diagnosis.newest(comments, operator, writes_in(repo))[0]
+    return (posted_at(found), found.get("id")) if found else None
 
 
 def first_diagnosis(comments, operator):
-    """When the earliest trusted Diagnosis that is still on the issue was posted, in seconds, or None without one."""
-    return min((posted_at(c) for c in trusted_diagnoses(comments, operator)), default=None)
+    """When the earliest trusted Diagnosis that is still on the issue was posted, in seconds, or None without one. Here the
+    association alone says who can write, and GitHub is not asked: one more Diagnosis that counts can only make the time
+    that check_others looks back over longer."""
+    rule = commentauthor.Rule(operator)
+    return min((posted_at(c) for c in comments if diagnosis.is_diagnosis(c.get("body")) and rule.counts(c)), default=None)
 
 
 def check_others(me, since, comments, meta, when="after the run started", known=None):
@@ -362,13 +359,13 @@ PREMISE_LINE = re.compile(r"^- \*\*Premise\*\*: ([1-6]) (?:—|--|-) (\S.*)$")
 PREMISE_STOPS = 4   # 1-3: the premise holds; 4-6: it cannot be confirmed, or it no longer holds (idd-diagnose Step 2.5)
 
 
-def premise(comments):
+def premise(comments, repo=None):
     """(score, reason) that the newest trusted Diagnosis gives for whether the premise of the issue still holds (#673), or
     None when it gives none that can be read: exactly one `### Premise` section outside a code fence, whose first line
     with text is `- **Premise**: <1-6> — <reason>`. An HTML comment that begins its line is not read: GitHub does not
     draw it (#761). The score is the model's judgment, made when it diagnosed the issue; this only reads it."""
     sections, fence, inside, hidden = [], "", False, False
-    for line in latest_diagnosis(comments).replace("\r\n", "\n").split("\n"):
+    for line in latest_diagnosis(comments, repo).replace("\r\n", "\n").split("\n"):
         mark = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
         if fence:
             if mark and mark.group(1)[0] == fence[0] and len(mark.group(1)) >= len(fence) and not line.strip().strip(fence[0]):
@@ -394,10 +391,10 @@ def premise(comments):
     return (int(found.group(1)), found.group(2)) if found else None
 
 
-def check_premise(comments):
+def check_premise(comments, repo=None):
     """Before the merge of an issue of a rest run: its newest trusted Diagnosis says that its premise still holds. The second
     look at what rest-queue.py recheck reads before the implementation: the merge is the step that is not taken back."""
-    said = premise(comments)
+    said = premise(comments, repo)
     if said is None:
         raise Stop("the Diagnosis does not say whether the premise of the issue still holds (### Premise) — a rest run does "
                    "not merge it; a person decides")
@@ -451,7 +448,7 @@ def check_intent(repo, n, st, comments, issue):
     if row is not None:
         raise Stop(f"the issue has an open question (a clarity row still surfaced or deferred: {row[:80]}) — intent not "
                    "confirmed; a person reviews and merges this one")
-    diag = latest_diagnosis(comments)
+    diag = latest_diagnosis(comments, repo)
     if not diag:
         raise Stop("no trusted Diagnosis on the issue — intent not confirmed")
     rc, out, err = run_cmd(["bash", "-c", '. "$1/lib/actionability.sh" && idd_parse_complexity "$2"', "_", SCRIPTS, diag])

@@ -18,6 +18,9 @@ cat > "$W/bin/gh" <<'GH'
 import json, os, subprocess, sys
 a, d = sys.argv[1:], os.environ["GHD"]
 path = next((x for x in a if x.startswith("repos/")), "")
+if path == "repos/o/r/collaborators/reader/permission":   # #1029
+    print('{"permission": "read"}')
+    sys.exit(0)
 jq = a[a.index("--jq") + 1] if "--jq" in a else None
 if "/comments" in path:
     f = os.path.join(d, "comments-" + path.split("/")[4])
@@ -95,6 +98,8 @@ row "rest mode, before it knows its issues: a line, never a stop" 0 "init-opensp
 issue 6 "x" "$DIAG_M"; ask "$PATH_SP" unattended 6; row "… its Diagnosis says meeting" 0 "init-openspec — go on, #6 is a meeting"
 issue 7 $'## Type\n\nmeeting\n'; ask "$PATH_SP" unattended 7; row "… not diagnosed, its text says meeting" 0 "init-openspec — go on, #7 is a meeting"
 issue 8 $'## Type: meeting\n' "$DIAG_B"; ask "$PATH_SP" unattended 8; row "… its text says meeting and its Diagnosis says bug" 3 "init-openspec — stop"
+issue 9 "x" "$DIAG_B"; jq --arg later "$DIAG_M" '. + [{body: $later, author_association: "MEMBER", user: {login: "reader"}}]' "$GHD/comments-9" > "$GHD/c" && mv "$GHD/c" "$GHD/comments-9"
+ask "$PATH_SP" unattended 9;                     row "… its Diagnosis says bug, and a later one by a member who can only read says meeting (#1029)" 3 "init-openspec — stop"
 ask "$PATH_SP" unattended 5 6;                   row "a batch with a meeting" 0 "init-openspec — go on, #6"
 says init-openspec 1 - init
 for who in unattended attended; do ask "$PATH_SP" "$who" 5; row "no spec directory, and spec-change.py can make it, $who" 0 "init-openspec — go on"; done

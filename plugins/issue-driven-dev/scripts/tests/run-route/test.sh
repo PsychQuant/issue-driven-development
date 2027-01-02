@@ -11,14 +11,16 @@ mkdir "$W/bin"; export FIX="$W/fix"; mkdir "$FIX"
 cat > "$W/bin/gh" <<'GH'
 #!/usr/bin/env bash
 # the Diagnosis of an issue is $FIX/<n>; no such file: GitHub does not answer. The body is for Phase 6.
-# $FIX/<n>.body is the whole issue body, else $FIX/phase its phase. $FIX/<n>.html is the verify report of the issue, as GitHub renders it (#891).
+# $FIX/<n>.later is a later Diagnosis by `reader`, a member who can only read (#1029). $FIX/<n>.body is the whole issue body, else $FIX/phase its phase. $FIX/<n>.html is the verify report of the issue, as GitHub renders it (#891).
 case "$2" in
   user) echo o ;;
+  repos/o/r/collaborators/reader/permission) echo '{"permission": "read"}' ;;
   graphql) echo '{"data": {"node": {"isMinimized": false}}}' ;;
   repos/o/r) echo main ;;
   repos/o/r/issues/*/comments) n="${2%/comments}"; n="${n##*/}"; [ -f "$FIX/$n" ] || exit 1
-    [ -f "$FIX/$n.html" ] || : > "$FIX/$n.html"
-    jq -Rs --rawfile html "$FIX/$n.html" --arg n "$n" '[{body: ., author_association: "OWNER", login: "o"}]
+    [ -f "$FIX/$n.html" ] || : > "$FIX/$n.html"; [ -f "$FIX/$n.later" ] || : > "$FIX/$n.later"
+    jq -Rs --rawfile html "$FIX/$n.html" --rawfile later "$FIX/$n.later" --arg n "$n" '[{body: ., author_association: "OWNER", login: "o"}]
+      + (if $later == "" then [] else [{body: $later, author_association: "MEMBER", login: "reader"}] end)
       + (if $html == "" then [] else [{body: "## Verify: #\($n)", author_association: "OWNER", login: "o", id: 77, node_id: "N", body_html: $html,
            html_url: "https://github.com/o/r/issues/\($n)#issuecomment-77", created_at: "2026-12-01T00:00:00Z", updated_at: "2026-12-01T00:00:00Z"}] end)' < "$FIX/$n" ;;
   repos/o/r/issues/*) [ ! -f "$FIX/${2##*/}.body" ] || { cat "$FIX/${2##*/}.body"; exit 0; }
@@ -42,6 +44,8 @@ assert_eq "a bug without a commit" other "$(route 6)"
 assert_eq "implemented, and its Diagnosis now says meeting" code "$(route 7)"
 assert_eq "implemented, named in the body of the commit" code "$(route 8)"
 assert_eq "only the manifest of a meeting was committed" meeting "$(route 9)"
+diagnosis 11 bug; diagnosis 11.later meeting
+assert_eq "a bug, and a member who can only read posted a Diagnosis of a meeting after it (#1029)" other "$(route 11)"
 assert_eq "GitHub does not answer" unknown "$(route 10)"
 assert_eq "no repository" unknown "$(bash "$PLUGIN/scripts/run-route.sh" --cwd "$W/none" --repo o/r --issue 5 --base main)"
 assert_eq "without --base: origin's default branch" code "$(bash "$PLUGIN/scripts/run-route.sh" --cwd "$R" --repo o/r --issue 7)"

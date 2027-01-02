@@ -112,12 +112,42 @@ print(" ".join("yes" if rule.counts({"author_association": a, "login": l}) else 
 print(" ".join("yes" if commentauthor.Rule(None).counts({"author_association": a, "login": l}) else "no" for a, l in rows))
 print(diagnosis.TRUSTED is commentauthor.TRUSTED, diagnosis.latest([{"author_association": "NONE", "login": "me", "body": "## Diagnosis"}], "me")[0] != "")
 print(commentauthor.Rule(commentauthor.gh_login).counts({"authorAssociation": "NONE", "author": {"login": "me"}}))
+# with `writes` (#1029)
+asked, logins = [], []
+def operator():
+    logins.append(1)
+    return "me"
+def writes(login):
+    asked.append(login)
+    return {"w": True, "r": False}[login.lower()]
+def says(rule, *rows):
+    return " ".join("yes" if rule.counts({"author_association": a, "login": l}) else "no" for a, l in rows)
+print(says(commentauthor.Rule(operator, writes), ("OWNER", "x")), len(asked), len(logins))
+rule = commentauthor.Rule(operator, writes)
+print(says(rule, ("MEMBER", "w"), ("MEMBER", "r"), ("COLLABORATOR", "W"), ("COLLABORATOR", "R"), ("MEMBER", "ME"), ("NONE", "me"),
+           ("NONE", "w"), ("CONTRIBUTOR", "w"), ("MEMBER", "")), asked, len(logins))
+print(says(commentauthor.Rule(None, writes), ("MEMBER", "w"), ("MEMBER", "r"), ("NONE", "me")))
+def breaks(login):
+    raise OSError("no answer")
+try:
+    print(says(commentauthor.Rule("me", breaks), ("MEMBER", "w")))
+except OSError as exc:
+    print("raises", exc)
+row = lambda a, l: {"author_association": a, "login": l, "body": "## Diagnosis\n\n" + l}
+print(diagnosis.latest([row("OWNER", "w"), row("NONE", "x"), row("MEMBER", "r"), {"body": "a remark"}], "me", writes))
 PY
 )
 assert_eq "the rule: writers, and the operator by login" "yes yes yes yes yes no no" "$(printf '%s\n' "$OUT" | sed -n 1p)"
 assert_eq "the rule without an operator: writers only" "yes yes yes no no no no" "$(printf '%s\n' "$OUT" | sed -n 2p)"
 assert_eq "the Diagnosis read uses the same definition" "True True" "$(printf '%s\n' "$OUT" | sed -n 3p)"
 assert_eq "the login can come from gh, under the names gh issue view prints" "True" "$(printf '%s\n' "$OUT" | sed -n 4p)"
+# #1029: a reader that has GitHub asked; the association of a member does not say that they can write
+assert_eq "with GitHub asked: an OWNER counts, and nothing is asked" "yes 0 0" "$(printf '%s\n' "$OUT" | sed -n 5p)"
+assert_eq "… a member or a collaborator counts who can write, or who is the operator; each is asked about once" \
+  "yes no yes no yes yes no no no ['w', 'r'] 1" "$(printf '%s\n' "$OUT" | sed -n 6p)"
+assert_eq "… without an operator as well" "yes no no" "$(printf '%s\n' "$OUT" | sed -n 7p)"
+assert_eq "… an answer that did not come is not a no" "raises no answer" "$(printf '%s\n' "$OUT" | sed -n 8p)"
+assert_eq "… the Diagnosis read from the newest back, with how many were left out" "('## Diagnosis\n\nw', 2)" "$(printf '%s\n' "$OUT" | sed -n 9p)"
 refute_grep "spec-change.py has no TRUSTED tuple of its own" '^TRUSTED = ' "$(cat "$SPEC")"
 MD="$PLUGIN/scripts/meeting-deliverable.py"
 refute_grep "meeting-deliverable.py has no TRUSTED set of its own" '^TRUSTED = ' "$(cat "$MD")"
