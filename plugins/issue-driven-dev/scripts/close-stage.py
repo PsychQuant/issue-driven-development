@@ -16,6 +16,8 @@ Subcommands
         --rest-root R|none --rest-token K|none
         Step 0.7: record the run's flags in C/.claude/.idd/state/idd-all-run-N.json, with the stop mode
         (#595), an empty round record, and whether the run deletes its branch after the merge (#644).
+        A run with a stop mode also gets a line for its start in the stop-mode record (#622); when that cannot
+        be written, init says so on stderr and goes on.
         For an issue of a rest run, R is the directory the run was started in and K its token: C must be
         the directory of the issue at R, bound to it, and K the token of that run (exit 4 otherwise:
         another session has the run). C is looked at first: when it is the directory that a rest run made for
@@ -169,7 +171,8 @@ Modules (scripts/lib/): ghread.py reads GitHub and git and fails closed;
 intent.py decides whether the intent was confirmed and whether anyone else got
 involved; workflows.py decides whether a push to the default branch publishes;
 rendered.py reads GitHub's rendering of a comment, shared with verify-gate.py;
-openpr.py holds the rules for a pull request that was open before the rest run (#940).
+openpr.py holds the rules for a pull request that was open before the rest run (#940);
+stoplog.py adds the start of a run to the stop-mode record (#622).
 """
 
 import contextlib
@@ -196,6 +199,7 @@ import quotaseat  # noqa: E402  scripts/lib/quotaseat.py — the record of a rou
 import workflows  # noqa: E402  scripts/lib/workflows.py — does a push to the default branch publish?
 import rendered  # noqa: E402  scripts/lib/rendered.py
 import branchname  # noqa: E402  scripts/lib/branchname.py — is this a branch of the issue? (#935)
+import stoplog  # noqa: E402  scripts/lib/stoplog.py — the stop-mode record (#622)
 from ghread import (CI_GATE, CI_GATE_RESULTS, GH, GIT, JOB_LINK_RE, SLEEP, TEST, Stop, comment_hidden, gh_json, git, issue_comments, issue_view, iso,  # noqa: E402
                     earlier_failures, local_ci, never_started_once, now, gh_paginated, origin_mismatch, parse_iso, run_cmd, session_login, stored_ci_pass, ts, first_line, html_root, refused, why_unread)
 from intent import (check_intent, check_premise, check_issue_authors, check_meeting, check_others,  # noqa: E402
@@ -871,6 +875,11 @@ def write_record(a, cwd, root):
     if cloudsession.is_cloud() and a["--review"] == "no":   # #416: whatever the caller passed, so that a lost flag cannot merge
         print("close-stage: cloud session — the run is recorded as with --review: it stops at verified and never merges or "
               "closes", file=sys.stderr)
+    if state["verify_stop"]:   # #622: counted from its start, whatever becomes of it; a line not written changes nothing
+        try:
+            stoplog.add(dict(event="start", **stoplog.about(state)))
+        except OSError as exc:
+            print(f"close-stage: the start of this run is not in the stop-mode record: {exc}", file=sys.stderr)
     print(spath)
     print(f"run_id: {state['run_id']}")   # Phase 4 gives it to every gate and next call (#618)
     return 0

@@ -1251,7 +1251,7 @@ fi
        [ ! -e "$CWD/.claude/.idd/state/idd-all-run-$N.json" ] || { echo "Stopped: Step 0.7: the record of an earlier run of #$N is still at $CWD and could not be removed: this run does not go on with its flags"; exit 3; }; }
 ```
 
-`init` 印出的 `run_id:` 那一行記下來：Phase 4 的每一次 gate 與 `next` 都要帶它（#618），另一個 `/idd-all` 中途換掉這張 issue 的紀錄時才認得出來。
+`init` 印出的 `run_id:` 那一行記下來：Phase 4 的每一次 gate、`next` 與停止模式紀錄的 `append` 都要帶它（#618、#622），另一個 `/idd-all` 中途換掉這張 issue 的紀錄時才認得出來。
 
 區塊以 10 結束：先前一次 run 的 PR 已經合併，這次呼叫不跑 Phase 1 到 Phase 5，拿印出的 settle-merge JSON 照 5c.1 處理（`closes` 是 `true` 就做 5c.2 到 5c.4，再到 Phase 6）；rest mode 也一樣，這是接手的 session 替停掉的 session 結案的路，之後照常做第 5 步。以 3 結束：什麼都不跑；指名 issue 的 run 以印出的 `Stopped:` 那一行回報，不做 abort 的清理，rest mode 直接做第 5 步，原因寫那一行（#668）。
 
@@ -2018,14 +2018,15 @@ RUN_ID=""   # as in the block above
 NEXT_JSON=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" next --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" ${RUN_ID:+--run-id} ${RUN_ID:+"$RUN_ID"} "${REST_TOKEN_ARG[@]}"); NEXT_RC=$?
 echo "→ next (round $(printf '%s' "$NEXT_JSON" | jq -r '.round // "?"')): $NEXT_JSON"
 [ "$NEXT_RC" -eq 0 ] || echo "⚠ next could not decide (exit $NEXT_RC) — the answer is stop without a merge"
-# #603: a run with a stop mode records how its loop ended (writes only for an answer other than fix). The record is
-# outside the repository; a failed write only warns and changes nothing about the run.
-# A run another /idd-all replaced (#602) writes nothing: the gate's answer goes along (the file the gate block
-# wrote), because after a replaced gate next reads the new run's state and its answer carries no `replaced`. A
+# #603, #622: a run with a stop mode records each answer of next under its own run_id: a fix answer, the end of the loop,
+# or that another /idd-all replaced it (#602). init recorded its start. The record is outside the repository; a failed
+# write only warns and changes nothing about the run.
+# The gate's answer (the file the gate block wrote) counts only when RUN_ID was lost: next without it reads the new run's
+# state after a replaced gate, and its answer carries no `replaced`. Then only the end of the loop is recorded, and a
 # missing, unreadable or other-round gate file writes no record and says so; do not run this block again for it —
 # asking next twice after a fix answer turns it into a stop.
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/stop-mode-log.py" append --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" --answer "$NEXT_JSON" \
-  --gate-file "$CWD/.claude/.idd/state/idd-all-gate-$N.json" \
+  ${RUN_ID:+--run-id} ${RUN_ID:+"$RUN_ID"} --gate-file "$CWD/.claude/.idd/state/idd-all-gate-$N.json" \
   || echo "⚠ the stop-mode record was not written (the run goes on as next answered)"
 ```
 

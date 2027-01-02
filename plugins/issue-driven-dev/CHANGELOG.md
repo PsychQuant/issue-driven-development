@@ -307,6 +307,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the marker it wrote, and leaves the files of that issue to the run they belong to. `init` exits 3 with a reason, not
   with a traceback, when it cannot make its state folder. The tests of the lock of an issue go by the order of what
   happens, not by seconds, and cover the second looks under that lock. Change `idd-620-run-state-tests`.
+- **The record of the stop modes counts every run that started, not only those that reached a stop (#622).** A run that
+  ended while it was still fixing left nothing, so a mode whose runs are often broken off looked better than it is.
+  `close-stage.py init` now records the start of each run with a stop mode, and `stop-mode-log.py append` writes under the
+  run's own id (`--run-id`): also for a fix answer, for a run that another `/idd-all` replaced, and for an ending when the
+  other run began right after `next` had answered, which was lost before. `summary` gives the clean endings of all runs
+  that started, with the number they can be at most while runs have no recorded ending; `--hours` compares the modes over
+  the same time. Lines from before are still read and are listed apart. Only the record changes: no run fixes, stops or
+  merges differently. Change `idd-622-stop-mode-starts`.
 - **The error paths of the gate's answer file, and what is left of it after a run (#639).** When the gate cannot look at
   the name of its answer file it no longer takes that for "nothing there": before the move it writes nothing, and after
   the move it removes what is at the name, or names it, and the warning gives the cause of the failed look.
