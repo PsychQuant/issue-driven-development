@@ -8,14 +8,14 @@ How a session gets back the rules of one step of a skill after Claude Code compa
 
 ### Requirement: A section of a skill can be read on its own
 
-`scripts/skill-section.py <skill> "<text>"` SHALL print the section of the one heading that begins with the text, from that heading to the next one of the same or a higher level, as it stands in `skills/<skill>/SKILL.md` of the plugin the script belongs to, whatever the working directory is. Without a text it SHALL print the path of that file and its headings, each with its line and the size of its section. It SHALL write nothing to disk.
+`scripts/skill-section.py <skill> "<text>"` SHALL print the section of the one heading that begins with the text, from that heading to the next one of the same or a higher level, as it stands in `skills/<skill>/SKILL.md` of the plugin the script belongs to, whatever the working directory is. Without a text it SHALL print the path of that file and its headings, each with its line and the size of its section in characters. It SHALL write nothing to disk.
 
 - **The heading**: the text is compared without the `#`s of both. It SHALL end where a word or a number of the heading ends. A heading that is the text and nothing more SHALL be taken before one that only begins with it. When the text has `#`s and more than one heading is left, those of that level SHALL be taken before the others. When no heading or more than one fits, the script SHALL print no section, list the headings that there are, and exit 1.
 - **A line**: `--from <line>` SHALL pick, of the headings that fit, the one whose section has the line, and the innermost one when such sections lie inside each other. The section SHALL then be printed from that line on, not from its heading. A page that does not begin at the heading SHALL begin with a line which says where it begins and where the section does.
 - **What it cannot use**: for a skill, a heading, a line or other arguments that it cannot use, the script SHALL print nothing but the reason, on stderr, and exit 1 when the skill, the heading or the line is not there, and 2 for arguments of another form than these.
-- **Not a heading**: a line of the frontmatter, of a fenced code block, or of a quotation.
+- **Not a heading**: a line of the frontmatter, of a fenced code block, or of a quotation. Of Markdown the script reads only headings that begin with `#`, and code blocks whose fence is the first text on its line or in a quotation. Where another form changes which headings there are, it can be wrong: a code block that begins on the line of a list item, for example, a comment of HTML, or a heading marked by the line below it. No `SKILL.md` of this plugin SHALL have such a place.
 - **The folder of the plugin**: `${CLAUDE_PLUGIN_ROOT}` SHALL be printed as the path of the plugin, as Claude Code does when it loads a skill, so that a command in the section runs as it stands.
-- **Pages**: a page SHALL be at most 28,000 bytes, because the Bash tool of Claude Code puts a longer output into a file; only a single line that does not fit there beside the lines of the script is printed whole. It SHALL end at the end of a line and not inside a code block, unless the block alone does not fit on a page; the first line of the next page SHALL then say so. The last line of every page but the last SHALL hold the complete command for the next one.
+- **Pages**: a page SHALL be at most 28,000 bytes, because the Bash tool of Claude Code puts a longer output into a file; only a single line that does not fit there beside the lines of the script is printed whole. It SHALL end at the end of a line and not inside a code block, unless the block does not fit on a page beside the room that the script keeps for its own first and last line, so that a block which would just fit MAY be cut too; the first line of the next page SHALL then say so. The last line of every page but the last SHALL hold the complete command for the next one.
 
 #### Scenario: a later step is needed after a compaction
 
@@ -52,7 +52,7 @@ How a session gets back the rules of one step of a skill after Claude Code compa
 | what the script is given | result |
 | --- | --- |
 | a skill that the plugin does not have, also when the working directory has one of that name | the skills that there are, on stderr; exit 1 |
-| a heading, with `--from` and a line outside its section | exit 1 |
+| a heading, with `--from` and a line outside its section | that the line is not in the section, and where the section is, on stderr; exit 1 |
 | `../demo` or another text that is not the name of a skill | exit 2 |
 | no skill; an empty heading; `--from` without a heading, or without the number of a line | exit 2 |
 
@@ -60,11 +60,12 @@ How a session gets back the rules of one step of a skill after Claude Code compa
 
 - **GIVEN** a skill that also has a line with `#` in the frontmatter, in a quotation, in code blocks of backticks and of tildes, in an indented and in a quoted code block, in a block that holds a shorter line of its own kind, and in a block that nothing ends
 - **WHEN** its headings are listed
-- **THEN** none of those lines is among them, and every heading outside is
+- **THEN** none of those lines is among them, and every heading outside is, as a CommonMark parser finds them
+- **AND** the size of a section counts the sections inside it, and characters, not bytes
 
 ##### Example: a section longer than a page
 
-- **GIVEN** a section of about 24,000 bytes of text and a code block of about 12,000 bytes, another section that is one code block of about 36,000 bytes, and a third one in which one line has 27,900 bytes
+- **GIVEN** a section of about 24,000 bytes of text and a code block of about 27,000 bytes, another section that is one code block of about 36,000 bytes, and a third one in which one line has 27,900 bytes
 - **WHEN** each is read, and then each next page with the command in the last line of the one before
 - **THEN** the pages put together are the lines of the section, and none is longer than 28,000 bytes but the one that holds only the line of 27,900 bytes
 - **AND** the first section has two pages, and on the second of them the code block stands from its first line on
@@ -102,7 +103,7 @@ Every `SKILL.md` of this plugin with more than 50,000 characters SHALL have, as 
 ---
 ### Requirement: After a compaction the session is told which skills to read back
 
-The plugin SHALL have a SessionStart hook (`hooks/compact-skill-note.py`) that runs after a context compaction only. When skills of this plugin were started in the session, by the Skill tool or typed by the user, it SHALL print one line which names them, the one used last first, whether they are long or not, and holds the complete command of `scripts/skill-section.py` with the installed path. Nothing else of the transcript SHALL be printed: a name that is not a skill of this plugin is left out. A line of the transcript that cannot be read SHALL be left out, and the others count. In every other case it SHALL print nothing: another way of starting, no skill used, an input or a transcript that cannot be read or is not a regular file. It SHALL always exit 0, also when its line cannot be written. Of a very long transcript it MAY read the beginning and the end only.
+The plugin SHALL have a SessionStart hook (`hooks/compact-skill-note.py`) that runs after a context compaction only. When skills of this plugin were started in the session, by the Skill tool or typed by the user, it SHALL print one line which names them, the one used last first, whether they are long or not, says that the section of a step SHALL be read before the step is done and not be replaced by what the summary remembers, and holds the complete command of `scripts/skill-section.py` with the installed path and how it prints one section. Nothing else of the transcript SHALL be printed: a name that is not a skill of this plugin is left out. A line of the transcript that cannot be read SHALL be left out, and the others count. In every other case it SHALL print nothing: another way of starting, no skill used, an input or a transcript that cannot be read or is not a regular file. It SHALL always exit 0, also when its line cannot be written. Of a very long transcript it MAY read the beginning and the end only, and where Python has no way to refuse a symlink (Windows), it MAY follow one.
 
 #### Scenario: a session that used a skill of IDD is compacted
 
@@ -114,7 +115,7 @@ The plugin SHALL have a SessionStart hook (`hooks/compact-skill-note.py`) that r
 
 - **GIVEN** a session that started `idd-all`, `idd-diagnose`, `idd-verify` and `idd-diagnose` again
 - **WHEN** the hook runs after a compaction
-- **THEN** it prints one line that names `idd-diagnose`, `idd-verify` and `idd-all` in this order
+- **THEN** it prints one line that names `idd-diagnose`, `idd-verify` and `idd-all` in this order, and says to read the section of a step before the step is done, and how
 - **AND** the command in the line, run as it is written, prints the headings of `idd-diagnose`, also when the path of the plugin has a space in it
 
 ##### Example: when the hook speaks
