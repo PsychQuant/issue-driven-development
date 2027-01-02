@@ -49,8 +49,8 @@ refute_output_grep "it no longer reads only line 1 of the comment" 'split("\n")[
 
 # --- the Residue extraction that consumes DIAG_BODY, as written --------------
 awk '
-  /^RESIDUE_CONTENT=\$\(printf/ { on = 1 }
-  on { print; if ($0 !~ /\\[[:space:]]*$/) exit }
+  /^(FOLD_END|RESIDUE_CONTENT)=\$\(printf/ { on = 1; last = /^RESIDUE/ }
+  on { print; if ($0 !~ /\\[[:space:]]*$/) { if (last) exit; on = 0 } }
 ' "$SKILL" > "$TMP/residue.sh"
 require "the RESIDUE_CONTENT statement was found" test -s "$TMP/residue.sh"
 
@@ -62,7 +62,7 @@ pick_diag() { # comment-json... -> {body, passed}
 }
 select_diag() { pick_diag "$@" | jq -r .body; } # comment-json... -> the selected body on stdout
 residue_of() { # body -> RESIDUE_CONTENT
-  DIAG_BODY="$1" bash -c "$(cat "$TMP/residue.sh")"'; printf "%s" "$RESIDUE_CONTENT"'
+  CLAUDE_PLUGIN_ROOT="$PLUGIN" DIAG_BODY="$1" bash -c "$(cat "$TMP/residue.sh")"'; printf "%s%s" "$RESIDUE_CONTENT" "${DIAG_READ:+ [DIAG_READ=$DIAG_READ]}"' 2> "$TMP/err"
 }
 
 PLAIN='## Diagnosis
@@ -279,5 +279,24 @@ assert_eq "G9 … and when it stands on one line" $'<details><summary>s</summary
 assert_eq "G10 a sentence that names the tag is kept" '- `</details>` at the end of a comment' "$(residue_of "$(in_fold $'- `</details>` at the end of a comment\n\n</details>')")"
 assert_eq "G11 CRLF" "(none)" "$(residue_of "$(in_fold $'(none)\n\n</details>\n\n'"$FOOT" | sed 's/$/\r/')")"
 assert_eq "G12 without a fold the section ends where it did" "- one thing" "$(residue_of $'## Diagnosis\n\n### Residue\n- one thing\n\n'"$PRE")"
+# a </details> that does not close the fold ends nothing: the last item is read, with the fold and without it (PR #1012, round 1)
+while IFS='|' read -r name text; do
+  text="$(printf '%b' "$text")"
+  assert_eq "G13 in the fold, $name: the last item is read" "- two" "$(residue_of "$(in_fold "$text"$'\n\n- two\n\n</details>\n\n'"$FOOT")" | tail -n 1)"
+  assert_eq "G14 no fold, $name: the last item is read" "- two" "$(residue_of $'## Diagnosis\n\n### Residue\n'"$text"$'\n\n- two' | tail -n 1)"
+done <<'EOF'
+a <details> in a list item|- one <details>\n\n  x\n\n</details>
+a <details> in a list item, closed in it|- one\n\n  <details>\n  <summary>s</summary>\n\n  x\n\n  </details>
+an indented <details>|  <details>\n<summary>s</summary>\n\nx\n\n</details>
+a </details> in a code block|```html\n</details>\n```
+upper case|<DETAILS>\n<summary>s</summary>\n\nx\n\n</DETAILS>
+two that open on one line|<details><summary>s</summary><details>\n\nx\n\n</details>\n\n</details>
+EOF
+assert_eq "G15 text right above the </details> of the fold" "- one" "$(residue_of "$(in_fold $'- one\n</details>\n\n'"$FOOT")")"
+# python3 without markdown-it-py: a folded Diagnosis is "not read", never "no residue"; an older one needs no parser
+mkdir "$TMP/nopkg"; printf '#!/bin/sh\nexec "%s" -S "$@"\n' "$(command -v python3)" > "$TMP/nopkg/python3"; chmod +x "$TMP/nopkg/python3"
+assert_eq "G16 no parser, a fold: whether there is a Residue is not known" "[DIAG_READ=no]" "$(PATH="$TMP/nopkg:$PATH" PYTHONNOUSERSITE=1 residue_of "$(in_fold $'- one\n\n</details>')" | grep -o '\[DIAG_READ=no\]')"
+assert_output_grep "G17 … and the reason is printed" "markdown-it-py is not installed" "$TMP/err"
+assert_eq "G18 no parser, no fold: read as before" "- one" "$(PATH="$TMP/nopkg:$PATH" PYTHONNOUSERSITE=1 residue_of $'## Diagnosis\n\n### Residue\n- one')"
 
 print_summary

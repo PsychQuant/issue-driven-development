@@ -1073,6 +1073,9 @@ TOP_M="$(printf -- '- **問題**：right\n\n<details>\n<summary>原文與細節<
 compose_m 'the summary, its two lines of the fold kept' 0 "$FOLD_M" '## 摘要' "$TOP_M"
 assert_output_grep "... they stand in the new body" '<summary>原文與細節</summary>' "$WORK/m$m.out"
 compose_m 'the summary without them' 6 "$FOLD_M" '## 摘要' '- **問題**：right'
+compose_m 'the summary with its <details> only: the <summary> line is not checked' 0 "$FOLD_M" '## 摘要' "$(printf -- '- **問題**：right\n\n<details>')"
+IDD_NEW_STATUS=$'---\n\n## Current Status\n\nx' python3 "$PLUGIN/scripts/lib/current_status_splice.py" < "$WORK/m$m.out" >/dev/null 2>&1
+assert_eq '... and idd-update does not write into that body until the line is back' 3 $?
 compose_m 'the last section in the fold, its </details> kept' 0 "$FOLD_M" '## Impact' "$(printf 'right\n\n</details>')"
 compose_m 'the last section in the fold without it' 6 "$FOLD_M" '## Impact' 'right'
 compose_m 'another section in the fold' 0 "$FOLD_M" '## Problem' 'right'

@@ -1213,9 +1213,10 @@ DIAG_PASSED=$(printf '%s\n' "$DIAG_PICK" | jq -r '.passed // 0')
 [ "${DIAG_PASSED:-0}" = 0 ] || echo "⚠ Step 3.6: passed over $DIAG_PASSED newer comment(s) with a Diagnosis heading: the author is not OWNER, MEMBER or COLLABORATOR" >&2
 
 # Extract the ### Residue section content — between the heading and the next ###/##, the end of the fold it stands in, or EOF.
-# #352: a Diagnosis keeps its sections in one <details>, so a </details> that closes none opened in the section ends it
+# #352: a Diagnosis keeps its sections in one <details>; `end` prints the number of the line that closes it, 0 when there is none
+FOLD_END=$(printf '%s\n' "$DIAG_BODY" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/lib/summary_fold.py" end) || DIAG_READ=no
 RESIDUE_CONTENT=$(printf '%s\n' "$DIAG_BODY" \
-  | awk '/^### Residue/{flag=1; d=0; next} flag && /^###? /{flag=0} flag && /^<details/ && !/<\/details>/{d++} flag && /^<\/details>[ \t\r]*$/{if (d) d--; else flag=0} flag' \
+  | awk -v stop="${FOLD_END:-0}" '/^### Residue/{flag=1; next} flag && /^###? /{flag=0} NR == stop{flag=0} flag' \
   | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' \
   | grep -vE '^(<!-- idd:edit .*-->|_更正於 [0-9]{4}-[0-9]{2}-[0-9]{2}(：.*)?_|_Corrected [0-9]{4}-[0-9]{2}-[0-9]{2}(: .*)?_)$' \
   | awk 'NF' \
