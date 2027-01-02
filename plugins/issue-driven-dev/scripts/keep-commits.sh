@@ -19,7 +19,8 @@
 #   --check pushes nothing: exit 0 when the record allows a push, 3 when it does not.
 #   A run without a branch (#662, lib/no-branch-run.sh) has no commits: the branch checked out, idd/N-… or not, is the
 #   user's. One line and exit 0, whatever --branch says; a security finding still holds the session. --check does not ask.
-#   --branch    the branch of the run. Lost or empty: the branch named idd/N or idd/N-*, when there is exactly one.
+#   --branch    the branch of the run. Lost or empty: that of the pull request the run took over, as its run state says (#996),
+#               else the branch named idd/N or idd/N-*, when there is exactly one.
 #   In a cloud session the push is made by scripts/publish-gate.sh (#778): it checks the session's hold, origin and every
 #   commit from the confirmed default branch to the tip, and pushes that tip as TIP:refs/heads/B, without tags or
 #   submodules; anything but its exit 0 is not a push. A security finding also writes the session's security hold.
@@ -71,7 +72,10 @@ if [ "$CHECK" != yes ]; then
     *) lost 2 "whether this run of #$N made a branch cannot be told" ;; esac
 fi
 if [ -z "$BRANCH" ]; then
-  BRANCH="$(git -C "$CWD" for-each-ref --format='%(refname:short)' "refs/heads/idd/$N" "refs/heads/idd/$N-*")"
+  RECORD="$CWD/.claude/.idd/state/idd-all-run-$N.json"; RECORD_RC=0
+  [ ! -e "$RECORD" ] || BRANCH="$(jq -r '.take_pr.branch // empty' "$RECORD" 2>/dev/null)" || RECORD_RC=1
+  [ -n "$BRANCH" ] || BRANCH="$(git -C "$CWD" for-each-ref --format='%(refname:short)' "refs/heads/idd/$N" "refs/heads/idd/$N-*")"
+  [ -n "$BRANCH" ] || [ "$RECORD_RC" = 0 ] || lost 2 "the run state ($RECORD) cannot be read, so the branch of this run is not known; name it with --branch"
 fi
 # the naming rule of check-existing-work.sh; it also keeps the default branch out. Another name is the run's when the run took
 # over the open pull request of that branch (#996): close-stage.py own-branch reads it from the run state

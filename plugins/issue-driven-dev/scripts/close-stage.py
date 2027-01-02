@@ -13,7 +13,7 @@ Subcommands
   init  --cwd C --repo O/R --issue N --path PR|direct-commit --requested-path PR|direct-commit
         --interaction attended|unattended --branch B --default D --review yes|no --in-chain yes|no
         --stop none|early|exhaustive-blocking|exhaustive-all --merged-branch delete|keep
-        --rest-root R|none --rest-token K|none [--take-pr P]
+        --rest-root R|none --rest-token K|none [--take-pr P --take-head SHA]
         Step 0.7: record the run's flags in C/.claude/.idd/state/idd-all-run-N.json, with the stop mode
         (#595), an empty round record, and whether the run deletes its branch after the merge (#644).
         For an issue of a rest run, R is the directory the run was started in and K its token: C must be
@@ -24,8 +24,8 @@ Subcommands
         branch of issue N, by the rule push goes by (64 otherwise, #935).
         --take-pr P (#996; on the PR path, for no rest run and no chain): the run goes on with the open pull request P, which a
         person named. It is looked at again (lib/takepr.py): it may still be taken over, it is for issue N, C is on its branch
-        B, and B here holds its commit. P, B and that commit are then in the run state, and B counts as a branch of the run
-        (own-branch). Anything else exits 3 and writes nothing.
+        B, and both are still at SHA, the commit that pr-takeover.py looked at. P, B and that commit are then in the run state,
+        and B counts as a branch of the run (own-branch). Anything else exits 3 and writes nothing.
         Every other value is required: a value lost between tool calls is a usage
         error (64), never a silent "no" (#392 verify r2 #3).
   own-branch --cwd C --issue N --branch B
@@ -672,7 +672,7 @@ def cmd_rest_review(argv):
 def cmd_init(argv):
     keys = ["--cwd", "--repo", "--issue", "--path", "--requested-path", "--interaction", "--branch",
             "--default", "--review", "--in-chain", "--stop", "--merged-branch", "--rest-root", "--rest-token"]
-    a = parse(argv, {k: "value" for k in keys + ["--codex-call", "--take-pr"]})   # the last two: optional (#629, #996)
+    a = parse(argv, {k: "value" for k in keys + ["--codex-call", "--take-pr", "--take-head"]})   # the last three: optional (#629, #996)
     cwd0, issue0 = raw_flag(argv, "--cwd"), raw_flag(argv, "--issue")
     if cwd0 and os.path.isdir(cwd0) and re.match(r"^[0-9]+$", issue0 or ""):
         # The place first (#478): in the directory that a rest run made for this issue nothing is written without the
@@ -714,6 +714,9 @@ def cmd_init(argv):
     if "--take-pr" in a and not (re.match(r"^[1-9][0-9]*$", a["--take-pr"])
                                  and (a["--path"], a["--in-chain"], a["--rest-root"]) == ("PR", "no", "none")):
         return usage("--take-pr is the number of the pull request that a person named, on the PR path, in no chain and in no rest run")
+    if ("--take-pr" in a) != ("--take-head" in a) or not SHA_RE.match(a.get("--take-head", "0" * 40)):
+        return usage("--take-pr and --take-head go together: the number of the pull request, and the commit of its branch that "
+                     "pr-takeover.py looked at (40 hex digits, at the end of the line '→ Take over:' of Step 0.4)")
     cwd = os.path.realpath(a["--cwd"])
     n = int(a["--issue"])
     root = a["--rest-root"]
@@ -839,18 +842,23 @@ def earlier_result_stays(cwd, n, token):
 
 def named_pr(a, cwd):
     """The pull request of init --take-pr (#996) as the run state keeps it, or Stop: what pr-takeover.py found before the branch was
-    checked out still holds, and the run is where it has to be."""
+    checked out still holds, and the run is where it has to be. The pull request and the clone are at the one commit that was
+    looked at (--take-head): what was found about its commits and the accounts that made them holds for no other one."""
     branch, default, me = a["--branch"], a["--default"], session_login()
     took = {"pr": int(a["--take-pr"]), "branch": branch}
     if branch == default:
         raise Stop(f"{branch} is the default branch: no run takes it over")
     view = takepr.still_open(a["--repo"], took, default, me)
-    head = view["head"]["sha"]
+    head, seen = view["head"]["sha"], a["--take-head"]
+    if head != seen:
+        raise Stop(f"PR #{took['pr']} is at {head[:7]} now, not at {seen[:7]}, the commit that was looked at: someone pushed to it. "
+                   "Run the same command again when that work is done")
     here = git(cwd, "branch", "--show-current")
     if here != branch:
         raise Stop(f"{cwd} is on {here or 'no branch'}, not on {branch}, the branch of PR #{took['pr']}")
-    if not SHA_RE.match(head) or run_cmd([GIT, "-C", cwd, "merge-base", "--is-ancestor", head, "HEAD"])[0] != 0:
-        raise Stop(f"{branch} in {cwd} does not hold {head[:7]}, the head of PR #{took['pr']}")
+    at = git(cwd, "rev-parse", "HEAD")
+    if at != head:
+        raise Stop(f"{branch} in {cwd} is at {at[:7]}, not at {head[:7]}, the head of PR #{took['pr']}")
     n = takepr.issue_of(view, takepr.messages(cwd, f"{default_tip(cwd, default)}..{head}"))
     if n != int(a["--issue"]):
         raise Stop(f"PR #{took['pr']} is for #{n}, not for #{a['--issue']}")
@@ -2268,6 +2276,11 @@ def note_run(cwd, n, st, **change):
             write_state(cwd, n, dict(cur, **{k: v(cur) if callable(v) else v for k, v in change.items()}))
 
 
+def retry_word(st, sha):
+    """What a person's word for another try (--retry yes) leaves in the run state: it holds until the next failure of the commit."""
+    return {"sha": sha, "after": len(ci_failed(st, sha))}
+
+
 def ci_step(cwd, n, st, sha, retry, partial, check):
     """Run guardrail 2 (`check`) for this commit with its record in the run state (#517). A commit that failed it before is
     not checked again until a person asks (`retry`): the run never repeats a failed check until it passes. The person's
@@ -2277,10 +2290,9 @@ def ci_step(cwd, n, st, sha, retry, partial, check):
     partial["ci_attempt"] = len(failed) + 1
     if failed:
         partial["ci_earlier_failures"] = failed
-    asked = {"sha": sha, "after": len(failed)}   # the word given after this many failures
-    if failed and retry:
-        note_run(cwd, n, st, ci_retry=asked)
-    elif failed and st.get("ci_retry") != asked:
+    if retry:   # also when only another record says that it failed (openpr.check_ci)
+        note_run(cwd, n, st, ci_retry=retry_word(st, sha))
+    elif failed and st.get("ci_retry") != retry_word(st, sha):
         partial.update(ci_attempt=len(failed), rerun="person")
         raise Stop(f"guardrail 2 (CI) — this commit failed it already ({failed[-1].get('result')}, {failed[-1].get('at')}); "
                    "it is run again only when a person asks for it (close-stage.py run --retry yes)")
@@ -2848,10 +2860,12 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False, a
         raise Stop(f"the PR head {sha[:7]} is not this run's commit {local[:7]} — not merging")
     base = pr_base(cwd, repo, default, sha)
     since = parse_iso(st["created_at"])
+    # --retry yes is a person's word that it may run again, here as for any named issue, and so is one that still holds
+    once_more = bool(took and took.get("named")) and (retry or st.get("ci_retry") == retry_word(st, sha))
     if took:
         comments = issue_comments(repo, n)
         check_taken_over(st, cwd, repo, n, took, base, sha, comments)
-        if not (retry and took.get("named")):   # --retry yes is a person's word that it may run again, here as for any named issue
+        if not once_more:
             check_no_ci_failure(st, cwd, n, took, sha, comments, earlier, partial)
 
     rc, gate = judge_report(repo, n, sha, base, since)
@@ -2911,7 +2925,7 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False, a
         check_premise(comments)
     if took:
         check_taken_over(st, cwd, repo, n, took, base, sha, comments)
-        if not (retry and took.get("named")):
+        if not once_more:
             check_no_ci_failure(st, cwd, n, took, sha, comments, None, partial)
     check_pr_people(repo, pr["number"], me)
     remote, again_first = {}, ""

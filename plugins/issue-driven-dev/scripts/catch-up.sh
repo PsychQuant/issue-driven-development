@@ -39,6 +39,7 @@ done
 case "$N" in ''|*[!0-9]*) echo "catch-up: --issue '$N' is not a number" >&2; exit 2 ;; esac
 [ -d "$CWD_ARG" ] && [ -n "$DEFAULT" ] || { echo "catch-up: --cwd and --default are needed" >&2; exit 2; }
 case "$KEEP" in yes|no) ;; *) echo "catch-up: --keep-conflict is yes or no" >&2; exit 2 ;; esac
+RUN_AT="$CWD_ARG"   # the folder the run was started in, which has its record: it can be below the top of the clone
 CWD_ARG=$(git -C "$CWD_ARG" rev-parse --show-toplevel) || { echo "catch-up: --cwd is not a git working tree" >&2; exit 2; }
 g() { git -C "$CWD_ARG" "$@"; }
 say() { printf '→ Catch up: %s\n' "$*"; exit 0; }
@@ -70,7 +71,7 @@ changelog_note() {
 
 BRANCH=$(g branch --show-current)
 case "$BRANCH" in "idd/$N"|"idd/$N-"*) ;;
-  *) python3 "$HERE/close-stage.py" own-branch --cwd "$CWD_ARG" --issue "$N" --branch "$BRANCH" > /dev/null 2>&1 || say "skipped — on '$BRANCH', not a branch of #$N" ;; esac
+  *) python3 "$HERE/close-stage.py" own-branch --cwd "$RUN_AT" --issue "$N" --branch "$BRANCH" > /dev/null 2>&1 || say "skipped — on '$BRANCH', not a branch of #$N" ;; esac
 [ -z "$(g status --porcelain --untracked-files=no)" ] || say "skipped — tracked files have uncommitted changes"
 g fetch -q origin "$DEFAULT" || say "skipped — origin/$DEFAULT could not be fetched"
 NEW=$(g rev-parse --verify --quiet 'FETCH_HEAD^{commit}') || say "skipped — the commit of origin/$DEFAULT could not be read"
