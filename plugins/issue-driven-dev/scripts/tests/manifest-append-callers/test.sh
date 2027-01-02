@@ -58,7 +58,8 @@ for path in sorted(glob.glob(os.path.join(plugin, "skills", "*", "SKILL.md"))):
         args = re.findall(r'"([^"]*)"', " ".join(lines[i:i + 3]))[1:]      # after the script's own path
         by, kind = (args + ["", "", "", "", ""])[2], (args + ["", "", "", "", ""])[4]
         # idd-diagnose files two kinds, so the kind is the one the caller sets; unset it is refused by the script
-        ok = by == skill and by in bys and (kind in kinds or (skill == "idd-diagnose" and kind == "${SPAWN_KIND:-}"))
+        # the follow-up issues of a verify report are filed by Phase 4 of idd-all, as the finding of idd-verify (#457)
+        ok = (by == skill or (skill, by) == ("idd-all", "idd-verify")) and by in bys and (kind in kinds or (skill == "idd-diagnose" and kind == "${SPAWN_KIND:-}"))
         print("%s %s spawned-by=%s spawn-kind=%s" % ("OK" if ok else "BAD", skill, by, kind))
         # the whole command: its continued lines joined (#812)
         j = i

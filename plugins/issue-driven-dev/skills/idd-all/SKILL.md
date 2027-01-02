@@ -2265,7 +2265,7 @@ NEW_ISSUE=''   # the number idd-issue gave, digits only
 TITLE_FILE='<FILE>'   # the title of the new issue, written with the Write tool
 python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" dir="$CWD" issue="$N" repo="$GITHUB_REPO" file="$TITLE_FILE" || exit 1
 python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NEW_ISSUE" || exit 1
-bash "${CLAUDE_PLUGIN_ROOT}/scripts/manifest-append.sh" "$CWD" "$NEW_ISSUE" idd-verify "idd-all Phase 4 follow-up" follow-up-finding false false "$(cat "$TITLE_FILE")" "$N" \
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/manifest-append.sh" "$CWD" "$NEW_ISSUE" "idd-verify" "idd-all Phase 4 follow-up" "follow-up-finding" false false "$(cat "$TITLE_FILE")" "$N" \
   || echo "⚠ spawn manifest: #$NEW_ISSUE was not recorded (exit $?, its message is above): it stays filed and is not solved in this run" >&2
 ```
 
