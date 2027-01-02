@@ -25,11 +25,16 @@ Usage:
       none), and when one cannot be, no clone is handed out (#842); user.name and user.email of the main folder; an
       exclude file for what the plugin keeps out of git; a mark in its git directory; and a copy of the main folder's
       own `.claude/.idd/local.json`, the whole file, when that file meets the conditions the CI gate sets for it
-      (below).
-      stdout: the directory, on the last line. stderr: what was done, with one line that begins `config:`.
+      (below); in a new clone also core.hooksPath of the main folder, when the clone can run the same hooks (below).
+      stdout: the directory, on the last line. stderr: what was done, with one line that begins `config:` and one
+      that begins `hooks:`.
   idd-clone.py in-clone --cwd <dir> [--issue <N>]
       Exit 0 and print the main folder when <dir> is inside a clone that `create` made; exit 1 otherwise. With --issue
       only when <dir> is the top of the clone of #N, where `create` put it.
+  idd-clone.py hooks --cwd <dir>
+      Before a commit or a push from <dir> (#997): one line on stdout when the main folder that <dir> was made from (as
+      a clone, a folder of a rest run or a linked worktree) runs a git hook that git does not run in <dir>, or when that
+      cannot be told; nothing otherwise. git itself says nothing when there is no hook. It is a notice: exit 0 either way.
   idd-clone.py list --repo-root <dir>
       One line for each clone `create` made for the main folder (#836), tab-separated: `#<N>`, the directory, the
       branch, `changes=<tracked>+<untracked>`, `unpushed=<commits no remote-tracking ref reaches, as of the last
@@ -51,6 +56,20 @@ reader in the clone finds the config it finds in any fresh clone):
   5. git ignores the path in the clone: a .gitignore of the repository that un-ignores it wins over the clone's
      exclude file, and the settings could then be committed.
 No file in the main folder is `config: none`. The line names the top-level fields the file sets, never a value.
+
+git hooks (#997): `git clone` copies neither core.hooksPath nor the files in the git directory. create sets
+core.hooksPath in a clone that it makes, to the value as the main folder has it, only when all of these hold (closed
+list):
+  1. the main folder has a value, and the clone does not get the same one by itself (a global setting);
+  2. the value is a relative path of a folder inside the working tree: not its top, no `~`, no `..`, not in `.git`;
+  3. git lists no untracked file in that folder of the main folder, ignored ones included: an older husky has a tracked
+     hook that reads a file git ignores, and every commit in the clone would fail;
+  4. in the clone git tracks a file in that folder, and no part of the path is a symbolic link.
+Nothing in the git directory is copied, and a clone that is used again keeps its setting, also none. The line begins
+`hooks: carried`, `hooks: none` (the main folder runs no hook), `hooks: same` (the clone runs the same hooks without a
+setting of its own), `hooks: not run in the clone` (with the hooks and the reason) or `hooks: kept` (used again). A hook
+is an executable file with a name of HOOKS in the folder git reads; what a newer git reads from its configuration
+(`hook.<name>.command`) is not looked at.
 
 cleanup removes the folder only when all of these hold (closed list; anything else, and anything that cannot be
 read, keeps it):
@@ -83,7 +102,7 @@ read, keeps it):
   7. asked with 3 and 4, and again with 6: no other git repository lies below it that may hold something of its own, also
      in a folder git ignores, and it is the main folder of no clone that is there (nested_repositories in
      lib/workdirs.py says which repositories do not count, #880).
-Not looked at: commits that only the reflog reaches (after a reset or an amend).
+Not looked at: commits that only the reflog reaches (after a reset or an amend). No hook of the clone runs meanwhile.
 
 Exit: 0 done (cleanup: removed, or nothing was there) · 1 in-clone: not in such a clone · 2 usage · 3 git could not
 do it (no repository, no origin, the clone or its submodules failed; cleanup: the folder could not be removed) · 4 the
@@ -113,6 +132,11 @@ WORKTREES = (".claude", "worktrees")
 DISCARDED = (".git", "idd-discarded-changes")   # where leftover-change.py keeps a change that was discarded (#497)
 MARK_NAME = "idd-clone-mark"   # in the git directory of the clone: the issue and the main folder it was made for
 CARRIED = ("user.name", "user.email")
+# The hooks git runs where one commits and pushes (githooks(5)); a closed list. Not in it: those of the side that
+# receives a push, those of git-p4, and fsmonitor-watchman, which runs only when core.fsmonitor names it.
+HOOKS = ("applypatch-msg", "commit-msg", "post-applypatch", "post-checkout", "post-commit", "post-index-change",
+         "post-merge", "post-rewrite", "pre-applypatch", "pre-auto-gc", "pre-commit", "pre-merge-commit", "pre-push",
+         "pre-rebase", "prepare-commit-msg", "reference-transaction", "sendemail-validate")
 CONFIG_PARTS = configcopy.configsource.CONFIG_PARTS
 # The clone's own exclude file: rest mode's three lines (rest-queue.py EXCLUDED_IN_DIR), and the copied config.
 EXCLUDED = (".claude/.idd/state/", ".claude/worktrees/", ".claude/.idd/tree-lock*", ".claude/.idd/local.json")
@@ -179,6 +203,86 @@ def copy_config(top, clone):
         fields = ", ".join(repr(k)[1:-1] for k in keys) or "no field"
         say(f"config: not copied — {why}" if why else
             f"config: copied — the main folder's .claude/.idd/local.json, whole; it sets {fields}")
+
+
+def shown(text):
+    """A value or a path in a message: control characters escaped, and cut."""
+    return repr(text)[1:-1][:300]
+
+
+def hooks_of(tree):
+    """(core.hooksPath at the top `tree` of a working tree, or None; {name: file} of the hooks git runs there)."""
+    rc, value, _ = git(tree, "config", "--get", "core.hooksPath")
+    value = value if rc == 0 else None
+    rc, folder, _ = git(tree, "rev-parse", "--git-path", "hooks")
+    if rc != 0 or value == "":   # an empty value turns the hooks off
+        return value, {}
+    files = ((name, os.path.join(tree, folder, name)) for name in HOOKS)
+    return value, {name: path for name, path in files if os.path.isfile(path) and os.access(path, os.X_OK)}
+
+
+def not_run(main, here):
+    """The hooks the main folder runs and the other folder does not (both as hooks_of gives them). A hook of the same
+    name is the same hook when both folders have the same setting, or the files are the same: a template can put
+    another pre-push into every clone."""
+    (value, theirs), (own, ours) = main, here
+    same_setting = value is not None and value == own
+    return [name for name, path in theirs.items() if name not in ours
+            or not (same_setting or same_dir(path, ours[name]) or same_bytes(path, ours[name]))]
+
+
+def runs_from(main, names):
+    where_from = "its own git directory" if main[0] is None else f"core.hooksPath={shown(main[0])}"
+    return f"the main folder runs {', '.join(names)} from {where_from}"
+
+
+def why_not_carried(top, clone, value):
+    """Why core.hooksPath of the main folder is not set in the clone, by lines 2 to 4 of the list in the module text, or
+    None when it can be."""
+    parts = [p for p in value.split("/") if p not in ("", ".")]
+    if value.startswith(("/", "~")) or not parts or {"..", ".git"} & {p.lower() for p in parts}:
+        return "that is not the path of a folder inside the working tree"
+    folder = "/".join(parts)
+    rc, out, _ = git(top, "--literal-pathspecs", "ls-files", "--others", "-z", "--", folder)
+    if rc != 0 or out:
+        return f"git does not track {shown(out.split(chr(0))[0]) or 'every file'} there, and a clone does not get it"
+    path = clone
+    for part in parts:
+        path = os.path.join(path, part)
+        if os.path.islink(path):
+            return f"{shown(os.path.relpath(path, clone))} is a symbolic link"
+    rc, out, _ = git(clone, "--literal-pathspecs", "ls-files", "-z", "--", folder)
+    if rc != 0 or not os.path.isdir(path) or not any(p.startswith(folder + "/") for p in out.split("\0")):
+        return "git tracks no file in that folder in the clone, which has what origin has"
+    return None
+
+
+def carry_hooks(top, clone):
+    """Let a clone that was made now run the hooks of the main folder when it can, and say in one line what holds (#997)."""
+    main, here = hooks_of(top), hooks_of(clone)
+    why = "a clone does not get the files of a git directory"
+    if main[0] is not None:
+        why = why_not_carried(top, clone, main[0])
+        if why is None and main[0] != here[0]:
+            if git(clone, "config", "core.hooksPath", main[0])[0] != 0:
+                raise Stop(3, "could not set core.hooksPath in the clone")
+            here = hooks_of(clone)
+            left = not_run(main, here)
+            say(f"hooks: carried — core.hooksPath={shown(main[0])}, as in the main folder ({', '.join(here[1]) or 'no hook in it'})"
+                + (f"; not in the clone: {', '.join(left)}" if left else ""))
+            return
+    say_hooks(main, here, "same — the clone runs the hooks of the main folder without a setting of its own",
+              why or "the clone has what origin has")
+
+
+def say_hooks(main, here, runs, why):
+    left = not_run(main, here)
+    if not main[1]:
+        say("hooks: none — the main folder runs no git hook")
+    elif left:
+        say(f"hooks: not run in the clone — {runs_from(main, left)}: {why}")
+    else:
+        say(f"hooks: {runs} ({', '.join(main[1])})")
 
 
 def same_origin(top, url, got):
@@ -479,6 +583,8 @@ def create(n, root, place=None):
             copy_config(top, dest)
         else:
             say("config: kept — the clone already has a .claude/.idd/local.json")
+        say_hooks(hooks_of(top), hooks_of(dest), "kept — the clone was there before and runs the hooks of the main folder",
+                  "the clone was there before, and its settings stay as they are")
         print(dest)
         return 0
     if dest == default_place(top, n):
@@ -515,6 +621,7 @@ def create(n, root, place=None):
         except OSError as exc:
             raise Stop(3, f"could not write into the clone: {exc.strerror or exc}")
         copy_config(top, tmp)
+        carry_hooks(top, tmp)   # after the submodules: what is done here runs none of them
         with places_lock(top):   # read again: making the clone took time, and another session may have made one (#880)
             now, there = where(top, n, want)
             if there or now != dest or os.path.lexists(dest):
@@ -546,6 +653,22 @@ def in_clone(cwd, n=None):
     if not mark or (n is not None and (mark["issue"] != n or not same_dir(cwd, placed(mark)))):
         return 1
     print(mark["root"])
+    return 0
+
+
+def hooks(cwd):
+    """The notice before a commit or a push from `cwd` (#997). It never stops one, so the answer is 0 in every case."""
+    try:
+        step = workdirs.made_from(cwd)
+    except mainworktree.NoMain as why:
+        print(f"hooks: it cannot be told whether the hooks of the main folder run here: {shown(str(why))}")
+        return 0
+    if step:
+        main = hooks_of(step[1])
+        left = not_run(main, hooks_of(step[0]))
+        if left:
+            print(f"hooks: not run here — {runs_from(main, left)}; a commit or a push from this folder goes without "
+                  f"{'it' if len(left) == 1 else 'them'}, and git does not say so")
     return 0
 
 
@@ -740,7 +863,7 @@ def fingerprint(dest, skip_prefix):
     for args in (("symbolic-ref", "--quiet", "HEAD"), ("rev-parse", "--quiet", "--verify", "HEAD"),
                  ("for-each-ref", "--format=%(objectname) %(refname)"), ("stash", "list"), ("ls-files", "--stage", "-z"),
                  ("status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none")):
-        rc, out, _ = git(dest, *args)
+        rc, out, _ = git(dest, "-c", "core.hooksPath=/dev/null", *args)   # git status can run post-index-change
         if args[0] == "for-each-ref":
             out = "\n".join(l for l in out.splitlines() if not l.split(" ", 1)[-1].startswith(skip_prefix))
         parts.append((args[0], rc, out))
@@ -816,7 +939,8 @@ def remote_reasons(dest, ns):
 def drop_namespace(dest, ns):
     rc, out, _ = git(dest, "for-each-ref", "--format=delete %(refname)", ns)
     if rc == 0 and out:
-        subprocess.run(["git", "-C", dest, "update-ref", "--stdin"], input=out + "\n", capture_output=True, text=True)
+        subprocess.run(["git", "-C", dest, "-c", "core.hooksPath=/dev/null", "update-ref", "--stdin"],
+                       input=out + "\n", capture_output=True, text=True)
 
 
 def take_lock(dest, lock_id):
@@ -917,6 +1041,7 @@ def list_clones(root):
 
 def usage():
     say("usage: idd-clone.py create <N> --repo-root <dir> [--dir <place>] | idd-clone.py in-clone --cwd <dir> [--issue <N>] | "
+        "idd-clone.py hooks --cwd <dir> | "
         "idd-clone.py list --repo-root <dir> | idd-clone.py cleanup <N> --repo-root <dir>")
     return 2
 
@@ -939,6 +1064,8 @@ def main(argv):
     if len(argv) == 5 and argv[0] == "in-clone" and argv[1] == "--cwd" and argv[2] and argv[3] == "--issue" \
             and re.fullmatch(number, argv[4]):
         return in_clone(argv[2], int(argv[4]))
+    if len(argv) == 3 and argv[0] == "hooks" and argv[1] == "--cwd" and argv[2]:
+        return hooks(argv[2])
     return usage()
 
 
