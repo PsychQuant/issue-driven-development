@@ -103,4 +103,9 @@ say "x" "default: y"; rq ask --site sweep --issue 7; assert_exit "no question af
 mkdir -p "$W/ro"; : > "$W/ro/file"; IDD_RUNS_DIR="$W/ro/file" python3 -I "$RQ" begin --repo o/r > /dev/null 2>&1; assert_exit "a list that cannot be written" 3 $?
 new; for _ in 1 2 3 4 5 6; do printf 'q %s\ndefault: d\n' "$_" | python3 -I "$RQ" ask --site sweep --issue 7 > /dev/null 2>&1 & done; wait
 assert_eq "six at once: none is lost" 6 "$(python3 -I -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["questions"]))' "$LIST")"
+new; rq active; assert_exit "a run goes on" 0 "$RC"; rq end; rq active; assert_exit "no run after the end" 4 "$RC"
+# the text and the table agree: a place that asks names a site of the table, whose class decides what silence does
+docs_sites() { grep -rhoE -- "--site '?[a-z][a-z-]+" "$PLUGIN/skills" "$PLUGIN/references" "$PLUGIN/rules" | sed "s/.*[ ']//" | sort -u; }
+table_sites() { python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import runquestions; print("\n".join(sorted(runquestions.SITES)))' "$PLUGIN/scripts/lib" | LC_ALL=C sort -u; }
+assert_eq "every --site in the text is in the table" "" "$(LC_ALL=C comm -23 <(docs_sites | LC_ALL=C sort -u) <(table_sites) | tr '\n' ' ')"
 print_summary

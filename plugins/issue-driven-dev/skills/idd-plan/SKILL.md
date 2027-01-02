@@ -359,6 +359,13 @@ python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/target-place.py" sweep --repo '<owner/
 
 ### Step 4: EnterPlanMode → present plan → ExitPlanMode for approval
 
+**run 裡（#918）**：`python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run-questions.py" active` 以 0 結束時不呼叫 `EnterPlanMode`（hook 也會拒絕）。Implementation Plan 在 Step 2 已經貼到 issue；把全文印在回覆裡，照 [`references/run-questions.md`](../../references/run-questions.md)問（`--site plan-approval`，選項是核准、修改、不做，`default:` 是「照這份計畫實作」），等一次：
+
+- 核准 → 照 Step 5 的 Approved。
+- 修改 → 改 Implementation Plan 留言，再問一次（同一個 `--site`）。
+- 不做 → 照 Step 5 的 Aborted，run 停下。
+- 沒人回答 → 照 Step 5 的 Approved 往下，並在 Implementation Plan 留言加一行 `**Approval**: 沒有人回答，照計畫實作（/idd-all run）`。沒有核准的計畫不擋合併。
+
 呼叫 `EnterPlanMode` 工具進入 plan mode（read-only tool set 鎖定）。然後在 plan-mode 的視窗呈現完整 Implementation Plan markdown，並透過 `ExitPlanMode` 提交給 user approve。
 
 > **重要**: 在 plan mode 期間 **不能呼叫任何 stateful tool**（Edit / Write / Bash with mutations / gh commenting / etc.）— runtime 會 reject。所以 Implementation Plan comment 必須在 Step 2 就 post 完，Step 4 只用 `EnterPlanMode` / `ExitPlanMode` 這兩個 mode-control tool。
@@ -423,7 +430,7 @@ phase 流程：`diagnosed` → (idd-plan Step 4 completed) `planning` → (idd-i
 
 ## 鐵律
 
-- **不跳過 EnterPlanMode**。AskUserQuestion 是不夠的 — 它只是 yes/no 確認，agent 仍有「忘了就動手」的可能。`EnterPlanMode` 用 runtime constraint 強制 read-only。
+- **不跳過 EnterPlanMode**（`/idd-all` 的 run 例外，見 Step 4）。AskUserQuestion 是不夠的 — 它只是 yes/no 確認，agent 仍有「忘了就動手」的可能。`EnterPlanMode` 用 runtime constraint 強制 read-only。
 - **Implementation Plan 必須先 post 到 issue 才 enter plan mode**。Plan mode 期間不能 post，沒先 post 就沒 audit trail。
 - **不在 plan mode 期間呼叫 stateful tools**。Runtime 會 reject，但更重要的是 design intent — plan mode 是 deliberation moment，不是 execution moment。
 - **Aborted 不直接 close issue**。User 可能只是「現在不想做」，不是「永遠不做」。phase 留在 `diagnosed`，不改成 `closed`，也不改成 `needs-fix`（那是 verify 沒過，#500），留 escape hatch。

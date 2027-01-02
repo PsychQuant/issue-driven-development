@@ -544,6 +544,7 @@ echo "  3) 全部存好後告訴我「ok」，skill 會接手 Step 4"
 5. **Back-reference 回文（建案成功後）**：draft 回文 `Filed as <issue-url> — follow-up there.`，**draft-and-confirm**：
    - **attended**：AskUserQuestion 確認 → 才跑 reference 的 `addDiscussionComment` mutation
    - **unattended**：**絕不 auto-post** — 草稿印在 Step 5 report 標 `suggested reply (not posted)`，人事後自行貼
+   - **run 裡（#918）**：照 [`references/run-questions.md`](../../references/run-questions.md)問（`--site pasted-text`，附上回文全文）。明確同意才貼；沒人回答照 unattended
 
 ### Step 2: 蒐集資訊
 
@@ -1197,6 +1198,7 @@ TaskCreate(name="discussion_metadata_helper",
 - **repo 一律用 `$GITHUB_REPO`（`owner/repo`）**，不用 `$REPO`：Step 2.6 的 `$REPO` 是去掉 owner 的 repo 名稱，而且只在 body 有 mention 時才會設。把它當 `--repo` 或放進 `repos/…` 路徑，gh 會拒絕（要 `OWNER/REPO` 格式）或 404；沒設時 `--repo ""` 會落到 cwd 的 repo，cross-target 時就是改錯 repo（#440）。(b) label 那一段也用 `$GITHUB_REPO`（#411）。
 - **assignee / milestone 的 edit 走 `scripts/gh-egress.sh edit`**（metadata-only、沒有 drafted body，仍過同一道 gate —— 與 Step 4.5 的 milestone 指派一致，#202）。
 - **unattended**（`/idd-all #N --pr` 等）：`AskUserQuestion` 被抑制 → **不呼叫任何 `gh issue edit --add-assignee/--add-label/--milestone`**，改成在 Step 5 report 印一段「建議的 metadata（未套用）」讓人事後手動決定。**outward-facing metadata 在 unattended 下絕不 auto-set**（#141 Key Decision）。
+- **run 裡（#918）**：把要套用的 assignee、label、milestone 合成一題，照 [`references/run-questions.md`](../../references/run-questions.md)問（`--site issue-metadata`）。明確同意才套用；沒人回答照 unattended。
 
 #### (a) Assignee suggestion
 
@@ -1374,6 +1376,8 @@ fi
 > 不問「要不要附」。設定 `attachments_mode` 是 `local`、或使用者帶了 `--no-upload` 時（同一份規則的〈只存本機的附件〉，#420）什麼都不問，檔案留在本機。其他時候只有三件事要問，合成一題：公開 repo 上要不要上傳、別人帳號底下的 repo 上要不要建立 release、不知道 target repo 的 `attachments_mode` 時要不要上傳（`mode-unknown`，#420）。照 [`rules/process-attachments.md`](../../rules/process-attachments.md)〈公開 repo：先不上傳，問一次〉與下一節。
 
 **沒有附件就跳過這一步**（不呼叫 script，也不建立 release）。有附件時，每個附件一組 `--file <路徑> --desc <簡短描述>`。互動時先把下面這一行加上 `--check` 跑一次，印出 `plan<TAB>ask<TAB>…` 就照上面那一節問一次；無人值守時不問，直接跑：
+
+**run 裡（#918）**：先跑 `--check`；印出 `plan<TAB>ask<TAB>…` 就照 [`references/run-questions.md`](../../references/run-questions.md)問（`--site attachment`）。明確同意才帶 `--public-policy upload`；沒人回答照無人值守。
 
 ```bash
 # $SCRUB_LEVEL 是 Step 0.6 解析出來的值。變數不跨 Bash 呼叫：這裡是空的時候 script 當成 enforce（不上傳）。
@@ -1584,6 +1588,8 @@ ls openspec/changes/archive/ 2>/dev/null | grep -i "<keyword>"
 SCOPE_RE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-ref.py" --then " scope" "$UMBRELLA") || exit 1
 git log --oneline -E --grep="$SCOPE_RE" --since="$UMBRELLA_DATE"
 ```
+
+**run 裡（#918）**：照 [`references/run-questions.md`](../../references/run-questions.md)問（`--site sweep`，`default:` 是「只列進報告，這張 sub-issue 不開」）。
 
 任一 step 命中 → **AskUserQuestion**:
 
@@ -1872,6 +1878,8 @@ options:
 **Iron rule**: skill SHALL NOT auto-dispatch based on score。Routing 決定要 explicit user selection。
 
 #### Stage 3: Batch preview
+
+**run 裡（#918）**：`/idd-all` 帶 `--no-multi-finding`，走不到 Stage 1 到 4。還是走到時照 [`references/run-questions.md`](../../references/run-questions.md)問（`--site multi-finding`），沒人回答就照 `--no-multi-finding`：整份來源一張 issue。
 
 Stage 2 完成所有 findings 後 print 完整 dispatch table + single AskUserQuestion:
 

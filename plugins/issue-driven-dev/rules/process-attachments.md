@@ -82,6 +82,7 @@ Telegram 用 `mcp__plugin_che-telegram-mcp_telegram-all__download_message_media`
 - **使用者在這次對話已經明說要上傳**：不再問，直接帶 `--public-policy upload`。只說「附上」「記下來」不算；要說的是上傳到那個 repo。
 - **互動時，`idd-issue` 與 `idd-implement`**：先把同一個呼叫加上 `--check` 跑一次（不寫任何東西）。印出 `plan<TAB>ask<TAB>…` 才問，用 AskUserQuestion 把要問的併成一題：哪幾個檔案、哪個 repo、原因（公開之後收不回來；`mode-unknown` 時是不知道那個 repo 有沒有設定不上傳）；選項是「上傳」與「不上傳，只留清單」。一次執行只問一次：一次建立好幾張 issue 時，先對每個目標 repo 跑 `--check`，再合在一起問。答案決定旗標，接著才做那一次真正的呼叫。沒有回答當成不上傳。
 - **互動時，`idd-comment`**：不問。照上表不上傳、留清單，並在回報寫明使用者可以要求上傳。
+- **`/idd-all` 的 run**（#918）：先跑 `--check`，要問時照 [`references/run-questions.md`](../references/run-questions.md)問（`--site attachment`）。明確同意才上傳；沒人回答照下一項。
 - **無人值守**（`scripts/lib/unattended-state.sh` 的 `is_unattended`，或 UNATTENDED MODE 指示）：不問、不上傳、不停下。清單留在 issue，報告寫明哪些檔案沒有上傳。
 
 ### 別人帳號底下的 repo：不自動建立 release
