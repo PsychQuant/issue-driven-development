@@ -59,8 +59,8 @@ import quotaseat      # noqa: E402
 import rendered       # noqa: E402
 from verifyhistory import POINTER_RE, REPORT_RE, opening   # noqa: E402
 
-STEPS = {1: "Step 0", 2: "Step 1.55", 3: "Step 0", 4: "Step 1", 5: "Step 1.4", 6: "Step 1.5", 7: "Step 1.55", 8: "Step 1.57",
-         9: "Step 1.6", 10: "Step 3.8", 11: "Step 3.8", 12: "Step 4"}
+STEPS = {1: "Step 0", 2: "Step 0.7", 3: "Step 0", 4: "Step 1", 5: "Step 1.4", 6: "Step 1.5", 7: "Step 1.55", 8: "Step 1.57",
+         9: "Step 1.6", 10: "Step 0.7", 11: "Step 0.7", 12: "Step 4"}
 
 
 class No(Exception):
@@ -171,6 +171,9 @@ class Case:
     def trusted(self, comment):
         return commentauthor.Rule(self.me).counts(comment)
 
+    def name(self, repo, pr):
+        return f"{'' if repo == self.repo else issueprs.name_of(repo)}#{pr['number']}"
+
     def places(self):
         """[(repository, how a pull request there names the issue)]: the issue's own, and origin's when that is another one."""
         def make():
@@ -200,7 +203,7 @@ class Case:
             for repo, pr in self.pulls("merged"):
                 if not pr["declared"]:
                     continue
-                name = f"{'' if repo == self.repo else issueprs.name_of(repo)}#{pr['number']}"
+                name = self.name(repo, pr)
                 one = self.rest(repo, f"pulls/{pr['number']}", f"pull request {name}")
                 default = self.rest(repo, "", "the repository").get("default_branch")
                 if one.get("merged_at") is None or not default or (one.get("base") or {}).get("ref") != default:
@@ -476,7 +479,7 @@ def item_6(case):
     if any(re.search("--state open|open PR list|gh issue view", e) for e in errors):
         raise No("the open pull requests were not read whole")
     names = [f"#{e.get('pr')}" for e in evidence if e.get("kind") in ("E1", "E2")]
-    names += [f"{issueprs.name_of(repo)}#{pr['number']}" for repo, pr in case.pulls("open")]
+    names += [case.name(repo, pr) for repo, pr in case.pulls("open")]
     if names:
         raise No(f"an open pull request references the issue: {', '.join(dict.fromkeys(names))}")
     return "none references the issue"
@@ -489,7 +492,7 @@ def item_7(case):
     case.whole()
     tip, origin = case.tip(), case.places()[-1][0]
     for repo, pr in found:
-        name = f"{issueprs.name_of(repo)}#{pr['number']}"
+        name = case.name(repo, pr)
         try:
             case.git("cat-file", "-e", pr["sha"] + "^{commit}")
         except No:

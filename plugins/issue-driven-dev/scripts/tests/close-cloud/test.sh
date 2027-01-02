@@ -360,7 +360,7 @@ echo "close-cloud: nobody attends, and all twelve conditions hold"
   cond_state 'comments.append(note("still crashes", "user1", "NONE", "2026-02-03T00:00:00Z"))'
   for CHECK in own asked orchestrated; do step "$W/clone" 'gh issue close $NUMBER'
     say "a condition that stopped holding: CLOSE_CHECK=$CHECK posts nothing and closes nothing" "1 0 open" "$RC $(closed)"; done
-  say "… and names it" 1 "$(printf '%s\n' "$OUT" | grep -c '^Close stopped: Step 3.8 (item 11) — user1 commented')"
+  say "… and names it" 1 "$(printf '%s\n' "$OUT" | grep -c '^Close stopped: Step 0.7 (item 11) — user1 commented')"
   cond_state; say "a bare close in another shell is checked too" "0 closed" "$(cd "$W/clone" && CLAUDE_CODE_REMOTE=true bash "$RUNS/layer.sh" issue close 7 --repo o/r > /dev/null 2>&1; echo "$?") $(st 'd["issues"]["7"]["state"]')"
   cond_state; printf 'kind=security\nreason=r1\n' > "$IDD_CLOUD_HOLD"; step "$W/clone" 'gh issue close $NUMBER'; say "a security hold: nothing" "1 0 open" "$RC $(closed)"; rm -f "$IDD_CLOUD_HOLD"
 )

@@ -45,22 +45,22 @@ cat > "$W/items" <<'ROWS'
 1|Step 0|the newest trusted Diagnosis says meeting|comments[0]["body"] = comments[0]["body"].replace("bug", "meeting")
 1|Step 0|a type that is not one of the list|comments[0]["body"] = comments[0]["body"].replace("bug", "sparkles")
 1|Step 0|the issue is closed already|issue["state"] = "closed"
-2|Step 1.55|merged by a bot|pr["merged_by"] = {"login": "helper[bot]", "type": "Bot"}
-2|Step 1.55|GitHub does not say who merged it|pr["merged_by"] = None
-2|Step 1.55|the pull request names the issue and does not declare it|pr["body"] = "see #7"
-2|Step 1.55|merged into another branch|pr["base"]["ref"] = "release"
+2|Step 0.7|merged by a bot|pr["merged_by"] = {"login": "helper[bot]", "type": "Bot"}
+2|Step 0.7|GitHub does not say who merged it|pr["merged_by"] = None
+2|Step 0.7|the pull request names the issue and does not declare it|pr["body"] = "see #7"
+2|Step 0.7|merged into another branch|pr["base"]["ref"] = "release"
 3|Step 0|an open checklist item|ic["body"] = ic["body"].replace("- [~] the old logs — deferred to a later issue", "- [ ] the old logs")
 3|Step 0|a deferred item without a reason|ic["body"] = ic["body"].replace(" — deferred to a later issue", "")
 6|Step 1.5|an open pull request names the issue|d["pulls"].insert(0, pull(10, "open", "Refs #7", "2" * 40, None))
 8|Step 1.57|the change that was declared is not archived|ic["body"] = ic["body"].replace("no behaviour change", "change stop-crash")
 9|Step 1.6|an item names a file that no commit changed|ic["body"] = ic["body"].replace("`crash.txt`", "`src/other.py`")
-10|Step 3.8|no verify report|comments.remove(verify)
-10|Step 3.8|the report is by a stranger|verify.update(author_association="NONE", user={"login": "stranger"})
-10|Step 3.8|a newer report has a Blocking finding|comments.append(report("blocking", when="2026-02-01T20:00:00Z"))
-10|Step 3.8|another reviewer than the cross-model seat is missing|comments[3] = report("process-gaps")
-11|Step 3.8|somebody else commented on the issue after the merge|comments.append(note("still crashes", "user1", "NONE", "2026-02-03T00:00:00Z"))
-11|Step 3.8|somebody else reviewed the pull request after the merge|d["reviews"]["9"] = [{"user": {"login": "user1"}, "submitted_at": "2026-02-03T00:00:00Z"}]
-11|Step 3.8|the issue was opened again after the merge|d["events"]["7"] = [{"event": "reopened", "created_at": "2026-02-03T00:00:00Z"}]
+10|Step 0.7|no verify report|comments.remove(verify)
+10|Step 0.7|the report is by a stranger|verify.update(author_association="NONE", user={"login": "stranger"})
+10|Step 0.7|a newer report has a Blocking finding|comments.append(report("blocking", when="2026-02-01T20:00:00Z"))
+10|Step 0.7|another reviewer than the cross-model seat is missing|comments[3] = report("process-gaps")
+11|Step 0.7|somebody else commented on the issue after the merge|comments.append(note("still crashes", "user1", "NONE", "2026-02-03T00:00:00Z"))
+11|Step 0.7|somebody else reviewed the pull request after the merge|d["reviews"]["9"] = [{"user": {"login": "user1"}, "submitted_at": "2026-02-03T00:00:00Z"}]
+11|Step 0.7|the issue was opened again after the merge|d["events"]["7"] = [{"event": "reopened", "created_at": "2026-02-03T00:00:00Z"}]
 ROWS
 i=0; while IFS='|' read -r n step what change; do i=$((i + 1)); start "$i" "$change"; done < "$W/items"; wait
 i=0; while IFS='|' read -r n step what change; do

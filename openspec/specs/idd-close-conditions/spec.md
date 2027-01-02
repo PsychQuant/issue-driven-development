@@ -13,7 +13,7 @@ Defines when `/idd-close` closes an issue without asking anybody, and what it do
 | item | condition | step |
 | --- | --- | --- |
 | 1 | the close is not `--retroactive`; the issue is open; its type can be read, is not `meeting`, and no label or body says meeting against it | before Step 0 |
-| 2 | at least one pull request that declares the issue is merged into the default branch, by the account of a person and not by a bot | 1.55 |
+| 2 | at least one pull request that declares the issue is merged into the default branch, by the account of a person and not by a bot | 0.7 |
 | 3 | the checklist gate passes | 0 |
 | 4 | a commit that references the issue is found, and the history is whole | 1 |
 | 5 | the attachments are as their manifest says; in a cloud session an issue with attachments and no manifest does not pass | 1.4 |
@@ -21,8 +21,8 @@ Defines when `/idd-close` closes an issue without asking anybody, and what it do
 | 7 | the content of every merged pull request that names the issue is confirmed on the default branch | 1.55 |
 | 8 | the spec archive gate says `pass` | 1.57 |
 | 9 | the semantic gate ran and has no warning | 1.6 |
-| 10 | the newest verify report by a trusted author is PASS and has no Blocking finding; a missing cross-model seat alone does not count against it and SHALL be written into the summary | 3.8 |
-| 11 | after the merge nobody else commented on the issue or its pull requests, and the issue was not opened again | 3.8 |
+| 10 | the newest verify report by a trusted author is PASS and has no Blocking finding; a missing cross-model seat alone does not count against it and SHALL be written into the summary | 0.7 |
+| 11 | after the merge nobody else commented on the issue or its pull requests, and the issue was not opened again | 0.7 |
 | 12 | the session holds no posts, and the privacy check finds nothing in the summary | 4 |
 
 `scripts/close-conditions.py` SHALL answer the items one by one and SHALL change nothing on GitHub and nothing in the working tree. Which merges count for item 2 SHALL be a list of its own, so that another kind of merge can be added to it. The skill SHALL run the script before Step 1, and again with the text of the summary right before that text is posted. In a cloud session nobody attends, the program SHALL make this second check whatever the skill says, before the post.

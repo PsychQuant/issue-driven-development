@@ -508,7 +508,7 @@ TaskCreate(name="report_result", description="輸出關閉後的 issue URL 與 c
 | # | 條件 | 步驟 |
 |---|---|---|
 | 1 | 不是 `--retroactive`，issue 是 open；type 讀得到、不是 `meeting`、〈Step 0 之前〉沒有印 `⚠` | Step 0 之前 |
-| 2 | 至少一個宣告 `#N` 的 PR 已合併到預設 branch，而且是人的帳號合併的（不是 bot）| Step 1.55 |
+| 2 | 至少一個宣告 `#N` 的 PR 已合併到預設 branch，而且是人的帳號合併的（不是 bot）| Step 0.7 |
 | 3 | checklist gate 通過 | Step 0 |
 | 4 | 找得到引用 `#N` 的 commit，而且歷史是完整的 | Step 1 |
 | 5 | 附件與 manifest 一致；雲端沒有 manifest 而 issue 有附件時不成立 | Step 1.4 |
@@ -516,8 +516,8 @@ TaskCreate(name="report_result", description="輸出關閉後的 issue URL 與 c
 | 7 | 每一個提到 `#N` 的已合併 PR，內容都確認在預設 branch 上；讀不到或無法確認都不成立 | Step 1.55 |
 | 8 | spec 封存檢查是 `pass` | Step 1.57 |
 | 9 | semantic gate 有執行到，而且 0 個警告 | Step 1.6 |
-| 10 | 最新一則受信任的 verify 報告是 PASS、沒有 Blocking。只缺跨模型那一席不算不成立，寫進 summary | Step 3.8 |
-| 11 | 合併之後，issue 與 PR 上沒有別人的新留言，issue 也沒有被重新打開 | Step 3.8 |
+| 10 | 最新一則受信任的 verify 報告是 PASS、沒有 Blocking。只缺跨模型那一席不算不成立，寫進 summary | Step 0.7 |
+| 11 | 合併之後，issue 與 PR 上沒有別人的新留言，issue 也沒有被重新打開 | Step 0.7 |
 | 12 | 這個 session 沒有 hold，summary 的隱私檢查沒有命中 | Step 4 |
 
 收到 `ORCHESTRATED BY /idd-all` 指示、或是 `--retroactive` 時略過這一步。其他情況每張 issue 跑一次（批次逐張跑）；它只讀不寫：
