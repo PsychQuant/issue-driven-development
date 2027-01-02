@@ -102,7 +102,7 @@ _idd_cloud_merge_lines() { # the combined difference of merge commits → the li
 
 idd_cloud_commit_doubts() {
   # exit 0 no doubt; 1 doubts a person may see and approve; 2 the check itself failed (`doubt: error:` lines): no approval
-  # releases that (#778). Every git call is checked on its own, never through a pipe whose last command hides it.
+  # releases that (#778). The address in the trailer Claude Code writes is nobody's: the sed drops it and no more (#903). Every git call is checked on its own, never through a pipe whose last command hides it.
   local dir="$1" range="$2..$3" public="${4:+^$4}" rc=0 err=0 tmp hits self ids own k
   local g=(git -C "$dir" -c core.quotepath=false log --no-color --no-textconv --no-ext-diff --submodule=short --ignore-submodules=none)
   tmp="$(mktemp -d)" || { echo "doubt: error: no temporary directory for the check"; return 2; }
@@ -116,7 +116,6 @@ idd_cloud_commit_doubts() {
      || ! LC_ALL=C sed -E 's/^(Co-[Aa]uthored-[Bb]y: [^<]*)<noreply@anthropic\.com>[[:space:]]*$/\1/' "$tmp/msgs" > "$tmp/msgs1" || ! mv "$tmp/msgs1" "$tmp/msgs"; then
     rm -rf "$tmp"; echo "doubt: error: the commits $range cannot be read"; return 2
   fi
-  # (the sed above: the address in the trailer that Claude Code writes is nobody's; the rest of that line is read)
   # the messages, and the lines the range adds: a removed or unchanged line is not published by this push
   if ! { cat "$tmp/msgs" && { grep -E '^\+' "$tmp/diff"; [ $? -le 1 ]; }; } > "$tmp/added"; then
     rm -rf "$tmp"; echo "doubt: error: the added lines of $range cannot be collected"; return 2
