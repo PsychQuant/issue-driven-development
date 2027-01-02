@@ -342,7 +342,7 @@ done
 # The lookup answers in zsh as well: zsh's `type` has no -P, and the Bash tool runs the user's shell.
 for f in "$REF" "$ALL" "$IMPL" "$PLAN"; do
   assert_eq "$(basename "$f" .md) in $(basename "$(dirname "$f")"): every block leaves type -P to bash" "" \
-    "$(awk '/^ *```bash$/{b=1; next} /^ *```$/{b=0} b' "$f" | sed "s/bash -c '[^']*'//g; s/#.*//" | { grep 'type -P' || [ $? = 1 ]; })"
+    "$(awk '/^ *```(bash|text)$/{b=1; next} /^ *```$/{b=0} b' "$f" | sed "s/bash -c '[^']*'//g; s/#.*//" | { grep 'type -P' || [ $? = 1 ]; })"
 done
 cat "$REF" "$ALL" "$PLAN" | { grep -oE "SPECTRA=[$][(].*type -P spxa'?[)]" || [ $? = 1 ]; } | sort -u > "$W/lookups"
 assert_eq "the skills and the contract hold one form of the lookup" 1 "$(wc -l < "$W/lookups" | tr -d ' ')"

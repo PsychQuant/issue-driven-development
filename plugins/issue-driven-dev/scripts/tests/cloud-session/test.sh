@@ -1017,6 +1017,10 @@ done
 python3 -I "$HERE/text-check.py" "$PLUGIN" > "$W/text"; assert_exit "the text check ran" 0 $?
 while IFS= read -r line; do assert_grep "${line%%: [*}" ": []" "$line"; done < "$W/text"
 assert_eq "… all ten answers" 10 "$(grep -c . "$W/text")"
+# a block labelled text because it calls a tool of Claude holds shell all the same: a command in it is read as well (#414)
+mkdir -p "$W/plug/scripts"; cp -R "$PLUGIN/skills" "$PLUGIN/references" "$W/plug/"; cp -R "$PLUGIN/scripts/lib" "$W/plug/scripts/"
+awk '/^Skill\(skill="spectra-apply"/ { print "gh pr merge 7 --squash" } { print }' "$ALL" > "$W/plug/skills/idd-all/SKILL.md"
+assert_grep "a command beside a tool call is found" 'skills/idd-all/SKILL.md: gh pr merge 7 --squash' "$(python3 -I "$HERE/text-check.py" "$W/plug")"
 while IFS= read -r req; do case "$req" in ''|'#'*) ;; *) assert_output_grep "the setup script pins $req" "$req" "$REF" ;; esac; done < "$PLUGIN/scripts/requirements-egress.txt"
 
 # spec-example: cloud-session-runtime / the report of a cloud verify names the missing leg

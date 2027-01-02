@@ -12,6 +12,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, ROOT + "/scripts/lib")
 import gh_egress_rest  # noqa: E402
 import gh_rest  # noqa: E402
+import skillblocks  # noqa: E402
 
 PORCELAIN = re.compile(r"\bgh (issue|pr|repo|label|auth|run|release|search|project|workflow) ([a-z-]+)")
 # The lines of idd-all that call porcelain and do not run in a cloud session: the auth check that falls back to REST, the
@@ -25,14 +26,10 @@ def read(path):
 
 
 def code(text):
-    """The lines of the fenced shell code, continuations joined, without comments and without lines that only print."""
-    fenced, lang = [], None
-    for line in text.split("\n"):
-        fence = re.match(r"[ \t]*(```+|~~~+)[ \t]*(\w*)", line)
-        if fence:
-            lang = (fence.group(2) or "-") if lang is None else None
-        elif lang in ("bash", "sh"):
-            fenced.append(line)
+    """The lines of the fenced shell code, continuations joined, without comments and without lines that only print. A
+    `text` block with a tool call counts: it holds the commands to run between the calls (#414)."""
+    fenced = [body for _, label, body in skillblocks.fences(text)
+              if skillblocks.is_bash(label) or (label == "text" and skillblocks.tool_call(body))]
     for line in re.sub(r"\\\n\s*", " ", "\n".join(fenced)).split("\n"):
         line = re.sub(r"(^|\s)#.*$", "", line)
         if not re.match(r"\s*((echo|printf|abort)\b|local pattern=)", line):   # a pattern to look for is not a call
