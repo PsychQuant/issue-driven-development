@@ -222,6 +222,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the system refused the signal, `codex-call` went on until its own limit, and the line was that of any other timeout. The
   line of `verify-round.py probe` and `close-stage.py init` now also says `the call (pid N) could not be ended`. The answer
   is still "cannot tell", with the same exit code. Change `idd-885-probe-names-pid`.
+- **Verify rounds that go round in circles are seen when the defect changed file, and the next fix first asks whether the
+  rule itself is the cause (#981).** One kind of defect in three rounds counted only in one file, so a hook that was written
+  again in another language was seen a round late. It now counts as well when the defect is on a line the last fix wrote,
+  or when its file was renamed or is gone; the report names the files. The names in the reports decide what is one kind, so a
+  kind is named after the rule that is broken: three unrelated defects under one wide name can still be taken for a loop. In
+  such a round the fix starts with a `**Rule**:` line in its plan: a simpler rule replaces the old one and the special cases
+  go with their scenarios, or the rule stays, or it was not one rule. A scenario somebody asked for is not deleted without
+  asking. In every fix round a new scenario needs somebody who asked for it; the example of a reviewer is none. The rules for
+  stopping and merging are as before. A round that changes only text still takes all seats; that part of the issue is
+  open. Change `idd-981-rounds-that-change-file`.
 - **The actionability gate is one script that the skills call, not a block each of them carries (#370).** The steps around
   the gate's rules (fetch the latest trusted Diagnosis, read the three signals, ask for the verdict, print it) stood in
   `idd-implement` twice, in `idd-plan`, in `idd-all` and in the reference, and as a variant in `idd-list`; a test held four
