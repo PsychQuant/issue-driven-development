@@ -12,6 +12,7 @@
 - Step 4 經 `gh-egress.sh` 貼出；貼之前 `reorganize-downstream.py check` 核對沒讀到的來源在「沒有查的來源」各有一行。
 - 對照文件拿掉 not ported 那一列，更正「`gh api search/…` 不能用」。
 - `idd-reorganize` 不再用名稱搜尋，從 `repo-current-name` 的清單拿掉。
+- 規格裡直接使用 `scripts/lib/issuerefs.py` 的程式清單加上 `reorganize-downstream.py`。
 
 `idd-find`、`idd-ask` 能不能在雲端跑，不在這裡。
 
@@ -24,11 +25,12 @@
 ### Modified Capabilities
 
 - `cloud-session-runtime`
+- `idd-existing-work-lookup`
 - `repo-current-name`
 
 ## Impact
 
-- Affected specs: `cloud-session-runtime`, `repo-current-name`
+- Affected specs: `cloud-session-runtime`, `idd-existing-work-lookup`, `repo-current-name`
 - Affected code:
   - New: `plugins/issue-driven-dev/scripts/reorganize-downstream.py`, `plugins/issue-driven-dev/scripts/tests/reorganize-cloud/test.sh`
   - Modified: `plugins/issue-driven-dev/skills/idd-reorganize/SKILL.md`, `plugins/issue-driven-dev/scripts/cloud-post-prep.sh`, `plugins/issue-driven-dev/scripts/lib/cloud-post.sh`, `plugins/issue-driven-dev/scripts/lib/cloud-gh.sh`, `plugins/issue-driven-dev/references/claude-code-remote-tools.md`, `plugins/issue-driven-dev/references/config-protocol.md`, `plugins/issue-driven-dev/references/pr-issue-matching.md`, `plugins/issue-driven-dev/README.md`
