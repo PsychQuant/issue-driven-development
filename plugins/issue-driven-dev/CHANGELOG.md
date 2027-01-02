@@ -487,10 +487,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that a pull request it could not read names no issue; the gate of a meeting printed nothing. A question to the user now
   stands in the text and not as a command in the block. When nobody is there to answer, the run log of `/idd-issue` stays
   local instead of waiting for an answer. Its label for a discussion is made with the fields of `discussion_label`, which
-  the block reads from the configuration itself. An image that cannot be copied is named and left out. `block-values.py`
-  knows six more values (`pr`, `sha`, `branch`, `axis`, `mode`, `yesno`), and the test that counts such reads also sees
-  functions, `$@`, blocks labelled `sh` or `shell` and blocks without a language, for every skill. `/idd-all`, the long
-  block of `/idd-verify` and what is left in the other skills follow. Changes `idd-414-silent-gates` and `idd-414-fix1`.
+  the block reads from the configuration itself. An image that cannot be copied is named and left out. `/idd-close` files
+  nothing when an item of the list still holds the text of the template, and a path with a line break in it is refused.
+  `block-values.py` knows six more values (`pr`, `sha`, `branch`, `axis`, `mode`, `yesno`), and the test that counts such
+  reads also sees functions, `$@`, blocks labelled `sh` or `shell`, blocks in a quote and blocks without a language, for
+  every skill. The blocks in a quote add 3 to the number of `/idd-implement` and 2 each to those of `/idd-list` and
+  `/idd-verify`. `/idd-all`, the long block of `/idd-verify` and what is left in the other skills follow. Changes
+  `idd-414-silent-gates`, `idd-414-fix1` and `idd-414-fix2`.
 
 ## [7.2.0] - 2027-01-02
 

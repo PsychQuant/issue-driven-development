@@ -30,13 +30,15 @@ helper 認得的種類是封閉列舉，只有這十二種，不得自創：
 | `'<attended or unattended>'` | `mode` | 有沒有人在場：`attended` 或 `unattended` |
 | `'<yes or no>'` | `yesno` | `yes` 或 `no` |
 
+路徑裡有控制字元（例如換行）時也拒絕：印出來會多一行，看起來像區塊自己寫的。
+
 同一種可以給兩次以上（`dir="$CWD" dir="$VERIFY_DIR"`），被拒絕的那個會說是第幾個（`dir (2nd) is empty`）。只有 `issues` 不行：兩份清單印在一起分不開。
 
 清單用 `issues`：`LIST=$(… issues="$ISSUES") || exit 1`，再 `for N in $(printf '%s' "$LIST")`。空的清單會被拒絕，所以迴圈不會安靜地跑零次。
 
 可以不給的值寫 `none`，區塊自己把它換成空的。空值一律停下，所以「沒有」和「忘了填」分得開。
 
-下一個區塊要用的結果，這個區塊要**印出來**（`echo "SCRUB_LEVEL=$SCRUB_LEVEL"`）。只設變數的區塊等於沒有做。
+下一個區塊要用的結果，這個區塊要**印出來**（`echo "SCRUB_LEVEL=$SCRUB_LEVEL"`）。只設變數的區塊等於沒有做。值是一段文字時（路徑、標題、label 的名稱）用 `printf '%s\n'` 印，不用 `echo`：zsh 的 `echo` 會展開值裡的 `\n`。
 
 上表以外的值，placeholder 的名稱說明要填什麼（`'<SOURCE_TYPE>'`、`'<TASKS_FILE>'`、`'<RUN_ID or none>'`），由區塊自己檢查：空的、或還是 placeholder，就說明原因並停下。只有這幾種：
 
@@ -47,11 +49,11 @@ helper 認得的種類是封閉列舉，只有這十二種，不得自創：
 - 設定檔裡的文字（label 的名稱與說明）：不填進區塊，區塊自己用 `jq` 讀設定檔。
 - 一次呼叫裡建的暫存目錄：只在那一次呼叫裡用。建目錄、使用、清理寫在同一個區塊。
 
-從 JSON 檔取值的區塊，先確認檔案讀得到、裡面只有一個 JSON 值（`jq -s` 之後看 `length`）、要用的欄位都在。要建立的檔案已經在那裡就停下，不覆寫。
+從 JSON 檔取值的區塊，先確認檔案讀得到、裡面只有一個 JSON 值（`jq -s` 之後看 `length`）、要用的欄位都在，而且都填了（不是空白，也不是整個 `<…>`）。要建立的檔案已經在那裡就停下，不覆寫。
 
 ## 檢查
 
-`scripts/tests/cross-block-vars` 掃每個 SKILL.md 標成 `bash` 的區塊（`sh` 與 `shell` 一樣），找出「讀了本區塊沒有設的變數」，逐 skill 記在 `limits.tsv`，數量只准減少。改掉一處就把那個 skill 的數字調低；新的 skill 從 0 開始，沒有例外的 skill。一起算的還有：只有別的區塊才定義的 function、function 外面的 `$@` 與 `$1`，以及沒有標語言、內容是 shell 的區塊：它的讀取之外再多算一個，要標上語言。掃描看得到更多寫法時重新量，數字可以因此變大，原因寫在那一行的註解。環境變數的白名單在 `scripts/lib/skillblocks.py`；`GITHUB_REPO` 不在裡面，也不得加入。
+`scripts/tests/cross-block-vars` 掃每個 SKILL.md 標成 `bash` 的區塊（`sh` 與 `shell` 一樣，寫在引用裡的也算），找出「讀了本區塊沒有設的變數」，逐 skill 記在 `limits.tsv`，數量只准減少。改掉一處就把那個 skill 的數字調低；新的 skill 從 0 開始，沒有例外的 skill。一起算的還有：只有別的區塊才定義的 function、function 外面的 `$@` 與 `$1`，以及沒有標語言、內容是 shell 的區塊：它的讀取之外再多算一個，要標上語言。掃描看得到更多寫法時重新量，數字可以因此變大，原因寫在那一行的註解。環境變數的白名單在 `scripts/lib/skillblocks.py`；`GITHUB_REPO` 不在裡面，也不得加入。
 
 有工具呼叫（`Skill(`、`AskUserQuestion(`，在一行的哪個位置都算）的區塊 Bash 跑不動：標成 `text`，不標 `bash`。標成 `bash` 的會多算一個。
 
