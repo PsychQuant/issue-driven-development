@@ -3869,7 +3869,7 @@ def before_push(a):
     """pr-check --cwd C --repo O/R --before-push B, for a run that names its issue, which pushes with git push: may B be
     pushed without asking, or is its pull request open and a push may ask an owner for a review (check_open_pr_owners)?"""
     if set(a) != {"--cwd", "--repo", "--before-push"} or not os.path.isdir(a["--cwd"]) or not REPO_RE.match(a["--repo"]) \
-            or not BRANCH_RE.match(a["--before-push"]):
+            or not ref_format_ok(a["--cwd"], a["--before-push"]):   # any name git takes: the run only reads it
         return usage("pr-check --before-push <branch> needs --cwd <dir> and --repo owner/repo, and nothing else")
     try:
         default = (gh_json(["api", f"repos/{a['--repo']}"], f"the default branch of {a['--repo']}") or {}).get("default_branch")
