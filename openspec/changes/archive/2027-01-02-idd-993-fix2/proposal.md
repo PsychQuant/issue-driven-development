@@ -35,4 +35,4 @@
 
 - Affected specs: `idd-existing-work-lookup`
 - Affected code:
-  - Modified: plugins/issue-driven-dev/skills/idd-verify/SKILL.md, plugins/issue-driven-dev/skills/idd-report/SKILL.md, plugins/issue-driven-dev/references/external-agent-delegation.md, plugins/issue-driven-dev/references/pr-issue-matching.md, plugins/issue-driven-dev/CHANGELOG.md, plugins/issue-driven-dev/scripts/tests/commit-issue-ref/test.sh
+  - Modified: plugins/issue-driven-dev/skills/idd-verify/SKILL.md, plugins/issue-driven-dev/skills/idd-report/SKILL.md, plugins/issue-driven-dev/references/external-agent-delegation.md, plugins/issue-driven-dev/references/pr-issue-matching.md, plugins/issue-driven-dev/CHANGELOG.md, plugins/issue-driven-dev/scripts/tests/commit-issue-ref/test.sh, plugins/issue-driven-dev/scripts/marketplace-members.py（只改一行註解）

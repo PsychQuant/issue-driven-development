@@ -501,11 +501,11 @@ A step that looks for the commits that reference issue N SHALL run `git log -E -
 - `#N`, with nothing of A-Z, a-z, 0-9, `_`, `/` or `-` right before `#`;
 - `OWNER/REPO#N` of that repository, in any letter case, with nothing of A-Z, a-z, 0-9, `_`, `.`, `/` or `-` right before `OWNER`.
 
-In both no digit follows N. `#N` with any other repository in front is another issue. Without `--repo` the script SHALL print the pattern of `#N` alone.
+In both no digit follows N. `#N` with any other repository in front is another issue. Without `--repo` the script SHALL print the pattern of `#N` alone. The options of the script SHALL come before N, in any order.
 
 `scripts/issue-ref.py` SHALL refuse anything that is not an issue number (1 to 9 digits, no leading zero) and a value of `--repo` that does not name a repository, the empty one included, with exit 2 and nothing on stdout. Its message SHALL NOT show a refused value of `--repo`, which can be a URL with a credential in it. `HOST/OWNER/REPO` names `OWNER/REPO`. The blocks of `idd-close` Step 1 and Step 1.6, `idd-update` Step 3 and `idd-issue` Step 4.8 take `OWNER/REPO` only: `scripts/block-values.py` checks their values first, and with a host in front they stop and say so. A step SHALL NOT run the lookup when the pattern could not be built, since an empty `--grep` matches every commit, and SHALL NOT go on with the pattern of `#N` alone when it does not know the repository. One call is made without a repository, `scripts/marketplace-members.py` without `--github-repo` (capability `distribution-detection`); no step makes it.
 
-Only the name that is passed counts. `idd-verify` Step 0.5, `idd-report` and `idd-reorganize`, which take the repository's current name for a search (capability `repo-current-name`), SHALL take it before they look up the commits. `idd-issue` Step 4.8 lists the commits made since the umbrella issue was created: it SHALL read that date from the repository the issue lives in, and SHALL stop when it gets no date.
+Only the name that is passed counts. `idd-verify` Step 0.5, `idd-report` and `idd-reorganize`, which take the repository's current name for a search (capability `repo-current-name`), SHALL take it before they look up the commits. When that gives them a new name, a commit with the old name in front is not found, whenever it was made: no step searches a second time under another name. `idd-issue` Step 4.8 lists the commits made since the umbrella issue was created: it SHALL read that date from the repository the issue lives in, and SHALL stop when it gets no date.
 
 The steps are this closed list: `idd-update` Step 3, `idd-close` Step 1, Step 1.6 (with `scripts/close-final-state.py`, which reads its pattern as an extended expression), Step 4.5, its summaries of a cluster close and its Step 2 draft of `--retroactive`, `idd-issue` Step 4.8, `idd-verify` Step 0.5, the evidence check of a reply by `idd-comment`, the report of `idd-all-chain`, `idd-report`, `idd-reorganize`, and `scripts/marketplace-members.py`, `scripts/ic-stale.py` and `scripts/no-repo-change.py`, which take the same pattern from the module. No step of the list is exempt. Other programs tell the commits of an issue apart by rules of their own, among them evidence E6 of `scripts/check-existing-work.sh`, `scripts/rest-queue.py`, `scripts/close-stage.py`, `scripts/spec-change.py`, `scripts/run-route.sh` and `scripts/take-branch.sh`; this requirement does not say which commits they count.
 
@@ -553,7 +553,7 @@ The check of `idd-verify` that a PR refs the issue SHALL compare whole lines of 
 | `Refs #10 in a subject` | yes |
 | `#10 at the start` | yes |
 | `ends with #10.` | yes |
-| a message whose third line is `Refs #10` | yes |
+| a message with `Refs #10` on a later line | yes |
 | `bestASR #107 unrelated` | no |
 | `x#100 glued` | no |
 | `cross-repo PsychQuant/other#10 mention` | no |
@@ -572,7 +572,7 @@ The check of `idd-verify` that a PR refs the issue SHALL compare whole lines of 
 | `the full form (acme/my.repo#20)` | yes | no |
 | `other letter case (Acme/My.Repo#20)` | yes | no |
 | `acme/my.repo#20 at the start` | yes | no |
-| a message whose third line is `Refs acme/my.repo#20` | yes | no |
+| a message with `Refs acme/my.repo#20` on a later line | yes | no |
 | `the short form (#20)` | yes | yes |
 | `another owner (other/my.repo#20)` | no | no |
 | `another name (acme/myXrepo#20)` | no | no |
@@ -604,7 +604,7 @@ The check of `idd-verify` that a PR refs the issue SHALL compare whole lines of 
 
 
 <!-- @trace
-source: idd-993-fix1
+source: idd-993-fix2
 updated: 2027-01-02
 code:
   - plugins/issue-driven-dev/scripts/lib/issuerefs.py
@@ -623,6 +623,7 @@ code:
   - plugins/issue-driven-dev/references/pr-issue-matching.md
   - plugins/issue-driven-dev/references/batch-and-cluster.md
   - plugins/issue-driven-dev/references/usecase-routing.md
+  - plugins/issue-driven-dev/references/external-agent-delegation.md
   - plugins/issue-driven-dev/CHANGELOG.md
   - docs/commands.md
 tests:
