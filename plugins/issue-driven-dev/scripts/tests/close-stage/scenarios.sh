@@ -3091,7 +3091,7 @@ pr_scenario stop-runid
 assert_grep "init: the run state carries a run_id" '"run_id": "' "$(cat "$C/.claude/.idd/state/idd-all-run-7.json")"
 # spec-example: idd-pr-hitl-modes / a round that names its run
 pr_scenario run-id; RID=$(state_val 'st["run_id"]'); OTHER=0123456789abcdef   # #618
-assert_grep "init prints the run_id" "run_id: " "$(python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch idd/7-x --default main --review no --in-chain no --stop none --merged-branch keep --rest-root none --rest-token none | tail -1)"
+assert_grep "init prints the run_id" "run_id: " "$(python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch idd/7-x --default main --review no --in-chain no --stop none --merged-branch keep --rest-root none --rest-token none | grep "^run_id: ")"
 RID=$(state_val 'st["run_id"]')   # … and the value it printed is accepted below
 id_gate() { G=$(IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" gate --cwd "$C" --repo $REPO --issue $N --sha "$SHA" --base "$(base_of "$SHA")" --run-id "$1" --write-answer yes 2>/dev/null); RC=$?; }
 id_next() { NX=$(python3 "$CS" next --cwd "$C" --repo $REPO --issue $N --run-id "$1" 2>/dev/null); RC=$?; }
