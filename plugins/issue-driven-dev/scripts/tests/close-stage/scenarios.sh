@@ -205,16 +205,26 @@ merge_setting() {
   local d="$S/setting"; rm -rf "$d"; git clone -q "$S/o/r.git" "$d"; mkdir -p "$d/.claude/.idd"; printf '%s' "$1" > "$d/.claude/.idd/repo.json"
   git -C "$d" add -f .claude/.idd/repo.json; git -C "$d" commit -q -m "setting"; git -C "$d" push -q origin main
 }
-pr_scenario setting-hold; merge_setting '{"auto_merge": false}'; run_stage; stop_case "the repository leaves merges to a person" "repository setting — auto_merge is false in .claude/.idd/repo.json on origin/main"
+set_first() { # text [path] → with that setting on origin's default branch before the work of the run began: a scenario of that path, ready to merge or to push
+  merge_setting "$1"; git -C "$C" pull -q origin main; [ "${2:-PR}" != PR ] || git -C "$C" checkout -q -b idd/7-x
+  work_commit "feat: thing (#7)"; pr_fixture "$SHA"; verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE"; init_state "${2:-PR}"
+}
+new_scenario setting-hold; set_first '{"auto_merge": false}'; run_stage; stop_case "the repository leaves merges to a person" "repository setting — auto_merge is false in .claude/.idd/repo.json on origin/main"
 assert_eq "the repository leaves merges to a person: CI is not run for it" "0" "$(calls_with '"ci-gate", "run"')"
-pr_scenario setting-bad; merge_setting '{"auto_merge": "no"}'; run_stage; stop_case "a setting that cannot be used" "cannot be used: auto_merge is not true or false"
+new_scenario setting-bad; set_first '{"auto_merge": "no"}'; run_stage; stop_case "a setting that cannot be used" "cannot be used: auto_merge is not true or false"
 new_scenario setting-true; merge_setting '{"auto_merge": true}'; git -C "$C" pull -q origin main; git -C "$C" checkout -q -b idd/7-x
 mkdir -p "$C/.claude/.idd"; printf '{"auto_merge": false}' > "$C/.claude/.idd/repo.json"; git -C "$C" add -f .claude/.idd/repo.json; work_commit "feat: thing (#7)"
 pr_fixture "$SHA"; verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE"; init_state PR; run_stage; merged_status "what the branch of the run itself writes into the file does not count"
 pr_scenario setting-during-ci; printf '%s\n' ". '$S/hook.sh'" > "$S/gh/on-ci-gate.sh"
-{ printf 'S=%q\n' "$S"; declare -f merge_setting; echo "merge_setting '{\"auto_merge\": false}'"; } > "$S/hook.sh"; run_stage; stop_case "set while CI ran" "repository setting — auto_merge is false"
+{ printf 'S=%q\n' "$S"; declare -f merge_setting; echo "merge_setting '{\"auto_merge\": false}'"; } > "$S/hook.sh"; run_stage; stop_case "set while CI ran" "the branch is behind main"
 pr_scenario setting-last; printf '%s\n' ". '$S/hook.sh'" > "$S/gh/on-people.sh"
 { printf 'S=%q\n' "$S"; declare -f merge_setting; echo "merge_setting '{\"auto_merge\": false}'"; } > "$S/hook.sh"; run_stage; stop_case "set after the default branch was read for the last time but one" "repository setting — auto_merge is false"
+# a failed verify is the reason the person has to hear: the setting is no reason of its own then
+setting_failed() { # label path → the setting is there, and the newest verify report says FAIL
+  set_first '{"auto_merge": false}' "$2"; rm -f "$S/gh/comments.json"; verify_comment me "$SHA" "$(base_of "$SHA")" "**FAIL** — 1 blocking" "Blocking:a broken thing"; run_stage
+  stop_case "$1" "guardrail 1 (verify gate)"; refute_grep "$1: the setting does not hide it" "repository setting" "$(printf '%s' "$OUT" | field reason)"
+}
+new_scenario setting-failed; setting_failed "the setting and a failed verify" PR
 pr_scenario setting-init; merge_setting '{"auto_merge": false}'
 python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch idd/7-x --default main --review no --in-chain no --stop none --merged-branch delete --rest-root none --rest-token none > "$S/init.out" 2>&1
 assert_exit "init with the setting: the run is recorded" 0 "$?"
@@ -1547,8 +1557,9 @@ direct_scenario dhappy; run_stage
 assert_eq "direct: pushed" "pushed" "$(printf '%s' "$OUT" | field status)"
 assert_eq "direct: the remote has the verified commit" "$SHA" "$(git -C "$S/o/r.git" rev-parse main)"
 assert_eq "direct: the CI gate ran on the verified commit" "1" "$(calls_with "\"ci-gate\", \"run\", \"--commit\", \"$SHA\"")"
-direct_scenario setting-direct; merge_setting '{"auto_merge": false}'; BASE=$(git -C "$S/o/r.git" rev-parse main); run_stage; stop_case "direct: the repository leaves pushes to a person" "repository setting — auto_merge is false in .claude/.idd/repo.json on origin/main: not pushing"
+new_scenario setting-direct; set_first '{"auto_merge": false}' direct-commit; BASE=$(git -C "$S/o/r.git" rev-parse main); run_stage; stop_case "direct: the repository leaves pushes to a person" "repository setting — auto_merge is false in .claude/.idd/repo.json on origin/main: not pushing"
 assert_eq "direct: the repository leaves pushes to a person: nothing was pushed" "$BASE" "$(git -C "$S/o/r.git" rev-parse main)"
+new_scenario setting-direct-failed; setting_failed "direct: the setting and a failed verify" direct-commit
 direct_scenario setting-direct-ci; printf '%s\n' ". '$S/hook.sh'" > "$S/gh/on-ci-gate.sh"
 { printf 'S=%q\n' "$S"; declare -f merge_setting; echo "merge_setting '{\"auto_merge\": false}'"; } > "$S/hook.sh"; run_stage; stop_case "direct: set while CI ran" "repository setting — auto_merge is false"
 direct_scenario dci-pass; echo 0 > "$S/gh/ci-gate.rc"; run_stage
@@ -4398,6 +4409,34 @@ during_ci hold_lock -; IDD_REST_LOCK_WAIT=1 rest_stage; release_lock
 assert_true "rest: the lock held only from the CI wait on — it was taken during the CI wait" '[ -e "$S/gh/on-checks.sh.done" ]'
 stop_case "rest: the lock held only from the CI wait on — the recheck before the merge does not get it" "so its token cannot be checked again before the merge"
 assert_eq "rest: and nothing was merged" "0" "$(calls_with 'pr merge')"
+# the wait for that lock can be long: the setting of the repository is read after it (#460)
+setting_at_recheck() { # the setting reaches origin when the lock of the rest run is taken for the last look at the token
+  { printf 'S=%q\n' "$S"; declare -f merge_setting; echo "merge_setting '{\"auto_merge\": false}'"; } > "$S/hook.sh"
+  python3 - "$CS" "$S" <<'HOOK_PY'
+import os, sys
+cs, s = sys.argv[1:3]
+open(os.path.join(s, "stage.py"), "w").write(f"""import os, runpy, subprocess, sys
+sys.path.insert(0, os.path.join(os.path.dirname({cs!r}), "lib"))
+import reststate
+real = reststate.lock
+def lock(*a, **k):
+    fd = real(*a, **k)
+    if os.path.exists({s!r} + "/calls-done"):
+        return fd
+    import traceback
+    if any(f.name == "rest_recheck" for f in traceback.extract_stack()):
+        open({s!r} + "/calls-done", "w").close()
+        subprocess.run(["bash", {s!r} + "/hook.sh"], check=True, capture_output=True)
+    return fd
+reststate.lock = lock
+sys.argv[0] = {cs!r}
+runpy.run_path({cs!r}, run_name="__main__")
+""")
+HOOK_PY
+  CS="$S/stage.py"
+}
+rest_scenario setting-after-lock; setting_at_recheck; rest_stage
+stop_case "rest: the setting came while the stage waited for the lock of the rest run" "repository setting — auto_merge is false"
 # spec-example: idd-all-rest / the close stage writes under the lock of the run
 hold() { hold_lock; }
 # the run and the result of #7 in the directory of the scenario that runs now (C changes with each scenario)

@@ -2453,7 +2453,8 @@ def check_merge_queue(repo, branch):
 
 def check_repo_setting(cwd, default, tip=None, doing="merging"):
     """Stop unless the repository lets a run merge (#460), as its file says in `tip`, the commit the default branch of
-    origin was just read at; without `tip` origin is read now. Asked when the stage begins, and last of all before the
+    origin was just read at; without `tip` origin is read now. Asked when the stage begins, right after the verify gate
+    (whose reason comes first: a person is not to merge a round that failed) and before CI runs, and last of all before the
     merge or the push."""
     word, why = reposettings.auto_merge(cwd, tip, default) if tip else reposettings.auto_merge_now(cwd, default)
     if word != reposettings.MERGE:
@@ -2468,7 +2469,6 @@ def pr_base(cwd, repo, default, sha):
     wait can last 15 minutes and other PRs land meanwhile (r4 #1, #32, #38, #45).
     """
     tip = default_tip(cwd, default)
-    check_repo_setting(cwd, default, tip)
     if not holds(cwd, sha, tip):
         raise Stop(f"the branch is behind {default} (new commits landed during the run) — the merged tree was never "
                    "reviewed; update the branch and verify again")
@@ -2770,6 +2770,7 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False, a
 
     rc, gate = judge_report(repo, n, sha, base, since)
     merge_gate(st, rc, gate, sha, accept)
+    check_repo_setting(cwd, default, base)
 
     # Local CI decides; remote checks are waited for only in remote mode. With a local pass they are read once,
     # right before the merge, and reported (capability local-ci-gate: they do not block the merge decision).
@@ -2846,10 +2847,10 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False, a
         if any(again[k] != accept[k] for k in again):
             raise Stop("--accept-report: the decision changed while the close stage ran — not merging")
     before_landing(cwd, repo, n, st, sha, partial)
-    check_repo_setting(cwd, default)
 
     held = guard() if guard else None   # the token of the rest run, read again under its lock (#478)
     try:
+        check_repo_setting(cwd, default)   # after the wait for that lock, which can be long
         partial.update({"pr": pr["number"], "pr_url": pr.get("url"), "verified_sha": sha, "reviewed_base": base,
                         "verify_url": gate.get("verify_url"), "ci": ci, "local_ci": local,
                         "low_in_scope": gate.get("low_in_scope") or 0, "default": default, **remote,
@@ -2951,7 +2952,6 @@ def run_direct(st, cwd, repo, n, partial, guard=None, retry=False):
     if cur != default:
         raise Stop(f"the fix is on '{cur}', not on the default branch '{default}' — not pushing, not closing")
     base = default_tip(cwd, default)
-    check_repo_setting(cwd, default, base, "pushing")
     head = git(cwd, "rev-parse", "HEAD")
     if not holds(cwd, head, base):
         raise Stop(f"origin/{default} has commits this clone does not — not pushing (no automatic rebase)")
@@ -2964,6 +2964,7 @@ def run_direct(st, cwd, repo, n, partial, guard=None, retry=False):
         raise Stop(f"the change edits CI ({', '.join(changed_ci[:3])}) — workflow changes are pushed by a person")
     rc, gate = judge_report(repo, n, head, base, parse_iso(st["created_at"]))
     merge_gate(st, rc, gate, head)
+    check_repo_setting(cwd, default, base, "pushing")
     # Local CI before the push. In remote mode there is no remote result for commits that were never pushed,
     # so the push proceeds and remote CI runs after it (as before #465).
     local = ci_step(cwd, n, st, head, retry, partial, lambda: ci_guardrail(cwd, head, st))
@@ -2990,9 +2991,9 @@ def run_direct(st, cwd, repo, n, partial, guard=None, retry=False):
         raise Stop("HEAD or the branch changed while the checks ran — not pushing")
     before_landing(cwd, repo, n, st, head, partial)
     check_push_rules(repo, default)   # again, last of all: a rule can be set while local CI runs
-    check_repo_setting(cwd, default, doing="pushing")   # and so can this one
     held = guard(act="push", doing="pushing") if guard else None   # the token of the rest run, read again under its lock (#583)
     try:
+        check_repo_setting(cwd, default, doing="pushing")   # and so can this one; after the wait for that lock, which can be long
         partial.update({"verified_sha": head, "push_attempted": True, "push_from": base, "push_to": head, "count": len(commits),
                         "reviewed_base": base, "verify_url": gate.get("verify_url"), "default": default, "local_ci": local,
                         "low_in_scope": gate.get("low_in_scope") or 0})   # what a push found from it reports (earlier_push)
