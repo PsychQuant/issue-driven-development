@@ -3,8 +3,9 @@
 #
 # Claude Code puts back only the beginning of a skill when it compacts the context, so the later steps of the long
 # skills were gone. scripts/skill-section.py prints one section, and each long skill says so at its top. This suite runs
-# the script on a made-up skill in a plugin of its own, and then on every section of every skill of this plugin
-# (every-section.py). The command in the text of the long skills is run as it is written there.
+# the script on a made-up skill in a plugin of its own, and then on every section of every skill of this plugin and of
+# many random ones (every-section.py, random-skills.py). Which headings a file has is read by a CommonMark parser there,
+# and not by the script under test. The command in the text of the long skills is run as it is written there.
 #
 # Not checked here: whether a session follows the paragraph, and what Claude Code keeps of a skill.
 set -u
@@ -14,6 +15,7 @@ PLUGIN="$(cd "$HERE/../../.." && pwd)"
 . "$PLUGIN/scripts/lib/assert-helpers.sh"
 W=$(mktemp -d) || { echo "FATAL: mktemp -d failed" >&2; exit 1; }
 trap 'rm -rf "$W"' EXIT
+python3 -c 'import markdown_it' 2>/dev/null || { echo "✗ markdown-it-py missing (scripts/requirements-egress.txt)" >&2; exit 1; }
 
 # A plugin of its own, in a folder with a space in its name. No copy, no suite: every check below would fail alike.
 DEMO="$W/my plugin"; mkdir -p "$DEMO/scripts" "$DEMO/skills/demo" "$DEMO/skills/long"
@@ -96,6 +98,12 @@ the second output
 
 ### Phase 3 in rest mode
 
+the text in rest mode
+
+## Phase 5c: push
+
+## Phase 5: release
+
 ## Report
 
 ## Report and close
@@ -109,6 +117,26 @@ the second output
 ```
 ## in a code block that nothing ends
 DEMO_END
+cat > "$W/headings" <<'EOH'      # all headings of it
+# /demo: a made-up skill
+## Phase 1: read
+### Step 0.5: the first
+### Step 0.5.1: the second
+### Step 0.6 the third
+## Phase 2b
+## Phase 2
+### Output
+### Output
+## Phase 3: work
+### Phase 3 in rest mode
+## Phase 5c: push
+## Phase 5: release
+## Report
+## Report and close
+## 核心原則
+## Tail
+EOH
+line_of() { grep -n -x -F -e "$1" "$DEMO/skills/demo/SKILL.md" | tail -1 | cut -d: -f1; }
 
 # ── which section ───────────────────────────────────────────────────────────
 # spectra-scenario: skill-section-reader / a later step is needed after a compaction / which section a text names
@@ -121,7 +149,9 @@ picks 'Step 0.5.1' '### Step 0.5.1: the second'
 picks 'Step 0.6' '### Step 0.6 the third'
 picks 'Phase 2' '## Phase 2'
 picks 'Phase 3: work' '## Phase 3: work'
+picks 'Phase 5' '## Phase 5: release'
 picks '## Phase 3:' '## Phase 3: work'
+picks '### Phase 3' '### Phase 3 in rest mode'
 picks 'Report' '## Report'
 picks '核心' '## 核心原則'
 
@@ -137,18 +167,29 @@ assert_grep "...in the C locale too" '沒有寫下來就不算。' "$(cat "$W/ou
 
 run demo 'Phase'
 assert_eq "several headings begin with the text: exit 1, no section" "1|" "$RC|$(cat "$W/out")"
-assert_eq "...and they are listed" '## Phase 1: read/## Phase 2b/## Phase 2/## Phase 3: work/### Phase 3 in rest mode' "$(offered)"
+assert_eq "...and they are listed" '## Phase 1: read/## Phase 2b/## Phase 2/## Phase 3: work/### Phase 3 in rest mode/## Phase 5c: push/## Phase 5: release' "$(offered)"
 run demo 'Phase 3'
 assert_eq "two headings with the same number: both are listed" '1|## Phase 3: work/### Phase 3 in rest mode' "$RC|$(offered)"
 run demo 'Step 0'
 assert_eq "no heading begins with the text: exit 1, no section" "1|" "$RC|$(cat "$W/out")"
-assert_grep "...and every heading is listed" '/### Step 0.5: the first/' "$(offered)"
+assert_eq "...and every heading is listed" "$(paste -s -d / - < "$W/headings")" "$(offered)"
 
 run demo 'Output'
 assert_eq "two headings with the same text: both are listed" '1|### Output/### Output' "$RC|$(offered)"
-LINE=$(sed -n 's/^ *\([0-9][0-9]*\) .*### Output$/\1/p' "$W/err" | tail -1)
-run demo 'Output' --from "${LINE:-1}"
+run demo 'Output' --from "$(line_of '### Output')"
 assert_eq "...and --from with its line picks one" "0|the second output" "$RC|$(sed -n 3p "$W/out")"
+OUTER=$(line_of '## Phase 3: work'); INNER=$(line_of '### Phase 3 in rest mode')
+run demo 'Phase 3' --from "$OUTER"
+assert_eq "one heading in the section of the other: the line of the outer one picks it" "0|## Phase 3: work/the text in rest mode" "$RC|$(first)/$(tail -2 "$W/out" | head -1)"
+run demo 'Phase 3' --from "$INNER"
+assert_eq "...and the line of the inner one picks that one" "0|### Phase 3 in rest mode" "$RC|$(first)"
+
+# spectra-scenario: skill-section-reader / a later step is needed after a compaction / where a page begins
+run demo 'Phase 3' --from "$((INNER + 2))"
+assert_eq "a line inside both: the inner one, from that line on, and the first line printed says so" \
+  "0|── skill-section: this page begins at line $((INNER + 2)), inside the section that starts at line $INNER|the text in rest mode" "$RC|$(first)|$(sed -n 2p "$W/out")"
+run demo 'Phase 1' --from "$(line_of '## Phase 1: read')"
+assert_eq "the line of the heading: nothing stands before the heading" "0|## Phase 1: read" "$RC|$(first)"
 
 # The command in a section is run as it stands: the plugin's folder is filled in, as Claude Code does when it loads a skill.
 run demo 'Phase 1'
@@ -158,29 +199,11 @@ refute_output_grep "...everywhere" 'CLAUDE_PLUGIN_ROOT' "$W/out"
 # ── what counts as a heading ────────────────────────────────────────────────
 # spectra-scenario: skill-section-reader / a later step is needed after a compaction / what counts as a heading
 echo "what counts as a heading"
-cat > "$W/headings" <<'EOH'
-# /demo: a made-up skill
-## Phase 1: read
-### Step 0.5: the first
-### Step 0.5.1: the second
-### Step 0.6 the third
-## Phase 2b
-## Phase 2
-### Output
-### Output
-## Phase 3: work
-### Phase 3 in rest mode
-## Report
-## Report and close
-## 核心原則
-## Tail
-EOH
 run demo
 assert_eq "without a text the path of the file and the headings are printed" "0|$DEMO/skills/demo/SKILL.md" "$RC|$(first)"
 sed -n 's/^ *[0-9][0-9]* *[0-9,][0-9,]*  \(#.*\)$/\1/p' "$W/out" > "$W/got"
 assert_eq "...only the real ones: not the frontmatter, not a quotation, not a line of a code block" "" "$(diff "$W/headings" "$W/got")"
-LINE=$(grep -n '^## Phase 2b$' "$DEMO/skills/demo/SKILL.md" | cut -d: -f1)
-assert_grep_re "...each with its line and its size in characters" "^ *$LINE +13  ## Phase 2b\$" "$(cat "$W/out")"
+assert_grep_re "...each with its line and its size in characters" "^ *$(line_of '## Phase 2b') +13  ## Phase 2b\$" "$(cat "$W/out")"
 
 # ── pages ───────────────────────────────────────────────────────────────────
 # spectra-scenario: skill-section-reader / a later step is needed after a compaction / a section longer than a page
@@ -192,6 +215,7 @@ out = ["# /long", "", "## Text", ""]
 out += ["%d %s" % (n, text) for n in range(100)]            # about 24,000 bytes, then a block that crosses 28,000
 out += ["```bash"] + ["# %d %s" % (n, text) for n in range(50)] + ["```", "after the block", "## Block `now`", "~~~"]
 out += ["%d %s" % (n, text) for n in range(150)] + ["~~~"]  # one block, longer than a page
+out += ["## One line", "before it", "x" * 27900] + ["after it"] * 20       # a line that a page has no room beside
 open(sys.argv[1], "w", encoding="utf-8").write("\n".join(out) + "\n")
 PY
 GOES_ON='the section goes on. Next page: '
@@ -209,16 +233,20 @@ long_lines() { sed -n "$1" "$DEMO/skills/long/SKILL.md"; }
 pages 'Text'
 assert_eq "a long section: every page is read with the command at the end of the one before" "$(long_lines '/^## Text/,/^after the block/p')" "$(cat "$W/pages")"
 assert_eq "...in two pages, without an error" "2|" "$N|$(cat "$W/err")"
-assert_eq "...the first ends before the code block that does not fit" '```bash' "$(sed -n 1p "$W/p2")"
+assert_eq "...the first ends before the code block that does not fit" '```bash' "$(sed -n 2p "$W/p2")"
 pages 'Block'
-assert_eq "a code block longer than a page is cut at the end of a line" "$(long_lines '/^## Block/,$p')" "$(cat "$W/pages")"
+assert_eq "a code block longer than a page is cut at the end of a line" "$(long_lines '/^## Block/,/^## One line/p' | sed '$d')" "$(cat "$W/pages")"
 assert_eq "...in two pages" 2 "$N"
-assert_grep "...and the next page says that it begins inside it" "this page begins inside the code block that starts at line" "$(sed -n 1p "$W/p2")"
+assert_grep_re "...and the next page says that it begins inside it" "this page begins at line [0-9]+, inside the section that starts at line [0-9]+ and the code block that starts at line [0-9]+\$" "$(sed -n 1p "$W/p2")"
 for p in p1 p2; do assert_true "no page is longer than 28,000 bytes ($p)" '[ "$(wc -c < "$W/$p" | tr -d " ")" -le 28000 ]'; done
-assert_grep "the heading in the next command cannot run anything: single quotes" "'Block \`now\`'" "$(tail -1 "$W/p1")"
+assert_grep "the heading in the next command cannot run anything: single quotes" "'## Block \`now\`'" "$(tail -1 "$W/p1")"
 refute_output_grep "the last page names no next one" "$GOES_ON" "$W/p2"
+pages 'One line'
+assert_eq "a line that does not fit beside the lines of the script is printed whole" "$(long_lines '/^## One line/,$p')" "$(cat "$W/pages")"
+assert_eq "...on a page of its own" "3|3" "$N|$(grep -c '' "$W/p2")"
 
 # ── what it refuses ─────────────────────────────────────────────────────────
+# spectra-scenario: skill-section-reader / a later step is needed after a compaction / what is refused
 echo "refuses"
 run nosuch; assert_eq "a skill the plugin does not have: exit 1" "1|" "$RC|$(cat "$W/out")"
 assert_grep "...and the skills are listed" "demo, long" "$(cat "$W/err")"
@@ -235,33 +263,71 @@ run demo 'Phase 1' --from x; assert_exit "--from with something else: exit 2" 2 
 run demo --from 3; assert_exit "--from without a heading: exit 2" 2 "$RC"
 run demo 'Phase 2b' --from 1; assert_eq "--from with a line outside the section: exit 1, no text" "1|" "$RC|$(cat "$W/out")"
 
-# ── the skills of this plugin ───────────────────────────────────────────────
+# ── every section ───────────────────────────────────────────────────────────
 # spectra-scenario: skill-section-reader / a later step is needed after a compaction / every section of every skill
 echo "every section of every skill"
-python3 -I "$HERE/every-section.py" "$PLUGIN" > "$W/every"; assert_exit "the check ran" 0 $?
+every() { # plugin: one line for each of its skills in $W/every
+  python3 "$HERE/every-section.py" "$1" > "$W/every"; assert_exit "the check ran" 0 $?
+  assert_eq "...on every skill" "$(ls "$1"/skills/*/SKILL.md | grep -c .)" "$(grep -c . "$W/every")"
+}
+every "$PLUGIN"
 while IFS= read -r line; do assert_grep_re "$line" ', 0 wrong$' "$line"; done < "$W/every"
-assert_eq "...on every skill" "$(ls "$PLUGIN"/skills/*/SKILL.md | grep -c .)" "$(grep -c . "$W/every")"
+
+# spectra-scenario: skill-section-reader / a later step is needed after a compaction / random skills
+SEED=905; COUNT=300
+mkdir -p "$W/random/scripts"; cp "$PLUGIN/scripts/skill-section.py" "$W/random/scripts/" 2>/dev/null
+python3 -I "$HERE/random-skills.py" "$W/random/skills" "$SEED" "$COUNT"
+every "$W/random"
+BAD=$(grep -v ', 0 wrong$' "$W/every" | head -1)
+assert_eq "$COUNT random skills: every section can be read (seed $SEED)" "$COUNT|" "$(grep -c . "$W/every")|$BAD"
+[ -z "$BAD" ] || { echo "seed $SEED, $BAD:"; cut -c1-60 "$W/random/skills/${BAD%%:*}/SKILL.md"; }
+
+# spectra-scenario: skill-section-reader / a step shows a comment that has a code block in it / the code blocks of every skill
+echo "the code blocks of every skill"
+python3 - "$PLUGIN" > "$W/blocks" <<'PY'
+import glob, os, re, sys
+from markdown_it import MarkdownIt
+count = 0
+for path in sorted(glob.glob(os.path.join(sys.argv[1], "skills/*/SKILL.md"))):
+    with open(path, encoding="utf-8") as f:
+        raw = f.read().split("\n")
+    skill, body = os.path.basename(os.path.dirname(path)), raw.index("---", 1) + 1      # the frontmatter is no Markdown
+    for t in MarkdownIt("commonmark").parse("\n" * body + "\n".join(raw[body:])):
+        if t.type != "fence":
+            continue
+        (first, end), fence, count = t.map, r"[\s>]*" + re.escape(t.markup) + t.markup[0] + "*", count + 1
+        if end - first < 2 or not re.fullmatch(fence + r"\s*", raw[end - 1]):
+            print("%s: nothing ends the block of line %d" % (skill, first + 1))
+        for i in range(first + 1, end - 1):
+            if re.match(fence + r"\s*\w", raw[i]):
+                print("%s: line %d begins a block in the block of line %d, and the end of it ends both" % (skill, i + 1, first + 1))
+print("read: %s" % (count > 0))
+PY
+assert_eq "each is closed, and one that shows another has a longer fence" "read: True" "$(cat "$W/blocks")"
 
 # spectra-scenario: skill-section-reader / the later steps are gone / the skills longer than 50,000 characters
 echo "what the long skills say"
 python3 -I - "$PLUGIN" > "$W/notes" <<'PY'
 import glob, os, re, sys
-NOTE = ("> **context 壓縮過之後（#905）**：", 'python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/skill-section.py"')
+COMMAND = 'python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/skill-section.py" %s "%s"'
+NOTE = ("> **context 壓縮過之後（#905）**：這份檔案只剩開頭，後面步驟的規則不見了。不要憑摘要的記憶做：做每一步之前，先讀那一節。"
+        "`" + COMMAND + "` 印出 %s；不給標題時印目錄。")
 for path in sorted(glob.glob(os.path.join(sys.argv[1], "skills/*/SKILL.md"))):
     name, text = os.path.basename(os.path.dirname(path)), open(path, encoding="utf-8").read()
     if len(text) <= 50000:
         continue
     title = re.search(r"^# .*\n\n", text, re.M)
     note = text[title.end():].split("\n", 1)[0] if title else ""          # the first paragraph under the title
-    command = re.search(r"`(%s [a-z-]+ \"[^\"`]+\")`" % re.escape(NOTE[1]), note)
-    ok = note.startswith(NOTE[0]) and title.end() + len(note) <= 5000 and command
-    print("%s|%s|%s" % (name, "yes" if ok else "no", command.group(1) if command else ""))
+    step = re.search(r" \"([^\"`]+)\"`", note)
+    step = step.group(1) if step else ""
+    ok = step and note == NOTE % (name, step, step) and title.end() + len(note) <= 5000
+    print("%s|%s|%s" % (name, "yes" if ok else "no", COMMAND % (name, step)))
 PY
 assert_true "some skills are that long" '[ -s "$W/notes" ]'
 while IFS='|' read -r name ok command; do
   assert_eq "$name: the first paragraph under the title says how to read a step back" yes "$ok"
   (cd "$W" && export CLAUDE_PLUGIN_ROOT="$PLUGIN" && eval "$command") > "$W/out" 2>&1 < /dev/null; RC=$?
-  assert_eq "$name: its command runs and is about this skill" "0|$name" "$RC|$(printf '%s\n' "$command" | sed -n 's/.*skill-section\.py" \([a-z-]*\) .*/\1/p')"
+  assert_eq "$name: its command runs" 0 "$RC"
   assert_grep "$name: ...and prints a section" '## ' "$(first)"
 done < "$W/notes"
 

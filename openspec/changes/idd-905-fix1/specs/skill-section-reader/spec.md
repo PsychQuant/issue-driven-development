@@ -27,7 +27,7 @@ In a `SKILL.md` of this plugin every code block SHALL be closed, and a code bloc
 - **What it cannot use**: for a skill, a heading, a line or other arguments that it cannot use, the script SHALL print nothing but the reason, on stderr, and exit 1 when the skill, the heading or the line is not there, and 2 for arguments of another form than these.
 - **Not a heading**: a line of the frontmatter, of a fenced code block, or of a quotation.
 - **The folder of the plugin**: `${CLAUDE_PLUGIN_ROOT}` SHALL be printed as the path of the plugin, as Claude Code does when it loads a skill, so that a command in the section runs as it stands.
-- **Pages**: a page SHALL be at most 28,000 bytes, because the Bash tool of Claude Code puts a longer output into a file; only a single line that does not fit there beside the lines of the script is printed whole. It SHALL end at the end of a line and not inside a code block, unless the block alone is longer than a page; the first line of the next page SHALL then say so. The last line of every page but the last SHALL hold the complete command for the next one.
+- **Pages**: a page SHALL be at most 28,000 bytes, because the Bash tool of Claude Code puts a longer output into a file; only a single line that does not fit there beside the lines of the script is printed whole. It SHALL end at the end of a line and not inside a code block, unless the block alone does not fit on a page; the first line of the next page SHALL then say so. The last line of every page but the last SHALL hold the complete command for the next one.
 
 #### Scenario: a later step is needed after a compaction
 

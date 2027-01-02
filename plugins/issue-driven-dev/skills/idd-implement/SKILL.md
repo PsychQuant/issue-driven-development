@@ -658,7 +658,7 @@ FIG_RC=$?; cat "$FIG_LIST"; [ "$FIG_RC" -eq 0 ] || echo "✗ 圖表沒有上傳�
 
 **Comment 實作摘要到 issue**（含圖片）：
 
-```bash
+````bash
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" comment $NUMBER --repo $GITHUB_REPO --scrub-attested "$SCRUB_LEVEL" --body "$(cat <<'EOF'
 <!-- idd:comment type=implementation-complete -->
 ## Implementation Complete
@@ -719,7 +719,7 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" comment $NUMBER --repo $GITHUB
 ### Next: verification pending
 EOF
 )"
-```
+````
 
 **與 Strategy 不同之處（#377）**：做法是你換的，使用者沒有定案，所以只在 Implementation Complete 寫這一行，不改寫 Diagnosis 的 `### Strategy`。使用者定案的改變照 [`rules/issue-write-back.md`](../../rules/issue-write-back.md) 寫回。根因寫錯不是換做法，照下面 Step 5.2 列成提議。
 

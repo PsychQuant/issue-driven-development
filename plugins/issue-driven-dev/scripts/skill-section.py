@@ -12,15 +12,17 @@ The file is skills/SKILL/SKILL.md of the plugin this script is in, whatever the 
 
 A section runs from its heading to the next heading of the same or a higher level. A line of the frontmatter or of a
 code block is not a heading. HEADING is compared without its #s. It has to end where a word or a number ends: `Step 0.5`
-does not mean `Step 0.5.1`. A heading that is HEADING and nothing more comes before one that only begins with it.
+does not mean `Step 0.5.1`. A heading that is HEADING and nothing more comes before one that only begins with it, and
+with #s a heading of that level before the others.
 
 `${CLAUDE_PLUGIN_ROOT}` is printed as the folder of the plugin, as Claude Code does when it loads a skill: a command in
 the section runs as it stands.
 
 A section longer than PAGE bytes is printed in pages. A page ends at the end of a line and not inside a code block,
 unless the block alone is longer than a page; then the next page says so at its top. The last line of a page names the
-command for the next one. Without that line the section ends there. --from LINE begins at that line of the file, and
-picks the section that has the line when several headings begin with HEADING.
+command for the next one. Without that line the section ends there. --from LINE begins at that line of the file, and the
+first line of a page says so when it is not the line of the heading. When several headings begin with HEADING, it picks
+the section that has the line, and the innermost one of sections inside each other.
 
 Exit: 0 printed · 1 no such skill, or not exactly one such heading (stderr lists what there is) · 2 usage.
 """
@@ -107,11 +109,13 @@ class Skill:
 
     def find(self, wanted, line):
         """The one heading that begins with the wanted text."""
+        level = len(re.match(r"\s*(#*)", wanted).group(1))
         text = re.sub(r"^\s*#+\s+", "", wanted).strip()
         if not text:
             raise Refused(2, "the heading is empty")
         found = [h for h in self.headings if h[2] == text] or [
             h for h in self.headings if h[2].startswith(text) and not WORD_GOES_ON.match(h[2], len(text))]
+        found = [h for h in found if h[1] == level] or found
         if not found:
             raise Refused(1, "no heading of %s begins with: %s\nIts headings (line, characters, heading):\n%s"
                           % (self.name, text, self.listing(self.headings)))
@@ -120,7 +124,7 @@ class Skill:
             if not inside:
                 raise Refused(1, "line %d is not in the section. Line, characters, heading:\n%s"
                               % (line + 1, self.listing(found)))
-            found = inside
+            found = inside[-1:]                                # sections with a line in common lie inside each other
         if len(found) > 1:
             raise Refused(1, "%d headings begin with: %s\nGive more of the heading, or --from with its line (line, "
                              "characters, heading):\n%s" % (len(found), text, self.listing(found)))
@@ -130,11 +134,15 @@ class Skill:
         """The section from the line `start` on: all that is left of it, or one page."""
         stop = self.end(heading)
         head = ""
-        if self.block[start] is not None:
-            head = "%sthis page begins inside the code block that starts at line %d\n" % (NOTE, self.block[start] + 1)
+        if start > heading[0]:
+            head = "%sthis page begins at line %d, inside the section that starts at line %d" % (NOTE, start + 1, heading[0] + 1)
+            if self.block[start] is not None:
+                head += " and the code block that starts at line %d" % (self.block[start] + 1)
+            head += "\n"
 
         def tail(end):
-            command = ["python3", "-I", script, self.name, heading[2], "--from", str(end + 1)]
+            title = "#" * heading[1] + " " + heading[2]        # a heading inside the section can have the same text
+            command = ["python3", "-I", script, self.name, title, "--from", str(end + 1)]
             return "%slines %d to %d of %d to %d; the section goes on. Next page: %s\n" % (
                 NOTE, start + 1, end, heading[0] + 1, stop, " ".join(shlex.quote(c) for c in command))
 
