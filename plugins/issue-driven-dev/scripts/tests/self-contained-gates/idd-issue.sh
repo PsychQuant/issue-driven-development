@@ -3,6 +3,7 @@
 #   idd-issue Step 1      no pasted image was staged; the plugin a source needs was not looked for
 #   idd-issue Step 3.B    the three checks of --parent, --blocked-by and --bundle-mode all passed: each looks at a flag
 #   idd-issue Step 3.5    a new label could not be read back: the function was in another block
+#   idd-issue Stage 4.5   nobody there to answer: the word ask that the detection prints stayed ask
 #   idd-issue Stage 4.5   no arm of the decision ran; "abort" called a function of another block and then said that the
 #                         run log was written
 I="$SK/idd-issue/SKILL.md"; fill() { new_shell "$sh" "$TMP/work" "$FILL_REPO" "$@"; }
@@ -34,6 +35,9 @@ printf '%s\n' "$staged" | while IFS= read -r f; do case "$f" in */idd-issue-atta
 paste_in "'$TMP/gone.png'"
 assert_exit "I2 an image the cache no longer has → a warning, and it goes on" 0 "$RC"; assert_grep "I2 … that names it" "gone.png no longer exists" "$OUT"
 assert_grep "I2 … and the end says that there is none" "→ no image was staged" "$OUT"
+PRE="cp() { printf '%s' \"\$2\" > '$TMP/copied-to'; echo 'cp: no space left' >&2; return 1; }"; paste_in "'$TMP/one a.png'"; PRE=""
+assert_exit "I2 an image that cannot be copied → a warning, and it goes on" 0 "$RC"; assert_grep "I2 … that names it" "one a.png could not be copied" "$OUT"
+refute_grep "I2 … it is not called staged" "→ Staged" "$OUT"; assert_file_absent "I2 … and no empty file is left to upload" "$(cat "$TMP/copied-to")"
 paste_in "'$TMP/one a.png' ''"
 assert_true "I2 an empty entry → stops before any image is staged (exit $RC)" "[ $RC -ne 0 ]"; refute_grep "I2 … none was" "Staged" "$OUT"
 
@@ -48,7 +52,7 @@ for t in "docx che-word-mcp" "doc che-word-mcp" "telegram che-telegram-mcp" "app
   assert_eq "I3 ${t% *}, the plugin is there → goes on" "0|psychquant-claude-plugins ${t#* }|→ source type: ${t% *}" "$RC|$(cat "$TMP/asked" 2>/dev/null)|$OUT"
 done
 source_is docx 1; assert_exit "I3 docx, the plugin is missing → stops" 1 "$RC"; assert_grep "I3 … and names it" 'che-word-mcp@psychquant-claude-plugins' "$OUT"
-for t in pdf srt text md mixed; do source_is $t 1; assert_eq "I3 $t needs no plugin" "0|→ source type: $t" "$RC|$OUT"; done
+for t in pdf srt text pasted-text md mixed; do source_is $t 1; assert_eq "I3 $t needs no plugin" "0|→ source type: $t" "$RC|$OUT"; done
 source_is word 0; assert_exit "I3 a word that is no source type → stops" 1 "$RC"; assert_grep "I3 … and the words are listed" "apple-notes" "$OUT"
 mv -f "$TMP/presence" "$PLUGIN_CHECK"
 
@@ -64,6 +68,7 @@ bundle o/r ordered 7 "50, 51,50"
 assert_exit "I4 all three flags, all good → passes" 0 "$RC"
 assert_grep "I4 … and prints the targets for the two handlers" "BLOCKED_TARGETS='50 51'" "$OUT"
 assert_grep "I4 … and the text for the parent" "BLOCKED_BY_LIST_FORMATTED='#50, #51'" "$OUT"
+PASSED="$(printf '%s\n' "$OUT" | sed -n 's/^.*passed: //p')"
 PRE='exec 2>/dev/null'; bundle o/r ordered 7 "50, 51,50"; PRE=""
 assert_eq "I4 … nothing is on stdout: CHILD_NUM=\$(…) takes the number of a child from it" "0|" "$RC|$OUT"
 while IFS='|' read -r args why; do
@@ -81,18 +86,34 @@ o/r '' none none|was not filled in
 o/r none '' none|was not filled in
 o/r none none ''|was not filled in
 ROWS
+# what the checks print is all that the next block needs: the line goes into it as it is
+require "I4 the block of --blocked-by was found" block "$I" '>>> blocked-by-handler'
+gh_answers "issue view 60 --repo o/r --json body --jq .body" "the body"
+PRE="$PASSED; BLOCKED_BY_LIST='50, 51,50'; CHILD_NUM=60; GITHUB_REPO=o/r; SCRUB_LEVEL=light"; new_shell "$sh" "$TMP/work"; PRE=""
+refute_grep "I4 … the block of --blocked-by takes the printed values: it was run through Gate 3" "Gate 3" "$OUT"
+assert_grep "I4 … and writes them on the child" "edit 60 --repo o/r --body > Blocked by #50" "$(cat "$WROTE" 2>/dev/null)"
 
 echo "idd-issue Step 3.5: a new label is read back ($sh)"
 gh_knows_nothing
 require "I5 the block was found" block "$I" 'gh label create "$LABEL_NAME"'
 as_written I5 "verified"
-label() { fill "s#'<LABEL_NAME>'#'$1'#" "s#'<LABEL_DESC>'#'Open question'#" "s#'<LABEL_COLOR>'#'0E8A16'#"; }
-gh_answers "label create to discuss --repo o/r --description Open question --color 0E8A16" ""
-gh_answers "api repos/o/r/labels/to%20discuss --jq .name" "to discuss"
-label "to discuss"
+L="$(git_fixture_mktemp)" || exit 1; git_fixture_init "$L"; mkdir "$L/.claude"; L_CONFIG="$L/.claude/issue-driven-dev.local.json"
+label() { new_shell "$sh" "$TMP/work" "$FILL_REPO" "s|'<CWD>'|'$L'|"; }   # its fields come from the configuration of the clone
+label_is() { printf '{"github_repo":"o/r","discussion_label":%s}' "$1" > "$L_CONFIG"; label; }
+gh_answers "api repos/o/r/labels/to%20discuss --jq .name" "to discuss"; gh_answers "api repos/o/r/labels/discussion --jq .name" "discussion"
+QUOTED="It's \"open\" \$(date)"   # free text: a quote in it must not reach the shell line
+label_is "{\"name\":\"to discuss\",\"description\":$(jq -n --arg d "$QUOTED" '$d'),\"color\":\"AA0000\"}"
 assert_exit "I5 the label can be read back → 0" 0 "$RC"; assert_grep "I5 … and is verified" "✓ Label 'to discuss' verified in o/r" "$OUT"
-label "not made"; assert_exit "I5 it cannot → stops" 1 "$RC"; refute_grep "I5 … and is not called verified" "✓" "$OUT"
-label ""; assert_true "I5 an empty name → stops (exit $RC)" "[ $RC -ne 0 ]"; assert_eq "I5 … before gh is called" "" "$(calls)"
+assert_grep "I5 … made with the three fields of the configuration" "label create to discuss --repo o/r --description $QUOTED --color AA0000" "$(calls)"
+assert_grep "I5 … its name is printed for the blocks that read it" "LABEL_NAME=to discuss" "$OUT"
+DEFAULTS="--repo o/r --description Open question awaiting decision or input --color 0E8A16"
+label_is '"to discuss"'; assert_grep "I5 a name alone → the other two are the defaults" "label create to discuss $DEFAULTS" "$(calls)"
+rm "$L_CONFIG"; label; assert_exit "I5 no configuration → 0" 0 "$RC"; assert_grep "I5 … and the defaults" "label create discussion $DEFAULTS" "$(calls)"
+label_is '"not made"'; assert_exit "I5 it cannot be read back → stops" 1 "$RC"; refute_grep "I5 … and is not called verified" "✓" "$OUT"
+for bad in '""' 7 '{"name":""}' '{"name":"x","color":5}' '{"name":"x"}} {"y":1'; do
+  label_is "$bad"; assert_true "I5 discussion_label is $bad → stops (exit $RC)" "[ $RC -ne 0 ]"
+  assert_grep "I5 … says that no label was made" "no label was made" "$OUT"; assert_eq "I5 … before gh is called" "" "$(calls)"
+done
 
 echo "idd-issue Stage 4.5: where the run log goes ($sh)"
 gh_knows_nothing
@@ -104,6 +125,19 @@ RUN="$(printf '%s\n' "$OUT" | sed -n 's/^RUN_ID=//p')"
 assert_true "I6 … prints the run id" "printf '%s' '$RUN' | grep -qE '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}\.[0-9]{3}Z$'"
 assert_grep "I6 … that the person has to be asked" "JSONL_GITIGNORE_DECISION=ask" "$OUT"
 assert_grep "I6 … and what ignores the run log" "IGNORE_SOURCE=.gitignore:1:.claude/" "$OUT"
+require "I8 the block for nobody to ask was found" block "$I" 'auto-defaulted'
+as_written I8 "JSONL_GITIGNORE_DECISION="
+answer() { PRE="$1"; new_shell "$sh" "$G" "s|'<DECISION>'|'$2'|"; PRE=""; }
+while IFS='|' read -r env word want; do
+  answer "$env" "$word"; assert_eq "I8 ${env:-a person is there}, the detection printed $word → $want" "0|JSONL_GITIGNORE_DECISION=$want" "$RC|$(printf '%s\n' "$OUT" | tail -1)"
+done <<'ROWS'
+|ask|ask
+export CI=1|ask|skip-commit
+export IDD_ALL_UNATTENDED=1|ask|skip-commit
+export CI=1|committed|committed
+export CI=1|third-party-local|third-party-local
+ROWS
+answer "export CI=1" ""; assert_true "I8 an empty value → stops (exit $RC)" "[ $RC -ne 0 ]"
 require "I7 the block of the decision was found" block "$I" '"add-exception")'
 as_written I7 "JSONL_GITIGNORE_DECISION="
 decide() { new_shell "$sh" "$G" "s|'<DECISION>'|'$1'|" "s|'<RUN_ID or none>'|'$2'|" "s|'<FILE or none>'|'$3'|"; }
@@ -120,11 +154,15 @@ decide abort none "$TMP/facts.json"; assert_true "I7 abort without the run id �
 decide abort "$RUN" none; assert_true "I7 abort without the facts of the run → stops (exit $RC)" "[ $RC -ne 0 ]"
 printf '{"source":"x"}' > "$TMP/facts-half.json"
 decide abort "$RUN" "$TMP/facts-half.json"; assert_true "I7 abort with half the facts → stops (exit $RC)" "[ $RC -ne 0 ]"
-assert_file_absent "I7 … and none of the three wrote a file" "$LOG45"
+cat "$TMP/facts.json" "$TMP/facts.json" > "$TMP/facts-two.json"
+decide abort "$RUN" "$TMP/facts-two.json"; assert_true "I7 abort with two JSON values in the file → stops (exit $RC)" "[ $RC -ne 0 ]"
+assert_file_absent "I7 … and none of the four wrote a file" "$LOG45"
 decide abort "$RUN" "$TMP/facts.json"
 assert_exit "I7 abort → 0" 0 "$RC"; assert_grep "I7 … says where the file is" "written: .claude/.idd/issue-runs/$RUN.jsonl" "$OUT"
 assert_eq "I7 … which is there, one line, marked as aborted" "1|$RUN true a \"b\".srt 3 7" \
   "$(grep -c . "$LOG45")|$(jq -r '"\(.run_id) \(.aborted) \(.source) \(.total_findings) \(.actions[0].number)"' "$LOG45" 2>/dev/null)"
+assert_true "I7 … ended at a whole second (UTC)" "jq -r .completed_at '$LOG45' | grep -qE '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'"
 mkdir -p "${LOG45%/*}"; printf 'another run\n' > "$LOG45"; decide abort "$RUN" "$TMP/facts.json"
 assert_true "I7 a file of that name is there → stops (exit $RC)" "[ $RC -ne 0 ]"
 assert_eq "I7 … is not overwritten, and no file is claimed" "another run|" "$(cat "$LOG45")|$(printf '%s\n' "$OUT" | grep 'written:')"
+assert_grep "I7 … says that it is there" "$RUN.jsonl is already there" "$OUT"; refute_grep "I7 … not that the links point at no file" "point at no file" "$OUT"
