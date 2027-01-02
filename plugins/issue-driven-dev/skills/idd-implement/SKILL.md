@@ -225,44 +225,29 @@ esac
 ```
 
 ```bash
-# 1. Parse flag + count DISTINCT well-formed issue args (cluster mode = ≥2 #N)
-#
-# v2.70.0+ #100 Finding 2 — glob hardening:
-#   - Previous glob `\#[0-9]*` matched any `#<digit><anything>` including
-#     malformed tokens like `#42abc` (the `*` absorbed the trailing letters)
-#   - Duplicate args like `#34 #34` over-counted as 2, tripping CLUSTER_MODE
-#     on a single distinct issue
-#   - Strict regex `^#[0-9]+$` (matching batch-and-cluster.md documented form)
-#     + associative-array dedup closes both issues
-PR_FLAG=""  # "pr" / "no-pr" / ""
-declare -A SEEN_ISSUES=()
-ISSUE_COUNT=0
-for arg in "$@"; do
-    case "$arg" in
-        --pr)     PR_FLAG="pr" ;;
-        --no-pr)  PR_FLAG="no-pr" ;;
-        \#*)
-            # Strict integer check + dedup (v2.70.0+ #100)
-            arg_num="${arg#\#}"
-            if [[ "$arg_num" =~ ^[0-9]+$ ]] && [ -z "${SEEN_ISSUES[$arg_num]:-}" ]; then
-                SEEN_ISSUES[$arg_num]=1
-                ISSUE_COUNT=$((ISSUE_COUNT + 1))
-            fi
-            ;;
-    esac
-done
+# 1. The flag of this call (--pr, --no-pr; none when neither was given) and its issue numbers. The numbers are counted
+#    once each, so `#34 #34` is no cluster (#100); an entry that is not a number stops the block.
+PR_FLAG='<pr, no-pr or none>'; ISSUES='<N …>'; GITHUB_REPO='<OWNER/REPO>'; CWD='<CWD>'
+LIST=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issues="$ISSUES" repo="$GITHUB_REPO" dir="$CWD") || exit 1
+case "$PR_FLAG" in
+    pr|no-pr|none) ;;
+    *) echo "✗ Step 0.5: PR_FLAG was not filled in: write pr, no-pr or none, not '$PR_FLAG'" >&2; exit 1 ;;
+esac
+ISSUE_COUNT=$(printf '%s\n' "$LIST" | grep -c .)
 CLUSTER_MODE="false"
 [ "$ISSUE_COUNT" -ge 2 ] && CLUSTER_MODE="true"
 
 # 2. Fork check
 IS_FORK=$(gh repo view "$GITHUB_REPO" --json isFork -q .isFork 2>/dev/null || echo "false")
 
-# 3. Config policy
+# 3. Config policy. find-idd-config.sh: 1 = there is no configuration; above that it could not tell, and nothing is decided
+CONFIG_PATH=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/find-idd-config.sh" path --cwd "$CWD"); CONFIG_RC=$?
+[ "$CONFIG_RC" -le 1 ] || exit 1
 PR_POLICY=$(jq -r '.pr_policy // "ask"' "$CONFIG_PATH" 2>/dev/null || echo "ask")
 
 # 4. Resolve (cluster mode is a precondition that pre-empts the table; see pr-flow.md § Cluster mode override)
 if [ "$CLUSTER_MODE" = "true" ]; then
-    PATH_CHOICE="pr"
+    PATH_CHOICE="PR"
     # If --no-pr or pr_policy=never collides, print explicit override notice (mirror fork detection)
     OVERRIDE_SRC=""
     [ "$PR_FLAG" = "no-pr" ] && OVERRIDE_SRC="--no-pr"
@@ -273,25 +258,24 @@ if [ "$CLUSTER_MODE" = "true" ]; then
     # If fork ALSO detected, print fork notice too (both pre-emptions independently force PR)
     [ "$IS_FORK" = "true" ] && echo "→ Repo is a fork; PR path enforced."
 elif [ "$PR_FLAG" = "pr" ]; then
-    PATH_CHOICE="pr"
+    PATH_CHOICE="PR"
 elif [ "$PR_FLAG" = "no-pr" ]; then
-    PATH_CHOICE="no-pr"
+    PATH_CHOICE="direct-commit"
 elif [ "$IS_FORK" = "true" ]; then
-    PATH_CHOICE="pr"
+    PATH_CHOICE="PR"
     echo "→ Repo is a fork; PR path enforced."
 elif [ "$PR_POLICY" = "always" ]; then
-    PATH_CHOICE="pr"
+    PATH_CHOICE="PR"
 elif [ "$PR_POLICY" = "never" ]; then
-    PATH_CHOICE="no-pr"
+    PATH_CHOICE="direct-commit"
 else
-    # ask via AskUserQuestion
-    PATH_CHOICE=$(ask_user "Open a PR for #$NUMBER?" \
-        "PR path (feature branch + push + pull request)" \
-        "Direct-commit path (commit to current branch, no PR)")
+    PATH_CHOICE="ask"
 fi
 
 echo "→ Path: $PATH_CHOICE"
 ```
+
+印出 `→ Path: ask` 時用 `AskUserQuestion` 問「Open a PR for #N?」：選項是 `PR`（feature branch、push、pull request）與 `direct-commit`（commit 在目前的 branch，沒有 PR）。Step 5.5 的 `PATH_CHOICE` 填這一行印出的值，或問到的答案。
 
 #### If PR path: create feature branch
 
@@ -734,19 +718,24 @@ EOF
 Idempotent — if a PR already targeting `$BRANCH` is open, skip creation. verify-fix iterations re-running idd-implement won't duplicate.
 
 ```bash
-# Re-confirm: only proceed if PR path, and not when the caller pushes and opens the PR (--pr-by-caller, #416)
-[ "$PATH_CHOICE" != "pr" ] && exit 0
-# Fill in from the arguments of this skill: yes when they hold --pr-by-caller, no when they do not. A block runs in a
-# shell of its own, where $* is always empty, so the answer cannot be read here; left empty, the block stops.
-PR_BY_CALLER=""
-case "$PR_BY_CALLER" in
-  yes) echo "→ --pr-by-caller: not pushing and not opening a PR here; the caller does, after verify"; exit 0 ;;
-  no) ;;
-  *) echo "STOP: Step 5.5: set PR_BY_CALLER to yes or no from the arguments of this skill, and run this block again — nothing was pushed" >&2; exit 1 ;;
-esac
+# Filled in from Step 0.5 (the line "→ Path:", or the answer of the person), and from the arguments of this skill: yes
+# when they hold --pr-by-caller (#416), no when they do not
+PATH_CHOICE='<PR or direct-commit>'; PR_BY_CALLER='<yes or no>'
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" axis="$PATH_CHOICE" yesno="$PR_BY_CALLER" \
+  || { echo "STOP: Step 5.5: nothing was pushed" >&2; exit 1; }
+[ "$PATH_CHOICE" = PR ] || { echo "→ direct-commit path: no push and no PR here"; exit 0; }
+[ "$PR_BY_CALLER" = no ] || { echo "→ --pr-by-caller: not pushing and not opening a PR here; the caller does, after verify"; exit 0; }
+NUMBER='<N>'; GITHUB_REPO='<OWNER/REPO>'; CWD='<CWD>'; BRANCH='<BRANCH>'
 # The privacy level of the pull request's title and body (rules/privacy-scrubbing.md), filled in here (#832, #414)
 SCRUB_LEVEL='<SCRUB>'
-python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" scrub="$SCRUB_LEVEL" || exit 1
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" repo="$GITHUB_REPO" dir="$CWD" branch="$BRANCH" scrub="$SCRUB_LEVEL" || exit 1
+cd "$CWD" || exit 1
+DEFAULT_BRANCH=$(gh api "repos/$GITHUB_REPO" --jq .default_branch) && [ -n "$DEFAULT_BRANCH" ] \
+  || { echo "STOP: Step 5.5: the default branch of $GITHUB_REPO could not be read (gh's reason is above); nothing was pushed" >&2; exit 1; }
+case "$BRANCH" in
+  none|"$DEFAULT_BRANCH") echo "STOP: Step 5.5: the PR path needs a feature branch, not '$BRANCH'; nothing was pushed" >&2; exit 1 ;;
+esac
+COMMIT_COUNT=$(git rev-list --count "origin/$DEFAULT_BRANCH..$BRANCH" 2>/dev/null) || COMMIT_COUNT="?"
 
 # Idempotency check
 EXISTING_PR=$(gh pr list --repo "$GITHUB_REPO" --head "$BRANCH" --state open --json number -q '.[0].number')

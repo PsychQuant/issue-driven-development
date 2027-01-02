@@ -772,7 +772,7 @@ assert_eq "cluster (run): an empty list stops: no issue judged is not a pass" "1
 rm -rf "$GB_RUN"
 # … and that block stands before the first thing the skill starts for a cluster
 at_im() { grep -n -m1 -F -- "$1" "$IM" | cut -d: -f1; }
-for w_ in 'bash "$TREE_LOCK" acquire' 'declare -A SEEN_ISSUES' '### Step 2: '; do
+for w_ in 'bash "$TREE_LOCK" acquire' "PR_FLAG='<pr, no-pr or none>'" '### Step 2: '; do
   assert_true "idd-implement: the whole list is judged before '$w_'" "[ '$(at_im "ISSUES='<N …>'; GITHUB_REPO='<OWNER/REPO>'")' -lt '$(at_im "$w_")' ]"
 done
 refute_output_grep "reference: the gap of the cluster path is closed (#340)" 'gate the *first* issue' "$REF"
