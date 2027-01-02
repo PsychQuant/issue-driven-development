@@ -1378,7 +1378,7 @@ tests:
 | Run | Mode | Verify box | Text |
 | --- | --- | --- | --- |
 | `--review` | none, or any of the three | ticked | ready to merge; this run carries `--review`: no automatic merge |
-| cloud session | none, or `exhaustive-all` | ticked | ready to merge; it never merges or closes, and its verify is Claude-only |
+| cloud session | none, or `exhaustive-all` | ticked | ready to merge; it never merges or closes, and its verify is Claude-only; or have it verified again, merged and closed with `/idd-all --pr` and the number of the pull request, from a local session |
 | neither | `early`, and `next` answered stop without a merge | not ticked | the stop mode stops without a merge, with the reason; a person decides |
 
 ##### Example: a security finding left when the mode stops
