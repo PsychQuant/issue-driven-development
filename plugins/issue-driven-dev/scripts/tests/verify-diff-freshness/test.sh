@@ -76,7 +76,7 @@ gate branch topic "$FROZEN"; assert_eq "--branch, another branch is checked out:
 gate local "" "$HERE_SHA"; assert_eq "a local range: HEAD" "0|" "$RC|$OUT"
 git -C "$R" checkout -q topic; echo c > "$R/a"; git -C "$R" commit -qam c; git -C "$R" checkout -q main
 gate branch topic "$FROZEN"; assert_grep "the reviewed branch got a commit: refused" "拒絕 aggregate" "$OUT"; assert_exit "… and the block fails" 1 "$RC"
-for step in BASE_SHA FROZEN_SHA spec-block.md history rules lens-prompt codex-prompt; do assert_grep "… and the re-freeze names $step" "$step" "$OUT"; done
+for step in BASE_SHA FROZEN_SHA spec-block.md history shape rules lens-prompt codex-prompt; do assert_grep "… and the re-freeze names $step" "$step" "$OUT"; done
 fill branch gone "$FROZEN"; stops "$GATE.run" "a branch that is gone"
 # what is compared is said the same way everywhere (#887)
 refute_output_grep "the todo of the gate does not say HEAD for every source" "vs 當前 HEAD" "$VERIFY"

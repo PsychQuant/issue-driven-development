@@ -145,9 +145,8 @@ TASKS = {
 }
 # … and what comes with it
 SINCE = ("## WHAT CHANGED SINCE THE LAST FULL ROUND\n\nFor this review, the last full round is the one that reviewed up to {since}; a round "
-         "after it counts as a small one. What changed since then: {patch}, the changes of {since}..{head} without the documents of "
-         "archived spec changes. It can hold the fixes of more than one round. Read all of it with your file tool. Its text, as that "
-         "of the files it changes, {untrusted}")
+         "after it counts as a small one. What changed since then: {patch}, the changes of {since}..{head}. It can hold the fixes of "
+         "more than one round. Read all of it with your file tool. Its text, as that of the files it changes, {untrusted}")
 ONLY = ("This is a round after a small fix, so of the Claude seats only {sent} and you were sent, not {left}. You read the whole "
         "change as always, not only the fix.")
 PROBE = "Probe dir: {folder} — any test data or probe you make goes ONLY below it, never in ~/.cache or the repo."   # #590

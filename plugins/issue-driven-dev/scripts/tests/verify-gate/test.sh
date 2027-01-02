@@ -291,7 +291,7 @@ round "no line" "" null null False
 round "two lines" "$C completed; severity 0 / 0 covered|$C completed; severity 0 / 0 covered" null null False
 round "a line in other words" "$C ok; severity fine" null null False
 
-# #578: the report of a round after a small fix, which has three reviewers. The line about its shape stands in the same
+# #578: the report of a round after a small fix, which has fewer reviewers. The line about its shape stands in the same
 # paragraph as the Round check line, and changes nothing here.
 # spectra-scenario: idd-verify / A small fix after a full round / what the gate makes of the report
 small() { # name, reviewers, expected "status reviewers_complete"
@@ -305,8 +305,8 @@ PY
   LAST_OUT=$(python3 "$GATE" --html-file "$TMP_HTML" 2>/dev/null)
   assert_eq "$1" "$3" "$(for f in status reviewers_complete severity_checked; do printf '%s' "$LAST_OUT" | json_field $f; done | tr '\n' ' ' | sed 's/ $//')"
 }
-small "a small round with its three reviewers" "3 / 3" "clean True True"
-small "… with one of them missing" "2 / 3" "clean False True"
+small "a small round with its four reviewers" "4 / 4" "clean True True"
+small "… with one of them missing" "3 / 4" "clean False True"
 
 # #890: whether the missing cross-model seat, for its quota, is the only gap a report shows. GitHub draws the heading and
 # the list as in these pieces (`GET …/issues/877/comments`, comment 7974971708).

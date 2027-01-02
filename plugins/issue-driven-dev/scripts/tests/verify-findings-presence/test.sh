@@ -106,6 +106,14 @@ scenarios() { # shell
   assert_output_grep "$sh / partial: the unspawned DA file is missing" "MISSING  findings_devils-advocate.md" "$TMP/out"
   assert_eq "$sh / partial: four present" "4" "$(grep -c '^present  ' "$TMP/out")"
 
+  # The seats cannot be told (#578): neither check goes on with an empty list, which would name codex.md alone and end with 0.
+  mkdir -p "$TMP/$sh-damaged"; echo '{' > "$TMP/$sh-damaged/scope.json"
+  for n in snippet no-report; do
+    run_in "$sh" "$TMP/$sh-damaged" "$n"; assert_exit "$sh / $n, scope.json does not read: it stops" 1 "$RC"; assert_eq "$sh / … and names no file" "" "$(cat "$TMP/out")"
+    assert_output_grep "$sh / … and the reason is there" "scope.json does not read" "$TMP/err"
+    run_in "$sh" "$TMP/$sh-gone" "$n"; assert_exit "$sh / $n, the directory is gone: it stops" 1 "$RC"; assert_output_grep "$sh / … and says so" "GONE     $TMP/$sh-gone" "$TMP/out"; refute_output_grep "$sh / … without a list" "MISSING" "$TMP/out"
+  done
+
   # 4. A directory with a space in its name.
   d="$TMP/$sh with space"; mkdir -p "$d"; echo x > "$d/codex.md"
   run_in "$sh" "$d"

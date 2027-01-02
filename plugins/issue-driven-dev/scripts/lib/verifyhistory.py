@@ -10,8 +10,8 @@ import itertools
 import os
 import re
 
-import quotaseat
 import rendered
+import reviewrules
 from ghread import Stop, TRUSTED, can_write, git, issue_comments
 
 HIGH = ("CRITICAL", "HIGH", "P0", "P1")
@@ -25,9 +25,8 @@ FINDING_MAX, BODY_MAX, COMMITS_MAX = 300, 3000, 20
 # that the change has. Both numbers are our choice.
 SMALL_LINES, SMALL_PART = 150, 3
 FULL, SMALL = "full", "small-fix"
-SHAPE_RE = re.compile(rf"^Review shape: ({FULL}|{SMALL})\b.*; requirements ([0-9a-f]{{64}})$")   # verify-round.py shape_line
-COUNTED_RE = re.compile(r"^([0-9]+) / ([0-9]+) reviewers completed$")
-SEAT_RE = re.compile(r"^(Round check: .*)$")
+SHAPE_RE = re.compile(r"^Review shape: (.*)$")   # verify-round.py shape_line
+START_RE = re.compile(rf"{FULL}; requirements ([0-9a-f]{{64}})")   # … of a full round in which every reviewer completed
 LOOP_RE = re.compile(r"^Convergence: (first round|no loop seen|going round|not checked)\b")
 RANGE_RE = re.compile(r"^Reviewed\s*[:：]\s*([0-9a-f]{40})\.\.([0-9a-f]{40})$")
 REPORT_RE = re.compile(r"^## Verify(?:: #[0-9]+| Report\b)")
@@ -71,11 +70,10 @@ def read_report(comment):
         return None
     said = [line for _, run, _ in rendered.lines(root) for line in rendered.raw_line_texts(run)]
 
-    def one(pattern):   # what the one line says that reads so; nothing when there is none, or a second one
-        got = [m.groups() for m in map(pattern.match, said) if m]
-        return got[0] if len(got) == 1 else ("", "")
-    (kind, digest), (done, of), loop = one(SHAPE_RE), one(COUNTED_RE), one(LOOP_RE)[0]
-    lacking = int(of) - int(done) if of else None
+    def one(pattern):   # what the one line says that reads so; "" when there is none, or a second one
+        got = [m.group(1) for m in map(pattern.match, said) if m]
+        return got[0] if len(got) == 1 else ""
+    start = START_RE.fullmatch(one(SHAPE_RE))
     rows, places = [], []
     for table in rendered.tables([root]):
         got = rendered.table_rows(table)
@@ -89,9 +87,8 @@ def read_report(comment):
             places = [{"row": c[1], "where": c[2].removeprefix("./"), "kind": c[3], "from": c[4]}
                       for c in body if c[0].isdigit() and int(c[0]) == max(numbers) and c[1] != "-"]
     return {"url": comment.get("html_url") or "", "at": comment.get("created_at") or "", "base": found[0].group(1),
-            "head": found[0].group(2), "rows": rows, "places": places, "shape": kind, "requirements": digest, "loop": loop,
-            # every reviewer of the round answered, or only the cross-model seat did not run, for its quota
-            "complete": lacking == 0 or lacking == 1 and one(SEAT_RE)[0].startswith(quotaseat.ROUND)}
+            "head": found[0].group(2), "rows": rows, "places": places, "loop": one(LOOP_RE),
+            "full": start.group(1) if start else ""}   # of a complete full round: what was asked for, as a digest (#578)
 
 
 def standing(node):
@@ -114,9 +111,10 @@ def left_rows(comment):
 
 
 def collect(cwd, repo, numbers, base, head):
-    """{"rounds", "plans", "decisions"} of the issues (and the pull request) `numbers`. A report counts when an account
-    with write access posted it and the head it reviewed is an earlier commit of the change under review: a report about
-    another attempt, or about a commit nobody has any more, settles nothing here. Two reports on one commit: the later.
+    """{"rounds", "plans", "decisions", "left_out"} of the issues (and the pull request) `numbers`. A report counts when an
+    account with write access posted it and the head it reviewed is an earlier commit of the change under review: a report
+    about another attempt, or about a commit nobody has any more, settles nothing here. Two reports on one commit: the later.
+    `left_out`: when each report of such an account was posted that does not count (#578).
     A fix plan is about the last report before it, counted or not; of two plans about one report the later says what was
     left (`left` of the round)."""
     comments, todo, seen = {}, list(numbers), set()
@@ -131,14 +129,17 @@ def collect(cwd, repo, numbers, base, head):
                 m = POINTER_RE.match(opening(c.get("body")))
                 if m:
                     todo.append(m.group(1))
-    by_head, plans, decisions, about = {}, [], [], None
+    by_head, plans, decisions, about, left_out = {}, [], [], None, []
     for c in sorted(comments.values(), key=lambda c: (c.get("created_at") or "", c["id"])):
         body, text = c.get("body") or "", {"url": c.get("html_url") or "", "at": c.get("created_at") or "", "body": c.get("body") or ""}
         if REPORT_RE.match(opening(body)):
             about = r = read_report(c)
             if r and r["head"] != head and is_ancestor(cwd, r["head"], head) and not is_ancestor(cwd, r["head"], base):
-                by_head.pop(r["head"], None)
+                replaced = by_head.pop(r["head"], None)
+                left_out += [replaced["at"]] if replaced else []
                 by_head[r["head"]] = r
+            else:
+                left_out.append(text["at"])
         elif PLAN_RE.search(body):
             plans.append(text)
             if about:
@@ -148,7 +149,7 @@ def collect(cwd, repo, numbers, base, head):
     # in the order of the commits they reviewed, not of the comments: a report of an older commit posted again later is
     # still the earlier round
     rounds = sorted(by_head.values(), key=lambda r: int(git(cwd, "rev-list", "--count", r["head"])))
-    return {"rounds": rounds, "decisions": decisions,
+    return {"rounds": rounds, "decisions": decisions, "left_out": left_out,
             "plans": [p for p in plans if rounds and p["at"] >= rounds[0]["at"]]}
 
 
@@ -329,14 +330,9 @@ def convergence(rounds):
     return "no loop seen", ""
 
 
-def numstat(cwd, base, head):
-    """[added, deleted, file] of each changed file, without openspec/changes: an archived change never gets smaller."""
-    return [l.split("\t") for l in git(cwd, "diff", "--numstat", base, head, "--", ".", ":(exclude)openspec/changes").splitlines()]
-
-
-def size(cwd, base, head):
-    """(files, added, deleted) of the change."""
-    rows = numstat(cwd, base, head)
+def size(cwd, base, head, without=(":(exclude)openspec/changes",)):
+    """(files, added, deleted) of the change, without openspec/changes: an archived change never gets smaller."""
+    rows = [l.split("\t") for l in git(cwd, "diff", "--numstat", base, head, "--", ".", *without).splitlines()]
     return len(rows), sum(int(r[0]) for r in rows if r[0].isdigit()), sum(int(r[1]) for r in rows if r[1].isdigit())
 
 
@@ -351,44 +347,49 @@ def size_line(cwd, base, head, last):
     return line
 
 
-def small_fix(cwd, history, digest):
+def only_other_seats(source):
+    """Whether the Source cell of a row names reviewers and nothing else, and not the one for security."""
+    names = set(re.split(r"[^\w-]+", source.casefold())) - {"", "agents"}
+    return bool(names) and names <= set(reviewrules.SEATS) - {"security"}
+
+
+def small_fix(cwd, history, asked):
     """(the last full round, "") when what changed since then is a small fix, so that fewer reviewers are enough; else
     (None, the first condition that does not hold). A closed list (#578): what is not known does not hold. Always counted from
     the last FULL round, so small fixes add up, and every line was read by a full round or is in what changed since then.
-    `cwd`: the top of the checkout. `digest`: that of the requirements of this round."""
+    `cwd`: the top of the checkout. `asked`: the digest of what this round was asked for."""
     base, head, rounds = history["base"], history["head"], history["rounds"]
     if base == head:
         return None, "the change is not a range of commits"
     if history.get("unread"):
         return None, history["unread"]
-    at = [k for k, r in enumerate(rounds) if r.get("shape") == FULL and r.get("complete")]
+    at = [k for k, r in enumerate(rounds) if r["full"]]
     if not at:
         return None, "no earlier report says that a full round was complete"
-    since, rows = rounds[at[-1]], [x for r in rounds[at[-1]:] for x in r["rows"]]
+    since = rounds[at[-1]]
+    if any(when >= since["at"] for when in history["left_out"]):
+        return None, "a report after that round was replaced, or is not about an earlier commit of this change"
     if since["base"] != base:
         return None, "the change starts at another commit than in that round"
     if git(cwd, "rev-list", "--merges", f"{since['head']}..{head}"):
         return None, "there is a merge since that round"
-    if any(r[0] == "-" for r in numstat(cwd, since["head"], head)):
-        return None, "git does not count the lines of a file that changed since that round"
-    new, whole = (sum(size(cwd, start, head)[1:]) for start in (since["head"], base))
+    new, whole = sum(size(cwd, since["head"], head, ())[1:]), sum(size(cwd, base, head)[1:])   # new: of every file
     if new > SMALL_LINES:
         return None, f"{new} lines changed since that round, more than {SMALL_LINES}"
     if new * SMALL_PART > whole:
-        return None, f"{new} of the {whole} changed lines are new since that round, more than one in {SMALL_PART}"
+        return None, f"{new} lines changed since that round, more than one in {SMALL_PART} of the {whole} of the whole change"
+    if not any(x["action"] in ("Blocking", "In-scope fix") for x in rounds[-1]["rows"]):
+        return None, "the last report has no row to fix"
+    rows = [x for k, r in enumerate(rounds) if k >= at[-1] or r["at"] >= since["at"] for x in r["rows"]]
     if any(x["severity"] in ("CRITICAL", "P0") for x in rows):
         return None, "that round or a later one has a CRITICAL or P0 row"
-    # not `to_fix`: with a Blocking row it leaves the In-scope fix rows out
-    held = [x for x in rows if x["action"] == "Blocking" or x["action"] == "In-scope fix" and x["severity"] not in LOW]
-    if any("security" in x["source"].casefold() or not x["source"] for x in held):
-        return None, "that round or a later one has a row to fix from the security reviewer, or one that names no source"
+    if not all(x["severity"] in LOW or only_other_seats(x["source"]) for x in rows):   # whatever the coordinator made of it
+        return None, ("that round or a later one has a row above LOW from the security reviewer, or one whose source is not only "
+                      "names of reviewers")
     if rounds[-1]["loop"] not in ("first round", "no loop seen"):
         return None, f"the last round says: {rounds[-1]['loop']}" if rounds[-1]["loop"] else "the last round says nothing about a loop"
-    if not digest or since["requirements"] != digest:
-        return None, "the requirements are not the text that round read"
-    decided = history.get("decisions")
-    if decided is None or any(when >= since["at"] for when in decided):
-        return None, "a decision was posted after that round, or it is not known whether one was"
+    if not asked or since["full"] != asked:
+        return None, "the requirements and the decisions are not those of that round"
     return since, ""
 
 

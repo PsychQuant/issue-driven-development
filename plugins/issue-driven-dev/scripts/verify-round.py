@@ -11,16 +11,17 @@ The round's files live in one directory. Every value arrives as an argument: a B
   engine-remove --path P             delete that copy
   context --dir D [--issues "N M"]   context.md: the requirements of each issue, without its workflow status (#561)
   save --dir D --role R (--file F | --transcript F) [--append]
-                                     a reviewer's returned text as findings_<R>.md (#504)
+                                     a reviewer's returned text as findings_<R>.md (#504); R is a seat of this round
   history --dir D --repo O/R --issues "N M" --base S --head S [--cwd C]
                                      history.json and settled.md: the earlier rounds and how their items stand (#596);
                                      N is an issue or the pull request. exit 3: not readable, the round goes on without
   show-text --dir D --cwd C --base S --head S
                                      put the lines of a changed file into diff.patch where git printed only `Binary files … differ`
                                      and the content is text (#887); exit 3: git could not say, diff.patch is as it was
-  shape --dir D --profile P --cross-model yes|no|quota [--full-round] [--cwd C]
+  shape --dir D --profile P [--full-round] [--cwd C]
                                      scope.json: whether this is a full round or the small one after a small fix, and which
-                                     seats it has (#578); after `context`, `history` and `probe`, before the first prompt
+                                     seats it has (#578); after `context` and `history`, before the first prompt. Always a full
+                                     one, without that file, unless the user's own configuration for C turned small ones on
   seats --dir D                      the Claude seats of this round, one a line
   rules --dir D --profile P [--spec-form F] [--cwd C]
                                      rules_<seat>.md: IDD's own review rules, for the prompt of each seat (#798), with what
@@ -511,6 +512,8 @@ def cmd_save(a):
     if NOT_READ_RE.match(text):
         raise Fail(1, f"{a.role}: the reviewer could not read its prompt file and reviewed nothing; nothing was saved. This is no "
                       "report: dispatch it again (Step 2.5b)")
+    if a.role not in seats(d):   # nothing would read it
+        raise Fail(64, f"{not_a_seat(d, a.role)}; nothing was saved")
     path = os.path.join(d, f"findings_{a.role}.md")
     if a.append:
         text = read(path, "the first report").rstrip("\n") + "\n\n## Later message from this reviewer\n\n" + text
@@ -539,8 +542,10 @@ def cmd_history(a):
     except (Stop, ValueError) as exc:
         write(os.path.join(d, "history.json"), json.dumps({**reviewed, "rounds": [], "unread": "the earlier rounds could not be read"}) + "\n")
         raise Fail(3, f"the earlier rounds could not be read: {exc}")
+    decided = json.dumps([x["body"].replace("\r\n", "\n").strip() for x in got["decisions"]])
     write(os.path.join(d, "history.json"), json.dumps(
-        {**reviewed, "rounds": got["rounds"], "decisions": [x["at"] for x in got["decisions"]]}, ensure_ascii=False, indent=1) + "\n")
+        {**reviewed, "rounds": got["rounds"], "left_out": got["left_out"], "decisions": hashlib.sha256(decided.encode()).hexdigest()},
+        ensure_ascii=False, indent=1) + "\n")
     if text:
         write(path, SETTLED_HEAD + "\n" + fenced("SETTLED", text) + "\n")
     kinds = sorted({p["kind"] for r in got["rounds"] for p in r["places"]})
@@ -701,11 +706,9 @@ def cmd_rules(a):
 # ── a full round or a small-fix round (#578) ───────────────────────────────
 
 SCOPE, FIX, ASKED = "scope.json", "fix.patch", "requirements.sha256"
-# By what becomes of the cross-model seat: the Claude seats of a small-fix round, and how many reviewers it has in all. That
-# seat and `requirements` are the two that go through every requirement, so the round has one of them. A seat left out for its
-# quota is counted, as in a full round.
-SMALL_ROUND = {"yes": ((reviewrules.FIX_CHECK, "devils-advocate"), 3), "no": ((reviewrules.FIX_CHECK, "requirements", "devils-advocate"), 3),
-               "quota": ((reviewrules.FIX_CHECK, "requirements", "devils-advocate"), 4)}
+SMALL_ROUND = (reviewrules.FIX_CHECK, "requirements", "devils-advocate")   # its Claude seats; the cross-model one is as in a full round
+SMALL_BYTES = 50_000   # of fix.patch at most: git counts a line of any length as one. Our choice, as the numbers in verifyhistory.py
+OFF = f'small-fix rounds are off: turn them on with "verify_fix_rounds": "small" in your own untracked {configsource.CONFIG_REL}'
 
 
 def forget_shape(d):
@@ -733,33 +736,38 @@ def cmd_seats(a):
     print("\n".join(seats(round_dir(a.dir))))
 
 
-def asks_for_full(cwd):
-    """Why the configuration asks for full rounds only, or "". Nothing in a configuration can ask for fewer seats, so, other than
-    with `verify_forbidden`, every file counts, also one that git tracks, and so does any value of `verify_fix_rounds`."""
+def not_a_seat(d, role):
+    return f"{role} is no seat of this round, which has {', '.join(seats(d))}"
+
+
+def not_turned_on(cwd):
+    """Why small-fix rounds are off for the checkout `cwd`, or "". They ask for less review, so only the user's own untracked
+    file at the top of the main working tree counts: the commit under review can bring any other one."""
     try:
         main = mainworktree.find(cwd, mainworktree._git)
-    except mainworktree.NoMain:
-        main = cwd
-    try:
-        for path in map(config_above, (cwd, main)):
-            if path and "verify_fix_rounds" in load(path):
-                return f"verify_fix_rounds is set in {path}"
-    except Fail:
-        return "the configuration could not be read"
-    return ""
+        path = os.path.join(main, *configsource.CONFIG_PARTS)
+        why = not_the_users(main, path) if os.path.lexists(path) else ""
+        if why:
+            return f"small-fix rounds are off: {path} does not count: {why}"
+        return "" if load(path).get("verify_fix_rounds") == "small" else OFF
+    except (mainworktree.NoMain, Fail):
+        return OFF
 
 
 def asked_for(d):
-    """The digest of the requirements `context` wrote, or ""."""
-    path = os.path.join(d, ASKED)
-    return read(path, "the requirements").strip() if os.path.exists(path) else ""
+    """The digest of what this round was asked for: the requirements `context` wrote and the decisions `history` found. "" when
+    one of them is missing or does not read."""
+    try:
+        parts = [read(os.path.join(d, ASKED), "the requirements").strip(),
+                 json.loads(read(os.path.join(d, "history.json"), "the decisions"))["decisions"]]
+    except (Fail, ValueError, KeyError, TypeError):
+        return ""
+    return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
 
 
 def since_full(a, d, cwd):
     """(the last full round, what changed since then) for a round after a small fix. Raises Fail, with the reason, for any other."""
-    why = "asked for with --full-round" if a.full_round else asks_for_full(cwd)
-    if not why and a.profile != "code":
-        why = f"the profile is {a.profile}"
+    why = "asked for with --full-round" if a.full_round else "" if a.profile == "code" else f"the profile is {a.profile}"
     if not why and not os.path.exists(os.path.join(d, "history.json")):
         why = "the commits under review are not known"
     if why:
@@ -769,26 +777,39 @@ def since_full(a, d, cwd):
     if since is None:
         raise Fail(0, why)
     ran = git(top, "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--submodule=short", "--ignore-submodules=none",
-              since["head"], history["head"], "--", ".", ":(exclude)openspec/changes/archive", text=False)
+              since["head"], history["head"], "--", text=False)
+    patch = ran.stdout
     if ran.returncode:
         raise Fail(0, "git could not say what changed since that round")
-    if not ran.stdout.strip():
-        raise Fail(0, "nothing changed since that round but archived documents")
-    return since, ran.stdout
+    if not patch.strip():
+        raise Fail(0, "nothing changed since that round")
+    if len(patch) > SMALL_BYTES:
+        raise Fail(0, f"the diff since that round is {len(patch)} bytes long, more than {SMALL_BYTES}")
+    text = patch.decode("utf-8", "replace")
+    if "\0" in text or HIDDEN.search(text) or re.search(r"(?m)^[-+]Subproject commit ", text):
+        raise Fail(0, "the diff since that round does not show the content of every file that changed")
+    return since, patch
 
 
 def cmd_shape(a):
-    """Which reviewers this round gets. It never stops a round: whatever cannot be read makes it a full one."""
-    d, since, why = round_dir(a.dir), None, ""
+    """Which Claude seats this round gets. It never stops a round: whatever cannot be read makes it a full one."""
+    d, cwd, since = round_dir(a.dir), os.path.realpath(a.cwd or os.getcwd()), None
     forget_shape(d)
+    off = why = not_turned_on(cwd)
     try:
-        since, patch = since_full(a, d, os.path.realpath(a.cwd or os.getcwd()))
+        since, patch = (None, b"") if off else since_full(a, d, cwd)
     except (Fail, Stop) as exc:
         why = " ".join(str(exc).split())
     except (ValueError, KeyError, TypeError):
         why = "history.json does not read"
-    sent, count = SMALL_ROUND[a.cross_model] if since else (FULL_ROUND, len(FULL_ROUND) + (a.cross_model != "no"))
-    got = {"kind": verifyhistory.SMALL if since else verifyhistory.FULL, "reason": why, "seats": sent, "reviewers": count,
+    sent = SMALL_ROUND if since else FULL_ROUND
+    for role in ROLES:   # the round had another shape before: that report is not about what is reviewed now
+        if role not in sent and os.path.lexists(os.path.join(d, f"findings_{role}.md")):
+            print(f"verify-round: this round has no seat {role} any more; its report is kept as {set_aside(d, role)}", file=sys.stderr)
+    if off:   # it leaves nothing: the round is as every round before #578
+        print(f"{verifyhistory.FULL} ({why})")
+        return
+    got = {"kind": verifyhistory.SMALL if since else verifyhistory.FULL, "reason": why, "profile": a.profile, "seats": sent,
            "requirements": asked_for(d)}
     if since:
         got.update(since=since["head"], url=since["url"])
@@ -797,7 +818,14 @@ def cmd_shape(a):
     write(os.path.join(d, SCOPE), json.dumps(got, ensure_ascii=False, indent=1) + "\n")
     if since:   # the whole task of the seat, for the workflow engine, which has no prompt file
         write(os.path.join(d, f"focus_{reviewrules.FIX_CHECK}.md"), f"{reviewrules.TASKS[reviewrules.FIX_CHECK][1]}\n\n{since_part(d)}\n")
-    print(f"{got['kind']} (" + (f"since {since['head'][:12]}; seats: {', '.join(sent)}; T = {count})" if since else f"{why})"))
+    print(f"{got['kind']} (" + (f"since {since['head'][:12]}; seats: {', '.join(sent)})" if since else f"{why})"))
+
+
+def set_aside(d, role):
+    """Keep a report that is not about what this round reviews under a name that nobody takes for a report of it."""
+    aside = f"earlier_{role}_{secrets.token_hex(4)}.md"
+    os.replace(os.path.join(d, f"findings_{role}.md"), os.path.join(d, aside))
+    return aside
 
 
 def since_part(d):
@@ -809,10 +837,23 @@ def since_part(d):
     return reviewrules.SINCE.format(since=since, head=head, patch=patch, untrusted=UNTRUSTED)
 
 
-def shape_line(got):
-    """What the next round reads of this one (#578): whether it was a full one, and of which requirements. The commit stands in a
-    code span, or GitHub would shorten it."""
-    what = f"{got['kind']} since `{got['since']}` ({got['url']})" if got["kind"] == verifyhistory.SMALL else got["kind"]
+def shape_line(d, text):
+    """What the next round reads of this one (#578): whether it was a full one in which every reviewer completed, and what it was
+    asked for. The commit stands in a code span, or GitHub would shorten it. `text`: the report, with its one reviewers line."""
+    got, (state, detail) = scope(d), seat_state(d)
+    counted = state != "not run" or detail == quotaseat.REASON   # the cross-model seat, as the report has to count it
+    done, of = map(int, re.search(r"(?m)^(\d+)\s*/\s*(\d+)\s+reviewers?\s+completed\b", text).groups())
+    there = len(got["seats"]) + counted
+    if got["kind"] == verifyhistory.SMALL:
+        if of != there:
+            refuse([f"this small-fix round has {there} reviewers: {', '.join(got['seats'])}" + (" and the cross-model seat" if counted else "")
+                    + ". Write the line `R / T reviewers completed` with that T; when the cross-model seat was not sent, record it first "
+                    "(`seat --skipped`)"])
+        what = f"{got['kind']} since `{got['since']}` ({got['url']})"
+    else:   # a round that lacks a review, or of which that is not known, is no start for a smaller one
+        whole = (done == of == there and (state == "completed" or not counted) and got["profile"] == "code"
+                 and not stood_in(d) and not sources(d)[1])
+        what = got["kind"] + ("" if whole else ", incomplete")
     return f"Review shape: {what}; requirements {got['requirements'] or 'not recorded'}"
 
 
@@ -1018,7 +1059,7 @@ def same_change(cwd, base, head, text):
         where = f"the working tree on top of {head}" if base == head else f"{base}..{head}"
         raise Fail(2, f"diff.patch is not the change that history.json names, {where}: {', '.join(wrong[:5])}"
                       + (f" and {len(wrong) - 5} more" if len(wrong) > 5 else "") + ". Take the diff, BASE_SHA and FROZEN_SHA of one "
-                      "change (Step 1), then run the spec checks, `history` and `rules` again. No prompt was written")
+                      "change (Step 1), then run the spec checks, `history`, `shape` and `rules` again. No prompt was written")
     return names
 
 
@@ -1199,7 +1240,7 @@ def cmd_lens_prompt(a):
     if not a.profile.strip() or "\n" in a.profile:
         raise Fail(64, "--profile takes the name of a profile")
     if a.role not in seats(d):
-        raise Fail(64, f"{a.role} is no seat of this round, which has {', '.join(seats(d))}")
+        raise Fail(64, not_a_seat(d, a.role))
     small = scope(d).get("kind") == verifyhistory.SMALL
     if small and a.profile != "code":
         raise Fail(2, f"this is a small-fix round, which the profile {a.profile} does not have: run `shape` again. No prompt was written")
@@ -1229,9 +1270,8 @@ def cmd_lens_prompt(a):
     body = "\n\n".join(parts) + "\n"
     report = f"findings_{a.role}.md"
     if os.path.lexists(os.path.join(d, report)) and not reviews(d, a.role, what):   # it is about an earlier diff or head
-        aside = f"earlier_{a.role}_{secrets.token_hex(4)}.md"
-        os.replace(os.path.join(d, report), os.path.join(d, aside))
-        print(f"verify-round: {report} is a report on something else than what this prompt reviews; it is kept as {aside}", file=sys.stderr)
+        print(f"verify-round: {report} is a report on something else than what this prompt reviews; it is kept as {set_aside(d, a.role)}",
+              file=sys.stderr)
     write(reviewed_file(d, a.role), what + "\n")
     # a file tool shows a long file page by page: the length is said first, and the task, the rules and the form of the answer
     # come before the data
@@ -1674,14 +1714,13 @@ def check_report(a, d, text):
         severity, problems = severity_check(d, rows, a.rows)
         refuse(problems + dropped_rows(d, html))
         section = rounds_section(a, d, rows)
-    (state, detail), shape = seat_state(d), scope(d)
-    stamped = with_round_check(text, f"Round check: cross-model {state}{f' ({detail})' if detail else ''}; {severity}"
-                               + (f"\n{shape_line(shape)}" if shape else ""))
+    state, detail = seat_state(d)
+    line = f"Round check: cross-model {state}{f' ({detail})' if detail else ''}; {severity}"
+    stamped = with_round_check(text, line)
     if stamped is None:
         refuse(["the report needs exactly one line 'X / Y reviewers completed'"])
-    if shape.get("kind") == verifyhistory.SMALL and not re.search(rf"(?m)^\d+\s*/\s*{shape['reviewers']}\s+reviewers?\s+completed\b", text):
-        refuse([f"this small-fix round has {shape['reviewers']} reviewers: {', '.join(shape['seats'])} and, where it counts, the "
-                "cross-model seat. Write the line `R / T reviewers completed` with that T"])
+    if scope(d):
+        stamped = with_round_check(text, f"{line}\n{shape_line(d, text)}")
     stamped = stamped.rstrip("\n") + "\n" + section if section else stamped
     drop_quota_seat(a, stamped)
     write(a.report, stamped)
@@ -1729,8 +1768,7 @@ def main(argv):
     add("context", dir=req, issues={"default": ""})
     add("save", dir=req, role={"required": True, "choices": ROLES}, file={}, transcript={}, append={"action": "store_true"})
     add("history", dir=req, repo=req, issues=req, base=req, head=req, cwd={})
-    add("shape", dir=req, profile=req, cross_model={"required": True, "choices": list(SMALL_ROUND)},
-        full_round={"action": "store_true"}, cwd={})
+    add("shape", dir=req, profile=req, full_round={"action": "store_true"}, cwd={})
     add("seats", dir=req)
     add("rules", dir=req, profile=req, spec_form={}, cwd={})
     add("probe", codex_call=req, dir={}, model={}, max_time={"type": int, "default": codexprobe.SECONDS})
