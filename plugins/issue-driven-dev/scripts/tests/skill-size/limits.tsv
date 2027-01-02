@@ -1,5 +1,6 @@
 # The most bytes each SKILL.md may have that was made smaller (#781). check.py measures them; test.sh fails when a skill is
 # over its limit. A skill gets its row in the change that makes it smaller: its size then, rounded up to the next 4096.
 # <skill><TAB><limit in bytes><TAB><limit in KB> KB since #<issue>: <why it needs that much>. Whoever raises a limit writes
-# the reason again. A KB is 1024 bytes. The skills without a row are named by the suite and not judged.
+# the reason again; the check sees only that its KB is that of the limit. A KB is 1024 bytes. The skills without a row are
+# named by the suite and not judged.
 idd-close	167936	164 KB since #781: Step 6.5 runs scripts/distribution-sync.py, and the reasons behind --retroactive are in references/close-retroactive.md

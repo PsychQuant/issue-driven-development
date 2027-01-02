@@ -36,6 +36,7 @@ size idd-a 9000
 check "idd-a|12288|$WHY";                                        assert_exit "raised, and the reason is that of the old limit: fails" 1 "$RC"
 assert_grep "… and says what the reason has to begin with" "12 KB since #" "$OUT"
 check "idd-a|12288|12 KB since #9: a new step asks two questions"; assert_exit "raised with its own reason: passes" 0 "$RC"
+check "idd-a|12288|12 KB since #7: two steps are scripts now";     assert_exit "raised, and only the KB in the reason was changed: passes, which the spec says" 0 "$RC"
 check "idd-a|12288";                                              assert_exit "no reason: fails" 1 "$RC"
 check "idd-a|12288|12 KB since #9: ";                             assert_exit "an issue and no words: fails" 1 "$RC"
 check "idd-a|12288|12 KB: a new step";                            assert_exit "words and no issue: fails" 1 "$RC"

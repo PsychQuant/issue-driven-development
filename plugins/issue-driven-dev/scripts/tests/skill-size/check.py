@@ -5,8 +5,9 @@ usage: check.py <skills-dir> <limits.tsv>
 
 limits.tsv has one row for each skill that is held to a size, `<skill><TAB><limit in bytes><TAB><reason>`; blank lines and
 lines that begin with # are skipped. The limit is a multiple of 4096. The reason is `<limit in KB> KB since #<issue>: <why>`.
-It names the limit, so whoever raises the number has to write the reason again. That needs no older version of the file,
-which a checkout of one commit (GitHub's runners) does not have.
+It names the limit, so a number that was raised alone fails, and whoever raises it has the reason in front of them. That
+needs no older version of the file, which a checkout of one commit (GitHub's runners) does not have. A reason in which only
+the KB was changed passes: whether the words fit the new limit is for the review.
 
 Bytes, not characters: a line of Chinese takes three times the bytes of its characters, and bytes are what is loaded.
 
