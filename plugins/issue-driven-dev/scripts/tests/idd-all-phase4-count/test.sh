@@ -133,7 +133,7 @@ for sh in "bash" "zsh -f"; do
   # shellcheck disable=SC2086
   assert_eq "$sh: an unattended run goes on without the seat" "--accept-no-cross-model #7 --cwd /x" "$(accept unattended "" $sh)"
   # shellcheck disable=SC2086
-  assert_eq "$sh: an attended run is asked" "#7 --cwd /x" "$(accept attended "" $sh)"
+  assert_eq "$sh: lost state changes nothing (#918)" "--accept-no-cross-model #7 --cwd /x" "$(accept "" "" $sh)"
   # shellcheck disable=SC2086
   assert_eq "$sh: … unless the person gave the flag" "--accept-no-cross-model #7 --cwd /x" "$(accept attended 1 $sh)"
 done

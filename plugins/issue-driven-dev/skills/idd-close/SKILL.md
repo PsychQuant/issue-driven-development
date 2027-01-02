@@ -247,7 +247,7 @@ helper 的 `--issue N` 模式另外做了一件審計模式沒做的事：它用
 | Step 3.5 closing summary 裡有 follow-up 關鍵字 | 照 IC_R011 預設：開 issue（等同 `file all`）；使用者設了 `AI_LOW_BAR_ISSUE_FILING=false`，或 repo 的 CLAUDE.md 有 `# Disable IC_R011` 時，改為 implicit (a) skip 並寫 audit 字面（同 unattended fall-back：要先問的人不在，就不開）。開了或略過的都列進輸出 |
 | Step 3.6 Diagnosis 的 Residue 非空 | 記為殘留、不開 issue（等同 `still residue — acknowledge as-is`），原文列進輸出 |
 | Step 6.3 doc-sync 判定某份文件過時 | 不 commit；照「過時但無法自動判定」那一列，在 closing summary 追加 `### Doc-sync 檢查` 並列進輸出 |
-| Step 6.5 distribution sync | 有人在場（args 沒有 `UNATTENDED MODE`）時照常詢問；無人在場時略過（等同 `skip — I'll sync manually later`），輸出要跑的命令 |
+| Step 6.5 distribution sync | 在 `/idd-all` 的 run 裡照 [`references/run-questions.md`](../../references/run-questions.md)問（`--site distribution`，#918），明確同意才發布。沒人回答、或沒有問題清單時略過（等同 `skip — I'll sync manually later`），輸出要跑的命令 |
 
 幾個預設的理由：
 

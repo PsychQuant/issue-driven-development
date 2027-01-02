@@ -108,4 +108,5 @@ new; rq active; assert_exit "a run goes on" 0 "$RC"; rq end; rq active; assert_e
 docs_sites() { grep -rhoE -- "--site '?[a-z][a-z-]+" "$PLUGIN/skills" "$PLUGIN/references" "$PLUGIN/rules" | sed "s/.*[ ']//" | sort -u; }
 table_sites() { python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import runquestions; print("\n".join(sorted(runquestions.SITES)))' "$PLUGIN/scripts/lib" | LC_ALL=C sort -u; }
 assert_eq "every --site in the text is in the table" "" "$(LC_ALL=C comm -23 <(docs_sites | LC_ALL=C sort -u) <(table_sites) | tr '\n' ' ')"
+assert_eq "every site of the table is asked somewhere in the text" "" "$(LC_ALL=C comm -13 <(docs_sites | LC_ALL=C sort -u) <(table_sites) | tr '\n' ' ')"
 print_summary

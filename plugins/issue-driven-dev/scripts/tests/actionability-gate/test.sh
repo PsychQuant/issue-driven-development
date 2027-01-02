@@ -1064,7 +1064,7 @@ IL_="$SKILLS/idd-list/SKILL.md"; IU_="$SKILLS/idd-update/SKILL.md"
 # spectra-scenario: meeting-issue-type / attended orchestration plans a meeting issue
 assert_output_grep "idd-all: a meeting dispatch row comes before the tier rows"   '| `TYPE=meeting` · `VEXIT=0` |' "$IA_"
 # verify #383 r1 (#16): a Meeting Plan is optional — the item names both next steps
-assert_output_grep "idd-all: unattended meeting action item names /idd-plan or /idd-close" 'NEXT="next: attended /idd-plan #${RN} for a Meeting Plan, or /idd-close #${RN}' "$IA_"
+assert_output_grep "idd-all: unattended meeting action item names /idd-plan or /idd-close" 'NEXT="next: /idd-plan #${RN} for a Meeting Plan, or /idd-close #${RN}' "$IA_"
 assert_output_grep "idd-all: the stopped-at-diagnosed item carries that next step" 'stopped at diagnosed (unattended); ${NEXT}' "$IA_"
 refute_output_grep "idd-all: no action item calls the plan a requirement"         'needs an attended /idd-plan' "$IA_"
 assert_output_grep "idd-all: Phase 4 verify is skipped for meeting"               '`TYPE=meeting` → 跳過 Phase 4' "$IA_"
@@ -1286,8 +1286,8 @@ out=$(p6_run bug '## Problem\n\n---\n\n## Current Status\n\n**Phase**: diagnosed
 assert_eq "phase 6 (run): a non-meeting unattended run prints no Action items (r3 #4)" "" "$out"
 out=$(p6_run meeting '## Problem\n\n---\n\n## Current Status\n\n**Phase**: diagnosed\n')
 assert_grep "phase 6 (run): a diagnosed meeting root gets its item, numbered from \$N" '#7: type=meeting — stopped at diagnosed' "$out"
-assert_grep "phase 6 (run): ... naming both next steps" 'next: attended /idd-plan #7 for a Meeting Plan, or /idd-close #7' "$out"
-assert_grep "phase 6 (run): ... and how to run /idd-all again for the plan (#662)" 'to write the Meeting Plan run /idd-all #7 --no-pr again' "$out"
+assert_grep "phase 6 (run): ... naming both next steps" 'next: /idd-plan #7 for a Meeting Plan, or /idd-close #7' "$out"
+refute_grep "phase 6 (run): ... and never to run /idd-all again for the plan, which writes none (#918)" '--no-pr' "$out"
 # #935: a title without an ASCII letter or digit has a branch without a slug (p6_stub's git answers nothing: the real one here)
 P6R=$(git_fixture_mktemp) || exit 1; mkdir "$P6R/r"; uw_repo "$P6R/r"; git -C "$P6R/r" branch -q -m idd/7-x idd/7
 p6_was="$p6_stub"; p6_stub="${p6_stub%; git() *}"
@@ -1300,7 +1300,7 @@ out=$(p6_run meeting '## Problem\n\n---\n\n## Current Status\n\n**Phase**: creat
 refute_grep "phase 6 (run): a meeting root that never reached diagnosed gets no stopped-at-diagnosed item (r3 #21)" 'stopped at diagnosed' "$out"
 assert_grep "phase 6 (run): ... but it is told that the body is not at diagnosed (r4 #16)" 'does not show phase diagnosed' "$out"
 refute_grep "phase 6 (run): ... and the person is not sent to a skill they cannot type (#457)" '/idd-update' "$out"
-assert_grep "phase 6 (run): ... with the next step all the same (#457)" 'next: attended /idd-plan #7' "$out"
+assert_grep "phase 6 (run): ... with the next step all the same (#457)" 'next: /idd-plan #7' "$out"
 out=$(p6_run '' '' fail)
 assert_grep "phase 6 (run): a failed re-resolve is itself an item" 'could not re-resolve the issue type' "$out"
 out=$(p6_run meeting '## Problem\n\n---\n\n## Current Status\n\n**Phase**: diagnosed\n' ok $'\n- #7: existing-work lookup unknown (gh api timeout) — check by hand')
@@ -1401,7 +1401,7 @@ assert_output_grep "idd-all: a type change during the run is a warning line, not
 assert_output_grep "idd-all: Action items run before clear_unattended (r6 #8)" '**順序:先跑 Action items 區塊,再清理**' "$IA_"
 # r1 (#6, #8, #14): Phase 6 has a meeting report that claims no verify / PR
 assert_output_grep "idd-all: Phase 6 has a meeting report"                        '✓ idd-all stopped (type=meeting)' "$IA_"
-assert_output_grep "idd-all: ... which says how to run it again for the plan (#662)" 'unattended → to write the Meeting Plan, run /idd-all #${N} --no-pr again' "$IA_"
+assert_output_grep "idd-all: ... which says how to get the plan (#662, #918)" 'to write the Meeting Plan, run /idd-plan #${N}' "$IA_"
 # #392 replaced the terminal-phase rule with "Clean verify ends in merge and close"; the meeting exception moved with it
 assert_output_grep "idd-all: the end-of-run rule names its meeting exception" 'meeting issue 不跑 verify，停在 planning 或 diagnosed' "$IA_"
 n_tier_=$(grep -n '^| `0` · `Simple` |' "$IA_" | head -1 | cut -d: -f1)

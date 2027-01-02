@@ -4047,7 +4047,7 @@ out = io.StringIO()
 with lock_holder.held(m, cwd, n, change={"merge_attempted": True}, into=m.result_path(cwd, n)) as seen, contextlib.redirect_stdout(out):
     rc = m.cmd_init(["--cwd", cwd, "--repo", repo, "--issue", n, "--path", "PR", "--requested-path", "PR", "--interaction", "unattended",
                      "--branch", "idd/7-x", "--default", "main", "--review", "no", "--in-chain", "no", "--stop", "none",
-                     "--merged-branch", "delete", "--rest-root", "none", "--rest-token", "none"])
+                     "--merged-branch", "delete", "--rest-root", "none", "--rest-token", "none", "--questions", "unavailable"])
 print(*seen, rc, repr(out.getvalue()))
 PY
 )

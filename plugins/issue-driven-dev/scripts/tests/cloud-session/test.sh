@@ -230,12 +230,12 @@ assert_eq "and none of it reached GitHub" "" "$(cat "$CLOUD_GH/calls.log")"
 # ── run: idd-all's own blocks ───────────────────────────────────────────────
 block() { # needle [file] → the first bash block of idd-all's SKILL.md that holds it
   awk -v needle="$1" '/^```bash/{buf=""; f=1; next} f&&/^```/{if (index(buf, needle)) {printf "%s", buf; exit} f=0; next} f{buf=buf $0 "\n"}' "${2:-$ALL}"; }
-VARS="PATH_AXIS INTERACTION REASON REQUESTED_PATH BRANCH REVIEW_FLAG REVIEW_YN IN_CHAIN IN_CHAIN_YN PR_FLAG STOP_MODE MERGED_BRANCH GITHUB_REPO CWD CONFIG_PATH VERIFY_ARGS EW_VERDICT PR_URL"
+VARS="PATH_AXIS INTERACTION REASON REQUESTED_PATH BRANCH REVIEW_FLAG REVIEW_YN IN_CHAIN IN_CHAIN_YN PR_FLAG STOP_MODE MERGED_BRANCH GITHUB_REPO CWD CONFIG_PATH VERIFY_ARGS EW_VERDICT PR_URL QUESTIONS"
 SH=bash
 step() { # needle [leading code] → runs the block as the Bash tool does, each in a shell of its own; what the model
          # carries from one call to the next is kept in $W/vars. The output is in OUT, the exit code in RC.
   local b; b="$(block "$1")"; [ -n "$b" ] || { fail "idd-all has a bash block with: $1" "not found in SKILL.md"; OUT=""; RC=99; return; }
-  { [ ! -f "$W/vars" ] || cat "$W/vars"; printf '%s\n' "${2:-}"; printf '%s\n' "$b" | sed 's/^  N="19" .*$/  N=7/; s/^Skill(skill=.*/echo "CALLED ${IMPL_ARGS:-}"/'
+  { [ ! -f "$W/vars" ] || cat "$W/vars"; printf '%s\n' "${2:-}"; printf '%s\n' "$b" | sed 's/^  N="19" .*$/  N=7/; s/<OWNER.REPO>/o\/r/; s/^Skill(skill=.*/echo "CALLED ${IMPL_ARGS:-}"/'
     printf ': > "%s"\nfor v in %s; do eval "x=\\${$v-}"; printf "%%s=%%q\\n" "$v" "$x" >> "%s"; done\n' "$W/vars" "$VARS" "$W/vars"; } > "$W/block.sh"
   [ -e "$W/spectra-bin/spectra" ] || { mkdir -p "$W/spectra-bin"; printf '#!/bin/sh\necho ok\n' > "$W/spectra-bin/spectra"; python3 -c 'import os,sys; os.chmod(sys.argv[1], 0o755)' "$W/spectra-bin/spectra"; }   # … and Spectra is installed
   OUT="$(cd "$C" && PATH="$W/spectra-bin:$PATH" CLAUDE_PLUGIN_ROOT="${ROOT:-$PLUGIN}" N=7 $SH "$W/block.sh" 2>&1)"; RC=$?; }
@@ -252,12 +252,12 @@ whole_run() { # name [stop mode of the config, #886]
   step '必須 gh auth'; assert_exit "Step 0.3: gh auth status fails, gh api user answers" 0 "$RC"
   step 'the place first (#478)'; assert_exit "Step 0.4" 0 "$RC"
   step 'PR_POLICY="absent"'; step 'Resolved-tuple notice'; NOTICE="$OUT"; step 'the folder is settled'; OUT="$NOTICE"
-  assert_grep "Step 0.5: pr_policy never, still the PR path" "→ Path: PR (attended) — cloud session" "$OUT"
+  assert_grep "Step 0.5: pr_policy never, still the PR path" "→ Path: PR (unattended) — cloud session: pr_policy=never does not apply" "$OUT"
   step '>>> cloud-start'; assert_eq "Step 0.5: the checks at the start pass, silently (#778)" "0 " "$RC $OUT"
   step 'EW_JSON='; assert_eq "Step 0.5.1: the existing-work check answers" clear "$(var EW_VERDICT)"
   step 'PR-mode-only preconditions'; assert_exit "Step 0.5: the branch is made" 0 "$RC"; assert_grep "… and printed" "→ Branch: $B" "$OUT"
   assert_eq "… named from the issue title" "$B" "$(git branch --show-current)"
-  step 'check-ralph-loop.sh'; assert_exit "Step 0.6: a person is present, no loop driver is needed" 0 "$RC"
+  step '>>> begin-questions'; assert_exit "Step 0.25: the question list begins (#918)" 0 "$RC"; echo "QUESTIONS=$(printf '%s\n' "$OUT" | sed -n 's/^→ questions: //p')" >> "$W/vars"
   step 'run_init() {' 'REVIEW_YN=no'; assert_exit "Step 0.7, with the review value lost" 0 "$RC"
   assert_eq "… the run is recorded with review all the same" True "$(field review < .claude/.idd/state/idd-all-run-7.json)"
   step 'scripts/actionability-gate.sh'; assert_grep "Phase 2: the gate reads the diagnosis, the labels and the body" "gate #7: VEXIT=0 TIER=Simple" "$OUT"
@@ -296,18 +296,17 @@ whole_run bash
 whole_run bash-stop-mode exhaustive-all
 if command -v zsh > /dev/null 2>&1; then SH="zsh -f"; whole_run zsh; SH=bash; fi   # the shell of the agent's Bash tool on macOS
 unset CLAUDE_CODE_REMOTE CLAUDE_CODE_SESSION_ATTENDED
+python3 -I "$PLUGIN/scripts/run-questions.py" end   # as Phase 6 does
 
 # the usual cloud session: a fresh container has no .claude/.idd/local.json, and nobody is there to ask for a CI command
 # spec-example: cloud-session-runtime / a fresh container without a CI command still ends with a pull request
 echo "cloud-session: the whole run, unattended, without local.json"
-mkdir -p "$W/loop/scripts"; ln -s "$PLUGIN/scripts/"* "$W/loop/scripts/"; rm "$W/loop/scripts/check-ralph-loop.sh"
-printf '#!/usr/bin/env bash\nexit 0\n' > "$W/loop/scripts/check-ralph-loop.sh"; chmod +x "$W/loop/scripts/check-ralph-loop.sh"
-export CLAUDE_CODE_REMOTE=true; ROOT="$W/loop"
+export CLAUDE_CODE_REMOTE=true
 new fresh; rm -rf .claude "$W/vars"; B=idd/7-fix-the-login-crash
 step '>>> cloud-review' 'set -- "#7" --cwd "$PWD"'; step '必須 gh auth'; step 'the place first (#478)'
 step 'PR_POLICY="absent"'; step 'Resolved-tuple notice'; assert_grep "unattended, on the PR path" "→ Path: PR (unattended) — cloud session" "$OUT"
-step 'EW_JSON='; step 'PR-mode-only preconditions'; step 'check-ralph-loop.sh'; assert_exit "Step 0.6, with ralph-loop installed" 0 "$RC"
-step 'run_init() {'; step 'scripts/actionability-gate.sh'; step 'IMPL_ARGS="#$N'
+step 'EW_JSON='; step 'PR-mode-only preconditions'; step 'run_init() {'; assert_exit "Step 0.7 without the question list stops, and says where it is printed (#918)" 1 "$RC"; assert_grep "…" "→ questions:" "$OUT"
+echo "QUESTIONS=unavailable" >> "$W/vars"; step 'run_init() {'; step 'scripts/actionability-gate.sh'; step 'IMPL_ARGS="#$N'
 echo fix >> f.txt; git commit -q -am "fix: the login crash (#7)"; H=$(git rev-parse HEAD); report "$H" "$(git rev-parse origin/main)"
 step 'GATE_JSON=$(python3'; step 'NEXT_JSON=$(python3'
 step 'GATE_RECORD='; assert_grep "Phase 4.5: no command is configured" "RESULT=not-configured" "$OUT"
@@ -315,7 +314,7 @@ assert_grep "… and the run goes on: the remote CI decides" "go on to Phase 5 �
 step 'PRC_DIR='; assert_exit "Phase 5" 0 "$RC"
 assert_eq "… the verified commit is on origin, with one pull request" "$H 1" "$(git -C "$O" rev-parse "refs/heads/$B" 2>/dev/null) $(st 'len(d["pulls"])')"
 assert_eq "no call of that run was refused" "" "$(refused)"
-unset CLAUDE_CODE_REMOTE ROOT
+unset CLAUDE_CODE_REMOTE
 
 # spec-example: idd-pr-hitl-modes / how a cloud session resolves the mode
 echo "cloud-session: mode resolution"
@@ -332,50 +331,19 @@ while IFS='|' read -r remote attended flag policy want why; do
   assert_grep "remote='$remote' attended='$attended' flag='$flag' pr_policy=$policy → $want" "$want" "$got"
   [ -z "$why" ] || assert_grep "… because: $why" "$why" "$got"
 done <<'ROWS'
-true|1||never|PR attended|cloud session
+true|1||never|PR unattended|pr_policy=never does not apply
 true|||never|PR unattended|cloud session
-true|1||always|PR attended|cloud session
-true|1|--no-pr|always|PR attended|flag=--no-pr overridden: cloud session
+true|1||always|PR unattended|cloud session
+true|1|--no-pr|always|stop ABORT|--no-pr does not run in a Claude Code cloud session
 true|1|--pr|never|PR unattended|flag=--pr
 true|1|--in-chain|never|stop ABORT|--in-chain does not run in a Claude Code cloud session
-||--no-pr|always|direct-commit attended|flag=--no-pr
+||--no-pr|always|direct-commit unattended|flag=--no-pr
 ||--in-chain|always|direct-commit unattended|flag=--in-chain
 ROWS
 
 # spec-example: cloud-session-runtime / a step that lost its state or GitHub's answer stops
 echo "cloud-session: stops"
 tuple() { printf 'PATH_AXIS=%q\nINTERACTION=%q\nREASON=t\nBRANCH=%q\nGITHUB_REPO=o/r\nCWD=%q\nIN_CHAIN=\n' "$1" "$2" "$3" "$C" > "$W/vars"; }
-mkdir -p "$W/root/scripts"; ln -s "$PLUGIN/scripts/"* "$W/root/scripts/"; rm "$W/root/scripts/check-ralph-loop.sh"
-printf '#!/usr/bin/env bash\nexit 1\n' > "$W/root/scripts/check-ralph-loop.sh"; chmod +x "$W/root/scripts/check-ralph-loop.sh"
-ralph() { tuple "$1" "$2" "$3"; { cat "$W/vars"; block 'check-ralph-loop.sh'; } > "$W/block.sh"; OUT="$(CLAUDE_PLUGIN_ROOT="$W/root" bash "$W/block.sh" 2>&1)"; RC=$?; }
-new ralph1; git checkout -q -b idd/7-x; export CLAUDE_CODE_REMOTE=true; ralph PR unattended idd/7-x; unset CLAUDE_CODE_REMOTE
-assert_exit "Step 0.6, cloud, without ralph-loop: stops" 1 "$RC"; assert_grep "… saying how to install it" "claude plugin install ralph-loop" "$OUT"
-refute_grep "… without degrading to direct-commit" "Path: direct-commit" "$OUT"
-assert_eq "… back on main, the empty branch removed" "main " "$(git branch --show-current) $(git branch --list 'idd/*')"
-new ralph2; git checkout -q -b idd/7-x; ralph PR unattended idd/7-x
-assert_grep "… in a local session it degrades as before" "→ Path: direct-commit (attended)" "$OUT"
-new ralph3; git checkout -q -b idd/7-x; echo repos/o/r > "$CLOUD_GH/fail"; ralph PR unattended idd/7-x
-assert_exit "… when the default branch cannot be read it stops, and does not degrade onto the branch" 1 "$RC"
-refute_grep "… (no degrade)" "Path: direct-commit" "$OUT"
-# #350: a branch the run goes on with has commits; the degrade would leave them behind and do the work again
-for where in local cloud; do
-  new "ralph-$where"; git checkout -q -b idd/7-x; echo work >> f.txt; git commit -q -am "feat: half of it (#7)"; H=$(git rev-parse HEAD)
-  [ "$where" = local ] || export CLAUDE_CODE_REMOTE=true
-  ralph PR unattended idd/7-x; assert_exit "Step 0.6, $where, on a branch with a commit of its own: stops" 1 "$RC"
-  refute_grep "… (no degrade)" "Path: direct-commit" "$OUT"
-  assert_grep "… and says why, and what to install" "idd/7-x has 1 commit(s) that are not on origin/main" "$OUT"; assert_grep "…" "claude plugin install ralph-loop" "$OUT"
-  assert_eq "… still on the branch, with its commit" "idd/7-x $H" "$(git branch --show-current) $(git rev-parse idd/7-x)"
-  git update-ref -d refs/remotes/origin/main; ralph PR unattended idd/7-x
-  assert_eq "… also when the commits cannot be counted" "1 idd/7-x $H" "$RC $(git branch --show-current) $(git rev-parse idd/7-x)"
-  unset CLAUDE_CODE_REMOTE
-done
-new ralph3b; git checkout -q -b idd/7-x; echo repos/o/r > "$CLOUD_GH/fail"
-export N=7; ralph PR unattended ""; assert_exit "Step 0.6 without BRANCH, on the branch of #7: stops" 1 "$RC"; refute_grep "… (no degrade)" "Path: direct-commit" "$OUT"
-git branch -q -m idd/7-x idd/7; ralph PR unattended ""; assert_grep "… also on idd/7, the branch of a title without a slug (#935)" "FATAL: Step 0.6: BRANCH is empty" "$OUT"; git branch -q -m idd/7 idd/7-x
-unset N; rm "$CLOUD_GH/fail"; ralph PR unattended ""
-assert_grep "Step 0.6 before the start of rest mode, from a tree on somebody's idd/ branch: degrades, so that start refuses" "→ Path: direct-commit (attended)" "$OUT"
-assert_eq "… and leaves that branch alone" "idd/7-x" "$(git branch --show-current)"
-ralph "" unattended idd/7-x; assert_exit "Step 0.6 without PATH_AXIS stops instead of skipping the check" 1 "$RC"
 k=0
 for what in repos/o/r repos/o/r/issues/7; do
   k=$((k + 1)); new "setup$k"; tuple PR attended ""; echo "$what" > "$CLOUD_GH/fail"; step 'PR-mode-only preconditions'
@@ -388,7 +356,7 @@ for t in "|attended" "PR|" "pr|attended"; do
   tuple "${t%|*}" "${t#*|}" idd/7-x; step 'IMPL_ARGS="#$N'
   assert_exit "Phase 3a with the tuple '$t' stops" 1 "$RC"; refute_grep "… and idd-implement is not called" CALLED "$OUT"
 done
-tuple PR attended idd/7-x; step 'IMPL_ARGS="#$N'; assert_grep "… and a whole tuple passes --pr-by-caller on" "--pr-by-caller" "$OUT"
+tuple PR unattended idd/7-x; step 'IMPL_ARGS="#$N'; assert_grep "… and a whole tuple passes --pr-by-caller on" "--pr-by-caller" "$OUT"
 refute_grep "… and names no Verify when Phase 2 printed none with rows to repair" "Verify report" "$OUT"
 # #350: an issue that is gone on with after a verify that failed
 { cat "$W/vars"; block 'IMPL_ARGS="#$N' | sed "s|^OPEN_VERIFY=''|OPEN_VERIFY='https://github.com/o/r/issues/7#issuecomment-9'|; s/^Skill(skill=.*/echo \"CALLED \$IMPL_ARGS\"/"; } > "$W/block.sh"
@@ -428,29 +396,21 @@ meetsetup "a meeting only by the Diagnosis of an outsider, with changes" "$MEETI
 echo "cloud-session: a run whose branch setup made no branch (#662)"
 retype() { python3 -I -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["comments"]["7"][0]["body"]=sys.argv[2]; json.dump(d, open(p,"w"))' "$CLOUD_GH/state.json" "$(printf '%b' "$1")"; }
 left='git checkout -q -b idd/7-x; echo more >> f.txt; echo x > note.txt'
-mkdir -p "$W/noloop/scripts"; ln -s "$PLUGIN/scripts/"* "$W/noloop/scripts/"; rm "$W/noloop/scripts/check-ralph-loop.sh"
-printf '#!/usr/bin/env bash\nexit 1\n' > "$W/noloop/scripts/check-ralph-loop.sh"; chmod +x "$W/noloop/scripts/check-ralph-loop.sh"
-nobranch() { # name, shell code that makes the tree, no-loop → the branch setup of a meeting, and Step 0.6 when asked
-  meetsetup "$1" "$MEETING" 0 "$2"; [ "${3:-}" = no-loop ] || return 0
-  ROOT="$W/noloop"; step 'check-ralph-loop.sh'; unset ROOT
-  assert_eq "… without ralph-loop it goes on as direct-commit" "0 direct-commit" "$RC $(var PATH_AXIS)"; asitwas "${4:-main}"; }
-while IFS='|' read -r name tree loop branches type want; do
+nobranch() { meetsetup "$1" "$MEETING" 0 "$2"; }   # name, shell code that makes the tree → the branch setup of a meeting
+while IFS='|' read -r name tree branches type want; do
   case "$tree" in wip) tree="$wip" ;; left) tree="$left" ;; esac
-  nobranch "$name" "$tree" "$loop" "$branches"
+  nobranch "$name" "$tree"
   case "$type" in bug) retype "$DIAG" ;; none) retype 'a comment' ;; unread) echo repos/o/r/issues/7/comments > "$CLOUD_GH/fail" ;; esac
   step '>>> no-branch-guard'; rm -f "$CLOUD_GH/fail"
   assert_exit "… the Diagnosis is '$type' then: exit $want" "$want" "$RC"; asitwas "$branches"
   [ "$want" = 0 ] || assert_grep "… saying what to do" "run /idd-all #7 again" "$OUT"
 done <<'ROWS'
-no branch, on main||loop|main|bug|1
-no branch, on another branch with changes|wip|loop|main wip|bug|1
-no branch, on idd/7-x with changes|left|loop|idd/7-x main|bug|1
-no branch, on idd/7-x with changes, degraded|left|no-loop|idd/7-x main|bug|1
-no branch, on another branch, degraded|wip|no-loop|main wip|bug|1
-no branch, no Diagnosis then|left|loop|idd/7-x main|none|1
-no branch, comments that cannot be read then|left|loop|idd/7-x main|unread|1
-no branch, still a meeting|left|loop|idd/7-x main|meeting|0
-no branch, still a meeting, degraded|left|no-loop|idd/7-x main|meeting|0
+no branch, on main||main|bug|1
+no branch, on another branch with changes|wip|main wip|bug|1
+no branch, on idd/7-x with changes|left|idd/7-x main|bug|1
+no branch, no Diagnosis then|left|idd/7-x main|none|1
+no branch, comments that cannot be read then|left|idd/7-x main|unread|1
+no branch, still a meeting|left|idd/7-x main|meeting|0
 ROWS
 for path in PR direct-commit; do
   nobranch "unwind-$path" "$left"; [ "$path" = PR ] || tuple "$path" attended idd/7-x
@@ -629,9 +589,9 @@ new early; mkdir -p "$W/early/bin"
 for t in bash env git jq python3 dirname cat; do ln -sf "$(command -v "$t")" "$W/early/bin/$t"; done; ln -sf "$W/bin/gh" "$W/early/bin/gh"
 { echo 'GITHUB_REPO=o/r'; block 'type -P spectra' | sed '/check-plugin-presence/d; /claude-plugins-official superpowers/d'; } > "$W/early.sh"
 early() { OUT="$(env CLAUDE_CODE_REMOTE="$1" PATH="$W/early/bin" CLAUDE_PLUGIN_ROOT="$PLUGIN" bash --norc --noprofile "$W/early.sh" 2>&1)"; RC=$?; }
-early true; assert_exit "Step 0.35, cloud, no spectra command: goes on" 0 "$RC"; assert_grep "… and says where the run will stop" "an unattended run stops at the spec preflight of Step 0.5, before anything is made" "$OUT"
+early true; assert_exit "Step 0.35, cloud, no spectra command: goes on" 0 "$RC"; assert_grep "… and says where the run will stop" "the run stops at the spec preflight of Step 0.5, before anything is made" "$OUT"
 refute_grep "… without naming an installer Linux does not have" "brew" "$OUT"
-assert_grep "… and says an attended run can install it with npm (#742)" "An attended run offers to install Spectra's command with npm when Node.js 22.14+" "$OUT"
+assert_grep "… unless a person agrees to install it with npm (#742, #918)" "unless a person agrees to install Spectra's command with npm there (Node.js 22.14+" "$OUT"
 early ""; assert_grep "… a local session says what it said before" "Pre-empt: install the Spectra plugin/CLI" "$OUT"; refute_grep "… and nothing about a cloud session" "cloud session" "$OUT"
 python3 -I -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["repo"]["permissions"]["push"]=False; json.dump(d, open(p,"w"))' "$CLOUD_GH/state.json"
 early true; assert_eq "… a repository you cannot write to needs no Spectra: no warning" "" "$OUT"
@@ -823,7 +783,7 @@ done
 # spec-example: cloud-session-runtime / what a cloud run checks at the start
 echo "cloud-session: the start of a cloud run (#778)"
 startcase() { # attended|unattended [value of CLAUDE_CODE_REMOTE] → runs the block
-  tuple PR "$1" ""; step '>>> cloud-start' "export CLAUDE_CODE_REMOTE=${2-true}"; }
+  tuple PR "$1" ""; step '>>> cloud-start' "export CLAUDE_CODE_REMOTE=${2-true}; [ $1 = unattended ] || export CLAUDE_CODE_SESSION_ATTENDED=1"; }   # INTERACTION does not decide it (#918)
 outside() { python3 -I - "$CLOUD_GH/state.json" "$1" <<'PYX'
 import json, sys
 d = json.load(open(sys.argv[1]))
@@ -997,7 +957,7 @@ assert_eq "pr-check asks (CODEOWNERS), unattended: nothing pushed, no pull reque
 assert_grep "… saying so" "nothing was pushed and no PR opened" "$OUT"
 
 assert_output_grep "idd-verify writes the security hold before it posts a report in a cloud session" 'idd_cloud_hold_set security' "$SK/idd-verify/SKILL.md"
-assert_output_grep "idd-all: an outward action the flow does not list is asked (attended) or not done (unattended)" '這一節與上面兩張表都沒有列出的對外動作**：attended 用 AskUserQuestion 問；unattended 不做' "$ALL"
+assert_output_grep "idd-all: an outward action the flow does not list is a question of the run, and not done without an answer (#918)" '這一節與上面兩張表都沒有列出的對外動作**：照〈提問不擋住 run〉問（`--site other-action`）；沒人同意就不做' "$ALL"
 assert_output_grep "idd-all: the Undo list names every outward action, approved ones too" '列出這次的**每一個**對外動作（沒有先問就做的，與人同意之後做的都列）' "$ALL"
 # spec-example: cloud-session-runtime / the Current Status of a cloud run is replaced only where its end is known
 SPL="$PLUGIN/scripts/lib/current_status_splice.py"
