@@ -5,18 +5,18 @@ idd-all	198	# 196 variables, and the arguments in the flag loop of Step 0.2 ($#,
 idd-all-chain	71	# 52 variables, the arguments in its flag loop ($#, $1), and the block with a tool call (16 and 1)
 idd-ask	5
 idd-clarify	14	# 12 variables, and the arguments in the flag loop of Step 1 ($#, $1)
-idd-close	56	# 55 variables, and patch_closing_comment_append, which another block defines
+idd-close	49	# 48 variables, and patch_closing_comment_append, which another block defines
 idd-comment	17
 idd-config	1
 idd-diagnose	33
 idd-discuss	0
 idd-edit	0
 idd-find	3
-idd-implement	37	# 36 variables, and $@ in the block that settles the path
-idd-issue	107	# 105 variables, and two functions that another block defines
+idd-implement	27
+idd-issue	84
 idd-list	12
 idd-plan	12
 idd-reorganize	2
 idd-report	15
-idd-update	10
-idd-verify	91	# 73 variables, and 18 in the long fence of the workflow backend, which has no language yet
+idd-update	8
+idd-verify	85	# 67 variables, and 18 in the long fence of the workflow backend, which has no language yet
