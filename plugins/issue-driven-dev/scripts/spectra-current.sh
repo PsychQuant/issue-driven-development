@@ -11,14 +11,15 @@
 #
 # The copy in use is the first `spectra` on PATH, or `spxa` when there is none, as everywhere else in IDD. Two kinds are
 # updated, each within the same first number of the version; any other copy is left alone, and nothing is written for it:
-#   npm      the package in npm's global folder. The version npm names is the one that is installed; when it does not
-#            print the skills the wrapper follows, the one before is installed again
+#   npm      the package in npm's global folder. The version npm names is installed beside it and tried there, and the two
+#            change places only when it prints the skills the wrapper follows. Until then the installed one stays in use
 #   desktop  Spectra.app, when Homebrew installed this very bundle and it is not open; otherwise only reported
 # IDD_SKIP_SPECTRA_UPDATE=1 turns all of it off.
 #
 # The day is noted with an empty folder: mkdir makes it for one run only and refuses whatever has the name, so there is
 # no lock and no file to read. What npm and Homebrew print is not passed on: it can hold a path of the home folder.
-# There is no time limit here; the Bash tool has one (the decision of 2026-12-17 on #742).
+# npm is told how long to wait for an answer. Nothing here stops a process; the Bash tool has a time limit (the decision
+# of 2026-12-17 on #742).
 set -u
 PLATFORM="" APPDIR=/Applications
 while [ "$#" -gt 0 ]; do
@@ -33,7 +34,7 @@ done
 
 PKG=@kaochenlong/spxa
 RELEASES=https://github.com/kaochenlong/spectra-app/releases/latest
-LEFT_ALONE="skipped: npm did not install it into its global folder, and it is not the command of Spectra.app"
+LEFT_ALONE="skipped: the command leads neither to the package in npm's global folder nor into Spectra.app"
 UNREAD="skipped: the installed version cannot be read, or is not a released one"
 HOME="${HOME:-}"
 say() { printf '→ spectra update: %s\n' "$1"; exit 0; }
@@ -51,10 +52,11 @@ as_integer() { released "$1"; echo $((BASH_REMATCH[1] * 1000000000000 + BASH_REM
 newer() { [ "$(as_integer "$1")" -gt "$(as_integer "$2")" ]; }   # both are `released`
 same_major() { [ "${1%%.*}" = "${2%%.*}" ]; }
 
-works() { # does the command print the text of the skills the wrapper follows? The preflight asks the same (#648)
-  local skill
+works() { # does this command print the text of the skills the wrapper follows, and end well? The preflight asks the same (#648)
+  local skill text
   for skill in propose apply verify; do
-    "$CMD" instructions --skill "$skill" 2>/dev/null </dev/null | grep -q '[^[:space:]]' || return 1
+    text=$("$1" instructions --skill "$skill" 2>/dev/null </dev/null) || return 1
+    case "$text" in *[![:space:]]*) ;; *) return 1 ;; esac
   done
 }
 
@@ -66,7 +68,7 @@ claim_day() { # the run that can make the folder of today checks; the others, an
     [ -z "$cache" ] || [ ! -e "$day" ] || say "checked today already"
     say "skipped: the check cannot be noted in the cache folder"
   fi
-  for old in "$dir"/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]; do [ "$old" = "$day" ] || rmdir "$old" 2>/dev/null; done
+  for old in "$dir"/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]; do [[ "$old" < "$day" ]] && rmdir "$old" 2>/dev/null; done
 }
 
 # ── the desktop app ─────────────────────────────────────────────────────────
@@ -100,7 +102,7 @@ update_app() {
   HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew upgrade --cask spectra-app >/dev/null 2>&1 </dev/null
   got=$(app_version)
   [ "$got" != "$OLD" ] || say "failed: Homebrew did not install $cask; $OLD stays. To see why: $upgrade"
-  released "$got" && works || say "failed: Spectra does not run after the update to $cask. Run: brew reinstall --cask spectra-app"
+  released "$got" && works "$CMD" || say "failed: Spectra does not run after the update to $cask. Run: brew reinstall --cask spectra-app"
   say "updated from $OLD to $got with Homebrew"
 }
 
@@ -108,6 +110,8 @@ update_app() {
 name_hidden_app() { # the desktop app is installed, and the npm command is the one in use: say how to change that
   local dir app fix
   case "$PLATFORM" in darwin*) ;; *) return ;; esac
+  # `spxa` is the name of the npm package's command, whoever installed it: npm, pnpm, a version manager with its shims
+  case "${CMD##*/}:$REAL" in spxa:*|*/node_modules/"$PKG"/*) ;; *) return ;; esac
   for dir in "$APPDIR" "$HOME/Applications"; do
     [ -d "$dir/Spectra.app" ] || continue
     app=$(shown "$dir/Spectra.app/Contents/MacOS/spectra")
@@ -117,12 +121,18 @@ name_hidden_app() { # the desktop app is installed, and the npm command is the o
     return
   done
 }
-npm_version() { jq -r '.version | strings' "$PREFIX/lib/node_modules/$PKG/package.json" 2>/dev/null; }
-as_before() { [ "$(npm_version)" = "$OLD" ] && { [ -z "$1" ] || works; }; }
+npm_version() { jq -r '.version | strings' "$AT/package.json" 2>/dev/null; }
+# `spxa --version` prints `spxa 0.2.1 (core 3.1.0)`: the package has a number of its own beside the version of Spectra in it
+CORE='[(]core ([0-9]+)[.]'
+core_major() { [[ "$("$1" --version 2>/dev/null </dev/null)" =~ $CORE ]] && echo "${BASH_REMATCH[1]}"; }
+not_taken() { say "failed: $NEW $1; $OLD stays. To see why: npm install -g $PKG@$NEW"; }
+settle() { # however this ends, also by a signal: a version is in its place, and the folder beside it is gone
+  [ -e "$AT" ] || mv "$STAGE/old" "$AT" 2>/dev/null || return 0
+  rm -rf "$STAGE"
+}
 update_npm() {
-  local global ran="" why back
-  name_hidden_app
-  PREFIX="${REAL%%/lib/node_modules/"$PKG"/*}"
+  local global settings core next
+  PREFIX="${REAL%%/lib/node_modules/"$PKG"/*}"; AT="$PREFIX/lib/node_modules/$PKG"
   # -g with every npm command: without it npm reads the .npmrc of the folder it runs in, which is the repository
   global=$(npm prefix -g 2>/dev/null </dev/null) && [ -n "$global" ] && [ "$(real "$global")" = "$PREFIX" ] || say "$LEFT_ALONE"
   OLD=$(npm_version); released "$OLD" || say "$UNREAD"
@@ -132,29 +142,41 @@ update_npm() {
   newer "$NEW" "$OLD" || say "$OLD is up to date"
   same_major "$NEW" "$OLD" || stays "it is another major version. To take it: npm install -g $PKG@$NEW"
 
-  ! works || ran=yes   # the contract also sends a command here that does not print the skills
-  npm install -g "$PKG@$NEW" >/dev/null 2>&1 </dev/null
-  if [ "$(npm_version)" = "$NEW" ]; then
-    ! works || say "updated from $OLD to $NEW. To go back: npm install -g $PKG@$OLD, and set IDD_SKIP_SPECTRA_UPDATE=1 to stay there"
-    why="$NEW was installed and does not run"
-  else
-    why="$NEW could not be installed"; back="stays. To see why: npm install -g $PKG@$NEW"
-  fi
-  if ! as_before "$ran"; then npm install -g "$PKG@$OLD" >/dev/null 2>&1 </dev/null; back="is back"; fi
-  as_before "$ran" || say "failed: $why, and $OLD could not be put back. Run: npm install -g $PKG@$OLD"
-  say "failed: $why; $OLD $back"
+  # npm takes the installed package away before it downloads the next one, and a run that is stopped then has none. So the
+  # new one goes into a folder beside it, where a rename is enough to put it in place.
+  find "${AT%/*}" -maxdepth 1 -name '.idd-update.*' -mtime +1 -exec rm -rf {} + 2>/dev/null   # of a run that was killed
+  STAGE=$(mktemp -d "${AT%/*}/.idd-update.XXXXXX" 2>/dev/null) || not_taken "could not be installed"
+  trap settle EXIT
+  next="$STAGE/bin/spxa"
+  # --prefix alone would take npm's own settings, such as a registry, from that folder too. --fetch-timeout is the time
+  # without an answer, so it ends a download that hangs and not one that is slow. No script of the package runs: it has none
+  settings=$(npm config get globalconfig -g 2>/dev/null </dev/null) || settings="$PREFIX/etc/npmrc"   # npm's default
+  npm install -g --prefix "$STAGE" --globalconfig "$settings" --ignore-scripts --fetch-timeout=60000 --fetch-retries=1 \
+    "$PKG@$NEW" >/dev/null 2>&1 </dev/null || not_taken "could not be installed"
+  works "$next" || not_taken "does not run here"
+  core=$(core_major "$CMD"); [ -z "$core" ] || [ "$(core_major "$next")" = "$core" ] ||
+    stays "it carries another major version of Spectra. To take it: npm install -g $PKG@$NEW"
+
+  mv "$AT" "$STAGE/old" 2>/dev/null && mv "$STAGE/lib/node_modules/$PKG" "$AT" 2>/dev/null && works "$CMD" &&
+    say "updated from $OLD to $NEW. To go back: npm install -g $PKG@$OLD, and set IDD_SKIP_SPECTRA_UPDATE=1 to stay there"
+  [ ! -e "$STAGE/old" ] || [ ! -e "$AT" ] || mv "$AT" "$STAGE/new" 2>/dev/null
+  settle
+  [ "$(npm_version)" = "$OLD" ] || say "failed: $NEW does not run in the place of $OLD, and $OLD could not be put back. Run: npm install -g $PKG@$OLD"
+  say "failed: $NEW does not run in the place of $OLD; $OLD stays. To take it: npm install -g $PKG@$NEW"
 }
 
 [ "${IDD_SKIP_SPECTRA_UPDATE:-}" != 1 ] || say "off (IDD_SKIP_SPECTRA_UPDATE=1)"
+AS_IS=$(type -P spectra || type -P spxa)   # what the run calls next, with PATH as it is
 # #748: only the absolute entries of PATH: an empty or relative one is the repository, and a file in it would run
 P_LEFT="$PATH:"; P_ABS=""; while [ -n "$P_LEFT" ]; do case "$P_LEFT" in /*) P_ABS="${P_ABS:+$P_ABS:}${P_LEFT%%:*}" ;; esac; P_LEFT="${P_LEFT#*:}"; done
 [ -n "$P_ABS" ] || say "skipped: PATH holds no absolute directory"
 export PATH="$P_ABS"
 [ -n "$PLATFORM" ] || PLATFORM=$(uname -s | tr '[:upper:]' '[:lower:]')
 CMD=$(type -P spectra || type -P spxa) || say 'skipped: there is no `spectra` or `spxa` on PATH'
+[ "$AS_IS" -ef "$CMD" ] || say 'skipped: PATH has a relative entry, and with it the run calls another `spectra` or `spxa` than without it'
 REAL=$(real "$CMD")
 case "$REAL" in
   */Spectra.app/Contents/MacOS/*) update_app ;;
-  */lib/node_modules/"$PKG"/*) update_npm ;;
-  *) say "$LEFT_ALONE" ;;
+  */lib/node_modules/"$PKG"/*) name_hidden_app; update_npm ;;
+  *) name_hidden_app; say "$LEFT_ALONE" ;;
 esac

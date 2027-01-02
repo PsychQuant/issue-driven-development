@@ -60,7 +60,7 @@ fi
 Spectra 的指令是 `spectra`（桌面版）或 `spxa`（npm 套件 `@kaochenlong/spxa`）；preflight 兩個都認。`message` 寫出裝不起來的原因（桌面版已裝但指令不在 PATH、Windows、平台不支援、沒有 Node.js、Node.js 太舊、沒有 npm）；只有可以用 npm 安裝時，JSON 才帶 `"install": "npm"`，區塊才印 `→ spectra install:`。
 
 - `→ spectra install: not in an unattended run`：不裝，停下，把 `message` 轉給人（裡面有安裝指令）。
-- `→ spectra install: ask`：用 AskUserQuestion 問一次要不要用 npm 安裝 Spectra 的指令 `spxa`，說明安裝即表示接受 Spectra 的授權（`message` 裡有授權條款的網址）。不同意就停下，把 `message` 轉給人。問不到人（例如 headless 的 `claude -p`、AskUserQuestion 不能用）或人沒有回答，都當作不同意，停下。同意就用一次 Bash 呼叫（timeout 600000）跑下面這一段。指令照抄這裡，不從 preflight 的輸出取：
+- `→ spectra install: ask`：用 AskUserQuestion 問一次要不要用 npm 安裝 Spectra 的指令 `spxa`，說明安裝即表示接受 Spectra 的授權（`message` 裡有授權條款的網址），也說明 IDD 之後一天最多檢查一次有沒有新版並自動更新，無人值守的 run 也會，設 `IDD_SKIP_SPECTRA_UPDATE=1` 可以關掉（#747）。不同意就停下，把 `message` 轉給人。問不到人（例如 headless 的 `claude -p`、AskUserQuestion 不能用）或人沒有回答，都當作不同意，停下。同意就用一次 Bash 呼叫（timeout 600000）跑下面這一段。指令照抄這裡，不從 preflight 的輸出取：
 
   ```bash
   npm install -g @kaochenlong/spxa@latest || echo "✗ spectra install: npm failed (exit $?); stopping"
@@ -77,12 +77,11 @@ Spectra 的指令是 `spectra`（桌面版）或 `spxa`（npm 套件 `@kaochenlo
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/spectra-current.sh"
 ```
 
-把它印的行轉給人，然後照原來的流程往下：不管那一行說什麼都不停下，也不問人。無人值守的 run 也跑，因為安裝當時已經有人同意；第一次安裝仍照上一段，無人值守時不裝。
+把它印的行轉給人，然後照原來的流程往下，不停下，也不問人。下面兩種情況先重跑一次本步的 preflight 區塊，照它的答案做：印了 `→ spectra update: failed:`，或沒有印出 `→ spectra update:` 就結束（例如時限到了）。正在用的那一份還能用時，答案和原來一樣，照樣往下。無人值守的 run 也跑：安裝那一題說過之後會自動更新；人自己裝的，README 寫了怎麼關掉。第一次安裝仍照上一段，無人值守時不裝。
 
-- 一天最多檢查一次，記在 `~/.cache/idd/spectra-check/`（有設 `XDG_CACHE_HOME` 時在它底下）以日期為名的空資料夾。只更新正在用的那一份：npm 全域安裝的 `spxa`，或 Homebrew 裝的桌面版，而且版本的第一個數字相同；其他情況只說一聲。npm 的新版印不出 skill 內文時裝回原來的版本。人可以設 `IDD_SKIP_SPECTRA_UPDATE=1` 整個關掉。
+- 一天最多檢查一次，記在 `~/.cache/idd/spectra-check/`（有設 `XDG_CACHE_HOME` 時在它底下）以日期為名的空資料夾。只更新正在用的那一份：npm 全域安裝的 `spxa`，或 Homebrew 裝的桌面版，而且版本的第一個數字相同（`spxa` 裡的 Spectra 也一樣）；其他情況只說一聲。npm 的新版先裝在原來那一份旁邊，印得出 skill 內文才換上，所以下載時或中斷之後，原來的版本都還能用。人可以設 `IDD_SKIP_SPECTRA_UPDATE=1` 整個關掉。
 - 不必寫規格、preflight 回 `third-party` 或 `declined`、或照上表要停下的 status，都不跑。
-- 例外是 `install-spectra` 而 `message` 以 `update Spectra:` 開頭：要寫規格就先跑這一段，再重跑一次本步的 preflight 區塊，照它的答案做；仍然是這個答案就停下。只做一次。`/idd-all` 在 Phase 0 問到這個答案時（`scripts/spec-preflight-early.sh`）照舊停在那裡，不更新。
-- 沒有印出 `→ spectra update:` 就結束（例如時限到了）：更新可能停在一半，重跑一次本步的 preflight 區塊，照它的答案做。
+- 例外是 `install-spectra` 而 `message` 以 `update Spectra:` 開頭：要寫規格就先跑這一段，再重跑一次本步的 preflight 區塊，照它的答案做；仍然是這個答案就停下。只做一次。`/idd-all` 在 Phase 0 問到這個答案時（`scripts/spec-preflight-early.sh`）印一行就往下走，留到這裡更新；更新關掉時才停在那裡。
 - `→ spectra desktop app:` 那一行是說桌面版裝了、用的卻是 npm 的指令，並寫出改用桌面版的做法。由人決定，不替人改連結。
 
 ### 建立規格目錄（#503）
