@@ -45,7 +45,7 @@ allowed-tools:
 問題照問，印在對話裡，不停在那裡等。怎麼問、怎麼等、怎麼記，正本是 [`references/run-questions.md`](../../references/run-questions.md)，動手前先讀；本檔寫「照〈提問不擋住 run〉問（`--site X`）」就是照它做。
 
 - 沒人回答：`intent` 的題目照預設往下做，但這次不合併；`flow` 的題目照預設往下做，不擋合併；`consent` 的題目那個動作不做，寫進 `Stopped:` 或 `Not sent:`。**沉默不是同意。**
-- 整個 run 只等一次 2 分鐘，等在真的需要答案的那一步。
+- 整個 run 只等一次 2 分鐘，等在真的需要答案的那一步。他說「等一下，我在看」時跑 `run-questions.py present`：時間重新算，題目還是沒回答。
 - 只有使用者自己在這個對話裡打的字算回答。
 - run 進行中不呼叫 `AskUserQuestion` 與 `EnterPlanMode`（hook 會拒絕）。
 - 問題清單在 Step 0.25 開始，Phase 6 的報告之後與每一條提早停下的路徑都要結束它。
@@ -139,7 +139,7 @@ idd-all 不取代 atomic skills,而是包它們。每個 phase 仍透過 `Skill(
 
 這個 mode 在 PR path 每張一個 PR。幾張 issue 改同一批檔案時，合成一個 cluster PR（`idd-implement #A #B --pr`）可以少做幾次 rebase、CI 與合併。
 
-整批用同一份問題清單：在這裡做 Step 0.25，不帶 `--join`；每一張自己的 Step 0.25 帶 `--join yes`，每一張結束時 `end --join yes` 不結束它，整批的最後一則報告之後才由這裡跑 `end`。
+整批用同一份問題清單：在這裡做 Step 0.25，`JOIN` 填 `no`；每一張自己的 Step 0.25 與 Step 0.5 的雲端檢查填 `yes`，每一張結束時 `end --join yes` 不結束它，整批的最後一則報告之後才由這裡跑 `end`。
 
 先解析一次下面要用的值，像 rest mode 的第 1 步那樣：Step 0.2（repo 與 `$CWD`）、Step 0.3、Step 0.5 解析 `(path, interaction)` 的那一段（到印出 `→ Path:` 為止，不寫標記、不建 branch）。`pr_policy: ask` 只在這裡問一次，答案用在整批。
 
@@ -233,7 +233,7 @@ if [ "$(gh api "repos/$GITHUB_REPO" --jq .permissions.push 2>/dev/null)" = true 
 1. 前置檢查與 path 的解析。這一步在 `start` 之前，整個 run 只做一次：
 
    - Step 0.2、Step 0.3、Step 0.35 照單張流程做。`$GITHUB_REPO` 每一張沿用；Step 0.2 得出的 `$CWD` 所在 repo 的頂層存成 `REST_ROOT`（第 2 步）；它得出的 `REVIEW_YN` 只用在第 2 步的 `start`，之後每一張的值由 `next` 給（第 4 步）。
-   - Step 0.25 在這裡做，不帶 `--join`：整趟用同一份問題清單。每一張自己的 Step 0.25 帶 `--join yes`；只有〈結束〉與「整個 run 停下」跑 `end`（不帶 `--join`）。
+   - Step 0.25 在這裡做，`JOIN` 填 `no`：整趟用同一份問題清單。每一張自己的 Step 0.25 填 `yes`；只有〈結束〉與「整個 run 停下」跑 `end`（不帶 `--join`）。
    - Step 0.5 只做解析 `(path, interaction)` 的那一段，到印出 `→ Path:` 與 spec preflight 為止。跑之前先設 `REST_MODE=yes`：spec preflight 這時只印一行，不會停，因為隊列裡可能有不需要規格的 issue。交出一張之後，在它的 Step 0.5 寫標記之前以 `--issue N`（不帶 `--queue`）再跑一次 `spec-preflight-early.sh`：以 3 結束是這一張停下，記在那一張。這時還沒有 issue：同一個程式區塊後面的 `mark_unattended` 與 PR mode 的 branch setup 這時都不跑。`pr_policy: ask` 在這裡只問一次，問的是整個 run 走 PR path 還是 direct-commit；沒人回答走 PR；都不要就結束，不呼叫 `start`。
    - Step 0.65 的告知照做，整個 run 只告知這一次（`--cwd` 用 Step 0.2 得出的 `$CWD`）；每一張的單張流程不再重做 Step 0.65，Phase 2.9 照常每一張各做一次。
 
@@ -428,7 +428,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rest-queue.py" report --cwd "$REST_ROOT" 
 ```
 TaskCreate(name="preflight", description="Phase 0: 解析 args(含 --pr/--no-pr/--review/--cwd/--keep-branch)、gh auth、resolve target repo")
 TaskCreate(name="parse_review_flag", description="Phase 0: 解析 --review flag → $REVIEW_FLAG (Phase 6 terminal report 切換 verify-gated default vs awaiting human acceptance; per #102 Foresay doctrine)")
-TaskCreate(name="begin_questions", description="Step 0.25 (#918): run-questions.py begin 開始這個 run 的問題清單,記下它印的路徑(Step 0.7 的 init --questions 要用);rest 與批次的每一張帶 --join yes;--in-chain 不做。結束時 Phase 6 報告之後與每一條 abort 都跑 run-questions.py end")
+TaskCreate(name="begin_questions", description="Step 0.25 (#918): run-questions.py begin 開始這個 run 的問題清單,記下它印的路徑(Step 0.7 的 init --questions 要用);JOIN 要填:rest 與批次的每一張、同一個 run 再跑一次填 yes;--in-chain 不做。結束時 Phase 6 報告之後與每一條 abort 都跑 run-questions.py end")
 TaskCreate(name="resolve_mode", description="Phase 0.5: 從 pr_policy + flag + fork detection 解析 (path, interaction) tuple,印 notice line；interaction 一律 unattended(#918)。PR mode 才檢查 git clean + on-default-branch + 建 feature branch;direct-commit mode 留在當前 branch。")
 TaskCreate(name="existing_work_check", description="Phase 0.5.1 (#366): 在建任何 branch 之前呼叫 scripts/check-existing-work.sh;blocked → 問一題(--site existing-work),沒人選就停該張並記入 Phase 6 Action items;resume → 在該 PR/branch 上繼續;unknown → 印出並繼續")
 TaskCreate(name="ci_config", description="Step 0.65 (#588): scripts/ci-preflight.sh --stage start 問本機 CI 閘門的設定（不執行指令）;沒設定就立刻印出問題(--site ci-command),並告訴使用者沒人回答時 code work 會在 Phase 3 之前停下;這一步只告知、不停。Phase 2.9: code work 進 Phase 3 之前跑 --stage implement,結束碼 3（等一次那一題的答案,沒人給就停）或 4（停）時不實作、不 verify,到 Phase 6;meeting 不跑")
@@ -659,13 +659,26 @@ echo "→ Merged branch: $MERGED_BRANCH — $MERGED_BRANCH_SRC"
 
 #### Step 0.25: Begin the question list（#918）
 
-這個 run 的問題從這裡開始記。`--in-chain` 跳過（沒有問題清單，什麼都不問）。rest mode 的每一張與批次的每一張 加 `--join yes`：用外圈已經開始的那一份，整趟只等一次。
+這個 run 的問題從這裡開始記。`--in-chain` 跳過（沒有問題清單，什麼都不問）。`JOIN` 每次都要填：
+
+| 情況 | `JOIN` |
+|---|---|
+| 使用者剛開始的 run；rest mode 與批次的外圈 | `no` |
+| rest mode 的每一張、批次的每一張：用外圈開始的那一份，整趟只等一次 | `yes` |
+| 同一個 run 再跑到這一步（例如 context 壓縮之後）：用原本那一份，不丟掉已經問的 | `yes` |
+| 填 `no` 被拒絕，而那份清單是先前被中斷的 run 留下的 | `replace` |
 
 ```bash
 # >>> begin-questions
-REPO='<OWNER/REPO>'   # GITHUB_REPO of Step 0.2
+REPO='<OWNER/REPO>'; JOIN='<yes|no|replace>'   # GITHUB_REPO of Step 0.2; JOIN from the table above
 python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" repo="$REPO" || exit 1
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run-questions.py" begin --repo "$REPO"; rc=$?   # one issue of a rest run or of a batch: add --join yes
+case "$JOIN" in
+  yes) python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run-questions.py" begin --repo "$REPO" --join yes; rc=$? ;;
+  no) python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run-questions.py" begin --repo "$REPO"; rc=$? ;;
+  replace) python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run-questions.py" begin --repo "$REPO" --replace yes; rc=$? ;;
+  *) echo "Step 0.25: JOIN was not filled in: yes, no or replace" >&2; exit 1 ;;
+esac
+[ "$rc" != 1 ] || { echo "→ questions: refused (reason above): nothing was changed; fill in JOIN from the table and run this block again" >&2; exit 1; }
 [ "$rc" = 0 ] || echo "→ questions: unavailable (begin exited $rc): the run goes on with the defaults, does nothing that needs a person to agree, and does not merge"
 # <<< begin-questions
 ```
@@ -676,7 +689,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run-questions.py" begin --repo "$REPO"; r
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run-questions.py" end   # one issue of a rest run or of a batch: add --join yes
 ```
 
-沒有跑到 `end` 就斷掉的 run：同一個 session 裡的 `AskUserQuestion` 會被拒絕，最多 24 小時；跑一次 `end` 就恢復。
+沒有跑到 `end` 就斷掉的 run（按了 Esc、出錯）：清單還開著。之後使用者自己叫的 skill 沒有 `UNATTENDED MODE` directive，會先結束那一份再照常發問（[`references/run-questions.md`](../../references/run-questions.md)〈什麼時候適用〉）；`AskUserQuestion` 還是被拒絕時，跑一次 `end`。
 
 #### Step 0.3: Universal pre-flight gates
 
@@ -930,7 +943,9 @@ spec preflight 以 3 結束（條件見 script 的開頭）：它說缺的是 Sp
 ```bash
 # >>> cloud-start
 . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/cloud-session.sh" || { echo "FATAL: Step 0.5: scripts/lib/cloud-session.sh is missing" >&2; exit 1; }
-cs_stop() { echo "ABORT: Step 0.5: $CS_WHY — nothing was made"; . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh" && clear_unattended "$CWD"; python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run-questions.py" end; exit 1; }   # never rest mode: Step 0.1 refuses it in a cloud session
+JOIN='<yes|no|replace>'   # as in Step 0.25. yes: one issue of a batch, whose question list goes on for the next issue
+case "$JOIN" in no|replace) CS_JOIN=no ;; *) CS_JOIN=yes ;; esac
+cs_stop() { echo "ABORT: Step 0.5: $CS_WHY — nothing was made"; . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh" && clear_unattended "$CWD"; python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run-questions.py" end --join "$CS_JOIN"; exit 1; }   # never rest mode: Step 0.1 refuses it in a cloud session
 if idd_is_cloud_session; then
   [ "$(idd_cloud_hold_kind)" != show-first ] || idd_cloud_hold_clear   # a show-first hold of an earlier run; a security one stays
   [ "$(gh api "repos/$GITHUB_REPO" --jq .permissions.push 2>/dev/null)" = true ] \
@@ -1281,6 +1296,21 @@ echo "→ Phase 2: diagnosis-resume exited $RESUME"
 | `2`：引數遺失 | **不呼叫** `idd-diagnose`：把 `GITHUB_REPO`、`N`、`CWD` 填回去，重跑這一段。填回去仍是 `2` 就照 abort 處理 |
 | 其他（`1` 有一項不成立；`3` 讀不到），或輸出裡沒有 `diagnosis-resume exited 0` 這一行（被截斷、指令中斷） | 照下面呼叫 `idd-diagnose`，即使看得到 `VERDICT=go-on`。`1` 的時候把印出的 `REASON` 告訴使用者。**呼叫之前要有 `#N newest Diagnosis:` 那一行**（之後靠它判斷有沒有貼出新的）：沒有就重跑這一段，還是沒有就照 abort 處理，不先花一次診斷 |
 
+**結束碼 `0` 時，把先前沒人回答的釐清列再問一次（#918）**。先前的 run 把它們記成 `deferred`；沿用 Diagnosis 就不會經過 `idd-diagnose` 的閘門，所以在這裡問。`--in-chain` 沒有問題清單，區塊自己什麼都不做：
+
+```bash
+# >>> deferred-rows
+NUMBER='<N>'; REPO='<OWNER/REPO>'   # the issue and GITHUB_REPO of this run
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" repo="$REPO" || exit 1
+if python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/run-questions.py" active > /dev/null 2>&1; then
+  BODY=$(gh api "repos/$REPO/issues/$NUMBER" --jq '.body // ""') || { echo "→ Phase 2: the body of #$NUMBER could not be read: run this block again" >&2; exit 1; }
+  printf '%s\n' "$BODY" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/clarity-rows.py" list --issue "$NUMBER" --deferred yes
+fi
+# <<< deferred-rows
+```
+
+以 10 結束時，照 [`references/clarity-questions.md`](../../references/clarity-questions.md)〈`/idd-all` 的 run 裡〉問印出的每一列，用 `idd-clarify` Step 6.5 的第二個區塊寫回。寫回了任何一個答案，正文就變了：重跑上面的 `diagnosis-resume` 區塊，照它的結束碼做。都沒有人回答就往下，合併照擋。
+
 - 目前在哪個階段，以最新的受信任留言為準，不看正文的 `**Phase**:`；兩者不一致時它多印一行。這個 run 不因為正文寫著 `created` 就重來，也不因為它寫著 `diagnosed` 就略過診斷。
 - 「正文沒有變」不含 `idd-update` 自己改的 `## Current Status`。人寫在那一塊裡的字算變更，之後被 `idd-update` 換掉了也算，直到重新診斷過一次；分不出是誰寫的也算。封記沒有金鑰，只認得出意外的改動，認不出刻意偽造：它印出「作者沒有寫入權」那一行時，不依 Current Status 的文字做決定。
 - Diagnosis 的 `### Type` 與 label、正文現在給的 type（`issue-labels.py type-signals`）不同時重新診斷，例如之後加了 `meeting` label；label 分屬兩種 type 時也是。
@@ -1483,7 +1513,7 @@ REST=$(git -C "$CWD" status --porcelain --untracked-files=all -- ':(top)' ':(top
 
 ### Phase 2.9: CI gate configuration check（#588）
 
-只有 code work 經過這一步：Phase 2 的分派表把這一張送到 Phase 3a 或 Phase 3b 時，在進去之前先跑。`TYPE=meeting`（停在 diagnosed）不跑，meeting 不經過 CI 閘門。它重新向閘門問一次（Step 0.65 之後使用者可能已經設好），不靠先前留下的 shell 變數。
+只有 code work 經過這一步：Phase 2 的分派表把這一張送到 Phase 3a、Phase 3p（`/idd-plan`，它會自己接到實作，#918）或 Phase 3b 時，在進去之前先跑。`TYPE=meeting`（停在 diagnosed）不跑，meeting 不經過 CI 閘門。它重新向閘門問一次（Step 0.65 之後使用者可能已經設好），不靠先前留下的 shell 變數。
 
 ```bash
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/ci-preflight.sh" --stage implement --interaction "${INTERACTION:-}" --cwd "${CWD:-}"; echo "→ Phase 2.9: ci-preflight exited $?"
@@ -1493,7 +1523,7 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/ci-preflight.sh" --stage implement --interac
 
 | 結束碼 | 動作 |
 |---|---|
-| 0 | 進 Phase 3a 或 Phase 3b |
+| 0 | 進 Phase 3a、Phase 3p 或 Phase 3b |
 | 3 | Step 0.65 印過的那一題（`--site ci-command`；沒有印過就現在問）等在這裡，規則與 Phase 4.5 的「3 not-configured，本機」那一格相同。有人給了指令：寫入之後再跑一次這個區塊。沒人回答：停下，不寫 config，**不實作、不 verify**，到 Phase 6：`Stopped:` 寫本機 CI 閘門沒有設定，Action items 加一行，照閘門印在 stderr 的訊息寫明怎麼設定 `ci.command` 或 `ci.mode`（訊息會指出 repo 的範本或舊位置的設定檔，有的話） |
 | 4 | 停下，到 Phase 6，回報閘門印在 stderr 的訊息（設定有誤，或這種工作副本閘門不支援） |
 | 2 | 引數遺失：照它印的那一行補回 `INTERACTION` 或 `CWD` 再跑，不當成可以繼續 |
@@ -2062,7 +2092,7 @@ while True:
     attempt_auto_fix(report_rows(action="Blocking") + (report_rows(action="In-scope fix") if FIX_IN_SCOPE else []), spec_first=nxt.get("spec_first"))
 ```
 
-**輪數由 `next` 決定（#595、#591）**：沒有停止模式時 2 輪 verify（中間最多修一次），兩條 path 相同（#918；以前 direct-commit 只跑 1 輪就交回使用者，現在先自動修一次，本機的 commit 可以復原）；輪數從 run-state 的紀錄讀（gate 每判一個新的 commit、或同一個 commit 上的新報告算一輪；報告沒貼出、讀不出，或修正沒有產生 commit，也算），所以 compaction 之後也不會被超過，close stage 也會擋下紀錄超過 2 輪的 run，以及 Phase 4 從沒判過的報告。`next` 的回答沒有 `round` 或 `limit`（沒有 run-state，例如 Step 0.7 的 init 失敗），或帶 `decided: false`（例如第一次 gate 寫不進紀錄）時，照 #595 之前由 Phase 4 自己數輪數，而且從那一輪起整個 run 都自己數，不再拿 `next` 的輪數（它只數記下的輪）；gate 或 `next` 帶 `replaced: true` 時（別的 `/idd-all` 換掉了這個 run 的紀錄），不論有沒有停止模式都停下，不修、不推，也不做 abort 的清理（那些是取代它的 run 的）。自己數輪數只在還沒有任何紀錄（`round` 是 0）時開始，輪數上限不變（2 輪）；這種 run 有一輪沒記下，close stage 看到這次 run 的 verify 報告不全在紀錄裡就不合併。設了停止模式而沒有 run-state、或這一輪 gate 讀不出報告時，不再修、直接停下。`next` 回答過 fix 的同一個結果（同一個 commit、同一份報告或同樣沒有報告）再問一次，答案是停下、不合併：新的一輪一定要帶來新的 commit 或新的報告，所以 compaction 之後重跑 `next` 也會停在這裡，而不是重複上一輪的修正（verify r1 #2、#4）。attended 的使用者在同一個 session 裡處理完 findings、說要繼續時，再跑一輪 verify（不限輪數，不自動修），乾淨了就照常進 Phase 5 與 Phase 5c；這是 attended 走到「某一輪乾淨才 merge 並 close」的路徑（spectra-discuss 結論 2，verify r3 #8）。
+**輪數由 `next` 決定（#595、#591）**：沒有停止模式時 2 輪 verify（中間最多修一次），兩條 path 相同（#918；以前 direct-commit 只跑 1 輪就交回使用者，現在先自動修一次，本機的 commit 可以復原）；輪數從 run-state 的紀錄讀（gate 每判一個新的 commit、或同一個 commit 上的新報告算一輪；報告沒貼出、讀不出，或修正沒有產生 commit，也算），所以 compaction 之後也不會被超過，close stage 也會擋下紀錄超過 2 輪的 run，以及 Phase 4 從沒判過的報告。`next` 的回答沒有 `round` 或 `limit`（沒有 run-state，例如 Step 0.7 的 init 失敗），或帶 `decided: false`（例如第一次 gate 寫不進紀錄）時，照 #595 之前由 Phase 4 自己數輪數，而且從那一輪起整個 run 都自己數，不再拿 `next` 的輪數（它只數記下的輪）；gate 或 `next` 帶 `replaced: true` 時（別的 `/idd-all` 換掉了這個 run 的紀錄），不論有沒有停止模式都停下，不修、不推，也不做 abort 的清理（那些是取代它的 run 的）。自己數輪數只在還沒有任何紀錄（`round` 是 0）時開始，輪數上限不變（2 輪）；這種 run 有一輪沒記下，close stage 看到這次 run 的 verify 報告不全在紀錄裡就不合併。設了停止模式而沒有 run-state、或這一輪 gate 讀不出報告時，不再修、直接停下。`next` 回答過 fix 的同一個結果（同一個 commit、同一份報告或同樣沒有報告）再問一次，答案是停下、不合併：新的一輪一定要帶來新的 commit 或新的報告，所以 compaction 之後重跑 `next` 也會停在這裡，而不是重複上一輪的修正（verify r1 #2、#4）。使用者在同一個 session 裡處理完 findings、說要繼續時，再跑一輪 verify（不限輪數，不自動修），乾淨了就照常進 Phase 5 與 Phase 5c（spectra-discuss 結論 2，verify r3 #8）。
 
 **停止模式（#595）**：設了模式時（Step 0.2 的 `→ Stop mode:` 不是 `none`），照 `next` 自動修、自動再驗；安全漏洞仍不自動修。to-fix count 是 Blocking 加上 LOW／INFO／P3 以外的 In-scope fix（`--in-chain` 只數 Blocking）。帶 `--review` 而設了模式的 run 照同一張表修 In-scope fix，只是停下時不合併，由人合併；沒有設模式的 `--review` 只修 Blocking（#886）。判定表（`scripts/lib/stopmode.py`，規格 `idd-pr-hitl-modes` 的「A configured stop mode decides when the fix loop stops and whether the run merges」）：
 
@@ -2303,6 +2333,11 @@ IDD_PR_TEXT
     || abort "Phase 5: the text of the PR could not be read back — no PR opened or changed"
   rm -f "$PRT_DIR/summary" "$PRT_DIR/related" "$PRT_DIR/title"; rmdir "$PRT_DIR"
 
+  # #918: what the run asked and what it did without an answer. The questions about this text or its commit are not in the
+  # list, so that asking and answering them does not change the text a person agreed to
+  PR_QUESTIONS=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run-questions.py" report --issue "$N" --format pr 2>/dev/null) && [ -n "$PR_QUESTIONS" ] \
+    || PR_QUESTIONS="The question list of this run could not be read."
+
   PR_BODY=$(cat <<EOF
 Refs #${N}
 
@@ -2317,6 +2352,9 @@ ${VERIFY_LINE}
 - [x] Implement (${COMMIT_COUNT} commits)
 - ${VERIFY_BOX} Verify — ${VERIFY_STATE}
 - [x] No auto-close trailer: /idd-close runs after the merge (idd-all's close stage, or by hand)
+
+## Questions of this run
+${PR_QUESTIONS}
 
 ## Related
 ${PR_RELATED}
@@ -2348,11 +2386,11 @@ EOF
   # whole text stays and the section comes after it. (A run that names its issue writes the text above, as before.)
   if [ "$P5_REST" = yes ] && [ -n "$PR_URL" ]; then
     PR_OLD=$(printf '%s' "$PR_LIST" | jq -r --arg u "$PR_URL" '.[] | select(.html_url == $u) | .body // ""') || abort "Phase 5: the text of $PR_URL could not be read — no PR changed"
-    PR_BODY=$(printf '%s\n' "$PR_OLD" | tr -d '\r' | REST_VERIFY_LINE="$VERIFY_LINE" awk '
+    PR_BODY=$(printf '%s\n' "$PR_OLD" | tr -d '\r' | REST_VERIFY_LINE="$VERIFY_LINE" REST_QUESTIONS="$PR_QUESTIONS" awk '
       { line[NR] = $(0) }
       $(0) == "<!-- idd-all:rest-verify -->" { begun = NR }
       $(0) == "<!-- /idd-all:rest-verify -->" && begun { from = begun; to = NR; begun = 0 }
-      function section() { print "<!-- idd-all:rest-verify -->\n## Verification (/idd-all rest)\n" ENVIRON["REST_VERIFY_LINE"] "\n<!-- /idd-all:rest-verify -->" }
+      function section() { print "<!-- idd-all:rest-verify -->\n## Verification (/idd-all rest)\n" ENVIRON["REST_VERIFY_LINE"] "\n\n### Questions of this run\n" ENVIRON["REST_QUESTIONS"] "\n<!-- /idd-all:rest-verify -->" }
       END {
         for (i = 1; i <= NR; i++) { if (i == from) section(); if (!from || i < from || i > to) print line[i] }
         if (!from) { print ""; section() }
@@ -2721,7 +2759,7 @@ Next: review last ${COMMIT_COUNT} commits (git log -${COMMIT_COUNT}), then run /
 
 **Not sent（#483）**：清理之前印出 `. "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh" && list_not_sent "$CWD"` 的每一行（因為要先問人而沒送出的貼文，`references/unattended-contract.md`〈Not sent〉）；沒有就不印。
 
-**Questions（#918）**：上面每一種報告的後面都接 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run-questions.py" report --issue "$N"` 印出的每一行，照抄：問了什麼、有沒有人回答、照什麼做了。有沒回答的題目時，`Next:` 寫可以現在回答；會擋合併的那幾題（`intent`，與還沒改完的 `redo`），寫明回答之後再跑 `/idd-all #N`。然後跑 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run-questions.py" end`（rest 與批次的單張帶 `--join yes`）。
+**Questions（#918）**：上面每一種報告的後面都接 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run-questions.py" report --issue "$N"` 印出的每一行，照抄：問了什麼、有沒有人回答、照什麼做了。有沒回答的題目時，`Next:` 寫可以現在回答；會擋合併的那幾題（`intent`，與還沒改完的 `redo`），寫明回答之後再跑 `/idd-all #N`。報告之後才有人回答，照 [`references/run-questions.md`](../../references/run-questions.md)〈run 結束之後才有人回答〉做。然後跑 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run-questions.py" end`（rest 與批次的單張帶 `--join yes`）。
 
 **Cleanup（#123）**：terminal report 與下一節的 Action items 都印出後，才跑上面〈清理〉的那一個指令（rest mode 是它自己的那一個；還沒跑到 Step 0.7 的 run 只清標記），不另外 `clear_unattended` — unattended flag 的生命週期 = 本次 orchestration。Action items 區塊在 INTERACTION 遺失時要靠這個 state file 回推，所以不能先清（#383 verify r6 #8、#11）。
 
