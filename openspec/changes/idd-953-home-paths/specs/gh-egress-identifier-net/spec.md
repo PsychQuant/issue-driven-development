@@ -26,9 +26,9 @@ The macOS form `/Users/<name>` is not part of this requirement: capability `priv
 | local | enforce | `C:\Users\<name>\x.log`, also with doubled backslashes and as `c:\users\<name>` | — | exit 10; named with single backslashes |
 | local | warn, light | a Linux and a Windows home path | — | sent; one warning naming both |
 | local | enforce | a Linux home path in the title, in a body file, with `check`, in the body of `pr-create` | — | exit 10 |
-| local | enforce | a Linux home path directly after Chinese text, a backtick, `(`, `"`, `=`, `:`, `**`, `>`, `file://`, `-I`, `=@`, or the escaped line end `\n` | — | exit 10 |
+| local | enforce | a Linux home path directly after Chinese text, a backtick, `(`, `"`, `=`, `:`, `**`, `>`, `file://`, `-I`, `-L`, `=@`, or an escaped `\n`, `\r` or `\t` | — | exit 10 |
 | local | enforce | `<name>`, `$USER`, `{user}` or `...` in the place of the Linux account name; `<name>` or `%USERNAME%` in the place of the Windows one | — | sent; no warning |
-| local | enforce | a `/home` folder in a web address, after a port, below `src/pages`, `.`, `@` or `$ROOT`; `App\Users\Controller` | — | sent; no warning |
+| local | enforce | a `/home` folder in a web address, after a port, below `src/pages`, `.`, `@` or `$ROOT`, or directly after any other character that item 1 excludes; `App\Users\Controller` | — | sent; no warning |
 | local | enforce | a home path of each account of the closed list, on Linux and on Windows; one of them at the end of a sentence | — | sent; no warning |
 | local | enforce | a home path of the account `runner2` | — | exit 10 |
 | local | enforce | one home path | that path | sent; the flag does not reach gh |

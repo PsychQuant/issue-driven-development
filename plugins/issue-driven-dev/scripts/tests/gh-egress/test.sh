@@ -1106,7 +1106,7 @@ idn check --body-file "$WORK/home.md" "${ATTE[@]}"; assert_exit "enforce: check 
 idn pr-create --repo o/r --title "A title (#5)" --base main --head b --body-file "$WORK/home.md" "${ATTE[@]}"
 assert_exit "enforce: a home path in the body of a pull request is refused" 10 "$RC"
 # what may stand right before an absolute path
-for before in '路徑' '`' '(' '"' 'log=' 'host:' '**' '>' 'file://' '-I' 'file=@' '{"line":"failed\n'; do
+for before in '路徑' '`' '(' '"' 'log=' 'host:' '**' '>' 'file://' '-I' '-L' 'file=@' '{"line":"failed\n' 'one\r' 'one\t'; do
   idn check --body "see ${before}$LH/alice/x.log" "${ATTE[@]}"
   assert_exit "enforce: a home path directly after $before is refused" 10 "$RC"
 done
@@ -1125,6 +1125,7 @@ src/pages$LH/Header.vue
 .$LH/x
 @$LH/Header
 \$ROOT$LH/alice
+a_$LH/x ~$LH/x \$$LH/x \${R}$LH/x http://$LH/x \$(pwd)$LH/x a[0]$LH/x %R%$LH/x and #$LH/x
 C:\Users\<name>\x
 C:\Users\%USERNAME%\x
 App\Users\Controller
