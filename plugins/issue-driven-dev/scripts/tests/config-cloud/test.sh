@@ -159,7 +159,7 @@ run cloud "$W/c" "$(t me/own)"; assert_eq "cloud, the target is origin and nothi
 assert_grep "… because IDD takes origin without one" "沒有設定檔時 IDD 本來就用 origin" "$OUT"
 run cloud "$W/c" "$(t up/stream)"; assert_eq "cloud, another target: a file" "0 write=yes" "$RC $(first)"
 refute_grep "… and nothing about a fork" "上游" "$OUT"
-for says in "commit 並 push" "不替你 commit" "mv $J $OLD" "結束碼 4" "git check-ignore $OLD" "不要 commit 的欄位：ci、verify_forbidden、project_tests.test_command（" "collaborators[].email（個資）"; do assert_grep "… it says: $says" "$says" "$OUT"; done
+for says in "commit 並 push" "不替你 commit" "mv $J $OLD" "結束碼 4" "git check-ignore $OLD" "不要 commit 的欄位：ci、verify_forbidden、verify_copy、project_tests.test_command（" "collaborators[].email（個資）"; do assert_grep "… it says: $says" "$says" "$OUT"; done
 run cloud "$W/c" "$(t me/own)" "s#TRACKING_UPSTREAM=''#TRACKING_UPSTREAM='up/stream'#"; assert_eq "cloud, an upstream to remember: a file" "0 write=yes" "$RC $(first)"
 assert_grep "… that stays off the branches that go upstream" "不要放進會送到上游的 branch" "$OUT"
 run cloud "$W/c" "$(t me/own)" "s#PR_POLICY_OUT=''#PR_POLICY_OUT='never'#"; assert_eq "cloud, someone else's repository: a file" "0 write=yes" "$RC $(first)"
@@ -189,6 +189,8 @@ printf '%s\n' '{"github_repo":"up/stream","project_tests":{"test_command":"true"
 assert_eq "a committed $OLD with project_tests.test_command: project-test.py refuses" "6 0" "$(plan) $(lens)"
 printf '%s\n' '{"github_repo":"up/stream","verify_forbidden":["swift test"]}' > "$W/c/$OLD"; commit
 assert_eq "a committed $OLD with verify_forbidden: the verify round stops" "0 2" "$(plan) $(lens)"
+printf '%s\n' '{"github_repo":"up/stream","verify_copy":"true"}' > "$W/c/$OLD"; commit
+assert_eq "a committed $OLD with verify_copy: the verify round stops" "0 2" "$(plan) $(lens)"
 printf '%s\n' "$OLD" >> "$W/c/.gitignore"
 assert_eq "git check-ignore names a path git add would leave out" "$OLD" "$(git -C "$W/c" rm -q --cached "$OLD"; git -C "$W/c" check-ignore "$OLD")"
 

@@ -228,8 +228,8 @@ time out, so run it in a session you attend. What differs is this:
   `origin`. Otherwise it writes `.claude/.idd/local.json` as anywhere, and says what to do to keep it. A commit of that path
   makes `idd-ci-gate.sh` exit 4, so the file to commit is the old path, `.claude/issue-driven-dev.local.json`, which is still
   read; git tracks it then, so nothing offers to migrate it. A rule may ignore that path: `git check-ignore` tells before the
-  commit. `ci`, `verify_forbidden`, `project_tests.test_command` (all three are read only from the untracked new path, and
-  with one of the last two in the committed file a verify round or the project's tests stop) and `collaborators[].email` do
+  commit. `ci`, `verify_forbidden`, `verify_copy`, `project_tests.test_command` (all four are read only from the untracked new
+  path, and with one of the last three in the committed file a verify round or the project's tests stop) and `collaborators[].email` do
   not belong in it. In a fork, keep the file off branches that go upstream. The configuration for someone else's repository
   stays in the container. The skill commits nothing.
 - **`validate` tells "not there" from "not attached".** A repository that is not attached gets

@@ -263,7 +263,7 @@ else
   echo "設定檔要 commit 並 push 才會帶到下一個 container；idd-config 不替你 commit。"
   echo "要 commit 的話，寫完先把它移到舊路徑：mv .claude/.idd/local.json .claude/issue-driven-dev.local.json。新路徑的檔案進了 git，idd-ci-gate.sh 會以結束碼 4 停下，/idd-all 也跟著停；舊路徑照樣讀得到。"
   echo "commit 之前跑 git check-ignore .claude/issue-driven-dev.local.json：印出這個路徑就是被忽略了，git add 不會加它，先拿掉那條規則（加 -v 會說是哪一條）。"
-  echo "不要 commit 的欄位：ci、verify_forbidden、project_tests.test_command（只從沒有進 git 的 .claude/.idd/local.json 讀；後兩個寫在 commit 的檔案裡，/idd-verify 與跑測試都會停下）、collaborators[].email（個資）。"
+  echo "不要 commit 的欄位：ci、verify_forbidden、verify_copy、project_tests.test_command（只從沒有進 git 的 .claude/.idd/local.json 讀；後三個寫在 commit 的檔案裡，/idd-verify 與跑測試都會停下）、collaborators[].email（個資）。"
   [ -z "$TRACKING_UPSTREAM" ] || echo "這是 fork：設定檔只 commit 在你自己的 fork，不要放進會送到上游的 branch（那些 branch 從上游的預設 branch 開）。"
 fi
 ```

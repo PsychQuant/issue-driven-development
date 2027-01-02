@@ -40,8 +40,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   there, and took the person's own repository for someone else's: it would have written `"pr_policy": "never"`. Its
   detection now goes over REST and answers as locally. When the repository cannot be read, or GitHub names no permission,
   `init` says so and writes nothing. Before it writes it says whether the file will be there in the next container, which
-  path can be committed and which fields should not be (`ci`, `verify_forbidden`, `project_tests.test_command`,
-  `collaborators[].email`), and in a fork that it stays off branches that go upstream; when the target is `origin` and
+  path can be committed and which fields should not be (`ci`, `verify_forbidden`, `verify_copy`,
+  `project_tests.test_command`, `collaborators[].email`), and in a fork that it stays off branches that go upstream; when the target is `origin` and
   nothing else is to be set, it makes no file. `validate` says of a repository that is not attached to the session that it
   was not checked, which is no warning.
   `show` and `which` name the target when `origin` is the git proxy of the session: `find-idd-config.sh` reads such an address
@@ -92,8 +92,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and one without it hides no list above it, in a second clone or in a submodule with `"submodules": "off"` either. In every
   repository these rules also say not to list all processes, their arguments or environment variables, where another
   program can hold a token. A field that does not read, or has more than 50 entries, stops the round before a reviewer is dispatched. The rules tell a
-  reviewer the limit and do not enforce it; IDD does not yet prepare a copy without those tests. Change
+  reviewer the limit and do not enforce it; `verify_copy`, below, gives it a copy without those tests. Change
   `idd-893-commands-not-to-run`.
+- **The reviewers of `/idd-verify` can be given a copy that your own command prepares (#893).** With `verify_copy` in
+  your `.claude/.idd/local.json`, the round clones the repository, runs that command in the clone, for example to take
+  out a test target that reaches real data, and tells every reviewer to work there. What the command left is committed
+  in the clone, so that a checkout or a clone of it does not bring the test back. When the copy cannot be made, no
+  reviewer is dispatched. Without the field nothing changes. Change `idd-893-verify-copy`.
 - **A program writes the prompts of the five Claude reviewers on the manual fan-out (#887).** The session filled five
   templates of the skill by hand in every round, and nothing noticed a part it left out or a wrong value.
   `scripts/verify-round.py lens-prompt --role <seat>` now builds the whole prompt of a seat from the round's directory, and
@@ -341,11 +346,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   list between two pages (it is reopened, or an open one is closed). The list of open pull requests is
   read page by page too, up to 1000 instead of 100: in a repository with 116 of them, every issue was `unknown` and a rest
   run tried each one in vain. With 1000 or more, `/idd-all rest` begins no run and says why. Change `idd-955-merged-list-down-to-the-issue`.
-- **The reviewers of `/idd-verify` can be given a copy that your own command prepares (#893).** With `verify_copy` in
-  your `.claude/.idd/local.json`, the round clones the repository, runs that command in the clone, for example to take
-  out a test target that reaches real data, and tells every reviewer to work there. What the command left is committed
-  in the clone, so that a checkout or a clone of it does not bring the test back. When the copy cannot be made, no
-  reviewer is dispatched. Without the field nothing changes. Change `idd-893-verify-copy`.
 - **`close-stage.py settle-merge` refuses what `push` refuses (#761).** In the directory of a rest run that recorded the
   issue, or that was stopped, it answers `unsettled` and names `/idd-close` instead of handing over the close.
 - **The rows the verify of PR #962 left open, and the old locks of #612.** Change `idd-888-verify-962-low-rows`.

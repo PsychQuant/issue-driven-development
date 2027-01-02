@@ -30,6 +30,6 @@
 
 ## Impact
 
-- Affected specs: `idd-verify`, `local-ci-gate`, `idd-all-rest`, `concurrent-session-tree-lock`
+- Affected specs: `cloud-session-runtime`, `idd-verify`, `local-ci-gate`, `idd-all-rest`, `concurrent-session-tree-lock`
 - Affected code:
   - Modified: plugins/issue-driven-dev/scripts/verify-round.py, plugins/issue-driven-dev/scripts/lib/reviewrules.py, plugins/issue-driven-dev/scripts/lib/configsource.py, plugins/issue-driven-dev/scripts/lib/openpr.py, plugins/issue-driven-dev/scripts/close-stage.py, plugins/issue-driven-dev/scripts/idd-tree-lock.sh, plugins/issue-driven-dev/scripts/idd-clone.py, plugins/issue-driven-dev/skills/idd-verify/SKILL.md, plugins/issue-driven-dev/skills/idd-all/SKILL.md, plugins/issue-driven-dev/references/config-protocol.md, plugins/issue-driven-dev/references/verify-round.md
