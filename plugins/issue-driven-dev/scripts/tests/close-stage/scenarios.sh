@@ -27,6 +27,7 @@ export IDD_CLOSE_STAGE_TEST=1 IDD_SLEEP=0
 # line for each, and run_parallel.py ends every scenario with spawn_audit_check.
 export IDD_SPAWN_AUDIT="$WORK/spawn-audit.log" PYTHONPATH="$HERE/../spawn-audit${PYTHONPATH:+:$PYTHONPATH}"
 : > "$IDD_SPAWN_AUDIT"
+export IDD_STOP_LOG="$WORK/stop-mode-runs.jsonl"   # #622: init records the start of a run with a stop mode there, not in the home folder
 # The local CI gate is replaced by fake-ci-gate.py (exit code from <scenario>/gh/ci-gate.rc, default 10 = remote mode).
 export IDD_CI_GATE="$HERE/fake-ci-gate.py"
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.test GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.test

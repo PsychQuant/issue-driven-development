@@ -874,7 +874,7 @@ def origin_url(top, repo):
     return urls[0]   # it names `repo`: a URL of GitHub, or under the test suite an absolute path (ghread.origin_mismatch)
 
 
-STOP_LOG_DEFAULT = os.path.join("~", ".claude", ".idd", "stop-mode-runs.jsonl")   # scripts/stop-mode-log.py, when unset
+STOP_LOG_DEFAULT = os.path.join("~", ".claude", ".idd", "stop-mode-runs.jsonl")   # scripts/lib/stoplog.py, when unset
 
 
 def below(path, top):

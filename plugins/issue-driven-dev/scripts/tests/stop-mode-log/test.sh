@@ -7,8 +7,11 @@
 # run state (local, read for 24 hours, deleted by the next reset of the same issue) and the run report's
 # `stop mode:` line is printed to the conversation only. This suite pins the record that makes the modes
 # measurable: what `append` writes and when, what `summary` counts, and that the Phase 4 `next` block of
-# skills/idd-all/SKILL.md calls it without letting a failed append change the run.
+# skills/idd-all/SKILL.md calls it without letting a failed append change the run. And that every run counts from its
+# start (#622): the record held only the runs that reached a stop, so a mode whose runs are often broken off looked good.
 set -u
+# in a cloud session init records --review and says so (#416): the runs here are judged as on any machine
+unset CLAUDE_CODE_REMOTE CLAUDE_CODE_SESSION_ATTENDED
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLUGIN="$(cd "$HERE/../../.." && pwd)"
 . "$(cd "$HERE/../../lib" && pwd)/assert-helpers.sh"
@@ -19,6 +22,7 @@ SKILL="$PLUGIN/skills/idd-all/SKILL.md"
 REPO=octo/demo
 T=$(mktemp -d "${TMPDIR:-/tmp}/stop-mode-log.XXXXXX")
 trap 'rm -rf "$T"' EXIT
+export IDD_STOP_LOG="$T/starts.jsonl"   # #622: init records the start of a run; not in the record of who runs this suite
 
 # A run state written by the real init, then given the rounds the gate would have recorded.
 # usage: run_state <dir> <issue> <stop mode or none> <rounds as "status:blocking:in_scope,..."> [review]
@@ -214,6 +218,275 @@ IDD_STOP_LOG="$T/rec-nb.jsonl" python3 "$NB/scripts/stop-mode-log.py" append --c
   --answer '{"decision": "stop", "merge": true, "mode": "early", "reason": "clean", "decided": true}'
 assert_eq "append leaves no __pycache__" 0 "$(find "$NB" -name __pycache__ | wc -l | tr -d ' ')"
 
+echo "── every run counts from its start (#622)"
+record() { REC="$T/$1.jsonl"; export IDD_STOP_LOG="$REC"; }     # the record that init, append and summary use from here on
+rid() { jq -r .run_id "$1/.claude/.idd/state/idd-all-run-$2.json"; }     # of the run that is recorded at <dir> for <issue>
+ask() { python3 "$CS" next --cwd "$1" --repo $REPO --issue "$2" --run-id "$3"; }     # <dir> <issue> <run_id>
+own() { # <dir> <issue> <run_id> <answer json> : append as the block of Phase 4 calls it, with the run's own id
+  python3 "$LOG" append --cwd "$1" --repo $REPO --issue "$2" --answer "$4" --run-id "$3" \
+    --gate-file "$1/.claude/.idd/state/idd-all-gate-$2.json"
+}
+counts() { # <mode> [summary arguments] : starts clean other_end no_end replaced clean_at_most
+  local mode=$1; shift
+  python3 "$LOG" summary --json ${1+"$@"} | jq -r --arg m "$mode" '.modes[$m] | "\(.starts) \(.clean) \(.other_end) \(.no_end) \(.replaced) \(.clean_at_most)"'
+}
+gate_read() { # <dir> <issue> <more fields of the newest round> <other fields of the latest gate read>, as the gate records them
+  python3 - "$1/.claude/.idd/state/idd-all-run-$2.json" "$3" "$4" <<'PY'
+import json, sys
+p, more, last = sys.argv[1], json.loads(sys.argv[2]), json.loads(sys.argv[3])
+st = json.load(open(p))
+cur = st["rounds"][-1]
+cur.update(more)
+same = ("status", "report_id", "sha", "rejected", "coverage_complete", "reviewers_complete")
+st["last_gate"] = dict({k: cur.get(k) for k in same}, **last)
+json.dump(st, open(p, "w"))
+PY
+}
+# spectra-scenario: idd-pr-hitl-modes / a run is recorded from its start, under its own id / what init and append write under a run's id
+init_s() { # <dir> <stop mode> : init for issue 51 as Step 0.7 calls it
+  mkdir -p "$1"
+  python3 "$CS" init --cwd "$1" --repo $REPO --issue 51 --path PR --requested-path PR --interaction unattended \
+    --branch idd/51-x --default main --review no --in-chain no --stop "$2" --merged-branch delete --rest-root none --rest-token none
+}
+record s-init
+OUT=$(init_s "$T/s1" early); RC=$?
+assert_exit "init of a run with a stop mode" 0 "$RC"
+assert_eq "… records one start, under the run_id it printed" "1 start $(printf '%s\n' "$OUT" | sed -n 's/^run_id: //p')" \
+  "$(lines "$REC") $(jq -r '"\(.event) \(.run_id)"' "$REC" 2>/dev/null)"
+assert_eq "… with the repository, the issue, the start time and the flags of the run" "octo/demo 51 early unattended false false true" \
+  "$(jq -r --arg at "$(jq -r .created_at "$T/s1/.claude/.idd/state/idd-all-run-51.json")" \
+    '"\(.repo) \(.issue) \(.mode) \(.interaction) \(.review) \(.in_chain) \(.created_at == $at)"' "$REC" 2>/dev/null)"
+init_s "$T/s1" none > /dev/null
+assert_eq "init of a run without a stop mode records no start" 1 "$(lines "$REC")"
+echo target > "$T/s-target.txt"; ln -s "$T/s-target.txt" "$T/s-link.jsonl"     # refused for every account, root included
+OUT=$(IDD_STOP_LOG="$T/s-link.jsonl" init_s "$T/s1" early 2>"$T/s-err"); RC=$?
+assert_exit "a start that cannot be recorded: init ends with 0" 0 "$RC"
+assert_eq "… prints the run state and the run_id as ever" "$T/s1/.claude/.idd/state/idd-all-run-51.json run_id: $(rid "$T/s1" 51)" \
+  "$(printf '%s' "$OUT" | sed "s|^.*$T/s1/|$T/s1/|" | tr '\n' ' ')"
+assert_eq "… and says so in one line on stderr" "1 1" \
+  "$(wc -l < "$T/s-err" | tr -d ' ') $(grep -c "the start of this run is not in the stop-mode record" "$T/s-err")"
+assert_grep "… that the run goes on without it" "and the run goes on without it" "$(cat "$T/s-err")"
+assert_eq "… with nothing written through the link" target "$(cat "$T/s-target.txt")"
+
+# a fix answer of next: the run is not over, and what it has cost so far is kept
+record s-fix
+run_state "$T/s2" 52 exhaustive-blocking "not_clean:2:0"; gate_read "$T/s2" 52 '{}' '{}'; A=$(rid "$T/s2" 52)
+ANS=$(ask "$T/s2" 52 "$A")
+assert_eq "next answers fix" fix "$(printf '%s' "$ANS" | jq -r .decision)"
+own "$T/s2" 52 "$A" "$ANS"
+assert_eq "a fix answer with the run's id → one line fix, with its rounds" "start fix 2" \
+  "$(jq -rs '"\(.[0].event) \(.[1].event) \(.[1].rounds | map(.to_fix) | join(","))"' "$REC")"
+assert_eq "… and the run counts as one without a recorded ending" "1 0 0 1 0 1" "$(counts exhaustive-blocking)"
+assert_eq "… with its to-fix sequence so far" "0 2" \
+  "$(python3 "$LOG" summary --json | jq -r '.modes["exhaustive-blocking"] | "\(.runs) \(.no_end_to_fix | join(","))"')"
+python3 - "$T/s2/.claude/.idd/state/idd-all-run-52.json" <<'PY'
+import json, sys
+st = json.load(open(sys.argv[1]))
+st["rounds"].append(dict(st["rounds"][0], round=2, sha="f" * 40, status="clean", blocking=0, report_id=1002))
+json.dump(st, open(sys.argv[1], "w"))
+PY
+gate_read "$T/s2" 52 '{}' '{}'
+ANS=$(ask "$T/s2" 52 "$A"); own "$T/s2" 52 "$A" "$ANS"
+assert_eq "the same run stops after the fix: one start, one clean ending" "1 1 0 0 0 1" "$(counts exhaustive-blocking)"
+assert_eq "… and one run with an ending, to-fix 2 → 0" "1 2 → 0" \
+  "$(python3 "$LOG" summary --json | jq -r '.modes["exhaustive-blocking"] | "\(.runs) \(.to_fix | join(","))"')"
+
+# another /idd-all begins after next answered and before append: its init has removed the gate's answer (#639)
+record s-window
+run_state "$T/s3" 53 exhaustive-blocking "not_clean:1:0,clean:0:0"; gate_read "$T/s3" 53 '{}' '{}'; A=$(rid "$T/s3" 53)
+GF="$T/s3/.claude/.idd/state/idd-all-gate-53.json"; printf '%s\n' '{"status": "clean", "round": 2}' > "$GF"
+ANS=$(ask "$T/s3" 53 "$A")
+run_state "$T/s3" 53 early "not_clean:9:9"; B=$(rid "$T/s3" 53)
+assert_file_absent "the init of the other run removed the gate's answer" "$GF"
+ERR=$(own "$T/s3" 53 "$A" "$ANS" 2>&1); RC=$?
+assert_eq "append with the run's id says nothing and ends with 0" "0 " "$RC $ERR"
+assert_eq "… the ending is there under the run's own id, mode and rounds" "end $A exhaustive-blocking 1,0 true" \
+  "$(tail -1 "$REC" | jq -r '"\(.event) \(.run_id) \(.mode) \(.rounds | map(.to_fix) | join(",")) \(.clean)"')"
+assert_eq "… at the start time of the run's own start line" "start $A true" \
+  "$(jq -rs '"\(.[0].event) \(.[0].run_id) \(.[0].created_at == .[-1].created_at)"' "$REC")"
+assert_eq "… and the other run has its start and nothing else" start "$(jq -r --arg b "$B" 'select(.run_id == $b) | .event' "$REC")"
+
+# the other run was there before next answered: next says replaced
+record s-replaced
+run_state "$T/s4" 54 exhaustive-all ""; A=$(rid "$T/s4" 54)
+run_state "$T/s4" 54 early ""; B=$(rid "$T/s4" 54)
+ANS=$(ask "$T/s4" 54 "$A"); own "$T/s4" 54 "$A" "$ANS"
+assert_eq "next answered replaced, append with the run's id → one line replaced, under that id" "replaced $A exhaustive-all" \
+  "$(tail -1 "$REC" | jq -r '"\(.event) \(.run_id) \(.mode)"')"
+assert_eq "… the run counts as one without an ending that was replaced, so it cannot end clean any more" "1 0 0 1 1 0" "$(counts exhaustive-all)"
+append "$T/s4" 54 "$ANS"
+assert_eq "… without the run's id the same answer writes nothing" 3 "$(lines "$REC")"
+run_state "$T/s6" 55 early "clean:0:0"; A=$(rid "$T/s6" 55)
+echo broken > "$T/s6/.claude/.idd/state/idd-all-run-55.json"
+ANS=$(ask "$T/s6" 55 "$A"); own "$T/s6" 55 "$A" "$ANS"
+assert_eq "a run state that cannot be read: the ending is recorded from the run's start line" "end $A early false 0" \
+  "$(tail -1 "$REC" | jq -r '"\(.event) \(.run_id) \(.mode) \(.decided) \(.rounds | length)"')"
+ERR=$(own "$T/s4" 54 "00000000000000aa" '{"decision": "stop", "merge": false, "mode": null, "decided": true, "rounds": []}' 2>&1); RC=$?
+assert_eq "a run that has neither the state on disk nor a start in the record: nothing, without a message" "0 5 " "$RC $(lines "$REC") $ERR"
+ERR=$(own "$T/s4" 54 "not-an-id" "$ANS" 2>&1); RC=$?
+assert_eq "a run id that is none is a usage error, and nothing is written" "64 5" "$RC $(lines "$REC")"
+# the run state is only gone (a reset by hand): next answers as for a replaced run
+record s-gone
+run_state "$T/s10" 56 early "not_clean:1:0"; A=$(rid "$T/s10" 56)
+python3 "$CS" reset --cwd "$T/s10" --issue 56 > /dev/null
+ANS=$(ask "$T/s10" 56 "$A"); own "$T/s10" 56 "$A" "$ANS"
+assert_eq "the run state is gone: one line replaced, under the run's id" "replaced $A early" \
+  "$(tail -1 "$REC" | jq -r '"\(.event) \(.run_id) \(.mode)"')"
+assert_grep "… and the summary does not say that another run took over" \
+  "1 without a recorded ending (1 of them replaced by another run, or its run state gone)" "$(python3 "$LOG" summary)"
+# the id of a run of another issue, copied into the block: next says replaced, and that run's line is not written
+record s-wrong
+run_state "$T/s7" 57 early ""; A=$(rid "$T/s7" 57); run_state "$T/s8" 58 early ""
+ANS=$(ask "$T/s8" 58 "$A"); ERR=$(own "$T/s8" 58 "$A" "$ANS" 2>&1); RC=$?
+assert_eq "the id of a run of issue 57 given for issue 58: nothing is written" "0 2 start,start" \
+  "$RC $(lines "$REC") $(jq -rs 'map(.event) | join(",")' "$REC")"
+assert_grep "… and append says whose id it is" "run $A is of issue 57 of \"octo/demo\" in the record, not of issue 58" "$ERR"
+# what is at the path of the record is read as it is written: a regular file, no link followed, nothing waited for
+record s-unread
+run_state "$T/s9" 59 early ""; A=$(rid "$T/s9" 59); run_state "$T/s9" 59 early ""; ANS=$(ask "$T/s9" 59 "$A")
+mkdir "$T/s-dir.jsonl"; mkfifo "$T/s-fifo.jsonl"; ln -s "$REC" "$T/s-read-link.jsonl"
+within() { # <command...> : run under a time limit, so that one that waits on a FIFO fails and does not hang
+  python3 -c 'import subprocess, sys
+try: r = subprocess.run(sys.argv[1:], capture_output=True, text=True, timeout=20); print("rc", r.returncode, r.stderr)
+except subprocess.TimeoutExpired: print("timed out")' "$@"
+}
+for K in dir fifo read-link; do
+  OUT=$(IDD_STOP_LOG="$T/s-$K.jsonl" within python3 "$LOG" append --cwd "$T/s9" --repo $REPO --issue 59 --answer "$ANS" --run-id "$A")
+  assert_grep "a record that is a $K: append ends with 1 and says that it could not read it" "rc 1 stop-mode-log: could not read" "$OUT"
+  OUT=$(IDD_STOP_LOG="$T/s-$K.jsonl" within python3 "$LOG" summary)
+  assert_grep "… and so does summary" "rc 1 stop-mode-log: could not read" "$OUT"
+done
+assert_eq "… and nothing was written through the link" 2 "$(lines "$REC")"
+python3 -c 'print("[" * 200000)' >> "$REC"
+own "$T/s9" 59 "$A" "$ANS" 2>/dev/null; RC=$?
+assert_eq "a line nested too deeply to be read does not lose the line of this run" "0 replaced $A" \
+  "$RC $(tail -1 "$REC" | jq -r '"\(.event) \(.run_id)"' 2>/dev/null)"
+assert_eq "… and summary counts it as unreadable" 1 "$(python3 "$LOG" summary --json 2>/dev/null | jq -r .unreadable_lines)"
+
+# spectra-scenario: idd-pr-hitl-modes / the share of clean endings is given of all runs that started / when an ending is clean
+record s-clean
+run_state "$T/c1" 61 exhaustive-all "clean:0:0"; gate_read "$T/c1" 61 '{}' '{}'
+run_state "$T/c2" 62 exhaustive-all "clean:0:1"; gate_read "$T/c2" 62 '{"low_in_scope": 1}' '{"status": "unparseable", "reason": "x"}'
+run_state "$T/c3" 63 exhaustive-all "clean:0:1"; gate_read "$T/c3" 63 '{"low_in_scope": 1}' '{}'
+run_state "$T/c4" 64 exhaustive-all "clean:0:0"; gate_read "$T/c4" 64 '{"rejected": 1}' '{}'
+run_state "$T/c5" 65 exhaustive-all "not_clean:0:1"; gate_read "$T/c5" 65 '{}' '{}'
+S5="$T/c5/.claude/.idd/state/idd-all-run-65.json"; jq '.in_chain = true' "$S5" > "$T/s5" && cp "$T/s5" "$S5"     # a sub-run of a chain
+run_state "$T/c6" 66 exhaustive-all "clean:0:0"; gate_read "$T/c6" 66 '{"reviewers_complete": false}' '{}'     # a degraded verify
+run_state "$T/c7" 67 early "clean:0:1"; gate_read "$T/c7" 67 '{"low_in_scope": 1}' '{}'
+run_state "$T/c8" 68 exhaustive-blocking "clean:0:1"; gate_read "$T/c8" 68 '{"low_in_scope": 1}' '{}'
+for k in 6 7 8 1 2 3 4 5; do
+  A=$(rid "$T/c$k" 6$k); ANS=$(ask "$T/c$k" 6$k "$A"); own "$T/c$k" 6$k "$A" "$ANS"
+  [ "$k" != 3 ] || { ANS=$(ask "$T/c3" 63 "$A"); own "$T/c3" 63 "$A" "$ANS"; }     # asked again with no new report: a stop
+done
+assert_eq "next left nothing to fix for the sub-run of a chain, which does not fix its In-scope fix finding" "stop 0" \
+  "$(printf '%s' "$ANS" | jq -r '"\(.decision) \(.to_fix)"')"
+assert_eq "… while clean says nothing about a missing reviewer, nor about a LOW finding the mode does not count" \
+  "66 clean true false,67 clean true true,68 clean true true" \
+  "$(jq -rs '[.[] | select(.event == "end" and .issue > 65) | "\(.issue) \(.rounds[-1].status) \(.clean) \(.next_merge)"] | join(",")' "$REC")"
+assert_eq "of the others only the run that left nothing ended clean: not an unreadable gate result after a clean round, a LOW finding left without a new report, a Rejected row, or the sub-run" \
+  "61 clean true,62 clean false,63 clean false,64 clean false,65 not_clean false" \
+  "$(jq -rs '[.[] | select(.event == "end" and .issue < 66) | "\(.issue) \(.rounds[-1].status) \(.clean)"] | join(",")' "$REC")"
+assert_eq "… which the summary counts" "6 2 4 0 0 2" "$(counts exhaustive-all)"
+
+# spectra-scenario: idd-pr-hitl-modes / the share of clean endings is given of all runs that started / ten starts of each mode
+# The numbers of the issue: of the endings alone A has 3 of 5 and B 5 of 10, of the starts A has 3 of 10 and B 5 of 10.
+record s-ten
+python3 - "$LOG" "$T/ten" <<'PY'
+import contextlib, importlib.util, io, json, os, sys
+log, top = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("sml", log); sml = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sml)
+cs = sml.close_stage()
+sml.close_stage = lambda: cs        # one import of it for all the calls
+def init(n, mode):
+    here = os.path.join(top, str(n)); os.makedirs(here)
+    with contextlib.redirect_stdout(io.StringIO()) as out:
+        rc = cs.main(["init", "--cwd", here, "--repo", "octo/demo", "--issue", str(n), "--path", "PR", "--requested-path", "PR",
+                      "--interaction", "unattended", "--branch", f"idd/{n}-x", "--default", "main", "--review", "no", "--in-chain", "no",
+                      "--stop", mode, "--merged-branch", "delete", "--rest-root", "none", "--rest-token", "none"])
+    assert rc == 0
+    return here, out.getvalue().split("run_id: ")[1].strip()
+def end(n, here, rid, left):
+    path = os.path.join(here, ".claude", ".idd", "state", f"idd-all-run-{n}.json")
+    st = json.load(open(path))
+    st["rounds"] = [{"round": 1, "sha": "a" * 40, "status": "not_clean" if left else "clean", "blocking": left, "in_scope": 0,
+                     "report_id": 1, "coverage_complete": True}]
+    json.dump(st, open(path, "w"))
+    answer = {"decision": "stop", "merge": not left, "decided": True, "reason": "x", "round": 1, "to_fix": left}
+    assert sml.main(["append", "--cwd", here, "--repo", "octo/demo", "--issue", str(n), "--run-id", rid, "--answer", json.dumps(answer)]) == 0
+for first, mode, ends in ((100, "exhaustive-all", [0, 0, 0, 2, 2]), (200, "exhaustive-blocking", [0] * 5 + [2] * 5)):
+    for k in range(10):
+        here, rid = init(first + k, mode)
+        if k < len(ends):
+            end(first + k, here, rid, ends[k])
+PY
+assert_eq "A: 10 starts, 3 ended clean, 2 otherwise, 5 without an ending, so 8 at most" "10 3 2 5 0 8" "$(counts exhaustive-all)"
+assert_eq "B: 10 starts, 5 ended clean, 5 otherwise" "10 5 5 0 0 5" "$(counts exhaustive-blocking)"
+TXT=$(python3 "$LOG" summary)
+assert_grep "the text gives A of all its starts, with what is still open" "ended clean: 3 of 10 known, at most 8 of 10" "$TXT"
+assert_grep "… and B, where nothing is open" "ended clean: 5 of 10" "$TXT"
+refute_grep "… with no upper bound for B" "5 of 10 known" "$TXT"
+refute_grep "… and no percentage" "%" "$TXT"
+A=$(rid "$T/ten/109" 109); run_state "$T/ten/109" 109 early ""
+ANS=$(ask "$T/ten/109" 109 "$A"); own "$T/ten/109" 109 "$A" "$ANS"
+assert_eq "one of A's open runs was replaced: 7 at most" "10 3 2 5 1 7" "$(counts exhaustive-all)"
+TXT=$(python3 "$LOG" summary)
+assert_grep "… in the text too" "ended clean: 3 of 10 known, at most 7 of 10" "$TXT"
+assert_grep "… which names it" "5 without a recorded ending (1 of them replaced by another run, or its run state gone)" "$TXT"
+
+# spectra-scenario: idd-pr-hitl-modes / the share of clean endings is given of all runs that started / runs compared over the same time
+record s-hours
+python3 - "$REC" <<'PY'
+import datetime, json, sys
+now = datetime.datetime.now(datetime.timezone.utc)
+def at(hours):
+    return (now + datetime.timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+def line(event, run, start, written=None, **more):
+    rec = {"event": event, "run_id": run * 16, "repo": "octo/demo", "issue": 1, "created_at": at(start), "mode": "early"}
+    print(json.dumps(dict(rec, **more) if written is None else dict(rec, written_at=at(written), **more)), file=fh)
+with open(sys.argv[1], "w") as fh:
+    line("start", "a", -1); line("end", "a", -1, -0.5, clean=True, rounds=[])
+    line("start", "b", -50); line("end", "b", -50, -40, clean=True, rounds=[])
+    line("start", "c", -50); line("end", "c", -50, -20, clean=True, rounds=[])
+    line("start", "d", -50); line("fix", "d", -50, -48, rounds=[{"to_fix": 4}]); line("replaced", "d", -50, -20)
+    line("start", "e", -50); line("end", "e", -50, -40, clean=True, rounds=[]); line("fix", "e", -50, -38, rounds=[{"to_fix": 3}])
+    line("start", "f", -50); line("end", "f", -50, -40, clean=True, rounds=[]); line("replaced", "f", -50, -38)
+    line("end", "9", -50, -40, clean=True, rounds=[])      # no start
+PY
+assert_eq "without --hours every run and every line counts; the last fix or end line decides, and a run with an ending is not a replaced one" \
+  "6 4 0 2 1 5" "$(counts early)"
+assert_eq "--hours 24: not the run of an hour ago, nor what was written 30 hours after its start" "5 2 0 3 0 5" "$(counts early --hours 24)"
+assert_eq "… nor the ending without a start, which is listed apart without --hours" "1 5, 0 2" \
+  "$(python3 "$LOG" summary --json | jq -r '.modes.early | "\(.without_start) \(.runs)"'), $(python3 "$LOG" summary --hours 24 --json | jq -r '.modes.early | "\(.without_start) \(.runs)"')"
+assert_eq "… the output says how many starts are left out" "24 1" "$(python3 "$LOG" summary --hours 24 --json | jq -r '"\(.hours) \(.too_recent)"')"
+assert_grep "… the text too" "1 more recent start(s) left out" "$(python3 "$LOG" summary --hours 24)"
+for BAD in "--hours" "--hours 0" "--hours x" "--hours 24 --hours 24" "--json --json"; do
+  python3 "$LOG" summary $BAD > /dev/null 2>&1; RC=$?
+  assert_exit "summary $BAD is a usage error" 64 "$RC"
+done
+# spectra-scenario: idd-pr-hitl-modes / the share of clean endings is given of all runs that started / a line from before and two starts in one second
+record s-old
+printf '%s\n' '{"event": "start", "run_id": "aaaaaaaaaaaaaaaa", "repo": "x", "issue": 1, "created_at": "2026-12-01T00:00:00Z", "mode": "early"}' \
+  '{"event": "start", "run_id": "bbbbbbbbbbbbbbbb", "repo": "x", "issue": 1, "created_at": "2026-12-01T00:00:00Z", "mode": "early"}' > "$REC"
+assert_eq "two starts of one issue in the same second are two runs" "2 0 0 2 0 2" "$(counts early)"
+printf '%s\n' '{"repo": "x", "issue": 2, "created_at": "2026-11-25T00:00:00Z", "mode": "early", "rounds": [], "next_merge": true, "reason": "clean"}' \
+  '{"event": "later", "run_id": "cccccccccccccccc", "repo": "x", "issue": 3, "created_at": "2026-12-01T00:00:00Z", "mode": "early"}' \
+  '{"event": "start", "run_id": 7, "repo": "x", "issue": 3, "created_at": "2026-12-01T00:00:00Z", "mode": "early"}' \
+  '{"event": "start", "run_id": "dddddddddddddddd", "repo": "x", "issue": 3, "created_at": "soon", "mode": "early"}' >> "$REC"
+assert_eq "a line from before, with no event and no run_id, is an ending without a start: in no ratio, and still one of the endings" "2 0 0 2 0 2 1 1" \
+  "$(counts early) $(python3 "$LOG" summary --json | jq -r '.modes.early | "\(.without_start) \(.runs)"')"
+assert_eq "an event, a run id or a start time init and append do not write is an unreadable line" 3 \
+  "$(python3 "$LOG" summary --json | jq -r .unreadable_lines)"
+assert_grep "the text lists it apart" "1 run(s) without a recorded start, in none of the numbers above" "$(python3 "$LOG" summary)"
+printf '%s\n' '{"event": "fix", "run_id": "eeeeeeeeeeeeeeee", "repo": "x", "issue": 4, "created_at": "2026-12-01T00:00:00Z", "mode": "early", "rounds": [{"to_fix": 4}], "clean": false}' >> "$REC"
+assert_eq "a fix line of a run without a start: in none of the starts either, and no ending" "2 0 0 2 0 2 2 1" \
+  "$(counts early) $(python3 "$LOG" summary --json | jq -r '.modes.early | "\(.without_start) \(.runs)"')"
+TXT=$(python3 "$LOG" summary)
+assert_grep "… and its to-fix count so far is shown" "without an ending, to-fix so far 4" "$TXT"
+assert_eq "… below the line that says what is in none of the numbers above it" "2 run(s) without a recorded start, in none of the numbers above" \
+  "$(printf '%s\n' "$TXT" | grep -B 9 'to-fix so far 4' | grep -o '[0-9]* run(s) without a recorded start.*')"
+export IDD_STOP_LOG="$T/starts.jsonl"
+
 echo "── the Phase 4 next block of idd-all"
 # The fenced bash block that runs `next` (not the --read-only one of Phase 5c).
 BLOCK="$T/next-block.sh"
@@ -221,7 +494,8 @@ awk '/^```bash$/{inb=1; buf=""; next} /^```$/ && inb {inb=0; if (buf ~ /NEXT_JSO
   "$SKILL" > "$BLOCK"
 assert_grep "the next block was found" 'close-stage.py" next' "$(cat "$BLOCK")"
 assert_grep "the next block calls stop-mode-log append" 'stop-mode-log.py" append' "$(cat "$BLOCK")"
-assert_grep "… and says not to run it again for a record that was not written (#639)" "do not run this block again for it" "$(cat "$BLOCK")"
+assert_grep "… and says not to run it again for a record that was not written, whatever the reason (#639)" \
+  "Whatever the reason, do not run this block again for a record that was not written" "$(grep '^#' "$BLOCK")"
 assert_grep "… and why: asking next twice after a fix answer is a stop" "asking next twice after a fix answer turns it into a stop" "$(cat "$BLOCK")"
 assert_grep "… with the gate file" '--gate-file "$CWD/.claude/.idd/state/idd-all-gate-$N.json"' "$(cat "$BLOCK")"
 # #603 r3: the gate block keeps its answer in a file, which survives the Bash call (a variable does not)
@@ -717,5 +991,28 @@ assert_grep "… and keeps next's answer" "NEXT_RC=0 NEXT_JSON=$ANS" "$OUT"
 UND='{"decision": "stop", "merge": false, "mode": "exhaustive-blocking", "reason": "x", "decided": false}'
 OUT=$(FAKE_ANSWER="$UND" FAKE_RC=3 run_block "$T/b1" 21 "$T/rec-c.jsonl")
 assert_grep "an undecided next keeps NEXT_RC 3" "NEXT_RC=3 " "$OUT"
+
+# #622: with RUN_ID filled in, as the model copies it, the block passes it on: an ending is recorded although another
+# run's record is on disk and the gate's answer is gone; without it (above) the gate's answer decides
+record b-id
+run_state "$T/b2" 22 exhaustive-all "not_clean:1:0"; A=$(rid "$T/b2" 22)
+run_state "$T/b2" 22 early ""
+sed "s/^RUN_ID=\"\"/RUN_ID=\"$A\"/" "$BLOCK" > "$T/next-block-id.sh"
+STOP='{"decision": "stop", "merge": false, "mode": "exhaustive-all", "reason": "x", "decided": true, "round": 1, "rounds": [{"to_fix": 1}]}'
+OUT=$(BLOCK="$T/next-block-id.sh" FAKE_ANSWER="$STOP" run_block "$T/b2" 22 "$REC")
+assert_eq "the block with the run's id: the ending is recorded under it" "end $A exhaustive-all" \
+  "$(tail -1 "$REC" | jq -r '"\(.event) \(.run_id) \(.mode)"')"
+assert_grep "… and keeps next's answer" "NEXT_RC=0 NEXT_JSON=$STOP" "$OUT"
+# spectra-scenario: idd-pr-hitl-modes / A failed append does not change the run / a fix answer whose record cannot be written
+# run again, the block would ask next a second time, which turns a fix answer into a stop
+record b-fix
+run_state "$T/b3" 23 exhaustive-blocking "not_clean:2:0"; A=$(rid "$T/b3" 23)
+sed "s/^RUN_ID=\"\"/RUN_ID=\"$A\"/" "$BLOCK" > "$T/next-block-fix.sh"
+FIX='{"decision": "fix", "merge": false, "mode": "exhaustive-blocking", "reason": "2 to fix", "decided": true, "round": 1}'
+OUT=$(BLOCK="$T/next-block-fix.sh" FAKE_ANSWER="$FIX" run_block "$T/b3" 23 "$T/s-link.jsonl")
+assert_grep "a fix answer whose record cannot be written: the warning says that the run goes on and not to run the block again" \
+  "⚠ the stop-mode record was not written (the run goes on as next answered; do not run this block again for it)" "$OUT"
+assert_grep "… and the block keeps next's answer and ends with 0" "RC=0 NEXT_RC=0 NEXT_JSON=$FIX" "$OUT"
+assert_eq "… with nothing written through the link" target "$(cat "$T/s-target.txt")"
 
 print_summary
