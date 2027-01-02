@@ -39,6 +39,8 @@ ENV_NAMES = {
     # set by the shell itself
     "PPID", "RANDOM", "SECONDS", "LINENO", "IFS", "REPLY", "OPTARG", "OPTIND",
     "BASH_SOURCE", "BASH_VERSION", "ZSH_VERSION", "FUNCNAME", "PIPESTATUS", "EUID", "UID",
+    # set by a CI service for every step
+    "CI",
     # replaced with the skill's arguments when Claude Code loads the skill
     "ARGUMENTS",
 }

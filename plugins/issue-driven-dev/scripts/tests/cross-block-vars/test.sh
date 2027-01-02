@@ -76,7 +76,7 @@ echo "A2. the legal forms are not reported"
   printf '%s\n' "${F}bash" "NUMBER='<N>'; REPO='<OWNER/REPO>'" 'gh issue view "$NUMBER" --repo "$REPO"   # $COMMENTED' \
     "jq -r --arg n \"\$NUMBER\" '.issues[\$n].verdict | \$ENV_LIKE'" \
     'cat <<'"'"'PY'"'"'' 'print("$NOT_EXPANDED")' 'PY' \
-    'bash "${CLAUDE_PLUGIN_ROOT}/scripts/x.sh" "$HOME" "${TMPDIR:-/tmp}" "${IDD_CALLER:-}" "$PPID" "$ARGUMENTS"' \
+    'bash "${CLAUDE_PLUGIN_ROOT}/scripts/x.sh" "$HOME" "${TMPDIR:-/tmp}" "${IDD_CALLER:-}" "${CI:-}" "$PPID" "$ARGUMENTS"' \
     'for h in a b; do echo "$h"; done; while IFS= read -r line; do echo "$line"; done < f' \
     'local_fn() { local a="${1}" b; b=$a; echo "$b $# $@ $? $$"; }' \
     'OUT=$(gh api x) || exit 1; RC=$?; echo "$OUT $RC \$ESCAPED"' \
