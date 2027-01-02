@@ -402,9 +402,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   search, instead of finding only the `#N` commits. `idd-close` Step 4.5, the hint about an out-of-date checklist, the
   choice of plugins to release and the check of an issue done without a change use the same pattern. `idd-verify` and
   `idd-report` ask for the repository's current name before they look up the commits, so after a rename the ones with the
-  new name in front are found. `idd-issue` reads the date of an umbrella issue from that issue's repository, and stops
-  when it gets none: with another date, or none, it could miss the commits. Changes `idd-993-own-repo-reference` and
-  `idd-993-fix1`.
+  new name in front are found, and the ones with the old name are not. `idd-issue` reads the date of an umbrella issue
+  from that issue's repository, and stops when it gets none: with another date, or none, it could miss the commits.
+  Changes `idd-993-own-repo-reference`, `idd-993-fix1` and `idd-993-fix2`.
 - **A pull request that an issue names in its own Current Status is seen before work starts (#871).** The existing-work
   check read pull requests, branches and commits, not the issue: with `**PR**: #327` under `## Current Status` and a
   pull request that does not mention the issue it said `clear`, and a run could do the same work again. An open pull

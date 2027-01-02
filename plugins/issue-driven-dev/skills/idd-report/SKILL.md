@@ -136,7 +136,7 @@ gh issue list --repo $GITHUB_REPO --state all --milestone "$MILESTONE_NAME" \
 
 ```bash
 # #683: under a name the repository no longer has (renamed, transferred) a search answers zero results, no error;
-# a commit can have the current name in front too (#993)
+# a commit can have the current name in front too (#993); one with the old name in front is not found
 CUR=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/repo-current.py" --repo "$GITHUB_REPO") && [ -n "$CUR" ] && GITHUB_REPO="$CUR"
 # 找對應 commits
 REF_RE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-ref.py" --repo "$GITHUB_REPO" "$NUMBER") || { echo "✗ idd-report: the commits of #$NUMBER cannot be looked up (reason above)" >&2; exit 1; }   # 有邊界的比對（#348），也認 $GITHUB_REPO#N（#993）

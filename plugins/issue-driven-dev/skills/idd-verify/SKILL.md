@@ -781,7 +781,7 @@ master report 的 PASS / FAIL 由 coordinator 分類之後依 Findings 表的 `A
 **在動任何事之前**先用 `TaskCreate` 為這個 stage 建 todo list:
 
 ```
-TaskCreate(name="resolve_input_source", description="Step 0.5: 解析 --pr / --commits / --branch / --since flag；都沒帶就跑 auto-detect（count Refs #N commits since origin/<default>，再 gh pr list 找 open PR），有歧義時 AskUserQuestion 確認")
+TaskCreate(name="resolve_input_source", description="Step 0.5: 解析 --pr / --commits / --branch / --since flag；都沒帶就跑 auto-detect（issue-ref.py --range 給出引用 #N 的 commit 的範圍，沒有才 gh pr list 找 open PR），有歧義時 AskUserQuestion 確認")
 TaskCreate(name="gate_pr_correspondence", description="Step 0.7: PR mode 下強制檢查 issue↔PR 對應 — gh pr view --json body 抓 Refs #N，跟 user 指定的 issue 比對；PR 沒任何 Refs 或 user issue 不在 set 內 → abort 並告訴使用者怎麼修")
 TaskCreate(name="scan_pr_body_and_commits_trailers", description="Step 0.8: PR mode 下兩 source 偵測 auto-close trap — (1) gh pr view --json closingIssuesReferences 查 PR body 是否 linked-to-auto-close（GitHub 權威解析、所有 trailer 形式），(2) gh pr view --json commits 對每個 commit messageBody 跑 trap regex（補上 GitHub 不預計算的 commit-body channel — squash 後字串 land 在 main 觸發 auto-close）。任一非空則 warn — bypass /idd-close gate。Warn-only，不 abort")
 TaskCreate(name="resolve_scratch_dir", description="Step 0.4 (#288, #743): VERIFY_DIR=$(python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py\" new --issue \"$NUMBER\" --cwd \"${CWD:-$PWD}\") — 一次解析、之後所有 diff / prompt / findings / codex 檔全部掛在它底下。**必須在任何寫檔或 spawn 之前**；沒有 issue 時不帶 --issue。放在使用者的 cache 目錄而不是系統暫存目錄：一輪可能跨好幾天，暫存目錄會被系統清掉。固定名稱不可用：同一個 issue 號在不同 repo 的兩個 session 會共用檔名，前一輪的殘檔會被當成這一輪的 findings 讀進來")
@@ -846,7 +846,7 @@ TaskCreate(name="triage_followup_issues", description="Step 5b (#753): 對每一
 4. --since <ref>     → 本地 mode（<ref>..HEAD）
 5. 都沒帶            → profile 輸入源預設是 file（prose / academic / 自訂 input:"file"）
                        → abort 要求 --file / --dir（不 fallback git）；否則 auto-detect:
-   a. CUR=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/repo-current.py" --repo "$GITHUB_REPO") && [ -n "$CUR" ] && GITHUB_REPO="$CUR"   # 改名後 commit 前面可能寫現行名稱（#993）；b 可能是另一次 Bash 呼叫，照樣先取
+   a. CUR=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/repo-current.py" --repo "$GITHUB_REPO") && [ -n "$CUR" ] && GITHUB_REPO="$CUR"   # 改名後 commit 前面可能寫現行名稱（#993），寫舊名稱的不算；b 可能是另一次 Bash 呼叫，照樣先取
       RANGE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-ref.py" --range --base "origin/$DEFAULT_BRANCH" --repo "$GITHUB_REPO" "$NUMBER"); RC=$?   # 有邊界的比對（#348），也認 $GITHUB_REPO#N（#993）
       RC=0、RANGE 有值 → 本地 mode $RANGE（恰好是引用 #N 的那幾個 commit）
       RC=0、RANGE 空   → b

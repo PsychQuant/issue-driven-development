@@ -52,7 +52,7 @@ Instead: **strict verify, opt-in fix takeover**. External agent submits whatever
 
 ```bash
 # Local commits — Case A: external agent commits to current working tree
-idd-verify #98                          # auto: count Refs #98 commits since origin/<default>; fall back HEAD~1
+idd-verify #98                          # auto: the commits that reference #98 since origin/<default>; fall back HEAD~1
 idd-verify #98 --commits 3              # explicit: HEAD~3..HEAD
 idd-verify #98 --since <ref>            # explicit: <ref>..HEAD
 
@@ -73,9 +73,11 @@ idd-verify #98 --branch <name>          # diff against origin/<default>
 3. --commits <N> set?      → local mode with explicit N (HEAD~N..HEAD)
 4. --since <ref> set?      → local mode with ref (<ref>..HEAD)
 5. None of the above       → auto-detect:
-   a. Count commits ref'ing #N since origin/<default>
-       N>0  → local mode HEAD~N..HEAD
-       N=0  → continue
+   a. RANGE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-ref.py" --range --base origin/<default> --repo <OWNER/REPO> N)
+       exit 0, a range → local mode $RANGE (exactly the commits that reference #N)
+       exit 0, empty   → continue
+       exit 3          → stop: these commits are not the last ones; ask for --commits, --since or --branch
+       any other exit  → stop
    b. Search open PRs ref'ing #N: gh pr list --search "#N in:body" --state open --json number,body,createdAt | jq '…精篩…'  # references/pr-issue-matching.md
 
 > ⚠ **`in:body "#N"` 不是精確比對**（#293 / #305）——它會誤中跨 repo 引用（`codex-pro#7` → `#7`）與無關的 PR。search 只能當粗篩，判定必須照 [`references/pr-issue-matching.md`](pr-issue-matching.md) 在 client 端精篩，並檢查 PR 不早於 issue。

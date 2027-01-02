@@ -161,7 +161,7 @@ class Scan:
         self.market = None      # the directory of the marketplace.json that lists the candidates
         self.unresolved = 0     # path entries of that marketplace.json that are no directory in the repository
         self._origin = False    # False: not read yet
-        self.refused = None     # why the candidates were not narrowed although the issue has a merged pull request
+        self.refused = None     # why the candidates were not narrowed, when the output has to say it
 
     def touched(self, issue, found, github_repo=None):
         """What the issue's change touched, or None when nothing is narrowed (the six conditions of the docstring):

@@ -85,7 +85,7 @@ REF_RE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-ref.py" --repo "$GITHUB
 git log --oneline -E --grep="$REF_RE"
 ```
 
-**這個 repo 自己寫在前面也算（#993）。** `--repo OWNER/REPO` 是 issue 所在的 repo。這時 commit 寫 `#N` 或 `OWNER/REPO#N` 都是這張 issue（完整寫法不分大小寫，前面不得緊鄰 `[A-Za-z0-9_./-]`）；前面是別的 repo，仍是別的 issue。只認傳進去的那個名稱：`idd-verify` Step 0.5、`idd-report` 與 `idd-reorganize` 先用 `repo-current.py` 取現行名稱，改名之前以舊名稱寫的 commit 不算；其他步驟用手上的名稱，它還是舊名稱時，前面寫新名稱的 commit 不算。呼叫端一律傳 `--repo`；沒有填或不是 `OWNER/REPO` 時 script 以 exit 2 停下，不退回只找 `#N`，因為那樣會安靜地漏掉 commit。
+**這個 repo 自己寫在前面也算（#993）。** `--repo OWNER/REPO` 是 issue 所在的 repo。這時 commit 寫 `#N` 或 `OWNER/REPO#N` 都是這張 issue（完整寫法不分大小寫，前面不得緊鄰 `[A-Za-z0-9_./-]`）；前面是別的 repo，仍是別的 issue。只認傳進去的那個名稱：`idd-verify` Step 0.5、`idd-report` 與 `idd-reorganize` 先用 `repo-current.py` 取現行名稱，改過名時不算前面寫舊名稱的 commit，改名之後才寫的也一樣，因為不會用舊名稱再查一次；其他步驟用手上的名稱，它還是舊名稱時，前面寫新名稱的 commit 不算。呼叫端一律傳 `--repo`；沒有填或不是 `OWNER/REPO` 時 script 以 exit 2 停下，不退回只找 `#N`，因為那樣會安靜地漏掉 commit。
 
 `--then " scope"` 讓一段文字接在號碼後面（`#N scope`）。呼叫點：`idd-update` Step 3、`idd-close` Step 1、Step 1.6（含 `scripts/close-final-state.py`，它以 `-E` 讀 pattern）、Step 4.5、cluster 結案的各份摘要與 `--retroactive` 的 Step 2、`idd-issue` Step 4.8、`idd-verify` Step 0.5、`idd-comment` 回覆的查證、`idd-all-chain` 的報告、`idd-report`、`idd-reorganize`，以及直接 import 模組的 `scripts/marketplace-members.py`（縮小發布候選；沒有 `--github-repo` 時不知道是哪個 repo，只找 `#N`）、`scripts/ic-stale.py` 與 `scripts/no-repo-change.py`。`idd-verify` Step 0.7 比對的是已經抽出的 `#N` 清單，用整行比對（`grep -qx`）。`scripts/tests/commit-issue-ref` 檢查以上各點。
 
