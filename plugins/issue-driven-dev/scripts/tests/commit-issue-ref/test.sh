@@ -10,7 +10,8 @@
 # (d) close-final-state.py reads the pattern as an extended expression; (e) no skill, reference, rule or script
 # runs an unbounded `--grep` on `#<number>` (one named exception); (f) the PR↔issue check of idd-verify compares
 # whole lines; (g) the range of idd-verify; (h) the issue's own repository in front of the number (#993): a commit
-# that says `owner/repo#42` in `owner/repo` was not found, and idd-close skipped its check of the checklist.
+# that says `owner/repo#42` in `owner/repo` was not found, and idd-close skipped its check of the checklist; (i) the same
+# when the repository was renamed and the configured name is the old one.
 #
 # Usage: bash test.sh   (exit 0 = pass, 1 = fail)
 
@@ -88,6 +89,9 @@ HITS="$(cd "$PLUGIN" && grep -rnE -- '--grep[= ]+"?#(\$|\{)' skills references r
   | grep -v '/tests/' || true)"
 assert_eq "no unbounded --grep on #<number> in skills, references, rules or scripts" "" "$HITS"
 assert_grep "the guard sees the old form (control)" "--grep=\"#\$N\"" "$(printf '%s\n' 'git log --grep="#$N"' | grep -E -- '--grep[= ]+"?#(\$|\{)')"
+# the same form with the placeholder of a text, `--grep "#N"`: no document and no main spec names that lookup either
+assert_eq "no document and no main spec names the unbounded lookup" "" "$(cd "$PLUGIN/../.." && grep -rnE -- '--grep[= ]+"?#N' \
+  README.md docs openspec/specs plugins/issue-driven-dev/README.md plugins/issue-driven-dev/skills plugins/issue-driven-dev/references plugins/issue-driven-dev/rules || true)"
 assert_grep "scripts/marketplace-members.py takes the bounded pattern from the module" "issuerefs.git_ere" "$(cat "$PLUGIN/scripts/marketplace-members.py")"
 for f in skills/idd-update/SKILL.md skills/idd-close/SKILL.md skills/idd-issue/SKILL.md skills/idd-verify/SKILL.md \
          skills/idd-all-chain/SKILL.md skills/idd-report/SKILL.md skills/idd-reorganize/SKILL.md; do
@@ -99,6 +103,10 @@ assert_eq "every call of issue-ref.py in a skill or a reference passes --repo" "
 assert_true "… and the calls were there to look at (control)" '[ "$(printf "%s\n" "$CALLS" | grep -c .)" -ge 12 ]'
 assert_grep "the evidence check of an idd-comment reply names the repository too" 'scripts/issue-ref.py --repo <OWNER/REPO> N' \
   "$(grep -F 'R2 — verify-before-claim gate' "$PLUGIN/skills/idd-comment/SKILL.md")"
+assert_grep "… so does the summary idd-close --retroactive writes" 'scripts/issue-ref.py --repo <OWNER/REPO> N' \
+  "$(grep -F '| Step 2 draft |' "$PLUGIN/skills/idd-close/SKILL.md")"
+assert_grep "… and the summaries of a cluster close" 'scripts/issue-ref.py --repo <OWNER/REPO> N' \
+  "$(grep -F '| `idd-close` |' "$PLUGIN/references/batch-and-cluster.md")"
 for f in marketplace-members.py ic-stale.py no-repo-change.py; do
   assert_grep_re "scripts/$f hands the repository to git_ere" 'issuerefs\.git_ere\(.*repo=' "$(cat "$PLUGIN/scripts/$f")"
 done
@@ -192,6 +200,9 @@ for bad in "" acme a/b/c/d "a b/c" "acme/my.repo " "acme/.." "./x" "acme/my.repo
   refused "--repo '$bad'" --repo "$bad" 20
   refused "--range with --repo '$bad'" --range --base HEAD --repo "$bad" 20
 done
+SECRET=not-to-be-shown; AT=@
+refused "--repo with a credential in it" --repo "https://x-access-token:$SECRET${AT}github.com/acme/my.repo" 20
+refute_grep "… and the message does not show the value" "$SECRET" "$(cat "$WD/err")"
 
 # spectra-scenario: idd-existing-work-lookup / An earlier commit names the issue with its repository in front / the range of a branch that uses both forms
 both() { # two subjects → a repository with them after the branch base
@@ -207,6 +218,20 @@ assert_eq "both have the repository in front: both are in the range" "HEAD~2..HE
 B3="$(both "fix: one (acme/my.repo#10)" "later (other/my.repo#10)")" || exit 1
 OUT="$(own_rng "$B3")"; RC=$?
 assert_eq "#10 of another repository came last: exit 3, no range" "3:" "$RC:$OUT"
+
+# ── (i) the repository was renamed: the configured name is the old one, the commits say the current one (#993) ───────
+# spectra-scenario: idd-existing-work-lookup / The repository was renamed / the commits of an issue after a rename
+mkdir -p "$WD/bin"   # a gh that answers as GitHub does for o/old after the rename
+printf '%s\n' '#!/usr/bin/env bash' 'echo "{\"full_name\":\"n/new\"}"' > "$WD/bin/gh"; chmod +x "$WD/bin/gh"
+RN="$(both "fix: one (n/new#7)" "fix: two (#7)")" || exit 1
+git -C "$RN" update-ref refs/remotes/origin/main base
+as_written() { # lines of a skill, run with the old name → what they print
+  ( cd "$RN" && PATH="$WD/bin:$PATH" CLAUDE_PLUGIN_ROOT="$PLUGIN" GITHUB_REPO=o/old NUMBER=7 DEFAULT_BRANCH=main bash -c "$1" ) 2>"$WD/err"; }
+V_LINES="$(awk '/^ +a\. .*(CUR|RANGE)=/{f=1} f{l=$0; sub(/^ +(a\. )?/, "", l); print l} f&&/RANGE=/{exit}' "$PLUGIN/skills/idd-verify/SKILL.md")"
+assert_eq "idd-verify Step 0.5: both commits are in the range" "HEAD~2..HEAD" "$(as_written "$V_LINES"$'\n''printf %s "$RANGE"')"
+R_LINES="$(awk '/^```bash/{b=""; next} {b=b $0 "\n"} /^git log --all/{printf "%s", b; exit}' "$PLUGIN/skills/idd-report/SKILL.md")"
+assert_eq "idd-report: both commits are listed" "fix: two (#7)
+fix: one (n/new#7)" "$(as_written "$R_LINES" | cut -d' ' -f2-)"
 
 # ── (f) idd-verify's PR↔issue check compares whole lines ─────────────────────
 V="$(cat "$PLUGIN/skills/idd-verify/SKILL.md")"

@@ -620,7 +620,7 @@ gh_put "repos/acme/h2/issues/131" '{"created_at":"2026-01-01T00:00:00Z"}'
 gh_put "repos/acme/h2/$MERGED" '[]'
 OUT=$(scan_gh --repo-root "$H131" --issue 131 --github-repo acme/h2)
 assert_eq "acme/h2#131 in the local history is a commit of #131: beta only" "member${TAB}beta" "$(rows verdict)${TAB}$(rows candidate)"
-assert_eq "...and the note names the commit it read" \
+assert_eq "...and the note names the plugin, the number of the issue and what was read" \
   "**Plugins touched by the commits citing #131**: beta (of 2 in this marketplace); read from the local history (no merged pull request declares #131)" "$(rows note)"
 OUT=$(scan_gh --repo-root "$H131" --issue 131)
 assert_eq "...without --github-repo nobody said whose issue it is: every plugin stays" "$ALL" "$(rows verdict)${TAB}$(rows candidate)${TAB}$(rows note)"
@@ -647,6 +647,10 @@ for bad in "" acme; do
     "$ALL**Commits read**: the repository of the issue is not known; the candidates were not narrowed" \
     "$(rows verdict)${TAB}$(rows candidate)${TAB}$(rows note)"
 done
+OUT=$(scan_gh --repo-root "$H" --issue "" --github-repo "")   # a block in a new shell loses both values
+assert_eq "--issue '' and --github-repo '': the same note" \
+  "$ALL**Commits read**: the repository of the issue is not known; the candidates were not narrowed" \
+  "$(rows verdict)${TAB}$(rows candidate)${TAB}$(rows note)"
 
 # GitHub does not answer: the local history, and the note says so
 gh_reset

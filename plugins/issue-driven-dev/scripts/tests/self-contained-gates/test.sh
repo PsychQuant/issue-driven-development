@@ -13,7 +13,8 @@
 #                                the call that made it ended; the verify and post blocks could not read it
 # and the blocks that look up the commits of an issue, which have to know its repository (#993):
 #   idd-close Step 1 and 1.6     an empty GITHUB_REPO would leave out the commits that say owner/repo#N
-#   idd-update Step 3, idd-issue Step 4.8   the same
+#   idd-update Step 3, idd-issue Step 4.8   the same; Step 4.8 also read the date of the umbrella from the
+#                                repository of the clone
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLUGIN="$(cd "$HERE/../../.." && pwd)"
@@ -214,15 +215,26 @@ for sh in bash zsh; do
     assert_true "${1}1 as written → stops (exit $RC)" "[ $RC -ne 0 ]"
     assert_grep "${1}2 … because a value was not filled in" "repo was not filled in" "$OUT"
     assert_file_absent "${1}3 … and no history was searched" "$TMP/git.log"
+    run_block "$sh" "$FILL_N" "s|'<OWNER/REPO>'|'ghe.example.com/o/r'|g"
+    assert_grep "${1}4 with a host in front of the repository → stops and says so" "repo is not owner/name" "$OUT"
+    assert_file_absent "${1}5 … and no history was searched" "$TMP/git.log"
     run_block "$sh" "$FILL_N" "$FILL_REPO"
-    assert_exit "${1}4 filled in → runs" 0 "$RC"
-    assert_grep "${1}5 … and searches for #42 and o/r#42" "--grep=${WANT:-no pattern}" "$(cat "$TMP/git.log" 2>/dev/null)"
+    assert_exit "${1}6 filled in → runs" 0 "$RC"
+    assert_grep "${1}7 … and searches for #42 and o/r#42" "--grep=${WANT:-no pattern}" "$(cat "$TMP/git.log" 2>/dev/null)"
   }
   commits G "idd-close Step 1" idd-close 'the commits of #$NUMBER were not checked'
   commits H "idd-close Step 1.6" idd-close '# >>> issue-commits' '# <<< issue-commits'
   commits I "idd-update Step 3" idd-update 'scripts/issue-ref.py"'
   commits J "idd-issue Step 4.8" idd-issue 'scripts/issue-ref.py"'
-  unset PRE
+  PRE="$PRE"$'\n'"gh() { printf '%s\n' \"\$*\" > '$TMP/gh.log'; return \"\$GH_RC\"; }"   # an answer without a date
+  for GHRC in 1 0; do
+    rm -f "$TMP/git.log" "$TMP/gh.log"
+    run_block "$sh" "$FILL_N" "$FILL_REPO"
+    assert_grep "J8 the date is read from the repository of the issue" "issue view 42 --repo o/r" "$(cat "$TMP/gh.log" 2>/dev/null)"
+    assert_true "J9 no date (gh exits $GHRC) → stops (exit $RC)" "[ $RC -ne 0 ]"
+    assert_file_absent "J10 … and no history was searched" "$TMP/git.log"
+  done
+  unset PRE GHRC
 done
 
 print_summary "self-contained-gates"
