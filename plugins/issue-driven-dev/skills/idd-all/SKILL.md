@@ -3157,4 +3157,4 @@ merge 與 close 都完成時沒有下一步:Phase 6 的 `Done:` 是給人事後�
 
 最新受信任 Diagnosis 的 `### Type` 是 meeting 時,run 停在 diagnosed,沒有 PR、沒有 implementation commit 可 review:要寫會議計畫就跑 `/idd-plan #N`,做完 Phase C 的行動項後跑 `/idd-close #N`(計畫可以不寫)。PR 模式若保留了只帶 attachment manifest 的 `idd/N-*` branch,先決定 push 或刪除。
 
-`/idd-close` 仍是人可以直接呼叫的入口:手動結案的流程與問題都不變,只有 idd-all 帶 `ORCHESTRATED BY /idd-all` 指示呼叫時才取預設。
+`/idd-close` 仍是人可以直接呼叫的入口:12 項條件全部成立就自己結案,否則說出哪一項、問一次(#918);只有 idd-all 帶 `ORCHESTRATED BY /idd-all` 指示呼叫時才取那張表的預設。

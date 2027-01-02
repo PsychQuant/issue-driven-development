@@ -497,6 +497,8 @@ The devil's advocate reads the four reports, so 2.5b and 2.5c for a missing lens
 
 **Goal**: Write the closing summary, then close the issue. Refuses to close if the Implementation Complete checklist has unticked `- [ ]` items. For cluster-PR closures, writes per-issue closing summaries (no merged superblob).
 
+**When it asks nothing** (#918): it closes by itself when all twelve conditions of Step 0.7 hold: among them a pull request that declares the issue and was merged by a person, no open checklist item, nothing of the issue left off the default branch, a clean verify report of the commit that was merged, and no comment by anybody else after the merge. Your own comment does not count, also when it says not to close: leave an open `- [ ]` item under `## Todo` for that. What cannot be read does not hold. When one does not hold it posts nothing and closes nothing, and its last line is `Close stopped: <step> (item <n>) — <reason>`; answer that you want to go on, and the questions below are asked as before; an open checklist item, an open pull request and a change that is not archived still refuse. Follow-ups, residue, outdated documents and release commands are listed then, not acted on.
+
 **Syntax**: `/idd-close #N [#N ...]`
 
 **Options**:
@@ -510,6 +512,7 @@ The devil's advocate reads the four reports, so 2.5b and 2.5c for a missing lens
 | Stage | Question |
 |---|---|
 | Step 1.6 — auto-close was honoured by GitHub on merge | "Should I still post the closing summary?" (default yes) |
+| A condition of Step 0.7 does not hold | (stops and names it; go on if you say so, except past an open checklist item, an open pull request or a change that is not archived) |
 | Unchecked `- [ ]` items remain | (no question — refuses with the list of unchecked items) |
 
 **Workflow position**: last step in the standard IDD pipeline. A declared Spectra change is archived on the branch before verify (#480); `idd-close` Step 1.57 checks that the archive is on the default branch.

@@ -6,7 +6,9 @@ commit of the issue. A file that one commit of the issue added and a later
 commit of the same issue deleted was touched twice, so the item passed although
 the file was gone. This helper lists those files.
 
-    close-final-state.py --grep PATTERN [--cwd DIR] [--also COMMIT]
+    close-final-state.py --grep PATTERN [--cwd DIR] [--also COMMIT | --at COMMIT]
+
+--also: the history of COMMIT is read beside HEAD's. --at: it is read instead of HEAD's (#918).
 
 PATTERN goes to `git log -E --grep` unchanged, an extended regular expression: the
 caller passes the pattern of scripts/issue-ref.py that it uses for the issue's other
@@ -47,7 +49,7 @@ PLAIN_NAMES = ["-c", "core.quotepath=off"]
 
 
 def usage(msg):
-    sys.stderr.write("close-final-state.py: %s\nusage: close-final-state.py --grep PATTERN [--cwd DIR] [--also COMMIT]\n" % msg)
+    sys.stderr.write("close-final-state.py: %s\nusage: close-final-state.py --grep PATTERN [--cwd DIR] [--also COMMIT | --at COMMIT]\n" % msg)
     sys.exit(2)
 
 
@@ -60,10 +62,11 @@ def parse_args(argv):
     grep = None
     cwd = None
     also = None
+    at = "HEAD"
     i = 0
     while i < len(argv):
         arg = argv[i]
-        if arg in ("--grep", "--cwd", "--also"):
+        if arg in ("--grep", "--cwd", "--also", "--at"):
             if i + 1 >= len(argv):
                 usage("%s needs a value" % arg)
             if arg == "--grep":
@@ -72,6 +75,10 @@ def parse_args(argv):
                 also = argv[i + 1]
                 if not re.fullmatch(r"[0-9a-f]{40,64}", also):
                     usage("--also takes a full commit id")
+            elif arg == "--at":   # only what the default branch has, as fetched
+                at = argv[i + 1]
+                if not re.fullmatch(r"[0-9a-f]{40,64}", at):
+                    usage("--at takes a full commit id")
             else:
                 cwd = argv[i + 1]
             i += 2
@@ -81,7 +88,9 @@ def parse_args(argv):
         usage("--grep is required and must not be empty")
     if cwd is not None and cwd == "":
         usage("--cwd must not be empty")
-    return grep, cwd, also
+    if also and at != "HEAD":
+        usage("--also and --at do not go together")
+    return grep, cwd, also, at
 
 
 def git(cwd, args):
@@ -96,12 +105,12 @@ def git(cwd, args):
     return proc.stdout.decode("utf-8", "surrogateescape")
 
 
-def changes_newest_first(cwd, grep, also=None):
+def changes_newest_first(cwd, grep, also=None, at="HEAD"):
     """[(sha, status, path, is a merge)] in the order git log prints them (newest first)."""
     # two tips: --topo-order prints the whole chain of one before the other, so an old add could look newest (#779)
     order = "--date-order" if also else "--topo-order"
     out = git(cwd, PLAIN_NAMES + ["log", "-E", "--grep=" + grep, order, "--no-renames", "--no-show-signature",
-                                  "--diff-merges=first-parent", "--name-status", "--format=@%h %p", "HEAD"] + ([also] if also else []) + ["--"])
+                                  "--diff-merges=first-parent", "--name-status", "--format=@%h %p", at] + ([also] if also else []) + ["--"])
     rows = []
     sha, merge = None, False
     for line in out.split("\n"):
@@ -137,11 +146,11 @@ def renamed_to(cwd, sha, path):
 
 
 def main(argv):
-    grep, cwd, also = parse_args(argv)
+    grep, cwd, also, at = parse_args(argv)
     newest = {}  # path -> (sha, status) of its newest change
     oldest = {}  # path -> status of its oldest change in a commit that is no merge
     order = []
-    for sha, status, path, merge in changes_newest_first(cwd, grep, also):
+    for sha, status, path, merge in changes_newest_first(cwd, grep, also, at):
         if path not in newest:
             newest[path] = (sha, status)
             order.append(path)

@@ -119,7 +119,7 @@ for ok in "#7 --repo o/r" "7 --repo github.com/o/r"; do
   state open no; layer issue close $ok; assert_eq "close takes '$ok', as the reads do" "0 closed" "$? $(st 'd["issues"]["7"]["state"]')"
 done
 for verb in close reopen; do
-  state open no; WHO="" layer issue $verb 7 --repo o/r; assert_eq "$verb: nobody attends → refused, no request" "1 0" "$? $(calls | grep -c PATCH)"
+  state open no; WHO="" layer issue $verb 7 --repo o/r; assert_eq "$verb: nobody attends, and not every condition holds → refused, no request" "1 0" "$? $(calls | grep -c PATCH)"
   printf 'kind=security\nreason=r1\n' > "$IDD_CLOUD_HOLD"; layer issue $verb 7 --repo o/r; assert_eq "$verb: a security hold → refused, no request" "1 0" "$? $(calls | grep -c PATCH)"; rm -f "$IDD_CLOUD_HOLD"
 done
 assert_eq "a null answer prints an empty line, as gh does" "[]" "[$(layer issue view 7 --repo o/r --json closedAt --jq .closedAt)]"
@@ -182,7 +182,7 @@ rm -f "$W/installed"; PIP_MODE=broken prep 1 "$W/c1" --repo o/r
 assert_eq "the install fails: stopped" 1 "$RC"; assert_grep "… with the reason on the line idd-close reads" "Close stopped: Step 0 — the Markdown parser could not be installed" "$OUT"
 : > "$W/installed"; clone c2; rm -f "$W/pip.log"
 for who in "" 0 true; do prep "$who" "$W/c2" --repo o/r
-  assert_true "attended='$who': stopped before anything" "[ $RC = 1 ] && [ ! -e '$W/pip.log' ]"; assert_grep "… and says that nobody attends" "Close stopped: Step 0 — nobody attends" "$OUT"; done
+  assert_true "attended='$who': stopped before anything" "[ $RC = 1 ] && [ ! -e '$W/pip.log' ]"; assert_grep "… and says that nobody attends (no --issue, so no condition can be read)" "Close stopped: Step 0 — nobody attends" "$OUT"; done
 assert_eq "… the clone was left as it was" true "$(git -C "$W/c2" rev-parse --is-shallow-repository)"
 prep 1 "$W/c2" --repo x/other; assert_eq "a repository that is not attached: stopped" 1 "$RC"; assert_grep "… with the hint to attach it" "attach the repository" "$OUT"
 REMOTE="" prep "" "$W/c2" --repo o/r; assert_eq "not a cloud session: silent, exit 0, nothing fetched" "0||true" "$RC|$OUT|$(git -C "$W/c2" rev-parse --is-shallow-repository)"
@@ -217,9 +217,11 @@ if len(hits) != 1:
 print(hits[0])
 PY
 }
+filled() { # <directory> <file>: the values whoever runs Step 4 puts into its placeholders
+  sed -i.bak "s#^CLOSE_CHECK='<[^']*>'; CLOSE_DIR='<CWD>'#CLOSE_CHECK='${CHECK-asked}'; CLOSE_DIR='$1'#" "$2"; }
 step() { # <directory> <a line of the block> [appended text] → OUT, RC
   block "$2" > "$W/step.sh" || { fail "one block holds '$2'" "see above"; return; }
-  printf '%s\n' "${3:-}" >> "$W/step.sh"
+  filled "$1" "$W/step.sh"; printf '%s\n' "${3:-}" >> "$W/step.sh"
   OUT="$(cd "$1" && CLAUDE_CODE_REMOTE="${REMOTE-true}" CLAUDE_CODE_SESSION_ATTENDED="${WHO-1}" NUMBER=7 GITHUB_REPO=o/r \
          SCRUB_LEVEL=light CLOSING_COMMENT="${SUMMARY-## Closing Summary}" bash "$W/step.sh" 2>&1)"; RC=$?; }
 semantic() { # Step 1.6 from the history line to the end of the final-state part; what follows it is pseudo-code
@@ -257,7 +259,13 @@ assert_eq "Step 4: the issue was not closed → the block fails" 1 "$RC"; assert
 state open no; WHO="" step "$W/c3" 'gh issue close $NUMBER'
 assert_eq "Step 4 with nobody there: refused before the summary, not after it" "1 0 open" "$RC $(st 'sum(c["body"].startswith("## Closing") for c in d["comments"]["7"])') $(st 'd["issues"]["7"]["state"]')"
 state open no; WHO="" step "$W/c3" 'CLOSE_TYPE=$(idd_diagnosis_type'
-assert_eq "nobody attends: Step 0 stops" 1 "$RC"; assert_eq "… before any request" "" "$(calls)"
+assert_eq "nobody attends, and not every condition holds: Step 0 stops" 1 "$RC"
+assert_grep_re "… on the line idd-close reads, with the first one that does not hold" '^Close stopped: Step [0-9.]+ \(item [0-9]+\) — ' "$(printf '%s\n' "$OUT" | tail -n 1)"
+assert_eq "… and no write was asked for" 0 "$(calls | grep -cE -- '-X (POST|PATCH)')"
+for CHECK in asked; do
+  state open yes; step "$W/c3" 'gh issue close $NUMBER'; assert_eq "Step 4: an open pull request refuses, also when a person said to go on" "1 0 open 1" "$RC $(calls | grep -cE -- '-X (POST|PATCH)') $(st 'd["issues"]["7"]["state"]') $(printf '%s\n' "$OUT" | grep -c '^Close stopped: Step 1.5 (item 6)')"; done; unset CHECK
+for CHECK in '<own|asked|orchestrated|retroactive>' yes ""; do
+  state open no; step "$W/c3" 'gh issue close $NUMBER'; assert_eq "Step 4: CLOSE_CHECK='$CHECK' is none of the four values: nothing posted, not closed" "1 0 open" "$RC $(calls | grep -cE -- '-X (POST|PATCH)') $(st 'd["issues"]["7"]["state"]')"; done; unset CHECK
 
 # spec-example: cloud-session-runtime / a branch that is on origin only is checked
 # a run that stopped left its branch on origin only: nothing in a new clone names it
@@ -327,7 +335,7 @@ PATH="$PATH_WAS"
 EGRESS_ROOT="$PLUGIN"; hold show-first; state open no
 step "$W/c3" 'gh issue close $NUMBER'; assert_eq "Step 4: not posted, not closed" "1 0 open" "$RC $(st 'sum(c["body"].startswith("## Closing") for c in d["comments"]["7"])') $(st 'd["issues"]["7"]["state"]')"
 SUM="$(printf '%s\n' "$OUT" | sed -n 's/.*send exactly this text again with --shown \([0-9a-f]\{64\}\)$/\1/p')"; assert_true "… and prints the digest of that text" "[ -n '$SUM' ]"
-shown() { block 'gh issue close $NUMBER' | sed "s/^CLOSING_SHOWN=\"\"\$/CLOSING_SHOWN=$SUM/" > "$W/shown.sh"
+shown() { block 'gh issue close $NUMBER' | sed "s/^CLOSING_SHOWN=\"\"\$/CLOSING_SHOWN=$SUM/" > "$W/shown.sh"; filled "$W/c3" "$W/shown.sh"
   OUT="$(cd "$W/c3" && CLAUDE_CODE_REMOTE=true CLAUDE_CODE_SESSION_ATTENDED=1 NUMBER=7 GITHUB_REPO=o/r SCRUB_LEVEL=light CLOSING_COMMENT="$1" bash "$W/shown.sh" 2>&1)"; RC=$?; }
 shown $'## Closing Summary\nand a line nobody saw'; assert_eq "another text with that digest is refused" "1 open" "$RC $(st 'd["issues"]["7"]["state"]')"
 shown "## Closing Summary"; assert_eq "the text the person saw is posted, and the issue is closed" "0 closed" "$RC $(st 'd["issues"]["7"]["state"]')"
@@ -343,6 +351,24 @@ CMD="$(printf '%s\n' "$OUT" | sed -n 's/.*send exactly that file: gh-egress.sh /
 assert_eq "… that command puts the block into the summary" "True" "$(st '"### Distribution Sync" in d["comments"]["7"][-1]["body"]')"
 rm -f "$IDD_CLOUD_HOLD"; EGRESS_ROOT=""
 
+# spec-example: cloud-session-runtime / an issue whose conditions hold is closed without a person
+echo "close-cloud: nobody attends, and all twelve conditions hold"
+( export IDD_CLOSE_STAGE_TEST=1 WHO="" CHECK=own PATH="$W/own/bin:$PATH_WAS" CLOUD_GH="$W/own/gh"; RUNS="$W"
+  W="$W/own"; mkdir -p "$W/bin" "$W/gh"; : > "$W/results"; say() { printf '%s|%s|%s\n' "$1" "$2" "$3" >> "$W/results"; }
+  . "$PLUGIN/scripts/tests/close-conditions/fixture.sh"; cond_repo >/dev/null 2>&1; ln -s "$RUNS/plugin" "$W/plugin"
+  closed() { st '"%s %s" % (sum(c["body"].startswith("## Closing Summary") for c in d["comments"]["7"]), d["issues"]["7"]["state"])'; }
+  cond_state; step "$W/clone" 'CLOSE_TYPE=$(idd_diagnosis_type'; say "Step 0 goes on" 0 "$RC"
+  step "$W/clone" 'gh issue close $NUMBER'; say "Step 4 posts one summary and closes" "0 1 closed" "$RC $(closed)"
+  cond_state 'comments.append(note("still crashes", "user1", "NONE", "2026-02-03T00:00:00Z"))'
+  for CHECK in own asked orchestrated; do step "$W/clone" 'gh issue close $NUMBER'
+    say "a condition that stopped holding: CLOSE_CHECK=$CHECK posts nothing and closes nothing" "1 0 open" "$RC $(closed)"; done
+  say "… and names it" 1 "$(printf '%s\n' "$OUT" | grep -c '^Close stopped: Step 0.7 (item 11) — user1 commented')"
+  cond_state; say "a bare close in another shell is checked too" "0 closed" "$(cd "$W/clone" && CLAUDE_CODE_REMOTE=true bash "$RUNS/layer.sh" issue close 7 --repo o/r > /dev/null 2>&1; echo "$?") $(st 'd["issues"]["7"]["state"]')"
+  cond_state; printf 'kind=security\nreason=r1\n' > "$IDD_CLOUD_HOLD"; step "$W/clone" 'gh issue close $NUMBER'; say "a security hold: nothing" "1 0 open" "$RC $(closed)"; rm -f "$IDD_CLOUD_HOLD"
+)
+assert_eq "all eight checks ran" 8 "$(grep -c . "$W/own/results" 2>/dev/null)"
+while IFS='|' read -r what want got; do assert_eq "nobody attends: $what" "$want" "$got"; done < "$W/own/results"
+
 # the same blocks in a local session: gh stays gh
 echo "close-cloud: the blocks outside a cloud session"
 cat > "$W/bin/local-gh" <<'L'
@@ -355,7 +381,7 @@ for s in '--json state,title,body' 'gh issue close $NUMBER'; do
   state open no
   # the poster of this walk calls gh api: here it only prints an address
   [ "$s" = '--json state,title,body' ] || printf '#!/usr/bin/env bash\necho https://github.com/o/r/issues/7#issuecomment-5\n' > "$ROOT/scripts/gh-egress.sh"
-  PATH="$W/lbin:$PATH_WAS" REMOTE="" step "$W/c3" "$s"
+  PATH="$W/lbin:$PATH_WAS" REMOTE="" CHECK=orchestrated step "$W/c3" "$s"
   assert_eq "local, no CLAUDE_PLUGIN_ROOT in the environment: the block with '$s' runs, and calls gh itself" "0 1" "$RC $(calls | grep -cE '^LOCAL issue (view|close) 7 --repo o/r')"
 done
 
@@ -369,6 +395,9 @@ git -C "$W/two" rm -q f; echo t > "$W/two/new_test.sh"; git -C "$W/two" add new_
 TIP2="$(git -C "$W/two" rev-parse HEAD)"; git -C "$W/two" checkout -q main
 OUT="$(python3 -I "$PLUGIN/scripts/close-final-state.py" --grep '#7' --cwd "$W/two" --also "$TIP2" | cut -f2)"
 assert_eq "a file deleted on origin is reported although HEAD has a newer commit" f "$OUT"
+assert_eq "--at reads only that history" new_test.sh "$(git -C "$W/two" checkout -q origin-side; git -C "$W/two" rm -q new_test.sh; git -C "$W/two" commit -q -m "drop the test #7"
+  python3 -I "$PLUGIN/scripts/close-final-state.py" --grep '#7' --cwd "$W/two" --at "$(git -C "$W/two" rev-parse HEAD)" | cut -f2 | grep new_; python3 -I "$PLUGIN/scripts/close-final-state.py" --grep '#7' --cwd "$W/two" --at "$TIP2" | cut -f2 | grep new_)"
+git -C "$W/two" checkout -q main
 git -C "$W/two" remote add origin http://local_proxy@127.0.0.1:41234/git/o/r
 OUT="$(CLAUDE_CODE_REMOTE=true python3 -I "$PLUGIN/scripts/origin-repo.py" --cwd "$W/two" --repo o/r) $(CLAUDE_CODE_REMOTE=true python3 -I "$PLUGIN/scripts/origin-repo.py" --cwd "$W/two" --repo o/tracker)"
 assert_eq "the git proxy of a cloud session reads as github.com" "same other github.com/o/r" "$OUT"

@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`/idd-close` closes by itself when nothing is left to decide (#918).** When twelve conditions all hold, it posts the
+  closing summary and closes the issue without a question, on your machine and in a cloud session nobody attends. Among
+  them: a pull request that declares the issue was merged by a person, the checklist is done, the change landed
+  and was not reverted, no branch of the issue has more, the newest verify report is clean and is about the commit that was
+  merged, and nobody else commented after the merge. What cannot be read does not hold. A stranger's text can add an open
+  item, never tick one. Your own comment does not stop it, also when it says not to close: leave an open `- [ ]` item
+  under `## Todo`. When one does not hold, it posts nothing, closes nothing, and ends with `Close stopped: <step> (item <n>) — <reason>`; say that
+  you want to go on and it asks what it asked before; an open checklist item, an open pull request and a change that is not
+  archived still refuse, now checked by the program. Follow-ups, residue, outdated documents and release commands are
+  then only listed: no issue is opened, nothing is committed or released. Before, a cloud session nobody attends refused
+  every close. An issue closed without a pull request stops once at condition 2. A `security` hold still stops, and
+  `/idd-all` and `--retroactive` keep their own rules. New: `scripts/close-conditions.py`. Change
+  `idd-918-close-by-itself`.
 - **Questions do not hold a `/idd-all` run (#918).** A run prints each question with its options and with what it does
   when nobody answers, goes on with the rest, and waits only at the step that needs the answer: 120 seconds, once for the
   whole run. You answer by typing, also later: then the run changes the work. This is the same on the PR path and with

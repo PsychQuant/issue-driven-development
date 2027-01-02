@@ -3,7 +3,8 @@
 goes through GraphQL — every porcelain command, `gh api graphql` — or the search API gets GitHub's 403. Each refused call
 is a line `REJECT <arguments>` in $CLOUD_GH/calls.log, so a call on the path that was not ported fails the suite.
 
-State, $CLOUD_GH/state.json: {"repo": {…}, "issues": {"7": {…}}, "comments": {"7": […]}, "pulls": […]} in REST shapes.
+State, $CLOUD_GH/state.json: {"repo": {…}, "issues": {"7": {…}}, "comments": {"7": […]}, "pulls": […]} in REST shapes;
+"events" {"7": […]}, "reviews" and "review_comments" {"9": […]} may be left out.
 $CLOUD_GH/fail holds one path per line; a GET of such a path answers 404 with GitHub's JSON error on stdout, as `gh api`
 prints it. Writes change the state. Nothing here reaches a network.
 """
@@ -150,7 +151,9 @@ if rest[0] == "issues" and len(rest) == 3 and rest[2] == "comments":
         out(comment, True)
     out(page(comments))
 if rest[0] == "issues" and len(rest) == 3 and rest[2] == "events":
-    out([])
+    out(page(state.get("events", {}).get(rest[1], [])))
+if rest[0] == "pulls" and len(rest) == 3 and rest[2] in ("reviews", "comments"):
+    out(page(state.get("reviews" if rest[2] == "reviews" else "review_comments", {}).get(rest[1], [])))
 if rest[0] == "labels" and len(rest) == 2 and rest[1] in ("bug", "enhancement"):
     out({"name": rest[1]})
 if rest[0] == "pulls" and len(rest) == 1:

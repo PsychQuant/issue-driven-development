@@ -48,7 +48,7 @@ skill source tree；既有 `SKILL.md` 可以繼續使用 Claude-native tool cont
 | `idd-plan` | Diagnosis 漏 case → 動手才發現要重做（v2.36.0+）| Plan tier 的 approval gate：用 EnterPlanMode 把 Implementation Plan 呈現給 user 審查、approve 後才 chain to idd-implement。介於 Simple 和 Spectra 之間 |
 | `idd-implement` | Scope creep | 按 diagnosis 紀律實作；走 PR path 或 direct-commit path |
 | `idd-verify` | 自以為修好了 | 用 Codex CLI 獨立驗證 |
-| `idd-close` | 三個月後沒人知道做了什麼 | 寫 closing comment + 關 issue；偵測 unmerged PR 阻擋 close；Step 6.3 doc-sync sweep（README*/CLAUDE.md staleness 檢查，#220）|
+| `idd-close` | 三個月後沒人知道做了什麼 | 寫 closing comment + 關 issue；12 項條件全部成立就不再問人（Step 0.7，#918）；偵測 unmerged PR 阻擋 close；Step 6.3 doc-sync sweep（README*/CLAUDE.md staleness 檢查，#220）|
 
 **輔助 skills（流程外與 comment 管理）**：
 | Skill | 防止的失敗 | 用途 |

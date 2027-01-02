@@ -123,7 +123,7 @@ options:
 
 The legacy 3-option `AskUserQuestion` (`file all` / `file selected` / `skip`) is preserved for:
 
-1. **SHOULD-tier sites** (`/idd-close` Step 3.5) — closing is mostly mechanical wrap-up;翻 default 增加 friction without proportional value。例外：`/idd-all` 帶 `ORCHESTRATED BY /idd-all` 指示呼叫時不問（#392），取 IC_R011 預設：file，或兩個 bypass（下一項）任一成立時 implicit (a) skip；見 `skills/idd-close/SKILL.md`〈Orchestrated close〉
+1. **SHOULD-tier sites** (`/idd-close` Step 3.5) — closing is mostly mechanical wrap-up;翻 default 增加 friction without proportional value。例外：`/idd-all` 帶 `ORCHESTRATED BY /idd-all` 指示呼叫時不問（#392），取 IC_R011 預設：file，或兩個 bypass（下一項）任一成立時 implicit (a) skip；見 `skills/idd-close/SKILL.md`〈Orchestrated close〉。自己結案時也不問：不開 issue、只列出（#918，同檔 Step 0.7）
 2. **Bypass paths** — `AI_LOW_BAR_ISSUE_FILING=false` env var or `# Disable IC_R011` CLAUDE.md flag reverts SHALL-tier sites to this legacy path
 
 ```
@@ -303,14 +303,14 @@ If both env var and CLAUDE.md directive present → both honored (additive opt-o
 |---|---|---|---|
 | **Deliberation moments** (`/idd-plan`, `/idd-diagnose`, `/spectra-discuss`, `/spectra-propose`) | **SHALL** | File by default + 3-category skip | These are the prime moments where tangential discoveries surface. Empty list is legitimate but step is mandatory. |
 | **Manual reproduction / verify** (`/idd-implement`, `/idd-verify`) | **SHALL** | File by default + 3-category skip | Reproduction reveals same-root-cause sister files (proven by #510 → #518 → #520 cluster). |
-| **Closure** (`/idd-close`) | **SHOULD** (advisory) | **Legacy 3-option ask preserved**；例外：`/idd-all` 以 `ORCHESTRATED BY /idd-all` 指示呼叫時不問，取 IC_R011 預設（file，或 `AI_LOW_BAR_ISSUE_FILING=false`、repo 的 CLAUDE.md 有 `# Disable IC_R011` 時 implicit (a) skip），#392 | Closing summary keyword scan is mostly mechanical wrap-up action;翻 default 增加 friction without proportional value. |
+| **Closure** (`/idd-close`) | **SHOULD** (advisory) | **Legacy 3-option ask preserved**；例外：`/idd-all` 以 `ORCHESTRATED BY /idd-all` 指示呼叫時不問，取 IC_R011 預設（file，或 `AI_LOW_BAR_ISSUE_FILING=false`、repo 的 CLAUDE.md 有 `# Disable IC_R011` 時 implicit (a) skip），#392；自己結案時不問、不開，只列出（#918）| Closing summary keyword scan is mostly mechanical wrap-up action;翻 default 增加 friction without proportional value. |
 | **Issue creation** (`/idd-issue`) | **SHALL** | File by default + 3-category skip | Light-touch grep on linked context;surface only when heuristic clearly hits. Default file applies to the surface-list outcome. |
 | **Mechanical execution** (`/spectra-apply`, `/spectra-archive`, `/spectra-ask`, `/spectra-ingest`, `/spectra-commit`, `/spectra-debug`) | **N/A** (not applicable) | (no checkpoint) | No deliberation phase. These execute pre-decided actions. |
 
 ### Per-site treatment summary
 
 - **5 sites get default-flip**:`/idd-diagnose` Step 3.6, `/idd-plan` Step 2.5, `/idd-implement` Step 5.7, `/idd-issue` Step 4.7, `/idd-verify` Step 5b
-- **1 site preserves legacy**:`/idd-close` Step 3.5 (SHOULD-tier)——除了 `/idd-all` 帶 `ORCHESTRATED BY /idd-all` 指示呼叫時（#392：不問，取 IC_R011 預設並列進輸出）
+- **1 site preserves legacy**:`/idd-close` Step 3.5 (SHOULD-tier)——除了 `/idd-all` 帶 `ORCHESTRATED BY /idd-all` 指示呼叫時（#392：不問，取 IC_R011 預設並列進輸出），以及它自己結案時（#918：不問、不開，只列出）
 - **2 third-party sites get default-flip**:`/spectra-discuss`, `/spectra-propose` (deliberation moments)
 
 ### When in doubt about a new skill

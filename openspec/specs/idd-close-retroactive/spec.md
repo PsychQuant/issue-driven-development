@@ -17,6 +17,7 @@ The mode does the following, and nothing else is to be inferred by similarity:
 | before Step 0 (reading the issue type) | runs, only to choose the form of the summary in Step 2; when it prints `Close stopped: Step 0`, no summary is posted |
 | 0, 1.5, 1.55, 1.57, 1.6 (the gates) | skipped: the issue is already closed, so there is no close to hold |
 | 0.5 (task list) | runs, for the steps that run |
+| 0.7 (the conditions for closing without asking) | skipped: this mode always needs a person |
 | 1 (preconditions) | replaced by the mode's own precondition: the issue is closed and has no closing summary |
 | 1.4 (attachments) | runs; it only warns |
 | 2 (draft) | reused, with the mode's rules for the Verification section |
