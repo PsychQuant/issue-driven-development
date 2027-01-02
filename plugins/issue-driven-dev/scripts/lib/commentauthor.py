@@ -1,4 +1,4 @@
-"""commentauthor.py — whose comment counts (#444, #840).
+"""commentauthor.py — whose comment counts (#444, #840, #1029).
 
 One rule for every reader that picks "the newest comment of a kind" from an issue. A comment counts in exactly two
 cases, and nothing else about a comment makes it count:
@@ -9,9 +9,14 @@ cases, and nothing else about a comment makes it count:
      workflow, `github_repo` pointing upstream) its own comments have the association NONE. Nobody else can post
      under that login.
 
+The association says who the author is, not what the account may do: a member of an organisation and an invited
+collaborator can have read access only. So a reader can have GitHub asked whether a MEMBER or a COLLABORATOR can
+write (`writes`); case 1 is then the owner, and those of them who can. Only the Diagnosis is read that way (#1029): it
+decides the type and the tier of an issue, and a later one takes the place of the one before it.
+
 A reader chooses whether case 2 applies to it (closed list; a reader that is not named here reads writers only):
 
-  the Diagnosis (lib/diagnosis.py: the actionability gate, rest mode, the close stage)     cases 1 and 2
+  the Diagnosis (lib/diagnosis.py: the actionability gate, rest mode, the close stage)     cases 1 (GitHub is asked) and 2
   the record of the CI gate for a commit (lib/openpr.py: rest mode, the close stage)        cases 1 and 2
   the Decision that approves a merge (`close-stage.py run --accept-report`, which also asks that it be
       the account of a person, not of a GitHub App, #890)                                  cases 1 and 2
@@ -25,8 +30,8 @@ The two close gates keep case 1: closing needs write access, so the account that
 would add nothing there, and a gate that guards a close is not widened without a need.
 
 The login of the account running the pipeline comes from the caller or from `gh api user`, asked at most once per
-Rule and only when a candidate comment is by an author who cannot write. A lookup that fails, and an empty login,
-match no comment.
+Rule and only when a candidate comment is by an author whose association does not settle it. A lookup that fails, and
+an empty login, match no comment.
 """
 
 import subprocess
@@ -64,19 +69,30 @@ def gh_login():
 
 class Rule:
     """The rule for one read of an issue's comments. `operator` is None (writers only), the login of the account
-    running the pipeline, or a function that returns it (called at most once, and only when a comment asked about
-    is by an author who cannot write). Ask `counts` only about candidate comments, so that gh is not asked for an
-    issue whose candidates are all by writers."""
+    running the pipeline, or a function that returns it (called at most once, and only when the association of a
+    comment asked about does not settle it). `writes` is None (the association alone says who can write), or a function
+    that says whether the account of a login can write to the repository (ghread.writes_in): called at most once for an
+    account, and only about a MEMBER or a COLLABORATOR who is not the operator. What it raises goes to the caller.
+    Ask `counts` only about candidate comments, so that gh is not asked for an issue whose candidates are all settled."""
 
-    def __init__(self, operator=None):
-        self._operator, self._me = operator, None
+    def __init__(self, operator=None, writes=None):
+        self._operator, self._me, self._writes, self._can = operator, None, writes, {}
 
-    def counts(self, comment):
-        if association(comment) in TRUSTED:
-            return True
-        if self._operator is None:
+    def _is_operator(self, who):
+        if self._operator is None or not who:
             return False
         if self._me is None:
             self._me = (self._operator() if callable(self._operator) else self._operator) or ""
-        who = login(comment)
-        return bool(self._me and who and who.lower() == self._me.lower())
+        return who.lower() == self._me.lower()
+
+    def counts(self, comment):
+        kind, who = association(comment), login(comment)
+        if kind == "OWNER" or (kind in TRUSTED and self._writes is None):
+            return True
+        if self._is_operator(who):
+            return True
+        if kind not in TRUSTED or not who:
+            return False
+        if who.lower() not in self._can:
+            self._can[who.lower()] = bool(self._writes(who))
+        return self._can[who.lower()]

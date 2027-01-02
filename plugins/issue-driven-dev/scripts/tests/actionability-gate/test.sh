@@ -1349,7 +1349,20 @@ refute_grep "phase 6 (run): ... without a gh call" 'GH-CALLED' "$out"
 #    raw comment list whose LATEST Diagnosis is a meeting posted by an outside
 #    author (NONE); the trusted Diagnosis before it says bug. ──
 RAW_UNTRUSTED='[{"author_association":"OWNER","body":"## Diagnosis\n\n### Type\nbug\n"},{"author_association":"NONE","body":"## Diagnosis\n\n### Type\nmeeting\n"}]'
-RAW_TRUSTED='[{"author_association":"OWNER","body":"## Diagnosis\n\n### Type\nbug\n"},{"author_association":"MEMBER","body":"## Diagnosis\n\n### Type\nmeeting\n"}]'
+RAW_TRUSTED='[{"author_association":"OWNER","body":"## Diagnosis\n\n### Type\nbug\n"},{"author_association":"MEMBER","user":{"login":"writer"},"body":"## Diagnosis\n\n### Type\nmeeting\n"}]'
+RAW_READER="${RAW_TRUSTED/writer/reader}"   # #1029: a member who can only read
+# The functions gh() of this file do not reach latest-diagnosis.py: the permission of an account comes from this program.
+RAW_BIN=$(git_fixture_mktemp) || exit 1
+cat > "$RAW_BIN/gh" <<'GH'
+#!/usr/bin/env bash
+case "$2" in
+  user) echo me ;;
+  repos/o/r/collaborators/writer/permission) echo '{"permission":"write"}' ;;
+  repos/o/r/collaborators/reader/permission) echo '{"permission":"read"}' ;;
+  *) echo "unexpected gh $*" >&2; exit 1 ;;
+esac
+GH
+chmod +x "$RAW_BIN/gh"
 # read, not $(cat <<…): bash 3.2, the /bin/bash of macOS, cannot parse a `case` in a here-document inside $(...) (#785)
 IFS= read -r -d '' RAWC_STUB <<'EOS' || :
 gh() {
@@ -1365,18 +1378,24 @@ gh() {
   esac
 }
 EOS
-raw_env() { env RAWC="$1" N=7 GITHUB_REPO=o/r IDD_ALL_UNATTENDED= CLAUDE_PLUGIN_ROOT="$HERE/../../.." "${@:2}"; }
+raw_env() { env PATH="$RAW_BIN:$PATH" RAWC="$1" N=7 GITHUB_REPO=o/r IDD_ALL_UNATTENDED= CLAUDE_PLUGIN_ROOT="$HERE/../../.." "${@:2}"; }
 out=$(raw_env "$RAW_UNTRUSTED" bash -c "$(rest_stub "$RAWC_STUB")"$'\n'"$P4_SRC" 2>&1); rc=$?
 assert_eq "author filter (run): Phase 4 ignores an outside author's meeting Diagnosis (r6 #3)" "0" "$rc"
+out=$(raw_env "$RAW_READER" bash -c "$(rest_stub "$RAWC_STUB")"$'\n'"$P4_SRC" 2>&1); rc=$?
+assert_eq "author filter (run): ... and that of a member who can only read (#1029)" "0" "$rc"
 out=$(raw_env "$RAW_TRUSTED" bash -c "$(rest_stub "$RAWC_STUB")"$'\n'"$P4_SRC" 2>&1); rc=$?
 assert_eq "author filter (run): ... positive control: a MEMBER's meeting Diagnosis stops Phase 4" "1" "$rc"
 out=$(raw_env "$RAW_UNTRUSTED" CWD=/nonexistent PATH_AXIS=PR IN_CHAIN= BRANCH=idd/7-x CLAUDE_PLUGIN_ROOT="$P5_ROOT" bash -c 'git() { case "$*" in *push*) echo PUSH-CALLED ;; esac; return 0; }'$'\n'"$(rest_stub "$RAWC_STUB")"$'\n'"$P5_SRC" 2>&1)
 assert_grep "author filter (run): Phase 5 ignores an outside author's meeting Diagnosis and pushes (r6 #3)" 'PUSH-CALLED' "$out"
+out=$(raw_env "$RAW_READER" CWD=/nonexistent PATH_AXIS=PR IN_CHAIN= BRANCH=idd/7-x CLAUDE_PLUGIN_ROOT="$P5_ROOT" bash -c 'git() { case "$*" in *push*) echo PUSH-CALLED ;; esac; return 0; }'$'\n'"$(rest_stub "$RAWC_STUB")"$'\n'"$P5_SRC" 2>&1)
+assert_grep "author filter (run): ... and that of a member who can only read (#1029)" 'PUSH-CALLED' "$out"
 out=$(raw_env "$RAW_TRUSTED" CWD=/nonexistent PATH_AXIS=PR IN_CHAIN= BRANCH=idd/7-x bash -c 'git() { case "$*" in *push*) echo PUSH-CALLED ;; esac; return 0; }'$'\n'"$(rest_stub "$RAWC_STUB")"$'\n'"$P5_SRC" 2>&1)
 refute_grep "author filter (run): ... positive control: a MEMBER's meeting Diagnosis stops the push" 'PUSH-CALLED' "$out"
 CS6='## Problem\n\n---\n\n## Current Status\n\n**Phase**: diagnosed\n'
 out=$(raw_env "$RAW_UNTRUSTED" INTERACTION=unattended CWD=/nonexistent P6B="$CS6" bash -c 'git() { return 0; }'$'\n'"$(rest_stub "$RAWC_STUB")"$'\n'"$P6_SRC" 2>&1)
 assert_eq "author filter (run): Phase 6 ignores an outside author's meeting Diagnosis (r6 #3)" "" "$out"
+out=$(raw_env "$RAW_READER" INTERACTION=unattended CWD=/nonexistent P6B="$CS6" bash -c 'git() { return 0; }'$'\n'"$(rest_stub "$RAWC_STUB")"$'\n'"$P6_SRC" 2>&1)
+assert_eq "author filter (run): ... and that of a member who can only read (#1029)" "" "$out"
 out=$(raw_env "$RAW_TRUSTED" INTERACTION=unattended CWD=/nonexistent P6B="$CS6" bash -c 'git() { return 0; }'$'\n'"$(rest_stub "$RAWC_STUB")"$'\n'"$P6_SRC" 2>&1)
 assert_grep "author filter (run): ... positive control: a MEMBER's meeting Diagnosis gets the item" '#7: type=meeting — stopped at diagnosed' "$out"
 RWD=$(git_fixture_mktemp) || exit 1
@@ -1384,6 +1403,8 @@ mkdir "$RWD/a" && uw_repo "$RWD/a" && out=$( cd "$RWD/a" && raw_env "$RAW_UNTRUS
 assert_eq "author filter (run): the unwind ignores an outside author's meeting Diagnosis (r6 #3)" "idd/7-x" "$(git -C "$RWD/a" branch --show-current)"
 mkdir "$RWD/b" && uw_repo "$RWD/b" && out=$( cd "$RWD/b" && raw_env "$RAW_TRUSTED" CWD="$RWD/b" PATH_AXIS=PR GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t bash -c "$(rest_stub "$RAWC_STUB")"$'\n'"$UW_SRC" 2>&1 )
 assert_eq "author filter (run): ... positive control: a MEMBER's meeting Diagnosis is unwound" "main" "$(git -C "$RWD/b" branch --show-current)"
+mkdir "$RWD/reader" && uw_repo "$RWD/reader" && out=$( cd "$RWD/reader" && raw_env "$RAW_READER" CWD="$RWD/reader" PATH_AXIS=PR GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t bash -c "$(rest_stub "$RAWC_STUB")"$'\n'"$UW_SRC" 2>&1 )
+assert_eq "author filter (run): ... that of a member who can only read is not (#1029)" "idd/7-x" "$(git -C "$RWD/reader" branch --show-current)"
 # r6 #14 / #12 in the unwind: lost GITHUB_REPO is loud; an unreadable list only warns
 mkdir "$RWD/c" && uw_repo "$RWD/c" && out=$( cd "$RWD/c" && N=7 GITHUB_REPO= CWD="$RWD/c" PATH_AXIS=PR CLAUDE_PLUGIN_ROOT="$HERE/../../.." bash -c 'gh() { echo GH-CALLED; }'$'\n'"$UW_SRC" 2>&1 ); rc=$?
 assert_eq "unwind (run): a lost GITHUB_REPO does not abort the run (PR #398 review; r4 #3)" "0" "$rc"
@@ -1394,7 +1415,7 @@ mkdir "$RWD/d" && uw_repo "$RWD/d" && out=$( cd "$RWD/d" && N=7 GITHUB_REPO=o/r 
 assert_eq "unwind (run): an unreadable comment list only warns (r6 #12)" "0" "$rc"
 assert_grep "unwind (run): ... saying so" 'comment list of #7 is not readable' "$out"
 assert_eq "unwind (run): ... and the branch is left as is" "idd/7-x" "$(git -C "$RWD/d" branch --show-current)"
-rm -rf "$RWD"
+rm -rf "$RWD" "$RAW_BIN"
 # r6 #1/#8: the report follows the route this run took; Action items run before the cleanup
 assert_output_grep "idd-all: the report template follows the route this run took (r6 #1)" '選樣板看本次**實際走的路線**,不看重讀的 type' "$IA_"
 assert_output_grep "idd-all: a type change during the run is a warning line, not a template swap" '⚠ type changed during this run' "$IA_"

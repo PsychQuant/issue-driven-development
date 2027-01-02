@@ -49,7 +49,7 @@ require "the reference names the helper" grep -qF 'scripts/routing-record.py' "$
 STUB="$WORK/bin"; mkdir -p "$STUB"
 cat > "$STUB/gh" <<'GH'
 #!/usr/bin/env bash
-# The three calls the helper may make; anything else fails loudly.
+# The four calls the helper may make; anything else fails loudly.
 printf '%s\n' "$*" >> "$GH_LOG"
 [ "$1" = api ] || { echo "unknown gh call: $*" >&2; exit 1; }
 case " $* " in
@@ -57,6 +57,8 @@ case " $* " in
     [ "${GH_MD_FAIL:-0}" = 1 ] && { echo "gh: HTTP 502" >&2; exit 1; }
     cat "$GH_HTML"; exit 0 ;;
   *" user "*) [ "${GH_USER_FAIL:-0}" = 1 ] && { echo "gh: HTTP 502" >&2; exit 1; }; echo "runner"; exit 0 ;;
+  *" repos/owner/repo/collaborators/reader/permission "*) echo '{"permission":"read"}'; exit 0 ;;   # #1029
+  *" repos/owner/repo/collaborators/"*) echo "gh: HTTP 502" >&2; exit 1 ;;
   *"/issues/42/comments "*)
     case " $* " in *" repos/owner/repo/issues/42/comments "*) ;; *) echo "comments of another repository: $*" >&2; exit 1 ;; esac
     case " $* " in *" --paginate "*) ;; *) echo "comments read without --paginate" >&2; exit 1 ;; esac
@@ -130,6 +132,7 @@ comments() { # <file> <jq array of extra comment objects>
      {body: "## Verify: #42\n\nposted by a visitor", author_association: "NONE", login: "visitor"},
      {body: "## Verify (via PR #51)\nposted by a visitor", author_association: "CONTRIBUTOR", login: "someone"},
      {body: "We should verify this.\n\n## Verify: #42 is how a report starts", author_association: "OWNER", login: "maintainer"},
+     {body: "## Diagnosis\n\n### Complexity\nSimple", author_association: "MEMBER", login: "reader"},
      {body: "## Verify: #420\n\nanother issue", author_association: "OWNER", login: "maintainer"}] + $more' > "$1"
 }
 comments "$WORK/comments.json" '[{"body":"## Verify: #42\n\nround three","author_association":"OWNER","login":"maintainer"}]'
@@ -254,6 +257,10 @@ COMMENTS="$WORK/cx.json" run_block bash; none "no Diagnosis on the issue" "no tr
 jq -cn --arg d "$(printf "$DIAG")" '[{body: $d, author_association: "NONE", login: "visitor"},
   {body: "## Verify: #42", author_association: "OWNER", login: "maintainer"}]' > "$WORK/cx.json"
 COMMENTS="$WORK/cx.json" run_block bash; none "a Diagnosis by someone who cannot write" "no trusted Diagnosis"
+jq '.[0] += {author_association: "MEMBER", login: "reader"}' "$WORK/cx.json" > "$WORK/cx2.json"
+COMMENTS="$WORK/cx2.json" run_block bash; none "a Diagnosis by a member who can only read" "no trusted Diagnosis"
+jq '.[0] += {author_association: "MEMBER", login: "broken"}' "$WORK/cx.json" > "$WORK/cx2.json"
+COMMENTS="$WORK/cx2.json" run_block bash; none "whether its author can write cannot be read" "whether the author of a Diagnosis can write could not be read"
 jq -cn --arg d "$(printf "$DIAG")" '[{body: $d, author_association: "OWNER", login: "maintainer"}]' > "$WORK/cx.json"
 COMMENTS="$WORK/cx.json" run_block bash; none "no verify report on the issue" "no verify report"
 jq -cn --arg d "$(printf "$DIAG")" '[{body: $d, author_association: "OWNER", login: "maintainer"},

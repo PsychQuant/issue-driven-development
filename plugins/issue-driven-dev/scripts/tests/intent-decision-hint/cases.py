@@ -17,7 +17,7 @@ import intent  # noqa: E402
 
 intent.can_write = lambda repo, login: True
 intent.open_clarity_row = lambda issue: None
-intent.latest_diagnosis = lambda comments: "## Diagnosis\n\n### Complexity\nSimple\n"
+intent.latest_diagnosis = lambda comments, repo=None: "## Diagnosis\n\n### Complexity\nSimple\n"
 intent.run_cmd = lambda *a, **k: (0, "Simple\n", "")
 
 LIT = "unattended-auto-Step-4-choice-default"

@@ -31,7 +31,7 @@ check goes on from the Diagnosis only when every condition holds; anything else,
 that the issue is diagnosed again. The reasons are a closed list:
   unchanged      go on
   rest           DIR is a folder of a rest run: a run without an issue number diagnoses every issue
-  no-diagnosis   no Diagnosis by an author who counts (lib/diagnosis.py)
+  no-diagnosis   no Diagnosis by an author who counts (lib/diagnosis.py: GitHub is asked whether a member can write, #1029)
   closed-before  a Closing Summary by an author who counts stands in the Diagnosis comment or in a later one, or the issue
                  was opened again after the Diagnosis (its fix may have failed), or is not open now
   not-stamped    the newest Diagnosis has no stamp: it was broken off, was written by hand, or is from before the stamp
@@ -44,7 +44,8 @@ that the issue is diagnosed again. The reasons are a closed list:
   clarity-open   clarity-gate.py refuses the body: idd-diagnose says what is open
 
 Which phase the issue is in is taken from the newest comment of a phase by an author who counts, never from the Phase
-field of the body. When the two disagree, a line says so and that the comment counts. A comment is one of a phase when it
+field of the body. Of the Diagnosis comments that is the one the gate reads; for every other comment the author's
+association alone says whether they count. When the two disagree, a line says so and that the comment counts. A comment is one of a phase when it
 opens with the heading in the exact form the skills write (FORMS); any other text by an author who counts is printed. A
 Closing Summary is looked for more widely, at any heading level and anywhere in a comment (#295): there the doubt leads to
 a diagnosis.
@@ -77,7 +78,7 @@ sys.path.insert(0, os.path.join(SCRIPTS, "lib"))
 import current_status_splice as splice  # noqa: E402
 import diagnosis  # noqa: E402
 from commentauthor import TRUSTED, Rule, association, login  # noqa: E402
-from ghread import Stop, gh_json, gh_paginated, in_window, iso, now, operator_login, ts  # noqa: E402
+from ghread import Stop, gh_json, gh_paginated, in_window, iso, now, operator_login, ts, writes_in  # noqa: E402
 from verifyhistory import opening  # noqa: E402
 
 ACTIONABILITY = os.path.join(SCRIPTS, "lib", "actionability.sh")
@@ -235,11 +236,12 @@ def age(repo, report):
 
 
 def after(comments, at, rule):
-    """The comments after the Diagnosis, as lines: those by an author who counts first, the others only by name."""
+    """The comments after the Diagnosis, as lines: those by an author who counts first, the others only by name. A
+    Diagnosis among them does not count, or it would be the one to go on from."""
     lines, others = [], []
     trusted = []
     for c in comments[at + 1:]:
-        (trusted if rule.counts(c) else others).append(c)
+        (trusted if rule.counts(c) and not diagnosis.is_diagnosis(c.get("body")) else others).append(c)
     steps = [step_of(c.get("body") or "") for c in trusted]
     verify = max((k for k, step in enumerate(steps) if step == "verify"), default=None)
     for k, (c, step) in enumerate(zip(trusted, steps)):
@@ -266,8 +268,11 @@ def check(repo, n, cwd):
     if not isinstance(issue, dict) or "body" not in issue or not all(isinstance(c, dict) for c in comments):
         raise Stop(f"GitHub's answer for #{n} is not an issue with its comments")
     body, rule = issue["body"] or "", Rule(operator_login)
+    # the Diagnosis the gate reads (lib/diagnosis.py), also when it has a Closing Summary in it
+    chosen = diagnosis.newest(comments, operator_login, writes_in(repo))[0]
+    at = next((k for k, c in enumerate(comments) if c is chosen), None)
     steps = [(k, step_of(c.get("body") or "")) for k, c in enumerate(comments)]
-    steps = [(k, step) for k, step in steps if step and rule.counts(comments[k])]
+    steps = [(k, step) for k, step in steps if step and (k == at if step == "diagnosis" else rule.counts(comments[k]))]
     newest = steps[-1][1] if steps else "none"
     field = PHASE_RE.search(body)
     phase = field.group(1) if field and field.group(1) in KNOWN_PHASES else "none"
@@ -275,8 +280,6 @@ def check(repo, n, cwd):
     if steps and phase not in PHASES[newest]:
         lines.append(f"→ The Phase field of the body ({phase}) and the newest trusted comment of a phase ({newest}) disagree: "
                      "the comment counts")
-    # the Diagnosis the gate reads (lib/diagnosis.py), also when it has a Closing Summary in it
-    at = next((k for k, _ in reversed(steps) if diagnosis.is_diagnosis(comments[k].get("body") or "")), None)
     if at is None:
         return "no-diagnosis", lines, newest, phase
     report = comments[at].get("body") or ""
@@ -315,8 +318,7 @@ def newest_diagnosis(repo, n):
                             "body}]", f"the comments of #{n}")
     if not all(isinstance(c, dict) for c in comments):
         raise Stop(f"GitHub's answer for #{n} is not a list of comments")
-    rule = Rule(operator_login)
-    found = next((c for c in reversed(comments) if diagnosis.is_diagnosis(c.get("body") or "") and rule.counts(c)), None)
+    found = diagnosis.newest(comments, operator_login, writes_in(repo))[0]
     if found is None:
         return "none"
     if not ADDRESS_RE.fullmatch(found.get("html_url") or ""):

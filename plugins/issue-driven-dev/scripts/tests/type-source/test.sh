@@ -35,6 +35,8 @@ trap 'rm -rf "$TMP"' EXIT
 # --- stub gh -----------------------------------------------------------------------------------
 # `gh api repos/o/r/issues/<n>`           → $FX/issue-<n>.json   (no file: HTTP 404)
 # `gh api repos/o/r/issues/<n>/comments`  → $FX/comments-<n>.json (no file: HTTP 502)
+# `gh api repos/o/r/collaborators/<login>/permission` → `reader` can only read, for `broken` GitHub fails, anyone else can write
+# `gh api user`                           → somebody else
 # A `--jq F` argument is applied with the real jq, as gh does.
 mkdir -p "$TMP/bin" "$TMP/fx"
 cat > "$TMP/bin/gh" <<'STUB'
@@ -47,6 +49,10 @@ while [ $# -gt 0 ]; do
   case "$1" in --jq) filter="${2:-}"; shift 2 ;; --hostname) shift 2 ;; *) shift ;; esac
 done
 case "$path" in
+  user) echo runner; exit 0 ;;
+  repos/o/r/collaborators/broken/permission) echo "gh: HTTP 502" >&2; exit 1 ;;
+  repos/o/r/collaborators/reader/permission) echo '{"permission": "read"}'; exit 0 ;;
+  repos/o/r/collaborators/*/permission) echo '{"permission": "write"}'; exit 0 ;;
   repos/o/r/issues/*/comments*) n="${path#repos/o/r/issues/}"; file="$FX/comments-${n%%/*}.json"; miss="gh: HTTP 502: Bad Gateway" ;;
   repos/o/r/issues/*)           file="$FX/issue-${path#repos/o/r/issues/}.json"; miss="gh: Not Found (HTTP 404)" ;;
   *) echo "unexpected api $path" >&2; exit 1 ;;
@@ -66,16 +72,16 @@ body = sys.argv[3].encode().decode("unicode_escape").encode("latin-1").decode("u
 json.dump({"number": int(sys.argv[1]), "labels": labels, "body": body}, open(sys.argv[4], "w"))
 ' "$1" "$2" "$3" "$FX/issue-$1.json"
 }
-# comments N  (ASSOC TYPE)…  — one `## Diagnosis` comment per pair, oldest first. TYPE `-` = not a Diagnosis.
+# comments N  (ASSOC[:LOGIN] TYPE)…  — one `## Diagnosis` comment per pair, oldest first. TYPE `-` = not a Diagnosis.
 comments() {
   local n="$1"; shift
   python3 -I -c '
 import json, sys
 out, args = [], sys.argv[2:]
 for i in range(0, len(args), 2):
-    assoc, typ = args[i], args[i + 1]
+    (assoc, _, login), typ = args[i].partition(":"), args[i + 1]
     body = "just a remark" if typ == "-" else "## Diagnosis\n\n### Type\n" + typ + "\n\n### Complexity\nSimple\n"
-    out.append({"id": i + 1, "author_association": assoc, "body": body})
+    out.append({"id": i + 1, "author_association": assoc, "user": {"login": login or assoc.lower()}, "body": body})
 json.dump(out, open(sys.argv[1], "w"))
 ' "$FX/comments-$n.json" "$@"
 }
@@ -227,6 +233,9 @@ issue 29 '' '';                          comments 29 OWNER bug CONTRIBUTOR meeti
 issue 30 enhancement '';                 comments 30 OWNER 'enhancement (label)'
 comments 31 OWNER refactor               # no issue file: the label/body read fails
 issue 32 '' '## Type\nmeeting\n';        comments 32 OWNER meeting
+issue 33 '' '';                          comments 33 OWNER bug MEMBER:reader meeting      # #1029: a member who can only read
+issue 34 '' '## Type\nmeeting\n';        comments 34 COLLABORATOR:reader meeting
+issue 35 '' '';                          comments 35 OWNER bug MEMBER:broken meeting
 for sh in $SHELLS; do
   # spec-example: meeting-issue-type / the type idd-close acts on
   out=$(run_block "$sh" "$CT_SRC" 21); rc=$?
@@ -239,7 +248,7 @@ for sh in $SHELLS; do
   assert_grep "close ($sh): a meeting label does not override the Diagnosis either" "close type #23: TYPE=feature DECLARES_MEETING=yes" "$out"
   out=$(run_block "$sh" "$CT_SRC" 24); rc=$?
   assert_grep "close ($sh): a meeting Diagnosis written only by a NONE author is not read" "close type #24: TYPE=none DECLARES_MEETING=yes" "$out"
-  assert_grep "close ($sh): …and the line says a Diagnosis is what is missing" "⚠ #24: a label or the body says meeting, but the issue has no Diagnosis written by OWNER / MEMBER / COLLABORATOR" "$out"
+  assert_grep "close ($sh): …and the line says a Diagnosis is what is missing" "⚠ #24: a label or the body says meeting, but the issue has no Diagnosis by an author who can write to the repository. The" "$out"
   assert_eq "close ($sh): …the close goes on (generic gate)" "0" "$rc"
   out=$(run_block "$sh" "$CT_SRC" 25); rc=$?
   assert_eq "close ($sh): no Diagnosis and no meeting declaration → none, nothing else said" "0|close type #25: TYPE=none DECLARES_MEETING=no" "$rc|$out"
@@ -256,6 +265,13 @@ for sh in $SHELLS; do
   assert_grep "close ($sh): …and says the declaration was not checked" "close type #31: TYPE=refactor DECLARES_MEETING=unknown" "$out"
   out=$(run_block "$sh" "$CT_SRC" 32)
   assert_eq "close ($sh): Diagnosis and body agree on meeting → no mismatch line" "close type #32: TYPE=meeting" "$out"
+  assert_eq "close ($sh): a later Diagnosis by a member who can only read does not count (#1029)" "close type #33: TYPE=bug DECLARES_MEETING=no" "$(run_block "$sh" "$CT_SRC" 33)"
+  out=$(run_block "$sh" "$CT_SRC" 34)
+  assert_grep "close ($sh): …nor the only one, by a collaborator who can only read" "close type #34: TYPE=none DECLARES_MEETING=yes" "$out"
+  assert_grep "close ($sh): …and the line says what is missing" "but the issue has no Diagnosis by an author who can write to the repository. The" "$out"
+  out=$(run_block "$sh" "$CT_SRC" 35); rc=$?
+  assert_eq "close ($sh): whether the author can write cannot be read → the close stops, without a type" "1|0" "$rc|$(printf '%s\n' "$out" | grep -c '^close type ')"
+  assert_grep "close ($sh): …and the reason is there" "could not read the permission of broken" "$out"
   out=$(run_block "$sh" "$CT_SRC" '#21')
   assert_grep "close ($sh): an issue number written as #21 is read" "close type #21: TYPE=meeting" "$out"
   out=$(run_block "$sh" "$CT_SRC" '7/../x'); rc=$?

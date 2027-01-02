@@ -144,6 +144,9 @@ changes, so one more GET; `edit` refuses a pull request. A login GitHub does not
 | 5c | not entered; `run`, `confirm-close`, `delete-branch` refuse | none |
 | 6 | deferred records | `GET issues/N`, `GET issues/N/comments` |
 
+Every step that reads the Diagnosis also sends `GET user` and `GET collaborators/LOGIN/permission` when the newest Diagnosis
+is not by the owner of the repository (#1029): whether a member can write is in no comment.
+
 ## `idd-close`
 
 `/idd-close #N` is typed as in a local session and needs no preparation (#779). `/idd-all` still ends at verified: closing

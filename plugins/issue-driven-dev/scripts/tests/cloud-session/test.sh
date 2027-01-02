@@ -855,6 +855,18 @@ premise 2; assert_exit "premise 2 of 6: goes on" 0 "$RC"
 premise 4; assert_exit "premise 4 of 6: stops at diagnosed" 1 "$RC"; assert_grep "… saying so" "stop at diagnosed" "$OUT"
 premise none; assert_exit "no premise score: goes on" 0 "$RC"; assert_grep "… saying so" "no readable premise" "$OUT"
 premise 5 unattended ""; assert_eq "… locally: nothing, as before" "0 " "$RC $OUT"
+new premisemember; tuple PR unattended idd/7-x   # #1029: a later Diagnosis by another member, which gives 5 of 6
+python3 -I - "$CLOUD_GH/state.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1])); c = d["comments"]["7"][0]
+d["comments"]["7"].append(dict(c, id=9, user={"login": "mate", "type": "User"}, author_association="MEMBER",
+                               body=c["body"] + "\n### Premise\n- **Premise**: 5 — because\n"))
+json.dump(d, open(sys.argv[1], "w"))
+PY
+member() { python3 -I -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["permissions"]={"mate": sys.argv[2]}; json.dump(d, open(p,"w"))' "$CLOUD_GH/state.json" "$1"
+  step '>>> cloud-premise' 'export CLAUDE_CODE_REMOTE=true'; }
+member write; assert_exit "a later Diagnosis by a member who can write: its premise counts" 1 "$RC"
+member read; assert_exit "… by one who can only read: it does not" 0 "$RC"
 new premisefail; echo repos/o/r/issues/7/comments > "$CLOUD_GH/fail"; tuple PR unattended idd/7-x
 step '>>> cloud-premise' 'export CLAUDE_CODE_REMOTE=true'; rm "$CLOUD_GH/fail"
 assert_exit "comments that cannot be read: stops" 1 "$RC"

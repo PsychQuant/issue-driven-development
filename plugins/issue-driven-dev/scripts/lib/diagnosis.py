@@ -1,4 +1,4 @@
-"""diagnosis.py — which comment is the Diagnosis of an issue, and whose Diagnosis counts (#458, #444).
+"""diagnosis.py — which comment is the Diagnosis of an issue, and whose Diagnosis counts (#458, #444, #1029).
 
 One definition for every reader: the actionability gate of idd-list, idd-all, idd-implement and idd-plan, the
 type reads of idd-all and idd-close (through scripts/latest-diagnosis.py), and the close stage (ghread.py).
@@ -19,7 +19,8 @@ one that is never closed runs to the end. A fence that opens on the line of a li
 the list item: it also ends at the first line that is not indented to the item's text.
 
 The author. A Diagnosis counts when its author can write to the repository, or is the account running the pipeline
-(#444). The rule is lib/commentauthor.py, shared with the other readers that pick a comment (#840).
+(#444). The rule is lib/commentauthor.py, shared with the other readers that pick a comment (#840). Whether a member or
+a collaborator can write is what GitHub says of the account, when the reader names the repository (`writes`, #1029).
 """
 
 import re
@@ -49,18 +50,22 @@ def is_diagnosis(body):
     return False
 
 
-def latest(comments, operator=None):
-    """(body of the newest trusted Diagnosis or "", how many Diagnosis comments were left out as untrusted).
+def newest(comments, operator=None, writes=None):
+    """(the newest trusted Diagnosis comment or None, how many Diagnosis comments after it were left out as untrusted).
 
-    `operator` is the login of the account running the pipeline, or a function that returns it (called at most
-    once, and only when some Diagnosis comment is by an author who cannot write), or None."""
-    found, ignored, rule = "", 0, Rule(operator)
-    for c in comments:
-        body = c.get("body") or ""
-        if not is_diagnosis(body):
+    `operator` and `writes` are those of commentauthor.Rule. The comments are read from the newest back, and the first
+    one that counts is the answer: GitHub is not asked about the authors of older ones."""
+    left_out, rule = 0, Rule(operator, writes)
+    for c in reversed(comments):
+        if not is_diagnosis(c.get("body")):
             continue
         if rule.counts(c):
-            found = body
-        else:
-            ignored += 1
-    return found, ignored
+            return c, left_out
+        left_out += 1
+    return None, left_out
+
+
+def latest(comments, operator=None, writes=None):
+    """(body of the newest trusted Diagnosis or "", how many after it were left out): as newest()."""
+    found, left_out = newest(comments, operator, writes)
+    return (found["body"] if found else ""), left_out

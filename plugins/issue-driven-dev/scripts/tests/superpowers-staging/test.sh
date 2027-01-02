@@ -101,6 +101,7 @@ cat > "$BT/bin/gh" <<'GH'
 #!/usr/bin/env bash
 [ "$1" = api ] || exit 9
 [ "$2" = user ] && { echo runner; exit 0; }
+case "$2" in */collaborators/u2/permission) echo '{"permission":"write"}'; exit 0 ;; */collaborators/*) echo '{"permission":"read"}'; exit 0 ;; esac
 [ -f "$FAKE_COMMENTS" ] || exit 1
 jq -c "${@: -1}" "$FAKE_COMMENTS"
 GH
@@ -113,6 +114,8 @@ comment() { # number association body
 diag_url() { PATH="$BT/bin:$PATH" FAKE_COMMENTS="$1" CLAUDE_PLUGIN_ROOT="$(cd "$PLUGIN_ROOT" && pwd)" bash "$BT/block.sh" 2>&1; }
 { comment 1 OWNER '## Diagnosis'; comment 2 MEMBER $'## Diagnosis\n\n### Strategy\nhttps://example.invalid/#issuecomment-99'; comment 3 NONE $'## Diagnosis\n\nnot mine'; comment 4 OWNER '## Implementation Plan'; } | jq -s . > "$BT/four.json"
 assert_eq "the address is that of the newest trusted Diagnosis" "→ Diagnosis: https://github.com/o/r/issues/7#issuecomment-2" "$(diag_url "$BT/four.json")"
+{ comment 2 MEMBER '## Diagnosis'; comment 5 MEMBER $'## Diagnosis\n\nby a member who can only read'; } | jq -s . > "$BT/member.json"
+assert_eq "… whose author can write (#1029)" "→ Diagnosis: https://github.com/o/r/issues/7#issuecomment-2" "$(diag_url "$BT/member.json")"
 { comment 3 NONE '## Diagnosis'; comment 4 OWNER 'x'; } | jq -s . > "$BT/none.json"
 assert_eq "no trusted Diagnosis: it stops"   "✗ idd-plan: the address of the Diagnosis could not be read; stopping" "$(diag_url "$BT/none.json")"
 assert_eq "GitHub cannot be read: it stops"  "✗ idd-plan: the address of the Diagnosis could not be read; stopping" "$(diag_url "$BT/absent.json")"

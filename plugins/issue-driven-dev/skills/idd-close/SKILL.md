@@ -51,7 +51,7 @@ allowed-tools:
 
 `type=meeting` 的 issue closing 語意不同 —— closing summary 用 **decision→action mapping**（每個拍板決策 → 對應 follow-up action + owner），而非 code-centric 的 Problem / Root Cause / Solution / Verification / Changes 五段式。meeting 是使用者驅動的審議、不是 code change，其品質閘是 decision→action mapping 的完整性 + 人工 review，**無 /idd-verify TDD pass**（`/idd-verify` 的 6-AI code verify 對 meeting 是 dead weight，不作為 close 前置；PR gate / merge-completeness gate 同理不適用純 deliberation 的 meeting issue）。**Meeting gate（`type=meeting` 專屬 close gate；#57，round-4 verify CRITICAL fix — 取代 round-3 的 generic-whitelist bolt-on）**：meeting 不走 Step 0 的 generic checklist gate（見 Step 0 的 meeting 分支）。meeting close 自成一個 self-contained gate：
 
-**`type=meeting` 的來源（#385）**：本檔每一處寫 `type=meeting`，指的都是同一個值：〈Step 0 之前：讀 issue type〉那個區塊印出的 `close type #N: TYPE=meeting`，也就是最新一則由 OWNER / MEMBER / COLLABORATOR 寫的 `## Diagnosis` 的 `### Type`（`idd_diagnosis_type`，與 `idd-plan`、`idd-implement`、`idd-list`、`idd-all` 讀的是同一個值）。label 與 issue 本文都不決定走哪一個分支：本文由 issue 作者隨時改寫，維護者診斷成 `bug` 之後，作者把本文改成 `## Type` / `meeting` 不會讓 close 改走 meeting 分支。沒有受信任 Diagnosis 的 issue 不走 meeting 分支，即使 label 或本文寫 meeting；meeting close 的前提是有一則記 `meeting` 的受信任 Diagnosis。
+**`type=meeting` 的來源（#385）**：本檔每一處寫 `type=meeting`，指的都是同一個值：〈Step 0 之前：讀 issue type〉那個區塊印出的 `close type #N: TYPE=meeting`，也就是最新一則由寫得進這個 repo 的帳號（或執行這次流程的帳號）寫的 `## Diagnosis` 的 `### Type`（`idd_diagnosis_type`，與 `idd-plan`、`idd-implement`、`idd-list`、`idd-all` 讀的是同一個值）。label 與 issue 本文都不決定走哪一個分支：本文由 issue 作者隨時改寫，維護者診斷成 `bug` 之後，作者把本文改成 `## Type` / `meeting` 不會讓 close 改走 meeting 分支。沒有受信任 Diagnosis 的 issue 不走 meeting 分支，即使 label 或本文寫 meeting；meeting close 的前提是有一則記 `meeting` 的受信任 Diagnosis。
 
 - **Authoritative meeting deliverable（source resolution — 可機械判定；round-5 verify HIGH fix）**：依序解析（第一個命中者勝）——
   1. issue comments 中，**由 OWNER / MEMBER / COLLABORATOR 寫的**、**heading 以 `## Meeting Plan` 開頭**的**最新一則**（by `createdAt`；`idd-plan` Step 2 寫回；**prefix 比對**，故實際 heading `## Meeting Plan: Issue #NNN` 也命中）；
@@ -287,7 +287,7 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/cloud-close-prep.sh" --repo "$GITHUB_REPO" |
 # Paginated; latest-diagnosis.py keeps the Diagnosis of an author who can write, or of the account running this (#458, #444). A failed fetch is not "no Diagnosis".
 CT_PAGES=$(gh api "repos/$GITHUB_REPO/issues/$CT_NUM/comments" --paginate --jq '[.[] | {body, author_association, login: .user.login}]') \
   || { echo "Close stopped: Step 0 — the comments of #$CT_NUM could not be read, so the issue type is unknown"; exit 1; }
-CT_LATEST=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/latest-diagnosis.py" <<<"$CT_PAGES") \
+CT_LATEST=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/latest-diagnosis.py" --repo "$GITHUB_REPO" <<<"$CT_PAGES") \
   || { echo "Close stopped: Step 0 — the comment list of #$CT_NUM is not readable, so the issue type is unknown"; exit 1; }
 CLOSE_TYPE=$(idd_diagnosis_type "$CT_LATEST") \
   || { echo "Close stopped: Step 0 — the Diagnosis type of #$CT_NUM could not be read"; exit 1; }
@@ -303,7 +303,7 @@ else
   esac
   printf 'close type #%s: TYPE=%s DECLARES_MEETING=%s\n' "$CT_NUM" "$CLOSE_TYPE" "$CT_DECL"
   if [ "$CT_DECL" = yes ] && [ "$CLOSE_TYPE" = none ]; then
-    printf '⚠ #%s: a label or the body says meeting, but the issue has no Diagnosis written by OWNER / MEMBER / COLLABORATOR. The meeting close gate applies only to an issue whose Diagnosis records meeting; this close uses the generic checklist gate.\n' "$CT_NUM"
+    printf '⚠ #%s: a label or the body says meeting, but the issue has no Diagnosis by an author who can write to the repository. The meeting close gate applies only to an issue whose Diagnosis records meeting; this close uses the generic checklist gate.\n' "$CT_NUM"
   elif [ "$CT_DECL" = yes ]; then
     printf '⚠ #%s: a label or the body says meeting, but the latest trusted Diagnosis records %s. This close follows the Diagnosis and uses the generic checklist gate; the meeting close gate applies only after a new Diagnosis records meeting.\n' "$CT_NUM" "$CLOSE_TYPE"
   elif [ "$CT_DECL" = unknown ]; then

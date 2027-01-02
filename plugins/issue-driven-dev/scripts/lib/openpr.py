@@ -177,10 +177,10 @@ def check_people(repo, number, me):
     intent.check_pr_people(repo, number, me, bots_ask=True)
 
 
-def window(comments, opened):
+def window(comments, opened, repo=None):
     """(since, id) — from when on what is said about the issue counts as new to the pull request opened at `opened` (seconds):
     its newest trusted Diagnosis when that is older than the pull request (`id` is that comment), else the pull request."""
-    found = intent.newest_diagnosis(comments, operator_login)
+    found = intent.newest_diagnosis(comments, operator_login, repo)
     return found if found and found[0] <= opened else (opened, None)
 
 

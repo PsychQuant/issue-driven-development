@@ -11,14 +11,15 @@ Every value of the record has one source. The two the program cannot know arrive
                 idd-route groups by version family. Letters, digits, `.` and `-` only, starting with a letter or a digit.
   signals       --signals, words of plugins/idd-route/references/signal-vocabulary.md chosen by the session, comma
                 separated; each is lower-case letters, digits and `_`. Empty: the flag is left out.
-  complexity    the `### Complexity` of the latest trusted Diagnosis comment (scripts/lib/diagnosis.py), read by
-                idd_parse_complexity (scripts/lib/actionability.sh). One of Simple, Plan, Spectra.
+  complexity    the `### Complexity` of the latest trusted Diagnosis comment (scripts/lib/diagnosis.py; GitHub says
+                whether a member can write, #1029), read by idd_parse_complexity (scripts/lib/actionability.sh). One of
+                Simple, Plan, Spectra.
   scope         <dir>/diff.patch, the diff the reviewers read: its `diff --git` lines, and the added and removed
                 lines inside its hunks.
   round trips   the comments on the issue that open with `## Verify: … #N` (a report) or `## Verify (…`
                 (the pointer a PR-mode or cluster round leaves on the issue, `## Verify (via PR #50)`), written
-                by an author who can write to the repository or by the account running the pipeline (the rule
-                of the Diagnosis). The report of this round is posted before this step, so it is one of them.
+                by an author whose association is that of a writer (OWNER, MEMBER, COLLABORATOR) or by the account
+                running the pipeline. The report of this round is posted before this step, so it is one of them.
   findings      the tables of the report (<dir>/master.md) whose last header cell is `Action`, as GitHub renders
                 them (`gh api markdown`, read with scripts/lib/rendered.py, the reader verify-gate.py uses):
                   blocking   rows whose Action is `Blocking`, whatever their Severity
@@ -46,6 +47,7 @@ sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "lib"))
 import diagnosis  # noqa: E402
+import ghread  # noqa: E402
 import rendered  # noqa: E402
 
 TIERS = ("Simple", "Plan", "Spectra")
@@ -136,8 +138,8 @@ def comments_of(repo, issue):
 
 
 class Operator:
-    """The login of the account running the pipeline, asked once and only when a comment by an author who cannot
-    write has to be judged. A lookup that fails records nothing: judging such a comment untrusted could drop the
+    """The login of the account running the pipeline, asked once and only when a comment has to be
+    judged whose author's association does not settle it. A lookup that fails records nothing: judging such a comment untrusted could drop the
     round's own report (posted by the running account) and record a count one round short."""
 
     def __init__(self):
@@ -153,15 +155,19 @@ class Operator:
 
 
 def trusted(comment, operator):
-    """The author can write to the repository, or is the account running the pipeline (the rule of the Diagnosis)."""
+    """The author's association is that of a writer, or it is the account running the pipeline. Only for the reports that
+    are counted: whose Diagnosis counts is asked in complexity()."""
     if diagnosis.association(comment) in diagnosis.TRUSTED:
         return True
     who, me = diagnosis.login(comment), operator()
     return bool(who and me and who.lower() == me.lower())
 
 
-def complexity(comments, operator):
-    body, _ = diagnosis.latest(comments, operator=operator)
+def complexity(comments, operator, repo):
+    try:
+        body, _ = diagnosis.latest(comments, operator, ghread.writes_in(repo))
+    except ghread.Stop as exc:
+        raise NotRecorded(f"whether the author of a Diagnosis can write could not be read ({shown(ghread.why_unread(exc))})")
     if not body:
         raise NotRecorded("the issue has no trusted Diagnosis comment to read the Complexity from")
     with tempfile.NamedTemporaryFile("w", suffix=".md", encoding="utf-8") as fh:
@@ -264,7 +270,7 @@ def record(a):
         raise NotRecorded(f"the report {os.path.basename(report)} of the round could not be read")
     comments = comments_of(a.repo, a.issue)
     operator = Operator()
-    tier = complexity(comments, operator)
+    tier = complexity(comments, operator, a.repo)
     trips = round_trips(comments, a.issue, operator)
     n = findings(report, a.repo)
     cmd = ["idd-route", "record", "--stats-file", a.stats_file, "--issue", a.issue, "--issue-repo", a.repo,

@@ -26,7 +26,8 @@
 #
 # --listing. stdin is what `gh issue list --json number,state,labels,body,comments` printed (idd-list Step 2). Labels,
 #   body and comments come from it; GitHub is asked only for the comments of an issue that has 100 or more there, the
-#   point where the listing is cut. An issue that cannot be judged does not stop the others.
+#   point where the listing is cut, and whether the author of a Diagnosis can write, once for an account (#1029). An issue
+#   that cannot be judged does not stop the others.
 #   A row needs number, state (OPEN or CLOSED), labels, body (a string or null) and comments (an array): without one of
 #   them it is not judged, because a missing body would read as "nothing blocks".
 #   stdout  `listing: K issues`, then one `gate #N:` line for each issue: the machine line with GROUP=actionable|blocked|
@@ -66,7 +67,10 @@ python3 -I "$HERE/block-values.py" repo="$REPO" || { echo "FATAL: no gate evalua
 # The comments of issue $1, every page: `gh issue view --json comments` answers only the oldest 100, and the latest
 # Diagnosis is the one it drops (#295). Fetched apart from the selection: in one pipe a failed fetch reads as "no Diagnosis".
 comments() { gh api "repos/$REPO/issues/$1/comments" --paginate --jq '[.[] | {body, author_association, login: .user.login}]'; }
-latest_diagnosis() { python3 "$HERE/latest-diagnosis.py"; }   # which comment is one, and whose counts (#458, #444)
+# Which comment is the Diagnosis, and whose counts (#458, #444, #1029). ANSWERS: for a listing, the file that keeps what
+# GitHub said about the authors, so that an account is asked about once.
+ANSWERS=""
+latest_diagnosis() { python3 "$HERE/latest-diagnosis.py" --repo "$REPO" ${ANSWERS:+--answers "$ANSWERS"}; }
 parking() { jq -r 'if any(.labels[]; .name == "parking-lot") then "yes" else "no" end'; }
 
 # judge DIAGNOSIS PARKING BODY → VEXIT TIER REASONS TYPE COMPLEXITY_ERR BLOCK_LINE; not 0, with WHY, when the gate was not evaluated
@@ -146,7 +150,11 @@ listing() {
   [ -z "$raw" ] || printf 'raw<<<\n%s>>>raw\n' "$raw"
 }
 
-if [ "$MODE" = listing ]; then listing; exit $?; fi
+if [ "$MODE" = listing ]; then
+  ANSWERS=$(mktemp) || { echo "FATAL: no temporary file could be made — no gate evaluated" >&2; exit 1; }
+  trap 'rm -f "$ANSWERS"' EXIT
+  listing; exit $?
+fi
 one "$N" || { echo "FATAL: gate #$N: $WHY" >&2; exit 1; }
 if [ "$IMPLEMENTABLE" = 1 ] && { [ "$VEXIT" != 0 ] || [ "$TYPE" = meeting ]; }; then exit 3; fi
 exit 0

@@ -20,6 +20,8 @@ cat > "$STUB/gh" <<'GH'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$GH_LOG"
 [ "$1 ${2:-}" = "api user" ] && { echo "me"; exit 0; }
+case "${2:-}" in repos/o/r/collaborators/reader/permission) echo '{"permission":"read"}'; exit 0 ;;   # #1029
+  repos/o/r/collaborators/*) echo "gh: HTTP 502" >&2; exit 1 ;; esac
 n="${2#repos/o/r/issues/}"; n="${n%/comments}"
 [ "$*" = "api repos/o/r --jq .permissions.push" ] && [ -n "${PUSH:-}" ] && { echo "$PUSH"; exit 0; }
 [ "$1" = api ] && [ -f "$COMMENTS/$n.json" ] && { cat "$COMMENTS/$n.json"; exit 0; }
@@ -36,17 +38,17 @@ for f in p/skills/all/SKILL.md p/skills/plan/SKILL.md p/scripts/gate.sh p/script
 done
 git -C "$R" add . || exit 1
 
-diag() { # issue, class text ("" = no section), Impact text ("-" = no section), [association]
-  python3 - "$COMMENTS/$1.json" "$2" "$3" "${4:-OWNER}" <<'PY'
+diag() { # issue, class text ("" = no section), Impact text ("-" = no section), [association], [login]
+  python3 - "$COMMENTS/$1.json" "$2" "$3" "${4:-OWNER}" "${5:-someone}" <<'PY'
 import json, sys
-path, cls, impact, who = sys.argv[1:5]
+path, cls, impact, who, login = sys.argv[1:6]
 body = "## Diagnosis\n\n### Type\nbug\n\n"
 if impact != "-":
     body += "### Impact\n" + impact + "\n\n"
 body += "### Strategy\n- [ ] change `p/tests/b/test.sh`\n\n"
 if cls:
     body += "### Conflict Class\n" + cls + "\n"
-json.dump([{"body": body, "author_association": who, "login": "someone"}], open(path, "w"))
+json.dump([{"body": body, "author_association": who, "login": login}], open(path, "w"))
 PY
 }
 ov() { OUT=$(env PATH="$STUB:$PATH" python3 "$OV" --repo o/r --cwd "${DIR:-$R}" "$@" 2>"$W/err"); RC=$?; }
@@ -239,6 +241,13 @@ issue #10: not compared: could not read the comments of #10: gh: Not Found (HTTP
 overlap: #1 #2 #3 -> idd-implement #1 #2 #3 --pr
   shared: `p/scripts/gate.sh` (#1 #2 #3)
 result: 1 group(s); 3 of 10 issues compared' "$OUT"
+diag 2 "$A" '- `gate.sh`' MEMBER reader   # #1029
+diag 3 "$A" '- `gate.sh`' MEMBER broken
+ov 1 2 3
+assert_eq "a Diagnosis by a member who can only read does not count, and one whose author cannot be looked up is not compared" 'issue #1: files=1 class=A_parallel_safe
+issue #2: not compared: no Diagnosis by a trusted author (1 by others not read)
+issue #3: not compared: could not read the permission of broken: gh: HTTP 502
+result: 0 group(s); 1 of 3 issues compared' "$OUT"
 
 echo "issue-overlap: text of an issue forges no line and moves no cursor"
 python3 - "$COMMENTS/1.json" <<'PY'
