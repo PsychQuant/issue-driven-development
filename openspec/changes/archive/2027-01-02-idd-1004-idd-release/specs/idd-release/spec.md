@@ -1,0 +1,138 @@
+## ADDED Requirements
+
+### Requirement: The check puts the facts of a release side by side
+
+`scripts/release-scope.py check` SHALL print, for a repository whose `.claude-plugin/marketplace.json` installs plugins of that repository, what is installed now, what was merged into the default branch since, what the changelog says about it, and the state of the issues it names. It SHALL read the default branch as `origin` has it, and SHALL NOT change a file, a branch or a tag of the clone. It SHALL decide nothing: it prints one row per fact, and a program or a person can read each alone.
+
+What is installed now SHALL be read from the entry: the commit of its `ref` when that is a tag, or its `sha`; for a path, and for a `ref` that is a branch, the release tag of the version, and without one the commit that set the version. An entry of another repository is not one of this repository; an earlier name of this repository is this repository.
+
+Each merge or commit of the default branch that changed the folder of the plugin SHALL be one row `change`, with its pull request when it has one, and the issues that its commits and the body of its pull request name. The rows `problem` SHALL name what does not fit: no entry at all, an issue or a change that no entry names, an entry that a released version got after its release, an issue that is still open, usage that stops working without an entry that says BREAKING, a check of the branch that has not passed, a version on the branch that is higher than the installed one, and a tag that the entry names and that is not there. A line that the published commit already has in its changelog SHALL NOT count as an entry of the next version.
+
+#### Scenario: A person asks what the next version holds
+
+- **WHEN** the check runs for one plugin
+- **THEN** every merge since the published commit is listed with its issues and the folders it changed
+- **AND** each other plugin of the repository has one row with the number of its changes, so that one that needs a version of its own is seen
+
+##### Example: the rows of one plugin
+
+- **GIVEN** `alpha` 1.2.0 installed from the tag `alpha-v1.2.0`; after it a squashed PR #10 (`Refs #5`) that adds the skill `three` with an entry that names #5 and puts an entry for #7 under `[1.2.0]`, a merged PR #11 whose commit names #6, and a commit of PR #12 that names nothing and hides the skill `two` from the menu; #5 is open; one change of `beta`, and none of `gamma`
+- **WHEN** `check --plugin alpha` runs
+- **THEN** there are three rows `change`: PR #12 with `names no issue`, PR #11 with #6 and PR #10 with #5
+- **AND** #5 is `open` and `changelog: pending`, and #6 is `closed` and `changelog: no`
+- **AND** there is `breaks` for `/two`, `new` for `/three`, and `suggest` with `major` and 2.0.0
+- **AND** the problems are: no entry for #6, none for PR #12, the late entry for #7, #5 still open, and the unmarked break
+- **AND** `other` says one change for `beta` and none for `gamma`
+- **AND** the answer is the same from a checkout of another branch with changed files, and the working tree is as it was
+
+##### Example: where the published version is read
+
+| entry of `alpha` 1.2.0 | published commit |
+| --- | --- |
+| `git-subdir` with `ref`: its tag | the commit of the tag |
+| `git-subdir` with a `sha` | that commit |
+| a path, and there is a tag `alpha-v1.2.0` | the commit of the tag, also when only `origin` has the tag |
+| a path, and there is no tag | the commit that set the version |
+| `git-subdir` with `ref`: a branch | as for a path |
+| `git-subdir` with `ref`: a tag that is not there | as for a path, with the problem `not-there` |
+| `git-subdir` of an earlier name of the repository | as under its name of today |
+| `git-subdir` of another repository | no row |
+
+### Requirement: The lowest number that fits is computed, and a person may choose a higher one
+
+The row `suggest` SHALL hold the lowest version number that the facts allow, with one reason. It is counted from the version that is installed. `/idd-release` SHALL NOT suggest a lower one without saying which fact does not count, and why. An option that disappears from `argument-hint` is shown for a person to judge, and does not raise the number, because that line is a summary.
+
+#### Scenario: The lowest version number that fits
+
+- **WHEN** something that a user of the installed version has does not work any more, or an entry or a commit marks a breaking change
+- **THEN** the number is the next major one; below 1.0.0 it is the next minor one
+
+##### Example: what raises the number
+
+| since 1.2.0 | `suggest` |
+| --- | --- |
+| a fix | `patch`, 1.2.1 |
+| a fix, and an old entry that says BREAKING and was there in 1.2.0 | `patch`, 1.2.1 |
+| a new skill, or a new option in an `argument-hint` | `minor`, 1.3.0 |
+| an entry under `### Added` | `minor`, 1.3.0 |
+| a skill or an agent is gone | `major`, 2.0.0 |
+| a skill can no longer be typed, or Claude can no longer run it | `major`, 2.0.0 |
+| a new entry that says BREAKING, or a commit `feat!:` | `major`, 2.0.0 |
+| an option is gone from an `argument-hint` | `patch`, 1.2.1, with a row `look` |
+| `plugin.json` on the branch says 1.3.0 already | counted from 1.2.0, with the problem `raised` |
+| a skill of a plugin at 0.4.0 is gone | `major`, 0.5.0 |
+
+### Requirement: What was not read is said
+
+When something cannot be read, the check SHALL say so in a row `unknown`, go on with the rest, and exit with 1. It SHALL NOT take a thing it could not read for one that is in order: checks of the branch that were not read have no row `ci`. A repository without a marketplace of its own, and a plugin name that is not in it, SHALL give exit code 3.
+
+#### Scenario: Something cannot be read
+
+- **WHEN** GitHub does not answer for one issue
+- **THEN** the issue is named in `unknown`, every other row is there, and the exit code is 1
+
+##### Example: the answers that are not complete
+
+| | answer |
+| --- | --- |
+| an issue, the pull request of a commit, or the checks of the branch cannot be read | `unknown`, the other rows, exit code 1 |
+| another repository that an entry names cannot be read | `unknown` with the name of the entry, the other plugins, exit code 1 |
+| another repository that an entry names is not there for this account | it is another repository; exit code 0 |
+| one check failed, or is still running | `ci` with its name, and the problem `ci` |
+| GitHub has no check for the commit | `ci` with `none`, and the problem `ci` |
+| a shallow clone | `unknown` with the command that fetches the rest, exit code 1 |
+| no `marketplace.json`, none of its plugins is in this repository, or no plugin of that name | the reason on stderr, exit code 3 |
+| nothing changed since the published versions | one row `nothing` for each plugin, exit code 0 |
+
+### Requirement: Only a person publishes
+
+`/idd-release` SHALL show the check, and then ask a person, with exactly three options for each plugin: publish, not now, or deal with one item first. Before a person chose to publish it SHALL change no file of the repository, commit nothing and push nothing. In an unattended run, when another skill or a loop called it, and when nobody answers, it SHALL print the check and end. In a cloud session it SHALL NOT offer to publish.
+
+After the choice `release-scope.py ready` SHALL stop the release when something stands against it, among it that the default branch has moved since the check: what a person decided on is what goes out. The steps the repository describes for its own releases SHALL be followed. The version, the tag and the push SHALL be left to `harness-devtools:plugin-deploy`, and `/idd-release` SHALL NOT push or tag by itself, also not when that skill stops.
+
+#### Scenario: A person chooses to publish
+
+- **WHEN** a person chose to publish and `ready` prints `ok`
+- **THEN** `/idd-release` writes the version section of the changelog and the versions in the READMEs into a commit that it does not push, and calls `harness-devtools:plugin-deploy` with the version the person chose
+
+##### Example: what stands against it
+
+| | `ready` |
+| --- | --- |
+| nothing | `ok`, exit code 0 |
+| a cloud session | `stop`, exit code 1 |
+| the default branch moved after the check | `stop`, start again |
+| the checkout is on another branch, or its default branch is not the one of `origin` | `stop` |
+| a file that is not committed | `stop` |
+| `harness-devtools` is missing, or older than 3.5.0 | `stop`, with the commands that install or update it |
+
+#### Scenario: Nobody is there to decide
+
+- **WHEN** the unattended mark is set for the repository
+- **THEN** the skill prints the check, asks nothing and publishes nothing
+
+##### Example: the block that decides it
+
+| mark | the block of Step 3 prints |
+| --- | --- |
+| set by `mark_unattended` | `UNATTENDED: print the check, ask nothing, publish nothing` |
+| not set | `ATTENDED` |
+
+- **AND** no other skill of the plugin calls `idd-release`
+
+### Requirement: A released version is installed once more
+
+After a release `release-scope.py installed` SHALL install the plugin from its marketplace into an empty configuration, as somebody new does, and compare the version and the commit with the released ones. It SHALL leave the configuration of the user alone. When they differ, `/idd-release` SHALL say what is installed, SHALL NOT delete the tag or force a push, and the repair is the next version.
+
+#### Scenario: A released version is installed once more
+
+- **WHEN** the plugin was published
+- **THEN** the answer is `ok`, `wrong` with both versions and commits, or `unknown` with the reason
+
+##### Example: the answers
+
+| installed | answer | exit code |
+| --- | --- | --- |
+| the version and the commit | `ok` | 0 |
+| another version, or another commit | `wrong`, with what was expected | 1 |
+| nothing: the marketplace or the plugin cannot be installed, or there is no `claude` | `unknown`, with the reason | 2 |
