@@ -36,8 +36,28 @@ assert_eq "L2 … and both addresses are printed for the closing summary" "Filed
 FAIL_WRITE=1; file_items "$TWO"; FAIL_WRITE=""
 assert_grep "L2 the first one is refused → said, with its title" "Not filed: old logs stay — gh-egress exit 1" "$OUT"
 assert_grep "L2 … and the second one is still filed" "Filed: https://github.com/o/r/issues/102" "$OUT"
-for bad in '[]' '{}' 'not json' "$TWO $TWO" '[{"type":"bug","title":"x"}]' '[{"type":"bug","title":"","body_file":"/x"}]'; do
+FAIL_WRITE=2; file_items "$TWO"; FAIL_WRITE=""
+assert_grep "L2 a title with a backslash is printed as it is" 'Not filed: say "so" in C:\new — gh-egress exit 1' "$OUT"
+file_items '[{"type":"bug","title":"<details> is not closed","body_file":"/no-such.md"}]'
+assert_exit "L2 a title that only begins like a placeholder is one" 0 "$RC"
+while IFS= read -r bad; do
   file_items "$bad"
   assert_true "L2 the list is $bad → stops (exit $RC)" "[ $RC -ne 0 ]"
   assert_eq "L2 … and files nothing" "" "$(cat "$WROTE" 2>/dev/null)"
-done
+  assert_grep "L2 … says so" "nothing was filed" "$OUT"
+done <<ROWS
+[]
+{}
+not json
+$TWO $TWO
+[{"type":"bug","title":"x"}]
+[{"type":"bug","title":"","body_file":"$TMP/one.md"}]
+[{"type":"bug","title":" ","body_file":"$TMP/one.md"}]
+[{"type":"bug","title":"<description>","body_file":"$TMP/one.md"}]
+[{"type":"bug","title":"x\\nFiled: y","body_file":"$TMP/one.md"}]
+[{"type":"<type>","title":"x","body_file":"$TMP/one.md"}]
+[{"type":"task","title":"x","body_file":"$TMP/one.md"}]
+[{"type":"bug","title":"x","body_file":"one.md"}]
+[{"type":"bug","title":"x","body_file":"<absolute path of the body>"}]
+[{"type":"bug","title":"x","body_file":"$TMP/one.md\\n"}]
+ROWS

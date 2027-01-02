@@ -1278,12 +1278,15 @@ When `RESIDUE_TRIGGER == "true"`, AskUserQuestion per IC_R011 canonical pattern.
 ```bash
 # ITEMS: the items the person picked, as a JSON list written with the Write tool:
 # [{"type": "bug", "title": "<description>", "body_file": "<absolute path of the body, written with the Write tool>"}]
-# A ' inside the path of that file is written '\''
+# type is bug, feature, refactor, docs or meeting; title is one line. A ' inside the path of that file is written '\''
 NUMBER='<N>'; GITHUB_REPO='<OWNER/REPO>'; SCRUB_LEVEL='<SCRUB>'; ITEMS='<FILE>'
 python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" repo="$GITHUB_REPO" scrub="$SCRUB_LEVEL" file="$ITEMS" || exit 1
 COUNT=$(jq -es 'if length == 1 and (.[0] | type) == "array" and (.[0] | length) > 0
-  and all(.[0][]; [.type, .title, .body_file] | all(type == "string" and . != "")) then .[0] | length
-  else error("not one list of items that each have type, title and body_file") end' "$ITEMS") || { echo "✗ Step 3.6: nothing was filed (the message above says why)" >&2; exit 1; }
+  and all(.[0][]; ([.type, .title, .body_file] | all(type == "string"))
+    and (.type | test("\\A(bug|feature|refactor|docs|meeting)\\z"))
+    and (.title | test("\\A\\s*(<[^<>]*>\\s*)?\\z|[[:cntrl:]]") | not)
+    and (.body_file | test("\\A/[^[:cntrl:]]*\\z"))) then .[0] | length
+  else error("not one list of items that each have a type of the five, a title that is filled in, on one line, and the absolute path of a body_file") end' "$ITEMS") || { echo "✗ Step 3.6: nothing was filed (the message above says why)" >&2; exit 1; }
 I=0
 while [ "$I" -lt "$COUNT" ]; do
   TYPE=$(jq -r ".[$I].type" "$ITEMS"); TITLE=$(jq -r ".[$I].title" "$ITEMS"); BODY_FILE=$(jq -r ".[$I].body_file" "$ITEMS"); I=$((I + 1))
@@ -1304,7 +1307,7 @@ LABELS_EOF
     --title "[$TYPE] $TITLE (residue from #$NUMBER)" \
     --body-file "$BODY_FILE" \
     ${LABEL_ARGS[@]+"${LABEL_ARGS[@]}"} \
-    --scrub-attested "$SCRUB_LEVEL"); then echo "Filed: $NEW_ISSUE_URL"; else echo "Not filed: $TITLE — gh-egress exit $?" >&2; fi
+    --scrub-attested "$SCRUB_LEVEL"); then echo "Filed: $NEW_ISSUE_URL"; else printf 'Not filed: %s — gh-egress exit %s\n' "$TITLE" "$?" >&2; fi
 done
 ```
 
