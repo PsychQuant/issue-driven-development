@@ -10,6 +10,12 @@ ISSUE is `number[:key=value[,key=value…]]`. Keys:
   diag=Simple|Plan|Spectra|meeting|parked|premise1…6|premisehidden      (a trusted Diagnosis comment)
   blocking=TEXT                                             (a non-empty ### Blocking in the body)
   status=TEXT                                               (a line `**PR**: TEXT` under ## Current Status in the body)
+  by=M[+M…]                                                 (one line `> Blocked by #M` for each at the top of the body; #1000)
+  quote=TEXT                                                (a quote with that one line at the top of the body)
+  new=yes                                                   (nothing ever happened to the issue: updated_at is created_at; for REST, #995)
+  stamped=yes|status|other                                  (with diag=: that Diagnosis has the digest of the body, and the body a
+                                                            Current Status idd-update sealed; `status`: the block was changed
+                                                            since; `other`: the text above it was)
   assoc=ASSOCIATION                                         (the author_association REST gives for the author of the issue)
   comments=N                                                (total comment count the query reports)
   commenter=LOGIN                                           (one more comment, by that account)
@@ -37,6 +43,15 @@ DIAG = {
 for score in range(1, 7):   # diag=premise4: a Diagnosis that says how far the premise of the issue still holds (#673)
     DIAG[f"premise{score}"] = DIAG["Simple"] + f"\n### Premise\n- **Premise**: {score} — src/old.py of the body (line 3) is read\n"
 DIAG["premisehidden"] = DIAG["Simple"] + "\n<!--\n### Premise\n- **Premise**: 1 — an example\n-->\n"   # GitHub draws none of it (#761)
+
+
+def resume():
+    """diagnosis-resume.py as a module: what idd-diagnose and idd-update write into a body and a Diagnosis (#350)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("resume", os.path.join(HERE, "..", "..", "diagnosis-resume.py"))
+    got = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(got)
+    return got
 
 
 def fixture(name, ext):
@@ -76,13 +91,22 @@ def node(spec, out_dir):
     body, html = "A plain issue. SECRET-BODY-TEXT\n", "<p dir=\"auto\">A plain issue. SECRET-BODY-TEXT</p>"
     if "html" in opts:
         body, html = fixture(opts["html"], "md"), fixture(opts["html"], "html")
+    for line in [f"Blocked by #{m}" for m in opts.get("by", "").split("+") if m] + ([opts["quote"]] if "quote" in opts else []):
+        body, html = f"> {line}\n\n{body}", f'<blockquote>\n<p dir="auto">{line}</p>\n</blockquote>\n{html}'
     if "blocking" in opts:
         body += f"\n---\n\n## Current Status\n\n**Phase**: diagnosed\n\n### Blocking\n- {opts['blocking']}\n"
     if "status" in opts:
         body += f"\n---\n\n## Current Status\n\n**Phase**: verified\n**PR**: {opts['status']}\n"
+    report = DIAG.get(opts.get("diag"), "")
+    if "stamped" in opts:
+        status = "## Current Status\n\n**Phase**: diagnosed"
+        body = resume().splice.splice(body, status)[1]
+        report = resume().stamped(report, resume().body_digest(body)[0])
+        html += "\n<hr>\n<h2>Current Status</h2>\n<p><strong>Phase</strong>: diagnosed</p>"
+        body = {"yes": body, "status": body + "\nlater", "other": "More.\n\n" + body}[opts["stamped"]]
     comments, total = [], 0
     if "diag" in opts:
-        comments = [{"authorAssociation": "MEMBER", "body": DIAG[opts["diag"]], "author": user("me")}]
+        comments = [{"authorAssociation": "MEMBER", "body": report, "author": user("me")}]
         total = 1
     if "commenter" in opts:
         comments.append({"authorAssociation": "NONE", "body": "an outside remark", "author": user(opts["commenter"])})
@@ -105,8 +129,9 @@ def node(spec, out_dir):
     labels = [l for l in opts.get("labels", "").split("+") if l]
     return {
         "number": n,
+        **({"created": "2026-10-01T00:00:00Z", "updated": "2026-10-01T00:00:00Z"} if "new" in opts else {}),
         "title": f"Issue {n} SECRET-TITLE-TEXT",   # never requested by the helper, never printed
-        "author": None if author == "none" else {"login": author},
+        "author": actor(author) if author.startswith("bot:") else None if author == "none" else {"login": author},
         "editor": {"login": opts["editor"]} if "editor" in opts else None,
         "lastEditedAt": "2026-11-01T00:00:00Z" if ("editor" in opts or opts.get("edited") == "yes") else None,
         "labels": {"totalCount": len(labels), "nodes": [{"name": l} for l in labels]},

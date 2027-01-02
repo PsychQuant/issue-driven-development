@@ -59,7 +59,7 @@ ROW_M=$(grep -F '| `TYPE=meeting` · `VEXIT=0` |' "$ALL")
 ROW_P=$(grep -F '| `0` · `Plan` |' "$ALL")
 assert_eq   "idd-all: one meeting dispatch row" 1 "$(printf '%s\n' "$ROW_M" | grep -c .)"
 assert_eq   "idd-all: one Plan dispatch row"    1 "$(printf '%s\n' "$ROW_P" | grep -c .)"
-assert_grep "idd-all: Phase 3m calls idd-plan with --cwd" 'Phase 3m: `/idd-plan #$N --cwd $CWD`' "$ROW_M"
+assert_grep "idd-all: a run does not write a Meeting Plan, and says what does (#918)" '`/idd-plan #$N`,#918' "$ROW_M"
 assert_grep "idd-all: Phase 3p calls idd-plan with --cwd" 'Phase 3p: `/idd-plan`**（args 帶 `#$N --cwd $CWD`' "$ROW_P"
 assert_output_grep "idd-all: the Skill call for idd-plan carries --cwd" \
   'Skill(skill="issue-driven-dev:idd-plan", args="#$N --cwd $CWD")' "$ALL"

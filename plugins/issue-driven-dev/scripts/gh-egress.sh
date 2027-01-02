@@ -106,7 +106,8 @@
 #   16  cloud session (#778): the mechanical privacy line of scripts/lib/cloud-session.sh matched the exact text sent
 #       (title, body and every other value): a home or temporary path, a credential, an email address. Attended, a match
 #       that is not a credential passes when --shown names the digest of exactly that text; a credential never passes,
-#       and a scan that could not run is exit 12
+#       and a scan that could not run is exit 12. While a /idd-all run goes on, --shown counts only when the question list
+#       of the session holds a person's consent for that digest (#918, idd_cloud_released); here and for 17
 #   17  cloud session (#778): the session's hold forbids this post. `security` (a security finding): nothing public, no
 #       override. `show-first` (a condition of /idd-all's show-first list): unattended refuses; attended needs
 #       `--shown <digest>`, idd_cloud_shown_sum (scripts/lib/cloud-session.sh) of the title, the exact body bytes and
@@ -613,7 +614,7 @@ if idd_is_cloud_session; then
   # other value — not the files of the digest, which hold only the last title and the body that is sent
   { for p in "${SCAN_PARTS[@]:-}" "${META_PARTS[@]:-}"; do printf '%s\n' "$p"; done; } > "$_CL_DIR/text" || _cl_fail "the text to scan could not be assembled"
   _CL_SUM="$(idd_cloud_shown_sum "${_CL_FILES[@]}")" && [ -n "$_CL_SUM" ] || _cl_fail "the digest of the text could not be computed"
-  _CL_SHOWN=no; [ "$(idd_cloud_interaction)" = attended ] && [ -n "$SHOWN" ] && [ "$SHOWN" = "$_CL_SUM" ] && _CL_SHOWN=yes
+  _CL_SHOWN=no; [ "$(idd_cloud_interaction)" = attended ] && [ -n "$SHOWN" ] && [ "$SHOWN" = "$_CL_SUM" ] && idd_cloud_released "$_CL_SUM" && _CL_SHOWN=yes
   _CL_SEC="$(idd_cloud_secret_scan "$_CL_DIR/text")"; _CL_SRC=$?
   _CL_HITS="$(idd_cloud_privacy_scan "$_CL_DIR/text")"; _CL_PRC=$?
   # a scan that failed is no answer: refused, whatever was shown (exit 12)

@@ -329,6 +329,8 @@ fi
 
 If branch already exists from a prior aborted run, here or on origin: AskUserQuestion (checkout / `${EXPECTED}-2` suffix（`idd/<N>-` 的是 `idd/<N>-2`）/ abort). `idd/<N>` 與 `idd/<N>-` 都有自己的 commit 時區塊停下並列出兩個名稱：不替人挑，問要接著哪一條（checkout 那一條）或 abort（#935）。
 
+**run 裡（#918）**：照 [`references/run-questions.md`](../../references/run-questions.md)問（`--site existing-branch`）。沒人回答就不選，停下並把兩條路寫進 `Stopped:`。`/idd-all` 自己建好 branch 時走不到這裡。
+
 > **Concurrent-session isolation (#947)**: the `abort` branch above is the floor — it refuses rather than yanking when the tree is on another branch. A session that needs a folder of its own works in a **standalone clone** (`scripts/idd-clone.py create <N>`, the one Step 0.4 makes when the tree lock is held; set `CWD` to it), not in a git linked worktree: the spec preflight of Step 0.6 stops there (#480, #839). And **never** manually `git stash` / `git checkout` a shared tree that may hold another session's WIP to "make room" — that is the silent-data-loss path reproduced in #941↔#942 (the yank was an agentic manual action, not this documented flow). Full rule: [`references/pr-flow.md`](../../references/pr-flow.md) → "Concurrent-session isolation".
 
 > **Worktree-branch acceptance（v2.75.0+, #167）**：當 `idd-implement #N --cwd <worktree>` 跑在 `idd-worktree.sh create N` 建出的 worktree 上時，`git branch --show-current` 已是 `idd/<N>-<slug>`（git 不允許兩個 worktree 共用 default branch）。上面 `^idd/${NUMBER}(-|$)` 那條 clause 是 **slug-agnostic** 的：任何 `idd/<N>-` 後綴（或裸 `idd/<N>`）都接受為 feature branch，跳過建 branch 與 default-branch 前置檢查。不同 issue 號的 branch（如實作 #167 時落在 `idd/999-*`）不匹配，照原 resolution 走。 接受 branch 不代表走得完（#839）：repo 留規格而且帳號有寫入權時，Step 0.6 的 spec preflight 在 linked worktree 裡回 `linked-worktree` 並停下；`idd-worktree.sh` 的 worktree 只適用 [`references/worktree-isolation.md`](../../references/worktree-isolation.md) § Linked worktree 還適用於哪些工作 列的三種情形，其他情形用獨立 clone。
@@ -726,6 +728,8 @@ EOF
 **觸發**：實作時發現的根因與 Diagnosis 不符，或 issue 正文、某則 comment **已發表**的敘述被實作證明是錯的。沒有這類項目就不加。
 
 在 Implementation Complete 留言末尾加 `### Proposed Corrections` 表，一項一列。表的欄位、每一格怎麼寫、目標不是你自己寫的內容時改提什麼、attended 逐項詢問後才以 `/idd-edit … --correct` 執行、**unattended 只列不做**、本 skill 永不自己 PATCH 目標：全部照 [`idd-verify` Step 3.5](../idd-verify/SKILL.md) 的規則，這裡不另寫一份。
+
+**run 裡（#918）**：逐項照 [`references/run-questions.md`](../../references/run-questions.md)問（`--site correction`）；沒人同意就只列不做。
 
 ### Step 5.5: Open PR (PR path only, idempotent)
 

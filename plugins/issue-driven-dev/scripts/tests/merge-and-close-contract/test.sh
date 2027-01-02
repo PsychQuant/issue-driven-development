@@ -237,8 +237,8 @@ assert_grep "Phase 5 sets the title in the same block" 'PR_TITLE="' "$P5"
 assert_grep "Phase 5 opens the PR against the branch it checked" 'base="$DEFAULT_BRANCH"' "$P5"
 assert_grep "permissions: refreshing the PR body is on the table" "續跑時更新它的正文" "$PERM"
 assert_grep "permissions: a PR in someone else's repository is asked about first" "開到別人的 repo 的 PR" "$PERM"
-assert_grep "permissions: the local PR path is unattended" "本機的 PR path 一律是 unattended" "$PERM"
-assert_grep "permissions: an attended cloud run neither opens nor changes a PR that pr-check asks about (#416)" '雲端的 `(PR, attended)` 也照這樣做' "$PERM"
+assert_grep "permissions: without a clear yes the action is not done (#918)" "沒有明確同意就不做" "$PERM"
+assert_grep "permissions: a PR that pr-check asks about is a question of the run (#416, #918)" '例如 `pr-check`' "$PERM"
 assert_grep "the local CI gate has its own time limit" "ci.timeout_seconds" "$(section "$ALL" "### Phase 5c")"
 
 # ── #644: the close stage deletes the run's merged branch ──

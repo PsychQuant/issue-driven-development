@@ -12,7 +12,9 @@
 #   --person-approved  the commit the person was shown and said may be published; another commit is checked and shown
 #                      again. It releases a privacy doubt, a show-first hold and the branch's withheld record; never a
 #                      credential found in the commits, and never a security hold. In an unattended session
-#                      --person-approved and --shown count for nothing: what needs an approval stops there. A failed
+#                      --person-approved and --shown count for nothing: what needs an approval stops there. While a
+#                      /idd-all run goes on each of them counts only with a consent for that commit or digest in the
+#                      question list of the session (#918, idd_cloud_released). A failed
 #                      scan (`doubt: error:`) is never released. A credential also writes the session's security hold
 #   --title-file/--body-file  the pull request text, scanned with the same privacy line; --shown names
 #                      idd_cloud_shown_sum of the title file and the body file the person saw (a show-first hold, or a
@@ -56,6 +58,8 @@ TIP_B="$(git -C "$CWD" rev-parse -q --verify "refs/heads/$BRANCH" 2>/dev/null)" 
 if [ "$(idd_cloud_interaction)" != attended ] && { [ -n "$APPROVED" ] || [ -n "$SHOWN" ]; }; then
   echo "→ unattended: --person-approved and --shown do not count" >&2; APPROVED=""; SHOWN=""
 fi
+[ -z "$APPROVED" ] || idd_cloud_released "$APPROVED" "$CWD" || APPROVED=""
+[ -z "$SHOWN" ] || idd_cloud_released "$SHOWN" "$CWD" || SHOWN=""
 OK_SHA=no; [ "$APPROVED" = "$SHA" ] && OK_SHA=yes
 # what the person saw: the title and the body, as one digest (the algorithm gh-egress uses, idd_cloud_shown_sum)
 OK_TEXT=no; [ -n "$BODY_F" ] && [ -n "$SHOWN" ] && [ "$SHOWN" = "$(idd_cloud_shown_sum "$TITLE_F" "$BODY_F")" ] && OK_TEXT=yes

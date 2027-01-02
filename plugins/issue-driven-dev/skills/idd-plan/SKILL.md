@@ -194,6 +194,8 @@ esac
 
 印 `→ idd-plan: Aborted:` 就把那一行轉給人，以 Aborted 結束，不問、不動 change。其他情況往下問；拿到的 lock 留著，核准之後 `idd-implement` 在同一個 session 沿用它，由 `idd-close` 釋放。這次以 Aborted 結束時，印的是 `→ tree lock: taken` 才由〈還沒貼 plan 就 Aborted〉或 Step 5 釋放；`held` 是這個 session 之前就拿著的，留著。用 AskUserQuestion 問一次，選項是封閉列舉，只有這兩個，不得依性質相似類推：
 
+（`/idd-all` 的 run 裡照 [`references/run-questions.md`](../../references/run-questions.md)問，`--site existing-work`，等這一題；沒人回答照下面以 Aborted 結束，#918）
+
 - **丟掉它，核准計畫後重新 propose**：說明寫明 change 會搬進 `.git` 裡留一份；已經 commit 過的，會在目前的 branch 加一個移除它的 commit；已經 commit 的程式不動。
 - **先把內容貼到 issue 上看**：說明寫明會貼出它的 proposal、規格修改與 tasks，核准 plan 就是連同它們一起核准。
 
@@ -359,7 +361,28 @@ python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/target-place.py" sweep --repo '<owner/
 
 ### Step 4: EnterPlanMode → present plan → ExitPlanMode for approval
 
-呼叫 `EnterPlanMode` 工具進入 plan mode（read-only tool set 鎖定）。然後在 plan-mode 的視窗呈現完整 Implementation Plan markdown，並透過 `ExitPlanMode` 提交給 user approve。
+**先看是不是在 run 裡（#918）**：把 Step 2 貼出的 Implementation Plan 全文用 Write 工具寫到 repo 以外的暫存檔，再跑這一段。使用者自己叫 `/idd-plan` 時 `DIRECTIVE` 是 `no`：它會先結束被中斷的 run 留下的問題清單，計畫照常要人核准。
+
+```bash
+CWD='<CWD>'; PLAN='<FILE>'; DIRECTIVE='<yes|no>'   # 區塊自己帶值（#414），保留單引號；CWD 沒有帶 `--cwd` 就是目前的資料夾；DIRECTIVE：args 帶 UNATTENDED MODE directive 寫 yes，沒有寫 no
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" dir="$CWD" file="$PLAN" || exit 1
+case "$DIRECTIVE" in yes|no) ;; *) echo "Step 4: DIRECTIVE was not filled in: yes or no" >&2; exit 1 ;; esac
+. "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh" && . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/cloud-session.sh" || exit 1
+if idd_in_run "$DIRECTIVE" "$CWD"; then
+  SUBJECT=$(idd_cloud_shown_sum "$PLAN") && [ -n "$SUBJECT" ] || { echo "Step 4: the digest of the plan could not be computed" >&2; exit 1; }
+  echo "→ Step 4: in a run: print the plan and ask (--site plan-approval --subject plan-$SUBJECT)"
+elif [ "$DIRECTIVE" = yes ]; then echo "→ Step 4: a run without a question list: nobody is asked; go on as if nobody answered"
+else echo "→ Step 4: not in a run: EnterPlanMode"; fi
+```
+
+**印出 `in a run` 時**不呼叫 `EnterPlanMode`（hook 也會拒絕）。把計畫全文印在回覆裡，照 [`references/run-questions.md`](../../references/run-questions.md)問（`--site plan-approval`，`--subject` 照抄區塊印的，選項是核准、修改、不做，`default:` 是「照這份計畫實作」），等一次：
+
+- 核准 → 照 Step 5 的 Approved。
+- 修改 → 改 Implementation Plan 留言與那個暫存檔，再跑一次上面的區塊，用新的 `--subject` 再問一次：改過的計畫是新的一題，先前的回答不算數。
+- 不做 → 照 Step 5 的 Aborted，run 停下。
+- 沒人回答 → 照 Step 5 的 Approved 往下，並在 Implementation Plan 留言加一行 `**Approval**: 沒有人回答，照計畫實作（/idd-all run）`。沒有核准的計畫不擋合併。
+
+**印出 `not in a run` 時**，呼叫 `EnterPlanMode` 工具進入 plan mode（read-only tool set 鎖定）。然後在 plan-mode 的視窗呈現完整 Implementation Plan markdown，並透過 `ExitPlanMode` 提交給 user approve。
 
 > **重要**: 在 plan mode 期間 **不能呼叫任何 stateful tool**（Edit / Write / Bash with mutations / gh commenting / etc.）— runtime 會 reject。所以 Implementation Plan comment 必須在 Step 2 就 post 完，Step 4 只用 `EnterPlanMode` / `ExitPlanMode` 這兩個 mode-control tool。
 
@@ -403,7 +426,7 @@ Skill(skill="issue-driven-dev:idd-implement", args="#NNN")                      
 Skill(skill="issue-driven-dev:idd-implement", args="#NNN --spec-change <名稱>")     # 要寫規格時（#480）
 ```
 
-本 skill 是帶 `--cwd` 被呼叫的話（#389），兩種寫法的 args 都再加上 `--cwd $CWD`（例：`args="#NNN --cwd $CWD"`），讓 idd-implement 在同一個 local clone 上建 branch 與 commit；不帶的話它會落在 session cwd。本 skill 的 args 帶 `--pr --pr-by-caller`（`/idd-all` 的 PR path，#416）時也原樣轉給 idd-implement：PR 由 idd-all 在 verify 之後開，idd-implement 不先開一個。
+本 skill 是帶 `--cwd` 被呼叫的話（#389），兩種寫法的 args 都再加上 `--cwd $CWD`（例：`args="#NNN --cwd $CWD"`），讓 idd-implement 在同一個 local clone 上建 branch 與 commit；不帶的話它會落在 session cwd。本 skill 的 args 帶 `--pr --pr-by-caller`（`/idd-all` 的 PR path，#416），或帶 `--no-pr`（direct-commit）、`UNATTENDED MODE` 那一行時，也原樣轉給 idd-implement：PR 由 idd-all 在 verify 之後開，idd-implement 不先開一個。
 
 idd-implement 會偵測到 issue 已有 `## Implementation Plan` comment（Step 2 post 的），不另貼 plan：要寫規格時在它的 Step 2 用核准的名稱以輕量形式 propose，propose 完把 change 的 tasks 另貼成一則 `## Spec tasks (change <名稱>)` 留言，這則核准過的 Implementation Plan 一個字都不改（#499）；有 change 時 Step 2.5 只略過 TaskList（進度記在 `tasks.md`）；不寫規格時照舊在 Step 2.5 bootstrap TaskList。之後進 Step 3 TDD loop。
 
@@ -423,7 +446,7 @@ phase 流程：`diagnosed` → (idd-plan Step 4 completed) `planning` → (idd-i
 
 ## 鐵律
 
-- **不跳過 EnterPlanMode**。AskUserQuestion 是不夠的 — 它只是 yes/no 確認，agent 仍有「忘了就動手」的可能。`EnterPlanMode` 用 runtime constraint 強制 read-only。
+- **不跳過 EnterPlanMode**（`/idd-all` 的 run 例外，見 Step 4）。AskUserQuestion 是不夠的 — 它只是 yes/no 確認，agent 仍有「忘了就動手」的可能。`EnterPlanMode` 用 runtime constraint 強制 read-only。
 - **Implementation Plan 必須先 post 到 issue 才 enter plan mode**。Plan mode 期間不能 post，沒先 post 就沒 audit trail。
 - **不在 plan mode 期間呼叫 stateful tools**。Runtime 會 reject，但更重要的是 design intent — plan mode 是 deliberation moment，不是 execution moment。
 - **Aborted 不直接 close issue**。User 可能只是「現在不想做」，不是「永遠不做」。phase 留在 `diagnosed`，不改成 `closed`，也不改成 `needs-fix`（那是 verify 沒過，#500），留 escape hatch。
@@ -470,16 +493,14 @@ idd-implement 偵測到 issue 上最新的 plan 是本 skill 貼、人核准過�
 
 ## 與 idd-all 的整合
 
-`idd-all` Phase 3 的 routing **依 interaction 軸分流**，Plan tier 的兩種模式走不同路（#292 之後）。normative source 是 [`idd-all/SKILL.md`](../idd-all/SKILL.md) 的 dispatch table；本表與它衝突時以它為準：
+`idd-all` Phase 3 的 routing：normative source 是 [`idd-all/SKILL.md`](../idd-all/SKILL.md) 的 dispatch table；本表與它衝突時以它為準：
 
-| Complexity | attended | unattended |
+| Complexity | `/idd-all` 的 run | `--in-chain` 的 sub-run |
 |---|---|---|
-| `Simple` | Phase 3a：`/idd-implement` | Phase 3a：`/idd-implement` |
-| `Plan` | **Phase 3p：`/idd-plan`** —— 本 skill 的 `EnterPlanMode` 閘門照常 fire，approve 後由本 skill chain 到 `/idd-implement` | Phase 3a：`/idd-implement` 直送，final report 標記 `[Plan tier deliberation skipped under unattended mode]` |
+| `Simple` | Phase 3a：`/idd-implement` | 同左 |
+| `Plan` | **Phase 3p：`/idd-plan`** —— 貼出計畫、印出來問一次（Step 4 的〈run 裡〉），沒人回答就照做，由本 skill chain 到 `/idd-implement` | Phase 3a：`/idd-implement` 直送，final report 標記 `[Plan tier deliberation skipped under unattended mode]` |
 | `Spectra` | Phase 3b：`spectra-discuss → propose → apply` | 同左 |
 
-**降級只發生在 unattended。** Plan tier 的價值是 user approval：unattended 沒有 user 在鍵盤前，閘門無從等待，所以那條路徑是**刻意**的降級、而且必須在報告裡講出來。attended 相反 —— 把 plan 呈現給 user 正是 attended 模式存在的理由之一。
+**跳過計畫只發生在 `--in-chain`，與已經有計畫、接著做的 run。** 其他的 run 都把計畫寫出來、印出來，讓人有機會改；沒有核准不擋合併（#918）。
 
-> **本段曾經是一句全稱句**（#317）：「**idd-all 不該走 Plan path**…應該 fallback 走 Simple path」。它的 unattended 半段是對的，錯在把一個分支的結論寫成無條件的 —— 而 #292 之後，attended `idd-all` 走的正是 `/idd-plan`。以本檔為準的讀者會得到與實際行為相反的結論。**能列舉的就列舉**：兩種模式各佔一格，不要先寫一句總括再補例外。
-
-**type=meeting 先於上表任何一列**（#383）：attended → Phase 3m：本 skill 寫 `## Meeting Plan`，skip-chain，不接 `/idd-implement`；unattended → 停在 `diagnosed`，不跑本 skill，Action item 指向 `/idd-plan` 或 `/idd-close`。以 idd-all 的 dispatch table 為準。
+**type=meeting 先於上表任何一列**（#383）：`/idd-all` 停在 `diagnosed`，不跑本 skill，Action item 指向 `/idd-plan` 或 `/idd-close`；Meeting Plan 由人直接跑本 skill 寫（skip-chain，不接 `/idd-implement`）。以 idd-all 的 dispatch table 為準。

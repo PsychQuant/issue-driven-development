@@ -19,7 +19,7 @@ PLUGIN="$(cd "$HERE/../../.." && pwd)"
 ROWS="$PLUGIN/scripts/clarity-rows.py"; GATE="$PLUGIN/scripts/clarity-gate.py"; SK="$PLUGIN/skills"
 git_fixture_setup; trap 'git_fixture_cleanup' EXIT
 W=$(git_fixture_mktemp) || exit 1
-unset IDD_ALL_UNATTENDED IDD_GH_BIN
+unset IDD_ALL_UNATTENDED IDD_GH_BIN IDD_RUNS_DIR; export CLAUDE_CODE_SESSION_ID=rows-test
 
 H4='| Type | Source | Question for you | Status |
 |---|---|---|---|'
@@ -279,11 +279,31 @@ CRLF=$(printf '%s' "$SIX" | sed "s/$/$(printf '\r')/")
 apply "$CRLF" --status resolved=5,x
 assert_eq "C15 CRLF line ends stay" "1" "$(printf '%s' "$CRLF" | diff - "$W/new" | grep -c '^>.*'"$(printf '\r')"'$')"
 
+# spectra-scenario: idd-clarify / A row nobody answered in a run / what is written
+ids() { list "$1"; field id; }
+defer() { printf '[{"row": %s, "id": "%s", "action": "defer"}]' "$2" "$(ids "$1" | cut -d' ' -f"$3")" > "$W/defer.json"; apply "$1" --answers "$W/defer.json"; }
+defer "$SIX" 3 2
+assert_eq "C90 defer: the table gets a Reason column, and only that row a value in it" '| Type | Source | Question for you | Status | Reason |
+|---|---|---|---| --- |
+| missing-context | "c" | three? | deferred | unattended-auto-Step-4.6-deferred |' "$(changed "$SIX")"
+printf '[{"row": 1, "id": "%s", "action": "defer"}, {"row": 3, "id": "%s", "action": "defer"}, {"row": 5, "id": "%s", "action": "defer"}, {"row": 6, "id": "%s", "action": "defer"}]' $(ids "$SIX" | cut -d' ' -f1,2,4,5) > "$W/defer.json"
+apply "$SIX" --answers "$W/defer.json"
+assert_eq "C91 several at once: one Reason column for each table" "0 2 4" "$RC $(grep -c '| Reason |$' "$W/new") $(grep -c "deferred | $AUTO |" "$W/new")"
+assert_eq "C92 … and the gate counts them as its own" "DEFERRED_AUTO=4" "$(python3 -I "$GATE" --issue 42 < "$W/new" 2>/dev/null | grep -o 'DEFERRED_AUTO=[0-9]*')"
+R5="### Clarity Surface
+
+$H5
+| ambiguity | \"a\" | ? | surfaced |  |
+| ambiguity | \"b\" | ? | surfaced |"
+defer "$R5" 2 2; assert_eq "C93 a table with the column: the cell is filled, a short row gets it" "| ambiguity | \"b\" | ? | deferred | $AUTO |" "$(changed "$R5")"
+printf '[{"row": 1, "id": "%s", "action": "defer", "reason": "x"}]' "$(ids "$SIX" | cut -d' ' -f1)" > "$W/defer.json"; apply "$SIX" --answers "$W/defer.json"
+assert_exit "C94 a deferred row has no reason of its own" 2 "$RC"
+
 # ── the blocks, as written, with stand-ins for gh and gh-egress.sh ──
 mkdir -p "$W/bin" "$W/root" "$W/home" "$W/clone/sub"
 git_fixture_init "$W/clone"
 mkdir -p "$W/root/scripts/lib"
-cp "$ROWS" "$GATE" "$PLUGIN/scripts/target-place.py" "$PLUGIN/scripts/block-values.py" "$PLUGIN/scripts/idd-edit-helper.py" "$W/root/scripts/"
+cp "$ROWS" "$GATE" "$PLUGIN/scripts/run-questions.py" "$PLUGIN/scripts/target-place.py" "$PLUGIN/scripts/block-values.py" "$PLUGIN/scripts/idd-edit-helper.py" "$W/root/scripts/"
 cp "$PLUGIN/scripts/lib/"*.py "$PLUGIN/scripts/lib/unattended-state.sh" "$W/root/scripts/lib/"
 cat > "$W/bin/gh" <<'STUB'
 #!/usr/bin/env bash
@@ -306,11 +326,13 @@ cut_block() { # skill, heading, n → the n-th bash block below the heading, its
   awk -v h="$2" -v n="$3" 'index($0, h) == 1 { on = 1; next } on && /^### / { exit }
     on && /^```bash$/ { c++; f = (c == n); next } /^```$/ { f = 0 } on && f' "$SK/$1/SKILL.md" \
     | sed -e "s|'<N>'|'42'|" -e "s|'<OWNER/REPO>'|'o/r'|" -e "s|'<FILE>'|'$W/answers.json'|" -e "s|'<SCRUB>'|'warn'|" \
-      -e "s|'<CWD>'|'${CWD_VALUE:-$W/clone}'|"
+      -e "s|'<CWD>'|'${CWD_VALUE:-$W/clone}'|" -e "s/'<yes|no>'/'${DIRECTIVE:-no}'/"
 }
 cut_block idd-diagnose '### Step 0.5: Clarity Surface PR Gate' 1 > "$W/gate.sh"
 CWD_VALUE="$W/clone/sub" cut_block idd-diagnose '### Step 0.5: Clarity Surface PR Gate' 1 > "$W/gate-sub.sh"
 CWD_VALUE="$W/gone" cut_block idd-diagnose '### Step 0.5: Clarity Surface PR Gate' 1 > "$W/gate-gone.sh"
+DIRECTIVE=yes cut_block idd-diagnose '### Step 0.5: Clarity Surface PR Gate' 1 > "$W/gate-run.sh"
+DIRECTIVE=yes cut_block idd-clarify '### Step 6.5: ' 1 > "$W/ask-run.sh"
 cut_block idd-diagnose '### Step 0.5: Clarity Surface PR Gate' 2 > "$W/gate-answers.sh"
 cut_block idd-clarify '### Step 6.5: ' 1 > "$W/ask.sh"
 CWD_VALUE="$W/gone" cut_block idd-clarify '### Step 6.5: ' 1 > "$W/ask-gone.sh"
@@ -336,7 +358,7 @@ answers() { # action of each listed row, in order → $W/answers.json
   list "$(cat "$BODY_FILE")"; ids=$(field id); rows=$(field row)
   { printf '['
     for a in "$@"; do
-      printf '%s{"row": %s, "id": "%s", "action": "%s", "reason": "chosen"}' "$sep" "$(echo "$rows" | cut -d' ' -f$i)" "$(echo "$ids" | cut -d' ' -f$i)" "$a"
+      printf '%s{"row": %s, "id": "%s", "action": "%s"%s}' "$sep" "$(echo "$rows" | cut -d' ' -f$i)" "$(echo "$ids" | cut -d' ' -f$i)" "$a" "$([ "$a" = defer ] || printf ', "reason": "chosen"')"
       sep=','; i=$((i + 1))
     done; printf ']'; } > "$W/answers.json"
 }
@@ -436,6 +458,22 @@ for sh in $SHELLS; do
   assert_eq "D28 … or where the session is: not asked either" "1|" "$RC|$(field row)"
   run "$sh" gate-gone; assert_eq "D29 the folder does not exist → stops, nothing read or asked" "1||0" "$RC|$(field row)|$(grep -c . "$GH_LOG")"
   refute_grep "D29b … a value to put right is no stop of the diagnosis" "Diagnose stopped" "$OUT$ERR"
+
+  # spectra-scenario: idd-diagnose-clarity-gate / A run asks and nobody answers
+  state mark "$W/clone"; (export HOME="$W/home"; python3 -I "$PLUGIN/scripts/run-questions.py" begin --repo o/r > /dev/null)
+  run "$sh" gate-run; assert_eq "D29c a run with a question list: the rows are asked, marker or not" "10|1 2" "$RC|$(field row)"
+  run "$sh" ask-run; assert_eq "D29d … after a scan as well" "10|1 2" "$RC|$(field row)"
+  run "$sh" gate-run PUSH=false; assert_eq "D29e … but not without write access: refused as before" "1|" "$RC|$(field row)"
+  answers resolved defer; run "$sh" gate-answers
+  assert_eq "D29f nobody answered one of them: written, and the diagnosis goes on" "0|yes" "$RC|$(sent)"
+  assert_grep "D29g … as deferred with the registered reason" "DEFERRED_AUTO=1" "$OUT"
+  printf '%s' "$ONE_AUTO" > "$BODY_FILE"; run "$sh" gate-run; assert_eq "D29h a row an earlier run deferred is asked again" "10|1" "$RC|$(field row)"
+  # a run broken off with Esc: its list is open and its marker is here, and a person calls the skill themselves
+  printf '%s' "$TWO" > "$BODY_FILE"; run "$sh" gate; assert_eq "D29j the skill a person calls asks as it always did" "10|1 2" "$RC|$(field row)"
+  assert_grep "D29k … and says that the list was left over" "broken off is ended" "$ERR"
+  state mark "$W/clone"; run "$sh" gate-run; assert_eq "D29l … that list is ended: the directive alone is no run" "1|" "$RC|$(field row)"
+  state clear "$W/clone"; sed "s/DIRECTIVE='yes'/DIRECTIVE='<yes|no>'/" "$W/gate-run.sh" > "$W/gate-unfilled.sh"
+  run "$sh" gate-unfilled; assert_exit "D29m DIRECTIVE not filled in → stops" 1 "$RC"
 
   # spectra-scenario: idd-diagnose-clarity-gate / The body already mentions somebody / which logins are attested
   printf '%s' "$MENTIONED" > "$BODY_FILE"; answers resolved resolved

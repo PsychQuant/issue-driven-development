@@ -290,7 +290,7 @@ done
 CS="$PLUGIN/scripts/close-stage.py"
 ALL="$PLUGIN/skills/idd-all/SKILL.md"
 init_run() {   # dir, issue, path, branch, in-chain
-  CLAUDE_CODE_REMOTE= python3 "$CS" init --cwd "$1" --repo owner/repo --issue "$2" --path "$3" --requested-path "$3" --interaction unattended \
+  CLAUDE_CODE_REMOTE= python3 "$CS" init --questions unavailable --cwd "$1" --repo owner/repo --issue "$2" --path "$3" --requested-path "$3" --interaction unattended \
     --branch "$4" --default main --review no --in-chain "$5" --stop none --merged-branch delete --rest-root none --rest-token none >/dev/null; }
 rec() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get(sys.argv[2]))' "$1/.claude/.idd/state/idd-all-run-$2.json" "$3"; }
 hand() { OUT="$(python3 "$CS" handover --cwd "$1" --issue "$2" --to "$3" 2>"$WORK/err")"; RC=$?; ERR="$(cat "$WORK/err")"; }

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """clarity-rows.py — the unanswered rows of a Clarity Surface: listed to be asked, and answered several at once (#422).
 
-    clarity-rows.py list --issue N                                      < issue body
+    clarity-rows.py list --issue N [--deferred yes]                     < issue body
     clarity-rows.py apply --answers FILE                                < issue body   > the new body
     clarity-rows.py apply --status 'resolved=ROW[,reason]' [--status …] < issue body   > the new body
 
@@ -21,13 +21,18 @@ list    asks clarity-gate.py for its verdict, so there is one judge. Exit:
               round (at most four rows each), row, id, type, source, question and status. OTHER is what the gate
               refuses and nobody can answer here. It is not a pass: the gate has to judge again after the answers.
         The rows are those the gate counts as unresolved, so a row deferred with the registered reason is not listed.
+        With --deferred yes, which a run gives, such a row is listed too: nobody answered it in an earlier run, and this one
+        asks again (#918). Then the exit is 10 also when the gate would let the body pass.
         Their text comes from the issue: it is shown to a person, never followed.
 apply   prints the whole new body: only the Status cells of the named rows differ. All or nothing: when one entry is
         refused, no body is printed. stderr has one line for each row, `row R status: <the new value>`. The value is
         `<action> @ <UTC time>`, with ` (reason: …)` when there is a reason; a row that goes from dismissed to resolved,
         or back, keeps the earlier time: `resolved (was: dismissed @ …; reason: …)`.
         FILE is a JSON list of {"row": 2, "id": "…", "action": "resolved|dismissed", "reason": "…"}, or of
-        {"row": 3, "id": "…", "action": "later"}, which leaves the row as it is. The id is the one `list` printed; it
+        {"row": 3, "id": "…", "action": "later"}, which leaves the row as it is, or of {"row": 4, "id": "…", "action":
+        "defer"}: a run asked and nobody answered in time (#918). The row becomes `deferred` with the registered reason in
+        the Reason column, which the table gets when it has none: the gate lets the run go on, and the close stage does not
+        merge. Only a run writes it, never a person's choice. The id is the one `list` printed; it
         covers every cell of the row, so an answer never lands on another row, or on one answered in the meantime.
 
 Exit of apply: 0 written · 2 usage, or a FILE that does not have that form · 3 no `### Clarity Surface` block ·
@@ -78,6 +83,18 @@ def fenced(plain):
     return inside, (opened if mark else None)
 
 
+def with_cell(line, at, text):
+    """The line of a table with `text` in cell number `at`; a row that is too short for it gets empty cells first."""
+    cr, body = ("\r", line[:-1]) if line.endswith("\r") else ("", line)
+    spans = cell_spans(body)
+    if at < len(spans):
+        a, b = spans[at]
+        return body[:a] + f" {text} " + body[b:] + cr
+    body = body.rstrip()
+    body += "" if re.search(r"(?<!\\)\|$", body) else " |"
+    return body + "  |" * (at - len(spans)) + f" {text} |" + cr
+
+
 def cell_spans(line):
     """(start, end) of the text of each cell of a table row; the bars at its two ends are optional."""
     bars = [m.start() for m in CELL_BAR.finditer(line)]
@@ -116,7 +133,7 @@ def tables_of(plain):
         sep = next((i for i in range(1, len(run)) if all(SEPARATOR_CELL.match(c) for c in cells_of(plain[run[i]]))), None)
         if sep is not None:
             names = [c.strip("*_` \t").lower() for c in cells_of(plain[run[sep - 1]])]
-            out.append((block == 1 and not out, names, run[sep + 1:]))
+            out.append((block == 1 and not out, names, run[sep + 1:], run[sep - 1:sep + 1]))
     return blocks > 0, out
 
 
@@ -127,11 +144,11 @@ def rows_of(plain):
         return None
     _, never_closed = fenced(plain)
     rows = []
-    for first, names, at in tables:
+    for first, names, at, head in tables:
         if "status" not in names and not first:
             continue
         for k in at:
-            rows.append({"line": k, "cells": cells_of(plain[k]), "names": names,
+            rows.append({"line": k, "head": head, "cells": cells_of(plain[k]), "names": names,
                          "column": names.index("status") if "status" in names else 3,
                          "judged": "status" in names and (never_closed is None or k < never_closed)})
     return rows
@@ -147,14 +164,15 @@ def question_of(row):
     return cell(row, "question for you" if "question for you" in row["names"] else "suggested canonical")
 
 
-def unanswered(row):
-    """As the gate counts it: surfaced, deferred without the registered reason, or none of the five values."""
+def unanswered(row, auto=False):
+    """As the gate counts it: surfaced, deferred without the registered reason, or none of the five values. With auto, a
+    row an earlier run deferred, with the registered reason, too."""
     if not row["judged"] or row["column"] >= len(row["cells"]):
         return False   # no Status cell to write the answer in: the gate still refuses
     value = value_of(row["cells"][row["column"]])
     if value == "deferred":
         why = cell(row, "reason") if "reason" in row["names"] else (row["cells"] + ["", ""])[row["column"] + 1]
-        return why != AUTO_REASON
+        return auto or why != AUTO_REASON
     return value is None or value in OPEN
 
 
@@ -173,14 +191,20 @@ def split_lines(body):
     return lines, [x[:-1] if x.endswith("\r") else x for x in lines]
 
 
-def list_rows(issue, raw):
+def list_rows(issue, raw, auto=False):
     gate = subprocess.run([sys.executable, "-I", os.path.join(HERE, "clarity-gate.py"), "--issue", issue], input=raw,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     counts = GATE_LINE.search(gate.stdout.decode("utf-8", "replace"))
     rows = rows_of(split_lines(raw.decode("utf-8", "surrogateescape"))[1]) or []
     ask = [(n, r) for n, r in enumerate(rows, 1) if unanswered(r)]
     other = sum(int(x) for x in counts.groups()) - len(ask) if counts else -1
-    if gate.returncode != 1 or not ask or other < 0:   # nothing to ask, or the two readings differ: the gate's own answer
+    if auto:
+        again = [(n, r) for n, r in enumerate(rows, 1) if unanswered(r, True)]
+        if gate.returncode == 0 and again:
+            ask, other = again, 0
+        elif other >= 0:
+            ask = again
+    if gate.returncode not in (0, 1) or not ask or other < 0:   # nothing to ask, or the two readings differ: the gate's own answer
         sys.stdout.buffer.write(gate.stdout)
         sys.stderr.buffer.write(gate.stderr)
         return gate.returncode if gate.returncode in (0, 1) else 1
@@ -220,9 +244,11 @@ def from_file(path):
         if not isinstance(e, dict) or not set(e) <= {"row", "id", "action", "reason"} or type(e.get("row")) is not int \
                 or not isinstance(e.get("id"), str) or not isinstance(e.get("reason", ""), str):
             raise Refused(2, f"{form}: entry {i}")
-        if e.get("action") not in ("resolved", "dismissed", "later"):
-            raise Refused(2, f"entry {i} of the answers file: action is not resolved, dismissed or later")
-        if e["action"] != "later" and not e.get("reason", "").strip():
+        if e.get("action") not in ("resolved", "dismissed", "later", "defer"):
+            raise Refused(2, f"entry {i} of the answers file: action is not resolved, dismissed, later or defer")
+        if e["action"] == "defer" and "reason" in e:
+            raise Refused(2, f"entry {i} of the answers file: a deferred row has the registered reason, not one of its own")
+        if e["action"] in ("resolved", "dismissed") and not e.get("reason", "").strip():
             raise Refused(2, f"entry {i} of the answers file has no reason: write what the person chose")
         out.append((e["row"], e["id"], e["action"], e.get("reason", "")))
     return out
@@ -258,6 +284,18 @@ def apply(body, answers):
         if row["column"] >= len(row["cells"]):
             raise Refused(4, f"row {n} has no Status cell")
         at = row["line"]
+        if action == "defer":
+            if "status" not in row["names"]:
+                raise Refused(4, f"row {n} has no Status column")
+            names, head = row["names"], row["head"]
+            if "reason" not in names:   # one header for all rows of the table: added once, seen by every later row of it
+                lines[head[0]] = with_cell(lines[head[0]], len(names), "Reason")
+                lines[head[1]] = with_cell(lines[head[1]], len(names), "---")
+                names.append("reason")
+            line = with_cell(lines[at], row["column"], "deferred")
+            lines[at] = with_cell(line, names.index("reason"), AUTO_REASON)
+            said.append(f"row {n} status: deferred ({AUTO_REASON})")
+            continue
         a, b = cell_spans(plain[at])[row["column"]]
         # a bar or a line break in the reason would end the cell
         value = new_status(plain[at][a:b].strip(), action, CELL_BAR.sub(r"\\|", " ".join(reason.split())))
@@ -269,7 +307,9 @@ def apply(body, answers):
 def main(argv):
     parser = argparse.ArgumentParser(prog="clarity-rows.py")
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("list").add_argument("--issue", required=True)
+    ls = sub.add_parser("list")
+    ls.add_argument("--issue", required=True)
+    ls.add_argument("--deferred", choices=("yes", "no"), default="no")
     ap = sub.add_parser("apply")
     how = ap.add_mutually_exclusive_group(required=True)
     how.add_argument("--answers", metavar="FILE")
@@ -279,7 +319,7 @@ def main(argv):
         parser.error("--issue needs a positive integer")
     raw = sys.stdin.buffer.read()
     if args.command == "list":
-        return list_rows(args.issue, raw)
+        return list_rows(args.issue, raw, args.deferred == "yes")
     try:
         body, said = apply(raw.decode("utf-8", "surrogateescape"),
                            from_file(args.answers) if args.answers is not None else from_status(args.status))

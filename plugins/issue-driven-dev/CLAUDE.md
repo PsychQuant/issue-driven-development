@@ -36,7 +36,7 @@ skill source tree；既有 `SKILL.md` 可以繼續使用 Claude-native tool cont
 
 ## Skills
 
-**人只打四個命令（#457，封閉列舉，不得依性質類推第五個）**：`/idd-issue`、`/idd-all`、`/idd-list`、`/idd-close`。其他 skill 的 frontmatter 都有 `user-invocable: false`：不在 `/` 選單，人在訊息開頭打 `/name` 不會執行，Claude 與其他 skill 照常呼叫。不設 `disable-model-invocation`，設了連 Claude 都不能呼叫。新增 skill 時預設要有這一行；入口有增減時，同一個變更改本段、`README.md`、`references/usecase-routing.md` 與 `skill-description-contract` suite。
+**人只打五個命令（#457、#1004，封閉列舉，不得依性質類推第六個）**：`/idd-issue`、`/idd-all`、`/idd-list`、`/idd-close`、`/idd-release`。其他 skill 的 frontmatter 都有 `user-invocable: false`：不在 `/` 選單，人在訊息開頭打 `/name` 不會執行，Claude 與其他 skill 照常呼叫。不設 `disable-model-invocation`，設了連 Claude 都不能呼叫。新增 skill 時預設要有這一行；入口有增減時，同一個變更改本段、`README.md`、`references/usecase-routing.md` 與 `skill-description-contract` suite。
 
 不叫使用者自己跑 `/idd-update`：需要同步現況的 skill 自己呼叫它。
 
@@ -53,6 +53,7 @@ skill source tree；既有 `SKILL.md` 可以繼續使用 Claude-native tool cont
 **輔助 skills（流程外與 comment 管理）**：
 | Skill | 防止的失敗 | 用途 |
 |-------|-----------|------|
+| `idd-release` | 改動漏在 changelog 之外、現有用法失效卻沒有標 BREAKING、版本號選小了 | 用 marketplace 發布自己 plugin 的 repo：列出上一版之後合併的改動與對不上的地方、建議版本號（`scripts/release-scope.py`）；人選了「發布」才交給 `harness-devtools:plugin-deploy`，再裝一次確認。無人值守時只印檢查；`/idd-all`、`/loop` 不發布（#1004）|
 | `idd-update` | Issue body 過時，要讀完所有 comments 才知道現狀 | 同步 body Current Status 區塊 |
 | `idd-list` | 不知道有什麼要做、漏掉卡 verify 的 issue | 列出 open issues 含 IDD phase + 建議 next action |
 | `idd-find` | 重複 diagnose 已解過的問題；忘記舊 fix 在哪 | 語意查找 open+closed 全語料（GitHub relevance + phase/PR overlay）；surfacing-only、read-only（v2.97.0+，#139）|
@@ -66,7 +67,7 @@ skill source tree；既有 `SKILL.md` 可以繼續使用 Claude-native tool cont
 **Orchestrator skill**：
 | Skill | 防止的失敗 | 用途 |
 |-------|-----------|------|
-| `idd-all` | 手動跑 5 個 idd-* 太繁瑣、容易漏步驟、orchestration 一致性 | 一鍵跑完 issue→diagnose→implement→verify。v2.46.0+ **從 `pr_policy` + `--pr/--no-pr` 解析 `(path, interaction)` tuple**：`(PR, unattended)` = feature branch + push + PR + sub-skill UNATTENDED MODE（v2.40.0 default + `/loop` friendly）；`(direct-commit, attended)` = 留當前 branch + 不開 PR + sub-skill native attended（HITL）。verify gate 判定乾淨、guardrail 全過就 merge（PR）或在預設 branch 上 push（direct-commit），再以 `ORCHESTRATED BY /idd-all` 跑 `/idd-close`，回報 `Done:`／`Undo:`（#392）；沒過就停在 verified 回報 `Stopped:`；v4.3.0+ 設了停止模式（`--stop` 或 config `verify_stop.mode`）時，要不要再修、停下時合不合併由 `close-stage.py next` 依模式回答，不乾淨的一輪也可能合併（#595）；`--review` 停在 verified、不 merge 不 close。Spectra path 走 discuss→propose→apply chain — v2.46.0。v2.83.0+ **multi-issue batch mode**（`idd-all #a #b #c`）= conflict-class-**ordered sequential** backlog drain（#182；真並發 stateful lane 為 **deferred**——within-window agent teams 是 worktree-isolation 的 Case A、TeamCreate 已廢棄；conflict-class taxonomy 是「手動/未來並行」的安全契約，見 [`references/parallel-orchestration.md`](references/parallel-orchestration.md)）。不帶 issue（或單獨的 `rest`）= **rest mode**（#478）：`scripts/rest-queue.py` 把每張 open issue 分進九類之一，只逐張跑 candidate，path（預設 PR；使用者選了才是 direct-commit，#583）與 `--review` 存在 run 的狀態裡，每一張在自己的資料夾（`.claude/worktrees/rest-<N>/` 的 clone）跑、啟動的工作樹不動，rest 不刪資料夾、報告列出每一個由人刪（各位置的處理見 `references/working-tree-writers.md`），已有 PR 或 branch 的記為 existing work 不接手（#566），最後印一份總報告。**合併後刪掉這次 run 的 branch**（#644）：close stage 合併 PR 之後，遠端與本機的 branch 在 tip 等於 PR head 時刪掉（遠端那一條另外要沒有別的 open PR 用到它），回報附還原指令；`--keep-branch` 或 config `merged_branch: keep` 保留 |
+| `idd-all` | 手動跑 5 個 idd-* 太繁瑣、容易漏步驟、orchestration 一致性 | 一鍵跑完 issue→diagnose→implement→verify。v2.46.0+ **從 `pr_policy` + `--pr/--no-pr` 解析 `(path, interaction)` tuple**：`(PR, unattended)` = feature branch + push + PR + sub-skill UNATTENDED MODE（v2.40.0 default + `/loop` friendly）；`(direct-commit, unattended)` = 留當前 branch + 不開 PR。兩條 path 的問題都印出來、run 照預設往下走、只在需要答案的那一步等一次 120 秒（#918）。verify gate 判定乾淨、guardrail 全過就 merge（PR）或在預設 branch 上 push（direct-commit），再以 `ORCHESTRATED BY /idd-all` 跑 `/idd-close`，回報 `Done:`／`Undo:`（#392）；沒過就停在 verified 回報 `Stopped:`；v4.3.0+ 設了停止模式（`--stop` 或 config `verify_stop.mode`）時，要不要再修、停下時合不合併由 `close-stage.py next` 依模式回答，不乾淨的一輪也可能合併（#595）；`--review` 停在 verified、不 merge 不 close。Spectra path 走 discuss→propose→apply chain — v2.46.0。v2.83.0+ **multi-issue batch mode**（`idd-all #a #b #c`）= conflict-class-**ordered sequential** backlog drain（#182；真並發 stateful lane 為 **deferred**——within-window agent teams 是 worktree-isolation 的 Case A、TeamCreate 已廢棄；conflict-class taxonomy 是「手動/未來並行」的安全契約，見 [`references/parallel-orchestration.md`](references/parallel-orchestration.md)）。不帶 issue（或單獨的 `rest`）= **rest mode**（#478）：`scripts/rest-queue.py` 把每張 open issue 分進九類之一，只逐張跑 candidate，path（預設 PR；使用者選了才是 direct-commit，#583）與 `--review` 存在 run 的狀態裡，每一張在自己的資料夾（`.claude/worktrees/rest-<N>/` 的 clone）跑、啟動的工作樹不動，rest 不刪資料夾、報告列出每一個由人刪（各位置的處理見 `references/working-tree-writers.md`），已有 PR 或 branch 的記為 existing work 不接手（#566），最後印一份總報告。**合併後刪掉這次 run 的 branch**（#644）：close stage 合併 PR 之後，遠端與本機的 branch 在 tip 等於 PR head 時刪掉（遠端那一條另外要沒有別的 open PR 用到它），回報附還原指令；`--keep-branch` 或 config `merged_branch: keep` 保留 |
 | `idd-all-chain` | Root issue 衍生鏈被切成 N 個獨立 PR,reviewer 失去 holistic view;手動逐一跑 `/idd-all #M` 太繁瑣 | **chain-solve mode**(v2.55.0+ single-root,v2.60.0+ multi-root):驅動 root issue + auto-emergent spawn(sub-skill sister sweep / verify follow-up / mid-plan tangential / sister concern)through ONE cluster branch + ONE review PR。Thin shell over `/idd-all`,內部 recursive 用 `--in-chain` flag 推導 4th mode tuple `(direct-commit, unattended)`。v2.60.0+ 支援 multi-root invocation(`#A #B #C`)+ DFS/BFS traversal mode(`--bfs` opt-in,default DFS)。Hard caps:per-root depth=3、global max-issues=10(v2.60.0+, was 2/5)。Eligibility = same-file OR same-skill OR sister-bug。Verify FAIL = per-root halt(continue 其他 root subtree)+ preserve commits。停在 verified、永不 auto-close。Spawn manifest v2 at `.claude/.idd/state/chain-spawned-issues.json`(含 root_issues/traversal/per-spawn root_id),4 sub-skill 共同 conformant write |
 
 ## Use-Case Routing（v2.37.0+）
@@ -157,7 +158,7 @@ skill 不會自動 invoke `/spectra-discuss`。目前覆蓋：`idd-comment`（�
 3. `pr_policy` config 欄位(`always` / `never` / `ask`)
 4. Config 缺省(沒 file 或沒 field)→ 默認 `(PR, unattended)`(v2.40.0 backward compat,保護 `/loop` 等舊 caller)
 
-`idd-all` v2.46.0+ 兩 mode:`(PR, unattended)` 與 `(direct-commit, attended)` 從 `pr_policy` + flag 解析。`idd-close` 偵測 open PR 引用本 issue 時 refuse close。兩 mode 在 verify 乾淨後都由 idd-all 自己 merge（或 push）並 close（#392；`--review` 除外）；設了停止模式時改由模式決定（#595）；PR mode 合併之後刪掉這次 run 的 branch（#644，`--keep-branch` 保留）。完整 contract:[references/pr-flow.md](references/pr-flow.md)。
+`idd-all` v2.46.0+ 兩 mode:`(PR, unattended)` 與 `(direct-commit, unattended)` 從 `pr_policy` + flag 解析。`idd-close` 偵測 open PR 引用本 issue 時 refuse close。兩 mode 在 verify 乾淨後都由 idd-all 自己 merge（或 push）並 close（#392；`--review` 除外）；設了停止模式時改由模式決定（#595）；PR mode 合併之後刪掉這次 run 的 branch（#644，`--keep-branch` 保留）。完整 contract:[references/pr-flow.md](references/pr-flow.md)。
 
 ## Workflow
 
@@ -527,8 +528,8 @@ IDD 不是把 TDD + SDD + issue tracking 拼在一起的 combo —
 
 ## Development
 
-- Update after changes: `/plugin-tools:plugin-update issue-driven-dev`
-- Health check: `/plugin-tools:plugin-health`
+- Release a version: `/idd-release` (#1004); the steps of this repository are in its README, 〈發布新版〉. Merged changes reach users only then (#998)
+- Health check: `/harness-devtools:plugin-health`
 - 發 plugin 新版之前跑 `bash scripts/release-idd-binary.sh check`（#896）：`swift/` 改過而還沒有對應的執行檔時以 1 結束，先照該程式開頭的步驟發執行檔
 - Swift 程式（`swift/`）的規則：外來文字一律經 `IDDText`，相依套件用確切版本，不得以 69 結束；每搬一支 helper，它的正規式要進 `make_python_text.py` 的表，並通過 `scripts/port-parity.sh`
 

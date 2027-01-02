@@ -4,7 +4,7 @@
 
 掃這張表先找到你的情境，再跳到對應的 SKILL / contract 文件看細節。
 
-> **哪些由人打、哪些用說的（#457）**：人在 `/` 選單裡只有四個命令：`/idd-issue`、`/idd-all`、`/idd-list`、`/idd-close`。表裡其他 `idd-*` 是 Claude 呼叫的 skill（`user-invocable: false`），人在訊息開頭打它的名字不會執行；說出要做的事就好（「#98 先診斷就好」「驗證 PR #123」），或把命令寫在句子裡（「幫我跑 idd-verify #98 --pr 123」），由 Claude 照表帶 flag 呼叫。
+> **哪些由人打、哪些用說的（#457）**：人在 `/` 選單裡只有五個命令：`/idd-issue`、`/idd-all`、`/idd-list`、`/idd-close`、`/idd-release`。表裡其他 `idd-*` 是 Claude 呼叫的 skill（`user-invocable: false`），人在訊息開頭打它的名字不會執行；說出要做的事就好（「#98 先診斷就好」「驗證 PR #123」），或把命令寫在句子裡（「幫我跑 idd-verify #98 --pr 123」），由 Claude 照表帶 flag 呼叫。
 
 ---
 
@@ -27,6 +27,7 @@
 │   ├── 你自己寫的 comment / 你開的 issue 正文                → idd-edit --correct（就地更正，row 19）
 │   └── 別人寫的（含 OWNER 由你以外的人執行時、bot）          → idd-comment --type errata / correction（row 19b）
 ├── 編輯既有 comment，但不是更正錯誤（補說明、改寫、標示過時）→ idd-edit --append / --prepend-note / --replace（row 19c）
+├── 合併了一批 PR，要決定發不發新版                         → idd-release（row 34）
 └── 看 / 修 .claude/.idd/local.json config                   → idd-config
 ```
 
@@ -55,7 +56,7 @@
 | **9** | Plan tier — 改動跨 5+ 檔且 sequence-dependent，動手前要 approval | `idd-diagnose` 判 Plan → `idd-plan` → `idd-implement` | （`idd-plan` 自動接 `idd-implement`）| `skills/idd-plan/SKILL.md` |
 | **10** | Spectra-warranted — 公開 API / protocol，有 spec contract | `idd-diagnose` 判 Spectra → `spectra-discuss` → `spectra-propose` → `spectra-apply` → 封存（idd-all Step 3b.6，#480）→ `idd-verify` → `idd-close` | （chain 由 spectra skills 接力）| `rules/sdd-integration.md` |
 | **11** | 一氣呵成跑完整個流程（unattended） | `idd-all #98 --pr`（或 `pr_policy: always`） | v2.46.0+：`idd-all` 從 `pr_policy` + `--pr/--no-pr` 解析 `(path, interaction)` tuple;不帶 flag 且 config 缺則默認 `(PR, unattended)`（v2.40.0 backward compat）；verify 乾淨就 merge 並 close（#392，`--review` 停在 verified）；合併後刪掉這次 run 的 branch（#644，`--keep-branch` 保留）| [pr-flow.md](pr-flow.md) |
-| **11b** | 一氣呵成跑完,HITL（attended,sub-skill 可問問題）| `idd-all #98 --no-pr`（或 `pr_policy: never`）| v2.46.0+:解析為 `(direct-commit, attended)`,留在當前 branch、不開 PR;verify 乾淨且在預設 branch 上時 push 並 close(#392) | [pr-flow.md](pr-flow.md) |
+| **11b** | 一氣呵成跑完,不開 PR| `idd-all #98 --no-pr`（或 `pr_policy: never`）| v2.46.0+:解析為 `(direct-commit, unattended)`,留在當前 branch、不開 PR;問題印出來、不等在原地(#918);verify 乾淨且在預設 branch 上時 push 並 close(#392) | [pr-flow.md](pr-flow.md) |
 | **12** | Verify 後有 blocking findings，要進入修復迴圈 | `idd-verify #98 --loop` | `--loop`（ralph-loop 自動驗-修迴圈，每輪用完整 6-AI）| `skills/idd-verify/SKILL.md` |
 | **13** | 只想要快速 Codex review（不開 5-Claude team）| `idd-verify #98 codex` | `codex`（engine 切換）| `skills/idd-verify/SKILL.md` |
 | **14** | 只想要 5-Claude team review（不跑 Codex）| `idd-verify #98 team` | `team`（engine 切換）| `skills/idd-verify/SKILL.md` |
@@ -80,6 +81,7 @@
 | **31** | **issue 已 closed 但事情還要做**（當時判定不用做、事後改變主意 — 合法回程）| 說「重開 #N，因為…」，由 Claude 跑：`gh issue reopen #N` → `idd-comment --type note` 記重啟理由（它自己同步 phase）→ 依「當時為何關」從 diagnose（前提變了）或 implement（純延後）接 | （無 — 全為既有命令組合；判準表見 idd-close SKILL `## Reopen / resume path`）| `skills/idd-close/SKILL.md`（#278）|
 | **32** | **需要外部事實 / 文獻 / 生態系調查**（diagnosis 品質依賴 repo 之外的事實；#277，v2.102.2+）| 手動跑 Claude **Deep Research** → `/idd-comment #N --type note` 回填（摘要 + 連結，不貼全文）→ 續 `idd-diagnose`。順序：**接在 diagnose 上**，非 plan 之後 | （無 — 非綁定；`idd-diagnose` 遇訊號會印 pointer）| `skills/idd-diagnose/SKILL.md`「外部事實蒐集」段；邊界表見下 |
 | **33** | 一次盤點發現好幾件事卡在同一個前提，要一個地方討論「哪些事一起決定」（#775）| `/idd-issue last`（剛才談的同一個主題）或 `/idd-issue last #N #M …`（指名的 issue）→ 一張 `type=meeting` 的討論 issue；已經有同一主題的就補一則留言 | `last` 是 `idd-issue` 的引數，不是新的 skill | [issue-last.md](issue-last.md) |
+| **34** | 合併了一批 PR，想知道下一版會包含什麼、要不要發（#1004）| `/idd-release [plugin]` → 每個 plugin 一段：改了什麼、和 changelog 對不上的地方、建議的版本號；人選了「發布」才發布 | 只給用 `marketplace.json` 發布自己 plugin 的 repo；發布要在自己的電腦上做 | `skills/idd-release/SKILL.md` |
 
 ### 內部 corpus vs 外部世界 — 查詢工具邊界表（#277）
 

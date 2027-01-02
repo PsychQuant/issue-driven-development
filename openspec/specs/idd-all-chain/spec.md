@@ -378,7 +378,7 @@ After each `/idd-all #M --in-chain` whose issue is not at `verified`, the chain 
 
 The helper SHALL answer `code` when the checked-out branch has a commit of the issue that is not on the base (the commit that records the attachment manifest of a meeting does not count), `meeting` when there is none and the latest trusted Diagnosis records meeting, `other` when there is none and the Diagnosis records another type or is missing, and `unknown` when git or GitHub did not answer.
 
-The final report SHALL list each meeting with the next step `/idd-all` gives: an attended `/idd-plan`, or `/idd-close`. The cluster pull request SHALL NOT name a meeting in its `Refs` line: once merged, it would read as work that landed for that issue. When the cluster branch has no commit the chain shell SHALL NOT push it and SHALL NOT open a pull request.
+The final report SHALL list each meeting with the next step `/idd-all` gives: `/idd-plan`, or `/idd-close`. The cluster pull request SHALL NOT name a meeting in its `Refs` line: once merged, it would read as work that landed for that issue. When the cluster branch has no commit the chain shell SHALL NOT push it and SHALL NOT open a pull request.
 
 #### Scenario: a meeting among the roots
 

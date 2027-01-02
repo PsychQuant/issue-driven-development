@@ -48,6 +48,7 @@ helper 只印指令。它不跑測試、不安裝東西、不改檔案；唯一�
 IDD **不自動安裝** `pytest-xdist`：安裝會改使用者的 Python 環境。
 
 - **attended**：`plan` 回 exit 5 與一個問題。問使用者一次：自己裝好再繼續，或這次用序列。裝好就重跑 `plan`；選序列就加 `--without-xdist` 重跑。同一個 session 不再問第二次。
+- **`/idd-all` 的 run**（#918）：帶 `--interaction attended` 跑 `plan`；exit 5 時照 [`run-questions.md`](run-questions.md)問（`--site xdist`，`default:` 是「這次用序列」）。沒人回答就加 `--without-xdist` 重跑。
 - **unattended**：`plan` 直接回序列的指令，`reason` 與 `report` 寫明「pytest-xdist is not installed」。
 
 ## 平行下有失敗時

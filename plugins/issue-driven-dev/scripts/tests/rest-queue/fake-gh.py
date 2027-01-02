@@ -33,6 +33,8 @@ Files read (all optional unless the call needs them):
   merge-queue          when present, the default branch uses a merge queue
   pr-people-<n>.json   the pullRequest node of the query for the people of pull request n (default: this account's, and
                        nobody else touched it); pr-people-<n>.fail: the read fails
+  contents/<path>      a file of the default branch, for `repos/o/r/contents/<path>` (#982; default: HTTP 404);
+                       contents.fail: that read fails with HTTP 500
   created-<n>          when issue n was created, for `gh issue view --json createdAt,state` (default 2020-01-01T00:00:00Z)
   login                the login `gh api user` answers (default tester)
   earlier-pr.json      what `gh pr view --json state,mergeCommit,mergedAt,headRefOid` answers (default: the call exits 1)
@@ -43,6 +45,14 @@ Files read (all optional unless the call needs them):
   tags.json            the tags of the repository as `rest-queue.py dirs` asks for them: a list of {ref, sha}
                        (default: none); tags.fail: the read fails
   issue-<n>.pr         when present, number n is a pull request (the answer for it carries `pull_request`)
+  deps-<n>.json        what issue n depends on, as GitHub's own list has it (#1000): a list of {number, state[, state_reason]
+                       [, repo]} (default: none); deps-<n>.fail: that read fails with the text of the file; deps-total-<n>:
+                       how many GitHub counts (default: as many as the list has; `none`: the answer has no count)
+  deps-summary.fail    when present, the read of the counts of the open issues fails
+  closed-<n>           number n is no open issue but one that was closed, for the reason in the file (`completed`, `not_planned`)
+  elsewhere-<n>        number n was moved to another repository, where it is open: the file holds `owner/name number`
+  no-graphql           when present, GraphQL is refused as in a cloud session
+  rest-listing.fail    when present, the REST list of the open issues fails; events-<n>.fail, comments-<n>.fail likewise (#995)
 Every call is appended to calls.log as one JSON array.
 """
 import html, json, os, re, subprocess, sys
@@ -66,7 +76,57 @@ def field(name):
     return None
 
 
+def counted(n):
+    """issue_dependencies_summary of issue n."""
+    got = json.loads(read(f"deps-{n}.json", "[]"))
+    total = (read(f"deps-total-{n}", str(len(got))) or "").strip()
+    return {} if total == "none" else {"issue_dependencies_summary": {
+        "blocked_by": sum(x["state"] == "open" for x in got), "total_blocked_by": int(total), "blocking": 0, "total_blocking": 0}}
+
+
+def account(who):
+    """An account of a GraphQL answer as REST has it."""
+    bot = who and who.get("__typename") == "Bot"   # REST puts [bot] behind the login of an app
+    return who and {"login": who["login"] + ("[bot]" if bot else ""), "type": who.get("__typename", "User")}
+
+
+if argv[:1] == ["api"] and len(argv) > 1 and re.match(r"repos/[^/]+/[^/]+/issues\?", argv[1]):
+    full = any("full+json" in a for a in argv)
+    if read("rest-listing.fail" if full else "deps-summary.fail") is not None:
+        sys.stderr.write("fake gh: HTTP 502\n"); sys.exit(1)
+    size, got = int(read("page-size", "100")), []
+    for x in json.loads(read("issues.json", "[]")):
+        n = x["number"]
+        got.append({"number": n, **counted(n)} if not full else {
+            "number": n, "user": account(x["author"]), "created_at": x.get("created", "2026-10-01T00:00:00Z"),
+            "updated_at": x.get("updated", "2026-10-02T00:00:00Z"), "comments": x["comments"]["totalCount"],
+            "labels": [{"name": l["name"]} for l in x["labels"]["nodes"]], "body": x["body"] or None, "body_html": x["bodyHTML"] or None,
+            **({"pull_request": {}} if read(f"issue-{n}.pr") is not None else {}), **counted(n)})
+    for i in range(0, max(len(got), 1), size):   # one JSON list for each page, as --paginate --jq prints them
+        print(json.dumps(got[i:i + size]))
+    sys.exit(0)
+
+if argv[:1] == ["api"] and len(argv) > 1 and re.search(r"/issues/\d+/dependencies/blocked_by", argv[1]):
+    n = argv[1].split("/issues/")[1].split("/")[0]
+    if read(f"deps-{n}.fail") is not None:
+        sys.stderr.write(read(f"deps-{n}.fail") or "fake gh: HTTP 502\n"); sys.exit(1)
+    print(json.dumps([{"number": x["number"], "state": x["state"], "state_reason": x.get("state_reason"),
+                       "repository_url": "https://api.github.com/repos/" + x.get("repo", "o/r")} for x in json.loads(read(f"deps-{n}.json", "[]"))]))
+    sys.exit(0)
+
+if argv[:1] == ["api"] and len(argv) > 1 and re.search(r"/issues/\d+$", argv[1]):
+    n = argv[1].split("/")[-1]
+    if read(f"closed-{n}") is not None:
+        print(json.dumps({"number": int(n), "state": "closed", "state_reason": read(f"closed-{n}").strip(),
+                          "repository_url": "https://api.github.com/repos/o/r"})); sys.exit(0)
+    if read(f"elsewhere-{n}") is not None:
+        where, there = read(f"elsewhere-{n}").split()
+        print(json.dumps({"number": int(there), "state": "open", "state_reason": None,
+                          "repository_url": "https://api.github.com/repos/" + where})); sys.exit(0)
+
 if argv[:2] == ["api", "graphql"]:
+    if read("no-graphql") is not None:
+        sys.stderr.write("gh: GitHub GraphQL is not available in this session (HTTP 403)\n"); sys.exit(1)
     query = field("query") or ""
     if query.count("{") != query.count("}"):   # a real gh would get a syntax error
         sys.stderr.write("fake gh: unbalanced GraphQL\n"); sys.exit(1)
@@ -104,7 +164,7 @@ if argv[:2] == ["api", "graphql"]:
         if read(f"pr-people-{n}.fail") is not None:
             sys.stderr.write("fake gh: HTTP 502\n"); sys.exit(1)
         none = {"totalCount": 0, "nodes": []}
-        node = {"isDraft": False, "reviewDecision": None, "author": {"login": login}, "reviews": none, "comments": none,
+        node = {"isDraft": False, "reviewDecision": None, "author": {"login": login}, "reviews": none, "comments": none, "reviewRequests": none,
                 "userContentEdits": none, "timelineItems": dict(none, filteredCount=0)}
         node.update(json.loads(read(f"pr-people-{n}.json", "{}")))
         print(json.dumps({"data": {"repository": {"pullRequest": node}}})); sys.exit(0)
@@ -127,7 +187,7 @@ if argv[:1] == ["api"] and len(argv) > 1 and "/collaborators/" in argv[1] and ar
     login = argv[1].split("/collaborators/")[1].split("/")[0]
     if read(f"perm-{login}.404") is not None:
         sys.stderr.write("gh: Not Found (HTTP 404)\n"); sys.exit(1)
-    if read(f"perm-{login}.403") is not None:
+    if read(f"perm-{login}.403") is not None or login.endswith("[bot]"):   # GitHub refuses to say it of an app
         sys.stderr.write("gh: Must have push access to view collaborator permission. (HTTP 403)\n"); sys.exit(1)
     if read(f"perm-{login}.500") is not None:
         sys.stderr.write("gh: Server Error (HTTP 500)\n"); sys.exit(1)
@@ -135,6 +195,8 @@ if argv[:1] == ["api"] and len(argv) > 1 and "/collaborators/" in argv[1] and ar
 
 if argv[:1] == ["api"] and len(argv) > 1 and "/issues/" in argv[1] and argv[1].endswith("/comments"):
     n = argv[1].split("/issues/")[1].split("/")[0]
+    if read(f"comments-{n}.fail") is not None:
+        sys.stderr.write("fake gh: HTTP 502\n"); sys.exit(1)
     got = read(f"comments-{n}.json")
     if got is None:   # no list of its own: the comments the query gives for the issue
         node = next((x for x in json.loads(read("issues.json", "[]")) if str(x["number"]) == n), None)
@@ -155,7 +217,7 @@ if argv[:1] == ["api"] and len(argv) > 1 and "/issues/" in argv[1] and argv[1].s
         sys.stderr.write("gh: Server Error (HTTP 500)\n"); sys.exit(1)
     print(json.dumps({"number": n, **({"author_association": node["assoc"]} if node.get("assoc") else {}), "state": (read(f"state-{n}", "OPEN") or "OPEN").strip().lower(), "title": node.get("title", ""),
                       **({"pull_request": {}} if read(f"issue-{n}.pr") is not None else {}),
-                      "created_at": (read(f"created-{n}", "2020-01-01T00:00:00Z") or "").strip(), "labels": [], "body": node["body"], "body_html": node["bodyHTML"]})); sys.exit(0)
+                      "created_at": (read(f"created-{n}", "2020-01-01T00:00:00Z") or "").strip(), "labels": [], **counted(n), "body": node["body"], "body_html": node["bodyHTML"]})); sys.exit(0)
 
 if argv[:2] == ["repo", "view"]:
     print(json.dumps({"defaultBranchRef": {"name": (read("default-branch", "main") or "main").strip()}})); sys.exit(0)
@@ -175,6 +237,13 @@ for prefix, name in (("repos/o/r/pulls?state=all", "prs-all"), ("repos/o/r/git/m
         if read(f"{name}.fail") is not None:
             sys.stderr.write("fake gh: HTTP 502\n"); sys.exit(1)
         print(read(f"{name}.json", "[]")); sys.exit(0)
+
+if argv[:1] == ["api"] and len(argv) > 1 and argv[1].startswith("repos/o/r/contents/"):   # start looks for a CODEOWNERS file
+    if read("contents.fail") is not None:
+        sys.stderr.write("gh: Server Error (HTTP 500)\n"); sys.exit(1)
+    if read(argv[1][len("repos/o/r/"):].split("?")[0]) is None:
+        sys.stderr.write("gh: Not Found (HTTP 404)\n"); sys.exit(1)
+    print("{}"); sys.exit(0)
 
 def page_of(url):   # → (first, last) of the page the URL asks for
     size, page = (int((re.search(rf"[?&]{k}=(\d+)", url) or [0, one])[1]) for k, one in (("per_page", 30), ("page", 1)))
@@ -236,8 +305,15 @@ if argv[:2] == ["pr", "list"]:   # close-stage.py push: the open pull request of
         sys.stderr.write("fake gh: HTTP 502\n"); sys.exit(1)
     print(read(f"prs-{state}.json", "[]")); sys.exit(0)
 
-if argv[:1] == ["api"] and len(argv) > 1 and "/issues/" in argv[1] and argv[1].endswith("/events"):
-    print("[]"); sys.exit(0)
+if argv[:1] == ["api"] and len(argv) > 1 and "/issues/" in argv[1] and argv[1].split("?")[0].endswith("/events"):
+    n = argv[1].split("/issues/")[1].split("/")[0]
+    if read(f"events-{n}.fail") is not None:
+        sys.stderr.write("fake gh: HTTP 502\n"); sys.exit(1)
+    node = next((x for x in json.loads(read("issues.json", "[]")) if str(x["number"]) == n), None) if "?" in argv[1] else None
+    kinds = {"UnlabeledEvent": "unlabeled", "ReopenedEvent": "reopened"}   # what the query gives, and one event it does not ask for
+    print(json.dumps([{"event": "labeled", "actor": None, "created_at": "2026-11-01T00:00:00Z", "label": {"name": "bug"}}] + [
+        {"event": kinds[e["__typename"]], "actor": account(e["actor"]), "created_at": e["createdAt"],
+         **({"label": e["label"]} if "label" in e else {})} for e in node["timelineItems"]["nodes"]] if node else [])); sys.exit(0)
 
 sys.stderr.write("fake gh: unhandled call: " + json.dumps(argv) + "\n")
 sys.exit(1)

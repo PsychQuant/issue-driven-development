@@ -14,6 +14,8 @@ Files read (all optional unless the call needs them):
                         Like GitHub, a GraphQL answer holds only the fields the query asked for: `filteredCount` is
                         removed from an answer when the query does not name it (the 2026-11 bug compared totalCount,
                         and every fixture's totalCount had been written to equal its node count)
+  review-requests.json  the nodes of its reviewRequests (#982; default: none), put into every answer above that has no such field
+                        of its own; review-requests.json with `null`: the answer is without it
   minimized.json        GraphQL node isMinimized for the verify report (default: false)
   issue-body.html       body_html of the issue (REST issues/N with the full+json media type; default empty)
   on-checks.sh          run once (bash) on the first `gh pr checks` call — e.g. to move the remote's main
@@ -98,14 +100,21 @@ if argv[:2] == ["api", "graphql"]:
     if "mergeQueue" in q:
         print(read("mq.json", '{"data":{"repository":{"mergeQueue":null}}}')); sys.exit(0)
     if "pullRequest" in q:
+        def asked(text):   # a field the query does not name is not in the answer
+            data = json.loads(text)
+            view = ((data.get("data") or {}).get("repository") or {}).get("pullRequest")
+            nodes = json.loads(read("review-requests.json", "[]"))
+            if isinstance(view, dict) and "reviewRequests(" in query and nodes is not None:
+                view.setdefault("reviewRequests", {"totalCount": len(nodes), "nodes": nodes})
+            return json.dumps(data)
         hook = os.path.join(d, "on-people.sh")
         if os.path.exists(hook):
             os.rename(hook, hook + ".done")
             subprocess.run(["bash", hook + ".done"], capture_output=True)
-        print(answer(read("pr-people.json", '{"data":{"repository":{"pullRequest":{"author":{"login":"me"},"isDraft":false,'
+        print(asked(answer(read("pr-people.json", '{"data":{"repository":{"pullRequest":{"author":{"login":"me"},"isDraft":false,'
                    '"reviewDecision":null,"reviews":{"totalCount":0,"nodes":[]},"comments":{"totalCount":0,"nodes":[]},'
                    '"userContentEdits":{"totalCount":0,"nodes":[]},'
-                   '"timelineItems":{"totalCount":1,"filteredCount":0,"nodes":[]}}}}}'))); sys.exit(0)
+                   '"timelineItems":{"totalCount":1,"filteredCount":0,"nodes":[]}}}}}')))); sys.exit(0)
     if "node(id" in q and "editor" in query:
         print(read("comment-editor.json", '{"data":{"node":{"editor":{"login":"me"}}}}')); sys.exit(0)
     if "node(id" in q:
@@ -115,6 +124,8 @@ if argv[:2] == ["api", "graphql"]:
     print(answer(read("authors.json", '{"data":{"repository":{"issue":{"state":"OPEN","author":{"login":"me"},"editor":null,'
                '"userContentEdits":{"totalCount":0,"nodes":[]},'
                '"timelineItems":{"totalCount":3,"filteredCount":0,"nodes":[]}}}}}'))); sys.exit(0)
+if argv == ["api", "repos/o/r"]:
+    print(json.dumps({"default_branch": read("default-branch", "main").strip()})); sys.exit(0)
 if argv[0] == "api" and "/collaborators/" in argv[1]:
     login = argv[1].split("/collaborators/")[1].split("/")[0]
     print(read(f"perm-{login}.json", '{"permission":"admin","role_name":"admin"}')); sys.exit(0)

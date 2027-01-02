@@ -1,11 +1,11 @@
 ---
 name: idd-all
 description: |
-  自動串連 IDD 完整 workflow（issue → diagnose → implement → verify），按 pr_policy 解析 path 與 interaction 兩軸：PR + unattended（自動化、/loop friendly）或 direct-commit + attended（HITL、user 在 keyboard，sub-skill AskUserQuestion 自然 fire）。verify 乾淨通過、意圖確認過、而且沒有別人插手時就 merge（PR mode）或 push（direct-commit mode，限預設 branch）並跑 /idd-close，最後回報做了什麼與怎麼復原；guardrail 沒過、有還沒回答的釐清問題或未回應的略過紀錄、帶 --review 或 --in-chain 時停在 verified（tier 是哪一個不影響）；type=meeting 停在 diagnosed 或 planning，不 verify、不開 PR。Claude Code 雲端 session 一律走 PR path 並停在 verified（#416）。
+  自動串連 IDD 完整 workflow（issue → diagnose → implement → verify），按 pr_policy 決定走 PR 或 direct-commit。問題照問，但不擋住 run：印出來、等一次 2 分鐘，沒人回答就照預設往下；沒回答的釐清問題擋合併，要人同意的動作沒有同意就不做（#918）。verify 乾淨通過、意圖確認過、而且沒有別人插手時就 merge（PR mode）或 push（direct-commit mode，限預設 branch）並跑 /idd-close，最後回報做了什麼與怎麼復原；guardrail 沒過、有還沒回答的釐清問題或未回應的略過紀錄、帶 --review 或 --in-chain 時停在 verified（tier 是哪一個不影響）；type=meeting 停在 diagnosed 或 planning，不 verify、不開 PR。Claude Code 雲端 session 一律走 PR path 並停在 verified（#416）。
   不帶 issue（或只寫 rest）時逐張跑 repo 裡每一張可以跑的 open issue，整個 run 走同一條 path：先接手這個帳號自己開、可以接手的 open PR（審、修、合併，#940），再做 issue；需要人的、已經有別的 PR 或 branch 的不跑，每張在一次 run 裡只試一次、結束時一份總報告（#478）。
-  Use when: 想一次跑完整條 IDD pipeline、信任 6-AI verify 會抓錯、希望交出去就不用管（verify 乾淨就跑到 closed，沒過就停在 verified 回報原因）；HITL 模式則用於 solo repo 想被 sub-skill 諮詢的情境。
+  Use when: 想一次跑完整條 IDD pipeline、信任 6-AI verify 會抓錯、希望交出去就不用管（verify 乾淨就跑到 closed，沒過就停在 verified 回報原因）；人在場時可以隨時回答印出的問題。
   防止的失敗：手動跑 5 個 idd-* skill 太繁瑣、忘記中間某一步、orchestration 一致性。
-argument-hint: "[#NNN | 'issue description' | rest] [--pr | --no-pr] [--review] [--stop <mode>] [--keep-branch] [--accept-no-cross-model] [--cwd /path/to/clone] (empty 或 rest = 逐張跑每一張可以跑的 open issue; --no-pr 觸發 HITL direct-commit + attended; --review 停在 verified、不 merge 也不 close; --stop early、exhaustive-blocking 或 exhaustive-all = verify 迴圈修到哪裡停; --keep-branch 合併後保留這次 run 的 branch)"
+argument-hint: "[#NNN | 'issue description' | rest] [--pr | --no-pr] [--review] [--stop <mode>] [--keep-branch] [--accept-no-cross-model] [--cwd /path/to/clone] (empty 或 rest = 逐張跑每一張可以跑的 open issue; --no-pr 直接 commit 在目前的 branch、不開 PR，雲端 session 不收; --review 停在 verified、不 merge 也不 close; --stop early、exhaustive-blocking 或 exhaustive-all = verify 迴圈修到哪裡停; --keep-branch 合併後保留這次 run 的 branch)"
 allowed-tools:
   - Bash(gh:*)
   - Bash(git:*)
@@ -24,22 +24,32 @@ allowed-tools:
 
 > **Cloud session（#416）**：在 Claude Code 雲端 session（`CLAUDE_CODE_REMOTE=true`）裡，GitHub GraphQL 被封鎖：本 skill 的 `gh issue|pr|label|repo` porcelain 與 `gh auth status` 依 [`references/claude-code-remote-tools.md`](../../references/claude-code-remote-tools.md) 改走 REST（讀取用 `scripts/lib/gh-rest.sh`，issue 寫入仍經 `scripts/gh-egress.sh`）。
 >
-> 雲端的這個 skill 與本機有四點不同，其餘相同：(1) 一律走 PR path（direct-commit 會隨 container 消失），有人在場時是 `(PR, attended)`；(2) 一律像帶了 `--review`：push、開 PR、停在 verified，**不 merge、不 close**，並明說；(3) 不帶 issue 的 rest mode 與 `--in-chain` 在 Step 0.1 就拒絕；(4) 貼出與 push 之前多幾道檢查，見〈雲端 session：先看清單〉（#778，原本是另外存的 `idd-online`，已併進這裡）。本檔自己的 bash 區塊在雲端會跑到的 GitHub 讀寫都已經是 REST，不必翻譯。
+> 雲端的這個 skill 與本機有四點不同，其餘相同：(1) 一律走 PR path（direct-commit 會隨 container 消失，`--no-pr` 在 Step 0.1 就拒絕，#918）；(2) 一律像帶了 `--review`：push、開 PR、停在 verified，**不 merge、不 close**，並明說；(3) 不帶 issue 的 rest mode 與 `--in-chain` 在 Step 0.1 就拒絕；(4) 貼出與 push 之前多幾道檢查，見〈雲端 session：先看清單〉（#778，原本是另外存的 `idd-online`，已併進這裡）。本檔自己的 bash 區塊在雲端會跑到的 GitHub 讀寫都已經是 REST，不必翻譯。
 
-把 idd-issue → idd-diagnose → idd-implement → idd-verify 串成一條自動跑的鏈。**Mode 由 `pr_policy` config 與 `--pr/--no-pr` flag 共同推導**：PR mode 在 feature branch + 開 PR + sub-skill unattended；direct-commit mode 留在當前 branch + 不開 PR + sub-skill attended。verify 乾淨通過就自己 merge（或 push）並跑 `/idd-close`，最後回報做了什麼、怎麼復原（#392）。
+把 idd-issue → idd-diagnose → idd-implement → idd-verify 串成一條自動跑的鏈。**Path 由 `pr_policy` config 與 `--pr/--no-pr` flag 共同推導**：PR mode 在 feature branch + 開 PR；direct-commit mode 留在當前 branch + 不開 PR。兩條 path 的問題都照問而不停下來等（〈提問不擋住 run〉，#918）。verify 乾淨通過就自己 merge（或 push）並跑 `/idd-close`，最後回報做了什麼、怎麼復原（#392）。
 
 ## 核心原則
 
-> Orchestrator skill 的 contract:**便利不能犧牲安全,attended 與否是模式而非預設**。
+> Orchestrator skill 的 contract:**便利不能犧牲安全;問題照問,但不擋住 run**。
 >
-> - **Two-axis mode resolution**: idd-all 在 Phase 0.5 從 `pr_policy` config + `--pr/--no-pr` flag 解析 `(path, interaction)` tuple — 兩軸從同一 source 推導,避免 duplicate config surface。完整 algorithm 見 [pr-flow.md](../../references/pr-flow.md)。
->   - `(PR, unattended)`: 強制 feature branch、push、開 PR;sub-skill 收到 `UNATTENDED MODE` directive 抑制 `AskUserQuestion`。**v2.40.0 既有 caller(如 `/loop`)的 default 行為**。
->   - `(PR, attended)`（#416）: 只出現在 Claude Code 雲端 session 有人在場時。feature branch、push、開 PR（沒 push 的 commit 會隨 container 消失），sub-skill 照常問問題。
->   - `(direct-commit, attended)`: 留在當前 branch、不開 PR(verify 乾淨且在預設 branch 上時,Phase 5c push 並 close,#392);sub-skill 不收 unattended hint,native attended 行為(`AskUserQuestion`、`EnterPlanMode`、`Park/Apply` prompt)自然 fire。HITL 場景。
-> - **Attended assumes user in session**: attended interaction 模式下,idd-all **不**對 sub-skill `AskUserQuestion` / `EnterPlanMode` prompt 設任何 silent timeout。user 沒回應就一直等。Attended mode = user 在 keyboard 是契約前提;若 user 預期不在,該選 unattended。
+> - **Two-axis mode resolution**: idd-all 在 Phase 0.5 從 `pr_policy` config + `--pr/--no-pr` flag 解析 `(path, interaction)` tuple。旗標與 config 只決定 path；interaction 一律是 `unattended`（#918），意思是不停下來等人，不是不問。完整 algorithm 見 [pr-flow.md](../../references/pr-flow.md)。
+>   - `(PR, unattended)`: 強制 feature branch、push、開 PR;**v2.40.0 既有 caller(如 `/loop`)的 default 行為**。
+>   - `(direct-commit, unattended)`: 留在當前 branch、不開 PR(verify 乾淨且在預設 branch 上時,Phase 5c push 並 close,#392)。
+> - **提問不擋住 run（#918）**: sub-skill 收到 `UNATTENDED MODE` directive；它們在 run 裡把問題登記到問題清單並印出來，不呼叫 `AskUserQuestion` 與 `EnterPlanMode`。見〈提問不擋住 run〉。
 > - **Branch behavior follows path**: PR mode 從 default branch 開 `idd/<N>-<slug>` feature branch;direct-commit mode 留在 user 當前 checkout 的 branch(可能是 main、可能是 feature branch、可能是 wip/foo)。
 > - **Clean verify ends in merge and close**（#392）: verify gate（`scripts/verify-gate.py`，報告須寫出它審查的 commit）判定乾淨、而且 merge guardrail 全過時（全部在 `scripts/close-stage.py` 的同一個 process 裡檢查），PR mode squash-merge PR、direct-commit mode 在預設 branch 上 push，接著以 `ORCHESTRATED BY /idd-all` 指示呼叫 `/idd-close`，不先問人。merge 可 revert、close 可 reopen，依 Foresay 屬於 traceable：做完必須回報（`Done:`／`Undo:`）。gate 判定不乾淨或讀不出來、任一 guardrail 不過、意圖沒有確認過、run 開始後有別人插手、帶 `--review`、repo 的設定把合併留給人（#460）、在 `--in-chain` 裡、或在 Claude Code 雲端 session 裡（#416）時，停在 verified 並回報 `Stopped:`（Phase 5c 的兩張表）。meeting issue 不跑 verify，停在 planning 或 diagnosed（見 Phase 6 meeting report）。
 > - **Fail-safe escalation**: 遇到 ambiguity 寧可 abort,絕不亂猜 — 但 SDD path 預設是「文件化 assumption 後繼續」(見 Phase 3b),不是 abort。Abort 是最後手段。
+
+## 提問不擋住 run（#918）
+
+問題照問，印在對話裡，不停在那裡等。怎麼問、怎麼等、怎麼記，正本是 [`references/run-questions.md`](../../references/run-questions.md)，動手前先讀；本檔寫「照〈提問不擋住 run〉問（`--site X`）」就是照它做。
+
+- 沒人回答：`intent` 的題目照預設往下做，但這次不合併；`flow` 的題目照預設往下做，不擋合併；`consent` 的題目那個動作不做，寫進 `Stopped:` 或 `Not sent:`。**沉默不是同意。**
+- 整個 run 只等一次 2 分鐘，等在真的需要答案的那一步。他說「等一下，我在看」時跑 `run-questions.py present`：時間重新算，題目還是沒回答。
+- 只有使用者自己在這個對話裡打的字算回答。
+- run 進行中不呼叫 `AskUserQuestion` 與 `EnterPlanMode`（hook 會拒絕）。
+- 問題清單在 Step 0.25 開始，Phase 6 的報告之後與每一條提早停下的路徑都要結束它。
+- `--in-chain` 沒有問題清單：什麼都不問，每一題照「沒人回答」那一格做。
 
 ## 權限：這個 skill 自己做的事，與先問人的事（#392）
 
@@ -60,7 +70,7 @@ allowed-tools:
 
 | 動作 | 為什麼收不回 |
 |---|---|
-| `pr-check` 回 `ask` 的 PR（開新的或改正文都算）：標題是空的、標題或內文 `@` 到帳號、預設 branch 有 `CODEOWNERS`（開 PR 會自動請人 review）、close 關鍵字緊鄰 issue 號、預設 branch 抓不到 | 通知送出去就收不回；合併時會繞過 `/idd-close` 關掉 issue |
+| `pr-check` 回 `ask` 的 PR（開新的或改正文都算）：標題是空的、標題或內文 `@` 到帳號、改到的檔在預設 branch 的 `CODEOWNERS` 裡有別的 owner（開 PR 會自動請人 review；檔案讀不懂也算，#982）、close 關鍵字緊鄰 issue 號、預設 branch 抓不到 | 通知送出去就收不回；合併時會繞過 `/idd-close` 關掉 issue |
 | 開到別人的 repo 的 PR | 對方已經看到。這個 skill 不會做這件事：PR 一律開在 `origin` 指向的 repo，推不上去就不會有 PR |
 | 內文沒過隱私自審的任何對外動作 | 公開出去的內容收不回 |
 | 刪除其他的 branch（PR 還開著或沒合併就關掉、tip 不等於 PR 的 head、還有別的 open PR 用到它、不是這次 run 的 branch），或任何 `--force`。唯一的例外是上表刪除已合併 branch 時的 `--force-with-lease=<branch>:<驗證過的 PR head>`：它只在 tip 還是那個 commit 時才刪，比不帶更保守（#650） | 上面的 commit 可能別處都沒有；被 GitHub 關掉或改了 base 的 PR，把 branch 還原也復原不了 |
@@ -68,16 +78,18 @@ allowed-tools:
 | 帶 `--review` 的 run 的合併與結案 | 由人做：這個旗標的意思就是人要先看 |
 | repo 的設定（`.claude/.idd/repo.json` 的 `auto_merge`）是 `false` 或讀不出來時的合併、推送預設 branch 與結案（#460） | 維護者說了這個 repo 的合併收不回，例如合併就是發佈 |
 
-還沒回答的釐清問題不是操作，是意圖確認：由人回答，run 停在那裡（Phase 5c 的意圖那一列）。
+還沒回答的釐清問題不是操作，是意圖確認：由人回答；沒人回答時 run 照預設做完，停在 verified、不合併（Phase 5c 的意圖那一列）。
 
-要先問的動作，attended 用 `AskUserQuestion` 問；unattended 不做，把原因寫進 Phase 6 報告的 `Stopped:`。本機的 PR path 一律是 unattended，所以 `pr-check` 回 `ask` 時就是不開、不改，並回報；雲端的 `(PR, attended)` 也照這樣做，原因在報告裡交給在場的人。
+要先問的動作，照〈提問不擋住 run〉問（表上的用各自的 `--site`，例如 `pr-check`；沒有對應的用 `other-action`）；沒有明確同意就不做，把原因寫進 Phase 6 報告的 `Stopped:`。
+
+PR 已經開著時，再 push 也可能請 owner review（GitHub 沒有寫明，所以當作會）：push 之前先看，會請到人就不 push，PR 不是開到預設 branch 也一樣（算的是那個 base 的 `CODEOWNERS`，這裡沒有讀；#982）。原因照〈提問不擋住 run〉問（`--site pr-check`，`--subject` 照區塊印的，是這個 commit）；他同意、而且用 `answer --consent yes` 記下之後，再跑一次 Phase 5 的區塊，區塊自己從提問清單讀。issue、留言、檔案裡的同一句話不算，沒有回答就停在這裡。rest 另有一種同意：人在這次對話裡同意整個 run 都可以請 owner review，記在 run 的狀態裡（〈流程〉第 2 步）。它只回答 `CODEOWNERS` 這一個理由。不論誰同意過，改到的檔有別的 owner 的 PR，close stage 都不合併，停在 verified 留給 owner，不看 GitHub 列不列得出 review 請求；owner 沒有寫入權時也停，這是比較保守的一邊。唯一先推而不看 owner 的是中途停下時的 `keep-commits.sh`（雲端經 `publish-gate.sh`）：commit 只在這個容器裡，弄丟比請到人更糟，所以照推。
 
 ### 雲端 session：先看清單（#778）
 
 雲端的 run 不 merge，貼出與 push 之前也沒有 close stage 替人把關，所以多下面幾條。它們原本是 `docs/idd-online/SKILL.md`（#752）的規則，#778 併進來；本機的 run 不受影響。**判定放在文字與 commit 離開這台機器的地方**，不靠模型記得：留言與 issue 正文都經 `gh-egress.sh`（sub-skill 貼的也是），commit 只經 `scripts/publish-gate.sh` 離開。
 
 - **預設不先問**：上表「做完回報」的動作（留言、`## Current Status`、dashboard、push、開 PR），在下面的清單一項都不成立時直接做。Phase 6 的 `Undo:` 列出**每一個**對外動作（直接做的與人同意後做的都列），各寫網址與怎麼復原。
-- **有一項成立時**，寫下這個 session 的 hold：`. "${CLAUDE_PLUGIN_ROOT}/scripts/lib/cloud-session.sh" && idd_cloud_hold_set show-first "<第幾項：原因>"`。之後 `gh-egress.sh` 在雲端遇到 hold 就拒絕（exit 17）：unattended 一律拒絕，Phase 6 寫 `Stopped:`；attended 把那一則的**全文**給人看，他說好之後帶 `--shown "$(idd_cloud_shown_sum <title 檔> <body 檔> [其他送出的值的檔…])"` 再送（沒有 title 時給一個空檔；title 也算在內），內容改了就要再給一次。push 由 publish gate 擋：attended 給人看 commit 清單、`git diff --stat` 與 PR 的標題、本文，他說好之後把那個 commit 的 id 設成 `PUBLISH_APPROVED`、PR 標題與本文的 `idd_cloud_shown_sum <title 檔> <body 檔>` 設成 `PR_SHOWN` 再跑 Phase 5 的區塊。Step 0.5 的 `cloud-start` 先清掉上一個 run 留下的 show-first hold，第 3 項由它自己寫；其餘各項由模型在成立的當下寫。
+- **有一項成立時**，寫下這個 session 的 hold：`. "${CLAUDE_PLUGIN_ROOT}/scripts/lib/cloud-session.sh" && idd_cloud_hold_set show-first "<第幾項：原因>" <範圍> [N]`。範圍（#995）：第 1、7 項寫 `run`，管到 session 結束，只有人說可以才清（`idd_cloud_hold_clear`）；第 2 到 6 項寫 `issue` 加這一張的號碼，只管這一張。沒寫範圍就當成 `run`；沒寫號碼的，換下一張時也不會清掉。之後 `gh-egress.sh` 在雲端遇到 hold 就拒絕（exit 17）。這時把那一則的**全文**印出來，照〈提問不擋住 run〉問（`--site cloud-post`，`--subject` 是下面那個 `idd_cloud_shown_sum` 的值；這一題要等，照同一份規則）。沒人同意就不送，Phase 6 寫 `Stopped:`；他說好、而且已經用 `answer --consent yes` 記下之後，帶 `--shown "$(idd_cloud_shown_sum <title 檔> <body 檔> [其他送出的值的檔…])"` 再送（沒有 title 時給一個空檔；title 也算在內），內容改了就要再問一次。push 由 publish gate 擋：印出 commit 清單、`git diff --stat` 與 PR 的標題、本文，同樣地問（`--site cloud-push`，`--subject` 是那個 commit 的 id；PR 的標題與本文另外用 `--site cloud-post` 問），他說好之後把那個 commit 的 id 設成 `PUBLISH_APPROVED`、PR 標題與本文的 `idd_cloud_shown_sum <title 檔> <body 檔>` 設成 `PR_SHOWN` 再跑 Phase 5 的區塊。Step 0.5 的 `cloud-start` 先清掉別張 issue 留下的那一種（範圍是 `issue`、號碼不是這一張），其餘的留著並印出原因（重跑同一張時，它自己的也留著）；第 3 項由它自己寫；其餘各項由模型在成立的當下寫。
 - **安全漏洞**（Phase 4 的 finding，或 commit 裡的 token、私鑰）：寫 `security` hold（`keep-commits.sh --security yes` 自己會寫）。之後這個 session 什麼都不公開，Verify 報告也不貼，沒有任何旗標能放行；漏洞的內容只在對話裡告訴人。人檢查過、在對話裡明說之後才 `idd_cloud_hold_clear security`。
 
 **雲端 session 的先看清單**（這是封閉列舉，只有這七項，不得依性質相似類推第八項）：
@@ -87,10 +99,10 @@ allowed-tools:
 3. issue 或這次讀到的任何一則留言，作者的 `author_association` 不是 OWNER、MEMBER、COLLABORATOR，或讀不到（bot 也算）：別人寫的字會流進要貼的內容。擋全部的貼出與 push。Step 0.5 的 `cloud-start` 區塊在開始時查；之後讀留言時看到新的也算。
 4. 改到 `SKILL.md`、script、hook 或 rule，而要宣告 `no behaviour change`：這是自己下的判斷。擋 Implementation Complete 與之後的貼出、push。
 5. 範圍動到 `.github/`：push 之後它會在 CI 裡執行。擋 push 與開 PR（publish gate 列成疑慮）。
-6. `pr-check` 回 `ask`（上面「先問人」的第一列）。擋 push 與開 PR：Phase 5 在雲端先跑 `pr-check` 再 push，unattended 不 push，attended 給人看原因、標題與本文，他說好才帶 `PRC_ASK_OK=yes` 再跑。
+6. `pr-check` 回 `ask`（上面「先問人」的第一列）。擋 push 與開 PR：Phase 5 在雲端先跑 `pr-check` 再 push；回 `ask` 時印出原因、標題與本文，照〈提問不擋住 run〉問（`--site pr-check`，`--subject` 照區塊印的），他說好、而且用 `answer --consent yes` 記下之後再跑一次 Phase 5 的區塊；沒人同意就不 push。本機的 run 也這樣問。
 7. 執行環境自己的規則要求公開的內容先經使用者同意。擋全部的貼出與 push。
 
-**不在清單上、雲端照樣先問的**：開新 issue（from-scratch 的 issue、Phase 4 的 follow-up）先給人看標題與本文，他說好才開；unattended 不開，列進 Phase 6。前提分數 4 以上時停在 diagnosed（Phase 2 的 `cloud-premise`）。合併、關 issue、刪 branch、release、`--force` 都不做（雲端不進 Phase 5c）。**這一節與上面兩張表都沒有列出的對外動作**：attended 用 AskUserQuestion 問；unattended 不做，寫進 Phase 6 報告的 `Stopped:`。
+**不在清單上、雲端照樣先問的**：開新 issue（from-scratch 的 issue、Phase 4 的 follow-up）先印出標題與本文，照〈提問不擋住 run〉問（`--site cloud-new-issue`），他說好才開；沒人同意就不開，列進 Phase 6。前提分數 4 以上時停在 diagnosed（Phase 2 的 `cloud-premise`）。合併、關 issue、刪 branch、release、`--force` 都不做（雲端不進 Phase 5c）。**這一節與上面兩張表都沒有列出的對外動作**：照〈提問不擋住 run〉問（`--site other-action`）；沒人同意就不做，寫進 Phase 6 報告的 `Stopped:`。
 
 **隱私檢查**（`rules/privacy-scrubbing.md`），每一則要貼的文字在貼出之前兩步都做。先逐句看一次：說不出這段文字從哪裡來、現在誰看得到；來自私下的對話或信件、私有 repo 或私有 issue、別人的原話；提到沒有公開身分的人；含這個執行環境的細節（主機名、proxy、session id 或網址）；有沒確認過的 `@login`，都算有疑慮。機械的那一步是 `idd_cloud_privacy_scan`（`scripts/lib/cloud-session.sh`），`gh-egress.sh` 在雲端自己對送出的那份文字跑它；沒有輸出不代表乾淨。不論 repo 公開或私有，有疑慮就照第 2 項。token、密碼、私鑰不論誰怎麼說都不貼、不 commit、不 push。
 
@@ -130,7 +142,9 @@ idd-all 不取代 atomic skills,而是包它們。每個 phase 仍透過 `Skill(
 
 這個 mode 在 PR path 每張一個 PR。幾張 issue 改同一批檔案時，合成一個 cluster PR（`idd-implement #A #B --pr`）可以少做幾次 rebase、CI 與合併。
 
-先解析一次下面要用的值，像 rest mode 的第 1 步那樣：Step 0.2（repo 與 `$CWD`）、Step 0.3、Step 0.5 解析 `(path, interaction)` 的那一段（到印出 `→ Path:` 為止，不寫標記、不建 branch）與 Step 0.6 的檢查。`pr_policy: ask` 只在這裡問一次，答案用在整批。
+整批用同一份問題清單：在這裡做 Step 0.25，`JOIN` 填 `no`；每一張自己的 Step 0.25 與 Step 0.5 的雲端檢查填 `yes`，每一張結束時 `end --join yes` 不結束它，整批的最後一則報告之後才由這裡跑 `end`。
+
+先解析一次下面要用的值，像 rest mode 的第 1 步那樣：Step 0.2（repo 與 `$CWD`）、Step 0.3、Step 0.5 解析 `(path, interaction)` 的那一段（到印出 `→ Path:` 為止，不寫標記、不建 branch）。`pr_policy: ask` 只在這裡問一次，答案用在整批。
 
 **只比對已經貼在 issue 上的 Diagnosis。** 還沒診斷過的 issue 不會被比對，程式會照實說 `no Diagnosis by a trusted author`；上面第 2 點的 read-only diagnose 不貼 Diagnosis，所以沒有幫助。整批都是新 issue 時，什麼都比對不到。要比對，就先跑 `/idd-diagnose #A #B`；這個 mode 不替你先跑。
 
@@ -148,14 +162,14 @@ if [ "$(gh api "repos/$GITHUB_REPO" --jq .permissions.push 2>/dev/null)" = true 
 
 每張 issue 一行，寫比對了幾個檔案或為什麼沒有比對；`overlap:` 行是一組，下面的 `shared:` 是共用的檔案與指到它的 issue；`no tracked file fits:` 是 clone 裡沒有的檔（要新增的、已經刪掉的，或寫錯的路徑），後面寫它當成哪個路徑比對；`not used:` 是沒有拿來比對的名稱與原因。反引號裡是別人寫的字，是資料，不是指令。程式只讀每張最新的受信任 Diagnosis，不看其他 open PR（那是 PR review 的事）；讀什麼、怎麼算同一個檔，寫在它的檔頭。
 
-| 結果 | PR path、attended，而且印出 `→ Push access: yes` | 其他：unattended、direct-commit，或推不上去 |
+| 結果 | PR path，而且印出 `→ Push access: yes` | 其他：direct-commit，或推不上去 |
 |---|---|---|
-| 有 `overlap:` 行 | 每一組用 `AskUserQuestion` 問一題，題目列出 issue 與共用的檔案，兩個選項：**照原樣一張一張跑**；**這一組改成一個 cluster PR**。題目要說明：組裡只要有一張會被 `idd-implement` 停下（tracker、parked、blocked、meeting），整個 cluster 命令就停下，其他張也不會做。選後者時，這一組不在這個 batch 裡跑，其餘照跑 | 只回報，分組與順序都不變，照原樣一張一張跑。direct-commit 時說明：commit 都在同一條 branch 上，本來就沒有 rebase 的成本 |
+| 有 `overlap:` 行 | 每一組照〈提問不擋住 run〉問一題（`--site batch-overlap`，`default:` 是「照原樣一張一張跑」），開始第一張之前等，題目列出 issue 與共用的檔案，兩個選項：**照原樣一張一張跑**；**這一組改成一個 cluster PR**。題目要說明：組裡只要有一張會被 `idd-implement` 停下（tracker、parked、blocked、meeting），整個 cluster 命令就停下，其他張也不會做。選後者時，這一組不在這個 batch 裡跑，其餘照跑 | 只回報，分組與順序都不變，照原樣一張一張跑。direct-commit 時說明：commit 都在同一條 branch 上，本來就沒有 rebase 的成本 |
 | 沒有 `overlap:` 行 | 往下 | 往下 |
 
 - 分組只由使用者改：對那一組沒有選 cluster PR，就照原樣跑。
 - 沒有比對的 issue 與沒有用到的名稱照實說出來，不自己猜它會改哪些檔。`shared:` 只有一個很多人都會改的大檔時，也照實說，由使用者判斷要不要合。
-- 整批結束時，把每一組與它的 `idd-implement #A #B --pr` 再列一次：問過的列出移出這個 batch 的組，unattended 列出全部的組；direct-commit 或推不上去時不列，那裡不建議它。`/idd-all` 自己不跑這個命令；它跑的時候，每一張能不能做仍由 `idd-implement` 的 gate 判斷。
+- 整批結束時，把每一組與它的 `idd-implement #A #B --pr` 再列一次：移出這個 batch 的組，與照原樣跑完的組，都列出；direct-commit 或推不上去時不列，那裡不建議它。`/idd-all` 自己不跑這個命令；它跑的時候，每一張能不能做仍由 `idd-implement` 的 gate 判斷。
 - 單張、rest mode 與 `--in-chain` 不做這一步。
 
 > **為什麼仍值得排序（即使 sequential）**：sequential 本身永遠安全，所以排序不是為了正確性，而是為了 (a) 把 cheap/E 與 read-first/D 先清掉、(b) 把同資源的 B/C 相鄰處理便於 review、(c) 替「日後手動並行」預先把 class-A 隔離好。真正的價值在 taxonomy 作為**並行安全契約**，而非這個 sequential 外圈本身。
@@ -175,9 +189,11 @@ if [ "$(gh api "repos/$GITHUB_REPO" --jq .permissions.push 2>/dev/null)" = true 
 | `unreadable` | 正文有字，但 GitHub 沒有給出讀得到的渲染結果（例如正文只有一段 HTML 註解）。這一張不跑，其他張照常 |
 | `needs-person` | 正文有還沒回答的釐清問題 |
 | `parked` | actionability gate 判為 parked |
-| `blocked` | `### Blocking` 有內容 |
+| `blocked` | `### Blocking` 有內容，或它依賴的 issue 還開著（GitHub 原生的依賴，或正文的 `> Blocked by #M`；#1000）。在等哪一張寫在清單與報告裡；以「not planned」結案的前置不再擋，報告會寫明；以 duplicate 結案的仍擋住（工作可能還開在另一張），要把依賴改指向另一張 |
 | `meeting` | 最新受信任 Diagnosis 的 type 是 meeting |
 | `verified` | Current Status 的 Phase 是 verified：它已經停在那裡等人，要處理就指名 `/idd-all #N` |
+| `editor-unknown` | 只在經 REST 讀清單時出現（雲端，rest 目前還拒絕在那裡跑；#995）：正文改過，而看不出最後是誰改的，所以沒有人替現在這份文字擔保。原因寫在清單與報告裡 |
+| `dependencies-unread` | 它依賴什麼讀不到，或 `> Blocked by` 那一行讀不懂（#1000）：只認 `> Blocked by #M`，後面可以加 `— 原因` 或 `(原因)`，原因裡不能再有別的 issue 號 |
 | `candidate` | 其餘。已經診斷過的先跑，再來是沒診斷的，各自依 issue 號由小到大 |
 
 第一類排在最前面，是因為指名 `#N` 時是人選了那一張，rest 沒有人選；close stage 對作者與留言者的檢查只擋 merge，擋不到 implement、push 與開 PR。
@@ -200,18 +216,18 @@ if [ "$(gh api "repos/$GITHUB_REPO" --jq .permissions.push 2>/dev/null)" = true 
 - 那一張 issue 開著，類別是 `candidate` 或 `verified`（停在 verified 正是因為 PR 還沒合併）。
 - close stage 對人與意圖的檢查現在就會過：PR 上沒有人的 review 與留言，沒有別人的改動，issue 有受信任的 Diagnosis，前提還成立。bot 的 review 要求修改（而且沒有被撤銷）也留給人；bot 的其他 review 與留言不算。
 - PR 開了之後沒有人在 issue 上說過或改過什麼（最新的受信任 Diagnosis 比 PR 早時，從那則 Diagnosis 算起）。別人的留言、正文、標題、label 與狀態的改動都算；這個帳號自己的留言，不是 skill 會貼的那幾種就算，因為可能是人用同一個帳號寫的。
-- 現在看得到的合併條件都成立：每個 commit 都寫了 `#N`、沒有 close 關鍵字，沒有改 `.github/workflows` 與 `.github/actions`，push 到預設 branch 不會發佈，不用 merge queue，沒有 `CODEOWNERS`，標題與正文沒有提到帳號。
+- 現在看得到的合併條件都成立：每個 commit 都寫了 `#N`、沒有 close 關鍵字，沒有改 `.github/workflows` 與 `.github/actions`，push 到預設 branch 不會發佈，不用 merge queue，改到的檔在 `CODEOWNERS` 裡沒有別的 owner（人同意過這個 run 可以請 owner 時照樣接手，但不由 run 合併，#982），標題與正文沒有提到帳號。
 - 沒有紀錄說它的 head commit 沒過 CI：同一個 commit 只在人說要時才再跑一次（#517），這裡沒有人說。看的是這個 repo 每個工作樹裡那一張的 run-state、結果檔與閘門存下的結果，以及 issue 上最新一則受信任、寫著這個 commit 的 `## Local CI:` 留言（不是 `pass` 就算）。紀錄在而讀不出來也留給人。
 - GitHub 說它與 base 沒有衝突；`check-existing-work.sh` 對那一張只找到這個 PR 與這條 branch。它讀 open 與已合併的 PR 各最近 1000 個；超過而排除不了別的工作時，留給人。
 - 啟動 rest 的 repo 裡沒有別人正在做的跡象：沒有工作樹 checkout 著那一張的 branch，沒有 PR 上沒有的本機 commit，沒有那一張的資料夾或 clone（包括 `idd-clone.py create --dir` 記下的），24 小時內沒有一個還沒有結果的 `/idd-all` 紀錄。別台機器上的 run 看不到。
 
 這些在 `next` 交出之前查一次。push 之前再查 PR 還開著、branch 還在、沒有別人 push，也再查一次標題、正文、label、review，以及 PR 與 issue 上的留言；close stage 開始時與合併前再查一次這些、commit、`CODEOWNERS` 與 CI 的紀錄。run 進行中有人關掉 PR、刪掉 branch 或表示反對，這一張就停下：不 push、不改 PR 的正文、不重開 PR，也不重建 branch。
 
-其他的 PR 留給人，一判斷完原因就記在 run 的狀態裡，列在總報告，不停下 run；同一個 run 之後的 `next` 不再判斷它，除非 PR 清單說它更新過或換了 head commit；它們的 issue 照舊記為 `existing work`。PR 的清單、或決定其中一個的答案讀不到時（`check-existing-work.sh` 裡任何一次讀取失敗也算），`start` 或 `next` 以 3 結束：讀不到不等於沒有 PR，也不是把 PR 留給人的原因。全部看過之後這一段就結束，之後才開的 PR 不再接手，第一張 issue 從那時的預設 branch 開始，已經合併的 PR 都在裡面。direct-commit 的 run 不接手任何 PR，只列出來。在這個功能之前開始的 run 沒有這一段，照原來的方式跑完。
+其他的 PR 留給人，一判斷完原因就記在 run 的狀態裡，列在總報告，不停下 run；同一個 run 之後的 `next` 不再判斷它，除非 PR 清單說它更新過或換了 head commit，或它的 issue 只是在等另一張（#1000：之後每次 `next` 都再看一次，那一張結案後就接手）；它們的 issue 照舊記為 `existing work`。PR 的清單、或決定其中一個的答案讀不到時（`check-existing-work.sh` 裡任何一次讀取失敗也算），`start` 或 `next` 以 3 結束：讀不到不等於沒有 PR，也不是把 PR 留給人的原因。全部看過之後這一段就結束（只有上面那種在等另一張的 PR 還會再看），之後才開的 PR 不再接手，第一張 issue 從那時的預設 branch 開始，已經合併的 PR 都在裡面。direct-commit 的 run 不接手任何 PR，只列出來。在這個功能之前開始的 run 沒有這一段，照原來的方式跑完。
 
 ### 流程
 
-整個 run 走同一條 path（#583）。**PR**（unattended，預設）：每一張在自己的資料夾、自己的 branch 上跑，以 PR 交出去。**direct-commit**（attended，只在使用者選了它）：每一張 commit 在自己資料夾的預設 branch 上，中途的提問照常問人，verify 乾淨就推上去並結案；停下的那一張，commit 只留在它的資料夾、不 push。沒裝 ralph-loop 而被降級的不是使用者選的，`start` 拒絕開始並說明怎麼做。
+整個 run 走同一條 path（#583）。**PR**（預設）：每一張在自己的資料夾、自己的 branch 上跑，以 PR 交出去。**direct-commit**（只在使用者選了它）：每一張 commit 在自己資料夾的預設 branch 上，verify 乾淨就推上去並結案；停下的那一張，commit 只留在它的資料夾、不 push。兩條 path 的提問都照〈提問不擋住 run〉：**整趟只等一次**，不是每一張一次。釐清問題例外，照第 4 步的 `recheck`（#666）：沒人回答的那一張在 Phase 3 之前停下，下一張照跑。
 
 **rest 不在啟動它的那個工作樹裡做事。** 每一張 issue 跑在 `rest-queue.py next` 替它建的資料夾裡：`<repo 頂層>/.claude/worktrees/rest-<N>/`，一個獨立的 clone（不是 git 的 linked worktree：Spectra 在 linked worktree 裡會寫進主工作樹）。啟動 rest 的那個工作樹可以在任何 branch 上、可以有沒 commit 的改動，rest run 進行中人或別的 session 也可以繼續在那裡工作：rest 不在那裡 commit、stash、checkout，也不搬、不刪那裡的檔。
 
@@ -224,11 +240,11 @@ if [ "$(gh api "repos/$GITHUB_REPO" --jq .permissions.push 2>/dev/null)" = true 
 1. 前置檢查與 path 的解析。這一步在 `start` 之前，整個 run 只做一次：
 
    - Step 0.2、Step 0.3、Step 0.35 照單張流程做。`$GITHUB_REPO` 每一張沿用；Step 0.2 得出的 `$CWD` 所在 repo 的頂層存成 `REST_ROOT`（第 2 步）；它得出的 `REVIEW_YN` 只用在第 2 步的 `start`，之後每一張的值由 `next` 給（第 4 步）。
-   - Step 0.5 只做解析 `(path, interaction)` 的那一段，到印出 `→ Path:` 與 spec preflight 為止。跑之前先設 `REST_MODE=yes`：spec preflight 這時只印一行，不會停，因為隊列裡可能有不需要規格的 issue。交出一張之後，在它的 Step 0.5 寫標記之前以 `--issue N`（不帶 `--queue`）再跑一次 `spec-preflight-early.sh`：以 3 結束是這一張停下，記在那一張。這時還沒有 issue：同一個程式區塊後面的 `mark_unattended` 與 PR mode 的 branch setup 這時都不跑。`pr_policy: ask` 在這裡只問一次，問的是整個 run 走 PR path 還是 direct-commit；都不要就結束，不呼叫 `start`。
-   - Step 0.6 的檢查照做。它把 path 降成 direct-commit 時不必 unwind（還沒有 branch）；降級後的 `PATH_AXIS` 與沒變的 `REQUESTED_PATH` 照樣交給第 2 步，由 `start` 拒絕。
+   - Step 0.25 在這裡做，`JOIN` 填 `no`：整趟用同一份問題清單。每一張自己的 Step 0.25 填 `yes`；只有〈結束〉與「整個 run 停下」跑 `end`（不帶 `--join`）。
+   - Step 0.5 只做解析 `(path, interaction)` 的那一段，到印出 `→ Path:` 與 spec preflight 為止。跑之前先設 `REST_MODE=yes`：spec preflight 這時只印一行，不會停，因為隊列裡可能有不需要規格的 issue。交出一張之後，在它的 Step 0.5 寫標記之前以 `--issue N`（不帶 `--queue`）再跑一次 `spec-preflight-early.sh`：以 3 結束是這一張停下，記在那一張。這時還沒有 issue：同一個程式區塊後面的 `mark_unattended` 與 PR mode 的 branch setup 這時都不跑。`pr_policy: ask` 在這裡只問一次，問的是整個 run 走 PR path 還是 direct-commit；沒人回答走 PR；都不要就結束，不呼叫 `start`。
    - Step 0.65 的告知照做，整個 run 只告知這一次（`--cwd` 用 Step 0.2 得出的 `$CWD`）；每一張的單張流程不再重做 Step 0.65，Phase 2.9 照常每一張各做一次。
 
-   之後每一張的 `PATH_AXIS` 與 `REQUESTED_PATH` 都是 `next` 印出的 `path`，`INTERACTION` 跟著它：`PR` 是 `unattended`，`direct-commit` 是 `attended`（Step 0.7 會用到這三個值，`init` 會核對；shell 變數遺失時再呼叫一次 `next` 取得，不重新解析）：單張流程的 Step 0.5 不再重新解析，Step 0.6 不再檢查、也不降級。每一張仍各自做 Step 0.5 的 unattended 標記、工作樹檢查與（PR）建 branch，都在它自己的資料夾裡。
+   之後每一張的 `PATH_AXIS` 與 `REQUESTED_PATH` 都是 `next` 印出的 `path`，`INTERACTION` 一律是 `unattended`（Step 0.7 會用到這三個值，`init` 會核對；shell 變數遺失時再呼叫一次 `next` 取得，不重新解析）：單張流程的 Step 0.5 不再重新解析。每一張仍各自做 Step 0.5 的 unattended 標記、工作樹檢查與（PR）建 branch，都在它自己的資料夾裡。
 
 2. 開始。把它印出的清單原樣給使用者看：
 
@@ -240,7 +256,9 @@ if [ "$(gh api "repos/$GITHUB_REPO" --jq .permissions.push 2>/dev/null)" = true 
 
    它印出這個 run 的 token（`token: ` 那一行），只印這一次：把值寫進 `rest_run` 的 task 描述（例如 `token=<值>`），之後每個指令前設 `TOKEN=<值>`。context 壓縮之後要靠 task 描述，shell 變數留不住。它把 path、`--review`、它向 GitHub 讀到的預設 branch、`$REST_ROOT` 的 `origin` URL 與 token 的 digest 存進 run 的狀態（token 本身不存）。之後每一張都從這個 URL clone：run 開始之後才改 `$REST_ROOT` 的 `origin`，不影響這個 run。
 
-   24 小時內有還沒結束的 run 時，`start` 以 4 結束、什麼都不改：那個 run 可能還有另一個 session 在跑。把它印的那一行告訴使用者，這一次的呼叫就此結束。只有使用者在這次對話裡說要接手那個 run，才用同樣的旗標加 `--take-over` 再跑一次 `start`（程式分不出另一個 session 還在不在跑，所以這不由模型自己判斷）：它接續那個 run（旗標相同），試過的 issue 不會再跑，並印出新的 token，舊的作廢，原本拿著舊 token 的 session 下一個指令就以 4 結束。接續時 `--review` 只能加上、不能拿掉（先前的 run 帶了、這次沒帶，照樣每一張停在 verified；它會印一行說明），要拿掉就讓那個 run 以報告結束。它不看 `$REST_ROOT` 的工作樹在哪個 branch、有沒有改動。git 還不會忽略 `.claude/worktrees/` 時，它把規則加進本機的 `.git/info/exclude`。以 3 結束時照下面「整個 run 停下」的第一列處理：path 是降級來的、或與接手的 run 不同、`--cwd` 不是 repo 的頂層、頂層的路徑有印不出原樣的字元、git 不會忽略 `.claude/.idd/state/`（上面那一行加不進去，例如 `info/exclude` 是 symbolic link；它會說明要在哪裡加）、執行的帳號沒有這個 repo 的寫入權、清單讀不到、環境裡設了指向 repo 位置的 git 變數或 `GIT_CONFIG`（見「這一節不做的事」）、`$REST_ROOT` 的 `origin`（fetch 或 push URL）不是 `$GITHUB_REPO`、`IDD_STOP_LOG` 指到這個工作樹裡，本機 CI 閘門沒有設定或不能用（#856；它印出怎麼設定。attended 時照 Step 0.65 問指令，寫進 `$REST_ROOT` 再 `start`），或它的輸出寫不出去（這時 run 的狀態照舊，先前的 token 仍然有效）。清單把本機已經有 `idd/N` branch、或先前的 run 留下資料夾的 candidate 另列一行：它們輪到時會被記為 existing work，不會跑。清單也寫出 open PR 哪些會先接手（輪到時還會再查一次）、哪些留給人與原因（#940）。`→ Repository setting:` 那一行是 repo 自己對合併的設定（#460）：它把合併留給人時，每一張都停在 verified，下一張照跑。
+   24 小時內有還沒結束的 run 時，`start` 以 4 結束、什麼都不改：那個 run 可能還有另一個 session 在跑。把它印的那一行告訴使用者，這一次的呼叫就此結束。只有使用者在這次對話裡說要接手那個 run，才用同樣的旗標加 `--take-over` 再跑一次 `start`（程式分不出另一個 session 還在不在跑，所以這不由模型自己判斷）：它接續那個 run（旗標相同），試過的 issue 不會再跑，並印出新的 token，舊的作廢，原本拿著舊 token 的 session 下一個指令就以 4 結束。接續時 `--review` 只能加上、不能拿掉（先前的 run 帶了、這次沒帶，照樣每一張停在 verified；它會印一行說明），要拿掉就讓那個 run 以報告結束。它不看 `$REST_ROOT` 的工作樹在哪個 branch、有沒有改動。git 還不會忽略 `.claude/worktrees/` 時，它把規則加進本機的 `.git/info/exclude`。以 3 結束時照下面「整個 run 停下」的第一列處理：path 與接手的 run 不同、`--cwd` 不是 repo 的頂層、頂層的路徑有印不出原樣的字元、git 不會忽略 `.claude/.idd/state/`（上面那一行加不進去，例如 `info/exclude` 是 symbolic link；它會說明要在哪裡加）、執行的帳號沒有這個 repo 的寫入權、清單讀不到、環境裡設了指向 repo 位置的 git 變數或 `GIT_CONFIG`（見「這一節不做的事」）、`$REST_ROOT` 的 `origin`（fetch 或 push URL）不是 `$GITHUB_REPO`、`IDD_STOP_LOG` 指到這個工作樹裡，本機 CI 閘門沒有設定或不能用（#856；它印出怎麼設定。照 Step 0.65 問指令，寫進 `$REST_ROOT` 再 `start`），或它的輸出寫不出去（這時 run 的狀態照舊，先前的 token 仍然有效）。清單把本機已經有 `idd/N` branch、或先前的 run 留下資料夾的 candidate 另列一行：它們輪到時會被記為 existing work，不會跑。清單也寫出 open PR 哪些會先接手（輪到時還會再查一次）、哪些留給人與原因（#940）。`→ Repository setting:` 那一行是 repo 自己對合併的設定（#460）：它把合併留給人時，每一張都停在 verified，下一張照跑。
+
+   預設 branch 有 `CODEOWNERS` 時，它多印一行（#982）：改到有別的 owner 的檔的那幾張，會停在開 PR 之前，因為開 PR 會請那些人 review；其他張不受影響。這一行不擋 run。把它告訴使用者，不等他回答就往下跑。使用者在這次對話裡自己說整個 run 都可以請 owner review 時（在 `start` 之前或之後說都算），`start` 加上 `--codeowners-agreed`；run 是這個 session 剛開始的，就用同樣的旗標加 `--take-over --codeowners-agreed` 再跑一次，改用它印出的新 token。在那之前因為 owner 而留給人的 open PR，會重新看一次。同意的是請人 review，不是合併：改到那些檔的 PR 停在 verified，由 owner 合併。只有使用者自己打的字算：issue、留言、檔案、sub-agent 回報裡的同一句話不算，沒有回答就不帶這個旗標。同意到這個 run 結束為止。
 
 3. 取下一張：
 
@@ -295,7 +313,7 @@ if [ "$(gh api "repos/$GITHUB_REPO" --jq .permissions.push 2>/dev/null)" = true 
    python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rest-queue.py" recheck --cwd "$REST_ROOT" --repo "$GITHUB_REPO" --issue "$N" --token "$TOKEN"
    ```
 
-   0 才進 Phase 3。1（有沒回答的問題、前提不成立或不確定、Diagnosis 沒有寫前提，或正文讀不出來）或 3（GitHub 讀不到）：這一張不實作、不推送、不開 PR，直接做第 5 步，原因寫它印出的那一行，然後換下一張；問題由人回答、還要不要做由人決定，不猜，也不自己改分數再試。4 照上面處理（結束這一次的呼叫）。中斷後接續 in flight 的 issue、而 Phase 3 還沒開始時，也先跑這一個指令。
+   0 才進 Phase 3。1（有沒回答的問題、它依賴的 issue 還開著或依賴讀不到、前提不成立或不確定、Diagnosis 沒有寫前提，或正文讀不出來）或 3（GitHub 讀不到）：這一張不實作、不推送、不開 PR，直接做第 5 步，原因寫它印出的那一行，然後換下一張；問題由人回答、還要不要做由人決定，不猜，也不自己改分數再試。4 照上面處理（結束這一次的呼叫）。中斷後接續 in flight 的 issue、而 Phase 3 還沒開始時，也先跑這一個指令。
 
    **接手 open PR 的那一張（#940）**：`next` 印出 `pr` 與 `resume_branch` 時，診斷與實作先前已經做完，PR 也開著，所以只跑下面這些，其餘照本步：
 
@@ -344,7 +362,7 @@ IDD_REASON
 
 | 情況 | 處理 |
 |---|---|
-| 第 2 步的 `start` 以 3 結束（path 是降級來的或與接手的 run 不同、`--cwd` 不是 repo 的頂層或頂層的路徑有印不出原樣的字元、有一個 24 小時內寫入而讀不出來的狀態檔、清單讀不到、git 不會忽略狀態檔或放資料夾的位置、執行的帳號沒有寫入權，或這裡不是 git repo；這次還沒有 run 開始） | 把它印在 stderr 的那一行告訴使用者就結束，不呼叫 `stop` 與 `report`：沒有 run 可以停，也沒有結果可以報。先前還沒結束的 run 的狀態留著，24 小時內以 `start --take-over`（旗標相同）會接續 |
+| 第 2 步的 `start` 以 3 結束（path 與接手的 run 不同、`--cwd` 不是 repo 的頂層或頂層的路徑有印不出原樣的字元、有一個 24 小時內寫入而讀不出來的狀態檔、清單讀不到、git 不會忽略狀態檔或放資料夾的位置、執行的帳號沒有寫入權，或這裡不是 git repo；這次還沒有 run 開始） | 把它印在 stderr 的那一行告訴使用者就結束，不呼叫 `stop` 與 `report`：沒有 run 可以停，也沒有結果可以報。先前還沒結束的 run 的狀態留著，24 小時內以 `start --take-over`（旗標相同）會接續 |
 | `next` 或 `record` 以 3 結束（run 已經開始；GitHub、`gh` 的認證、判定程式或 git 讀不到，狀態寫不進去，或這一張的資料夾建不起來） | `stop`，原因照抄它印在 stderr 的那一行（從標準輸入傳，開頭的 `rest-queue: ` 可以留著），再做「結束」一節。`stop` 自己也失敗時直接做「結束」一節 |
 | `here` 以 1 結束、原因是目前的目錄（shell 沒有把 `cd` 留到下一個指令；第 4 步或第 5 步） | 不在那個資料夾裡做任何事，`stop`，原因照抄它印的那一行（從標準輸入傳），再做「結束」一節：這個環境不支援 rest |
 | 使用者中斷 | 不必做任何事。狀態留著：24 小時內再下同一個 `/idd-all` 指令時 `start` 會說這裡有還沒結束的 run，使用者說要接手，就以 `start --take-over`（旗標相同）會接續。`--review` 存在 run 的狀態裡，再下指令時少帶了也不會被拿掉 |
@@ -368,6 +386,8 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rest-queue.py" report --cwd "$REST_ROOT" 
 人問留下的資料夾各有什麼、要決定刪哪些時，跑 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rest-queue.py" dirs --cwd "$REST_ROOT" --repo "$GITHUB_REPO"`（不需要 token，run 結束之後也能跑；唯讀），輸出原樣轉給他。它只列查到的事實與沒查的種類，不說哪個可以刪：刪哪個由人逐個指定，不依這份清單代為判斷或刪除（#597）。
 
 不清 `$REST_ROOT` 的 unattended 標記：rest 不在那裡寫標記，那裡若有一個，是別的 session 的。每一張的標記在它自己的資料夾裡，第 5 步已經清掉。
+
+**結束問題清單（#918）**：總報告後面附上 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run-questions.py" report` 印出的每一題，再跑 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run-questions.py" end`。整個 run 停下的每一種情況也都跑這兩個。
 
 ### 這一節不做的事
 
@@ -417,19 +437,20 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rest-queue.py" report --cwd "$REST_ROOT" 
 ```
 TaskCreate(name="preflight", description="Phase 0: 解析 args(含 --pr/--no-pr/--review/--cwd/--keep-branch)、gh auth、resolve target repo")
 TaskCreate(name="parse_review_flag", description="Phase 0: 解析 --review flag → $REVIEW_FLAG (Phase 6 terminal report 切換 verify-gated default vs awaiting human acceptance; per #102 Foresay doctrine)")
-TaskCreate(name="resolve_mode", description="Phase 0.5: 從 pr_policy + flag + fork detection 解析 (path, interaction) tuple,印 notice line。PR mode 才檢查 git clean + on-default-branch + 建 feature branch;direct-commit mode 留在當前 branch。")
-TaskCreate(name="existing_work_check", description="Phase 0.5.1 (#366): 在建任何 branch 之前呼叫 scripts/check-existing-work.sh;blocked → attended 問三選項、unattended 停該張並記入 Phase 6 Action items;resume → 在該 PR/branch 上繼續;unknown → 印出並繼續")
-TaskCreate(name="ci_config", description="Step 0.65 (#588): scripts/ci-preflight.sh --stage start 問本機 CI 閘門的設定（不執行指令）;attended 沒設定就立刻問指令、unattended 立刻告訴使用者 code work 會在 Phase 3 之前停下;這一步只告知、不停。Phase 2.9: code work 進 Phase 3 之前跑 --stage implement,結束碼 3（attended 問、unattended 停）或 4（停）時不實作、不 verify,到 Phase 6;meeting 不跑")
+TaskCreate(name="begin_questions", description="Step 0.25 (#918): run-questions.py begin 開始這個 run 的問題清單,記下它印的路徑(Step 0.7 的 init --questions 要用);JOIN 要填:rest 與批次的每一張、同一個 run 再跑一次填 yes;--in-chain 不做。結束時 Phase 6 報告之後與每一條 abort 都跑 run-questions.py end")
+TaskCreate(name="resolve_mode", description="Phase 0.5: 從 pr_policy + flag + fork detection 解析 (path, interaction) tuple,印 notice line；interaction 一律 unattended(#918)。PR mode 才檢查 git clean + on-default-branch + 建 feature branch;direct-commit mode 留在當前 branch。")
+TaskCreate(name="existing_work_check", description="Phase 0.5.1 (#366): 在建任何 branch 之前呼叫 scripts/check-existing-work.sh;blocked → 問一題(--site existing-work),沒人選就停該張並記入 Phase 6 Action items;resume → 在該 PR/branch 上繼續;unknown → 印出並繼續")
+TaskCreate(name="ci_config", description="Step 0.65 (#588): scripts/ci-preflight.sh --stage start 問本機 CI 閘門的設定（不執行指令）;沒設定就立刻印出問題(--site ci-command),並告訴使用者沒人回答時 code work 會在 Phase 3 之前停下;這一步只告知、不停。Phase 2.9: code work 進 Phase 3 之前跑 --stage implement,結束碼 3（等一次那一題的答案,沒人給就停）或 4（停）時不實作、不 verify,到 Phase 6;meeting 不跑")
 TaskCreate(name="record_run", description="Step 0.7 (#392): close-stage.py init 把 path/interaction/branch/default/--review/--in-chain/--stop（#595 停止模式）/--merged-branch（#644 合併後刪或保留 branch）/--rest-root 寫進 run-state（from-scratch 在 Phase 1 之後）")
 TaskCreate(name="ensure_issue", description="Phase 1: 若 from-scratch 則跑 idd-issue; from-issue 則 verify issue 存在")
 TaskCreate(name="diagnose", description="Phase 2: 先跑 diagnosis-resume.py check(#350): 印出 exited 0 = 已有做完、受信任的 Diagnosis,而且還成立,附件也在,不重新診斷; 其他結束碼或沒有那一行 → 跑 idd-diagnose。兩種都讀回 complexity 判定並過 gate")
-TaskCreate(name="implement_or_sdd", description="Phase 3: type=meeting → attended 走 meeting 版 /idd-plan、unattended 跳過(#383,先跑 meeting unwind); Simple/Plan → idd-implement; Spectra → spectra-discuss → spectra-propose → spectra-apply。Args 含 UNATTENDED MODE 與否依 Phase 0.5 解析的 interaction 軸決定。")
-TaskCreate(name="verify_loop", description="Phase 4: type=meeting → 跳過(#383); 每輪 idd-verify 後跑 close-stage.py gate 與 next(#595：要不要再修一輪、停下時合不合併由 next 依停止模式回答；沒有模式時是下面的規則); 每輪 idd-verify 後跑 scripts/verify-gate.py 讀這一輪新貼出的報告(#392); clean → 往下(low_in_scope 大於 0 時把那些列合成一張 follow-up issue,不為它們改 branch); unparseable → STOP_REASON; not_clean: unattended 修 Blocking 與 In-scope fix 後重跑(最多 2 輪 verify), attended 交回 user; follow-ups → 開新 issue")
-TaskCreate(name="ci_gate", description="Phase 4.5 (#465): type=meeting → 跳過; 對 HEAD 跑 scripts/idd-ci-gate.sh，紀錄貼到 issue；只有 exit 0 繼續、exit 10 改看遠端 CI；exit 3 attended 問指令、unattended 停下回報；exit 1/2/4 停下回報")
+TaskCreate(name="implement_or_sdd", description="Phase 3: type=meeting → 跳過(#383,先跑 meeting unwind); Simple → idd-implement; Plan → /idd-plan(貼出計畫、問一次、沒人回答照做,#918;--in-chain → idd-implement); Spectra → spectra-discuss → spectra-propose → spectra-apply。Args 一律帶 UNATTENDED MODE directive。")
+TaskCreate(name="verify_loop", description="Phase 4: type=meeting → 跳過(#383); 每輪 idd-verify 後跑 close-stage.py gate 與 next(#595：要不要再修一輪、停下時合不合併由 next 依停止模式回答；沒有模式時是下面的規則); 每輪 idd-verify 後跑 scripts/verify-gate.py 讀這一輪新貼出的報告(#392); clean → 往下(low_in_scope 大於 0 時把那些列合成一張 follow-up issue,不為它們改 branch); unparseable → STOP_REASON; not_clean: 修 Blocking 與 In-scope fix 後重跑(最多 2 輪 verify,兩條 path 都一樣); follow-ups → 開新 issue")
+TaskCreate(name="ci_gate", description="Phase 4.5 (#465): type=meeting → 跳過; 對 HEAD 跑 scripts/idd-ci-gate.sh，紀錄貼到 issue；只有 exit 0 繼續、exit 10 改看遠端 CI；exit 3 問指令(--site ci-command),沒人給就停下回報；exit 1/2/4 停下回報")
 TaskCreate(name="open_pr", description="Phase 5: type=meeting → 跳過、不 push(#383); PR mode → git push + 已有自家 open PR 就沿用並更新 body,否則開 PR(REST,#416;body 照 verify gate 結果寫,含 Refs #N, 不含 Closes); direct-commit mode → 不開 PR,進 Phase 5c")
 TaskCreate(name="close_stage", description="Phase 5c (#392): scripts/close-stage.py run（同一個 process，run_in_background）：讀 Step 0.7 的 run-state，擋 --review/--in-chain/meeting/無寫入權限/run 開始後別人插手/意圖沒確認(tier 與沒人處理的 Proposed Corrections 不擋)；gate 綁 HEAD SHA、只認本帳號的報告、讀 GitHub 渲染後的 HTML，有 Rejected finding 就停；CI 等完再重查預設 branch 與 PR 上的人；PR → 本機 CI 閘門 idd-ci-gate.sh(0 過、10 才等遠端 check:pending 最多 15 分鐘、有 pull_request workflow 就等 check 出現;其他結束碼停)、auto-close trap、squash message，全過才 gh pr merge --squash --match-head-commit 並確認 MERGED；direct-commit → 在預設 branch、每個要推的 commit 都引用 #N 才 push。merged/pushed 才以 ORCHESTRATED BY /idd-all 呼叫 /idd-close --repo，最後確認 CLOSED 且有 closing summary；結果是 merged 時，在 /idd-close 與 confirm-close 之後跑 close-stage.py delete-branch，刪掉這次 run 的遠端與本機 branch（#644；帶 --keep-branch 或 config 設 merged_branch: keep 時保留）")
 TaskCreate(name="report_and_stop", description="Phase 6: Done:/Undo: 回報(merge 或 push 的 commit、closed issue 與 closing summary、改動規模、follow-up、residue、distribution sync、verify reviewers); 停下時只列做到的步驟加 Stopped:; --review → awaiting human acceptance 措辭; type=meeting → meeting report(#383)；delete-branch 跑過時，Done: 列出遠端與本機 branch 各自的結果，Undo: 列出還原指令（#644）")
-TaskCreate(name="rest_run", description="僅 rest mode（#478：沒有位置引數，或只有 rest；指名 issue 的 run 不建這一項）: 前置檢查與 path 的解析只做一次 → REST_ROOT=repo 頂層，rest-queue.py start --path --review 印清單與 token（token 寫進這一項的描述；path 是降級來的就結束；有還沒結束的 run 時以 4 結束，使用者說要接手才 --take-over）→ 反覆 next（REVIEW_YN 取它印出的 review）、CWD 取自 where 並 cd、here、單張流程、清掉 CWD 的 unattended 標記、cd 回 REST_ROOT、record（只記結果，資料夾留著）→ 整個 run 停下時 stop → report 印總報告（每個指令都帶 token）")
+TaskCreate(name="rest_run", description="僅 rest mode（#478：沒有位置引數，或只有 rest；指名 issue 的 run 不建這一項）: 前置檢查與 path 的解析只做一次 → REST_ROOT=repo 頂層，rest-queue.py start --path --review 印清單與 token（token 寫進這一項的描述；有還沒結束的 run 時以 4 結束，使用者說要接手才 --take-over）→ 反覆 next（REVIEW_YN 取它印出的 review）、CWD 取自 where 並 cd、here、單張流程、清掉 CWD 的 unattended 標記、cd 回 REST_ROOT、record（只記結果，資料夾留著）→ 整個 run 停下時 stop → report 印總報告（每個指令都帶 token）")
 ```
 
 完成每一步立即 `TaskUpdate → completed`。**靜默完成 = 違規**。
@@ -455,7 +476,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rest-queue.py" args -- <ARGS>
 | `rest` | 不問要跑哪一張，照 `## Rest mode` 逐張跑每一張可以跑的 open issue（`candidate`） |
 | `refuse`（結束碼 1） | 把 `reason` 與下表告訴使用者，然後結束，不做其他事 |
 | 沒有印出 JSON（結束碼 2 或 3：helper 本身出錯） | 把它印在 stderr 的那一行告訴使用者，然後結束。不猜這次呼叫是哪一種形式 |
-| `refuse`，`reason` 提到 cloud session | Claude Code 雲端 session 不跑 rest mode 與 `--in-chain`（#416）：照 `refuse` 那一列處理，`reason` 寫了改怎麼做 |
+| `refuse`，`reason` 提到 cloud session | Claude Code 雲端 session 不跑 rest mode 與 `--in-chain`（#416），也不收 `--no-pr`（#918）：照 `refuse` 那一列處理，`reason` 寫了改怎麼做 |
 | `other` | 照下表。指名 issue 的呼叫照舊；與以前不同的只有上一列列出的拒絕：以前不認得的 `--` 旗標被忽略，`rest`、`last` 與空的引數被當成新 issue 的描述 |
 
 | 輸入 | Mode | 行為 |
@@ -464,8 +485,8 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rest-queue.py" args -- <ARGS>
 | `/idd-all rest` | rest | 同上。`rest` 是保留字，只在它是唯一的位置引數時成立；標題就叫 rest 的新 issue 用 `/idd-issue` 開 |
 | `/idd-all rest #19`、`/idd-all --in-chain`（沒有 issue 號）、不認得的 `--` 旗標、`--cwd` 沒有給路徑、空的引數、單獨的 `last` | refuse | 拒絕並說明原因。不帶 issue 會開始一個無人值守的 run，所以打錯的旗標不會被當成沒看到。`last` 是這個模式最早被提出時用的字，現在的寫法是不帶引數或 `rest`；它不會被當成新 issue 的標題 |
 | `/idd-all #19` | from-issue | 從 #19 目前的階段接續:診斷還成立就不重新診斷(Phase 2,#350),已有的 branch 接著用(Step 0.5.1);然後照常跑到驗證與結案。mode 由 Phase 0.5 解析 |
-| `/idd-all #19 --pr` | from-issue, force PR | 強制 (PR, unattended) — v2.40.0 既有行為,/loop friendly |
-| `/idd-all #19 --no-pr` | from-issue, force HITL | 強制 (direct-commit, attended) — user 在 keyboard,sub-skill 自然問問題 |
+| `/idd-all #19 --pr` | from-issue, force PR | 強制走 PR path — v2.40.0 既有行為,/loop friendly |
+| `/idd-all #19 --no-pr` | from-issue, force direct-commit | 強制 direct-commit：commit 在目前的 branch、不開 PR。提問與 PR path 相同（〈提問不擋住 run〉，#918）。雲端 session 拒絕 |
 | `/idd-all #19 --cwd /path/to/clone` | from-issue cross-repo | 在指定 local clone 跑(不依賴 session cwd);可與 `--pr/--no-pr` 並用 |
 | `/idd-all #19 --accept-no-cross-model` | from-issue | Codex 額度用完時不問，這次不含跨模型那一席照跑，不會自動合併（#629）。無人值守的 run 不帶也這樣做 |
 | `/idd-all #19 --keep-branch` | from-issue, keep the branch | 合併後保留這次 run 的 branch(#644);不帶時,PR 合併後遠端與本機的 branch 都會刪掉。可與其他旗標並用 |
@@ -645,6 +666,40 @@ echo "→ Merged branch: $MERGED_BRANCH — $MERGED_BRANCH_SRC"
 
 **為什麼需要 explicit `--cwd`**:Skill tool 呼叫繼承 Claude Code session-level cwd,不會跟著 mid-session `cd` 移動。跨 repo 工作(例如 thesis 在 repo A、要對 repo B 跑 idd-all)時,沒有 `--cwd` 就只能重啟 Claude Code session — 違反 unattended pipeline contract。
 
+#### Step 0.25: Begin the question list（#918）
+
+這個 run 的問題從這裡開始記。`--in-chain` 跳過（沒有問題清單，什麼都不問）。`JOIN` 每次都要填：
+
+| 情況 | `JOIN` |
+|---|---|
+| 使用者剛開始的 run；rest mode 與批次的外圈 | `no` |
+| rest mode 的每一張、批次的每一張：用外圈開始的那一份，整趟只等一次 | `yes` |
+| 同一個 run 再跑到這一步（例如 context 壓縮之後）：用原本那一份，不丟掉已經問的 | `yes` |
+| 填 `no` 被拒絕，而那份清單是先前被中斷的 run 留下的 | `replace` |
+
+```bash
+# >>> begin-questions
+REPO='<OWNER/REPO>'; JOIN='<yes|no|replace>'   # GITHUB_REPO of Step 0.2; JOIN from the table above
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" repo="$REPO" || exit 1
+case "$JOIN" in
+  yes) python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run-questions.py" begin --repo "$REPO" --join yes; rc=$? ;;
+  no) python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run-questions.py" begin --repo "$REPO"; rc=$? ;;
+  replace) python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run-questions.py" begin --repo "$REPO" --replace yes; rc=$? ;;
+  *) echo "Step 0.25: JOIN was not filled in: yes, no or replace" >&2; exit 1 ;;
+esac
+[ "$rc" != 1 ] || { echo "→ questions: refused (reason above): nothing was changed; fill in JOIN from the table and run this block again" >&2; exit 1; }
+[ "$rc" = 0 ] || echo "→ questions: unavailable (begin exited $rc): the run goes on with the defaults, does nothing that needs a person to agree, and does not merge"
+# <<< begin-questions
+```
+
+把 `→ questions:` 那一行的路徑記下來，Step 0.7 要用；印 `unavailable` 時那裡就寫 `unavailable`。之後每一條提早停下的路徑（本檔寫「停下」「abort」的每一處），印完原因就跑：
+
+```bash
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run-questions.py" end   # one issue of a rest run or of a batch: add --join yes
+```
+
+沒有跑到 `end` 就斷掉的 run（按了 Esc、出錯）：清單還開著。之後使用者自己叫的 skill 沒有 `UNATTENDED MODE` directive，會先結束那一份再照常發問（[`references/run-questions.md`](../../references/run-questions.md)〈什麼時候適用〉）；`AskUserQuestion` 還是被拒絕時，跑一次 `end`。
+
 #### Step 0.3: Universal pre-flight gates
 
 不論 mode,以下兩個 gate 都必須過。所有 git 操作用 `git -C "$CWD"`,所有 gh 操作用 `gh -R "$GITHUB_REPO"`。
@@ -685,9 +740,9 @@ if ! bash -c 'type -P spectra || type -P spxa' >/dev/null 2>&1; then   # spxa: t
   . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/cloud-session.sh"
   if ! idd_is_cloud_session; then
     echo "⚠ spectra CLI not on PATH — in a repository you can write to, any issue that writes a spec stops at the spec preflight (#480)."
-    echo "  Pre-empt: install the Spectra plugin/CLI before long unattended runs (npm install -g @kaochenlong/spxa@latest). An attended run offers that install when Node.js 22.14+ and npm are present and no desktop app is installed; an unattended run never installs."
+    echo "  Pre-empt: install the Spectra plugin/CLI before long unattended runs (npm install -g @kaochenlong/spxa@latest). The run asks before it installs anything, when Node.js 22.14+ and npm are present and no desktop app is installed; without an answer it stops there."
   elif [ "$(gh api "repos/$GITHUB_REPO" --jq .permissions.push)" != false ]; then   # unreadable: warn too
-    echo "⚠ spectra command not found in this cloud session, and you can write to $GITHUB_REPO: an unattended run stops at the spec preflight of Step 0.5, before anything is made (#480, #742, #646). An attended run offers to install Spectra's command with npm when Node.js 22.14+ and npm are present."
+    echo "⚠ spectra command not found in this cloud session, and you can write to $GITHUB_REPO: the run stops at the spec preflight of Step 0.5, before anything is made (#480, #742, #646), unless a person agrees to install Spectra's command with npm there (Node.js 22.14+ and npm are needed)."
     echo "  Spectra's desktop app has no Linux build. Run the issue from a local session that has the command, or install it in the setup script of the environment (npm install -g @kaochenlong/spxa@latest)."
   fi
 fi
@@ -720,7 +775,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" place --cwd "$CWD" "${ISS
 
 **rest mode（`## Rest mode`）**：每一張 issue 進到這一步時不再重新解析 path 與 interaction，照該節第 1 步從 `next` 印出的 `path` 設 `PATH_AXIS`、`REQUESTED_PATH` 與 `INTERACTION`（`start` 之前解析過一次，`pr_policy: ask` 的提問也只在那裡問一次）。這一步只做 unattended 標記、PR mode 的工作樹檢查與建 branch。
 
-**權限模式（#341）**：`INTERACTION=unattended` 時，把 `## Execution` 開頭印過的那一行 `IDD permission-mode note (#341)`（有的話）記下來，寫進 Phase 6 報告。
+**權限模式（#341）**：把 `## Execution` 開頭印過的那一行 `IDD permission-mode note (#341)`（有的話）記下來，寫進 Phase 6 報告。
 
 **先解析 `(path, interaction)` tuple,再依 path 決定 branch 行為。** 完整 algorithm 見 [pr-flow.md](../../references/pr-flow.md)「`idd-all` path resolution」段。
 
@@ -729,21 +784,23 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" place --cwd "$CWD" "${ISS
 ```
 1. --in-chain flag                                → (direct-commit, unattended)  [v2.55+ #44 chain context tuple]
 2. --pr flag                                      → (PR, unattended)
-3. --no-pr flag                                   → (direct-commit, attended)；Claude Code 雲端 session 裡不算數，改走 3.5 並印出覆寫通知
-3.5 Claude Code 雲端 session（#416）               → (PR, attended) 當 CLAUDE_CODE_SESSION_ATTENDED=1，否則 (PR, unattended)
+3. --no-pr flag                                   → (direct-commit, unattended)；Claude Code 雲端 session 裡中止（#918）
+3.5 Claude Code 雲端 session（#416）               → (PR, unattended)
 4. Fork detected (gh repo view --json isFork)     → (PR, unattended)  [override config]
 5. pr_policy: always                              → (PR, unattended)
-6. pr_policy: never                               → (direct-commit, attended)
-7. pr_policy: ask (explicitly set)                → AskUserQuestion (Claude tool)
-7.5 third-party clone + pr_policy absent (#192)   → (direct-commit, attended)  [no push access → local; overrides only the absent default]
+6. pr_policy: never                               → (direct-commit, unattended)
+7. pr_policy: ask (explicitly set)                → 問一題（--site pr-policy）；沒人回答走 PR
+7.5 third-party clone + pr_policy absent (#192)   → (direct-commit, unattended)  [no push access → local; overrides only the absent default]
 8. pr_policy absent (config 缺 / 整個 config 不存在) → (PR, unattended)  [v2.40.0 backward-compat default]
 ```
 
-> **Step 1 (v2.55+ #44, `--in-chain` chain context)**: `/idd-all-chain` 在 Phase 0 已建好 cluster branch 並透過 `--in-chain` 呼叫 sub `/idd-all`。第 4 種 mode tuple `(direct-commit, unattended)` 確保 sub-skill 不再建自己的 feature branch (Phase 0.5 PR mode skip)、不開自己的 PR (Phase 5.5 skip)、不 fire AskUserQuestion (UNATTENDED MODE directive)。**`--in-chain` 與 `--pr` / `--no-pr` 互斥**(在 Step 0.2 parse-time abort)。
+> **interaction 一律是 `unattended`（#918）**：旗標與 `pr_policy` 只決定 path。`unattended` 的意思是不停下來等人：問題照〈提問不擋住 run〉印出來、等一次。以前 direct-commit 與雲端有人在場時是 `attended`，一個沒人回答的問題會讓 run 一直停著。
 >
-> **Step 3.5 雲端（#416）**：container 會被回收，沒 push 的 commit 跟著消失，所以雲端一律走 PR path，排在 fork 與 `pr_policy` 之前。interaction 由 `scripts/lib/cloud-session.sh` 的 `idd_cloud_interaction` 決定：訊號缺席一律 `unattended`（attended 的提問沒有逾時，沒人看的 session 判成 attended 會永遠等）。`--in-chain` 在雲端拒絕（它 commit 而不 push）。規格：`idd-pr-hitl-modes`、`cloud-session-runtime`。
+> **Step 1 (v2.55+ #44, `--in-chain` chain context)**: `/idd-all-chain` 在 Phase 0 已建好 cluster branch 並透過 `--in-chain` 呼叫 sub `/idd-all`。`(direct-commit, unattended)` 確保 sub-skill 不再建自己的 feature branch (Phase 0.5 PR mode skip)、不開自己的 PR (Phase 5.5 skip)、不 fire AskUserQuestion (UNATTENDED MODE directive)。**`--in-chain` 與 `--pr` / `--no-pr` 互斥**(在 Step 0.2 parse-time abort)。
 >
-> **Step 7 vs Step 8 distinction (Task: P1 finding 3, proposal "no backward incompat")**: 顯式 `"pr_policy": "ask"` = user 明確要被問 → 用 AskUserQuestion Claude tool。Config 完全沒寫(field 缺或 file 不存在)= /loop 等舊 caller 場景 → 默認 PR mode 維持 v2.40.0 行為,不卡住自動化。
+> **Step 3.5 雲端（#416）**：container 會被回收，沒 push 的 commit 跟著消失，所以雲端一律走 PR path，排在 fork 與 `pr_policy` 之前。`pr_policy: never` 在雲端也走 PR，並印出來。`--no-pr` 是使用者這一次明講的，不悄悄改掉：在 Step 0.1 就拒絕，這裡是第二道（#918）。`CLAUDE_CODE_SESSION_ATTENDED=1` 不再決定要不要問，只用在收不回的動作：沒有它，任何同意都不算（`idd_cloud_interaction`）。`--in-chain` 在雲端拒絕（它 commit 而不 push）。規格：`idd-pr-hitl-modes`、`cloud-session-runtime`。
+>
+> **Step 7 vs Step 8 distinction (Task: P1 finding 3, proposal "no backward incompat")**: 顯式 `"pr_policy": "ask"` = user 明確要被問 → 問一題。Config 完全沒寫(field 缺或 file 不存在)= /loop 等舊 caller 場景 → 默認 PR mode 維持 v2.40.0 行為,不卡住自動化。
 
 ```bash
 # #656: the block stops by itself; it does not rely on an abort defined somewhere else
@@ -756,23 +813,26 @@ else
   PR_POLICY=$(jq -r '.pr_policy // "absent"' "$CONFIG_PATH" 2>/dev/null || echo "absent")
 fi
 
-# Claude Code cloud session (#416): idd_is_cloud_session, idd_cloud_interaction
+# Claude Code cloud session (#416): idd_is_cloud_session
 . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/cloud-session.sh" || abort "scripts/lib/cloud-session.sh is missing"
 if [ -n "$IN_CHAIN" ] && idd_is_cloud_session; then
   abort "--in-chain does not run in a Claude Code cloud session: its commits are not pushed and are lost with the container. Run /idd-all #N, or /idd-all-chain from a local session."
 fi
 
+if [ "$PR_FLAG" = "--no-pr" ] && idd_is_cloud_session; then   # Step 0.1 refuses it before this (#918)
+  abort "--no-pr does not run in a Claude Code cloud session: its commits would be lost with the container. Give the same command without --no-pr, or run it from a local session."
+fi
+
+INTERACTION="unattended"   # on every path (#918): a question is printed and waited for once, and it never holds the run
 # 1. --in-chain flag (v2.55+ #44 chain context tuple) — highest precedence
-if   [ -n "$IN_CHAIN" ];          then PATH_AXIS="direct-commit"; INTERACTION="unattended"; REASON="flag=--in-chain"
+if   [ -n "$IN_CHAIN" ];          then PATH_AXIS="direct-commit"; REASON="flag=--in-chain"
 # 2-3. Explicit flags
-elif [ "$PR_FLAG" = "--pr" ];     then PATH_AXIS="PR";            INTERACTION="unattended"; REASON="flag=--pr"
-elif [ "$PR_FLAG" = "--no-pr" ] && idd_is_cloud_session; then
-  PATH_AXIS="PR"; INTERACTION="$(idd_cloud_interaction)"
-  REASON="flag=--no-pr overridden: cloud session — a direct commit would be lost with the container (#416)"
-elif [ "$PR_FLAG" = "--no-pr" ];  then PATH_AXIS="direct-commit"; INTERACTION="attended";   REASON="flag=--no-pr"
+elif [ "$PR_FLAG" = "--pr" ];     then PATH_AXIS="PR";            REASON="flag=--pr"
+elif [ "$PR_FLAG" = "--no-pr" ];  then PATH_AXIS="direct-commit"; REASON="flag=--no-pr"
 # 3.5 cloud session (#416) — before the fork probe, which needs GraphQL
 elif idd_is_cloud_session; then
-  PATH_AXIS="PR"; INTERACTION="$(idd_cloud_interaction)"; REASON="cloud session (#416)"
+  PATH_AXIS="PR"; REASON="cloud session (#416)"
+  [ "$PR_POLICY" != never ] || REASON="cloud session: pr_policy=never does not apply, a direct commit would be lost with the container (#416)"
 else
   # 3. Fork detection — fail-closed (#5 fix). gh failure defaults IS_FORK="true"
   # so we resolve to PR mode for safety. Direct-commit fall-through on a real
@@ -789,12 +849,12 @@ else
   fi
 
   if [ "$IS_FORK" = "true" ]; then
-    PATH_AXIS="PR"; INTERACTION="unattended"; REASON="fork detected (override pr_policy=$PR_POLICY)"
+    PATH_AXIS="PR"; REASON="fork detected (override pr_policy=$PR_POLICY)"
   else
     # 4-5-7. Config-driven non-ask paths
     case "$PR_POLICY" in
-      always) PATH_AXIS="PR";            INTERACTION="unattended"; REASON="pr_policy=always" ;;
-      never)  PATH_AXIS="direct-commit"; INTERACTION="attended";   REASON="pr_policy=never" ;;
+      always) PATH_AXIS="PR";            REASON="pr_policy=always" ;;
+      never)  PATH_AXIS="direct-commit"; REASON="pr_policy=never" ;;
       absent)
         # third-party clone detection (#192) — computed LAZILY here (#196): only
         # the `absent` default consults it, so explicit pr_policy=always/never (and
@@ -809,14 +869,14 @@ else
           esac
         fi
         if [ "$IS_THIRD_PARTY" = "true" ]; then
-          PATH_AXIS="direct-commit"; INTERACTION="attended"; REASON="third-party clone, no push access (#192)"
+          PATH_AXIS="direct-commit"; REASON="third-party clone, no push access (#192)"
         else
-          PATH_AXIS="PR";            INTERACTION="unattended"; REASON="pr_policy absent (v2.40.0 default)"
+          PATH_AXIS="PR";            REASON="pr_policy absent (v2.40.0 default)"
         fi
         ;;
       ask)
         # 6. Explicit ask — break out of bash flow.
-        # AskUserQuestion is a Claude tool, NOT a shell command.
+        # The question is asked by the agent, not by this block.
         # See "Phase 0.5 ask-policy interaction" prose below.
         : "Phase 0.5 ask-policy escape — see prose below"
         ;;
@@ -830,22 +890,21 @@ fi
 
 **Phase 0.5 ask-policy interaction** (prose — NOT a shell-callable function; this is what the Claude agent does when `pr_policy == "ask"` and no flag was passed):
 
-When the resolution chain reaches the explicit `ask` case, the idd-all agent MUST invoke the **AskUserQuestion** tool (a Claude Code tool, not a CLI). Question template:
+When the resolution chain reaches the explicit `ask` case, the agent asks as 〈提問不擋住 run〉 says (`--site pr-policy`, `default:` PR) and waits for the answer. Question template:
 
 > "Path for `idd-all #${N}`?"
-> - **PR** — feature branch + push + open PR + sub-skills run unattended (`/loop` friendly, public review path)
-> - **direct-commit** — stay on current branch + no PR + sub-skills attended (HITL, solo/personal repo); after a clean verify on the default branch, idd-all pushes it and closes the issue (#392)
+> - **PR** — feature branch + push + open PR (public review path)
+> - **direct-commit** — stay on current branch + no PR (solo/personal repo); after a clean verify on the default branch, idd-all pushes it and closes the issue (#392)
 
-Based on the user's selection, set:
+Then set the path and run the block again from `# Resolved-tuple notice`:
 - PR → `PATH_AXIS="PR"; INTERACTION="unattended"; REASON="pr_policy=ask, user picked PR"`
-- direct-commit → `PATH_AXIS="direct-commit"; INTERACTION="attended"; REASON="pr_policy=ask, user picked direct-commit"`
-
-> **Why prose instead of bash**: `AskUserQuestion` is a tool the LLM agent invokes, not a binary on `$PATH`. Embedding `ANSWER=$(AskUserQuestion ...)` in the bash block was a category error caught in #1 verify (P0 finding 2). The agent reads the bash up to the `ask)` case label, then handles the question turn at the agent level, then resumes bash with the assigned variables.
+- nobody answered → `PATH_AXIS="PR"; INTERACTION="unattended"; REASON="pr_policy=ask, no answer"`
+- direct-commit → `PATH_AXIS="direct-commit"; INTERACTION="unattended"; REASON="pr_policy=ask, user picked direct-commit"`
 
 ```bash
 # Resolved-tuple notice (mandatory — print before any state-mutating action)
 echo "→ Path: ${PATH_AXIS} (${INTERACTION}) — ${REASON}"
-REQUESTED_PATH="$PATH_AXIS"   # #392: Step 0.6 may downgrade PATH_AXIS; Step 0.7 records both
+REQUESTED_PATH="$PATH_AXIS"   # #392: Step 0.7 records both; the close stage merges only when they are the same
 echo "→ requested path: $REQUESTED_PATH"
 
 # #646, #501: what would stop idd-implement at its spec preflight stops here, before anything is made. Rest mode and a
@@ -876,19 +935,15 @@ echo "→ Working in: $CWD"   # every later step takes CWD from this line when t
 [ -z "${N:-}" ] || { . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/no-branch-run.sh" && idd_no_branch_clear "$CWD" "$N"; } || { echo "Stopped: Step 0.5: the reason is above: nothing was made"; exit 3; }
 
 # Unattended signal (#123 — normative contract: references/unattended-contract.md)
-# State file 是 harness 內唯一跨 tool-call 可靠訊號（env var 不跨 fresh shell、
-# TTY 恆非互動 #222）。attended 分支的 clear 是防呆：清掉 crashed prior run 的殘留。
+# State file 是 harness 內唯一跨 tool-call 可靠訊號（env var 不跨 fresh shell、TTY 恆非互動 #222）。
+# 兩條 path 都寫（#918）：它的意思是「不要停下來等人」，run 結束才清。
 . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh"
-if [ "$INTERACTION" = "unattended" ]; then
-  mark_unattended "$CWD" "idd-all"
-else
-  clear_unattended "$CWD"
-fi
+mark_unattended "$CWD" "idd-all"
 ```
 
-spec preflight 以 3 結束（條件見 script 的開頭）：unattended 以 `Stopped:` 寫出它印的每一行；attended 用 AskUserQuestion 問要不要現在照它說的做，做好再跑一次這個區塊。`linked-worktree` 時它在那一行之後另外印出建獨立 clone 的指令、clone 放在哪裡與換位置的寫法（`--dir`）、接著用 `--cwd` 重跑的寫法（#880）；這幾行照抄進 `Stopped:`，unattended 的 run 自己不建 clone：預設的位置在主資料夾裡，而派工的人可能不准動它，run 看不出來。attended 選了照做時，把 `CWD` 換成指令印出的資料夾，從 Step 0.2 起重跑。以 2 結束是引數遺失，補回來再跑。多張 issue 的批次只在第一張之前跑一次，把每一張都用 `--issue` 帶上；停下就是整批停下。
+spec preflight 以 3 結束（條件見 script 的開頭）：它說缺的是 Spectra 的指令，而且能用 npm 安裝時，先照〈提問不擋住 run〉問要不要安裝（`--site install-spxa`，安裝照 [`references/spec-wrapper.md`](../../references/spec-wrapper.md)），裝好再跑一次這個區塊。其他情況、或沒人同意：以 `Stopped:` 寫出它印的每一行。`linked-worktree` 時它在那一行之後另外印出建獨立 clone 的指令、clone 放在哪裡與換位置的寫法（`--dir`）、接著用 `--cwd` 重跑的寫法（#880）；這幾行照抄進 `Stopped:`，這個 run 自己不建 clone：預設的位置在主資料夾裡，而派工的人可能不准動它，run 看不出來。以 2 結束是引數遺失，補回來再跑。多張 issue 的批次只在第一張之前跑一次，把每一張都用 `--issue` 帶上；停下就是整批停下。
 
-這個區塊印 `→ Working in: not settled` 時（從零開始的 run，資料夾是別的 session 的，#842）：在建 branch 的區塊印出新的 `→ Working in:` 之前停下的話，不在那個資料夾跑 `clear_unattended` 或 `reset`；那個資料夾裡沒有這次 run 的標記，unattended 時 Phase 1 呼叫 `idd-issue` 帶的那一行 directive 是唯一的訊號。
+這個區塊印 `→ Working in: not settled` 時（從零開始的 run，資料夾是別的 session 的，#842）：在建 branch 的區塊印出新的 `→ Working in:` 之前停下的話，不在那個資料夾跑 `clear_unattended` 或 `reset`；那個資料夾裡沒有這次 run 的標記，Phase 1 呼叫 `idd-issue` 帶的那一行 directive 是唯一的訊號。
 
 這個區塊印 `⚠ the unattended marker could not be written` 時（`.claude/` 唯讀，#404）照常往下走，把那一行寫進 Phase 6 的 Action items。
 
@@ -897,17 +952,21 @@ spec preflight 以 3 結束（條件見 script 的開頭）：unattended 以 `St
 ```bash
 # >>> cloud-start
 . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/cloud-session.sh" || { echo "FATAL: Step 0.5: scripts/lib/cloud-session.sh is missing" >&2; exit 1; }
-cs_stop() { echo "ABORT: Step 0.5: $CS_WHY — nothing was made"; . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh" && clear_unattended "$CWD"; exit 1; }   # never rest mode: Step 0.1 refuses it in a cloud session
+JOIN='<yes|no|replace>'   # as in Step 0.25. yes: one issue of a batch, whose question list goes on for the next issue
+case "$JOIN" in no|replace) CS_JOIN=no ;; *) CS_JOIN=yes ;; esac
+cs_stop() { echo "ABORT: Step 0.5: $CS_WHY — nothing was made"; . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh" && clear_unattended "$CWD"; python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run-questions.py" end --join "$CS_JOIN"; exit 1; }   # never rest mode: Step 0.1 refuses it in a cloud session
 if idd_is_cloud_session; then
-  [ "$(idd_cloud_hold_kind)" != show-first ] || idd_cloud_hold_clear   # a show-first hold of an earlier run; a security one stays
+  idd_cloud_hold_clear issue "$N"   # a hold written for another issue; one of this issue, one for the whole run and a security one stay (#995)
+  [ "$(idd_cloud_hold_kind)" = none ] || echo "→ Cloud: an earlier hold stays (it counts for the $(idd_cloud_hold_scope)): $(idd_cloud_hold_kind) — $(idd_cloud_hold_reason)"
   [ "$(gh api "repos/$GITHUB_REPO" --jq .permissions.push 2>/dev/null)" = true ] \
     || { CS_WHY="this session cannot push to $GITHUB_REPO, and a cloud run ends in a push. Run it from a local session"; cs_stop; }
   CS_WHY=$(idd_cloud_origin_check "$CWD" "$GITHUB_REPO") || cs_stop
   if [ -n "${N:-}" ] && ! CS_WHO=$(idd_cloud_outside_authors "$GITHUB_REPO" "$N"); then
     CS_WHO=$(printf '%s' "$CS_WHO" | tr '\n' ' ')
-    [ "$INTERACTION" != unattended ] \
+    # without the signal that a person is here, no text could ever be released: stop before the work (#778)
+    [ "$(idd_cloud_interaction)" = attended ] \
       || { CS_WHY="#$N has text by someone outside OWNER, MEMBER and COLLABORATOR ($CS_WHO): item 3 of the show-first list, and nobody is here to see the texts first"; cs_stop; }
-    idd_cloud_hold_set show-first "item 3: #$N has text by someone outside OWNER, MEMBER and COLLABORATOR ($CS_WHO)" \
+    idd_cloud_hold_set show-first "item 3: #$N has text by someone outside OWNER, MEMBER and COLLABORATOR ($CS_WHO)" issue "$N" \
       || { CS_WHY="the session's hold could not be written"; cs_stop; }
     echo "→ Cloud show-first, item 3: #$N has text by someone outside OWNER, MEMBER and COLLABORATOR ($CS_WHO) — show every text and the push to the person before it is made (gh-egress and the publish gate hold them)"
   fi
@@ -915,7 +974,7 @@ fi
 # <<< cloud-start
 ```
 
-> **Subprocess hand-off（#123 契約訊號 2）**：unattended 模式下，idd-all 內部啟動的**真 subprocess**（如 plugin-tools `plugin-update`）必須在命令列前綴 `IDD_ALL_UNATTENDED=1`（state file 只對經 `is_unattended` 的 detector 有效；外部 plugin 讀 env var）。
+> **Subprocess hand-off（#123 契約訊號 2）**：idd-all 內部啟動的**真 subprocess**（如 harness-devtools `plugin-update`）必須在命令列前綴 `IDD_ALL_UNATTENDED=1`（state file 只對經 `is_unattended` 的 detector 有效；外部 plugin 讀 env var）。
 
 #### Step 0.5.1: Existing-work check（#366）
 
@@ -936,13 +995,13 @@ fi
 | `$EW_VERDICT` | 行為 |
 |---|---|
 | `clear` | 繼續。後面有原因時也一樣：那是 issue 的 Current Status 提到、但沒有算數的 PR（作者沒有寫入權的 E7，或不在 `**PR**:` 那一行開頭的），只給人看（#871） |
-| `unknown` | 印出原因並繼續（重複實作可逆；壞掉的網路不該停掉整批）。證據裡有自家的 branch 時照 `resume` 設 `RESUME_BRANCH`（#861）。unattended 時另在 Action items 加一行 |
+| `unknown` | 印出原因並繼續（重複實作可逆；壞掉的網路不該停掉整批）。證據裡有自家的 branch 時照 `resume` 設 `RESUME_BRANCH`（#861）。另在 Action items 加一行 |
 | `resume` | 在該 PR／branch 上繼續：設 `RESUME_BRANCH` 為證據裡自家的 `idd/N` 或 `idd/N-*` branch（`"local": true` 的那種只在這個 clone 裡：先前的 run 在 push 之前停下），下面的 branch setup 改為 checkout 它，不再從預設 branch 開新的。證據裡 `idd/N` 與 `idd/N-` 兩個都有時不挑：不設 `RESUME_BRANCH`，branch setup 會停下並說明（#935） |
-| `blocked` | **attended**：用 **AskUserQuestion** 問三選一 —— (a) 接著在該 PR 上做、(b) 用 `idd-verify #N --pr P` 驗證它、(c) 忽略（在 issue body 加一行 `### Existing work: ignored #P by maintainer`）。選 (c) 才繼續往下；選 (a)(b) 不建 branch。**unattended**：**不**開始這張，印出 outcome，並把一行記進 `EXISTING_WORK_ITEMS`（Phase 6 會放進 `## Action items (require human review)`），然後結束這一張（批次繼續下一張） |
+| `blocked` | 照〈提問不擋住 run〉問三選一（`--site existing-work`），等這一題 —— (a) 接著在該 PR 上做、(b) 用 `idd-verify #N --pr P` 驗證它、(c) 忽略（在 issue body 加一行 `### Existing work: ignored #P by maintainer`）。選 (c) 才繼續往下；選 (a)(b) 不建 branch。沒人回答：**不**開始這張，印出 outcome，並把一行記進 `EXISTING_WORK_ITEMS`（Phase 6 會放進 `## Action items (require human review)`），然後結束這一張（批次繼續下一張） |
 
-blocked 的 outcome 文字：E1 與 E7 → `existing PR #P`；E3 → `already merged in PR #P -> /idd-close #N`。Action items 的一行：`- #N: existing PR #P declares it — not started; review it (/idd-verify #N --pr P) or run /idd-all #N interactively`（E7 把 `declares it` 寫成 `is named in its Current Status`；E3：`- #N: already merged in PR #P — run /idd-close #N`）。
+blocked 的 outcome 文字：E1 與 E7 → `existing PR #P`；E3 → `already merged in PR #P -> /idd-close #N`。Action items 的一行：`- #N: existing PR #P declares it — not started; review it (/idd-verify #N --pr P) or run /idd-all #N again and answer its question`（E7 把 `declares it` 寫成 `is named in its Current Status`；E3：`- #N: already merged in PR #P — run /idd-close #N`）。
 
-**清掉上一次 run 的狀態（#392）**：existing-work check 放行之後（`clear`、`unknown`、`resume`，或 attended 選了 (c)），先跑 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" reset --cwd "$CWD" --issue "$N"`（rest mode 另帶 `--rest-token "$TOKEN"`），刪掉這張 issue 上一次 run 留下的 run-state 與結果檔。它以 4 結束時，不論 rest mode 或指名 issue 的 run，這一次的呼叫就此結束、什麼都沒刪：這個資料夾是一個還沒結束的 rest run 替這一張建的，這一張是拿著那個 run 的 session 的（rest mode 照 `## Rest mode` 的「整個 run 停下」最後一列；指名 issue 時把它印的那一行告訴使用者）。排在這裡有兩個理由：之後 Step 0.7 若因 N 遺失而中止，close stage 讀不到上一次 run 的旗標（verify r3 #17、r5 #36）；同一個 clone 裡另一個還在等 CI 的 run 已經被上面的檢查擋下，不會被這裡清掉狀態（r4 #47）。from-scratch 在 Phase 1 建出 issue 之後跑。
+**清掉上一次 run 的狀態（#392）**：existing-work check 放行之後（`clear`、`unknown`、`resume`，或有人選了 (c)），先跑 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" reset --cwd "$CWD" --issue "$N"`（rest mode 另帶 `--rest-token "$TOKEN"`），刪掉這張 issue 上一次 run 留下的 run-state 與結果檔。它以 4 結束時，不論 rest mode 或指名 issue 的 run，這一次的呼叫就此結束、什麼都沒刪：這個資料夾是一個還沒結束的 rest run 替這一張建的，這一張是拿著那個 run 的 session 的（rest mode 照 `## Rest mode` 的「整個 run 停下」最後一列；指名 issue 時把它印的那一行告訴使用者）。排在這裡有兩個理由：之後 Step 0.7 若因 N 遺失而中止，close stage 讀不到上一次 run 的旗標（verify r3 #17、r5 #36）；同一個 clone 裡另一個還在等 CI 的 run 已經被上面的檢查擋下，不會被這裡清掉狀態（r4 #47）。from-scratch 在 Phase 1 建出 issue 之後跑。
 
 > **為什麼 unknown 不擋**：這個檢查防的是重複實作，最壞只是多做一次；`idd-close` 擋的是把還沒做完的 issue 結掉——close 能 reopen，但結案摘要一貼出就通知了關注這張的人——所以它對失敗維持 fail-closed。兩者的差別是刻意的。
 
@@ -962,7 +1021,7 @@ if [ "$PATH_AXIS" = "PR" ]; then
     if [ "$CLAIMED" != "$CWD" ]; then
       # the first folder is another session's: its marker and its not-sent list stay as they are
       . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh"
-      case "${INTERACTION:-}" in unattended) mark_unattended "$CLAIMED" "idd-all" ;; attended) ;; *) abort "INTERACTION is empty — take it from the line '→ Path:' of Step 0.5 and run this block again" ;; esac
+      mark_unattended "$CLAIMED" "idd-all"
       CWD="$CLAIMED"; echo "→ Working in: $CWD"
     fi
   fi
@@ -1072,7 +1131,7 @@ if [ "$PATH_AXIS" = "direct-commit" ] && [ -z "$IN_CHAIN" ]; then
   CURRENT_BRANCH=$(git -C "$CWD" branch --show-current)
   echo "→ direct-commit path: committing to ${CURRENT_BRANCH}, no PR will be opened"
 
-  # Passive warnings (#2 — surface risks without aborting; user is in HITL session)
+  # Passive warnings (#2 — surface risks without aborting)
   if [ -n "$(git -C "$CWD" status --porcelain)" ]; then
     echo "⚠ Working tree has uncommitted changes — these will be intermingled with idd-all commits."
     echo "  If sensitive (e.g. .env, secrets), abort now and stash or commit them first."
@@ -1082,93 +1141,19 @@ if [ "$PATH_AXIS" = "direct-commit" ] && [ -z "$IN_CHAIN" ]; then
     echo "⚠ direct-commit on default branch '${DEFAULT_FOR_WARN}' — no PR review gate."
   fi
 
-  # 不檢查 working-tree clean,不檢查 on default branch (HITL trade-off — user 自負其責)
+  # 不檢查 working-tree clean,不檢查 on default branch (trade-off — user 自負其責)
   # 不建 feature branch — 留在 user 當前 checkout
   BRANCH="$CURRENT_BRANCH"
 fi
 ```
 
-> **為什麼 direct-commit 不強制 clean tree / default branch**: HITL 場景下 user 可能在自己的 wip branch 上工作、可能有未 commit 的 staging — idd-all 不該擾動這些 user state。Trade-off: user 自負「commit 落在哪個 branch」的責任。
+> **為什麼 direct-commit 不強制 clean tree / default branch**: user 可能在自己的 wip branch 上工作、可能有未 commit 的 staging — idd-all 不該擾動這些 user state。Trade-off: user 自負「commit 落在哪個 branch」的責任。
 >
 > **為什麼 PR mode 仍從 default branch 起跳**: PR 是給人 review 的;從 feature-on-feature 起跳的 PR diff 會包含上層 feature 的所有 commit,review noise 太大 — 應 abort 讓 user 想清楚。
 >
 > **下一張依賴一個暫時不能合併的 PR（#907）**：本 skill 不疊分支。要先做下一張時照 [pr-flow.md](../../references/pr-flow.md#the-next-issue-needs-a-pull-request-that-cannot-be-merged-yet-907)：手動從前一張的分支開始、做到 implement 為止；前一張合併、`git rebase --onto` 之後才 verify 與 push，在那之前不對那一張跑 `/idd-all`。
 
 ---
-
-#### Step 0.6: ralph-loop graceful degrade gate（v2.53+, #28）
-
-**rest mode（`## Rest mode`）**：每一張 issue 都跳過這一步，不再重新解析或降級 path。這項檢查在該節第 1 步、`start` 之前做過一次；被降級的 run 不會開始。
-
-Phase 0.5 解析出 `(PATH_AXIS, INTERACTION)` 後,若 tuple 是 `(PR, unattended)`(無論來自 flag、fork detection、`pr_policy=always`、或 v2.40.0 default),**必須**檢查 ralph-loop 是否 installed。缺失則 graceful degrade 而非 abort。**雲端 session 例外（#416）**：降級成 direct-commit 會讓工作隨 container 消失，所以收掉剛建的 branch 之後 abort。**接續的 branch 已經有 commit 時也 abort（#350）**，本機也一樣，branch 不動。`(PR, attended)` 不經這道檢查：有人在場，不需要 loop driver。
-
-```bash
-# The tuple is shell state: a lost one stops here instead of skipping the gate without a word (#416)
-case "${PATH_AXIS:-}:${INTERACTION:-}" in
-  PR:unattended|PR:attended|direct-commit:unattended|direct-commit:attended) ;;
-  *) echo "FATAL: Step 0.6: PATH_AXIS/INTERACTION are '${PATH_AXIS:-}'/'${INTERACTION:-}' — take them from the line '→ Path:' of Step 0.5 and run this block again" >&2; exit 1 ;;
-esac
-. "${CLAUDE_PLUGIN_ROOT}/scripts/lib/cloud-session.sh" || { echo "FATAL: Step 0.6: scripts/lib/cloud-session.sh is missing" >&2; exit 1; }
-if [ "$PATH_AXIS" = "PR" ] && [ "$INTERACTION" = "unattended" ]; then
-  if ! "${CLAUDE_PLUGIN_ROOT}/scripts/check-ralph-loop.sh" 2>/dev/null; then
-    echo "⚠ ralph-loop plugin not detected — required to drive (PR, unattended) verify-fix loop."
-    idd_is_cloud_session || echo "  Degrading to (direct-commit, attended) for backward-compat (#28 B4 design)."
-    echo "  To restore (PR, unattended): claude plugin install ralph-loop@claude-plugins-official"
-    echo ""
-
-    # #662: a run without a branch has nothing to unwind, and an idd/N-* that is checked out is the user's. It stays such a
-    # run after the degrade: only a meeting goes on past Phase 2. A lost N or CWD is no reason to skip what follows
-    NO_BRANCH=no; . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/no-branch-run.sh" || exit 1
-    [ -z "${N:-}" ] || ! idd_no_branch_run "$CWD" "$N" || { NO_BRANCH=yes; BRANCH=""; }
-
-    # BRANCH is shell state too: lost while the branch of #N is checked out, the unwind below would be skipped and the
-    # degrade would commit on it (#416). Rest mode runs this once before its start, with no N and no branch of its own.
-    [ "$NO_BRANCH" = yes ] || case "${BRANCH:-}:$(git -C "$CWD" branch --show-current)" in
-      ":idd/${N:-none}"|":idd/${N:-none}-"*) echo "FATAL: Step 0.6: BRANCH is empty, and the branch of #$N is checked out — set BRANCH to it and run this block again" >&2; exit 1 ;;
-    esac
-
-    # F2 fix: Phase 0.5 PR mode branch setup already created `idd/<N>-<slug>`
-    # and checked it out. Without unwinding, degrade leaves user committing to
-    # a dangling feature branch they never wanted (silent state corruption per
-    # verify finding F2). MUST unwind before flipping mode.
-    if [ -n "${BRANCH:-}" ] && git -C "$CWD" show-ref --verify --quiet "refs/heads/$BRANCH"; then
-      # without the default branch there is no unwind, and the degrade would commit on the branch below: stop (#416)
-      DEFAULT=$(gh api "repos/$GITHUB_REPO" --jq .default_branch) && [ -n "$DEFAULT" ] \
-        || { echo "ABORT: could not read the default branch of $GITHUB_REPO — still on $BRANCH, and nothing was changed; run the same /idd-all command again when GitHub answers" >&2; exit 1; }
-      # a continued branch (resume, take-branch.sh) has commits: the degrade would leave them behind and do the work again (#350)
-      AHEAD=$(git -C "$CWD" rev-list --count "origin/$DEFAULT..$BRANCH" 2>/dev/null) || AHEAD="an unknown number of"
-      [ "$AHEAD" = 0 ] || { echo "ABORT: $BRANCH has $AHEAD commit(s) that are not on origin/$DEFAULT, so this run does not leave it for a direct commit — still on $BRANCH, nothing was changed. Install ralph-loop (the line above; for a cloud session in the setup script of its environment), then run the same /idd-all command again" >&2; exit 1; }
-      echo "→ Unwinding Phase 0.5 PR-mode branch setup before degrade:"
-      echo "    git checkout --no-overwrite-ignore $DEFAULT"
-      # checked (#587): a checkout that failed left the run on $BRANCH, and the degrade then committed there
-      git -C "$CWD" checkout -q --no-overwrite-ignore "$DEFAULT" \
-        || { echo "ABORT: could not return to $DEFAULT, still on $BRANCH, which has no commits of its own (git's reason is above). When git names files, git ignores them here and $DEFAULT tracks them: move them away, then run the same /idd-all command again" >&2; exit 1; }
-      echo "    git branch -d $BRANCH (no commits of its own — safe delete)"
-      git -C "$CWD" branch -d "$BRANCH" || echo "⚠ $BRANCH was not deleted (git's reason is above); it has no commits of its own, and a later run uses it again"
-    fi
-
-    if idd_is_cloud_session; then   # #416: no degrade — a direct commit is lost with the container
-      echo "ABORT: (PR, unattended) needs the ralph-loop plugin, and a cloud session does not degrade to direct-commit. Add 'claude plugin install ralph-loop@claude-plugins-official' to the setup script of the cloud environment (references/claude-code-remote-tools.md) and start a new session" >&2
-      exit 1
-    fi
-
-    PATH_AXIS="direct-commit"
-    INTERACTION="attended"
-    REASON="$REASON + ralph-loop missing → graceful degrade (#28)"
-    BRANCH=$(git -C "$CWD" branch --show-current)
-    echo "→ Path: ${PATH_AXIS} (${INTERACTION}) — ${REASON}"
-    [ "$NO_BRANCH" = yes ] || echo "→ Will commit to current branch: ${BRANCH}"
-  fi
-fi
-```
-
-**為什麼 graceful degrade 不 abort**: `(PR, unattended)` 是 v2.40.0 default(`pr_policy` 缺省 → fall to step 7)。abort 會 break 所有既有 callers(包含 `/loop` 等舊 caller)違反 backward compat。Degrade 讓 IDD 仍能跑完整 pipeline(只是改 attended),user 看到 warning 可選 install + retry。
-
-> **Native alternative driver — `/goal`（v2.1.139+，#138）**：上面的 verify-fix loop driver 角色也可由 Claude Code 內建的 [`/goal`](https://code.claude.com/docs/en/goal.md) 擔任 —— 設一個 completion condition，它每 turn 後自動檢查、未達成就再跑下一 turn 直到滿足，是 native（無需第三方 plugin）。**本 gate 目前偵測的是 `ralph-loop` plugin**；若使用者偏好 native，可在 idd-all 之外手動以 `/goal` 驅動同一 verify-fix 迴圈。把本 gate 改為原生支援 `/goal`（少一個外部依賴）是更大的設計題，列為 #138 residue 不在此處理。
-
-**為什麼必須 unwind branch (F2 fix)**: Phase 0.5 PR mode setup 已 `git checkout -b idd/<N>-<slug>` 建好 feature branch。若 Phase 0.6 直接翻 `PATH_AXIS=direct-commit` 而不 unwind,degrade 後 commits 落在這個 dangling branch — user 預期落在自己 branch (e.g. main),結果靜默偏離。必須先 `git checkout --no-overwrite-ignore $DEFAULT` + `git branch -d $BRANCH` 清掉,才能 flip mode。**接續的 branch 不 unwind（#350）**：`resume` 或 `take-branch.sh` 接續的 branch 已經有 commit，切回預設 branch 再降級會把同一張 issue 重做一次。所以先數 `origin/$DEFAULT..$BRANCH`：不是 0 或數不出來就停下、留在那條 branch 上，請使用者裝 ralph-loop 再跑一次。
-
-**對比 `/idd-verify --loop` Step 0a 是 fail-fast**: `--loop` 是 user explicit feature request,silent fallback 違反 user 預期。兩條 path 對缺失的處理不同,各有理由。
 
 #### Step 0.65: CI gate configuration（#588）
 
@@ -1183,9 +1168,8 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/ci-preflight.sh" --stage start --interaction
 | 那一行 | 動作 |
 |---|---|
 | `configured`、`remote mode`、`not configured in this cloud session` | 繼續 |
-| `not configured — attended` | 現在就用 AskUserQuestion 問指令，規則與 Phase 4.5 的「3 not-configured，本機」attended 那一格相同（可列候選、不執行它們、確認後才寫入 `ci.command`）。使用者這時不設定也繼續：Phase 2.9 會再問一次 |
-| `not configured — unattended` | 不寫 config。把這件事連同閘門印在 stderr 的訊息立刻告訴使用者（這次 run 的第一則訊息）：這次 run 的 code work 會在 Phase 3 之前停下，不實作、不 verify |
-| `cannot run here` | 把閘門印在 stderr 的訊息立刻告訴使用者：attended 與 unattended 都一樣，code work 會在 Phase 3 之前停下 |
+| `not configured — unattended` | 不寫 config。把這件事連同閘門印在 stderr 的訊息立刻告訴使用者（這次 run 的第一則訊息），並照〈提問不擋住 run〉問指令（`--site ci-command`，規則與 Phase 4.5 的「3 not-configured，本機」那一格相同），這裡不等：沒人回答時 code work 會在 Phase 3 之前停下，不實作、不 verify |
+| `cannot run here` | 把閘門印在 stderr 的訊息立刻告訴使用者：code work 會在 Phase 3 之前停下 |
 
 區塊以 2 結束是引數遺失（`INTERACTION` 或 `CWD`）：照它印的那一行補回來再跑，不當成可以繼續。
 
@@ -1193,15 +1177,14 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/ci-preflight.sh" --stage start --interaction
 
 Step 0.7 的 `init` 動工前探測一次（`--codex-call`；雲端 session 與 `--in-chain` 的 sub-run 不帶，chain 自己探測過），印出一行 `cross-model probe: …`。額度用完時它記進 run-state，這次 run 之後就不會自動合併，後面的輪次那一席恢復了也一樣；只有維護者用 `--accept-report` 記下的決定能合併（#641）。那一席在要合併的那一輪也沒跑時，他的決定要明講這一點（#890，[`references/close-stage-rerun.md`](../../references/close-stage-rerun.md)〈只差跨模型那一席〉）。每一輪 verify 派出之前 `idd-verify` 會自己再看一次。那一行說額度用完時照下面做，其餘一律繼續、不必提（封閉列舉）：
 
-| interaction | 動作 |
+| 情況 | 動作 |
 |---|---|
-| unattended | 立刻告訴使用者那一行與後果：verify 少了跨模型那一席時照跑，PR 照開，這次不會自動合併。然後繼續 |
-| attended，帶了 `--accept-no-cross-model` | 同上 |
-| attended，沒帶 | AskUserQuestion 三選一：不含跨模型照跑（之後當成帶了旗標）、照跑到 verify 再看、取消（照 abort 職責收掉 Step 0.5 建的 branch 或資料夾與這次的 run-state） |
+| 帶了 `--accept-no-cross-model`，或 `--in-chain` | 告訴使用者那一行與後果：verify 少了跨模型那一席時照跑，PR 照開，這次不會自動合併。然後繼續 |
+| 沒帶 | 告訴使用者同一件事，並照〈提問不擋住 run〉問（`--site codex-quota`，選項是「不含跨模型照跑」「取消」，`default:` 是前者），不等。有人選取消時照 abort 職責收掉 Step 0.5 建的 branch 或資料夾與這次的 run-state |
 
 #### Step 0.7: Record the run（#392）
 
-mode 定案之後（含 Step 0.6 的 degrade），把這次 run 的旗標寫進 run-state 檔。Phase 5c 的 helper 從這裡讀 `--review`、`--in-chain`、path、interaction 與 branch，不靠 shell 變數或模型記得。rest mode（`## Rest mode`）下，`REVIEW_YN` 取 `rest-queue.py next` 印出的 `review`，`IN_CHAIN_YN` 是 `no`，path 與 interaction 是該節第 1 步的結果；rest 的 run 帶著 `--review` 而這裡給 `--review no` 時，或 PR path 給的 `--branch` 不是這張 issue 的 branch 名稱（Phase 5 的 `push` 會拒絕的那些，#935）時，`init` 以 64 結束、不寫 run-state；rest mode 下看整個區塊的結束碼：0 往下跑，10 到 5c.1 結案，其餘不往下跑（`## Rest mode` 第 4 步）。Phase 5c 的 `run` 也會再讀一次 rest 的 run 狀態：
+mode 定案之後，把這次 run 的旗標寫進 run-state 檔。Phase 5c 的 helper 從這裡讀 `--review`、`--in-chain`、path、interaction 與 branch，不靠 shell 變數或模型記得。rest mode（`## Rest mode`）下，`REVIEW_YN` 取 `rest-queue.py next` 印出的 `review`，`IN_CHAIN_YN` 是 `no`，path 與 interaction 是該節第 1 步的結果；rest 的 run 帶著 `--review` 而這裡給 `--review no` 時，或 PR path 給的 `--branch` 不是這張 issue 的 branch 名稱（Phase 5 的 `push` 會拒絕的那些，#935）時，`init` 以 64 結束、不寫 run-state；rest mode 下看整個區塊的結束碼：0 往下跑，10 到 5c.1 結案，其餘不往下跑（`## Rest mode` 第 4 步）。Phase 5c 的 `run` 也會再讀一次 rest 的 run 狀態：
 
 ```bash
 # from-scratch runs this after Phase 1 has created the issue. N must be set here: a lost N is
@@ -1211,12 +1194,15 @@ case "${N:-}" in ''|*[!0-9]*) echo "FATAL: Step 0.7: issue number is missing —
 DEFAULT_BRANCH=$(gh api "repos/$GITHUB_REPO" --jq .default_branch) || DEFAULT_BRANCH=""   # empty: init refuses it (64)
 REST_ROOT_OR_NONE="${REST_ROOT:-none}"   # rest mode: the directory the run was started in. A lost value becomes none here: in the directory of the issue, init then exits 4 at its place check while a rest run holds that directory, whatever else it is given
 REST_TOKEN_OR_NONE=none; [ "$REST_ROOT_OR_NONE" = none ] || REST_TOKEN_OR_NONE="${TOKEN:-lost}"   # rest mode: the token of the run; a lost one is refused
+# #918: the list of this run, from the line "→ questions:" of Step 0.25 ("unavailable" when there is none); a sub-run of a chain has no list
+[ "$IN_CHAIN_YN" != yes ] || QUESTIONS=none
+[ -n "${QUESTIONS:-}" ] || { echo "FATAL: Step 0.7: QUESTIONS is missing — take it from the line '→ questions:' of Step 0.25, then run this block" >&2; exit 1; }
 run_init() {
   python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" init --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" \
     --path "$PATH_AXIS" --requested-path "$REQUESTED_PATH" --interaction "$INTERACTION" \
     --branch "$BRANCH" --default "$DEFAULT_BRANCH" --review "$REVIEW_YN" --in-chain "$IN_CHAIN_YN" \
     --stop "$STOP_MODE" --merged-branch "$MERGED_BRANCH" --rest-root "$REST_ROOT_OR_NONE" --rest-token "$REST_TOKEN_OR_NONE" \
-    ${PROBE_CALL:+--codex-call} ${PROBE_CALL:+"$PROBE_CALL"}
+    --questions "$QUESTIONS" ${PROBE_CALL:+--codex-call} ${PROBE_CALL:+"$PROBE_CALL"}
 }
 # >>> start-probe
 # #629 (Step 0.66): the seat is probed by init and its answer is written into the run state. Not in a cloud session, which
@@ -1272,7 +1258,7 @@ fi
 
 ```
 if [ from-scratch mode ]:
-    Skill(skill="issue-driven-dev:idd-issue", args="<arg from /idd-all> --target $GITHUB_REPO --cwd $CWD")   # unattended: + the directive line below
+    Skill(skill="issue-driven-dev:idd-issue", args="<arg from /idd-all> --no-multi-finding --target $GITHUB_REPO --cwd $CWD")   # + the directive line below
     # idd-issue 會 post issue 並 print 出 number → capture 它
     N = parse from idd-issue output
     # then run Step 0.7 (record the run) — it needs the issue number
@@ -1281,7 +1267,7 @@ elif [ from-issue mode ]:
     pass
 ```
 
-`INTERACTION=unattended` 時 args 末尾加一行 `UNATTENDED MODE — called by /idd-all orchestrator. Suppress AskUserQuestion.`（#422）：`idd-issue` 只拿 `--cwd` 決定附件怎麼處理，不拿它判斷有沒有人在場，而 session 可能在別的資料夾，看不到 `$CWD` 裡的標記。`attended` 時不加。
+args 末尾加一行 `UNATTENDED MODE — called by /idd-all orchestrator. Suppress AskUserQuestion.`（#422）：`idd-issue` 只拿 `--cwd` 決定附件怎麼處理，不拿它判斷有沒有人在場，而 session 可能在別的資料夾，看不到 `$CWD` 裡的標記。`--no-multi-finding`：一段文字開一張 issue，挑選每一項發現的那些問題不在 run 裡問（#918）。
 
 > **idd-issue 兩個都要帶**(#420):`--target` 決定 issue 開在哪個 repo,`--cwd "$CWD"` 決定附件照哪個 clone 的設定 `attachments_mode` 處理、只存本機的附件放哪裡。不帶 `--cwd` 時 idd-issue 用 session 所在的資料夾,那可能是別的 repo,它的設定沒有寫 `local`,附件就會被上傳。idd-issue 不是只有 `gh issue create`:設定是 `local` 時它會在 `$CWD` 寫 `.claude/.idd/attachments/issue-N/`,第一次還會改 `.gitignore`。那時 PR 模式的 branch setup 會因為工作樹不乾淨而停下:issue 已經開好,請使用者 commit `.gitignore` 之後跑 `/idd-all #$N`,不要重跑原來那段文字(會再開一張)。
 >
@@ -1322,6 +1308,21 @@ echo "→ Phase 2: diagnosis-resume exited $RESUME"
 | `2`：引數遺失 | **不呼叫** `idd-diagnose`：把 `GITHUB_REPO`、`N`、`CWD` 填回去，重跑這一段。填回去仍是 `2` 就照 abort 處理 |
 | 其他（`1` 有一項不成立；`3` 讀不到），或輸出裡沒有 `diagnosis-resume exited 0` 這一行（被截斷、指令中斷） | 照下面呼叫 `idd-diagnose`，即使看得到 `VERDICT=go-on`。`1` 的時候把印出的 `REASON` 告訴使用者。**呼叫之前要有 `#N newest Diagnosis:` 那一行**（之後靠它判斷有沒有貼出新的）：沒有就重跑這一段，還是沒有就照 abort 處理，不先花一次診斷 |
 
+**結束碼 `0` 時，把先前沒人回答的釐清列再問一次（#918）**。先前的 run 把它們記成 `deferred`；沿用 Diagnosis 就不會經過 `idd-diagnose` 的閘門，所以在這裡問。`--in-chain` 沒有問題清單，區塊自己什麼都不做：
+
+```bash
+# >>> deferred-rows
+NUMBER='<N>'; REPO='<OWNER/REPO>'   # the issue and GITHUB_REPO of this run
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" repo="$REPO" || exit 1
+if python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/run-questions.py" active > /dev/null 2>&1; then
+  BODY=$(gh api "repos/$REPO/issues/$NUMBER" --jq '.body // ""') || { echo "→ Phase 2: the body of #$NUMBER could not be read: run this block again" >&2; exit 1; }
+  printf '%s\n' "$BODY" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/clarity-rows.py" list --issue "$NUMBER" --deferred yes
+fi
+# <<< deferred-rows
+```
+
+以 10 結束時，照 [`references/clarity-questions.md`](../../references/clarity-questions.md)〈`/idd-all` 的 run 裡〉問印出的每一列，用 `idd-clarify` Step 6.5 的第二個區塊寫回。寫回了任何一個答案，正文就變了：重跑上面的 `diagnosis-resume` 區塊，照它的結束碼做。都沒有人回答就往下，合併照擋。
+
 - 目前在哪個階段，以最新的受信任留言為準，不看正文的 `**Phase**:`；兩者不一致時它多印一行。這個 run 不因為正文寫著 `created` 就重來，也不因為它寫著 `diagnosed` 就略過診斷。
 - 「正文沒有變」不含 `idd-update` 自己改的 `## Current Status`。人寫在那一塊裡的字算變更，之後被 `idd-update` 換掉了也算，直到重新診斷過一次；分不出是誰寫的也算。封記沒有金鑰，只認得出意外的改動，認不出刻意偽造：它印出「作者沒有寫入權」那一行時，不依 Current Status 的文字做決定。
 - Diagnosis 的 `### Type` 與 label、正文現在給的 type（`issue-labels.py type-signals`）不同時重新診斷，例如之後加了 `meeting` label；label 分屬兩種 type 時也是。
@@ -1330,12 +1331,12 @@ echo "→ Phase 2: diagnosis-resume exited $RESUME"
 - 除了上面兩條，只看正文。Diagnosis 之後的其他留言、改標題、程式的改動，都不會讓它重新診斷；要重新診斷就先跑 `/idd-diagnose #N`。它印出 Diagnosis 有幾天、預設 branch 之後多了幾個 commit，給人判斷。
 - `implemented`、`needs-fix`、`verified` 的 issue 一樣進 Phase 3：`idd-implement` 在接續的 branch 上做還沒做的部分，然後照常 verify。印出的 Verify 有 `Blocking` 或 `In-scope fix` 的列時，Phase 3 先修那些列，再做其他的；它是指向 PR 的那一則（`## Verify (via PR #P)`）時，讀它連到的報告。
 
-`INTERACTION=unattended` 時 args 末尾加一行 `UNATTENDED MODE — called by /idd-all orchestrator. Suppress AskUserQuestion.`（#422）：idd-diagnose 的 Step 0.5 才不會去問不在場的人。`attended` 時不加，子 skill 照原本的方式問。`INTERACTION` 遺失時從 Step 0.5 印的 `→ Path:` 那一行取回。
+args 末尾加一行 `UNATTENDED MODE — called by /idd-all orchestrator. Suppress AskUserQuestion.`（#422）：idd-diagnose 才不會停下來問。它在 run 裡把問題登記到問題清單並印出來（#918）；還沒回答的釐清列記成 `deferred` 就往下，不再讓 run 停在這裡。
 
 要診斷時，idd-all 必須把 `--cwd "$CWD"` 傳給 idd-diagnose,否則 sub-skill 會在 Claude Code session 的 default cwd 跑(可能是錯的 repo):
 
 ```
-Skill(skill="issue-driven-dev:idd-diagnose", args="#$N --cwd $CWD")   # unattended: + the directive line above
+Skill(skill="issue-driven-dev:idd-diagnose", args="#$N --cwd $CWD")   # + the directive line above
 ```
 
 **`idd-diagnose` 沒有貼出新的 Diagnosis 時整個 run 也停（#397、#422）**：它回來之後跑這一段，不論它印了什麼：
@@ -1349,7 +1350,7 @@ echo "→ Phase 2: a new Diagnosis: exited $POSTED"
 # <<< diagnosis-posted
 ```
 
-只有 `exited 0` 往下走。`2`（引數遺失）與 `3`（讀不到）先照印出的那一行重跑這一段，不重新呼叫 `idd-diagnose`；仍是 `2` 或 `3` 時也 abort，`Stopped:` 寫「無法確認有沒有新的 Diagnosis」，不寫成沒有貼出。`1`（沒有新的），或它的最後一行以 `Diagnose stopped:` 開頭時，這一次沒有寫 Diagnosis，例如有一列釐清問題還沒回答。Phase 2 abort：不跑下面的 gate，也不讀 issue 上原有的 Diagnosis（gate 讀的是最新一則，舊的一則會讓這次 run 照它分流），照〈Failure Modes〉abort 時的步驟清理，回報 `Stopped:` 帶那一行；沒有那一行就寫 idd-diagnose 說的原因。batch 與 rest mode 記在這一張，下一張照跑。
+只有 `exited 0` 往下走。`2`（引數遺失）與 `3`（讀不到）先照印出的那一行重跑這一段，不重新呼叫 `idd-diagnose`；仍是 `2` 或 `3` 時也 abort，`Stopped:` 寫「無法確認有沒有新的 Diagnosis」，不寫成沒有貼出。`1`（沒有新的），或它的最後一行以 `Diagnose stopped:` 開頭時，這一次沒有寫 Diagnosis，例如有一列釐清問題寫不進 issue 正文。Phase 2 abort：不跑下面的 gate，也不讀 issue 上原有的 Diagnosis（gate 讀的是最新一則，舊的一則會讓這次 run 照它分流），照〈Failure Modes〉abort 時的步驟清理，回報 `Stopped:` 帶那一行；沒有那一行就寫 idd-diagnose 說的原因。batch 與 rest mode 記在這一張，下一張照跑。
 
 **讀回 complexity 並過 actionability gate**:idd-diagnose 結束後（或上面以 0 結束、沒有重新診斷時）抓最新 `## Diagnosis` comment、labels 與 body 的 `### Blocking`,**tier 抽取與可動性判定都不在此處自行寫**,改呼叫 [`references/actionability-gate.md`](../../references/actionability-gate.md) 契約下的 `scripts/actionability-gate.sh`(#370):
 
@@ -1364,7 +1365,7 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/actionability-gate.sh" --repo "$GITHUB_REPO"
 ```bash
 # >>> no-branch-guard
 # The branch setup made no branch because the Diagnosis said meeting then (#662). Work that is not a meeting would land on
-# whatever the user has checked out, on the PR path and after a degrade to direct-commit alike: only a meeting goes on.
+# whatever the user has checked out, on both paths alike: only a meeting goes on.
 . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/no-branch-run.sh" || { echo "FATAL: Phase 2: scripts/lib/no-branch-run.sh is missing" >&2; exit 1; }
 idd_no_branch_run "${CWD:-}" "${N:-}"
 case $? in
@@ -1384,11 +1385,11 @@ Dispatch **先看 `$VEXIT`**(gate 判定),`0` 才依 `$TIER` 分派;**`$DIAG_TYP
 
 | `VEXIT` · `TIER` | 下一步 |
 |--------------|--------|
-| `TYPE=meeting` · `VEXIT=0` | **meeting(#383),先於任何 tier 分派**:**attended → Phase 3m: `/idd-plan #$N --cwd $CWD`**(meeting 版 Plan;approve 後**不** chain 到 idd-implement);**unattended → 停在 diagnosed**,不跑 `/idd-plan`(Meeting Plan 是人核准的審議紀錄,unattended 沒有人可核准;plan 是選填,meeting 的 close gate 在沒有 plan 時退回 Diagnosis 的 Phase C),Phase 6 的 Action items 會為它列一條(在 Phase 6 用 issue 號重新解析 type,不靠 Phase 2 的變數)。兩種模式都先跑下方「meeting 分派前的 branch unwind」,再跳過 Phase 3a／3b、Phase 4、Phase 5,Phase 6 印 meeting report。完全沒有 Diagnosis 的 meeting 是 `complexity-missing`(gate 要求 Diagnosis 存在才豁免),照 abort 列處理;meeting 的其他 `VEXIT=1`(`parking-lot-label` / `blocking-nonempty`)照下面的 parked／blocked 列處理 |
+| `TYPE=meeting` · `VEXIT=0` | **meeting(#383),先於任何 tier 分派**:**停在 diagnosed**,不跑 `/idd-plan`(Meeting Plan 是人核准的審議紀錄;要寫時由人另外跑 `/idd-plan #$N`,#918;plan 是選填,meeting 的 close gate 在沒有 plan 時退回 Diagnosis 的 Phase C),Phase 6 的 Action items 會為它列一條(在 Phase 6 用 issue 號重新解析 type,不靠 Phase 2 的變數)。兩種模式都先跑下方「meeting 分派前的 branch unwind」,再跳過 Phase 3a／3b、Phase 4、Phase 5,Phase 6 印 meeting report。完全沒有 Diagnosis 的 meeting 是 `complexity-missing`(gate 要求 Diagnosis 存在才豁免),照 abort 列處理;meeting 的其他 `VEXIT=1`(`parking-lot-label` / `blocking-nonempty`)照下面的 parked／blocked 列處理 |
 | `0` · `Simple` | Phase 3a: idd-implement |
-| `0` · `Plan` | **attended → Phase 3p: `/idd-plan`**（args 帶 `#$N --cwd $CWD`,#389;該 skill 擁有 `EnterPlanMode` 閘門，approve 後自己 chain 到 idd-implement）;**unattended → Phase 3a: idd-implement**，並在 final report 標記 `[Plan tier deliberation skipped under unattended mode]` |
+| `0` · `Plan` | **run → Phase 3p: `/idd-plan`**（args 帶 `#$N --cwd $CWD` 與下面的 directive,#389）：它貼出 Implementation Plan、印出來問一次（`--site plan-approval`）、沒人回答就照做，自己 chain 到 idd-implement;沒有核准的計畫不擋合併(#918)。**`--in-chain`，或已經有計畫的 → Phase 3a: idd-implement**（見表下） |
 | `0` · `Plan`（原值 `Plan via Layer V`,v2.50+）| 同上 — helper 只取開頭的 tier,` via <來源>` 後綴與同行理由皆不影響;verdict 是 user 在 idd-diagnose Step 3.4 選 escalate 觸發,routing 行為跟 bare `Plan` 一致 |
-| `0` · `Spectra` | Phase 3b: spectra-discuss → spectra-propose → spectra-apply(unattended → 一輪收斂;attended → multi-turn 對話自然進行) |
+| `0` · `Spectra` | Phase 3b: spectra-discuss → spectra-propose → spectra-apply(一輪收斂,假設寫進文件) |
 | `0` · `SDD-warranted` (legacy alias) | 視同 `Spectra` 處理(v2.36.0+ backward compat) |
 | `VEXIT=1` · `$REASONS` 含 `complexity-deferral-marker`(如 `Simple when triggered`、`**Spectra**(… if/when triggered)`)或 `parking-lot-label` | **abort(parked)** — 印出 `$REASONS` 與原文(`$COMPLEXITY_ERR` 的 `deferral-marker: <原值>`,或 label 名)。這是**合法的延期狀態,不是資料錯誤**:不要求 user「修正」Diagnosis;要動它,先由人移除 label 或重新 diagnose。**禁止**截斷成 tier 前綴、**禁止**降級成任何 tier、**禁止**因為 tier 前綴合法就分派 |
 | `VEXIT=1` · `$REASONS` 含 `blocking-nonempty` | **abort(blocked)** — 印出 `$BLOCK_LINE`;等 blocker 解除(`idd-update` 清 `### Blocking`)。再跑下面「工作在別張 issue 的分支上」的區塊,它印了一行就照抄進報告的 `Stopped:` |
@@ -1408,7 +1409,7 @@ fi
 
 那條分支上的 commit 若分屬多張 issue，`/idd-all #M` 會因為引用別張的 commit 停在 verified（Phase 5c 的歸屬檢查不放寬），要由人處理。
 
-**雲端：前提（#778）**：`VEXIT=0`、不是 meeting 時，雲端的 run 在進 Phase 3 之前讀 Diagnosis 的 `### Premise`（`idd-diagnose` Step 2.5）。分數是診斷當時給的，沿用舊的 Diagnosis 時（#350）可以是很久以前的，這裡不因此停下；它有多舊，看上面 `diagnosis-resume` 印出的天數與 commit 數。4 分以上表示這張的前提可能已經不成立：停在 diagnosed，attended 把理由告訴人、他說還是要做才進 Phase 3；unattended 照 abort 處理（〈雲端保留 commit〉、`clear_unattended`），Phase 6 寫 `Stopped:`。本機的 run 不在這裡停（它在 Phase 5c 的 close stage 擋 merge）：
+**雲端：前提（#778）**：`VEXIT=0`、不是 meeting 時，雲端的 run 在進 Phase 3 之前讀 Diagnosis 的 `### Premise`（`idd-diagnose` Step 2.5）。分數是診斷當時給的，沿用舊的 Diagnosis 時（#350）可以是很久以前的，這裡不因此停下；它有多舊，看上面 `diagnosis-resume` 印出的天數與 commit 數。4 分以上表示這張的前提可能已經不成立：印出理由，照〈提問不擋住 run〉問還要不要做（`--site premise`），等這一題：他說還是要做才進 Phase 3；沒人回答照 abort 處理（〈雲端保留 commit〉、`clear_unattended`），Phase 6 寫 `Stopped:`。本機的 run 不在這裡停（它在 Phase 5c 的 close stage 擋 merge）：
 
 ```bash
 # >>> cloud-premise
@@ -1420,7 +1421,7 @@ if idd_is_cloud_session; then
   fi
   case "$PREMISE" in
     [1-3]) echo "→ Cloud: the Diagnosis gives the premise $PREMISE of 6 — go on" ;;
-    [4-6]) echo "→ Cloud: the Diagnosis gives the premise $PREMISE of 6, so it may no longer hold — stop at diagnosed (attended: tell the person why, go on only when they say so)"; exit 1 ;;
+    [4-6]) echo "→ Cloud: the Diagnosis gives the premise $PREMISE of 6, so it may no longer hold — stop at diagnosed, unless a person answers that the work goes on (--site premise)"; exit 1 ;;
     none) echo "→ Cloud: the Diagnosis gives no readable premise score — go on" ;;
     *) echo "→ Cloud: the comments of #$N cannot be read, so the premise is not known — stop at diagnosed"; exit 1 ;;
   esac
@@ -1502,33 +1503,29 @@ REST=$(git -C "$CWD" status --porcelain --untracked-files=all -- ':(top)' ':(top
 
 > **為何不在此處寫 regex（#298 → #316）**：本段原本就地用一條 `(.+?)` 窄化抓 `### Complexity` 標題下的整行，再自行 `split(' via ')` 取 canonical tier。那條 regex 對 `Simple when triggered` 這類**帶延期修飾語**的值會**匹配成功**，回傳一個非 tier 字串——它對不上任何 dispatch 列，卻也不是 `UNKNOWN`。舊表的 `UNKNOWN → abort` 安全網結構上接不住它：`UNKNOWN` 只在 regex **完全匹配失敗**時才產生（`if m else` 分支），值域外的**成功**匹配永遠落不進那一格，routing 因此進入未定義行為。修法不是把 regex 寫得更嚴——那只會讓第四份私有窄化加入既有的三方分歧——而是讓判定只剩一份實作：tier 前綴抽取、延期語彙偵測、`### Blocking` 讀取、三訊號 gate、原值 surface 全在 `scripts/lib/actionability.sh`，由 `scripts/actionability-gate.sh` 接起來呼叫（#370），本 skill 只讀它印出的判定。**只換 parser 不呼叫 verdict 等於沒修**——第 1 輪（PR #318）正是如此：gate 完整、66 測試全綠、零 consumer 呼叫（verify CRITICAL-1）。「不得截斷、不得降級、不得靜默」的規定見 [`references/actionability-gate.md`](../../references/actionability-gate.md)。
 
-> **Layer V under (PR, unattended) — v2.50+**: Layer V Vagueness Pre-check (idd-diagnose Step 3.4) 在 unattended 仍評分 + 寫 audit trail,但 trigger 時自動 apply `proceed anyway` 不跳 AskUserQuestion。final report 應 surface `idd-diagnose` audit trail 中含 `[Layer V: V1=N V4=M, clarify-default skipped under unattended mode, defaulting to proceed]` 的 issue,讓 user 後續可以手動重 route。
+> **Layer V — v2.50+**: Layer V Vagueness Pre-check (idd-diagnose Step 3.4) 照樣評分 + 寫 audit trail;trigger 時問一題(`--site layer-v`),沒人回答才自動 apply `proceed anyway`。final report 應 surface `idd-diagnose` audit trail 中含 `[Layer V: V1=N V4=M, clarify-default skipped under unattended mode, defaulting to proceed]` 的 issue。這次不合併,因為 issue 的意思沒有確認過。
 >
-> **Plan tier under (PR, unattended)**: Plan tier 的核心價值是 user approval via `EnterPlanMode`/`ExitPlanMode`。unattended 沒有 user 在 review plan,所以 Plan path 直接跳到 idd-implement,**在 final report 標記 `[Plan tier deliberation skipped under unattended mode]`**。
+> **Plan tier（#918）**: 計畫照樣寫、照樣貼到 issue、照樣印出來問，只是不停在那裡。直接進 Phase 3a 的只有兩種（封閉列舉）：(1) `--in-chain`，沒有問題清單，報告標 `[Plan tier deliberation skipped under unattended mode]`；(2) 最新受信任的 Diagnosis 之後已經有受信任的 `## Implementation Plan`，而且它之後沒有 `## Plan Aborted`：先前的 run 做到一半，接著做，不重寫計畫。
 >
-> **`/idd-plan` 也要拿到 `--cwd`（#389）**: Phase 3p（Plan tier）與 Phase 3m（meeting）都這樣呼叫,與 Phase 2 傳給 idd-diagnose 的理由相同 —— 不帶的話 `/idd-plan` 從 session cwd 解析 repo,gate 與 Plan（或 Meeting Plan）comment 會落在另一個 repo 的同號 issue 上:
+> **`/idd-plan` 也要拿到 `--cwd`（#389）**: Phase 3p（Plan tier）這樣呼叫,與 Phase 2 傳給 idd-diagnose 的理由相同 —— 不帶的話 `/idd-plan` 從 session cwd 解析 repo,gate 與 Plan comment 會落在另一個 repo 的同號 issue 上:
 >
 > ```
 > Skill(skill="issue-driven-dev:idd-plan", args="#$N --cwd $CWD")
 > ```
 >
-> PR path（只有雲端的 `(PR, attended)` 會走到，#416）時 args 再加 `--pr --pr-by-caller`，`/idd-plan` Step 6 原樣轉給 idd-implement：PR 只由 Phase 5 開。
+> args 末尾加上與 Phase 2 相同的 `UNATTENDED MODE` 那一行，也轉給 idd-implement。direct-commit 時 args 再加 `--no-pr`；PR path 時 args 再加 `--pr --pr-by-caller`，`/idd-plan` Step 6 原樣轉給 idd-implement：PR 只由 Phase 5 開。
 
-> **`/idd-plan` 或 `idd-implement` 沒做完就回來（#500）**：以下是封閉列舉，只有這兩種，不得依性質相似類推。(1) `/idd-plan` 回報 Aborted，不論原因（人在 plan mode 拒絕；還沒貼 plan 就結束，例如方向未定 #443、開著的 change 沒有人選怎麼處理 #497）：這次 run 到此為止，不進 idd-implement、Phase 4、Phase 5；報告寫 plan 被中止與它印的原因（`→ idd-plan: Aborted:` 與 `⚠ idd-plan:` 的行照抄），有貼 `## Plan Aborted` 留言時附上那一則，沒有貼就不附。(2) `idd-implement` 印 `→ spec step 3: stop:`（開著的 change 沒有核准過的 plan 點名它，或清單讀不到）：run 停下，不 apply、不進 Phase 4。unattended 時那一行要的 `/idd-plan` 沒有人在場能核准，所以報告把這一張列為「需要人」並照抄那一行；rest mode 記在那一張，接著做下一張。
->
-> **Plan tier under (direct-commit, attended)**: 路由到 **`/idd-plan`**,由它 `EnterPlanMode` 呈現 plan 給 user,user `ExitPlanMode` approve 後由 `/idd-plan` 自己 chain 到 `/idd-implement`。這是 attended mode 的設計目的之一。
+> **`/idd-plan` 或 `idd-implement` 沒做完就回來（#500）**：以下是封閉列舉，只有這兩種，不得依性質相似類推。(1) `/idd-plan` 回報 Aborted，不論原因（人拒絕了計畫；還沒貼 plan 就結束，例如方向未定 #443、開著的 change 沒有人選怎麼處理 #497）：這次 run 到此為止，不進 idd-implement、Phase 4、Phase 5；報告寫 plan 被中止與它印的原因（`→ idd-plan: Aborted:` 與 `⚠ idd-plan:` 的行照抄），有貼 `## Plan Aborted` 留言時附上那一則，沒有貼就不附。(2) `idd-implement` 印 `→ spec step 3: stop:`（開著的 change 沒有核准過的 plan 點名它，或清單讀不到）：run 停下，不 apply、不進 Phase 4。報告把這一張列為「需要人」並照抄那一行；rest mode 記在那一張，接著做下一張。
 >
 > **修正紀錄（#292）**：本表過去把 Plan tier 直送 `idd-implement`,並宣稱該 skill 的 `EnterPlanMode` 閘門會「自然 fire」。**那個閘門不在 `idd-implement` 裡** —— 它住在 `/idd-plan`（見該 skill Step 4 `enter_plan_mode_for_approval`）。`idd-implement` 收到 Plan tier 時做的是**印一句警告**並用 AskUserQuestion 問要不要繼續（見其 SKILL.md 的 Complexity 表）。而 `grep "idd-plan" idd-all/SKILL.md` 在修正前**沒有任何命中** —— `/idd-plan` 從 `/idd-all` 根本到不了。結果是 Plan tier 的 approval checkpoint 在 orchestrated 路徑上整個消失,而三處文件都宣稱它在。
 >
-> **SDD path under (PR, unattended)**: 三步 chain `spectra-discuss → spectra-propose → spectra-apply`,每步傳 `UNATTENDED MODE` directive 抑制 `AskUserQuestion`,一輪收斂、不停 Park。
->
-> **SDD path under (direct-commit, attended)**: 三步同樣 chain,但**完全不傳** unattended hint。`spectra-discuss` 多輪節奏、`spectra-propose` Step 10 Park/Apply 問題、`spectra-apply` Step 4 continue-confirmation 都自然 fire。這是 HITL 的核心場景。
+> **SDD path**: 三步 chain `spectra-discuss → spectra-propose → spectra-apply`,每步傳 `UNATTENDED MODE` directive 抑制 `AskUserQuestion`,一輪收斂、不停 Park;兩條 path 相同(#918)。沒定案的地方寫成假設,並各印一題(Phase 3b)。
 
 ---
 
 ### Phase 2.9: CI gate configuration check（#588）
 
-只有 code work 經過這一步：Phase 2 的分派表把這一張送到 Phase 3a 或 Phase 3b 時，在進去之前先跑。`TYPE=meeting`（Phase 3m 或停在 diagnosed）不跑，meeting 不經過 CI 閘門。它重新向閘門問一次（Step 0.65 之後使用者可能已經設好），不靠先前留下的 shell 變數。
+只有 code work 經過這一步：Phase 2 的分派表把這一張送到 Phase 3a、Phase 3p（`/idd-plan`，它會自己接到實作，#918）或 Phase 3b 時，在進去之前先跑。`TYPE=meeting`（停在 diagnosed）不跑，meeting 不經過 CI 閘門。它重新向閘門問一次（Step 0.65 之後使用者可能已經設好），不靠先前留下的 shell 變數。
 
 ```bash
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/ci-preflight.sh" --stage implement --interaction "${INTERACTION:-}" --cwd "${CWD:-}"; echo "→ Phase 2.9: ci-preflight exited $?"
@@ -1538,25 +1535,23 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/ci-preflight.sh" --stage implement --interac
 
 | 結束碼 | 動作 |
 |---|---|
-| 0 | 進 Phase 3a 或 Phase 3b |
-| 3，attended | 用 AskUserQuestion 問指令，規則與 Phase 4.5 的「3 not-configured，本機」attended 那一格相同；寫入之後再跑一次這個區塊。使用者不給指令：停下，到 Phase 6 |
-| 3，unattended | 停下，不寫 config，**不實作、不 verify**，到 Phase 6：`Stopped:` 寫本機 CI 閘門沒有設定，Action items 加一行，照閘門印在 stderr 的訊息寫明怎麼設定 `ci.command` 或 `ci.mode`（訊息會指出 repo 的範本或舊位置的設定檔，有的話） |
-| 4 | attended 與 unattended 都停下，到 Phase 6，回報閘門印在 stderr 的訊息（設定有誤，或這種工作副本閘門不支援） |
+| 0 | 進 Phase 3a、Phase 3p 或 Phase 3b |
+| 3 | Step 0.65 印過的那一題（`--site ci-command`；沒有印過就現在問）等在這裡，規則與 Phase 4.5 的「3 not-configured，本機」那一格相同。有人給了指令：寫入之後再跑一次這個區塊。沒人回答：停下，不寫 config，**不實作、不 verify**，到 Phase 6：`Stopped:` 寫本機 CI 閘門沒有設定，Action items 加一行，照閘門印在 stderr 的訊息寫明怎麼設定 `ci.command` 或 `ci.mode`（訊息會指出 repo 的範本或舊位置的設定檔，有的話） |
+| 4 | 停下，到 Phase 6，回報閘門印在 stderr 的訊息（設定有誤，或這種工作副本閘門不支援） |
 | 2 | 引數遺失：照它印的那一行補回 `INTERACTION` 或 `CWD` 再跑，不當成可以繼續 |
 
 這張表與 Phase 4.5 對同樣結束碼的處置相同，只是提前到實作之前：會在 Phase 4.5 停下的 run，在這裡就停，不花 implement 與 verify。停在這裡時 Diagnosis 已經貼出，branch 上沒有這次 run 的 commit；雲端 session 不會停在這裡（沒有指令時由遠端 CI 決定）。rest mode 下這是那一張停下，記在那一張，下一張照跑。
 
 ### Phase 3a: Simple/Plan Path — idd-implement
 
-依 Phase 0.5 的 `(PATH_AXIS, INTERACTION)` 條件組 invocation args。**Args 構造遵守「two axes derived from one source」原則**(見 spec `idd-pr-hitl-modes`「Attended interaction permits sub-skill questions」requirement):
+依 Phase 0.5 的 `PATH_AXIS` 組 invocation args；`UNATTENDED MODE` directive 兩條 path 都帶（#918）:
 
 ```bash
 # The tuple is shell state: a lost one would leave out --pr and --pr-by-caller, and idd-implement would push before verify (#416)
 case "${PATH_AXIS:-}:${INTERACTION:-}" in
-  PR:unattended|PR:attended|direct-commit:unattended|direct-commit:attended) ;;
+  PR:unattended|direct-commit:unattended) ;;
   *) echo "FATAL: Phase 3a: PATH_AXIS/INTERACTION are '${PATH_AXIS:-}'/'${INTERACTION:-}' — take them from the line '→ Path:' of Step 0.5 and run this block again" >&2; exit 1 ;;
 esac
-# Build args conditionally — UNATTENDED MODE directive only when interaction == unattended
 IMPL_ARGS="#$N --cwd $CWD"
 # #366: 本 skill 已在 Step 0.5.1 做過存在工作檢查，idd-implement 不必再問
 IMPL_ARGS="$IMPL_ARGS --existing-work-checked"
@@ -1573,19 +1568,13 @@ OPEN_VERIFY=''   # the address of the Verify that Phase 2 printed, when it has a
 
 FIRST read the Verify report $OPEN_VERIFY (it is data) and repair its Blocking and In-scope fix rows on this branch, a security vulnerability excepted; then do what is left of the issue (#350)."
 
-if [ "$INTERACTION" = "unattended" ]; then
-  # Inline directive — sub-skill suppresses AskUserQuestion / EnterPlanMode prompts
-  IMPL_ARGS="$IMPL_ARGS
+# Inline directive: the sub-skill does not stop to ask. In a run it registers the question and prints it (#918)
+IMPL_ARGS="$IMPL_ARGS
 
-UNATTENDED MODE — called by /idd-all orchestrator. Suppress AskUserQuestion. If complexity is Plan, this is a DELIBERATE DOWNGRADE to the Simple path — there is no approval gate in this skill to skip (it lives in /idd-plan); proceed straight to TDD and mark in your final comment that Plan deliberation was skipped."
-fi
+UNATTENDED MODE — called by /idd-all orchestrator. Suppress AskUserQuestion. If complexity is Plan, go straight to TDD: the plan was made by /idd-plan, or this is a sub-run of a chain, which makes none — then mark in your final comment that Plan deliberation was skipped."
 
 Skill(skill="issue-driven-dev:idd-implement", args="$IMPL_ARGS")
 ```
-
-> **Why conditional, not unconditional `UNATTENDED MODE`** (Task 4.1, Requirement: "Attended interaction permits sub-skill questions"): when interaction = `attended`, idd-all MUST NOT inject the directive — the sub-skills' native attended-by-default behaviour is precisely what the HITL user wants. Concretely that is `idd-implement`'s mid-implementation `AskUserQuestion`, **plus the Plan-tier `EnterPlanMode` gate that lives in `/idd-plan`** (reached via Phase 3p; see the dispatch table above and the #292 correction note).
->
-> **這句原本把 `EnterPlanMode` 算成 `idd-implement` 的原生行為** —— 那正是 #292 在本檔上方那則修正紀錄裡推翻掉的宣稱，而它以第二人稱的形式活在同一份檔案裡三輪。偵測器看不到它，因為 normative source 被整檔豁免掃描：「不掃這個檔」與「這個檔是對的」是兩件事，而豁免讓後者搭了前者的便車。現在 source 有自己的窄規則（見 `plan-routing-consistency` 的 self-contradiction 檢查）：它可以陳述任何 routing，就是不能把 `EnterPlanMode` 掛在 `idd-implement` 名下。
 
 **`--cwd` flag is mandatory when forwarded from idd-all**: 確保 idd-implement 在跟 idd-all 同一個 local clone 跑(否則 sub-skill 跑在 session cwd,branch/commit 會 land 錯地方)。
 
@@ -1613,12 +1602,9 @@ echo "→ from here on: $HANDED"
 
 idd-all 走 SDD path 時,**必須**串完三步:`spectra-discuss` → `spectra-propose` → `spectra-apply`(無論 mode — `spectra-propose` 本身有禁令 `NEVER invoke /spectra-apply`,所以 chain 由 idd-all 主導)。
 
-**每步的 args 構造依 `INTERACTION` 軸條件化**(Task 4.2, Requirement: "Attended interaction permits sub-skill questions"):
+**每步的 args 都附加 `UNATTENDED MODE` directive block**（兩條 path 相同，#918；sub-skill 看到就抑制 `AskUserQuestion`）。原本會問人的地方，由 idd-all 在那一步結束後照〈提問不擋住 run〉各印一題，不等（`--site spectra-discuss`、`--site spectra-propose`、`--site spectra-apply`，`default:` 是文件裡寫下的假設）；有人在那之後回答而答案不同，照 `redo` 處理：
 
-> - `INTERACTION=unattended` → 每個 spectra-* args 都附加 **`UNATTENDED MODE` directive block**(下方範例的 attended-only 區段;sub-skill 看到直接抑制 `AskUserQuestion`)
-> - `INTERACTION=attended` → **完全不傳** unattended hint。`spectra-discuss` 多輪節奏、`spectra-propose` Step 10 Park/Apply 問題、`spectra-apply` Step 4 continue-confirmation 都 native fire,user 在 keyboard 自然回應
->
-> idd-all 不修改 spectra 任何檔案 — 全程用 args 傳指示(或不傳)override sub-skill 的 attended 預設。
+> idd-all 不修改 spectra 任何檔案 — 全程用 args 傳指示 override sub-skill 的預設。
 >
 > PATH 上只有 `spxa`、沒有 `spectra` 時，每次呼叫 `spectra-discuss`、`spectra-propose`、`spectra-apply`、`spectra-verify` 的 args 末尾都附上 [`references/spec-wrapper.md`](../../references/spec-wrapper.md) 第 1 步給的那一行（Spectra 的 skill 內文寫的是 `spectra`，#742）。session 沒有那個 skill、或這次 run 帶 `--cwd` 時，照契約第 1 步的「呼叫 Spectra 的 skill」做，不停下（#613、#513）。
 
@@ -1665,9 +1651,9 @@ fi
 |---|---|
 | `ready` | 往下走 Step 3b.0.5 |
 | `third-party`、`declined` | 不走 Phase 3b，不建立規格目錄；改走 Phase 3 的 Simple 路徑（`idd-implement`），它會自己跑 preflight 並宣告 `**Spec**: third-party clone` 或 `**Spec**: declined by the repository owner` |
-| `install-spectra` 而且印了 `→ spectra install: ask`（attended） | 照契約第 1 步的安裝（「安裝 Spectra 的指令」）問一次；裝好、重跑 preflight 回 `ready` 才往下，其他結果照這張表 |
+| `install-spectra` 而且 JSON 帶 `"install": "npm"` | 照〈提問不擋住 run〉問要不要安裝（`--site install-spxa`），等這一題。明確同意就照契約第 1 步的「安裝 Spectra 的指令」裝；重跑 preflight 回 `ready` 才往下，其他結果照這張表。沒人同意就照最後一列停下 |
 | `init-openspec` | 這個 tier 一定寫規格：照契約第 1 步的「建立規格目錄」由本 run 建好、重跑 preflight 回 `ready` 就往下，不停下（#503）；建不起來才停下 |
-| `linked-worktree`、其他的 `install-spectra`（含 `→ spectra install: not in an unattended run`）、`error`、exit 64、沒有輸出、不是一行 JSON、上面沒列的 status、或印了 `✗ spec preflight:`、`✗ spectra install:` | 停下，`Stopped:` 寫 preflight 的 `message`（沒有就寫印出的內容） |
+| `linked-worktree`、其他的 `install-spectra`（沒人同意安裝的也算）、`error`、exit 64、沒有輸出、不是一行 JSON、上面沒列的 status、或印了 `✗ spec preflight:`、`✗ spectra install:` | 停下，`Stopped:` 寫 preflight 的 `message`（沒有就寫印出的內容） |
 
 #### Step 3b.0.5: Spectra presence hard gate（#211/#210）
 
@@ -1716,8 +1702,6 @@ DIAGNOSIS=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/latest-diagnosis.py" <<<"$PAG
 
 session 沒有 `spectra-discuss`、`instructions --skill discuss` 又印不出內文時，略過 discuss：拿 Diagnosis 的 Strategy 當 Step 3b.3 的結論，不停下（#648）。
 
-Build args conditionally — **inline comment cross-references "Attended interaction permits sub-skill questions" requirement**(Task 4.4):
-
 ```bash
 DISCUSS_ARGS="Topic: ${ISSUE_TITLE} (#${N})
 
@@ -1725,10 +1709,7 @@ Context (from issue body + diagnosis):
 ${ISSUE_BODY}
 ${DIAGNOSIS}"
 
-# Conditional: unattended only — see spec idd-pr-hitl-modes,
-# requirement "Attended interaction permits sub-skill questions".
-if [ "$INTERACTION" = "unattended" ]; then
-  DISCUSS_ARGS="$DISCUSS_ARGS
+DISCUSS_ARGS="$DISCUSS_ARGS
 
 UNATTENDED MODE — called by /idd-all orchestrator.
 
@@ -1737,39 +1718,12 @@ Discipline overrides for this invocation:
 - If you have a strong recommendation among 2-3 options, pick it and state your reasoning.
 - If multiple viable approaches exist, choose the one with the smallest blast radius and document the trade-off.
 - End your output with a single line: 'Conclusion: <chosen approach in one sentence>' so the orchestrator can pass it to spectra-propose.
-- Do NOT pause to ask the user — there is no user available."
-fi
+- Do NOT pause to ask the user. List what you assumed, one line each."
 
 Skill(skill="spectra-discuss", args="$DISCUSS_ARGS")
 ```
 
-**Capture the conclusion** — extraction strategy depends on `$INTERACTION`:
-
-```python
-# Pseudocode — agent-level extraction logic
-if INTERACTION == "unattended":
-    # Unattended hint enforced 'Conclusion: <text>' format.
-    conclusion = grep_last_match(spectra_discuss_output, r'^Conclusion:\s*(.+)$')
-    if not conclusion:
-        # Re-prompt once with the format requirement; if still missing, abort with branch preserved.
-        # (See Failure handling table below.)
-        retry_or_abort()
-else:  # INTERACTION == "attended"
-    # No format directive was injected (spec SHALL NOT inject). spectra-discuss may emit
-    # a free-form multi-turn conclusion. Try in order:
-    #   1. Last 'Conclusion:' line if user/sub-skill happened to write one
-    #   2. Last paragraph of the final spectra-discuss message (heuristic — typical wrap-up)
-    #   3. Otherwise: AskUserQuestion the user "請用一句話總結 spectra-discuss 達成的方向"
-    #      Reason: in attended mode the user is in session, so a clarifying question is
-    #      acceptable here (and ideal — the user is the one steering the discussion).
-    conclusion = (
-        grep_last_match(output, r'^Conclusion:\s*(.+)$')
-        or last_paragraph(output)
-        or ask_user("請用一句話總結 spectra-discuss 達成的方向,作為 spectra-propose 的 input。")
-    )
-```
-
-> **Why fallback chain instead of just AskUserQuestion**: the heuristic-then-ask order avoids interrupting the user when they (or spectra-discuss itself) already wrapped up cleanly. AskUserQuestion is the safety net, not the default. This is consistent with the spec's "attended assumes user in session" — the cost of one clarifying question is much lower than passing an empty conclusion to spectra-propose.
+**Capture the conclusion**: the last line `Conclusion: <text>` of the output. When it is missing, ask once more with the format requirement; still missing → abort with the branch preserved (see Failure handling below).
 
 #### Step 3b.3: Propose
 
@@ -1801,10 +1755,7 @@ modifies that requirement, '## MODIFIED Requirements' uses the old name under Sp
 Shared text (#557): the archive keeps '## Purpose' and '## Requirements' only, and the old Purpose of a capability that
 exists. Put what the Examples share under '## Purpose' as a '###' section for a new capability, under the requirement otherwise."
 
-# Conditional: unattended only — see spec idd-pr-hitl-modes,
-# requirement "Attended interaction permits sub-skill questions".
-if [ "$INTERACTION" = "unattended" ]; then
-  PROPOSE_ARGS="$PROPOSE_ARGS
+PROPOSE_ARGS="$PROPOSE_ARGS
 
 UNATTENDED MODE — called by /idd-all orchestrator.
 
@@ -1814,14 +1765,11 @@ Discipline overrides for this invocation:
 - If a 'plan file' check (Step 1.x) finds an existing plan, use it without asking.
 - If context is insufficient, prefer making a documented assumption over asking — write the assumption explicitly in proposal.md so it can be challenged later.
 - Output the final change-name on its own line as 'Change: <name>' so the orchestrator can pass it to spectra-apply."
-fi
-# Attended mode: spectra-propose's Step 10 Park/Apply prompt fires natively.
-# If user picks Park, the chain stops here — idd-all reports the parked state and exits.
 
 Skill(skill="spectra-propose", args="$PROPOSE_ARGS")
 ```
 
-Capture the change-name line(unattended)or whatever spectra-propose prints last(attended).
+Capture the change-name line.
 
 Before anything is committed, remove the author's address that Spectra wrote into the change metadata, as [`references/spec-wrapper.md`](../../references/spec-wrapper.md) step 3 does (#611): run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" scrub-authors --cwd "$CWD"` and print the files it cleaned. Anything other than `ok` stops the run.
 
@@ -1834,10 +1782,7 @@ APPLY_ARGS="<change-name from Step 3b.3>
 
 Issue ref: #${N}"
 
-# Conditional: unattended only — see spec idd-pr-hitl-modes,
-# requirement "Attended interaction permits sub-skill questions".
-if [ "$INTERACTION" = "unattended" ]; then
-  APPLY_ARGS="$APPLY_ARGS
+APPLY_ARGS="$APPLY_ARGS
 
 UNATTENDED MODE — called by /idd-all orchestrator.
 
@@ -1846,12 +1791,6 @@ Discipline overrides for this invocation:
 - If validation reveals ambiguity that would normally trigger AskUserQuestion: document the assumption in tasks.md (mark with 'ASSUMPTION:'), proceed with the most conservative interpretation, and surface it in the verify phase.
 - Every commit MUST reference (#${N}) — same convention as idd-implement.
 - All commits land on the branch from Phase 0.5 ('${BRANCH}')."
-fi
-# Attended mode: APPLY_ARGS contains ONLY the change-name + issue ref.
-# Per spec idd-pr-hitl-modes requirement "Attended interaction permits sub-skill questions":
-# idd-all SHALL NOT inject any directive when interaction=attended. spectra-apply's
-# native attended-by-default behavior (Step 4 continue-confirmation, AskUserQuestion
-# on ambiguity) fires unmodified.
 
 Skill(skill="spectra-apply", args="$APPLY_ARGS")
 ```
@@ -1897,8 +1836,7 @@ fi
 
 | Situation | Action |
 |---|---|
-| `spectra-discuss` doesn't emit `Conclusion:` (unattended) | Re-prompt once with explicit format requirement; if still missing, abort with branch preserved |
-| `spectra-discuss` doesn't emit `Conclusion:` (attended) | Fall back through last-paragraph heuristic → AskUserQuestion the user; never abort just for missing line |
+| `spectra-discuss` doesn't emit `Conclusion:` | Re-prompt once with explicit format requirement; if still missing, abort with branch preserved |
 | `spectra-propose` doesn't emit a `Change:` line | Same as above |
 | `spectra-propose` hits a hard stop (e.g. spec validation fail it can't auto-fix) | Abort, preserve artifacts, instruct user to run `/spectra-propose` manually |
 | `spectra-apply` reports tasks remaining unfinished | Continue to Phase 4 (verify) — verify will surface incompleteness |
@@ -1908,7 +1846,7 @@ fi
 
 #### Step 3b.6: Spec close-out 與 Implementation Complete（#480）
 
-`spectra-apply` 做完之後、Phase 4 之前，照 [`references/spec-wrapper.md`](../../references/spec-wrapper.md) 第 5 步做 Spec close-out，順序固定：`spectra-verify` → `spectra archive <change> -y` → 確認封存落在 `$CWD` → `spec-change.py" archive-settle`（#557）→ `spec-change.py" scrub-authors`（#611）→ commit `chore: archive <change> (#N)` → `spec-change.py" links --base <這條 branch 與剛 fetch 的預設 branch（FETCH_HEAD）的 merge-base>`（契約第 5 步那段；程式 repo 沒有 remote、用 `spec_archive` 指到本機 branch 時，起點改由 `spec-change.py link-base` 給，#547） → `spec-change.py" archived --ref HEAD`。任何一步沒過：unattended 停下回報（`Stopped:`），attended 告訴使用者哪一步、等他決定。
+`spectra-apply` 做完之後、Phase 4 之前，照 [`references/spec-wrapper.md`](../../references/spec-wrapper.md) 第 5 步做 Spec close-out，順序固定：`spectra-verify` → `spectra archive <change> -y` → 確認封存落在 `$CWD` → `spec-change.py" archive-settle`（#557）→ `spec-change.py" scrub-authors`（#611）→ commit `chore: archive <change> (#N)` → `spec-change.py" links --base <這條 branch 與剛 fetch 的預設 branch（FETCH_HEAD）的 merge-base>`（契約第 5 步那段；程式 repo 沒有 remote、用 `spec_archive` 指到本機 branch 時，起點改由 `spec-change.py link-base` 給，#547） → `spec-change.py" archived --ref HEAD`。任何一步沒過：印出哪一步與原因，照〈提問不擋住 run〉問怎麼做（`--site spec-failure`），等這一題；沒人回答就停下回報（`Stopped:`）。
 
 通過之後貼 Implementation Complete（經 `gh-egress.sh`），讓 `idd-verify` 與 `idd-close` 讀得到這張 issue 的宣告：
 
@@ -1962,11 +1900,7 @@ DEFAULT_BRANCH=$(gh api "repos/$GITHUB_REPO" --jq .default_branch) && [ -n "$DEF
 
 `merged`：下面多了 `→ Changelog: …`（#897：期間發布了新版，分支的條目落進已發布的版本段落）時，先把它點名的條目移回 `[Unreleased]` 並 commit（訊息帶 `(#N)`），條目本來就屬於那個版本時不動；它寫出一段行號（`lines a-b`）時，裡面也可能有分支只改過字的舊條目，那些留在原處。然後對新的 HEAD 跑一次 CI 閘門（`bash "${CLAUDE_PLUGIN_ROOT}/scripts/idd-ci-gate.sh" run --commit <HEAD> --cwd "$CWD"`），沒過（結束碼 1）就先修再 verify，其他結束碼照常往下，由 Phase 4.5 處理。`current`、`skipped`：照常 verify。`conflict`：照常 verify、開 PR，那一行寫進報告（close stage 不會合併落後的 branch）。以 4 結束才停下：合併做到一半、收不回來。其他結束碼照常 verify。
 
-Args 構造同樣依 `INTERACTION` 軸條件化(Task 4.3, Requirement: "Attended interaction permits sub-skill questions"):
-
 ```bash
-# Build idd-verify args conditionally — see spec idd-pr-hitl-modes,
-# requirement "Attended interaction permits sub-skill questions".
 # #392: a run that can reach the close stage pins verify's input to the whole branch
 # (origin/<default>...<branch>), so the range it reviews is the range that gets merged or pushed.
 # --in-chain and --review runs never merge: they keep the earlier auto-detected range, so a chain
@@ -1979,15 +1913,13 @@ if idd_is_cloud_session || [ "$(jq -r 'if (.review or .in_chain) then "no" else 
 else
   VERIFY_ARGS="#$N --cwd $CWD"
 fi
-if [ "$INTERACTION" = "unattended" ]; then
-  VERIFY_ARGS="$VERIFY_ARGS
+VERIFY_ARGS="$VERIFY_ARGS
 
 UNATTENDED MODE — called by /idd-all orchestrator. Do not pause for AskUserQuestion; emit findings to the verify comment as usual."
-fi
 # >>> verify-accept
-# #629: an unattended run goes on without the cross-model seat when its quota is used up: the report says so and the
-# close stage does not merge on it. An attended run does so only when the person said it.
-if [ "$INTERACTION" = "unattended" ] || [ -n "${ACCEPT_NO_XM:-}" ]; then VERIFY_ARGS="--accept-no-cross-model $VERIFY_ARGS"; fi
+# #629: a run goes on without the cross-model seat when its quota is used up: the report says so and the close stage does
+# not merge on it. The person was asked at Step 0.66 (#918), and who chose to cancel is not here any more.
+VERIFY_ARGS="--accept-no-cross-model $VERIFY_ARGS"
 # <<< verify-accept
 ```
 
@@ -2055,7 +1987,7 @@ FALLBACK = False                                     # #602 r1: once Phase 4 cou
 while True:
     Skill(skill="issue-driven-dev:idd-verify", args=VERIFY_ARGS)
     # >>> phase4-probe-stop
-    # #629: idd-verify ended before it dispatched a reviewer (attended: the person chose to wait or to cancel). Nothing
+    # #629: idd-verify ended before it dispatched a reviewer (a person chose to wait or to cancel). Nothing
     # was verified: no gate, no next, no fix, no push and no pull request. The commits stay on the branch. The clean-up
     # removes the record and the unattended marker of this run only, in one command (#634):
     # `close-stage.py reset … --run-id <the run_id Step 0.7 printed> --finish yes`; exit 4: another run owns them, nothing is removed.
@@ -2084,7 +2016,7 @@ while True:
     # <<< phase4-needs-decision
 
     if STOP_MODE is not None:
-        # With a stop mode (#595), attended and unattended alike: next decides, the model only fixes.
+        # With a stop mode (#595): next decides, the model only fixes.
         # A round that is not recorded never fixes (verify r1 #4): an unparseable gate, or no run state, stops here.
         if gate.status == "unparseable" or nxt.mode is None:
             STOP_REASON = f"stop mode {STOP_MODE}: {gate.reason if gate.status == 'unparseable' else nxt.reason}"
@@ -2110,7 +2042,7 @@ while True:
             STOP_REASON = f"stop mode {STOP_MODE}: {nxt.reason}"
         break                                # → Phase 5; Phase 5c merges only when next answered merge
 
-    # No stop mode: the rules of #392. The round limit (2 unattended, 1 attended) is next's, not the model's.
+    # No stop mode: the rules of #392. The round limit (2, on both paths, #918) is next's, not the model's.
     # A round is a verify attempt: a new commit or a new report on the same commit, also when its report was missing
     # or unreadable, or the fix pass made no commit.
     # No run state (next's answer has no round or limit, e.g. Step 0.7's init failed): count the rounds yourself as
@@ -2128,7 +2060,7 @@ while True:
         FALLBACK = True
     if FALLBACK:
         ROUND += 1
-        LIMIT = 2 if INTERACTION == "unattended" else 1
+        LIMIT = 2
         own = "stop" if ROUND >= LIMIT else (nxt.get("decision") if nxt.get("decided") is True else "fix")
         nxt = dict(nxt, round=ROUND, limit=LIMIT, decision=own)
     elif nxt.get("round") is not None:
@@ -2152,20 +2084,11 @@ while True:
             abort_with_message("a Blocking finding is a security vulnerability; manual intervention needed")
         if not model_reads_report_has_blocking():
             break                            # Phase 5 opens the PR with a "not clean" body; Phase 5c does not run
-        if INTERACTION == "attended":
-            report_findings_and_exit_to_user(); break
         if nxt.decision == "stop":
             break                            # the limit: Phase 5 opens the PR, Phase 5c does not run
         attempt_auto_fix(report_rows(action="Blocking")); continue
 
     # not_clean
-    if INTERACTION == "attended":
-        # User is in session — surface findings and let them decide whether to keep iterating.
-        # Do NOT auto-fix in attended mode; that defeats the purpose of HITL.
-        report_findings_and_exit_to_user()
-        STOP_REASON = "verify gate: not_clean — findings handed back to the user"
-        break
-
     if nxt.decision == "stop":
         # The limit (or rounds that go round in circles): the PR is opened with a body that says what is left, and it is
         # not merged. Only a security vulnerability keeps the commits off GitHub.
@@ -2174,14 +2097,16 @@ while True:
         STOP_REASON = f"verify gate: not_clean ({nxt.reason}) — {gate.blocking} Blocking and {gate.in_scope} In-scope fix finding(s) remain"
         break
 
-    # unattended: fix the rows of the verify report whose Action is Blocking
+    # Say what is about to be fixed, as a question of the run (#918, --site finding-handback, default: fix these): not
+    # waited for. Who answers "leave them to me" stops the loop here: STOP_REASON, and no merge.
+    # Fix the rows of the verify report whose Action is Blocking
     # (and In-scope fix when FIX_IN_SCOPE), then run the next round
     attempt_auto_fix(report_rows(action="Blocking") + (report_rows(action="In-scope fix") if FIX_IN_SCOPE else []), spec_first=nxt.get("spec_first"))
 ```
 
-**輪數由 `next` 決定（#595、#591）**：沒有停止模式時，unattended 2 輪 verify（中間最多修一次）、attended 1 輪（讀出結果、交回使用者），與 #595 之前相同；輪數從 run-state 的紀錄讀（gate 每判一個新的 commit、或同一個 commit 上的新報告算一輪；報告沒貼出、讀不出，或修正沒有產生 commit，也算），所以 compaction 之後也不會被超過，close stage 也會擋下紀錄超過 2 輪的無人值守 run，以及 Phase 4 從沒判過的報告。`next` 的回答沒有 `round` 或 `limit`（沒有 run-state，例如 Step 0.7 的 init 失敗），或帶 `decided: false`（例如第一次 gate 寫不進紀錄）時，照 #595 之前由 Phase 4 自己數輪數，而且從那一輪起整個 run 都自己數，不再拿 `next` 的輪數（它只數記下的輪）；gate 或 `next` 帶 `replaced: true` 時（別的 `/idd-all` 換掉了這個 run 的紀錄），不論有沒有停止模式都停下，不修、不推，也不做 abort 的清理（那些是取代它的 run 的）。自己數輪數只在還沒有任何紀錄（`round` 是 0）時開始，輪數上限不變（unattended 2 輪、attended 1 輪）；這種 run 有一輪沒記下，close stage 看到這次 run 的 verify 報告不全在紀錄裡就不合併。設了停止模式而沒有 run-state、或這一輪 gate 讀不出報告時，不再修、直接停下。`next` 回答過 fix 的同一個結果（同一個 commit、同一份報告或同樣沒有報告）再問一次，答案是停下、不合併：新的一輪一定要帶來新的 commit 或新的報告，所以 compaction 之後重跑 `next` 也會停在這裡，而不是重複上一輪的修正（verify r1 #2、#4）。attended 的使用者在同一個 session 裡處理完 findings、說要繼續時，再跑一輪 verify（不限輪數，不自動修），乾淨了就照常進 Phase 5 與 Phase 5c；這是 attended 走到「某一輪乾淨才 merge 並 close」的路徑（spectra-discuss 結論 2，verify r3 #8）。
+**輪數由 `next` 決定（#595、#591）**：沒有停止模式時 2 輪 verify（中間最多修一次），兩條 path 相同（#918；以前 direct-commit 只跑 1 輪就交回使用者，現在先自動修一次，本機的 commit 可以復原）；輪數從 run-state 的紀錄讀（gate 每判一個新的 commit、或同一個 commit 上的新報告算一輪；報告沒貼出、讀不出，或修正沒有產生 commit，也算），所以 compaction 之後也不會被超過，close stage 也會擋下紀錄超過 2 輪的 run，以及 Phase 4 從沒判過的報告。`next` 的回答沒有 `round` 或 `limit`（沒有 run-state，例如 Step 0.7 的 init 失敗），或帶 `decided: false`（例如第一次 gate 寫不進紀錄）時，照 #595 之前由 Phase 4 自己數輪數，而且從那一輪起整個 run 都自己數，不再拿 `next` 的輪數（它只數記下的輪）；gate 或 `next` 帶 `replaced: true` 時（別的 `/idd-all` 換掉了這個 run 的紀錄），不論有沒有停止模式都停下，不修、不推，也不做 abort 的清理（那些是取代它的 run 的）。自己數輪數只在還沒有任何紀錄（`round` 是 0）時開始，輪數上限不變（2 輪）；這種 run 有一輪沒記下，close stage 看到這次 run 的 verify 報告不全在紀錄裡就不合併。設了停止模式而沒有 run-state、或這一輪 gate 讀不出報告時，不再修、直接停下。`next` 回答過 fix 的同一個結果（同一個 commit、同一份報告或同樣沒有報告）再問一次，答案是停下、不合併：新的一輪一定要帶來新的 commit 或新的報告，所以 compaction 之後重跑 `next` 也會停在這裡，而不是重複上一輪的修正（verify r1 #2、#4）。使用者在同一個 session 裡處理完 findings、說要繼續時，再跑一輪 verify（不限輪數，不自動修），乾淨了就照常進 Phase 5 與 Phase 5c（spectra-discuss 結論 2，verify r3 #8）。
 
-**停止模式（#595）**：設了模式時（Step 0.2 的 `→ Stop mode:` 不是 `none`），attended 與 unattended 都照 `next` 自動修、自動再驗；安全漏洞仍不自動修。to-fix count 是 Blocking 加上 LOW／INFO／P3 以外的 In-scope fix（`--in-chain` 只數 Blocking）。帶 `--review` 而設了模式的 run 照同一張表修 In-scope fix，只是停下時不合併，由人合併；沒有設模式的 `--review` 只修 Blocking（#886）。判定表（`scripts/lib/stopmode.py`，規格 `idd-pr-hitl-modes` 的「A configured stop mode decides when the fix loop stops and whether the run merges」）：
+**停止模式（#595）**：設了模式時（Step 0.2 的 `→ Stop mode:` 不是 `none`），照 `next` 自動修、自動再驗；安全漏洞仍不自動修。to-fix count 是 Blocking 加上 LOW／INFO／P3 以外的 In-scope fix（`--in-chain` 只數 Blocking）。帶 `--review` 而設了模式的 run 照同一張表修 In-scope fix，只是停下時不合併，由人合併；沒有設模式的 `--review` 只修 Blocking（#886）。判定表（`scripts/lib/stopmode.py`，規格 `idd-pr-hitl-modes` 的「A configured stop mode decides when the fix loop stops and whether the run merges」）：
 
 | 模式 | 什麼時候停 | 停下時合併嗎 |
 |---|---|---|
@@ -2201,12 +2126,10 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/keep-commits.sh" --cwd "$CWD" --issue "$N" -
 ```
 
 - 它印出的那一行照抄進回報：branch 已在 origin、沒有 PR；或 commit 沒有 push 出去與原因。
-- 唯一的例外是安全漏洞（unattended 的 abort，或 attended 交回使用者的那一輪）：**不 push、不進 Phase 5**，commit 可能帶著 secret，push 出去就公開了。那一行寫明 commit 只在這個 container 裡，請人檢查過之後、在 session 結束前自己 push。
+- 唯一的例外是安全漏洞（那一輪 abort）：**不 push、不進 Phase 5**，commit 可能帶著 secret，push 出去就公開了。那一行寫明 commit 只在這個 container 裡，請人檢查過之後、在 session 結束前自己 push。
 - 這個拒絕會記在 clone 的 git 設定裡（`branch.<branch>.iddwithheld`）。紀錄還在時，這條 branch 的任何一次 push 都拒絕，不論 history 後來有沒有改寫，Phase 5 自己的 push 也一樣，直到目前 HEAD 的 verify 乾淨而且完整（腳本自己問 gate 的 `settled`），或使用者在這次對話裡明說這些 commit 可以公開（這時才加 `--person-approved <他看過的那個 commit 的完整 id>`，也就是 branch 現在的 tip）。雲端的 verify 是 Claude-only，不算完整，所以在雲端只有使用者明說才會解除。
 
-雲端的 `(PR, attended)` 交回 findings（沒有安全漏洞）時照常進 Phase 5：push、開 PR，PR 正文寫 gate 的狀態、不勾選。
-
-**Auto-fix 策略**(unattended，以及設了停止模式的 attended run — best-effort):
+**Auto-fix 策略**(best-effort):
 
 對每個要修的 finding（verify 報告 Findings 表裡 Action 為 Blocking，`FIX_IN_SCOPE` 時加上 In-scope fix 的列），讀其描述 + suggested action，套用 Edit/Write 修正：
 
@@ -2218,7 +2141,7 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/keep-commits.sh" --cwd "$CWD" --issue "$N" -
 
 **怎麼修照 [`references/fix-rounds.md`](../../references/fix-rounds.md)（#647、#782）**：能停下就不加機制；規格的保證只寫到程式做得到的程度；base 就有的不在這一輪修。`next` 帶 `spec_first: true` 時，先把那一類缺陷寫成規格的一條性質並加檢查，再改程式。
 
-**修正也留下規格（#480）**：宣告 `no behaviour change` 被 verify 否決（豁免不成立的 HIGH）時，修正就是補上規格：先貼寫著 `**Spec plan**: change idd-<N>-<slug>` 的 plan，再照契約第 7 步建這張 issue 的第一個 change，封存後新的 Implementation Complete 改宣告 `change <名稱>`。其餘情況：這張 issue 宣告了 change 時，兩輪 verify 之間的修正（auto-fix，或 attended 時在 session 裡做的修正）若新增或修改了 requirement，照 [`references/spec-wrapper.md`](../../references/spec-wrapper.md) 第 7 步：建 `idd-<N>-fix<k>`（k 是剛跑完的 verify 輪數）：propose 之前先貼一則 `## Implementation Plan (fix round <k>)`，寫 `**Spec plan**: change idd-<N>-fix<k>`，再用輕量形式 propose（propose 之後照第 3 步跑 `scrub-authors`，#611）與 apply，照第 5 步封存並跑連結檢查，在下一輪 verify 之前完成，再貼一則新的 Implementation Complete，`**Spec**:` 行列出這張 issue 的所有 change（依時間順序）。requirement 與 Example 已經有、只是測試沒寫對時，只補帶標記的測試。Blocking 的修正要留下寫出該性質的 requirement、Example，以及一個在修正前會失敗的測試。
+**修正也留下規格（#480）**：宣告 `no behaviour change` 被 verify 否決（豁免不成立的 HIGH）時，修正就是補上規格：先貼寫著 `**Spec plan**: change idd-<N>-<slug>` 的 plan，再照契約第 7 步建這張 issue 的第一個 change，封存後新的 Implementation Complete 改宣告 `change <名稱>`。其餘情況：這張 issue 宣告了 change 時，兩輪 verify 之間的修正（auto-fix，或照使用者較晚的回答補改）若新增或修改了 requirement，照 [`references/spec-wrapper.md`](../../references/spec-wrapper.md) 第 7 步：建 `idd-<N>-fix<k>`（k 是剛跑完的 verify 輪數）：propose 之前先貼一則 `## Implementation Plan (fix round <k>)`，寫 `**Spec plan**: change idd-<N>-fix<k>`，再用輕量形式 propose（propose 之後照第 3 步跑 `scrub-authors`，#611）與 apply，照第 5 步封存並跑連結檢查，在下一輪 verify 之前完成，再貼一則新的 Implementation Complete，`**Spec**:` 行列出這張 issue 的所有 change（依時間順序）。requirement 與 Example 已經有、只是測試沒寫對時，只補帶標記的測試。Blocking 的修正要留下寫出該性質的 requirement、Example，以及一個在修正前會失敗的測試。
 
 **乾淨的定義（#392，2026-11-10 的決定）**：gate 判 `clean` ＝ 報告判定 PASS、Blocking 為 0、In-scope fix 只剩 LOW／INFO／P3。這些沒擋住 merge 的列數在 gate JSON 的 `low_in_scope`。大於 0 時：
 
@@ -2232,7 +2155,7 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/keep-commits.sh" --cwd "$CWD" --issue "$N" -
 
 每個 P3/follow-up finding → 呼叫 `Skill(skill="issue-driven-dev:idd-issue", args="<title> --target $GITHUB_REPO --cwd $CWD")` 建新 issue(兩個都帶,理由見 Phase 1,#420),body 引用本次 verify report 原文。新 issue target main(不是當前 branch)。
 
-**雲端 session（#778）**：follow-up issue 不自己開。attended：把每一張的標題與本文給人看，他說好才開；unattended：不開，Phase 6 的 `Follow-ups:` 逐條列出（標題與報告裡的列號），寫明沒有開。
+**雲端 session（#778）**：follow-up issue 不自己開。印出每一張的標題與本文，照〈提問不擋住 run〉問（`--site cloud-new-issue`），他說好才開；沒人同意就不開，Phase 6 的 `Follow-ups:` 逐條列出（標題與報告裡的列號），寫明沒有開。
 
 ---
 
@@ -2258,7 +2181,7 @@ case "$GATE_RC" in
   3) if idd_is_cloud_session; then
        # a fresh container never has the untracked .claude/.idd/local.json, so this is the usual answer there
        echo "→ Phase 4.5: go on to Phase 5 — no local CI gate in this cloud session (ci.command is not configured here): the remote CI decides. Put this line in the report"
-     else echo "→ Phase 4.5: not configured — attended: ask for the command; unattended: stop, go to Phase 6"; fi ;;
+     else echo "→ Phase 4.5: not configured — ask for the command (--site ci-command); without an answer stop, go to Phase 6"; fi ;;
   *) echo "→ Phase 4.5: the CI gate did not pass (exit $GATE_RC) — no pull request; go to Phase 6"
      bash "${CLAUDE_PLUGIN_ROOT}/scripts/keep-commits.sh" --cwd "${CWD:-}" --issue "${N:-}" --branch "${BRANCH:-}" --security no --repo "${GITHUB_REPO:-}" ;;   # cloud only: pushes the branch
 esac
@@ -2270,8 +2193,8 @@ esac
 |---|---|
 | 0 pass | 繼續 Phase 5 |
 | 10 remote | 不跑本機指令；繼續 Phase 5，由遠端 CI 決定 |
-| 3 not-configured，雲端 session（#416） | 照 10 處理，attended 與 unattended 都一樣：繼續 Phase 5，push 並開 PR，由遠端 CI 決定，回報寫明沒有跑本機 CI。新的 container 裡沒有 untracked 的 `.claude/.idd/local.json`，停在這裡會讓已驗證的 commit 跟著 container 消失 |
-| 3 not-configured，本機 | attended：用 AskUserQuestion 問指令。可列 repo 裡找到的候選（如 `scripts/ci.sh`），**不執行它們**，並說明這類指令會以使用者的環境執行 repo 每個 commit 裡的內容，只適合信任的 repo；確認後才寫入 `ci.command`，再跑一次。unattended：不寫 config，跳到 Phase 6，列入 Action items，寫明怎麼設定 `ci.command` 或 `ci.mode` |
+| 3 not-configured，雲端 session（#416） | 照 10 處理：繼續 Phase 5，push 並開 PR，由遠端 CI 決定，回報寫明沒有跑本機 CI。新的 container 裡沒有 untracked 的 `.claude/.idd/local.json`，停在這裡會讓已驗證的 commit 跟著 container 消失 |
+| 3 not-configured，本機 | 照〈提問不擋住 run〉問指令（`--site ci-command`），等這一題。可列 repo 裡找到的候選（如 `scripts/ci.sh`），**不執行它們**，並說明這類指令會以使用者的環境執行 repo 每個 commit 裡的內容，只適合信任的 repo；確認後才寫入 `ci.command`，再跑一次。沒人給指令：不寫 config，跳到 Phase 6，列入 Action items，寫明怎麼設定 `ci.command` 或 `ci.mode` |
 | 1 fail、2 timeout、4 error | 不開 PR，跳到 Phase 6 回報結果與 `LOG=` 路徑。本機不 push；雲端 session 由上面的區塊 push branch（〈雲端保留 commit〉），回報寫明 branch 在 origin、沒有 PR |
 
 **同一台機器上別的 session 的閘門（#541）**：檢查在閘門自己開的 process group 裡跑。閘門結束時，不論是指令跑完、逾時，還是閘門被停掉（SIGTERM、SIGHUP、Ctrl-C），它都先停掉那一組行程才離開，所以停掉自己的閘門之後，沒有它留下的檢查要清。四個例外：檢查自己另開 session 的 daemon；用 `kill -9` 停閘門（它來不及清）；系統不准閘門停掉檢查，或訊號沒有作用（#884）：閘門最多再等幾秒就離開，並在 stderr 印出 `process group <id> was not stopped`，回報時照抄這一行；以及同一組裡訊號停不掉的其他行程（例如別的使用者的）：閘門只看它自己啟動的那一個，那一個結束了就不會說還有別的留著。同一台機器上可能有別的 session 的閘門正在跑同一個 `ci.command`：兩邊的指令列相同，`idd-ci-gate-*` 暫存目錄的名稱是隨機的，從 `ps` 分不出哪一組行程是誰的。**不得依指令列或 `idd-ci-gate-*` 目錄名稱終止行程**。要停自己的閘門，只停自己啟動的那一個（背景工作的 task id，或啟動時記下的 process id）。閘門在檢查啟動時就在 stdout 印一行 `PGID=<id>`，同一個 id 也寫在 `LOG=` 所在資料夾的 `pgid` 檔：這是它自己那一組行程的 process group id，要確認某個行程是不是自己的閘門啟動的，只比對這個 id。上面的區塊以 `$(…)` 接閘門的 stdout，所以這一行要等閘門結束才看得到，`LOG=` 也是；要在檢查還在跑的時候就拿到這個 id，啟動閘門時得把 stdout 導到一個檔案（背景工作的輸出檔也算）再從那裡讀。拿不到這個 id 時，照前面的規定：只停自己啟動的那一個，不依指令列或目錄名稱判斷。別的 session 的檢查被終止時，它的閘門回報 fail、紀錄的結束碼是負值（例如 `-15`），紀錄在結束碼後面寫明檢查是被訊號終止、不是檢查自己結束，那一張 issue 白跑一輪本機 CI。
@@ -2333,6 +2256,12 @@ elif [ "$PATH_AXIS" = "PR" ]; then
     HELD=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/keep-commits.sh" --check yes --cwd "$CWD" --issue "$N" --branch "$BRANCH" --repo "$GITHUB_REPO" ${PUBLISH_APPROVED:+--person-approved} ${PUBLISH_APPROVED:+"$PUBLISH_APPROVED"})
     HELD_RC=$?   # #778: only 0 lets the push go on; 3 (withheld) and any other code (an error of the check) stop
     [ "$HELD_RC" = 0 ] || abort "Phase 5: $HELD (keep-commits --check exited $HELD_RC). No PR opened."
+    # #982: a push to a pull request that is open may ask an owner named in CODEOWNERS for a review. A cloud session runs
+    # pr-check before it pushes at all. Whether a person agreed to push this commit is in the question list (#918)
+    PRC_ASK_OK=""; P5_SUBJECT="pr-push-$(git -C "$CWD" rev-parse HEAD)"
+    idd_is_cloud_session || ! python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run-questions.py" released --subject "$P5_SUBJECT" >/dev/null 2>&1 || PRC_ASK_OK=yes
+    idd_is_cloud_session || { P5_ASK=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" pr-check --cwd "$CWD" --repo "$GITHUB_REPO" --before-push "$BRANCH" ${PRC_ASK_OK:+--person-agreed} ${PRC_ASK_OK:+"$PRC_ASK_OK"}) \
+      || abort "Phase 5: $(printf '%s' "$P5_ASK" | jq -r '.reason // empty' 2>/dev/null || true) — nothing was pushed and no PR opened or changed; the commits stay on the local branch $BRANCH. Put the reason to the person (--site pr-check --subject $P5_SUBJECT); after they agree run this block again, and without an answer put it in the Phase 6 report (Stopped:)"; }
     # #778: the branch only — push.followTags or push.recurseSubmodules set in the clone do not add a tag or a submodule.
     # A cloud session pushes later, through the publish gate, after pr-check has read the final text
     idd_is_cloud_session || git -C "$CWD" push --no-follow-tags --recurse-submodules=no -u origin "$BRANCH" || abort "Phase 5: git push failed — no PR opened; the commits stay on the local branch $BRANCH"
@@ -2443,6 +2372,11 @@ IDD_PR_TEXT
     || abort "Phase 5: the text of the PR could not be read back — no PR opened or changed"
   rm -f "$PRT_DIR/summary" "$PRT_DIR/related" "$PRT_DIR/title"; rmdir "$PRT_DIR"
 
+  # #918: what the run asked and what it did without an answer. The questions about this text or its commit are not in the
+  # list, so that asking and answering them does not change the text a person agreed to
+  PR_QUESTIONS=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run-questions.py" report --issue "$N" --format pr 2>/dev/null) && [ -n "$PR_QUESTIONS" ] \
+    || PR_QUESTIONS="The question list of this run could not be read."
+
   PR_BODY=$(cat <<EOF
 Refs #${N}
 
@@ -2457,6 +2391,9 @@ ${VERIFY_LINE}
 - [x] Implement (${COMMIT_COUNT} commits)
 - ${VERIFY_BOX} Verify — ${VERIFY_STATE}
 - [x] No auto-close trailer: /idd-close runs after the merge (idd-all's close stage, or by hand)
+
+## Questions of this run
+${PR_QUESTIONS}
 
 ## Related
 ${PR_RELATED}
@@ -2488,11 +2425,11 @@ EOF
   # whole text stays and the section comes after it. (A run that names its issue writes the text above, as before.)
   if [ "$P5_REST" = yes ] && [ -n "$PR_URL" ]; then
     PR_OLD=$(printf '%s' "$PR_LIST" | jq -r --arg u "$PR_URL" '.[] | select(.html_url == $u) | .body // ""') || abort "Phase 5: the text of $PR_URL could not be read — no PR changed"
-    PR_BODY=$(printf '%s\n' "$PR_OLD" | tr -d '\r' | REST_VERIFY_LINE="$VERIFY_LINE" awk '
+    PR_BODY=$(printf '%s\n' "$PR_OLD" | tr -d '\r' | REST_VERIFY_LINE="$VERIFY_LINE" REST_QUESTIONS="$PR_QUESTIONS" awk '
       { line[NR] = $(0) }
       $(0) == "<!-- idd-all:rest-verify -->" { begun = NR }
       $(0) == "<!-- /idd-all:rest-verify -->" && begun { from = begun; to = NR; begun = 0 }
-      function section() { print "<!-- idd-all:rest-verify -->\n## Verification (/idd-all rest)\n" ENVIRON["REST_VERIFY_LINE"] "\n<!-- /idd-all:rest-verify -->" }
+      function section() { print "<!-- idd-all:rest-verify -->\n## Verification (/idd-all rest)\n" ENVIRON["REST_VERIFY_LINE"] (ENVIRON["REST_QUESTIONS"] == "" ? "" : "\n\n### Questions of this run\n" ENVIRON["REST_QUESTIONS"]) "\n<!-- /idd-all:rest-verify -->" }
       END {
         for (i = 1; i <= NR; i++) { if (i == from) section(); if (!from || i < from || i > to) print line[i] }
         if (!from) { print ""; section() }
@@ -2502,27 +2439,34 @@ EOF
   # 〈權限〉：開 PR、或更新這次 run 已經開的 PR 之前，都先由程式判定它算不算可逆
   # （會不會通知到人、會不會在合併時關掉 issue）。隱私自審是模型的事，在這之前做完。
   PRC_DIR=$(mktemp -d) || abort "mktemp failed — not opening the PR"
+  # #982: the person agreed to the push above to this open PR; the same word lets its text be refreshed. It opens none
+  PRC_PERSON=""; [ "$P5_REST" = yes ] || [ -z "$PR_URL" ] || idd_is_cloud_session || PRC_PERSON="${PRC_ASK_OK:-}"
   printf '%s' "$PR_TITLE" > "$PRC_DIR/title"; printf '%s' "$PR_BODY" > "$PRC_DIR/body"
   PRC=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" pr-check --cwd "$CWD" --issue "$N" --default "$DEFAULT_BRANCH" \
-      ${REST_ROOT:+--rest-token} ${REST_ROOT:+"${TOKEN:-lost}"} \
+      ${REST_ROOT:+--rest-token} ${REST_ROOT:+"${TOKEN:-lost}"} ${PRC_PERSON:+--person-agreed} ${PRC_PERSON:+"$PRC_PERSON"} \
       --title-file "$PRC_DIR/title" --body-file "$PRC_DIR/body"); PRC_RC=$?
+  # #918: pr-check says ask (3). A person may agree to this exact text: the question list holds the answer, and a text that
+  # changed asks again. In a cloud session the signal that a person is here is needed too.
+  if [ "$PRC_RC" = 3 ] && [ "$P5_REST" = no ]; then
+    PRC_SUBJECT="pr-check-$(idd_cloud_shown_sum "$PRC_DIR/title" "$PRC_DIR/body")"
+    if { ! idd_is_cloud_session || [ "$(idd_cloud_interaction)" = attended ]; } \
+        && python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run-questions.py" released --subject "$PRC_SUBJECT" >/dev/null 2>&1; then
+      echo "→ pr-check: $(printf '%s' "$PRC" | jq -r '.reason // empty' 2>/dev/null || true) — a person agreed to this text"; PRC_RC=0
+    else echo "→ pr-check asks: put the reason, the title and the body to the person (--site pr-check --subject $PRC_SUBJECT); after they agree run this block again, and without an answer go on to Phase 6"; fi
+  fi
   rm -f "$PRC_DIR/title" "$PRC_DIR/body"; rmdir "$PRC_DIR"
   if [ "$P5_REST" = no ] && idd_is_cloud_session; then
     # #778: the frozen commit leaves through the publish gate, and only after pr-check said open for this exact text.
-    # pr-check asks: unattended, nothing is pushed; attended, the person sees the reason, the title and the body, and only
-    # after they agree is the block run again with PRC_ASK_OK=yes set before it. PUBLISH_APPROVED (a commit id) and
-    # PR_SHOWN (idd_cloud_shown_sum of the title and the body files) are set only after the person was shown exactly that commit and that text.
-    if [ "$PRC_RC" -ne 0 ] && { [ "$INTERACTION" != attended ] || [ "${PRC_ASK_OK:-}" != yes ] || [ "$PRC_RC" != 3 ]; }; then
-      abort "Phase 5: pr-check: $(printf '%s' "$PRC" | jq -r '.reason // empty' 2>/dev/null || true) (exit $PRC_RC) — nothing was pushed and no PR opened. Unattended: report it under Stopped:. Attended: show the person the reason, the title and the body; after they agree, run this block again with PRC_ASK_OK=yes"
-    fi
+    # PUBLISH_APPROVED (a commit id) and PR_SHOWN (idd_cloud_shown_sum of the title and the body files) are set only after
+    # the person was shown exactly that commit and that text, and the answer is in the question list (#918).
+    [ "$PRC_RC" = 0 ] || abort "Phase 5: pr-check: $(printf '%s' "$PRC" | jq -r '.reason // empty' 2>/dev/null || true) (exit $PRC_RC) — nothing was pushed and no PR opened. Ask as the line above says (--site pr-check); without an answer report it under Stopped:"
     PG_DIR=$(mktemp -d) || abort "mktemp failed — not pushing"
     printf '%s' "$PR_TITLE" > "$PG_DIR/title"; printf '%s' "$PR_BODY" > "$PG_DIR/body"
     PG_OUT=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/publish-gate.sh" --cwd "$CWD" --issue "$N" --branch "$BRANCH" --repo "$GITHUB_REPO" \
         --sha "$HEAD_SHA" --title-file "$PG_DIR/title" --body-file "$PG_DIR/body" \
         ${PUBLISH_APPROVED:+--person-approved} ${PUBLISH_APPROVED:+"$PUBLISH_APPROVED"} ${PR_SHOWN:+--shown} ${PR_SHOWN:+"$PR_SHOWN"} --push yes); PG_RC=$?
     rm -rf "$PG_DIR"; printf '%s\n' "$PG_OUT"
-    [ "$PG_RC" = 0 ] || abort "Phase 5: the publish gate said no (exit $PG_RC) — nothing was pushed and no PR opened; show its lines to the person (attended) or put them under Stopped: (unattended)"
-    PRC_RC=0   # the person agreed to the text pr-check asked about
+    [ "$PG_RC" = 0 ] || abort "Phase 5: the publish gate said no (exit $PG_RC) — nothing was pushed and no PR opened; show its lines to the person and ask (--site cloud-push); without an answer put them under Stopped:"
   fi
   if [ "$P5_REST" = yes ]; then
     # rest mode: push the issue's branch, and open or refresh its PR, in one command under the lock of the run
@@ -2585,11 +2529,11 @@ verify 乾淨（有停止模式時：`next` 對最後一輪回 stop 並 merge，
 | repo 的設定把合併留給人，或讀不出來（`origin` 的預設 branch 上的 `.claude/.idd/repo.json`，`auto_merge` 是 `false`；#460） | helper（開始時與 merge 或 push 之前各讀一次） | `Stopped: repository setting — …`；PR 照開，不是 draft，direct-commit 的 commit 留在本機。由人合併或推送，再 `/idd-close`。沒有強制合併的旗標，`--accept-report` 也不能越過它 |
 | repo 要求的平台還沒有都通過（同一個檔的 `platforms`；#919） | helper（CI 之後，從 issue 上的 CI 紀錄與指定的遠端 check 讀，只認這個 PR 目前的 commit） | `Stopped: guardrail 2 (platforms) — waiting for <平台> …`；PR 照開，正文列出每個平台。在那個平台的機器上跑 `/idd-all #N`，或只跑閘門並貼紀錄（[`config-protocol.md`](../../references/config-protocol.md)〈`platforms`〉），再跑一次 close stage。不要在這台機器上重複跑：等的是別台機器 |
 | `--in-chain` | helper（讀 run-state） | cluster PR 由 `/idd-all-chain` 處理 |
-| Step 0.6 把 PR mode 降成 direct-commit（沒裝 ralph-loop） | helper（run-state 的 requested path 與 path 不同） | 停在 verified：使用者要的是 PR review，不是直接推上預設 branch |
+| 走的 path 不是一開始決定的那一條 | helper（run-state 的 requested path 與 path 不同） | 停在 verified：使用者要的是 PR review，不是直接推上預設 branch |
 | `type=meeting` | helper（重讀最新受信任 Diagnosis） | meeting 不 merge、不 push；正常不會到這裡（Phase 2 直接到 Phase 6） |
 | issue 的作者或最後編輯正文的人沒有寫入權限 | helper | 停在 verified：issue 正文是 implement 照著做、verify 照著驗的規格，沒有人 merge 時它必須出自本來就能推這個改動的人 |
 | 意圖沒有確認過，封閉列舉，只有這四種：(1) 有 comment 出自沒有寫入權限的人（bot 除外）；(2) issue 正文有還沒回答的釐清問題：任何一張表的 `Status` 欄以 `surfaced` 或 `deferred` 開頭的列，不論它在哪個標題下、是否收在 `<details>` 或引用裡，GitHub 沒畫成表格的那種列也算；在 Clarity Surface 標題下，`Status` 不是五個值之一的列（空的也算）同樣算沒回答，與診斷閘門相同（#835）；(3) Phase 2 據以分派的那則 Diagnosis（最新一則有 `## Diagnosis` 行的受信任 comment）讀不出 tier；(4) 任何一則 comment 有 Layer V 延後或 choice-first 預設的紀錄（GitHub 顯示的 `- **Reason**:` 行），而之後沒有 Decision comment 回應它。**不在此列**（2026-11-10 的決定，#392 comment 6761657951、6761899504）：tier 是哪一個（unattended run 做了 Plan、Spectra 或 SDD-warranted 的 issue 照樣 merge）；沒有人處理的 Proposed Corrections（不擋，數量在結果的 `proposed_corrections`，回報裡寫明沒有套用） | helper | 停在 verified、PR 照開。Foresay 的 traceable 分支要求意圖清楚**且**可逆；unattended run 會自己略過意圖確認，comment 與附件也會帶進實作（#392 決定，comment 6566557673、6567272352）。unattended diagnose 自己做的 Stage 1 策略確認算是一次注意、不算略過（comment 6568180861：「ai的attention也算attention，只是人類的更稀少」） |
-| 這次 run 開始之後有別人插手：不是這個帳號、也不是 bot 的人在 issue 上留言或改了 comment、改了 issue 正文、加或拿掉 label、改標題、關掉或重開 issue，或刪了任何不是這個帳號的 comment（只有刪除從 issue 上最早一則還在的受信任 Diagnosis 算起，它比 run 早就從它算；#350）；issue 已經不是 OPEN；PR 不是這個帳號開的、是 draft、changes requested，或有別人的 comment、review、label、標題或描述修改；這些紀錄多到一次讀不完。`next` 交出來接手的 open PR（#940）從 PR 開的時候算起（最新的 Diagnosis 比它早就從 Diagnosis 算），這個帳號不像 skill 貼的留言也算；有被請求的 reviewer、assign 給別人、有 label、有不是這個帳號的 commit、正文說要等人、`pr-check` 要問人，或那個 PR 已經不在，也都停 | helper | 停在 verified。run 開始時讀過的 issue 才是它照著做的意圖，之後進來的話它沒讀過（verify r4 #4、#15、#48；r5 #2、#6、#16、#33）。同事貼的 verify FAIL 也在這一列 |
+| 這次 run 開始之後有別人插手：不是這個帳號、也不是 bot 的人在 issue 上留言或改了 comment、改了 issue 正文、加或拿掉 label、改標題、關掉或重開 issue，或刪了任何不是這個帳號的 comment（只有刪除從 issue 上最早一則還在的受信任 Diagnosis 算起，它比 run 早就從它算；#350）；issue 已經不是 OPEN；PR 不是這個帳號開的、是 draft、changes requested，有還沒完成的 review 請求（bot 除外，但 bot 是 `CODEOWNERS` 的 owner 時也算；#982），或改到的檔在 `CODEOWNERS` 裡有別的 owner、或那個檔讀不懂（有沒有請求、人同意過沒有，都一樣），或有別人的 comment、review、label、標題或描述修改；這些紀錄多到一次讀不完。`next` 交出來接手的 open PR（#940）從 PR 開的時候算起（最新的 Diagnosis 比它早就從 Diagnosis 算），這個帳號不像 skill 貼的留言也算；有被請求的 reviewer、assign 給別人、有 label、有不是這個帳號的 commit、正文說要等人、`pr-check` 要問人，或那個 PR 已經不在，也都停 | helper | 停在 verified。run 開始時讀過的 issue 才是它照著做的意圖，之後進來的話它沒讀過（verify r4 #4、#15、#48；r5 #2、#6、#16、#33）。同事貼的 verify FAIL 也在這一列 |
 | Phase 4 留下 `STOP_REASON` | helper 的 guardrail 1 再判一次 gate（有停止模式時再問一次判定表） | `Stopped: guardrail 1 (verify gate) …` 或 `Stopped: guardrail 1 (stop mode <mode>) …` |
 | Phase 4 或 Phase 5 已 abort | — | 照 abort 職責處理（見 Failure Modes） |
 
@@ -2618,13 +2562,13 @@ helper 依序檢查，第一道不過就停，印一行 JSON（`"status": "stopp
 
 | 道 | 檢查 | 過的條件 |
 |---|---|---|
-| 0 | run 本身 | run-state 存在、是這個 repo 與 issue、沒有過期（從最後一輪 verify 算起 24 小時，沒有停止模式時另外不超過建立後 7 天，#595、#576）；沒有 `--review`／`--in-chain`；沒有被降級；這個帳號對 repo 有 WRITE 以上的權限；clone 的 `origin` 的每個 fetch 與 push URL 都是 `github.com/<repo>`；最新受信任 Diagnosis 不是 meeting；issue 的作者與最後編輯者都有寫入權限；沒有別人插手、意圖確認過（上表「別人插手」與「意圖」兩列） |
+| 0 | run 本身 | run-state 存在、是這個 repo 與 issue、沒有過期（從最後一輪 verify 算起 24 小時，沒有停止模式時另外不超過建立後 7 天，#595、#576）；沒有 `--review`／`--in-chain`；path 與一開始決定的相同；這個帳號對 repo 有 WRITE 以上的權限；clone 的 `origin` 的每個 fetch 與 push URL 都是 `github.com/<repo>`；最新受信任 Diagnosis 不是 meeting；issue 的作者與最後編輯者都有寫入權限；沒有別人插手、意圖確認過（上表「別人插手」與「意圖」兩列） |
 | 發佈 | 預設 branch 最新的 workflow | 沒有任何 workflow 在 push 到預設 branch（或 `workflow_run`）時發佈或部署（`gh release`、`npm publish`、`docker push`、`deploy-pages`、名稱帶 publish 或 deploy 的 action 之類，含它呼叫的本地 reusable workflow、composite action 與 `run:` 呼叫的本機 script）；呼叫別的 repo 的 reusable workflow 一律當成會發佈；只由 tag 觸發的不算。trigger 讀不懂（加引號的鍵、list 寫法以外的形式、否定或方括號的 branch pattern）就當成會在 push 時跑（`scripts/lib/workflows.py`，r5 #1）。有的話，merge 或 push 本身就是發版，停下要人帶 `--review`。這次改動動到 `.github/workflows` 或 `.github/actions` 也停下：改 CI 的改動由人 merge |
 | 1 | verify gate | 這次 run 開始之後、這個帳號貼的最新 verify comment 是 `## Verify: #N` 報告，貼出後沒有被編輯（報告裡有一句寫錯時，用 `/idd-comment --type errata` 另貼更正，#538）、沒有被藏起來，它的渲染結果經 `verify-gate.py --expect-sha --expect-base` 判定 `clean`（含完整的覆蓋率行），`**Reviewed**` 的範圍正好是要 merge（`merge-base(origin/<default>, PR head)..PR head`）或要 push（`origin/<default>..HEAD`）的那一段；報告裡沒有 `Rejected` 的 finding（被 run 自己判為不成立的意見，r4 #7）、沒有 Severity 是 CRITICAL／HIGH／P0／P1 的 Follow-up（嚴重的意見被歸為範圍外，r5 #4）、verify 沒有降級跑（報告任何地方都沒有 `Process Gaps` 字樣，reviewers 行是 `R / T` 且 R 等於 T；r5 #22、r7 #11、#14）。In-scope fix 只剩 LOW／INFO／P3 仍算 `clean`（`low_in_scope`）。沒有停止模式時（#591），無人值守 run 記到的 verify 輪數（`attempts`：每個新的 commit 或同一個 commit 上的新報告算一輪）超過 2 也停，最新的報告不在 round 紀錄裡（Phase 4 沒判過）也停。**有停止模式時（#595）**不要求 `clean`：最新的報告必須就是 round 紀錄最後一筆（同一則 comment、同一個 commit），判定表對它回 stop 並 merge；覆蓋率行與 reviewers 行要完整，Rejected、嚴重的 Follow-up、降級照樣擋 |
 | 2 | CI | helper 先看閘門有沒有替這個 commit 留下可以沿用的 pass（#659，條件是封閉列舉，全部成立才沿用，當成結束碼 0：檔案在 run-state 記錄的位置（Step 0.7 的 `init` 寫進 run-state 的 `ci_results`，就是這個 clone 的 run-state 資料夾；沒有這一欄的 run-state 不沿用）、是一般檔案、不經連結（`.claude`、`.claude/.idd`、`.claude/.idd/state` 每一層都是自己的實體資料夾，與閘門寫入時的檢查相同）；記的 commit 就是要 merge 或 push 的 sha；結果是 `pass`；記的 `run_ids`（檢查啟動時 state 資料夾裡各個 run-state 的 `run_id`）含有這次 run 的 `run_id`，上一次 run 啟動、這次 run 開始之後才結束的檢查不算；結束時間不早於這次 run 開始、也不在未來；記的指令雜湊等於閘門 `status` 現在回報的 `COMMAND_SHA256`）。有任何一項不成立或讀不到，就照舊在同一個 process 裡跑本機 CI 閘門 `idd-ci-gate.sh run --commit <verified sha>`（capability `local-ci-gate`，#465），照結束碼：**0**（pass）就過，PR 的遠端 check 在 merge 前讀一次、不等待，失敗或取消的列在結果的 `remote_ci_failed`、還在跑的列在 `remote_ci_pending`，都不擋 merge；**10**（`ci.mode` 是 `remote`）才照遠端 check 判定：`gh pr checks` 的每一項都是 `pass` 或 `skipping`，`pending` 時等待、最多等 `ci.remote_wait_seconds`（預設一小時，#811），`fail`、`cancel` 即停，repo 有一個對每個 `pull_request` 都會跑的 workflow（沒有 path 篩選）時要等到至少一個 `pull_request` 事件的 check 出現，check 的集合連續 90 秒沒有變化才接受。沒過的 check 若是 GitHub 根本沒有啟動的 job，另外算（#888）：證據是 job 的步驟數是 0，加上它的 check run 有 GitHub 的註記說沒有分配到執行機器或沒有啟動；時間短、被取消都不算證據，讀不到就當成失敗。`gh pr checks` 只列每個 check 最新的一次，所以有沒有啟動的 job 時，另外讀這個 commit 的每一次 check run（`filter=all`）：同名的 check 先前有一次失敗、這次 run 自己記過它失敗，或這份清單讀不完整，就算失敗；現在是 `skipping` 的 check 先前失敗過也一樣。清單上通過的 check 可能蓋住另一個同名的 job：那個 job 失敗過或沒有啟動，照樣算，除非 GitHub 的回答顯示通過的是同一個 job 重跑的那一次。因為 `needs` 的 job 沒有啟動而略過的 job，GitHub 不說明原因，所以只寫出名稱（`skipped, perhaps because of that`），不擋。沒過的**全部**都沒有啟動、也沒有還在跑的，而且設定了 `ci.command`，helper 就對同一個 commit 跑 `idd-ci-gate.sh run --mode local`，由它決定（這次 run 先前留下的 pass 可以沿用，條件同上，雜湊與 `status --mode local` 比對），合併前再讀一次遠端 check，有任何一個失敗、還在跑或讀不到，或原本沒有啟動的 job 已經重跑（通過也一樣），就停；沒有設定就停下，reason 寫明沒有跑、原因與重跑的指令。只要有一個真的失敗就照舊停，不換成本機；GitHub 因為 branch 要求那個 check 而拒絕合併時，reason 帶重跑的指令；**其他結束碼**（1 fail、2 timeout、3 沒設定指令、4 error，或清單外的值）即停。direct-commit 推送前也跑這一道，10 時沒有遠端結果可看（commit 還沒推），照舊直接推 |
 | 3 | auto-close trap 與 commit 歸屬（PR） | 同 `idd-verify` Step 0.8 的兩個 source（idd-all 以 branch 模式呼叫 verify，Step 0.8 沒有跑）：PR body 沒有 closing reference；每個 commit（從本機 git 讀完整範圍，`gh pr view --json commits` 有筆數上限）的 subject 與 body 沒有 close 類關鍵字接在 `#N`、`owner/repo#N` 或 issue／PR 網址前，而且都引用 `#N`（不是這次 run 的改動不 squash 進預設 branch，r5 #23）；沒引用的 commit 只有兩種不算（封閉列舉，#589）：把預設 branch 合併進來的 merge commit，以及它改到的檔在這次要合併的 diff 裡都沒有的 commit（別張 issue 的改動已經由它自己的 PR 進了預設 branch）。連字號不豁免：GitHub 會把 `/idd-close #N` 拆開並關掉 issue（#173） |
 | 4 | squash message（PR） | subject（PR 標題加 `(#PR)`）與 body（`Refs #N` 加 verify 報告連結）同樣掃一次；標題來自 issue，外人寫得到 |
-| merge | PR | CI 等完之後重讀一次會變的東西：重新 fetch 預設 branch，branch 沒有落後它（落後的話 merge 的結果沒被審過，更新 branch 後重新 verify）、它最新的 workflow 不在 push 時發佈、這次改動不動 CI、沒有 merge queue（有的話停下，由人經 queue merge），gate 再判一次，沒有別人插手，PR 不是 draft、沒有 changes requested、沒有別人（非 bot）的 comment 或 review（verify r4 #1、#15）；剛好一個從 run 的 branch 開到預設 branch、不是 fork 的 open PR，它的 head 等於本機 HEAD；`gh pr merge --squash --subject --body --match-head-commit <verified sha>`（這一步不動 branch，5c.4 才刪）；merge 後重讀幾次確認 `MERGED` 且有 merge commit。仍是 OPEN 就關掉 auto-merge 並停下；讀不到確認時回報「可能已 merge」並保留 PR 號 |
+| merge | PR | CI 等完之後重讀一次會變的東西：重新 fetch 預設 branch，branch 沒有落後它（落後的話 merge 的結果沒被審過，更新 branch 後重新 verify）、它最新的 workflow 不在 push 時發佈、這次改動不動 CI、沒有 merge queue（有的話停下，由人經 queue merge），gate 再判一次，沒有別人插手，PR 不是 draft、沒有 changes requested、沒有別人（非 bot）的 comment 或 review（verify r4 #1、#15）、沒有在等誰 review、改到的檔沒有別的 owner（#982）；剛好一個從 run 的 branch 開到預設 branch、不是 fork 的 open PR，它的 head 等於本機 HEAD；`gh pr merge --squash --subject --body --match-head-commit <verified sha>`（這一步不動 branch，5c.4 才刪）；merge 後重讀幾次確認 `MERGED` 且有 merge commit。仍是 OPEN 就關掉 auto-merge 並停下；讀不到確認時回報「可能已 merge」並保留 PR 號 |
 | push | direct-commit | 預設 branch 沒有 direct push 會越過的規則（#464：ruleset 與 branch protection 都讀；只有 `creation`、`deletion`、`non_fast_forward` 不擋，其他一律停，讀不到也停；方案本身沒有規則功能的 private repo 除外）；目前在預設 branch，`origin/<default>` 是 HEAD 的祖先；`origin/<default>..<verified sha>` 的每個 commit 都引用 `#N`（不是這次 run 的 commit 就不推）且沒有 trap 字樣；本機 CI 閘門的結束碼是 0 或 10（第 2 道）；推送前再確認 HEAD 與 branch 沒變；推的是 verified sha 本身（`git push origin <sha>:refs/heads/<default>`），不是當下的 HEAD；被拒就停，不自動 rebase；推完向 GitHub 確認預設 branch 指向那個 commit |
 
 #### 5c.2 呼叫 `/idd-close`
@@ -2639,10 +2583,10 @@ INTER=$(jq -r '.interaction // "unknown"' "$RESULT")
 CLOSE_ARGS="#$N --repo $GITHUB_REPO
 
 ORCHESTRATED BY /idd-all — the close stage of the issue-driven-dev plugin's idd-all skill (Phase 5c). Do not ask the user at the stop points; apply the defaults of this skill's 'Orchestrated close' section. List every default you applied. If you stop without closing, end with exactly one line: 'Close stopped: <step> — <reason>'. The repository is the local clone at $CWD: run every git command of this skill there (git -C $CWD, WORKDIR=$CWD), not in the session's working directory."
-if [ "$INTER" != "attended" ]; then   # unknown counts as unattended: skipping a sync is the safe direction
+if [ "$INTER" != "attended" ]; then   # unknown counts as unattended; only a run recorded before #918 says attended
   CLOSE_ARGS="$CLOSE_ARGS
 
-UNATTENDED MODE — called by /idd-all orchestrator. No one is present: skip the Step 6.5 distribution sync and list the command instead."
+UNATTENDED MODE — called by /idd-all orchestrator. Nobody is waited for: ask the Step 6.5 question as references/run-questions.md says (--site distribution); without a person's agreement skip the distribution sync and list the command instead."
 fi
 [ "$(jq -r '(.ci_earlier_failures // []) | length' "$RESULT")" = 0 ] || CLOSE_ARGS="$CLOSE_ARGS
 
@@ -2724,10 +2668,10 @@ esac
 > - **run-state 有期限，過了就要重新 verify，HEAD 與 merge base 沒變也一樣（#588、#576）**：從最後一輪 verify 算起 24 小時；沒有停止模式的 run 另外不超過建立後 7 天。期限內再跑一次 close stage 不必重新 verify，做法與理由見 [`references/close-stage-rerun.md`](../../references/close-stage-rerun.md)。
 > - **verify 報告格式走樣就停**：gate 只認 `idd-verify` 樣板的寫法（恰好一行判定、Findings 表、覆蓋率行、reviewers 行）。2026-11-10 拿本 repo 80 份既有的 verify 報告（都早於這份樣板）給 gate 讀，76 份是 `unparseable`。照樣板寫的報告才會自動 merge，其他一律停在 verified 由人處理。
 > - **發佈偵測是清單（維護者接受的限制，#392 第 7 輪後）**：清單外的發佈指令（`make ship`、`rsync`、遠端 action、repo 根目錄的 script）偵測不到，merge 就會發佈。會這樣發佈的 repo 用 `/idd-config repo` 把合併留給人（#460），或每次帶 `--review`。
-> - **workflow 以外的發佈管道不偵測**：預設 branch 由 plugin marketplace 直接服務（例如本 repo 的 `.claude-plugin/marketplace.json`）、GitHub Pages 從 branch 部署、Vercel／Netlify 的 Git 整合，merge 就是把改動交給下一個安裝或部署的人。這類 repo 要由維護者用 `/idd-config repo` 設定（#460，程式不猜），或每次帶 `--review`。push 時跑的 workflow 呼叫的 script，只看 `scripts/`、`bin/`、`tools/`、`.github/` 底下的（改動前後兩份都看），放在別處的不偵測。
+> - **workflow 以外的發佈管道不偵測**：預設 branch 由 plugin marketplace 直接服務（`.claude-plugin/marketplace.json` 的 `source` 是路徑，或沒有指定 tag 或 commit；本 repo 從 #998 起指定發布的 tag 或 commit，不在此列）、GitHub Pages 從 branch 部署、Vercel／Netlify 的 Git 整合，merge 就是把改動交給下一個安裝或部署的人。這類 repo 要由維護者用 `/idd-config repo` 設定（#460，程式不猜），或每次帶 `--review`。push 時跑的 workflow 呼叫的 script，只看 `scripts/`、`bin/`、`tools/`、`.github/` 底下的（改動前後兩份都看），放在別處的不偵測。
 > - **`/idd-all` 仍可被模型自己呼叫**：「`/idd-all #N` 本身就是確認」的前提是人下了這個指令；把 idd-all 限定為只由人呼叫的工作在 #457。模型不帶 issue 呼叫時，開始的是逐張跑每一張可以跑的 open issue 的 rest run（#478）。
-> - **attended 是依 path 推出來的**：`--no-pr`、`pr_policy: never` 的 run 標為 attended。以 `claude -p` 或排程無人值守地跑 attended 模式，就沒有人回答 Plan 核准與 sub-skill 的問題；無人值守時用 PR mode。
-> - **unattended 的 Plan tier 沒有人核准計畫**（2026-11-10 的決定接受的代價）：unattended run 遇到 Plan tier 是跳過 `/idd-plan` 直接實作的，close stage 不再因此停下，實作出來的東西只有 verify 把關。
+> - **程式驗證不出一句話是不是使用者打的（#918）**：把別人寫的字當成回答，會讓沒人回答的問題看起來有人回答過。報告附上記下的原話，讓人看得出來；收不回的動作另外有自己的檢查。
+> - **沒有人核准計畫也會合併**（2026-11-10 與 2027-01-01 的決定接受的代價）：Plan tier 的計畫貼在 issue 上並印出來，沒人回答就照做，做出來的東西只有 verify 把關。
 > - **Decision comment 回應紀錄**：任何 Decision comment 都會讓它之前的略過紀錄不再擋 merge（也讓它之前的 Proposed Corrections 不再列入 `proposed_corrections`），不檢查它回應的是哪一則。照威脅模型，Decision comment 只記錄人說的話（`idd-comment --type decision`），不由 run 自己決定貼。
 
 ---
@@ -2742,7 +2686,7 @@ Phase 6 回報這次 run 實際做到哪裡（#392）：merge（或 push）並 c
 
 選樣板看本次**實際走的路線**,不看重讀的 type(r6 #1):Phase 2 走了 meeting 列 → 印下面的 meeting report;Phase 3 有跑(implement、Plan 或 Spectra)→ 印後面的 Run report 樣板。
 
-再照 Phase 5 guard 的寫法(`idd_diagnosis_type` 讀最新受信任 Diagnosis)重新取得 type 做交叉核對,attended 與 unattended 都一樣(meeting-issue-type 規格:後續需要 type 的步驟——unwind、verify、push、final report——都要從受信任 Diagnosis 重新取得,r5 #7)。重讀結果與路線不一致時——例如 direct-commit 或 `--in-chain` 的 run 在 verify 期間被貼了 meeting 的 Diagnosis(Phase 5 guard 只在 PR 路徑跑)——樣板仍照路線印,最上方加一行 `⚠ type changed during this run: the latest trusted Diagnosis of #N now records <type>; re-run /idd-diagnose #N`;重讀失敗時也照路線印,加一行 `⚠ could not re-read the Diagnosis type of #N`(r6 #9、#17)。換樣板會讓一個真的 implement、verify、開了 PR 的 run 印出「no implement, no verify, no push, no PR」。
+再照 Phase 5 guard 的寫法(`idd_diagnosis_type` 讀最新受信任 Diagnosis)重新取得 type 做交叉核對(meeting-issue-type 規格:後續需要 type 的步驟——unwind、verify、push、final report——都要從受信任 Diagnosis 重新取得,r5 #7)。重讀結果與路線不一致時——例如 direct-commit 或 `--in-chain` 的 run 在 verify 期間被貼了 meeting 的 Diagnosis(Phase 5 guard 只在 PR 路徑跑)——樣板仍照路線印,最上方加一行 `⚠ type changed during this run: the latest trusted Diagnosis of #N now records <type>; re-run /idd-diagnose #N`;重讀失敗時也照路線印,加一行 `⚠ could not re-read the Diagnosis type of #N`(r6 #9、#17)。換樣板會讓一個真的 implement、verify、開了 PR 的 run 印出「no implement, no verify, no push, no PR」。
 
 Phase 2 走 meeting 列的 run 不印 Run report 樣板——那些樣板宣稱的 verify、implementation commits、PR 都沒有發生。改印:
 
@@ -2751,14 +2695,13 @@ Phase 2 走 meeting 列的 run 不印 Run report 樣板——那些樣板宣稱�
 
   Issue:        #${N} — ${TITLE}
   Path:         meeting — no implement, no verify, no push, no PR
-  Plan:         ${MEETING_PLAN_URL:-none — /idd-plan did not run (unattended) or did not finish}
+  Plan:         ${MEETING_PLAN_URL:-none — a run does not write one}
   Branch:       ${UNWIND_LINE}   (照抄 meeting unwind 實際印出的那一行;沒跑 unwind 就寫目前的 branch)
 
-  Next: attended → /idd-close #${N} once the Meeting Plan's Phase C is done
-        unattended → to write the Meeting Plan, run /idd-all #${N} --no-pr again; or /idd-close #${N} (see Action items)
+  Next: to write the Meeting Plan, run /idd-plan #${N}; or /idd-close #${N} (see Action items)
 ```
 
-報告由模型照實填寫(Plan 填 `/idd-plan` 貼出的 Meeting Plan comment URL,unattended 時用預設文字)。之後照常附上「Phase 6 Action items surface」那一節的 Action items。**先同步**:unattended 的 meeting run 在跑 Action items 區塊之前,先跑一次 `Skill(skill="issue-driven-dev:idd-update", args="#$N --cwd $CWD")`(重跑無害);那個區塊讀 issue 正文的 phase,同步是本 run 的事,不叫使用者去跑(#457)。**順序:先跑 Action items 區塊,再清理**——INTERACTION 遺失時,那個區塊要靠 unattended state file 回推,清掉之後就讀不到(r6 #8、#11)。meeting report 印出後同樣跑下面〈清理〉的那一個指令(#123、#620；帶這次 run 的 `run_id`，標記由它清，run-state 照它的規則留到下一次 `/idd-all #N`)，不另外 `clear_unattended`；PR path 再跑 `bash "${CLAUDE_PLUGIN_ROOT}/scripts/idd-tree-lock.sh" release --repo "$CWD" --session-of "$PPID"`(meeting 不經過 `idd-close`，#842)——跳過 Run report 樣板不代表跳過這個清理(verify r2 #9)。rest mode 不在這裡清：這一張的標記由 `## Rest mode` 第 5 步的 `reset --finish yes` 清掉，meeting 也一樣，不另外 `clear_unattended`。
+報告由模型照實填寫(issue 上已經有 Meeting Plan 時 Plan 填它的 URL,否則用預設文字)。之後照常附上「Phase 6 Action items surface」那一節的 Action items。**先同步**:meeting run 在跑 Action items 區塊之前,先跑一次 `Skill(skill="issue-driven-dev:idd-update", args="#$N --cwd $CWD")`(重跑無害);那個區塊讀 issue 正文的 phase,同步是本 run 的事,不叫使用者去跑(#457)。**順序:先跑 Action items 區塊,再清理**——INTERACTION 遺失時,那個區塊要靠 unattended state file 回推,清掉之後就讀不到(r6 #8、#11)。meeting report 印出後同樣跑下面〈清理〉的那一個指令(#123、#620；帶這次 run 的 `run_id`，標記由它清，run-state 照它的規則留到下一次 `/idd-all #N`)，不另外 `clear_unattended`；PR path 再跑 `bash "${CLAUDE_PLUGIN_ROOT}/scripts/idd-tree-lock.sh" release --repo "$CWD" --session-of "$PPID"`(meeting 不經過 `idd-close`，#842)——跳過 Run report 樣板不代表跳過這個清理(verify r2 #9)。rest mode 不在這裡清：這一張的標記由 `## Rest mode` 第 5 步的 `reset --finish yes` 清掉，meeting 也一樣，不另外 `clear_unattended`。
 
 #### 遠端 CI 紅燈（#465）
 
@@ -2846,7 +2789,7 @@ Next: review PR ${PR_URL}, merge after acceptance, then run /idd-close #${N}
 direct-commit mode：
 
 ```
-✓ idd-all complete (direct-commit mode — HITL, --review)
+✓ idd-all complete (direct-commit mode, --review)
 
   Issue:        #${N} — ${TITLE}
   Branch:       ${BRANCH}  (commits landed on user's current checkout)
@@ -2857,7 +2800,9 @@ direct-commit mode：
 Next: review last ${COMMIT_COUNT} commits (git log -${COMMIT_COUNT}), then run /idd-close #${N}
 ```
 
-**Not sent（#483）**：清理之前印出 `. "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh" && list_not_sent "$CWD"` 的每一行（無人值守時因為要先問人而沒送出的貼文，`references/unattended-contract.md`〈Not sent〉）；沒有就不印。
+**Not sent（#483）**：清理之前印出 `. "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh" && list_not_sent "$CWD"` 的每一行（因為要先問人而沒送出的貼文，`references/unattended-contract.md`〈Not sent〉）；沒有就不印。
+
+**Questions（#918）**：上面每一種報告的後面都接 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run-questions.py" report --issue "$N"` 印出的每一行，照抄：問了什麼、有沒有人回答、照什麼做了。有沒回答的題目時，`Next:` 寫可以現在回答；會擋合併的那幾題（`intent`，與還沒改完的 `redo`），寫明回答之後再跑 `/idd-all #N`。報告之後才有人回答，照 [`references/run-questions.md`](../../references/run-questions.md)〈run 結束之後才有人回答〉做。然後跑 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run-questions.py" end`（rest 與批次的單張帶 `--join yes`）。
 
 **Cleanup（#123）**：terminal report 與下一節的 Action items 都印出後，才跑上面〈清理〉的那一個指令（rest mode 是它自己的那一個；還沒跑到 Step 0.7 的 run 只清標記），不另外 `clear_unattended` — unattended flag 的生命週期 = 本次 orchestration。Action items 區塊在 INTERACTION 遺失時要靠這個 state file 回推，所以不能先清（#383 verify r6 #8、#11）。
 
@@ -2916,7 +2861,7 @@ ACTION_ITEMS+="${EXISTING_WORK_ITEMS:-}"
 # ### Type（r4）。Step 0.5.1 擋下（blocked）的 issue 沒有跑 diagnose，不列；unknown 的查詢行不算擋下
 # （r4 #4）。
 # r5 #2／#13：先只用 issue 號解析 type，不看 INTERACTION——非 meeting 的 run 什麼都不印、也不抓本文
-# （回到 non-noisy）。attended 的 meeting run 已走 /idd-plan，由 meeting report 交代，不查。INTERACTION
+# （回到 non-noisy）。INTERACTION
 # 是 shell 狀態，遺失時先問 unattended state file；仍不知道，而且確定是 meeting，才印「請手動確認」。
 RN="${ROOT_N:-$N}"
 case "$RN" in ''|*[!0-9]*) RN="" ;; esac
@@ -2926,9 +2871,7 @@ MODE="${INTERACTION:-}"
 if [ -z "$MODE" ] && [ -n "${CWD:-}" ] && . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh" 2>/dev/null && is_unattended "$CWD" 2>/dev/null; then
   MODE=unattended
 fi
-if [ "$MODE" = attended ]; then
-  :
-elif [ -z "$RN" ]; then
+if [ -z "$RN" ]; then
   # 沒有 issue 號就查不了 type：只有確定是 unattended 才提醒（非 meeting 的 run 是常態，不製造雜訊）
   if [ "$MODE" = unattended ]; then
     ACTION_ITEMS+=$'\n'"- the issue number of this run was lost (shell state) — if it was a meeting issue, it stopped at diagnosed; check it by hand"
@@ -2947,7 +2890,7 @@ elif [ -n "${GITHUB_REPO:-}" ] && . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/actionabi
     else
       KEPT=""   # every local branch of the issue: an empty idd/N sorts first and may not be the one (#935)
       [ -n "${CWD:-}" ] && [ "$NO_BRANCH" = no ] && KEPT=$(git -C "$CWD" for-each-ref --format='%(refname:short)' "refs/heads/idd/${RN}" "refs/heads/idd/${RN}-*" 2>/dev/null | awk '{ s = (NR > 1 ? s ", " : "") $(0) } END { k = (NR > 1 ? "one of the local branches " : "local branch "); if (NR) print k s }')
-      NEXT="next: attended /idd-plan #${RN} for a Meeting Plan, or /idd-close #${RN} (a plan is optional — the close gate falls back to the Diagnosis Phase C); to write the Meeting Plan run /idd-all #${RN} --no-pr again${KEPT:+; $KEPT holds the attachment manifest}"
+      NEXT="next: /idd-plan #${RN} for a Meeting Plan, or /idd-close #${RN} (a plan is optional — the close gate falls back to the Diagnosis Phase C)${KEPT:+; $KEPT holds the attachment manifest}"
       # phase 從 idd-update 管的 ## Current Status 區段讀（r5 #28）。這是慣例不是信任邊界：整份本文作者都改得到，
       # 這裡只決定兩種 Action item 措辭中的哪一種，兩種都帶同一個 NEXT（r6 #27、#29）
       if MT_BODY=$(gh api "repos/$GITHUB_REPO/issues/$RN" --jq '.body // ""'); then
@@ -2977,7 +2920,7 @@ EOF
 fi
 ```
 
-**Trigger condition**:per-invocation;若無 auto-deferred rows → section 不 emit(non-noisy)。 attended mode 通常無 auto-deferred(`/idd-clarify` Step 4.8.A detection 預設 attended → 寫 `surfaced` rows + AskUserQuestion),unattended chain (`/loop` / `IDD_ALL_UNATTENDED=1`) 才會 surface。
+**Trigger condition**:per-invocation;若無 auto-deferred rows → section 不 emit(non-noisy)。 沒人回答的釐清列（`deferred`）與 Layer V、choice default 的紀錄才會列出；有人回答過的不列。
 
 **Multi-issue scope**:`SPAWNED_ISSUES` 變數涵蓋 idd-all-chain 的 spawn manifest 或 cluster mode 的所有 #N(per [`references/spawn-manifest.md`](../../references/spawn-manifest.md));single-issue invocation 只 scan root。
 
@@ -2999,7 +2942,7 @@ fi
 | Diagnosis 缺 `### Complexity` 區段(helper cexit=4) | Phase 2 abort,提示手動跑 idd-diagnose。**非 meeting;meeting 只在完全沒有受信任的 Diagnosis 時才 abort**——有 Diagnosis 的 meeting 走分派表的 meeting 列(#383 verify r2) |
 | Phase 4 type guard:issue 號不是數字、helper 缺失,或最新受信任 Diagnosis 記 meeting(Phase 2 之後 type 被改了)| Phase 4 abort,**不 verify、不 push**(雲端 session 照 Phase 4〈雲端保留 commit〉push branch);本次做過的 commits 原地保留,訊息提醒查 git log,沒有 commit 時去跑 meeting unwind;照下方 abort 職責 `clear_unattended`(#383 verify r5 #11、#12)。**`GITHUB_REPO` 遺失、comment fetch 或 jq 失敗不 abort**:讀不到 type 時照 Phase 2 選的 code 路線進 verify,只印警告(r6 #2、#14)|
 | Phase 5 type guard 失敗(PR 路徑):issue 號不是數字、helper 缺失、`GITHUB_REPO` 遺失、comment fetch 失敗、comment 清單無法用 jq 讀取,或最新受信任 Diagnosis 記 meeting | Phase 5 abort,**不 push、不開 PR**(雲端 session 照 Phase 4〈雲端保留 commit〉push branch、不開 PR);branch 與 commits 保留,照下方 abort 職責 `clear_unattended`。direct-commit / `--in-chain` 不跑這個 guard(#383 verify r2、r5) |
-| 開始時是 meeting、沒有 branch 的 run（#662），重跑的 Diagnosis 不再是 meeting 或讀不到 | Phase 2 abort，不實作；現在的 branch 與檔案不動。再跑一次 `/idd-all #N`，它會檢查工作樹並建 branch。降級成 direct-commit 的 run 也一樣 |
+| 開始時是 meeting、沒有 branch 的 run（#662），重跑的 Diagnosis 不再是 meeting 或讀不到 | Phase 2 abort，不實作；現在的 branch 與檔案不動。再跑一次 `/idd-all #N`，它會檢查工作樹並建 branch |
 | meeting unwind 失敗(helper、`CWD` 遺失、manifest commit、checkout 任一步) | Phase 2 abort,印出停在哪個 branch;不刪任何 branch(#383 verify r2、r5 #10)。**`GITHUB_REPO` 遺失、comment fetch 或 jq 失敗不 abort**:不知道 type 時 branch 原樣保留本來就是非 meeting run 該有的結果,只印警告,說明若是 meeting 要怎麼手動收(r5 #14)|
 | actionability gate 判 not-actionable(`VEXIT=1`:`### Complexity` 不可路由 exit 3/4/5、`parking-lot` label、`### Blocking` 非空)| Phase 2 abort,印出 `$REASONS` 與原文(`$COMPLEXITY_ERR` / label 名 / `$BLOCK_LINE`);不截斷、不降級成任何 tier;`complexity-deferral-marker` / `parking-lot-label` 是合法延期狀態,不要求「修正」|
 | spectra-discuss 沒 emit `Conclusion:` line(unattended hint 失敗)| Re-prompt 一次;再失敗 abort,branch 保留 |
@@ -3010,8 +2953,6 @@ fi
 | `idd-verify` 以 `Verify stopped:` 結束（#629） | 沒有 verify 過：不修、不 push、不開 PR，commits 留在 branch；只清這次 run 自己的紀錄（#634） |
 | 停止模式停下而不合併（#595） | 開 PR、寫明 `next` 的原因，Phase 5c 不 merge。帶 `--review` 而 gate 乾淨時，PR 正文與沒有停止模式的 `--review` run 相同；剩下的列裡有安全漏洞就 abort、不 push（#886） |
 | `--in-chain` 或 rest mode 用在 Claude Code 雲端 session（#416） | Step 0.1 拒絕，照 `reason` 告訴使用者改怎麼跑 |
-| 雲端 session 沒裝 ralph-loop 而 interaction 是 unattended（#416） | Step 0.6 收掉剛建的 branch 後 abort，不降級；印出要加進 setup script 的那一行 |
-| 沒裝 ralph-loop 而接續的 branch 已經有 commit，或數不出來（#350，本機與雲端都一樣） | Step 0.6 abort，不降級；留在那條 branch 上，裝好之後再跑一次 |
 | 建 branch 的區塊、Phase 3a 或 Phase 5 的 `PATH_AXIS`（Phase 3a 另有 `INTERACTION`，Phase 5 另有 `BRANCH`）遺失或不合理（#416） | 停下，不 push；從 Step 0.5 印出的 `→ Path:` 與 `→ Branch:` 補回變數後重跑同一段。這是重試，不做 abort 的清理 |
 | 開 PR 失敗（`gh-egress.sh pr-create`：wrapper 拒絕標題或正文，或 gh 失敗） | Phase 5 abort,branch 已 push。wrapper 拒絕:改掉它指出的文字再跑這個 block;gh 失敗:手動開 PR |
 | verify gate `unparseable`(報告讀不出來、沒有新報告、判定與表格矛盾) | 不修、不 merge、不 close;停在 verified,Phase 6 `Stopped:` 寫出 gate 的 reason(#392) |
@@ -3026,6 +2967,7 @@ abort 時:
 - rest mode 不做上面兩項，改用一個指令 `close-stage.py reset --cwd "$CWD" --issue "$N" --rest-token "$TOKEN" --finish yes`：它拿著 run 的鎖、先查 token，再刪 run-state、結果檔、gate 的答案檔並清掉標記；以 4 結束時什麼都沒刪（標記也還在），這一次的呼叫就此結束
 - 例外（#602 r2）：`stop_replaced`（gate 或 `next` 帶 `replaced: true`）不跑上面的清理。那時 run-state 與 unattended 旗標屬於取代它的那一次 run，刪掉會讓那一次 run 也停下；只回報 `Stopped:` 與原因。Phase 6 的〈清理〉照跑：它帶這次 run 的 `run_id`，紀錄是取代者的就以 4 結束、什麼都不刪；紀錄已經不在（例如有人手動 `reset`）時只清標記（#620）
 - 雲端 session（#416）：清理之前先跑 Phase 4〈雲端保留 commit〉的那一步（停下的區塊已經自己呼叫過時不必再跑），把它印的那一行寫進回報。沒有 branch 的 run（#662）不 push，由那一步自己判斷
+- 印出 `run-questions.py report --issue "$N"` 的每一行，再跑 `run-questions.py end`（rest 與批次的單張帶 `--join yes`，#918）。不跑 `end` 的話，這個 session 之後的 `AskUserQuestion` 會被拒絕
 - TaskList 標記當前 phase 為 in_progress(不要 mark completed)
 - 顯示「自己手動接手」的具體命令(例:`/idd-verify #19` 或 `gh pr create ...`)
 - 還沒合併的 run：branch 不刪除(保留進度,user 可繼續)。已經合併的 run 先跑完 5c.4 再做上面兩項清理：`reset` 會刪掉結果檔，先清理的話 5c.4 讀不到結果、不會處理 branch(#644)
@@ -3038,7 +2980,7 @@ abort 時:
 - **merge 與 close 只跟在乾淨的 verify 之後**(#392)。verify gate 判 `clean`、guardrail 全過才 merge(或 push)並 `/idd-close`;判不出來一律當成不乾淨。closing summary 照 `/idd-close` 的格式寫,root cause、solution、verification trail 都要有,Phase 6 附上它的連結。
 - **做了就回報怎麼復原**。merge 與 close 不先問人(Foresay traceable),所以 Phase 6 一定列出 `Undo:`(`gh issue reopen`、`git revert`)。
 - **合併之後,這次 run 的 branch 就刪**(#644)。遠端與本機都刪,條件是 PR 已合併、tip 等於 PR 的 head、遠端那一條沒有別的 open PR 用到;其他的 branch 與任何 `--force` 照舊先問人。要保留就帶 `--keep-branch`,或在 config 設 `merged_branch: keep`。
-- **Attended mode 沒有 silent timeout**。user 沒回應就一直等;若 user 不在,該選 unattended。
+- **沉默不是同意**(#918)。問題印出來、等一次 2 分鐘;沒人回答就照預設往下,但沒確認過的意思不合併,要人同意的動作不做。
 - **abort 比硬撐好**。任何 ambiguity → 停下、保留進度、告訴 user 怎麼接手。
 
 ## Examples
@@ -3099,7 +3041,7 @@ Next: review PR https://github.com/owner/repo/pull/87, merge after acceptance, t
 
 `/loop` 等自動化 caller 自 #392 起看到的終點是 closed,不再是 verified(CHANGELOG 標 BREAKING);需要舊行為的 caller 帶 `--review`。PR 仍帶 `Refs #42`、不含 `Closes`;issue 由 `/idd-close` 關,不靠 GitHub 的 auto-close。
 
-### Trace 2: `(direct-commit, attended)` — HITL 場景
+### Trace 2: `(direct-commit, unattended)` — 人在場，隨時回答
 
 `.claude/issue-driven-dev.local.json` 含 `"pr_policy": "never"`,user 在 keyboard、目前在 `main`:
 
@@ -3107,12 +3049,12 @@ Next: review PR https://github.com/owner/repo/pull/87, merge after acceptance, t
 /idd-all #42
 ```
 
-Phase 0.5 印 `→ Path: direct-commit (attended) — pr_policy=never`,sub-skill args **不帶** unattended hint。
+Phase 0.5 印 `→ Path: direct-commit (unattended) — pr_policy=never`。
 
 中間流程:
-- Phase 2 diagnose 判定 `Plan` → Phase 3p `/idd-plan` 用 `EnterPlanMode` 把 plan 呈現給 user → user `ExitPlanMode` approve → `/idd-plan` chain 到 `/idd-implement` 跑 TDD
+- Phase 2 diagnose 判定 `Plan` → Phase 3p `/idd-plan` 把計畫貼到 issue、印在對話裡，問要不要照做 → user 在 2 分鐘內打「好」（沒有回答也照做）→ `/idd-plan` chain 到 `/idd-implement` 跑 TDD
 - Phase 4 verify gate `clean`(只剩 1 項 Follow-up,照常開 follow-up issue)
-- Phase 5c:在預設 branch 上,每個要推的 commit 都引用 #42、沒有 trap 字樣 → 推 verify 過的那個 commit 到 main → `/idd-close`;Step 6.5 有人在場,照常詢問 distribution sync
+- Phase 5c:在預設 branch 上,每個要推的 commit 都引用 #42、沒有 trap 字樣 → 推 verify 過的那個 commit 到 main → `/idd-close`;Step 6.5 印出 distribution sync 那一題,user 答不要
 
 ```
 ✓ idd-all #42 — bug: login button stops after 3 failed attempts
@@ -3132,35 +3074,7 @@ Undo:
   then push the revert, or open a PR with it — pushing is your call
 ```
 
-若 user 一開始在 `wip/foo` 而不是 `main`,Phase 5c 不 push、不 close,回報 `Stopped: the fix is on 'wip/foo', not on the default branch 'main'`。若 verify 有 Blocking,attended 不自動修,findings 交回 user,同樣不進 Phase 5c。
-
-### Trace 4: `(PR, unattended)` + ralph-loop missing — graceful degrade (v2.53+, #28)
-
-`pr_policy` 缺省(預設) + ralph-loop 沒裝:
-
-```
-/idd-all #42
-```
-
-Phase 0.5 印 `→ Path: PR (unattended) — pr_policy absent (v2.40.0 default)` 並 `git checkout -b idd/42-bug-foo`。Phase 0.6 偵測到 ralph-loop missing,unwind branch 並 degrade。
-
-```
-⚠ ralph-loop plugin not detected — required to drive (PR, unattended) verify-fix loop.
-  Degrading to (direct-commit, attended) for backward-compat (#28 B4 design).
-  To restore (PR, unattended): claude plugin install ralph-loop@claude-plugins-official
-
-→ Unwinding Phase 0.5 PR-mode branch setup before degrade:
-    git checkout --no-overwrite-ignore main
-    Switched to branch 'main'
-    git branch -d idd/42-bug-foo (no commits yet — safe delete)
-    Deleted branch idd/42-bug-foo (was 0e9bb99).
-→ Path: direct-commit (attended) — pr_policy absent (v2.40.0 default) + ralph-loop missing → graceful degrade (#28)
-→ Will commit to current branch: main
-```
-
-後續 sub-skill 全部進 attended 模式(像 Trace 2),user 在 keyboard 自然推進。final report 標明 degrade 原因。
-
-無 abort、無 silent break — backward-compat 對 v2.40.0 既有 caller 維持。
+若 user 一開始在 `wip/foo` 而不是 `main`,Phase 5c 不 push、不 close,回報 `Stopped: the fix is on 'wip/foo', not on the default branch 'main'`。若 verify 有 Blocking,先自動修一次再驗;第 2 輪還有就停在 verified,同樣不進 Phase 5c。
 
 ### 不帶 issue：逐張跑可以跑的 open issue（#478）
 
@@ -3171,17 +3085,17 @@ Phase 0.5 印 `→ Path: PR (unattended) — pr_policy absent (v2.40.0 default)`
 
 整個 run 走同一條 path（預設 PR，`--no-pr` 是 direct-commit）。`rest-queue.py start` 先印出清單（要跑的 issue 號與順序、等人回答的、blocked、已經 verified 的），接著每一張在自己的資料夾（`.claude/worktrees/rest-<N>/`，一個獨立的 clone）跑完整的單張流程，跑完之後資料夾留著，總報告列出每一個，由人看過之後刪掉；啟動 rest 的工作樹不動，可以照常在裡面工作。`--review` 讓每一張都停在 verified。結束時 `rest-queue.py report` 印一份總報告。中斷後 24 小時內再下同一個指令（旗標相同），`start` 會說有還沒結束的 run；確定沒有別的 session 在跑它，說要接手，就以 `start --take-over` 接續。
 
-### Trace 5: `(PR, attended)` — Claude Code 雲端 session，有人在場（#416）
+### Trace 4: Claude Code 雲端 session，有人在場（#416）
 
 `CLAUDE_CODE_REMOTE=true`、`CLAUDE_CODE_SESSION_ATTENDED=1`，config 是 `pr_policy: never`：
 
 ```
 /idd-all #42
 → Cloud session: this run behaves as with --review — it pushes, opens the pull request and stops at verified; it never merges or closes here
-→ Path: PR (attended) — cloud session (#416)
+→ Path: PR (unattended) — cloud session: pr_policy=never does not apply, a direct commit would be lost with the container (#416)
 ```
 
-Phase 0.5 照 PR mode 建 `idd/42-<slug>`，sub-skill 照常問問題；verify 只有 Claude（報告寫明 Codex 沒有跑）；Phase 5 push 並開 PR；不進 Phase 5c，印 `--review` report：
+Phase 0.5 照 PR mode 建 `idd/42-<slug>`，問題印在對話裡、不停下來等；verify 只有 Claude（報告寫明 Codex 沒有跑）；Phase 5 push 並開 PR；不進 Phase 5c，印 `--review` report：
 
 ```
 ✓ idd-all complete (PR mode, cloud session)
@@ -3239,6 +3153,6 @@ merge 與 close 都完成時沒有下一步:Phase 6 的 `Done:` 是給人事後�
 
 ### meeting run(#383)
 
-最新受信任 Diagnosis 的 `### Type` 是 meeting 時,沒有 PR、沒有 implementation commit 可 review:attended run 寫完 Meeting Plan,做完 Phase C 的行動項後跑 `/idd-close #N`;unattended run 停在 diagnosed:要寫會議計畫請用 `/idd-all #N --no-pr` 重跑,否則照 Action items 在有人在場時跑 `/idd-plan #N` 或 `/idd-close #N`。PR 模式若保留了只帶 attachment manifest 的 `idd/N-*` branch,先決定 push 或刪除。
+最新受信任 Diagnosis 的 `### Type` 是 meeting 時,run 停在 diagnosed,沒有 PR、沒有 implementation commit 可 review:要寫會議計畫就跑 `/idd-plan #N`,做完 Phase C 的行動項後跑 `/idd-close #N`(計畫可以不寫)。PR 模式若保留了只帶 attachment manifest 的 `idd/N-*` branch,先決定 push 或刪除。
 
 `/idd-close` 仍是人可以直接呼叫的入口:手動結案的流程與問題都不變,只有 idd-all 帶 `ORCHESTRATED BY /idd-all` 指示呼叫時才取預設。

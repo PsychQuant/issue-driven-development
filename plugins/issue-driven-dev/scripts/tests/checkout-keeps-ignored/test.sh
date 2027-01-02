@@ -87,21 +87,6 @@ new() { # → R on idd/5-x; main tracks conf, which is an ignored file here
   echo TEAM > "$R/conf"; git -C "$R" add conf; git -C "$R" commit -qm conf; git -C "$R" update-ref refs/remotes/origin/main HEAD; git -C "$R" checkout -q idd/5-x
   echo conf >> "$R/.git/info/exclude"; echo MINE > "$R/conf"
 }
-P="$W/plugin"; mkdir -p "$P/scripts"; cp -R "$PLUGIN/scripts/lib" "$P/scripts/lib"; ln -s "$(type -P false)" "$P/scripts/check-ralph-loop.sh"
-{ block 'check-ralph-loop.sh'; echo 'echo "WENT ON $PATH_AXIS"'; } > "$W/06.sh"
-for sh in bash zsh; do f=(); [ "$sh" = bash ] || f=(-f)
-  new
-  OUT=$(env -u CLAUDE_CODE_REMOTE PATH="$W/bin:$PATH" CLAUDE_PLUGIN_ROOT="$P" CWD="$R" GITHUB_REPO=o/r N=5 BRANCH=idd/5-x PATH_AXIS=PR INTERACTION=unattended REASON=r \
-    "$sh" ${f[@]+"${f[@]}"} "$W/06.sh" 2>&1); rc=$?
-  assert_eq "$sh, Step 0.6: it stops on its branch, and the file is as it was" "1|idd/5-x|MINE" "$rc|$(git -C "$R" branch --show-current)|$(cat "$R/conf")"
-  refute_grep "$sh, Step 0.6: … and does not go on as a direct commit" "WENT ON" "$OUT"
-  assert_grep "$sh, Step 0.6: … git names the file" "conf" "$OUT"
-  rm -f "$R/conf"
-  OUT=$(env -u CLAUDE_CODE_REMOTE PATH="$W/bin:$PATH" CLAUDE_PLUGIN_ROOT="$P" CWD="$R" GITHUB_REPO=o/r N=5 BRANCH=idd/5-x PATH_AXIS=PR INTERACTION=unattended REASON=r \
-    "$sh" ${f[@]+"${f[@]}"} "$W/06.sh" 2>&1)
-  assert_eq "$sh, Step 0.6: without it the run goes on from the default branch, and the branch is gone" "WENT ON direct-commit|main|" \
-    "$(printf '%s\n' "$OUT" | tail -1)|$(git -C "$R" branch --show-current)|$(git -C "$R" branch --list idd/5-x)"
-done
 echo "checkout-keeps-ignored: idd-verify checks out the head of a pull request"
 ALL="$PLUGIN/skills/idd-verify/SKILL.md"; block '# checkout PR head' > "$W/pr.sh"
 block '# Step 0.5 印出的' > "$W/back.sh"
