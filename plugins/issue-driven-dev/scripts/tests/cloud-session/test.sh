@@ -228,7 +228,7 @@ assert_eq "and none of it reached GitHub" "" "$(cat "$CLOUD_GH/calls.log")"
 # ── run: idd-all's own blocks ───────────────────────────────────────────────
 block() { # needle [file] → the first bash block of idd-all's SKILL.md that holds it
   awk -v needle="$1" '/^```bash/{buf=""; f=1; next} f&&/^```/{if (index(buf, needle)) {printf "%s", buf; exit} f=0; next} f{buf=buf $0 "\n"}' "${2:-$ALL}"; }
-VARS="PATH_AXIS INTERACTION REASON REQUESTED_PATH BRANCH REVIEW_FLAG REVIEW_YN IN_CHAIN IN_CHAIN_YN PR_FLAG STOP_MODE MERGED_BRANCH GITHUB_REPO CWD CONFIG_PATH VERIFY_ARGS EW_VERDICT PR_URL"
+VARS="PATH_AXIS INTERACTION REASON REQUESTED_PATH BRANCH REVIEW_FLAG REVIEW_YN IN_CHAIN IN_CHAIN_YN PR_FLAG STOP_MODE MERGED_BRANCH GROUP_ISSUES GITHUB_REPO CWD CONFIG_PATH VERIFY_ARGS EW_VERDICT PR_URL"
 SH=bash
 step() { # needle [leading code] → runs the block as the Bash tool does, each in a shell of its own; what the model
          # carries from one call to the next is kept in $W/vars. The output is in OUT, the exit code in RC.
@@ -342,7 +342,7 @@ ROWS
 
 # spec-example: cloud-session-runtime / a step that lost its state or GitHub's answer stops
 echo "cloud-session: stops"
-tuple() { printf 'PATH_AXIS=%q\nINTERACTION=%q\nREASON=t\nBRANCH=%q\nGITHUB_REPO=o/r\nCWD=%q\nIN_CHAIN=\n' "$1" "$2" "$3" "$C" > "$W/vars"; }
+tuple() { printf 'PATH_AXIS=%q\nINTERACTION=%q\nREASON=t\nBRANCH=%q\nGITHUB_REPO=o/r\nCWD=%q\nIN_CHAIN=\nGROUP_ISSUES=%q\n' "$1" "$2" "$3" "$C" "${GROUP-none}" > "$W/vars"; }
 mkdir -p "$W/root/scripts"; ln -s "$PLUGIN/scripts/"* "$W/root/scripts/"; rm "$W/root/scripts/check-ralph-loop.sh"
 printf '#!/usr/bin/env bash\nexit 1\n' > "$W/root/scripts/check-ralph-loop.sh"; chmod +x "$W/root/scripts/check-ralph-loop.sh"
 ralph() { tuple "$1" "$2" "$3"; { cat "$W/vars"; block 'check-ralph-loop.sh'; } > "$W/block.sh"; OUT="$(CLAUDE_PLUGIN_ROOT="$W/root" bash "$W/block.sh" 2>&1)"; RC=$?; }
@@ -352,6 +352,15 @@ refute_grep "… without degrading to direct-commit" "Path: direct-commit" "$OUT
 assert_eq "… back on main, the empty branch removed" "main " "$(git branch --show-current) $(git branch --list 'idd/*')"
 new ralph2; git checkout -q -b idd/7-x; ralph PR unattended idd/7-x
 assert_grep "… in a local session it degrades as before" "→ Path: direct-commit (attended)" "$OUT"
+# #914: a group has no direct-commit path: it stops here, before the diagnoses, and not at Step 0.7
+new ralph4; git checkout -q -b idd/7-x; mkdir -p .claude/.idd/state; echo '{}' > .claude/.idd/state/unattended.json; GROUP="82 8" ralph PR unattended idd/7-x
+assert_exit "Step 0.6, several issues for one pull request, without ralph-loop: stops" 1 "$RC"; refute_grep_re "… and does not degrade" "direct-commit \(attended\)|Degrading" "$OUT"
+assert_grep "… saying how to install it" "claude plugin install ralph-loop" "$OUT"
+assert_eq "… back on main, the empty branch removed, no unattended marker left" "main  clear" "$(git branch --show-current) $(git branch --list 'idd/*') $([ -e .claude/.idd/state/unattended.json ] && echo marked || echo clear)"
+new ralph6; git checkout -q -b idd/7-x; git commit -q --allow-empty -m "work (#7, #82)"; git push -q -u origin idd/7-x 2>/dev/null; mkdir -p .claude/.idd/state; echo '{}' > .claude/.idd/state/unattended.json; GROUP=82 ralph PR unattended idd/7-x
+assert_eq "… and a branch it went on with stays and is still checked out (#350), no unattended marker left" "1 idd/7-x idd/7-x clear" "$RC $(git branch --show-current) $(git branch --list 'idd/*' --format='%(refname:short)') $([ -e .claude/.idd/state/unattended.json ] && echo marked || echo clear)"
+new ralph5; git checkout -q -b idd/7-x; GROUP="" ralph PR unattended idd/7-x
+assert_eq "… and without the value it stops with nothing changed, and does not take it for one issue" "1|1|idd/7-x" "$RC|$(printf '%s\n' "$OUT" | grep -c 'FATAL: Step 0.6: GROUP_ISSUES is missing')|$(git branch --show-current)"
 new ralph3; git checkout -q -b idd/7-x; echo repos/o/r > "$CLOUD_GH/fail"; ralph PR unattended idd/7-x
 assert_exit "… when the default branch cannot be read it stops, and does not degrade onto the branch" 1 "$RC"
 refute_grep "… (no degrade)" "Path: direct-commit" "$OUT"
@@ -390,7 +399,7 @@ tuple PR attended idd/7-x; step 'IMPL_ARGS="#$N'; assert_grep "… and a whole t
 refute_grep "… and names no Verify when Phase 2 printed none with rows to repair" "Verify report" "$OUT"
 # #350: an issue that is gone on with after a verify that failed
 { cat "$W/vars"; block 'IMPL_ARGS="#$N' | sed "s|^OPEN_VERIFY=''|OPEN_VERIFY='https://github.com/o/r/issues/7#issuecomment-9'|; s/^Skill(skill=.*/echo \"CALLED \$IMPL_ARGS\"/"; } > "$W/block.sh"
-assert_grep "Phase 3a tells idd-implement to repair the rows of the Verify first" "FIRST read the Verify report https://github.com/o/r/issues/7#issuecomment-9" "$(N=7 bash "$W/block.sh" 2>&1)"
+assert_grep "Phase 3a tells idd-implement to repair the rows of the Verify first" "FIRST read the Verify report https://github.com/o/r/issues/7#issuecomment-9" "$(N=7 CLAUDE_PLUGIN_ROOT="$PLUGIN" bash "$W/block.sh" 2>&1)"
 mainwork() { new "$1"; echo stray >> f.txt; git commit -q -am "fix: stray (#7)"; }   # what a lost branch block leads to: commits on main
 for b in "" main; do
   mainwork "wrong${b:-none}"; tuple PR attended "$b"; step 'PRC_DIR='

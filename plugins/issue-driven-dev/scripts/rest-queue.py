@@ -95,7 +95,7 @@ In the repository at C this helper writes at three places only: that state folde
 the local exclude file of the git directory (the rule for .claude/worktrees/, when git does not ignore that folder yet);
 it does not fetch there.
 
-In a Claude Code cloud session (CLAUDE_CODE_REMOTE=true, #416) args refuses a rest invocation and --in-chain, and every
+In a Claude Code cloud session (CLAUDE_CODE_REMOTE=true, #416) args refuses a rest invocation, --in-chain and --one-pr, and every
 other subcommand ends with 3 and the reason.
 
 Exit: 0 done · 1 refused (args says refuse; no run; not the issue in flight; where: the directory is gone or not bound;
@@ -191,7 +191,7 @@ UNATTENDED_REL = ".claude/.idd/state/unattended.json"   # lib/unattended-state.s
 HELPER_PREFIX = "rest-queue: "   # what main() puts before a reason line
 PAGE = 50
 REASON_MAX = 300
-FLAGS = ("--pr", "--no-pr", "--review", "--in-chain", "--keep-branch", "--accept-no-cross-model")   # the flags without a value
+FLAGS = ("--pr", "--no-pr", "--review", "--in-chain", "--keep-branch", "--accept-no-cross-model", "--one-pr")   # the flags without a value
 VALUED = ("--cwd", "--stop")   # the flags with a value: `--flag value` or `--flag=value`; the value is never a positional argument
 TRACKER_LABELS = {"north-star", "epic"}
 PARKING_LABEL = "parking-lot"
@@ -249,7 +249,7 @@ def classify(facts):
 
 def classify_args(argv):
     """(mode, reason) for the arguments /idd-all was called with: rest, other or refuse."""
-    positionals, in_chain, i = [], False, 0
+    positionals, in_chain, one_pr, i = [], False, False, 0
     while i < len(argv):
         arg = argv[i]
         if arg in VALUED:
@@ -263,6 +263,7 @@ def classify_args(argv):
                 return "refuse", f"{flag} needs a value"
         elif arg in FLAGS:
             in_chain = in_chain or arg == "--in-chain"
+            one_pr = one_pr or arg == "--one-pr"
         elif arg.startswith("--"):
             return "refuse", "unknown flag " + one_line(arg, 40)
         elif not arg.strip():
@@ -273,6 +274,12 @@ def classify_args(argv):
     if len(positionals) >= 2 and "rest" in positionals:
         return "refuse", ("`rest` runs every open issue that is ready and cannot be combined with an issue, a description or a file "
                           "(a description that contains the word rest is one argument: put it in quotes)")
+    if one_pr:   # one pull request for the issues a person names (#914); never a rest run, never a new issue
+        if in_chain or "--no-pr" in argv:
+            return "refuse", "--one-pr puts several issues into one pull request: it does not go with --no-pr or --in-chain"
+        if len(set(positionals)) < 2 or not all(re.fullmatch(r"#[1-9][0-9]{0,8}", p) for p in positionals):
+            return "refuse", "--one-pr needs the issues it is for: two or more different #N, and nothing else besides flags"
+        return "other", ""
     if not positionals or positionals == ["rest"]:
         if in_chain:
             return "refuse", "--in-chain is for a call that names an issue"
@@ -1218,7 +1225,7 @@ def sorted_out(st, prs, lst, me):
             (p["isDraft"], "it is a draft"),
             (author != me, f"it was opened by {one_line(author or 'an account GitHub does not name', 80)}, not by the account of this run"),
             (bool(waits), waits),
-            (n is None, f"it declares {len(declared)} issues ({nums(declared[:PATHS_KEPT])}), and the close stage takes one"
+            (n is None, f"it declares {len(declared)} issues ({nums(declared[:PATHS_KEPT])}), and a rest run takes one"
                         if declared else "it declares no issue (a line that starts with Refs and names one)"),
             (issuerefs.numbers(p["body"], issuerefs.COMMIT_REFS)[0] != declared,
              "its merge would close its issue by itself (a line that starts with Closes, Fixes or Resolves)"),
@@ -1550,6 +1557,8 @@ def cmd_args(argv):
             mode, reason = "refuse", cloudsession.NO_REST
         elif "--in-chain" in given:
             mode, reason = "refuse", cloudsession.NO_CHAIN
+        elif "--one-pr" in given:
+            mode, reason = "refuse", cloudsession.NO_GROUP
     return emit({"mode": mode, "reason": reason} if mode == "refuse" else {"mode": mode}, 1 if mode == "refuse" else 0)
 
 

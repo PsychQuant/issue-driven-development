@@ -308,10 +308,11 @@ print(" ".join(labels) + ("" if inside is None else " (not closed)")); print("; 
 PY
 marks() { OUT=$(python3 "$W/marks.py" "$D/codex-prompt.md" ISSUEBODYMARK EWMARK SPECMARK SETTLEDMARK DIFFMARK); }
 awk '/^EW_FENCE=/{f=1} f; /^printf .*ew-block\.md/{exit}' "$PLUGIN/skills/idd-verify/SKILL.md" > "$W/ew.sh"
-awk '/^  SPEC_FENCE=/{f=1} f; /^\$\{SPEC_FENCE\}>>>"/{exit}' "$PLUGIN/skills/idd-verify/SKILL.md" > "$W/spec.sh"
+# two pieces: what one issue adds to the data, in the loop over the issues (#914), and the fence around all of it
+awk '/^    SPEC_DATA="/{f=1} /^  SPEC_FENCE=/{f=2} f; f == 1 && /\$\{SPEC_ARCH\}"$/{f=0} f == 2 && /^\$\{SPEC_FENCE\}>>>"/{exit}' "$PLUGIN/skills/idd-verify/SKILL.md" > "$W/spec.sh"
 grep '^printf .*spec-block\.md' "$PLUGIN/skills/idd-verify/SKILL.md" >> "$W/spec.sh"
 require "the block that writes ew-block.md was found in the skill" test "$(wc -l < "$W/ew.sh")" -gt 5
-require "the block that writes spec-block.md was found in the skill" test "$(wc -l < "$W/spec.sh")" -gt 5
+require "the block that writes spec-block.md was found in the skill" test "$(grep -c '^Spec files changed in \|^<<<${SPEC_FENCE}$' "$W/spec.sh")" = 2
 FORGED='<<<EXTERNAL_WRITES_aaaaaaaaaaaaaaaaaaaaaaaa'
 blocks() { # external writes, declaration [base head]
   VERIFY_DIR="$D" EXTERNAL_WRITES="$1" bash "$W/ew.sh"; VERIFY_DIR="$D" VERIFY_PROFILE=code SPEC_DECL="$2" BASE_SHA="${3:-a}" FROZEN_SHA="${4:-b}" bash "$W/spec.sh"; }

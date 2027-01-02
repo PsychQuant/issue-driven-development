@@ -22,7 +22,7 @@
 | [`/idd-close`](#idd-close) | Closing summary + close (refuses on unchecked items) | `#N [#N ...]` |
 | [`/idd-update`](#idd-update) | Sync issue body Current Status block | `#N [#N ...]` |
 | [`/idd-report`](#idd-report) | Aggregate progress report to GitHub Discussions | `#N ... \| source:file \| milestone:name [@tag ...]` |
-| [`/idd-all`](#idd-all) | Run the whole pipeline (issue → closed after a clean verify); with no issue, every open issue that is ready | `[#N \| 'desc' \| rest] [--pr \| --no-pr] [--review] [--keep-branch] [--cwd ...]` |
+| [`/idd-all`](#idd-all) | Run the whole pipeline (issue → closed after a clean verify); with no issue, every open issue that is ready | `[#N \| 'desc' \| rest] [--pr \| --no-pr] [--review] [--keep-branch] [--cwd ...]`, `#N #M ... --one-pr` |
 | [`/idd-all-chain`](#idd-all-chain) | `/idd-all` over root + auto-emergent spawned issues, 1 cluster PR | `[#N] [--cwd ...]` |
 | [`/idd-route-recommend`](#idd-route-recommend) | Recommend an agent for an issue (data-driven) | `<repo-path> <complexity> <scope-loc> --signals s1,...` |
 | [`/idd-route-stats`](#idd-route-stats) | Human-readable summary of `routing-stats.jsonl` | `<repo-path> [--decay-half-life-days N]` |
@@ -563,7 +563,7 @@ The devil's advocate reads the four reports, so 2.5b and 2.5c for a missing lens
 
 **In a cloud session**: cloud sessions run `/idd-all` itself, from the plugin the setup script installs; it ends at `verified` with a pull request, and asks first only for the conditions it lists (#416, #778).
 
-**Syntax**: `/idd-all [#N | 'issue description' | rest] [--pr | --no-pr] [--review] [--stop <mode>] [--keep-branch] [--accept-no-cross-model] [--cwd ...]`
+**Syntax**: `/idd-all [#N | 'issue description' | rest] [--pr | --no-pr] [--review] [--stop <mode>] [--keep-branch] [--accept-no-cross-model] [--cwd ...]`, or `/idd-all #N #M ... --one-pr`
 
 **Options**:
 
@@ -575,6 +575,7 @@ The devil's advocate reads the four reports, so 2.5b and 2.5c for a missing lens
 | `rest` with an issue or a description, `--in-chain` without an issue, an unknown `--` flag, `--cwd` without a path, an empty argument, the single word `last` | Refused with the reason; nothing runs (`last` is not a mode: use no argument or `rest`) |
 | `--pr` | `(PR, unattended)` |
 | `--no-pr` | `(direct-commit, attended)` |
+| `#N #M ... --one-pr` | One pull request for the issues you name (#914). The first is the main issue: the branch, the run and the verify report carry its number. Every issue keeps its own Diagnosis, Implementation Complete, spec change and closing summary. Every one is checked before the start and before the merge; one that cannot go holds the whole group back. Simple and Plan tier only; not in a cloud session, not with `--no-pr`. Without the flag each issue gets its own pull request |
 | `--review` | Stop at `verified`: no merge, no close ("awaiting human acceptance" wording). Without a stop mode only Blocking findings are fixed |
 | `--stop <mode>` | When the verify-and-fix loop stops: `early`, `exhaustive-blocking` or `exhaustive-all` (config: `verify_stop.mode`, #595). Together with `--review` it says how deep to fix and a person still merges: `--review --stop exhaustive-all` fixes the In-scope fix findings too (#886) |
 | `--accept-no-cross-model` | When the Codex quota is used up, go on without the cross-model reviewer and without asking; such a run is never merged automatically. An unattended run does this by itself (#629) |

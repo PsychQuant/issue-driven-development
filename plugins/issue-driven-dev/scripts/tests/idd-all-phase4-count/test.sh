@@ -276,7 +276,7 @@ ROWS
 # spectra-scenario: idd-pr-hitl-modes / A stop mode decides how deep a --review run fixes / the pull request text of a clean run that does not merge
 LINE_SH="$(awk '/^  if \[ "\$STOP_MODE_RUN" != none \] && \[ "\$STOP_MERGE" = yes \]/{f=1} f{print} f && /^  fi$/{exit}' "$SKILL")"
 line_of() { # cloud review mode → "<box> <line>"
-  bash -c 'cloud=$1; RUN_REVIEW=$2; STOP_MODE_RUN=$3; STOP_MERGE=no; VERIFY_STATE=clean; GATE_OUT="{}"; NEXT_OUT="{\"reason\":\"a reason\"}"; N=5
+  bash -c 'cloud=$1; RUN_REVIEW=$2; STOP_MODE_RUN=$3; STOP_MERGE=no; VERIFY_STATE=clean; GATE_OUT="{}"; NEXT_OUT="{\"reason\":\"a reason\"}"; N=5; P5_WHAT="this issue"
     idd_is_cloud_session() { [ "$cloud" = yes ]; }; eval "$4"; printf "%s %s" "$VERIFY_BOX" "$VERIFY_LINE"' _ "$1" "$2" "$3" "$LINE_SH"; }
 assert_grep "Phase 5 has the lines" "VERIFY_LINE=" "$LINE_SH"
 while IFS='|' read -r cloud review mode want; do
@@ -291,6 +291,14 @@ yes|yes|exhaustive-all|[x] Verify gate clean — ready to merge → after merge,
 yes|yes|exhaustive-all|it never merges or closes, and its verify is Claude-only
 no|no|early|[ ] Verify gate: clean, but stop mode early stops without a merge: a reason
 ROWS
+# findings left to fix: a rest run goes on with the pull request of one issue, and with none of a group (--one-pr, #914)
+fix_line() { # the other issues, as GROUP_REFS has them → "<box> <line>"
+  bash -c 'RUN_REVIEW=no; STOP_MODE_RUN=none; STOP_MERGE=no; VERIFY_STATE=not_clean; GROUP_REFS=$1; N=5
+    GATE_OUT="{\"needs_decision\":0,\"rejected\":0,\"high_follow_up\":0,\"process_gaps\":false}"
+    idd_is_cloud_session() { false; }; eval "$2"; printf "%s %s" "$VERIFY_BOX" "$VERIFY_LINE"' _ "$1" "$LINE_SH"; }
+assert_eq "findings to fix, one issue: a later rest run may go on" "[ ] Verify gate: not_clean (see the latest verify report on issue #5): findings are left to fix. This run did not merge this PR; a later /idd-all rest run may fix them on this branch and merge it." "$(fix_line "")"
+# spectra-scenario: idd-all-issue-group / The later steps know every issue / what each step is given
+assert_eq "findings to fix, a group: no rest run is named, and the text says how it goes on" "[ ] Verify gate: not_clean (see the latest verify report on issue #5). /idd-all will not merge this PR; a person decides. To go on with it, run the same /idd-all --one-pr command again." "$(fix_line " #9")"
 
 # the report: rows a mode leaves behind in a --review run are listed (nothing files them, and Phase 5c does not run)
 REVIEW_REPORT="$(awk '/^#### .--review. report/{f=1; next} f && /^#### /{exit} f' "$SKILL")"

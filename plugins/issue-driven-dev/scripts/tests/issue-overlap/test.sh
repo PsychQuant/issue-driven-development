@@ -300,5 +300,10 @@ done
 assert_eq "no text sends a batch of idd-all to one cluster pull request with --pr" "" \
   "$(cd "$PLUGIN" && grep -nE 'idd-all( #[A-Za-z0-9]+){2,}( \.\.\.)? --pr' CLAUDE.md references/*.md skills/*/SKILL.md; \
      cd "$PLUGIN/../.." && { [ ! -d docs ] || grep -nE 'idd-all( #[A-Za-z0-9]+){2,}( \.\.\.)? --pr' docs/*.md; })"
+# spectra-scenario: idd-all-issue-group / A batch whose issues name the same files / the list at the end of the batch
+LAST=$(grep '^- 整批結束時' "$PLUGIN/skills/idd-all/SKILL.md")
+assert_grep "the list at the end of a batch has the cluster command" '`idd-implement #A #B --pr`' "$LAST"
+assert_grep "… and the one that goes on to the merge and closes each issue (#914)" '`/idd-all #A #B --one-pr`' "$LAST"
+assert_grep "… and idd-all starts neither" '`/idd-all` 自己不跑這兩個命令' "$LAST"
 
 print_summary "issue-overlap"

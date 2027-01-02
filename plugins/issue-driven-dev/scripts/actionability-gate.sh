@@ -6,7 +6,8 @@
 #
 # The one place that puts the gate together: the latest trusted Diagnosis (scripts/latest-diagnosis.py), the three
 # signals and the verdict (scripts/lib/actionability.sh, which holds every rule). idd-implement, idd-plan, idd-all and
-# idd-list call it; before #370 each had its own copy. The contract is references/actionability-gate.md. It only reads.
+# idd-list call it, and issue-group.py for a group of idd-all (--one-pr, #914); before #370 each had its own copy. The
+# contract is references/actionability-gate.md. It only reads.
 # One exception: scripts/rest-queue.py joins the same signals itself (GATE_SH), with the same library, over issues it has
 # already read, and prints none of this. The suite actionability-gate-script/ compares its groups with those of --listing.
 #

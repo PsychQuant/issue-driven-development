@@ -14,7 +14,8 @@ ALL="$PLUGIN/skills/idd-all/SKILL.md"; DIAG="$PLUGIN/skills/idd-diagnose/SKILL.m
 HELPER="$PLUGIN/scripts/diagnosis-resume.py"
 
 # ── the stub GitHub: $S/body, $S/comments.json (REST shape), $S/issue.json (the other fields of the issue), $S/events.json,
-#    $S/commits (how many since the Diagnosis), $S/fail (one path that answers 502 per line) ──
+#    $S/commits (how many since the Diagnosis), $S/fail (one path that answers 502 per line). Issue #8 is there when $S/other
+#    is: the same files in that folder ──
 S="$W/state"; BIN="$W/bin"; ROOT="$W/root"; WORK="$W/clone"; mkdir -p "$S" "$BIN" "$ROOT/scripts" "$WORK" "$W/home"
 export S HOME="$W/home" REAL_NET="$PLUGIN/scripts/gh-egress.sh"
 cat > "$BIN/gh" <<'STUB'
@@ -22,14 +23,16 @@ cat > "$BIN/gh" <<'STUB'
 [ "$1" = api ] || { echo "unexpected gh $*" >&2; exit 1; }
 path="$2"; shift 2; jqe=""
 while [ $# -gt 0 ]; do case "$1" in --jq) jqe="$2"; shift 2 ;; *) shift ;; esac; done
-printf '%s\n' "$path" >> "$S/calls"
+printf '%s\n' "$path" >> "$S/calls"; nr=7; at="$S"
+case "$path" in repos/o/r/issues/8|repos/o/r/issues/8/*) [ -d "$S/other" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+  nr=8; at="$S/other"; path="repos/o/r/issues/7${path#repos/o/r/issues/8}" ;; esac
 if grep -qxF -- "$path" "$S/fail" 2>/dev/null; then echo '{"message":"Server Error"}'; echo "gh: HTTP 502" >&2; exit 1; fi
 case "$path" in
   repos/o/r) printf '{"full_name":"o/r","permissions":{"push":%s,"pull":true}}' "$(cat "$S/push")" ;;
   user) echo '{"login":"me"}' ;;
-  repos/o/r/issues/7) jq -Rs --slurpfile f "$S/issue.json" '{number: 7, title: "t", body: .} + $f[0]' < "$S/body" ;;
-  repos/o/r/issues/7/comments|repos/o/r/issues/7/comments\?per_page=100\&page=1) cat "$S/comments.json" ;;
-  repos/o/r/issues/7/events) cat "$S/events.json" ;;
+  repos/o/r/issues/7) jq -Rs --argjson n "$nr" --slurpfile f "$at/issue.json" '{number: $n, title: "t", body: .} + $f[0]' < "$at/body" ;;
+  repos/o/r/issues/7/comments|repos/o/r/issues/7/comments\?per_page=100\&page=1) cat "$at/comments.json" ;;
+  repos/o/r/issues/7/events) cat "$at/events.json" ;;
   repos/o/r/commits\?since=*) jq -n --argjson n "$(cat "$S/commits")" '[range($n) | {sha: "\(.)"}]' ;;
   repos/o/r/issues/comments/*) jq --argjson id "${path##*/}" '.[] | select(.id == $id)' "$S/comments.json" ;;
   *) echo "unexpected path $path" >&2; exit 1 ;;
@@ -78,13 +81,13 @@ stamp() { # the id of the comment → idd-diagnose Step 5
 update() { # phase → idd-update Step 5
   OUT=$(NUMBER=7 GITHUB_REPO=o/r SCRUB_LEVEL=warn NEW_STATUS=$'---\n\n## Current Status\n\n**Phase**: '"$1"$'\n**Last updated**: 2026-12-01\n\n### Key Decisions\n- d\n\n### Blocking\n- (none)\n\n### Commits\n- (none)' \
     bash -c "$(cut_block "$UPD" 'current_status_splice.py')" 2>&1); RC=$?; }
-phase2() { # [the directory] → idd-all Phase 2: $OUT, and what it says about the exit code in $SAYS
-  : > "$S/calls"; : > "$S/files"; OUT=$(GITHUB_REPO=o/r N=7 CWD="${1:-$WORK}" bash -c "$(cut_block "$ALL" '>>> diagnosis-resume')" 2>&1)
-  SAYS=$(printf '%s\n' "$OUT" | sed -n 's/^→ Phase 2: diagnosis-resume exited //p'); REASON=$(printf '%s\n' "$OUT" | sed -n 's/^resume #7: .*REASON=\([a-z-]*\) .*/\1/p'); }
+phase2() { # [the directory [the issue]] → idd-all Phase 2: $OUT, and what it says about the exit code in $SAYS
+  : > "$S/calls"; : > "$S/files"; OUT=$(GITHUB_REPO=o/r N="${2:-7}" CWD="${1:-$WORK}" bash -c "$(cut_block "$ALL" '>>> diagnosis-resume')" 2>&1)
+  SAYS=$(printf '%s\n' "$OUT" | sed -n 's/^→ Phase 2: diagnosis-resume exited //p'); REASON=$(printf '%s\n' "$OUT" | sed -n 's/^resume #[78]: .*REASON=\([a-z-]*\) .*/\1/p'); }
 issue_is() { jq --argjson f "$1" '. + $f' "$S/issue.json" > "$S/i2" && mv "$S/i2" "$S/issue.json"; }   # fields of the issue
 labels() { issue_is "$(jq -cn '{labels: [$ARGS.positional[] | {name: .}]}' --args "$@")"; }
 reopened() { issue_is '{"state_reason": "reopened"}'; printf '[{"event": "closed", "created_at": "%s"}, {"event": "reopened", "created_at": "%s"}]' "$1" "$1" > "$S/events.json"; }
-fresh() { rm -f "$S/fail" "$S/refuse" "$S"/files-*; echo true > "$S/push"; echo '[]' > "$S/comments.json"; echo '[]' > "$S/events.json"; echo 3 > "$S/commits"
+fresh() { rm -rf "$S/fail" "$S/refuse" "$S"/files-* "$S/other"; echo true > "$S/push"; echo '[]' > "$S/comments.json"; echo '[]' > "$S/events.json"; echo 3 > "$S/commits"
   echo '{"state": "open", "state_reason": null, "labels": [], "author_association": "MEMBER", "user": {"login": "me"}}' > "$S/issue.json"
   printf '%s' "${1:-$ORIGINAL}" > "$S/body"; }
 diagnosed() { # [body [report]] → an issue as a finished idd-diagnose leaves it
@@ -214,9 +217,9 @@ fresh; is "no diagnosis to go on from" 1 no-diagnosis; assert_eq "… asks for n
 
 echo "diagnosis-resume: idd-diagnose was called and posted nothing (#397, #422)"
 # spectra-scenario: idd-pr-hitl-modes / idd-diagnose refuses on an issue that has an old Diagnosis / what idd-diagnose left behind
-before() { sed -n 's/^#7 newest Diagnosis: //p' <<<"$OUT"; }
-posted() { # the value of BEFORE → what the block after idd-diagnose says about its exit code
-  POUT=$(GITHUB_REPO=o/r N=7 bash -c "$(cut_block "$ALL" '>>> diagnosis-posted' | sed "s|^BEFORE='[^']*'|BEFORE='$1'|")" 2>&1); sed -n 's/^→ Phase 2: a new Diagnosis: exited //p' <<<"$POUT"; }
+before() { sed -n 's/^#[78] newest Diagnosis: //p' <<<"$OUT"; }
+posted() { # the value of BEFORE [the issue] → what the block after idd-diagnose says about its exit code
+  POUT=$(GITHUB_REPO=o/r N="${2:-7}" bash -c "$(cut_block "$ALL" '>>> diagnosis-posted' | sed "s|^BEFORE='[^']*'|BEFORE='$1'|")" 2>&1); sed -n 's/^→ Phase 2: a new Diagnosis: exited //p' <<<"$POUT"; }
 U=https://github.com/o/r/issues/7#issuecomment
 diagnosed; sub "crashes" "stops"; phase2; assert_eq "diagnosed again: the block names the Diagnosis there is" "1 $U-101" "$SAYS $(before)"
 assert_eq "nothing was posted" 1 "$(posted "$U-101")"
@@ -317,6 +320,26 @@ python3 -c 'import re,sys; p=sys.argv[1]; s=open(p).read(); open(p,"w").write(re
 fresh; update diagnosed; sub "<!-- idd:status sha256=" $'a line\n<!-- idd:status sha256='; update diagnosed; assert_eq "a line between the heading and the seal" "agrees 1" "$(sealed) $(marks)"
 fresh $'## Problem\n\nx\n\n## Current Status\n\nIt hangs.'; assert_eq "a block nobody sealed" "does not agree" "$(sealed)"
 update diagnosed; assert_eq "… idd-update wrote over it, and leaves no mark" "agrees 0" "$(sealed) $(marks)"
+
+echo "diagnosis-resume: another issue of a group (--one-pr, #914)"
+# spectra-scenario: idd-all-issue-group / The Diagnosis of each issue of a group / the same two checks, one issue at a time
+other() { rm -rf "$S/other"; mkdir "$S/other"; cp "$S/body" "$S/issue.json" "$S/events.json" "$S/other/"; sed 's#issues/7\##issues/8\##' "$S/comments.json" > "$S/other/comments.json"; }   # #8 as #7 is now
+U8=https://github.com/o/r/issues/8#issuecomment
+diagnosed; other; sub "crashes" "stops"
+phase2; A="$SAYS"; phase2 "$WORK" 8
+assert_eq "each issue has an answer of its own: #7 is diagnosed again, #8 is not" "1 0 unchanged" "$A $SAYS $REASON"
+assert_eq "… and the files of #8 are looked up, not those of #7" "check 8 idd-all,verify 8 idd-all" "$(paste -sd, - < "$S/files")"
+diagnosed; other; printf '%s' "${ORIGINAL/crashes/stops}" > "$S/other/body"; phase2 "$WORK" 8
+assert_eq "#8 has changed: the block names the Diagnosis #8 has" "1 $U8-101" "$SAYS $(before)"
+comment MEMBER me "$REPORT"; assert_eq "a new Diagnosis on #7 is none of #8" "0 1" "$(posted "$U-101") $(posted "$U8-101" 8)"
+jq --arg b "$REPORT" '. + [.[0] + {id: 102, body: $b, html_url: "https://github.com/o/r/issues/8#issuecomment-102"}]' "$S/other/comments.json" > "$S/c2" && mv "$S/c2" "$S/other/comments.json"
+assert_eq "… its own is" 0 "$(posted "$U8-101" 8)"
+GROUP_TEXT="$(sed -n '/^\*\*帶 `--one-pr` 時（#914）\*\*/,/^#### meeting/p' "$ALL")"
+assert_grep "the skill sends each other issue through both blocks" '`diagnosis-resume` 那一段' "$GROUP_TEXT"
+assert_grep "… the second one too" '`diagnosis-posted` 那一段' "$GROUP_TEXT"
+assert_grep "… with its own number for that call only" '只在那一次呼叫裡把 `N` 設成那一張的號碼' "$GROUP_TEXT"
+assert_grep "… and one without a new Diagnosis stops the group" '整組停下' "$GROUP_TEXT"
+assert_eq "both blocks stand in the skill once" "1 1" "$(grep -c '^# >>> diagnosis-resume$' "$ALL") $(grep -c '^# >>> diagnosis-posted$' "$ALL")"
 
 echo "diagnosis-resume: the text around it"
 P2="$(sed -n '/^### Phase 2: Diagnose/,/^#### meeting 分派前/p' "$ALL")"

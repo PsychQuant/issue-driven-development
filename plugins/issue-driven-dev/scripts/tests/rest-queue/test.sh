@@ -227,7 +227,7 @@ step07() { # init's code [rest root] [token] → the exit code of the block; the
   : > "$STUB/log"
   env -i STUB_RC2="${RC2:-0}" STUB_RESET_RC="${RESET_RC:-0}" STUB_SETTLE="${SETTLE:-}" STUB_SETTLE_RC="${SETTLE_RC:-0}" PATH="$STUB/bin:$PYDIR:/usr/bin:/bin" HOME="$WORK" CLAUDE_PLUGIN_ROOT="$STUB" STUB_LOG="$STUB/log" STUB_RC="$1" \
     N=5 CWD="$WORK/x" GITHUB_REPO=o/r PATH_AXIS=PR REQUESTED_PATH=PR INTERACTION=unattended BRANCH=idd/5-x \
-    REVIEW_YN=no IN_CHAIN_YN=no STOP_MODE=none MERGED_BRANCH=delete REST_ROOT="${2:-}" TOKEN="${3:-}" \
+    REVIEW_YN=no IN_CHAIN_YN=no STOP_MODE=none MERGED_BRANCH=delete GROUP_ISSUES=none REST_ROOT="${2:-}" TOKEN="${3:-}" \
     bash -c "$B07" > "$STUB/out" 2>&1
 }
 ran() { tr '\n' ' ' < "$STUB/log" | sed 's/ $//'; }
@@ -235,7 +235,7 @@ step07_at() { # CWD init's code → as step07, with CWD given and every value of
   : > "$STUB/log"
   env -i PATH="$STUB/bin:$PYDIR:/usr/bin:/bin" HOME="$WORK" CLAUDE_PLUGIN_ROOT="$STUB" STUB_LOG="$STUB/log" STUB_RC="$2" \
     N=5 CWD="$1" GITHUB_REPO=o/r PATH_AXIS=PR REQUESTED_PATH=PR INTERACTION=unattended BRANCH=idd/5-x \
-    REVIEW_YN=no IN_CHAIN_YN=no STOP_MODE=none MERGED_BRANCH=delete bash -c "$B07" > /dev/null 2>&1
+    REVIEW_YN=no IN_CHAIN_YN=no STOP_MODE=none MERGED_BRANCH=delete GROUP_ISSUES=none bash -c "$B07" > /dev/null 2>&1
 }
 step04() { # place's code [token] → the exit code of the Step 0.4 block
   : > "$STUB/log"
@@ -2352,7 +2352,7 @@ python3 -c 'import json,sys; sys.path.insert(0,sys.argv[3]); import reststate; j
 run start --path PR --review no --take-over > /dev/null 2>&1
 BLOCK07=$(awk '/^#### Step 0.7:/{f=1} f&&/^```bash/{g=1; next} g&&/^```/{exit} g' "$SKILL")
 OUT=$(cd "$D" && env FAKE_GH_DIR="$G" CLAUDE_PLUGIN_ROOT="$PLUGIN" N=5 CWD="$D" GITHUB_REPO="$REPO" \
-  PATH_AXIS=PR REQUESTED_PATH=PR INTERACTION=unattended BRANCH=idd/5-x REVIEW_YN=no IN_CHAIN_YN=no STOP_MODE=none MERGED_BRANCH=delete REST_ROOT="$T" TOKEN="$(run_token)" \
+  PATH_AXIS=PR REQUESTED_PATH=PR INTERACTION=unattended BRANCH=idd/5-x REVIEW_YN=no IN_CHAIN_YN=no STOP_MODE=none MERGED_BRANCH=delete GROUP_ISSUES=none REST_ROOT="$T" TOKEN="$(run_token)" \
   bash -c "$BLOCK07" 2>&1); rc=$?
 assert_eq "after a take-over the block of Step 0.7 settles the merge and hands its close to this session: exits 10, closes true" "10|true" "$rc|$(printf '%s\n' "$OUT" | sed -n 's/^Step 0.7 settle-merge (exit 0): //p' | jget closes)"
 echo CLOSED > "$G/state-5"   # /idd-close has run: the session that took over confirms the close with the result it was given
@@ -3115,6 +3115,7 @@ commit-by-nobody|5:diag=premise1||commit_by null null|GitHub does not say which 
 commit-not-listed|5:diag=premise1||more_work "more (#5)"; printf '[]' > "\$G/pr-commits-77.json"|GitHub does not say which account made commit
 commit-on-the-web|5:diag=premise1||commit_by '"tester"' '"web-flow"'|-
 commit-without-the-number|5:diag=premise1||more_work "wip, not finished"|do not name #5
+commit-of-a-group|5:diag=premise1||more_work "third (#5, #9)"|were made for an issue that this run does not name: #9
 commit-closes|5:diag=premise1||more_work "more (#5), fixes #9"|a close keyword next to an issue reference in commit(s)
 branch-has-main|5:diag=premise1||more_work "on main (#9)" m.txt m main; git -C "\$S/other" checkout -q idd/5-x; git -C "\$S/other" merge -q -m "Merge main" main; more_work "more (#5)"|-
 edits-ci|5:diag=premise1||more_work "ci (#5)" .github/workflows/x.yml "on: push"|it edits CI (.github/workflows/x.yml)
@@ -3126,7 +3127,7 @@ merge-queue|5:diag=premise1||: > "\$G/merge-queue"|uses a merge queue
 branch-moved|5:diag=premise1||git -C "\$S/other" checkout -q idd/5-x; git -C "\$S/other" commit -q --allow-empty -m "x (#5)"; git -C "\$S/other" push -q origin idd/5-x 2> /dev/null|its branch was moved or deleted
 branch-deleted|5:diag=premise1||git -C "\$S/other" push -q origin :idd/5-x 2> /dev/null|its branch was moved or deleted
 cloud|5:diag=premise1|body="Refs #5\n\nThis run was made in a Claude Code cloud session: it never merges or closes"||a cloud session opened it
-two-issues|5:diag=premise1|body="Refs #5, #9"||it declares 2 issues (#5 #9)
+two-issues|5:diag=premise1|body="Refs #5, #9"||it declares 2 issues (#5 #9), and a rest run takes one
 no-issue|5:diag=premise1|body="about #5"||it declares no issue
 closes|5:diag=premise1|body="Closes #5"||its merge would close its issue by itself
 other-branch|5:diag=premise1|headRefName="batch/x"||its branch batch/x is not one of #5
@@ -3290,6 +3291,9 @@ yes|yes|not_clean|none|no|$TO_FIX|waits
 yes|no|not_clean|none|no|$TO_FIX|waits
 yes|no|not_clean|early|yes|$TO_FIX|waits
 EOT
+# a pull request of several issues (--one-pr, #914): rule 4 leaves it to a person, so its text may not name a later rest run
+assert_eq "verify line of a group with findings to fix: a later rest run reads" "waits" \
+  "$(text_reads "$(GROUP_REFS=' #9' bash -c "$LINE_OF" _ no no not_clean none no "{$TO_FIX}" "$LINE_SH" "$MARK_SH")")"
 # the texts of the versions before this change, word for word (idd-all at 6e97ade, idd-all before #392), and those other skills write today
 while IFS='|' read -r want line; do
   assert_eq "earlier text: '$(printf '%s' "$line" | cut -c1-90)…' reads" "$want" "$(text_reads "$line")"
