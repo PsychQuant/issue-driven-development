@@ -14,6 +14,7 @@ Every step reads the state from disk: nothing of a chain lives in a shell variab
 import json
 import os
 import re
+import time
 
 STATE_REL = os.path.join(".claude", ".idd", "state")
 MANIFEST = "chain-spawned-issues.json"
@@ -45,12 +46,15 @@ def path_of(cwd, n):
 def new(repo, root, run_id, branch, epic):
     return {"schema": 1, "repo": repo, "root": int(root), "run_id": run_id, "branch": branch,
             "epic": bool(epic),      # the root is an epic: it is not implemented or verified, its children are
-            "queue": [],             # [{issue, parent, depth, kind}], the next one first
+            "epics": [],             # [{issue, since}]: every epic whose list was read; its people count as those of an issue
+            "root_to": "",           # the commit up to which the verify of the root reaches: HEAD when the chain began
+            "queue": [],             # [{issue, parent, depth, kind, since}], the next one first
             "seen": [int(root)],     # every issue that was queued, run or left out once
             "absorbed": 0,           # entries of the manifest that were read
             "begun": False, "done": False, "halted": "",
-            "in_flight": None,       # {issue, parent, depth, kind, before}
-            "members": [],           # in the order they ran: the same, with after, outcome, phase, note
+            "in_flight": None,       # the entry of the queue, with before (where its verify begins) and from (HEAD when it was given out)
+            "members": [],           # in the order they ran: the same, with after, outcome, phase, note and ranges: [from, to] of
+                                     # the commits its own runs made; more than one when a later run of the root took it up again
             "left_out": []}          # [{issue, parent, why}]: filed, and not solved here
 
 
@@ -79,17 +83,25 @@ def in_order(m):
 
 
 def good(m):
-    return in_order(m) and bool(SHA_RE.match(str(m.get("after")))) and m.get("outcome") in OUTCOMES
+    return in_order(m) and bool(SHA_RE.match(str(m.get("after")))) and m.get("outcome") in OUTCOMES \
+        and isinstance(m.get("ranges"), list) and all(isinstance(r, list) and len(r) == 2 for r in m["ranges"])
+
+
+def worked(m):
+    """Whether the runs of this member made a commit."""
+    return any(a != b for a, b in m["ranges"])
 
 
 def ran(st):
     """How many issues the chain ran or runs: the count MAX_ISSUES is about."""
-    return (0 if st["epic"] else 1) + len(st["members"]) + (1 if st["in_flight"] else 0)
+    beside = {m["issue"] for m in st["members"]} | ({st["in_flight"]["issue"]} if st["in_flight"] else set())
+    return (0 if st["epic"] else 1) + len(beside)
 
 
 def active(st):
-    """Whether the run is a chain at all: an issue joined it, or its root is an epic."""
-    return bool(st) and bool(st["epic"] or st["members"] or st["in_flight"])
+    """Whether the run is a chain: an issue joined it, its root is an epic, or nobody knows yet, because the chain is on and
+    did not end. Only a chain that ended without an issue is a run like one without a chain."""
+    return bool(st) and bool(st["epic"] or st["members"] or st["in_flight"] or not st["done"])
 
 
 def why_not(st):
@@ -108,9 +120,9 @@ def why_not(st):
 
 
 def issues(st):
-    """The issues whose work is on the branch, in the order they ran: the root unless it is an epic, and every member but
-    a meeting, which writes no code."""
-    return ([] if st["epic"] else [st["root"]]) + [m["issue"] for m in st["members"] if m["outcome"] != "meeting"]
+    """The issues whose work is on the branch, in the order they ran: the root unless it is an epic, and every member that
+    made a commit and is no meeting."""
+    return ([] if st["epic"] else [st["root"]]) + [m["issue"] for m in st["members"] if m["outcome"] != "meeting" and worked(m)]
 
 
 def chains(cwd):
@@ -127,9 +139,41 @@ def chains(cwd):
     return [st for st in out if st]
 
 
-def holding(cwd, issue):
-    """The chain that runs the issue now, or None."""
-    return next((st for st in chains(cwd) if st["in_flight"] and st["in_flight"]["issue"] == int(issue)), None)
+def run_id_of(cwd, n):
+    """The run_id in the run record of issue n, '' when there is none that can be read."""
+    try:
+        with open(os.path.join(folder(cwd), f"idd-all-run-{int(n)}.json"), encoding="utf-8") as fh:
+            return str(json.load(fh).get("run_id") or "")
+    except (OSError, ValueError, AttributeError):
+        return ""
+
+
+def holding(cwd, issue, branch=None):
+    """The chain that runs the issue now, or None. The state of a chain whose root has no run with its run_id any more is a
+    leftover and never an answer. Of several, the one on `branch`."""
+    found = [st for st in chains(cwd) if st["in_flight"] and st["in_flight"]["issue"] == int(issue)
+             and st["run_id"] and run_id_of(cwd, st["root"]) == st["run_id"]]
+    return next((st for st in found if st["branch"] == branch), found[0] if found else None)
+
+
+LIVE_SECONDS = 24 * 3600   # a chain nobody touched for so long is over, as a run is for the close stage
+
+
+def live_elsewhere(cwd, n):
+    """The root of another chain that the spawn manifest at cwd belongs to and that has not ended, or None."""
+    path = os.path.join(folder(cwd), MANIFEST)
+    try:
+        with open(path, encoding="utf-8") as fh:
+            root = json.load(fh)["root_issues"][0]
+        st = read(cwd, root) if root != int(n) else None
+    except (OSError, ValueError, LookupError, TypeError, Unusable):
+        return None
+    if not st or st["done"] or run_id_of(cwd, root) != st["run_id"]:
+        return None
+    names = [path, path_of(cwd, root)] + [os.path.join(folder(cwd), f"idd-all-run-{i}.json") for i in
+                                          [root] + ([st["in_flight"]["issue"]] if st["in_flight"] else [])]
+    touched = max(os.path.getmtime(p) for p in names if os.path.exists(p))
+    return root if time.time() - touched < LIVE_SECONDS else None
 
 
 def manifest_path(cwd, n):

@@ -1150,8 +1150,15 @@ def reset_files(cwd, n, token, keep_stopped):
     if keep_stopped and stopped_to_resume(cwd, n):
         return [], (f"close-stage: reset kept the run of #{n} and its result: nothing was merged, and the close stage can run "
                     "again for the same commit while the run is not older than 24 hours (counted from its last verify round)")
-    try:   # #457: the chain of the run goes with it, with the records of the issues it ran
-        chain = chainstate.files(cwd, n)
+    try:   # #457: the chain goes with the run it was merged by, with the records of the issues it ran. One that holds
+        # issues and was not merged stays: their commits are on the branch, and the next run of #n takes them up or stops
+        # (chain-queue.py start). So does a state that cannot be read, which nobody may take for "no chain"
+        try:
+            st = chainstate.read(cwd, n)
+            stays = bool(st and (st["members"] or st["in_flight"]))
+        except chainstate.Unusable:
+            stays = True
+        chain = [] if stays and result_kind(cwd, n)[0] != "merged" else chainstate.files(cwd, n)
     except chainstate.Unusable as exc:
         raise Stop(str(exc))
     return [p for p in (state_path(cwd, n), result_path(cwd, n)) if os.path.lexists(p)] + chain, ""
@@ -1159,11 +1166,12 @@ def reset_files(cwd, n, token, keep_stopped):
 
 def in_a_chain(cwd, n):
     """The root of the chain that runs issue n here now, for a record a sub-run of a chain wrote; None otherwise (#457)."""
+    rec = the_record(cwd, n) or {}
     try:
-        held = chainstate.holding(cwd, n)
+        held = chainstate.holding(cwd, n, rec.get("branch"))
     except chainstate.Unusable:
         return None
-    return held["root"] if held and (the_record(cwd, n) or {}).get("in_chain") else None
+    return held["root"] if held and rec.get("in_chain") else None
 
 
 def cmd_reset(argv):
@@ -2087,7 +2095,8 @@ def load_state(cwd, repo, n):
 # ── a chain: the other issues of the same pull request (#457) ──────────────
 
 def chain_of(cwd, n, st):
-    """The chain of this run when it solved other issues, or its root is an epic; else None. Stop when it cannot be used."""
+    """The chain of this run when it solved other issues, its root is an epic, or it did not end; else None. Stop when it
+    cannot be used."""
     if st.get("path") != "PR":
         return None
     try:
@@ -2122,19 +2131,41 @@ def chain_passed(chain):
 
 
 def chain_parts(cwd, repo, n, st, chain, base, sha):
-    """[(issue, its run, from, to)]: which commits of base..sha are whose, in order. Together they are all of base..sha,
-    so every commit was reviewed in one of the verify reports."""
+    """[(issue, its run, from, to)]: the commits each verify report of the chain is about. Together they are all of
+    base..sha, so every commit was reviewed in one of them: each range begins where the ones before it ended, or earlier,
+    and a member of an earlier run of #n can lie inside the range of #n, which its new run verified again."""
+    within = lambda a, b: a == b or run_cmd([GIT, "-C", cwd, "merge-base", "--is-ancestor", a, b])[0] == 0
     parts = [(m["issue"], member_run(cwd, repo, n, st, m), m["before"], m["after"]) for m in chain["members"]]
-    if not chain["epic"]:
-        parts.insert(0, (int(n), st, base, parts[0][2] if parts else sha))
     at = base
-    for issue, _, start, end in parts:
-        if start != at:
-            raise Stop(f"chain — the commits {at[:7]}..{start[:7]} before #{issue} were reviewed in no verify of the chain")
-        at = end
+    if not chain["epic"]:
+        at = chain["root_to"] or sha
+        parts.insert(0, (int(n), st, base, at))
+    for m in chain["members"]:
+        if within(m["after"], at):
+            continue
+        if not within(m["before"], at):
+            raise Stop(f"chain — the commits {at[:7]}..{m['before'][:7]} before #{m['issue']} were reviewed in no verify of the chain")
+        at = m["after"]
     if at != sha:
         raise Stop(f"chain — the commits {at[:7]}..{sha[:7]} came after the last verify of the chain")
     return parts
+
+
+def chain_names(cwd, n, chain, base, sha):
+    """(foreign, known, hits) of base..sha, as not_named says them, for a chain: a commit that a run of an issue made has to
+    name that issue, every other one #n. Stop for one that does not."""
+    theirs = set()
+    for m in chain["members"]:
+        for start, end in m["ranges"]:
+            theirs |= {c[:7] for c in git(cwd, "log", "--format=%H", f"{start}..{end}").split()}
+            bad = not_named(cwd, start, start, end, m["issue"])[0]
+            if bad:
+                raise Stop(f"commit(s) {', '.join(bad)} of the run of #{m['issue']} do not reference #{m['issue']} — not merging")
+    foreign, known, hits = not_named(cwd, base, base, sha, n)
+    foreign = [c for c in foreign if c not in theirs]
+    if foreign:
+        raise Stop(f"commit(s) {', '.join(foreign)} of the run of #{n} do not reference #{n} — not merging")
+    return [], [c for c in known if c not in theirs], hits
 
 
 def chain_gate(cwd, repo, n, st, chain, base, sha):
@@ -2154,17 +2185,22 @@ def chain_gate(cwd, repo, n, st, chain, base, sha):
     return parts, gates
 
 
-def chain_people(repo, me, parts):
+def chain_people(cwd, repo, n, st, me, chain):
     """Nobody else got involved with an issue of the chain, and its intent was confirmed: what run asks for its own issue.
+    Asked too for each epic whose list said which issues join. An issue waited before its run began, and the chain had
+    decided by then that it joins: what somebody wrote meanwhile counts as well (`since`).
     Returns the number of comments with Proposed Corrections nobody answered."""
     left = 0
-    for issue, rec in parts:
+    todo = [(e["issue"], None, e["since"]) for e in chain["epics"]] \
+        + [(m["issue"], member_run(cwd, repo, n, st, m), m["since"]) for m in chain["members"]]
+    for issue, rec, since in todo:
         comments, meta = issue_comments(repo, issue), issue_meta(repo, issue)
         try:
-            check_meeting(comments)
             check_issue_authors(repo, meta)
-            check_others(me, parse_iso(rec["created_at"]), comments, meta)
-            left += check_intent(repo, issue, rec, comments, issue_view(repo, issue))
+            check_others(me, min(parse_iso(since), parse_iso(rec["created_at"])) if rec else parse_iso(since), comments, meta)
+            if rec:
+                check_meeting(comments)
+                left += check_intent(repo, issue, rec, comments, issue_view(repo, issue))
         except Unread:
             raise
         except Stop as exc:
@@ -2915,12 +2951,7 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False, a
                    + ", ".join(str(r.get("url", "?")) for r in refs))
     # The PR's commits, read from local git over the exact range (local HEAD == PR head was checked
     # above): `gh pr view --json commits` is capped and would leave later commits unscanned (r3 #2).
-    foreign, known, hits = [], [], []
-    for issue, _, start, end in parts:   # a chain: each issue's own commits name that issue
-        lists = not_named(cwd, start, start, end, issue)
-        if lists[0] and chain:
-            raise Stop(f"commit(s) {', '.join(lists[0])} of the run of #{issue} do not reference #{issue} — not merging")
-        foreign, known, hits = foreign + lists[0], known + lists[1], hits + lists[2]
+    foreign, known, hits = chain_names(cwd, n, chain, base, sha) if chain else not_named(cwd, base, base, sha, n)
     if known:
         partial["commits_on_default"] = known
     if foreign:
@@ -2935,7 +2966,7 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False, a
     gate = gates[0]
     body = f"Refs #{n}\n\nMerged by /idd-all after {how}: {gate.get('verify_url')}\n"
     if chain:
-        body = (f"Refs {' '.join('#' + str(p[0]) for p in parts)}\n\nMerged by /idd-all after every issue of the chain passed "
+        body = (f"Refs {' '.join('#' + str(i) for i in chainstate.issues(chain))}\n\nMerged by /idd-all after every issue of the chain passed "
                 "verify:\n" + "".join(f"- {g.get('verify_url')}\n" for g in gates))
     if accept:   # the message says so for good: a person decided, and what was set aside for it (#641)
         partial["merged_by_decision"] = dict(accept)
@@ -2954,7 +2985,7 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False, a
     comments = issue_comments(repo, n)
     check_others(me, since, comments, issue_meta(repo, n))
     if chain:
-        chain_people(repo, me, [p[:2] for p in parts if p[0] != int(n)])
+        chain_people(cwd, repo, n, st, me, chain)
     if st.get("rest_root") not in (None, "none"):   # the Diagnosis can have changed during the wait as well (#673)
         check_premise(comments)
     if took:
@@ -2986,7 +3017,7 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False, a
         partial.update({"pr": pr["number"], "pr_url": pr.get("url"), "verified_sha": sha, "reviewed_base": base,
                         "verify_url": gate.get("verify_url"), "ci": ci, "local_ci": local,
                         "low_in_scope": sum(g.get("low_in_scope") or 0 for g in gates), "default": default, **remote,
-                        **({"issues": [p[0] for p in parts], "verify_urls": [g.get("verify_url") for g in gates]} if chain else {}),
+                        **({"issues": chainstate.issues(chain), "verify_urls": [g.get("verify_url") for g in gates]} if chain else {}),
                         "merge_attempted": True, "repo": repo, "issue": int(n)})   # what a merge found from it reports (#478)
         # Written before the merge call: if this process dies after GitHub merged, the
         # result still says a merge may have happened (r4 #34).
@@ -3356,7 +3387,7 @@ def run_locked(a, timeout, grace):
         corrections = check_intent(repo, n, st, comments, issue, epic=bool(chain and chain["epic"]))
         if chain:   # #457: what the run asks for its own issue it asks for each of the others
             chain_passed(chain)
-            corrections += chain_people(repo, me, [(m["issue"], member_run(cwd, repo, n, st, m)) for m in chain["members"]])
+            corrections += chain_people(cwd, repo, n, st, me, chain)
         if st.get("rest_root") not in (None, "none"):   # no person named the issue (#673)
             check_premise(comments)
         partial["proposed_corrections"] = corrections   # in the result written before the merge call too

@@ -16,7 +16,9 @@
 #     --repo R                 the gate answers `settled` for the present tip (close-stage.py: clean, not degraded, nothing
 #                              for a person to settle). A cloud verify is degraded, so there only the person clears it.
 #     --person-approved SHA    the person was shown the commits up to SHA (the tip) and said that they may be published.
-#   --check pushes nothing: exit 0 when the record allows a push, 3 when it does not.
+#   --check pushes nothing: exit 0 when the record allows a push, 3 when it does not. It also exits 3 while an issue of a
+#   chain of #N runs or its outcome was not recorded, and when the state of that chain cannot be read (#457): nobody said
+#   yet whether its commits hold a security vulnerability. --person-approved for the present tip answers that too.
 #   A run without a branch (#662, lib/no-branch-run.sh) has no commits: the branch checked out, idd/N-… or not, is the
 #   user's. One line and exit 0, whatever --branch says; a security finding still holds the session. --check does not ask.
 #   --branch    the branch of the run. Lost or empty: the branch named idd/N or idd/N-*, when there is exactly one.
@@ -83,6 +85,15 @@ case "$BRANCH" in
   *) lost 2 "'$BRANCH' is not a branch of #$N (idd/$N-…)" ;;
 esac
 git -C "$CWD" show-ref --verify --quiet "refs/heads/$BRANCH" || lost 2 "there is no local branch '$BRANCH'"
+
+if [ "$CHECK" = yes ] && { [ -z "$APPROVED" ] || [ "$APPROVED" != "$(git -C "$CWD" rev-parse "refs/heads/$BRANCH")" ]; }; then
+  RUNS="$(python3 -I "$HERE/chain-queue.py" report --cwd "$CWD" --issue "$N" 2>/dev/null | jq -r '.in_flight // "none"' 2>/dev/null)"
+  if [ "$RUNS" != none ]; then
+    case "$RUNS" in ''|unknown) why="the state of the chain of #$N cannot be read" ;; *) why="the run of #$RUNS in the chain of #$N has no recorded outcome" ;; esac
+    printf '⚠ NOT pushed: %s, so nobody said whether the commits of %s leave a security vulnerability. Record how that run ended (/idd-all Phase 4.2, step 3), or a person who checked the commits says that they may be published (--person-approved <the tip>).\n' "$why" "$BRANCH"
+    exit 3
+  fi
+fi
 
 KEY="branch.$BRANCH.iddwithheld"
 if git -C "$CWD" config --local --get "$KEY" > /dev/null; then
