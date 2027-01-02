@@ -486,8 +486,8 @@ arch "$ADD" "$P0$REQ_A" "$BOTH"; BLOB=$(echo x | git -C "$R" hash-object -w --st
 git -C "$R" ls-files -z | git -C "$R" update-index -z --skip-worktree --stdin; settle
 assert_eq "names that are not UTF-8, hold -->, --!> or a line end: left out" "a.py|ok|0|cap / Beta|" "$(own Beta)|$(says)"
 arch "$ADD$PART" "$P0$REQ_A" "$BOTH$PART"; settle; assert_eq "a heading of the third level in its text: the block stands behind the whole text" "$(printf '%b' "$BOTH$PART\n\n$OWN\n")" "$(cat "$(CAP)")"
-arch "$ADD$SHUT" "$P0$REQ_A" "$BOTH${SHUT/x/$OWN}"; settle; assert_eq "its block stands in a code fence: one more, behind the text" "$(printf '%b' "$BOTH${SHUT/x/$OWN}\n\n$OWN\n")|ok|0|cap / Beta|" "$(cat "$(CAP)")|$(says)"
-arch "$ADD$SHUT" "$P0$REQ_A" "$BOTH${SHUT/x/$OWN}"; git -C "$R" commit -q --amend -m "work without a number"; settle; assert_eq "… and no commit names the issue: the answer names it" "ok|0||cap / Beta" "$(says)"
+INSIDE="\n\`\`\`\nx\n\n\n$OWN\n\`\`\`\n"; arch "$ADD$SHUT" "$P0$REQ_A" "$BOTH$INSIDE"; settle; assert_eq "its block stands in a code fence: one more, behind the text" "$(printf '%b' "$BOTH$INSIDE\n\n$OWN\n")|ok|0|cap / Beta|" "$(cat "$(CAP)")|$(says)"
+arch "$ADD$SHUT" "$P0$REQ_A" "$BOTH$INSIDE"; git -C "$R" commit -q --amend -m "work without a number"; settle; assert_eq "… and no commit names the issue: the answer names it" "ok|0||cap / Beta" "$(says)"
 assert_grep "the contract prints what trace_missing names" '`trace_missing`' "$S5C"
 
 echo "spec-stage: a text that only begins a trace block (#912, #913)"
