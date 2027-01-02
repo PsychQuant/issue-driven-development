@@ -3277,7 +3277,7 @@ echo "── the skill, for an issue handed out for its open pull request (#940)
 # spectra-scenario: idd-all-rest / the text of a pull request says when it waits for a person / every text Phase 5 can write
 LINE_SH=$(skill_part verify-line); NOT_SH=$(skill_part no-verify-line); MARK_SH=$(skill_part waits-mark)
 assert_true "verify line: the skill has the two parts" '[ "$(printf "%s\n" "$LINE_SH" | grep -c VERIFY_LINE=)" = 7 ] && [ "$(printf "%s\n" "$MARK_SH" | grep -c .)" -ge 6 ]'
-LINE_OF='cloud=$1; RUN_REVIEW=$2; VERIFY_STATE=$3; STOP_MODE_RUN=$4; STOP_MERGE=$5; GATE_OUT=$6; NEXT_OUT="{\"reason\":\"w\"}"; N=5; idd_is_cloud_session() { [ "$cloud" = yes ]; }; eval "$7"; eval "$8"; printf "%s" "$VERIFY_LINE"'
+LINE_OF='cloud=$1; RUN_REVIEW=$2; VERIFY_STATE=$3; STOP_MODE_RUN=$4; STOP_MERGE=$5; GATE_OUT=$6; NEXT_OUT="{\"reason\":\"w\",\"limit\":2}"; N=5; idd_is_cloud_session() { [ "$cloud" = yes ]; }; eval "$7"; eval "$8"; printf "%s" "$VERIFY_LINE"'
 TO_FIX='"needs_decision":0,"rejected":0,"high_follow_up":0,"process_gaps":false'
 ASKS1='"needs_decision":1,"rejected":0,"high_follow_up":0,"process_gaps":false'; ASKS2='"needs_decision":0,"rejected":1,"high_follow_up":0,"process_gaps":false'
 ASKS3='"needs_decision":0,"rejected":0,"high_follow_up":1,"process_gaps":false'; ASKS4='"needs_decision":0,"rejected":0,"high_follow_up":0,"process_gaps":true'
@@ -3312,21 +3312,23 @@ yes|no|not_clean|early|yes|$TO_FIX|waits
 EOT
 # #882: a run that stopped before verify writes its own line over that one, whatever the gate said
 assert_true "not verified: the skill has that part" '[ "$(printf "%s\n" "$NOT_SH" | grep -c VERIFY_LINE=)" = 3 ]'
-mkdir -p "$WORK/nv/.claude/.idd/state"; echo '{"stop_before_verify": "the Codex quota was used up when this run started; it resets at 2026-12-25 03:00 +0000"}' > "$WORK/nv/.claude/.idd/state/idd-all-run-5.json"
-while IFS='|' read -r cloud review state mode merge want; do
-  TEXT=$(CWD="$WORK/nv" bash -c "$LINE_OF" _ "$cloud" "$review" "$state" "$mode" "$merge" "{$TO_FIX}" "$LINE_SH" "$NOT_SH
+# who: what the part `earlier-verify` found out before (suite earlier-verify)
+while IFS='|' read -r cloud review state mode merge who want; do
+  TEXT=$(NO_VERIFY="the Codex quota was used up when this run started; it resets at 2026-12-25 03:00 +0000" WHO_MERGES="$who" bash -c "$LINE_OF" _ "$cloud" "$review" "$state" "$mode" "$merge" "{$TO_FIX}" "$LINE_SH" "$NOT_SH
 $MARK_SH")
   assert_grep "not verified (cloud $cloud, review $review, $state, stop mode '$mode'): the text says so" "**These commits are not verified**: the Codex quota was used up" "$TEXT"
-  assert_eq "not verified (cloud $cloud, review $review, $state, stop mode '$mode'): a later rest run reads" "$want" "$(text_reads "$TEXT")"
-  case "$cloud|$review|$mode" in "no|no|none") NOT_VERIFIED=$TEXT ;; esac
+  assert_eq "not verified (cloud $cloud, review $review, $state, stop mode '$mode', an earlier verify: $who): a later rest run reads" "$want" "$(text_reads "$TEXT")"
+  case "$cloud|$review|$mode|$who" in "no|no|none|rest") NOT_VERIFIED=$TEXT ;; esac
 done <<'EOT'
-no|no|unparseable|none|no|free
-no|no|clean|none|yes|free
-no|no|unparseable|early|no|waits
-no|no|unparseable||no|waits
-no|yes|unparseable|none|no|waits
-no|unknown|unparseable|none|no|waits
-yes|no|unparseable|none|no|waits
+no|no|unparseable|none|no|rest|free
+no|no|clean|none|yes|rest|free
+no|no|unparseable|none|no|person|waits
+no|no|unparseable|none|no||waits
+no|no|unparseable|early|no|rest|waits
+no|no|unparseable||no|rest|waits
+no|yes|unparseable|none|no|rest|waits
+no|unknown|unparseable|none|no|rest|waits
+yes|no|unparseable|none|no|rest|waits
 EOT
 assert_eq "not verified: the line the pull requests above carry is the one the skill writes" "$UNVERIFIED_LINE" "$NOT_VERIFIED"
 # the texts of the versions before this change, word for word (idd-all at 6e97ade, idd-all before #392), and those other skills write today

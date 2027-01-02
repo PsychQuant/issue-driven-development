@@ -201,8 +201,8 @@ pr_scenario review; init_state PR PR yes no; run_stage; stop_case "--review" "--
 pr_scenario chain; init_state PR PR no yes; run_stage; stop_case "--in-chain" "--in-chain"
 # spectra-scenario: idd-pr-hitl-modes / An overnight run waits for the complete verify / what the close stage does
 pr_scenario quota-stop; ST7="$C/.claude/.idd/state/idd-all-run-7.json"
-printf '#!/bin/sh\necho %s >&2; exit 1\n' "'error: HTTP 429: {\"type\":\"usage_limit_reached\",\"resets_in_seconds\":60}'" > "$S/used-up"; chmod +x "$S/used-up"
-printf '#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" != --output ] || echo OK > "$2"; shift; done\n' > "$S/there"; chmod +x "$S/there"
+used_up() { printf '#!/bin/sh\necho %s >&2; exit 1\n' "'error: HTTP 429: {\"type\":\"usage_limit_reached\",\"resets_in_seconds\":60}'" > "$S/used-up"; chmod +x "$S/used-up"; }
+used_up; printf '#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" != --output ] || echo OK > "$2"; shift; done\n' > "$S/there"; chmod +x "$S/there"
 # the call of the probe is no git and keeps the environment of the session: it goes into a log of its own
 quota_init() { IDD_SPAWN_AUDIT="$S/probe-audit" python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch idd/7-x --default main --review no --in-chain no --stop none --merged-branch delete --rest-root none --rest-token none --codex-call "$1" --on-quota stop-before-verify > /dev/null; }
 quota_init "$S/used-up"; NO_PREGATE=1; run_stage; NO_PREGATE=""
@@ -772,7 +772,7 @@ pr_scenario keep-stopped-before-verify
 python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); json.dump(dict(d, stop_before_verify="the Codex quota was used up"), open(p,"w"))' "$C/.claude/.idd/state/idd-all-run-7.json"
 keep_reset --keep-stopped yes; assert_eq "a run that stopped before verify (#882): its record is kept" "idd-all-run-7.json " "$(kept_files)"
 refute_output_grep "… and it does not say that the close stage can run again" "can run again for the same commit" "$S/err"
-assert_output_grep "… but that only a person's decision merges it" "stopped before verify: the close stage merges it only by a person's recorded decision (--accept-report)" "$S/err"
+assert_output_grep "… but that only a person's decision merges it, after the gate" "stopped before verify: the close stage merges it only by a person's recorded decision: close-stage.py gate for the verified commit, then run --accept-report" "$S/err"
 # spectra-scenario: idd-pr-hitl-modes / Phase 6 cleans up in one command / what the clean-up of Phase 6 leaves
 clean_up() { # run id → the clean-up of Phase 6, as the skill gives it, with the marker and a gate's answer there
   mkdir -p "$C/.claude/.idd/state"; echo '{"by": "x"}' > "$C/.claude/.idd/state/unattended.json"; echo '{}' > "$C/.claude/.idd/state/idd-all-gate-7.json"
@@ -1347,9 +1347,19 @@ assert_eq "the result names the report, the limit and what was set aside" "$REP 
 assert_output_grep "the squash message says it was a decision" "by the maintainer's decision" "$S/gh/calls.log"
 assert_output_grep "… and which rules were set aside" "the fix answer" "$S/gh/calls.log"
 accept_case accept-stopmode MEDIUM "$F1" "Blocking:error path" exhaustive-blocking; accept_run; merged_status "with a stop mode that answered fix, by decision"
-accept_case accept-before-verify MEDIUM "$F1" "Blocking:error path"
-python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); json.dump(dict(d, cross_model_quota=True, stop_before_verify="the Codex quota was used up"), open(p,"w"))' "$C/.claude/.idd/state/idd-all-run-7.json"
+# spectra-scenario: idd-pr-hitl-modes / An overnight run waits for the complete verify / what the close stage does
+stopped_case() { # name → the record a real stop leaves (#882): init with a used-up quota, no round, the clean-up of Phase 6; then a verify and a decision by a person
+  pr_scenario "$1"; rm "$S/gh/comments.json"; used_up; quota_init "$S/used-up"; keep_reset --keep-stopped yes
+  SEV=MEDIUM verify_comment me "$SHA" "$(base_of "$SHA")" "$F1" "Blocking:error path"
+  REP=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[-1]["id"])' "$S/gh/comments.json"); approve "$REP" "$SHA"
+}
+stopped_case accept-before-verify
 retry_stage; stop_case "a run that stopped before verify, verified by a person since (#882): not by itself" "before verify — the Codex quota was used up"
+accept_run; stop_case "… and the decision alone does not do it: no round is recorded" "run close-stage.py gate again"
+python3 -c 'import json,sys,time; p=sys.argv[1]; d=json.load(open(p)); json.dump(dict(d, created_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 3 * 86400))), open(p,"w"))' "$C/.claude/.idd/state/idd-all-run-7.json"
+accept_run; stop_case "… nor three days later" "older than 24 hours"
+IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" gate --cwd "$C" --repo $REPO --issue $N --sha "$SHA" > /dev/null   # as references/close-stage-rerun.md says it
+retry_stage; stop_case "… after the gate recorded the round of that report: still not by itself" "before verify — the Codex quota was used up"
 accept_run; merged_status "… but by decision"
 accept_case accept-high HIGH "$F1" "Blocking:data loss"; accept_run; stop_case "a HIGH finding is above the limit" "above MEDIUM"
 accept_case accept-low-limit MEDIUM "$F1" "Blocking:error path"; accept_run "$REP" LOW; stop_case "a MEDIUM finding is above LOW" "above LOW"

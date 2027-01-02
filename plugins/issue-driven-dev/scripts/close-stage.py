@@ -1154,7 +1154,8 @@ def reset_files(cwd, n, token, keep_stopped):
     if keep_stopped and stopped_to_resume(cwd, n):
         if (the_record(cwd, n) or {}).get("stop_before_verify"):   # #882: `run` stops for it, whatever its commit
             return [], (f"close-stage: reset kept the run of #{n} and its result: nothing was merged, and this run stopped before "
-                        "verify: the close stage merges it only by a person's recorded decision (--accept-report)")
+                        "verify: the close stage merges it only by a person's recorded decision: close-stage.py gate for the "
+                        "verified commit, then run --accept-report (references/close-stage-rerun.md)")
         return [], (f"close-stage: reset kept the run of #{n} and its result: nothing was merged, and the close stage can run "
                     "again for the same commit while the run is not older than 24 hours (counted from its last verify round)")
     return [p for p in (state_path(cwd, n), result_path(cwd, n)) if os.path.lexists(p)], ""
@@ -1356,6 +1357,10 @@ def buried_report(body, n):
     return False
 
 
+def is_verify_comment(body, n):
+    return bool(VERIFY_HEADING_RE.match(opening_line(body))) or buried_report(body, n)
+
+
 def latest_report(n, me, since, comments):
     """(the newest verify comment THIS account posted since the run began, why there is none).
 
@@ -1370,7 +1375,7 @@ def latest_report(n, me, since, comments):
     run's (r3 #6; no slack, r4 #8).
     """
     found = [c for c in comments if c.get("login") == me and (since is None or ts(c.get("created_at")) >= since)
-             and (VERIFY_HEADING_RE.match(opening_line(c.get("body"))) or buried_report(c.get("body"), n))]
+             and is_verify_comment(c.get("body"), n)]
     when = f" since {iso(since)}" if since is not None else ""
     if not found:
         return None, f"no verify report by this account{when}"
@@ -1393,9 +1398,11 @@ def run_report_ids(n, me, since, comments):
             and (since is None or ts(c.get("created_at")) >= since)]
 
 
-def judge_report(repo, n, sha, base, since):
-    me = session_login()
-    comments = issue_comments(repo, n)
+def judge_report(repo, n, sha, base, since, only=None):
+    """(0 clean | 1 not clean | 2 unparseable, the verdict of the newest report). `only`: the one comment to judge, when the
+    caller chose it, and no `sha`: a report about any commit (scripts/earlier-verify.py, #882)."""
+    me = only["login"] if only else session_login()
+    comments = [only] if only else issue_comments(repo, n)
     report, why = latest_report(n, me, since, comments)
     if report is None:
         return 2, {"status": "unparseable", "reason": why}
@@ -1415,7 +1422,9 @@ def judge_report(repo, n, sha, base, since):
         fh.write(html)
         tmp = fh.name
     try:
-        cmd = [sys.executable, "-I", os.path.join(HERE, "verify-gate.py"), "--html-file", tmp, "--expect-sha", sha]
+        cmd = [sys.executable, "-I", os.path.join(HERE, "verify-gate.py"), "--html-file", tmp]
+        if sha:
+            cmd += ["--expect-sha", sha]
         if base:
             cmd += ["--expect-base", base]
         rc, out, err = run_cmd(cmd)

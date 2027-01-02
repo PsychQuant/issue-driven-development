@@ -202,15 +202,18 @@ assert_eq "a sub-run of a chain does not" "" "$(probe_call yes)"
 assert_eq "a cloud session does not either: there is no Codex there" "" "$(export CLAUDE_CODE_REMOTE=true; probe_call no)"
 
 echo "── a used-up quota can stop an unattended run before verify (#882)"
-awk '/^# >>> on-quota$/{f=1;next} /^# <<< on-quota$/{f=0} f' "$SKILL" > "$C/on-quota.sh"
+# Step 0.2 from the line that looks for the config to the end of the part `on-quota`, with the abort of its block
+{ grep -m1 '^abort() .*exit 64; }$' "$SKILL"; awk '/^CONFIG_PATH=\$\(bash/{f=1} f{print} /^# <<< on-quota$/{exit}' "$SKILL"; } > "$C/on-quota.sh"
 awk '/^# >>> stop-before-verify$/{f=1;next} /^# <<< stop-before-verify$/{f=0} f' "$SKILL" > "$C/stop-block.sh"
 # Phase 5's own lines, from the state the gate gives to the end of the body, as the skill has them
 awk '/^  VERIFY_STATE=\$\(printf/{f=1} f{print} f && /^\)$/{exit}' "$SKILL" > "$C/pr-text.sh"
 assert_true "the three blocks are in the skill" "[ -s '$C/on-quota.sh' ] && [ -s '$C/stop-block.sh' ] && grep -q 'PR_BODY=' '$C/pr-text.sh'"
-on_quota() { # shell, the config (- for none), ACCEPT_NO_XM → the value; a warning is `warned `
-  local path=""; [ "$2" = - ] || { path="$C/cfg.json"; printf '%s' "$2" > "$path"; }
+git init -q "$C/conf"; mkdir -p "$C/conf/.claude"
+on_quota() { # shell, the config (- for none), ACCEPT_NO_XM → the value; a warning is `warned `; a stop is the line of abort
+  local path="$C/conf/.claude/issue-driven-dev.local.json"; rm -f "$path"; [ "$2" = - ] || printf '%s' "$2" > "$path"
   # shellcheck disable=SC2086
-  CONFIG_PATH="$path" ACCEPT_NO_XM="$3" $1 -c '. "$1"; echo "=$ON_QUOTA"' _ "$C/on-quota.sh" | awk '/⚠/{w="warned "} /^=/{print w substr($0, 2)}'; }
+  CWD="$C/conf" STOP_FLAG="" KEEP_BRANCH="" ACCEPT_NO_XM="$3" CLAUDE_PLUGIN_ROOT="$PLUGIN" $1 -c '. "$1"; echo "=$ON_QUOTA"' _ "$C/on-quota.sh" 2>&1 \
+    | awk '/⚠ cross_model_quota/{w="warned "} /^=/{print w substr($0, 2)} /^ABORT: The IDD configuration cannot be read/{print "stops"}'; }
 for sh in "bash" "zsh -f"; do
   command -v ${sh% *} > /dev/null || continue
   # spectra-scenario: idd-pr-hitl-modes / An overnight run waits for the complete verify / what the field and the flag give
@@ -224,7 +227,10 @@ for sh in "bash" "zsh -f"; do
 {"cross_model_quota":"stop-before-verify"}|1|continue
 {"cross_model_quota":"stop"}||warned stop-before-verify
 {"cross_model_quota":null}||warned stop-before-verify
-{"cross_model_quota":"stop-before-verify"||warned stop-before-verify
+{"cross_model_quota":"stop-before-verify"||stops
+||stops
+{} {}||stops
+[]|1|stops
 ROWS
 done
 stop_init() { # probe, interaction, --in-chain, --review, --on-quota (- leaves the option out)
@@ -278,18 +284,20 @@ CWD="" N=7 bash "$C/stop-block.sh" > "$C/out" 2>&1; assert_exit "Phase 4 without
 assert_grep "… and names what is missing" "CWD is empty" "$(cat "$C/out")"
 
 pr_text() { # the gate's answer, next's answer → the text of the pull request
-  GATE_OUT="$1" NEXT="$2" CWD="$C" N=7 GITHUB_REPO=o/r HEAD_SHA="$(printf 'a%.0s' {1..40})" RUN_REVIEW="${3:-no}" COMMIT_COUNT=1 CLAUDE_PLUGIN_ROOT="$C/stub" \
+  GATE_OUT="$1" NEXT="$2" CWD="$C" N=7 WHO_MERGES=rest NO_VERIFY="$(jq -r '.stop_before_verify // empty' "$ST")" GITHUB_REPO=o/r HEAD_SHA="$(printf 'a%.0s' {1..40})" RUN_REVIEW="${3:-no}" COMMIT_COUNT=1 CLAUDE_PLUGIN_ROOT="$C/stub" \
     bash -c 'python3() { printf "%s" "$NEXT"; }; idd_is_cloud_session() { return 1; }; . "$1"; printf "%s" "$PR_BODY"' _ "$C/pr-text.sh"; }
-NOREPORT='{"status":"unparseable","reason":"no report","comment_id":null}'; NONE='{"mode":null,"merge":false,"rounds":[]}'
-CLEAN='{"status":"clean","settled":true,"comment_id":5}'; GO='{"mode":null,"merge":true,"rounds":[]}'
+NOREPORT='{"status":"unparseable","reason":"no report","comment_id":null}'; NONE='{"mode":null,"limit":2,"merge":false,"rounds":[]}'
+CLEAN='{"status":"clean","settled":true,"comment_id":5}'; GO='{"mode":null,"limit":2,"merge":true,"rounds":[]}'
 # spectra-scenario: idd-pr-hitl-modes / An overnight run waits for the complete verify / what the pull request says
 stop_init "$C/probe-call" unattended no no "$S"
-EARLY='{"mode":"early","merge":false,"rounds":[]}'
+EARLY='{"mode":"early","limit":5,"merge":false,"rounds":[]}'; UNREAD='{"mode":null,"merge":false,"rounds":[]}'
 cp "$ST" "$C/quota.json"; jq '.verify_stop = "early"' "$C/quota.json" > "$ST"
 assert_eq "next says the stop mode of a run that has no verify round: the text goes by it" "early false 0" \
   "$(python3 "$CS" next --cwd "$C" --repo o/r --issue 7 --read-only yes | jq -r '"\(.mode) \(.merge) \(.rounds | length)"')"
 cp "$C/quota.json" "$ST"
-for how in "no|$NONE" "yes|$NONE" "no|$EARLY"; do
+assert_eq "… and only for a record it could read does it give a limit" "true false" \
+  "$(python3 "$CS" next --cwd "$C" --repo o/r --issue 7 --read-only yes | jq 'has("limit")') $(python3 "$CS" next --cwd "$C" --repo o/r --issue 8 --read-only yes | jq 'has("limit")')"
+for how in "no|$NONE" "yes|$NONE" "no|$EARLY" "no|$UNREAD"; do
   review="${how%%|*}"; BODY="$(pr_text "$NOREPORT" "${how#*|}" "$review")"
   assert_grep "review $review, next ${how#*|}: the text says that nothing was verified" "**These commits are not verified**: the Codex quota was used up when this run started; it resets at 20" "$BODY"
   if [ "$how" = "no|$NONE" ]; then
@@ -337,6 +345,12 @@ assert_grep_re "… a fix is pushed before it is verified again: /idd-implement 
 GO_ON="$(grep -F '**Going on.**' "$PLUGIN/references/config-protocol.md" | grep -F '/idd-all rest')"
 assert_eq "config-protocol.md names the same three, in the same order" '/idd-all #N|/idd-all rest|/idd-verify #N --pr <P>' \
   "$(printf '%s\n' "$GO_ON" | grep -oE '/idd-all rest|/idd-(all|verify) #N( --pr <P>)?' | awk '!seen[$0]++' | head -3 | paste -sd '|' -)"
+assert_grep "… a rest run waits for a clone of the issue as well" '.claude/worktrees/clone-${N}' "$(printf '%s\n' "$NEXT" | sed -n 2p)"
+assert_grep "… and config-protocol.md says so too" '.claude/worktrees/clone-<N>' "$GO_ON"
+assert_grep "… a push that an earlier verify held back: the commits are in this clone, and the run again verifies them" '先前的 Verify 擋下 push 時，`Next:` 寫明 commit 只在這個 clone' "$(grep '^PR 沒有開成時' "$SKILL")"
+assert_grep_re "config-protocol.md: a pushed branch can run with the secrets of a private repository" 'private one too: .*`[.]github/`' "$(grep -F '**Trade-off note.**' "$PLUGIN/references/config-protocol.md")"
+assert_grep_re "rest mode: a value lost in Step 0.7 is filled in and the block run again, it does not end the issue" '以 1 結束而印的是 `FATAL: Step 0.7: …` 時是值遺失.*再跑一次.*其餘以 0 以外、10 以外結束時這一張不往下跑' "$(cat "$SKILL")"
+assert_grep_re "close-stage-rerun.md: a run that stopped before verify runs the gate before --accept-report" '#882；.*close-stage[.]py" gate .*--sha .*--accept-report' "$(grep '^1[.] ' "$PLUGIN/references/close-stage-rerun.md" | head -1)"
 refute_grep_re "… and no longer says that the diagnosis or the implementation runs again" 'through Phase 2 and Phase 3 again|照 Phase 2 與 Phase 3 走過' "$GO_ON$P6"
 REST_SAY="$(grep -F '停在 verify 之前的那一張（#882）' "$SKILL" | grep -o '`; PR #<P> [^`]*`' | tr -d '`')"
 assert_eq "a rest run: the reason it records also has the pull request and the command" \
