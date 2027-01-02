@@ -64,8 +64,8 @@ def kind(i):
 
 
 def line(i):
-    """Where it is in the file. Every fifth place names the file only, unless the end of the name would read as a line."""
-    return "" if i % 5 == 4 and not names[i][-1].isdigit() else ":1"
+    """Where it is in the file. Every fifth place names the file only, unless its name ends as a place with a line does."""
+    return "" if i % 5 == 4 and not names[i].rpartition(":")[2].isdigit() else ":1"
 
 
 git("config", "core.precomposeunicode", "false")   # macOS: `e` with its accent apart stays two characters
