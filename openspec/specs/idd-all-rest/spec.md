@@ -896,7 +896,7 @@ On the PR path `close-stage.py init`, which records the run of a rest issue in S
 
 - **GIVEN** the text of `skills/idd-all/SKILL.md`
 - **WHEN** the rest section is read
-- **THEN** the numbered step before the `start` invocation names Step 0.2, Step 0.3, Step 0.35, Step 0.5 and Step 0.6 and says they run once; and the line of the `start` invocation holds `--path "$PATH_AXIS"`, `--requested-path "$REQUESTED_PATH"` and `--review "$REVIEW_YN"`
+- **THEN** the numbered step before the `start` invocation names Step 0.2, Step 0.3, Step 0.35 and Step 0.5 and says they run once; and the line of the `start` invocation holds `--path "$PATH_AXIS"`, `--requested-path "$REQUESTED_PATH"` and `--review "$REVIEW_YN"`
 
 ##### Example: the skill continues an issue in flight
 
@@ -934,11 +934,11 @@ On the PR path `close-stage.py init`, which records the run of a rest issue in S
 - **WHEN** the rest section is read
 - **THEN** the lines of the `record` and the `stop` invocation each hold `--reason-stdin`, and no invocation in the section holds `--reason '`
 
-##### Example: Step 0.5 and Step 0.6 point at the rest rule
+##### Example: Step 0.5 points at the rest rule
 
 - **GIVEN** the text of `skills/idd-all/SKILL.md`
-- **WHEN** the first paragraph under the heading of Step 0.5 and the first paragraph under the heading of Step 0.6 are read
-- **THEN** each names `## Rest mode` and says that a rest run does not resolve the path again
+- **WHEN** the first paragraph under the heading of Step 0.5 is read
+- **THEN** it names `## Rest mode` and says that a rest run does not resolve the path again
 
 ##### Example: the skill says the flags are to be the same
 

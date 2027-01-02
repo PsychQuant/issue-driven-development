@@ -748,6 +748,22 @@ The helper SHALL stop (exit 3) only on an answer that is certain to stop code wo
 | a linked worktree | code work | any | 3 |
 | no spec directory | rest mode, before it knows its issues | unattended | 0 |
 
+### Requirement: Changing the branch keeps the files git ignores
+
+Every `git checkout` that changes the branch, and every `git merge`, that a skill or a script of the plugin runs or tells a person to run SHALL carry `--no-overwrite-ignore`. `git pull` and `git switch` SHALL NOT be used for it: a fetch and such a merge take the place of the first. When git refuses, the step SHALL stop with git's reason, which names the files, and SHALL NOT go on as if the branch had changed.
+
+#### Scenario: a file git ignores stands where the other branch tracks one
+
+- **WHEN** a step returns to the default branch, which tracks `conf`, while `conf` is an ignored file of the working tree
+- **THEN** the step stops, names `conf`, and `conf` has the content it had
+
+##### Example: a file git ignores is in the way
+
+| step | `conf` is ignored here and tracked there | result | `conf` |
+| --- | --- | --- | --- |
+| `idd-verify` checks out the head of a pull request | yes | stops on the branch it was on | as it was |
+| `idd-verify` checks out the head of a pull request | no | the head is checked out, detached | absent |
+
 ### Requirement: A run whose Codex quota is used up says so at the start and reaches the pull request
 
 `idd-all` SHALL probe the cross-model seat once before it diagnoses or implements anything, outside a cloud session and outside a sub-run of a chain: `close-stage.py init --codex-call <codex-call>` runs the probe and writes into the run state whether the quota was used up. It SHALL tell the person when it was. A run whose run state says so SHALL NOT be merged by the close stage, and `next` SHALL answer no merge for it, also when a later verify round has the cross-model seat again; only a person's recorded decision (`--accept-report`) merges it, and where the round to be merged lacks the seat, only a decision that names the missing seat (requirement "A decision can merge a round without the cross-model seat"). The run SHALL then go on, on both paths: it passes `--accept-no-cross-model` to `idd-verify`, so that the round runs with the other reviewers, the report says which seat is missing, and the pull request is opened; the close stage does not merge such a run by itself. Unless the person gave the flag, the run SHALL also print the question whether to go on without the seat, and SHALL not wait for it; a person who answers no ends the run. Any other answer of the probe changes nothing.

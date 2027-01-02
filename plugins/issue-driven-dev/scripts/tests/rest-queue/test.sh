@@ -227,7 +227,7 @@ step07() { # init's code [rest root] [token] → the exit code of the block; the
   : > "$STUB/log"
   env -i STUB_RC2="${RC2:-0}" STUB_RESET_RC="${RESET_RC:-0}" STUB_SETTLE="${SETTLE:-}" STUB_SETTLE_RC="${SETTLE_RC:-0}" PATH="$STUB/bin:$PYDIR:/usr/bin:/bin" HOME="$WORK" CLAUDE_PLUGIN_ROOT="$STUB" STUB_LOG="$STUB/log" STUB_RC="$1" \
     N=5 CWD="$WORK/x" GITHUB_REPO=o/r PATH_AXIS=PR REQUESTED_PATH=PR INTERACTION=unattended BRANCH=idd/5-x \
-    REVIEW_YN=no IN_CHAIN_YN=no STOP_MODE=none MERGED_BRANCH=delete REST_ROOT="${2:-}" TOKEN="${3:-}" \
+    REVIEW_YN=no IN_CHAIN_YN=no STOP_MODE=none MERGED_BRANCH=delete QUESTIONS=unavailable REST_ROOT="${2:-}" TOKEN="${3:-}" \
     bash -c "$B07" > "$STUB/out" 2>&1
 }
 ran() { tr '\n' ' ' < "$STUB/log" | sed 's/ $//'; }
@@ -235,7 +235,7 @@ step07_at() { # CWD init's code → as step07, with CWD given and every value of
   : > "$STUB/log"
   env -i PATH="$STUB/bin:$PYDIR:/usr/bin:/bin" HOME="$WORK" CLAUDE_PLUGIN_ROOT="$STUB" STUB_LOG="$STUB/log" STUB_RC="$2" \
     N=5 CWD="$1" GITHUB_REPO=o/r PATH_AXIS=PR REQUESTED_PATH=PR INTERACTION=unattended BRANCH=idd/5-x \
-    REVIEW_YN=no IN_CHAIN_YN=no STOP_MODE=none MERGED_BRANCH=delete bash -c "$B07" > /dev/null 2>&1
+    REVIEW_YN=no IN_CHAIN_YN=no STOP_MODE=none MERGED_BRANCH=delete QUESTIONS=unavailable bash -c "$B07" > /dev/null 2>&1
 }
 step04() { # place's code [token] → the exit code of the Step 0.4 block
   : > "$STUB/log"
@@ -2139,7 +2139,7 @@ for row in "holds refused" "heldrecorded refused" "heldsub refused" "ended goes"
   done
   if [ "$want" = goes ]; then   # run after init, as /idd-all #5 runs them: past the place and the review, at its own first guardrail (#681)
     restore "named-table-$what"; without init > /dev/null 2>&1
-    assert_grep "named run ($what): run after init stops at a guardrail of its own, not for the rest run" "the close stage runs only where it can write" "$(without run 2> /dev/null | jget reason)"
+    assert_grep "named run ($what): run after init stops at a guardrail of its own, not for the rest run" "this run has no question list" "$(without run 2> /dev/null | jget reason)"
   fi
 done
 rows_end
@@ -2351,7 +2351,7 @@ python3 -c 'import json,sys; sys.path.insert(0,sys.argv[3]); import reststate; j
 run start --path PR --review no --take-over > /dev/null 2>&1
 BLOCK07=$(awk '/^#### Step 0.7:/{f=1} f&&/^```bash/{g=1; next} g&&/^```/{exit} g' "$SKILL")
 OUT=$(cd "$D" && env FAKE_GH_DIR="$G" CLAUDE_PLUGIN_ROOT="$PLUGIN" N=5 CWD="$D" GITHUB_REPO="$REPO" \
-  PATH_AXIS=PR REQUESTED_PATH=PR INTERACTION=unattended BRANCH=idd/5-x REVIEW_YN=no IN_CHAIN_YN=no STOP_MODE=none MERGED_BRANCH=delete REST_ROOT="$T" TOKEN="$(run_token)" \
+  PATH_AXIS=PR REQUESTED_PATH=PR INTERACTION=unattended BRANCH=idd/5-x REVIEW_YN=no IN_CHAIN_YN=no STOP_MODE=none MERGED_BRANCH=delete QUESTIONS=unavailable REST_ROOT="$T" TOKEN="$(run_token)" \
   bash -c "$BLOCK07" 2>&1); rc=$?
 assert_eq "after a take-over the block of Step 0.7 settles the merge and hands its close to this session: exits 10, closes true" "10|true" "$rc|$(printf '%s\n' "$OUT" | sed -n 's/^Step 0.7 settle-merge (exit 0): //p' | jget closes)"
 echo CLOSED > "$G/state-5"   # /idd-close has run: the session that took over confirms the close with the result it was given
@@ -3350,7 +3350,7 @@ assert_grep "skill: Step 0.1 says an unquoted description is one argument" "整�
 assert_grep "skill: the rest section does not take over existing work" 'existing work: ' "$REST"
 assert_grep_re "skill: and every verdict other than clear is recorded so" '`verdict=clear` 以外的任何結果' "$REST"
 assert_grep "skill: without a question" "不提問" "$(printf '%s\n' "$REST" | grep -F 'verdict=clear')"
-STEP051=$(awk '/^#### Step 0\.5\.1/{f=1} f&&/^#### Step 0\.6/{exit} f' "$SKILL")
+STEP051=$(awk '/^#### Step 0\.5\.1/{f=1} f&&/^#### Step 0\.6[0-9]?/{exit} f' "$SKILL")
 assert_grep "skill: Step 0.5.1 points at the rest rule" '## Rest mode' "$STEP051"
 STOPS=$(printf '%s\n' "$REST" | awk '/^### 整個 run 停下/{f=1; next} f&&/^### /{exit} f' | grep -E '^\| ' | sed -n '2,$p')   # the header row is dropped; the |---| line never matches
 assert_eq "skill: the whole-run stop table has six rows" "6" "$(printf '%s\n' "$STOPS" | grep -c '^| ')"
@@ -3402,7 +3402,7 @@ L_STARTCMD=$(printf '%s\n' "$FLOW" | grep -n -F 'rest-queue.py" start' | head -1
 K=$(printf '%s\n' "$FLOW" | sed -n "1,${L_STARTCMD:-1}p" | grep -E '^[0-9]+\. ' | tail -1 | sed -E 's/^([0-9]+)\..*/\1/')   # the numbered step that calls start
 STEP1=$(printf '%s\n' "$FLOW" | awk -v a="$((K - 1))" -v b="$K" '$0 ~ "^" a "\\. " {f=1} f && $0 ~ "^" b "\\. " {exit} f')   # the one before it
 assert_true "skill: there is a numbered step before the one that calls start" '[ "${K:-0}" -ge 2 ] && [ -n "$STEP1" ]'
-for step in '0\.2' '0\.3' '0\.35' '0\.5' '0\.6'; do
+for step in '0\.2' '0\.3' '0\.35' '0\.5'; do
   assert_grep_re "skill: that step names Step $step" "Step $step([^0-9.]|\$)" "$STEP1"
 done
 assert_grep "skill: and says it runs once" "只做一次" "$(printf '%s\n' "$STEP1" | sed -n '1p')"
@@ -3417,11 +3417,9 @@ assert_grep "skill: and not a remembered one" "不從記憶" "$RUN_STEP"
 assert_grep "skill: record takes its reason on standard input" "--reason-stdin" "$(printf '%s\n' "$REST" | grep -F 'rest-queue.py" record')"
 assert_grep "skill: and so does stop" "--reason-stdin" "$(printf '%s\n' "$REST" | grep -F 'rest-queue.py" stop')"
 refute_grep "skill: no reason is passed as a shell argument in the rest section" "--reason '" "$REST"
-# spec-example: idd-all-rest / Step 0.5 and Step 0.6 point at the rest rule
-for step in "#### Step 0.5:" "#### Step 0.6:"; do
-  assert_grep "skill: the first paragraph of $step names the rest section" '## Rest mode' "$(first_para "$step")"
-  assert_grep "skill: and says a rest run does not resolve the path again" "不再重新解析" "$(first_para "$step")"
-done
+# spec-example: idd-all-rest / Step 0.5 points at the rest rule
+assert_grep "skill: the first paragraph of Step 0.5 names the rest section" '## Rest mode' "$(first_para "#### Step 0.5:")"
+assert_grep "skill: and says a rest run does not resolve the path again" "不再重新解析" "$(first_para "#### Step 0.5:")"
 # spec-example: idd-all-rest / the skill's record command works as written
 new skill-block 5 9
 run start --path PR --review no > /dev/null 2>&1; run next > /dev/null
