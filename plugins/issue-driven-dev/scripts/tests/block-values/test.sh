@@ -88,11 +88,92 @@ echo "C″. scrub"
 for v in enforce warn light; do run scrub="$v"; assert_exit "C16 scrub=$v → 0" 0 "$RC"; done
 for v in '<SCRUB>' '' strict Warn 'warn light'; do run scrub="$v"; assert_exit "C17 scrub=$v → 1" 1 "$RC"; done
 
+echo "C‴. pr, sha, branch, axis, mode, yesno"
+SHA=0123456789abcdef0123456789abcdef01234567
+while read -r want arg; do
+  run "$arg"; assert_exit "C18 $arg → $want" "$want" "$RC"
+done <<ROWS
+0 pr=7
+1 pr=#7
+1 pr=07
+1 pr=
+1 pr=<PR>
+0 sha=$SHA
+1 sha=${SHA%?}
+1 sha=${SHA}0
+1 sha=${SHA%?}g
+1 sha=
+1 sha=HEAD
+0 axis=PR
+0 axis=direct-commit
+1 axis=pr
+1 axis=
+0 mode=attended
+0 mode=unattended
+1 mode=Attended
+1 mode=
+0 yesno=yes
+0 yesno=no
+1 yesno=y
+1 yesno=
+1 yesno=<yes_or_no>
+0 branch=none
+1 branch=
+1 branch=<BRANCH>
+ROWS
+assert_eq "C19 a refused pull request is called one" "block-values: pr is not a pull request number (digits only, no #): #7" "$(python3 -I "$BV" pr='#7' 2>&1 | head -1)"
+# the rules are those of git: every name is given to both
+while IFS= read -r name; do
+  git check-ref-format --branch "$name" >/dev/null 2>&1 && want=0 || want=1
+  run branch="$name"; assert_exit "C20 branch '$name': as git answers ($want)" "$want" "$RC"
+done <<'ROWS'
+main
+idd/414-silent-gates
+feature/中文
+a.b
+v1.0
+@a
+a'b
+a$b
+HEAD
+-x
+.x
+a/.x
+a/
+/a
+a//b
+a..b
+a.
+a.lock
+a.lock/b
+a b
+a~1
+a^
+a:b
+a?
+a*
+a[b
+a\b
+a@{b
+ROWS
+run branch=@; assert_exit "C21 @ is how git writes HEAD, not a branch → 1" 1 "$RC"
+run branch="$(printf 'a\tb')"; assert_exit "C21 a control character in a branch name → 1" 1 "$RC"
+run branch="$(printf 'a\177b')"; assert_exit "C21 … DEL too" 1 "$RC"
+
+echo "C⁗. one kind, more than one value"
+run dir="$TMP" dir=/ file="$TMP/body.md" file="$TMP/file"; assert_exit "C22 two directories and two files → 0" 0 "$RC"
+run dir="$TMP" dir=; assert_exit "C23 the second one empty → 1" 1 "$RC"
+assert_eq "C24 … and the message says which" "block-values: dir (2nd) is empty" "$(printf '%s\n' "$ERR" | head -1)"
+run dir='<CWD>' issue= dir="$TMP" dir=x
+assert_eq "C25 each refused one by its place among its kind; a kind given once has none" "dir (1st)|issue is|dir (3rd)" \
+  "$(printf '%s\n' "$ERR" | sed -n 's/^block-values: \(dir ([^)]*)\|issue is\).*/\1/p' | tr '\n' '|' | sed 's/|$//')"
+
 echo "D. usage"
 run; assert_exit "D1 no argument → 2" 2 "$RC"
 run number=42; assert_exit "D2 a kind that is not in the list → 2" 2 "$RC"
 run 42; assert_exit "D3 an argument without = → 2" 2 "$RC"
-run issue=42 issue=43; assert_exit "D4 the same kind twice → 2" 2 "$RC"
+run issues=1 issues=2; assert_exit "D4 issues twice → 2 (the numbers of two lists could not be told apart)" 2 "$RC"
+run issue=1 issues=2; assert_exit "D4a issue and issues are two kinds → 0" 0 "$RC"
 run issues=1 issue=x; assert_eq "D5 a list is not printed when another value is bad" "" "$OUT"
 
 echo "E. in a block, as the skills write it"
