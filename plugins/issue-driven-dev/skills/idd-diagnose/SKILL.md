@@ -7,7 +7,7 @@ description: |
   支援 batch mode（v2.34.0+）：多個 #N 依序跑（如 `#34 #36 #38`），各自 post diagnosis comment。
   Use when: issue 建立後、開始寫 code 之前。
   防止的失敗：修了表象，沒修根本原因。
-argument-hint: "#issue [#issue ...] [--cwd /path/to/clone] e.g. '#42' or '#34 #36 #38' (batch)"
+argument-hint: "#issue [#issue ...] [--evidence credible|sourced] [--cwd /path/to/clone] e.g. '#42' or '#34 #36 #38' (batch)"
 allowed-tools:
   - Bash(gh:*)
   - Bash(git:*)
@@ -68,6 +68,7 @@ TaskCreate(name="existing_work", description="Step 1.6 (#366): 呼叫 scripts/ch
 TaskCreate(name="download_attachments", description="偵測 issue body/comments 的 attachment URL 全部下載到 .claude/.idd/attachments/issue-NNN/,寫 _manifest.json,parse(MCP-first: che-word-mcp / che-pdf-mcp / Read for images)。依 rules/process-attachments.md。忽略附件 = 忽略來源,違反鐵律。")
 TaskCreate(name="diagnose_by_type", description="依 issue type 做診斷: bug→RCA / feature→需求分析 / refactor→現狀分析 / docs→敘述性審查 / meeting→Phase A/B/C 審議 Strategy（見 Step 3 meeting-adapted Diagnosis）")
 TaskCreate(name="premise_check", description="Step 2.5 (#673): 查證 issue 的前提現在還成不成立，以 6 分量表評分並寫進 Diagnosis 的 `### Premise`（分數 + 一句引證據的理由）；meeting 不評；只寫判斷，不因此停止")
+TaskCreate(name="evidence_mode", description="Step 2.6 (#625): 寫 Diagnosis 之前決定證據模式；credible（預設）什麼都不改，sourced 照 references/evidence-modes.md")
 TaskCreate(name="post_diagnosis_report", description="產出 Diagnosis Report 並 comment 到 issue(非只在對話中顯示)")
 TaskCreate(name="vagueness_precheck", description="Step 3.4 (v2.50+): Layer V Vagueness Pre-check — 用 .claude/rules/attribute-assessment.md 的 6-point Likert anchors 評 V1 + V4,trigger ≥ 4 跳 Hybrid 3-option (clarify/proceed/escalate),audit trail PATCH 到 Diagnosis comment。Unattended mode 自動 proceed + audit trail。#57: type=meeting 直接短路跳過整個 Layer V,不評 V1/V4")
 TaskCreate(name="complexity_assessment", description="Step 3.5: meeting-first 7-step routing 判定 Simple / Plan / Spectra(或 meeting 分支)並寫入 report 的 Complexity 欄位。序列: (1) type=meeting → (2) Layer 1 → (3) Layer V → (4) Spectra → (5) #129 硬閘 → (6) Layer P → (7) Simple 預設(v2.36+ Spectra rename;v2.50+ Layer V;#129 硬閘 + #57 meeting 分支)")
@@ -400,6 +401,10 @@ python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" || ex
 格式固定（`/idd-all` 的 rest mode 以程式讀這一行）：`- **Premise**: <分數> — <理由>`，一行，理由引用證據（檔與行號、commit、PR 或 comment），不寫「感覺過時」。
 
 **這一步只寫判斷，不停止診斷，也不關 issue。** 使用者指名這張 issue 時照常往下走，4 分以上在對話裡說出來，由使用者決定。不指名 issue 的 `/idd-all`（rest mode）在實作之前讀這個分數：4 到 6 分、或沒有這一行，就不實作、列進總報告由人決定。
+
+### Step 2.6: 證據模式（#625）
+
+寫 Diagnosis 之前，跑 [`references/evidence-modes.md`](../../references/evidence-modes.md)〈模式從哪裡來〉的區塊。以 0 結束而沒有輸出：照下面原本的流程做。印出 `sourced`：Diagnosis 的三個段落照那份檔案寫來源，貼出去之後、Step 5 之前把沒有來源的陳述加進 issue 正文的表。以其他結束碼結束：停下，最後一行寫 `Diagnose stopped: evidence — #N <它印的原因>; no Diagnosis was written`。
 
 ### Step 3: 輸出 Diagnosis Report
 

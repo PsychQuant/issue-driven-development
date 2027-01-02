@@ -4,7 +4,7 @@ description: |
   建立 well-documented GitHub Issue。每個改動的起點。
   Use when: 報 bug、追蹤需求、任何需要正式記錄的工作。
   防止的失敗：改了東西卻沒有文件記錄「為什麼改」。
-argument-hint: "[description or path to .docx] [--target owner/repo] [--from-discussion url|number] [--no-upload] [--cwd /path/to/clone]"
+argument-hint: "[description or path to .docx] [--target owner/repo] [--from-discussion url|number] [--no-upload] [--evidence credible|sourced] [--cwd /path/to/clone]"
 allowed-tools:
   - Bash(gh:*)
   - Bash(cp:*)
@@ -115,6 +115,7 @@ TaskCreate(name="read_source", description="讀取來源(docx → mcp__che-word-
 TaskCreate(name="seed_from_discussion", description="Step 1.7 (v2.95+, #221): 僅當 --from-discussion <url|number> — GraphQL 讀 discussion（含 node id）→ 以 ## Provenance（URL + author + opening post verbatim blockquote）seed 草稿 body → 走正常 pipeline；建案後 back-reference 回文 draft-and-confirm（unattended = draft-only 絕不 post，印於 Step 5 report）")
 TaskCreate(name="gather_info", description="Step 2: 蒐集 title / type / priority / description")
 TaskCreate(name="reresolve_target", description="Step 2.5: 用 title/labels 重評 content predicates,若新匹配 != tentative_default 則問使用者要不要切")
+TaskCreate(name="evidence_mode", description="Step 2.7 (#625): 寫正文之前決定證據模式；credible（預設）什麼都不改，sourced 照 references/evidence-modes.md")
 TaskCreate(name="resolve_mentions", description="若有 --mention 或 description 含 @xxx，強制走 rules/tagging-collaborators.md 協定（v2.32.0+）")
 TaskCreate(name="privacy_scrub_gate", description="Step 0.6: 依 repo visibility 解析 $SCRUB_LEVEL (third-party=enforce / own-public=warn / private=light)；每次 egress 前對 drafted body 跑 rules/privacy-scrubbing.md 的 LLM 語意自審，並一律經 scripts/gh-egress.sh --scrub-attested 派送（不直接 gh issue，#202）")
 TaskCreate(name="create_issue", description="Step 3: gh issue create — Single mode / Group mode / Bundle mode(--parent / --blocked-by / --bundle-mode,見 Step 3.B),body 含已驗證的 @login；經 scripts/gh-egress.sh 派送（#202），有 mention 時帶 --mention-attested <resolved-logins>（#117 mention net；未帶會被 refuse）")
@@ -660,6 +661,10 @@ if new_match exists AND new_match != tentative_default:
 - 只在 `tentative_default` 和 `new_match` **不同**時才問
 - 已是 explicit choice(--target / ask_each_time)→ 不問
 - 沒新匹配,或新匹配等於 tentative → 不問
+
+### Step 2.7: 證據模式（#625）
+
+target 定案之後、寫正文之前，跑 [`references/evidence-modes.md`](../../references/evidence-modes.md)〈模式從哪裡來〉的區塊（還沒有 issue 號；`CWD` 是 `--cwd` 的資料夾，沒有帶就是目前的資料夾）。以 0 結束而沒有輸出：照下面原本的流程做。印出 `sourced`：這次建立的每一張 issue（3.A、3.B、3.G 與 multi-finding 的每個 `create`）都照那份檔案寫正文、表格與標籤，標籤以 `--label` 交給 Step 3 的 `issue-labels.py resolve`；Step 5 的報告寫明模式從哪裡來、標籤有沒有貼上、有幾句還沒有來源。以其他結束碼結束：停下，不建立 issue，回報它印的原因。
 
 ### Step 3: 建立 Issue
 

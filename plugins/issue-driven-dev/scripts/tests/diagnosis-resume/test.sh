@@ -129,6 +129,15 @@ update implemented; is "… and idd-update ran after that" 0 unchanged
 printf '%s' "$MORE" >> "$S/body"; update implemented; is "… and a person wrote there once more" 1 body-changed
 diagnosed; printf '%s' "$MORE" >> "$S/body"; read_digest; comment MEMBER me "$REPORT"; stamp "$ID"; update diagnosed; is "diagnosed from the body that still had the addition" 0 unchanged
 diagnosed; printf '%s' "$MORE" >> "$S/body"; read_digest; printf '\nand more' >> "$S/body"; comment MEMBER me "$REPORT"; stamp "$ID"; update diagnosed; is "… and more was added while it was diagnosed" 1 body-changed
+# The table `### Unsourced claims` (#625): idd-diagnose adds its rows after it read the body, and a row that is settled asks
+# for nothing new. What else a person writes there counts.
+# spectra-scenario: idd-pr-hitl-modes / a second run on an issue that was diagnosed / rows of the table of claims without a source
+fresh; read_digest; assert_eq "a body without the table has the digest it always had" 216f3ea36895 "${VALUE:0:12}"
+claim() { printf '[{"claim": "%s", "why": "not looked up"}]' "$1" > "$S/claims"; python3 -I "$PLUGIN/scripts/evidence.py" rows add --file "$S/claims" < "$S/body" > "$S/b2" && mv "$S/b2" "$S/body"; }
+settle() { python3 -I "$PLUGIN/scripts/evidence.py" rows set --row "$1" --status withdrawn < "$S/body" > "$S/b2" && mv "$S/b2" "$S/body"; }
+fresh; read_digest; comment MEMBER me "$REPORT"; claim "it is slow"; stamp "$ID"; update diagnosed; is "rows were added while it was diagnosed" 0 unchanged
+claim "it is old"; settle 1; update implemented; is "… one more row, and one settled" 0 unchanged
+sub "| open |" "| open |"$'\n\n'"And it must log the error."; is "… and a sentence below the table" 1 body-changed
 diagnosed; printf '\n- and it must log the error' >> "$S/body"; is "a line was added at the end, below Current Status" 1 status-changed
 diagnosed; sub "### Blocking"$'\n'"- (none)" "### Blocking"$'\n'"- waits for #9"; is "a person wrote a blocker" 1 status-changed
 diagnosed; python3 -c 'import re,sys; p=sys.argv[1]; s=open(p).read(); open(p,"w").write(re.sub(r"<!-- idd:status .*-->\n", "", s))' "$S/body"; is "Current Status without its seal (an older idd-update)" 1 status-changed
