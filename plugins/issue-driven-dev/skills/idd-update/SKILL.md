@@ -203,8 +203,10 @@ authoritative_source = first_exists([
 4. **Related Commits**：引用此 issue 的 commits
 
 ```bash
-# 有邊界的比對（#348）：`#10` 不會找到 `#107` 或 `owner/repo#10`
-REF_RE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-ref.py" "$NUMBER") || { echo "✗ Step 3: '$NUMBER' is not an issue number" >&2; exit 1; }
+NUMBER='<N>'; GITHUB_REPO='<OWNER/REPO>'   # this update's values (#414)
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" repo="$GITHUB_REPO" || exit 1
+# 有邊界的比對（#348）：`#10` 不會找到 `#107`；前面寫的是這個 repo（$GITHUB_REPO#10）就算，是別的 repo 就不算（#993）
+REF_RE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-ref.py" --repo "$GITHUB_REPO" "$NUMBER") || { echo "✗ Step 3: the commits of #$NUMBER cannot be looked up (reason above)" >&2; exit 1; }
 git log --oneline -E --grep="$REF_RE" | head -10
 ```
 

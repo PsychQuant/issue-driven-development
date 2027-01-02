@@ -77,7 +77,7 @@ git -C "$C" remote add origin https://github.com/o/r.git
 commit_at "$C" 2026-03-01T10:00:00+00:00 "feat: the change (#5)" >/dev/null
 IC_AT=2026-03-02T10:00:00Z
 
-# spec-example: idd-close-final-state / a squash merge after the Implementation Complete is not a fix round
+# spectra-scenario: idd-close-final-state / an orchestrated close of an issue that had a fix round / a squash merge after the Implementation Complete is not a fix round
 gh_reset
 gh_put "repos/o/r/issues/5" '{"created_at":"2026-02-01T00:00:00Z"}'
 # an author time with an offset: git prints it the same in every version (a UTC time is `Z` in some, `+00:00` in others)
@@ -97,7 +97,7 @@ assert_grep "the pull requests cannot be read: the hint is raised" "note: the ch
 assert_grep "...the commit is named, with what it may be" "commit ${SQUASH:0:7} (2026-03-03T18:00:00+08:00): feat: the change (#5) (#12) (may be the commit a pull request was merged as: the pull requests could not be read)" "$OUT"
 assert_grep "...and what was not read is on its own line" "  - (the issue's pull requests could not be read)" "$OUT"
 
-# spec-example: idd-close-final-state / a fix round after the Implementation Complete
+# spectra-scenario: idd-close-final-state / an orchestrated close of an issue that had a fix round / a fix round after the Implementation Complete
 # a fix round: a verify that failed, a fix commit on the pull request branch, then the squash
 gh_put "repos/o/r/$MERGED" "[$(pr 12 2026-03-01T00:00:00Z 'Refs #5' "$SQUASH")]"
 gh_put "repos/o/r/pulls/12/commits?per_page=100&page=1" '[
@@ -160,20 +160,39 @@ commit_at "$D" 2026-03-01T10:00:00+00:00 "feat: the change (#5)" >/dev/null
 FIX=$(commit_at "$D" 2026-03-02T15:00:00+08:00 "fix: after the verify (#5)")
 commit_at "$D" 2026-03-02T16:00:00+00:00 "feat: another issue (#50)" >/dev/null
 commit_at "$D" 2026-03-02T16:30:00+00:00 "feat: another repository (x/y#5)" >/dev/null
-# the issue's repository in front is not a reference either: the one rule of lib/issuerefs.py (#348, #368)
-commit_at "$D" 2026-03-02T16:40:00+00:00 "docs: a note (o/r#5)" >/dev/null
+# the issue's own repository in front is the issue itself (#993)
+OWN=$(commit_at "$D" 2026-03-02T16:40:00+00:00 "docs: a note (o/r#5)")
 gh_put "repos/o/r/$MERGED" '[]'
 comments 5 "$(comment 2 2026-03-02T06:00:00Z OWNER ic)"
 stale --repo o/r --issue 5 --cwd "$D"
-assert_eq "no pull request: the commit authored after it is listed (times are compared across time zones), others are not" \
+assert_eq "no pull request: the commits authored after it are listed (times are compared across time zones), o/r#5 among them, others are not" \
 "note: the checklist of #5 may be out of date — after its newest Implementation Complete (2026-03-02T06:00:00Z) there are:
   - commit ${FIX:0:7} (2026-03-02T15:00:00+08:00): fix: after the verify (#5)
+  - commit ${OWN:0:7} ($(git -C "$D" log -1 --format=%aI "$OWN")): docs: a note (o/r#5)
   Step 0 read the ticks of that comment only; its items were written before the lines above." "$OUT"
 # every commit is listed on its own line, as the spec says, also past ten (review of PR #860)
 for k in 01 02 03 04 05 06 07 08 09 10 11 12; do commit_at "$D" "2026-03-03T10:$k:00+00:00" "fix: round three, step $k (#5)" >/dev/null; done
 stale --repo o/r --issue 5 --cwd "$D"
-assert_eq "twelve more commits: thirteen lines, one for each" 13 "$(printf '%s\n' "$OUT" | grep -c '^  - commit ')"
+assert_eq "twelve more commits: fourteen lines, one for each" 14 "$(printf '%s\n' "$OUT" | grep -c '^  - commit ')"
 refute_grep "...and no count in place of some of them" "more commits" "$OUT"
+
+# spectra-scenario: idd-close-final-state / an orchestrated close of an issue that had a fix round / a squash merge that names the issue with its repository in front
+# #993: the commit is found now, so the pull request it was merged as has to be found too: otherwise every such close
+# would say that the checklist may be out of date
+E="$W/full"; git_fixture_init "$E" -b main; git -C "$E" remote add origin https://github.com/o/r.git
+FULL=$(commit_at "$E" 2026-03-03T18:00:00+08:00 "feat: the change (o/r#5) (#12)")
+comments 5 "$(comment 2 "$IC_AT" OWNER ic)"
+gh_put "repos/o/r/$MERGED" "[$(pr 12 2026-03-01T00:00:00Z 'Refs o/r#5' "$FULL")]"
+gh_put "repos/o/r/pulls/12/commits?per_page=100&page=1" '[{"sha":"1111111111111111111111111111111111111111","commit":{"author":{"date":"2026-03-01T10:00:00Z"},"message":"feat: the change (o/r#5)"}}]'
+stale --repo o/r --issue 5 --cwd "$E"
+assert_eq "a squash merge and its pull request say o/r#5: it is not a fix round" \
+  "checklist staleness: nothing after the newest Implementation Complete of #5 ($IC_AT): no verify report that did not pass, no commit" "$OUT"
+gh_put "repos/o/r/pulls/12/commits?per_page=100&page=1" '[{"sha":"2222222222222222222222222222222222222222","commit":{"author":{"date":"2026-03-02T15:00:00Z"},"message":"fix: what the verify found (o/r#5)"}}]'
+stale --repo o/r --issue 5 --cwd "$E"
+assert_grep "...a commit of that pull request after the checklist is listed" "  - commit 2222222 of PR #12 (2026-03-02T15:00:00Z): fix: what the verify found (o/r#5)" "$OUT"
+gh_put "repos/o/r/$MERGED" "[$(pr 12 2026-03-01T00:00:00Z 'Refs x/y#5' "$FULL")]"
+stale --repo o/r --issue 5 --cwd "$E"
+assert_grep "...a pull request that says x/y#5 is not the issue's: the commit is listed (control)" "  - commit ${FULL:0:7} (2026-03-03T18:00:00+08:00): feat: the change (o/r#5) (#12)" "$OUT"
 
 # nothing to compare with, and nothing readable
 comments 5 "$(comment 1 2026-03-01T09:00:00Z OWNER text)"

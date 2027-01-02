@@ -81,13 +81,14 @@ ROUTE
 chmod +x "$STUB/gh" "$STUB/idd-route"
 
 # A clone whose origin has, on its default branch, one commit that names #42, one that names #420 only,
-# one that names owner/repo#43 (the form a separate code repository uses) and one that names other/repo#44.
+# one that names owner/repo#43 (the form a separate code repository uses), one that names Owner/Repo#47 and one that
+# names other/repo#44.
 O="$WORK/origin.git"; C="$WORK/clone"
 git_fixture_init "$O" --bare -b main
 git_fixture_init "$C" -b main
 git -C "$C" remote add origin "$O"
 echo base > "$C/base.txt"; git -C "$C" add -A; git -C "$C" commit -q -m base
-for m in "feat: one (#42)" "feat: other (#420)" "fix: three, see owner/repo#43" "fix: four, see other/repo#44"; do
+for m in "feat: one (#42)" "feat: other (#420)" "fix: three, see owner/repo#43" "fix: four, see other/repo#44" "fix: seven (Owner/Repo#47)"; do
   echo "$m" >> "$C/base.txt"; git -C "$C" commit -q -a -m "$m"
 done
 git -C "$C" push -q origin main
@@ -187,6 +188,13 @@ for sh in $SHELLS; do
   refute_grep "$sh: ...and gh is not asked about the state of any pull request" "pr view" "$(cat "$WORK/gh.log")"
   run "$sh" "" MERGED 43
   assert_eq   "$sh: ...a commit names the issue as owner/repo#43 → merged" merged "$(outcome)"
+  run "$sh" "" MERGED 47
+  assert_eq   "$sh: ...in any letter case → merged" merged "$(outcome)"
+  # no pattern for the commits (#993): an empty one would match every commit, so the history counts as not searched
+  ( mkdir -p "$WORK/noref-$sh/scripts"; ln -s "$PLUGIN/scripts/"* "$WORK/noref-$sh/scripts/"; rm "$WORK/noref-$sh/scripts/issue-ref.py"
+    PLUGIN="$WORK/noref-$sh"; run "$sh" "" MERGED 42 )
+  assert_eq   "$sh: the pattern for the commits cannot be built → no outcome is written" "" "$(cat "$WORK/route.log")"
+  assert_grep "$sh: ...and one line says why" "could not be searched whole" "$(cat "$WORK/err.txt")"
   run "$sh" "" MERGED 4
   assert_eq   "$sh: no pull request, no commit names #4 (#42 and #420 do not) → abandoned" abandoned "$(outcome)"
   # spec-example: idd-close-routing-outcome / work that is done and left no change

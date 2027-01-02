@@ -135,13 +135,14 @@ gh issue list --repo $GITHUB_REPO --state all --milestone "$MILESTONE_NAME" \
 對每個 issue 檢查：
 
 ```bash
+# #683: under a name the repository no longer has (renamed, transferred) a search answers zero results, no error;
+# a commit can have the current name in front too (#993); one with the old name in front is not found
+CUR=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/repo-current.py" --repo "$GITHUB_REPO") && [ -n "$CUR" ] && GITHUB_REPO="$CUR"
 # 找對應 commits
-REF_RE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-ref.py" "$NUMBER") || { echo "✗ idd-report: '$NUMBER' is not an issue number" >&2; exit 1; }   # 有邊界的比對（#348）
+REF_RE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-ref.py" --repo "$GITHUB_REPO" "$NUMBER") || { echo "✗ idd-report: the commits of #$NUMBER cannot be looked up (reason above)" >&2; exit 1; }   # 有邊界的比對（#348），也認 $GITHUB_REPO#N（#993）
 git log --all --oneline -E --grep="$REF_RE" | head -5
 
 # 找對應 PR
-# #683: under a name the repository no longer has (renamed, transferred) a search answers zero results, no error
-CUR=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/repo-current.py" --repo "$GITHUB_REPO") && [ -n "$CUR" ] && GITHUB_REPO="$CUR"
 gh pr list --repo $GITHUB_REPO --state merged --search "#$NUMBER" \
 
 > ⚠ **`in:body "#N"` 不是精確比對**（#293 / #305）——它會誤中跨 repo 引用（`codex-pro#7` → `#7`）與無關的 PR。search 只能當粗篩，判定必須照 [`references/pr-issue-matching.md`](../../references/pr-issue-matching.md) 在 client 端精篩，並檢查 PR 不早於 issue。

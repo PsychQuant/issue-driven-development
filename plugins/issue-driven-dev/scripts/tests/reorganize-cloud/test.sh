@@ -40,7 +40,7 @@ note() { git -C "$SRC" commit -q --allow-empty -m "$1"; }
 put openspec/changes/idd-7-a/proposal.md '**GitHub-side tracker**: #7'; put openspec/changes/idd-70-b/proposal.md '**GitHub-side tracker**: #70'
 put openspec/changes/archive/2026-01-02-idd-3-c/specs/x/spec.md 'as #7 decided'; put openspec/changes/archive/2026-01-01-idd-7-old/proposal.md 'x'
 put openspec/changes/archive/2026-01-03-idd-4-d/proposal.md 'other/x#7 and #71'
-note "fix: a (#7)"; note "fix: near (#70)"; note "chore: x#7 glued"; note "docs: full form o/r#7"; note "docs: other/x#7"; note "docs: the old name old/r#7"
+note "fix: a (#7)"; note "fix: near (#70)"; note "chore: x#7 glued"; note "docs: full form o/r#7"; note "docs: in another letter case O/R#7"; note "docs: o/r#70"; note "docs: other/x#7"; note "docs: the old name old/r#7"
 git -C "$SRC" checkout -q -b idd/7-wip; put openspec/changes/idd-7-wip/tasks.md '- [ ] 1.1'; note "wip: b (#7)"
 git -C "$SRC" checkout -q -b idd/70-near main; note "wip: near (#70)"; git -C "$SRC" branch -q idd/cluster-70-71
 git -C "$SRC" checkout -q -b idd/cluster-parsers main; put openspec/changes/parsers/proposal.md 'for #7 and #8'; note "feat: cluster (#7)"
@@ -109,7 +109,7 @@ assert_eq "comments: date, id, author, first line" "  2026-01-01  comment:1  me 
 assert_eq "references: from every page, each once, not the issue itself; merged, closed and open told apart; another repository by its name" \
   "  PR #8  merged  fix: a|  issue #9  open  a ?[31mred?line|  PR #10  closed  closed|  PR other/x#3  open  elsewhere" "$(part references | paste -sd '|' -)"
 # spectra-scenario: cloud-session-runtime / a premise turns out wrong in a new cloud session / work on a branch whose name does not say the issue
-assert_eq "commits: those of #7 on every branch, in both forms; not #70, x#7 or other/x#7" "docs: full form o/r#7|feat: cluster (#7)|fix: a (#7)|wip: b (#7)" \
+assert_eq "commits: those of #7 on every branch, in both forms (#993); not #70, o/r#70, x#7 or other/x#7" "docs: full form o/r#7|docs: in another letter case O/R#7|feat: cluster (#7)|fix: a (#7)|wip: b (#7)" \
   "$(part commits | cut -c17- | LC_ALL=C sort | paste -sd '|' -)"
 assert_eq "branches: idd/7-wip and the cluster that holds 7; not idd/70-near or idd/cluster-70-71" "idd/7-wip idd/cluster-6-7" "$(part branches | awk '{print $1}' | paste -sd ' ' -)"
 assert_eq "changes: the issue's own first, the one that names it, those on a branch; not #71" \

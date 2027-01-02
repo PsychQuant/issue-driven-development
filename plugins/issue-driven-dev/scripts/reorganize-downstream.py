@@ -18,8 +18,8 @@ Five sources, a closed list:
               still is. Not there: a number inside a code span or block (GitHub makes no reference of it), and an
               item of a repository the login cannot see. A pull request linked by hand in the Development box is
               counted but not named by REST: the source is then not read whole.
-  commits     the commits that name the issue (scripts/issue-ref.py; the full form R#N too, under the name that was given
-              and the one the repository has now) on HEAD and on every branch this clone knows, local or remote-tracking;
+  commits     the commits that name the issue (scripts/issue-ref.py --repo; the full form R#N too, under the name that was
+              given and the one the repository has now) on HEAD and on every branch this clone knows, local or remote-tracking;
               in a cloud session on every branch origin has now as well, and the rest of a shallow history is fetched
               first (cloud-close-prep.sh history, tip). A clone that stays shallow was not read. Then the commits GitHub
               recorded in the timeline (`referenced`, `closed`) that were not among them: of a deleted branch, of a fork
@@ -352,15 +352,18 @@ def readable(out, top, tips):
 
 
 def patterns(names, n):
-    """The patterns of `git log -E --grep`: `#N`, and `NAME#N` for each name of the repository."""
-    rc, bare, err = ghread.run_cmd([sys.executable, "-I", os.path.join(HERE, "issue-ref.py"), str(n)])
-    if rc != 0 or not bare.strip():   # an empty pattern matches every commit
-        raise Unread(f"no pattern for #{n}: {err.strip()}")
-    return [bare.strip()] + [r"(^|[^A-Za-z0-9_./-])%s#%d([^0-9]|$)" % (name.replace(".", r"\."), n) for name in names]
+    """The patterns of `git log -E --grep`, one for each name of the repository: `#N` or `NAME#N` (#993)."""
+    found = []
+    for name in names:
+        rc, rx, err = ghread.run_cmd([sys.executable, "-I", os.path.join(HERE, "issue-ref.py"), "--repo", name, str(n)])
+        if rc != 0 or not rx.strip():   # an empty pattern matches every commit
+            raise Unread(f"no pattern for #{n}: {err.strip()}")
+        found.append(rx.strip())
+    return found
 
 
 def commits(out, top, names, n, tips):
-    text = git(top, "log", "--stdin", "-z", "--no-color", "--format=%H%x09%s", "-i", "-E", *("--grep=" + rx for rx in patterns(names, n)),
+    text = git(top, "log", "--stdin", "-z", "--no-color", "--format=%H%x09%s", "-E", *("--grep=" + rx for rx in patterns(names, n)),
                feed=["HEAD", *sorted({sha for _, sha in tips})])
     for record in text.split("\0"):
         if not record:

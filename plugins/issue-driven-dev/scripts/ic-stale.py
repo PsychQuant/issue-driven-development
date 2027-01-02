@@ -16,11 +16,11 @@ What counts as "after" — a closed list, nothing else is inferred:
      or cannot be read at all. A report that the gate reads as PASS is not listed.
   2. a commit of a merged pull request that declares the issue (lib/issueprs.py), authored after it; a merge
      commit on the branch is not one.
-  3. a commit of the local history (HEAD of --cwd, no merge commits) that cites the issue (the bounded pattern of
-     lib/issuerefs.py, the one of the commit lookup of idd-close Step 1.6, #348), authored after it — except the
-     commit a pull request of the issue was merged as. A squash merge is made after the Implementation Complete
-     and cites the issue in its subject: counting it would raise the hint on every issue that went through a pull
-     request.
+  3. a commit of the local history (HEAD of --cwd, no merge commits) that cites the issue (`#N` or `OWNER/REPO#N`, the
+     bounded pattern of lib/issuerefs.py, the one of the commit lookup of idd-close Step 1.6, #348), authored after
+     it — except the commit a pull request of the issue was merged as. A squash merge is made after the Implementation
+     Complete and cites the issue in its subject: counting it would raise the hint on every issue that went through a
+     pull request.
 The Implementation Complete is the comment `spec-change.py ic` names (the newest one by an OWNER, MEMBER or
 COLLABORATOR); the rule is not written a second time here. Reports count only from those three associations too.
 Times: a comment's `created_at`, a commit's author date (a rebase keeps it; a commit date would make every rebased
@@ -198,8 +198,10 @@ def commits_after(cwd, repo, n, at, also=None):
         caveat = " (may be the commit a pull request was merged as: the pull requests could not be read)"
     try:
         gh_rest.split_repo(repo)
-        # the bounded rule of lib/issuerefs.py (#348): #31 does not find #310, other/repo#31 is another issue
-        p = subprocess.run(["git", "-C", cwd, "log", "--no-merges", "-E", "--grep=" + issuerefs.git_ere(int(n)),
+        # the bounded rule of lib/issuerefs.py (#348): #31 does not find #310, other/repo#31 is another issue, and the
+        # repository of this issue in front is this issue (#993)
+        p = subprocess.run(["git", "-C", cwd, "log", "--no-merges", "-E",
+                            "--grep=" + issuerefs.git_ere(int(n), repo=issueprs.name_of(repo)),
                             "--format=%H%x09%aI%x09%s", "HEAD"] + ([also] if also else []) + ["--"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=120)
         if p.returncode != 0:
             raise OSError

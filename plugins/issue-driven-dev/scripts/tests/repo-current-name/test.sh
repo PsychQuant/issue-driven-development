@@ -145,7 +145,7 @@ run_block bash -- "$(printf '%s\n' "$SF" | without_line)"
 assert_eq "control: without the line the main query fails and the fallback answers nothing" "[]" "$OUT"
 
 echo "idd-verify Step 0.5, input auto-detect (#803)"
-AD="$(awk '/CUR=.*repo-current.py/{f=1} f&&/PRS=/{sub(/^ +/, ""); print; exit} f{sub(/^ +b\. /, ""); print}' "$PLUGIN/skills/idd-verify/SKILL.md")"
+AD="$(awk '/^ +b\. CUR=.*repo-current.py/{f=1} f&&/PRS=/{sub(/^ +/, ""); print; exit} f{sub(/^ +b\. /, ""); print}' "$PLUGIN/skills/idd-verify/SKILL.md")"
 assert_true "the two lines are extractable" '[ "$(printf "%s\n" "$AD" | wc -l | tr -d " ")" = 2 ]'
 for SH in $SHELLS; do
   # spec-example: repo-current-name / the pull request of an issue after a transfer

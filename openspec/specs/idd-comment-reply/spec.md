@@ -61,7 +61,9 @@ code:
 ---
 ### Requirement: Verify-before-claim gate
 
-Before the draft claims any point as resolved, the skill SHALL verify supporting evidence exists — a commit found via `git log --grep "#N"`, a merged PR, or an equivalent artifact reference. Points without verified evidence SHALL be stated as open or pending in the reply; the draft SHALL NOT assert completion for a point whose evidence was not found.
+Before the draft claims any point as resolved, the skill SHALL verify supporting evidence exists — a commit found by the commit lookup of the capability `idd-existing-work-lookup` (`git log -E --grep` with the pattern that `scripts/issue-ref.py --repo OWNER/REPO N` prints), a merged PR, or an equivalent artifact reference. Points without verified evidence SHALL be stated as open or pending in the reply; the draft SHALL NOT assert completion for a point whose evidence was not found.
+
+No executable check: whether a commit deals with a point is judged by the model that writes the reply; the suite `commit-issue-ref` checks that the skill names this lookup.
 
 #### Scenario: Unevidenced point stays honest
 
@@ -70,11 +72,13 @@ Before the draft claims any point as resolved, the skill SHALL verify supporting
 
 
 <!-- @trace
-source: add-idd-comment-reply-type
-updated: 2026-07-19
+source: idd-993-fix1
+updated: 2027-01-02
 code:
-  - .wiki-last-sync
-  - plugins/issue-driven-dev/scripts/.impeccable/hook.cache.json
+  - plugins/issue-driven-dev/skills/idd-comment/SKILL.md
+  - plugins/issue-driven-dev/scripts/issue-ref.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/commit-issue-ref/test.sh
 -->
 
 ---

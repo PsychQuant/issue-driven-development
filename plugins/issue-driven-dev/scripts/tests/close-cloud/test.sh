@@ -220,11 +220,12 @@ PY
 step() { # <directory> <a line of the block> [appended text] → OUT, RC
   block "$2" > "$W/step.sh" || { fail "one block holds '$2'" "see above"; return; }
   printf '%s\n' "${3:-}" >> "$W/step.sh"
+  sed "s#^NUMBER='<N>'; GITHUB_REPO='<OWNER/REPO>' #NUMBER=7; GITHUB_REPO=o/r #" "$W/step.sh" > "$W/filled.sh"   # a block with its own values (#414)
   OUT="$(cd "$1" && CLAUDE_CODE_REMOTE="${REMOTE-true}" CLAUDE_CODE_SESSION_ATTENDED="${WHO-1}" NUMBER=7 GITHUB_REPO=o/r \
-         SCRUB_LEVEL=light CLOSING_COMMENT="${SUMMARY-## Closing Summary}" bash "$W/step.sh" 2>&1)"; RC=$?; }
+         SCRUB_LEVEL=light CLOSING_COMMENT="${SUMMARY-## Closing Summary}" bash "$W/filled.sh" 2>&1)"; RC=$?; }
 semantic() { # Step 1.6 from the history line to the end of the final-state part; what follows it is pseudo-code
   block '# >>> issue-commits' | awk '/^# 1.5 /{f=1} f{print} /^# <<< added-then-deleted$/{exit}' > "$W/sem.sh"
-  OUT="$(cd "$1" && CLAUDE_CODE_REMOTE=true NUMBER=7 bash -c '. "$0"; echo "COMMITS=$(printf "%s\n" "$COMMIT_LOG" | grep -c .) TESTS=$TEST_FILES_KEPT"' "$W/sem.sh" 2>&1)"; }
+  OUT="$(cd "$1" && CLAUDE_CODE_REMOTE=true NUMBER=7 GITHUB_REPO=o/r bash -c '. "$0"; echo "COMMITS=$(printf "%s\n" "$COMMIT_LOG" | grep -c .) TESTS=$TEST_FILES_KEPT"' "$W/sem.sh" 2>&1)"; }
 
 # spec-example: cloud-session-runtime / idd-close from its first step to the closed issue in a cloud session
 state open no; clone c3

@@ -60,7 +60,7 @@ does not say which plugin the change is about.
 The merged pull request (#816). The local history can lack the issue's commits (a squash merge on GitHub, a default
 branch that was not updated), and an older commit that only mentions the number then stood for the issue. With
 --github-repo R (the repository the issue lives in) the merged pull requests that DECLARE the issue are looked up
-first (lib/issueprs.py: in R when origin of DIR is R, in origin's repository by the full form R#N when origin is
+first (lib/issueprs.py: in R by #N or R#N when origin of DIR is R, in origin's repository by R#N only when origin is
 another repository on github.com), and the files of each are read from GitHub. Only these outcomes, no other:
     a declaring pull request, files read whole     its files count, with the local commits' files
     a declaring pull request, files or list cut    nothing is narrowed; a `Commits read` note says so
@@ -68,8 +68,10 @@ another repository on github.com), and the files of each are read from GitHub. O
     the lookup failed, or origin is no github.com  the local history alone, as before #816; the note says so
     repository
 A local commit cites the number when its message holds `#N` not after a repository-reference character and not
-before a digit, or R's own `R#N` (the guards of references/pr-issue-matching.md; `#31` does not find `#310`).
-Without --github-repo nothing is asked of GitHub.
+before a digit, or, with --github-repo R, R's own `R#N` (the guards of references/pr-issue-matching.md; `#31` does not
+find `#310`, and `#31` with another repository in front is another issue).
+Without --github-repo nothing is asked of GitHub. A --github-repo that names no repository, the empty one included,
+narrows nothing, and a `Commits read` note says so.
 
 stdout — tab-separated rows, exit 0:
     verdict    member | none | undetermined | untouched     exactly one row, first
@@ -159,25 +161,34 @@ class Scan:
         self.market = None      # the directory of the marketplace.json that lists the candidates
         self.unresolved = 0     # path entries of that marketplace.json that are no directory in the repository
         self._origin = False    # False: not read yet
-        self.refused = None     # why the candidates were not narrowed although the issue has a merged pull request
+        self.refused = None     # why the candidates were not narrowed, when the output has to say it
 
     def touched(self, issue, found, github_repo=None):
         """What the issue's change touched, or None when nothing is narrowed (the six conditions of the docstring):
         {"kept": the candidates it touched, "subject": what was read, "read": the same with the commit ids,
         "tail": why only the local history was read, or ""}."""
-        if not re.fullmatch(r"[1-9][0-9]{0,8}", issue or ""):   # an issue number, as scripts/issue-ref.py takes it
-            return None
         if self.market != self.root or any(row[3] is None for row in found):
             return None
         top = git_lines(self.root, ["rev-parse", "--show-toplevel"])
         if not top or os.path.realpath(top[0]) != self.root:
             return None
+        own = None   # the repository the issue lives in, whose R#N counts in the local history too (#993)
+        if github_repo is not None:
+            try:
+                own = issueprs.name_of(github_repo) if github_repo else None   # "" would be the repository of the cwd
+            except gh_rest.UsageError:
+                pass
+            if own is None:   # with #N alone some of the issue's commits would be left out without a word
+                self.refused = "the repository of the issue is not known; the candidates were not narrowed"
+                return None
+        # an issue number, as scripts/issue-ref.py takes it; after the repository, because a new shell loses both values
+        if not re.fullmatch(r"[1-9][0-9]{0,8}", issue or ""):
+            return None
         # the merged pull requests that declare the issue, read from GitHub (#816)
         pulls, pull_files, why = "", set(), ""
-        if github_repo:
+        if own is not None:
             why = "the merged pull requests could not be read"
             try:
-                gh_rest.split_repo(github_repo)
                 got = issueprs.lookup(self.root, github_repo, issue, "merged")
                 declared = sorted((p for p in got["prs"] or [] if p["declared"]), key=lambda p: p["number"])
                 where = issueprs.name_of(got["repo"]) if got["repo"] else ""
@@ -201,8 +212,8 @@ class Scan:
                     why = f"no merged pull request declares #{issue}"
             except (issueprs.Unread, gh_rest.UsageError, gh_rest.GhError, OSError):
                 pass
-        # the local history: the commits that cite the number, bounded (#348): #31 does not find #310
-        grep = "--grep=" + issuerefs.git_ere(int(issue))
+        # the local history: the commits that cite the number, bounded (#348): #31 does not find #310; R#31 does (#993)
+        grep = "--grep=" + issuerefs.git_ere(int(issue), repo=own)
         commits = git_lines(self.root, ["log", "-E", grep, "--format=%h"])
         files = git_lines(self.root, ["log", "-E", grep, "--name-only", "--format=", "-z", "--no-renames",
                                       "--diff-merges=first-parent"], separator="\0")

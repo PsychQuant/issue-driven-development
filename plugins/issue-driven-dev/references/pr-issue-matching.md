@@ -81,14 +81,16 @@ MATCHED=$(printf '%s' "$MATCHED" | jq --arg t "$ISSUE_CREATED" 'map(select(.crea
 
 ## commit 訊息：同一條邊界（#348）
 
-找「引用 issue N 的 commit」也用上面的精篩：`#N` 前面不得緊鄰 `[A-Za-z0-9_/-]`，後面不得緊鄰數字。`git log --grep` 只是子字串比對，`#10` 會找到 `#107`、`x#100`、`owner/repo#10`。git 沒有 look-behind，所以 pattern 由 `scripts/issue-ref.py` 從 `scripts/lib/issuerefs.py`（`git_ere`）產出，呼叫端照下面寫，不自己拼：
+找「引用 issue N 的 commit」也用上面的精篩：`#N` 前面不得緊鄰 `[A-Za-z0-9_/-]`，後面不得緊鄰數字。`git log --grep` 只是子字串比對，`#10` 會找到 `#107`、`x#100`、`other/repo#10`。git 沒有 look-behind，所以 pattern 由 `scripts/issue-ref.py` 從 `scripts/lib/issuerefs.py`（`git_ere`）產出，呼叫端照下面寫，不自己拼：
 
 ```bash
-REF_RE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-ref.py" "$NUMBER") || exit 1   # 不是 issue 號：停下，空的 --grep 會命中每一個 commit
+REF_RE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-ref.py" --repo "$GITHUB_REPO" "$NUMBER") || exit 1   # 不是 issue 號或 OWNER/REPO：停下，空的 --grep 會命中每一個 commit
 git log --oneline -E --grep="$REF_RE"
 ```
 
-`--then " scope"` 讓一段文字接在號碼後面（`#N scope`）。呼叫點：`idd-update` Step 3、`idd-close` Step 1 與 Step 1.6（含 `scripts/close-final-state.py`，它以 `-E` 讀 pattern）、`idd-issue` Step 4.8、`idd-verify` Step 0.5、`idd-all-chain` 的報告、`idd-report`、`idd-reorganize` Step 2（由 `scripts/reorganize-downstream.py` 呼叫，#959），以及 `scripts/marketplace-members.py`（縮小發布候選，直接 import 模組）。`idd-verify` Step 0.7 比對的是已經抽出的 `#N` 清單，用整行比對（`grep -qx`）。`scripts/tests/commit-issue-ref` 檢查以上各點。
+**這個 repo 自己寫在前面也算（#993）。** `--repo OWNER/REPO` 是 issue 所在的 repo。這時 commit 寫 `#N` 或 `OWNER/REPO#N` 都是這張 issue（完整寫法不分大小寫，前面不得緊鄰 `[A-Za-z0-9_./-]`）；前面是別的 repo，仍是別的 issue。只認傳進去的那個名稱：`idd-verify` Step 0.5 與 `idd-report` 先用 `repo-current.py` 取現行名稱，改過名時不算前面寫舊名稱的 commit，改名之後才寫的也一樣，因為不會用舊名稱再查一次。會用舊名稱查的只有 `idd-reorganize` Step 2：`scripts/reorganize-downstream.py` 替它知道的每個名稱（現行的、使用者給的、`origin` 的）各取一個 pattern，一起查。其他步驟用手上的名稱，它還是舊名稱時，前面寫新名稱的 commit 不算。呼叫端一律傳 `--repo`；沒有填或不是 `OWNER/REPO` 時 script 以 exit 2 停下，不退回只找 `#N`，因為那樣會安靜地漏掉 commit。
+
+`--then " scope"` 讓一段文字接在號碼後面（`#N scope`）。呼叫點：`idd-update` Step 3、`idd-close` Step 1、Step 1.6（含 `scripts/close-final-state.py`，它以 `-E` 讀 pattern）、Step 4.5、cluster 結案的各份摘要與 `--retroactive` 的 Step 2、`idd-issue` Step 4.8、`idd-verify` Step 0.5、`idd-comment` 回覆的查證、`idd-all-chain` 的報告、`idd-report`、`idd-reorganize` Step 2（由 `scripts/reorganize-downstream.py` 呼叫，#959），以及直接 import 模組的 `scripts/marketplace-members.py`（縮小發布候選；沒有 `--github-repo` 時不知道是哪個 repo，只找 `#N`）、`scripts/ic-stale.py` 與 `scripts/no-repo-change.py`。`idd-verify` Step 0.7 比對的是已經抽出的 `#N` 清單，用整行比對（`grep -qx`）。`scripts/tests/commit-issue-ref` 檢查以上各點。
 
 ## 為什麼不用 GitHub 記下的引用（timeline 的 `cross-referenced`）
 
@@ -104,12 +106,14 @@ issue 所在的 repo 與放程式的 repo 是兩個 repo 時（issue tracker 與
 
 | `origin` | 查哪裡 | 算數的引用 |
 |---|---|---|
-| 就是 issue 的 repo | issue 的 repo | 上面的精篩（`#N`） |
+| 就是 issue 的 repo | issue 的 repo | 上面的精篩（`#N`），或 `<issue 的 repo>#N` 的完整寫法（#993） |
 | github.com 上的另一個 repo（獨立的程式 repo、fork、站在無關的 clone 用 `--repo`） | `origin` 那個 repo | **只有** `<issue 的 repo>#N` 的完整寫法（不分大小寫；前面不得緊鄰 `[A-Za-z0-9_./-]`，後面不得緊鄰數字）。那邊的裸 `#N` 是它自己的編號，一律不算 |
 | 另一個 host 上的 repo | 不查 | 呼叫端印出「沒有查」，不當成「沒有 PR」 |
 | 沒有 `origin`，或 URL 讀不成一個 repo | 不查 | 與 #813 之前相同 |
 
-因為只認完整寫法，fork 與無關的 clone 不會誤中：它們的 PR 不會在號碼前面寫 issue repo 的名字。宣告與提及的分法、時序檢查（PR 不得早於 issue）與上面相同。
+第一列的完整寫法只用在讀已合併 PR 的兩個呼叫端（`marketplace-members.py`、`ic-stale.py`）。會擋人的檢查（`check-existing-work.sh`、`idd-close` Step 1.5 與 1.55），以及同樣讀已合併 PR 的 `idd-close` Step 4.5 與 `no-repo-change.py`，在 issue 的 repo 裡照舊只認 `#N`。
+
+第二列因為只認完整寫法，fork 與無關的 clone 不會誤中：它們的 PR 不會在號碼前面寫 issue repo 的名字。宣告與提及的分法、時序檢查（PR 不得早於 issue）與上面相同。
 
 **開工前的檢查（#861）**：`check-existing-work.sh` 在 `origin` 是 github.com 上的另一個 repo 時，另外讀那個 repo 的 open 與已合併 PR，照完整寫法算 E1、E2、E3（證據帶 `"repo"`，`ref` 寫成 `PR OWNER/REPO#n`）；兩份清單一次呼叫各讀一次，不隨 issue 數增加。branch 本來就讀 `origin`，所以預設 branch 與「已 merge 的殘留」也改以那個 repo 為準。兩份清單分開讀：一份讀不到，另一份的證據照算。「已 merge 的殘留」看讀到的那幾頁裡每一張已合併 PR 的 head，不管它是不是早於 issue 建立（至少最新的 100 筆已關閉的 PR；更早的認不出來，與 issue repo 的清單相同）。有清單讀不到或沒讀完時（沒讀完是逐張看的：讀到的最舊一筆比那張 issue 早，對它就是讀完，#954）：有確定會擋的證據仍是 `blocked`，其餘一律 `unknown`，包括原本會是 `resume` 的（沒讀到的 PR 裡可能有會擋的）；證據照列。`origin` 在別的 host 時不讀，`notes` 寫明。帶 `--skip-branches` 時不看 `origin`。`idd-close` Step 1.5 不用這些帶 `repo` 的證據，它用 `issue-prs.py`。
 

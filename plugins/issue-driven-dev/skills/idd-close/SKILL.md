@@ -43,7 +43,7 @@ allowed-tools:
 
 `idd-close #34 #36 #38` cluster close：refuse 若任一 issue checklist gate 失敗、refuse 若 PR 未 merge。通過後 **per issue 各自 fetch 該 issue 在 PR 裡的 commits**（`git log -E --grep`，pattern 來自 `scripts/issue-ref.py`，過濾 PR commit range），各寫獨立 closing summary，再依序 `gh issue close`。
 
-完整契約見 [batch-and-cluster.md](../../references/batch-and-cluster.md)。**不**會合併出一份 batch summary — 每個 issue 仍要它自己的 root cause / solution / verification trail，那是 closing comment 的審計價值核心，不能省。Phase=`closed` 各自 auto-update。
+完整契約見 [batch-and-cluster.md](../../references/batch-and-cluster.md)。找 commit 一律帶 `--repo <OWNER/REPO>`（#993）。**不**會合併出一份 batch summary — 每個 issue 仍要它自己的 root cause / solution / verification trail，那是 closing comment 的審計價值核心，不能省。Phase=`closed` 各自 auto-update。
 
 設計理由：closing summary 是 IDD 紀律最神聖的部分（pretend N 個 issue 共一份 summary = 偷懶 hallucinate）。Cluster mode 只省「重複打 N 次 `/idd-close #N`」的肌肉動作，不省 audit content。
 
@@ -101,7 +101,7 @@ rm -f "$MEETING_COMMENTS"
 | Step 1 前置條件 | 由下一列的 Precondition **取代**（正常流程要 issue 是 open；這個模式要它已經 CLOSED 而且沒有結案摘要）|
 | **Precondition**（retroactive 專屬）| **兩段，缺一不可**。(a) **執行** `check-closed-without-summary.sh --issue N`：`rc != 10` 一律 abort。(b) `rc == 10` **不是許可** —— 你必須自己讀完該 issue 的全部 comment 才能決定，並把依據寫進 draft（見下方「許可由讀者供給」）。draft 前一次、post 前再一次（防 stale list / race / double-post）。|
 | Step 1.4 attachment 檢查 | **照常**（只警告、不擋：補寫的摘要同樣可能引用附件路徑）|
-| Step 2 draft | **reuse，但 `### Verification` section 特別處理** —— 從 `git log -E --grep`（pattern 來自 `scripts/issue-ref.py`；Changes）+ 該 issue 既有的 `## Diagnosis` / `## Implementation Complete` / `## Verify` comments + body reconstruct 五段式。**標題改成** `## Closing Summary (retroactive — auto-closed via <channel>)`。reconstruct 不足 → 標 **「best-effort reconstruction」**，不假裝完整。**`### Verification` 的捏造風險最高 —— 見下方「Verification honesty 鐵律」。** |
+| Step 2 draft | **reuse，但 `### Verification` section 特別處理** —— 從 `git log -E --grep`（pattern 來自 `scripts/issue-ref.py --repo <OWNER/REPO> N`；Changes）+ 該 issue 既有的 `## Diagnosis` / `## Implementation Complete` / `## Verify` comments + body reconstruct 五段式。**標題改成** `## Closing Summary (retroactive — auto-closed via <channel>)`。reconstruct 不足 → 標 **「best-effort reconstruction」**，不假裝完整。**`### Verification` 的捏造風險最高 —— 見下方「Verification honesty 鐵律」。** |
 | Step 3 confirm | **強制，無無人值守路徑**（round 12）—— 把 draft 給 user 確認再 post。以前這是「預設」，也就是可以被關掉的；而在 helper 交出許可權之後，人是唯一還能回答「這張 issue 到底有沒有摘要」的環節，關掉它等於沒有任何一層在判斷。confirm 仍**不是** verification —— cold-read + batch 容易 rubber-stamp，所以下方鐵律把誠實寫死進 draft，不靠 confirm 兜底。|
 | Step 3.5 follow-up 關鍵字 | **照常**（掃的是 draft，在 Step 4 貼出之前；這個模式一定有人在場，所以照常詢問。重建出來的摘要提到的後續事項可能早就開過 issue：開之前先查有沒有同一件事的 issue）|
 | Step 3.6 Residue | **照常**（Diagnosis 宣告過的 residue 因為 gate 被繞過，從來沒有人確認過；補寫摘要時是補上這一步的時機）|
@@ -505,10 +505,13 @@ gh issue view $NUMBER --repo $GITHUB_REPO --json state,title,body
 
 確認：
 - Issue 是 open 狀態
-- 有相關的 commit 引用 #NNN
+- 有相關的 commit 引用 #NNN（寫成 `<這個 repo>#NNN` 的也算，#993）
 
 ```bash
-REF_RE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-ref.py" "$NUMBER") || { echo "✗ Step 1: '$NUMBER' is not an issue number" >&2; exit 1; }   # 有邊界的比對（#348）
+NUMBER='<N>'; GITHUB_REPO='<OWNER/REPO>'   # this close's values (#414)
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" repo="$GITHUB_REPO" || exit 1
+# 有邊界的比對（#348）；這個 repo 自己的 `OWNER/REPO#N` 也是這張 issue（#993）
+REF_RE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-ref.py" --repo "$GITHUB_REPO" "$NUMBER") || { echo "✗ Step 1: the commits of #$NUMBER cannot be looked up (reason above)" >&2; exit 1; }
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/cloud-close-prep.sh" history || echo "⚠ Step 1: the commits of #$NUMBER were not checked — an empty list below is not 'no commit'"   # #779
 CLOUD_TIP=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/cloud-close-prep.sh" tip) || echo "⚠ Step 1: commits merged after this clone was made were not checked"   # empty outside a cloud session
 git log --oneline -E --grep="$REF_RE" HEAD ${CLOUD_TIP:+"$CLOUD_TIP"} -- | head -10
@@ -900,6 +903,8 @@ Step 0 的 structural gate 防 **honest forgetting**(`- [ ]` 沒打勾不能關)
 #### 實作
 
 ```bash
+NUMBER='<N>'; GITHUB_REPO='<OWNER/REPO>'   # this close's values (#414)
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" repo="$GITHUB_REPO" || exit 1
 # 1. 從 Step 0 拿到所有 - [x] bullets(已通過 structural gate)
 CHECKED_BULLETS=$(...)  # 結構: [(source_section, bullet_text), ...]
 
@@ -907,12 +912,12 @@ CHECKED_BULLETS=$(...)  # 結構: [(source_section, bullet_text), ...]
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/cloud-close-prep.sh" history --cwd "$PWD" || {
     echo "⚠ the history of this clone is not whole — semantic gate not run; say so in the report and ask (the row 'not run' below)"; exit 0; }
 
-# 2. 收集 #NNN 的 commit log + changed files(N 就是前面各步驟的 $NUMBER)
+# 2. 收集 #NNN 的 commit log + changed files(N 就是上面的 $NUMBER)
 # >>> issue-commits
 N="${NUMBER:-${N:-}}"
-# 有邊界的比對（#348）：`#10` 不算 `#107`、`owner/repo#10` 的 commit。建不出 pattern（N 不是 issue 號、script 不在）就不查：
-# 空的 --grep 會命中每一個 commit
-REF_RE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-ref.py" "$N" 2>/dev/null) || REF_RE=""
+# 有邊界的比對（#348）：`#10` 不算 `#107` 的 commit。前面寫的是這個 repo（$GITHUB_REPO#10）就算，是別的 repo 就不算（#993）。
+# 建不出 pattern（N 不是 issue 號、repo 沒填、script 不在）就不查：空的 --grep 會命中每一個 commit
+REF_RE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-ref.py" --repo "$GITHUB_REPO" "$N") || REF_RE=""
 COMMIT_LOG=""; CHANGED_FILES=""; CLOUD_TIP=""; CLOUD_UNREAD=""
 if [ -n "$REF_RE" ]; then
   # #779：雲端的 clone 可能比合併還舊，origin 的預設 branch 一起讀；本機時 CLOUD_TIP 是空的
@@ -930,7 +935,7 @@ QUOTED_NAMES=$(printf '%s\n' "$CHANGED_FILES" | grep '^"' || true)
 # <<< issue-commits
 
 if [ -z "$REF_RE" ]; then
-    echo "⚠ the commits of #${N} could not be looked up (not an issue number, or scripts/issue-ref.py is missing) — semantic gate not run; say so in the report"
+    echo "⚠ the commits of #${N} could not be looked up (reason above) — semantic gate not run; say so in the report"
     exit 0
 fi
 if [ -z "$COMMIT_LOG" ] && [ -n "$CLOUD_UNREAD" ]; then
@@ -1481,17 +1486,19 @@ else
         if [[ -z "$ROUTE_TIP" ]]; then
           echo "routing outcome not recorded: #$NUMBER has no pull request and the default branch of origin could not be read (non-fatal)" >&2
         else
-          # `#N` with the guards of references/pr-issue-matching.md (not owner/repo#N of another repository, not
-          # #N0), or this issue's own repository written in front (the form a separate code repository uses).
-          ROUTE_RE="(^|[^A-Za-z0-9_./-])(${GITHUB_REPO//./[.]})?#${NUMBER}([^0-9]|\$)"
+          # The same pattern as Step 1.6 (#993): `#N` with the guards of references/pr-issue-matching.md, or this
+          # issue's own repository written in front (the form a separate code repository uses).
           # "git log printed no hash" is "no commit names the issue" only when the search ran and had the whole
-          # history: a failed git log, or a shallow clone (history cut below some commit), cannot say so.
-          ROUTE_HIT=$(git -C "$REPO_PATH" log -1 --format=%H -E --grep="$ROUTE_RE" "$ROUTE_TIP" 2>/dev/null); ROUTE_LOG_RC=$?
+          # history: no pattern, a failed git log, or a shallow clone (history cut below some commit), cannot say so.
+          ROUTE_HIT=""; ROUTE_LOG_RC=1
+          if ROUTE_RE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-ref.py" --repo "$GITHUB_REPO" "$NUMBER") && [[ -n "$ROUTE_RE" ]]; then
+            ROUTE_HIT=$(git -C "$REPO_PATH" log -1 --format=%H -E --grep="$ROUTE_RE" "$ROUTE_TIP" 2>/dev/null); ROUTE_LOG_RC=$?
+          fi
           ROUTE_SHALLOW=$(git -C "$REPO_PATH" rev-parse --is-shallow-repository 2>/dev/null) || ROUTE_SHALLOW=""
           if [[ "$ROUTE_LOG_RC" -eq 0 && -n "$ROUTE_HIT" ]]; then
             OUTCOME="merged"     # a commit that is seen is evidence, whatever else could not be read
           elif [[ "$ROUTE_LOG_RC" -ne 0 || "$ROUTE_SHALLOW" != false ]]; then
-            echo "routing outcome not recorded: #$NUMBER has no pull request and the history of the default branch could not be searched whole (git log failed, or this clone is shallow) (non-fatal)" >&2
+            echo "routing outcome not recorded: #$NUMBER has no pull request and the history of the default branch could not be searched whole (no pattern for its commits, git log failed, or this clone is shallow) (non-fatal)" >&2
           elif [[ "$ROUTE_PRS" = failed ]]; then
             echo "routing outcome not recorded: the merged pull requests of #$NUMBER could not be looked up, and no commit on the default branch names it (non-fatal)" >&2
           elif python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/no-repo-change.py" --cwd "$REPO_PATH" --repo "$GITHUB_REPO" --issue "$NUMBER" >&2; then
@@ -1526,10 +1533,10 @@ outcome 只由下表決定，封閉列舉，不得依性質相似類推（#601�
 | 沒有 | `origin` 的預設 branch 上沒有 commit 引用這張 issue | `abandoned`（沒有改動就結案，例如 wontfix） |
 | 沒有 | 同上，而且 `scripts/no-repo-change.py` 回 `none`：Implementation Complete 寫了 `**Repository change**: none`、checklist 全部勾完、查得到的 PR 與 commit 都沒有這張（#866） | 不寫，印一行原因：做完但 repo 內沒有改動，不是放棄 |
 | 沒有 | `origin` 的預設 branch 讀不到（沒有 `origin`、連不上、不在 git repo 裡） | 不寫，印一行原因 |
-| 沒有 | 沒找到 commit，但 `git log` 失敗或這個 clone 是 shallow（歷史不完整） | 不寫，印一行原因：沒搜完整段歷史，不能說沒有 |
+| 沒有 | 沒找到 commit，但 commit 的 pattern 建不出來、`git log` 失敗或這個 clone 是 shallow（歷史不完整） | 不寫，印一行原因：沒搜完整段歷史，不能說沒有 |
 | 查不到 | 已合併 PR 的清單讀不到（或讀滿上限而沒有符合的；`origin` 是另一個 repo 而它的清單讀不到、沒讀完或不在 github.com 也算，#813），預設 branch 上也沒有 commit 引用 | 不寫，印一行原因：不知道有沒有 PR，不能記成 `abandoned` |
 
-「這張 issue 的 PR」是呼叫端給的 `$PR_NUMBER`；沒有給時，取 Step 1.5 的 `$EW_JSON` 裡的宣告 PR；兩者都沒有時（shell 變數不跨 Bash 呼叫，這一段常常是單獨執行的），區塊自己查已合併的 PR：清單讀到上限 1000 筆，內文在 code fence 之外有一行以 `Refs`／`Closes`／`Fixes`／`Resolves` 開頭、並帶精確比對的 `#N` 才算（與 `check-existing-work.sh` 的宣告規則相同）。`$EW_JSON` 那一條取的是宣告這張 issue 的已合併 PR（`check-existing-work.sh` 的證據 E3，有好幾個時取編號最大的，也就是最新的）。只在說明裡提到這張 issue 的 PR 不算。引用的比對用 `references/pr-issue-matching.md` 的精篩（`#N` 前面不是 repo 引用的字元、後面不是數字），另外認 `<這張 issue 的 repo>#N` 的寫法（程式放在獨立 repo 時的寫法）。預設 branch 的名稱由 `origin` 自己回答（`scripts/origin-repo.py default-branch`，#494），讀的是 fetch 回來的那個 commit。
+「這張 issue 的 PR」是呼叫端給的 `$PR_NUMBER`；沒有給時，取 Step 1.5 的 `$EW_JSON` 裡的宣告 PR；兩者都沒有時（shell 變數不跨 Bash 呼叫，這一段常常是單獨執行的），區塊自己查已合併的 PR：清單讀到上限 1000 筆，內文在 code fence 之外有一行以 `Refs`／`Closes`／`Fixes`／`Resolves` 開頭、並帶精確比對的 `#N` 才算（與 `check-existing-work.sh` 的宣告規則相同）。`$EW_JSON` 那一條取的是宣告這張 issue 的已合併 PR（`check-existing-work.sh` 的證據 E3，有好幾個時取編號最大的，也就是最新的）。只在說明裡提到這張 issue 的 PR 不算。PR 內文的引用用 `references/pr-issue-matching.md` 的精篩（`#N` 前面不是 repo 引用的字元、後面不是數字）；commit 的引用用 `scripts/issue-ref.py --repo` 的 pattern，和 Step 1.6 同一條，所以 `<這張 issue 的 repo>#N` 也算（程式放在獨立 repo 時的寫法，#993）。預設 branch 的名稱由 `origin` 自己回答（`scripts/origin-repo.py default-branch`，#494），讀的是 fetch 回來的那個 commit。
 
 Append-only — original `in_review` record from `idd-verify` Step 5d stays for audit trail.
 
@@ -1815,7 +1822,7 @@ This turns a question into a silent skip, so it happens only on positive evidenc
 1. `$NUMBER` is a number.
 2. The `marketplace.json` that lists the candidates is the repository's own, and the directory of every candidate in the repository is known: a path entry, or a `git-subdir` of this repository whose `path` is a directory in it with files that git tracks, whatever `ref` or `sha` it names (#998). A marketplace above the repository and a `github` or `url` entry are not a host.
 3. `$REPO_ROOT` is the top of a git working tree.
-4. The issue's change was found: a merged pull request that declares the issue and whose file list was read whole (#816), or the commit lookup of Step 1.6 (bounded, #348: `git log -E --grep` with the pattern of `scripts/issue-ref.py`) finds at least one commit. Nothing found, or git failing, is not evidence that nothing was touched.
+4. The issue's change was found: a merged pull request that declares the issue and whose file list was read whole (#816), or the commit lookup of Step 1.6 (bounded, #348: `git log -E --grep` with the pattern of `scripts/issue-ref.py --repo`) finds at least one commit. Nothing found, or git failing, is not evidence that nothing was touched.
 5. What was found changed at least one file.
 6. When no candidate was touched: every entry of that `marketplace.json` is accounted for. None was left not judged, and every path entry is a directory in the repository. Otherwise the change may be about the entry that is not accounted for, and the candidates stay as they were.
 
