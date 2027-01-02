@@ -7,7 +7,7 @@ idd-ask	5
 idd-clarify	14	# 12 variables, and the arguments in the flag loop of Step 1 ($#, $1)
 idd-close	49	# 48 variables, and patch_closing_comment_append, which another block defines
 idd-comment	17
-idd-config	1
+idd-config	0
 idd-diagnose	33
 idd-discuss	0
 idd-edit	0
@@ -16,7 +16,8 @@ idd-implement	36	# 33, and 3 in a block that stands in a quote
 idd-issue	82
 idd-list	14	# 12, and 2 in a block that stands in a quote
 idd-plan	12
-idd-reorganize	2
+idd-release	0
+idd-reorganize	0
 idd-report	15
 idd-update	7
-idd-verify	88	# 69 variables, 18 in the long fence of the workflow backend, and 1 because that fence has no language yet
+idd-verify	86	# 69 variables, 16 in the long fence of the workflow backend, and 1 because that fence has no language yet

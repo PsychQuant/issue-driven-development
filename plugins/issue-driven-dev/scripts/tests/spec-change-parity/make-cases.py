@@ -194,7 +194,8 @@ ready = {"openspec/specs/.gitkeep": "", ".spectra.yaml": "a: 1\n"}
 for name, platform, programs, content in (
     ("ready", "darwin-arm64", {"spectra": made}, ready), ("install", "darwin-arm64", {}, ready),
     ("install-linux", "linux-x64", node, ready), ("old-node", "linux-x64", {**node, "node": "echo v20.1.0\n"}, ready),
-    ("platform", "freebsd-x64", node, ready), ("no-openspec", "darwin-arm64", {"spectra": made}, {}),
+    ("platform", "freebsd-x64", node, ready), ("windows", "windows-x64", node, ready),
+    ("no-openspec", "darwin-arm64", {"spectra": made}, {}),
 ):
     case(f"preflight-{name}", "preflight", "--cwd", ".", "--can-write", "yes", "--platform", platform, "--appdir", "it's an app",
          commits=[("a", content)], programs={"spectra": "exit 1\n", **programs} if name == "ready" else programs)

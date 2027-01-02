@@ -349,8 +349,9 @@ while IFS= read -r gf; do
   fi
   # Page 2 exists on real repos. Without --paginate every collaborator past the
   # first page is treated as unverified and the gate aborts the post.
-  if grep -q 'repos/\$OWNER/\$REPO/collaborators' "$gf"; then
-    if grep -E 'repos/\$OWNER/\$REPO/collaborators' "$gf" | grep -q -- '--paginate'; then
+  # ($MENTION_LIST: collaborators, or assignees in a cloud session, #958)
+  if grep -qE 'repos/\$OWNER/\$REPO/(collaborators|\$MENTION_LIST)' "$gf"; then
+    if grep -E 'repos/\$OWNER/\$REPO/(collaborators|\$MENTION_LIST)' "$gf" | grep -q -- '--paginate'; then
       pass "$rel: the collaborator fetch is paginated"
     else
       fail "$rel: the collaborator fetch is paginated" \

@@ -876,6 +876,11 @@ for rc in 1 2 3 4 10; do
   case "$rc" in 1|2) want=person ;; *) want=anytime ;; esac
   assert_eq "never started, the local CI gate exits $rc: rerun" "$want" "$(printf '%s' "$OUT" | field rerun)"
 done
+# spec-example: local-ci-gate / the reason of a stop names what may still be running
+pr_scenario left-running; ci_gate 2; printf 'idd-ci-gate: process group 4711 was not stopped and may still be running (the system refused the signal)\n' > "$S/gh/ci-gate.stderr"; run_stage
+stop_case "the gate could not stop its check" "to see it; process group 4711 was not stopped and may still be running"
+pr_scenario left-running-local; job_answer not-acquired bash32 51; checks 1 1 bash32:cancel:51; local_gate 0 2; printf 'idd-ci-gate: process group 4712 was not stopped and may still be running (the system refused the signal)\n' > "$S/gh/ci-gate.stderr"; run_stage
+stop_case "… nor in the place of the remote checks" "--mode local to see it; process group 4712 was not stopped and may still be running"
 pr_scenario idle-status-error; job_answer not-acquired bash32 51; checks 1 1 bash32:cancel:51; local_gate 4 0; run_stage
 stop_case "never started, the gate cannot read its configuration" "the local CI gate cannot take their place (error, exit 4)"
 pr_scenario idle-and-failed; job_answer not-acquired bash32 51; job_answer ran-and-failed suites 52; checks 1 1 bash32:cancel:51 suites:fail:52; local_gate 0 0; run_stage
@@ -1251,6 +1256,7 @@ cs = json.load(open(sys.argv[1]))
 if sys.argv[2] == "high": cs[-1]["body_html"] = cs[-1]["body_html"].replace("<td>LOW</td>", "<td>HIGH</td>")
 if sys.argv[2] == "gaps": cs[-1]["body_html"] += "<h3>Process Gaps</h3><ul><li>logic reviewer timed out</li></ul>"
 if sys.argv[2] == "codex": cs[-1]["body_html"] = cs[-1]["body_html"].replace("<td>x</td>", "<td>cross-model pass incomplete</td>")
+if sys.argv[2] == "agent": cs[-1]["body_html"] = cs[-1]["body_html"].replace("<td>x</td>", "<td>cross-model agent did not complete</td>")
 json.dump(cs, open(sys.argv[1], "w"))
 EOF
 }
@@ -1259,6 +1265,8 @@ stop_case "a HIGH finding filed as Follow-up (r6 #1)" "serious finding"
 pr_scenario gaps; serious_report "$PASS_LINE" "" gaps; run_stage; stop_case "a Process Gaps section (r6 #1)" "degraded"
 pr_scenario nocodex; serious_report "**PASS** — 0 blocking, 0 in-scope fix, 1 follow-up" "Follow-up:x" codex; run_stage
 stop_case "a missing cross-model pass (r6 #8)" "degraded"
+pr_scenario noagent; serious_report "**PASS** — 0 blocking, 0 in-scope fix, 1 follow-up" "Follow-up:x" agent; run_stage
+stop_case "the agent of the cross-model seat did not get to its end (#966)" "degraded"
 # spec-example: idd-pr-hitl-modes / what the close stage does with the Round check line
 round_report() { rm -f "$S/gh/comments.json"; ROUND_CHECK="$1" verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE"; run_stage; }
 pr_scenario round-covered; round_report "Round check: cross-model completed; severity 1 / 1 covered"; merged_case "the cross-model seat completed and the severities were compared"
@@ -1457,6 +1465,7 @@ GAPS="$ONLY_GAP|security: Agent failed → coordinator fallback" seat_case seat-
 GAPS="$ONLY_GAP; security: coordinator fallback" seat_case seat-one-item LOW "$PASS_LINE" ""; accept_run; stop_case "… named in the same item" "shows another gap"
 seat_case seat-tail LOW "$PASS_LINE" ""; seat_reads "reviewers completed" "reviewers completed (logic failed twice; the coordinator reviewed it)"; accept_run; stop_case "… only words after the count say so" "shows another gap"
 seat_case seat-engine LOW "$PASS_LINE" ""; seat_reads "5 / 6 reviewers" "logic: Agent failed, coordinator fallback<br>5 / 6 reviewers"; accept_run; stop_case "… only a line below Engine says so" "shows another gap"
+seat_case seat-agent LOW "$PASS_LINE" ""; seat_reads "5 / 6 reviewers" "codex: cross-model agent did not complete<br>5 / 6 reviewers"; accept_run; stop_case "the agent of the seat did not get to its end: no used-up quota (#966)" "shows another gap"
 REVIEWERS="4 / 6" seat_case seat-four LOW "$PASS_LINE" ""; accept_run; stop_case "… only the reviewers line says so" "shows another gap"
 WHY="declined by the user" seat_case seat-declined LOW "$PASS_LINE" ""; accept_run; stop_case "the seat was declined, its quota was not used up" "does not say that this seat is missing for its quota"
 GAPS="$ONLY_GAP|security: Agent failed" seat_case seat-way-other LOW "$PASS_LINE" ""; retry_stage; stop_case "two gaps, and nobody decided" "degraded"; no_seat_way "two gaps"
@@ -3506,13 +3515,15 @@ db_init --merged-branch ""; assert_exit "init: an empty --merged-branch (a lost 
 # spectra-scenario: idd-verify / The call cannot be ended when its time is up / a call that cannot be ended
 init_cannot_end() { # how ../verify-round/probe-end.py lets the signal fail, "left" when the call still runs afterwards
   local left=""; rm -f "$STATE"
-  out=$(python3 "$HERE/../verify-round/probe-end.py" "$1" "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch idd/7-x --default main --review no --in-chain no --stop none --merged-branch delete --rest-root none --rest-token none --codex-call "$S/probe-call" 2>&1)
+  out=$(HOME="$S/governed" IDD_PLUGIN_DIRS="" python3 "$HERE/../verify-round/probe-end.py" "$1" "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch idd/7-x --default main --review no --in-chain no --stop none --merged-branch delete --rest-root none --rest-token none --codex-call "$S/probe-call" 2>&1)
   assert_exit "init: the call of the probe cannot be ended ($1) → 0" 0 $?
   [ -z "${2:-}" ] || left=" the call (pid $(cat "$S/probe-call.pid" 2>/dev/null)) could not be ended;"   # #885
-  assert_grep "init: … cannot tell${2:+, with the pid of the call that still runs}" "cross-model probe: cannot tell (no answer in time);$left the seat is dispatched as usual" "$out"
+  assert_grep "init: … cannot tell${2:+, with the pid of the call that still runs}" "cross-model probe: asked with the model base-1 (references/defaults.json of codex-pro 0.9.0): cannot tell (no answer in time);$left the seat is dispatched as usual" "$out"
   assert_eq "init: … the run state is written and does not say that the quota is used up" "False" "$([ ! -f "$STATE" ] || field cross_model_quota < "$STATE")"
   kill $(cat "$S/probe-call.pid" 2>/dev/null) 2>/dev/null; rm -f "$S/probe-call.pid"
 }
+GOV="$S/governed/.claude/plugins/cache/codex-pro/codex-pro/0.9.0/references"; mkdir -p "$GOV" "$S/bare-home"
+echo '{"model": "base-1", "effort": "xhigh", "max_time": 600}' > "$GOV/defaults.json"
 printf '#!/bin/sh\n' > "$S/probe-call"; chmod +x "$S/probe-call"
 init_cannot_end ended
 init_cannot_end eperm
@@ -3521,6 +3532,35 @@ mkdir -p "$S/probe-tmp"   # what the call writes at the end stays there
 printf '#!/bin/sh\necho $$ > "%s"\nexec sleep 60\n' "$S/probe-call.pid" > "$S/probe-call"
 TMPDIR="$S/probe-tmp" init_cannot_end refused left
 TMPDIR="$S/probe-tmp" init_cannot_end writes left
+
+# #971: the probe of init names the model of the seat. strict-call has none of its own and refuses without one; own-call has
+# one. Both say that the quota is used up
+cat > "$S/strict-call" <<'EOF'
+#!/bin/sh
+m=""; e=""; while [ $# -gt 0 ]; do case "$1" in --model) m="$2" ;; --effort) e="$2" ;; esac; shift; done
+printf '%s' "$m" > "$0.model"
+case "$0" in */strict-call) [ -n "$m" ] && [ -n "$e" ] || { echo "error: --model and --effort are required" >&2; exit 1; } ;; esac
+echo 'error: HTTP 429: {"type":"usage_limit_reached"}' >&2; exit 1
+EOF
+chmod +x "$S/strict-call"; cp "$S/strict-call" "$S/own-call"
+init_probe() { # the home, the codex-call, the model it is to be given, cross_model_quota, the line
+  rm -f "$STATE" "$S/$2.model"
+  out=$(HOME="$S/$1" IDD_PLUGIN_DIRS="" python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch idd/7-x --default main --review no --in-chain no --stop none --merged-branch delete --rest-root none --rest-token none --codex-call "$S/$2" 2>&1)
+  assert_exit "init: $2, $1 → 0" 0 $?; assert_eq "init: … the model that the call gets" "$3" "$(cat "$S/$2.model")"
+  assert_eq "init: … cross_model_quota" "$4" "$(field cross_model_quota < "$STATE")"
+  assert_eq "init: … the line" "cross-model probe: $5" "$(printf '%s\n' "$out" | grep '^cross-model probe')"
+}
+# spectra-scenario: idd-pr-hitl-modes / A codex-call without a model of its own / what the start-up probe names
+init_probe governed strict-call base-1 True "the quota is used up; the answer gives no reset time"
+init_probe governed own-call base-1 True "the quota is used up; the answer gives no reset time"
+init_probe bare-home strict-call "" False "no model could be resolved (codex-pro is not installed), asked without one: cannot tell (exit 1); the seat is dispatched as usual"
+printf '#!/bin/sh\nprintf base-1 > "$0.model"; echo "error: HTTP 400: no such model" >&2; exit 1\n' > "$S/refuses-call"; chmod +x "$S/refuses-call"
+init_probe governed refuses-call base-1 False "asked with the model base-1 (references/defaults.json of codex-pro 0.9.0): cannot tell (exit 1, HTTP 400); the seat is dispatched as usual"
+init_probe bare-home own-call "" True "no model could be resolved (codex-pro is not installed), asked without one: the quota is used up; the answer gives no reset time"
+mkdir -p "$C/.codex-pro"; echo 'model: project-3' > "$C/.codex-pro/profile.yaml"
+init_probe governed strict-call project-3 True "the quota is used up; the answer gives no reset time"
+echo 'model: --output' > "$C/.codex-pro/profile.yaml"
+init_probe governed strict-call "" False "no model could be resolved (the model in .codex-pro/profile.yaml of the project is not a value that can be passed on), asked without one: cannot tell (exit 1); the seat is dispatched as usual"
 
 # spec-example: idd-pr-hitl-modes / delete-branch by the pull request and the two tips
 merged_run db-both; land_squash

@@ -6,7 +6,8 @@
 # from the parallel-ai-agents plugin cache (MIN_PAI ≥ 2.19.0, the
 # codexModel/codexEffort contract floor); model/effort/max-time governance
 # resolves from codex-pro's profile contract (MIN_CODEX_PRO ≥ 0.7.0,
-# defaults.json + two profile.yaml layers) and is passed EXPLICITLY. A stale
+# defaults.json + two profile.yaml layers; scripts/lib/codexprofile.py, #971)
+# and is passed EXPLICITLY. A stale
 # hard-pin, or a re-vendored bin/codex-call, fails here instead of drifting
 # silently (the #251 failure class, now guarded one level up).
 #
@@ -57,7 +58,15 @@ refute_output_grep "skill: no '≥ 2.18.0' floor in prose"        '≥ 2.18.0'  
 refute_output_grep "skill: Engine example is not 2.18.0"        'pai-ensemble 2.18.0'   "$VERIFY"
 
 # ── governance resolution: codex-pro contract, fail-fast ──
-assert_output_grep "skill: MIN_CODEX_PRO gate"                  'MIN_CODEX_PRO="0.7.0"' "$VERIFY"
+# #971: one function resolves it; the skill asks for the values and does not parse the files by itself
+PROFILE="$PLUGIN_ROOT/scripts/lib/codexprofile.py"
+assert_file_exists "resolver exists" "$PROFILE"
+assert_output_grep "resolver: MIN_CODEX_PRO gate"               'MIN_CODEX_PRO = "0.7.0"' "$PROFILE"
+assert_output_grep "skill: the values come from the resolver"   'verify-round.py" codex-profile --cwd' "$VERIFY"
+assert_output_grep "skill: the Engine line says what the seat ran with" '+ Codex (${CODEX_DESC})"' "$VERIFY"
+assert_output_grep "skill: … on the manual fan-out too"          '+ Codex (${CODEX_DESC}, run_in_background)"' "$VERIFY"
+refute_output_grep "skill: no second resolution"                'CP_DEFAULTS'           "$VERIFY"
+refute_output_grep "resolver: no model name of its own"         'gpt-'                  "$PROFILE"
 assert_output_grep "skill: reads codex-pro defaults.json"       'defaults.json'         "$VERIFY"
 assert_output_grep "skill: canonical tier passes codexModel"    'codexModel'            "$VERIFY"
 assert_output_grep "skill: one-step install instruction"        'claude plugin install codex-pro@codex-pro' "$VERIFY"
