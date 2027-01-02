@@ -59,17 +59,19 @@ SCP_PATH = re.compile(r":[A-Za-z0-9_~/.$<{]")   # `<`, `$`, `{`: a placeholder f
 RESERVED_TLDS = ("example", "test", "invalid", "localhost")
 
 # #953. `/home` is a web route and a source folder too, so only the start of an absolute path counts: not below a host, a
-# folder or a variable, and not an import alias (`@/home`). It does count after `file://`, a compiler's -I and -L, the
-# escaped line end of a log, and curl's `=@`. ASCII classes: a path directly after a Chinese word counts.
+# folder or a variable, and not an import alias (`@/home`). It does count after `file://` and curl's `=@`, and both forms
+# after a compiler's -I and -L and the escaped line end of a log. ASCII classes: a path directly after a Chinese word counts.
+# Which forms are missed and which are refused by mistake: capability gh-egress-identifier-net.
 # `[/]`: no line here looks like a home path to the scan of the added lines (lib/cloud-session.sh).
 ACCOUNT = r"([A-Za-z0-9_][A-Za-z0-9_.-]*)"
-LINUX_HOME = re.compile(r"(?:(?<=file://)|(?<=-[IL])|(?<=\\[nrt])|(?<==@)|(?<![A-Za-z0-9_.~$}/)\]%@#]))"
-                        r"(/home[/])" + ACCOUNT)
-WINDOWS_HOME = re.compile(r"(?i)(?<![A-Za-z0-9])([A-Z]:)\\+(Users)\\+" + ACCOUNT)   # `\\+`: JSON doubles the backslash
+AFTER_LETTER = r"(?<=-[IL])|(?<=\\[nrt])"
+LINUX_HOME = re.compile(r"(?:" + AFTER_LETTER + r"|(?<=file://)|(?<==@)|(?<![A-Za-z0-9_.~$}/)\]%@#]))(/home[/])" + ACCOUNT)
+# `[\\/]+`: JSON doubles the backslash, and some programs write slashes or mix the two
+WINDOWS_HOME = re.compile(r"(?:" + AFTER_LETTER + r"|(?<![A-Za-z0-9]))(?i:([A-Z]:)[\\/]+(Users)[\\/]+)" + ACCOUNT)
 # accounts of a CI service, a container image or the system, which name nobody: a closed list (rules/privacy-scrubbing.md)
-SHARED_ACCOUNTS = ("user", "runner", "vsts", "circleci", "travis", "gitlab-runner", "jenkins", "vscode", "codespace",
-                   "gitpod", "node", "jovyan", "linuxbrew", "public", "default", "runneradmin", "vssadministrator",
-                   "containeradministrator", "containeruser")
+SHARED_ACCOUNTS = ("user", "runner", "vsts", "circleci", "gitlab-runner", "vscode", "codespace", "gitpod", "node", "jovyan",
+                   "linuxbrew", "public", "default", "runneradmin", "vssadministrator", "containeradministrator",
+                   "containeruser")
 
 
 def names_nobody(address, after):
