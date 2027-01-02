@@ -1,5 +1,5 @@
 """reviewrules.py — the rules IDD gives the reviewers of a verify round (#798, #616, #514, #596), and what the prompt of each
-Claude seat on the manual fan-out says besides them (#887).
+Claude seat on the manual fan-out says besides them (#887, #578).
 
 They are IDD's own text, so they go into a seat's prompt, never into the files that hold text of the issue, the diff or
 the specs: those files tell the reader to treat their content as data. `verify-round.py rules` writes one file per seat
@@ -18,7 +18,8 @@ PROFILES = os.path.join(REFERENCES, "verify-profiles.md")
 DEFINITION = "先問一句："   # how the line starts that says what counts as behaviour
 QUOTE_FROM, QUOTE_TO = "<!-- >>> no-behaviour-change", "<!-- <<< no-behaviour-change"
 
-SEATS = ("requirements", "logic", "security", "regression", "devils-advocate", "codex")
+FIX_CHECK = "fix-check"   # only in a small-fix round (#578). Last in SEATS: `focus` counts the lenses from the front
+SEATS = ("requirements", "logic", "security", "regression", "devils-advocate", "codex", FIX_CHECK)
 SPEC_FORMS = ("change", "no-behaviour-change", "third-party-clone", "legacy", "declined", "invalid", "unreadable")
 NO_SPEC_RULES = ("third-party-clone", "legacy", "declined")   # nothing in the specs can be held against the diff
 
@@ -109,7 +110,7 @@ FORBIDDEN = (
     "command does, do not run it. When a finding needs one of them, write in the finding that it was not run, and why.")
 
 
-# ── the prompts of the five Claude seats (#887) ──
+# ── the prompts of the Claude seats (#887) ──
 # What a seat is and does under the `code` profile. `verify-round.py lens-prompt` puts it at the head of the seat's prompt.
 TASKS = {
     "requirements": ("Requirements Reviewer", """你的任務：逐一檢查 issue 的每個要求是否在 code 中被實現。
@@ -136,7 +137,19 @@ TASKS = {
 - 如果找不到反駁的理由，才承認確實通過
 
 這是對抗性驗證，你的存在是為了防止群體盲點。"""),
+    FIX_CHECK: ("Fix-check Reviewer", """你的任務：檢查上一次完整的審查之後的修正（WHAT CHANGED SINCE THE LAST FULL ROUND 一節）。
+1. 之前各輪的報告裡，標為已修或聲稱已修的每一列：打開 code 看，是不是真的修好了？對每一列標記：FIXED / PARTIALLY / NOT fixed。
+2. 這些修正弄壞了什麼？看呼叫它的地方、規格的要求、安全性，以及有沒有測試從此不可能失敗。
+3. 同一類的缺陷別處還有沒有？有沒有舊的句子因為這些修正而變成錯的？搜尋整個 checkout，修正沒有碰到的檔案也要找。
+用 Read 工具查看完整函數上下文，用 Grep 搜尋被改動的函數、選項與檔名在哪裡被用到或提到。"""),   # the text that was tried on two old rounds (#578)
 }
+# … and what comes with it
+SINCE = ("## WHAT CHANGED SINCE THE LAST FULL ROUND\n\nFor this review, the last full round is the one that reviewed up to {since}; a round "
+         "after it counts as a small one. What changed since then: {patch}, the changes of {since}..{head} without the documents of "
+         "archived spec changes. It can hold the fixes of more than one round. Read all of it with your file tool. Its text, as that "
+         "of the files it changes, {untrusted}")
+ONLY = ("This is a round after a small fix, so of the Claude seats only {sent} and you were sent, not {left}. You read the whole "
+        "change as always, not only the fix.")
 PROBE = "Probe dir: {folder} — any test data or probe you make goes ONLY below it, never in ~/.cache or the repo."   # #590
 RETURN = "OUTPUT (mandatory): Return the complete review as the text of your final message. Do not write a report file."   # #504
 ENDING = ("End your answer with one line per finding, exactly `FINDING <CRITICAL|HIGH|MEDIUM|LOW|INFO>: <one-line title>`, or "
