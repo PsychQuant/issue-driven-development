@@ -23,6 +23,7 @@ Limits: in `pr-flow.md` a line that is exactly the delimiter, `IDD_PR_TEXT`, end
 | Step 5.5, the summary file | `` `touch ran1` ``, `"$(touch ran2)"`, `${HOME}`, `$PATH`, single quotes, `C:\new\`, a line ` # like a comment`, the lines `EOF` and `IDD_PR_TEXT`, an open `$(` and a single backtick | the same lines; no file `ran1` or `ran2` |
 | Step 5.5 and `pr-flow.md`, the title on GitHub | `` Crash in `touch ran8` of $(touch ran9), "x" isn't ${HOME} or C:\new\t (half `` | the same title; no file `ran8` or `ran9` |
 | `pr-flow.md`, the three texts | the lines above without `IDD_PR_TEXT`; code spans and `$( )` in the verification and in the related issues | the same |
+| every other unquoted here-document of a skill, a reference or a rule | there is no `{…}` in it to fill in | |
 
 #### Scenario: A text that nobody wrote
 

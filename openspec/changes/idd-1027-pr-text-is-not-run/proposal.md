@@ -15,7 +15,6 @@
 - Step 5.5：區塊自己帶值。摘要先寫成檔案，路徑由 `scripts/block-values.py` 檢查，讀進變數再放進正文。issue 收一張以上，兩張以上開一個 cluster PR。branch 從工作的資料夾讀，用完整的 refspec push，push 失敗就停下。
 - `pr-flow.md` 的範本：照 #892，三段文字各用一個加引號的 heredoc 寫到暫存檔；沒有改掉的範本文字在 push 之前停下。標題由區塊自己從 GitHub 讀。
 - 兩處組正文的 heredoc 都不放在 `$( )` 裡。
-- 新的 suite 由 CI 的 `bash32` 工作也跑一次。
 
 ## Non-Goals
 
@@ -33,4 +32,4 @@
 - Affected specs: `gh-egress-call-sites`
 - Affected code:
   - New: plugins/issue-driven-dev/scripts/tests/pr-text-no-expansion/test.sh
-  - Modified: plugins/issue-driven-dev/skills/idd-implement/SKILL.md, plugins/issue-driven-dev/references/pr-flow.md, plugins/issue-driven-dev/references/batch-and-cluster.md, plugins/issue-driven-dev/scripts/tests/cross-block-vars/limits.tsv, .github/workflows/tests.yml, plugins/issue-driven-dev/CHANGELOG.md
+  - Modified: plugins/issue-driven-dev/skills/idd-implement/SKILL.md, plugins/issue-driven-dev/references/pr-flow.md, plugins/issue-driven-dev/references/batch-and-cluster.md, plugins/issue-driven-dev/scripts/tests/cross-block-vars/limits.tsv, plugins/issue-driven-dev/CHANGELOG.md

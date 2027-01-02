@@ -13,5 +13,5 @@
 
 ## 3. 收尾
 
-- [ ] 3.1 [after: 2.1, 2.2] CI 的 `bash32` 工作加上這個 suite；驗證：在本機把 bash 3.2.57 放在 `PATH` 最前面，整個 suite 通過
+- [ ] 3.1 [after: 2.1, 2.2] 兩個區塊都沒有放在 `$( )` 裡的 heredoc，suite 用一項檢查守住；驗證：另外把 bash 3.2.57 放在 `PATH` 最前面跑過整個 suite
 - [ ] 3.2 [after: 2.1, 2.2] `CHANGELOG.md` 加一筆；驗證：讀到這兩個檔案的 suite 都通過
