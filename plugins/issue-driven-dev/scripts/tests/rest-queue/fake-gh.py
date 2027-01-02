@@ -87,7 +87,7 @@ def account(who):
     return who and {"login": who["login"], "type": who.get("__typename", "User")}
 
 
-if argv[:1] == ["api"] and len(argv) > 1 and argv[1].startswith("repos/o/r/issues?"):
+if argv[:1] == ["api"] and len(argv) > 1 and re.match(r"repos/[^/]+/[^/]+/issues\?", argv[1]):
     full = any("full+json" in a for a in argv)
     if read("rest-listing.fail" if full else "deps-summary.fail") is not None:
         sys.stderr.write("fake gh: HTTP 502\n"); sys.exit(1)
