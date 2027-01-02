@@ -196,8 +196,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `evidence:sourced` or `evidence_mode` in the configuration, `/idd-issue` and `/idd-diagnose` write a pointer behind each
   factual statement and list the ones without a source in `### Unsourced claims`. `/idd-verify` opens every pointer and
   blocks when the passage does not say what the statement says. `/idd-close`, and the merge in `/idd-all`, wait until no row
-  is open. Copies of papers and web pages stay on this machine. Without the setting nothing changes.
-  Change `idd-625-evidence-modes`.
+  is open. They read the table only: a source added after the last verify is not opened until `/idd-verify` runs again.
+  What was asked for and cannot be read counts as open and is named: a misspelt flag or setting, a table or a pointer in
+  another form. `/idd-issue last` takes the flag as well; `/idd-all` over all open issues refuses it and goes by the label or
+  the setting of each issue. `/idd-issue --cwd` now also names the folder whose `evidence_mode` counts. Copies of papers and
+  web pages stay on this machine. Without the setting nothing changes. Changes `idd-625-evidence-modes`, `idd-625-fix1`.
 
 ### Changed
 

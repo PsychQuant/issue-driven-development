@@ -893,7 +893,7 @@ python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/evidence.py" gate --repo "$GITHUB_REPO
   || { echo "Close stopped: Step 1.58 — see above for what is missing in #$NUMBER"; exit 1; }
 ```
 
-沒有輸出就往下。停下時把印出的每一列告訴使用者：找到來源，或撤回那一句，照那份檔案結清之後重跑。這一道和 Step 1.57 一樣不問人、沒有略過的選項。
+沒有輸出就往下。停下時把印出的每一列告訴使用者：找到來源，或撤回那一句，照那份檔案結清之後重跑。這一道和 Step 1.57 一樣不問人；模式是 `sourced` 時沒有略過的選項。它只看那張表：剛補上的來源還沒有人打開過，先再跑一次 `/idd-verify #NNN`。
 
 ### Step 1.6: Semantic Checklist Gate (v2.29.0+)
 

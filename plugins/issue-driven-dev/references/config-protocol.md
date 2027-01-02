@@ -464,14 +464,14 @@ The setting is the one of the clone the skill runs for (`--cwd`). In a linked wo
 
 ### `evidence_mode` field (#625)
 
-Whether an issue needs a source behind every factual statement. Read by `scripts/evidence.py`, `scripts/verify-round.py evidence` and `scripts/close-stage.py`, from the configuration in effect in the folder the skill runs for (`--cwd`).
+Whether an issue needs a source behind every factual statement. Read by `scripts/evidence.py`, `scripts/verify-round.py evidence`, `scripts/close-stage.py` and `scripts/diagnosis-resume.py`, for the folder the skill runs for (`--cwd`).
 
 | Value | Behavior |
 |-------|----------|
 | `credible` (default) | A statement counts when it is credible. Nothing differs from a configuration without the field. |
 | `sourced` | `idd-issue` and `idd-diagnose` write a source behind each factual statement and list the ones without one, `idd-verify` opens every source, and nothing is merged or closed while one is missing. |
 
-`--evidence credible|sourced` and the label `evidence:sourced` on the issue come before this field. Any other value stops the command, and so does a setting nothing reads (a misspelt key, the key anywhere but at the top or in an entry of `candidates`, or in the legacy `.md`): a typo must not turn the check off. In a linked worktree, and in a clone that `idd-clone.py` or a rest run made, the main folder is asked as well, and `sourced` in either of the two counts; when it cannot be told where that folder is, one line on stderr says so and the field counts as not set there. The kinds of source, the table and what each skill does: [`evidence-modes.md`](evidence-modes.md).
+`--evidence credible|sourced` and the label `evidence:sourced` on the issue come before this field. Any other value stops the command, and so does a setting nothing reads (a key that begins with `evidence` or is this one misspelt, the key anywhere but at the top or in an entry of `candidates`, or in the legacy `.md`): a typo must not turn the check off. `sourced` in any configuration file between the folder and the top of its repository counts, one that ranks below another included, and so does `sourced` in the main folder of a linked worktree or of a clone IDD made. A folder that is no clone of the issue's repository, and whose configuration does not name it, does not decide for it: one line on stderr says that its `sourced` was not applied. The order of the places, the kinds of source, the table and what each skill does: [`evidence-modes.md`](evidence-modes.md).
 
 ### `pr_policy` field
 
