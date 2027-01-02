@@ -110,7 +110,7 @@ rest mode（`## Rest mode`，#478）沒有新的對外動作：每一張 issue �
 
 idd-all 不取代 atomic skills,而是包它們。每個 phase 仍透過 `Skill(skill=...)` 呼叫對應的 atomic skill,所有 sub-skill 的 stage TaskList、auto-update、IDD 紀律都繼承下來。
 
-把某個 phase 的工作交給另一支 agent 做時（診斷、計畫的草稿、實作、修 verify 找到的問題），派的時候寫明 `model`，用主 session 當下的 model 家族，並說一句派了什麼、用哪個 model：[`references/parallel-orchestration.md`](../../references/parallel-orchestration.md#dispatch-model) 第二份清單（#515）。reviewer 不在內。
+把某個 phase 的工作交給另一支 agent 做時（診斷、計畫的草稿、實作、修 verify 找到的問題），派的時候寫明 `model`，用主 session 當下的 model 家族，並說一句派了什麼、用哪個 model：[`references/parallel-orchestration.md`](../../references/parallel-orchestration.md#dispatch-model) 第二份清單（#515）。reviewer 不在內。有人在場時只交出沒有問題要問的部分，`/idd-diagnose` 這類會發問的 skill 由你自己跑。
 
 ## Multi-issue batch mode（conflict-class-ordered，v2.83.0+，#182）
 

@@ -242,11 +242,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   agent, it names the family of the session's model (`fable`, `opus`, `sonnet` or `haiku`), and says so. Nothing was named
   before, so a default chose the model and nobody was told. Agents for the `[P]` tasks of `spectra-apply` belong to these;
   the reference copy of that skill put them with the reviewers. The reviewers of `/idd-verify` and the investigators of
-  `/idd-diagnose` stay on `IDD_AGENT_MODEL`, `opus` when it is not set. An agent cannot ask you anything, so in an attended
-  run the skills that ask questions stay in the main session. When you change the model of the session, you are told which
+  `/idd-diagnose` stay on `IDD_AGENT_MODEL`, `opus` when it is not set. The Explore agent of `/idd-plan` follows it now too:
+  nothing was said about that one, so in a session on a cheaper model it can cost more than before. An agent cannot ask you
+  anything, so in an attended run the skills that ask questions stay in the main session. An agent of an unattended run that
+  works in a clone of its own sets the unattended marker there. When you change the model of the session, you are told which
   agents still run on the old one; they run to their end. The report `/idd-all` prints for an issue, and the one of
-  `/idd-all-chain`, has a line `Agents:` with their number, model and work when there was one. Changes
-  `idd-515-agent-model-of-the-session` and `idd-515-fix1`.
+  `/idd-all-chain`, has a line `Agents:` with their number, model and work when there was one, and with the reason when the
+  session is on another model by then. Changes `idd-515-agent-model-of-the-session`, `idd-515-fix1` and `idd-515-fix2`.
 - **`run-all-tests.sh` runs several suites at the same time (#466).** It started a suite only when the one before it had
   ended. It now runs as many at once as the machine has cores, 8 at most; `IDD_SUITE_JOBS=<1 to 99>` sets another number, and
   1 is one after another as before. A suite with a file `alone` next to its `test.sh` runs when no other suite does: the

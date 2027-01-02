@@ -42,7 +42,7 @@ This section says how an agent is dispatched when one is. It does not make any s
 
 - **whole issue**: from the diagnosis to the pull request, or a part of that way, such as an agent that coordinates `/idd-verify`
 - **filing or clarifying an issue**: `/idd-issue` or `/idd-clarify` in place of the main agent
-- **diagnosis** of an issue by one agent in place of the main agent; that is no fan-out
+- **diagnosis** of an issue by one agent in place of the main agent, or a part of one: reading the code for it, or writing its draft; that is no fan-out
 - **draft of a plan**: the text of the Implementation Plan; `/idd-plan` itself is not handed over, because an agent cannot enter plan mode
 - **implementation**: all of it or a part, an agent that only writes the tests and an agent for one `[P]` task of `spectra-apply` included
 - **fix of a verify finding**
@@ -55,13 +55,15 @@ This section says how an agent is dispatched when one is. It does not make any s
 
 An agent that dispatches one of these itself takes its own model for that of the session.
 
-An agent cannot ask the user anything. In an attended run the main agent therefore runs the skills that ask questions itself, those of a whole issue included, and hands over only work without a question in it; an agent that meets one all the same stops and hands it back. Only when the run itself is unattended may an agent run such a skill, with the `UNATTENDED MODE` directive in its prompt ([`unattended-contract.md`](unattended-contract.md), #422), never with `mark_unattended`: that marker belongs to the folder and not to the agent, and setting it empties the `Not sent:` list.
+An agent cannot ask the user anything. In an attended run the main agent therefore runs the skills that ask questions itself, those of a whole issue included, hands over only work without a question in it, and gives no agent an unattended signal. Of a diagnosis, such work is reading the code or writing the draft. An agent that meets a question all the same stops and hands it back. Only when the run itself is unattended may an agent run such a skill, with the `UNATTENDED MODE` directive in its prompt ([`unattended-contract.md`](unattended-contract.md), #422).
+
+Some bash blocks of the skills read the marker of a folder, and none can read a prompt. In a folder that the agent shares with the run, only the run sets it: `mark_unattended` once more would empty the `Not sent:` list. In a folder of its own, such as a clone, the agent of an unattended run calls `mark_unattended` there before it starts. At its end it hands over the `Not sent:` lines of that folder, for the report of the run, and then calls `clear_unattended` there. The prompt tells it so.
 
 ### What is said about them (#515)
 
 - **At dispatch**, one sentence: what the agent does, for which issue, and its model, for example "An agent implements #12, model `fable`."
 - **When the session changed its model** while such an agent runs: the next message names the agents that still run on the old one. An agent keeps the model it was dispatched with, also when a later message gives it more work; say it again then. It is not stopped and not started again. Agents dispatched from then on carry the new family.
-- **In the report** that `/idd-all` prints for an issue (a meeting issue has none), and in the one of `/idd-all-chain`: one line `Agents:`, so that the cost can be seen. It counts the agents that the main agent dispatched itself, one entry for each model, and an entry on another model than the session's at that time says why: `Agents: 2 on fable (diagnosis, implementation); 1 on sonnet (tests; named by the user)`. The model is `default` when the session's family had no name to pass. No file records these numbers: when the session cannot tell them, for example after its conversation was summarized or in a rerun, the line is `Agents: not known`. No line when there was none.
+- **In the report** that `/idd-all` prints for an issue (a meeting issue has none), and in the one of `/idd-all-chain`: one line `Agents:`, so that the cost can be seen. It counts the agents that the main agent dispatched itself, one entry for each model. An entry on another model than the session has when the report is printed says why: `Agents: 2 on fable (diagnosis, implementation); 1 on sonnet (tests; named by the user)`, or, when the session changed after the dispatch, `Agents: 1 on opus (implementation; dispatched before the session changed to fable); 1 on fable (fix)`. When the session's family had no name to pass, the model is `default`, with that reason: `Agents: 1 on default (fix; the family of the session has no name to pass)`. No file records these numbers: when the session cannot tell them, for example after its conversation was summarized or in a rerun, the line is `Agents: not known`. No line when there was none.
 
 ## Why the taxonomy exists — the hard part is physical-resource serialization
 
