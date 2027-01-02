@@ -1071,6 +1071,88 @@ OUT="$(CLAUDE_CODE_REMOTE=true CLAUDE_CODE_SESSION_ATTENDED=1 bash "$SCRIPT" com
 assert_exit "cloud, attended, shown: sent as before, this net does not refuse it" 0 $?
 unset IDD_CLOUD_HOLD
 
+# ── #953: home paths of Linux and Windows ────────────────────────────────────────────────────────────────────────────
+# spectra-scenario: gh-egress-identifier-net / A log line with a home path goes to a repository the user cannot write to / what the identifier net does with a home path
+# Only the macOS form was known, so the other two went out at every level. They go the way of an email address.
+echo "gh-egress: home paths of Linux and Windows (#953)"
+# apart from the account name, so that no line here looks like a home path to the scan of the added lines
+LH=/home; MH=/Users; WH='C:\Users'
+idn comment 5 --repo o/r --body "see $LH/alice/x.log" "${ATTE[@]}"
+assert_exit "enforce: a Linux home path is refused (exit 10)" 10 "$RC"; assert_eq "… nothing was sent" 0 "$(ncalls)"
+assert_grep "… the message names it up to the account name" "home path: $LH/alice" "$(cat "$WORK/err")"
+refute_grep "… and not the rest of the path" "x.log" "$(cat "$WORK/err")"
+assert_grep "… and says how a confirmed one is sent" "--email-attested" "$(cat "$WORK/err")"
+while IFS= read -r text; do
+  idn comment 5 --repo o/r --body "see $text" "${ATTE[@]}"
+  assert_exit "enforce: $text: refused" 10 "$RC"; assert_eq "… nothing was sent" 0 "$(ncalls)"
+  assert_grep "… named with single backslashes" ':\users\alice' "$(tr 'U' 'u' < "$WORK/err")"
+done <<'ROWS'
+C:\Users\alice\x.log
+"C:\\Users\\alice\\x.log"
+c:\users\alice
+ROWS
+for lv in warn light; do
+  idn comment 5 --repo o/r --body "see $LH/alice/x.log and $WH\\bob\\x.log" --scrub-attested "$lv"
+  assert_exit "$lv: both forms are sent" 0 "$RC"; assert_eq "… once" 1 "$(ncalls)"
+  assert_eq "… with one warning" 1 "$(grep -c '⚠' "$WORK/err")"
+  assert_grep "… that names the Linux path" "$LH/alice" "$(cat "$WORK/err")"; assert_grep "… and the Windows path" "$WH\\bob" "$(cat "$WORK/err")"
+done
+idn create --repo o/r --title "the build writes to $LH/alice/out" --body "plain body text" "${ATTE[@]}"
+assert_exit "enforce: a home path in the title is refused" 10 "$RC"
+printf 'From the log:\n%s/alice/x.log not found\n' "$LH" > "$WORK/home.md"
+idn comment 5 --repo o/r --body-file "$WORK/home.md" "${ATTE[@]}"; assert_exit "enforce: a home path in a body file is refused" 10 "$RC"
+idn check --body-file "$WORK/home.md" "${ATTE[@]}"; assert_exit "enforce: check reports it too" 10 "$RC"
+idn pr-create --repo o/r --title "A title (#5)" --base main --head b --body-file "$WORK/home.md" "${ATTE[@]}"
+assert_exit "enforce: a home path in the body of a pull request is refused" 10 "$RC"
+# what may stand right before an absolute path
+for before in '路徑' '`' '(' '"' 'log=' 'host:' '**' '>' 'file://' '-I' 'file=@' '{"line":"failed\n'; do
+  idn check --body "see ${before}$LH/alice/x.log" "${ATTE[@]}"
+  assert_exit "enforce: a home path directly after $before is refused" 10 "$RC"
+done
+# a placeholder, a web address, a folder of a project, a path below a variable: not a home path
+while IFS= read -r text; do
+  idn comment 5 --repo o/r --body "see $text here" "${ATTE[@]}"
+  assert_exit "enforce: '$text' is not a home path: sent" 0 "$RC"; assert_eq "… without a warning" "" "$(cat "$WORK/err")"
+done <<ROWS
+$LH/<name>/x
+$LH/\$USER/x
+$LH/{user}/x
+$LH/...
+https://example.com$LH/news
+http://localhost:3000$LH/x
+src/pages$LH/Header.vue
+.$LH/x
+@$LH/Header
+\$ROOT$LH/alice
+C:\Users\<name>\x
+C:\Users\%USERNAME%\x
+App\Users\Controller
+ROWS
+# accounts of CI services, container images and the system: a closed list
+SHARED="user runner vsts circleci travis gitlab-runner jenkins vscode codespace gitpod node jovyan linuxbrew public default runneradmin vssadministrator containeradministrator containeruser"
+TEXT=""; for who in $SHARED; do TEXT+="$LH/$who/work"$'\n'"$WH\\$who\\work"$'\n'; done
+idn comment 5 --repo o/r --body "$TEXT" "${ATTE[@]}"
+assert_exit "enforce: the accounts of the closed list are sent, on Linux and on Windows" 0 "$RC"; assert_eq "… without a warning" "" "$(cat "$WORK/err")"
+idn comment 5 --repo o/r --body "It runs in $LH/runner. On Windows in $WH\\RunnerAdmin." "${ATTE[@]}"
+assert_exit "enforce: … at the end of a sentence and in another letter case too" 0 "$RC"
+idn comment 5 --repo o/r --body "see $LH/runner2/x" "${ATTE[@]}"; assert_exit "enforce: the list is not extended by likeness" 10 "$RC"
+# a confirmed path
+idn comment 5 --repo o/r --body "see $LH/alice/x.log" --email-attested "$LH/alice" "${ATTE[@]}"
+assert_exit "enforce: a home path named by --email-attested is sent" 0 "$RC"
+assert_eq "… and the flag does not reach gh" 0 "$(grep -c -- 'email-attested' "$FAKE_GH_CALLS")"
+idn comment 5 --repo o/r --body "see $LH/alice/x.log and $WH\\bob\\x.log" --email-attested='c:\users\BOB' "${ATTE[@]}"
+assert_exit "enforce: a home path the flag does not name is still refused" 10 "$RC"
+assert_grep "… and only that one is named" "$LH/alice" "$(cat "$WORK/err")"; refute_grep "… the confirmed one is not" "bob" "$(cat "$WORK/err")"
+# the macOS form is as strict as before: every level, every account, never released
+for lv in warn light; do for who in alice runner; do
+  idn comment 5 --repo o/r --body "see $MH/$who/x" --email-attested "$MH/$who" --scrub-attested "$lv"
+  assert_exit "$lv: the macOS home path of $who is refused as before" 10 "$RC"
+done; done
+export IDD_CLOUD_HOLD="$WORK/cloud-hold-953"; rm -f "$IDD_CLOUD_HOLD"
+OUT="$(CLAUDE_CODE_REMOTE=true bash "$SCRIPT" comment 5 --repo o/r --body-file "$WORK/home.md" "${ATTE[@]}" 2>/dev/null)"
+assert_exit "cloud, enforce: the cloud line answers (16), not this net (10)" 16 $?
+unset IDD_CLOUD_HOLD
+
 # ── §cloud (#778 fix 1): in a cloud session the wrapper itself scans the exact body and reads the run's hold ──────────
 # spec-example: cloud-session-runtime / what gh-egress sends in a cloud session
 echo "gh-egress: cloud session (#778)"
