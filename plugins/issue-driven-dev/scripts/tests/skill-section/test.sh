@@ -50,12 +50,17 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/x.py"
 
 - in a list
 
-    ~~~~text
-    # in a block of tildes
-    ```
-    ~~~
-    # still in it: neither line above ends it
-    ~~~~
+  ```
+# in a code block that is indented
+  ```
+
+~~~~text
+# in a block of tildes
+```
+# still in it: the line above is of another kind
+~~~
+# still in it: the line above is too short
+~~~~
 
 ```markdown
 > ```

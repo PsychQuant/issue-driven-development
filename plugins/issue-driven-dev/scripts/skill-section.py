@@ -30,7 +30,7 @@ import shlex
 import sys
 
 # The Bash tool of Claude Code puts a longer output into a file and shows only its first lines. Seen on 2027-01-02: 29,200
-# bytes were shown, and 40,700 bytes were not although they were 13,600 characters. So a page is measured in bytes.
+# bytes were shown, and 40,600 bytes were not although they were 13,600 characters. So a page is measured in bytes.
 PAGE = 28000
 NOTE = "── skill-section: "
 SKILL_RE = re.compile(r"[a-z0-9-]+")

@@ -11,7 +11,7 @@
 # firing on startup/resume/clear/compact means the rule survives context
 # compaction; the tax is ≤5 lines per SessionStart EVENT, not per session.
 # After a compaction compact-skill-note.py prints one more line (#905), and the
-# ceiling holds for both together: so this hook has ONE LINE LESS, 4.
+# ceiling holds for both together: this hook prints 4 at most.
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(CDPATH= cd -- "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 cat <<'RULES'
 ── IDD 紀律（完整版在 issue-driven-dev plugin 的 rules/commit-issue-reference.md 與 rules/issue-write-back.md）──

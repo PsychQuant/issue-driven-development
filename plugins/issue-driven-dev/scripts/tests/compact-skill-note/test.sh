@@ -71,7 +71,7 @@ run "$W/t"; silent "a text that only mentions a skill, and a skill that a subage
 
 echo "never fails"
 ln -s "$W/used" "$W/link"; run "$W/link"; silent "the transcript is a symlink"
-mkfifo "$W/fifo"; run "$W/fifo"; silent "...a pipe"
+mkfifo "$W/fifo"; exec 8<>"$W/fifo"; cat "$W/used" >&8; run "$W/fifo"; exec 8>&-; silent "...a pipe, also with text in it"
 run "$W"; silent "...a folder"
 run "$W/none"; silent "...not there"
 : > "$W/empty"; run "$W/empty"; silent "...empty"
