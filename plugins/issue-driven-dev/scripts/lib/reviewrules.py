@@ -108,6 +108,16 @@ FORBIDDEN = (
     "a script, a make target, or the whole test suite without the filter that leaves it out. When you cannot tell whether a "
     "command does, do not run it. When a finding needs one of them, write in the finding that it was not run, and why.")
 
+COPY = (
+    "The code under review is for you in {copy}, a copy that the configuration of this repository (`verify_copy`) had prepared so "
+    "that what reaches something real, such as a person's data, cannot run in it. Run commands only there or in a copy you make of "
+    "it, never in the folder this session was started in and never in another clone or worktree of this repository. The command "
+    "that prepared it may have changed or removed files, and the result is the last commit there, on top of the head under review "
+    "({head}): what counts is `git show {head}:<path>`, and that difference is no finding. Do not check out the head, the base or "
+    "another older commit, also not in a worktree or for one file, and do not revert the last commit: that brings back what was "
+    "taken out. When a finding needs something that is not in the copy, write "
+    "in the finding that it was not run, and why.")
+
 
 # ── the prompts of the five Claude seats (#887) ──
 # What a seat is and does under the `code` profile. `verify-round.py lens-prompt` puts it at the head of the seat's prompt.
@@ -183,10 +193,11 @@ def exemption():
     return "\n".join(f"  > {line}".rstrip() for line in quote).strip("\n")
 
 
-def rules(seat, profile, form, settled, forbidden=(), token=""):
+def rules(seat, profile, form, settled, forbidden=(), token="", copy=None):
     """The rules of one seat as text. `settled`: where the list of earlier rounds is, or "" when there is none.
-    `forbidden`: the entries of `verify_forbidden`, put between two markers with `token`. The cross-model seat has no
-    command tool and gets neither them nor PRIVATE.
+    `forbidden`: the entries of `verify_forbidden`, put between two markers with `token`. `copy`: (the
+    folder, the head) of the copy `verify_copy` prepared, or None. The cross-model seat has no command tool and gets neither of
+    them nor PRIVATE.
     Raises NoContract when the declared exemption cannot be reviewed with its definition."""
     out = []
     if profile == "code":
@@ -195,13 +206,16 @@ def rules(seat, profile, form, settled, forbidden=(), token=""):
                 out.append(FALSE_EXEMPTION.format(quote=exemption()))
             else:
                 out += [UNSTATED, STOPS_EARLIER]
-            out += [MARKERS, NO_CHECK, ARCHIVED]
+            out += [MARKERS, NO_CHECK]
+        out.append(ARCHIVED)   # whatever the issue declares: the diff can hold an archived change (#901)
         out.append(HIDDEN.format(what=HIDDEN_CODEX if seat == "codex" else HIDDEN_CLAUDE))
         out.append(CODEX_REACHED if seat == "codex" else REACHED)
         if seat == "devils-advocate":
             out.append(DA_REACHED)
     if seat != "codex":
         out.append(PRIVATE)
+        if copy:
+            out.append(COPY.format(copy=copy[0], head=copy[1]))
         if forbidden:
             out.append(FORBIDDEN.format(token=token, entries="\n".join(f"  - {e}" for e in forbidden)))
     if settled:

@@ -56,6 +56,11 @@ idd_cloud_interaction() {
 #   idd_cloud_hold_set KIND REASON         write the hold (security is never lowered to show-first)
 #   idd_cloud_shown_sum FILE...            the digest --shown names: sha256 of the files joined by NUL (see below)
 #   idd_cloud_hold_clear [security]        remove a show-first hold; with `security`, any hold (only when the person says so)
+#   idd_cloud_may_post FILE [SHOWN]        what gh-egress.sh would answer (exits 12, 16 and 17) to a call that sends FILE as
+#                                          its body and no other text, asked before the write (#958): exit 0 it may be
+#                                          sent (always, outside a cloud session); 3 a person has to see the whole text
+#                                          first, and the digest --shown names is printed; 1 refused, the reason is
+#                                          printed. It never prints a line of FILE. gh-egress.sh still decides by itself
 #
 # The hold is one file per session: ${IDD_CLOUD_HOLD:-$HOME/.claude/.idd/cloud-hold}. gh-egress.sh and publish-gate.sh
 # read it. No output of a scan does not mean that a text is clean: the sentence-by-sentence reading of the skill comes first.
@@ -194,4 +199,22 @@ idd_cloud_hold_set() {
 idd_cloud_hold_clear() {
   [ "$(idd_cloud_hold_kind)" != security ] || [ "${1:-}" = security ] || { echo "a security hold is cleared only when the person says so (idd_cloud_hold_clear security)" >&2; return 3; }
   rm -f "$(idd_cloud_hold_file)"
+}
+
+idd_cloud_may_post() {
+  idd_is_cloud_session || return 0
+  local kind secret hit why sum
+  idd_cloud_secret_scan "$1" >/dev/null; secret=$?
+  idd_cloud_privacy_scan "$1" >/dev/null; hit=$?
+  [ "$secret" -le 1 ] && [ "$hit" -le 1 ] || { echo "the privacy scan could not run"; return 1; }
+  kind="$(idd_cloud_hold_kind)"
+  [ "$kind" != security ] || { echo "this session has a security hold: nothing is posted until the person checked it and cleared the hold ($(idd_cloud_hold_reason))"; return 1; }
+  [ "$secret" = 0 ] || { echo "the text holds a credential, which is never posted, whoever agrees"; return 1; }
+  if [ "$kind" != none ]; then why="this session shows every text before it is posted ($(idd_cloud_hold_reason))"
+  elif [ "$hit" = 1 ]; then why="the privacy line matched it (a local path or an email address)"
+  else return 0; fi
+  [ "$(idd_cloud_interaction)" = attended ] || { echo "a person has to see the text first, and nobody attends this session: $why"; return 1; }
+  sum="$(idd_cloud_shown_sum /dev/null "$1")" && [ -n "$sum" ] || { echo "the digest of the text could not be computed"; return 1; }
+  [ "${2:-}" != "$sum" ] || return 0
+  printf '%s\n' "$sum"; return 3
 }

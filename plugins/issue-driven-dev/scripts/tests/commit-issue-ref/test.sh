@@ -89,9 +89,10 @@ assert_eq "no unbounded --grep on #<number> in skills, references, rules or scri
 assert_grep "the guard sees the old form (control)" "--grep=\"#\$N\"" "$(printf '%s\n' 'git log --grep="#$N"' | grep -E -- '--grep[= ]+"?#(\$|\{)')"
 assert_grep "scripts/marketplace-members.py takes the bounded pattern from the module" "issuerefs.git_ere" "$(cat "$PLUGIN/scripts/marketplace-members.py")"
 for f in skills/idd-update/SKILL.md skills/idd-close/SKILL.md skills/idd-issue/SKILL.md skills/idd-verify/SKILL.md \
-         skills/idd-all-chain/SKILL.md skills/idd-report/SKILL.md skills/idd-reorganize/SKILL.md; do
+         skills/idd-all-chain/SKILL.md skills/idd-report/SKILL.md; do
   assert_grep "$f takes its pattern from issue-ref.py" "scripts/issue-ref.py" "$(cat "$PLUGIN/$f")"
 done
+assert_grep "scripts/reorganize-downstream.py, the command of idd-reorganize, takes its pattern from issue-ref.py (#959)" '"issue-ref.py"' "$(cat "$PLUGIN/scripts/reorganize-downstream.py")"
 
 # spectra-scenario: idd-existing-work-lookup / Another issue's commit came last
 # ── (g) the range idd-verify reviews when no input is given: the issue's commits, or nothing ─────────────────────

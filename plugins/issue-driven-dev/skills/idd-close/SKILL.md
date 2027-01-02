@@ -32,7 +32,6 @@ allowed-tools:
 > | Step 1.6 的第 2 類、Step 6.3 | clone 可能比合併舊：判定「檔案不存在」或「過時」之前，先用 `git show FETCH_HEAD:<path>` 看 origin 的版本。Step 6.3 只檢查，不 commit（沒有 push 的 commit 會跟著 container 消失）：過時的檔案照「過時但無法自動判定」那一列，在 closing summary 追加 `### Doc-sync 檢查` 並列在完成回報 |
 > | Step 6.5 | 偵測照跑；接下來不詢問、不接發佈的 skill（雲端沒有它們，也不能 push tag），直接取 `skip — I'll sync manually later`，要在本機跑的指令寫進 `### Distribution Sync` 並列在完成回報 |
 > | Step 6.7、6.8 | 照跑；它們只看得到這個 container，本機的 worktree、clone 與 tree-lock 要在本機清：Step 4.5 那一列的那一行已寫進摘要，完成回報也提一句 |
-> | Reopen | 開頭先跑同一支 `cloud-close-prep.sh`；第 2 步的 `/idd-comment` 還不支援雲端，改用 `gh-egress.sh comment` 貼同一段 `Reopen：…` |
 
 ## 核心原則
 
@@ -2099,6 +2098,7 @@ close 的**對偶操作**。適用情境：issue 已依正常流程結案（含�
 ```bash
 . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/cloud-gh.sh"   # #779: in a cloud session `gh` answers over REST; elsewhere this changes nothing
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/cloud-close-prep.sh" --repo <owner/repo> || exit 1   # silent outside a cloud session
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/cloud-post-prep.sh" --repo <owner/repo> --for idd-comment || exit 1   # #958: before the reopen, so that the reason can be posted after it
 gh issue reopen <N> --repo <owner/repo>
 /idd-comment #<N> --type note --body "Reopen：<為何重啟，一句話 — 例：前次結案理由 X 已不成立 / 排程到期>"
 ```
