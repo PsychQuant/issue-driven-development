@@ -470,11 +470,12 @@ def fences(text):
     """(line of the opening fence, its language or "", body) of every block fenced with backticks, in a quote too."""
     out, lines, i = [], text.split("\n"), 0
     while i < len(lines):
-        m = re.match(r"^((?:\s*> ?)*)(\s*)(`{3,})[ \t]*([^`]*?)\s*$", lines[i])
+        m = re.match(r"^((?:\s*>)+ ?|)(\s*)(`{3,})[ \t]*([^`]*?)\s*$", lines[i])
         if not m:
             i += 1
             continue
-        quote = re.compile(r"(?:\s*> ?){%d}" % m.group(1).count(">"))   # a line without these marks ends the quote
+        depth = m.group(1).count(">")
+        quote = re.compile(r"(?:\s*>){%d} ?" % depth if depth else "")   # a line without these marks ends the quote
         indent, fence, lang, inside, j = m.group(2), m.group(3), m.group(4), [], i + 1
         while j < len(lines):
             marks = quote.match(lines[j])

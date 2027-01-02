@@ -205,6 +205,12 @@ echo "A3e. a fence in a quote"
 } > "$TMP/quote.md"
 assert_eq "the reads of a fence in a quote are found, and the fence ends with its quote" \
   "1: NUMBER GITHUB_REPO|10: TAG_DIR|13: AFTER_IT|17: NOT_CLOSED_BY_IT|24: CWD|unlabelled 24" "$(reads "$TMP/quote.md" | tr '\n' '|' | sed 's/|$//')"
+# a line of many quote marks must not keep the scan busy: each `> ` read in two ways doubles the work
+python3 -c 'print("> " * 60 + "no fence")' > "$TMP/marks.md"
+assert_eq "a line of sixty quote marks is read at once" "exit 0" \
+  "$(python3 -I -c 'import subprocess, sys
+try: print("exit", subprocess.run(sys.argv[1:], timeout=20, stdout=subprocess.DEVNULL).returncode)
+except subprocess.TimeoutExpired: print("still busy after 20 seconds")' python3 "$SCAN" file "$TMP/marks.md")"
 # #642: random files with a fixed seed, through scan.py itself. The same file with some of its fences in a quote has to
 # give the same report: every fence at its line, with the same reads.
 cat > "$TMP/rand.py" <<'PY'
