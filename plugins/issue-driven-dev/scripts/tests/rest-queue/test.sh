@@ -3074,6 +3074,18 @@ run start --path PR --review no --take-over > "$S/start.out" 2>&1
 assert_output_grep "setting, corrected: start of the resumed run has the pull request to take over" "finds a reason not to (1): PR #77 (#5)" "$S/start.out"
 assert_eq "setting, corrected: and next hands it out" "5|77" "$(nextf next pr)"
 
+# ── block: a-platform-of-another-machine ──
+echo "── an open pull request that waits for a platform this machine is not (#919) ──"
+# spectra-scenario: idd-all-rest / a pull request that waits for another platform / the other platform
+OTHER_ONE=windows; HERE_ONE=$(python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import platformname; print(platformname.here())' "$PLUGIN/scripts/lib")
+pr_case platform-other; open_pr 77 idd/5-x 5; repo_setting "{\"platforms\": [\"$HERE_ONE\", \"$OTHER_ONE\"]}"
+run start --path PR --review no > /dev/null 2>&1
+assert_eq "platform: next leaves the pull request that waits for $OTHER_ONE" "9|<missing>" "$(nextf next pr)"
+assert_grep "platform: and says so" "waiting for $OTHER_ONE: commit" "$(left_reason 77)"
+pr_case platform-here; open_pr 77 idd/5-x 5; repo_setting "{\"platforms\": [\"$HERE_ONE\"]}"
+run start --path PR --review no > /dev/null 2>&1
+assert_eq "platform: one that waits for this machine's own is taken over" "5|77" "$(nextf next pr)"
+
 # ── block: the-pull-requests-left-for-a-person (rows) ──
 # spectra-scenario: idd-all-rest / a pull request a person has to look at / what holds a pull request back
 # name | issue #5 | what the pull request #77 has besides | what is done before start | the reason
