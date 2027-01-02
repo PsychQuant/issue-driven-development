@@ -56,11 +56,18 @@ idd-issue source.docx       # auto-trigger when source contains ≥2 findings
 Issue body 分為兩個區域：
 
 ```markdown
+## 摘要               ← 不動（#352；舊的 issue 沒有摘要與收合，直接從 ## Problem 開始）
+
+<details>
+<summary>原文與細節</summary>
+
 ## Problem            ← 不動（原始記錄）
 ## Type               ← 不動
 ## Expected           ← 不動
 ## Actual             ← 不動
 ## Impact             ← 不動
+
+</details>
 
 ---
 

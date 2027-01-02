@@ -299,7 +299,7 @@ verify 報告不用 `--correct`，你自己貼的也一樣（#538）：verify ga
 
 **改不到的地方（已知限制，2026-10-17 使用者決定，只限 issue 正文）**：正文裡不屬於任何標題的文字 —— 最後一條 `---` 之下（例如 IC_R011 的 `**Source**` 註腳）、或第一個標題之前 —— `--section` 搆不到，正文也沒有整則範圍。comment 裡的這類文字用 `--scope whole-comment` 改得到。這類錯誤用 `/idd-comment --type correction` 追加更正。
 
-**有摘要與收合的內文（#352）**：改「摘要」那一節或收合裡的最後一節時，新文字要原樣保留該節裡的 `<details>`、`<summary>`、`</details>` 那幾行，否則 `compose-correction` 以 6 拒絕，什麼都不寫。改了收合裡的內容，就再看一次摘要還對不對，不對就一起改（[`references/plain-summary.md`](../../references/plain-summary.md)）。
+**有摘要與收合的內文（#352）**：改「摘要」那一節或收合裡的最後一節時，新文字要原樣保留該節裡的 `<details>`、`<summary>`、`</details>` 那幾行。少了 `<details>` 或 `</details>` 時 `compose-correction` 以 6 拒絕，什麼都不寫；`<summary>` 那一行它不檢查，漏掉照樣寫入，之後 `idd-update` 更新不了那份正文。`--replace --section` 兩種都不檢查。更正摘要時，「_更正於 …_」落在收合裡，只讀摘要的人看不到。改了收合裡的內容，就再看一次摘要還對不對，不對就一起改（[`references/plain-summary.md`](../../references/plain-summary.md)）。
 
 ## 鐵律
 

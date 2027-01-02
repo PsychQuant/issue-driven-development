@@ -353,10 +353,18 @@ styled "a FAIL report with In-scope fix rows" inscope 結果 Findings "not_clean
 styled "a summary that calls its first line a verdict" followup-only 結論 Findings "unparseable null null null null"
 reason_has "... the reason is the second verdict" "verdict"
 styled "the verdict line in the fold" followup-only 結果 Aggregate "unparseable null null null null"
+styled "the requirements counted within a line of it" followup-only 結果 Findings "clean 0 0 2 False" " 3 / 3 requirements addressed。"
+styled "a line of it that begins with that count is a second coverage line" followup-only '3 / 3 requirements addressed' Findings "unparseable 0 0 2 False"
 styled "a summary that names Process Gaps: degraded, also without that section" followup-only 結果 Findings "clean 0 0 2 True" " 見 Process Gaps。"
 # spectra-scenario: plain-summary / A verify report with a summary and a fold / where Process Gaps stands
 only "the section right after a details block" True "5 / 6" "$Q" "<details><summary>x</summary><h3>Findings</h3><p>y</p></details>$(gaps "Process Gaps" "$(list "$GAP")")<h3>Rounds so far</h3><p>x</p>"
 only "a details block right after the section" False "5 / 6" "$Q" "$(gaps "Process Gaps" "$(list "$GAP")")<details><summary>x</summary><h3>Findings</h3><p>y</p></details>"
+# spectra-scenario: plain-summary / A verify report with a summary and a fold / what the summary may say about a missing review
+said() { gaps 摘要 "$(list "<strong>結果</strong>：$1")"; gaps "Process Gaps" "$(list "$GAP")"; }
+for w in '有一位審查者沒有交出結果。' 'One review is missing.'; do only "a summary that says: $w" True "5 / 6" "$Q" "$(said "$w")"; done
+for w in 'one reviewer did not return a result' 'one reviewer gave no result' 'the seat failed' '5 / 6 reviewers' 'a self review' '由主流程代審'; do
+  only "a summary that says: $w" False "5 / 6" "$Q" "$(said "$w")"
+done
 only "another seat" False "5 / 6" "$Q" "$(gaps "Process Gaps" "$(list "logic: Agent failed")")"
 only "two reviewers short" False "4 / 6" "$Q" "$(gaps "Process Gaps" "$(list "$GAP")")"
 only "no reviewer short" False "6 / 6" "$Q" "$(gaps "Process Gaps" "$(list "$GAP")")"

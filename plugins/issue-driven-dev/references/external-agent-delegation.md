@@ -129,42 +129,7 @@ If verify report were posted only to issues, external agent owners working in PR
 
 ### Master comment template (PR)
 
-For cluster-scope verify, partition findings per-issue inside one master comment (mirrors `batch-and-cluster.md` cluster-PR mode):
-
-```markdown
-## Verify Report — PR #123
-
-### Engine
-Agent Team (5 Claude reviewers) + Codex (gpt-5.x)
-
-### Aggregate
-**FAIL** — 2 blocking findings, 1 follow-up. (Or **PASS** — no blocking finding, nothing that waits for a decision, and no in-scope fix above LOW.)
-
-### Scope coverage
-PR refs: #98, #105
-Verified scope: #98, #105
-
----
-
-### #98 — {issue 98 title}
-
-**Requirements coverage**: 4/5 addressed (1 PARTIAL)
-
-| # | Severity | Finding | Source | Action |
-|---|----------|---------|--------|--------|
-| 1 | P1 | ... | team:logic+codex | Blocking |
-| 2 | P3 | ... | team:security | Follow-up |
-
----
-
-### #105 — {issue 105 title}
-
-**Requirements coverage**: 3/3 addressed
-
-| # | Severity | Finding | Source | Action |
-|---|----------|---------|--------|--------|
-| 3 | P1 | ... | team:regression | Blocking |
-```
+The report has the form of `idd-verify` Step 4 (the template of PR mode), which `scripts/verify-gate.py` reads: a summary and the verdict on top, and one section for each issue, with its own findings, in the fold below them.
 
 ### Pointer comment template (per issue)
 

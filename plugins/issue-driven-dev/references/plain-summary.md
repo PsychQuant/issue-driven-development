@@ -8,8 +8,8 @@ issue 正文、Diagnosis 與 verify 報告越寫越長，人讀不到重點。�
 
 - 3 到 5 行清單，每行一個粗體標籤加一兩句話。先說結論，再說要人做的事。
 - 寫給沒看過程式的人：不寫檔名、行號、函式名，除非那就是人要動手的地方。用白話，不自創名詞。
-- 「要你做的事」一定要有；沒有就寫「沒有」。「怎麼算完成」在來源沒有說的時候整行不寫，不替使用者編。
-- 只說下面的內容裡有的事，數字也要一致。摘要不取代下面的內容：那裡不因為有了摘要就刪減或改短。
+- 「要你做的事」一定要有；沒有就寫「沒有」（英文寫 `Nothing`）。草擬時手上有還沒回答的問題也算要人做的事。「怎麼算完成」在來源沒有說的時候整行不寫，不替使用者編。
+- 除了「要你做的事」，只說下面的內容裡有的事，數字也要一致。摘要不取代下面的內容：那裡不因為有了摘要就刪減或改短。
 - 語言跟著內容。英文的寫法見下表，標題與收合的名稱只有表裡這兩種。
 
 | | 標題 | 標籤 | 收合的名稱 |
@@ -29,8 +29,10 @@ issue 正文、Diagnosis 與 verify 報告越寫越長，人讀不到重點。�
 </details>
 ```
 
-- `<details>` 與 `<summary>…</summary>` 各自一行，兩行之間不空行，`<summary>` 裡不放別的標籤。`</summary>` 之後、`</details>` 之前與之後各空一行。少了空行，GitHub 不會把下一行當成 markdown，標題就不見了。`idd-update`（`scripts/lib/current_status_splice.py`）也只認得這個寫法。
-- issue 正文的收合區塊裡不再放 `<details>` 或其他 HTML：那樣 `idd-update` 不會更新 Current Status。Diagnosis 與 verify 報告可以放。
+- `<details>` 與 `<summary>…</summary>` 各自一行，兩行之間不空行，`<summary>` 裡不放別的標籤。`</summary>` 之後、`</details>` 之前與之後各空一行。少了 `</summary>` 之後的空行，GitHub 不會把下一行當成 markdown，標題就不見了。
+- 找收合的程式只有一支：`scripts/lib/current_status_splice.py` 的 `folds`，用釘版的 Markdown parser，所以程式碼裡的標籤不算。`</details>` 之前少了空行它照樣認得；其他地方不同就不認得，`idd-update` 也就不更新 Current Status。
+- issue 正文的收合區塊裡不再放 `<details>` 或其他 HTML：那樣 `idd-update` 不會更新 Current Status。Diagnosis 與 verify 報告可以放，每個 `<details>` 都要有自己的 `</details>`。
+- 逐字引用的原文優先於上一條：原文有 HTML 時一個字都不改，改放在 `</details>` 下面，自成一節。`/idd-issue --from-discussion` 組正文之前用 `scripts/lib/summary_fold.py html` 檢查；別人寫的 `</details>` 留在收合裡會提早結束它。那張 issue 的 Current Status 照舊要人處理，因為它上方有 HTML。
 
 ## 哪些留在收合外面
 
@@ -41,18 +43,35 @@ issue 正文、Diagnosis 與 verify 報告越寫越長，人讀不到重點。�
 | verify 報告 | Engine、Aggregate、Reviewed、覆蓋率：gate 讀不到收合裡的判定行 | `### Process Gaps`、`### Proposed Corrections`，以及程式接上的 `### Rounds so far` |
 
 - 接在 `</details>` 後面的東西，前面都先空一行。
-- Diagnosis 的 `### Vagueness Pre-check` 與 `#### Layer V Deferred Record` 在收合裡面：Step 3.4 用 `scripts/lib/diagnosis_fold.py` 放進去。
+- Diagnosis 的 `### Vagueness Pre-check` 與 `#### Layer V Deferred Record` 在收合裡面：Step 3.4 用 `scripts/lib/summary_fold.py put` 放進去。
+- 例外：`/idd-all-chain` 的 `### Chain pre-flight` 接在前 50 行裡第一個 `---` 的上面，找不到就放在正文最上面，所以它可能在摘要之上，也可能在收合裡。
 - verify 報告涵蓋好幾張 issue 時，`### Proposed Corrections` 在各張 issue 自己的那一節，跟著收合；`open-corrections.py` 照樣讀得到。
+
+## 後面的步驟加了要人做的事
+
+摘要寫好之後才加上要人做的事，同一次寫入就改「要你做的事」那一行：新的一句放在最前面，原本寫「沒有」就換掉。只有這三處（封閉列舉，不得依性質相似類推）：
+
+| 加上的內容 | 誰改摘要 |
+|---|---|
+| issue 正文的 `### Clarity Surface` 有還沒回答的列，包括 `/idd-issue` Step 4.6 的 placeholder | `scripts/clarity-rows.py summary`；每一列都有答案之後，`apply` 把那一句拿掉 |
+| Diagnosis 的 `#### Layer V Deferred Record` | `scripts/lib/summary_fold.py put` |
+| 無人值守時 Diagnosis 的 `### Proposed Corrections` | `scripts/lib/summary_fold.py todo` |
+
+沒有摘要的舊文字不會多出摘要。
 
 ## verify 報告的摘要不能用的字
 
-`scripts/verify-gate.py` 讀整份報告的每一行，包括摘要。下面的字會被它當成第二個判定、表格外的 finding，或降級的 verify：
+`scripts/verify-gate.py` 讀整份報告的每一行，包括摘要。下面的字會被它當成第二個判定、表格外的 finding、第二行覆蓋率，或降級的 verify：
 
 - 摘要的標籤與每一行的開頭不用：「結論」「判定」、`Verdict`、`PASS`、`FAIL`、`CONDITIONAL`、`Blocking`、`In-scope fix`、`Follow-up`、`Rejected`、`Needs decision`。用表裡的標籤就不會碰到。
-- 摘要的任何地方都不寫 `Process Gaps` 或 `cross-model pass incomplete`；少了誰的審查寫在 `### Process Gaps`，摘要用白話說「有一位審查者沒有交出結果」。
+- 摘要的任何地方都不寫 `Process Gaps` 或 `cross-model pass incomplete`；少了誰的審查寫在 `### Process Gaps`，摘要用白話說「有一位審查者沒有交出結果」，英文寫 `One review is missing.`。
+- 要求做到幾項寫在句子中間，不讓任何一行以 `N / M requirements addressed` 開頭。
+- 不寫 `N / M reviewers`，也不寫讀起來像有人代審的字：`coordinator`、`orchestrator`、`self review`、`stand in`、`fallback review`、「代審」「自審」，以及 `reviewer`、`agent`、`seat` 後面接 `failed`、`did not return`、`gave no` 這類說法。gate 看到就不再認得「只少跨模型那一席」，使用者已經同意的合併會被擋下。
 - 件數與判定行、Findings 表一致。
 
 ## 之後修改時（`/idd-edit --correct`）
 
-- 「摘要」那一節到下一個標題為止，包含 `<details>` 與 `<summary>` 那兩行；收合裡的最後一節包含 `</details>` 那一行。改這兩節時，新文字要原樣保留那幾行，否則 `compose-correction` 以 6 結束，什麼都不寫。
+- 「摘要」那一節到下一個標題為止，包含 `<details>` 與 `<summary>` 那兩行；收合裡的最後一節包含 `</details>` 那一行。改這兩節時，新文字要原樣保留那幾行。
+- 程式只擋一部分：新文字讓這一節以下的內容多了或少了一層 `<details>` 時，`compose-correction` 以 6 結束，什麼都不寫。`<summary>` 那一行它不檢查：漏掉照樣寫入，之後 `idd-update` 拒絕更新那份正文，補回那一行才會動。`/idd-edit --replace --section` 兩種都不檢查，寫入前的預覽要自己看。
+- 更正摘要時，「_更正於 …_」那一行接在這一節的最後，也就是收合裡面：只讀摘要的人看不到它改過。
 - 改了收合裡的內容，就再看一次摘要還對不對；不對就一起改。沒有程式檢查兩者說的是不是同一件事。
