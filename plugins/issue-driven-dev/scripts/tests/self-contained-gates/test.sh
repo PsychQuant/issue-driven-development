@@ -11,6 +11,9 @@
 #   idd-diagnose  Step 0.5       stopped, but only because gh failed on an empty number
 #   idd-comment   Step 2.5–4     the scratch directory with the collaborator list was removed when
 #                                the call that made it ended; the verify and post blocks could not read it
+# and the blocks that look up the commits of an issue, which have to know its repository (#993):
+#   idd-close Step 1 and 1.6     an empty GITHUB_REPO would leave out the commits that say owner/repo#N
+#   idd-update Step 3, idd-issue Step 4.8   the same
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLUGIN="$(cd "$HERE/../../.." && pwd)"
@@ -23,6 +26,8 @@ trap 'rm -rf "$TMP"' EXIT
 # A stand-in plugin root: the real shape check and reader, a lookup that answers "clear" for every issue.
 ROOT="$TMP/root"; mkdir -p "$ROOT/scripts/lib" "$TMP/work"
 cp "$PLUGIN/scripts/block-values.py" "$PLUGIN/scripts/clarity-gate.py" "$ROOT/scripts/"
+cp "$PLUGIN/scripts/issue-ref.py" "$ROOT/scripts/"; cp "$PLUGIN/scripts/lib/issuerefs.py" "$ROOT/scripts/lib/"
+printf '%s\n' '#!/usr/bin/env bash' 'exit 0' > "$ROOT/scripts/cloud-close-prep.sh"   # not a cloud session: it prints nothing
 cp "$PLUGIN/scripts/lib/clarity.py" "$PLUGIN/scripts/lib/unattended-state.sh" "$ROOT/scripts/lib/"
 cat > "$ROOT/scripts/check-existing-work.sh" <<'STUB'
 #!/usr/bin/env bash
@@ -193,6 +198,31 @@ for sh in bash zsh; do
   assert_grep "F26 … the file that was meant" "from a folder whose name has a quote" "$(cat "$TMP/egress.log.body" 2>/dev/null)"
   rm -f "$TMP/egress.log" "$TMP/egress.log.body"
   unset GHB
+
+  # git is a function here: it writes down what it was called with
+  PRE="git() { printf '%s\n' \"\$*\" >> '$TMP/git.log'; }"
+  WANT=$(python3 -I "$PLUGIN/scripts/issue-ref.py" --repo o/r 42 2>/dev/null)   # finds #42 and o/r#42
+  # commits <letter> <label> <skill> <a line of the block> [the line the block is cut off after]
+  commits() {
+    echo "$1. $2: the commits of the issue ($sh)"
+    require "${1}0 the block was found" block "$SK/$3/SKILL.md" "$4"
+    if [ -n "${5:-}" ]; then   # what follows is pseudo-code
+      awk -v end="$5" '{ print } $0 == end { exit }' "$TMP/block.sh" > "$TMP/cut.sh" && mv "$TMP/cut.sh" "$TMP/block.sh"
+    fi
+    rm -f "$TMP/git.log"
+    run_block "$sh"
+    assert_true "${1}1 as written → stops (exit $RC)" "[ $RC -ne 0 ]"
+    assert_grep "${1}2 … because a value was not filled in" "repo was not filled in" "$OUT"
+    assert_file_absent "${1}3 … and no history was searched" "$TMP/git.log"
+    run_block "$sh" "$FILL_N" "$FILL_REPO"
+    assert_exit "${1}4 filled in → runs" 0 "$RC"
+    assert_grep "${1}5 … and searches for #42 and o/r#42" "--grep=${WANT:-no pattern}" "$(cat "$TMP/git.log" 2>/dev/null)"
+  }
+  commits G "idd-close Step 1" idd-close 'the commits of #$NUMBER were not checked'
+  commits H "idd-close Step 1.6" idd-close '# >>> issue-commits' '# <<< issue-commits'
+  commits I "idd-update Step 3" idd-update 'scripts/issue-ref.py"'
+  commits J "idd-issue Step 4.8" idd-issue 'scripts/issue-ref.py"'
+  unset PRE
 done
 
 print_summary "self-contained-gates"

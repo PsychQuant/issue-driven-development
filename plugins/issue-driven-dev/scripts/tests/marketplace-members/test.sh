@@ -362,7 +362,7 @@ commit_files "$H" "docs: readme (#529)" README.md
 
 host_case() { OUT=$(scan --repo-root "$H" --cwd "$H" "$@"); RC=$?; }
 
-# spec-example: distribution-detection / a host whose issue touched no plugin
+# spectra-scenario: distribution-detection / the local default branch was not updated after a squash merge / a host whose issue touched no plugin
 host_case --issue 31
 assert_exit "#31 (CLI and tests only): exit status 0" 0 "$RC"
 assert_eq "#31: verdict untouched, no candidate" "untouched${TAB}" "$(rows verdict)${TAB}$(rows candidate)"
@@ -376,7 +376,7 @@ assert_eq "#75 (a directory and a file whose names begin like a plugin's): untou
   "$(rows verdict)${TAB}$(rows candidate)"
 assert_eq "#75: one commit, singular" "1" "$(rows note | grep -c 'the 1 commit citing #75 (')"
 
-# spec-example: distribution-detection / a host whose issue touched some plugins
+# spectra-scenario: distribution-detection / the local default branch was not updated after a squash merge / a host whose issue touched some plugins
 host_case --issue 42
 assert_eq "#42 (alpha and a README): member, alpha only" "member${TAB}alpha" "$(rows verdict)${TAB}$(rows candidate)"
 assert_eq "#42: the note says which plugins, of how many" \
@@ -389,14 +389,14 @@ host_case --issue 53
 assert_eq "#53 (marketplace.json only): member, every plugin, no note" "member${TAB}alpha
 beta${TAB}" "$(rows verdict)${TAB}$(rows candidate)${TAB}$(rows note)"
 
-# spec-example: distribution-detection / every changed path of every commit is read
+# spectra-scenario: distribution-detection / the local default branch was not updated after a squash merge / every changed path of every commit is read
 host_case --issue 208
 assert_eq "#208 (a file moved out of alpha): alpha is touched" "member${TAB}alpha" "$(rows verdict)${TAB}$(rows candidate)"
 host_case --issue 529
 assert_eq "#529 (a merge that changed beta, and a README commit): beta is touched" "member${TAB}beta" \
   "$(rows verdict)${TAB}$(rows candidate)"
 
-# spec-example: distribution-detection / no positive evidence keeps the answer
+# spectra-scenario: distribution-detection / the local default branch was not updated after a squash merge / no positive evidence keeps the answer
 ALL="member${TAB}alpha
 beta${TAB}"
 host_case
@@ -482,7 +482,7 @@ printf '#!/bin/sh\ngh release download v1 --repo acme/h4\n' > "$W/h4/bin/h4"
 commit_files "$W/h4" "feat: the tool (#31)" src/main.swift
 
 # ── the issue's merged pull request is read first (#816) ─────────────────────
-# spec-example: distribution-detection / the merged pull request is read before the local history
+# spectra-scenario: distribution-detection / the local default branch was not updated after a squash merge / the merged pull request is read before the local history
 # The local history may lack the issue's commits (a squash merge on GitHub, a default branch not updated), and an
 # older commit that only mentions the number then stood for the issue. With --github-repo the files of the merged
 # pull requests that declare the issue are read from GitHub; the local commits are added to them.
@@ -572,8 +572,9 @@ assert_eq "the local history cannot be read: every plugin stays" "member${TAB}al
 beta" "$(rows verdict)${TAB}$(rows candidate)"
 assert_grep "...and the note says why" "the local history could not be read" "$(rows note)"
 
-# a local commit that names the issue with its repository in front is not one of its commits: the one bounded rule of
-# lib/issuerefs.py (#348, #368), as the commit lookup of Step 1.6 has it. Nothing cites #131, so nothing is narrowed.
+# spectra-scenario: distribution-detection / the change names the issue with its repository in front / the issue's repository written in front of the number
+# A local commit that names the issue with the issue's own repository in front is one of its commits, as the commit
+# lookup of Step 1.6 has it (#993); with another repository in front it is not.
 H131="$W/h131"
 repo "$H131" "https://github.com/acme/h2.git"
 mkdir -p "$H131/plugins/alpha" "$H131/plugins/beta"
@@ -583,8 +584,26 @@ commit_files "$H131" "docs: a note for beta (acme/h2#131)" plugins/beta/note.md
 gh_put "repos/acme/h2/issues/131" '{"created_at":"2026-01-01T00:00:00Z"}'
 gh_put "repos/acme/h2/$MERGED" '[]'
 OUT=$(scan_gh --repo-root "$H131" --issue 131 --github-repo acme/h2)
-assert_eq "only acme/h2#131 in the local history: not a commit of #131, every plugin stays" "member${TAB}alpha
-beta" "$(rows verdict)${TAB}$(rows candidate)"
+assert_eq "acme/h2#131 in the local history is a commit of #131: beta only" "member${TAB}beta" "$(rows verdict)${TAB}$(rows candidate)"
+assert_eq "...and the note names the commit it read" \
+  "**Plugins touched by the commits citing #131**: beta (of 2 in this marketplace)" "$(rows note)"
+OUT=$(scan_gh --repo-root "$H131" --issue 131)
+assert_eq "...without --github-repo nobody said whose issue it is: every plugin stays" "$ALL" "$(rows verdict)${TAB}$(rows candidate)${TAB}$(rows note)"
+H132="$W/h132"
+repo "$H132" "https://github.com/acme/h2.git"
+mkdir -p "$H132/plugins/alpha" "$H132/plugins/beta"
+manifest "$H132" '[{"name":"alpha","source":"./plugins/alpha"},{"name":"beta","source":"./plugins/beta"}]'
+commit_files "$H132" "chore: marketplace and plugins" .claude-plugin/marketplace.json plugins/alpha/plugin.json plugins/beta/plugin.json
+commit_files "$H132" "docs: a note for beta (x/other#131)" plugins/beta/note.md
+OUT=$(scan_gh --repo-root "$H132" --issue 131 --github-repo acme/h2)
+assert_eq "only x/other#131 in the local history: not a commit of #131, every plugin stays" "$ALL" "$(rows verdict)${TAB}$(rows candidate)${TAB}$(rows note)"
+# the same for the text of a merged pull request of the issue's repository
+gh_put "repos/acme/h2/$MERGED" "[$(pr_json 21 2026-01-03T00:00:00Z 'Refs acme/h2#131')]"
+gh_put "repos/acme/h2/pulls/21" '{"changed_files":1}'
+gh_put "repos/acme/h2/pulls/21/files?per_page=100&page=1" '[{"filename":"plugins/alpha/skill.md"}]'
+OUT=$(scan_gh --repo-root "$H132" --issue 131 --github-repo acme/h2)
+assert_eq "a merged pull request that says only Refs acme/h2#131 is read: alpha" "member${TAB}alpha" "$(rows verdict)${TAB}$(rows candidate)"
+assert_grep "...and the note names it" "merged PR #21 of acme/h2 (1 file; no commit citing #131 in the local history)" "$(rows note)"
 
 # GitHub does not answer: the local history, and the note says so
 gh_reset

@@ -9,8 +9,8 @@
 # skills/idd-close/SKILL.md (`issue-commits`, `test-file-pattern`,
 # `added-then-deleted`) are what the close step runs, so they are tested as
 # written: extracted in order, then run in bash and `zsh -f` inside throwaway
-# repositories. The suite supplies NUMBER (the issue number every earlier step
-# of the skill uses) and CLAUDE_PLUGIN_ROOT (which the skill loader
+# repositories. The suite supplies NUMBER and GITHUB_REPO (the two values that the
+# first lines of the bash block carry) and CLAUDE_PLUGIN_ROOT (which the skill loader
 # substitutes); everything else the blocks assign themselves.
 #
 # Issue numbers in the fixtures are 52 and 91: `--grep="#52"` has no word
@@ -159,11 +159,20 @@ put "$Z" README.md;          ci "$Z" "init (#91)"
 K="$W/k"; new_repo "$K"
 for f in 年會 議程 海報; do put "$K" "docs/$f.md"; done; ci "$K" "three documents (#52)"
 
-# run SHELL DIR — runs the three blocks in DIR for issue 52 (NUMBER_FOR_RUN replaces the number); results land in $W/out/
+# F: the issue's own repository in front of the number (#993), in two letter cases, and another repository's #52
+F="$W/f"; new_repo "$F"
+put "$F" scripts/full.sh;    ci "$F" "add full (owner/repo#52)"
+put "$F" tests/full/test.sh; ci "$F" "add its test (Owner/Repo#52)"
+put "$F" scripts/foreign.sh; ci "$F" "add foreign (other/repo#52)"
+put "$F" scripts/gone.sh;    ci "$F" "add gone (owner/repo#52)"
+del "$F" scripts/gone.sh;    ci "$F" "drop gone (#52)"
+
+# run SHELL DIR — runs the three blocks in DIR for issue 52 of owner/repo (NUMBER_FOR_RUN and REPO_FOR_RUN replace the
+# number and the repository); results land in $W/out/
 run() {
   local f=""; [ "$1" = zsh ] && f=-f   # zsh -f: no ~/.zshenv, so nothing of the user's shell setup takes part
   rm -rf "$W/out"; mkdir -p "$W/out"
-  ( cd "$2" && unset N && NUMBER="${NUMBER_FOR_RUN-52}" CLAUDE_PLUGIN_ROOT="${ROOT_FOR_RUN:-$PLUGIN}" OUT="$W/out" "$1" $f -c '
+  ( cd "$2" && unset N && NUMBER="${NUMBER_FOR_RUN-52}" GITHUB_REPO="${REPO_FOR_RUN-owner/repo}" CLAUDE_PLUGIN_ROOT="${ROOT_FOR_RUN:-$PLUGIN}" OUT="$W/out" "$1" $f -c '
       . "$0"
       printf "%s\n" "$FINAL_STATE_RC"           > "$OUT/rc"
       printf "%s\n" "$ADDED_THEN_DELETED"       > "$OUT/atd"
@@ -172,6 +181,7 @@ run() {
       printf "%s\n" "$TEST_FILES_KEPT"          > "$OUT/kept"
       printf "%s\n" "$CHANGED_FILES"            > "$OUT/changed"
       printf "%s\n" "$QUOTED_NAMES"             > "$OUT/quoted"
+      printf "%s\n" "$COMMIT_LOG"               > "$OUT/log"
     ' "$W/blocks.sh" ) > "$W/out.txt" 2> "$W/err.txt"
 }
 listed()  { grep -cxF -- "$1" "$W/out/paths"; }            # path → 1 when listed
@@ -265,6 +275,19 @@ tests/b/test.sh" "$(cat "$W/out/tests")"
   run "$sh" "$Z"
   assert_eq "$sh: no commit of the issue → nothing listed, rc 0" "0:" "$(cat "$W/out/rc"):$(cat "$W/out/atd")"
 
+  # #993: a commit that names the issue as owner/repo#52 in owner/repo is a commit of the issue
+  run "$sh" "$F"
+  assert_eq "$sh: owner/repo#52 in owner/repo: its commits are in COMMIT_LOG, other/repo#52 is not" \
+    "drop gone (#52)|add gone (owner/repo#52)|add its test (Owner/Repo#52)|add full (owner/repo#52)|" \
+    "$(cut -d' ' -f2- "$W/out/log" | tr '\n' '|')"
+  assert_eq "$sh: ...so are their files in CHANGED_FILES" "1 1 0" "$(changed scripts/full.sh) $(changed tests/full/test.sh) $(changed scripts/foreign.sh)"
+  assert_eq "$sh: ...and the test file counts as one of the issue" "tests/full/test.sh" "$(cat "$W/out/kept")"
+  assert_eq "$sh: ...a file added by such a commit and deleted by the issue is listed" "1" "$(listed scripts/gone.sh)"
+  REPO_FOR_RUN="" run "$sh" "$F"
+  assert_eq "$sh: the repository is not known: no commit is looked up, and not only those that say #52" "" "$(cat "$W/out/log")"
+  assert_true "$sh: ...the check says that it did not run" '[ -n "$(cat "$W/out/rc")" ] && [ "$(cat "$W/out/rc")" != 0 ]'
+  assert_grep "$sh: ...and the reason is printed" "issue-ref.py: --repo" "$(cat "$W/err.txt")"
+
   # spec-example: idd-close-final-state / a check that cannot run
   # The check that cannot run says so: it does not read as "nothing was deleted".
   mkdir -p "$W/nogit"
@@ -293,7 +316,7 @@ tests/b/test.sh" "$(cat "$W/out/kept")"
 
   # The block does not end a step that runs under set -e.
   f=""; [ "$sh" = zsh ] && f=-f
-  ( cd "$B" && NUMBER=52 CLAUDE_PLUGIN_ROOT="$PLUGIN" "$sh" $f -c 'set -e; . "$0"; [ -z "$TEST_FILES_KEPT" ] && [ "$FINAL_STATE_RC" = 0 ]' "$W/blocks.sh" ) >/dev/null 2>&1
+  ( cd "$B" && NUMBER=52 GITHUB_REPO=owner/repo CLAUDE_PLUGIN_ROOT="$PLUGIN" "$sh" $f -c 'set -e; . "$0"; [ -z "$TEST_FILES_KEPT" ] && [ "$FINAL_STATE_RC" = 0 ]' "$W/blocks.sh" ) >/dev/null 2>&1
   assert_exit "$sh: no test file kept → exit 0 under set -e" 0 $?
 done
 
