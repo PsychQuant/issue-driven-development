@@ -1572,7 +1572,7 @@ echo "sweep: $SWEEP_ACCESS"
 UMBRELLA='<N>'; GITHUB_REPO='<OWNER/REPO>'   # the umbrella issue and its repository (#414)
 python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$UMBRELLA" repo="$GITHUB_REPO" || exit 1
 # 1. Scan commits since umbrella created — match parent ref
-UMBRELLA_DATE=$(gh issue view "$UMBRELLA" --json createdAt --jq .createdAt)
+UMBRELLA_DATE=$(gh issue view "$UMBRELLA" --repo "$GITHUB_REPO" --json createdAt --jq .createdAt) && [ -n "$UMBRELLA_DATE" ] || { echo "✗ Step 4.8: the date of #$UMBRELLA could not be read from $GITHUB_REPO — its commits were not looked up" >&2; exit 1; }
 REF_RE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-ref.py" --repo "$GITHUB_REPO" "$UMBRELLA") || { echo "✗ Step 4.8: the commits of #$UMBRELLA cannot be looked up (reason above)" >&2; exit 1; }   # 有邊界的比對（#348），也認 $GITHUB_REPO#N（#993）
 git log --oneline -E --grep="$REF_RE" --since="$UMBRELLA_DATE"
 
