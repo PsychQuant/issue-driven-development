@@ -23,20 +23,27 @@ COMMIT_REFS = re.compile(r'^\s*refs\b', re.I)      # a commit message declares w
 FENCE = re.compile(r'^\s*(`{3,}|~{3,})(.*)$')     # a fence line: its run of backticks or tildes, then the rest
 
 
-def _outside_fences(body):
-    """The lines of `body` that stand outside fenced blocks. A fence opens at a run of three or more backticks (an info
+def _numbered_outside_fences(body):
+    """(index, line) for the lines of `body` that stand outside fenced blocks. A fence opens at a run of three or more backticks (an info
     string without a backtick) or tildes, and closes only at a run of the same character, at least as long, with
     nothing after it: a shorter or other inner fence line is text of the block. An unclosed fence runs to the end."""
     opener = None
-    for line in body.split("\n"):
+    for i, line in enumerate(body.split("\n")):
         m = FENCE.match(line)
         if opener is None:
             if m and not (m.group(1)[0] == "`" and "`" in m.group(2)):
                 opener = m.group(1)
                 continue
-            yield line
+            yield i, line
         elif m and m.group(1)[0] == opener[0] and len(m.group(1)) >= len(opener) and not m.group(2).strip():
             opener = None
+
+
+def _outside_fences(body):
+    """The lines of `body` that stand outside fenced blocks."""
+    return (line for _, line in _numbered_outside_fences(body))
+
+
 ANY = re.compile(GUARD + r'#(\d+)(?!\d)')
 MAX_DIGITS = 9                                     # longer digit runs are skipped before conversion
 

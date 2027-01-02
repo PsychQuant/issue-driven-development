@@ -3,8 +3,8 @@
 
 Usage:
     release-scope.py check [--repo-root DIR] [--repo OWNER/REPO] [--plugin NAME]
-    release-scope.py ready --repo-root DIR --commit SHA
-    release-scope.py installed --marketplace SOURCE --plugin NAME --version V --commit SHA
+    release-scope.py ready --repo-root DIR --plugin NAME --commit SHA [--prepared]
+    release-scope.py installed --repo-root DIR --marketplace SOURCE --plugin NAME --version V --commit SHA
 
 check puts four records next to each other, for a plugin whose marketplace.json is in its own repository: what is installed
 now, what was merged since, what CHANGELOG.md says, and the state of the issues. It decides nothing. It reads the default
@@ -21,14 +21,16 @@ Rows, separated by tabs, the first word says which one it is:
     plugin     name, folder
     published  version, commit, how it was found
     branch     default branch, commit, version of plugin.json there
+    binary     file, version or ?: a sign that the plugin downloads an executable, whose release has a number of its own
     steps      file:line, heading: where the repository describes its own release
     ci         passed|failed|running|none, names or a number: the checks GitHub has for the commit of the branch
-    change     PR #n or a commit, title, files per folder, the issues it names
+    change     PR #n or a commit, title, files per folder, the issues and merged pull requests it names
     issue      #n, open|closed, changelog: pending|released|no, title. `pending` is a section that is not released yet
     breaks     something that worked for a user of the published version and does not work any more
     new        something that a user of the published version does not have
     look       a change a program cannot judge
-    marked     a line of a pending section that says BREAKING
+    marked     a line of a pending section that is marked BREAKING, such as `**BREAKING**`. Whether it is about each of the rows
+               `breaks` is for the reader to see
     suggest    major|minor|patch, the version, why. The lowest number the rows above allow; a person may choose a higher one
     problem    no-changelog|late|open|unmarked|ci|raised|not-there|empty, what does not fit
     nothing    name: no file of the plugin changed since the published commit
@@ -39,12 +41,17 @@ Exit code: 0 everything was read; 1 something was not (the rows `unknown` say wh
 marketplace.json with a plugin of its own, or none of that name.
 
 ready answers whether the release can be made here and now: a row `ok`, or a row `stop` for each reason against it. SHA is the
-commit of the row `branch`, at least 12 digits: what a person decided on is what goes out. Exit code 0, 1; 2 usage.
+commit of the row `branch`, at least 12 digits: what a person decided on is what goes out. With --prepared the commits of the
+release are there already: a commit of the branch that origin does not have is then no reason. Exit code 0, 1; 2 usage.
 
 installed installs the plugin from the marketplace into an empty configuration, as somebody new does, and compares it. One
-row: `ok`, `wrong` or `unknown`. Exit code 0, 1, 2. It uses the network and leaves the configuration of the user alone.
+row: `ok`, `wrong` or `unknown`, and before it a row `warning` for each warning of Claude Code, such as a dependency of another
+marketplace, which an empty configuration does not know. For a source that is a path Claude Code records the tip of the default branch: a later commit
+with the same files of the plugin is `ok` too. Exit code 0, 1, 2. It uses the network and leaves the configuration of the user
+alone.
 
-Titles, labels and headings are data that other people wrote: control characters are written out, nothing else is changed.
+Titles, labels and headings are data that other people wrote: characters that do not show, such as a tab or a change of
+direction, are written out; spaces and the joiners inside emoji stay. A row `marked` ends after 200 characters.
 Test overrides: IDD_GH_BIN (gh_rest.gh_bin), IDD_CLAUDE_BIN, IDD_PLUGIN_DIRS (plugin-dirs.py).
 """
 import argparse
@@ -56,6 +63,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import unicodedata
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "lib"))
@@ -64,13 +72,22 @@ import ghread  # noqa: E402
 import issuerefs  # noqa: E402
 
 MARKETPLACE = ".claude-plugin/marketplace.json"
-VERSION = re.compile(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)\Z")
+MANIFEST = ".claude-plugin/plugin.json"
+VERSION = re.compile(r"(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\Z")
+COMMIT = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?\Z")
+GIT = ("-c", "log.showSignature=false", "-c", "i18n.logOutputEncoding=UTF-8")    # settings of a user that change what git log prints
 SECTION = re.compile(r"##\s+\[?(unreleased|v?\d+\.\d+\.\d+[^\]\s]*)\]?", re.I)
 STEPS = re.compile(r"#{1,4}\s+.*(\breleas(e|ing)\b(?! notes)|\bpublish(ing)?\b|發布|發版|リリース手順)", re.I)
 STEP_FILES = re.compile(r"(README[^/]*|CONTRIBUTING|RELEASING|RELEASE|CLAUDE|AGENTS)\.md\Z", re.I)
 MERGE_SUBJECT = re.compile(r"Merge pull request #(\d{1,9}) from ")
 BANG = re.compile(r"[a-z]+(\([^)]*\))?!: ")
+# the word as a mark: bold, in brackets, in a heading or at the start of an entry; a sentence about the word is none
+MARK = re.compile(r"\*\*\W*BREAKING\b|[(\[]BREAKING\b|^#+\s.*\bBREAKING\b|^[-*+]\s+\W*BREAKING\b|\bBREAKING[ -]CHANGES?\s*:")
+# the issues a commit or a pull request says it is about, wherever in a line: `- a second thing. Refs #5, #6`
+SAYS = re.compile(r"(?<![\w-])(?:refs?|close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b:?\s+#\d+(?!\d)(?:(?:\s*[,、&]\s*|\s+and\s+)#\d+(?!\d))*", re.I)
+ENTRY = re.compile(r"[-*+] ")
 SUBJECT = "\x1f"
+LINK, SUBMODULE = "120000", "160000"     # modes of git
 
 
 class Unread(Exception):
@@ -82,7 +99,7 @@ class NoPlugin(Exception):
 
 
 def plain(text):
-    return "".join(c if c.isprintable() else f"\\u{ord(c):04x}" for c in str(text))
+    return "".join(c if c.isprintable() or c in "\u200c\u200d" or unicodedata.category(c) == "Zs" else f"\\u{ord(c):04x}" for c in str(text))
 
 
 def row(*cells):
@@ -93,7 +110,7 @@ class Repo:
     """The repository as origin has it."""
 
     def __init__(self, start):
-        self.root = start
+        self.root, self.names = start, set()
         self.root = self.git("rev-parse", "--show-toplevel").strip()
         if self.git("rev-parse", "--is-shallow-repository").strip() == "true":
             raise Unread("the clone is shallow, so its history ends too early: run `git fetch --unshallow origin` first")
@@ -112,21 +129,48 @@ class Repo:
 
     def git(self, *args):
         try:
-            code, out, err = ghread.run_cmd(["git", "-C", self.root, *args])
-        except ghread.Stop as e:
-            raise Unread(str(e)) from None
+            code, out, err = ghread.run_cmd(["git", "-C", self.root, *GIT, *args])
+        except (ghread.Stop, ValueError) as e:      # ValueError: a name that no command can be given, such as one with a NUL
+            raise Unread(f"git {args[0]}: {e}") from None
         if code != 0:
-            raise Unread(f"git {args[0]}: {(err.strip().splitlines() or [f'exit code {code}'])[-1]}")
+            lines = err.strip().splitlines() or [f"exit code {code}"]
+            raise Unread(f"git {args[0]}: {next((x for x in lines if x.startswith(('fatal:', 'error:'))), lines[-1])}")
         return out
 
-    def file(self, commit, path):
-        """The text of a file of a commit; None when it has none there."""
+    def known_as(self, names):
+        """The names of this repository on GitHub, in lower case."""
+        self.names = names
+        own = "|".join(map(re.escape, sorted(names, key=len, reverse=True)))
+        self.own = re.compile(rf"(?<![\w./-])(?:https?://github\.com/(?:{own})/(?:issues|pull)/|(?:{own})#)(?=\d)", re.I)
+
+    def named(self, text):
+        """Every issue number that a text holds, also as `OWNER/REPO#N` or as the address of an issue of this repository."""
+        return set(issuerefs.numbers(self.own.sub("#", text))[1])
+
+    def said(self, text, rx=issuerefs.DECL):
+        """The issue numbers that a text says it is about. Code is an example and says nothing."""
+        text = self.own.sub("#", text)
+        outside = re.sub(r"`[^`\n]*`", "`", "\n".join(issuerefs._outside_fences(text)))
+        return set(issuerefs.numbers(text, rx)[0]) | set(issuerefs.numbers("\n".join(SAYS.findall(outside)))[1])
+
+    def file(self, commit, path, links=5):
+        """The text of a file of a commit; None when it has none there. A link to another file of the commit is followed."""
         listed = self.git("ls-tree", commit, "--", f":(top,literal){path}").split()
-        return self.git("cat-file", "blob", listed[2]) if len(listed) > 2 and listed[1] == "blob" else None
+        if len(listed) < 3 or listed[1] != "blob":
+            return None
+        text = self.git("cat-file", "blob", listed[2])
+        if listed[0] != LINK:
+            return text
+        to = posixpath.normpath(posixpath.join(posixpath.dirname(path), text))
+        return self.file(commit, to, links - 1) if links and not to.startswith(("/", "..")) else None
+
+    def tree(self, commit, folder):
+        """{path: mode} of every file, link and submodule below a folder."""
+        out = self.git("ls-tree", "-r", "-z", commit, "--", f":(top,literal){folder}" if folder != "." else ".")
+        return {line.split("\t", 1)[1]: line[:6] for line in out.split("\0") if line}
 
     def files(self, commit, folder):
-        out = self.git("ls-tree", "-r", "-z", "--name-only", commit, "--", f":(top,literal){folder}" if folder != "." else ".")
-        return [f for f in out.split("\0") if f]
+        return list(self.tree(commit, folder))
 
     def tag(self, name):
         """The commit of a tag of origin; None when it has no such tag. The commit is fetched when it is not here."""
@@ -139,8 +183,12 @@ class Repo:
         try:
             self.git("cat-file", "-e", f"{commit}^{{commit}}")
         except Unread:
-            self.git("fetch", "--quiet", "--no-tags", "origin", source)
+            self.git("fetch", "--quiet", "--no-tags", "--end-of-options", "origin", source)
             self.git("cat-file", "-e", f"{commit}^{{commit}}")
+
+
+def below(folder, name):
+    return posixpath.normpath(posixpath.join(folder, name))
 
 
 def parsed(text, what):
@@ -154,31 +202,46 @@ def parsed(text, what):
 
 
 class Plugin:
+    """An entry of marketplace.json. `folder` is where the plugin is on the branch, `old` where it was in the published commit."""
+
     def __init__(self, repo, entry, folder):
-        self.repo, self.name, self.folder = repo, entry["name"], folder
-        self.entry = entry
-        self.at = f":(top,literal){folder}" if folder != "." else ":(top)"
-        self.head_version = self.version(repo.head) or entry.get("version")
+        self.repo, self.name, self.folder, self.entry = repo, entry["name"], folder, entry
+        said = entry.get("version") if isinstance(entry.get("version"), str) else None
+        self.head_version = self.version(repo.head, folder) or said
         source = entry["source"]
         ref, sha = (source.get("ref"), source.get("sha")) if isinstance(source, dict) else (None, None)
         self.missing = None
         if sha:
+            if not (isinstance(sha, str) and COMMIT.match(sha)):
+                raise Unread(f"the sha of marketplace.json is no commit: {short(str(sha), 60)}")
             repo.have(sha, sha)
             self.base, self.how = sha, "sha of marketplace.json"
         elif ref and f"refs/heads/{ref}" not in repo.refs:
             self.base, self.how = repo.tag(ref), f"tag {ref} of marketplace.json"
             if not self.base:
-                self.missing = f"marketplace.json installs {ref}, and origin has no tag or branch of that name"
+                self.missing = f"marketplace.json installs {self.name} from {ref}, and origin has no tag or branch of that name"
                 self.base, self.how = self.last_tag() or self.set_version()
         else:
+            if not self.head_version:
+                raise Unread("it has no version: Claude Code takes each commit of the branch for a new one, so there is no release to prepare")
             self.base, self.how = self.last_tag() or self.set_version()
-        self.published = self.version(self.base) or entry.get("version") or "?"
+        self.old = self.folder_at(self.base)
+        if not self.old:
+            raise Unread(f"the published commit {self.base[:12]} has no folder of it")
+        self.published = self.version(self.base, self.old) or said or "?"
+        self.paths = sorted({f":(top,literal){f}" if f != "." else ":(top)" for f in (folder, self.old)})
 
-    def path(self, name):
-        return posixpath.normpath(posixpath.join(self.folder, name))
+    def folder_at(self, commit):
+        """The folder the plugin had in an earlier commit: marketplace.json of then knows it, also when it was renamed since."""
+        if self.repo.file(commit, MARKETPLACE) is not None:
+            for entry, places in listed(self.repo, commit):
+                here = isinstance(entry.get("source"), str) or repository_of(entry.get("source")) in self.repo.names
+                if entry["name"] == self.name and here and standing(self.repo, places, commit):
+                    return standing(self.repo, places, commit)
+        return self.folder if self.folder == "." or self.repo.files(commit, self.folder) else None
 
-    def version(self, commit):
-        text = self.repo.file(commit, self.path(".claude-plugin/plugin.json"))
+    def version(self, commit, folder):
+        text = self.repo.file(commit, below(folder, MANIFEST))
         value = parsed(text, f"plugin.json of {self.name}").get("version") if text else None
         return value if isinstance(value, str) else None
 
@@ -189,34 +252,54 @@ class Plugin:
 
     def set_version(self):
         """The commit that gave plugin.json the version it has on the branch."""
-        found = None
-        for commit in self.repo.git("log", "--first-parent", "--format=%H", self.repo.head, "--",
-                                    f":(top,literal){self.path('.claude-plugin/plugin.json')}").split():
-            if self.version(commit) != self.head_version:
-                break
-            found = commit
+        found, folder, start = None, self.folder, self.repo.head
+        while folder:
+            for commit in self.repo.git("log", "--first-parent", "--format=%H", start, "--", f":(top,literal){below(folder, MANIFEST)}").split():
+                if self.version(commit, folder) != self.head_version:
+                    folder = None
+                    break
+                found = commit
+            before = self.repo.git("rev-list", "--first-parent", "--max-count=2", found).split()[1:] if folder and found else []
+            earlier = self.folder_at(before[0]) if before else None     # the oldest commit may only have moved the folder
+            folder, start = (earlier if earlier != folder else None), before[0] if before else None
         if not found:
-            raise Unread(f"{self.name}: no commit of the branch sets its version")
+            raise Unread("no commit of the branch sets its version")
         return found, "the commit that set the version, there is no tag"
 
     def landings(self):
         """What came into the default branch since, newest first: a merge or a squashed pull request is one of them."""
-        out = self.repo.git("log", "--first-parent", "--format=%H %P", f"{self.base}..{self.repo.head}", "--", self.at)
+        out = self.repo.git("log", "--first-parent", "--format=%H %P", f"{self.base}..{self.repo.head}", "--", *self.paths)
         return [line.split() for line in out.splitlines()]
 
 
-def own_plugins(repo, here):
-    """The entries of marketplace.json that install a folder of this repository, each with that folder; and a line for
-    each entry of which this is not known. `here` holds the names of the repository in lower case."""
-    text = repo.file(repo.head, MARKETPLACE)
+def listed(repo, commit=None):
+    """[(entry, the folders its source may mean)] of marketplace.json of a commit, or of the default branch."""
+    text = repo.file(commit or repo.head, MARKETPLACE)
     if text is None:
         raise NoPlugin(f"{MARKETPLACE} is not on the default branch: /idd-release is for a repository that is a plugin marketplace")
     data = parsed(text, MARKETPLACE)
-    meta = data.get("metadata")
+    meta, found = data.get("metadata"), []
     base = meta.get("pluginRoot") if isinstance(meta, dict) and isinstance(meta.get("pluginRoot"), str) else ""
-    listed = data.get("plugins") if isinstance(data.get("plugins"), list) else []
-    entries = [e for e in listed if isinstance(e, dict) and isinstance(e.get("name"), str)]
-    names = {e["name"]: repository_of(e.get("source")) for e in entries}
+    for entry in data.get("plugins") if isinstance(data.get("plugins"), list) else []:
+        if isinstance(entry, dict) and isinstance(entry.get("name"), str):
+            source = entry.get("source")
+            if isinstance(source, str):
+                places = ([posixpath.join(base, source)] if base and "/" not in source else []) + [source]
+            else:
+                places = [source.get("path") if isinstance(source, dict) and isinstance(source.get("path"), str) else "."]
+            found.append((entry, [posixpath.normpath(p) for p in places]))
+    return found
+
+
+def standing(repo, places, commit=None):
+    """The first of these folders that a commit has, or the default branch; or None."""
+    return next((p for p in places if not p.startswith(("/", "..")) and (p == "." or repo.files(commit or repo.head, p))), None)
+
+
+def own_plugins(repo, here):
+    """([(entry, folder)], [(name, why)]): the entries of marketplace.json that install a folder of this repository, and those
+    of which this is not known. `here` holds the names of the repository in lower case."""
+    entries = [(entry, places, repository_of(entry.get("source"))) for entry, places in listed(repo)]
 
     def same(name):
         """Is this an earlier name of the repository? GitHub answers for one with the name of today."""
@@ -225,28 +308,27 @@ def own_plugins(repo, here):
         except Unread as e:
             return False if "HTTP 404" in str(e) else e     # the repository itself could be read, under each of its names
         return isinstance(now, dict) and str(now.get("full_name")).lower() in here
-    others = sorted({n for n in names.values() if n} - here)
+    others = sorted({name for _, _, name in entries if name} - here)
     known = {**dict(zip(others, gh_rest.each(same, others))), **{n: True for n in here}}
     found, unread = [], []
-    for entry in entries:
-        source, places = entry.get("source"), []
-        if isinstance(source, str):
-            places = ([posixpath.join(base, source)] if base and "/" not in source else []) + [source]
-        elif isinstance(known.get(names[entry["name"]]), Unread):
-            unread.append(f"{entry['name']}: {known[names[entry['name']]]}")
-        elif known.get(names[entry["name"]]):
-            places = [source.get("path") if isinstance(source.get("path"), str) else "."]
-        for place in places:
-            place = posixpath.normpath(place)
-            if not place.startswith(("/", "..")) and (place == "." or repo.files(repo.head, place)):
-                found.append((entry, place))
-                break
+    for entry, places, name in entries:
+        try:
+            if isinstance(known.get(name), Unread):
+                raise known[name]
+            if isinstance(entry.get("source"), str) or known.get(name):
+                folder = standing(repo, places)
+                if not folder:
+                    raise Unread(f"marketplace.json installs it from {places[-1]}, which is not on {repo.default}")
+                found.append((entry, folder))
+        except Unread as e:
+            unread.append((entry["name"], str(e)))
     return found, unread
 
 
 def repository_of(source):
-    """owner/name in lower case of a git-subdir of github.com, else None."""
-    url = source.get("url") if isinstance(source, dict) and source.get("source") == "git-subdir" else None
+    """owner/name in lower case of a source that is a repository of github.com, else None."""
+    kind = source.get("source") if isinstance(source, dict) else None
+    url = source.get({"git-subdir": "url", "url": "url", "github": "repo"}[kind]) if kind in ("git-subdir", "url", "github") else None
     try:
         host, name = gh_rest.split_repo(url) if isinstance(url, str) else ("", "")
     except gh_rest.UsageError:
@@ -256,7 +338,7 @@ def repository_of(source):
 
 def api(path, what):
     try:
-        return gh_rest.api(path, None, what)
+        return gh_rest.api(path, "github.com", what)
     except gh_rest.GhError as e:
         raise Unread(str(e)) from None
 
@@ -266,9 +348,9 @@ def api(path, what):
 def sections(text):
     """[(heading in lower case, the lines below it)] of a changelog. A heading inside a fenced block is no heading."""
     found, lines = [], None
-    outside = collections.Counter(issuerefs._outside_fences(text or ""))
-    for line in (text or "").split("\n"):
-        if line.startswith("## ") and outside[line]:
+    outside = {i for i, _ in issuerefs._numbered_outside_fences(text or "")}
+    for i, line in enumerate((text or "").split("\n")):
+        if line.startswith("## ") and i in outside:
             m = SECTION.match(line)
             lines = [] if m else None
             if m:
@@ -276,10 +358,6 @@ def sections(text):
         elif lines is not None:
             lines.append(line)
     return found
-
-
-def named(lines):
-    return set(issuerefs.numbers("\n".join(lines))[1])
 
 
 def number(version):
@@ -290,21 +368,48 @@ def number(version):
 class Changelog:
     def __init__(self, plugin):
         repo = plugin.repo
-        self.path = next((p for p in (plugin.path("CHANGELOG.md"), "CHANGELOG.md") if repo.file(repo.head, p) is not None), None)
-        before = (repo.file(plugin.base, self.path) or "") if self.path else ""
-        now = sections(repo.file(repo.head, self.path)) if self.path else []
-        then, known, last = dict(sections(before)), set(before.split("\n")), number(plugin.published)
-        self.pending, self.late, released = [], collections.OrderedDict(), []
+        self.path, before = None, ""
+        for path, old in ((below(plugin.folder, "CHANGELOG.md"), below(plugin.old, "CHANGELOG.md")), ("CHANGELOG.md", "CHANGELOG.md")):
+            text = repo.file(repo.head, path)
+            if text is not None:
+                self.path, before = path, repo.file(plugin.base, old) or ""
+                break
+        now = sections(text) if self.path else []
+        then, known, last = {}, set(before.split("\n")), number(plugin.published)
+        for h, lines in sections(before):
+            then.setdefault(h, []).extend(lines)
+        self.pending, self.late, released = [], [], []
         for h, lines in now:
             if h in then and h != "unreleased" or number(h) and last and number(h) <= last:
                 released += lines
-                extra = named([x for x in lines if x not in known]) - named(then.get(h, []))
-                if extra and h in then:
-                    self.late[h] = sorted(extra)    # a released version, and the numbers it got after the release
+                if h in then:
+                    self.late += [(h, x) for x in self.came_late(repo, [x for x in lines if x not in known], lines, then[h])]
             else:
                 # A line that the published commit has is installed already, whatever heading it stands under
                 self.pending += [x for x in lines if x.startswith("#") or x not in known]
-        self.pending_numbers, self.released_numbers = named(self.pending), named(released)
+        self.pending_numbers, self.released_numbers = repo.named("\n".join(self.pending)), repo.named("\n".join(released))
+
+    @staticmethod
+    def came_late(repo, new, lines, then):
+        """What a released version got after its release: the numbers, or the entries when there are more of them than before.
+        An entry that only reads differently now is none."""
+        before = repo.named("\n".join(then))
+        numbers = repo.named("\n".join(new)) - before
+        if numbers:
+            return [f"its entry for {told(sorted(numbers))}"]
+        more = sum(bool(ENTRY.match(x)) for x in lines) - sum(bool(ENTRY.match(x)) for x in then)
+        own = sorted((x for x in new if ENTRY.match(x)), key=lambda x: bool(repo.named(x) & before))     # the likely edits last
+        return [f"this entry: {short(x[2:], 80)}" for x in own][:max(more, 0)]
+
+    def added(self):
+        """Is there an entry under a heading Added?"""
+        under = False
+        for line in self.pending:
+            if line.startswith("#"):
+                under = bool(re.match(r"###\s+(added|新增)", line, re.I))
+            elif under and line.strip():
+                return True
+        return False
 
     def says(self, numbers):
         return "pending" if numbers & self.pending_numbers else "released" if numbers & self.released_numbers else "no"
@@ -329,24 +434,35 @@ def frontmatter(text):
     return keys
 
 
-def surface(plugin, commit):
+def flag(keys, name):
+    """A value of a frontmatter that is true or false, without its quotes and without a comment behind it."""
+    return re.sub(r"\s+#.*", "", keys.get(name, "")).strip("\"' ").lower()
+
+
+def links(plugin, commit, folder):
+    """The folders of a plugin that are a link or a submodule: git lists no file below them, so they cannot be compared."""
+    found = {posixpath.relpath(path, folder) for path, mode in plugin.repo.tree(commit, folder).items() if mode in (LINK, SUBMODULE)}
+    return {rel for rel in found if re.match(r"(\.|skills|commands|agents|skills/[^/]+|commands/.*(?<!\.md))\Z", rel)}
+
+
+def surface(plugin, commit, folder):
     """What a user can type, what Claude can run, the options of both, and what the plugin brings along."""
     repo, typed, run, options, parts = plugin.repo, set(), set(), {}, {}
-    for path in repo.files(commit, plugin.folder):
-        rel = posixpath.relpath(path, plugin.folder)
+    for path in repo.files(commit, folder):
+        rel = posixpath.relpath(path, folder)
         m = re.match(r"skills/([^/]+)/SKILL\.md\Z|commands/(.+)\.md\Z", rel)
         if m:
             name, keys = m.group(1) or m.group(2), frontmatter(repo.file(commit, path))
-            if keys.get("user-invocable", "").strip("\"'").lower() != "false":
+            if flag(keys, "user-invocable") != "false":
                 typed.add(name)
-            if keys.get("disable-model-invocation", "").strip("\"'").lower() != "true":
+            if flag(keys, "disable-model-invocation") != "true":
                 run.add(name)
             options[name] = set(re.findall(r"(?<![\w-])--[a-z][a-z0-9-]*", keys.get("argument-hint", "")))
         elif re.match(r"agents/[^/]+\.md\Z", rel):
             parts.setdefault("agent", set()).add(posixpath.basename(rel)[:-3])
-    manifest = parsed(repo.file(commit, plugin.path(".claude-plugin/plugin.json")) or "{}", f"plugin.json of {plugin.name}")
+    manifest = parsed(repo.file(commit, below(folder, MANIFEST)) or "{}", f"plugin.json of {plugin.name}")
     for key, rel, word in (("mcpServers", ".mcp.json", "MCP server"), ("hooks", "hooks/hooks.json", "hook on")):
-        text, names = repo.file(commit, plugin.path(rel)), set()
+        text, names = repo.file(commit, below(folder, rel)), set()
         for source in (parsed(text, f"{rel} of {plugin.name}") if text else {}, manifest):
             found = source.get(key, source if key == "mcpServers" and source is not manifest else None)
             names |= set(found) if isinstance(found, dict) else set()
@@ -359,9 +475,15 @@ def surface(plugin, commit):
 
 def compared(plugin):
     """(breaks, new, look): what differs between the published commit and the branch for a user."""
-    typed, run, options, parts, own = surface(plugin, plugin.base)
-    typed2, run2, options2, parts2, own2 = surface(plugin, plugin.repo.head)
+    then, now = (plugin.base, plugin.old), (plugin.repo.head, plugin.folder)
+    typed, run, options, parts, own = surface(plugin, *then)
+    typed2, run2, options2, parts2, own2 = surface(plugin, *now)
     breaks, new, look = [], [], []
+    hidden, hidden2 = links(plugin, *then), links(plugin, *now)
+
+    def seen(names, hidden, *folders):
+        """The names that are not below one of the links, where they may still be."""
+        return set() if hidden & {".", *folders} else {n for n in names if f"{folders[0]}/{n}" not in hidden}
 
     def add(rows, text, names):
         if names:
@@ -370,19 +492,39 @@ def compared(plugin):
     def slash(names):
         return {f"/{n}" for n in names}
     stay = options.keys() & options2.keys()
-    add(breaks, "gone", slash(options.keys() - options2.keys()))
+    add(breaks, "gone", slash(seen(options.keys() - options2.keys(), hidden2, "skills", "commands")))
     add(breaks, "can no longer be typed", slash((typed - typed2) & stay))
     add(breaks, "can no longer be run by Claude", slash((run - run2) & stay))
-    add(new, "skill or command", slash(options2.keys() - options.keys()))
+    add(new, "skill or command", slash(seen(options2.keys() - options.keys(), hidden, "skills", "commands")))
     for name in sorted(stay):
         add(look, f"/{name}, its argument-hint does not name any more", options[name] - options2[name])
         add(new, f"/{name}, option", options2[name] - options[name])
     for word in sorted(parts.keys() | parts2.keys()):
-        then, now = parts.get(word, set()), parts2.get(word, set())
-        add(breaks if word in ("agent", "MCP server") else look, f"{word}, gone", then - now)
-        add(look if word == "dependency" else new, f"{word}, added", now - then)
+        had, has = parts.get(word, set()), parts2.get(word, set())
+        if word == "agent" and (hidden | hidden2) & {".", "agents"}:
+            continue
+        add(breaks if word in ("agent", "MCP server") else look, f"{word}, gone", had - has)
+        add(look if word == "dependency" else new, f"{word}, added", has - had)
     add(look, "plugin.json names places of its own, which were not compared", own | own2)
+    add(look, "a link or a submodule, which was not compared", {plugin.folder if n == "." else n for n in hidden | hidden2})
     return breaks, new, look
+
+
+def binaries(plugin):
+    """[(file, version or ?)]: signs that the plugin downloads an executable. plugin-deploy decides what that means."""
+    repo, where = plugin.repo, below(plugin.folder, MANIFEST)
+    manifest, found = parsed(repo.file(repo.head, where) or "{}", f"plugin.json of {plugin.name}"), []
+    own = manifest.get("binaries")
+    for name, value in (own.items() if isinstance(own, dict) else ()):
+        found.append((f"{name} in plugin.json", str(value.get("version") or "?") if isinstance(value, dict) else "?"))
+    for key in ("binary_version", "binaryVersion"):
+        if key in manifest:
+            found.append((f"{key} in plugin.json", str(manifest[key])))
+    for folder in ("bin", "hooks"):
+        for path in repo.files(repo.head, below(plugin.folder, folder)):
+            if re.search(r"/releases/|\bgh release download\b", repo.file(repo.head, path) or ""):
+                found.append((posixpath.relpath(path, plugin.folder), "?"))
+    return found
 
 
 # ── pull requests, issues, checks ───────────────────────────────────────────
@@ -411,24 +553,31 @@ class GitHub:
                 self.unread.append(str(got))
 
     def pull_of(self, commit):
-        got = api(f"repos/{self.repo}/commits/{commit}/pulls", f"the pull request of {commit[:8]}")
-        return next((p["number"] for p in got if isinstance(p, dict) and p.get("merge_commit_sha") == commit), None) \
-            if isinstance(got, list) else None
+        """{merge commit: number} of the merged pull requests that GitHub names for a commit, or Unread when that is not known."""
+        try:
+            got = api(f"repos/{self.repo}/commits/{commit}/pulls", f"the pull request of {commit[:8]}")
+        except Unread as e:
+            return e
+        return {p.get("merge_commit_sha"): p["number"] for p in (got if isinstance(got, list) else ())
+                if isinstance(p, dict) and isinstance(p.get("number"), int) and p.get("merged_at")}
 
     def checks(self, commit):
         """{name: passed|failed|running} of a commit: check runs and commit statuses."""
-        found, page = {}, 1
+        found, page, order = {}, 1, ("passed", "running", "failed")
+
+        def add(name, state):       # two workflows may have a job of the same name: the worst one counts
+            found[name] = max(found.get(name, "passed"), state, key=order.index)
         while True:
             got = api(f"repos/{self.repo}/commits/{commit}/check-runs?per_page=100&page={page}", "the checks of the branch")
             runs = got.get("check_runs") or []
             for r in runs:
-                found[str(r.get("name"))] = "running" if r.get("status") != "completed" else \
-                    "passed" if r.get("conclusion") in ("success", "neutral", "skipped") else "failed"
+                add(str(r.get("name")), "running" if r.get("status") != "completed" else
+                    "passed" if r.get("conclusion") in ("success", "neutral", "skipped") else "failed")
             if len(runs) < 100:
                 break
             page += 1
         for s in api(f"repos/{self.repo}/commits/{commit}/status?per_page=100", "the statuses of the branch").get("statuses") or []:
-            found[str(s.get("context"))] = {"success": "passed", "pending": "running"}.get(s.get("state"), "failed")
+            add(str(s.get("context")), {"success": "passed", "pending": "running"}.get(s.get("state"), "failed"))
         return found
 
 
@@ -437,30 +586,40 @@ class Landing:
 
     def __init__(self, plugin, commit, parents):
         repo = plugin.repo
-        self.commit = commit
+        self.commit, self.parents = commit, parents
         first = [f"{parents[0]}..{commit}"] if parents else [commit]
-        out = repo.git("log", f"--format=%x00%s{SUBJECT}%b", *first, "--", plugin.at)
-        own = repo.git("log", "-1", f"--format=%s{SUBJECT}%b", commit)
-        self.title = own.split(SUBJECT, 1)[0]
+        out = repo.git("log", f"--format=%x00%s{SUBJECT}%b", *first, "--", *plugin.paths)
+        at, own = repo.git("log", "-1", "--format=%ct%x00%s" + SUBJECT + "%b", commit).split("\0", 1)
+        self.time, self.title = int(at), own.split(SUBJECT, 1)[0]
         self.messages = [own] + [m for m in out.split("\0") if m]
-        self.refs, subjects = set(), set()
+        self.refs = set()
         for message in self.messages:
             subject, _, body = message.partition(SUBJECT)
-            subjects |= named([subject])
-            self.refs |= set(issuerefs.numbers(body, issuerefs.COMMIT_REFS)[0])
-        self.refs |= subjects
+            self.refs |= repo.named(subject) | repo.said(body, issuerefs.COMMIT_REFS)
         m = MERGE_SUBJECT.match(self.title)
-        last = re.search(r"\(#(\d{1,9})\)\s*\Z", self.title)
-        self.maybe = int(m.group(1)) if m else int(last.group(1)) if last else None
-        self.bang = any(BANG.match(x) or re.search(r"^BREAKING[ -]CHANGE: ", x, re.M) for x in self.messages)
+        self.maybe = int(m.group(1)) if m else None
+        self.bang = any(BANG.match(x) or re.search(r"^BREAKING[ -]CHANGE: ", x.replace(SUBJECT, "\n"), re.M) for x in self.messages)
         names = repo.git("diff-tree", "-r", "-z", "--no-commit-id", "--no-renames", "--name-only",
-                         *([parents[0], commit] if parents else ["--root", commit]), "--", plugin.at)
-        folders = collections.Counter()
+                         *([parents[0], commit] if parents else ["--root", commit]), "--", *plugin.paths)
+        self.folders = collections.Counter()
         for name in filter(None, names.split("\0")):
-            inside = posixpath.relpath(name, plugin.folder)
-            folders["tests" if "/tests/" in f"/{inside}" else inside.split("/")[0] if "/" in inside else inside] += 1
-        self.files = ", ".join(f"{k} {n}" if n > 1 else k for k, n in sorted(folders.items()))
-        self.pull, self.issues = None, []
+            folder = next(f for f in (plugin.folder, plugin.old) if f == "." or name == f or name.startswith(f + "/"))
+            inside = posixpath.relpath(name, folder)
+            self.folders["tests" if "/tests/" in f"/{inside}" else inside.split("/")[0] if "/" in inside else inside] += 1
+        self.pull, self.issues, self.unread = None, [], []
+
+    def files(self):
+        return ", ".join(f"{k} {n}" if n > 1 else k for k, n in sorted(self.folders.items()))
+
+    def same_rebase(self, last):
+        """Did GitHub write this commit together with `last`, the merge commit of a pull request? `Rebase and merge` writes all
+        its commits at once, and the pull request names only the last one."""
+        return len(self.parents) == len(last.parents) == 1 and 0 <= last.time - self.time <= 10
+
+    def take(self, other):
+        self.refs |= other.refs
+        self.folders += other.folders
+        self.bang = self.bang or other.bang
 
 
 def short(text, most=200):
@@ -493,6 +652,8 @@ def check_one(plugin, github, checks):
     row("plugin", plugin.name, plugin.folder)
     row("published", plugin.published, plugin.base[:12], plugin.how)
     row("branch", repo.default, repo.head[:12], plugin.head_version or "?")
+    for where, version in binaries(plugin):
+        row("binary", where, version)
     landings = [Landing(plugin, line[0], line[1:]) for line in plugin.landings()]
     if plugin.missing:
         row("problem", "not-there", plugin.missing)
@@ -500,29 +661,39 @@ def check_one(plugin, github, checks):
         row("nothing", plugin.name)
         return True
     github.load(set().union(*(x.refs for x in landings)) | {x.maybe for x in landings if x.maybe})
-    complete = True
+    complete, others = True, []
     for x in landings:
         item = github.items.get(x.maybe)
         if item and item.pull and item.merged:
             x.pull = x.maybe
         else:
-            try:
-                x.pull = github.pull_of(x.commit)
-            except Unread as e:
-                complete = bool(row("unknown", e))
+            others.append(x)    # also one whose title ends with a number: somebody may have written that
+    here = {x.commit: x for x in landings}
+    for x, pulls in zip(others, gh_rest.each(lambda x: github.pull_of(x.commit), others)):
+        if isinstance(pulls, Unread):
+            complete = bool(row("unknown", pulls))
+        else:       # its own pull request; or one whose last commit is here and that brought this one too
+            x.pull = pulls.get(x.commit) or next((n for c, n in pulls.items() if c in here and x.same_rebase(here[c])), None)
+    first = {}
+    for x in list(landings):
+        if x.pull and first.setdefault(x.pull, x) is not x:
+            first[x.pull].take(x)       # one row for all commits of a pull request
+            landings.remove(x)
     github.load({x.pull for x in landings if x.pull})
     for x in landings:
         if github.items.get(x.pull):
-            x.refs |= set(issuerefs.numbers(github.items[x.pull].body)[0])
+            x.refs |= repo.said(github.items[x.pull].body) | repo.named(github.items[x.pull].title)
     github.load(set().union(*(x.refs for x in landings)))
     changelog, issues = Changelog(plugin), {}
     for x in landings:
         known = {n: github.items[n] for n in x.refs if github.items.get(n)}
         x.issues = sorted(n for n, i in known.items() if not i.pull)
         inner = sorted(n for n, i in known.items() if i.pull and i.merged and n != x.pull)
+        x.unread = sorted(n for n in x.refs if github.items[n] is None and n != x.pull)
         pull = github.items.get(x.pull)
-        row("change", f"PR #{x.pull}" if x.pull else x.commit[:12], pull.title if pull else x.title, x.files,
-            told(x.issues) + (f"; includes PR {told(inner)}" if inner else "") or "names no issue")
+        names = [told(x.issues), f"{told(x.unread)} (not read)" if x.unread else "", f"PR {told(inner)}" if inner else ""]
+        row("change", f"PR #{x.pull}" if x.pull else x.commit[:12], pull.title if pull else x.title, x.files(),
+            "; ".join(filter(None, names if x.issues or x.unread else ["names no issue", *names])))
         for n in x.issues:
             issues.setdefault(n, set()).update({n}, {x.pull} if x.pull and len(x.issues) == 1 else set())
     missing, still_open = [], []
@@ -533,15 +704,18 @@ def check_one(plugin, github, checks):
             missing.append(n)
         if item.state == "open":
             still_open.append(n)
-    silent = [x for x in landings if not x.issues and not ({x.pull} & changelog.pending_numbers)]
-    breaks, new, look = compared(plugin)
+    silent = [x for x in landings if not x.issues and not x.unread and not ({x.pull} & changelog.pending_numbers)]
+    breaks, new, look = [], [], []
+    try:
+        breaks, new, look = compared(plugin)
+    except Unread as e:
+        complete = bool(row("unknown", f"{plugin.name}: what stops working and what is new: {e}"))
     breaks += [f"{x.commit[:12]} is marked as a breaking change: {x.title}" for x in landings if x.bang]
-    marked = [line for line in changelog.pending if re.search(r"\bBREAKING\b", line)]
+    marked = [line for line in changelog.pending if MARK.search(line)]
     for word, lines in (("breaks", breaks), ("new", new), ("look", look), ("marked", marked)):
         for line in lines:
-            row(word, short(line.strip()))
-    added = any(re.match(r"###\s+(added|新增)", line, re.I) for line in changelog.pending)
-    row("suggest", *suggestion(plugin.published, breaks, marked, new, added))
+            row(word, short(line.strip()) if word == "marked" else line)
+    row("suggest", *suggestion(plugin.published, breaks, marked, new, changelog.added()))
     if not any(line.strip() and not line.startswith("#") for line in changelog.pending):
         row("problem", "empty", f"{changelog.path} has no entry that is not released yet" if changelog.path else "there is no CHANGELOG.md")
     if missing:
@@ -549,8 +723,8 @@ def check_one(plugin, github, checks):
     if silent:
         row("problem", "no-changelog", "these changes name no issue, and no entry names their pull request: "
             + ", ".join(f"PR #{x.pull}" if x.pull else x.commit[:12] for x in silent))
-    for h, numbers in changelog.late.items():
-        row("problem", "late", f"[{h}] was released before it got its entry for {told(numbers)}")
+    for h, what in changelog.late:
+        row("problem", "late", f"[{h}] was released before it got {what}")
     if still_open:
         row("problem", "open", f"merged, and the issue is still open: {told(still_open)}")
     if breaks and not marked:
@@ -568,10 +742,9 @@ def steps(repo):
         if "/" in path or not STEP_FILES.match(path):
             continue
         text = repo.file(repo.head, path) or ""
-        outside = collections.Counter(issuerefs._outside_fences(text))
-        for i, line in enumerate(text.split("\n"), 1):
-            if outside[line] and STEPS.match(line) and shown < 8:
-                row("steps", f"{path}:{i}", line.strip("# ").strip())
+        for i, line in issuerefs._numbered_outside_fences(text):
+            if STEPS.match(line) and shown < 8:
+                row("steps", f"{path}:{i + 1}", line.strip("# ").strip())
                 shown += 1
 
 
@@ -584,17 +757,24 @@ def check(args):
         raise Unread("origin is no repository of GitHub: give it with --repo OWNER/REPO") from None
     if (host or "github.com") != "github.com":
         raise Unread(f"origin is on {host}, not on github.com")
-    now = api(f"repos/{name}", f"the repository {name}")
-    current = now.get("full_name") if isinstance(now, dict) and isinstance(now.get("full_name"), str) else name
-    entries, unread = own_plugins(repo, {name.lower(), current.lower()})
+    current, readable = name, True
+    try:
+        now = api(f"repos/{name}", f"the repository {name}")
+        current = now["full_name"] if isinstance(now, dict) and isinstance(now.get("full_name"), str) else name
+    except Unread as e:
+        readable = bool(row("unknown", e))
+    repo.known_as({name.lower(), current.lower()})
+    entries, unread = own_plugins(repo, repo.names)
     for line in unread:
-        row("unknown", line)
+        row("unknown", ": ".join(line))
     names = [e["name"] for e, _ in entries]
+    if args.plugin and args.plugin in {name for name, _ in unread}:
+        return 1
     if args.plugin and args.plugin not in names:
         raise NoPlugin(f"{args.plugin} is not one of the plugins of this repository: {', '.join(names) or 'there is none'}")
     if not entries and not unread:
         raise NoPlugin(f"no entry of {MARKETPLACE} installs a folder of this repository")
-    github, complete, checks, full, rest = GitHub(current), not unread, None, [], []
+    github, complete, checks, full, rest = GitHub(current), readable and not unread, None, [], []
     for entry, folder in entries:
         try:
             plugin = Plugin(repo, entry, folder)
@@ -602,7 +782,7 @@ def check(args):
         except Unread as e:
             complete = bool(row("unknown", f"{entry['name']}: {e}"))
             continue
-        (full if plugin.name == args.plugin or (not args.plugin and plugin.changes) else rest).append(plugin)
+        (full if plugin.name == args.plugin or (not args.plugin and (plugin.changes or plugin.missing)) else rest).append(plugin)
     steps(repo)
     if full:
         try:
@@ -620,6 +800,8 @@ def check(args):
         except Unread as e:
             complete = bool(row("unknown", f"{plugin.name}: {e}"))
     for plugin in rest:
+        if plugin.missing:
+            row("problem", "not-there", plugin.missing)
         row(*(("other", plugin.name, plugin.published, plugin.changes) if args.plugin else ("nothing", plugin.name)))
     for line in github.unread:
         complete = bool(row("unknown", line))
@@ -633,16 +815,26 @@ DEPLOY = ("harness-devtools", "che-plugin-devtools", "3.5.0")   # what publishes
 
 def ready(args):
     repo, reasons = Repo(args.repo_root), []
+    tip, there = f"origin/{repo.default}", f"plugins/{args.plugin}"
     if os.environ.get("CLAUDE_CODE_REMOTE") == "true":
         reasons.append("a cloud session cannot push a tag: run /idd-release on your own computer")
-    if not repo.head.startswith(args.commit):
+    if not repo.files(repo.head, f"{there}/.claude-plugin/plugin.json"):
+        reasons.append(f"{there} is not on {repo.default}, and plugin-deploy publishes only plugins of that folder")
+    moved = not repo.head.startswith(args.commit)
+    branch, here = repo.git("branch", "--show-current").strip(), repo.git("rev-parse", "HEAD").strip()
+    own = repo.git("log", "--format=%h %s", f"{repo.head}..HEAD").splitlines()
+    if moved and args.prepared and here == repo.head:
+        reasons.append(f"{tip} is this checkout already: when its last commit is the release, it is out, and `installed` is next")
+    elif moved:
         reasons.append(f"{repo.default} moved to {repo.head[:12]} after the check: start again, so that what goes out was checked")
-    branch = repo.git("branch", "--show-current").strip()
     if branch != repo.default:
         reasons.append(f"the checkout is on {branch or 'no branch'}, and a release is made on {repo.default}")
-    elif repo.git("rev-parse", "HEAD").strip() != repo.head:
-        reasons.append(f"{repo.default} here is not {repo.default} of origin: update it, and push nothing by hand")
-    if repo.git("status", "--porcelain").strip():
+    elif own and (moved or not args.prepared):
+        reasons.append(f"{repo.default} here has commits that origin does not have: {short('; '.join(own))}. "
+                       f"When a release that did not go out left them, `git reset --keep {tip}` drops them; keep work of your own on a branch first")
+    elif repo.git("rev-list", "-1", f"HEAD..{repo.head}").strip():
+        reasons.append(f"{repo.default} here is behind origin: `git merge --ff-only {tip}`")
+    if not args.prepared and repo.git("status", "--porcelain", "--untracked-files=normal").strip():
         reasons.append("the working tree has changes that are not committed")
     name, market, least = DEPLOY
     code, out, _ = ghread.run_cmd([sys.executable, "-I", os.path.join(os.path.dirname(os.path.realpath(__file__)), "plugin-dirs.py"),
@@ -650,7 +842,8 @@ def ready(args):
     found = parsed(out, "the answer of plugin-dirs.py") if code == 0 else {"reason": "plugin-dirs.py failed"}
     if found.get("status") != "ok":
         reasons.append(f"{found.get('reason')}: {name} {least} or later publishes. Install it with `claude plugin marketplace add "
-                       f"PsychQuantAgent/{market}` and `claude plugin install {name}@{market}`, or update it with `claude plugin update {name}@{market}`")
+                       f"PsychQuantAgent/{market}` and `claude plugin install {name}@{market}`, or update it with `claude plugin update "
+                       f"{name}@{market}`; then restart Claude Code, because a running session keeps the old one, and run /idd-release again")
     for reason in reasons:
         row("stop", reason)
     if not reasons:
@@ -660,10 +853,21 @@ def ready(args):
 
 # ── installed ───────────────────────────────────────────────────────────────
 
+def same_files(args, commit):
+    """Is this a later commit of the default branch, with the same files of the plugin as the released one?"""
+    repo = Repo(args.repo_root)
+    folder = next((standing(repo, places) for entry, places in listed(repo) if entry["name"] == args.plugin), None)
+    if not folder or commit not in repo.git("rev-list", f"{args.commit}..{repo.head}").split():
+        return False
+    then, now = (repo.git("rev-parse", f"{c}:{'' if folder == '.' else folder}") for c in (args.commit, commit))
+    return then == now
+
+
 def installed(args):
     claude = os.environ.get("IDD_CLAUDE_BIN", "claude")
     with tempfile.TemporaryDirectory() as home:
-        env = {**ghread.child_env(), "CLAUDE_CONFIG_DIR": home}
+        env = {k: v for k, v in ghread.child_env().items() if not re.match(r"CLAUDE_CODE_(PLUGIN_|USE_COWORK_PLUGINS)", k)}
+        env["CLAUDE_CONFIG_DIR"] = home
 
         def run(*words):
             try:
@@ -672,7 +876,9 @@ def installed(args):
             except (OSError, subprocess.SubprocessError) as e:
                 raise Unread(f"claude plugin {words[0]}: {e}") from None
             if done.returncode != 0:
-                raise Unread(f"claude plugin {words[0]}: {((done.stderr + done.stdout).strip().splitlines() or ['no message'])[-1]}")
+                said = done.stderr.strip() or done.stdout.strip()       # the progress is on stdout, the reason on stderr
+                raise Unread(f"claude plugin {words[0]}: {(said.splitlines() or ['no message'])[-1]}")
+            return [x.strip() for x in (done.stdout + "\n" + done.stderr).splitlines() if "Warning:" in x]
 
         def read(name):
             try:
@@ -683,14 +889,23 @@ def installed(args):
         try:
             run("marketplace", "add", args.marketplace)
             full = f"{args.plugin}@{list(read('known_marketplaces.json'))[0]}"   # the configuration was empty
-            run("install", full)
+            warnings = run("install", full)
             found = read("installed_plugins.json")["plugins"][full][0]
             version, commit = found.get("version"), found.get("gitCommitSha") or ""
         except (Unread, KeyError, IndexError, TypeError, AttributeError) as e:
             row("unknown", args.plugin, e if isinstance(e, Unread) else "the records of Claude Code could not be read")
             return 2
-    same = version == args.version and commit == args.commit
-    row("ok" if same else "wrong", args.plugin, version, commit, *(() if same else (f"expected {args.version} {args.commit}",)))
+    note = []
+    if version == args.version and commit != args.commit:
+        try:
+            note = ["a later commit, with the same files of the plugin"] if same_files(args, commit) else []
+        except (Unread, NoPlugin) as e:
+            row("unknown", args.plugin, f"{version} {commit} is installed, and it was not compared with {args.commit}: {e}")
+            return 2
+    same = version == args.version and (commit == args.commit or bool(note))
+    for line in warnings:
+        row("warning", args.plugin, line[line.index("Warning:") + 8:].strip())
+    row("ok" if same else "wrong", args.plugin, version, commit, *(note if same else (f"expected {args.version} {args.commit}",)))
     return 0 if same else 1
 
 
@@ -703,17 +918,21 @@ def main(argv):
     one.add_argument("--plugin")
     now = subs.add_parser("ready", allow_abbrev=False, add_help=False)
     now.add_argument("--repo-root", required=True)
+    now.add_argument("--plugin", required=True)
     now.add_argument("--commit", required=True)
+    now.add_argument("--prepared", action="store_true")
     two = subs.add_parser("installed", allow_abbrev=False, add_help=False)
-    for name in ("marketplace", "plugin", "version", "commit"):
+    for name in ("repo-root", "marketplace", "plugin", "version", "commit"):
         two.add_argument(f"--{name}", required=True)
     args = parser.parse_args(argv)
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(errors="backslashreplace")
-    if args.command == "installed":
-        return installed(args)
     if args.command == "ready" and not re.fullmatch(r"[0-9a-f]{12,40}", args.commit):
         parser.error("--commit is the commit of the row `branch`, 12 digits or more")
+    if args.command == "installed" and not COMMIT.match(args.commit):
+        parser.error("--commit is the whole commit, 40 digits")
+    if args.command == "installed":
+        return installed(args)
     try:
         return ready(args) if args.command == "ready" else check(args)
     except NoPlugin as e:
