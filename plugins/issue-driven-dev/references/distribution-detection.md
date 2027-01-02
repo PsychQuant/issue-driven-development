@@ -14,11 +14,11 @@ This contract specifies how `/idd-close` Step 6.5 detects whether the closing re
 
 | Type | Detection signal | Sync skill |
 |------|-----------------|-----------|
-| `plugin` | Some ancestor `.claude-plugin/marketplace.json` has a `plugins[]` entry that is this repository: a path `source` that is the repository root or a directory inside it, or an object `source` (`github`, `url`, `git-subdir`) whose repository is this repository's `origin` | `/plugin-tools:plugin-update <plugin-name>` |
-| `mcp` | A regular file directly under `$REPO_ROOT/bin/` (any name — `foo-wrapper.sh` or a bare `foo`) contains GitHub release URL pattern (`gh release download` / `gh api .../releases` / `api.github.com/.../releases` / `github.com/.../releases/(download\|tags\|latest)` — line-agnostic, matches variable-substituted URLs) AND a file name under `bin/` contains `mcp` (`*-mcp-wrapper.sh`, or a bare `che-transport-mcp`) | `/mcp-tools:mcp-deploy` |
-| `cli` | Same wrapper detection as MCP, but wrapper script name does NOT match MCP heuristic | `/cli-tools:cli-deploy` |
-| `plugin+mcp` | Both signals trigger | `/mcp-tools:mcp-deploy` → then `/plugin-tools:plugin-update <plugin-name>` (D3 v1: explicit ordering, see below) |
-| `plugin+cli` | Both signals trigger | `/cli-tools:cli-deploy` → then `/plugin-tools:plugin-update <plugin-name>` (D3 v1: explicit ordering, see below) |
+| `plugin` | Some ancestor `.claude-plugin/marketplace.json` has a `plugins[]` entry that is this repository: a path `source` that is the repository root or a directory inside it, or an object `source` (`github`, `url`, `git-subdir`) whose repository is this repository's `origin` | `/harness-devtools:plugin-update <plugin-name>` |
+| `mcp` | A regular file directly under `$REPO_ROOT/bin/` (any name — `foo-wrapper.sh` or a bare `foo`) contains GitHub release URL pattern (`gh release download` / `gh api .../releases` / `api.github.com/.../releases` / `github.com/.../releases/(download\|tags\|latest)` — line-agnostic, matches variable-substituted URLs) AND a file name under `bin/` contains `mcp` (`*-mcp-wrapper.sh`, or a bare `che-transport-mcp`) | `/harness-devtools:mcp-deploy` |
+| `cli` | Same wrapper detection as MCP, but wrapper script name does NOT match MCP heuristic | `/harness-devtools:cli-deploy` |
+| `plugin+mcp` | Both signals trigger | `/harness-devtools:mcp-deploy` → then `/harness-devtools:plugin-update <plugin-name>` (D3 v1: explicit ordering, see below) |
+| `plugin+cli` | Both signals trigger | `/harness-devtools:cli-deploy` → then `/harness-devtools:plugin-update <plugin-name>` (D3 v1: explicit ordering, see below) |
 | `n/a` | None of the above, or a marketplace host whose commits citing the issue touched no plugin and that has no wrapper (#574) | — silent skip |
 
 ## Detection helpers
@@ -36,7 +36,7 @@ Is this repository a plugin of some marketplace, and under which name. It walks 
 | a string, such as `"./plugins/<name>"`, or a bare name such as `"<name>"` | the directory it names, by the two rules below | it is the repository root or a directory inside it (a repository that hosts several plugins gives several members); a directory elsewhere is judged and is not a member |
 | `{"source": "github", "repo": R}` | `R`, which is `OWNER/REPO` on github.com | it is the repository `origin` names |
 | `{"source": "url", "url": U}` | `U`, a git URL (`https://`, `http://`, `ssh://`, `git@host:owner/repo`); the shorthand is not accepted, as in Claude Code | it is the repository `origin` names |
-| `{"source": "git-subdir", "url": U, "path": …}` | `U`, a git URL or the `OWNER/REPO` shorthand (github.com) | it is the repository `origin` names |
+| `{"source": "git-subdir", "url": U, "path": P}` | `U`, a git URL or the `OWNER/REPO` shorthand (github.com) | it is the repository `origin` names. When `P` is a directory in the checkout with files that git tracks, that is the directory of the plugin, as for a path |
 
 **A string source is read by two rules, and no third (#815).** They are Claude Code's ([Marketplace reference](https://code.claude.com/docs/en/plugins/marketplace-reference), "Bare names under pluginRoot"):
 
@@ -76,7 +76,7 @@ A URL is never printed: it can hold a credential.
 **A marketplace host (#574, #816).** A repository that holds its own `marketplace.json` and its plugins was `plugin` for every close, whatever the issue changed. With `--issue N` the candidates are narrowed to the plugins whose source directory holds a file that the issue's change touched; when it touched no plugin the verdict is `untouched`, and with no wrapper in `bin/` the distribution type is `n/a`. This turns a sync offer into a silent skip, so it happens only on positive evidence. All six conditions hold, or nothing is narrowed and the answer is the one without `--issue`. The list is closed, and a case is not narrowed by its likeness to one of these:
 
 1. `N` is a number.
-2. The `marketplace.json` that lists the candidates is `DIR`'s own (`DIR/.claude-plugin/marketplace.json`), and every candidate is a path entry.
+2. The `marketplace.json` that lists the candidates is `DIR`'s own (`DIR/.claude-plugin/marketplace.json`), and the directory of every candidate in the repository is known: a path entry, or a `git-subdir` of this repository whose `path` is a directory in it with files that git tracks, whatever `ref` or `sha` it names. The plugin that is installed is a released version of that directory, and the next release takes what the issue changed in it (#998).
 3. `DIR` is the top of a git working tree.
 4. The issue's change was found: a merged pull request that declares the issue and whose file list was read whole (only with `--github-repo R`), or the commit lookup of `idd-close` Step 1.6 (bounded, #348: `git log -E --grep` with the pattern of `scripts/issue-ref.py`) finds at least one commit.
 5. What was found changed at least one file.
@@ -208,11 +208,11 @@ When `infer_distribution_type` returns `plugin+mcp` or `plugin+cli`, **chain BOT
 
 | `infer_distribution_type` returns | Sync skills to chain (in order) |
 |----------------------------------|---------------------------------|
-| `plugin` | `/plugin-tools:plugin-update <plugin-name>` |
-| `mcp` | `/mcp-tools:mcp-deploy` |
-| `cli` | `/cli-tools:cli-deploy` |
-| `plugin+mcp` | `/mcp-tools:mcp-deploy` → then `/plugin-tools:plugin-update <plugin-name>` |
-| `plugin+cli` | `/cli-tools:cli-deploy` → then `/plugin-tools:plugin-update <plugin-name>` |
+| `plugin` | `/harness-devtools:plugin-update <plugin-name>` |
+| `mcp` | `/harness-devtools:mcp-deploy` |
+| `cli` | `/harness-devtools:cli-deploy` |
+| `plugin+mcp` | `/harness-devtools:mcp-deploy` → then `/harness-devtools:plugin-update <plugin-name>` |
+| `plugin+cli` | `/harness-devtools:cli-deploy` → then `/harness-devtools:plugin-update <plugin-name>` |
 | `n/a` | — silent skip, no chain; the audit line is the `detected` row of the scan |
 
 **Plugin name resolution** (when `<plugin-name>` is needed): the first `candidate` row of `marketplace-members.py scan`, which is the `name` field of the matched `marketplace.json` entry.
@@ -221,7 +221,7 @@ When `infer_distribution_type` returns `plugin+mcp` or `plugin+cli`, **chain BOT
 
 `/idd-close` Step 6.5 v1 invokes target skill **without** `--source-issue` flag — caller skills (`plugin-update` / `mcp-deploy` / `cli-deploy`) in `psychquant-claude-plugins` repo don't yet support it (deferred to sister issue per #45 Step 4.7 scope clarification). Graceful: target skills ignore unknown flags.
 
-When sister issue lands flag support, this contract gains a v2 invocation form: `/plugin-tools:plugin-update <name> --source-issue $NUMBER` so the resulting marketplace commit message includes the source issue ref for traceability.
+When sister issue lands flag support, this contract gains a v2 invocation form: `/harness-devtools:plugin-update <name> --source-issue $NUMBER` so the resulting marketplace commit message includes the source issue ref for traceability.
 
 ## Escape hatch / rollback
 
