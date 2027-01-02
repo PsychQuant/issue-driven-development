@@ -18,6 +18,9 @@ Who edited the body last. Not knowing is never read as "nobody else" (edit_doubt
   2. the newest Diagnosis that counts carries the digest of this very body, and the Current Status block is as idd-update
      wrote it (#350): a run that may write read this text
   3. anything else: it cannot be told, with the reason
+Rule 2 covers the text above Current Status only. The seal of that block has no key: who can edit the body without write
+access (the Moderate role) can change the block, `### Blocking` too, and seal it again, and no comment that counts vouches
+for the block. This is open, and has to be settled before rest mode may run in a cloud session.
 An author who cannot write is an outsider before this is asked. That the author can write is no answer: on GitHub the Moderate
 role, which cannot push, can edit the text of others.
 """
@@ -155,6 +158,7 @@ def _key(issue):
 def read(repo):
     """(nodes, {number: comments}) of every open issue, oldest first: the nodes of rest-queue.py's query, with `deps` (its
     issue_dependencies_summary) and `edit_doubt` in place of the last editor."""
+    began = now()   # before the list: an issue changed while the reads went on is recent, however long they took
     issues, had = _listed(repo), _load(repo)
     got = {i["number"]: had[str(i["number"])] for i in issues if had.get(str(i["number"]), {}).get("key") == _key(i)}
     todo = [i for i in issues if i["number"] not in got]
@@ -168,7 +172,7 @@ def read(repo):
                         got[n] = job.result()
                 except Stop as exc:
                     failed = failed or exc
-        recent = {i["number"] for i in issues if now() - ts(i["updated_at"]) < SETTLED}
+        recent = {i["number"] for i in issues if began - ts(i["updated_at"]) < SETTLED}
         _save(repo, {str(n): x for n, x in got.items() if n not in recent})
         if failed:
             raise failed

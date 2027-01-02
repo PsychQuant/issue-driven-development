@@ -55,12 +55,13 @@ idd_cloud_interaction() {
 #                                          cannot be read is security)
 #   idd_cloud_hold_scope                   print how long it counts: none, run (the whole session) or issue (the issue it was
 #                                          written for). A security hold is always run; a file that does not say is run (#995)
-#   idd_cloud_hold_set KIND REASON [SCOPE] write the hold; SCOPE is run (the default) or issue. Security is never lowered to
-#                                          show-first, and a hold for the run never narrowed to an issue
+#   idd_cloud_hold_set KIND REASON [SCOPE] [N]  write the hold; SCOPE is run (the default) or issue, and N the number of that
+#                                          issue. Security is never lowered to show-first, and a hold for the run never
+#                                          narrowed to an issue
 #   idd_cloud_shown_sum FILE...            the digest --shown names: sha256 of the files joined by NUL (see below)
-#   idd_cloud_hold_clear [security|issue]  remove a show-first hold; with `security`, any hold (both only when the person says
-#                                          so); with `issue`, only one written for an issue, when another issue begins (any
-#                                          other hold stays, exit 0)
+#   idd_cloud_hold_clear [security]        remove a show-first hold; with `security`, any hold (both only when the person says so)
+#   idd_cloud_hold_clear issue N           when issue N begins: remove only a hold written for another issue. One for N itself,
+#                                          one that names no issue and any other hold stay, exit 0
 #
 # The hold is one file per session: ${IDD_CLOUD_HOLD:-$HOME/.claude/.idd/cloud-hold}. gh-egress.sh and publish-gate.sh
 # read it. No output of a scan does not mean that a text is clean: the sentence-by-sentence reading of the skill comes first.
@@ -195,15 +196,19 @@ idd_cloud_hold_scope() {
     none*) echo none ;; "show-first issue") echo issue ;; *) echo run ;; esac
 }
 idd_cloud_hold_set() {
-  local f scope="${3:-run}"; f="$(idd_cloud_hold_file)"
+  local f scope="${3:-run}" issue=""; f="$(idd_cloud_hold_file)"
   case "${1:-}" in show-first|security) ;; *) echo "hold kind must be show-first or security" >&2; return 64 ;; esac
   case "$scope" in run|issue) ;; *) echo "hold scope must be run or issue" >&2; return 64 ;; esac
   if [ "$1" = security ]; then scope=run
   elif [ "$(idd_cloud_hold_kind)" = security ] || { [ "$scope" = issue ] && [ "$(idd_cloud_hold_scope)" = run ]; }; then return 0; fi   # never lowered, never narrowed
-  mkdir -p "$(dirname "$f")" && printf 'kind=%s\nscope=%s\nreason=%s\n' "$1" "$scope" "$(printf '%s' "${2:-}" | tr '\n' ' ')" > "$f"
+  [ "$scope" != issue ] || case "${4:-}" in ""|*[!0-9]*) ;; *) issue="issue=$4"$'\n' ;; esac   # without a number it stays until the person clears it
+  mkdir -p "$(dirname "$f")" && printf 'kind=%s\nscope=%s\n%sreason=%s\n' "$1" "$scope" "$issue" "$(printf '%s' "${2:-}" | tr '\n' ' ')" > "$f"
 }
 idd_cloud_hold_clear() {
-  [ "${1:-}" != issue ] || [ "$(idd_cloud_hold_scope)" = issue ] || return 0
+  if [ "${1:-}" = issue ]; then
+    local was; was=$(sed -n 's/^issue=//p' "$(idd_cloud_hold_file)" 2>/dev/null | head -1)
+    [ "$(idd_cloud_hold_scope)" = issue ] && [ -n "$was" ] && [ -n "${2:-}" ] && [ "$was" != "$2" ] || return 0
+  fi
   [ "$(idd_cloud_hold_kind)" != security ] || [ "${1:-}" = security ] || { echo "a security hold is cleared only when the person says so (idd_cloud_hold_clear security)" >&2; return 3; }
   rm -f "$(idd_cloud_hold_file)"
 }

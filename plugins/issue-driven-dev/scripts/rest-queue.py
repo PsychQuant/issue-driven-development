@@ -481,6 +481,7 @@ def read_classes(repo):
         number = node["number"]
         group, dtype = groups[number]
         author = (node["author"] or {}).get("login")
+        app = (node["author"] or {}).get("type") == "Bot"   # REST names an app `x[bot]` and refuses to say what it may write; GraphQL's `x` has no write access
         # GitHub returns no editor both for a body nobody edited and for one edited by an account it cannot
         # return; only the time of the last edit tells them apart. Edited by an unknown account = not trusted.
         edited = node["lastEditedAt"] is not None or node["editor"] is not None
@@ -488,7 +489,7 @@ def read_classes(repo):
         # can do both without write access. None: the events of this issue could not be read completely.
         released = intent.last_releases(node, HELD_LABELS)
         facts = {
-            "author_writes": writes(repo, author),
+            "author_writes": not app and writes(repo, author),
             "editor_writes": not edited or writes(repo, (node["editor"] or {}).get("login")),
             # bots are exempt, as in the close stage: a repository admin installed them
             "commenters_write": all(c.get("type") == "Bot" or writes(repo, c.get("login")) for c in comments[number]),

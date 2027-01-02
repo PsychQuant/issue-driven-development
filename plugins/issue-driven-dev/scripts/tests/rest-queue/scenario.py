@@ -131,7 +131,7 @@ def node(spec, out_dir):
         "number": n,
         **({"created": "2026-10-01T00:00:00Z", "updated": "2026-10-01T00:00:00Z"} if "new" in opts else {}),
         "title": f"Issue {n} SECRET-TITLE-TEXT",   # never requested by the helper, never printed
-        "author": None if author == "none" else {"login": author},
+        "author": actor(author) if author.startswith("bot:") else None if author == "none" else {"login": author},
         "editor": {"login": opts["editor"]} if "editor" in opts else None,
         "lastEditedAt": "2026-11-01T00:00:00Z" if ("editor" in opts or opts.get("edited") == "yes") else None,
         "labels": {"totalCount": len(labels), "nodes": [{"name": l} for l in labels]},

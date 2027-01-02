@@ -31,7 +31,7 @@ OUT=$(CLAUDE_CODE_REMOTE=true rq args --); assert_eq "… and so is the invocati
 echo "── the same issues through both reads ──"
 same() { # label issue-spec… → one scenario, read locally (GraphQL) and as in a cloud session (REST): the same answer
   local label="$1" a b; shift
-  scene "same-$((++K))" "$@"; printf '{"permission": "read", "role_name": "read"}' > "$G/perm-outsider.json"; : > "$G/perm-helper-bot.500"; : > "$G/perm-botty.404"
+  scene "same-$((++K))" "$@"; printf '{"permission": "read", "role_name": "read"}' > "$G/perm-outsider.json"; : > "$G/perm-helper-bot.500"; : > "$G/perm-botty.404"; : > "$G/perm-an-app.404"
   printf '[{"number":5,"state":"open"},{"number":3,"state":"open","repo":"o/other"}]' > "$G/deps-31.json"; echo none > "$G/deps-total-32"
   a=$(rq list --repo "$REPO" --json); : > "$G/no-graphql"; b=$(clist)
   assert_eq "$label: the same answer" "$a" "$b"
@@ -41,7 +41,7 @@ K=0
 same "every class" 1:author=outsider,new=yes 2:author=botty,new=yes 3:author=none,new=yes 5:labels=epic,new=yes 6:html=body-two-rows,new=yes \
   7:labels=parking-lot,new=yes 8:diag=parked,new=yes 9:blocking=upstream,new=yes 10:diag=meeting,new=yes 11:html=body-verified,new=yes \
   12:html=body-fenced-phase,diag=Plan,new=yes 13:new=yes 14:diag=Simple,new=yes 16:commenter=outsider,new=yes 17:bot=helper-bot,new=yes \
-  18:commenter=outsider,comments=130,new=yes 19:html=body-tracking,new=yes 20:diag=Simple,comments=130,new=yes
+  18:commenter=outsider,comments=130,new=yes 21:author=bot:an-app,new=yes 19:html=body-tracking,new=yes 20:diag=Simple,comments=130,new=yes
 same "edited since: the classes that come before the question are the same" 5:labels=epic 7:labels=parking-lot 9:blocking=upstream \
   10:diag=meeting 11:html=body-verified 16:commenter=outsider 1:author=outsider 6:html=body-two-rows
 same "who released an issue" 1:unlabeled=parking-lot/outsider,new=yes 2:unlabeled=Epic/outsider,new=yes 4:reopened=outsider,new=yes \
@@ -94,6 +94,17 @@ change 2 'x["labels"]={"totalCount":0,"nodes":[]}; x["timelineItems"]={"filtered
 assert_eq "… so a label an outsider took off is seen" "outsider|" "$(of "$(clist)" 2)"
 NOW=$(date -u +%Y-%m-%dT%H:%M:%SZ); change 1 "x['updated']='$NOW'"; clist > /dev/null; : > "$G/calls.log"; clist > /dev/null
 assert_eq "one that changed this very moment is not kept" 1 "$(calls 'issues/1/events')"
+CLOCK='import sys; sys.path.insert(0, sys.argv[1]); import ghread, openissues as o
+clock, kept = [1000000], []
+at = ghread.iso(clock[0])
+o.now = lambda: clock[0]
+o._load = lambda repo: {}
+def listed(repo):   # the reads take a minute, and the issue was changed in the second the list was read
+    clock[0] += 60
+    return [{"number": 1, "updated_at": at, "created_at": at, "comments": 0, "labels": [], "user": None, "body": "", "body_html": "", "deps": {}}]
+o._listed, o._read_one, o._save = listed, lambda repo, i: {"key": [], "comments": [], "events": []}, lambda repo, got: kept.append(got)
+o.read("o/r"); print(kept)'
+assert_eq "… however long the reads took" "[{}]" "$(python3 -B -c "$CLOCK" "$PLUGIN/scripts/lib")"
 echo '{"version": 1, "repo": "o/r", "issues": [' > "$IDD_REST_CACHE/o--r.json"; clist > /dev/null; assert_exit "a file that cannot be read is no file" 0 "$?"
 
 echo "── a read that fails ──"

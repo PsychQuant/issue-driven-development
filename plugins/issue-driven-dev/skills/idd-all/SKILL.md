@@ -76,7 +76,7 @@ allowed-tools:
 雲端的 run 不 merge，貼出與 push 之前也沒有 close stage 替人把關，所以多下面幾條。它們原本是 `docs/idd-online/SKILL.md`（#752）的規則，#778 併進來；本機的 run 不受影響。**判定放在文字與 commit 離開這台機器的地方**，不靠模型記得：留言與 issue 正文都經 `gh-egress.sh`（sub-skill 貼的也是），commit 只經 `scripts/publish-gate.sh` 離開。
 
 - **預設不先問**：上表「做完回報」的動作（留言、`## Current Status`、dashboard、push、開 PR），在下面的清單一項都不成立時直接做。Phase 6 的 `Undo:` 列出**每一個**對外動作（直接做的與人同意後做的都列），各寫網址與怎麼復原。
-- **有一項成立時**，寫下這個 session 的 hold：`. "${CLAUDE_PLUGIN_ROOT}/scripts/lib/cloud-session.sh" && idd_cloud_hold_set show-first "<第幾項：原因>" <範圍>`。範圍（#995）：第 1、7 項寫 `run`，管到 session 結束，只有人說可以才清（`idd_cloud_hold_clear`）；第 2 到 6 項寫 `issue`，只管這一張。沒寫範圍就當成 `run`。之後 `gh-egress.sh` 在雲端遇到 hold 就拒絕（exit 17）：unattended 一律拒絕，Phase 6 寫 `Stopped:`；attended 把那一則的**全文**給人看，他說好之後帶 `--shown "$(idd_cloud_shown_sum <title 檔> <body 檔> [其他送出的值的檔…])"` 再送（沒有 title 時給一個空檔；title 也算在內），內容改了就要再給一次。push 由 publish gate 擋：attended 給人看 commit 清單、`git diff --stat` 與 PR 的標題、本文，他說好之後把那個 commit 的 id 設成 `PUBLISH_APPROVED`、PR 標題與本文的 `idd_cloud_shown_sum <title 檔> <body 檔>` 設成 `PR_SHOWN` 再跑 Phase 5 的區塊。Step 0.5 的 `cloud-start` 先清掉上一張 issue 留下的那一種（範圍是 `issue`），管整個 run 的留著並印出原因；第 3 項由它自己寫；其餘各項由模型在成立的當下寫。
+- **有一項成立時**，寫下這個 session 的 hold：`. "${CLAUDE_PLUGIN_ROOT}/scripts/lib/cloud-session.sh" && idd_cloud_hold_set show-first "<第幾項：原因>" <範圍> [N]`。範圍（#995）：第 1、7 項寫 `run`，管到 session 結束，只有人說可以才清（`idd_cloud_hold_clear`）；第 2 到 6 項寫 `issue` 加這一張的號碼，只管這一張。沒寫範圍就當成 `run`；沒寫號碼的，換下一張時也不會清掉。之後 `gh-egress.sh` 在雲端遇到 hold 就拒絕（exit 17）：unattended 一律拒絕，Phase 6 寫 `Stopped:`；attended 把那一則的**全文**給人看，他說好之後帶 `--shown "$(idd_cloud_shown_sum <title 檔> <body 檔> [其他送出的值的檔…])"` 再送（沒有 title 時給一個空檔；title 也算在內），內容改了就要再給一次。push 由 publish gate 擋：attended 給人看 commit 清單、`git diff --stat` 與 PR 的標題、本文，他說好之後把那個 commit 的 id 設成 `PUBLISH_APPROVED`、PR 標題與本文的 `idd_cloud_shown_sum <title 檔> <body 檔>` 設成 `PR_SHOWN` 再跑 Phase 5 的區塊。Step 0.5 的 `cloud-start` 先清掉別張 issue 留下的那一種（範圍是 `issue`、號碼不是這一張），其餘的留著並印出原因（重跑同一張時，它自己的也留著）；第 3 項由它自己寫；其餘各項由模型在成立的當下寫。
 - **安全漏洞**（Phase 4 的 finding，或 commit 裡的 token、私鑰）：寫 `security` hold（`keep-commits.sh --security yes` 自己會寫）。之後這個 session 什麼都不公開，Verify 報告也不貼，沒有任何旗標能放行；漏洞的內容只在對話裡告訴人。人檢查過、在對話裡明說之後才 `idd_cloud_hold_clear security`。
 
 **雲端 session 的先看清單**（這是封閉列舉，只有這七項，不得依性質相似類推第八項）：
@@ -174,10 +174,11 @@ if [ "$(gh api "repos/$GITHUB_REPO" --jq .permissions.push 2>/dev/null)" = true 
 | `unreadable` | 正文有字，但 GitHub 沒有給出讀得到的渲染結果（例如正文只有一段 HTML 註解）。這一張不跑，其他張照常 |
 | `needs-person` | 正文有還沒回答的釐清問題 |
 | `parked` | actionability gate 判為 parked |
-| `blocked` | `### Blocking` 有內容，或它依賴的 issue 還開著（GitHub 原生的依賴，或正文的 `> Blocked by #M`；#1000）。在等哪一張寫在清單與報告裡；以「not planned」結案的前置不再擋，報告會寫明 |
+| `blocked` | `### Blocking` 有內容，或它依賴的 issue 還開著（GitHub 原生的依賴，或正文的 `> Blocked by #M`；#1000）。在等哪一張寫在清單與報告裡；以「not planned」結案的前置不再擋，報告會寫明；以 duplicate 結案的仍擋住（工作可能還開在另一張），要把依賴改指向另一張 |
 | `meeting` | 最新受信任 Diagnosis 的 type 是 meeting |
 | `verified` | Current Status 的 Phase 是 verified：它已經停在那裡等人，要處理就指名 `/idd-all #N` |
-| `dependencies-unread` | 它依賴什麼讀不到，或 `> Blocked by` 那一行看不出是哪一張（#1000） |
+| `editor-unknown` | 只在經 REST 讀清單時出現（雲端，rest 目前還拒絕在那裡跑；#995）：正文改過，而看不出最後是誰改的，所以沒有人替現在這份文字擔保。原因寫在清單與報告裡 |
+| `dependencies-unread` | 它依賴什麼讀不到，或 `> Blocked by` 那一行讀不懂（#1000）：只認 `> Blocked by #M`，後面可以加 `— 原因` 或 `(原因)`，原因裡不能再有別的 issue 號 |
 | `candidate` | 其餘。已經診斷過的先跑，再來是沒診斷的，各自依 issue 號由小到大 |
 
 第一類排在最前面，是因為指名 `#N` 時是人選了那一張，rest 沒有人選；close stage 對作者與留言者的檢查只擋 merge，擋不到 implement、push 與開 PR。
@@ -205,7 +206,7 @@ if [ "$(gh api "repos/$GITHUB_REPO" --jq .permissions.push 2>/dev/null)" = true 
 
 這些在 `next` 交出之前查一次。push 之前再查 PR 還開著、branch 還在、沒有別人 push，也再查一次標題、正文、label、review，以及 PR 與 issue 上的留言；close stage 開始時與合併前再查一次這些、commit、`CODEOWNERS` 與 CI 的紀錄。run 進行中有人關掉 PR、刪掉 branch 或表示反對，這一張就停下：不 push、不改 PR 的正文、不重開 PR，也不重建 branch。
 
-其他的 PR 留給人，一判斷完原因就記在 run 的狀態裡，列在總報告，不停下 run；同一個 run 之後的 `next` 不再判斷它，除非 PR 清單說它更新過或換了 head commit，或它的 issue 只是在等另一張（#1000）；它們的 issue 照舊記為 `existing work`。PR 的清單、或決定其中一個的答案讀不到時（`check-existing-work.sh` 裡任何一次讀取失敗也算），`start` 或 `next` 以 3 結束：讀不到不等於沒有 PR，也不是把 PR 留給人的原因。全部看過之後這一段就結束，之後才開的 PR 不再接手，第一張 issue 從那時的預設 branch 開始，已經合併的 PR 都在裡面。direct-commit 的 run 不接手任何 PR，只列出來。在這個功能之前開始的 run 沒有這一段，照原來的方式跑完。
+其他的 PR 留給人，一判斷完原因就記在 run 的狀態裡，列在總報告，不停下 run；同一個 run 之後的 `next` 不再判斷它，除非 PR 清單說它更新過或換了 head commit，或它的 issue 只是在等另一張（#1000：之後每次 `next` 都再看一次，那一張結案後就接手）；它們的 issue 照舊記為 `existing work`。PR 的清單、或決定其中一個的答案讀不到時（`check-existing-work.sh` 裡任何一次讀取失敗也算），`start` 或 `next` 以 3 結束：讀不到不等於沒有 PR，也不是把 PR 留給人的原因。全部看過之後這一段就結束（只有上面那種在等另一張的 PR 還會再看），之後才開的 PR 不再接手，第一張 issue 從那時的預設 branch 開始，已經合併的 PR 都在裡面。direct-commit 的 run 不接手任何 PR，只列出來。在這個功能之前開始的 run 沒有這一段，照原來的方式跑完。
 
 ### 流程
 
@@ -897,8 +898,8 @@ spec preflight 以 3 結束（條件見 script 的開頭）：unattended 以 `St
 . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/cloud-session.sh" || { echo "FATAL: Step 0.5: scripts/lib/cloud-session.sh is missing" >&2; exit 1; }
 cs_stop() { echo "ABORT: Step 0.5: $CS_WHY — nothing was made"; . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh" && clear_unattended "$CWD"; exit 1; }   # never rest mode: Step 0.1 refuses it in a cloud session
 if idd_is_cloud_session; then
-  idd_cloud_hold_clear issue   # a hold written for an earlier issue; one for the whole run stays, and so does a security one (#995)
-  [ "$(idd_cloud_hold_scope)" != run ] || echo "→ Cloud: an earlier hold counts for the whole session and stays: $(idd_cloud_hold_kind) — $(idd_cloud_hold_reason)"
+  idd_cloud_hold_clear issue "$N"   # a hold written for another issue; one of this issue, one for the whole run and a security one stay (#995)
+  [ "$(idd_cloud_hold_kind)" = none ] || echo "→ Cloud: an earlier hold stays (it counts for the $(idd_cloud_hold_scope)): $(idd_cloud_hold_kind) — $(idd_cloud_hold_reason)"
   [ "$(gh api "repos/$GITHUB_REPO" --jq .permissions.push 2>/dev/null)" = true ] \
     || { CS_WHY="this session cannot push to $GITHUB_REPO, and a cloud run ends in a push. Run it from a local session"; cs_stop; }
   CS_WHY=$(idd_cloud_origin_check "$CWD" "$GITHUB_REPO") || cs_stop
@@ -906,7 +907,7 @@ if idd_is_cloud_session; then
     CS_WHO=$(printf '%s' "$CS_WHO" | tr '\n' ' ')
     [ "$INTERACTION" != unattended ] \
       || { CS_WHY="#$N has text by someone outside OWNER, MEMBER and COLLABORATOR ($CS_WHO): item 3 of the show-first list, and nobody is here to see the texts first"; cs_stop; }
-    idd_cloud_hold_set show-first "item 3: #$N has text by someone outside OWNER, MEMBER and COLLABORATOR ($CS_WHO)" issue \
+    idd_cloud_hold_set show-first "item 3: #$N has text by someone outside OWNER, MEMBER and COLLABORATOR ($CS_WHO)" issue "$N" \
       || { CS_WHY="the session's hold could not be written"; cs_stop; }
     echo "→ Cloud show-first, item 3: #$N has text by someone outside OWNER, MEMBER and COLLABORATOR ($CS_WHO) — show every text and the push to the person before it is made (gh-egress and the publish gate hold them)"
   fi

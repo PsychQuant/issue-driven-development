@@ -15,12 +15,20 @@
 - 新增 `scripts/lib/openissues.py`：用 REST 讀出同樣的欄位，依 `updated_at`、留言數與 label 快取。
 - 內文的最後編輯者照順序判斷：從沒動過就通過；最新的受信任 Diagnosis 帶著現在這份內文的 digest 就通過；其他都歸新的一類 `editor-unknown`，不跑，原因另外寫，不說成外人。
 - 雲端沒有 CI 設定時當成由遠端 CI 決定。
-- hold 多一欄 `scope`：`run` 管到 session 結束，`issue` 只管那一張。`cloud-start` 只清後者。
+- hold 多一欄 `scope`：`run` 管到 session 結束，`issue` 只管那一張，並記下號碼。`cloud-start` 只清別張的；重跑同一張，或沒寫號碼的，都留著。
+- 開 issue 的是 app 時不查權限，兩邊讀出的都是 `outsider`。
 
 ## Non-Goals
 
 - 雲端仍然拒絕 `rest`。換 container 之後接續、open PR 的讀取、push 走 publish gate、合併與結案，在第二個 PR 做。
 - 本機的讀取不變。
+
+## 第二個 PR 開放雲端之前要先做的
+
+- **`## Current Status` 的封記沒有金鑰**：能改正文而沒有寫入權的人（GitHub 的 Moderate 角色）可以清掉 `### Blocking`，再重新算出封記；受信任的 Diagnosis 只替那一段以上的文字擔保。要先有受信任的留言也替這一段擔保，或另有辦法看出是誰改的。
+- **正文的 digest 再比一次**：在 `recheck` 與合併之前，各比對一次正文是不是診斷讀的那一份。
+- **bot 的留言**：`cloud-start` 把 bot 的留言當成外人，rest 不算。要決定用哪一個，兩邊一致。
+- **兩個 clone 的雲端實測**：第一個 container 做到一半就結束，第二個從新的 clone 接續，實際跑過一次。
 
 ## Success Criteria
 

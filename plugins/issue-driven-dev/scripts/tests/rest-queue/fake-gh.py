@@ -84,7 +84,8 @@ def counted(n):
 
 def account(who):
     """An account of a GraphQL answer as REST has it."""
-    return who and {"login": who["login"], "type": who.get("__typename", "User")}
+    bot = who and who.get("__typename") == "Bot"   # REST puts [bot] behind the login of an app
+    return who and {"login": who["login"] + ("[bot]" if bot else ""), "type": who.get("__typename", "User")}
 
 
 if argv[:1] == ["api"] and len(argv) > 1 and re.match(r"repos/[^/]+/[^/]+/issues\?", argv[1]):
@@ -184,7 +185,7 @@ if argv[:1] == ["api"] and len(argv) > 1 and "/collaborators/" in argv[1] and ar
     login = argv[1].split("/collaborators/")[1].split("/")[0]
     if read(f"perm-{login}.404") is not None:
         sys.stderr.write("gh: Not Found (HTTP 404)\n"); sys.exit(1)
-    if read(f"perm-{login}.403") is not None:
+    if read(f"perm-{login}.403") is not None or login.endswith("[bot]"):   # GitHub refuses to say it of an app
         sys.stderr.write("gh: Must have push access to view collaborator permission. (HTTP 403)\n"); sys.exit(1)
     if read(f"perm-{login}.500") is not None:
         sys.stderr.write("gh: Server Error (HTTP 500)\n"); sys.exit(1)

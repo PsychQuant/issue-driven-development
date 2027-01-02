@@ -4,15 +4,19 @@
 
 In a cloud session the code of rest mode SHALL read the open issues over REST (`scripts/lib/openissues.py`, #995), and one classification SHALL judge both reads: an issue SHALL get the same class from either, except where the last editor of its body decides. Rest mode itself stays refused there (capability `cloud-session-runtime`) until it can also go on with a run whose container was taken away. Outside a cloud session the GraphQL query stays.
 
-The list SHALL be read with its rendering, 100 issues a request, without the pull requests. For each issue the comments SHALL be read when the list counts one, and the events always, every page of both, at most eight issues at a time. What was read of an issue SHALL be kept in a file of this account, readable by it alone, and SHALL be used again only while the `updated_at`, the number of comments and the labels of the issue are the same; the list, the dependencies and write access are read anew each time. What was read before a failure SHALL be kept. A file that cannot be read or written SHALL cost requests and nothing else. A failed read SHALL fail the command as in the requirement "The open issues are read completely or not at all".
+The list SHALL be read with its rendering, 100 issues a request, without the pull requests. For each issue the comments SHALL be read when the list counts one, and the events always, every page of both, at most eight issues at a time. What was read of an issue SHALL be kept in a file of this account, readable by it alone, and SHALL be used again only while the `updated_at`, the number of comments and the labels of the issue are the same, and SHALL NOT be kept of an issue that changed less than 10 seconds before the list was asked for; the list, the dependencies and write access are read anew each time. What was read before a failure SHALL be kept. A file that cannot be read or written SHALL cost requests and nothing else. A failed read SHALL fail the command as in the requirement "The open issues are read completely or not at all".
 
 REST does not say who edited a body last. The last editor SHALL then be judged by the first of these that holds, and an account that cannot write who opened the issue is `outsider` before it is asked:
 
 1. `updated_at` is `created_at`: nobody edited the body.
-2. The newest Diagnosis that counts carries the digest of this body, and its Current Status is as `idd-update` wrote it (capability `idd-pr-hitl-modes`, whose implementation `scripts/diagnosis-resume.py` is used): an account that counts read this text.
+2. The newest Diagnosis that counts carries the digest of this body, and its Current Status is as `idd-update` wrote it (capability `idd-pr-hitl-modes`, whose implementation `scripts/diagnosis-resume.py` is used): an account that counts read the text above Current Status.
 3. Everything else, a failure included: it cannot be told.
 
 An issue of the third kind SHALL have the class `editor-unknown` and SHALL NOT be run. The list and the report SHALL give the reason in its own words, and SHALL NOT call it an issue of an account without write access. That the author can write is no answer, because GitHub's Moderate role can edit the text of others without write access.
+
+The second rule does not cover Current Status. Its seal is a digest without a key: an account that can edit the body without write access can change the block, `### Blocking` included, and seal it again, and no comment that counts vouches for the block. This SHALL be settled before rest mode may run in a cloud session.
+
+An app that opened an issue has no write access, in both reads; REST names it with its type, and its permission SHALL NOT be asked for.
 
 A repository without a configuration of the CI gate SHALL count in a cloud session as one whose remote CI decides, in `start`, in `next` and in the clone of an issue, as for a run that names its issue. A configuration that is there and cannot be used SHALL stop the run as elsewhere. The default branch and the state of an issue SHALL be read over REST there.
 
@@ -75,7 +79,7 @@ A repository without a configuration of the CI gate SHALL count in a cloud sessi
 3. `unreadable` — the body of the issue has text and GitHub returns no rendering of it that this helper can read.
 4. `needs-person` — the issue body shows at least one open clarity row.
 5. `parked` — the actionability gate puts the issue in its `parked` group.
-6. `blocked` — the actionability gate puts the issue in its `blocked` group, or the issue waits for an open issue it depends on (requirement "An issue waits for the issues it depends on").
+6. `blocked` — the actionability gate puts the issue in its `blocked` group, or the issue waits for an issue it depends on (requirement "An issue waits for the issues it depends on").
 7. `meeting` — the latest trusted Diagnosis records the type `meeting`.
 8. `verified` — the first `Phase` line that GitHub's rendering of the body shows outside code blocks has the value `verified`.
 9. `editor-unknown` — the open issues were read over REST, and it cannot be told who edited the body last (requirement "Where GraphQL is blocked the open issues are read over REST"). Over GraphQL no issue is in this class.
