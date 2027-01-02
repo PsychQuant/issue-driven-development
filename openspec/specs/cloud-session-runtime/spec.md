@@ -769,17 +769,23 @@ tests:
 -->
 
 ---
-### Requirement: The short API key prefix starts outside an English word
+### Requirement: The short API key prefix counts in three forms
 
 In both cloud scans (`idd_cloud_secret_scan` and `idd_cloud_privacy_scan`) the prefix `sk-` SHALL count as the start of an API key in these three forms, and in no other:
 
 1. at the start of a line or behind a byte that is no ASCII vowel letter, with eight or more key characters behind it (ASCII letters, digits, `_` and `-`);
 2. behind any byte, with the word of a known vendor (`ant`, `proj`, `svcacct`, `admin`, `or-v1` or `lf`), a hyphen and 32 or more key characters behind it;
-3. behind any byte, with 24 or more ASCII letters and digits in a row behind it.
+3. behind any byte, with 24 or more ASCII letters and digits in a row anywhere in the key characters behind it, so also behind the word of a vendor that form 2 does not name.
 
-Both scans, and the commit check when it collects the added lines, SHALL read bytes in every locale: neither a byte that is no valid character nor a NUL byte SHALL hide a line. Both scans SHALL go on looking on the same line, also behind an ordinary word that holds the prefix. The other patterns of the two scans SHALL stay as they are.
+Both scans, and the commit check when it collects the added lines, SHALL read bytes in every locale: neither a byte that is no valid character nor a NUL byte SHALL hide a line. Both scans SHALL go on looking on the same line, also behind an ordinary word that holds the prefix. The other patterns of the two scans SHALL keep their text.
 
-Two limits are known. A key that stands right behind a vowel letter and has neither of the two long forms passes, for example a short key of another vendor behind an encoded line break (`%0A`). An ordinary compound is held when a consonant stands before the prefix, or when it has one of the two long forms, for example `task`, a hyphen and a hexadecimal number of 32 digits, or a long branch name with `admin` as its second word; then nothing is sent, and the line can be reworded.
+Three limits are known:
+
+- A key that stands right behind a vowel letter and has neither of the two long forms passes, for example one behind an encoded line break (`%0A`) that has no 24 letters and digits in a row and no word of form 2.
+- An ordinary compound is held when a consonant stands before the prefix, or when it has one of the two long forms, for example `task`, a hyphen and a hexadecimal number of 32 digits, also with another word between them, or a long branch name with `admin` as its second word.
+- A full-width space (U+3000), like other white space outside ASCII, does not end a URL or a home path: a URL with a port, such a space and an `@` are held as a URL with a password when neither a slash nor an ASCII space stands between them.
+
+A line that the second or the third limit holds is not sent, and it can be reworded.
 
 #### Scenario: a template describes a risk
 
@@ -819,6 +825,8 @@ Two limits are known. A key that stands right behind a vowel letter and has neit
 | The same with 31 characters, and no 24 letters and digits in a row | Passes |
 | 24 letters and digits in a row | Held |
 | 23 letters and digits in a row, or 32 characters with hyphens and no vendor word | Passes |
+| A word that form 2 does not name, a hyphen and 24 letters and digits in a row, alone or with more of the key behind them | Held |
+| The same with 23 letters and digits in a row | Passes |
 
 ##### Example: a key in a file with bytes that are no text
 
@@ -854,7 +862,7 @@ Two limits are known. A key that stands right behind a vowel letter and has neit
 | The same with a key behind a literal `\n` | 16 | no |
 
 <!-- @trace
-source: idd-989-cloud-secret-boundaries
+source: idd-989-fix1
 updated: 2027-01-02
 code:
   - plugins/issue-driven-dev/scripts/lib/cloud-session.sh
