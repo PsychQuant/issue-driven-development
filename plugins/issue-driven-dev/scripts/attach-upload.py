@@ -441,7 +441,7 @@ def upload(opts, files):
         if not may_create(opts):
             return "new-release"
         # --prerelease is what keeps it out of releases/latest: with --latest=false alone GitHub still answers with it in
-        # a repository that has no other release (#945)
+        # a repository that has no other release (#945). --latest needs gh 2.19.0
         made = run(["gh", "release", "create", rel, "--repo", repo, "--title", "Attachments",
                     "--notes", "Issue attachments and figures", "--prerelease", "--latest=false"])
         if made.returncode != 0:

@@ -488,8 +488,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `/releases/latest` could lead to the attachments, for a download link in a README and for an updater too. It is now a
   prerelease that is not marked as the latest. The addresses of the attachments are the same as before; the release page
   shows the label "Pre-release". A release that is there already is not changed. When yours is the latest one, run
-  `gh release edit attachments --repo OWNER/REPO --prerelease --latest=false`. Change
-  `idd-945-attachments-release-not-latest`.
+  `gh release edit attachments --repo OWNER/REPO --prerelease --latest=false`. To create the release, and for that
+  command, `gh` has to be 2.19.0 or later: an older one does not know `--latest`, so the release is not created and the
+  file is not uploaded, and the script prints what `gh` said. Changes `idd-945-attachments-release-not-latest` and
+  `idd-945-fix1`.
 - **A rest run goes on with the issue it was working on after the computer was restarted (#933).** The run knows the
   directory of an issue by its device number and inode, and on macOS a volume can have another device number after a
   restart: `where` and `here` then said that the untouched directory was not the one the run recorded, and the issue had
