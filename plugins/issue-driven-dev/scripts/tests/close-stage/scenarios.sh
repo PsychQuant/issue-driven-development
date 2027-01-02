@@ -34,6 +34,8 @@ REPO=o/r; N=7
 # What GitHub writes on the check run of a job that it never started (#888)
 NOT_ACQUIRED="The job was not acquired by Runner of type hosted even after multiple attempts"
 BILLING="The job was not started because recent account payments have failed or your spending limit needs to be increased. Please check the 'Billing & plans' section in your settings"
+# What the close stage says when nothing on the list of checks failed and the check runs cannot be read (#1031)
+OTHERS="other jobs with the names of the listed checks (the check runs of this commit cannot be read: "
 export FX="$HERE/fixtures"   # GitHub's rendering of fixtures/*.md (../verify-gate/render-fixtures.sh <paths>)
 
 # spec-example: idd-all-rest / every process the helpers start goes without GIT_CONFIG (row 1, this suite)
@@ -838,7 +840,20 @@ rows = []
 for row in sys.argv[3:]:
     name, ended, jid, status = (row.split(":") + ["completed"])[:4]
     rows.append({"id": int(jid), "name": name, "head_sha": sha, "status": status, "conclusion": ended or None,
-                 "details_url": f"https://github.com/o/r/actions/runs/{600 + int(jid) % 10}/job/{jid}"})
+                 "details_url": f"https://github.com/o/r/actions/runs/{600 + int(jid) % 10}/job/{jid}",
+                 "app": {"id": 15368, "slug": "github-actions"}, "started_at": "2026-12-24T13:00:00Z"})
+json.dump(rows, open(path, "w"))
+EOF
+}
+app_runs() { # name:conclusion:id:app:minute… → further check runs of $SHA that are no jobs, as an app reports them; without the app or the time when it is empty
+  python3 - "$S/gh/earlier-runs.json" "$SHA" "$@" <<'EOF'
+import json, os, sys
+path, sha = sys.argv[1:3]
+rows = json.load(open(path)) if os.path.exists(path) else []
+for row in sys.argv[3:]:
+    name, ended, rid, app, minute = row.split(":")
+    rows.append({"id": int(rid), "name": name, "head_sha": sha, "status": "completed", "conclusion": ended, "details_url": f"https://app.example.test/{rid}",
+                 "app": {"id": int(app)} if app else None, "started_at": f"2026-12-24T15:{minute}:00Z" if minute else None})
 json.dump(rows, open(path, "w"))
 EOF
 }
@@ -1111,6 +1126,91 @@ stop_case "run again and failed, and again and never started, while the local ga
 pr_scenario hidden-local-mode; ci_gate 0; job_answer not-acquired bash32 51; job_answer ran-and-failed bash32 42; checks 1 1 bash32:cancel:51; earlier bash32:failure:42; run_stage
 merged_status "local mode: a check that failed before its newest run did not start"
 assert_eq "local mode: it is listed as failed" "['bash32 (an earlier run of it ended with failure)']" "$(printf '%s' "$OUT" | field remote_ci_failed)"
+# #1031: every listed check passed or was skipped, and none of them never started: the list is not the last word either.
+# spectra-scenario: idd-pr-hitl-modes / Two workflows have a job of the same name / what the list of checks hides when nothing on it failed
+# `gh pr checks` lists 52 (workflow run 602); 42 is a job of the same workflow run, 43 of run 603, which is of another workflow
+# here; 54 is of run 604. what|listed|other runs|the jobs and runs, as commands|reason of the stop, or merged|rerun
+all_runs_read() { calls_with "commits/$SHA/check-runs?filter=all&per_page=100"; }
+while IFS='|' read -r what listed others setup want again <&3; do
+  pr_scenario "behind-${what//[^a-z]/-}"; again build 52 success 1; again build 42 failure 1; again build 43 failure 1; again build 54 skipped 1
+  wf_run 52 9; wf_run 43 8 71; wf_run 54 10; checks 1 0 $listed; earlier $others; eval "$setup"; run_stage
+  [[ "$want" = still* ]] || assert_eq "$what: every check run is read, once" "1 1" "$(all_runs_read) $(calls_with '/check-runs?')"
+  if [ "$want" = merged ]; then merged_status "$what"; continue; fi
+  stop_case "$what" "$want"
+  assert_eq "$what: rerun" "$again" "$(printf '%s' "$OUT" | field rerun)"
+done 3<<'EOF'
+two workflows have a job of one name, one failed and one passed|build:pass:52|build:failure:43||failed: build (another run of that name ended with failure)|person
+two jobs of one workflow run have one name|build:pass:52|build:failure:42||failed: build (another run of that name ended with failure)|person
+the job failed and passed in a later attempt|build:pass:52|build:failure:42|again build 52|merged
+the job failed in an older run of the workflow|build:pass:52|build:failure:43|wf_run 43 8|merged
+the job failed in a run for another event|build:pass:52|build:failure:43|wf_run 43 8 70 push|failed: build (another run|person
+the job of the other workflow is still running|build:pass:52|build::43:in_progress||still waiting after 0 minute(s): pending: build|anytime
+the job of the other workflow never started|build:pass:52|build:cancelled:43|job_answer not-acquired build 43|did not start: build (GitHub: The job was not acquired|anytime
+it failed, passed in a newer run and is skipped in the newest|build:skipping:54|build:failure:43 build:success:52|wf_run 43 8|merged
+it failed and is skipped now|build:skipping:54|build:failure:43||failed: build (an earlier run of it ended with failure)|person
+it never started and is skipped now|build:skipping:54|build:cancelled:43|job_answer not-acquired build 43|did not start: build (GitHub: The job was not acquired|anytime
+a check that is not listed any more failed|lint:pass:52|build:failure:43||failed: build (an earlier run of it ended with failure)|person
+EOF
+pr_scenario behind-recorded; again build 52 success 1; again build 43 failure 1; wf_run 52 9; wf_run 43 8; checks 1 0 build:skipping:54; again build 54 skipped 1; earlier build:failure:43 build:success:52
+recorded_failure() { python3 -c 'import json,sys; p=sys.argv[1]; st=json.load(open(p)); st["ci_failures"]=[{"sha": sys.argv[2], "result": sys.argv[3], "at": st["created_at"]}]; json.dump(st, open(p,"w"))' "$C/.claude/.idd/state/idd-all-run-7.json" "$SHA" "$1"; }
+recorded_failure "failed: build"; run_stage; retry_stage --retry yes; merged_status "this run recorded the failure that a newer run of the job cleared, and the newest is skipped"
+pr_scenario behind-recorded-only; again build 54 skipped 1; checks 1 0 build:skipping:54; recorded_failure "failed: build"; run_stage; retry_stage --retry yes
+stop_case "this run recorded a failure that GitHub does not list any more, and the newest is skipped" "failed: build (an earlier run of it ended with a failure that this run recorded)"
+# spectra-scenario: idd-pr-hitl-modes / An app reports a check again / which later check run of an app clears an earlier one
+# the listed check is no job (its link is the app's page); the runs are name:conclusion:id:app:minute
+while IFS='|' read -r what listed others runs want <&3; do
+  pr_scenario "app-${what//[^a-z]/-}"; again build 43 failure 1; wf_run 43 8; checks 1 0 $listed; earlier $others; app_runs $runs; run_stage
+  if [ "$want" = merged ]; then merged_status "$what"; else stop_case "$what" "$want"; fi
+done 3<<'EOF'
+it failed, and a later one passed|scan:pass||scan:failure:81:7:10 scan:success:82:7:20|merged
+it passed, and a later one failed|scan:pass||scan:success:81:7:10 scan:failure:82:7:20|failed: scan (another run of that name ended with failure)
+it failed between two that passed|scan:pass||scan:success:81:7:10 scan:failure:82:7:20 scan:success:83:7:30|merged
+both started at the same time|scan:pass||scan:failure:81:7:10 scan:success:82:7:10|failed: scan (another run
+the later one is of another app|scan:pass||scan:failure:81:7:10 scan:success:82:8:20|failed: scan (another run
+the later one was skipped|scan:pass||scan:failure:81:7:10 scan:skipped:82:7:20|failed: scan (another run
+the one that failed has no start|scan:pass||scan:failure:81:7: scan:success:82:7:20|failed: scan (another run
+the one that passed has no start|scan:pass||scan:failure:81:7:10 scan:success:82:7:|failed: scan (another run
+neither names its app|scan:pass||scan:failure:81::10 scan:success:82::20|failed: scan (another run
+a job failed, and a later check run that is no job passed|build:pass|build:failure:43|build:success:82:15368:20|failed: build (another run
+EOF
+# spectra-scenario: idd-pr-hitl-modes / The list of the check runs cannot be read / what the close stage does without the list of the check runs
+while IFS='|' read -r what change <&3; do
+  pr_scenario "blind-${what//[^a-z]/-}"; checks 1 0 build:pass:52 suites:pass:54; earlier suites:success:44
+  case "$change" in err:*) echo 1 > "$S/gh/check-runs.rc"; echo "${change#err:}" > "$S/gh/check-runs.err" ;; *) echo "$change" > "$S/gh/check-runs.py" ;; esac; run_stage
+  not_recorded "all listed checks passed: $what" "not known: $OTHERS"
+  assert_eq "all listed checks passed: $what: whether the reason sends the person to the token" "$([[ "$what" = *token* ]] && echo 1 || echo 0)" "$(printf '%s' "$OUT" | field reason | grep -c "check that the token of gh may read Actions and Checks")"
+done 3<<'EOF'
+gh fails after the first page|err:gh: Server Error (HTTP 502)
+the token may not read it|err:gh: Resource not accessible by personal access token (HTTP 403)
+fewer runs than its count|pages.pop()
+a listed job is not in it|pages = [{"total_count": 2, "check_runs": [pages[0]["check_runs"][0], pages[1]["check_runs"][0]]}]
+EOF
+pr_scenario blind-once; checks 1 0 build:pass:52; echo 1 > "$S/gh/check-runs.rc"; run_stage; rm "$S/gh/check-runs.rc" "$S/gh/checks.count"; retry_stage
+merged_status "all listed checks passed, and the list could be read at the next try: no word of a person is needed"
+pr_scenario blind-local-mode; ci_gate 0; checks 1 0 build:pass:52; echo 1 > "$S/gh/check-runs.rc"; run_stage; merged_status "local mode: the list of check runs cannot be read"
+assert_eq "local mode: the result says what is not known" "['${OTHERS}gh: Server Error (HTTP 502))']" "$(printf '%s' "$OUT" | field remote_ci_failed)"
+pr_scenario behind-local-mode; ci_gate 0; again build 52 success 1; again build 43 failure 1; wf_run 52 9; wf_run 43 8 71; checks 1 0 build:pass:52; earlier build:failure:43; run_stage
+merged_status "local mode: a job that passed hides one of the same name that failed"
+assert_eq "local mode: the one that failed is in the result" "['build (another run of that name ended with failure)']" "$(printf '%s' "$OUT" | field remote_ci_failed)"
+# a check that links to a job of another commit: a workflow that reports on this one from elsewhere
+pr_scenario link-elsewhere; checks 1 0 report:pass:52; echo 'pages[0]["check_runs"][0]["id"] = 9' > "$S/gh/check-runs.py"; run_stage; merged_status "a listed check is found by its link when it is not the job it links to"
+# the list of `gh pr checks` alone stops the stage, or makes it wait: nothing more is read
+pr_scenario shown-failed; job_answer ran-and-failed build 52; checks 1 1 build:fail:52 suites:pass:54; earlier suites:failure:44; run_stage
+stop_case "a listed check failed" "failed: build"; assert_eq "a listed check failed: the check runs are not read" 0 "$(calls_with '/check-runs?')"
+pr_scenario shown-pending; checks 1 8 build:pending:52 suites:pass:54; earlier suites:failure:44; run_stage
+stop_case "a listed check is still running" "pending: build"; assert_eq "a listed check is still running: the check runs are not read" 0 "$(calls_with '/check-runs?')"
+# spectra-scenario: idd-pr-hitl-modes / A hidden run ends and a job that needs it begins / when the time without a change begins again
+# a run that the list hides has just ended: a job that needs it may come now
+pr_scenario behind-grace; again build 52 success 1; job_answer ran-and-failed deploy 55; checks 2 0 build:pass:52 deploy:fail:55; mv "$S/gh/checks-2.json" "$S/next.json"; checks 1 0 build:pass:52; earlier build::42:in_progress
+cat > "$S/gh/check-runs.py" <<EOF
+import time
+if read("since") is None: open(d + "/since", "w").write(str(time.time()))
+if time.time() - float(read("since")) > 2:   # longer than the grace period below
+    pages[0]["check_runs"][1].update({"status": "completed", "conclusion": "success"})
+    if os.path.exists("$S/next.json"): os.rename("$S/next.json", d + f"/checks-{int(read('checks.count')) + 1}.json")
+EOF
+OUT=$(IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" gate --cwd "$C" --repo $REPO --issue $N --sha "$SHA" --base "$(base_of "$SHA")" > /dev/null 2>&1; IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" run --cwd "$C" --repo $REPO --issue $N --ci-timeout 60 --ci-grace 1 2>"$S/err"); RC=$?
+stop_case "a job that the list hides ended, and the job that needs it failed" "failed: deploy"
 # a job whose `needs` never started is skipped: it is named, and is told from the skipped jobs of other workflow runs only
 pr_scenario idle-skipped; job_answer not-acquired bash32 51; checks 1 1 bash32:cancel:51 deploy:skipping:61 other:skipping:52 app:skipping; run_stage
 stop_case "a job skipped beside one that never started" "did not start: bash32 (GitHub: $NOT_ACQUIRED); skipped, perhaps because of that: deploy, app; no step of them ran"
