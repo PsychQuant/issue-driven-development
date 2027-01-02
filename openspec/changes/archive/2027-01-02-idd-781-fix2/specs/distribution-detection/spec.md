@@ -74,7 +74,7 @@ When there is nothing to sync, or remote CI is not green, the skill SHALL go on 
 | the comment cannot be read | 0 | a warning; nothing was sent |
 | `gh-egress.sh` ends with 1, 10 or 11 | 0 | a warning with that number |
 | `gh-egress.sh` ends with 16 or 17 | 0 | a warning, the whole text in a file, and the command that sends it with `--shown`, the privacy level and the confirmed names, where a quote in a name or a path does not end the value |
-| a question without `--choice`, a choice where nothing was asked, a candidate that is not in the list, a choice or a note that the Example "any one line is written as it is" refuses, a file that lacks what `record` reads from an answer of `detect` (a known type, `ask`, the text of the `- **Detected**:` line, the candidates, at least one for a plugin, and the further lines, each text on one line), a `--repo` that is not `OWNER/REPO`, a `--comment-id` that is no number, a `--scrub-attested` that is no privacy level | 2 | nothing was read and nothing was sent |
+| a question without `--choice`, a choice where nothing was asked, a candidate that is not in the list, a choice or a note that the Example "any one line is written as it is" refuses, a file that lacks what `record` reads from an answer of `detect` (a known type, `ask`, which is never `true` for `n/a`, the text of the `- **Detected**:` line, the candidates, at least one for a plugin, and the further lines, each text one line of UTF-8), a `--repo` that is not `OWNER/REPO`, a `--comment-id` that is no number, a `--scrub-attested` that is no privacy level | 2 | nothing was read and nothing was sent |
 
 #### Scenario: a command of the skill is run as it is written
 
