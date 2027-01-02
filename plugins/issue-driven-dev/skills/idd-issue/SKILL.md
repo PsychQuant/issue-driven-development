@@ -1569,9 +1569,11 @@ echo "sweep: $SWEEP_ACCESS"
 **Pre-flight checks (per sub-issue candidate)**:
 
 ```bash
+UMBRELLA='<N>'; GITHUB_REPO='<OWNER/REPO>'   # the umbrella issue and its repository (#414)
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$UMBRELLA" repo="$GITHUB_REPO" || exit 1
 # 1. Scan commits since umbrella created — match parent ref
 UMBRELLA_DATE=$(gh issue view "$UMBRELLA" --json createdAt --jq .createdAt)
-REF_RE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-ref.py" "$UMBRELLA") || { echo "✗ Step 4.8: '$UMBRELLA' is not an issue number" >&2; exit 1; }   # 有邊界的比對（#348）
+REF_RE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-ref.py" --repo "$GITHUB_REPO" "$UMBRELLA") || { echo "✗ Step 4.8: the commits of #$UMBRELLA cannot be looked up (reason above)" >&2; exit 1; }   # 有邊界的比對（#348），也認 $GITHUB_REPO#N（#993）
 git log --oneline -E --grep="$REF_RE" --since="$UMBRELLA_DATE"
 
 # 2. Scan commits 用 sub-scope keyword
@@ -1581,7 +1583,7 @@ git log --oneline --grep "<sub-scope keyword from umbrella body>" --since="$UMBR
 ls openspec/changes/archive/ 2>/dev/null | grep -i "<keyword>"
 
 # 4. Read commit message trailers (e.g. "(#$UMBRELLA scope N)")
-SCOPE_RE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-ref.py" --then " scope" "$UMBRELLA") || exit 1
+SCOPE_RE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-ref.py" --repo "$GITHUB_REPO" --then " scope" "$UMBRELLA") || exit 1
 git log --oneline -E --grep="$SCOPE_RE" --since="$UMBRELLA_DATE"
 ```
 

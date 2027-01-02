@@ -62,7 +62,7 @@ TaskCreate(name="sync_phase", description="Step 6: /idd-update 把 phase 退回�
 CUR=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/repo-current.py" --repo "$REPO") && [ -n "$CUR" ] && REPO="$CUR"
 gh issue view $N --repo $REPO --json comments --jq '.comments[] | "\(.createdAt[0:10])  \((.body | split("\n")[0])[0:70])"'
 gh pr list --repo $REPO --state all --search "in:body \"#$N\""   # 精確比對見 references/pr-issue-matching.md
-REF_RE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-ref.py" "$N") || { echo "✗ idd-reorganize: '$N' is not an issue number" >&2; exit 1; }   # 有邊界的比對（#348）
+REF_RE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-ref.py" --repo "$REPO" "$N") || { echo "✗ idd-reorganize: the commits of #$N cannot be looked up (reason above)" >&2; exit 1; }   # 有邊界的比對（#348），也認 $REPO#N（#993）
 git log --oneline -E --grep="$REF_RE"
 ls openspec/changes/*/ 2>/dev/null                                # spec-driven 路徑的產物
 gh issue list --repo $REPO --state all --search "#$N"             # 引用本 issue 的其他 issue

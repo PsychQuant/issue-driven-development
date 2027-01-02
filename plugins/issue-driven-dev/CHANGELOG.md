@@ -442,6 +442,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   keeps, without making a branch or a tag. When that fails the note is as before and the close goes on. With an `origin`
   that is another repository than the issue's, only origin's own pull requests are fetched. Change
   `idd-898-fetch-pull-head`.
+- **A commit that names an issue as `owner/repo#N` in its own repository is found (#993).** The lookups took only `#N`,
+  so for such commits `idd-close` warned that no commit references the issue and left out its semantic checklist check,
+  and `idd-verify` could leave those commits out of the range it reviews without saying so. `scripts/issue-ref.py` has
+  `--repo OWNER/REPO` for the repository the issue lives in, and every step that looks up commits passes it; another
+  repository in front is another issue, as before. A step that does not know the repository says so and does not
+  search, instead of finding only the `#N` commits. `idd-close` Step 4.5, the hint about an out-of-date checklist, the
+  choice of plugins to release and the check of an issue done without a change use the same pattern. Change
+  `idd-993-own-repo-reference`.
 - **A pull request that an issue names in its own Current Status is seen before work starts (#871).** The existing-work
   check read pull requests, branches and commits, not the issue: with `**PR**: #327` under `## Current Status` and a
   pull request that does not mention the issue it said `clear`, and a run could do the same work again. An open pull

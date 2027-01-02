@@ -136,7 +136,7 @@ gh issue list --repo $GITHUB_REPO --state all --milestone "$MILESTONE_NAME" \
 
 ```bash
 # 找對應 commits
-REF_RE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-ref.py" "$NUMBER") || { echo "✗ idd-report: '$NUMBER' is not an issue number" >&2; exit 1; }   # 有邊界的比對（#348）
+REF_RE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-ref.py" --repo "$GITHUB_REPO" "$NUMBER") || { echo "✗ idd-report: the commits of #$NUMBER cannot be looked up (reason above)" >&2; exit 1; }   # 有邊界的比對（#348），也認 $GITHUB_REPO#N（#993）
 git log --all --oneline -E --grep="$REF_RE" | head -5
 
 # 找對應 PR
