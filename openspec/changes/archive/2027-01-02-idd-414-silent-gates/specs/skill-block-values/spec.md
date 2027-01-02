@@ -79,7 +79,7 @@ A question to the user SHALL stand in the text after the block that found the re
 
 ### Requirement: The scan sees functions, arguments and unlabelled fences, and exempts no skill
 
-`scripts/tests/cross-block-vars` SHALL count, for every skill, what a bash block reads and did not set: a variable; a function that another block of the skill, or a file that this block does not source, defines; and an argument of the script (`$@`, `$*`, `$#`, `$1` and the following) outside a function, until the block sets them itself. It SHALL fail when a skill reads more than its number in `limits.tsv`, or has no number there. No skill SHALL be exempt.
+`scripts/tests/cross-block-vars` SHALL count, for every skill, what a bash block reads and did not set: a variable; a function that another block of the skill defines, and this block neither defines nor sources; and an argument of the script (`$@`, `$*`, `$#`, `$1` and the following) outside a function, until the block sets them itself. It SHALL fail when a skill reads more than its number in `limits.tsv`, or has no number there. No skill SHALL be exempt.
 
 A fence without a language that holds shell SHALL be listed, and its reads SHALL count like those of a `bash` block. A `bash` block that holds a tool call (`Skill(`, `AskUserQuestion(`) SHALL count one more than its reads, and the message SHALL say to label it `text`: Bash cannot run it. A block labelled `text` SHALL NOT be scanned.
 
