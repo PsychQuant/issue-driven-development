@@ -886,6 +886,7 @@ assert_eq "… and not an email address" none "$(printf 'a%sb.example\n' "$AT" >
 plan_text="{列出 ri${KP}sensitive boundary 怎麼 mitigate。例：concurrency → serial execution / migration → idempotent / save-durability → atomic rename / etc.}"
 diagnosis_text="- **觸及 ri${KP}sensitive 邊界** — concurrency、migrations、backward-compat shims、security-critical paths、save-durability、ordering semantics、atomic operations、irreversible side effects"
 sample_key="${KP}ant-api03-abcdef"; vendor_key="${KP}ant-api03-AbCdEf0123-AbCdEf0123-AbCdEf0123"; plain_key="${KP}AbCdEf0123456789AbCdEf01"
+other_key="${KP}other-AbCdEf0123456789AbCdEf01"   # the word of a vendor the check does not know
 for scan in idd_cloud_secret_scan idd_cloud_privacy_scan; do
   for prose in "$plan_text" "$diagnosis_text" "fix: parent-process order" "ta${KP}list-item" \
       "asteri${KP}separated lists, kio${KP}settings and di${KP}internationalization" \
@@ -905,12 +906,12 @@ for scan in idd_cloud_secret_scan idd_cloud_privacy_scan; do
 done
 # spectra-scenario: cloud-session-runtime / a key stands right behind other text / what may stand right before a key
 UTF8="$(locale -a 2> /dev/null | grep -iE '^(C|en_US)\.utf-?8$' | head -1)"
-behind() { # what it is, the text right before the key → both scans print both keys, in the C and in a UTF-8 locale
+behind() { # what it is, the text right before the key → both scans print all three keys, in the C and in a UTF-8 locale
   local scan loc result rc
-  printf '%s\n%s\n%s\n' "$plan_text" "$2$vendor_key" "$2$plain_key" > "$W/text"
+  printf '%s\n' "$plan_text" "$2$vendor_key" "$2$plain_key" "$2$other_key" > "$W/text"
   for scan in idd_cloud_secret_scan idd_cloud_privacy_scan; do for loc in C "${UTF8:-C.UTF-8}"; do
     result="$(export LC_ALL="$loc"; "$scan" "$W/text")"; rc=$?
-    assert_eq "$scan ($loc): a key right behind $1" "1 2:$2$vendor_key"$'\n'"3:$2$plain_key" "$rc $result"
+    assert_eq "$scan ($loc): a key right behind $1" "1 2:$2$vendor_key"$'\n'"3:$2$plain_key"$'\n'"4:$2$other_key" "$rc $result"
   done; done
 }
 behind 'a literal \n' 'one\n'
@@ -935,6 +936,8 @@ for vendor in ant proj svcacct admin or-v1 lf; do
 done
 assert_eq "behind a vowel: 24 letters and digits in a row are a key, 23 are not, nor 32 characters with hyphens" "hit none none" \
   "$(secret "value$plain_key") $(secret "value${plain_key%?}") $(secret "value$KP$chars32")"
+assert_eq "… the 24 count behind a word that is no listed vendor too, and with more of the key behind them, 23 do not" "hit hit none" \
+  "$(secret "value$other_key") $(secret "value$other_key-end") $(secret "value${other_key%?}")"
 # spectra-scenario: cloud-session-runtime / a key stands right behind other text / a key in a file with bytes that are no text
 RB="$W/bytes"; git_fixture_init "$RB" -b main; git -C "$RB" commit -q --allow-empty -m base; BB=$(git -C "$RB" rev-parse HEAD)
 commitbytes() { git -C "$RB" add -A; git -C "$RB" commit -q -m bytes; idd_cloud_commit_doubts "$RB" "$BB" HEAD > "$W/d"; RC=$?; BB=$(git -C "$RB" rev-parse HEAD); }
@@ -945,6 +948,8 @@ done
 # git calls a file text when its first 8000 bytes hold no NUL; "a" stands before "b" in the difference
 { printf '%09000d\n' 0; printf 'x\000y\n'; } > "$RB/a"; echo "$vendor_key" > "$RB/b"; commitbytes
 assert_eq "a NUL byte far down in one file does not hide the key in the next" "1 doubt: secret: +$vendor_key" "$RC $(head -1 "$W/d")"
+printf 'x\000y %s\n' "$sample_key" > "$W/text"; result="$(idd_cloud_secret_scan "$W/text" 2>&1)"; rc=$?
+assert_eq "a key on the line of a NUL byte is printed, and nothing besides it" "1 1:xy $sample_key" "$rc $result"
 # spectra-scenario: cloud-session-runtime / a comment is posted / a key and ordinary prose in a comment
 new comment989
 say() { CLAUDE_CODE_REMOTE=true bash "$PLUGIN/scripts/gh-egress.sh" comment 7 --repo o/r --body "$1" --scrub-attested light > /dev/null 2>&1; echo "$? $(st 'len(d["comments"]["7"])') $(idd_cloud_hold_kind)"; }
@@ -974,7 +979,7 @@ for where in prose message addition title body; do
   message="$plan_text"; addition="$diagnosis_text"; title="$diagnosis_text"; body="$plan_text"
   case "$where" in
     message) message="$message $sample_key" ;;
-    addition) addition="$addition $sample_key" ;;
+    addition) addition="$addition %3A$other_key" ;;
     title) title="$title $sample_key" ;;
     body) body="$body $sample_key" ;;
   esac

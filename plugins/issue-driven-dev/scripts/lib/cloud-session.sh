@@ -66,8 +66,9 @@ idd_cloud_interaction() {
 # The two letters and the hyphen an API key starts with also stand in ordinary compounds: risk, task, disk or kiosk and a
 # second word (#989). Nearly every English word that ends in them has a vowel before them, so behind a byte that is no
 # vowel eight characters are enough. Behind a vowel only two long forms count, which prose hardly has: the word of a
-# known vendor and 32 characters, or 24 letters and digits in a row.
-IDD_CLOUD_KEY_RE='(^|[^AEIOUaeiou])sk-[A-Za-z0-9_-]{8}|sk-(ant|proj|svcacct|admin|or-v1|lf)-[A-Za-z0-9_-]{32}|sk-[A-Za-z0-9]{24}'
+# known vendor and 32 characters, or 24 letters and digits in a row anywhere in the key, because a vendor that is not
+# named here may put a word of its own first.
+IDD_CLOUD_KEY_RE='(^|[^AEIOUaeiou])sk-[A-Za-z0-9_-]{8}|sk-(ant|proj|svcacct|admin|or-v1|lf)-[A-Za-z0-9_-]{32}|sk-[A-Za-z0-9_-]*[A-Za-z0-9]{24}'
 IDD_CLOUD_SECRET_RE='gh[opsur]_[A-Za-z0-9]|github[_]pat_|'"$IDD_CLOUD_KEY_RE"'|AKIA[0-9A-Z]{8}|Bearer +[A-Za-z0-9]|PRIVATE[ ]KEY|://[^/@[:space:]]+:[^/@[:space:]]+@'
 IDD_CLOUD_PRIVACY_RE='/(Users|home)/[^/<[:space:]]|/(root|mnt|private|tmp|var/folders)/|'"$IDD_CLOUD_SECRET_RE"'|[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z]'
 
@@ -76,8 +77,10 @@ _idd_cloud_grep() { # pattern file [plain] → the matching lines (with line num
                    # LC_ALL=C and -a: it reads bytes in every locale, so neither a byte that is no valid character nor a
                    # NUL hides a line (#989)
   [ -r "${2:-}" ] || { printf 'cannot read %s\n' "${2:-}"; return 2; }
-  local out rc
-  if [ "${3:-}" = plain ]; then out="$(LC_ALL=C grep -aE -- "$1" "$2")"; else out="$(LC_ALL=C grep -anE -- "$1" "$2")"; fi; rc=$?
+  local out rc opts=-anE
+  [ "${3:-}" != plain ] || opts=-aE
+  # bash leaves the NUL bytes of a line out of $(…) and warns about it: that warning is dropped, what grep says is not
+  { out="$(LC_ALL=C grep "$opts" -- "$1" "$2" 2>&3)"; rc=$?; } 3>&2 2> /dev/null
   case "$rc" in
     0) printf '%s\n' "$out"; return 1 ;;
     1) return 0 ;;

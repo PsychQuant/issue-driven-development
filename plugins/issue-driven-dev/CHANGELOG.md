@@ -265,10 +265,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The cloud checks accept the risk descriptions in the planning and diagnosis templates (#989).** The short API key
   prefix used to match inside compounds whose first word is risk, task, disk or the like, and one such line in a commit
   or a pull request stopped the whole cloud session. Right behind a vowel letter the prefix now counts only when a long
-  key follows; anywhere else it counts as before, so a key is still found behind an escaped line break, a color code or
-  an encoded sign. The checks also read bytes now, whatever the locale: a key in a line that is no valid UTF-8, or behind
-  a NUL byte far down in a file, could go out unseen. A key still stops publication and holds the session. Change
-  `idd-989-cloud-secret-boundaries`.
+  key follows: 24 letters and digits in a row anywhere in the key, or the word of a known vendor and 32 characters.
+  Anywhere else it counts as before, so a key is still found behind an escaped line break, a color code or an encoded
+  sign. The checks also read bytes now, whatever the locale: a key in a line that is no valid UTF-8, or behind a NUL
+  byte far down in a file, could go out unseen. For the same reason a full-width space no longer ends a URL in a UTF-8
+  locale: a URL with a port, such a space and an `@` are held as a URL with a password. A key still stops publication
+  and holds the session. Changes `idd-989-cloud-secret-boundaries` and `idd-989-fix1`.
 - **An issue of a rest run that takes longer than 24 hours can be merged (#911).** Nothing writes the state of a rest
   run while one issue is in flight, and after 24 hours the close stage no longer found the run: `rest-review` printed
   `unreadable`, and the issue stopped at verified although the session still held the run. For an issue whose record
