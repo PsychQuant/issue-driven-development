@@ -101,6 +101,10 @@ When `idd-route` is installed, `idd-diagnose` Step 3.7 SHALL let it print its an
 
 Its skill SHALL say that the pinned version does not end when the comments of one issue are longer than 64 KB, in a dry run either, that a run without output is not to be started again unchanged, how to find these issues, and that `--since` with a date after the day on which the last of them was closed goes around them. It SHALL say that an exit other than 0 and a run that was stopped are not a count of 0, and that such a run without `--dry-run` may have written a part of its records.
 
+Of the `gh` commands that the session runs itself, its `allowed-tools` SHALL approve `gh issue list` in advance and no other one. `gh api`, which finds the issues with the long comments, can write to GitHub too, and the skill SHALL say that each call of it may need the consent of the user.
+
+The Complexity, the round trips, the outcome and the changed lines of a backfilled record are fixed values. The skill of `/idd-route:stats` SHALL say so where it explains its tables, which average these records with the others, and the skill of `/idd-route:backfill` SHALL say that the tables do not show whether its records are right.
+
 #### Scenario: the user has not seen the counts
 
 - **WHEN** the block of `/idd-route:backfill` runs as the skill has it
