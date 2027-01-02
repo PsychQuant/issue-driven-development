@@ -462,9 +462,9 @@ Both blocks of Step 6.5 run as written, with stand-ins for `gh` and `gh-egress.s
 ---
 ### Requirement: The summary of an issue body follows its Clarity rows
 
-An issue body may open with a summary that says what a person has to do (capability `plain-summary`). While a row of its `### Clarity Surface` has no answer (`surfaced`, `deferred` with any reason, a value the gate does not know, or no Status cell), that item SHALL begin with the sentence `ASK` of `scripts/clarity-rows.py`, in the language of the item; when every row has an answer the sentence SHALL be gone, and `沒有` or `Nothing` stands there when nothing else is left. Nothing else in the body SHALL change for it, and a body without such a summary SHALL stay as it is.
+An issue body may open with a summary that says what a person has to do (capability `plain-summary`). While a row of its `### Clarity Surface` has no answer (`surfaced`, `deferred` with any reason, a value the gate does not know, or no Status cell), that item SHALL begin with the sentence `ASK` of `scripts/clarity-rows.py`, in the language of the item; when every row has an answer the sentence SHALL be gone, and `沒有` or `Nothing` stands there when nothing else is left. An item whose text stands in a list below its line, and not on it, gets the sentence on that line, and an empty line again. Nothing else in the body SHALL change for it, and a body without such a summary SHALL stay as it is.
 
-Whoever adds rows to an issue body SHALL pass the new body through `clarity-rows.py summary` in the same write: Step 6 of `/idd-clarify`, and Step 4.6 of `/idd-issue` with its placeholder. `clarity-rows.py apply` SHALL do the same by itself, except when every entry is `later`. When the body has such a summary and the Markdown parser is missing, both SHALL exit 6 and print no body.
+Whoever adds rows to an issue body SHALL pass the new body through `clarity-rows.py summary` in the same write: Step 6 of `/idd-clarify`, Step 4.6 of `/idd-issue` with its placeholder, and `/idd-issue --multi-finding`, which drafts the rows itself, before it creates the issue. `clarity-rows.py apply` SHALL do the same by itself, except when every entry is `later`. When the body has such a summary and no `python3` on PATH has the Markdown parser, both SHALL exit 6 and print no body.
 
 #### Scenario: The summary of the body follows the rows
 
@@ -481,10 +481,13 @@ Whoever adds rows to an issue body SHALL pass the new body through `clarity-rows
 | some were answered by `apply`, one is left | `ASK` | `ASK` |
 | all were answered by `apply` | `ASK`, or `ASK` and another sentence | 沒有, or the other sentence |
 | `later` for each row | 沒有 | 沒有: the body as it was, byte for byte |
-| one waits, no parser for Markdown | 沒有 | exit 6, no body |
+| one waits, then it is answered by `apply` | empty, with a list below it | `ASK`, then empty again; the list stays |
+| one waits in the draft of a `--multi-finding` issue | 沒有 | `ASK` |
+| one waits, the first `python3` on PATH has no parser for Markdown, a later one has | 沒有 | `ASK` |
+| one waits, no `python3` on PATH has the parser | 沒有 | exit 6, no body |
 
 <!-- @trace
-source: idd-352-fix1
+source: idd-352-fix2
 updated: 2027-01-02
 code:
   - plugins/issue-driven-dev/scripts/clarity-rows.py
