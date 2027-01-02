@@ -2464,12 +2464,13 @@ elif [ "$PATH_AXIS" = "PR" ]; then
   # >>> verify-line
   if [ "$STOP_MODE_RUN" != none ] && [ "$STOP_MERGE" = yes ] && [ "$VERIFY_STATE" != clean ] && [ "$RUN_REVIEW" = no ]; then
     VERIFY_BOX="[x]"; VERIFY_LINE="Verify gate: ${VERIFY_STATE}, and stop mode ${STOP_MODE_RUN} stops here with a merge (see the latest verify report on issue #${N}). /idd-all merges this PR next if CI and the close-stage guardrails pass; the findings left are listed in a follow-up issue."
-  elif [ "$VERIFY_STATE" = not_clean ] && [ "$STOP_MODE_RUN" = none ] && [ "$RUN_REVIEW" = no ] && ! idd_is_cloud_session \
+  elif [ "$VERIFY_STATE" = not_clean ] && [ "$STOP_MODE_RUN" = none ] && [ "$RUN_REVIEW" = no ] && [ -z "${GROUP_REFS:-}" ] && ! idd_is_cloud_session \
       && [ "$(printf '%s' "$GATE_OUT" | jq -r '[.needs_decision, .rejected, .high_follow_up, .process_gaps] == [0, 0, 0, false]' 2>/dev/null)" = true ]; then
-    # #940: only findings to fix, and nothing a person has to settle: a later rest run may go on with this PR
+    # #940: only findings to fix, and nothing a person has to settle: a later rest run may go on with this PR, unless it is
+    # for several issues (#914), which a rest run leaves to a person
     VERIFY_BOX="[ ]"; VERIFY_LINE="Verify gate: not_clean (see the latest verify report on issue #${N}): findings are left to fix. This run did not merge this PR; a later /idd-all rest run may fix them on this branch and merge it."
   elif [ "$VERIFY_STATE" != clean ]; then
-    VERIFY_BOX="[ ]"; VERIFY_LINE="Verify gate: ${VERIFY_STATE} (see the latest verify report on issue #${N}). /idd-all will not merge this PR; a person decides."
+    VERIFY_BOX="[ ]"; VERIFY_LINE="Verify gate: ${VERIFY_STATE} (see the latest verify report on issue #${N}). /idd-all will not merge this PR; a person decides.${GROUP_REFS:+ To go on with it, run the same /idd-all --one-pr command again.}"
   elif [ "$STOP_MODE_RUN" != none ] && [ "$STOP_MERGE" = no ] && [ "$RUN_REVIEW" = no ] && ! idd_is_cloud_session; then   # clean, but the stop mode does not merge (verify r2 #6)
     # (#886: a --review or cloud run never merges, whatever the mode; it has its own text below)
     STOP_WHY=$(printf '%s' "$NEXT_OUT" | jq -r '.reason // "no reason given"' 2>/dev/null || echo "no reason given")

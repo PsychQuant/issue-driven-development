@@ -3290,6 +3290,9 @@ yes|yes|not_clean|none|no|$TO_FIX|waits
 yes|no|not_clean|none|no|$TO_FIX|waits
 yes|no|not_clean|early|yes|$TO_FIX|waits
 EOT
+# a pull request of several issues (--one-pr, #914): rule 4 leaves it to a person, so its text may not name a later rest run
+assert_eq "verify line of a group with findings to fix: a later rest run reads" "waits" \
+  "$(text_reads "$(GROUP_REFS=' #9' bash -c "$LINE_OF" _ no no not_clean none no "{$TO_FIX}" "$LINE_SH" "$MARK_SH")")"
 # the texts of the versions before this change, word for word (idd-all at 6e97ade, idd-all before #392), and those other skills write today
 while IFS='|' read -r want line; do
   assert_eq "earlier text: '$(printf '%s' "$line" | cut -c1-90)…' reads" "$want" "$(text_reads "$line")"
