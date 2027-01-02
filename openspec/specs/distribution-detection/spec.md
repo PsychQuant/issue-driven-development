@@ -236,7 +236,7 @@ Narrowing removes a sync offer without asking, so it SHALL happen only when all 
 5. What was found changed at least one file.
 6. When no candidate was touched: every entry of that `marketplace.json` is accounted for, which means that none was left not judged and every path entry is a directory in the repository.
 
-With `--github-repo R` the command SHALL look up the merged pull requests that declare the issue before it reads the local history: in `R` by the reference `#N` when `origin` of the repository is `R`, and in the repository of `origin` by the full form `R#N` only when `origin` is another repository on github.com. A pull request declares the issue when a line of its body outside a code fence begins with `Refs`, `Closes`, `Fixes` or `Resolves` and holds the reference, and it was created at or after the issue; a pull request that only mentions the issue SHALL NOT be read. The outcomes are these four, and a case SHALL NOT be given one of them by its likeness to another:
+With `--github-repo R` the command SHALL look up the merged pull requests that declare the issue before it reads the local history: in `R` by the reference `#N` or `R#N` when `origin` of the repository is `R`, and in the repository of `origin` by the full form `R#N` only when `origin` is another repository on github.com. A pull request declares the issue when a line of its body outside a code fence begins with `Refs`, `Closes`, `Fixes` or `Resolves` and holds the reference, and it was created at or after the issue; a pull request that only mentions the issue SHALL NOT be read. The outcomes are these four, and a case SHALL NOT be given one of them by its likeness to another:
 
 | the lookup gave | read |
 | --- | --- |
@@ -246,7 +246,7 @@ With `--github-repo R` the command SHALL look up the merged pull requests that d
 | the list was read whole and no pull request declares the issue | the local commits alone |
 | the lookup failed, the list was cut with no declaring pull request in it, or `origin` is not a repository on github.com | the local commits alone |
 
-A local commit cites the number when its message holds `#N` as `scripts/lib/issuerefs.py` defines it: not preceded by one of `[A-Za-z0-9_/-]` and not followed by a digit (`issuerefs.git_ere`, the pattern of the commit lookup of `idd-close` Step 1.6). A commit that names the issue only as `R#N`, with a repository in front, does not cite it; the command SHALL NOT carry a pattern of its own for the local history. Without `--github-repo` the command SHALL NOT ask GitHub for anything.
+A local commit cites the number when `issuerefs.git_ere` of `scripts/lib/issuerefs.py` says so, the pattern of the commit lookup of `idd-close` Step 1.6: its message holds `#N`, not preceded by one of `[A-Za-z0-9_/-]` and not followed by a digit, or, with `--github-repo R`, the issue's own `R#N`. A commit that names the number only with another repository in front does not cite it; the command SHALL NOT carry a pattern of its own for the local history. Without `--github-repo` the command does not know which repository the issue lives in: `#N` alone counts, and it SHALL NOT ask GitHub for anything. With a `--github-repo` that names no repository, the empty one included, it SHALL NOT narrow, and a `Commits read` note SHALL say that the repository is not known.
 
 Every changed path SHALL be read: a file that a commit or a pull request moved counts at its old and its new path, and a merge commit counts with what it changed against its first parent.
 
@@ -322,26 +322,34 @@ The wrapper half of the detection is not changed: a host with a release wrapper 
 - **THEN** the result is the one of the row
 - **AND** without `--github-repo` the stand-in is not called and the note has no `read from` clause
 
+#### Scenario: the change names the issue with its repository in front
+
+- **WHEN** the commits or the merged pull request of an issue of `acme/h2` name it only as `acme/h2#131`, and the scan runs with that repository
+- **THEN** they are the issue's change, as they would be with `#131`
+
+##### Example: the issue's repository written in front of the number
+
+| the change of issue 131 of `acme/h2` | result |
+| --- | --- |
+| a local commit `docs: a note for beta (acme/h2#131)` that changed `plugins/beta/note.md`, no pull request | `member`, candidate `beta`; the note names the 1 commit citing #131 |
+| a local commit `docs: a note for beta (x/other#131)` that changed the same file, no pull request | `member`, both plugins, no note |
+| merged PR #21 says only `Refs acme/h2#131`; its 1 file is `plugins/alpha/skill.md` | `member`, candidate `alpha`; the note names merged PR #21 |
+
+- **GIVEN** a host with the plugins `alpha` and `beta`, whose `origin` is `acme/h2`
+- **WHEN** the scan runs with `--issue 131 --github-repo acme/h2`
+- **THEN** the result is the one of the row
+- **AND** without `--github-repo` the commit of the first row is not read, and both plugins stay
+- **AND** with `--github-repo ''` or `--github-repo acme`, a commit that names the issue by its number alone does not narrow either, and the note says that the repository of the issue is not known
+
 <!-- @trace
-source: idd-816-fix1
-updated: 2026-12-21
+source: idd-993-own-repo-reference
+updated: 2027-01-02
 code:
   - plugins/issue-driven-dev/scripts/marketplace-members.py
-  - plugins/issue-driven-dev/scripts/idd-clone.py
   - plugins/issue-driven-dev/scripts/lib/issueprs.py
-  - plugins/issue-driven-dev/references/worktree-isolation.md
-  - plugins/issue-driven-dev/scripts/idd-ci-gate.sh
+  - plugins/issue-driven-dev/scripts/lib/issuerefs.py
   - plugins/issue-driven-dev/references/distribution-detection.md
-  - plugins/issue-driven-dev/scripts/lib/workdirs.py
-  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
   - plugins/issue-driven-dev/CHANGELOG.md
-  - plugins/issue-driven-dev/scripts/ic-stale.py
 tests:
-  - plugins/issue-driven-dev/scripts/tests/issue-prs/test.sh
   - plugins/issue-driven-dev/scripts/tests/marketplace-members/test.sh
-  - plugins/issue-driven-dev/scripts/tests/ic-stale/test.sh
-  - plugins/issue-driven-dev/scripts/tests/cloud-session/test.sh
-  - plugins/issue-driven-dev/scripts/tests/ci-gate-stopped/test.sh
-  - plugins/issue-driven-dev/scripts/tests/idd-clone-cleanup/test.sh
-  - plugins/issue-driven-dev/scripts/tests/idd-workdirs/test.sh
 -->
