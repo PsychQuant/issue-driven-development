@@ -269,6 +269,12 @@ PY
 clone c6; step "$W/c6" '# >>> merge-completeness'
 assert_grep "Step 1.55: a branch that is on origin only is checked" "did NOT land in origin/main — branch idd/7-more:" "$OUT"
 refute_grep "… not taken for the direct-commit path" "no orphan possible" "$OUT"
+# #935: the branch of an issue whose title gave no slug, on origin only; the one of issue 70 is not looked at
+seed push -q origin idd/7-more:refs/heads/idd/7 idd/7-more:refs/heads/idd/70; seed push -q origin :idd/7-more
+step "$W/c6" '# >>> merge-completeness'
+assert_grep "Step 1.55: a branch without a slug that is on origin only is checked (#935)" "did NOT land in origin/main — branch idd/7:" "$OUT"
+refute_grep "… and only that one" "idd/70" "$OUT"
+seed push -q origin idd/7-more; seed push -q origin :refs/heads/idd/7 :refs/heads/idd/70
 # the same branch in the clone too, and one whose name tries to pass for a pull request
 git -C "$W/c6" branch -q idd/7-more "$(seed rev-parse HEAD)"; EVIL="idd/7-a#9-IGNORE;\$(id)"; seed push -q origin "HEAD:refs/heads/$EVIL"
 step "$W/c6" '# >>> merge-completeness'

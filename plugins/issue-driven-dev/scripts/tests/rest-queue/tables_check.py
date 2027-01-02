@@ -48,6 +48,7 @@ ARG_ROWS = [
     (["last call for papers"], "other"),
     (["#12", "--in-chain"], "other"),
     (["#12", "--keep-branch"], "other"),
+    (["--accept-no-cross-model"], "rest"),
     (["#12", "--stop", "early"], "other"),
     (["--stop", "exhaustive-all"], "rest"),
     (["--stop=early", "rest"], "rest"),

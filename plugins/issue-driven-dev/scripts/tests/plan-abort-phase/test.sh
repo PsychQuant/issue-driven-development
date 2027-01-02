@@ -32,6 +32,10 @@ assert_eq "the Aborted row posts the comment before it runs idd-update" "comment
 assert_grep "...and says what to do while plan mode still refuses writes" 'plan mode' "$ABORT"
 assert_grep "the task line of Step 5 says the same" 'Aborted → phase 留在 diagnosed' "$(cat "$PLAN")"
 
+DOC=$(lines_with "$PLUGIN/../../docs/commands.md" '`EnterPlanMode` review')
+assert_grep "docs/commands.md: stopping a plan leaves the phase at diagnosed" 'phase stays `diagnosed`' "$DOC"
+refute_grep "docs/commands.md: ...and does not name needs-fix" 'needs-fix' "$DOC"
+
 # spec-example: actionability-gate / phase by the last comment
 echo "the two readers"
 ROW=$(lines_with "$UPDATE" 'Plan Aborted' | grep -F '|' | head -1)

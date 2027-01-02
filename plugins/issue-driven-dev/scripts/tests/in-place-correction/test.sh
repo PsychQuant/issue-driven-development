@@ -431,6 +431,33 @@ refute_output_grep "a --correct refusal does not suggest the override it rejects
 assert_output_grep "a --correct refusal points to errata" "errata" "$WORK/f6c.err"
 unset IDD_EDIT_HELPER_GH_MOCK IDD_EDIT_HELPER_GH_USER
 
+# F6b. a verify report is not corrected in place, whoever wrote it (#538): close-stage.py reads only a report that was
+# not edited after it was posted, so a corrected sentence would cost a whole round of verify.
+# spectra-scenario: in-place-correction / A sentence of the run's own verify report is wrong / which comments --correct takes for a verify report
+own_says() { # comment id, body → the exit status of the gate for the user's own comment with that text
+  python3 -c 'import json,sys; json.dump({"login": "kiki830621", "assoc": "OWNER", "body": sys.argv[1]}, open(sys.argv[2], "w"))' "$2" "$WORK/m-vr.json"
+  IDD_EDIT_HELPER_TEST_MODE=1 IDD_EDIT_HELPER_GH_USER=kiki830621 IDD_EDIT_HELPER_GH_MOCK="$WORK/m-vr.json" run_helper vr validate-target "$1" o/r false "${3-}"
+  echo "$RC"
+}
+MARKER='<!-- idd:comment type=verify -->'
+for b in '## Verify: #42' $'## Verify: #42\n\n### Engine\n6-AI' $'\n\n## Verify: #42 (round 2)' "$MARKER"$'\n## Verify: #42' $'## Verify: #42\r\nx'; do
+  assert_eq "--correct on your own verify report → exit 4: $(printf '%q' "$b")" 4 "$(own_says 910 "$b" --correct)"
+done
+assert_output_grep "... the refusal points to an errata comment" "/idd-comment --type errata" "$WORK/vr.err"
+assert_output_grep "... and says why" "edited after it was posted" "$WORK/vr.err"
+for b in '## Diagnosis' $'## Implementation Complete\n\n## Verify: #42' '## Verify (via PR #7)' '## Verification: #42' '> ## Verify: #42' 'Verify: #42' ''; do
+  assert_eq "--correct on your own other comment passes: $(printf '%q' "$b")" 0 "$(own_says 911 "$b" --correct)"
+done
+assert_eq "the other modes are as before" 0 "$(own_says 912 '## Verify: #42' '')"
+assert_eq "an issue body is no report" 0 "$(own_says issue:42 '## Verify: #42' --correct)"
+for f in "$SKILLS/idd-comment/SKILL.md" "$SKILLS/idd-edit/SKILL.md" "$SKILLS/idd-all/SKILL.md" "$PLUGIN/rules/append-vs-modify.md" "$PLUGIN/rules/issue-write-back.md"; do
+  assert_output_grep "${f#"$PLUGIN"/} says that a verify report is not corrected in place" "#538" "$f"
+done
+for f in idd-verify idd-diagnose idd-reorganize; do   # the skills that write the Proposed Corrections offer the errata there too
+  assert_output_grep "$f proposes an errata, not --correct, for a verify report" \
+    '或目標是 verify 報告（第一行是 `## Verify: #N`，自己貼的也算，#538）→' "$SKILLS/$f/SKILL.md"
+done
+
 # F13. test mode never calls the real gh for the current user
 FAKEBIN="$WORK/fakebin"; mkdir -p "$FAKEBIN"
 printf '#!/bin/sh\necho called >"%s/gh-called"\necho kiki830621\n' "$WORK" >"$FAKEBIN/gh"; chmod +x "$FAKEBIN/gh"

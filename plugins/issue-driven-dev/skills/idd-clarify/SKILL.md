@@ -1,5 +1,6 @@
 ---
 name: idd-clarify
+user-invocable: false
 description: |
   Scan an existing GitHub issue body for terminology / ambiguity / missing-context gaps and annotate via surfacing-only `### Clarity Surface` block.
   Standalone primitive — also delegated by `idd-issue` Step 4.6, gated by `idd-diagnose` Step 0.5.
@@ -17,6 +18,8 @@ description: |
 
 > Surface-only。AI 不是 oracle,user 也不一定是 oracle。Clarity Surface 把 doubt 放到 audit trail,讓 future reader / 自動化 chain 都看得到。
 
+有人在場時，掃描之後會用選項框問還沒回答的列（Step 6.5，#422）。回答的是使用者，本 skill 只負責問與記，不替人選。
+
 ## Skill graph 三軸位置
 
 | Axis | Existing safeguard | Skill |
@@ -32,7 +35,7 @@ description: |
     ↑ delegated by
 idd-issue (Step 4.6 auto-invoke)   ← orchestrator(zero UX burden)
     ↑ gated by
-idd-diagnose (Step 0.5 PR Gate)    ← refuse 進 diagnose 直到 unresolved rows 處理
+idd-diagnose (Step 0.5 PR Gate)    ← 有人在場先問；還有 unresolved rows 就 refuse 進 diagnose
 ```
 
 ## Configuration
@@ -48,13 +51,16 @@ idd-diagnose (Step 0.5 PR Gate)    ← refuse 進 diagnose 直到 unresolved row
 ## 參數
 
 ```
-/idd-clarify #42                          → 對 #42 scan + annotate(default invocation)
+/idd-clarify #42                          → 對 #42 scan + annotate，有人在場時接著問(default invocation)
 /idd-clarify #42 --status resolved=2,reason → update row 2 → resolved
 /idd-clarify #42 --status dismissed=3,reason → update row 3 → dismissed
+/idd-clarify #42 --status resolved=2,reason --status dismissed=3,reason → 兩列一次寫回
 /idd-clarify #42 --cwd /path/to/clone     → cross-repo invocation(per references/cross-repo-cwd.md)
 ```
 
 `--status` update mode `(category: state-field-update, scope: "### Clarity Surface" row status field)` — 修改 named row 的 status enum field(resolved / dismissed),row 內 prose 不動。 依 [`rules/append-vs-modify.md`](../../rules/append-vs-modify.md)。
+
+`--status` 是給腳本與非互動用的介面，不問問題。可以帶多個，一次寫回；其中一個不對就全部不寫（#422）。列號從 1 起算，正文裡有第二個 `### Clarity Surface` 區塊（掃描過兩次）時接著往下數。
 
 ## Cross-repo invocation
 
@@ -71,9 +77,10 @@ TaskCreate(name="parse_args", description="Step 1: 解析 #N + 可選 --status f
 TaskCreate(name="resolve_target", description="Step 2: target repo 解析(per config-protocol)")
 TaskCreate(name="read_issue_body", description="Step 3: gh issue view #N 讀 body")
 TaskCreate(name="dispatch_by_mode", description="Step 4: 依 args 走 scan mode(無 --status)或 update mode(有 --status)")
-TaskCreate(name="scan_or_update", description="Step 5: scan mode → 三類 detect + compose;update mode → grep row + patch status")
+TaskCreate(name="scan_or_update", description="Step 5: scan mode → 三類 detect + compose;update mode → 組出新正文")
 TaskCreate(name="privacy_scrub_gate", description="每次寫到 GitHub 之前：依 rules/privacy-scrubbing.md 解析 $SCRUB_LEVEL、對全文做語意自審，一律經 gh-egress.sh --scrub-attested 送出")
 TaskCreate(name="patch_body", description="Step 6: 經 gh-egress.sh edit 寫回 annotated body；被拒就停，正文不變")
+TaskCreate(name="ask_rows", description="Step 6.5（#422，只有 scan mode）: 有人在場時，用 AskUserQuestion 問還沒回答的列（每列一題、每輪最多 4 題、每題都有「稍後」），依 references/clarity-questions.md 一次寫回；無人值守時不問")
 TaskCreate(name="report_and_stop", description="Step 7: echo summary(N rows surfaced 或 row X marked Y)")
 ```
 
@@ -86,6 +93,7 @@ TaskCreate(name="report_and_stop", description="Step 7: echo summary(N rows surf
 # #656, #437: the block stops by itself; it does not rely on an abort defined somewhere else
 abort() { printf 'ABORT: %s\n' "$*" >&2; exit 64; }
 NUMBER=""           # 必要,gh issue number
+STATUS_ARGS=()      # every --status, as Step 5b passes them on (#422); the three below hold the last one
 STATUS_ACTION=""    # "" | "resolved" | "dismissed"
 STATUS_ROW_IDX=""
 STATUS_REASON=""
@@ -101,6 +109,7 @@ while [ $# -gt 0 ]; do
     "#"*) NUMBER="${arg#\#}" ;;
     --status)
       STATUS_RAW="${1:-}"; [ $# -gt 0 ] && shift
+      STATUS_ARGS+=(--status "$STATUS_RAW")
       # Parse "resolved=2,reason text" or "dismissed=3"
       STATUS_ACTION="${STATUS_RAW%%=*}"
       STATUS_TAIL="${STATUS_RAW#*=}"
@@ -155,7 +164,7 @@ BODY=$(gh issue view "$NUMBER" --repo "$GITHUB_REPO" --json body --jq '.body') \
 ### Step 4: Dispatch by mode
 
 ```
-if [ -z "$STATUS_ACTION" ]; then
+if [ ${#STATUS_ARGS[@]} -eq 0 ]; then    # 沒有帶 --status；帶了但沒有值的由 Step 5b 拒絕
   → Step 5a (scan mode)
 else
   → Step 5b (update mode)
@@ -184,7 +193,7 @@ fi
 
 | Mode | Action |
 |------|--------|
-| Attended (`IS_UNATTENDED=false`) | proceed to Step 5a normal — emit `surfaced` rows + AskUserQuestion downstream |
+| Attended (`IS_UNATTENDED=false`) | proceed to Step 5a normal — emit `surfaced` rows；寫回之後 Step 6.5 用 `AskUserQuestion` 問 |
 | Unattended (`IS_UNATTENDED=true`) | Step 5a emits rows with `status=deferred` + `reason=<registry-cited literal>` instead of `surfaced` (see Step 5a unattended variant below) |
 
 `(category: state-field-update, scope: "### Clarity Surface" row status field — extended for unattended branch per #137)` per [`rules/append-vs-modify.md`](../../rules/append-vs-modify.md)。
@@ -296,25 +305,16 @@ printf '%s\n' "$CLARITY_BLOCK" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/clari
 ```bash
 # #656, #437: the block stops by itself; it does not rely on an abort defined somewhere else
 abort() { printf 'ABORT: %s\n' "$*" >&2; exit 1; }
-# Validate row index
-[[ ! "$STATUS_ROW_IDX" =~ ^[0-9]+$ ]] && abort "Invalid row index: $STATUS_ROW_IDX"
-
-# Validate action
-case "$STATUS_ACTION" in
-  resolved|dismissed) ;;
-  *) abort "Invalid status action: $STATUS_ACTION (must be resolved or dismissed)" ;;
-esac
-
-# 找列、換 Status 那一格、組出整份新正文都在 helper（#343、#322、#802）：其他位元組不動，不經過 echo。
-# stderr 印 `status: <新的值>`（Step 7 用）；找不到區塊結束碼 3，列號不存在結束碼 4 並列出合法的列號。
-NEW_BODY=$(printf '%s' "$BODY" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-body.py" clarity-status \
-    --row "$STATUS_ROW_IDX" --action "$STATUS_ACTION" --reason="$STATUS_REASON") \
-  || abort "Clarity Surface row $STATUS_ROW_IDX of #$NUMBER was not updated (the reason is above); the body is unchanged"
+# 讀 --status、找列、換 Status 那一格、組出整份新正文都在 helper（#422、#343、#322、#802）：其他位元組不動，不經過 echo。
+# stderr 一列印一行 `row N status: <新的值>`（Step 7 用）；action 不是 resolved／dismissed 或列號不是數字結束碼 2，
+# 找不到區塊 3，列號不存在 4 並列出合法的列號。任何一個不對，全部不寫。
+NEW_BODY=$(printf '%s' "$BODY" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/clarity-rows.py" apply "${STATUS_ARGS[@]}") \
+  || abort "the Clarity Surface of #$NUMBER was not updated (the reason is above); the body is unchanged"
 ```
 
 ### Step 6: PATCH body via gh-egress.sh edit
 
-`$NEW_BODY` 不跨 Bash 呼叫，所以 Step 3 的讀取、組 `$NEW_BODY` 與下面的寫回放在同一次呼叫。update mode 由 Step 5b 組好；scan mode 用 `NEW_BODY="$BODY"$'\n\n'"$CLARITY_BLOCK"`（`$CLARITY_BLOCK` 是 Step 5a 的區塊，以單引號 heredoc 設定）。正文不經過 `echo`：zsh 的 `echo` 會解讀反斜線（#802）。
+`$NEW_BODY` 不跨 Bash 呼叫，所以 Step 3 的讀取、組 `$NEW_BODY` 與下面的寫回放在同一次呼叫。update mode 由 Step 5b 組好，Step 1 的解析（`STATUS_ARGS`）也在同一次呼叫裡：少了它，helper 以 2 結束、什麼都不寫；scan mode 用 `NEW_BODY="$BODY"$'\n\n'"$CLARITY_BLOCK"`（`$CLARITY_BLOCK` 是 Step 5a 的區塊，以單引號 heredoc 設定）。正文不經過 `echo`：zsh 的 `echo` 會解讀反斜線（#802）。
 
 ```bash
 # #656, #437: the block stops by itself; it does not rely on an abort defined somewhere else
@@ -332,25 +332,67 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit "$NUMBER" --repo "$GITHUB
   || abort "gh-egress.sh edit 結束碼 $?：正文沒有變更（見 Failure modes）"
 ```
 
+### Step 6.5: 有人在場時，問還沒回答的列（#422，只有 scan mode）
+
+Step 6 寫回之後跑下面這一段。沒有寫入權時它不問：答案沒有地方寫。`--status`（update mode）不跑本步。呼叫者帶了 `UNATTENDED MODE` directive 時也不跑。
+
+```bash
+NUMBER='<N>'; GITHUB_REPO='<OWNER/REPO>'; CWD='<CWD>'   # 區塊自己帶值（#414），保留單引號；CWD 是 `--cwd` 的資料夾，沒有帶就是目前的資料夾，寫絕對路徑
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" repo="$GITHUB_REPO" dir="$CWD" || exit 1
+if ! . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh" || ! type is_unattended_for >/dev/null 2>&1; then
+  echo "→ Step 6.5: cannot tell whether a person is here, no row is asked"; exit 0
+fi
+if is_unattended_for "$CWD"; then echo "→ Step 6.5: unattended, no row is asked"; exit 0; fi
+if [ "$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/target-place.py" access --repo "$GITHUB_REPO")" != write ]; then
+  echo "→ Step 6.5: no write access to $GITHUB_REPO, no row is asked"; exit 0
+fi
+BODY=$(gh api "repos/$GITHUB_REPO/issues/$NUMBER" --jq '.body // ""') \
+  || { echo "✗ Step 6.5: could not read issue #$NUMBER — no row was asked" >&2; exit 1; }
+printf '%s' "$BODY" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/clarity-rows.py" list --issue "$NUMBER"
+```
+
+結束碼 0：沒有要問的列，或這裡不能問（印出原因），到 Step 7。結束碼 1：沒有問任何一列，因為讀不到正文、區塊的值沒有填好，或還沒解決的列沒有 Status 格可以寫答案（印出閘門的拒絕）；到 Step 7，把印出的原因寫進報告。結束碼 10：**現在就問**，照 [`references/clarity-questions.md`](../../references/clarity-questions.md) 用 `AskUserQuestion`，每列一題、每輪最多 4 題、每題都有「稍後」；不把列抄成散文請使用者打字，也不改印 `--status` 指令。答案寫進答案檔之後跑下面這一段，一次寫回：
+
+```bash
+NUMBER='<N>'; GITHUB_REPO='<OWNER/REPO>'; ANSWERS='<FILE>'; SCRUB_LEVEL='<SCRUB>'   # 區塊自己帶值（#414）；等級依 rules/privacy-scrubbing.md
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" repo="$GITHUB_REPO" file="$ANSWERS" scrub="$SCRUB_LEVEL" || exit 1
+abort() { printf 'ABORT: %s; the answers are still in %s\n' "${1}" "$ANSWERS" >&2; exit 1; }
+BODY=$(gh api "repos/$GITHUB_REPO/issues/$NUMBER" --jq '.body // ""') || abort "could not read issue #$NUMBER"
+NEW_BODY=$(printf '%s' "$BODY" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/clarity-rows.py" apply --answers "$ANSWERS") || abort "no answer was written"
+if [ "$NEW_BODY" != "$BODY" ]; then   # 全部選「稍後」時沒有東西要寫
+  [ "$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/target-place.py" access --repo "$GITHUB_REPO")" = write ] || abort "no write access to $GITHUB_REPO"
+  # 正文原本就有的 @login 已經發布過，再寫一次不會多通知人；答案新加的不列進去，照樣被擋
+  OLD=$(mktemp) || abort "no temporary file"
+  printf '%s' "$BODY" > "$OLD"; KNOWN=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-edit-helper.py" existing-mentions "$OLD"); rm -f "$OLD"
+  bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit "$NUMBER" --repo "$GITHUB_REPO" --body "$NEW_BODY" --scrub-attested "$SCRUB_LEVEL" ${KNOWN:+--mention-attested="$KNOWN"} \
+    || abort "gh-egress.sh edit did not write them (exit $?, see above and Failure modes)"
+fi
+printf '%s\n' "$NEW_BODY" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/clarity-gate.py" --issue "$NUMBER" 2>/dev/null || true   # 只為了 Step 7 的報告：還剩幾列
+```
+
+寫回被拒、訊息是 `exit 11` 時，擋下的是答案裡的 `@login`（正文原本就有的不擋）：照 [`references/clarity-questions.md`](../../references/clarity-questions.md)〈怎麼記〉改答案檔，重跑同一個區塊。
+
+選「稍後」的列維持未回答，`/idd-diagnose` 照樣擋。掃描的區塊在 Step 6 已經寫好，所以本步沒有問成、沒有人回答、或答案沒有寫回，都**不是** `/idd-clarify` 失敗：在 Step 7 的報告寫明，`/idd-issue` 不因此加 deferred placeholder。
+
 ### Step 7: Report and stop
 
 **Scan mode**:
 ```
 ✓ /idd-clarify #N complete
-  Rows surfaced: <count> (status=surfaced, awaiting resolution)
+  Rows surfaced: <count>
+  Answered now: <count>；still unanswered: <count> (稍後、沒有問成或無人值守)
   Empty marker: <yes/no>
   Block location: end of issue body
 
-Next:
-  - Review each surfaced row in https://github.com/$GITHUB_REPO/issues/$NUMBER
-  - Resolve: /idd-clarify #$NUMBER --status resolved=<idx>,<reason>
-  - Dismiss: /idd-clarify #$NUMBER --status dismissed=<idx>,<reason>
+Next (only when a row is still unanswered):
+  - /idd-diagnose #$NUMBER asks them again before it starts, and refuses while one is unanswered
+  - From a script: /idd-clarify #$NUMBER --status resolved=<idx>,<reason> (or dismissed=<idx>,<reason>; may be repeated)
 ```
 
 **Update mode**:
 ```
-✓ /idd-clarify #N row $ROW_IDX marked $STATUS_ACTION
-  Status: $NEW_STATUS
+✓ /idd-clarify #N: <count> row(s) updated
+  row <idx> status: <new status>      (one line for each row, as Step 5b printed it)
   Block updated in issue body
 
 Next:
@@ -367,6 +409,9 @@ Next:
 | Empty `--status` reason | warning but proceed(reason 是 SHOULD,不是 SHALL)|
 | `--status` row index out-of-range | abort with valid indices listed |
 | `--status` action invalid | abort with `resolved|dismissed` 二選一錯誤 |
+| 帶多個 `--status`，其中一個不對 | abort，全部不寫 |
+| Step 6.5 的答案對不上列（`clarity-rows.py apply` 結束碼 5：列出之後正文被改過） | 什麼都沒有寫，答案檔還在；重跑 `list` 再對一次（`references/clarity-questions.md`） |
+| Step 6.5 寫回答案時 `gh-egress.sh edit` 以 11 結束 | 什麼都沒有寫，答案檔還在。擋下的是答案裡的 `@login`，正文原本就有的已經帶在 `--mention-attested`；把答案檔裡那個 `@` 拿掉再重跑（`references/clarity-questions.md`） |
 | `gh-egress.sh edit` 結束碼不是 0 | abort，正文未變更。10：整份正文（含別人寫的部分）有家目錄的絕對路徑；11：有未確認的 `@login`；13：`$SCRUB_LEVEL` 沒有解析；15：`$NEW_BODY` 是空的（跨工具呼叫遺失）；低於 10：gh 自己失敗。修掉原因後重跑 |
 | Already-resolved row + same action | idempotent — overwrite reason / no-op,exit 0 |
 | Race condition(body 改變)| acceptable — last-write-wins（edit 是整份覆寫）|
@@ -375,11 +420,12 @@ Next:
 
 詳細 normative requirements 見 [`openspec/specs/idd-clarify/spec.md`](../../../../openspec/specs/idd-clarify/spec.md)。
 
-四個 capability requirements:
+主要的 capability requirements:
 1. Standalone primitive surfacing(scan mode)
 2. Status resolution interface(update mode)
 3. Operates on existing issues only
 4. Terminology library reload per invocation
+5. 有人在場時問還沒回答的列，一次寫回（Step 6.5，#422）
 
 ## 鐵律
 
@@ -401,6 +447,7 @@ Expected output:
 ```
 ✓ /idd-clarify #804 complete
   Rows surfaced: 2
+  Answered now: 0；still unanswered: 2
   Empty marker: no
 
 Annotation appended:
@@ -421,8 +468,8 @@ Annotation appended:
 
 Output:
 ```
-✓ /idd-clarify #804 row 1 marked dismissed
-  Status: dismissed @ 2026-05-22T03:48:12Z (reason: 客戶確認特徵值在這 context 是 eigenvalue 意義)
+✓ /idd-clarify #804: 1 row(s) updated
+  row 1 status: dismissed @ 2026-05-22T03:48:12Z (reason: 客戶確認特徵值在這 context 是 eigenvalue 意義)
 ```
 
 ### Example 3: resolved after domain expert clarification
@@ -452,6 +499,6 @@ Original dismissal timestamp preserved per audit-trail rule。
 
 依使用 mode 而異:
 
-- 跑完 scan mode → user review surfaced rows,用 `--status` resolve / dismiss 處理
+- 跑完 scan mode → 有人在場時 Step 6.5 已經問過；選「稍後」的列由 `/idd-diagnose #N` 再問，或用 `--status` 處理
 - 跑完 update mode → 確認後 `/idd-diagnose #N` 進 routing(若全 resolve/dismiss)
 - 對 issue ready 進 IDD pipeline → `/idd-diagnose #N`

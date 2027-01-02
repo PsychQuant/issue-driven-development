@@ -219,7 +219,7 @@ tests:
 
 In a cloud session `/idd-all #N` SHALL behave as if `--review` was given: it pushes its branch, opens the pull request, stops at verified and says that it never merges or closes there. `close-stage.py init` SHALL record every cloud run with review on, whatever `--review` says. `close-stage.py run`, `confirm-close`, `delete-branch` and `push` SHALL exit 3 in a cloud session with the reason, before they read GitHub or write anything, and `settle-merge` SHALL do so when a result is there that may record a merge.
 
-A cloud run that ends in any way before Phase 5 pushed SHALL keep its commits with one shared step, `scripts/keep-commits.sh`: it pushes the branch of the issue and opens no pull request. It SHALL find that nothing has to be kept only when origin itself says that it has the branch at its present commit, or that the commit is in its default branch; a tracking ref is no proof, and when origin does not answer it pushes. This holds for an abort in Phase 2 or 3, a stop in Phase 4, a CI gate that did not pass in Phase 4.5, the meeting unwind with its manifest commit, and a stop of Phase 5 before its push. When a finding it stops on is a security finding, or the step is not told whether one is, it SHALL NOT push and SHALL say that the commits exist only in the container: they may hold a secret. Before it pushes, it SHALL also pass the checks of requirement "A cloud push sends only the branch, to the repository, after every commit it adds was read"; a doubt there SHALL be withheld as a security finding is. After a security finding or such a doubt it SHALL record in the git configuration of the clone that the branch is withheld, and while that record is there it and Phase 5's own push SHALL refuse every push of the branch, whatever its history is by then. Only two things clear the record: the gate of the close stage answers `settled` for the present commit (clean, not degraded, nothing for a person to settle), or the person says that the commits may be published. Because a cloud verify is degraded, in a cloud session only the person clears it. Outside a cloud session the step does nothing and prints nothing.
+A cloud run that ends in any way before Phase 5 pushed SHALL keep its commits with one shared step, `scripts/keep-commits.sh`: it pushes the branch of the issue and opens no pull request. It SHALL find that nothing has to be kept only when origin itself says that it has the branch at its present commit, or that the commit is in its default branch; a tracking ref is no proof, and when origin does not answer it pushes. This holds for an abort in Phase 2 or 3, a stop in Phase 4, a CI gate that did not pass in Phase 4.5, the meeting unwind with its manifest commit, and a stop of Phase 5 before its push. A run whose branch setup made no branch, because the issue was a meeting then, has no commits: the step SHALL say so, push nothing and exit 0, whatever branch is checked out or named, because that branch is the user's. When a finding it stops on is a security finding, or the step is not told whether one is, it SHALL NOT push and SHALL say that the commits exist only in the container: they may hold a secret. Before it pushes, it SHALL also pass the checks of requirement "A cloud push sends only the branch, to the repository, after every commit it adds was read"; a doubt there SHALL be withheld as a security finding is. After a security finding or such a doubt it SHALL record in the git configuration of the clone that the branch is withheld, and while that record is there it and Phase 5's own push SHALL refuse every push of the branch, whatever its history is by then. Only two things clear the record: the gate of the close stage answers `settled` for the present commit (clean, not degraded, nothing for a person to settle), or the person says that the commits may be published. Because a cloud verify is degraded, in a cloud session only the person clears it. Outside a cloud session the step does nothing and prints nothing.
 
 In a cloud session the answer 3 of the local CI gate (no command configured) SHALL be treated like 10 (remote), attended or not: the run pushes and opens its pull request, the remote CI decides, and the report says so. A new container never holds the untracked file that names the command.
 
@@ -265,6 +265,7 @@ In a cloud session the answer 3 of the local CI gate (no command configured) SHA
 | Phase 5, the issue became a meeting or its comments cannot be read | yes | no |
 | the meeting unwind, with its manifest commit | yes | no |
 | a security finding, or the step was not told | no; the line says where the commits are | no |
+| the run made no branch, and the user has `idd/7-x` checked out | no; the line says that the run made no branch | no |
 
 - **GIVEN** a branch `idd/7-x` with a commit that was not pushed
 - **WHEN** the run ends as the row says
@@ -314,7 +315,7 @@ In a cloud session `rest-queue.py args` SHALL answer `refuse`, with the reason a
 ---
 ### Requirement: A lost answer stops a cloud run
 
-A bash block of `idd-all` SHALL stop, and not go on with a guess, when the shell state it depends on was lost or GitHub did not answer: Step 0.5 without the path, the default branch or the issue title, Step 0.6 without the mode or without the default branch it would return to, Phase 3a without the mode, Step 5.5 of `idd-implement` without an answer to whether its caller opens the pull request, and Phase 5 without the path, a branch of the issue, the default branch or the login of the session. Step 0.5 SHALL print the branch it made or took. In a cloud session Phase 5 SHALL refuse the path `direct-commit`. Names that come from the repository SHALL enter a request encoded and a `jq` program as values. In a cloud session Step 0.6 SHALL NOT degrade an unattended run without the ralph-loop plugin to direct-commit: it removes the branch it made and stops, with the install command. Where Spectra's command (`spectra` or `spxa`) is missing, the spec preflight SHALL give its usual answer, `install-spectra`: an unattended run stops there, and an attended run may install `spxa` with npm as the spec contract states. In a cloud session with write access Step 0.35 SHALL say so beforehand, as a warning.
+A bash block of `idd-all` SHALL stop, and not go on with a guess, when the shell state it depends on was lost or GitHub did not answer: Step 0.5 without the path, the default branch or the issue title, Step 0.6 without the mode or without the default branch it would return to, Phase 3a without the mode, Step 5.5 of `idd-implement` without an answer to whether its caller opens the pull request, and Phase 5 without the path, a branch of the issue, the default branch or the login of the session. Step 0.5 SHALL print the branch it made or took. In a cloud session Phase 5 SHALL refuse the path `direct-commit`. Names that come from the repository SHALL enter a request encoded and a `jq` program as values. In a cloud session Step 0.6 SHALL NOT degrade an unattended run without the ralph-loop plugin to direct-commit: it removes the branch it made and stops, with the install command. In a cloud session and in a local one, when the branch of the run has a commit that is not on origin's default branch, or the commits cannot be counted, Step 0.6 SHALL NOT leave that branch, delete it or degrade: it stops on it and asks for the plugin to be installed. Where Spectra's command (`spectra` or `spxa`) is missing, the spec preflight SHALL give its usual answer, `install-spectra`: an unattended run stops there, and an attended run may install `spxa` with npm as the spec contract states. In a cloud session with write access Step 0.35 SHALL say so beforehand, as a warning.
 
 #### Scenario: GitHub answers with an error
 
@@ -329,6 +330,8 @@ A bash block of `idd-all` SHALL stop, and not go on with a guess, when the shell
 | Step 0.6, cloud | the ralph-loop plugin | stops; back on the default branch, the empty branch removed |
 | Step 0.6, local | the ralph-loop plugin | degrades to `(direct-commit, attended)` |
 | Step 0.6 | the ralph-loop plugin, and the default branch cannot be read | stops; does not degrade |
+| Step 0.6, cloud or local | the ralph-loop plugin, on a branch with a commit of its own (`resume`, `take-branch.sh`) | stops; still on the branch, with its commits |
+| Step 0.6, cloud or local | the ralph-loop plugin, and how many commits the branch has | stops; still on the branch |
 | Step 0.6 | the path | stops |
 | Step 0.6 | the ralph-loop plugin, and the name of the issue's branch while it is checked out | stops; does not degrade |
 | Step 0.5, making the branch | the path | stops; no branch is made and the block does not end with 0 |
@@ -358,19 +361,18 @@ A bash block of `idd-all` SHALL stop, and not go on with a guess, when the shell
 
 
 <!-- @trace
-source: idd-646-spec-preflight-early
-updated: 2026-12-20
+source: idd-350-integration-findings-e
+updated: 2026-12-25
 code:
-  - plugins/issue-driven-dev/scripts/idd-ci-gate.sh
-  - plugins/issue-driven-dev/scripts/spec-preflight-early.sh
   - plugins/issue-driven-dev/skills/idd-all/SKILL.md
   - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
-  - plugins/issue-driven-dev/references/config-protocol.md
+  - plugins/issue-driven-dev/scripts/diagnosis-resume.py
+  - plugins/issue-driven-dev/references/chain-flow.md
 tests:
-  - plugins/issue-driven-dev/scripts/tests/idd-ci-gate/test.sh
+  - plugins/issue-driven-dev/scripts/tests/checkout-keeps-ignored/test.sh
+  - plugins/issue-driven-dev/scripts/tests/run-route/test.sh
   - plugins/issue-driven-dev/scripts/tests/cloud-session/test.sh
-  - plugins/issue-driven-dev/scripts/tests/spec-preflight-early/test.sh
-  - plugins/issue-driven-dev/scripts/tests/claim-tree/test.sh
+  - plugins/issue-driven-dev/scripts/tests/diagnosis-resume/test.sh
 -->
 
 ---

@@ -1,7 +1,7 @@
 ---
 name: idd-route-recommend
 description: |
-  問 idd-route 給某個 issue 推薦 agent（Codex GPT-5.5 xhigh / Claude Opus 4.7 / Sonnet 4.6 / Haiku 4.5）。
+  問 idd-route 給某個 issue 推薦 agent（Codex 或某個 Claude 模型）；候選是統計檔裡記錄過的 agent。
   讀 routing-stats.jsonl 的歷史資料、按 (complexity, scope_class) bucket 計算，曲線資料 < 5 筆時 fall back 到 static heuristic（exit code 3）。
   Use when: 已有 idd-diagnose comment 但要重新查推薦；ad-hoc 評估某個 issue 該找誰；測 idd-route binary 是否 work。
   防止的失敗：選 agent 靠感覺、漏看 track record；首次 install 後 binary 沒 download。
@@ -9,6 +9,8 @@ argument-hint: "<repo-path> <complexity> <scope-loc-estimate> --signals s1,s2 [-
 allowed-tools:
   - Bash(${CLAUDE_PLUGIN_ROOT}/bin/idd-route-wrapper.sh:*)
   - Bash(realpath:*)
+  - Bash(find:*)
+  - Bash(python3:*)
   - Read
 ---
 
@@ -22,21 +24,50 @@ Thin skill — 把參數 forward 給 `idd-route-wrapper.sh recommend ...`，wrap
 - `complexity`（必填）— `Simple` / `Plan` / `Spectra`
 - `scope_loc_estimate`（必填）— 整數，估計 implementation 會改幾行（diagnosis 的 file:line 摘要可以推估）
 - `--signals s1,s2`（可選）— 來自 issue body 的 signal classification，見 [signal-vocabulary.md](../../references/signal-vocabulary.md)
-- `--candidates c1,c2,...`（可選）— 預設 `codex-xhigh,claude-opus-4.7,claude-sonnet-4.6,claude-haiku-4.5`
+- `--candidates c1,c2,...`（可選）— 預設是統計檔（repo 的與 global mirror）裡記錄過的 agent，由 `issue-driven-dev` 的 `scripts/route-candidates.py` 產生（issue-driven-development#950），這裡不寫模型名單；某一側沒有紀錄時以 `codex-xhigh` 或 `claude` 代表
 
 ## Execution
 
+先把開頭五個值換成這次的參數（單引號包住，值裡的 `'` 寫成 `'\''`；路徑寫完整，`~` 在單引號裡不會展開）。沒有給 `--signals` 或 `--candidates` 時，那一行留空，寫成 `''`。
+
 ```bash
+# >>> route-recommend
+REPO_PATH='<repo_path>'
+COMPLEXITY='<complexity>'
+SCOPE_LOC='<scope_loc_estimate>'
+SIGNALS='<signals>'
+CANDIDATES='<candidates>'
+
 STATS=$(realpath "$REPO_PATH")/.claude/.idd/routing-stats.jsonl
 GLOBAL=$HOME/.cache/idd-route/stats.jsonl
 
-${CLAUDE_PLUGIN_ROOT}/bin/idd-route-wrapper.sh recommend \
-  --stats-file "$STATS" \
-  --global-stats-file "$GLOBAL" \
-  --complexity "$COMPLEXITY" \
-  --scope-loc-estimate "$SCOPE_LOC" \
-  --signals "$SIGNALS" \
-  --candidates "$CANDIDATES"
+# A line that was left as it is counts as not given.
+case "$SIGNALS" in '<'*) SIGNALS='' ;; esac
+case "$CANDIDATES" in '<'*) CANDIDATES='' ;; esac
+
+LISTER=given
+if [ -z "$CANDIDATES" ]; then
+  # The plugin cache holds <marketplace>/<plugin>/<version>/, a checkout plugins/<plugin>/: the script is four levels below in both.
+  LISTER=$(find "${CLAUDE_PLUGIN_ROOT}/../.." -maxdepth 4 -path '*/issue-driven-dev/*' -name route-candidates.py 2>/dev/null | sort -V | tail -n 1)
+  if [ -n "$LISTER" ]; then
+    CANDIDATES=$(python3 -I "$LISTER" "$STATS" "$GLOBAL") || CANDIDATES=""
+  fi
+fi
+
+if [ -z "$LISTER" ]; then
+  echo "idd-route: no candidates: scripts/route-candidates.py of the issue-driven-dev plugin was not found. Run 'claude plugin install issue-driven-dev@issue-driven-development' (or 'claude plugin update' with the same name), or pass --candidates." >&2
+elif [ -z "$CANDIDATES" ]; then
+  echo "idd-route: no candidates: the reason is above. Repair the stats file, or pass --candidates." >&2
+else
+  "${CLAUDE_PLUGIN_ROOT}/bin/idd-route-wrapper.sh" recommend \
+    --stats-file "$STATS" \
+    --global-stats-file "$GLOBAL" \
+    --complexity "$COMPLEXITY" \
+    --scope-loc-estimate "$SCOPE_LOC" \
+    --signals "$SIGNALS" \
+    --candidates "$CANDIDATES"
+fi
+# <<< route-recommend
 ```
 
 ## 解讀輸出
@@ -58,7 +89,7 @@ stdout 是 pretty-printed JSON。重點欄位：
 
 # Cold 場景（新 repo / 新 bucket）
 /idd-route:recommend ~/Developer/new-project Spectra 2000 --signals redesign,cross_repo
-# → static heuristic fallback、recommend Claude Opus、exit 3
+# → static heuristic fallback、recommend 最近記錄過的 Claude 模型、exit 3
 ```
 
 ## 鐵律

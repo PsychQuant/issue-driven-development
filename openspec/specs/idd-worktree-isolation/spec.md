@@ -8,7 +8,7 @@ Defines the **managed git-worktree lifecycle** (`scripts/idd-worktree.sh`) that 
 
 ### Requirement: Worktree creation
 
-The `idd-worktree.sh create <N>` helper SHALL create a git worktree at `.claude/worktrees/idd-<N>/` under the target repo root, checked out on a feature branch named `idd/<N>-<slug>`. The `slug` SHALL be taken from a `--slug` flag when given, otherwise derived from the issue title (lowercased, non-alphanumeric runs collapsed to `-`, trimmed, capped at 40 characters), otherwise the bare form `idd/<N>` when no title source is available. The helper SHALL print the absolute worktree path as the sole content of stdout so callers and the `--cwd` flag can consume it. The helper SHALL add `.claude/worktrees/` to the common Git directory's `info/exclude` using the canonical marker-delimited ignore writer, so linked worktrees share the local rule. It SHALL NOT modify the target repo's tracked `.gitignore`. A symlinked exclude file or info directory SHALL be refused with a warning; ignore-write failure SHALL warn and continue.
+The `idd-worktree.sh create <N>` helper SHALL create a git worktree at `.claude/worktrees/idd-<N>/` under the target repo root, checked out on a feature branch named `idd/<N>-<slug>`, or `idd/<N>` when the slug is empty. The `slug` SHALL be taken from a `--slug` flag when given, otherwise derived from the issue title (lowercased, non-alphanumeric runs collapsed to `-`, trimmed, capped at 40 characters), otherwise the bare form `idd/<N>` when no title source is available; a flag or a title without an ASCII letter or digit gives the bare form too. A title that is blank is no title source. A `--slug` that is given and blank, or without a value, is a usage error, since the value was lost on the way: `create` SHALL exit 2 and make nothing. The helper SHALL print the absolute worktree path as the sole content of stdout so callers and the `--cwd` flag can consume it. The helper SHALL add `.claude/worktrees/` to the common Git directory's `info/exclude` using the canonical marker-delimited ignore writer, so linked worktrees share the local rule. It SHALL NOT modify the target repo's tracked `.gitignore`. A symlinked exclude file or info directory SHALL be refused with a warning; ignore-write failure SHALL warn and continue.
 
 Re-invoking `create <N>` for a worktree that already exists SHALL print the existing path and exit 0 without creating a second worktree (idempotent).
 
@@ -20,6 +20,25 @@ When the worktree has a `.gitmodules`, the helper SHALL initialize every submodu
 - **THEN** a git worktree exists at `.claude/worktrees/idd-167/` on branch `idd/167-<slug>`
 - **AND** `.claude/worktrees/` is ignored through the common Git directory's `info/exclude`, and tracked files remain unchanged
 - **AND** stdout is exactly the absolute path of the new worktree
+
+#### Scenario: The title has no slug
+
+- **WHEN** `idd-worktree.sh create 205` runs and the title of #205 is `修正匯出時的錯誤`
+- **THEN** the worktree is on branch `idd/205`
+
+#### Scenario: A slug that is given and blank
+
+- **WHEN** `idd-worktree.sh create 206 --slug ' '` runs
+- **THEN** the helper exits 2, stdout is empty, and there is no worktree and no branch of #206
+
+##### Example: what the slug is made from
+
+| `--slug` | title of the issue | exit | branch |
+| --- | --- | --- | --- |
+| empty, spaces, or the last word without a value | any | 2 | none |
+| `中文` | any | 0 | `idd/206` |
+| not given | `修正匯出時的錯誤` | 0 | `idd/205` |
+| not given | blank, or it cannot be read | 0 | `idd/207` |
 
 #### Scenario: Idempotent re-create
 
@@ -77,7 +96,7 @@ tests:
 ---
 ### Requirement: Worktree cleanup
 
-The `idd-worktree.sh cleanup <N>` helper SHALL remove the worktree at `.claude/worktrees/idd-<N>/`. When the worktree does not exist, cleanup SHALL exit 0 as a no-op (idempotent). When the worktree has uncommitted changes and `--force` is not given, cleanup SHALL refuse, exit 5, leave the worktree intact, and surface which worktree is dirty. When the worktree holds the repository of a submodule (its git directory has a `modules/` folder, or a submodule keeps its `.git` folder in its own place) and `--force` is not given, cleanup SHALL NOT remove it and SHALL NOT pass `--force` to git on its own judgement: it SHALL leave the worktree, print one line on stderr with the worktree's path, that it holds submodules, and the command that removes it once nothing in it is to be kept, and exit 7. This is checked before uncommitted changes, and exit 7 is not a failure. With `--force`, cleanup SHALL remove the worktree regardless of uncommitted changes. Cleanup SHALL leave the feature branch intact (an associated PR may still be open or merged independently).
+The `idd-worktree.sh cleanup <N>` helper SHALL remove the worktree at `.claude/worktrees/idd-<N>/`. When the worktree does not exist, cleanup SHALL exit 0 as a no-op (idempotent). When the worktree has uncommitted changes and `--force` is not given, cleanup SHALL refuse, exit 5, leave the worktree intact, and surface which worktree is dirty. When the worktree holds the repository of a submodule (its git directory has a `modules/` folder, or a submodule keeps its `.git` folder in its own place) and `--force` is not given, cleanup SHALL NOT remove it and SHALL NOT pass `--force` to git on its own judgement: it SHALL leave the worktree, print one line on stderr with the worktree's path, that it holds submodules, and the command that removes it once nothing in it is to be kept, and exit 7. This is checked before uncommitted changes, and exit 7 is not a failure. When the worktree holds files below a `.claude/.idd/attachments/` folder that git does not track, ignored or not, and `--force` is not given, cleanup SHALL NOT remove it: an attachment kept on this machine is ignored by git, which says nothing about it, and this can be its only copy. After the check for uncommitted changes it SHALL leave the worktree, name those files on stderr with the command that removes it, and exit 8, which is not a failure; a refusal with exit 5 or 7 SHALL name the files as well. With `--force`, cleanup SHALL remove the worktree regardless of uncommitted changes, submodules and such files. Cleanup SHALL leave the feature branch intact (an associated PR may still be open or merged independently).
 
 #### Scenario: Clean worktree removed
 
@@ -114,6 +133,22 @@ The `idd-worktree.sh cleanup <N>` helper SHALL remove the worktree at `.claude/w
 | a submodule with its `.git` folder in its own place | no | 7 | there |
 | any of these | yes | 0 | gone |
 | submodules that were never initialized | no | 0 | gone |
+
+#### Scenario: A worktree with an attachment kept on this machine is left in place
+
+- **GIVEN** `.claude/worktrees/idd-91/` has no uncommitted changes and holds `.claude/.idd/attachments/issue-7/photo.jpg`, which git ignores
+- **WHEN** `idd-worktree.sh cleanup 91` runs without `--force`
+- **THEN** the helper exits 8, the photo is still there, and stderr names it and the `--force` command
+
+##### Example: what cleanup does with kept attachments
+
+| Below `.claude/.idd/attachments/`, at the top or in a subdirectory | The rest of the worktree | `--force` | Exit | Worktree afterwards |
+| --- | --- | --- | --- | --- |
+| a file that git ignores | clean | no | 8 | there |
+| a file that git ignores | a changed file | no | 5, and the file is named | there |
+| an untracked file, while `status.showUntrackedFiles` is `no` | clean | no | 8 | there |
+| a file that git ignores | a changed file | yes | 0 | gone |
+| nothing but a committed `_manifest.json` | clean | no | 0 | gone |
 
 
 <!-- @trace
@@ -155,9 +190,9 @@ Parallel IDD pipelines SHALL converge as N independent feature branches producin
 ---
 ### Requirement: Every working folder of a repository can be listed
 
-`scripts/idd-workdirs.py list --repo-root <dir>` SHALL print one tab-separated line for every linked worktree of the repository that holds `<dir>` (every entry of `git worktree list` but the main folder, whatever its name and wherever it is) and for every folder directly under `<main folder>/.claude/worktrees/` that has a git directory of its own. The main folder itself and a folder without a git entry SHALL NOT be listed. `<dir>` MAY be the main folder or any linked worktree; the answer SHALL be about the same repository.
+`scripts/idd-workdirs.py list --repo-root <dir>` SHALL print one tab-separated line for every linked worktree of the repository that holds `<dir>` (every entry of `git worktree list` but the main folder, whatever its name and wherever it is) and for every folder directly under `<main folder>/.claude/worktrees/` that has a git directory of its own, and for the clone of an issue that `idd-clone.py create --dir` put elsewhere. The main folder itself and a folder without a git entry SHALL NOT be listed. `<dir>` MAY be the main folder or any linked worktree; the answer SHALL be about the same repository.
 
-The fields of a line SHALL be, in this order (a closed list): the kind (`worktree`, `clone` for `clone-<N>`, `rest` for `rest-<N>`, `other-clone`); the path; the branch, or `(detached HEAD <commit>)`; `pr=`; `changes=<entries of git status that are not untracked files>+<untracked files git does not ignore>`; for a worktree `loose=<commits reachable from HEAD that no branch, tag or remote-tracking ref reaches>`, for a clone `unpushed=<commits reachable from HEAD or a local branch that no remote-tracking ref reaches>`; `own-log=<commits only the worktree's own records reach>` (`-` for a clone); and notes. A folder on a detached HEAD SHALL carry the note `DETACHED`, and when its `loose` count is not 0 the note SHALL say that removing the folder leaves those commits without a name. A worktree whose folder is gone SHALL be listed with the branch git recorded and the note `folder-missing`. A number that could not be read SHALL be printed as `?` and never as 0.
+The fields of a line SHALL be, in this order (a closed list): the kind (`worktree`, `clone` for `clone-<N>` and for a clone at a given place, `rest` for `rest-<N>`, `other-clone`); the path; the branch, or `(detached HEAD <commit>)`; `pr=`; `changes=<entries of git status that are not untracked files>+<untracked files git does not ignore>`; for a worktree `loose=<commits reachable from HEAD that no branch, tag or remote-tracking ref reaches>`, for a clone `unpushed=<commits reachable from HEAD or a local branch that no remote-tracking ref reaches>`; `own-log=<commits only the worktree's own records reach>` (`-` for a clone); and notes. A folder on a detached HEAD SHALL carry the note `DETACHED`, and when its `loose` count is not 0 the note SHALL say that removing the folder leaves those commits without a name. A worktree whose folder is gone SHALL be listed with the branch git recorded and the note `folder-missing`. A number that could not be read SHALL be printed as `?` and never as 0.
 
 The `own-log` count SHALL be of the commits that the HEAD reflog of the worktree, its `ORIG_HEAD`, its `FETCH_HEAD` or the refs git keeps for that one worktree reach, and that nothing else reaches: no shared ref, not HEAD of the worktree (that is `loose`), and no shared reflog (of a branch or another ref, or of HEAD of the main folder). A reflog reaches the commits of both columns of its entries, the id moved from and the id moved to. `git worktree remove` deletes those records with the folder, so when the count is not 0 the note SHALL say so. It is kept apart from `loose`: most of these commits are versions from before an amend or a rebase. When the reflogs are kept in another storage than files, the count SHALL be `?`.
 
@@ -190,6 +225,7 @@ The command SHALL only read: it SHALL NOT fetch, change a ref or remove a folder
 | `clone-7` made by `idd-clone.py`, with one stash | `clone` | `main` | — | `0+0` | `unpushed=0` | `stashes=1` |
 | `rest-9` with one commit that was not pushed | `rest` | `main` | — | `0+0` | `unpushed=1` | — |
 | a clone named `scratch` | `other-clone` | `main` | — | `0+0` | `unpushed=0` | — |
+| a clone that `create --dir` put outside the repository, or in a linked worktree | `clone` | `main` | — | `0+0` | `unpushed=0` | — |
 | the main folder; a plain folder under `.claude/worktrees` | not listed | | | | | |
 
 ##### Example: when the pull requests cannot be read
@@ -285,7 +321,7 @@ tests:
 ---
 ### Requirement: idd-implement worktree-branch acceptance
 
-`idd-implement` Phase 0.5 SHALL accept a pre-existing feature branch as the working branch when invoked with `--cwd` pointing at a worktree whose current branch matches `idd/<N>-*` for the issue number `<N>` being implemented. In that case it SHALL skip branch creation and the default-branch precondition, proceeding as if it were already on the expected feature branch. This acceptance SHALL be slug-agnostic — any slug after `idd/<N>-` qualifies.
+`idd-implement` Phase 0.5 SHALL accept a pre-existing feature branch as the working branch when invoked with `--cwd` pointing at a worktree whose current branch is `idd/<N>` or matches `idd/<N>-*` for the issue number `<N>` being implemented. In that case it SHALL skip branch creation and the default-branch precondition, proceeding as if it were already on the expected feature branch. This acceptance SHALL be slug-agnostic — any slug after `idd/<N>-` qualifies.
 
 #### Scenario: Implement on a helper-created worktree branch
 
@@ -300,10 +336,22 @@ tests:
 - **WHEN** `idd-implement #167 --cwd <that worktree>` runs
 - **THEN** the branch is not accepted for issue 167 and Phase 0.5 follows its normal resolution
 
+##### Example: the branch the folder is on
+
+`/idd-implement #19` starts in the folder; origin's default branch is `main`.
+
+| the folder is on | what the branch setup does |
+| --- | --- |
+| `idd/19-parallel-isolation`, a worktree `idd-worktree.sh` made | goes on there |
+| `idd/19`, such a worktree without a slug | goes on there |
+| `idd/999-unrelated`, `idd/190` or `idd/190-x` | stops, and the folder stays on it |
+| a commit, on no branch | stops, and makes no branch |
+| `main` | makes the branch of #19 |
+
 ---
 ### Requirement: idd-close worktree garbage collection
 
-After `idd-close` closes issue `#N`, it SHALL attempt to remove the worktree at `.claude/worktrees/idd-<N>/` by invoking `idd-worktree.sh cleanup <N>`. The garbage collection SHALL be best-effort: if the helper is absent or cleanup refuses (dirty worktree), `idd-close` SHALL surface a one-line warning and still complete the close. When cleanup leaves a worktree with submodules in place (exit 7), `idd-close` SHALL keep the helper's line in its output, SHALL NOT call it a failure, and SHALL complete the close. Worktree GC SHALL NOT block or fail the close.
+After `idd-close` closes issue `#N`, it SHALL attempt to remove the worktree at `.claude/worktrees/idd-<N>/` by invoking `idd-worktree.sh cleanup <N>`. The garbage collection SHALL be best-effort: if the helper is absent or cleanup refuses (dirty worktree), `idd-close` SHALL surface a one-line warning and still complete the close. When cleanup leaves a worktree in place because of submodules (exit 7) or of attachments that git does not track (exit 8), `idd-close` SHALL keep what the helper printed in its output, SHALL NOT call it a failure, SHALL NOT pass `--force` by itself, and SHALL complete the close. Worktree GC SHALL NOT block or fail the close.
 
 #### Scenario: Worktree removed on close
 
@@ -329,6 +377,7 @@ After `idd-close` closes issue `#N`, it SHALL attempt to remove the worktree at 
 | Cleanup exits | What the step prints | Exit of the step |
 | ------------- | -------------------- | ---------------- |
 | 7 | the helper's line, and no failure | 0 |
+| 8 | the helper's lines with the files, and no failure | 0 |
 
 
 <!-- @trace

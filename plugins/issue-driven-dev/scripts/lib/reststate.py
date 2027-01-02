@@ -25,6 +25,7 @@ import subprocess
 import sys
 import time
 
+import folderid
 from ghread import CHILD_ENV_DROPPED, GIT_PLACE_VARS, parse_iso
 
 STATE_NAME = "idd-all-rest.json"
@@ -291,8 +292,19 @@ def attempt_ok(a):
             and isinstance(a.get("tmps", []), list) and all(path(t) for t in a.get("tmps", []))
             and isinstance(a.get("mark", ""), str) and isinstance(a.get("origin", ""), str) and isinstance(a.get("push", ""), str)
             and isinstance(a.get("made", False), bool) and a.get("left") in LEFT and strings(a.get("changed", []))
+            # #940: the open pull request taken over for it, when that was opened, since when what is said counts (lib/openpr.py window)
+            and (a.get("pr") is None or (number(a["pr"]) and isinstance(a["branch"], str) and is_time(a["opened"]) and is_time(a["since"])
+                                         and (a["diagnosis"] is None or number(a["diagnosis"]))))
             and (a.get("ident") is None or (isinstance(a["ident"], list) and len(a["ident"]) == 2 and all(number(x) for x in a["ident"])))
             and (at is None or (isinstance(at, dict) and all(isinstance(at.get(k), str) for k in AT_KEYS))))
+
+
+def prs_ok(prs):
+    """What a run stores about the open pull requests it looks at before the issues (#940). None: a run that began before
+    rest mode did that; it goes on with the issues. No new version of the state, so that such a run is still read."""
+    return prs is None or (isinstance(prs["done"], bool) and isinstance(prs["left"], list) and all(
+        isinstance(p["number"], int) and not isinstance(p["number"], bool) and isinstance(p["reason"], str)
+        and isinstance(p.get("updated", ""), str) and isinstance(p.get("head", ""), str) for p in prs["left"]))
 
 
 def usable(st, root):
@@ -304,7 +316,7 @@ def usable(st, root):
                     and isinstance(st["origin"], str) and st["origin"]
                     and isinstance(st["token_digest"], str) and DIGEST_RE.match(st["token_digest"])
                     and is_time(st["started_at"]) and is_time(st["updated_at"]) and isinstance(st["attempts"], list)
-                    and all(attempt_ok(a) for a in st["attempts"])
+                    and all(attempt_ok(a) for a in st["attempts"]) and prs_ok(st.get("prs"))
                     and (st["stop"] is None or isinstance(st["stop"]["reason"], str))
                     and belongs(st, root))
     except (KeyError, TypeError, AttributeError):
@@ -376,6 +388,16 @@ def open_push(folder, n):
     return r["push_to"] if isinstance(r.get("push_to"), str) and re.match(r"^[0-9a-f]{40}$", r["push_to"]) else "?"
 
 
+def recorded_folder(attempt):
+    """True when what is at the place of the directory of `attempt` is the folder next recorded there (its `ident`, the
+    device and the inode): a copy put back in its place is another. The state is below the working tree R of the run and
+    so is the place, R/.claude/worktrees/rest-<N> (belongs), so a device number that changed with the volume, as after a
+    restart (#933), is another one for both; a folder of another volume mounted at the place is not the folder. When
+    .claude/worktrees was a mount of its own from the start, nothing says that its number changed: it is refused."""
+    d = attempt["dir"]
+    return folderid.recorded(attempt["ident"], d, os.path.dirname(os.path.dirname(os.path.dirname(d))))
+
+
 def is_handout(attempt, folder):
     """True when `folder` is the directory the run made for `attempt`: the same folder as the one it recorded, however
     either path is spelt, and bound to it (bound: the mark, the URLs of origin, the git directory). The one judgment of
@@ -383,14 +405,8 @@ def is_handout(attempt, folder):
     d = attempt.get("dir") if isinstance(attempt, dict) else None
     if not (isinstance(d, str) and bool(d) and os.path.realpath(d) == d and same_folder(d, folder)):
         return False
-    ident = attempt.get("ident")   # the folder next made, by its device and inode: a copy put back in its place is another
-    if ident is not None:
-        try:
-            s = os.stat(folder)
-        except (OSError, ValueError):
-            return False
-        if [s.st_dev, s.st_ino] != list(ident):
-            return False
+    if attempt.get("ident") is not None and not recorded_folder(attempt):   # another folder than the one next made
+        return False
     return not bound(attempt, folder)
 
 

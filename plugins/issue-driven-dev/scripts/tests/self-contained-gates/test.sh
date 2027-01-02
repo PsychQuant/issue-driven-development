@@ -23,7 +23,7 @@ trap 'rm -rf "$TMP"' EXIT
 # A stand-in plugin root: the real shape check and reader, a lookup that answers "clear" for every issue.
 ROOT="$TMP/root"; mkdir -p "$ROOT/scripts/lib" "$TMP/work"
 cp "$PLUGIN/scripts/block-values.py" "$PLUGIN/scripts/clarity-gate.py" "$ROOT/scripts/"
-cp "$PLUGIN/scripts/lib/clarity.py" "$ROOT/scripts/lib/"
+cp "$PLUGIN/scripts/lib/clarity.py" "$PLUGIN/scripts/lib/unattended-state.sh" "$ROOT/scripts/lib/"
 cat > "$ROOT/scripts/check-existing-work.sh" <<'STUB'
 #!/usr/bin/env bash
 # args: --cwd DIR REPO N…  → {"issues":{"N":{"verdict":"clear","reason":"stub DIR REPO"}}}
@@ -80,7 +80,7 @@ for sh in bash zsh; do
   assert_true "A1 as written → stops (exit $RC)" "[ $RC -ne 0 ]"
   refute_grep "A2 … without a verdict of proceed" "VERDICT=proceed" "$OUT"
   assert_grep "A3 … and says a value was not filled in" "not filled in" "$OUT"
-  run_block "$sh" "$FILL_N" "$FILL_REPO"
+  run_block "$sh" "$FILL_N" "$FILL_REPO" "$FILL_CWD"
   assert_exit "A4 filled in → the gate is evaluated and goes on" 0 "$RC"
   assert_grep "A5 … for that issue" "clarity #42: VERDICT=proceed" "$OUT"
 
