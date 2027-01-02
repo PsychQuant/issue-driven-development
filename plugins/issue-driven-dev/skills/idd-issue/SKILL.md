@@ -835,6 +835,7 @@ for v in "$RESOLVED" "$BUNDLE_MODE" "$PARENT_NUM" "$BLOCKED_BY_LIST"; do
   case "$v" in ''|*'<'*|*'>'*) echo "✗ refuse: a value of the bundle checks was not filled in: '$v' (none for a flag that was not given)" >&2; exit 1 ;; esac
 done
 python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" repo="$GITHUB_REPO" || exit 1
+case "$RESOLVED" in group:?*) ;; *) python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" repo="$RESOLVED" || exit 1 ;; esac
 case "$BUNDLE_MODE" in
   ordered|unordered) ;;
   none) BUNDLE_MODE="" ;;
@@ -1285,10 +1286,9 @@ python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" repo="$GITHUB_REPO" d
 # find-idd-config.sh: 1 = there is no configuration, and the defaults hold; above that it could not tell.
 CONFIG_PATH=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/find-idd-config.sh" path --cwd "$CWD"); CONFIG_RC=$?
 [ "$CONFIG_RC" -le 1 ] || { echo "✗ the configuration could not be read: no label was made" >&2; exit 1; }
-LABEL=$(if [ "$CONFIG_RC" -eq 0 ]; then cat "$CONFIG_PATH"; else echo '{}'; fi | jq -ces '
-  if length == 1 and (.[0] | type) == "object" then .[0].discussion_label else error("the configuration is not one JSON object") end
-  | if type == "null" then {} elif type == "string" then {name: .} else . end
-  | {name: "discussion", color: "0E8A16", description: "Open question awaiting decision or input"} + .
+LABEL=$(if [ "$CONFIG_RC" -eq 0 ]; then cat "$CONFIG_PATH"; else echo '{}'; fi | jq -ce '
+  {name: "discussion", color: "0E8A16", description: "Open question awaiting decision or input"}
+  + (.discussion_label // {} | if type == "string" then {name: .} else . end)
   | if [.name, .color, .description] | all(type == "string" and . != "") then . else error("discussion_label has a field that is empty or no text") end') \
   || { echo "✗ discussion_label could not be read from the configuration (the message above says why): no label was made" >&2; exit 1; }
 LABEL_NAME=$(printf '%s' "$LABEL" | jq -r .name); LABEL_DESC=$(printf '%s' "$LABEL" | jq -r .description); LABEL_COLOR=$(printf '%s' "$LABEL" | jq -r .color)

@@ -80,6 +80,7 @@ o/r none 8 none|在 'o/other'
 o/r none 9 none|refuse: parent #9
 o/r none none 50,x|拿到的是 'x'
 o/r both none none|BUNDLE_MODE
+octo none none none|is not owner/name
 o/r none '#7' none|digits only
 '' none none none|was not filled in
 o/r '' none none|was not filled in
@@ -91,7 +92,7 @@ require "I4 the block of --blocked-by was found" block "$I" '>>> blocked-by-hand
 gh_answers "issue view 60 --repo o/r --json body --jq .body" "the body"
 PRE="$PASSED; BLOCKED_BY_LIST='50, 51,50'; CHILD_NUM=60; GITHUB_REPO=o/r; SCRUB_LEVEL=light"; new_shell "$sh" "$TMP/work"; PRE=""
 refute_grep "I4 … the block of --blocked-by takes the printed values: it was run through Gate 3" "Gate 3" "$OUT"
-assert_grep "I4 … and writes them on the child" "edit 60 --repo o/r --body > Blocked by #50" "$(cat "$WROTE" 2>/dev/null)"
+assert_grep "I4 … and writes them on the child" "edit 60 --repo o/r --body > Blocked by #50|> Blocked by #51|" "$(tr '\n' '|' < "$WROTE")"
 
 echo "idd-issue Step 3.5: a new label is read back ($sh)"
 gh_knows_nothing

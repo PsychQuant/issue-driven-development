@@ -22,7 +22,7 @@ vf "s|'<N … or none>'|'42'|"; assert_eq "V2 an ordinary issue → goes on, and
 vf "s|'<N … or none>'|'42 7'|"; assert_exit "V2 a tracker among the issues → stops" 1 "$RC"; assert_grep "V2 … before a reviewer starts" "Verify stopped: tracker-check exited 3 — no reviewer was started" "$OUT"
 vf "s|'<N … or none>'|'9'|"; assert_exit "V2 an issue that cannot be read → stops" 1 "$RC"
 # spec: idd-verify, "A review without an issue SHALL get its reviewers" (--pr, --file, --dir, --branch, --commits, --since alone)
-vf "s|'<N … or none>'|'none'|"; assert_eq "V2 no issue was named → nothing to check, goes on" "0|tracker-check: no issue was named, nothing to check" "$RC|$OUT"
+vf "s|'<N … or none>'|'none'|"; assert_eq "V2 no issue was named → nothing to check, goes on" "0|tracker-check: no issue was named, nothing to check|" "$RC|$OUT|$(calls)"
 vf "s|'<N … or none>'|''|"; assert_true "V2 an empty value is not \"no issue\" → stops (exit $RC)" "[ $RC -ne 0 ]"
 
 echo "idd-verify Step 0.7: the pull request belongs to the issue ($sh)"

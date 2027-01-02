@@ -475,13 +475,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `/idd-issue`: the privacy level of its writes, the staging of pasted images, the check for the plugin that a source
   needs, and the three checks of `--parent`, `--blocked-by` and `--bundle-mode` before a bundle is made. `/idd-update`:
   the fence that keeps `--tasks-file` inside the working tree. `/idd-implement`: `--no-pr` and the rule that more than one
-  issue means a pull request. `/idd-close`: the follow-up issues of a residue. `/idd-verify`: the check whether an issue is a tracker, and the list of the issues under review. Some said what
-  was not so: `/idd-issue` reported a run log that it had not written, and could not read a new label back; `/idd-verify`
-  said that a pull request it could not read names no issue; the gate of a meeting printed nothing. A question to the
-  user now stands in the text and not as a command in the block. `block-values.py` knows six more values (`pr`, `sha`,
-  `branch`, `axis`, `mode`, `yesno`), and the test that counts such reads also sees functions, `$@` and blocks without a
-  language, for every skill. `/idd-all`, the long block of `/idd-verify` and what is left in the other skills follow.
-  Change `idd-414-silent-gates`.
+  issue means a pull request. `/idd-close`: the follow-up issues of a residue. `/idd-verify`: the check whether an issue
+  is a tracker, and the list of the issues under review; a review without an issue passes both. Some said what was not
+  so: `/idd-issue` reported a run log that it had not written, and could not read a new label back; `/idd-verify` said
+  that a pull request it could not read names no issue; the gate of a meeting printed nothing. A question to the user now
+  stands in the text and not as a command in the block. When nobody is there to answer, the run log of `/idd-issue` stays
+  local instead of waiting for an answer. Its label for a discussion is made with the fields of `discussion_label`, which
+  the block reads from the configuration itself. An image that cannot be copied is named and left out. `block-values.py`
+  knows six more values (`pr`, `sha`, `branch`, `axis`, `mode`, `yesno`), and the test that counts such reads also sees
+  functions, `$@`, blocks labelled `sh` or `shell` and blocks without a language, for every skill. `/idd-all`, the long
+  block of `/idd-verify` and what is left in the other skills follow. Changes `idd-414-silent-gates` and `idd-414-fix1`.
 
 ## [7.2.0] - 2027-01-02
 

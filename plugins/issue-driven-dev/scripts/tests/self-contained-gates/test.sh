@@ -244,6 +244,7 @@ as_written() {
   assert_eq "$1 … and before it reads or writes anything on GitHub" "" "$(calls; cat "$WROTE" 2>/dev/null)"
 }
 # spectra-scenario: skill-block-values / A silent gate run without its values / the silent gates in a new shell
+# spectra-scenario: skill-block-values / A run log that is already there / what stops a converted block
 for sh in bash zsh; do
   command -v "$sh" >/dev/null 2>&1 || continue
   for part in "$HERE"/idd-*.sh; do . "$part"; done
