@@ -99,18 +99,24 @@ idd_cloud_commit_doubts() {
   # exit 0 no doubt; 1 doubts a person may see and approve; 2 the check itself failed (`doubt: error:` lines): no approval
   # releases that (#778). Every git call is checked on its own, never through a pipe whose last command hides it.
   local dir="$1" range="$2..$3" rc=0 err=0 tmp hits self ids own k
-  local g=(git -C "$dir" -c core.quotepath=false log --no-color --no-textconv --no-ext-diff --submodule=short --ignore-submodules=none)
+  local g=(git -C "$dir" -c core.quotepath=false log --no-color --no-textconv --no-ext-diff --submodule=short --ignore-submodules=none
+           --root --no-show-signature)
   tmp="$(mktemp -d)" || { echo "doubt: error: no temporary directory for the check"; return 2; }
   if ! "${g[@]}" --format=%B "$range" > "$tmp/msgs" 2>/dev/null \
-     || ! "${g[@]}" -p -m --format= "$range" > "$tmp/diff" 2>/dev/null \
-     || ! "${g[@]}" -m --raw --no-abbrev --no-renames --format= "$range" > "$tmp/raw" 2>/dev/null \
-     || ! "${g[@]}" -m --no-renames --name-only --format= -z "$range" > "$tmp/names" 2>/dev/null \
+     || ! "${g[@]}" --no-merges -p -U3 --format= "$range" > "$tmp/diff" 2>/dev/null \
+     || ! "${g[@]}" --merges --format='%H %P' "$range" > "$tmp/merges" 2>/dev/null \
+     || ! "${g[@]}" -c --raw --no-abbrev --no-renames --format= "$range" > "$tmp/raw" 2>/dev/null \
+     || ! "${g[@]}" -c --no-renames --name-only --format= -z "$range" > "$tmp/names" 2>/dev/null \
      || ! "${g[@]}" --format='%an <%ae>%n%cn <%ce>' "$range" > "$tmp/ids" 2>/dev/null; then
     rm -rf "$tmp"; echo "doubt: error: the commits $range cannot be read"; return 2
   fi
-  # the messages, and the lines the range adds (read as bytes, as in _idd_cloud_grep): a removed or unchanged line is not
-  # published by this push
-  if ! { cat "$tmp/msgs" && { LC_ALL=C grep -aE '^\+' "$tmp/diff"; [ $? -le 1 ]; }; } > "$tmp/added"; then
+  # of a merge commit only what none of its parents has (#1046): the lines here, the modes and the paths through -c above
+  if ! python3 -I "$(dirname "${BASH_SOURCE[0]}")/mergelines.py" "$dir" "$tmp/merges" >> "$tmp/diff" 2>/dev/null; then
+    rm -rf "$tmp"; echo "doubt: error: the merge commits of $range cannot be read"; return 2
+  fi
+  # the messages, the lines the range adds and the names it gives by a rename (read as bytes, as in _idd_cloud_grep): a
+  # removed or unchanged line is not published by this push
+  if ! { cat "$tmp/msgs" && { LC_ALL=C grep -aE '^(\+|(rename|copy) to )' "$tmp/diff"; [ $? -le 1 ]; }; } > "$tmp/added"; then
     rm -rf "$tmp"; echo "doubt: error: the added lines of $range cannot be collected"; return 2
   fi
   _idd_cloud_scan_as() { # label pattern file
@@ -119,9 +125,9 @@ idd_cloud_commit_doubts() {
   }
   _idd_cloud_scan_as secret "$IDD_CLOUD_SECRET_RE" "$tmp/added"
   _idd_cloud_scan_as "privacy line" "$IDD_CLOUD_PRIVACY_RE" "$tmp/added"
-  _idd_cloud_scan_as "content not shown, open it in that commit" '^Binary files .* differ$|^\+version https://git-lfs\.github\.com/spec' "$tmp/diff"
-  # a submodule: mode 160000 on either side of a raw line, against every parent
-  _idd_cloud_scan_as "submodule, its commits are not read here" '^:([0-7]{6} )*160000 ' "$tmp/raw"
+  _idd_cloud_scan_as "content not shown, open it in that commit" '^Binary files .* differ$|^[+ ]version https://git-lfs\.github\.com/spec' "$tmp/diff"
+  # a submodule: mode 160000 on either side of a raw line, which begins with a colon per parent
+  _idd_cloud_scan_as "submodule, its commits are not read here" '^:+([0-7]{6} )*160000 ' "$tmp/raw"
   if hits="$(python3 -I -c 'import sys; names = open(sys.argv[1], "rb").read().split(b"\0")
 print("\n".join(sorted({repr(n.decode("utf-8", "backslashreplace"))[1:-1] for n in names if n == b".github" or n.startswith(b".github/")})))' "$tmp/names")"; then
     [ -z "$hits" ] || { printf '%s\n' "$hits" | sed 's/^/doubt: runs in CI once pushed: /'; rc=1; }
