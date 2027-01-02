@@ -140,7 +140,7 @@ manual fan-out 的五份 prompt 由 `lens-prompt --role <席位>` 從這一輪�
 5. **`### Rounds so far` 一節**（#647、#782；有 `history.json` 而且審的是 git 範圍時），放在報告最後，重跑時換掉舊的：
    - `Size of the change:` 是 `git diff --numstat <base> <head>` 的合計，不含 `openspec/changes`（封存的 change 只會變多），並與上一輪比。
    - GitHub 沒有渲染報告時也照做，擋住的列從報告原文讀。
-   - 表格列出每一輪擋住的項目在哪裡、是哪一類、從哪裡來。擋住的項目是 Blocking 的列；沒有 Blocking 時是嚴重度高於 LOW 的 In-scope fix。位置與類別由 coordinator 寫在 `places.json`，少一列就不貼；「從哪裡來」檔案必須在受審的 commit 上（被這次改動刪掉的不算，缺了檔案寫 `none`）；由 `git blame` 決定：`the last fix`、`an earlier part of this change`、`before this change`、`no line given`。
+   - 表格列出每一輪擋住的項目在哪裡、是哪一類、從哪裡來。擋住的項目是 Blocking 的列；沒有 Blocking 時是嚴重度高於 LOW 的 In-scope fix。位置與類別由 coordinator 寫在 `places.json`，少一列就不貼；位置寫 git 的檔名，和 diff 一樣從 repo 的最上層算起，`--cwd` 在子資料夾時也是，絕對路徑與從那個資料夾算起的寫法（`../lib/g.py`）也收（#981）；類別寫壞掉的那一條規則，不寫它屬於哪個主題，同一條規則又壞掉時才沿用之前的名稱（#981）；「從哪裡來」檔案必須在受審的 commit 上（被這次改動刪掉的不算，缺了檔案寫 `none`）；由 `git blame` 決定：`the last fix`、`an earlier part of this change`、`before this change`、`no line given`。位置與類別寫在 code span 裡，GitHub 才不會把 `__init__.py` 這種路徑畫成別的樣子，下一輪讀回來的就是 git 裡的那個路徑；沒有 code span 的舊報告照樣讀（#981）。
    - `Convergence:` 是 `first round`、`no loop seen`、`going round (原因)`、`not checked (原因)` 之一。怎麼判、之後怎麼修：[`fix-rounds.md`](fix-rounds.md)。
 
 `Round check:` 行的格式：

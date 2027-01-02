@@ -1338,7 +1338,7 @@ re-freeze 漏了一步時 `lens-prompt` 會停下：新的 diff 配舊的 commit
 
 #### 貼出前的檢查（#489、#537、#632、#643）
 
-報告貼出後不能改，所以先檢查。報告寫進 `$VERIFY_DIR/master.md`，再跑 `sources` 列出 reviewer 交回來的 finding 與編號，用 Write 寫 `$VERIFY_DIR/rows.json`：`to_map` 裡的每一個編號對到它在 Findings 表的列號（`{"logic-1": 1, "codex-2": 1}`；沒有 MEDIUM 以上就寫 `{}`）。另寫 `$VERIFY_DIR/places.json`（#782）：每一個 Blocking 的列號（沒有 Blocking 時，改列嚴重度高於 LOW 的 In-scope fix）對到它在哪裡、是哪一類缺陷，例如 `{"1": {"at": "scripts/a.sh:12", "kind": "路徑沒有加引號"}}`；同一類缺陷沿用之前各輪的名稱（`history` 印出過），說的是缺了什麼而沒有位置時 `at` 寫 `none`，沒有要寫的列就寫 `{}`：
+報告貼出後不能改，所以先檢查。報告寫進 `$VERIFY_DIR/master.md`，再跑 `sources` 列出 reviewer 交回來的 finding 與編號，用 Write 寫 `$VERIFY_DIR/rows.json`：`to_map` 裡的每一個編號對到它在 Findings 表的列號（`{"logic-1": 1, "codex-2": 1}`；沒有 MEDIUM 以上就寫 `{}`）。另寫 `$VERIFY_DIR/places.json`（#782）：每一個 Blocking 的列號（沒有 Blocking 時，改列嚴重度高於 LOW 的 In-scope fix）對到它在哪裡、是哪一類缺陷，例如 `{"1": {"at": "scripts/a.sh:12", "kind": "路徑沒有加引號"}}`；類別寫壞掉的那一條規則，不寫主題，同一條規則又壞掉時才沿用之前各輪的名稱（`history` 印出過，#981）；說的是缺了什麼而沒有位置時 `at` 寫 `none`，沒有要寫的列就寫 `{}`：
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" sources --dir "$VERIFY_DIR"
@@ -1690,7 +1690,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/followup-ledger.py" pending --repo '<owne
 |------|------|
 | 無 blocking findings + follow-up triage 完成 | 提示 `idd-close` |
 | 有 blocking findings | 修正後再跑 verify；怎麼修照 [`references/fix-rounds.md`](../../references/fix-rounds.md)（#647） |
-| 報告寫 `Convergence: going round` | 不照常再修一輪：先把那一類缺陷寫成規格的一條性質並加檢查，再改程式（同一份 reference，#782） |
+| 報告寫 `Convergence: going round` | 不照常再修一輪：先看規則本身，有更簡單的就換掉（#981）；再把那一類缺陷寫成規格的一條性質並加檢查，看到檢查失敗才改程式，特例的程式也在這時才刪（同一份 reference，#782） |
 | 有 in-scope fix，每一列都是 LOW、INFO 或 P3 | 修正 + commit，不需重跑 verify |
 | 有 in-scope fix 高於 LOW（判定是 FAIL） | 修正 + commit，再跑一輪 verify：phase 停在 `needs-fix`，也沒有 verified tag，要到判定是 PASS 的一輪才會變（#891） |
 

@@ -105,7 +105,8 @@ PY
 }
 next() { python3 "$CS" next --cwd "$C" --repo o/r --issue 7 | jq -r '"\(.decision) merge=\(.merge) spec_first=\(.spec_first // false)"'; }
 DONE='[{"sha":"x","report_id":1,"spec_first":true}]'
-# spec-example: idd-pr-hitl-modes / next when the rounds go round in circles
+reason() { python3 "$CS" next --cwd "$C" --repo o/r --issue 7 | jq -r .reason; }
+# spectra-scenario: idd-pr-hitl-modes / The loop does not end after the spec was written / next when the rounds go round in circles
 state exhaustive-all unattended '[]' "2 " "2 " "2 quoting in ./a.sh"; assert_eq "a loop: the next fix writes the spec first" "fix merge=false spec_first=true" "$(next)"
 assert_eq "… which is recorded with the answer" "true" "$(jq -r '.fix_answers[-1].spec_first' "$ST")"
 state exhaustive-all unattended "$DONE" "2 " "2 " "2 " "2 quoting in ./a.sh"; assert_eq "still a loop after such a fix: stop" "stop merge=false spec_first=false" "$(next)"
@@ -114,6 +115,13 @@ state exhaustive-all unattended '[]' "2 " "2 " "2 "; assert_eq "no loop: an ordi
 state none unattended '[]' "1 quoting in ./a.sh"; assert_eq "no stop mode, round 1 of a new run on an issue that goes round" "fix merge=false spec_first=true" "$(next)"
 state none unattended '[]' "1 " "1 quoting in ./a.sh"; assert_eq "no stop mode at its limit: the limit stops it" "stop merge=false spec_first=false" "$(next)"
 state exhaustive-blocking unattended '[]' "1 " "0 quoting in ./a.sh"; assert_eq "a stop that merges stays one: the line decides no merge" "stop merge=true spec_first=false" "$(next)"
+# spectra-scenario: idd-pr-hitl-modes / The rule itself is the cause / what the answer says about the rule
+state exhaustive-all unattended '[]' "2 " "2 " "2 quoting in ./a.sh"; R="$(reason)"
+assert_grep "a loop: the reason asks about the rule (#981)" "whether a simpler rule makes the special cases needless" "$R"
+assert_grep "… then for the requirement and a check that fails, and only then for the code" "needless, then write the defect class as a requirement with a check, see the check fail, and only then change the code" "$R"
+state exhaustive-all unattended "$DONE" "2 " "2 " "2 " "2 quoting in ./a.sh"; R="$(reason)"
+assert_grep "still a loop: the reason says that the rule may have to change, and who decides" "the rule itself may have to change, and a person decides" "$R"
+refute_grep "… and not that the fix wrote a requirement: a fix for which it was not one rule did not" "wrote the defect class" "$R"
 
 echo "── the clean-up after a stop removes this run's record only (#634)"
 # spec-example: idd-pr-hitl-modes / who may remove the run state
@@ -151,7 +159,7 @@ PY
 assert_eq "verify ended at the probe: no gate, no fix" "stopped" "$(stopped "Verify stopped: cross-model probe — the quota is used up")"
 assert_eq "verify posted its report: the loop goes on" "goes on" "$(stopped "→ idd-update #7")"
 LOOP="$(sed -n '/^### Phase 4: Verify Loop/,/^\*\*輪數由/p' "$SKILL")"
-# spec-example: idd-pr-hitl-modes / what becomes of a run at its limit
+# spectra-scenario: idd-pr-hitl-modes / The loop does not end after the spec was written / what becomes of a run at its limit
 refute_grep "Blocking findings at the limit no longer end the run without a pull request" 'abort_with_message(f"verify still has' "$LOOP"
 assert_grep "… a security vulnerability still does" "a Blocking finding is a security vulnerability" "$LOOP"
 
