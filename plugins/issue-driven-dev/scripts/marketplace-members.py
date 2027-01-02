@@ -24,8 +24,9 @@ one of them:
     {"source": "url", "url": U}          U is a git URL (https, http, ssh, or git@host:owner/repo).
     {"source": "git-subdir", "url": U}   U is a git URL or the OWNER/REPO shorthand, on github.com.
 An object entry is a member when its repository is the one `git remote get-url origin` names in DIR (same host,
-same OWNER/REPO, letter case and a trailing `.git` aside). When it names another repository the entry is judged
-and is not a member. Every other entry is NOT JUDGED, which is not the same as "not a member": the source types
+same OWNER/REPO, letter case and a trailing `.git` aside). A `git-subdir` member whose `path` is a directory in DIR with
+files that git tracks has that directory, as a path entry has (#998); otherwise its directory is not known. When it names
+another repository the entry is judged and is not a member. Every other entry is NOT JUDGED, which is not the same as "not a member": the source types
 `npm`, `archive` and `command` (they name no repository), a type outside this list, a `repo` or `url` that cannot
 be read as a repository, an origin that cannot be read, a `source` that is neither a string nor an object, a
 string that names no existing directory by either rule (or is empty), a bare name when metadata.pluginRoot is set
@@ -37,8 +38,9 @@ are narrowed to the plugins the issue's change touched, and to none when it touc
 offer into a silent skip, so it happens only on positive evidence. ALL of these hold, or nothing is narrowed and
 the answer is the one without --issue (the list is closed):
     1. N is a number;
-    2. the marketplace.json that lists the candidates is DIR's own (DIR/.claude-plugin/marketplace.json), and every
-       candidate is a path entry;
+    2. the marketplace.json that lists the candidates is DIR's own (DIR/.claude-plugin/marketplace.json), and the
+       directory of every candidate in DIR is known: a path entry, or a `git-subdir` of this repository whose `path`
+       is a directory in it with files that git tracks;
     3. DIR is the top of a git working tree;
     4. the issue's change was found: a merged pull request that declares the issue and whose file list was read
        whole (only with --github-repo R, below), or `git log -E --grep` with the bounded pattern of
@@ -259,6 +261,19 @@ class Scan:
             return "the origin of this repository could not be read"
         return "member" if named == self.origin() else "other"
 
+    def subdir(self, path):
+        """(directory, the path as written) of a `git-subdir` of this repository, which its `path` names from the
+        repository root; (None, None) when that is no directory in the repository as it is checked out (#998), or
+        git tracks nothing in it: then it is left from a plugin that was renamed, or it is build output."""
+        if not isinstance(path, str) or not path or os.path.isabs(path) or _CONTROL.search(path):
+            return None, None
+        directory = os.path.realpath(os.path.join(self.root, path))
+        if not os.path.isdir(directory) or not self.inside_root(directory):
+            return None, None
+        if not git_lines(self.root, ["ls-files", "-z", "--", ":(literal)" + os.path.relpath(directory, self.root)], separator="\0"):
+            return None, None
+        return directory, os.path.normpath(path)
+
     @staticmethod
     def plugin_root(data, market):
         """metadata.pluginRoot of one marketplace.json: None when it sets none, the path as written when it is a
@@ -297,7 +312,7 @@ class Scan:
 
     def manifest(self, path):
         """The candidates of one marketplace.json:
-        [(specificity, position, name, plugin directory or None, the same as written in the entry)]."""
+        [(specificity, position, name, plugin directory or None when it is not known, the same as written)]."""
         try:
             with open(path, encoding="utf-8") as handle:
                 data = json.load(handle)
@@ -342,6 +357,8 @@ class Scan:
                 if answer != "member":
                     self.unjudged.append((label, answer))
                     continue
+                if source["source"] == "git-subdir":
+                    directory, written = self.subdir(source.get("path"))
             else:
                 self.unjudged.append((label, "source is neither a path nor an object"))
                 continue
