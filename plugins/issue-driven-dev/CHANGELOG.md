@@ -465,11 +465,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   failed and the chain pushes nothing and opens no pull request; the report says how to go on. An issue counts as verified
   in a chain only when the gate says so for the commit at `HEAD`, not by the Phase field alone. Changes
   `idd-891-verdict-open-fix`, `idd-350-integration-findings-e` and `idd-891-integration-findings-h`.
-- **On Windows the message about a missing Spectra command no longer points to an issue (#745).** It said that IDD does not
-  install Spectra there "yet (#745)". The tool that was to come to Windows had been taken out before any release had it
-  (#742), and in another repository `#745` is another issue. The message now says that IDD does not install Spectra on
-  Windows and gives the npm command, as before. No message about a missing Spectra command names an issue. Change
-  `idd-745-windows-message`.
+- **On Windows the spec preflight's message about a missing Spectra command no longer points to an issue (#745).** It said
+  that IDD does not install Spectra there "yet (#745)". The tool that was to come to Windows had been taken out before any
+  release had it (#742), and in another repository `#745` is another issue. The message now says that IDD does not install
+  Spectra on Windows and gives the npm command, as before. None of the preflight's messages about a missing Spectra
+  command names an issue. Change `idd-745-windows-message`.
 - **`/idd-close` offers a sync only for the plugins an issue touched, also when the marketplace installs them from tags
   (#998).** `marketplace-members.py` read the directory of a plugin from path entries alone (#574), so in such a
   repository every close offered every plugin. A `git-subdir` entry of the repository itself now counts with its `path`.
