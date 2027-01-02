@@ -131,11 +131,12 @@ things and **only** these:
    Shape matching, with a closed list of addresses that name nobody
    (`…@users.noreply.github.com`, `noreply@github.com`, the reserved
    documentation domains, `git@host:` with the path right after the colon, an scp-style remote). The home
-   paths are `/home/<name>` at the start of an absolute path, not in a web
-   address or below a folder or a variable, and `C:\Users\<name>`. Accounts of a
-   CI service, a container image or the system do not count, a closed list, not
-   extended by likeness: `user`, `runner`, `vsts`, `circleci`, `travis`,
-   `gitlab-runner`, `jenkins`, `vscode`, `codespace`, `gitpod`, `node`, `jovyan`,
+   paths are `/home/<name>` and `C:\Users\<name>`, the second one with slashes
+   too. A `/home` directly after the host of a web address, or below a folder or
+   a variable, does not count; a web route written alone and one in a query do.
+   Accounts of a CI service, a container image or the system do not count, a
+   closed list, not extended by likeness: `user`, `runner`, `vsts`, `circleci`,
+   `gitlab-runner`, `vscode`, `codespace`, `gitpod`, `node`, `jovyan`,
    `linuxbrew`, `public`, `default`, `runneradmin`, `vssadministrator`,
    `containeradministrator`, `containeruser`. This item
    is **level-dependent**: at ENFORCE it refuses (exit 10); at WARN and LIGHT
@@ -144,8 +145,8 @@ things and **only** these:
    it as `--email-attested <a,b>`, a path as the message names it, up to the
    account name. A cloud session keeps its own privacy line
    (exit 16, without the Windows form) and this item does not run there. It does not find every
-   identifier (no UUIDs, no names, no home directory in another place): the
-   self-review still comes first.
+   identifier (no UUIDs, no names, no home directory in another place, none
+   glued to an option such as `cmake -S`): the self-review still comes first.
 
 The wrapper MUST NOT grow a semantic check; the #202 D1/D2 boundary is
 "mechanical token matching only". The 2→3 growth (#117 mention net) and the
