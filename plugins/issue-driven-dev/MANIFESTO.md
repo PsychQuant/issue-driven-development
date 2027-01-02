@@ -75,7 +75,7 @@ Sister concerns(open at #135 ship time):
 - [#136](https://github.com/PsychQuant/issue-driven-development/issues/136) — `idd-edit` / `idd-update` 是否也應整合 `/idd-clarify` primitive(symmetry expansion P3)
 - [#137](https://github.com/PsychQuant/issue-driven-development/issues/137) — Clarity Surface 在 `/idd-all` PR mode unattended caller 下的 interaction contract(P2)
 
-詳細 design history 見 `openspec/changes/add-idd-clarify-skill/discussion.md`。
+詳細 design history 見 `openspec/changes/archive/2027-01-02-add-idd-clarify-skill/discussion.md`。
 
 ## 兩個正交的維度：Verification 與 Closure
 
