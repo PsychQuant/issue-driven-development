@@ -96,7 +96,7 @@ The check looks at these shapes and at nothing else, so it errs in both directio
 - a home directory written in another way: in another place, such as `/var/home/<name>`; a Linux one with backslashes, as WSL writes it, or with the `\/` of JSON; a Windows one without its drive
 - an account name that starts with a letter outside ASCII, or whose part before a space or another character that ends it is on the closed list, such as `User <surname>`. For the same reason one path confirmed with `--email-attested` releases every account that begins with the same part
 
-Refused by mistake at `enforce`, and released with `--email-attested`: a web route written without its host or in a query, such as `?next=/home/<route>`; a `/home` in a web address or a project below a folder whose name ends with a character that item 1 does not exclude, such as a Chinese one; the Windows folder `All Users`; the 8.3 short name of an account of the closed list when its part before the `~` is not on the list, such as `CONTAI~1`.
+Refused by mistake at `enforce`, and released with `--email-attested`: a web route written without its host or in a query, such as `?next=/home/<route>`; a `/home` in a web address or a project below a folder whose name ends with a character that item 1 does not exclude, such as a Chinese one; the Windows folder `All Users`; the 8.3 short name of an account of the closed list when its part before the `~` is not on the list, such as `CONTAI~1`; a `<drive>:\Users` without an account directly before an escaped line end, whose letter is read as the start of an account, such as `nDone` in `C:\Users\nDone`.
 
 #### Scenario: A log line with a home path goes to a repository the user cannot write to
 
@@ -113,13 +113,14 @@ Refused by mistake at `enforce`, and released with `--email-attested`: a web rou
 | local | enforce | a Linux home path in the title, in a body file, with `check`, in the body of `pr-create` | — | exit 10 |
 | local | enforce | a Linux home path directly after Chinese text, a backtick, `(`, `"`, `=`, `:`, `**`, `>`, `file://`, `-I`, `-L`, `=@`, or an escaped `\n`, `\r` or `\t` | — | exit 10 |
 | local | enforce | a Windows home path directly after Chinese text, a backtick, `(`, `"`, `=`, `:`, `-I`, `-L`, or an escaped `\n`, `\r` or `\t` | — | exit 10 |
+| local | enforce | two Windows home paths that touch: `C:\Users\<name>.C:\Users\<name>`, `C:\Users\C:\Users\<name>`, `C:\\Users\nC:\\Users\\<name>` in JSON | —, or the first one | exit 10; the second one named, whatever the first one is read as |
 | local | enforce | a home path of an account that starts with a digit or `_`, on Linux and on Windows | — | exit 10 |
 | local | enforce | `<name>`, `$USER`, `{user}` or `...` in the place of the Linux account name; `<name>` or `%USERNAME%` in the place of the Windows one | — | sent; no warning |
 | local | enforce | a `/home` directly after the host or the port of a web address, below `src/pages`, `.`, `@` or `$ROOT`, or directly after any other character that item 1 excludes; `App\Users\Controller`; `FooC:\Users\<name>` | — | sent; no warning |
 | local | enforce | a home path of each account of the closed list, on Linux and on Windows; one of them at the end of a sentence | — | sent; no warning |
 | local | enforce | a home path of the account `runner2`, `travis` or `jenkins` | — | exit 10 |
 | local | enforce | `cmake -S/home/<name>`, `[ERROR]/home/<name>`, `file://localhost/home/<name>`, `/var/home/<name>`, a Linux home path with the `\/` of JSON, `\Users\<name>`, `C:\Users\User <surname>` | — | sent, a known limit |
-| local | enforce | `GET /home/<route>`, `?next=/home/<route>`, a `/home/<route>` below a Chinese folder of a web address, `C:\Users\All Users`, `C:\Users\CONTAI~1` | — | exit 10, a known limit |
+| local | enforce | `GET /home/<route>`, `?next=/home/<route>`, a `/home/<route>` below a Chinese folder of a web address, `C:\Users\All Users`, `C:\Users\CONTAI~1`, `C:\\Users\nDone` in JSON | — | exit 10, a known limit |
 | local | enforce | one home path | that path | sent; the flag does not reach gh |
 | local | enforce | two home paths | one of them, in another letter case | exit 10; only the other one is named |
 | local | enforce | `C:\Users\<first name> <surname>` of two accounts with the same first name | `C:\Users\<first name>` | sent, a known limit |
@@ -129,6 +130,6 @@ Refused by mistake at `enforce`, and released with `--email-attested`: a web rou
 
 ##### Example: home paths in texts put together at random
 
-- **GIVEN** 25 texts made with fixed seeds, each with 40 paths of the two forms: directly after characters that count and characters that do not, with an account of a person, an account of the closed list or a placeholder, and with other characters behind them
+- **GIVEN** 25 texts made with fixed seeds, each of 40 lines. A line holds one path of the two forms, directly after characters that count or characters that do not, with an account of a person, an account of the closed list or a placeholder, and with other characters behind it; or two Windows paths that touch
 - **WHEN** `gh-egress.sh check --scrub-attested enforce` reads each text in a local session
 - **THEN** it names exactly the paths that were built to count
