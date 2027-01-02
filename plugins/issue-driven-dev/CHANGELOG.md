@@ -490,6 +490,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   directory; a copy, another clone, or a folder of another volume put in its place is refused as before. It holds for a
   run that is in progress, since the state is written as before. `verify-round.py remove` had the same fault with the
   probe folder of a round, which it left behind. Change `idd-933-device-number-after-reboot`.
+- **A requirement whose trace block alone changed is not reported as changed (#912).** The link check of the spec stage
+  (`spec-change.py links`) compared the text with the block in it, so a change that corrected only the files listed there
+  got findings about tests that had been missing before it. It now leaves out trace blocks, blank lines and separator lines,
+  as `archive-settle` does. Change `idd-912-links-ignore-trace`.
 - **A verify round with no Blocking finding and an In-scope fix above LOW is a FAIL, and the check says so (#891).** Which
   verdict to write was left to the session, and both were posted. With PASS, a round that still had something to fix got the
   `idd-<N>-verified` tag. `idd-verify` now names the verdict, and `verify-round.py check` refuses a report that says PASS and

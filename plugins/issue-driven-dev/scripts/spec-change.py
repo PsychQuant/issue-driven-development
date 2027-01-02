@@ -16,6 +16,8 @@ file) and exits with a fixed code. A usage error prints to stderr and exits 64.
 
   links     --base <rev> [--head <rev>] [--cwd <dir>] [--file <comment>]
       Does every requirement added or changed in base..head carry an executable check?
+      A requirement is not changed when it differs only in trace comments, blank lines, separator lines or spaces at
+      the end of a line, which is how archive-settle compares a delta with a main spec (#912).
       A test is tied to an Example by `spec-example: <capability> / <Example>` or by Spectra's own
       `spectra-scenario: <capability> / <Scenario> / <Example>`; a requirement without an Example also by
       `spectra-scenario: <capability> / <Scenario>` for one of its Scenarios (#754).
@@ -911,7 +913,7 @@ def cmd_links(argv):
             old = requirements(read_at(top, base, base_files[rel])) if rel in base_files else {}
             titles = [t for _, plain in new.values() for t in examples(plain)]
             for name, (block, plain) in new.items():
-                if old.get(name, (None,))[0] == block:
+                if name in old and plain_text(lines_of(old[name][0])) == plain_text(lines_of(block)):
                     continue
                 exs = examples(plain)
                 if not exs:

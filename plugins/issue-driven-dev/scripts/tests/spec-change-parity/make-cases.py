@@ -112,6 +112,11 @@ case("links-new-and-gone", *links, commits=[
     ("a", {"openspec/specs/cap/spec.md": SPEC}),
     ("b", {"openspec/specs/cap/spec.md": SPEC.replace("Alpha", "Beta"), "openspec/specs/能力/spec.md": SPEC}),
 ])
+traced = SPEC.replace("| a | b |\n", "| a | b |\n\n\n" + TRACE + "\n")
+case("links-only-trace", *links, commits=[
+    ("a", {"openspec/specs/cap/spec.md": traced}),
+    ("b", {"openspec/specs/cap/spec.md": traced.replace("other.py", "é.py").replace("as well.", "as well. \n\n***\n")}),
+])
 twice = SPEC.replace("| a | b |\n", "| a | b |\n\n#### Scenario: second\n\n- **WHEN** asked again\n\n##### Example: one\n\n| c | d |\n")
 case("links-title-twice", *links, commits=[("a", {}), ("b", {"openspec/specs/cap/spec.md": twice, **test})])
 wide = {"openspec/specs/cap/spec.md": SPEC.replace("Alpha", f"Al{BLANKS}pha")}

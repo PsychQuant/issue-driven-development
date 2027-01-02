@@ -110,7 +110,8 @@ struct SpecRange {
             let new = try Requirements.read(read(head, path), strict: true)
             let old = try files.base[path.from(specs.count)].map { try Requirements.read(read(base, $0)) } ?? Ordered()
             let titles = try new.entries.flatMap { try Requirements.examples($0.value.plain) }
-            for (name, requirement) in new.entries where old[name]?.block != requirement.block {
+            for (name, requirement) in new.entries {
+                if let before = old[name], try saysTheSame(before, requirement) { continue }
                 try check(name, requirement, of: capability, titles, &search, report)
             }
             // #760: an Example that the range took out of the capability while a test still carries its marker: a delta
@@ -129,6 +130,11 @@ struct SpecRange {
             }
         }
         return missing
+    }
+
+    /// Trace comments, blank lines and separators are no part of what a requirement says (#912).
+    private func saysTheSame(_ old: Requirement, _ new: Requirement) throws -> Bool {
+        try Delta.compared(Markdown.lines(old.block)) == Delta.compared(Markdown.lines(new.block))
     }
 
     private func check(

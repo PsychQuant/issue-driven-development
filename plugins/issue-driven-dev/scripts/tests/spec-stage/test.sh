@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # spec-stage suite — the spec stage of a run goes on by itself where going on is safe, and loses nothing of a spec:
-#   links        markers in Spectra's own form (#754); an exempt issue in a repository without specs (#660)
+#   links        markers in Spectra's own form (#754); an exempt issue in a repository without specs (#660);
+#                a trace block alone is no change of a requirement (#912)
 #   preflight    the owner keeps no specs (#626); Spectra prints the text of its skills (#648)
 #   the contract an issue that needs no spec goes on without Spectra (#544); Spectra's skills in another
 #                directory or without the skill files (#513, #613)
@@ -84,6 +85,22 @@ nospec "a spec was added without a check, no behaviour change declared" '**Spec*
 B=$(git -C "$R" rev-parse HEAD); git -C "$R" rm -qr openspec; commit "specs gone"
 nospec "the specs were removed in the range" '**Spec**: no behaviour change' error 2
 assert_grep "idd-verify hands the declaration to the link check" 'links --base "$BASE_SHA" --head "$FROZEN_SHA" --file "$SPEC_IC"' "$(cat "$VERIFY")"
+
+echo "spec-stage: links on a requirement whose trace block changed (#912)"
+# spectra-scenario: spec-on-every-issue / a change that only corrects trace blocks / which edits of a requirement the link check reads as a change
+ed() { # label, the requirement at the base, the same at the head, want — it has neither an Example nor a marked test
+  repo; mkdir -p "$R/openspec/specs/cap"; printf '## Requirements\n\n%b' "$2" > "$R/openspec/specs/cap/spec.md"; commit; B=$(git -C "$R" rev-parse HEAD)
+  printf '## Requirements\n\n%b' "$3" > "$R/openspec/specs/cap/spec.md"; commit; links
+  assert_eq "$1 → $4" "$4" "$(f .status)"
+}
+A_='### Requirement: Alpha\n\nIt SHALL.\n\nAlso this.\n'; T_='\n\n<!-- @trace\nsource: idd-1-x\nupdated: 2026-01-01\ncode:\n  - a.py\n-->\n'
+ed "other files in the trace block" "$A_$T_" "$A_${T_/a.py/b.py}" ok
+ed "the trace block is gone" "$A_$T_" "$A_" ok
+ed "a trace block is new" "$A_" "$A_$T_" ok
+ed "blank lines, a separator line, spaces at the end of a line" "$A_$T_" '### Requirement: Alpha\n\nIt SHALL.  \n\n\n---\nAlso this.\n'"$T_" ok
+ed "one word and the trace block" "$A_$T_" "${A_/Also/Only}${T_/a.py/b.py}" missing
+assert_eq "… it names the requirement" "Alpha|1" "$(f '.missing[0].requirement')|$RC"
+ed "a trace block shown inside a code fence" "$A_\n\`\`\`$T_\`\`\`\n" "$A_\n\`\`\`${T_/a.py/b.py}\`\`\`\n" ok
 
 echo "spec-stage: an owner who keeps no specs says so once (#626)"
 # spec-example: spec-on-every-issue / the spec field of the configuration
