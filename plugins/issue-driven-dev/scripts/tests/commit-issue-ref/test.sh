@@ -83,15 +83,14 @@ assert_eq "close-final-state.py runs with the bounded pattern" 0 "$RC"
 assert_true "close-final-state.py passes -E to git log" "grep -qE '\"-E\"|-E' '$PLUGIN/scripts/close-final-state.py'"
 
 # ── (e) no unbounded lookup left ─────────────────────────────────────────────
-# A line that runs `--grep` with `#` followed by a shell or Python value (#$N, #${N}, #{n}): that is the old,
-# unbounded form. No exception.
-HITS="$(cd "$PLUGIN" && grep -rnE -- '--grep[= ]+"?#(\$|\{)' skills references rules scripts 2>/dev/null \
+# `--grep` with `#` followed by a shell or Python value (#$N, #${N}, #{n}), or by the N of a text: that is the old, unbounded
+# form. The documents and the main specs are read too: one of each still named it (#993). No exception.
+UNBOUNDED='--grep[= ]+"?#(\$|\{|N)'
+HITS="$(cd "$PLUGIN/../.." && grep -rnE -- "$UNBOUNDED" README.md docs openspec/specs plugins/issue-driven-dev/README.md \
+  plugins/issue-driven-dev/skills plugins/issue-driven-dev/references plugins/issue-driven-dev/rules plugins/issue-driven-dev/scripts 2>/dev/null \
   | grep -v '/tests/' || true)"
-assert_eq "no unbounded --grep on #<number> in skills, references, rules or scripts" "" "$HITS"
-assert_grep "the guard sees the old form (control)" "--grep=\"#\$N\"" "$(printf '%s\n' 'git log --grep="#$N"' | grep -E -- '--grep[= ]+"?#(\$|\{)')"
-# the same form with the placeholder of a text, `--grep "#N"`: no document and no main spec names that lookup either
-assert_eq "no document and no main spec names the unbounded lookup" "" "$(cd "$PLUGIN/../.." && grep -rnE -- '--grep[= ]+"?#N' \
-  README.md docs openspec/specs plugins/issue-driven-dev/README.md plugins/issue-driven-dev/skills plugins/issue-driven-dev/references plugins/issue-driven-dev/rules || true)"
+assert_eq "no unbounded --grep on #<number> in skills, references, rules, scripts, documents or main specs" "" "$HITS"
+assert_eq "the guard sees the old forms (control)" 2 "$(printf '%s\n' 'git log --grep="#$N"' 'git log --grep "#N"' | grep -cE -- "$UNBOUNDED")"
 assert_grep "scripts/marketplace-members.py takes the bounded pattern from the module" "issuerefs.git_ere" "$(cat "$PLUGIN/scripts/marketplace-members.py")"
 for f in skills/idd-update/SKILL.md skills/idd-close/SKILL.md skills/idd-issue/SKILL.md skills/idd-verify/SKILL.md \
          skills/idd-all-chain/SKILL.md skills/idd-report/SKILL.md skills/idd-reorganize/SKILL.md; do
