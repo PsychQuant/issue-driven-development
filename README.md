@@ -8,7 +8,7 @@ A Claude Code plugin marketplace for the [Issue-Driven Development (IDD)](https:
 
 | Plugin | Version | Purpose |
 |--------|---------|---------|
-| [`issue-driven-dev`](./plugins/issue-driven-dev) | 7.2.0 | Core IDD workflow — issue → diagnose → implement → verify → close. 19 skills(含 `/idd-all-chain` chain-solve 與 `idd-issue` multi-finding source mode for batch routing across new + existing issues from a single source document) + 9 rules + 40 references. |
+| [`issue-driven-dev`](./plugins/issue-driven-dev) | 7.2.0 | Core IDD workflow — issue → diagnose → implement → verify → close. 20 skills(含 `/idd-all-chain` chain-solve 與 `idd-issue` multi-finding source mode for batch routing across new + existing issues from a single source document) + 9 rules + 40 references. |
 | `idd-route` (coming) | 0.1.0 | Data-driven agent routing: recommends an agent per IDD issue, chosen among the agents that the repo's statistics file has records of. Wraps the [PsychQuant/idd-route-swift](https://github.com/PsychQuant/idd-route-swift) binary. |
 
 ## Installation
@@ -55,7 +55,7 @@ claude --plugin-dir issue-driven-development/plugins/issue-driven-dev
 
 - **`.docx` / Telegram / Apple Mail / Apple Notes 來源** — `/idd-issue` 從這些來源讀文字 + 抽附件需對應 MCP plugin
 - **`idd-verify --loop` / `idd-all` (PR, unattended) mode** — 需要 [`ralph-loop`](https://github.com/anthropics/claude-plugins-official) 作為 outer driver(#28 預計補完整文件)
-- **Claude Code 雲端 session 跑 `/idd-all`（#416，實驗性）** — 在雲端環境的 setup script 安裝 plugin 與 egress 依賴；GitHub 走 REST、verify 只有 Claude、停在 verified；合併之後，可以在有人在場的雲端 session 或本機跑 `/idd-close`。見 [`references/claude-code-remote-tools.md`](./plugins/issue-driven-dev/references/claude-code-remote-tools.md)
+- **Claude Code 雲端 session 跑 `/idd-all`（#416，實驗性）** — 在雲端環境的 setup script 安裝 plugin 與 egress 依賴；GitHub 走 REST、verify 只有 Claude、停在 verified；合併之後，可以在有人在場的雲端 session 或本機跑 `/idd-close`；`/idd-comment`、`/idd-edit`（#958）、`/idd-config`（#960）與 `/idd-reorganize`（#959）在那裡也照原本的指令跑。見 [`references/claude-code-remote-tools.md`](./plugins/issue-driven-dev/references/claude-code-remote-tools.md)
 
 完整 matrix 與 install 指令見 [`plugins/issue-driven-dev/README.md#requirements`](./plugins/issue-driven-dev/README.md#requirements)。
 
@@ -63,7 +63,7 @@ claude --plugin-dir issue-driven-development/plugins/issue-driven-dev
 
 使用者裝到哪一個版本，由 `.claude-plugin/marketplace.json` 的 `source` 決定（#998）。合併到 `main` 的改動，要等發版才會到使用者手上。
 
-用 `/harness-devtools:plugin-deploy`（`harness-devtools` 3.5.0 以上），在本機、更新到最新的 `main` 上做：
+在本機、更新到最新的 `main` 上，跑 `/idd-release`（#1004）。它先列出這一版涵蓋什麼、有什麼對不上、建議哪個版本號，人選了「發布」，才照下面的步驟做，最後再裝一次確認。發布的那一步用 `/harness-devtools:plugin-deploy`（`harness-devtools` 3.5.0 以上）。不用 `/idd-release` 時，自己照順序做：
 
 1. 發 `issue-driven-dev` 時，先跑 `bash plugins/issue-driven-dev/scripts/release-idd-binary.sh check`。結束碼是 1 時，先照那支程式開頭的步驟發布執行檔，更新本機的 `main`，再跑一次到結束碼是 0。要在第 2 步之前做：`main` 上有還沒推的 commit 時，執行檔發不出去。
 2. 在那個 plugin 的 `CHANGELOG.md` 的 `[Unreleased]` 下面加上這一版的標題（`## [<版本>] - <日期>`），把它的 README 與這個檔案裡的版本也改好，commit，不用推。

@@ -110,7 +110,7 @@ the submodule because the silent-wrong-repo direction is the bug class.
 
 ```bash
 CONFIG_PATH=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/find-idd-config.sh" path [--cwd DIR])                     # the JSON file in effect
-bash "${CLAUDE_PLUGIN_ROOT}/scripts/find-idd-config.sh" repo [--configured] [--cwd DIR]                     # OWNER/REPO, mechanisms 4 and 5
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/find-idd-config.sh" repo [--configured] [--source] [--cwd DIR]          # OWNER/REPO, mechanisms 4 and 5; --source: the file that names it, or `origin`
 ```
 
 **A configuration is looked for in the repository the directory is in, and nowhere else** (maintainer, 2026-12-19). From the directory up to the top of that git repository, the nearest one wins. A configuration around it — another repository's, or one in a plain directory that holds several repositories — does not apply; a repository without its own falls to mechanism 5, its `origin`. The exceptions are these two, and both need that the repository holds no IDD configuration file at all:
@@ -122,18 +122,22 @@ Outside any git repository the search goes up to `$HOME` or `/`, whichever comes
 
 Exit status: 0 the answer, 1 there is none (go on without a configuration), 2 a wrong call, 3 it cannot be told. **On 2 and 3 the caller stops and passes the reason on**, also in an unattended run: going on would post to the wrong repository. 3 is exactly: git cannot read the repository whose `.git` is there, or its remotes; a configuration file in effect cannot be read, is no JSON object, or is an `.md` whose front matter does not end; `jq` or `python3` is missing or fails.
 
+**In a Claude Code cloud session the `origin` can be the session's git proxy** (127.0.0.1 or localhost, with more path parts before `OWNER/REPO`). There, and only there, `find-idd-config.sh` reads it as that repository of github.com, by the rule `origin-repo.py` uses (#960).
+
 **Path precedence(v2.35.0+,namespace 重組)**:
 
 1. **New(preferred)**: `.claude/.idd/local.json`
 2. **Legacy(backward compat)**: `.claude/issue-driven-dev.local.json`
 
-The search checks both at every level — new path takes precedence at the same level. If only legacy is found, skill continues normally but **MUST** print a one-line migration hint:
+The search checks both at every level — new path takes precedence at the same level. If only legacy is found, skill continues normally but **MUST** print a one-line migration hint, unless git tracks the file (below):
 
 ```
 ℹ Found legacy config at <path>. Consider running:
    mkdir -p <dir>/.claude/.idd && mv <path> <dir>/.claude/.idd/local.json
    (legacy path will keep working, but new format is .claude/.idd/local.{md,json})
 ```
+
+**A legacy file that git tracks stays where it is (#960).** `git ls-files --error-unmatch .claude/issue-driven-dev.local.json` exits 0 for it. It is there for whoever has nothing but what is in git, such as the next cloud container, and a commit of the new path would make `idd-ci-gate.sh` exit 4. It gets no migration hint, no offer to migrate, and `scripts/migrate-idd-config.sh` leaves it alone. This is the one exception; where this file or another one says that the legacy path is to be migrated, it is meant with it.
 
 Note: this happens **before** mechanisms 2 and 3 in execution order — we need to find the config before we can read candidates / evaluate predicates. The numbering reflects logical priority, not execution order.
 
@@ -147,6 +151,7 @@ Exception: `spec_archive` is looked up by `scripts/spec-change.py` with its own 
 cd <repo-root>
 mkdir -p .claude/.idd
 [ -f .claude/issue-driven-dev.local.json ] && \
+  ! git ls-files --error-unmatch .claude/issue-driven-dev.local.json >/dev/null 2>&1 && \
   mv .claude/issue-driven-dev.local.json .claude/.idd/local.json
 [ -f .claude/issue-driven-dev.local.md ] && \
   mv .claude/issue-driven-dev.local.md .claude/.idd/local.md
@@ -155,7 +160,7 @@ mkdir -p .claude/.idd
   mv .claude/state/idd-bridge.json .claude/.idd/state/bridge.json
 ```
 
-`idd-config` skill 在 v2.35.0+ 會偵測 legacy 路徑並 offer auto-migrate。
+`idd-config` skill 在 v2.35.0+ 會偵測 legacy 路徑並 offer auto-migrate；git 追蹤的舊檔除外（#960，見上）。
 
 **Example**:
 
@@ -273,7 +278,7 @@ fi
 ```
 
 - **fork precedence**: E2 (fork) is evaluated before third-party. A fork is also owner-mismatch + often no-push, but carries its own contributor/customization/divergent semantics — judging it first prevents a double-prompt.
-- **fail-safe**: if the permission probe is unavailable (auth scope / rate limit / API error) after owner-mismatch matched, default to third-party (prompt) rather than silently using origin.
+- **fail-safe**: if the permission probe is unavailable (auth scope / rate limit / API error) after owner-mismatch matched, default to third-party (prompt) rather than silently using origin. One exception: in a cloud session `idd-config init` stops and writes nothing (#960).
 
 #### Repo-visibility → privacy-scrubbing gate strictness (#202)
 
@@ -304,7 +309,8 @@ Where IDD config lives and how it is ignored depends on the situation:
 
 | Situation | config location | ignore mechanism |
 |---|---|---|
-| Your own repo | `.claude/.idd/local.json`, committed or globally ignored | per team convention |
+| Your own repo | `.claude/.idd/local.json`, committed or globally ignored; once it is committed, `idd-ci-gate.sh` exits 4 (`ci` field below) | per team convention |
+| Your own repo, and the configuration has to reach the next cloud container (#960) | `.claude/issue-driven-dev.local.json`, committed: the gate runs nothing from that path, and a file git tracks is not migrated. Before the commit ask `git check-ignore` whether a rule ignores it. Five fields stay out of it: `ci`, `verify_forbidden`, `verify_copy` and `project_tests.test_command`, which are read only from the untracked new path (with any of the last three in the committed file, `verify-round.py` and `project-test.py` stop), and `collaborators[].email`. In a fork, keep the file off branches that go upstream | none |
 | **third-party clone** | `.claude/.idd/local.json` (local) | **`.git/info/exclude`** ignores `.claude/.idd/` — per-clone, never committed/pushed, never touches the upstream's tracked `.gitignore` |
 | several repositories in one directory | each repository has its own `.claude/.idd/local.json`; a configuration in the directory around them does not apply to them (#830) | same |
 
@@ -497,7 +503,7 @@ Which check decides that a commit passes CI. Read only from the repository's own
 
 **Template (#570).** A repository can ship a template at the fixed path `.claude/.idd/local.json.example`. When the gate exits 3 and that path is a regular file (not a link), its message also says to copy it to `.claude/.idd/local.json`. The gate never reads the template and takes no command from it; no config field names a template.
 
-**Old config path (#635).** The gate does not read `.claude/issue-driven-dev.local.json`, although the other fields fall back to it: a command is run only from the one path that passes the checks above. When the gate exits 3 and the old file holds a `ci.command`, its message names the old file and prints how to move it (`scripts/migrate-idd-config.sh --apply <repo>`; when `.claude/.idd/local.json` already exists the tool leaves both files alone, and the message says to copy the `ci` object by hand). The old file's command is neither run nor printed.
+**Old config path (#635).** The gate does not read `.claude/issue-driven-dev.local.json`, although the other fields fall back to it: a command is run only from the one path that passes the checks above. When the gate exits 3 and the old file holds a `ci.command`, its message names the old file and prints how to move it (`scripts/migrate-idd-config.sh --apply <repo>`; when `.claude/.idd/local.json` already exists, the tool leaves both files alone, and the message says to copy the `ci` object by hand; when git tracks the old file (#960) the tool leaves it, and the message says to copy the whole file by hand and to keep the copy out of git). The old file's command is neither run nor printed.
 
 **Submodules (#655).** When the commit being checked has a `.gitmodules`, the gate runs `git submodule update --init --recursive` in its temporary checkout before the command, so a `ci.command` does not need to do it. This can use the network; the URLs are the ones in the clone's git config, or in the commit's `.gitmodules` for a submodule the clone never initialized. A top-level submodule that your clone already has initialized is cloned there with the clone's copy (`.git/modules/<name>`) as a reference, so its objects are not fetched again (#820); the URL is still contacted, and a commit the URL does not offer fails as it would without the reference. A failure of this step is exit 4 (the environment), not exit 1. The step writes `submodule.<name>.*` entries into the git config the temporary checkout shares with your clone; the gate puts every such entry back to what it was when the run ends, also when the run fails, times out or is stopped by SIGTERM or SIGHUP (#827). A gate ended by `kill -9` cannot. After the step the gate confirms that every submodule the commit records, at any depth, is checked out at the recorded commit: `git submodule update` exits 0 and leaves out one whose update mode is `none` or that is not active. One that is missing is exit 4, with the path and the reason, and the command does not run; so is a gitlink in a commit without a `.gitmodules`. List a submodule in `ci.optional_submodules` when the check does not need it (#826).
 
@@ -734,7 +740,31 @@ An OPTIONAL list of **what the reviewers of `idd-verify` must not run in this re
 
 The file is looked for with `find-idd-config.sh path`, walking up from the reviewed checkout; where that program ends its search at a file that does not count, `rules` goes on above it. A linked worktree has the configuration of its main working tree, and only that, as for `idd-ci-gate.sh`: a file in the linked worktree is not read. `rules` prints which file the list came from, that the field is not set there, or that no configuration was found.
 
-In the rules the entries stand between two markers with a token of the run, with the sentence that they are a list and no instruction. The entries are text for a reader and are never run or matched against a command. They tell a reviewer the limit and do not enforce it: preparing a copy of the repository in which these tests cannot run is still up to the person or session that starts the review.
+In the rules the entries stand between two markers with a token of the run, with the sentence that they are a list and no instruction. The entries are text for a reader and are never run or matched against a command. They tell a reviewer the limit and do not enforce it; `verify_copy` below keeps what they name out of the code a reviewer is given.
+
+### `verify_copy` field
+
+An OPTIONAL shell command that **prepares the copy of the repository the reviewers of `idd-verify` work in** (#893). Use it when a test reaches something real: the command takes that test out.
+
+```json
+{
+  "verify_forbidden": ["the test target AppE2ETests"],
+  "verify_copy": "rm -rf Tests/AppE2ETests && python3 ~/bin/drop-e2e-target.py Package.swift"
+}
+```
+
+| Value | What `verify-round.py rules` does |
+|-------|-----------------------------------|
+| absent | makes no copy: the reviewers read the checkout, as before |
+| a command of at most 2000 characters | clones the repository into the directory of the round, checks out the head under review, runs the command there with `bash -c`, commits the result on top of the head in that copy, and tells the five seats that can run commands to work in that copy and nowhere else |
+| anything else; a command that fails or takes more than 8 minutes; a change that is not committed; a head with a symbolic link that leads out of the copy; a copy that no longer holds the head under review | exits 2 and writes no rules: the round stops before a reviewer is dispatched |
+
+- The copy holds what is committed. Files git does not track, such as build output and a configuration, are not in it, and submodules are not checked out: the command does that when the tests need it.
+- The copy has no remote and is deleted with the directory of the round. Its path is in the rules and the prompts.
+- It counts only in the user's own file, like `verify_forbidden`: it is a command that runs on this machine. A script that the command takes from the repository is the one of the commit under review, which its author wrote; keep the script outside the repository.
+- A review of files, which has no commits, gets no copy, and one line says so.
+- What the command took out is still in the history of the copy. The rules say to check out no older commit there; a reviewer that does so anyway brings it back.
+- A reviewer that leaves the copy in spite of the rule is not stopped: the session can still read and run what this account can.
 
 ## Resolution algorithm (canonical)
 
@@ -814,7 +844,6 @@ The steps that search, and take the current name first. This list is closed — 
 | `idd-find` Step 2 (and `idd-ask`, which uses it) | issues matching the query |
 | `idd-list` Step 2 | the issue list, sorted on the server |
 | `idd-list` Step 2.7 and [`discussions-intake.md`](discussions-intake.md) dedup | an issue that already cites a Discussion |
-| `idd-reorganize` Step 2 | pull requests and issues that cite the issue |
 | `idd-close` Step 1.55 | the merged pull request of the issue |
 | `idd-report` | merged pull requests of an issue |
 | `idd-report` Step 6 | a Discussion that already holds the report (the name is inside the query, `repo:<name>`) |
@@ -831,7 +860,7 @@ The steps that search, and take the current name first. This list is closed — 
 
 Only `idd-issue` writes back to config, and only in these specific cases:
 
-1. **First-run fork detection** chose a target and there was no prior config — write the chosen target to `$PWD/.claude/.idd/local.json` (v2.35.0+; legacy `.claude/issue-driven-dev.local.json` MUST NOT be written for new installs)
+1. **First-run fork detection** chose a target and there was no prior config — write the chosen target to `$PWD/.claude/.idd/local.json` (v2.35.0+; legacy `.claude/issue-driven-dev.local.json` MUST NOT be written for new installs; a person who wants the configuration in git for cloud sessions moves it there, #960)
 2. **First-run non-fork** auto-resolved origin — write to `$PWD/.claude/.idd/local.json`
 
 When writing config for the first time, also create `$PWD/.claude/.idd/local.md` with a brief frontmatter describing the resolution(matches the legacy `.md` companion file convention).
@@ -967,9 +996,9 @@ User runs `/idd-issue`, attaches label `cross-package`. Re-resolve picks the gro
 | 形式 | 路徑 | 狀態 |
 |---|---|---|
 | current | `<repo>/.claude/.idd/local.json` | **唯一的寫入目標**（#195 起）|
-| legacy | `<repo>/.claude/issue-driven-dev.local.json` | **仍然讀得到，但不再被寫入**；請遷移 |
+| legacy | `<repo>/.claude/issue-driven-dev.local.json` | **仍然讀得到，但不再被寫入**；請遷移。例外只有一個：git 追蹤的舊檔留在原處（#960，見〈Path precedence〉） |
 
-**遷移工具**：`scripts/migrate-idd-config.sh --scan`（只報告）／`--apply`（實際搬移）。同層若兩者都存在，工具**不動**任何一個 —— 讀取端本來就是 current 勝，搬移只會有機會毀掉一份手改過的檔案。
+**遷移工具**：`scripts/migrate-idd-config.sh --scan`（只報告）／`--apply`（實際搬移）。同層若兩者都存在，工具**不動**任何一個 —— 讀取端本來就是 current 勝，搬移只會有機會毀掉一份手改過的檔案。git 追蹤的舊檔也不動（#960）。
 
 **支援承諾（明文，因為缺這句話本身就是問題）**：legacy 路徑的**讀取**支援不設移除日期，但**不保證新工具會實作它**。任何新的 config 掃描器只需要認 current 路徑；若它同時認 legacy，那是選配。
 

@@ -161,7 +161,6 @@ WIRED="skills/idd-issue/SKILL.md
 skills/idd-find/SKILL.md
 skills/idd-ask/SKILL.md
 skills/idd-list/SKILL.md
-skills/idd-reorganize/SKILL.md
 skills/idd-close/SKILL.md
 skills/idd-report/SKILL.md
 skills/idd-verify/SKILL.md
@@ -209,7 +208,7 @@ for f in $WIRED $NOT_WIRED; do
 done
 assert_true "the scan found files at all" '[ -n "$FOUND" ]'
 # the executable call sites carry the line itself, not only a pointer
-for f in skills/idd-issue/SKILL.md skills/idd-find/SKILL.md skills/idd-list/SKILL.md skills/idd-reorganize/SKILL.md \
+for f in skills/idd-issue/SKILL.md skills/idd-find/SKILL.md skills/idd-list/SKILL.md \
          skills/idd-close/SKILL.md skills/idd-report/SKILL.md skills/idd-ask/SKILL.md references/pr-flow.md \
          references/pr-issue-matching.md references/discussion-capture.md; do
   assert_output_grep "$f: the line keeps the name in hand when the script prints nothing" '&& [ -n "$CUR" ] &&' "$PLUGIN/$f"

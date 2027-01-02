@@ -93,9 +93,11 @@ assert_eq "no unbounded --grep on #<number> in skills, references, rules, script
 assert_eq "the guard sees the old forms (control)" 2 "$(printf '%s\n' 'git log --grep="#$N"' 'git log --grep "#N"' | grep -cE -- "$UNBOUNDED")"
 assert_grep "scripts/marketplace-members.py takes the bounded pattern from the module" "issuerefs.git_ere" "$(cat "$PLUGIN/scripts/marketplace-members.py")"
 for f in skills/idd-update/SKILL.md skills/idd-close/SKILL.md skills/idd-issue/SKILL.md skills/idd-verify/SKILL.md \
-         skills/idd-all-chain/SKILL.md skills/idd-report/SKILL.md skills/idd-reorganize/SKILL.md; do
+         skills/idd-all-chain/SKILL.md skills/idd-report/SKILL.md; do
   assert_grep "$f takes its pattern from issue-ref.py" "scripts/issue-ref.py" "$(cat "$PLUGIN/$f")"
 done
+assert_grep "scripts/reorganize-downstream.py, the command of idd-reorganize, takes its pattern from issue-ref.py (#959)" '"issue-ref.py"' "$(cat "$PLUGIN/scripts/reorganize-downstream.py")"
+assert_grep "… and hands it each name of the repository (#993)" '"issue-ref.py"), "--repo", name,' "$(cat "$PLUGIN/scripts/reorganize-downstream.py")"
 # #993: each of them says which repository the issue lives in; without it `owner/repo#N` of that repository is missed.
 CALLS="$(cd "$PLUGIN" && grep -rn 'scripts/issue-ref\.py" ' skills references rules)"
 assert_eq "every call of issue-ref.py in a skill or a reference passes --repo" "" "$(printf '%s\n' "$CALLS" | grep -v -- '--repo ' || true)"

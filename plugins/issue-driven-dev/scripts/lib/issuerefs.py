@@ -14,6 +14,9 @@ The lookup of an issue's commits takes one form more (#993): `OWNER/REPO#N`, let
 repository the issue lives in and the caller names it (`git_ere`, `repo`). Any other repository in front stays another
 issue, and the two layers above do not take this form.
 
+scripts/release-scope.py asks another question, what a release is about, and nothing is blocked by its answer. For it `behind`
+also finds the numbers behind such a word elsewhere in the text. No other caller reads that (#1004).
+
 Users: scripts/check-existing-work.sh (one number at a time: `precise`, `declares`), scripts/pr-ref-index.py
 (every number of a body: `numbers`) and scripts/issue-ref.py (the same guards as a pattern for `git log -E --grep`,
 `git_ere`, #348). They read the same rule below; scripts/tests/issue-refs and scripts/tests/commit-issue-ref hold them
@@ -24,23 +27,34 @@ import re
 GUARD = r'(?<![A-Za-z0-9_/-])'                     # what may not stand before `#`
 DECL = re.compile(r'^\s*(refs|closes|fixes|resolves)\b', re.I)
 COMMIT_REFS = re.compile(r'^\s*refs\b', re.I)      # a commit message declares with `Refs` only (E6)
+WORDS = re.compile(r'(?<![\w-])(?:refs?|close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b\*{0,2}:?\*{0,2}', re.I)
+INLINE = re.compile(r'\s{1,9}#\d+(?!\d)(?:(?:\s{0,9}[,、&]\s{0,9}|\s{1,9}and\s{1,9})#\d+(?!\d))*', re.I)
+LINE_END = re.compile(r'[ \t\r]{0,9}\n')
+ITEM = re.compile(r'\s{0,9}(?:[-*+]|\d{1,3}[.)])\s{1,9}(?:\[[ xX]\]\s{1,9})?(#\d+)(?!\d)[^\n]*')
 FENCE = re.compile(r'^\s*(`{3,}|~{3,})(.*)$')     # a fence line: its run of backticks or tildes, then the rest
 
 
-def _outside_fences(body):
-    """The lines of `body` that stand outside fenced blocks. A fence opens at a run of three or more backticks (an info
+def _numbered_outside_fences(body):
+    """(index, line) for the lines of `body` that stand outside fenced blocks. A fence opens at a run of three or more backticks (an info
     string without a backtick) or tildes, and closes only at a run of the same character, at least as long, with
     nothing after it: a shorter or other inner fence line is text of the block. An unclosed fence runs to the end."""
     opener = None
-    for line in body.split("\n"):
+    for i, line in enumerate(body.split("\n")):
         m = FENCE.match(line)
         if opener is None:
             if m and not (m.group(1)[0] == "`" and "`" in m.group(2)):
                 opener = m.group(1)
                 continue
-            yield line
+            yield i, line
         elif m and m.group(1)[0] == opener[0] and len(m.group(1)) >= len(opener) and not m.group(2).strip():
             opener = None
+
+
+def _outside_fences(body):
+    """The lines of `body` that stand outside fenced blocks."""
+    return (line for _, line in _numbered_outside_fences(body))
+
+
 ANY = re.compile(GUARD + r'#(\d+)(?!\d)')
 MAX_DIGITS = 9                                     # longer digit runs are skipped before conversion
 
@@ -114,3 +128,20 @@ def numbers(body, rx=DECL):
             _found(line, seen, declared)
     _found(body, set(), mentioned)
     return declared, mentioned
+
+
+def behind(text):
+    """The issue numbers behind a declaring word, wherever in a line: `- a thing. **Closes** #5, #6`. Or the first number of
+    each item of a list right below such a word. `text` holds no code: a caller that reads Markdown takes it out first."""
+    out, seen = [], set()
+    for m in WORDS.finditer(text):
+        at = INLINE.match(text, m.end())
+        if at:
+            _found(at.group(), seen, out)
+            continue
+        end = LINE_END.match(text, m.end())
+        item = end and ITEM.match(text, end.end())
+        while item:
+            _found(item.group(1), seen, out)
+            item = ITEM.match(text, item.end())
+    return out

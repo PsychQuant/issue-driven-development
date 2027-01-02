@@ -91,12 +91,20 @@ The deterministic core SHALL execute under unattended interaction semantics — 
 ---
 ### Requirement: Composable verification profiles selectable at the skill layer
 
-`idd-verify` SHALL accept a `--profile <name>` flag selecting a verification profile — a four-tuple of lens set, devil's-advocate focus, default input source, and freshness mechanism — with built-in profiles `code` (default), `prose`, and `academic` defined in `references/verify-profiles.md` as the single source of truth. When `--profile` is absent or `code`, behavior SHALL be byte-identical to the pre-profile skill (lens texts, input auto-detection, and the git diff-freshness gate unchanged). An unknown profile name (neither built-in nor config-defined) SHALL abort with the list of available profiles rather than silently falling back. Repo-local custom profiles MAY be registered under the `verify_profiles` config field; a custom profile whose name collides with a built-in SHALL be ignored with a warning (built-in wins).
+`idd-verify` SHALL accept a `--profile <name>` flag selecting a verification profile — a four-tuple of lens set, devil's-advocate focus, default input source, and freshness mechanism — with built-in profiles `code` (default), `prose`, and `academic` defined in `references/verify-profiles.md` as the single source of truth. When `--profile` is absent, the profile SHALL be `code`. Under `code` the lenses SHALL be `requirements`, `logic`, `security` and `regression`, and the task of each SHALL be the one `TASKS` in `scripts/lib/reviewrules.py` holds for it on the manual fan-out, and the one the skill's `customLenses` hold for it on the Workflow engine; without an input option the input SHALL be detected from git; and a review of commits SHALL have the freshness gate of the requirement "The diff-freshness gate reads the reviewed source again". The spec context of the requirement "Reviewers check behaviour against the specs" is given to them in addition. An unknown profile name (neither built-in nor config-defined) SHALL abort with the list of available profiles rather than silently falling back. Repo-local custom profiles MAY be registered under the `verify_profiles` config field; a custom profile whose name collides with a built-in SHALL be ignored with a warning (built-in wins).
 
 #### Scenario: default invocation is unchanged
 
 - **WHEN** `idd-verify #42` runs with no `--profile` flag
-- **THEN** the ensemble uses the existing requirements/logic/security/regression lenses and git input auto-detection, byte-identical to pre-profile behavior
+- **THEN** the ensemble uses the requirements/logic/security/regression lenses with their tasks and detects the input from git
+- **AND** the reviewers also get the spec context
+
+##### Example: the lenses of the default profile
+
+| What is asked for | What is given |
+| --- | --- |
+| the prompts of the lenses, with no profile named | one for each of `requirements`, `logic`, `security` and `regression`, with the whole task `TASKS` holds for that seat and no line of the task of another seat |
+| under `code`, the prompt of a name that is none of the five seats (the four and `devils-advocate`) | exit 64 |
 
 #### Scenario: prose profile verifies a document without a git worktree
 
@@ -172,7 +180,9 @@ code:
 ---
 ### Requirement: Codex channel is fully dependency-resolved
 
-`idd-verify`'s codex channel SHALL contain no vendored executable and no model pin: the `codex-call` executable SHALL resolve from the `parallel-ai-agents` plugin that `plugin-dirs.py locate` finds (a declared directory first, then the plugin cache; gated `MIN_PAI` ≥ 2.19.0 — the `codexModel`/`codexEffort` contract floor), and model / effort / max-time governance SHALL resolve per `codex-pro`'s profile contract (gated `MIN_CODEX_PRO` ≥ 0.7.0): `references/defaults.json` as the base layer overlaid by the global then project `profile.yaml`. Resolved values SHALL be passed explicitly — as `codexModel` / `codexEffort` Workflow args on the canonical tier and as explicit `--model` / `--effort` flags on manual-fan-out invocations. A `codex-pro` that is missing, too old or of unknown version, or an unreadable `defaults.json`, SHALL fail fast with a one-step install instruction and SHALL NOT silently fall back to any hardcoded model.
+`idd-verify`'s codex channel SHALL contain no vendored executable and no model pin: the `codex-call` executable SHALL resolve from the `parallel-ai-agents` plugin that `plugin-dirs.py locate` finds (a declared directory first, then the plugin cache; gated `MIN_PAI` ≥ 2.19.0 — the `codexModel`/`codexEffort` contract floor), and model / effort / max-time governance SHALL resolve per `codex-pro`'s profile contract (gated `MIN_CODEX_PRO` ≥ 0.7.0): `references/defaults.json` as the base layer overlaid, field by field, by the global then project `profile.yaml`. The project layer is `.codex-pro/profile.yaml` exactly in the directory given with `--cwd`; no folder above it is looked at, so a subfolder, a linked worktree without the file and the clone of a rest run have no such layer. One function (`scripts/lib/codexprofile.py`) SHALL do that resolution for the seat and for every probe of it: `idd-verify` SHALL take the three values from `scripts/verify-round.py codex-profile --cwd <project>` and SHALL NOT parse the files itself. A field that a layer leaves empty or null, in any spelling of YAML, is not set there. A value that is not one plain word (one that begins with `-`, or holds a blank), a `max_time` above 3600 seconds (nothing else ends the call of the seat), a file that is there and cannot be read, and a `profile.yaml` that holds a form the function does not read (a flow map, a quoted name, a value on the next line, another spelling of a name, a line at the left edge that is no `name: value`, text without any known name at the start of a line) SHALL be refused with the reason, and the layer below SHALL NOT stand in for it.
+
+The file of the project can come with the commit under review and so choose the seat that reviews it. `codex-profile` SHALL therefore say for each value which layer set it, and the backend description in the Engine line of the report SHALL name the model and the effort of the seat and, when the file of the project set one of them, which one and whether git tracks that file. Resolved values SHALL be passed explicitly — as `codexModel` / `codexEffort` Workflow args on the canonical tier and as explicit `--model` / `--effort` flags on manual-fan-out invocations. A `codex-pro` that is missing, too old or of unknown version, or a `defaults.json` that is missing, unreadable, lacks a value that no profile sets or holds one that is refused, SHALL fail fast with a one-step install instruction and SHALL NOT silently fall back to any hardcoded model.
 
 #### Scenario: no vendored executable in the tree
 
@@ -190,6 +200,36 @@ code:
 - **GIVEN** `./.codex-pro/profile.yaml` sets `effort: high`
 - **WHEN** governance resolves
 - **THEN** effort is `high` (project layer) while model still comes from `defaults.json`
+
+##### Example: which layer gives a value
+
+| `defaults.json` | `~/.codex-pro/profile.yaml` | `.codex-pro/profile.yaml` of the project | model, effort, max_time |
+| --- | --- | --- | --- |
+| base-1, xhigh, 600 | none | none | base-1, xhigh, 600 |
+| the same | `model: user-2` | none | user-2, xhigh, 600 |
+| the same | `model: user-2`, `effort: low` | `effort: high` | user-2, high, 600 |
+| the same | `model: "user-2" # mine`, `max_time: 90`, CRLF, a byte order mark | `effort: 'high'` | user-2, high, 90 |
+| the same | `model:`, `effort: null`, `max_time: ~` | `model: # none` | base-1, xhigh, 600 |
+| the same | `model: Null`, `effort: NULL` | none | base-1, xhigh, 600 |
+| the same | `model: x` inside a block, and `effort: low` | none | base-1, low, 600 |
+| base-1, xhigh, 600.0 | none | none | base-1, xhigh, 600 |
+| base-1, xhigh, 600 | none | `max_time: 3600` | base-1, xhigh, 3600 |
+
+#### Scenario: The report says who chose the cross-model seat
+
+- **GIVEN** a `.codex-pro/profile.yaml` in the project that sets the model or the effort
+- **WHEN** the report is written
+- **THEN** its Engine line names the model and the effort, says which of them that file set, and whether git tracks the file
+
+##### Example: what the Engine line says of the seat
+
+| `.codex-pro/profile.yaml` of the project | The words for the seat |
+| --- | --- |
+| none; `~/.codex-pro/profile.yaml` says `model: user-2` | `user-2`, effort `xhigh` |
+| `effort: low`, tracked by git | `base-1`, effort `low`; effort set by `.codex-pro/profile.yaml` of the project (tracked by git: a commit can change it) |
+| the same, not tracked | the same with (not tracked by git) |
+| `model: mine`, `effort: low`, the project is no repository | `mine`, effort `low`; model and effort set by that file (git cannot say whether it is tracked) |
+| `max_time: 60` alone, tracked | `base-1`, effort `xhigh` |
 
 #### Scenario: absent codex-pro fails fast
 
@@ -991,6 +1031,8 @@ In a round with a cross-model seat, `idd-verify` SHALL run `scripts/verify-round
 
 A call that is out of time and cannot be ended gets the same answer, cannot tell: the system refuses the signal, or the process group is gone. The signal is also refused when the call has just ended by itself: macOS then answers `EPERM`. The program SHALL wait at most five more seconds for it in all and SHALL NOT fail because of it, neither in `verify-round.py probe` nor in `close-stage.py init`, which makes the same probe. When the call still runs after that wait, the line that both print SHALL say that it could not be ended and name its pid (`the call (pid N) could not be ended`); a call that has ended SHALL NOT get these words. A folder of the probe that cannot be removed is no error either, however the call ended: the answer stays the same and the folder is left.
 
+The request SHALL name the model of the seat: the one given with `--model`, or else the one that the function of requirement "Codex channel is fully dependency-resolved" resolves for the project. When none can be resolved the request SHALL still be made once, without `--model`, because a `codex-call` with a model of its own still tells whether the quota is used up; the line SHALL then say first that no model could be resolved and why, before the answer. The exit code means the same in both cases. When a model was named and the answer is cannot tell, the line SHALL say before the answer which model was asked for and which layer it is from, as far as the probe resolved it itself: Codex refuses a model that it does not know, and that hides a used-up quota. No words are added after the answer.
+
 On 10 the round SHALL NOT start unnoticed. With `--accept-no-cross-model` the seat is left out and recorded as `quota`: it counts in T and not in R of the reviewers line, the report has a `Process Gaps` line, and no close stage merges on it by itself; only a person's decision that names the missing seat merges it (`idd-pr-hitl-modes`, requirement "A decision can merge a round without the cross-model seat"). Without the flag an attended run SHALL ask (wait for the reset, go on without the seat, cancel), and an unattended call of `idd-verify` SHALL end before any reviewer is dispatched and post nothing. A round that ends here prints `Verify stopped: cross-model probe — <the line of the probe>` last.
 
 #### Scenario: The quota is used up and nobody can be asked
@@ -1026,6 +1068,26 @@ On 10 the round SHALL NOT start unnoticed. With `--accept-no-cross-model` the se
 | the system answers that it is not permitted, and the call has ended | exit 11 | exit 0, the run state is written | no |
 | the system answers that there is no such process group | exit 11 | exit 0, the run state is written | no |
 | the system does not permit it and the call goes on, also when it still writes into the folder of the probe | exit 11, after waiting five seconds in all at most | exit 0, the run state is written, after waiting five seconds in all at most | yes |
+
+#### Scenario: No model can be resolved for a probe
+
+- **GIVEN** a `codex-call` that refuses a call without `--model`, and a codex-pro that gives no model
+- **WHEN** the probe runs
+- **THEN** it exits 11, and its line says why there was no model, apart from what the call answered
+
+##### Example: when there is no model
+
+| What is wrong | The line says `no model could be resolved (…)` with |
+| --- | --- |
+| codex-pro is not installed, or is too old | the reason of `plugin-dirs.py locate` |
+| `defaults.json` is missing, or is not a JSON object | that file |
+| no layer has a model | that there is none |
+| the profile of the project says `--output`, or two words | that the model in that file cannot be passed on |
+| a profile is not UTF-8, longer than 65536 bytes, a folder or a pipe | that file; a pipe is not waited for |
+| a profile has `{model: mine}`, `"model": mine`, or `model:` with the value on the next line | that line of that file |
+| a profile has `model = mine`, `model` with a full-width colon, or a list that belongs to no name | that line of that file |
+| a profile has `max-time:` or `Model:` | that line, and how the name is written |
+| a profile has every name indented, or only names that are not known | that file, and the names that are |
 
 <!-- @trace
 source: idd-629-probe-the-cross-model-seat
@@ -1127,9 +1189,35 @@ When the configuration cannot be looked for or read, is not one JSON object, or 
 | a folder in no repository | the list of its file |
 
 ---
+### Requirement: The reviewers can be given a copy the configuration prepares
+
+When the user's configuration for the reviewed checkout has the field `verify_copy`, a shell command of at most 2000 characters, `verify-round.py rules` SHALL clone the repository into the directory of the round, check out the head under review there without running a hook, take the remote out and run the command in that clone. It SHALL commit what the command left on top of the head, in the copy only, so that a checkout of the files or a clone of the copy does not bring back what was taken out. The rules of the five seats that can run commands, and the prompts of `lens-prompt`, SHALL then name this copy as the checkout, SHALL say to run commands only there or in a copy of it, and SHALL say that `git show <head>:<path>` counts where a file differs from the head, and that no older commit is to be checked out there. The checkout of the user SHALL NOT be changed, and the copy SHALL go with the directory of the round.
+
+The configuration counts under the conditions of the requirement "Reviewers are told what they must not run": the command of a file the commit under review brings SHALL NOT run. When the value is no such command, the command fails or does not end within 8 minutes, the change under review is not committed or its commits are not known, the head has a symbolic link that leads out of the copy or into its `.git` (the command would delete or write there), or what the command left does not hold the head or cannot be committed, `rules` SHALL exit 2 with the reason and leave no rules file, so that no reviewer is dispatched. Whatever stops `rules` once its options are read, no rules file, copy or record of a copy of an earlier call SHALL be left. `lens-prompt` SHALL exit 2 when the copy was made for another head than the one under review, or is gone. A review of files, which has no commits, SHALL go on without a copy, and one line SHALL say so. Without the field nothing changes.
+
+#### Scenario: A test target that reaches real data is taken out
+
+- **GIVEN** a configuration whose `verify_copy` removes a test target
+- **WHEN** a round of `idd-verify` writes the rules
+- **THEN** the reviewers are given a copy without that target, and the checkout still has it
+
+##### Example: the copy the reviewers work in
+
+| `verify_copy` | `rules` |
+| --- | --- |
+| a command that removes a file | exit 0; the copy has no such file, the checkout does, and rules and prompt name the copy |
+| `exit 3`; a list; an empty text; a command that removes `.git`; one that does not end | exit 2, no rules file |
+| a command, and a change that is not committed, or commits that are not known | exit 2, no rules file |
+| a command, and a head with a symbolic link that leads out of the copy | exit 2, no rules file, and nothing outside is deleted |
+| a command, and a checkout without the whole history | exit 0; the copy holds the head |
+| a command, for a review of files | exit 0, no copy, one line says so |
+| a command in a file git tracks | exit 2, and the command does not run |
+| taken out again | exit 0; the prompt names the checkout |
+
+---
 ### Requirement: An archived change is not held against the code
 
-The documents of an archived change (`changes/archive/<date>-<name>/` in the spec directory) are never rewritten. Whenever the rules of a seat hold rules about the specs, they SHALL say so, SHALL say that such a document not agreeing with the code, the tests or the specs is no finding and gets no proposed fix, and SHALL say that the same error in a main spec is a finding, reported on the main spec with its file and line. Where the rules about the specs are left out, this one is left out too.
+The documents of an archived change (`changes/archive/<date>-<name>/` in the spec directory) are never rewritten. In the code profile the rules of every seat SHALL say so, whatever the issue declares about its specs, SHALL say that such a document not agreeing with the code, the tests or the specs is no finding and gets no proposed fix, and SHALL say that the same error in a main spec is a finding, reported on the main spec with its file and line.
 
 #### Scenario: An archived proposal is wider than the code
 
@@ -1143,7 +1231,8 @@ The documents of an archived change (`changes/archive/<date>-<name>/` in the spe
 | --- | --- |
 | `code`, `change` | an archived document that does not agree is no finding; the same error in the main spec is one, reported there |
 | `code`, `no-behaviour-change` | the same |
-| `code`, `legacy`, `third-party-clone` or `declined` | nothing about archived changes |
+| `code`, `legacy`, `third-party-clone` or `declined` | the same, without the other rules about the specs |
+| another profile | nothing about archived changes |
 
 ---
 ### Requirement: A program writes the prompt of each Claude seat
