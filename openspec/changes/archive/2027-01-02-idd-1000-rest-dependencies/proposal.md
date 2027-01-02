@@ -13,7 +13,8 @@
 - 新增 `scripts/lib/dependencies.py`：兩處都讀，回傳還開著的前置、沒做完就結案的前置，與讀不到的原因。
 - 有開著的前置時歸 `blocked`；讀不到時歸新的一類 `dependencies-unread`。清單與報告寫出在等哪一張、哪幾張互相等待。
 - `recheck` 在實作前再讀一次；接手 open PR 之前也讀一次。
-- 前置以「not planned」結案時不再擋，報告寫明。
+- 前置以「not planned」結案時不再擋，報告寫明。以 duplicate 結案時仍擋住：工作可能還開在另一張，報告請人把依賴改指向那一張。
+- 正文那一行可以帶原因：`> Blocked by #M — 原因` 或 `(原因)`，原因裡沒有別的 issue 號。
 
 ## Non-Goals
 

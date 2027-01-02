@@ -78,7 +78,7 @@ dirs    lists what is at the place of a directory of an issue below C/.claude/wo
 
 An issue that depends on an open one (GitHub's own list, or a line `> Blocked by #M` of its body) is blocked, and the list
 and the report say what it waits for; when that cannot be read it is not run either (lib/dependencies.py, #1000). An issue it
-depended on that was closed as not planned holds nothing back, and the report says so.
+depended on that was closed as not planned holds nothing back, and the report says so; one that was closed as a duplicate does.
 
 Every open issue falls into exactly one class, by TABLE (first match wins). Only candidates are run:
 those with a Diagnosis first, then the others, each by ascending issue number.
@@ -476,7 +476,7 @@ def read_classes(repo):
         nodes = read_issues(repo)
         comments = {node["number"]: comments_of(repo, node) for node in nodes}
     groups = gate_groups(nodes, comments)
-    out, free = [], {}   # free: the issues nothing but a dependency can hold back, with their bodies as GitHub renders them
+    out, free, roots = [], {}, {}   # free: the issues nothing but a dependency can hold back; roots: the bodies as GitHub renders them
     for node in nodes:
         number = node["number"]
         group, dtype = groups[number]
@@ -507,29 +507,36 @@ def read_classes(repo):
             root = html_root(node["bodyHTML"], node["body"])
             rows = intent.open_clarity_rows({"body_html": node["bodyHTML"], "body": node["body"]})
             phase, readable = phase_of(root), True
+            roots[number] = root
         except Exception:   # Stop, or anything else the rendering of this one body set off (a nesting too deep, …)
             rows, phase, readable = [], "", False
         facts.update(readable=readable, open_clarity=bool(rows), verified=phase == "verified",
                      tracker=facts["tracker"] or bool(tracker.signal([], phase)))
         out.append({"number": number, "class": classify(facts), "group": group, "questions": rows, "why": "", "released": ""})
         if out[-1]["class"] in ("candidate", "editor-unknown"):
-            free[number] = (out[-1], facts, root)
-    add_dependencies(repo, nodes, free)
+            free[number] = (out[-1], facts)
+    add_dependencies(repo, nodes, free, roots)
     return out
 
 
-def add_dependencies(repo, nodes, free):
-    """Read what the issues in `free` ({number: (its entry, its facts, its body)}) depend on and classify them again (#1000).
-    An issue that is held back by something else is not asked about: its class says that, and it is not run either way."""
+def add_dependencies(repo, nodes, free, roots):
+    """Read what the issues in `free` ({number: (its entry, its facts)}) depend on and classify them again (#1000).
+    An issue that is held back by something else is asked about only when one of them waits for it, to name the issues that
+    wait for each other: its class says why it is not run."""
     if not free:
         return
     reader = dependencies.Reader(repo, [node["number"] for node in nodes])
     summaries = {node["number"]: node["deps"] for node in nodes} if "deps" in nodes[0] else dependencies.summaries(repo)
     doubts = {node["number"]: node.get("edit_doubt") or "" for node in nodes}
-    found = {n: reader.read(n, summaries.get(n), root) for n, (_, _, root) in free.items()}
+    found, todo = {}, list(free)
+    while todo:
+        n = todo.pop()
+        if n in roots and n not in found:
+            found[n] = reader.read(n, summaries.get(n), roots[n])
+            todo += [m for m, where in found[n]["open"] if where == repo]
     rings = dependencies.rings({n: [m for m, where in got["open"] if where == repo] for n, got in found.items()})
-    for n, (entry, facts, _) in free.items():
-        facts.update(waits=bool(found[n]["open"]), deps_unread=bool(found[n]["unread"]))
+    for n, (entry, facts) in free.items():
+        facts.update(waits=bool(found[n]["open"] or found[n]["duplicate"]), deps_unread=bool(found[n]["unread"]))
         entry.update({"class": classify(facts), "why": reader.says(found[n], rings.get(n, ())), "released": reader.let_go(found[n])})
         if entry["class"] == "editor-unknown":
             entry["why"] = doubts[n]
@@ -553,10 +560,13 @@ def state_of(repo, n):
 
 
 def waiting_for(repo, n, issue):
-    """Why the issue is not to be worked on now because of what it depends on; '' when nothing holds it back. `issue`: as
-    issue_view reads it. Asked where the class of the issue does not say it: one in flight, and one that stands at verified."""
+    """Why the issue is not to be worked on now because of what it depends on; '' when nothing holds it back. Unread when a
+    read failed that may work the next time: that is no verdict. `issue`: as issue_view reads it. Asked where the class of the issue does not say it: one in flight, and one that stands at verified."""
     reader = dependencies.Reader(repo)
-    return reader.says(reader.read(n, issue.get("issue_dependencies_summary"), html_root(issue.get("body_html"), issue.get("body"))))
+    found = reader.read(n, issue.get("issue_dependencies_summary"), html_root(issue.get("body_html"), issue.get("body")))
+    if found["failed"] and not found["open"] and not found["duplicate"]:
+        raise Unread(f"could not read what #{n} depends on: {found['unread']}")
+    return reader.says(found)
 
 
 def listing(repo):
@@ -1466,17 +1476,26 @@ def left_before(st, p):
                  and x.get("updated") == p["updatedAt"] and x.get("head") == p["headRefOid"]), "")
 
 
+def waiting_prs(st):
+    """{pull request: its issue} of those left only because the issue waits for another one (#1000)."""
+    return {x["number"]: x["waits"] for x in (st.get("prs") or {}).get("left", []) if x.get("waits")}
+
+
 def next_pr(cwd, top, repo, st, lst):
     """(pull request, its issue, what the attempt keeps of it) for the first open pull request this run takes over now, or
     None when there is none. Every pull request before it that a person is needed for is written into the state with the
-    reason as soon as that is known, and no later call judges it again (left_before)."""
+    reason as soon as that is known, and no later call judges it again (left_before). Once all were looked at
+    (`done`), only those whose issue waits for another one are: one opened since is none of this part of the run."""
     prs, where = read_prs(repo), None
     me = session_login() if prs else ""
     attempted = {x["issue"] for x in st["attempts"]}
     done = {x.get("pr") for x in st["attempts"]}
     there = {p["number"] for p in prs} - done   # one that is not open any more is nothing to list
     st["prs"]["left"] = [x for x in st["prs"]["left"] if x["number"] in there]
+    again = waiting_prs(st)
     for p, n, why in sorted_out(st, prs, lst, me):
+        if st["prs"]["done"] and p["number"] not in again:
+            continue
         if p["number"] in done or left_before(st, p):   # this run had it already: the report says what became of it
             continue
         if not why and n in attempted:
@@ -1485,9 +1504,10 @@ def next_pr(cwd, top, repo, st, lst):
             where = where or check_repo(cwd, st["origin"])
             why, kept = held_back(cwd, top, repo, where, p, n, me, st["default"])
         if not why:
+            st["prs"]["left"] = [x for x in st["prs"]["left"] if x["number"] != p["number"]]   # it is not left any more
             return p, n, kept
         one = {"number": p["number"], "reason": one_line(why, REASON_MAX), "updated": p["updatedAt"], "head": p["headRefOid"],
-               **({"waits": True} if DECLARED_WAITS in why else {})}
+               **({"waits": n} if DECLARED_WAITS in why else {})}
         known = one in st["prs"]["left"]   # one that still waits was said before
         st["prs"]["left"] = sorted([x for x in st["prs"]["left"] if x["number"] != one["number"]] + [one], key=lambda x: x["number"])
         save_state(cwd, st)
@@ -1502,7 +1522,9 @@ def pr_lines(st, repo, lst):
     if st.get("prs") is None:
         return ["this run began before rest mode looked at open pull requests: it goes on with the issues, and an issue with a pull request is existing work"]
     if st["prs"]["done"]:
-        return ["open pull requests: this run has looked at them already; it goes on with the issues"]
+        waiting = [f"PR #{p} (#{n})" for p, n in waiting_prs(st).items()]
+        return ["open pull requests: this run has looked at them already; it goes on with the issues"
+                + (f", and looks again at each next at those whose issue waits for another one: {', '.join(waiting)}" if waiting else "")]
     prs, done = read_prs(repo), {x.get("pr") for x in st["attempts"]}   # those the run had already are in the report
     rows = [(p, n, left_before(st, p) or why) for p, n, why in sorted_out(st, prs, lst, session_login() if prs else "") if p["number"] not in done]
     take = [f"PR #{p['number']} (#{n})" for p, n, why in rows if not why]
@@ -1916,7 +1938,9 @@ def cmd_next(argv):
                      "branch": on if mine else None, "path": path, "review": review, **taken_over(flight),
                      **(where_it_stood(flight, st["default"]) if path == "direct-commit" else {})})
     lst = listing(repo)
-    while st.get("prs") and not st["prs"]["done"]:   # the open pull requests first (#940); a list that cannot be read ends the command
+    # The open pull requests first (#940), and later those whose issue waited for another one, which can be closed by now
+    # (#1000); a list that cannot be read ends the command.
+    while st.get("prs") and (not st["prs"]["done"] or waiting_prs(st)):
         found = next_pr(cwd, top, repo, st, lst)
         if found is None:
             st["prs"]["done"] = True
@@ -1930,7 +1954,7 @@ def cmd_next(argv):
             return emit({"next": n, "in_flight": False, "dir": flight["dir"], "root": root, "path": path, "review": review,
                          **taken_over(flight)})
     attempted = {x["issue"] for x in st["attempts"]}
-    todo = [n for n in lst["order"] if n not in attempted]
+    todo = [n for n in lst["order"] if n not in attempted and n not in waiting_prs(st).values()]   # not existing work while its pull request waits
     branches, commits = idd_branches(cwd), idd_commits(cwd, st["default"])[0]
     where = None   # the repository of the existing-work check, made once for this call
     while todo:

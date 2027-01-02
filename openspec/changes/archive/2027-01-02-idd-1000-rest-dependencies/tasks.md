@@ -7,6 +7,8 @@
 - [x] 1.5 Example「a dependency that came after the issue was handed out」：`recheck` 再讀一次；驗證：同一個 suite
 - [x] 1.6 Example「an open pull request whose issue waits for another one」：不接手，之後再看；驗證：同一個 suite
 
+- [x] 1.7 審查後的修正：在等一張沒有 PR 的 issue 的 open PR 之後還會接手；以 duplicate 結案的仍擋住；那一行可以帶原因；互相等待的成員被別的原因擋住時也寫出；讀取失敗時 `recheck` 以 3 結束；驗證：`rest-dependencies` suite，修正前 64 項有 15 項失敗
+
 ## 2. 文件
 
 - [x] 2.1 `skills/idd-all/SKILL.md` 的分類表與 `recheck`、`CHANGELOG.md`；驗證：`rest-queue` suite 的 block `the-skill`

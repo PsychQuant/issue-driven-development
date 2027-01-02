@@ -304,7 +304,7 @@ def prs_ok(prs):
     rest mode did that; it goes on with the issues. No new version of the state, so that such a run is still read."""
     return prs is None or (isinstance(prs["done"], bool) and isinstance(prs["left"], list) and all(
         isinstance(p["number"], int) and not isinstance(p["number"], bool) and isinstance(p["reason"], str)
-        and isinstance(p.get("updated", ""), str) and isinstance(p.get("head", ""), str) for p in prs["left"]))
+        and isinstance(p.get("updated", ""), str) and isinstance(p.get("head", ""), str) and (p.get("waits") is None or type(p["waits"]) is int) for p in prs["left"]))
 
 
 def usable(st, root):

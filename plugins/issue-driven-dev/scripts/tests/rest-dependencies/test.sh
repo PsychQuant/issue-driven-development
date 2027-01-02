@@ -3,6 +3,7 @@
 # The scenarios, the fake GitHub and the helpers are those of ../rest-queue (lib.sh, scenario.py, fake-gh.py).
 
 set -u
+unset CLAUDE_CODE_REMOTE CLAUDE_CODE_SESSION_ATTENDED
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 . "$HERE/../../lib/assert-helpers.sh"
 . "$HERE/../rest-queue/lib.sh"
@@ -42,6 +43,12 @@ assert_output_grep "… and the list says so" "  #6 depended on #5 was closed as
 run next > /dev/null 2>&1; run record --issue 6 --reason x > /dev/null 2>&1; run report > "$S/report.out" 2>&1
 assert_output_grep "… and the report" "it depended on #5 was closed as not planned" "$S/report.out"
 
+echo "── closed as a duplicate ──"
+new dup 5 6:by=8 7:by=5; echo duplicate > "$G/closed-8"; native 7 '[{"number":9,"state":"closed","state_reason":"duplicate"}]'
+DUP="which was closed as a duplicate: point the dependency at the issue it duplicates"
+assert_eq "the work may be open under another number: it is held" "blocked|depends on #8, $DUP" "$(of 6)"
+assert_eq "… also beside one that is open" "blocked|waits for #5; depends on #9, $DUP" "$(of 7)"
+
 # spec-example: idd-all-rest / issues that wait for each other
 echo "── issues that wait for each other ──"
 new ring 1:by=2 2:by=1 3:by=4 4:by=5 5:by=3 6:by=1 7:by=7
@@ -49,6 +56,9 @@ assert_eq "two" "blocked|waits for #2; these wait for each other: #1, #2" "$(of 
 assert_eq "three" "blocked|waits for #5; these wait for each other: #3, #4, #5" "$(of 4)"
 assert_eq "one that waits for a ring is not in it" "blocked|waits for #1" "$(of 6)"
 assert_eq "itself" "blocked|waits for #7; these wait for each other: #7" "$(of 7)"
+new ring-held 1:by=2 2:by=3,labels=parking-lot 3:by=1,blocking=upstream 4:by=5 5:labels=parking-lot; native 5 '[{"number":6,"state":"open"}]'
+assert_eq "one whose other members are held back by something else" "blocked|waits for #2; these wait for each other: #1, #2, #3" "$(of 1)"
+assert_eq "… and no ring where there is none" "blocked|waits for #5" "$(of 4)"
 
 # spec-example: idd-all-rest / a dependency that cannot be read
 echo "── another repository, and what cannot be read ──"
@@ -77,11 +87,15 @@ assert_eq "the counts of the open issues cannot be read at all: no list" "3|" "$
 
 echo "── the line in the body ──"
 new line 5 1:quote="blocked by #5" 2:quote="Blocked by #5 and #6" 3:quote="Blocked by o/r#5" 4:quote="Something else #5" 6:by=5 7
-L="${U}this line names no issue that can be told: "
-assert_eq "another letter case" "${L}blocked by #5" "$(of 1)"
-assert_eq "two in one line" "${L}Blocked by #5 and #6" "$(of 2)"
-assert_eq "a repository before the number" "${L}Blocked by o/r#5" "$(of 3)"
+L="${U}this line cannot be read: "; FORM=' — write `> Blocked by #N` or `> Blocked by #N — reason`, one issue a line'
+assert_eq "another letter case" "${L}blocked by #5$FORM" "$(of 1)"
+assert_eq "two in one line" "${L}Blocked by #5 and #6$FORM" "$(of 2)"
+assert_eq "a repository before the number" "${L}Blocked by o/r#5$FORM" "$(of 3)"
 assert_eq "another quote is no dependency" "candidate|" "$(of 4)"
+new reason 5 1:quote="Blocked by #5 — needs its schema" 2:quote="Blocked by #5 (the schema)" 3:quote="Blocked by #5（先有 schema）" \
+  4:quote="Blocked by #5 — and #6" 6 7:quote="Blocked by #5 (see o/r#6)" 8:quote="Blocked by #5 until monday"
+for n in 1 2 3; do assert_eq "a reason after the number ($n)" "blocked|waits for #5" "$(of $n)"; done
+for n in 4 7 8; do assert_grep "a second issue, or words without a mark before them ($n): not guessed at" "${L}Blocked by #5" "$(of $n)"; done
 TEXTS='import sys; sys.path.insert(0, sys.argv[1]); import dependencies, rendered; print(dependencies.body_targets(rendered.parse(sys.argv[2])))'
 reads() { python3 -B -c "$TEXTS" "$PLUGIN/scripts/lib" "$1"; }
 assert_eq "two lines of one quote" "([50, 51], [])" "$(reads '<blockquote>
@@ -109,7 +123,9 @@ run recheck --issue 5 > /dev/null 2>&1; assert_exit "nothing it waits for: goes 
 native 5 '[{"number":8,"state":"open"}]'; run recheck --issue 5 > /dev/null 2> "$S/err"
 assert_exit "a dependency since the hand-out: not implemented" 1 "$?"; assert_output_grep "… saying on what" "#5 waits for #8 — it is not implemented" "$S/err"
 echo 'gh: Not Found (HTTP 404)' > "$G/deps-5.fail"; run recheck --issue 5 > /dev/null 2> "$S/err"
-assert_exit "its dependencies cannot be read: not implemented" 1 "$?"; assert_output_grep "… saying so" "could not be read" "$S/err"
+assert_exit "GitHub refuses to say them: not implemented" 1 "$?"; assert_output_grep "… saying so" "could not be read" "$S/err"
+echo 'gh: Bad Gateway (HTTP 502)' > "$G/deps-5.fail"; run recheck --issue 5 > /dev/null 2> "$S/err"
+assert_exit "a read that failed is no verdict on the issue" 3 "$?"; assert_output_grep "… saying so" "HTTP 502" "$S/err"
 
 # spec-example: idd-all-rest / an open pull request whose issue waits for another one
 echo "── an open pull request ──"
@@ -127,5 +143,18 @@ run record --issue 7 --reason merged > /dev/null 2>&1
 issues 5:diag=premise1; native 5 '[{"number":7,"state":"closed","state_reason":"completed"}]'
 python3 -c 'import json,sys; p=sys.argv[1]; d=[x for x in json.load(open(p)) if x["number"]!=71]; json.dump(d,open(p,"w"))' "$G/prs-open.json"
 assert_eq "#7 was closed: the same run takes the pull request of #5 over" 70 "$(run next 2> "$S/err" | jget pr)"
+
+new pr-alone 5:diag=premise1 7:diag=premise1 9; pr_branch idd/5-x > /dev/null; open_pr 70 idd/5-x 5; native 5 '[{"number":7,"state":"open"}]'
+run start --path PR --review no > /dev/null 2>&1
+assert_eq "#5 waits for #7, which has no pull request: #7 is handed out as an issue" "7 <missing>" "$(run next 2> /dev/null > "$S/next"; echo "$(jget next < "$S/next") $(jget pr < "$S/next")")"
+run record --issue 7 --reason merged > /dev/null 2>&1
+pr_branch idd/7-x > /dev/null; open_pr 71 idd/7-x 7   # the pull request this very run opened for #7
+assert_eq "#7 is still open: the run goes on with #9" 9 "$(run next 2> /dev/null | jget next)"
+assert_eq "… and does not judge a pull request opened since" "<not left>" "$(left_reason 71)"
+run record --issue 9 --reason x > /dev/null 2>&1
+issues 5:diag=premise1; native 5 '[{"number":7,"state":"closed","state_reason":"completed"}]'
+assert_eq "#7 was closed: the pull request of #5 is taken over, not existing work" "5 70" "$(run next 2> "$S/err" > "$S/next"; echo "$(jget next < "$S/next") $(jget pr < "$S/next")")"
+run record --issue 5 --reason x > /dev/null 2>&1; run report > "$S/report.out" 2>&1
+refute_output_grep "… and the report does not say that it waits" "waits for #7" "$S/report.out"
 
 print_summary rest-dependencies
