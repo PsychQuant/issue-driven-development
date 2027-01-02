@@ -15,8 +15,8 @@
 # written: a new executable has to be released first.
 #
 # A release, in this order:
-#   1. Raise the version in swift/Sources/idd/Version.swift and merge it to main. Do not touch swift/release.txt: main
-#      is what users install, and the record may only name files that are there.
+#   1. Raise the version in swift/Sources/idd/Version.swift and merge it to main. Do not touch swift/release.txt: the
+#      record may only name files that are there.
 #   2. `build`, from an unchanged checkout of the tip of main, on a Mac with Swift 6.4.1 of swift.org, its static Linux
 #      SDK and Apple's `container`. DEVELOPER_ID names the certificate for codesign, NOTARY_PROFILE the keychain profile
 #      for notarytool. Nothing is published; only the file for macOS goes to Apple, which notarizes it.
