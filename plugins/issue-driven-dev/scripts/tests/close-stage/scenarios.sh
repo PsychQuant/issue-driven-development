@@ -4897,7 +4897,7 @@ group_out=$(group_init 8); assert_eq "group: init says so at the start, and reco
 assert_eq "group: … a run that does not merge is recorded as before" "0" "$(init_state PR PR yes; echo $?)"
 group_out=$(group_init "8 80"); assert_eq "group: … and so is the whole group" 0 $?
 rm -f "$C/.claude/.idd/state/idd-all-run-7.json"; group_out=$(group_init none); RC=$?
-assert_eq "group: init of a run of #7 alone: the same, and nothing is recorded" "5|1|no" "$RC|$(grep -c 'made for an issue that this run does not name: #8, #80' "$S/err")|$([ -e "$C/.claude/.idd/state/idd-all-run-7.json" ] && echo yes || echo no)"
+assert_eq "group: init of a run of #7 alone: the same, and nothing is recorded" "5|1|no" "$RC|$(grep -c 'made for an issue that this run does not name: #80, #8,' "$S/err")|$([ -e "$C/.claude/.idd/state/idd-all-run-7.json" ] && echo yes || echo no)"
 assert_output_grep "group: … and it says what to do when the number is only a related issue or a pull request" 'only a related issue or a pull request: reword the subject (rules/commit-issue-reference.md)' "$S/err"
 taken_back() { # path — a commit made for #80 on that path of the branch, taken back by a second one; the run is of #7 alone
   echo x >> "$C/$1"; git -C "$C" add "$1"; git -C "$C" commit -q -m "fix: other (#7, #80)"; git -C "$C" revert --no-edit HEAD > /dev/null
