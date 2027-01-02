@@ -61,12 +61,20 @@ assert_grep "the folder is in the round's directory, and only an engine that kno
 # ── going on with it ───────────────────────────────────────────────────────
 rm -rf "$ROOT"/idd-verify-*
 # A round with everything the engine gets, its two inputs written by the lines of the skill
-grep -E '^printf .*engine-(context|da-focus)\.md' "$SKILL" > "$W/inputs.sh"
-require "the lines that write the engine's inputs were found in the skill" test "$(wc -l < "$W/inputs.sh")" = 2
-engine_round() {
-  full_round
-  VERIFY_DIR="$D" DA_FOCUS_SUFFIX=" surfaces: #7" CONTEXT_BLOCK="$(cat "$D/context.md" "$D/ew-block.md" "$D/spec-block.md" "$D/settled.md")
-attachments: a.docx, probes below $D/probe" bash "$W/inputs.sh"; }
+{ awk '/^DATA_GUARD=/{f=1} f; f && /ATTACHMENTS UNAVAILABLE/{exit}' "$SKILL"; echo 'for f in ew-block spec-block settled; do CONTEXT_BLOCK="$CONTEXT_BLOCK"$'"'\\n\\n'"'"$(cat "$VERIFY_DIR/$f.md")"; done'
+  grep -E '^printf .*engine-(context|da-focus)\.md' "$SKILL"; } > "$W/inputs.sh"
+require "the lines that write the engine's inputs were found in the skill" test "$(grep -cE '^DATA_GUARD=|ATTACHMENTS UNAVAILABLE|^printf ' "$W/inputs.sh")" = 4
+inputs() { VERIFY_DIR="$D" CWD="$G" CLAUDE_PLUGIN_ROOT="$PLUGIN" DA_FOCUS_SUFFIX=" surfaces: #7" bash "$W/inputs.sh"; }
+engine_round() { full_round; inputs; }
+# spectra-scenario: idd-verify / A reproduction step in the issue / what a reviewer reports as an injection
+# the list of the attachments is the program's own, and a name the change brings stands under the rule of the diff there too
+mkdir -p "$G/.claude/.idd/attachments/issue-7"; echo x > "$G/.claude/.idd/attachments/issue-7/ATTMARK.docx"
+engine_round; assert_eq "the context of the engine: the same rules as in the prompts" "ISSUEBODYMARK: context; IGNORETHIS: context; EWMARK: context; ATTMARK: context" \
+  "$(told engine-context.md ISSUEBODYMARK IGNORETHIS EWMARK ATTMARK)"
+assert_output_grep "… an attachment with its path" "$G/.claude/.idd/attachments/issue-7/ATTMARK.docx" "$D/engine-context.md"
+F=".claude/.idd/attachments/issue-7/OWNMARK.docx"; echo y > "$G/$F"; printf 'diff --git a/%s b/%s\nnew file mode 100644\nindex 0000000..1234567\n' "$F" "$F" > "$D/diff.patch"; inputs
+assert_eq "… one that the change brings is read as strictly as the diff" "ATTMARK: context; OWNMARK: diff" "$(told engine-context.md ATTMARK OWNMARK)"; rm "$G/$F"
+rm "$D/diff.patch"; inputs; assert_output_grep "… a list that cannot be made is said to be missing" "ATTACHMENTS UNAVAILABLE" "$D/engine-context.md"; rm -rf "$ROOT"/idd-verify-*
 engine_round; OLD="$D"; cp -R "$OLD" "$W/old"; engine_round; NEW="$D"; cp -R "$NEW" "$W/new"
 require "two rounds of the same inputs differ in their random marks" test "$(cmp -s "$OLD/engine-context.md" "$NEW/engine-context.md"; echo $?)" = 1
 again() { # the two rounds as they were, and in the older one what two seats saved

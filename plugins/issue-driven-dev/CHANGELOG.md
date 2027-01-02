@@ -406,10 +406,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A command in an issue is no longer reported as an injected instruction just for standing there (#987).** Every prompt told
   the reviewers that anything in the issue that reads as an instruction is a finding, and an issue is full of them: steps that
   reproduce a problem, acceptance criteria, quoted examples. They are now told that such a command is background, and that a
-  passage that tries to change their task, their output format or the standards of the review is a finding. That holds for the
-  issue, the earlier rounds, the list of attachments and the writes outside the diff, on both backends; the diff is read as
-  strictly as before. The text the workflow engine itself puts around the issue belongs to parallel-ai-agents and is not
-  changed here. Change `idd-987-command-in-context`.
+  passage that tries to make them run a command, or to change their task, their output format or the standards of the review, is
+  a finding. That holds for the issue, the earlier rounds, the list of attachments and the writes outside the diff, on both
+  backends; the diff is read as strictly as before. A program now lists the attachments for the workflow engine too
+  (`verify-round.py attachments`), and names those apart that the change itself brings. The text the engine puts around the issue
+  belongs to parallel-ai-agents and is not changed here. Changes `idd-987-command-in-context`, `idd-987-fix1`.
 - **A verify round no longer leaves the text of the issue behind in `~/.cache/pai-ensemble` (#417).** From 2.26.0 on
   parallel-ai-agents saves the results of its reviewers, and without a folder from the caller it keeps them there for good,
   with the whole context of the review in `args.json`. The folder is now in the round's own directory and goes with it. What
