@@ -8,7 +8,7 @@ TBD - created by archiving change 'idd-439-labels-checked-before-create'. Update
 
 ### Requirement: Every label of a new issue is checked against the repository first
 
-Before `idd-issue` creates an issue (Step 3.A, and in Step 3.G the primary issue and every tracking issue), it SHALL ask `scripts/issue-labels.py resolve` which labels exist in the repository that issue goes to, and SHALL pass to the create only the labels that command prints. A label that does not exist SHALL NOT fail the create: the issue is created without it, and one line on stderr names the label that was left out. `idd-issue` SHALL NOT ask the person about a missing label and SHALL NOT create the label.
+Before `idd-issue` creates an issue (Step 3.A, and in Step 3.G the primary issue and every tracking issue), it SHALL ask `scripts/issue-labels.py resolve` which labels exist in the repository that issue goes to, and SHALL pass to the create only the labels that command prints. A label that does not exist SHALL NOT fail the create: the issue is created without it, and one line on stderr names the label that was left out. `idd-issue` SHALL NOT ask the person about a missing label and SHALL NOT create the label, with one exception: `evidence:sourced`, which `evidence.py label` makes when the new issue asks for a source behind every statement (capability `evidence-modes`).
 
 The label of an issue type is taken from a closed list. Only these five rows exist, and no other label name is derived from a type; the names of a row are tried from left to right and the first that exists is attached:
 
@@ -89,21 +89,6 @@ A value that is not one of the five types gets no label. A label passed as it is
 - **GIVEN** a group whose primary repository has GitHub's default labels and whose two tracking repositories each have a `feature` label
 - **WHEN** the Step 3.G block runs with the type `feature`
 - **THEN** the primary issue is created with `enhancement` and each tracking issue with `feature`
-
-<!-- @trace
-source: idd-439-labels-checked-before-create
-updated: 2026-12-18
-code:
-  - plugins/issue-driven-dev/CHANGELOG.md
-  - plugins/issue-driven-dev/scripts/issue-labels.py
-  - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
-tests:
-  - plugins/issue-driven-dev/scripts/tests/label-exists/test.sh
-  - plugins/issue-driven-dev/scripts/tests/group-primary-guard/test.sh
-  - plugins/issue-driven-dev/scripts/tests/bundle-epic-create/test.sh
-  - plugins/issue-driven-dev/scripts/tests/baseline-tag-guard/test.sh
-  - plugins/issue-driven-dev/scripts/tests/issue-labels/test.sh
--->
 
 ---
 ### Requirement: The type an existing issue declares is read with the same table
