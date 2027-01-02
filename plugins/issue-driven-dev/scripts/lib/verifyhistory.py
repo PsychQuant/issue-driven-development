@@ -1,10 +1,11 @@
-"""verifyhistory.py — the earlier verify rounds of an issue, and what a new round adds to them (#596, #647, #782, #894).
+"""verifyhistory.py — the earlier verify rounds of an issue, and what a new round adds to them (#596, #647, #782, #894, #981).
 
 `collect` reads the verify reports, fix plans and decisions on GitHub. `settled_text` is what the next round's reviewers
 get of them. `section` is the part of a report that `verify-round.py check` writes: where each thing to fix is, whether
 the last fix brought it, how large the change has become, and whether the rounds go round in circles. Where a line comes
 from is read from git, never judged.
 """
+import itertools
 import os
 import re
 
@@ -251,23 +252,42 @@ def locate(cwd, rows, places, base, head, last):
     return out
 
 
-def spot(place):
-    return re.sub(r":[0-9]+$", "", place["where"]), place["kind"].casefold()
+def path_of(place):
+    return re.sub(r":[0-9]+$", "", place["where"])
+
+
+def with_gone(cwd, rounds, head):
+    """The places of every earlier round, each with `gone`: its file was at the head of that round and is not at the head of
+    the next one, renamed or written again under another name. A path that a report does not show as it is was never there,
+    so it is not gone."""
+    files = [set(git(cwd, "ls-tree", "-r", "--name-only", "-z", h).split("\0")) for h in [r["head"] for r in rounds] + [head]]
+    return [[dict(p, gone=path_of(p) in here and path_of(p) not in later) for p in r["places"]]
+            for r, here, later in zip(rounds, files, files[1:])]
+
+
+def again(before, now):
+    """Whether `now` is the defect `before`, one round later (#981): the same kind, and in the same file, or on a line the fix
+    between the two rounds wrote, or after the file of `before` is gone."""
+    return (before["kind"].casefold() == now["kind"].casefold() and "none" not in (before["where"], now["where"])
+            and (path_of(before) == path_of(now) or now["from"] == LAST_FIX or before["gone"]))
 
 
 def convergence(rounds):
     """(state, reason) for the places of every round, oldest first. Two signs of a loop and no other (#782): all that
-    held each of the last two rounds came from the fix before it; or the same kind of defect in the same file in each of
-    the last three rounds."""
+    held each of the last two rounds came from the fix before it; or the same kind of defect in each of the last three
+    rounds, each time `again` the one before. Three defects that only share a wide name can look like the second sign: what
+    the kind is called decides, and the fix looks at that first (references/fix-rounds.md)."""
     if len(rounds) < 2:
         return "first round", ""
     if len(rounds) >= 3 and all(r and all(p["from"] == LAST_FIX for p in r) for r in rounds[-2:]):
         return "going round", "what held the last two rounds came from the fix before each of them"
     if len(rounds) >= 3:
-        same = set.intersection(*({spot(p) for p in r if p["where"] != "none"} for r in rounds[-3:]))
+        same = sorted((path_of(x), path_of(y), path_of(z), z["kind"].casefold())
+                      for x in rounds[-3] for y in rounds[-2] if again(x, y) for z in rounds[-1] if again(y, z))
         if same:
-            path, kind = sorted(same)[0]
-            return "going round", f"{kind} in ./{path} in each of the last three rounds"
+            *paths, kind = same[0]
+            files = ", then ".join("./" + path for path, _ in itertools.groupby(paths))
+            return "going round", f"{kind} in {files} in each of the last three rounds"
     return "no loop seen", ""
 
 
@@ -293,7 +313,7 @@ def section(cwd, history, rows, places, base, head):
     rounds = history.get("rounds") or []
     last = rounds[-1] if rounds else None
     own = locate(cwd, rows, places, base, head, last["head"] if last else None)
-    every = [r["places"] for r in rounds] + [own]
+    every = with_gone(cwd, rounds, head) + [own]
     out = [TITLE, "", size_line(cwd, base, head, last), "", "| " + " | ".join(COLUMNS) + " |", "|" + "---|" * len(COLUMNS)]
     for k, found in enumerate(every, 1):
         held = to_fix(rounds[k - 1]["rows"]) if k <= len(rounds) else own
