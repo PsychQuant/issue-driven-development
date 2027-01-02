@@ -114,6 +114,15 @@ if extract idd-all; then
   # a --stop value outside the three
   check idd-all "$SHOW2" "ABORT: --stop must be early, exhaustive-blocking or exhaustive-all (got 'invalid')" '#5' --stop=invalid
   check idd-all "$SHOW2" "ABORT: --stop must be early, exhaustive-blocking or exhaustive-all (got 'invalid')" '#5' --stop invalid
+  # spectra-scenario: evidence-modes / Another value is refused / A misspelt value as flag and in the configuration
+  SHOW3='echo "evidence=$EVIDENCE review=$REVIEW_FLAG"'   # #625
+  check idd-all "$SHOW3" "evidence= review=" '#5'
+  check idd-all "$SHOW3" "evidence=sourced review=--review" '#5' --evidence sourced --review
+  check idd-all "$SHOW3" "evidence=credible review=" '#5' --evidence=credible
+  check idd-all "$SHOW3" "ABORT: --evidence must be credible or sourced (got 'soruced')" '#5' --evidence=soruced
+  check idd-all "$SHOW3" "ABORT: --evidence must be credible or sourced (got '--review')" '#5' --evidence --review
+  check idd-all "$SHOW3" "ABORT: --evidence must be credible or sourced (got '(no value)')" '#5' --evidence=
+  check idd-all "$SHOW3" "ABORT: --evidence must be credible or sourced (got '(no value)')" '#5' --evidence
 fi
 
 # spec-example: idd-pr-hitl-modes / keep or delete by flag and config

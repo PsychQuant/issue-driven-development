@@ -125,6 +125,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(HERE, "lib"))
 import branchname  # noqa: E402  which branch names are an issue's own, as the push asks it (#935)
+import evidencemode  # noqa: E402  the two values of --evidence (#625)
 import intent  # noqa: E402  open clarity rows, the close stage's reading
 import openpr  # noqa: E402  which open pull request a rest run goes on with (#940), shared with the close stage
 import issuerefs  # noqa: E402  the one definition of "this text references issue N" (#368)
@@ -192,7 +193,8 @@ HELPER_PREFIX = "rest-queue: "   # what main() puts before a reason line
 PAGE = 50
 REASON_MAX = 300
 FLAGS = ("--pr", "--no-pr", "--review", "--in-chain", "--keep-branch", "--accept-no-cross-model")   # the flags without a value
-VALUED = ("--cwd", "--stop")   # the flags with a value: `--flag value` or `--flag=value`; the value is never a positional argument
+VALUED = ("--cwd", "--stop", "--evidence")   # the flags with a value: `--flag value` or `--flag=value`; the value is never a positional argument
+EVIDENCE_VALUES = "--evidence is " + " or ".join(evidencemode.MODES)   # #625: a typo must not turn the strict mode off
 TRACKER_LABELS = {"north-star", "epic"}
 PARKING_LABEL = "parking-lot"
 HELD_LABELS = TRACKER_LABELS | {PARKING_LABEL}   # the labels that keep an issue out of a run: who took one off last counts (#571)
@@ -255,12 +257,16 @@ def classify_args(argv):
         if arg in VALUED:
             if i + 1 >= len(argv) or argv[i + 1] == "" or argv[i + 1].startswith("--"):
                 return "refuse", f"{arg} needs a value"
+            if arg == "--evidence" and argv[i + 1] not in evidencemode.MODES:
+                return "refuse", EVIDENCE_VALUES
             i += 2
             continue
         flag = next((f for f in VALUED if arg.startswith(f + "=")), None)
         if flag:
             if arg == flag + "=":
                 return "refuse", f"{flag} needs a value"
+            if flag == "--evidence" and arg[len(flag) + 1:] not in evidencemode.MODES:
+                return "refuse", EVIDENCE_VALUES
         elif arg in FLAGS:
             in_chain = in_chain or arg == "--in-chain"
         elif arg.startswith("--"):
