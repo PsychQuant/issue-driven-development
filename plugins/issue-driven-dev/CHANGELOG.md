@@ -328,10 +328,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   comment in a script two calls deep stopped every merge of a repository, and the reason named only the workflow. It now
   names every place: the file, all its lines, and the files that lead there. When you have looked and nothing there runs on
   a push, name the workflow in the new field `not_publishing` of your own, untracked `.claude/.idd/local.json`; the report
-  of the run then lists what did not count. A change that may let the text run stops all the same: one that touches the file
-  with the text or a file that leads there, also only its mode, or any other file that names it, Markdown files left out.
-  `references/config-protocol.md` says what this does not see. Rest mode asks the same before it takes an open pull request
-  over, and keeps the whole reason. Changes `idd-983-publishing-in-a-comment`, `idd-983-fix1`.
+  of the run then lists what did not count. The entry holds for the workflow as it stands: a change still stops when it
+  touches the workflow, a file on the way from it to the text (also only its mode), or a file that names one of these,
+  Markdown files left out. `references/config-protocol.md` says what this does not see. Rest mode asks the same before it
+  takes an open pull request over, and keeps the whole reason in its report, also for an issue that stopped. Changes
+  `idd-983-publishing-in-a-comment`, `idd-983-fix1`, `idd-983-fix2`.
 - **The text of an issue can no longer draw a second verdict line in the output of the actionability gate (#371).** A
   `### Blocking` or `### Complexity` line that held U+2028, U+2029 or U+0085 was one indented line to `sed`, but a reader
   that breaks lines there saw a `gate #77:` line at column 0, an early `>>>raw` and text after the block. The helper now
