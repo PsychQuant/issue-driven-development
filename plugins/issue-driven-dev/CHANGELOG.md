@@ -460,6 +460,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (#998).** `marketplace-members.py` read the directory of a plugin from path entries alone (#574), so in such a
   repository every close offered every plugin. A `git-subdir` entry of the repository itself now counts with its `path`.
   The skills that it names have their present prefix, `harness-devtools:`. Change `idd-998-touched-plugin`.
+- **Checks that read a value from another bash block now run, or stop and say what was not filled in (#414).** Every Bash
+  call is a new shell, so a block of a skill cannot read a variable or a function of an earlier block. The six gates of
+  7.0.0 were only the first. Run as written, these did nothing and ended as if all was well, and now they work:
+  `/idd-issue`: the privacy level of its writes, the staging of pasted images, the check for the plugin that a source
+  needs, and the three checks of `--parent`, `--blocked-by` and `--bundle-mode` before a bundle is made. `/idd-update`:
+  the fence that keeps `--tasks-file` inside the working tree. `/idd-implement`: `--no-pr` and the rule that more than one
+  issue means a pull request; Step 5.5 ended without a push and without a word. `/idd-close`: the follow-up issues of a
+  residue. `/idd-verify`: the check whether an issue is a tracker, and the list of the issues under review. Some said what
+  was not so: `/idd-issue` reported a run log that it had not written, and could not read a new label back; `/idd-verify`
+  said that a pull request it could not read names no issue; the gate of a meeting printed nothing. A question to the
+  user now stands in the text and not as a command in the block. `block-values.py` knows six more values (`pr`, `sha`,
+  `branch`, `axis`, `mode`, `yesno`), and the test that counts such reads also sees functions, `$@` and blocks without a
+  language, for every skill. `/idd-all`, the long block of `/idd-verify` and what is left in the other skills follow.
+  Change `idd-414-silent-gates`.
 
 ## [7.2.0] - 2027-01-02
 

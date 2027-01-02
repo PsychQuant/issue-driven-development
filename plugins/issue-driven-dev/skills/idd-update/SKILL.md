@@ -276,7 +276,7 @@ python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" dir="$CWD" || exit 1
 case "$TASKS_FILE" in
   ''|*'<'*|*'>'*) echo "✗ --tasks-file：沒有填路徑（TASKS_FILE was not filled in），圍籬沒有檢查任何東西" >&2; exit 1 ;;
 esac
-RAW="$TASKS_FILE"                      # 訊息要印**使用者給的**值，不是解析後的
+RAW="$TASKS_FILE"; TOP=""              # 訊息要印**使用者給的**值，不是解析後的
 refuse() { printf '✗ --tasks-file 拒絕採用：%s\n    給定路徑：%s\n    當前 toplevel：%s\n' \
              "${1}" "$RAW" "${TOP:-<無法解析>}" >&2; TASKS_FILE=""; }
 

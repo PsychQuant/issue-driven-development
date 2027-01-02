@@ -16,7 +16,7 @@ run() { OUT=$(python3 -I "$BV" "$@" 2>"$TMP/err"); RC=$?; ERR=$(cat "$TMP/err");
 
 assert_file_exists "the helper exists" "$BV"
 
-# spec-example: skill-block-values / what the helper answers
+# spectra-scenario: skill-block-values / A placeholder that was not filled in / what the helper answers
 echo "A. values that are filled in"
 run issue=42 repo=octo-org/some.repo_1 dir="$TMP"
 assert_exit "A1 an issue number, a repo and a directory → 0" 0 "$RC"
