@@ -1460,6 +1460,13 @@ def one_line(text, limit=None):
     return text if limit is None or len(text) <= limit else text[:limit - 1] + "…"
 
 
+def issue_reason(text):
+    """The reason an issue stopped with, on one line, cut to REASON_MAX. One that names where a workflow publishes
+    (close-stage.py publishes, #983) is kept whole: a person goes to each place, and the result of the close stage,
+    the one file that had them, is deleted before the issue is recorded."""
+    return one_line(text, None if "a workflow publishes on push to " in text else REASON_MAX)
+
+
 def nums(numbers):
     return " ".join(f"#{n}" for n in numbers) or "-"
 
@@ -2017,7 +2024,7 @@ def cmd_record(argv):
         x["changed"] = [CHANGED[k] for k in reststate.AT_KEYS if seen and seen[k] != x["at"][k]]
         x["outcome"] = "closed" if state == "CLOSED" else "stopped"
         # a closed issue keeps the reason too: closed while its run reported a stop is not a finished run
-        x["reason"] = one_line(reason, REASON_MAX) or ("" if state == "CLOSED" else "no reason given")
+        x["reason"] = issue_reason(reason) or ("" if state == "CLOSED" else "no reason given")
         x["recorded_at"] = iso(now())
         x["left"] = "left" if x.get("dir") and x.get("made") else "none"   # rest mode removes no directory
         save_state(cwd, st)
@@ -2125,8 +2132,8 @@ def cmd_report(argv):
         for x in pulls:
             out.append(f"  PR #{x['pr']}, for #{x['issue']} — " + (
                 "handed out, no outcome recorded" if x["outcome"] is None else
-                f"stopped: {one_line(x['reason'], REASON_MAX)}" if x["outcome"] == "stopped" else
-                "the issue is closed" + (f"; its run reported: {one_line(x['reason'], REASON_MAX)}" if x["reason"] else "")))
+                f"stopped: {issue_reason(x['reason'])}" if x["outcome"] == "stopped" else
+                "the issue is closed" + (f"; its run reported: {issue_reason(x['reason'])}" if x["reason"] else "")))
             if x["outcome"] == "closed" and x["issue"] in open_now:
                 out.append("    open again")
             out += about(st, x) + rows_of(x["issue"])
@@ -2137,14 +2144,14 @@ def cmd_report(argv):
             out.append("the run ended before it had looked at every open pull request; no other issue was begun")
     out.append(f"closed ({len(closed)}):" + ("" if closed else " -"))
     for x in closed:   # each entry on a line of its own, the issue named once; the lines below belong to it
-        out.append(f"  #{x['issue']}" + (f" — its run reported: {one_line(x['reason'], REASON_MAX)}" if x["reason"] else ""))
+        out.append(f"  #{x['issue']}" + (f" — its run reported: {issue_reason(x['reason'])}" if x["reason"] else ""))
         if x["issue"] in open_now:   # recorded as closed by this run, and someone reopened it since
             out.append("    open again")
             out += rows_of(x["issue"])
         out += about(st, x)
     out.append(f"stopped ({len(stopped)}):" + ("" if stopped else " -"))
     for x in stopped:
-        out.append(f"  #{x['issue']} — {one_line(x['reason'], REASON_MAX)}")
+        out.append(f"  #{x['issue']} — {issue_reason(x['reason'])}")
         out += about(st, x)
         out += rows_of(x["issue"])
     if any(paths_of(x) for x in st["attempts"]):
