@@ -3378,13 +3378,13 @@ The IDD config field `cross_model_quota` SHALL choose what an unattended `idd-al
 
 Before its first verify `idd-all` SHALL read `stop_before_verify` together with the `run_id` of the record. When its own `init` wrote a record and the one there now is another run's, or there is none, it SHALL stop as a replaced run does (scenario "A replaced run stops"): no verify, no push, no pull request, and nothing removed.
 
-A run with `stop_before_verify` SHALL NOT call `idd-verify`, and its Phase 4 SHALL call neither the gate nor `next`; Phase 5 calls both with `--read-only yes`, which records nothing. It SHALL run the local CI gate and, when that lets it go on, push the branch and open the pull request. The text of the pull request SHALL say that its commits are not verified and why, that this run will not merge it and a person decides, and how to go on from verify, and SHALL NOT tick the box of verify, whatever the gate reads. The close stage SHALL stop with the same reason before it reads anything from GitHub, unless a person's recorded decision is given (`--accept-report`). The report SHALL have the reason and the reset time under `Stopped:`, with `--review` too, and under `Next:` that `/idd-verify #N --pr P` verifies the pull request without a new diagnosis or implementation, and that a fix made after it is pushed before the pull request is verified again. In a rest run the reason recorded for the issue SHALL also name the pull request and that command. The line that Phase 6 prints when it keeps the record of such a run SHALL NOT say that the close stage can run again for the same commit.
+A run with `stop_before_verify` SHALL NOT call `idd-verify`, and its Phase 4 SHALL call neither the gate nor `next`; Phase 5 calls both with `--read-only yes`, which records nothing. It SHALL run the local CI gate and, when that lets it go on, push the branch and open the pull request. The text of the pull request SHALL say that its commits are not verified and why, and SHALL NOT tick the box of verify, whatever the gate reads. Without `--review` and without a stop mode it SHALL also say that a later rest run may verify them on this branch and merge it, in the words by which a rest run knows such a pull request (requirement "Open pull requests are handled before the issues" of `idd-all-rest`), and that `/idd-all #N` goes on at once after the reset. With either of them, or when one of them cannot be read, it SHALL say instead that the run will not merge it and a person decides, and that `/idd-all #N` with the same flags goes on. It SHALL NOT name `/idd-verify #N --pr P`: after the report of that command no run merges the pull request. The close stage SHALL stop with the same reason before it reads anything from GitHub, unless a person's recorded decision is given (`--accept-report`). The report SHALL have the reason and the reset time under `Stopped:`, with `--review` too, and under `Next:` the ways to go on, in this order: `/idd-all #N` with the same flags, which takes a Diagnosis that still holds as it is and does only what is left of the implementation; `/idd-all rest`, once a person removed the directory an earlier rest run left for the issue and while no working tree of the repository has its branch checked out; and, for a person who merges, `/idd-verify #N --pr P`, which makes no new diagnosis or implementation. With the last one it SHALL say that its report is a comment on the pull request, after which neither `/idd-all` nor a rest run merges it, and that a fix made after it is pushed before the pull request is verified again. In a rest run the reason recorded for the issue SHALL also name the pull request and `/idd-all #N`, with `--review` when the run has it. The line that Phase 6 prints when it keeps the record of such a run SHALL NOT say that the close stage can run again for the same commit.
 
 #### Scenario: An overnight run waits for the complete verify
 
 - **GIVEN** an unattended run in a repository whose config has `"cross_model_quota": "stop-before-verify"`, and a quota that is used up until the next morning
 - **WHEN** the implementation is done
-- **THEN** no reviewer is dispatched, the pull request is open and says that nothing was verified, nothing is merged, and the report names the time of the reset and the command that verifies
+- **THEN** no reviewer is dispatched, the pull request is open and says that nothing was verified, nothing is merged, and the report names the time of the reset and the command that goes on
 
 ##### Example: what the field and the flag give
 
@@ -3413,8 +3413,9 @@ A run with `stop_before_verify` SHALL NOT call `idd-verify`, and its Phase 4 SHA
 
 | Run state | Gate | Text |
 | --- | --- | --- |
-| `stop_before_verify` | no report | not verified, the reason with the reset time, a person decides, how to go on; the box is not ticked |
-| `stop_before_verify` | a clean report turned up | the same |
+| `stop_before_verify` | no report | not verified, the reason with the reset time, a later rest run may verify and merge it, `/idd-all #7` goes on at once; the box is not ticked |
+| the same, of a run with `--review` or with a stop mode | no report | not verified, the reason with the reset time, a person decides, `/idd-all #7` with the same flags goes on; the box is not ticked |
+| `stop_before_verify` | a clean report turned up | the same as without a report |
 | quota used up, set to continue | no report | what the gate says, as before |
 | a new run after the reset | clean | what the gate says, as before |
 
@@ -3425,3 +3426,10 @@ A run with `stop_before_verify` SHALL NOT call `idd-verify`, and its Phase 4 SHA
 | `stop_before_verify` | clean, with the cross-model seat | stops before it reads GitHub, with the reason and the reset time |
 | the same, and a person's decision about a report made since | one MEDIUM finding | merges only with `--accept-report` |
 | recorded again after the reset, by a new `/idd-all #N` | clean, with the cross-model seat | merges |
+
+##### Example: the ways to go on
+
+| Where | What it names, in this order |
+| --- | --- |
+| `Next:` of the report, and the field in `references/config-protocol.md` | `/idd-all #N`, `/idd-all rest`, `/idd-verify #N --pr P` |
+| the reason of the issue in the total report of a rest run | the pull request and `/idd-all #N` |
