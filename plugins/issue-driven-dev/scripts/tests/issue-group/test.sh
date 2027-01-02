@@ -75,7 +75,7 @@ held_row() { # name exit-and-issue-line (of the issue held back) — the others 
     "$(printf '%s\n' "$OUT" | grep -c '^group #')|$(printf '%s\n' "$OUT" | tail -n 1)"
 }
 E4='{"kind":"E4","ref":"branch idd/80-x","branch":"idd/80-x"}'
-OURS='{"kind":"E1","ref":"PR #9","pr":9,"head":"idd/80-x","own":false}'
+OURS='{"kind":"E1","ref":"PR #9","pr":9,"head":"idd/80-x","own":false,"fork":false}'
 
 echo "── before the branch is made"
 fresh; start
@@ -92,20 +92,34 @@ held_row "another issue has a branch of its own" 82 "group #82: held back — it
 fresh; work 80="resume:$E4" 82=clear 8=clear; start; assert_eq "the main issue has a branch: it is resumed" 0 "$RC"
 fresh; work 80="resume:$E4" 82="blocked:$OURS" 8="blocked:$OURS"; start; assert_eq "the pull request of this group, from a run that stopped, does not block its issues" 0 "$RC"
 fresh; work 80=clear 82="blocked:$OURS" 8=clear; start; held_row "… it does when the main issue does not resume it" 82 "group #82: held back — work for it exists already (PR #9)"
-fresh; work 80="resume:$E4" 82="blocked:$OURS,"'{"kind":"E1","ref":"PR #7","pr":7,"head":"fix/y","own":false}' 8=clear; start
+fresh; work 80="resume:$E4" 82="blocked:$OURS,"'{"kind":"E1","ref":"PR #7","pr":7,"head":"fix/y","own":false,"fork":false}' 8=clear; start
 held_row "… and when another pull request blocks as well" 82 "group #82: held back — work for it exists already (PR #7, PR #9)"
 fresh; work 80="resume:$E4" 82="blocked:$OURS,"'{"kind":"E4","ref":"branch idd/82-y","branch":"idd/82-y"}' 8=clear; start
 held_row "… and when the issue has a branch of its own as well" 82 "group #82: held back — work for it exists already (PR #9, branch idd/82-y)"
-fresh; work 80="resume:$E4" 82=blocked:'{"kind":"E1","ref":"PR #9","pr":9,"head":"idd/801-x","own":false}' 8=clear; start
+fresh; work 80="resume:$E4" 82=blocked:'{"kind":"E1","ref":"PR #9","pr":9,"head":"idd/801-x","own":false,"fork":false}' 8=clear; start
 held_row "a branch of #801 is not one of #80" 82 "group #82: held back — work for it exists already (PR #9)"
 fresh; work 80="resume:$E4" 82=blocked:'{"kind":"E1","ref":"PR c/d#9","pr":9,"head":"idd/80-x","repo":"c/d","own":false}' 8=clear; start
 held_row "a pull request of another repository is not this group's" 82 "group #82: held back — work for it exists already (PR c/d#9)"
 fresh; work 80="resume:$E4" 82=blocked:'{"kind":"E3","ref":"PR #9","pr":9,"head":"idd/80-x","excused":false}' 8=clear; start
 held_row "a merged pull request blocks, also from the branch of the main issue" 82 "group #82: held back — work for it exists already (PR #9)"
-fresh; work 80=blocked:'{"kind":"E1","ref":"PR #7","pr":7,"head":"fix/y","own":false}' 82=clear 8=clear; start
+named() { printf '{"kind":"E7","ref":"PR #7","pr":7,"head":"%s","own":false,"fork":%s,"trusted":true}' "$1" "$2"; }   # by the Current Status of the issue
+fresh; work 80="resume:$E4" 82=blocked:'{"kind":"E1","ref":"PR #9","pr":9,"head":"idd/80-x","own":false,"fork":true}' 8=clear; start
+held_row "a pull request from a fork is not this group's, whatever its branch is called" 82 "group #82: held back — work for it exists already (PR #9)"
+fresh; work 80="resume:$E4" 82=blocked:'{"kind":"E1","ref":"PR #9","pr":9,"head":"idd/80-x","own":false}' 8=clear; start; held_row "… nor one that may be from a fork" 82 "group #82: held back — work for it exists already (PR #9)"
+fresh; work 80=clear 82="blocked:$(named fix/y false)" 8=clear; start; held_row "a pull request that the issue's Current Status names" 82 "group #82: held back — work for it exists already (PR #7)"
+fresh; work 80="resume:$E4" 82="blocked:$OURS,$(named fix/y false)" 8=clear; start
+held_row "… also beside the pull request of this group" 82 "group #82: held back — work for it exists already (PR #7, PR #9)"
+fresh; work 80="resume:$E4" 82="blocked:$(named idd/80-x false)" 8=clear; start; assert_eq "… and the one of this group does not block there either" 0 "$RC"
+fresh; work 80="resume:$E4" 82="blocked:$(named idd/80-x true)" 8=clear; start; held_row "… unless it is from a fork" 82 "group #82: held back — work for it exists already (PR #7)"
+fresh; work 80=blocked:'{"kind":"E1","ref":"PR #7","pr":7,"head":"fix/y","own":false,"fork":false}' 82=clear 8=clear; start
 held_row "the main issue is blocked" 80 "group #80: held back — work for it exists already (PR #7)"
 fresh; work 80=clear 82=unknown 8=clear; start
 assert_eq "not known goes on and is said, as for one issue" "0|group #82: go (whether work exists already is not known)" "$RC|$(line 82)"
+fresh; work 80=clear 82=unknown:'{"kind":"E4","ref":"branch idd/82-y","branch":"idd/82-y"}' 8=clear; start
+held_row "… but not when it found a branch of the issue's own" 82 "group #82: held back — it has work of its own (branch idd/82-y): run it by itself, or finish that first"
+fresh; work 80="unknown:$E4" 82="unknown:$OURS" 8=clear; start
+assert_eq "… while the main issue goes on with its branch, and the others with the pull request of this group" \
+  "0|group #80: go (whether work exists already is not known)|group #82: go (whether work exists already is not known)" "$RC|$(line 80)|$(line 82)"
 fresh; echo 1 > "$FX/work.rc"; start; assert_eq "no answer of the lookup holds every issue back" "3|3" "$RC|$(printf '%s\n' "$OUT" | grep -c 'the existing-work check gave no answer')"
 fresh; work 80=clear 82=clear; start; assert_eq "… and so does an answer that leaves one out" "3|3" "$RC|$(printf '%s\n' "$OUT" | grep -c 'the existing-work check gave no answer')"
 
@@ -191,5 +205,13 @@ jq -n --arg s "$HEAD80" '[{number: 9, body: "Refs #80, #82, #8\n\ntext", html_ur
 real() { OUT=$(python3 "$SCRIPTS/issue-group.py" start --cwd "$W/work" --repo o/r --issue "$1" --others "$2" 2>"$W/err"); RC=$?; }
 real 80 "82 8"; assert_eq "the same group goes on" "0|3" "$RC|$(printf '%s\n' "$OUT" | grep -c ': go$')"
 real 82 "80 8"; assert_eq "with another main issue it does not: the work is on the branch of #80" "3" "$RC"
+cp "$FX/pulls.json" "$W/ours.json"
+other_pull() { # the number, branch and text of a second open pull request  the repository its branch is in (1: this one)
+  jq --argjson n "$1" --arg b "$2" --arg t "$3" --argjson r "$4" '. + [.[0] + {number: $n, body: $t} | .head = {ref: $b, sha: ("a" * 40), repo: {id: $r}} | .base = {ref: "main", repo: {id: 1}}]' "$W/ours.json" > "$FX/pulls.json"
+}
+other_pull 13 idd/80-evil "Refs #82" 2; real 80 "82 8"; held_row "a pull request from a fork declares #82, on a branch with the number of #80" 82 "group #82: held back — work for it exists already (PR #13, PR #9)"
+other_pull 13 idd/80-more "Refs #82" 1; real 80 "82 8"; assert_eq "… in this repository that is a branch of #80" "0" "$RC"
+other_pull 7 fix/y "text" 1; jq '. + {author_association: "OWNER", body: (.body + "\n\n## Current Status\n\n**PR**: #7\n")}' "$FX/82.json" > "$W/82.json" && mv "$W/82.json" "$FX/82.json"
+real 80 "82 8"; held_row "the Current Status of #82 names another open pull request" 82 "group #82: held back — work for it exists already (PR #7, PR #9)"
 
 print_summary issue-group

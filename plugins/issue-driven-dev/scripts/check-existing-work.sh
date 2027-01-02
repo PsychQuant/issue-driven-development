@@ -45,6 +45,7 @@
 #      them, up to the first other word; the words PR, draft and open, brackets, backticks and emphasis may stand before
 #      one. One that is struck out or in an HTML comment is not there. An open PR further on in the line is no evidence,
 #      and "reason" names it in the same way
+# An E1 or E7 of <owner/repo> has the key "fork": whether its head is in another repository than the PR (#914). It changes no verdict here.
 # Evidence of a separate code repository (#861). When `origin` of --cwd is another repository on github.com than <owner/repo>
 # (scripts/lib/issueprs.py, place), E1, E2 and E3 are also read there, and only the full form `<owner/repo>#N` counts;
 # such an entry has a "repo" key and its ref is `PR CODE-OWNER/CODE-REPO#n`. The branches are origin's, so the default
@@ -178,7 +179,7 @@ def own(head, n):   # the same naming rule as BRANCH_OF in scripts/rest-queue.py
 
 # ── fetch once for the whole call ────────────────────────────────────────────
 base = GH_REST + ["pr-list", "--repo", repo, "--limit", str(LIMIT)]
-open_prs = gh_json(base + ["--state", "open", "--json", "number,body,headRefName,headRefOid,createdAt,url"], "gh pr list --state open")
+open_prs = gh_json(base + ["--state", "open", "--json", "number,body,headRefName,headRefOid,createdAt,url,isCrossRepository"], "gh pr list --state open")
 merged_prs = gh_json(base + ["--state", "merged", "--json", "number,body,headRefName,headRefOid,createdAt,mergedAt,url"], "gh pr list --state merged")
 open_prs = open_prs or []
 merged_prs = merged_prs or []
@@ -393,7 +394,7 @@ for n in issues:
             continue
         if declares(p["body"], n):
             ev.append({"kind": "E1", "ref": f"PR #{p['number']}", "pr": p["number"], "head": p["headRefName"],
-                       "url": p.get("url"), "own": own(p["headRefName"], n)})
+                       "url": p.get("url"), "own": own(p["headRefName"], n), "fork": p.get("isCrossRepository")})
         else:
             ev.append({"kind": "E2", "ref": f"PR #{p['number']}", "pr": p["number"], "head": p["headRefName"], "url": p.get("url")})
     shown_only = []
@@ -409,7 +410,7 @@ for n in issues:
             unread_of_issue.append(issue_errs[-1])
         for p in named:
             ev.append({"kind": "E7", "ref": f"PR #{p['number']}", "pr": p["number"], "head": p["headRefName"],
-                       "url": p.get("url"), "own": own(p["headRefName"], n), "trusted": bool(trusted)})
+                       "url": p.get("url"), "own": own(p["headRefName"], n), "fork": p.get("isCrossRepository"), "trusted": bool(trusted)})
             if trusted is False:
                 shown_only.append(f"PR #{p['number']} (E7, shown only: the author of issue #{n} cannot write to the repository)")
     if state == "OPEN":

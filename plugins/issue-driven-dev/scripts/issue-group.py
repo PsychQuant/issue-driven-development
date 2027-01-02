@@ -11,9 +11,10 @@ never leaves an issue out of the group by itself.
       check-existing-work.sh answers for it, with the group as a whole in view:
         main issue     clear or resume goes on; blocked holds back
         another issue  clear goes on; resume holds back (it has work of its own elsewhere); blocked holds back, unless
-                       all that blocks it is a pull request from the branch of the main issue: that is this group's
-                       own, from a run that stopped, and the main issue resumes it
-        any issue      unknown goes on and is said, as for one issue (spec idd-existing-work-lookup)
+                       all the work found is this group's own (ours): an open pull request from the branch of the main
+                       issue, from a run that stopped, and the main issue resumes it
+        any issue      unknown goes on and is said, as for one issue (spec idd-existing-work-lookup); for another
+                       issue only when no work of its own was found beside what could not be read
 
   issue-group.py diagnosed --repo OWNER/REPO --issue N --others "M …"
       After every issue has its Diagnosis, before the implementation. Every issue: still open; the actionability gate
@@ -122,28 +123,33 @@ def existing_work(cwd, repo, numbers):
     raise Stop("the existing-work check gave no answer for the group " + (" ".join(err.split())[:200] or f"(exit {rc})"))
 
 
-def of_main(entry, main):
-    """The evidence is an open pull request of this repository from the main issue's own branch (the naming rule of
-    check-existing-work.sh)."""
-    return entry.get("kind") == "E1" and "repo" not in entry and \
+def is_work(entry):
+    """check-existing-work.sh counts this evidence as work on the issue: an open pull request that declares it (E1) or that
+    its Current Status names (E7, when its author can write), a merged one (E3, unless the issue was reopened), a branch (E4)."""
+    kind = entry.get("kind")
+    return kind in ("E1", "E4") or kind == "E3" and not entry.get("excused") or kind == "E7" and entry.get("trusted") is True
+
+
+def ours(entry, main):
+    """The one place that says which work on another issue is this group's own: an open pull request, declared or named, of
+    this repository and not from a fork, from the main issue's own branch (the naming rule of check-existing-work.sh)."""
+    return entry.get("kind") in ("E1", "E7") and "repo" not in entry and entry.get("fork") is False and \
         re.fullmatch(rf"idd/{main}(-.*)?", entry.get("head") or "") is not None
 
 
 def check_work(found, main, n):
     """What the existing-work answer means for issue n of the group of `main`; returns a note, or stops."""
-    verdict, evidence = found[n]["verdict"], [e for e in found[n]["evidence"] if isinstance(e, dict)]
-    where = ", ".join(sorted({str(e.get("ref")) for e in evidence if e.get("kind") in ("E1", "E3", "E4")})) or "no reference given"
+    verdict, work = found[n]["verdict"], [e for e in found[n]["evidence"] if isinstance(e, dict) and is_work(e)]
+    only_ours = all(ours(e, main) for e in work)
+    where = ", ".join(sorted({str(e.get("ref")) for e in work})) or "no reference given"
     if verdict == "clear" or verdict == "resume" and n == main:
         return ""
-    if verdict == "unknown":
+    if verdict == "unknown" and (n == main or only_ours):
         return "whether work exists already is not known"
-    own_work = [e for e in evidence if e.get("kind") == "E4" or e.get("kind") == "E1" and e.get("own")]
-    blocking = [e for e in evidence if e.get("kind") == "E1" and not e.get("own") or e.get("kind") == "E3" and not e.get("excused")]
-    if verdict == "blocked" and n != main and found[main]["verdict"] == "resume" and blocking and not own_work \
-            and all(of_main(e, main) for e in blocking):
-        return ""
-    if verdict == "resume":
+    if verdict in ("resume", "unknown"):
         held(f"it has work of its own ({where}): run it by itself, or finish that first")
+    if n != main and found[main]["verdict"] == "resume" and work and only_ours:
+        return ""
     held(f"work for it exists already ({where})")
 
 
