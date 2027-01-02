@@ -1281,7 +1281,7 @@ stop_case "a change adds publishing to a script a push workflow runs (r6 #13)" "
 # #983: which text counts is ../publishing-workflows/; here, that the stage asks it of the two commits and of the user's own file.
 on_ci() { # name scripts/build.sh-on-main what-the-change-does local.json PR|direct-commit → CI on main runs a test, which names the build script
   new_scenario "${1//[^a-z]/-}" $'on: push\njobs:\n  t:\n    steps:\n      - run: bash scripts/tests/a-test.sh\n'; mkdir -p "$C/scripts/tests" "$C/.claude/.idd"
-  printf '#!/bin/bash\ngrep -q x scripts/build.sh\n' > "$C/scripts/tests/a-test.sh"; printf "$2" > "$C/scripts/build.sh"
+  printf '#!/bin/bash\ngrep -q x scripts/build.sh\n' > "$C/scripts/tests/a-test.sh"; printf "$2" > "$C/scripts/build.sh"; echo build.sh > "$C/scripts/skip.txt"
   git -C "$C" add scripts; git -C "$C" commit -q -m scripts; git -C "$C" push -q origin main
   [ "$5" = PR ] && git -C "$C" checkout -q -b idd/7-x
   [ -z "$4" ] || { printf '%s\n' "$4" > "$C/.claude/.idd/local.json"; chmod go-w "$C/.claude" "$C/.claude/.idd" "$C/.claude/.idd/local.json"; }
@@ -1291,11 +1291,20 @@ on_ci() { # name scripts/build.sh-on-main what-the-change-does local.json PR|dir
 # spectra-scenario: local-ci-gate / A reader is given a check that refuses / what each reader does with a refusal
 # the row of close-stage.py: in a tracked file the list is not read (config-source/test.sh has the other readers)
 # spectra-scenario: idd-pr-hitl-modes / the user says that a workflow does not publish / a change of the mode only
+# spectra-scenario: idd-pr-hitl-modes / the user says that a workflow does not publish / when the reason advises to name the workflow
 for row in "a comment and a command two scripts deep|$RELEASES|:||merging is a release — run with --review: $AT; a person who" \
   "how to say that it does not run|$RELEASES|:||can name the workflow in not_publishing of @C@/.claude/.idd/local.json" \
   "a named workflow|$RELEASES|:|$QUIET|" "a named workflow, and the change brings a command|$RELEASES|echo npm publish >> scripts/build.sh|$QUIET|the change touches scripts/build.sh" \
   "a named workflow, and the change makes the script executable|$RELEASES|chmod +x scripts/build.sh|$QUIET|the change touches scripts/build.sh" \
   "a named workflow, and a test that nothing names runs the script|$RELEASES|echo 'bash scripts/build.sh' > scripts/tests/b-test.sh|$QUIET|the change touches scripts/tests/b-test.sh" \
+  "a named workflow, and the change makes a link to the script|$RELEASES|ln -s ../build.sh scripts/tests/b-test.sh|$QUIET|the change touches scripts/tests/b-test.sh" \
+  "a named workflow, and the change takes the script off a list|$RELEASES|echo old.sh > scripts/skip.txt|$QUIET|the change touches scripts/skip.txt" \
+  "a named workflow, and the change edits what an npm script does|npm run release:check\n|echo {} > package.json; git add package.json|$QUIET|scripts/build.sh:1: npm run release, reached through scripts/tests/a-test.sh (named in not_publishing, but the change touches package.json)" \
+  "a list that has a workflow with a space in its name too|$RELEASES|:|{\"not_publishing\": [\".github/workflows/My tests.yml\", \".github/workflows/w.yml\"]}|" \
+  "a command in a script that the change edits|$RELEASES|echo true >> scripts/build.sh||$AT" \
+  "an action that is not there|uses: ./up\n|:||scripts/build.sh:1: uses ./up, which cannot be read, reached through scripts/tests/a-test.sh" \
+  "a named workflow with such an action|uses: ./up\n|:|$QUIET|reached through scripts/tests/a-test.sh (named in not_publishing, which does not cover what cannot be read)" \
+  "a script that begins like the listing of a folder|tree x:scripts/build.sh\n\nbash scripts/s2.sh\n|echo npm publish > scripts/s2.sh||scripts/s2.sh:1: npm publish, reached through scripts/tests/a-test.sh, scripts/build.sh" \
   "a file in a folder that is named|ls scripts/ci\n|mkdir scripts/ci; echo true > scripts/ci/release.sh||scripts/ci/release.sh: its name, reached through scripts/tests/a-test.sh, scripts/build.sh, scripts/ci" \
   "a workflow named in a tracked file|$RELEASES|git add -f .claude|$QUIET|(not_publishing was not read: @C@/.claude/.idd/local.json is tracked by git): $AT" \
   "a name that is no workflow file|$RELEASES|:|{\"not_publishing\": [\"w.yml\"]}|(not_publishing was not read: in @C@/.claude/.idd/local.json it is no list of files" \
@@ -1305,7 +1314,14 @@ for row in "a comment and a command two scripts deep|$RELEASES|:||merging is a r
   if [ -n "$e" ]; then stop_case "$a (#983)" "${e//@C@/$(cd "$C" && pwd -P)}"; else merged_case "$a (#983)"; fi
   [ "$a" != "a named workflow" ] || assert_eq "the result says what not_publishing took off (#983)" "$AT" "$(printf '%s' "$OUT" | python3 -c 'import json,sys; print(*(f"{w} ({x})" for w, x in json.load(sys.stdin)["not_publishing"].items()))')"
   [ "$a" != "a file in a folder that is named" ] || refute_grep "the change brought the file, so the reason does not speak of not_publishing (#983)" "not_publishing" "$(printf '%s' "$OUT" | field reason)"
+  case "$a" in "a comment and a command two scripts deep"|"how to say that it does not run") continue ;; esac   # the two with that advice
+  refute_grep "$a (#983): to name the workflow would change nothing, so the reason does not advise it" "can name the workflow" "$(printf '%s' "$OUT" | field reason)"
 done
+on_ci "a change of many files" "$RELEASES" 'for i in $(seq 40); do echo true > "scripts/f$i.sh"; done' "$QUIET" PR; merged_case "a named workflow, and a change of 40 other files (#983)"
+assert_eq "… git is not asked for each of the 40 (#983)" "True" "$(python3 -c 'import importlib.util as u, subprocess, sys
+calls, run = [], subprocess.run; subprocess.run = lambda *a, **k: calls.append(a) or run(*a, **k)
+s = u.spec_from_file_location("close_stage", sys.argv[1]); m = u.module_from_spec(s); s.loader.exec_module(m)
+why, excused = m.publishes(sys.argv[2], "main", *sys.argv[3:], "merging"); print(bool(excused) and not why and len(calls) < 40 or len(calls))' "$CS" "$C" "$(base_of "$SHA")" "$SHA")"
 pr_scenario quoted-decision; diag_fixture diag-layerv; python3 - "$S/gh/comments.json" <<'EOF'
 import json, sys
 cs = json.load(open(sys.argv[1]))

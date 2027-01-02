@@ -215,7 +215,7 @@ RUN_MAX = 7 * 24 * 3600   # #576: how long a run without a stop mode can go on, 
 REMOTE_WAIT = 3600        # #811: the wait for remote checks when the CI gate names none (its own default)
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
-WORKFLOW_RE = re.compile(r"\.github/workflows/[^/\s]+\.ya?ml")
+WORKFLOW_RE = re.compile(r"\.github/workflows/[^/\x00-\x1f\x7f]+\.ya?ml")
 MERGED_BRANCH = ("delete", "keep")   # #644: what the run does with its branch once its pull request is merged
 # A close keyword next to an issue reference in any form GitHub acts on:
 # `#N`, `owner/repo#N`, or an issue/PR URL. Unlike idd-verify Step 0.8's
@@ -2085,8 +2085,33 @@ def workflow_files(cwd, ref):
 
 
 def read_at(cwd, ref, path):
+    """The text of a file at a commit, the list of the names in a folder, or None when there is neither."""
     rc, out, err = run_cmd([GIT, "-C", cwd, "show", f"{ref}:{path}"])
+    if rc == 0 and out.startswith("tree ") and git(cwd, "cat-file", "-t", f"{ref}:{path}") == "tree":   # a file can begin so too
+        return out.split("\n")[2:-1]
     return out if rc == 0 else None
+
+
+def changed_texts(cwd, old, new):
+    """{path: its texts at the two commits} for every path that differs between them, read by one git process. The text of a
+    symbolic link is its target (`git grep` would leave it out); a submodule has none."""
+    raw = git(cwd, "diff-tree", "-r", "-z", "--no-renames", old, new).split("\0")   # ":<mode> <mode> <id> <id> <letter>", path, …
+    sides = []
+    for meta, path in zip(raw[::2], raw[1::2]):
+        meta = meta[1:].split()
+        sides += [(path, blob) for mode, blob in zip(meta[:2], meta[2:4]) if mode not in ("000000", "160000")]
+    end = f"end-{secrets.token_hex(16)}"   # no object has this name: cat-file says so on a line, after each text
+    with tempfile.TemporaryFile("w+") as asked:
+        asked.write("".join(f"{blob}\n{end}\n" for _, blob in sides))
+        asked.seek(0)
+        rc, out, err = run_cmd([GIT, "-C", cwd, "cat-file", "--batch"], stdin=asked)
+    found = out.split(f"\n{end} missing\n")
+    if rc != 0 or len(found) != len(sides) + 1 or not all(t.startswith(f"{blob} blob ") for t, (_, blob) in zip(found, sides)):
+        raise Stop(f"could not read the files that differ between {old[:12]} and {new[:12]}: {err.strip()[:200]}")
+    texts = {}
+    for text, (path, _) in zip(found, sides):
+        texts.setdefault(path, []).append(text.partition("\n")[2])
+    return texts
 
 
 def not_publishing(cwd):
@@ -2121,14 +2146,15 @@ def publishes(cwd, default, before, after, doing, config_cwd=None):
     counted}), for the workflows of both commits (scripts/lib/workflows.py; unknown counts as yes). `doing`: what the reason
     calls that move. config_cwd: where the user works, when `cwd` is another repository that has the commits."""
     named, path, unread = not_publishing(config_cwd or cwd)
-    changed = changed_paths(cwd, git(cwd, "merge-base", before, after), after)   # in rest mode a branch can be behind `before`
+    base = git(cwd, "merge-base", before, after)   # in rest mode a branch can be behind `before`
     trees = [(workflow_files(cwd, ref), functools.lru_cache(maxsize=None)(functools.partial(read_at, cwd, ref))) for ref in (before, after)]
-    counted, excused, would_help = workflows.publishes(trees, default, named, changed)
+    counted, excused, would_help = workflows.publishes(trees, default, named, changed_paths(cwd, base, after),
+                                                       functools.lru_cache(maxsize=None)(lambda: changed_texts(cwd, base, after)))
     if not counted:
         return "", excused
     why = f"a workflow publishes on push to {default}: {doing}" + (f" (not_publishing was not read: {unread})" if unread else "")
     why += ": " + ", ".join(f"{w} ({places})" for w, places in counted.items())
-    if would_help:
+    if would_help and not unread:   # a list that is not read takes nothing off, whatever a person adds to it
         why += (f"; a person who has looked there and found that nothing of it runs on a push can name the workflow in "
                 f"not_publishing of {path} — a run does not do that by itself")
     return why, excused
