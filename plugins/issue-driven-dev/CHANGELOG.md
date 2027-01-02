@@ -341,6 +341,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   list between two pages (it is reopened, or an open one is closed). The list of open pull requests is
   read page by page too, up to 1000 instead of 100: in a repository with 116 of them, every issue was `unknown` and a rest
   run tried each one in vain. With 1000 or more, `/idd-all rest` begins no run and says why. Change `idd-955-merged-list-down-to-the-issue`.
+- **The reviewers of `/idd-verify` can be given a copy that your own command prepares (#893).** With `verify_copy` in
+  your `.claude/.idd/local.json`, the round clones the repository, runs that command in the clone, for example to take
+  out a test target that reaches real data, and tells every reviewer to work there. What the command left is committed
+  in the clone, so that a checkout or a clone of it does not bring the test back. When the copy cannot be made, no
+  reviewer is dispatched. Without the field nothing changes. Change `idd-893-verify-copy`.
+- **`close-stage.py settle-merge` refuses what `push` refuses (#761).** In the directory of a rest run that recorded the
+  issue, or that was stopped, it answers `unsettled` and names `/idd-close` instead of handing over the close.
+- **The rows the verify of PR #962 left open, and the old locks of #612.** Change `idd-888-verify-962-low-rows`.
+  - The guardrail table of `/idd-all` said that a remote check that cannot be read counts as failed. It never did: the
+    close stage stops with `not known:` and records no failure (#888).
+  - Going on with a Plan issue while a person is there, `/idd-plan` now gets the address of the newest Verify with open
+    rows, puts those rows first in the plan, and hands them to `idd-implement` (#350).
+  - Reviewers are told that an archived change is not held against the code whatever the issue declares about its specs,
+    also `legacy`, `third-party-clone` and `declined` (#901).
+  - When the local CI gate could not stop its check, the close stage names the process group in the reason it stops (#884).
+  - A clone made with `idd-clone.py create --dir` is found again after the main folder was moved, and the mark of a clone
+    that is used again names the main folder where it is now (#880).
+  - `/idd-all rest` takes the comment `## Spec tasks (change …)` for what it is, a comment of IDD, and no longer leaves the
+    pull request to a person because of it; the same for ``## Open change `…` `` and `## Plan Aborted` from before the pull
+    request was opened. After that they are a person's decision, and still hold it back (#940, #497).
+  - A tree lock of the old format, without a start time, no longer counts as held when its pid belongs to a process that
+    started more than an hour after the lock was written (#612).
 - **An issue of a rest run that takes longer than 24 hours can be merged (#911).** Nothing writes the state of a rest
   run while one issue is in flight, and after 24 hours the close stage no longer found the run: `rest-review` printed
   `unreadable`, and the issue stopped at verified although the session still held the run. For an issue whose record

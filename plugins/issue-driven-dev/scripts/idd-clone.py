@@ -391,13 +391,21 @@ def own_folder(top):
 
 def usable(top, n, dest, url):
     """The mark of the clone at `dest` when create may hand it out again, else None: one that create made for this main
-    folder. At the usual place, also one whose mark names a main folder that is gone: that folder was moved."""
-    mark = made_here(top, n, dest)
-    if not mark and dest == default_place(top, n) and workdirs.own_git_dir(dest):
-        old = read_mark(os.path.join(dest, ".git"))
-        mark = old if old and old["issue"] == n and not os.path.lexists(old["root"]) else None
+    folder (ours)."""
+    mark = ours(top, n, dest, given_places(top).get(n))
     rc, got, _ = git(dest, "remote", "get-url", "origin") if mark else (1, "", "")
     return mark if rc == 0 and same_origin(top, url, got) else None
+
+
+def ours(top, n, dest, known):
+    """The mark of the clone of #n at `dest` when `create` made it for this main folder, else None. One whose mark names a
+    main folder that is gone counts too at the usual place, and when this main folder's record (`known`) names it: the
+    record is in the main folder's git directory and moves with it, so that folder was moved (#880)."""
+    mark = made_here(top, n, dest)
+    if mark:
+        return mark
+    mark = made_here(top, n, dest, moved=True)
+    return mark if mark and (dest == default_place(top, n) or (known and known in (dest, mark.get("dir")))) else None
 
 
 def where(top, n, want):
@@ -405,13 +413,13 @@ def where(top, n, want):
     An issue has one clone (#880): Stop 4 when it has one elsewhere, and when the recorded one is not at its place now,
     because it may be away or moved and hold commits that are nowhere else."""
     known, usual = given_places(top).get(n), default_place(top, n)
-    if known and made_here(top, n, known):
+    if known and ours(top, n, known, known):
         if want and not same_dir(want, known):
             raise Stop(4, f"the clone of #{n} is already at {known}; work there, or remove it with cleanup first")
         return known, True
     dest = want or usual
     if known:
-        mark = made_here(top, n, dest)
+        mark = ours(top, n, dest, known)
         if mark and mark.get("dir") == known:
             return dest, True   # that clone, moved by hand
         what = "what is there now is not that clone" if os.path.lexists(known) else "nothing is there now"
@@ -425,15 +433,16 @@ def where(top, n, want):
 
 
 def settle(top, n, dest, mark):
-    """The record and the mark of a clone that is used again name the place it is at."""
+    """The record and the mark of a clone that is used again name the place it is at, and its mark the main folder where
+    that is now."""
     given = dest if dest != default_place(top, n) else None
     if given_places(top).get(n) != given:
         why = record_place(top, n, given)
         if why:
             raise Stop(3, f"the place of the clone could not be recorded: {why}")
-    if mark.get("dir") != given:
+    if mark.get("dir") != given or not same_dir(mark["root"], top):
         try:
-            write_mark(os.path.join(dest, ".git"), dict({k: v for k, v in mark.items() if k != "dir"},
+            write_mark(os.path.join(dest, ".git"), dict({k: v for k, v in mark.items() if k != "dir"}, root=top,
                                                         **({"dir": given} if given else {})))
         except OSError as exc:
             raise Stop(3, f"the mark of the clone could not be written: {exc.strerror or exc}")
@@ -560,13 +569,16 @@ def home(root):
     return top, None
 
 
-def made_here(top, n, dest):
-    """The mark of the clone of #n at `dest`, when it is one `create` made for the main folder `top`; else None."""
+def made_here(top, n, dest, moved=False):
+    """The mark of the clone of #n at `dest`, when it is one `create` made for the main folder `top`; else None. `moved`:
+    when it is one made for a main folder that is not there now, instead."""
     gitdir = os.path.join(dest, ".git")
     if os.path.islink(dest) or not os.path.isdir(dest) or os.path.islink(gitdir) or not os.path.isdir(gitdir):
         return None
     mark = read_mark(gitdir)
-    if not mark or mark["issue"] != n or not same_dir(mark["root"], top):
+    if not mark or mark["issue"] != n:
+        return None
+    if os.path.lexists(mark["root"]) if moved else not same_dir(mark["root"], top):
         return None
     rc, got_top, _ = git(dest, "rev-parse", "--show-toplevel")
     rc2, got_dir, _ = git(dest, "rev-parse", "--absolute-git-dir")
@@ -841,7 +853,8 @@ def cleanup(n, root):
     rc, url, _ = git(top, "remote", "get-url", "origin")
     rc2, got, _ = git(dest, "remote", "get-url", "origin") if mark else (1, "", "")
     if not mark or rc != 0 or rc2 != 0 or not same_origin(top, url, got):
-        raise Stop(4, f"{dest} is not the clone this helper made for #{n} from this folder's origin; nothing was removed")
+        raise Stop(4, f"{dest} is not the clone this helper made for #{n} from this folder's origin; nothing was "
+                      f"removed. When this main folder was moved since, run create {n} first: it takes the clone back")
     lock_id = f"idd-clone-cleanup-{secrets.token_hex(4)}"
     ns = f"refs/idd-clone-cleanup/{lock_id}/"   # the refs of this run's own fetch; removed before the second look
     refused = take_lock(dest, lock_id)

@@ -2543,6 +2543,20 @@ OUT=$(settle_at --rest-token "$K"); rc=$?
 assert_eq "settle-merge with the earlier token: exits 4, and the result is as it was" "4|same" "$rc|$(sres_same)"
 OUT=$(settle_at); rc=$?
 assert_eq "settle-merge without a token while the run goes on: exits 4, and the result is as it was" "4|same" "$rc|$(sres_same)"
+RST="$(state_file)"; cp "$RST" "$S/run-before"
+for how in "stop|the rest run was stopped" "record|recorded the issue"; do   # #761: as push, which refuses both
+  python3 - "$RST" "${how%%|*}" <<'OVER_PY'
+import json, sys
+p, how = sys.argv[1:]; r = json.load(open(p))
+if how == "stop": r["stop"] = {"reason": "a person stopped it", "at": "2026-11-25T00:00:00Z"}
+else: next(a for a in r["attempts"] if a["issue"] == 5)["outcome"] = "stopped"
+json.dump(r, open(p, "w"))
+OVER_PY
+  OUT=$(settle_at --rest-token "$L"); rc=$?
+  assert_eq "settle-merge, the run over for #5 (${how%%|*}): unsettled, and the result is as it was" "3|unsettled|same" "$rc|$(printf '%s' "$OUT" | jget status)|$(sres_same)"
+  assert_grep_re "… and the reason says why, and how the issue is closed" "${how##*|}.*/idd-close #5" "$(printf '%s' "$OUT" | jget reason)"
+  cp "$S/run-before" "$RST"
+done
 OUT=$(settle_at --rest-token "$L"); rc=$?
 assert_eq "settle-merge with the new token, #5 open: merged, closes true, claim mine" "0|merged|true|mine" "$rc|$(printf '%s' "$OUT" | jget status)|$(printf '%s' "$OUT" | jget closes)|$(printf '%s' "$OUT" | jget claim)"
 assert_eq "and the result says whose the close is now, and whose it was" "$(python3 -c 'import sys; sys.path.insert(0,sys.argv[1]); import reststate; print(reststate.digest(sys.argv[2])+"|"+reststate.digest(sys.argv[3]))' "$PLUGIN/scripts/lib" "$L" "$K")" "$(jfield "$SRES" answered_to)|$(jfield "$SRES" taken_from)"
@@ -3315,7 +3329,11 @@ bot-said|5:diag=premise1||said 5 bot:ci "done" 2026-11-25T00:00:00Z|-
 own-remark|5:diag=premise1||said 5 tester "wait with this one" 2026-11-25T00:00:00Z|this account commented on the issue
 own-remark-edited|5:diag=premise1||said 5 tester "wait with this one" 2026-10-01T00:00:00Z 2026-11-25T00:00:00Z|this account commented on the issue
 own-verify-remark|5:diag=premise1||said 5 tester "## Verify this by hand first" 2026-11-25T00:00:00Z|this account commented on the issue
-own-pipeline|5:diag=premise1||for b in "## Verify: #5 — round 1" "## Verify (via PR #77)" "<!-- idd:comment type=implementation-complete -->\n## Implementation Complete" "## Implementation Plan" "<!-- idd:dashboard -->\nx" "<!-- idd:followup-ledger v1 5 -->\nx" "## Local CI: pass"; do said 5 tester "\$b" 2026-11-25T00:00:00Z; done|-
+own-pipeline|5:diag=premise1||for b in "## Verify: #5 — round 1" "## Verify (via PR #77)" "<!-- idd:comment type=implementation-complete -->\n## Implementation Complete" "## Implementation Plan" "## Spec tasks (change idd-5-x)\n\n1. x" "<!-- idd:dashboard -->\nx" "<!-- idd:followup-ledger v1 5 -->\nx" "## Local CI: pass"; do said 5 tester "\$b" 2026-11-25T00:00:00Z; done|-
+own-abort-before|5:diag=premise1||said 5 tester "## Plan Aborted\n\nno" 2026-11-10T00:00:00Z|-
+own-abort-after|5:diag=premise1||said 5 tester "## Plan Aborted\n\nno" 2026-11-25T00:00:00Z|this account commented on the issue
+own-open-change-before|5:diag=premise1||said 5 tester '## Open change \`idd-5-x\`\n\nx' 2026-11-10T00:00:00Z|-
+own-open-change-after|5:diag=premise1||said 5 tester '## Open change \`idd-5-x\`\n\nx' 2026-11-25T00:00:00Z|this account commented on the issue
 own-decision-before|5:diag=premise1||said 5 tester "<!-- idd:comment type=decision date=2026-11-10 -->\n## Decision" 2026-11-10T00:00:00Z|-
 own-decision-after|5:diag=premise1||said 5 tester "<!-- idd:comment type=decision date=2026-11-25 -->\n## Decision" 2026-11-25T00:00:00Z|this account commented on the issue
 issue-edited|5:diag=premise1||printf '{"userContentEdits":{"totalCount":1,"nodes":[{"editedAt":"2026-11-25T00:00:00Z","editor":{"login":"alice"}}]}}' > "\$G/meta-5.json"|alice edited the issue text after

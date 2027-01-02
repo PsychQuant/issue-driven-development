@@ -101,7 +101,7 @@ wrules "$PLUGIN"; assert_exit "fixture: the real verify-round.py accepts the con
 wrules "$STUB"; assert_exit "verify-round.py takes the shared check's refusal of a file with verify_forbidden: exit 2" 2 "$RC"
 assert_grep "… and says what the check said" "refused-by-the-stub" "$OUT"
 assert_true "… and no rules are written" "[ -z \"\$(ls '$W/round')\" ]"
-cfg '{"ci":{"command":"true"}}'; wrules "$STUB"; assert_exit "… of a file without it: passed over" 0 "$RC"; assert_grep "… and named" "is not read for verify_forbidden" "$OUT"
+cfg '{"ci":{"command":"true"}}'; wrules "$STUB"; assert_exit "… of a file without it: passed over" 0 "$RC"; assert_grep "… and named" "is not read for verify_forbidden or verify_copy" "$OUT"
 # the closed list of the specification is the code's: who asks the module, tests apart
 assert_eq "no other program asks the check" "scripts/idd-ci-gate.sh scripts/lib/configcopy.py scripts/project-test.py scripts/verify-round.py " \
   "$(cd "$PLUGIN" && grep -rlE '(configsource|source|configcopy)\.(check|untracked)\(' scripts --include=*.py --include=*.sh | grep -v '^scripts/tests/' | LC_ALL=C sort | tr '\n' ' ')"

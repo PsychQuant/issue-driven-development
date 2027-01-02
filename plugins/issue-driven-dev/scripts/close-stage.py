@@ -2368,11 +2368,11 @@ def local_instead(cwd, repo, sha, st, text, idle):
                f"the local CI gate cannot take their place ({CI_GATE_RESULTS.get(rc, 'an unknown code')}, exit {rc})")
         raise CIStop(f"guardrail 2 (CI checks) — {text}; no step of them ran, so no check of this commit has failed; "
                      f"{rerun_text(repo, idle)}; {how}")
-    rc = local_ci(cwd, sha, "--mode", "local")
+    rc, left = local_ci(cwd, sha, "--mode", "local")
     if rc != 0:
         word = CI_GATE_RESULTS.get(rc, "an unknown code")
         raise CIStop(f"guardrail 2 (CI) — {text}; the local CI gate ran in their place and ended with {word} (exit {rc}) "
-                     f"for {sha[:7]}; run scripts/idd-ci-gate.sh run --commit {sha[:7]} --mode local to see it",
+                     f"for {sha[:7]}; run scripts/idd-ci-gate.sh run --commit {sha[:7]} --mode local to see it{left}",
                      result=word if rc in (1, 2) else None)
     return passed
 
@@ -2416,14 +2416,14 @@ def ci_guardrail(cwd, sha, st):
     — Phase 4.5 ran that check on this commit already."""
     if stored_pass(cwd, sha, st):
         return "pass"
-    rc = local_ci(cwd, sha)
+    rc, left = local_ci(cwd, sha)
     if rc == 0:
         return "pass"
     if rc == 10:
         return "remote"
     word = CI_GATE_RESULTS.get(rc, "an unknown code")
     raise CIStop(f"guardrail 2 (CI) — the local CI gate ended with {word} (exit {rc}) "
-                 f"for {sha[:7]}; run scripts/idd-ci-gate.sh run --commit {sha[:7]} to see it",
+                 f"for {sha[:7]}; run scripts/idd-ci-gate.sh run --commit {sha[:7]} to see it{left}",
                  result=word if rc in (1, 2) else None)   # not-configured and error say nothing about the commit
 
 
@@ -3259,7 +3259,8 @@ def cmd_settle(argv):
                   run it goes with are removed, so the next init starts from the arguments of this call
       merged      (0) the pull request is merged. `closes` true: this session closes the issue (claim mine). `closes`
                   false: another session does (claim other), or the claim could not be written (unwritten)
-      unsettled   (3) it cannot be read whether a merge happened: everything is kept
+      unsettled   (3) it cannot be read whether a merge happened, or the rest run of this directory recorded the issue or
+                  was stopped (#761): everything is kept
     A merge answered to a session whose token is no longer the run's is handed to the session that gives the run's token
     when GitHub reads the issue as open: a person makes sure the earlier session has stopped before a take-over (what a
     rest run does not guard against, 6), and a claim only says that a session once had the close, not that it made it.
@@ -3293,6 +3294,16 @@ def cmd_settle(argv):
             mine = mine_of(token)
             if kind in ("none", "other"):
                 return answer("none")
+            # #761: as push does. The token says whose directory this is; the close of a merge also needs the work to be
+            # going on. Once the run is over (its report), a call without a token settles what is left here.
+            rest = reststate.run_at(root) if root else None
+            flight = flight_of(rest, int(n)) if rest else None
+            if rest and (rest.get("stop") or not flight or not at_dir(flight, cwd)):
+                over = ("the rest run was stopped (rest-queue.py stop)" if rest.get("stop") else
+                        f"the rest run does not have #{n} in flight any more (it recorded the issue)" if not flight else
+                        f"this directory is not the one the rest run made for #{n} (its path, its mark or its origin changed)")
+                return answer("unsettled", 3, reason=f"{over}, so it settles no merge here and everything is kept; read the pull "
+                              f"request, and when it is merged close the issue with /idd-close #{n}")
             if kind == "merged":
                 if prior.get("repo", repo) != repo or prior.get("issue", int(n)) != int(n):
                     return answer("unsettled", 3, reason="the result here records a merge of another repository or issue: it is kept")

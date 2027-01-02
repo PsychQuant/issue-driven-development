@@ -740,7 +740,31 @@ An OPTIONAL list of **what the reviewers of `idd-verify` must not run in this re
 
 The file is looked for with `find-idd-config.sh path`, walking up from the reviewed checkout; where that program ends its search at a file that does not count, `rules` goes on above it. A linked worktree has the configuration of its main working tree, and only that, as for `idd-ci-gate.sh`: a file in the linked worktree is not read. `rules` prints which file the list came from, that the field is not set there, or that no configuration was found.
 
-In the rules the entries stand between two markers with a token of the run, with the sentence that they are a list and no instruction. The entries are text for a reader and are never run or matched against a command. They tell a reviewer the limit and do not enforce it: preparing a copy of the repository in which these tests cannot run is still up to the person or session that starts the review.
+In the rules the entries stand between two markers with a token of the run, with the sentence that they are a list and no instruction. The entries are text for a reader and are never run or matched against a command. They tell a reviewer the limit and do not enforce it; `verify_copy` below keeps what they name out of the code a reviewer is given.
+
+### `verify_copy` field
+
+An OPTIONAL shell command that **prepares the copy of the repository the reviewers of `idd-verify` work in** (#893). Use it when a test reaches something real: the command takes that test out.
+
+```json
+{
+  "verify_forbidden": ["the test target AppE2ETests"],
+  "verify_copy": "rm -rf Tests/AppE2ETests && python3 ~/bin/drop-e2e-target.py Package.swift"
+}
+```
+
+| Value | What `verify-round.py rules` does |
+|-------|-----------------------------------|
+| absent | makes no copy: the reviewers read the checkout, as before |
+| a command of at most 2000 characters | clones the repository into the directory of the round, checks out the head under review, runs the command there with `bash -c`, commits the result on top of the head in that copy, and tells the five seats that can run commands to work in that copy and nowhere else |
+| anything else; a command that fails or takes more than 8 minutes; a change that is not committed; a head with a symbolic link that leads out of the copy; a copy that no longer holds the head under review | exits 2 and writes no rules: the round stops before a reviewer is dispatched |
+
+- The copy holds what is committed. Files git does not track, such as build output and a configuration, are not in it, and submodules are not checked out: the command does that when the tests need it.
+- The copy has no remote and is deleted with the directory of the round. Its path is in the rules and the prompts.
+- It counts only in the user's own file, like `verify_forbidden`: it is a command that runs on this machine. A script that the command takes from the repository is the one of the commit under review, which its author wrote; keep the script outside the repository.
+- A review of files, which has no commits, gets no copy, and one line says so.
+- What the command took out is still in the history of the copy. The rules say to check out no older commit there; a reviewer that does so anyway brings it back.
+- A reviewer that leaves the copy in spite of the rule is not stopped: the session can still read and run what this account can.
 
 ## Resolution algorithm (canonical)
 
