@@ -15,9 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **The candidates of `/idd-route:recommend` are the recorded agents (PsychQuant/issue-driven-development#950).** The default was a list of 4.x models, so records of newer ones, and of `claude-fable-*`, matched no candidate. The skill now asks `scripts/route-candidates.py` of the `issue-driven-dev` plugin; without that plugin, pass `--candidates`. The README, `CLAUDE.md` and the descriptions name no model list any more.
 - `/idd-route:backfill` says that the pinned binary writes `claude-opus-4.7` for every branch that is not a codex one, whichever model did the work.
+- **`/idd-route:backfill` counts first and writes only after you agreed (PsychQuant/issue-driven-development#964).** The first run is a dry run. Without `--since` there is no lower date any more; the skill used to pass 2026-01-01.
 
 ### Fixed
 
+- **`/idd-route:backfill` and `/idd-route:stats` run as they are written (PsychQuant/issue-driven-development#964).** The backfill passed `--gh-token`, an option that the binary does not have, so every run ended with an error and wrote nothing. Both read a folder that nobody had set, so `stats` looked at a file that is not there and said that there is no data. Both blocks now carry their values at the start, and stop with one line that names the value when one is missing or wrong. The text of the backfill says what v0.3.0 does: Complexity, round trips and outcome are fixed values and are not read from the issue, `HIGH` and `CRITICAL` findings are not counted, and a run never ends when the comments of one issue are longer than 64 KB. Change `idd-964-route-blocks`.
 - **`/idd-route:backfill` no longer presents a guessed `Simple` as a parsing rule (#338).** The skill said that a diagnosis
   without a tier falls back to `Simple`. It now says what the Complexity column of backfilled records is: a best-effort
   value for statistics, in which `Simple` can also mean "no usable tier", and which must not be read as the verdict of the

@@ -22,12 +22,26 @@ Thin skill — `idd-route-wrapper.sh stats ...` 直接 forward。
 
 ## Execution
 
+把開頭兩個值換成這次的參數（單引號包住，值裡的 `'` 寫成 `'\''`；路徑寫完整，`~` 在單引號裡不會展開）。沒有給 `--decay-half-life-days` 時第二行不必改。
+
 ```bash
+REPO_PATH='<repo_path>'
+DECAY='<days>'
+
+# The line was left as it is: the default.
+case "$DECAY" in '<'*|'') DECAY=30 ;; esac
+
+STOP=''
+if [ ! -d "$REPO_PATH" ]; then STOP="REPO_PATH is not a folder: $REPO_PATH"
+elif ! [[ "$DECAY" =~ ^[0-9]+$ ]]; then STOP="DECAY is not a whole number of days: $DECAY"
+fi
+[ -z "$STOP" ] || { echo "idd-route stats: not run: $STOP" >&2; exit 1; }
+
 STATS=$(realpath "$REPO_PATH")/.claude/.idd/routing-stats.jsonl
 
-${CLAUDE_PLUGIN_ROOT}/bin/idd-route-wrapper.sh stats \
+"${CLAUDE_PLUGIN_ROOT}/bin/idd-route-wrapper.sh" stats \
   --stats-file "$STATS" \
-  --decay-half-life-days "${DECAY:-30}"
+  --decay-half-life-days "$DECAY"
 ```
 
 ## 輸出
