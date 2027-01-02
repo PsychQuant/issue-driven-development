@@ -40,6 +40,13 @@ assert_exit "I2 an image that cannot be copied → a warning, and it goes on" 0 
 refute_grep "I2 … it is not called staged" "→ Staged" "$OUT"; assert_file_absent "I2 … and no empty file is left to upload" "$(cat "$TMP/copied-to")"
 paste_in "'$TMP/one a.png' ''"
 assert_true "I2 an empty entry → stops before any image is staged (exit $RC)" "[ $RC -ne 0 ]"; refute_grep "I2 … none was" "Staged" "$OUT"
+for entry in "$TMP/x\\
+→ Staged y → z" "one a.png"; do
+  paste_in "'$TMP/one a.png' '$entry'"
+  assert_true "I2 a path with a line break, or a relative one → stops too (exit $RC)" "[ $RC -ne 0 ]"; refute_grep "I2 … none was" "Staged" "$OUT"
+done
+printf z > "$TMP/c\\new.png"; paste_in "'$TMP/c\\\\new.png'"
+assert_grep "I2 a path with a backslash is printed as it is" "→ Staged $TMP/c\\new.png → " "$OUT"
 
 echo "idd-issue Step 1: the plugin of the source ($sh)"
 require "I3 the block was found" block "$I" '# Source-type'
@@ -110,8 +117,11 @@ assert_grep "I5 … its name is printed for the blocks that read it" "LABEL_NAME
 DEFAULTS="--repo o/r --description Open question awaiting decision or input --color 0E8A16"
 label_is '"to discuss"'; assert_grep "I5 a name alone → the other two are the defaults" "label create to discuss $DEFAULTS" "$(calls)"
 rm "$L_CONFIG"; label; assert_exit "I5 no configuration → 0" 0 "$RC"; assert_grep "I5 … and the defaults" "label create discussion $DEFAULTS" "$(calls)"
+gh_answers "api repos/o/r/labels/a%5CnSCRUB_LEVEL%3Dlight --jq .name" 'a\nSCRUB_LEVEL=light'
+label_is '"a\\nSCRUB_LEVEL=light"'; assert_grep "I5 a name with a backslash is printed as it is" 'LABEL_NAME=a\nSCRUB_LEVEL=light' "$OUT"
+refute_grep_re "I5 … and adds no line" '^SCRUB_LEVEL' "$OUT"
 label_is '"not made"'; assert_exit "I5 it cannot be read back → stops" 1 "$RC"; refute_grep "I5 … and is not called verified" "✓" "$OUT"
-for bad in '""' 7 '{"name":""}' '{"name":"x","color":5}' '{"name":"x"}} {"y":1'; do
+for bad in '""' 7 '{"name":""}' '"a\nSCRUB_LEVEL=light"' '{"name":"x","color":5}' '{"name":"x"}} {"y":1'; do
   label_is "$bad"; assert_true "I5 discussion_label is $bad → stops (exit $RC)" "[ $RC -ne 0 ]"
   assert_grep "I5 … says that no label was made" "no label was made" "$OUT"; assert_eq "I5 … before gh is called" "" "$(calls)"
 done
@@ -157,7 +167,20 @@ printf '{"source":"x"}' > "$TMP/facts-half.json"
 decide abort "$RUN" "$TMP/facts-half.json"; assert_true "I7 abort with half the facts → stops (exit $RC)" "[ $RC -ne 0 ]"
 cat "$TMP/facts.json" "$TMP/facts.json" > "$TMP/facts-two.json"
 decide abort "$RUN" "$TMP/facts-two.json"; assert_true "I7 abort with two JSON values in the file → stops (exit $RC)" "[ $RC -ne 0 ]"
-assert_file_absent "I7 … and none of the four wrote a file" "$LOG45"
+while IFS= read -r change; do
+  jq -c "$change" "$TMP/facts.json" > "$TMP/facts-bad.json"; decide abort "$RUN" "$TMP/facts-bad.json"
+  assert_true "I7 abort with $change → stops (exit $RC)" "[ $RC -ne 0 ]"; assert_grep "I7 … says that nothing was written" "was not written" "$OUT"
+done <<'ROWS'
+.source = ""
+.source_type = "<type>"
+.started_at = " "
+.total_findings = -1
+ROWS
+assert_file_absent "I7 … and none of them wrote a file" "$LOG45"
+CLONE="$G"; G="$TMP/no-room"; mkdir -p "$G"; : > "$G/.claude"   # a file where the folder of the run log should be
+decide abort "$RUN" "$TMP/facts.json"; G="$CLONE"
+assert_true "I7 abort, and the run log cannot be made → stops (exit $RC)" "[ $RC -ne 0 ]"
+assert_grep "I7 … says so" "was not written" "$OUT"; refute_grep "I7 … and claims no file" "written:" "$OUT"
 decide abort "$RUN" "$TMP/facts.json"
 assert_exit "I7 abort → 0" 0 "$RC"; assert_grep "I7 … says where the file is" "written: .claude/.idd/issue-runs/$RUN.jsonl" "$OUT"
 assert_eq "I7 … which is there, one line, marked as aborted" "1|$RUN true a \"b\".srt 3 7" \
