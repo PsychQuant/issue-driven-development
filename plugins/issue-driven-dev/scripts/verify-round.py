@@ -21,6 +21,10 @@ The round's files live in one directory. Every value arrives as an argument: a B
   rules --dir D --profile P [--spec-form F] [--cwd C]
                                      rules_<seat>.md: IDD's own review rules, for the prompt of each seat (#798), with what
                                      `verify_forbidden` in the user's own configuration for C says must not be run (#893)
+  evidence --dir D --repo O/R --issues "N M" [--evidence credible|sourced] [--cwd C]
+                                     for an issue that asks for a source behind every statement (#625): rules_sources.md and
+                                     sources.md, for the seat `requirements` alone. Any other issue: nothing. exit 3: it is
+                                     not known what the issue asks for, and no reviewer is dispatched
   probe --codex-call P [--dir D] [--model M] [--max-time S]
                                      one short request: can the cross-model seat run? (#629) exit 0 yes ·
                                      10 its quota is used up · 11 cannot tell (dispatch the seat as usual). The answer is
@@ -67,13 +71,15 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "lib"))
 import codexprobe  # noqa: E402
 import configsource  # noqa: E402
+import diagnosis  # noqa: E402
+import evidencemode  # noqa: E402
 import folderid  # noqa: E402
 import gh_rest  # noqa: E402
 import mainworktree  # noqa: E402
 import quotaseat  # noqa: E402
 import reviewrules  # noqa: E402
 import verifyhistory  # noqa: E402
-from ghread import Stop  # noqa: E402
+from ghread import Stop, issue_comments, issue_view, operator_login  # noqa: E402
 
 ROLES = ("requirements", "logic", "security", "regression", "devils-advocate")
 MARK = ".idd-verify-round"
@@ -686,6 +692,43 @@ def cmd_rules(a):
     print(f"rules_<seat>.md written for {', '.join(reviewrules.SEATS)}; {said}")
 
 
+def cmd_evidence(a):
+    """The rule about sources and what it is held against, each in a file of its own (#625): one seat gets them, and the
+    files of every other seat are the same whether an issue asks for sources or not."""
+    d, cwd = os.path.abspath(round_dir(a.dir)), a.cwd or os.getcwd()
+    rule, data = os.path.join(d, "rules_sources.md"), os.path.join(d, "sources.md")
+    for old in (rule, data):
+        if os.path.exists(old):
+            os.unlink(old)
+    parts, found, asked = [], [], []
+    for n in a.issues.split():
+        if not re.fullmatch(r"[0-9]+", n):
+            raise Fail(64, "--issues takes numbers")
+        try:
+            issue = issue_view(a.repo, n)
+            mode, _ = evidencemode.resolve(a.evidence, a.repo, labels=[x["name"] for x in issue.get("labels") or []], cwd=cwd)
+            if mode != "sourced":
+                continue
+            newest, _ = diagnosis.latest(issue_comments(a.repo, n), operator_login)
+        except evidencemode.Refused as why:
+            raise Fail(why.code, f"{why}. Dispatch no reviewer")
+        except Stop as why:
+            raise Fail(3, f"{why}, so it is not known what issue #{n} asks for. Dispatch no reviewer")
+        asked.append(f"#{n}")
+        parts.append(f"ISSUE #{n}")
+        for where, text in (("the issue", requirements_part(issue.get("body") or "")[0]), ("its newest Diagnosis", newest)):
+            got = evidencemode.pointers(text, cwd)
+            found += got
+            parts.append(f"The pointers in {where}, as a program read them:\n" + ("\n".join(json.dumps(x, ensure_ascii=False) for x in got) or "(none)"))
+        parts.append(newest or "No Diagnosis by an author who counts stands on this issue.")
+    if not asked:
+        return
+    write(data, fenced("SOURCES", "\n\n".join(parts)) + "\n")
+    write(rule, reviewrules.SOURCES.format(reference=os.path.abspath(reviewrules.EVIDENCE), data=data) + "\n")
+    print(f"→ {', '.join(asked)} asks for a source behind every statement: {len(found)} pointer(s), "
+          f"{sum(x['result'] == 'broken' for x in found)} of them broken; rules_sources.md goes to the seat requirements alone")
+
+
 def cmd_probe(a):
     if a.max_time < 1:
         raise Fail(64, "--max-time takes seconds")
@@ -1075,6 +1118,9 @@ def cmd_lens_prompt(a):
     rules = read(os.path.join(d, f"rules_{a.role}.md"), "the review rules").strip()
     if not rules:
         gone(f"the review rules (rules_{a.role}.md)")
+    sources = os.path.join(d, "rules_sources.md")
+    if a.role == "requirements" and os.path.exists(sources):   # #625: this one seat opens the sources
+        rules += "\n\n" + read(sources, "the rule about the sources").strip()
     if (settled_place(d) in rules) != os.path.exists(os.path.join(d, "settled.md")):
         raise Fail(2, "the review rules and settled.md do not go together: run `rules` again, after `history`. No prompt was written")
     if not has_text(os.path.join(d, "context.md")):
@@ -1586,6 +1632,7 @@ def main(argv):
     add("save", dir=req, role={"required": True, "choices": ROLES}, file={}, transcript={}, append={"action": "store_true"})
     add("history", dir=req, repo=req, issues=req, base=req, head=req, cwd={})
     add("rules", dir=req, profile=req, spec_form={}, cwd={})
+    add("evidence", dir=req, repo=req, issues=req, evidence={}, cwd={})
     add("probe", codex_call=req, dir={}, model={}, max_time={"type": int, "default": codexprobe.SECONDS})
     add("codex-prompt", dir=req)
     add("show-text", dir=req, cwd={}, base=req, head=req)

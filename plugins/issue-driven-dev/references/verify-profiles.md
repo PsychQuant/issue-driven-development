@@ -16,7 +16,7 @@ engine 層的 composability primitive 早已存在（pai-ensemble 接受 `profil
 
 DA（devil's advocate）在所有 profile 都存在 — 變的是 focus 文本，不是機制。
 
-reviewer 不能跑的指令（#893）在所有 profile 都要給：`verify-round.py rules` 寫的規則檔，`code` 以外的每個 lens 都用 `rules_requirements.md`（那時四份 lens 的內容相同），DA 用 `rules_devils-advocate.md`。它不是 lens 文本，接在 focus 後面。manual fan-out 由 `lens-prompt` 接好。
+reviewer 不能跑的指令（#893）在所有 profile 都要給：`verify-round.py rules` 寫的規則檔，`code` 以外的每個 lens 都用 `rules_requirements.md`（那時四份 lens 的內容相同），DA 用 `rules_devils-advocate.md`。它不是 lens 文本，接在 focus 後面。manual fan-out 由 `lens-prompt` 接好。issue 要求每一句都有來源時（#625，[`evidence-modes.md`](evidence-modes.md)），`rules_sources.md` 只接在第一個 lens（`code` 是 `requirements`）。
 
 **席位（manual fan-out，#887）**：存檔、規則檔與 prompt 檔都用固定的五個席位名稱（requirements、logic、security、regression、devils-advocate）。`code` 以外的 profile，四個 lens 依表格順序放進前四席，`verify-round.py lens-prompt` 直接讀本檔的表格與 `**DA focus**：` 那一行，所以改這兩處的格式時那支程式也要改。設定檔自訂的 profile 用 `--focus-file` 給每一席的文字，用 `--lenses` 給 lens 的數目。
 

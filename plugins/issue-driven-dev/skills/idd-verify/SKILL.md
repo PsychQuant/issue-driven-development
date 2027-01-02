@@ -9,7 +9,7 @@ description: |
   支援 external-agent / PR mode（v2.37.0+）：`--pr <N>` 驗證外部 agent（Codex/Copilot）開的 PR，PR 是 master comment、ref'd issue 拿 pointer；`--commits N` / `--since <ref>` / `--branch <name>` 為其他輸入來源；缺 flag 時 auto-detect 本地 commits 與 open PR 並 AskUserQuestion。
   Use when: 實作完成後、commit 之前；或外部 agent 開了 PR 要回頭驗證。
   防止的失敗：自以為修好了，沒跑驗證；外部 agent 的 PR 沒走 IDD discipline。
-argument-hint: "#issue [#issue ...] [engine] [--loop] [--pr N] [--commits N] [--branch X] [--since REF] [--cwd /path/to/clone] [--accept-no-cross-model] e.g. '#42', '#42 --pr 123', '#42 --commits 3', '#34 #36 #38' (cluster verify), '--pr 123' (auto-discover issues), '#43 --cwd /path/to/other/repo' (cross-repo)"
+argument-hint: "#issue [#issue ...] [engine] [--loop] [--pr N] [--commits N] [--branch X] [--since REF] [--cwd /path/to/clone] [--accept-no-cross-model] [--evidence credible|sourced] e.g. '#42', '#42 --pr 123', '#42 --commits 3', '#34 #36 #38' (cluster verify), '--pr 123' (auto-discover issues), '#43 --cwd /path/to/other/repo' (cross-repo)"
 allowed-tools:
   - Bash(codex:*)
   - Bash(git:*)
@@ -89,6 +89,7 @@ PR mode 下：
 /idd-verify #42 --profile prose --file <path>   → prose profile 驗一份文件（git repo optional，#258）
 /idd-verify #42 --profile academic --dir <path> → academic profile 驗一個目錄（遞迴 bundle）
 /idd-verify #42 --accept-no-cross-model → 探測到 Codex 額度用完時不問、不停，這一輪不含跨模型（報告照實寫，/idd-all 不會自動合併）
+/idd-verify #42 --evidence sourced  → 一席 reviewer 打開 issue 與 Diagnosis 的每一個來源核對（#625，references/evidence-modes.md）
 /idd-verify                         → 通用 code review（無 issue）
 ```
 
@@ -664,6 +665,8 @@ ${SPEC_BLOCK}"
 [ -z "${BASE_SHA:-}" ] || python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" show-text --dir "$VERIFY_DIR" --cwd "${CWD:-$PWD}" --base "$BASE_SHA" --head "$FROZEN_SHA"
 [ -z "${BASE_SHA:-}" ] || python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" history --dir "$VERIFY_DIR" --repo "$GITHUB_REPO" --issues "$REFD_ISSUES ${PR:-}" --base "$BASE_SHA" --head "$FROZEN_SHA" --cwd "${CWD:-$PWD}"
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" rules --dir "$VERIFY_DIR" --profile "${VERIFY_PROFILE:-code}" ${SPEC_FORM:+--spec-form} ${SPEC_FORM:+"$SPEC_FORM"} --cwd "${CWD:-$PWD}" || exit 1
+# #625：issue 要求每一句都有來源時，多寫 requirements 那一席的規則與資料；沒有要求時什麼都不寫、不印。使用者給了 --evidence 就加在這一行
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" evidence --dir "$VERIFY_DIR" --repo "$GITHUB_REPO" --issues "$REFD_ISSUES" --cwd "${CWD:-$PWD}" || exit 1
 [ ! -s "$VERIFY_DIR/settled.md" ] || CONTEXT_BLOCK="${CONTEXT_BLOCK}
 
 $(cat "$VERIFY_DIR/settled.md")"
@@ -727,7 +730,7 @@ PAI_ENGINE="${PAI_DIR}/workflows/ensemble-workflow.js"
     findings = Workflow(scriptPath="$PAI_ENGINE_COPY",
                         args={profile: 'custom',
                               customLenses: [
-                                {key: 'requirements', focus: "whether the diff covers every requirement of the ref'd issue(s); flag uncovered or mis-covered requirements." + $RULES_REQUIREMENTS + $PROBE_NOTE},
+                                {key: 'requirements', focus: "whether the diff covers every requirement of the ref'd issue(s); flag uncovered or mis-covered requirements." + $RULES_REQUIREMENTS + $PROBE_NOTE + $RULES_SOURCES},   # $RULES_SOURCES：有 rules_sources.md 時是一個空行加上它的全文，沒有就是空的（#625）
                                 {key: 'logic',        focus: 'logic correctness, edge cases, null/empty handling, off-by-one, and error paths.' + $RULES_LOGIC + $PROBE_NOTE},
                                 {key: 'security',     focus: 'injection, authz/authn, hardcoded secrets, unsafe input handling, path traversal.' + $RULES_SECURITY + $PROBE_NOTE},
                                 {key: 'regression',   focus: 'scope creep, side effects on existing behavior, and unrelated changes.' + $RULES_REGRESSION + $PROBE_NOTE}],
@@ -1157,7 +1160,7 @@ done
 
 四份 lens 報告都存檔之後，再產生 Devil's Advocate 的（同一行，`--role devils-advocate`）：它列出四份報告的路徑，少一份就停下。**有一席沒有交出報告時，不等五席都完成**：先對那一席做 2.5b（重派一次），第二次仍沒有就做 2.5c（自己代審並存檔），四份都有了再產生 Devil's Advocate 的。
 
-引擎（Tier 1）不用這些檔：它的 `customLenses[].focus` 照上面〈Backend 解析鏈〉接上規則與 `$PROBE_NOTE`；`code` 以外的 profile，每個 lens（鍵名不在上面四個之中，也可能不只四個）都接 `rules_requirements.md`，那時四份 lens 的規則相同。
+引擎（Tier 1）不用這些檔：它的 `customLenses[].focus` 照上面〈Backend 解析鏈〉接上規則與 `$PROBE_NOTE`；`code` 以外的 profile，每個 lens（鍵名不在上面四個之中，也可能不只四個）都接 `rules_requirements.md`，那時四份 lens 的規則相同；`$RULES_SOURCES`（#625）只接在第一個 lens。
 
 每一席都用這一則派席訊息，只換 `<席位>`，不加別的內容：
 
@@ -1558,7 +1561,7 @@ done
 
 | 類別 | 判斷標準 | 處置 |
 |------|---------|------|
-| **Blocking** | 直接違反 issue 要求、邏輯錯誤、安全漏洞 | 必須修復後重跑 verify |
+| **Blocking** | 直接違反 issue 要求（含它要求的來源對不上，#625）、邏輯錯誤、安全漏洞 | 必須修復後重跑 verify |
 | **In-scope fix** | 屬於本 issue 範圍但非阻擋性（如 description 不精確、spec 過時） | 本次修復。每一列都是 LOW、INFO 或 P3 時不需重跑 verify；有一列高於 LOW 時判定寫 FAIL，修正之後要再跑一輪（Step 5c，#891） |
 | **Follow-up** | 不屬於本 issue 範圍的改善建議（如共用函式的行為、缺少上限） | → Step 5b 問使用者 |
 | **Rejected** | 查證後不成立的意見（重現不出來、引用的程式碼不是那樣） | 留在表內、寫出理由；`/idd-all` 不越過它自動 merge（#392） |
