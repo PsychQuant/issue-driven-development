@@ -738,21 +738,22 @@ In the rules the entries stand between two markers with a token of the run, with
 
 ### `verify_fix_rounds` field
 
-An OPTIONAL field with one value: every verify round of this repository is a full one, also the round after a small fix, which would otherwise have three reviewers (#578; when that is, and which three: [`verify-round.md`](verify-round.md), section 小修正輪).
+An OPTIONAL field that turns small-fix rounds on: the verify round after a small fix then has three Claude reviewers instead of five, beside the cross-model one (#578; when that is, and which three: [`verify-round.md`](verify-round.md), section 小修正輪).
 
 ```json
 {
-  "verify_fix_rounds": "full"
+  "verify_fix_rounds": "small"
 }
 ```
 
 | Value | What `verify-round.py shape` does |
 |-------|-----------------------------------|
-| absent | looks at the other conditions; when one of them does not hold, the round is a full one |
-| `"full"` | the round is a full one |
-| anything else, or a config file that cannot be read or is not one JSON object | the round is a full one: no value asks for fewer reviewers |
+| absent, or anything but `"small"` | every round is a full one, as before #578 |
+| `"small"` | looks at the other conditions; when one of them does not hold, the round is a full one |
 
-For one round, `idd-verify --full-round` does the same. The field can only ask for more review, so unlike `verify_forbidden` it counts in every configuration file, also in one that is tracked by git: the one `find-idd-config.sh path` finds for the reviewed checkout, and, in a linked worktree, the one of its main working tree too.
+It is off by default because the bar set for it, not fewer findings of MEDIUM or above, was not met in the one sample that was measured: two old rounds of #603, where two MEDIUM findings came back as LOW. The first round after it is turned on is a full one: the later ones are counted from it. For one full round, call `idd-verify --full-round`.
+
+The field asks for less review, so it counts only where the commit under review cannot bring it: in `.claude/.idd/local.json` at the top of the main working tree of the reviewed repository, under the conditions of `ci.command` (untracked, yours, not writable by others, no symbolic link). Other folders and the old file names are not looked at. `shape` prints why small-fix rounds are off.
 
 ## Resolution algorithm (canonical)
 

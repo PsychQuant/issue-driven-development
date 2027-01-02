@@ -89,7 +89,7 @@ PR mode 下：
 /idd-verify #42 --profile prose --file <path>   → prose profile 驗一份文件（git repo optional，#258）
 /idd-verify #42 --profile academic --dir <path> → academic profile 驗一個目錄（遞迴 bundle）
 /idd-verify #42 --accept-no-cross-model → 探測到 Codex 額度用完時不問、不停，這一輪不含跨模型（報告照實寫，/idd-all 不會自動合併）
-/idd-verify #42 --full-round        → 小修正之後也派完整的一輪（#578；平常由程式決定，見 references/verify-round.md〈小修正輪〉）
+/idd-verify #42 --full-round        → 小修正之後也派完整的一輪（#578；設定檔打開了小修正輪時才有差別，見 references/verify-round.md〈小修正輪〉）
 /idd-verify                         → 通用 code review（無 issue）
 ```
 
@@ -151,7 +151,7 @@ idd-verify #NNN
 → 6 個 findings 合併去重 → 呈現結果
 ```
 
-小修正之後的那一輪可以只有三席（#578）：什麼時候、是哪三席，見 [`references/verify-round.md`](../../references/verify-round.md)〈小修正輪〉。有一個條件不成立就是上面這六席。
+每一輪都是上面這六席。使用者可以在自己的設定檔寫 `"verify_fix_rounds": "small"`，讓小修正之後的那一輪只派三個 Claude 席位（#578）：預設關著的原因、條件與是哪三席，見 [`references/verify-round.md`](../../references/verify-round.md)〈小修正輪〉。
 
 **為什麼 6 個？**
 - 5 個 Claude reviewers 各為獨立 `Agent(subagent_type=general-purpose)` call，平行 spawn、用文字回傳；Devil's Advocate 在其他 4 份報告存檔後才 spawn，讀取 + 反駁（#52、#130、#504，詳見 Step 2 Engine note）
@@ -561,7 +561,7 @@ ${EW_BLOCK}"
 
 # Staged to a FILE, and every consumer on the manual fan-out reads it from there:
 # verify-round.py puts the text, between its markers, into the prompt file of each
-# of the five Claude seats (lens-prompt, #887) and into codex-prompt.md (#349). No
+# of each Claude seat of the round (lens-prompt, #887) and into codex-prompt.md (#349). No
 # prompt is written by hand, so no placeholder can reach a reviewer unfilled.
 #
 # When the file is missing, lens-prompt stops and codex-prompt says UNAVAILABLE;
@@ -715,8 +715,8 @@ PROBE_NOTE=" Probe dir: $VERIFY_DIR/probe — any test data or probe you make go
 # 把印出的那一行告訴使用者。結束碼 0 或 11（分不清）→ 照常派出；10（額度用完）→ 照 references/verify-round.md〈額度用完時〉：
 # attended 沒帶 --accept-no-cross-model 就先問，unattended 沒帶就在這裡停下；接受的話 CODEX_ENABLED=false，seat 記 quota
 若 $CODEX_ENABLED: python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" probe --dir "$VERIFY_DIR" --codex-call "$PAI_CODEX_CALL" --model "$CODEX_MODEL"
-# 完整的一輪，還是小修正之後的小輪（#578）：由 shape 決定，把印出的那一行告訴使用者。engine 是 team 或 codex 時不跑這一步，照完整的一輪做
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" shape --dir "$VERIFY_DIR" --profile "${VERIFY_PROFILE:-code}" --cwd "${CWD:-$PWD}" --cross-model yes   # 沒派 Codex 時：額度用完寫 quota，其餘寫 no；使用者帶了 --full-round 就加在後面
+# 完整的一輪，還是小修正之後的小輪（#578）：由 shape 決定，把印出的那一行告訴使用者；使用者沒有在設定檔打開時，一律是完整的一輪。engine 是 team 或 codex 時不跑這一步
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" shape --dir "$VERIFY_DIR" --profile "${VERIFY_PROFILE:-code}" --cwd "${CWD:-$PWD}"   # 使用者帶了 --full-round 就加在後面
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" codex-prompt --dir "$VERIFY_DIR"
 若 $CODEX_ENABLED: CODEX_SEAT=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" codex-seat --dir "$VERIFY_DIR" --codex-call "$PAI_CODEX_CALL")
 否則: python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" seat --dir "$VERIFY_DIR" --skipped cloud   # 探測說額度用完時寫 quota；使用者同意這輪不含跨模型的其他情況寫 declined；engine team 寫 team
@@ -821,7 +821,8 @@ TaskCreate(name="triage_followup_issues", description="Step 5b (#753): 對每一
   ```bash
   # >>> findings-presence
   [ -d "$VERIFY_DIR" ] || echo "GONE     $VERIFY_DIR"
-  for name in $(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" seats --dir "$VERIFY_DIR" | sed 's/^/findings_/') codex; do
+  SEATS=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" seats --dir "$VERIFY_DIR") || exit 1
+  for name in $(printf '%s\n' "$SEATS" | sed 's/^/findings_/') codex; do
     if [ -s "$VERIFY_DIR/$name.md" ]; then echo "present  $name.md"; else echo "MISSING  $name.md"; fi
   done
   # <<< findings-presence
@@ -1144,9 +1145,9 @@ Exit code:
 > out. When the directory is gone (the loop above prints `GONE`, the helper exits 4), start a new round and say which
 > files were lost; never read it as "no findings". Why, and what the helper does: [`references/verify-round.md`](../../references/verify-round.md).
 
-**五席的 prompt 由程式產生（#887）**：`lens-prompt` 從這一輪的目錄組出 `$VERIFY_DIR/prompt_<席位>.md`，印出路徑。coordinator 不寫、不貼、不摘要 prompt，派席時只給這個路徑。裡面有：這一席的任務、審查規則（`rules_<席位>.md` 的全文，#798；不能跑的指令也在裡面，#893）、探針放哪裡（#590）、怎麼交報告（#504、#537）、受審的 checkout 與 commit、diff 的路徑，以及需求、之前各輪、diff 外的寫入、規格對照、附件的路徑。後面這幾份資料與 `codex-prompt` 用同一段程式放進去，別人寫的文字都在資料標記之間（#872）。
+**每個 Claude 席位的 prompt 由程式產生（#887）**：`lens-prompt` 從這一輪的目錄組出 `$VERIFY_DIR/prompt_<席位>.md`，印出路徑。coordinator 不寫、不貼、不摘要 prompt，派席時只給這個路徑。裡面有：這一席的任務、審查規則（`rules_<席位>.md` 的全文，#798；不能跑的指令也在裡面，#893）、探針放哪裡（#590）、怎麼交報告（#504、#537）、受審的 checkout 與 commit、diff 的路徑，以及需求、之前各輪、diff 外的寫入、規格對照、附件的路徑。後面這幾份資料與 `codex-prompt` 用同一段程式放進去，別人寫的文字都在資料標記之間（#872）。
 
-派第一波之前產生這一輪每個 lens 的（完整的一輪四個，小修正輪一或兩個，#578）：
+派第一波之前產生這一輪每個 lens 的（完整的一輪四個，小修正輪兩個，#578）：
 
 ```bash
 # >>> lens-prompts
@@ -1184,7 +1185,7 @@ If you cannot read all of it, answer only PROMPT NOT READ and review nothing.`
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" save --dir "$VERIFY_DIR" --role '<role>' --file "$VERIFY_DIR/returned.txt"
 ```
 
-`<role>` 換成這份報告的作者：`requirements`、`logic`、`security`、`regression`、`devils-advocate`，或小修正輪的 `fix-check`。同一個 reviewer 之後又送來更正時，再跑一次並加 `--append`：兩則都留著，同標題的 finding 以後到的為準。
+`<role>` 換成這份報告的作者：`requirements`、`logic`、`security`、`regression`、`devils-advocate`，或小修正輪的 `fix-check`；這一輪沒有的席位 `save` 不收。同一個 reviewer 之後又送來更正時，再跑一次並加 `--append`：兩則都留著，同標題的 finding 以後到的為準。
 
 `save` 以 1 結束而說 reviewer 讀不到 prompt 檔時（它只回 `PROMPT NOT READ`），那一席沒有報告：確認檔案在，再照 2.5b 重派。
 
@@ -1272,7 +1273,7 @@ case "$CURRENT_SHA" in ''|*[!0-9a-f]*) stop "the head of the $INPUT_SOURCE under
 if [ "$CURRENT_SHA" != "$FROZEN_SHA" ]; then
   echo "✗ Diff-freshness gate: 受審的 head 已從 ${FROZEN_SHA:0:7} 移到 ${CURRENT_SHA:0:7} — ensemble verdicts 描述的是舊 snapshot。"
   echo "  拒絕 aggregate。補救：re-freeze + 對 delta 補審一輪（R2 round）：照順序重做 get_diff_and_issue（diff、BASE_SHA、FROZEN_SHA）、"
-  echo "  規格對照（spec-block.md）、verify-round.py history、rules、五席的 lens-prompt（codex-prompt 也重做），再重派，"
+  echo "  規格對照（spec-block.md）、verify-round.py history、shape、rules、這一輪每一席的 lens-prompt（codex-prompt 也重做），再重派，"
   echo "  或 revert mid-review commits 後重比對。不得把 stale verdicts 轉貼到未審的 HEAD。"
   exit 1   # abort aggregate — findings 保留為 R1 素材,不作最終 verdict
 fi
@@ -1450,7 +1451,7 @@ X / Y requirements addressed
 - 0 Blocking 而有一列以上嚴重度高於 LOW（不是 LOW、INFO 或 P3）的 `In-scope fix` 時，判定寫 `FAIL`：這一輪還有要修的，不是「驗過的版本」（Step 4.5 只在 PASS 打 tag，#891）。寫成 `PASS` 的報告 `verify-round.py check` 不讓它貼。
 - `### 要求覆蓋率` 的 `X / Y requirements addressed` 一定要寫；判定 PASS 時 X 必須等於 Y（沒滿足的要求是 Blocking finding，不是 PASS），少了這一行 gate 判讀不出來。
 - Severity 是 CRITICAL、HIGH、P0 或 P1 的意見歸成 `Follow-up` 時，`/idd-all` 不會越過它自動 merge：嚴重的意見歸為範圍外，要由人同意（#392 verify r5 #4）。
-- `### Engine` 下恰好一行 `R / T reviewers completed`：T 是這一輪派出的 reviewer 數（每個 lens、Devil's Advocate、cross-model 各算一個；小修正輪就是 `shape` 印出的 T，#578），R 是交出結果的數，數字取自引擎回報的完成數，不是預設值。判定 PASS 的報告少了這一行，gate 讀不出來；R 小於 T 就是 verify 降級跑，`/idd-all` 不自動 merge（#392 verify r7）。
+- `### Engine` 下恰好一行 `R / T reviewers completed`：T 是這一輪派出的 reviewer 數（每個 lens、Devil's Advocate、cross-model 各算一個；小修正輪的 Claude 席位是 `seats` 印出的三個，#578），R 是交出結果的數，數字取自引擎回報的完成數，不是預設值。判定 PASS 的報告少了這一行，gate 讀不出來；R 小於 T 就是 verify 降級跑，`/idd-all` 不自動 merge（#392 verify r7）。
 - reviewer 沒交出結果、由 coordinator 代審時，照 Step 2.5 寫 `### Process Gaps`；報告裡任何地方出現 `Process Gaps` 這兩個字（不分大小寫），`/idd-all` 就不自動 merge（verify 降級跑，r5 #22）。沒有降級就不要寫這一節，也不要寫「Process Gaps：無」。
 - 判定與分類只出現在判定行與 Findings 表。**其他行、標題、粗體標籤都不要以這些字開頭**：`PASS`、`FAIL`、`PASSED`、`FAILED`、`CONDITIONAL`、`Verdict:`（或「判定：」「結論：」）、`Blocking`、`In-scope fix`、`Follow-up`、`Rejected`、`Needs decision`（複數、前面加 emoji、包在斜體裡都一樣）；報告的標題（`## Verify: #N`）裡也不要寫 PASS 或 FAIL。gate 會把這種行讀成第二個判定或表格外的 finding，整份報告讀不出來（#392 verify r7）。句子中間提到這些字沒有關係，例如「第 1 輪的 2 項 Blocking 都已修」。
 - 有 `Severity` 欄的表一定要有 `Action` 欄（而且是最後一欄）；其他用途的表不要用 `Severity` 當欄名。
@@ -1753,7 +1754,7 @@ git diff > "$QUICK_DIR/diff.patch"
 
 ## Loop 模式
 
-加上 `--loop` 後，用 ralph-loop 驅動驗證-修復迴圈。每輪都跑整個驗證流程；席位由 `shape` 決定，第一輪一定是完整的 6-AI，小修正之後可以是三席（#578）。
+加上 `--loop` 後，用 ralph-loop 驅動驗證-修復迴圈。每輪都跑整個驗證流程；席位由 `shape` 決定：平常每一輪都是完整的 6-AI，使用者在設定檔打開之後，小修正之後的一輪可以少派 Claude 席位（#578）。
 
 ### Step 0a: ralph-loop dependency gate（v2.53+, #28）
 

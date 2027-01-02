@@ -16,7 +16,7 @@
 
    下一輪的 reviewer 會看到這一列沒有修與原因，不再當成聲稱已修的東西去核對。沒寫的話，那一輪之後只要有 commit，它就被標成 `fix claimed`。Blocking 與高於 LOW 的 In-scope fix 寫了這一行也照樣會再被報。留著不修的列不會因此消失：coordinator 把它照原來的等級與 Action 抄進下一份報告，它照樣算 In-scope fix，`/idd-all` 帶著它合併時照樣替它開 follow-up issue；下一輪還是不修，就用新的列號再寫一行。所以停止模式是 `exhaustive-all` 時不要留：那個模式要連 LOW 都是 0 才合併。這一輪本來不必貼 plan 時，為這幾行貼一則，並照契約帶剛好一行 `**Spec plan**:`（這一輪不建 change 就照抄上一則 plan 的那一行）。
 6. **新增情境之前，先說出是誰要的（#981）。** 替一個特例在規格加情境，要有來源：issue、它的 Diagnosis、Decision 留言，或人說過的話。reviewer 舉的例子不是來源：它是測試的一筆輸入，另寫成情境的話，下一輪的 reviewer 就拿那個情境檢查它的邊界。沒有來源時，由總括的要求涵蓋它、拒絕那種輸入，或把做不到的寫成界限。Blocking 的修正仍要留下寫出該性質的 requirement 與 Example（[`spec-wrapper.md`](spec-wrapper.md) 第 7 步）；這一點說的是不替單一特例再加一個。
-7. **不要為了下一輪小一點而拆開修正（#578）。** 小修正之後的那一輪席位比較少，但大小從最近一次完整的一輪累加，拆成幾次不會比較小。條件見 [`verify-round.md`](verify-round.md)〈小修正輪〉。
+7. **不要為了下一輪小一點而拆開修正（#578）。** 使用者打開了小修正輪時，小修正之後的那一輪席位比較少，但大小從最近一次完整的一輪累加，拆成幾次不會比較小。條件見 [`verify-round.md`](verify-round.md)〈小修正輪〉。
 
 ## 報告寫 `Convergence: going round` 時
 

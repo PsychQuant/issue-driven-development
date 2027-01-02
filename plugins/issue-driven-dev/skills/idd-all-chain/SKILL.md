@@ -718,9 +718,9 @@ fi
 # alternative branch, so the --review path leaked the literal `--review` at
 # the end of the rendered line. Build the line in a single var, then
 # interpolate, so the heredoc only sees the final string.)
-VERIFY_CHECKLIST_LINE="- [x] Verify ✓ (per-issue 6-AI ensemble)"
+VERIFY_CHECKLIST_LINE="- [x] Verify ✓ (per-issue ensemble)"
 if [ -n "$OPEN_LIST" ]; then   # #891: not every verify passed, so nothing here says that the cluster is ready
-  VERIFY_CHECKLIST_LINE="- [ ] Verify: per-issue 6-AI ensemble, FAIL with 0 Blocking at$OPEN_LIST"
+  VERIFY_CHECKLIST_LINE="- [ ] Verify: per-issue ensemble, FAIL with 0 Blocking at$OPEN_LIST"
   REVIEW_CHECKLIST_LINE="- [ ] **In-scope fixes left open** at$OPEN_LIST: the rows are in the newest verify report of each issue. Correct them on this branch and verify again, or accept them. After the merge, run /idd-close per issue to finalize the cluster (issues: $REFS_LIST; per-issue closing summary, no auto-close trailer)"
 elif [ -n "$REVIEW_FLAG" ]; then
   REVIEW_CHECKLIST_LINE="- [ ] **Pending: human acceptance review of cluster PR** (per --review flag) + after merge, run /idd-close per issue to finalize the cluster (issues: $REFS_LIST; per-issue closing summary, no auto-close trailer)"
@@ -1040,7 +1040,7 @@ EOF
 - **永不 auto-merge**:即使 chain verify all PASS,reviewer 看 cluster diff 是另一層 gate
 - **Cluster branch 嚴格命名**:N=1 用 `idd/chain-<root>-<slug>`,N>1 用 `idd/chain-multi-<hash8>-<root1-slug>` — sub `/idd-all --in-chain` Step 0.5 sanity check 認這兩個 prefix,不符 abort。標題沒有英文字母或數字時 slug 是空的,名稱停在 `<root>` 或 `<hash8>`,後面沒有 `-`(#935)
 - **Chain depth + max-issues 是 hard cap**:不可繞過;`max_depth=3` 對每 root subtree 獨立 apply,`max_issues=10` 是 global 總額;超過 cap 的 spawn 仍 file 但不 chain
-- **Verify discipline 不省略**:每個 chained issue 跑完整 6-AI ensemble verify;single-root chain 失敗 halt 全 queue,multi-root chain 失敗只 halt 該 root's subtree 並繼續其他 root(D4 Option C)
+- **Verify discipline 不省略**:每個 chained issue 都跑 ensemble verify;single-root chain 失敗 halt 全 queue,multi-root chain 失敗只 halt 該 root's subtree 並繼續其他 root(D4 Option C)
 - **DFS default, BFS opt-in**:default = DFS(rich subtree first,reviewer cognitive load 低);`--bfs` opt-in for fairness across roots
 - **Schema v2 hard-break**:helper + chain shell 同 PR ship v2;v1 manifest on disk → fail-fast(不 silent migrate / silent overwrite)
 

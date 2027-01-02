@@ -72,33 +72,36 @@
 
 ## 小修正輪（#578、#981）
 
-一個 50 行的修正也要六席重讀整個改動，每一輪大約一百萬 token（估計值）。`shape` 決定這一輪是完整的一輪，還是小修正之後的小輪，寫進 `scope.json`，印出是哪一種，以及原因或這一輪的席位。它在 `context`、`history`、`probe` 之後、第一份 prompt 之前跑。下面的條件全部成立才是小輪（封閉列舉，不得依性質相似類推）；看不出來就當作不成立，派完整的一輪，不會因此停下：
+一個 50 行的修正也要六席重讀整個改動，每一輪大約一百萬 token（估計值）。使用者可以打開小修正輪：小修正之後的那一輪只派三個 Claude 席位。**預設是關著的**，每一輪都是完整的一輪。這是 IDD 的選擇，之後可以改：#578 訂的標準是 MEDIUM 以上的發現不少於完整的一輪，而量過的只有 #603 的兩輪，其中兩項由 MEDIUM 變成 LOW，沒有達到。要打開，在自己的 `.claude/.idd/local.json` 寫 `"verify_fix_rounds": "small"`（[`config-protocol.md`](config-protocol.md)）。
 
-1. 沒有帶 `--full-round`，設定檔也沒有 `verify_fix_rounds`（[`config-protocol.md`](config-protocol.md)）。
+`shape` 在 `context` 與 `history` 之後、第一份 prompt 之前跑，印出是哪一種，以及原因或這一輪的席位。關著的時候它不留下任何東西，這一輪與報告都和 #578 之前一樣。打開之後，下面的條件全部成立才是小輪（封閉列舉，不得依性質相似類推）；看不出來就當作不成立，派完整的一輪，不會因此停下：
+
+1. 使用者自己的設定檔打開了它，而且這一輪沒有帶 `--full-round`。
 2. profile 是 `code`，受審的是一段 commit，而且起點與終點不同。
 3. `history` 讀到了之前的報告。
-4. 有一份之前的報告寫著 `Review shape: full`，而且每一席都完成，或只少了額度用完的跨模型那一席。下面說的「那一輪」是其中最近的一份。
-5. 這一輪的起點與那一輪相同。
-6. 那一輪之後沒有 merge commit。
-7. 那一輪之後改了最多 150 行（不算 `openspec/changes`），而且不超過整個改動的三分之一。git 數不出行數的檔（圖片）不成立，只改到封存的 change 文件也不成立。兩個數字是 IDD 選的。
-8. 那一輪與之後各輪的報告裡，沒有 CRITICAL 或 P0 的列，也沒有出自 security 那一席而要修的列（Blocking，或高於 LOW 的 In-scope fix）。沒有寫出處的列當作出自 security。
-9. 最近一份報告的 `Convergence:` 是 `first round` 或 `no loop seen`。
-10. 需求的標題與正文（不含 `## Current Status`）和那一輪讀的相同，那一輪之後沒有 decision 留言。
+4. 有一份之前的報告寫著 `Review shape: full;`（後面沒有 `incomplete`）。下面說的「那一輪」是其中審到最後面的 commit 的那一份。
+5. 那一輪之後貼的每一份報告都還算數：審的就是目前 head 的、審的 commit 已經不在的、讀不出審了什麼的、被同一個 commit 的另一份取代的，有一份就不成立。
+6. 這一輪的起點與那一輪相同，那一輪之後也沒有 merge commit。
+7. 那一輪之後改了最多 150 行，而且不超過整個改動的三分之一。這 150 行算每一個檔，包括封存的 change 文件，所以帶著自己的 change 的修正多半超過；整個改動照舊不算 `openspec/changes`。
+8. 最近一份報告有要修的列（Blocking 或 In-scope fix）。
+9. 那一輪與之後各輪的報告裡，沒有 CRITICAL 或 P0 的列；高於 LOW 的每一列，不論 Action 是什麼，Source 只寫席位的名稱，而且沒有 `security`。
+10. 最近一份報告的 `Convergence:` 是 `first round` 或 `no loop seen`。
+11. 需求的標題與正文（不含 `## Current Status`）和 decision 留言的內容，與那一輪讀的相同。
+12. 那一輪之後的 diff 不超過 50,000 位元組，而且看得到每個檔的內容：沒有圖片之類沒有行的檔、submodule 的 commit、git-lfs 的 pointer 或 NUL。
 
-大小一律從最近的**完整**的一輪算起，不從上一輪算，所以連續的小修正會累加，累加到超過就是完整的一輪。每一行因此不是由完整的一輪讀過，就是在 `fix.patch` 裡。
+150 行、三分之一與 50,000 位元組是 IDD 選的。大小一律從最近的**完整**的一輪算起，不從上一輪算，所以連續的小修正會累加，累加到超過就是完整的一輪。每一行因此不是由完整的一輪讀過，就是在 `fix.patch` 裡。
 
-| 跨模型那一席 | 這一輪的席位 | 報告的 `R / T` |
-|---|---|---|
-| 有派（`--cross-model yes`） | `fix-check`、`devils-advocate`、跨模型 | T = 3 |
-| 沒派：雲端，或使用者同意（`no`） | `fix-check`、`requirements`、`devils-advocate` | T = 3 |
-| 沒派：額度用完（`quota`） | `fix-check`、`requirements`、`devils-advocate` | T = 4，R 最多 3 |
+小輪的 Claude 席位是 `fix-check`、`requirements`、`devils-advocate`；跨模型那一席與完整的一輪一樣派，算法也一樣：有派是 T = 4，額度用完是 R 最多 3、T = 4，雲端或使用者同意不派是 T = 3。
 
-- **`fix-check`** 對照之前報告裡要修的每一列，看修正有沒有真的做到、弄壞了什麼、同一類的缺陷別處還有沒有。它拿到 `fix.patch`（那一輪之後的改動，不含封存的 change 文件）與整個 diff。
-- **`devils-advocate` 與 `requirements`（或跨模型）照舊讀整個改動**，不只讀修正。所以 `**Reviewed**` 照舊寫 `<起點>..<終點>`，這一輪的 PASS 與完整的一輪一樣可以合併。
-- 少掉的是 `logic`、`security`、`regression`（有派跨模型時還有 `requirements`）。之前有 security 的列要修，就不會是小輪。
-- `check` 在 `Round check:` 的下一行寫 `Review shape: full; requirements <摘要>`，或 `Review shape: small-fix since <commit> (<那一輪報告的網址>); requirements <摘要>`。下一輪從這一行知道哪一輪是完整的，以及當時的需求是什麼。小輪的報告寫的 T 不是上表的數時不貼。
-- `seats` 一行印一個這一輪的 Claude 席位；等待清單與 `lens-prompt` 都從它取。`lens-prompt` 拒絕替不在這一輪的席位產生 prompt。重跑 `history` 或 `context` 之後，`shape` 的答案就不算數，要再跑一次。
-- engine 是 `team` 或 `codex`、或 profile 不是 `code` 時，一律照原來的席位。沒有跑過 `shape` 的一輪（舊版本）也是，它的報告沒有這一行，所以下一輪是完整的一輪。
+- **`fix-check`** 對照之前報告裡要修的每一列，看修正有沒有真的做到、弄壞了什麼、同一類的缺陷別處還有沒有。它拿到 `fix.patch`（那一輪之後的整個改動）與整個 diff。
+- **其他席位照舊讀整個改動**，不只讀修正。所以 `**Reviewed**` 照舊寫 `<起點>..<終點>`，這一輪的 PASS 與完整的一輪一樣可以合併。
+- 少掉的是 `logic`、`security`、`regression`。**界限**：第 9 點看的是哪一席提出，不看內容。別的席位提出的安全問題不是 CRITICAL 時，不會因此派完整的一輪；想要時帶 `--full-round`。
+- `check` 在 `Round check:` 的下一行寫這一輪是哪一種，下一輪從 GitHub 讀回來。`<摘要>` 是第 11 點那些內容的摘要：
+  - `Review shape: full; requirements <摘要>`：完整的一輪，而且每一席都交出自己的報告。
+  - `Review shape: full, incomplete; requirements <摘要>`：席位數與報告寫的 `R / T` 不符、有一席沒有 `FINDING` 行、coordinator 代審、跨模型那一席沒有完成（包括額度用完），或 profile 不是 `code`。之後的輪不從它算起。
+  - `Review shape: small-fix since <commit> (<那一輪報告的網址>); requirements <摘要>`：小輪。T 不是上面說的數時不貼。
+- `seats` 一行印一個這一輪的 Claude 席位；等待清單與 `lens-prompt` 都從它取，`save` 與 `lens-prompt` 拒絕不在這一輪的席位。重跑 `history` 或 `context` 之後，`shape` 的答案就不算數，要再跑一次；那時不再有的席位已經存檔的報告改名為 `earlier_…`。
+- engine 是 `team` 或 `codex` 時不跑 `shape`，照原來的席位。沒有跑過 `shape`、或當時關著的一輪，報告沒有這一行，所以打開之後的第一輪是完整的一輪。
 
 只改文字的修正沒有更短的路（#981）：同樣看上面的條件。
 

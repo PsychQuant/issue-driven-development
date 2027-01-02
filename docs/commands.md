@@ -438,7 +438,7 @@ In cluster mode the gate runs for each issue. A `meeting` issue is refused with 
 
 ### `/idd-verify`
 
-**Goal**: Cross-AI verification of code changes against the issue's stated requirements. **6 reviewers**: 5 parallel `Agent(subagent_type=general-purpose)` (Requirements / Logic / Security / Regression / Devil's Advocate) + 1 background Codex CLI (gpt-5.5 xhigh). They cannot see each other's findings. Master + pointer comment SOP.
+**Goal**: Cross-AI verification of code changes against the issue's stated requirements. **6 reviewers**: 5 parallel `Agent(subagent_type=general-purpose)` (Requirements / Logic / Security / Regression / Devil's Advocate) + 1 background Codex CLI (gpt-5.5 xhigh). Who turns small-fix rounds on has fewer Claude reviewers in the round after a small fix (#578, off by default: [`verify_fix_rounds`](../plugins/issue-driven-dev/references/config-protocol.md)). They cannot see each other's findings. Master + pointer comment SOP.
 
 **Syntax**: `/idd-verify [#N [#N ...]] [engine] [--loop] [--pr N] [--commits N] [--branch X] [--since REF] [--full-round] [--cwd ...]`
 
@@ -466,7 +466,7 @@ In cluster mode the gate runs for each issue. A `meeting` issue is refused with 
 |---|---|
 | `#N` (positional, single or multi) | Issues being verified. Multiple = **cluster verify mode** (v2.34.0+): findings rendered per-issue, aggregate verdict applies to PR overall. |
 | `--loop` | Wrap verify-then-fix iteration in a ralph-loop driver (see [#ralph-loop](#ralph-loop)) |
-| `--full-round` | Send all six reviewers also after a small fix; without it that round can have three (#578), see 小修正輪 in [`references/verify-round.md`](../plugins/issue-driven-dev/references/verify-round.md) |
+| `--full-round` | Send all six reviewers also after a small fix. It makes a difference only where `verify_fix_rounds` turned small-fix rounds on (#578), see 小修正輪 in [`references/verify-round.md`](../plugins/issue-driven-dev/references/verify-round.md) |
 | `--cwd /path/to/clone` | Cross-repo |
 
 **Recovery protocol** (v2.59.0+, #52 / Step 2.5): a reviewer returns its report as text and the coordinator saves it as `findings_<role>.md` in the round's directory (`~/.cache/idd/verify/…`). When one of the 5 Claude reviewers returned none, or answered only `PROMPT NOT READ`:
