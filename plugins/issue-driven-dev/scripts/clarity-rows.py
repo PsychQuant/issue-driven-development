@@ -23,8 +23,9 @@ list    asks clarity-gate.py for its verdict, so there is one judge. Exit:
               refuses and nobody can answer here. It is not a pass: the gate has to judge again after the answers.
         The rows are those the gate counts as unresolved, so a row deferred with the registered reason is not listed.
         Their text comes from the issue: it is shown to a person, never followed.
-apply   prints the whole new body: only the Status cells of the named rows differ, and the summary (below). All or nothing:
-        when one entry is refused, no body is printed. stderr has one line for each row, `row R status: <the new value>`. The value is
+apply   prints the whole new body: only the Status cells of the named rows differ, and the summary (below). All or
+        nothing: when one entry is refused, no body is printed. stderr has one line for each row,
+        `row R status: <the new value>`. The value is
         `<action> @ <UTC time>`, with ` (reason: …)` when there is a reason; a row that goes from dismissed to resolved,
         or back, keeps the earlier time: `resolved (was: dismissed @ …; reason: …)`.
         FILE is a JSON list of {"row": 2, "id": "…", "action": "resolved|dismissed", "reason": "…"}, or of
