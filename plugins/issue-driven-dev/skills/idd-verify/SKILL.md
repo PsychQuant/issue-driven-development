@@ -9,7 +9,7 @@ description: |
   支援 external-agent / PR mode（v2.37.0+）：`--pr <N>` 驗證外部 agent（Codex/Copilot）開的 PR，PR 是 master comment、ref'd issue 拿 pointer；`--commits N` / `--since <ref>` / `--branch <name>` 為其他輸入來源；缺 flag 時 auto-detect 本地 commits 與 open PR 並 AskUserQuestion。
   Use when: 實作完成後、commit 之前；或外部 agent 開了 PR 要回頭驗證。
   防止的失敗：自以為修好了，沒跑驗證；外部 agent 的 PR 沒走 IDD discipline。
-argument-hint: "#issue [#issue ...] [engine] [--loop] [--pr N] [--commits N] [--branch X] [--since REF] [--cwd /path/to/clone] [--accept-no-cross-model] e.g. '#42', '#42 --pr 123', '#42 --commits 3', '#34 #36 #38' (cluster verify), '--pr 123' (auto-discover issues), '#43 --cwd /path/to/other/repo' (cross-repo)"
+argument-hint: "#issue [#issue ...] [engine] [--loop] [--pr N] [--commits N] [--branch X] [--since REF] [--cwd /path/to/clone] [--accept-no-cross-model] [--full-round] e.g. '#42', '#42 --pr 123', '#42 --commits 3', '#34 #36 #38' (cluster verify), '--pr 123' (auto-discover issues), '#43 --cwd /path/to/other/repo' (cross-repo)"
 allowed-tools:
   - Bash(codex:*)
   - Bash(git:*)
@@ -89,6 +89,7 @@ PR mode 下：
 /idd-verify #42 --profile prose --file <path>   → prose profile 驗一份文件（git repo optional，#258）
 /idd-verify #42 --profile academic --dir <path> → academic profile 驗一個目錄（遞迴 bundle）
 /idd-verify #42 --accept-no-cross-model → 探測到 Codex 額度用完時不問、不停，這一輪不含跨模型（報告照實寫，/idd-all 不會自動合併）
+/idd-verify #42 --full-round        → 小修正之後也派完整的一輪（#578；平常由程式決定，見 references/verify-round.md〈小修正輪〉）
 /idd-verify                         → 通用 code review（無 issue）
 ```
 
@@ -149,6 +150,8 @@ idd-verify #NNN
 
 → 6 個 findings 合併去重 → 呈現結果
 ```
+
+小修正之後的那一輪可以只有三席（#578）：什麼時候、是哪三席，見 [`references/verify-round.md`](../../references/verify-round.md)〈小修正輪〉。有一個條件不成立就是上面這六席。
 
 **為什麼 6 個？**
 - 5 個 Claude reviewers 各為獨立 `Agent(subagent_type=general-purpose)` call，平行 spawn、用文字回傳；Devil's Advocate 在其他 4 份報告存檔後才 spawn，讀取 + 反駁（#52、#130、#504，詳見 Step 2 Engine note）
@@ -712,6 +715,8 @@ PROBE_NOTE=" Probe dir: $VERIFY_DIR/probe — any test data or probe you make go
 # 把印出的那一行告訴使用者。結束碼 0 或 11（分不清）→ 照常派出；10（額度用完）→ 照 references/verify-round.md〈額度用完時〉：
 # attended 沒帶 --accept-no-cross-model 就先問，unattended 沒帶就在這裡停下；接受的話 CODEX_ENABLED=false，seat 記 quota
 若 $CODEX_ENABLED: python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" probe --dir "$VERIFY_DIR" --codex-call "$PAI_CODEX_CALL" --model "$CODEX_MODEL"
+# 完整的一輪，還是小修正之後的小輪（#578）：由 shape 決定，把印出的那一行告訴使用者。engine 是 team 或 codex 時不跑這一步，照完整的一輪做
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" shape --dir "$VERIFY_DIR" --profile "${VERIFY_PROFILE:-code}" --cwd "${CWD:-$PWD}" --cross-model yes   # 沒派 Codex 時：額度用完寫 quota，其餘寫 no；使用者帶了 --full-round 就加在後面
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" codex-prompt --dir "$VERIFY_DIR"
 若 $CODEX_ENABLED: CODEX_SEAT=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" codex-seat --dir "$VERIFY_DIR" --codex-call "$PAI_CODEX_CALL")
 否則: python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" seat --dir "$VERIFY_DIR" --skipped cloud   # 探測說額度用完時寫 quota；使用者同意這輪不含跨模型的其他情況寫 declined；engine team 寫 team
@@ -726,7 +731,7 @@ PAI_ENGINE="${PAI_DIR}/workflows/ensemble-workflow.js"
     PAI_ENGINE_COPY=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" engine-copy --from "$PAI_ENGINE" --session "$PWD" --cwd "${CWD:-$PWD}")
     findings = Workflow(scriptPath="$PAI_ENGINE_COPY",
                         args={profile: 'custom',
-                              customLenses: [
+                              customLenses: [   # 小修正輪（#578）：只留 `verify-round.py seats` 印出的 lens；fix-check 的 focus = focus_fix-check.md 的全文 + $RULES_FIX_CHECK + $PROBE_NOTE
                                 {key: 'requirements', focus: "whether the diff covers every requirement of the ref'd issue(s); flag uncovered or mis-covered requirements." + $RULES_REQUIREMENTS + $PROBE_NOTE},
                                 {key: 'logic',        focus: 'logic correctness, edge cases, null/empty handling, off-by-one, and error paths.' + $RULES_LOGIC + $PROBE_NOTE},
                                 {key: 'security',     focus: 'injection, authz/authn, hardcoded secrets, unsafe input handling, path traversal.' + $RULES_SECURITY + $PROBE_NOTE},
@@ -739,7 +744,7 @@ PAI_ENGINE="${PAI_DIR}/workflows/ensemble-workflow.js"
                               agentModel: $AGENT_MODEL})   # = Step 2 前解析的 IDD_AGENT_MODEL 值（#205）；pai 端顯式非法值派發前 throw
     用 Write 把回傳的 findings array 原樣寫進 $VERIFY_DIR/findings.json（#537：貼報告前的檢查拿它核對嚴重度）；再
     python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" engine-remove --path "$PAI_ENGINE_COPY"   # 引擎失敗也要做
-    BACKEND_DESC="pai-ensemble ${PAI_VER} (canonical #207) — 4 IDD lenses + DA + Codex (gpt-5.x)"
+    BACKEND_DESC="pai-ensemble ${PAI_VER} (canonical #207) — 4 IDD lenses + DA + Codex (gpt-5.x)"   # 小修正輪：「4 IDD lenses」換成那一輪的 lens 名稱
     印一行 notice: "→ verify backend: pai-ensemble $PAI_VER (canonical, #207)"
 
 # Tier 2 — manual fan-out（pai 缺席 / 過舊 / workflow primitive 不可用 / Workflow 拒絕載入引擎的複本）
@@ -749,7 +754,7 @@ PAI_ENGINE="${PAI_DIR}/workflows/ensemble-workflow.js"
       "  Install (one step): claude plugin marketplace add PsychQuant/parallel-ai-agents && claude plugin install parallel-ai-agents@parallel-ai-agents"
       "  Falling back to manual fan-out（品質等價：同 4 lens + DA + Codex，較慢）"
     findings = Step 2 manual fan-out
-    BACKEND_DESC="manual fan-out (4 lens Agents + sequenced DA, model: ${AGENT_MODEL}) + Codex (gpt-5.x, run_in_background)"
+    BACKEND_DESC="manual fan-out (4 lens Agents + sequenced DA, model: ${AGENT_MODEL}) + Codex (gpt-5.x, run_in_background)"   # 小修正輪：「4 lens Agents」換成那一輪的席位名稱
     印一行 notice: "→ verify backend: manual fan-out"
 
 # 雲端（#416）：Engine 行不寫 Codex，改寫它沒有跑
@@ -789,8 +794,8 @@ TaskCreate(name="get_diff_and_issue", description="依 input source 取 diff（g
 TaskCreate(name="check_attachments", description="確認 .claude/.idd/attachments/issue-NNN/ 存在,attachment 路徑由 lens-prompt 列進每一席的 prompt 檔（#887）。manifest 缺漏 → 警告繼續(reviewer 仍跑,但 verification 完整度受限)。依 rules/process-attachments.md。")
 TaskCreate(name="collect_external_writes", description="#315: 用 REST --paginate 抓每個 refd issue 的**全部** comment **以及 issue body**(`Linked-Context Siblings Filed` 是 PATCH 進 body 的,只掃 comment 會讓那一類永遠回報 UNKNOWN),掃 $EW_SECTIONS 列出的 audit-trail heading(它們散在不同 comment 裡),組成 $EW_BLOCK。**不要**用 gh issue view --json comments —— 那是只回最舊 100 則的 connection,而要找的紀錄通常較新。$EW_BLOCK 兩個 backend 共用(Tier 1 併進 CONTEXT_BLOCK、manual fan-out 由 verify-round.py 放進每一席的 prompt_<席位>.md + codex-prompt.md)。**沒有紀錄時報 UNKNOWN,不報「沒有外部寫入」** —— 漏跑的 sweep 與跑了沒找到的 sweep 痕跡一樣")
 TaskCreate(name="resolve_dispatch_model", description="解析 $AGENT_MODEL — IDD_AGENT_MODEL 未設 → opus；非法值 → abort with usage error（#205；兩個 backend 共用，Workflow args 傳 agentModel、manual 模板填 model）；#264 同步解析 codex 治理（check-plugin-presence.sh codex-pro codex-pro → CP defaults.json + profile.yaml 兩層 → CODEX_MODEL/EFFORT/MAX_TIME，缺席 fail-fast）")
-TaskCreate(name="launch_parallel_reviewers", description="第一波 5 個 tool calls 同一 message: 4 lens Agent(subagent_type=general-purpose, model=$AGENT_MODEL) for requirements/logic/security/regression + 1 Bash codex(run_in_background:true；雲端 CODEX_ENABLED=false 時不派，第一波 4 個，#416)；DA 不在此波（#130 sequenced）。派席之前先跑 lens-prompt 產生四份 prompt 檔（#887），派席訊息只給檔案路徑；結果用回傳的文字交出，不寫檔（#504）")
-TaskCreate(name="spawn_sequenced_da", description="#130: 4 份 lens 報告都存檔（verify-round.py save）之後，coordinator 跑 lens-prompt --role devils-advocate，再序列 spawn Devil's Advocate（model=$AGENT_MODEL，只給 prompt 檔的路徑，無 polling）")
+TaskCreate(name="launch_parallel_reviewers", description="第一波 5 個 tool calls 同一 message: 4 lens Agent(subagent_type=general-purpose, model=$AGENT_MODEL) for requirements/logic/security/regression + 1 Bash codex(run_in_background:true；雲端 CODEX_ENABLED=false 時不派，第一波 4 個，#416)；小修正輪（#578）的 lens 只有 verify-round.py seats 印出的那幾席；DA 不在此波（#130 sequenced）。派席之前先跑 lens-prompt 產生每一席的 prompt 檔（#887），派席訊息只給檔案路徑；結果用回傳的文字交出，不寫檔（#504）")
+TaskCreate(name="spawn_sequenced_da", description="#130: 這一輪的 lens 報告（完整的一輪是 4 份）都存檔（verify-round.py save）之後，coordinator 跑 lens-prompt --role devils-advocate，再序列 spawn Devil's Advocate（model=$AGENT_MODEL，只給 prompt 檔的路徑，無 polling）")
 TaskCreate(name="wait_for_claude_agents", description="#504: 每個 reviewer 完成的通知到了，就把它回傳的文字原樣存檔：verify-round.py save --dir $VERIFY_DIR --role <role>。交出報告的判準是「有回傳的文字」，不是 reviewer 寫了檔。之後用下方鐵律的 findings-presence 迴圈核對（每個路徑各自 [ -s ]，不用 findings_*.md glob，#328；DA 在 sequenced spawn 後另計）;缺者進 Step 2.5 Recovery Protocol")
 TaskCreate(name="recovery_protocol", description="Step 2.5 (#52, #504): 沒有回傳報告的 reviewer → 重派一次，指向同一個 prompt_<role>.md;第二次仍沒有 → coordinator self-review for that role + 在 master report 標 process gap")
 TaskCreate(name="wait_for_codex", description="等 Codex 背景任務完成,讀 $VERIFY_DIR/codex.md")
@@ -811,12 +816,12 @@ TaskCreate(name="triage_followup_issues", description="Step 5b (#753): 對每一
 **v2.32.0+ tagging 規則**：若 Verify findings comment 要 @-tag 寫 code 的人或要求審閱者，**必須**遵循 [`rules/tagging-collaborators.md`](../../rules/tagging-collaborators.md) 5 步協定（gh api → fuzzy match → AskUserQuestion fallback → @login 不用 display name → post 前 verify）。違反 = 通知錯人，不可逆。
 
 **鐵律**:
-- `wait_for_claude_agents` 和 `wait_for_codex` 都要跑到真的有 findings 內容,不能只看到 Agent return / idle notification 就 completed — 必須**逐檔**確認 5 個 findings 檔 + `codex.md` 存在且 non-empty，用下面的迴圈（與 Step 2.5a 的 `EXPECTED_FILES` 同一組檔名）：
+- `wait_for_claude_agents` 和 `wait_for_codex` 都要跑到真的有 findings 內容,不能只看到 Agent return / idle notification 就 completed — 必須**逐檔**確認這一輪每一席的 findings 檔（完整的一輪 5 個）+ `codex.md` 存在且 non-empty，用下面的迴圈（席位與 Step 2.5a 一樣由 `seats` 印出）：
 
   ```bash
   # >>> findings-presence
   [ -d "$VERIFY_DIR" ] || echo "GONE     $VERIFY_DIR"
-  for name in findings_requirements findings_logic findings_security findings_regression findings_devils-advocate codex; do
+  for name in $(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" seats --dir "$VERIFY_DIR" | sed 's/^/findings_/') codex; do
     if [ -s "$VERIFY_DIR/$name.md" ]; then echo "present  $name.md"; else echo "MISSING  $name.md"; fi
   done
   # <<< findings-presence
@@ -1141,11 +1146,12 @@ Exit code:
 
 **五席的 prompt 由程式產生（#887）**：`lens-prompt` 從這一輪的目錄組出 `$VERIFY_DIR/prompt_<席位>.md`，印出路徑。coordinator 不寫、不貼、不摘要 prompt，派席時只給這個路徑。裡面有：這一席的任務、審查規則（`rules_<席位>.md` 的全文，#798；不能跑的指令也在裡面，#893）、探針放哪裡（#590）、怎麼交報告（#504、#537）、受審的 checkout 與 commit、diff 的路徑，以及需求、之前各輪、diff 外的寫入、規格對照、附件的路徑。後面這幾份資料與 `codex-prompt` 用同一段程式放進去，別人寫的文字都在資料標記之間（#872）。
 
-派第一波之前產生四個 lens 的：
+派第一波之前產生這一輪每個 lens 的（完整的一輪四個，小修正輪一或兩個，#578）：
 
 ```bash
 # >>> lens-prompts
-for ROLE in requirements logic security regression; do
+SEATS=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" seats --dir "$VERIFY_DIR") || exit 1
+for ROLE in $(printf '%s\n' "$SEATS" | grep -v devils-advocate); do
   python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" lens-prompt --dir "$VERIFY_DIR" --role "$ROLE" --profile "${VERIFY_PROFILE:-code}" --cwd "${CWD:-$PWD}" || exit 1
 done
 # <<< lens-prompts
@@ -1155,7 +1161,7 @@ done
 - 受審的 commit 取自 `history` 寫的 `history.json`。輸入是 `--file`／`--dir` 時沒有 commit，加 `--no-range`。
 - `prose`、`academic`：四個 lens 依表格順序放進這四席，文字由程式從 [`references/verify-profiles.md`](../../references/verify-profiles.md) 讀。設定檔自訂的 profile：把這一席的 focus 原樣用 Write 存成檔案，加 `--focus-file <檔案> --lenses <這個 profile 有幾個 lens>`（Devil's Advocate 那一次也要）；lens 少於四個時只產生前面用到的席位，多於四個時把多的放進最後一席的檔案。存檔（`save --role`）與等待清單都用席位名稱，報告的 Source 欄寫 lens 的名稱。
 
-四份 lens 報告都存檔之後，再產生 Devil's Advocate 的（同一行，`--role devils-advocate`）：它列出四份報告的路徑，少一份就停下。**有一席沒有交出報告時，不等五席都完成**：先對那一席做 2.5b（重派一次），第二次仍沒有就做 2.5c（自己代審並存檔），四份都有了再產生 Devil's Advocate 的。
+這一輪的 lens 報告都存檔之後，再產生 Devil's Advocate 的（同一行，`--role devils-advocate`）：它列出那幾份報告的路徑，少一份就停下。**有一席沒有交出報告時，不等每一席都完成**：先對那一席做 2.5b（重派一次），第二次仍沒有就做 2.5c（自己代審並存檔），每一份都有了再產生 Devil's Advocate 的。
 
 引擎（Tier 1）不用這些檔：它的 `customLenses[].focus` 照上面〈Backend 解析鏈〉接上規則與 `$PROBE_NOTE`；`code` 以外的 profile，每個 lens（鍵名不在上面四個之中，也可能不只四個）都接 `rules_requirements.md`，那時四份 lens 的規則相同。
 
@@ -1178,7 +1184,7 @@ If you cannot read all of it, answer only PROMPT NOT READ and review nothing.`
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" save --dir "$VERIFY_DIR" --role '<role>' --file "$VERIFY_DIR/returned.txt"
 ```
 
-`<role>` 換成這份報告的作者：`requirements`、`logic`、`security`、`regression`、`devils-advocate` 之一。同一個 reviewer 之後又送來更正時，再跑一次並加 `--append`：兩則都留著，同標題的 finding 以後到的為準。
+`<role>` 換成這份報告的作者：`requirements`、`logic`、`security`、`regression`、`devils-advocate`，或小修正輪的 `fix-check`。同一個 reviewer 之後又送來更正時，再跑一次並加 `--append`：兩則都留著，同標題的 finding 以後到的為準。
 
 `save` 以 1 結束而說 reviewer 讀不到 prompt 檔時（它只回 `PROMPT NOT READ`），那一席沒有報告：確認檔案在，再照 2.5b 重派。
 
@@ -1186,7 +1192,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" save --dir "$VERIFY_DIR"
 
 > **雲端 session（#416）**：`CODEX_ENABLED=false` 時不執行本步，等待清單（`findings-presence` 迴圈）印出的 `MISSING  codex.md` 是正常的，`wait_for_codex` 直接標完成。報告的 `### Engine` 行寫 `Codex leg not run — cloud session (degraded: Claude-only)`，`R / T reviewers completed` 的 T 只算派出的 Claude reviewer，並在 `### Process Gaps` 寫一行 `- codex: Codex leg not run — cloud session (degraded: Claude-only)`（這一行讓 close stage 把報告當成降級跑的，日後在本機也不會只憑它自動 merge）。少了 Codex 本身不是 finding。這種 run 用 `verify-round.py seat --skipped cloud` 記下它沒有跑。
 
-> **額度用完、使用者接受這輪不含跨模型時（#629）**：不派 Codex，其餘照常。那一席仍算在 T、不算在 R（例如 `5 / 6 reviewers completed`），`### Process Gaps` 寫 `- codex: cross-model pass incomplete — its quota is used up`（探測那一行有重置時間就照抄接在後面：`; it resets at <時間>`），seat 記 `--skipped quota`。這一項照這個寫法、自成一項，報告別處不提 `Process Gaps`：只差這一席的報告，維護者之後可以決定合併（#890），`check` 會替它留下紀錄。reviewers 那一行後面不加任何字。workflow 引擎跑的一輪沒有紀錄：它回傳的陣列不說哪些席位完成了。`check` 印出 `quota seat not recorded` 時照它寫的原因看：是報告的寫法就改好 `master.md` 再跑一次 `check`；真的還有別的缺口（別的席位沒交、coordinator 代審）就照實留著，不為了留下紀錄而改寫。
+> **額度用完、使用者接受這輪不含跨模型時（#629）**：不派 Codex，其餘照常。那一席仍算在 T、不算在 R（例如 `5 / 6 reviewers completed`，小修正輪是 `3 / 4`），`### Process Gaps` 寫 `- codex: cross-model pass incomplete — its quota is used up`（探測那一行有重置時間就照抄接在後面：`; it resets at <時間>`），seat 記 `--skipped quota`。這一項照這個寫法、自成一項，報告別處不提 `Process Gaps`：只差這一席的報告，維護者之後可以決定合併（#890），`check` 會替它留下紀錄。reviewers 那一行後面不加任何字。workflow 引擎跑的一輪沒有紀錄：它回傳的陣列不說哪些席位完成了。`check` 印出 `quota seat not recorded` 時照它寫的原因看：是報告的寫法就改好 `master.md` 再跑一次 `check`；真的還有別的缺口（別的席位沒交、coordinator 代審）就照實留著，不為了留下紀錄而改寫。
 
 > **雲端 session 的安全漏洞（#778）**：彙整之後、貼報告之前，任何一列 finding 是安全漏洞時，先跑 `. "${CLAUDE_PLUGIN_ROOT}/scripts/lib/cloud-session.sh" && idd_cloud_hold_set security "#N: <一句不含漏洞細節的原因>"`，再交回 `/idd-all`。之後 `gh-egress.sh` 在這個 session 拒絕一切貼出（exit 17），Verify 報告也不貼；漏洞的內容只在對話裡告訴人。
 
@@ -1208,20 +1214,16 @@ CODEX_SEAT=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" codex-seat 
 
 ### Step 2.5: Recovery Protocol（NEW v2.59.0+, #52）
 
-四個 lens 完成之後（產生 Devil's Advocate 的 prompt 之前），以及五個都完成之後，各核對一次**每一個都回傳了報告而且已經存檔**，才往下走。第一次核對時 Devil's Advocate 還沒派，它那一行不算。reviewer 完成了卻沒有回傳報告（回傳是空的、只說「已寫進檔案」、只回 `PROMPT NOT READ`、或被用量上限中斷）就是缺漏；缺漏必須在 master report 顯式標示，**不可靜默繼續**。
+這一輪的 lens 都完成之後（產生 Devil's Advocate 的 prompt 之前），以及 Devil's Advocate 也完成之後，各核對一次**每一個都回傳了報告而且已經存檔**，才往下走。第一次核對時 Devil's Advocate 還沒派，它那一行不算。reviewer 完成了卻沒有回傳報告（回傳是空的、只說「已寫進檔案」、只回 `PROMPT NOT READ`、或被用量上限中斷）就是缺漏；缺漏必須在 master report 顯式標示，**不可靜默繼續**。
 
 #### 2.5a — 誰沒有回傳報告
 
 ```bash
-EXPECTED_FILES=(
-  "$VERIFY_DIR/findings_requirements.md"
-  "$VERIFY_DIR/findings_logic.md"
-  "$VERIFY_DIR/findings_security.md"
-  "$VERIFY_DIR/findings_regression.md"
-  "$VERIFY_DIR/findings_devils-advocate.md"
-)
 [ -d "$VERIFY_DIR" ] || echo "GONE     $VERIFY_DIR — start a new round; this is not 'no findings' (#743)"
-for f in "${EXPECTED_FILES[@]}"; do [ -s "$f" ] || echo "NO REPORT  $f"; done
+SEATS=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" seats --dir "$VERIFY_DIR") || exit 1
+for ROLE in $(printf '%s\n' "$SEATS"); do
+  [ -s "$VERIFY_DIR/findings_$ROLE.md" ] || echo "NO REPORT  $VERIFY_DIR/findings_$ROLE.md"
+done
 ```
 
 #### 2.5b — Retry with the same prompt file
@@ -1448,7 +1450,7 @@ X / Y requirements addressed
 - 0 Blocking 而有一列以上嚴重度高於 LOW（不是 LOW、INFO 或 P3）的 `In-scope fix` 時，判定寫 `FAIL`：這一輪還有要修的，不是「驗過的版本」（Step 4.5 只在 PASS 打 tag，#891）。寫成 `PASS` 的報告 `verify-round.py check` 不讓它貼。
 - `### 要求覆蓋率` 的 `X / Y requirements addressed` 一定要寫；判定 PASS 時 X 必須等於 Y（沒滿足的要求是 Blocking finding，不是 PASS），少了這一行 gate 判讀不出來。
 - Severity 是 CRITICAL、HIGH、P0 或 P1 的意見歸成 `Follow-up` 時，`/idd-all` 不會越過它自動 merge：嚴重的意見歸為範圍外，要由人同意（#392 verify r5 #4）。
-- `### Engine` 下恰好一行 `R / T reviewers completed`：T 是這一輪派出的 reviewer 數（每個 lens、Devil's Advocate、cross-model 各算一個），R 是交出結果的數，數字取自引擎回報的完成數，不是預設值。判定 PASS 的報告少了這一行，gate 讀不出來；R 小於 T 就是 verify 降級跑，`/idd-all` 不自動 merge（#392 verify r7）。
+- `### Engine` 下恰好一行 `R / T reviewers completed`：T 是這一輪派出的 reviewer 數（每個 lens、Devil's Advocate、cross-model 各算一個；小修正輪就是 `shape` 印出的 T，#578），R 是交出結果的數，數字取自引擎回報的完成數，不是預設值。判定 PASS 的報告少了這一行，gate 讀不出來；R 小於 T 就是 verify 降級跑，`/idd-all` 不自動 merge（#392 verify r7）。
 - reviewer 沒交出結果、由 coordinator 代審時，照 Step 2.5 寫 `### Process Gaps`；報告裡任何地方出現 `Process Gaps` 這兩個字（不分大小寫），`/idd-all` 就不自動 merge（verify 降級跑，r5 #22）。沒有降級就不要寫這一節，也不要寫「Process Gaps：無」。
 - 判定與分類只出現在判定行與 Findings 表。**其他行、標題、粗體標籤都不要以這些字開頭**：`PASS`、`FAIL`、`PASSED`、`FAILED`、`CONDITIONAL`、`Verdict:`（或「判定：」「結論：」）、`Blocking`、`In-scope fix`、`Follow-up`、`Rejected`、`Needs decision`（複數、前面加 emoji、包在斜體裡都一樣）；報告的標題（`## Verify: #N`）裡也不要寫 PASS 或 FAIL。gate 會把這種行讀成第二個判定或表格外的 finding，整份報告讀不出來（#392 verify r7）。句子中間提到這些字沒有關係，例如「第 1 輪的 2 項 Blocking 都已修」。
 - 有 `Severity` 欄的表一定要有 `Action` 欄（而且是最後一欄）；其他用途的表不要用 `Severity` 當欄名。
@@ -1751,7 +1753,7 @@ git diff > "$QUICK_DIR/diff.patch"
 
 ## Loop 模式
 
-加上 `--loop` 後，用 ralph-loop 驅動驗證-修復迴圈。每輪用完整的 6-AI 驗證。
+加上 `--loop` 後，用 ralph-loop 驅動驗證-修復迴圈。每輪都跑整個驗證流程；席位由 `shape` 決定，第一輪一定是完整的 6-AI，小修正之後可以是三席（#578）。
 
 ### Step 0a: ralph-loop dependency gate（v2.53+, #28）
 

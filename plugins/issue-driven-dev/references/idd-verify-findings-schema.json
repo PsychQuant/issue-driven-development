@@ -10,8 +10,8 @@
       "properties": {
         "lens": {
           "type": "string",
-          "enum": ["requirements", "logic", "security", "regression", "devils-advocate", "codex"],
-          "description": "Which reviewer surfaced this finding. `codex` = cross-model blind verifier; `devils-advocate` = adversarial refutation pass."
+          "enum": ["requirements", "logic", "security", "regression", "devils-advocate", "codex", "fix-check"],
+          "description": "Which reviewer surfaced this finding. `codex` = cross-model blind verifier; `devils-advocate` = adversarial refutation pass. `fix-check` = what changed since the last full round, only in a small-fix round (#578)."
         },
         "severity": {
           "type": "string",

@@ -1,14 +1,16 @@
-"""verifyhistory.py — the earlier verify rounds of an issue, and what a new round adds to them (#596, #647, #782, #894, #981).
+"""verifyhistory.py — the earlier verify rounds of an issue, and what a new round adds to them (#578, #596, #647, #782, #894, #981).
 
 `collect` reads the verify reports, fix plans and decisions on GitHub. `settled_text` is what the next round's reviewers
 get of them. `section` is the part of a report that `verify-round.py check` writes: where each thing to fix is, whether
 the last fix brought it, how large the change has become, and whether the rounds go round in circles. Where a line comes
-from is read from git, never judged.
+from is read from git, never judged. `small_fix` says whether what changed since the last full round is small enough for a
+round with fewer reviewers.
 """
 import itertools
 import os
 import re
 
+import quotaseat
 import rendered
 from ghread import Stop, TRUSTED, can_write, git, issue_comments
 
@@ -19,6 +21,14 @@ COLUMNS = ("Round", "Row", "Where", "Kind of defect", "Came from")
 LAST_FIX, THIS_CHANGE, BEFORE, NO_LINE = "the last fix", "an earlier part of this change", "before this change", "no line given"
 KIND_MAX = 60
 FINDING_MAX, BODY_MAX, COMMITS_MAX = 300, 3000, 20
+# What `small_fix` allows (#578): so many changed lines since the last full round at most, and at most one in SMALL_PART of all
+# that the change has. Both numbers are our choice.
+SMALL_LINES, SMALL_PART = 150, 3
+FULL, SMALL = "full", "small-fix"
+SHAPE_RE = re.compile(rf"^Review shape: ({FULL}|{SMALL})\b.*; requirements ([0-9a-f]{{64}})$")   # verify-round.py shape_line
+COUNTED_RE = re.compile(r"^([0-9]+) / ([0-9]+) reviewers completed$")
+SEAT_RE = re.compile(r"^(Round check: .*)$")
+LOOP_RE = re.compile(r"^Convergence: (first round|no loop seen|going round|not checked)\b")
 RANGE_RE = re.compile(r"^Reviewed\s*[:：]\s*([0-9a-f]{40})\.\.([0-9a-f]{40})$")
 REPORT_RE = re.compile(r"^## Verify(?:: #[0-9]+| Report\b)")
 POINTER_RE = re.compile(r"^## Verify \(via PR #([0-9]+)\)")   # idd-verify's pointer on an issue to a report on a PR
@@ -59,21 +69,29 @@ def read_report(comment):
     found = [m for m in found if m]
     if len(found) != 1:
         return None
+    said = [line for _, run, _ in rendered.lines(root) for line in rendered.raw_line_texts(run)]
+
+    def one(pattern):   # what the one line says that reads so; nothing when there is none, or a second one
+        got = [m.groups() for m in map(pattern.match, said) if m]
+        return got[0] if len(got) == 1 else ("", "")
+    (kind, digest), (done, of), loop = one(SHAPE_RE), one(COUNTED_RE), one(LOOP_RE)[0]
+    lacking = int(of) - int(done) if of else None
     rows, places = [], []
     for table in rendered.tables([root]):
         got = rendered.table_rows(table)
         head = got[0][1] if got and got[0][0] else []
         body = [cells for _, cells in got[1:] if len(cells) == len(head)]
         if head and head[-1] == "Action" and "Severity" in head:
-            sev, what = head.index("Severity"), head.index("Finding") if "Finding" in head else None
-            rows += [{"row": c[0].strip("# "), "severity": c[sev].upper(), "action": c[-1],
-                      "finding": c[what] if what is not None else ""} for c in body]
+            rows += [{"row": c[0].strip("# "), "severity": x["Severity"].upper(), "action": c[-1],
+                      "finding": x.get("Finding", ""), "source": x.get("Source", "")} for c in body for x in [dict(zip(head, c))]]
         elif tuple(head) == COLUMNS:
             numbers = [int(c[0]) for c in body if c[0].isdigit()]
             places = [{"row": c[1], "where": c[2].removeprefix("./"), "kind": c[3], "from": c[4]}
                       for c in body if c[0].isdigit() and int(c[0]) == max(numbers) and c[1] != "-"]
     return {"url": comment.get("html_url") or "", "at": comment.get("created_at") or "", "base": found[0].group(1),
-            "head": found[0].group(2), "rows": rows, "places": places}
+            "head": found[0].group(2), "rows": rows, "places": places, "shape": kind, "requirements": digest, "loop": loop,
+            # every reviewer of the round answered, or only the cross-model seat did not run, for its quota
+            "complete": lacking == 0 or lacking == 1 and one(SEAT_RE)[0].startswith(quotaseat.ROUND)}
 
 
 def standing(node):
@@ -311,9 +329,14 @@ def convergence(rounds):
     return "no loop seen", ""
 
 
+def numstat(cwd, base, head):
+    """[added, deleted, file] of each changed file, without openspec/changes: an archived change never gets smaller."""
+    return [l.split("\t") for l in git(cwd, "diff", "--numstat", base, head, "--", ".", ":(exclude)openspec/changes").splitlines()]
+
+
 def size(cwd, base, head):
-    """(files, added, deleted) of the change, without openspec/changes: an archived change never gets smaller."""
-    rows = [l.split("\t") for l in git(cwd, "diff", "--numstat", base, head, "--", ".", ":(exclude)openspec/changes").splitlines()]
+    """(files, added, deleted) of the change."""
+    rows = numstat(cwd, base, head)
     return len(rows), sum(int(r[0]) for r in rows if r[0].isdigit()), sum(int(r[1]) for r in rows if r[1].isdigit())
 
 
@@ -326,6 +349,47 @@ def size_line(cwd, base, head, last):
         line += f" (last round: +{a} -{d}; " + ("it grew: a fix that adds a mechanism adds something to review" if grew > 0
                                                 else "it did not grow") + ")"
     return line
+
+
+def small_fix(cwd, history, digest):
+    """(the last full round, "") when what changed since then is a small fix, so that fewer reviewers are enough; else
+    (None, the first condition that does not hold). A closed list (#578): what is not known does not hold. Always counted from
+    the last FULL round, so small fixes add up, and every line was read by a full round or is in what changed since then.
+    `cwd`: the top of the checkout. `digest`: that of the requirements of this round."""
+    base, head, rounds = history["base"], history["head"], history["rounds"]
+    if base == head:
+        return None, "the change is not a range of commits"
+    if history.get("unread"):
+        return None, history["unread"]
+    at = [k for k, r in enumerate(rounds) if r.get("shape") == FULL and r.get("complete")]
+    if not at:
+        return None, "no earlier report says that a full round was complete"
+    since, rows = rounds[at[-1]], [x for r in rounds[at[-1]:] for x in r["rows"]]
+    if since["base"] != base:
+        return None, "the change starts at another commit than in that round"
+    if git(cwd, "rev-list", "--merges", f"{since['head']}..{head}"):
+        return None, "there is a merge since that round"
+    if any(r[0] == "-" for r in numstat(cwd, since["head"], head)):
+        return None, "git does not count the lines of a file that changed since that round"
+    new, whole = (sum(size(cwd, start, head)[1:]) for start in (since["head"], base))
+    if new > SMALL_LINES:
+        return None, f"{new} lines changed since that round, more than {SMALL_LINES}"
+    if new * SMALL_PART > whole:
+        return None, f"{new} of the {whole} changed lines are new since that round, more than one in {SMALL_PART}"
+    if any(x["severity"] in ("CRITICAL", "P0") for x in rows):
+        return None, "that round or a later one has a CRITICAL or P0 row"
+    # not `to_fix`: with a Blocking row it leaves the In-scope fix rows out
+    held = [x for x in rows if x["action"] == "Blocking" or x["action"] == "In-scope fix" and x["severity"] not in LOW]
+    if any("security" in x["source"].casefold() or not x["source"] for x in held):
+        return None, "that round or a later one has a row to fix from the security reviewer, or one that names no source"
+    if rounds[-1]["loop"] not in ("first round", "no loop seen"):
+        return None, f"the last round says: {rounds[-1]['loop']}" if rounds[-1]["loop"] else "the last round says nothing about a loop"
+    if not digest or since["requirements"] != digest:
+        return None, "the requirements are not the text that round read"
+    decided = history.get("decisions")
+    if decided is None or any(when >= since["at"] for when in decided):
+        return None, "a decision was posted after that round, or it is not known whether one was"
+    return since, ""
 
 
 def section(cwd, history, rows, places, base, head):
