@@ -225,39 +225,24 @@ esac
 ```
 
 ```bash
-# 1. Parse flag + count DISTINCT well-formed issue args (cluster mode = ≥2 #N)
-#
-# v2.70.0+ #100 Finding 2 — glob hardening:
-#   - Previous glob `\#[0-9]*` matched any `#<digit><anything>` including
-#     malformed tokens like `#42abc` (the `*` absorbed the trailing letters)
-#   - Duplicate args like `#34 #34` over-counted as 2, tripping CLUSTER_MODE
-#     on a single distinct issue
-#   - Strict regex `^#[0-9]+$` (matching batch-and-cluster.md documented form)
-#     + associative-array dedup closes both issues
-PR_FLAG=""  # "pr" / "no-pr" / ""
-declare -A SEEN_ISSUES=()
-ISSUE_COUNT=0
-for arg in "$@"; do
-    case "$arg" in
-        --pr)     PR_FLAG="pr" ;;
-        --no-pr)  PR_FLAG="no-pr" ;;
-        \#*)
-            # Strict integer check + dedup (v2.70.0+ #100)
-            arg_num="${arg#\#}"
-            if [[ "$arg_num" =~ ^[0-9]+$ ]] && [ -z "${SEEN_ISSUES[$arg_num]:-}" ]; then
-                SEEN_ISSUES[$arg_num]=1
-                ISSUE_COUNT=$((ISSUE_COUNT + 1))
-            fi
-            ;;
-    esac
-done
+# 1. The flag of this call (--pr, --no-pr; none when neither was given) and its issue numbers. The numbers are counted
+#    once each, so `#34 #34` is no cluster (#100); an entry that is not a number stops the block.
+PR_FLAG='<pr, no-pr or none>'; ISSUES='<N …>'; GITHUB_REPO='<OWNER/REPO>'; CWD='<CWD>'
+LIST=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issues="$ISSUES" repo="$GITHUB_REPO" dir="$CWD") || exit 1
+case "$PR_FLAG" in
+    pr|no-pr|none) ;;
+    *) echo "✗ Step 0.5: PR_FLAG was not filled in: write pr, no-pr or none, not '$PR_FLAG'" >&2; exit 1 ;;
+esac
+ISSUE_COUNT=$(printf '%s\n' "$LIST" | grep -c .)
 CLUSTER_MODE="false"
 [ "$ISSUE_COUNT" -ge 2 ] && CLUSTER_MODE="true"
 
 # 2. Fork check
 IS_FORK=$(gh repo view "$GITHUB_REPO" --json isFork -q .isFork 2>/dev/null || echo "false")
 
-# 3. Config policy
+# 3. Config policy. find-idd-config.sh: 1 = there is no configuration; above that it could not tell, and nothing is decided
+CONFIG_PATH=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/find-idd-config.sh" path --cwd "$CWD"); CONFIG_RC=$?
+[ "$CONFIG_RC" -le 1 ] || exit 1
 PR_POLICY=$(jq -r '.pr_policy // "ask"' "$CONFIG_PATH" 2>/dev/null || echo "ask")
 
 # 4. Resolve (cluster mode is a precondition that pre-empts the table; see pr-flow.md § Cluster mode override)
@@ -284,14 +269,13 @@ elif [ "$PR_POLICY" = "always" ]; then
 elif [ "$PR_POLICY" = "never" ]; then
     PATH_CHOICE="no-pr"
 else
-    # ask via AskUserQuestion
-    PATH_CHOICE=$(ask_user "Open a PR for #$NUMBER?" \
-        "PR path (feature branch + push + pull request)" \
-        "Direct-commit path (commit to current branch, no PR)")
+    PATH_CHOICE="ask"
 fi
 
 echo "→ Path: $PATH_CHOICE"
 ```
+
+`<CWD>` 是路徑：值裡的單引號寫成 `'\''`（[`self-contained-blocks.md`](../../references/self-contained-blocks.md)）。印出 `→ Path: ask` 時用 `AskUserQuestion` 問「Open a PR for #N?」：選項是 `pr`（feature branch、push、pull request）與 `no-pr`（commit 在目前的 branch，沒有 PR）。後面的 `PATH_CHOICE` 是這一行印出的值，或問到的答案。
 
 #### If PR path: create feature branch
 

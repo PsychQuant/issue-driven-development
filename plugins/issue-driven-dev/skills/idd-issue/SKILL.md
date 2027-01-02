@@ -325,24 +325,24 @@ repo 改名或轉移之後，舊名稱的 `gh issue view`、`gh issue create`、
 privacy-scrubbing gate。** 完整契約見 [`rules/privacy-scrubbing.md`](../../rules/privacy-scrubbing.md);
 本步是 idd-issue 的落地（Phase 1,最高風險 authoring path）。
 
-**A. 解析 strictness level（每次 invocation 一次）** — 重用 Step 0.5.E 的 repo
-classification（`$IS_THIRD_PARTY` + 新加的 `$IS_PRIVATE`,兩者都折在同一支
-`gh repo view --json isFork,parent,viewerPermission,isPrivate` 內,零額外
-round-trip）:
+**A. 解析 strictness level（每次 invocation 一次）** — 判準與 Step 0.5.E 的 repo
+classification 相同（`viewerPermission` 與 `isPrivate`）。區塊自己呼叫一次
+`gh repo view`：Step 0.5.E 設的變數不會留到這個 shell。之後每個寫到 GitHub 的區塊都要填這裡印出來的 `SCRUB_LEVEL`:
 
 ```bash
-# config-exists 路徑沒跑 Step 0.5.E 時,在此重算一次(same fold-in;變數不跨 fenced block 存活)
-if [ -z "${SCRUB_LEVEL:-}" ]; then
-  GATE_REPO="$GITHUB_REPO"                 # Step 0.5 / 2.5 已解析的 target
-  RJ=$(gh repo view "$GATE_REPO" --json viewerPermission,isPrivate 2>/dev/null)
-  VP=$(printf '%s\n' "$RJ" | jq -r '.viewerPermission // empty')
-  PRIV=$(printf '%s\n' "$RJ" | jq -r '.isPrivate // false')
-  case "$VP" in
-    WRITE|MAINTAIN|ADMIN)
-      [ "$PRIV" = "true" ] && SCRUB_LEVEL="light" || SCRUB_LEVEL="warn" ;;
-    *) SCRUB_LEVEL="enforce" ;;            # READ/TRIAGE/NONE/probe-fail → third-party fail-safe (#192)
-  esac
-fi
+# 在此重算一次:變數不跨 fenced block 存活,config-exists 路徑也沒跑 Step 0.5.E
+GITHUB_REPO='<OWNER/REPO>'
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" repo="$GITHUB_REPO" || exit 1
+GATE_REPO="$GITHUB_REPO"                 # Step 0.5 / 2.5 已解析的 target
+RJ=$(gh repo view "$GATE_REPO" --json viewerPermission,isPrivate 2>/dev/null)
+VP=$(printf '%s\n' "$RJ" | jq -r '.viewerPermission // empty')
+PRIV=$(printf '%s\n' "$RJ" | jq -r '.isPrivate // false')
+case "$VP" in
+  WRITE|MAINTAIN|ADMIN)
+    [ "$PRIV" = "true" ] && SCRUB_LEVEL="light" || SCRUB_LEVEL="warn" ;;
+  *) SCRUB_LEVEL="enforce" ;;            # READ/TRIAGE/NONE/probe-fail → third-party fail-safe (#192)
+esac
+echo "SCRUB_LEVEL=$SCRUB_LEVEL"
 ```
 
 | `$SCRUB_LEVEL` | 情境 | 行為 |
@@ -408,11 +408,15 @@ privacy scrubbing 是疊在上面的新語意層。
 
 **Rule (SHALL)**: when Step 1 encounters a `[Image: source: <path>]` annotation in the prompt, **`cp` the image to a stable staging path within the SAME tool turn** that first sees the annotation. Do NOT defer to Step 4. The staged path joins Step 4's upload list; the original `~/.claude/image-cache/` path is no longer referenced after Step 1.
 
-**PASTED_IMAGE_PATHS source contract** (as of v2.70.0+): when the agent (Claude Code) sees `[Image: source: <path>]` annotation(s) in the user's prompt (one or more), populate a bash array `PASTED_IMAGE_PATHS=( "/Users/che/.claude/image-cache/<session-id>/1.png" ... )` with one entry per annotation before invoking the staging loop below. The annotation is currently the only authoritative source per the v2.70.0+ Claude Code prompt format — there is no separate enumeration API; the agent reads the prompt text and extracts annotation `source:` values verbatim. (If future Claude Code versions add drag-drop or other attachment annotation forms, this contract may need extension.)
+**PASTED_IMAGE_PATHS source contract** (as of v2.70.0+): when the agent (Claude Code) sees `[Image: source: <path>]` annotation(s) in the user's prompt (one or more), write one entry per annotation into the `PASTED_IMAGE_PATHS=( … )` line of the block below: the absolute path as the annotation gives it, each in its own single quotes; a `'` inside a path is written `'\''`. An entry that is empty, still the placeholder, or not an absolute path on one line stops the block. The annotation is currently the only authoritative source per the v2.70.0+ Claude Code prompt format — there is no separate enumeration API; the agent reads the prompt text and extracts annotation `source:` values verbatim. (If future Claude Code versions add drag-drop or other attachment annotation forms, this contract may need extension.)
 
 ```bash
 # Run in the SAME tool turn that first sees the [Image: source: ...] annotation.
 # Do NOT split into a separate turn — that's the bug class #112 surfaced.
+PASTED_IMAGE_PATHS=('<IMAGE_PATH>')   # one entry per annotation
+for src_path in ${PASTED_IMAGE_PATHS[@]+"${PASTED_IMAGE_PATHS[@]}"}; do
+  case "$src_path" in ''|[!/]*|*'<'*|*'>'*|*[[:cntrl:]]*) echo "✗ an entry of PASTED_IMAGE_PATHS was not filled in, or is not an absolute path on one line: no image was staged" >&2; exit 1 ;; esac
+done
 mkdir -p /tmp/idd-issue-attachments
 
 # Track staged paths for Step 4 upload. MUST be declared as array (not string) so
@@ -424,7 +428,7 @@ for src_path in ${PASTED_IMAGE_PATHS[@]+"${PASTED_IMAGE_PATHS[@]}"}; do
     # Cache already evicted before Step 1 ran (rare — happens in compaction-resumed sessions
     # where the new agent loop runs under a fresh session id, original cache dir is gone).
     # Fallback: ask user to re-provide. Documented in spec as the known failure mode.
-    echo "⚠ Pasted-image source $src_path no longer exists (cache evicted)." >&2
+    printf '⚠ Pasted-image source %s no longer exists (cache evicted).\n' "$src_path" >&2   # not echo: in zsh it expands a \n of the path
     echo "  Please re-paste the image OR provide a stable path; continuing without this attachment." >&2
     continue
   fi
@@ -437,15 +441,19 @@ for src_path in ${PASTED_IMAGE_PATHS[@]+"${PASTED_IMAGE_PATHS[@]}"}; do
   # is the actual unique pathname. The .png extension is appended after mktemp returns
   # to preserve mime detection downstream.
   staged_base=$(mktemp /tmp/idd-issue-attachments/issue_pending_XXXXXX) || {
-    echo "✗ mktemp failed for /tmp/idd-issue-attachments — skipping $src_path" >&2
+    printf '✗ mktemp failed — skipping %s\n' "$src_path" >&2
     continue
   }
-  staged_path="${staged_base}.png"
-  mv "$staged_base" "$staged_path"   # rename so .png extension is present
-  cp "$src_path" "$staged_path"
+  staged_path="${staged_base}.png"   # renamed so the .png extension is present
+  mv "$staged_base" "$staged_path" && cp "$src_path" "$staged_path" || {
+    rm -f "$staged_base" "$staged_path"   # an empty file here would be uploaded in Step 4
+    printf '⚠ %s could not be copied (the message above says why); continuing without this attachment.\n' "$src_path" >&2
+    continue
+  }
   PASTED_IMAGES_STAGED+=("$staged_path")
-  echo "→ Staged $src_path → $staged_path"
+  printf '→ Staged %s → %s\n' "$src_path" "$staged_path"
 done
+[ "${#PASTED_IMAGES_STAGED[@]}" -gt 0 ] || echo "→ no image was staged" >&2
 ```
 
 **Step 4 hand-off contract**: Step 4 MUST pass every path in `PASTED_IMAGES_STAGED[@]` to `scripts/attach-upload.py` as its own `--file`, next to the attachment paths gathered from the other adapters (docx `export_image`, `pdfimages`, …). Shell arrays do not last into another Bash call, so Step 4 writes the paths out in its command.
@@ -463,6 +471,7 @@ done
 當 source 是 `.docx` / Telegram / Apple Mail / Apple Notes(任一需要 MCP plugin 的類型),Step 1 一開始就 invoke `check-plugin-presence.sh` detect — 缺失則 **fail-fast abort** with structured error message (per #32 absorbed acceptance criteria)。
 
 ```bash
+SOURCE_TYPE='<SOURCE_TYPE>'   # docx, doc, telegram, apple-mail or apple-notes; pdf, srt, text, pasted-text, md or mixed need no plugin
 # #437: defined here, so a missing plugin stops this block with the message itself
 abort_source_unsupported() {   # plugin, source, marketplace (format from #32)
   printf '✗ Source detected as %s but `%s` MCP plugin is not installed.
@@ -497,9 +506,12 @@ case "$SOURCE_TYPE" in
     "${CLAUDE_PLUGIN_ROOT}/scripts/check-plugin-presence.sh" psychquant-claude-plugins che-apple-mail-mcp || abort_source_unsupported "che-apple-mail-mcp" "Apple Mail" "psychquant-claude-plugins" ;;
   apple-notes)
     "${CLAUDE_PLUGIN_ROOT}/scripts/check-plugin-presence.sh" psychquant-claude-plugins che-apple-notes-mcp || abort_source_unsupported "che-apple-notes-mcp" "Apple Notes" "psychquant-claude-plugins" ;;
-  text|md|mixed)
+  pdf|srt|text|pasted-text|md|mixed)
     : ;; # no plugin needed for raw text / markdown / pasted text+paths
+  *)
+    echo "✗ SOURCE_TYPE was not filled in, or is no source type: '$SOURCE_TYPE' (docx, doc, telegram, apple-mail, apple-notes, pdf, srt, text, pasted-text, md or mixed)" >&2; exit 1 ;;
 esac
+echo "→ source type: $SOURCE_TYPE"
 ```
 
 **Why fail-fast not silent fallback** (per #27 + #32 absorbed):
@@ -816,6 +828,22 @@ EOF
 # 3.B 的訊息一律寫 stderr（#359）：--bundle-mode 用 CHILD_NUM=$(…) 擷取 stdout，
 # 印在 stdout 的拒絕訊息會被吃掉，還會被當成 child 編號往下傳。
 
+# the word none for a flag that was not given
+GITHUB_REPO='<OWNER/REPO>'
+RESOLVED='<OWNER/REPO or group:NAME>'; BUNDLE_MODE='<ordered, unordered or none>'; PARENT_NUM='<N or none>'; BLOCKED_BY_LIST='<N,N2 or none>'
+for v in "$RESOLVED" "$BUNDLE_MODE" "$PARENT_NUM" "$BLOCKED_BY_LIST"; do
+  case "$v" in ''|*'<'*|*'>'*) echo "✗ refuse: a value of the bundle checks was not filled in: '$v' (none for a flag that was not given)" >&2; exit 1 ;; esac
+done
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" repo="$GITHUB_REPO" || exit 1
+case "$RESOLVED" in group:?*) ;; *) python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" repo="$RESOLVED" || exit 1 ;; esac
+case "$BUNDLE_MODE" in
+  ordered|unordered) ;;
+  none) BUNDLE_MODE="" ;;
+  *) echo "✗ refuse: BUNDLE_MODE is ordered, unordered or none, not '$BUNDLE_MODE'" >&2; exit 1 ;;
+esac
+if [ "$PARENT_NUM" = none ]; then PARENT_NUM=""; else python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$PARENT_NUM" || exit 1; fi
+[ "$BLOCKED_BY_LIST" != none ] || BLOCKED_BY_LIST=""
+
 # Gate 1:Bundle 與 Group 模式互斥
 if [[ -n "$BUNDLE_MODE" && "$RESOLVED" == group:* ]]; then
   { echo "✗ refuse: --bundle-mode 和 group mode 互斥"
@@ -865,7 +893,10 @@ if [[ -n "$BLOCKED_BY_LIST" ]]; then
   done
 fi
 # <<< blocked-by-gate
+echo "→ bundle checks passed: BLOCKED_TARGETS='$BLOCKED_TARGETS' BLOCKED_TARGETS_OF='$BLOCKED_TARGETS_OF' BLOCKED_BY_LIST_FORMATTED='$BLOCKED_BY_LIST_FORMATTED'" >&2
 ```
+
+區塊停下就沒有建立任何 issue：照它的訊息改參數或填好值再跑。通過時最後一行印出 handler 要用的三個值，照原樣帶進下面的區塊：`--parent` 用 `BLOCKED_BY_LIST_FORMATTED`，`--blocked-by` 用 `BLOCKED_TARGETS` 與 `BLOCKED_TARGETS_OF`（這份結果屬於哪個清單）。ordered 模式的每個 child 各跑一次。
 
 ##### `--parent <N>` Handler(child 建完後 PATCH parent body)
 
@@ -1186,7 +1217,7 @@ Lean-v1 **只有兩個** trigger（design Q1 自身建議的預設）：
 
 命中任一 → 在 bootstrap list 補一個 **conditional** stage task（只有命中才建；標準 case 不建）：
 
-```
+```text
 TaskCreate(name="discussion_metadata_helper",
            description="Step 3.5 (#141): detection 命中 → advisory assignee / label / milestone。surface-only，unattended 絕不 auto-set outward-facing metadata。")
 ```
@@ -1202,7 +1233,7 @@ TaskCreate(name="discussion_metadata_helper",
 
 候選 **只來自 body 內已通過 [`rules/tagging-collaborators.md`](../../rules/tagging-collaborators.md) 5-step protocol 的 `@login`**（Step 2.6 已驗證的 set）—— 不重新猜、不從 memory 撈。
 
-```
+```text
 AskUserQuestion:
   "偵測到討論型 issue，body 內驗證過的 recipient：@<login>。設為 assignee？"
   options:
@@ -1246,15 +1277,28 @@ else
 fi
 ```
 
-**#142 Safeguard 1 — VERIFY by reading back**（auto-create 路徑）。`gh label create` 成功時**無 stdout**，且對「已存在」case 也 silently noop —— exit code + stdout 無法區分「剛建成」「早就有」「靜默失敗」。唯一可靠偵測是建完再讀回：
+**#142 Safeguard 1 — VERIFY by reading back**（auto-create 路徑）。`gh label create` 成功時**無 stdout**，且對「已存在」case 也 silently noop —— exit code + stdout 無法區分「剛建成」「早就有」「靜默失敗」。唯一可靠偵測是建完再讀回。名稱、說明與顏色由區塊自己從設定讀。`<CWD>` 是路徑：值裡的單引號寫成 `'\''`（[`self-contained-blocks.md`](../../references/self-contained-blocks.md)）：
 
 ```bash
-# label_exists() is the function from the Safeguard 2 block — define it in this same Bash call (#414)
+GITHUB_REPO='<OWNER/REPO>'; CWD='<CWD>'
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" repo="$GITHUB_REPO" dir="$CWD" || exit 1
+# The fields are read from the configuration here: free text is not typed into a shell line (#414).
+# find-idd-config.sh: 1 = there is no configuration, and the defaults hold; above that it could not tell.
+CONFIG_PATH=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/find-idd-config.sh" path --cwd "$CWD"); CONFIG_RC=$?
+[ "$CONFIG_RC" -le 1 ] || { echo "✗ the configuration could not be read: no label was made" >&2; exit 1; }
+LABEL=$(if [ "$CONFIG_RC" -eq 0 ]; then cat "$CONFIG_PATH"; else echo '{}'; fi | jq -ce '
+  {name: "discussion", color: "0E8A16", description: "Open question awaiting decision or input"}
+  + (.discussion_label // {} | if type == "string" then {name: .} else . end)
+  | if [.name, .color, .description] | all(type == "string" and . != "" and (test("[[:cntrl:]]") | not)) then . else error("discussion_label has a field that is empty, no text, or has a control character in it") end') \
+  || { echo "✗ discussion_label could not be read from the configuration (the message above says why): no label was made" >&2; exit 1; }
+LABEL_NAME=$(printf '%s' "$LABEL" | jq -r .name); LABEL_DESC=$(printf '%s' "$LABEL" | jq -r .description); LABEL_COLOR=$(printf '%s' "$LABEL" | jq -r .color)
 gh label create "$LABEL_NAME" --repo "$GITHUB_REPO" \
   --description "$LABEL_DESC" --color "$LABEL_COLOR" 2>/dev/null
-if label_exists "$LABEL_NAME"; then
-  echo "✓ Label '$LABEL_NAME' verified in $GITHUB_REPO"
-  FRESH_LABEL_CREATED=1        # 給 Step 5 Safeguard 3 hint 用（只在真的新建時提示）
+# the lookup that label_exists() of the Safeguard 2 block makes: a function does not last into another block (#414)
+if python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-labels.py" exists --repo "$GITHUB_REPO" -- "$LABEL_NAME"; then
+  printf "✓ Label '%s' verified in %s\n" "$LABEL_NAME" "$GITHUB_REPO"
+  printf 'LABEL_NAME=%s\n' "$LABEL_NAME"   # 給加 label 的那一段用；zsh 的 echo 會展開名稱裡的 \n
+  echo "FRESH_LABEL_CREATED=1"   # 給 Step 5 Safeguard 3 hint 用（只在真的新建時提示）
 else
   echo "✗ ABORT: gh label create 之後讀不回 label（不存在，或讀取失敗、訊息見上）— 查 API quota / 權限 / 網路後重跑"
   exit 1
@@ -1472,7 +1516,7 @@ done
 
 **Procedure**:
 
-```bash
+```text
 # Skip in --multi-finding mode
 if [ -n "$MULTI_FINDING_MODE" ]; then
   echo "→ Step 4.6 skipped: --multi-finding mode (per #135 v4 design D3)"
@@ -1956,9 +2000,14 @@ Recovery workflow:
 **Unattended-mode fallback for Stage 4.5 gate (v2.67.0+, #77 Gap 7)** — when `/loop` / CI / non-interactive callers run multi-finding mode without `IDD_JSONL_GITIGNORE_GATE=false`, the Stage 4.5 AskUserQuestion has no responder. Default fallback to prevent infinite hang:
 
 ```bash
-# Add at top of Stage 4.5 gate (before AskUserQuestion):
+# After the detection of Stage 4.5, before AskUserQuestion. The decision: the word the detection printed.
+JSONL_GITIGNORE_DECISION='<DECISION>'
+case "$JSONL_GITIGNORE_DECISION" in
+  ask|committed|not-applicable|bypass-env-var|third-party-local) ;;
+  *) echo "✗ Stage 4.5: JSONL_GITIGNORE_DECISION was not filled in, or is no word the detection prints: '$JSONL_GITIGNORE_DECISION'" >&2; exit 1 ;;
+esac
 . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh"
-if [ -z "${JSONL_GITIGNORE_DECISION:-}" ] && { is_unattended "$(git rev-parse --show-toplevel 2>/dev/null || pwd)" || [ -n "${CI:-}" ]; }; then
+if [ "$JSONL_GITIGNORE_DECISION" = ask ] && { is_unattended "$(git rev-parse --show-toplevel 2>/dev/null || pwd)" || [ -n "${CI:-}" ]; }; then
   # /idd-all unattended chain（state file / env var per references/unattended-contract.md）
   # OR a CI environment. TTY check removed (#222 — always false in harness).
   # Auto-select "skip-commit" as the safest default — jsonl writes locally
@@ -1967,7 +2016,10 @@ if [ -z "${JSONL_GITIGNORE_DECISION:-}" ] && { is_unattended "$(git rev-parse --
   JSONL_GITIGNORE_DECISION="skip-commit"
   echo "ℹ Stage 4.5 gate auto-defaulted to 'skip-commit' under unattended mode (unattended-contract signal / CI)." >&2
 fi
+echo "JSONL_GITIGNORE_DECISION=$JSONL_GITIGNORE_DECISION"
 ```
+
+偵測印出 `ask` 時才跑這一段。它仍印出 `ask` 就照下面問人；印出 `skip-commit` 就不問，直接帶進決定的那個區塊。
 
 The `IDD_JSONL_GITIGNORE_GATE=false` env var bypass remains the **explicit** escape hatch (1-line audit `bypass-env-var`); this unattended fallback is the **implicit** safety net for callers who forget to set it.
 
@@ -1981,9 +2033,9 @@ The `IDD_JSONL_GITIGNORE_GATE=false` env var bypass remains the **explicit** esc
 
 1. **Stage 4 dispatch** loop iterates the planned `gh issue create/comment/edit` actions, accumulating each result (success / failure with `retry_hint`) into in-memory `RUN_LOG_ENTRIES` array — NOT to disk yet
 2. **Stage 4.5 gate** fires AFTER the dispatch loop completes (or on early abort within the loop). Decides jsonl materialization fate per `JSONL_GITIGNORE_DECISION`
-3. **Materialize**: only if gate decision is `committed` / `not-applicable` / `bypass-env-var` / `add-exception` / `skip-commit` / `third-party-local` does the jsonl actually get written via one-shot `jq -n ... > $JSONL_PATH`. `abort` discards in-memory entries; jsonl never reaches disk.
+3. **Materialize**: only if gate decision is `committed` / `not-applicable` / `bypass-env-var` / `add-exception` / `skip-commit` / `third-party-local` does the jsonl actually get written via one-shot `jq -n ... > $JSONL_PATH`. `abort` discards in-memory entries and writes only a minimal jsonl marked `aborted: true`.
 
-The name "Stage 4.5" indicates "gate fires after Stage 4 dispatch loop, before jsonl persistence". Already-dispatched GitHub actions are NOT rolled back on `abort` (they're committed user intent from Stage 3 confirmation) — but the local audit artifact (jsonl) is suppressed.
+The name "Stage 4.5" indicates "gate fires after Stage 4 dispatch loop, before jsonl persistence". Already-dispatched GitHub actions are NOT rolled back on `abort` (they're committed user intent from Stage 3 confirmation) — and the jsonl lists them, marked `aborted: true`.
 
 ##### Detection (bash)
 
@@ -2143,6 +2195,9 @@ if [ -z "${JSONL_GITIGNORE_DECISION:-}" ]; then
     fi
   fi
 fi
+# what the footers, the question below and the block after it need: they run in a shell of their own (#414)
+printf '%s\n' "RUN_ID=$RUN_ID" "JSONL_PATH=$JSONL_PATH" "JSONL_GITIGNORE_DECISION=${JSONL_GITIGNORE_DECISION:-ask}" \
+  "IGNORE_SOURCE=${IGNORE_SOURCE:-}" "SOURCE_FILE=${SOURCE_FILE:-}" "IS_NESTED_GITIGNORE=${IS_NESTED_GITIGNORE:-}" "IS_THIRD_PARTY=${IS_THIRD_PARTY:-}"
 ```
 
 | `JSONL_GITIGNORE_DECISION` value | Semantic |
@@ -2151,7 +2206,7 @@ fi
 | `not-applicable` | outside git work tree — jsonl written as local file, no commit attempt |
 | `bypass-env-var` | `IDD_JSONL_GITIGNORE_GATE=false` set — same as `committed` but audit cites env var |
 | `third-party-local` | a finding quotes a third party (#421): local only, in `.git/info/exclude`, overrides the rest |
-| (unset → enters AskUserQuestion) | ignored, source captured in `$IGNORE_SOURCE` for agent prose |
+| `ask` (→ enters AskUserQuestion) | ignored, source captured in `$IGNORE_SOURCE` for agent prose |
 
 If decision is `committed` / `not-applicable` / `bypass-env-var` → silent pass with 1-line audit. **Stage 4 dispatch has already completed at this point** (per dispatch→gate→materialize ordering invariant above) — the gate is the green light for materializing the in-memory `RUN_LOG_ENTRIES` to disk as the jsonl file. No further dispatch work needed;proceed to materialization.
 
@@ -2169,7 +2224,7 @@ When detection returns "ignored", agent branches first on whether the working tr
 >
 > Options (default = first):
 > - **`Skip commit (local-only)`** — write jsonl locally but don't `git add` (expected for a clone you don't own).
-> - **`Abort`** — discard in-memory run log + exit before materialization.
+> - **`Abort`** — discard in-memory run log + write only a minimal jsonl marked `aborted: true`.
 
 If NOT a third-party clone, branch on `$IS_NESTED_GITIGNORE`:
 
@@ -2180,7 +2235,7 @@ If NOT a third-party clone, branch on `$IS_NESTED_GITIGNORE`:
 > Options (default = first;agent emits `$IGNORE_SOURCE` in question so user can see WHICH gitignore source matched):
 > - **`Add carve-out chain to .gitignore`** — rewrite repo `.gitignore` to replace bare `.claude/` with the 5-line carve-out block (`!.claude` parent re-include + `.claude/*` + `!.claude/.idd` + `.claude/.idd/*` + `!.claude/.idd/issue-runs`). The `!.claude` parent re-include neutralizes any outer ignore source (`.git/info/exclude` or global `core.excludesfile`) via git's last-matching rule. Idempotent (re-run safe via marker comment).
 > - **`Skip commit (local-only)`** — write jsonl locally but don't `git add`;dispatch summary flags ⚠ cross-machine continuity gap + manual export command.
-> - **`Abort`** — discard in-memory run log + exit dispatch BEFORE any jsonl materialization. Already-dispatched GitHub actions (gh issue create / comment / edit) remain (NOT rolled back per "No rollback" rule above — but the JSONL file never reaches disk).
+> - **`Abort`** — discard in-memory run log + write only a minimal jsonl marked `aborted: true`. Already-dispatched GitHub actions (gh issue create / comment / edit) remain (NOT rolled back per "No rollback" rule above).
 
 **Case B — `IS_NESTED_GITIGNORE=true`** (source is a nested `.gitignore` such as `.claude/.gitignore`) → **`Add carve-out` option is NOT offered** (a root-level rewrite cannot override a nested `.gitignore`; the user must edit the nested source themselves or accept local-only). 2-option prose:
 
@@ -2188,11 +2243,15 @@ If NOT a third-party clone, branch on `$IS_NESTED_GITIGNORE`:
 >
 > Options (default = first):
 > - **`Skip commit (local-only)`** — write jsonl locally but don't `git add`;dispatch summary flags ⚠ cross-machine continuity gap + manual export command + `${SOURCE_FILE}` location.
-> - **`Abort`** — discard in-memory run log + exit dispatch BEFORE any jsonl materialization. Already-dispatched GitHub actions remain.
+> - **`Abort`** — discard in-memory run log + write only a minimal jsonl marked `aborted: true`. Already-dispatched GitHub actions remain.
 
-Set `JSONL_GITIGNORE_DECISION` per user choice. Then proceed:
+Write the decision into the block below: the one the detection printed, or the user's choice (`add-exception`, `skip-commit`, `abort`). Every decision runs the block. The last line it prints is the decision that holds from here on: `add-exception` can fall back to `skip-commit`. `abort` ends the stage and prints no such line: its last lines say where the run log of the aborted run is. Exit 1 means nothing was decided and this call wrote no run log.
+
+`abort` also needs the `RUN_ID` the detection printed and a JSON file, written with the Write tool: `{"source": …, "source_type": …, "total_findings": N, "actions": [ … ], "started_at": …}`, where `source` is the label after `sanitize_source_label()` and `actions` holds the actions dispatched so far. A `'` inside the path of that file is written `'\''`.
 
 ```bash
+JSONL_GITIGNORE_DECISION='<DECISION>'
+RUN_ID='<RUN_ID or none>'; RUN_FACTS='<FILE or none>'   # for abort; none for every other decision
 case "$JSONL_GITIGNORE_DECISION" in
   "add-exception")
     # CRITICAL git limitation (per git docs):
@@ -2325,21 +2384,23 @@ case "$JSONL_GITIGNORE_DECISION" in
     # the file shows "this run was aborted with N partial actions", NOT a full
     # pre-abort audit.
     #
-    # Order matters: WRITE_GUARD runs BEFORE jq write to avoid nonce-collision
-    # path mutation invalidating the footer URL composed in Stage 4 dispatch.
-    # (WRITE_GUARD already ran at Stage 4.5 top to lock the canonical RUN_ID
-    # used by all footer composition;here it's a defensive re-check only.)
-    JSONL_WRITE_GUARD
-    jq -n \
-      --arg run_id "$RUN_ID" \
-      --arg source "$SOURCE_LABEL_SANITIZED" \
-      --arg source_type "$SOURCE_TYPE" \
-      --argjson total "$TOTAL_FINDINGS" \
-      --argjson actions "$RUN_LOG_ENTRIES_JSON" \
-      --arg started "$STARTED_AT" \
-      --arg completed "$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ 2>/dev/null || date -u +%Y-%m-%dT%H:%M:%S.000Z)" \
-      '{run_id: $run_id, aborted: true, source: $source, source_type: $source_type, total_findings: $total, actions: $actions, started_at: $started, completed_at: $completed, succeeded: 0, failed: 0, skipped: 0}' \
-      > "$JSONL_PATH"
+    # The path is the one the detection locked and the footers name. A file that is there, or a link of that name, is
+    # not written over (`set -C`: nor one that appears in between).
+    [[ "$RUN_ID" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z?(-[0-9a-f]{4})?$ ]] \
+      || { echo "✗ abort: RUN_ID was not filled in, or is not the one the detection printed: '$RUN_ID'" >&2; exit 1; }
+    python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" file="$RUN_FACTS" || exit 1
+    JSONL_PATH=".claude/.idd/issue-runs/${RUN_ID}.jsonl"
+    if [ -e "$JSONL_PATH" ] || [ -L "$JSONL_PATH" ]; then
+      echo "✗ abort: $JSONL_PATH is already there, and was not written over (did this block run before?)" >&2; exit 1
+    fi
+    RECORD=$(jq -ces --arg run_id "$RUN_ID" --arg completed "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '
+      if length == 1 then .[0] else error("the file does not hold one JSON value") end
+      | if ([.source, .source_type, .started_at] | all(type == "string" and (test("\\A\\s*(<[^<>]*>\\s*)?\\z") | not)))
+         and (.total_findings | type) == "number" and .total_findings >= 0 and (.actions | type) == "array"
+      then {run_id: $run_id, aborted: true, source, source_type, total_findings, actions, started_at, completed_at: $completed, succeeded: 0, failed: 0, skipped: 0}
+      else error("source, source_type, total_findings, actions or started_at is missing, was not filled in, or has the wrong type") end' "$RUN_FACTS") \
+      && mkdir -p "${JSONL_PATH%/*}" && ( set -C; printf '%s\n' "$RECORD" > "$JSONL_PATH" ) \
+      || { echo "✗ abort: the aborted run log was not written to $JSONL_PATH (the message above says why): the footer links point at no file" >&2; exit 1; }
     echo "Dispatch aborted at Stage 4.5 gate." >&2
     echo "Minimal aborted jsonl written: $JSONL_PATH" >&2
     echo "Already-dispatched GitHub actions remain — no rollback. Footer links in those bodies" >&2
@@ -2360,7 +2421,10 @@ case "$JSONL_GITIGNORE_DECISION" in
   "committed")
     # Standard path: jsonl path not ignored, write + commit normally.
     ;;
+  *)
+    echo "✗ Stage 4.5: JSONL_GITIGNORE_DECISION was not filled in, or is no decision: '$JSONL_GITIGNORE_DECISION'" >&2; exit 1 ;;
 esac
+echo "JSONL_GITIGNORE_DECISION=$JSONL_GITIGNORE_DECISION"
 ```
 
 > **Why a 5-line carve-out, not a 1-line exception or a source-dependent 4/5 split**:
@@ -2383,7 +2447,7 @@ esac
 | Global `core.excludesfile` ignores `.claude/` + user picks Add carve-out | (user choice) | Same 5-line block written to root `.gitignore` — repo-local override of global ignore via `!.claude` re-include |
 | **Nested `.gitignore` (e.g. `.claude/.gitignore`) ignores `.claude/.idd/...`** | (user choice) | **Add carve-out option NOT offered** — root rewrite cannot override per-directory ignore. AskUserQuestion presents skip/abort + tells user the nested source path so they can edit it manually if desired |
 | Ignored + user picks Skip commit (local-only) | (user choice) | jsonl written locally, no `git add`;dispatch summary flags ⚠ cross-machine gap + manual export command + ignore source path |
-| Ignored + user picks Abort | (user choice) | In-memory run log discarded BEFORE materialization;dispatch summary shows aborted;already-dispatched GitHub actions remain |
+| Ignored + user picks Abort | (user choice) | In-memory run log discarded;only a minimal jsonl marked `aborted: true` is written;dispatch summary shows aborted;already-dispatched GitHub actions remain |
 | Bypass via env var | `bypass-env-var` | `IDD_JSONL_GITIGNORE_GATE=false` → silent skip prompt (detection still runs for audit cite);1-line audit `Stage 4.5 gate bypassed (IDD_JSONL_GITIGNORE_GATE=false)` — for CI / unattended runs |
 | `git check-ignore -v` parse failure | (fallback) | If `$IGNORE_SOURCE` empty or unparseable, default `IS_NESTED_GITIGNORE=false` (assume fixable source) — better to attempt the 5-line block than refuse all options |
 
@@ -2420,7 +2484,7 @@ type RunLog = {
   total_findings: number;
   actions: Action[];
   started_at: string;      // ISO-8601 (millisecond precision)
-  completed_at: string;    // ISO-8601 (millisecond precision)
+  completed_at: string;    // ISO-8601 (millisecond precision; the log of an aborted run has whole seconds, `…T17:00:00Z`)
   succeeded: number;
   failed: number;
   skipped: number;
@@ -2743,8 +2807,8 @@ Stage 4.5: jsonl gitignore pre-flight
 Stage 4.5: jsonl gitignore pre-flight
   ⚠ Detected: .gitignore:1:.claude/  shadows run log path
   ✗ User chose: Abort
-  Summary: dispatch aborted — 3 issues dispatched before gate (NOT rolled back), run log discarded
-  Run log: (not written — Abort discards in-memory accumulator)
+  Summary: dispatch aborted — 3 issues dispatched before gate (NOT rolled back)
+  Run log: .claude/.idd/issue-runs/2026-05-10T17:00:00.jsonl (minimal, marked aborted: true)
 ```
 
 ```

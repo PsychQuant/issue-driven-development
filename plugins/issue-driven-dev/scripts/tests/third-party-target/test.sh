@@ -69,9 +69,10 @@ PLAIN="$TMP/plain"; mkdir -p "$PLAIN"
 clone "$TMP/c-same" "https://github.com/them/up.git"
 clone "$TMP/c-other" "https://github.com/mine/other"
 
-block() { # file needle out [extra line] → the first fenced bash block of file that holds needle
+block() { # file needle out [extra line] → the first fenced bash block of file that holds needle, or a text one: a
+                                   # block with a tool call is labelled text (#414)
   awk -v needle="$2" '
-    /^```bash[[:space:]]*$/ { infence = 1; buf = ""; next }
+    /^```(bash|text)[[:space:]]*$/ { infence = 1; buf = ""; next }
     infence && /^```[[:space:]]*$/ { if (index(buf, needle)) { printf "%s", buf; found = 1; exit } infence = 0; next }
     infence { buf = buf $0 "\n" }
     END { exit found ? 0 : 1 }' "$1" > "$3" || return 1

@@ -622,6 +622,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (#998).** `marketplace-members.py` read the directory of a plugin from path entries alone (#574), so in such a
   repository every close offered every plugin. A `git-subdir` entry of the repository itself now counts with its `path`.
   The skills that it names have their present prefix, `harness-devtools:`. Change `idd-998-touched-plugin`.
+- **Checks that read a value from another bash block now run, or stop and say what was not filled in (#414).** Every Bash
+  call is a new shell, so a block of a skill cannot read a variable or a function of an earlier block. The six gates of
+  7.0.0 were only the first. Run as written, these did nothing and ended as if all was well, and now they work:
+  `/idd-issue`: the privacy level of its writes, the staging of pasted images, the check for the plugin that a source
+  needs, and the three checks of `--parent`, `--blocked-by` and `--bundle-mode` before a bundle is made. `/idd-update`:
+  the fence that keeps `--tasks-file` inside the working tree. `/idd-implement`: `--no-pr` and the rule that more than one
+  issue means a pull request. `/idd-close`: the follow-up issues of a residue. `/idd-verify`: the check whether an issue
+  is a tracker, and the list of the issues under review; a review without an issue passes both. Some said what was not
+  so: `/idd-issue` reported a run log that it had not written, and could not read a new label back; `/idd-verify` said
+  that a pull request it could not read names no issue; the gate of a meeting printed nothing. A question to the user now
+  stands in the text and not as a command in the block. When nobody is there to answer, the run log of `/idd-issue` stays
+  local instead of waiting for an answer. Its label for a discussion is made with the fields of `discussion_label`, which
+  the block reads from the configuration itself. An image that cannot be copied is named and left out. `/idd-close` files
+  nothing when an item of the list still holds the text of the template, and a path with a line break in it is refused.
+  `block-values.py` knows six more values (`pr`, `sha`, `branch`, `axis`, `mode`, `yesno`), and the test that counts such
+  reads also sees functions, `$@`, blocks labelled `sh` or `shell`, blocks in a quote and blocks without a language, for
+  every skill. The blocks in a quote add 3 to the number of `/idd-implement` and 2 each to those of `/idd-list` and
+  `/idd-verify`. `/idd-all`, the long block of `/idd-verify` and what is left in the other skills follow. Changes
+  `idd-414-silent-gates`, `idd-414-fix1` and `idd-414-fix2`.
 - **The verify gate knows both titles of a cross-model seat without a result (#966).** The workflow engine reports such a
   seat as `cross-model pass incomplete` when `codex-call` failed, and as `cross-model agent did not complete` when the agent
   that drives it did not get to its end. `verify-gate.py` looked for the first only: a report with the second in its table, a

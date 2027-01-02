@@ -11,14 +11,17 @@
 #   idd-diagnose  Step 0.5       stopped, but only because gh failed on an empty number
 #   idd-comment   Step 2.5–4     the scratch directory with the collaborator list was removed when
 #                                the call that made it ended; the verify and post blocks could not read it
+# The blocks of batch 1 and later stand in one file per skill beside this one (idd-issue.sh, …); each file says what
+# its blocks did before. They run in an empty environment.
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLUGIN="$(cd "$HERE/../../.." && pwd)"
 . "$(cd "$HERE/../../lib" && pwd)/assert-helpers.sh"
 SK="$PLUGIN/skills"
 
-TMP=$(mktemp -d) || { echo "FATAL: mktemp -d failed" >&2; exit 1; }
-trap 'rm -rf "$TMP"' EXIT
+. "$PLUGIN/scripts/lib/git-fixture-helpers.sh"
+git_fixture_setup
+TMP=$(git_fixture_mktemp) || exit 1
 
 # A stand-in plugin root: the real shape check and reader, a lookup that answers "clear" for every issue.
 ROOT="$TMP/root"; mkdir -p "$ROOT/scripts/lib" "$TMP/work"
@@ -193,6 +196,58 @@ for sh in bash zsh; do
   assert_grep "F26 … the file that was meant" "from a folder whose name has a quote" "$(cat "$TMP/egress.log.body" 2>/dev/null)"
   rm -f "$TMP/egress.log" "$TMP/egress.log.body"
   unset GHB
+done
+
+# What the files per skill use: the scripts of the plugin, with a writer that only records, and a gh that answers from
+# files. $GH_LOG: one line per call. $GH_DIR/<the arguments with every character but letters and digits as _>: the
+# answer; no such file, the call fails.
+FULL="$TMP/full"; GH_LOG="$TMP/gh.log"; WROTE="$TMP/wrote.log"
+mkdir -p "$FULL/scripts" "$TMP/bin" "$TMP/home"
+gh_knows_nothing() { GH_DIR="$(git_fixture_mktemp)" || exit 1; }   # a new folder without an answer
+gh_knows_nothing
+for f in "$PLUGIN"/scripts/*; do ln -s "$f" "$FULL/scripts/"; done
+rm "$FULL/scripts/gh-egress.sh"
+cat > "$FULL/scripts/gh-egress.sh" <<'STUB'
+#!/usr/bin/env bash
+# one line with the arguments per call; the body follows, each line after "| "
+printf '%s\n' "$*" >> "$WROTE"; prev=""
+for a in "$@"; do [ "$prev" != "--body-file" ] || sed 's/^/| /' "$a" >> "$WROTE"; prev="$a"; done
+n=$(grep -c -v '^| ' "$WROTE"); [ "$n" != "${FAIL_WRITE:-}" ] || exit 1
+echo "https://github.com/o/r/issues/$((100 + n))"
+STUB
+cat > "$TMP/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$GH_LOG"
+f="$GH_DIR/$(printf '%s' "$*" | tr -c 'A-Za-z0-9' '_')"
+[ -f "$f" ] || { echo "gh: no answer for: $*" >&2; exit 1; }
+cat "$f"
+STUB
+chmod +x "$TMP/bin/gh" "$FULL/scripts/gh-egress.sh"
+GIT_ENV=(); while IFS= read -r e; do GIT_ENV+=("$e"); done < <(env | grep '^GIT_')   # the sandbox of the git fixtures
+gh_answers() { printf '%s\n' "$2" > "$GH_DIR/$(printf '%s' "$1" | tr -c 'A-Za-z0-9' '_')"; }   # <arguments> <answer>
+calls() { cat "$GH_LOG" 2>/dev/null; }
+# new_shell <shell> <directory> [sed expression…] → $OUT (both streams), $RC: $TMP/block.sh, filled in by the
+# expressions, in that directory, with nothing in the environment but the plugin and the programs. $PRE: lines before it.
+new_shell() {
+  local sh="$1" dir="$2" e args=(-e ''); shift 2
+  for e in "$@"; do args+=(-e "$e"); done
+  { printf '%s\n' "${PRE:-}"; sed "${args[@]}" "$TMP/block.sh"; } > "$TMP/run.sh"; rm -f "$GH_LOG" "$WROTE"
+  OUT=$(cd "$dir" && env -i "${GIT_ENV[@]}" PATH="$TMP/bin:$PATH" HOME="$TMP/home" TMPDIR="$TMP/scratch" CLAUDE_PLUGIN_ROOT="$FULL" \
+        GH_LOG="$GH_LOG" GH_DIR="$GH_DIR" WROTE="$WROTE" FAIL_WRITE="${FAIL_WRITE:-}" "$sh" "$TMP/run.sh" 2>&1); RC=$?
+}
+# as_written <id> <what the gate prints or does, never seen here>: the block with its placeholders stops with a reason
+as_written() {
+  new_shell "$sh" "$TMP/work"
+  assert_true "$1 as written → stops (exit $RC)" "[ $RC -ne 0 ]"
+  assert_grep "$1 … and says that a value was not filled in" "${3:-was not filled in}" "$OUT"
+  refute_grep "$1 … before its gate" "$2" "$OUT"
+  assert_eq "$1 … and before it reads or writes anything on GitHub" "" "$(calls; cat "$WROTE" 2>/dev/null)"
+}
+# spectra-scenario: skill-block-values / A silent gate run without its values / the silent gates in a new shell
+# spectra-scenario: skill-block-values / A run log that is already there / what stops a converted block
+for sh in bash zsh; do
+  command -v "$sh" >/dev/null 2>&1 || continue
+  for part in "$HERE"/idd-*.sh; do . "$part"; done
 done
 
 print_summary "self-contained-gates"

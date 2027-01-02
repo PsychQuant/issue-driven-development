@@ -226,8 +226,8 @@ ROWS
 assert_eq "and none of it reached GitHub" "" "$(cat "$CLOUD_GH/calls.log")"
 
 # ── run: idd-all's own blocks ───────────────────────────────────────────────
-block() { # needle [file] → the first bash block of idd-all's SKILL.md that holds it
-  awk -v needle="$1" '/^```bash/{buf=""; f=1; next} f&&/^```/{if (index(buf, needle)) {printf "%s", buf; exit} f=0; next} f{buf=buf $0 "\n"}' "${2:-$ALL}"; }
+block() { # needle [file] → the first block of idd-all's SKILL.md that holds it; one with a tool call is labelled text (#414)
+  awk -v needle="$1" '/^```(bash|text)/{buf=""; f=1; next} f&&/^```/{if (index(buf, needle)) {printf "%s", buf; exit} f=0; next} f{buf=buf $0 "\n"}' "${2:-$ALL}"; }
 VARS="PATH_AXIS INTERACTION REASON REQUESTED_PATH BRANCH REVIEW_FLAG REVIEW_YN IN_CHAIN IN_CHAIN_YN PR_FLAG STOP_MODE MERGED_BRANCH GITHUB_REPO CWD CONFIG_PATH VERIFY_ARGS EW_VERDICT PR_URL"
 SH=bash
 step() { # needle [leading code] → runs the block as the Bash tool does, each in a shell of its own; what the model
@@ -522,8 +522,8 @@ expr="$(grep -o "if .pull_request then \"pull request\" else .state end" "$ALL" 
 assert_eq "Step 0.4: an issue answers its state, a pull request says so" "open|pull request" \
   "$(printf '{"state":"open"}' | jq -r "$expr")|$(printf '{"state":"open","pull_request":{}}' | jq -r "$expr")"
 # idd-issue --parent (#774)
-new parent; printf 'PARENT_NUM=7\nBUNDLE_MODE=1\nRESOLVED=\n' > "$W/pv"
-parent() { { cat "$W/pv"; echo "GITHUB_REPO=$1"; block 'PARENT_REPO=' "$SK/idd-issue/SKILL.md" | sed '/^# Gate 3/,$d'; echo 'echo PASSED'; } > "$W/block.sh"; OUT="$(cloud bash "$W/block.sh" 2>&1)"; }
+new parent
+parent() { { block 'PARENT_REPO=' "$SK/idd-issue/SKILL.md" | sed -e "s|^GITHUB_REPO=.*|GITHUB_REPO='$1'|" -e "s|^RESOLVED=.*|RESOLVED='$1'; BUNDLE_MODE='ordered'; PARENT_NUM='7'; BLOCKED_BY_LIST='none'|" -e '/^# Gate 3/,$d'; echo 'echo PASSED'; } > "$W/block.sh"; OUT="$(cloud env CLAUDE_PLUGIN_ROOT="$PLUGIN" bash "$W/block.sh" 2>&1)"; }
 parent o/r; assert_grep "idd-issue --parent: a parent in the same repository passes" PASSED "$OUT"; assert_eq "… over REST" "" "$(refused)"
 echo repos/o/r/issues/7 > "$CLOUD_GH/fail"; parent o/r; rm "$CLOUD_GH/fail"; refute_grep "… an unreadable one is refused" PASSED "$OUT"
 
@@ -1123,6 +1123,10 @@ done
 python3 -I "$HERE/text-check.py" "$PLUGIN" > "$W/text"; assert_exit "the text check ran" 0 $?
 while IFS= read -r line; do assert_grep "${line%%: [*}" ": []" "$line"; done < "$W/text"
 assert_eq "… all ten answers" 10 "$(grep -c . "$W/text")"
+# a block labelled text because it calls a tool of Claude holds shell all the same: a command in it is read as well (#414)
+mkdir -p "$W/plug/scripts"; cp -R "$PLUGIN/skills" "$PLUGIN/references" "$W/plug/"; cp -R "$PLUGIN/scripts/lib" "$W/plug/scripts/"
+awk '/^Skill\(skill="spectra-apply"/ { print "gh pr merge 7 --squash" } { print }' "$ALL" > "$W/plug/skills/idd-all/SKILL.md"
+assert_grep "a command beside a tool call is found" 'skills/idd-all/SKILL.md: gh pr merge 7 --squash' "$(python3 -I "$HERE/text-check.py" "$W/plug")"
 while IFS= read -r req; do case "$req" in ''|'#'*) ;; *) assert_output_grep "the setup script pins $req" "$req" "$REF" ;; esac; done < "$PLUGIN/scripts/requirements-egress.txt"
 
 # spec-example: cloud-session-runtime / the report of a cloud verify names the missing leg

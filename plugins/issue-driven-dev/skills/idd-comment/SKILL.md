@@ -380,7 +380,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-edit-helper.py" validate-target '<TAR
 
 **你自己（目前登入的 gh 使用者） → 就地更正**（OWNER 不是你時，OWNER 寫的 comment 算其他作者；bot 也是；都走另貼 errata）：不 post 任何 comment（跳過 Step 2.5–4），委派 idd-edit；修改本身、預覽與回報（`--correct` 不問，#424）、歸檔舊版都由它執行。更正內容只取自 `--correction-file`；沒給就用 AskUserQuestion 要檔案路徑，**不得**拿 `--body` 當替換內容：
 
-```
+```text
 IDD_CALLER=idd-comment-errata \
   /idd-edit comment:{target-comment} --repo {GITHUB_REPO} --correct (--scope whole-comment | --section '{heading}') \
     --body-file '{correction-file}' --note '{一句話：現在正確的內容}'
@@ -413,7 +413,7 @@ This notice concerns [comment {target-comment}](https://github.com/{repo}/issues
 
 **就地更正沒成功、改貼 errata 之後，在原 comment 頂端留指標**（#351 verify 第 5、6 輪）：errata 是另一則 comment，直接讀原 comment 的人或 AI session 看不到它。只有上表 exit 4 那一列（你自己的 comment）才做。提示不會遮住原 comment 的標題：原 comment 以 IDD 的標題或標記開頭時，idd-edit 把它放在那幾行底下（#365）。接著跑：
 
-```
+```text
 IDD_CALLER=idd-comment-errata \
   /idd-edit comment:{target-comment} --repo {GITHUB_REPO} --prepend-note --reason "此 comment 有誤，更正見 {errata comment URL}"
 ```

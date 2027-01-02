@@ -204,8 +204,8 @@ python3 "$SCAN" --bogus >/dev/null 2>&1; assert_eq "an unknown argument is a usa
 
 # ── #427: two blocks, run as written ──
 # spec-example: gh-egress-call-sites / what the two audit blocks do with a failed read and a failed write
-fence_after() { # file, text of a heading: the first bash block below it
-  awk -v h="$2" 'index($0, h) && !on { on = 1; next } on && /^```bash/ { f = 1; next } f && /^```/ { exit } f { print }' "$1"
+fence_after() { # file, text of a heading: the first bash block below it, or a text one: a block with a tool call (#414)
+  awk -v h="$2" 'index($0, h) && !on { on = 1; next } on && /^```(bash|text)/ { f = 1; next } f && /^```/ { exit } f { print }' "$1"
 }
 RUN="$FX/run"; mkdir -p "$RUN/bin" "$RUN/plugin/scripts"
 cp "$PLUGIN_ROOT/scripts/issue-body.py" "$RUN/plugin/scripts/"   # the chain audit composes the body with it (#802)
@@ -275,6 +275,7 @@ assert_output_grep "idd-all-chain audit: ...and prints the line with the wrapper
 # spectra-scenario: idd-ic-r011-checkpoint / a repository without the two follow-up labels / the labels of a follow-up issue
 FU="$FX/followup"; mkdir -p "$FU/bin" "$FU/plugin/scripts"
 ln -s "$PLUGIN_ROOT/scripts/issue-labels.py" "$FU/plugin/scripts/issue-labels.py"
+ln -s "$PLUGIN_ROOT/scripts/block-values.py" "$FU/plugin/scripts/block-values.py"
 # gh: the REST lookup of one label. HAS_LABELS is what the repository has; the lookup of BAD_LABEL fails.
 cat > "$FU/bin/gh" <<'STUB'
 #!/usr/bin/env bash
@@ -304,12 +305,17 @@ awk '
   insec && /^```/ { fenced = !fenced; next }
   insec && fenced { print }
 ' "$IC" > "$FU/ic.sh"
-fence_after "$SK/idd-close/SKILL.md" '#### File issues (if user picks `file`)' | sed 's/<type>/bug/' > "$FU/residue.sh"
+fence_after "$SK/idd-close/SKILL.md" '#### File issues (if user picks `file`)' \
+  | sed -e "s|'<N>'|'5'|" -e "s|'<OWNER/REPO>'|'o/r'|" -e "s|'<SCRUB>'|'warn'|" -e "s|'<FILE>'|\"\$FU/items.json\"|" > "$FU/residue.sh"
+# the block of idd-close takes its items from a file (#414)
+echo b > "$FU/body.md"
+residue_items() { jq -n --arg body "$FU/body.md" '[$ARGS.positional[] | {type: "bug", title: ., body_file: $body}]' --args "$@" > "$FU/items.json"; }
+residue_items one
 export FU
 followup() { # shell, block, HAS_LABELS, then VAR=value …: FUC = the labels of every issue created
   local sh="$1" b="$2" has="$3"; shift 3; rm -f "$FU/created"
   env PATH="$FU/bin:$PATH" CLAUDE_PLUGIN_ROOT="$FU/plugin" GITHUB_REPO=o/r SCRUB_LEVEL=warn HAS_LABELS="$has" type=bug \
-    description=d NNN=5 NUMBER=5 BODY_WITH_SOURCE_LINK=b BODY_WITH_RESIDUE_QUOTE_AND_SOURCE_LINK=b selected_items=one \
+    description=d NNN=5 NUMBER=5 BODY_WITH_SOURCE_LINK=b \
     "$@" $sh "$FU/$b.sh" > "$FU/out" 2> "$FU/err"; FURC=$?
   FUC=$(tr '\n' ' ' < "$FU/created" 2>/dev/null)
 }
@@ -337,7 +343,7 @@ for b in ic residue; do
   assert_output_grep "$n: ...and stderr says so" "labels could not be checked" "$FU/err"
   mv "$FU/away" "$FU/plugin/scripts/issue-labels.py"
 done
-followup bash residue "bug enhancement" selected_items="one two"
+residue_items one two; followup bash residue "bug enhancement"
 assert_eq "idd-close residue: two items are two issues, neither with a label of the other" "[bug] [bug] " "$FUC"
 
 refute_output_grep "idd-verify: the PR-mode master comment is not piped into tail" \
@@ -355,10 +361,9 @@ assert_output_grep "idd-all: the final report lists what was not sent" 'list_not
 # spectra-scenario: privacy-scrubbing-gate / policy rule exists as a sibling rule
 for n in "**ENFORCE**" "**WARN**" "**LIGHT**" "redaction diff" "sanitize_source_label"; do assert_output_grep "privacy-scrubbing.md holds $n" "$n" "$PS"; done
 # spectra-scenario: privacy-scrubbing-gate / the level of a repository
-LEVEL="$(awk '/^```bash$/{b=1; buf=""; next} b && /^```$/{b=0; if (buf ~ /SCRUB_LEVEL="enforce" ;;/) {printf "%s", buf; exit} next} b {buf = buf $0 "\n"}' "$SK/idd-issue/SKILL.md")"
-lv() { GITHUB_REPO=o/r RJSON="$1" bash -c 'gh() { printf "%s" "$RJSON"; }; unset SCRUB_LEVEL
-'"$LEVEL"'
-printf "%s" "$SCRUB_LEVEL"'; }
+LEVEL="$(awk '/^```bash$/{b=1; buf=""; next} b && /^```$/{b=0; if (buf ~ /SCRUB_LEVEL="enforce" ;;/) {printf "%s", buf; exit} next} b {buf = buf $0 "\n"}' "$SK/idd-issue/SKILL.md" | sed "s|'<OWNER/REPO>'|'o/r'|")"
+lv() { CLAUDE_PLUGIN_ROOT="$PLUGIN_ROOT" RJSON="$1" bash -c 'gh() { printf "%s" "$RJSON"; }; unset SCRUB_LEVEL
+'"$LEVEL" | sed -n 's/^SCRUB_LEVEL=//p'; }   # the level the block prints for the blocks that write (#414)
 assert_eq "one's own public repository" warn "$(lv '{"viewerPermission": "ADMIN", "isPrivate": false}')"
 assert_eq "one's own private repository" light "$(lv '{"viewerPermission": "WRITE", "isPrivate": true}')"
 assert_eq "somebody else's" enforce "$(lv '{"viewerPermission": "READ", "isPrivate": false}')"

@@ -27,9 +27,11 @@ trap 'rm -rf "$W"' EXIT
 #   <start-line>\t<name>\t<calls>\t<def-line or 0>\t<first-call-line>
 # and each definition, its whole text, in <defs-dir>/<line>.<name>.
 scan() {
-  python3 - "$1" "$2" <<'PY'
+  python3 -B - "$1" "$2" "$HERE/../../lib" <<'PY'
 import os, re, sys
 path, defs_out = sys.argv[1], sys.argv[2]
+sys.path.insert(0, sys.argv[3])
+from skillblocks import tool_call
 os.makedirs(defs_out, exist_ok=True)
 NAME = r'abort(?:_[A-Za-z0-9_]+)?'
 # `)` before the name: a call on the same line as a case label (`*) abort "…" ;;`)
@@ -45,7 +47,8 @@ while i < len(lines):
     j = i + 1
     while j < len(lines) and not re.match(r'^\s*```', lines[j]):
         j += 1
-    if m.group(1) == 'bash':
+    # a block labelled text because it calls a tool of Claude holds shell all the same (#414)
+    if m.group(1) == 'bash' or m.group(1) == 'text' and tool_call('\n'.join(lines[i + 1:j])):
         calls, defs, k = {}, {}, i + 1
         while k < j:
             s = lines[k].strip()
@@ -88,9 +91,13 @@ true || abort_other "defined under another name"
 ```text
 abort with: a block that is not bash
 ```
+```text
+true || abort "beside a tool call"
+Skill(skill="idd-update")
+```
 MD
-assert_eq "the scanner finds a call in a case label and a name of its own, and wants a definition of that name" \
-  "1:abort:0 7:abort_other:0 10:abort_other:0" \
+assert_eq "the scanner finds a call in a case label, a name of its own and one beside a tool call, and wants a definition of that name" \
+  "1:abort:0 7:abort_other:0 10:abort_other:0 17:abort:0" \
   "$(scan "$W/shapes.md" "$W/shapes.defs" | awk -F'\t' '{printf "%s%s:%s:%s", (NR>1?" ":""), $1, $2, $4}')"
 
 require "zsh is installed (the blocks run in the user's shell, usually zsh)" command -v zsh
@@ -131,12 +138,12 @@ assert_true "the blocks of the skills were found (the scan is not empty)" "[ $to
 python3 - "$SKILLS/idd-issue/SKILL.md" > "$W/source.sh" <<'PY'
 import re, sys
 text = open(sys.argv[1], encoding='utf-8').read()
-print(next(b for b in re.findall(r'```bash\n(.*?)\n```', text, re.S) if '# Source-type' in b))
+print(next(b for b in re.findall(r'```bash\n(.*?)\n```', text, re.S) if '# Source-type' in b).replace("'<SOURCE_TYPE>'", "'docx'"))
 PY
 mkdir -p "$W/root/scripts"; ln -s "$(type -P false)" "$W/root/scripts/check-plugin-presence.sh"
 printf '\necho REACHED\n' >> "$W/source.sh"
 for sh in bash zsh; do
-  SOURCE_TYPE=docx CLAUDE_PLUGIN_ROOT="$W/root" "$sh" "$W/source.sh" > "$W/out" 2> "$W/err"; rc=$?
+  CLAUDE_PLUGIN_ROOT="$W/root" "$sh" "$W/source.sh" > "$W/out" 2> "$W/err"; rc=$?
   assert_exit "idd-issue under $sh: a .docx source without che-word-mcp stops" 1 "$rc"
   assert_output_grep "idd-issue under $sh: … names the source and the plugin" 'detected as .docx but `che-word-mcp` MCP plugin' "$W/err"
   assert_output_grep "idd-issue under $sh: … gives the install command" 'claude plugin install che-word-mcp@psychquant-claude-plugins' "$W/err"

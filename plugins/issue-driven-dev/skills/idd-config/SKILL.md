@@ -202,7 +202,7 @@ echo "ORIGIN=$ORIGIN IS_FORK=$IS_FORK UPSTREAM=$UPSTREAM IS_THIRD_PARTY=$IS_THIR
 
 **2. 決定 target**，用上一步印出的值：
 
-```bash
+```text
 # 解析順序(同 Step 0.5.E):E2 fork → E-TP third-party → E1 own
 TRACKING_UPSTREAM=""; PR_POLICY_OUT=""
 if [ "$IS_FORK" = "true" ] && [ -n "$UPSTREAM" ]; then

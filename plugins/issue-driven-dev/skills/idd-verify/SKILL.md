@@ -790,7 +790,7 @@ master report 的 PASS / FAIL 由 coordinator 分類之後依 Findings 表的 `A
 
 **在動任何事之前**先用 `TaskCreate` 為這個 stage 建 todo list:
 
-```
+```text
 TaskCreate(name="resolve_input_source", description="Step 0.5: 解析 --pr / --commits / --branch / --since flag；都沒帶就跑 auto-detect（count Refs #N commits since origin/<default>，再 gh pr list 找 open PR），有歧義時 AskUserQuestion 確認")
 TaskCreate(name="gate_pr_correspondence", description="Step 0.7: PR mode 下強制檢查 issue↔PR 對應 — gh pr view --json body 抓 Refs #N，跟 user 指定的 issue 比對；PR 沒任何 Refs 或 user issue 不在 set 內 → abort 並告訴使用者怎麼修")
 TaskCreate(name="scan_pr_body_and_commits_trailers", description="Step 0.8: PR mode 下兩 source 偵測 auto-close trap — (1) gh pr view --json closingIssuesReferences 查 PR body 是否 linked-to-auto-close（GitHub 權威解析、所有 trailer 形式），(2) gh pr view --json commits 對每個 commit messageBody 跑 trap regex（補上 GitHub 不預計算的 commit-body channel — squash 後字串 land 在 main 觸發 auto-close）。任一非空則 warn — bypass /idd-close gate。Warn-only，不 abort")
@@ -843,7 +843,7 @@ TaskCreate(name="triage_followup_issues", description="Step 5b (#753): 對每一
 
 依 [external-agent-delegation.md](../../references/external-agent-delegation.md) resolution algorithm：
 
-```
+```text
 0. --file <path> / --dir <path>  → file mode（#258；與 1–4 互斥，同時給 → abort with usage）
    - 讀檔組 input bundle（單檔直接放；--dir 遞迴串接、`=== FILE: <relpath> ===` 分隔）
    - 不做 git checkout / branch restore（無 git 假設；posting target 仍照 config-protocol 解析）
@@ -874,6 +874,9 @@ TaskCreate(name="triage_followup_issues", description="Step 5b (#753): 對每一
 #### REFD_ISSUES —— 每一種 input mode 都要有值（#315 round 12）
 
 ```bash
+# The issues the caller named, separated by blanks; none when no issue was named
+NUMBER='<N … or none>'
+if [ "$NUMBER" = none ]; then NUMBER=""; else NUMBER=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issues="$NUMBER") || exit 1; fi
 # 這個變數被三個地方消費（external-writes 收集器、pointer loop、routing record）。
 # 上一輪修掉的是「三個地方讀、零個地方寫」；這一輪修掉的是那次修法自己的兩個洞：
 # 賦值放在 Step 0.7，而 Step 0.7 的標題就寫著 PR mode only —— 所以
@@ -887,13 +890,19 @@ TaskCreate(name="triage_followup_issues", description="Step 5b (#753): 對每一
 # 「至少有值」是這裡的重點，不是「值最完整」：一個 degrade 成單張 issue 的
 # cluster 掃描是縮減，一個空 list 的迴圈是靜默地什麼都沒做。
 REFD_ISSUES="$NUMBER"
+# 印出來：每個讀 REFD_ISSUES 的區塊都是新的 shell，值從這一行抄過去（#414）
+if [ -n "$REFD_ISSUES" ]; then echo "REFD_ISSUES=$(printf '%s' "$REFD_ISSUES" | tr '\n' ' ')"
+else echo "REFD_ISSUES= (no issue was named; with --pr, Step 0.7 reads them from the pull request)"; fi
 ```
 
-**Tracker（#357）**：使用者指名的 issue 是 tracker（`--bundle-mode` 的 Epic、north-star roadmap）時不驗證，在這裡停下，把下面這一段印的那一行告訴使用者。判定只在 `scripts/tracker-check.py`。只給 `--pr` 而沒有指名 issue 時不跑這一段。
+**Tracker（#357）**：使用者指名的 issue 是 tracker（`--bundle-mode` 的 Epic、north-star roadmap）時不驗證，在這裡停下，把下面這一段印的那一行告訴使用者。判定只在 `scripts/tracker-check.py`。沒有指名 issue 時（只給 `--pr`、`--file`、`--dir`、`--branch`、`--commits` 或 `--since`）`NUMBER` 填 `none`：沒有東西要查，審查照常往下走。
 
 ```bash
 # exit 0 = not a tracker. 3 = a tracker. 1 = could not be read. Both stop. $(…): zsh does not split an unquoted variable.
-[ -z "${NUMBER:-}" ] || python3 "${CLAUDE_PLUGIN_ROOT}/scripts/tracker-check.py" check --repo "$GITHUB_REPO" $(printf '%s' "$NUMBER") || { echo "Verify stopped: tracker-check exited $? — no reviewer was started"; exit 1; }
+NUMBER='<N … or none>'; GITHUB_REPO='<OWNER/REPO>'
+if [ "$NUMBER" = none ]; then echo "tracker-check: no issue was named, nothing to check"; exit 0; fi
+LIST=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issues="$NUMBER" repo="$GITHUB_REPO") || exit 1
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/tracker-check.py" check --repo "$GITHUB_REPO" $(printf '%s' "$LIST") || { echo "Verify stopped: tracker-check exited $? — no reviewer was started"; exit 1; }
 ```
 
 PR mode 額外做：
@@ -919,7 +928,12 @@ BASE_SHA=$(git merge-base "$PR_BASE_TIP" HEAD); FROZEN_SHA=$(git rev-parse HEAD)
 ### Step 0.7: PR ↔ issue 對應強制（PR mode only，v2.37.0+）
 
 ```bash
-DISCOVERED=$(gh pr view $PR --repo $GITHUB_REPO --json body -q .body | grep -oE '#[0-9]+' | sort -u)
+# USER_ISSUES: the issues the caller named, separated by blanks; none when there was only --pr
+PR='<PR>'; GITHUB_REPO='<OWNER/REPO>'; USER_ISSUES='<N … or none>'
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" pr="$PR" repo="$GITHUB_REPO" || exit 1
+if [ "$USER_ISSUES" = none ]; then USER_ISSUES=""; else USER_ISSUES=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issues="$USER_ISSUES") || exit 1; fi
+PR_BODY=$(gh pr view "$PR" --repo "$GITHUB_REPO" --json body -q .body) || { echo "ABORT: PR #$PR could not be read (gh's reason is above)."; exit 1; }
+DISCOVERED=$(printf '%s\n' "$PR_BODY" | grep -oE '#[0-9]+' | sort -u)
 # OVERRIDE the Step 0.5 default with the PR's own Refs — this is where a cluster
 # actually comes from. Step 0.5 already guaranteed a value, so this line widens
 # the set; it is no longer the only thing standing between the consumers and an
@@ -945,10 +959,13 @@ for ISSUE in $(printf '%s' "$USER_ISSUES"); do
   }
 done
 
-# discovered 比 user 給的多 → AskUserQuestion 確認 scope
-EXTRA=$(comm -23 <(printf '%s\n' "$DISCOVERED") <(printf '%s\n' "$USER_ISSUES" | sort -u))
-[ -n "$EXTRA" ] && AskUserQuestion "PR also refs $EXTRA — verify those too, or scope to $USER_ISSUES only?"
+# discovered 比 user 給的多 → 印出多的號碼，區塊後面那一段確認 scope。沒有指名 issue 就沒有多的
+EXTRA=""
+[ -z "$USER_ISSUES" ] || EXTRA=$(printf '%s' "$REFD_ISSUES" | tr ' ' '\n' | grep -vxF "$USER_ISSUES" | tr '\n' ' ')
+echo "REFD_ISSUES=${REFD_ISSUES% }"; echo "EXTRA=${EXTRA% }"
 ```
+
+`EXTRA=` 後面有號碼時，PR 引用的 issue 比使用者指名的多：用 `AskUserQuestion` 問「PR also refs <EXTRA 的號碼> — verify those too, or scope to <指名的 issue> only?」。一起驗證時，後面的 `REFD_ISSUES` 是這裡印出的那一行；只驗證指名的時，是指名的那幾張。`EXTRA=` 後面是空的就不問，用印出的那一行。
 
 ### Step 0.8: PR auto-close detection (PR mode only, #87 / #74 / #97)
 
