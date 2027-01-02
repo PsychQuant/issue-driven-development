@@ -2684,11 +2684,11 @@ def check_no_ci_failure(st, cwd, n, took, sha, comments, earlier, partial):
         raise Stop(f"guardrail 2 (CI) — {why}")
 
 
-def refused_before(cwd, repo, default, sha, n, title, body):
+def refused_before(cwd, repo, default, sha, n, title, body, merges=True):
     """'' when nothing that can be seen now would make the close stage refuse to merge `sha`, a commit of an open pull
     request, for issue n; otherwise the first reason (#940). rest-queue.py next asks before a verify is spent; `cwd` is a
     repository that has the commit and origin's default branch. The checks are those of run_pr and pr-check. Unread when
-    git or GitHub gives no answer."""
+    git or GitHub gives no answer. `merges`: no for a cloud session, which never merges and cannot ask about a merge queue (#996)."""
     try:
         tip = default_tip(cwd, default)
         base = git(cwd, "merge-base", tip, sha)
@@ -2709,7 +2709,8 @@ def refused_before(cwd, repo, default, sha, n, title, body):
     if owners or asks(title, body):
         return owners or asks(title, body)
     try:
-        check_merge_queue(repo, default)
+        if merges:
+            check_merge_queue(repo, default)
     except Unread:
         raise
     except Stop as why:

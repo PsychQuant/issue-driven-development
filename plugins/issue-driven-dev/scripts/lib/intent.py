@@ -483,7 +483,7 @@ def check_intent(repo, n, st, comments, issue):
     return unanswered
 
 
-def check_pr_people(repo, pr, me, bots_ask=False):
+def check_pr_people(repo, pr, me, bots_ask=False, draft=False):
     """The PR is this account's, not a draft, and nobody else touched it (r4 #15, #22; r5 #2, #16, #33).
 
     The run itself never comments on, reviews, labels or edits its PR (verify
@@ -491,7 +491,8 @@ def check_pr_people(repo, pr, me, bots_ask=False):
     there — an objection, CHANGES_REQUESTED, a PR-mode verify report — or a
     label, title or body change by another account came from a person. Bots are
     exempt; with `bots_ask` (a pull request the run did not open, #940) a review
-    of a bot that asks for changes, and was not dismissed, counts.
+    of a bot that asks for changes, and was not dismissed, counts. `draft`: a
+    draft is no reason (the look before a takeover, #996; no merge asks so).
     """
     owner, name = repo.split("/", 1)
     actor = "createdAt actor{login __typename}"
@@ -511,7 +512,7 @@ def check_pr_people(repo, pr, me, bots_ask=False):
     author = (view.get("author") or {}).get("login")
     if author != me:
         raise Stop(f"PR #{pr} was opened by {author or 'an unknown account'}, not by this account — not merging someone else's PR")
-    if view.get("isDraft"):
+    if view.get("isDraft") and not draft:
         raise Stop(f"PR #{pr} is a draft — not merging")
     if view.get("reviewDecision") == "CHANGES_REQUESTED":
         raise Stop(f"PR #{pr} has changes requested — a person reviews and merges this one")
