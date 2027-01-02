@@ -4,6 +4,7 @@
 #
 # Asserts: hooks.json validity + wiring, script executability, ≤5-line output
 # ceiling (every user pays this context tax each session — hard-locked here),
+# also for the two hooks that run after a context compaction together (#905),
 # and token alignment between hook output and the canonical rules file.
 #
 # COVERAGE SCOPE (#214 R2): artifact-level only — asserts the SHIPPED files
@@ -30,28 +31,31 @@ assert_file_exists "hooks.json exists" "$HOOKS_JSON"
 require "hooks.json is valid JSON" python3 -c "import json,sys; json.load(open(sys.argv[1]))" "$HOOKS_JSON"
 if [ -f "$HOOKS_JSON" ]; then
   # Exact wiring lock (#214 R1 HIGH): substring match let `echo session-start-commit-rule.sh`
-  # pass. Assert the SINGLE canonical form: SessionStart → one entry → one hook →
-  # type=="command", command == the exact quoted ${CLAUDE_PLUGIN_ROOT} invocation,
-  # and NO matcher (deliberate: fire on startup/resume/clear/compact so the rule
-  # survives compaction — R1 finding 8 documented decision).
+  # pass. Assert the canonical form: SessionStart → exactly one entry without a matcher →
+  # one hook → type=="command", command == the exact quoted ${CLAUDE_PLUGIN_ROOT} invocation.
+  # NO matcher is deliberate: fire on startup/resume/clear/compact so the rule
+  # survives compaction (R1 finding 8 documented decision). The only other entry is
+  # the note after a compaction (#905).
   WIRED=$(python3 - "$HOOKS_JSON" <<'PYEOF'
 import json, sys
 d = json.load(open(sys.argv[1]))
 entries = d.get("hooks", {}).get("SessionStart", [])
+every = [e for e in entries if "matcher" not in e]
+compact = [e for e in entries if e.get("matcher") == "compact"]
 ok = (
-    isinstance(entries, list) and len(entries) == 1
-    and "matcher" not in entries[0]
-    and len(entries[0].get("hooks", [])) == 1
-    and entries[0]["hooks"][0].get("type") == "command"
-    and entries[0]["hooks"][0].get("command")
+    len(every) == 1 and len(compact) == 1 and len(entries) == 2
+    and [h.get("type") for e in every + compact for h in e.get("hooks", [])] == ["command", "command"]
+    and every[0]["hooks"][0].get("command")
         == '"${CLAUDE_PLUGIN_ROOT}/hooks/session-start-commit-rule.sh"'
+    and compact[0]["hooks"][0].get("command")
+        == 'python3 "${CLAUDE_PLUGIN_ROOT}/hooks/compact-skill-note.py"'
 )
 print("yes" if ok else "no")
 PYEOF
 )
-  assert_eq "SessionStart wiring is the exact canonical form (single entry, no matcher, quoted CLAUDE_PLUGIN_ROOT command)" "yes" "${WIRED:-no}"
+  assert_eq "SessionStart wiring is the exact canonical form (one entry without a matcher, one for compact, quoted CLAUDE_PLUGIN_ROOT commands)" "yes" "${WIRED:-no}"
 else
-  fail "SessionStart wiring is the exact canonical form (single entry, no matcher, quoted CLAUDE_PLUGIN_ROOT command)" "hooks.json missing"
+  fail "SessionStart wiring is the exact canonical form (one entry without a matcher, one for compact, quoted CLAUDE_PLUGIN_ROOT commands)" "hooks.json missing"
 fi
 
 # --- script executability + output ceiling -----------------------------------
@@ -75,6 +79,25 @@ else
   fail "hook script exits 0" "script missing"
   fail "output ≤ 5 lines" "script missing"
 fi
+
+# --- the ceiling holds for all SessionStart hooks together (#905) --------------
+# spectra-scenario: user-rule-injection / Drift guard enforces alignment / the lines of a session that starts after a compaction
+# Every command of hooks.json that runs on a compaction is run as it stands there, for a session that used IDD skills.
+SS_TMP=$(mktemp -d)
+printf '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Skill","input":{"skill":"idd-all"}}]}}\n' > "$SS_TMP/transcript"
+printf '{"hook_event_name":"SessionStart","source":"compact","transcript_path":"%s"}' "$SS_TMP/transcript" > "$SS_TMP/in"
+python3 - "$HOOKS_JSON" > "$SS_TMP/commands" <<'PYEOF'
+import json, sys
+for e in json.load(open(sys.argv[1]))["hooks"]["SessionStart"]:
+    if e.get("matcher") in (None, "compact"):
+        print("\n".join(h["command"] for h in e["hooks"]))
+PYEOF
+while IFS= read -r c; do CLAUDE_PLUGIN_ROOT="$PLUGIN_ROOT" bash -c "$c" < "$SS_TMP/in"; done < "$SS_TMP/commands" > "$SS_TMP/all" 2>&1
+assert_eq "after a compaction two hooks run" 2 "$(grep -c '' "$SS_TMP/commands")"
+assert_output_grep "...the second one names the skills to read back" "skill-section.py" "$SS_TMP/all"
+ALL_LINES=$(grep -c '' "$SS_TMP/all")
+assert_true "...and together they print ≤ 5 lines (got $ALL_LINES)" "[ $ALL_LINES -le 5 ]"
+rm -rf "$SS_TMP"
 
 # --- token alignment: hook output ↔ canonical rules file ----------------------
 assert_file_exists "canonical rules file exists" "$RULES_FILE"
