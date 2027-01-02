@@ -317,6 +317,8 @@ unattended 時 `blocked` 的 root 從 `ROOT_ISSUES_SORTED` 剔除（連同它的
 
 再照 `/idd-all` Step 0.66 探測一次跨模型那一席（#629、#633），整條 chain 只在這裡說一次。額度用完而沒帶 `--accept-no-cross-model` 時用 AskUserQuestion 問：照跑（每張都不含那一席，報告照實寫）或先不跑。chain 裡的 sub-run 是無人值守的，自己帶這個旗標，所以 verify 不會因探測停下；沒有跑那一席的 issue 照樣算 verified，cluster PR 的說明寫出是哪幾張，因為合併由人決定。萬一 sub-run 仍以 `Verify stopped:` 結束，它的 phase 不是 verified，照 Phase 2 當成那個 root 沒過，其他 root 繼續。
 
+那一次探測的指令（#971；雲端 session 不探測，找不到 parallel-ai-agents 時也不探測）：`python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" probe --codex-call "<parallel-ai-agents 的目錄>/bin/codex-call" --cwd "$CWD"`。目錄照 `/idd-all` Step 0.7 的做法找。不帶 `--model`：它自己依 codex-pro 的契約解析，與 sub-run 的 verify 用同一個 model。結束碼 10 是額度用完。
+
 #### Step 0.4.5: Cap-exceeded fail-fast preflight (v2.71+, #119)
 
 當 user 傳入的 root 數量 > `CHAIN_MAX_ISSUES`(hard cap=10,per Configuration 段)時,**fail-fast refuse** 並 cite `docs/workflows.md` Anti-pattern A3(P-chain-from-root 多 root 用 batch 跑)。Placed before Phase 0.5 cluster branch / manifest creation,refuse 留零 side effect。

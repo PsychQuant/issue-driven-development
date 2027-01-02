@@ -10,7 +10,7 @@ Which IDD configuration file applies to a directory, and which repository it tar
 
 `scripts/find-idd-config.sh` SHALL be the one implementation of the lookup of the IDD configuration, and skills, references and scripts SHALL call it and SHALL NOT walk up the directories themselves. `scripts/spec-change.py` is the one exception, for `spec_archive` only: that entry lies in the configuration of the issue repository, so its walk crosses repositories.
 
-`find-idd-config.sh path [--cwd DIR]` SHALL print the path of the JSON configuration file in effect, and `find-idd-config.sh repo [--configured] [--cwd DIR]` the target repository as `OWNER/REPO`. Exit status 0 means that the answer is on stdout, 1 that there is none, 2 a wrong call, 3 that it cannot be told.
+`find-idd-config.sh path [--cwd DIR]` SHALL print the path of the JSON configuration file in effect, and `find-idd-config.sh repo [--configured] [--source] [--cwd DIR]` the target repository as `OWNER/REPO`. With `--source` it SHALL print in place of the name where the name comes from: the path of the configuration file that names it, the legacy `.md` included, or `origin`; the exit status SHALL be the same. Exit status 0 means that the answer is on stdout, 1 that there is none, 2 a wrong call, 3 that it cannot be told.
 
 Exit status 3 SHALL be given, with the file or git's reason on stderr and nothing on stdout, in exactly these three cases, and no fourth SHALL be inferred: (1) a `.git` is found in `DIR` or above it and git cannot read the repository, its remotes or its superproject, or passes over that `.git` and names a repository around it, which SHALL NOT be taken for "in no git repository" (a directory that `GIT_CEILING_DIRECTORIES` excludes is not looked at); (2) a configuration file that the search reads is there and cannot be read, or is a JSON file that does not hold exactly one JSON value, an object, or is the `.md` and is not UTF-8 or has a front matter that does not end, which SHALL NOT be taken for a file without the key, so that neither a later file nor the `origin` answers instead; (3) `jq` or `python3` is missing or fails where its answer is needed. An `.md` without a front matter, or with a front matter that has no `github_repo`, names nothing and is no failure; neither is a repository without an `origin`. A configuration above the repository SHALL be read only when it concerns this repository (the two exceptions below), so a damaged one of another repository does not matter. `DIR` defaults to the working directory and its real path SHALL be used.
 
@@ -21,7 +21,7 @@ Inside a git repository only the directories from `DIR` up to the top of that re
 1. it lies in a git repository whose `origin` names the same repository as this one's `origin`, letter case aside;
 2. this repository is a submodule, the configuration lies in its superproject, and it sets `"submodules": "off"`; `repo` then falls back to the superproject's `origin` and SHALL NOT use the submodule's.
 
-When the nearest configuration above is not in effect, `path` SHALL name it on stderr. Without `--configured`, `repo` SHALL fall back to the `origin` of the repository, read as the capability `issue-attachments` says for `process-attachments.sh`; with it, only a configuration answers. Outside any git repository the search SHALL go up to `$HOME` or `/`, whichever comes first.
+When the nearest configuration above is not in effect, `path` SHALL name it on stderr. Without `--configured`, `repo` SHALL fall back to the `origin` of the repository, read as the capability `issue-attachments` says for `process-attachments.sh`, the git proxy of a Claude Code cloud session included; with it, only a configuration answers. Outside any git repository the search SHALL go up to `$HOME` or `/`, whichever comes first.
 
 `idd-issue`, `idd-all` and `idd-verify` SHALL treat exit status 1 of `path` as "no configuration" and go on. On 2 and 3 a caller SHALL NOT go on with another repository or other settings: `idd-issue`, `idd-all`, `idd-clarify` and `process-attachments.sh` SHALL stop with the reason, also in an unattended run; `idd-verify` SHALL set no verified tag; `check-closed-without-summary.sh` SHALL say that nothing was checked, and in gate mode answer as for any other failed read.
 
@@ -39,6 +39,38 @@ When the nearest configuration above is not in effect, `path` SHALL name it on s
 
 - **WHEN** the nearest `local.json` of the repository is not JSON, and another one at its top names a repository
 - **THEN** `path` and `repo` exit 3 and name the damaged file, and `/idd-issue` creates no issue
+
+#### Scenario: the origin of a cloud session is its git proxy
+
+- **WHEN** a clone without a configuration has the `origin` `http://local_proxy@127.0.0.1:41729/git/p-owner/p` in a Claude Code cloud session
+- **THEN** `repo` answers `p-owner/p`
+
+##### Example: an origin at the git proxy of a cloud session
+
+| `CLAUDE_CODE_REMOTE` | `origin` | `repo` |
+| --- | --- | --- |
+| `true` | `http://local_proxy@127.0.0.1:41729/git/p-owner/p` | `p-owner/p` |
+| `true` | `http://localhost/p-owner/p.git` | `p-owner/p` |
+| `true` | `http://127.0.0.1.example.com/git/p-owner/p` | exit 1 |
+| `true`, and `GH_HOST` is `ghe.example.com` | `http://127.0.0.1:41729/git/p-owner/p` | exit 1 |
+| `1` or `false` | `http://local_proxy@127.0.0.1:41729/git/p-owner/p` | exit 1 |
+
+- **GIVEN** a repository without a configuration, with the environment and the `origin` of the row
+- **WHEN** `find-idd-config.sh repo` runs in it
+- **THEN** it answers as the row says, and stderr does not hold the user part of the URL
+
+##### Example: where the target comes from
+
+| configuration files of the repository | `repo --source` |
+| --- | --- |
+| `local.json` names a repository | the path of `local.json` |
+| none | `origin`; with `--configured` exit 1 |
+| only the legacy `.md`, which names one | the path of the `.md` |
+| `local.json` without `github_repo`, and the legacy `.md` names one | the path of the `.md` |
+
+- **GIVEN** a repository with an `origin` on github.com and the files of the row
+- **WHEN** `find-idd-config.sh repo --source` runs in it
+- **THEN** it answers as the row says
 
 ##### Example: when the lookup stops
 
@@ -88,3 +120,24 @@ tests:
   - plugins/issue-driven-dev/scripts/tests/find-idd-config/test.sh
   - plugins/issue-driven-dev/scripts/tests/process-attachments/test.sh
 -->
+
+---
+### Requirement: An old configuration file that git tracks stays where it is
+
+A `.claude/issue-driven-dev.local.json` that git tracks SHALL NOT be migrated to `.claude/.idd/local.json`, and no skill SHALL print the migration hint or offer to migrate for it (#960): it is there for whoever has nothing but what is in git, and a commit of the new path makes `idd-ci-gate.sh` exit 4. `scripts/migrate-idd-config.sh` SHALL leave it alone with `--scan` and `--apply`, SHALL say that git tracks it, and SHALL count that as no failure. A file is tracked when `git ls-files --error-unmatch` finds it from its own directory; every other old file, one outside any repository included, SHALL be treated as before.
+
+#### Scenario: the tool meets a committed configuration
+
+- **WHEN** `migrate-idd-config.sh --apply` runs over a folder with a repository that tracks its old configuration file
+- **THEN** that file stays, nothing is written at the new path, and the tool exits 0
+
+##### Example: what the tool does with the old file
+
+| the old file | `--scan` | `--apply` |
+| --- | --- | --- |
+| tracked by git | says that git tracks it | leaves it, counts it as left alone |
+| in a repository, not tracked | `would migrate` | moves it |
+
+- **GIVEN** two repositories, one for each row
+- **WHEN** the tool runs over the folder that holds them
+- **THEN** it does as the row says and exits 0

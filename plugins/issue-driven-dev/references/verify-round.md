@@ -23,7 +23,9 @@
 - **固定的一條**：不列出整份行程清單、行程參數或環境變數。同一台機器上別的程式可能把 token 放在那裡，印出來就留在對話與紀錄檔。要查自己啟動的行程，用自己記下的 PID，只印需要的欄位。
 - **設定檔的 `verify_forbidden`**（[`config-protocol.md`](config-protocol.md)）：這個 repo 有哪些指令或測試 target 會碰到真實的資料、服務或要付費的 API。只認使用者自己、沒有被 git 追蹤的 `.claude/.idd/local.json`，條件與 `ci.command` 相同：受審的 commit 可以自己帶一份設定檔，它的作者就能把字寫進 reviewer 的規則。被追蹤的檔（或同一個資料夾裡舊檔名的設定檔）有這個欄位時停下；沒有這個欄位時略過它、往上找，舊的 `.md` 也一樣，不讓它遮住使用者的清單：外層 `origin` 相同的 repository，或 submodule 的 superproject（設定寫了 `"submodules": "off"` 時）都找得到。linked worktree 讀 main worktree 的那一份。各項放在兩個隨機標記之間，並說明那只是清單；最多 50 項，逐項照抄，並寫明在複本裡也不能跑、會連帶跑到它的指令也不能跑、需要它才能確認時在 finding 裡寫沒有跑。欄位格式不對、設定檔讀不懂或找不到答案時，`rules` 以 2 結束，不寫任何規則檔，這一輪停下。
 
-這只是寫給 reviewer 的規則，擋不住不照做的那一席。還沒有做的是由程式準備一份跑不到那些測試的複本；有這種測試的 repo，仍要自己先準備好複本再派 reviewer。
+- **設定檔的 `verify_copy`**：一個指令，把程式準備成跑不到那些測試的樣子（例如拿掉那個 test target）。`rules` 在這一輪的資料夾 clone 一份、取出受審的 head、在裡面跑這個指令，再把那份複本的路徑寫進五席的規則；`lens-prompt` 也把它寫成 checkout。指令失敗、逾時、改動還沒有 commit，都停下，不派 reviewer。沒有設定就照舊讀 checkout。
+
+規則擋不住不照做的那一席；有 `verify_copy` 時，reviewer 在拿到的那一份裡照平常的方式跑測試，跑不到被拿掉的那些。
 
 ## 之前各輪已定的結論（#596）
 
@@ -45,6 +47,14 @@
 | 0 | 可用 | 照常派出六席 |
 | 11 | 分不清：單純的 429、逾時、5xx、登入失敗、找不到程式 | 照常派出六席，不問。多半是暫時的；真的失敗時 `codex-seat` 會記下來 |
 | 10 | 額度用完：同時有 `HTTP 429` 與 `usage_limit_reached` | 照下表 |
+
+請求指名的 model 是 `--model` 給的那一個。沒有給時由程式解析，`close-stage.py init` 開始時的那一次也一樣，兩處用同一個函式（`scripts/lib/codexprofile.py`，#971）：codex-pro（0.7.0 以上）的 `defaults.json` 起底，再疊 `~/.codex-pro/profile.yaml`，最後是專案的 `.codex-pro/profile.yaml`，逐欄後面的蓋前面的。專案那一層只看 `--cwd` 那個目錄本身，不往上找：從子目錄執行、檔案沒有進 git 的 linked worktree、rest run 另外 clone 的目錄，都看不到它。`codex-profile` 印出 `model`、`effort`、`max_time` 三個值，解析不到時以 2 結束並寫明原因，`idd-verify` 在那裡停下。
+
+專案那一份可能來自正在審的 commit，所以 `codex-profile` 也說每個值來自哪一層：給人看的一行在 stderr，JSON 的 `from` 是同一件事。`seat` 是報告 Engine 行裡 Codex 的說明，寫 model 與 effort；其中有專案的檔案設的，就寫明是哪一個、那個檔案有沒有進 git。`max_time` 超過 3600 秒時拒絕：真正那一席的呼叫只有這一個時限，沒有別的程式會停掉它，一小時是 `defaults.json` 現值 600 秒的六倍。
+
+探測解析不到 model 時照樣問一次，不帶 `--model`：自己有預設 model 的 `codex-call` 仍答得出額度。那一行先寫 `no model could be resolved (<原因>), asked without one:`，再寫答案；結束碼的意思不變。要求 `--model` 的 `codex-call` 會拒絕，答案是 11，原因就在那一行裡。解析得到而答案是 11 時，那一行先寫 `asked with the model <model> (<來自哪一層>):`：Codex 不認得的 model 會被拒絕，額度用完也就看不出來。這些字都放在答案前面，行尾不變。
+
+解析不到的情況：codex-pro 沒有安裝、太舊或讀不出版本；檔案讀不出來、不是一般檔案、超過 64 KB、不是 UTF-8 或 JSON；沒有一層寫 model；最高的那一層寫的不是一個 model 名稱的樣子（例如以 `-` 開頭或含空白）；`profile.yaml` 用了這支程式不讀的寫法。`profile.yaml` 只讀行首的 `名稱: 值`，值可以加引號與註解；空的值、`~`、`null`、`Null`、`NULL` 是沒有設定。大括號的寫法、加引號的名稱、寫到下一行的值、`max-time` 或 `Model` 這類別的拼法、頂格卻不是 `名稱: 值` 的一行（例如 `model = x`，或寫成全形冒號）、有內容卻沒有一個認得的名稱（例如全部縮排），都拒絕並寫明是哪一行或哪一個檔案。最後這兩種不會退回下面那一層。`defaults.json` 的任何問題都附安裝指令。
 
 額度用完時，等幾分鐘沒有用，而少了這一席的每一輪都不會自動合併。所以在花掉一輪之前先說：
 
@@ -112,6 +122,7 @@ manual fan-out 的五份 prompt 由 `lens-prompt --role <席位>` 從這一輪�
 - `codex-call` 那一端沒有檔案工具。`codex-prompt` 把需求、diff 外的寫入、規格對照、diff 組成一份檔案，每一部分的資料各用一個隨機產生的標記包住，只包一層，內文出現的標記會被換掉；讀不到的部分寫 `UNAVAILABLE`。`context.md`、`settled.md`、`ew-block.md`、`spec-block.md` 由寫它的那一步包好，`codex-prompt` 認得就原樣放進去：再包一層，IDD 自己寫的說明就落在外層標記之內，被回報成注入（#872）。認法從嚴：第一個標記之前與那一步寫的字完全相同、標記是那一步的名稱、每一對都有關上、標記之後沒有 IDD 以外的字；有一項不符就在這裡再包一層。怎麼讀標記裡的內容，一律寫在標記之外。提示太大時不切分、不摘要，`codex-call` 失敗就記為沒有完成。
 - `codex-seat` 產生一支程式，代替 `codex-call` 執行，原樣轉交引數、輸出與結束碼，並記下呼叫怎麼結束。引擎只給 diff 的路徑，這支程式換成完整的那一份，兩個 backend 的輸入相同。
 - 狀態只有三種：`completed`（結束碼 0 而且有文字）、`not completed`（其他所有結果，包括沒有紀錄）、`not run`（`seat --skipped`）。它說的是呼叫有沒有完成，不是審得好不好；兩個 backend 都把 codex 的原文留在 `codex.md`，提示檔要求它以 `FINDING` 行或 `NO FINDINGS` 結尾；回「無法審查」而沒有這種行時，`severity not checked` 會擋下自動合併，不論引擎的陣列怎麼說。
+- 引擎用一筆 INFO finding 說這一席沒有結果，title 有兩種（#966，`scripts/lib/quotaseat.py`）：`cross-model pass incomplete` 是 `codex-call` 回報了失敗，原因在 body；`cross-model agent did not complete` 是驅動 `codex-call` 的 agent 自己沒跑完（出錯或被略過）。報告任何地方出現任一種，`verify-gate.py` 就回 `process_gaps`，`Round check:` 寫 `completed` 時也一樣。額度用完只用第一種；有第二種的報告，`only_quota_gap` 是 false，不留〈只差這一席的紀錄〉。
 
 ## 貼出前的檢查（#489、#537、#643）
 

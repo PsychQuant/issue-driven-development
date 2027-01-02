@@ -391,6 +391,13 @@ refute_grep "… and names no Verify when Phase 2 printed none with rows to repa
 # #350: an issue that is gone on with after a verify that failed
 { cat "$W/vars"; block 'IMPL_ARGS="#$N' | sed "s|^OPEN_VERIFY=''|OPEN_VERIFY='https://github.com/o/r/issues/7#issuecomment-9'|; s/^Skill(skill=.*/echo \"CALLED \$IMPL_ARGS\"/"; } > "$W/block.sh"
 assert_grep "Phase 3a tells idd-implement to repair the rows of the Verify first" "FIRST read the Verify report https://github.com/o/r/issues/7#issuecomment-9" "$(N=7 bash "$W/block.sh" 2>&1)"
+# … and through /idd-plan, which a person approves: the same sentence, and idd-plan hands it on
+SAYS='FIRST read the Verify report'
+SENT="$(sed -n "s/^FIRST read the Verify report \$OPEN_VERIFY \(.*\)\"\$/\1/p" "$PLUGIN/skills/idd-all/SKILL.md")"
+assert_true "the sentence of Phase 3a is there" "[ -n \"\$SENT\" ]"
+assert_grep "Phase 3p gives idd-plan the same sentence" "> $SAYS <網址> $SENT" "$(cat "$PLUGIN/skills/idd-all/SKILL.md")"
+assert_eq "idd-plan reads it in Step 1 and hands it on in Step 6" "Step 1 Step 6" \
+  "$(awk '/^### Step /{s=$2" "$3; sub(":","",s)} /FIRST read the Verify report/{print s}' "$PLUGIN/skills/idd-plan/SKILL.md" | paste -sd' ' -)"
 mainwork() { new "$1"; echo stray >> f.txt; git commit -q -am "fix: stray (#7)"; }   # what a lost branch block leads to: commits on main
 for b in "" main; do
   mainwork "wrong${b:-none}"; tuple PR attended "$b"; step 'PRC_DIR='
@@ -1008,7 +1015,7 @@ assert_output_grep "idd-update, the path a cloud run takes, uses the splice" 'cu
 # spec-example: cloud-session-runtime / the skills and the reference agree
 echo "cloud-session: the text"
 SUPPORTED='> **Cloud session（#416）**：'; STOPS='> **Cloud session（#416）— 不支援**：'
-for s in idd-all idd-issue idd-diagnose idd-plan idd-implement idd-verify idd-update idd-clarify idd-list idd-close; do
+for s in idd-all idd-issue idd-diagnose idd-plan idd-implement idd-verify idd-update idd-clarify idd-list idd-close idd-comment idd-edit idd-config idd-reorganize; do
   assert_eq "$s: the runtime note, linked to the reference, once" 1 "$(grep -F "$SUPPORTED" "$SK/$s/SKILL.md" | grep -c 'references/claude-code-remote-tools.md')"
 done
 for s in idd-find idd-report idd-discuss idd-ask; do

@@ -112,7 +112,7 @@ tests:
 
 In the clone the helper SHALL set `user.name` and `user.email` to the main folder's values when it has them, SHALL add `.claude/.idd/state/`, `.claude/worktrees/`, `.claude/.idd/tree-lock*` and `.claude/.idd/local.json` to the clone's own exclude file, and SHALL write a mark in the clone's git directory that holds the issue number and the main folder, and the place when it was given. It SHALL make sure the main folder ignores `.claude/worktrees/` through the shared exclude writer, never through a tracked `.gitignore`.
 
-A second call for the same issue SHALL reuse the directory when it carries the mark of that issue and of this main folder and its origin is the main folder's origin (at the usual place also when the main folder its mark names is gone: the main folder was moved), and SHALL change nothing in it other than checking out a submodule that has no content (requirement "The standalone clone holds its submodules") and adding the configuration below when the clone has none. A configuration file the clone already has is kept as it is, also one that an earlier version of the helper wrote with the `ci` field alone. A local path in the main folder's `origin` SHALL be read from the top of the main folder, as git reads it, and compared as the folder it names: a relative path and the absolute path git writes into the clone are the same origin.
+A second call for the same issue SHALL reuse the directory when it carries the mark of that issue and of this main folder and its origin is the main folder's origin (also when the main folder its mark names is gone and the clone is at the usual place or the recorded one: the main folder was moved; the mark then names the main folder where it is now), and SHALL change nothing in it other than checking out a submodule that has no content (requirement "The standalone clone holds its submodules") and adding the configuration below when the clone has none. A configuration file the clone already has is kept as it is, also one that an earlier version of the helper wrote with the `ci` field alone. A local path in the main folder's `origin` SHALL be read from the top of the main folder, as git reads it, and compared as the folder it names: a relative path and the absolute path git writes into the clone are the same origin.
 
 No message SHALL show the user name or the password that an origin URL holds, in the helper's own text or in what it passes on from git.
 
@@ -240,17 +240,18 @@ tests:
 ---
 ### Requirement: Stale-lock reclaim by holder liveness
 
-A session attempting to acquire a lock that is already present SHALL decide whether to reclaim it by judging whether the **holder is still alive**, never by judging whether the holder is **done**. When the recorded PID is valid, the decision SHALL follow this table, which is closed: there are only these five rows, and no other case may be inferred from them.
+A session attempting to acquire a lock that is already present SHALL decide whether to reclaim it by judging whether the **holder is still alive**, never by judging whether the holder is **done**. When the recorded PID is valid, the decision SHALL follow this table, which is closed: there are only these six rows, and no other case may be inferred from them.
 
 | Recorded PID | Start time in the lock (`start=` or `pid_start=`) | Start time read now from the same source | Holder |
 | --- | --- | --- | --- |
 | not a running process (`kill -0` fails) | any | not read | stale |
-| running | none (old-format lock) | not read | live |
+| running | none (old-format lock) | the process started more than one hour after the lock's `epoch`, and its age is not read as 0 | stale (the PID was reused) |
+| running | none (old-format lock) | any other time, or the time or the `epoch` cannot be read | live |
 | running | present | the source gives nothing | live |
 | running | present | equal after whitespace normalization | live |
 | running | present | different | stale (the PID was reused) |
 
-An unknown start time SHALL NOT count as a different one. A value SHALL be compared only with a value of the same source, `start=proc:…` with `/proc` and `pid_start=` with `ps`; when the source of the recorded value gives nothing now, the start time is unknown, whatever the other source says. A stale lock SHALL be reclaimed atomically and acquisition SHALL succeed; a live holder SHALL make acquisition report held-by-live-other. `reclaim-stale` SHALL follow the same table. A heartbeat-TTL check MAY serve only as a backup when the PID cannot be verified; a lock SHALL NOT be reclaimed merely because the holder appears idle.
+For a lock without a start time the age of the process SHALL be read with `ps -o etime=`; the hour is there because the wall clock may have been set forward since the lock was written. An unknown start time SHALL NOT count as a different one. A value SHALL be compared only with a value of the same source, `start=proc:…` with `/proc` and `pid_start=` with `ps`; when the source of the recorded value gives nothing now, the start time is unknown, whatever the other source says. A stale lock SHALL be reclaimed atomically and acquisition SHALL succeed; a live holder SHALL make acquisition report held-by-live-other. `reclaim-stale` SHALL follow the same table. A heartbeat-TTL check MAY serve only as a backup when the PID cannot be verified; a lock SHALL NOT be reclaimed merely because the holder appears idle.
 
 The recorded PID SHALL be a **persistent process that represents the holder's live session** (the harness shell, `$PPID`; with `--session-of`, as the requirement "A session recognizes its own lock whatever shell asks" states) — NOT the ephemeral pid of the short-lived lock helper subprocess (`$$`), which dies the instant `acquire` returns and would make every subsequent acquire reclaim the lock unconditionally (defeating isolation entirely). Acceptance fixtures SHALL exercise alive/dead holders using a **separate process whose lifetime the test controls**, not the always-alive test-runner pid, so the fixtures fail if the recorded pid is the ephemeral helper pid.
 
@@ -268,6 +269,17 @@ The recorded PID SHALL be a **persistent process that represents the holder's li
 
 - **WHEN** a session calls `acquire`, the existing lock's recorded PID is a running process, and the source of the lock's start time gives a different one now
 - **THEN** the lock is reclaimed and the call returns 0 (acquired)
+
+##### Example: a lock without a start time and a running PID
+
+| The process runs for (`ps -o etime=`) | The lock was written | `acquire` returns |
+| --- | --- | --- |
+| `05:00` | two weeks ago | 0 (reclaimed) |
+| `3-00:00:00` | two weeks ago | 0 (reclaimed) |
+| `20-01:02:03` | two weeks ago | 3 |
+| `05:00` | 50 minutes ago | 3 |
+| cannot be read | two weeks ago | 3 |
+| `05:00` | no `epoch` in the lock | 3 |
 
 ##### Example: acquire against a running recorded PID
 
@@ -671,7 +683,7 @@ Two kinds of place SHALL be taken (a closed list), besides the usual one:
 It SHALL refuse with exit `4`, and make no clone, in exactly these cases:
 
 1. The place is of neither kind, or it cannot be told whether it is in a git repository.
-2. Something is at the place that is not the clone of issue `<N>` made for this main folder. A clone made for another checkout of the same origin is not, and nothing SHALL be written into it.
+2. Something is at the place that is not the clone of issue `<N>` made for this main folder. A clone made for another checkout of the same origin is not, and nothing SHALL be written into it; the clone this main folder recorded is its own also when the main folder was moved since.
 3. The issue has a clone at another place, also one that another session made while this one was cloning. The message SHALL name it. The record SHALL be read again, written, and the clone moved to its place under one lock, so that of two sessions with different places one gets the clone and the other this answer.
 4. The recorded clone is not at its place now, and is not at `<place>` either. This holds without `--dir` too. The folder may be away for the moment or moved, with commits that are nowhere else, so the message SHALL say where it was put, how to take back a clone that was moved, and the command that forgets the record. No clone SHALL be made at another place meanwhile.
 
@@ -695,6 +707,8 @@ While the clone is at the recorded place, `create` without `--dir`, `cleanup`, `
 | another place | at the given place, or at the usual one | 4 | where it was |
 | a place, while another session clones for the same issue and is done first | there by then | 4 | where the other session put it, recorded |
 | none, the recorded place or another one | recorded, and not there now | 4 | nowhere; the record stays |
+| none, or the recorded place | recorded and there, and the main folder was moved since (or this is a copy of it, and the original is away) | 0 | the recorded place; its mark names the main folder where it is now |
+| where it was moved to by hand | recorded, and moved, the main folder too | 0 | the new place, recorded |
 | where it was moved to by hand | recorded, and moved | 0 | the new place, recorded, with what was in it |
 | none | recorded, and moved to the usual place | 0 | the usual place, no longer recorded |
 | the usual place | no | 0 | the usual place, not recorded |
