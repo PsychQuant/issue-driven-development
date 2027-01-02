@@ -24,6 +24,7 @@
 # spec-example: spec-on-every-issue / which files scrub-authors reads
 # spec-example: spec-on-every-issue / the wrapper's calls to scrub-authors
 # spec-example: spec-on-every-issue / the close-out order restated by idd-implement and idd-all
+# spectra-scenario: spec-on-every-issue / A top level whose name is not valid UTF-8 / a top level whose name is not valid UTF-8
 #
 # Fixture specs below use the made-up capability `cap`, so the markers inside
 # them never name a real Example.
@@ -363,6 +364,19 @@ git -C "$REPO" commit -q -m invalid-utf8-spec || setup_failed "commit invalid-UT
 links_case "a path under the spec directory is not valid UTF-8" error 0 2
 assert_eq "links: invalid-UTF-8 spec path — fixed reason" 'a path under the spec directory is not valid UTF-8' "$(printf '%s' "$OUT" | field reason)"
 refute_output_grep "links: invalid-UTF-8 spec path — no traceback" Traceback "$WORK/err"
+# The same path only at the base revision (#559): the head revision no longer has it, and the answer is the same.
+linked_repo l-spec-invalid-utf8-base || setup_failed "create invalid-UTF-8 base fixture"
+SPEC_BLOB=$(git -C "$REPO" hash-object -w "$WORK/invalid-utf8-spec.md") || setup_failed "store spec blob for the base"
+git -C "$REPO" update-index --add --cacheinfo "100644,$SPEC_BLOB,$SPEC_PATH" || setup_failed "record invalid-UTF-8 spec path at the base"
+git -C "$REPO" commit -q -m invalid-utf8-spec || setup_failed "commit invalid-UTF-8 spec at the base"
+BASE=$(git -C "$REPO" rev-parse HEAD) || setup_failed "read the base with the invalid-UTF-8 path"
+git -C "$REPO" update-index --force-remove -- "$SPEC_PATH" || setup_failed "remove the invalid-UTF-8 path after the base"
+git -C "$REPO" commit -q -m removed || setup_failed "commit the removal of the invalid-UTF-8 path"
+git -C "$REPO" ls-tree -r --name-only "$BASE" | LC_ALL=C grep -q "$(printf 'specs/cap\\\\377')" || setup_failed "the invalid-UTF-8 path is not at the base"
+if git -C "$REPO" ls-tree -r --name-only HEAD | LC_ALL=C grep -q "$(printf 'specs/cap\\\\377')"; then setup_failed "the invalid-UTF-8 path is still at the head"; fi
+links_case "a path under the spec directory is not valid UTF-8 only at the base" error 0 2
+assert_eq "links: invalid-UTF-8 spec path at the base — fixed reason" 'a path under the spec directory is not valid UTF-8' "$(printf '%s' "$OUT" | field reason)"
+refute_output_grep "links: invalid-UTF-8 spec path at the base — no traceback" Traceback "$WORK/err"
 
 # Added before archiving (tasks 4.1): the main repository's failed search keeps git's message, as before:
 # `git grep failed: ` and the first 200 characters of what git wrote to its error stream.
@@ -865,8 +879,8 @@ refute_grep "links: submodule row 48 — no git call in the submodule" "$(basena
 refute_grep_re "links: submodule row 48 — no version check" '^(version|--version)$' "$(cat "$WORK/git-version.log")"
 
 # Row 49: the object store holds the content of a file, but damaged: bytes that are not a compressed object.
-# rev-list lists the object as present, opening it fails, and the search ends with exit code 128. (Row 54 is the
-# case that only the exit code shows.)
+# rev-list lists the object as present, opening it fails, and the search ends with a code other than 0 or 1. (Row 54
+# is the case that only the exit code shows.)
 submodule_repo l-sub-damaged-blob "$EMPTY_SUB" tests/sub || setup_failed "create row 49"
 remove_submodule_object HEAD:scripts/test.sh || setup_failed "remove the blob before replacing it"
 DAMAGED=$(git -C "$REPO/tests/sub" rev-parse HEAD:scripts/test.sh) || setup_failed "read the damaged blob id"
@@ -1236,6 +1250,18 @@ git -C "$REPO/lnk/sub" grep -q -F -e 'spec-example: cap / alpha table' "$RECORDE
 GIT_CALL_LOG="$WORK/git-calls.log" REAL_GIT="$GIT" PATH="$WORK/gitlog-bin:$PATH" links_case "submodule row 65: link that leads into the spec directory" missing 1 1
 refute_grep "links: submodule row 65 — no git command ran in that directory" "lnk/sub" "$(cat "$WORK/git-calls.log")"
 
+# Row 66 (#559): a replace ref supplies another object for the content that the object store lacks, so git reads the
+# file and its search runs to its end. The object that the recorded commit names is not there: it counts as lacking.
+submodule_repo l-sub-replace-ref "$EMPTY_SUB" tests/sub || setup_failed "create row 66"
+REPLACED=$(git -C "$REPO/tests/sub" rev-parse HEAD:scripts/test.sh) || setup_failed "read the blob id of row 66"
+REPLACEMENT=$(printf '# another object\n' | git -C "$REPO/tests/sub" hash-object -w --stdin) || setup_failed "store the replacement of row 66"
+git -C "$REPO/tests/sub" replace "$REPLACED" "$REPLACEMENT" || setup_failed "record the replace ref of row 66"
+remove_submodule_object HEAD:scripts/test.sh || setup_failed "remove the replaced blob of row 66"
+if GIT_NO_REPLACE_OBJECTS=1 git -C "$REPO/tests/sub" cat-file -e "$REPLACED" 2>/dev/null; then setup_failed "the object store of row 66 must lack the replaced blob"; fi
+git -C "$REPO/tests/sub" grep --no-recurse-submodules -q -F -e '# another object' HEAD -- . || setup_failed "the search of row 66 must read the replacement"
+links_case "submodule row 66: no marker, an object that only a replace ref supplies" error 0 2
+submodule_reason 66 tests/sub 'its recorded commit could not be read'
+
 # ── preflight ───────────────────────────────────────────────────────────────
 echo "spec-change: preflight (Example: preflight by write access and Spectra state)"
 
@@ -1344,6 +1370,28 @@ COPY_STATUS=$(printf '%s' "$OUT" | field status); COPY_RC="$RC"
 PATH="$BIN_WITH:$PATH" run preflight --cwd "$NEWLINE_REPO" --can-write yes
 assert_eq "top level ending in whitespace: preflight, line feed — identical status" "$COPY_STATUS" "$(printf '%s' "$OUT" | field status)"
 assert_exit "top level ending in whitespace: preflight, line feed — identical exit" "$COPY_RC" "$RC"
+
+# ── a top level whose name is not valid UTF-8 (#559) ────────────────────────
+echo "spec-change: a top level whose name is not valid UTF-8 (Example of the same name)"
+BYTES_NAME=$(printf 'l-top-\377')
+# ext4 takes the name, the file system of a Mac (APFS) does not
+if mkdir "$WORK/$BYTES_NAME" 2>/dev/null; then
+  cp -R "$COPY_REPO/." "$WORK/$BYTES_NAME" || setup_failed "copy repository to a name that is not valid UTF-8"
+  REPO="$WORK/$BYTES_NAME"
+  git -C "$REPO" rev-parse --show-toplevel | LC_ALL=C grep -q "$(printf '/l-top-\377$')" || setup_failed "git must name the top level with the byte 377"
+  links_case "top level not valid UTF-8: links" ok 0 0
+  LC_ALL=C links_case "top level not valid UTF-8: links under LC_ALL=C" ok 0 0
+  run archived --file "$WORK/top-directory-comment.md" --cwd "$REPO" --ref HEAD
+  assert_eq "top level not valid UTF-8: archived — status" pass "$(printf '%s' "$OUT" | field status)"
+  assert_exit "top level not valid UTF-8: archived — exit" 0 "$RC"
+  assert_eq "top level not valid UTF-8: archived — one JSON line" 1 "$LINES"
+  PATH="$BIN_WITH:$PATH" run preflight --cwd "$REPO" --can-write yes
+  assert_eq "top level not valid UTF-8: preflight — status" ready "$(printf '%s' "$OUT" | field status)"
+  assert_exit "top level not valid UTF-8: preflight — exit" 0 "$RC"
+  assert_eq "top level not valid UTF-8: preflight — one JSON line" 1 "$LINES"
+else
+  echo "  ~ skipped: this file system takes no name that is not valid UTF-8"
+fi
 
 # ── spec directory (task 2.6) ───────────────────────────────────────────────
 echo "spec-change: spec directory (Example: spec directory by .spectra.yaml)"
