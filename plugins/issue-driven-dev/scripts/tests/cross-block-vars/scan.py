@@ -5,14 +5,15 @@ Each Bash tool call is a new shell: only the working directory survives. A fence
 bash block that reads `$NUMBER` set by an earlier block therefore reads an empty
 string when the block is run as written. This scan reports every such read.
 
-A read counts when, inside ONE fenced ```bash block, the name is read before the
-block assigns it (or the block never assigns it). Counted the same way:
+A read counts when, inside ONE fenced block labelled bash (`sh` and `shell` are the
+same), the name is read before the block assigns it (or the block never assigns it).
+Counted the same way:
 - a function that only another block defines, as `name()`;
 - an argument of the shell (`$@`, `$1`, …) outside a function;
-- the reads of a fence without a language that holds shell. The fence is listed,
-  so that somebody gives it a language;
-- a tool call at the start of a line of a bash block (`Skill(`, `AskUserQuestion(`, …),
-  as one: Bash cannot run the block, label it `text`.
+- the reads of a fence without a language that holds shell, and one more for the
+  label that is missing;
+- a tool call in a bash block (`Skill(`, `AskUserQuestion(`, …), as one: Bash cannot
+  run the block, label it `text`.
 The lexer, what it takes for an assignment, and its limits: scripts/lib/skillblocks.py.
 
 Usage:
@@ -34,7 +35,7 @@ def scan_text(text, plugin):
     """plugin: the folder `${CLAUDE_PLUGIN_ROOT}` stands for, to read the files a block sources."""
     rep = {"blocks": 0, "pseudo": [], "unlabelled": [], "violations": [], "pairs": 0}
     found = [(line, lang, body) for line, lang, body in skillblocks.fences(text)
-             if lang == "bash" or (not lang and skillblocks.shell_like(body))]
+             if skillblocks.is_bash(lang) or (not lang and skillblocks.shell_like(body))]
     calls = skillblocks.lost_calls([body for _, _, body in found], plugin)
     for (line, lang, body), lost in zip(found, calls):
         names = skillblocks.unset_reads(body) + [name + "()" for name in lost]
@@ -43,7 +44,8 @@ def scan_text(text, plugin):
             rep["blocks"] += 1
         else:
             rep["unlabelled"].append(line)
-        if lang and skillblocks.PSEUDO_RE.search(body):
+            rep["pairs"] += 1
+        if lang and skillblocks.tool_call(body):
             rep["pseudo"].append({"line": line, "vars": names})
             rep["pairs"] += 1
         elif names:

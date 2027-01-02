@@ -5,8 +5,11 @@ set is missing when a block is run as written. This module finds the fenced bloc
 takes from outside. Used by scripts/tests/cross-block-vars/scan.py.
 
 `fences(text)`       every fenced block: (line of the opening fence, language or "", body).
-`blocks(text)`       the ones labelled bash: (line, body).
-`shell_like(body)`   a fence without a language that holds shell all the same.
+`is_bash(label)`     the labels that stand for bash: `bash`, `sh` or `shell`, in any case, attributes after them or not.
+`blocks(text)`       the fenced blocks with such a label: (line, body).
+`shell_like(body)`   a fence without a language that holds shell all the same: it runs a script of the plugin, a line of it
+                     begins with an assignment, or its first line of code begins with one of the commands in FIRST_RE.
+`tool_call(body)`    a bash block calls a tool of Claude: `Skill(…)` anywhere but in a comment, or its name as a command.
 `unset_reads(body)`  the names a block reads before it sets them. What counts as setting one: `NAME=`, `NAME+=`,
                      `local/declare/typeset/export/readonly NAME`, `for NAME in`, `read … NAME`, `printf -v NAME`,
                      `getopts … NAME`, `mapfile/readarray … NAME`, and `NAME=`, `NAME++`, `NAME op=` inside `(( ))`.
@@ -20,7 +23,8 @@ takes from outside. Used by scripts/tests/cross-block-vars/scan.py.
 Known limits (text order, not control flow): a function body that reads a name the block assigns further down is
 reported; an assignment inside a branch that did not run is trusted; `eval` is not followed; a `)` of a `case` pattern
 inside `$( … )` ends that substitution early; `name() ( … )` is not seen as a function body; a function of a file that
-only another block sources is not reported.
+only another block sources is not reported, nor is a call inside `<( … )`; an argument after a function whose last line
+is `done }` or `fi }` counts as the function's own. Fences of `~~~` are not read.
 """
 import os
 import re
@@ -41,8 +45,9 @@ ENV_NAMES = {
 ENV_PREFIXES = ("IDD_", "CLAUDE_CODE_")
 
 # A block that carries a tool call is pseudo-code: Bash cannot run it as written.
-PSEUDO_RE = re.compile(
-    r"^\s*(?:Skill|AskUserQuestion|TaskCreate|TaskUpdate|TaskList|TaskGet|Agent|Task|Workflow)\(", re.M)
+TOOLS = ("Skill", "AskUserQuestion", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet", "Agent", "Task", "Workflow")
+TOOL_RE = re.compile(r"(?<![\w.-])(?:" + "|".join(TOOLS) + r")\(")
+COMMENT_RE = re.compile(r"(?:^|(?<=[ \t;]))#.*", re.M)
 
 NAME = r"[A-Za-z_][A-Za-z0-9_]*"
 NAME_RE = re.compile(NAME)
@@ -63,6 +68,11 @@ WORD_RE = re.compile(r"[^\s;&|<>()`'\"$\\]+")
 BEFORE_COMMAND = {"if", "then", "elif", "else", "do", "while", "until", "!", "time", "{"}
 SOURCE_RE = re.compile(r"(?:^|[;&|{(\s])(?:\.|source)[ \t]+\"?\$\{?CLAUDE_PLUGIN_ROOT\}?/([^\s\"';&|)]+)")
 SHELL_RE = re.compile(r"\$\{CLAUDE_PLUGIN_ROOT\}/scripts/|^[ \t]*" + NAME + r"=", re.M)
+FIRST_RE = re.compile(
+    r"(?:(?:if|while|until)[ \t]+)?(?:![ \t]+)?(?:gh|git|cd|jq|python3?|bash|sh|source|\.|export|set|echo|printf|read"
+    r"|mkdir|mktemp|cp|mv|rm|cat|sed|awk|grep|\[\[?)[ \t]"
+    r"|for[ \t]+" + NAME + r"[ \t]+in[ \t]|case[ \t].*[ \t]in\b")
+BASH_RE = re.compile(r"(?:bash|sh|shell)(?![\w-])", re.I)
 
 # reads, assigns: (position, name); an argument is named with its `$`, and `set --` assigns the name "$".
 # defs, calls: (position, function name) and (position, command name).
@@ -476,10 +486,19 @@ def fences(text):
     return out
 
 
+def is_bash(label):
+    return bool(BASH_RE.match(label))
+
+
 def blocks(text):
-    """(line of the opening fence, body) of every fenced ```bash block."""
-    return [(line, body) for line, lang, body in fences(text) if lang == "bash"]
+    """(line of the opening fence, body) of every fenced block labelled bash."""
+    return [(line, body) for line, label, body in fences(text) if is_bash(label)]
 
 
 def shell_like(body):
-    return bool(SHELL_RE.search(body))
+    first = next((ln.strip() for ln in body.split("\n") if ln.strip() and not ln.lstrip().startswith("#")), "")
+    return bool(SHELL_RE.search(body) or FIRST_RE.match(first))
+
+
+def tool_call(body):
+    return bool(TOOL_RE.search(COMMENT_RE.sub("", body))) or any(name in TOOLS for _, name in lex(body).calls)

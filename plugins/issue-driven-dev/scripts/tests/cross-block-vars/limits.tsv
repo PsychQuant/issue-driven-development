@@ -19,4 +19,4 @@ idd-plan	12
 idd-reorganize	2
 idd-report	15
 idd-update	7
-idd-verify	85	# 67 variables, and 18 in the long fence of the workflow backend, which has no language yet
+idd-verify	86	# 67 variables, 18 in the long fence of the workflow backend, and 1 because that fence has no language yet

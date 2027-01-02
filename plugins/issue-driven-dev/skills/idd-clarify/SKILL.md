@@ -163,7 +163,7 @@ BODY=$(gh issue view "$NUMBER" --repo "$GITHUB_REPO" --json body --jq '.body') \
 
 ### Step 4: Dispatch by mode
 
-```
+```text
 if [ ${#STATUS_ARGS[@]} -eq 0 ]; then    # 沒有帶 --status；帶了但沒有值的由 Step 5b 拒絕
   → Step 5a (scan mode)
 else

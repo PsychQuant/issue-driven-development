@@ -96,6 +96,31 @@ printf '%s\n' "${F}bash" 'AskUserQuestion(question="Go on?")' "$F" > "$TMP/pseud
 assert_eq "a tool call alone, without a read, counts as one" "1" "$(pairs "$TMP/pseudo0.md")"
 printf '%s\n' "${F}text" 'Skill(skill="idd-update", args="#$NUMBER")' "$F" > "$TMP/text.md"
 assert_eq "the same block labelled text is not scanned" "0 " "$(pairs "$TMP/text.md") $(reads "$TMP/text.md")"
+# anywhere in a line, with or without the parenthesis; a comment that names the tool is no call
+while IFS='|' read -r want line; do
+  printf '%s\n' "${F}bash" 'EXTRA=7' "$line" "$F" > "$TMP/call.md"
+  assert_eq "$line → $want" "$want" "$(pairs "$TMP/call.md")"
+done <<'ROWS'
+1|[ -n "$EXTRA" ] && AskUserQuestion(question="Those too?")
+1|[ -n "$EXTRA" ] && AskUserQuestion "Those too?"
+1|ANSWER=AskUserQuestion(question="Go on?")
+0|[ -n "$EXTRA" ]   # then AskUserQuestion(…), in the text below
+0|echo "ask with AskUserQuestion"
+ROWS
+
+echo "A3a. the labels that stand for bash"
+while IFS='|' read -r want label; do
+  printf '%s\n' "$F$label" 'gh issue close "$NUMBER"' "$F" > "$TMP/label.md"
+  assert_eq "a fence labelled '$label' → $want" "$want" "$(pairs "$TMP/label.md")"
+done <<'ROWS'
+1|sh
+1|shell
+1|Bash
+1|bash {.copy}
+1|bash title="close"
+0|shell-session
+0|text
+ROWS
 
 echo "A3b. a function another block defines"
 mkdir -p "$TMP/plug/skills/idd-f" "$TMP/plug/scripts/lib"
@@ -143,6 +168,27 @@ echo "A3d. a fence without a language"
 OUT=$(reads "$TMP/nolabel.md")
 assert_eq "one that holds shell is listed and its reads count like those of a bash block" \
   "1: NUMBER|5: BASE_SHA|unlabelled 1|unlabelled 5" "$(printf '%s' "$OUT" | tr '\n' '|')"
+assert_eq "… and each counts one more than its reads: it has to get a language" 4 "$(pairs "$TMP/nolabel.md")"
+# what makes it shell: its first line of code begins with a command of the shell
+while IFS='|' read -r want line; do
+  printf '%s\n' "$F" '# a comment first' '' "$line" "$F" > "$TMP/first.md"
+  assert_eq "no language, $line → $want" "$want" "$(pairs "$TMP/first.md")"
+done <<'ROWS'
+2|gh issue close "$NUMBER"
+2|  git push origin "$BRANCH"
+2|cd "$CWD" && ls
+2|[ -z "$NUMBER" ] || echo one
+2|if [ -z "$NUMBER" ]; then
+2|if ! git diff --quiet "$BASE"; then
+2|while read -r N < "$LIST"; do
+2|for N in $ISSUES; do
+2|export GH_REPO="$REPO"
+1|gh issue list
+0|✓ closed #$NUMBER
+0|if the list holds $NUMBER, go on
+0|for each #$N in the list:
+0|TaskCreate(name="x", description="$NUMBER")
+ROWS
 # a here-document that holds fences ends the block early; the line that was meant to close it must not hide the next block
 {
   printf '%s\n' "${F}bash" 'cat <<EOF' "${F}markdown" 'x' "$F" 'EOF' "$F" ''
@@ -173,8 +219,8 @@ assert_grep "… and the message names it" 'FAIL    idd-verify' "$OUT"
 mkdir -p "$TMP/tool/idd-t"; cp "$TMP/pseudo0.md" "$TMP/tool/idd-t/SKILL.md"; printf 'idd-t\t0\n' > "$TMP/tool.tsv"
 OUT=$(python3 -I "$SCAN" check "$TMP/tool" "$TMP/tool.tsv"); assert_exit "a tool call in a bash block fails a skill at 0" 1 "$?"
 assert_grep "… and the message says what to do" 'line 1: a tool call in a bash block: label it text' "$OUT"
-cp "$TMP/nolabel.md" "$TMP/tool/idd-t/SKILL.md"; printf 'idd-t\t2\n' > "$TMP/tool.tsv"
-OUT=$(python3 -I "$SCAN" check "$TMP/tool" "$TMP/tool.tsv"); assert_exit "two reads in fences without a language, a limit of 2: passes" 0 "$?"
+cp "$TMP/nolabel.md" "$TMP/tool/idd-t/SKILL.md"; printf 'idd-t\t4\n' > "$TMP/tool.tsv"
+OUT=$(python3 -I "$SCAN" check "$TMP/tool" "$TMP/tool.tsv"); assert_exit "two reads in two fences without a language, a limit of 4: passes" 0 "$?"
 assert_grep "… and the fence is listed with its line" 'line 5: shell in a fence without a language' "$OUT"
 python3 -I "$SCAN" check "$TMP/no-such-dir" "$TMP/at.tsv" >/dev/null 2>&1; assert_exit "a skills directory that cannot be read is exit 2, not a pass" 2 "$?"
 python3 -I "$SCAN" check "$TMP/skills" "$TMP/no-such-file" >/dev/null 2>&1; assert_exit "a limits file that cannot be read is exit 2" 2 "$?"

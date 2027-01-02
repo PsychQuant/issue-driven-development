@@ -1265,7 +1265,7 @@ fi
 
 ### Phase 1: Ensure Issue Exists
 
-```
+```text
 if [ from-scratch mode ]:
     Skill(skill="issue-driven-dev:idd-issue", args="<arg from /idd-all> --target $GITHUB_REPO --cwd $CWD")   # unattended: + the directive line below
     # idd-issue 會 post issue 並 print 出 number → capture 它
