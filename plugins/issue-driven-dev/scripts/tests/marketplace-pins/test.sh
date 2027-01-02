@@ -100,6 +100,9 @@ row "a folder that is not there" 2.0.0 "$(sha "$SECOND" | sed 's|plugins/issue-d
 row "another spelling of the folder" 1.0.0 "$(tag issue-driven-dev-v1.0.0 | sed 's|"plugins/issue-driven-dev"|"./plugins/issue-driven-dev/"|')" 0 "ok${TAB}1.0.0${TAB}issue-driven-dev-v1.0.0"
 row "a path out of the repository" 2.0.0 "$(sha "$SECOND" | sed 's|plugins/issue-driven-dev|../other|')" 1 \
   "${W1}path is not a directory inside the repository"
+for end in /. /./ /scripts/..; do   # Claude Code installs only the files directly in such a directory (#998)
+  row "a path that ends in $end" 2.0.0 "$(sha "$SECOND" | sed "s|plugins/issue-driven-dev|&$end|")" 1 "${W1}path is not a directory inside the repository"
+done
 row "a url of another kind" 2.0.0 "$(sha "$SECOND" | sed 's|file://|git@|')" 1 "${W1}url is not an https url"
 row "text that would act on a terminal is written out" $'1\n\e[2J' "$(tag main)" 1 \
   "${W1}ref is main, the release tag of 1\\u000a\\u001b[2J is issue-driven-dev-v1\\u000a\\u001b[2J"

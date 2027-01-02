@@ -76,9 +76,9 @@ P=issue-driven-dev V=7.2.0
 git tag "$P-v$V" main && git push --atomic origin main "$P-v$V"
 ```
 
-3. 跑 `python3 scripts/marketplace-pins.py check`。它到 GitHub 確認每個 plugin 指定的是那個版本的 tag，tag 在 `main` 的歷史裡，而且那裡的版本和 `marketplace.json` 寫的相同。CI 的 `marketplace-pins` 跑的是同一支，所以先用 PR 準備發版的話，那個 PR 的這一項會一直是紅的。不要用 GitHub 的按鈕合併它，改在 `main` 上做第 1、2 步：按鈕不會推 tag，從合併到 tag 推上去之間沒有人裝得起來。讀不到 GitHub 時它印 `unknown`，結束碼是 2，和你的改動無關，重跑就好。
+3. 跑 `python3 scripts/marketplace-pins.py check`。它到 GitHub 確認每個 plugin 指定的是那個版本的 tag，tag 在 `main` 的歷史裡，而且那裡的版本和 `marketplace.json` 寫的相同。CI 的 `marketplace-pins` 跑的是同一支，所以先用 PR 準備發版的話，那個 PR 的這一項會一直是紅的。不要用 GitHub 的按鈕合併它，改在 `main` 上做第 1、2 步：按鈕不會推 tag，從合併到 tag 推上去之間沒有人裝得起來。讀不到 GitHub 時它印 `unknown`，結束碼是 2。沒有改過 `url` 的話，這和你的改動無關，重跑就好。
 
-推不上去時，先用 `git tag -d "$P-v$V"` 刪掉本機的 tag，把 `main` 更新好，再從第 2 步重來。不刪的話，tag 還指著更新之前的 commit。一個 commit 同時發兩個 plugin 時，兩個 tag 都打好，寫在同一個 `git push --atomic` 後面。
+推不上去時，先用 `git tag -d "$P-v$V"` 刪掉本機的 tag，把 `main` 更新好，再從第 2 步重來。不刪的話，tag 還指著更新之前的 commit。一個 commit 同時發兩個 plugin 時，兩個 tag 都打好，寫在同一個 `git push --atomic` 後面；推不上去時，兩個 tag 都要刪。
 
 `--atomic` 讓 commit 與 tag 一起成功，或一起失敗。分開推的話，中間有一段時間 `marketplace.json` 指向不存在的 tag，所有人都裝不起來。`/harness-devtools:plugin-deploy` 與 `/harness-devtools:plugin-update` 不會改 `source.ref`，`plugin-deploy` 還是先推 commit 才打 tag，所以先不要用它們發布這個 repo 的 plugin。
 

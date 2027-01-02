@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`/idd-close` offers a sync only for the plugins an issue touched, also when the marketplace installs them from tags
+  (#998).** `marketplace-members.py` read the directory of a plugin from path entries alone (#574), so in such a
+  repository every close offered every plugin. A `git-subdir` entry of the repository itself now counts with its `path`.
+  The skills that it names have their present prefix, `harness-devtools:`. Change `idd-998-touched-plugin`.
+
 ## [7.2.0] - 2027-01-02
 
 `/idd-close` runs in a cloud session, and the marketplace installs released versions only; no breaking change.

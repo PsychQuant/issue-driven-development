@@ -63,7 +63,7 @@ The tag or commit SHALL be in the history of the default branch. The name and th
 | 9.0.0 | `ref`: the name of a branch that looks like a tag | `wrong` | 1 |
 | 1.0.0 | `ref`: its tag, while a branch of the same name exists | `wrong` | 1 |
 | 1.0.0 | `ref`: its tag, and the path as `./plugins/issue-driven-dev/` | `ok` | 0 |
-| 2.0.0 | a path that is not there or leads out of the repository, or a url that is not https | `wrong` | 1 |
+| 2.0.0 | a path that is not there, leads out of the repository or ends in `.` or `..`, or a url that is not https | `wrong` | 1 |
 | 1.0.0 | a url that cannot be read | `unknown` | 2 |
 
 - **AND** an entry whose name is not the one in that `plugin.json` is `wrong`
@@ -72,8 +72,8 @@ The tag or commit SHALL be in the history of the default branch. The name and th
 - **AND** a `marketplace.json` that is missing or lists no plugin gives exit code 2
 
 <!-- @trace
-source: idd-998-fix2
-updated: 2027-01-01
+source: idd-998-touched-plugin
+updated: 2027-01-02
 code:
   - .claude-plugin/marketplace.json
   - .github/workflows/tests.yml
@@ -90,7 +90,7 @@ tests:
 ---
 ### Requirement: A release moves the entry and its tag together
 
-The commit that releases a version SHALL set the version in `plugin.json`, and in the entry both the version and the `ref`. The tag SHALL be that commit. The commit and the tag SHALL reach GitHub in one `git push --atomic`, because nobody can install the plugin while the entry names a tag that is not there. README SHALL give the commands, and say that a tag which a refused push left in the local clone is deleted before the next try.
+The commit that releases a version SHALL set the version in `plugin.json`, and in the entry both the version and the `ref`. The tag SHALL be that commit. The commit and the tag SHALL reach GitHub in one `git push --atomic`, because nobody can install the plugin while the entry names a tag that is not there. README SHALL give the commands, and say that every tag which a refused push left in the local clone is deleted before the next try.
 
 #### Scenario: a version is released
 
@@ -106,8 +106,8 @@ The commit that releases a version SHALL set the version in `plugin.json`, and i
 - **AND** while the local clone still has that tag, the commands fail again and push nothing
 
 <!-- @trace
-source: idd-998-fix2
-updated: 2027-01-01
+source: idd-998-touched-plugin
+updated: 2027-01-02
 code:
   - .claude-plugin/marketplace.json
   - .github/workflows/tests.yml
