@@ -184,7 +184,7 @@ printf '%s\n' "$NEW_BODY" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/clarity-ga
 
 完整 lifecycle 見 #137 closing summary;reason literal 集中 source 在 [Reason pattern registry](../../rules/append-vs-modify.md#reason-pattern-registry)。
 
-完整 unattended decision space 待 #137 ship 後 codify(可能 options:auto-dismiss / hold-and-flag / hard-fail)。當前 implementation 走 hard-fail 預設,可由 #137 改進。
+怎麼判定是不是 unattended、誰設定、誰清除，見 [`references/unattended-contract.md`](../../references/unattended-contract.md)。
 
 ---
 

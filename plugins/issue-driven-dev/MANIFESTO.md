@@ -148,7 +148,7 @@ Foresay 的「Read-Only for Humans」在 IDD 落成一條具體的 cross-skill �
 
 > **觸發事件（#190）**：一次 `idd-diagnose` batch 收尾時，AI 用**散文**列了 4 個待 stakeholder 拍板的決策、反問「要不要做成選項」。User：「需要 clarify 的部分，與其要我說，不如給我幾個選擇我比較確定。」散文列決策 = choice-first 沒在 Layer V 以外 fire。本 doctrine 把它從「AI 自覺」升為跨 skill 規範。
 
-Normative spec：capability `choice-first-decision-rendering`（見 `openspec/changes/add-choice-first-decision-doctrine/`）。
+Normative spec：capability `choice-first-decision-rendering`（見 `openspec/changes/archive/2026-06-19-add-choice-first-decision-doctrine/`）。
 
 ### `verify-gated` 是 merge 與 close 的閘門
 

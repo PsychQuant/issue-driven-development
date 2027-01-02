@@ -591,7 +591,8 @@ The devil's advocate reads the four reports, so 2.5b and 2.5c for a missing lens
 | `pr_policy: always` | `(PR, unattended)` | Config |
 | `pr_policy: never` | `(direct-commit, attended)` | Config |
 | `pr_policy: ask` (explicit) | first answer locks both axes | AskUserQuestion |
-| `pr_policy` absent | `(PR, unattended)` | v2.40 default — `/loop` callers never hang |
+| `pr_policy` absent, someone else's clone (#192) | `(direct-commit, attended)` | No write access: a branch could not be pushed |
+| `pr_policy` absent otherwise | `(PR, unattended)` | v2.40 default — `/loop` callers never hang |
 
 **Actionability gate** (3.1.0+, #316): after `/idd-diagnose` (Phase 2), `/idd-all` asks the shared gate ([`references/actionability-gate.md`](../plugins/issue-driven-dev/references/actionability-gate.md)) before it hands the issue to plan, implement or Spectra. A not-actionable issue aborts the run there with the reason and the original text (Complexity line, label name, or first `### Blocking` bullet); the line is never cut to a tier or downgraded, so `Simple when triggered` does not reach `/idd-implement`. When the diagnosis left no `### Complexity` section, the run aborts with the reason `complexity-missing` and says that the diagnosis gave no Complexity verdict: a person reads the Diagnosis and diagnoses again. The remedies are the same as for `/idd-implement`. In rest mode, issues the gate puts in the parked or blocked group before the run are not run and appear in the end report under those names; an issue that its own diagnosis leaves not actionable is recorded as stopped, with the reason.
 
