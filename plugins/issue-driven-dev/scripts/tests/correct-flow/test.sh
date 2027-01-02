@@ -279,6 +279,12 @@ mkrec comment-205.json kiki830621 MEMBER "$SECTION_BODY"
 assert_exit "outside a git work tree prepare refuses" 4 "$?"
 assert_eq "reason is archive" "archive" "$(val REASON "$WORK/r5.out")"
 assert_eq "... before the preview" "" "$(val PREVIEW "$WORK/r5.out")"
+REPO="$NG" helper r5s run-start --default-repo o/r -- comment:205 --correct --section "## Notes" --body-file "$WORK/fix.md"
+REPO="$NG" helper r5p prepare --run "$(val RUN "$WORK/r5s.out")" --target comment:205
+assert_eq "... in a run of /idd-edit as well" "4|archive" "$RC|$(val REASON "$WORK/r5p.out")"
+REPO="$NG" helper r5f finish --run "$(val RUN "$WORK/r5s.out")"
+assert_exit "... and the run exits 4" 4 "$RC"
+assert_output_grep "... naming the target it refused" "REFUSED(archive) comment:205" "$WORK/r5f.out"
 assert_eq "... and the comment keeps its body" "$SECTION_BODY" "$(body_of comment-205.json)"
 
 # R6.6 a setext heading inside the corrected range is refused

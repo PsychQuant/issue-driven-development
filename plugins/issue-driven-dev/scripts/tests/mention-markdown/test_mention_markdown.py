@@ -158,6 +158,7 @@ class MentionMarkdownTests(unittest.TestCase):
     def test_each_body_input_has_an_independent_markdown_boundary(self):
         bodyfile = self.work / 'second.md'
         bodyfile.write_text('@octocat')
+        env, marker = self.with_fake_gh(self.env)
         for flags in [
             ['--body', '```', '--body', '@octocat'],
             ['--body=```', '--body=@octocat'],
@@ -170,6 +171,13 @@ class MentionMarkdownTests(unittest.TestCase):
                     ['bash', str(GATE), 'check', *flags, '--scrub-attested', 'warn'],
                     env=self.env, text=True, capture_output=True)
                 self.assertEqual(result.returncode, 11, result.stderr)
+                # a dispatch takes one body: with two it is refused, whatever they hold
+                result = subprocess.run(
+                    ['bash', str(GATE), 'comment', '5', '--repo', 'o/r', *flags, '--scrub-attested', 'warn'],
+                    env=env, text=True, capture_output=True)
+                self.assertEqual(result.returncode, 14, result.stderr)
+                self.assertIn('give the body once', result.stderr)
+                self.assertFalse(marker.exists())
 
     # spectra-scenario: mention-markdown-safety / Non-link URL-shaped text
     def test_url_prefix_and_domain_require_parser_confirmed_ranges(self):

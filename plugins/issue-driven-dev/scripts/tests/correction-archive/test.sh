@@ -135,6 +135,18 @@ rm -f "$WORK/gh_args"
 run_in "$REPO" d1 restore ../../etc/passwd --repo o/r
 assert_exit "path-traversal backup id → exit 2" 2 "$RC"
 refute "gh is not called for an invalid id" test -e "$WORK/gh_args"
+# what the helper opens, as python itself reports it (mode bits would not stop a read by root); its own code is left out
+cat >"$WORK/opens.py" <<'EOF'
+import runpy, sys
+seen, sys.argv = [], sys.argv[1:]
+sys.addaudithook(lambda event, args: seen.append(str(args[0])) if event == "open" else None)
+try:
+    runpy.run_path(sys.argv[0], run_name="__main__")
+finally:
+    print("opened:", *[name for name in seen if not name.endswith((".py", ".pyc"))], file=sys.stderr)
+EOF
+(cd "$REPO" && python3 "$WORK/opens.py" "$HELPER" restore ../../etc/passwd --repo o/r) >/dev/null 2>"$WORK/d1o.err"
+assert_eq "... and no file is opened" "opened:" "$(grep '^opened:' "$WORK/d1o.err")"
 
 run_in "$REPO" d2 restore "$ID1" --repo 'o/r;rm'
 assert_exit "malformed repo → exit 2" 2 "$RC"
@@ -153,6 +165,8 @@ refute_output_grep "stdout never carries archived content" "$SECRET" "$WORK/d4.o
 refute_output_grep "... not its second line either" "second line" "$WORK/d4.out"
 refute_output_grep "stderr never carries archived content" "$SECRET" "$WORK/d4.err"
 assert_eq "mode is back to 0000 after restore" "0o0" "$(mode_of "$ARCH/$ID1.md")"
+(cd "$REPO" && python3 "$WORK/opens.py" "$HELPER" restore "$ID1" --repo o/r) >/dev/null 2>"$WORK/d4o.err"
+assert_grep "control: of a restore that reads its entry, the entry is listed as opened" "$ID1.md" "$(grep '^opened:' "$WORK/d4o.err")"
 
 run_in "$REPO" d5 restore issue-351-body-20261009T100000Z --repo o/r
 assert_output_grep "issue body restore targets the issue endpoint" "repos/o/r/issues/351" "$WORK/gh_args"
@@ -184,7 +198,7 @@ expect_allow() {
 }
 
 # spectra-scenario: correction-archive / Read denied
-expect_deny read      '{"tool_name":"Read","tool_input":{"file_path":"/x/.claude/.idd/archive/edits/a.md"}}'
+expect_deny read      '{"tool_name":"Read","tool_input":{"file_path":"/x/.claude/.idd/archive/edits/comment-5805214375-20261009T100000Z.md"}}'
 # spectra-scenario: correction-archive / Case and dot-segment variants denied
 expect_deny read-var  '{"tool_name":"Read","tool_input":{"file_path":".Claude/./.IDD/Archive/edits/x.md"}}'
 expect_deny grep-path '{"tool_name":"Grep","tool_input":{"pattern":"x","path":".claude/.idd/archive"}}'

@@ -331,6 +331,7 @@ run_helper e4b section-replace "$WORK/sep.md" "## Related" "$WORK/r-rel.md" --st
 assert_exit "section-replace --stop-at-rule succeeds" 0 "$RC"
 assert_output_grep "audit block below the separator survives" "### Linked-Context Siblings Filed" "$WORK/e4b.out"
 assert_eq "both separators survive" "2" "$(grep -c '^---$' "$WORK/e4b.out")"
+assert_eq "... and all from the first one on is as it was" "$(sed -n '/^---$/,$p' "$WORK/sep.md")" "$(sed -n '/^---$/,$p' "$WORK/e4b.out")"
 printf -- '- x\n\n## Current Status\n' >"$WORK/r-mg.md"
 run_helper e4c check-correction "$WORK/body.md" "## Expected" "$WORK/r-mg.md"
 assert_exit "replacement that introduces ## Current Status → exit 6" 6 "$RC"
@@ -396,7 +397,6 @@ wrong tail
 - keep me
 EOF
 printf 'right text\n' >"$WORK/r-fix.md"
-# spectra-scenario: in-place-correction / A comment line inside a fence
 run_helper f4a section-replace "$WORK/fenced.md" "## Notes" "$WORK/r-fix.md" --stop-at-rule
 assert_exit "section-replace across a fence succeeds" 0 "$RC"
 refute_output_grep "text after the fence is replaced too" "wrong tail" "$WORK/f4a.out"
@@ -406,6 +406,12 @@ run_helper f4b check-correction "$WORK/fenced.md" "## Notes" "$WORK/r-fix.md"
 # Round 4 reversed this: idd-update finds '## Current Status' by exact line
 # match, fenced or not, so the protection scan reads lines the same way.
 assert_exit "a '## Current Status' line inside the target is refused even when fenced" 6 "$RC"
+# spectra-scenario: in-place-correction / A comment line inside a fence
+grep -v '^## Current Status$' "$WORK/fenced.md" >"$WORK/fence.md"
+run_helper f4s check-correction "$WORK/fence.md" "## Notes" "$WORK/r-fix.md"
+assert_exit "a fence with a comment line and a rule can be corrected" 0 "$RC"
+run_helper f4r section-replace "$WORK/fence.md" "## Notes" "$WORK/r-fix.md" --stop-at-rule
+assert_eq "... the whole section is replaced and the next one stays" $'## Notes\nright text\n## Next\n- keep me' "$(grep -v '^$' "$WORK/f4r.out")"
 
 # F4 + F7 + F8. compose-correction builds the full new body for preview and write
 MARK='<!-- idd:edit mode="correct" backup-id="comment-1-20261016T000000Z" date="2026-10-16" -->'
