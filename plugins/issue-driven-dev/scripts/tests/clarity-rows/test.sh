@@ -341,6 +341,18 @@ LIST="${WAITS/：沒有/：$'\n'  - 選 A 或 B}"   # what it asks stands in a l
 summary "$LIST"; assert_eq "C30 an item with a list below it: the sentence, and the list as it was" "$ASK|1" "$(item)|$(grep -c '^  - 選 A 或 B$' "$W/new")"
 apply "$(cat "$W/new")" --status resolved=1,x --status resolved=3,x --status resolved=4,x --status dismissed=5,x --status resolved=6,x
 assert_eq "C31 … and when every row has an answer the item is as it was, not 沒有" "|1" "$(item)|$(grep -c '^  - 選 A 或 B$' "$W/new")"
+# /idd-issue --multi-finding drafts such rows itself and does not run Step 4.6 (PR #1012, round 2)
+MULTI="$(grep -F 'multi-finding 裡還沒回答的問題怎麼記（#837）' "$SK/idd-issue/SKILL.md" | grep -o 'python3 -I [^`]*clarity-rows\.py" summary')"
+printf '%s' "$SUMMED### Clarity Surface
+
+$H4
+| ambiguity | \"a\" | one? | surfaced |
+
+---
+> **Surfaced via**: /idd-issue multi-finding mode" > "$W/draft"
+CLAUDE_PLUGIN_ROOT="$PLUGIN" bash -c "${MULTI:-false}" < "$W/draft" > "$W/new" 2> "$W/err"; RC=$?
+assert_eq "C32 a multi-finding draft with a row: the command of that step makes the summary ask for the answer" "0|- **要你做的事**：$ASK" "$RC|$(changed "$(cat "$W/draft")")"
+apply "$(cat "$W/new")" --status resolved=1,x; assert_eq "C33 … and after the answer it asks nothing" "0|沒有" "$RC|$(item)"
 
 # ── the blocks, as written, with stand-ins for gh and gh-egress.sh ──
 mkdir -p "$W/bin" "$W/root" "$W/home" "$W/clone/sub"

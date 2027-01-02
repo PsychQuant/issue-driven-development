@@ -1493,7 +1493,7 @@ done
 | Telegram chat / Apple Mail / Apple Notes | auto-delegate `/idd-clarify` |
 | `--multi-finding` mode | **SKIP**(per design D3 — 每 finding sub-invocation 跑會 multiply prompt) |
 
-**multi-finding 裡還沒回答的問題怎麼記（#837）**：這個 mode 不跑 `/idd-clarify`，草擬正文時手上有使用者還沒回答的問題，就在那張 issue 的正文末段照 [`/idd-clarify` Step 5a](../idd-clarify/SKILL.md) 的格式寫 `### Clarity Surface` 區塊：表頭照抄、一列一個問句，Status 只寫 `surfaced`。`open`、`pending` 這類其他的值，`/idd-diagnose` Step 0.5 會擋下。沒有這種問題就不寫這個區塊。
+**multi-finding 裡還沒回答的問題怎麼記（#837）**：這個 mode 不跑 `/idd-clarify`，草擬正文時手上有使用者還沒回答的問題，就在那張 issue 的正文末段照 [`/idd-clarify` Step 5a](../idd-clarify/SKILL.md) 的格式寫 `### Clarity Surface` 區塊：表頭照抄、一列一個問句，Status 只寫 `surfaced`。`open`、`pending` 這類其他的值，`/idd-diagnose` Step 0.5 會擋下。沒有這種問題就不寫這個區塊。寫了這個區塊，建立之前把草擬好的正文從 stdin 交給 `python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/clarity-rows.py" summary`，用它印出的正文去建立：摘要的「要你做的事」由它寫（#352），草擬時不自己寫這些問題。它不是以 0 結束時，那張 issue 不建立，記成失敗。
 
 **Procedure**:
 
@@ -1945,7 +1945,7 @@ drafted body（含 footer）在 dispatch 前過 repo-aware privacy gate:
 
 | Action | Command |
 |--------|---------|
-| `create` | `bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" create --repo "$GITHUB_REPO" --title ... --body ... --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"}`(body 含 footer) |
+| `create` | `bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" create --repo "$GITHUB_REPO" --title ... --body ... --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"}`(body 含 footer；有 `### Clarity Surface` 的先過 `clarity-rows.py summary`，見 Step 4.6) |
 | `comment` | `bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" comment $N --repo "$GITHUB_REPO" --body ... --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"}`(body 含 footer) |
 | `edit` | `bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit $N --repo "$GITHUB_REPO" --body "$NEW_BODY_WITH_FOOTER" --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"}` |
 | `update` | call `idd-update` skill on #N |

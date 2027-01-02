@@ -8,7 +8,7 @@ issue 正文、Diagnosis 與 verify 報告越寫越長，人讀不到重點。�
 
 - 3 到 5 行清單，每行一個粗體標籤加一兩句話。先說結論，再說要人做的事。
 - 寫給沒看過程式的人：不寫檔名、行號、函式名，除非那就是人要動手的地方。用白話，不自創名詞。
-- 「要你做的事」一定要有；沒有就寫「沒有」（英文寫 `Nothing`）。草擬時手上有還沒回答的問題也算要人做的事。「怎麼算完成」在來源沒有說的時候整行不寫，不替使用者編。
+- 「要你做的事」一定要有；沒有就寫「沒有」（英文寫 `Nothing`）。草擬時手上有還沒回答的問題也算要人做的事；已經寫成 `### Clarity Surface` 一列的不自己寫，那一句由程式加（見下面「後面的步驟加了要人做的事」）。「怎麼算完成」在來源沒有說的時候整行不寫，不替使用者編。
 - 除了「要你做的事」，只說下面的內容裡有的事，數字也要一致。摘要不取代下面的內容：那裡不因為有了摘要就刪減或改短。
 - 語言跟著內容。英文的寫法見下表，標題與收合的名稱只有表裡這兩種。
 
@@ -53,7 +53,7 @@ issue 正文、Diagnosis 與 verify 報告越寫越長，人讀不到重點。�
 
 | 加上的內容 | 誰改摘要 |
 |---|---|
-| issue 正文的 `### Clarity Surface` 有還沒回答的列，包括 `/idd-issue` Step 4.6 的 placeholder | `scripts/clarity-rows.py summary`；每一列都有答案之後，`apply` 把那一句拿掉 |
+| issue 正文的 `### Clarity Surface` 有還沒回答的列，包括 `/idd-issue` Step 4.6 的 placeholder，以及 `--multi-finding` 草擬時就寫好的列 | `scripts/clarity-rows.py summary`；每一列都有答案之後，`apply` 把那一句拿掉 |
 | Diagnosis 的 `#### Layer V Deferred Record` | `scripts/lib/summary_fold.py put` |
 | 無人值守時 Diagnosis 的 `### Proposed Corrections` | `scripts/lib/summary_fold.py todo` |
 
