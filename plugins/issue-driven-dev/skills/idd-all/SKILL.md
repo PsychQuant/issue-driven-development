@@ -338,7 +338,7 @@ if [ "$(gh api "repos/$GITHUB_REPO" --jq .permissions.push 2>/dev/null)" = true 
 
    `here` 或清理的 `reset` 以 4 結束：照下面「整個 run 停下」的最後一列結束這一次的呼叫，不 `record`（這一張已經是另一個 session 的）。以 1 結束：這個資料夾不是 run 替這一張建、綁定這一張的那一個，可能是別的 session 的，所以不清標記、不跑單張流程、不在裡面寫任何東西；原因是目前的目錄時照「整個 run 停下」目前的目錄那一列，其他原因就照下面 `record`，原因寫 `here` 印的那一行。清理的 `reset` 以 3 結束（鎖檔打不開、標記清不掉）：照樣做下面的 `record`，把 `reset` 印的那一行加進原因；標記可能還留在那個資料夾裡，rest 本來就不刪資料夾，總報告會列出它。
 
-   走 PR path、已經建了 branch、還沒有自己的 PR 就停下的那一張，在上面的清理之前先跑〈停下也交出 PR〉（`TOKEN` 填這個 run 的 token；`recheck` 以 1 結束時 `REASON` 是 `open-question` 或 `premise-in-doubt`，#903）。
+   走 PR path、已經建了 branch、還沒有自己的 PR 就停下的那一張，在上面的清理之前先跑〈停下也交出 PR〉（`TOKEN` 填這個 run 的 token；印 `Delivery pending:` 時，`record` 之前帶同一個 token 跑一次 `deliver.py retry`；`recheck` 以 1 結束時 `REASON` 是 `open-question` 或 `premise-in-doubt`，#903）。
 
    這一張的 Phase 6 報告有 `Stopped:` 時，把那一行從標準輸入傳給 `record`（abort 時傳 abort 的原因）；close stage 回 merged、`closes` 是 false 而 `claim` 是 `other` 時，原因照 5c.1 跑 `settle-merge` 之後的答案寫（沒有接成就是那裡的 `Stopped:` 那一行；issue 已經關了就不必有原因），不寫成由停掉的 session 結案；`claim` 是 `unwritten` 時傳 Phase 6 的那一行 `Stopped:`（沒有 session 拿著結案權，不能寫成由別的 session 結案）；issue 已經結案而報告仍有 `Stopped:` 時照樣傳，總報告會把它列在 closed 那一筆底下。沒有原因可傳，就不帶 `--reason-stdin`，也不必有 heredoc。結果是 closed 還是 stopped 由 helper 自己向 GitHub 讀，不在這裡判斷。下面這一段刻意不縮排：heredoc 的結束行要從行首開始，縮排了就不會結束。
 
@@ -1099,6 +1099,11 @@ if [ "$PATH_AXIS" = "PR" ]; then
     # --no-overwrite-ignore: origin/<default> may track a path that git ignores in this working tree (a personal
     # .vscode/, a local settings file); a plain checkout would write over that file without a word (#478)
     git -C "$CWD" checkout --no-overwrite-ignore --no-track -b "$BRANCH" "origin/$DEFAULT" || abort "Could not create $BRANCH from origin/$DEFAULT (git's reason is above). When git names files that would be overwritten, they are files git ignores in this working tree and origin/$DEFAULT tracks: move them away, then run the same /idd-all command again, with the flags you used."   # no upstream: the meeting unwind reads it (r6 #18)
+  fi
+  # #903: a branch that only carries the receipt of a stopped run holds no work: it goes on from the default branch as it is now
+  if git -C "$CWD" fetch -q origin "+refs/heads/$DEFAULT:refs/remotes/origin/$DEFAULT" && git -C "$CWD" log --format=%B "origin/$DEFAULT..HEAD" | grep -q '^Idd-Receipt: ' \
+      && [ "$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/deliver.py" branch --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" --branch "$BRANCH")" = "$BRANCH" ]; then
+    git -C "$CWD" merge -q --no-edit --no-overwrite-ignore "origin/$DEFAULT" || abort "$BRANCH only carries a receipt and could not take in origin/$DEFAULT (git's reason is above)."
   fi
   echo "→ Branch: $BRANCH (checked out: $(git -C "$CWD" branch --show-current))"   # Phase 3 to 5 take BRANCH from this line when the shell lost it
 fi
@@ -1895,7 +1900,7 @@ if [ "$P4_TYPE" = meeting ]; then
   exit 1
 fi
 # #903, #995: cloud only. Implement is done: its commits go to origin now, through the publish gate, so that a container that
-# is recycled during verify loses nothing. Phase 5 opens the pull request. A refusal is printed, and verify goes on
+# is recycled during verify loses nothing: on purpose before verify has judged them. Phase 5 opens the pull request. A refusal is printed, and verify goes on
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/keep-commits.sh" --cwd "${CWD:-}" --issue "${N:-}" --branch "${BRANCH:-}" --security unverified --repo "${GITHUB_REPO:-}" || :
 ```
 
@@ -2131,12 +2136,16 @@ while True:
 N='<N>'; GITHUB_REPO='<OWNER/REPO>'; CWD='<CWD>'; BRANCH=''; PATH_AXIS='PR'; TOKEN=''
 # 下表的類別。這裡不寫原因的原文：原因寫進 Phase 6 的 Stopped:，不進公開的 PR
 REASON=''
+# 停在哪一步，不是原因屬於哪一步：diagnose、implement（Phase 2.9 與 3）、verify（Phase 4）、ci（Phase 4.5）或 merge（Phase 5）
+STAGE=''
+# 平常留空。上一次因 commit 裡有要人看的東西而不送、他看過後同意時，填那一行印出的 commit
+APPROVED=''
 # 停下時 Blocking、要修的 finding，或讓停止模式 abort 的剩下的列裡有安全漏洞填 yes；最後一輪 verify 審過目前的 commit 而沒有安全漏洞填 no；
 # verify 還沒審過目前的 commit 填 unverified。留空不 push
 SECURITY=''
 python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$N" repo="$GITHUB_REPO" dir="$CWD" || exit 1
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/deliver.py" stop --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" --branch "$BRANCH" --path "$PATH_AXIS" \
-  --reason "$REASON" --security "$SECURITY" ${TOKEN:+--rest-token} ${TOKEN:+"$TOKEN"}; echo "deliver exit: $?"
+  --reason "$REASON" --stage "$STAGE" --security "$SECURITY" ${APPROVED:+--person-approved} ${APPROVED:+"$APPROVED"} ${TOKEN:+--rest-token} ${TOKEN:+"$TOKEN"}; echo "deliver exit: $?"
 ```
 
 | 停在哪裡 | `REASON` |
@@ -2146,15 +2155,17 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/deliver.py" stop --cwd "$CWD" --repo "$GI
 | Phase 3 的規格步驟（discuss、propose、apply、archive）；其他 implement 或計畫的停下 | `spec-stopped`；`implement-stopped` |
 | `Verify stopped:`，沒有審過；Phase 4 因安全漏洞 abort，或其他不往 Phase 5 走的停下 | `verify-stopped`；`verify-unfinished` |
 | Phase 4.5 的結束碼 1；2；4（Phase 2.9 的 4 也是） | `ci-failed`；`ci-timeout`；`ci-error` |
-| Phase 5：`pr-check` 或 publish gate 要問人，而沒有人回答 | `review-request` |
+| Phase 5：`pr-check` 或 publish gate 要問人，而沒有人回答；有人回答不要（這時 draft 也不開） | `review-request`；`declined` |
 | 上面都不是 | `other` |
 | 不開 PR 的：還沒開始做（`--cwd`、工作樹、既有的工作，包括 Step 0.5.1 的 `blocked`）；parking lot；meeting；被另一個 run 取代 | `not-started`；`parking-lot`；`meeting`；`replaced` |
 
-- 最後一行（`→ Delivery:`、`Delivery withheld:` 或 `Delivery pending:`）照抄進 Phase 6 的報告，有 `Undo:` 就一起抄。`pending` 是 GitHub 或 push 沒有接受：內容留在這個 clone，過一會兒用同樣的 `--cwd`、`--repo`、`--issue` 跑 `deliver.py retry`。以 4 結束時這個資料夾是另一個 session 的：這一次的呼叫就此結束。
-- 它不開 PR 的情況是封閉列舉：安全漏洞、隱私疑慮、要人先看過、這條 branch 的 PR 是別的帳號開的、沒有寫入權限、被另一個 run 取代；還沒開始做、parking lot、meeting、direct-commit、`--in-chain`。
-- 安全漏洞（那一輪 abort）：**不 push、不開 PR**，commit 可能帶著 secret，push 出去就公開了；開一個說「停在安全問題」的 PR 也等於告訴所有人。雲端的 commit 這時只在這個 container 裡：請人檢查過之後、在 session 結束前自己 push。
+- 最後一行（`→ Delivery:`、`Delivery withheld:` 或 `Delivery pending:`）照抄進 Phase 6 的報告，有 `Undo:` 就一起抄。`pending` 是 GitHub 或 push 沒有接受：內容留在這個 clone，過一會兒用同樣的 `--cwd`、`--repo`、`--issue` 跑 `deliver.py retry`；rest mode 再加 `--rest-token <這個 run 的 token>`，並在 `record` 之前先試一次，`record` 之後用同一個 token 也還送得出去。以 4 結束時這個資料夾是另一個 session 的：這一次的呼叫就此結束。
+- 它不開 PR 的情況是封閉列舉：安全漏洞、隱私疑慮、要人先看過、這條 branch 的 PR 是別的帳號開的、PR 被人關掉而沒有合併、有人回答不要、沒有寫入權限、被另一個 run 取代；還沒開始做、parking lot、meeting、direct-commit、`--in-chain`。
+- 它停在 `privacy` 而原因是 commit（例如這個 run 自己改了 `.github/`、commit 出自別人的 email）時：把它印的 `doubt:` 行給人看，照〈提問不擋住 run〉問（`--site cloud-push --subject <它印的 commit>`）；他同意之後，同一個區塊填 `APPROVED` 再跑一次。commit 裡的 token 或私鑰不論誰同意都不送。
+- 那一行說 `on origin already` 時，那些 commit 已經在 `origin` 上，照抄：雲端的 run 在 implement 做完時就推過一次，那時還沒有 verify，這是刻意的（container 隨時可能被回收）；之後 verify 才發現漏洞時，擋得住的只有後來的 commit 與 PR。
+- 安全漏洞（那一輪 abort）：**不 push、不開 PR**，commit 可能帶著 secret，push 出去就公開了；開一個說「停在安全問題」的 PR 也等於告訴所有人。還沒推過的雲端 commit 這時只在這個 container 裡：請人檢查過之後、在 session 結束前自己 push。
 - 這個拒絕會記在 clone 的 git 設定裡（`branch.<branch>.iddwithheld`，本機的 run 也記）。紀錄還在時，這條 branch 的任何一次 push 都拒絕，不論 history 後來有沒有改寫，Phase 5 自己的 push 也一樣，直到目前 HEAD 的 verify 乾淨而且完整（腳本自己問 gate 的 `settled`），或使用者在這次對話裡明說這些 commit 可以公開（雲端這時才在 `keep-commits.sh` 加 `--person-approved <他看過的那個 commit 的完整 id>`，也就是 branch 現在的 tip）。雲端的 verify 是 Claude-only，不算完整，所以在雲端只有使用者明說才會解除。
-- draft PR 不合併。下一次 `/idd-all #N` 在同一條 branch 與同一個 PR 上接著做；做到 Phase 5 時把 draft 改成可以 review。
+- draft PR 不合併。下一次 `/idd-all #N` 在同一條 branch 與同一個 PR 上接著做；做到 Phase 5 時把 draft 改成可以 review，但只限 run 自己開成或改成 draft 的；人改成 draft 的維持 draft，報告寫明。停下時 PR 已經是可以 review 的，就改回 draft；雲端做不到，改用正文說明不合併、由人決定。
 
 **Auto-fix 策略**(best-effort):
 
@@ -2212,7 +2223,7 @@ case "$GATE_RC" in
   *) echo "→ Phase 4.5: the CI gate did not pass (exit $GATE_RC) — no pull request to merge; go to Phase 6"
      case "$GATE_RC" in 1) WHY=ci-failed ;; 2) WHY=ci-timeout ;; *) WHY=ci-error ;; esac   # #903: a draft with the receipt
      python3 "${CLAUDE_PLUGIN_ROOT}/scripts/deliver.py" stop --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" --branch "${BRANCH:-}" --path "${PATH_AXIS:-PR}" \
-       --reason "$WHY" --security no ${TOKEN:+--rest-token} ${TOKEN:+"$TOKEN"}; echo "deliver exit: $?" ;;
+       --reason "$WHY" --stage ci --security no ${TOKEN:+--rest-token} ${TOKEN:+"$TOKEN"}; echo "deliver exit: $?" ;;
 esac
 ```
 
@@ -2462,6 +2473,7 @@ EOF
   # <<< keep-pr-text
   # #903: the receipt of the run, for who reads the pull request later; without one that can be made the text goes on as it is
   case "$RUN_REVIEW" in no|yes) P5_REVIEW="$RUN_REVIEW" ;; *) P5_REVIEW=unknown ;; esac
+  case "${REVIEW_WHY:-}" in *"setting of this repository"*) P5_REVIEW=setting ;; esac   # #460
   PR_BODY=$(printf '%s\n' "$PR_BODY" | python3 "${CLAUDE_PLUGIN_ROOT}/scripts/deliver.py" section --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" --branch "$BRANCH" \
       --default "$DEFAULT_BRANCH" --verify "$VERIFY_STATE" --review "$P5_REVIEW" --mode "$STOP_MODE_RUN" --merge "$STOP_MERGE") && [ -n "$PR_BODY" ] \
     || abort "Phase 5: the text of the PR was lost while the receipt was added — no PR opened or changed; run this block again"
@@ -2481,7 +2493,7 @@ EOF
     if { ! idd_is_cloud_session || [ "$(idd_cloud_interaction)" = attended ]; } \
         && python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run-questions.py" released --subject "$PRC_SUBJECT" >/dev/null 2>&1; then
       echo "→ pr-check: $(printf '%s' "$PRC" | jq -r '.reason // empty' 2>/dev/null || true) — a person agreed to this text"; PRC_RC=0
-    else echo "→ pr-check asks: put the reason, the title and the body to the person (--site pr-check --subject $PRC_SUBJECT); after they agree run this block again; without an answer hand over the draft (〈停下也交出 PR〉, review-request) and go on to Phase 6"; fi
+    else echo "→ pr-check asks: put the reason, the title and the body to the person (--site pr-check --subject $PRC_SUBJECT); after they agree run this block again; without an answer hand over the draft (〈停下也交出 PR〉, review-request; after a no: declined, which opens nothing) and go on to Phase 6"; fi
   fi
   rm -f "$PRC_DIR/title" "$PRC_DIR/body"; rmdir "$PRC_DIR"
   if [ "$P5_REST" = no ] && idd_is_cloud_session; then
@@ -2518,7 +2530,7 @@ EOF
     # exit 3 = ask（原因在 JSON）；其他 = 用法錯誤。兩種都不開 PR，也不改已經開著的 PR（verify r8 #2）。
     echo "→ PR not opened or changed — pr-check: $(printf '%s' "$PRC" | jq -r '.reason // empty' 2>/dev/null || true) (exit $PRC_RC)${PR_URL:+; the open PR $PR_URL keeps its current text}"
     echo "   Put this reason in the Phase 6 report (Stopped:). Phase 5c will stop too: without a PR it finds none; with the old PR its text was not refreshed."
-    [ -n "$PR_URL" ] || echo "   Nobody agreed: hand over the draft now (〈停下也交出 PR〉, REASON=review-request)."
+    [ -n "$PR_URL" ] || echo "   No answer: hand over the draft now (〈停下也交出 PR〉, REASON=review-request). The person said no: REASON=declined, which opens nothing."
   elif [ -n "$PR_URL" ]; then
     # the title goes along only when the person was shown the title and the body (PR_SHOWN names both)
     # a body that was not refreshed stops the run here: the open PR would go on with the text of an earlier round

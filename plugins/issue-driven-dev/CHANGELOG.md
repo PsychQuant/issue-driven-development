@@ -29,10 +29,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   stopped, why, what verify said, what is not done, who is needed and what comes next, with the questions of the run and a
   JSON block for programs. A run that stopped before its first commit adds one commit that changes no file, because GitHub
   opens no pull request without one. The next run of the issue goes on with the same branch and the same pull request, and
-  takes the draft mark off when verify passes (in a cloud session a person does that). The ordinary pull request has a
+  takes the draft mark off when verify passes, unless a person put it there (in a cloud session a person takes it off). A
+  pull request that was ready becomes a draft again when a later run stops on it. The ordinary pull request has a
   receipt as well, which then says how the close stage ended. The reason is always one of a fixed list; no error text is
   copied. Nothing is opened after a security finding, when the commits or the text hold something private, when a person
-  has to look first, or when the account cannot push: the run says so. **Locally this pushes commits that verify has not
+  has to look first or said no, when the pull request was closed, or when the account cannot push: the run says so, and also
+  whether the commits are on GitHub already. **Locally this pushes commits that verify has not
   passed**, for example after a failed CI gate; they are scanned for credentials and private text before, which does not
   find a vulnerability in the code. In a cloud session the commits are also pushed once when implement is done, so that a
   container that is recycled during verify loses nothing. New: `scripts/deliver.py` and `references/run-receipt.md`.
