@@ -1149,8 +1149,8 @@ if [ "$PATH_AXIS" = "PR" ] && [ "$INTERACTION" = "unattended" ]; then
     echo "⚠ ralph-loop plugin not detected — required to drive (PR, unattended) verify-fix loop."
     # #914: a group (--one-pr) has no direct-commit path, so it does not degrade. A lost value is not "no group"
     [ -n "${GROUP_ISSUES:-}" ] || { echo "FATAL: Step 0.6: GROUP_ISSUES is missing — set it as Step 0.2 did (none without --one-pr; with it, the other issues of the line '→ One pull request') and run this block again" >&2; exit 1; }
-    # a stop of a group clears the unattended marker here (never rest mode: it has no group); every other run as before
-    stop_06() { [ "$GROUP_ISSUES" = none ] || { . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh" && clear_unattended "$CWD"; }; exit 1; }
+    # a stop of a group clears the unattended marker here; every other run as before
+    stop_06() { [ "$GROUP_ISSUES" = none ] || { . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh" && clear_unattended "$CWD"; }; exit 1; }   # never rest mode: it has no group
     idd_is_cloud_session || [ "$GROUP_ISSUES" != none ] || echo "  Degrading to (direct-commit, attended) for backward-compat (#28 B4 design)."
     echo "  To restore (PR, unattended): claude plugin install ralph-loop@claude-plugins-official"
     echo ""
