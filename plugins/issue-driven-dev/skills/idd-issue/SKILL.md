@@ -2243,7 +2243,7 @@ If NOT a third-party clone, branch on `$IS_NESTED_GITIGNORE`:
 > - **`Skip commit (local-only)`** — write jsonl locally but don't `git add`;dispatch summary flags ⚠ cross-machine continuity gap + manual export command + `${SOURCE_FILE}` location.
 > - **`Abort`** — discard in-memory run log + exit dispatch BEFORE any jsonl materialization. Already-dispatched GitHub actions remain.
 
-Write the decision into the block below: the one the detection printed, or the user's choice (`add-exception`, `skip-commit`, `abort`). Every decision runs the block. The last line it prints is the decision that holds from here on: `add-exception` can fall back to `skip-commit`. `abort` ends the stage and prints no such line: its last lines say where the run log of the aborted run is. Exit 1 means nothing was decided and no run log was written.
+Write the decision into the block below: the one the detection printed, or the user's choice (`add-exception`, `skip-commit`, `abort`). Every decision runs the block. The last line it prints is the decision that holds from here on: `add-exception` can fall back to `skip-commit`. `abort` ends the stage and prints no such line: its last lines say where the run log of the aborted run is. Exit 1 means nothing was decided and this call wrote no run log.
 
 `abort` also needs the `RUN_ID` the detection printed and a JSON file, written with the Write tool: `{"source": …, "source_type": …, "total_findings": N, "actions": [ … ], "started_at": …}`, where `source` is the label after `sanitize_source_label()` and `actions` holds the actions dispatched so far. A `'` inside the path of that file is written `'\''`.
 
