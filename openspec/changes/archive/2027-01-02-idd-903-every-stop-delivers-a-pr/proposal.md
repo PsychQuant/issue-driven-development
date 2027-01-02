@@ -22,13 +22,13 @@
 
 - receipt 不是合併的依據，沒有閘門讀它。
 - 掃描找不到程式裡的漏洞；沒有 verify 過的 commit 照樣會出現在 draft PR 裡。
-- repo 層級的「一律由人合併」設定在 #460；這裡只留了它的類別。
+- repo 層級的「一律由人合併」設定在 #460；這裡有它的類別，Phase 5 與 close stage 都會用到。
 
 ## Success Criteria
 
 - PR path 的 run 不論停在哪裡，都有一個 PR，或有一行寫明為什麼沒有。
 - 同一張 issue 只有一個 PR，receipt 只有一份。
-- 安全或隱私的停下，什麼都沒有離開這台機器。
+- 安全或隱私的停下，不再推、不開 PR；雲端在 implement 做完時已經推過的，那一行說明。
 
 ## Impact
 

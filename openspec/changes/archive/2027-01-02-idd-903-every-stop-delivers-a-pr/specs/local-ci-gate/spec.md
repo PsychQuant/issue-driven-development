@@ -8,3 +8,13 @@
 
 - **WHEN** `idd-all` receives exit 3, asks, and nobody answers
 - **THEN** it stops, reports how to set `ci.command`, and writes no config
+
+
+<!-- @trace
+source: idd-local-ci-gate
+updated: 2026-11-02
+code:
+  - CLAUDE.md
+-->
+
+---
