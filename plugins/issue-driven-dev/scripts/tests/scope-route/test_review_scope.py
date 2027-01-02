@@ -121,17 +121,64 @@ else exit 91; fi
         self.attachment(44, url)
         self.freeze()
         self.assertEqual(self.run_helper("materialize").returncode, 0)
-        (self.root/"diff.patch").write_text("fixture diff")
         got = subprocess.run(["python3", str(ROOT/"verify-round.py"), "codex-prompt", "--dir", str(self.root)],
                              env=self.env, capture_output=True, text=True)
         self.assertEqual(got.returncode, 0, got.stderr)
         prompt = (self.root/"codex-prompt.md").read_text()
         self.assertIn("Late acceptance", prompt)
+        self.assertIn("+fixture", prompt)
         self.assertIn(".claude/.idd/attachments/issue-44/requirements.pdf", prompt)
         self.assertIn("text-only reviewers must report unread attachment content as UNKNOWN", prompt)
         before_requirements = prompt.split("## THE REQUIREMENTS",1)[0]
         self.assertIn("Do not claim that you read attachment bytes", before_requirements)
         self.assertNotIn("Everything you need is in this message", before_requirements)
+
+    def test_materialize_writes_exact_full_range_diff(self):
+        self.freeze()
+        got = self.run_helper("materialize")
+        self.assertEqual(got.returncode, 0, got.stderr)
+        path = self.root / "diff.patch"
+        self.assertTrue(path.is_file(), "canonical materialization did not produce a diff")
+        patch = path.read_text()
+        self.assertIn("diff --git a/proof b/proof", patch)
+        self.assertIn("+fixture", patch)
+        self.assertEqual(self.run_helper("check-inputs").returncode, 0)
+
+    def test_changed_diff_holds_before_dispatch_and_egress(self):
+        self.freeze()
+        got = self.run_helper("materialize")
+        self.assertEqual(got.returncode, 0, got.stderr)
+        path = self.root / "diff.patch"
+        path.write_text("stale or truncated diff for the same reviewed SHAs\n")
+        got = self.run_helper("check-inputs")
+        self.assertNotEqual(got.returncode, 0, "same-head stale diff was accepted")
+        self.assertIn("canonical chain diff", got.stderr)
+        self.assert_post_held("canonical chain diff", materialized=True)
+
+    def test_diff_and_rewritten_receipt_cannot_replace_frozen_range(self):
+        self.freeze()
+        self.assertEqual(self.run_helper("materialize").returncode, 0)
+        patch = self.root/"diff.patch"
+        patch.write_text("different diff with self-consistent digest")
+        receipt = self.root/"chain-review-inputs.json"
+        obj = json.loads(receipt.read_text())
+        obj["files"]["diff.patch"] = hashlib.sha256(patch.read_bytes()).hexdigest()
+        receipt.write_text(json.dumps(obj))
+        got = self.run_helper("check-inputs")
+        self.assertNotEqual(got.returncode, 0)
+        self.assertIn("canonical chain diff differs from frozen range", got.stderr)
+
+    def test_missing_or_symlink_diff_holds(self):
+        self.freeze()
+        self.assertEqual(self.run_helper("materialize").returncode, 0)
+        patch = self.root/"diff.patch"
+        replacement = self.root/"replacement.patch"
+        patch.rename(replacement)
+        self.assertNotEqual(self.run_helper("check-inputs").returncode, 0)
+        patch.symlink_to(replacement)
+        got = self.run_helper("check-inputs")
+        self.assertNotEqual(got.returncode, 0)
+        self.assertIn("missing canonical chain diff", got.stderr)
 
     def test_same_size_wrong_attachment_digest_at_freeze_holds(self):
         url = "https://github.com/user-attachments/files/123/requirements.pdf"
@@ -457,7 +504,7 @@ AskUserQuestion() { echo unexpected-question; exit 1; }
         (round_dir / "pointer_template.md").write_text("pointer to __MASTER_URL__\n")
         shutil.copy2(self.snapshot, round_dir / "pr-review-scope.json")
         if materialized:
-            for name in ["context.md", "chain-review-inputs.json", "chain-evidence.json", "issue_42.json", "issue_43.json", "issue_44.json"]:
+            for name in ["context.md", "chain-review-inputs.json", "chain-evidence.json", "issue_42.json", "issue_43.json", "issue_44.json", "diff.patch"]:
                 shutil.copy2(self.root / name, round_dir / name)
         stub = self.root / "plugin" / "scripts"
         stub.mkdir(parents=True)

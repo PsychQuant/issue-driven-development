@@ -352,7 +352,17 @@ def validate_report_scope(snapshot, html, gate):
                 "independent canonical review is incomplete or not clean")
 
 
-def input_digests(folder, identity, payloads, evidence):
+def exact_diff(directory, identity):
+    """Render the same complete two-tree diff for materialization and checks."""
+    # No pathspec or worktree content, external driver, relative-path filter,
+    # or configured submodule omission. Compare actual bytes, not just a digest
+    # supplied by the round that is about to be reviewed.
+    return run(["git", "-C", directory, "diff", "--no-ext-diff", "--no-textconv",
+                "--no-color", "--no-relative", "--ignore-submodules=none",
+                identity["base"], identity["head"], "--"]).encode("utf-8")
+
+
+def input_digests(directory, folder, identity, payloads, evidence):
     files = {}
     for n in identity["code_members"]:
         path = folder / f"issue_{n}.json"
@@ -370,14 +380,21 @@ def input_digests(folder, identity, payloads, evidence):
     context = folder / "context.md"
     require(context.is_file() and not context.is_symlink(), "missing canonical requirements context")
     files[context.name] = digest_bytes(context.read_bytes())
+    patch = folder / "diff.patch"
+    require(patch.is_file() and not patch.is_symlink(), "missing canonical chain diff")
+    with safe_local_file(patch) as f:
+        raw = f.read()
+    require(raw == exact_diff(directory, identity), "canonical chain diff differs from frozen range")
+    files[patch.name] = digest_bytes(raw)
     return {"snapshot_sha256": digest_bytes(canonical(identity)), "files": files}
 
 
-def materialize(folder, identity, payloads, evidence):
+def materialize(directory, folder, identity, payloads, evidence):
     # Run the existing canonical requirement builder on precisely the verified
     # observation. Nothing gets substituted by a second porcelain read.
     seal = folder / "chain-review-inputs.json"
-    require(not seal.exists() and not (folder / "context.md").exists(),
+    require(not seal.exists() and not (folder / "context.md").exists()
+            and not os.path.lexists(folder / "diff.patch"),
             "chain requirements already materialized; start a new round")
     for n in identity["code_members"]:
         with (folder / f"issue_{n}.json").open("xb") as f:
@@ -388,8 +405,10 @@ def materialize(folder, identity, payloads, evidence):
     run([sys.executable, str(Path(__file__).resolve().with_name("verify-round.py")),
          "context", "--dir", str(folder), "--issues", " ".join(map(str, identity["code_members"])),
          "--chain-evidence"])
+    with (folder / "diff.patch").open("xb") as f:
+        f.write(exact_diff(directory, identity))
     with seal.open("xb") as f:
-        f.write(canonical(input_digests(folder, identity, payloads, evidence)) + b"\n")
+        f.write(canonical(input_digests(directory, folder, identity, payloads, evidence)) + b"\n")
 
 
 def main():
@@ -411,11 +430,11 @@ def main():
             require(decode(path.read_text(encoding="utf-8")) == result,
                     "PR review scope changed since freeze")
             if result["kind"] == "chain" and a.mode == "materialize":
-                materialize(path.parent, result, payloads, evidence)
+                materialize(a.directory, path.parent, result, payloads, evidence)
             elif result["kind"] == "chain" and a.mode == "check-inputs":
                 receipt = path.parent / "chain-review-inputs.json"
                 require(receipt.is_file() and not receipt.is_symlink()
-                        and decode(receipt.read_text(encoding="utf-8")) == input_digests(path.parent, result, payloads, evidence),
+                        and decode(receipt.read_text(encoding="utf-8")) == input_digests(a.directory, path.parent, result, payloads, evidence),
                         "canonical chain requirements inputs changed since materialization")
         print(json.dumps(result))
     except (ValueError, OSError, subprocess.SubprocessError) as exc:
