@@ -19,7 +19,7 @@
 | 0.5 branch | `idd/<N>-<slug>`，N 與 slug 都是主 issue 的 | 同一條，不另開 |
 | 0.6 沒裝 ralph-loop | 停下，不降級成 direct-commit | 同左 |
 | 0.7 run-state | `init --issue <N> --group "<其他幾張>"` | 記在主 issue 的 run-state 裡，不另外 `init` |
-| 2 診斷 | 自己的 `## Diagnosis` | 每一張各跑一次 `idd-diagnose`，各有自己的 `## Diagnosis` |
+| 2 診斷 | 自己的 `## Diagnosis`：還成立就沿用，否則跑 `idd-diagnose` 並確認貼出了新的（`diagnosis-resume.py`） | 同左，一張接一張各問一次；有一張沒有貼出新的，整組停下 |
 | 2 之後 | `issue-group.py diagnosed` 對每一張問：actionability gate 放行、不是 meeting、tier 是 Simple 或 Plan | 同左 |
 | 3a 實作 | `idd-implement #N #b #c …`：自己的 Implementation Plan 與 Implementation Complete | 同左，每一張各一份；`## Current Status` 也各自更新 |
 | 規格 | 自己的 change `idd-<N>-<slug>`，或自己宣告的豁免 | **一張一個**，不合併成一組一個 |

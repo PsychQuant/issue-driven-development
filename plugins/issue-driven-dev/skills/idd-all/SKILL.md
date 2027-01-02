@@ -1484,7 +1484,9 @@ fi
 # <<< cloud-premise
 ```
 
-**帶 `--one-pr` 時（#914）**：先對其他每一張各跑一次 `idd-diagnose`（args 與主 issue 相同，只換號碼），每一張都有自己的 Diagnosis 之後，進 Phase 3 之前跑下面這一段。它對**每一張**查 actionability gate、meeting 與 tier（只收 Simple 與 Plan），以 0 結束才往下。不是 0 就整組停在 diagnosed：照 abort 的職責清掉 unattended 標記與這次的 run-state，每一張 `held back` 的原因寫進 Phase 6 的 `Stopped:`。branch 只在一種情況收掉：這次 run 在 Step 0.5 新建、沒有任何 commit（`git -C "$CWD" rev-list --count origin/<default>..<branch>` 是 0），而且工作樹乾淨，就切回預設 branch 再 `git branch -d`；接手的（`RESUME_BRANCH`）、有 commit 的、工作樹不乾淨的都留著：
+**帶 `--one-pr` 時（#914）**：其他每一張，一張接一張，走主 issue 走過的同樣幾步：先跑上面 `diagnosis-resume` 那一段，照它的表決定要不要呼叫 `idd-diagnose`（args 與主 issue 相同，只換號碼）；呼叫過就接著跑 `diagnosis-posted` 那一段，`BEFORE` 填那一張自己的 `#M newest Diagnosis:`。跑這兩段時，只在那一次呼叫裡把 `N` 設成那一張的號碼，其他區塊的 `N` 仍是主 issue。有一張沒有貼出新的 Diagnosis，或照那兩處要 abort，就整組停下，不再診斷下一張：照下一段不是 0 時的步驟收尾，`Stopped:` 寫明是哪一張。
+
+每一張都有自己的 Diagnosis 之後，進 Phase 3 之前跑下面這一段。它對**每一張**查 actionability gate、meeting 與 tier（只收 Simple 與 Plan），以 0 結束才往下。不是 0 就整組停在 diagnosed：照 abort 的職責清掉 unattended 標記與這次的 run-state，每一張 `held back` 的原因寫進 Phase 6 的 `Stopped:`。branch 只在一種情況收掉：這次 run 在 Step 0.5 新建、沒有任何 commit（`git -C "$CWD" rev-list --count origin/<default>..<branch>` 是 0），而且工作樹乾淨，就切回預設 branch 再 `git branch -d`；接手的（`RESUME_BRANCH`）、有 commit 的、工作樹不乾淨的都留著：
 
 ```bash
 # 區塊自己帶值（#414）：主 issue、其他幾張（空白分隔，就是 GROUP_ISSUES）與 repo，保留單引號
