@@ -1078,7 +1078,8 @@ printf 'only here\n' > "$T/lib/one/one.txt"; git -C "$T/lib/one" commit -q -am "
 next_allowed; rc=$?
 assert_eq "objects of a submodule (its repository was never given the commit): no directory is made from the copy here" "3|" "$rc|$(cat "$S/out")"
 assert_output_grep "objects of a submodule (its repository was never given the commit): the reason names the submodules" "could not check out the submodules in the directory of #5" "$S/err"
-# which copies are used: the name comes from the commit, and must lead to a repository below the modules folder
+# spectra-scenario: idd-all-rest / the repository the run was started in has the submodule / which copies are used
+# the name of a submodule comes from the commit, and must lead to a repository below the modules folder
 mkdir -p "$S/common/modules/in/objects" "$S/common/modules/empty" "$S/common/out/objects"; ln -s "$S/common/out" "$S/common/modules/link"
 assert_eq "which copies are lent: one below the modules folder that holds objects, for a submodule the commit records" "in lib/in|" "$(python3 -B - "$PLUGIN/scripts/lib" "$S/common" <<'LENT_PY'
 import sys
