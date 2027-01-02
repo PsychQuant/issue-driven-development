@@ -43,7 +43,7 @@ claude --plugin-dir issue-driven-development/plugins/issue-driven-dev
 
 走完基本流程（issue → diagnose → implement → verify → close）需要：
 
-- **`gh`**（已登入 GitHub）、`git`、`jq`、`python3` 3.10 以上，以及 bash 3.2 以上
+- **`gh`**（已登入 GitHub；建立附件的 release 需要 2.19.0 以上）、`git`、`jq`、`python3` 3.10 以上，以及 bash 3.2 以上
 - **三個 plugin**：`superpowers`、`parallel-ai-agents`、`codex-pro`，照上面的指令安裝時會自動裝好
 - **Markdown parser**：issue、留言與 PR 的文字都經過 `gh-egress.sh`，它用 [`scripts/requirements-egress.txt`](./plugins/issue-driven-dev/scripts/requirements-egress.txt) 釘住的版本檢查 `@` 提及。沒裝或版本不同時拒絕送出（結束碼 12），訊息會列出試過哪些 `python3`
 - **Spectra 的指令**（桌面版的 `spectra`，或 npm 套件的 `spxa`）：會改變行為的 issue 要留下規格改動。兩個都沒有時，有人在場的 run 在 npm 裝得起來的機器上會問要不要安裝，其他情況停下並說明原因。先裝好：`npm install -g @kaochenlong/spxa@latest`（需要 Node.js 22.14 以上；安裝即表示接受 Spectra 的授權）。宣告 `no behaviour change` 的 issue、你沒有寫入權的 repo，以及 IDD 設定寫了 `"spec": "none"` 的 repo，不需要它
@@ -63,6 +63,19 @@ claude --plugin-dir issue-driven-development/plugins/issue-driven-dev
 
 使用者裝到哪一個版本，由 `.claude-plugin/marketplace.json` 的 `source` 決定（#998）。合併到 `main` 的改動，要等發版才會到使用者手上。
 
+用 `/harness-devtools:plugin-deploy`（`harness-devtools` 3.5.0 以上），在本機、更新到最新的 `main` 上做：
+
+1. 發 `issue-driven-dev` 時，先跑 `bash plugins/issue-driven-dev/scripts/release-idd-binary.sh check`。結束碼是 1 時，先照那支程式開頭的步驟發布執行檔，更新本機的 `main`，再跑一次到結束碼是 0。要在第 2 步之前做：`main` 上有還沒推的 commit 時，執行檔發不出去。
+2. 在那個 plugin 的 `CHANGELOG.md` 的 `[Unreleased]` 下面加上這一版的標題（`## [<版本>] - <日期>`），把它的 README 與這個檔案裡的版本也改好，commit，不用推。
+3. 跑 `/harness-devtools:plugin-deploy <plugin>`。它改 `plugin.json`、`marketplace.json` 的版本與 `source.ref`，檢查過之後，把上一步的 commit、發版的 commit 與 tag 一次推出去。發 `issue-driven-dev` 時有兩點不同：
+   - 它的說明要 plugin 用執行檔那個 release 的版本號。這裡不用：執行檔有自己的版本號（tag 是 `idd-bin-v<版本>`）。
+   - 它讀不出 plugin 要用哪一版執行檔，所以停在 `PUBLISH: unchecked` 問你。第 1 步確認過了，加 `--release-checked` 重跑。
+4. 跑 `python3 scripts/marketplace-pins.py check`，見「手動發布」的第 3 步。
+
+不要用 `/harness-devtools:plugin-update` 發版：它預設不推 tag，遇到要升版號的情況就停下來。
+
+### 手動發布
+
 1. 在 `main` 上用一個 commit 改好：
    - 那個 plugin 的 `.claude-plugin/plugin.json`：`version`
    - `marketplace.json` 那一項：`version`，以及 `source.ref`，寫成 `<plugin>-v<版本>`。`idd-route` 0.2.1 發布時沒有 tag，所以現在寫的是 `sha`；它下次發版時，把 `sha` 換成 `ref`
@@ -80,7 +93,7 @@ git tag "$P-v$V" main && git push --atomic origin main "$P-v$V"
 
 推不上去時，先用 `git tag -d "$P-v$V"` 刪掉本機的 tag，把 `main` 更新好，再從第 2 步重來。不刪的話，tag 還指著更新之前的 commit。一個 commit 同時發兩個 plugin 時，兩個 tag 都打好，寫在同一個 `git push --atomic` 後面；推不上去時，兩個 tag 都要刪。
 
-`--atomic` 讓 commit 與 tag 一起成功，或一起失敗。分開推的話，中間有一段時間 `marketplace.json` 指向不存在的 tag，所有人都裝不起來。`/harness-devtools:plugin-deploy` 與 `/harness-devtools:plugin-update` 不會改 `source.ref`，`plugin-deploy` 還是先推 commit 才打 tag，所以先不要用它們發布這個 repo 的 plugin。
+`--atomic` 讓 commit 與 tag 一起成功，或一起失敗。分開推的話，中間有一段時間 `marketplace.json` 指向不存在的 tag，所有人都裝不起來。雲端 session 推不了 tag，所以發版要在本機做。
 
 ## Why a separate marketplace?
 
