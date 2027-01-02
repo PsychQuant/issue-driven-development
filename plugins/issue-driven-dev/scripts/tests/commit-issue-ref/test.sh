@@ -86,7 +86,7 @@ assert_true "close-final-state.py passes -E to git log" "grep -qE '\"-E\"|-E' '$
 # `--grep` with `#` followed by a shell or Python value (#$N, #${N}, #{n}), or by the N of a text: that is the old, unbounded
 # form. The documents and the main specs are read too: one of each still named it (#993). No exception.
 UNBOUNDED='--grep[= ]+"?#(\$|\{|N)'
-HITS="$(cd "$PLUGIN/../.." && grep -rnE -- "$UNBOUNDED" README.md docs openspec/specs plugins/issue-driven-dev/README.md \
+HITS="$(cd "$PLUGIN/../.." && grep -rnIE --exclude-dir=__pycache__ -- "$UNBOUNDED" README.md docs openspec/specs plugins/issue-driven-dev/README.md \
   plugins/issue-driven-dev/skills plugins/issue-driven-dev/references plugins/issue-driven-dev/rules plugins/issue-driven-dev/scripts 2>/dev/null \
   | grep -v '/tests/' || true)"
 assert_eq "no unbounded --grep on #<number> in skills, references, rules, scripts, documents or main specs" "" "$HITS"
@@ -111,9 +111,11 @@ for f in marketplace-members.py ic-stale.py no-repo-change.py; do
 done
 # … and nobody builds the pattern by hand: `#<number>` with "no digit follows" in an ERE stands only in the module. The
 # jq filters of pull request bodies write the number as \($n) and are not this pattern (references/pr-issue-matching.md).
+# -I and --exclude-dir: text files only, not the compiled copies that running the scripts leaves. 2>&1: one grep reports a
+# match in such a file on stderr, another (macOS) on stdout; the check is to see both.
 OWN_PATTERNS='#(%[ds]|\$\{?[A-Za-z_]+\}?)\(\[\^0-9\]'
 assert_eq "no skill, reference or script builds the commit pattern itself" "" \
-  "$(cd "$PLUGIN" && grep -rnE -- "$OWN_PATTERNS" skills references rules scripts | grep -v -e '/tests/' -e '^scripts/lib/issuerefs\.py:' || true)"
+  "$(cd "$PLUGIN" && grep -rnIE --exclude-dir=__pycache__ -- "$OWN_PATTERNS" skills references rules scripts 2>&1 | grep -v -e '/tests/' -e '^scripts/lib/issuerefs\.py:' || true)"
 assert_eq "… the guard sees the two forms that were built by hand (control)" 2 \
   "$(printf '%s\n' 'RE="(^|[^a])(o/r)?#${NUMBER}([^0-9]|\$)"' '"(^|[^a])%s#%d([^0-9]|$)" % (own, n)' | grep -cE -- "$OWN_PATTERNS")"
 
@@ -138,6 +140,8 @@ assert_eq "no commit of the issue: nothing printed, exit 0" "0|" "$(rng "$G1" 55
 ( cd "$G1" && python3 -I "$REF" --range --base no-such-ref 10 ) >/dev/null 2>&1; assert_eq "--range with a base git cannot read: exit 1" 1 $?
 assert_grep "idd-verify Step 0.5 takes its range from issue-ref.py --range" "issue-ref.py\" --range" "$(cat "$PLUGIN/skills/idd-verify/SKILL.md")"
 refute_grep "idd-verify Step 0.5 no longer turns a count into HEAD~N" 'N>0  → 本地 mode HEAD~N..HEAD' "$(cat "$PLUGIN/skills/idd-verify/SKILL.md")"
+assert_eq "no skill or reference makes the range of an issue from a count of its commits" "" \
+  "$(cd "$PLUGIN" && grep -rnE -- 'N>0 +→|[Cc]ount (Refs|commits)' skills references || true)"
 
 # ── (h) the issue's own repository in front of the number (#993) ─────────────────────────────────────────────────────
 # spectra-scenario: idd-existing-work-lookup / The issue's own repository is written in front / which commits reference issue 20 of acme/my.repo
@@ -211,7 +215,12 @@ own_rng() { ( cd "$1" && python3 -I "$REF" --range --base base "${OWN[@]}" 10 ) 
 B1="$(both "fix: one (acme/my.repo#10)" "fix: two (#10)")" || exit 1
 assert_eq "the first commit has the repository in front, the second not: both are in the range" "HEAD~2..HEAD" "$(own_rng "$B1")"
 assert_eq "… without --repo the first one is left out, and nothing says so (control: the defect)" "HEAD~1..HEAD" "$(rng "$B1" 10)"
-assert_eq "… --repo may stand before --range too" "HEAD~2..HEAD" "$(cd "$B1" && python3 -I "$REF" "${OWN[@]}" --range --base base 10 2>/dev/null)"
+# the options come before N, in any order
+for order in "--range --base base --repo acme/my.repo" "--range --repo acme/my.repo --base base" "--base base --range --repo acme/my.repo" \
+             "--base base --repo acme/my.repo --range" "--repo acme/my.repo --range --base base" "--repo acme/my.repo --base base --range"; do
+  assert_eq "… in the order $order N too" "HEAD~2..HEAD" "$(cd "$B1" && python3 -I "$REF" $order 10 2>/dev/null)"
+done
+refused "--repo behind the number" 20 --repo acme/my.repo
 B2="$(both "fix: one (acme/my.repo#10)" "fix: two (Acme/My.Repo#10)")" || exit 1
 assert_eq "both have the repository in front: both are in the range" "HEAD~2..HEAD" "$(own_rng "$B2")"
 B3="$(both "fix: one (acme/my.repo#10)" "later (other/my.repo#10)")" || exit 1
@@ -222,15 +231,18 @@ assert_eq "#10 of another repository came last: exit 3, no range" "3:" "$RC:$OUT
 # spectra-scenario: idd-existing-work-lookup / The repository was renamed / the commits of an issue after a rename
 mkdir -p "$WD/bin"   # a gh that answers as GitHub does for o/old after the rename
 printf '%s\n' '#!/usr/bin/env bash' 'echo "{\"full_name\":\"n/new\"}"' > "$WD/bin/gh"; chmod +x "$WD/bin/gh"
-RN="$(both "fix: one (n/new#7)" "fix: two (#7)")" || exit 1
-git -C "$RN" update-ref refs/remotes/origin/main base
-as_written() { # lines of a skill, run with the old name → what they print
-  ( cd "$RN" && PATH="$WD/bin:$PATH" CLAUDE_PLUGIN_ROOT="$PLUGIN" GITHUB_REPO=o/old NUMBER=7 DEFAULT_BRANCH=main bash -c "$1" ) 2>"$WD/err"; }
+RN="$(both "fix: one (n/new#7)" "fix: two (#7)")" || exit 1; RO="$(both "fix: one (o/old#7)" "fix: two (#7)")" || exit 1
+for d in "$RN" "$RO"; do git -C "$d" update-ref refs/remotes/origin/main base; done
+as_written() { # lines of a skill, [a repository] → what they print with the old name as the configured one
+  ( cd "${2:-$RN}" && PATH="$WD/bin:$PATH" CLAUDE_PLUGIN_ROOT="$PLUGIN" GITHUB_REPO=o/old NUMBER=7 DEFAULT_BRANCH=main bash -c "$1" ) 2>"$WD/err"; }
 V_LINES="$(awk '/^ +a\. .*(CUR|RANGE)=/{f=1} f{l=$0; sub(/^ +(a\. )?/, "", l); print l} f&&/RANGE=/{exit}' "$PLUGIN/skills/idd-verify/SKILL.md")"
 assert_eq "idd-verify Step 0.5: both commits are in the range" "HEAD~2..HEAD" "$(as_written "$V_LINES"$'\n''printf %s "$RANGE"')"
 R_LINES="$(awk '/^```bash/{b=""; next} {b=b $0 "\n"} /^git log --all/{printf "%s", b; exit}' "$PLUGIN/skills/idd-report/SKILL.md")"
 assert_eq "idd-report: both commits are listed" "fix: two (#7)
 fix: one (n/new#7)" "$(as_written "$R_LINES" | cut -d' ' -f2-)"
+# the limit the requirement names: under the new name a commit with the old name in front is not found
+assert_eq "idd-verify Step 0.5: a commit with the old name in front is not in the range" "HEAD~1..HEAD" "$(as_written "$V_LINES"$'\n''printf %s "$RANGE"' "$RO")"
+assert_eq "idd-report: … nor is it listed" "fix: two (#7)" "$(as_written "$R_LINES" "$RO" | cut -d' ' -f2-)"
 
 # ── (f) idd-verify's PR↔issue check compares whole lines ─────────────────────
 V="$(cat "$PLUGIN/skills/idd-verify/SKILL.md")"
