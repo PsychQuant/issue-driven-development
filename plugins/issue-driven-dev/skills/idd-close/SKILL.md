@@ -1816,7 +1816,7 @@ A repository that holds its own `.claude-plugin/marketplace.json` and its plugin
 This turns a question into a silent skip, so it happens only on positive evidence. All six conditions hold, or nothing is narrowed and the candidates are the ones without `--issue`. The list is closed; a case that resembles one of these does not narrow:
 
 1. `$NUMBER` is a number.
-2. The `marketplace.json` that lists the candidates is the repository's own, and every candidate is a path entry. A marketplace above the repository and a `github`, `url` or `git-subdir` entry are not a host.
+2. The `marketplace.json` that lists the candidates is the repository's own, and the directory of every candidate in the repository is known: a path entry, or a `git-subdir` of this repository whose `path` is a directory in it with files that git tracks, whatever `ref` or `sha` it names (#998). A marketplace above the repository and a `github` or `url` entry are not a host.
 3. `$REPO_ROOT` is the top of a git working tree.
 4. The issue's change was found: a merged pull request that declares the issue and whose file list was read whole (#816), or the commit lookup of Step 1.6 (bounded, #348: `git log -E --grep` with the pattern of `scripts/issue-ref.py`) finds at least one commit. Nothing found, or git failing, is not evidence that nothing was touched.
 5. What was found changed at least one file.
@@ -1866,11 +1866,11 @@ When `DISTRIBUTION_TYPE` is plugin/MCP/CLI/mixed, the agent **first** composes t
 # Compose chain command(s) — referenced as $CHAIN_DESC in AskUserQuestion below.
 # For mixed types, this is two skills with explicit ordering (D3 v1).
 case "$DISTRIBUTION_TYPE" in
-  plugin)       CHAIN_DESC="/plugin-tools:plugin-update ${PLUGIN_NAME}" ;;
-  mcp)          CHAIN_DESC="/mcp-tools:mcp-deploy" ;;
-  cli)          CHAIN_DESC="/cli-tools:cli-deploy" ;;
-  plugin+mcp)   CHAIN_DESC="/mcp-tools:mcp-deploy → /plugin-tools:plugin-update ${PLUGIN_NAME}" ;;
-  plugin+cli)   CHAIN_DESC="/cli-tools:cli-deploy → /plugin-tools:plugin-update ${PLUGIN_NAME}" ;;
+  plugin)       CHAIN_DESC="/harness-devtools:plugin-update ${PLUGIN_NAME}" ;;
+  mcp)          CHAIN_DESC="/harness-devtools:mcp-deploy" ;;
+  cli)          CHAIN_DESC="/harness-devtools:cli-deploy" ;;
+  plugin+mcp)   CHAIN_DESC="/harness-devtools:mcp-deploy → /harness-devtools:plugin-update ${PLUGIN_NAME}" ;;
+  plugin+cli)   CHAIN_DESC="/harness-devtools:cli-deploy → /harness-devtools:plugin-update ${PLUGIN_NAME}" ;;
 esac
 ```
 
@@ -1889,11 +1889,11 @@ Per #45 Plan tier D3 + #66 audit dependency: until `plugin-update` Phase 1.5 cas
 
 | `DISTRIBUTION_TYPE` | Sync skill(s) to invoke (in order) |
 |---------------------|-----------------------------------|
-| `plugin` | `/plugin-tools:plugin-update <plugin-name>` |
-| `mcp` | `/mcp-tools:mcp-deploy` |
-| `cli` | `/cli-tools:cli-deploy` |
-| `plugin+mcp` | `/mcp-tools:mcp-deploy` → then `/plugin-tools:plugin-update <plugin-name>` |
-| `plugin+cli` | `/cli-tools:cli-deploy` → then `/plugin-tools:plugin-update <plugin-name>` |
+| `plugin` | `/harness-devtools:plugin-update <plugin-name>` |
+| `mcp` | `/harness-devtools:mcp-deploy` |
+| `cli` | `/harness-devtools:cli-deploy` |
+| `plugin+mcp` | `/harness-devtools:mcp-deploy` → then `/harness-devtools:plugin-update <plugin-name>` |
+| `plugin+cli` | `/harness-devtools:cli-deploy` → then `/harness-devtools:plugin-update <plugin-name>` |
 
 **Plugin name resolution**: `<plugin-name>` is the `name` field of the matched `marketplace.json` `plugins[]` entry, as `scripts/marketplace-members.py` prints it (`references/distribution-detection.md`).
 
