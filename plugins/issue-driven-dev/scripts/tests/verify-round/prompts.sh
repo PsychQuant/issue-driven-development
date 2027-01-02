@@ -414,7 +414,7 @@ full_round; with_copy '"true"'; rm -rf "$D/copy"; lens logic --profile code --cw
 assert_exit "the copy is gone: no prompt names it" 2 "$RC"; assert_grep "… and the reason says what to do" "is gone: run \`rules\` again" "$ERR"
 with_copy '"true"'; python3 -c 'import json,sys; p=sys.argv[1]; r=json.load(open(p)); r["head"]="0"*40; json.dump(r,open(p,"w"))' "$D/copy.json"; lens logic --profile code --cwd "$G"
 assert_exit "the copy is of another head: no prompt names it" 2 "$RC"; assert_grep "… and the reason names both" "is of the commit 0000" "$ERR"
-L="$W/links"; rm -rf "$L"; git init -q -b main "$L"; mkdir -p "$L/Tests/AppE2E" "$W/outside/AppE2E" "$L/.githooks"; echo x > "$L/Tests/AppE2E/t"; echo x > "$W/outside/AppE2E/keep"
+L="$W/links"; rm -rf "$L"; git_fixture_init "$L" -b main; mkdir -p "$L/Tests/AppE2E" "$W/outside/AppE2E" "$L/.githooks"; echo x > "$L/Tests/AppE2E/t"; echo x > "$W/outside/AppE2E/keep"
 printf '#!/bin/sh\necho ran > "%s"\n' "$W/hooked" > "$L/.githooks/post-checkout"; chmod +x "$L/.githooks/post-checkout"
 git -C "$L" add -A; git -C "$L" commit -q -m a; L0="$(git -C "$L" rev-parse HEAD)"
 ln -s Tests "$L/inner"; git -C "$L" add -A; git -C "$L" commit -q -m b; L1="$(git -C "$L" rev-parse HEAD)"
