@@ -38,6 +38,8 @@ assert_eq "one line, exit 0, nothing on stderr" "0|1|" "$RC|$(grep -c '' "$W/out
 assert_eq "every skill of IDD the session used, the last used one first" "idd-diagnose、idd-verify、idd-all" "$(names)"
 CMD=$(sed -n 's/.*`\(python3 -I [^`]*\)`.*/\1/p' "$W/out")
 assert_grep "the command holds the folder of the plugin, not a variable that no shell has" "$(cd "$PLUGIN" && pwd)/scripts/skill-section.py" "$CMD"
+assert_eq "the whole line: read the section before the step, and how" \
+  "IDD（#905）：context 剛壓縮過，只留下每份 skill 的開頭，較早用的可能整份不見。這個 session 用過的 IDD skill：idd-diagnose、idd-verify、idd-all。不要憑摘要的記憶做：做每一步之前，先讀那一節。\`$CMD\` 印目錄，後面加上標題的開頭（用引號包起來）就印那一節；別的 skill 換掉最後的名稱。" "$(cat "$W/out")"
 refute_output_grep "...so no variable is left" 'CLAUDE_PLUGIN_ROOT' "$W/out"
 (cd "$W" && eval "$CMD") > "$W/toc" 2>&1; assert_exit "the command runs as it is written" 0 $?
 assert_output_grep "...and prints the headings of the last used skill" '# /diagnose' "$W/toc"
@@ -100,10 +102,13 @@ m.HEAD, m.TAIL = 1000, 1000
 print("big: " + ",".join(m.used(path)))
 m.HEAD, m.TAIL = 50, os.path.getsize(path) - 50          # the two parts meet inside the first line
 print("meet: " + ",".join(m.used(path)))
+del os.O_NOFOLLOW, os.O_NONBLOCK                          # Python on Windows has neither
+print("bare: " + ",".join(m.used(path)))
 PY
 assert_output_grep "every line of a small transcript counts" "small: idd-verify,idd-list,idd-all" "$W/big"
 assert_output_grep "of a big one the beginning and the end count" "big: idd-verify,idd-all" "$W/big"
 assert_output_grep "no line is lost where the two parts meet" "meet: idd-verify,idd-list,idd-all" "$W/big"
+assert_output_grep "a Python without the two flags for the transcript reads it too" "bare: idd-verify,idd-list,idd-all" "$W/big"
 
 # spectra-scenario: skill-section-reader / a session that used a skill of IDD is compacted / where the hook is wired
 echo "wired"

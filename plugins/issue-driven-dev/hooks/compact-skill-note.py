@@ -27,7 +27,8 @@ TYPED = re.compile(r"\s*(?:<command-message>[^<]*</command-message>\s*)?<command
 
 
 def lines(path):
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    # Python on Windows has neither flag
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
     with os.fdopen(fd, "rb") as f:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode):
