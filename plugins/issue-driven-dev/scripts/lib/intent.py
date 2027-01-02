@@ -492,11 +492,18 @@ def check_pr_people(repo, pr, me, bots_ask=False):
     label, title or body change by another account came from a person. Bots are
     exempt; with `bots_ask` (a pull request the run did not open, #940) a review
     of a bot that asks for changes, and was not dismissed, counts.
+
+    A review that is asked for and not given yet leaves the merge to a person (#982): the run asks nobody, so GitHub
+    did, for CODEOWNERS, or a person or a workflow did. They are not told apart: GitHub can hand the request of a team to
+    its members, and whether `asCodeOwner` stays true then is not documented. Only a bot asked otherwise than as an owner
+    does not count. This account counts as well: whether GitHub skips the author as an owner is not documented either.
+    GitHub makes the request a moment after the pull request is opened; one it has not made yet cannot be seen.
     """
     owner, name = repo.split("/", 1)
     actor = "createdAt actor{login __typename}"
     q = ("query($o:String!,$r:String!,$p:Int!){repository(owner:$o,name:$r){pullRequest(number:$p){isDraft reviewDecision "
-         "author{login} reviews(last:100){totalCount nodes{author{login __typename} state}} "
+         "author{login} reviewRequests(first:100){totalCount nodes{asCodeOwner requestedReviewer{__typename ... on User{login}}}} "
+         "reviews(last:100){totalCount nodes{author{login __typename} state}} "
          "comments(last:100){totalCount nodes{author{login __typename}}} "
          "userContentEdits(first:100){totalCount nodes{editor{login}}} "
          "timelineItems(last:100,itemTypes:[LABELED_EVENT,UNLABELED_EVENT,RENAMED_TITLE_EVENT,CONVERT_TO_DRAFT_EVENT,"
@@ -539,3 +546,13 @@ def check_pr_people(repo, pr, me, bots_ask=False):
                     "ConvertToDraftEvent": "turned to draft", "ClosedEvent": "closed",
                     "ReopenedEvent": "reopened"}.get(node.get("__typename"), "changed")
             raise Stop(f"{who_name} {what} PR #{pr} — a person is involved; they merge this one")
+    asked = view.get("reviewRequests")
+    nodes = asked.get("nodes") if isinstance(asked, dict) else None
+    if not isinstance(nodes, list) or not all(isinstance(x, dict) and isinstance(x.get("asCodeOwner"), bool) for x in nodes) \
+            or not isinstance(asked.get("totalCount"), int) or asked["totalCount"] > len(nodes):
+        raise Unread(f"could not read whose review PR #{pr} waits for — not merging")
+    for x in nodes:
+        who = x.get("requestedReviewer") or {}
+        if x["asCodeOwner"] or who.get("__typename") != "Bot":
+            raise Stop(f"PR #{pr} waits for a review by {who.get('login') or ('a team' if who.get('__typename') == 'Team' else 'somebody GitHub does not name')}"
+                       + (", an owner in CODEOWNERS" if x["asCodeOwner"] else "") + " — a person merges this one after that")

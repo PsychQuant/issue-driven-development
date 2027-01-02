@@ -33,6 +33,8 @@ Files read (all optional unless the call needs them):
   merge-queue          when present, the default branch uses a merge queue
   pr-people-<n>.json   the pullRequest node of the query for the people of pull request n (default: this account's, and
                        nobody else touched it); pr-people-<n>.fail: the read fails
+  contents/<path>      a file of the default branch, for `repos/o/r/contents/<path>` (#982; default: HTTP 404);
+                       contents.fail: that read fails with HTTP 500
   created-<n>          when issue n was created, for `gh issue view --json createdAt,state` (default 2020-01-01T00:00:00Z)
   login                the login `gh api user` answers (default tester)
   earlier-pr.json      what `gh pr view --json state,mergeCommit,mergedAt,headRefOid` answers (default: the call exits 1)
@@ -104,7 +106,7 @@ if argv[:2] == ["api", "graphql"]:
         if read(f"pr-people-{n}.fail") is not None:
             sys.stderr.write("fake gh: HTTP 502\n"); sys.exit(1)
         none = {"totalCount": 0, "nodes": []}
-        node = {"isDraft": False, "reviewDecision": None, "author": {"login": login}, "reviews": none, "comments": none,
+        node = {"isDraft": False, "reviewDecision": None, "author": {"login": login}, "reviews": none, "comments": none, "reviewRequests": none,
                 "userContentEdits": none, "timelineItems": dict(none, filteredCount=0)}
         node.update(json.loads(read(f"pr-people-{n}.json", "{}")))
         print(json.dumps({"data": {"repository": {"pullRequest": node}}})); sys.exit(0)
@@ -175,6 +177,13 @@ for prefix, name in (("repos/o/r/pulls?state=all", "prs-all"), ("repos/o/r/git/m
         if read(f"{name}.fail") is not None:
             sys.stderr.write("fake gh: HTTP 502\n"); sys.exit(1)
         print(read(f"{name}.json", "[]")); sys.exit(0)
+
+if argv[:1] == ["api"] and len(argv) > 1 and argv[1].startswith("repos/o/r/contents/"):   # start looks for a CODEOWNERS file
+    if read("contents.fail") is not None:
+        sys.stderr.write("gh: Server Error (HTTP 500)\n"); sys.exit(1)
+    if read(argv[1][len("repos/o/r/"):].split("?")[0]) is None:
+        sys.stderr.write("gh: Not Found (HTTP 404)\n"); sys.exit(1)
+    print("{}"); sys.exit(0)
 
 def page_of(url):   # → (first, last) of the page the URL asks for
     size, page = (int((re.search(rf"[?&]{k}=(\d+)", url) or [0, one])[1]) for k, one in (("per_page", 30), ("page", 1)))
