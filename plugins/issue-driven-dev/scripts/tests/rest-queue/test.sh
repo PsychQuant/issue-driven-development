@@ -255,10 +255,10 @@ phase5() { # [directory] → the two lines of Phase 5 that take the review of th
 queue_after() { # dfs|bfs → "the issue popped|the queue after the spawn X was added|the next one"
   TRAVERSAL=$1 SPAWN_NUM=X POP="$POP" PUSH="$PUSH" bash -c 'QUEUE=(44 45 50); CURRENT="${QUEUE[0]}"; eval "$POP"; eval "$PUSH"; printf "%s|%s|%s" "$CURRENT" "${QUEUE[*]}" "${QUEUE[0]}"' 2>&1
 }
-sub_repo() { # name [another one] → $S/<name>.git, a repository for a submodule: two versions of <name>.txt, and the other one as a submodule of its own
+sub_repo() { # name [other names] → $S/<name>.git, a repository for a submodule: two versions of <name>.txt, and the others as submodules of its own
   local v; git_fixture_init "$S/$1.git" --bare -b main; git_fixture_init "$S/$1.w" -b main
   for v in old "$1"; do printf '%s\n' "$v" > "$S/$1.w/$1.txt"; git -C "$S/$1.w" add "$1.txt"; git -C "$S/$1.w" commit -q -m "$v"; done
-  [ -z "${2:-}" ] || { git -C "$S/$1.w" -c protocol.file.allow=always submodule add -q "file://$S/$2.git" "nested/$2" > /dev/null 2>&1; git -C "$S/$1.w" commit -q -m "holds $2"; }
+  for v in "${@:2}"; do git -C "$S/$1.w" -c protocol.file.allow=always submodule add -q "file://$S/$v.git" "nested/$v" > /dev/null 2>&1; git -C "$S/$1.w" commit -q -m "holds $v"; done
   git -C "$S/$1.w" push -q "$S/$1.git" main
 }
 with_subs() { # name… → the default branch of origin has each of them at lib/<name>, and a run is begun. $S/allow is the git
@@ -280,14 +280,14 @@ own_objects() { # → the directory of #5: a file through which one of its repos
 }
 next_failing() { # part-of-a-git-command how-often how [words] → next, with the git commands that hold that part failing so often; $S/tries has a line for each
   # how: words (exit 128 with the words and the number of the try), leaves (the same, with a file left in the folder), signal
-  # (ended by one), half (the command without --dissociate, and then ended), repair (none fails; before the second, $REPAIR runs)
+  # (ended by one), half (the command without --dissociate, and then ended), repair (none is made to fail; before try n, from the second on, $REPAIR runs)
   local real; real=$(command -v git)   # not in the line that sets PATH: it would find the shim
   mkdir -p "$S/git-shim"; : > "$S/tries"
   cat > "$S/git-shim/git" <<'GITSHIM'
 #!/usr/bin/env bash
 case " $* " in *" $SHIM_AT "*)
   echo try >> "$SHIM_TRIES"; n=$(grep -c . "$SHIM_TRIES")
-  [ "$SHIM_HOW|$n" != "repair|2" ] || eval "$REPAIR"
+  [ "$SHIM_HOW" != repair ] || [ "$n" = 1 ] || eval "$REPAIR"
   if [ "$SHIM_HOW" != repair ] && [ "$n" -le "$SHIM_TIMES" ]; then
     case "$SHIM_HOW" in
       leaves) : > left-over.txt ;;
@@ -1065,10 +1065,11 @@ for kind in shallow partial; do   # git refuses a shallow copy, and cannot finis
     "$rc|$(jget next < "$S/out")|$(sent)|$(waits)|$(cat "$(dir_of 5)/lib/one/one.txt" 2> /dev/null)"
   assert_eq "objects of a submodule (the started repository's copy is $kind): the directory needs nothing of that repository afterwards" "" "$(own_objects)"
 done
-new subs-half 5 9; sub_repo one; with_subs one; subs_at_start
-next_failing "submodule --quiet update --reference" 1 half; rc=$?
-assert_eq "objects of a submodule (git was ended before it had copied them in): #5 is handed out with the content" "1|0|5|one" \
-  "$(tries)|$rc|$(jget next < "$S/out")|$(cat "$(dir_of 5)/lib/one/one.txt" 2> /dev/null)"
+new subs-half 5 9; sub_repo one; sub_repo two; with_subs one two; subs_at_start
+next_failing "submodule --quiet update --reference" 9 half; rc=$?
+assert_eq "objects of a submodule (git was ended before it had copied them in): #5 is handed out with the content, all of it fetched" "0|5|one two |one.git two.git" \
+  "$rc|$(jget next < "$S/out")|$(cd "$(dir_of 5)/lib" && cat one/one.txt two/two.txt 2> /dev/null | tr '\n' ' ')|$(sent)"
+assert_eq "objects of a submodule (git was ended before it had copied them in): it does not go on to borrow the next one" "1" "$(tries)"
 assert_eq "objects of a submodule (git was ended before it had copied them in): the directory needs nothing of that repository afterwards" "" "$(own_objects)"
 # which copies are used: the name comes from the commit, and must lead to a repository below the modules folder
 mkdir -p "$S/common/modules/in/objects" "$S/common/modules/empty" "$S/common/out/objects"; ln -s "$S/common/out" "$S/common/modules/link"
@@ -1083,7 +1084,7 @@ def clone(*args):
     if args[0] == "ls-tree":
         return 0, "".join("160000 commit %s\tlib/%s\0" % ("a" * 40, n.strip("./").split("/")[-1]) for n in names)
     return 0, "".join("submodule.%s.path\nlib/%s\0" % (n, n.strip("./").split("/")[-1]) for n in names) + "submodule.in.path\nnot-a-gitlink\0"
-print("".join("%s %s|" % (name, path) for name, path, _ in submodules.lent(started, clone)))
+print("".join("%s %s|" % (name, path) for name, path, _, _ in submodules.lent(started, clone)))
 LENT_PY
 )"
 
@@ -1120,12 +1121,15 @@ done
 next_failing "$CLONE" 9 leaves "fatal: the first reason"; rc=$?
 assert_eq "not tried again (the clone failed and left a file in its folder): exit 3 after one try" "3|1|" "$rc|$(tries)|$(waits)"
 assert_output_grep "not tried again (the clone failed and left a file in its folder): the reason is git's first one" "could not make the directory of #5 (git clone) (fatal: the first reason (try 1))" "$S/err"
-new tried-second 5 9; sub_repo one; sub_repo two; with_subs one two; mv "$S/two.git" "$S/two.gone"
-inode='ls -i .git/modules/lib/one/HEAD | sed "s/^ *//; s/ .*//"'
-REPAIR="$inode > '$S/inode'; mv '$S/two.gone' '$S/two.git'" next_failing "$SUBS" 0 repair; rc=$?
-assert_eq "tried again (the second submodule fails once): both are there after two tries" "0|2|one|two|" \
-  "$rc|$(tries)|$(cat "$(dir_of 5)/lib/one/one.txt" "$(dir_of 5)/lib/two/two.txt" 2> /dev/null | tr '\n' '|')"
-assert_eq "tried again (the second submodule fails once): the first one is the repository of the first try" "$(cat "$S/inode")" "$(cd "$(dir_of 5)" && eval "$inode")"
+# git clones all submodules of a level before it checks the first one out. Those a failed try left cloned hold no files, and for git
+# they are up to date. Here: one.git and three.git (whose update mode is merge) after the first try, nest.git, a level down, after the second.
+new tried-rest 5 9; sub_repo nest; sub_repo nest2; sub_repo one nest nest2; sub_repo three; sub_repo two; with_subs one three two
+git -C "$S/other" config -f .gitmodules submodule.lib/three.update merge; git -C "$S/other" commit -q -am merge; git -C "$S/other" push -q origin main 2> /dev/null
+for name in two nest2; do mv "$S/$name.git" "$S/$name.gone"; done
+REPAIR='case $n in 2) name=two ;; 3) name=nest2 ;; esac; mv "${SHIM_TRIES%/*}/$name.gone" "${SHIM_TRIES%/*}/$name.git"' next_failing "$SUBS" 0 repair; rc=$?
+assert_eq "tried again (the last submodule of a level fails): every submodule has its files in the end" "0|3|one nest nest2 three two |" \
+  "$rc|$(tries)|$(cd "$(dir_of 5)/lib" && cat one/one.txt one/nested/nest/nest.txt one/nested/nest2/nest2.txt three/three.txt two/two.txt 2>&1 | tr '\n' ' ')|$(git -C "$(dir_of 5)" status --porcelain)"
+assert_eq "tried again (the last submodule of a level fails): none was fetched twice" "nest.git nest2.git one.git three.git two.git|" "$(sent)|$(LC_ALL=C sort "$S/sent" | uniq -d | grep -v '/tree\.origin/')"
 # the suites do not wait; the seconds next prints are the ones it waits
 assert_eq "tried again: outside the suites it sleeps those seconds" "10 60" "$(python3 -B -c '
 import importlib.util, sys
@@ -3528,6 +3532,13 @@ assert_eq "skill: one row is about next or record exiting 3" "1" "$(printf '%s\n
 assert_grep "skill: that row calls stop with the reason line" "照抄" "$STOP3"
 assert_grep "skill: and goes on to the end when stop itself fails" '`stop` 自己也失敗時直接做「結束」一節' "$STOP3"
 assert_grep "skill: gh authentication is part of that row" "gh" "$STOP3"
+assert_grep "skill: of the lines next prints it copies the one that is the reason" '以 `rest-queue: ` 開頭的那一行' "$STOP3"
+assert_grep "skill: a directory that cannot be made stops the run after three tries, and no other issue is tried" '試過三次還是建不起來；每一張都從同一個 `origin` 建，所以不換下一張試' "$STOP3"
+# spectra-scenario: idd-all-rest / the skill calls next / the skill runs next in the background
+NEXT_STEP=$(printf '%s\n' "$REST" | awk '/^3\. /{f=1} /^4\. /{f=0} f')
+assert_grep "skill: next runs in the background" '用 `run_in_background` 執行它' "$NEXT_STEP"
+assert_grep "skill: and no other command of the run starts before it has ended" "完成之前不跑這個 run 的其他指令" "$NEXT_STEP"
+assert_grep "skill: without background work it runs in the foreground with the longest limit" "600000 ms" "$NEXT_STEP"
 assert_grep_re "skill: stop case — the user interrupts, and nothing is recorded" '^\| 使用者中斷 \| 不必做任何事' "$STOPS"
 refute_grep "skill: the old step 5 prose is gone" 'pull --ff-only -q' "$REST"
 # spec-example: idd-all-rest / the skill runs the preflight steps once

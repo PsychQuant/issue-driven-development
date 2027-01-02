@@ -42,7 +42,10 @@ next    hands out the open pull requests first (#940), each as the one issue it 
         its own: a clone of the URL the run stored, at C/.claude/worktrees/rest-<N>, printed as "dir", made in a
         temporary folder in the folder of the directories, which it holds open, and moved to its place by a move that
         replaces nothing; it is bound to the issue by a mark in its git directory and by the URLs git reports for its
-        origin. The clone takes along C's own .claude/.idd/local.json, kept out of its git status (lib/configcopy.py, #856);
+        origin. When the clone or the checkout of its submodules fails, it tries again in the same folder, three times in
+        all, and waits 10 and 60 seconds in between (#984); then it ends with 3. The objects of a submodule that the
+        repository at C holds are copied from there, and only what is missing is fetched.
+        The clone takes along C's own .claude/.idd/local.json, kept out of its git status (lib/configcopy.py, #856);
         next hands out nothing (exit 3) when it cannot. A candidate with a local branch of its own (idd/N, idd/N-…), with
         a commit on another local idd/ branch that the default branch does not have (its subject ends in `(#N)`, or a
         line starts with Refs and names it, #857), with something at the place of its directory, or for which the existing-work check does not say clear, is recorded as existing work instead and
@@ -132,6 +135,7 @@ import configcopy  # noqa: E402  the user's local.json, taken along into the dir
 import mainworktree  # noqa: E402  where that file is when --cwd is a linked worktree (#865)
 import rendered  # noqa: E402  GitHub's rendering of a body
 import reststate  # noqa: E402  what a run state is: read here and by the close stage
+import submodules  # noqa: E402  which submodules of a clone the repository at --cwd holds, shared with the CI gate (#984)
 import tracker  # noqa: E402  what makes an issue a tracker (#357): a label, or Phase: tracking in the body
 import workdirs  # noqa: E402  where a clone of an issue is when its place was given (#880)
 from reststate import STATE_NAME, STATE_TTL, STATE_VERSION  # noqa: E402
@@ -916,7 +920,73 @@ def in_pinned(fd, args):
     return pinned_run(fd, [*GIT, "--git-dir", ".git", "--work-tree", "."] + args)
 
 
+NET_WAITS = (10, 60)   # seconds before the second and before the third try of a git command that reads the network (#984)
+
+
+def git_words(err, limit):
+    """What git printed, on one line, without the user and password of a URL: git names the URL of a submodule whole."""
+    return one_line(no_userinfo(err) if "://" in err else err, limit)
+
+
+def tried(run, what, again=lambda: True):
+    """(exit code, stderr, " in N tries" when there was more than one) of a git command that reads the network, run up to
+    three times. What git says does not decide it: the words for a broken connection are too many to list. Not tried
+    again: a git that a signal ended, and a command that `again` says cannot begin again. One line says why `next` waits;
+    it is not the reason line of an exit, which the skill copies."""
+    rc, _, err = run()
+    tries = 1
+    for wait in NET_WAITS:
+        if rc <= 0 or not again():
+            break
+        print(f"→ {what} failed ({git_words(err, 120) or 'git exited ' + str(rc)}): trying again in {wait} seconds", file=sys.stderr)
+        time.sleep(0 if TEST else wait)
+        rc, _, err = run()
+        tries += 1
+    return rc, err, f" in {tries} tries" if tries > 1 else ""
+
+
+def borrow_submodules(cwd, tfd):
+    """Make the submodules of the clone whose repository the one at `cwd` holds from the objects there, which git copies
+    in (--dissociate): only what is missing comes from the network (#984). Nothing here decides the outcome: the plain
+    command that follows fetches what is not made. So a failure only ends the borrowing: it can be the connection, or a
+    copy git cannot use (one that lacks objects); git takes no shallow one. Without --init, git leaves out what the
+    configuration turns off, as the plain command does."""
+    there = lambda path: in_folder(tfd, path)
+    lent = submodules.lent(lambda *args: run_cmd([*GIT, "-C", cwd, *args])[:2], lambda *args: in_pinned(tfd, list(args))[:2])
+    lent = [(name, path, held) for name, path, _, held in lent
+            if not there(f".git/modules/{name}") and not os.path.exists(os.path.join(held, "shallow"))]
+    if not lent or pinned_run(tfd, [*GIT, "submodule", "--quiet", "init"])[0] != 0:
+        return
+    for name, path, held in lent:
+        rc = pinned_run(tfd, [*GIT, "-c", "core.hooksPath=/dev/null", "submodule", "--quiet", "update", "--reference", held,
+                              "--dissociate", "--", path], GIT_TERMINAL_PROMPT="0")[0]
+        if there(f".git/modules/{name}/objects/info/alternates"):   # ended before the objects were copied in
+            pinned_run(tfd, ["rm", "-rf", "--", f".git/modules/{name}", path])
+        if rc != 0:
+            return
+
+
+def forget_empty(tfd):
+    """Let the next `git submodule update` check out the submodules that were cloned and hold no files yet: git clones all
+    submodules of a level before it checks the first one out, and takes one that an earlier command left so for up to date
+    (it compares commits only). Without its .git file git checks it out as a new one; its repository stays (#984)."""
+    _, out, _ = pinned_run(tfd, [*GIT, "submodule", "--quiet", "foreach", "--recursive",
+                                 'test -e "$(git rev-parse --git-path index)" || printf "%s\\0" "$displaypath"'])
+    left = [path + "/.git" for path in out.split("\0") if path]
+    if left:
+        pinned_run(tfd, ["rm", "-f", "--", *left])
+
+
 FOLDER = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+
+
+def in_folder(fd, path):
+    """True when something is at `path` in the folder that `fd` holds open."""
+    try:
+        os.stat(path, dir_fd=fd, follow_symlinks=False)
+        return True
+    except OSError:
+        return False
 
 
 def same_folder(fd, path):
@@ -934,10 +1004,11 @@ def clone_into(cwd, top, st, flight, tfd, todo):
     git reports for its origin."""
     n, url = flight["issue"], st["origin"]
     test_sleep("BEFORE_CLONE")
-    rc, _, err = pinned_run(tfd, [*GIT, "clone", "--quiet", "--reference-if-able", top, "--dissociate", "--branch", st["default"],
-                                  "--", url, "."])
+    rc, err, tries = tried(lambda: pinned_run(tfd, [*GIT, "clone", "--quiet", "--reference-if-able", top, "--dissociate",
+                                                    "--branch", st["default"], "--", url, "."]),
+                           f"the clone of #{n}", lambda: not os.listdir(tfd))   # git empties the folder when its clone fails
     if rc != 0:
-        raise GitFailed(f"could not make the directory of #{n} (git clone)", one_line(err, 200) or "git exited " + str(rc), todo)
+        raise GitFailed(f"could not make the directory of #{n}{tries} (git clone)", git_words(err, 200) or "git exited " + str(rc), todo)
     try:
         gfd = os.open(".git", FOLDER, dir_fd=tfd)
     except OSError:
@@ -951,16 +1022,15 @@ def clone_into(cwd, top, st, flight, tfd, todo):
         except FileNotFoundError:
             pass
         else:   # #842: without its submodules the directory does not build; no password prompt, no hook
-            command = [*GIT, "-c", "core.hooksPath=/dev/null", "submodule", "--quiet", "update", "--init", "--recursive"]
-            rc, _, err = pinned_run(tfd, command, GIT_TERMINAL_PROMPT="0", LC_ALL="C")
-            # #984: a transport interruption can leave a partial checkout.
-            # Retry once, in the same pinned clone; never publish it unless
-            # recursive update succeeds. Do not retry an unrecognized error or a signal.
-            if rc > 0 and re.search(r"(?m)^(?:error: RPC failed; curl 92\b|(?:fatal: )?fetch-pack: unexpected disconnect\b)", err):
-                rc, _, err = pinned_run(tfd, command, GIT_TERMINAL_PROMPT="0", LC_ALL="C")
+            def checkout():
+                borrow_submodules(cwd, tfd)
+                forget_empty(tfd)
+                return pinned_run(tfd, [*GIT, "-c", "core.hooksPath=/dev/null", "submodule", "--quiet", "update", "--init",
+                                        "--recursive"], GIT_TERMINAL_PROMPT="0")
+            rc, err, tries = tried(checkout, f"the checkout of the submodules of #{n}")   # those that are there are kept
             if rc != 0:
-                raise GitFailed(f"could not check out the submodules in the directory of #{n}",
-                                one_line(err, 300) or "git exited " + str(rc), todo)
+                raise GitFailed(f"could not check out the submodules in the directory of #{n}{tries}",
+                                git_words(err, 300) or "git exited " + str(rc), todo)
         for key in CARRIED:
             rc, value, _ = run_cmd([*GIT, "-C", cwd, "config", "--get", key])
             if rc == 0 and line_of(value):
