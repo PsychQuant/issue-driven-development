@@ -29,10 +29,11 @@ references/run-questions.md. What each class of question means, and the file: sc
                                      person's own words are left out there
   check --issue N --run R            whether the questions let this run merge issue N (what the close stage asks)
   released --subject X               whether a person agreed to exactly this text or commit
+  active                             whether a run with a question list goes on in this session
   end [--join yes]                   the run is over: open questions take their default. --join yes: nothing is ended
 
 Exit: 0 · 1 no (check, released, and a command refused in this state) · 3 the list cannot be read or written: take the
-default, do no action that needs consent, do not merge · 4 released: no run is going on · 64 usage.
+default, do no action that needs consent, do not merge · 4 released, active: no run is going on · 64 usage.
 
 Test seams (only with IDD_RUN_QUESTIONS_TEST=1): IDD_NOW, the time in seconds; nothing sleeps then.
 """
@@ -351,6 +352,7 @@ def main(argv):
             ("report", report, {"--issue": {"type": int}, "--format": {"choices": ("text", "pr"), "default": "text"}}),
             ("check", check, {"--issue": need, "--run": need}),
             ("released", None, {"--subject": need}),
+            ("active", None, {}),
             ("end", end, {"--join": yes})):
         s = sub.add_parser(name, allow_abbrev=False)
         s.set_defaults(run_it=run)
@@ -359,6 +361,10 @@ def main(argv):
     session = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
     try:
         a = p.parse_args(argv)
+        if a.cmd == "active":
+            going = rq.active(rq.load(rq.path_of(session)), now())
+            print("→ a run is going on" if going else "→ no run is going on in this session")
+            return 0 if going else 4
         if a.cmd == "released":
             word = rq.released(session, a.subject, now())
             print({"yes": "→ released", "no": "→ not released: nobody agreed to this exact text or commit in this run",

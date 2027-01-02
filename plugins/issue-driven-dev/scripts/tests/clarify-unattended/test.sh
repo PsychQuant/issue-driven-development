@@ -10,6 +10,7 @@ PLUGIN="$(cd "$HERE/../../.." && pwd)"
 . "$PLUGIN/scripts/lib/git-fixture-helpers.sh"
 git_fixture_setup
 W="$(git_fixture_mktemp)" || exit 1
+export IDD_RUNS_DIR="$W/runs" CLAUDE_CODE_SESSION_ID=clarify-test
 SKILL="$PLUGIN/skills/idd-clarify/SKILL.md"
 
 # The block of Step 4.8.A, as the skill writes it.
@@ -30,6 +31,10 @@ assert_eq "IDD_ALL_UNATTENDED=1, no state file: unattended" "true" "$(decide yes
 assert_eq "neither, standard input not a terminal: attended" "false" "$(decide no)"
 ( . "$PLUGIN/scripts/lib/unattended-state.sh"; mark_unattended "$R" idd-all ) 2> /dev/null
 assert_eq "the state file of an unattended run, no variable: unattended" "true" "$(decide no)"
+python3 -I "$PLUGIN/scripts/run-questions.py" begin --repo o/r > /dev/null
+assert_eq "a run with a question list: the rows start as surfaced, and Step 6.5 asks them (#918)" "false" "$(decide no)"
+python3 -I "$PLUGIN/scripts/run-questions.py" end > /dev/null
+assert_eq "that run ended: unattended again" "true" "$(decide no)"
 ( . "$PLUGIN/scripts/lib/unattended-state.sh"; clear_unattended "$R" )
 assert_eq "the state file cleared again: attended" "false" "$(decide no)"
 

@@ -27,7 +27,10 @@ apply   prints the whole new body: only the Status cells of the named rows diffe
         `<action> @ <UTC time>`, with ` (reason: …)` when there is a reason; a row that goes from dismissed to resolved,
         or back, keeps the earlier time: `resolved (was: dismissed @ …; reason: …)`.
         FILE is a JSON list of {"row": 2, "id": "…", "action": "resolved|dismissed", "reason": "…"}, or of
-        {"row": 3, "id": "…", "action": "later"}, which leaves the row as it is. The id is the one `list` printed; it
+        {"row": 3, "id": "…", "action": "later"}, which leaves the row as it is, or of {"row": 4, "id": "…", "action":
+        "defer"}: a run asked and nobody answered in time (#918). The row becomes `deferred` with the registered reason in
+        the Reason column, which the table gets when it has none: the gate lets the run go on, and the close stage does not
+        merge. Only a run writes it, never a person's choice. The id is the one `list` printed; it
         covers every cell of the row, so an answer never lands on another row, or on one answered in the meantime.
 
 Exit of apply: 0 written · 2 usage, or a FILE that does not have that form · 3 no `### Clarity Surface` block ·
@@ -78,6 +81,18 @@ def fenced(plain):
     return inside, (opened if mark else None)
 
 
+def with_cell(line, at, text):
+    """The line of a table with `text` in cell number `at`; a row that is too short for it gets empty cells first."""
+    cr, body = ("\r", line[:-1]) if line.endswith("\r") else ("", line)
+    spans = cell_spans(body)
+    if at < len(spans):
+        a, b = spans[at]
+        return body[:a] + f" {text} " + body[b:] + cr
+    body = body.rstrip()
+    body += "" if re.search(r"(?<!\\)\|$", body) else " |"
+    return body + "  |" * (at - len(spans)) + f" {text} |" + cr
+
+
 def cell_spans(line):
     """(start, end) of the text of each cell of a table row; the bars at its two ends are optional."""
     bars = [m.start() for m in CELL_BAR.finditer(line)]
@@ -116,7 +131,7 @@ def tables_of(plain):
         sep = next((i for i in range(1, len(run)) if all(SEPARATOR_CELL.match(c) for c in cells_of(plain[run[i]]))), None)
         if sep is not None:
             names = [c.strip("*_` \t").lower() for c in cells_of(plain[run[sep - 1]])]
-            out.append((block == 1 and not out, names, run[sep + 1:]))
+            out.append((block == 1 and not out, names, run[sep + 1:], run[sep - 1:sep + 1]))
     return blocks > 0, out
 
 
@@ -127,11 +142,11 @@ def rows_of(plain):
         return None
     _, never_closed = fenced(plain)
     rows = []
-    for first, names, at in tables:
+    for first, names, at, head in tables:
         if "status" not in names and not first:
             continue
         for k in at:
-            rows.append({"line": k, "cells": cells_of(plain[k]), "names": names,
+            rows.append({"line": k, "head": head, "cells": cells_of(plain[k]), "names": names,
                          "column": names.index("status") if "status" in names else 3,
                          "judged": "status" in names and (never_closed is None or k < never_closed)})
     return rows
@@ -220,9 +235,11 @@ def from_file(path):
         if not isinstance(e, dict) or not set(e) <= {"row", "id", "action", "reason"} or type(e.get("row")) is not int \
                 or not isinstance(e.get("id"), str) or not isinstance(e.get("reason", ""), str):
             raise Refused(2, f"{form}: entry {i}")
-        if e.get("action") not in ("resolved", "dismissed", "later"):
-            raise Refused(2, f"entry {i} of the answers file: action is not resolved, dismissed or later")
-        if e["action"] != "later" and not e.get("reason", "").strip():
+        if e.get("action") not in ("resolved", "dismissed", "later", "defer"):
+            raise Refused(2, f"entry {i} of the answers file: action is not resolved, dismissed, later or defer")
+        if e["action"] == "defer" and "reason" in e:
+            raise Refused(2, f"entry {i} of the answers file: a deferred row has the registered reason, not one of its own")
+        if e["action"] in ("resolved", "dismissed") and not e.get("reason", "").strip():
             raise Refused(2, f"entry {i} of the answers file has no reason: write what the person chose")
         out.append((e["row"], e["id"], e["action"], e.get("reason", "")))
     return out
@@ -258,6 +275,18 @@ def apply(body, answers):
         if row["column"] >= len(row["cells"]):
             raise Refused(4, f"row {n} has no Status cell")
         at = row["line"]
+        if action == "defer":
+            if "status" not in row["names"]:
+                raise Refused(4, f"row {n} has no Status column")
+            names, head = row["names"], row["head"]
+            if "reason" not in names:   # one header for all rows of the table: added once, seen by every later row of it
+                lines[head[0]] = with_cell(lines[head[0]], len(names), "Reason")
+                lines[head[1]] = with_cell(lines[head[1]], len(names), "---")
+                names.append("reason")
+            line = with_cell(lines[at], row["column"], "deferred")
+            lines[at] = with_cell(line, names.index("reason"), AUTO_REASON)
+            said.append(f"row {n} status: deferred ({AUTO_REASON})")
+            continue
         a, b = cell_spans(plain[at])[row["column"]]
         # a bar or a line break in the reason would end the cell
         value = new_status(plain[at][a:b].strip(), action, CELL_BAR.sub(r"\\|", " ".join(reason.split())))
