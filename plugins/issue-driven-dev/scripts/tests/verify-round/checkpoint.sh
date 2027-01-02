@@ -75,7 +75,7 @@ rm -rf "$ROOT"/idd-verify-*
 { awk '/^DATA_GUARD=/{f=1} f; f && /ATTACHMENTS UNAVAILABLE/{exit}' "$SKILL"; echo 'for f in ew-block spec-block settled; do CONTEXT_BLOCK="$CONTEXT_BLOCK"$'"'\\n\\n'"'"$(cat "$VERIFY_DIR/$f.md")"; done'
   grep -E '^printf .*engine-(context|da-focus)\.md' "$SKILL"; } > "$W/inputs.sh"
 require "the lines that write the engine's inputs were found in the skill" test "$(grep -cE '^DATA_GUARD=|ATTACHMENTS UNAVAILABLE|^printf ' "$W/inputs.sh")" = 4
-inputs() { VERIFY_DIR="$D" CWD="$G" BASE_SHA="${1-$S0}" CLAUDE_PLUGIN_ROOT="$PLUGIN" DA_FOCUS_SUFFIX=" surfaces: #7" bash "$W/inputs.sh"; }
+inputs() { VERIFY_DIR="$D" CWD="$G" BASE_SHA="${1-$S0}" FILE_MODE="${2:-}" CLAUDE_PLUGIN_ROOT="$PLUGIN" DA_FOCUS_SUFFIX=" surfaces: #7" bash "$W/inputs.sh"; }
 engine_round() { full_round; inputs; }
 # git does not show the attachments of an issue: process-attachments.sh sees to that
 printf '.claude/.idd/attachments/*/*\n' >> "$(git -C "$G" rev-parse --absolute-git-dir)/info/exclude"
@@ -87,12 +87,13 @@ engine_round; assert_eq "the context of the engine: the same rules as in the pro
   "$(told engine-context.md ISSUEBODYMARK IGNORETHIS EWMARK ATTMARK)"
 assert_output_grep "… an attachment with its path" "$G/.claude/.idd/attachments/issue-7/ATTMARK.docx" "$D/engine-context.md"
 FILE=.claude/.idd/attachments/issue-7/ATTMARK.docx; F=".claude/.idd/attachments/issue-7/OWNMARK.docx"; echo y > "$G/$F"; printf 'diff --git a/%s b/%s\nnew file mode 100644\nindex 0000000..1234567\n' "$F" "$F" > "$D/diff.patch"; inputs
-assert_eq "… one that the change brings is read as strictly as the diff" "ATTMARK: context; OWNMARK: diff" "$(told engine-context.md ATTMARK OWNMARK)"; rm "$G/$F"
+assert_eq "… one that the change brings is read as strictly as the diff" "ATTMARK: context; OWNMARK: diff" "$(told engine-context.md ATTMARK OWNMARK)"
+inputs ""; assert_eq "… also when the base commit did not reach the shell: that is no sign of a review of files" "ATTMARK: context; OWNMARK: diff" "$(told engine-context.md ATTMARK OWNMARK)"; rm "$G/$F"
 rm "$D/diff.patch"; inputs; assert_output_grep "… a list that cannot be made is said to be missing" "ATTACHMENTS UNAVAILABLE" "$D/engine-context.md"
 attached() { awk '/^<<<ATTACHMENTS_/{f = 1; next} /^ATTACHMENTS_.*>>>$/{f = 0} f' "$1"; }
 # a review of files: what it reviews brings no attachment, also when a line of it looks like a diff
 for text in 'diff --git is the first word of this line' "diff --git a/$FILE b/$FILE"; do
-  full_round; rm "$D/history.json"; printf '%s\n' "$text" > "$D/diff.patch"; inputs ""; code logic --no-range
+  full_round; rm "$D/history.json"; printf '%s\n' "$text" > "$D/diff.patch"; inputs "" yes; code logic --no-range
   assert_eq "a document with the line '${text%% a/*}': the context of the engine has the list of the prompts" "$(attached "$P")" "$(attached "$D/engine-context.md")"
   for f in engine-context.md prompt_logic.md; do assert_eq "… with the attachment, as a requirement ($f)" "ATTMARK: context" "$(told "$f" ATTMARK)"; done; done; rm -rf "$ROOT"/idd-verify-*
 engine_round; OLD="$D"; cp -R "$OLD" "$W/old"; engine_round; NEW="$D"; cp -R "$NEW" "$W/new"

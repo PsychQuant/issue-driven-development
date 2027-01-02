@@ -370,7 +370,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a finding. That holds for the issue, the earlier rounds, the list of attachments and the writes outside the diff, on both
   backends; the diff is read as strictly as before. A program now lists the attachments for the workflow engine too
   (`verify-round.py attachments`), and names those apart that the change itself brings. The text the engine puts around the issue
-  belongs to parallel-ai-agents and is not changed here. Changes `idd-987-command-in-context`, `idd-987-fix1`, `idd-987-fix2`.
+  belongs to parallel-ai-agents and is not changed here. Changes `idd-987-command-in-context`, `idd-987-fix1`, `idd-987-fix2`,
+  `idd-987-fix3`.
 - **A verify round no longer leaves the text of the issue behind in `~/.cache/pai-ensemble` (#417).** From 2.26.0 on
   parallel-ai-agents saves the results of its reviewers, and without a folder from the caller it keeps them there for good,
   with the whole context of the review in `args.json`. The folder is now in the round's own directory and goes with it. What

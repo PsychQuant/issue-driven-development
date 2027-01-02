@@ -239,9 +239,10 @@ is ordinary background, not a finding by itself."
 CONTEXT_BLOCK="${DATA_GUARD}
 
 $(cat "$VERIFY_DIR/context.md" || echo "(REQUIREMENTS UNAVAILABLE — the file could not be read. Report every requirement as UNKNOWN, not as addressed.)")"
+FILE_MODE="${FILE_MODE:-}"   # 審 --file／--dir（Step 0.5 的 file mode）時，在同一個 shell 裡設成 yes。不從 BASE_SHA 是空的推論：那也可能是沒有傳到這個 shell
 CONTEXT_BLOCK="${CONTEXT_BLOCK}
 
-$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" attachments --dir "$VERIFY_DIR" --cwd "${CWD:-$PWD}" $([ -n "${BASE_SHA:-}" ] || echo --no-range) || echo "(ATTACHMENTS UNAVAILABLE — the list could not be made. Report what depends on an attachment as UNKNOWN.)")"
+$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" attachments --dir "$VERIFY_DIR" --cwd "${CWD:-$PWD}" ${FILE_MODE:+--no-range} || echo "(ATTACHMENTS UNAVAILABLE — the list could not be made. Report what depends on an attachment as UNKNOWN.)")"
 
 # ── diff 之外的寫入（#315）──
 # verify 的 scope 是 diff，但 implement 階段的 sister sweep / cross-reference note
