@@ -255,6 +255,55 @@ phase5() { # [directory] → the two lines of Phase 5 that take the review of th
 queue_after() { # dfs|bfs → "the issue popped|the queue after the spawn X was added|the next one"
   TRAVERSAL=$1 SPAWN_NUM=X POP="$POP" PUSH="$PUSH" bash -c 'QUEUE=(44 45 50); CURRENT="${QUEUE[0]}"; eval "$POP"; eval "$PUSH"; printf "%s|%s|%s" "$CURRENT" "${QUEUE[*]}" "${QUEUE[0]}"' 2>&1
 }
+sub_repo() { # name [another one] → $S/<name>.git, a repository for a submodule: two versions of <name>.txt, and the other one as a submodule of its own
+  local v; git_fixture_init "$S/$1.git" --bare -b main; git_fixture_init "$S/$1.w" -b main
+  for v in old "$1"; do printf '%s\n' "$v" > "$S/$1.w/$1.txt"; git -C "$S/$1.w" add "$1.txt"; git -C "$S/$1.w" commit -q -m "$v"; done
+  [ -z "${2:-}" ] || { git -C "$S/$1.w" -c protocol.file.allow=always submodule add -q "file://$S/$2.git" "nested/$2" > /dev/null 2>&1; git -C "$S/$1.w" commit -q -m "holds $2"; }
+  git -C "$S/$1.w" push -q "$S/$1.git" main
+}
+with_subs() { # name… → the default branch of origin has each of them at lib/<name>, and a run is begun. $S/allow is the git
+  # configuration next needs to fetch from file://; under it every repository that sends objects is written to $S/sent
+  local n; git clone -q "$T.origin.git" "$S/other" 2> /dev/null
+  for n in "$@"; do git -C "$S/other" -c protocol.file.allow=always submodule add -q "file://$S/$n.git" "lib/$n" > /dev/null 2>&1; done
+  git -C "$S/other" commit -q -m submodules; git -C "$S/other" push -q origin main 2> /dev/null
+  printf '#!/bin/sh\npwd -P >> "%s"\nexec "$@"\n' "$S/sent" > "$S/sends"; /bin/chmod u+x "$S/sends"
+  git config --file "$S/allow" protocol.file.allow always; git config --file "$S/allow" uploadpack.packObjectsHook "$S/sends"
+  run start --path PR --review no > /dev/null 2>&1
+}
+subs_at_start() { git -C "$T" pull -q origin main 2> /dev/null; git -C "$T" -c protocol.file.allow=always submodule --quiet update --init --recursive; }   # the working tree the run was started in has the submodules checked out
+next_allowed() { : > "$S/sent"; GIT_CONFIG_GLOBAL="$S/allow" run next > "$S/out" 2> "$S/err"; }
+sent() { grep -v '/tree\.origin/' "$S/sent" | sed 's#.*/##' | LC_ALL=C sort -u | tr '\n' ' ' | sed 's/ $//'; }   # which submodule repositories had to send objects
+own_objects() { # → the directory of #5: a file through which one of its repositories borrows objects, or git's complaint once the modules of the repository the run was started in are gone
+  local d; d=$(dir_of 5); find "$d/.git" -name alternates; mv "$T/.git/modules" "$S/modules.away"
+  (cd "$d" && git submodule --quiet foreach --recursive 'git fsck --connectivity-only --no-dangling 2>&1') || echo "fsck exited $?"
+  mv "$S/modules.away" "$T/.git/modules"; git -C "$d" status --porcelain 2>&1
+}
+next_failing() { # part-of-a-git-command how-often how [words] → next, with the git commands that hold that part failing so often; $S/tries has a line for each
+  # how: words (exit 128 with the words and the number of the try), leaves (the same, with a file left in the folder), signal
+  # (ended by one), half (the command without --dissociate, and then ended), repair (none fails; before the second, $REPAIR runs)
+  local real; real=$(command -v git)   # not in the line that sets PATH: it would find the shim
+  mkdir -p "$S/git-shim"; : > "$S/tries"
+  cat > "$S/git-shim/git" <<'GITSHIM'
+#!/usr/bin/env bash
+case " $* " in *" $SHIM_AT "*)
+  echo try >> "$SHIM_TRIES"; n=$(grep -c . "$SHIM_TRIES")
+  [ "$SHIM_HOW|$n" != "repair|2" ] || eval "$REPAIR"
+  if [ "$SHIM_HOW" != repair ] && [ "$n" -le "$SHIM_TIMES" ]; then
+    case "$SHIM_HOW" in
+      leaves) : > left-over.txt ;;
+      signal) kill -9 $$ ;;
+      half) a=(); for x; do [ "$x" = --dissociate ] || a[${#a[@]}]="$x"; done; "$REAL_GIT" "${a[@]}"; exit 137 ;;
+    esac
+    echo "$SHIM_SAYS (try $n)" >&2; exit 128
+  fi ;;
+esac
+exec "$REAL_GIT" "$@"
+GITSHIM
+  /bin/chmod u+x "$S/git-shim/git"
+  PATH="$S/git-shim:$PATH" REAL_GIT="$real" SHIM_TRIES="$S/tries" SHIM_AT="$1" SHIM_TIMES="$2" SHIM_HOW="$3" SHIM_SAYS="${4:-}" next_allowed
+}
+tries() { grep -c . "$S/tries"; }
+waits() { sed -n 's/^→ .* trying again in \([0-9]*\) seconds$/\1/p' "$S/err" | tr '\n' ' ' | sed 's/ $//'; }   # the seconds of each line next printed before another try
 
 # ── block: the-runner ──
 echo "── the runner ──"
@@ -981,71 +1030,109 @@ python3 "$HERE/treecheck.py" whole "$D" > "$S/other-after.txt"
 require "unfinished directory (another clone without the mark): that clone is as it was" cmp -s "$S/other-before.txt" "$S/other-after.txt"
 
 # ── block: the-submodules-of-a-directory ──
-# spec-example: idd-all-rest / the directory of an issue holds its submodules
-new submodules 5 9
-git_fixture_init "$S/sub.git" --bare -b main; git_fixture_init "$S/subw" -b main; printf 's\n' > "$S/subw/s.txt"
-git -C "$S/subw" add s.txt; git -C "$S/subw" commit -q -m s; git -C "$S/subw" push -q "$S/sub.git" main
-git clone -q "$T.origin.git" "$S/other" 2> /dev/null
-git -C "$S/other" -c protocol.file.allow=always submodule add -q "$S/sub.git" lib/sub > /dev/null 2>&1
-git -C "$S/other" commit -q -m "a submodule"; git -C "$S/other" push -q origin main 2> /dev/null
-git config --file "$S/allow" protocol.file.allow always
-run start --path PR --review no > /dev/null 2>&1
-mv "$S/sub.git" "$S/sub.gone"
-GIT_CONFIG_GLOBAL="$S/allow" run next > "$S/out" 2> "$S/err"; rc=$?
+echo "── the submodules of a directory (#842, #984) ──"
+# spectra-scenario: idd-all-rest / a repository with a submodule / the directory of an issue holds its submodules
+new submodules 5 9; sub_repo nest; sub_repo one nest; with_subs one
+mv "$S/one.git" "$S/one.gone"
+next_allowed; rc=$?
 assert_eq "a submodule that cannot be fetched: next exits 3 and hands out nothing" "3|" "$rc|$(cat "$S/out")"
-assert_output_grep "a submodule that cannot be fetched: its reason says so" "could not check out the submodules in the directory of #5" "$S/err"
+assert_output_grep "a submodule that cannot be fetched: its reason says so, and how often it was tried" "could not check out the submodules in the directory of #5 in 3 tries (" "$S/err"
 assert_true "a submodule that cannot be fetched: nothing is at the place of the directory" '[ ! -e "$(dir_of 5)" ]'
-mv "$S/sub.gone" "$S/sub.git"
-
-# Inject only a transient transport failure at the submodule command. The
-# success path still performs the real recursive checkout of the local remote.
-mkdir -p "$S/git-shim"
-REAL_GIT=$(command -v git)
-cat > "$S/git-shim/git" <<'GITSHIM'
-#!/usr/bin/env bash
-case " $* " in
-  *" submodule --quiet update --init --recursive "*)
-    printf 'attempt\n' >> "$SUBMODULE_ATTEMPTS"
-    if [ "$SUBMODULE_FAILURE" = permanent ]; then
-      echo 'fatal: repository not found' >&2
-      exit 128
-    fi
-    # Exercise the two accepted diagnostics independently: either one can be
-    # the only diagnostic Git reports at the submodule boundary.
-    if [ "$SUBMODULE_FAILURE" = always ]; then
-      echo "fetch-pack: unexpected disconnect while reading sideband packet (attempt $(wc -l < "$SUBMODULE_ATTEMPTS" | tr -d ' '))" >&2
-      exit 128
-    fi
-    if [ "$SUBMODULE_FAILURE" = once ] && [ "$(wc -l < "$SUBMODULE_ATTEMPTS")" -eq 1 ]; then
-      echo 'error: RPC failed; curl 92 HTTP/2 stream 5 was not closed cleanly: CANCEL' >&2
-      exit 128
-    fi;;
-esac
-exec "$REAL_GIT" "$@"
-GITSHIM
-chmod +x "$S/git-shim/git"
-: > "$S/submodule-attempts"
-PATH="$S/git-shim:$PATH" REAL_GIT="$REAL_GIT" SUBMODULE_ATTEMPTS="$S/submodule-attempts" SUBMODULE_FAILURE=permanent \
-  GIT_CONFIG_GLOBAL="$S/allow" run next > "$S/out" 2> "$S/err"; rc=$?
-assert_eq "non-transient submodule error: next exits 3 and hands out nothing" "3|" "$rc|$(cat "$S/out")"
-assert_eq "non-transient submodule error: no retry" "1" "$(wc -l < "$S/submodule-attempts" | tr -d ' ')"
-assert_true "non-transient submodule error: no directory is published" '[ ! -e "$(dir_of 5)" ]'
-
-: > "$S/submodule-attempts"
-PATH="$S/git-shim:$PATH" REAL_GIT="$REAL_GIT" SUBMODULE_ATTEMPTS="$S/submodule-attempts" SUBMODULE_FAILURE=always \
-  GIT_CONFIG_GLOBAL="$S/allow" run next > "$S/out" 2> "$S/err"; rc=$?
-assert_eq "transient submodule failure twice: next exits 3 and hands out nothing" "3|" "$rc|$(cat "$S/out")"
-assert_eq "transient submodule failure twice: only two attempts" "2" "$(wc -l < "$S/submodule-attempts" | tr -d ' ')"
-assert_true "transient submodule failure twice: no directory is published" '[ ! -e "$(dir_of 5)" ]'
-assert_output_grep "transient submodule failure twice: the final reason is preserved" "attempt 2" "$S/err"
-
-: > "$S/submodule-attempts"
-PATH="$S/git-shim:$PATH" REAL_GIT="$REAL_GIT" SUBMODULE_ATTEMPTS="$S/submodule-attempts" SUBMODULE_FAILURE=once \
-  GIT_CONFIG_GLOBAL="$S/allow" run next > "$S/out" 2> "$S/err"; rc=$?
-assert_eq "transient submodule failure then recovery: two attempts" "2" "$(wc -l < "$S/submodule-attempts" | tr -d ' ')"
+mv "$S/one.gone" "$S/one.git"
+next_allowed; rc=$?
 assert_eq "a repository with a submodule: next hands out #5" "0|5" "$rc|$(jget next < "$S/out")"
-assert_eq "a repository with a submodule: the directory holds its content, and is clean" "s|" \
-  "$(cat "$(dir_of 5)/lib/sub/s.txt" 2> /dev/null)|$(git -C "$(dir_of 5)" status --porcelain)"
+assert_eq "a repository with a submodule: the directory holds its content and that of the nested one, and is clean" "one|nest|" \
+  "$(cat "$(dir_of 5)/lib/one/one.txt" "$(dir_of 5)/lib/one/nested/nest/nest.txt" 2> /dev/null | tr '\n' '|')$(git -C "$(dir_of 5)" status --porcelain)"
+
+# spectra-scenario: idd-all-rest / the repository the run was started in has the submodule / where the objects of a submodule come from
+assert_eq "objects of a submodule (the started repository never had it checked out): every repository sends its own" "nest.git one.git" "$(sent)"
+new subs-held 5 9; sub_repo nest; sub_repo one nest; with_subs one; subs_at_start
+next_allowed; rc=$?
+assert_eq "objects of a submodule (the started repository has it): only the nested one is fetched" "0|nest.git" "$rc|$(sent)"
+assert_eq "objects of a submodule (the started repository has it): the content is there" "one|nest|" \
+  "$(cat "$(dir_of 5)/lib/one/one.txt" "$(dir_of 5)/lib/one/nested/nest/nest.txt" 2> /dev/null | tr '\n' '|')"
+assert_eq "objects of a submodule (the started repository has it): the directory needs nothing of that repository afterwards" "" "$(own_objects)"
+new subs-linked 5 9; sub_repo one; with_subs one; subs_at_start
+git -C "$T" worktree add -q "$S/linked" -b side 2> /dev/null; T="$S/linked"; run start --path PR --review no > /dev/null 2>&1
+next_allowed; rc=$?
+assert_eq "objects of a submodule (started in a linked worktree): nothing is fetched" "0|5|" "$rc|$(jget next < "$S/out")|$(sent)"
+for kind in shallow partial; do   # git refuses a shallow copy, and cannot finish with one that lacks objects: no connection broke, so no wait
+  new "subs-$kind" 5 9; sub_repo one; with_subs one; subs_at_start
+  git -C "$S/one.git" config uploadpack.allowFilter true; rm -rf "$T/.git/modules/lib/one" "$T/lib/one"
+  git clone -q $([ "$kind" = shallow ] && echo --depth=1 || echo --filter=blob:none) --separate-git-dir "$T/.git/modules/lib/one" "file://$S/one.git" "$T/lib/one"
+  next_allowed; rc=$?
+  assert_eq "objects of a submodule (the started repository's copy is $kind): the submodule is fetched, at the first try" "0|5|one.git||one" \
+    "$rc|$(jget next < "$S/out")|$(sent)|$(waits)|$(cat "$(dir_of 5)/lib/one/one.txt" 2> /dev/null)"
+  assert_eq "objects of a submodule (the started repository's copy is $kind): the directory needs nothing of that repository afterwards" "" "$(own_objects)"
+done
+new subs-half 5 9; sub_repo one; with_subs one; subs_at_start
+next_failing "submodule --quiet update --reference" 1 half; rc=$?
+assert_eq "objects of a submodule (git was ended before it had copied them in): #5 is handed out with the content" "1|0|5|one" \
+  "$(tries)|$rc|$(jget next < "$S/out")|$(cat "$(dir_of 5)/lib/one/one.txt" 2> /dev/null)"
+assert_eq "objects of a submodule (git was ended before it had copied them in): the directory needs nothing of that repository afterwards" "" "$(own_objects)"
+# which copies are used: the name comes from the commit, and must lead to a repository below the modules folder
+mkdir -p "$S/common/modules/in/objects" "$S/common/modules/empty" "$S/common/out/objects"; ln -s "$S/common/out" "$S/common/modules/link"
+assert_eq "which copies are lent: one below the modules folder that holds objects, for a submodule the commit records" "in lib/in|" "$(python3 -B - "$PLUGIN/scripts/lib" "$S/common" <<'LENT_PY'
+import sys
+sys.path.insert(0, sys.argv[1]); import submodules
+common = sys.argv[2]
+names = ("in", "empty", "link", "../out", "in/", common + "/out", "./in", "gone")
+def started(*args):
+    return (0, common + "\n") if "--git-common-dir" in args else (1, "")
+def clone(*args):
+    if args[0] == "ls-tree":
+        return 0, "".join("160000 commit %s\tlib/%s\0" % ("a" * 40, n.strip("./").split("/")[-1]) for n in names)
+    return 0, "".join("submodule.%s.path\nlib/%s\0" % (n, n.strip("./").split("/")[-1]) for n in names) + "submodule.in.path\nnot-a-gitlink\0"
+print("".join("%s %s|" % (name, path) for name, path, _ in submodules.lent(started, clone)))
+LENT_PY
+)"
+
+# ── block: a-directory-that-is-tried-again ──
+echo "── a directory whose clone fails is tried again (#984) ──"
+# spectra-scenario: idd-all-rest / the connection breaks while a directory is made / a git command that fails while a directory is made
+CLONE="clone --quiet"; SUBS="submodule --quiet update --init --recursive"
+new tried-clone 5 9; sub_repo one; with_subs one
+next_failing "$CLONE" 1 words "fatal: early EOF"; rc=$?
+assert_eq "tried again (the clone fails once): #5 is handed out after two tries, 10 seconds apart" "0|5|2|10" "$rc|$(jget next < "$S/out")|$(tries)|$(waits)"
+assert_grep "tried again (the clone fails once): one line says what git said" "→ the clone of #5 failed (fatal: early EOF (try 1)): trying again in 10 seconds" "$(cat "$S/err")"
+new tried-subs 5 9; sub_repo one; with_subs one
+next_failing "$SUBS" 1 words "error: RPC failed; curl 56 Recv failure: Connection reset by peer"; rc=$?
+assert_eq "tried again (the submodules fail once): #5 is handed out after two tries" "0|5|2|10" "$rc|$(jget next < "$S/out")|$(tries)|$(waits)"
+assert_eq "tried again (the submodules fail once): with the content" "one" "$(cat "$(dir_of 5)/lib/one/one.txt" 2> /dev/null)"
+new tried-in-vain 5 9; sub_repo one; with_subs one; who=me:hunter2
+for step in "$CLONE|could not make the directory of #5 in 3 tries (git clone)" "$SUBS|could not check out the submodules in the directory of #5 in 3 tries"; do
+  next_failing "${step%%|*}" 9 words "fatal: clone of 'https://${who}@example.invalid/o/r.git' failed"; rc=$?
+  assert_eq "tried again in vain (${step%%|*}): three tries, 10 and 60 seconds apart, then exit 3 and nothing on stdout" "3||3|10 60" "$rc|$(cat "$S/out")|$(tries)|$(waits)"
+  assert_eq "tried again in vain (${step%%|*}): the last line of stderr is the reason, with git's last words" \
+    "rest-queue: ${step#*|} (fatal: clone of 'https://example.invalid/o/r.git' failed (try 3))" "$(tail -1 "$S/err" | sed 's/ — .*//')"
+  assert_eq "tried again in vain (${step%%|*}): and is the only one that begins as a reason does" "1" "$(grep -c '^rest-queue: ' "$S/err")"
+  refute_output_grep "tried again in vain (${step%%|*}): no line has the password of the URL" "hunter2" "$S/err"
+  assert_true "tried again in vain (${step%%|*}): nothing is at the place of the directory" '[ ! -e "$(dir_of 5)" ]'
+  assert_eq "tried again in vain (${step%%|*}): #5 stays in flight, and #9 was not tried" "5:null" \
+    "$(python3 -c 'import json,sys; print(" ".join("%s:%s" % (x["issue"], json.dumps(x["outcome"])) for x in json.load(open(sys.argv[1]))["attempts"]))' "$(state_file)")"
+done
+next_allowed; assert_eq "tried again in vain: a later next of the run makes the directory of #5" "5|true" "$(jget next < "$S/out")|$(jget in_flight < "$S/out")"
+new tried-signal 5 9; sub_repo one; with_subs one
+for step in "$CLONE" "$SUBS"; do
+  next_failing "$step" 9 signal; rc=$?
+  assert_eq "not tried again (a signal ended: $step): exit 3 after one try" "3|1|" "$rc|$(tries)|$(waits)"
+done
+next_failing "$CLONE" 9 leaves "fatal: the first reason"; rc=$?
+assert_eq "not tried again (the clone failed and left a file in its folder): exit 3 after one try" "3|1|" "$rc|$(tries)|$(waits)"
+assert_output_grep "not tried again (the clone failed and left a file in its folder): the reason is git's first one" "could not make the directory of #5 (git clone) (fatal: the first reason (try 1))" "$S/err"
+new tried-second 5 9; sub_repo one; sub_repo two; with_subs one two; mv "$S/two.git" "$S/two.gone"
+inode='ls -i .git/modules/lib/one/HEAD | sed "s/^ *//; s/ .*//"'
+REPAIR="$inode > '$S/inode'; mv '$S/two.gone' '$S/two.git'" next_failing "$SUBS" 0 repair; rc=$?
+assert_eq "tried again (the second submodule fails once): both are there after two tries" "0|2|one|two|" \
+  "$rc|$(tries)|$(cat "$(dir_of 5)/lib/one/one.txt" "$(dir_of 5)/lib/two/two.txt" 2> /dev/null | tr '\n' '|')"
+assert_eq "tried again (the second submodule fails once): the first one is the repository of the first try" "$(cat "$S/inode")" "$(cd "$(dir_of 5)" && eval "$inode")"
+# the suites do not wait; the seconds next prints are the ones it waits
+assert_eq "tried again: outside the suites it sleeps those seconds" "10 60" "$(python3 -B -c '
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("rq", sys.argv[1]); rq = importlib.util.module_from_spec(spec); spec.loader.exec_module(rq)
+slept = []; rq.TEST = False; rq.time.sleep = slept.append
+rq.tried(lambda: (1, "", "x"), "the clone")
+print(" ".join(str(s) for s in slept))' "$RQ" 2> /dev/null)"
 
 # ── block: the-ci-configuration ──
 echo "── the CI configuration of a run (#856) ──"
