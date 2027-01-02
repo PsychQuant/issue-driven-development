@@ -133,8 +133,12 @@ T='### Clarity Surface
 |---|---|---|
 | a | dismissed @ 2026-05-21T22:18:33Z (reason: y) | n |
 | b |'
+# spectra-scenario: idd-clarify / A row is decided again / what the Status cell says afterwards
 assert_eq "dismissed to resolved keeps the earlier time" "row 1 status: resolved (was: dismissed @ 2026-05-21T22:18:33Z; reason: z)" "$(row "$T" 1 resolved z)"
+assert_eq "resolved to dismissed does the same" "row 1 status: dismissed (was: resolved @ 2026-05-21T22:18:33Z; reason: z)" "$(row "${T/dismissed/resolved}" 1 dismissed z)"
 assert_grep "the same action again writes a new time" "row 1 status: dismissed @ 20" "$(row "$T" 1 dismissed)"
+refute_grep "...and not the time it replaces" "2026-05-21" "$(row "$T" 1 dismissed)"
+assert_grep "a row that is not decided yet gets the action and the time" "row 1 status: resolved @ 20" "$(row "${T/dismissed @ 2026-05-21T22:18:33Z (reason: y)/surfaced}" 1 resolved)"
 assert_grep "a row without a Status cell" "row 2 has no Status cell" "$(row "$T" 2 resolved)"
 printf x | python3 -I "$ROWS" apply --status resolved=1 2>/dev/null; assert_exit "no block → 3" 3 $?
 assert_grep "a block inside a closed fence is an example" "has no" "$(row $'```\n'"$T"$'\n```' 1 resolved)"

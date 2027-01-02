@@ -52,7 +52,7 @@ bash "$SCRIPT" --target "$R/.git/info/exclude" --marker "$MARKER" --direction ex
 CNT=$(grep -cF "$BEGINLINE" "$R/.git/info/exclude")
 assert_eq "idempotent: block begin-sentinel appears once" "1" "$CNT"
 
-# --- Test 3: stale block upgrade-in-place (same marker, different body) ------
+# --- Test 3: stale block replaced (same marker, different body) ---------------
 R="$(mk)" || exit 1
 bash "$SCRIPT" --target "$R/.git/info/exclude" --marker "$MARKER" --direction exclude ".claude/old/"
 bash "$SCRIPT" --target "$R/.git/info/exclude" --marker "$MARKER" --direction exclude ".claude/.idd/"
@@ -69,13 +69,34 @@ assert_grep "preserve: user header kept" "# user header" "$(cat "$R/.git/info/ex
 require "preserve: user *.log still effective" git -C "$R" check-ignore -q debug.log
 require "preserve: new exclude effective"      git -C "$R" check-ignore -q .claude/.idd/y
 
+# --- Test 4b: the whole file, byte for byte (#952) ----------------------------
+# spectra-scenario: git-ignore-block-writer-helper / A block is written again / the block between the user's lines
+R="$(mk)" || exit 1; EXC="$R/.git/info/exclude"
+block_of() { printf '# >>> %s >>>\n%s\n# <<< %s <<<\n' "$1" "$2" "$1"; }   # marker, pattern
+write() { bash "$SCRIPT" --target "$EXC" --marker "$1" --direction exclude "$2"; }
+{ printf '# top\n'; block_of "$MARKER" .old/; printf '*.log\n'; } > "$EXC"
+write "$MARKER" .new/
+assert_eq "a changed block goes to the end, the user's lines stay" "$(printf '# top\n*.log\n'; block_of "$MARKER" .new/)" "$(cat "$EXC")"
+BEFORE="$(cksum < "$EXC")"; write "$MARKER" .new/
+assert_eq "the same block again changes no byte" "$BEFORE" "$(cksum < "$EXC")"
+write "another block" .more/
+assert_eq "another marker gets a block of its own behind it" \
+  "$(printf '# top\n*.log\n'; block_of "$MARKER" .new/; block_of "another block" .more/)" "$(cat "$EXC")"
+{ printf '# top\n'; block_of "$MARKER" .new/; printf '*.log'; } > "$EXC"; write "$MARKER" .new/
+assert_eq "a block that is up to date stays where it is" "$(printf '# top\n'; block_of "$MARKER" .new/; printf '*.log')" "$(cat "$EXC")"
+printf '*.log' > "$EXC"; write "$MARKER" .new/
+assert_eq "a last line without its newline is not joined with the block" "$(printf '*.log\n'; block_of "$MARKER" .new/)" "$(cat "$EXC")"
+
 # --- Test 5: re-include direction → parent-dir-excluded carve-out trackable --
+# spectra-scenario: git-ignore-block-writer-helper / A path below an ignored folder is re-included / the chain of a nested path
 R="$(mk)" || exit 1
 printf '.claude/\n' > "$R/.gitignore"
 require "re-include precheck: path ignored before carve-out" git -C "$R" check-ignore -q .claude/.idd/issue-runs/x.jsonl
 bash "$SCRIPT" --target "$R/.gitignore" --marker "$MARKER" --direction re-include ".claude/.idd/issue-runs"
 refute  "re-include: issue-runs now trackable"          git -C "$R" check-ignore -q .claude/.idd/issue-runs/x.jsonl
 require "re-include: sibling .claude/other still ignored" git -C "$R" check-ignore -q .claude/other/y
+assert_eq "re-include: the lines for every folder on the way" \
+  '!.claude .claude/* !.claude/.idd .claude/.idd/* !.claude/.idd/issue-runs' "$(sed -n '/^# >>>/,/^# <<</p' "$R/.gitignore" | sed '1d;$d' | tr '\n' ' ' | sed 's/ $//')"
 
 # --- Test 6: usage errors -----------------------------------------------------
 bash "$SCRIPT" --target /tmp/x --marker m --direction bogus foo 2>/dev/null

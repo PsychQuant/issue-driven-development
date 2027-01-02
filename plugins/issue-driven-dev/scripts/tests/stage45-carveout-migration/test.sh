@@ -49,6 +49,7 @@ apply_stage45_carveout() { # path of the .gitignore → 0, or 1 when the branch 
 }
 
 # --- Test 1: fresh .gitignore with .claude/ → carve-out makes run-log trackable
+# spectra-scenario: git-ignore-block-writer-helper / The run log is ignored in the user's own repository / the run log and its neighbours
 R="$(mk)" || exit 1; G="$R/.gitignore"
 printf '.claude/\n' > "$G"
 require "fresh precheck: run-log ignored before" git -C "$R" check-ignore -q .claude/.idd/issue-runs/x.jsonl
@@ -58,6 +59,7 @@ require "fresh: sibling .claude/other still ignored" git -C "$R" check-ignore -q
 refute  "fresh: bare .claude/ line removed"      grep -qxF ".claude/" "$G"
 
 # --- Test 2: MIGRATION — pre-#192 OLD-format block stripped, no duplicate ------
+# spectra-scenario: git-ignore-block-writer-helper / A block from before the helper / the older block is replaced once
 R="$(mk)" || exit 1; G="$R/.gitignore"
 {
   printf '# user top\n*.log\n.claude/\n'
@@ -74,6 +76,8 @@ assert_grep "migration: user top preserved"       "# user top" "$(cat "$G")"
 assert_grep "migration: user AFTER section preserved" "# user section AFTER block" "$(cat "$G")"
 require "migration: user *.log still effective"   git -C "$R" check-ignore -q debug.log
 require "migration: user build/ still effective"  git -C "$R" check-ignore -q build/x
+BEFORE="$(cksum < "$G")"; apply_stage45_carveout "$G"
+assert_eq "migration: a second run changes nothing" "$BEFORE" "$(cksum < "$G")"
 
 # --- Test 3: idempotent — run the refactored flow twice → one block -----------
 R="$(mk)" || exit 1; G="$R/.gitignore"
