@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # verify-round suite — scripts/verify-round.py, the mechanical parts of one /idd-verify round
 # (#349, #378, #472, #489, #504, #537, #561, #632, #643, #743, #872, #987; rounds.sh: #514, #596, #616, #629, #634, #647, #782, #798;
-# prompts.sh: #887).
+# prompts.sh: #887; checkpoint.sh: #417).
 # `gh` is a stand-in that renders markdown with the pinned parser; codex-call is a stand-in that records its arguments.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -510,5 +510,6 @@ vr engine-copy --from "$W/no.js" --session "$R"; assert_exit "no engine: exit 2"
 
 . "$HERE/rounds.sh"
 . "$HERE/prompts.sh"
+. "$HERE/checkpoint.sh"
 
 print_summary "verify-round"

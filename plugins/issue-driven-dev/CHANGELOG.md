@@ -96,6 +96,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Binary files … differ`, its lines are put into the diff, up to 200,000 bytes a round. The prompt of each seat names the files
   whose content is still not shown, such as pictures; one that nobody read is reported as not reviewed. Changes
   `idd-887-lens-prompt`, `idd-887-integration-findings-d`, `idd-887-integration-findings-h`.
+- **A verify round that was cut off goes on from what its reviewers had saved (#417).** With parallel-ai-agents 2.26.0 or newer
+  the reviewers of the workflow engine save what they find while they work. When the engine stops before it is done,
+  `/idd-verify` lists on the terminal how far each reviewer came and what it found, posts nothing, tags nothing, keeps the
+  round and ends with `Verify stopped: workflow engine …`; `/idd-all` stops there. The next `/idd-verify` of the same issue
+  compares the kept round with the new one, and goes on with it when the diff, the commits, the issue, the earlier rounds, the
+  attachments and the review rules are the same; else it starts from the beginning and names what differs. A round that may
+  still be running in another session is left alone for 60 minutes after its last saved result, unless it is marked as
+  over. The reviewers that had not finished go on; those that had are run again by the engine, which can use the quota of
+  Codex a second time. The Engine line of the report names the reviewers that went on and those that could not save. An older
+  engine works as before, and a round that was cut off starts from the beginning. New in `scripts/verify-round.py`: `partial`
+  and `resumable`. Change `idd-417-engine-checkpoint`.
 - **`/idd-all` says when a merge of the default branch put the issue's changelog entry below a released version (#897).**
   When a new version is released while a branch is open, git merges the entry of the branch into the section of that
   version, without a conflict. After such a merge `catch-up.sh` prints one more line, `→ Changelog: <path> line <n> is
@@ -399,6 +410,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   issue, the earlier rounds, the list of attachments and the writes outside the diff, on both backends; the diff is read as
   strictly as before. The text the workflow engine itself puts around the issue belongs to parallel-ai-agents and is not
   changed here. Change `idd-987-command-in-context`.
+- **A verify round no longer leaves the text of the issue behind in `~/.cache/pai-ensemble` (#417).** From 2.26.0 on
+  parallel-ai-agents saves the results of its reviewers, and without a folder from the caller it keeps them there for good,
+  with the whole context of the review in `args.json`. The folder is now in the round's own directory and goes with it. What
+  earlier rounds left is not deleted for you: remove `~/.cache/pai-ensemble` when you need nothing in it. Change
+  `idd-417-engine-checkpoint`.
 - **Reviewers no longer report that an archived change does not agree with the code (#901).** The documents of an archived
   change are never rewritten, but the rules of the reviewers did not say so, and a row nobody may fix came back in every
   round or ended as a follow-up issue without work. The rules of every seat now say that such a document is no finding,

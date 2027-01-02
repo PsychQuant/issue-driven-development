@@ -2050,7 +2050,8 @@ FALLBACK = False                                     # #602 r1: once Phase 4 cou
 while True:
     Skill(skill="issue-driven-dev:idd-verify", args=VERIFY_ARGS)
     # >>> phase4-probe-stop
-    # #629: idd-verify ended before it dispatched a reviewer (attended: the person chose to wait or to cancel). Nothing
+    # #629: idd-verify ended before it dispatched a reviewer (attended: the person chose to wait or to cancel). #417: or the
+    # workflow engine did not finish, and its partial results are no report; the next verify of the same commits goes on from them. Nothing
     # was verified: no gate, no next, no fix, no push and no pull request. The commits stay on the branch. The clean-up
     # removes the record and the unattended marker of this run only, in one command (#634):
     # `close-stage.py reset … --run-id <the run_id Step 0.7 printed> --finish yes`; exit 4: another run owns them, nothing is removed.
@@ -2979,7 +2980,7 @@ fi
 | spectra-propose 遇到 unrecoverable validation error | Phase 3b abort,artifacts 保留,提示手動 `/spectra-propose` |
 | spectra-apply 留下 unfinished tasks | 不 abort — Phase 4 verify 會抓出來 |
 | 到輪數上限仍有 Blocking（沒有停止模式） | 開 PR，正文寫明還沒過，Phase 5c 不 merge；`Stopped:` 之後逐列列出剩下的 finding。其中有安全漏洞才 abort、不 push |
-| `idd-verify` 以 `Verify stopped:` 結束（#629） | 沒有 verify 過：不修、不 push、不開 PR，commits 留在 branch；只清這次 run 自己的紀錄（#634） |
+| `idd-verify` 以 `Verify stopped:` 結束（沒有派出審查者，#629；或引擎沒有跑完，#417） | 沒有 verify 過：不修、不 push、不開 PR，commits 留在 branch；只清這次 run 自己的紀錄（#634） |
 | 停止模式停下而不合併（#595） | 開 PR、寫明 `next` 的原因，Phase 5c 不 merge。帶 `--review` 而 gate 乾淨時，PR 正文與沒有停止模式的 `--review` run 相同；剩下的列裡有安全漏洞就 abort、不 push（#886） |
 | `--in-chain` 或 rest mode 用在 Claude Code 雲端 session（#416） | Step 0.1 拒絕，照 `reason` 告訴使用者改怎麼跑 |
 | 雲端 session 沒裝 ralph-loop 而 interaction 是 unattended（#416） | Step 0.6 收掉剛建的 branch 後 abort，不降級；印出要加進 setup script 的那一行 |

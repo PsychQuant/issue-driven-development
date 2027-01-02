@@ -149,6 +149,7 @@ except Stopped as exc:
 PY
 }
 assert_eq "verify ended at the probe: no gate, no fix" "stopped" "$(stopped "Verify stopped: cross-model probe — the quota is used up")"
+assert_eq "the workflow engine did not finish (#417): the same" "stopped" "$(stopped "Verify stopped: workflow engine run wf_1 did not finish — run the same /idd-verify again")"
 assert_eq "verify posted its report: the loop goes on" "goes on" "$(stopped "→ idd-update #7")"
 LOOP="$(sed -n '/^### Phase 4: Verify Loop/,/^\*\*輪數由/p' "$SKILL")"
 # spec-example: idd-pr-hitl-modes / what becomes of a run at its limit
