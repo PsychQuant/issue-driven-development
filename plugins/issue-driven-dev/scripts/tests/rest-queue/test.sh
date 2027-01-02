@@ -218,6 +218,7 @@ spelt() { # how → the directory of #5 spelt that way, or nothing when this sys
   [ -n "$d" ] && [ "$d" != "$(dir_of 5)" ] && [ -d "$d" ] && [ "$(cd "$d" && pwd -P)" != "" ] && printf '%s' "$d"
 }
 push_setup() { new "$1" 5 9; begin; K=$(run_token); D=$(dir_of 5); git -C "$D" checkout -q -b idd/5-x; printf 'w\n' > "$D/w.txt"; git -C "$D" add w.txt; git -C "$D" -c user.email=t@example.test -c user.name=t commit -q -m "w (#5)"; }
+deliver() { FX="$S/fx" IDD_GH="$S/gh/gh" PATH="$S/gh:$PATH" python3 "$HERE/../../deliver.py" "$@" --cwd "$D" --repo "$REPO" --issue 5 --branch idd/5-x > "$S/out" 2> "$S/err"; echo "$?|$(on_origin)|$(jq -r 'map("\(.draft)") | join(",")' "$S/fx/prs.json" 2> /dev/null || echo none)"; }
 on_origin() { git --git-dir "$(origin_of "$T")" rev-parse -q --verify refs/heads/idd/5-x > /dev/null 2>&1 && echo yes || echo no; }
 on_origin_ref() { git --git-dir "$(origin_of "$T")" rev-parse -q --verify "$1" > /dev/null 2>&1 && echo yes || echo no; }
 first_para() { awk -v h="$1" 'index($0, h) == 1 {f=1; next} f && NF {p=1; print; next} f && p {exit}' "$SKILL"; }
@@ -1600,6 +1601,11 @@ assert_output_grep "start: and #5 is on a line of its own, as a candidate with a
 assert_eq "local branch: next hands out #9" "9" "$(run next | jget next)"
 assert_eq "local branch: #5 is recorded as stopped with the branch" "stopped|existing work: local branch idd/5-old" \
   "$(python3 -c 'import json,sys; a=json.load(open(sys.argv[1]))["attempts"][0]; print(a["outcome"] + "|" + a["reason"]) if a["issue"] == 5 else print("not #5")' "$(state_file)")"
+
+# spectra-scenario: idd-run-receipt / The issue of a receipt is run again (#903): a branch that only holds a receipt is no work
+new receipt-branch 5
+git -C "$T" branch idd/5-old "$(git -C "$T" -c user.email=t@example.test -c user.name=t commit-tree 'HEAD^{tree}' -p HEAD -m "chore: hand over (#5)" -m "Idd-Receipt: no file is changed")"
+run start --path PR --review no > "$S/start.out" 2>&1; assert_eq "a local branch with only a receipt: #5 is handed out" "5" "$(run next | jget next)"
 new local-branch-other 5 9
 git -C "$T" branch idd/50-x; git -C "$T" branch idd/5x
 assert_eq "local branch: a branch of another issue does not count" "5" "$(run start --path PR --review no > /dev/null 2>&1; run next | jget next)"
@@ -2556,6 +2562,17 @@ printf '[{"url":"https://github.com/o/r/pull/12","isCrossRepository":false,"auth
 python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch idd/5-x --rest-token "$K" --base main --pr-title-file "$S/title" --pr-body-file "$S/body" > "$S/out" 2> "$S/err"
 assert_eq "push with the pull request, one open of this account: exits 0 and prints its URL" "0|pr: https://github.com/o/r/pull/12" "$?|$(grep '^pr:' "$S/out")"
 assert_true "push with the pull request, one open: its body is refreshed and none is opened" 'grep -q "\"pr\", \"edit\", \"https://github.com/o/r/pull/12\"" "$G/calls.log" && ! grep -q "\"pr\", \"create\"" "$G/calls.log"'
+python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch idd/5-x --rest-token "$K" --base main --pr-title-file "$S/title" --pr-body-file "$S/body" --draft yes --ready yes > /dev/null 2>&1
+assert_exit "push: a draft and ready at once: exits 64" 64 "$?"
+# spectra-scenario: idd-run-receipt / A stop of a rest issue (#903): deliver.py hands over through this push, with the token
+push_setup deliver; K2="$K"; mkdir -p "$S/fx" "$S/gh"; cp "$HERE/../deliver/fake-gh.py" "$S/gh/gh"; chmod +x "$S/gh/gh"; echo "A title" > "$S/fx/title"
+git -C "$D" config user.email 1+me@users.noreply.github.com; git -C "$D" config user.name me
+git -C "$D" -c core.editor=true commit -q --amend --no-edit --reset-author
+assert_eq "deliver, without the token of the run: exits 4, nothing leaves" "4|no|none" "$(deliver stop --path PR --reason ci-failed --security no)"
+assert_eq "deliver, with it: a draft pull request" "0|yes|true" "$(deliver stop --path PR --reason ci-failed --security no --rest-token "$K2")"
+printf 't\n' > "$S/title"; printf 'b\n' > "$S/body"
+assert_eq "push --ready yes: the later run that passed verify takes the draft mark off" "0|false" \
+  "$(FX="$S/fx" IDD_GH="$S/gh/gh" python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch idd/5-x --rest-token "$K2" --base main --pr-title-file "$S/title" --pr-body-file "$S/body" --ready yes > /dev/null 2>&1; echo $?)|$(jq -r '.[0].draft' "$S/fx/prs.json")"
 push_setup push-pr-taken; printf 't\n' > "$S/title"; printf 'b\n' > "$S/body"; run start --path PR --review no --take-over > /dev/null 2>&1; : > "$G/calls.log"
 python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch idd/5-x --rest-token "$K" --base main --pr-title-file "$S/title" --pr-body-file "$S/body" > /dev/null 2>&1
 assert_eq "push with the pull request, the run taken over, the earlier token: exits 4 and origin does not have the branch" "4|no" "$?|$(on_origin)"

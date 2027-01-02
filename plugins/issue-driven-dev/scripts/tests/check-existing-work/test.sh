@@ -626,4 +626,18 @@ assert_eq "--skip-branches does not look at origin" "[]" "$(kinds "$OUT" 11)"
 cg remote set-url origin https://gitlab.example/acme/app.git; OUT=$(crun)
 assert_grep "origin on another host: a note says its pull requests were not looked at" "were not looked at" "$(field "$OUT" "' '.join(d.get('notes', []))")"
 
+# ── a branch that only holds the receipt of a run that stopped (#903) ───────
+# spectra-scenario: idd-existing-work-lookup / The branch of a stopped run without work
+echo "receipt-only"
+RC_MSG=$'chore: hand over a run that stopped (#903)\n\nRefs #903\n\nIdd-Receipt: no file is changed'
+reset_fx; issue 903 OPEN $ISSUE_T; TIP903=$(mkbr idd/903-a-title "$RC_MSG"); pr open 61 idd/903-a-title "$TIP903" $NEWER "" $'Refs #903\n\nreceipt'
+OUT=$(run 903)
+assert_eq "its branch and its PR count for no verdict" clear "$(verdict "$OUT" 903)"
+assert_eq "… and are listed all the same" "['E1', 'E4'] 2" "$(field "$OUT" "[e['kind'] for e in d['issues']['903']['evidence'] if e.get('receipt_only')]") $(field "$OUT" "len([e for e in d['issues']['903']['evidence'] if e['kind'] != 'E6'])")"
+assert_grep "… and the reason names them" "PR #61 (holds only the receipt of a run that stopped)" "$(field "$OUT" "d['issues']['903']['reason']")"
+issue 904 OPEN $ISSUE_T; mkbr idd/904-claim "claim (#904)" > /dev/null
+assert_eq "an empty commit without that line is a person's claim: still work" resume "$(verdict "$(run 904)" 904)"
+( cd "$W/work" && git "${GIT_ENV[@]}" checkout -q idd/903-a-title && echo w > w903 && git "${GIT_ENV[@]}" add w903 && git "${GIT_ENV[@]}" commit -q -m "feat: w (#903)" && git "${GIT_ENV[@]}" push -q origin idd/903-a-title 2>/dev/null; git "${GIT_ENV[@]}" checkout -q main )
+assert_eq "with a commit that changes a file it is work again" resume "$(verdict "$(run 903)" 903)"
+
 print_summary "check-existing-work"

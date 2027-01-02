@@ -130,6 +130,7 @@ import openpr  # noqa: E402  which open pull request a rest run goes on with (#9
 import issuerefs  # noqa: E402  the one definition of "this text references issue N" (#368)
 import configcopy  # noqa: E402  the user's local.json, taken along into the directory of an issue (#856)
 import mainworktree  # noqa: E402  where that file is when --cwd is a linked worktree (#865)
+import receipt  # noqa: E402  which branches only hold the receipt of a run that stopped (#903)
 import rendered  # noqa: E402  GitHub's rendering of a body
 import reststate  # noqa: E402  what a run state is: read here and by the close stage
 import tracker  # noqa: E402  what makes an issue a tracker (#357): a label, or Phase: tracking in the body
@@ -732,14 +733,21 @@ def ensure_dirs_ignored(top):
                    f"made — add the line {WORKTREES}/ to .git/info/exclude, then start again")
 
 
-def idd_branches(cwd):
-    """{issue number: [local branch names idd/N or idd/N-…]} of the repository the run was started in."""
+def receipt_only(cwd, base, ref):
+    """Whether a local branch only holds the receipt of a run that stopped (#903, lib/receipt.py): no work of an issue."""
+    return receipt.only_receipts(lambda args: run_cmd([*GIT, "-C", cwd] + args)[:2], base, ref)
+
+
+def idd_branches(cwd, default=None):
+    """{issue number: [local branch names idd/N or idd/N-…]} of the repository the run was started in. With `default`,
+    without those that only hold the receipt of a run that stopped."""
+    base = base_of(cwd, default) if default else None
     out = git(cwd, ["for-each-ref", "--format=%(refname)", "refs/heads/idd/"], "could not list the local branches",
               f"check that git can read this working tree, {AGAIN}")
     found = {}
     for ref in out.splitlines():
         m = re.match(r"^refs/heads/idd/(0|[1-9][0-9]*)(?:-.*)?$", ref)   # BRANCH_OF, for any issue number as it is written (no leading zero)
-        if m:
+        if m and not (base and receipt_only(cwd, base, ref)):
             found.setdefault(int(m.group(1)), []).append(ref[len("refs/heads/"):])
     return {n: sorted(b) for n, b in found.items()}
 
@@ -756,19 +764,26 @@ def named_by(subject, message):
     return set(issuerefs.numbers(end.group(1))[1] if end else []) | set(issuerefs.numbers(message, issuerefs.COMMIT_REFS)[0])
 
 
+def base_of(cwd, default):
+    """The default branch to compare with: origin's as of the last fetch here, or the local one; None with neither."""
+    return next((r for r in (f"refs/remotes/origin/{default}", f"refs/heads/{default}")
+                 if git_ok(cwd, ["rev-parse", "--verify", "--quiet", r + "^{commit}"])), None)
+
+
 def idd_commits(cwd, default):
     """({issue number: [(local branch, abbreviated commit), …]}, compared) for the commits of the local idd/* branches that the
     default branch does not have (#857): a branch that holds the work of several issues carries only one number in its
     name. The default branch is origin's as of the last fetch here, or the local one when there is none; with neither,
     nothing can be compared and `compared` is False."""
-    base = next((r for r in (f"refs/remotes/origin/{default}", f"refs/heads/{default}")
-                 if git_ok(cwd, ["rev-parse", "--verify", "--quiet", r + "^{commit}"])), None)
+    base = base_of(cwd, default)
     todo = f"check that git can read this working tree, {AGAIN}"
     refs = git(cwd, ["for-each-ref", "--format=%(refname)", "refs/heads/idd/"], "could not list the local branches", todo).splitlines()
     if base is None:
         return {}, not refs
     found = {}
     for ref in sorted(refs):
+        if receipt_only(cwd, base, ref):
+            continue
         out = git(cwd, ["log", "--format=%h%x00%s%x00%B%x1e", ref, "--not", base, "--"], f"could not read the commits of {one_line(ref, 120)}", todo)
         for entry in out.split("\x1e"):
             sha, subject, message = (entry.strip("\n").split("\0", 2) + ["", ""])[:3]
@@ -1625,7 +1640,7 @@ def cmd_start(argv):
     unreported = [] if resumed else forgotten(st if st is not None else other) if (st or other) else []   # a run nobody ended with its report
     gate_configured(cwd, "no run is begun" if not resumed else "nothing is changed")   # before the list and before any issue (#856)
     lst = listing(repo)   # before anything is written: a failed read leaves no run behind
-    branches = idd_branches(cwd)
+    idd_branches(cwd)   # one that cannot be read stops here, before anything of the run is made
     differs = ""
     if resumed:
         if st["review"] and not review:
@@ -1683,7 +1698,7 @@ def cmd_start(argv):
     if flight:
         out.append(f"in flight, no result recorded yet: #{flight['issue']}" + (f" in {flight['dir']}" if flight.get("dir") else ""))
     mine = {x["issue"] for x in st["attempts"] if x.get("dir")}   # the directories of this run are not existing work
-    commits, compared = idd_commits(cwd, st["default"])
+    branches, (commits, compared) = idd_branches(cwd, st["default"]), idd_commits(cwd, st["default"])
     out.append("\n".join(list_lines(lst, attempted, branches, {n: p for n, p in kept_dirs(top).items() if n not in mine}, commits)))
     out += pulls
     if not compared:
@@ -1839,7 +1854,7 @@ def cmd_next(argv):
                          **taken_over(flight)})
     attempted = {x["issue"] for x in st["attempts"]}
     todo = [n for n in lst["order"] if n not in attempted]
-    branches, commits = idd_branches(cwd), idd_commits(cwd, st["default"])[0]
+    branches, commits = idd_branches(cwd, st["default"]), idd_commits(cwd, st["default"])[0]
     where = None   # the repository of the existing-work check, made once for this call
     while todo:
         n = todo.pop(0)

@@ -58,6 +58,9 @@
 # whether its author can write.
 # A PR list at its limit (100) makes the verdict `unknown`, with one exception (#471): the merged list, for an issue
 # created after the oldest merged PR that was read (the list is newest-created first, so no unread one qualifies).
+# receipt-only (#903): a branch whose own commits all carry the line `Idd-Receipt: …` and change no file (scripts/lib/receipt.py)
+# only holds the receipt of a run that stopped. Such a branch, and the PR from it, are listed with `"receipt_only": true` and
+# count for no verdict; "reason" names them. git decides that, never the text of a PR.
 # stale-merged: the branch tip equals the head commit of a merged PR (decided by commit, not by name).
 # Branches come from `git fetch` + remote-tracking refs, so --cwd must be a clone of the repo. The default branch
 # comes from GitHub (repo-view), not from the clone's origin/HEAD (which can be stale).
@@ -78,8 +81,9 @@ try:
     from commentauthor import TRUSTED, association
     import gh_rest
     import issueprs
+    import receipt
 except ImportError as e:
-    print(f"check-existing-work.sh: cannot load scripts/lib/issuerefs.py, commentauthor.py, gh_rest.py and issueprs.py ({e}); no result", file=sys.stderr)
+    print(f"check-existing-work.sh: cannot load scripts/lib/issuerefs.py, commentauthor.py, gh_rest.py, issueprs.py and receipt.py ({e}); no result", file=sys.stderr)
     sys.exit(1)
 
 LIMIT = 100
@@ -297,6 +301,14 @@ def unmerged(oid):   # an empty branch, or one merged by rebase or fast-forward,
     return r is None or r.returncode != 0 or r.stdout.strip() != "0"
 
 
+def holds_only_a_receipt(ref):
+    base = f"refs/heads/{default}" if no_remote else f"refs/remotes/origin/{default}"
+    ask = lambda a: (lambda done: (done.returncode, done.stdout))(run(["git", "-C", cwd] + a))
+    return bool(default) and receipt.only_receipts(ask, base, ref)
+
+
+receipt_heads = {b for refs, where in ((branches, "refs/remotes/origin/"), (local_only, "refs/heads/")) for b in refs
+                 if b != default and any(own(b, n) for n in issues) and holds_only_a_receipt(where + b)}
 commit_refs = {}  # branch -> [commit message, ...] not on the default branch
 if default:
     for b in branches:
@@ -448,9 +460,14 @@ for n in issues:
         if own(b, n) and local_only[b] not in merged_heads and unmerged(local_only[b]):
             ev.append({"kind": "E4", "ref": f"local branch {b}", "branch": b, "local": True})
 
-    claims = [e for e in ev if e["kind"] == "E1" or (e["kind"] == "E7" and e["trusted"])]   # this PR addresses the issue
-    blocking = [e for e in ev if (e in claims and not e["own"]) or (e["kind"] == "E3" and not e["excused"])]
-    resume = [e for e in ev if (e in claims and e["own"]) or e["kind"] == "E4"]
+    for e in ev:
+        if e["kind"] in ("E1", "E4", "E7") and e.get("own", True) and e.get("head", e.get("branch")) in receipt_heads:
+            e["receipt_only"] = True
+            shown_only.append(f"{e['ref']} (holds only the receipt of a run that stopped)")
+    work = [e for e in ev if not e.get("receipt_only")]
+    claims = [e for e in work if e["kind"] == "E1" or (e["kind"] == "E7" and e["trusted"])]   # this PR addresses the issue
+    blocking = [e for e in work if (e in claims and not e["own"]) or (e["kind"] == "E3" and not e["excused"])]
+    resume = [e for e in work if (e in claims and e["own"]) or e["kind"] == "E4"]
     if blocking:
         verdict, reason = "blocked", "; ".join(f"{e['ref']} ({e['kind']})" for e in blocking)
     elif code and unread:   # a pull request that blocks may be among those not read (#861)
