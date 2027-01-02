@@ -859,13 +859,14 @@ if command -v idd-route &>/dev/null; then
   TIER=$(. "${CLAUDE_PLUGIN_ROOT}/scripts/lib/actionability.sh" &&
     idd_parse_complexity "$(printf '### Complexity\n%s\n' "$COMPLEXITY")" 2>/dev/null) || TIER=""
   [ "$TIER" != SDD-warranted ] || TIER=Spectra
+  SIGNALS=$(printf '%s\n' "$SIGNALS" | sed 's/ *, */,/g')
 
   if [ -z "$TIER" ]; then
-    echo "→ idd-route recommend: not called: COMPLEXITY gives no tier (Simple, Plan or Spectra): $COMPLEXITY"
+    echo "→ idd-route recommend: not called: COMPLEXITY gives no tier (Simple, Plan or Spectra)"
   elif ! [[ "$SCOPE_LOC" =~ ^[0-9]+$ ]]; then
-    echo "→ idd-route recommend: not called: SCOPE_LOC is not a whole number: $SCOPE_LOC"
-  elif ! [[ "$SIGNALS" =~ ^[A-Za-z0-9_,-]*$ ]]; then
-    echo "→ idd-route recommend: not called: SIGNALS is not a list of words separated by commas: $SIGNALS"
+    echo "→ idd-route recommend: not called: SCOPE_LOC is not a whole number"
+  elif ! [[ "$SIGNALS" =~ ^([a-z][a-z0-9_]*(,[a-z][a-z0-9_]*)*)?$ ]]; then
+    echo "→ idd-route recommend: not called: SIGNALS is not a list of signal words separated by commas"
   else
     # The agents recorded so far, so a new model is a candidate from its first record (#950).
     CANDIDATES=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/route-candidates.py" "$STATS" "$GLOBAL") || CANDIDATES="codex-xhigh,claude"
@@ -885,8 +886,10 @@ fi
 
 The block ends with one line, `→ idd-route recommend: …`:
 
-- `exit 0` or `exit 3`: append the section below to the diagnosis comment, from the JSON above that line.
-- `not called: …`: a value was not filled in or has the wrong shape. Correct the one it names and run the block again.
+- `exit 0`: append the section below to the diagnosis comment, from the JSON above that line.
+- `exit 3`: the same without the line `**Expected**`: the static rules have no recorded rounds to expect anything from.
+- `not called: …` because the diagnosis itself has no tier (a meeting) or puts the work off (`Simple when triggered`): no section, and do not change the Complexity. Go on with the diagnosis.
+- `not called: …` for another reason: a value was not filled in or has the wrong shape. Correct the one it names and run the block again.
 - any other exit: no section. Tell the user the message above the line, and go on with the diagnosis.
 
 ```markdown

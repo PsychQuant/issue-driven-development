@@ -36,7 +36,7 @@ idd-close     ─→  ~/bin/idd-route update-outcome ... --outcome merged|abando
 ## Hard binary requirement: `~/bin/idd-route`
 
 - Skills check binary existence with `command -v idd-route`
-- If missing: log `idd-route not installed; recommendation skipped` to stderr, **proceed without recommendation** (don't break IDD flow)
+- If missing: print nothing and **go on** without a recommendation or a record (don't break IDD flow)
 - Install via:
   - Recommended: `claude plugin install idd-route@issue-driven-development` (auto-downloads via wrapper)
   - Manual: `cli-tools:cli-install PsychQuant/idd-route-swift`
@@ -142,7 +142,7 @@ Detection is heuristic; false positives are OK (signal vocabulary is information
 | `~/.cache/idd-route/disabled` flag file | Skills skip all `idd-route` calls entirely |
 | `<repo>/.claude/idd-route.json` `{"enabled": false}` | Per-project skip |
 | `~/.cache/idd-route/config.json` `{"global_mirror": false}` | Per-machine: don't mirror to global |
-| Uninstall `idd-route` plugin (binary missing) | Skills auto-skip with stderr log |
+| Uninstall `idd-route` plugin (binary missing) | Skills skip the calls and print nothing |
 
 ---
 

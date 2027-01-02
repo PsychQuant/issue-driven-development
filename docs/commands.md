@@ -349,7 +349,7 @@ What a person does about each group: remove the `parking-lot` label (or apply it
 | Arg | Effect |
 |---|---|
 | `<repo-path>` (positional) | Repo whose `.claude/.idd/routing-stats.jsonl` to read |
-| `--decay-half-life-days N` | Half-life named in the last line of the summary (default = 30); it weighs old outcomes in `/idd-route-recommend` and does not change the tables |
+| `--decay-half-life-days N` | Half-life named in the last line of the summary (default = 30); it changes neither the tables nor a recommendation, which always uses 30 |
 
 **Workflow position**: ad-hoc inspection — debug why a recommendation is what it is, sanity-check what got recorded.
 
@@ -359,7 +359,7 @@ What a person does about each group: remove the `parking-lot` label (or apply it
 
 ### `/idd-route-backfill`
 
-**Goal**: One-shot seed of `routing-stats.jsonl` from historical verify comments — counts the blocking, medium and low findings of the last verify comment of each closed issue and writes one past outcome per issue. Complexity (`Simple`), round trips (1) and outcome (`merged`) are fixed values of the pinned binary, not read from the issue. The cold-start cure for small `Simple` issues.
+**Goal**: One-shot seed of `routing-stats.jsonl` from historical verify comments — counts the blocking, medium and low findings of the last verify comment of each closed issue and writes one past outcome per issue. Complexity (`Simple`), round trips (1) and outcome (`merged`) are fixed values of the pinned binary, not read from the issue. The last comment that holds `Verify:`, `Verify Report` or `Verify (via PR` counts as the verify comment, whoever wrote it, also when it is a closing summary or the pointer to a pull request. `HIGH` and `CRITICAL` findings are not counted, so the records of today's reports hold no blocking finding and get the highest score.
 
 **Syntax**: `/idd-route-backfill <owner/repo> <repo-path> [--since YYYY-MM-DD]`
 
@@ -371,7 +371,7 @@ What a person does about each group: remove the `parking-lot` label (or apply it
 | `<repo-path>` | Local repo where stats file lives |
 | `--since YYYY-MM-DD` | Only issues closed on or after this date (default = no limit); at most 200 issues either way |
 
-The first run only counts (`--dry-run`); it writes after you have seen the counts and agreed. The pinned binary never ends when the comments of one issue are longer than 64 KB; `--since` with a date after that issue was closed goes around it.
+The first run only counts (`--dry-run`); it writes after you have seen the counts and agreed. The pinned binary never ends when the comments of one issue are longer than 64 KB; `--since` with a date after the last such issue was closed goes around them.
 
 **Workflow position**: run once after installing `idd-route` on a repo with existing verify history.
 

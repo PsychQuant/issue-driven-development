@@ -1,7 +1,7 @@
 ---
 name: idd-route-backfill
 description: |
-  一次性 seed routing-stats.jsonl — 從 GH 歷史 verify comments 數出 blocking / medium / low findings，每張跑過 verify 的已關 issue 寫一筆過去資料；complexity、round_trips、outcome 是固定值，不是從留言讀的。先試算筆數，使用者同意才寫入。
+  一次性 seed routing-stats.jsonl — 從 GH 歷史 verify comments 數出 blocking / medium / low findings，每張留言看起來跑過 verify 的已關 issue 寫一筆過去資料；complexity、round_trips、outcome 是固定值，不是從留言讀的。先試算筆數，使用者同意才寫入。
   Cold start 救星：新 marketplace 跑 idd-diagnose 就有資料推薦（只限 Simple 的小改動）、不只 static heuristic。
   Use when: 新 repo 第一次裝 idd-route；已有歷史 verify comments 但都在 GH issue 上沒寫進 stats.jsonl；想補做之前手動 verify 的記錄。
   防止的失敗：永遠在 cold start fallback；過去手動 verify 的 30 個 outcome 都浪費掉。
@@ -33,18 +33,19 @@ REPO_PATH='<repo_path>'
 SINCE='<since>'
 DRY_RUN='yes'   # only count; no (write) only after the user has seen the counts and agreed
 
-# The line was left as it is: no limit.
-case "$SINCE" in '<'*) SINCE='' ;; esac
+# The line was left as it is: no limit. (In two pieces, so that a replacement of the placeholder leaves this line alone.)
+case "$SINCE" in '<'"since>") SINCE='' ;; esac
 
 STOP=''
-if ! [[ "$GH_REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then STOP="GH_REPO is not owner/repo: $GH_REPO"
-elif [ ! -d "$REPO_PATH" ]; then STOP="REPO_PATH is not a folder: $REPO_PATH"
-elif [ -n "$SINCE" ] && ! [[ "$SINCE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then STOP="SINCE is not YYYY-MM-DD: $SINCE"
-elif [ "$DRY_RUN" != yes ] && [ "$DRY_RUN" != no ]; then STOP="DRY_RUN is neither yes nor no: $DRY_RUN"
+if ! [[ "$GH_REPO" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9_.-]+$ ]] || [[ "$GH_REPO" == */. || "$GH_REPO" == */.. ]]; then STOP="GH_REPO is not owner/repo"
+elif [[ "$REPO_PATH" != /* ]] || [ ! -d "$REPO_PATH" ]; then STOP="REPO_PATH is not the full path of a folder"
+elif ! REPO_PATH=$(realpath "$REPO_PATH" 2>/dev/null); then STOP="REPO_PATH could not be resolved by realpath"
+elif [ -n "$SINCE" ] && ! [[ "$SINCE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then STOP="SINCE is not YYYY-MM-DD"
+elif [ "$DRY_RUN" != yes ] && [ "$DRY_RUN" != no ]; then STOP="DRY_RUN is neither yes nor no"
 fi
 [ -z "$STOP" ] || { echo "idd-route backfill: not run: $STOP" >&2; exit 1; }
 
-STATS=$(realpath "$REPO_PATH")/.claude/.idd/routing-stats.jsonl
+STATS="$REPO_PATH/.claude/.idd/routing-stats.jsonl"
 [ "$DRY_RUN" = yes ] || DRY_RUN=''
 
 "${CLAUDE_PLUGIN_ROOT}/bin/idd-route-wrapper.sh" backfill \
@@ -54,15 +55,19 @@ STATS=$(realpath "$REPO_PATH")/.claude/.idd/routing-stats.jsonl
   ${DRY_RUN:+--dry-run}
 ```
 
-1. 第一次照 `DRY_RUN='yes'` 跑，什麼都不寫。把 `backfilled`（會寫入的筆數）與三個 `skipped_` 的筆數告訴使用者，附上〈Agent 欄的意思〉的那兩點。
-2. `backfilled` 大於 0 才用 AskUserQuestion 問要不要寫入。同意就把 `DRY_RUN` 改成 `'no'`、其他值不變，再跑一次；不同意就結束。
+1. 第一次照 `DRY_RUN='yes'` 跑，什麼都不寫。把 `backfilled`（會寫入的筆數）與三個 `skipped_` 的筆數告訴使用者，附上〈Agent 欄的意思〉的那兩點，以及這三點（見〈解析規則〉）：
+   - 除非報告用 `P1` 或 `BLOCKING`，紀錄的分數是最高的 1.0：一個 agent 有 5 筆、而且都是這樣的紀錄時，小的 `Simple` issue 的推薦上，別的 agent 最多與它同分。
+   - 每張 issue 讀的是最後一則看起來像 verify report 的留言（內文有 `Verify:` 就算），Closing Summary 與 PR 模式的指標留言也算，所以有些紀錄的數字不是 verify report 的。
+   - 執行檔不看留言是誰寫的：公開的 repo 裡，任何帳號的留言都可能取代真的報告。
+2. `backfilled` 大於 0 才用 AskUserQuestion 問要不要寫入；問句寫出掃的 repo（`GH_REPO`）與要寫的檔案（`stats_file`）。同意就把 `DRY_RUN` 改成 `'no'`、其他值不變，再跑一次；不同意就結束。
 
 ### 跑到時限還沒有輸出
 
 v0.3.0 有一個缺陷：一張 issue 的留言加起來超過 64 KB（`gh` 印出來的大小）時，它和自己叫起來的 `gh` 互相等待，永遠不會結束，也不印任何東西，試算也一樣。筆數最後才印，所以看不出停在哪一張。這時：
 
 - 停掉還在跑的那個指令，告訴使用者這個原因（也可能只是 issue 多、還沒跑完）。不要照原樣再跑一次：會停在同一個地方。
-- 繞過的方法只有一個：用 `--since` 給一個日期，比那張留言很長的 issue 關閉的那一天晚。
+- 繞過的方法只有一個：用 `--since` 給一個日期，比這些 issue 裡最晚關閉的那一天還晚。日期越晚，能回填的越少。
+- 這樣的 issue 可能有好幾張。執行檔讀的是 `gh issue list --repo '<owner/repo>' --state closed --limit 200 --json number,closedAt` 列出的那些，給了日期就再加 `--search 'closed:>=<日期>'`。對列出的每一張跑 `gh api 'repos/<owner/repo>/issues/<N>/comments' --paginate | wc -c`，大於 65536 的就是。選好日期之後，用那個日期的清單再核對一次。
 
 要修的是執行檔（`PsychQuant/idd-route-swift`），不要自己包一層 `gh` 把輸出變短。
 
@@ -84,7 +89,7 @@ v0.3.0 有一個缺陷：一張 issue 的留言加起來超過 64 KB（`gh` 印�
 
 - **backfilled**: 新加的 records；`dry_run` 是 `true` 時是會加的筆數，還沒有寫入
 - **skipped_existing**: 已在 jsonl（idempotent — 重跑不重複）
-- **skipped_no_verify**: 沒有一則留言讀得成 verify report（過舊格式 / 手寫亂寫 / 沒有跑過 verify）
+- **skipped_no_verify**: 沒有一則留言有〈解析規則〉的那三種字樣
 - **skipped_unparseable**: v0.3.0 永遠是 0，讀不成的都算在 `skipped_no_verify`
 
 跑完建議跟 `/idd-route:stats` 確認 bucket 看起來合理。
@@ -93,9 +98,15 @@ v0.3.0 有一個缺陷：一張 issue 的留言加起來超過 64 KB（`gh` 印�
 
 ## 解析規則
 
-v0.3.0 從每張 issue 最後一則讀得成 verify report 的留言抓這些：
+v0.3.0 只看內文：每張 issue 最後一則有 `Verify:`、`Verify Report` 或 `Verify (via PR` 的留言就當成 verify report，不看標題，也不看留言是誰寫的。所以：
 
-- **Blocking / Medium / Low**: 數 findings 表的 Severity 欄。`P1`、`BLOCKING` 算 blocking，`P2`、`MEDIUM` 算 medium，`P3`、`LOW` 算 low；`HIGH` 與 `CRITICAL` 不計入，所以回填的 blocking 可能比實際少
+- Closing Summary 提到 `Verify:` 時，讀的是它，不是前面真的報告。
+- 以 PR 驗證的 issue 上只有指標留言，報告在 PR 上，讀出來全部是 0。
+- 公開的 repo 裡，任何帳號在已關的 issue 留一則這樣的留言，就取代真的報告。
+
+從那一則留言抓這些：
+
+- **Blocking / Medium / Low**: 數 findings 表的 Severity 欄。`P1`、`BLOCKING` 算 blocking，`P2`、`MEDIUM` 算 medium，`P3`、`LOW` 算 low。`HIGH` 與 `CRITICAL` 不計入，而現在的報告用的是這兩個，所以 blocking 是 0
 - **Follow-up**: 數最後一欄（Action）寫 `Follow-up` 的列
 
 其餘不是從留言讀的：
@@ -106,7 +117,9 @@ v0.3.0 從每張 issue 最後一則讀得成 verify report 的留言抓這些：
 - **Outcome**: 一律是 `merged`，不看 PR 有沒有合併
 - **Scope**: 一律是 0 行，所以都落在 `small` 那一格
 
-詳細 regex 見 `Sources/IDDRoute/Logic/BackfillParser.swift` in `PsychQuant/idd-route-swift`。
+推薦的分數是 merge rate ÷（round trips ×（1 + blocking））。Outcome 與 round trips 固定，所以 blocking 是 0 的紀錄，分數就是最高的 1.0，不論那張 issue 實際跑了幾輪。
+
+詳細規則見 `Sources/IDDRoute/Logic/BackfillParser.swift` in `PsychQuant/idd-route-swift`。
 
 ## Complexity 欄的意思（issue-driven-development#338）
 

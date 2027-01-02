@@ -18,7 +18,7 @@ Thin skill — `idd-route-wrapper.sh stats ...` 直接 forward。
 ## 參數
 
 - `repo_path`（必填）— 目標 repo
-- `--decay-half-life-days N`（可選，預設 30）— 顯示時的 decay 設定（影響推薦時的 weight，不影響 stats 表的原始計數）
+- `--decay-half-life-days N`（可選，預設 30）— 只印在摘要的最後一行，不影響兩個表，也不影響推薦（推薦一律用 30 天）
 
 ## Execution
 
@@ -28,16 +28,17 @@ Thin skill — `idd-route-wrapper.sh stats ...` 直接 forward。
 REPO_PATH='<repo_path>'
 DECAY='<days>'
 
-# The line was left as it is: the default.
-case "$DECAY" in '<'*|'') DECAY=30 ;; esac
+# The line was left as it is: the default. (In two pieces, so that a replacement of the placeholder leaves this line alone.)
+case "$DECAY" in '<'"days>"|'') DECAY=30 ;; esac
 
 STOP=''
-if [ ! -d "$REPO_PATH" ]; then STOP="REPO_PATH is not a folder: $REPO_PATH"
-elif ! [[ "$DECAY" =~ ^[0-9]+$ ]]; then STOP="DECAY is not a whole number of days: $DECAY"
+if [[ "$REPO_PATH" != /* ]] || [ ! -d "$REPO_PATH" ]; then STOP="REPO_PATH is not the full path of a folder"
+elif ! REPO_PATH=$(realpath "$REPO_PATH" 2>/dev/null); then STOP="REPO_PATH could not be resolved by realpath"
+elif ! [[ "$DECAY" =~ ^[0-9]+$ ]]; then STOP="DECAY is not a whole number of days"
 fi
 [ -z "$STOP" ] || { echo "idd-route stats: not run: $STOP" >&2; exit 1; }
 
-STATS=$(realpath "$REPO_PATH")/.claude/.idd/routing-stats.jsonl
+STATS="$REPO_PATH/.claude/.idd/routing-stats.jsonl"
 
 "${CLAUDE_PLUGIN_ROOT}/bin/idd-route-wrapper.sh" stats \
   --stats-file "$STATS" \
@@ -84,7 +85,7 @@ _No data yet._ Cold start — recommendations will use static heuristic.
 ## 鐵律
 
 - **stats 是純 read**，不會修改 jsonl
-- **decay flag 只影響推薦 score**，不影響 stats 表（兩者獨立）
+- **decay flag 只改最後一行印的數字**，不影響 stats 表，也不影響推薦
 
 ## Candidate 命名遷移（#251，世代中立）
 

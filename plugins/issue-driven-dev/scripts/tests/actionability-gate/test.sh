@@ -1555,8 +1555,8 @@ assert_output_grep "reference: the decision on ### Blocking is recorded (#336)" 
 assert_output_grep "reference: … with the rejected alternative" 'Rejected: model judgement' "$REF"
 refute_output_grep "reference: the question is no longer open" 'Whether this field should be regex-read at all' "$REF"
 
-# ── #338: idd-route-backfill reads ### Complexity on its own; its column is not the gate's verdict ──
-# The reader is the idd-route binary, in another repository. What this repository can hold is what the skill says
+# ── #338: the Complexity column of idd-route-backfill is not the gate's verdict ──
+# Its writer is the idd-route binary, in another repository. What this repository can hold is what the skill says
 # about the value: never a rule that turns "no tier" into Simple, and a plain statement of what the column is not.
 # The pinned binary does not read the Diagnosis at all and writes Simple for every record (#964).
 # spectra-scenario: actionability-gate / A diagnosis without a usable tier in the backfilled statistics / what a backfilled value may be read as
@@ -1568,6 +1568,7 @@ assert_output_grep "idd-route-backfill: the pinned binary does not read the diag
 assert_output_grep "idd-route-backfill: a backfilled Simple may be any tier, or a diagnosis without a usable one" 'Diagnosis 寫的可能是 `Simple`、`Plan`、`Spectra`，也可能沒有可用的 tier' "$BF_"
 refute_output_grep "idd-route-backfill: nothing says that Complexity was read from the diagnosis" '從 diagnosis comment 的' "$BF_"
 assert_output_grep "idd-route-backfill: it must not route an issue" '不得用它判斷 issue 能不能動' "$BF_"
+assert_output_grep "idd-route-backfill: what the binary owes, for a diagnosis with a tier" '寫 `idd_parse_complexity` 給的 tier' "$BF_"
 assert_output_grep "idd-route-backfill: what the binary owes, for the three results without a tier" 'exit 3、4、5）寫 `unknown`，不寫 `Simple`' "$BF_"
 assert_output_grep "idd-route-backfill: the user is told after a run" '回填的 Complexity 是對照值' "$BF_"
 

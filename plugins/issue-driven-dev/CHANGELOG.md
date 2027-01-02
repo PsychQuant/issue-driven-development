@@ -345,9 +345,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   had set, so the binary refused the call, and it kept the message and the exit code to itself: the diagnosis went on
   without `### Recommended Agent`, as if there were no recommendation. The block now carries the Complexity, the estimated
   lines and the signals at its start, prints what the binary answers and its exit code, and when a value is missing or
-  wrong it prints which one and does not call. Without `idd-route` it still prints nothing. The new `idd-route-blocks`
-  suite runs the blocks of both plugins as they are written, against the options that the pinned version has.
-  Change `idd-964-route-blocks`.
+  wrong it prints which one and does not call. A meeting or a diagnosis that puts the work off gets no recommendation.
+  Without `idd-route` it still prints nothing. The new `idd-route-blocks` suite runs the blocks of both plugins as they
+  are written, against the options that the pinned version has. Changes `idd-964-route-blocks` and `idd-964-fix1`.
 - **A declared `no behaviour change` is reviewed with its definition (#876).** The reviewers were told only that any
   behaviour change is HIGH, so an issue that changed nothing but a test got HIGH findings about the test. Their rules now
   quote what counts as behaviour and the four exemptions from `references/spec-wrapper.md`, the one place they are
