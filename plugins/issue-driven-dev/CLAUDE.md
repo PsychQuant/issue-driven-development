@@ -528,9 +528,9 @@ IDD 不是把 TDD + SDD + issue tracking 拼在一起的 combo —
 
 ## Development
 
-- Update after changes: `/plugin-tools:plugin-update issue-driven-dev`
-- Health check: `/plugin-tools:plugin-health`
-- 發 plugin 新版用 `/idd-release`（#1004）。發之前跑 `bash scripts/release-idd-binary.sh check`（#896）：`swift/` 改過而還沒有對應的執行檔時以 1 結束，先照該程式開頭的步驟發執行檔
+- Release a version: `/idd-release` (#1004); the steps of this repository are in its README, 〈發布新版〉. Merged changes reach users only then (#998)
+- Health check: `/harness-devtools:plugin-health`
+- 發 plugin 新版之前跑 `bash scripts/release-idd-binary.sh check`（#896）：`swift/` 改過而還沒有對應的執行檔時以 1 結束，先照該程式開頭的步驟發執行檔
 - Swift 程式（`swift/`）的規則：外來文字一律經 `IDDText`，相依套件用確切版本，不得以 69 結束；每搬一支 helper，它的正規式要進 `make_python_text.py` 的表，並通過 `scripts/port-parity.sh`
 
 ## 跨 cluster 追蹤用 milestone，不用 Epic issue（#83）
