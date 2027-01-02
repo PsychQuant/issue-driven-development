@@ -39,7 +39,7 @@ idd-close     ─→  ~/bin/idd-route update-outcome ... --outcome merged|abando
 - If missing: print nothing and **go on** without a recommendation or a record (don't break IDD flow)
 - Install via:
   - Recommended: `claude plugin install idd-route@issue-driven-development` (auto-downloads via wrapper)
-  - Manual: `cli-tools:cli-install PsychQuant/idd-route-swift`
+  - Manual: `harness-devtools:cli-install PsychQuant/idd-route-swift`
 
 ---
 
