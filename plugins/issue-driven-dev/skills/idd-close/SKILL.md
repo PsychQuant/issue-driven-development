@@ -1214,7 +1214,7 @@ DIAG_PASSED=$(printf '%s\n' "$DIAG_PICK" | jq -r '.passed // 0')
 
 # Extract the ### Residue section content — between the heading and the next ###/##, the end of the fold it stands in, or EOF.
 # #352: a Diagnosis keeps its sections in one <details>; `end` prints the number of the line that closes it, 0 when there is none
-FOLD_END=$(printf '%s\n' "$DIAG_BODY" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/lib/summary_fold.py" end) || DIAG_READ=no
+FOLD_END=$(printf '%s\n' "$DIAG_BODY" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/lib/summary_fold.py" end) || DIAG_READ=fold
 RESIDUE_CONTENT=$(printf '%s\n' "$DIAG_BODY" \
   | awk -v stop="${FOLD_END:-0}" '/^### Residue/{flag=1; next} flag && /^###? /{flag=0} NR == stop{flag=0} flag' \
   | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' \
@@ -1230,6 +1230,9 @@ RESIDUE_TRIGGER="false"
 if [ "$DIAG_READ" = no ]; then
   AUDIT_REASON="the comments could not be read — whether the Diagnosis declared a Residue is not known"
   echo "⚠ Step 3.6: $AUDIT_REASON. Retry before Step 4, or tell the user" >&2
+elif [ "$DIAG_READ" = fold ]; then
+  AUDIT_REASON="the fold of the Diagnosis could not be read without markdown-it-py (scripts/requirements-egress.txt) — whether it declared a Residue is not known"
+  echo "⚠ Step 3.6: $AUDIT_REASON. Install it before Step 4, or tell the user" >&2
 elif [ -z "$DIAG_BODY" ]; then
   # Say what was actually established, not a guess about why. The old wording
   # asserted "legacy issue or pre-v2.64.0", which was false whenever the real

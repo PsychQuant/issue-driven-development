@@ -327,10 +327,20 @@ $H5
   assert_eq "C24 in English, a row that is $row" "$want" "$(item)"
 done
 for body in "$SIX" "$SUMMED"; do summary "$body"; assert_true "C25 a body without a summary, or without a row: the same, byte for byte" 'printf "%s" "$body" | cmp -s - "$W/new"'; done
-printf '%s' "$WAITS" | python3 -I -S "$ROWS" summary > "$W/new" 2> "$W/err"; RC=$?
-assert_eq "C26 no Markdown parser: exit 6, and no body" "6|" "$RC|$(cat "$W/new")"
-printf '%s' "$SIX" | python3 -I -S "$ROWS" apply --status resolved=1,x > "$W/new" 2> "$W/err"; RC=$?
+# #580: a python3 without the Markdown parser (-S), at the front of PATH from a project's .venv/bin for example
+mkdir "$W/nopkg"; printf '#!/bin/sh\nexec "%s" -S "$@"\n' "$(command -v python3)" > "$W/nopkg/python3"; chmod +x "$W/nopkg/python3"
+bare() { # the PATH it looks at, body, arguments … → $W/new, $RC
+  local path="$1" body="$2"; shift 2; printf '%s' "$body" | PATH="$path" PYTHONNOUSERSITE=1 python3 -I "$ROWS" "$@" > "$W/new" 2> "$W/err"; RC=$?; }
+bare "$W/nopkg" "$WAITS" summary; assert_eq "C26 no python3 on PATH has the parser: exit 6, and no body" "6|" "$RC|$(cat "$W/new")"
+bare "$W/nopkg" "$SIX" apply --status resolved=1,x
 assert_eq "C27 … a body without a summary needs none" "0|yes" "$RC|$(grep -q 'resolved @' "$W/new" && echo yes)"
+bare "$W/nopkg:$PATH" "$WAITS" summary; assert_eq "C28 the first python3 has no parser, a later one on PATH has: the summary asks" "0|$ASK" "$RC|$(item)"
+bare "$W/nopkg:$PATH" "$(cat "$W/asks")" apply --status resolved=1,x --status resolved=3,x --status resolved=4,x --status dismissed=5,x --status resolved=6,x
+assert_eq "C29 … and the answers are written" "0|沒有" "$RC|$(item)"
+LIST="${WAITS/：沒有/：$'\n'  - 選 A 或 B}"   # what it asks stands in a list below the item
+summary "$LIST"; assert_eq "C30 an item with a list below it: the sentence, and the list as it was" "$ASK|1" "$(item)|$(grep -c '^  - 選 A 或 B$' "$W/new")"
+apply "$(cat "$W/new")" --status resolved=1,x --status resolved=3,x --status resolved=4,x --status dismissed=5,x --status resolved=6,x
+assert_eq "C31 … and when every row has an answer the item is as it was, not 沒有" "|1" "$(item)|$(grep -c '^  - 選 A 或 B$' "$W/new")"
 
 # ── the blocks, as written, with stand-ins for gh and gh-egress.sh ──
 mkdir -p "$W/bin" "$W/root" "$W/home" "$W/clone/sub"

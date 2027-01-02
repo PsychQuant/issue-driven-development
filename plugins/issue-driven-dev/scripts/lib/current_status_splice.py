@@ -54,8 +54,9 @@ MARK_RE = re.compile(r"<!-- idd:status-changed sha256=([0-9a-f]{64}) -->")
 PHASE_RE = re.compile(r"\*\*Phase\*\*: *([a-z-]+)(?!\S)")
 ONE_LINE_COMMENT = re.compile(r"<!--(?!-?>)(?:(?!--)[^\n])*-->")
 FOLD_OPEN = re.compile(r"<details>\n<summary>[^<>\n]+</summary>")   # #352: how the fold of an issue body or a Diagnosis opens
-# a tag of an HTML block or line, for folds; a comment is matched first, so that a tag in it is none
-HTML_TAG = re.compile(r"""<!--.*?-->|<(/?)([a-z][a-z0-9-]*)(?:[^<>"']|"[^"]*"|'[^']*')*>""", re.IGNORECASE | re.DOTALL)
+# a tag of an HTML block or line, for folds; a comment is matched first, so that a tag in it is none. No place of a text is read
+# again and again: a comment that is not closed goes to its end, and the name of a tag is taken whole.
+HTML_TAG = re.compile(r"""<!--.*?(?:-->|\Z)|<(/?)([a-z][a-z0-9-]*)(?![a-z0-9-])(?:[^<>"']|"[^"]*"|'[^']*')*>""", re.IGNORECASE | re.DOTALL)
 
 
 def parse(text):

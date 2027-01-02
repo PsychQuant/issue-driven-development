@@ -170,8 +170,22 @@ a code block in a quote|> ```html\n> </details>\n> ```
 a code span over two lines|write `a\nb </details>` here
 EOF
 assert_eq "C17 no blank line above the </details>" "$TOP$IN$END" "$(into "$TOP"$'\n</details>')"
-printf '%s' "$TOP$END" | IDD_BLOCK="$BLOCK" python3 -I -S "$PLUGIN/scripts/lib/summary_fold.py" put > "$W/out" 2> "$W/err"; rc=$?
-assert_eq "C18 no Markdown parser: exit 4, nothing printed" "4|" "$rc|$(cat "$W/out")"
+# #580: a python3 without the parser (-S), at the front of PATH from a project's .venv/bin for example
+mkdir "$W/nopkg"; printf '#!/bin/sh\nexec "%s" -S "$@"\n' "$(command -v python3)" > "$W/nopkg/python3"; chmod +x "$W/nopkg/python3"
+bare() { printf '%s' "$TOP$END" | PATH="$1" IDD_BLOCK="$BLOCK" PYTHONNOUSERSITE=1 python3 -I "$PLUGIN/scripts/lib/summary_fold.py" put 2> "$W/err"; }   # the PATH it looks at
+assert_eq "C18 the first python3 has no Markdown parser, a later one on PATH has: as C1" "$TOP$IN$END" "$(bare "$W/nopkg:$PATH")"
+OUT=$(bare "$W/nopkg"); RC=$?
+assert_eq "C19 no python3 on PATH has one: exit 4, nothing printed, and the reason" "4||1" "$RC|$OUT|$(grep -c 'no python3 on PATH has markdown-it-py' "$W/err")"
+# text anybody can write takes no time that grows with its square (PR #1012, round 2)
+python3 - "$PLUGIN/scripts" > "$W/out" 2>&1 <<'PY2'; rc=$?
+import os, subprocess, sys
+top = "## 摘要\n\n- **要你做的事**：y%sz\n\n<details>\n<summary>原文與細節</summary>\n\n%s\n\n</details>\n\n### Clarity Surface\n\n| Status |\n|---|\n| surfaced |\n"
+for text in ("<" + "a" * 60000, "<!--" * 15000):
+    for command, body in (("clarity-rows.py summary", top % (" ", "<div>\n" + text)), ("clarity-rows.py summary", top % (" " * 60000, "x")), ("lib/current_status_splice.py", "<div>\n" + text)):
+        name, *rest = command.split()
+        subprocess.run([sys.executable, sys.argv[1] + "/" + name] + rest, input=body.encode(), env=dict(os.environ, IDD_NEW_STATUS="## Current Status"), timeout=20, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+PY2
+assert_eq "C20 a long tag, many open comments, many blanks: done in a few seconds" "0|" "$rc|$(tail -n 1 "$W/out")"
 
 echo "D. what the summary asks of a person after a later step"
 # spectra-scenario: plain-summary / A later step leaves something to do / what the summary asks then
@@ -194,6 +208,14 @@ assert_eq "D11 a line of that form in the fold is not the item" "$(with_item '- 
 IN_FOLD="$TOP"$'\n\n- **要你做的事**：沒有'"$END"
 assert_eq "D12 … also when there is no other" "$IN_FOLD" "$(todo "$IN_FOLD" '看那張表')"
 assert_grep "D13 idd-diagnose Step 3.8 does it for the table nobody was asked about" 'summary_fold.py" todo' "$(grep 'unattended 只列不做' "$SK/idd-diagnose/SKILL.md")"
+# what it cannot find it does not change, and it says so; what is there is not lost
+NOT='the summary was not changed'
+for body in "$(with_item '- **要你做的事：**沒有')" "$(with_item '* **要你做的事**：沒有')" "$(with_item '- **要你做的事**：沒有' | sed 's/^### Residue/use <details> here\n\n&/')"; do
+  OUT="$(into "$body" "$REC")"; RC=$?
+  assert_eq "D14 a summary that cannot be changed: the record is added, and one line says so" "0|1|1|1" "$RC|$(printf '%s\n' "$OUT" | grep -c '^#### Layer V Deferred Record')|$(printf '%s\n' "$OUT" | grep -c '沒有$')|$(grep -c "$NOT" "$W/err")"
+done
+into "$OLD" "$REC" > "$W/out"; assert_eq "D15 … a Diagnosis without a summary is none of them" "" "$(cat "$W/err")"
+assert_eq "D16 None is nothing too" "see the table" "$(todo "$(with_item '- **What you need to do**: None')" 'see the table' | item)"
 
 echo "E. random texts, through what the skills run (references/spec-wrapper.md step 7)"
 awk '/^(FOLD_END|RESIDUE_CONTENT)=\$\(printf/ { on = 1 } on { print; if ($0 !~ /\\[[:space:]]*$/) on = 0 }' "$SK/idd-close/SKILL.md" > "$W/residue.sh"

@@ -4,7 +4,6 @@
     printf '%s' "$COMMENT" | IDD_BLOCK="$AUDIT_BLOCK" python3 -I summary_fold.py put    the new comment
     printf '%s\\n' "$COMMENT" | python3 -I summary_fold.py end                           the line that closes the fold, from 1; 0: no fold
     printf '%s' "$COMMENT" | IDD_TODO='<sentence>' python3 -I summary_fold.py todo      the new comment
-    printf '%s\\n' "$QUOTATION" | python3 -I summary_fold.py html                        exit 0: no HTML in it · 1: there is some
 
 Both texts open with a summary, and every other section stands below it in one fold:
 
@@ -12,7 +11,7 @@ Both texts open with a summary, and every other section stands below it in one f
     <summary>完整診斷</summary>          a Diagnosis; in English, Full diagnosis (ISSUE has the names of an issue body)
 
 The fold is found with the Markdown parser the plugin pins (current_status_splice.folds), so a tag in a code block or a code
-span is text. A text that has none of the names needs no parser.
+span is text. A text that has none of the names needs no parser. When this python3 lacks it, a later one on PATH is asked (#580).
 
 put     idd-diagnose Step 3.4 adds its block after the comment was posted. It goes right above the `</details>` that closes the
         fold of the Diagnosis. That line is often not the last one of the comment: a cloud session adds two lines of its own
@@ -21,24 +20,27 @@ put     idd-diagnose Step 3.4 adds its block after the comment was posted. It go
         `#### Layer V Deferred Record` leaves something for a person to do, so the summary says it in the same write (todo).
 end     for idd-close Step 3.6: a `### Residue` in the fold ends there at the latest.
 todo    what the summary of the Diagnosis asks of a person (`- **要你做的事**：`, `- **What you need to do**:`) begins with the
-        sentence; "nothing" gives way to it. Without the fold there is no such summary, and nothing is changed.
-html    for a quotation that is about to go into the fold of an issue body, which holds no HTML.
+        sentence; "nothing" gives way to it. Without the fold there is no such summary, and nothing is changed. When the name of
+        the fold is there and the item is not found above it, one line on stderr says that the summary was not changed.
 
-Exit: 0 done · 1 html: there is some · 2 usage · 4 markdown-it-py is not installed (scripts/requirements-egress.txt).
+Exit: 0 done · 2 usage · 4 no python3 on PATH has markdown-it-py (scripts/requirements-egress.txt).
 """
+import json
 import os
 import re
+import subprocess
 import sys
 
 sys.dont_write_bytecode = True
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
 from current_status_splice import folds, parse  # noqa: E402
 from mention_scan_text import add_user_site  # noqa: E402
 
 # The names of the fold, a closed list
 DIAGNOSIS = ("<summary>完整診斷</summary>", "<summary>Full diagnosis</summary>")
 ISSUE = ("<summary>原文與細節</summary>", "<summary>Original text and details</summary>")
-TODO_RE = re.compile(r"(- \*\*(?:要你做的事|(What you need to do))\*\*[:：] *)(.*?)([ \t]*\r?)")
+TODO_RE = re.compile(r"- \*\*(?:要你做的事|(What you need to do))\*\*[:：] *")
 NOTHING_RE = re.compile(r"(?:沒有|Nothing|None)[。.]?", re.IGNORECASE)
 DEFERRED = "#### Layer V Deferred Record"
 DEFERRED_TODO = ("需求有不清楚的地方，當時沒有人可以問，先照現在的理解往下做；請看「完整診斷」的最後一節，要補充就用 `/idd-clarify`",
@@ -46,18 +48,36 @@ DEFERRED_TODO = ("需求有不清楚的地方，當時沒有人可以問，先�
                  "please read the last section of the full diagnosis, and use `/idd-clarify` to add to it")
 
 
-def parsed(text):
+def whole(text, names):
     add_user_site()   # python3 -I leaves it out, and the parser may be there
-    return parse(text)
+    return next(((start.map[0], last) for start, _, last in folds(parse(text)) if start.content.strip().endswith(tuple(names))), None)
+
+
+OTHER_PYTHON = """import json, sys
+sys.path.insert(0, sys.argv[1])
+from summary_fold import whole
+print(json.dumps(whole(*json.load(sys.stdin))))"""
 
 
 def fold_of(text, names):
-    """(first line, last line) of the whole fold with one of these names, or None."""
+    """(first line, last line) of the whole fold with one of these names, or None. This python3 can lack the parser, one at the
+    front of PATH from a project's .venv/bin for example: then the first one on PATH that has it is asked, as gh-egress.sh does
+    (#580). Raises ImportError when none has."""
     lines = [l[:-1] if l.endswith("\r") else l for l in text.split("\n")]
     if not any(name in text for name in names) or "\r" in "".join(lines):
         return None
-    return next(((start.map[0], last) for start, _, last in folds(parsed("\n".join(lines)))
-                 if start.content.strip().endswith(names)), None)
+    text = "\n".join(lines)
+    try:
+        return whole(text, names)
+    except ImportError:
+        for folder in os.environ.get("PATH", "").split(os.pathsep):
+            other = os.path.join(folder, "python3")
+            if os.path.isabs(folder) and os.path.isfile(other) and os.access(other, os.X_OK):
+                p = subprocess.run([other, "-I", "-c", OTHER_PYTHON, HERE], input=json.dumps([text, names]).encode(),
+                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                if p.returncode == 0:
+                    return json.loads(p.stdout.decode())
+        raise
 
 
 def put(body, block):
@@ -81,21 +101,29 @@ def todo(text, names, zh, en, wanted=True):
     fold = fold_of(text, names)
     lines = text.split("\n")
     for k in range(fold[0] if fold else 0):
-        m = TODO_RE.fullmatch(lines[k])
+        m = TODO_RE.match(lines[k])
         if m is None:
             continue
-        label, english, now, end = m.groups()
-        said, then, nothing = (en, "; ", "Nothing") if english else (zh, "；", "沒有")
+        now = lines[k][m.end():].rstrip(" \t\r")
+        end = lines[k][m.end() + len(now):]
+        said, then, nothing = (en, "; ", "Nothing") if m.group(1) else (zh, "；", "沒有")
         if wanted != (now == said or now.startswith(said + then)):
-            new = (said + ("" if NOTHING_RE.fullmatch(now) else then + now)) if wanted else now[len(said + then):] or nothing
-            lines[k] = label + new + end
+            if wanted:
+                now = said + (then + now if now and not NOTHING_RE.fullmatch(now) else "")
+            else:   # what it asked before may stand in a list below the line
+                now = now[len(said + then):] or ("" if lines[k + 1][:1] in (" ", "\t") else nothing)
+            lines[k] = m.group() + now + end
         break
+    else:
+        if wanted and any(name in text for name in names):
+            print("summary_fold: the summary was not changed: no item 要你做的事 (What you need to do) was found above a whole fold",
+                  file=sys.stderr)
     return "\n".join(lines)
 
 
 def main(argv):
-    if len(argv) != 1 or argv[0] not in ("put", "end", "todo", "html"):
-        print("summary_fold: one of put, end, todo, html", file=sys.stderr)
+    if len(argv) != 1 or argv[0] not in ("put", "end", "todo"):
+        print("summary_fold: one of put, end, todo", file=sys.stderr)
         return 2
     text = sys.stdin.buffer.read().decode("utf-8", "surrogateescape")
     given = os.environ.get({"put": "IDD_BLOCK", "todo": "IDD_TODO"}.get(argv[0], ""), "")
@@ -103,15 +131,13 @@ def main(argv):
         print("summary_fold: IDD_BLOCK or IDD_TODO is empty, or IDD_TODO is not one line", file=sys.stderr)
         return 2
     try:
-        if argv[0] == "html":
-            return int(any(t.type.startswith("html") for tok in parsed(text) for t in [tok] + (tok.children or [])))
         if argv[0] == "end":
             fold = fold_of(text, DIAGNOSIS)
             print(fold[1] + 1 if fold else 0)
             return 0
         new = put(text, given) if argv[0] == "put" else todo(text, DIAGNOSIS, given, given)
     except ImportError:
-        print("summary_fold: markdown-it-py is not installed (scripts/requirements-egress.txt)", file=sys.stderr)
+        print("summary_fold: no python3 on PATH has markdown-it-py (scripts/requirements-egress.txt)", file=sys.stderr)
         return 4
     sys.stdout.buffer.write(new.encode("utf-8", "surrogateescape"))
     return 0

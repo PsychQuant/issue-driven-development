@@ -37,7 +37,7 @@ summary for whoever adds a block: an issue body may open with a summary that say
 
 Exit of apply and summary: 0 written · 2 usage, or a FILE that does not have that form · 3 no `### Clarity Surface` block ·
 4 no such row (stderr gives the valid ones) · 5 a row changed after it was listed: list again · 6 the body has such a
-summary and markdown-it-py is not installed (scripts/requirements-egress.txt).
+summary and no python3 on PATH has markdown-it-py (scripts/requirements-egress.txt).
 """
 import argparse
 import datetime
@@ -252,7 +252,7 @@ def asked(body):
     try:
         return summary_fold.todo(body, summary_fold.ISSUE, *ASK, wanted=any(s is None or s in OPEN for s in states))
     except ImportError:
-        raise Refused(6, "markdown-it-py is not installed (scripts/requirements-egress.txt), so the summary cannot be kept right")
+        raise Refused(6, "no python3 on PATH has markdown-it-py (scripts/requirements-egress.txt), so the summary cannot be kept right")
 
 
 def apply(body, answers):

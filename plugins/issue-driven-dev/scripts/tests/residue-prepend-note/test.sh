@@ -62,7 +62,7 @@ pick_diag() { # comment-json... -> {body, passed}
 }
 select_diag() { pick_diag "$@" | jq -r .body; } # comment-json... -> the selected body on stdout
 residue_of() { # body -> RESIDUE_CONTENT
-  CLAUDE_PLUGIN_ROOT="$PLUGIN" DIAG_BODY="$1" bash -c "$(cat "$TMP/residue.sh")"'; printf "%s%s" "$RESIDUE_CONTENT" "${DIAG_READ:+ [DIAG_READ=$DIAG_READ]}"' 2> "$TMP/err"
+  CLAUDE_PLUGIN_ROOT="$PLUGIN" DIAG_BODY="$1" bash -c "$(cat "$TMP/residue.sh")"'; printf "%s" "$RESIDUE_CONTENT"' 2> "$TMP/err"
 }
 
 PLAIN='## Diagnosis
@@ -293,10 +293,19 @@ upper case|<DETAILS>\n<summary>s</summary>\n\nx\n\n</DETAILS>
 two that open on one line|<details><summary>s</summary><details>\n\nx\n\n</details>\n\n</details>
 EOF
 assert_eq "G15 text right above the </details> of the fold" "- one" "$(residue_of "$(in_fold $'- one\n</details>\n\n'"$FOOT")")"
-# python3 without markdown-it-py: a folded Diagnosis is "not read", never "no residue"; an older one needs no parser
-mkdir "$TMP/nopkg"; printf '#!/bin/sh\nexec "%s" -S "$@"\n' "$(command -v python3)" > "$TMP/nopkg/python3"; chmod +x "$TMP/nopkg/python3"
-assert_eq "G16 no parser, a fold: whether there is a Residue is not known" "[DIAG_READ=no]" "$(PATH="$TMP/nopkg:$PATH" PYTHONNOUSERSITE=1 residue_of "$(in_fold $'- one\n\n</details>')" | grep -o '\[DIAG_READ=no\]')"
-assert_output_grep "G17 … and the reason is printed" "markdown-it-py is not installed" "$TMP/err"
-assert_eq "G18 no parser, no fold: read as before" "- one" "$(PATH="$TMP/nopkg:$PATH" PYTHONNOUSERSITE=1 residue_of $'## Diagnosis\n\n### Residue\n- one')"
+# python3 without markdown-it-py: a later one on PATH that has it is asked (#580); when there is none, the step says what is missing
+mkdir "$TMP/nopkg" "$TMP/tools"; printf '#!/bin/sh\nexec "%s" -S "$@"\n' "$(command -v python3)" > "$TMP/nopkg/python3"; chmod +x "$TMP/nopkg/python3"
+for t in bash sed grep awk head; do ln -s "$(command -v "$t")" "$TMP/tools/$t"; done   # the tools of the step, and no python3
+awk '/^FOLD_END=/ { on = 1 } on; on && /^fi$/ { exit }' "$SKILL" > "$TMP/step.sh"   # from the fold to the decision
+step_with() { # PATH, body → RESIDUE_TRIGGER, and below it RESIDUE_CONTENT or the reason
+  PATH="$1" PYTHONNOUSERSITE=1 CLAUDE_PLUGIN_ROOT="$PLUGIN" DIAG_READ=yes DIAG_BODY="$2" bash -c "$(cat "$TMP/step.sh")"'; printf "%s\n%s" "$RESIDUE_TRIGGER" "${AUDIT_REASON:-$RESIDUE_CONTENT}"' 2> "$TMP/err"
+}
+ONE="$(in_fold $'- one\n\n</details>')"
+assert_eq "G16 the first python3 has no parser, a later one has: the Residue is read" $'true\n- one' "$(step_with "$TMP/nopkg:$PATH" "$ONE")"
+OUT="$(step_with "$TMP/nopkg:$TMP/tools" "$ONE")"
+assert_grep "G17 no python3 on PATH has it, a fold: whether there is a Residue is not known" "whether it declared a Residue is not known" "$OUT"
+assert_grep "G18 … the reason is the missing parser" "markdown-it-py" "$OUT"; refute_grep "… not that the comments could not be read" "comments could not be read" "$OUT$(cat "$TMP/err")"
+assert_output_grep "G19 … and the person reads it at once" "⚠ Step 3.6: the fold" "$TMP/err"
+assert_eq "G20 no parser, no fold: read as before" $'true\n- one' "$(step_with "$TMP/nopkg:$TMP/tools" $'## Diagnosis\n\n### Residue\n- one')"
 
 print_summary
