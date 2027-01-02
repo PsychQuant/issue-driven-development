@@ -6,7 +6,7 @@
 
 ### Requirement: Several named issues share one pull request only when a person says so
 
-`/idd-all #N #M … --one-pr` SHALL run the issues it names as one group: one branch, one pull request and one verify report. The first issue named is the main issue; the branch name, the run state, the verify report and the title of the pull request carry its number. Step 0.2 of `idd-all` SHALL take the main issue and the other issues, each once and in the order given, from the arguments, and SHALL treat the call as one with `--pr`. A call without the flag is not a group: several issues are then the batch of the capability `parallel-orchestration`, each with its own pull request, and `idd-all` SHALL NOT put issues together by itself.
+`/idd-all #N #M … --one-pr` SHALL run the issues it names as one group: one branch, one pull request and one verify report. The first issue named is the main issue; the branch name, the run state, the verify report and the title of the pull request carry its number. Step 0.2 of `idd-all` SHALL take the main issue and the other issues, each once and in the order given, from the arguments, and SHALL treat the call as one with `--pr`. A call without the flag is not a group: several issues are then the batch of the capability `parallel-orchestration`, each with its own pull request, and `idd-all` SHALL NOT put issues together by itself. Where a batch lists, at its end, its issues that name the same files with the cluster command of `idd-implement` (capability `parallel-orchestration`), it SHALL name `/idd-all #A #B --one-pr` beside it and SHALL start neither.
 
 A group SHALL be refused before anything is made when it names fewer than two different issues, together with `--no-pr` or `--in-chain`, and in a Claude Code cloud session, whose checks before a post and a push read one issue. It is not part of a rest run. A group has no direct-commit path: when the ralph-loop plugin is missing, Step 0.6 SHALL stop it before anything is diagnosed instead of degrading.
 
@@ -27,14 +27,27 @@ A group SHALL be refused before anything is made when it names fewer than two di
 | `#80 #82 --one-pr --no-pr`, `#80 #82 --in-chain --one-pr` | the block stops: the flags contradict each other | | |
 | `#80 #82 --one-prs` | the block stops and names `--one-pr` | | |
 
+#### Scenario: A batch whose issues name the same files
+
+- **WHEN** a batch ends whose Diagnoses name the same files for some of its issues
+- **THEN** both commands that put them into one pull request are listed, and none is run
+
+##### Example: the list at the end of the batch
+
+- **GIVEN** the step of the batch that lists each group at the end, on the PR path of an account that can push
+- **WHEN** #A and #B are a group
+- **THEN** it lists `idd-implement #A #B --pr`, which stops at the open pull request, and `/idd-all #A #B --one-pr`, which goes on to the merge and closes each issue
+
 ### Requirement: Every issue of a group is checked before work starts
 
 `scripts/issue-group.py` SHALL ask every issue of the group what the steps that start work ask of one issue, print one line for each, and exit 0 only when every one of them can go. One issue that is held back SHALL hold the whole group back, and `idd-all` SHALL NOT leave it out and go on with the others. What cannot be read holds the issue back.
 
 - `start`, before the branch is made: the issue is open and is no pull request; it is not a tracker; and the existing-work lookup lets it go. For the main issue `clear` and `resume` go. For another issue `clear` goes, `resume` holds back, and `blocked` holds back unless the main issue is `resume` and all that blocks the other issue is an open pull request of the same repository from the main issue's own branch, which is this group's own. `unknown` goes and is said, as for one issue (capability `idd-existing-work-lookup`); a lookup that gives no answer holds every issue back.
-- `diagnosed`, after every issue has a Diagnosis and before the implementation: the issue is still open; the actionability gate lets it go; its Diagnosis does not say `meeting`; and its tier is Simple or Plan. An issue of tier Spectra or SDD-warranted is run by itself.
+- `diagnosed`, after every issue has a Diagnosis and before the implementation: the issue is still open; the actionability gate lets it go; its Diagnosis does not say `meeting`; and its tier is Simple or Plan. An issue of tier Spectra or SDD-warranted is run by itself. The gate SHALL be asked through `scripts/actionability-gate.sh` (capability `actionability-gate`), and `scripts/issue-group.py` SHALL NOT put its verdict together itself. An answer without exactly one verdict of this issue, or with an exit code that does not go with it, is none: the issue is held back.
 
-When the gate withholds an issue, the text it was withheld for SHALL follow between `raw<<<` and `>>>raw`, every line indented, so that no line of it reads as an answer.
+When the gate withholds an issue, the text it was withheld for SHALL follow between `raw<<<` and `>>>raw` as the gate printed it, every line indented, so that no line of it reads as an answer.
+
+Before `diagnosed`, `idd-all` SHALL take each other issue, one after the other, through the steps Phase 2 takes the main issue through: the check whether its Diagnosis still holds, `idd-diagnose` only when it does not, and after `idd-diagnose` the check whether it posted a new one (capability `idd-pr-hitl-modes`). When one of them has no new Diagnosis, or whether it has one cannot be told, the whole group SHALL stop, no further issue is diagnosed, and the report names that issue.
 
 #### Scenario: One issue of the group cannot go
 
@@ -57,6 +70,23 @@ The main issue is #80. A row describes one issue; the others can go.
 | `start` | the lookup gives no answer | every issue held back |
 | `diagnosed` | tier Simple or Plan | goes |
 | `diagnosed` | parked; blocked; a deferred tier; no Diagnosis; a meeting; tier Spectra or SDD-warranted; closed meanwhile; comments not readable | held back |
+| `diagnosed` | the gate prints no verdict, two, one of another issue, one in another form, or exits with a code that does not go with its verdict | held back: the gate could not be evaluated |
+| `diagnosed` | the script of the gate, or the library it reads, is missing | every issue held back |
+
+#### Scenario: The Diagnosis of each issue of a group
+
+- **GIVEN** a group of #7 and #8 that both have a Diagnosis
+- **WHEN** `idd-all` reaches Phase 2
+- **THEN** each of them is diagnosed again only when its own Diagnosis does not hold any more
+
+##### Example: the same two checks, one issue at a time
+
+| What is true | Result |
+| --- | --- |
+| the text of #7 was changed after its Diagnosis, that of #8 was not | #7 is diagnosed again; #8 goes on from its Diagnosis, and the files of #8 are the ones looked up |
+| the text of #8 was changed after its Diagnosis | the newest Diagnosis of #8 is named, and `idd-diagnose` is run for #8 |
+| after that a new Diagnosis stands on #7 only | #8 has no new one: the group stops |
+| a new Diagnosis stands on #8 | goes on |
 
 ### Requirement: The later steps read the issues of a group from the run state
 
@@ -64,7 +94,7 @@ The main issue is #80. A row describes one issue; the others can go.
 
 A list of the other issues that is lost (empty or unset) SHALL stop Step 0.6, when it has to decide whether to degrade, and Step 0.7; neither SHALL read it as a run of one issue. When a group stops at Step 0.6 or Step 0.7 its unattended marker SHALL be cleared. A group that stops before it has commits SHALL leave a branch it went on with, and may remove only a branch this run made that has no commit.
 
-The steps after Step 0.7 SHALL take the other issues from that record, and SHALL stop when it names a group that is no list of issue numbers (an empty value, `null`, `false`, `0` or `{}` included) or cannot be read: the implementation, each verify round and the closing are given every issue, the main one first, and the first line of the pull request's body declares every one (`Refs #N, #M`). Where a person merges the pull request, its text and the `Next:` line of the report SHALL ask them to close every issue of it, not the main one alone; the text of the pull request SHALL do so without a number next to `/idd-close`, which GitHub reads as a close keyword. Every issue SHALL keep a Diagnosis, an Implementation Plan, an Implementation Complete comment, a spec change or declared exemption, and a closing summary of its own.
+The steps after Step 0.7 SHALL take the other issues from that record, and SHALL stop when it names a group that is no list of issue numbers (an empty value, `null`, `false`, `0` or `{}` included) or cannot be read: the implementation, each verify round and the closing are given every issue, the main one first, and the first line of the pull request's body declares every one (`Refs #N, #M`). Where a person merges the pull request, its text and the `Next:` line of the report SHALL ask them to close every issue of it, not the main one alone; the text of the pull request SHALL do so without a number next to `/idd-close`, which GitHub reads as a close keyword. A rest run takes over a pull request for one issue only (capability `idd-all-rest`): where the verify left findings and the run does not merge, the text of a group's pull request SHALL leave it to a person, SHALL NOT say that a later rest run may fix them, and SHALL say that the same `--one-pr` command goes on with it. Every issue SHALL keep a Diagnosis, an Implementation Plan, an Implementation Complete comment, a spec change or declared exemption, and a closing summary of its own.
 
 #### Scenario: The later steps know every issue
 
@@ -85,6 +115,7 @@ The steps after Step 0.7 SHALL take the other issues from that record, and SHALL
 | Step 0.6 without ralph-loop | stops, no unattended marker is left; a branch with commits stays | degrades to direct-commit |
 | the group in the record is `null` | implementation, verify, pull request and closing all stop | |
 | pull request that a person merges | "run /idd-close to finalize every issue of the first line"; `Next: … /idd-close #80 #82 #8` | "… this issue"; `Next: … /idd-close #5` |
+| pull request with findings left to fix, and nothing a person has to settle | "/idd-all will not merge this PR; a person decides. To go on with it, run the same /idd-all --one-pr command again." | "a later /idd-all rest run may fix them on this branch and merge it" |
 
 ### Requirement: The close stage merges a group only when every issue allows it
 
