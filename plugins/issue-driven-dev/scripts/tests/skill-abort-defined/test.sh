@@ -131,12 +131,12 @@ assert_true "the blocks of the skills were found (the scan is not empty)" "[ $to
 python3 - "$SKILLS/idd-issue/SKILL.md" > "$W/source.sh" <<'PY'
 import re, sys
 text = open(sys.argv[1], encoding='utf-8').read()
-print(next(b for b in re.findall(r'```bash\n(.*?)\n```', text, re.S) if '# Source-type' in b))
+print(next(b for b in re.findall(r'```bash\n(.*?)\n```', text, re.S) if '# Source-type' in b).replace("'<SOURCE_TYPE>'", "'docx'"))
 PY
 mkdir -p "$W/root/scripts"; ln -s "$(type -P false)" "$W/root/scripts/check-plugin-presence.sh"
 printf '\necho REACHED\n' >> "$W/source.sh"
 for sh in bash zsh; do
-  SOURCE_TYPE=docx CLAUDE_PLUGIN_ROOT="$W/root" "$sh" "$W/source.sh" > "$W/out" 2> "$W/err"; rc=$?
+  CLAUDE_PLUGIN_ROOT="$W/root" "$sh" "$W/source.sh" > "$W/out" 2> "$W/err"; rc=$?
   assert_exit "idd-issue under $sh: a .docx source without che-word-mcp stops" 1 "$rc"
   assert_output_grep "idd-issue under $sh: … names the source and the plugin" 'detected as .docx but `che-word-mcp` MCP plugin' "$W/err"
   assert_output_grep "idd-issue under $sh: … gives the install command" 'claude plugin install che-word-mcp@psychquant-claude-plugins' "$W/err"

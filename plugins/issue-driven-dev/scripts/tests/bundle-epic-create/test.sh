@@ -212,6 +212,8 @@ cut_block() { # pattern -> the fenced block that has a line matching it
     f { if (index($0, p)) hit = 1; buf = buf $0 "\n" }' "$SKILL"
 }
 cut_block 'in ${PASTED_IMAGE_PATHS[@]' > "$TMP/pasted.sh"
+# the block carries its list (#414): the line with the placeholder gives way to the list of each scenario
+grep -v "^PASTED_IMAGE_PATHS=('<IMAGE_PATH>')" "$TMP/pasted.sh" > "$TMP/pasted.tmp" && mv "$TMP/pasted.tmp" "$TMP/pasted.sh"
 cut_block 'in ${ATTACHMENTS[@]' > "$TMP/attach.sh"
 cut_block 'in ${TRACKING_REPOS[@]' | awk '/^# 2\. /{on=1} on' > "$TMP/group.sh"
 for b in pasted attach group; do require "the $b block was found" test -s "$TMP/$b.sh"; done

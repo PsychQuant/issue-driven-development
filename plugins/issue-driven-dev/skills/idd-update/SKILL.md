@@ -268,7 +268,14 @@ checkbox 的檔案」，樹內不出現任何外部工具的目錄名。
 
 ##### 圍籬：路徑必須落在當前 git toplevel 之內（normative）
 
+給了 `--tasks-file` 就執行這一段。區塊以 1 結束＝有值沒填：填好重跑。路徑被拒絕時照樣以 0 結束，原因印在 stderr，這一次視同未給 flag。只採用它印出來的那個路徑（`→ --tasks-file 採用：…`）；沒有這一行就沒有檔案可用。
+
 ```bash
+CWD='<CWD>'; TASKS_FILE='<TASKS_FILE>'
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" dir="$CWD" || exit 1
+case "$TASKS_FILE" in
+  ''|*'<'*|*'>'*) echo "✗ --tasks-file：沒有填路徑（TASKS_FILE was not filled in），圍籬沒有檢查任何東西" >&2; exit 1 ;;
+esac
 RAW="$TASKS_FILE"                      # 訊息要印**使用者給的**值，不是解析後的
 refuse() { printf '✗ --tasks-file 拒絕採用：%s\n    給定路徑：%s\n    當前 toplevel：%s\n' \
              "${1}" "$RAW" "${TOP:-<無法解析>}" >&2; TASKS_FILE=""; }
@@ -276,7 +283,7 @@ refuse() { printf '✗ --tasks-file 拒絕採用：%s\n    給定路徑：%s\n  
 # (1) toplevel 解析失敗 → **fail-closed**。少了這一步，TOP="" 會讓 pattern 變成
 #     `/*`，任何絕對路徑都通過——圍籬整個失效。
 TOP=$(git -C "$CWD" rev-parse --show-toplevel 2>/dev/null) || TOP=""
-TOP=$(cd "$TOP" 2>/dev/null && pwd -P) || TOP=""      # 與 ABS 同樣 physical，避免 symlink checkout 誤拒
+[ -z "$TOP" ] || TOP=$(cd "$TOP" 2>/dev/null && pwd -P) || TOP=""      # 與 ABS 同樣 physical，避免 symlink checkout 誤拒；`cd ""` 會留在原地，空的不要送進去
 [ -n "$TOP" ] || { refuse "無法解析當前 git toplevel"; }
 
 # (2) 必須是**可讀的一般檔案**——目錄（例如 toplevel 本身）不是 checklist
@@ -292,6 +299,7 @@ if [ -n "$TASKS_FILE" ]; then
     *) refuse "落在當前工作樹之外" ;;   # 不 emit，但**不中止** idd-update 其餘工作
   esac
 fi
+[ -z "$TASKS_FILE" ] || printf '→ --tasks-file 採用：%s\n' "$ABS"
 ```
 
 三道各有其失敗模式，缺一不可：**(1) 缺了會 fail-open**（最嚴重——圍籬看起來在但形同虛設）；

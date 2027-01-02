@@ -515,8 +515,8 @@ expr="$(grep -o "if .pull_request then \"pull request\" else .state end" "$ALL" 
 assert_eq "Step 0.4: an issue answers its state, a pull request says so" "open|pull request" \
   "$(printf '{"state":"open"}' | jq -r "$expr")|$(printf '{"state":"open","pull_request":{}}' | jq -r "$expr")"
 # idd-issue --parent (#774)
-new parent; printf 'PARENT_NUM=7\nBUNDLE_MODE=1\nRESOLVED=\n' > "$W/pv"
-parent() { { cat "$W/pv"; echo "GITHUB_REPO=$1"; block 'PARENT_REPO=' "$SK/idd-issue/SKILL.md" | sed '/^# Gate 3/,$d'; echo 'echo PASSED'; } > "$W/block.sh"; OUT="$(cloud bash "$W/block.sh" 2>&1)"; }
+new parent
+parent() { { block 'PARENT_REPO=' "$SK/idd-issue/SKILL.md" | sed -e "s|^GITHUB_REPO=.*|GITHUB_REPO='$1'|" -e "s|^RESOLVED=.*|RESOLVED='$1'; BUNDLE_MODE='ordered'; PARENT_NUM='7'; BLOCKED_BY_LIST='none'|" -e '/^# Gate 3/,$d'; echo 'echo PASSED'; } > "$W/block.sh"; OUT="$(cloud env CLAUDE_PLUGIN_ROOT="$PLUGIN" bash "$W/block.sh" 2>&1)"; }
 parent o/r; assert_grep "idd-issue --parent: a parent in the same repository passes" PASSED "$OUT"; assert_eq "… over REST" "" "$(refused)"
 echo repos/o/r/issues/7 > "$CLOUD_GH/fail"; parent o/r; rm "$CLOUD_GH/fail"; refute_grep "… an unreadable one is refused" PASSED "$OUT"
 
