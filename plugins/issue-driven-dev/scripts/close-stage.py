@@ -1012,9 +1012,9 @@ def clear_marker(cwd):
 
 
 def cmd_push(argv):
-    """push --cwd C --repo O/R --issue N --branch B --rest-token K [--base D --pr-title-file T --pr-body-file F]: the
-    push of the branch of an issue of a rest run, and the pull request that hands it over (Phase 5), checked and made in
-    one command, holding the lock of the run (r15 #5, r16 #5): the one decision lets this session write at C (the
+    """push --cwd C --repo O/R --issue N --branch B --rest-token K [--base D --pr-title-file T --pr-body-file F
+    [--draft yes | --ready yes]]: the push of the branch of an issue of a rest run, and the pull request that hands it over
+    (Phase 5), checked and made in one command, holding the lock of the run (r15 #5, r16 #5): the one decision lets this session write at C (the
     token, the hand-out, its binding), every fetch and push URL of origin names O/R (check_origin), B is the branch of
     issue N (branchname.is_own), and only then `git push --no-follow-tags origin refs/heads/B:refs/heads/B` (that one ref
     and nothing else, r16 #6) and, with the pull request files, the pull request of B: the open one of this account from
@@ -1023,13 +1023,15 @@ def cmd_push(argv):
     the run does not have N in flight there or was stopped (#669), or a check, the push or the pull request fails. A change to the
     clone while this command runs, or between two commands, is what a rest run does not guard against (a18, a21). An issue
     handed out for its open pull request (#940) is pushed only while that pull request and its branch are there as they
-    were (still_there): neither is ever made again."""
+    were (still_there): neither is ever made again. --draft yes opens a draft (#903: a stopped run hands over its receipt);
+    --ready yes takes the draft mark of an open one off. A line `draft: yes` follows while it is a draft."""
     keys = {"--cwd": "value", "--repo": "value", "--issue": "value", "--branch": "value", "--rest-token": "value",
-            "--base": "value", "--pr-title-file": "value", "--pr-body-file": "value"}
+            "--base": "value", "--pr-title-file": "value", "--pr-body-file": "value", "--draft": "value", "--ready": "value"}
     a = parse(argv, keys)
-    if a is None or not common_ok(a) or not a.get("--branch"):
+    if a is None or not common_ok(a) or not a.get("--branch") or a.get("--draft", "yes") != "yes" or a.get("--ready", "yes") != "yes" \
+            or ("--draft" in a and "--ready" in a):
         return usage("push needs --cwd <dir> --repo owner/repo --issue <digits> --branch <name> [--rest-token K, exit 4 without it] "
-                     "[--base <default branch> --pr-title-file <file> --pr-body-file <file>]")
+                     "[--base <default branch> --pr-title-file <file> --pr-body-file <file> [--draft yes | --ready yes]]")
     pr = [a.get(k) for k in ("--base", "--pr-title-file", "--pr-body-file")]
     if any(pr) and not all(pr):
         return usage("push: --base, --pr-title-file and --pr-body-file are given together, or not at all")
@@ -1071,8 +1073,14 @@ def cmd_push(argv):
             if rc != 0:
                 raise Stop(f"git push failed: {first_line(err) or 'git exited ' + str(rc)}")
             if all(pr):
-                url = refreshed(a["--repo"], view["html_url"], pr[2]) if view else pull_request_of(cwd, a["--repo"], branch, pr[0], pr[1], pr[2])
-                print(f"pr: {url}")
+                url, draft = (refreshed(a["--repo"], view["html_url"], pr[2]), False) if view else pull_request_of(
+                    cwd, a["--repo"], branch, pr[0], pr[1], pr[2], "--draft" in a)
+                if draft and "--ready" in a:
+                    rc, out, err = run_cmd([GH, "pr", "ready", url, "--repo", a["--repo"]])
+                    draft = rc != 0
+                    if draft:   # the work is handed over; a person presses the button
+                        print(f"close-stage: {url} stays a draft: {first_line(err) or 'gh exited ' + str(rc)}", file=sys.stderr)
+                print(f"pr: {url}" + ("\ndraft: yes" if draft else ""))
     except Busy as exc:
         print(f"close-stage: {exc} — not pushing; end this invocation: no record, no stop, no report", file=sys.stderr)
         return 4
@@ -1120,23 +1128,24 @@ def refreshed(repo, url, body_file):
     return url
 
 
-def pull_request_of(cwd, repo, branch, base, title_file, body_file):
+def pull_request_of(cwd, repo, branch, base, title_file, body_file, draft=False):
     """The pull request that hands the branch over: the open one of this account from `branch` (not a fork's) is
-    given the body; otherwise one is opened with the title and the body. Its URL; Stop when either fails."""
+    given the body; otherwise one is opened with the title and the body, as a draft when `draft`. (its URL, whether it is a
+    draft); Stop when either fails."""
     me = session_login()
-    prs = gh_json(["pr", "list", "--repo", repo, "--head", branch, "--state", "open", "--json", "url,isCrossRepository,author"],
+    prs = gh_json(["pr", "list", "--repo", repo, "--head", branch, "--state", "open", "--json", "url,isCrossRepository,author,isDraft"],
                   "the open pull requests of the branch")
     own = [p for p in (prs if isinstance(prs, list) else []) if isinstance(p, dict) and p.get("isCrossRepository") is False
            and (p.get("author") or {}).get("login") == me and p.get("url")]
     if own:
-        return refreshed(repo, own[0]["url"], body_file)
+        return refreshed(repo, own[0]["url"], body_file), own[0].get("isDraft") is True
     with open(title_file, encoding="utf-8") as fh:
         title = fh.read().strip()
     rc, out, err = run_cmd([GH, "pr", "create", "--repo", repo, "--title", title, "--body-file", body_file,
-                            "--base", base, "--head", branch])
+                            "--base", base, "--head", branch] + (["--draft"] if draft else []))
     if rc != 0:
         raise Stop(f"gh pr create failed: {first_line(err) or 'gh exited ' + str(rc)} — the branch is pushed")
-    return out.strip().splitlines()[-1] if out.strip() else ""
+    return (out.strip().splitlines()[-1] if out.strip() else ""), draft
 
 
 def cmd_place(argv):
@@ -3858,10 +3867,11 @@ def codeowners(cwd, default):
     return None
 
 
-def pr_check(cwd, default, title, body):
-    """The reason the run must ask before opening the pull request, or None."""
+def pr_check(cwd, default, title, body, draft=False):
+    """The reason the run must ask before opening the pull request, or None. GitHub asks no code owner to review a draft
+    (#903), so a draft is not held back by a CODEOWNERS file: that is asked when it becomes ready."""
     try:
-        return asks(title, body) or codeowners(cwd, default)
+        return asks(title, body) or (None if draft else codeowners(cwd, default))
     except Unread as why:
         return str(why)
 
@@ -3883,16 +3893,16 @@ def note_pr_check(a, answer):
 
 def cmd_pr_check(argv):
     a = parse(argv, {"--cwd": "value", "--default": "value", "--title-file": "value", "--body-file": "value",
-                     "--issue": "value", "--rest-token": "value"})
-    if a is None or not re.match(r"^[0-9]+$", a.get("--issue", "0")) or not (a.get("--cwd") and os.path.isdir(a["--cwd"])) or not BRANCH_RE.match(a.get("--default", "")) \
+                     "--issue": "value", "--rest-token": "value", "--draft": "value"})
+    if a is None or a.get("--draft", "yes") != "yes" or not re.match(r"^[0-9]+$", a.get("--issue", "0")) or not (a.get("--cwd") and os.path.isdir(a["--cwd"])) or not BRANCH_RE.match(a.get("--default", "")) \
             or not all(a.get(k) and os.path.isfile(a[k]) for k in ("--title-file", "--body-file")):
-        return usage("pr-check needs --cwd --default (a branch name) --title-file --body-file (existing files), optionally --issue <digits>")
+        return usage("pr-check needs --cwd --default (a branch name) --title-file --body-file (existing files), optionally --issue <digits>, --draft yes")
     try:
         with open(a["--title-file"], encoding="utf-8") as fh:
             title = fh.read()
         with open(a["--body-file"], encoding="utf-8") as fh:
             body = fh.read()
-        reason = pr_check(a["--cwd"], a["--default"], title, body)
+        reason = pr_check(a["--cwd"], a["--default"], title, body, "--draft" in a)
     except Exception as exc:  # fail closed: a surprise means ask, never open
         reason = f"internal error: {exc.__class__.__name__}: {exc}"
     note_pr_check(a, {"status": "ask", "reason": reason} if reason else {"status": "open"})
