@@ -108,6 +108,20 @@ assert_eq "no other program asks the check" "scripts/idd-ci-gate.sh scripts/lib/
 # without the module beside it the gate checks nothing, so it runs nothing
 rm -f "$STUB/scripts/lib/configsource.py"
 OUT="$(bash "$STUB/scripts/idd-ci-gate.sh" status --cwd "$R" 2>&1)"; assert_exit "the gate without the shared check: exit 4" 4 $?
+# spectra-scenario: local-ci-gate / the module about submodules is missing / the gate without lib/submodules.py
+# ($STUB has every file again; then only that one goes). None of these repositories has a submodule
+cp "$PLUGIN/scripts/lib/configsource.py" "$STUB/scripts/lib/"
+for there in yes no; do
+  [ "$there" = yes ] || rm -f "$STUB/scripts/lib/submodules.py"
+  for row in "3|status|" '10|status|{"ci":{"mode":"remote"}}' '10|run|{"ci":{"mode":"remote"}}' '0|status|{"ci":{"command":"echo ran > \"$IDD_RAN\""}}' '0|run|{"ci":{"command":"echo ran > \"$IDD_RAN\""}}'; do
+    repo; call=${row#*|}; json=${call#*|}; call=${call%%|*}; [ -z "$json" ] || cfg "$json"; rm -f "$W/ran"
+    want="${row%%|*}|"; [ "$call|${row%%|*}" != "run|0" ] || want="0|ran"; [ "$there" = yes ] || want="4|"
+    set -- "$call" --cwd "$R"; [ "$call" = status ] || set -- "$@" --commit "$(git -C "$R" rev-parse HEAD)"
+    OUT="$(IDD_RAN="$W/ran" bash "$STUB/scripts/idd-ci-gate.sh" "$@" 2>&1)"; RC=$?
+    assert_eq "$call, ${json:-no configuration}, lib/submodules.py is there: $there: the exit code, and whether the command ran" "$want" "$RC|$(cat "$W/ran" 2> /dev/null)"
+    [ "$there" = yes ] || assert_grep "… and names the file" "(lib/submodules.py beside the script)" "$OUT"
+  done
+done
 
 echo "config-source: the gate's three further conditions are not project-test.py's"
 # spec-example: project-test-policy / the gate's further conditions and test_command
