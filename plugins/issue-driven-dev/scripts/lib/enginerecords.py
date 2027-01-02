@@ -8,21 +8,20 @@ those of the round that was just prepared.
 import json
 import os
 import re
-import time
 
 FOLDER = "pai-checkpoint"
 CONTEXT, DA_FOCUS = "engine-context.md", "engine-da-focus.md"   # the two inputs of the engine that no other file of a round holds
+HISTORY = "history.json"     # the commits under review; a review of files has none
 STOPPED = "engine-stopped"   # the run of this round is over: the next one may go on with it
-TAKEN = "engine-taken"       # … and since then another session goes on with it
-BUSY = 60                    # minutes without a new record after which a run without the mark counts as over
+BUSY = 60                    # minutes without a change in a round after which it counts as over without that mark
 SEVERITIES = ("CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO")
 SIZE_MAX, LINE_MAX = 5_000_000, 300
 # What the seats read, and what it is called when it is not the same in two rounds
-INPUTS = {"diff.patch": "the diff", "history.json": "the commits under review", "context.md": "the text of the issue",
+INPUTS = {"diff.patch": "the diff", HISTORY: "the commits under review or the earlier rounds", "context.md": "the text of the issue",
           "settled.md": "the earlier rounds and decisions", "ew-block.md": "the writes outside the diff",
           "spec-block.md": "the spec checks", CONTEXT: "the context of the reviewers, with the list of attachments",
           DA_FOCUS: "what the devil's advocate is told"}
-NEEDED = ("diff.patch", "history.json", "context.md", CONTEXT, DA_FOCUS)   # no round goes to the engine without them
+NEEDED = ("diff.patch", HISTORY, "context.md", CONTEXT, DA_FOCUS)
 
 
 def shown(text):
@@ -75,17 +74,27 @@ def records(x):
     return len(x["findings"]) + x["checked"] + x["runs"]
 
 
-def told(x):
-    """The lines `partial` prints for one seat."""
+def unfinished(d, saved):
+    """The names of those of its seats `saved` that the next run goes on with; the engine starts one that had finished over. None
+    in a review of files: no commit says that what those seats read beside the files is still the same. None either once the round
+    has the findings of the engine, a report, or that of a seat of the manual fan-out, which would count as one of the next run."""
+    held = os.listdir(d)
+    over = HISTORY not in held or any(n == "master.md" or n.startswith("findings") for n in held)
+    return [] if over else [x["name"] for x in saved if records(x) and not x["done"]]
+
+
+def told(x, d):
+    """The lines `partial` prints for one seat of the round at `d`. The seat of Codex saves no findings, only that it was called."""
     state = "finished" if x["done"] else "not finished" if records(x) else "started, nothing saved yet"
-    out = [f"{shown(x['name'])} — {state}: {len(x['findings'])} finding(s), {x['checked']} point(s) checked without one"
-           + (f"; {x['bad']} unreadable line(s) skipped" if x["bad"] else "")]
+    found = (f"its answer is not in these records; when it gave one, it is in {os.path.join(d, 'codex.md')}" if x["name"] == "codex"
+             else f"{len(x['findings'])} finding(s), {x['checked']} point(s) checked without one")
+    out = [f"{shown(x['name'])} — {state}: {found}" + (f"; {x['bad']} unreadable line(s) skipped" if x["bad"] else "")]
     return out + [f"  {severity}: {shown(title)}" + (f" ({shown(place)})" if place else "") for severity, title, place in x["findings"]]
 
 
-def plain(d, name):
-    """An input of the round at `d` without what is another one in every round: the random marks, numbered by where they first
-    stand, and the name of the directory. None when the file is not there."""
+def pieces(d, name):
+    """An input of the round at `d`, cut at what is another text in every round: the name of the directory and the marks IDD put
+    around the text of others. A number stands for each, so that no text anyone wrote can be taken for one. None: not there."""
     path = os.path.join(d, name)
     if not os.path.isfile(path):
         return None
@@ -93,31 +102,20 @@ def plain(d, name):
         raw = fh.read()
     if name == "diff.patch":
         return raw
-    text, marks = raw.decode("utf-8", "surrogateescape"), {}
-    if name == "history.json":
-        try:
-            got = json.loads(text)
-            return got["base"], got["head"]
-        except (ValueError, KeyError, TypeError):
-            return None
-    text = re.sub(r"_[0-9a-f]{24}(?![0-9a-f])", lambda m: f"_#{marks.setdefault(m.group(0), len(marks))}", text)
-    return text.replace(os.path.basename(d), "<round>")
+    text, own, mark = raw.decode("utf-8", "surrogateescape"), [os.path.basename(d)], None
+    for line in (x.strip(" ") for x in text.split("\n")):   # what stands between two marks is data, whatever it looks like
+        if mark:
+            mark = None if line == mark + ">>>" else mark
+        elif re.fullmatch(r"<<<[A-Z_]+_[0-9a-f]{24}", line):
+            mark = line[3:]
+            own.append(mark)
+    return [own.index(x) if x in own else x for x in re.split("(" + "|".join(map(re.escape, own)) + ")", text)]
 
 
 def difference(old, new):
     """The first input that is not the same in both rounds, in words; None when they are all the same."""
     rules = sorted({n for d in (old, new) for n in os.listdir(d) if re.fullmatch(r"rules_[a-z-]+\.md", n)})
     for name in [*INPUTS, *rules]:
-        if plain(old, name) != plain(new, name):
+        if pieces(old, name) != pieces(new, name):
             return f"{INPUTS.get(name, 'the review rules')} ({name}) is not the same"
     return None
-
-
-def quiet_for(d):
-    """Minutes since a run of the round last wrote something, or None when the round has the mark that its run is over."""
-    if os.path.lexists(os.path.join(d, STOPPED)):
-        return None
-    place, taken = folder(d), os.path.join(d, TAKEN)
-    paths = [place, *(os.path.join(place, n) for n in os.listdir(place))] if place else []
-    stamps = [os.lstat(p).st_mtime for p in [*paths, taken] if os.path.lexists(p)]
-    return max(0, int((time.time() - max(stamps, default=0)) // 60))

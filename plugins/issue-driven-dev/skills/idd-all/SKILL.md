@@ -2051,7 +2051,7 @@ while True:
     Skill(skill="issue-driven-dev:idd-verify", args=VERIFY_ARGS)
     # >>> phase4-probe-stop
     # #629: idd-verify ended before it dispatched a reviewer (attended: the person chose to wait or to cancel). #417: or the
-    # workflow engine did not finish, and its partial results are no report; the next verify of the same commits goes on from them. Nothing
+    # workflow engine did not finish, and its partial results are no report; the next verify of the same commits can go on from them. Nothing
     # was verified: no gate, no next, no fix, no push and no pull request. The commits stay on the branch. The clean-up
     # removes the record and the unattended marker of this run only, in one command (#634):
     # `close-stage.py reset … --run-id <the run_id Step 0.7 printed> --finish yes`; exit 4: another run owns them, nothing is removed.

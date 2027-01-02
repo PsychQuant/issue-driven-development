@@ -159,19 +159,20 @@ Workflow 工具只載入它自己回過的路徑，或 session 工作目錄裡�
 
 parallel-ai-agents 從 2.26.0 起，引擎的每個席次邊做邊存下結果。`/idd-verify` 把位置指定在這一輪的目錄（`$VERIFY_DIR/pai-checkpoint`），所以它隨這一輪一起刪掉。不指定的話，引擎寫進 `~/.cache/pai-ensemble/` 而且不刪，裡面有整份 issue 正文；以前留在那裡的要自己刪。較舊的引擎照樣用，只是不存結果。
 
-**引擎停下的那一次。** `partial --dir <一輪> --stopped <Run ID>` 在 terminal 列出每個席次做到哪裡、找到什麼，並寫下「run 已經結束」的標記。這些不是報告：不貼、不更新 issue、不打 tag，也不自動改走 manual fan-out，因為那要多付一整輪。這一輪的目錄留著，最後一行是 `Verify stopped: workflow engine run <Run ID> did not finish — …`。不帶 `--stopped` 只是看一看，不寫標記。
+**引擎停下的那一次。** `partial --dir <一輪> --stopped <Run ID>` 在 terminal 列出每個席次做到哪裡、找到什麼，並寫下「run 已經結束」的標記。Codex 那一席的紀錄裡沒有 finding，所以只印答案的檔在哪裡（這一輪的 `codex.md`）。這些不是報告：不貼、不更新 issue、不打 tag，也不自動改走 manual fan-out，因為那要多付一整輪。這一輪的目錄留著，最後一行是 `Verify stopped: workflow engine run <Run ID> did not finish — …`；下一次接得下去時才說會從存下的地方接著做。不帶 `--stopped` 只是看一看，不寫標記。
 
-**下一次 `/idd-verify`。** 先照常準備新的一輪，再用 `resumable --dir <新的一輪>` 找同一張 issue 留下來的一輪。下表全部成立才接著做，有好幾輪時取最新的：
+**下一次 `/idd-verify`。** 先照常準備新的一輪，再用 `resumable --dir <新的一輪>` 找同一張 issue 留下來的一輪。只在這次會用引擎、而且它會存結果時找；改走 manual fan-out 時不找，留著的那一輪不動。下表全部成立才接著做，有好幾輪時取最新的：
 
 | 條件 | 不成立時 |
 |---|---|
-| diff、兩個 commit、issue 正文、之前各輪與 Decision、diff 以外的寫入、規格檢查、附件清單、Devil's Advocate 的指示、審查規則，都和新的一輪相同（只有每輪隨機的標記與目錄的路徑可以不同） | 從頭跑，`why` 說出第一個不同的是哪一項 |
-| 至少一個席次存下了結果，而且引擎還沒有回傳（沒有 `findings.json`，也沒有 `master.md`） | 從頭跑 |
-| 有「run 已經結束」的標記；沒有標記時，60 分鐘內沒有寫過東西，也沒有被別的 session 接走 | 從頭跑。它可能還在跑：兩個 session 共用一輪會混在一起，先做完的還會刪掉目錄（#288）。確定它已經停了，就對它跑 `partial --stopped`，再跑一次 |
+| diff、兩個 commit、issue 正文、之前各輪與 Decision、diff 以外的寫入、規格檢查、附件清單、Devil's Advocate 的指示、審查規則，都和新的一輪相同（只有 IDD 自己放的隨機標記與這一輪目錄的名稱可以不同） | 從頭跑，`why` 說出第一個不同的是哪一項 |
+| 審的是 commit。`--file`、`--dir` 的審查沒有 commit，不接著做 | 從頭跑 |
+| 至少一個席次存下了結果而還沒有做完，而且引擎還沒有回傳（沒有 `findings.json`，也沒有 `master.md`），也沒有改走 manual fan-out 存下的報告（`findings_<席位>.md`） | 從頭跑 |
+| 有「run 已經結束」的標記；沒有標記時，它的目錄 60 分鐘內沒有任何變動 | 從頭跑。它可能還在跑：兩個 session 共用一輪會混在一起，先做完的還會刪掉目錄（#288）。`why` 印出標記它的指令；有人在場時，skill 派席次之前先問要不要標記它、再問一次 |
 
-接著做的是舊的那一輪，新準備的那一輪刪掉。接走時標記用掉，所以兩個 session 同時問，只有一個接得到。要從頭跑，就先 `remove --dir <舊的一輪>`。
+接著做的是舊的那一輪，新準備的那一輪刪掉。接走時標記用掉，所以兩個 session 同時問，只有一個接得到。舊的那一輪裡關於 Codex 席位的紀錄、答案與探測結果，換成新的這一輪的：報告只說這一次的情形。探針資料夾不是它自己的那一個時，換一個新的。要從頭跑，就先 `remove --dir <舊的一輪>`。
 
-- 沒做完的席次從紀錄接著做；已經做完的席次由引擎重做，Codex 的額度可能再付一次。同一個 session 記得 Run ID、用 `resumeFromRunId` 時，引擎能沿用一部分做完的席次。
+- 沒做完的席次從紀錄接著做；已經做完的席次由引擎重做，Codex 的額度可能再付一次。
 - 引擎用席次讀到的文字認出紀錄，所以呼叫引擎時 `contextBlock` 與 Devil's Advocate 的那一段要從 `engine-context.md` 與 `engine-da-focus.md` 原樣交出去。文字不同的席次只是從頭做，報告不會錯。報告的 Engine 行寫出引擎說接著做的是哪些席次、哪些沒有存下結果。
 - 引擎自己也寫一份 `pai-checkpoint/args.json`。它最後才寫，早一點中斷時還沒有；席次也寫得到它。所以接著做時不用它，用上面那兩個檔，而且先和新的一輪比對過。
 - `agentModel`、`codexModel`、`codexEffort`、`codexEnabled` 用這一次的值，不沿用上一次的。

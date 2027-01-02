@@ -98,15 +98,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `idd-887-lens-prompt`, `idd-887-integration-findings-d`, `idd-887-integration-findings-h`.
 - **A verify round that was cut off goes on from what its reviewers had saved (#417).** With parallel-ai-agents 2.26.0 or newer
   the reviewers of the workflow engine save what they find while they work. When the engine stops before it is done,
-  `/idd-verify` lists on the terminal how far each reviewer came and what it found, posts nothing, tags nothing, keeps the
-  round and ends with `Verify stopped: workflow engine …`; `/idd-all` stops there. The next `/idd-verify` of the same issue
-  compares the kept round with the new one, and goes on with it when the diff, the commits, the issue, the earlier rounds, the
-  attachments and the review rules are the same; else it starts from the beginning and names what differs. A round that may
-  still be running in another session is left alone for 60 minutes after its last saved result, unless it is marked as
-  over. The reviewers that had not finished go on; those that had are run again by the engine, which can use the quota of
-  Codex a second time. The Engine line of the report names the reviewers that went on and those that could not save. An older
-  engine works as before, and a round that was cut off starts from the beginning. New in `scripts/verify-round.py`: `partial`
-  and `resumable`. Change `idd-417-engine-checkpoint`.
+  `/idd-verify` lists on the terminal how far each reviewer came and what it found (for Codex: where its answer is), posts
+  nothing, tags nothing, keeps the round and ends with `Verify stopped: workflow engine …`; `/idd-all` stops there. The next
+  `/idd-verify` of the same issue compares the kept round with the new one, and goes on with it when the diff, the commits, the
+  issue, the earlier rounds, the attachments and the review rules are the same; else it starts from the beginning and names
+  what differs. A round without the mark that it is over is left alone until nothing in it has changed for 60 minutes, since
+  another session may still work in it; a person who is there is asked first. The reviewers that had not finished go on; those
+  that had are run again by the engine, which can use the quota of Codex a second time. The Engine line of the report names the
+  reviewers that went on and those that could not save. A review of files (`--file`, `--dir`) and one with an older engine work
+  as before, and start from the beginning after they were cut off. New in `scripts/verify-round.py`: `partial` and `resumable`.
+  Changes `idd-417-engine-checkpoint`, `idd-417-fix1`.
 - **`/idd-all` says when a merge of the default branch put the issue's changelog entry below a released version (#897).**
   When a new version is released while a branch is open, git merges the entry of the branch into the section of that
   version, without a conflict. After such a merge `catch-up.sh` prints one more line, `→ Changelog: <path> line <n> is
