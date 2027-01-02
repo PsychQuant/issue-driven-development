@@ -22,7 +22,7 @@ start   begins a run and prints the list and the token of the run. A run whose l
         old and that report did not end is unfinished: start refuses it (exit 4) unless --take-over is given, which
         resumes it with a new token; the earlier token no longer counts. C must be the top of its repository. The
         path is PR or direct-commit (#583), and direct-commit only when it is what the invocation asked for: it takes
-        --requested-path too, and refuses a run that was downgraded to it. A run that is resumed keeps its path: another
+        --requested-path too, and refuses a run that asked for the other path. A run that is resumed keeps its path: another
         one is refused. It stores the path, the default branch, the URL of
         origin at C and the review flag (which a later start can add to the run and cannot drop from it). The working tree at C is not
         used: it can be on any branch, with changes, and worked in while the run goes. It begins no run (exit 3) while a
@@ -1550,6 +1550,8 @@ def cmd_args(argv):
             mode, reason = "refuse", cloudsession.NO_REST
         elif "--in-chain" in given:
             mode, reason = "refuse", cloudsession.NO_CHAIN
+        elif "--no-pr" in given:   # #918: refused, not turned into the PR path behind the person's back
+            mode, reason = "refuse", cloudsession.NO_NO_PR
     return emit({"mode": mode, "reason": reason} if mode == "refuse" else {"mode": mode}, 1 if mode == "refuse" else 0)
 
 
@@ -1581,11 +1583,10 @@ def cmd_start(argv):
     if path not in reststate.PATHS:
         raise Stop(f"rest mode runs on the PR path or the direct-commit path, not on {one_line(path, 40)!r}")
     if a.get("--requested-path", path) != path:   # nobody chose this path: its close stage would push nothing
-        raise Stop(f"this run asked for the {one_line(a['--requested-path'], 40)} path and was downgraded to {path} (the "
-                   "ralph-loop plugin is missing) — no run is begun: install that plugin and give the same command again; "
-                   "or, when the issues are to be pushed to the default branch with a person present, give it with --no-pr "
-                   "(in place of --pr when the command has it) and the other flags kept")
-    if path == "direct-commit" and "--requested-path" not in a:   # said, not assumed: a downgrade looks the same here
+        raise Stop(f"this run asked for the {one_line(a['--requested-path'], 40)} path and would go on the {path} path — no "
+                   "run is begun: give start the path that was asked for; or, when the issues are to be pushed to the default "
+                   "branch, give the command with --no-pr (in place of --pr when the command has it) and the other flags kept")
+    if path == "direct-commit" and "--requested-path" not in a:   # said, not assumed: a lost value looks the same here
         return usage("start --path direct-commit takes --requested-path too: the path of the line '→ requested path:'")
     top = ensure_top(cwd)   # before anything is written, the state folder included
     log = os.environ.get("IDD_STOP_LOG")

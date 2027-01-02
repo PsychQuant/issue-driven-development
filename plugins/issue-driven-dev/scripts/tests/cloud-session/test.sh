@@ -20,6 +20,7 @@ export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.test GIT_COMMITTER_NAME=t GI
 export IDD_CLAUDE_JSON=/nonexistent IDD_STOP_LOG="$W/stop.log" PYTHONDONTWRITEBYTECODE=1
 # #778: the session hold lives here, never in the real home; the fixtures' origins are local paths below $W
 export IDD_CLOUD_HOLD="$W/cloud-hold" IDD_TEST_ORIGIN_ROOT="$W"
+export IDD_RUNS_DIR="$W/runs" CLAUDE_CODE_SESSION_ID=cloud-test   # #918: no run goes on in this session (../cloud-consent has one)
 unset CLAUDE_CODE_REMOTE CLAUDE_CODE_SESSION_ATTENDED IDD_GH_BIN GH_TOKEN IDD_CLOSE_STAGE_TEST IDD_ALL_UNATTENDED
 mkdir -p "$W/bin"; printf '#!/usr/bin/env bash\nexec python3 "%s/fake-gh.py" "$@"\n' "$HERE" > "$W/bin/gh"; chmod +x "$W/bin/gh"
 export PATH="$W/bin:$PATH" CLOUD_GH="$W/gh"
@@ -93,7 +94,7 @@ d["comments"]["7"].append(c); json.dump(d, open(path, "w"))
 PY
 }
 CS="$PLUGIN/scripts/close-stage.py"; RQ="$PLUGIN/scripts/rest-queue.py"
-init() { cloud python3 "$CS" init --cwd "$C" --repo o/r --issue 7 --path PR --requested-path PR --interaction attended \
+init() { cloud python3 "$CS" init --questions unavailable --cwd "$C" --repo o/r --issue 7 --path PR --requested-path PR --interaction attended \
   --branch idd/7-x --default main --review "$1" --in-chain no --stop none --merged-branch delete --rest-root none --rest-token none; }
 
 # the stand-in refuses what a cloud session refuses: the positive control of every "nothing was refused" below
@@ -209,7 +210,8 @@ rest|refuse|name one issue (/idd-all #N)
 --no-pr|refuse|name one issue (/idd-all #N)
 #7 --in-chain|refuse|lost with the container
 #7|other|
-#7 --no-pr|other|
+#7 --no-pr|refuse|give the same command without --no-pr
+#7 --pr|other|
 #7 #9|other|
 ROWS
 assert_eq "outside a cloud session no argument is still rest mode" "rest" "$(python3 "$RQ" args -- | field mode)"

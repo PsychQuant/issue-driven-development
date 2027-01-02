@@ -25,7 +25,7 @@ trap 'rm -rf "$T"' EXIT
 run_state() {
   local dir=$1 n=$2 mode=$3 rounds=$4 review=${5:-no}
   mkdir -p "$dir"
-  python3 "$CS" init --cwd "$dir" --repo $REPO --issue "$n" --path PR --requested-path PR --interaction unattended \
+  python3 "$CS" init --questions unavailable --cwd "$dir" --repo $REPO --issue "$n" --path PR --requested-path PR --interaction unattended \
     --branch "idd/$n-x" --default main --review "$review" --in-chain no --stop "$mode" --merged-branch delete --rest-root none --rest-token none >/dev/null || return 1
   python3 - "$dir/.claude/.idd/state/idd-all-run-$n.json" "$rounds" <<'PY'
 import json, sys

@@ -161,7 +161,7 @@ printf '#!/usr/bin/env bash\necho %s >&2; exit 1\n' "'error: HTTP 429: {\"type\"
 chmod +x "$C/probe-call"
 init_with_probe() {
   rm -f "$ST"
-  python3 "$CS" init --cwd "$C" --repo o/r --issue 7 --path PR --requested-path PR --interaction unattended --branch idd/7 \
+  python3 "$CS" init --questions unavailable --cwd "$C" --repo o/r --issue 7 --path PR --requested-path PR --interaction unattended --branch idd/7 \
     --default main --review no --in-chain no --stop none --merged-branch keep --rest-root none --rest-token none \
     --codex-call "$1" > "$C/init.out" 2>&1
 }

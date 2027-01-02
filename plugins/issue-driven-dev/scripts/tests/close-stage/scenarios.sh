@@ -45,6 +45,13 @@ spawn_audit_bad() { # → the BAD lines of the watcher's log, counted; a log tha
   [ "$rc" -le 1 ] || { echo "the log of the watcher cannot be read (grep exit $rc)"; return; }
   [ -z "$bad" ] || printf '%s\n' "$bad" | LC_ALL=C sort | uniq -c
 }
+# The question list every run of this suite records (#918): a run with one answered question. A case about the list makes its own.
+QL="$WORK/questions.json"; QLAPSE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+question_file() { # file [class-site state [issue]] → a list of the run r1 with that one question
+  printf '{"schema":1,"run":"%s","session":"s","repo":"o/r","started_at":"%s","updated_at":"%s","ended_at":%s,"wait_started_at":null,"away":false,"questions":[{"id":"q1","issue":%s,"site":"%s","class":"%s","question":"what is slow","options":[],"default":"d","state":"%s","answer":null,"consent":null,"subject":null,"asked_at":"%s","settled_at":null}]}' \
+    "${QRUN:-r1}" "$QLAPSE" "$QLAPSE" "${QEND:-null}" "${4:-7}" "${2:-ambiguity}" "$(case "${2:-ambiguity}" in (ambiguity|layer-v) echo intent;; (plan-approval) echo flow;; (*) echo consent;; esac)" "${3:-answered}" "$QLAPSE" > "$1"
+}
+question_file "$QL"
 field() { python3 -c 'import json,sys; d=json.loads(sys.stdin.read() or "{}"); v=d.get(sys.argv[1], "<missing>"); print(v)' "$1"; }
 
 new_scenario() { # name [workflow-file-content-on-main] → sets S (scenario dir), C (clone), SHA
@@ -129,7 +136,7 @@ pr_fixture() { # head-sha [title]
 init_state() { # path [requested-path] [review] [in-chain] [interaction] [stop-mode] [merged-branch]
   local path="$1" req="${2:-$1}" review="${3:-no}" chain="${4:-no}" inter="${5:-unattended}" stop="${6:-none}" mb="${7:-delete}"
   local branch=main; [ "$path" = PR ] && branch="idd/7-x"
-  python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path "$path" --requested-path "$req" \
+  python3 "$CS" init --questions "$QL" --cwd "$C" --repo $REPO --issue $N --path "$path" --requested-path "$req" \
     --interaction "$inter" --branch "$branch" --default main --review "$review" --in-chain "$chain" --stop "$stop" \
     --merged-branch "$mb" --rest-root none --rest-token none >/dev/null
 }
@@ -199,7 +206,26 @@ assert_eq "GIT_DIR of another repository: delete-branch deletes the branch of --
 assert_eq "GIT_DIR of another repository: that repository is as it was" "$OTHER main" "$(git -C "$S/other" rev-parse HEAD) $(git -C "$S/other" branch --show-current)"
 pr_scenario review; init_state PR PR yes no; run_stage; stop_case "--review" "--review"
 pr_scenario chain; init_state PR PR no yes; run_stage; stop_case "--in-chain" "--in-chain"
-pr_scenario degraded; init_state direct-commit PR; run_stage; stop_case "a run downgraded from PR mode" "downgraded"
+pr_scenario degraded; init_state direct-commit PR; run_stage; stop_case "a run that is not on the path that was asked for" "the PR path was asked for"
+# #918: the questions of the run. Only an answered question about the issue lets the run merge by itself
+# spectra-scenario: run-questions / An unreadable question list prevents the merge
+with_list() { QL="$S/questions.json"; question_file "$QL" "$@"; init_state PR; }
+pr_scenario questions-open; with_list ambiguity open; run_stage; stop_case "a question about the issue without an answer" "has no answer: what is slow"
+pr_scenario questions-defaulted; with_list layer-v defaulted; run_stage; stop_case "...also after its default was taken" "question q1 (layer-v)"
+pr_scenario questions-redo; with_list plan-approval redo; run_stage; stop_case "an answer the work does not follow yet" "does not follow the answer"
+pr_scenario questions-flow; with_list plan-approval defaulted; run_stage; merged_status "a plan nobody approved"
+pr_scenario questions-consent; with_list ci-command defaulted; run_stage; merged_status "a consent nobody gave (its action was not done)"
+pr_scenario questions-other-issue; with_list ambiguity open 8; run_stage; merged_status "a question about another issue"
+pr_scenario questions-gone; with_list; rm "$QL"; run_stage; stop_case "a question list that is gone" "is gone"
+pr_scenario questions-broken; with_list; printf '{' > "$QL"; run_stage; stop_case "a question list that cannot be read" "not readable JSON"
+pr_scenario questions-replaced; with_list; QRUN=r2 question_file "$QL"; run_stage; stop_case "the list of another run" "another run"
+pr_scenario questions-unavailable; QL=unavailable; init_state PR; run_stage; stop_case "a run whose list could not be made" "no question list"
+pr_scenario questions-ended; QL="$S/q"; QEND='"2026-01-01T00:00:00Z"' question_file "$QL"; init_state PR; run_stage; stop_case "a list that had ended when the run began" "no question list"
+pr_scenario questions-old-record; python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); del d["questions"]; json.dump(d, open(p, "w"))' "$C/.claude/.idd/state/idd-all-run-7.json"; run_stage; stop_case "a run an earlier version recorded" "no question list"
+pr_scenario questions-late; with_list; question_file "$S/late" ambiguity redo; printf 'cp "%s" "%s"\n' "$S/late" "$QL" > "$S/gh/on-checks.sh"; run_stage; stop_case "an answer that came while CI ran" "does not follow the answer"
+pr_scenario questions-none; QL=none; init_state PR; assert_exit "init: --questions none without --in-chain yes" 64 $?
+init_state PR PR no yes; assert_exit "init: ...with it" 0 $?
+QL=relative; init_state PR; assert_exit "init: a path that is not absolute" 64 $?
 pr_scenario nostate; rm -f "$C/.claude/.idd/state/idd-all-run-7.json"; run_stage; stop_case "no run state" "no run state"
 pr_scenario stale; python3 - "$C/.claude/.idd/state/idd-all-run-7.json" <<'EOF'
 import json, sys
@@ -1628,11 +1654,11 @@ assert_exit "gate: gh missing is unparseable, not 'not clean'" 2 "$RC"
 python3 "$CS" gate --cwd "$C" --repo $REPO --issue $N --sha abc >/dev/null 2>&1; assert_exit "gate: a short sha is a usage error" 64 $?
 python3 "$CS" run --cwd "$C" --repo "not a repo" --issue $N >/dev/null 2>&1; assert_exit "run: a malformed repo is a usage error" 64 $?
 python3 "$CS" run --cwd "$C" --repo $REPO --issue $N --ci-timeout nan >/dev/null 2>&1; assert_exit "run: a non-finite timeout is a usage error" 64 $?
-python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch b --default main --in-chain no --stop none --merged-branch delete --rest-root none --rest-token none >/dev/null 2>&1
+python3 "$CS" init --questions "$QL" --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch b --default main --in-chain no --stop none --merged-branch delete --rest-root none --rest-token none >/dev/null 2>&1
 assert_exit "init: a missing --review is a usage error, not 'no'" 64 $?
-python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch b --default main --review "" --in-chain no --stop none --merged-branch delete --rest-root none --rest-token none >/dev/null 2>&1
+python3 "$CS" init --questions "$QL" --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch b --default main --review "" --in-chain no --stop none --merged-branch delete --rest-root none --rest-token none >/dev/null 2>&1
 assert_exit "init: an empty --review (a lost variable) is a usage error" 64 $?
-python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path sideways --requested-path PR --interaction unattended --branch b --default main --review no --in-chain no --stop none --merged-branch delete --rest-root none --rest-token none >/dev/null 2>&1
+python3 "$CS" init --questions "$QL" --cwd "$C" --repo $REPO --issue $N --path sideways --requested-path PR --interaction unattended --branch b --default main --review no --in-chain no --stop none --merged-branch delete --rest-root none --rest-token none >/dev/null 2>&1
 assert_exit "init: an unknown path is a usage error" 64 $?
 BEFORE=$(wc -l < "$S/gh/calls.log")
 IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" IDD_CLOSE_STAGE_TEST=0 PATH=/nonexistent python3 "$CS" gate --cwd "$C" --repo $REPO --issue $N --sha "$SHA" >/dev/null 2>&1
@@ -2793,12 +2819,12 @@ assert_eq "gate: a new report on the same commit is a new attempt (a fix pass th
 
 # spec: flag over config, and values outside the three (the init half; the skill resolves flag and config)
 new_scenario stop-init
-python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch b --default main --review no --in-chain no --merged-branch delete --rest-root none --rest-token none >/dev/null 2>&1
+python3 "$CS" init --questions "$QL" --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch b --default main --review no --in-chain no --merged-branch delete --rest-root none --rest-token none >/dev/null 2>&1
 assert_exit "init: a missing --stop is a usage error" 64 $?
-python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch b --default main --review no --in-chain no --stop fast --merged-branch delete --rest-root none --rest-token none >/dev/null 2>&1
+python3 "$CS" init --questions "$QL" --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch b --default main --review no --in-chain no --stop fast --merged-branch delete --rest-root none --rest-token none >/dev/null 2>&1
 assert_exit "init: --stop fast is a usage error" 64 $?
   for m in none early exhaustive-blocking exhaustive-all; do   # indented: run_parallel.py starts a new scenario at a top-level for
-  python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch b --default main --review no --in-chain no --stop "$m" --merged-branch delete --rest-root none --rest-token none >/dev/null
+  python3 "$CS" init --questions "$QL" --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch b --default main --review no --in-chain no --stop "$m" --merged-branch delete --rest-root none --rest-token none >/dev/null
   assert_eq "init: --stop $m is recorded" "$([ "$m" = none ] && echo None || echo "$m")" "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("verify_stop", "<missing>"))' "$C/.claude/.idd/state/idd-all-run-7.json")"
   done
 
@@ -3063,7 +3089,7 @@ pr_scenario stop-runid
 assert_grep "init: the run state carries a run_id" '"run_id": "' "$(cat "$C/.claude/.idd/state/idd-all-run-7.json")"
 # spec-example: idd-pr-hitl-modes / a round that names its run
 pr_scenario run-id; RID=$(state_val 'st["run_id"]'); OTHER=0123456789abcdef   # #618
-assert_grep "init prints the run_id" "run_id: " "$(python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch idd/7-x --default main --review no --in-chain no --stop none --merged-branch keep --rest-root none --rest-token none | tail -1)"
+assert_grep "init prints the run_id" "run_id: " "$(python3 "$CS" init --questions "$QL" --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch idd/7-x --default main --review no --in-chain no --stop none --merged-branch keep --rest-root none --rest-token none | tail -1)"
 RID=$(state_val 'st["run_id"]')   # … and the value it printed is accepted below
 id_gate() { G=$(IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" gate --cwd "$C" --repo $REPO --issue $N --sha "$SHA" --base "$(base_of "$SHA")" --run-id "$1" --write-answer yes 2>/dev/null); RC=$?; }
 id_next() { NX=$(python3 "$CS" next --cwd "$C" --repo $REPO --issue $N --run-id "$1" 2>/dev/null); RC=$?; }
@@ -3401,14 +3427,14 @@ assert_grep "reset: … and warns about the lock" "lock" "$(cat "$S/err")"
 # #602 r2 #19: init with a lock path that cannot be used is an error message, not a traceback
 new_scenario stop-init-badlock
 mkdir -p "$C/.claude/.idd/state"; ln -s "$S/elsewhere" "$C/.claude/.idd/state/idd-all-run-7.lock"
-python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch b --default main --review no --in-chain no --stop none --merged-branch delete --rest-root none --rest-token none 2>"$S/err"; RC=$?
+python3 "$CS" init --questions "$QL" --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch b --default main --review no --in-chain no --stop none --merged-branch delete --rest-root none --rest-token none 2>"$S/err"; RC=$?
 assert_exit "init: a lock path that cannot be used → exit 3" 3 "$RC"
 refute_grep "init: … without a traceback" "Traceback" "$(cat "$S/err")"
 # spectra-scenario: idd-pr-hitl-modes / the run state cannot be written / what init says when it cannot write
 assert_grep "init: … and says that init failed" "init failed" "$(cat "$S/err")"
 new_scenario stop-init-nowrite
 mkdir -p "$C/.claude/.idd/state/idd-all-run-7.json"   # a folder at the place of the file: the move into place fails, for root as well
-python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch b --default main --review no --in-chain no --stop none --merged-branch delete --rest-root none --rest-token none >"$S/out" 2>"$S/err"; RC=$?
+python3 "$CS" init --questions "$QL" --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch b --default main --review no --in-chain no --stop none --merged-branch delete --rest-root none --rest-token none >"$S/out" 2>"$S/err"; RC=$?
 assert_exit "init: the run state cannot be written → exit 3" 3 "$RC"
 assert_grep "init: … says so on one line" "init failed" "$(cat "$S/err")"
 refute_grep "init: … without a traceback" "Traceback" "$(cat "$S/err")"
@@ -3419,7 +3445,7 @@ if [ "$(id -u)" = 0 ]; then
   echo "  (skipped as root: a folder without write permission can still be written — init where the state folder cannot be made)"
 else
   /bin/chmod 555 "$C/.claude"
-  python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch b --default main --review no --in-chain no --stop none --merged-branch delete --rest-root none --rest-token none >"$S/out" 2>"$S/err"; RC=$?
+  python3 "$CS" init --questions "$QL" --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch b --default main --review no --in-chain no --stop none --merged-branch delete --rest-root none --rest-token none >"$S/out" 2>"$S/err"; RC=$?
   /bin/chmod 755 "$C/.claude"
   assert_exit "init: the state folder cannot be made → exit 3" 3 "$RC"
   assert_grep "init: … says so on one line" "init failed" "$(cat "$S/err")"
@@ -3489,7 +3515,7 @@ db_expect() { # name remote local [branch the clone is on] — the printed line,
 # spec-example: idd-pr-hitl-modes / init records whether the run keeps its branch
 new_scenario db-init
 STATE="$C/.claude/.idd/state/idd-all-run-$N.json"
-db_init() { python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch idd/7-x --default main --review no --in-chain no --stop none --rest-root none --rest-token none "$@" >/dev/null 2>&1; }
+db_init() { python3 "$CS" init --questions "$QL" --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch idd/7-x --default main --review no --in-chain no --stop none --rest-root none --rest-token none "$@" >/dev/null 2>&1; }
 db_init --merged-branch delete; assert_exit "init: --merged-branch delete → 0" 0 $?
 assert_eq "init: … the run state has merged_branch delete" "delete" "$(field merged_branch < "$STATE")"
 rm -f "$STATE"
@@ -3506,7 +3532,7 @@ db_init --merged-branch ""; assert_exit "init: an empty --merged-branch (a lost 
 # spectra-scenario: idd-verify / The call cannot be ended when its time is up / a call that cannot be ended
 init_cannot_end() { # how ../verify-round/probe-end.py lets the signal fail, "left" when the call still runs afterwards
   local left=""; rm -f "$STATE"
-  out=$(python3 "$HERE/../verify-round/probe-end.py" "$1" "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch idd/7-x --default main --review no --in-chain no --stop none --merged-branch delete --rest-root none --rest-token none --codex-call "$S/probe-call" 2>&1)
+  out=$(python3 "$HERE/../verify-round/probe-end.py" "$1" "$CS" init --questions "$QL" --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch idd/7-x --default main --review no --in-chain no --stop none --merged-branch delete --rest-root none --rest-token none --codex-call "$S/probe-call" 2>&1)
   assert_exit "init: the call of the probe cannot be ended ($1) → 0" 0 $?
   [ -z "${2:-}" ] || left=" the call (pid $(cat "$S/probe-call.pid" 2>/dev/null)) could not be ended;"   # #885
   assert_grep "init: … cannot tell${2:+, with the pid of the call that still runs}" "cross-model probe: cannot tell (no answer in time);$left the seat is dispatched as usual" "$out"
@@ -4183,7 +4209,7 @@ echo "close-stage: an issue of a rest run (#478)"
 RTOKEN=00112233445566778899aabb; OTHER=ffeeddccbbaa998877665544
 rest_scenario() { # name [path] → a PR-mode scenario ready to merge, or with direct-commit one ready to push (#583), whose
   # clone is the directory of #7 of a rest run at RR (review off)
-  local way="${2:-PR}" br=idd/7-x inter=unattended; [ "$way" = PR ] || { br=main; inter=attended; }
+  local way="${2:-PR}" br=idd/7-x inter=unattended; [ "$way" = PR ] || br=main
   new_scenario "$1"
   mkdir -p "$S/root/.claude/worktrees"; RR=$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$S/root")
   mv "$C" "$RR/.claude/worktrees/rest-7"; C="$RR/.claude/worktrees/rest-7"
@@ -4203,7 +4229,7 @@ json.dump({"version": 7, "repo": "o/r", "path": way, "default": "main", "origin"
 json.dump({"mark": "m" * 32}, open(f"{d}/.git/idd-rest-mark", "w"))
 REST_PY
   set_premise "- **Premise**: 1 — src/thing.py still does it"
-  python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path "$way" --requested-path "$way" --interaction "$inter" --branch "$br" \
+  python3 "$CS" init --questions "$QL" --cwd "$C" --repo $REPO --issue $N --path "$way" --requested-path "$way" --interaction "$inter" --branch "$br" \
     --default main --review no --in-chain no --stop none --merged-branch delete --rest-root "$RR" --rest-token "$RTOKEN" > /dev/null
 }
 rest_stage() { # [token] → OUT, RC of close-stage.py run in the directory of #7 (no --rest-token when the argument is -),
@@ -4375,7 +4401,7 @@ hold() { hold_lock; }
 # the run and the result of #7 in the directory of the scenario that runs now (C changes with each scenario)
 rec() { printf '%s' "$C/.claude/.idd/state/idd-all-run-7.json"; }
 res() { printf '%s' "$C/.claude/.idd/state/idd-all-result-7.json"; }
-init7() { python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch idd/7-x --default main --review no --in-chain no --stop none --merged-branch delete --rest-root "$RR" --rest-token "$RTOKEN" > /dev/null 2> "$S/err"; }
+init7() { python3 "$CS" init --questions "$QL" --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch idd/7-x --default main --review no --in-chain no --stop none --merged-branch delete --rest-root "$RR" --rest-token "$RTOKEN" > /dev/null 2> "$S/err"; }
 rest_scenario rest-lock-init; rm -f "$(rec)"; hold
 IDD_REST_LOCK_WAIT=1 init7; rc=$?; release_lock
 assert_exit "rest: init while another command holds the lock: exit 4" 4 "$rc"
@@ -4412,7 +4438,7 @@ rest_scenario rest-lock-takeover; rm -f "$(rec)"
 OK_BEFORE=$(ok_seen)
 # init itself is the background process (no subshell around it), so that $P is the process that holds the lock
 PYTHONPATH="$HERE/sleep-gate:$PYTHONPATH" IDD_TEST_SLEEP_GATE="3:$S/paused:$S/go" IDD_REST_SLEEP_LOCKED=3 \
-  python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch idd/7-x \
+  python3 "$CS" init --questions "$QL" --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch idd/7-x \
   --default main --review no --in-chain no --stop none --merged-branch delete --rest-root "$RR" --rest-token "$RTOKEN" \
   > /dev/null 2> "$S/err" & P=$!
 # Every wait below has a limit and a way to fail: a signal that never comes is a failing check, not a hung suite.
@@ -4580,7 +4606,7 @@ rest_stage; assert_eq "rest, direct: run once more while origin is away: still o
 python3 "$CS" reset --cwd "$C" --issue $N --rest-token "$RTOKEN" --finish yes 2> "$S/err"; assert_exit "rest, direct: the clean-up exits 0" 0 "$?"
 assert_true "rest, direct: and keeps the run and the result of a push that is not settled" '[ -f "$(rec)" ] && [ -f "$(res)" ]'
 rm "$RR/.claude/.idd/state/idd-all-rest.json"   # the rest run ended with its report
-python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path direct-commit --requested-path direct-commit --interaction attended --branch main --default main --review no --in-chain no --stop none --merged-branch delete --rest-root none --rest-token none > /dev/null 2> "$S/err"
+python3 "$CS" init --questions "$QL" --cwd "$C" --repo $REPO --issue $N --path direct-commit --requested-path direct-commit --interaction attended --branch main --default main --review no --in-chain no --stop none --merged-branch delete --rest-root none --rest-token none > /dev/null 2> "$S/err"
 assert_exit "rest, direct: a new run in that directory is not recorded over it (exit 3)" 3 "$?"
 assert_output_grep "rest, direct: and says what settles it" "run close-stage.py run here" "$S/err"
 mv "$S/o/gone.git" "$S/o/r.git"; rest_stage -

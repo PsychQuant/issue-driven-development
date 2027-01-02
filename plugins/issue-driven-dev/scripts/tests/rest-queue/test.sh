@@ -93,11 +93,11 @@ init() { # review [directory] [rest root] [token] → close-stage.py init for #5
         # --rest-root T, and the token of the run when the rest root is not none)
   local rr="${3:-$T}" tk="${4:-}"
   [ -n "$tk" ] || { [ "$rr" = none ] && tk=none || tk=$(run_token); }
-  python3 "$CS" init --cwd "${2:-$(dir_of 5)}" --repo "$REPO" --issue 5 --path PR --requested-path PR --interaction unattended --branch idd/5-x --default main --review "$1" --in-chain no --stop none --merged-branch delete --rest-root "$rr" --rest-token "$tk"
+  python3 "$CS" init --questions unavailable --cwd "${2:-$(dir_of 5)}" --repo "$REPO" --issue 5 --path PR --requested-path PR --interaction unattended --branch idd/5-x --default main --review "$1" --in-chain no --stop none --merged-branch delete --rest-root "$rr" --rest-token "$tk"
 }
 init_on() { # path requested-path interaction → close-stage.py init for #5 in its directory, with the token of the run
   local b=main; [ "$1" != PR ] || b=idd/5-x   # on the PR path the branch is one of the issue (#935)
-  python3 "$CS" init --cwd "$(dir_of 5)" --repo "$REPO" --issue 5 --path "$1" --requested-path "$2" --interaction "$3" --branch "$b" --default main --review no --in-chain no --stop none --merged-branch delete --rest-root "$T" --rest-token "$(run_token)"
+  python3 "$CS" init --questions unavailable --cwd "$(dir_of 5)" --repo "$REPO" --issue 5 --path "$1" --requested-path "$2" --interaction "$3" --branch "$b" --default main --review no --in-chain no --stop none --merged-branch delete --rest-root "$T" --rest-token "$(run_token)"
 }
 path_row() { # path-of-the-run path requested-path interaction exit → init for #5 with them, in the run of this scenario
   init_on "$2" "$3" "$4" > /dev/null 2>&1; assert_exit "a run on the $1 path: init with $2, requested $3, $4 exits $5" "$5" "$?"
@@ -1437,7 +1437,7 @@ assert_eq "root through a link: next prints the directory below the real path" "
 D=$(printf '%s' "$OUT" | jget dir)
 (cd "$D" && python3 "$RQ" here --cwd "$D" --repo "$REPO" --issue 5 --token "$K") > /dev/null 2>&1; assert_exit "root through a link: here exits 0 at the directory next printed" 0 "$?"
 (cd "$S/link/.claude/worktrees/rest-5" && python3 "$RQ" here --cwd "$S/link/.claude/worktrees/rest-5" --repo "$REPO" --issue 5 --token "$K") > /dev/null 2>&1; assert_exit "root through a link: here exits 1 for the directory named through the link" 1 "$?"
-python3 "$PLUGIN/scripts/close-stage.py" init --cwd "$D" --repo "$REPO" --issue 5 --path PR --requested-path PR --interaction unattended --branch idd/5-x --default main --review no --in-chain no --stop none --merged-branch delete --rest-root "$S/link" --rest-token "$K" > /dev/null 2>&1; assert_exit "root through a link: init takes the rest root through the link" 0 "$?"
+python3 "$PLUGIN/scripts/close-stage.py" init --questions unavailable --cwd "$D" --repo "$REPO" --issue 5 --path PR --requested-path PR --interaction unattended --branch idd/5-x --default main --review no --in-chain no --stop none --merged-branch delete --rest-root "$S/link" --rest-token "$K" > /dev/null 2>&1; assert_exit "root through a link: init takes the rest root through the link" 0 "$?"
 rq record --cwd "$S/link" --repo "$REPO" --issue 5 --token "$K" --reason x > /dev/null 2>&1; assert_exit "root through a link: record exits 0" 0 "$?"
 
 new root-same 5 9
@@ -1628,8 +1628,7 @@ assert_output_grep "start: and the reason names the folder" ".claude/.idd/state/
 new downgraded 5
 rq start --cwd "$T" --repo "$REPO" --path direct-commit --requested-path PR --review no > "$S/out" 2> "$S/err"; rc=$?
 assert_exit "downgraded: start exits 3" 3 "$rc"
-assert_output_grep "downgraded: its reason line names the plugin that is missing" "ralph-loop" "$S/err"
-assert_output_grep "downgraded: and the path nobody chose" "downgraded to direct-commit" "$S/err"
+assert_output_grep "downgraded: its reason line names the path that was asked for, and the one nobody chose" "asked for the PR path and would go on the direct-commit path" "$S/err"
 assert_output_grep "downgraded: it says that --no-pr takes the place of --pr" "in place of --pr" "$S/err"
 assert_file_absent "downgraded: no run state file exists" "$(state_file)"
 assert_file_absent "downgraded: gh was not called" "$G/calls.log"
@@ -2058,7 +2057,7 @@ for sub in ${CMDS%%|*}; do
 done
 init no "" "$T" "$NO_TOKEN_YET" > /dev/null 2>&1; assert_exit "token table: close-stage.py init with a rest root and a token that is not the run's exits 4" 4 "$?"
 assert_eq "token table: and writes no run state" "no" "$(runstate)"
-python3 "$CS" init --cwd "$D" --repo "$REPO" --issue 5 --path PR --requested-path PR --interaction unattended --branch b --default main --review no --in-chain no --stop none --merged-branch delete --rest-root "$T" > /dev/null 2>&1
+python3 "$CS" init --questions unavailable --cwd "$D" --repo "$REPO" --issue 5 --path PR --requested-path PR --interaction unattended --branch b --default main --review no --in-chain no --stop none --merged-branch delete --rest-root "$T" > /dev/null 2>&1
 assert_exit "token table: close-stage.py init with a rest root and no --rest-token, at the place of #5, exits 4 (the place comes first)" 4 "$?"
 require "token table: the run state is as it was after close-stage.py init" cmp -s "$S/before.json" "$(state_file)"
 CSCMDS=$(python3 - "$CS" <<'TABLE_PY'
@@ -2216,10 +2215,10 @@ fi
 # init looks at the place first: in the directory of #5, a call that is wrong in another way gets 4, not a usage error
 row_setup "init-place-first" taken
 restore "init-place-first"; before=$(fp)
-python3 "$CS" init --cwd "$D" --repo "" --issue 5 --path PR --requested-path PR --interaction unattended --branch idd/5-x --default main --review no --in-chain no --stop none --merged-branch delete --rest-root none --rest-token none > /dev/null 2>&1
+python3 "$CS" init --questions unavailable --cwd "$D" --repo "" --issue 5 --path PR --requested-path PR --interaction unattended --branch idd/5-x --default main --review no --in-chain no --stop none --merged-branch delete --rest-root none --rest-token none > /dev/null 2>&1
 assert_exit "init at the place of #5, taken over, with an empty --repo and no token: exits 4" 4 "$?"
 assert_eq "init at the place of #5: and changes nothing" "$before" "$(fp)"
-python3 "$CS" init --cwd "$D" --repo "$REPO" --issue 5 --path PR --requested-path PR --interaction unattended --branch idd/5-x --default main --review no --in-chain no --stop none --merged-branch delete --rest-root none --rest-token "$K" > /dev/null 2>&1
+python3 "$CS" init --questions unavailable --cwd "$D" --repo "$REPO" --issue 5 --path PR --requested-path PR --interaction unattended --branch idd/5-x --default main --review no --in-chain no --stop none --merged-branch delete --rest-root none --rest-token "$K" > /dev/null 2>&1
 assert_exit "init at the place of #5, taken over, with the earlier token and the rest root lost: exits 4" 4 "$?"
 assert_eq "init at the place of #5: and changes nothing" "$before" "$(fp)"
 
@@ -2531,7 +2530,7 @@ assert_exit "push: the branch of another issue whose number begins with 5: exits
 # spectra-scenario: idd-all-rest / the branch of an issue whose title has no slug / the names push and init take
 for b in idd/5 idd/5-; do   # idd/5: a title in Chinese (#935). idd/5-: the same title in a run that began before that
   new "push-bare$b" 5 9; begin; K=$(run_token); D=$(dir_of 5); git -C "$D" checkout -q -b "$b"; printf 'w\n' > "$D/w.txt"; git -C "$D" add w.txt; git -C "$D" -c user.email=t@example.test -c user.name=t commit -q -m "w (#5)"
-  python3 "$CS" init --cwd "$D" --repo "$REPO" --issue 5 --path PR --requested-path PR --interaction unattended --branch "$b" --default main --review no --in-chain no --stop none --merged-branch delete --rest-root "$T" --rest-token "$K" > /dev/null 2> "$S/err"
+  python3 "$CS" init --questions unavailable --cwd "$D" --repo "$REPO" --issue 5 --path PR --requested-path PR --interaction unattended --branch "$b" --default main --review no --in-chain no --stop none --merged-branch delete --rest-root "$T" --rest-token "$K" > /dev/null 2> "$S/err"
   assert_eq "init: $b is a branch of #5: exits 0 and records it" "0|$b" "$?|$(jq -r .branch "$D/.claude/.idd/state/idd-all-run-5.json" 2> /dev/null)"
   printf 't\n' > "$S/title"; printf 'b\n' > "$S/body"; : > "$G/calls.log"
   python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch "$b" --rest-token "$K" --base main --pr-title-file "$S/title" --pr-body-file "$S/body" > "$S/out" 2> "$S/err"
@@ -2540,7 +2539,7 @@ for b in idd/5 idd/5-; do   # idd/5: a title in Chinese (#935). idd/5-: the same
 done
 push_setup init-name; rm -f "$D/.claude/.idd/state/idd-all-run-5.json"
 for b in 'idd/5-修正' idd/50 other 'idd/5-x.lock'; do
-  python3 "$CS" init --cwd "$D" --repo "$REPO" --issue 5 --path PR --requested-path PR --interaction unattended --branch "$b" --default main --review no --in-chain no --stop none --merged-branch delete --rest-root "$T" --rest-token "$K" > /dev/null 2> "$S/err"; RC=$?
+  python3 "$CS" init --questions unavailable --cwd "$D" --repo "$REPO" --issue 5 --path PR --requested-path PR --interaction unattended --branch "$b" --default main --review no --in-chain no --stop none --merged-branch delete --rest-root "$T" --rest-token "$K" > /dev/null 2> "$S/err"; RC=$?
   assert_eq "init: $b, which push would refuse at the end, is refused before the work: exits 64 and records nothing" "64|no" "$RC|$(runstate)"
   assert_output_grep "init: … and it says which names are taken" "is not the branch of issue #5 (idd/5 or idd/5-<words>)" "$S/err"
   python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch "$b" --rest-token "$K" > /dev/null 2>&1; assert_exit "push: $b: exits 64, the same rule" 64 "$?"
@@ -2829,14 +2828,14 @@ assert_output_grep "here first: and says the token is not the one of this rest r
 
 # spec-example: idd-all-rest / an issue of a rest run runs on the path of its run
 new rest-path-pr 5 9; begin
-path_row PR direct-commit direct-commit attended 64
+path_row PR direct-commit direct-commit unattended 64
 path_row PR PR direct-commit unattended 64
 path_row PR PR PR unattended 0
 new rest-path-direct 5 9; begin_direct
 path_row direct-commit PR PR unattended 64
-path_row direct-commit direct-commit PR attended 64
-path_row direct-commit direct-commit direct-commit unattended 64
-path_row direct-commit direct-commit direct-commit attended 0
+path_row direct-commit direct-commit PR unattended 64
+path_row direct-commit direct-commit direct-commit attended 64
+path_row direct-commit direct-commit direct-commit unattended 0
 new review-elsewhere 5 9
 run start --path PR --review no > /dev/null 2>&1; run next > /dev/null 2>&1; init no > /dev/null 2>&1
 python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); r["rest_root"]="none"; json.dump(r, open(sys.argv[2],"w"))' "$(dir_of 5)/.claude/.idd/state/idd-all-run-5.json" "$T/.claude/.idd/state/idd-all-run-5.json"   # as if the issue had been recorded where the run was started
@@ -3728,7 +3727,7 @@ assert_eq "direct: two commits that were not pushed: next hands out the same dir
 run start --path direct-commit --requested-path direct-commit --review no --take-over > /dev/null 2>&1
 assert_eq "direct: after a take-over as well" "5|true|$D|2" "$(nextf next in_flight dir ahead)"
 assert_eq "direct: and the commits are there as they were" "$TIP" "$(git -C "$D" rev-parse HEAD)"
-init_on direct-commit direct-commit attended > /dev/null 2>&1
+init_on direct-commit direct-commit unattended > /dev/null 2>&1
 printf '{"status": "stopped", "push_attempted": true}\n' > "$D/.claude/.idd/state/idd-all-result-5.json"
 assert_eq "direct: a push that was started there: the close stage is run again" "2|close-stage" "$(nextf ahead resume)"
 printf '{"status": "stopped", "push_attempted": "refused"}\n' > "$D/.claude/.idd/state/idd-all-result-5.json"

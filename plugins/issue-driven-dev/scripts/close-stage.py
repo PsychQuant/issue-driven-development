@@ -13,7 +13,7 @@ Subcommands
   init  --cwd C --repo O/R --issue N --path PR|direct-commit --requested-path PR|direct-commit
         --interaction attended|unattended --branch B --default D --review yes|no --in-chain yes|no
         --stop none|early|exhaustive-blocking|exhaustive-all --merged-branch delete|keep
-        --rest-root R|none --rest-token K|none
+        --rest-root R|none --rest-token K|none --questions L|none|unavailable
         Step 0.7: record the run's flags in C/.claude/.idd/state/idd-all-run-N.json, with the stop mode
         (#595), an empty round record, and whether the run deletes its branch after the merge (#644).
         For an issue of a rest run, R is the directory the run was started in and K its token: C must be
@@ -22,6 +22,9 @@ Subcommands
         N (compared as a folder, however it is spelt), init writes nothing there without the token of that
         run, with R none as well, and exits 4 before any usage error. On the PR path of a rest run B must be a
         branch of issue N, by the rule push goes by (64 otherwise, #935).
+        L is the question list of the run (#918), as run-questions.py begin printed it; the record keeps its path and the
+        id of its run. unavailable: the list could not be made, and then the run never merges by itself, as when L cannot
+        be read here. none only with --in-chain yes.
         Every value is required: a value lost between tool calls is a usage
         error (64), never a silent "no" (#392 verify r2 #3).
   gate  --cwd C --repo O/R --issue N --sha SHA [--base SHA] [--run-id ID]
@@ -64,6 +67,9 @@ Subcommands
         the report shows no other gap (#890, quotaseat.py); the result (merged_by_decision) and the squash message say which; the result says in `rerun` whether the stage can run again by itself (anytime: the checks had
         not ended or never started, or the gate could not run) or only when a person asks (person). Prints one JSON line and writes it to
         C/.claude/.idd/state/idd-all-result-N.json.
+        The question list of the run is read at the start and again right before the merge or the push (#918,
+        runquestions.merge_block): a question about what the issue means without an answer, or an answer the work does
+        not follow yet, stops it, and so does a list that cannot be read or is another run's.
         A merge this run already made is found, not made again: when the result at C was
         written by the same run (its run_id) and says merged, or says a merge was started
         (merge_attempted true) and GitHub has the pull request merged at the verified
@@ -191,6 +197,7 @@ import cloudsession  # noqa: E402  scripts/lib/cloudsession.py — is this a Cla
 import reststate  # noqa: E402  scripts/lib/reststate.py — what the state of a rest run is
 import openpr  # noqa: E402  scripts/lib/openpr.py — the open pull request a rest run goes on with (#940)
 import commentauthor  # noqa: E402  scripts/lib/commentauthor.py — whose comment counts (#840)
+import runquestions  # noqa: E402  scripts/lib/runquestions.py — the question list of the run (#918)
 import codexprobe  # noqa: E402  scripts/lib/codexprobe.py — can the cross-model seat run? (#629)
 import quotaseat  # noqa: E402  scripts/lib/quotaseat.py — the record of a round that lacks only that seat (#890)
 import workflows  # noqa: E402  scripts/lib/workflows.py — does a push to the default branch publish?
@@ -655,7 +662,7 @@ def cmd_rest_review(argv):
 
 def cmd_init(argv):
     keys = ["--cwd", "--repo", "--issue", "--path", "--requested-path", "--interaction", "--branch",
-            "--default", "--review", "--in-chain", "--stop", "--merged-branch", "--rest-root", "--rest-token"]
+            "--default", "--review", "--in-chain", "--stop", "--merged-branch", "--rest-root", "--rest-token", "--questions"]
     a = parse(argv, {k: "value" for k in keys + ["--codex-call"]})   # --codex-call: optional (#629)
     cwd0, issue0 = raw_flag(argv, "--cwd"), raw_flag(argv, "--issue")
     if cwd0 and os.path.isdir(cwd0) and re.match(r"^[0-9]+$", issue0 or ""):
@@ -695,6 +702,10 @@ def cmd_init(argv):
         return usage("--stop must be none, " + ", ".join(MODES))
     if a["--merged-branch"] not in MERGED_BRANCH:
         return usage("--merged-branch must be delete or keep")
+    if a["--questions"] not in ("none", "unavailable") and not os.path.isabs(a["--questions"]):
+        return usage("--questions is the path that run-questions.py begin printed, unavailable when it printed none, or none")
+    if a["--questions"] == "none" and a["--in-chain"] != "yes":
+        return usage("--questions none goes with --in-chain yes only: a run has a question list (run-questions.py begin)")
     cwd = os.path.realpath(a["--cwd"])
     n = int(a["--issue"])
     root = a["--rest-root"]
@@ -818,6 +829,32 @@ def earlier_result_stays(cwd, n, token):
     return ""
 
 
+def question_list(path):
+    """What the run record keeps of the question list at the path (#918): where it is and the id of its run. A list that is
+    not there, cannot be read or has ended is recorded without a run, and question_guard then stops the close stage."""
+    if path in ("none", "unavailable"):
+        return None
+    try:
+        data = runquestions.load(path)
+        why = "nothing is there" if data is None else "its run has ended" if data["ended_at"] is not None else ""
+    except runquestions.Unreadable as exc:
+        why = str(exc)
+    if why:
+        print(f"close-stage: the question list {path} cannot be used ({why}): this run stays at verified", file=sys.stderr)
+    return {"path": path, "run": None if why else data["run"]}
+
+
+def question_guard(st, n):
+    """Stop when a question of this run holds its merge or push (#918). A record without a list (made by an earlier
+    version, or where the list could not be written) cannot say that no question waits."""
+    kept = st.get("questions")
+    if not isinstance(kept, dict) or not kept.get("path") or not kept.get("run"):
+        raise Stop("this run has no question list, so it cannot be told whether a question waits for a person — the run stays at verified")
+    why = runquestions.merge_block(kept["path"], kept["run"], n)
+    if why:
+        raise Stop(f"{why} — the run stays at verified")
+
+
 def write_record(a, cwd, root):
     """Write the run of the issue that init records, and remove the result of an earlier close stage. A result that
     may not be removed — one that may record a merge (pending, unreadable), or a merge answered to another session —
@@ -842,6 +879,7 @@ def write_record(a, cwd, root):
         # the rest run of this issue, or none: run stops when that run can no longer be found
         "rest_root": root,
         "verify_stop": None if a["--stop"] == "none" else a["--stop"], "rounds": [], "attempts": [], "last_gate": None,
+        "questions": question_list(a["--questions"]),   # #918
         "merged_branch": a["--merged-branch"],   # #644: delete the run's branch after the merge, or keep it
         "created_at": iso(now()), "run_id": secrets.token_hex(8),   # #602: one identity per run, unique within a second
         # #659: where the local CI gate leaves its result for this run to accept (ci_guardrail). Chosen here, not passed in.
@@ -2037,6 +2075,7 @@ def before_landing(cwd, repo, n, st, sha, partial):
     if (cur.get("run_id"), cur.get("created_at")) != (st.get("run_id"), st.get("created_at")):
         raise Stop("the run state was replaced while the close stage ran — not merging or pushing")
     check_age(cur, n)
+    question_guard(cur, n)   # again: a person can have answered while CI ran (#918)
     if ci_failed(cur, sha) != (partial.get("ci_earlier_failures") or []):
         partial["rerun"] = "person"
         raise Stop(f"guardrail 2 (CI) — a failure of {sha[:7]} was recorded while the close stage ran; it is run again only when "
@@ -3173,8 +3212,9 @@ def run_locked(a, timeout, grace):
         if st.get("in_chain"):
             raise Stop("--in-chain: /idd-all-chain owns the cluster PR (no merge, no close)")
         if st.get("path") != st.get("requested_path"):
-            raise Stop(f"the run was downgraded from {st.get('requested_path')} to {st.get('path')} "
-                       "(ralph-loop missing) — stays at verified; a person decides where the change goes")
+            raise Stop(f"the run is on the {st.get('path')} path and the {st.get('requested_path')} path was asked for "
+                       "— stays at verified; a person decides where the change goes")
+        question_guard(st, int(n))
         known = gh_json(["repo", "view", repo, "--json", "viewerPermission,defaultBranchRef"], "the repo permission")
         perm, real = known.get("viewerPermission"), (known.get("defaultBranchRef") or {}).get("name")
         if real != st.get("default"):   # what a push publishes and where it lands is judged by this name (#481 r7 #33)

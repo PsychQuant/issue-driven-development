@@ -53,6 +53,8 @@ if idd_is_cloud_session; then
   if [ -n "$APPROVED" ] && [ "$(idd_cloud_interaction)" != attended ]; then
     echo "→ unattended: --person-approved does not count" >&2; APPROVED=""
   fi
+  # nor in a run whose question list holds no consent for that commit (#918)
+  [ -z "$APPROVED" ] || idd_cloud_released "$APPROVED" "${CWD:-$PWD}" || APPROVED=""
 fi
 
 settled() { # the close stage's own answer about the present tip of the branch, over everything it adds to the default branch

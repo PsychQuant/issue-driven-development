@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # cloud-session.sh — is this a Claude Code cloud session, and is a human attending it? (#416)
 #
-# Source it; it defines two functions and prints nothing:
+# Source it; it defines functions and prints nothing:
 #   idd_is_cloud_session     exit 0 iff CLAUDE_CODE_REMOTE is exactly "true"
 #   idd_cloud_interaction    print "attended" iff CLAUDE_CODE_SESSION_ATTENDED is exactly "1", else "unattended"
 #
 # Exact literals, no normalisation: an unknown value means "not cloud" (the run then meets
 # GitHub's own explanatory 403s) or "unattended" (fewer questions, the work still ships as a PR).
-# Unattended is the safe side because attended sub-skill questions have no timeout
-# (spec idd-pr-hitl-modes, "No silent timeout") — a cloud session nobody watches would wait forever.
+# It does not decide whether a run asks or waits (#918: every run prints its questions and waits once). It is a condition
+# of the three places where a person's approval lets something out; idd_cloud_released below is the other one.
 # Never infer cloud execution from a GitHub API error. Contract: references/claude-code-remote-tools.md.
 
 idd_is_cloud_session() {
@@ -55,6 +55,10 @@ idd_cloud_interaction() {
 #                                          cannot be read is security)
 #   idd_cloud_hold_set KIND REASON         write the hold (security is never lowered to show-first)
 #   idd_cloud_shown_sum FILE...            the digest --shown names: sha256 of the files joined by NUL (see below)
+#   idd_cloud_released SUBJECT [DIR]       whether an approval of this exact commit or digest counts, as far as the question
+#                                          list goes (#918): exit 0 when the run of this session has a person's consent for
+#                                          SUBJECT, or no run goes on here; 1 and the reason on stderr otherwise, also when
+#                                          that cannot be told. It only refuses: idd_cloud_interaction must say attended too
 #   idd_cloud_hold_clear [security]        remove a show-first hold; with `security`, any hold (only when the person says so)
 #
 # The hold is one file per session: ${IDD_CLOUD_HOLD:-$HOME/.claude/.idd/cloud-hold}. gh-egress.sh and publish-gate.sh
@@ -175,6 +179,21 @@ idd_cloud_outside_authors() {
 idd_cloud_shown_sum() {
   python3 -I -c 'import hashlib, sys
 print(hashlib.sha256(b"\0".join(open(f, "rb").read() for f in sys.argv[1:])).hexdigest())' "$@"
+}
+
+_IDD_CLOUD_LIB="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd)"   # zsh: $0 is the sourced file
+idd_cloud_released() { # subject [dir]
+  local rc
+  python3 -I "$_IDD_CLOUD_LIB/../run-questions.py" released --subject "$1" > /dev/null 2>&1; rc=$?
+  case "$rc" in
+    0) return 0 ;;
+    4) # no list: then no run either, unless the marker of one is here (a run whose list could not be written)
+       ( . "$_IDD_CLOUD_LIB/unattended-state.sh" && ! is_unattended_for "${2:-$PWD}" ) 2> /dev/null && return 0
+       echo "→ a run is going on here without a question list: an approval does not count (#918)" >&2 ;;
+    1) echo "→ the question list of this run has no consent for $1: record the question (run-questions.py ask --subject) and the person's answer first (#918)" >&2 ;;
+    *) echo "→ the question list of this session cannot be read: an approval does not count (#918)" >&2 ;;
+  esac
+  return 1
 }
 
 idd_cloud_hold_file() { printf '%s\n' "${IDD_CLOUD_HOLD:-${HOME:-/nonexistent}/.claude/.idd/cloud-hold}"; }
