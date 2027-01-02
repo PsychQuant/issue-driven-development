@@ -108,7 +108,8 @@ ask "$PATH_SP" attended 5;                       row "no Spectra, and npm is no 
 says later 0 -; ask "$PATH_SP" unattended 5;     row "a status this script does not know" 0 "not known yet"
 real; new true yes; issue 5 "a bug"
 ask "$PATH_NO" unattended 5;                     row "the real preflight, no Spectra, unattended" 3 "install-spectra — stop"
-# #747: the run updates a command that prints no skill text before the implementation, so this answer is not certain to stop the run
+# #747: the run updates a command that prints no skill text before the implementation. This one is in no folder of npm, so the
+# update leaves it alone: Phase 0 does not look, and goes on
 mkdir -p "$W/old"; printf '#!/bin/sh\nexit 1\n' > "$W/old/spxa"; python3 -c 'import os,sys; os.chmod(sys.argv[1], 0o755)' "$W/old/spxa"
 for who in unattended attended; do
   ask "$W/old:$PATH_NO" "$who" 5;                row "the real preflight, a command that is too old, $who" 0 "install-spectra — go on; the run updates the command before the implementation"

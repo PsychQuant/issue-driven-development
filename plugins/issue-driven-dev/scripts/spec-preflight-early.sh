@@ -19,7 +19,8 @@
 #      the directory on the branch of the issue (#503); the answer or the write access could not be read
 #      (idd-implement asks again); Spectra is missing, npm can install it and a person attends (the install is offered
 #      there); Spectra's command is too old for the wrapper, and updates are not turned off (the run updates it
-#      once before the implementation and asks again, #747); or a status below, while one of the issues may be a meeting, which needs no spec
+#      once before the implementation and asks again, #747; whether an update can help is not looked up here, so a run
+#      it does not help stops there); or a status below, while one of the issues may be a meeting, which needs no spec
 #   2  a wrong or missing argument: nothing was asked
 #   3  stop: the repository has no spec directory and spec-change.py cannot make it, the folder is a linked worktree,
 #      or Spectra is missing and nobody can be offered its install, or is too old with IDD_SKIP_SPECTRA_UPDATE=1

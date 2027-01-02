@@ -239,7 +239,7 @@ npm install -g @kaochenlong/spxa@latest
 - **How it stays current (#747).** The line installs the newest version at the time the setup script runs, whatever its
   number. Claude Code keeps the result of the script and starts later sessions from it, so the version in a new session can
   be some days old. Before a run writes a spec it looks for a newer one, at most once a day, and installs it without a
-  question when the first number of the version is the same. A new session has no note of an earlier check, so it looks
-  again, and what it installs is gone with the session too. When the registry does not answer, the run goes on with the
-  version it has. To stay on one version, write its number in place of `latest`, and set `IDD_SKIP_SPECTRA_UPDATE=1` in the
+  question when the first number of the version and the licence are the same. A new session has no note of an earlier
+  check, so it looks again, and what it installs is gone with the session too. When the registry does not answer, the run
+  goes on with the version it has. To stay on one version, write its number in place of `latest`, and set `IDD_SKIP_SPECTRA_UPDATE=1` in the
   environment variables of that environment.
