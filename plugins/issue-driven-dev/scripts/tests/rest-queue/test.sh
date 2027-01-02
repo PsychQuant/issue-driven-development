@@ -3119,6 +3119,7 @@ commit-closes|5:diag=premise1||more_work "more (#5), fixes #9"|a close keyword n
 branch-has-main|5:diag=premise1||more_work "on main (#9)" m.txt m main; git -C "\$S/other" checkout -q idd/5-x; git -C "\$S/other" merge -q -m "Merge main" main; more_work "more (#5)"|-
 edits-ci|5:diag=premise1||more_work "ci (#5)" .github/workflows/x.yml "on: push"|it edits CI (.github/workflows/x.yml)
 publishes|5:diag=premise1||more_work "rel" .github/workflows/r.yml "\$PUBLISHES" main|a workflow publishes on push to main
+publishes-not|5:diag=premise1||more_work "rel" .github/workflows/r.yml "\$PUBLISHES" main; ci_config "\$T" '{"ci": {"mode": "remote"}, "not_publishing": [".github/workflows/r.yml"]}'|-
 codeowners|5:diag=premise1||more_work "own" .github/CODEOWNERS "* @alice" main|the default branch has .github/CODEOWNERS
 mentions|5:diag=premise1|body="Refs #5\n\nthanks @alice"||mentions an account
 closes-inside|5:diag=premise1|body="Refs #5\n\nThis closes #9 as well"||a close keyword next to an issue reference in the title or the body

@@ -116,18 +116,21 @@ def child_env(base=None):
     return {k: v for k, v in (os.environ if base is None else base).items() if k not in CHILD_ENV_DROPPED}
 
 
-def run_cmd(cmd, cwd=None, stdin=None):
+def run_cmd(cmd, cwd=None, stdin=None, exact=False):
     """Run one command: (exit code, stdout, stderr); Stop when it cannot be started. `stdin` is an open file, or None
-    to leave the process's own. In a cloud session a gh call that needs GraphQL is refused here, with the reason,
-    before it is sent (#416): GitHub answers it with a bare 403."""
+    to leave the process's own. Every line end of the output reads as a newline, except with `exact` (#983). In a cloud
+    session a gh call that needs GraphQL is refused here, with the reason, before it is sent (#416): GitHub answers it
+    with a bare 403."""
     if cmd[0] == GH and cloudsession.is_cloud() and cloudsession.needs_graphql(cmd[1:]):
         raise Stop(f"gh {' '.join(cmd[1:3])}: {cloudsession.GRAPHQL}")
+    as_text = {} if exact else {"text": True, "encoding": "utf-8", "errors": "replace"}
     try:
-        proc = subprocess.run(cmd, cwd=cwd, stdin=stdin, capture_output=True, text=True, encoding="utf-8",
-                              errors="replace",
+        proc = subprocess.run(cmd, cwd=cwd, stdin=stdin, capture_output=True, **as_text,
                               env={k: v for k, v in child_env().items() if k not in GIT_PLACE_VARS})
     except OSError as exc:
         raise Stop(f"could not run {cmd[0]}: {exc.strerror or exc}")
+    if exact:
+        return proc.returncode, proc.stdout.decode("utf-8", "replace"), proc.stderr.decode("utf-8", "replace")
     return proc.returncode, proc.stdout, proc.stderr
 
 

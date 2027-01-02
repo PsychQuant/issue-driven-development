@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # config-source suite (#841) — one check decides whether .claude/.idd/local.json may supply a command, and the
-# four readers (idd-ci-gate.sh, project-test.py, verify-round.py, and lib/configcopy.py for the helpers that make a clone) ask it.
+# five readers (idd-ci-gate.sh, project-test.py, verify-round.py, close-stage.py, and lib/configcopy.py for the helpers that make a
+# clone) ask it.
 #
 # Real git, no network. Usage: bash test.sh   (exit 0 = all pass, 1 = any fail)
 
@@ -29,7 +30,7 @@ says() { # name, expected line, expected exit
 }
 
 echo "config-source: every condition of the shared check"
-# spec-example: local-ci-gate / what the shared check answers
+# spectra-scenario: local-ci-gate / A reader is given a check that refuses / what the shared check answers
 repo; cfg; answer; says "the user's own untracked file" ok 0
 repo; answer; says "no .claude" "missing .claude" 1
 repo; mkdir -p "$R/.claude"; answer; says "no .claude/.idd" "missing .claude/.idd" 1
@@ -64,8 +65,8 @@ n=$((n + 1)); R="$W/plain$n"; mkdir -p "$R"; cfg; answer; says "git cannot list 
 OUT="$(python3 "$CHECK" check 2>/dev/null)"; assert_exit "no --root: usage" 2 $?
 OUT="$(python3 "$CHECK" nonsense --root "$W" 2>/dev/null)"; assert_exit "unknown subcommand: usage" 2 $?
 
-echo "config-source: the four readers ask the same check"
-# spec-example: local-ci-gate / what each reader does with a refusal
+echo "config-source: the five readers ask the same check"
+# spectra-scenario: local-ci-gate / A reader is given a check that refuses / what each reader does with a refusal
 # A plugin copy whose check refuses every file: each reader must then refuse a config that is in fact acceptable.
 STUB="$W/plugin-stub"; mkdir -p "$STUB/scripts"
 cp -R "$PLUGIN/scripts/lib" "$STUB/scripts/lib"
@@ -102,8 +103,19 @@ wrules "$STUB"; assert_exit "verify-round.py takes the shared check's refusal of
 assert_grep "… and says what the check said" "refused-by-the-stub" "$OUT"
 assert_true "… and no rules are written" "[ -z \"\$(ls '$W/round')\" ]"
 cfg '{"ci":{"command":"true"}}'; wrules "$STUB"; assert_exit "… of a file without it: passed over" 0 "$RC"; assert_grep "… and named" "is not read for verify_forbidden" "$OUT"
+# close-stage.py: what the user says about the workflows does not count, so a merge that could publish stops (#983)
+cp "$PLUGIN/scripts/close-stage.py" "$STUB/scripts/"
+not_publishing() { OUT="$(python3 -c 'import importlib.util as u, sys
+s = u.spec_from_file_location("close_stage", sys.argv[1]); m = u.module_from_spec(s); s.loader.exec_module(m); print(m.not_publishing(sys.argv[2]))' "$1/scripts/close-stage.py" "$R" 2>&1)"; }
+GATE_REPO="$R"; repo; cfg '{"not_publishing":[".github/workflows/test.yml"]}'
+not_publishing "$PLUGIN"; assert_eq "fixture: the real close-stage.py accepts the config" "(['.github/workflows/test.yml'], '')" "$OUT"
+not_publishing "$STUB"; assert_eq "close-stage.py takes the shared check's refusal: no workflow is named, and it says why" "([], 'refused-by-the-stub is writable by group or others')" "$OUT"
+git -C "$R" worktree add -q "$W/linked$n" -b "linked$n" 2> /dev/null; R="$W/linked$n"
+not_publishing "$PLUGIN"; assert_eq "… in a linked worktree the file is that of the main working tree" "(['.github/workflows/test.yml'], '')" "$OUT"
+repo; not_publishing "$PLUGIN"; assert_eq "… no file is no reason to speak of one" "([], '')" "$OUT"
+R="$GATE_REPO"
 # the closed list of the specification is the code's: who asks the module, tests apart
-assert_eq "no other program asks the check" "scripts/idd-ci-gate.sh scripts/lib/configcopy.py scripts/project-test.py scripts/verify-round.py " \
+assert_eq "no other program asks the check" "scripts/close-stage.py scripts/idd-ci-gate.sh scripts/lib/configcopy.py scripts/project-test.py scripts/verify-round.py " \
   "$(cd "$PLUGIN" && grep -rlE '(configsource|source|configcopy)\.(check|untracked)\(' scripts --include=*.py --include=*.sh | grep -v '^scripts/tests/' | LC_ALL=C sort | tr '\n' ' ')"
 # without the module beside it the gate checks nothing, so it runs nothing
 rm -f "$STUB/scripts/lib/configsource.py"

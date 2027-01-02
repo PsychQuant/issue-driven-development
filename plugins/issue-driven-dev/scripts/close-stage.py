@@ -157,7 +157,9 @@ In-scope fix findings the merge did not wait for), `proposed_corrections`
 remote; `ci` says when it ran in place of remote checks that never started), and
 with local CI `remote_ci_failed` / `remote_ci_pending` (remote checks read once;
 they are reported and do not stop the merge; a check that GitHub never started
-says so, with the reason). `delete-branch`
+says so, with the reason). `not_publishing` ({workflow: where the text is}) is
+there when the user's configuration names a workflow that would have stopped the
+stage (#983). `delete-branch`
 adds `branch_cleanup`: the branch, the commit, the pull request, `remote` and
 `local` (deleted, absent or kept, with a reason for kept), `now_on`,
 `default_updated` and `restore` (the commands that bring back what was deleted;
@@ -168,12 +170,14 @@ call deleted: it stays `deleted`, and `restore` keeps its command.
 Modules (scripts/lib/): ghread.py reads GitHub and git and fails closed;
 intent.py decides whether the intent was confirmed and whether anyone else got
 involved; workflows.py decides whether a push to the default branch publishes;
+configsource.py and mainworktree.py decide whose word on that counts (#983);
 rendered.py reads GitHub's rendering of a comment, shared with verify-gate.py;
 openpr.py holds the rules for a pull request that was open before the rest run (#940).
 """
 
 import contextlib
 import fcntl
+import functools
 import json
 import math
 import os
@@ -191,6 +195,8 @@ import cloudsession  # noqa: E402  scripts/lib/cloudsession.py — is this a Cla
 import reststate  # noqa: E402  scripts/lib/reststate.py — what the state of a rest run is
 import openpr  # noqa: E402  scripts/lib/openpr.py — the open pull request a rest run goes on with (#940)
 import commentauthor  # noqa: E402  scripts/lib/commentauthor.py — whose comment counts (#840)
+import configsource  # noqa: E402  scripts/lib/configsource.py — is the configuration the user's own untracked file? (#841)
+import mainworktree  # noqa: E402  scripts/lib/mainworktree.py — the folder that file is in (#865)
 import codexprobe  # noqa: E402  scripts/lib/codexprobe.py — can the cross-model seat run? (#629)
 import quotaseat  # noqa: E402  scripts/lib/quotaseat.py — the record of a round that lacks only that seat (#890)
 import workflows  # noqa: E402  scripts/lib/workflows.py — does a push to the default branch publish?
@@ -209,6 +215,7 @@ RUN_MAX = 7 * 24 * 3600   # #576: how long a run without a stop mode can go on, 
 REMOTE_WAIT = 3600        # #811: the wait for remote checks when the CI gate names none (its own default)
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+WORKFLOW_RE = re.compile(r"\.github/workflows/[^/\s]+\.ya?ml")
 MERGED_BRANCH = ("delete", "keep")   # #644: what the run does with its branch once its pull request is merged
 # A close keyword next to an issue reference in any form GitHub acts on:
 # `#N`, `owner/repo#N`, or an issue/PR URL. Unlike idd-verify Step 0.8's
@@ -2078,13 +2085,50 @@ def workflow_files(cwd, ref):
 
 
 def read_at(cwd, ref, path):
-    rc, out, err = run_cmd([GIT, "-C", cwd, "show", f"{ref}:{path}"])
+    """The file at `ref` with the line ends it has (a shell reads on behind a lone carriage return, #983), the listing of a
+    folder, or None."""
+    rc, out, err = run_cmd([GIT, "-C", cwd, "cat-file", "-p", f"{ref}:{path}"], exact=True)
     return out if rc == 0 else None
 
 
-def releases_on_push(cwd, ref, default):
-    """Workflows at `ref` that publish when `default` moves (scripts/lib/workflows.py; unknown counts as yes)."""
-    return workflows.publishing(workflow_files(cwd, ref), lambda path: read_at(cwd, ref, path), default)
+def not_publishing(cwd):
+    """(the workflows that `not_publishing` names, why it was not read or ''): the user's word that a push runs nothing that
+    publishes in them (#983). It counts only from the file the CI gate takes a command from, the user's own untracked
+    .claude/.idd/local.json of the main working tree: a tracked one is the text of whoever wrote the change."""
+    run = lambda where, *args: run_cmd([GIT, "-C", where, *args])
+    try:
+        path = configsource.check(mainworktree.find(cwd, run), os.getuid(), run)
+        with open(path, encoding="utf-8-sig") as fh:
+            config = json.load(fh)
+    except configsource.Refused as no:
+        return [], "" if no.code == "missing" else no.text().split(";")[0]
+    except mainworktree.NoMain as why:
+        return [], str(why)
+    except (OSError, ValueError):
+        config = None
+    if not isinstance(config, dict):
+        return [], f"{configsource.CONFIG_REL} is not one JSON object"
+    named = config.get("not_publishing", [])
+    if not isinstance(named, list) or not all(isinstance(w, str) and WORKFLOW_RE.fullmatch(w) for w in named):
+        return [], f"not_publishing in {configsource.CONFIG_REL} is no list of files such as .github/workflows/test.yml"
+    return named, ""
+
+
+def publishes(cwd, default, before, after, doing, config_cwd=None):
+    """(why moving `default` from the commit `before` to `after` publishes, or '', {workflow: what was found in it and not
+    counted}), for the workflows of both commits (scripts/lib/workflows.py; unknown counts as yes). `doing`: what the reason
+    calls that move. config_cwd: where the user works, when `cwd` is another repository that has the commits."""
+    named, unread = not_publishing(config_cwd or cwd)
+    start = git(cwd, "merge-base", before, after)      # not `before` when rest mode asks about a branch that is behind
+    read = {ref: functools.lru_cache(maxsize=None)(functools.partial(read_at, cwd, ref)) for ref in (before, after, start)}
+    counted, excused = workflows.publishes([(workflow_files(cwd, ref), read[ref]) for ref in (before, after)], default, named, read[start])
+    if not counted:
+        return "", excused
+    why = f"a workflow publishes on push to {default} ({', '.join(f'{w} ({places})' for w, places in counted.items())}): {doing}"
+    if set(counted) - set(named):
+        why += (f"; when none of it runs on a push, name the workflow in not_publishing of {configsource.CONFIG_REL}"
+                + (f" (not read now: {unread})" if unread else ""))
+    return why, excused
 
 
 def expects_pr_checks(cwd, ref, default):
@@ -2206,6 +2250,16 @@ def ci_step(cwd, n, st, sha, retry, partial, check):
 def ci_tries(partial):
     """What a merge or push reports about guardrail 2: which attempt on this commit passed, and the earlier failures."""
     return {k: partial[k] for k in ("ci_attempt", "ci_earlier_failures") if k in partial}
+
+
+def stop_if_it_publishes(cwd, default, before, after, doing, partial):
+    """Stop when the merge or the push is a release; what `not_publishing` took off goes into the result (#983)."""
+    why, excused = publishes(cwd, default, before, after, f"{doing} is a release — run with --review")
+    partial.pop("not_publishing", None)
+    if excused:
+        partial["not_publishing"] = excused
+    if why:
+        raise Stop(why)
 
 
 def remote_wait(cwd, asked):
@@ -2437,7 +2491,7 @@ def check_merge_queue(repo, branch):
         raise Stop(f"{branch} uses a merge queue; the close stage merges only directly — merge it through the queue by hand")
 
 
-def pr_base(cwd, repo, default, sha):
+def pr_base(cwd, repo, default, sha, partial):
     """Fetch the default branch and check what a merge onto its tip would do; return the tip.
 
     Run before the CI wait and again after it, right before the merge: the
@@ -2448,9 +2502,7 @@ def pr_base(cwd, repo, default, sha):
         raise Stop(f"the branch is behind {default} (new commits landed during the run) — the merged tree was never "
                    "reviewed; update the branch and verify again")
     # Both trees: a change can add publishing to a script a push workflow already runs (r6 #13).
-    published = list(dict.fromkeys(releases_on_push(cwd, tip, default) + releases_on_push(cwd, sha, default)))
-    if published:
-        raise Stop(f"a workflow publishes on push to {default} ({', '.join(published)}): merging is a release — run with --review")
+    stop_if_it_publishes(cwd, default, tip, sha, "merging", partial)
     changed_ci = touches_ci(cwd, tip, sha)
     if changed_ci:
         raise Stop(f"the change edits CI ({', '.join(changed_ci[:3])}) — workflow changes are merged by a person")
@@ -2684,22 +2736,23 @@ def check_no_ci_failure(st, cwd, n, took, sha, comments, earlier, partial):
         raise Stop(f"guardrail 2 (CI) — {why}")
 
 
-def refused_before(cwd, repo, default, sha, n, title, body):
+def refused_before(cwd, repo, default, sha, n, title, body, config_cwd):
     """'' when nothing that can be seen now would make the close stage refuse to merge `sha`, a commit of an open pull
     request, for issue n; otherwise the first reason (#940). rest-queue.py next asks before a verify is spent; `cwd` is a
-    repository that has the commit and origin's default branch. The checks are those of run_pr and pr-check. Unread when
-    git or GitHub gives no answer."""
+    repository that has the commit and origin's default branch, `config_cwd` the folder the user works in, whose
+    configuration counts (not_publishing). The checks are those of run_pr and pr-check. Unread when git or GitHub gives no
+    answer."""
     try:
         tip = default_tip(cwd, default)
         base = git(cwd, "merge-base", tip, sha)
-        published = list(dict.fromkeys(releases_on_push(cwd, tip, default) + releases_on_push(cwd, sha, default)))
+        published, _ = publishes(cwd, default, tip, sha, "merging is a release", config_cwd)
         changed_ci = touches_ci(cwd, base, sha)
         foreign, _, hits = not_named(cwd, tip, base, sha, n)
         owners = codeowners(cwd, default)
     except Stop as exc:
         raise Unread(str(exc))
     if published:
-        return f"a workflow publishes on push to {default} ({', '.join(published)}): merging is a release"
+        return published
     if changed_ci:
         return f"it edits CI ({', '.join(changed_ci[:3])}): a person merges workflow changes"
     if foreign:
@@ -2736,7 +2789,7 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False, a
     local = git(cwd, "rev-parse", "HEAD")
     if local != sha:
         raise Stop(f"the PR head {sha[:7]} is not this run's commit {local[:7]} — not merging")
-    base = pr_base(cwd, repo, default, sha)
+    base = pr_base(cwd, repo, default, sha, partial)
     since = parse_iso(st["created_at"])
     if took:
         comments = issue_comments(repo, n)
@@ -2790,7 +2843,7 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False, a
         raise Stop(f"guardrail 4 (squash message) — close keyword next to an issue reference: {subject[:120]}")
 
     # The CI wait can take minutes: everything that can change meanwhile is read again right before the merge.
-    base = pr_base(cwd, repo, default, sha)
+    base = pr_base(cwd, repo, default, sha, partial)
     rc, gate = judge_report(repo, n, sha, base, since)
     merge_gate(st, rc, gate, sha, accept)
     me = session_login()
@@ -2873,7 +2926,8 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False, a
             "verified_sha": sha, "reviewed_base": base, "verify_url": gate.get("verify_url"), "ci": ci,
             "local_ci": local, "low_in_scope": gate.get("low_in_scope") or 0, "default": default, **remote, **ci_tries(partial),
             **({"merged_by_decision": partial["merged_by_decision"]} if accept else {}),
-            **({"commits_on_default": partial["commits_on_default"]} if "commits_on_default" in partial else {})}
+            **({"commits_on_default": partial["commits_on_default"]} if "commits_on_default" in partial else {}),
+            **({"not_publishing": partial["not_publishing"]} if "not_publishing" in partial else {})}
 
 
 # ── run: direct-commit ─────────────────────────────────────────────────────
@@ -2928,9 +2982,7 @@ def run_direct(st, cwd, repo, n, partial, guard=None, retry=False):
     head = git(cwd, "rev-parse", "HEAD")
     if not holds(cwd, head, base):
         raise Stop(f"origin/{default} has commits this clone does not — not pushing (no automatic rebase)")
-    published = list(dict.fromkeys(releases_on_push(cwd, base, default) + releases_on_push(cwd, head, default)))
-    if published:
-        raise Stop(f"a workflow publishes on push to {default} ({', '.join(published)}): pushing is a release — run with --review")
+    stop_if_it_publishes(cwd, default, base, head, "pushing", partial)
     check_push_rules(repo, default)
     changed_ci = touches_ci(cwd, base, head)
     if changed_ci:
@@ -2993,7 +3045,8 @@ def run_direct(st, cwd, repo, n, partial, guard=None, retry=False):
         raise Stop(f"pushed, but GitHub's {default} is at {str(landed)[:7]}, not {head[:7]} — check the remote before closing")
     return {"status": "pushed", "push_from": base, "push_to": head, "count": len(commits),
             "verified_sha": head, "reviewed_base": base, "verify_url": gate.get("verify_url"), "default": default,
-            "local_ci": local, "low_in_scope": gate.get("low_in_scope") or 0, **ci_tries(partial)}
+            "local_ci": local, "low_in_scope": gate.get("low_in_scope") or 0, **ci_tries(partial),
+            **({"not_publishing": partial["not_publishing"]} if "not_publishing" in partial else {})}
 
 
 def write_final(cwd, n, result, lock_root, token):

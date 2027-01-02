@@ -4,7 +4,7 @@
 # The close stage of idd-all merges without a person only when the merge publishes nothing. lib/workflows.py answers that,
 # and it leaves comments out (lib/shellcomments.py): a comment with `gh release` in a script two calls deep stopped every
 # issue of a repository. A command that is taken for a comment is worse: it is published, and nobody looked. comments.py
-# holds the scanner against the shells. No git, no network.
+# holds the scanner against the shells, walk.py the answers about whole repositories. No git, no network.
 #
 # Usage: bash test.sh   (exit 0 = all pass, 1 = any fail)
 set -u
@@ -26,11 +26,15 @@ checks() { # name, program and its arguments: one line per check, ok|bad<TAB>des
 
 echo "publishing-workflows: what the scanner calls a comment"
 checks "comments" "$HERE/comments.py" "$LIB" cases
-if [ "${BASH_VERSINFO[0]}" -gt 5 ] || { [ "${BASH_VERSINFO[0]}" -eq 5 ] && [ "${BASH_VERSINFO[1]}" -ge 2 ]; }; then
+# the bash that comments.py starts, which need not be the one that runs this file
+if [ "$(bash -c 'echo $((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1]))')" -ge 502 ]; then
   checks "the scripts of the plugin" "$HERE/comments.py" "$LIB" plugin "$PLUGIN"
   checks "random scripts" "$HERE/comments.py" "$LIB" random 12000
 else
-  echo "SKIP the scanner against the parser of bash: bash $BASH_VERSION has no --pretty-print as of 5.2"
+  echo "SKIP the scanner against the parser of bash: $(bash -c 'echo "$BASH_VERSION"') is older than 5.2, which prints what it parsed"
 fi
+
+echo "publishing-workflows: what the workflows of a repository lead to"
+checks "workflows" "$HERE/walk.py" "$LIB"
 
 print_summary "publishing-workflows"

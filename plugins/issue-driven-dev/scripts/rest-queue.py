@@ -1352,7 +1352,7 @@ def held_back(cwd, top, repo, where, p, n, me, default):
         head = line_of(run_cmd([*GIT, "-C", where, "rev-parse", "-q", "--verify", f"refs/remotes/origin/{p['headRefName']}^{{commit}}"])[1])
         if head != p["headRefOid"] or view["head"]["sha"] != head:   # the fetch just now, the list and the one read say one commit
             return "its branch was moved or deleted while it was looked at: someone may be working on it", None
-        why = close_stage().refused_before(where, repo, default, head, n, view["title"], view["body"] or "")
+        why = close_stage().refused_before(where, repo, default, head, n, view["title"], view["body"] or "", cwd)
         if why:
             return why, None
         commits = git(where, ["rev-list", f"refs/remotes/origin/{default}..{head}"], "could not list its commits",

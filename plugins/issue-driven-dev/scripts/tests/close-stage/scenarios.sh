@@ -115,6 +115,9 @@ ONLY_GAP="codex: cross-model pass incomplete — its quota is used up"
 SEAT_WAY="a person may decide to merge without that seat, and the close stage then merges (references/close-stage-rerun.md, #890)"
 SINCE_DIAGNOSIS="on 2026-01-02, after the earliest Diagnosis still on the issue was posted (2026-01-01)"   # #350: when a comment was deleted
 LEFT="**FAIL** — 0 blocking, 1 in-scope fix"   # #607: a PASS with an incomplete coverage line is unparseable to the gate
+# #983: two texts of scripts/build.sh, where the second one is found, and the user's word that the workflow publishes nothing
+COMMENTED='#!/bin/bash\n# `gh release create` can upload both as assets\nswift build\n'; RELEASES='set -e\ngh release create v1\n'
+AT="scripts/build.sh:2: gh release, reached through scripts/tests/a-test.sh"; QUIET='{"not_publishing": [".github/workflows/w.yml"]}'
 base_of() { git -C "$C" merge-base origin/main "$1"; }
 
 pr_fixture() { # head-sha [title]
@@ -1275,6 +1278,31 @@ stop_case "workflow to action to script (r6 #2)" "twine upload"
 pr_scenario script-change $'on: push\njobs:\n  r:\n    steps:\n      - run: bash scripts/b.sh\n'; mkdir -p "$C/scripts"; echo 'npm publish' > "$C/scripts/b.sh"; git -C "$C" add scripts; work_commit "b (#7)"; pr_fixture "$SHA"
 rm -f "$S/gh/comments.json"; verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE"; run_stage
 stop_case "a change adds publishing to a script a push workflow runs (r6 #13)" "publishes on push"
+# #983: which text counts is ../publishing-workflows/; here, that the stage asks it of the two commits and of the user's own file.
+on_ci() { # name scripts/build.sh-on-main what-the-change-does local.json PR|direct-commit → CI on main runs a test, which names the build script
+  new_scenario "${1//[^a-z]/-}" $'on: push\njobs:\n  t:\n    steps:\n      - run: bash scripts/tests/a-test.sh\n'; mkdir -p "$C/scripts/tests" "$C/.claude/.idd"
+  printf '#!/bin/bash\ngrep -q x scripts/build.sh\n' > "$C/scripts/tests/a-test.sh"; printf "$2" > "$C/scripts/build.sh"
+  git -C "$C" add scripts; git -C "$C" commit -q -m scripts; git -C "$C" push -q origin main
+  [ "$5" = PR ] && git -C "$C" checkout -q -b idd/7-x
+  [ -z "$4" ] || { printf '%s\n' "$4" > "$C/.claude/.idd/local.json"; chmod go-w "$C/.claude" "$C/.claude/.idd" "$C/.claude/.idd/local.json"; }
+  (cd "$C" && eval "$3"); git -C "$C" add scripts; work_commit "feat: thing (#7)"
+  pr_fixture "$SHA"; verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE"; init_state "$5"; run_stage
+}
+for row in "a comment|$COMMENTED|:||" "a command two scripts deep|$RELEASES|:||$AT)): merging is a release" \
+  "a lone carriage return behind a #|#!/bin/bash\n# a\rgh release create v1\n|:||scripts/build.sh:2: gh release" \
+  "a command, and how to say that it does not run|$RELEASES|:||name the workflow in not_publishing of .claude/.idd/local.json" \
+  "a named workflow|$RELEASES|:|$QUIET|" "another workflow is named|$RELEASES|:|{\"not_publishing\": [\".github/workflows/x.yml\"]}|$AT)): merging is a release" \
+  "a named workflow, and the change brings a command|$RELEASES|echo npm publish >> scripts/build.sh|$QUIET|the change touches scripts/build.sh" \
+  "a named workflow, and the change runs the script that was only searched|$RELEASES|echo 'bash scripts/build.sh' > scripts/tests/a-test.sh|$QUIET|the change touches scripts/tests/a-test.sh" \
+  "a workflow named in a tracked file|$RELEASES|git add -f .claude|$QUIET|(not read now: .claude/.idd/local.json is tracked by git)" \
+  "a name that is no workflow file|$RELEASES|:|{\"not_publishing\": [\"w.yml\"]}|(not read now: not_publishing in .claude/.idd/local.json is no list" \
+  "a file that is no JSON|$RELEASES|:|{|(not read now: .claude/.idd/local.json is not one JSON object)"; do
+  IFS='|' read -r a b c d e <<< "$row"
+  on_ci "$a" "$b" "$c" "$d" PR
+  if [ -n "$e" ]; then stop_case "$a (#983)" "$e"; else merged_case "$a (#983)"; fi
+  [ "$a" != "a named workflow" ] || assert_eq "the result says what not_publishing took off (#983)" "{'.github/workflows/w.yml': '$AT'}" "$(printf '%s' "$OUT" | field not_publishing)"
+  [ "$a" != "a comment" ] || assert_eq "nothing was taken off, and the result says nothing of it (#983)" "<missing>" "$(printf '%s' "$OUT" | field not_publishing)"
+done
 pr_scenario quoted-decision; diag_fixture diag-layerv; python3 - "$S/gh/comments.json" <<'EOF'
 import json, sys
 cs = json.load(open(sys.argv[1]))
@@ -1536,6 +1564,11 @@ for rc in 1 2 3 4 7; do
   assert_grep "direct: local CI gate exits $rc: reason" "guardrail 2 (CI)" "$(printf '%s' "$OUT" | field reason)"
   assert_eq "direct: local CI gate exits $rc: nothing was pushed" "$BASE" "$(git -C "$S/o/r.git" rev-parse main)"
 done
+for row in "direct: a comment|$COMMENTED||pushed|" "direct: a command two scripts deep|$RELEASES||stopped|$AT)): pushing is a release" "direct: a named workflow|$RELEASES|$QUIET|pushed|"; do   # #983
+  IFS='|' read -r a b c d e <<< "$row"; on_ci "$a" "$b" : "$c" direct-commit
+  assert_eq "$a (#983)" "$d" "$(printf '%s' "$OUT" | field status)"; assert_grep "$a (#983): reason" "${e:-<missing>}" "$(printf '%s' "$OUT" | field reason)"
+done
+assert_eq "direct: the result says what not_publishing took off (#983)" "{'.github/workflows/w.yml': '$AT'}" "$(printf '%s' "$OUT" | field not_publishing)"
 direct_scenario dbranch; git -C "$C" checkout -q -b wip/foo; run_stage
 assert_eq "direct: not on the default branch: stopped" "stopped" "$(printf '%s' "$OUT" | field status)"
 assert_grep "direct: not on the default branch: reason" "wip/foo" "$(printf '%s' "$OUT" | field reason)"
