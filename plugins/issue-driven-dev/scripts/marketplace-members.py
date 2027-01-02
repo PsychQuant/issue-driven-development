@@ -24,9 +24,9 @@ one of them:
     {"source": "url", "url": U}          U is a git URL (https, http, ssh, or git@host:owner/repo).
     {"source": "git-subdir", "url": U}   U is a git URL or the OWNER/REPO shorthand, on github.com.
 An object entry is a member when its repository is the one `git remote get-url origin` names in DIR (same host,
-same OWNER/REPO, letter case and a trailing `.git` aside). A `git-subdir` member whose `path` is a directory in DIR has
-that directory, as a path entry has (#998); otherwise its directory is not known. When it names another repository the entry is judged
-and is not a member. Every other entry is NOT JUDGED, which is not the same as "not a member": the source types
+same OWNER/REPO, letter case and a trailing `.git` aside). A `git-subdir` member whose `path` is a directory in DIR with
+files that git tracks has that directory, as a path entry has (#998); otherwise its directory is not known. When it names
+another repository the entry is judged and is not a member. Every other entry is NOT JUDGED, which is not the same as "not a member": the source types
 `npm`, `archive` and `command` (they name no repository), a type outside this list, a `repo` or `url` that cannot
 be read as a repository, an origin that cannot be read, a `source` that is neither a string nor an object, a
 string that names no existing directory by either rule (or is empty), a bare name when metadata.pluginRoot is set

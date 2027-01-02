@@ -36,7 +36,7 @@ Is this repository a plugin of some marketplace, and under which name. It walks 
 | a string, such as `"./plugins/<name>"`, or a bare name such as `"<name>"` | the directory it names, by the two rules below | it is the repository root or a directory inside it (a repository that hosts several plugins gives several members); a directory elsewhere is judged and is not a member |
 | `{"source": "github", "repo": R}` | `R`, which is `OWNER/REPO` on github.com | it is the repository `origin` names |
 | `{"source": "url", "url": U}` | `U`, a git URL (`https://`, `http://`, `ssh://`, `git@host:owner/repo`); the shorthand is not accepted, as in Claude Code | it is the repository `origin` names |
-| `{"source": "git-subdir", "url": U, "path": P}` | `U`, a git URL or the `OWNER/REPO` shorthand (github.com) | it is the repository `origin` names. When `P` is a directory in the checkout, that is the directory of the plugin, as for a path |
+| `{"source": "git-subdir", "url": U, "path": P}` | `U`, a git URL or the `OWNER/REPO` shorthand (github.com) | it is the repository `origin` names. When `P` is a directory in the checkout with files that git tracks, that is the directory of the plugin, as for a path |
 
 **A string source is read by two rules, and no third (#815).** They are Claude Code's ([Marketplace reference](https://code.claude.com/docs/en/plugins/marketplace-reference), "Bare names under pluginRoot"):
 
