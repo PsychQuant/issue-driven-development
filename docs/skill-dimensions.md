@@ -116,7 +116,7 @@ IDD plugin 已累積 14+ skills(`idd-issue` / `idd-diagnose` / `idd-implement` /
 **Values**:
 - `Single` — 1 issue per invocation(most skills baseline)
 - `Batch` — N issue,各自獨立執行(`idd-diagnose #34 #36 #38`)
-- `Cluster` — N issue + 1 PR(`idd-all #34 #36 --pr`,共用 branch + cluster diff)
+- `Cluster` — N issue + 1 PR(`idd-implement #34 #36 --pr`,共用 branch + cluster diff)
 - `Chain` — 1 root + auto-emergent spawn(`idd-all-chain #34`,遞迴 spawn manifest)
 
 **為什麼重要**:

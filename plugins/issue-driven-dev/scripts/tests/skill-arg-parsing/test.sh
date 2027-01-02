@@ -232,6 +232,12 @@ if extract idd-clarify; then
   check idd-clarify "$SHOW" "n=8 action= row= reason= cwd=/tmp/x" '#8' --cwd /tmp/x     # #598 round 1: --cwd <value>
   # a value that would be read as an issue number if --cwd did not take it: the value is taken, not read again
   check idd-clarify "$SHOW" "n=8 action= row= reason= cwd=#scratch" '#8' --cwd '#scratch'
+  # spectra-scenario: idd-clarify / Several rows in one call / every --status reaches the helper
+  # #422: every --status is kept, in the order given; one without a value is kept too, so the helper refuses it
+  ALL='printf "%s" "${#STATUS_ARGS[@]}"; for a in "${STATUS_ARGS[@]}"; do printf "|%s" "$a"; done; echo'
+  check idd-clarify "$ALL" "4|--status|resolved=1,a b|--status|dismissed=3" '#8' --status 'resolved=1,a b' --status dismissed=3
+  check idd-clarify "$ALL" "2|--status|" '#8' --status
+  check idd-clarify "$ALL" "0" '#8'
 fi
 
 echo

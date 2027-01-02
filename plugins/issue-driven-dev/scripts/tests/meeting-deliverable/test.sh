@@ -199,4 +199,45 @@ run prose '[{"id": 1, "author_association": "OWNER", "created_at": "2026-10-01T0
 assert_eq "a heading that only mentions it is not a plan" "none" "$(get prose 'd["source"]')"
 assert_output_grep "idd-list reads the author of the comments it fetches again" 'authorAssociation: .author_association' "$LIST"
 
+# ── #457: /idd-plan stops on a trusted Meeting Plan that is still in force, not on the phase word ──
+# The block of idd-plan Step 1, cut out of the skill and run as written, with a stand-in for gh. An `## Implementation Plan`
+# of a stranger makes idd-update write `planning` as well, so the phase says nothing about a Meeting Plan.
+PLAN_SKILL="$PLUGIN_ROOT/skills/idd-plan/SKILL.md"
+awk '/^```bash$/ { buf = ""; on = 1; next }
+     on && /^```$/ { if (index(buf, "meeting-deliverable.py")) { printf "%s", buf; exit } on = 0; next }
+     on { buf = buf $0 "\n" }' "$PLAN_SKILL" | sed -e "s|'<N>'|'9'|" -e "s|'<OWNER/REPO>'|'o/r'|" > "$TMP/plan-check.sh"
+require "idd-plan: the block that looks for a Meeting Plan was found" test -s "$TMP/plan-check.sh"
+mkdir -p "$TMP/bin"
+cat > "$TMP/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+[ "$*" = "api repos/o/r/issues/9/comments --paginate" ] || { echo "gh: unexpected: $*" >&2; exit 1; }
+cat "$GH_COMMENTS"; exit "${GH_RC:-0}"
+STUB
+chmod +x "$TMP/bin/gh"
+c() { # id, association, body → one comment, a day later for each id
+  printf '{"id": %s, "author_association": "%s", "created_at": "2026-10-0%sT00:00:00Z", "user": {"login": "u%s"}, "body": "%s"}' "$1" "$2" "$1" "$1" "$3"; }
+asked() { # comments → exit code, and the id the block names
+  printf '[%s]' "$1" > "$TMP/c.json"
+  OUT=$(PATH="$TMP/bin:$PATH" GH_COMMENTS="$TMP/c.json" CLAUDE_PLUGIN_ROOT="$PLUGIN_ROOT" "$SH" "$TMP/plan-check.sh" 2> "$TMP/plan-check.err"); RC=$?
+  echo "$RC $(printf '%s' "$OUT" | sed -n 's/.*comment \([0-9]*\).*/\1/p')"; }
+D="$(c 1 OWNER '## Diagnosis\n\n### Type\nmeeting')"
+for SH in bash zsh; do
+  command -v "$SH" > /dev/null 2>&1 || { echo "SKIP: $SH is not installed" >&2; continue; }
+  # spectra-scenario: skill-entry-points / A meeting has an Implementation Plan of a stranger / what stops a second Meeting Plan
+  assert_eq "$SH, idd-plan: a stranger's Implementation Plan does not stop it" "0 " "$(asked "$D,$(c 2 NONE '## Implementation Plan\n- x')")"
+  assert_eq "$SH, idd-plan: … nor a member's: it is no Meeting Plan" "0 " "$(asked "$D,$(c 2 MEMBER '## Implementation Plan\n- x')")"
+  assert_eq "$SH, idd-plan: a stranger's Meeting Plan does not stop it" "0 " "$(asked "$D,$(c 2 NONE "$PLAN_REAL")")"
+  assert_eq "$SH, idd-plan: a trusted Meeting Plan does, and is named" "3 2" "$(asked "$D,$(c 2 MEMBER "$PLAN_REAL")")"
+  assert_eq "$SH, idd-plan: … aborted since: it does not" "0 " "$(asked "$D,$(c 2 MEMBER "$PLAN_REAL"),$(c 3 OWNER '## Plan Aborted\nx')")"
+  assert_eq "$SH, idd-plan: … a stranger cannot abort it" "3 2" "$(asked "$D,$(c 2 MEMBER "$PLAN_REAL"),$(c 3 NONE '## Plan Aborted\nx')")"
+  assert_eq "$SH, idd-plan: a new plan after the abort does" "3 4" "$(asked "$D,$(c 2 MEMBER "$PLAN_REAL"),$(c 3 OWNER '## Plan Aborted\nx'),$(c 4 OWNER "$PLAN_REAL")")"
+  assert_eq "$SH, idd-plan: only the Strategy of the Diagnosis: it does not" "0 " "$(asked "$(c 1 OWNER '### Strategy (meeting deliberation)\n- [ ] x')")"
+  export GH_RC=1; assert_eq "$SH, idd-plan: the comments cannot be read: it stops, no answer" "1 " "$(asked "$D")"; unset GH_RC
+  assert_eq "$SH, idd-plan: what was read is no list of comments: the same" "1 " "$(asked '1')"
+done
+MEETING=$(grep -F '| `TYPE=meeting` · `VEXIT=0` |' "$PLAN_SKILL")
+refute_grep "idd-plan: the phase that idd-update prints does not decide" '它印的 phase 是 `planning`' "$MEETING"
+run aborted "[$(c 2 MEMBER "$PLAN_REAL"),$(c 3 OWNER '## Plan Aborted\nx')]"
+assert_eq "the close gate: an abort is reported, the choice is as before" "0 2 True" "$RC $(get aborted 'str(d["comment_id"])+" "+str(d["plan_aborted"])')"
+
 print_summary "meeting-deliverable"

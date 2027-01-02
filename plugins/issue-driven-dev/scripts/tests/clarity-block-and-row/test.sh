@@ -18,9 +18,9 @@
 #   section, where a table cell reading `surfaced` counts as an unresolved
 #   clarity row and refuses a clean diagnose (#322 defect 2).
 #
-# `/idd-clarify` Step 5b finds and writes the row through scripts/issue-body.py since #802, and `/idd-diagnose`
+# `/idd-clarify` Step 5b finds and writes the row through scripts/clarity-rows.py since #422, and `/idd-diagnose`
 # Step 0.5 reads the block through scripts/clarity-gate.py since #322. The cases here call those two (their own cases
-# are in scripts/tests/issue-body and scripts/tests/clarity-gate).
+# are in scripts/tests/clarity-rows, scripts/tests/issue-body and scripts/tests/clarity-gate).
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLUGIN="$(cd "$HERE/../../.." && pwd)"
@@ -31,13 +31,13 @@ DIAGNOSE="$PLUGIN/skills/idd-diagnose/SKILL.md"
 TMP=$(mktemp -d) || { echo "FATAL: mktemp -d failed" >&2; exit 1; }
 trap 'rm -rf "$TMP"' EXIT
 
-require "idd-clarify: Step 5b calls the helper" grep -q 'scripts/issue-body.py" clarity-status' "$CLARIFY"
+require "idd-clarify: Step 5b calls the helper" grep -q 'scripts/clarity-rows.py" apply "${STATUS_ARGS\[@\]}"' "$CLARIFY"
 require "idd-diagnose: Step 0.5 calls the reader" grep -q 'scripts/clarity-gate.py" --issue "$NUMBER"' "$DIAGNOSE"
-refute "idd-clarify: the row lookup does not match on Type literals" grep -qE 'terminology|ambiguity|missing-context' "$PLUGIN/scripts/issue-body.py"
+refute "idd-clarify: the row lookup does not match on Type literals" grep -qE 'terminology|ambiguity|missing-context' "$PLUGIN/scripts/clarity-rows.py"
 
 row_of() { # body idx -> the row the helper writes to, as it was; empty when it finds none
   printf '%s' "$1" > "$TMP/in"
-  python3 -I "$PLUGIN/scripts/issue-body.py" clarity-status --row "$2" --action resolved --reason=r < "$TMP/in" > "$TMP/out" 2>/dev/null || return 0
+  python3 -I "$PLUGIN/scripts/clarity-rows.py" apply --status "resolved=$2,r" < "$TMP/in" > "$TMP/out" 2>/dev/null || return 0
   python3 -I - "$TMP/in" "$TMP/out" <<'PY'
 import sys
 old, new = (open(p, encoding="utf-8").read().split("\n") for p in sys.argv[1:3])

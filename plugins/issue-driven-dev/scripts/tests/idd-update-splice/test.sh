@@ -43,6 +43,7 @@ chmod +x "$TMP/bin/gh"
 # the block also sends the result (gh-egress edit) in the same call; the stub records what would be sent
 mkdir -p "$TMP/root/scripts/lib"; cp "$PLUGIN/scripts/lib/"*.py "$TMP/root/scripts/lib/"
 cp "$PLUGIN/scripts/target-place.py" "$TMP/root/scripts/"
+cp "$PLUGIN/scripts/lib/actionability.sh" "$TMP/root/scripts/lib/"
 # the local record of a third-party issue is below the home folder (#364): never the real one
 export HOME="$TMP/home" IDD_GH_BIN="$TMP/bin/gh"; mkdir -p "$HOME"
 cat > "$TMP/root/scripts/gh-egress.sh" <<'STUB'
@@ -145,9 +146,11 @@ CLAR=$'### Clarity Surface(idd-clarify run 2026-12-18T07:56:40Z)\n\n| Type | Sou
 SIBS=$'### Linked-Context Siblings Filed\n\nFiled: #7'
 CHAIN=$'### Chain pre-flight: diagnosis bypassed\n\n- **User choice**: proceed anyway'
 OLD=$'---\n\n## Current Status\n\nold status\n\n### Key Decisions\n- d'
+no_seal() { grep -v '^<!-- idd:status sha256=[0-9a-f]\{64\} -->$'; }
 audit_out() { # $1 = label, $2 = body, $3 = the exact text expected above the new status
   local out; out="$(splice "$2")"; out="${out%<END>}"
-  assert_eq "$1" "$3"$'\n\n'"$NEW_STATUS" "$out"
+  # the seal below the heading (#350) is the splice's own; tests/diagnosis-resume looks at it
+  assert_eq "$1" "$3"$'\n\n'"$NEW_STATUS" "$(printf '%s\n' "$out" | no_seal)"
 }
 audit_out "a Clarity Surface below Current Status is kept, above the new block" $'Problem.\n\n'"$OLD"$'\n\n'"$CLAR" $'Problem.\n\n'"$CLAR"
 audit_out "two audit blocks below it keep their order" $'Problem.\n\n'"$OLD"$'\n\n'"$CLAR"$'\n\n---\n\n'"$SIBS" $'Problem.\n\n'"$CLAR"$'\n\n'"$SIBS"
@@ -162,9 +165,41 @@ assert_grep "the gate refuses the surfaced row before the update" "VERDICT=refus
 assert_eq "...and after it" "$(gate "$BEFORE")" "$(gate "$AFTER")"
 assert_eq "a second update gives the same body" "$AFTER<END>" "$(splice "$AFTER")"
 
+# #871: the lookup before work starts reads `**PR**:` below Current Status, and every idd-* skill rebuilds that block
+# spectra-scenario: idd-existing-work-lookup / Current Status is rebuilt after a PR was named in it / what an update does with the **PR** lines
+TEMPLATE="$(awk '/^### Step 4: /{s=1} s&&/^```markdown$/{f=1; next} f&&/^```$/{exit} f' "$SKILL")"
+PR_AT="$(printf '%s\n' "$TEMPLATE" | awk '/^## Current Status$/{a=1} /^### /{print "none"; exit} a&&/^\{`\*\*PR\*\*:` 行/{print "head"; exit}')"
+assert_eq "the template has the **PR** line in the head of the block, above its first ### section" "head" "$PR_AT"
+PR_RULE="$(sed -n '/^#### `\*\*PR\*\*:` 行/,/^#### `### Tasks`/p' "$SKILL")"
+assert_grep "an existing line is copied verbatim, every one of them" "有幾行抄幾行，逐字照抄" "$PR_RULE"
+assert_grep "...struck-out text and comments with it" "刪除線與 HTML 註解也照抄" "$PR_RULE"
+assert_grep "...and none is made where there is none" "沒有就不寫" "$PR_RULE"
+assert_grep "the step list names it too" '`**PR**:` 行照抄' "$(grep 'name="assemble_current_status"' "$SKILL")"
+NAMED=$'---\n\n## Current Status\n\n**Phase**: planning\n**PR**: #328 (stacked on #327) <!-- ours -->\n\n### Blocking\n- (none)'
+OUT="$(NEW_STATUS="$NAMED"; splice $'Problem.\n\n'"$OLD")"
+assert_eq "a block with the line is joined as it stands" $'Problem.\n\n'"$NAMED<END>" "$(printf '%s\n' "$OUT" | no_seal)"
+
 # what is sent is exactly the spliced body
 : > "$SENT"; OUT="$(splice $'Text\n')"; OUT="${OUT%<END>}"
 assert_eq "the body sent through gh-egress is the spliced body" "$OUT" "$(cat "$SENT")"
+
+# #336: "nothing blocks" is written one way; the block does not send another one, and says how to write it
+for w_ in '- (none — closed)' '- none' '1. (none)'; do
+  : > "$SENT"
+  OUT="$(PATH="$TMP/bin:$PATH" STUB_BODY=x NUMBER=7 GITHUB_REPO=o/r CLAUDE_PLUGIN_ROOT="$TMP/root" SCRUB_LEVEL=warn NEW_STATUS="${NEW_STATUS%- (none)}$w_" bash -c "$SPLICE" 2>&1)"; RC=$?
+  case "$w_" in
+    1.*) assert_exit "a first line the gate reads as a blocker is sent as it is ('$w_')" 0 "$RC" ;;
+    *) assert_exit "a Blocking section written as '$w_' stops the splice" 1 "$RC"
+       assert_grep "…and the message says what to write ('$w_')" "write exactly '- (none)'" "$OUT"
+       assert_eq "…and nothing is sent ('$w_')" "" "$(cat "$SENT")" ;;
+  esac
+done
+: > "$SENT"; OLD_STATUS=$'Text\n\n---\n\n## Current Status\n\n**Phase**: diagnosed\n\n### Blocking\n- (none — ready for /idd-implement)'
+splice "$OLD_STATUS" > /dev/null
+assert_eq "the next write replaces an annotated value of an open issue" $'Text\n\n'"$NEW_STATUS" "$(no_seal < "$SENT")"
+OUT="$(PATH="$TMP/bin:$PATH" STUB_BODY=x NUMBER=7 GITHUB_REPO=o/r CLAUDE_PLUGIN_ROOT="$TMP/nowhere" SCRUB_LEVEL=warn NEW_STATUS="$NEW_STATUS" bash -c "$SPLICE" 2>&1)"; RC=$?
+assert_exit "a missing helper stops the splice" 1 "$RC"
+assert_grep "…and names its path" "$TMP/nowhere/scripts/lib/actionability.sh" "$OUT"
 
 # the block refuses to write when its inputs are missing or the body cannot be read (shell state lost, #414)
 OUT="$(PATH="$TMP/bin:$PATH" STUB_BODY=x NUMBER=7 GITHUB_REPO=o/r NEW_STATUS="" bash -c "$SPLICE" 2>&1)"; RC=$?

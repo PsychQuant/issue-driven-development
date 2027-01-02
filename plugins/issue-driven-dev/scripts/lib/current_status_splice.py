@@ -3,6 +3,8 @@
 
     printf '%s\\n' "$BODY" | IDD_NEW_STATUS="$NEW_STATUS" python3 current_status_splice.py
 
+    printf '%s\\n' "$BODY" | python3 current_status_splice.py phase      the phase of the block, for chain-outcome.sh (#891)
+
 stdin is the body; IDD_NEW_STATUS is the block Step 4 built (it begins with `---`). stdout is the new body.
 
 The body is read with the CommonMark parser the plugin already pins (markdown-it-py, scripts/requirements-egress.txt),
@@ -20,9 +22,24 @@ below Current Status once the issue has one. It moves, its text unchanged, to ab
 the usual order. AUDIT_HEADINGS lists which blocks those are; every other `###` section below the anchor is status an
 earlier run wrote and goes with it.
 
+The block that is written carries a seal (#350): the line `<!-- idd:status sha256=… -->` right below its heading, a
+digest of the block. A block whose digest still agrees with its seal is what idd-update wrote; one that does not agree,
+or has none, was written or changed by something else. `/idd-all` reads it (scripts/diagnosis-resume.py): what a person
+wrote below that heading is a change of the body, and an update by idd-update is not.
+
+The next idd-update writes a new block in place of the old one, and what a person wrote there goes. When the seal of the
+old block does not agree with it, a mark says so in the new one: `<!-- idd:status-changed sha256=… -->`, below the seal
+and covered by it, with a digest of the block that went. Later updates keep that mark. A diagnosis made from a body with
+the mark, or from the changed block itself, holds; one made before does not (body_digest there). A block without any
+seal, as an older idd-update wrote it, leaves no mark: nothing tells its text from a person's.
+
+The seal has no key. It shows that something else than idd-update changed the block; it does not show that nobody forged
+it: who may edit the body can compute it again.
+
 Exit: 0 printed · 3 the result would not hold the block as its own heading: nothing printed · 4 markdown-it-py is not
-installed · 64 IDD_NEW_STATUS is empty.
+installed · 64 IDD_NEW_STATUS is empty. `phase`: 0 printed · 3 the body gives none (status_phase) · 4 as above.
 """
+import hashlib
 import os
 import re
 import sys
@@ -31,6 +48,9 @@ import sys
 # be extended by similarity: `Clarity Surface` (idd-clarify, idd-issue Step 4.6), `Linked-Context Siblings` (idd-issue
 # Step 4.7), `Chain pre-flight` (idd-all-chain). The other audit blocks of IDD are written into comments.
 AUDIT_HEADINGS = ("Clarity Surface", "Linked-Context Siblings", "Chain pre-flight")
+SEAL_RE = re.compile(r"<!-- idd:status sha256=([0-9a-f]{64}) -->")
+MARK_RE = re.compile(r"<!-- idd:status-changed sha256=([0-9a-f]{64}) -->")
+PHASE_RE = re.compile(r"\*\*Phase\*\*: *([a-z-]+)(?!\S)")
 ONE_LINE_COMMENT = re.compile(r"<!--(?!-?>)(?:(?!--)[^\n])*-->")
 
 
@@ -73,7 +93,120 @@ def audit_ranges(tokens, plain, anchor):
     return ranges
 
 
+def block_top(tokens, plain, anchor):
+    """The line where what stands above the anchor ends: without the blank lines and the `---` right above the heading.
+    The break goes with the old block: one the parser reads as a break, at the top level, with only blank lines between
+    it and the heading."""
+    m = anchor
+    for tok in tokens:
+        # only the `---` idd-update writes; a break a person wrote another way (`***`, `- - -`) is kept as it is
+        if (tok.type == "hr" and tok.level == 0 and tok.map and tok.map[1] <= m and plain[tok.map[0]].strip(" \t") == "---"
+                and all(blank(plain[k]) for k in range(tok.map[1], m))):
+            m = tok.map[0]
+        # A setext underline right above is kept: from the body alone it cannot be told whether an older idd-update
+        # joined it (`last line` + `---`) or a person wrote the heading, and removing it changes a person's text.
+    while m > 0 and blank(plain[m - 1]):
+        m -= 1
+    return m
+
+
+def add_above(body, text):
+    """The body with `text` as a part of its own above the Current Status block, where every idd-update keeps it (#420).
+    None when the body has no such block, or more than one, or a carriage return outside CRLF: nothing tells the place."""
+    lines = body.split("\n")
+    plain = [l[:-1] if l.endswith("\r") else l for l in lines]
+    if "\r" in "".join(plain):
+        return None
+    tokens = parse("\n".join(plain))
+    anchors = [line for line, tag in headings(tokens) if tag == "h2" and plain[line] == "## Current Status"]
+    if len(anchors) != 1:
+        return None
+    m = block_top(tokens, plain, anchors[0])
+    below = lines[m:] if m < len(plain) and blank(plain[m]) else [""] + lines[m:]
+    return "\n".join(lines[:m] + ([""] if m else []) + text.split("\n") + below)
+
+
+def text_digest(lines):
+    """sha256 of lines of a body: without the white space that ends each line (a CR as well: the web editor of GitHub
+    writes CRLF) and without the blank lines at the end. Neither is content."""
+    return hashlib.sha256("\n".join(l.rstrip(" \t\r") for l in lines).rstrip("\n").encode("utf-8", "surrogatepass")).hexdigest()
+
+
+def seal_line(line):
+    return SEAL_RE.fullmatch(line.strip()) or MARK_RE.fullmatch(line.strip())
+
+
+def status_block(tokens, plain, anchor):
+    """The lines of the Current Status block at `anchor`, without the audit blocks that stand in it."""
+    audits = audit_ranges(tokens, plain, anchor)
+    return [plain[k] for k in range(anchor, len(plain)) if not any(a <= k < b for a, b in audits)]
+
+
+def agrees(block):
+    """Whether a block has its seal right below its heading, and the seal is the one of the block."""
+    seal = SEAL_RE.fullmatch(block[1].strip()) if len(block) > 1 else None
+    return bool(seal) and seal.group(1) == text_digest(block[:1] + block[2:])
+
+
+def mark_for(block):
+    """The lines that say, in the block written in place of this one, that a change by something else went with it: the
+    mark this block has when its seal agrees, a new one when it has a seal or a mark that does not, else none."""
+    if agrees(block):
+        return block[2:3] if len(block) > 2 and MARK_RE.fullmatch(block[2].strip()) else []
+    return ["<!-- idd:status-changed sha256=%s -->" % text_digest(block)] if any(map(seal_line, block)) else []
+
+
+def sealed(status_lines, own, mark):
+    """The status block with its seal right below the heading at `own`, and `mark` below that. The seal and the mark of an
+    earlier block, copied along with the text, go."""
+    head, rest = status_lines[:own + 1], status_lines[own + 1:]
+    while rest and seal_line(rest[0]):
+        rest = rest[1:]
+    rest = mark + rest
+    return head + ["<!-- idd:status sha256=%s -->" % text_digest(status_lines[own:own + 1] + rest)] + rest
+
+
+def status_is_sealed(body):
+    """True: the Current Status block of this body is as idd-update wrote it. False: it is not, or that cannot be told.
+    None: the body has no such block. An audit block below the heading is not part of it (audit_ranges)."""
+    plain = [l[:-1] if l.endswith("\r") else l for l in body.split("\n")]
+    if "\r" in "".join(plain):
+        return False
+    tokens = parse("\n".join(plain))
+    anchors = [line for line, tag in headings(tokens) if tag == "h2" and plain[line] == "## Current Status"]
+    if len(anchors) != 1:
+        return False if anchors else None
+    return agrees(status_block(tokens, plain, anchors[0]))
+
+
+def status_phase(body):
+    """The phase the one Current Status block of this body names, or None: no such block or more than one, or not exactly one
+    `**Phase**:` line in the text right below its heading, where idd-update writes it. What stands anywhere else in the body
+    (the original text of the issue, a code block, a quote, a `###` section of the block) is not the phase (#891)."""
+    plain = [l[:-1] if l.endswith("\r") else l for l in body.split("\n")]
+    if "\r" in "".join(plain):
+        return None
+    tokens = parse("\n".join(plain))
+    anchors = [line for line, tag in headings(tokens) if tag == "h2" and plain[line] == "## Current Status"]
+    if len(anchors) != 1:
+        return None
+    found, below = [], False
+    for i, tok in enumerate(tokens):
+        if tok.type == "heading_open" and tok.level == 0:
+            below = tok.map[0] == anchors[0]
+        elif below and tok.type == "paragraph_open" and tok.level == 0:
+            found += [m.group(1) for m in map(PHASE_RE.match, tokens[i + 1].content.split("\n")) if m]
+    return found[0] if len(found) == 1 else None
+
+
 def main():
+    if sys.argv[1:] == ["phase"]:
+        try:
+            phase = status_phase(sys.stdin.read())
+        except ImportError:
+            return 4
+        print(phase or "", end="\n" if phase else "")
+        return 0 if phase else 3
     status = os.environ.get("IDD_NEW_STATUS", "")
     if not status.strip():
         print("current_status_splice: IDD_NEW_STATUS is empty", file=sys.stderr)
@@ -83,13 +216,21 @@ def main():
     except ImportError:
         print("current_status_splice: markdown-it-py is not installed (scripts/requirements-egress.txt)", file=sys.stderr)
         return 4
-    body = sys.stdin.read()
+    code, result = splice(sys.stdin.read(), status)
+    if code == 0:
+        sys.stdout.write(result)
+    return code
+
+
+def splice(body, status, marked=True):
+    """(0, the new body), or (3, "") with the reason on stderr. `marked` False leaves out the mark of a change that goes
+    with the old block: for a comparison only (diagnosis-resume.py), never for a body that is written."""
     if "\r" in body.replace("\r\n", ""):
         # a CR that is not part of CRLF: the parser counts it as a line break and the lines below do not, so the two
         # would disagree on where the anchor is (#413 verify). Nothing is written; a person looks at the body.
         print("current_status_splice: the body has a carriage return that is not part of a CRLF line break — body not "
               "changed; a person looks at it", file=sys.stderr)
-        return 3
+        return 3, ""
     lines = body.split("\n")
     if lines and lines[-1] == "":
         lines.pop()   # the newline printf added
@@ -103,28 +244,18 @@ def main():
         # text, and taking the first would cut it (#413 verify)
         print("current_status_splice: the body has more than one `## Current Status` heading — body not changed; a "
               "person looks at it", file=sys.stderr)
-        return 3
+        return 3, ""
     m = anchors[0] if anchors else len(lines)
+    mark = mark_for(status_block(tokens, plain, m)) if anchors and marked else []
     if anchors and any(tok.type == "heading_open" and tok.level == 0 and tok.tag in ("h1", "h2") and tok.map
                        and tok.map[0] > m for tok in tokens):
         # the block idd-update writes holds `###` sections only: a top-level `#` or `##` heading after the anchor is a
         # person's text, and cutting at the anchor would remove it (#413 verify)
         print("current_status_splice: a `#` or `##` heading follows Current Status, so the end of the block idd-update "
               "wrote cannot be told — body not changed; a person looks at it", file=sys.stderr)
-        return 3
+        return 3, ""
     audits = audit_ranges(tokens, plain, m) if anchors else []
-    if anchors:
-        # the thematic break right above the heading goes with the old block: one the parser reads as a break, at
-        # the top level, with only blank lines between it and the heading
-        for tok in tokens:
-            # only the `---` idd-update writes; a break a person wrote another way (`***`, `- - -`) is kept as it is
-            if (tok.type == "hr" and tok.level == 0 and tok.map and tok.map[1] <= m and plain[tok.map[0]].strip(" \t") == "---"
-                    and all(blank(plain[k]) for k in range(tok.map[1], m))):
-                m = tok.map[0]
-            # A setext underline right above is kept: from the body alone it cannot be told whether an older idd-update
-            # joined it (`last line` + `---`) or a person wrote the heading, and removing it changes a person's text.
-    while m > 0 and blank(plain[m - 1]):
-        m -= 1
+    m = block_top(tokens if anchors else [], plain, m)
     head = lines[:m]
     for start, end in audits:
         head += ([""] if head else []) + lines[start:end]
@@ -145,18 +276,19 @@ def main():
     if html_in_kept(tokens):
         print("current_status_splice: the part of the body above Current Status has HTML (<details>, <div>, a comment, in "
               "a block or inline) — body not changed, since where it ends cannot be told; a person looks at it", file=sys.stderr)
-        return 3
+        return 3, ""
     status_lines = status.rstrip("\n").split("\n")
+    own = next((i for i, l in enumerate(status_lines) if l.strip() == "## Current Status"), None)
+    if own is not None:
+        status_lines = sealed(status_lines, own, mark)
     result = head + ([""] if head else []) + status_lines
     at = [line for line, tag in headings(parse("\n".join(l[:-1] if l.endswith("\r") else l for l in result))) if tag == "h2"]
-    own = next((i for i, l in enumerate(status_lines) if l.strip() == "## Current Status"), None)
     if own is None or at != [len(head) + (1 if head else 0) + own]:
         print("current_status_splice: joined to this body, the block would not be a Current Status heading of its own "
               "(the body ends inside a code block or an HTML comment that is not closed, or holds another such heading "
               "that cannot be told apart)", file=sys.stderr)
-        return 3
-    sys.stdout.write("\n".join(result))
-    return 0
+        return 3, ""
+    return 0, "\n".join(result)
 
 
 if __name__ == "__main__":

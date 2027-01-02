@@ -1,0 +1,213 @@
+{
+ "total_count": 16,
+ "check_runs": [
+  {
+   "id": 159540323165,
+   "name": "suites (2)",
+   "head_sha": "cdd919047f39e757d331e525692ef313e0a61d56",
+   "status": "completed",
+   "conclusion": "success",
+   "started_at": "2026-12-24T13:43:36Z",
+   "completed_at": "2026-12-24T13:57:03Z",
+   "details_url": "https://github.com/PsychQuant/issue-driven-development/actions/runs/51596703992/job/159540323165",
+   "app": {
+    "slug": "github-actions"
+   }
+  },
+  {
+   "id": 159540300021,
+   "name": "suites-swift",
+   "head_sha": "cdd919047f39e757d331e525692ef313e0a61d56",
+   "status": "completed",
+   "conclusion": "success",
+   "started_at": "2026-12-24T13:55:17Z",
+   "completed_at": "2026-12-24T13:57:18Z",
+   "details_url": "https://github.com/PsychQuant/issue-driven-development/actions/runs/51596703992/job/159540300021",
+   "app": {
+    "slug": "github-actions"
+   }
+  },
+  {
+   "id": 159540287497,
+   "name": "suites (3)",
+   "head_sha": "cdd919047f39e757d331e525692ef313e0a61d56",
+   "status": "completed",
+   "conclusion": "success",
+   "started_at": "2026-12-24T13:46:23Z",
+   "completed_at": "2026-12-24T13:51:28Z",
+   "details_url": "https://github.com/PsychQuant/issue-driven-development/actions/runs/51596703992/job/159540287497",
+   "app": {
+    "slug": "github-actions"
+   }
+  },
+  {
+   "id": 159540239167,
+   "name": "swift-linux (swift:6.1-noble@sha256:2f011429ef0f255f22fab7f0860c613a669b7d770ac69d2477c8d76df7242...",
+   "head_sha": "cdd919047f39e757d331e525692ef313e0a61d56",
+   "status": "completed",
+   "conclusion": "success",
+   "started_at": "2026-12-24T13:54:02Z",
+   "completed_at": "2026-12-24T13:55:09Z",
+   "details_url": "https://github.com/PsychQuant/issue-driven-development/actions/runs/51596703992/job/159540239167",
+   "app": {
+    "slug": "github-actions"
+   }
+  },
+  {
+   "id": 159540238653,
+   "name": "swift-linux (swift:6.4.1-noble@sha256:6304481cf2717966b7ba175162e397ea2f2cc3161909f2b2a5cf4003607...",
+   "head_sha": "cdd919047f39e757d331e525692ef313e0a61d56",
+   "status": "completed",
+   "conclusion": "success",
+   "started_at": "2026-12-24T13:41:53Z",
+   "completed_at": "2026-12-24T13:43:51Z",
+   "details_url": "https://github.com/PsychQuant/issue-driven-development/actions/runs/51596703992/job/159540238653",
+   "app": {
+    "slug": "github-actions"
+   }
+  },
+  {
+   "id": 159540238065,
+   "name": "suites (1)",
+   "head_sha": "cdd919047f39e757d331e525692ef313e0a61d56",
+   "status": "completed",
+   "conclusion": "success",
+   "started_at": "2026-12-24T13:52:51Z",
+   "completed_at": "2026-12-24T14:13:41Z",
+   "details_url": "https://github.com/PsychQuant/issue-driven-development/actions/runs/51596703992/job/159540238065",
+   "app": {
+    "slug": "github-actions"
+   }
+  },
+  {
+   "id": 159540235817,
+   "name": "bash32",
+   "head_sha": "cdd919047f39e757d331e525692ef313e0a61d56",
+   "status": "completed",
+   "conclusion": "cancelled",
+   "started_at": "2026-12-24T15:35:51Z",
+   "completed_at": "2026-12-24T16:06:18Z",
+   "details_url": "https://github.com/PsychQuant/issue-driven-development/actions/runs/51596703992/job/159540235817",
+   "app": {
+    "slug": "github-actions"
+   }
+  },
+  {
+   "id": 159540235388,
+   "name": "swift-macos",
+   "head_sha": "cdd919047f39e757d331e525692ef313e0a61d56",
+   "status": "completed",
+   "conclusion": "success",
+   "started_at": "2026-12-24T15:54:58Z",
+   "completed_at": "2026-12-24T15:56:18Z",
+   "details_url": "https://github.com/PsychQuant/issue-driven-development/actions/runs/51596703992/job/159540235388",
+   "app": {
+    "slug": "github-actions"
+   }
+  },
+  {
+   "id": 159483331977,
+   "name": "suites-swift",
+   "head_sha": "cdd919047f39e757d331e525692ef313e0a61d56",
+   "status": "completed",
+   "conclusion": "success",
+   "started_at": "2026-12-24T13:55:17Z",
+   "completed_at": "2026-12-24T13:57:18Z",
+   "details_url": "https://github.com/PsychQuant/issue-driven-development/actions/runs/51596703992/job/159483331977",
+   "app": {
+    "slug": "github-actions"
+   }
+  },
+  {
+   "id": 159475124507,
+   "name": "suites (1)",
+   "head_sha": "cdd919047f39e757d331e525692ef313e0a61d56",
+   "status": "completed",
+   "conclusion": "success",
+   "started_at": "2026-12-24T13:52:51Z",
+   "completed_at": "2026-12-24T14:13:41Z",
+   "details_url": "https://github.com/PsychQuant/issue-driven-development/actions/runs/51596703992/job/159475124507",
+   "app": {
+    "slug": "github-actions"
+   }
+  },
+  {
+   "id": 159475124483,
+   "name": "bash32",
+   "head_sha": "cdd919047f39e757d331e525692ef313e0a61d56",
+   "status": "completed",
+   "conclusion": "cancelled",
+   "started_at": "2026-12-24T13:40:01Z",
+   "completed_at": "2026-12-24T14:52:44Z",
+   "details_url": "https://github.com/PsychQuant/issue-driven-development/actions/runs/51596703992/job/159475124483",
+   "app": {
+    "slug": "github-actions"
+   }
+  },
+  {
+   "id": 159475124447,
+   "name": "suites (3)",
+   "head_sha": "cdd919047f39e757d331e525692ef313e0a61d56",
+   "status": "completed",
+   "conclusion": "success",
+   "started_at": "2026-12-24T13:46:23Z",
+   "completed_at": "2026-12-24T13:51:28Z",
+   "details_url": "https://github.com/PsychQuant/issue-driven-development/actions/runs/51596703992/job/159475124447",
+   "app": {
+    "slug": "github-actions"
+   }
+  },
+  {
+   "id": 159475124406,
+   "name": "suites (2)",
+   "head_sha": "cdd919047f39e757d331e525692ef313e0a61d56",
+   "status": "completed",
+   "conclusion": "success",
+   "started_at": "2026-12-24T13:43:36Z",
+   "completed_at": "2026-12-24T13:57:03Z",
+   "details_url": "https://github.com/PsychQuant/issue-driven-development/actions/runs/51596703992/job/159475124406",
+   "app": {
+    "slug": "github-actions"
+   }
+  },
+  {
+   "id": 159475124401,
+   "name": "swift-linux (swift:6.4.1-noble@sha256:6304481cf2717966b7ba175162e397ea2f2cc3161909f2b2a5cf4003607...",
+   "head_sha": "cdd919047f39e757d331e525692ef313e0a61d56",
+   "status": "completed",
+   "conclusion": "success",
+   "started_at": "2026-12-24T13:41:53Z",
+   "completed_at": "2026-12-24T13:43:51Z",
+   "details_url": "https://github.com/PsychQuant/issue-driven-development/actions/runs/51596703992/job/159475124401",
+   "app": {
+    "slug": "github-actions"
+   }
+  },
+  {
+   "id": 159475124390,
+   "name": "swift-linux (swift:6.1-noble@sha256:2f011429ef0f255f22fab7f0860c613a669b7d770ac69d2477c8d76df7242...",
+   "head_sha": "cdd919047f39e757d331e525692ef313e0a61d56",
+   "status": "completed",
+   "conclusion": "success",
+   "started_at": "2026-12-24T13:54:02Z",
+   "completed_at": "2026-12-24T13:55:09Z",
+   "details_url": "https://github.com/PsychQuant/issue-driven-development/actions/runs/51596703992/job/159475124390",
+   "app": {
+    "slug": "github-actions"
+   }
+  },
+  {
+   "id": 159475124142,
+   "name": "swift-macos",
+   "head_sha": "cdd919047f39e757d331e525692ef313e0a61d56",
+   "status": "completed",
+   "conclusion": "failure",
+   "started_at": "2026-12-24T14:57:17Z",
+   "completed_at": "2026-12-24T14:58:20Z",
+   "details_url": "https://github.com/PsychQuant/issue-driven-development/actions/runs/51596703992/job/159475124142",
+   "app": {
+    "slug": "github-actions"
+   }
+  }
+ ]
+}

@@ -86,17 +86,34 @@ idd-issue → idd-diagnose → idd-implement → idd-verify → idd-close
     ①            ②              ③              ④            ⑤
 ```
 
+### Four commands to type (#457)
+
+You type four commands: `/idd-issue`, `/idd-all`, `/idd-list` and `/idd-close`. The other skills are not in the `/`
+menu (`user-invocable: false`). Claude and the other skills still run them, and `/loop` can too. For one of them, say
+what you want:
+
+| You want | Say, for example |
+|---|---|
+| One step only | "just diagnose #42", "verify PR #123 for #42" |
+| A comment, a correction, the current status | "note on #42 that the client agreed", "sync the status of #42" |
+| A question about the history | "why did we decide X?" |
+| The first setup | "set up the IDD config here" |
+
+Text of the plugin, `/idd-list` included, still names the next step as a command, such as `/idd-verify #42`. At the
+start of a message Claude Code does not run it and says that only Claude can use that skill. Put it in a sentence
+instead ("please run /idd-verify #42"), with its flags if you need them.
+
 > 上圖是最常見的 P-atomic 主幹。完整 **36 條 sanctioned path** 的選擇導航（何時走 Plan / Spectra / cluster / chain / batch…）見 wiki **[Path Map](https://github.com/PsychQuant/issue-driven-development/wiki/Path-Map)**（流程圖 + 分類表；source = `docs/workflows.md`，generator 防 drift，#276）。
 
 | Skill | Purpose |
 |-------|---------|
 | `idd-issue` | Create well-documented GitHub Issue with original quotes and images. `/idd-issue last` (or `last #N #M …`) gathers the topic just discussed into one `meeting` issue |
 | `idd-diagnose` | Find root cause (bug) or analyze requirements (feature/refactor) |
-| `idd-plan` | Approval gate before TDD — presents the Implementation Plan via `EnterPlanMode` and waits for your OK; for a code issue that changes behaviour, `idd-implement` then proposes the light spec change (#480; approving the proposal itself in plan mode is #497). **Runs after `idd-diagnose`, never instead of it**: you reach it when the diagnosis routes the issue to Plan tier (the middle ground between `Simple` direct-implement and the full `Spectra` spec path). Invoking it on an undiagnosed issue aborts — run `/idd-diagnose #N` first (v2.36.0+) |
+| `idd-plan` | Approval gate before TDD — presents the Implementation Plan via `EnterPlanMode` and waits for your OK; for a code issue that changes behaviour, `idd-implement` then proposes the light spec change (#480); a change that an interrupted run left open is first shown on the issue or discarded, as you choose (#497). **Runs after `idd-diagnose`, never instead of it**: you reach it when the diagnosis routes the issue to Plan tier (the middle ground between `Simple` direct-implement and the full `Spectra` spec path). Invoking it on an undiagnosed issue aborts — run `/idd-diagnose #N` first (v2.36.0+) |
 | `idd-implement` | Scope-disciplined implementation with TDD; leaves a spec change for every issue that changes behaviour (light Spectra propose → apply → archive on the branch), or declares `no behaviour change` (#480). It cannot write a spec change from a git linked worktree, where Spectra writes into the main tree: it stops there; use the main tree or a standalone clone |
 | `idd-verify` | Independent verification — 5 Claude reviewer agents + cross-model Codex leg (gpt-5.x; executable from pai, governance from codex-pro per #264). `--profile code/prose/academic` + `--file`/`--dir` for non-code deliverables (#258, v2.97+) |
 | `idd-close` | Closing comment documenting problem, root cause, solution, verification; refuses while the declared spec change is not archived on the default branch (#480) |
-| `idd-clarify` | **Terminology / Semantic accuracy axis** (v2.72.0+, [#135](https://github.com/PsychQuant/issue-driven-development/issues/135)) — surfacing-only primitive that scans issue body for terminology mismatches / ambiguity / missing-context gaps, annotates via `### Clarity Surface` block. Standalone runnable for retroactive audit; delegated by `idd-issue` Step 4.6; gated by `idd-diagnose` Step 0.5. Third axis alongside IC_R010 Confidence + IC_R007 Verbatim. |
+| `idd-clarify` | **Terminology / Semantic accuracy axis** (v2.72.0+, [#135](https://github.com/PsychQuant/issue-driven-development/issues/135)) — surfacing-only primitive that scans issue body for terminology mismatches / ambiguity / missing-context gaps, annotates via `### Clarity Surface` block. With a person present it then asks each unanswered row in an option box ([#422](https://github.com/PsychQuant/issue-driven-development/issues/422)). Standalone runnable for retroactive audit; delegated by `idd-issue` Step 4.6; gated by `idd-diagnose` Step 0.5. Third axis alongside IC_R010 Confidence + IC_R007 Verbatim. |
 | `idd-comment` / `idd-edit` | Add or amend issue comments with template guidance (decision / note / question / … / reply — reply is the human-facing point-by-point type, v2.100.0+) |
 | `idd-list` / `idd-update` / `idd-report` | List open issues by phase, sync issue body, generate progress reports (`idd-report --rollup` = cross-issue human triage view over dashboard comments, #134 v2.97+) |
 | `idd-find` | **Semantic lookup** (v2.97+, [#139](https://github.com/PsychQuant/issue-driven-development/issues/139)) — surfacing-only search over the open+closed corpus (GitHub relevance + phase/PR overlay); answers "have we solved something like X, and where" |
@@ -259,13 +276,14 @@ claude plugin install issue-driven-dev@issue-driven-development
 # The Markdown parser of gh-egress.sh: without it no issue and no comment is sent
 python3 -m pip install -r ~/.claude/plugins/marketplaces/issue-driven-development/plugins/issue-driven-dev/scripts/requirements-egress.txt
 
-# Use (auto-completion: type "idd-" to see all skills)
+# Use (type "/idd-" to see the four commands)
 /idd-issue "upload button doesn't work on mobile"
-/idd-diagnose #42
-/idd-implement #42
-/idd-verify #42
-/idd-close #42
+/idd-all #42      # diagnose, implement, verify; after a clean verify it merges and closes (--review: stops at verified)
+/idd-list         # what is open, and the next step of each issue
+/idd-close #42    # close by hand, for a run that stopped at verified
 ```
+
+To go step by step, say so: "just diagnose #42", then "implement #42", then "verify #42".
 
 ## Configuration
 
@@ -278,6 +296,11 @@ github_owner: "owner"
 attachments_release: "attachments"
 ---
 ```
+
+`"attachments_mode": "local"` in `.claude/.idd/local.json` keeps attachments on your machine instead of uploading them to
+the release: they are copied to `.claude/.idd/attachments/issue-<N>/`, git ignores them, and the issue lists path and
+SHA-256. `--no-upload` does it for one `/idd-issue` or `/idd-comment`. Only a machine that has the files can read them, and
+nothing backs them up (#420).
 
 ### Discussions intake bridge（v2.95.0, #221）
 
@@ -315,7 +338,7 @@ IDD 遵循「**深度整合 >> hard-coded**」原則（#209/#214）：生態系�
 ### Required (always)
 
 - `gh` CLI authenticated with GitHub
-- bash 3.2 or later: the scripts and hooks run with the `/bin/bash` 3.2 that macOS ships, on a Mac without another bash（#532）. On every pull request the CI job `bash32` runs, with that bash first on `PATH`, the suites that broke under it once, and the other suites run on bash 5; the workflow `bash32-full.yml`, started by hand, runs every suite with 3.2. Three forms 3.2 cannot run, which the tests must not use either: inside `$(…)`, a here-document that holds a `case`, a backquote or a comment with a single quote; an empty array expanded under `set -u` (write `${a[@]+"${a[@]}"}`); a brace expression with a comma inside a quoted `$(…)`
+- bash 3.2 or later: the scripts and hooks run with the `/bin/bash` 3.2 that macOS ships, on a Mac without another bash（#532）. On every pull request the CI job `bash32` runs, with that bash first on `PATH`, the suites that broke under it once and those of the actionability gate script (#370), and the other suites run on bash 5; the workflow `bash32-full.yml`, started by hand, runs every suite with 3.2. Three forms 3.2 cannot run, which the tests must not use either: inside `$(…)`, a here-document that holds a `case`, a backquote or a comment with a single quote; an empty array expanded under `set -u` (write `${a[@]+"${a[@]}"}`); a brace expression with a comma inside a quoted `$(…)`
 - [OpenAI Codex CLI](https://github.com/openai/codex) installed (for `idd-verify`)
 - ChatGPT Pro account (for the Codex cross-model lens, gpt-5.x — model governed by codex-pro's defaults.json), signed in with `codex login`, and Swift at `/usr/bin/swift` (on macOS: the Xcode Command Line Tools), which runs the `codex-call` of `parallel-ai-agents`. Without them the report says that the cross-model seat did not complete. A cloud session does not run this seat
 - `git`, `jq` and `python3` 3.10 or later: the pinned parser below needs it, and the `/usr/bin/python3` of macOS is 3.9
@@ -380,7 +403,7 @@ IDD pipeline stage 對照 superpowers counterpart。**pre-implementation staging
 | `idd-issue`（問題框定）| （無 — issue framing 是 IDD 入口）| well-documented issue |
 | `idd-diagnose`（bug RCA）| `superpowers:systematic-debugging` | RCA 執行框架（delegate，#209）|
 | pre-implementation staging（brainstorm）| `superpowers:brainstorming` | design-heavy issue 的**非綁定 hand-off pointer**（idd-issue summary step + idd-diagnose 印出；使用者自選是否跟進，IDD 自身不 invoke）|
-| written plan | `superpowers:writing-plans` | 同上 staging；IDD 的 `idd-plan` 是 approval-gate 版、不 delegate |
+| written plan | `superpowers:writing-plans` | 同上 staging；IDD 的 `idd-plan` 是 approval-gate 版、不 delegate。Implementation Plan 有一行 `Brainstorm:`，寫明方向已在 Diagnosis 定案（附連結）或不需要（附理由），superpowers「進 plan mode 前先 brainstorm」的條件由這一行滿足（#443） |
 | `idd-implement`（TDD）| `superpowers:test-driven-development` | TDD 執行紀律（delegate，#209）|
 | `idd-verify` | **IDD 獨有 — 無 superpowers 對應** | 6-AI ensemble cross-verify |
 | `idd-close` | **IDD 獨有 — 無 superpowers 對應** | closing summary audit trail + two-tier gate |
@@ -393,7 +416,7 @@ IDD pipeline stage 對照 superpowers counterpart。**pre-implementation staging
 
 ### Sister plugins
 
-- [`idd-route`](../idd-route) — Data-driven agent routing (Codex / Claude Opus / Sonnet / Haiku) per IDD issue。`idd-diagnose` Step 3.7 偵測到 `idd-route` 已裝就會自動呼叫做 enrichment;沒裝則 silently skip。**非必要**,純粹增強 routing 建議品質。Install: `claude plugin install idd-route@issue-driven-development`
+- [`idd-route`](../idd-route) — Data-driven agent routing per IDD issue，候選是統計檔裡記錄過的 agent（#950）。`idd-diagnose` Step 3.7 偵測到 `idd-route` 已裝就會自動呼叫做 enrichment;沒裝則 silently skip。**非必要**,純粹增強 routing 建議品質。Install: `claude plugin install idd-route@issue-driven-development`
 
 ### Security model (v2.54+, #41)
 

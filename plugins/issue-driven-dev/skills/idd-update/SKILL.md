@@ -1,11 +1,12 @@
 ---
 name: idd-update
+user-invocable: false
 description: |
   更新 GitHub Issue body 的 Current Status 區塊，反映最新進度。
   保留原始記錄（Problem/Type/Expected），只更新狀態區塊。
-  由其他 idd-* skills 自動呼叫，也可手動執行。
+  由其他 idd-* skills 在結尾自動呼叫；使用者說要同步某張 issue 的現況時，Claude 也直接呼叫。不叫使用者自己跑。
   支援 batch mode（v2.34.0+）：多個 #N 依序 sync（如 `#34 #36 #38`），最 idempotent 的 batch。
-  Use when: issue 狀態改變時（自動）、或手動同步現狀。
+  Use when: issue 狀態改變時（自動），或使用者說某張 issue 的現況過時、要同步。
   防止的失敗：issue body 過時，要讀完所有 comments 才知道現狀。
 argument-hint: "#issue [#issue ...] e.g. '#42' or '#34 #36 #38' (batch)"
 allowed-tools:
@@ -90,7 +91,7 @@ Issue body 分為兩個區域：
 TaskCreate(name="read_issue", description="Step 1 的 read-issue 區塊：取 title/state/labels 與分頁的 comments（正文由 Step 5 自己讀，#345）")
 TaskCreate(name="determine_phase", description="掃 comments 標題（Diagnosis / Implementation Plan / Meeting Plan / Implementation Complete / Verify / Closing Summary）推斷 phase")
 TaskCreate(name="extract_key_info", description="從 comments 提取 Key Decisions / Scope Changes / Blocking / Related Commits 四類")
-TaskCreate(name="assemble_current_status", description="組 ## Current Status 區塊 markdown（Phase / Last updated / 四類分節）")
+TaskCreate(name="assemble_current_status", description="組 ## Current Status 區塊 markdown（Phase / Last updated / body 已有的 `**PR**:` 行照抄 / 四類分節）")
 TaskCreate(name="update_body", description="gh issue edit：body 有 ## Current Status → 替換該 heading（含其上緊鄰 ---）到結尾；無則 append 新區塊（保留全部既有內容，不論幾個 ---）(category: bounded-section-replace, scope: \"## Current Status\")")
 TaskCreate(name="report_update", description="輸出 ✓ Issue #NNN status updated → {phase}（取代原 Step 6「靜默完成」的 silent path）")
 ```
@@ -193,9 +194,11 @@ authoritative_source = first_exists([
 
 3. **Blocking**：下一步動不了的原因，而且在程式之外。只有這兩種（封閉列舉，不得類推）：
    - 等待使用者確認的問題
-   - 依賴其他 issue、上游的修正或外部條件
+   - 依賴其他 issue、上游的修正或外部條件。最新 Diagnosis 的 `### Existing work` 有「工作在 #M 的分支上」那一行時（#755），照這個寫法寫一條 `- 工作在 #M 的分支上`（`/idd-all` 靠這個寫法認出 #M，後面可以加括號說明）；#M 關閉之後拿掉
 
    verify 沒通過的 findings **不寫在這裡**，寫進 `### Open verify findings`：actionability gate 把 `### Blocking` 當成外部阻擋，寫進來的話要修它們的下一輪 `/idd-implement` 會被擋下（#445）。close 之前才需要的條件（例如要在實機上看一次）也寫在那裡，句尾註明「close 之前」。只有報告 Action 是 `Needs decision` 的列兩邊都寫：它等使用者決定。
+
+   **沒有阻擋時只有一種寫法（#336）**：剛好一行 `- (none)`。要說明就寫在它的下一行，不加清單記號（`-`、`*`、`+`、`1.`）；不寫成 `- (none — 已關閉)`、`- none`、`（無）` 這些樣子。舊正文裡的這類寫法不照抄，這次就寫成 `- (none)`。有阻擋時每個原因一個 bullet，不留 `- (none)`。Step 5 寫回之前用 gate 的 helper 檢查，不符就不寫。
 
 4. **Related Commits**：引用此 issue 的 commits
 
@@ -214,6 +217,7 @@ git log --oneline -E --grep="$REF_RE" | head -10
 
 **Phase**: {phase}
 **Last updated**: {YYYY-MM-DD} by {which idd-* skill}
+{`**PR**:` 行 —— **僅在** body 的 Current Status 已有這種行時出現，有幾行抄幾行，逐字照抄；否則整行省略。見下方。}
 
 ### Key Decisions
 - {decision 1}
@@ -223,7 +227,7 @@ git log --oneline -E --grep="$REF_RE" | head -10
 - {change 1, or "(none)"}
 
 ### Blocking
-- {blocker 1, or "(none)"}
+- {blocker 1；沒有阻擋時這一節只寫一行 `- (none)`，見 Step 3 第 3 點}
 
 {### Open verify findings —— **僅在**最新一輪 verify 沒通過時出現，一列一項（報告的列號、嚴重度、一句話，附報告連結）；
  之後有一輪 verify 通過（phase 是 verified 或 closed）才整節拿掉；修正中、還沒重新 verify 時留著。見 Step 3 第 3 點。}
@@ -235,6 +239,14 @@ git log --oneline -E --grep="$REF_RE" | head -10
 ### Commits
 - `{hash}` {message}
 ```
+
+#### `**PR**:` 行：已有的照抄（#871）
+
+開工前的檢查（`scripts/check-existing-work.sh`）讀 `## Current Status` 裡的 `**PR**:` 行，知道這張 issue 已經有哪個 open PR 在處理（證據 E7）。這個區塊是整段替換，漏抄這一行，下一次檢查就看不到那個 PR，同一件事可能再做一次。
+
+- Step 1 讀到的 body 裡，`## Current Status` 底下、下一個 `#`／`##` 標題之前以 `**PR**:`（或全形冒號，前面可有清單符號）開頭的行，有幾行抄幾行，逐字照抄：後面的說明、刪除線與 HTML 註解也照抄，不改寫、不更新、不刪。code fence 裡的不算。放在 `**Last updated**` 之後、第一個 `###` 小節之前。
+- body 沒有就不寫：本 skill 不自己加這一行，也不從 comments 推測。
+- 不必清掉過時的：點名的 PR 合併或關閉之後就不算證據。要改或拿掉由使用者決定。
 
 #### `### Tasks` 小節：priority 2 的 producer（#290）
 
@@ -344,6 +356,9 @@ Managed zone 錨在 **`## Current Status` heading**，**不是**第一個 `---`�
 case "${NUMBER:-}" in ''|0*|*[!0-9]*) echo "✗ idd-update Step 5: NUMBER '${NUMBER:-}' is not an issue number (shell state lost?) — body not changed" >&2; exit 1 ;; esac
 [ -n "${GITHUB_REPO:-}" ] || { echo "✗ idd-update Step 5: GITHUB_REPO is empty (shell state lost?) — body not changed" >&2; exit 1; }
 [ -n "${NEW_STATUS:-}" ] || { echo "✗ idd-update Step 5: NEW_STATUS is empty (shell state lost?) — set it from Step 4 and re-run; body not changed" >&2; exit 1; }
+# #336: the gate reads ### Blocking; "nothing blocks" is written one way (Step 3), so that no spelling has to be guessed
+. "${CLAUDE_PLUGIN_ROOT}/scripts/lib/actionability.sh" || { echo "✗ idd-update Step 5: missing ${CLAUDE_PLUGIN_ROOT}/scripts/lib/actionability.sh — body not changed" >&2; exit 1; }
+idd_blocking_written "$NEW_STATUS" || { echo "✗ idd-update Step 5: correct ### Blocking in NEW_STATUS (the reason is above) and run this block again; body not changed" >&2; exit 1; }
 BODY=$(gh api "repos/$GITHUB_REPO/issues/$NUMBER" --jq '.body // ""') \
   || { echo "✗ idd-update Step 5: could not read the body of #$NUMBER (gh's message above) — body not changed" >&2; exit 1; }
 # #364: no write access → the block goes to the local record (references/third-party-target.md), not into the issue.
@@ -358,7 +373,9 @@ fi
 # level-2 heading `Current Status`; what is above it is kept verbatim, joined with one blank line (#413). When the joined
 # block would not be such a heading of its own, or the kept part has HTML or a lone CR (where GitHub ends an HTML block
 # cannot be told from CommonMark), nothing is written: the one-line `<!-- idd:edit … -->` markers of
-# /idd-edit are fine.
+# /idd-edit are fine. Below the heading it writes a seal, `<!-- idd:status sha256=… -->` (#350): /idd-all sees by it
+# whether something else changed the block since. When the block it replaces was changed, a second line says so,
+# `<!-- idd:status-changed sha256=… -->`: a Diagnosis from before that change no longer holds. Never write or copy either line yourself.
 if ! UPDATED_BODY=$(printf '%s\n' "$BODY" | IDD_NEW_STATUS="$NEW_STATUS" python3 "${CLAUDE_PLUGIN_ROOT}/scripts/lib/current_status_splice.py"); then
   echo "✗ idd-update Step 5: the Current Status block could not be joined to the body of #$NUMBER (the reason is above: a code block or an HTML comment the body leaves open, HTML above Current Status, or a lone carriage return) — body not changed; a person looks at the body" >&2
   exit 1
@@ -378,7 +395,7 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit "$NUMBER" --repo "$GITHUB
 
 ### Step 6: Report Update
 
-無論是被其他 skill 呼叫還是手動呼叫，**必須**輸出至少一行 task 完成證據：
+無論是被其他 skill 呼叫還是單獨呼叫，**必須**輸出至少一行 task 完成證據：
 
 ```
 ✓ Issue #NNN status updated → {phase}
@@ -389,7 +406,7 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit "$NUMBER" --repo "$GITHUB
 **模式差異**：
 
 - **被其他 skill 自動呼叫**（idd-diagnose / idd-implement / idd-verify / idd-close 等的 Step N Auto-Update）：只輸出上面那一行作為 noise minimum，不顯示完整 Current Status 區塊內容
-- **手動呼叫** `/idd-update #NNN`：除了那一行外，額外顯示完整的新 Current Status 內容讓使用者看清楚改了什麼
+- **單獨呼叫**（使用者說要同步現況）：除了那一行外，額外顯示完整的新 Current Status 內容讓使用者看清楚改了什麼
 
 **禁止靜默**：不論呼叫情境，「不輸出任何訊息然後直接 return」是違規。任務追蹤必須有可見證據。
 
@@ -414,15 +431,17 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit "$NUMBER" --repo "$GITHUB
 → idd-update #NNN（自動，phase = closed）
 ```
 
-## 手動呼叫
+## 單獨呼叫
+
+本 skill 不在 `/` 選單（`user-invocable: false`，#457），使用者打 `/idd-update` 不會執行。需要在別的 skill 之外同步時，由 Claude 呼叫，不要叫使用者自己跑：
 
 ```
-/issue-driven-dev:idd-update #42
-/issue-driven-dev:idd-update #42 --tasks-file <path>   # 見 Step 4 的 ### Tasks 小節
+Skill(skill="issue-driven-dev:idd-update", args="#42")
+Skill(skill="issue-driven-dev:idd-update", args="#42 --tasks-file <path>")   # 見 Step 4 的 ### Tasks 小節
 ```
 
 用途：
-- 手動補充 comments 後同步 body
+- 使用者自己在 GitHub 補了 comments 之後，同步 body
 - Issue 長時間沒動，重新整理現狀
 - 修正 Current Status 中的過時資訊
 - 為走「非 `idd-implement` 路徑」的 issue 補上 authoritative source（`--tasks-file`）

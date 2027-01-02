@@ -211,4 +211,10 @@ refute_output_grep "contract: idd-list is no longer listed as off-contract" '不
 assert_output_grep "contract: names the shared module"          'scripts/lib/issuerefs.py' "$CONTRACT"
 assert_output_grep "contract: lists the idd-list index as a user of it" 'scripts/pr-ref-index.py' "$CONTRACT"
 
+# spectra-scenario: idd-existing-work-lookup / A caller needs the matching rule / who imports the module
+SPEC="$PLUGIN_ROOT/../../openspec/specs/idd-existing-work-lookup/spec.md"
+CLOSED=$(grep -F 'exactly these programs and modules import the module directly' "$SPEC" | sed 's/.*exactly these programs//; s/None of them asks.*//' | grep -oE 'scripts/[a-z/-]+\.py' | LC_ALL=C sort -u | tr '\n' ' ')
+FOUND=$(cd "$PLUGIN_ROOT" && grep -rlE '^ *(import|from) issuerefs\b' scripts --include='*.py' | grep -v '^scripts/tests/' | LC_ALL=C sort -u | tr '\n' ' ')
+assert_eq "the closed list of the spec names every program that imports the module, and no other" "$FOUND" "$CLOSED"
+
 print_summary "issue-refs"

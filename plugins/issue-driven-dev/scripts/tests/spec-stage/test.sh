@@ -166,6 +166,19 @@ assert_grep "the close-out's verify goes the same way" "呼叫 Spectra 的 skill
 assert_grep "a discuss that cannot be read does not stop the run: propose takes the Strategy" "略過 discuss" "$SK"
 assert_grep "… idd-all says so where it calls discuss" "略過 discuss" "$(section "$ALL" '#### Step 3b.2: ' '#### Step 3b.3: ')"
 assert_grep "idd-all's Spectra tier follows it" "呼叫 Spectra 的 skill" "$(section "$ALL" '### Phase 3b: ' '#### Step 3b.0: ')"
+# spectra-scenario: spec-on-every-issue / a skill calls a Spectra skill outside the contract / every call says how it is run
+# A call in a SKILL.md names the rule on its own line. Phase 3b of idd-all names it once, at its head (checked above).
+unruled() { # SKILL.md files → the calls that do not name the rule
+  for file in "$@"; do
+    if [ "$file" = "$ALL" ]; then sed '/^### Phase 3b: /,/^### Phase 4/d' "$file"; else cat "$file"; fi \
+      | grep -E 'Skill\(skill="spectra-' | grep -vF '照契約第 1 步的「呼叫 Spectra 的 skill」'
+  done
+}
+assert_eq "every call of a Spectra skill in a SKILL.md names the rule (#560)" "" "$(unruled "$PLUGIN"/skills/*/SKILL.md)"
+printf 'Skill(skill="spectra-apply", args="x")\n' > "$W/bare.md"
+assert_eq "… a bare call is found" 'Skill(skill="spectra-apply", args="x")' "$(unruled "$W/bare.md")"
+assert_eq "… and idd-implement has its two calls" 2 "$(grep -cE 'Skill\(skill="spectra-(propose|apply)"' "$IMPL")"
+assert_grep "the contract's rule names idd-implement" '`idd-implement`' "$(printf '%s\n' "$SK" | grep -F '有兩種跑法')"
 
 echo "spec-stage: the run makes the spec directory itself (#503)"
 # spec-example: spec-on-every-issue / what init makes and commits
