@@ -879,7 +879,8 @@ def write_record(a, cwd, root):
         try:
             stoplog.add(dict(event="start", **stoplog.about(state)))
         except OSError as exc:
-            print(f"close-stage: the start of this run is not in the stop-mode record: {exc}", file=sys.stderr)
+            print("close-stage: the start of this run is not in the stop-mode record, and the run goes on without it: "
+                  f"{exc}", file=sys.stderr)
     print(spath)
     print(f"run_id: {state['run_id']}")   # Phase 4 gives it to every gate and next call (#618)
     return 0

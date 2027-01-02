@@ -2023,11 +2023,12 @@ echo "→ next (round $(printf '%s' "$NEXT_JSON" | jq -r '.round // "?"')): $NEX
 # write only warns and changes nothing about the run.
 # The gate's answer (the file the gate block wrote) counts only when RUN_ID was lost: next without it reads the new run's
 # state after a replaced gate, and its answer carries no `replaced`. Then only the end of the loop is recorded, and a
-# missing, unreadable or other-round gate file writes no record and says so; do not run this block again for it —
-# asking next twice after a fix answer turns it into a stop.
+# missing, unreadable or other-round gate file writes no record and says so.
+# Whatever the reason, do not run this block again for a record that was not written: asking next twice after a fix
+# answer turns it into a stop.
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/stop-mode-log.py" append --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" --answer "$NEXT_JSON" \
   ${RUN_ID:+--run-id} ${RUN_ID:+"$RUN_ID"} --gate-file "$CWD/.claude/.idd/state/idd-all-gate-$N.json" \
-  || echo "⚠ the stop-mode record was not written (the run goes on as next answered)"
+  || echo "⚠ the stop-mode record was not written (the run goes on as next answered; do not run this block again for it)"
 ```
 
 ```python

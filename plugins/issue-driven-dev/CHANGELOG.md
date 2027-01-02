@@ -291,7 +291,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   other run began right after `next` had answered, which was lost before. `summary` gives the clean endings of all runs
   that started, with the number they can be at most while runs have no recorded ending; `--hours` compares the modes over
   the same time. Lines from before are still read and are listed apart. Only the record changes: no run fixes, stops or
-  merges differently. Change `idd-622-stop-mode-starts`.
+  merges differently. A line that cannot be written only warns, and the warning says not to run the block of Phase 4
+  again: that would turn a fix answer into a stop. The id of a run of another issue is refused, and the record is read
+  only from a regular file, not through a symbolic link. Changes `idd-622-stop-mode-starts`, `idd-622-fix1`.
 - **The error paths of the gate's answer file, and what is left of it after a run (#639).** When the gate cannot look at
   the name of its answer file it no longer takes that for "nothing there": before the move it writes nothing, and after
   the move it removes what is at the name, or names it, and the warning gives the cause of the failed look.

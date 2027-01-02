@@ -1,10 +1,11 @@
-"""stoplog.py — the stop-mode record: where the file is, and how one line is added to it (#603, #622).
+"""stoplog.py — the stop-mode record: where the file is, how it is opened, and how one line is added to it (#603, #622).
 
 close-stage.py init writes the start of a run there, stop-mode-log.py append what its verify loop came to. Both use this
 module: stop-mode-log.py imports close-stage.py, so close-stage.py cannot import stop-mode-log.py.
 """
 import json
 import os
+import stat
 
 
 def record_path():
@@ -18,6 +19,16 @@ def about(st):
     return {"run_id": st.get("run_id"), "repo": st.get("repo"), "issue": st.get("issue"), "created_at": st.get("created_at"),
             "mode": st.get("verify_stop"), "interaction": st.get("interaction"), "review": bool(st.get("review")),
             "in_chain": bool(st.get("in_chain"))}
+
+
+def reading(path):
+    """The record open for reading, as bytes. A symbolic link at its path is not followed, as in `add`, and nothing but a
+    regular file is read, so a FIFO there is not waited on. OSError when it cannot be read (FileNotFoundError: no record)."""
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        raise OSError("it is not a regular file")
+    return os.fdopen(fd, "rb")
 
 
 def add(line):

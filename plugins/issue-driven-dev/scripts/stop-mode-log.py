@@ -12,19 +12,23 @@ mode leaves a record of how its verify loop ended" and "The stop-mode record cou
           is about that run and no other: `fix`, `end` or `replaced`, as next answered. When another /idd-all has
           taken over the run state on disk by then, or it cannot be read, the line is made from next's answer and the
           run's own start line. The gate's answer is not read.
+          A start line of another repository or issue than the call names: says so and writes nothing.
           Without it: only an ending is written, a run another /idd-all replaced (`replaced` in next's or the gate's
           answer, #602) writes nothing, and a gate's answer that cannot be used says so and writes nothing.
           A run without a stop mode, and a run nothing is known of, writes nothing. Exit 0; exit 1 when the line could
           not be written (or the record not read); idd-all Phase 4 only warns then.
   summary [--json] [--hours <n>]
           Per mode: how many runs started, and of these how many ended clean, ended otherwise, or have no recorded
-          ending (with how many of them were replaced). `clean` is an ending where next found nothing left to fix and the
-          newest round's gate result is clean. The share of clean endings is given of all starts, with the number it can
-          be at most while runs have no ending; a run that was broken off is never counted as a failure. Then, of the
+          ending (with how many of them were replaced, or found their run state gone). `clean` is an ending where next found
+          nothing left to fix and the newest round's gate result is clean. That leaves out two things: early and
+          exhaustive-blocking do not count a LOW finding as one to fix, and a reviewer may not have reported (such a run
+          does not merge). The share of clean endings is given of all starts, with the number it can be at most while runs
+          have no ending; a run that was broken off is never counted as a failure, and stays in that number. Then, of the
           endings: how many `next` answered merge, rounds per run, the to-fix sequences and the stop reasons. A merge
           answer is not a merged PR: the close stage can still stop the run (#607), so the record says what `next` answered.
           --hours compares runs over the same time: only starts at least n hours old, and only what was recorded within
-          n hours of them. Endings without a start are left out then.
+          n hours of them. Runs without a start are left out then.
+          Exit 1 when the record cannot be read.
 
 The lines: `event` is `start` (written by close-stage.py init), `fix`, `end` or `replaced`, and `run_id` names the run.
 Of a run's `fix` and `end` lines the last one counts. A line without `event` and `run_id` is from before #622: an ending
@@ -213,6 +217,10 @@ def cmd_append(argv):
         return 1
     if run is None or run["mode"] not in MODES:
         return 0                                   # nothing known of the run, or no stop mode: nothing to record
+    if (run["repo"], str(run["issue"])) != (a["--repo"], a["--issue"]):     # a start line; read_state has asked the same
+        print(f"stop-mode-log: run {run_id} is of issue {shown(run['issue'])} of {shown(run['repo'])} in the record, not of "
+              f"issue {a['--issue']} of {shown(a['--repo'])}; the record is not written", file=sys.stderr)
+        return 0
     # With the run's own id the gate's answer is not needed: next with the id answered for this run or said `replaced`.
     # And it is gone when it would matter: the init of the other run removes it (#639).
     if run_id is None and not gate_agrees(a, answer):
@@ -238,15 +246,16 @@ def cmd_append(argv):
 
 
 def read_lines(path):
-    """The lines init and append wrote, in the order of the file, and how many lines are none of theirs."""
+    """The lines init and append wrote, in the order of the file, and how many lines are none of theirs. OSError when the
+    record is there and cannot be read."""
     lines, bad = [], 0
     try:
-        with open(path, "rb") as fh:               # bytes: one line that is not UTF-8 must not stop the rest
+        with stoplog.reading(path) as fh:          # bytes: one line that is not UTF-8 must not stop the rest
             for raw in fh:
                 try:
                     rec = json.loads(raw.decode("utf-8"))
                     hash(run_of(rec))
-                except (ValueError, KeyError, TypeError):  # UnicodeDecodeError is a ValueError
+                except (ValueError, KeyError, TypeError, RecursionError):  # UnicodeDecodeError is a ValueError
                     bad += 1
                     continue
                 if not well_formed(rec):       # parses, but not a line of theirs
@@ -305,8 +314,9 @@ def sequence(rec):
 
 def count_modes(runs):
     """The runs of the record by mode. Of the runs with a start: `clean` + `other_end` + `no_end` = `starts`, `replaced`
-    is part of `no_end`, and `clean_at_most` is what `clean` can still become: a replaced run ends no more. `runs` and what
-    follows it is about the endings."""
+    is part of `no_end`, and `clean_at_most` is `clean` with every run of `no_end` that has no `replaced` line: also one that
+    was broken off long ago, which nothing here can tell. `no_end_to_fix` is of every run without an ending, with a start or
+    without one. `runs` and what follows it is about the endings."""
     modes = {}
     for run in runs:
         start, last = run["start"], run["last"]
@@ -314,14 +324,14 @@ def count_modes(runs):
         m = modes.setdefault((start or last or run["replaced"])["mode"], {
             "starts": 0, "clean": 0, "other_end": 0, "no_end": 0, "replaced": 0, "clean_at_most": 0, "no_end_to_fix": [],
             "without_start": 0, "runs": 0, "next_merge": 0, "rounds": [], "to_fix": [], "reasons": {}})
+        if not end:
+            m["no_end_to_fix"].append(sequence(last or {}))
         if not start:
             m["without_start"] += 1
         else:
             m["starts"] += 1
             m["no_end" if not end else "clean" if end.get("clean") is True else "other_end"] += 1
-            if not end:
-                m["replaced"] += 1 if run["replaced"] else 0
-                m["no_end_to_fix"].append(sequence(last or {}))
+            m["replaced"] += 1 if run["replaced"] and not end else 0
             m["clean_at_most"] = m["clean"] + m["no_end"] - m["replaced"]
         if end:
             m["runs"] += 1
@@ -338,7 +348,11 @@ def cmd_summary(argv):
     if a is None or argv.count("--json") > 1 or not re.fullmatch("[1-9][0-9]{0,4}", a.get("--hours", "1")):
         return usage("summary takes an optional --json and an optional --hours <n>")
     path, hours = stoplog.record_path(), int(a["--hours"]) if "--hours" in a else None
-    lines, bad = read_lines(path)
+    try:
+        lines, bad = read_lines(path)
+    except OSError as exc:
+        print(f"stop-mode-log: could not read {path}: {exc}", file=sys.stderr)
+        return 1
     too_recent = 0
     if hours is None:
         runs = runs_of(lines)
@@ -362,15 +376,15 @@ def cmd_summary(argv):
         m = modes[mode]
         print(f"{printable(mode)}: {m['starts']} start(s), {m['clean']} ended clean, {m['other_end']} ended otherwise, "
               f"{m['no_end']} without a recorded ending"
-              + (f" ({m['replaced']} of them replaced by another run)" if m["replaced"] else ""))
+              + (f" ({m['replaced']} of them replaced by another run, or its run state gone)" if m["replaced"] else ""))
         if m["clean_at_most"] > m["clean"]:     # said, not guessed: a run without an ending may have ended clean
             print(f"  ended clean: {m['clean']} of {m['starts']} known, at most {m['clean_at_most']} of {m['starts']}")
         elif m["starts"]:
             print(f"  ended clean: {m['clean']} of {m['starts']}")
-        for seq in m["no_end_to_fix"]:
-            print(f"  without an ending, to-fix so far {printable(seq)}")
         if m["without_start"]:
             print(f"  {m['without_start']} run(s) without a recorded start, in none of the numbers above")
+        for seq in m["no_end_to_fix"]:
+            print(f"  without an ending, to-fix so far {printable(seq)}")
         print(f"  {m['runs']} ending(s), next answered merge in {m['next_merge']}; rounds {m['rounds']}")
         for seq in m["to_fix"]:
             print(f"  to-fix {printable(seq)}")
