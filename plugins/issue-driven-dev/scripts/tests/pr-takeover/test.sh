@@ -4,6 +4,7 @@
 #   look      scripts/pr-takeover.py: what the numbers of the call mean, which pull requests may be taken over, and why not
 #   branch    close-stage.py own-branch, and the scripts that push or merge on the branch of a run
 #   stage     the close stage: what init records, and what still stops the merge of a pull request that was taken over
+#   run       idd-all's own bash blocks, one after another in a real repository with a bare origin
 #
 # gh is fake-gh.py here (and ../close-stage/fake-gh.py for the close stage); git is real. No network. Each part below is a
 # function, and runs in a shell of its own with its own folder and its own GitHub, four at a time.
@@ -414,8 +415,75 @@ took ci; echo 1 > "$S/gh/ci-gate.rc"; run_stage; stop_case "CI fails" "ended wit
 OUT=$(stage_call run --cwd "$C" --repo o/r --issue 7 --ci-timeout 0.5 --ci-grace 0 --retry yes 2> /dev/null); merged_status "… but when a person asks for it"
 }
 
+# ── run: idd-all's own bash blocks, one after another ───────────────────────
+run() {
+mkdir -p "$W/spectra-bin" "$W/plugin/scripts"; printf '#!/bin/sh\necho ok\n' > "$W/spectra-bin/spectra"; ln -s "$PLUGIN/scripts/"* "$W/plugin/scripts/"
+rm "$W/plugin/scripts/check-ralph-loop.sh"; printf '#!/usr/bin/env bash\nexit 0\n' > "$W/plugin/scripts/check-ralph-loop.sh"; chmod +x "$W/plugin/scripts/check-ralph-loop.sh" "$W/spectra-bin/spectra"
+VARS="N TAKE_PR RESUME_BRANCH PATH_AXIS INTERACTION REASON REQUESTED_PATH BRANCH REVIEW_FLAG REVIEW_YN IN_CHAIN IN_CHAIN_YN PR_FLAG STOP_MODE MERGED_BRANCH GITHUB_REPO CWD CONFIG_PATH VERIFY_ARGS PR_URL"
+SH=bash
+step() { # a text of the block [the words /idd-all was called with] → the block runs in a shell of its own, as the Bash tool runs it;
+         # what the model carries from one call to the next is in $W/vars. Its output is in OUT, its exit code in RC
+  local b; b="$(awk -v needle="$1" '/^```bash/{buf=""; f=1; next} f&&/^```/{if (index(buf, needle)) {printf "%s", buf; exit} f=0; next} f{buf=buf $0 "\n"}' "$SKILL")"
+  [ -n "$b" ] || { fail "idd-all has a bash block with: $1" "not found in SKILL.md"; OUT=""; RC=99; return; }
+  { [ ! -f "$W/vars" ] || cat "$W/vars"; [ -z "${2:-}" ] || printf 'set -- %s\n' "$2"; printf '%s\n' "$b" | sed "s|<ARGS>|${2:-}|; /^  N=\"19\" /d"
+    printf ': > "%s"\nfor v in %s; do eval "x=\\${$v-}"; printf "%%s=%%q\\n" "$v" "$x" >> "%s"; done\n' "$W/vars" "$VARS" "$W/vars"; } > "$W/block.sh"
+  OUT="$(cd "$C" && PATH="$W/spectra-bin:$PATH" CLAUDE_PLUGIN_ROOT="$W/plugin" $SH "$W/block.sh" 2>&1)"; RC=$?; }
+var() { sed -n "s/^$1=//p" "$W/vars"; }
+call() { # the words of the call → the steps up to the branch; stops at the first one that does not end with 0
+  printf 'N=34\n' > "$W/vars"; [ "${1#*34}" != "$1" ] || printf 'N=7\n' > "$W/vars"
+  step '>>> cloud-review' "$1 --cwd \"$C\""; [ "$RC" = 0 ] || return; step 'the place first (#478)'; [ "$RC" = 0 ] || return
+  step '>>> take-over' "$1"; [ "$RC" = 0 ] || return; TOOK="$OUT"
+  for b in 'PR_POLICY="absent"' 'Resolved-tuple notice' 'the folder is settled' '>>> cloud-start' 'EW_JSON=' 'PR-mode-only preconditions' 'check-ralph-loop.sh'; do
+    step "$b"; [ "$RC" = 0 ] || { echo "stopped at: $b"; printf '%s\n' "$OUT"; return; }; [ "$b" != EW_JSON= ] || EW="$OUT"; done; }
+pulls() { st '"|".join("%d %s %s" % (p["number"], p["state"], p["title"]) for p in d["pulls"])'; }
+
+# spectra-scenario: idd-all-pr-takeover / the whole run of a named pull request / from the call to the push
+whole() { # name branch
+  echo "pr-takeover: run — $1"; new "$1" "$2"; lands z
+  call "'--pr' '34'"; assert_eq "up to the branch every step goes on" 0 "$RC"
+  assert_grep "Step 0.4 says what is taken over" "→ Take over: PR #34 for #7 on $2" "$TOOK"; assert_eq "… and the run is that of the issue" "7 34 $2" "$(var N) $(var TAKE_PR) $(var RESUME_BRANCH)"
+  assert_eq "Step 0.5: a pull request run, unattended" "PR unattended" "$(var PATH_AXIS) $(var INTERACTION)"
+  assert_eq "Step 0.5.1: its own pull request is not other work, and nothing is asked again" "" "$EW"
+  assert_eq "the branch of the pull request is checked out, at its commit, and no branch was made" "$2 $TIP $2 main" "$(git branch --show-current) $(git rev-parse HEAD) $(git for-each-ref --format='%(refname:short)' refs/heads | tr '\n' ' ' | sed 's/ $//')"
+  step 'run_init() {'; assert_exit "Step 0.7" 0 "$RC"; assert_eq "… the pull request is in the run state" "{'pr': 34, 'branch': '$2', 'head': '$TIP'}" "$(field take_pr < .claude/.idd/state/idd-all-run-7.json)"
+  step 'scripts/catch-up.sh'; assert_grep "Phase 4: the default branch is merged into it" "→ Catch up: merged — " "$OUT"
+  echo fix >> w.txt; git commit -q -am "fix: a finding (#7)"; H=$(git rev-parse HEAD)
+  step 'PRC_DIR='; assert_exit "Phase 5" 0 "$RC"; assert_eq "… the branch on origin has the work, on top of what was there" "$H" "$(git -C "$O" rev-parse "refs/heads/$2")"
+  git merge-base --is-ancestor "$TIP" "$H"; assert_exit "… and the old commit is still part of it" 0 $?
+  assert_eq "… there is the one pull request, with the title it had" "34 open feat: export (#7)" "$(pulls)"
+  BODY=$(st 'd["pulls"][0]["body"]'); assert_grep "… the text it had is there" "What it does." "$BODY"; assert_grep "… with what this run found after it" "Verify gate: " "$BODY"
+  assert_eq "… between its two marks, once" "1 1" "$(printf '%s\n' "$BODY" | grep -c '^<!-- idd-all:rest-verify -->$') $(printf '%s\n' "$BODY" | grep -c '^<!-- /idd-all:rest-verify -->$')"
+  refute_grep "… and nothing of the text that a new pull request gets" "Generated by /idd-all" "$BODY"
+  step 'PRC_DIR='; assert_eq "Phase 5 again: the section is written anew, not added" 1 "$(st 'd["pulls"][0]["body"]' | grep -c '^Verify gate: ')"
+  tweak 'p["state"] = "closed"'; echo more >> w.txt; git commit -q -am "more (#7)"; step 'PRC_DIR='; assert_exit "a person closed it: Phase 5 stops" 1 "$RC"
+  assert_grep "… and says why" "is not open any more" "$OUT"; assert_eq "… no other pull request is opened" "34 closed feat: export (#7)" "$(pulls)"; }
+whole local batch/x
+assert_eq "… nothing is pushed" "$H" "$(git -C "$O" rev-parse refs/heads/batch/x)"
+export CLAUDE_CODE_REMOTE=true; whole cloud claude/x; unset CLAUDE_CODE_REMOTE
+assert_eq "… in a cloud session the commit is kept on the branch: it would be lost with the container" "$(git rev-parse HEAD)" "$(git -C "$O" rev-parse refs/heads/claude/x)"
+if command -v zsh > /dev/null 2>&1; then SH="zsh -f"; whole zsh batch/x; SH=bash; fi
+
+echo "pr-takeover: run — what stops it, and what it leaves alone"
+assert_true "the check of the place comes before the block that looks at the pull request, which fetches its branch" \
+  "[ $(grep -n -F '# the place first (#478)' "$SKILL" | head -1 | cut -d: -f1) -lt $(grep -n -F '# >>> take-over' "$SKILL" | head -1 | cut -d: -f1) ]"
+# spectra-scenario: idd-pr-hitl-modes / a named pull request is not other work on its issue / for the pull request, and for its issue
+new none batch/x; call "'#7'"; assert_eq "a call with an issue number: Step 0.4 has nothing to say, and nothing is taken over" "|7|''" "$TOOK|$(var N)|$(var TAKE_PR)"
+assert_grep "… and the existing-work check is asked as before" "→ Existing work: #7 verdict=blocked" "$EW"
+new two batch/x; call "'#7' '--pr' '34'"; assert_exit "an issue and a pull request in one call: Step 0.4 stops" 1 "$RC"; assert_grep "… and says what to do" "Stopped: Step 0.4: #34 is a pull request, and the call names more than that — give only the number" "$OUT"
+assert_eq "… nothing was made" "main||" "$(git for-each-ref --format='%(refname:short)' refs/heads)|$(git status --porcelain)|$(ls .claude/.idd/state 2>/dev/null)"
+new gone batch/x; echo repos/o/r/pulls/34 > "$CLOUD_GH/fail"; call "'#34'"; rm -f "$CLOUD_GH/fail"; assert_exit "a pull request that cannot be read: Step 0.4 stops" 1 "$RC"; assert_grep "… and says so" "Stopped: Step 0.4: " "$OUT"
+new later batch/x; call "'#34'"; push_other "late (#7)"; github; step 'run_init() {'; assert_exit "somebody pushed to it before Step 0.7: the run stops" 3 "$RC"; assert_grep "… and says why" "does not hold" "$OUT"
+assert_eq "… without a run state" "" "$(ls .claude/.idd/state | grep idd-all-run)"
+new usage batch/x; call "'#34'"; step 'run_init() {' ; sed -i.bak "s/^STOP_MODE=.*/STOP_MODE=/" "$W/vars"; step 'run_init() {'; assert_exit "a value of Step 0.7 was lost: a run that took a pull request over does not go on without its record" 3 "$RC"
+new again batch/x; call "'#34'"; step 'run_init() {'; call "'#34'"; assert_eq "the same call again, with the branch still checked out: it goes on" "0 batch/x" "$RC $(git branch --show-current)"
+new review batch/x; call "'#34' '--review'"; step 'run_init() {'; assert_eq "with --review it is taken over as well, and recorded with review" "0 True" "$RC $(field review < .claude/.idd/state/idd-all-run-7.json)"
+step 'VERIFY_ARGS='; assert_grep "… and verify is given the branch: it does not look for a pull request to comment on" "--branch batch/x" "$OUT$(var VERIFY_ARGS | tr -d '\\\\')"
+new lost batch/x; git fetch -q; git checkout -q -b batch/x origin/batch/x; printf 'N=7\nPATH_AXIS=PR\nBRANCH=batch/x\nCWD=%q\nGITHUB_REPO=o/r\nINTERACTION=unattended\n' "$C" > "$W/vars"; echo fix >> w.txt; git commit -q -am "fix (#7)"
+step 'PRC_DIR='; assert_exit "the same branch in a run that took nothing over: Phase 5 stops" 1 "$RC"; assert_grep "… in the words it had" "BRANCH is 'batch/x', not a branch of #7 — nothing was pushed" "$OUT"; assert_eq "… and nothing is pushed" "$TIP" "$(git -C "$O" rev-parse refs/heads/batch/x)"
+}
+
 # ── the parts ───────────────────────────────────────────────────────────────
-PARTS="spellings taken refused refused_branch names unread in_cloud conflict stage"
+PARTS="spellings taken refused refused_branch names unread in_cloud conflict stage run"
 run_part() { # name → its output, and as the last line how many assertions passed and failed
   W="$W/$1"; mkdir -p "$W"; export CLOUD_GH="$W/gh" IDD_STOP_LOG="$W/stop.log" IDD_CLOUD_HOLD="$W/cloud-hold" IDD_TEST_ORIGIN_ROOT="$W"
   echo "pr-takeover: $1"; "$1"; echo "PART $PASS $FAIL"; }

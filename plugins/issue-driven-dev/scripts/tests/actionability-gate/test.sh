@@ -1226,7 +1226,8 @@ refute_grep "phase 4 (run): ... before any gh call" 'GH-CALLED' "$out"
 assert_output_grep "idd-all: the abort table lists the Phase 4 guard (r5 #11)" '| Phase 4 type guard:' "$IA_"
 # Phase 5: the guard lives in the same shell as the push, on the PR path only.
 # #778: Phase 5 stops on any answer of `keep-commits.sh --check` but 0; with CWD=/nonexistent the real script answers 2
-# (not a repository), so the runs that must reach the push take a plugin root whose keep-commits.sh allows it
+# (not a repository), so the runs that must reach the push take a plugin root whose keep-commits.sh allows it. Their CWD is a
+# folder that is there, without a run state: close-stage.py taken-pr looks for one before the push (#996)
 P5_ROOT=$(git_fixture_mktemp) || exit 1
 for e in "$HERE/../../.."/*; do [ "${e##*/}" = scripts ] || ln -s "$e" "$P5_ROOT/"; done
 mkdir "$P5_ROOT/scripts"; for e in "$HERE/../.."/*; do [ "${e##*/}" = keep-commits.sh ] || ln -s "$e" "$P5_ROOT/scripts/"; done
@@ -1243,7 +1244,7 @@ refute_grep "phase 5 (run): a meeting issue never opens a PR" 'PR-CALLED' "$out"
 # r3 #27: positive control — a non-meeting PR run still reaches git push
 # r4 #35: the issue body says meeting (as if the author rewrote it after implement); the trusted Diagnosis says bug
 p5ok_stub='git() { case "$*" in *push*) echo "PUSH-CALLED"; return 0 ;; esac; return 0; }; gh() { case "$1" in api) echo "[{\"author_association\":\"OWNER\",\"body\":\"## Diagnosis\\n\\n### Type\\nbug\\n\"}]" ;; issue) echo "{\"labels\":[],\"body\":\"## Type\\nmeeting\\n\"}" ;; pr) echo "PR-CALLED" >&2; [ "$2" != list ] || echo "[]" ;; repo) echo main ;; *) return 0 ;; esac; }'
-out=$( UW_TYPE=bug N=7 GITHUB_REPO=o/r CWD=/nonexistent PATH_AXIS=PR IN_CHAIN= BRANCH=idd/7-x CLAUDE_PLUGIN_ROOT="$P5_ROOT" bash -c "$(rest_stub "$p5ok_stub")"$'\n'"$P5_SRC" 2>&1 )
+out=$( UW_TYPE=bug N=7 GITHUB_REPO=o/r CWD="$P5_ROOT" PATH_AXIS=PR IN_CHAIN= BRANCH=idd/7-x CLAUDE_PLUGIN_ROOT="$P5_ROOT" bash -c "$(rest_stub "$p5ok_stub")"$'\n'"$P5_SRC" 2>&1 )
 assert_grep "phase 5 (run): a non-meeting PR run does call git push (positive control)" 'PUSH-CALLED' "$out"
 assert_grep "phase 5 (run): ... even when the issue body was rewritten to meeting after implement (r4 #35)" 'PR-CALLED' "$out"
 out=$( UW_TYPE=bug N='7/../x' GITHUB_REPO=o/r CWD=/nonexistent PATH_AXIS=PR IN_CHAIN= BRANCH=idd/7-x CLAUDE_PLUGIN_ROOT="$HERE/../../.." bash -c "$(rest_stub "$p5ok_stub")"$'\n'"$P5_SRC" 2>&1 ); rc=$?
@@ -1370,7 +1371,7 @@ out=$(raw_env "$RAW_UNTRUSTED" bash -c "$(rest_stub "$RAWC_STUB")"$'\n'"$P4_SRC"
 assert_eq "author filter (run): Phase 4 ignores an outside author's meeting Diagnosis (r6 #3)" "0" "$rc"
 out=$(raw_env "$RAW_TRUSTED" bash -c "$(rest_stub "$RAWC_STUB")"$'\n'"$P4_SRC" 2>&1); rc=$?
 assert_eq "author filter (run): ... positive control: a MEMBER's meeting Diagnosis stops Phase 4" "1" "$rc"
-out=$(raw_env "$RAW_UNTRUSTED" CWD=/nonexistent PATH_AXIS=PR IN_CHAIN= BRANCH=idd/7-x CLAUDE_PLUGIN_ROOT="$P5_ROOT" bash -c 'git() { case "$*" in *push*) echo PUSH-CALLED ;; esac; return 0; }'$'\n'"$(rest_stub "$RAWC_STUB")"$'\n'"$P5_SRC" 2>&1)
+out=$(raw_env "$RAW_UNTRUSTED" CWD="$P5_ROOT" PATH_AXIS=PR IN_CHAIN= BRANCH=idd/7-x CLAUDE_PLUGIN_ROOT="$P5_ROOT" bash -c 'git() { case "$*" in *push*) echo PUSH-CALLED ;; esac; return 0; }'$'\n'"$(rest_stub "$RAWC_STUB")"$'\n'"$P5_SRC" 2>&1)
 assert_grep "author filter (run): Phase 5 ignores an outside author's meeting Diagnosis and pushes (r6 #3)" 'PUSH-CALLED' "$out"
 out=$(raw_env "$RAW_TRUSTED" CWD=/nonexistent PATH_AXIS=PR IN_CHAIN= BRANCH=idd/7-x bash -c 'git() { case "$*" in *push*) echo PUSH-CALLED ;; esac; return 0; }'$'\n'"$(rest_stub "$RAWC_STUB")"$'\n'"$P5_SRC" 2>&1)
 refute_grep "author filter (run): ... positive control: a MEMBER's meeting Diagnosis stops the push" 'PUSH-CALLED' "$out"
