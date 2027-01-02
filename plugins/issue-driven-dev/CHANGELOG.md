@@ -231,7 +231,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Instead of `/idd-all-chain #N` run `/idd-all #N`; there is no alias. Gone with the skill: several roots in one pull
   request (`/idd-all #a #b` makes one for each), `--bfs`, the branches `idd/chain-*`, the question about issues without a
   Diagnosis, and the rule that only a finding about the same file joined. An issue of a chain now fixes its In-scope
-  findings as its root does, no longer the Blocking ones only. Change `idd-457-chain-into-idd-all`.
+  findings as its root does, no longer the Blocking ones only. An issue joins only when its author, the last editor of its
+  body and everybody who commented can write to the repository, and the list of an epic is read only when its author and
+  last editor can; children inside HTML comments no longer count, wherever `tracker-check.py` reads them. One issue that
+  fails now ends the whole queue, where `/idd-all-chain` ended only the part below its root. When a chain was not merged, `/idd-all #N` again takes its issues
+  up while the branch still holds their commits, and stops with what to do when the branch was rewritten. The pull request
+  has one table with the outcome of each issue, and no longer a collapsed section for each issue or the step that filed it.
+  Change `idd-457-chain-into-idd-all`.
 - **A probe of the cross-model seat says when its call could not be ended (#885).** When the time of the probe was up and
   the system refused the signal, `codex-call` went on until its own limit, and the line was that of any other timeout. The
   line of `verify-round.py probe` and `close-stage.py init` now also says `the call (pid N) could not be ended`. The answer

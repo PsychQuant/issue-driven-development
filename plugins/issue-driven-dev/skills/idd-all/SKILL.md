@@ -961,7 +961,7 @@ fi
 
 blocked 的 outcome 文字：E1 與 E7 → `existing PR #P`；E3 → `already merged in PR #P -> /idd-close #N`。Action items 的一行：`- #N: existing PR #P declares it — not started; review it (/idd-verify #N --pr P) or run /idd-all #N interactively`（E7 把 `declares it` 寫成 `is named in its Current Status`；E3：`- #N: already merged in PR #P — run /idd-close #N`）。
 
-**清掉上一次 run 的狀態（#392）**：existing-work check 放行之後（`clear`、`unknown`、`resume`，或 attended 選了 (c)），先跑 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" reset --cwd "$CWD" --issue "$N"`（rest mode 另帶 `--rest-token "$TOKEN"`），刪掉這張 issue 上一次 run 留下的 run-state 與結果檔。它以 4 結束時，不論 rest mode 或指名 issue 的 run，這一次的呼叫就此結束、什麼都沒刪：這個資料夾是一個還沒結束的 rest run 替這一張建的，這一張是拿著那個 run 的 session 的（rest mode 照 `## Rest mode` 的「整個 run 停下」最後一列；指名 issue 時把它印的那一行告訴使用者）。排在這裡有兩個理由：之後 Step 0.7 若因 N 遺失而中止，close stage 讀不到上一次 run 的旗標（verify r3 #17、r5 #36）；同一個 clone 裡另一個還在等 CI 的 run 已經被上面的檢查擋下，不會被這裡清掉狀態（r4 #47）。from-scratch 在 Phase 1 建出 issue 之後跑。
+**清掉上一次 run 的狀態（#392）**：existing-work check 放行之後（`clear`、`unknown`、`resume`，或 attended 選了 (c)），先跑 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" reset --cwd "$CWD" --issue "$N"`（rest mode 另帶 `--rest-token "$TOKEN"`），刪掉這張 issue 上一次 run 留下的 run-state 與結果檔。上一次的 chain 帶了別張 issue 而沒有合併時，chain 的狀態與那幾張的紀錄留著（它們的 commit 還在 branch 上），Step 0.7 的 `chain-queue.py start` 決定接手、重新開始或停下（#457）。它以 4 結束時，不論 rest mode 或指名 issue 的 run，這一次的呼叫就此結束、什麼都沒刪：這個資料夾是一個還沒結束的 rest run 替這一張建的，這一張是拿著那個 run 的 session 的（rest mode 照 `## Rest mode` 的「整個 run 停下」最後一列；指名 issue 時把它印的那一行告訴使用者）。排在這裡有兩個理由：之後 Step 0.7 若因 N 遺失而中止，close stage 讀不到上一次 run 的旗標（verify r3 #17、r5 #36）；同一個 clone 裡另一個還在等 CI 的 run 已經被上面的檢查擋下，不會被這裡清掉狀態（r4 #47）。from-scratch 在 Phase 1 建出 issue 之後跑。
 
 > **為什麼 unknown 不擋**：這個檢查防的是重複實作，最壞只是多做一次；`idd-close` 擋的是把還沒做完的 issue 結掉——close 能 reopen，但結案摘要一貼出就通知了關注這張的人——所以它對失敗維持 fail-closed。兩者的差別是刻意的。
 
@@ -1268,7 +1268,7 @@ python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" dir="$CWD" issue="$N"
 python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/chain-queue.py" start --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" --no-chain "$NO_CHAIN_YN"; echo "chain start exit: $?"
 ```
 
-把 `→ Chain:` 那一行印給使用者。`on` 時 spawn manifest 已經建好：之後 sub-skill 開出的 issue 會自己記進去，Phase 4.2 照它排隊。以 3 結束：這一張是 epic 而 chain 是關的，沒有東西可以跑，以它印的那一行 `Stopped:` 並做 abort 的清理。以 2 結束是引數遺失，補回來再跑。epic 接著直接到 Phase 4.2。
+把 `→ Chain:` 那一行印給使用者。`on` 時 spawn manifest 已經建好：之後 sub-skill 開出的 issue 會自己記進去，Phase 4.2 照它排隊。上一次 run 的 chain 沒有合併、而 branch 還留著那幾張 issue 的 commit 時，它另印一行 `→ Chain: #a, #b of an earlier run …`：這次 run 接手那幾張，根 issue 的 verify 審整條 branch，沒通過的與沒跑到的在 Phase 4.2 再跑。以 3 結束：什麼都不跑，以 stderr 那一行 `Stopped:` 並做 abort 的清理——這一張是 epic 而 chain 是關的，或 branch 上有上一次 chain 的 commit 而接不起來（那一行寫明怎麼手動處理；不替使用者刪 branch 或狀態檔）。以 2 結束是引數遺失，補回來再跑。epic 接著直接到 Phase 4.2。
 
 `init` 印出的 `run_id:` 那一行記下來：Phase 4 的每一次 gate 與 `next` 都要帶它（#618），另一個 `/idd-all` 中途換掉這張 issue 的紀錄時才認得出來。
 
@@ -2283,11 +2283,12 @@ Step 0.7 印 `→ Chain: off`、`TYPE=meeting`、帶 `--in-chain` 時跳過。�
 
    ```bash
    CWD='<CWD>'; N='<N>'; GITHUB_REPO='<OWNER/REPO>'   # N: the issue of this run, not the one that comes next
+   RUN_ID=''   # the `run_id:` line of Step 0.7; empty is refused
    python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" dir="$CWD" issue="$N" repo="$GITHUB_REPO" || exit 1
-   python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/chain-queue.py" next --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N"; echo "chain next exit: $?"
+   python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/chain-queue.py" next --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" --run-id "$RUN_ID"; echo "chain next exit: $?"
    ```
 
-   `"do": "run"` → 第 2 步。`"do": "done"` → Phase 4.5。以 3 結束（branch 被換掉、manifest 讀不到）→ 原因寫進 `Stopped:`，照常到 Phase 4.5：PR 照開，close stage 看到 chain 沒有結束就不合併。根 issue 自己沒有通過 verify 時，第一次問就是 `done`：什麼都不跑，這次 run 照舊收尾。
+   `"do": "run"` → 第 2 步。`"do": "done"` → Phase 4.5。以 3 結束（branch 被換掉、manifest 讀不到或是別的 run 的、這張 issue 的 chain 是別的 run 的）→ 原因寫進 `Stopped:`，照常到 Phase 4.5：PR 照開，close stage 看到 chain 沒有結束就不合併。根 issue 自己沒有通過 verify 時，第一次問就是 `done`：什麼都不跑，這次 run 照舊收尾。
 
 2. `Skill(skill="issue-driven-dev:idd-all", args=<JSON 的 args，原樣>)`。那是一次完整的單張流程（診斷、實作、verify），在同一條 branch 上，自己的 run-state、自己的 verify 報告，不 push、不開 PR、不 merge。它停在哪裡都回到這裡。
 
@@ -2295,12 +2296,15 @@ Step 0.7 印 `→ Chain: off`、`TYPE=meeting`、帶 `--in-chain` 時跳過。�
 
    ```bash
    CWD='<CWD>'; N='<N>'; GITHUB_REPO='<OWNER/REPO>'
+   RUN_ID=''          # the `run_id:` line of Step 0.7; empty is refused
    MEMBER=''          # the issue step 2 ran, digits only
    SECURITY_LEFT=''   # one of the Blocking, In-scope fix and Needs decision rows of its newest verify report is a security vulnerability: yes; none is: no; nobody can say: unknown
    python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" dir="$CWD" issue="$N" repo="$GITHUB_REPO" || exit 1
    python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$MEMBER" || exit 1
-   python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/chain-queue.py" record --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" --member "$MEMBER" --security-left "$SECURITY_LEFT"; echo "chain record exit: $?"
+   python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/chain-queue.py" record --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" --member "$MEMBER" --security-left "$SECURITY_LEFT" --run-id "$RUN_ID"; echo "chain record exit: $?"
    ```
+
+   第 2 步不論怎麼停，第 3 步都要跑，也先於任何收尾：沒有記下結果的那一張，沒有人說過它的 commit 是不是留著安全漏洞，Phase 5 就不 push。答案不是 `no` 時，它先記下 branch 不能公開，再做別的，所以它以 3 結束時答案也沒有遺失。
 
 | `record` 印的結果 | 之後 |
 |---|---|
@@ -2311,7 +2315,7 @@ Step 0.7 印 `→ Chain: off`、`TYPE=meeting`、帶 `--in-chain` 時跳過。�
 
 接不接、跑多遠（封閉列舉）：
 
-- 接：`sister-bug`、`follow-up-finding`、`tangential`、`sister-concern`，與 epic 還開著的 children。不接：`upstream-tracking`、已經關掉的、roadmap、已經有 PR 或 branch 在處理的 child。
+- 接：`sister-bug`、`follow-up-finding`、`tangential`、`sister-concern`，與 epic 還開著的 children。不接：`upstream-tracking`、已經關掉的、roadmap、已經有 PR 或 branch 在處理的 child；作者、最後編輯內文的人或留過言的人沒有寫入權的 issue；作者或最後編輯的人沒有寫入權的 epic 所列的 children（HTML 註解裡的 `- [ ] #M` 也不算 child）。
 - 上限：一次 run 最多 10 張（epic 本身不算）、衍生最多 3 層。這是防止失控的硬上限，沒有旗標或設定可以調高。
 - 沒有接的都照樣開著，Phase 6 逐張列出與原因。
 
@@ -2400,6 +2404,11 @@ elif [ "$PATH_AXIS" = "PR" ]; then
   # PR mode (v2.40.0 behaviour below; #383 adds the type guard above, which fails closed before the push — r4 #20)
   # WARNING (#7, #892): the heredoc of PR_BODY below is NOT quoted — variable expansion happens. Put no text of your own into it.
   # The three texts the model writes ({...}: summary, follow-ups, title) have quoted heredocs of their own.
+  # #457: which issues this pull request holds, asked before the push: an epic that solved nothing pushes no branch
+  RUN_ID=""   # the value of the `run_id:` line Step 0.7 printed, copied here
+  CHAIN=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/chain-queue.py" report --cwd "$CWD" --issue "$N" ${RUN_ID:+--run-id} ${RUN_ID:+"$RUN_ID"}) && CHAIN_REFS=$(printf '%s' "$CHAIN" | jq -re 'if .refs == "" then "none" else .refs end') \
+    || abort "Phase 5: what the chain of #$N did cannot be read — nothing was pushed, and no PR opened or changed"
+  [ "$CHAIN_REFS" != none ] || abort "Phase 5: no issue of the epic #$N was solved — nothing to push or to open a pull request for"
   # rest mode (#478 r15, r16): the push and the pull request are made below, by close-stage.py push, in one command
   # under the lock of the run (the token, the hand-out and its binding, origin, the issue's branch). Rest mode is the run
   # that has the token of a rest run; a run that names an issue in a folder a rest run left pushes as any other (r16 #10).
@@ -2460,8 +2469,6 @@ elif [ "$PATH_AXIS" = "PR" ]; then
   case "$VERIFY_STATE" in unparseable*) STOP_MERGE=no ;; esac
   # #457: with other issues in this pull request, every one of them has to pass; the gate above read this issue only.
   # The reason stays out of the body (it quotes report text) and goes into the Phase 6 report.
-  CHAIN=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/chain-queue.py" report --cwd "$CWD" --issue "$N") && CHAIN_REFS=$(printf '%s' "$CHAIN" | jq -re 'if .refs == "" then "none" else .refs end') \
-    || abort "Phase 5: what the chain of #$N did cannot be read — no PR opened or changed"
   CHAIN_TABLE=""
   if [ "$(printf '%s' "$CHAIN" | jq -r .chain)" = true ]; then
     CHAIN_TABLE=$(printf '%s' "$CHAIN" | jq -r '"\n## Issues in this pull request\n" + .table + "\n."'); CHAIN_TABLE=${CHAIN_TABLE%.}; STOP_MODE_RUN=none
@@ -2469,7 +2476,6 @@ elif [ "$PATH_AXIS" = "PR" ]; then
     if [ "$(printf '%s' "$CHAIN_CHECK" | jq -r '.state // "not_clean"')" = clean ]; then VERIFY_STATE=clean
     else VERIFY_STATE="not clean for every issue of this pull request"; echo "→ chain-check: $(printf '%s' "$CHAIN_CHECK" | jq -r '.reason // "no answer"')"; fi
   fi
-  [ "$CHAIN_REFS" != none ] || abort "Phase 5: no issue of the epic #$N was solved — nothing to open a pull request for"
   # >>> verify-line
   if [ "$STOP_MODE_RUN" != none ] && [ "$STOP_MERGE" = yes ] && [ "$VERIFY_STATE" != clean ] && [ "$RUN_REVIEW" = no ]; then
     VERIFY_BOX="[x]"; VERIFY_LINE="Verify gate: ${VERIFY_STATE}, and stop mode ${STOP_MODE_RUN} stops here with a merge (see the latest verify report on issue #${N}). /idd-all merges this PR next if CI and the close-stage guardrails pass; the findings left are listed in a follow-up issue."
@@ -2897,9 +2903,9 @@ Undo:                                                   (only when something was
 
 這行 `Next:` 是 Phase 6 要人接手的地方；merge 與 close 都完成、又不是 Spectra tier 時沒有 `Next:`。`Stopped:` 的 reason 有 `a person may decide to merge without that seat` 時（只差跨模型那一席，#890），`Next:` 不寫成手動 merge，寫成問題：要不要沒有那一席也合併這一份報告；人明講要，就照 [`references/close-stage-rerun.md`](../../references/close-stage-rerun.md)〈只差跨模型那一席〉在這個 clone 做，不要就等額度重置後再跑 `/idd-all #N`。PR 已經合併而 `/idd-close` 停下、5c.4 又刪了本機的 branch 時，`Next:` 照 `branch_cleanup` 的 `now_on` 與 `default_updated` 寫：clone 在預設 branch 上而 `default_updated` 是 `true` 時，寫明 clone 已經在預設 branch，之後的 `/idd-close #N` 讀到的是那裡的 squash commit；不是這樣時（快轉沒成功、clone 不在任何 branch 上，或在別的 branch 上），先給 `git -C ${CWD} checkout --no-overwrite-ignore ${DEFAULT} && git -C ${CWD} fetch origin && git -C ${CWD} merge --ff-only --no-overwrite-ignore origin/${DEFAULT}`，再給 `/idd-close #N`；本機的預設 branch 與 `origin` 分岔時這一步會失敗，`Next:` 寫明那些是這次 run 以外的本機 commit，要先由人處理。兩種情況都寫明這次 run 的 commit 在 PR 的 head（`git log <verified sha>`）。
 
-**有 chain 的 run（#457）**：Phase 6 先跑 `python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/chain-queue.py" report --cwd "$CWD" --issue "$N"`。`Done:` 加一段 `Issues:`，`members` 每張一行：號碼、從哪一張來、結果、verify 報告、`/idd-close` 的結果；合併過的逐張列 closing summary 連結，`Undo:` 逐張列 `gh issue reopen`。`left_out` 每張一行：號碼與原因（`filed, not solved here: #M — <why>`），chain 沒有開始時也列。停下時 `Stopped:` 抄 close stage 的 reason，`Next:` 寫明合併 PR 之後要 `/idd-close` 的每一張。PR 因為安全漏洞沒有 push 時，寫明 commit 只在這個 clone 的 branch 上。
+**有 chain 的 run（#457）**：Phase 6 先跑 `python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/chain-queue.py" report --cwd "$CWD" --issue "$N"`。`Done:` 加一段 `Issues:`，`members` 每張一行：號碼、從哪一張來、結果、verify 報告、`/idd-close` 的結果；合併過的逐張列 closing summary 連結，`Undo:` 逐張列 `gh issue reopen`。`left_out` 每張一行：號碼與原因（`filed, not solved here: #M — <why>`），chain 沒有開始時也列。停下時 `Stopped:` 抄 close stage 的 reason，`Next:` 寫明合併 PR 之後要 `/idd-close` 的每一張。chain 沒有通過時，`Next:` 也寫明可以再跑 `/idd-all #N`：branch 沒有改寫的話，它接手這幾張，驗證整條 branch。PR 因為安全漏洞沒有 push 時，寫明 commit 只在這個 clone 的 branch 上。
 
-**清理**：chain 裡的一張（`--in-chain`）跑同一個指令，它的紀錄與標記都留著給根 issue；根 issue 清理時連同 chain 的狀態、manifest 與每一張的紀錄一起刪（#457）。指名 issue 的 run 在下面 Cleanup 那一步，用一個指令 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" reset --cwd "$CWD" --issue "$N" --run-id <Step 0.7 印出的 run_id> --finish yes --keep-stopped yes`（#620）刪掉 `$CWD/.claude/.idd/state/idd-all-run-$N.json`、`idd-all-result-$N.json` 與 Phase 4 gate 區塊寫的 `idd-all-gate-$N.json`（#603、#639），並清掉 unattended 標記，下一次 run 不會讀到這次的值。停下而沒有 merge 或 push 的 run（不帶 `--review`），`--keep-stopped` 讓前兩個檔留著，close stage 可以再跑（#517）；gate 的那個檔照刪。以 4 結束時，那裡的紀錄是另一個 `/idd-all` 的（它取代了這次 run）：什麼都沒刪，標記也是它的，不要用別的方式再清一次。只有 Step 0.7 跑過而沒有印出 `run_id` 時才不帶 `--run-id`（`init` 失敗，或那個區塊以 10 結束、由這次呼叫替先前的 run 結案）。還沒跑到 Step 0.7 就停下的 run（例如 Step 0.5.1 的 `blocked`）沒有自己的紀錄，那張 issue 的檔是別的 run 的，所以不呼叫 `reset`；它在 Step 0.5 寫過標記時（unattended，而且那個區塊印的不是 `→ Working in: not settled`）只跑 `. "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh" && clear_unattended "$CWD"`，沒有寫過就什麼都不清。rest mode 不在這裡 reset：改在下面 Cleanup 那一步，用一個指令 `reset --cwd "$CWD" --issue "$N" --rest-token "$TOKEN" --finish yes` 刪掉這三個檔並清掉 unattended 標記（它拿著 run 的鎖、先查 token）。以 4 結束時，這一張已經是另一個 session 的：什麼都不刪，這一次的呼叫就此結束。
+**清理**：chain 裡的一張（`--in-chain`）跑同一個指令，它的紀錄與標記都留著給根 issue；根 issue 清理時連同 chain 的狀態、manifest 與每一張的紀錄一起刪，chain 沒有合併時只刪 manifest，其餘留給下一次 run（#457）。指名 issue 的 run 在下面 Cleanup 那一步，用一個指令 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" reset --cwd "$CWD" --issue "$N" --run-id <Step 0.7 印出的 run_id> --finish yes --keep-stopped yes`（#620）刪掉 `$CWD/.claude/.idd/state/idd-all-run-$N.json`、`idd-all-result-$N.json` 與 Phase 4 gate 區塊寫的 `idd-all-gate-$N.json`（#603、#639），並清掉 unattended 標記，下一次 run 不會讀到這次的值。停下而沒有 merge 或 push 的 run（不帶 `--review`），`--keep-stopped` 讓前兩個檔留著，close stage 可以再跑（#517）；gate 的那個檔照刪。以 4 結束時，那裡的紀錄是另一個 `/idd-all` 的（它取代了這次 run）：什麼都沒刪，標記也是它的，不要用別的方式再清一次。只有 Step 0.7 跑過而沒有印出 `run_id` 時才不帶 `--run-id`（`init` 失敗，或那個區塊以 10 結束、由這次呼叫替先前的 run 結案）。還沒跑到 Step 0.7 就停下的 run（例如 Step 0.5.1 的 `blocked`）沒有自己的紀錄，那張 issue 的檔是別的 run 的，所以不呼叫 `reset`；它在 Step 0.5 寫過標記時（unattended，而且那個區塊印的不是 `→ Working in: not settled`）只跑 `. "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh" && clear_unattended "$CWD"`，沒有寫過就什麼都不清。rest mode 不在這裡 reset：改在下面 Cleanup 那一步，用一個指令 `reset --cwd "$CWD" --issue "$N" --rest-token "$TOKEN" --finish yes` 刪掉這三個檔並清掉 unattended 標記（它拿著 run 的鎖、先查 token）。以 4 結束時，這一張已經是另一個 session 的：什麼都不刪，這一次的呼叫就此結束。
 
 #### `--review` report
 
