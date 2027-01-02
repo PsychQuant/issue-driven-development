@@ -90,7 +90,7 @@ assert_eq "… and no install offered" "<none>" "$(printf '%s' "$OUT" | field in
 
 # ── why it cannot be installed ──────────────────────────────────────────────
 echo "spectra-install: install-spectra names its cause"
-# spec-example: spec-on-every-issue / why Spectra cannot be installed here
+# spectra-scenario: spec-on-every-issue / A Linux machine with Node.js and npm / why Spectra cannot be installed here
 cause() { # label PATH-dirs platform app(yes|no) node-out install contains... -- not-contains...
   local label="$1" dirs="$2" plat="$3" app="$W/apps-without" node="$5" want="$6"
   [ "$4" = yes ] && app="$W/apps-with"
@@ -104,6 +104,7 @@ cause() { # label PATH-dirs platform app(yes|no) node-out install contains... --
   assert_eq "$label — one JSON line" 1 "$(printf '%s\n' "$OUT" | grep -c .)"
   assert_eq "$label — install is '$want'" "$want" "$(printf '%s' "$OUT" | field install)"
   assert_eq "$label — the message begins with 'install Spectra'" "install Spectra" "$(printf '%s' "$msg" | cut -c1-15)"
+  refute_grep_re "$label — the message names no issue (#745)" '#[0-9]' "$msg"
   local mode=in n
   for n in "$@"; do
     if [ "$n" = -- ]; then mode=out; continue; fi
@@ -129,7 +130,7 @@ cause "Linux, node prints bytes that are not text (fix1)" sys:node-bytes:npm lin
 cause "Linux, no npm" sys:node linux-x64 no v22.14.0 "" \
   '`npm` is not on PATH' -- "brew"
 cause "Windows" sys:node:npm windows-x64 no v22.14.0 "" \
-  "#745" -- "brew"
+  "does not install it on Windows" "$NPM_CMD" -- "brew" "yet"
 cause "a processor without a build" sys:node:npm linux-riscv64 no v22.14.0 "" \
   "no build for this platform" -- "brew"
 pf sys:spectra darwin-arm64 "$W/apps-with"
