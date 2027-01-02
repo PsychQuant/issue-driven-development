@@ -27,6 +27,8 @@ The kinds are a closed list of twelve:
     mode    attended or unattended
     yesno   yes or no
 
+A path with a control character in it, such as a line break, is refused.
+
 A kind may be given more than once (dir="$CWD" dir="$VERIFY_DIR"), except `issues`: the numbers of two lists could
 not be told apart on stdout. A refused value of a kind given more than once is named by its place: `dir (2nd)`.
 
@@ -43,6 +45,8 @@ ISSUE_RE = re.compile(r"[1-9][0-9]{0,9}")
 # `_` in the owner: an account of GitHub Enterprise Managed Users is name_shortcode
 REPO_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,38}/[A-Za-z0-9._-]{1,100}")
 SHA_RE = re.compile(r"[0-9a-f]{40}")
+# in a path: a block that prints it would print a line of its own making
+CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
 # what git refuses anywhere in a branch name, and what it refuses in one part of it (between two `/`)
 BRANCH_BAD_RE = re.compile(r"[\x00-\x20\x7f~^:?*\[\\]|\.\.|@\{|\.$|^-|^(?:@|HEAD)$")
 BRANCH_PART_BAD_RE = re.compile(r"^$|^\.|\.lock$")
@@ -88,6 +92,8 @@ def problem(kind, value):
         return "is not a branch name git accepts (none stands for no branch): %s" % shown(value) if bad else None
     if not os.path.isabs(value):
         return "is not an absolute path: %s" % shown(value)
+    if CONTROL_RE.search(value):
+        return "has a control character in its path: %s" % shown(value)
     if kind == "dir":
         return None if os.path.isdir(value) else "is not a directory that exists: %s" % shown(value)
     if not os.path.isfile(value):

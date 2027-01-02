@@ -84,6 +84,10 @@ run file="$TMP/no-such-file"; assert_exit "C12 a file that is not there → 1" 1
 run file="$TMP"; assert_exit "C13 a directory is not a file → 1" 1 "$RC"
 run file=body.md; assert_exit "C14 a relative path → 1" 1 "$RC"
 run file='<FILE>'; assert_exit "C15 file still the placeholder → 1" 1 "$RC"
+# a block prints the paths it was given: one with a line break in it adds a line that the block did not write
+NL="$TMP/$(printf 'a\nb')"; mkdir "$NL"; printf x > "$NL.md"
+run dir="$NL"; silent "C15a a directory with a line break in its name → 1" 1; assert_grep "C15a … and says why" "control character" "$ERR"
+run file="$NL.md"; silent "C15a a file with one → 1" 1
 
 echo "C″. scrub"
 for v in enforce warn light; do run scrub="$v"; silent "C16 scrub=$v → 0" 0; done
