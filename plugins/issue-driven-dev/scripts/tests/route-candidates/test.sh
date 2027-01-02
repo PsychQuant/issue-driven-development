@@ -91,10 +91,10 @@ given() { awk 'p {print; exit} $0 == "--candidates" {p = 1}' "$WORK/log"; }
 run() { # <shell> <block file> <plugin root>
   : > "$WORK/log"
   ( cd "$WORK/repo" && env HOME="$WORK/home" PATH="$WORK/bin:$PATH" ROUTE_LOG="$WORK/log" CLAUDE_PLUGIN_ROOT="$3" \
-      COMPLEXITY=Simple "$1" "$2" ) > "$WORK/out" 2>&1
+      "$1" "$2" ) > "$WORK/out" 2>&1
 }
 
-block "$DIAGNOSE" > "$WORK/diagnose.sh"
+block "$DIAGNOSE" | sed -e 's|<tier>|Simple|' -e 's|<lines>|10|' -e 's|<signal,signal>|single_handler|' > "$WORK/diagnose.sh"
 fill() { # <candidates>
   block "$RECOMMEND" | sed -e "s|<repo_path>|$WORK/repo|" -e 's|<complexity>|Simple|' -e 's|<scope_loc_estimate>|10|' \
     -e 's|<signals>|single_handler|' -e "s|<candidates>|$1|"

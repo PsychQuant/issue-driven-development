@@ -1,0 +1,214 @@
+#!/usr/bin/env bash
+# idd-route-blocks — the blocks that call `idd-route` run as written against the pinned version (#964).
+#
+# /idd-route:backfill passed an option that the binary does not have, and idd-diagnose Step 3.7 read a Complexity
+# that nobody set and kept the error to itself. No test ran the blocks as they stand in the skills. This suite cuts
+# them out and runs each in an empty environment (env -i, as a new Bash call has none of the variables of an earlier
+# one), under bash, /bin/bash and, where it is installed, zsh. Only the placeholders at the start are filled in.
+#
+# `idd-route` is a stand-in: it takes the options that PINNED declares and ends like the binary on any other (exit 64).
+# The binary is for macOS only, so it is not run here. Not checked either: what it writes (PsychQuant/idd-route-swift).
+set -u
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PLUGIN="$(cd "$HERE/../../.." && pwd)"
+REPO="$(cd "$PLUGIN/../.." && pwd)"
+ROUTE="$REPO/plugins/idd-route"
+. "$HERE/../../lib/assert-helpers.sh"
+. "$HERE/../../lib/git-fixture-helpers.sh"
+git_fixture_setup
+WORK="$(git_fixture_mktemp)" || exit 1
+WORK="$(cd "$WORK" && pwd -P)"   # the blocks resolve links in the path of the stats file
+
+# --- the version the option lists below were read from ------------------------------
+# When this fails: read Sources/IDDRoute/Commands/*.swift of the new version, correct the lists, then PINNED.
+PINNED=0.3.0
+assert_eq "plugin.json pins the version whose options this suite knows" \
+  "$PINNED" "$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["binaries"]["idd-route"]["version"])' "$ROUTE/.claude-plugin/plugin.json")"
+
+mkdir -p "$WORK/bin" "$WORK/plug/bin" "$WORK/user" "$WORK/my repo/sub"
+{ printf '#!/usr/bin/env bash\nWORK=%q\n' "$WORK"; cat <<'ROUTE'
+printf '%s\n' "$@" > "$WORK/log"
+usage() { echo "Error: $1" >&2; exit 64; }
+cmd=${1:-}; shift
+case "$cmd" in
+  backfill)  values=" --repo --stats-file --since --default-complexity "; flags=" --dry-run "; needs="--repo --stats-file" ;;
+  stats)     values=" --stats-file --decay-half-life-days "; flags=" "; needs="--stats-file" ;;
+  recommend) values=" --stats-file --complexity --scope-loc-estimate --signals --candidates --decay-half-life-days --min-data-points --global-stats-file "
+             flags=" --strict-version "; needs="--stats-file --complexity --scope-loc-estimate --candidates" ;;
+  *) usage "Unexpected argument '$cmd'" ;;
+esac
+given=" "
+while [ $# -gt 0 ]; do
+  name=${1%%=*}
+  case "$flags" in *" $1 "*) given="$given$1 "; shift; continue ;; esac
+  case "$values" in *" $name "*) ;; *) usage "Unknown option '$name'" ;; esac
+  if [ "$name" != "$1" ]; then value=${1#*=}; shift
+  else [ $# -ge 2 ] || usage "Missing value for '$name <value>'"; value=$2; shift 2; fi
+  given="$given$name "
+  case "$name:$value" in
+    --complexity:Simple|--complexity:Plan|--complexity:Spectra) ;;
+    --complexity:*) usage "The value '$value' is invalid for '--complexity <complexity>'" ;;
+    --scope-loc-estimate:|--scope-loc-estimate:*[!0-9]*|--decay-half-life-days:|--decay-half-life-days:*[!0-9]*)
+      usage "The value '$value' is invalid for '$name <n>'" ;;
+  esac
+done
+for name in $needs; do case "$given" in *" $name "*) ;; *) usage "Missing expected argument '$name'" ;; esac; done
+echo "{\"answer of\": \"$cmd\"}"
+exit "$(cat "$WORK/exit")"
+ROUTE
+} > "$WORK/bin/idd-route"
+chmod +x "$WORK/bin/idd-route"
+cp "$WORK/bin/idd-route" "$WORK/plug/bin/idd-route-wrapper.sh"
+git_fixture_init "$WORK/my repo"
+
+# The stand-in itself: the option that made every backfill fail is refused.
+echo 0 > "$WORK/exit"
+"$WORK/bin/idd-route" backfill --repo o/r --stats-file x --gh-token t > "$WORK/out" 2>&1
+assert_eq "the stand-in refuses an option that v$PINNED does not have" "64|Error: Unknown option '--gh-token'" "$?|$(cat "$WORK/out")"
+
+# --- cutting a block out, filling it in, running it ---------------------------------
+first_block() { # <SKILL.md> → the first bash fence below "## Execution"
+  awk '/^## Execution/ {s = 1} s && /^```bash/ {f = 1; next} f && /^```/ {exit} f' "$1"
+}
+first_block "$ROUTE/skills/idd-route-backfill/SKILL.md" > "$WORK/backfill.sh"
+first_block "$ROUTE/skills/idd-route-stats/SKILL.md" > "$WORK/stats.sh"
+sed -n '/^# >>> route-recommend$/,/^# <<< route-recommend$/p' "$PLUGIN/skills/idd-diagnose/SKILL.md" > "$WORK/recommend.sh"
+# The lookup skill carried its values before; it is here for its options (the rest: the route-candidates suite).
+first_block "$ROUTE/skills/idd-route-recommend/SKILL.md" > "$WORK/lookup.sh"
+for B in backfill stats recommend lookup; do assert_true "the $B block is found" '[ -s "$WORK/$B.sh" ]'; done
+
+# run <block> [NAME=VALUE …]: puts VALUE between the single quotes of the line that carries NAME, then runs the block.
+# The rest stays as the skill has it. Sets OUT (stdout and stderr), ONLY_OUT (stdout), RC and CALL (the arguments with a
+# space between them; one that holds a space stands in square brackets).
+run() {
+  local block=$1 pair; shift
+  cp "$WORK/$block.sh" "$WORK/filled.sh"
+  for pair in "$@"; do
+    NAME="${pair%%=*}" VALUE="${pair#*=}" python3 -I - "$WORK/filled.sh" <<'FILL'
+import os, re, sys
+path, name, value = sys.argv[1], os.environ["NAME"], os.environ["VALUE"]
+text = open(path, encoding="utf-8").read()
+text = re.sub(r"(?m)((?:^|; *)" + name + r"=)'[^'\n]*'", lambda m: m.group(1) + "'" + value + "'", text, count=1)
+open(path, "w", encoding="utf-8").write(text)
+FILL
+  done
+  : > "$WORK/log"
+  ( cd "$WORK/my repo/sub" && env -i PATH="$WORK/bin:$PATH" HOME="$WORK/user" \
+      CLAUDE_PLUGIN_ROOT="${PLUGIN_ROOT:-$WORK/plug}" "$SH" "$WORK/filled.sh" ) > "$WORK/stdout" 2> "$WORK/stderr"
+  RC=$?
+  ONLY_OUT="$(cat "$WORK/stdout")"; OUT="$ONLY_OUT$(cat "$WORK/stderr")"
+  CALL="$(sed 's/^.* .*$/[&]/' "$WORK/log" | tr '\n' ' ')"; CALL="${CALL% }"
+}
+lines() { printf '%s' "$1" | grep -c ''; }
+STATS_FILE="[$WORK/my repo/.claude/.idd/routing-stats.jsonl]"
+REPO_DIR="$WORK/my repo"
+
+mkdir -p "$WORK/sh"; printf '#!/bin/sh\nexec zsh -f "$@"\n' > "$WORK/sh/zsh"; chmod +x "$WORK/sh/zsh"
+SHELLS="$(command -v bash)"; [ /bin/bash -ef "$SHELLS" ] || SHELLS="$SHELLS /bin/bash"
+if command -v zsh >/dev/null 2>&1; then SHELLS="$SHELLS $WORK/sh/zsh"; else echo "  (no zsh here: its runs are left out)"; fi
+
+for SH in $SHELLS; do
+  L="[${SH#"$WORK/sh/"}]"
+  PLUGIN_ROOT="$WORK/plug"; echo 0 > "$WORK/exit"
+
+  # spectra-scenario: idd-route-calls / a block runs in a new shell / what the binary is called with
+  run backfill GH_REPO=o/r "REPO_PATH=$REPO_DIR"
+  assert_eq "$L backfill: runs, and only counts" "0|backfill --repo o/r --stats-file $STATS_FILE --dry-run" "$RC|$CALL"
+  assert_grep "$L … the answer of the binary is printed" '{"answer of": "backfill"}' "$ONLY_OUT"
+  run backfill GH_REPO=o/r "REPO_PATH=$REPO_DIR" SINCE=2026-04-01
+  assert_eq "$L backfill: --since is handed on" "0|backfill --repo o/r --stats-file $STATS_FILE --since=2026-04-01 --dry-run" "$RC|$CALL"
+  run backfill GH_REPO=o/r "REPO_PATH=$REPO_DIR" SINCE=
+  assert_eq "$L backfill: an empty SINCE is no limit" "0|backfill --repo o/r --stats-file $STATS_FILE --dry-run" "$RC|$CALL"
+  run stats "REPO_PATH=$REPO_DIR" DECAY=60
+  assert_eq "$L stats: runs" "0|stats --stats-file $STATS_FILE --decay-half-life-days 60" "$RC|$CALL"
+  assert_grep "$L … the answer of the binary is printed" '{"answer of": "stats"}' "$ONLY_OUT"
+  run stats "REPO_PATH=$REPO_DIR"
+  assert_eq "$L stats: DECAY left as it is means 30" "0|stats --stats-file $STATS_FILE --decay-half-life-days 30" "$RC|$CALL"
+  run stats "REPO_PATH=$REPO_DIR" DECAY=
+  assert_eq "$L stats: … and so does an empty one" "0|stats --stats-file $STATS_FILE --decay-half-life-days 30" "$RC|$CALL"
+  run lookup "REPO_PATH=$REPO_DIR" COMPLEXITY=Plan SCOPE_LOC=40 SIGNALS=single_handler CANDIDATES=codex-xhigh,claude
+  assert_eq "$L /idd-route:recommend: every option is known" "0|{\"answer of\": \"recommend\"}" "$RC|$OUT"
+  PLUGIN_ROOT="$PLUGIN"
+  REST="--candidates codex-xhigh,claude"
+  GLOBAL_FILE="$WORK/user/.cache/idd-route/stats.jsonl"
+  run recommend COMPLEXITY=Simple SCOPE_LOC=40 SIGNALS=single_handler,test_extension
+  assert_eq "$L Step 3.7: runs" \
+    "0|recommend --stats-file $STATS_FILE --global-stats-file $GLOBAL_FILE --complexity Simple --scope-loc-estimate 40 --signals single_handler,test_extension $REST" "$RC|$CALL"
+  run recommend COMPLEXITY=Simple SCOPE_LOC=40 SIGNALS=
+  assert_eq "$L Step 3.7: no signal applies" \
+    "0|recommend --stats-file $STATS_FILE --global-stats-file $GLOBAL_FILE --complexity Simple --scope-loc-estimate 40 --signals  $REST" "$RC|$CALL"
+  while IFS='|' read -r written tier; do
+    run recommend "COMPLEXITY=$written" SCOPE_LOC=40 SIGNALS=
+    assert_grep "$L Step 3.7: '$written' is asked about as $tier" " --complexity $tier " "$CALL"
+  done <<'TIERS'
+Plan|Plan
+Spectra|Spectra
+Plan via Layer P (ordered steps)|Plan
+**Simple** — one file|Simple
+SDD-warranted|Spectra
+TIERS
+
+  # spectra-scenario: idd-route-calls / a value is missing or wrong / which values stop the call
+  PLUGIN_ROOT="$WORK/plug"
+  refused() { # <name> <exit> <needle of the reason> <block> [NAME=VALUE …]
+    local name=$1 exit=$2 needle=$3; shift 3
+    run "$@"
+    assert_eq "$L $name: the binary is not called, one line says so" "$exit||1" "$RC|$CALL|$(lines "$OUT")"
+    assert_grep "$L … and names the value" "$needle" "$OUT"
+  }
+  refused "backfill as it is in the skill" 1 "GH_REPO" backfill
+  refused "backfill without an owner" 1 "GH_REPO" backfill GH_REPO=r "REPO_PATH=$REPO_DIR"
+  refused "backfill without the folder" 1 "REPO_PATH" backfill GH_REPO=o/r
+  refused "backfill, the folder is empty" 1 "REPO_PATH" backfill GH_REPO=o/r REPO_PATH=
+  refused "backfill, the folder does not exist" 1 "REPO_PATH" backfill GH_REPO=o/r "REPO_PATH=$WORK/none"
+  refused "backfill, SINCE is no date" 1 "SINCE" backfill GH_REPO=o/r "REPO_PATH=$REPO_DIR" SINCE=April
+  refused "backfill, DRY_RUN is neither yes nor no" 1 "DRY_RUN" backfill GH_REPO=o/r "REPO_PATH=$REPO_DIR" DRY_RUN=false
+  refused "stats as it is in the skill" 1 "REPO_PATH" stats
+  refused "stats, the folder does not exist" 1 "REPO_PATH" stats "REPO_PATH=$WORK/none"
+  refused "stats, DECAY is no number" 1 "DECAY" stats "REPO_PATH=$REPO_DIR" DECAY=month
+  PLUGIN_ROOT="$PLUGIN"
+  refused "Step 3.7 as it is in the skill" 0 "COMPLEXITY" recommend
+  refused "Step 3.7, no Complexity" 0 "COMPLEXITY" recommend COMPLEXITY= SCOPE_LOC=40 SIGNALS=
+  refused "Step 3.7, no tier" 0 "COMPLEXITY" recommend COMPLEXITY=Medium SCOPE_LOC=40 SIGNALS=
+  refused "Step 3.7, a deferred issue" 0 "COMPLEXITY" recommend "COMPLEXITY=Simple when triggered" SCOPE_LOC=40 SIGNALS=
+  refused "Step 3.7 without the estimate" 0 "SCOPE_LOC" recommend COMPLEXITY=Simple SIGNALS=
+  refused "Step 3.7, the estimate is no number" 0 "SCOPE_LOC" recommend COMPLEXITY=Simple SCOPE_LOC=~40 SIGNALS=
+  refused "Step 3.7, the signals were left as they are" 0 "SIGNALS" recommend COMPLEXITY=Simple SCOPE_LOC=40
+  refused "Step 3.7, the signals are a sentence" 0 "SIGNALS" recommend COMPLEXITY=Simple SCOPE_LOC=40 "SIGNALS=one file only"
+
+  # spectra-scenario: idd-route-calls / Step 3.7 shows what came back / what the block prints for each exit
+  for E in 0 3; do
+    echo "$E" > "$WORK/exit"
+    run recommend COMPLEXITY=Simple SCOPE_LOC=40 SIGNALS=
+    assert_eq "$L Step 3.7, exit $E: the JSON, then the exit code" \
+      "0|{\"answer of\": \"recommend\"}|→ idd-route recommend: exit $E " "$RC|$(printf '%s\n' "$ONLY_OUT" | sed -n 1p)|$(printf '%s\n' "$ONLY_OUT" | sed -n '2s/(.*//p')"
+  done
+  echo 1 > "$WORK/exit"
+  run recommend COMPLEXITY=Simple SCOPE_LOC=40 SIGNALS=
+  assert_grep "$L Step 3.7, another exit: it is shown, and the block ends with 0" "0|→ idd-route recommend: exit 1 " "$RC|$(tail -n 1 "$WORK/stdout")"
+  echo 0 > "$WORK/exit"
+  mv "$WORK/bin/idd-route" "$WORK/strict"
+  sed 's/ --signals / /' "$WORK/strict" > "$WORK/bin/idd-route"; chmod +x "$WORK/bin/idd-route"
+  run recommend COMPLEXITY=Simple SCOPE_LOC=40 SIGNALS=
+  assert_grep "$L Step 3.7, an option the binary does not have: its message is visible" "Error: Unknown option '--signals'" "$OUT"
+  assert_grep "$L … and so is the exit code" "→ idd-route recommend: exit 64 " "$ONLY_OUT"
+  rm "$WORK/bin/idd-route"
+  ( cd "$WORK/my repo" && env -i PATH=/usr/bin:/bin HOME="$WORK/user" CLAUDE_PLUGIN_ROOT="$PLUGIN" "$SH" "$WORK/recommend.sh" ) > "$WORK/out" 2>&1
+  assert_eq "$L Step 3.7 without the binary: nothing is printed" "0|" "$?|$(cat "$WORK/out")"
+  mv "$WORK/strict" "$WORK/bin/idd-route"
+
+  # spectra-scenario: idd-route-calls / the user has not seen the counts / when a record is written
+  PLUGIN_ROOT="$WORK/plug"
+  run backfill GH_REPO=o/r "REPO_PATH=$REPO_DIR" DRY_RUN=no
+  assert_eq "$L backfill: writes only with DRY_RUN='no'" "0|backfill --repo o/r --stats-file $STATS_FILE" "$RC|$CALL"
+done
+
+# What the skill says about the two runs and about a run that does not end.
+SKILL="$ROUTE/skills/idd-route-backfill/SKILL.md"
+assert_output_grep "backfill: the user is asked between the two runs" 'AskUserQuestion 問要不要寫入' "$SKILL"
+assert_output_grep "backfill: a run without output has one known reason" '留言加起來超過 64 KB' "$SKILL"
+assert_output_grep "backfill: … and is not simply started again" '不要照原樣再跑一次' "$SKILL"
+assert_output_grep "backfill: the option that goes around it" '用 `--since` 給' "$SKILL"
+
+print_summary "idd-route-blocks"
