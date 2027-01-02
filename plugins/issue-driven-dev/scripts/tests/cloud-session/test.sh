@@ -449,9 +449,10 @@ step 'PRC_DIR='; assert_eq "nobody agreed: stops, and nothing is pushed" "1 $WAS
 assert_grep "… and says what to ask a person" "site pr-check --subject pr-push-$(git rev-parse HEAD)" "$OUT"
 step 'PRC_DIR=' 'PRC_ASK_OK=yes'; assert_eq "a variable of the shell is not the word of a person: nothing is pushed (#918)" "1 $WAS" "$RC $(git ls-remote origin refs/heads/idd/7-x | cut -f1)"
 owneranswer() { python3 -I "$PLUGIN/scripts/run-questions.py" "$@" > /dev/null; }
-owneranswer begin --repo o/r; printf 'Push it? An owner may be asked for a review.\n' | owneranswer ask --site pr-check --issue 7 --subject "pr-push-$(git rev-parse HEAD)"
+owneranswer begin --repo o/r
+OQ=$(printf 'Push it? An owner may be asked for a review.\n' | python3 -I "$PLUGIN/scripts/run-questions.py" ask --site pr-check --issue 7 --subject "pr-push-$(git rev-parse HEAD)" | sed -n 's/^→ id: \(q[0-9]*\).*/\1/p')
 step 'PRC_DIR='; assert_eq "asked and no answer yet: nothing is pushed" "1 $WAS" "$RC $(git ls-remote origin refs/heads/idd/7-x | cut -f1)"
-echo "yes, push it" | owneranswer answer --id q1 --redo no --consent yes; step 'PRC_DIR='; owneranswer end
+echo "yes, push it" | owneranswer answer --id "$OQ" --consent yes; step 'PRC_DIR='; owneranswer end
 assert_eq "the person agreed: pushed" "0 $(git rev-parse HEAD)" "$RC $(git ls-remote origin refs/heads/idd/7-x | cut -f1)"
 assert_grep "… and the text of the pull request is refreshed" "reusing https://github.com/o/r/pull/77 (body refreshed)" "$OUT"
 
