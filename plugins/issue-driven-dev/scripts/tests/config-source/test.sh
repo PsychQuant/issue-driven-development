@@ -103,16 +103,17 @@ wrules "$STUB"; assert_exit "verify-round.py takes the shared check's refusal of
 assert_grep "… and says what the check said" "refused-by-the-stub" "$OUT"
 assert_true "… and no rules are written" "[ -z \"\$(ls '$W/round')\" ]"
 cfg '{"ci":{"command":"true"}}'; wrules "$STUB"; assert_exit "… of a file without it: passed over" 0 "$RC"; assert_grep "… and named" "is not read for verify_forbidden" "$OUT"
-# close-stage.py: what the user says about the workflows does not count, so a merge that could publish stops (#983)
+# close-stage.py: no workflow is named then; what its run makes of that is in ../close-stage/scenarios.sh (#983)
 cp "$PLUGIN/scripts/close-stage.py" "$STUB/scripts/"
 not_publishing() { OUT="$(python3 -c 'import importlib.util as u, sys
-s = u.spec_from_file_location("close_stage", sys.argv[1]); m = u.module_from_spec(s); s.loader.exec_module(m); print(m.not_publishing(sys.argv[2]))' "$1/scripts/close-stage.py" "$R" 2>&1)"; }
-GATE_REPO="$R"; repo; cfg '{"not_publishing":[".github/workflows/test.yml"]}'
-not_publishing "$PLUGIN"; assert_eq "fixture: the real close-stage.py accepts the config" "(['.github/workflows/test.yml'], '')" "$OUT"
-not_publishing "$STUB"; assert_eq "close-stage.py takes the shared check's refusal: no workflow is named, and it says why" "([], 'refused-by-the-stub is writable by group or others')" "$OUT"
+s = u.spec_from_file_location("close_stage", sys.argv[1]); m = u.module_from_spec(s); s.loader.exec_module(m); named, path, why = m.not_publishing(sys.argv[2])
+print(*named, path.replace(sys.argv[3], "MAIN"), why.replace(sys.argv[3], "MAIN"), sep="|")' "$1/scripts/close-stage.py" "$R" "$(cd "$MAIN" && pwd -P)" 2>&1)"; }
+GATE_REPO="$R"; repo; MAIN="$R"; cfg '{"not_publishing":[".github/workflows/test.yml"]}'
+not_publishing "$PLUGIN"; assert_eq "fixture: the real close-stage.py accepts the config" ".github/workflows/test.yml|MAIN/.claude/.idd/local.json|" "$OUT"
+not_publishing "$STUB"; assert_eq "close-stage.py takes the shared check's refusal: no workflow is named, and it says why" "MAIN/.claude/.idd/local.json|MAIN/refused-by-the-stub is writable by group or others" "$OUT"
 git -C "$R" worktree add -q "$W/linked$n" -b "linked$n" 2> /dev/null; R="$W/linked$n"
-not_publishing "$PLUGIN"; assert_eq "… in a linked worktree the file is that of the main working tree" "(['.github/workflows/test.yml'], '')" "$OUT"
-repo; not_publishing "$PLUGIN"; assert_eq "… no file is no reason to speak of one" "([], '')" "$OUT"
+not_publishing "$PLUGIN"; assert_eq "… in a linked worktree the file is that of the main working tree" ".github/workflows/test.yml|MAIN/.claude/.idd/local.json|" "$OUT"
+repo; MAIN="$R"; not_publishing "$PLUGIN"; assert_eq "… no file is no reason to speak of one" "MAIN/.claude/.idd/local.json|" "$OUT"
 R="$GATE_REPO"
 # the closed list of the specification is the code's: who asks the module, tests apart
 assert_eq "no other program asks the check" "scripts/close-stage.py scripts/idd-ci-gate.sh scripts/lib/configcopy.py scripts/project-test.py scripts/verify-round.py " \

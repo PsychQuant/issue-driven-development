@@ -3070,6 +3070,11 @@ while IFS='|' read -r name spec extra before want; do
   fi
   assert_eq "left ($name): it is not taken over, and the run goes on with the issues" "0|<missing>|true" "$rc|$(printf '%s' "$OUT" | jget pr)|$(prs_state | jget done)"
   assert_grep "left ($name): the reason says why" "$want" "$(left_reason 77)"
+  # spectra-scenario: idd-pr-hitl-modes / the reason says where the text is / the reason in rest mode
+  if [ "$name" = publishes ]; then   # #983: a long one, and it ends with what the first 300 characters do not hold
+    assert_grep "left ($name): the reason is kept to its end" "/.claude/.idd/local.json — a run does not do that by itself" "$(left_reason 77)"
+    assert_grep "left ($name): the report prints it to its end" "$(left_reason 77)" "$(run report 2>&1)"
+  fi
   assert_true "left ($name): no directory was made for its issue" '[ ! -e "$(dir_of 5)" ] || [ "$name" = directory ]'
 done <<EOT
 clean|5:diag=premise1|||-
@@ -3118,7 +3123,7 @@ commit-without-the-number|5:diag=premise1||more_work "wip, not finished"|do not 
 commit-closes|5:diag=premise1||more_work "more (#5), fixes #9"|a close keyword next to an issue reference in commit(s)
 branch-has-main|5:diag=premise1||more_work "on main (#9)" m.txt m main; git -C "\$S/other" checkout -q idd/5-x; git -C "\$S/other" merge -q -m "Merge main" main; more_work "more (#5)"|-
 edits-ci|5:diag=premise1||more_work "ci (#5)" .github/workflows/x.yml "on: push"|it edits CI (.github/workflows/x.yml)
-publishes|5:diag=premise1||more_work "rel" .github/workflows/r.yml "\$PUBLISHES" main|a workflow publishes on push to main
+publishes|5:diag=premise1||more_work "rel" .github/workflows/r.yml "\$PUBLISHES" main; ci_config "\$T" '{"ci": {"mode": "remote"}, "not_publishing": ["r.yml"]}'|a workflow publishes on push to main: merging is a release (not_publishing was not read: in 
 publishes-not|5:diag=premise1||more_work "rel" .github/workflows/r.yml "\$PUBLISHES" main; ci_config "\$T" '{"ci": {"mode": "remote"}, "not_publishing": [".github/workflows/r.yml"]}'|-
 codeowners|5:diag=premise1||more_work "own" .github/CODEOWNERS "* @alice" main|the default branch has .github/CODEOWNERS
 mentions|5:diag=premise1|body="Refs #5\n\nthanks @alice"||mentions an account

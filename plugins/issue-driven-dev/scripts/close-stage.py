@@ -2085,49 +2085,52 @@ def workflow_files(cwd, ref):
 
 
 def read_at(cwd, ref, path):
-    """The file at `ref` with the line ends it has (a shell reads on behind a lone carriage return, #983), the listing of a
-    folder, or None."""
-    rc, out, err = run_cmd([GIT, "-C", cwd, "cat-file", "-p", f"{ref}:{path}"], exact=True)
+    rc, out, err = run_cmd([GIT, "-C", cwd, "show", f"{ref}:{path}"])
     return out if rc == 0 else None
 
 
 def not_publishing(cwd):
-    """(the workflows that `not_publishing` names, why it was not read or ''): the user's word that a push runs nothing that
-    publishes in them (#983). It counts only from the file the CI gate takes a command from, the user's own untracked
-    .claude/.idd/local.json of the main working tree: a tracked one is the text of whoever wrote the change."""
+    """(the workflows that `not_publishing` names, the file it is looked for in, why it was not read or ''): the user's word
+    that a push runs nothing that publishes in them (#983). It counts only from the file the CI gate takes a command from,
+    the user's own untracked .claude/.idd/local.json of the main working tree: a tracked one is the text of whoever wrote
+    the change."""
     run = lambda where, *args: run_cmd([GIT, "-C", where, *args])
     try:
-        path = configsource.check(mainworktree.find(cwd, run), os.getuid(), run)
+        root = mainworktree.find(cwd, run)
+    except mainworktree.NoMain as why:
+        return [], configsource.CONFIG_REL, str(why)
+    path = os.path.join(root, configsource.CONFIG_REL)
+    try:
+        configsource.check(root, os.getuid(), run)
         with open(path, encoding="utf-8-sig") as fh:
             config = json.load(fh)
     except configsource.Refused as no:
-        return [], "" if no.code == "missing" else no.text().split(";")[0]
-    except mainworktree.NoMain as why:
-        return [], str(why)
+        return [], path, "" if no.code == "missing" else no.text(os.path.join(root, no.rel)).split(";")[0]
     except (OSError, ValueError):
         config = None
     if not isinstance(config, dict):
-        return [], f"{configsource.CONFIG_REL} is not one JSON object"
+        return [], path, f"{path} is not one JSON object"
     named = config.get("not_publishing", [])
     if not isinstance(named, list) or not all(isinstance(w, str) and WORKFLOW_RE.fullmatch(w) for w in named):
-        return [], f"not_publishing in {configsource.CONFIG_REL} is no list of files such as .github/workflows/test.yml"
-    return named, ""
+        return [], path, f"in {path} it is no list of files such as .github/workflows/test.yml"
+    return named, path, ""
 
 
 def publishes(cwd, default, before, after, doing, config_cwd=None):
     """(why moving `default` from the commit `before` to `after` publishes, or '', {workflow: what was found in it and not
     counted}), for the workflows of both commits (scripts/lib/workflows.py; unknown counts as yes). `doing`: what the reason
     calls that move. config_cwd: where the user works, when `cwd` is another repository that has the commits."""
-    named, unread = not_publishing(config_cwd or cwd)
-    start = git(cwd, "merge-base", before, after)      # not `before` when rest mode asks about a branch that is behind
-    read = {ref: functools.lru_cache(maxsize=None)(functools.partial(read_at, cwd, ref)) for ref in (before, after, start)}
-    counted, excused = workflows.publishes([(workflow_files(cwd, ref), read[ref]) for ref in (before, after)], default, named, read[start])
+    named, path, unread = not_publishing(config_cwd or cwd)
+    changed = changed_paths(cwd, git(cwd, "merge-base", before, after), after)   # in rest mode a branch can be behind `before`
+    trees = [(workflow_files(cwd, ref), functools.lru_cache(maxsize=None)(functools.partial(read_at, cwd, ref))) for ref in (before, after)]
+    counted, excused, would_help = workflows.publishes(trees, default, named, changed)
     if not counted:
         return "", excused
-    why = f"a workflow publishes on push to {default} ({', '.join(f'{w} ({places})' for w, places in counted.items())}): {doing}"
-    if set(counted) - set(named):
-        why += (f"; when none of it runs on a push, name the workflow in not_publishing of {configsource.CONFIG_REL}"
-                + (f" (not read now: {unread})" if unread else ""))
+    why = f"a workflow publishes on push to {default}: {doing}" + (f" (not_publishing was not read: {unread})" if unread else "")
+    why += ": " + ", ".join(f"{w} ({places})" for w, places in counted.items())
+    if would_help:
+        why += (f"; a person who has looked there and found that nothing of it runs on a push can name the workflow in "
+                f"not_publishing of {path} — a run does not do that by itself")
     return why, excused
 
 
