@@ -262,6 +262,8 @@ state open no; WHO="" step "$W/c3" 'CLOSE_TYPE=$(idd_diagnosis_type'
 assert_eq "nobody attends, and not every condition holds: Step 0 stops" 1 "$RC"
 assert_grep_re "… on the line idd-close reads, with the first one that does not hold" '^Close stopped: Step [0-9.]+ \(item [0-9]+\) — ' "$(printf '%s\n' "$OUT" | tail -n 1)"
 assert_eq "… and no write was asked for" 0 "$(calls | grep -cE -- '-X (POST|PATCH)')"
+for CHECK in asked; do
+  state open yes; step "$W/c3" 'gh issue close $NUMBER'; assert_eq "Step 4: an open pull request refuses, also when a person said to go on" "1 0 open 1" "$RC $(calls | grep -cE -- '-X (POST|PATCH)') $(st 'd["issues"]["7"]["state"]') $(printf '%s\n' "$OUT" | grep -c '^Close stopped: Step 1.5 (item 6)')"; done; unset CHECK
 for CHECK in '<own|asked|orchestrated|retroactive>' yes ""; do
   state open no; step "$W/c3" 'gh issue close $NUMBER'; assert_eq "Step 4: CLOSE_CHECK='$CHECK' is none of the four values: nothing posted, not closed" "1 0 open" "$RC $(calls | grep -cE -- '-X (POST|PATCH)') $(st 'd["issues"]["7"]["state"]')"; done; unset CHECK
 
@@ -379,7 +381,7 @@ for s in '--json state,title,body' 'gh issue close $NUMBER'; do
   state open no
   # the poster of this walk calls gh api: here it only prints an address
   [ "$s" = '--json state,title,body' ] || printf '#!/usr/bin/env bash\necho https://github.com/o/r/issues/7#issuecomment-5\n' > "$ROOT/scripts/gh-egress.sh"
-  PATH="$W/lbin:$PATH_WAS" REMOTE="" step "$W/c3" "$s"
+  PATH="$W/lbin:$PATH_WAS" REMOTE="" CHECK=orchestrated step "$W/c3" "$s"
   assert_eq "local, no CLAUDE_PLUGIN_ROOT in the environment: the block with '$s' runs, and calls gh itself" "0 1" "$RC $(calls | grep -cE '^LOCAL issue (view|close) 7 --repo o/r')"
 done
 
@@ -393,6 +395,9 @@ git -C "$W/two" rm -q f; echo t > "$W/two/new_test.sh"; git -C "$W/two" add new_
 TIP2="$(git -C "$W/two" rev-parse HEAD)"; git -C "$W/two" checkout -q main
 OUT="$(python3 -I "$PLUGIN/scripts/close-final-state.py" --grep '#7' --cwd "$W/two" --also "$TIP2" | cut -f2)"
 assert_eq "a file deleted on origin is reported although HEAD has a newer commit" f "$OUT"
+assert_eq "--at reads only that history" new_test.sh "$(git -C "$W/two" checkout -q origin-side; git -C "$W/two" rm -q new_test.sh; git -C "$W/two" commit -q -m "drop the test #7"
+  python3 -I "$PLUGIN/scripts/close-final-state.py" --grep '#7' --cwd "$W/two" --at "$(git -C "$W/two" rev-parse HEAD)" | cut -f2 | grep new_; python3 -I "$PLUGIN/scripts/close-final-state.py" --grep '#7' --cwd "$W/two" --at "$TIP2" | cut -f2 | grep new_)"
+git -C "$W/two" checkout -q main
 git -C "$W/two" remote add origin http://local_proxy@127.0.0.1:41234/git/o/r
 OUT="$(CLAUDE_CODE_REMOTE=true python3 -I "$PLUGIN/scripts/origin-repo.py" --cwd "$W/two" --repo o/r) $(CLAUDE_CODE_REMOTE=true python3 -I "$PLUGIN/scripts/origin-repo.py" --cwd "$W/two" --repo o/tracker)"
 assert_eq "the git proxy of a cloud session reads as github.com" "same other github.com/o/r" "$OUT"

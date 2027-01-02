@@ -13,7 +13,7 @@ PR 合併之後，issue 還要有人再跑一次 `/idd-close`、回答幾個問�
 
 - 12 項條件寫成一支只讀的程式 `scripts/close-conditions.py`，逐項回答；讀不到就是不成立。
 - 全部成立：貼出 closing summary 並關閉，不再問人。原本要問人的事只列出來。
-- 有一項不成立：不貼、不關，說出是哪一項，問一次就結束。使用者說繼續，就照原本的流程走。
+- 有一項不成立：不貼、不關，說出是哪一項，問一次就結束。使用者說繼續，就照原本的流程走；第 3、6、8 項在貼出之前仍由程式擋下。
 - 雲端的程式改用這支檢查，貼出之前連同 summary 的文字再看一次。`security` hold 照舊擋下。
 
 ## Non-Goals
@@ -32,4 +32,4 @@ PR 合併之後，issue 還要有人再跑一次 `/idd-close`、回答幾個問�
 - Affected specs: `idd-close-conditions` (new), `cloud-session-runtime`, `idd-pr-hitl-modes`, `idd-ic-r011-checkpoint`, `idd-close-retroactive`
 - Affected code:
   - New: plugins/issue-driven-dev/scripts/close-conditions.py
-  - Modified: plugins/issue-driven-dev/scripts/cloud-close-prep.sh, plugins/issue-driven-dev/scripts/lib/cloud-gh.sh, plugins/issue-driven-dev/scripts/lib/cloud-gh-rest.sh, plugins/issue-driven-dev/skills/idd-close/SKILL.md, docs/skill-dimensions.md, docs/commands.md
+  - Modified: plugins/issue-driven-dev/scripts/cloud-close-prep.sh, plugins/issue-driven-dev/scripts/close-final-state.py, plugins/issue-driven-dev/scripts/lib/cloud-gh.sh, plugins/issue-driven-dev/scripts/lib/cloud-gh-rest.sh, plugins/issue-driven-dev/skills/idd-close/SKILL.md, docs/skill-dimensions.md, docs/commands.md
