@@ -16,8 +16,10 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/../../lib/git-fixture-helpers.sh"
 . "$HERE/../../lib/version-under-test.sh"  # IDD_TEST_BIN: the Swift version (#744)
 git_fixture_setup
+unset CLAUDE_CODE_REMOTE   # set in a cloud session: the preflight then says more (#747)
 PLUGIN="$(cd "$HERE/../../.." && pwd)"
 REF="$PLUGIN/references/spec-wrapper.md"
+CLOUD_REF="$PLUGIN/references/claude-code-remote-tools.md"
 ALL="$PLUGIN/skills/idd-all/SKILL.md"
 IMPL="$PLUGIN/skills/idd-implement/SKILL.md"
 PLAN="$PLUGIN/skills/idd-plan/SKILL.md"
@@ -132,6 +134,42 @@ cause "Windows" sys:node:npm windows-x64 no v22.14.0 "" \
   "#745" -- "brew"
 cause "a processor without a build" sys:node:npm linux-riscv64 no v22.14.0 "" \
   "no build for this platform" -- "brew"
+# A cloud session is thrown away with what was installed in it, so "run that command yourself" is no way out there. Who
+# accepts the licence puts the command into the setup script of their own environment; IDD only says where (#747).
+# spectra-scenario: spec-on-every-issue / A cloud session in which npm can install it / what the message adds in a cloud session
+LOCAL_MESSAGE="install Spectra: its command is not on PATH. In an attended run IDD asks once and then runs \`$NPM_CMD\`; installing it accepts Spectra's licence (https://github.com/kaochenlong/spectra-app/blob/main/npm/spxa/native/LICENSE). An unattended run does not install it: run that command yourself and run the wrapper again"
+OPTIONAL="; the spec change is not optional in a repository you can write to"
+preflight_in() { # <value of CLAUDE_CODE_REMOTE, or unset> <PATH-dirs> <node-out> → MESSAGE, and OFFER with its `install`
+  local p="" d out; for d in $(printf '%s' "$2" | tr ':' ' '); do p="$p${p:+:}$W/$d"; done
+  out=$( [ "$1" = unset ] || export CLAUDE_CODE_REMOTE="$1"
+         PATH="$p" FAKE_NODE_OUT="$3" "$PY" "$SC" preflight --cwd "$REPO_SPEC" --can-write yes --platform linux-x64 --appdir "$W/apps-without" 2>"$W/err")
+  MESSAGE=$(printf '%s' "$out" | field message); OFFER=$(printf '%s' "$out" | field install)
+}
+for remote in unset 1 TRUE; do
+  preflight_in "$remote" sys:node:npm v22.14.0
+  assert_eq "CLAUDE_CODE_REMOTE $remote: not a cloud session, and the message is the one it was" "npm $LOCAL_MESSAGE$OPTIONAL" "$OFFER $MESSAGE"
+done
+preflight_in true sys:node:npm v22.14.0
+assert_eq "in a cloud session npm is offered as well" npm "$OFFER"
+ADDED="${MESSAGE#"$LOCAL_MESSAGE"}"
+assert_true "… the message begins as elsewhere and goes on" "[ \"\$ADDED\" != \"\$MESSAGE\" ] && [ \"\$ADDED\" != \"\$OPTIONAL\" ]"
+assert_grep "… an install made there does not last" "an install made in it is gone with it" "$ADDED"
+assert_grep "… who accepts the licence puts the command into the setup script" "If you accept the licence for your own cloud sessions, put that command into the setup script of your cloud environment" "$ADDED"
+assert_eq "… and it ends as elsewhere" "$OPTIONAL" "${ADDED#"${ADDED%"$OPTIONAL"}"}"
+SECTION=$(printf '%s' "$ADDED" | sed -n 's/.*(section "\([^"]*\)" of references\/claude-code-remote-tools\.md .*/\1/p')
+awk -v h="### $SECTION" '$0 == h {f=1; next} /^##/{f=0} f' "$CLOUD_REF" > "$W/section"
+assert_true "… the section it names is there ('$SECTION')" "[ -s '$W/section' ]"
+assert_eq "… its one bash block is the command" "$NPM_CMD" "$(awk '/^```bash$/{b=1; next} /^```$/{b=0} b' "$W/section")"
+SECTION_TEXT=$(tr '\n' ' ' < "$W/section")
+for part in "blob/main/npm/spxa/native/LICENSE" '"that you own or control"' "Node.js 22.14 or newer" "IDD never adds the line" "IDD_SKIP_SPECTRA_UPDATE=1"; do
+  assert_grep "… and it names $part" "$part" "$SECTION_TEXT"
+done
+for row in "no node:sys:npm:" "node too old:sys:node:npm:v22.13.9" "no npm:sys:node:v22.14.0"; do
+  label="${row%%:*}" row="${row#*:}"
+  preflight_in unset "${row%:*}" "${row##*:}"; elsewhere="$OFFER $MESSAGE"
+  preflight_in true "${row%:*}" "${row##*:}"
+  assert_eq "in a cloud session, $label: nothing is added" "$elsewhere" "$OFFER $MESSAGE"
+done
 pf sys:spectra darwin-arm64 "$W/apps-with"
 assert_eq "spectra on PATH and the desktop app → ready" ready "$(printf '%s' "$OUT" | field status)"
 

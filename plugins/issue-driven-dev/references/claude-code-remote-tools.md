@@ -12,7 +12,7 @@ the other in-scope skills the agent applies the mapping below wherever the skill
 
 ## Detection
 
-Source `scripts/lib/cloud-session.sh`; Python code imports `scripts/lib/cloudsession.py`.
+Source `scripts/lib/cloud-session.sh`; Python code imports `scripts/lib/cloudsession.py`; Swift code asks `CloudSession`.
 
 | Signal | Meaning |
 |---|---|
@@ -108,10 +108,8 @@ changes, so one more GET; `edit` refuses a pull request. A login GitHub does not
   missing, and the spec preflight of Step 0.5 stops the run before anything is made, unless a person attends and npm can
   install the command, or the issue may be a meeting (#646). The desktop app that installs the command exists for macOS
   and Windows, so a Linux container does not have it unless your setup script provides it. Spectra's npm package
-  (`@kaochenlong/spxa`) runs on Linux and names the command `spxa`, which IDD calls when `spectra` is absent (#742): an attended run offers to install it once, and the
-  setup script below can install it ahead (Node.js 22.14 or newer). A clone you cannot write to needs no Spectra. A new
-  container has no note of a check, so the first issue that writes a spec looks for a newer version (#747); that asks
-  `registry.npmjs.org`, and without an answer the run goes on with the version it has.
+  (`@kaochenlong/spxa`) runs on Linux and names the command `spxa`, which IDD calls when `spectra` is absent (#742): an attended run offers to install it, for that session only. To
+  have it in every session, see [Spectra's command](#spectras-command) below. A clone you cannot write to needs no Spectra.
 - **What it checks before it posts or pushes (#778).** The rules are in `skills/idd-all/SKILL.md`, section
   〈雲端 session：先看清單〉; the decisions are made where text and commits leave the container. `gh-egress.sh` scans the
   exact text it sends (exit 16) and reads the session's hold (`$HOME/.claude/.idd/cloud-hold`, exit 17: `security`
@@ -220,6 +218,28 @@ python3 -m pip install markdown-it-py==4.0.0 linkify-it-py==2.0.3 uc-micro-py==2
 ```
 
 All four marketplaces are needed: `issue-driven-dev` declares superpowers, parallel-ai-agents and codex-pro as
-dependencies and does not load without them. When the spec stage should run without anyone there to agree to the install,
-add Spectra's command too (`npm install -g @kaochenlong/spxa@latest`; installing it accepts Spectra's licence). This is
-the plugin a cloud session uses: there is no separate cloud skill to save or upload to the account.
+dependencies and does not load without them. This is the plugin a cloud session uses: there is no separate cloud skill to
+save or upload to the account.
+
+### Spectra's command
+
+In a repository you can write to, an issue that changes behaviour needs Spectra's command. Without it an unattended run
+stops, and what an attended run installs is gone with the session. To have it in every session, add one line to the setup
+script of your own environment:
+
+```bash
+npm install -g @kaochenlong/spxa@latest
+```
+
+- **Adding the line is your own acceptance of the licence.** Installing the command accepts
+  [Spectra's licence](https://github.com/kaochenlong/spectra-app/blob/main/npm/spxa/native/LICENSE). It allows personal or
+  internal business use on devices "that you own or control" and does not mention cloud containers, so you decide whether
+  it covers yours. IDD never adds the line for anybody, and it asks before it installs a missing command.
+- **What it needs**: Node.js 22.14 or newer, and a network access level that reaches `registry.npmjs.org`.
+- **How it stays current (#747).** The line installs the newest version at the time the setup script runs, whatever its
+  number. Claude Code keeps the result of the script and starts later sessions from it, so the version in a new session can
+  be some days old. Before a run writes a spec it looks for a newer one, at most once a day, and installs it without a
+  question when the first number of the version is the same. A new session has no note of an earlier check, so it looks
+  again, and what it installs is gone with the session too. When the registry does not answer, the run goes on with the
+  version it has. To stay on one version, write its number in place of `latest`, and set `IDD_SKIP_SPECTRA_UPDATE=1` in the
+  environment variables of that environment.

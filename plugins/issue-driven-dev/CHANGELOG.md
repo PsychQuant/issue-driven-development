@@ -43,7 +43,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   otherwise the run says that a newer version is out. A failure never stops a run, and `IDD_SKIP_SPECTRA_UPDATE=1` turns
   all of it off. `/idd-all` no longer stops in Phase 0 for a command that is too old: the run updates it before the
   implementation. When the desktop app is installed but the npm command is the one in use, the run says so and how to
-  change it. Changes `idd-747-spectra-current` and `idd-747-fix1`.
+  change it. When the command is missing in a cloud session, where an install does not last, the message says that whoever
+  accepts the licence puts it into the setup script of their own environment, and the new section "Spectra's command" of
+  `references/claude-code-remote-tools.md` says how. Changes `idd-747-spectra-current` and `idd-747-fix1`.
 - **An issue whose work is on the branch of another issue says so, and `/idd-all` names the command to run first (#755).**
   When the solution is to finish and merge the branch of #M, `idd-diagnose` writes `工作在 #M 的分支上` in the Diagnosis and
   `idd-update` puts it into `### Blocking` of the body. `/idd-all #N` stopped there before too; it now adds that

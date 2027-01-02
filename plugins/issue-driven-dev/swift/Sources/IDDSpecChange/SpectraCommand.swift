@@ -20,6 +20,10 @@ enum SpectraCommand {
     static let notOptional: Str = "; the spec change is not optional in a repository you can write to"
     static let desktopHint: Str = "; on macOS the desktop app is the other way: `brew install --cask spectra-app` "
         + "(https://github.com/kaochenlong/spectra-app), then link its command onto PATH"
+    /// #747: IDD never does it for anybody
+    static let cloudHint: Str = ". This is a Claude Code cloud session, and an install made in it is gone with it. If you "
+        + "accept the licence for your own cloud sessions, put that command into the setup script of your cloud "
+        + "environment (section \"Spectra's command\" of references/claude-code-remote-tools.md in the plugin)"
     static let leastNode = [22, 14]
     static let applications: Str = "/Applications"
 
@@ -104,7 +108,8 @@ enum SpectraCommand {
         return missing(
             "install Spectra: its command is not on PATH. In an attended run IDD asks once and then runs `\(npmInstall)`; "
                 + "installing it accepts Spectra's licence (\(licence)). An unattended run does not install it: run that "
-                + "command yourself and run the wrapper again" + desktop, install: "npm")
+                + "command yourself and run the wrapper again" + desktop + (CloudSession.isCurrent ? cloudHint : ""),
+            install: "npm")
     }
 
     /// The first skill whose text `<command> instructions --skill <name>` does not print (#648). The names are Spectra's
