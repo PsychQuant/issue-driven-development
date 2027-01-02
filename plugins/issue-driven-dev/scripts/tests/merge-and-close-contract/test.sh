@@ -406,6 +406,16 @@ given() { # section  the lines of its blocks to run, as a pattern  variable  iss
 P3='^(GROUP_REFS=|IMPL_ARGS="#)'; P4='^ *(RUN_STATE=|GROUP_REFS=|VERIFY_ARGS="#)'; P5='^  (GROUP_REFS=|P5_GROUP=|P5_WHAT=)'
 assert_eq "implement is given every issue, the main one first" "#80 #82 #8 --cwd $GROUP_DIR" "$(given "### Phase 3a" "$P3" IMPL_ARGS 80)"
 assert_eq "… and a run without a group its own issue alone" "#5 --cwd $GROUP_DIR" "$(given "### Phase 3a" "$P3" IMPL_ARGS 5)"
+impl_args() { # issue → everything Phase 3a hands to idd-implement before the open findings and the mode
+  section "$ALL" "### Phase 3a" | sed -n '/^GROUP_REFS=/,/^OPEN_VERIFY=/p' | grep -v '^OPEN_VERIFY=' > "$GROUP_DIR/lines.sh"
+  N="$1" CWD="$GROUP_DIR" PATH_AXIS=PR CLAUDE_PLUGIN_ROOT="$PLUGIN" bash -c '. "$1"; printf "%s\n" "$IMPL_ARGS"' _ "$GROUP_DIR/lines.sh"
+}
+# the close stage knows by the end of the subject alone whose work a commit is, so each place that says how to write one says it
+assert_grep "implement is told how the subject of a commit for another issue ends" 'like (#80, #M), with nothing after it' "$(impl_args 80)"
+refute_grep "… and a run without a group is not" '#M' "$(impl_args 5)"
+assert_grep "… and so is the step that repairs what the verify found" '(#$N, #M)' "$(section "$ALL" "### Phase 4: Verify Loop")"
+assert_grep "… batch-and-cluster.md says it beside the Refs line" 'ends with `(#80, #82)`' "$(section "$PLUGIN/references/batch-and-cluster.md" "### Commits")"
+assert_grep "… and issue-group.md in its table" '以 `(#80, #82)` 結尾' "$(grep '^| commit |' "$PLUGIN/references/issue-group.md")"
 assert_eq "verify is given every issue, the main one first" "#80 #82 #8 --cwd $GROUP_DIR" "$(given "### Phase 4: Verify Loop" "$P4" VERIFY_ARGS 80)"
 assert_eq "… and a run without a group its own issue alone" "#5 --cwd $GROUP_DIR" "$(given "### Phase 4: Verify Loop" "$P4" VERIFY_ARGS 5)"
 assert_eq "the pull request declares the others" ", #82, #8" "$(given "### Phase 5: Push" "$P5" P5_GROUP 80)"

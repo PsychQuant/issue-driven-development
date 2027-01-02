@@ -1314,7 +1314,7 @@ fi
 
 `init` 印出的 `run_id:` 那一行記下來：Phase 4 的每一次 gate 與 `next` 都要帶它（#618），另一個 `/idd-all` 中途換掉這張 issue 的紀錄時才認得出來。
 
-區塊以 10 結束：先前一次 run 的 PR 已經合併，這次呼叫不跑 Phase 1 到 Phase 5，拿印出的 settle-merge JSON 照 5c.1 處理（`closes` 是 `true` 就做 5c.2 到 5c.4，再到 Phase 6）；rest mode 也一樣，這是接手的 session 替停掉的 session 結案的路，之後照常做第 5 步。以 3 結束：什麼都不跑；指名 issue 的 run 以印出的 `Stopped:` 那一行回報，不做 abort 的清理，rest mode 直接做第 5 步，原因寫那一行（#668）。帶 `--one-pr` 的一組，以及 branch 上留著這次沒有指名的 issue 的 commit 時（先前一組停下留的），區塊另外清掉 unattended 標記；branch 與先前的紀錄都留著，把印出的那幾行告訴使用者，由他決定把那一張加回來，還是把它的 commit 拿掉（[`references/issue-group.md`](../../references/issue-group.md)，#914）。
+區塊以 10 結束：先前一次 run 的 PR 已經合併，這次呼叫不跑 Phase 1 到 Phase 5，拿印出的 settle-merge JSON 照 5c.1 處理（`closes` 是 `true` 就做 5c.2 到 5c.4，再到 Phase 6）；rest mode 也一樣，這是接手的 session 替停掉的 session 結案的路，之後照常做第 5 步。以 3 結束：什麼都不跑；指名 issue 的 run 以印出的 `Stopped:` 那一行回報，不做 abort 的清理，rest mode 直接做第 5 步，原因寫那一行（#668）。帶 `--one-pr` 的一組，以及 branch 上留著這次沒有指名的 issue 的 commit 時（先前一組停下留的），區塊另外清掉 unattended 標記；branch 留著，把印出的那幾行告訴使用者，由他決定把那一張加回來，還是把它的 commit 拿掉（[`references/issue-group.md`](../../references/issue-group.md)，#914）。
 
 雲端 session（#416）：不論 `REVIEW_YN` 是什麼，`init` 都記成帶 `--review` 的 run（傳 `no` 時在 stderr 說明），所以 shell 變數遺失也不會走到 merge。
 
@@ -1641,7 +1641,7 @@ fi
 if [ -n "$GROUP_REFS" ]; then
   IMPL_ARGS="$IMPL_ARGS
 
-SEVERAL ISSUES, ONE PULL REQUEST — called by /idd-all --one-pr. The first issue is the main one: stay on its branch, which is checked out. Every commit subject names the main issue and the issue the commit is for. Every issue gets its own Implementation Plan, its own spec change or declared exemption, and its own Implementation Complete comment (references/issue-group.md)."
+SEVERAL ISSUES, ONE PULL REQUEST — called by /idd-all --one-pr. The first issue is the main one: stay on its branch, which is checked out. The subject of a commit for another issue than the main one, and of the commit that archives its spec change, ends with a parenthesis of issue numbers only, the main one first, like (#$N, #M), with nothing after it: the close stage knows by that whose work it is. Every issue gets its own Implementation Plan, its own spec change or declared exemption, and its own Implementation Complete comment (references/issue-group.md)."
 fi
 
 OPEN_VERIFY=''   # the address of the Verify that Phase 2 printed, when it has a Blocking or In-scope fix row; empty otherwise
@@ -2294,7 +2294,7 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/keep-commits.sh" --cwd "$CWD" --issue "$N" -
 - 邏輯錯誤(null check, edge case) → 嘗試但 risky
 - 安全漏洞 → **不 auto-fix**,直接 abort 讓 user 處理（雲端 session：`idd-verify` 已在貼報告前寫下 `security` hold，〈雲端保留 commit〉的 `--security yes` 也會寫；之後這個 session 什麼都不公開，#778）
 
-每個 auto-fix commit:`fix: address verify finding — {finding summary} (#$N)`
+每個 auto-fix commit:`fix: address verify finding — {finding summary} (#$N)`；帶 `--one-pr` 時，替另一張 #M 做的修正結尾是 `(#$N, #M)`，後面不加別的字（#914：close stage 靠它認出這個 commit 是誰的）
 
 **怎麼修照 [`references/fix-rounds.md`](../../references/fix-rounds.md)（#647、#782）**：能停下就不加機制；規格的保證只寫到程式做得到的程度；base 就有的不在這一輪修。`next` 帶 `spec_first: true` 時，先把那一類缺陷寫成規格的一條性質並加檢查，再改程式。
 
@@ -3083,7 +3083,7 @@ fi
 | `--in-chain` 或 rest mode 用在 Claude Code 雲端 session（#416） | Step 0.1 拒絕，照 `reason` 告訴使用者改怎麼跑 |
 | 雲端 session 沒裝 ralph-loop 而 interaction 是 unattended（#416） | Step 0.6 收掉剛建的 branch 後 abort，不降級；印出要加進 setup script 的那一行 |
 | 帶 `--one-pr` 而沒裝 ralph-loop（#914） | Step 0.6 收掉剛建的空 branch、清掉 unattended 標記後停下，不降級 |
-| 帶 `--one-pr` 而 Step 0.7 記不下 run-state，或 branch 上有這次沒有指名的 issue 的 commit（#914） | Step 0.7 停下，什麼都不跑；區塊清掉 unattended 標記，branch 與先前的紀錄留著 |
+| 帶 `--one-pr` 而 Step 0.7 記不下 run-state，或 branch 上有這次沒有指名的 issue 的 commit（#914） | Step 0.7 停下，什麼都不跑；區塊清掉 unattended 標記，branch 留著 |
 | 沒裝 ralph-loop 而接續的 branch 已經有 commit，或數不出來（#350，本機與雲端都一樣） | Step 0.6 abort，不降級；留在那條 branch 上，裝好之後再跑一次 |
 | 建 branch 的區塊、Phase 3a 或 Phase 5 的 `PATH_AXIS`（Phase 3a 另有 `INTERACTION`，Phase 5 另有 `BRANCH`）遺失或不合理（#416） | 停下，不 push；從 Step 0.5 印出的 `→ Path:` 與 `→ Branch:` 補回變數後重跑同一段。這是重試，不做 abort 的清理 |
 | 開 PR 失敗（`gh-egress.sh pr-create`：wrapper 拒絕標題或正文，或 gh 失敗） | Phase 5 abort,branch 已 push。wrapper 拒絕:改掉它指出的文字再跑這個 block;gh 失敗:手動開 PR |

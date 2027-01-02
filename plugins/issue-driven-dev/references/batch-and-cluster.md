@@ -92,6 +92,8 @@ fix: tighten URL scheme validation
 Refs #34, #36
 ```
 
+Under `/idd-all --one-pr` the subject of a commit for another issue than the main one ends with `(#80, #82)`: issue numbers only, the main one first, nothing after it. `/idd-all` does not see a `Refs` line in the body when it looks for the work of an issue that was left out later (#914).
+
 Multi-`Refs` is allowed and encouraged when one commit genuinely addresses multiple cluster issues. `Closes`/`Fixes`/`Resolves` trailers remain forbidden (see `idd-implement` rationale).
 
 ### PR
