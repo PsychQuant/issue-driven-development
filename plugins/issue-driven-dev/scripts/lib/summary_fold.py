@@ -21,21 +21,21 @@ put     idd-diagnose Step 3.4 adds its block after the comment was posted. It go
 end     for idd-close Step 3.6: a `### Residue` in the fold ends there at the latest.
 todo    what the summary of the Diagnosis asks of a person (`- **要你做的事**：`, `- **What you need to do**:`) begins with the
         sentence; "nothing" gives way to it. Without the fold there is no such summary, and nothing is changed. When the name of
-        the fold is there and the item is not found above it, one line on stderr says that the summary was not changed.
+        the fold is there and the item is not found above it, one line on stderr says that the summary was not changed; when
+        the sentence is to go again (clarity-rows.py), it says so only while the sentence stands there.
 
-Exit: 0 done · 2 usage · 4 no python3 on PATH has markdown-it-py (scripts/requirements-egress.txt).
+Exit: 0 done · 2 usage · 4 no python3 on PATH has the pinned markdown-it-py (scripts/requirements-egress.txt).
 """
-import json
 import os
 import re
-import subprocess
 import sys
 
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import parser_python  # noqa: E402
 from current_status_splice import folds, parse  # noqa: E402
-from mention_scan_text import add_user_site  # noqa: E402
+from mention_scan_text import PINNED, add_user_site  # noqa: E402
 
 # The names of the fold, a closed list
 DIAGNOSIS = ("<summary>完整診斷</summary>", "<summary>Full diagnosis</summary>")
@@ -50,19 +50,15 @@ DEFERRED_TODO = ("需求有不清楚的地方，當時沒有人可以問，先�
 
 def whole(text, names):
     add_user_site()   # python3 -I leaves it out, and the parser may be there
+    import markdown_it
+    if markdown_it.__version__ != PINNED["markdown-it-py"]:   # another version may find other folds: it counts as none
+        raise ImportError("markdown-it-py " + markdown_it.__version__)
     return next(((start.map[0], last) for start, _, last in folds(parse(text)) if start.content.strip().endswith(tuple(names))), None)
 
 
-OTHER_PYTHON = """import json, sys
-sys.path.insert(0, sys.argv[1])
-from summary_fold import whole
-print(json.dumps(whole(*json.load(sys.stdin))))"""
-
-
 def fold_of(text, names):
-    """(first line, last line) of the whole fold with one of these names, or None. This python3 can lack the parser, one at the
-    front of PATH from a project's .venv/bin for example: then the first one on PATH that has it is asked, as gh-egress.sh does
-    (#580). Raises ImportError when none has."""
+    """(first line, last line) of the whole fold with one of these names, or None. When this python3 lacks the parser, the
+    first one on PATH that has it is asked (parser_python.py, #580). Raises ImportError when none has."""
     lines = [l[:-1] if l.endswith("\r") else l for l in text.split("\n")]
     if not any(name in text for name in names) or "\r" in "".join(lines):
         return None
@@ -70,14 +66,7 @@ def fold_of(text, names):
     try:
         return whole(text, names)
     except ImportError:
-        for folder in os.environ.get("PATH", "").split(os.pathsep):
-            other = os.path.join(folder, "python3")
-            if os.path.isabs(folder) and os.path.isfile(other) and os.access(other, os.X_OK):
-                p = subprocess.run([other, "-I", "-c", OTHER_PYTHON, HERE], input=json.dumps([text, names]).encode(),
-                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-                if p.returncode == 0:
-                    return json.loads(p.stdout.decode())
-        raise
+        return parser_python.call("summary_fold", "whole", text, names)
 
 
 def put(body, block):
@@ -110,12 +99,14 @@ def todo(text, names, zh, en, wanted=True):
         if wanted != (now == said or now.startswith(said + then)):
             if wanted:
                 now = said + (then + now if now and not NOTHING_RE.fullmatch(now) else "")
-            else:   # what it asked before may stand in a list below the line
-                now = now[len(said + then):] or ("" if lines[k + 1][:1] in (" ", "\t") else nothing)
+            else:   # what it asked before may stand in a list below the line, also behind a blank one
+                below = next((l for l in lines[k + 1:] if l.strip()), "")
+                now = now[len(said + then):] or ("" if below[:1] in (" ", "\t") else nothing)
             lines[k] = m.group() + now + end
         break
     else:
-        if wanted and any(name in text for name in names):
+        above = min((text[:text.index(name)] for name in names if name in text), key=len, default=None)
+        if above is not None and (wanted or zh in above or en in above):   # to be added, or still there
             print("summary_fold: the summary was not changed: no item 要你做的事 (What you need to do) was found above a whole fold",
                   file=sys.stderr)
     return "\n".join(lines)
@@ -136,8 +127,8 @@ def main(argv):
             print(fold[1] + 1 if fold else 0)
             return 0
         new = put(text, given) if argv[0] == "put" else todo(text, DIAGNOSIS, given, given)
-    except ImportError:
-        print("summary_fold: no python3 on PATH has markdown-it-py (scripts/requirements-egress.txt)", file=sys.stderr)
+    except ImportError as exc:
+        print(f"summary_fold: {exc}", file=sys.stderr)
         return 4
     sys.stdout.buffer.write(new.encode("utf-8", "surrogateescape"))
     return 0

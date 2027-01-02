@@ -76,8 +76,10 @@ SCRIPTS = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(SCRIPTS, "lib"))
 import current_status_splice as splice  # noqa: E402
 import diagnosis  # noqa: E402
+import parser_python  # noqa: E402
 from commentauthor import TRUSTED, Rule, association, login  # noqa: E402
 from ghread import Stop, gh_json, gh_paginated, in_window, iso, now, operator_login, ts  # noqa: E402
+from mention_scan_text import add_user_site  # noqa: E402
 from verifyhistory import opening  # noqa: E402
 
 ACTIONABILITY = os.path.join(SCRIPTS, "lib", "actionability.sh")
@@ -353,7 +355,13 @@ def main(argv):
             ap.error("--after is not what newest printed before")
     try:
         if args.cmd != "newest":   # it reads headings by lib/diagnosis.py alone: no Markdown parser is needed for it
-            splice.parse("")
+            add_user_site()   # python3 -I leaves it out, and the parser may be there
+            try:
+                splice.parse("")
+            except ImportError:   # idd-diagnose goes on with the first python3 on PATH that has the parser (#580)
+                if args.cmd == "check":
+                    raise
+                return subprocess.run([parser_python.find(), "-I", "-B", os.path.abspath(__file__), *argv]).returncode
         if args.cmd == "stamp":
             text = stamped(sys.stdin.read(), args.digest)
             if text is None:
