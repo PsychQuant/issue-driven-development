@@ -392,7 +392,7 @@ idd-edit comment:NNN --append --body "..."
 
 #### P-config-maintain — config 生命週期（v2.31+）
 
-`idd-config show / init / validate / which` → `.claude/.idd/local.json` 檢視、初始化、predicate 驗證、cwd 落點 dry-run。非 lifecycle、無 issue 綁定。
+`idd-config show / init / validate / which` → `.claude/.idd/local.json` 檢視、初始化、predicate 驗證、cwd 落點 dry-run；`idd-config repo` → 看或改整個 repo 共用的 `.claude/.idd/repo.json`（#460）。非 lifecycle、無 issue 綁定。
 
 - **Use case**：首次設定、monorepo 路由除錯、「這個 cwd 會開到哪個 repo」
 - **Risk**：low — init/validate 只動 config 檔
