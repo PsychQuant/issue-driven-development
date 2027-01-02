@@ -11,18 +11,21 @@ usage:
 The file is skills/SKILL/SKILL.md of the plugin this script is in, whatever the working directory is.
 
 A section runs from its heading to the next heading of the same or a higher level. A line of the frontmatter or of a
-code block is not a heading. HEADING is compared without its #s. It has to end where a word or a number ends: `Step 0.5`
-does not mean `Step 0.5.1`. A heading that is HEADING and nothing more comes before one that only begins with it, and
-with #s a heading of that level before the others.
+code block is not a heading. Only headings that begin with # are known, and code blocks whose fence is the first text on
+its line or in a quotation: a skill must not use another form that changes its headings (suite skill-section). HEADING is
+compared without its #s. It has to end where a word or a number ends: `Step 0.5` does not mean `Step 0.5.1`. A heading
+that is HEADING and nothing more comes before one that only begins with it, and with #s a heading of that level before
+the others.
 
 `${CLAUDE_PLUGIN_ROOT}` is printed as the folder of the plugin, as Claude Code does when it loads a skill: a command in
 the section runs as it stands.
 
 A section longer than PAGE bytes is printed in pages. A page ends at the end of a line and not inside a code block,
-unless the block alone is longer than a page; then the next page says so at its top. The last line of a page names the
-command for the next one. Without that line the section ends there. --from LINE begins at that line of the file, and the
-first line of a page says so when it is not the line of the heading. When several headings begin with HEADING, it picks
-the section that has the line, and the innermost one of sections inside each other.
+unless the block does not fit on a page beside the room kept for the first and the last line of a page; then the next
+page says so at its top. The last line of a page names the command for the next one. Without that line the section ends
+there. --from LINE begins at that line of the file, and the first line of a page says so when it is not the line of the
+heading. When several headings begin with HEADING, it picks the section that has the line, and the innermost one of
+sections inside each other.
 
 Exit: 0 printed · 1 no such skill, or not exactly one such heading (stderr lists what there is) · 2 usage.
 """
@@ -156,7 +159,7 @@ class Skill:
                 used += size(self.lines[end:end + 1])
                 end += 1
             opener = self.block[end] if end < stop else None
-            if opener is not None and opener > start:          # a block that fits on a page is left to the next one
+            if opener is not None and opener > start:          # a block that has room on a page is left to the next one
                 block = [line for i, line in enumerate(self.lines) if i == opener or self.block[i] == opener]
                 end = opener if size(block) <= room else end
         return head + "".join(line + "\n" for line in self.lines[start:end]) + (tail(end) if end < stop else "")

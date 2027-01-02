@@ -53,7 +53,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/x.py"
 - in a list
 
   ```
-# in a code block that is indented
+  # in a code block that is indented
   ```
 
 ~~~~text
@@ -203,7 +203,11 @@ run demo
 assert_eq "without a text the path of the file and the headings are printed" "0|$DEMO/skills/demo/SKILL.md" "$RC|$(first)"
 sed -n 's/^ *[0-9][0-9]* *[0-9,][0-9,]*  \(#.*\)$/\1/p' "$W/out" > "$W/got"
 assert_eq "...only the real ones: not the frontmatter, not a quotation, not a line of a code block" "" "$(diff "$W/headings" "$W/got")"
-assert_grep_re "...each with its line and its size in characters" "^ *$(line_of '## Phase 2b') +13  ## Phase 2b\$" "$(cat "$W/out")"
+assert_grep_re "...and the ones a CommonMark parser finds in the same file" '^demo: .*, 0 wrong$' "$(python3 "$HERE/every-section.py" "$DEMO")"
+sized() { assert_grep_re "...with its line and its size in characters: $1, $2" "^ *$(line_of "$1") +$2  $1\$" "$(cat "$W/out")"; }
+sized '## Phase 2b' 13
+sized '## Phase 3: work' 67                                 # with the section inside it
+sized '## 核心原則' 20                                      # characters, not bytes
 
 # ── pages ───────────────────────────────────────────────────────────────────
 # spectra-scenario: skill-section-reader / a later step is needed after a compaction / a section longer than a page
@@ -212,8 +216,8 @@ python3 -I - "$DEMO/skills/long/SKILL.md" <<'PY'
 import sys
 text = "規則" * 40                                          # 240 bytes: a page counts bytes, not characters
 out = ["# /long", "", "## Text", ""]
-out += ["%d %s" % (n, text) for n in range(100)]            # about 24,000 bytes, then a block that crosses 28,000
-out += ["```bash"] + ["# %d %s" % (n, text) for n in range(50)] + ["```", "after the block", "## Block `now`", "~~~"]
+out += ["%d %s" % (n, text) for n in range(100)]            # about 24,000 bytes, then a block that fills a page
+out += ["```bash"] + ["# %d %s" % (n, text) for n in range(110)] + ["```", "after the block", "## Block `now`", "~~~"]
 out += ["%d %s" % (n, text) for n in range(150)] + ["~~~"]  # one block, longer than a page
 out += ["## One line", "before it", "x" * 27900] + ["after it"] * 20       # a line that a page has no room beside
 open(sys.argv[1], "w", encoding="utf-8").write("\n".join(out) + "\n")
@@ -251,7 +255,7 @@ echo "refuses"
 run nosuch; assert_eq "a skill the plugin does not have: exit 1" "1|" "$RC|$(cat "$W/out")"
 assert_grep "...and the skills are listed" "demo, long" "$(cat "$W/err")"
 mkdir -p "$W/skills/other"; printf '# other\n' > "$W/skills/other/SKILL.md"
-run other; assert_exit "a skill of the working directory is not read" 1 "$RC"
+run other; assert_eq "a skill of the working directory is not read" "1|skill-section: the plugin has no skill other. It has: demo, long" "$RC|$(cat "$W/err")"
 for bad in '../demo' 'demo/../demo' '/etc' 'Demo' ''; do
   run "$bad"; assert_eq "not a skill name [$bad]: exit 2" "2|" "$RC|$(cat "$W/out")"
 done
@@ -262,6 +266,7 @@ run demo 'Phase 1' --from ''; assert_exit "--from with an empty line: exit 2" 2 
 run demo 'Phase 1' --from x; assert_exit "--from with something else: exit 2" 2 "$RC"
 run demo --from 3; assert_exit "--from without a heading: exit 2" 2 "$RC"
 run demo 'Phase 2b' --from 1; assert_eq "--from with a line outside the section: exit 1, no text" "1|" "$RC|$(cat "$W/out")"
+assert_eq "...and the reason and the section are named" "skill-section: line 1 is not in the section. Line, characters, heading:|## Phase 2b" "$(head -1 "$W/err")|$(offered)"
 
 # ── every section ───────────────────────────────────────────────────────────
 # spectra-scenario: skill-section-reader / a later step is needed after a compaction / every section of every skill
