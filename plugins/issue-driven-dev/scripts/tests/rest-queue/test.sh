@@ -500,9 +500,7 @@ assert_eq "list: and prints no list" "" "$OUT"
 
 # a gate that cannot be evaluated ends the command: a copy of the helper without lib/actionability.sh
 new gate-missing 1:diag=Simple
-mkdir -p "$S/copy/lib"; cp "$PLUGIN/scripts/lib/openpr.py" "$S/copy/lib/"
-cp "$RQ" "$S/copy/rest-queue.py"
-cp "$PLUGIN/scripts/lib/clarity.py" "$PLUGIN/scripts/lib/cloudsession.py" "$PLUGIN/scripts/lib/"{configcopy,configsource,folderid,gh_rest,issuerefs,mainworktree,workdirs}.py "$PLUGIN/scripts/lib/commentauthor.py" "$PLUGIN/scripts/lib/diagnosis.py" "$PLUGIN/scripts/lib/ghread.py" "$PLUGIN/scripts/lib/intent.py" "$PLUGIN/scripts/lib/rendered.py" "$PLUGIN/scripts/lib/tracker.py" "$PLUGIN/scripts/lib/reststate.py" "$S/copy/lib/"
+mkdir -p "$S/copy"; cp "$RQ" "$S/copy/rest-queue.py"; cp -R "$PLUGIN/scripts/lib" "$S/copy/lib"; rm "$S/copy/lib/actionability.sh"
 OUT=$(python3 "$S/copy/rest-queue.py" list --repo "$REPO" --json 2>"$S/err"); rc=$?
 assert_exit "list: a gate that cannot be evaluated exits 3" 3 "$rc"
 assert_eq "list: and prints no list" "" "$OUT"
@@ -3095,6 +3093,11 @@ printf '{"timelineItems":{"totalCount":1,"nodes":[]}}' > "$G/meta-5.json"; unrea
 # a read inside check-existing-work.sh: one that failed is no reason to leave a pull request, and nothing is recorded for it
 : > "$G/prs-open.fail"; unread "the open pull requests the existing-work check reads"; rm "$G/prs-open.fail"
 : > "$G/prs-merged.fail"; unread "the merged ones it reads"; rm "$G/prs-merged.fail"
+cp "$G/issues.json" "$S/issues-before.json"; cp "$G/prs-open.json" "$S/prs-before.json"
+issues 5:diag=premise1,status=#78,assoc=OWNER 9; open_pr 78 feature-y 8; : > "$G/calls.log"; : > "$G/issue-5.author-fail"
+unread "who wrote the issue, whose text names another open pull request"
+assert_grep "unread (who wrote the issue): and says so" "the author of issue #5 could not be read" "$(cat "$S/err")"
+rm "$G/issue-5.author-fail"; mv "$S/issues-before.json" "$G/issues.json"; mv "$S/prs-before.json" "$G/prs-open.json"
 mv "$T.origin" "$S/away"; unread "the branches of origin"; mv "$S/away" "$T.origin"
 assert_eq "unread: once everything can be read, it is taken over, also where git takes a bare repository only by its name" "5|77" "$(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.bareRepository GIT_CONFIG_VALUE_0=explicit run next 2> /dev/null | python3 -c 'import json,sys; o=json.load(sys.stdin); print("%s|%s" % (o["next"], o.get("pr")))')"
 
@@ -3201,6 +3204,7 @@ no-issue|5:diag=premise1|body="about #5"||it declares no issue
 closes|5:diag=premise1|body="Closes #5"||its merge would close its issue by itself
 other-branch|5:diag=premise1|headRefName="batch/x"||its branch batch/x is not one of #5
 odd-branch|5:diag=premise1|headRefName="idd/5-\$(x)"||is not one of #5
+branch-without-a-slug|5:diag=premise1|headRefName="idd/5-"|git -C "\$S/other" push -q origin idd/5-x:refs/heads/idd/5- :idd/5-x 2> /dev/null|-
 issue-closed|6:diag=premise1|||#5, which it declares, is not an open issue
 question|5:diag=premise1,html=body-two-rows|||is not to be run: waiting for a person
 meeting|5:diag=meeting|||is not to be run: meeting
@@ -3217,6 +3221,9 @@ no-premise|5:diag=Simple|||the Diagnosis does not say whether the premise of the
 premise-gone|5:diag=premise4|||the premise of the issue may no longer hold (4 of 6
 other-pr|5:diag=premise1||open_pr 78 feature-y 5|there is other work on #5: PR #78
 other-branch-too|5:diag=premise1||pr_branch idd/5-second > /dev/null|there is other work on #5: branch idd/5-second
+named-pr|5:diag=premise1,status=#78,assoc=OWNER||open_pr 78 idd/5-z 8 isCrossRepository=true|there is other work on #5: PR #78
+named-pr-by-a-stranger|5:diag=premise1,status=#78,assoc=NONE||open_pr 78 idd/5-z 8 isCrossRepository=true|-
+named-itself|5:diag=premise1,status=#77,assoc=OWNER|||-
 old-merged|5:diag=premise1||merged_before 150 2020-06-01T00:00:00Z|-
 too-many-merged|5:diag=premise1||merged_before 1000 2020-06-01T00:00:00Z|other work on #5 could not be ruled out: merged PR list reached its limit (1000)
 checked-out|5:diag=premise1||git -C "\$T" fetch -q origin; git -C "\$T" checkout -q -b idd/5-x origin/idd/5-x|has idd/5-x checked out: someone may be working there
@@ -3285,7 +3292,7 @@ pr_case "$LONG"; open_pr 77 idd/5-x 5; clone_put 5 "$S/far/c5"; rm -rf "$S/far/c
 run start --path PR --review no > /dev/null 2>&1; run next > /dev/null 2> "$S/err"
 FORGET=$(python3 "$PLUGIN/scripts/idd-clone.py" create 5 --repo-root "$T" 2>&1 | sed -n 's/.*forget it and run this again: \(git config .*\)$/\1/p')
 assert_true "a clone that is gone (a long path): the command is longer than 300 characters" '[ "${#FORGET}" -gt 300 ]'
-WANT="forget it with: $FORGET (it was put at $S/far/c5)"
+WANT="forget it with: $FORGET (it was put at $S/far/c5; when it was moved, "
 assert_grep "a clone that is gone (a long path): the run state has the command whole" "$WANT" "$(left_reason 77)"
 assert_output_grep "a clone that is gone (a long path): next prints it whole" "$WANT" "$S/err"
 run record --issue 9 --reason x > /dev/null 2>&1; run next > /dev/null 2>&1; run report > "$S/report.out" 2>&1

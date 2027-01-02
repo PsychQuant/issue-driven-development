@@ -83,11 +83,13 @@ address no-stdout
 python3 "$SC" scrub-authors --cwd "$R" >&- 2> "$WORK/err"
 assert_exit "a closed stdout" "$WANT" $?
 assert_eq "a closed stdout: stderr is empty" "" "$(cat "$WORK/err")"
-python3 - "$SC" "$R" 2> "$WORK/err" <<'PYTHON'
+# PYTHONUNBUFFERED, which a cloud session sets, lets the print fail with exit 1 instead of the end of the program with 120
+env -u PYTHONUNBUFFERED python3 - "$SC" "$R" 2> "$WORK/err" <<'PYTHON'
 import os, subprocess, sys
 reader, writer = os.pipe()
 os.close(reader)
-sys.exit(subprocess.run([sys.executable, sys.argv[1], "scrub-authors", "--cwd", sys.argv[2]], stdout=writer).returncode)
+env = {k: v for k, v in os.environ.items() if k != "PYTHONUNBUFFERED"}   # with it print fails, not the flush at exit (#968)
+sys.exit(subprocess.run([sys.executable, sys.argv[1], "scrub-authors", "--cwd", sys.argv[2]], stdout=writer, env=env).returncode)
 PYTHON
 assert_exit "a stdout without a reader" 120 $?
 if [ -n "${IDD_TEST_BIN:-}" ]; then assert_eq "a stdout without a reader: stderr is empty" "" "$(cat "$WORK/err")"; fi

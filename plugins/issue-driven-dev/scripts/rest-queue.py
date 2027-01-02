@@ -126,6 +126,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(HERE, "lib"))
+import branchname  # noqa: E402  which branch names are an issue's own, as the push asks it (#935)
 import intent  # noqa: E402  open clarity rows, the close stage's reading
 import openpr  # noqa: E402  which open pull request a rest run goes on with (#940), shared with the close stage
 import issuerefs  # noqa: E402  the one definition of "this text references issue N" (#368)
@@ -1272,7 +1273,7 @@ def sorted_out(st, prs, lst, me):
                         if declared else "it declares no issue (a line that starts with Refs and names one)"),
             (issuerefs.numbers(p["body"], issuerefs.COMMIT_REFS)[0] != declared,
              "its merge would close its issue by itself (a line that starts with Closes, Fixes or Resolves)"),
-            (not re.fullmatch(rf"idd/{n}(?:-[A-Za-z0-9._-]+)?", p["headRefName"]),   # as close-stage.py push takes it
+            (n is not None and not branchname.is_own(n, p["headRefName"]),   # as close-stage.py push takes it
              f"its branch {head} is not one of #{n} (idd/{n} or idd/{n}-…)"),
             (cls is None, f"#{n}, which it declares, is not an open issue"),
             # verified is no obstacle here: an issue stands there because its pull request was not merged
@@ -1324,7 +1325,8 @@ def worked_on_here(cwd, top, where, n, p):
                      f"is there: {given} — rest mode removes no directory")
     if given:
         return Whole("a clone another session made for it is not at its place now and may hold commits that are nowhere else; when "
-                     f"it is gone for good, forget it with: {workdirs.forget(main, n)} (it was put at {given})")
+                     f"it is gone for good, forget it with: {workdirs.forget(main, n)} (it was put at {given}; when it was moved, "
+                     f"idd-clone.py create {n} --dir <where it is now> takes it back)")
     began = reststate.age(os.path.join(state_dir(cwd), f"idd-all-run-{n}.json"), now())
     if began is not None and began < STATE_TTL and not os.path.lexists(os.path.join(state_dir(cwd), f"idd-all-result-{n}.json")):
         return f"an /idd-all run of #{n} wrote its record in this working tree less than 24 hours ago and no result: it may be going on"
@@ -1430,7 +1432,7 @@ def other_work(where, repo, n, p):
         raise Unread(f"could not read whether there is other work on #{n}: {one_line('; '.join(failed) or reason or 'no answer', 200)}")
     if verdict == "blocked" or verdict == "resume":
         others = [e["ref"] for e in answer["issues"][str(n)]["evidence"]
-                  if e["kind"] in ("E1", "E3", "E4") and not e.get("excused") and e.get("pr") != p["number"] and e.get("branch") != p["headRefName"]]
+                  if (e["kind"] in ("E1", "E3", "E4") or e["kind"] == "E7" and e["trusted"]) and not e.get("excused") and e.get("pr") != p["number"] and e.get("branch") != p["headRefName"]]
         if verdict == "blocked" or others:
             return f"there is other work on #{n}: {one_line(', '.join(others) or reason, 200)}"
     if limits:

@@ -22,7 +22,7 @@
 #    "issues":{"<N>":{"verdict":"blocked|resume|unknown|clear","reason":...,"evidence":[{"kind":"E1",...}]}}}
 # An issue for which the merged list of <owner/repo> was not read whole also has "merged_unread" (#955): why. Its verdict need not be
 # `unknown`: an open PR blocks without that list.
-# "errors" also names what could not be read about one issue; that one is `unknown`, the others are answered as without it (#954).
+# "errors" also names every read about one issue that failed, whatever its verdict is; the others are answered as without it (#954).
 # "limits" (#940) names those of "errors" that are a limit of this check (a list that is longer than what is read) and
 # not a read that failed: reading again changes nothing about them.
 # Exit: 0 a result was produced (including `unknown` verdicts) · 1 no result could be produced · 2 usage error
@@ -482,6 +482,7 @@ for n in issues:
         if trusted is None:
             issue_errs.append(f"the author of issue #{n} could not be read; what its body names "
                               f"({', '.join('PR #%d' % p['number'] for p in named)}) was not counted")
+            issue_reads.append(issue_errs[-1])
         for p in named:
             ev.append({"kind": "E7", "ref": f"PR #{p['number']}", "pr": p["number"], "head": p["headRefName"],
                        "url": p.get("url"), "own": own(p["headRefName"], n), "trusted": bool(trusted)})
@@ -502,6 +503,7 @@ for n in issues:
             except issueprs.Unread as exc:
                 unread = f"{which} pull requests of origin ({name}) could not be read: {issueprs.shown(exc, 160)}"
                 issue_errs.append(unread)
+                issue_reads.append(unread)
         for p in mine.get("open", ()):
             e = {"kind": "E1" if p["declared"] else "E2", "ref": f"PR {name}#{p['number']}", "pr": p["number"], "head": p["head"],
                  "url": p["url"], "repo": name}
@@ -546,7 +548,7 @@ for n in issues:
 if merged_cut and (merged_cut_matters or merged_failed):
     errors.append(merged_why)
     limits += [] if merged_failed else [merged_why]
-errors += [*code_cuts_matter, *issue_reads]
+errors += [*code_cuts_matter, *dict.fromkeys(issue_reads)]
 limits += code_cuts_matter
 result = {"repo": repo, "truncated": truncated, "errors": errors, "limits": limits, "issues": out}
 if notes:

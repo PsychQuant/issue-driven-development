@@ -151,4 +151,9 @@ for F in "$DIAGNOSE" "$PLUGIN/references/agent-routing.md" "$RECOMMEND" "$ROUTE/
     "$(grep -nE '(claude-(opus|sonnet|haiku|fable)-[0-9][0-9.]*`?[]|/,+ []+`?claude-)|((Opus|Sonnet|Haiku|Fable) [0-9][0-9.]* / )|(claude-(opus|sonnet|haiku)-4)' "$F" | cut -c1-120)"
 done
 
+# The two READMEs that present the plugin name no fixed set either.
+for F in "$REPO/README.md" "$PLUGIN/README.md"; do
+  assert_eq "idd-route is not presented with a fixed set of models in ${F#"$REPO"/}" "" "$(grep 'idd-route' "$F" | grep -oE 'Opus / Sonnet / Haiku')"
+done
+
 print_summary "route-candidates"

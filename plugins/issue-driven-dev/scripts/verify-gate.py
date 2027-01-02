@@ -299,6 +299,15 @@ def texts(node):
             yield from texts(c)
 
 
+def heading_alone(node):
+    """A heading, also in GitHub's div around one. A div that holds more than its heading is none: what else a person reads
+    in it would be passed over."""
+    if isinstance(node, str) or rendered.heading_level(node) is None:
+        return False
+    head = node if node.tag in rendered.HEADINGS else next(c for c in node.children if not isinstance(c, str))
+    return rendered.norm(rendered.text_of(node)) == rendered.norm(rendered.text_of(head))
+
+
 def quota_gap_only(root, lines, round_lines):
     """Whether the one gap of the report is the cross-model seat whose quota was used up (#890). All of it holds: the Round
     check line says so; the one line that counts reviewers is `R / T reviewers completed` and nothing else, with R one less than
@@ -315,12 +324,12 @@ def quota_gap_only(root, lines, round_lines):
     if sum("process gaps" in t.lower() for t in lines) != 1:
         return False
     top = [c for c in root.children if not isinstance(c, str) or c.strip()]
-    at = [k for k, c in enumerate(top) if not isinstance(c, str) and c.tag in rendered.HEADINGS
+    at = [k for k, c in enumerate(top) if heading_alone(c)
           and rendered.norm(rendered.text_of(c)).lower() in ("process gaps", "process gaps (if any)")]
     if len(at) != 1:
         return False
     below = top[at[0] + 1:]
-    end = next((k for k, c in enumerate(below) if not isinstance(c, str) and c.tag in rendered.HEADINGS), len(below))
+    end = next((k for k, c in enumerate(below) if heading_alone(c)), len(below))
     if end != 1 or isinstance(below[0], str) or below[0].tag != "ul":
         return False
     items = [c for c in rendered.walk(below[0]) if c.tag == "li"]
