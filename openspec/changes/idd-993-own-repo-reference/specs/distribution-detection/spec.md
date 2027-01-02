@@ -23,7 +23,7 @@ With `--github-repo R` the command SHALL look up the merged pull requests that d
 | the list was read whole and no pull request declares the issue | the local commits alone |
 | the lookup failed, the list was cut with no declaring pull request in it, or `origin` is not a repository on github.com | the local commits alone |
 
-A local commit cites the number when `issuerefs.git_ere` of `scripts/lib/issuerefs.py` says so, the pattern of the commit lookup of `idd-close` Step 1.6: its message holds `#N`, not preceded by one of `[A-Za-z0-9_/-]` and not followed by a digit, or, with `--github-repo R`, the issue's own `R#N`. A commit that names the number only with another repository in front does not cite it; the command SHALL NOT carry a pattern of its own for the local history. Without `--github-repo` the command does not know which repository the issue lives in: `#N` alone counts, and it SHALL NOT ask GitHub for anything.
+A local commit cites the number when `issuerefs.git_ere` of `scripts/lib/issuerefs.py` says so, the pattern of the commit lookup of `idd-close` Step 1.6: its message holds `#N`, not preceded by one of `[A-Za-z0-9_/-]` and not followed by a digit, or, with `--github-repo R`, the issue's own `R#N`. A commit that names the number only with another repository in front does not cite it; the command SHALL NOT carry a pattern of its own for the local history. Without `--github-repo` the command does not know which repository the issue lives in: `#N` alone counts, and it SHALL NOT ask GitHub for anything. With a `--github-repo` that names no repository, the empty one included, it SHALL NOT narrow, and a `Commits read` note SHALL say that the repository is not known.
 
 Every changed path SHALL be read: a file that a commit or a pull request moved counts at its old and its new path, and a merge commit counts with what it changed against its first parent.
 
@@ -116,3 +116,4 @@ The wrapper half of the detection is not changed: a host with a release wrapper 
 - **WHEN** the scan runs with `--issue 131 --github-repo acme/h2`
 - **THEN** the result is the one of the row
 - **AND** without `--github-repo` the commit of the first row is not read, and both plugins stay
+- **AND** with `--github-repo ''` or `--github-repo acme`, a commit that names the issue by its number alone does not narrow either, and the note says that the repository of the issue is not known

@@ -604,6 +604,14 @@ gh_put "repos/acme/h2/pulls/21/files?per_page=100&page=1" '[{"filename":"plugins
 OUT=$(scan_gh --repo-root "$H132" --issue 131 --github-repo acme/h2)
 assert_eq "a merged pull request that says only Refs acme/h2#131 is read: alpha" "member${TAB}alpha" "$(rows verdict)${TAB}$(rows candidate)"
 assert_grep "...and the note names it" "merged PR #21 of acme/h2 (1 file; no commit citing #131 in the local history)" "$(rows note)"
+# --github-repo with nothing in it (a variable that did not last into the block), or with no repository in it: which
+# commits are the issue's is not known, so nothing is narrowed, and the note says so
+for bad in "" acme; do
+  OUT=$(scan_gh --repo-root "$H" --issue 42 --github-repo "$bad")
+  assert_eq "--github-repo '$bad': every plugin stays, and the note says why" \
+    "$ALL**Commits read**: the repository of the issue is not known; the candidates were not narrowed" \
+    "$(rows verdict)${TAB}$(rows candidate)${TAB}$(rows note)"
+done
 
 # GitHub does not answer: the local history, and the note says so
 gh_reset

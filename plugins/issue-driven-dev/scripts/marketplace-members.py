@@ -68,7 +68,8 @@ another repository on github.com), and the files of each are read from GitHub. O
 A local commit cites the number when its message holds `#N` not after a repository-reference character and not
 before a digit, or, with --github-repo R, R's own `R#N` (the guards of references/pr-issue-matching.md; `#31` does not
 find `#310`, and `#31` with another repository in front is another issue).
-Without --github-repo nothing is asked of GitHub.
+Without --github-repo nothing is asked of GitHub. A --github-repo that names no repository, the empty one included,
+narrows nothing, and a `Commits read` note says so.
 
 stdout — tab-separated rows, exit 0:
     verdict    member | none | undetermined | untouched     exactly one row, first
@@ -174,10 +175,16 @@ class Scan:
         # the merged pull requests that declare the issue, read from GitHub (#816)
         pulls, pull_files, why = "", set(), ""
         own = None   # the repository the issue lives in, whose R#N counts in the local history too (#993)
-        if github_repo:
+        if github_repo is not None:
+            try:
+                own = issueprs.name_of(github_repo) if github_repo else None   # "" would be the repository of the cwd
+            except gh_rest.UsageError:
+                pass
+            if own is None:   # with #N alone some of the issue's commits would be left out without a word
+                self.refused = "the repository of the issue is not known; the candidates were not narrowed"
+                return None
             why = "the merged pull requests could not be read"
             try:
-                own = issueprs.name_of(github_repo)
                 got = issueprs.lookup(self.root, github_repo, issue, "merged")
                 declared = sorted((p for p in got["prs"] or [] if p["declared"]), key=lambda p: p["number"])
                 where = issueprs.name_of(got["repo"]) if got["repo"] else ""
