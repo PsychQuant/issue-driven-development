@@ -40,7 +40,7 @@ This section says how an agent is dispatched when one is. It does not make any s
 
 ### Agents that do the main agent's own work (#515)
 
-- **whole issue**: from the diagnosis to the pull request, or several of these steps in one agent
+- **whole issue**: from the diagnosis to the pull request, or a part of that way, such as an agent that coordinates `/idd-verify`
 - **filing or clarifying an issue**: `/idd-issue` or `/idd-clarify` in place of the main agent
 - **diagnosis** of an issue by one agent in place of the main agent; that is no fan-out
 - **draft of a plan**: the text of the Implementation Plan; `/idd-plan` itself is not handed over, because an agent cannot enter plan mode
