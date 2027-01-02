@@ -20,7 +20,12 @@
       "author": {
         "name": "Che Cheng"
       },
-      "source": "./plugins/issue-driven-dev",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/PsychQuant/issue-driven-development.git",
+        "path": "plugins/issue-driven-dev",
+        "ref": "issue-driven-dev-v7.1.0"
+      },
       "category": "development"
     },
     {
@@ -30,7 +35,12 @@
       "author": {
         "name": "Che Cheng"
       },
-      "source": "./plugins/idd-route",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/PsychQuant/issue-driven-development.git",
+        "path": "plugins/idd-route",
+        "sha": "4811be9f4822c80cb77768f75a8056bb83eb4e9a"
+      },
       "category": "development"
     }
   ]

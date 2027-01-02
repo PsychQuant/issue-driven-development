@@ -76,6 +76,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   after the diagnosis. Change `idd-967-install-commands`.
 - **The `spec-change-process` suite passes when `PYTHONUNBUFFERED` is set (#968).** Python then reports a closed reader
   with another exit code, and one assertion failed. Tests only.
+- **A new installation gets the released version, not `main` (#998).** The marketplace named both plugins by a path, so
+  whoever installed `issue-driven-dev` 7.1.0 got what the default branch held that day, and a merged pull request was
+  with new users before anyone had decided to release it. The entries now name the release tag, and for `idd-route`
+  0.2.1, which has no tag, its commit. Merged changes reach users with the next release. `scripts/marketplace-pins.py
+  check` asks GitHub whether the entry names the release tag, or for a version without a tag the commit that set it, and
+  whether that is on the default branch with the version the marketplace says; CI runs it. Who installed a later state
+  of `main` under 7.1.0 with `claude plugin install` keeps it until the next version, unless they uninstall and install
+  again. A plugin that was added on claude.ai follows the marketplace instead, by what its documentation says, and can
+  go back to 7.1.0 at its next update. Who added a local clone as the marketplace no longer runs the files of the clone:
+  `claude --plugin-dir` does that. README says how to try `main` and how to release: the commit and its tag are pushed
+  together. Changes `idd-998-pin-install-source`, `idd-998-fix1`, `idd-998-fix2`.
 
 ## [7.1.0] - 2026-12-23
 

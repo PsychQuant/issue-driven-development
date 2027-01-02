@@ -26,9 +26,18 @@ python3 -m pip install -r ~/.claude/plugins/marketplaces/issue-driven-developmen
 
 四個 marketplace 都要加：`issue-driven-dev` 依賴的三個 plugin 在另外三個 marketplace，少了任何一個，Claude Code 就不載入 `issue-driven-dev`。依賴的 plugin 會跟著自動安裝。
 
-parser 需要 Python 3.10 以上（macOS 內建的 `/usr/bin/python3` 是 3.9，要另外裝一個）。pip 回 `externally-managed-environment` 時（Homebrew、Debian、Ubuntu 的 Python），在 pip 指令加上 `--user --break-system-packages`，這四個套件就只裝給你這個使用者。有設 `CLAUDE_CONFIG_DIR` 時，把路徑裡的 `~/.claude` 換成那個目錄。
+parser 需要 Python 3.10 以上（macOS 內建的 `/usr/bin/python3` 是 3.9，要另外裝一個）。pip 回 `externally-managed-environment` 時（Homebrew、Debian、Ubuntu 的 Python），在 pip 指令加上 `--user --break-system-packages`，這四個套件就只裝給你這個使用者。有設 `CLAUDE_CONFIG_DIR` 時，把路徑裡的 `~/.claude` 換成那個目錄。這份套件清單跟著 `main` 走；裝好的版本要的套件版本不同時，`gh-egress.sh` 會拒絕送出，並印出它那個版本的 pip 指令。
 
 會改變行為的 issue 還需要 Spectra 的指令，見下面的 Requirements。
+
+裝到的是 `.claude-plugin/marketplace.json` 指定的正式版本，不是 `main`（#998）。這份 README 跟著 `main` 走，可能已經寫到還沒發布的改動。
+
+想試 `main`：先照上面裝好，再 clone 這個 repo，用 `--plugin-dir` 開 Claude Code。只有那一次 session 用 clone 裡的內容，裝好的版本不變。把 clone 的路徑或某個 branch 加成 marketplace 沒有這個效果：裝到的一樣是指定的正式版本。
+
+```bash
+git clone https://github.com/PsychQuant/issue-driven-development.git
+claude --plugin-dir issue-driven-development/plugins/issue-driven-dev
+```
 
 ## Requirements
 
@@ -49,6 +58,29 @@ parser 需要 Python 3.10 以上（macOS 內建的 `/usr/bin/python3` 是 3.9，
 - **Claude Code 雲端 session 跑 `/idd-all`（#416，實驗性）** — 在雲端環境的 setup script 安裝 plugin 與 egress 依賴；GitHub 走 REST、verify 只有 Claude、停在 verified；合併之後，可以在有人在場的雲端 session 或本機跑 `/idd-close`。見 [`references/claude-code-remote-tools.md`](./plugins/issue-driven-dev/references/claude-code-remote-tools.md)
 
 完整 matrix 與 install 指令見 [`plugins/issue-driven-dev/README.md#requirements`](./plugins/issue-driven-dev/README.md#requirements)。
+
+## 發布新版
+
+使用者裝到哪一個版本，由 `.claude-plugin/marketplace.json` 的 `source` 決定（#998）。合併到 `main` 的改動，要等發版才會到使用者手上。
+
+1. 在 `main` 上用一個 commit 改好：
+   - 那個 plugin 的 `.claude-plugin/plugin.json`：`version`
+   - `marketplace.json` 那一項：`version`，以及 `source.ref`，寫成 `<plugin>-v<版本>`。`idd-route` 0.2.1 發布時沒有 tag，所以現在寫的是 `sha`；它下次發版時，把 `sha` 換成 `ref`
+   - CHANGELOG 與兩份 README 的版本
+
+   發 `issue-driven-dev` 之前，先跑 `bash plugins/issue-driven-dev/scripts/release-idd-binary.sh check`。結束碼是 1 時，先照那支程式開頭的步驟發布執行檔。
+2. 在這個 commit 上打同名的 tag，和 `main` 一起推。`P` 是 plugin，`V` 是要發布的版本：
+
+```bash
+P=issue-driven-dev V=7.2.0
+git tag "$P-v$V" main && git push --atomic origin main "$P-v$V"
+```
+
+3. 跑 `python3 scripts/marketplace-pins.py check`。它到 GitHub 確認每個 plugin 指定的是那個版本的 tag，tag 在 `main` 的歷史裡，而且那裡的版本和 `marketplace.json` 寫的相同。CI 的 `marketplace-pins` 跑的是同一支，所以先用 PR 準備發版的話，那個 PR 的這一項會一直是紅的。不要用 GitHub 的按鈕合併它，改在 `main` 上做第 1、2 步：按鈕不會推 tag，從合併到 tag 推上去之間沒有人裝得起來。讀不到 GitHub 時它印 `unknown`，結束碼是 2，和你的改動無關，重跑就好。
+
+推不上去時，先用 `git tag -d "$P-v$V"` 刪掉本機的 tag，把 `main` 更新好，再從第 2 步重來。不刪的話，tag 還指著更新之前的 commit。一個 commit 同時發兩個 plugin 時，兩個 tag 都打好，寫在同一個 `git push --atomic` 後面。
+
+`--atomic` 讓 commit 與 tag 一起成功，或一起失敗。分開推的話，中間有一段時間 `marketplace.json` 指向不存在的 tag，所有人都裝不起來。`/harness-devtools:plugin-deploy` 與 `/harness-devtools:plugin-update` 不會改 `source.ref`，`plugin-deploy` 還是先推 commit 才打 tag，所以先不要用它們發布這個 repo 的 plugin。
 
 ## Why a separate marketplace?
 
