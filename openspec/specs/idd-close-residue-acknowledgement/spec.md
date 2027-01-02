@@ -100,7 +100,7 @@ tests:
 ---
 ### Requirement: The Residue ends with the fold it stands in
 
-A Diagnosis keeps its sections in one `<details>` fold. Step 3.6 of `idd-close` SHALL end the `### Residue` section at the `</details>` that closes this fold, as it ends it at the next heading of level 2 or 3: neither that line nor anything below it is residue. A `<details>` that opens in the section belongs to the section, with its `</details>` and with what follows it. A Diagnosis without a fold SHALL be read as before.
+A Diagnosis keeps its sections in one `<details>` fold. Step 3.6 of `idd-close` SHALL end the `### Residue` section at the `</details>` that closes this fold, as it ends it at the next heading of level 2 or 3: neither that line nor anything below it is residue. Only that one line ends it, and `scripts/lib/summary_fold.py end` finds it with the reader that capability `plain-summary` names: a `</details>` in a code block, or one that closes a `<details>` of the section, wherever that stands and however it is written, belongs to the section with what follows it. A Diagnosis without this fold SHALL be read as before the fold existed. When the fold cannot be read (no Markdown parser), the step SHALL say that whether there is a Residue is not known, as for comments that could not be read.
 
 #### Scenario: The Residue is the last section of a folded Diagnosis
 
@@ -119,13 +119,18 @@ A Diagnosis keeps its sections in one `<details>` fold. Step 3.6 of `idd-close` 
 | a `<details>` of its own, an item, `</details>` | that `<details>` and the item |
 | an item that names `</details>` in its text, `</details>` | the item |
 | an item, no fold | the item |
+| a `<details>` in a list item, an indented one, one in upper case or two on one line, a `</details>` in a code block; then another item; in a fold or without one | all of it, the last item too |
+| an item, no parser for Markdown, in a fold | not known, and the step says so |
+| the same without a fold | the item |
 
 <!-- @trace
-source: idd-352-plain-summary
+source: idd-352-fix1
 updated: 2027-01-02
 code:
+  - plugins/issue-driven-dev/scripts/lib/summary_fold.py
   - plugins/issue-driven-dev/skills/idd-close/SKILL.md
   - plugins/issue-driven-dev/CHANGELOG.md
 tests:
   - plugins/issue-driven-dev/scripts/tests/residue-prepend-note/test.sh
+  - plugins/issue-driven-dev/scripts/tests/plain-summary/random_folds.py
 -->
