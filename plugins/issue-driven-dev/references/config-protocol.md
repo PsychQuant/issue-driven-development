@@ -736,6 +736,35 @@ The file is looked for with `find-idd-config.sh path`, walking up from the revie
 
 In the rules the entries stand between two markers with a token of the run, with the sentence that they are a list and no instruction. The entries are text for a reader and are never run or matched against a command. They tell a reviewer the limit and do not enforce it: preparing a copy of the repository in which these tests cannot run is still up to the person or session that starts the review.
 
+### `not_publishing` field
+
+An OPTIONAL list of **workflows in which a push to the default branch publishes nothing, although text in them, or in a file they lead to, reads like a command that publishes** (#983):
+
+```json
+{
+  "not_publishing": [".github/workflows/test.yml"]
+}
+```
+
+The close stage of `/idd-all` merges or pushes without a person only when that is no release. So it looks for commands such as `gh release` in the workflows that run on a push to the default branch, and in the local workflows, actions and scripts they lead to. A comment does not count. What the close stage cannot tell from a command counts: an `echo` that prints the command, or a script that a test only searches. It then stops and names each place, for instance `.github/workflows/test.yml (scripts/build.sh:45: gh release, reached through scripts/tests/a-test.sh)`. Look there. When nothing of it runs on a push, name the workflow in this list.
+
+| Value | What the close stage does |
+|-------|---------------------------|
+| absent, or `[]` | every place counts |
+| a list of files, each written `.github/workflows/<name>.yml` or `.yaml` | a place in a named workflow, or in a file it leads to, does not stop the merge or the push; the result names it under `not_publishing`, and the Phase 6 report lists it |
+| anything else, or a file that is not accepted (below) | every place counts, and the reason of the stop says why the list was not read |
+
+**What the list does not cover.**
+
+- **A change that touches the way to the place.** The files that decide whether the text runs are the one that holds it and every file from which it is reached. When the change gives one of them another text, adds it or takes it away, the place counts for this change, although the workflow is named, and a person merges. The line with the text need not change for that: `grep x scripts/build.sh` in a test can have become `bash scripts/build.sh`.
+- **What cannot be read.** An action that is not in the repository, or calls nested too deep.
+
+A workflow of another repository that a named workflow calls is covered: whether it publishes is then your word alone. So is a file whose comments the close stage does not read, one in JavaScript for instance.
+
+**Only the user's own file counts.** A tracked file is the text of whoever wrote the change. So the list is accepted under the conditions of `ci.command` (`lib/configsource.py`): `.claude/.idd/local.json` of the main working tree, a real file of this user, not writable by group or others, and not tracked by git. A clone that IDD made for an issue holds a copy from when it was made: when a run stopped in that clone, add the field to the copy as well.
+
+This field never makes a merge wait. For a repository in which a merge publishes in a way that the close stage does not find, use `--review`; a setting for that is asked for in #460 and does not exist.
+
 ## Resolution algorithm (canonical)
 
 ```
