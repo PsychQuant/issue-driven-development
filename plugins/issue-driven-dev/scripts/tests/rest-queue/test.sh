@@ -284,8 +284,10 @@ own_objects() { # → the directory of #5: a file through which one of its repos
   mv "$S/modules.away" "$T/.git/modules"; git -C "$d" status --porcelain 2>&1
 }
 next_failing() { # part-of-a-git-command how-often how [words] → next, with the git commands that hold that part failing so often; $S/tries has a line for each
-  # how: words (exit 128 with the words and the number of the try), leaves (the same, with a file left in the folder), lost (the
-  # same, with the git directory there removed), signal (ended by one), below (as git ends when a program it started was), half (the command without --dissociate, and then ended), repair (none is made to fail; before try n, from the second on, $REPAIR runs)
+  # how: words (exit 128 with the words and the number of the try), leaves (the same, with a file left in the folder), lost
+  # (the same, with the git directory there removed), signal (ended by one), below (as git ends when a signal ended a program
+  # it started), half (the command without --dissociate, and then ended), repair (none is made to fail; before try n, from the
+  # second on, $REPAIR runs)
   local real; real=$(command -v git)   # not in the line that sets PATH: it would find the shim
   mkdir -p "$S/git-shim"; : > "$S/tries"
   cat > "$S/git-shim/git" <<'GITSHIM'
@@ -1176,8 +1178,8 @@ assert_eq "tried again (the commit has a gitlink that .gitmodules does not name)
 # the temporary folder is below the working tree the run was started in: a git that looks for its repository would find that one
 new tried-lost 5 9; sub_repo one; with_subs one; subs_at_start; git -C "$T/lib/one" checkout -q -b mine HEAD~1
 next_failing "$SUBS" 1 lost "error: RPC failed"; rc=$?
-assert_eq "tried again (the git directory of the clone is gone): next exits 3, and the submodule of the started repository is as it was" "3|mine|old|" \
-  "$rc|$(git -C "$T/lib/one" symbolic-ref --short HEAD 2>&1)|$(cat "$T/lib/one/one.txt")|$(git -C "$T/lib/one" status --porcelain)"
+assert_eq "tried again (the git directory of the clone is gone): next exits 3, and the submodule of the started repository is as it was" "3||3|mine|old|" \
+  "$rc|$(cat "$S/out")|$(tries)|$(git -C "$T/lib/one" symbolic-ref --short HEAD 2>&1)|$(cat "$T/lib/one/one.txt")|$(git -C "$T/lib/one" status --porcelain)"
 # the suites do not wait; the seconds next prints are the ones it waits
 assert_eq "tried again: outside the suites it sleeps those seconds" "10 60" "$(python3 -B -c '
 import importlib.util, sys
