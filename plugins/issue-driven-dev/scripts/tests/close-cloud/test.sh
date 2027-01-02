@@ -244,7 +244,7 @@ step "$W/c3" 'DIAG_PICK=$(gh issue view' 'echo "RESIDUE=$RESIDUE_CONTENT"'
 assert_grep "Step 3.6: the residue of the trusted Diagnosis" "RESIDUE=- old logs stay" "$OUT"; assert_grep "… and the stranger's was passed over" "passed over 1 newer" "$OUT"
 step "$W/c3" 'gh issue close $NUMBER'
 assert_eq "Step 4: one closing summary, and the issue is closed" "0 1 closed" "$RC $(st 'sum(c["body"].startswith("## Closing Summary") for c in d["comments"]["7"])') $(st 'd["issues"]["7"]["state"]')"
-assert_grep "… and it prints the number of the summary, which Step 6.5 needs (#781)" "→ closing comment: $(st 'd["comments"]["7"][-1]["id"]')" "$OUT"
+assert_grep "… and it prints the number of the summary and of its issue, which Step 6.5 needs (#781)" "→ closing comment of #7: $(st 'd["comments"]["7"][-1]["id"]')" "$OUT"
 printf '#!/usr/bin/env bash\necho "$*" >> "%s/route.log"\n' "$W" > "$W/bin/idd-route"; chmod +x "$W/bin/idd-route"
 step "$W/c3" '# >>> routing-outcome'; assert_grep "Step 4.5: the outcome is read over REST" "--issue 7 --issue-repo o/r --outcome merged" "$(cat "$W/route.log" 2>/dev/null)"
 step "$W/c3" 'NOT_GREEN=""; TOTAL=0'; assert_grep "Step 6.5, the CI gate: what cannot be read is not green" "not green: UNREADABLE commit" "$OUT"

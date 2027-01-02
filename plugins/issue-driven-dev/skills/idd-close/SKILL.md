@@ -1324,7 +1324,7 @@ if [ -z "$CLOSING_COMMENT_ID" ]; then
   echo "ERROR: failed to extract comment ID from URL: $CLOSING_COMMENT_URL" >&2
   exit 1
 fi
-echo "→ closing comment: $CLOSING_COMMENT_ID"
+echo "→ closing comment of #$NUMBER: $CLOSING_COMMENT_ID"
 
 gh issue close $NUMBER --repo $GITHUB_REPO || {
   echo "ERROR: the closing comment is posted ($CLOSING_COMMENT_URL) but #$NUMBER is still open — do not run this block again, it would post a second summary. Only close it: gh issue close $NUMBER --repo $GITHUB_REPO (in a cloud session, in the same call after: . ${CLAUDE_PLUGIN_ROOT}/scripts/lib/cloud-gh.sh)" >&2
@@ -1554,7 +1554,7 @@ The contract is [`references/distribution-detection.md`](../../references/distri
 
 #### Detection
 
-Run it in the working tree of the repository whose change was closed: that is the one it judges. `--cwd` only says which plugin is meant when there are several.
+Run it in the working tree of the repository whose change was closed: that is the one it judges. `<CWD>` is the folder of this close in the same repository: it says which plugin comes first when there are several, and the commits and pull requests of an issue that says it left no change are looked for there.
 
 ```bash
 python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/distribution-sync.py" detect --cwd '<CWD>' --issue '<N>' --github-repo '<OWNER/REPO>'
@@ -1564,7 +1564,7 @@ It prints one JSON object:
 
 | Field | What to do |
 |---|---|
-| `ask` is `false` | There is nothing to sync, or `IDD_DISTRIBUTION_SYNC_PROMPT=false` switched the question off. Ask nothing, skip the remote-CI gate: [record](#record) without `--choice`, then the next step |
+| `ask` is `false` | There is nothing to sync, or `IDD_DISTRIBUTION_SYNC_PROMPT=false` switched the question off. Ask nothing, skip the remote-CI gate: [record](#record) without `--choice`, then the next step, 6.7 |
 | `ask` is `true` | `type` is the distribution type. First the remote-CI gate, then the question |
 | `candidates` has more than one name while `ask` is `true` and `type` begins with `plugin` (a marketplace host, #68) | Attended: AskUserQuestion which plugin is meant, the first three and Other; give its place in the list to `record` as `--candidate`, and write its name where `chain` and `options` name the first. Unattended: the first one, and `--note` says that it was taken from several |
 | `chain`, `options`, `saved` | The skills that publish, in their order; the label of each answer, by the word `--choice` takes; the file `record` reads |
@@ -1591,7 +1591,7 @@ fi
 echo "remote CI on ${SHA:-?}: $TOTAL check(s); not green: ${NOT_GREEN:-none}"
 ```
 
-Not green (a failing or running check, or `UNREADABLE`) → do not offer the sync: report those checks, [record](#record) with `--choice held`, and go on with the next step. **Zero checks is not green either:** they may not have registered yet, or remote CI may not be running at all. Ask the user whether this repository really has no remote CI; proceed only if they say so, and put that into the audit with `--note`.
+Not green (a failing or running check, or `UNREADABLE`) → do not offer the sync: report those checks, [record](#record) with `--choice held`, and go on with the next step, 6.7. **Zero checks is not green either:** they may not have registered yet, or remote CI may not be running at all. Ask the user whether this repository really has no remote CI; proceed only if they say so, and put that into the audit with `--note`.
 
 > **ORCHESTRATED BY /idd-all**（#392）：args 沒有 `UNATTENDED MODE` 時照常詢問；有的話不問，取 `skip — I'll sync manually later`，要跑的命令列進輸出（見〈Orchestrated close〉）。
 
@@ -1606,6 +1606,8 @@ Not green (a failing or running check, or `UNREADABLE`) → do not offer the syn
 > - **`skip — I'll sync manually later`** (`--choice skip`): the command is in the audit; the close is complete
 > - **`not applicable — this issue doesn't ship`** (`--choice not-applicable`): e.g. a test infra fix, an internal refactor, a docs-only change that reaches no user
 
+The person can also answer in their own words, such as "only the binary, not the plugin". Do what they say, and give `record` those words: `--choice '<the words>'`. What came of it goes into `--note`. AskUserQuestion and the Skill tool are tools of the agent: neither can stand in a bash block (#47).
+
 #### Record
 
 Whatever the outcome, append the `### Distribution Sync` audit to the closing comment of Step 4:
@@ -1614,7 +1616,7 @@ Whatever the outcome, append the `### Distribution Sync` audit to the closing co
 python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/distribution-sync.py" record --repo '<OWNER/REPO>' --comment-id '<COMMENT_ID>' --detected '<FILE>' --scrub-attested '<SCRUB>'
 ```
 
-`<COMMENT_ID>` is the number Step 4 printed, `<FILE>` is `saved`, `<SCRUB>` the privacy level of Step 4. Add to the same command, each only when it applies: `--choice` (only when `ask` was `true`), `--candidate <K>`, `--note '<one line>'`, and `--mention-attested '<names>'` with the list Step 4 passed: the whole comment is sent again through `gh-egress.sh`, which refuses a name nobody confirmed (exit 11).
+`<COMMENT_ID>` is the number Step 4 printed for this issue, `<FILE>` is `saved`, `<SCRUB>` the privacy level of Step 4. Add to the same command, each only when it applies: `--choice` (only when `ask` was `true`), `--candidate <K>`, `--note '<one line>'`, and `--mention-attested '<names>'` with the list Step 4 passed: the whole comment is sent again through `gh-egress.sh`, which refuses a name nobody confirmed (exit 11). A value with `<` or `>` in it is refused as a placeholder nobody filled in, so write a note without them; a `'` in a value is written `'\''`.
 
 #### Failure-mode summary
 
