@@ -210,29 +210,51 @@ class _Result:
         self.returncode, self.stdout, self.stderr = returncode, stdout, stderr
 
 
-def run_gh(args, stdin=None):
+def run_gh(args, stdin=None, *, strict=False):
     """Run gh with args (ghread.run_cmd). stdin: an open file to feed it, else nothing."""
     try:
         with open(os.devnull) as nothing:
-            return _Result(*ghread.run_cmd([gh_bin()] + args, stdin=nothing if stdin is None else stdin))
+            kwargs = {"errors": "strict"} if strict else {}
+            return _Result(*ghread.run_cmd([gh_bin()] + args, stdin=nothing if stdin is None else stdin, **kwargs))
     except ghread.Stop as exc:
         raise GhError(str(exc)) from exc
 
 
+def fixed_existing_work():
+    """Opt-in strict read contract of the trusted pre-checkout coordinator."""
+    return os.environ.get("IDD_EXISTING_WORK_REPO_ID") is not None
+
+
+def strict_json(raw):
+    def unique(pairs):
+        row = {}
+        for key, value in pairs:
+            if key in row:
+                raise ValueError("duplicate JSON key")
+            row[key] = value
+        return row
+    return json.loads(raw, object_pairs_hook=unique)
+
+
 def api(path, host=None, what="gh api", subj=None):
     """GET a REST path and return parsed JSON, or raise GhError with gh's stderr and a hint."""
-    r = run_gh(["api", path] + (["--hostname", host] if host else []))
+    strict = fixed_existing_work()
+    if strict:
+        if host not in (None, "github.com"):
+            raise GhError("fixed existing-work read has a different host")
+        host = "github.com"
+    r = run_gh(["api", path] + (["--hostname", host] if host else []), strict=strict)
     if r.returncode != 0:
         first = (r.stderr or "").strip().splitlines()[:1]
         raise GhError(f"{what} failed: {first[0] if first else f'gh exited {r.returncode}'}",
                       hint_for(r.stderr or "", subj or "the repository"), r.returncode)
     try:
-        return json.loads(r.stdout)
-    except json.JSONDecodeError as exc:
+        return strict_json(r.stdout) if strict else json.loads(r.stdout)
+    except ValueError as exc:
         raise GhError(f"{what} returned unparseable output") from exc
 
 
-def pages(path, query, host, what, subj, limit=None, keep=lambda item: True):
+def pages(path, query, host, what, subj, limit=None, keep=lambda item: True, validate=None):
     """Page a list endpoint (per_page=100) until a short page or `limit` kept items."""
     items, page = [], 1
     while True:
@@ -240,7 +262,11 @@ def pages(path, query, host, what, subj, limit=None, keep=lambda item: True):
         data = api(f"{path}?{q}per_page={PAGE}&page={page}", host, what, subj)
         if not isinstance(data, list):
             raise GhError(f"{what} returned a non-list page")
+        if validate is not None and len(data) > PAGE:
+            raise GhError(f"{what} returned an oversized page")
         for item in data:
+            if validate is not None:
+                validate(item)
             if keep(item):
                 items.append(item)
                 if limit is not None and len(items) >= limit:
@@ -439,7 +465,39 @@ def pr_list(a):
         # without an owner, return every pull request: the name is compared here
         by_state = keep
         keep = lambda it: by_state(it) and (it.get("head") or {}).get("ref") == a.head   # noqa: E731
-    items = pages(f"repos/{repo}/pulls", f"state={rest_state}", host, "pr-list", subject(repo), a.limit, keep)
+    validate = None
+    if fixed_existing_work():
+        seen = set()
+
+        def validate(row):
+            # Validate even rows discarded by the merged filter. A missing
+            # body/merge state is not an empty/non-merged PR observation.
+            try:
+                number = row["number"]
+                head, base = row["head"], row["base"]["repo"]
+                merged = row["merged_at"]
+                if (type(number) is not int or number <= 0 or number in seen
+                        or row["state"] not in ("open", "closed")
+                        or (rest_state != "all" and row["state"] != rest_state)
+                        or (row["body"] is not None and not isinstance(row["body"], str))
+                        or (merged is not None and not isinstance(merged, str))
+                        or (row["state"] == "open" and merged is not None)
+                        or type(base["id"]) is not int
+                        or str(base["id"]) != os.environ["IDD_EXISTING_WORK_REPO_ID"]
+                        or base["full_name"].lower() != repo.lower()
+                        or not isinstance(head["ref"], str) or not head["ref"]
+                        or not re.fullmatch(r"[0-9a-f]{40}", head["sha"])
+                        or row["html_url"].lower() != f"https://github.com/{repo}/pull/{number}".lower()):
+                    raise ValueError("wrong PR metadata")
+                for value in (row["created_at"], merged) if merged is not None else (row["created_at"],):
+                    if not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", value):
+                        raise ValueError("missing timestamp")
+                    datetime.datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ")
+                seen.add(number)
+            except (ValueError, TypeError, KeyError, AttributeError):
+                raise GhError("pr-list returned an incomplete or conflicting PR row") from None
+
+    items = pages(f"repos/{repo}/pulls", f"state={rest_state}", host, "pr-list", subject(repo), a.limit, keep, validate)
 
     def row_of(it):
         row = {}
@@ -471,6 +529,12 @@ def repo_view(a):
     obj = api(f"repos/{repo}", host, "repo-view", subject(repo))
     if not isinstance(obj, dict):
         raise GhError("repo-view returned a non-object")
+    if fixed_existing_work() and (type(obj.get("id")) is not int
+            or str(obj["id"]) != os.environ["IDD_EXISTING_WORK_REPO_ID"]
+            or str(obj.get("full_name")).lower() != repo.lower()
+            or str(obj.get("html_url")).lower() != f"https://github.com/{repo}".lower()
+            or not isinstance(obj.get("default_branch"), str) or not obj["default_branch"]):
+        raise GhError("repo-view returned conflicting fixed repository metadata")
     return {f: _repo_value(obj, f) for f in fields}
 
 

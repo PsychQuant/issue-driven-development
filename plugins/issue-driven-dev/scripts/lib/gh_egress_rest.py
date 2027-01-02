@@ -9,12 +9,15 @@ It turns the `gh issue create|comment|edit` arguments the wrapper forwards, and 
 sessions block; REST works everywhere, so this is the transport in every environment (one path, no environment branch).
 
   create        gh api repos/R/issues -X POST --input - --jq .html_url               stdin {"title",…}
+                with --intake-receipt: fixed GitHub.com writer/repo, exact payload, one full JSON POST response
   comment       gh api repos/R/issues/N/comments -X POST --input - --jq .html_url    stdin {"body"}
   edit-comment  gh api repos/R/issues/comments/ID -X PATCH --input - --jq .html_url  stdin {"body"}
   edit          the label / assignee add & remove calls (--silent), then
                 gh api repos/R/issues/N -X PATCH --input - --jq .html_url            stdin {"title","body","milestone"}
                 (no PATCH fields: the URL of the first read is printed)
   pr-create     gh api repos/R/pulls -X POST --input - --jq .html_url                stdin {"title","body","head","base"}
+                with --draft: same POST, draft:true, validate JSON creation receipt before output
+                with --draft-receipt: fixed writer/repo/refs/text, same draft POST with exact checks before and after
   pr-edit       gh api repos/R/pulls/N -X PATCH --input - --jq .html_url             stdin {"title","body"} (#832)
 
 Every call carries `--hostname` when the host is known: from HOST/OWNER/REPO, a URL, GH_REPO or the git remote. A bare
@@ -34,9 +37,10 @@ counted (#858).
 
 A login GitHub does not assign is named in a warning on stderr; the exit code stays 0, because the issue was written.
 
-Stdout on success: one URL line (issue URL for create / edit, comment URL for comment / edit-comment); on failure
-stdout stays empty (gh's JSON error body goes to stderr with gh's message and an optional `hint:`). An answer without a
-URL is a failure.
+Stdout on success: one URL line (issue URL for ordinary create / edit, comment URL for comment / edit-comment);
+opt-in intake and pinned draft receipts emit compact original creation evidence instead, with no raw POST response. On failure
+stdout stays empty (ordinary gh's JSON error body goes to stderr with gh's message and an optional `hint:`;
+pinned receipt modes use only a generic diagnostic). An answer without the required URL or receipt is a failure.
 Exit: 14 for anything this translator refuses (unsupported flag, missing title or issue, extra
 positional, unknown milestone or label, a list that is not CSV, no repository, both --body and --body-file); 12 when a
 body / title / body file is not UTF-8; 18 when an edit would drop a heading of the body (#345); otherwise the exit code
@@ -46,6 +50,7 @@ Matches `gh issue` where REST differs: labels must already exist (REST would sil
 lists are CSV; milestones match open milestones by title, ignoring case; `edit --milestone ""` removes the
 milestone; removing a label the issue does not carry is a no-op.
 """
+import hashlib
 import json
 import os
 import re
@@ -60,7 +65,8 @@ import heading_keep  # noqa: E402  (#345: the headings an edit would drop)
 VALUE_FLAGS = {
     "create": {"--repo": "repo", "-R": "repo", "--title": "title", "-t": "title", "--body": "body", "-b": "body",
                "--body-file": "body_file", "-F": "body_file", "--label": "label", "-l": "label",
-               "--assignee": "assignee", "-a": "assignee", "--milestone": "milestone", "-m": "milestone"},
+               "--assignee": "assignee", "-a": "assignee", "--milestone": "milestone", "-m": "milestone",
+               "--intake-receipt": "intake_receipt"},
     "comment": {"--repo": "repo", "-R": "repo", "--body": "body", "-b": "body", "--body-file": "body_file",
                 "-F": "body_file"},
     "edit": {"--repo": "repo", "-R": "repo", "--title": "title", "-t": "title", "--body": "body", "-b": "body",
@@ -68,14 +74,15 @@ VALUE_FLAGS = {
              "--remove-label": "remove_label", "--add-assignee": "add_assignee",
              "--remove-assignee": "remove_assignee", "--milestone": "milestone", "-m": "milestone"},
     "edit-comment": {"--repo": "repo", "-R": "repo", "--body-file": "body_file", "-F": "body_file"},
-    "pr-create": {"--repo": "repo", "-R": "repo", "--title": "title", "-t": "title", "--body": "body", "-b": "body",
+    "pr-create": {"--draft-receipt": "draft_receipt", "--repo": "repo", "-R": "repo", "--title": "title", "-t": "title", "--body": "body", "-b": "body",
                   "--body-file": "body_file", "-F": "body_file", "--base": "base", "-B": "base", "--head": "head",
                   "-H": "head"},
     "pr-edit": {"--repo": "repo", "-R": "repo", "--title": "title", "-t": "title", "--body": "body", "-b": "body",
                 "--body-file": "body_file", "-F": "body_file"},
 }
 BOOL_FLAGS = {"edit": {"--remove-milestone": "remove_milestone", "--allow-heading-loss": "allow_heading_loss"},
-              "edit-comment": {"--allow-heading-loss": "allow_heading_loss"}}
+              "edit-comment": {"--allow-heading-loss": "allow_heading_loss"},
+              "pr-create": {"--draft": "draft"}}
 LIST_KEYS = {"label", "assignee", "add_label", "remove_label", "add_assignee", "remove_assignee"}
 
 
@@ -110,6 +117,8 @@ def parse(verb, args):
         if key in LIST_KEYS:
             opts.setdefault(key, []).extend(csv_fields(value, flag))
         else:
+            if key in {"intake_receipt", "draft_receipt"} and key in opts:
+                raise Refuse(f"pass --{key.replace('_', '-')} once")
             opts[key] = value
 
     while i < len(args):
@@ -197,7 +206,7 @@ class Target:
             self.repo = m[1]
         return url, kind == "pull"
 
-    def call(self, tail, args, payload=None):
+    def call(self, tail, args, payload=None, *, strict=False):
         """gh api repos/R<tail> with payload on stdin (an unlinked temp file)."""
         stdin = None
         try:
@@ -205,8 +214,9 @@ class Target:
                 stdin = tempfile.TemporaryFile(mode="w+", encoding="utf-8")
                 json.dump(payload, stdin, ensure_ascii=False)
                 stdin.seek(0)
+            kwargs = {"strict": True} if strict else {}
             return gh_rest.run_gh(["api", f"repos/{self.repo}{tail}"] + args
-                                  + (["--hostname", self.host] if self.host else []), stdin)
+                                  + (["--hostname", self.host] if self.host else []), stdin, **kwargs)
         except OSError as exc:
             raise gh_rest.GhError(str(exc))
         finally:
@@ -314,15 +324,119 @@ def issue_target(pos, opts, verb):
     return Target((host, repo), n)
 
 
+def exact_json(raw):
+    """Parse the original strictly decoded JSON receipt, rejecting ambiguous keys."""
+    def unique_object(pairs):
+        row = {}
+        for key, value in pairs:
+            if key in row:
+                raise ValueError("duplicate receipt key")
+            row[key] = value
+        return row
+    return json.loads(raw, object_pairs_hook=unique_object)
+
+
+def exact_github_read(path):
+    result = gh_rest.run_gh(["api", path, "--hostname", "github.com"], strict=True)
+    if result.returncode:
+        raise ValueError("remote read unavailable")
+    return exact_json(result.stdout)
+
+
+def create_intake_receipt(opts, body):
+    """Native fixed-user, exact-payload receipt from the actual gated POST.
+
+    The caller must already have canonical approval and the winning durable
+    reservation. This transport is not the approval, journal or a retry API.
+    It never infers authorization from a digest or from a successful read.
+    """
+    if set(opts) - {"repo", "title", "body", "body_file", "intake_receipt"}:
+        raise Refuse("intake receipt supports only title and body, not metadata changes")
+    spec = opts.get("repo", "")
+    if not re.fullmatch(r"(?:github\.com/)?[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", spec):
+        raise Refuse("intake receipt requires an explicit GitHub.com repository")
+    try:
+        host, repo = gh_rest.split_repo(spec)
+    except gh_rest.UsageError:
+        raise Refuse("invalid intake repository")
+    if host not in (None, "github.com"):
+        raise Refuse("intake receipt requires GitHub.com")
+    to = Target("github.com/" + repo)
+    pin = re.fullmatch(r"([1-9][0-9]{0,18}):([1-9][0-9]{0,18}):([0-9a-f]{64}):([0-9a-f]{64})",
+                       opts["intake_receipt"])
+    if not pin:
+        raise Refuse("invalid intake receipt binding")
+    repo_id, actor_id = map(int, pin.groups()[:2])
+    req, digest = pin.groups()[2:]
+
+    def positive_id(value):
+        return type(value) is int and 0 < value <= 2**63 - 1
+
+    title = opts["title"]
+    marker = f"<!-- idd:online-intake={req} -->"
+    actual = hashlib.sha256(title.encode("utf-8") + b"\0" + body.encode("utf-8")).hexdigest()
+    if (not positive_id(repo_id) or not positive_id(actor_id) or digest != actual
+            or "\0" in title or "\0" in body
+            or body.count(marker) != 1 or marker not in body.splitlines()):
+        raise Refuse("intake identity or exact approved title/body does not match")
+    web = f"https://github.com/{repo}"
+    api = f"https://api.github.com/repos/{repo}"
+
+    def identity_matches():
+        actor = exact_github_read("user")
+        details = exact_github_read(f"repos/{repo}")
+        return (isinstance(actor, dict) and isinstance(details, dict)
+                and positive_id(actor.get("id")) and actor["id"] == actor_id
+                and positive_id(details.get("id")) and details["id"] == repo_id
+                and isinstance(details.get("full_name"), str) and details["full_name"].lower() == repo.lower()
+                and isinstance(details.get("html_url"), str) and details["html_url"].lower() == web.lower())
+
+    try:
+        if not identity_matches():
+            raise Refuse("intake writer or repository identity changed; no POST sent")
+    except (gh_rest.GhError, ValueError, TypeError, OSError, RecursionError):
+        raise Refuse("intake writer or repository identity unavailable; no POST sent")
+
+    # The full positive response is the creation evidence. Never scrape a
+    # URL, replace the original payload with the current mutable body, or
+    # issue a second POST after an uncertain response.
+    try:
+        r = to.call("/issues", ["-X", "POST", "--input", "-"], {"title": title, "body": body}, strict=True)
+        if r.returncode == 0:
+            receipt = exact_json(r.stdout)
+            number, issue_id, user = receipt["number"], receipt["id"], receipt["user"]
+            url = receipt["html_url"]
+            if (positive_id(number) and positive_id(issue_id)
+                    and isinstance(user, dict) and positive_id(user.get("id")) and user["id"] == actor_id
+                    and "pull_request" not in receipt and receipt["state"] == "open"
+                    and receipt["title"] == title and receipt["body"] == body
+                    and isinstance(url, str) and url.lower() == f"{web}/issues/{number}".lower()
+                    and isinstance(receipt["repository_url"], str) and receipt["repository_url"].lower() == api.lower()
+                    and identity_matches()):
+                print(json.dumps({"schema_version": 1, "status": "created", "repo": repo,
+                                  "request_id": req, "payload_sha256": digest, "issue": number,
+                                  "issue_state": "open", "native_identity": {"repo_id": repo_id,
+                                  "writer_id": actor_id, "issue_id": issue_id}, "url": url}, sort_keys=True))
+                return 0
+    except (ValueError, TypeError, KeyError, AttributeError, OSError, RecursionError, gh_rest.GhError):
+        pass
+    # No raw response or diagnostic, which could repeat the issue text or
+    # credentials. The winning journal remains outcome-unknown.
+    print("✗ gh-egress: intake POST outcome not confirmed; readback required. No replay.", file=sys.stderr)
+    return 1
+
+
 def create(opts, pos):
     if pos:
         raise Refuse(f"`create` takes no positional arguments; got: {' '.join(pos)}")
     if not opts.get("title"):
         raise Refuse("`create` needs --title (the REST API requires a title)")
-    to = Target(opts.get("repo"))
+    to = None if "intake_receipt" in opts else Target(opts.get("repo"))
     body = body_of(opts)
     if body is None:   # non-interactive `gh issue create` refuses a missing body; it catches a body lost upstream
         raise Refuse("`create` needs --body or --body-file (gh issue create refuses without one when not interactive)")
+    if "intake_receipt" in opts:
+        return create_intake_receipt(opts, body)
     to.settle()
     payload = {"title": opts["title"], "body": body}
     if opts.get("label"):
@@ -409,20 +523,148 @@ def edit(opts, pos):
     return 0
 
 
+def create_draft_receipt(opts, body):
+    """Exact same-repo draft receipt for the already-authorized fixed writer.
+
+    A pin is evidence of the frozen intent, not authorization or permission
+    to retry. GitHub accepts refs, not a compare-and-swap on their SHAs.
+    """
+    if not opts.get("draft"):
+        raise Refuse("draft receipt requires --draft")
+    spec = opts.get("repo", "")
+    if not re.fullmatch(r"(?:github\.com/)?[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", spec):
+        raise Refuse("draft receipt requires an explicit GitHub.com repository")
+    try:
+        host, repo = gh_rest.split_repo(spec)
+    except gh_rest.UsageError:
+        raise Refuse("invalid draft repository")
+    if host not in (None, "github.com"):
+        raise Refuse("draft receipt requires GitHub.com")
+    to = Target("github.com/" + repo)
+    pin = re.fullmatch(r"([1-9][0-9]{0,18}):([1-9][0-9]{0,18}):([0-9a-f]{40}):([0-9a-f]{40}):([0-9a-f]{64}):([0-9a-f]{64})",
+                       opts["draft_receipt"])
+    if not pin:
+        raise Refuse("invalid draft receipt binding")
+    rid, writer = map(int, pin.groups()[:2])
+    base_sha, head_sha, digest, location = pin.groups()[2:]
+    title, base_ref, branch = opts["title"], opts["base"], opts["head"]
+
+    def positive(value):
+        return type(value) is int and 0 < value <= 2**63 - 1
+
+    def branch_name(value):
+        return (re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_./-]{0,254}", value)
+                and ".." not in value and not value.endswith(".")
+                and all(part and not part.startswith(".") and not part.endswith(".lock")
+                        for part in value.split("/")))
+
+    text_hash = hashlib.sha256((title + "\0" + body).encode("utf-8")).hexdigest()
+    ref_hash = hashlib.sha256((repo.lower() + "\0" + base_ref + "\0" + branch).encode("utf-8")).hexdigest()
+    if (not positive(rid) or not positive(writer) or digest != text_hash or location != ref_hash
+            or "\0" in title or "\0" in body or not branch_name(base_ref) or not branch_name(branch)
+            or branch == base_ref or head_sha == base_sha):
+        raise Refuse("draft identity, refs or exact title/body does not match")
+
+    web = f"https://github.com/{repo}"
+
+    def repository(row):
+        return (isinstance(row, dict) and positive(row.get("id")) and row["id"] == rid
+                and isinstance(row.get("full_name"), str) and row["full_name"].lower() == repo.lower())
+
+    def check_remote():
+        actor, remote = exact_github_read("user"), exact_github_read(f"repos/{repo}")
+        if (not positive(actor["id"]) or actor["id"] != writer or not repository(remote)
+                or not isinstance(remote.get("html_url"), str) or remote["html_url"].lower() != web.lower()):
+            raise ValueError("draft authority changed")
+        for name, sha in ((branch, head_sha), (base_ref, base_sha)):
+            row = exact_github_read(f"repos/{repo}/git/ref/heads/{name}")
+            if (row["ref"] != "refs/heads/" + name or row["object"]["type"] != "commit"
+                    or row["object"]["sha"] != sha):
+                raise ValueError("draft ref changed")
+
+    failures = (ValueError, TypeError, KeyError, AttributeError, OSError, RecursionError, gh_rest.GhError)
+    try:
+        check_remote()
+    except failures:
+        raise Refuse("draft writer, repository or refs unavailable or changed; no POST sent")
+
+    # Never settle to a renamed target, fall back to ready, or issue a second POST.
+    try:
+        payload = {"title": title, "body": body, "head": branch, "base": base_ref, "draft": True}
+        result = to.call("/pulls", ["-X", "POST", "--input", "-"], payload, strict=True)
+        if result.returncode == 0:
+            row = exact_json(result.stdout)
+            n, pid = row["number"], row["id"]
+            if (positive(n) and positive(pid) and row["state"] == "open" and row["draft"] is True
+                    and positive(row["user"]["id"]) and row["user"]["id"] == writer
+                    and row["title"] == title and row["body"] == body
+                    and isinstance(row["html_url"], str)
+                    and row["html_url"].lower() == f"{web}/pull/{n}".lower()
+                    and all(row[label]["ref"] == ref and row[label]["sha"] == sha
+                            and repository(row[label]["repo"])
+                            for label, ref, sha in (("head", branch, head_sha), ("base", base_ref, base_sha)))):
+                check_remote()
+                print(json.dumps({"schema_version": 1, "status": "created", "repo": repo,
+                                  "repo_id": rid, "writer_id": writer, "pr": n, "pr_id": pid,
+                                  "state": "open", "draft": True, "base_ref": base_ref, "base": base_sha,
+                                  "branch": branch, "head": head_sha, "text_sha256": digest,
+                                  "url": row["html_url"]}, sort_keys=True))
+                return 0
+    except failures:
+        pass
+    print("✗ gh-egress: draft POST outcome not confirmed; readback required. No replay.", file=sys.stderr)
+    return 1
+
+
 def pr_create(opts, pos):
-    """Open a pull request (#832): title, body, head and base, and nothing else."""
+    """Open a pull request (#832); explicit --draft uses the same gate and a checked receipt."""
     if pos:
         raise Refuse(f"`pr-create` takes no positional arguments; got: {' '.join(pos)}")
     for key in ("title", "base", "head"):
         if not opts.get(key):
             raise Refuse(f"`pr-create` needs --{key}")
-    to = Target(opts.get("repo"))
+    to = None if "draft_receipt" in opts else Target(opts.get("repo"))
     body = body_of(opts)
     if body is None:   # a body lost upstream must not open a pull request without one
         raise Refuse("`pr-create` needs --body or --body-file")
-    to.settle()
-    return to.run("/pulls", ["-X", "POST"] + WRITE,
-                  {"title": opts["title"], "body": body, "head": opts["head"], "base": opts["base"]})
+    if "draft_receipt" in opts:
+        return create_draft_receipt(opts, body)
+    settled_url, _ = to.settle()
+    payload = {"title": opts["title"], "body": body, "head": opts["head"], "base": opts["base"]}
+    if not opts.get("draft"):
+        return to.run("/pulls", ["-X", "POST"] + WRITE, payload)
+    # A single draft POST only. On ambiguous response, do not retry, convert to
+    # ready, or output a success URL. The caller must reconcile through a read.
+    payload["draft"] = True
+    r = to.call("/pulls", ["-X", "POST", "--input", "-"], payload)
+    if r.returncode == 0:
+        try:
+            receipt = json.loads(r.stdout or "")
+            url = receipt["html_url"]
+            target = urllib.parse.urlsplit(url)
+            settled = urllib.parse.urlsplit(settled_url)
+            base, head = receipt["base"], receipt["head"]
+            branch_owner, separator, branch_ref = opts["head"].partition(":")
+            if not separator:
+                branch_ref = branch_owner
+                expected_head = head["repo"]["full_name"].lower() == to.repo.lower()
+            else:
+                expected_head = head["repo"]["full_name"].split("/")[0].lower() == branch_owner.lower()
+            if (receipt["draft"] is True and receipt["state"] == "open"
+                and not re.search(r"\s", url)
+                and target.scheme == settled.scheme and target.netloc.lower() == settled.netloc.lower()
+                and not target.query and not target.fragment
+                and re.fullmatch(r"/" + re.escape(to.repo) + r"/pull/[1-9][0-9]*", target.path, re.I)
+                and base["ref"] == opts["base"] and base["repo"]["full_name"].lower() == to.repo.lower()
+                and expected_head and head["ref"] == branch_ref):
+                print(url)
+                return 0
+        except (ValueError, TypeError, KeyError, AttributeError):
+            pass
+    print(f"✗ gh-egress: draft POST outcome not confirmed for {to.subj}; "
+          "readback required. Inspect matching open PR before any retry; no ready-PR fallback.",
+          file=sys.stderr)
+    return own_code(r.returncode) if r.returncode else 1
 
 
 def pr_edit(opts, pos):

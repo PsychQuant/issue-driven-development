@@ -45,7 +45,9 @@ spawn_audit_bad() { # → the BAD lines of the watcher's log, counted; a log tha
 field() { python3 -c 'import json,sys; d=json.loads(sys.stdin.read() or "{}"); v=d.get(sys.argv[1], "<missing>"); print(v)' "$1"; }
 
 new_scenario() { # name [workflow-file-content-on-main] → sets S (scenario dir), C (clone), SHA
-  S="$WORK/$1"; mkdir -p "$S/gh" "$S/o"; C="$S/clone"
+  # A scenario label is not an allocation key: loops can reuse it (or collide in $RANDOM).
+  S=$(git_fixture_mktemp "$WORK/$1-XXXXXX") || exit 1
+  mkdir -p "$S/gh" "$S/o"; C="$S/clone"
   git_fixture_init "$S/o/r.git" -b main --bare
   git_fixture_init "$C" -b main
   git -C "$C" remote add origin "$S/o/r.git"
@@ -283,7 +285,7 @@ assert_eq "a reusable publishing workflow nothing calls on push does not stop th
 pr_scenario editsci; mkdir -p "$C/.github/workflows"; printf 'on: push\n' > "$C/.github/workflows/new.yml"
 git -C "$C" add .github; work_commit "ci (#7)"; pr_fixture "$SHA"; rm "$S/gh/comments.json"; verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE"; run_stage
 stop_case "a change that edits CI" "edits CI"
-pr_scenario behind; git -C "$WORK/behind/clone" stash -q 2>/dev/null; ( cd "$WORK" && rm -rf behind-other && git clone -q "$S/o/r.git" behind-other && cd behind-other && echo x > g.txt && git add g.txt && git -c user.name=t -c user.email=t@e commit -q -m other && git push -q origin main ); run_stage
+pr_scenario behind; git -C "$C" stash -q 2>/dev/null; ( cd "$WORK" && rm -rf behind-other && git clone -q "$S/o/r.git" behind-other && cd behind-other && echo x > g.txt && git add g.txt && git -c user.name=t -c user.email=t@e commit -q -m other && git push -q origin main ); run_stage
 stop_case "a branch that fell behind the default branch" "behind"
 pr_scenario queue; echo '{"data":{"repository":{"mergeQueue":{"id":"MQ"}}}}' > "$S/gh/mq.json"; run_stage
 stop_case "a merge queue on the default branch" "merge queue"
@@ -291,7 +293,7 @@ pr_scenario closing; echo '[{"url": "https://example.test/issues/7"}]' > "$S/gh/
 stop_case "the PR body would close the issue" "guardrail 3"
 # spec-example: idd-pr-hitl-modes / forms of a close keyword
 for body in "after merge run /idd-close #7" "fixes o/r#5" "Resolves: https://github.com/o/r/issues/5" "**fixes** #5" "__Closes__: #5" "fixes https://www.github.com/o/r/issues/5" "*resolved* **#5**"; do
-  pr_scenario "trap-$RANDOM"; echo "$RANDOM" >> "$C/f.txt"; git -C "$C" commit -q -am "x (#7)" -m "$body"; SHA=$(git -C "$C" rev-parse HEAD)
+  pr_scenario trap; echo "$RANDOM" >> "$C/f.txt"; git -C "$C" commit -q -am "x (#7)" -m "$body"; SHA=$(git -C "$C" rev-parse HEAD)
   pr_fixture "$SHA"; rm "$S/gh/comments.json"; verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE"; run_stage
   stop_case "commit body: $body" "guardrail 3"
 done
@@ -503,11 +505,11 @@ open(d + "/issue-body.html", "w").write(f"<h{n}>{html.escape(heading.lstrip('# '
 EOF
 }
 for cell in open "" "todo: ask" "Resolved" "resolvedish"; do   # #835
-  pr_scenario "clarity-status-$RANDOM"; clarity_row "### Clarity Surface" "$cell"; run_stage
+  pr_scenario clarity-status; clarity_row "### Clarity Surface" "$cell"; run_stage
   stop_case "Clarity Surface, Status '$cell'" "open question"
 done
 for cell in resolved dismissed passed "resolved @ 2026-12-01 (reason: x)"; do
-  pr_scenario "clarity-status-$RANDOM"; clarity_row "### Clarity Surface" "$cell"; run_stage; merged_case "Clarity Surface, Status '$cell'"
+  pr_scenario clarity-status; clarity_row "### Clarity Surface" "$cell"; run_stage; merged_case "Clarity Surface, Status '$cell'"
 done
 pr_scenario clarity-nostatus; clarity_row "### Clarity Surface" "done" "Answer"; run_stage; stop_case "a Clarity Surface table without a Status column" "open question"
 pr_scenario clarity-progress; clarity_row "## Current Status" "in progress"; run_stage; merged_case "a progress table under another heading is not a clarity table"
