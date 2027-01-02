@@ -10,7 +10,7 @@ Two layers, and no third:
 
 A declaration is "this PR addresses the issue"; a mention is context and decides nothing (#366).
 
-scripts/release-scope.py asks another question, what a release is about, and nothing is blocked by its answer. For it `SAYS`
+scripts/release-scope.py asks another question, what a release is about, and nothing is blocked by its answer. For it `behind`
 also finds the numbers behind such a word elsewhere in the text. No other caller reads that (#1004).
 
 Users: scripts/check-existing-work.sh (one number at a time: `precise`, `declares`), scripts/pr-ref-index.py
@@ -23,9 +23,9 @@ import re
 GUARD = r'(?<![A-Za-z0-9_/-])'                     # what may not stand before `#`
 DECL = re.compile(r'^\s*(refs|closes|fixes|resolves)\b', re.I)
 COMMIT_REFS = re.compile(r'^\s*refs\b', re.I)      # a commit message declares with `Refs` only (E6)
-# `- a second thing. **Closes** #5, #6`, or the word and then a list of numbers below it
-SAYS = re.compile(r'(?<![\w-])(?:refs?|close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b\**:?\**'
-                  r'(?:\s+#\d+(?!\d)(?:(?:\s*[,、&]\s*|\s+and\s+)#\d+(?!\d))*|\s*\n(?:\s*[-*+]\s+#\d+(?!\d)[^\n#]*)+)', re.I)
+WORDS = re.compile(r'(?<![\w-])(?:refs?|close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b\*{0,2}:?\*{0,2}', re.I)
+INLINE = re.compile(r'\s{1,9}#\d+(?!\d)(?:(?:\s{0,9}[,、&]\s{0,9}|\s{1,9}and\s{1,9})#\d+(?!\d))*', re.I)
+ITEM = re.compile(r'\s{0,9}(?:[-*+]|\d{1,3}[.)])\s{1,9}(?:\[[ xX]\]\s{1,9})?(#\d+)(?!\d)[^\n]*')
 FENCE = re.compile(r'^\s*(`{3,}|~{3,})(.*)$')     # a fence line: its run of backticks or tildes, then the rest
 
 
@@ -106,3 +106,19 @@ def numbers(body, rx=DECL):
             _found(line, seen, declared)
     _found(body, set(), mentioned)
     return declared, mentioned
+
+
+def behind(text):
+    """The issue numbers behind a declaring word, wherever in a line: `- a thing. **Closes** #5, #6`. Or the first number of
+    each item of a list right below such a word. `text` holds no code: a caller that reads Markdown takes it out first."""
+    out, seen = [], set()
+    for m in WORDS.finditer(text):
+        at = INLINE.match(text, m.end())
+        if at:
+            _found(at.group(), seen, out)
+            continue
+        item = ITEM.match(text, m.end()) if text[m.end():m.end() + 1] == "\n" else None
+        while item:
+            _found(item.group(1), seen, out)
+            item = ITEM.match(text, item.end())
+    return out

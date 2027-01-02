@@ -34,7 +34,8 @@ case "$2" in
   marketplace) [ "$4" = acme/shop ] || { echo "no marketplace at $4" >&2; exit 1; }
                echo '{"shop-market": {}}' > known_marketplaces.json ;;
   install) [ "$3" = alpha@shop-market ] || { echo "Plugin $3 not found" >&2; exit 1; }
-           printf '{"plugins": {"%s": [{"version": "1.3.0", "gitCommitSha": "%s"}]}}' "$3" "$INSTALLED" > installed_plugins.json
+           mkdir -p here/.claude-plugin; printf '{"name": "alpha", "dependencies": [%s]}' "${NEEDS:-}" > here/.claude-plugin/plugin.json
+           printf '{"plugins": {"there@shop-market": [], "%s": [{"version": "1.3.0", "gitCommitSha": "%s", "installPath": "%s"}]}}' "$3" "$INSTALLED" "$PWD/here" > installed_plugins.json
            [ -z "${WARN:-}" ] || echo "⚠ Warning: $WARN" ;;
   list) all='[{"id": "alpha@shop-market", "errors": ['"${BROKEN:-}"']}]'; printf '%s' "${LIST:-$all}" ;;
 esac
@@ -197,6 +198,8 @@ note '### Breaking
 for line in '- 移除舊指令（BREAKING）(#6)' '- 移除舊指令【BREAKING】(#6)' '- **Breaking:** x (#6)' '- **Breaking for direct consumers**: x (#6)' '- Breaking change: x (#6)' '- The other name（breaking）。 (#6)' '- x [breaking] (#6)'; do
   note "$line"; number "marked: $line" "major|2.0.0" "x (#6)"
 done
+note '- A long sentence with `code
+  in it`. **BREAKING**: `x` is another command (#6)'; number "marked behind code that goes over two lines" "major|2.0.0" "x (#6)"
 note '### Breaking changes
 
 - x (#6)'; number "a heading Breaking changes with an entry" "major|2.0.0" "x (#6)"
@@ -294,7 +297,7 @@ assert_exit "what names an issue: … and the exit code says it" 1 "$RC"
 
 START; mkdir -p "$R/docs"; echo f > "$R/plugins/alpha/a.sh"; commit "part one"; A1=$(g rev-parse HEAD); echo f > "$R/docs/x"; commit "part two"; A2=$(g rev-parse HEAD); merged 32 "$A1" "$A2"
 echo f > "$R/plugins/alpha/b.sh"; commit "Merge pull request #30 from acme/by-hand"; direct
-pull 32 "Rebased" '<!-- such as: Closes #6 -->\n**Closes** #21\n\nFixes:\n\n- #22 the first\n- #23'; push; run --plugin alpha
+pull 32 "Rebased" '<!-- such as: Closes #6 -->\n**Closes** #21, and the text `<!--`\n\nFixes:\n\n- #22 the first (see #7)\n- [x] #23\n\nIt ends with `-->`.'; push; run --plugin alpha
 assert_eq "what names an issue: a rebased pull request whose last commit is beside the plugin, and a title written by hand" \
   "$(g rev-parse --short=12 HEAD)|Merge pull request #30 from acme/by-hand|b.sh|names no issue; PR #30
 PR #32|Rebased|a.sh|#21, #22, #23" "$(of change)"
@@ -494,6 +497,10 @@ WARN='dependency "x@y" was not installed' BROKEN='"Dependency \"x@y\" is not ins
 assert_eq "installed: … and why it does not load, without what was said already" "0 alpha|dependency \"x@y\" was not installed
 alpha|Dependency \"z@y\" is not installed
 alpha|Hook load failed" "$RC $(of warning)"
+NEEDS='"there", {"name": "x", "marketplace": "y"}, {"name": "zz", "marketplace": "other"}' WARN='dependency "x@y" was not installed' BROKEN='"Dependency \"x@y\" is not installed"' \
+  inst acme/shop alpha 1.3.0 $SHA7
+assert_eq "installed: a dependency that is missing and that Claude Code does not name" "0 alpha|dependency \"x@y\" was not installed
+alpha|dependency \"zz@other\" is not installed, and the install did not say so: does allowCrossMarketplaceDependenciesOn of marketplace.json name its marketplace?" "$RC $(of warning)"
 LIST='error: unknown option' inst acme/shop alpha 1.3.0 $SHA7
 assert_eq "installed: a Claude Code that does not say whether it loads" "0 1" "$RC $(of warning | grep -c 'not known whether the plugin loads')"
 CLAUDE_CODE_PLUGIN_CACHE_DIR="$W/of-the-user" inst acme/shop alpha 1.3.0 $SHA7; assert_exit "installed: another folder for plugins that the user set is left alone" 0 "$RC"

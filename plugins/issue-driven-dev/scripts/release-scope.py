@@ -85,10 +85,11 @@ MERGE_SUBJECT = re.compile(r"Merge pull request #(\d{1,9}) from ")
 BANG = re.compile(r"[a-z]+(\([^)]*\))?!: ")
 # the word as a mark: bold, in brackets, in a heading or at the start of an entry; a sentence about the word is none, and nor is
 # code. In small letters it is one at the start of an entry or a heading and in brackets, when it is not about breaking something
-MARK = re.compile(r"\*\*\W*BREAKING\b|[(\[（【]BREAKING\b|^#+\s.*\bBREAKING\b|^[-*+]\s+\W*BREAKING\b"
+MARK = re.compile(r"\*\*\W{0,9}BREAKING\b|[(\[（【]BREAKING\b|^#+\s.*\bBREAKING\b|^[-*+]\s+\W*BREAKING\b"
                   r"|(?<!\b[Nn]o )(?<!\b[Nn]on-)\bBREAKING[ -]CHANGES?\s*:"
                   r"|(?i:(?:^(?:#+|[-*+])\s+\W*|[(\[（【])breaking(?:[ -]changes?\b|\s+for\b|\s*[^\w\s]|\s*$))")
-CODE = re.compile(r"`[^`\n]*`")
+# a span of code, which ends with its paragraph, its entry of a list or its heading
+CODE = re.compile(r"(?<!`)(`+)(?!`)(?:[^\n]|\n(?!\s*(?:\n|\Z|[-*+]\s|#{1,6}\s)))*?(?<!`)\1(?!`)")
 ADDED = re.compile(r"###\s+(added|新增)", re.I)
 HEADING = re.compile(r"(#{1,6})\s")
 ENTRY = re.compile(r"[-*+] ")
@@ -110,6 +111,26 @@ def plain(text):
 
 def row(*cells):
     print("\t".join(plain(c) for c in cells), flush=True)
+
+
+def without_code(text):
+    """The lines of a Markdown text, as many as before, without what is code in them."""
+    outside = dict(issuerefs._numbered_outside_fences(text))
+    lines = [outside.get(i, "") for i in range(text.count("\n") + 1)]
+    return CODE.sub(lambda m: "x" + "\n" * m.group().count("\n"), "\n".join(lines)).split("\n")
+
+
+def without_comments(text):
+    """A Markdown text without its HTML comments, such as the hints of a template."""
+    kept = []
+    while "<!--" in text:
+        before, _, rest = text.partition("<!--")
+        _, end, after = rest.partition("-->")
+        if not end:
+            break
+        kept.append(before)
+        text = after
+    return "".join(kept) + text
 
 
 class Repo:
@@ -155,9 +176,8 @@ class Repo:
 
     def said(self, text, rx=issuerefs.DECL):
         """The issue numbers that a text says it is about. Code is an example and says nothing."""
-        text = re.sub(r"<!--.*?-->", "", self.own.sub("#", text), flags=re.S)      # such as the hints of a template
-        outside = CODE.sub("x", "\n".join(issuerefs._outside_fences(text)))
-        return set(issuerefs.numbers(text, rx)[0]) | set(issuerefs.numbers("\n".join(issuerefs.SAYS.findall(outside)))[1])
+        text = without_comments("\n".join(without_code(self.own.sub("#", text))))
+        return set(issuerefs.numbers(text, rx)[0]) | set(issuerefs.behind(text))
 
     def file(self, commit, path, links=5):
         """The text of a file of a commit; None when it has none there. A link to another file of the commit is followed."""
@@ -391,6 +411,7 @@ class Changelog:
                 self.path, before = path, repo.file(plugin.base, old) or ""
                 break
         now = sections(text) if self.path else []
+        self.marks = {line for line, bare in zip(text.split("\n"), without_code(text)) if MARK.search(bare)} if self.path else set()
         then, known, last = {}, set(before.split("\n")), number(plugin.published)
         for h, lines in sections(before):
             then.setdefault(h, []).extend(lines)
@@ -432,14 +453,11 @@ class Changelog:
         """Is there an entry under a heading Added?"""
         return any(text for _, text in self.below(ADDED.match))
 
-    @staticmethod
-    def mark(line):
-        return bool(MARK.search(CODE.sub("x", line)))
 
     def marked(self):
         """The lines that are marked BREAKING. A heading with nothing below it is none."""
-        full = {line for line, text in self.below(self.mark) if text}
-        return [x for x in self.pending if self.mark(x) and (x in full or not HEADING.match(x))]
+        full = {line for line, text in self.below(self.marks.__contains__) if text}
+        return [x for x in self.pending if x in self.marks and (x in full or not HEADING.match(x))]
 
     def says(self, numbers):
         return "pending" if numbers & self.pending_numbers else "released" if numbers & self.released_numbers else "no"
@@ -913,8 +931,24 @@ def same_files(args, commit):
     return then == now
 
 
+def absent(found, installed, full, known):
+    """The dependencies of the installed plugin that are not there, and that the install did not name. `claude plugin list` names
+    only the first one."""
+    try:
+        with open(os.path.join(found["installPath"], MANIFEST), encoding="utf-8") as f:
+            needs = json.load(f).get("dependencies")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return []       # a plugin needs no plugin.json, and a broken one is an error of the list
+    names = []
+    for n in needs if isinstance(needs, list) else []:
+        name, market = (n.get("name"), n.get("marketplace")) if isinstance(n, dict) else (str(n).partition("@")[0], str(n).partition("@")[2])
+        names.append(f"{name}@{market or full.partition('@')[2]}")
+    return [f'dependency "{n}" is not installed, and the install did not say so: does allowCrossMarketplaceDependenciesOn of '
+            "marketplace.json name its marketplace?" for n in names if n not in installed and n not in known]
+
+
 def broken(text, full, known):
-    """What `claude plugin list --json` says against the installed plugin. A dependency that the install named already is left out."""
+    """What `claude plugin list --json` says against the installed plugin. A dependency that is named already is left out."""
     try:
         errors = next(p for p in json.loads(text) if p["id"] == full).get("errors") or []
     except (ValueError, KeyError, TypeError, AttributeError, StopIteration):
@@ -955,6 +989,7 @@ def installed(args):
             found = read("installed_plugins.json")["plugins"][full][0]
             version, commit = found.get("version"), found.get("gitCommitSha") or ""
             warnings = [x[x.index("Warning:") + 8:].strip() for x in warnings]
+            warnings += absent(found, read("installed_plugins.json")["plugins"], full, " ".join(warnings))
             warnings += broken(run("list", "--json"), full, " ".join(warnings))
         except (Unread, KeyError, IndexError, TypeError, AttributeError) as e:
             row("unknown", args.plugin, e if isinstance(e, Unread) else "the records of Claude Code could not be read")

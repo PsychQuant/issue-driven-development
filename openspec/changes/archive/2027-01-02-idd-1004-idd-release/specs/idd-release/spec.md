@@ -34,7 +34,7 @@ A plugin that downloads an executable SHALL have a row `binary` for each sign of
 | a commit that no pull request brought, with `Refs #21` in its text | #21 |
 | a pull request whose text has `- a thing. Refs acme/shop#21` and `- this fixes #22, #23`, and #24 in its title | #21 to #24 |
 | `Refs #6` in code, `<!-- Closes #6 -->`, or `other/repo#6` | not #6 |
-| `**Closes** #21`, or `Fixes:` with the list `- #22 the first`, `- #23` below it | #21 to #23 |
+| `**Closes** #21`, or `Fixes:` with the list `- #22 the first (see #7)`, `- [x] #23` below it | #21 to #23 |
 | a commit written by hand, `Merge pull request #30 from acme/x`, for which GitHub names no pull request | the commit, which names that pull request |
 | the two commits of a pull request that was rebased, also when only the first one changed the plugin | one row, the pull request |
 | `Merge main (#22)` inside a pull request | not #22 |
@@ -167,7 +167,7 @@ The steps the repository describes for its own releases SHALL be followed, also 
 
 ### Requirement: A released version is installed once more
 
-After a release `release-scope.py installed` SHALL install the plugin from its marketplace into an empty configuration, as somebody new does, and compare the version and the commit with the released ones. For a source that is a path Claude Code records the tip of the default branch, so a later commit of that branch in which the folder of the plugin is the same SHALL count as the released one. It SHALL leave the configuration of the user alone, and SHALL pass on what Claude Code warns about, such as a dependency it did not find, and the errors it has when it loads the plugin: a plugin of the right version that does not load is no good release. When they differ, `/idd-release` SHALL say what is installed, SHALL NOT delete the tag or force a push, and the repair is the next version.
+After a release `release-scope.py installed` SHALL install the plugin from its marketplace into an empty configuration, as somebody new does, and compare the version and the commit with the released ones. For a source that is a path Claude Code records the tip of the default branch, so a later commit of that branch in which the folder of the plugin is the same SHALL count as the released one. It SHALL leave the configuration of the user alone, and SHALL pass on what Claude Code warns about, such as a dependency it did not find, each dependency that is missing and that it did not name, and the errors it has when it loads the plugin: a plugin of the right version that does not load is no good release. When they differ, `/idd-release` SHALL say what is installed, SHALL NOT delete the tag or force a push, and the repair is the next version.
 
 #### Scenario: A released version is installed once more
 
@@ -180,6 +180,7 @@ After a release `release-scope.py installed` SHALL install the plugin from its m
 | --- | --- | --- |
 | the version and the commit | `ok` | 0 |
 | the same, and Claude Code cannot load it, such as for a hook that is broken | a row `warning` for each error, and `ok` | 0 |
+| the same, and a dependency is missing that `marketplace.json` does not allow | a row `warning` with its name, and `ok` | 0 |
 | the version, and a later commit of the default branch with the same files of the plugin | `ok`, and it says so | 0 |
 | another version, or another commit | `wrong`, with what was expected | 1 |
 | the version and another commit, and the clone cannot be read to compare them | `unknown`, with the reason | 2 |

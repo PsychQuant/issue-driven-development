@@ -191,7 +191,7 @@ if is_unattended_for "$CWD"; then echo "UNATTENDED: print the check, ask nothing
 
 有 `warning` 列時一起說出來。版本與 commit 仍然算通過，但要分清楚是哪一種：
 
-- 「was not installed」：空的設定裡沒有別的 marketplace，所以相依的 plugin 裝不到。名稱是這一版新加的相依時，確認它寫對了。
+- 「was not installed」：空的設定裡沒有別的 marketplace，所以相依的 plugin 裝不到。名稱是這一版新加的相依時，確認它寫對了。`@` 後面是這個 marketplace 自己的名稱時，就是名稱寫錯，或那個 plugin 沒有列進來：當成下一種。
 - 其他的，例如「is not installed」（`marketplace.json` 的 `allowCrossMarketplaceDependenciesOn` 沒有列出那個 marketplace）或「Hook load failed」：使用者裝了也不能用。上一版沒有這個錯誤的話，就是這一版壞了，修好之後發下一個號碼。
 
 repo 自己的步驟裡，寫著發布之後要做的，這時候做完。
