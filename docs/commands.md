@@ -156,7 +156,7 @@ What a person does about each group: remove the `parking-lot` label (or apply it
 
 **Goal**: Create a well-documented GitHub issue. Issue is the human ↔ AI interface; this is the canonical entry point. Source can be a description, a `.docx`, a Telegram chat, an Apple Mail thread, an Apple Note, or any mix — the skill enforces the **attachment-preservation rule** (anything extractable is uploaded to the `attachments` release; manually-fallback-only when an MCP tool genuinely fails). On a public repository nothing is uploaded until you say so, your own screenshots included: the skill asks once, and without an answer (or in an unattended run) the issue lists file name, size and SHA-256 with the words「公開 repo，未上傳」. The same question is asked when it is not known whether the repository keeps its attachments off GitHub (the folder you run in is no clone of it and its config does not name it, #420), and it covers creating the `attachments` release on a repository that is not under your own account; a release that is already there is used.
 
-**Syntax**: `/idd-issue [description or path to .docx] [--target ...] [--parent N] [--blocked-by M,...] [--bundle-mode ordered|unordered] [--mention login[,...]] [--no-upload] [--cwd /path/to/clone]`, or `/idd-issue last [#N #M ...] [--target ...] [--mention ...]`
+**Syntax**: `/idd-issue [description or path to .docx] [--target ...] [--parent N] [--blocked-by M,...] [--bundle-mode ordered|unordered] [--mention login[,...]] [--no-upload] [--evidence credible|sourced] [--cwd /path/to/clone]`, or `/idd-issue last [#N #M ...] [--target ...] [--mention ...]`
 
 **Options**:
 
@@ -170,6 +170,7 @@ What a person does about each group: remove the `parking-lot` label (or apply it
 | `--bundle-mode ordered \| unordered` | Create an epic + N children; `ordered` also wires a Blocked-by chain. Mutually exclusive with group mode. |
 | `--no-upload` | Keep the attachments of this run on your machine (#420): copied to `.claude/.idd/attachments/issue-<N>/`, ignored by git, listed on the issue with path and SHA-256, no upload and no question. `"attachments_mode": "local"` in the config does it for every run. Only a machine that has the files can read them. |
 | `--cwd /path/to/clone` | The clone whose `attachments_mode` counts for the attached files, and where files that are not uploaded are kept (#420). Default: the folder of the session. It does not change the target. Without a clone of the target or a configuration that names it, you are asked before anything is uploaded. |
+| `--evidence credible\|sourced` | `sourced`: every factual statement needs a source, and the ones without are listed in `### Unsourced claims` (#625). The same flag is on `/idd-diagnose`, `/idd-verify`, `/idd-close` and `/idd-all`; the label `evidence:sourced` and `evidence_mode` in the config do it without the flag. Default: `credible`, nothing changes. See [`evidence-modes.md`](../plugins/issue-driven-dev/references/evidence-modes.md) |
 | `--mention login[,login2,...]` | Force the 5-step collaborator-tagging protocol ([`rules/tagging-collaborators.md`](../plugins/issue-driven-dev/rules/tagging-collaborators.md)); cannot fail open. |
 
 **Decision points (AskUserQuestion branches)**:
@@ -254,13 +255,14 @@ What a person does about each group: remove the `parking-lot` label (or apply it
 
 **Goal**: RCA for bugs, requirements decomposition for features, current-state analysis for refactors. Produces a Diagnosis comment posted on the issue, **with a Complexity verdict** that routes the next step (`Simple` → `/idd-implement`; `Plan` → `/idd-plan`; `Spectra` → `/spectra-discuss`). Includes Layer V (vagueness) pre-check and IC_R011 sister-concern surfacing.
 
-**Syntax**: `/idd-diagnose #N [#N ...] [--cwd /path/to/clone]`
+**Syntax**: `/idd-diagnose #N [#N ...] [--evidence credible|sourced] [--cwd /path/to/clone]`
 
 **Options**:
 
 | Flag | Effect |
 |---|---|
 | `#N` (positional) | Issue to diagnose; multiple `#N` = batch mode (sequential, per-issue diagnosis comment + auto-update) |
+| `--evidence credible\|sourced` | `sourced`: the Root Cause, Impact and Risks sections carry sources, and a statement without one is added to the table on the issue (#625) |
 | `--cwd /path/to/clone` | Run all `git` / `gh` against the given local clone (cross-repo support, v2.40.0+) |
 
 **Decision points**:
@@ -440,7 +442,7 @@ In cluster mode the gate runs for each issue. A `meeting` issue is refused with 
 
 **Goal**: Cross-AI verification of code changes against the issue's stated requirements. **6 reviewers**: 5 parallel `Agent(subagent_type=general-purpose)` (Requirements / Logic / Security / Regression / Devil's Advocate) + 1 background Codex CLI (gpt-5.5 xhigh). They cannot see each other's findings. Master + pointer comment SOP.
 
-**Syntax**: `/idd-verify [#N [#N ...]] [engine] [--loop] [--pr N] [--commits N] [--branch X] [--since REF] [--cwd ...]`
+**Syntax**: `/idd-verify [#N [#N ...]] [engine] [--loop] [--pr N] [--commits N] [--branch X] [--since REF] [--evidence credible|sourced] [--cwd ...]`
 
 **Options — engine**:
 
@@ -466,6 +468,7 @@ In cluster mode the gate runs for each issue. A `meeting` issue is refused with 
 |---|---|
 | `#N` (positional, single or multi) | Issues being verified. Multiple = **cluster verify mode** (v2.34.0+): findings rendered per-issue, aggregate verdict applies to PR overall. |
 | `--loop` | Wrap verify-then-fix iteration in a ralph-loop driver (see [#ralph-loop](#ralph-loop)) |
+| `--evidence credible\|sourced` | `sourced`: one reviewer opens every source of the issue and its Diagnosis; one that does not say what the statement says is Blocking (#625) |
 | `--cwd /path/to/clone` | Cross-repo |
 
 **Recovery protocol** (v2.59.0+, #52 / Step 2.5): a reviewer returns its report as text and the coordinator saves it as `findings_<role>.md` in the round's directory (`~/.cache/idd/verify/…`). When one of the 5 Claude reviewers returned none, or answered only `PROMPT NOT READ`:
@@ -495,13 +498,14 @@ The devil's advocate reads the four reports, so 2.5b and 2.5c for a missing lens
 
 **Goal**: Write the closing summary, then close the issue. Refuses to close if the Implementation Complete checklist has unticked `- [ ]` items. For cluster-PR closures, writes per-issue closing summaries (no merged superblob).
 
-**Syntax**: `/idd-close #N [#N ...]`
+**Syntax**: `/idd-close #N [#N ...] [--evidence credible|sourced]`
 
 **Options**:
 
 | Flag | Effect |
 |---|---|
 | `#N` | Issue(s) to close. Multi-`#N` = cluster close: PR must be merged; each issue gets its own closing summary derived from `git log --grep "#N"` on the PR commit range. |
+| `--evidence credible\|sourced` | `sourced`: refuse while a row of `### Unsourced claims` is open (#625) |
 
 **Decision points**:
 
@@ -563,7 +567,7 @@ The devil's advocate reads the four reports, so 2.5b and 2.5c for a missing lens
 
 **In a cloud session**: cloud sessions run `/idd-all` itself, from the plugin the setup script installs; it ends at `verified` with a pull request, and asks first only for the conditions it lists (#416, #778).
 
-**Syntax**: `/idd-all [#N | 'issue description' | rest] [--pr | --no-pr] [--review] [--stop <mode>] [--keep-branch] [--accept-no-cross-model] [--cwd ...]`
+**Syntax**: `/idd-all [#N | 'issue description' | rest] [--pr | --no-pr] [--review] [--stop <mode>] [--keep-branch] [--accept-no-cross-model] [--evidence credible|sourced] [--cwd ...]`
 
 **Options**:
 
@@ -578,6 +582,7 @@ The devil's advocate reads the four reports, so 2.5b and 2.5c for a missing lens
 | `--review` | Stop at `verified`: no merge, no close ("awaiting human acceptance" wording). Without a stop mode only Blocking findings are fixed |
 | `--stop <mode>` | When the verify-and-fix loop stops: `early`, `exhaustive-blocking` or `exhaustive-all` (config: `verify_stop.mode`, #595). Together with `--review` it says how deep to fix and a person still merges: `--review --stop exhaustive-all` fixes the In-scope fix findings too (#886) |
 | `--accept-no-cross-model` | When the Codex quota is used up, go on without the cross-model reviewer and without asking; such a run is never merged automatically. An unattended run does this by itself (#629) |
+| `--evidence credible\|sourced` | Passed on to every skill of the run. `sourced`: nothing is merged or closed while a statement has no source (#625) |
 | `--keep-branch` | Keep the run's branch after the merge. Without it the branch is deleted, remote and local, and the report lists the commands that restore it (#644) |
 | `--cwd /path/to/clone` | Cross-repo |
 
@@ -796,6 +801,7 @@ Session holds up to 50 scheduled tasks. Times are local timezone. Recurring task
 |---|---|
 | Target-repo resolution (6-mechanism algorithm) | [`references/config-protocol.md`](../plugins/issue-driven-dev/references/config-protocol.md) |
 | Attachment handling rule (download / parse) | [`rules/process-attachments.md`](../plugins/issue-driven-dev/rules/process-attachments.md) |
+| A source behind every statement (`--evidence`, `evidence_mode`) | [`references/evidence-modes.md`](../plugins/issue-driven-dev/references/evidence-modes.md) |
 | Collaborator tagging 5-step protocol | [`rules/tagging-collaborators.md`](../plugins/issue-driven-dev/rules/tagging-collaborators.md) |
 | Cross-repo `--cwd` substitution rules | [`references/cross-repo-cwd.md`](../plugins/issue-driven-dev/references/cross-repo-cwd.md) |
 | PR vs direct-commit path resolution | [`references/pr-flow.md`](../plugins/issue-driven-dev/references/pr-flow.md) |

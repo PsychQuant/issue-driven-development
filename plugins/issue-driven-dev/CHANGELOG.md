@@ -215,6 +215,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   read or names no file, a file that the Diagnosis lists as not changed or strikes out, a name that fits no file or
   several. CHANGELOG, README, `plugin.json` and `marketplace.json` do not count. A single issue and rest mode do not change, and other open pull requests are not looked at. Texts that
   said `/idd-all #N #M --pr` makes one cluster PR now name `idd-implement`. Change `idd-374-issue-overlap`.
+- **An issue can ask for a source behind every statement (#625).** With `--evidence sourced`, the label
+  `evidence:sourced` or `evidence_mode` in the configuration, `/idd-issue` and `/idd-diagnose` write a pointer behind each
+  factual statement and list the ones without a source in `### Unsourced claims`. `/idd-verify` opens every pointer and
+  blocks when the passage does not say what the statement says. `/idd-close`, and the merge in `/idd-all`, wait until no row
+  is open. Copies of papers and web pages stay on this machine. Without the setting nothing changes.
+  Change `idd-625-evidence-modes`.
 
 ### Changed
 
