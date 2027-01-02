@@ -85,9 +85,9 @@ REF_RE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-ref.py" --repo "$GITHUB
 git log --oneline -E --grep="$REF_RE"
 ```
 
-**這個 repo 自己寫在前面也算（#993）。** `--repo OWNER/REPO` 是 issue 所在的 repo。這時 commit 寫 `#N` 或 `OWNER/REPO#N` 都是這張 issue（完整寫法不分大小寫，前面不得緊鄰 `[A-Za-z0-9_./-]`）；前面是別的 repo，仍是別的 issue。只認傳進去的那個名稱：repo 改名之前、以舊名稱寫的 commit 不算。呼叫端一律傳 `--repo`；沒有填或不是 `OWNER/REPO` 時 script 以 exit 2 停下，不退回只找 `#N`，因為那樣會安靜地漏掉 commit。
+**這個 repo 自己寫在前面也算（#993）。** `--repo OWNER/REPO` 是 issue 所在的 repo。這時 commit 寫 `#N` 或 `OWNER/REPO#N` 都是這張 issue（完整寫法不分大小寫，前面不得緊鄰 `[A-Za-z0-9_./-]`）；前面是別的 repo，仍是別的 issue。只認傳進去的那個名稱：`idd-verify` Step 0.5、`idd-report` 與 `idd-reorganize` 先用 `repo-current.py` 取現行名稱，改名之前以舊名稱寫的 commit 不算；其他步驟用手上的名稱，它還是舊名稱時，前面寫新名稱的 commit 不算。呼叫端一律傳 `--repo`；沒有填或不是 `OWNER/REPO` 時 script 以 exit 2 停下，不退回只找 `#N`，因為那樣會安靜地漏掉 commit。
 
-`--then " scope"` 讓一段文字接在號碼後面（`#N scope`）。呼叫點：`idd-update` Step 3、`idd-close` Step 1、Step 1.6（含 `scripts/close-final-state.py`，它以 `-E` 讀 pattern）與 Step 4.5、`idd-issue` Step 4.8、`idd-verify` Step 0.5、`idd-comment` 回覆的查證、`idd-all-chain` 的報告、`idd-report`、`idd-reorganize`，以及直接 import 模組的 `scripts/marketplace-members.py`（縮小發布候選；沒有 `--github-repo` 時不知道是哪個 repo，只找 `#N`）、`scripts/ic-stale.py` 與 `scripts/no-repo-change.py`。`idd-verify` Step 0.7 比對的是已經抽出的 `#N` 清單，用整行比對（`grep -qx`）。`scripts/tests/commit-issue-ref` 檢查以上各點。
+`--then " scope"` 讓一段文字接在號碼後面（`#N scope`）。呼叫點：`idd-update` Step 3、`idd-close` Step 1、Step 1.6（含 `scripts/close-final-state.py`，它以 `-E` 讀 pattern）、Step 4.5、cluster 結案的各份摘要與 `--retroactive` 的 Step 2、`idd-issue` Step 4.8、`idd-verify` Step 0.5、`idd-comment` 回覆的查證、`idd-all-chain` 的報告、`idd-report`、`idd-reorganize`，以及直接 import 模組的 `scripts/marketplace-members.py`（縮小發布候選；沒有 `--github-repo` 時不知道是哪個 repo，只找 `#N`）、`scripts/ic-stale.py` 與 `scripts/no-repo-change.py`。`idd-verify` Step 0.7 比對的是已經抽出的 `#N` 清單，用整行比對（`grep -qx`）。`scripts/tests/commit-issue-ref` 檢查以上各點。
 
 ## 為什麼不用 GraphQL 的 `CrossReferencedEvent`
 
@@ -106,7 +106,7 @@ issue 所在的 repo 與放程式的 repo 是兩個 repo 時（issue tracker 與
 | 另一個 host 上的 repo | 不查 | 呼叫端印出「沒有查」，不當成「沒有 PR」 |
 | 沒有 `origin`，或 URL 讀不成一個 repo | 不查 | 與 #813 之前相同 |
 
-第一列的完整寫法只用在讀已合併 PR 的兩個呼叫端（`marketplace-members.py`、`ic-stale.py`）。會擋人的檢查（`check-existing-work.sh`、`idd-close` Step 1.5 與 1.55）在 issue 的 repo 裡照舊只認 `#N`。
+第一列的完整寫法只用在讀已合併 PR 的兩個呼叫端（`marketplace-members.py`、`ic-stale.py`）。會擋人的檢查（`check-existing-work.sh`、`idd-close` Step 1.5 與 1.55），以及同樣讀已合併 PR 的 `idd-close` Step 4.5 與 `no-repo-change.py`，在 issue 的 repo 裡照舊只認 `#N`。
 
 第二列因為只認完整寫法，fork 與無關的 clone 不會誤中：它們的 PR 不會在號碼前面寫 issue repo 的名字。宣告與提及的分法、時序檢查（PR 不得早於 issue）與上面相同。
 

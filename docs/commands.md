@@ -501,7 +501,7 @@ The devil's advocate reads the four reports, so 2.5b and 2.5c for a missing lens
 
 | Flag | Effect |
 |---|---|
-| `#N` | Issue(s) to close. Multi-`#N` = cluster close: PR must be merged; each issue gets its own closing summary derived from `git log --grep "#N"` on the PR commit range. |
+| `#N` | Issue(s) to close. Multi-`#N` = cluster close: PR must be merged; each issue gets its own closing summary derived from the commits of the PR that reference it (`#N`, or this repository's own `OWNER/REPO#N`). |
 
 **Decision points**:
 
