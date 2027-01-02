@@ -303,7 +303,7 @@ What a person does about each group: remove the `parking-lot` label (or apply it
 
 | Stage | Question |
 |---|---|
-| `EnterPlanMode` review | Approve (→ TDD) / Revise (with feedback; plan is PATCHed and we re-enter plan mode) / Abort (→ `/idd-update` phase = `needs-fix`, stop) |
+| `EnterPlanMode` review | Approve (→ TDD) / Revise (with feedback; plan is PATCHed and we re-enter plan mode) / Abort (→ the phase stays `diagnosed`, stop) |
 | Step 2.5 mid-plan tangential observations | `file all` / `file selected` / `skip` (IC_R011) |
 | Complexity is `Simple` | Confirm "you really want the extra approval gate?" |
 | Complexity is `Spectra` | Warn "you should be in `/spectra-discuss`" + confirm or abort |

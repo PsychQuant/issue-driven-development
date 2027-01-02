@@ -236,7 +236,7 @@ step() { # needle [leading code] → runs the block as the Bash tool does, each 
   { [ ! -f "$W/vars" ] || cat "$W/vars"; printf '%s\n' "${2:-}"; printf '%s\n' "$b" | sed 's/^  N="19" .*$/  N=7/; s/^Skill(skill=.*/echo "CALLED ${IMPL_ARGS:-}"/'
     printf ': > "%s"\nfor v in %s; do eval "x=\\${$v-}"; printf "%%s=%%q\\n" "$v" "$x" >> "%s"; done\n' "$W/vars" "$VARS" "$W/vars"; } > "$W/block.sh"
   [ -e "$W/spectra-bin/spectra" ] || { mkdir -p "$W/spectra-bin"; printf '#!/bin/sh\necho ok\n' > "$W/spectra-bin/spectra"; python3 -c 'import os,sys; os.chmod(sys.argv[1], 0o755)' "$W/spectra-bin/spectra"; }   # … and Spectra is installed
-  OUT="$(cd "$C" && PATH="$W/spectra-bin:$PATH" CLAUDE_PLUGIN_ROOT="${ROOT:-$PLUGIN}" N=7 COMMIT_COUNT=1 $SH "$W/block.sh" 2>&1)"; RC=$?; }
+  OUT="$(cd "$C" && PATH="$W/spectra-bin:$PATH" CLAUDE_PLUGIN_ROOT="${ROOT:-$PLUGIN}" N=7 $SH "$W/block.sh" 2>&1)"; RC=$?; }
 var() { sed -n "s/^$1=//p" "$W/vars"; }
 
 # spec-example: cloud-session-runtime / a cloud run ends with an open pull request at verified
@@ -274,6 +274,7 @@ whole_run() { # name [stop mode of the config, #886]
   assert_eq "… one pull request, from the branch onto main" "1 $B main" "$(st '"%d %s %s" % (len(d["pulls"]), d["pulls"][0]["head"]["ref"], d["pulls"][0]["base"]["ref"])')"
   body="$(st 'd["pulls"][0]["body"]')"
   assert_grep "… whose text says that the run never merges or closes" "it never merges or closes" "$body"
+  assert_grep "… how many commits it has (#892)" "- [x] Implement (1 commits)" "$body"
   assert_grep "… and that verify was Claude-only" "Claude-only (the Codex leg did not run)" "$body"
   assert_grep "… and that it is ready to merge, a stop mode or not (#886)" "Verify gate clean — ready to merge" "$body"
   step 'PRC_DIR='; assert_grep "Phase 5 again: the open pull request is reused" "reusing https://github.com/o/r/pull/77" "$OUT"
@@ -354,6 +355,19 @@ assert_grep "… in a local session it degrades as before" "→ Path: direct-com
 new ralph3; git checkout -q -b idd/7-x; echo repos/o/r > "$CLOUD_GH/fail"; ralph PR unattended idd/7-x
 assert_exit "… when the default branch cannot be read it stops, and does not degrade onto the branch" 1 "$RC"
 refute_grep "… (no degrade)" "Path: direct-commit" "$OUT"
+# #350: a branch the run goes on with has commits; the degrade would leave them behind and do the work again
+for where in local cloud; do
+  new "ralph-$where"; git checkout -q -b idd/7-x; echo work >> f.txt; git commit -q -am "feat: half of it (#7)"; H=$(git rev-parse HEAD)
+  [ "$where" = local ] || export CLAUDE_CODE_REMOTE=true
+  ralph PR unattended idd/7-x; assert_exit "Step 0.6, $where, on a branch with a commit of its own: stops" 1 "$RC"
+  refute_grep "… (no degrade)" "Path: direct-commit" "$OUT"
+  assert_grep "… and says why, and what to install" "idd/7-x has 1 commit(s) that are not on origin/main" "$OUT"; assert_grep "…" "claude plugin install ralph-loop" "$OUT"
+  assert_eq "… still on the branch, with its commit" "idd/7-x $H" "$(git branch --show-current) $(git rev-parse idd/7-x)"
+  git update-ref -d refs/remotes/origin/main; ralph PR unattended idd/7-x
+  assert_eq "… also when the commits cannot be counted" "1 idd/7-x $H" "$RC $(git branch --show-current) $(git rev-parse idd/7-x)"
+  unset CLAUDE_CODE_REMOTE
+done
+new ralph3b; git checkout -q -b idd/7-x; echo repos/o/r > "$CLOUD_GH/fail"
 export N=7; ralph PR unattended ""; assert_exit "Step 0.6 without BRANCH, on the branch of #7: stops" 1 "$RC"; refute_grep "… (no degrade)" "Path: direct-commit" "$OUT"
 git branch -q -m idd/7-x idd/7; ralph PR unattended ""; assert_grep "… also on idd/7, the branch of a title without a slug (#935)" "FATAL: Step 0.6: BRANCH is empty" "$OUT"; git branch -q -m idd/7 idd/7-x
 unset N; rm "$CLOUD_GH/fail"; ralph PR unattended ""
@@ -373,6 +387,10 @@ for t in "|attended" "PR|" "pr|attended"; do
   assert_exit "Phase 3a with the tuple '$t' stops" 1 "$RC"; refute_grep "… and idd-implement is not called" CALLED "$OUT"
 done
 tuple PR attended idd/7-x; step 'IMPL_ARGS="#$N'; assert_grep "… and a whole tuple passes --pr-by-caller on" "--pr-by-caller" "$OUT"
+refute_grep "… and names no Verify when Phase 2 printed none with rows to repair" "Verify report" "$OUT"
+# #350: an issue that is gone on with after a verify that failed
+{ cat "$W/vars"; block 'IMPL_ARGS="#$N' | sed "s|^OPEN_VERIFY=''|OPEN_VERIFY='https://github.com/o/r/issues/7#issuecomment-9'|; s/^Skill(skill=.*/echo \"CALLED \$IMPL_ARGS\"/"; } > "$W/block.sh"
+assert_grep "Phase 3a tells idd-implement to repair the rows of the Verify first" "FIRST read the Verify report https://github.com/o/r/issues/7#issuecomment-9" "$(N=7 bash "$W/block.sh" 2>&1)"
 mainwork() { new "$1"; echo stray >> f.txt; git commit -q -am "fix: stray (#7)"; }   # what a lost branch block leads to: commits on main
 for b in "" main; do
   mainwork "wrong${b:-none}"; tuple PR attended "$b"; step 'PRC_DIR='

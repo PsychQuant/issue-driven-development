@@ -32,7 +32,8 @@ start   begins a run and prints the list and the token of the run. A run whose l
         modes would be written below C (IDD_STOP_LOG there or relative, or unset with the default file there), or when the
         CI gate has no configuration for this repository (idd-ci-gate.sh status, #856); and it writes the state only after its whole output was written, so that a token nobody got never counts.
         The open pull requests are read here too (#940): it prints which of them the run takes over before any issue, and why
-        a person is needed for each of the others. A list that cannot be read begins no run.
+        a person is needed for each of the others. A list that cannot be read begins no run, and one of
+        PR_LIMIT or more no new run (#955): the existing-work check could say clear of no issue.
 next    hands out the open pull requests first (#940), each as the one issue it declares, with "pr" and "resume_branch" beside
         "next": those of this account, from a branch idd/N or idd/N-… of this repository into the default branch, that
         nothing holds back (sorted_out, held_back and lib/openpr.py: closed lists; every other one is kept for the report
@@ -129,6 +130,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(HERE, "lib"))
+import branchname  # noqa: E402  which branch names are an issue's own, as the push asks it (#935)
 import intent  # noqa: E402  open clarity rows, the close stage's reading
 import openpr  # noqa: E402  which open pull request a rest run goes on with (#940), shared with the close stage
 import issuerefs  # noqa: E402  the one definition of "this text references issue N" (#368)
@@ -1241,11 +1243,11 @@ def existing_work_of_all(where, repo, numbers):
     failed = isinstance(answer[0], dict) and [e for e in answer[0].get("errors") or [] if e not in (answer[0].get("limits") or [])]
     for n in numbers:
         verdict, reason = said_of(answer, n)
-        left = reason
-        for limit in answer[0].get("limits") or [] if verdict == "unknown" else []:
+        limits, left = answer[0].get("limits") or [] if verdict == "unknown" else [], reason
+        for limit in limits:
             left = left.replace(limit, "")
         settled = (verdict == "resume" and not failed) or (verdict == "blocked" and (not failed or blocks_for_sure(answer[0], n))) \
-            or (verdict == "unknown" and reason and not left.strip("; "))
+            or (limits and reason and (not failed or not left.strip("; ")))
         out[n] = why_not(verdict, reason) if settled else ""
     return out
 
@@ -1261,7 +1263,7 @@ PR_QUERY = ("query($o:String!,$r:String!,$c:String){repository(owner:$o,name:$r)
             "pullRequests(states:OPEN,first:%d,after:$c,orderBy:{field:CREATED_AT,direction:ASC}){"
             "pageInfo{hasNextPage endCursor} nodes{%s author{login}}}}}" % (PAGE, " ".join(PR_FIELDS)))
 MERGEABLE_ASKS = 5   # GitHub works out `mergeable` after it was asked for it
-PR_LIMIT = 1000      # open and merged pull requests the existing-work check reads at most (of each) for one that is open
+PR_LIMIT = 1000      # open and merged pull requests the existing-work check reads at most (of each), without --pr-limit too
 
 
 def checked_pr(node):
@@ -1308,7 +1310,7 @@ def sorted_out(st, prs, lst, me):
                         if declared else "it declares no issue (a line that starts with Refs and names one)"),
             (issuerefs.numbers(p["body"], issuerefs.COMMIT_REFS)[0] != declared,
              "its merge would close its issue by itself (a line that starts with Closes, Fixes or Resolves)"),
-            (not re.fullmatch(rf"idd/{n}(?:-[A-Za-z0-9._-]+)?", p["headRefName"]),   # as close-stage.py push takes it
+            (n is not None and not branchname.is_own(n, p["headRefName"]),   # as close-stage.py push takes it
              f"its branch {head} is not one of #{n} (idd/{n} or idd/{n}-…)"),
             (cls is None, f"#{n}, which it declares, is not an open issue"),
             # verified is no obstacle here: an issue stands there because its pull request was not merged
@@ -1360,7 +1362,8 @@ def worked_on_here(cwd, top, where, n, p):
                      f"is there: {given} — rest mode removes no directory")
     if given:
         return Whole("a clone another session made for it is not at its place now and may hold commits that are nowhere else; when "
-                     f"it is gone for good, forget it with: {workdirs.forget(main, n)} (it was put at {given})")
+                     f"it is gone for good, forget it with: {workdirs.forget(main, n)} (it was put at {given}; when it was moved, "
+                     f"idd-clone.py create {n} --dir <where it is now> takes it back)")
     began = reststate.age(os.path.join(state_dir(cwd), f"idd-all-run-{n}.json"), now())
     if began is not None and began < STATE_TTL and not os.path.lexists(os.path.join(state_dir(cwd), f"idd-all-result-{n}.json")):
         return f"an /idd-all run of #{n} wrote its record in this working tree less than 24 hours ago and no result: it may be going on"
@@ -1466,7 +1469,7 @@ def other_work(where, repo, n, p):
         raise Unread(f"could not read whether there is other work on #{n}: {one_line('; '.join(failed) or reason or 'no answer', 200)}")
     if verdict == "blocked" or verdict == "resume":
         others = [e["ref"] for e in answer["issues"][str(n)]["evidence"]
-                  if e["kind"] in ("E1", "E3", "E4") and not e.get("excused") and e.get("pr") != p["number"] and e.get("branch") != p["headRefName"]]
+                  if (e["kind"] in ("E1", "E3", "E4") or e["kind"] == "E7" and e["trusted"]) and not e.get("excused") and e.get("pr") != p["number"] and e.get("branch") != p["headRefName"]]
         if verdict == "blocked" or others:
             return f"there is other work on #{n}: {one_line(', '.join(others) or reason, 200)}"
     if limits:
@@ -1526,6 +1529,12 @@ def pr_lines(st, repo, lst):
     if st["prs"]["done"]:
         return ["open pull requests: this run has looked at them already; it goes on with the issues"]
     prs, done = read_prs(repo), {x.get("pr") for x in st["attempts"]}   # those the run had already are in the report
+    # one the check does not read can be for any issue: each would be recorded as tried, and none run (#955). Only a new run is
+    # refused (its state was never written): one that goes on can have an issue in flight
+    if len(prs) >= PR_LIMIT and not st["updated_at"]:
+        raise Stop(f"{repo} has {len(prs)} open pull requests, and the existing-work check reads no more than {PR_LIMIT}: one it "
+                   "does not see could be for any issue, so nothing could be handed out — no run is begun; merge or close "
+                   "some of them, or name the issues: /idd-all #N")
     rows = [(p, n, left_before(st, p) or why) for p, n, why in sorted_out(st, prs, lst, session_login() if prs else "") if p["number"] not in done]
     take = [f"PR #{p['number']} (#{n})" for p, n, why in rows if not why]
     return [f"open pull requests not handled yet ({len(rows)}), handled before any other issue is handed out",

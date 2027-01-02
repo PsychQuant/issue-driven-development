@@ -238,7 +238,16 @@ done
 touch "$FX/fail_author"; : > "$FX/calls.log"
 assert_eq "E7: the author cannot be read → listed, and unknown, not clear" "unknown ['E7']" "$(e7 OWNER "$(status '**PR**: #327')")"
 assert_grep "E7: … the reason says so" "the author of issue #387 could not be read; what its body names (PR #327) was not counted" "$(said "d['issues']['387']['reason']")"
-rm -f "$FX/fail_author"
+assert_eq "E7: … and errors names the failed read once, which is no limit" "['the author of issue #387 could not be read; what its body names (PR #327) was not counted'] []" "$(said "'%s %s' % (d['errors'], d['limits'])")"
+# spectra-scenario: idd-existing-work-lookup / a read about one issue failed / the author of an issue that has work of its own
+# with a branch of its own the verdict is resume: the failed read stands in errors all the same
+assert_eq "E7: the author cannot be read, and the issue has a branch of its own → resume" "resume ['E4', 'E7']" "$(git -C "$W/work" push -q origin main:refs/heads/idd/387-own 2> /dev/null; : > "$FX/calls.log"; e7 OWNER "$(status '**PR**: #327')")"
+assert_grep "E7: … errors says that something was not read" "the author of issue #387 could not be read" "$(said "d['errors']")"
+git -C "$W/work" push -q origin :idd/387-own 2> /dev/null
+# errors is of the whole call: what could not be read about one issue decides nothing about the next one
+issue 388 OPEN $ISSUE_T; : > "$FX/calls.log"; run 387 388 > "$W/e7.json"
+assert_eq "E7: … another issue of the same call is judged by itself" "unknown clear" "$(verdict "$(cat "$W/e7.json")" 387) $(verdict "$(cat "$W/e7.json")" 388)"
+rm -f "$FX/fail_author" "$FX/issue_388.json"
 for l in '**PR**: #330' '**PR**: #999' '**PR**: other/repo#327' '**PR**: https://github.com/other/repo/pull/327' '**PR**: #3270' \
          '**PRs**: #327' 'the PR is #327' '- `1a2b3c4` fix: x (#327)'; do
   assert_eq "E7: $l → nothing" "clear []" "$(e7 OWNER "$(status "$l")")"
@@ -265,10 +274,15 @@ assert_exit "gh failure still produces a result (exit 0)" 0 $rc
 assert_eq "gh failure → unknown" "unknown" "$(verdict "$OUT" 9)"
 assert_true "gh failure carries a reason" "[ -n \"$(field "$OUT" "d['issues']['9'].get('reason','')")\" ]"
 reset_fx; issue 9 OPEN $ISSUE_T
-for i in $(seq 1 100); do pr open "$((1000 + i))" "x/$i" "o$i" $NEWER "" "nothing here"; done
+many open 1000 $NEWER
 OUT=$(run 9)
 assert_eq "open list at its limit → truncated" "True" "$(field "$OUT" "d['truncated']")"
 assert_eq "…and an issue without evidence is unknown, not clear" "unknown" "$(verdict "$OUT" 9)"
+# the open list is read on past its first page too (#955): with one page, more than 100 open PRs left no issue an answer
+reset_fx; issue 9 OPEN $ISSUE_T; many open 116 $NEWER
+assert_eq "#955: 116 open PRs are read whole" "clear|[]|False" "$(OUT=$(run 9); printf '%s|%s|%s' "$(verdict "$OUT" 9)" "$(field "$OUT" "d['errors']")" "$(field "$OUT" "d['truncated']")")"
+pr open 77 m/x mox $NEWER "" "Refs #9"
+assert_eq "#955: … and the one that declares the issue is found behind the first hundred" "blocked|['E1']" "$(OUT=$(run 9); printf '%s|%s' "$(verdict "$OUT" 9)" "$(kinds "$OUT" 9)")"
 
 # ── 7b. the merged list is read down to the oldest issue asked about (#471, #955) ──────────────────────────────
 # spec-example: idd-existing-work-lookup / the merged list at its limit is bounded by the issue's creation time
@@ -354,8 +368,8 @@ assert_eq "#955: a list that never holds still: unknown, a failed read and no li
 reset_fx; issue 9 OPEN $ISSUE_T; many open 100 $NEWER; pr open 77 m/x mox $NEWER "" "Refs #9"; many open 40 $NEWER; echo "1 2 once" > "$FX/leave_pr_open"
 OUT=$(PATH="$W/bin:$PATH" bash "$SCRIPT" --cwd "$W/work" --pr-limit 1000 test/repo 9 2>"$W/stderr")
 assert_eq "#955: open PRs merged between two pages of the open list: the one that moved up is found" "blocked|['E1']|[]" "$(verdict "$OUT" 9)|$(kinds "$OUT" 9)|$(field "$OUT" "d['errors']")"
-# the open list keeps its limit as it was
-reset_fx; issue 9 OPEN $ISSUE_T; many open 101 $OLDER
+# the exception of the merged list is none of the open one
+reset_fx; issue 9 OPEN $ISSUE_T; many open 1001 $OLDER
 assert_eq "#471: the open list at its limit is still unknown, whatever the creation times" "unknown" "$(verdict "$(run 9)" 9)"
 
 # ── 7c. more of the two lists, and which errors are a limit of the helper (#940) ───────────────────────────────

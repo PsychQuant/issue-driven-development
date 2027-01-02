@@ -197,7 +197,7 @@ import workflows  # noqa: E402  scripts/lib/workflows.py — does a push to the 
 import rendered  # noqa: E402  scripts/lib/rendered.py
 import branchname  # noqa: E402  scripts/lib/branchname.py — is this a branch of the issue? (#935)
 from ghread import (CI_GATE, CI_GATE_RESULTS, GH, GIT, JOB_LINK_RE, SLEEP, TEST, Stop, comment_hidden, gh_json, git, issue_comments, issue_view, iso,  # noqa: E402
-                    earlier_failures, local_ci, never_started_once, now, gh_paginated, origin_mismatch, parse_iso, run_cmd, session_login, stored_ci_pass, ts, first_line, html_root)
+                    earlier_failures, local_ci, never_started_once, now, gh_paginated, origin_mismatch, parse_iso, run_cmd, session_login, stored_ci_pass, ts, first_line, html_root, refused, why_unread)
 from intent import (check_intent, check_premise, check_issue_authors, check_meeting, check_others,  # noqa: E402
                     check_pr_people, is_decision, issue_meta)
 from openpr import Unread, opening_line  # noqa: E402
@@ -1416,16 +1416,32 @@ def judge_report(repo, n, sha, base, since):
     return (rc if rc in (0, 1, 2) else 2), result
 
 
-def gate_stop(rc, gate):
+def seat_way(st, gate):
+    """How a person can have a round merged that lacks only the cross-model seat, for the reason of the stop; "" for any
+    other round: one that is not clean (a Blocking or In-scope fix finding is left, the coverage is not complete), one with
+    a stop mode and any In-scope fix finding, severities that were not compared, a finding no decision sets aside; and for a
+    run whose merge cannot rest on a decision (accept_request: direct-commit, an issue of a rest run) (#890)."""
+    if gate.get("only_quota_gap") is not True or gate.get("status") != "clean" or gate.get("coverage_complete") is not True \
+            or gate.get("severity_checked") is not True or (st.get("verify_stop") and gate.get("in_scope")) \
+            or gate.get("needs_decision") or gate.get("rejected") \
+            or gate.get("max_severity") not in ACCEPT_LIMITS["MEDIUM"] or st.get("path") != "PR" \
+            or st.get("rest_root") not in (None, "none"):
+        return ""
+    return ("; only the cross-model seat is missing, because its quota was used up: a person may decide to merge without that "
+            "seat, and the close stage then merges (references/close-stage-rerun.md, #890)")
+
+
+def gate_stop(rc, gate, way=""):
     """The one predicate every merge and push of a run without a stop mode passes (r6 #1): clean, and nothing
-    a person has to settle. A clean result without these fields stops too."""
+    a person has to settle. A clean result without these fields stops too. `way`: as in settled_stop."""
     if rc != 0:
         raise Stop(f"guardrail 1 (verify gate) — {gate.get('status')}: {gate.get('reason')}")
-    settled_stop(gate)
+    settled_stop(gate, way)
 
 
-def settled_stop(gate):
-    """Nothing in the report that a person has to settle (shared by the clean merge and the stop-mode merge)."""
+def settled_stop(gate, way=""):
+    """Nothing in the report that a person has to settle (shared by the clean merge and the stop-mode merge). `way`: what
+    seat_way says, for the reason of a degraded round."""
     for field in ("rejected", "high_follow_up", "process_gaps", "needs_decision"):
         if field not in gate or gate[field] is None:
             raise Stop(f"guardrail 1 (verify gate) — the gate did not report {field}")
@@ -1439,7 +1455,7 @@ def settled_stop(gate):
                    "a person agrees before they are left for later")
     if gate["process_gaps"]:
         raise Stop("guardrail 1 (verify gate) — the verify ran degraded (a reviewer or the cross-model pass is missing); "
-                   "a person reviews this one")
+                   "a person reviews this one" + way)
     # #632, #537: written by verify-round.py check, not by the coordinator. A report without it, or one whose
     # severities were not compared, is not read as complete.
     if gate.get("cross_model") != "completed":
@@ -1935,7 +1951,7 @@ def merge_gate(st, rc, gate, sha, accept=None):
         return
     if st.get("cross_model_quota") is True:   # #629: written by init; only a person's recorded decision merges such a run
         raise Stop("guardrail 1 (cross-model seat) — the quota of the cross-model seat was used up when this run started: "
-                   "the run opens the pull request and does not merge by itself")
+                   "the run opens the pull request and does not merge by itself" + seat_way(st, gate))
     mode = st.get("verify_stop")
     rounds = st.get("rounds") or []
     # A result `next` answered with fix is never merged as it stands (verify r2 #3), with or without a stop mode.
@@ -1943,7 +1959,7 @@ def merge_gate(st, rc, gate, sha, accept=None):
         raise Stop("guardrail 1 (verify rounds) — next gave a fix answer for this report on this commit, and no new "
                    "commit or report followed it")
     if mode is None:
-        gate_stop(rc, gate)
+        gate_stop(rc, gate, seat_way(st, gate))
         if gate.get("comment_id") not in [r.get("report_id") for r in rounds]:   # an empty record too
             raise Stop("guardrail 1 (verify rounds) — the newest verify report was never judged in Phase 4 "
                        "(it is not in the round record)")
@@ -1972,7 +1988,7 @@ def merge_gate(st, rc, gate, sha, accept=None):
     answer = decide(st)
     if answer["decision"] != "stop" or not answer["merge"]:
         raise Stop(f"guardrail 1 (stop mode {mode}) — {answer['reason']}; the stop mode does not merge this round "
-                   f"(answer: {answer['decision']})")
+                   f"(answer: {answer['decision']})" + (seat_way(st, gate) if answer["decision"] == "stop" else ""))
     settled_stop(gate)
     # A serious In-scope fix finding is not left behind by a merge (verify round 1 #1): the close stage checks it
     # itself, whatever Phase 4 did about security findings.
@@ -2203,46 +2219,52 @@ def remote_wait(cwd, asked):
 
 
 def sort_failed(repo, sha, checks, known, seen):
-    """The failed and cancelled checks of a list of `gh pr checks`, in three lists (#888): those that count as failed;
-    [name, what GitHub says, workflow run, job] of those whose job never started (ghread.never_started); and the names
-    of which an earlier run is still going. A list with a job that never started is not taken at its word: it holds the
-    newest run of each check, and that run can hide the failure somebody ran the job again for. So a check that has
-    neither passed nor is running now counts as failed when an earlier run of it on this commit failed
-    (ghread.earlier_failures), when this stage itself recorded that it failed (`seen`: the results of the earlier
-    failures of the commit), and, for a job that never started, when the earlier runs cannot be read. A check that passed
-    can hide another job of the same name: a run of that name that failed or never started counts, unless the pass is shown
-    to be of the same job run again (ghread.not_cleared). `known` keeps what was read, so that a wait asks GitHub once for
-    each state of the checks."""
-    ran, idle = [], []
+    """The failed and cancelled checks of a list of `gh pr checks`, in four lists (#888): those that count as failed;
+    [name, what GitHub says, workflow run, job] of those whose job never started (ghread.never_started); the names of
+    which an earlier run is still going; and those of which GitHub did not say what decides it, each with what could not
+    be read: a failed read is no failure of the check, and it is no pass either. A list with a job that never started is
+    not taken at its word: it holds the newest run of each check, and that run can hide the failure somebody ran the job
+    again for. So a check that has neither passed nor is running now counts as failed when an earlier run of it on this
+    commit failed (ghread.earlier_failures), when this stage itself recorded that it failed (`seen`: the results of the
+    earlier failures of the commit). When the earlier runs cannot be read, a job that never started is in the last list. A
+    check that passed can hide another job of the same name: a run of that name that failed or never started counts,
+    unless the pass is shown to be of the same job run again (ghread.not_cleared). `known` keeps what was read, so that a
+    wait asks GitHub once for each state of the checks."""
+    ran, idle, unread = [], [], []
     for c in checks:
         if c.get("bucket") in ("fail", "cancel"):
-            why = never_started_once(repo, sha, c, known)
+            try:
+                why = never_started_once(repo, sha, c, known)
+            except Stop as exc:
+                unread.append(f"{c.get('name')} (whether its job started cannot be read: {why_unread(exc)})")
+                continue
             if why:
                 idle.append([str(c.get("name")), *why])
             else:
                 ran.append(str(c.get("name")))
     if not idle:
-        return ran, [], []
+        return ran, [], [], unread
     names = {str(c.get("name")) for c in checks}
     # Judged apart: a name of which everything listed passed, and one that is still running, which is judged when it ends.
     passed = names - {str(c.get("name")) for c in checks if c.get("bucket") != "pass"}
     running = {str(c.get("name")) for c in checks if c.get("bucket") == "pending"}
     state = tuple(sorted(tuple(str(c.get(k)) for k in ("name", "bucket", "link")) for c in checks))
     earlier, going, hidden = known.get(state) or (None, [], [])
+    lost, why = [], ""
     if earlier is None:
         try:
             earlier, going, hidden = earlier_failures(repo, sha, passed, running, [job for _, _, _, job in idle], known)
             if not going:   # with one still going this is not the last word: read again at the next look
                 known[state] = (earlier, going, hidden)
-        except Stop:
-            earlier = dict.fromkeys((name for name, _, _, _ in idle), "")
+        except Stop as exc:
+            earlier, lost, why = {}, list(dict.fromkeys(name for name, _, _, _ in idle)), why_unread(exc)
     for name in names - passed - running:
         if any(re.search(rf"(?:^failed: |, ){re.escape(name)}(?:, | \(|$)", text) for text in seen):
             earlier.setdefault(name, "a failure that this run recorded")
-    ran += [f"{name} ({'another run of that name' if name in passed else 'an earlier run of it'} ended with {ended})" if ended
-            else f"{name} (its earlier runs cannot be read)"
+    ran += [f"{name} ({'another run of that name' if name in passed else 'an earlier run of it'} ended with {ended})"
             for name, ended in sorted(earlier.items()) if name not in ran]
-    return ran, [i for i in idle + hidden if i[0] not in earlier], going
+    unread += [f"{name} (its earlier runs cannot be read: {why})" for name in lost if name not in earlier]
+    return ran, [i for i in idle + hidden if i[0] not in earlier and i[0] not in lost], going, unread
 
 
 def unknown_state(checks):
@@ -2295,10 +2317,15 @@ def wait_for_checks(repo, pr, sha, expect_pr_event, timeout, grace, seen=()):
                 raise Stop("guardrail 2 (CI checks) — unreadable gh output")
             else:
                 raise Stop(f"guardrail 2 (CI checks) — gh pr checks exited {rc}: {err.strip()[:200]}")
-        bad, idle, going = sort_failed(repo, sha, checks, known, seen)
+        bad, idle, going, unread = sort_failed(repo, sha, checks, known, seen)
         if bad:
-            raise CIStop(f"guardrail 2 (CI checks) — failed: {', '.join(bad)}" + (f"; {idle_text(checks, idle)}" if idle else ""),
-                         result=f"failed: {', '.join(bad)}")
+            raise CIStop(f"guardrail 2 (CI checks) — failed: {', '.join(bad)}" + (f"; {idle_text(checks, idle)}" if idle else "")
+                         + (f"; not known: {', '.join(unread)}" if unread else ""), result=f"failed: {', '.join(bad)}")
+        if unread:   # no answer of GitHub is no failure of the check: the stage stops, and nothing is recorded (#888)
+            raise CIStop(f"guardrail 2 (CI checks) — not known: {', '.join(unread)}; this is not recorded as a failure of the commit: "
+                         + ("check that the token of gh may read Actions and Checks of this repository (403 and 404 are GitHub's "
+                            "answers when it may not); running the close stage again does not help before that"
+                            if any(refused(u) for u in unread) else "run the close stage again when GitHub answers"))
         strange = unknown_state(checks)
         if strange:   # a state this stage does not know is not a pass (#481 r7 #26)
             raise CIStop(f"guardrail 2 (CI checks) — in a state the close stage does not know: {', '.join(strange)}")
@@ -2351,8 +2378,8 @@ def local_instead(cwd, repo, sha, st, text, idle):
 def remote_checks_once(repo, pr, sha, seen=()):
     """The PR's remote checks read once, without waiting: (failed, pending names, why the local CI gate cannot stand in for
     them, "" when it can, those whose job never started as sort_failed gives them), or (None, None, a reason, []) when
-    unreadable. An entry of `failed` is the name of a check, and says so when its job never started. The last two are for a
-    merge that rests on local_instead (#888). `seen`: as in sort_failed."""
+    unreadable. An entry of `failed` is the name of a check, and says so when its job never started or that cannot be
+    read. The last two are for a merge that rests on local_instead (#888). `seen`: as in sort_failed."""
     rc, out, err = run_cmd([GH, "pr", "checks", str(pr), "--repo", repo, "--json", "name,bucket,event,link"])
     if rc not in (0, 1, 8):   # 1: a check failed, 8: one is pending — gh still prints the list
         return None, None, "they cannot be read", []
@@ -2361,11 +2388,11 @@ def remote_checks_once(repo, pr, sha, seen=()):
         assert isinstance(checks, list)
     except (ValueError, AssertionError):
         return ([], [], "none is reported any more", []) if "no checks reported" in (err + out) else (None, None, "they cannot be read", [])
-    ran, idle, going = sort_failed(repo, sha, checks, {}, seen)
+    ran, idle, going, unread = sort_failed(repo, sha, checks, {}, seen)
     pending = list(dict.fromkeys([str(c.get("name")) for c in checks if c.get("bucket") == "pending"] + going))
     changed = "; ".join(f"{word}: {', '.join(names)}" for word, names in
-                        (("failed", ran), ("pending", pending), ("in a state the close stage does not know", unknown_state(checks))) if names)
-    return ran + [f"{name} (did not start; GitHub: {said})" for name, said, _, _ in idle], pending, changed, idle
+                        (("failed", ran), ("not known", unread), ("pending", pending), ("in a state the close stage does not know", unknown_state(checks))) if names)
+    return ran + unread + [f"{name} (did not start; GitHub: {said})" for name, said, _, _ in idle], pending, changed, idle
 
 
 def stored_pass(cwd, sha, st, *more):

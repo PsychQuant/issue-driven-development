@@ -106,7 +106,7 @@ stand_in_check() { # json → next runs from a copy of the helper beside a stand
   # the issues of each call on a line. json: {"<issue>": [what it says the first time it is asked about it, the second, …]}, the
   # last one from then on, clear for any other: clear, blocked (by an open pull request), named (by one that only the issue names), merged (by a merged one), merged-unread (by a merged
   # one, and whether the issue was reopened could not be read), resume (its branch), fail (a read about this issue failed), limit
-  # (a list was cut), die (the next that asked is killed). "shared": the calls, counted from 1, in which a read for all of them failed
+  # (a list was cut), limit-beside (the same, and the reason goes on with a pull request that is only shown), die (the next that asked is killed). "shared": the calls, counted from 1, in which a read for all of them failed
   mkdir -p "$S/copy/lib"; cp "$RQ" "$S/copy/rest-queue.py"; cp -R "$PLUGIN/scripts/lib/." "$S/copy/lib/"
   cp "$PLUGIN/scripts/idd-ci-gate.sh" "$S/copy/idd-ci-gate.sh"; printf '%s' "$1" > "$S/copy/says"; : > "$S/copy/calls"
   printf 'exec python3 "$0.py" "$@"\n' > "$S/copy/check-existing-work.sh"
@@ -131,12 +131,13 @@ for n in ns:
     if what == "die":
         os.kill(os.getppid(), 9)
         sys.exit(1)
-    verdict, ev = FOUND.get(what, ("unknown" if what in ("fail", "limit") or shared else "clear", None))
+    verdict, ev = FOUND.get(what, ("unknown" if what in ("fail", "limit", "limit-beside") or shared else "clear", None))
     ev = [dict(ev, ref=ev["ref"] % n)] if ev else []
-    why = {"fail": "could not read issue #%s" % n, "limit": "a list reached its limit (100); older ones were not checked"}.get(what, errors[0] if shared else "")
+    why = {"fail": "could not read issue #%s" % n, "limit": "a list reached its limit (100); older ones were not checked"}.get(what.split("-beside")[0], errors[0] if shared else "")
     why = "%s (%s)" % (ev[0]["ref"], ev[0]["kind"]) if ev else why
-    errors += ["gh issue view %s failed" % n] if what == "fail" else ["gh api events for #%s failed" % n] if what == "merged-unread" else [why] if what == "limit" and why not in errors else []
-    limits += [why] if what == "limit" and why not in limits else []
+    errors += ["gh issue view %s failed" % n] if what == "fail" else ["gh api events for #%s failed" % n] if what == "merged-unread" else [why] if what.startswith("limit") and why not in errors else []
+    limits += [why] if what.startswith("limit") and why not in limits else []
+    why += "; PR #98 (E7, shown only)" if what == "limit-beside" else ""
     issues[n] = {"verdict": verdict, "reason": why, "evidence": ev}
 print(json.dumps({"errors": errors, "limits": limits, "issues": issues}))
 PY
@@ -388,6 +389,9 @@ record_of() { # run|result|gate JSON (@SHA@: the head of #77) [working tree] →
 }
 bot_review() { # state → a bot reviewed #77 with that state, and commented on it
   printf '{"reviews":{"totalCount":1,"nodes":[{"author":{"login":"rev","__typename":"Bot"},"state":"%s"}]},"comments":{"totalCount":1,"nodes":[{"author":{"login":"rev","__typename":"Bot"}}]}}' "$1" > "$G/pr-people-77.json"
+}
+many_prs() { # count → that many open pull requests that declare nothing
+  python3 -c 'import json,sys; json.dump([{"number": 100 + i, "body": "x", "headRefName": "b%d" % i, "headRefOid": "%040d" % i, "createdAt": "2026-11-20T00:00:00Z", "url": "u"} for i in range(int(sys.argv[2]))], open(sys.argv[1], "w"))' "$G/prs-open.json" "$1"
 }
 set_pr() { # number key=JSON… → those fields of that open pull request replaced in prs-open.json
   python3 - "$G/prs-open.json" "$@" <<'PY'

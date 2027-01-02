@@ -69,7 +69,8 @@ read, keeps it):
      exists only in that folder: local.json with the same bytes as the main folder's own, tree-lock*,
      verify-engine/ (made again by verify-round.py engine-copy), and state/idd-ci-gate-<full commit id>.json. The
      folder idd-discarded-changes of its git directory is absent or empty: leftover-change.py keeps a change there
-     that idd-plan discarded (#497);
+     that idd-plan discarded (#497). No file below a .claude/.idd/attachments/ in a subfolder is untracked: an attachment
+     kept on this machine only is ignored by git, also where a run with --cwd <subfolder> put it (#420);
   5. a fetch of origin's branches and tags into refs/idd-clone-cleanup/<run>/ only (no prune, no tags, no
      remote-tracking refspec: no ref the clone had is pruned, moved or overwritten, whatever fetch.prune and
      fetch.pruneTags say) and `git ls-remote origin` both work, and every ref of the clone other than origin's
@@ -77,8 +78,8 @@ read, keeps it):
      names exactly that commit (GitHub keeps `refs/pull/<n>/head` after a squash merge deletes the branch). The
      namespace is removed again;
   6. read again after 5, HEAD, the refs and the stash, the index, git status and what is under .claude/.idd,
-     .claude/worktrees and that folder of the git directory are what they were before 3: anything else keeps the folder ("it changed while it was
-     checked").
+     .claude/worktrees, that folder of the git directory and the attachments in subfolders are what they were before 3:
+     anything else keeps the folder ("it changed while it was checked").
   7. asked with 3 and 4, and again with 6: no other git repository lies below it that may hold something of its own, also
      in a folder git ignores, and it is the main folder of no clone that is there (nested_repositories in
      lib/workdirs.py says which repositories do not count, #880).
@@ -702,7 +703,17 @@ def idd_reasons(dest, top):
                     why.append(f"{shown}/{entry} exists only in the clone (git ignores it)")
         else:
             why.append(f"{shown} exists only in the clone (git ignores it)")
-    return why
+    below = attachments_below(dest)
+    if below is None:
+        why.append("the attachments in its subfolders could not be listed")
+    return why + [f"{path} exists only in the clone (an attachment git does not track)" for path in below or []]
+
+
+def attachments_below(dest):
+    """The files below a .claude/.idd/attachments/ of a subfolder that git does not track, ignored or not, as
+    idd-worktree.sh asks for them (#420); None when git cannot list them. Those at the top are in `names` above."""
+    rc, out, _ = git(dest, "ls-files", "--others", "-z", "--", ":(top,glob)**/.claude/.idd/attachments/**")
+    return sorted(p for p in out.split("\0") if p and not p.startswith(".claude/.idd/")) if rc == 0 else None
 
 
 def same_bytes(a, b):
@@ -718,7 +729,7 @@ def same_bytes(a, b):
 def fingerprint(dest, skip_prefix):
     """What cleanup checked, read again before the delete: HEAD, every ref and the stash, the index, the work tree as
     git status shows it, and the names, sizes and times of what is under .claude/.idd, .claude/worktrees and the folder
-    of the discarded changes. The lock files and the refs of this run's own fetch are left out."""
+    of the discarded changes, and of the attachments in subfolders. The lock files and the refs of this run's own fetch are left out."""
     parts = []
     for args in (("symbolic-ref", "--quiet", "HEAD"), ("rev-parse", "--quiet", "--verify", "HEAD"),
                  ("for-each-ref", "--format=%(objectname) %(refname)"), ("stash", "list"), ("ls-files", "--stage", "-z"),
@@ -740,6 +751,12 @@ def fingerprint(dest, skip_prefix):
                 except OSError:
                     parts.append((os.path.relpath(os.path.join(here, name), dest), None))
             dirs[:] = [d for d in dirs if not d.startswith("tree-lock")]
+    for path in attachments_below(dest) or []:
+        try:
+            st = os.lstat(os.path.join(dest, path))
+            parts.append((path, st.st_mode, st.st_size, st.st_mtime_ns))
+        except OSError:
+            parts.append((path, None))
     parts.append(workdirs.nested_repositories(dest))   # git status shows none of those in an ignored folder (#880)
     return parts
 
@@ -839,7 +856,7 @@ def cleanup(n, root):
         # the remote queries take time: what was checked is read again, and any difference keeps the clone
         if not why and fingerprint(dest, ns) != before:
             why = ["it changed while it was checked (HEAD, a ref, the stash, the index, the work tree or what is "
-                   "under .claude/.idd or .git/idd-discarded-changes): a session may be working in it"]
+                   "under .claude/.idd or .git/idd-discarded-changes, or an attachment in a subfolder): a session may be working in it"]
         if why:
             return keep(n, dest, why)
         return remove(n, top, parent, dest)   # the lock goes with the folder

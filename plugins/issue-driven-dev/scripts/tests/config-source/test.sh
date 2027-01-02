@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # config-source suite (#841) — one check decides whether .claude/.idd/local.json may supply a command, and the
-# three readers (idd-ci-gate.sh, project-test.py, idd-clone.py) ask it.
+# four readers (idd-ci-gate.sh, project-test.py, verify-round.py, and lib/configcopy.py for the helpers that make a clone) ask it.
 #
 # Real git, no network. Usage: bash test.sh   (exit 0 = all pass, 1 = any fail)
 
@@ -64,7 +64,8 @@ n=$((n + 1)); R="$W/plain$n"; mkdir -p "$R"; cfg; answer; says "git cannot list 
 OUT="$(python3 "$CHECK" check 2>/dev/null)"; assert_exit "no --root: usage" 2 $?
 OUT="$(python3 "$CHECK" nonsense --root "$W" 2>/dev/null)"; assert_exit "unknown subcommand: usage" 2 $?
 
-echo "config-source: the three readers ask the same check"
+echo "config-source: the four readers ask the same check"
+# spec-example: local-ci-gate / what each reader does with a refusal
 # A plugin copy whose check refuses every file: each reader must then refuse a config that is in fact acceptable.
 STUB="$W/plugin-stub"; mkdir -p "$STUB/scripts"
 cp -R "$PLUGIN/scripts/lib" "$STUB/scripts/lib"
@@ -93,6 +94,17 @@ assert_exit "idd-clone.py still makes the clone" 0 "$RC"
 assert_grep "idd-clone.py takes the shared check's refusal: nothing is copied" "not copied" "$OUT"
 assert_grep "… and says what the check said" "refused-by-the-stub" "$OUT"
 assert_true "… and the clone has no config" "[ ! -e '$R/.claude/worktrees/clone-5/.claude/.idd/local.json' ]"
+cp "$PLUGIN/scripts/verify-round.py" "$PLUGIN/scripts/find-idd-config.sh" "$STUB/scripts/"; cp -R "$PLUGIN/references" "$STUB/references"
+wrules() { mkdir -p "$W/round"; rm -f "$W/round"/rules_*; OUT="$(python3 "$1/scripts/verify-round.py" rules --dir "$W/round" --profile prose --cwd "$R" 2>&1)"; RC=$?; }
+repo; cfg '{"verify_forbidden":["make deploy"]}'
+wrules "$PLUGIN"; assert_exit "fixture: the real verify-round.py accepts the config" 0 "$RC"
+wrules "$STUB"; assert_exit "verify-round.py takes the shared check's refusal of a file with verify_forbidden: exit 2" 2 "$RC"
+assert_grep "… and says what the check said" "refused-by-the-stub" "$OUT"
+assert_true "… and no rules are written" "[ -z \"\$(ls '$W/round')\" ]"
+cfg '{"ci":{"command":"true"}}'; wrules "$STUB"; assert_exit "… of a file without it: passed over" 0 "$RC"; assert_grep "… and named" "is not read for verify_forbidden" "$OUT"
+# the closed list of the specification is the code's: who asks the module, tests apart
+assert_eq "no other program asks the check" "scripts/idd-ci-gate.sh scripts/lib/configcopy.py scripts/project-test.py scripts/verify-round.py " \
+  "$(cd "$PLUGIN" && grep -rlE '(configsource|source|configcopy)\.(check|untracked)\(' scripts --include=*.py --include=*.sh | grep -v '^scripts/tests/' | LC_ALL=C sort | tr '\n' ' ')"
 # without the module beside it the gate checks nothing, so it runs nothing
 rm -f "$STUB/scripts/lib/configsource.py"
 OUT="$(bash "$STUB/scripts/idd-ci-gate.sh" status --cwd "$R" 2>&1)"; assert_exit "the gate without the shared check: exit 4" 4 $?

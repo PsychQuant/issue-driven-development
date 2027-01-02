@@ -325,6 +325,11 @@ run() { # shell, block, NAME=value… → $RC, $OUT, $ERR; what was sent is in $
   (cd "$W/home" && env PATH="$W/bin:$PATH" HOME="$W/home" GIT_CEILING_DIRECTORIES="$W" CLAUDE_PLUGIN_ROOT="$W/root" "$@" "$W/$block.sh") > "$W/out" 2> "$W/err"; RC=$?
   OUT=$(cat "$W/out"); ERR=$(cat "$W/err")
 }
+# The line /idd-all reads to end its run of the issue: the last one of a block that refuses (#422, #397).
+last() { printf '%s\n' "$OUT" | tail -n 1; }
+STOP='Diagnose stopped: clarity — #42 '
+gate_says() { # the exit code of the gate alone → its stdout, and for a refusal the line that ends the step
+  cat "$W/g.out"; [ "$1" = 0 ] || printf '%s\n' "${STOP}has Clarity rows without an answer; no Diagnosis was written"; }
 sent() { if [ -e "$SENT" ]; then echo yes; else echo no; fi; }
 answers() { # action of each listed row, in order → $W/answers.json
   local ids rows i=1 a sep=""
@@ -367,17 +372,22 @@ for sh in $SHELLS; do
   run "$sh" gate
   assert_exit "D1 a person is here: unanswered rows are asked, the gate does not pass" 10 "$RC"
   assert_eq "D2 … both rows, with their question" "1 2|which \\nu? what?" "$(field row)|$(field question)"
+  refute_grep "D2b … and nothing says that the diagnosis stopped: the rows are still to be asked" "Diagnose stopped" "$OUT$ERR"
   refute_grep "D3 … and the user is not told to write --status commands" "--status" "$OUT$ERR"
   answers later later; run "$sh" gate-answers
   assert_exit "D4 later for every row → refused" 1 "$RC"
   assert_grep "D5 … by the gate" "VERDICT=refuse BLOCK=yes SURFACED=2" "$OUT"
   assert_eq "D6 … and nothing is written" no "$(sent)"
+  # spectra-scenario: idd-diagnose-clarity-gate / Step 0.5 refuses inside a run of idd-all / the last line of a block that refuses
+  assert_grep "D6b … the last line is the one /idd-all waits for" "$STOP" "$(last)"
   answers resolved later; run "$sh" gate-answers
   assert_eq "D7 one answered, one later → the answer is written, and refused" "1|yes" "$RC|$(sent)"
   assert_grep "D8 … one row is left" "SURFACED=1" "$OUT"
+  assert_grep "D8b … and the last line says that the diagnosis stopped" "$STOP" "$(last)"
   answers resolved dismissed; run "$sh" gate-answers
   assert_eq "D9 both answered → written, and the diagnosis goes on" "0|yes" "$RC|$(sent)"
   assert_grep "D10 … on the verdict of the gate" "VERDICT=proceed" "$OUT"
+  refute_grep "D10b … without the line of a stop" "Diagnose stopped" "$OUT$ERR"
   assert_grep "D11 … at the attested level" "edit 42 --repo o/r --scrub-attested warn" "$(cat "$SENT.args")"
   cp "$SENT" "$W/new"
   assert_eq "D12 … only the two cells changed" '| ambiguity | "\nu" | which \nu? | resolved @ T (reason: chosen) |
@@ -385,6 +395,8 @@ for sh in $SHELLS; do
   run "$sh" gate-answers EGRESS_RC=10
   assert_exit "D13 a refused write → stops" 1 "$RC"; refute_grep "D14 … without a verdict" "VERDICT=" "$OUT"
   assert_grep "D15 … and says where the answers still are" "the answers are still in $W/answers.json" "$ERR"
+  assert_grep "D15b … the last line of stdout as well: the diagnosis stopped" "$STOP" "$(last)"
+  run "$sh" gate GH_RC=1; assert_grep "D16b a failed read of the first block → the same last line" "$STOP" "$(last)"
   run "$sh" gate-answers GH_RC=1; assert_eq "D16 a failed read → stops, nothing sent" "1|no" "$RC|$(sent)"
   run "$sh" gate-answers PUSH=false; assert_eq "D17 no write access → stops, nothing sent" "1|no" "$RC|$(sent)"
   printf '%s' "${TWO/what\?/something else?}" > "$BODY_FILE"
@@ -395,10 +407,10 @@ for sh in $SHELLS; do
     printf '%s' "$body" > "$BODY_FILE"
     printf '%s\n' "$body" | python3 -I "$GATE" --issue 42 > "$W/g.out" 2> "$W/g.err"; GRC=$?
     run "$sh" gate IDD_ALL_UNATTENDED=1
-    assert_eq "D19 unattended: exit, output and message are those of the gate ($GRC)" "$GRC|$(cat "$W/g.out")|$(cat "$W/g.err")" "$RC|$OUT|$ERR"
+    assert_eq "D19 unattended: exit, output and message are those of the gate, and a refusal ends with its line ($GRC)" "$GRC|$(gate_says "$GRC")|$(cat "$W/g.err")" "$RC|$OUT|$ERR"
     assert_eq "D20 … and nothing but the body is read" 1 "$(grep -c . "$GH_LOG")"
     run "$sh" gate PUSH=false
-    assert_eq "D21 no write access: the same" "$GRC|$(cat "$W/g.out")|$(cat "$W/g.err")" "$RC|$OUT|$ERR"
+    assert_eq "D21 no write access: the same" "$GRC|$(gate_says "$GRC")|$(cat "$W/g.err")" "$RC|$OUT|$ERR"
   done
   for body in "$ONE_AUTO" "$DONE" "no block"; do
     printf '%s' "$body" > "$BODY_FILE"
@@ -408,7 +420,8 @@ for sh in $SHELLS; do
   done
   printf '%s' "$TWO" > "$BODY_FILE"
   mv "$W/root/scripts/clarity-rows.py" "$W/rows.away"; run "$sh" gate; mv "$W/rows.away" "$W/root/scripts/clarity-rows.py"
-  assert_true "D23 the helper cannot run → the gate does not pass (exit $RC)" "[ $RC -ne 0 ]"
+  assert_true "D23 the helper cannot run → the gate does not pass (exit $RC)" "[ $RC -ne 0 ] && [ $RC -ne 10 ]"
+  assert_grep "D23b … and the last line says that the diagnosis stopped" "$STOP" "$(last)"
   mv "$W/root/scripts/lib/unattended-state.sh" "$W/lib.away"; run "$sh" gate; mv "$W/lib.away" "$W/root/scripts/lib/unattended-state.sh"
   assert_eq "D24 the detector is missing → nobody is asked, the gate refuses" "1|" "$RC|$(field row)"
 
@@ -422,6 +435,7 @@ for sh in $SHELLS; do
   state mark "$W/home"; run "$sh" gate; state clear "$W/home"
   assert_eq "D28 … or where the session is: not asked either" "1|" "$RC|$(field row)"
   run "$sh" gate-gone; assert_eq "D29 the folder does not exist → stops, nothing read or asked" "1||0" "$RC|$(field row)|$(grep -c . "$GH_LOG")"
+  refute_grep "D29b … a value to put right is no stop of the diagnosis" "Diagnose stopped" "$OUT$ERR"
 
   # spectra-scenario: idd-diagnose-clarity-gate / The body already mentions somebody / which logins are attested
   printf '%s' "$MENTIONED" > "$BODY_FILE"; answers resolved resolved
@@ -489,6 +503,11 @@ assert_grep "F12 idd-issue Step 4.6 hands it on to idd-clarify" 'args 末尾照�
 for place in 'idd-diagnose:### Step 0.5: ' 'idd-clarify:### Step 6.5: ' 'idd-clarify:## Failure modes'; do
   assert_grep "F13 ${place%%:*} says what to do with a refused @login (${place#*:})" '答案裡的 `@login`' "$(awk -v h="${place#*:}" 'index($0, h) == 1 { on = 1; next } on && /^##+ / { exit } on' "$SK/${place%%:*}/SKILL.md")"
 done
+DG="$(cat "$SK/idd-diagnose/SKILL.md")"
+assert_grep "F15 idd-diagnose: every stop without a Diagnosis ends with that line" '沒有貼 Diagnosis 就停下的每一處' "$DG"
+assert_grep "F16 … also when exit 10 is taken as a refusal and no block printed it" '自己印 `Diagnose stopped: clarity — #N' "$(part idd-diagnose '### Step 0.5: ')"
+assert_true "F17 the task of the Clarity gate stands before the one that reads the issue: an answer changes the body whose digest that one takes (#350)" \
+  '[ "$(printf "%s\n" "$DG" | grep -n "TaskCreate(name=\"clarity_gate_check\"" | cut -d: -f1)" -lt "$(printf "%s\n" "$DG" | grep -n "TaskCreate(name=\"read_issue\"" | cut -d: -f1)" ]'
 assert_grep "F14 idd-clarify Step 6.5 says what exit 1 of the list means" '結束碼 1：' "$(part idd-clarify '### Step 6.5: ')"
 assert_output_grep "F9 the contract says who is there when nobody set a signal" '判成有人在場，但沒有人能回答' "$PLUGIN/references/unattended-contract.md"
 assert_eq "F10 the registered reason is the one the gate knows" "$(sed -n 's/^AUTO_REASON = "\([^"]*\)".*/\1/p' "$GATE")" "$(sed -n 's/^AUTO_REASON = "\([^"]*\)".*/\1/p' "$ROWS")"
