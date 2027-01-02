@@ -76,7 +76,7 @@ A single config can list multiple candidate repos. When `ask_each_time: true`, t
 
 **Behavior**:
 - If `candidates` exists AND `ask_each_time: true`, use AskUserQuestion to let user pick
-- Each candidate inherits unset fields (`github_owner`, `attachments_release`, `attachments_mode`) from the top-level config if not provided
+- Each candidate inherits unset fields (`github_owner`, `attachments_release`, `attachments_mode`, `evidence_mode`) from the top-level config if not provided
 - The chosen candidate's fields are used for that invocation only — config is NOT modified
 
 If `ask_each_time` is `false` or missing, the top-level `github_repo` wins by default. Candidates are ignored unless the user supplies `--target` matching a candidate label or repo.
@@ -397,6 +397,7 @@ If a group's `when` matches AND a candidate's `when` matches, **groups take prec
   "github_owner": "owner",                      // OPTIONAL. Derived from github_repo if missing.
   "attachments_release": "attachments",         // OPTIONAL. Default "attachments".
   "attachments_mode": "release",                // OPTIONAL. "release" (default) or "local": keep attachments on this machine (#420).
+  "evidence_mode": "credible",                  // OPTIONAL. "credible" (default) or "sourced": a source behind every factual statement (#625).
   "tracking_upstream": "upstream/repo",         // OPTIONAL. Set when fork-aware detection chose Both mode.
 
   "candidates": [                                // OPTIONAL. Multi-target list.
@@ -406,6 +407,7 @@ If a group's `when` matches AND a candidate's `when` matches, **groups take prec
       "github_owner": "owner",                   // Optional, derives from github_repo
       "attachments_release": "attachments",      // Optional, defaults to top-level
       "attachments_mode": "release",             // Optional, defaults to top-level (#420)
+      "evidence_mode": "credible",               // Optional, defaults to top-level (#625)
       "when": {                                  // OPTIONAL (Phase 2A). Predicates for auto-selection.
         "path_contains": "creative/music"
         // or "path_matches", "git_remote_matches", "title_matches",
@@ -459,6 +461,17 @@ What `idd-issue`, `idd-comment` and `idd-implement` (figures) do with the files 
 `--no-upload` on `/idd-issue` and `/idd-comment` does the same for one run; no flag turns `local` back into an upload. Any other value stops the script before it does anything, and so does a setting nothing reads, because it must not end as an upload: a misspelt key (`attachment_mode`, `attachments-mode`, `attachmentsMode`, `no_upload` and the like), the key anywhere but at the top or in an entry of `candidates`, and the key in a file that ranks below the one in effect (`issue-driven-dev.local.json`, `.local.md`) while the top of that one does not have it.
 
 The setting is the one of the clone the skill runs for (`--cwd`). In a linked worktree, and in a clone that `idd-clone.py` or a rest run made, the one in effect at the same place of the main folder counts as well: `local` there means no upload, whatever is said here. This file is not tracked, so such a folder often lacks it, or has a copy of the one at the top only. When nothing is configured here and the main folder is gone or cannot be told, the script stops; for a clone, a folder that now stands where the main one was counts only when it is the top of a git working tree with the same `origin`. It also stops when the main folder does not have the folder it is asked about and says `local` in another folder there, since a branch can have renamed it. A configuration that git tracks can come with somebody's pull request, so it can only make this setting stricter: its `release`, or its silence, does not lift the `local` of a folder above it, and it stops the script when a file beside it that ranks lower names the setting. When that folder is no clone of the issue's repository and its configuration does not name that repository (`github_repo` or `tracking_upstream`, wherever in the file), it is not known what that repository wants: nothing is uploaded until the user says so (`--check` answers `ask`, `mode-unknown`). A public repository does not switch to `local` by itself. Rules and limits: [`rules/process-attachments.md`](../rules/process-attachments.md)〈只存本機的附件〉.
+
+### `evidence_mode` field (#625)
+
+Whether an issue needs a source behind every factual statement. Read by `scripts/evidence.py`, `scripts/verify-round.py evidence` and `scripts/close-stage.py`, from the configuration in effect in the folder the skill runs for (`--cwd`).
+
+| Value | Behavior |
+|-------|----------|
+| `credible` (default) | A statement counts when it is credible. Nothing differs from a configuration without the field. |
+| `sourced` | `idd-issue` and `idd-diagnose` write a source behind each factual statement and list the ones without one, `idd-verify` opens every source, and nothing is merged or closed while one is missing. |
+
+`--evidence credible|sourced` and the label `evidence:sourced` on the issue come before this field. Any other value stops the command, and so does a setting nothing reads (a misspelt key, the key anywhere but at the top or in an entry of `candidates`, or in the legacy `.md`): a typo must not turn the check off. In a linked worktree, and in a clone that `idd-clone.py` or a rest run made, the main folder is asked as well, and `sourced` in either of the two counts. The kinds of source, the table and what each skill does: [`evidence-modes.md`](evidence-modes.md).
 
 ### `pr_policy` field
 
