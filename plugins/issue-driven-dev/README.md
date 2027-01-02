@@ -43,8 +43,12 @@ this:
   sub-skills still ask their questions.
 - **Verify is Claude-only** and the report says that the Codex leg did not run.
 - **Refused, with the reason:** `/idd-all` without an issue, `--in-chain`, `idd-find`, `idd-ask`, `idd-report` and
-  `idd-discuss`. `idd-close` stops when nobody attends the session. `idd-list` works. `idd-comment`, `idd-edit`,
-  `idd-config` and `idd-reorganize` are not ported.
+  `idd-discuss`. `idd-close` stops when nobody attends the session. `idd-list` and `idd-config` work.
+- **`/idd-reorganize` runs as typed (#959).** It names each source it could not read and stops to ask, instead of taking
+  it for empty.
+- **`/idd-comment` and `/idd-edit` run as typed (#958).** The packages of the comment check are installed when they are
+  missing. An `@` name is checked against the people an issue can be assigned to, files are listed instead of uploaded,
+  and the archive of a correction is gone with the container: the text from before is then in GitHub's edit history.
 - **The spec stage needs the `spectra` or `spxa` command**, which a Linux container does not have by itself: in a
   repository you can write to, an attended run offers to install `spxa` when npm can, and an unattended run stops
   at the start, before the diagnosis. See the reference.
@@ -86,9 +90,9 @@ idd-issue → idd-diagnose → idd-implement → idd-verify → idd-close
     ①            ②              ③              ④            ⑤
 ```
 
-### Four commands to type (#457)
+### Five commands to type (#457)
 
-You type four commands: `/idd-issue`, `/idd-all`, `/idd-list` and `/idd-close`. The other skills are not in the `/`
+You type five commands: `/idd-issue`, `/idd-all`, `/idd-list`, `/idd-close` and `/idd-release`. The other skills are not in the `/`
 menu (`user-invocable: false`). Claude and the other skills still run them, and `/loop` can too. For one of them, say
 what you want:
 
@@ -113,6 +117,7 @@ instead ("please run /idd-verify #42"), with its flags if you need them.
 | `idd-implement` | Scope-disciplined implementation with TDD; leaves a spec change for every issue that changes behaviour (light Spectra propose → apply → archive on the branch), or declares `no behaviour change` (#480). It cannot write a spec change from a git linked worktree, where Spectra writes into the main tree: it stops there; use the main tree or a standalone clone |
 | `idd-verify` | Independent verification — 5 Claude reviewer agents + cross-model Codex leg (gpt-5.x; executable from pai, governance from codex-pro per #264). `--profile code/prose/academic` + `--file`/`--dir` for non-code deliverables (#258, v2.97+) |
 | `idd-close` | Closing comment documenting problem, root cause, solution, verification; refuses while the declared spec change is not archived on the default branch (#480) |
+| `idd-release` | For a repository that publishes its own plugins: what was merged since the last version, what does not fit with the changelog, the lowest version number that fits. Publishes only when a person chooses it, through `/harness-devtools:plugin-deploy` 3.5.0+, and installs the result once into an empty configuration ([#1004](https://github.com/PsychQuant/issue-driven-development/issues/1004)) |
 | `idd-clarify` | **Terminology / Semantic accuracy axis** (v2.72.0+, [#135](https://github.com/PsychQuant/issue-driven-development/issues/135)) — surfacing-only primitive that scans issue body for terminology mismatches / ambiguity / missing-context gaps, annotates via `### Clarity Surface` block. With a person present it then asks each unanswered row in an option box ([#422](https://github.com/PsychQuant/issue-driven-development/issues/422)). Standalone runnable for retroactive audit; delegated by `idd-issue` Step 4.6; gated by `idd-diagnose` Step 0.5. Third axis alongside IC_R010 Confidence + IC_R007 Verbatim. |
 | `idd-comment` / `idd-edit` | Add or amend issue comments with template guidance (decision / note / question / … / reply — reply is the human-facing point-by-point type, v2.100.0+) |
 | `idd-list` / `idd-update` / `idd-report` | List open issues by phase, sync issue body, generate progress reports (`idd-report --rollup` = cross-issue human triage view over dashboard comments, #134 v2.97+) |
@@ -277,11 +282,12 @@ claude plugin install issue-driven-dev@issue-driven-development
 # The Markdown parser of gh-egress.sh: without it no issue and no comment is sent
 python3 -m pip install -r ~/.claude/plugins/marketplaces/issue-driven-development/plugins/issue-driven-dev/scripts/requirements-egress.txt
 
-# Use (type "/idd-" to see the four commands)
+# Use (type "/idd-" to see the five commands)
 /idd-issue "upload button doesn't work on mobile"
 /idd-all #42      # diagnose, implement, verify; after a clean verify it merges and closes (--review: stops at verified)
 /idd-list         # what is open, and the next step of each issue
 /idd-close #42    # close by hand, for a run that stopped at verified
+/idd-release      # in a repository that publishes plugins: what the next version holds; you decide whether it goes out
 ```
 
 To go step by step, say so: "just diagnose #42", then "implement #42", then "verify #42".
@@ -339,7 +345,7 @@ IDD 遵循「**深度整合 >> hard-coded**」原則（#209/#214）：生態系�
 ### Required (always)
 
 - `gh` CLI authenticated with GitHub; 2.19.0 or later to create the release for attachments, which the first file uploaded to a repository needs (#945)
-- bash 3.2 or later: the scripts and hooks run with the `/bin/bash` 3.2 that macOS ships, on a Mac without another bash（#532）. On every pull request the CI job `bash32` runs, with that bash first on `PATH`, the suites that broke under it once and those of the actionability gate script (#370), and the other suites run on bash 5; the workflow `bash32-full.yml`, started by hand, runs every suite with 3.2. Three forms 3.2 cannot run, which the tests must not use either: inside `$(…)`, a here-document that holds a `case`, a backquote or a comment with a single quote; an empty array expanded under `set -u` (write `${a[@]+"${a[@]}"}`); a brace expression with a comma inside a quoted `$(…)`
+- bash 3.2 or later: the scripts and hooks run with the `/bin/bash` 3.2 that macOS ships, on a Mac without another bash（#532）. On every pull request the CI job `bash32` runs, with bash 3.2.57 on Linux, the suites that broke under it once and those of the actionability gate script (#370), and the other suites run on bash 5. After a merge to `main` it runs the same suites on macOS as well, with Apple's bash and the BSD `sed`, `awk` and `grep` (#965); the workflow `bash32-full.yml`, started by hand, runs every suite with 3.2 on macOS. Three forms 3.2 cannot run, which the tests must not use either: inside `$(…)`, a here-document that holds a `case`, a backquote or a comment with a single quote; an empty array expanded under `set -u` (write `${a[@]+"${a[@]}"}`); a brace expression with a comma inside a quoted `$(…)`
 - [OpenAI Codex CLI](https://github.com/openai/codex) installed (for `idd-verify`)
 - ChatGPT Pro account (for the Codex cross-model lens, gpt-5.x — model governed by codex-pro's defaults.json), signed in with `codex login`, and Swift at `/usr/bin/swift` (on macOS: the Xcode Command Line Tools), which runs the `codex-call` of `parallel-ai-agents`. Without them the report says that the cross-model seat did not complete. A cloud session does not run this seat
 - `git`, `jq` and `python3` 3.10 or later: the pinned parser below needs it, and the `/usr/bin/python3` of macOS is 3.9

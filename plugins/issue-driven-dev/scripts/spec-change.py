@@ -1015,7 +1015,7 @@ def spectra_command(plat, appdir):
         return "spxa"
     desktop = DESKTOP_HINT if system == "darwin" else ""
     if system == "windows":
-        return {"install": "", "message": "install Spectra: IDD does not install it on Windows yet (#745); install "
+        return {"install": "", "message": "install Spectra: IDD does not install it on Windows; install "
                 f"it yourself (`{NPM_INSTALL}`) and run the wrapper again" + NOT_OPTIONAL}
     if system not in ("darwin", "linux") or cpu not in ("x64", "arm64"):
         return {"install": "", "message": f"install Spectra: its npm package has no build for this platform ({plat}), "

@@ -149,9 +149,12 @@ def opening_line(body):
 
 
 # What the pipeline posts on an issue by itself: a verify report or the pointer to one, the plan, the Implementation
-# Complete, the record of the CI gate; the dashboard and the follow-up table by their markers; a Diagnosis (lib/diagnosis.py).
+# Complete, the tasks of its change, the record of the CI gate; the dashboard and the follow-up table by their markers; a Diagnosis (lib/diagnosis.py).
 PIPELINE_RE = re.compile(r"#{1,6}[ \t]*(?:[^\w\s#]+[ \t]*)?Verify(?:: #[0-9]| \(via PR #[0-9])"
-                         r"|## Implementation (?:Plan|Complete)(?![A-Za-z0-9_-])|## Local CI: ")
+                         r"|## Implementation (?:Plan|Complete)(?![A-Za-z0-9_-])|## Local CI: "
+                         r"|## Spec tasks \(change idd-")
+# What a person decided in plan mode: to see the change an earlier run left open first, or no to the plan, with the reason.
+AT_THE_PLAN_RE = re.compile(r"## Open change `|## Plan Aborted[ \t]*$")
 PIPELINE_MARKERS = ("<!-- idd:dashboard -->", "<!-- idd:followup-ledger ")
 
 
@@ -162,9 +165,10 @@ def pipeline_wrote(body):
 
 
 def on_request(body):
-    """True for what a skill posts on an issue at a person's word: idd-comment's types, notes to a Diagnosis. It counts as
-    known to the work when it was there before the pull request, and as something new after it."""
-    return (body or "").lstrip("\ufeff \t\r\n").startswith("<!-- idd:comment type=") or opening_line(body).startswith("## Diagnosis")
+    """True for what a skill posts on an issue at a person's word: idd-comment's types, notes to a Diagnosis, what was decided
+    about a plan. It counts as known to the work when it was there before the pull request, and as something new after it."""
+    return ((body or "").lstrip("\ufeff \t\r\n").startswith("<!-- idd:comment type=")
+            or opening_line(body).startswith("## Diagnosis") or bool(AT_THE_PLAN_RE.match(opening_line(body))))
 
 
 def check_people(repo, number, me):

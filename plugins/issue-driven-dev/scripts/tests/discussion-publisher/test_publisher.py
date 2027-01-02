@@ -104,6 +104,7 @@ class PublisherTests(unittest.TestCase):
         self.payload.pop('messages')
         with self.assertRaises(pub.DiscussionError):pub.validate_payload(self.payload)
     def test_real_gate_rejects_body_and_option_shaped_title(self):
+        # spectra-scenario: idd-discuss / Local path inside a supplied transcript / a payload with a macOS home path
         for field,value in [('summary','private /Users/alice/work'),('title','--repo=/Users/alice/work')]:
             p=dict(self.payload);p[field]=value
             with self.assertRaises(pub.DiscussionError):pub.publish(p,'acme/repo',self.state,

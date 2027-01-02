@@ -144,7 +144,7 @@ tests:
 ---
 ### Requirement: Exit codes report the result
 
-The gate SHALL exit 0 only when the command exits 0. It SHALL exit 1 when the command exits non-zero, and 2 when the command exceeds `ci.timeout_seconds` (default 3600), after terminating its process group. The gate SHALL NOT wait without a limit for a command it cannot stop (the system refuses the signal, or the signal has no effect): the gate waits at most ten more seconds for it in all, exits 2 as for any other timeout, and says on stderr which process group was not stopped and may still be running. The same limit and message hold for its submodule step, which stays exit 4, and for a command that is running when the gate itself is stopped. A command that was stopped, or that ended by itself, SHALL NOT get that message. The message is about the process the gate started: once that one has ended, the gate does not look for another process of its group that the signals did not end, and `idd-all` Phase 4.5 SHALL name this among the cases in which something of a check is left. Invalid configuration SHALL exit 4 and SHALL NOT count as passing.
+The gate SHALL exit 0 only when the command exits 0. It SHALL exit 1 when the command exits non-zero, and 2 when the command exceeds `ci.timeout_seconds` (default 3600), after terminating its process group. The gate SHALL NOT wait without a limit for a command it cannot stop (the system refuses the signal, or the signal has no effect): the gate waits at most ten more seconds for it in all, exits 2 as for any other timeout, and says on stderr which process group was not stopped and may still be running. The same limit and message hold for its submodule step, which stays exit 4, and for a command that is running when the gate itself is stopped. When the close stage runs the gate and stops because of it, its reason SHALL name that process group too. A command that was stopped, or that ended by itself, SHALL NOT get that message. The message is about the process the gate started: once that one has ended, the gate does not look for another process of its group that the signals did not end, and `idd-all` Phase 4.5 SHALL name this among the cases in which something of a check is left. Invalid configuration SHALL exit 4 and SHALL NOT count as passing.
 
 ##### Example: results
 
@@ -165,6 +165,14 @@ The gate SHALL exit 0 only when the command exits 0. It SHALL exit 1 when the co
 - **GIVEN** a command that exceeds `ci.timeout_seconds`
 - **WHEN** the signal that ends its process group fails or has no effect
 - **THEN** the gate exits 2 within that time and the ten seconds, although the command goes on, and stderr names the process group
+
+##### Example: the reason of a stop names what may still be running
+
+| The gate | its stderr | The reason of the close stage ends with |
+| --- | --- | --- |
+| exits 2 | `process group 4711 was not stopped` | `process group 4711 was not stopped and may still be running` |
+| exits 2, run with `--mode local` in the place of remote checks that never started | `process group 4712 was not stopped` | `process group 4712 was not stopped and may still be running` |
+| exits 2 | nothing of the kind | the command that shows the result |
 
 ##### Example: a check that cannot be stopped
 
@@ -317,18 +325,19 @@ tests:
 ---
 ### Requirement: The not-configured message names an old config file that holds a command
 
-The gate SHALL NOT run a command from `.claude/issue-driven-dev.local.json` (the old config path). When the gate exits 3 and that path, at the root the config is read from, is a regular file reached through no symbolic link whose JSON holds a non-empty string at `ci.command`, the message on stderr SHALL name that file and say that the gate does not read it, and SHALL continue with one of these two sentences (a closed list):
+The gate SHALL NOT run a command from `.claude/issue-driven-dev.local.json` (the old config path). When the gate exits 3 and that path, at the root the config is read from, is a regular file reached through no symbolic link whose JSON holds a non-empty string at `ci.command`, the message on stderr SHALL name that file and say that the gate does not read it, and SHALL continue with one of these sentences (a closed list):
 
 | `.claude/.idd/local.json` | What the message says to do |
 | ------------------------- | --------------------------- |
-| absent | move the file with `migrate-idd-config.sh --apply <repository root>`, printed as a command with the root filled in |
+| absent, and git does not track the old file | move the file with `migrate-idd-config.sh --apply <repository root>`, printed as a command with the root filled in |
 | present (without `ci.command`) | copy the `ci` object into `.claude/.idd/local.json` by hand; the move tool is not offered, because it leaves both files alone |
+| absent, and git tracks the old file (#960) | copy the whole old file to `.claude/.idd/local.json` by hand, because the other settings are then read from there too, and keep the copy out of git; the move tool is not offered, because it leaves a tracked file where it is |
 
 The message SHALL NOT contain the old file's command. When the old path is absent, is a symbolic link, is not a regular file, does not parse, or holds no non-empty string at `ci.command`, the message SHALL NOT mention it. A config at the new path that sets `ci.command` SHALL be used as before, whatever the old path holds.
 
 #### Scenario: Only the old path holds a command
 
-- **WHEN** `.claude/issue-driven-dev.local.json` sets `ci.command` and `.claude/.idd/local.json` does not exist
+- **WHEN** `.claude/issue-driven-dev.local.json` sets `ci.command`, git does not track it, and `.claude/.idd/local.json` does not exist
 - **THEN** the gate exits 3, the command is not executed, and the message names the old file and prints the `migrate-idd-config.sh --apply` command for this repository
 
 #### Scenario: The printed command moves the file
@@ -341,6 +350,7 @@ The message SHALL NOT contain the old file's command. When the old path is absen
 | Old path | New path | Exit | Message names the old file | Offers |
 | -------- | -------- | ---- | -------------------------- | ------ |
 | `ci.command` set | absent | 3 | yes | the move command |
+| `ci.command` set, tracked by git | absent | 3 | yes | copying by hand |
 | `ci.command` set | present, no `ci.command` | 3 | yes | copying by hand |
 | `ci.command` set | `ci.command` set | (the new command's result) | no | nothing |
 | no `ci` object | absent | 3 | no | nothing |
@@ -749,7 +759,7 @@ tests:
 ---
 ### Requirement: One check decides whether the config file may supply a command
 
-Whether `.claude/.idd/local.json` at a root is the user's own untracked file SHALL be decided by one implementation, `scripts/lib/configsource.py`, and by no other code. Its readers are a closed list of four: `idd-ci-gate.sh` (for `ci.command`), `project-test.py` (for `project_tests.test_command`), `verify-round.py` (for `verify_forbidden`, capability `idd-verify`) and `scripts/lib/configcopy.py` (before `idd-clone.py` or `rest-queue.py` copies the file's content into a clone it makes). Each reader SHALL pass its own way of running git, and SHALL keep its own answer to a refusal: the gate exits 4, `project-test.py` exits 6, `verify-round.py rules` exits 2 when the refused file holds `verify_forbidden` and passes over one that does not, `idd-clone.py` copies nothing, `rest-queue.py` hands out no issue. The gate SHALL load the module by its file name beside the script, and SHALL exit 4 without running anything when it cannot.
+Whether `.claude/.idd/local.json` at a root is the user's own untracked file SHALL be decided by one implementation, `scripts/lib/configsource.py`, and by no other code. Its readers are a closed list of four: `idd-ci-gate.sh` (for `ci.command`), `project-test.py` (for `project_tests.test_command`), `verify-round.py` (for `verify_forbidden` and `verify_copy`, capability `idd-verify`) and `scripts/lib/configcopy.py` (before `idd-clone.py` or `rest-queue.py` copies the file's content into a clone it makes). Each reader SHALL pass its own way of running git, and SHALL keep its own answer to a refusal: the gate exits 4, `project-test.py` exits 6, `verify-round.py rules` exits 2 when the refused file holds `verify_forbidden` or `verify_copy` and passes over one that holds neither, `idd-clone.py` copies nothing, `rest-queue.py` hands out no issue. The gate SHALL load the module by its file name beside the script, and SHALL exit 4 without running anything when it cannot.
 
 The check refuses in these cases, a closed list of eleven; a reader adds no condition of its own to this question:
 
@@ -773,7 +783,7 @@ The tracked check SHALL be asked from the root. Which root is asked stays with t
 
 - **GIVEN** a copy of the plugin whose `lib/configsource.py` refuses every file, and a repository whose config is acceptable
 - **WHEN** each of the readers runs from that copy
-- **THEN** the gate exits 4, `project-test.py plan` exits 6, `verify-round.py rules` exits 2 when the config holds `verify_forbidden`, and `idd-clone.py create` copies nothing
+- **THEN** the gate exits 4, `project-test.py plan` exits 6, `verify-round.py rules` exits 2 when the config holds `verify_forbidden` or `verify_copy`, and `idd-clone.py create` copies nothing
 
 ##### Example: what each reader does with a refusal
 
@@ -781,7 +791,7 @@ The tracked check SHALL be asked from the root. Which root is asked stays with t
 | --- | --- | --- |
 | `idd-ci-gate.sh status` | with `ci.command` | exit 4 |
 | `project-test.py plan` | with `project_tests.test_command` | exit 6 |
-| `verify-round.py rules` | with `verify_forbidden` | exit 2, no rules file |
+| `verify-round.py rules` | with `verify_forbidden` or `verify_copy` | exit 2, no rules file |
 | `verify-round.py rules` | without it | passes over it and names it |
 | `idd-clone.py create` | any | makes the clone and copies nothing |
 

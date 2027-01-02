@@ -350,11 +350,14 @@ def stored_ci_pass(state_dir, cwd, sha, since, run_id, *more):
 
 
 def local_ci(cwd, sha, *more):
-    """Run the local CI gate on `sha` and return its exit code (capability local-ci-gate: 0 pass, 1 fail,
+    """Run the local CI gate on `sha` and return (its exit code, a part for the reason of a stop) (capability local-ci-gate: 0 pass, 1 fail,
     2 timeout, 3 not-configured, 4 error, 10 remote). The gate decides; nothing here reads its output as a verdict.
+    The second is "" or says which process group the gate could not stop (#884): whoever runs the check again must know
+    that the last one may still be going.
     `more`: further arguments of the gate (`--mode local`, #888)."""
     rc, out, err = run_cmd(CI_GATE + ["run", "--commit", sha, "--cwd", cwd, *more])
-    return rc
+    left = list(dict.fromkeys(re.findall(r"(?m)^idd-ci-gate: process group ([0-9]+) was not stopped", err)))
+    return rc, "".join(f"; process group {pgid} was not stopped and may still be running" for pgid in left)
 
 
 JOB_LINK_RE = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/actions/runs/([0-9]+)/job/([0-9]+)")

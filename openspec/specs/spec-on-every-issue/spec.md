@@ -725,7 +725,7 @@ Each row is the only line of interest in an untracked `openspec/changes/c/.opens
 When the session account can write to the repository and the preflight finds neither `spectra` nor `spxa` on PATH, or finds the desktop app installed while `spectra` is not on PATH, it SHALL print `install-spectra` with exit 1 and a message that begins with `install Spectra` and names exactly one of these causes, checked in this order. This is a closed list; no other cause SHALL be added by analogy:
 
 1. On macOS, the desktop app is installed (a `Spectra.app` directory in `/Applications`) and `spectra` is not on PATH: the message SHALL say how to link the app's command `Spectra.app/Contents/MacOS/spectra` into a directory on PATH, and SHALL NOT offer npm. This holds even when `spxa` is on PATH.
-2. Windows: the message SHALL say that IDD does not install Spectra on Windows and name #745.
+2. Windows: the message SHALL say that IDD does not install Spectra on Windows, SHALL NOT announce that it will, and SHALL name the command `npm install -g @kaochenlong/spxa@latest` for the person to run.
 3. Any other system than macOS or Linux, or a processor other than x64 or arm64: the message SHALL say that the npm package has no build for this platform.
 4. `node` is not on PATH: the message SHALL say that Node.js 22.14 or newer is needed.
 5. `node --version` does not print a version, including output that is not UTF-8 text: the message SHALL say so.
@@ -733,7 +733,7 @@ When the session account can write to the repository and the preflight finds nei
 7. `npm` is not on PATH: the message SHALL say so.
 8. Otherwise: the message SHALL name the command `npm install -g @kaochenlong/spxa@latest`, say that installing it accepts Spectra's licence with the licence's address, and say that an unattended run does not install it; the JSON SHALL carry `"install": "npm"`.
 
-Only cause 8 SHALL carry the `install` field with the value `npm`; the others SHALL carry `"install": ""`. On Linux the message SHALL NOT name `brew`. On macOS the messages of causes 4 to 8 SHALL also name the desktop app and `brew install --cask spectra-app`. Linux with a C library other than glibc is not told apart: npm fails there, and the install step stops on that. The preflight SHALL accept `--platform <system>-<processor>` and `--appdir <directory>` for tests, which replace the detected platform and `/Applications`; a wrapper SHALL NOT pass them.
+Only cause 8 SHALL carry the `install` field with the value `npm`; the others SHALL carry `"install": ""`. None of these messages SHALL name an issue: they are read in other repositories, where the same number is another issue. The same SHALL hold for the warning that `idd-all` Step 0.35 prints when neither command is on PATH. On Linux the message SHALL NOT name `brew`. On macOS the messages of causes 4 to 8 SHALL also name the desktop app and `brew install --cask spectra-app`. Linux with a C library other than glibc is not told apart: npm fails there, and the install step stops on that. The preflight SHALL accept `--platform <system>-<processor>` and `--appdir <directory>` for tests, which replace the detected platform and `/Applications`; a wrapper SHALL NOT pass them.
 
 In a Claude Code cloud session, as `scripts/lib/cloudsession.py` decides, the message of cause 8 SHALL also say that an install made there is gone with the session, and that a person who accepts the licence for their own cloud sessions puts the command into the setup script of their cloud environment, and SHALL name the section of `references/claude-code-remote-tools.md` that says how. The messages of the other causes SHALL be the same there as elsewhere. IDD SHALL NOT put the command into the setup script for anybody: installing it accepts a licence, and that is for each person to decide.
 
@@ -756,10 +756,25 @@ In a Claude Code cloud session, as `scripts/lib/cloudsession.py` decides, the me
 | `linux-x64` | no | no | `abc` | yes | (empty) | `did not print a version` | `brew` |
 | `linux-x64` | no | no | the bytes `ff fe` followed by `v22.14.0` | yes | (empty) | `did not print a version` | `brew` |
 | `linux-x64` | no | no | `v22.14.0` | no | (empty) | `npm` is not on PATH | `brew` |
-| `windows-x64` | no | no | `v22.14.0` | yes | (empty) | `#745` | `brew` |
+| `windows-x64` | no | no | `v22.14.0` | yes | (empty) | `does not install it on Windows`, `npm install -g @kaochenlong/spxa@latest` | `brew`, `yet` |
 | `linux-riscv64` | no | no | `v22.14.0` | yes | (empty) | `no build for this platform` | `brew` |
 
-Every row prints `install-spectra`, exits 1, prints one JSON line, and its message begins with `install Spectra`.
+Every row prints `install-spectra`, exits 1, prints one JSON line, and its message begins with `install Spectra` and holds no `#` followed by a digit.
+
+#### Scenario: idd-all warns before the preflight runs
+
+- **GIVEN** a repository the account can write to, and neither `spectra` nor `spxa` on PATH
+- **WHEN** Step 0.35 of `idd-all` runs
+- **THEN** it warns that the command is missing, names no issue, and the run goes on
+
+##### Example: the early warning names no issue
+
+| `CLAUDE_CODE_REMOTE` | The warning begins with |
+| --- | --- |
+| (not set) | `⚠ spectra CLI not on PATH` |
+| `true` | `⚠ spectra command not found in this cloud session` |
+
+In both rows the step exits 0 and no line it prints holds `#` followed by a digit.
 
 #### Scenario: A cloud session in which npm can install it
 

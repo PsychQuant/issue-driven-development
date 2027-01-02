@@ -82,7 +82,7 @@ enum SpectraCommand {
         let desktop = system == "darwin" ? desktopHint : ""
         if system == "windows" {
             return missing(
-                "install Spectra: IDD does not install it on Windows yet (#745); install it yourself (`\(npmInstall)`) and "
+                "install Spectra: IDD does not install it on Windows; install it yourself (`\(npmInstall)`) and "
                     + "run the wrapper again")
         }
         if (system != "darwin" && system != "linux") || (processor != "x64" && processor != "arm64") {
