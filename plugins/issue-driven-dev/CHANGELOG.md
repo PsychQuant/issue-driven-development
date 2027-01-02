@@ -218,6 +218,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **BREAKING: `/idd-all` solves the issues it files on the way, and the skill `/idd-all-chain` is gone (#457).** After
+  #N passed its verify, the sister bugs, follow-up findings, tangential observations and sister concerns that its run
+  filed are diagnosed, implemented and verified too, on the same branch and in the same pull request; so are the open
+  children of an epic when #N is one. Nobody is asked and no flag is needed. The pull request is merged, and every issue
+  closed, when every issue in it passed its own verify; otherwise everything stops at verified, with the reason.
+  `--no-chain` turns it off for one run, `"chain": false` in the configuration for good; then a derived issue is filed
+  and left for a run of its own, as before. Two limits stay and no flag raises them: 10 issues and 3 levels. The chain
+  is also off in rest mode, where one issue is in flight at a time and a derived issue is handed out with a pull request
+  of its own, in a Claude Code cloud session, which never merges, in a direct-commit run, and when the configuration
+  cannot be read. An epic itself is never implemented or closed; a north-star roadmap still stops every run.
+  Instead of `/idd-all-chain #N` run `/idd-all #N`; there is no alias. Gone with the skill: several roots in one pull
+  request (`/idd-all #a #b` makes one for each), `--bfs`, the branches `idd/chain-*`, the question about issues without a
+  Diagnosis, and the rule that only a finding about the same file joined. An issue of a chain now fixes its In-scope
+  findings as its root does, no longer the Blocking ones only. Change `idd-457-chain-into-idd-all`.
 - **A probe of the cross-model seat says when its call could not be ended (#885).** When the time of the probe was up and
   the system refused the signal, `codex-call` went on until its own limit, and the line was that of any other timeout. The
   line of `verify-round.py probe` and `close-stage.py init` now also says `the call (pid N) could not be ended`. The answer

@@ -21,7 +21,8 @@
 - 提案 1:`/idd-all #N --chain` flag + `chain_policy` config
 - 卡點:`chain_policy` 預設值沒有合理選擇
 - User 一句「預設這樣的話要不要 chain 就會是兩難」直指核心
-- 修正:`/idd-all-chain` separate skill,**不存在預設這個問題**
+- 修正:獨立的 skill `/idd-all-chain`,**不存在預設這個問題**
+- 後來(#457):維護者決定 chain 就是預設,獨立的 skill 移除。見下方 § 後續
 
 完整 session 在 [`PsychQuant/issue-driven-development#44`](https://github.com/PsychQuant/issue-driven-development/issues/44) diagnose + spectra-discuss。
 
@@ -114,7 +115,13 @@ Bundle 過了 default-dilemma checklist:
 - Per-invocation explicit pick (Case A)
 - 重疊率 70% 不到 90%
 
-→ Flag 是對的。Chain mode 過不了 checklist → separate skill 是對的。
+→ Flag 是對的。Chain mode 在 2026-05 過不了 checklist → 當時另開 skill(#457 之後改成預設,見下一節)。
+
+## 後續:chain 改成預設(#457)
+
+本文用的例子後來翻案。`/idd-all-chain` 實際上很少被叫到,一條 issue 帶出的 follow-up 各自再跑一輪、各開一個 PR,成本比「PR 變大」高。維護者把 chain 定為 `/idd-all` 的預設,`auto` 那一欄的失敗模式(既有 user 的行為突然改變)以三件事處理:列為 breaking change、每次印出 `→ Chain: on|off`、config 的 `"chain": false` 與 `--no-chain` 可以關掉。
+
+框架本身沒有變:它擋的是「三個預設都不對、又沒有人決定」。當維護者能說出哪一個預設是對的(Case B / Case C),就用預設,不留兩個 skill。
 
 ## Why does this matter
 
@@ -128,7 +135,7 @@ Separate skill 的「skill count cognitive cost」是 N×log(N) 級(autocomplete
 
 - **Surfaced**: 2026-05-08, `/spectra-discuss` for #44 chain-solve mode
 - **Triggering insight**: User: 「預設這樣的話要不要 chain 就會是兩難」
-- **Resolution applied to**: `/idd-all` vs `/idd-all-chain` decision
+- **Resolution applied to**: `/idd-all` vs `/idd-all-chain` decision(2026-05;被 #457 取代)
 
 ## Related
 

@@ -8,7 +8,7 @@ A Claude Code plugin marketplace for the [Issue-Driven Development (IDD)](https:
 
 | Plugin | Version | Purpose |
 |--------|---------|---------|
-| [`issue-driven-dev`](./plugins/issue-driven-dev) | 7.1.0 | Core IDD workflow — issue → diagnose → implement → verify → close. 19 skills(含 `/idd-all-chain` chain-solve 與 `idd-issue` multi-finding source mode for batch routing across new + existing issues from a single source document) + 9 rules + 40 references. |
+| [`issue-driven-dev`](./plugins/issue-driven-dev) | 7.1.0 | Core IDD workflow — issue → diagnose → implement → verify → close. 18 skills(`/idd-all` 預設把衍生的 issue 與 epic 的 children 一起解在同一個 PR,不要時用 `--no-chain` 或設定 `"chain": false`;含 `idd-issue` multi-finding source mode for batch routing across new + existing issues from a single source document) + 9 rules + 40 references. |
 | `idd-route` (coming) | 0.1.0 | Data-driven agent routing: recommends an agent per IDD issue, chosen among the agents that the repo's statistics file has records of. Wraps the [PsychQuant/idd-route-swift](https://github.com/PsychQuant/idd-route-swift) binary. |
 
 ## Installation

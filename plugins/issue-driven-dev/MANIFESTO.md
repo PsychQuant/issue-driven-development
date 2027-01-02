@@ -152,7 +152,7 @@ Normative spec：capability `choice-first-decision-rendering`（見 `openspec/ch
 
 ### `verify-gated` 是 merge 與 close 的閘門
 
-一次乾淨的 verify 足以 merge 並 close —— issue 是 acceptance contract，verify 確認 delivery。`idd-all` 在 verify gate（`scripts/verify-gate.py`）判定乾淨、merge guardrail 全過時，接著 merge（PR mode）或 push（direct-commit mode）並跑 `/idd-close`（#392）。`verify-gated PASS` 是這條路的閘門，不再是終點；`idd-all-chain` 是否跟進由 #393 決定，目前仍停在 verified。
+一次乾淨的 verify 足以 merge 並 close —— issue 是 acceptance contract，verify 確認 delivery。`idd-all` 在 verify gate（`scripts/verify-gate.py`）判定乾淨、merge guardrail 全過時，接著 merge（PR mode）或 push（direct-commit mode）並跑 `/idd-close`（#392）。`verify-gated PASS` 是這條路的閘門，不再是終點；途中衍生的 issue 與 epic 的 children 在同一條 branch、同一個 PR 裡解，那個 PR 裡每一張都通過時同樣 merge 並 close，有一張沒通過就停在 verified（#457）。
 
 把 `idd-verify` 的 6-AI ensemble 通過當成「沒 review」是反向誤讀 —— **AI verify PASS 本身就是 review**：5 個 specialized adversarial agents（requirements / logic / security / regression / devil's advocate）+ 一個獨立 model（Codex），cross-lens、falsifiable，在 correctness 維度上**超過**一個人類 merge reviewer 的 thoroughness。Verify 本身是 acceptance 的 falsifiable 部分。
 

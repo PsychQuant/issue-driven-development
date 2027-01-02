@@ -24,7 +24,7 @@ flowchart TD
     Q1 -->|multi| Q5{"issues 之間的關係？"}
     Q5 -->|同根 cluster| B4["P-batch-diagnose → P-cluster-pr"]
     Q5 -->|ripple：1 root + auto-emerge| B5["P-chain-from-root"]
-    Q5 -->|forest：N roots 獨立| B6["P-chain-multi-root<br/>（或 N × P-atomic）"]
+    Q5 -->|epic 的 children| B6["P-chain-epic"]
     Q5 -->|unrelated backlog drain| B3["P-batch-drain<br/>（conflict-class ordered）"]
     Q5 -->|source-driven（一份來源 ≥2 findings）| D1["P-multi-finding<br/>（強制單線 → P-no-multi-finding）"]
 
@@ -87,7 +87,7 @@ flowchart TD
 | `P-batch-drain` | multi-issue conflict-class-ordered sequential（v2.83+，#182 |
 | `P-cluster-pr` | N issues 共 1 PR |
 | `P-chain-from-root` | 1 root + auto-emergent spawn |
-| `P-chain-multi-root` | 多 root forest chain |
+| `P-chain-epic` | epic 的 children 在一個 PR |
 
 ### C. Batch paths(N issues 各自 atomic)
 

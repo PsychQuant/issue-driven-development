@@ -22,8 +22,7 @@
 | [`/idd-close`](#idd-close) | Closing summary + close (refuses on unchecked items) | `#N [#N ...]` |
 | [`/idd-update`](#idd-update) | Sync issue body Current Status block | `#N [#N ...]` |
 | [`/idd-report`](#idd-report) | Aggregate progress report to GitHub Discussions | `#N ... \| source:file \| milestone:name [@tag ...]` |
-| [`/idd-all`](#idd-all) | Run the whole pipeline (issue → closed after a clean verify); with no issue, every open issue that is ready | `[#N \| 'desc' \| rest] [--pr \| --no-pr] [--review] [--keep-branch] [--cwd ...]` |
-| [`/idd-all-chain`](#idd-all-chain) | `/idd-all` over root + auto-emergent spawned issues, 1 cluster PR | `[#N] [--cwd ...]` |
+| [`/idd-all`](#idd-all) | Run the whole pipeline (issue → closed after a clean verify); with no issue, every open issue that is ready | `[#N \| 'desc' \| rest] [--pr \| --no-pr] [--review] [--no-chain] [--keep-branch] [--cwd ...]` |
 | [`/idd-route-recommend`](#idd-route-recommend) | Recommend an agent for an issue (data-driven) | `<repo-path> <complexity> <scope-loc> --signals s1,...` |
 | [`/idd-route-stats`](#idd-route-stats) | Human-readable summary of `routing-stats.jsonl` | `<repo-path> [--decay-half-life-days N]` |
 | [`/idd-route-backfill`](#idd-route-backfill) | Seed `routing-stats.jsonl` from historical verify comments | `<owner/repo> <repo-path> [--since DATE]` |
@@ -81,7 +80,7 @@
 
      Orchestration:                       Routing helpers (idd-route):
        /idd-all         ← full chain        /idd-route-recommend
-       /idd-all-chain   ← root + spawns     /idd-route-stats
+                                            /idd-route-stats
                                             /idd-route-backfill
 
      Autonomous loops (drive a session to a condition / on a schedule):
@@ -561,9 +560,11 @@ The devil's advocate reads the four reports, so 2.5b and 2.5c for a missing lens
 
 **Goal**: Run the entire pipeline (issue → diagnose → plan-or-direct → implement → verify) in one call. Resolves a `(path, interaction)` tuple from `pr_policy` so the same `pr_policy:never` user gets `(direct-commit, attended)` (HITL — sub-skills are free to AskUserQuestion) and `pr_policy:always` user gets `(PR, unattended)` (automation-friendly; sub-skills suppress AskUserQuestion). When the verify gate reports clean and the merge guardrails pass, it merges the PR (PR mode) or pushes to the default branch (direct-commit mode) and runs `/idd-close` itself, then reports `Done:` and `Undo:` (#392). After it merged the PR it also deletes the run's branch, on the remote and in the clone, each only while its tip is the PR's head commit (the remote one also only while no other open PR uses it); when the local branch is deleted, the clone is on the default branch afterwards; `--keep-branch`, or `"merged_branch": "keep"` in the IDD config, keeps the branch (#644). Otherwise it stops at `verified` and reports `Stopped:`.
 
+**Chaining is the default (#457)**: on the PR path, the issues this run files while it works — a sister bug, a follow-up finding of verify, a tangential observation, a sister concern — are solved next, on the same branch and in the same pull request, without a question. `/idd-all #EPIC` does this with the open children of a bundle epic; the epic itself is not implemented and not closed, and a north-star roadmap is not run. One run takes at most 10 issues and goes at most 3 levels deep. The pull request is merged only when **every** issue in it passed verify; then `/idd-close` runs for each. Otherwise it stops at `verified` and names the issue. Issues that did not join stay filed and are listed with the reason. Off with `--no-chain` or `"chain": false`; always off in rest mode (each issue has its own pull request), in a cloud session and on the direct-commit path. Contract: [`references/chain-flow.md`](../plugins/issue-driven-dev/references/chain-flow.md).
+
 **In a cloud session**: cloud sessions run `/idd-all` itself, from the plugin the setup script installs; it ends at `verified` with a pull request, and asks first only for the conditions it lists (#416, #778).
 
-**Syntax**: `/idd-all [#N | 'issue description' | rest] [--pr | --no-pr] [--review] [--stop <mode>] [--keep-branch] [--accept-no-cross-model] [--cwd ...]`
+**Syntax**: `/idd-all [#N | 'issue description' | rest] [--pr | --no-pr] [--review] [--stop <mode>] [--no-chain] [--keep-branch] [--accept-no-cross-model] [--cwd ...]`
 
 **Options**:
 
@@ -578,6 +579,7 @@ The devil's advocate reads the four reports, so 2.5b and 2.5c for a missing lens
 | `--review` | Stop at `verified`: no merge, no close ("awaiting human acceptance" wording). Without a stop mode only Blocking findings are fixed |
 | `--stop <mode>` | When the verify-and-fix loop stops: `early`, `exhaustive-blocking` or `exhaustive-all` (config: `verify_stop.mode`, #595). Together with `--review` it says how deep to fix and a person still merges: `--review --stop exhaustive-all` fixes the In-scope fix findings too (#886) |
 | `--accept-no-cross-model` | When the Codex quota is used up, go on without the cross-model reviewer and without asking; such a run is never merged automatically. An unattended run does this by itself (#629) |
+| `--no-chain` | Solve only #N: issues the run files on the way are filed and stay open (config: `"chain": false`, #457). A mistyped form stops the run |
 | `--keep-branch` | Keep the run's branch after the merge. Without it the branch is deleted, remote and local, and the report lists the commands that restore it (#644) |
 | `--cwd /path/to/clone` | Cross-repo |
 
@@ -598,36 +600,6 @@ The devil's advocate reads the four reports, so 2.5b and 2.5c for a missing lens
 **Workflow position**: replaces manually firing each of the skills, through `/idd-close`. A person steps in only when the report has a `Stopped:` line (gate not clean, a guardrail failed, or `/idd-close` stopped) or when the run carries `--review`.
 
 **Spec**: [`skills/idd-all/SKILL.md`](../plugins/issue-driven-dev/skills/idd-all/SKILL.md)
-
----
-
-### `/idd-all-chain`
-
-**Goal**: Recursive `/idd-all` over a **root issue + all auto-emergent spawned issues** (sister bugs, follow-up findings, tangential observations, sister concerns surfaced by IC_R011 checkpoints). One cluster branch + one review PR. Spawn manifest tracks chain eligibility.
-
-**Syntax**: `/idd-all-chain [#N] [--cwd ...]`
-
-**Options**:
-
-| Flag | Effect |
-|---|---|
-| `#N` | Root issue (chain seeded from here) |
-| `--cwd /path/to/clone` | Cross-repo |
-
-**Spawn sources tracked**:
-
-| Source | Origin |
-|---|---|
-| `sister-bug` | `/idd-implement` Step 5.7 mid-implementation reproduction sweep |
-| `follow-up-finding` | `/idd-verify` Step 5b post-verify triage |
-| `tangential` | `/idd-plan` Step 2.5 mid-plan deliberation |
-| `sister-concern` | `/idd-diagnose` Step 3.6 mid-diagnosis surfacing |
-
-See [`references/spawn-manifest.md`](../plugins/issue-driven-dev/references/spawn-manifest.md) for the manifest contract.
-
-**Workflow position**: alternative to `/idd-all` when the work is expected to ripple into adjacent issues. Stops at `verified` per child issue; per-issue `/idd-close` still required.
-
-**Spec**: [`skills/idd-all-chain/SKILL.md`](../plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md)
 
 ---
 
@@ -687,7 +659,7 @@ Runs the loop to completion in one invocation. Interrupt with `Ctrl+C`.
 Conditions for typical IDD goals:
 - `/goal /idd-verify #42 reports PASS` — drive verify-fix until clean
 - `/goal cluster #87 #74 reaches verified phase` — drive a cluster through pipeline
-- `/goal /idd-all-chain #28 stops at verified for all children` — drive chain mode
+- `/goal /idd-all #28 ends with its pull request merged, or stops at verified with a reason` — one issue and the issues it files on the way
 
 **Workflow position**: alternative to `ralph-loop` for any IDD `--loop` style integration. Use when there's a clear verifiable end state.
 

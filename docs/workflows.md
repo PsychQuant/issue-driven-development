@@ -154,28 +154,28 @@ idd-verify #N #M #K
 ```
 [idd-issue → idd-diagnose for root]
 ↓
-idd-all-chain #N
+idd-all #N
 ```
 
-- **Use case**:預期 root issue 會 ripple 出 sister bugs / follow-up findings,想單 PR 解決整個 ripple
-- **Mode**:Hybrid(Phase 0.4 detect no-diagnosis 會 AskUserQuestion)
-- **觸發點數**:1(+ per-issue close after merge)
-- **Assumptions**:root 已 diagnose;spawn 依靠 sub-skill manifest 自動偵測
-- **Risks**:**高** — root diagnose 錯 → N spawn 全錯;chain cap depth=3 / max-issues=10 hard cap
+- **Use case**:root issue 途中帶出 sister bugs / follow-up findings,同一個 PR 解完。這是 `/idd-all` 的預設(#457),不用旗標
+- **Mode**:PR path 的兩種 interaction 都會 chain;chain 裡的每一張不問人
+- **觸發點數**:1(全部通過時自己合併、逐張結案)
+- **Assumptions**:root 通過 verify 之後才開始接;衍生的 issue 由 sub-skill 寫進 spawn manifest
+- **Risks**:root diagnose 錯 → 衍生的跟著錯;有一張沒過,整個 PR 停在 verified。硬上限 10 張、3 層。不要時帶 `--no-chain`
 
-#### P-chain-multi-root — 多 root forest chain
+#### P-chain-epic — epic 的 children 在一個 PR
 
 ```
-[batch idd-diagnose for N roots]
+idd-issue --bundle-mode ordered|unordered
 ↓
-idd-all-chain #N #M --bfs
+idd-all #EPIC
 ```
 
-- **Use case**:N 個 root 屬 sibling cluster(同 source doc),想一次 chain
-- **Mode**:Hybrid
-- **觸發點數**:1
-- **Assumptions**:N roots 都 OPEN + 都已 diagnose;N ≤ 10(chain max-issues cap)
-- **Risks**:**很高** — N×spawn 放大;一個 root fail 該 root subtree halt 但其他 root 繼續
+- **Use case**:已經知道的幾張 children 屬同一件事,想一個 PR review
+- **Mode**:同上
+- **觸發點數**:1 + epic 的結案(children 都結案後由人 `/idd-close #EPIC`)
+- **Assumptions**:children 在 epic 正文的 task list 裡、還開著、沒有別的 PR 或 branch 在處理
+- **Risks**:children 加衍生的超過 10 張時,超過的不跑,照樣開著並列在回報
 
 ---
 
@@ -455,7 +455,7 @@ flowchart TD
     Q1 -->|multi| Q5{"issues 之間的關係？"}
     Q5 -->|同根 cluster| B4["P-batch-diagnose → P-cluster-pr"]
     Q5 -->|ripple：1 root + auto-emerge| B5["P-chain-from-root"]
-    Q5 -->|forest：N roots 獨立| B6["P-chain-multi-root<br/>（或 N × P-atomic）"]
+    Q5 -->|epic 的 children| B6["P-chain-epic"]
     Q5 -->|unrelated backlog drain| B3["P-batch-drain<br/>（conflict-class ordered）"]
     Q5 -->|source-driven（一份來源 ≥2 findings）| D1["P-multi-finding<br/>（強制單線 → P-no-multi-finding）"]
 
@@ -523,7 +523,6 @@ flowchart TD
 | `idd-report` | | | | | | | | | | | ✓ aggregate + `--rollup` | |
 | `idd-route` | | | | | | | | | | | ✓ recommend | |
 | `idd-all` | | | | ✓ all variants | ✓ cluster | | | | | | | ✓ loop |
-| `idd-all-chain` | | | | | | ✓ all variants | | | | | | ✓ rare |
 
 ---
 
@@ -552,7 +551,7 @@ Q1: 是 single issue 還是 multi issues?
         ├── Ripple (1 root + auto-emerge)
         │   └── P-batch-diagnose root + P-chain-from-root
         ├── Forest (N roots independent)
-        │   └── P-batch-diagnose all + P-chain-multi-root (or N × P-atomic)
+        │   └── P-chain-epic (or N × P-atomic)
         └── Source-driven mixed routing
             └── P-multi-finding (auto-trigger when source ≥2 findings)
 ```
@@ -573,11 +572,11 @@ Q1: 是 single issue 還是 multi issues?
 
 **Wrong**:unattended 下 Plan tier 會被**降級**而不是卡住(見 `skills/idd-all/SKILL.md` 的 dispatch table),所以 deliberation 是**沉默地**消失的 —— 比卡住更難察覺。應改 verdict 為 Simple,或拒絕進 loop。
 
-### A3. P-chain-from-root 多 root 用 batch 跑
+### A3. 把 14 個 sibling 收成一張 epic 用 P-chain-epic 跑
 
-> `idd-all-chain "14 個 issues"`
+> `idd-all #EPIC`（14 個 children）
 
-**Wrong**:14 > chain max-issues=10 cap;且 14 個 sibling 不是 ripple chain。應走 P-batch-diagnose 14 + (P-atomic 或 P-cluster-pr) per cluster。
+**Wrong**:14 > 一次最多 10 張;且 14 個 sibling 不一定該一起 review。應走 P-batch-diagnose 14 + (P-atomic 或 P-cluster-pr) per cluster。
 
 ### A4. P-cluster-pr 把不同根的 issue 強塞
 
