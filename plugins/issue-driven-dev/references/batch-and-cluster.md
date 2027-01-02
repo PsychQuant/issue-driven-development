@@ -138,7 +138,7 @@ Cluster-PR mode (`/idd-implement #N #M --pr`) bundles multiple issues into one f
 |-----------|---------|---------|
 | Same-file | ✓ | #34, #36 both edit `src/cluster.ts` |
 | Same-skill | ✓ | both touch `idd-implement` steps |
-| Same-root-issue (chain mode only) | ✓ | `/idd-all-chain #N` auto-emergent spawn |
+| Derived from one root issue | ✓ | `/idd-all #N` does this by itself ([chain-flow.md](chain-flow.md)) |
 | Same parent label (e.g. `#47 follow-up`) | ✗ | usually too weak — prefer atomic PRs |
 | Same PR review timing | ✗ | bundling saves effort, not review cost |
 

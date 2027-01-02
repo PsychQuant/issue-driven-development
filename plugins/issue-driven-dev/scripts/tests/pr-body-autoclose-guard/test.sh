@@ -29,9 +29,8 @@ ROOT="$(cd "$P/../.." && pwd)"       # repo root (plugin → plugins → repo)
 FILES=(
   "$P/skills/idd-implement/SKILL.md"
   "$P/skills/idd-all/SKILL.md"
-  "$P/skills/idd-all-chain/SKILL.md"
   "$P/references/pr-flow.md"
-  "$P/references/chain-flow.md"   # chain cluster PR-body schema doc (#173 verify)
+  "$P/references/chain-flow.md"   # what a chain writes into the pull request (#173 verify)
 )
 
 # PR-body template line markers.

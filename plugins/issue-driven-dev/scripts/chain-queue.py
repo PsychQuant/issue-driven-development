@@ -274,7 +274,9 @@ def taken(cwd, repo, n):
     try:
         found = json.loads(out)["issues"][str(n)]
     except (ValueError, KeyError, TypeError):
-        return ""   # not known: as /idd-all does (Step 0.5.1), it goes on
+        found = {}
+    if found.get("verdict") in (None, "unknown"):   # said, and it goes on: as /idd-all does (Step 0.5.1)
+        print(f"→ Existing work for #{n}: unknown — {found.get('reason') or 'the lookup failed'}", file=sys.stderr)
     return f"existing work: {found.get('reason') or found.get('verdict')}" if found.get("verdict") in ("blocked", "resume") else ""
 
 

@@ -188,7 +188,7 @@ assert_true "idd-diagnose asks tracker-check.py before Step 0.5" \
 assert_output_grep "the bundle handler takes the Epic body from the script" 'scripts/tracker-check.py" epic-body' "$PLUGIN/skills/idd-issue/SKILL.md"
 assert_output_grep "idd-issue points at the milestone-first reference" "references/milestone-first-tracking.md" "$PLUGIN/skills/idd-issue/SKILL.md"
 
-echo "── children: what the chain queues for a tracker root ──"
+echo "── children: what the chain of an epic runs (tests/chain, group epic) ──"
 tc children --repo o/r 4
 assert_eq "children: the open children, in the order of the body, one per line" "0|5 7" "$RC|$(tr '\n' ' ' < "$TMP/out" | sed 's/ $//')"
 tc children --repo o/r 12
@@ -200,76 +200,6 @@ tc children --repo o/r 99
 assert_exit "children: the tracker itself cannot be read: exit 1" 1 "$RC"
 tc children --repo o/r 4 5
 assert_exit "children: one issue at a time: exit 2" 2 "$RC"
-
-echo "── idd-all-chain: a tracker root is not run, its children are queued ──"
-# spec-example: north-star-tracker / what the chain runs
-# The chain's loop called /idd-all for every issue of the queue, the root included; /idd-all now refuses a tracker,
-# and the loop reads a run that did not reach verified as a failure that drops the rest of the root. The block
-# between the tracker-root markers is run here as written, in bash and zsh, around a loop of the SKILL's own shape.
-CHAIN="$PLUGIN/skills/idd-all-chain/SKILL.md"
-awk '
-  /^[[:space:]]*# <<< tracker-root[[:space:]]*$/ { exit }
-  inblk { print }
-  /^[[:space:]]*# >>> tracker-root[[:space:]]*$/ { inblk = 1 }
-' "$CHAIN" > "$TMP/tracker-root.sh"
-require "the block between the tracker-root markers was found" test -s "$TMP/tracker-root.sh"
-{
-  printf '%s\n' 'GITHUB_REPO=o/r; declare -A ROOT_ID_MAP=() DEPTH_MAP=() PROCESSED=(); RAN=""'
-  printf '%s\n' 'QUEUE=("$@"); for r in "$@"; do ROOT_ID_MAP[$r]=$r; DEPTH_MAP[$r]=0; done'
-  printf '%s\n' 'while [ ${#QUEUE[@]} -gt 0 ]; do'
-  printf '%s\n' '  CURRENT="${QUEUE[@]:0:1}"; QUEUE=("${QUEUE[@]:1}"); CURRENT_ROOT="${ROOT_ID_MAP[$CURRENT]}"'
-  cat "$TMP/tracker-root.sh"
-  printf '%s\n' '  RAN="$RAN $CURRENT:${ROOT_ID_MAP[$CURRENT]}:${DEPTH_MAP[$CURRENT]}"; PROCESSED[$CURRENT]=verified'
-  printf '%s\n' 'done'
-  printf '%s\n' 'printf "RAN=[%s] TRACKER=[%s]\n" "${RAN# }" "${PROCESSED[4]:-}${PROCESSED[2]:-}"'
-} > "$TMP/chain-run.sh"
-chain_run() { # shell roots...
-  local sh="$1" f=""; shift; [ "$sh" = zsh ] && f=-f
-  CLAUDE_PLUGIN_ROOT="$PLUGIN" "$sh" $f "$TMP/chain-run.sh" "$@" > "$TMP/out" 2> "$TMP/err"; RC=$?
-}
-chain_rows() { # shell
-  chain_run "$1" 4
-  assert_eq "$1 / a tracker root: it is not run, its open children are, in body order, under that root" "0|RAN=[5:4:1 7:4:1] TRACKER=[tracker]" "$RC|$(grep '^RAN=' "$TMP/out")"
-  assert_output_grep "$1 / a tracker root: the loop says what it queued" "#4 is a tracker" "$TMP/out"
-  chain_run "$1" 1 4
-  assert_eq "$1 / a plain root and a tracker root: the children come before what was queued behind" "RAN=[1:1:0 5:4:1 7:4:1] TRACKER=[tracker]" "$(grep '^RAN=' "$TMP/out")"
-  chain_run "$1" 5 4
-  assert_eq "$1 / a child that is a root of its own is not queued a second time" "RAN=[5:5:0 7:4:1] TRACKER=[tracker]" "$(grep '^RAN=' "$TMP/out")"
-  chain_run "$1" 12
-  assert_eq "$1 / a tracker whose children are all closed: nothing runs" "RAN=[] TRACKER=[]" "$(grep '^RAN=' "$TMP/out" | sed 's/TRACKER=\[tracker\]/TRACKER=[]/')"
-  chain_run "$1" 2
-  assert_eq "$1 / a tracker by label without a task list: nothing runs" "RAN=[] TRACKER=[tracker]" "$(grep '^RAN=' "$TMP/out")"
-  chain_run "$1" 1
-  assert_eq "$1 / a plain root runs as before" "RAN=[1:1:0] TRACKER=[]" "$(grep '^RAN=' "$TMP/out")"
-  chain_run "$1" 99
-  assert_eq "$1 / a root that cannot be read is left to /idd-all (which stops on it)" "RAN=[99:99:0] TRACKER=[]" "$(grep '^RAN=' "$TMP/out")"
-}
-if bash -c 'declare -A probe=()' 2> /dev/null; then chain_rows bash; else echo "SKIP: the bash on PATH has no associative arrays — the chain rows did not run in bash" >&2; fi
-if command -v zsh > /dev/null 2>&1; then chain_rows zsh; else echo "SKIP: zsh is not installed" >&2; fi
-assert_grep "the chain leaves a tracker root out of the Refs line" 'tracker' "$(grep -n 'REFS_PARTS+=("$r")' "$CHAIN")"
-assert_true "the chain's reports label a tracker root" '[ "$(grep -c "PROCESSED\[\$r\]:-}\" = \"tracker\"" "$CHAIN")" -ge 2 ]'
-
-echo "── idd-all-chain Phase 0.4: a tracker root is not asked about a Diagnosis ──"
-# A tracker root never has a Diagnosis and /idd-diagnose refuses it, so asking "run /idd-diagnose first" for it
-# would halt every chain started from an Epic. The Phase 0.4 block is run as written with a stub readiness helper.
-awk '/^```bash/{buf=""; f=1; next} f&&/^```/{if (index(buf, "check-diagnosis-readiness.sh")) {printf "%s", buf; exit} f=0; next} f{buf=buf $0 "\n"}' "$CHAIN" > "$TMP/p04.sh"
-require "the Phase 0.4 block was found" test -s "$TMP/p04.sh"
-mkdir -p "$TMP/p04root/scripts"
-ln -s "$TC" "$TMP/p04root/scripts/tracker-check.py"; ln -s "$LIB" "$TMP/p04root/scripts/lib"
-cat > "$TMP/p04root/scripts/check-diagnosis-readiness.sh" <<'STUB'
-shift; printf '%s\n' "$*" >> "$READY_LOG"
-printf '{"ready":[],"not_ready":[%s]}\n' "$(printf '%s' "$*" | tr ' ' ',')"
-STUB
-p04() { # roots... → NOT_READY_LIST, or "helper not called"
-  : > "$TMP/ready.log"
-  ( READY_LOG="$TMP/ready.log" CLAUDE_PLUGIN_ROOT="$TMP/p04root" GITHUB_REPO=o/r bash -c \
-      'ROOT_ISSUES_SORTED=("$@"); . "'"$TMP/p04.sh"'"; printf "%s|%s\n" "$NOT_READY_COUNT" "$NOT_READY_LIST"' _ "$@" ) 2>"$TMP/p04.err"
-}
-assert_eq "a plain root and a tracker root: only the plain one is asked about" "1|1" "$(p04 1 4)"
-assert_eq "… the readiness helper got the plain root only" "1" "$(cat "$TMP/ready.log")"
-assert_eq "a tracker root alone: nothing to ask, the helper is not called" "0|" "$(p04 4)"
-assert_eq "… not called" "" "$(cat "$TMP/ready.log")"
-assert_eq "a root that cannot be read is asked about, as before" "1|99" "$(p04 99)"
 
 echo "── the tracker blocks of idd-diagnose and idd-implement carry their own values ──"
 # Each Bash call is a new shell (references/self-contained-blocks.md): run as written, NUMBER and GITHUB_REPO are

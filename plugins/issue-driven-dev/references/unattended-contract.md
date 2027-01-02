@@ -13,9 +13,9 @@
 
 | 角色 | 責任 | 載體 |
 |------|------|------|
-| **Setter** | `INTERACTION=unattended` 解析成立時 `mark_unattended`；對 subprocess 呼叫在命令列前綴 env var | `idd-all` Phase 0.5（chain 模式由 `idd-all-chain` Phase 0 代行）|
+| **Setter** | `INTERACTION=unattended` 解析成立時 `mark_unattended`；對 subprocess 呼叫在命令列前綴 env var | `idd-all` Phase 0.5（`--in-chain` 的 run 沿用根 issue 的標記，沒有才設，#457）|
 | **Detector** | 一律經 `scripts/lib/unattended-state.sh` 的 `is_unattended <repo_root>`（env var 先、file 次、TTL 防呆內建）；不得自行 grep 檔案或檢查 TTY。skill 可能從別的資料夾啟動時用 `is_unattended_for <這次工作的資料夾>`：那個資料夾、它所在 repo 的頂層、目前的資料夾與它的頂層，任何一處有訊號就算（#422） | `idd-clarify` Step 4.8.A 與 Step 6.5、`idd-diagnose` Step 0.5（#422）、`idd-issue` Stage 4.5、`references/spec-wrapper.md` 第 3 步（#480）、IC_R011 checkpoint、（跨 plugin）plugin-tools Phase 0.5 讀 env var 即可 |
-| **Cleanup** | Phase 6 terminal report 與 Action items 之後 + **每一條 abort path** `clear_unattended`；`idd-all` 的 Phase 6 經 `close-stage.py reset --finish yes` 清，帶這次 run 的 `--run-id`，不清取代它的 run 的標記；還沒跑到 Step 0.7 就停下的 run 沒有紀錄，只用 `clear_unattended` 清自己寫的標記（#620） | `idd-all` / `idd-all-chain` |
+| **Cleanup** | Phase 6 terminal report 與 Action items 之後 + **每一條 abort path** `clear_unattended`；`idd-all` 的 Phase 6 經 `close-stage.py reset --finish yes` 清，帶這次 run 的 `--run-id`，不清取代它的 run 的標記；還沒跑到 Step 0.7 就停下的 run 沒有紀錄，只用 `clear_unattended` 清自己寫的標記（#620） | `idd-all`（chain 裡的 issue 不清，由根 issue 清，#457） |
 
 ## Helper API（`scripts/lib/unattended-state.sh`）
 
@@ -59,7 +59,7 @@ plugin-tools 的 `plugin-update` Phase 0.5 讀 **env var**——idd-all 呼叫�
 - 不送出。不把等級報成已審來通過 `--scrub-attested`，不改報較低的等級，不改走 raw `gh`。
 - 記一行：`. "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh" && record_not_sent "$CWD" "<動作與對象，例如 comment on #12>" "<上表的哪一種>"`。這一行不放貼文的內容。
 - 繼續下一步。後面的步驟若要用到這一則（例如它的網址），照那個步驟自己的失敗處理走。
-- `idd-all`（Phase 6）與 `idd-all-chain`（Phase 4）在清理之前印出 `list_not_sent "$CWD"` 的每一行。這份清單與 unattended 旗標同生命週期：`mark_unattended` 清空，`clear_unattended` 刪除。
+- `idd-all`（Phase 6）在清理之前印出 `list_not_sent "$CWD"` 的每一行。這份清單與 unattended 旗標同生命週期：`mark_unattended` 清空，`clear_unattended` 刪除。
 
 不在本節範圍：
 

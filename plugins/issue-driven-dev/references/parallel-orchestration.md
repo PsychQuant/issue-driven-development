@@ -101,6 +101,6 @@ Default is sequential. Parallelism is an **explicit, opt-in, currently-manual** 
 - `plugins/issue-driven-dev/skills/idd-all/SKILL.md` — `## Multi-issue batch mode` (the sequential consumer)
 - `plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md` — `### Conflict Class` emitter + the fan-out opt-in
 - [`worktree-isolation.md`](worktree-isolation.md) — `idd-worktree.sh` + the **Deferred: Case A** (within-window agent teams) that gates true concurrent lanes (#167)
-- [`chain-flow.md`](chain-flow.md) — `idd-all-chain` (contrast: sequential auto-emergent ripple, one cluster PR)
+- [`chain-flow.md`](chain-flow.md) — the chain of `/idd-all` (contrast: derived issues one after the other, one PR)
 - [`batch-and-cluster.md`](batch-and-cluster.md) — pre-known cluster-PR + the existing sequential "batch mode"
 - `.claude/rules/attribute-assessment.md` — the Likert/adversary discipline the conflict-class field follows

@@ -1229,7 +1229,8 @@ assert_output_grep "idd-all: the abort table lists the Phase 4 guard (r5 #11)" '
 # (not a repository), so the runs that must reach the push take a plugin root whose keep-commits.sh allows it
 P5_ROOT=$(git_fixture_mktemp) || exit 1
 for e in "$HERE/../../.."/*; do [ "${e##*/}" = scripts ] || ln -s "$e" "$P5_ROOT/"; done
-mkdir "$P5_ROOT/scripts"; for e in "$HERE/../.."/*; do [ "${e##*/}" = keep-commits.sh ] || ln -s "$e" "$P5_ROOT/scripts/"; done
+mkdir "$P5_ROOT/scripts"; for e in "$HERE/../.."/*; do case "${e##*/}" in keep-commits.sh|chain-queue.py) ;; *) ln -s "$e" "$P5_ROOT/scripts/" ;; esac; done
+printf 'print(%s)\n' "'{\"chain\": false, \"refs\": \"#7\"}'" > "$P5_ROOT/scripts/chain-queue.py"   # no chain: scripts/tests/chain runs the real one
 printf '#!/usr/bin/env bash\nexit 0\n' > "$P5_ROOT/scripts/keep-commits.sh"
 P5_SRC=$(ia_block_after '**Conditional push + PR creation**')
 assert_true "idd-all: the Phase 5 block is extractable" "[ -n \"\$P5_SRC\" ]"

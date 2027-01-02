@@ -351,14 +351,13 @@ line() { grep -n -F -m1 -- "$2" "$1" | cut -d: -f1; }                      # fir
 section() { awk -v a="$2" -v b="$3" 'index($0,a)==1{f=1} f&&index($0,b)==1&&!index($0,a){exit} f' "$1"; }
 before() { [ -n "$1" ] && [ -n "$2" ] && [ "$1" -lt "$2" ]; }
 
-ALL="$SK/idd-all/SKILL.md"; CHAIN="$SK/idd-all-chain/SKILL.md"; IMPL="$SK/idd-implement/SKILL.md"
+ALL="$SK/idd-all/SKILL.md"; CHAINQ="$HERE/../../chain-queue.py"; IMPL="$SK/idd-implement/SKILL.md"
 DIAG="$SK/idd-diagnose/SKILL.md"; CLOSE="$SK/idd-close/SKILL.md"
 assert_true "idd-all: the check precedes the PR-mode branch setup" 'before "$(line "$ALL" "#### Step 0.5.1: Existing-work check")" "$(line "$ALL" "**PR mode branch setup**")"'
 assert_grep "idd-all: calls the helper" "check-existing-work.sh" "$(section "$ALL" "#### Step 0.5.1" "**PR mode branch setup**")"
 assert_grep "idd-all: tells idd-implement the check is done" "--existing-work-checked" "$(cat "$ALL")"
 assert_grep "idd-all: prints the verdict (the model only sees Bash output)" 'echo "→ Existing work' "$(section "$ALL" "#### Step 0.5.1" "**PR mode branch setup**")"
-assert_true "idd-all-chain: the check precedes the cap preflight" 'before "$(line "$CHAIN" "#### Step 0.4.1: Existing-work check")" "$(line "$CHAIN" "#### Step 0.4.5")"'
-assert_grep "idd-all-chain: calls the helper" "check-existing-work.sh" "$(section "$CHAIN" "#### Step 0.4.1" "#### Step 0.4.5")"
+assert_grep "the chain of idd-all asks for the children of an epic" "check-existing-work.sh" "$(cat "$CHAINQ")"   # run in tests/chain, group epic
 assert_true "idd-implement: the check precedes tree-lock" 'before "$(line "$IMPL" "### Step 0.37: Existing-work check")" "$(line "$IMPL" "### Step 0.4: Tree-lock")"'
 assert_true "idd-implement: the check follows the actionability gate" 'before "$(line "$IMPL" "### Step 0.35")" "$(line "$IMPL" "### Step 0.37")"'
 assert_grep "idd-implement: honours --existing-work-checked" '--existing-work-checked' "$(section "$IMPL" "### Step 0.37" "### Step 0.4: Tree-lock")"
@@ -383,15 +382,13 @@ assert_grep "idd-close: Step 1.55 keeps its own matching (not migrated)" 'gh pr 
 snippet() { printf '%s\n' "$1" | awk '/^```bash/{f=1; next} f&&/^```/{exit} f'; }
 CRASH="$W/crashroot"; mkdir -p "$CRASH/scripts"
 printf '#!/usr/bin/env bash\nexit 1\n' > "$CRASH/scripts/check-existing-work.sh"
-cp "$HERE/../../block-values.py" "$CRASH/scripts/"   # #414: the idd-implement and idd-all-chain blocks check their own values
+cp "$HERE/../../block-values.py" "$CRASH/scripts/"   # #414: the block of idd-implement checks its own values
 crashed() { # prelude section → what the skill prints when the helper produced no output
   # #414: a block that carries its values as placeholders gets them filled in; the others still read the prelude
   CLAUDE_PLUGIN_ROOT="$CRASH" CWD="$W/work" GITHUB_REPO=test/repo PATH="$W/bin:$PATH" bash -c "$1
 $(snippet "$2" | sed -e "s|'<N …>'|'5'|" -e "s|'<OWNER/REPO>'|'test/repo'|" -e "s|'<CWD>'|'$W/work'|")" _ 2>&1; }
 assert_grep "idd-all: a crashed lookup prints verdict=unknown" "verdict=unknown" \
   "$(crashed 'IN_CHAIN=""; N=5' "$(section "$ALL" "#### Step 0.5.1" "**PR mode branch setup**")")"
-assert_grep "idd-all-chain: a crashed lookup prints verdict=unknown" "verdict=unknown" \
-  "$(crashed 'ROOT_ISSUES_SORTED=(5)' "$(section "$CHAIN" "#### Step 0.4.1" "#### Step 0.4.5")")"
 assert_grep "idd-implement: a crashed lookup prints verdict=unknown" "verdict=unknown" \
   "$(crashed 'ISSUE_NUMBERS=(5)' "$(section "$IMPL" "### Step 0.37" "### Step 0.4: Tree-lock")")"
 assert_grep "idd-diagnose: a crashed lookup prints verdict=unknown" "verdict=unknown" "$(crashed 'NUMBER=5' "$DSEC")"

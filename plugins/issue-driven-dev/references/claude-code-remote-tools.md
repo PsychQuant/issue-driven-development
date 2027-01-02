@@ -179,7 +179,7 @@ These stop and say why. Run them from a local session.
 | `idd-find`, `idd-ask` | GitHub's search API is blocked | the skill stops at its runtime note |
 | `idd-report`, `idd-discuss` | Discussions exist only in GraphQL | the runtime note; `discussions_api.py` refuses before any request |
 | `/idd-all` without an issue, `/idd-all rest` | reads the issues through GraphQL, merges and closes | `rest-queue.py args` answers `refuse` with the reason; its other subcommands exit 3 with it |
-| `/idd-all … --in-chain`, `idd-all-chain` | commits are not pushed and are lost | refused at Step 0.1 |
+| `/idd-all … --in-chain` | commits are not pushed and are lost | refused at Step 0.1; the chain of `/idd-all #N` is off in a cloud session, and derived issues stay filed (#457) |
 | merge and close: `close-stage.py run`, `confirm-close`, `delete-branch`, `push` | a cloud run ends at verified | exit 3 and the reason |
 | `idd-issue --blocked-by` as a native relation | GraphQL mutation | GitHub's 403 is printed; the blockquote in the body is still written |
 | `--target` or a group issue in a repository that is not attached | the session is bound to its repositories | `hint: this cloud session cannot reach R; attach the repository …` |

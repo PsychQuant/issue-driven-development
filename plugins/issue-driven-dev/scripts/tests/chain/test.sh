@@ -283,4 +283,29 @@ if group depth-of-fixing; then
   scenario review-sub; solve_root; spawn 21 sister-bug; cq next 7 > /dev/null; AT=$(head_of); init 21 yes yes; work 21; report 21 "$AT" "$(head_of)" "In-scope fix:MEDIUM:x"
   assert_eq "with --review it is left to a person, as before" stop "$(nxt decision)"
 fi
+
+if group text; then
+  assert_eq "the skill idd-all-chain is gone" no "$([ -e "$PLUGIN/skills/idd-all-chain" ] && echo yes || echo no)"
+  # a live text names it only as the spec capability, as the state file, or to say that it was folded in (#457)
+  LEFT=$(cd "$ROOT" && grep -rnE '/idd-all-chain|idd-all-chain' plugins/issue-driven-dev/skills plugins/issue-driven-dev/references plugins/issue-driven-dev/rules \
+    plugins/issue-driven-dev/hooks plugins/issue-driven-dev/MANIFESTO.md README.md docs/commands.md docs/workflows.md docs/wiki \
+    | grep -vE 'capability `idd-all-chain`|specs/idd-all-chain/|add-idd-all-chain-skill|idd-all-chain-<?N|#457')
+  assert_eq "no live text sends anybody to the removed skill" "" "$LEFT"
+  # each call stands in a bash block of the skill, with the values of that block
+  python3 - "$SKILL" > "$W/calls" <<'P'
+import re, sys
+for block in re.findall(r"^[ \t]*```bash\n(.*?)^[ \t]*```", open(sys.argv[1], encoding="utf-8").read(), re.S | re.M):
+    for call in re.findall(r'chain-queue\.py" (epic|start|next|record|check|report)\b|close-stage\.py" (chain-check)\b', block):
+        print("".join(call), "-" if "CWD" in block else "without a folder")
+P
+  for call in epic start next record check report chain-check; do assert_grep "idd-all calls $call in a block" "$call -" "$(cat "$W/calls")"; done
+  refute_grep "no block calls it without naming the folder" "without a folder" "$(cat "$W/calls")"
+  assert_output_grep "the Refs line is the one of the chain" 'CHAIN_REFS' "$SKILL"
+  assert_output_grep "--no-chain is a flag of idd-all" '--no-chain' "$SKILL"
+  refute_output_grep "nothing asks whether to chain" 'AskUserQuestion.*chain' "$SKILL"
+  assert_output_grep "the configuration field is documented" '"chain": false' "$PLUGIN/references/config-protocol.md"
+  for f in README.md docs/commands.md plugins/issue-driven-dev/references/usecase-routing.md plugins/issue-driven-dev/references/chain-flow.md; do
+    assert_output_grep "$f names the way to turn it off" '--no-chain' "$ROOT/$f"
+  done
+fi
 print_summary chain

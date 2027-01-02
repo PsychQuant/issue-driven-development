@@ -46,7 +46,7 @@ import sys
 
 # The audit blocks IDD writes into an issue BODY, by the start of the heading text. Closed list, only these three, not to
 # be extended by similarity: `Clarity Surface` (idd-clarify, idd-issue Step 4.6), `Linked-Context Siblings` (idd-issue
-# Step 4.7), `Chain pre-flight` (idd-all-chain). The other audit blocks of IDD are written into comments.
+# Step 4.7), `Chain pre-flight` (idd-all-chain, removed in #457; issues that have the block keep it). The other audit blocks of IDD are written into comments.
 AUDIT_HEADINGS = ("Clarity Surface", "Linked-Context Siblings", "Chain pre-flight")
 SEAL_RE = re.compile(r"<!-- idd:status sha256=([0-9a-f]{64}) -->")
 MARK_RE = re.compile(r"<!-- idd:status-changed sha256=([0-9a-f]{64}) -->")

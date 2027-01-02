@@ -1,5 +1,5 @@
 #!/bin/bash
-# skill-arg-parsing — the flag-parsing blocks of idd-all, idd-all-chain and idd-clarify read every argument
+# skill-arg-parsing — the flag-parsing blocks of idd-all and idd-clarify read every argument
 # under both bash and zsh (#598). Claude Code's Bash tool runs zsh, whose arrays start at 1: an index loop from 0
 # never reads the last argument there.
 #
@@ -7,7 +7,6 @@
 # under each shell with the arguments of the spec Examples and compares what it parsed.
 #
 # spec-example: idd-pr-hitl-modes / idd-all reads the last argument in both shells
-# spec-example: idd-all-chain / idd-all-chain reads the last argument in both shells
 # spec-example: idd-clarify / idd-clarify reads the last argument in both shells
 
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -197,18 +196,16 @@ if extract idd-all && extract_marked idd-all merged-branch; then
   check_mb '{not json' "mb=keep review=" 'unreadable' '#5'
 fi
 
-echo "── idd-all-chain Step 0.1"
-if extract idd-all-chain; then
-  SHOW='echo "roots=${ROOT_ISSUES_SORTED[*]} traversal=$TRAVERSAL review=$REVIEW_FLAG cwd=$CWD_FLAG lowest=$LOWEST_ROOT"'
-  check idd-all-chain "$SHOW" "roots=7 12 traversal=bfs review= cwd= lowest=7" '#12' '#7' --bfs
-  check idd-all-chain "$SHOW" "roots=3 traversal=dfs review=--review cwd= lowest=3" '#3' --review
-  check idd-all-chain "$SHOW" "roots=3 9 traversal=dfs review= cwd=/tmp/x lowest=3" '#3' --cwd /tmp/x '#9'
-  # spec-example: idd-all-chain / the flag of a chain reaches its sub-runs
-  SUB=$(sed -n 's/^  Skill(skill="issue-driven-dev:idd-all", args=\(".*"\))$/\1/p' "$SKILLS/idd-all-chain/SKILL.md")
-  PASSED="CURRENT=3 CWD=/c; printf '%s' $SUB"
-  check idd-all-chain "$PASSED" "#3 --in-chain --cwd /c --accept-no-cross-model" '#3' --accept-no-cross-model
-  check idd-all-chain "$PASSED" "#3 --in-chain --cwd /c --review --accept-no-cross-model" --accept-no-cross-model '#3' --review
-  check idd-all-chain "$PASSED" "#3 --in-chain --cwd /c" '#3'
+echo "── idd-all Step 0.2: the chain (#457)"
+# spec-example: idd-all-chain / the words that turn the chain off for one run
+if extract idd-all; then
+  check idd-all 'echo "off=$NO_CHAIN_YN"' "off=no" '#5'
+  check idd-all 'echo "off=$NO_CHAIN_YN"' "off=yes" '#5' --no-chain
+  check idd-all 'echo "off=$NO_CHAIN_YN review=$REVIEW_FLAG"' "off=yes review=--review" --no-chain '#5' --review
+  for near in --no-chains --no-chaining --no-ch --chain --chain=no; do   # a typo must not put other issues into the pull request
+    check idd-all 'echo "off=$NO_CHAIN_YN"' "ABORT: unknown flag '$near' — to solve only this issue, pass --no-chain; a chain is the default and needs no flag" '#5' "$near"
+  done
+  check idd-all 'echo "in=$IN_CHAIN off=$NO_CHAIN_YN"' "in=1 off=no" '#5' --in-chain
 fi
 
 echo "── idd-clarify Step 1"

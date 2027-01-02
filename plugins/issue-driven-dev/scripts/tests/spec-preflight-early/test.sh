@@ -184,8 +184,6 @@ assert_true "no module of the current directory runs" "[ ! -e '$W/plant/ran' ] &
 S="$P/scripts/spec-preflight-early.sh"; says init-openspec 1 -; new true; issue 5 "a bug"; ask "$PATH_SP" unattended 5
 assert_eq "another stop prints one line, as before" 1 "$(printf '%s\n' "$OUT" | wc -l | tr -d ' ')"
 assert_grep "idd-all copies the lines into its report and makes no clone itself" "unattended 的 run 自己不建 clone" "$(cat "$SK")"
-CH="$(cat "$PLUGIN/skills/idd-all-chain/SKILL.md")"
-assert_grep "the chain asks once, before its branch" 'scripts/spec-preflight-early.sh' "$CH"
 echo "spec-preflight-early: a PATH without an absolute entry (PR #853 review)"
 TR="$W/trapdir"; mkdir -p "$TR"
 for c in bash jq python3 gh git; do printf '#!/bin/sh\necho ran >> "%s"\n' "$W/trap2.log" > "$TR/$c"; python3 -c 'import os,sys; os.chmod(sys.argv[1], 0o755)' "$TR/$c"; done

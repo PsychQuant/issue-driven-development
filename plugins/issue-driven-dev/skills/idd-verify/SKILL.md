@@ -956,7 +956,7 @@ GitHub auto-close 的觸發面 = **PR body ∪ 每個 commit body landing on `ma
 
 注意 `closingIssuesReferences` 是 eventually-consistent — PR 剛建立的短暫傳播窗內可能尚未算出；verify 通常在 implement 完成數十秒以上才跑，屆時已 settle，此窗在實務上不構成問題。
 
-這是**防禦縱深**：真正的修法是各 skill 的 PR-body template 不嵌 trailer（idd-implement / idd-all / idd-all-chain / pr-flow.md 已於 #87/#74 cluster 修正）+ CLAUDE.md Commit Conventions 規範引用 trap pattern 時的 commit-body 寫作紀律（#97）。本 gate 是第二層 — 即使未來 template regression 漏掉、或人手寫 commit body 不小心引用了 trap pattern，verify 仍能在 merge 前抓到。
+這是**防禦縱深**：真正的修法是各 skill 的 PR-body template 不嵌 trailer（idd-implement / idd-all / pr-flow.md 已於 #87/#74 cluster 修正）+ CLAUDE.md Commit Conventions 規範引用 trap pattern 時的 commit-body 寫作紀律（#97）。本 gate 是第二層 — 即使未來 template regression 漏掉、或人手寫 commit body 不小心引用了 trap pattern，verify 仍能在 merge 前抓到。
 
 ```bash
 # PR mode only — skip in local / branch / commits mode.

@@ -9,7 +9,7 @@ IDD has three ways to relate many issues. They are **complementary, not intercha
 |  | all-upfront (children exist now) | **progressive-emergence (stages filed over time)** |
 |---|---|---|
 | **flat / unordered** | milestone-first SOP (`#83`) | ad-hoc — just file issues as they arise |
-| **ordered** | `idd-issue --bundle-mode ordered` → `/idd-all-chain` (`#81`) | **north-star tracker (this doc, `#179`)** |
+| **ordered** | `idd-issue --bundle-mode ordered` → `/idd-all #<epic>` (`#81`, `#457`) | **north-star tracker (this doc, `#179`)** |
 
 Use a **north-star tracker** when you have a roadmap (Stage 1 → N) but **Stage N+1 is not designed until Stage N ships** — so you cannot, and should not, file every stage-issue in advance. If all children are already known, use `--bundle-mode` instead (see [`bundle-flags.md`](bundle-flags.md)). If you just need flat grouping of issues that all exist, use a GitHub Milestone (`#83`).
 

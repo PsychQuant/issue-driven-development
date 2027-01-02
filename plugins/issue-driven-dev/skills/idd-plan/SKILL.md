@@ -334,7 +334,7 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" comment "$NUMBER" --repo "$GIT
 - **Chain context manifest write**：每開一張就跑下面的區塊，把它寫進 spawn manifest（[`references/spawn-manifest.md`](../../references/spawn-manifest.md)）。沒有 manifest（不在 chain 裡）時結束碼 0、什麼都不做；其他結束碼印一行，步驟照常往下（#812）。
 
   ```bash
-  ROOT_ID_FOR_MANIFEST="${IDD_CHAIN_CURRENT_ROOT_ID:-${NNN:-}}"
+  ROOT_ID_FOR_MANIFEST="${NNN:-}"   # the issue this skill works on (#457)
   if [ -n "$ROOT_ID_FOR_MANIFEST" ]; then
     bash "${CLAUDE_PLUGIN_ROOT}/scripts/manifest-append.sh" \
       "$REPO_ROOT" "$NEW_ISSUE" "idd-plan" "Step 2.5 tangential observations" \

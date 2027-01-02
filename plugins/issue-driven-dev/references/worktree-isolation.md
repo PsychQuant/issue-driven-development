@@ -34,7 +34,7 @@ spec preflight（`spec-change.py preflight`）依序判斷：帳號沒有寫入�
 
 1. 帳號對這個 repo 沒有寫入權（preflight 回 `third-party`，不寫規格）。
 2. repo 的 IDD 設定寫了 `"spec": "none"`（擁有者不留規格，preflight 回 `declined`）。
-3. 不經過 `idd-implement`、`idd-plan`、`idd-all`、`idd-all-chain` 的工作：人自己在一個 branch 上改東西，或只是要另一份工作樹來看、來比對。這些不跑 spec preflight。
+3. 不經過 `idd-implement`、`idd-plan`、`idd-all` 的工作：人自己在一個 branch 上改東西，或只是要另一份工作樹來看、來比對。這些不跑 spec preflight。
 
 其他情形（repo 留規格、帳號有寫入權，而且要跑上面四個 skill 之一）需要自己的資料夾時，用獨立 clone：`python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-clone.py" create <N> --repo-root <dir>`，把印出的路徑交給 `--cwd`（§ Standalone clone）。在 linked worktree 裡照跑會停在 preflight；停下時還沒有建立任何東西。
 
@@ -139,9 +139,9 @@ bash plugins/issue-driven-dev/scripts/idd-worktree.sh create 42
 | 想要的結果 | 用什麼 | Convergence |
 |-----------|--------|-------------|
 | N 個獨立 issue、各自一個 PR、平行跑 | **worktree isolation（本 doc）** | N branches → N PRs（fan-out）|
-| 一組相關改動、整鏈收進**一個** review PR | **sequential `/idd-all-chain`** | root + emergent spawn → 1 cluster branch → 1 PR（fan-in）|
+| 一組相關改動、整鏈收進**一個** review PR | **`/idd-all #N`（chain，預設）** | 根 issue + 衍生的 issue，一張接一張 → 1 branch → 1 PR（fan-in）|
 
-IDD 已經擁有 sequential 的 single-PR 那一側（`/idd-all-chain` Phase 2 是在**一條** cluster branch 上的 pop-invoke-enqueue loop）。追求 parallel-into-one-PR 會重蹈那套機制、再多加一個 worktree-branch merge-back + 衝突解決步驟。走 N-PRs 這條直接刪掉整個問題。**需要一個 clustered PR 的工作，請用既有的 sequential `/idd-all-chain`，不要用 worktree isolation。**
+IDD 已經擁有 sequential 的 single-PR 那一側（`/idd-all` Phase 4.2 在**一條** branch 上一張接一張解）。追求 parallel-into-one-PR 會重蹈那套機制、再多加一個 worktree-branch merge-back + 衝突解決步驟。走 N-PRs 這條直接刪掉整個問題。**需要一個 PR 收進多張 issue 的工作，用 `/idd-all` 的 chain（或 cluster-PR mode），不要用 worktree isolation。**
 
 ## Shared-State Parallel Safety
 
@@ -240,7 +240,7 @@ helper 在 stderr 印一行說明結果，開頭只有四種：`config: copied`�
 
 #### 指定 clone 的位置（#880）
 
-有些工具替每個代理開一個 linked worktree，並規定它只能動自己的 worktree。在那裡啟動的 `/idd-all`、`/idd-all-chain` 會停在 spec preflight，印出建 clone 的指令與接著用 `--cwd` 重跑的寫法；它自己不建，因為預設的位置在主資料夾裡。不能寫主資料夾時，用 `--dir` 給位置：
+有些工具替每個代理開一個 linked worktree，並規定它只能動自己的 worktree。在那裡啟動的 `/idd-all` 會停在 spec preflight，印出建 clone 的指令與接著用 `--cwd` 重跑的寫法；它自己不建，因為預設的位置在主資料夾裡。不能寫主資料夾時，用 `--dir` 給位置：
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-clone.py" create <N> --repo-root <worktree> --dir <worktree>/.claude/worktrees/clone-<N>
@@ -277,12 +277,12 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-clone.py" create <N> --repo-root <wor
 
 **fixtures**：`scripts/tests/idd-clone/test.sh`、`scripts/tests/idd-clone-cleanup/test.sh`。
 
-## Cluster branch（`/idd-all-chain`）在哪裡隔離（#850）
+## Chain 在哪裡跑（#850、#457）
 
-`/idd-all-chain` Step 0.5 要求工作樹乾淨、而且在預設 branch 上才建 cluster branch；不符合就停下，不替別的 session 清工作樹。主資料夾被佔用（有別的 session 的改動，或在別的 branch 上）時，chain 改在獨立 clone 裡跑，不用 linked worktree：spec preflight 在 linked worktree 裡會停下（見 § Linked worktree 還適用於哪些工作）。
+`/idd-all #N` 的 chain 沒有自己的 branch 或資料夾：衍生的 issue 在根 issue 的 branch `idd/N-…` 上做，就在根 issue 的工作資料夾裡。主資料夾被佔用（有別的 session 的改動，或在別的 branch 上）時，整個 run 改在獨立 clone 裡跑，不用 linked worktree：spec preflight 在 linked worktree 裡會停下（見 § Linked worktree 還適用於哪些工作）。
 
-- **建在哪裡**：`python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-clone.py" create <最小的 root 號> --repo-root <dir>`，位置是主資料夾的 `.claude/worktrees/clone-<最小的 root 號>/`。之後以 `/idd-all-chain … --cwd <印出的路徑>` 重新開始，cluster branch 建在 clone 裡，chain 的每一張 sub-run 都在那裡做。
-- **誰清、什麼時候**：`idd-close` 關掉那張最小的 root 時，Step 6.7 的 `idd-clone.py cleanup` 會清（從主資料夾執行、而且 clone 裡的東西都在 origin 上才刪，條件見 § 清掉 clone）。cluster PR 還沒 push 上去的 commit 會讓它留著。chain 自己不刪任何資料夾。
+- **建在哪裡**：`python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-clone.py" create <N> --repo-root <dir>`，位置是主資料夾的 `.claude/worktrees/clone-<N>/`，再以 `/idd-all #N --cwd <印出的路徑>` 開始。
+- **誰清、什麼時候**：`idd-close` 關掉 #N 時，Step 6.7 的 `idd-clone.py cleanup` 會清（從主資料夾執行、而且 clone 裡的東西都在 origin 上才刪，條件見 § 清掉 clone）。還沒 push 的 commit 會讓它留著。chain 自己不刪任何資料夾。
 - 用 `git worktree add` 手動開的 worktree 不在這條路上：它沒有固定位置，`idd-close` 不會清它，只能用下一節的指令列出來，由人決定。
 
 ## 列出所有工作資料夾（#850）
@@ -320,7 +320,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-workdirs.py" list --repo-root <dir> [
 
 - [`cross-repo-cwd.md`](cross-repo-cwd.md) — `--cwd` flag convention；worktree 路徑就是餵給 `--cwd` 的值，本 doc 是它的一個 application
 - [`pr-flow.md`](pr-flow.md) — PR vs direct-commit path resolution；每個平行 worktree 各自獨立解析 PR path
-- [`chain-flow.md`](chain-flow.md) — sequential `/idd-all-chain` 的 cluster-PR 機制；本 doc 的 fan-out convergence 的相反側
+- [`chain-flow.md`](chain-flow.md) — `/idd-all` 的 chain；本 doc 的 fan-out convergence 的相反側
 
 
 ## PR-path branch acquisition（#169 統一註記）

@@ -3321,7 +3321,7 @@ waits|Verify gate clean — ready to merge → after merge, run /idd-close to fi
 waits|- [x] **Verify-gated**: verify PASS — ready to merge → after merge, run /idd-close to finalize this issue (manual gate + closing summary; no auto-close trailer)
 waits|- [x] **Verify-gated**: verify PASS — ready to merge → /idd-close #5 after merge
 EOT
-for skill in idd-implement idd-all-chain; do
+for skill in idd-implement; do
   LINES=$(grep -F 'Verify-gated**: ' "$PLUGIN/skills/$skill/SKILL.md")
   assert_true "text of $skill: there is one that says who merges" '[ -n "$LINES" ]'
   assert_eq "text of $skill: it leaves the merge to a person" "waits" "$(text_reads "$LINES")"
@@ -3828,16 +3828,7 @@ PHASE5=$(grep -F 'REST_REVIEW=' "$SKILL")
 assert_grep "skill: Phase 5 asks the close stage what the rest run says" 'close-stage.py" rest-review' "$PHASE5"
 assert_eq "skill: and no line of the skill reads the rest run's state file with jq" "0" "$(grep -F 'idd-all-rest.json' "$SKILL" | grep -c 'jq ')"
 
-# ── two requirements of other capabilities that #478 touched (each to point at idd-all-rest) ──
-# spec-example: idd-all-chain / DFS vs BFS queue order with a single spawn
-CHAIN="$PLUGIN/skills/idd-all-chain/SKILL.md"
-POP=$(grep -F 'QUEUE=("${QUEUE[@]:1}")' "$CHAIN" | sed 's/ *#.*$//')
-PUSH=$(awk '/# Push semantics dispatch/{f=1; next} f{print} f&&/^ *fi$/{exit}' "$CHAIN")
-assert_eq "chain: one line of the skill pops the front of the queue" "1" "$(printf '%s\n' "$POP" | grep -c .)"
-assert_eq "chain: the skill's push block is the five lines after its comment" "5" "$(printf '%s\n' "$PUSH" | grep -c .)"
-assert_eq "chain, DFS: #44 is popped, the spawn goes to the front and is next" "44|X 45 50|X" "$(queue_after dfs)"
-assert_eq "chain, BFS: #44 is popped, the spawn goes to the back and #45 is next" "44|45 50 X|45" "$(queue_after bfs)"
-
+# ── a requirement of another capability that #478 touched (it points at idd-all-rest) ──
 # spec-example: idd-pr-hitl-modes / the skill asks once in rest mode for the whole run
 PRE=$(grep -F 'Step 0.5 只做解析' "$SKILL")
 assert_grep "skill: in rest mode pr_policy: ask is asked once, in the preflight step" '`pr_policy: ask` 在這裡只問一次' "$PRE"

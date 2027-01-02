@@ -118,7 +118,6 @@ echo "cloud-session: the scripts of the path"
 new scripts; git checkout -q -b idd/7-x; git commit -q --allow-empty -m "fix: crash (#7)"; HEAD=$(git rev-parse HEAD); BASE=$(git rev-parse main)
 out="$(cloud bash "$PLUGIN/scripts/check-existing-work.sh" --cwd "$C" o/r 7)"
 assert_eq "check-existing-work.sh: the branch with a commit that is only here, with no error" "resume" "$(printf '%s' "$out" | python3 -I -c 'import json,sys; d=json.load(sys.stdin); print(d["issues"]["7"]["verdict"] + "".join(d["errors"]))')"
-assert_eq "check-diagnosis-readiness.sh: the issue is diagnosed" '{"ready":[7],"not_ready":[]}' "$(cloud bash "$PLUGIN/scripts/check-diagnosis-readiness.sh" o/r 7)"
 cloud bash "$PLUGIN/scripts/process-attachments.sh" download 7 --repo o/r > "$W/out" 2>&1; assert_exit "process-attachments.sh download: no attachment, exit 0" 0 $?
 out="$(cloud bash "$PLUGIN/scripts/check-closed-without-summary.sh" --issue 7 --repo o/r 2>/dev/null)"; assert_grep "check-closed-without-summary.sh --issue reads the issue" 'issue #7 is not CLOSED' "$out"
 url="$(cloud bash "$PLUGIN/scripts/gh-egress.sh" comment 7 --repo o/r --body "a comment" --scrub-attested light)"

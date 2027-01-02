@@ -62,7 +62,7 @@ Aggregate report 在最後輸出（每個 issue 的 complexity 判定 + comment 
 **在動任何事之前**先用 `TaskCreate` 為這個 stage 建 todo list:
 
 ```
-TaskCreate(name="clarity_gate_check", description="Step 0.5 (v2.71.0+, #135): read the issue body for ### Clarity Surface unresolved rows; with a person present ask them first (AskUserQuestion, references/clarity-questions.md, #422), refuse if any is left per IC clarity axis hard-refuse rule (类比 PR Gate Check / idd-all-chain #119); backward compat: silent proceed if block absent (legacy pre-v2.71.0 issue)")
+TaskCreate(name="clarity_gate_check", description="Step 0.5 (v2.71.0+, #135): read the issue body for ### Clarity Surface unresolved rows; with a person present ask them first (AskUserQuestion, references/clarity-questions.md, #422), refuse if any is left per IC clarity axis hard-refuse rule (类比 PR Gate Check, #119); backward compat: silent proceed if block absent (legacy pre-v2.71.0 issue)")
 TaskCreate(name="read_issue", description="先跑 Step 1 的 diagnosed-body 區塊（#350），再 gh issue view #NNN 讀 title/body/labels/comments；跑 Step 1 的 Type 訊號區塊（#385）與本文 meeting 的採信判斷，照印出的 RESOLVED 決定 `### Type`；本文宣告 meeting 而查不到作者身分時停下（#397）")
 TaskCreate(name="existing_work", description="Step 1.6 (#366): 呼叫 scripts/check-existing-work.sh，把證據寫進 Diagnosis 的 `### Existing work`（含 unknown 與 (none)）;只報告，任何 verdict 都不停止")
 TaskCreate(name="download_attachments", description="偵測 issue body/comments 的 attachment URL 全部下載到 .claude/.idd/attachments/issue-NNN/,寫 _manifest.json,parse(MCP-first: che-word-mcp / che-pdf-mcp / Read for images)。依 rules/process-attachments.md。忽略附件 = 忽略來源,違反鐵律。")
@@ -101,7 +101,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/tracker-check.py" check --repo "$GITHUB_R
 
 ### Step 0.5: Clarity Surface PR Gate (v2.71.0+, PsychQuant/issue-driven-development#135)
 
-**Compliance**: this step implements the **third IDD quality axis**(terminology / semantic accuracy)gate per `/idd-clarify` composable primitive design。Per design D2, gate strength is **hard refuse**(類比 PR Gate Check in `idd-close` Step 1.5 + fail-fast in `idd-all-chain` #119)。
+**Compliance**: this step implements the **third IDD quality axis**(terminology / semantic accuracy)gate per `/idd-clarify` composable primitive design。Per design D2, gate strength is **hard refuse**(類比 PR Gate Check in `idd-close` Step 1.5 + the fail-fast of #119)。
 
 **Why this gate exists**:`idd-diagnose` 預設 issue 已 framed correctly,只做 routing + complexity。若 source 用詞有誤 / 隱含 missing-context,diagnose chain 繼承錯誤越走越歪。Step 0.5 gate 強制 user 在 diagnose 之前先處理 `### Clarity Surface` annotation block 內的 surfaced rows(per `/idd-clarify` skill output schema)。
 
@@ -169,7 +169,7 @@ printf '%s\n' "$NEW_BODY" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/clarity-ga
 **Why hard refuse not warn-continue**:
 
 - 同 `idd-close` Step 1.5 PR Gate Check precedent(unmerged PR exists → 拒 close 直到 user 處理 PR state)
-- 同 `idd-all-chain` #119 reasoning:「fail-fast 強制 explicit choice,消除 silent partial-success」
+- 同 #119 reasoning:「fail-fast 強制 explicit choice,消除 silent partial-success」
 - Warn-continue 會讓 `### Clarity Surface` annotation 被 silently ignored = 整個 `/idd-clarify` skill 沒用,違反 codify 初衷
 - Dismiss 是 1-step 操作(`/idd-clarify #N --status dismissed=<idx>,<reason>`),refuse + easy-dismiss 等價於 explicit choice — 不擾人
 - 有人在場時「先問」（#422）不改這個方向：沒有回答、選「稍後」、問不了，閘門照樣拒絕
@@ -308,7 +308,7 @@ Exit code:
 
 ### Step 1.6: Existing work（#366，只報告，**絕不停止**）
 
-診斷是唯讀的，所以這一步只把「這張 issue 現在有沒有 PR 或 branch 在處理」寫進 Diagnosis，**不論 verdict 是什麼都不 abort、不 exit**；擋不擋是開工的 skill（`idd-all`、`idd-all-chain`、`idd-implement`）的事。查詢只有一個實作 `scripts/check-existing-work.sh`（契約 [`references/pr-issue-matching.md`](../../references/pr-issue-matching.md)）。
+診斷是唯讀的，所以這一步只把「這張 issue 現在有沒有 PR 或 branch 在處理」寫進 Diagnosis，**不論 verdict 是什麼都不 abort、不 exit**；擋不擋是開工的 skill（`idd-all`、`idd-implement`）的事。查詢只有一個實作 `scripts/check-existing-work.sh`（契約 [`references/pr-issue-matching.md`](../../references/pr-issue-matching.md)）。
 
 ```bash
 EW_JSON=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/check-existing-work.sh" --cwd "$CWD" "$GITHUB_REPO" "$NUMBER") || EW_JSON='{}'   # 不是空字串：jq 收到空輸入什麼都不印，verdict 會變成空的
@@ -817,7 +817,7 @@ Diagnosis 完成 + Step 3.4 Vagueness Pre-check 結束後（`type=meeting` 已�
 - **Chain manifest write** (per [`references/spawn-manifest.md`](../../references/spawn-manifest.md), v2.55+ #44 / v2.60+ #46 schema v2): when filing a candidate, classify `spawn_kind` (`sister-concern` for same-root-cause-different-file vs `upstream-tracking` for cross-cutting), then run this block with `SPAWN_KIND` set to the kind you chose, in the same call (unset, the script refuses it and nothing is recorded; no manifest is exit 0: nothing happens outside a chain; any other exit prints one line and the step goes on, #812):
 
   ```bash
-  ROOT_ID_FOR_MANIFEST="${IDD_CHAIN_CURRENT_ROOT_ID:-${NNN:-}}"
+  ROOT_ID_FOR_MANIFEST="${NNN:-}"   # the issue this skill works on (#457)
   if [ -n "$ROOT_ID_FOR_MANIFEST" ]; then
     bash "${CLAUDE_PLUGIN_ROOT}/scripts/manifest-append.sh" \
       "$REPO_ROOT" "$NEW_ISSUE" "idd-diagnose" "Step 3.6 sister concerns" \

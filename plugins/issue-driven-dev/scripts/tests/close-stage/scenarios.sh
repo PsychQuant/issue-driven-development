@@ -2952,11 +2952,9 @@ stop_case "no stop mode, three rounds and no attempts recorded" "inconsistent"
 new_scenario stop-nomode-nogate; init_state PR PR no no unattended none; next_run
 assert_eq "no stop mode, nothing recorded yet: stop" stop "$(nx decision)"
 assert_exit "no stop mode, nothing recorded yet: undecided" 3 "$RC"
-# spec: exhaustive-all in a chain counts Blocking only
+# spectra-scenario: idd-pr-hitl-modes / exhaustive-all counts In-scope fixes in a chain too
 new_scenario stop-exall-chain; CHAIN=yes write_rounds exhaustive-all unattended no "0,2,0"; next_run
-assert_eq "exhaustive-all --in-chain, 0 Blocking: stop" stop "$(nx decision)"
-assert_eq "exhaustive-all --in-chain: no merge" False "$(nx merge)"
-assert_grep "exhaustive-all --in-chain: the reason says no Blocking" "no Blocking" "$(nx reason)"
+assert_eq "exhaustive-all --in-chain, 2 In-scope fix left: fix, as without it (#457)" fix "$(nx decision)"
 # #886: --review says who merges, a stop mode says how deep to fix
 # spectra-scenario: idd-pr-hitl-modes / A stop mode decides how deep a --review run fixes / what a run that never merges fixes
 depth() { # review in-chain mode rounds → "<decision> <merge> <to-fix count of each round>"
@@ -2974,8 +2972,8 @@ assert_eq "--review, exhaustive-blocking, no Blocking finding: stop, no merge" "
 assert_eq "--review, no stop mode: Blocking only" "stop False 0" "$(depth yes no none "0,3,0")"
 assert_eq "--review, no stop mode, the round limit holds" "stop False 1 1" "$(depth yes no none "1,3,0;1,3,0")"
   for mode in none early exhaustive-blocking exhaustive-all; do   # indented: run_parallel.py starts a new scenario at a top-level for
-    assert_eq "--in-chain, $mode: Blocking only" "stop False 0" "$(depth no yes $mode "0,3,0")"
-    assert_eq "--review --in-chain, $mode: Blocking only" "stop False 0" "$(depth yes yes $mode "0,3,0")"
+    assert_eq "--in-chain, $mode: the same as the run of a root" "$(depth no no $mode "0,3,0")" "$(depth no yes $mode "0,3,0")"
+    assert_eq "--review --in-chain, $mode: the same as --review alone" "$(depth yes no $mode "0,3,0")" "$(depth yes yes $mode "0,3,0")"
   done
 # the depth changes nothing about the merge: a --review run that fixed everything is still left for a person
 pr_scenario stop-review-all-run; init_state PR PR yes no unattended exhaustive-all; gate_run; next_run
