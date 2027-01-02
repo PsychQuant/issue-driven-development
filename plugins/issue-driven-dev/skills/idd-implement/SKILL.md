@@ -733,9 +733,10 @@ EOF
 
 Idempotent — if a PR already targeting `$BRANCH` is open, skip creation. verify-fix iterations re-running idd-implement won't duplicate.
 
+**摘要先寫成檔案（#1027）**：用 Write 把 PR 的 `## Summary` 寫進 repo 以外的一個檔案，內容取自 issue 標題與 Implementation Plan，`close`／`fix`／`resolve` 不緊接 `#<數字>`。照原樣寫，反引號、`$` 與引號都不跳脫：區塊原封不動放進 PR，shell 不會執行它。區塊開頭的值由你填入，保留單引號，值裡的單引號寫成 `'\''`；有一個沒填或填錯，區塊在 push 之前停下。cluster 把全部的 issue 填進 `<N …>`，開一個 PR，格式見 [batch-and-cluster.md](../../references/batch-and-cluster.md)。
+
 ```bash
 # Re-confirm: only proceed if PR path, and not when the caller pushes and opens the PR (--pr-by-caller, #416)
-[ "$PATH_CHOICE" != "pr" ] && exit 0
 # Fill in from the arguments of this skill: yes when they hold --pr-by-caller, no when they do not. A block runs in a
 # shell of its own, where $* is always empty, so the answer cannot be read here; left empty, the block stops.
 PR_BY_CALLER=""
@@ -744,9 +745,33 @@ case "$PR_BY_CALLER" in
   no) ;;
   *) echo "STOP: Step 5.5: set PR_BY_CALLER to yes or no from the arguments of this skill, and run this block again — nothing was pushed" >&2; exit 1 ;;
 esac
-# The privacy level of the pull request's title and body (rules/privacy-scrubbing.md), filled in here (#832, #414)
-SCRUB_LEVEL='<SCRUB>'
-python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" scrub="$SCRUB_LEVEL" || exit 1
+# Filled in the same way, from the line "→ Path:" of Step 0.5: pr, or no-pr for the direct-commit path
+PATH_CHOICE=""
+case "$PATH_CHOICE" in
+  pr) ;;
+  no-pr) echo "→ direct-commit path: no push and no PR here"; exit 0 ;;
+  *) echo "STOP: Step 5.5: set PATH_CHOICE to pr or no-pr from Step 0.5, and run this block again — nothing was pushed" >&2; exit 1 ;;
+esac
+abort() { printf 'STOP: Step 5.5: %s\n' "$*" >&2; exit 1; }
+# This run (#414): all its issues, the repo, the folder the work was done in, the file with the summary, and the privacy
+# level of the pull request's title and body (rules/privacy-scrubbing.md, #832)
+ISSUES='<N …>'; GITHUB_REPO='<OWNER/REPO>'; CWD='<CWD>'; SUMMARY_FILE='<FILE>'; SCRUB_LEVEL='<SCRUB>'
+LIST=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issues="$ISSUES" repo="$GITHUB_REPO" dir="$CWD" \
+  file="$SUMMARY_FILE" scrub="$SCRUB_LEVEL") || abort "a value is missing or wrong; nothing was pushed"
+PR_SUMMARY=$(cat "$SUMMARY_FILE") || abort "$SUMMARY_FILE could not be read; nothing was pushed"
+case "$PR_SUMMARY" in
+  "{"*"}") abort "$SUMMARY_FILE holds the text of a template, not a summary; nothing was pushed" ;;
+  *[![:space:]]*) ;;
+  *) abort "the summary in $SUMMARY_FILE is blank; nothing was pushed" ;;
+esac
+# The branch is the one the folder is on, and never the default branch. A name that begins with + or refs/ is refused:
+# in a push they mean "overwrite" and "this exact ref"
+DEFAULT_BRANCH=$(gh api "repos/$GITHUB_REPO" --jq .default_branch) && [ -n "$DEFAULT_BRANCH" ] \
+  || abort "the default branch of $GITHUB_REPO could not be read (gh's reason is above); nothing was pushed"
+BRANCH=$(git -C "$CWD" branch --show-current)
+case "$BRANCH" in
+  ""|"$DEFAULT_BRANCH"|+*|refs/*) abort "the PR path needs a feature branch, and $CWD is on '${BRANCH:-a commit, no branch}'; nothing was pushed" ;;
+esac
 
 # Idempotency check
 EXISTING_PR=$(gh pr list --repo "$GITHUB_REPO" --head "$BRANCH" --state open --json number -q '.[0].number')
@@ -755,30 +780,56 @@ if [ -n "$EXISTING_PR" ]; then
     exit 0
 fi
 
-git push -u origin "$BRANCH"
+# The title of an issue is somebody else's text. Like the summary it goes into a variable and from there into the pull
+# request; the shell does not read what a variable holds once more, so nothing in it runs (#1027)
+ISSUE_REFS=""; ISSUE_ROWS=""; ISSUE_COUNT=0
+for N in $(printf '%s' "$LIST"); do
+  PR_TITLE=$(gh api "repos/$GITHUB_REPO/issues/$N" --jq .title) && [ -n "$PR_TITLE" ] \
+    || abort "the title of #$N could not be read (gh's reason is above); nothing was pushed"
+  ISSUE_COUNT=$((ISSUE_COUNT + 1)); ISSUE_REFS="${ISSUE_REFS:+$ISSUE_REFS }#$N"
+  ISSUE_ROWS="$ISSUE_ROWS
+- Refs #$N — $PR_TITLE"
+done
+PR_CLUSTER=""
+if [ "$ISSUE_COUNT" -gt 1 ]; then   # one pull request for all of them (references/batch-and-cluster.md § PR)
+  PR_TITLE="cluster: ${BRANCH#idd/cluster-} ($ISSUE_REFS)"
+  PR_CLUSTER="
+## Cluster
 
-PR_TITLE=$(gh issue view "$NUMBER" --repo "$GITHUB_REPO" --json title -q .title)
+This PR addresses:$ISSUE_ROWS
 
-PR_BODY=$(cat <<EOF
-Refs #${NUMBER}
-
+(Full closing summary remains per-issue; manual /idd-close after merge writes
+the closing comment for each issue in the cluster.)
+"
+fi
+COMMIT_COUNT=$(git -C "$CWD" rev-list --count --no-merges "refs/remotes/origin/$DEFAULT_BRANCH..refs/heads/$BRANCH" 2>/dev/null) \
+  || COMMIT_COUNT="an unknown number of"
+PR_DIR=$(mktemp -d) && trap 'rm -rf "$PR_DIR"' EXIT || abort "mktemp failed; nothing was pushed"
+# Not inside $( ): bash 3.2 takes a quote or a # in a here-document there for shell code
+cat > "$PR_DIR/body" <<EOF || abort "the body was not written; nothing was pushed"
+Refs ${ISSUE_REFS}
+${PR_CLUSTER}
 ## Summary
-{from issue title + Implementation Plan}
+${PR_SUMMARY}
 
 ## Checklist
 - [x] Diagnose
 - [x] Implement (${COMMIT_COUNT} commits)
-- [ ] Verify (run /idd-verify #${NUMBER})
+- [ ] Verify (run /idd-verify ${ISSUE_REFS})
 - [x] **Verify-gated**: post-verify PASS = ready to merge → after merge, run /idd-close to finalize this issue (manual gate + closing summary; no auto-close trailer)
 
 ---
 Generated by /idd-implement on PR path. **Do NOT add a GitHub close trailer** (Closes/Fixes/Resolves) — IDD discipline requires manual /idd-close after merge to enforce checklist gate + closing summary.
 EOF
-)
+
+# The whole name on both sides, so that a tag of the same name does not get in the way. The braces stay: zsh reads
+# $BRANCH:r as a request to cut the name
+git -C "$CWD" push -u origin "refs/heads/${BRANCH}:refs/heads/${BRANCH}" \
+  || abort "git push failed (git's reason is above): no pull request was opened, and the commits are on the local branch $BRANCH"
 
 # （#832）PR 的標題與正文也經 gh-egress.sh 送出，隱私等級是這個區塊開頭填的 $SCRUB_LEVEL。
 # 結束碼 10 以上是 wrapper 拒絕了標題或正文（原因在它印的那幾行，改掉再送）；10 以下是 gh 失敗。
-bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" pr-create --title "$PR_TITLE" --body "$PR_BODY" \
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" pr-create --title "$PR_TITLE" --body-file "$PR_DIR/body" \
     --base "$DEFAULT_BRANCH" --head "$BRANCH" --repo "$GITHUB_REPO" --scrub-attested "$SCRUB_LEVEL"
 ```
 

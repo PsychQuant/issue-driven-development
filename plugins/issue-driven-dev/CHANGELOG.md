@@ -345,6 +345,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The shell no longer reads the summary of a pull request that `/idd-implement` opens (#1027).** Code in backticks or
+  `$( )` in the summary was run, and its words were missing from the pull request; the template in
+  `references/pr-flow.md` did the same. With the bash 3.2 of macOS both stopped with a syntax error after the push. The
+  summary of Step 5.5 is now a file that is checked first, the template takes each text from a here-document the shell
+  does not read, and the title of the issue comes from GitHub, so every character arrives and nothing runs. Step 5.5 also
+  carries its own values: one that is missing, a blank summary or the text of a template stops it before the push. Two or
+  more issues get one pull request, whose title and first line name all of them. It pushes exactly the branch the folder
+  is on, never the default branch, and when the push fails it says so and opens no pull request. Change
+  `idd-1027-pr-text-is-not-run`.
 - **A rest run does not start over work that was committed on the local default branch and not pushed (#976).** `next`
   asked about pull requests, branches and the local `idd/` branches, so an issue that was done on `main` and not pushed was
   handed out and done again from `origin`. A commit on the local default branch that `origin/<default>` does not have now
