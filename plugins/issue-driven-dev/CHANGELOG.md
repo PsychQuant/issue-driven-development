@@ -232,8 +232,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and the special cases go with their scenarios, or the rule stays, or it was not one rule. A scenario somebody asked for is
   not deleted without asking. In every fix round a new scenario needs somebody who asked for it; the example of a reviewer
   is none. The rules for stopping and merging are as before, but more rounds count as a loop now: a run that is told so a
-  second time stops with the pull request open and does not merge. A round that changes only text still takes all seats;
-  that part of the issue is open. Changes `idd-981-rounds-that-change-file` and `idd-981-fix1`.
+  second time stops with the pull request open and does not merge. A round that changes only text has no shorter way of its
+  own; that part of the issue is open. Changes `idd-981-rounds-that-change-file` and `idd-981-fix1`.
+- **A round after a small fix has three reviewers instead of six (#578, #981).** Every fix, also one of 50 lines, was
+  followed by a round in which six reviewers read the whole change again. Now a new one, `fix-check`, looks whether each row
+  of the earlier reports is really done, what the fix broke and where else the same defect is, and two others read the whole
+  change as before: the devil's advocate and the cross-model seat. Where that seat is not sent, `requirements` takes its
+  place. `scripts/verify-round.py shape` decides it and says why. The round has all six when one of its conditions does not
+  hold: among them, at most 150 changed lines and at most a third of the change since the last full round, so small fixes
+  add up; the same start of the change and no merge since then; the same requirements and no later decision; no critical
+  row and no row to fix from the security reviewer. Whatever cannot be read also means six. The report says which kind of
+  round it was, and a clean small one can be merged like a full one. To have six every time, call `/idd-verify` with
+  `--full-round` or set `"verify_fix_rounds": "full"` in the configuration. A fix that changes only text is measured in the
+  same way and has no shorter way than this. The first round after this update is a full one: older reports do not say what
+  they were. Change `idd-578-small-fix-round`.
 - **The actionability gate is one script that the skills call, not a block each of them carries (#370).** The steps around
   the gate's rules (fetch the latest trusted Diagnosis, read the three signals, ask for the verdict, print it) stood in
   `idd-implement` twice, in `idd-plan`, in `idd-all` and in the reference, and as a variant in `idd-list`; a test held four
