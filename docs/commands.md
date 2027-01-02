@@ -359,7 +359,7 @@ What a person does about each group: remove the `parking-lot` label (or apply it
 
 ### `/idd-route-backfill`
 
-**Goal**: One-shot seed of `routing-stats.jsonl` from historical verify comments — counts the blocking, medium and low findings of the last verify comment of each closed issue and writes one past outcome per issue. Complexity (`Simple`), round trips (1) and outcome (`merged`) are fixed values of the pinned binary, not read from the issue. The last comment that holds `Verify:`, `Verify Report` or `Verify (via PR` counts as the verify comment, whoever wrote it, also when it is a closing summary or the pointer to a pull request. `HIGH` and `CRITICAL` findings are not counted, so the records of today's reports hold no blocking finding and get the highest score.
+**Goal**: One-shot seed of `routing-stats.jsonl` from historical verify comments — counts the blocking, medium and low findings of the last verify comment of each closed issue and writes one past outcome per issue. Complexity (`Simple`), round trips (1) and outcome (`merged`) are fixed values of the pinned binary, not read from the issue. The last comment that holds `Verify:`, `Verify Report` or `Verify (via PR` counts as the verify comment, whoever wrote it, also when it is a closing summary or the pointer to a pull request. `HIGH` and `CRITICAL` findings are not counted, so the records of today's reports hold no blocking finding and get the highest score. With five records of one agent, a small `Simple` issue gets no recommendation from the global records any more; the records of codex do not count.
 
 **Syntax**: `/idd-route-backfill <owner/repo> <repo-path> [--since YYYY-MM-DD]`
 
