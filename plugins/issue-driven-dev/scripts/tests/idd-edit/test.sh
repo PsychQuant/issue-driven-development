@@ -94,11 +94,13 @@ for fixture in "$FIXTURES_DIR"/*/; do
         failure_reasons+=("exit code: expected=$expected_exit actual=$actual_exit")
     fi
 
-    # Stderr contains (use -- to handle needles starting with --)
+    # Stderr contains (use -- to handle needles starting with --). The text comes from a here-string and not from a pipe:
+    # grep -q stops reading at the first match, echo then ends with a broken pipe, and under pipefail the needle that was
+    # found counted as missing
     if [ -f "$fixture/expected_stderr_contains.txt" ]; then
         while IFS= read -r needle || [ -n "$needle" ]; do
             [ -z "$needle" ] && continue
-            if ! echo "$actual_stderr" | grep -qF -- "$needle"; then
+            if ! grep -qF -- "$needle" <<< "$actual_stderr"; then
                 local_pass=false
                 failure_reasons+=("stderr missing: $needle")
             fi
@@ -118,7 +120,7 @@ for fixture in "$FIXTURES_DIR"/*/; do
     if [ -f "$fixture/expected_stdout_contains.txt" ]; then
         while IFS= read -r needle || [ -n "$needle" ]; do
             [ -z "$needle" ] && continue
-            if ! echo "$actual_stdout" | grep -qF -- "$needle"; then
+            if ! grep -qF -- "$needle" <<< "$actual_stdout"; then
                 local_pass=false
                 failure_reasons+=("stdout missing: $needle")
             fi
