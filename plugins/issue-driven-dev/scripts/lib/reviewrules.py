@@ -35,7 +35,7 @@ UNSTATED = (
     "A behaviour change in the diff that no requirement in the specs at the reviewed head states is a HIGH finding (no "
     "requirement states it).")
 FALSE_EXEMPTION = (
-    "The issue declares `no behaviour change`: any behaviour change in the diff is a HIGH finding (the declared exemption "
+    "{who} `no behaviour change`: any behaviour change in the diff{made} is a HIGH finding (the declared exemption "
     "does not hold), a check that only stops the program earlier included. What counts as behaviour, and the four cases (a) "
     "to (d) in which the declaration is right, are quoted here word for word from IDD's contract "
     "(references/spec-wrapper.md, step 2):\n\n{quote}\n\n"
@@ -188,10 +188,11 @@ def exemption():
     return "\n".join(f"  > {line}".rstrip() for line in quote).strip("\n")
 
 
-def rules(seat, profile, form, settled, forbidden=(), token="", issues=()):
+def rules(seat, profile, form, settled, forbidden=(), token="", issues=(), exempt=()):
     """The rules of one seat as text. `settled`: where the list of earlier rounds is, or "" when there is none.
     `forbidden`: the entries of `verify_forbidden`, put between two markers with `token`. The cross-model seat has no
     command tool and gets neither them nor PRIVATE. `issues`: the numbers of the issues the review is of, as far as known.
+    `exempt`: those of them that declare `no behaviour change` while `form`, the strictest declaration of all, is another one.
     Raises NoContract when the declared exemption cannot be reviewed with its definition."""
     out = []
     if profile == "code":
@@ -201,9 +202,14 @@ def rules(seat, profile, form, settled, forbidden=(), token="", issues=()):
                                          lines=", ".join(f"`#{n}: X of Y`" for n in issues)))
         if form not in NO_SPEC_RULES:
             if form == "no-behaviour-change":
-                out.append(FALSE_EXEMPTION.format(quote=exemption()))
+                out.append(FALSE_EXEMPTION.format(who="The issue declares", made="", quote=exemption()))
             else:
                 out += [UNSTATED, STOPS_EARLIER]
+                if exempt:
+                    one = len(exempt) == 1
+                    out.append(FALSE_EXEMPTION.format(
+                        who=f"Of the issues of this review, {', '.join(f'#{n}' for n in exempt)} {'declares' if one else 'declare'}",
+                        made=f" that was made for {'it' if one else 'one of them'} (the commits name their issue)", quote=exemption()))
             out += [MARKERS, NO_CHECK, ARCHIVED]
         out.append(HIDDEN.format(what=HIDDEN_CODEX if seat == "codex" else HIDDEN_CLAUDE))
         out.append(CODEX_REACHED if seat == "codex" else REACHED)

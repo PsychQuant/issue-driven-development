@@ -18,7 +18,7 @@ The round's files live in one directory. Every value arrives as an argument: a B
   show-text --dir D --cwd C --base S --head S
                                      put the lines of a changed file into diff.patch where git printed only `Binary files … differ`
                                      and the content is text (#887); exit 3: git could not say, diff.patch is as it was
-  rules --dir D --profile P [--spec-form F] [--cwd C]
+  rules --dir D --profile P [--spec-form F] [--exempt-issues "N …"] [--cwd C]
                                      rules_<seat>.md: IDD's own review rules, for the prompt of each seat (#798), with what
                                      `verify_forbidden` in the user's own configuration for C says must not be run (#893)
   probe --codex-call P [--dir D] [--model M] [--max-time S]
@@ -672,6 +672,9 @@ def cmd_rules(a):
     d = round_dir(a.dir)
     if a.profile == "code" and a.spec_form not in reviewrules.SPEC_FORMS:
         raise Fail(64, f"--profile code needs --spec-form, one of {', '.join(reviewrules.SPEC_FORMS)}")
+    exempt = a.exempt_issues.split()
+    if not all(re.fullmatch(r"[0-9]+", n) for n in exempt):
+        raise Fail(64, "--exempt-issues takes issue numbers, separated by blanks")
     settled = os.path.join(os.path.abspath(d), "settled.md")
     texts, token = {}, f"FORBIDDEN_{secrets.token_hex(12)}"
     never, said = forbidden(a.cwd or os.getcwd())
@@ -679,7 +682,7 @@ def cmd_rules(a):
     for seat in reviewrules.SEATS:
         where = "" if not os.path.exists(settled) else SETTLED_SECTION if seat == "codex" else settled_place(d)
         try:
-            texts[seat] = reviewrules.rules(seat, a.profile, a.spec_form, where, never, token, issues)
+            texts[seat] = reviewrules.rules(seat, a.profile, a.spec_form, where, never, token, issues, exempt)
         except reviewrules.NoContract as why:
             raise Fail(2, f"{why}, so the declared exemption cannot be reviewed; no rules were written")
     for seat, text in texts.items():
@@ -1586,7 +1589,7 @@ def main(argv):
     add("context", dir=req, issues={"default": ""})
     add("save", dir=req, role={"required": True, "choices": ROLES}, file={}, transcript={}, append={"action": "store_true"})
     add("history", dir=req, repo=req, issues=req, base=req, head=req, cwd={})
-    add("rules", dir=req, profile=req, spec_form={}, cwd={})
+    add("rules", dir=req, profile=req, spec_form={}, exempt_issues={"default": ""}, cwd={})
     add("probe", codex_call=req, dir={}, model={}, max_time={"type": int, "default": codexprobe.SECONDS})
     add("codex-prompt", dir=req)
     add("show-text", dir=req, cwd={}, base=req, head=req)

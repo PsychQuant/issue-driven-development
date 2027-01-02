@@ -80,6 +80,20 @@ assert_eq "two issues, requirements: one rule more, which asks for a count for e
   "$(diff "$W/without/rules_requirements.md" "$D/rules_requirements.md" | grep -c '^[<>]')|$(diff "$W/without/rules_requirements.md" "$D/rules_requirements.md" | grep '^> - This review covers 2 issues: #7, #8\.' | grep -cF "$EACH")"
 for s in logic security regression devils-advocate codex; do assert_true "two issues, $s: nothing changes" "cmp -s '$W/without/rules_$s.md' '$D/rules_$s.md'"; done
 rules prose ""; refute_grep "two issues under another profile: every seat reads that file, so it asks for no count" "$EACH" "$(cat "$D/rules_requirements.md")"
+# the strictest declaration chooses the rules of the whole diff; one that says `no behaviour change` is checked for its own issue
+exempt() { vr rules --dir "$D" --profile code --spec-form "$1" --exempt-issues "$2"; }
+for f in change invalid unreadable; do
+  exempt "$f" " 8"; assert_exit "rules: $f, and #8 declares no behaviour change" 0 "$RC"
+  for s in logic codex; do
+    R="$(flat "$D/rules_$s.md")"
+    assert_grep "$f, $s: a behaviour change made for #8 is HIGH" 'Of the issues of this review, #8 declares `no behaviour change`: any behaviour change in the diff that was made for it' "$R"
+    assert_grep "… with the definition of the contract" "(c) 只改測試" "$R"; assert_grep "… beside the rule for the others" "no requirement states it)." "$R"
+  done
+done
+exempt change "7 8"; assert_grep "two of the issues: both are named" '#7, #8 declare `no behaviour change`: any behaviour change in the diff that was made for one of them' "$(flat "$D/rules_logic.md")"
+rules code no-behaviour-change; cp "$D/rules_logic.md" "$W/exempt.md"; exempt no-behaviour-change "7 8"
+assert_true "every issue declares it: the rule is the one for a single issue" "cmp -s '$W/exempt.md' '$D/rules_logic.md'"
+exempt change "#8"; assert_exit "--exempt-issues takes numbers only" 64 "$RC"
 new_round
 
 # spectra-scenario: idd-verify / A test that reaches a person's data / what a reviewer is told not to run

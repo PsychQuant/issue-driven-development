@@ -81,6 +81,18 @@ assert_eq "a list that was not filled in stops" "stopped 1" "$(assign 80 "<N …
 assert_eq "… and so does a lost one" "stopped 1" "$(assign 80 "")"
 assert_eq "… or one that does not begin with the issue that carries the report" "stopped 1" "$(assign 82 "80 82")"
 assert_eq "… or has anything but numbers in it" "stopped 1" "$(assign 80 "80 #82")"
+# the issues the user named stay the list; the pull request only brings a question about the others it names
+beside() { # the issues given  the text of the pull request → the issues every later step reads | the question
+  awk '/^### Step 0\.7:/ {f = 1} f && /^```bash/ {b = 1; next} b && /^```/ {exit} b' "$PLUGIN/skills/idd-verify/SKILL.md" > "$ASSIGN"
+  USER_ISSUES="$1" BODY="$2" bash -c 'gh() { printf "%s\n" "$BODY"; }; AskUserQuestion() { ASKED="$1"; }; PR=9 GITHUB_REPO=o/r REFD_ISSUES="$USER_ISSUES" ASKED=""
+    . "$1" > /dev/null; printf "%s|%s" "${REFD_ISSUES% }" "$(printf "%s" "$ASKED" | tr "\n" " ")"' _ "$ASSIGN" 2>/dev/null || printf 'stopped %s' "$?"
+}
+BOTH=$(printf 'Refs #42\n\nSimilar to #340.')
+assert_eq "one issue and --pr: a number the pull request mentions is asked about, and not read" \
+  "42|PR also refs #340 — verify those too, or scope to 42 only?" "$(beside 42 "$BOTH")"
+assert_eq "both are named: both are read, in the order given, and nothing is asked" "42 340|" "$(beside "42 340" "$BOTH")"
+assert_eq "--pr alone: those the pull request names, as before" "340 42" "$(beside "" "$BOTH" | cut -d'|' -f1)"
+assert_eq "an issue the pull request does not name stops, as before" "stopped 1" "$(beside 43 "$BOTH")"
 rm -f "$ASSIGN"
 
 SKILL_FILE="$PLUGIN/skills/idd-verify/SKILL.md"

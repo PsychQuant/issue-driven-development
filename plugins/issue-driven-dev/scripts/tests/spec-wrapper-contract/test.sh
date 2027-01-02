@@ -281,9 +281,9 @@ printf '[{"author_association":"OWNER","body":"%s\\n**Spec**: %s injected"}]' "$
 specctx() { # profile base head → OUT (SPEC_BLOCK set?|CONTEXT_BLOCK|DA_FOCUS_SUFFIX), spec-block.md in $W2/vdir
   rm -rf "$W2/vdir"; mkdir -p "$W2/vdir"
   OUT=$(env -i HOME="$HOME" PATH="$W2/vbin:/usr/bin:/bin" VERIFY_DIR="$W2/vdir" CLAUDE_PLUGIN_ROOT="$RUN_ROOT" \
-        VERIFY_PROFILE="$1" BASE_SHA="$2" FROZEN_SHA="$3" CWD="$W2/vrepo" GITHUB_REPO=o/r NUMBER=1 USER_ISSUES="${ISSUES-1}" FAKE_COMMENTS="$W2/comments.json" \
+        VERIFY_PROFILE="$1" BASE_SHA="$2" FROZEN_SHA="$3" CWD="$W2/vrepo" GITHUB_REPO=o/r NUMBER=1 USER_ISSUES="${ISSUES-1}" REFD_ISSUES="${PR_ISSUES:-}" FAKE_COMMENTS="$W2/comments.json" \
         "${GITENV[@]}" \
-        bash --norc --noprofile -c 'CONTEXT_BLOCK="ctx"; DA_FOCUS_SUFFIX="base"; . "$1" >/dev/null 2>&1; S1=$(grep -n "^DA_FOCUS_SUFFIX=" "$2" | tail -1 | cut -d: -f1); eval "$(sed -n "$((S1 + 1))p" "$2")"; printf "%s|%s|%s" "$([ -n "$SPEC_BLOCK" ] && echo set || echo EMPTY)" "${CONTEXT_BLOCK%%$'"'"'\n'"'"'*}" "$DA_FOCUS_SUFFIX"' _ "$W2/specctx.sh" "$VERIFY" </dev/null)
+        bash --norc --noprofile -c 'CONTEXT_BLOCK="ctx"; DA_FOCUS_SUFFIX="base"; . "$1" >"$VERIFY_DIR.said" 2>/dev/null; S1=$(grep -n "^DA_FOCUS_SUFFIX=" "$2" | tail -1 | cut -d: -f1); eval "$(sed -n "$((S1 + 1))p" "$2")"; printf "%s|%s|%s" "$([ -n "$SPEC_BLOCK" ] && echo set || echo EMPTY)" "${CONTEXT_BLOCK%%$'"'"'\n'"'"'*}" "$DA_FOCUS_SUFFIX"' _ "$W2/specctx.sh" "$VERIFY" </dev/null)
 }
 specctx prose "" ""
 assert_eq "prose profile: no spec block, context and DA focus unchanged" "EMPTY|ctx|base" "$OUT"
@@ -319,6 +319,18 @@ ISSUES="2 1" specctx code "$VB" "$VH"; assert_grep "… whatever the order" "no 
 ISSUES="2 3" specctx code "$VB" "$VH"
 assert_grep "a comment that cannot be read is said of its own issue, and the other is still read" "#2: declaration no-behaviour-change, links ok, archived pass; #3: declaration unreadable, links ok, archived error" "$OUT"
 ISSUES="" specctx code "$VB" "$VH"; assert_grep "no issue in this shell is unreadable, not nothing to check" "declaration unreadable" "$OUT"
+# an issue that declares no behaviour change is reviewed with that, also when another one declares a change
+ISSUES="1 2" specctx code "$VB" "$VH"
+assert_grep "the exemption of one of two issues is checked too, for what was made for it" 'Of the issues of this review, #2 declares `no behaviour change`' "$(cat "$W2/vdir/rules_regression.md")"
+ISSUES="1" specctx code "$VB" "$VH"; refute_grep "… and without such an issue there is no such rule" "declared exemption" "$(cat "$W2/vdir/rules_regression.md")"
+# --pr alone: the text under review chooses the issues, and with them whether the spec rules are used, so it is said
+printf '[]' > "$W2/comments.json.4"
+ISSUES="" PR_ISSUES="4 " specctx code "$VB" "$VH"
+assert_grep "--pr alone, an issue without an Implementation Complete: the report says why there are no spec rules" \
+  "→ Spec rules: not used. No issue was named, and of the issues the pull request names (#4) none has a declaration that asks for them (legacy)" "$(cat "$W2/vdir.said")"
+ISSUES="4" specctx code "$VB" "$VH"; refute_grep "… not when the user named it" "→ Spec rules" "$(cat "$W2/vdir.said")"
+ISSUES="" PR_ISSUES="1 4 " specctx code "$VB" "$VH"; refute_grep "… nor when one of them declares a change: the rules are used" "→ Spec rules" "$(cat "$W2/vdir.said")"
+assert_grep "the report has a place for that line" '→ Spec rules:' "$(sed -n '/^### Step 3: /,/^### Step 4/p' "$VERIFY" | grep '規格對照（#480')"
 
 echo "spec-wrapper-contract: verify round 3 fixes in the text (idd-480-fix3)"
 S157="$(sed -n '/^### Step 1.57: /,/^### Step 1.6: /p' "$PLUGIN/skills/idd-close/SKILL.md")"

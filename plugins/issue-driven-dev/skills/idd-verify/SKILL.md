@@ -69,7 +69,7 @@ idd-verify #98 --branch <name>        # branch：origin/<default>...<name>（com
 
 PR mode 下：
 - **Master comment** post 到 PR（外部 agent owner 看 PR、code review 在 PR）
-- **Pointer comment** post 到每個 PR ref'd 的 issue（1 行指回 PR 的 verify comment URL）
+- **Pointer comment** post 到這次審查的每一張 issue：指名的那幾張，只給 `--pr` 時是 PR ref'd 的每一張（1 行指回 PR 的 verify comment URL）
 - **Issue ↔ PR 對應強制**：PR body 沒任何 `Refs #N` → abort；user 給的 issue 不在 PR 的 Refs set 裡 → abort
 
 完整契約見 [external-agent-delegation.md](../../references/external-agent-delegation.md)。
@@ -403,7 +403,7 @@ EW_OK=1
 # REFD_ISSUES reached this shell, empty. The loop runs zero times and the block says 「(none recorded.)」.
 EW_NEED="${PR:-}${REFD_ISSUES-unset}"
 case "${VERIFY_DIR##*/}" in idd-verify-none-*) ;; *) EW_NEED=yes ;; esac
-[ -z "$EW_NEED" ] || : "${REFD_ISSUES:?REFD_ISSUES must be resolved by Step 0.5 (every input mode) and Step 0.7 (PR override) BEFORE the external-writes collector runs — a defaulted list scans the wrong set and says nothing about it}"
+[ -z "$EW_NEED" ] || : "${REFD_ISSUES:?REFD_ISSUES must be resolved by Step 0.5 (every input mode) and Step 0.7 (--pr without an issue) BEFORE the external-writes collector runs — a defaulted list scans the wrong set and says nothing about it}"
 if [ -n "$EW_NEED" ] && [ -z "${REFD_ISSUES// /}" ]; then
   echo "✗ EW_LIST_EMPTY: the resolved issue list is empty — refusing to report an empty blast radius for a set that was never established" >&2
   exit 1
@@ -602,7 +602,7 @@ SPEC_DA="not used"
 if [ "${VERIFY_PROFILE:-code}" = code ]; then
   # Several issues in one review (#914): each is read by itself, with its own comment and its own declaration. The issues
   # are those the user named; with --pr alone, those of the pull request. None in this shell is "unreadable" (fail closed).
-  SPEC_ISSUES="${USER_ISSUES:-${REFD_ISSUES:-none}}"; SPEC_ISSUES="${SPEC_ISSUES% }"; SPEC_FORMS=""; SPEC_DA=""; SPEC_DATA=""
+  SPEC_ISSUES="${USER_ISSUES:-${REFD_ISSUES:-none}}"; SPEC_ISSUES="${SPEC_ISSUES% }"; SPEC_FORMS=""; SPEC_EXEMPT=""; SPEC_DA=""; SPEC_DATA=""
   SPEC_FILES='(not read: no reviewed range in this shell)'
   if [ -n "${BASE_SHA:-}" ] && [ -n "${FROZEN_SHA:-}" ]; then
     SPEC_FILES=$(git -c core.quotePath=false -C "${CWD:-$PWD}" diff -z --name-only "$BASE_SHA" "$FROZEN_SHA" 2>/dev/null | tr '\0' '\n' | grep -E '/specs/[^/]+/spec\.md$' | grep -v '/changes/' || echo '(none)')
@@ -642,7 +642,7 @@ if [ "${VERIFY_PROFILE:-code}" = code ]; then
     case "$SPEC_FORM" in change|no-behaviour-change|third-party-clone|legacy|declined|invalid|unreadable) ;; *) SPEC_FORM=unreadable ;; esac
     case "$SPEC_L" in ok|missing|error) ;; *) SPEC_L=error ;; esac
     case "$SPEC_A" in pass|refuse|error) ;; *) SPEC_A=error ;; esac
-    SPEC_FORMS="$SPEC_FORMS $SPEC_FORM"
+    SPEC_FORMS="$SPEC_FORMS $SPEC_FORM"; [ "$SPEC_FORM" != no-behaviour-change ] || SPEC_EXEMPT="$SPEC_EXEMPT $I"
     # The issue goes in front only when there are several, and only as digits (closed vocabulary)
     case "$I" in *[!0-9]*) SPEC_ID="#?" ;; *) SPEC_ID="#$I" ;; esac
     [ "$SPEC_ISSUES" != "$I" ] || SPEC_ID=""
@@ -656,11 +656,16 @@ ${SPEC_FILES}
 Link check (spec-change.py links): ${SPEC_LINKS}
 Archive check at the reviewed head (spec-change.py archived): ${SPEC_ARCH}"
   done
-  # One set of review rules for the whole diff: the strictest declaration of the issues chooses it
+  # One set of review rules for the whole diff: the strictest declaration of the issues chooses it. Those that declare
+  # `no behaviour change` go along (SPEC_EXEMPT): a behaviour change made for one of them is a finding whatever the others say
   SPEC_FORM=unreadable
   for F in unreadable invalid change no-behaviour-change third-party-clone legacy declined; do
     case "$SPEC_FORMS " in *" $F "*) SPEC_FORM="$F"; break ;; esac
   done
+  # With --pr alone the text under review chooses the issues, and with them whether the spec rules are used: Step 3 says it
+  case "${USER_ISSUES:-}:$SPEC_FORM" in
+    :legacy|:third-party-clone|:declined) echo "→ Spec rules: not used. No issue was named, and of the issues the pull request names ($(printf '#%s\n' $(printf '%s' "$SPEC_ISSUES") | paste -sd ' ' -)) none has a declaration that asks for them ($SPEC_FORM)" ;;
+  esac
   # The data carries requirement titles from the reviewed specs and up to 60 characters of comment text:
   # it goes inside a fence made with a token generated for this run (as the external-writes block does), and the
   # token is neutralised inside the data (verify round 2). The review rules are not in this file at all (#798).
@@ -685,7 +690,7 @@ ${SPEC_BLOCK}"
 # show-text（#887）：git 只印「Binary files … differ」而內容是文字的檔，把內容補進 diff.patch；補不了的由兩種 prompt 點名
 [ -z "${BASE_SHA:-}" ] || python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" show-text --dir "$VERIFY_DIR" --cwd "${CWD:-$PWD}" --base "$BASE_SHA" --head "$FROZEN_SHA"
 [ -z "${BASE_SHA:-}" ] || python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" history --dir "$VERIFY_DIR" --repo "$GITHUB_REPO" --issues "$REFD_ISSUES ${PR:-}" --base "$BASE_SHA" --head "$FROZEN_SHA" --cwd "${CWD:-$PWD}"
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" rules --dir "$VERIFY_DIR" --profile "${VERIFY_PROFILE:-code}" ${SPEC_FORM:+--spec-form} ${SPEC_FORM:+"$SPEC_FORM"} --cwd "${CWD:-$PWD}" || exit 1
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" rules --dir "$VERIFY_DIR" --profile "${VERIFY_PROFILE:-code}" ${SPEC_FORM:+--spec-form} ${SPEC_FORM:+"$SPEC_FORM"} ${SPEC_EXEMPT:+--exempt-issues} ${SPEC_EXEMPT:+"$SPEC_EXEMPT"} --cwd "${CWD:-$PWD}" || exit 1
 [ ! -s "$VERIFY_DIR/settled.md" ] || CONTEXT_BLOCK="${CONTEXT_BLOCK}
 
 $(cat "$VERIFY_DIR/settled.md")"
@@ -893,9 +898,9 @@ TaskCreate(name="triage_followup_issues", description="Step 5b (#753): 對每一
 # 文件順序上晚於三個消費點裡的兩個，對一個由上往下讀的執行者來說等於沒有。
 #
 # 所以 canonical 賦值在這裡：Step 0.5 對每一種 input source 都會跑，而且在全部
-# 消費點之上。PR mode 之後在 Step 0.7 用 PR body 的 Refs 覆寫它（那才是 cluster
-# 的真正來源）；其餘 mode 就是使用者給的每一張 issue（#914：先前只放第一張，cluster 的
-# 其他幾張沒有人讀，報告卻照樣有它們的一節）。
+# 消費點之上。它就是使用者給的每一張 issue（#914：先前只放第一張，cluster 的其他幾張
+# 沒有人讀，報告卻照樣有它們的一節）；只給 --pr 而沒有指名 issue 時是空的，Step 0.7 用
+# PR body 的 Refs 填它。
 #
 # 「至少有值」是這裡的重點，不是「值最完整」：一個 degrade 成單張 issue 的
 # cluster 掃描是縮減，一個空 list 的迴圈是靜默地什麼都沒做。
@@ -939,16 +944,14 @@ BASE_SHA=$(git merge-base "$PR_BASE_TIP" HEAD); FROZEN_SHA=$(git rev-parse HEAD)
 
 ```bash
 DISCOVERED=$(gh pr view $PR --repo $GITHUB_REPO --json body -q .body | grep -oE '#[0-9]+' | sort -u)
-# OVERRIDE the Step 0.5 default with the PR's own Refs — this is where a cluster
-# actually comes from. Step 0.5 already guaranteed a value, so this line widens
-# the set; it is no longer the only thing standing between the consumers and an
-# empty loop.
+# With --pr alone the issues are those the text of the PR names: Step 0.5 left the list empty. The issues the user named
+# stay the list (#914): a number the PR only mentions is asked about below, not read and counted.
 #
 # Digits only, and stripped of the `#`: these values are interpolated into REST
 # paths, and this same release documents that validation as mandatory for the
 # gate. The same rule applies here.
 REFD_ISSUES_PR=$(printf '%s\n' "$DISCOVERED" | tr -d '#' | grep -E '^[0-9]+$' | sort -u | tr '\n' ' ')
-[ -n "$REFD_ISSUES_PR" ] && REFD_ISSUES="$REFD_ISSUES_PR"
+[ -n "${USER_ISSUES:-}" ] || REFD_ISSUES="$REFD_ISSUES_PR"
 
 if [ -z "$DISCOVERED" ]; then
   echo "ABORT: PR #$PR has no Refs #N — violates IDD discipline."
@@ -965,9 +968,11 @@ for ISSUE in $(printf '%s' "$USER_ISSUES"); do
 done
 
 # discovered 比 user 給的多 → AskUserQuestion 確認 scope
-EXTRA=$(comm -23 <(printf '%s\n' "$DISCOVERED") <(printf '%s\n' "$USER_ISSUES" | sort -u))
+EXTRA=$(comm -23 <(printf '%s\n' "$DISCOVERED") <(printf '#%s\n' $(printf '%s' "$USER_ISSUES") | sort -u))
 [ -n "$EXTRA" ] && AskUserQuestion "PR also refs $EXTRA — verify those too, or scope to $USER_ISSUES only?"
 ```
+
+指名了 issue 而使用者選「一起驗」時，把問到的那幾張的號碼加在 `USER_ISSUES` 後面，`REFD_ISSUES` 設成同一串；其餘的回答不改這兩個清單。
 
 ### Step 0.8: PR auto-close detection (PR mode only, #87 / #74 / #97)
 
@@ -1330,7 +1335,7 @@ re-freeze 漏了一步時 `lens-prompt` 會停下：新的 diff 配舊的 commit
 4. **severity 以最高為準**：如果 logic 說 P2 但 codex 說 P1 → P1；不得低於任何一個 reviewer 給的（Step 4 的 `check` 逐項核對，#537）
 5. Devil's Advocate 的反駁如果成立 → 升級 severity
    **上一輪留著不修的列（#894）**：`$VERIFY_DIR/settled.md` 裡最後一輪標成 `not fixed` 的每一列都抄進這一輪的 Findings 表，等級與 Action（`In-scope fix`）不變，列號重編，判定行的筆數也算它。reviewer 照規則不再報它；不抄，它就從報告消失，`exhaustive-all` 會當成沒有東西要修而合併，`/idd-all` 也不會替它開 follow-up issue。有 reviewer 又報了同一列時寫成一列，Finding 裡保留原來的文字。`settled.md` 把長的文字截短了就照上一份報告抄。每一列各抄成自己的一列，文字相同的也一樣。Step 4 的 `check` 會擋下少了這種列的報告
-6. **規格對照（#480，code profile）**：讀 `$VERIFY_DIR/spec-block.md`。下列每一種各寫成 Findings 表的一列，Severity `HIGH`、Source `spec-change.py`、Action `Blocking`：links 不是 `ok`（每一項缺漏一列；`error` 或沒有印出 JSON 也算）、archived 不是 `pass`（`refuse`、`error`、沒有執行或沒有印出 JSON 都算）、宣告的形式是 `unreadable` 或 `invalid`。宣告是 `legacy`、`third-party-clone` 或 `declined` 時不加這些列。審查好幾張 issue 時（#914）檔裡每一張各有一段 `Issue #N`，每一張各照這條判，列上寫是哪一張；links 對同一個範圍跑，兩張印出相同的缺漏只寫一列。links 因為 submodule 沒有取出而回 `error` 時（在另外的 clone 或 worktree 跑時常見；reason 會點名 submodule，#554）：信任這條 branch 與它記錄的 commit，就跑 `git -C "${CWD:-$PWD}" submodule update --init --recursive -- <reason 點名的路徑>`（不帶路徑會把其他 submodule 也移回記錄的 commit）再重做規格對照；外部的 PR 不自動取出（會連到它的 `.gitmodules` 指定的位址），照樣寫 Blocking 列並寫明原因。條件見 [`references/spec-wrapper.md`](../../references/spec-wrapper.md)「標記也可以在 submodule」那一段。
+6. **規格對照（#480，code profile）**：讀 `$VERIFY_DIR/spec-block.md`。下列每一種各寫成 Findings 表的一列，Severity `HIGH`、Source `spec-change.py`、Action `Blocking`：links 不是 `ok`（每一項缺漏一列；`error` 或沒有印出 JSON 也算）、archived 不是 `pass`（`refuse`、`error`、沒有執行或沒有印出 JSON 都算）、宣告的形式是 `unreadable` 或 `invalid`。宣告是 `legacy`、`third-party-clone` 或 `declined` 時不加這些列；那個區塊印出 `→ Spec rules: …` 時（只給 `--pr`，審查哪幾張由 PR 的正文決定，#914），把那一行原樣寫進 `### Scope Check`。審查好幾張 issue 時（#914）檔裡每一張各有一段 `Issue #N`，每一張各照這條判，列上寫是哪一張；links 對同一個範圍跑，兩張印出相同的缺漏只寫一列。links 因為 submodule 沒有取出而回 `error` 時（在另外的 clone 或 worktree 跑時常見；reason 會點名 submodule，#554）：信任這條 branch 與它記錄的 commit，就跑 `git -C "${CWD:-$PWD}" submodule update --init --recursive -- <reason 點名的路徑>`（不帶路徑會把其他 submodule 也移回記錄的 commit）再重做規格對照；外部的 PR 不自動取出（會連到它的 `.gitmodules` 指定的位址），照樣寫 Blocking 列並寫明原因。條件見 [`references/spec-wrapper.md`](../../references/spec-wrapper.md)「標記也可以在 submodule」那一段。
 7. **分類之前（#514、#647，code profile）**：MEDIUM 以上、只靠讀碼（寫著 `read only, not traced from the entry point`，或沒寫怎麼知道）而主張某段程式會跑到的 finding，先自己從進入點追一次呼叫鏈或跑一次，在 Finding 欄寫明做了哪一種、結果是什麼。被指出的那一行或那一句先查是不是這次改動加的（`git blame`）：base 就有、沒有這次改動也一樣錯的，歸 `Follow-up`；這次改動讓它變錯的不算。
 8. **專案測試的跑法（#467）**：coordinator 或 reviewer 這一輪跑了專案測試時，指令照 [`references/project-tests.md`](../../references/project-tests.md)（`scripts/project-test.py plan`；pytest 與 `swift test` 預設平行），並在 `### Scope Check` 加一行 `Tests: <plan 的 report>`。只在平行下失敗、序列重跑通過的測試（`classify` exit 2）不算通過：把它的 `report` 原樣寫在同一行，交給人看。
 
