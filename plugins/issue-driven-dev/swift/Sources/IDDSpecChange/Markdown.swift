@@ -40,6 +40,11 @@ enum Markdown {
         return (fence, false)
     }
 
+    /// The fence that is open at the end of a text
+    static func fence(after text: Str, _ fence: Fence? = nil) throws -> Fence? {
+        try lines(text).reduce(fence) { try step($1, $0).0 }
+    }
+
     /// The lines, each with whether it is part of a code fence, and whether a fence is still open at the end
     static func marked(_ text: Str) throws -> (lines: [(line: Str, isFenced: Bool)], isOpen: Bool) {
         var fence: Fence?

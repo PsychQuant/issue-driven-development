@@ -4,10 +4,11 @@ import IDDText
 /// The main spec of a capability after the archive
 private struct MainSpec {
     let path: Str
+    let capability: Str
     let text: Str
     let delta: Delta
-    /// Did the file end in a line feed at HEAD?
-    let endedInLineFeed: Bool
+    /// Its text at HEAD, empty when there was no file
+    let head: Str
 }
 
 extension SpecChange {
@@ -29,7 +30,7 @@ extension SpecChange {
     }
 }
 
-/// The step between `spectra archive` and its commit (#557, #617, #664, #678)
+/// The step between `spectra archive` and its commit (#557, #617, #664, #678, #913, #915)
 struct ArchiveSettle {
     let top: Str
     let specs: Str
@@ -49,33 +50,40 @@ struct ArchiveSettle {
             let path = "\(specs)/specs/\(capability)/spec.md" as Str
             capabilities.append(capability)
             let main = try Git.bytes(of: Paths.join(top, path)).map { try Str(utf8: $0) }
-            let head = try Git.run(top, "show", "HEAD:\(path)", check: false)
-            mismatch += try delta.mismatches(
-                capability, main: main ?? "", head: head.code == 0 ? Str(replacing: head.output) : "")
+            let shown = try Git.run(top, "show", "HEAD:\(path)", check: false)
+            let head = shown.code == 0 ? Str(replacing: shown.output) : ""
+            mismatch += try delta.mismatches(capability, main: main ?? "", head: head)
+            mismatch += try delta.brokenTraces(capability, of: name, main: main ?? "", head: head)
             if let main {
-                mains.append(MainSpec(
-                    path: path, text: main, delta: delta, endedInLineFeed: head.code == 0 && head.output.last == 0x0A))
+                mains.append(MainSpec(path: path, capability: capability, text: main, delta: delta, head: head))
             }
         }
         if !mismatch.isEmpty { return try emit(["status": "mismatch", "mismatch": .strings(mismatch)], 1) }
 
-        let (removed, untraced) = try rewrite(mains, issue)
+        let (removed, untraced, written, missing) = try rewrite(mains, issue, day: hits[0].prefix(10))
         let restored = try putBackIgnoreLines()
         let (inside, outside) = try paths(hits[0], capabilities)
         return try emit(
             [
                 "status": "ok", "removed": .strings(removed), "untraced": .strings(untraced.sorted()),
-                "restored": .strings(restored), "commit": .strings(inside), "outside": .strings(outside),
+                "trace_written": .strings(written), "trace_missing": .strings(missing), "restored": .strings(restored),
+                "commit": .strings(inside), "outside": .strings(outside),
             ], 0)
     }
 
     /// Removes the specs without a requirement and corrects the trace blocks of the others.
-    private func rewrite(_ mains: [MainSpec], _ issue: Str) throws -> (removed: [Str], untraced: Set<Str>) {
+    private func rewrite(
+        _ mains: [MainSpec], _ issue: Str, day: Str
+    ) throws -> (removed: [Str], untraced: Set<Str>, written: [Str], missing: [Str]) {
         let own = try IssueFiles.of(top, issue)
         let tracked = Set(
             try Git.run(top, "ls-files", "-z").output.parts(at: 0).filter { !$0.isEmpty }.map { Str(fileSystem: $0) })
+        let files = (own ?? []).intersection(tracked).sorted()
+            .filter { !$0.hasPrefix(specs + "/") && Self.canBeListed($0) }
         var removed: [Str] = []
         var untraced: Set<Str> = []
+        var written: [Str] = []
+        var missing: [Str] = []
         for main in mains {
             let path = Paths.join(top, main.path)
             if !main.delta.removed.isEmpty, try Requirements.read(main.text).isEmpty {
@@ -88,32 +96,41 @@ struct ArchiveSettle {
                 if try Files.list(all).isEmpty { try Files.write(Paths.join(all, ".gitkeep"), []) }
                 continue
             }
-            var (text, dropped) = try retrace(main.text, own, tracked)
+            let (retraced, dropped) = try retrace(main.text, own, tracked, files)
+            var (text, got, without) = try settleTraces(retraced, head: main.head, main.delta, day, files)
+            written += got.map { "\(main.capability) / \($0)" }
+            missing += without.map { "\(main.capability) / \($0)" }
             // Spectra drops the newline at the end of a file that had one (#789).
-            if main.endedInLineFeed, !text.hasSuffix("\n") { text += "\n" }
+            if main.head.hasSuffix("\n"), !text.hasSuffix("\n") { text += "\n" }
             if text != main.text {
                 try Files.write(path, text.utf8())
                 untraced.formUnion(dropped)
             }
         }
-        return (removed, untraced)
+        return (removed, untraced, written, missing)
     }
 
-    /// The text with this change's trace blocks naming only files of the issue, and the paths taken out
-    func retrace(_ text: Str, _ own: Set<Str>?, _ tracked: Set<Str>) throws -> (Str, Set<Str>) {
+    /// Can a path stand in a trace block? Not when it would end the comment or its line, or is not UTF-8.
+    private static func canBeListed(_ path: Str) -> Bool {
+        !path.contains("-->") && !path.contains("--!>")
+            && !path.units.contains { $0 == 0x0A || $0 == 0x0D || 0xD800...0xDFFF ~= $0 }
+    }
+
+    /// The text with this change's trace blocks naming only files of the issue, and the paths taken out. `files` are what
+    /// a block lists when none of its paths is left.
+    func retrace(_ text: Str, _ own: Set<Str>?, _ tracked: Set<Str>, _ files: [Str]) throws -> (Str, Set<Str>) {
         let titles: Set<Str> = ["code:", "tests:"]
         var dropped: Set<Str> = []
         let new = try Patterns.trace.replace(in: text) { match in
-            let lines = match[1].split("\n")
+            let lines = Array(match[1].split("\n").dropLast())
             if !lines.contains("source: \(name)") { return match[0] }
             let paths = lines.filter { $0.hasPrefix("  - ") }.map { $0.from(4) }
             let out = paths.filter { !(own ?? tracked).contains($0) }
-            if out.isEmpty { return match[0] }
+            if !paths.isEmpty && out.isEmpty { return match[0] }
             dropped.formUnion(out)
             var kept = lines.filter { !($0.hasPrefix("  - ") && out.contains($0.from(4))) }
             if out.count == paths.count {  // nothing is left: name the files the issue did change
-                kept = kept.filter { !titles.contains($0) } + ["code:"]
-                    + (own ?? []).sorted().filter { !$0.hasPrefix(specs + "/") }.map { "  - \($0)" }
+                kept = kept.filter { !titles.contains($0) } + ["code:"] + files.map { "  - \($0)" }
             }
             let last = kept.indices.filter { at in
                 !titles.contains(kept[at]) || (at + 1 < kept.count && kept[at + 1].hasPrefix("  - "))
@@ -121,6 +138,94 @@ struct ArchiveSettle {
             return "<!-- @trace\n" + last.map { kept[$0] }.joined("\n") + "\n-->"
         }
         return (new, dropped)
+    }
+
+    /// The trace blocks of a text that stand outside code fences (shown: also those inside), in their order, each with its
+    /// `source:` line, or with the whole block when it has none
+    private func traceBlocks(_ text: Str, shown: Bool = false) throws -> [(source: Str, block: Str)] {
+        var fence: Markdown.Fence?
+        var end = 0
+        return try Patterns.trace.matches(in: text).compactMap { match in
+            fence = try Markdown.fence(after: text[end..<match.range.lowerBound], fence)
+            end = match.range.lowerBound
+            if fence != nil && !shown { return nil }
+            return (match[0].split("\n").first { $0.hasPrefix("source: ") } ?? match[0], match[0])
+        }
+    }
+
+    /// The text with trace blocks, given by requirement, put in: in front of its block of this change (`own`) when the
+    /// requirement has one, else behind its last line. Every other byte stays.
+    private func putTraces(_ text: Str, _ blocks: Ordered<(new: [Str], own: Str?)>) throws -> Str {
+        let parts = try Patterns.lineEnd.splitKeeping(text)
+        let marked = try Markdown.marked(text).lines
+        // for each requirement a line of it, and whether the blocks go in front of that line
+        var places: [Str: (line: Int, inFront: Bool)] = [:]
+        var open: Str?
+        for (at, (line, isFenced)) in marked.enumerated() {
+            let heading = isFenced ? nil : try Patterns.requirement.matchAtStart(line)
+            // as far as Requirements.read(whole: true) reads it
+            if try heading != nil || !isFenced && Patterns.section.matchAtStart(line) != nil {
+                open = heading?[1]
+                if let name = open, places[name] != nil { open = nil }  // of two with one name the first counts
+            }
+            guard let name = open, let (_, own) = blocks[name], places[name]?.inFront != true else { continue }
+            if !isFenced, let own, marked[at...].prefix(own.count(of: "\n") + 1).map(\.line).joined("\n").hasPrefix(own) {
+                places[name] = (at, true)
+            } else if try !line.strip().isEmpty && Patterns.thematic.matchAtStart(line) == nil {
+                places[name] = (at, false)
+            }
+        }
+        var lines = parts.map(\.part)
+        for (name, (new, _)) in blocks.entries {
+            let (at, inFront) = places[name]!
+            lines[at] = (inFront ? new + [lines[at]] : [lines[at]] + new).joined("\n\n\n")
+        }
+        return zip(lines, parts).map { $0 + $1.end }.joined("")
+    }
+
+    /// The text, the requirements that got a trace block, and the added or modified ones without a file in theirs with the
+    /// `source:` lines of blocks that are lost
+    ///
+    /// A modified or renamed requirement gets back the blocks that earlier changes left at HEAD (#913); an added one is
+    /// new, also under a name that was used before. An added or modified one gets a block of this change that lists
+    /// `files`, when the archive wrote none (#915): Spectra writes none when the work was committed before.
+    private func settleTraces(
+        _ text: Str, head: Str, _ delta: Delta, _ day: Str, _ files: [Str]
+    ) throws -> (Str, written: [Str], missing: [Str]) {
+        let now = try Requirements.read(text, whole: true)
+        let before = try Requirements.read(head, whole: true)
+        let source = "source: \(name)" as Str
+        let list = files.map { "  - \($0)" as Str }
+        let own = (["<!-- @trace", source, "updated: \(day)", "code:"] + list + ["-->"]).joined("\n")
+        let newNames = Dictionary(delta.renames.map { ($0.old, $0.new) }) { $1 }
+        let oldNames = Dictionary(delta.renames.map { ($0.new, $0.old) }) { $1 }
+        let changed = (delta.added + delta.modified).map { now.contains($0) ? $0 : newNames[$0]! }
+        var written = Ordered<(new: [Str], own: Str?)>()
+        var missing: [Str] = []
+        var seen: Set<Str> = []
+        for requirement in changed + delta.renames.map(\.new) where seen.insert(requirement).inserted {
+            let has = try traceBlocks(now[requirement]!.block)
+            var new: [Str] = []
+            if !delta.added.contains(requirement), let was = before[oldNames[requirement] ?? requirement] {
+                new = try traceBlocks(was.block)
+                    .filter { block in block.source != source && !has.contains { $0.source == block.source } }.map(\.block)
+            }
+            let mine = has.filter { $0.source == source }
+            if changed.contains(requirement), !files.isEmpty, mine.isEmpty {
+                new.append(own)
+            } else if changed.contains(requirement), files.isEmpty, !mine.contains(where: { $0.block.contains("\n  - ") }) {
+                missing.append(requirement)
+            }
+            if !new.isEmpty { written.set(requirement, (new, mine.first?.block)) }
+        }
+        let settled = try putTraces(text, written)
+        // behind such a fence a block cannot be told from one that is only shown: say what is gone
+        if try Markdown.fence(after: head) != nil {
+            let every = try Markdown.lines(settled).joined("\n")
+            missing += try traceBlocks(Markdown.lines(head).joined("\n"), shown: true)
+                .filter { $0.source != source && !every.contains($0.block) }.map(\.source)
+        }
+        return (settled, written.keys, missing)
     }
 
     /// Spectra's archive takes its own `<dir>/.vector-search.db*` line out of .gitignore (#789). Puts the file back when
@@ -194,7 +299,42 @@ extension Delta {
         for name in removed where have.contains(name) && !added.contains(name) {
             out.append("\(capability): the requirement `\(name)` (REMOVED) is still in the main spec")
         }
+        if try Markdown.fence(after: main) != nil {  // a trace block at its end would stand in the fence (#913)
+            out.append("\(capability): a code fence in the main spec never closes")
+        }
         return out
+    }
+}
+
+extension Delta {
+    /// The requirements of the change that hold more lines of trace blocks that are none than the text they had before the
+    /// archive: there the name of a file broke a block, and the names in it would stay without a word. Spectra writes its
+    /// lines without `\r`.
+    func brokenTraces(_ capability: Str, of name: Str, main: Str, head: Str) throws -> [Str] {
+        let now = try Self.unread(main, name)
+        let was = try Self.unread(main.contains("\r\n") ? head : head.replacing("\r\n", with: "\n"), name)
+        let newNames = Dictionary(renames.map { ($0.old, $0.new) }) { $1 }
+        var before = Ordered<Int>()
+        for (old, new) in renames { before.set(new, was[old] ?? 0) }
+        for (old, count) in try Self.unread(changed.joined("\n"), name).entries {
+            if let name = now.contains(old) ? old : newNames[old] { before.set(name, count) }
+        }
+        return before.entries.filter { now[$0.key] ?? 0 > $0.value }.map {
+            "\(capability): the requirement `\($0.key)` holds lines of a trace block that cannot be read as one (the name of a "
+                + "file in it can be the reason)"
+        }
+    }
+
+    /// For each requirement how many of its lines outside trace blocks begin or end one, or say that it is one of the change
+    private static func unread(_ text: Str, _ name: Str) throws -> Ordered<Int> {
+        var counts = Ordered<Int>()
+        let left = try Patterns.trace.replace(in: text) { _ in .empty }
+        for (requirement, block) in try Requirements.read(left, whole: true).entries {
+            counts.set(requirement, try Markdown.lines(block.block).count { line in
+                line == "<!-- @trace" || line == "source: \(name)" || line.hasPrefix("-->")
+            })
+        }
+        return counts
     }
 }
 

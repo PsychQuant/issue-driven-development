@@ -12,6 +12,8 @@ struct Delta {
     private(set) var blocks: [Str: [Str]] = [:]
     /// The same without code fences
     private(set) var plain = Ordered<[Str]>()
+    /// The lines of the ADDED and MODIFIED sections
+    private(set) var changed: [Str] = []
     private(set) var renames: [Rename] = []
     /// The renames that the archive does not apply
     private(set) var badRenames: [Rename] = []
@@ -39,6 +41,7 @@ struct Delta {
                 removed += found.keys
                 continue
             }
+            changed += lines
             for (name, requirement) in found.entries {
                 blocks[name] = Array(try Markdown.lines(requirement.block).dropFirst())
                 plain.set(name, requirement.plain)
@@ -87,7 +90,7 @@ struct Delta {
 
     /// Lines as compared between a delta and a main spec: without trace comments, separators and blank lines
     static func compared(_ lines: [Str]) throws -> [Str] {
-        let text = try Patterns.traceComment.replace(in: lines.joined("\n")) { _ in .empty }
+        let text = try Patterns.trace.replace(in: lines.joined("\n")) { _ in .empty }
         return try Markdown.lines(text).filter { try !$0.strip().isEmpty && Patterns.thematic.matchAtStart($0) == nil }
             .map { $0.stripEnd() }
     }

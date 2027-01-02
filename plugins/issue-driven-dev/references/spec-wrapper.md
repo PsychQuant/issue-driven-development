@@ -272,8 +272,8 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" delta-check --cwd "$CWD" 
    python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" archive-settle --cwd "$CWD" --change "$CHANGE" --issue "${NUMBER:-${N:-}}"
    ```
 
-   - `ok`：主規格有 change 說的每一個段落、新增、修改、改名與移除，連內文也一致。它順手做了兩件事，印在 `removed` 與 `untraced`：這個 change 移除了某個 capability 的最後一條 requirement 時，刪掉那份只剩 Purpose 的主規格（#664）；追溯區塊（`<!-- @trace … -->`）的 `code:`、`tests:` 只留這張 issue 的 commit 改過的檔案（Spectra 會把工作區裡不相干、沒追蹤的檔名也寫進去，#678）。兩者都跟封存放進同一個 commit。`spectra archive` 從 `.gitignore` 拿掉自己那一行、或拿掉主規格檔尾的換行時，它也放回去（`.gitignore` 印在 `restored`，#789）。
-   - `mismatch`：封存漏掉了 `mismatch` 列的東西。不 commit，停下，把那幾行轉給人；工作樹裡的封存與主規格保持原樣。
+   - `ok`：主規格有 change 說的每一個段落、新增、修改、改名與移除，連內文也一致。它順手做了四件事，印在 `removed`、`untraced` 與 `trace_written`：這個 change 移除了某個 capability 的最後一條 requirement 時，刪掉那份只剩 Purpose 的主規格（#664）；追溯區塊（`<!-- @trace … -->`）的 `code:`、`tests:` 只留這張 issue 的 commit 改過的檔案（Spectra 會把工作區裡不相干、沒追蹤的檔名也寫進去，#678）；`spectra archive` 換掉改過的 requirement 時，會把先前的 change 留在它後面的追溯區塊一起拿掉，這些區塊照 HEAD 的樣子放回去，改了名的也放（#913）；這個 change 新增或修改的 requirement 還沒有這個 change 的追溯區塊時寫一個，列出這張 issue 的 commit 改過、git 還追蹤的檔案（工作樹乾淨時 Spectra 不寫，而實作在封存之前就 commit 了，#915）。`trace_written` 列出放回或寫了區塊的 requirement。四者都跟封存放進同一個 commit。`trace_missing` 有東西時印出來，不停下：它列的 requirement 沒有檔案可以寫。沒有 commit 提到這張 issue（已經在遠端預設 branch 上的不算），或那些 commit 改過的檔都不能列（規格、git 不再追蹤的檔、名稱不能寫進註記的檔）時就是這樣。`<capability> / source: <change>` 這種寫法指另一件事：主規格在 HEAD 有一個沒關上的程式碼圍欄，那個 change 的追溯區塊不見了，而程式分不出它是不是示範，所以沒有放回去；要留的話自己補回。`spectra archive` 從 `.gitignore` 拿掉自己那一行、或拿掉主規格檔尾的換行時，它也放回去（`.gitignore` 印在 `restored`，#789）。
+   - `mismatch`：封存漏掉了 `mismatch` 列的東西，或主規格有一個沒有關上的程式碼圍欄（寫在它後面的區塊會落在圍欄裡），或某條 requirement 裡有認不得的追溯區塊（工作樹裡有檔名含 `-->` 或換行，Spectra 原樣寫了進去，同一個區塊裡的其他檔名也就沒有檢查過）。不 commit，停下，把那幾行轉給人；工作樹裡的封存與主規格保持原樣。
    - `error`、結束碼 64 或沒有輸出：停下回報，不 commit。
 
    確認之後跑 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" scrub-authors --cwd "$CWD"`，拿掉 `spectra archive` 寫進 `archived_by` 的 email（#611），印法與第 3 步相同；不是 `ok` 就停下，不 commit。

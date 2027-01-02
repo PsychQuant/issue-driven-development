@@ -13,6 +13,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "spec-stage"))
+import random_specs
+
 CASES, EMPTY = map(Path, sys.argv[1:])
 MARKER = "<!-- idd:comment type=implementation-complete -->\n"
 SPEC = """## Purpose
@@ -112,6 +116,11 @@ case("links-new-and-gone", *links, commits=[
     ("a", {"openspec/specs/cap/spec.md": SPEC}),
     ("b", {"openspec/specs/cap/spec.md": SPEC.replace("Alpha", "Beta"), "openspec/specs/能力/spec.md": SPEC}),
 ])
+traced = SPEC.replace("| a | b |\n", "| a | b |\n\n\n" + TRACE + "\n")
+case("links-only-trace", *links, commits=[
+    ("a", {"openspec/specs/cap/spec.md": traced}),
+    ("b", {"openspec/specs/cap/spec.md": traced.replace("other.py", "é.py").replace("as well.", "as well. \n\n***\n")}),
+])
 twice = SPEC.replace("| a | b |\n", "| a | b |\n\n#### Scenario: second\n\n- **WHEN** asked again\n\n##### Example: one\n\n| c | d |\n")
 case("links-title-twice", *links, commits=[("a", {}), ("b", {"openspec/specs/cap/spec.md": twice, **test})])
 wide = {"openspec/specs/cap/spec.md": SPEC.replace("Alpha", f"Al{BLANKS}pha")}
@@ -179,8 +188,45 @@ start = ("a", {"openspec/specs/cap/spec.md": SPEC, ".gitignore": "x\nopenspec/.v
 case("archive-settle-ok", *settled, commits=[start, ("b (#7)", {"é.py": "1", "a.py": "1"})], files={
     ".gitignore": "x\n", archive + "specs/cap/spec.md": settle, archive + "proposal.md": "x",
     "openspec/specs/cap/spec.md": SPEC + "\n" + TRACE + "\n"})
+# HEAD has a trace block of an earlier change on both requirements; the archive left none
+earlier = TRACE.replace("idd-7-x", "idd-1-x")
+before = SPEC.replace("| a | b |\n", f"| a | b |\n\n\n{earlier}\n") + f"\n{earlier}\n"
+beta = "### Requirement: Beta\n\nIt SHALL be new.\n"
+three = f"{delta}\n## ADDED Requirements\n\n{beta}\n## RENAMED Requirements\n\n- FROM: ### Requirement: 中文 \x1c\n  TO: ### Requirement: 改名\n"
+after = SPEC.split("### Requirement: Alpha")[0] + delta.split("\n\n", 1)[1] + "\n---\n" + SPEC.split("---\n")[1].replace("中文 \x1c", "改名")
+case("archive-settle-traces", *settled, commits=[("a", {"openspec/specs/cap/spec.md": before}), ("b (#7)", {"a.py": "1"})],
+     files={archive + "specs/cap/spec.md": three, "openspec/specs/cap/spec.md": f"{after}\n---\n{beta}"})
+case("archive-settle-no-commit", *settled, commits=[start, ("b", {"a.py": "1"})], files={
+    archive + "specs/cap/spec.md": settle, "openspec/specs/cap/spec.md": SPEC + "\n" + TRACE + "\n"})
+# an added requirement whose code fence never closes
+open_end = f"{beta}\n```\n{TRACE}\n"
+case("archive-settle-open-fence", *settled, commits=[start, ("b (#7)", {"a.py": "1"})], files={
+    archive + "specs/cap/spec.md": f"## ADDED Requirements\n\n{open_end}", "openspec/specs/cap/spec.md": f"{SPEC}\n---\n{open_end}"})
+# a `###` heading in the text; a fence that was open at HEAD; names of files that do and do not break the block (#912, #913)
+part, fence = "\n### Part\n\nWhy.\n", "\n```\nx\n"
+renamed = "## RENAMED Requirements\n\n- FROM: ### Requirement: Beta\n  TO: ### Requirement: New\n"
+changed, old = beta.replace("new", "newer"), f"{SPEC}\n---\n{beta}"
+for name, text, head, left in (
+    ("heading", f"## MODIFIED Requirements\n\n{changed}{part}", f"{part}\n\n{earlier}\n", f"{changed}{part}"),
+    ("heading-own", f"## ADDED Requirements\n\n{beta}{part}", None, f"{beta}{part}\n\n{TRACE}\n"),
+    ("fence-closed", f"## MODIFIED Requirements\n\n{beta}{fence}```\n", f"{fence}\n{earlier}\n", f"{beta}{fence}```\n"),
+    ("odd-name", renamed, "", f"{beta.replace('Beta', 'New')}\n{TRACE.replace('other.py', 'x\ry.md')}\n"),
+    ("broken-name", renamed, "", f"{beta.replace('Beta', 'New')}\n{TRACE.replace('other.py', 'x --> y.md')}\n"),
+):
+    case(f"archive-settle-{name}", *settled, files={
+        archive + "specs/cap/spec.md": text, "openspec/specs/cap/spec.md": f"{SPEC}\n---\n{left}"},
+         commits=[("a", {"openspec/specs/cap/spec.md": SPEC if head is None else old + head}), ("b (#7)", {"a.py": "1"})])
 case("archive-settle-mismatch", *settled, commits=[start], files={archive + "specs/cap/spec.md": delta})
 case("archive-settle-none", *settled, commits=[start])
+
+# specs made at random, with texts that only begin a trace block (#912, #913)
+for seed in (1, 2, 3):
+    old, new = random_specs.links(seed)
+    case(f"links-random-{seed}", *links, commits=[("a", old), ("b", new)])
+    old, new = random_specs.settle(seed)
+    case(f"archive-settle-random-{seed}", *settled, commits=[("a (#7)", old)], files=new)
+    old, new = random_specs.names(seed)
+    case(f"archive-settle-names-{seed}", *settled, commits=[("a (#7)", old)], files=new)
 
 # init and preflight
 made = (
