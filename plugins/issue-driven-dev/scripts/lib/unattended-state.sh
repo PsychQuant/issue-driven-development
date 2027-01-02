@@ -7,7 +7,7 @@
 # inside the harness (#222) — useless as an attended/unattended discriminator.
 # The orchestrator therefore marks unattended mode in a state file; detectors
 # consult it (plus the env var, kept as a compat layer for real subprocesses
-# like plugin-tools' plugin-update, which idd-all launches with the variable
+# like harness-devtools' plugin-update, which idd-all launches with the variable
 # prefixed on the command line).
 #
 # Contract (references/unattended-contract.md is the normative doc):

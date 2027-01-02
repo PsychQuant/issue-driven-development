@@ -22,6 +22,8 @@ The script decides before it calls gh. Only these four outcomes, no fifth is inf
                   release is created when it is missing (but see 5. below). A name that an asset already has is changed, never
                   overwritten; when the assets cannot be listed, nothing more is uploaded (exit 1). stdout, one line a file:  uploaded<TAB>asset name<TAB>URL
                   The URL names the host gh uploaded to: HOST of --repo, else GH_HOST, else github.com (#831).
+                  A release that is created is a prerelease and not marked as the latest, so releases/latest of the
+                  repository does not lead to it; one that is there already is not changed (#945).
   not uploaded    nothing is created or uploaded. The files are listed (asset name, bytes, SHA-256; never a local
                   path, never the original file name) in the issue body through gh-egress.sh, or, with
                   --record-file, written to that file for the caller to put into its own comment.
@@ -438,8 +440,10 @@ def upload(opts, files):
     if not has_release(repo, rel):
         if not may_create(opts):
             return "new-release"
+        # --prerelease is what keeps it out of releases/latest: with --latest=false alone GitHub still answers with it in
+        # a repository that has no other release (#945). --latest needs gh 2.19.0
         made = run(["gh", "release", "create", rel, "--repo", repo, "--title", "Attachments",
-                    "--notes", "Issue attachments and figures"])
+                    "--notes", "Issue attachments and figures", "--prerelease", "--latest=false"])
         if made.returncode != 0:
             sys.stderr.write(made.stderr.decode("utf-8", "replace"))
             print(f"✗ could not create the release {rel} on {repo}", file=sys.stderr)

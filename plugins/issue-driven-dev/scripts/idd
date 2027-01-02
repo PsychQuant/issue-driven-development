@@ -162,7 +162,7 @@ idd_has_swift() {
 idd_build() {
   local idd_new idd_said idd_own="set IDD_BIN to the absolute path of an executable you have"
   local -a idd_options
-  # main is what users install, so new sources reach them before the executable that is built from them is released.
+  # A plugin that was installed from a checkout has the sources of main, and the executable built from them may come later.
   idd_said=$(idd_source_of "$idd_package" 2>/dev/null) ||
     idd_stop "$1, and the Swift sources of the plugin cannot be read" "${2}Install the plugin again, or $idd_own."
   [ "$idd_said" = "$idd_source" ] ||

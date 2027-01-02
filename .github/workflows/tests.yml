@@ -45,6 +45,15 @@ jobs:
       - name: Run spectra-archive-post-ic tests
         if: matrix.shard == 1
         run: bash .claude/scripts/tests/spectra-archive-post-ic/test.sh
+  # What a new user installs (#998): every plugin of marketplace.json at a released version. The suite marketplace-pins
+  # tests the program without the network; this job runs it on the real file and asks GitHub for the tag or the commit.
+  marketplace-pins:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Every plugin installs a released version
+        run: python3 scripts/marketplace-pins.py check
   bash32:
     # macOS ships bash 3.2 as /bin/bash, and the plugin's scripts run with it on a Mac without another bash. The job
     # above has bash 5 only. These suites broke under 3.2 once (#532, #785), and the last two run the gate script, which
