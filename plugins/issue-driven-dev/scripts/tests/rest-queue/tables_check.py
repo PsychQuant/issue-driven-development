@@ -127,14 +127,18 @@ CLASS_ROWS = [
 KEYS = ("author_writes", "editor_writes", "commenters_write", "releasers_write", "tracker", "readable", "open_clarity", "group", "meeting",
         "verified")
 # spec-example: idd-all-rest / where a dependency decides (#1000)
-# tracker, open clarity, gate group, waits for an open issue, meeting, verified, dependencies unread → class
+# tracker, open clarity, gate group, waits for an open issue, meeting, verified, dependencies unread, editor not known → class
 DEPENDENCY_ROWS = [
-    (NO, NO, "actionable", YES, NO, NO, NO, "blocked"),
-    (NO, NO, "undiagnosed", YES, NO, YES, YES, "blocked"),
-    (NO, NO, "actionable", NO, NO, NO, YES, "dependencies-unread"),
-    (NO, NO, "actionable", NO, NO, YES, YES, "verified"),
-    (NO, YES, "actionable", YES, NO, NO, YES, "needs-person"),
-    (YES, NO, "actionable", YES, NO, NO, YES, "tracker"),
+    (NO, NO, "actionable", YES, NO, NO, NO, NO, "blocked"),
+    (NO, NO, "undiagnosed", YES, NO, YES, YES, NO, "blocked"),
+    (NO, NO, "actionable", NO, NO, NO, YES, NO, "dependencies-unread"),
+    (NO, NO, "actionable", NO, NO, YES, YES, NO, "verified"),
+    (NO, YES, "actionable", YES, NO, NO, YES, NO, "needs-person"),
+    (YES, NO, "actionable", YES, NO, NO, YES, NO, "tracker"),
+    (NO, NO, "actionable", NO, NO, NO, NO, YES, "editor-unknown"),
+    (NO, NO, "actionable", NO, NO, NO, YES, YES, "editor-unknown"),
+    (NO, NO, "actionable", YES, NO, NO, NO, YES, "blocked"),
+    (NO, NO, "actionable", NO, NO, YES, NO, YES, "verified"),
 ]
 OTHERS = dict.fromkeys(("author_writes", "editor_writes", "commenters_write", "releasers_write", "readable"), YES)
 
@@ -148,10 +152,10 @@ def classify(facts):
 
 
 for row in CLASS_ROWS:
-    check(f"class {row[:-1]}", row[-1], classify(dict(zip(KEYS, row[:-1]), waits=NO, deps_unread=NO)))
+    check(f"class {row[:-1]}", row[-1], classify(dict(zip(KEYS, row[:-1]), waits=NO, deps_unread=NO, edit_doubt=NO)))
 for row in DEPENDENCY_ROWS:
     check(f"class with a dependency {row[:-1]}", row[-1], classify(dict(zip(
-        ("tracker", "open_clarity", "group", "waits", "meeting", "verified", "deps_unread"), row[:-1]), **OTHERS)))
+        ("tracker", "open_clarity", "group", "waits", "meeting", "verified", "deps_unread", "edit_doubt"), row[:-1]), **OTHERS)))
 
 
 def class_oracle(f):
@@ -171,20 +175,22 @@ def class_oracle(f):
         return "meeting"
     if f["verified"]:
         return "verified"
+    if f["edit_doubt"]:
+        return "editor-unknown"
     if f["deps_unread"]:
         return "dependencies-unread"
     return "candidate"
 
 
 EXPECTED_CLASSES = ("outsider", "tracker", "unreadable", "needs-person", "parked", "blocked", "meeting", "verified",
-                    "dependencies-unread", "candidate")
-check("the table lists the ten classes in order", EXPECTED_CLASSES, tuple(name for name, _ in rq.TABLE))
+                    "editor-unknown", "dependencies-unread", "candidate")
+check("the table lists the eleven classes in order", EXPECTED_CLASSES, tuple(name for name, _ in rq.TABLE))
 check("CLASSES matches the table", EXPECTED_CLASSES, tuple(rq.CLASSES))
 check("every class has a label", set(EXPECTED_CLASSES), set(rq.LABELS))
 combos = 0
 for values in itertools.product((YES, NO), (YES, NO), (YES, NO), (YES, NO), (YES, NO), (YES, NO), (YES, NO),
-                                ("actionable", "parked", "blocked", "undiagnosed"), (YES, NO), (YES, NO), (YES, NO), (YES, NO)):
-    facts = dict(zip(KEYS + ("waits", "deps_unread"), values))
+                                ("actionable", "parked", "blocked", "undiagnosed"), (YES, NO), (YES, NO), (YES, NO), (YES, NO), (YES, NO)):
+    facts = dict(zip(KEYS + ("waits", "deps_unread", "edit_doubt"), values))
     combos += 1
     got = classify(facts)
     check(f"class of {values}", class_oracle(facts), got)
@@ -195,8 +201,8 @@ for values in itertools.product((YES, NO), (YES, NO), (YES, NO), (YES, NO), (YES
               facts["author_writes"] and facts["editor_writes"] and facts["commenters_write"] and facts["releasers_write"]
               and not facts["tracker"] and facts["readable"] and not facts["open_clarity"]
               and facts["group"] in ("actionable", "undiagnosed") and not facts["meeting"] and not facts["verified"]
-              and not facts["waits"] and not facts["deps_unread"])
-check("8192 combinations were checked", 8192, combos)
+              and not facts["waits"] and not facts["deps_unread"] and not facts["edit_doubt"])
+check("16384 combinations were checked", 16384, combos)
 
 for line in failures:
     print("FAIL " + line)

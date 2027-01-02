@@ -88,6 +88,10 @@ epic or north-star off, or reopened it; #571) come from lib/intent.py, the gate 
 lib/actionability.sh, write access and the trusted Diagnosis from lib/ghread.py, existing work from
 check-existing-work.sh.
 
+The code for a cloud session, which main refuses until the rest of #995 is done: the open issues are read over REST
+(lib/openissues.py), an issue of which it cannot be told who edited its body last is not run and the list says so, and a
+repository without a CI configuration counts as one whose remote CI decides.
+
 The open issues are read completely or not at all: one failed page, one missing field or one helper
 that reports misuse ends the command without a list. One issue whose body GitHub does not render is not
 such a failure: it gets the class unreadable and the others are classified as usual. Neither is one issue whose
@@ -130,6 +134,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(HERE, "lib"))
 import branchname  # noqa: E402  which branch names are an issue's own, as the push asks it (#935)
 import intent  # noqa: E402  open clarity rows, the close stage's reading
+import openissues  # noqa: E402  the open issues over REST, where GraphQL is blocked (#995)
 import openpr  # noqa: E402  which open pull request a rest run goes on with (#940), shared with the close stage
 import issuerefs  # noqa: E402  the one definition of "this text references issue N" (#368)
 import dependencies  # noqa: E402  what an issue waits for (#1000)
@@ -213,6 +218,7 @@ TABLE = (
     ("blocked", lambda f: f["group"] == "blocked" or f["waits"]),
     ("meeting", lambda f: f["meeting"]),
     ("verified", lambda f: f["verified"]),
+    ("editor-unknown", lambda f: f["edit_doubt"]),
     ("dependencies-unread", lambda f: f["deps_unread"]),
     ("candidate", lambda f: True),
 )
@@ -222,6 +228,7 @@ LABELS = {
     "needs-person": "waiting for a person",
     "blocked": "blocked",
     "verified": "already verified",
+    "editor-unknown": "it cannot be told who edited the body last, so nobody vouches for the text",
     "dependencies-unread": "what the issue depends on could not be read",
     "unreadable": "the body has text but GitHub returned no rendering of it",
     "parked": "parked",
@@ -230,8 +237,8 @@ LABELS = {
     "outsider": ("holds text from an account without write access (author, last editor or a commenter), or such an account "
                  "was the last to release it (parking-lot, epic or north-star taken off, or the issue reopened)"),
 }
-NOT_RUN = ("blocked", "dependencies-unread", "verified", "unreadable", "parked", "meeting", "tracker", "outsider")   # the order they are listed in
-ONLY_WHEN_ANY = ("dependencies-unread",)   # classes that are not listed while no issue is in them
+NOT_RUN = ("blocked", "dependencies-unread", "editor-unknown", "verified", "unreadable", "parked", "meeting", "tracker", "outsider")   # the order they are listed in
+ONLY_WHEN_ANY = ("dependencies-unread", "editor-unknown")   # classes that are not listed while no issue is in them
 # What the report adds to a class whose issues go on only when a person names them.
 REPORT_NOTES = {"verified": ", continues when it is named (/idd-all #N)"}
 EXISTING_WORK = "existing work:"   # how idd-all starts the reason of an issue it did not take over
@@ -248,7 +255,7 @@ GIT_CONFIG_FILE_VARS = ("GIT_CONFIG",)
 
 def classify(facts):
     """The class of an issue, from: author_writes, editor_writes, commenters_write, releasers_write, tracker, readable,
-    open_clarity, group, waits, meeting, verified, deps_unread."""
+    open_clarity, group, waits, meeting, verified, edit_doubt, deps_unread."""
     for name, test in TABLE:
         if test(facts):
             return name
@@ -463,8 +470,11 @@ phase_of = tracker.phase_of   # the first Phase line GitHub shows outside code b
 
 def read_classes(repo):
     """[{number, class, group, questions, why, released}] for every open issue."""
-    nodes = read_issues(repo)
-    comments = {node["number"]: comments_of(repo, node) for node in nodes}
+    if cloudsession.is_cloud():   # GraphQL is blocked there (#995); the nodes are the same, but for the last editor
+        nodes, comments = openissues.read(repo)
+    else:
+        nodes = read_issues(repo)
+        comments = {node["number"]: comments_of(repo, node) for node in nodes}
     groups = gate_groups(nodes, comments)
     out, free = [], {}   # free: the issues nothing but a dependency can hold back, with their bodies as GitHub renders them
     for node in nodes:
@@ -487,6 +497,7 @@ def read_classes(repo):
             "tracker": bool(tracker.signal([l["name"] for l in node["labels"]["nodes"]], "")),
             "group": group,
             "meeting": dtype == "meeting",
+            "edit_doubt": bool(node.get("edit_doubt")),   # REST names no editor; the query does, and editor_writes judges it
             "waits": False, "deps_unread": False,   # read below, and only where they decide (#1000)
         }
         # The accounts are judged above without the rendering. A body GitHub does not render (text, but an
@@ -501,7 +512,7 @@ def read_classes(repo):
         facts.update(readable=readable, open_clarity=bool(rows), verified=phase == "verified",
                      tracker=facts["tracker"] or bool(tracker.signal([], phase)))
         out.append({"number": number, "class": classify(facts), "group": group, "questions": rows, "why": "", "released": ""})
-        if out[-1]["class"] == "candidate":
+        if out[-1]["class"] in ("candidate", "editor-unknown"):
             free[number] = (out[-1], facts, root)
     add_dependencies(repo, nodes, free)
     return out
@@ -512,12 +523,33 @@ def add_dependencies(repo, nodes, free):
     An issue that is held back by something else is not asked about: its class says that, and it is not run either way."""
     if not free:
         return
-    reader, summaries = dependencies.Reader(repo, [node["number"] for node in nodes]), dependencies.summaries(repo)
+    reader = dependencies.Reader(repo, [node["number"] for node in nodes])
+    summaries = {node["number"]: node["deps"] for node in nodes} if "deps" in nodes[0] else dependencies.summaries(repo)
+    doubts = {node["number"]: node.get("edit_doubt") or "" for node in nodes}
     found = {n: reader.read(n, summaries.get(n), root) for n, (_, _, root) in free.items()}
     rings = dependencies.rings({n: [m for m, where in got["open"] if where == repo] for n, got in found.items()})
     for n, (entry, facts, _) in free.items():
         facts.update(waits=bool(found[n]["open"]), deps_unread=bool(found[n]["unread"]))
         entry.update({"class": classify(facts), "why": reader.says(found[n], rings.get(n, ())), "released": reader.let_go(found[n])})
+        if entry["class"] == "editor-unknown":
+            entry["why"] = doubts[n]
+
+
+def default_branch(repo):
+    """The name of the default branch as GitHub has it, or None."""
+    what = f"the default branch of {repo}"
+    if cloudsession.is_cloud():   # `gh repo view` and `gh issue view` ask GraphQL (#995)
+        return gh_json(["api", f"repos/{repo}"], what).get("default_branch")
+    ref = gh_json(["repo", "view", repo, "--json", "defaultBranchRef"], what).get("defaultBranchRef") or {}
+    return ref.get("name") if isinstance(ref, dict) else None
+
+
+def state_of(repo, n):
+    """OPEN or CLOSED, as GitHub has the issue now."""
+    what = f"the state of #{n}"
+    if cloudsession.is_cloud():
+        return str(gh_json(["api", f"repos/{repo}/issues/{n}"], what).get("state")).upper()
+    return gh_json(["issue", "view", str(n), "--repo", repo, "--json", "state"], what).get("state")
 
 
 def waiting_for(repo, n, issue):
@@ -1021,7 +1053,8 @@ def clone_into(cwd, top, st, flight, tfd, todo):
         # copied: the one it was copied from can have changed since gate_configured (review of PR #869).
         top_main, run = main_of(cwd)
         kind, got = configcopy.read(top_main, os.getuid(), run)
-        why = ("there is none any more" if kind == "none" else got if kind == "refused" else
+        why = ("" if kind == "none" and cloudsession.is_cloud() else   # nothing to take along: remote CI decides (gate_answer)
+               "there is none any more" if kind == "none" else got if kind == "refused" else
                configcopy.write(tfd, got[0], lambda _root, *args: in_pinned(tfd, list(args))))
         step()
         if why:
@@ -1128,8 +1161,9 @@ def gate_configured(cwd, then):
 
 def gate_answer(rc, err, then):
     """Stop unless the exit code of idd-ci-gate.sh status says that a command is configured or remote CI decides. A change
-    from one of the two to the other between two calls is no reason to stop."""
-    if rc in (0, 10):
+    from one of the two to the other between two calls is no reason to stop. In a cloud session no configuration means that
+    remote CI decides, as for a run that names its issue (#995): a new container never has the untracked file."""
+    if rc in (0, 10) or rc == 3 and cloudsession.is_cloud():
         return
     said = one_line(re.sub(r"(?m)^idd-ci-gate: ", "", err), 500) or f"the gate exited {rc} without a reason"
     what = "the CI gate is not configured for this repository" if rc == 3 else "the CI gate cannot run here"
@@ -1544,8 +1578,15 @@ def list_lines(lst, attempted=(), branches=None, dirs=None, commits=None):
 
 
 def why_lines(lst, numbers):
-    """A line for each of these issues that a dependency holds back: what it waits for, or what could not be read (#1000)."""
-    return [f"  #{n} {lst['why'][str(n)]}" for n in numbers if str(n) in lst["why"]]
+    """A line for each of these issues that a dependency holds back: what it waits for, or what could not be read (#1000);
+    and one line for all those of which for the same reason it cannot be told who edited the body (#995)."""
+    lines, doubts = [], {}
+    for n in numbers:
+        if n in lst["classes"]["editor-unknown"]:
+            doubts.setdefault(lst["why"][str(n)], []).append(n)
+        elif str(n) in lst["why"]:
+            lines.append(f"  #{n} {lst['why'][str(n)]}")
+    return lines + [f"  {nums(same)}: {why}" for why, same in doubts.items()]
 
 
 def released_lines(lst, numbers):
@@ -1690,9 +1731,7 @@ def cmd_start(argv):
                           "when it started)" if flight else ""))
         st["review"] = st["review"] or review
     else:
-        default = gh_json(["repo", "view", repo, "--json", "defaultBranchRef"],
-                          f"the default branch of {repo}").get("defaultBranchRef") or {}
-        default = default.get("name") if isinstance(default, dict) else None
+        default = default_branch(repo)
         if not isinstance(default, str) or not branch_name_ok(cwd, default):
             raise Stop(f"could not read the default branch of {repo} from GitHub")
         st = {"version": STATE_VERSION, "repo": repo, "path": path, "default": default, "origin": origin_url(top, repo),
@@ -2067,7 +2106,7 @@ def cmd_record(argv):
     elif x is None or x["issue"] != n:
         return refuse(f"#{n} is not the issue in flight" + (f" (#{x['issue']} is)" if x else " (none is)"))
     if not again:
-        state = gh_json(["issue", "view", str(n), "--repo", repo, "--json", "state"], f"the state of #{n}").get("state")
+        state = state_of(repo, n)
         if state not in ("OPEN", "CLOSED"):
             raise Stop(f"could not read the state of #{n}")
         seen = root_now(cwd) if x.get("at") else None   # what a helper can see of this working tree, against the hand-out

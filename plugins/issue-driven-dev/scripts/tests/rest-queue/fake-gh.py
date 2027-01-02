@@ -192,6 +192,8 @@ if argv[:1] == ["api"] and len(argv) > 1 and "/collaborators/" in argv[1] and ar
 
 if argv[:1] == ["api"] and len(argv) > 1 and "/issues/" in argv[1] and argv[1].endswith("/comments"):
     n = argv[1].split("/issues/")[1].split("/")[0]
+    if read(f"comments-{n}.fail") is not None:
+        sys.stderr.write("fake gh: HTTP 502\n"); sys.exit(1)
     got = read(f"comments-{n}.json")
     if got is None:   # no list of its own: the comments the query gives for the issue
         node = next((x for x in json.loads(read("issues.json", "[]")) if str(x["number"]) == n), None)
@@ -293,8 +295,15 @@ if argv[:2] == ["pr", "list"]:   # close-stage.py push: the open pull request of
         sys.stderr.write("fake gh: HTTP 502\n"); sys.exit(1)
     print(read(f"prs-{state}.json", "[]")); sys.exit(0)
 
-if argv[:1] == ["api"] and len(argv) > 1 and "/issues/" in argv[1] and argv[1].endswith("/events"):
-    print("[]"); sys.exit(0)
+if argv[:1] == ["api"] and len(argv) > 1 and "/issues/" in argv[1] and argv[1].split("?")[0].endswith("/events"):
+    n = argv[1].split("/issues/")[1].split("/")[0]
+    if read(f"events-{n}.fail") is not None:
+        sys.stderr.write("fake gh: HTTP 502\n"); sys.exit(1)
+    node = next((x for x in json.loads(read("issues.json", "[]")) if str(x["number"]) == n), None) if "?" in argv[1] else None
+    kinds = {"UnlabeledEvent": "unlabeled", "ReopenedEvent": "reopened"}   # what the query gives, and one event it does not ask for
+    print(json.dumps([{"event": "labeled", "actor": None, "created_at": "2026-11-01T00:00:00Z", "label": {"name": "bug"}}] + [
+        {"event": kinds[e["__typename"]], "actor": account(e["actor"]), "created_at": e["createdAt"],
+         **({"label": e["label"]} if "label" in e else {})} for e in node["timelineItems"]["nodes"]] if node else [])); sys.exit(0)
 
 sys.stderr.write("fake gh: unhandled call: " + json.dumps(argv) + "\n")
 sys.exit(1)
