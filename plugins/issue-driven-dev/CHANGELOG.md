@@ -38,10 +38,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Change `idd-907-stacked-issue-docs`.
 - **Spectra is kept up to date (#747).** Before a run writes a spec, and at most once a day, IDD looks whether the copy of
   Spectra it uses has a newer version. An `spxa` in npm's global folder is updated within the same major version, in an
-  unattended run too; when the new version does not run, the one before is installed again. The desktop app is updated when
-  Homebrew installed it and it is not open; otherwise the run says that a newer version is out. A failure never stops a
-  run, and `IDD_SKIP_SPECTRA_UPDATE=1` turns all of it off. When the desktop app is installed but the npm command is the
-  one in use, the run says so and how to change it. Change `idd-747-spectra-current`.
+  unattended run too; the new version is tried beside the old one and replaces it only when it runs, so the old one stays
+  in use when the update fails or is cut short. The desktop app is updated when Homebrew installed it and it is not open;
+  otherwise the run says that a newer version is out. A failure never stops a run, and `IDD_SKIP_SPECTRA_UPDATE=1` turns
+  all of it off. `/idd-all` no longer stops in Phase 0 for a command that is too old: the run updates it before the
+  implementation. When the desktop app is installed but the npm command is the one in use, the run says so and how to
+  change it. Changes `idd-747-spectra-current` and `idd-747-fix1`.
 - **An issue whose work is on the branch of another issue says so, and `/idd-all` names the command to run first (#755).**
   When the solution is to finish and merge the branch of #M, `idd-diagnose` writes `工作在 #M 的分支上` in the Diagnosis and
   `idd-update` puts it into `### Blocking` of the body. `/idd-all #N` stopped there before too; it now adds that

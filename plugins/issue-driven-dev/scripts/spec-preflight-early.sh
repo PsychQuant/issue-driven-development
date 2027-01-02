@@ -18,10 +18,11 @@
 #      repository writes none, #626); no spec directory, when spec-change.py has an `init` subcommand and the run makes
 #      the directory on the branch of the issue (#503); the answer or the write access could not be read
 #      (idd-implement asks again); Spectra is missing, npm can install it and a person attends (the install is offered
-#      there); or a status below, while one of the issues may be a meeting, which needs no spec
+#      there); Spectra's command is too old for the wrapper, and updates are not turned off (the run updates it
+#      once before the implementation and asks again, #747); or a status below, while one of the issues may be a meeting, which needs no spec
 #   2  a wrong or missing argument: nothing was asked
 #   3  stop: the repository has no spec directory and spec-change.py cannot make it, the folder is a linked worktree,
-#      or Spectra is missing or does not work and nobody can be offered its install
+#      or Spectra is missing and nobody can be offered its install, or is too old with IDD_SKIP_SPECTRA_UPDATE=1
 #
 # An issue counts as a meeting by the type of its latest trusted Diagnosis. Without one, its own text decides ("## Type"
 # meeting): the text can only let the run go on, and idd-diagnose then decides the type.
@@ -61,6 +62,10 @@ esac
 PF=$(python3 "$HERE/spec-change.py" preflight --cwd "$CWD_ARG" --can-write "$CAN" 2>/dev/null); PF_RC=$?
 STATUS=$(printf '%s\n' "$PF" | jq -sr 'if length == 1 and (.[0] | type) == "object" and (.[0].status | type) == "string" then .[0].status else "" end' 2>/dev/null)
 MESSAGE=$(printf '%s\n' "$PF" | jq -r '.message // ""' 2>/dev/null | tr '\n' ' ')
+case "$STATUS:$PF_RC:${IDD_SKIP_SPECTRA_UPDATE:-}:$MESSAGE" in
+  install-spectra:1:1:*) ;;
+  install-spectra:1:*:"update Spectra:"*) line "install-spectra — go on; the run updates the command before the implementation, and stops there when that does not help. $MESSAGE"; exit 0 ;;
+esac
 case "$STATUS:$PF_RC:$INTERACTION" in
   ready:0:*) line "ready — go on"; exit 0 ;;
   third-party:0:*) line "third-party — no write access, no spec is written; go on"; exit 0 ;;
