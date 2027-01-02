@@ -83,7 +83,7 @@ The login is `me`, outside a Claude Code cloud session.
 | `org/x` | cannot be read | none | absent | `(direct-commit, attended)`, third-party clone |
 | `them/up` | empty | none | absent | `(direct-commit, attended)`, third-party clone |
 | `me/own` | `ADMIN` | none | absent | `(PR, unattended)`, the default |
-| `org/x` | `WRITE` | none | absent | `(PR, unattended)`, the default |
+| `org/x` | `WRITE` or `MAINTAIN` | none | absent | `(PR, unattended)`, the default |
 | `them/up`, no connection for the login | `READ` | none | absent | `(PR, unattended)`, the default |
 | `them/up`, an HTTP error for the login | `READ` | none | absent | `(direct-commit, attended)`, third-party clone |
 | `me/own`, an HTTP error for the login | `ADMIN` | none | absent | `(PR, unattended)`, the default |
@@ -92,7 +92,7 @@ The login is `me`, outside a Claude Code cloud session.
 | `them/up` | `READ` | `--pr` | absent | `(PR, unattended)` |
 | `them/up` | `READ` | `--no-pr` | absent | `(direct-commit, attended)` |
 | a fork of `them/up` | `READ` | none | absent | `(PR, unattended)`, fork detected |
-| `them/up`, `gh repo view` fails | cannot be read | none | absent | `(PR, unattended)`, taken for a fork |
+| `them/up`, `gh repo view` fails | cannot be read | none | absent | `(PR, unattended)`, taken for a fork, with the warning |
 
 - **GIVEN** the repository, permission, flag and config of the row
 - **WHEN** the resolution block of Step 0.5 runs, in bash and in `zsh -f`

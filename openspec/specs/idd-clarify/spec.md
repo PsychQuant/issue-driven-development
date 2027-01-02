@@ -475,7 +475,7 @@ Scan mode SHALL read `references/terminology-canonical.md` of the plugin from di
 ---
 ### Requirement: A status change keeps the earlier status and its time
 
-When `--status` or an answer of Step 6.5 gives a row that is `resolved` or `dismissed` the other one of the two, the Status cell SHALL keep the earlier status with its time, so that a reader sees that the row was once decided differently. The same status again, and the first decision of a row, SHALL write the time of this change. What the cell says after a second change is not part of this requirement.
+When `--status` or an answer of Step 6.5 gives a row that is `resolved` or `dismissed` the other one of the two, the Status cell SHALL keep the earlier status with its time, in the form the skill writes it (`2026-05-21T22:18:33Z`), so that a reader sees that the row was once decided differently; a time in another form can be cut short. The same status again, and the first decision of a row, SHALL write the time of this change. What the cell says after a second change is not part of this requirement.
 
 #### Scenario: A row is decided again
 
