@@ -26,6 +26,12 @@
         "hooks": [
           { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/permission-mode-note.py\"", "timeout": 5 }
         ]
+      },
+      {
+        "matcher": "AskUserQuestion|EnterPlanMode",
+        "hooks": [
+          { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/run-question-guard.py\"", "timeout": 5 }
+        ]
       }
     ]
   }
