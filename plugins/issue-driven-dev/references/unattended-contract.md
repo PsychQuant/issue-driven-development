@@ -11,7 +11,7 @@
 | `/idd-all` 的 run | args 帶 `UNATTENDED MODE` directive，而且 `scripts/run-questions.py active` 回 0：這個 session 有進行中的問題清單（兩項一起判斷用 `idd_in_run`，見下） | 登記到清單（`ask --site … --issue …`）、把問題印出來、照預設往下走；只在需要答案的那一步等一次（`wait`）。`AskUserQuestion` 與 `EnterPlanMode` 由 hook 擋下 |
 | 沒有清單的 run：`/idd-all-chain`、別的 agent 代跑 | `active` 回 4 | 照各 skill 原本的無人值守規則：不問、記下來、不代答 |
 
-清單還開著、而 skill 沒有帶 directive：是使用者自己叫的，清單是被中斷的 run 留下的。`idd_in_run no <資料夾>` 結束那一份，並拿掉那個 run 在這個資料夾留下的標記，skill 照常問人。
+清單還開著、而 skill 沒有帶 directive，有兩種可能：清單是被中斷的 run 留下的，使用者現在自己叫這個 skill；或 run 還在跑，那一行在半路掉了。程式分不出來，所以 `idd_in_run no <資料夾>` 回 3，什麼都不結束，印出怎麼做；skill 停在那裡，不開選項框。跑 skill 的模型知道是誰叫的：run 的步驟叫的，補上 directive 再跑；使用者叫的，跑 `idd_end_leftover <資料夾>`（結束那一份，並拿掉那個 run 在這個資料夾留下的標記）再跑，skill 照常問人；也不知道，就告訴使用者。
 
 問題清單讀不到時不當作「沒有問題」：不合併、不推送、不送出。規格：`openspec/specs/run-questions/spec.md`。
 
@@ -38,7 +38,8 @@ mark_unattended "$CWD" "idd-all"    # setter
 is_unattended "$CWD" && echo un     # detector（exit 0 = unattended）
 is_unattended_for "$CWD" && echo un # 同一個判定，session 可能在別的資料夾（#422）
 clear_unattended "$CWD"             # cleanup
-idd_in_run yes "$CWD"               # 這個 skill 是不是由有問題清單的 run 呼叫的（#918）；第一個值是 args 有沒有帶 directive
+idd_in_run yes "$CWD"               # 這個 skill 是不是由有問題清單的 run 呼叫的（#918）；第一個值是 args 有沒有帶 directive；回 3 就停下，照它印的做
+idd_end_leftover "$CWD"             # 知道那個 run 已經中斷時：結束它的清單，拿掉它的標記（#918）
 ```
 
 `mark_unattended` 寫入之前先讓 git 忽略 `.claude/.idd/state/`（本機的 `info/exclude`，#564），所以目標 repo 不必自己有這條規則。`.claude/` 寫不進去時（例如 Bash 沙箱），標記寫在這個工作樹自己的 git 目錄（`<git dir>/idd-unattended.json`），`is_unattended` 與 `clear_unattended` 都認得它（#404）。兩個地方都寫不進去才回 1 並印一行：run 照常往下走，那一行寫進最後的 Action items。

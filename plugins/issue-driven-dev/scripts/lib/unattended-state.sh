@@ -27,10 +27,13 @@
 #   idd_in_run <yes|no> <folder>         whether the skill that runs this block was called by the /idd-all run of this
 #                                        session, whose questions are printed (#918). <yes|no>: whether its arguments hold
 #                                        the UNATTENDED MODE directive. Exit 0 with both, the directive and a list that is
-#                                        open. Without the directive a person called it: a list that is still open was
-#                                        left over (a run broken off with Esc, or by an error), so it is ended, and the
-#                                        marker that run left here is removed: the skill asks as it always did. 2: neither
-#                                        yes nor no was given
+#                                        open. 1: no run called it, ask as always. 3: no directive, and a list is open. Either
+#                                        a run that was broken off left it (Esc, an error), or the run that goes on lost the
+#                                        directive on the way; nothing here tells the two apart, so nothing is ended, and the
+#                                        lines on stderr say what to do: the block stops there and opens no question window.
+#                                        2: neither yes nor no was given
+#   idd_end_leftover <folder>            a run was broken off, and whoever calls this knows it: end its question list and remove
+#                                        the marker it left here, so that a skill asks as it always did
 #   record_not_sent <repo_root> <what> <why>   one line for a post an unattended run did not send because it needs a
 #                                        person (#483; references/unattended-contract.md § Not sent). <what> names the
 #                                        action and its target, never the text of the post
@@ -100,19 +103,31 @@ is_unattended_for() { # folder
 }
 
 idd_in_run() { # yes|no folder
-  local rq="$_IDD_UNATTENDED_LIB/../run-questions.py" d
+  local rq="$_IDD_UNATTENDED_LIB/../run-questions.py" rc
   case "${1:-}" in
     yes) python3 -I "$rq" active --directive yes > /dev/null 2>&1; return $(( $? != 0 )) ;;
     no) ;;
     *) echo "idd_in_run: say yes or no: do the arguments of this skill hold the UNATTENDED MODE directive?" >&2; return 2 ;;
   esac
-  case "$(python3 -I "$rq" active --directive no 2> /dev/null)" in *"left over"*)
-    echo "→ the question list of a run that was broken off is ended; this skill asks as usual (#918)" >&2
-    for d in "${2:-$PWD}" "$(git -C "${2:-$PWD}" rev-parse --show-toplevel 2>/dev/null)"; do
-      [ -z "$d" ] || { grep -q '"by":"idd-all"' "$d/$STATE_REL" "$(_idd_unattended_fallback "$d")" 2>/dev/null && clear_unattended "$d"; }
-    done ;;
-  esac
-  return 1
+  python3 -I "$rq" active --directive no > /dev/null; rc=$?
+  [ "$rc" = 1 ] || return 1   # 4: no run; a list that cannot be read silences nobody
+  cat >&2 <<IDD_IN_RUN
+→ stop here: ask nothing, and open no question window (#918). Then one of these:
+  - a step of that /idd-all run called this skill: the line was lost on the way. Run this block again with DIRECTIVE='yes'
+  - a person called this skill, and that run was broken off: end what it left, then run this block again with DIRECTIVE='no':
+    . "$_IDD_UNATTENDED_LIB/unattended-state.sh" && idd_end_leftover '${2:-$PWD}'
+  - you cannot tell: say so to the person, and go on when they answered
+IDD_IN_RUN
+  return 3
+}
+
+idd_end_leftover() { # folder
+  local d
+  python3 -I "$_IDD_UNATTENDED_LIB/../run-questions.py" end || return
+  for d in "${1:-$PWD}" "$(git -C "${1:-$PWD}" rev-parse --show-toplevel 2>/dev/null)"; do
+    [ -z "$d" ] || { grep -q '"by":"idd-all"' "$d/$STATE_REL" "$(_idd_unattended_fallback "$d")" 2>/dev/null && clear_unattended "$d"; }
+  done
+  return 0
 }
 
 _idd_flag_is_fresh() { # file → exit 0 when fresh; a stale or corrupt one is removed, alone

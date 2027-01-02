@@ -864,11 +864,14 @@ def question_list(path):
 
 def question_guard(st, n):
     """Stop when a question of this run holds its merge or push (#918). A record without a list (made by an earlier
-    version, or where the list could not be written) cannot say that no question waits."""
+    version, or where the list could not be written) cannot say that no question waits. The list named at init is not the
+    only one: a run taken over by a new session, or a list begun again, asks in a later one."""
     kept = st.get("questions")
     if not isinstance(kept, dict) or not kept.get("path") or not kept.get("run"):
-        raise Stop("this run has no question list, so it cannot be told whether a question waits for a person — the run stays at verified")
-    why = runquestions.merge_block(kept["path"], kept["run"], n)
+        raise Stop("this run has no question list, so it cannot be told whether a question waits for a person — the run stays at "
+                   f"verified; run /idd-all #{n} again: it begins a list and goes on with the same branch")
+    why = (runquestions.merge_block(kept["path"], kept["run"], n)
+           or runquestions.later_block(kept["path"], os.environ.get("CLAUDE_CODE_SESSION_ID", ""), st["repo"], n, st.get("created_at")))
     if why:
         raise Stop(f"{why} — the run stays at verified")
 

@@ -46,7 +46,7 @@ spawn_audit_bad() { # → the BAD lines of the watcher's log, counted; a log tha
   [ -z "$bad" ] || printf '%s\n' "$bad" | LC_ALL=C sort | uniq -c
 }
 # The question list every run of this suite records (#918): a run with one answered question. A case about the list makes its own.
-QL="$WORK/questions.json"; QLAPSE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"; export CLAUDE_CODE_SESSION_ID=s
+QL="$WORK/questions.json"; QLAPSE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"; export CLAUDE_CODE_SESSION_ID=s IDD_RUNS_DIR="$WORK/runs"
 question_file() { # file [class-site state [issue]] → a list of the run r1 with that one question
   printf '{"schema":1,"run":"%s","session":"s","first":1,"repo":"o/r","started_at":"%s","updated_at":"%s","ended_at":%s,"wait_started_at":null,"away":false,"questions":[{"id":"q1","issue":%s,"site":"%s","class":"%s","question":"what is slow","options":[],"default":"d","state":"%s","answer":null,"consent":null,"subject":null,"asked_at":"%s","settled_at":null}]}' \
     "${QRUN:-r1}" "$QLAPSE" "$QLAPSE" "${QEND:-null}" "${4:-7}" "${2:-ambiguity}" "$(case "${2:-ambiguity}" in (ambiguity|layer-v) echo intent;; (plan-approval) echo flow;; (*) echo consent;; esac)" "${3:-answered}" "$QLAPSE" > "$1"
@@ -223,8 +223,14 @@ pr_scenario questions-unavailable; QL=unavailable; init_state PR; run_stage; sto
 pr_scenario questions-ended; QL="$S/q"; QEND='"2026-01-01T00:00:00Z"' question_file "$QL"; init_state PR; run_stage; stop_case "a list that had ended when the run began" "no question list"
 pr_scenario questions-foreign; QL="$S/q"; question_file "$QL"; CLAUDE_CODE_SESSION_ID=other init_state PR; run_stage; stop_case "the list of another session" "no question list"
 pr_scenario questions-stale; QL="$S/q"; question_file "$QL"; sed -i.bak -E 's/"updated_at":"[^"]*"/"updated_at":"2026-01-01T00:00:00Z"/' "$QL"; init_state PR; run_stage; stop_case "a list nobody wrote to for a day" "no question list"
-pr_scenario questions-old-record; python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); del d["questions"]; json.dump(d, open(p, "w"))' "$C/.claude/.idd/state/idd-all-run-7.json"; run_stage; stop_case "a run an earlier version recorded" "no question list"
+pr_scenario questions-old-record; python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); del d["questions"]; json.dump(d, open(p, "w"))' "$C/.claude/.idd/state/idd-all-run-7.json"; run_stage; stop_case "a run an earlier version recorded" "run /idd-all #7 again"; stop_case "… and what is missing" "no question list"
 pr_scenario questions-late; with_list; question_file "$S/late" ambiguity redo; printf 'cp "%s" "%s"\n' "$S/late" "$QL" > "$S/gh/on-checks.sh"; run_stage; stop_case "an answer that came while CI ran" "does not follow the answer"
+# a list begun after the run was recorded: this session's, or the one of a session that took the run over
+later_list() { export IDD_RUNS_DIR="$S/runs"; mkdir -p "$IDD_RUNS_DIR"; QLAPSE="$(date -u +%Y-%m-%dT%H:%M:%SZ)" question_file "$IDD_RUNS_DIR/$1.0123456789abcdef.json" "${@:2}"; }
+pr_scenario questions-later; with_list; later_list s ambiguity defaulted; run_stage; stop_case "a list begun again, with a question nobody answered" "in a later question list of this session has no answer"
+pr_scenario questions-taken-over; with_list; later_list s2 plan-approval redo; run_stage; stop_case "another session took the run over, and the work does not follow an answer" "in a later question list of another session was answered"
+pr_scenario questions-later-other; with_list; later_list s2 ambiguity open 8; run_stage; merged_status "a later list about another issue"
+pr_scenario questions-later-broken; with_list; later_list s2; printf '{' > "$IDD_RUNS_DIR/s2.0123456789abcdef.json"; run_stage; stop_case "a later list that cannot be read" "not readable JSON (s2."
 pr_scenario questions-none; QL=none; init_state PR; assert_exit "init: --questions none without --in-chain yes" 64 $?
 init_state PR PR no yes; assert_exit "init: ...with it" 0 $?
 QL=relative; init_state PR; assert_exit "init: a path that is not absolute" 64 $?

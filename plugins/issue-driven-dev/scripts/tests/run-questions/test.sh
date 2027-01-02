@@ -37,7 +37,8 @@ assert_grep "...and what happens without an answer" "→ no answer: over 1 s" "$
 intent; assert_grep "the same question asked again keeps its id" "→ id: q1  state: open" "$OUT"
 rq begin --repo o/r --join yes; assert_eq "--join goes on with the run" "$RUN 1" "$(get run) $(count)"
 rq begin --repo o/r; assert_eq "begin once more, without --join: refused, and the list stays" "1 open" "$RC $(get questions.0.state)"
-OLD="$LIST" OLDRUN="$RUN"; rq begin --repo o/r --replace yes; begun; refute "--replace: a list of its own" [ "$OLDRUN" = "$RUN" ]
+assert_grep "...saying that the other run can still be going on" "can still be going on" "$(cat "$W/err")"; assert_grep "...and what --replace does" "It ends that run's list" "$(cat "$W/err")"
+OLD="$LIST" OLDRUN="$RUN"; later 1; rq begin --repo o/r --replace yes; begun; refute "--replace: a list of its own" [ "$OLDRUN" = "$RUN" ]
 say "over 5 s"; rq answer --id q1 --redo yes; assert_eq "an id of the earlier run is still answered there" "0 redo" "$RC $(LIST="$OLD" get questions.0.state)"
 rq check --issue 7 --run "$OLDRUN"; assert_exit "...and holds the merge of that run, not of this one" "1 0" "$RC $(rq check --issue 7 --run "$RUN"; echo "$RC")"
 rq done --id q1; rq check --issue 7 --run "$OLDRUN"; assert_exit "...until the work is changed" 0 "$RC"
@@ -103,6 +104,21 @@ P
 ok; assert_exit "a class the table does not give" 1 "$RC"
 rm "$LIST"; ok; assert_exit "no list" 1 "$RC"
 ln -s "$W/other" "$LIST"; ok; assert_exit "a link in place of the list" 1 "$RC"
+# the lists that were begun after the run: of this session, and of one that took the run over
+new; A="$LIST" AR="$RUN"; rq begin --repo o/r --replace yes; begun; B="$LIST"
+held() { rq check --issue 7 --run "$AR"; echo "$RC"; }
+assert_eq "a later list without a question" 0 "$(held)"
+intent; assert_eq "a later list asks about the issue: held" 1 "$(held)"; assert_grep "...and the reason names it" "in a later question list of this session has no answer" "$(cat "$W/err")"
+say "over 5 s"; rq answer --id q1 --redo no; assert_eq "...answered" 0 "$(held)"
+flow; say "another way"; rq answer --id q2 --redo yes; assert_eq "...the work does not follow an answer yet" 1 "$(held)"; rq done --id q2
+say "x" "default: y"; rq ask --site ambiguity --issue 8; assert_eq "...about another issue" 0 "$(held)"
+export CLAUDE_CODE_SESSION_ID=s-2; rq begin --repo O/R; begun; intent; assert_eq "a list of another session about the issue" 1 "$(held)"
+assert_grep "...a new session finds the list of the run as well" "of this session has no answer" "$(cat "$W/err")"
+cp "$LIST" "$W/keep"; sed -i.bak 's/"repo": "O\/R"/"repo": "o\/other"/' "$LIST"; rm "$LIST.bak"; assert_eq "...about another repository" 0 "$(held)"
+sed 's/"asked_at": "[^"]*"/"asked_at": "2026-01-01T00:00:00Z"/' "$W/keep" > "$LIST"; assert_eq "...asked before the run" 0 "$(held)"
+printf '{' > "$LIST"; touch -d @$((IDD_NOW + 5)) "$LIST"; assert_eq "...written since and not readable" 1 "$(held)"
+touch -d @$((IDD_NOW - 5)) "$LIST"; assert_eq "...not readable, and older than the run" 0 "$(held)"
+export CLAUDE_CODE_SESSION_ID=s-1
 
 echo "consent"
 released() { rq released --subject "${1:-abc}"; }
@@ -158,8 +174,9 @@ new; for _ in 1 2 3 4 5 6; do printf 'q %s\ndefault: d\n' "$_" | python3 -I "$RQ
 assert_eq "six at once: none is lost" 6 "$(count)"
 new; rq active; assert_exit "a run goes on" 0 "$RC"; rq end; rq active; assert_exit "no run after the end" 4 "$RC"
 new; flow; rq active --directive yes; assert_exit "called by the run" 0 "$RC"
-rq active --directive no; assert_eq "a skill a person called: the leftover list is ended" "4 defaulted" "$RC $(get questions.0.state)"
-rq active --directive yes; assert_exit "...for good" 4 "$RC"
+rq active --directive no; assert_eq "called without the directive: refused, and nothing is ended" "1 open None" "$RC $(get questions.0.state) $(get ended_at)"
+assert_grep "...because it cannot be told whether the run goes on" "cannot be told from here" "$(cat "$W/err")"
+rq end; rq active --directive no; assert_exit "...and after the end no run is going on" 4 "$RC"
 # the text and the table agree: a place that asks names a site of the table, whose class decides what silence does
 docs_sites() { grep -rhoE -- "--site '?[a-z][a-z-]+" "$PLUGIN/skills" "$PLUGIN/references" "$PLUGIN/rules" | sed "s/.*[ ']//" | sort -u; }
 table_sites() { python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import runquestions; print("\n".join(sorted(runquestions.SITES)))' "$PLUGIN/scripts/lib" | LC_ALL=C sort -u; }

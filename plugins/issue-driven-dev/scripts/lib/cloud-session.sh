@@ -56,8 +56,8 @@ idd_cloud_interaction() {
 #   idd_cloud_hold_scope                   print how long it counts: none, run (the whole session) or issue (the issue it was
 #                                          written for). A security hold is always run; a file that does not say is run (#995)
 #   idd_cloud_hold_set KIND REASON [SCOPE] [N]  write the hold; SCOPE is run (the default) or issue, and N the number of that
-#                                          issue. Security is never lowered to show-first, and a hold for the run never
-#                                          narrowed to an issue
+#                                          issue. Security is never lowered to show-first, a hold for the run never
+#                                          narrowed to an issue, and one that names no issue never given a number
 #   idd_cloud_shown_sum FILE...            the digest --shown names: sha256 of the files joined by NUL (see below)
 #   idd_cloud_released SUBJECT [DIR]       whether an approval of this exact commit or digest counts, as far as the question
 #                                          list goes (#918): exit 0 when the run of this session has a person's consent for
@@ -221,6 +221,8 @@ idd_cloud_hold_set() {
   case "$scope" in run|issue) ;; *) echo "hold scope must be run or issue" >&2; return 64 ;; esac
   if [ "$1" = security ]; then scope=run
   elif [ "$(idd_cloud_hold_kind)" = security ] || { [ "$scope" = issue ] && [ "$(idd_cloud_hold_scope)" = run ]; }; then return 0; fi   # never lowered, never narrowed
+  # a hold for an issue that is not named is kept so: with a number, the next issue would clear it
+  if [ "$scope $(idd_cloud_hold_scope)" = "issue issue" ] && ! grep -q '^issue=' "$f"; then set -- "$1" "${2:-}" issue; fi
   [ "$scope" != issue ] || case "${4:-}" in ""|*[!0-9]*) ;; *) issue="issue=$4"$'\n' ;; esac   # without a number it stays until the person clears it
   mkdir -p "$(dirname "$f")" && printf 'kind=%s\nscope=%s\n%sreason=%s\n' "$1" "$scope" "$issue" "$(printf '%s' "${2:-}" | tr '\n' ' ')" > "$f"
 }

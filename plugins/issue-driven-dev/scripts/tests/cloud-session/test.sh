@@ -894,7 +894,8 @@ idd_cloud_hold_clear; assert_eq "… the person does" "none none" "$(held)"
 idd_cloud_hold_set show-first "item 3" issue 7; idd_cloud_hold_clear issue 7; assert_eq "the same issue again does not clear its own" "show-first issue" "$(held)"
 idd_cloud_hold_clear issue; assert_eq "… nor does a call that names no issue" "show-first issue" "$(held)"
 idd_cloud_hold_clear issue 8; assert_eq "another issue does" "none none" "$(held)"
-idd_cloud_hold_set show-first "item 3" issue; idd_cloud_hold_clear issue 8; assert_eq "a hold that names no issue stays" "0 show-first issue" "$? $(held)"; idd_cloud_hold_clear
+idd_cloud_hold_set show-first "item 3" issue; idd_cloud_hold_clear issue 8; assert_eq "a hold that names no issue stays" "0 show-first issue" "$? $(held)"
+idd_cloud_hold_set show-first "item 4" issue 8; idd_cloud_hold_clear issue 9; assert_eq "… also after one for #8 came on top: it is not narrowed to #8" "0 show-first issue" "$? $(held)"; idd_cloud_hold_clear
 idd_cloud_hold_set security "a finding" issue 7; idd_cloud_hold_clear issue 8; assert_eq "a security hold is always for the whole run" "0 security run" "$? $(held)"; rm -f "$IDD_CLOUD_HOLD"
 printf 'kind=show-first\nreason=from before the scope\n' > "$IDD_CLOUD_HOLD"; assert_eq "a file without a scope: the whole run" "show-first run" "$(held)"
 idd_cloud_hold_clear issue 8; assert_eq "… so it stays" "show-first run" "$(held)"; rm -f "$IDD_CLOUD_HOLD"
@@ -1002,13 +1003,14 @@ assert_eq "pr-check asks (CODEOWNERS), unattended: nothing pushed, no pull reque
 assert_grep "… saying so" "nothing was pushed and no PR opened" "$OUT"
 # #918: the text of the pull request holds the question list, and the person agrees to that text: asking and answering do not change it
 RUNQ() { python3 -I "$PLUGIN/scripts/run-questions.py" "$@" > /dev/null; }
-phase5() { step 'PRC_DIR=' 'export CLAUDE_CODE_REMOTE=true CLAUDE_CODE_SESSION_ATTENDED=1'; SUBJ="$(printf '%s\n' "$OUT" | sed -n 's/.*--site pr-check --subject \(pr-check-[0-9a-f]*\).*/\1/p')"; }
+phase5() { step 'PRC_DIR=' 'export CLAUDE_CODE_REMOTE=true CLAUDE_CODE_SESSION_ATTENDED=1'; SUBJ="$(printf '%s\n' "$OUT" | sed -n 's/.*--site pr-check --subject \(pr-check-[0-9a-f-]*\).*/\1/p')"; }
 RUNQ begin --repo o/r; printf 'Which one?\ndefault: the first\n' | RUNQ ask --site decision-options --issue 7
 phase5; FIRST="$SUBJ"; assert_eq "pr-check asks in a run: not pushed yet" "1 none" "$RC $(onorigin)"
 Q="$(echo "May this pull request notify the code owners?" | python3 -I "$PLUGIN/scripts/run-questions.py" ask --site pr-check --issue 7 --subject "$FIRST" | sed -n 's/^→ id: \(q[0-9]*\).*/\1/p')"
 phase5; assert_eq "asked: the text is the same, and silence is no consent" "1 none yes" "$RC $(onorigin) $([ -n "$FIRST" ] && [ "$FIRST" = "$SUBJ" ] && echo yes)"
 echo "yes, open it" | RUNQ answer --id "$Q" --consent yes
-phase5; assert_eq "agreed: pushed, one pull request" "0 1" "$RC $(st 'len(d["pulls"])')"
+TREE="$(git rev-parse HEAD)"; git commit -q --allow-empty -m "fix: one more (#7)"; phase5; assert_eq "a commit after the yes, and the same text: asked again" "1 none yes" "$RC $(onorigin) $([ -n "$SUBJ" ] && [ "$FIRST" != "$SUBJ" ] && echo yes)"
+git reset -q --hard "$TREE"; phase5; assert_eq "agreed: pushed, one pull request" "0 1" "$RC $(st 'len(d["pulls"])')"
 assert_grep "… which lists the other question" "no answer — \`the first\`" "$(st 'd["pulls"][0]["body"]')"
 refute_grep "… and not the one about itself" "$Q (" "$(st 'd["pulls"][0]["body"]')"
 RUNQ end

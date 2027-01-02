@@ -37,18 +37,20 @@ references/run-questions.md. What each class of question means, and the file: sc
                                      It leaves out the person's own words, the text of a question that asks for consent
                                      (it can hold what nobody agreed to publish), and the questions about the text of the
                                      pull request or its commit: their answer would change the text they agree to
-  check --issue N --run R            whether the questions let this run merge issue N (what the close stage asks)
+  check --issue N --run R            whether the questions let this run merge issue N: its list, which can be one of an
+                                     earlier session, and the later ones, as the close stage reads them
   released --subject X               whether a person agreed to exactly this text or commit: every question of the run about
                                      it has a yes. After the run its answers still stand
   active [--directive yes|no]        whether a run with a question list goes on in this session. --directive no, from a
-                                     skill that was not called with the UNATTENDED MODE directive of /idd-all: no run calls
-                                     it, so a list that is still open was left over, and it is ended
+                                     skill that was not called with the UNATTENDED MODE directive of /idd-all: an open list
+                                     was left over by a run that was broken off, or the run that goes on lost the directive
+                                     on the way. That cannot be told here: exit 1, and nothing is ended
   end [--join yes]                   the run is over: open questions take their default. --join yes: nothing is ended
 
 The ids go on from run to run in a session, so an id names one question; wait, default, answer and done find it in the
 list of an earlier run too.
 
-Exit: 0 · 1 no (check, released, and a command refused in this state) · 3 the list cannot be read or written: take the
+Exit: 0 · 1 no (check, released, active --directive no over an open list, and a command refused in this state) · 3 the list cannot be read or written: take the
 default, do no action that needs consent, do not merge · 4 released: no run goes on and none asked about it; active: no
 run is going on · 64 usage.
 
@@ -219,8 +221,10 @@ def start(a, session):
         if rq.active(old, now()):
             path = rq.path_of(session, old["run"])
             if a.join != "yes" and a.replace != "yes":
-                raise Refused("a run with a question list has not ended in this session. The same run once more, or an issue of a "
-                              "rest run or of a batch: --join yes. That run was broken off and this is another: --replace yes")
+                raise Refused("a run with a question list has not ended in this session; it can still be going on. The same run "
+                              "once more, or an issue of a rest run or of a batch: --join yes. Only when you know that the other run "
+                              "was broken off: --replace yes. It ends that run's list: the open questions take their default, and "
+                              "if that run is still going on, its next questions go into the new list")
             with locked(path):
                 old = the_list(path)
                 if a.join == "yes":
@@ -408,7 +412,11 @@ def report(a, session):
 def check(a, session):
     if not re.fullmatch(r"[1-9][0-9]*", a.issue):
         raise Usage("--issue is a number")
-    why = rq.merge_block(rq.path_of(session, a.run), a.run, a.issue)
+    path = rq.path_of_run(session, a.run)
+    why = rq.merge_block(path, a.run, a.issue)
+    if not why:
+        data = the_list(path)
+        why = rq.later_block(path, session, data.get("repo") or "", a.issue, data["started_at"])
     if why:
         raise Refused(why)
     print("→ no question holds the merge")
@@ -422,11 +430,12 @@ def released(a, session):
 
 
 def active(a, session):
-    going = rq.active(rq.last(session), now())
-    if going and a.directive == "no":
-        finish(session)
-        print("→ a question list was left over from a run that stopped without `end`; it is ended")
-        return 4
+    data = rq.last(session)
+    going = rq.active(data, now())
+    if going and a.directive == "no":   # a run that lost the directive on the way looks the same as one that was broken off
+        raise Refused(f"a /idd-all run for {data.get('repo')} has not ended in this session (last written {data['updated_at']}), and "
+                      "this skill was called without the UNATTENDED MODE line. Whether that run is going on or was broken off "
+                      "cannot be told from here, so nothing was ended")
     print("→ a run is going on" if going else "→ no run is going on in this session")
     return 0 if going else 4
 

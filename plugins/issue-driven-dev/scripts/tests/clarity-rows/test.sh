@@ -469,8 +469,10 @@ for sh in $SHELLS; do
   assert_grep "D29g … as deferred with the registered reason" "DEFERRED_AUTO=1" "$OUT"
   printf '%s' "$ONE_AUTO" > "$BODY_FILE"; run "$sh" gate-run; assert_eq "D29h a row an earlier run deferred is asked again" "10|1" "$RC|$(field row)"
   # a run broken off with Esc: its list is open and its marker is here, and a person calls the skill themselves
-  printf '%s' "$TWO" > "$BODY_FILE"; run "$sh" gate; assert_eq "D29j the skill a person calls asks as it always did" "10|1 2" "$RC|$(field row)"
-  assert_grep "D29k … and says that the list was left over" "broken off is ended" "$ERR"
+  printf '%s' "$TWO" > "$BODY_FILE"; run "$sh" gate; assert_eq "D29j the directive is missing over an open list: the gate stops, nothing asked" "3|" "$RC|$(field row)"
+  assert_grep "D29k … and says how to end a list that was left over" "idd_end_leftover" "$ERR"
+  (export HOME="$W/home"; . "$PLUGIN/scripts/lib/unattended-state.sh"; idd_end_leftover "$W/clone" > /dev/null)
+  run "$sh" gate; assert_eq "D29j2 … and after that it asks as it always did" "10|1 2" "$RC|$(field row)"
   state mark "$W/clone"; run "$sh" gate-run; assert_eq "D29l … that list is ended: the directive alone is no run" "1|" "$RC|$(field row)"
   state clear "$W/clone"; sed "s/DIRECTIVE='yes'/DIRECTIVE='<yes|no>'/" "$W/gate-run.sh" > "$W/gate-unfilled.sh"
   run "$sh" gate-unfilled; assert_exit "D29m DIRECTIVE not filled in → stops" 1 "$RC"

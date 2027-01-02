@@ -31,6 +31,7 @@ LEFT_TO_A_PERSON = (
     ("this run carries --review", "its text says that the run that opened it carried --review: a person looks first"),
     ("a setting of this repository leaves every merge to a person", "its text says that a setting of the repository left the merge to a person"),
     ("the setting of this repository for merges cannot be read", "its text says that the repository's setting for merges could not be read"),
+    ("a question of this run waits for a person", "its text says that a question of the run waits for a person"),
     ("a claude code cloud session: it never merges", "its text says that a cloud session opened it and leaves the merge to a person"),
     ("will not merge this pr", "its text says that a person decides whether it is merged"),
     ("a person decides", "its text says that a person decides whether it is merged"),

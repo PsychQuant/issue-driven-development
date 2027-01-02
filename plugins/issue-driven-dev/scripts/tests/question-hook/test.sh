@@ -20,7 +20,7 @@ LIST="$(python3 -I "$RQ" begin --repo o/r | sed -n 's/^→ questions: //p')"
 for t in AskUserQuestion EnterPlanMode; do
   call "$t"; assert_eq "$t in a run: denied" "0 deny" "$ANSWER"
   assert_grep "...and what to do instead" "run-questions.py" "$TEXT"; assert_grep "...and when the run is over" "end" "$TEXT"
-  assert_grep "...and when a person called the skill" "UNATTENDED MODE" "$TEXT"
+  assert_grep "...and that a missing directive is no sign that the run is over" "UNATTENDED MODE line is missing does not show it" "$TEXT"
 done
 call Bash; assert_eq "another tool" "0 silent" "$ANSWER"
 CLAUDE_CODE_SESSION_ID=s-2 call AskUserQuestion s-2; assert_eq "another session" "0 silent" "$ANSWER"

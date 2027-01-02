@@ -185,11 +185,14 @@ case "$DIRECTIVE" in yes|no) ;; *) echo "Step 4.8.A: DIRECTIVE was not filled in
 . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh"
 IS_UNATTENDED="false"
 # in a run with a question list the rows are asked (Step 6.5), so they start as surfaced (#918)
-if ! idd_in_run "$DIRECTIVE" "$(git rev-parse --show-toplevel 2>/dev/null || pwd)" \
-   && is_unattended "$(git rev-parse --show-toplevel 2>/dev/null || pwd)"; then
+if idd_in_run "$DIRECTIVE" "$(git rev-parse --show-toplevel 2>/dev/null || pwd)"; then :
+elif [ $? = 3 ]; then exit 3   # a list is open and the directive is missing: the lines above say what to do
+elif is_unattended "$(git rev-parse --show-toplevel 2>/dev/null || pwd)"; then
   IS_UNATTENDED="true"
 fi
 ```
+
+結束碼 3：這個 session 有一份還沒結束的問題清單，而 args 沒有 directive（#918）。什麼都不問，照它印的做，再跑同一個區塊。
 
 **Reason literal**:cite [`rules/append-vs-modify.md` § Reason pattern registry](../../rules/append-vs-modify.md#reason-pattern-registry) — literal `unattended-auto-Step-4.6-deferred` 是 **single source of truth**;本 SKILL.md **不**內嵌字面拷貝。 Implementation 讀 registry table row corresponding to「originating action: `/idd-clarify` Step 4.8.A」。
 
@@ -348,7 +351,9 @@ if ! . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh" || ! type is_unat
   echo "→ Step 6.5: cannot tell whether a person is here, no row is asked"; exit 0
 fi
 # A run with a question list asks too: it prints the rows and waits once (#918)
-if ! idd_in_run "$DIRECTIVE" "$CWD"; then
+if idd_in_run "$DIRECTIVE" "$CWD"; then :
+elif [ $? = 3 ]; then exit 3   # a list is open and the directive is missing: the lines above say what to do
+else
   if [ "$DIRECTIVE" = yes ] || is_unattended_for "$CWD"; then echo "→ Step 6.5: unattended, no row is asked"; exit 0; fi
 fi
 if [ "$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/target-place.py" access --repo "$GITHUB_REPO")" != write ]; then
@@ -359,7 +364,7 @@ BODY=$(gh api "repos/$GITHUB_REPO/issues/$NUMBER" --jq '.body // ""') \
 printf '%s' "$BODY" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/clarity-rows.py" list --issue "$NUMBER"
 ```
 
-結束碼 0：沒有要問的列，或這裡不能問（印出原因），到 Step 7。結束碼 1：沒有問任何一列，因為讀不到正文、區塊的值沒有填好，或還沒解決的列沒有 Status 格可以寫答案（印出閘門的拒絕）；到 Step 7，把印出的原因寫進報告。結束碼 10：**現在就問**，照 [`references/clarity-questions.md`](../../references/clarity-questions.md) 用 `AskUserQuestion`，每列一題、每輪最多 4 題、每題都有「稍後」；不把列抄成散文請使用者打字，也不改印 `--status` 指令。由進行中的 `/idd-all` run 呼叫（args 帶 directive，而且 `run-questions.py active` 以 0 結束）時不開選項框，改照 [`references/clarity-questions.md`](../../references/clarity-questions.md)〈`/idd-all` 的 run 裡〉印出每一列、往下等一次；時限到了沒有人回答的列記 `defer`。答案寫進答案檔之後跑下面這一段，一次寫回：
+結束碼 0：沒有要問的列，或這裡不能問（印出原因），到 Step 7。結束碼 1：沒有問任何一列，因為讀不到正文、區塊的值沒有填好，或還沒解決的列沒有 Status 格可以寫答案（印出閘門的拒絕）；到 Step 7，把印出的原因寫進報告。結束碼 3：這個 session 有一份還沒結束的問題清單，而 args 沒有 directive（#918）。什麼都不問，照它印的做，再跑同一個區塊。結束碼 10：**現在就問**，照 [`references/clarity-questions.md`](../../references/clarity-questions.md) 用 `AskUserQuestion`，每列一題、每輪最多 4 題、每題都有「稍後」；不把列抄成散文請使用者打字，也不改印 `--status` 指令。由進行中的 `/idd-all` run 呼叫（args 帶 directive，而且 `run-questions.py active` 以 0 結束）時不開選項框，改照 [`references/clarity-questions.md`](../../references/clarity-questions.md)〈`/idd-all` 的 run 裡〉印出每一列、往下等一次；時限到了沒有人回答的列記 `defer`。答案寫進答案檔之後跑下面這一段，一次寫回：
 
 ```bash
 NUMBER='<N>'; GITHUB_REPO='<OWNER/REPO>'; ANSWERS='<FILE>'; SCRUB_LEVEL='<SCRUB>'   # 區塊自己帶值（#414）；等級依 rules/privacy-scrubbing.md

@@ -3328,7 +3328,7 @@ rows_end
 echo "── the skill, for an issue handed out for its open pull request (#940) ──"
 # spectra-scenario: idd-all-rest / the text of a pull request says when it waits for a person / every text Phase 5 can write
 LINE_SH=$(skill_part verify-line); MARK_SH=$(skill_part waits-mark)
-assert_true "verify line: the skill has the two parts" '[ "$(printf "%s\n" "$LINE_SH" | grep -c VERIFY_LINE=)" = 7 ] && [ "$(printf "%s\n" "$MARK_SH" | grep -c .)" -ge 6 ]'
+assert_true "verify line: the skill has the two parts" '[ "$(printf "%s\n" "$LINE_SH" | grep -c VERIFY_LINE=)" = 8 ] && [ "$(printf "%s\n" "$MARK_SH" | grep -c .)" -ge 6 ]'
 LINE_OF='cloud=$1; RUN_REVIEW=$2; VERIFY_STATE=$3; STOP_MODE_RUN=$4; STOP_MERGE=$5; GATE_OUT=$6; NEXT_OUT="{\"reason\":\"w\"}"; N=5; idd_is_cloud_session() { [ "$cloud" = yes ]; }; eval "$7"; eval "$8"; printf "%s" "$VERIFY_LINE"'
 TO_FIX='"needs_decision":0,"rejected":0,"high_follow_up":0,"process_gaps":false'
 ASKS1='"needs_decision":1,"rejected":0,"high_follow_up":0,"process_gaps":false'; ASKS2='"needs_decision":0,"rejected":1,"high_follow_up":0,"process_gaps":false'
@@ -3362,6 +3362,12 @@ yes|yes|not_clean|none|no|$TO_FIX|waits
 yes|no|not_clean|none|no|$TO_FIX|waits
 yes|no|not_clean|early|yes|$TO_FIX|waits
 EOT
+# #918: a question holds the merge: the text does not say that the merge comes next, and a later rest run leaves it
+for row in "clean none yes" "not_clean early yes"; do
+  read -r state mode merge <<< "$row"; TEXT=$(QUESTION_WAITS=yes bash -c "$LINE_OF" _ no no "$state" "$mode" "$merge" "{$TO_FIX}" "$LINE_SH" "$MARK_SH")
+  assert_eq "verify line, a question holds the merge ($state): a later rest run reads" "waits" "$(text_reads "$TEXT")"
+  refute_grep "verify line, a question holds the merge ($state): no promise" "merges this PR next" "$TEXT"
+done
 # #460: what the block before it sets when the repository leaves merges to a person
 for state in clean not_clean "clean, with something a person has to settle"; do
   TEXT=$(REVIEW_WHY="a setting of this repository leaves every merge to a person" bash -c "$LINE_OF" _ no yes "$state" none yes "{$TO_FIX}" "$LINE_SH" "$MARK_SH")

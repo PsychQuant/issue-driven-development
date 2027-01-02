@@ -8,7 +8,7 @@ Defines how a run of `/idd-all` asks a person: the questions are printed and rec
 
 ### Requirement: A run prints its questions and goes on
 
-A run of `/idd-all`, on the PR path and on direct-commit, locally and in a cloud session, SHALL keep one question list, which `run-questions.py begin` starts before the first question and `end` closes after the report and on every early stop. The list SHALL be a file of that run, and a later run of the session SHALL NOT change the list of an earlier one, whose close stage can run again; the ids of the questions SHALL go on from run to run, so that an id names one question of the session. Over the list of a run that has not ended, `begin` SHALL be refused unless it is told to go on with that list (`--join yes`) or to end it and start another (`--replace yes`). Every issue of a rest run and of a batch SHALL use the list of the whole run. A sub-run with `--in-chain` has no list, and this capability does not apply to it. A skill is part of the run only when its arguments hold the `UNATTENDED MODE` directive of `/idd-all` and the list is open. A skill a person runs by itself has no directive: a list that is still open then was left over by a run that was broken off, and the skill SHALL end it and ask as it does outside a run.
+A run of `/idd-all`, on the PR path and on direct-commit, locally and in a cloud session, SHALL keep one question list, which `run-questions.py begin` starts before the first question and `end` closes after the report and on every early stop. The list SHALL be a file of that run, and a later run of the session SHALL NOT change the list of an earlier one, whose close stage can run again; the ids of the questions SHALL go on from run to run, so that an id names one question of the session. Over the list of a run that has not ended, `begin` SHALL be refused unless it is told to go on with that list (`--join yes`) or to end it and start another (`--replace yes`); the refusal SHALL say that the other run can still be going on and what `--replace yes` does to it. Every issue of a rest run and of a batch SHALL use the list of the whole run. A sub-run with `--in-chain` has no list, and this capability does not apply to it. A skill is part of the run only when its arguments hold the `UNATTENDED MODE` directive of `/idd-all` and the list is open. A step of the run that calls a skill which can ask SHALL pass the directive, and `idd-issue` SHALL pass it on to `idd-clarify`. Without the directive and over an open list, a skill cannot tell a list that a broken-off run left over from the list of a run that goes on and lost the directive on the way. It SHALL then end nothing, take no default, open no question window, stop, and print what is going on and the two ways on: again with the directive when a step of the run called it, or `idd_end_leftover`, which ends the list and removes the marker of that run, when a person called it after the run was broken off. After that it asks as it does outside a run.
 
 Where the run, or a skill it calls, needs a person, it SHALL record the question with `ask`, copy what that prints into the reply, and go on with the work that does not depend on the answer. Each question SHALL name its place with `--site`. The places and their class are one closed table in `scripts/lib/runquestions.py`; the caller SHALL NOT choose the class, and an outward action without a place of its own SHALL use `other-action`. A question with the same text and the same subject that nobody answered SHALL NOT be a new one when it is asked again; one that was answered SHALL be asked anew.
 
@@ -18,7 +18,23 @@ Where the run, or a skill it calls, needs a person, it SHALL record the question
 | `flow` | how the run goes on | the run takes the default; the merge does not depend on it |
 | `consent` | an action a person has to agree to | the action is not done and is listed in the report; the rest goes on |
 
-A question of the class `intent` or `flow` SHALL name its default, and a question of the class `consent` SHALL NOT have one. A question about an exact text or commit (`cloud-post`, `cloud-push`, `pr-check`, and `plan-approval` with the digest of the plan) SHALL name its digest or its id, and SHALL be asked again when that changes; no other place SHALL take one.
+A question of the class `intent` or `flow` SHALL name its default, and a question of the class `consent` SHALL NOT have one. A question about an exact text or commit (`cloud-post`, `cloud-push`, `pr-check`, and `plan-approval` with the digest of the plan) SHALL name its digest or its id, and SHALL be asked again when that changes; the question of Phase 5 about `pr-check` SHALL name both the commit and the digest of the text, so that a new commit asks again; no other place SHALL take one.
+
+#### Scenario: A skill without the directive over an open list
+
+- **GIVEN** a question list that has not ended
+- **WHEN** a skill is called without the `UNATTENDED MODE` directive
+- **THEN** it asks nothing and ends nothing, and says how to go on
+
+##### Example: what idd_in_run answers
+
+| The directive | The list of the session | Exit code | The list then |
+| --- | --- | --- | --- |
+| given | open | 0: in the run | open |
+| given | ended, or none | 1: not in a run | the same |
+| not given | ended, or none | 1: the skill asks as always | the same |
+| not given | open | 3: stop, and say how to go on | open, and the marker stays |
+| not given, after `idd_end_leftover` | ended by it | 1: the skill asks as always | ended |
 
 #### Scenario: A question with a default
 
@@ -94,7 +110,7 @@ No executable check: a program cannot tell who wrote the words; the model that r
 
 ### Requirement: An unreadable question list prevents the merge
 
-`close-stage.py init` SHALL record where the question list of the run is and the id of its run (`--questions`); it SHALL take only a list that is open and is the one of its own session, and a run recorded with any other stays at verified; `none` SHALL be accepted only for a sub-run with `--in-chain`, and `unavailable` says that the list could not be made. The close stage SHALL read the list when it starts and again right before the merge or the push, and SHALL stop at verified when any of these holds (a closed list): an `intent` question of the issue, or one recorded before the issue had a number, has no answer; an answer is not in the work yet; the record has no list; the list is gone, cannot be read, has another shape or belongs to another run. A `flow` question without an answer, a plan that nobody approved among them, and a `consent` question without one SHALL NOT stop it.
+`close-stage.py init` SHALL record where the question list of the run is and the id of its run (`--questions`); it SHALL take only a list that is open and is the one of its own session, and a run recorded with any other stays at verified; `none` SHALL be accepted only for a sub-run with `--in-chain`, and `unavailable` says that the list could not be made. The close stage SHALL read the list when it starts and again right before the merge or the push, and SHALL stop at verified when any of these holds (a closed list): an `intent` question of the issue, or one recorded before the issue had a number, has no answer; an answer is not in the work yet; the record has no list; the list is gone, cannot be read, has another shape or belongs to another run; a later list holds such a question of this issue, or cannot be read. A later list is any other list of this repository, of this session or of another one: a new session can take a rest run over, and a list can be begun again in the middle of a run. Of it only the questions count that name the issue and were asked since the run was recorded. A stop for a missing list SHALL say to run `/idd-all #N` again. A `flow` question without an answer, a plan that nobody approved among them, and a `consent` question without one SHALL NOT stop it.
 
 #### Scenario: An unreadable question list prevents the merge
 
@@ -114,6 +130,10 @@ No executable check: a program cannot tell who wrote the words; the model that r
 | an answer the work does not follow yet | stopped at verified |
 | gone, or cannot be read | stopped at verified |
 | of another run | stopped at verified |
+| answered; a list begun since then by this or another session has a clarity question of the issue nobody answered | stopped at verified |
+| the same, an answer in the later list the work does not follow yet | stopped at verified |
+| answered; the later list asks about another issue or another repository, or asked before the run was recorded | merged |
+| answered; a list written since then cannot be read | stopped at verified |
 
 ### Requirement: Question tools are refused during a run
 
@@ -137,7 +157,7 @@ While the question list of the session says that a run goes on, a `PreToolUse` h
 
 ### Requirement: The report and the pull request list every question
 
-The report of the run SHALL list every question with its options, what the person answered in their words, and what was done; a question that was not answered SHALL say so. The body of the pull request SHALL carry the list without the person's words, and with no mention or issue reference in it; a pull request a rest run takes over SHALL carry it in the section that run writes. Two kinds of questions are shortened or left out there. Of a question that needs consent only its place and its outcome SHALL be shown, because its text can hold what nobody agreed to publish. The questions about an exact text or commit (`cloud-post`, `cloud-push`, `pr-check`) SHALL be left out: they agree to the text of the pull request itself, and asking and answering them SHALL NOT change that text. `end` SHALL give every open question its default.
+The report of the run SHALL list every question with its options, what the person answered in their words, and what was done; a question that was not answered SHALL say so. The body of the pull request SHALL carry the list without the person's words, and with no mention or issue reference in it; a pull request a rest run takes over SHALL carry it in the section that run writes. Two kinds of questions are shortened or left out there. Of a question that needs consent only its place and its outcome SHALL be shown, because its text can hold what nobody agreed to publish. The questions about an exact text or commit (`cloud-post`, `cloud-push`, `pr-check`) SHALL be left out: they agree to the text of the pull request itself, and asking and answering them SHALL NOT change that text. While a question holds the merge, the line about the verify gate in that body SHALL say that it does, and SHALL NOT say that the pull request is merged next; a later rest run then reads that it waits for a person. `end` SHALL give every open question its default.
 
 #### Scenario: A run that answered nothing
 

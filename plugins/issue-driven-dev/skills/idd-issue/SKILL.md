@@ -1480,7 +1480,7 @@ if [ -n "$MULTI_FINDING_MODE" ]; then
   echo "→ Step 4.6 skipped: --multi-finding mode (per #135 v4 design D3)"
 else
   # Delegate to idd-clarify; capture exit code
-  Skill(skill="issue-driven-dev:idd-clarify", args="#$NEW_ISSUE_NUMBER --repo $GITHUB_REPO")
+  Skill(skill="issue-driven-dev:idd-clarify", args="#$NEW_ISSUE_NUMBER --repo $GITHUB_REPO")   # + the UNATTENDED MODE line, when the caller gave one (below)
   CLARIFY_EXIT=$?
 
   if [ $CLARIFY_EXIT -ne 0 ]; then
@@ -1508,7 +1508,7 @@ else
 fi
 ```
 
-**無人值守時把訊號傳下去（#422）**：呼叫者帶了 `UNATTENDED MODE` directive 時，上面那個 `Skill` 呼叫的 args 末尾照樣附上那一行。這裡只傳 `--repo`，`/idd-clarify` 不知道 run 的資料夾，少了這一行會去問不在場的人。
+**無人值守時把訊號傳下去（#422）**：呼叫者帶了 `UNATTENDED MODE` directive 時，上面那個 `Skill` 呼叫的 args 末尾照樣附上那一行。這裡只傳 `--repo`，`/idd-clarify` 不知道 run 的資料夾，少了這一行會去問不在場的人；`/idd-all` 的 run 裡則會停下來（#918）。
 
 **有人在場時當場問（#422）**：委派的 `/idd-clarify` 跑到它的 Step 6.5 才算完成：issue 已經建立，這時用選項框問剛掃出的列，每列一題、每輪最多 4 題、每題都有「稍後」（[`references/clarity-questions.md`](../../references/clarity-questions.md)）。問題問完才接 Step 4.7。選「稍後」、沒有人回答或沒有問成都不是失敗，不加 placeholder：那幾列維持 `surfaced`，Step 5 的報告列出它們，`/idd-diagnose` 會再問一次。無人值守時不問，和原本一樣。
 

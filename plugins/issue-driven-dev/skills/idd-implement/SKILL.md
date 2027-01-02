@@ -431,7 +431,7 @@ idd-implement 是 **orchestration**（issue tracking、plan、checklist、body s
 > **要寫規格時（Step 0.6 決定 `change`，#480）**：plan 行要在 propose 之前就在 issue 上，中途斷掉的 run 重跑時，契約第 3 步才找得到點名這個 change 的 plan。誰貼 plan、要不要 propose，只有下面三種：
 >
 > - 本 skill 自己貼 plan、change 不存在 → 先貼下面的 Implementation Plan（含剛好一行 `**Spec plan**: change <名稱>`），再 `Skill(skill="spectra-propose", args="<change 名稱>：<需求>。輕量形式：不做 discuss、不寫 design。…")`，args 的寫法照契約第 3 步（寫得出檢查的 requirement 有 Example、測試帶標記；寫不出的不寫 Example，只寫一行 `No executable check:` 加理由；無人值守時附上那一段 UNATTENDED MODE）。呼叫之前照契約第 1 步的「呼叫 Spectra 的 skill」選跑法：session 沒有這個 skill、或 run 在另一個 clone 時照它的內文做，不停下（#560）。
-> - issue 上已有核准過的 plan（從 `idd-plan` 來或之後直接呼叫；下面那段印 `"approved_plan": true`，#500）→ 不另貼 plan，照它的 plan 行做：`change <名稱>` 就用這個名稱以輕量形式 propose（args 同上一項），`no-behaviour-change`、`third-party-clone`、`declined` 不 propose。args 的 `--spec-change <名稱>` 設成 `SPEC_CHANGE`；那段的結束碼不是 0（含不同名的 `mismatch`）就停下，不貼、不 propose。
+> - issue 上已有核准過的 plan（從 `idd-plan` 來或之後直接呼叫；下面那段印 `"approved_plan": true`，#500；同時印 `"unanswered": true` 的是 run 裡沒有人回答、照著做的 plan，做法相同，報告寫「沒有人核准」，#918）→ 不另貼 plan，照它的 plan 行做：`change <名稱>` 就用這個名稱以輕量形式 propose（args 同上一項），`no-behaviour-change`、`third-party-clone`、`declined` 不 propose。args 的 `--spec-change <名稱>` 設成 `SPEC_CHANGE`；那段的結束碼不是 0（含不同名的 `mismatch`）就停下，不貼、不 propose。
 > - change 已經開著（上次 propose 之後中斷，且最新的 plan 寫著同名的 `change`）→ 不再 propose，直接用它。
 >
 > ```bash
@@ -445,7 +445,7 @@ idd-implement 是 **orchestration**（issue tracking、plan、checklist、body s
 >
 > propose 之後（或沿用開著的 change 時），change 的 tasks 寫到哪裡，看最新那則 plan 的標題，只有下面兩種。標題看上面那段印的 `heading`（剛貼過 plan 就先重跑那段），不自己讀留言挑：`spec-change.py plan` 讀的就是有寫入權的帳號（`OWNER`、`MEMBER`、`COLLABORATOR`）或執行這次流程的帳號貼的最新那則 plan（#499、#510、#840）：
 >
-> - 標題是 `## Implementation Plan (Plan tier)`（`idd-plan` 貼、人核准過的那一則）→ 本 skill 不改這則留言。另貼一則留言，第一行 `## Spec tasks (change <名稱>)`，之後照 `tasks.md` 的順序每個 task 一行，不帶 checkbox（進度記在 `tasks.md`）；有寫入權的帳號或執行這次流程的帳號（上面那段用的同一條規則，#840）已經貼過這個標題的留言就不再貼，其他帳號貼的不算。貼法同下面的 Implementation Plan（經 `gh-egress.sh`）。
+> - 標題是 `## Implementation Plan (Plan tier)`（`idd-plan` 貼、照著做的那一則）→ 本 skill 不改這則留言。另貼一則留言，第一行 `## Spec tasks (change <名稱>)`，之後照 `tasks.md` 的順序每個 task 一行，不帶 checkbox（進度記在 `tasks.md`）；有寫入權的帳號或執行這次流程的帳號（上面那段用的同一條規則，#840）已經貼過這個標題的留言就不再貼，其他帳號貼的不算。貼法同下面的 Implementation Plan（經 `gh-egress.sh`）。
 > - 其他標題（本 skill 自己貼的 `## Implementation Plan`）→ 把那則留言的清單改成這個 change 的 tasks（照 `tasks.md` 的順序；那則留言是上面那段印的 `comment_id`，不另找同名的留言），`**Spec plan**:` 那一行原樣保留，不加第二行。
 >
 > 宣告 `no behaviour change` 時照下面原本的寫法，加一行 `**Spec plan**: no behaviour change (<a|b|c|d>)`。

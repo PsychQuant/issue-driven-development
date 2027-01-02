@@ -674,7 +674,7 @@ echo "→ Merged branch: $MERGED_BRANCH — $MERGED_BRANCH_SRC"
 | 使用者剛開始的 run；rest mode 與批次的外圈 | `no` |
 | rest mode 的每一張、批次的每一張：用外圈開始的那一份，整趟只等一次 | `yes` |
 | 同一個 run 再跑到這一步（例如 context 壓縮之後）：用原本那一份，不丟掉已經問的 | `yes` |
-| 填 `no` 被拒絕，而那份清單是先前被中斷的 run 留下的 | `replace` |
+| 填 `no` 被拒絕，而且知道那份清單是先前被中斷的 run 留下的（那個 run 可能還在跑；`replace` 會結束它的清單：沒回答的題目取預設，它之後的題目記進新的清單） | `replace` |
 
 ```bash
 # >>> begin-questions
@@ -697,7 +697,7 @@ esac
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run-questions.py" end   # one issue of a rest run or of a batch: add --join yes
 ```
 
-沒有跑到 `end` 就斷掉的 run（按了 Esc、出錯）：清單還開著。之後使用者自己叫的 skill 沒有 `UNATTENDED MODE` directive，會先結束那一份再照常發問（[`references/run-questions.md`](../../references/run-questions.md)〈什麼時候適用〉）；`AskUserQuestion` 還是被拒絕時，跑一次 `end`。
+沒有跑到 `end` 就斷掉的 run（按了 Esc、出錯）：清單還開著。之後使用者自己叫的 skill 沒有 `UNATTENDED MODE` directive，會停在那裡，什麼都不結束；知道那個 run 已經中斷，就照它印的用 `idd_end_leftover` 結束那一份，再跑，照常發問（[`references/run-questions.md`](../../references/run-questions.md)〈什麼時候適用〉）；`AskUserQuestion` 還是被拒絕時，跑一次 `end`。
 
 #### Step 0.3: Universal pre-flight gates
 
@@ -2145,14 +2145,14 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/keep-commits.sh" --cwd "$CWD" --issue "$N" -
 **乾淨的定義（#392，2026-11-10 的決定）**：gate 判 `clean` ＝ 報告判定 PASS、Blocking 為 0、In-scope fix 只剩 LOW／INFO／P3。這些沒擋住 merge 的列數在 gate JSON 的 `low_in_scope`。大於 0 時：
 
 - **不為它們改 branch**。合併的 commit 必須是這一輪審過的 commit；在乾淨的一輪之後再加修正，那些修正就沒有人審過。
-- 把它們**合成一張** follow-up issue（`Skill(skill="issue-driven-dev:idd-issue", …)`，標題寫明來自哪張 issue 的 verify，正文逐列引用報告），不是一列一張。issue 號記下來，Phase 6 的回報要列。
+- 把它們**合成一張** follow-up issue（呼叫與 args 照下面〈Follow-up findings〉，末尾的 directive 那一行也要有；標題寫明來自哪張 issue 的 verify，正文逐列引用報告），不是一列一張。issue 號記下來，Phase 6 的回報要列。
 - 接著照常進 Phase 4.5、Phase 5 與 Phase 5c。
 
 > **與 `idd-verify` Step 5a 的差異（#392）**：手動流程裡，In-scope fix 只有 LOW、INFO 或 P3 時，修完**不必**重跑 verify；有一列高於 LOW 時那一輪的判定是 FAIL，修完要再跑一輪（#891）。idd-all 的自動 merge 路徑裡，修過就**要**重跑：自動修的程式碼若沒被 verify 看過就自動進預設 branch，等於沒有人審過。
 
 **Follow-up findings**(設計決策 #4:auto-create issues):
 
-每個 P3/follow-up finding → 呼叫 `Skill(skill="issue-driven-dev:idd-issue", args="<title> --target $GITHUB_REPO --cwd $CWD")` 建新 issue(兩個都帶,理由見 Phase 1,#420),body 引用本次 verify report 原文。新 issue target main(不是當前 branch)。
+每個 P3/follow-up finding → 呼叫 `Skill(skill="issue-driven-dev:idd-issue", args="<title> --target $GITHUB_REPO --cwd $CWD")` 建新 issue(兩個都帶,理由見 Phase 1,#420),body 引用本次 verify report 原文。新 issue target main(不是當前 branch)。args 末尾加一行 `UNATTENDED MODE — called by /idd-all orchestrator. Suppress AskUserQuestion.`（與 Phase 1 相同）：少了它，`/idd-issue` 呼叫的 `/idd-clarify` 認不出自己在這個 run 裡，會停下來（#918）。
 
 **雲端 session（#778）**：follow-up issue 不自己開。印出每一張的標題與本文，照〈提問不擋住 run〉問（`--site cloud-new-issue`），他說好才開；沒人同意就不開，Phase 6 的 `Follow-ups:` 逐條列出（標題與報告裡的列號），寫明沒有開。
 
@@ -2320,6 +2320,12 @@ elif [ "$PATH_AXIS" = "PR" ]; then
     esac
   fi
   # <<< repo-setting
+  # #918: what the run waits for, as the close stage reads it. Without a list, or when it cannot be read, a person is needed too
+  QUESTION_WAITS=""
+  if [ "$RUN_REVIEW" = no ]; then
+    Q_RUN=$(jq -r '.questions.run // "none"' "$CWD/.claude/.idd/state/idd-all-run-$N.json" 2>/dev/null || echo none)
+    python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run-questions.py" check --issue "$N" --run "$Q_RUN" || QUESTION_WAITS=yes
+  fi
   # >>> verify-line
   if [ "$STOP_MODE_RUN" != none ] && [ "$STOP_MERGE" = yes ] && [ "$VERIFY_STATE" != clean ] && [ "$RUN_REVIEW" = no ]; then
     VERIFY_BOX="[x]"; VERIFY_LINE="Verify gate: ${VERIFY_STATE}, and stop mode ${STOP_MODE_RUN} stops here with a merge (see the latest verify report on issue #${N}). /idd-all merges this PR next if CI and the close-stage guardrails pass; the findings left are listed in a follow-up issue."
@@ -2340,6 +2346,9 @@ elif [ "$PATH_AXIS" = "PR" ]; then
   else
     VERIFY_BOX="[x]"; VERIFY_LINE="Verify gate clean — see the verify report on issue #${N}. /idd-all merges this PR next if CI and the close-stage guardrails pass."
   fi
+  case "${QUESTION_WAITS:-} $VERIFY_LINE" in "yes "*"/idd-all merges this PR next"*)   # without the reason: it can quote a question
+    VERIFY_LINE="Verify gate: ${VERIFY_STATE} (see the latest verify report on issue #${N}). A question of this run waits for a person, or its question list cannot be read: until that is settled /idd-all does not merge this PR. After the answer, run /idd-all on the issue again." ;;
+  esac
   # <<< verify-line
   # >>> waits-mark
   # #940: a later rest run takes over the open PRs of this account, and tells one that waits for a person by these words
@@ -2439,13 +2448,13 @@ EOF
   PRC=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" pr-check --cwd "$CWD" --issue "$N" --default "$DEFAULT_BRANCH" \
       ${REST_ROOT:+--rest-token} ${REST_ROOT:+"${TOKEN:-lost}"} ${PRC_PERSON:+--person-agreed} ${PRC_PERSON:+"$PRC_PERSON"} \
       --title-file "$PRC_DIR/title" --body-file "$PRC_DIR/body"); PRC_RC=$?
-  # #918: pr-check says ask (3). A person may agree to this exact text: the question list holds the answer, and a text that
-  # changed asks again. In a cloud session the signal that a person is here is needed too.
+  # #918: pr-check says ask (3). A person may agree to this exact text and commit: the question list holds the answer, and a
+  # text that changed, or a new commit, asks again. In a cloud session the signal that a person is here is needed too.
   if [ "$PRC_RC" = 3 ] && [ "$P5_REST" = no ]; then
-    PRC_SUBJECT="pr-check-$(idd_cloud_shown_sum "$PRC_DIR/title" "$PRC_DIR/body")"
+    PRC_SUBJECT="pr-check-$HEAD_SHA-$(idd_cloud_shown_sum "$PRC_DIR/title" "$PRC_DIR/body")"
     if { ! idd_is_cloud_session || [ "$(idd_cloud_interaction)" = attended ]; } \
         && python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run-questions.py" released --subject "$PRC_SUBJECT" >/dev/null 2>&1; then
-      echo "→ pr-check: $(printf '%s' "$PRC" | jq -r '.reason // empty' 2>/dev/null || true) — a person agreed to this text"; PRC_RC=0
+      echo "→ pr-check: $(printf '%s' "$PRC" | jq -r '.reason // empty' 2>/dev/null || true) — a person agreed to this text and commit"; PRC_RC=0
     else echo "→ pr-check asks: put the reason, the title and the body to the person (--site pr-check --subject $PRC_SUBJECT); after they agree run this block again, and without an answer go on to Phase 6"; fi
   fi
   rm -f "$PRC_DIR/title" "$PRC_DIR/body"; rmdir "$PRC_DIR"

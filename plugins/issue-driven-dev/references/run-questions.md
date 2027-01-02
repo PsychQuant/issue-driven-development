@@ -11,7 +11,7 @@
 
 其他情況照各 skill 原本的規則。`/idd-all-chain`（`--in-chain`）沒有問題清單，不適用。
 
-**使用者自己叫的 skill（沒有 directive）**不在 run 裡，即使清單還開著：那是被中斷的 run（按了 Esc、出錯）沒有跑到 `end` 留下的。先跑 `RQ active --directive no`，它結束那一份，再照常發問。`idd-plan`、`idd-diagnose`、`idd-clarify` 的區塊已經經由 `scripts/lib/unattended-state.sh` 的 `idd_in_run` 做了這件事，區塊的 `DIRECTIVE` 照 args 填。
+**清單還開著、args 沒有 directive**：不在 run 裡問，也不開選項框。可能是被中斷的 run（按了 Esc、出錯）留下的，也可能是還在跑的 run 在半路掉了那一行；`RQ active --directive no` 分不出來，所以以 1 結束，什麼都不結束。看這次是誰叫的：run 的步驟叫的，補上 directive 再跑；使用者自己叫的，用 `scripts/lib/unattended-state.sh` 的 `idd_end_leftover <資料夾>` 結束那一份，再照常發問；不知道就問使用者。`idd-plan`、`idd-diagnose`、`idd-clarify` 的區塊經由同一個檔的 `idd_in_run` 檢查，遇到時以 3 結束並印出這幾步，區塊的 `DIRECTIVE` 照 args 填。
 
 適用時不呼叫 `AskUserQuestion` 與 `EnterPlanMode`。它們會讓 run 停住，`hooks/run-question-guard.py` 也會拒絕。
 
@@ -55,7 +55,7 @@ IDD_QUESTION
 
 **他說「等一下，我在看」**（人在，但還沒有回答）：跑 `RQ present`。時間從頭算，題目還是沒回答。不要記成 `answer`：那會把擋合併的題目解開。
 
-要同意的是一段文字或一個 commit 時（`cloud-post`、`cloud-push`、`pr-check`），`ask` 帶 `--subject <文字的 idd_cloud_shown_sum，或 commit id>`；`plan-approval` 帶計畫的摘要。只有這四種帶 `--subject`。內容變了，先前的回答就不算，要重新問。關於同一個 `--subject` 的每一題都要是同意，才算同意：有一題沒人回答或回答不要，就不放行。他改變主意時，記在原來那一題。
+要同意的是一段文字或一個 commit 時（`cloud-post`、`cloud-push`、`pr-check`），`ask` 帶 `--subject <文字的 idd_cloud_shown_sum，或 commit id>`（Phase 5 的 `pr-check` 照抄區塊印的，裡面有 commit 也有文字的摘要）；`plan-approval` 帶計畫的摘要。只有這四種帶 `--subject`。內容變了，先前的回答就不算，要重新問。關於同一個 `--subject` 的每一題都要是同意，才算同意：有一題沒人回答或回答不要，就不放行。他改變主意時，記在原來那一題。
 
 同一題再問一次（`--subject` 與文字都相同）：還沒有人回答的，用原來那一題；已經回答過的是新的一題，會再問他。
 
@@ -103,8 +103,9 @@ session 已經不在時，直接改 GitHub 上的紀錄，再跑 `/idd-all #N`�
 ## 開始與結束
 
 - run 一開始跑 `RQ begin --repo <OWNER/REPO>`，記下它印的路徑，交給 `close-stage.py init --questions`。`rest` 的每一張與批次的每一張帶 `--join yes`，用同一份清單；同一個 run 再跑到這一步（context 壓縮之後）也帶。
-- 還有沒結束的清單時，不帶 `--join yes` 的 `begin` 會拒絕。那是先前被中斷的 run 留下的，才改帶 `--replace yes`：它先結束那一份。
+- 還有沒結束的清單時，不帶 `--join yes` 的 `begin` 會拒絕。另一個 run 可能還在跑；知道那是先前被中斷的 run 留下的，才改帶 `--replace yes`：它先結束那一份，沒回答的題目取預設，那個 run 若還在跑，之後的題目記進新的清單。
 - 每個 run 有自己的檔案，所以同一個 session 之後的 run 不會動到先前的：先前那個 run 的 close stage 可以再跑，題目也還能回答。
+- close stage 讀 `init` 記下的那一份，也讀之後的每一份（別的 session 接手 rest run 時的也算）裡關於同一個 repo、同一張 issue 的題目；讀不到就不合併。
 - 報告與 PR 本文用 `RQ report` 與 `RQ report --format pr` 列出每一題。PR 那一份不放使用者的原話。
 - 報告之後與每一條提早停下的路徑都跑 `RQ end`；`rest` 與批次裡的單張帶 `--join yes`（不結束），最後由外圈結束。
 - run 被中斷、又要在同一個 session 裡用選項框時，先跑 `RQ end`。

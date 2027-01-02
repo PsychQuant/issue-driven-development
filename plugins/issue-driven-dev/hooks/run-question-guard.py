@@ -18,9 +18,10 @@ TOOLS = {"AskUserQuestion", "EnterPlanMode"}
 REASON = (
     "A /idd-all run is going on in this session, and a question window would hold it (#918). Print the question instead: "
     "`python3 \"%s\" ask --site <site> --issue <N>`, copy what it prints into the "
-    "reply, and go on (references/run-questions.md). A plan is printed the same way, with --site plan-approval. When the "
-    "run is over already or was broken off, or a person called this skill themselves (it has no UNATTENDED MODE directive), "
-    "run `run-questions.py end` and call the tool again."
+    "reply, and go on (references/run-questions.md). A plan is printed the same way, with --site plan-approval. Only when "
+    "you know that the run is over or was broken off, because a person called this skill and no step of the run did, "
+    "run `run-questions.py end` and call the tool again. That the UNATTENDED MODE line is missing does not show it: a call "
+    "inside the run can have lost that line."
 )
 
 

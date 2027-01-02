@@ -112,6 +112,19 @@ clear_unattended "$G/ro"; ( unset IDD_ALL_UNATTENDED; is_unattended "$G/ro" ); a
   done
   assert_eq "… all cleared → attended" 1 "$(asked "$G/work/sub")"
   exit "$FAIL" ) || fail "is_unattended_for" "see above"
+# #918: a list is open and the directive is missing. A run that goes on and one that was broken off look the same
+# spec-example: run-questions / what idd_in_run answers
+( unset IDD_ALL_UNATTENDED; FAIL=0; export IDD_RUNS_DIR="$G/runs" CLAUDE_CODE_SESSION_ID=in-run; RQ="$HERE/../../run-questions.py"
+  tree run; mark_unattended "$G/run" idd-all; say() { (cd "$G" && idd_in_run "$1" "$G/run") 2> "$G/err"; echo $?; }
+  open() { python3 -I "$RQ" active > /dev/null && is_unattended "$G/run" && echo open; }
+  assert_eq "no list: not in a run, directive or not" "1 1" "$(say yes) $(say no)"
+  python3 -I "$RQ" begin --repo o/r > /dev/null
+  assert_eq "a list and the directive: in the run" 0 "$(say yes)"
+  assert_eq "a list and no directive: stop, and the list and the marker of the run stay" "3 open" "$(say no) $(open)"
+  assert_grep "… saying what to do when the run called the skill" "DIRECTIVE='yes'" "$(cat "$G/err")"
+  CMD="$(sed -n 's/^ *\(\. ".*idd_end_leftover.*\)$/\1/p' "$G/err")"; assert_grep "… and when a person did" "idd_end_leftover" "$CMD"
+  bash -c "$CMD" > /dev/null; assert_eq "… that command ends the list and removes the marker" "1 " "$(say no) $(open)"
+  exit "$FAIL" ) || fail "idd_in_run" "see above"
 NOGIT="$(git_fixture_mktemp)" || exit 1; touch "$NOGIT/.claude"; mark_unattended "$NOGIT" idd-all 2> "$G/err"; rc=$?
 assert_exit "neither can be written: mark_unattended says so with its exit code" 1 "$rc"
 assert_grep "… and one line that names the file" "could not be written ($NOGIT/.claude/.idd/state/unattended.json)" "$(cat "$G/err")"

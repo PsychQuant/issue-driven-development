@@ -21,8 +21,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `scripts/run-questions.py` and `references/run-questions.md`. The pull request shows neither your words nor the text of
   a question that asks for your agreement. When you say that you are still reading, the wait begins anew. You can answer
   after the run too; the next run asks again about a clarity question nobody answered. A run that was broken off does not
-  silence a skill you call afterwards: that skill ends the leftover list and asks as always. Not tried yet: whether what you type on a phone or in the
-  browser reaches the run while it waits; the reference says what to do where it does not. Change
+  silence a skill you call afterwards: that skill stops and says how to end the leftover list, and then asks as always.
+  The close stage also reads the lists that were begun after the run was recorded, for instance by a new session that took
+  a rest run over. A plan nobody answered gets the line `**Approval**: nobody answered`, and `spec-change.py plan` reports
+  it as `unanswered`, so that it does not pass for one you approved. Not tried yet: whether what you type on a phone or in
+  the browser reaches the run while it waits; the reference says what to do where it does not. Change
   `idd-918-questions-do-not-block`.
 - **`/idd-release`: what the next version holds, and a person decides whether it goes out (#1004).** For a repository that
   publishes its own plugins with `.claude-plugin/marketplace.json`. It lists every merge since the installed version with
@@ -37,7 +40,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   when a path it changed has an owner other than the account of the run, or when the file cannot be read or judged; the
   reason names the paths and no owner. It looks at the same before a push to a pull request that is open, and before rest
   mode takes one over; a push to a pull request into another branch than the default one asks as well. After a person agreed
-  in the conversation, `pr-check --person-agreed yes` lets a run that names its issue push to its open pull request. A later rule that takes an owner back is not looked at, so it can ask when GitHub would not.
+  in the conversation, a run that names its issue pushes to its open pull request; it reads the consent for that commit from
+  its question list. A later rule that takes an owner back is not looked at, so it can ask when GitHub would not.
   `rest-queue.py start` says when the repository has such a file, and `--codeowners-agreed` records that a person agreed,
   for that run alone, that owners are asked for a review; pull requests that only an owner held back are looked at again. A
   pull request that changes a file with an owner, or waits for a review by a person or a team, is not merged by the run any

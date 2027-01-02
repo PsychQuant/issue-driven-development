@@ -38,8 +38,12 @@ assert_eq "that run ended: unattended again" "true" "$(decide no)"
 ( . "$PLUGIN/scripts/lib/unattended-state.sh"; clear_unattended "$R" )
 assert_eq "the state file cleared again: attended" "false" "$(decide no)"
 ( . "$PLUGIN/scripts/lib/unattended-state.sh"; mark_unattended "$R" idd-all ) 2> /dev/null; python3 -I "$PLUGIN/scripts/run-questions.py" begin --repo o/r > /dev/null
-assert_eq "a run was broken off, and a person calls the skill: attended" "false" "$(decide no no 2> /dev/null)"
-python3 -I "$PLUGIN/scripts/run-questions.py" active > /dev/null; assert_exit "… and its list is ended" 4 $?
-assert_eq "… with its marker" "false" "$(decide no)"
+OUT="$(decide no no 2> "$W/err")"; assert_eq "a list is open and the directive is missing: the step stops" "3 " "$? $OUT"
+python3 -I "$PLUGIN/scripts/run-questions.py" active > /dev/null; assert_exit "… the list of the run stays" 0 $?
+( . "$PLUGIN/scripts/lib/unattended-state.sh"; idd_end_leftover "$R" ) > /dev/null
+assert_eq "the run was broken off, and what it left is ended: attended" "false" "$(decide no no)"
+# the calls of a run that lead here carry the directive
+assert_eq "idd-all gives the directive to every idd-issue it calls" 2 "$(grep -c 'args 末尾加一行 `UNATTENDED MODE — called by /idd-all orchestrator. Suppress AskUserQuestion.`.*idd-issue' "$PLUGIN/skills/idd-all/SKILL.md")"
+assert_grep "… and idd-issue passes it on" "+ the UNATTENDED MODE line" "$(grep 'idd-clarify", args=' "$PLUGIN/skills/idd-issue/SKILL.md")"
 
 print_summary "clarify-unattended"

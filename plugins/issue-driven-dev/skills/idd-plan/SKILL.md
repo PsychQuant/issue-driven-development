@@ -361,7 +361,7 @@ python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/target-place.py" sweep --repo '<owner/
 
 ### Step 4: EnterPlanMode → present plan → ExitPlanMode for approval
 
-**先看是不是在 run 裡（#918）**：把 Step 2 貼出的 Implementation Plan 全文用 Write 工具寫到 repo 以外的暫存檔，再跑這一段。使用者自己叫 `/idd-plan` 時 `DIRECTIVE` 是 `no`：它會先結束被中斷的 run 留下的問題清單，計畫照常要人核准。
+**先看是不是在 run 裡（#918）**：把 Step 2 貼出的 Implementation Plan 全文用 Write 工具寫到 repo 以外的暫存檔，再跑這一段。使用者自己叫 `/idd-plan` 時 `DIRECTIVE` 是 `no`，計畫照常要人核准。結束碼 3：這個 session 有一份還沒結束的問題清單，而 args 沒有 directive（#918）。什麼都不問，照它印的做，再跑同一個區塊。
 
 ```bash
 CWD='<CWD>'; PLAN='<FILE>'; DIRECTIVE='<yes|no>'   # 區塊自己帶值（#414），保留單引號；CWD 沒有帶 `--cwd` 就是目前的資料夾；DIRECTIVE：args 帶 UNATTENDED MODE directive 寫 yes，沒有寫 no
@@ -371,6 +371,7 @@ case "$DIRECTIVE" in yes|no) ;; *) echo "Step 4: DIRECTIVE was not filled in: ye
 if idd_in_run "$DIRECTIVE" "$CWD"; then
   SUBJECT=$(idd_cloud_shown_sum "$PLAN") && [ -n "$SUBJECT" ] || { echo "Step 4: the digest of the plan could not be computed" >&2; exit 1; }
   echo "→ Step 4: in a run: print the plan and ask (--site plan-approval --subject plan-$SUBJECT)"
+elif [ $? = 3 ]; then exit 3   # a list is open and the directive is missing: the lines above say what to do
 elif [ "$DIRECTIVE" = yes ]; then echo "→ Step 4: a run without a question list: nobody is asked; go on as if nobody answered"
 else echo "→ Step 4: not in a run: EnterPlanMode"; fi
 ```
@@ -380,7 +381,7 @@ else echo "→ Step 4: not in a run: EnterPlanMode"; fi
 - 核准 → 照 Step 5 的 Approved。
 - 修改 → 改 Implementation Plan 留言與那個暫存檔，再跑一次上面的區塊，用新的 `--subject` 再問一次：改過的計畫是新的一題，先前的回答不算數。
 - 不做 → 照 Step 5 的 Aborted，run 停下。
-- 沒人回答 → 照 Step 5 的 Approved 往下，並在 Implementation Plan 留言加一行 `**Approval**: 沒有人回答，照計畫實作（/idd-all run）`。沒有核准的計畫不擋合併。
+- 沒人回答 → 照 Step 5 的 No answer 往下。沒有核准的計畫不擋合併。
 
 **印出 `not in a run` 時**，呼叫 `EnterPlanMode` 工具進入 plan mode（read-only tool set 鎖定）。然後在 plan-mode 的視窗呈現完整 Implementation Plan markdown，並透過 `ExitPlanMode` 提交給 user approve。
 
@@ -411,7 +412,8 @@ else echo "→ Step 4: not in a run: EnterPlanMode"; fi
 
 | User response | 行為 |
 |---------------|------|
-| Approved | code issue 要寫規格時，先把這則 Implementation Plan 留言的 `**Spec plan**: proposed (change <名稱>)` 改成 `**Spec plan**: change <名稱>`（改自己的留言；這一行才是核准的紀錄），再進 Step 6 — chain to `/idd-implement` |
+| Approved | code issue 要寫規格時，先把這則 Implementation Plan 留言的 `**Spec plan**: proposed (change <名稱>)` 改成 `**Spec plan**: change <名稱>`（改自己的留言；這一行記照哪個 change 做），留言裡有 `**Approval**: nobody answered` 就拿掉，再進 Step 6 — chain to `/idd-implement` |
+| No answer（只有 run 裡，#918） | 做的事與 Approved 相同，但是沒有人核准：改留言的同一次，在 `**Spec plan**` 那一行下面加一行 `**Approval**: nobody answered`（照抄；沒有 `**Spec plan**` 行就加在最後），再進 Step 6。`spec-change.py plan` 由這一行印出 `"unanswered": true`；報告寫「沒有人回答，照計畫做」，不寫「核准」 |
 | Revised (with feedback) | 修改 Implementation Plan comment（用 `gh api PATCH` 更新原 comment 而非新 comment 避免散亂），再次 `EnterPlanMode` 呈現新版 |
 | Aborted | phase 留在 `diagnosed`，不改成 `needs-fix`：`needs-fix` 只表示 verify 沒過，`idd-list` 與 `idd-update` 都這樣讀，寫上去會讓清單建議去查 verify 的失敗（#500）。順序是先貼、後同步：**先** post 一個以 `## Plan Aborted` 為標題的 comment（`idd-update` 與 `idd-list` 看到它，就不再把前面那則計畫算成 `planning`），貼成功之後**再**跑 `/idd-update #NNN` 同步 Current Status；反過來的話，同步當下還看不到中止說明，phase 會被寫成 `planning`。session 還在 plan mode、寫入被 runtime 拒絕時不重試，也不跑 `/idd-update`：告訴使用者中止說明還沒貼、issue 仍顯示 `planning`，離開 plan mode 後再貼、再同步。comment 的內文說明「Plan tier deliberation 中止：{reason}；建議重新 `/idd-diagnose #NNN` 或調整 Complexity」。〈開著的 change 先問〉印過 `→ tree lock: taken` 時，用 `bash "${CLAUDE_PLUGIN_ROOT}/scripts/idd-tree-lock.sh" release --repo '<CWD>' --session-of "$PPID"` 釋放，`<CWD>` 填同一個工作樹（#497）。要寫規格的 code issue，plan 行留在 `proposed`（#480）。這張 issue 有開著的 `idd-<N>-` change 時，之後的 `idd-implement` 照契約第 3 步停下，不 propose、不 apply，要人重跑 `/idd-plan`；沒有開著的 change 時（中止之後通常如此）這一行不擋任何 run，之後的 `idd-implement` 照它的 Step 0.6 重新決定，可能直接 propose、apply（要不要擋住未核准的 plan 在 #496）。**type=meeting 改說**「Meeting Plan 中止：{reason}；調整議程後重跑 `/idd-plan #NNN`，或直接 `/idd-close #NNN`（close gate 退回 Diagnosis 的 Phase C）」——meeting 沒有 Complexity 可調（#383 verify r2） |
 
@@ -419,7 +421,7 @@ else echo "→ Step 4: not in a run: EnterPlanMode"; fi
 
 > **`type=meeting` → 跳過本步（skip-chain，#57）**：判斷依據同 Step 2，是 Step 1 gate 的 `TYPE=meeting`，不重新從 label 或本文解析（#383 verify r5）。meeting 是 user-driven deliberation，不是 TDD loop。`type=meeting` 的 plan 用 **meeting-adapted Plan body** schema（Phase A/B/C 審議計畫：議程 → 決策點 → 行動項，非 code-centric 的 Files & Changes），且 **不 chain 到 /idd-implement**（輸出不含對 `/idd-implement` 的邀請 / 呼叫）。plan 過 user approve 後即結束於 deliberation artifact；closing 走 decision→action mapping、無 `/idd-verify` TDD pass（見 idd-close）。以下 chain 僅適用於 code-centric（bug / feature / refactor）plan。
 
-User approved → invoke idd-implement skill 繼續 TDD loop：
+User approved，或 run 裡沒有人回答（#918）→ invoke idd-implement skill 繼續 TDD loop：
 
 ```
 Skill(skill="issue-driven-dev:idd-implement", args="#NNN")                          # 不寫規格時
@@ -489,7 +491,7 @@ idd-plan #NNN
               └─ Step 5.5: PR (if PR path) / Step 6: idd-update phase=implemented
 ```
 
-idd-implement 偵測到 issue 上最新的 plan 是本 skill 貼、人核准過的那一則（`spec-change.py plan` 印 `"approved_plan": true`，#500）就不另貼 plan，避免 plan duplication；要寫規格時的 propose 仍在它的 Step 2 做。
+idd-implement 偵測到 issue 上最新的 plan 是本 skill 貼、照著做的那一則（`spec-change.py plan` 印 `"approved_plan": true`，#500；人核准過，或 run 裡沒有人回答，後者另印 `"unanswered": true`，#918）就不另貼 plan，避免 plan duplication；要寫規格時的 propose 仍在它的 Step 2 做。
 
 ## 與 idd-all 的整合
 

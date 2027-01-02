@@ -78,6 +78,16 @@ def path_of(session, run):
     return pointer_of(session)[:-len("json")] + run + ".json"
 
 
+def path_of_run(session, run):
+    """The list of the run, of this session or else of the one that has it: a new session goes on with a rest run."""
+    path = path_of(session, run)
+    if not os.path.lexists(path) and os.path.isdir(folder()):
+        for name in sorted(os.listdir(folder())):
+            if name.endswith(f".{run}.json"):
+                return os.path.join(folder(), name)
+    return path
+
+
 def last_path(session):
     """The list of the last run of the session; None when the session had none."""
     data = _json(pointer_of(session))
@@ -217,6 +227,50 @@ def merge_block(path, run, issue):
             return f"question {q['id']} ({q['site']}) was answered after the work was done, and the work does not follow the answer yet"
         if q["class"] == "intent" and q["state"] != "answered":
             return f"question {q['id']} ({q['site']}) about what the issue means has no answer: {' '.join(q['question'].split())[:80]}"
+    return ""
+
+
+def _holds(q):
+    """Whether this question alone keeps its issue from being merged."""
+    return q["state"] == "redo" or (q["class"] == "intent" and q["state"] != "answered")
+
+
+def later_block(path, session, repo, issue, since):
+    """Why a question in another list than the one at `path` holds the merge of the issue; "" when none does. The questions of
+    a run can go into another list after its record was made: a new session took a rest run over, or the list was begun again.
+    So every list counts, of this session and of any other, that names this repository: a question of it about this issue that
+    was asked at `since` or later (the text of a time). A question without a number is none of them: the record
+    was made for a known issue. A list written since then that cannot be read holds: it cannot be told what it asks."""
+    unknown = "so it cannot be told whether a question about this issue waits for a person"
+    if not _time(since, none=False):
+        return f"the run record does not say when it was made, {unknown}"
+    try:
+        names = sorted(os.listdir(folder()))
+    except FileNotFoundError:
+        return ""
+    except OSError as exc:
+        return f"the folder of the question lists cannot be read ({exc.strerror}), {unknown}"
+    for name in names:
+        other, parts = os.path.join(folder(), name), name.split(".")
+        if (len(parts) != 3 or parts[2] != "json" or not SESSION_RE.fullmatch(parts[0]) or not RUN_RE.fullmatch(parts[1])
+                or os.path.realpath(other) == os.path.realpath(path)):
+            continue
+        try:
+            data = load(other)
+        except Unreadable as exc:
+            try:
+                if os.lstat(other).st_mtime < seconds(since):   # nobody wrote to it since
+                    continue
+            except OSError:
+                pass
+            return f"{exc} ({name}), {unknown}"
+        if data is None or (isinstance(data.get("repo"), str) and data["repo"].casefold() != repo.casefold()):
+            continue
+        for q in data["questions"]:
+            if q["issue"] == int(issue) and _holds(q) and seconds(q["asked_at"]) >= seconds(since):
+                whose = "this session" if parts[0] == session else "another session"
+                return (f"question {q['id']} ({q['site']}) in a later question list of {whose} "
+                        + ("was answered, and the work does not follow the answer yet" if q["state"] == "redo" else "has no answer"))
     return ""
 
 
