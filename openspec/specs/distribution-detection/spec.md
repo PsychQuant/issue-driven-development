@@ -8,7 +8,7 @@ How `idd-close` Step 6.5 decides whether the repository being closed ships throu
 
 ### Requirement: Marketplace membership is judged from path and repository sources
 
-`idd-close` Step 6.5 SHALL decide whether the repository being closed is a plugin of a marketplace by running `scripts/marketplace-members.py scan --repo-root <root> [--cwd <dir>]`, which is the only implementation of that decision: the skill, `references/distribution-detection.md` and `scripts/lib/resolve-plugin-candidates.sh` SHALL call it and SHALL NOT carry a filter of their own over `marketplace.json`.
+`idd-close` Step 6.5 SHALL decide whether the repository being closed is a plugin of a marketplace with `scripts/distribution-sync.py detect`, which runs `scripts/marketplace-members.py scan --repo-root <root> [--cwd <dir>]`. The scan is the only implementation of that decision: `scripts/distribution-sync.py` and `scripts/lib/resolve-plugin-candidates.sh` SHALL call it, and neither they nor the skill nor `references/distribution-detection.md` SHALL carry a filter of their own over `marketplace.json`.
 
 The command SHALL read each `.claude-plugin/marketplace.json` from the repository root up to `$HOME` (or `/`), and SHALL stop at the first one that lists the repository. It SHALL NOT look for a `marketplace.json` anywhere else.
 
@@ -73,12 +73,14 @@ Every other entry is not judged: the source types `npm`, `archive` and `command`
 | entry `source` | origin of the repository |
 | --- | --- |
 | `git-subdir`, `url` a full https URL, beside an entry for another repository | the same URL |
-| `github`, `repo` `acme/tool` | `https://github.com/acme/tool.git`; `https://github.com/Acme/Tool`; `git@github.com:acme/tool.git` |
+| `github`, `repo` `acme/tool` | `https://github.com/acme/tool.git`; `https://github.com/Acme/Tool`; `git@<host>:acme/tool.git` |
 | `url`, `https://github.com/acme/tool` | `https://github.com/acme/tool.git` |
-| `url`, `git@github.com:acme/tool.git` | `https://github.com/acme/tool` |
+| `url`, `git@<host>:acme/tool.git` | `https://github.com/acme/tool` |
 | `url`, on another host | the same URL on that host |
 | `git-subdir`, `url` the shorthand `acme/tool` | `https://github.com/acme/tool.git` |
-| `git-subdir`, `url` an https URL | `ssh://git@github.com/acme/tool.git` |
+| `git-subdir`, `url` an https URL | `ssh://git@<host>/acme/tool.git` |
+
+In the table `<host>` stands for github.com.
 
 - **GIVEN** a marketplace directory with the entry of the row, and the repository below it with the origin of the row
 - **WHEN** the scan runs
@@ -114,17 +116,18 @@ Every other entry is not judged: the source types `npm`, `archive` and `command`
 - **WHEN** the scan runs
 - **THEN** the exit status is 0, the verdict is `undetermined`, and the `unjudged` row is `marketplace.json` with `not valid JSON` or `plugins is not a list`
 
-
 <!-- @trace
-source: idd-815-bare-name-under-plugin-root
-updated: 2026-12-21
+source: idd-781-idd-close-smaller
+updated: 2027-01-02
 code:
-  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/distribution-sync.py
   - plugins/issue-driven-dev/skills/idd-close/SKILL.md
-  - plugins/issue-driven-dev/scripts/marketplace-members.py
   - plugins/issue-driven-dev/references/distribution-detection.md
+  - plugins/issue-driven-dev/scripts/marketplace-members.py
+  - plugins/issue-driven-dev/CHANGELOG.md
 tests:
   - plugins/issue-driven-dev/scripts/tests/marketplace-members/test.sh
+  - plugins/issue-driven-dev/scripts/tests/distribution-sync/test.sh
 -->
 
 ---
@@ -161,7 +164,7 @@ tests:
 ---
 ### Requirement: The audit line says when detection did not judge
 
-When Step 6.5 finds nothing to sync, the `- **Detected**:` line of the `### Distribution Sync` audit SHALL be one of these texts and no other:
+When Step 6.5 finds nothing to sync, the `- **Detected**:` line of the `### Distribution Sync` audit, which `scripts/distribution-sync.py` writes, SHALL be one of these texts and no other:
 
 | text | when |
 | --- | --- |
@@ -181,19 +184,19 @@ The audit SHALL NOT read `not a distribution repo` when the scan did not judge. 
 
 ##### Example: the audit line of idd-close Step 6.5
 
-- **GIVEN** the Step 6.5 detection block of `idd-close` as written, a stand-in for `gh` that keeps the patched comment, and the fixture repositories of the Examples above
-- **WHEN** the block runs in bash, in `/bin/bash` 3.2 and in zsh
+- **GIVEN** the two commands of Step 6.5 as `idd-close` writes them (`distribution-sync.py detect` and `distribution-sync.py record`), with their placeholders filled in, a stand-in for `gh` that keeps the patched comment, and the fixture repositories of the Examples above
+- **WHEN** they run in bash, in `/bin/bash` 3.2 and in zsh
 - **THEN** a `git-subdir` member gives `plugin` with the entry's name and writes no audit before the prompt
 - **AND** with `IDD_DISTRIBUTION_SYNC_PROMPT=false` the audit has `- **Detected**: plugin` and the bullet for the other, unjudged entry
 - **AND** an `npm`-only marketplace gives `n/a` with `not determined: 1 marketplace entry could not be judged (skipped)`, the bullet between the Detected line and the At line, and no `not a distribution repo`
 - **AND** a repository without a marketplace gives `not a distribution repo (skipped)` and no bullet
-- **AND** a plugin root without the script gives `not determined: the marketplace check gave no answer (skipped)`
+- **AND** a plugin root without `marketplace-members.py` gives `not determined: the marketplace check gave no answer (skipped)`
 - **AND** a `github` member with an MCP wrapper gives `plugin+mcp`, and a host with three plugins gives `plugin` with the first candidate as the name
 
 ##### Example: the audit of a host close
 
-- **GIVEN** the same block and the host of the Examples above
-- **WHEN** it runs with the issue number 31, 42, 64 (from inside `plugins/beta`) and 97
+- **GIVEN** the same commands and the host of the Examples above
+- **WHEN** they run with the issue number 31, 42, 64 (from inside `plugins/beta`) and 97
 - **THEN** 31 gives `n/a` with `- **Detected**: no plugin touched (skipped)` and the `- **Commits read**:` bullet, and no `not a distribution repo`
 - **AND** 42 gives `plugin` with the name `alpha`, 64 gives `plugin` with the name `beta`, and 97, which no commit cites, gives `plugin` with the name `alpha`
 - **AND** a host with a wrapper in `bin/` and an untouched plugin gives `cli`, and with the prompt switched off its audit has `- **Detected**: cli` and the `- **Commits read**:` bullet
@@ -201,31 +204,28 @@ The audit SHALL NOT read `not a distribution repo` when the scan did not judge. 
 
 ##### Example: the audit of an issue that left no change
 
-- **GIVEN** the same block, a host with plugins, and a `no-repo-change.py` that answers `none` for issue 97
-- **WHEN** the block runs with the issue number 97
+- **GIVEN** the same commands, a host with plugins, and a `no-repo-change.py` that answers `none` for issue 97
+- **WHEN** they run with the issue number 97
 - **THEN** the type is `n/a`, nothing is asked, and the audit has `- **Detected**: no change in the repository (skipped)`
 
-
 <!-- @trace
-source: idd-866-done-without-a-change
-updated: 2026-12-22
+source: idd-781-idd-close-smaller
+updated: 2027-01-02
 code:
-  - plugins/issue-driven-dev/scripts/no-repo-change.py
+  - plugins/issue-driven-dev/scripts/distribution-sync.py
   - plugins/issue-driven-dev/skills/idd-close/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
-  - plugins/issue-driven-dev/references/spec-wrapper.md
-  - plugins/issue-driven-dev/references/agent-routing.md
+  - plugins/issue-driven-dev/references/distribution-detection.md
+  - plugins/issue-driven-dev/scripts/marketplace-members.py
   - plugins/issue-driven-dev/CHANGELOG.md
 tests:
-  - plugins/issue-driven-dev/scripts/tests/no-repo-change/test.sh
-  - plugins/issue-driven-dev/scripts/tests/close-routing-outcome/test.sh
   - plugins/issue-driven-dev/scripts/tests/marketplace-members/test.sh
+  - plugins/issue-driven-dev/scripts/tests/distribution-sync/test.sh
 -->
 
 ---
 ### Requirement: In a marketplace host only the plugins the issue touched are candidates
 
-`scripts/marketplace-members.py scan` SHALL accept `--issue N` and, with it, `--github-repo R`; `idd-close` Step 6.5 SHALL pass the number of the issue being closed and the repository the issue lives in. In a marketplace host the command SHALL narrow the candidates to the plugins whose source directory holds a file that the issue's change touched. A changed file is inside a source directory when its path is that directory or below it; a path that only begins with the directory's name is not inside it. When the change touched `.claude-plugin/marketplace.json` itself, every candidate SHALL be kept.
+`scripts/marketplace-members.py scan` SHALL accept `--issue N` and, with it, `--github-repo R`; `scripts/distribution-sync.py detect`, which `idd-close` Step 6.5 runs, SHALL pass the number of the issue being closed and the repository the issue lives in. In a marketplace host the command SHALL narrow the candidates to the plugins whose source directory holds a file that the issue's change touched. A changed file is inside a source directory when its path is that directory or below it; a path that only begins with the directory's name is not inside it. When the change touched `.claude-plugin/marketplace.json` itself, every candidate SHALL be kept.
 
 Narrowing removes a sync offer without asking, so it SHALL happen only when all six of these hold. The list is closed; when any of them does not hold, the candidates SHALL be the ones the command prints without `--issue`, and a case SHALL NOT be narrowed by its likeness to one of these:
 
@@ -323,25 +323,100 @@ The wrapper half of the detection is not changed: a host with a release wrapper 
 - **AND** without `--github-repo` the stand-in is not called and the note has no `read from` clause
 
 <!-- @trace
-source: idd-816-fix1
-updated: 2026-12-21
+source: idd-781-idd-close-smaller
+updated: 2027-01-02
 code:
-  - plugins/issue-driven-dev/scripts/marketplace-members.py
-  - plugins/issue-driven-dev/scripts/idd-clone.py
-  - plugins/issue-driven-dev/scripts/lib/issueprs.py
-  - plugins/issue-driven-dev/references/worktree-isolation.md
-  - plugins/issue-driven-dev/scripts/idd-ci-gate.sh
+  - plugins/issue-driven-dev/scripts/distribution-sync.py
+  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
   - plugins/issue-driven-dev/references/distribution-detection.md
-  - plugins/issue-driven-dev/scripts/lib/workdirs.py
-  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/scripts/marketplace-members.py
   - plugins/issue-driven-dev/CHANGELOG.md
-  - plugins/issue-driven-dev/scripts/ic-stale.py
 tests:
-  - plugins/issue-driven-dev/scripts/tests/issue-prs/test.sh
   - plugins/issue-driven-dev/scripts/tests/marketplace-members/test.sh
-  - plugins/issue-driven-dev/scripts/tests/ic-stale/test.sh
-  - plugins/issue-driven-dev/scripts/tests/cloud-session/test.sh
-  - plugins/issue-driven-dev/scripts/tests/ci-gate-stopped/test.sh
-  - plugins/issue-driven-dev/scripts/tests/idd-clone-cleanup/test.sh
-  - plugins/issue-driven-dev/scripts/tests/idd-workdirs/test.sh
+  - plugins/issue-driven-dev/scripts/tests/distribution-sync/test.sh
+-->
+
+---
+### Requirement: Step 6.5 finds and records through one script
+
+`idd-close` Step 6.5 SHALL take what it knows about the distribution from `scripts/distribution-sync.py detect` and SHALL write the `### Distribution Sync` audit with `scripts/distribution-sync.py record`. Neither the skill nor `references/distribution-detection.md` SHALL hold a copy of what the script does. The question to the person, the gate on remote CI and the call of the skills that publish stay in the skill.
+
+`detect` SHALL judge the repository whose working tree the command runs in, or the one of `--repo-root`; `--cwd` SHALL only decide which of several plugins comes first. It SHALL print one JSON object with the type, the plugin, the candidates, the text of the `- **Detected**:` line, the further lines of the audit, and `ask`, and SHALL keep the same object in a file that `record` reads. `ask` SHALL be `true` only when there is something to sync and `IDD_DISTRIBUTION_SYNC_PROMPT` is not `false`; the object then also holds the labels of the three answers and the skills that publish, a binary before the plugin that points at it.
+
+`record` SHALL compose the audit from that file and the answer, append it to the closing comment as it stands on GitHub, and send the whole comment through `scripts/gh-egress.sh`, with the names Step 4 had confirmed. The issue is closed by then: a comment that cannot be read or changed SHALL be a warning and exit 0. When the wrapper refuses because a person sees the text first (its exit 16 or 17), the text SHALL be kept in a file, and the command that sends that file SHALL be printed.
+
+Each of the two SHALL stand in the skill as one command whose values are placeholders in single quotes. A placeholder that was not filled in SHALL end the command with exit 2, before GitHub is asked for anything. Step 4 SHALL print the number of the closing comment, which `record` needs.
+
+#### Scenario: a close in a repository that is not distributed
+
+- **WHEN** no marketplace lists the repository and no file in its `bin/` downloads a release
+- **THEN** nobody is asked, and the closing comment gets `- **Detected**: not a distribution repo (skipped)`
+
+##### Example: the script answers as the block did
+
+- **GIVEN** the bash that stood in Step 6.5 until this script, kept beside the test, and repositories for every type: wrappers with and without an extension, a compiled binary, a file below a folder of `bin/`, plugins with and without a wrapper, a host whose issue touched none, one or both of its plugins, an entry that is not judged, and a folder that is no git repository
+- **WHEN** the bash and the script run for the same repository and the same issue
+- **THEN** the type, the plugin and the candidates are the same, and so are the arguments and the comment that reach `gh-egress.sh`
+- **AND** the same holds when the working directory was deleted, when the scan is missing, when a candidate has no name, and when the question is switched off
+
+#### Scenario: the person answers the question
+
+- **WHEN** something can be synced and the person picks one of the three answers
+- **THEN** the audit names the answer, and the command that publishes
+
+##### Example: the audit of each choice
+
+| `--choice` | `- **Choice**:` | `- **Outcome**:` |
+| --- | --- | --- |
+| `chain` | `chain to <commands> now` | ``invoked `<commands>`, see chained skill output above`` |
+| `skip` | `skip — I'll sync manually later` | ``pending — run `<commands>` when ready`` |
+| `not-applicable` | `not applicable — this issue doesn't ship` | `this fix doesn't reach user-facing distribution surface` |
+| `held` | no such line; `- **Detected**:` ends with `; held, remote CI not green` | no such line |
+
+- **GIVEN** a repository of each type (`plugin`, `mcp`, `cli`, `plugin+mcp`, `plugin+cli`), where `<commands>` are the skills that publish it, in their order
+- **WHEN** `record` runs with the choice of the row
+- **THEN** the audit has the lines of the row, and for the first three it is the one the old bash wrote
+- **AND** with `--candidate 2` in a host with two plugins the command names the second one
+
+#### Scenario: the closing comment cannot be changed
+
+- **WHEN** GitHub does not give the comment, or `gh-egress.sh` refuses it
+- **THEN** the close is complete, and a warning says that the audit is missing
+
+##### Example: a lost audit does not stop the close
+
+| case | exit | what is left |
+| --- | --- | --- |
+| no `--comment-id` | 0 | a warning; nothing was read |
+| the comment cannot be read | 0 | a warning; nothing was sent |
+| `gh-egress.sh` ends with 1, 10 or 11 | 0 | a warning with that number |
+| `gh-egress.sh` ends with 16 or 17 | 0 | a warning, the whole text in a file, and the command that sends it with `--shown`, the privacy level and the confirmed names |
+| a question without `--choice`, a choice where nothing was asked, a candidate that is not in the list, a note of two lines, a file that `detect` did not write | 2 | nothing was read and nothing was sent |
+
+#### Scenario: a command of the skill is run as it is written
+
+- **WHEN** an agent runs a command of Step 6.5 and leaves a placeholder in it
+- **THEN** the command stops and names the value, and no audit is written for the wrong issue
+
+##### Example: placeholders stop the two commands
+
+- **GIVEN** the two bash blocks that name `distribution-sync.py` in `idd-close`, each of them one command
+- **WHEN** they run as written in bash and in zsh
+- **THEN** the exit status is 2, nothing is printed on stdout, GitHub is not asked, and stderr says that the value was not filled in
+- **AND** with the values filled in, `detect` prints its answer and `record` sends the comment
+
+<!-- @trace
+source: idd-781-idd-close-smaller
+updated: 2027-01-02
+code:
+  - plugins/issue-driven-dev/scripts/distribution-sync.py
+  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
+  - plugins/issue-driven-dev/references/distribution-detection.md
+  - plugins/issue-driven-dev/scripts/marketplace-members.py
+  - plugins/issue-driven-dev/CHANGELOG.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/distribution-sync/test.sh
+  - plugins/issue-driven-dev/scripts/tests/marketplace-members/test.sh
+  - plugins/issue-driven-dev/scripts/tests/distribution-detection/test.sh
+  - plugins/issue-driven-dev/scripts/tests/close-cloud/test.sh
 -->
