@@ -73,6 +73,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Binary files … differ`, its lines are put into the diff, up to 200,000 bytes a round. The prompt of each seat names the files
   whose content is still not shown, such as pictures; one that nobody read is reported as not reviewed. Changes
   `idd-887-lens-prompt`, `idd-887-integration-findings-d`, `idd-887-integration-findings-h`.
+- **A verify round that was cut off goes on from what its reviewers had saved (#417).** With parallel-ai-agents 2.26.0 or newer
+  the reviewers of the workflow engine save what they find while they work. When the engine stops before it is done,
+  `/idd-verify` lists on the terminal how far each reviewer came and what it found (for Codex: where its answer is), posts
+  nothing, tags nothing, keeps the round and ends with `Verify stopped: workflow engine …`; `/idd-all` stops there. The next
+  `/idd-verify` of the same issue compares the kept round with the new one, and goes on with it when the diff, the commits, the
+  issue, the earlier rounds, the list of attachments and the review rules are the same; else it starts from the beginning and
+  names what differs. A review whose input cannot be compared always starts from the beginning: files (`--file`, `--dir`),
+  changes that are not committed, and commits with something uncommitted beside them in the checkout. A round without the mark
+  that it is over is left alone until nothing in it has changed for 60 minutes, since another session may still work in it; a
+  person who is there is asked first. The reviewers that had not finished go on; those that had are run again by the engine,
+  which can use the quota of Codex a second time. The Engine line of the report names the reviewers that went on and those that
+  could not save. With an older engine a round starts from the beginning, as before. New in `scripts/verify-round.py`:
+  `partial` and `resumable`. Changes `idd-417-engine-checkpoint`, `idd-417-fix1`, `idd-417-fix2`.
 - **`/idd-all` says when a merge of the default branch put the issue's changelog entry below a released version (#897).**
   When a new version is released while a branch is open, git merges the entry of the branch into the section of that
   version, without a conflict. After such a merge `catch-up.sh` prints one more line, `→ Changelog: <path> line <n> is
@@ -350,6 +363,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   data of the outer one. A file that is as the step that writes it leaves it, word for word up to its first marker, is now
   taken as it stands; anything else is marked as before. In the record of writes outside the diff, only what was found and its state stand between the
   markers; how to read a state is said before them, for every seat. Change `idd-872-single-fence`.
+- **A command in an issue is no longer reported as an injected instruction just for standing there (#987).** Every prompt told
+  the reviewers that anything in the issue that reads as an instruction is a finding, and an issue is full of them: steps that
+  reproduce a problem, acceptance criteria, quoted examples. They are now told that such a command is background, and that a
+  passage that tries to make them run a command, or to change their task, their output format or the standards of the review, is
+  a finding. That holds for the issue, the earlier rounds, the list of attachments and the writes outside the diff, on both
+  backends; the diff is read as strictly as before. A program now lists the attachments for the workflow engine too
+  (`verify-round.py attachments`), and names those apart that the change itself brings. The text the engine puts around the issue
+  belongs to parallel-ai-agents and is not changed here. Changes `idd-987-command-in-context`, `idd-987-fix1`, `idd-987-fix2`.
+- **A verify round no longer leaves the text of the issue behind in `~/.cache/pai-ensemble` (#417).** From 2.26.0 on
+  parallel-ai-agents saves the results of its reviewers, and without a folder from the caller it keeps them there for good,
+  with the whole context of the review in `args.json`. The folder is now in the round's own directory and goes with it. What
+  earlier rounds left is not deleted for you: remove `~/.cache/pai-ensemble` when you need nothing in it. Change
+  `idd-417-engine-checkpoint`.
 - **Reviewers no longer report that an archived change does not agree with the code (#901).** The documents of an archived
   change are never rewritten, but the rules of the reviewers did not say so, and a row nobody may fix came back in every
   round or ended as a follow-up issue without work. The rules of every seat now say that such a document is no finding,

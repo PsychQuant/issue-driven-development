@@ -5,7 +5,7 @@
 ## 這一輪的目錄（#288、#743、#378）
 
 - `new` 在 `~/.cache/idd/verify/`（有設 `XDG_CACHE_HOME` 時是它底下的 `idd/verify/`）建一個新的目錄。不放系統暫存目錄：macOS 會清掉那裡幾天沒用到的檔案，而一輪 verify 可能因為用量上限停好幾天。`XDG_CACHE_HOME` 指到受審的 checkout（或它的另一個 worktree）裡時不用它，改用 `~/.cache`；cache 目錄都不能用時才退回暫存目錄。也不放在受審的 repo 裡：裡面有 issue 正文與 diff，不能有機會被 commit。
-- `remove` 在最後一步刪掉它，PASS、FAIL、abort 都刪。它只刪 `new` 建的目錄：名稱、位置、擁有者、目錄裡的標記檔都要符合，其餘拒絕（exit 1）。
+- `remove` 在最後一步刪掉它，PASS、FAIL、abort 都刪；引擎開始後沒有跑完的那一輪留著（〈引擎沒有跑完時〉）。它只刪 `new` 建的目錄：名稱、位置、擁有者、目錄裡的標記檔都要符合，其餘拒絕（exit 1）。
 - 沒有走到最後一步的一輪（session 中斷）留著，接得回去。`new` 順手刪掉裡面所有檔案都超過 14 天沒動過的目錄。
 - **探針資料夾（#590）**：`new` 在一輪的目錄裡建 `probe`，一個指到系統暫存目錄裡新資料夾的絕對路徑 link：資料夾的名稱以這一輪的名稱開頭，裡面的 `.idd-verify-probe` 寫著這一輪的名稱，一輪的目錄裡的 `.idd-verify-probe-id` 記著它的 device、inode 與路徑。reviewer 為了驗證說法而造的測試資料與探針（上百層的巢狀目錄、超長的檔名）只能放在 `$VERIFY_DIR/probe` 底下：manual fan-out 的五份 prompt 檔（`lens-prompt`，#887）都有 `Probe dir:` 那一行，workflow 引擎的四個 lens focus 與 Devil's Advocate 的 focus 都接上 `$PROBE_NOTE`。不放進引擎的 context block：pai 把那一整塊包成不可信資料，放在那裡的句子不是指示，還可能被當成疑似注入回報。一輪的目錄在 `~/.cache`，時光機會掃；系統暫存目錄時光機預設不備份，中斷而沒刪掉的探針也不會讓備份失敗。codex 那一席沒有檔案與命令工具，不需要這一行。`remove` 先刪 link 指到的資料夾，再刪一輪的目錄。只刪 `new` 為這一輪建的那一個：link 是絕對路徑、就是記下的路徑，那裡的資料夾就是記下的那一個、在系統暫存目錄、名稱帶著這一輪的名稱、屬於這個使用者、標記寫著這一輪。「就是記下的那一個」看 inode 相同，而且 device 編號與記下的相同，或與它所在的暫存目錄相同：重開機之後同一個 volume 的 device 編號可能不同（#933）。已經不在算成功。被改指的 link（相對路徑、指到一份複本、指到搬走的資料夾、指到任何別的資料夾）只當 link 刪掉，那個資料夾留著、印出路徑、以 2 結束（PR #854）。暫存目錄建不了資料夾時，`probe` 是一輪目錄裡的資料夾，隨一輪刪掉。
 - 目錄不見時，每個指令 exit 4，說明這不是「沒有 finding」。coordinator 手上還有 reviewer 的文字時，開新的一輪、把文字存進去接著做；沒有就重派，並在輸出寫明哪些檔案不見了。
@@ -13,6 +13,8 @@
 ## 審查規則與資料分開（#798）
 
 `rules` 為六個席位各寫一份 `rules_<席位>.md`，文字在 `scripts/lib/reviewrules.py`，是 IDD 自己寫的：規格沒寫到的行為改動、只會更早停下的檢查（#616）、封存了的 change 文件不改寫（#901）、可達性要怎麼證明（#514）、之前各輪的清單怎麼用（#596）。它們放進 prompt（lens 的 focus、`daFocus`、manual fan-out 的 `prompt_<席位>.md`、`codex-prompt.md`；後兩者都放在資料標記外面）。`spec-block.md`、`context.md`、`settled.md`、`ew-block.md` 只有資料。以前規則跟在規格資料後面，每一席都把它回報成「資料裡夾帶給 reviewer 的指令」。
+
+資料裡的指令要不要回報，看它在哪裡（#987）。issue 正文、前幾輪的紀錄、附件清單與 diff 以外的寫入：要審查者執行命令，或想改變任務、輸出格式、審查標準的文字才是 finding；重現步驟、驗收條件、引用的例子裡的命令是背景。diff、diff 沒有顯示內容的檔名，以及改動自己帶來的附件檔名：任何讀起來像指令的文字都是 finding。兩種都不照做。文字在 `verify-round.py` 的 `CONTEXT_RULE` 與 `UNTRUSTED`；`SKILL.md` 的 `DATA_GUARD` 與 `EW_BLOCK` 也寫了前一種，改的時候要一起改，suite 會比對。附件清單由程式列出，引擎的 context 用 `attachments` 印的那一份，和 manual fan-out 的 prompt 相同；審檔案時（`--file`、`--dir`）兩邊都要帶 `--no-range`，受審的文字才不會被當成 diff 來讀。規格檢查的結果也是資料，說到它時用前一種規則。
 
 封存了的 change 文件（規格目錄的 `changes/archive/<日期>-<名稱>/`）是當時的紀錄，只增不改（[`append-vs-modify.md`](../rules/append-vs-modify.md)）。它與程式、測試或規格不一致，不是 finding：那一列沒有人能修，每一輪都會再被報一次。主規格也寫錯時才報，報在主規格上。這一條與其他規格規則同一組，宣告是 legacy、`third-party clone` 或 `declined by the repository owner` 時不放（#901）。
 
@@ -152,3 +154,28 @@ Round check: cross-model <completed | not completed (原因) | not run (原因)>
 ## 引擎的複本（#472）
 
 Workflow 工具只載入它自己回過的路徑，或 session 工作目錄裡的檔案，plugin cache 與系統暫存目錄都被拒絕。`engine-copy` 把引擎複製到工作目錄的 `.claude/.idd/verify-engine/`（`--cwd` 的 clone 在工作目錄裡時放在 clone 裡），確認 git 忽略它才印出路徑；確認不了就 exit 3，改走 manual fan-out。引擎結束後用 `engine-remove` 刪掉。不要 commit 這個檔。
+
+## 引擎沒有跑完時（#417）
+
+parallel-ai-agents 從 2.26.0 起，引擎的每個席次邊做邊存下結果。`/idd-verify` 把位置指定在這一輪的目錄（`$VERIFY_DIR/pai-checkpoint`），所以它隨這一輪一起刪掉。不指定的話，引擎寫進 `~/.cache/pai-ensemble/` 而且不刪，裡面有整份 issue 正文；以前留在那裡的要自己刪。2.19.0 以上而較舊的引擎照樣用，只是不存結果。
+
+**引擎停下的那一次。** `partial --dir <一輪> --stopped <Run ID>` 在 terminal 列出每個席次做到哪裡、找到什麼，並寫下「run 已經結束」的標記。Codex 那一席的紀錄裡沒有 finding，所以只印答案的檔在哪裡（這一輪的 `codex.md`）。這些不是報告：不貼、不更新 issue、不打 tag，也不自動改走 manual fan-out，因為那要多付一整輪。這一輪的目錄留著，最後一行是 `Verify stopped: workflow engine run <Run ID> did not finish — …`；下一次接得下去時才說會從存下的地方接著做。一段文字最多印 300 個字元，一個席次的檔最多讀 5,000,000 bytes。不帶 `--stopped` 只是看一看，不寫標記。
+
+**下一次 `/idd-verify`。** 先照常準備新的一輪，再用 `resumable --dir <新的一輪>` 找同一個 issue 號碼留下來的一輪。只在這次會用引擎、而且它會存結果時找；改走 manual fan-out 時不找，留著的那一輪不動。下表全部成立才接著做，有好幾輪時取最新的：
+
+| 條件 | 不成立時 |
+|---|---|
+| diff、兩個 commit、issue 正文、之前各輪與 Decision、diff 以外的寫入、規格檢查、附件清單、Devil's Advocate 的指示、審查規則，都和新的一輪相同（只有 IDD 自己放的標記後面那 24 個隨機字元與這一輪目錄的名稱可以不同） | 從頭跑，`why` 說出第一個不同的是哪一項 |
+| 輸入比對得出來：審的是兩個不同的 commit，而且準備那一輪時，checkout 就停在受審的 head，沒有還沒 commit 的改動或新檔（`history` 記在 `history.json` 的 `committed`）。席次會讀 checkout 裡的檔，所以有別的東西時，那些檔改了看不出來。還沒 commit 的改動、`--file`、`--dir` 的審查都不接著做 | 從頭跑 |
+| 至少一個 lens 席次存下了結果而還沒有做完（只剩 Devil's Advocate 或 Codex 時不算：前者讀的是其他席次的結論，做完的席次會重做；後者這次不一定會跑），而且引擎還沒有回傳（沒有 `findings.json`，也沒有 `master.md`），也沒有改走 manual fan-out 存下的報告（`findings_<席位>.md`） | 從頭跑 |
+| 有「run 已經結束」的標記；沒有標記時，它的目錄與它自己的探針資料夾 60 分鐘內沒有任何變動 | 從頭跑。它可能還在跑：兩個 session 共用一輪會混在一起，先做完的還會刪掉目錄（#288）。`why` 印出標記它的指令；有人在場時，skill 派席次之前先問要不要標記它、再問一次 |
+
+接著做的是舊的那一輪，新準備的那一輪刪掉。接走時標記用掉，所以兩個 session 同時問，只有一個接得到。舊的那一輪裡關於 Codex 席位的紀錄、答案與探測結果，換成新的這一輪的：報告只說這一次的情形。探針資料夾不是它自己的那一個時，換一個新的。要從頭跑，就先 `remove --dir <舊的一輪>`。
+
+- 沒做完的席次從紀錄接著做；已經做完的席次由引擎重做，Codex 的額度可能再付一次。
+- 引擎用席次讀到的文字認出紀錄，所以呼叫引擎時 `contextBlock` 與 Devil's Advocate 的那一段要從 `engine-context.md` 與 `engine-da-focus.md` 原樣交出去。文字不同的席次只是從頭做，報告不會錯。報告的 Engine 行寫出引擎說接著做的是哪些席次、哪些沒有存下結果。
+- 引擎自己也寫一份 `pai-checkpoint/args.json`。它最後才寫，早一點中斷時還沒有；席次也寫得到它。所以接著做時不用它，用上面那兩個檔，而且先和新的一輪比對過。
+- `agentModel`、`codexModel`、`codexEffort`、`codexEnabled` 用這一次的值，不沿用上一次的。
+- 比對能防止把別的 diff 的結果混進來，不能證明紀錄沒有被席次改過。git 忽略的檔不比對：附件比的是清單，不是內容。
+- `resumable` 的回答只說有幾席接著做，不含席次寫的文字；不接的原因也不說留著的是同一張 issue，因為別的 repo 也有同一個號碼。
+- 雲端 container 被回收時，這一輪的目錄也不在了，只能從頭跑。
