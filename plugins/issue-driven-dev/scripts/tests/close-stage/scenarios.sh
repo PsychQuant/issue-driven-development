@@ -30,7 +30,7 @@ export IDD_SPAWN_AUDIT="$WORK/spawn-audit.log" PYTHONPATH="$HERE/../spawn-audit$
 # The local CI gate is replaced by fake-ci-gate.py (exit code from <scenario>/gh/ci-gate.rc, default 10 = remote mode).
 export IDD_CI_GATE="$HERE/fake-ci-gate.py"
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.test GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.test
-REPO=o/r; N=7
+REPO=o/r; N=7; nth=0   # nth numbers the scenarios of a loop: two $RANDOM names were the same once, and the second one died
 # What GitHub writes on the check run of a job that it never started (#888)
 NOT_ACQUIRED="The job was not acquired by Runner of type hosted even after multiple attempts"
 BILLING="The job was not started because recent account payments have failed or your spending limit needs to be increased. Please check the 'Billing & plans' section in your settings"
@@ -301,7 +301,7 @@ pr_scenario closing; echo '[{"url": "https://example.test/issues/7"}]' > "$S/gh/
 stop_case "the PR body would close the issue" "guardrail 3"
 # spec-example: idd-pr-hitl-modes / forms of a close keyword
 for body in "after merge run /idd-close #7" "fixes o/r#5" "Resolves: https://github.com/o/r/issues/5" "**fixes** #5" "__Closes__: #5" "fixes https://www.github.com/o/r/issues/5" "*resolved* **#5**"; do
-  pr_scenario "trap-$RANDOM"; echo "$RANDOM" >> "$C/f.txt"; git -C "$C" commit -q -am "x (#7)" -m "$body"; SHA=$(git -C "$C" rev-parse HEAD)
+  pr_scenario "trap-$((++nth))"; echo "$RANDOM" >> "$C/f.txt"; git -C "$C" commit -q -am "x (#7)" -m "$body"; SHA=$(git -C "$C" rev-parse HEAD)
   pr_fixture "$SHA"; rm "$S/gh/comments.json"; verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE"; run_stage
   stop_case "commit body: $body" "guardrail 3"
 done
@@ -513,11 +513,11 @@ open(d + "/issue-body.html", "w").write(f"<h{n}>{html.escape(heading.lstrip('# '
 EOF
 }
 for cell in open "" "todo: ask" "Resolved" "resolvedish"; do   # #835
-  pr_scenario "clarity-status-$RANDOM"; clarity_row "### Clarity Surface" "$cell"; run_stage
+  pr_scenario "clarity-status-$((++nth))"; clarity_row "### Clarity Surface" "$cell"; run_stage
   stop_case "Clarity Surface, Status '$cell'" "open question"
 done
 for cell in resolved dismissed passed "resolved @ 2026-12-01 (reason: x)"; do
-  pr_scenario "clarity-status-$RANDOM"; clarity_row "### Clarity Surface" "$cell"; run_stage; merged_case "Clarity Surface, Status '$cell'"
+  pr_scenario "clarity-status-$((++nth))"; clarity_row "### Clarity Surface" "$cell"; run_stage; merged_case "Clarity Surface, Status '$cell'"
 done
 pr_scenario clarity-nostatus; clarity_row "### Clarity Surface" "done" "Answer"; run_stage; stop_case "a Clarity Surface table without a Status column" "open question"
 pr_scenario clarity-progress; clarity_row "## Current Status" "in progress"; run_stage; merged_case "a progress table under another heading is not a clarity table"
