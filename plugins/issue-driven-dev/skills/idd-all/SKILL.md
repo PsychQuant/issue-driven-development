@@ -63,6 +63,7 @@ allowed-tools:
 | `idd-verify` 通過後的 verified tag（sub-skill 打的，列在這裡免得要去查） | 在本 skill 下只留在本機，不推（#506） | `git tag -d idd-<N>-verified` |
 | 推這次 run 的 branch（Phase 5） | 不是預設 branch、不帶 `--force` | 刪掉遠端 branch |
 | 開這次 run 的 PR，或續跑時更新它的正文（Phase 5） | `close-stage.py pr-check` 回 `open`，標題與內文過隱私自審 | `gh pr close <N>`；正文的舊版在 GitHub 的編輯紀錄裡 |
+| run 停下時推這次 run 的 branch，開 draft PR 或更新它的正文（#903）；沒有 commit 時先放一個不改檔的 commit | `deliver.py stop` 自己查：commit 與文字過掃描、不開到別人的 PR 上、不含 close 關鍵字與 `@` | `gh pr close <N>`，再刪掉遠端 branch |
 | squash-merge、在預設 branch 推送、`/idd-close`（Phase 5c） | `close-stage.py run` 的閘門全過 | `git revert`、`gh issue reopen` |
 | 刪除這次 run 已合併的 branch，遠端與本機（Phase 5c.4，#644） | `close-stage.py delete-branch` 重新確認 PR 是 `MERGED`、不是 fork 的 PR、head branch 是這次 run 的 branch，而且要刪的那一條 tip 等於 PR 的 head；遠端那一條另外要沒有別的 open PR 用到它（當 head 或當 base），預設 branch 上也沒有 `on: delete` 的 workflow（#651）；run 沒有帶 `--keep-branch`，config 也沒有設 `merged_branch: keep` | `git fetch origin refs/pull/<P>/head:refs/heads/<branch>`，再 `git push origin <head commit>:refs/heads/<branch>` |
 
@@ -70,7 +71,7 @@ allowed-tools:
 
 | 動作 | 為什麼收不回 |
 |---|---|
-| `pr-check` 回 `ask` 的 PR（開新的或改正文都算）：標題是空的、標題或內文 `@` 到帳號、預設 branch 有 `CODEOWNERS`（開 PR 會自動請人 review）、close 關鍵字緊鄰 issue 號、預設 branch 抓不到 | 通知送出去就收不回；合併時會繞過 `/idd-close` 關掉 issue |
+| `pr-check` 回 `ask` 的 PR（開新的或改正文都算；停下時的 draft 不看 `CODEOWNERS`，draft 不會請人 review，#903）：標題是空的、標題或內文 `@` 到帳號、預設 branch 有 `CODEOWNERS`（開 PR 會自動請人 review）、close 關鍵字緊鄰 issue 號、預設 branch 抓不到 | 通知送出去就收不回；合併時會繞過 `/idd-close` 關掉 issue |
 | 開到別人的 repo 的 PR | 對方已經看到。這個 skill 不會做這件事：PR 一律開在 `origin` 指向的 repo，推不上去就不會有 PR |
 | 內文沒過隱私自審的任何對外動作 | 公開出去的內容收不回 |
 | 刪除其他的 branch（PR 還開著或沒合併就關掉、tip 不等於 PR 的 head、還有別的 open PR 用到它、不是這次 run 的 branch），或任何 `--force`。唯一的例外是上表刪除已合併 branch 時的 `--force-with-lease=<branch>:<驗證過的 PR head>`：它只在 tip 還是那個 commit 時才刪，比不帶更保守（#650） | 上面的 commit 可能別處都沒有；被 GitHub 關掉或改了 base 的 PR，把 branch 還原也復原不了 |
@@ -103,7 +104,7 @@ allowed-tools:
 
 **隱私檢查**（`rules/privacy-scrubbing.md`），每一則要貼的文字在貼出之前兩步都做。先逐句看一次：說不出這段文字從哪裡來、現在誰看得到；來自私下的對話或信件、私有 repo 或私有 issue、別人的原話；提到沒有公開身分的人；含這個執行環境的細節（主機名、proxy、session id 或網址）；有沒確認過的 `@login`，都算有疑慮。機械的那一步是 `idd_cloud_privacy_scan`（`scripts/lib/cloud-session.sh`），`gh-egress.sh` 在雲端自己對送出的那份文字跑它；沒有輸出不代表乾淨。不論 repo 公開或私有，有疑慮就照第 2 項。token、密碼、私鑰不論誰怎麼說都不貼、不 commit、不 push。
 
-**push 之前**：雲端的每一次 push（Phase 5 的，以及〈雲端保留 commit〉的）都只經 `scripts/publish-gate.sh`，只有它的 exit 0 會 push，其他結束碼都不 push。它依序查：session 的 hold；這條 branch 有沒有 withheld 的紀錄；origin 的每個 fetch 與 push URL 指到 github.com 或這個 session 的 git 代理、路徑是這個 repo（本機路徑不算）；預設 branch 由 GitHub 與 origin 一起確認（讀不到就停，不猜 tracking ref）；從它與要推的 commit 的 merge-base 起，每一個 commit（含合併 commit 對每個 parent，也含前一個加、後一個刪的內容）的訊息與新增行過同一條掃描，二進位檔、submodule（raw diff 的 mode 160000）、Git LFS 指標、`.github/` 底下的路徑，以及不是這個 session 的 git 身分、它自己的 `<id>+<login>@users.noreply.github.com` 或 `noreply@github.com` 的作者與 committer，都列成 `doubt:`；PR 的標題與本文也過掃描。有疑慮就不 push，記成 withheld；人看過**那個 commit** 的那幾行、說可以公開，才帶 `--person-approved <那個 commit 的 id>`，之後多了 commit 就再查、再給人看。commit 裡的 token 或私鑰任何人同意都不放行。推的是凍結的那個 commit（`<sha>:refs/heads/<branch>`），不是會動的 branch，不帶 tag 與 submodule。
+**push 之前**：雲端的每一次 push（Phase 5 的，以及〈停下也交出 PR〉的）都只經 `scripts/publish-gate.sh`，只有它的 exit 0 會 push，其他結束碼都不 push。它依序查：session 的 hold；這條 branch 有沒有 withheld 的紀錄；origin 的每個 fetch 與 push URL 指到 github.com 或這個 session 的 git 代理、路徑是這個 repo（本機路徑不算）；預設 branch 由 GitHub 與 origin 一起確認（讀不到就停，不猜 tracking ref）；從它與要推的 commit 的 merge-base 起，每一個 commit（含合併 commit 對每個 parent，也含前一個加、後一個刪的內容）的訊息與新增行過同一條掃描，二進位檔、submodule（raw diff 的 mode 160000）、Git LFS 指標、`.github/` 底下的路徑，以及不是這個 session 的 git 身分、它自己的 `<id>+<login>@users.noreply.github.com` 或 `noreply@github.com` 的作者與 committer，都列成 `doubt:`；PR 的標題與本文也過掃描。有疑慮就不 push，記成 withheld；人看過**那個 commit** 的那幾行、說可以公開，才帶 `--person-approved <那個 commit 的 id>`，之後多了 commit 就再查、再給人看。commit 裡的 token 或私鑰任何人同意都不放行。推的是凍結的那個 commit（`<sha>:refs/heads/<branch>`），不是會動的 branch，不帶 tag 與 submodule。
 
 **`## Current Status`**：雲端照樣由 `idd-update` 換，它用 `scripts/lib/current_status_splice.py`：Current Status 後面還有別的 `#` 或 `##` 標題（可能是別人寫的字）時不改正文，交給人看。
 
@@ -304,7 +305,7 @@ if [ "$(gh api "repos/$GITHUB_REPO" --jq .permissions.push 2>/dev/null)" = true 
    python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rest-queue.py" recheck --cwd "$REST_ROOT" --repo "$GITHUB_REPO" --issue "$N" --token "$TOKEN"
    ```
 
-   0 才進 Phase 3。1（有沒回答的問題、前提不成立或不確定、Diagnosis 沒有寫前提，或正文讀不出來）或 3（GitHub 讀不到）：這一張不實作、不推送、不開 PR，直接做第 5 步，原因寫它印出的那一行，然後換下一張；問題由人回答、還要不要做由人決定，不猜，也不自己改分數再試。4 照上面處理（結束這一次的呼叫）。中斷後接續 in flight 的 issue、而 Phase 3 還沒開始時，也先跑這一個指令。
+   0 才進 Phase 3。1（有沒回答的問題、前提不成立或不確定、Diagnosis 沒有寫前提，或正文讀不出來）或 3（GitHub 讀不到）：這一張不實作、不開可以合併的 PR，直接做第 5 步（那裡交出只帶 receipt 的 draft，#903），原因寫它印出的那一行，然後換下一張；問題由人回答、還要不要做由人決定，不猜，也不自己改分數再試。4 照上面處理（結束這一次的呼叫）。中斷後接續 in flight 的 issue、而 Phase 3 還沒開始時，也先跑這一個指令。
 
    **接手 open PR 的那一張（#940）**：`next` 印出 `pr` 與 `resume_branch` 時，診斷與實作先前已經做完，PR 也開著，所以只跑下面這些，其餘照本步：
 
@@ -328,6 +329,8 @@ if [ "$(gh api "repos/$GITHUB_REPO" --jq .permissions.push 2>/dev/null)" = true 
    ```
 
    `here` 或清理的 `reset` 以 4 結束：照下面「整個 run 停下」的最後一列結束這一次的呼叫，不 `record`（這一張已經是另一個 session 的）。以 1 結束：這個資料夾不是 run 替這一張建、綁定這一張的那一個，可能是別的 session 的，所以不清標記、不跑單張流程、不在裡面寫任何東西；原因是目前的目錄時照「整個 run 停下」目前的目錄那一列，其他原因就照下面 `record`，原因寫 `here` 印的那一行。清理的 `reset` 以 3 結束（鎖檔打不開、標記清不掉）：照樣做下面的 `record`，把 `reset` 印的那一行加進原因；標記可能還留在那個資料夾裡，rest 本來就不刪資料夾，總報告會列出它。
+
+   走 PR path、已經建了 branch、還沒有自己的 PR 就停下的那一張，在上面的清理之前先跑〈停下也交出 PR〉（`TOKEN` 填這個 run 的 token；`recheck` 以 1 結束時 `REASON` 是 `open-question` 或 `premise-in-doubt`，#903）。
 
    這一張的 Phase 6 報告有 `Stopped:` 時，把那一行從標準輸入傳給 `record`（abort 時傳 abort 的原因）；close stage 回 merged、`closes` 是 false 而 `claim` 是 `other` 時，原因照 5c.1 跑 `settle-merge` 之後的答案寫（沒有接成就是那裡的 `Stopped:` 那一行；issue 已經關了就不必有原因），不寫成由停掉的 session 結案；`claim` 是 `unwritten` 時傳 Phase 6 的那一行 `Stopped:`（沒有 session 拿著結案權，不能寫成由別的 session 結案）；issue 已經結案而報告仍有 `Stopped:` 時照樣傳，總報告會把它列在 closed 那一筆底下。沒有原因可傳，就不帶 `--reason-stdin`，也不必有 heredoc。結果是 closed 還是 stopped 由 helper 自己向 GitHub 讀，不在這裡判斷。下面這一段刻意不縮排：heredoc 的結束行要從行首開始，縮排了就不會結束。
 
@@ -969,7 +972,7 @@ fi
 
 | `$EW_VERDICT` | 行為 |
 |---|---|
-| `clear` | 繼續。後面有原因時也一樣：那是 issue 的 Current Status 提到、但沒有算數的 PR（作者沒有寫入權的 E7，或不在 `**PR**:` 那一行開頭的），只給人看（#871） |
+| `clear` | 繼續。後面有原因時也一樣：那是 issue 的 Current Status 提到、但沒有算數的 PR（作者沒有寫入權的 E7，或不在 `**PR**:` 那一行開頭的），只給人看（#871）。只帶著上次停下的 receipt、沒有改檔的自家 branch 與它的 PR 也一樣（#903）：branch setup 會接著用那條 branch |
 | `unknown` | 印出原因並繼續（重複實作可逆；壞掉的網路不該停掉整批）。證據裡有自家的 branch 時照 `resume` 設 `RESUME_BRANCH`（#861）。另在 Action items 加一行 |
 | `resume` | 在該 PR／branch 上繼續：設 `RESUME_BRANCH` 為證據裡自家的 `idd/N` 或 `idd/N-*` branch（`"local": true` 的那種只在這個 clone 裡：先前的 run 在 push 之前停下），下面的 branch setup 改為 checkout 它，不再從預設 branch 開新的。證據裡 `idd/N` 與 `idd/N-` 兩個都有時不挑：不設 `RESUME_BRANCH`，branch setup 會停下並說明（#935） |
 | `blocked` | 照〈提問不擋住 run〉問三選一（`--site existing-work`），等這一題 —— (a) 接著在該 PR 上做、(b) 用 `idd-verify #N --pr P` 驗證它、(c) 忽略（在 issue body 加一行 `### Existing work: ignored #P by maintainer`）。選 (c) 才繼續往下；選 (a)(b) 不建 branch。沒人回答：**不**開始這張，印出 outcome，並把一行記進 `EXISTING_WORK_ITEMS`（Phase 6 會放進 `## Action items (require human review)`），然後結束這一張（批次繼續下一張） |
@@ -1040,6 +1043,9 @@ if [ "$PATH_AXIS" = "PR" ]; then
 
   # Build feature branch name
   TITLE=$(gh api "repos/$GITHUB_REPO/issues/$N" --jq .title) || abort "Could not read the title of #$N (gh's reason is above)."
+  # #903: a run that stopped before any work left a pull request with a receipt: its branch is used again, also when the title changed
+  [ -n "${RESUME_BRANCH:-}" ] || { git -C "$CWD" fetch -q origin "+refs/heads/$DEFAULT:refs/remotes/origin/$DEFAULT" "+refs/heads/idd/*:refs/remotes/origin/idd/*" \
+    && RESUME_BRANCH=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/deliver.py" branch --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N"); } || RESUME_BRANCH=""
   # #366: resume — 證據裡自家的 idd/N、idd/N-* branch 取代新 branch 名
   BRANCH="${RESUME_BRANCH:-}"
   # #935: the one place that makes the name, with the rule close-stage.py checks. A title without a-z or 0-9 gives idd/N;
@@ -1367,7 +1373,7 @@ fi
 
 那條分支上的 commit 若分屬多張 issue，`/idd-all #M` 會因為引用別張的 commit 停在 verified（Phase 5c 的歸屬檢查不放寬），要由人處理。
 
-**雲端：前提（#778）**：`VEXIT=0`、不是 meeting 時，雲端的 run 在進 Phase 3 之前讀 Diagnosis 的 `### Premise`（`idd-diagnose` Step 2.5）。分數是診斷當時給的，沿用舊的 Diagnosis 時（#350）可以是很久以前的，這裡不因此停下；它有多舊，看上面 `diagnosis-resume` 印出的天數與 commit 數。4 分以上表示這張的前提可能已經不成立：印出理由，照〈提問不擋住 run〉問還要不要做（`--site premise`），等這一題：他說還是要做才進 Phase 3；沒人回答照 abort 處理（〈雲端保留 commit〉、`clear_unattended`），Phase 6 寫 `Stopped:`。本機的 run 不在這裡停（它在 Phase 5c 的 close stage 擋 merge）：
+**雲端：前提（#778）**：`VEXIT=0`、不是 meeting 時，雲端的 run 在進 Phase 3 之前讀 Diagnosis 的 `### Premise`（`idd-diagnose` Step 2.5）。分數是診斷當時給的，沿用舊的 Diagnosis 時（#350）可以是很久以前的，這裡不因此停下；它有多舊，看上面 `diagnosis-resume` 印出的天數與 commit 數。4 分以上表示這張的前提可能已經不成立：印出理由，照〈提問不擋住 run〉問還要不要做（`--site premise`），等這一題：他說還是要做才進 Phase 3；沒人回答照 abort 處理（〈停下也交出 PR〉、`clear_unattended`），Phase 6 寫 `Stopped:`。本機的 run 不在這裡停（它在 Phase 5c 的 close stage 擋 merge）：
 
 ```bash
 # >>> cloud-premise
@@ -1391,7 +1397,7 @@ fi
 
 還沒診斷過的 issue,Phase 0.5 在得知 type **之前**就建好 feature branch(PR 模式);開始時就已經診斷成 meeting 的沒有 branch(#662),這段只說沒有東西要收,不碰現在的 branch 與工作樹。meeting 不 implement,不收的話使用者會停在那個 branch 上。這段**在 code 裡**判斷 type——第一版只靠註解限定 meeting,模型由上往下照做時,非 meeting 的 PR run 也會把 branch 刪掉(verify r2 #4,已用行為測試釘住)。
 
-diagnose 寫的 `.claude/.idd/attachments/issue-N/` 依 repo 慣例要追蹤(`rules/process-attachments.md`),一般 run 由 implement 的 commit 帶走;meeting 沒有 implement,不處理的話它會以 untracked 跟著 checkout 到預設 branch,那時下一次 PR 模式的 Phase 0.5 就因工作樹不乾淨而 abort(r2 #6;現在那道檢查不算未追蹤的附件,#904,但附件仍只留在這一個工作樹裡)。所以先把它 commit 在 feature branch 上、保留那個 branch(不 push;雲端 session 裡會 push,見 Phase 4〈雲端保留 commit〉),再切回預設 branch;沒有任何東西要留時才刪掉空 branch。
+diagnose 寫的 `.claude/.idd/attachments/issue-N/` 依 repo 慣例要追蹤(`rules/process-attachments.md`),一般 run 由 implement 的 commit 帶走;meeting 沒有 implement,不處理的話它會以 untracked 跟著 checkout 到預設 branch,那時下一次 PR 模式的 Phase 0.5 就因工作樹不乾淨而 abort(r2 #6;現在那道檢查不算未追蹤的附件,#904,但附件仍只留在這一個工作樹裡)。所以先把它 commit 在 feature branch 上、保留那個 branch(不 push;雲端 session 裡會 push,見 Phase 4〈停下也交出 PR〉),再切回預設 branch;沒有任何東西要留時才刪掉空 branch。
 
 ```bash
 # N 進 gh 與 git pathspec 前先驗型（r3 #19）
@@ -1498,7 +1504,7 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/ci-preflight.sh" --stage implement --interac
 | 4 | 停下，到 Phase 6，回報閘門印在 stderr 的訊息（設定有誤，或這種工作副本閘門不支援） |
 | 2 | 引數遺失：照它印的那一行補回 `INTERACTION` 或 `CWD` 再跑，不當成可以繼續 |
 
-這張表與 Phase 4.5 對同樣結束碼的處置相同，只是提前到實作之前：會在 Phase 4.5 停下的 run，在這裡就停，不花 implement 與 verify。停在這裡時 Diagnosis 已經貼出，branch 上沒有這次 run 的 commit；雲端 session 不會停在這裡（沒有指令時由遠端 CI 決定）。rest mode 下這是那一張停下，記在那一張，下一張照跑。
+這張表與 Phase 4.5 對同樣結束碼的處置相同，只是提前到實作之前：會在 Phase 4.5 停下的 run，在這裡就停，不花 implement 與 verify。停在這裡時 Diagnosis 已經貼出，branch 上沒有這次 run 的 commit，PR path 照〈停下也交出 PR〉交出只帶 receipt 的 draft；雲端 session 不會停在這裡（沒有指令時由遠端 CI 決定）。rest mode 下這是那一張停下，記在那一張，下一張照跑。
 
 ### Phase 3a: Simple/Plan Path — idd-implement
 
@@ -1823,7 +1829,7 @@ Spectra change `<change 名稱>` 已封存在 `<archive commit>`；進度見 `op
 
 ### Phase 4: Verify Loop
 
-> **`TYPE=meeting` → 跳過 Phase 4**(#383):meeting 沒有 TDD verify(meeting-issue-type 規格;結案走 `idd-close` 的 meeting gate),不呼叫 `idd-verify`。meeting run 在 Phase 2 的 meeting 列就跳到 Phase 6,不會進到這裡。進到 Phase 4 代表 Phase 2 把它當 code work 分派、而且已經 implement;此時最新受信任 Diagnosis 若記 meeting,就是 Phase 2 之後 type 被改了(同一張 issue 另一個 run 重新 diagnose,或受信任成員貼了新的 Diagnosis)。這時**不能**當 meeting 跳過 verify——那會讓 implement 的 commit 未經驗證地留下,報告還寫「沒有 implement」(r5 #11)。所以呼叫 `idd-verify` 之前先跑下面的 guard:type 從最新受信任 Diagnosis 的 `### Type` 重新取得(Phase 2 的變數不跨 Bash 呼叫;也不看 issue 本文,r4 #35),讀到 meeting 就 abort,不 verify、不 push(雲端 session 例外:〈雲端保留 commit〉),照下方 abort 職責 `clear_unattended`。
+> **`TYPE=meeting` → 跳過 Phase 4**(#383):meeting 沒有 TDD verify(meeting-issue-type 規格;結案走 `idd-close` 的 meeting gate),不呼叫 `idd-verify`。meeting run 在 Phase 2 的 meeting 列就跳到 Phase 6,不會進到這裡。進到 Phase 4 代表 Phase 2 把它當 code work 分派、而且已經 implement;此時最新受信任 Diagnosis 若記 meeting,就是 Phase 2 之後 type 被改了(同一張 issue 另一個 run 重新 diagnose,或受信任成員貼了新的 Diagnosis)。這時**不能**當 meeting 跳過 verify——那會讓 implement 的 commit 未經驗證地留下,報告還寫「沒有 implement」(r5 #11)。所以呼叫 `idd-verify` 之前先跑下面的 guard:type 從最新受信任 Diagnosis 的 `### Type` 重新取得(Phase 2 的變數不跨 Bash 呼叫;也不看 issue 本文,r4 #35),讀到 meeting 就 abort,不 verify、不 push(雲端 session 例外:〈停下也交出 PR〉),照下方 abort 職責 `clear_unattended`。
 
 ```bash
 # issue 號進 REST path 前先驗型（r5 #12）
@@ -1847,6 +1853,9 @@ if [ "$P4_TYPE" = meeting ]; then
   bash "${CLAUDE_PLUGIN_ROOT}/scripts/keep-commits.sh" --cwd "${CWD:-}" --issue "${N:-}" --branch "${BRANCH:-}" --security unverified --repo "${GITHUB_REPO:-}"   # cloud only (#416)
   exit 1
 fi
+# #903, #995: cloud only. Implement is done: its commits go to origin now, through the publish gate, so that a container that
+# is recycled during verify loses nothing. Phase 5 opens the pull request. A refusal is printed, and verify goes on
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/keep-commits.sh" --cwd "${CWD:-}" --issue "${N:-}" --branch "${BRANCH:-}" --security unverified --repo "${GITHUB_REPO:-}" || :
 ```
 
 **每一輪 verify 之前先跟上預設 branch（#619）**，只在 PR path（`--in-chain` 與 direct-commit 不跑）。這一輪審的就是之後會合併的樹，close stage 不必因為 branch 落後而停下、再多驗一輪：
@@ -2074,18 +2083,37 @@ while True:
 
 每種模式在 gate 讀不出報告、或報告有 Rejected finding 時都停、不合併。報告有 `Needs decision` 的列時，沒有停止模式也一樣停（#676）：PR 照開，Phase 6 列進待辦，維護者回答之後重跑 `/idd-all #N`。停下時合併的是最後一輪審過的 commit，剩下的 In-scope fix 合成一張 follow-up issue，不再為它們改 branch；剩下的列裡有安全漏洞就 abort；帶 `--review` 的 run 停下時，剩下的 Blocking 或 In-scope fix 裡有安全漏洞也一樣 abort、不 push（#886）。這種合併跟乾淨的合併過同樣的 guardrail：覆蓋率行完整、reviewers 行完整、沒有降級、沒有嚴重的 Follow-up。`--review`、`--in-chain` 與 meeting 一樣從不合併。`STOP_REASON` 不跨 Bash 呼叫存活：Phase 5 與 Phase 6 需要它時，用 `close-stage.py gate … --read-only yes` 與 `close-stage.py next … --read-only yes` 讀回 Phase 4 的結果（reason 取自 `next` 的回答），不重跑上面那兩個會寫紀錄的區塊：重跑會把 Phase 4 之後才出現的報告記成最後一輪（verify r4 #2）。
 
-**雲端保留 commit（#416）**：沒 push 的 commit 會隨 container 消失。雲端的 run 不論以哪種方式在 Phase 5 的 push 之前結束（Phase 2 或 Phase 3 的 abort、Phase 4 停下、Phase 4.5 沒過、meeting unwind、Phase 5 在 push 之前停下），都先跑這同一步，再做 abort 的清理。它 push 這張 issue 的 branch、不開 PR；在本機它什麼都不做、也不印。沒有 branch 的 run（印 `→ Branch: none`，#662）沒有 commit，停在 `idd/N-*` 上時那是使用者的 branch：這一步自己認得，只印 `→ This run of #N made no branch`，不 push。meeting unwind、Phase 4 的 type guard、Phase 4.5 與 Phase 5 的區塊自己呼叫它，其餘的停止由這一段呼叫：
+**停下也交出 PR（#903；雲端保留 commit，#416）**：PR path 的 run 在 Phase 5 開出 PR 之前結束時，不論在哪裡停、為什麼停，都先跑這同一步，再做 abort 的清理。它 push 這張 issue 的 branch，開一個 **draft** PR（這條 branch 已有自己的 open PR 時改成更新它），正文有一段 receipt：停在哪裡、為什麼、verify 的狀態、還沒做什麼、等誰、下一步，以及這個 run 問過的問題。還沒有 commit 時它放一個不改檔的 commit，因為 GitHub 不開沒有 commit 的 PR。格式、類別與已知限制見 [`references/run-receipt.md`](../../references/run-receipt.md)。雲端的 push 照樣只經 publish gate；commit 先送出去，PR 後開，所以 PR 開不成時 commit 也不會隨 container 消失。meeting unwind 與 Phase 4 的 type guard 自己先保留 commit，之後照樣跑這一步：
 
 ```bash
-# 由模型填：停下時 Blocking、要修的 finding，或讓停止模式 abort 的剩下的列裡有安全漏洞填 yes；最後一輪 verify 審過目前的 commit 而沒有安全漏洞填 no；
+# 由模型填，照單引號寫：這次的值；BRANCH 取自 `→ Branch:`（不知道就留空），PATH_AXIS 是 PR 或 direct-commit，TOKEN 只有 rest mode 有
+N='<N>'; GITHUB_REPO='<OWNER/REPO>'; CWD='<CWD>'; BRANCH=''; PATH_AXIS='PR'; TOKEN=''
+# 下表的類別。這裡不寫原因的原文：原因寫進 Phase 6 的 Stopped:，不進公開的 PR
+REASON=''
+# 停下時 Blocking、要修的 finding，或讓停止模式 abort 的剩下的列裡有安全漏洞填 yes；最後一輪 verify 審過目前的 commit 而沒有安全漏洞填 no；
 # verify 還沒審過目前的 commit 填 unverified。留空不 push
-SECURITY=""
-bash "${CLAUDE_PLUGIN_ROOT}/scripts/keep-commits.sh" --cwd "$CWD" --issue "$N" --branch "$BRANCH" --security "$SECURITY" --repo "$GITHUB_REPO"; echo "keep-commits exit: $?"
+SECURITY=''
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$N" repo="$GITHUB_REPO" dir="$CWD" || exit 1
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/deliver.py" stop --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" --branch "$BRANCH" --path "$PATH_AXIS" \
+  --reason "$REASON" --security "$SECURITY" ${TOKEN:+--rest-token} ${TOKEN:+"$TOKEN"}; echo "deliver exit: $?"
 ```
 
-- 它印出的那一行照抄進回報：branch 已在 origin、沒有 PR；或 commit 沒有 push 出去與原因。
-- 唯一的例外是安全漏洞（那一輪 abort）：**不 push、不進 Phase 5**，commit 可能帶著 secret，push 出去就公開了。那一行寫明 commit 只在這個 container 裡，請人檢查過之後、在 session 結束前自己 push。
-- 這個拒絕會記在 clone 的 git 設定裡（`branch.<branch>.iddwithheld`）。紀錄還在時，這條 branch 的任何一次 push 都拒絕，不論 history 後來有沒有改寫，Phase 5 自己的 push 也一樣，直到目前 HEAD 的 verify 乾淨而且完整（腳本自己問 gate 的 `settled`），或使用者在這次對話裡明說這些 commit 可以公開（這時才加 `--person-approved <他看過的那個 commit 的完整 id>`，也就是 branch 現在的 tip）。雲端的 verify 是 Claude-only，不算完整，所以在雲端只有使用者明說才會解除。
+| 停在哪裡 | `REASON` |
+|---|---|
+| Phase 2 的 `blocked`；有沒回答的釐清問題；Diagnosis 沒貼出、缺 Complexity 或讀不懂；前提 4 分以上或讀不到 | `blocked`；`open-question`；`diagnosis-unusable`；`premise-in-doubt` |
+| CI 閘門沒有設定（Phase 2.9、本機的 Phase 4.5） | `ci-not-configured` |
+| Phase 3 的規格步驟（discuss、propose、apply、archive）；其他 implement 或計畫的停下 | `spec-stopped`；`implement-stopped` |
+| `Verify stopped:`，沒有審過；Phase 4 因安全漏洞 abort，或其他不往 Phase 5 走的停下 | `verify-stopped`；`verify-unfinished` |
+| Phase 4.5 的結束碼 1；2；4（Phase 2.9 的 4 也是） | `ci-failed`；`ci-timeout`；`ci-error` |
+| Phase 5：`pr-check` 或 publish gate 要問人，而沒有人回答 | `review-request` |
+| 上面都不是 | `other` |
+| 不開 PR 的：還沒開始做（`--cwd`、工作樹、既有的工作，包括 Step 0.5.1 的 `blocked`）；parking lot；meeting；被另一個 run 取代 | `not-started`；`parking-lot`；`meeting`；`replaced` |
+
+- 最後一行（`→ Delivery:`、`Delivery withheld:` 或 `Delivery pending:`）照抄進 Phase 6 的報告，有 `Undo:` 就一起抄。`pending` 是 GitHub 或 push 沒有接受：內容留在這個 clone，過一會兒用同樣的 `--cwd`、`--repo`、`--issue` 跑 `deliver.py retry`。以 4 結束時這個資料夾是另一個 session 的：這一次的呼叫就此結束。
+- 它不開 PR 的情況是封閉列舉：安全漏洞、隱私疑慮、要人先看過、這條 branch 的 PR 是別的帳號開的、沒有寫入權限、被另一個 run 取代；還沒開始做、parking lot、meeting、direct-commit、`--in-chain`。
+- 安全漏洞（那一輪 abort）：**不 push、不開 PR**，commit 可能帶著 secret，push 出去就公開了；開一個說「停在安全問題」的 PR 也等於告訴所有人。雲端的 commit 這時只在這個 container 裡：請人檢查過之後、在 session 結束前自己 push。
+- 這個拒絕會記在 clone 的 git 設定裡（`branch.<branch>.iddwithheld`，本機的 run 也記）。紀錄還在時，這條 branch 的任何一次 push 都拒絕，不論 history 後來有沒有改寫，Phase 5 自己的 push 也一樣，直到目前 HEAD 的 verify 乾淨而且完整（腳本自己問 gate 的 `settled`），或使用者在這次對話裡明說這些 commit 可以公開（雲端這時才在 `keep-commits.sh` 加 `--person-approved <他看過的那個 commit 的完整 id>`，也就是 branch 現在的 tip）。雲端的 verify 是 Claude-only，不算完整，所以在雲端只有使用者明說才會解除。
+- draft PR 不合併。下一次 `/idd-all #N` 在同一條 branch 與同一個 PR 上接著做；做到 Phase 5 時把 draft 改成可以 review。
 
 **Auto-fix 策略**(best-effort):
 
@@ -2093,7 +2121,7 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/keep-commits.sh" --cwd "$CWD" --issue "$N" -
 
 - 文法/拼字/字串 typo → 安全可修
 - 邏輯錯誤(null check, edge case) → 嘗試但 risky
-- 安全漏洞 → **不 auto-fix**,直接 abort 讓 user 處理（雲端 session：`idd-verify` 已在貼報告前寫下 `security` hold，〈雲端保留 commit〉的 `--security yes` 也會寫；之後這個 session 什麼都不公開，#778）
+- 安全漏洞 → **不 auto-fix**,直接 abort 讓 user 處理（雲端 session：`idd-verify` 已在貼報告前寫下 `security` hold，〈停下也交出 PR〉的 `--security yes` 也會寫；之後這個 session 什麼都不公開，#778）
 
 每個 auto-fix commit:`fix: address verify finding — {finding summary} (#$N)`
 
@@ -2140,8 +2168,10 @@ case "$GATE_RC" in
        # a fresh container never has the untracked .claude/.idd/local.json, so this is the usual answer there
        echo "→ Phase 4.5: go on to Phase 5 — no local CI gate in this cloud session (ci.command is not configured here): the remote CI decides. Put this line in the report"
      else echo "→ Phase 4.5: not configured — ask for the command (--site ci-command); without an answer stop, go to Phase 6"; fi ;;
-  *) echo "→ Phase 4.5: the CI gate did not pass (exit $GATE_RC) — no pull request; go to Phase 6"
-     bash "${CLAUDE_PLUGIN_ROOT}/scripts/keep-commits.sh" --cwd "${CWD:-}" --issue "${N:-}" --branch "${BRANCH:-}" --security no --repo "${GITHUB_REPO:-}" ;;   # cloud only: pushes the branch
+  *) echo "→ Phase 4.5: the CI gate did not pass (exit $GATE_RC) — no pull request to merge; go to Phase 6"
+     case "$GATE_RC" in 1) WHY=ci-failed ;; 2) WHY=ci-timeout ;; *) WHY=ci-error ;; esac   # #903: a draft with the receipt
+     python3 "${CLAUDE_PLUGIN_ROOT}/scripts/deliver.py" stop --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" --branch "${BRANCH:-}" --path "${PATH_AXIS:-PR}" \
+       --reason "$WHY" --security no ${TOKEN:+--rest-token} ${TOKEN:+"$TOKEN"}; echo "deliver exit: $?" ;;
 esac
 ```
 
@@ -2152,14 +2182,14 @@ esac
 | 0 pass | 繼續 Phase 5 |
 | 10 remote | 不跑本機指令；繼續 Phase 5，由遠端 CI 決定 |
 | 3 not-configured，雲端 session（#416） | 照 10 處理：繼續 Phase 5，push 並開 PR，由遠端 CI 決定，回報寫明沒有跑本機 CI。新的 container 裡沒有 untracked 的 `.claude/.idd/local.json`，停在這裡會讓已驗證的 commit 跟著 container 消失 |
-| 3 not-configured，本機 | 照〈提問不擋住 run〉問指令（`--site ci-command`），等這一題。可列 repo 裡找到的候選（如 `scripts/ci.sh`），**不執行它們**，並說明這類指令會以使用者的環境執行 repo 每個 commit 裡的內容，只適合信任的 repo；確認後才寫入 `ci.command`，再跑一次。沒人給指令：不寫 config，跳到 Phase 6，列入 Action items，寫明怎麼設定 `ci.command` 或 `ci.mode` |
-| 1 fail、2 timeout、4 error | 不開 PR，跳到 Phase 6 回報結果與 `LOG=` 路徑。本機不 push；雲端 session 由上面的區塊 push branch（〈雲端保留 commit〉），回報寫明 branch 在 origin、沒有 PR |
+| 3 not-configured，本機 | 照〈提問不擋住 run〉問指令（`--site ci-command`），等這一題。可列 repo 裡找到的候選（如 `scripts/ci.sh`），**不執行它們**，並說明這類指令會以使用者的環境執行 repo 每個 commit 裡的內容，只適合信任的 repo；確認後才寫入 `ci.command`，再跑一次。沒人給指令：不寫 config，照〈停下也交出 PR〉交出 draft（`ci-not-configured`），跳到 Phase 6，列入 Action items，寫明怎麼設定 `ci.command` 或 `ci.mode` |
+| 1 fail、2 timeout、4 error | 不進 Phase 5：上面的區塊自己交出 draft PR（〈停下也交出 PR〉，#903；已經跑過，不必再跑），跳到 Phase 6 回報結果、`LOG=` 路徑與它印的 `Delivery` 那一行 |
 
 **同一台機器上別的 session 的閘門（#541）**：檢查在閘門自己開的 process group 裡跑。閘門結束時，不論是指令跑完、逾時，還是閘門被停掉（SIGTERM、SIGHUP、Ctrl-C），它都先停掉那一組行程才離開，所以停掉自己的閘門之後，沒有它留下的檢查要清。四個例外：檢查自己另開 session 的 daemon；用 `kill -9` 停閘門（它來不及清）；系統不准閘門停掉檢查，或訊號沒有作用（#884）：閘門最多再等幾秒就離開，並在 stderr 印出 `process group <id> was not stopped`，回報時照抄這一行；以及同一組裡訊號停不掉的其他行程（例如別的使用者的）：閘門只看它自己啟動的那一個，那一個結束了就不會說還有別的留著。同一台機器上可能有別的 session 的閘門正在跑同一個 `ci.command`：兩邊的指令列相同，`idd-ci-gate-*` 暫存目錄的名稱是隨機的，從 `ps` 分不出哪一組行程是誰的。**不得依指令列或 `idd-ci-gate-*` 目錄名稱終止行程**。要停自己的閘門，只停自己啟動的那一個（背景工作的 task id，或啟動時記下的 process id）。閘門在檢查啟動時就在 stdout 印一行 `PGID=<id>`，同一個 id 也寫在 `LOG=` 所在資料夾的 `pgid` 檔：這是它自己那一組行程的 process group id，要確認某個行程是不是自己的閘門啟動的，只比對這個 id。上面的區塊以 `$(…)` 接閘門的 stdout，所以這一行要等閘門結束才看得到，`LOG=` 也是；要在檢查還在跑的時候就拿到這個 id，啟動閘門時得把 stdout 導到一個檔案（背景工作的輸出檔也算）再從那裡讀。拿不到這個 id 時，照前面的規定：只停自己啟動的那一個，不依指令列或目錄名稱判斷。別的 session 的檢查被終止時，它的閘門回報 fail、紀錄的結束碼是負值（例如 `-15`），紀錄在結束碼後面寫明檢查是被訊號終止、不是檢查自己結束，那一張 issue 白跑一輪本機 CI。
 
 ### Phase 5: Push + Open PR (PR mode only)
 
-> **`TYPE=meeting` → 跳過 push 與 PR**(#383):meeting 沒有 code branch 可推,不論 PR 或 direct-commit mode 都不 push、不開 PR(雲端 session 只 push branch 保留 commit,不開 PR:Phase 4〈雲端保留 commit〉)。meeting run 在 Phase 2 就跳到 Phase 6,不會進到這裡;進到這裡才讀到 meeting,代表 Phase 2 之後 type 被改了,下方 guard fail-closed:不 push、不開 PR、abort(r5 #11)。
+> **`TYPE=meeting` → 跳過 push 與 PR**(#383):meeting 沒有 code branch 可推,不論 PR 或 direct-commit mode 都不 push、不開 PR(雲端 session 由 unwind push branch 保留 commit,不開 PR)。meeting run 在 Phase 2 就跳到 Phase 6,不會進到這裡;進到這裡才讀到 meeting,代表 Phase 2 之後 type 被改了,下方 guard fail-closed:不 push、不開 PR、abort(r5 #11)。
 
 **Conditional push + PR creation** (#3 Task 3.2 — replaces earlier `goto Phase 6` pseudocode that wasn't valid bash; structural conditional with explicit comment instead):
 
@@ -2359,6 +2389,11 @@ EOF
       }') || abort "Phase 5: the text of $PR_URL could not be put together — no PR changed"
   fi
   # <<< keep-pr-text
+  # #903: the receipt of the run, for who reads the pull request later; without one that can be made the text goes on as it is
+  case "$RUN_REVIEW" in no|yes) P5_REVIEW="$RUN_REVIEW" ;; *) P5_REVIEW=unknown ;; esac
+  PR_BODY=$(printf '%s\n' "$PR_BODY" | python3 "${CLAUDE_PLUGIN_ROOT}/scripts/deliver.py" section --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" --branch "$BRANCH" \
+      --default "$DEFAULT_BRANCH" --verify "$VERIFY_STATE" --review "$P5_REVIEW" --mode "$STOP_MODE_RUN" --merge "$STOP_MERGE") && [ -n "$PR_BODY" ] \
+    || abort "Phase 5: the text of the PR was lost while the receipt was added — no PR opened or changed; run this block again"
   # 〈權限〉：開 PR、或更新這次 run 已經開的 PR 之前，都先由程式判定它算不算可逆
   # （會不會通知到人、會不會在合併時關掉 issue）。隱私自審是模型的事，在這之前做完。
   PRC_DIR=$(mktemp -d) || abort "mktemp failed — not opening the PR"
@@ -2373,7 +2408,7 @@ EOF
     if { ! idd_is_cloud_session || [ "$(idd_cloud_interaction)" = attended ]; } \
         && python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run-questions.py" released --subject "$PRC_SUBJECT" >/dev/null 2>&1; then
       echo "→ pr-check: $(printf '%s' "$PRC" | jq -r '.reason // empty' 2>/dev/null || true) — a person agreed to this text"; PRC_RC=0
-    else echo "→ pr-check asks: put the reason, the title and the body to the person (--site pr-check --subject $PRC_SUBJECT); after they agree run this block again, and without an answer go on to Phase 6"; fi
+    else echo "→ pr-check asks: put the reason, the title and the body to the person (--site pr-check --subject $PRC_SUBJECT); after they agree run this block again; without an answer hand over the draft (〈停下也交出 PR〉, review-request) and go on to Phase 6"; fi
   fi
   rm -f "$PRC_DIR/title" "$PRC_DIR/body"; rmdir "$PRC_DIR"
   if [ "$P5_REST" = no ] && idd_is_cloud_session; then
@@ -2394,6 +2429,7 @@ EOF
     PRF_DIR=$(mktemp -d) || abort "mktemp failed — not pushing"
     printf '%s' "$PR_TITLE" > "$PRF_DIR/title"; printf '%s' "$PR_BODY" > "$PRF_DIR/body"
     PR_ARGS=(--base "$DEFAULT_BRANCH" --pr-title-file "$PRF_DIR/title" --pr-body-file "$PRF_DIR/body")
+    [ "$VERIFY_BOX" != "[x]" ] || PR_ARGS+=(--ready yes)   # #903: the draft of a run that stopped earlier
     if [ "$PRC_RC" -ne 0 ]; then   # pr-check asks: the branch is pushed, and no PR is opened or changed (verify r8 #2)
       PR_ARGS=(); echo "→ PR not opened or changed — pr-check: $(printf '%s' "$PRC" | jq -r '.reason // empty' 2>/dev/null || true) (exit $PRC_RC). Put this reason in the Phase 6 report (Stopped:)."
     elif ! bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" check --title "$PR_TITLE" --body-file "$PRF_DIR/body" --scrub-attested "$SCRUB_LEVEL" >/dev/null; then
@@ -2409,12 +2445,14 @@ EOF
     # exit 3 = ask（原因在 JSON）；其他 = 用法錯誤。兩種都不開 PR，也不改已經開著的 PR（verify r8 #2）。
     echo "→ PR not opened or changed — pr-check: $(printf '%s' "$PRC" | jq -r '.reason // empty' 2>/dev/null || true) (exit $PRC_RC)${PR_URL:+; the open PR $PR_URL keeps its current text}"
     echo "   Put this reason in the Phase 6 report (Stopped:). Phase 5c will stop too: without a PR it finds none; with the old PR its text was not refreshed."
+    [ -n "$PR_URL" ] || echo "   Nobody agreed: hand over the draft now (〈停下也交出 PR〉, REASON=review-request)."
   elif [ -n "$PR_URL" ]; then
     # the title goes along only when the person was shown the title and the body (PR_SHOWN names both)
     # a body that was not refreshed stops the run here: the open PR would go on with the text of an earlier round
     if bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" pr-edit "${PR_URL##*/}" --repo "$GITHUB_REPO" --body "$PR_BODY" \
         ${PR_SHOWN:+--title} ${PR_SHOWN:+"$PR_TITLE"} ${PR_SHOWN:+--shown} ${PR_SHOWN:+"$PR_SHOWN"} --scrub-attested "$SCRUB_LEVEL" >/dev/null; then
       echo "→ reusing $PR_URL (body refreshed)"
+      [ "$VERIFY_BOX" != "[x]" ] || python3 "${CLAUDE_PLUGIN_ROOT}/scripts/deliver.py" ready --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" --branch "$BRANCH" || :   # #903
     else
       PRW_RC=$?; abort "the body of $PR_URL was not refreshed (gh-egress exit $PRW_RC) — the open PR keeps its earlier text. 10 or more: the wrapper refused the text; correct what its lines above name and run this block again. Below 10: gh failed. Put this in the Phase 6 report (Stopped:)"
     fi
@@ -2670,7 +2708,7 @@ merge 與 push 的欄位取自 `$CWD/.claude/.idd/state/idd-all-result-$N.json`�
 ✓ idd-all #${N} — ${TITLE} (stopped)
 
 Done:
-  ${only what happened, e.g. "opened PR #${PR}" or "merged PR #${PR} into ${DEFAULT} as ${MERGE_SHA}"}
+  ${only what happened, e.g. "opened PR #${PR}", the → Delivery: line, or "merged PR #${PR} into ${DEFAULT} as ${MERGE_SHA}"}
 Stopped: ${guardrail or stop point} — ${reason, verbatim}
 Next: ${one line for the human, e.g. "review PR #${PR}; after merging it run /idd-close #${N}" or "run /idd-close #${N}"}
 Undo:                                                   (only when something was merged or pushed — same steps as above)
@@ -2717,6 +2755,15 @@ direct-commit mode：
   Follow-ups:   ${FOLLOWUP_ISSUE_LIST or "(none)"}
 
 Next: review last ${COMMIT_COUNT} commits (git log -${COMMIT_COUNT}), then run /idd-close #${N}
+```
+
+**Receipt（#903）**：PR path 的 run 印報告之後、清理之前跑一次下面的區塊：close stage 的結果以類別寫進 PR 的 receipt（不寫原因的原文）；沒有跑過 close stage 時 receipt 不變。它印的 `Delivery` 那一行，以及停下時 `deliver.py stop` 印過的那一行，照抄進報告。它的結束碼不改變這次 run 的結果：
+
+```bash
+# 由模型填：BRANCH 是這次 run 的 branch；CLOSED 是 yes（5c.3 確認 issue 已關）或 no；TOKEN 只有 rest mode 有
+N='<N>'; GITHUB_REPO='<OWNER/REPO>'; CWD='<CWD>'; BRANCH=''; CLOSED='no'; TOKEN=''
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$N" repo="$GITHUB_REPO" dir="$CWD" || exit 1
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/deliver.py" update --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" --branch "$BRANCH" --closed "$CLOSED" ${TOKEN:+--rest-token} ${TOKEN:+"$TOKEN"}
 ```
 
 **Not sent（#483）**：清理之前印出 `. "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh" && list_not_sent "$CWD"` 的每一行（因為要先問人而沒送出的貼文，`references/unattended-contract.md`〈Not sent〉）；沒有就不印。
@@ -2859,8 +2906,8 @@ fi
 | Branch 已存在 | 不問：沒有自己的 commit 就沿用並移到 `origin/<default>`，有沒合併的 commit 就接著做，是已合併 PR 留下的就另開 `-2`（`scripts/take-branch.sh`，#391）。本機與 origin 各有對方沒有的 commit 才 abort |
 | `idd-diagnose` 沒有貼出新的 Diagnosis（以 `Diagnose stopped:` 結束，或以任何方式拒絕，#397、#422） | Phase 2 abort：不照舊的 Diagnosis 分流；回報那一行或它說的原因，之後重跑 `/idd-all #N` |
 | Diagnosis 缺 `### Complexity` 區段(helper cexit=4) | Phase 2 abort,提示手動跑 idd-diagnose。**非 meeting;meeting 只在完全沒有受信任的 Diagnosis 時才 abort**——有 Diagnosis 的 meeting 走分派表的 meeting 列(#383 verify r2) |
-| Phase 4 type guard:issue 號不是數字、helper 缺失,或最新受信任 Diagnosis 記 meeting(Phase 2 之後 type 被改了)| Phase 4 abort,**不 verify、不 push**(雲端 session 照 Phase 4〈雲端保留 commit〉push branch);本次做過的 commits 原地保留,訊息提醒查 git log,沒有 commit 時去跑 meeting unwind;照下方 abort 職責 `clear_unattended`(#383 verify r5 #11、#12)。**`GITHUB_REPO` 遺失、comment fetch 或 jq 失敗不 abort**:讀不到 type 時照 Phase 2 選的 code 路線進 verify,只印警告(r6 #2、#14)|
-| Phase 5 type guard 失敗(PR 路徑):issue 號不是數字、helper 缺失、`GITHUB_REPO` 遺失、comment fetch 失敗、comment 清單無法用 jq 讀取,或最新受信任 Diagnosis 記 meeting | Phase 5 abort,**不 push、不開 PR**(雲端 session 照 Phase 4〈雲端保留 commit〉push branch、不開 PR);branch 與 commits 保留,照下方 abort 職責 `clear_unattended`。direct-commit / `--in-chain` 不跑這個 guard(#383 verify r2、r5) |
+| Phase 4 type guard:issue 號不是數字、helper 缺失,或最新受信任 Diagnosis 記 meeting(Phase 2 之後 type 被改了)| Phase 4 abort,**不 verify、不 push**(雲端 session 由區塊自己 push branch);讀到 meeting 以外的停下照〈停下也交出 PR〉交出 draft(`other`,#903);本次做過的 commits 原地保留,訊息提醒查 git log,沒有 commit 時去跑 meeting unwind;照下方 abort 職責 `clear_unattended`(#383 verify r5 #11、#12)。**`GITHUB_REPO` 遺失、comment fetch 或 jq 失敗不 abort**:讀不到 type 時照 Phase 2 選的 code 路線進 verify,只印警告(r6 #2、#14)|
+| Phase 5 type guard 失敗(PR 路徑):issue 號不是數字、helper 缺失、`GITHUB_REPO` 遺失、comment fetch 失敗、comment 清單無法用 jq 讀取,或最新受信任 Diagnosis 記 meeting | Phase 5 abort,**不 push、不開 PR**(雲端 session 由區塊自己 push branch);讀到 meeting 以外的停下照〈停下也交出 PR〉交出 draft(`other`,#903);branch 與 commits 保留,照下方 abort 職責 `clear_unattended`。direct-commit / `--in-chain` 不跑這個 guard(#383 verify r2、r5) |
 | 開始時是 meeting、沒有 branch 的 run（#662），重跑的 Diagnosis 不再是 meeting 或讀不到 | Phase 2 abort，不實作；現在的 branch 與檔案不動。再跑一次 `/idd-all #N`，它會檢查工作樹並建 branch |
 | meeting unwind 失敗(helper、`CWD` 遺失、manifest commit、checkout 任一步) | Phase 2 abort,印出停在哪個 branch;不刪任何 branch(#383 verify r2、r5 #10)。**`GITHUB_REPO` 遺失、comment fetch 或 jq 失敗不 abort**:不知道 type 時 branch 原樣保留本來就是非 meeting run 該有的結果,只印警告,說明若是 meeting 要怎麼手動收(r5 #14)|
 | actionability gate 判 not-actionable(`VEXIT=1`:`### Complexity` 不可路由 exit 3/4/5、`parking-lot` label、`### Blocking` 非空)| Phase 2 abort,印出 `$REASONS` 與原文(`$COMPLEXITY_ERR` / label 名 / `$BLOCK_LINE`);不截斷、不降級成任何 tier;`complexity-deferral-marker` / `parking-lot-label` 是合法延期狀態,不要求「修正」|
@@ -2869,7 +2916,7 @@ fi
 | spectra-propose 遇到 unrecoverable validation error | Phase 3b abort,artifacts 保留,提示手動 `/spectra-propose` |
 | spectra-apply 留下 unfinished tasks | 不 abort — Phase 4 verify 會抓出來 |
 | 到輪數上限仍有 Blocking（沒有停止模式） | 開 PR，正文寫明還沒過，Phase 5c 不 merge；`Stopped:` 之後逐列列出剩下的 finding。其中有安全漏洞才 abort、不 push |
-| `idd-verify` 以 `Verify stopped:` 結束（#629） | 沒有 verify 過：不修、不 push、不開 PR，commits 留在 branch；只清這次 run 自己的紀錄（#634） |
+| `idd-verify` 以 `Verify stopped:` 結束（#629） | 沒有 verify 過：不修、不 push、不開 PR，commits 留在 branch；PR path 照〈停下也交出 PR〉交出 draft（`verify-stopped`，#903）；只清這次 run 自己的紀錄（#634） |
 | 停止模式停下而不合併（#595） | 開 PR、寫明 `next` 的原因，Phase 5c 不 merge。帶 `--review` 而 gate 乾淨時，PR 正文與沒有停止模式的 `--review` run 相同；剩下的列裡有安全漏洞就 abort、不 push（#886） |
 | `--in-chain` 或 rest mode 用在 Claude Code 雲端 session（#416） | Step 0.1 拒絕，照 `reason` 告訴使用者改怎麼跑 |
 | 建 branch 的區塊、Phase 3a 或 Phase 5 的 `PATH_AXIS`（Phase 3a 另有 `INTERACTION`，Phase 5 另有 `BRANCH`）遺失或不合理（#416） | 停下，不 push；從 Step 0.5 印出的 `→ Path:` 與 `→ Branch:` 補回變數後重跑同一段。這是重試，不做 abort 的清理 |
@@ -2885,7 +2932,7 @@ abort 時:
 - `close-stage.py reset --cwd "$CWD" --issue "$N"`（#392 — 不留這次 run 的 run-state 給下一次 run 讀；只用在指名 issue 的 run，rest mode 改用下一項帶 `--rest-token` 的指令；還沒跑到 Step 0.7 的 run 不跑這一項：它沒有自己的紀錄，那裡的檔是別的 run 的，#620）
 - rest mode 不做上面兩項，改用一個指令 `close-stage.py reset --cwd "$CWD" --issue "$N" --rest-token "$TOKEN" --finish yes`：它拿著 run 的鎖、先查 token，再刪 run-state、結果檔、gate 的答案檔並清掉標記；以 4 結束時什麼都沒刪（標記也還在），這一次的呼叫就此結束
 - 例外（#602 r2）：`stop_replaced`（gate 或 `next` 帶 `replaced: true`）不跑上面的清理。那時 run-state 與 unattended 旗標屬於取代它的那一次 run，刪掉會讓那一次 run 也停下；只回報 `Stopped:` 與原因。Phase 6 的〈清理〉照跑：它帶這次 run 的 `run_id`，紀錄是取代者的就以 4 結束、什麼都不刪；紀錄已經不在（例如有人手動 `reset`）時只清標記（#620）
-- 雲端 session（#416）：清理之前先跑 Phase 4〈雲端保留 commit〉的那一步（停下的區塊已經自己呼叫過時不必再跑），把它印的那一行寫進回報。沒有 branch 的 run（#662）不 push，由那一步自己判斷
+- PR path（#903，雲端也一樣，#416）：清理之前先跑 Phase 4〈停下也交出 PR〉的那一步（Phase 4.5 的區塊已經自己呼叫過時不必再跑），把它印的 `Delivery` 那一行寫進回報。還沒有 branch、沒有 branch 的 run（#662）與不能公開的情況由它自己判斷
 - 印出 `run-questions.py report --issue "$N"` 的每一行，再跑 `run-questions.py end`（rest 與批次的單張帶 `--join yes`，#918）。不跑 `end` 的話，這個 session 之後的 `AskUserQuestion` 會被拒絕
 - TaskList 標記當前 phase 為 in_progress(不要 mark completed)
 - 顯示「自己手動接手」的具體命令(例:`/idd-verify #19` 或 `gh pr create ...`)
