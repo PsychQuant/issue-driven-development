@@ -6,16 +6,24 @@ command of the skills), close-stage.py (the check before a merge), verify-round.
 diagnosis-resume.py (the digest of the body).
 
     resolve(flag, repo, number, cwd, labels)   (mode, the place that named it)
-    table(plain) / unsettled(row)              the rows of `### Unsourced claims`, and why one of them is not settled
+    table(plain) / unsettled(status)           the rows of `### Unsourced claims`, and why one of them is not settled
     pointers(text, cwd)                        every pointer of a text, each `ok`, `broken` or `open it`
+
+One rule for all three: what was asked for and cannot be read is said and counts as open, never as `credible` or settled.
+So each has one written form, and what resembles it without being it is refused, not passed over.
 """
+import collections
 import datetime
+import difflib
 import importlib.util
+import ipaddress
 import json
 import os
+import posixpath
 import re
 import subprocess
 import sys
+import urllib.parse
 from functools import lru_cache
 
 LIB = os.path.dirname(os.path.realpath(__file__))
@@ -25,11 +33,10 @@ import mainworktree  # noqa: E402
 import workdirs  # noqa: E402
 
 MODES = ("credible", "sourced")   # a closed list, and the first one is the default
-KEY, KEY_WORDS = "evidence_mode", ("evidencemode",)   # a key whose letters are these is this field, misspelt or not
+KEY = "evidence_mode"
 PREFIX = "evidence:"
 LABEL = PREFIX + "sourced"
 STATUSES = ("open", "sourced", "withdrawn")   # a closed list: what a row of the table can say
-COLUMNS = ("claim", "status")                 # without these two a table cannot be read
 REFERENCE = "references/evidence-modes.md"
 
 
@@ -83,38 +90,93 @@ def own_env():
     return {k: v for k, v in os.environ.items() if k not in workdirs.GIT_ENV_DROPPED}
 
 
-def mode_in(cwd, repo):
-    """evidence_mode of the configuration in effect in `cwd`, or None. The entry of the repository in candidates wins over
-    the top."""
+def letters(text):
+    return re.sub(r"[^a-z]", "", text.lower())
+
+
+def meant(key):
+    """Whether a key of the configuration is meant as this field. A misspelt one would turn the check off without a word."""
+    return letters(key).startswith("evidence") or difflib.SequenceMatcher(None, letters(key), letters(KEY)).ratio() >= 0.8
+
+
+def named_in(path, repo):
+    """(evidence_mode of one configuration file or None, whether an entry of candidates says it for this repository). Such an
+    entry wins over the top. The field where nothing reads it, misspelt or not, is refused: in another place, in the legacy
+    .md, in a file that is no JSON."""
+    try:
+        with open(path, encoding="utf-8-sig", errors="replace") as fh:
+            text = fh.read()
+    except OSError as exc:
+        raise Refused(3, f"the IDD configuration {path} could not be read ({type(exc).__name__})")
+    head = text.split("\n---")[0]   # the front matter of a .md
+    near = [k for k in re.findall(r"(?m)(?:^|[{,])\s*[\"']?([\w-]+)[\"']?\s*:", head) if meant(k)]
+    try:
+        conf = json.loads(text)
+        found = [(k, read) for k, read, _ in script("attach-upload").key_places(conf, {letters(k) for k in near + [KEY]})]
+    except ValueError:
+        conf, found = {}, [(k, False) for k in near]
+    for key, read in found:
+        if key != KEY or not read:
+            raise Refused(2, f"nothing reads the key {key!r} where it stands in {path}: the field is {KEY!r}, in .claude/.idd/local.json, "
+                             f"at the top or in an entry of candidates, and is {' or '.join(MODES)}")
+    if not found:
+        return None, False
+    same = script("attach-upload").same_repo
+    places = [c for c in conf.get("candidates") or [] if KEY in c and same(str(c.get("github_repo", "")).lower(), repo.lower())]
+    modes = [valid(c[KEY], f"{KEY} in {path}") for c in places or [conf] if KEY in c]
+    return strictest(modes), bool(places)
+
+
+def strictest(modes):
+    return next((m for m in reversed(MODES) if m in modes), None)
+
+
+def config_of(cwd):
+    """(every configuration file that speaks for `cwd`, whether the lookup found one in effect) for the nearest folder that has one."""
     p = subprocess.run(["bash", os.path.join(os.path.dirname(LIB), "find-idd-config.sh"), "path", "--cwd", cwd],
                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=own_env())
     said = p.stderr.decode("utf-8", "replace")
     if p.returncode not in (0, 1):
         raise Refused(3, f"the IDD configuration could not be read, so the mode is not known: {said.strip()}")
-    for old in re.findall(r"^ℹ (.*/issue-driven-dev\.local\.md) is the legacy form", said, re.M):
-        try:
-            with open(old, encoding="utf-8", errors="replace") as fh:
-                named = re.search(r"(?m)^\s*[\"']?evidence[_-]?mode\b", fh.read(), re.I)
-        except OSError as exc:
-            raise Refused(3, f"{old} could not be read ({type(exc).__name__})")
-        if named:
-            raise Refused(2, f"{KEY} is not read from {old}: write it in .claude/.idd/local.json, as {' or '.join(MODES)}")
+    files = re.findall(r"^ℹ (.*/issue-driven-dev\.local\.md) is the legacy form", said, re.M)
     if p.returncode == 1:
-        return None
-    path = p.stdout.decode("utf-8", "surrogateescape").rstrip("\n")
+        return files, None
+    path, names = p.stdout.decode("utf-8", "surrogateescape").rstrip("\n"), script("attach-upload").CONFIG_FILES
+    folder = next(path[:-len(name)] for name in names if path.endswith("/" + name))
+    return files + [folder + name for name in names if os.path.lexists(folder + name)], folder
+
+
+def mode_in(cwd, repo):
+    """evidence_mode of the configuration for `cwd`, or None. Not the nearest file alone: `sourced` counts in every file from
+    `cwd` up to the top of its repository, since one in between, or one that ranks higher, can come with a pull request
+    (as attach-upload.py mode_at). A `sourced` that is said about another repository does not, and one line says so."""
+    named, at = [], cwd
+    try:
+        while at:
+            files, folder = config_of(at)
+            for path in files:
+                mode, entry = named_in(path, repo)
+                if mode == "sourced" and not entry and not about(cwd, repo, path):
+                    print(f"ℹ evidence: {path} asks for sources, and neither it nor its folder is of {repo}: not applied. The flag "
+                          f"--evidence sourced or the label {LABEL} asks for it", file=sys.stderr)
+                    mode = None
+                named.append(mode)
+            top = workdirs.git(folder, "rev-parse", "--show-toplevel")[1] if folder else ""
+            at = os.path.dirname(folder.rstrip("/")) if top and os.path.realpath(top) != os.path.realpath(folder) else ""
+    except (AttributeError, TypeError) as exc:
+        raise Refused(3, f"the IDD configuration {path} could not be read ({type(exc).__name__})")
+    return strictest(named)
+
+
+def about(cwd, repo, path):
+    """Whether what a configuration file says at the top is said about this repository. Where no repository is named at
+    all, it is."""
+    attach = script("attach-upload")
     try:
         with open(path, encoding="utf-8-sig") as fh:
-            conf = json.load(fh)
-        for key, read, _ in script("attach-upload").key_places(conf, KEY_WORDS):
-            if key != KEY or not read:
-                raise Refused(2, f"nothing reads the key {key!r} where it stands in {path}: the field is {KEY!r}, at the top or "
-                                 f"in an entry of candidates, and is {' or '.join(MODES)}")
-        wanted = "/".join(repo.lower().split("/")[-2:])
-        entry = next((c for c in conf.get("candidates") or [] if KEY in c
-                      and "/".join(str(c.get("github_repo", "")).lower().split("/")[-2:]) == wanted), conf)
-        return valid(entry[KEY], f"{KEY} in {path}") if KEY in entry else None
-    except (OSError, ValueError, AttributeError, TypeError) as exc:
-        raise Refused(3, f"the IDD configuration {path} could not be read ({type(exc).__name__})")
+            return attach.find_config("repo", cwd) is None or attach.setting_counts({"--cwd": cwd, "--repo": repo, "config": json.load(fh)})
+    except attach.Usage as why:
+        raise Refused(3, str(why))
 
 
 def config_mode(cwd, repo):
@@ -129,13 +191,13 @@ def config_mode(cwd, repo):
     except mainworktree.NoMain as why:
         if "sourced" not in named:
             print(f"ℹ evidence: {KEY} of the main folder is not known, and is taken as not set: {why}", file=sys.stderr)
-    return next((m for m in reversed(MODES) if m in named), None)
+    return strictest(named)
 
 
 def resolve(flag=None, repo=None, number=None, cwd=".", labels=None):
     """(mode, `flag`, `label`, `config` or `default`): the first place that names one. `labels` are the names of the labels
-    when the caller has read the issue already."""
-    if flag:
+    when the caller has read the issue already. An empty flag is one whose value was lost: refused."""
+    if flag is not None:
         return valid(flag, "--evidence"), "flag"
     if number is not None or labels is not None:
         if label_asks(read_issue(repo, number)[0] if labels is None else labels):
@@ -147,214 +209,251 @@ def resolve(flag=None, repo=None, number=None, cwd=".", labels=None):
 # ---- the table
 
 HEADING = "### Unsourced claims"
-HEADING_RE = re.compile(r"^ {0,3}#{1,6}[ \t]+Unsourced claims\b", re.I)   # at any level: a changed heading hides no row
-ANY_HEADING = re.compile(r"^ {0,3}#{1,6}(?:[ \t]|$)")
 HEADER = "| # | Claim | Why no source yet | Status |\n|---|---|---|---|"
-DATED = re.compile(r"[a-z]+ +([0-9]{4}-[0-9]{2}-[0-9]{2})(?![0-9])", re.I)
+SECTION_END = re.compile(r"^ {0,3}#{1,3}(?:[ \t]|$)")
+ANY_HEADING = re.compile(r"^[ \t>]*#{1,6}(?:[ \t]|$)")
+SETTLED = re.compile(r"(sourced|withdrawn) ([0-9]{4}-[0-9]{2}-[0-9]{2})(?:: (.+))?")
+Block = collections.namedtuple("Block", "head first end rows")   # line numbers: the heading, the header, the one behind the last row
 
 
 class Unreadable(Exception):
-    """The block has a table that lacks a column or its second line."""
+    """Something in the body looks like the block and is not written as IDD writes it."""
 
 
 def real_day(text):
+    """A day of the calendar that has come, here or a time zone ahead."""
     try:
-        datetime.date.fromisoformat(text)
+        return datetime.date.fromisoformat(text) <= datetime.date.today() + datetime.timedelta(days=1)
     except ValueError:
         return False
-    return True
+
+
+def titled(line):
+    """Whether a line is meant as the title: no other word in it, or a heading that holds the two."""
+    words = letters(re.sub(r"<[^<>]*>", "", line))
+    return words == letters(HEADING) or bool(ANY_HEADING.match(line)) and letters(HEADING) in words
 
 
 def table(plain):
-    """(the lines of the headings of the block, its rows, the lines of its tables) from the lines of a body without line ends.
-    A row has line, cells, and the numbers of its columns. A line in a closed code fence is an example; a fence that is
-    never closed hides nothing. Raises Unreadable."""
+    """The Block from the lines of a body without line ends; None when nothing in the body looks like one. It has one form:
+    the heading, blank lines, the two lines of HEADER, and a row with four cells on every line up to the next blank one. A
+    row that stood anywhere else would be read by nobody, so anything that looks like a part of it raises Unreadable. A
+    line in a closed code fence is an example; a fence that is never closed hides nothing."""
     rows_py = script("clarity-rows")
     hidden, _ = rows_py.fenced(plain)
-    heads, inside, runs, run = [], False, [], None
-    for k, line in enumerate(plain):
-        if k in hidden:
-            run = None
-        elif ANY_HEADING.match(line):
-            inside, run = bool(HEADING_RE.match(line)), None
-            heads += [k] if inside else []
-        elif inside and rows_py.CELL_BAR.search(line):
-            if run is None:
-                run = []
-                runs.append(run)
-            run.append(k)
-        else:
-            run = None
-    rows, drawn = [], []
-    for run in runs:
-        sep = next((i for i in range(1, len(run)) if all(rows_py.SEPARATOR_CELL.match(c) for c in rows_py.cells_of(plain[run[i]]))), None)
-        names = [c.strip("*_` ").lower() for c in rows_py.cells_of(plain[run[sep - 1]])] if sep else []
-        if not all(c in names for c in COLUMNS):
-            if sep is None and not any(plain[k].lstrip().startswith("|") for k in run):
-                continue   # a sentence with a bar in it
-            raise Unreadable(f"the table at line {run[0] + 1} of the body cannot be read: it needs a header with the columns "
-                             f"{' and '.join(c.capitalize() for c in COLUMNS)}, and the line of dashes below it")
-        rows += [{"line": k, "cells": rows_py.cells_of(plain[k]), "claim": names.index("claim"), "status": names.index("status")}
-                 for k in run[sep + 1:]]
-        drawn += run[sep - 1:]
-    return heads, rows, drawn
+    seen = [k for k in range(len(plain)) if k not in hidden]
+    barred = [k for k in seen if rows_py.CELL_BAR.search(plain[k])]
+    heads, headers = [k for k in seen if titled(plain[k])], [k for k in barred if "whynosourceyet" in letters(plain[k])]
+
+    def refuse(k, why):
+        raise Unreadable(f"line {k + 1} of the body: {why}. The table has one form, see {REFERENCE}")
+    if not heads:
+        return refuse(headers[0], f"the table has no heading `{HEADING}`") if headers else None
+    head = heads[0]
+    if plain[head].rstrip() != HEADING:
+        refuse(head, f"the heading is not `{HEADING}`")
+    if len(heads) > 1:
+        refuse(heads[1], f"`{HEADING}` stands there a second time")
+    first = next((k for k in range(head + 1, len(plain)) if plain[k].strip()), len(plain))
+    if [line.rstrip() for line in plain[first:first + 2]] != HEADER.split("\n"):
+        refuse(head, "the header of the table and its line of dashes do not follow the heading")
+    end, rows = first + 2, []
+    while end < len(plain) and plain[end].strip():
+        line = plain[end].rstrip()
+        bars = [m.start() for m in rows_py.CELL_BAR.finditer(line)]
+        if len(bars) != 5 or bars[0] != 0 or bars[4] != len(line) - 1:
+            refuse(end, "this is no row with four cells, and no blank line ends the table above it")
+        rows.append(rows_py.cells_of(line))
+        end += 1
+    close = next((k for k in seen if k >= end and SECTION_END.match(plain[k])), len(plain))
+    for k in barred:
+        if k not in range(first, end) and (k in headers or end <= k < close):
+            refuse(k, "this is no row of the table, which ends above it" if k >= end else "the header of the table stands there as well")
+    return Block(head, first, end, rows)
 
 
 def without_table(body):
-    """The body without the heading and the table of the block, for the digest that says whether an issue asks for something
-    new (diagnosis-resume.py): idd-diagnose adds rows after it read the body, and a row that is settled asks for nothing.
-    Any other text below the heading stays. A body without the block, or with a table that cannot be read, is returned as
-    it is."""
+    """The body without the heading and the table, for the digest that says whether an issue that asks for sources asks for
+    something new (diagnosis-resume.py): idd-diagnose adds rows after it read the body, and a row that is settled asks for
+    nothing. A body without the block, or with one that is not as IDD writes it, is returned as it is."""
     lines, plain = script("clarity-rows").split_lines(body)
     try:
-        heads, _, drawn = table(plain)
+        block = table(plain)
     except Unreadable:
         return body
-    gone = set(heads + drawn)
-    for k in heads + drawn:   # with the blank lines below each, which came with the block
-        while k + 1 < len(plain) and not plain[k + 1].strip():
-            k += 1
-            gone.add(k)
-    return "\n".join(x for k, x in enumerate(lines) if k not in gone) if gone else body
+    if block is None:
+        return body
+    end = next((k for k in range(block.end, len(plain)) if plain[k].strip()), len(plain))   # the blank lines came with the block
+    return "\n".join(lines[:block.head] + lines[end:])
 
 
-def cell(row, name):
-    return row["cells"][row[name]] if row[name] < len(row["cells"]) else ""
+def source_error(text):
+    """Why a text is not one pointer that settles a row, or None. Backticks may stand around it."""
+    found = list(find(text))
+    if len(found) != 1 or text not in (found[0][2], f"`{found[0][2]}`"):
+        return "its source is not one pointer and nothing else"
+    if found[0][0] == "command":
+        return "a row has no room for the output of a command: keep the output in a file, and name the file"
+    return form_error(*found[0][:2])
 
 
-def unsettled(row):
-    """Why the row is not settled, or None. Settled is `sourced <date>: <pointer>` and `withdrawn <date>`, and no more."""
-    status = cell(row, "status").strip("*_ ")
-    if not status:
-        return "has no status"
-    word = re.match(r"\w*", status).group(0).lower()
-    if word not in STATUSES:
-        return f"has a status that is none of {', '.join(STATUSES[:-1])} and {STATUSES[-1]}"
-    if word == "open":
+def unsettled(status):
+    """Why the row with this status is not settled, or None. Settled is `sourced <date>: <pointer>` and `withdrawn <date>`,
+    written just so and with nothing else."""
+    if status == "open":
         return "is open"
-    day = DATED.match(status)
-    if not day or not real_day(day.group(1)):
-        return f"is {word} without a date (YYYY-MM-DD)"
-    if word == "sourced" and not any(form_error(kind, inner) is None for kind, inner, _ in find(status.replace("\\|", "|"))):
-        return f"is sourced without a pointer in one of the five forms of {REFERENCE}"
-    return None
+    got = SETTLED.fullmatch(status)
+    if not got or (got.group(1) == "sourced") != bool(got.group(3)):
+        return f"has a status that is none of `{STATUSES[0]}`, `sourced <YYYY-MM-DD>: <pointer>` and `withdrawn <YYYY-MM-DD>`"
+    if not real_day(got.group(2)):
+        return f"is {got.group(1)} on {got.group(2)}, which is no day that has come"
+    why = source_error(got.group(3).replace("\\|", "|")) if got.group(3) else None
+    return f"is not settled: {why}" if why else None
 
 
 def open_rows(body):
-    """One line for each row of the body that is not settled: what /idd-close and the close stage refuse on."""
+    """One line for each row of the body that is not settled: what /idd-close and the close stage refuse on. They read the
+    table alone: whether a source is there, and says what the claim says, is asked by the seat of /idd-verify."""
     rows_py = script("clarity-rows")
     try:
-        _, rows, _ = table(rows_py.split_lines(body)[1])
+        block = table(rows_py.split_lines(body)[1])
     except Unreadable as why:
         return [str(why)]
-    return [f"row {n} {why}: {rows_py.shown(cell(row, 'claim').replace(chr(92) + '|', '|'), 200)}"
-            for n, row, why in ((n, row, unsettled(row)) for n, row in enumerate(rows, 1)) if why]
+    left = [(n, cells[1], unsettled(cells[3])) for n, cells in enumerate(block.rows if block else [], 1)]
+    return [f"row {n} {why}: {rows_py.shown(claim.replace(chr(92) + '|', '|'), 200)}" for n, claim, why in left if why]
 
 
 # ---- the pointers
 
-START = re.compile(r"\[(file|command|document|web|said): ")
+START = re.compile(r"\[\s*(file|command|document|web|said)\s*:", re.I)   # what begins so is meant as one
 DAY = r"(?P<day>[0-9]{4}-[0-9]{2}-[0-9]{2})"
 FORMS = {   # closed: the five kinds of the reference, without the bracket and the word in front
     "file": re.compile(r"(?P<path>.*\S)@(?P<commit>[0-9a-f]{7,40}):L(?P<first>[0-9]+)(?:-L?(?P<last>[0-9]+))?"),
-    "command": re.compile(r".*\S.*"),
+    "command": re.compile(r"\S.*"),
     "document": re.compile(r"(?P<where>.*\S), (?:pp?\. ?[0-9].*|§ ?\S.*)"),
     "web": re.compile(r"(?P<url>https?://\S+), read " + DAY + r", copy: (?P<where>.*\S)"),
     "said": re.compile(r"(?:「.+」|\".+\"), " + DAY),
 }
-MACHINE = re.compile(r"^(?:[/\\~]|[A-Za-z]:[/\\]|file:)|(?:^|[/\\])\.\.(?:[/\\]|$)")
-DOI = re.compile(r"^(?:https?://(?:dx\.)?doi\.org/|doi: ?)?10\.[0-9]{4,}/\S+$", re.I)
+PLACE = re.compile(r"[\w.][^\\\x00-\x1f]*")   # no `/`, `~`, `$` or quotation mark in front, no `\\` anywhere
+OUTSIDE = re.compile(r"^(?:[a-z]|file):|://|(?:^|/)(?:\.\.|\.git)(?:/|$)", re.I)
+DOI = re.compile(r"^(?:(?:dx\.)?doi\.org/|doi:\s*)?10\.[0-9]{4,}/", re.I)
+STORED = re.compile(r"\.claude/\.idd/attachments/issue-[0-9]+/.+")   # where process-attachments.sh keeps the files of an issue
+PRIVATE_NAMES = ("local", "localhost", "internal", "intranet", "lan", "home", "corp", "arpa")
 ANY_FENCE = re.compile(r"^[ \t>]*(?:`{3,}|~{3,})")
 
 
-def ends(line, start, stop):
-    """Where the pointer that starts at `start` can end: at the bracket that closes it, else at the last one before `stop`
-    (a command or a quote can hold a bracket of its own)."""
-    depth = 0
-    for k in range(start, len(line)):
-        depth += {"[": 1, "]": -1}.get(line[k], 0)
-        if depth == 0:
-            yield k + 1
-            break
-    last = line.rfind("]", start, stop)
-    if last > 0:
-        yield last + 1
-
-
 def find(line):
-    """(kind, the text after `kind: ` or None when it never ends, the whole pointer) for every pointer in a line."""
-    at = 0
-    while True:
-        m = START.search(line, at)
-        if not m:
-            return
-        kind, after = m.group(1), START.search(line, m.end())
-        tries = list(ends(line, m.start(), after.start() if after else len(line)))
-        end = next((e for e in tries if FORMS[kind].fullmatch(line[m.end():e - 1])), tries[0] if tries else None)
-        at = end or m.end()
-        yield kind, (line[m.end():end - 1] if end else None), line[m.start():end or len(line)]
+    """(kind, the text after `kind: `, the whole pointer) for every pointer in a line. It ends at the bracket that closes it.
+    The text is None when it is not written so: it never ends, its brackets do not stand in pairs up to the next pointer,
+    or its word or the blank behind it differ. Then the line up to the next one is given back, and nothing is left out."""
+    starts = list(START.finditer(line))
+    for m, stop in zip(starts, [n.start() for n in starts[1:]] + [len(line)]):
+        part, kind, depth, whole = line[m.start():stop], m.group(1).lower(), 0, ""
+        for k, c in enumerate(part):
+            depth += {"[": 1, "]": -1}.get(c, 0)
+            if depth == 0:
+                whole = part[:k + 1]
+                break
+        if whole.startswith(f"[{kind}: ") and part.count("[") == part.count("]"):
+            yield kind, whole[len(kind) + 3:-1], whole
+        else:
+            yield kind, None, part
+
+
+def public(url):
+    """Whether an address is one of the public web, as far as its text tells: a reviewer opens it."""
+    try:
+        host = (urllib.parse.urlsplit(url).hostname or "").rstrip(".")
+    except ValueError:
+        return False
+    try:
+        return ipaddress.ip_address(host).is_global
+    except ValueError:   # a name. One without a dot, or that ends in a number, is no public one
+        last = host.rpartition(".")[2]
+        return "." in host and last[:1].isalpha() and last not in PRIVATE_NAMES
 
 
 def form_error(kind, inner):
     """Why a pointer is none as it is written, before anything is opened. None: it has the form of its kind."""
     m = FORMS[kind].fullmatch(inner) if inner is not None else None
     if not m:
-        return f"it does not have the form of this kind in {REFERENCE}"
+        return f"it is not written in the form of its kind in {REFERENCE}"
     got = m.groupdict()
     if got.get("day") and not real_day(got["day"]):
-        return f"there is no day {got['day']}"
-    if got.get("path") and MACHINE.search(got["path"]):
-        return "its path is not a path inside the repository"
-    if got.get("where") and MACHINE.search(got["where"]):
-        return "it is stored at a path of one machine, or out of the repository: give a path inside the repository or an id in a catalogue"
-    if kind == "document" and DOI.match(got["where"]):
+        return f"{got['day']} is no day that has come"
+    if got.get("url") and not public(got["url"]):
+        return "its address is not one of the public web"
+    if got.get("where") and DOI.match(got["where"]):
         return "a DOI says which document it is, not where it is stored"
+    place = got.get("path") or got.get("where")
+    if place and (not PLACE.fullmatch(place) or OUTSIDE.search(place)):
+        return ("its path is not a path inside the repository" if kind == "file" else
+                "it is stored at a path of one machine, at an address or out of the repository: give a path inside the repository or an id in a catalogue")
     return None
 
 
-def file_error(inner, cwd):
-    """Why the lines a file pointer names are not there, or None."""
+def file_result(inner, cwd):
+    """(`ok`, None), or another result and why, for the lines a file pointer names."""
     got = FORMS["file"].fullmatch(inner).groupdict()
     path, commit, first, last = got["path"], got["commit"], int(got["first"]), int(got["last"] or got["first"])
     span = f"L{got['first']}" + (f"-L{got['last']}" if got["last"] else "")
     if first < 1 or last < first:
-        return f"{span} is no range of lines"
+        return "broken", f"{span} is no range of lines"
     rc, sha, _ = workdirs.git(cwd, "rev-parse", "--verify", "--quiet", commit + "^{commit}")
     if rc != 0 or not sha.startswith(commit):
-        return f"this clone has no commit {commit}"
+        if workdirs.git(cwd, "rev-parse", "--is-shallow-repository")[1] == "true":
+            return "open it", f"this clone is shallow and does not hold {commit}: fetch that commit, then look"
+        return "broken", f"this clone has no commit {commit}"
     p = subprocess.run(["git", "-C", cwd, "cat-file", "blob", f"{sha}:{path}"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=own_env())
     if p.returncode != 0:
-        return f"there is no file {path} at {commit}"
+        return "broken", f"there is no file {path} at {commit}"
     count = p.stdout.count(b"\n") + (not p.stdout.endswith(b"\n") and p.stdout != b"")
-    return f"the file has {count} lines at {commit}, not {span}" if last > count else None
+    return ("broken", f"the file has {count} lines at {commit}, not {span}") if last > count else ("ok", None)
 
 
-def output_below(plain, k):
-    """Whether a code block comes right below the paragraph of line `k`; a line of HTML (<details>) may stand between."""
-    k += 1
-    while k < len(plain) and plain[k].strip() and not ANY_FENCE.match(plain[k]):
-        k += 1
-    while k < len(plain) and (not plain[k].strip() or plain[k].lstrip().startswith("<")):
-        k += 1
-    return k < len(plain) and bool(ANY_FENCE.match(plain[k]))
+def place_error(where, cwd):
+    """Why what stands at this place in the folder is not for a reviewer to open, or None. Open is what git tracks, and the
+    files of an issue. A place that is not there can be an id in a catalogue: the reader looks it up."""
+    top = workdirs.git(cwd, "rev-parse", "--show-toplevel")[1] or cwd
+    name = posixpath.normpath(where)
+    full = os.path.join(os.path.realpath(top), name)
+    if not os.path.lexists(full) or STORED.fullmatch(name) and os.path.isfile(full) and os.path.realpath(full) == full:
+        return None
+    rc, entry, _ = workdirs.git(top, "ls-files", "-s", "-z", "--", ":(top,literal)" + name)
+    if rc == 0 and re.fullmatch(r"100[0-7]{3} [0-9a-f]+ 0\t" + re.escape(name) + "\0", entry):
+        return None
+    return f"git does not track {name} as a file: commit it, or keep it with the attachments of the issue ({REFERENCE})"
+
+
+def with_output(plain):
+    """For each line whether a code block comes right below its paragraph; a line of HTML (<details>) may stand between."""
+    n = len(plain)
+    gap, below = [False] * (n + 1), [False] * (n + 1)
+    for k in range(n - 1, -1, -1):
+        fence = bool(ANY_FENCE.match(plain[k]))
+        gap[k] = gap[k + 1] if not plain[k].strip() or plain[k].lstrip().startswith("<") else fence
+        more = k + 1 < n and plain[k + 1].strip() and not ANY_FENCE.match(plain[k + 1])
+        below[k] = below[k + 1] if more else gap[k + 1]
+    return below
 
 
 def pointers(text, cwd):
-    """One dict for each pointer outside code blocks: result, kind, pointer, line, and why when it is broken. `open it` is
-    what only a reader can judge. A file that is `ok` has the lines; whether they say what the sentence says is for the
-    reader too."""
+    """One dict for each pointer outside code blocks: result, kind, pointer, line, and why when it is not just there.
+    `open it` is what only a reader can judge. A file that is `ok` has the lines; whether they say what the sentence says
+    is for the reader too."""
     rows_py = script("clarity-rows")
     plain = rows_py.split_lines(text)[1]
-    hidden, _ = rows_py.fenced(plain)
-    out = []
+    hidden, below, out = rows_py.fenced(plain)[0], with_output(plain), []
     for k, line in enumerate(plain):
         for kind, inner, whole in find(line) if k not in hidden else ():
-            why = form_error(kind, inner)
+            result, why = "open it", form_error(kind, inner)
             if why is None and kind == "file":
-                why = file_error(inner, cwd)
-            if why is None and kind == "command" and not line.lstrip().startswith("|") and not output_below(plain, k):
-                why = "no code block with the output stands right below it"
-            out.append({"result": "broken" if why else "ok" if kind == "file" else "open it", "kind": kind, "pointer": whole, "line": k + 1})
-            if why:
-                out[-1]["why"] = why
+                result, why = file_result(inner, cwd)
+            else:
+                if why is None and kind == "command" and not below[k]:
+                    why = "no code block with the output stands right below it"
+                if why is None and kind in ("document", "web"):
+                    why = place_error(FORMS[kind].fullmatch(inner).group("where"), cwd)
+                result = "broken" if why else result
+            out.append({"result": result, "kind": kind, "pointer": whole, "line": k + 1, **({"why": why} if why else {})})
     return out

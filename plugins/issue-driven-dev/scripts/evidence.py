@@ -11,7 +11,7 @@
 The modes, the five kinds of source and how each is written, the table and what each skill does are in
 references/evidence-modes.md. The judgement is lib/evidencemode.py, which close-stage.py reads too.
 
-mode      the first of: --flag (an empty one is none), the label `evidence:sourced` of issue N, `evidence_mode` of the
+mode      the first of: --flag (an empty one is refused), the label `evidence:sourced` of issue N, `evidence_mode` of the
           configuration in effect in DIR or in the main folder it was made from, `credible`. `credible` prints nothing;
           `sourced` prints `→ evidence mode: sourced (flag|label|config)`. --json prints both, with the place.
           Exit 2: another value, and both valid ones are named. 3: the labels or the configuration cannot be read; the
@@ -111,17 +111,15 @@ def read_claims(path):
 
 def add(body, claims):
     lines, plain = em.script("clarity-rows").split_lines(body)
-    heads, rows, _ = em.table(plain)
-    held = {em.cell(row, "claim") for row in rows if em.unsettled(row)}
+    block = em.table(plain)
+    rows = block.rows if block else []
+    held = {cells[1] for cells in rows if em.unsettled(cells[3])}
     claims = [c for c in dict.fromkeys(claims) if c[0] not in held]
     if not claims:
         return body
     new = [f"| {n} | {claim} | {why} | open |" for n, (claim, why) in enumerate(claims, len(rows) + 1)]
-    if heads:
-        if not rows:   # the heading, and a table without a row or none at all
-            raise em.Unreadable(f"`{em.HEADING}` is there and its table has no row: take the heading out, or write the first row by hand")
-        at = rows[-1]["line"] + 1
-        return "\n".join(lines[:at] + new + lines[at:])
+    if block:
+        return "\n".join(lines[:block.end] + new + lines[block.end:])
     return placed(body, f"{em.HEADING}\n\n{em.HEADER}\n" + "\n".join(new))
 
 
@@ -141,15 +139,15 @@ def placed(body, block):
 def settle(body, n, status, pointer):
     rows_py = em.script("clarity-rows")
     lines, plain = rows_py.split_lines(body)
-    heads, rows, _ = em.table(plain)
-    if not heads:
+    block = em.table(plain)
+    if block is None:
         raise em.Refused(3, f"the body has no `{em.HEADING}`")
-    if not 1 <= n <= len(rows) or rows[n - 1]["status"] >= len(rows[n - 1]["cells"]):
-        raise em.Refused(4, f"row {n} does not exist or has no Status cell; the table has " + (f"rows 1..{len(rows)}" if rows else "no rows"))
-    row = rows[n - 1]
-    a, b = rows_py.cell_spans(plain[row["line"]])[row["status"]]
+    if not 1 <= n <= len(block.rows):
+        raise em.Refused(4, f"row {n} does not exist; the table has " + (f"rows 1..{len(block.rows)}" if block.rows else "no rows"))
+    k = block.first + 1 + n
+    a, b = rows_py.cell_spans(plain[k])[3]
     value = f"{status} {datetime.date.today().isoformat()}" + (f": {one_cell(pointer)}" if pointer else "")
-    lines[row["line"]] = lines[row["line"]][:a] + f" {value} " + lines[row["line"]][b:]
+    lines[k] = lines[k][:a] + f" {value} " + lines[k][b:]
     return "\n".join(lines)
 
 
@@ -161,11 +159,10 @@ def cmd_rows(a):
         else:
             if (a.status == "sourced") != bool(a.pointer):
                 raise em.Refused(2, "sourced takes a --pointer, and withdrawn takes none")
-            if a.pointer:
-                found = list(em.find(a.pointer))
-                why = em.form_error(*found[0][:2]) if len(found) == 1 else "not one pointer"
-                if why or a.pointer.strip("` ") != found[0][2]:
-                    raise em.Refused(2, f"{a.pointer}: {why or 'there is text around the pointer'} ({em.REFERENCE})")
+            a.pointer = a.pointer and " ".join(a.pointer.split())   # as it will stand in the cell
+            why = em.source_error(a.pointer) if a.pointer else None
+            if why:
+                raise em.Refused(2, f"{a.pointer}: {why} ({em.REFERENCE})")
             new = settle(body, a.row, a.status, a.pointer)
     except em.Unreadable as why:
         raise em.Refused(3, str(why))
@@ -202,7 +199,7 @@ def main(argv):
     a = parser.parse_args(argv)
     if getattr(a, "cwd", None) is not None and not os.path.isdir(a.cwd):
         parser.error(f"--cwd is not a directory: {a.cwd}")
-    if a.command == "mode" and not a.flag and not a.repo:
+    if a.command == "mode" and a.flag is None and not a.repo:
         parser.error("without --flag the repository is needed (--repo)")
     sys.stdout.reconfigure(encoding="utf-8")   # the same text in any locale
     try:

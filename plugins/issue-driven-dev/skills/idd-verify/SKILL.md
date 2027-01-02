@@ -730,7 +730,7 @@ PAI_ENGINE="${PAI_DIR}/workflows/ensemble-workflow.js"
     findings = Workflow(scriptPath="$PAI_ENGINE_COPY",
                         args={profile: 'custom',
                               customLenses: [
-                                {key: 'requirements', focus: "whether the diff covers every requirement of the ref'd issue(s); flag uncovered or mis-covered requirements." + $RULES_SOURCES + $RULES_REQUIREMENTS + $PROBE_NOTE},   # $RULES_SOURCES：有 rules_sources.md 時是一個空行加上它的全文，沒有就是空的（#625）
+                                {key: 'requirements', focus: "whether the diff covers every requirement of the ref'd issue(s); flag uncovered or mis-covered requirements." + $RULES_REQUIREMENTS + $PROBE_NOTE},   # 有 rules_sources.md 時，$RULES_REQUIREMENTS 在自己的規則之後多一個空行與它的全文：接在後面，不在前面（#625）
                                 {key: 'logic',        focus: 'logic correctness, edge cases, null/empty handling, off-by-one, and error paths.' + $RULES_LOGIC + $PROBE_NOTE},
                                 {key: 'security',     focus: 'injection, authz/authn, hardcoded secrets, unsafe input handling, path traversal.' + $RULES_SECURITY + $PROBE_NOTE},
                                 {key: 'regression',   focus: 'scope creep, side effects on existing behavior, and unrelated changes.' + $RULES_REGRESSION + $PROBE_NOTE}],
@@ -1160,7 +1160,7 @@ done
 
 四份 lens 報告都存檔之後，再產生 Devil's Advocate 的（同一行，`--role devils-advocate`）：它列出四份報告的路徑，少一份就停下。**有一席沒有交出報告時，不等五席都完成**：先對那一席做 2.5b（重派一次），第二次仍沒有就做 2.5c（自己代審並存檔），四份都有了再產生 Devil's Advocate 的。
 
-引擎（Tier 1）不用這些檔：它的 `customLenses[].focus` 照上面〈Backend 解析鏈〉接上規則與 `$PROBE_NOTE`；`code` 以外的 profile，每個 lens（鍵名不在上面四個之中，也可能不只四個）都接 `rules_requirements.md`，那時四份 lens 的規則相同；`$RULES_SOURCES`（#625）只接在第一個 lens。
+引擎（Tier 1）不用這些檔：它的 `customLenses[].focus` 照上面〈Backend 解析鏈〉接上規則與 `$PROBE_NOTE`；`code` 以外的 profile，每個 lens（鍵名不在上面四個之中，也可能不只四個）都接 `rules_requirements.md`，那時四份 lens 的規則相同；`rules_sources.md`（#625，有的話）只接在第一個 lens 的規則後面。
 
 每一席都用這一則派席訊息，只換 `<席位>`，不加別的內容：
 
@@ -1745,6 +1745,8 @@ git diff > "$QUICK_DIR/diff.patch"
 ```
 
 讀完 `review.md` 就 `rm -rf "$QUICK_DIR"`（#378）。
+
+這個 engine 只把 diff 交給 Codex，沒有打開來源的那一席，也不產生 `rules_sources.md`。issue 要求來源時（[`references/evidence-modes.md`](../../references/evidence-modes.md)），報告寫一行「沒有核對來源：這個 engine 沒有那一席」，並告訴使用者用預設的 engine 再跑一次（#625）。
 
 > **codex-call note（#147 → #264 依賴化）**：透過 pai 的 `codex-call` HTTP wrapper（`$PAI_CODEX_CALL`，vendored copy 已刪）而非 `codex exec` subprocess —— 無 pipe hang、`--max-time` 硬 timeout、依賴 `swift` 在 PATH。`--service-tier fast` 加速 gpt-5.x 回應（需較多 credits,換取 2-5x 速度）。驗證場景對速度敏感（user 在等 findings），預設開啟;若要省 credit 可移除此 flag。
 

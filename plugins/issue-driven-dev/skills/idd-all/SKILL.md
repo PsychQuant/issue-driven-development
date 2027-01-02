@@ -465,7 +465,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rest-queue.py" args -- <ARGS>
 | `/idd-all #19 --no-pr` | from-issue, force HITL | 強制 (direct-commit, attended) — user 在 keyboard,sub-skill 自然問問題 |
 | `/idd-all #19 --cwd /path/to/clone` | from-issue cross-repo | 在指定 local clone 跑(不依賴 session cwd);可與 `--pr/--no-pr` 並用 |
 | `/idd-all #19 --accept-no-cross-model` | from-issue | Codex 額度用完時不問，這次不含跨模型那一席照跑，不會自動合併（#629）。無人值守的 run 不帶也這樣做 |
-| `/idd-all #19 --evidence sourced` | from-issue | 每一句事實陳述都要有來源，還有一列沒有來源時不合併、不結案（#625）；`--evidence credible` 讓這次不檢查。別的值是 `refuse` |
+| `/idd-all #19 --evidence sourced` | from-issue | 每一句事實陳述都要有來源，還有一列沒有來源時不合併、不結案（#625）；`--evidence credible` 讓這次不檢查。別的值是 `refuse`；rest mode 也是 `refuse`（它的紀錄不存這個旗標）：改用 issue 的標籤或設定 |
 | `/idd-all #19 --keep-branch` | from-issue, keep the branch | 合併後保留這次 run 的 branch(#644);不帶時,PR 合併後遠端與本機的 branch 都會刪掉。可與其他旗標並用 |
 | `/idd-all #a #b #c` (≥2 issues) | **multi-issue batch** | conflict-class-**ordered sequential** backlog drain(見下方 `## Multi-issue batch mode`,v2.83.0+)|
 | `/idd-all "bug: foo doesn't work"` | from-scratch | 用該字串當 issue title 進 idd-issue |
@@ -491,7 +491,7 @@ ACCEPT_NO_XM=""   # "" | "1" — set by --accept-no-cross-model (#629)
 STOP_FLAG=""      # "" | early | exhaustive-blocking | exhaustive-all — set by --stop (#595)
 STOP_GIVEN=""     # one "1" per --stop: an empty value is a mistake, not "no flag"; two are a mistake too
 KEEP_BRANCH=""    # "" | "1" — set by --keep-branch (#644): the run keeps its branch after the merge
-EVIDENCE=""       # "" | credible | sourced — set by --evidence (#625)
+EVIDENCE="none"   # none | credible | sourced — set by --evidence (#625); never empty, so that a value lost later is told apart
 # #598: a shift loop, not `for ((i=0; i<${#ARGS[@]}; i++))` — zsh arrays start at 1, so an index loop from 0
 # never reads the last argument under zsh (the shell of Claude Code's Bash tool).
 while [ $# -gt 0 ]; do
@@ -529,8 +529,9 @@ while [ $# -gt 0 ]; do
     --keep*)
       # #644 verify r1: a mistyped --keep-branch is not ignored. Ignoring it ends in the deletion the flag was for.
       abort "unknown flag '$arg' — to keep the run's branch after the merge, pass --keep-branch" ;;
-    --evidence=*) EVIDENCE="${arg#--evidence=}"; EVIDENCE="${EVIDENCE:-(no value)}" ;;
-    --evidence)   EVIDENCE="${1:-(no value)}"; [ $# -gt 0 ] && shift ;;   # another flag taken as the value is refused below
+    --evidence|--evidence=*)   # another flag taken as the value is refused like any other value
+      if [ "$arg" = --evidence ]; then EVIDENCE="${1:-}"; [ $# -gt 0 ] && shift; else EVIDENCE="${arg#--evidence=}"; fi
+      case "$EVIDENCE" in credible|sourced) ;; *) abort "--evidence must be credible or sourced (got '${EVIDENCE:-(no value)}')" ;; esac ;;
     --stop=*)   STOP_GIVEN="${STOP_GIVEN}1"; STOP_FLAG="${arg#--stop=}" ;;
     --stop)     # the value is the next argument, unless that is another flag (verify r2 #4: never swallow --review)
                 STOP_GIVEN="${STOP_GIVEN}1"
@@ -544,7 +545,6 @@ case "$STOP_FLAG" in
   '') [ -z "$STOP_GIVEN" ] || abort "--stop needs a value: early, exhaustive-blocking or exhaustive-all" ;;
   *) abort "--stop must be early, exhaustive-blocking or exhaustive-all (got '$STOP_FLAG')" ;;
 esac
-case "$EVIDENCE" in ''|credible|sourced) ;; *) abort "--evidence must be credible or sourced (got '$EVIDENCE')" ;; esac
 # <<< arg-parse
 
 # 1b. Cloud session (#416): the run behaves as if --review was given. The close stage records it that way too
@@ -637,10 +637,10 @@ else
 fi
 echo "→ Merged branch: $MERGED_BRANCH — $MERGED_BRANCH_SRC"
 # <<< merged-branch
-[ -z "$EVIDENCE" ] || echo "→ Evidence: $EVIDENCE — flag=--evidence"   # #625: the value to put back when the variable is lost
+[ "$EVIDENCE" = none ] || echo "→ Evidence: $EVIDENCE — flag=--evidence"   # #625: the value to put back when the variable is lost
 ```
 
-> **證據模式（#625）**：使用者給了 `--evidence` 時，這次 run 呼叫 `idd-issue`、`idd-diagnose`、`idd-verify`、`idd-close` 的 args 都加上同一個 `--evidence <值>`（Phase 4 與 5c.2 的區塊從 run-state 讀它）；沒有給就不加，由標籤與設定決定。見 [`references/evidence-modes.md`](../../references/evidence-modes.md)。
+> **證據模式（#625）**：使用者給了 `--evidence` 時，這次 run 呼叫 `idd-issue`、`idd-diagnose`、`idd-verify`、`idd-close` 的 args 都加上同一個 `--evidence <值>`（Phase 2、Phase 4 與 5c.2 的區塊從 run-state 讀它）；沒有給就不加，由標籤與設定決定。下面範本裡的 `$EVIDENCE_ARG` 就是它：給了旗標時是一個空白加上 `--evidence <值>`，沒有給就是空的。回報裡交給人的每一個 `/idd-close`、`/idd-verify`、`/idd-all` 指令也照樣帶上：旗標不寫在 issue 上，少了它，人接手的那一步就不檢查。見 [`references/evidence-modes.md`](../../references/evidence-modes.md)。
 
 > **停止模式（#595）**：`none`（沒有設定）時 verify 迴圈與合併條件與 #595 之前相同。三種模式的判定表在 Phase 4，config 欄位在 [`references/config-protocol.md`](../../references/config-protocol.md) 的 `verify_stop` 一節。帶 `--review` 時模式只決定修到哪裡，run 仍然不合併、不結案；想修完 In-scope fix 再由人合併，用 `--review --stop exhaustive-all`（#886）。
 
@@ -1220,7 +1220,7 @@ run_init() {
   python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" init --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" \
     --path "$PATH_AXIS" --requested-path "$REQUESTED_PATH" --interaction "$INTERACTION" \
     --branch "$BRANCH" --default "$DEFAULT_BRANCH" --review "$REVIEW_YN" --in-chain "$IN_CHAIN_YN" \
-    --stop "$STOP_MODE" --merged-branch "$MERGED_BRANCH" --rest-root "$REST_ROOT_OR_NONE" --rest-token "$REST_TOKEN_OR_NONE" --evidence "${EVIDENCE:-none}" \
+    --stop "$STOP_MODE" --merged-branch "$MERGED_BRANCH" --rest-root "$REST_ROOT_OR_NONE" --rest-token "$REST_TOKEN_OR_NONE" --evidence "$EVIDENCE" \
     ${PROBE_CALL:+--codex-call} ${PROBE_CALL:+"$PROBE_CALL"}
 }
 # >>> start-probe
@@ -1265,7 +1265,7 @@ fi
 
 雲端 session（#416）：不論 `REVIEW_YN` 是什麼，`init` 都記成帶 `--review` 的 run（傳 `no` 時在 stderr 說明），所以 shell 變數遺失也不會走到 merge。
 
-`REST_ROOT_OR_NONE` 是 rest mode 的 `$REST_ROOT`（啟動 rest 的目錄），指名 issue 的 run 是 `none`；`REST_TOKEN_OR_NONE` 是 rest mode 的 `$TOKEN`，指名 issue 的 run 是 `none`。shell 變數遺失時照這兩句重設，不要猜：rest mode 的 token 遺失時 init 拒絕，這一張的 close stage 停在 verified。init 以 4 結束時，不論 rest mode 或指名 issue 的 run，這一次的呼叫就此結束（rest mode 照 `## Rest mode` 的「整個 run 停下」最後一列）：這個資料夾是一個還沒結束的 rest run 替這一張建的，而給的 token 不是那個 run 的（或沒給）。這由結束碼判斷，不看 `REST_ROOT`：shell 變數遺失時會一起遺失，而 init 在這一張的資料夾裡先查位置與 token，其他選項是什麼（包括遺失成 `none` 或空字串）都先以 4 拒絕。每個值都必填：shell 變數跨 tool call 遺失時，init 會因為空值而報 usage error（exit 64），不會悄悄記成「沒有 `--review`」。`init` 以 0、3、4 以外的碼結束、也沒有舊紀錄留著時，指名 issue 的 run 照常往下走，close stage 因為沒有 run-state 而停在 verified：上一次 run 的狀態已在 Step 0.5.1 之後清掉，`||` 之後的 reset 再清一次，不沿用上一次 run 的旗標（verify r3 #17、r5 #36）。N 本身遺失時，上面的 FATAL 先中止這一段，同樣沒有舊狀態可讀。在新的 shell 重跑這一段時，`REVIEW_YN`／`IN_CHAIN_YN`／`REQUESTED_PATH` 要從這次 `/idd-all` 的原始參數與 Phase 0.5 印出的那兩行重新得出，`STOP_MODE` 照抄 Step 0.2 印出的 `→ Stop mode:` 那一行，`MERGED_BRANCH` 照抄 `→ Merged branch:` 那一行（`delete` 或 `keep`；rest mode 也是：Step 0.2 在 `start` 之前跑一次）。rest mode 例外：`REVIEW_YN` 重新取 `rest-queue.py next` 印出的 `review`（這一張還在跑時，再呼叫一次 `next` 會印出同一張與同一個值），不回頭看原始引數；`IN_CHAIN_YN` 是 `no`，`REQUESTED_PATH` 是它印出的 `path`。
+`REST_ROOT_OR_NONE` 是 rest mode 的 `$REST_ROOT`（啟動 rest 的目錄），指名 issue 的 run 是 `none`；`REST_TOKEN_OR_NONE` 是 rest mode 的 `$TOKEN`，指名 issue 的 run 是 `none`。shell 變數遺失時照這兩句重設，不要猜：rest mode 的 token 遺失時 init 拒絕，這一張的 close stage 停在 verified。init 以 4 結束時，不論 rest mode 或指名 issue 的 run，這一次的呼叫就此結束（rest mode 照 `## Rest mode` 的「整個 run 停下」最後一列）：這個資料夾是一個還沒結束的 rest run 替這一張建的，而給的 token 不是那個 run 的（或沒給）。這由結束碼判斷，不看 `REST_ROOT`：shell 變數遺失時會一起遺失，而 init 在這一張的資料夾裡先查位置與 token，其他選項是什麼（包括遺失成 `none` 或空字串）都先以 4 拒絕。每個值都必填：shell 變數跨 tool call 遺失時，init 會因為空值而報 usage error（exit 64），不會悄悄記成「沒有 `--review`」。`init` 以 0、3、4 以外的碼結束、也沒有舊紀錄留著時，指名 issue 的 run 照常往下走，close stage 因為沒有 run-state 而停在 verified：上一次 run 的狀態已在 Step 0.5.1 之後清掉，`||` 之後的 reset 再清一次，不沿用上一次 run 的旗標（verify r3 #17、r5 #36）。N 本身遺失時，上面的 FATAL 先中止這一段，同樣沒有舊狀態可讀。在新的 shell 重跑這一段時，`REVIEW_YN`／`IN_CHAIN_YN`／`REQUESTED_PATH` 要從這次 `/idd-all` 的原始參數與 Phase 0.5 印出的那兩行重新得出，`STOP_MODE` 照抄 Step 0.2 印出的 `→ Stop mode:` 那一行，`MERGED_BRANCH` 照抄 `→ Merged branch:` 那一行（`delete` 或 `keep`；rest mode 也是：Step 0.2 在 `start` 之前跑一次），`EVIDENCE` 照抄 `→ Evidence:` 那一行，沒有那一行就是 `none`（rest mode 一律是 `none`；空的會被 init 拒絕，#625）。rest mode 例外：`REVIEW_YN` 重新取 `rest-queue.py next` 印出的 `review`（這一張還在跑時，再呼叫一次 `next` 會印出同一張與同一個值），不回頭看原始引數；`IN_CHAIN_YN` 是 `no`，`REQUESTED_PATH` 是它印出的 `path`。
 
 檔案在 `$CWD/.claude/.idd/state/`，與 unattended flag 同一個目錄；第一次寫入時自己把它加進本機的 `info/exclude`（#564），目標 repo 不必有這條規則。run-state 有期限（從最後一輪 verify 算起 24 小時，#576）；Phase 6 結束時刪掉，停下而沒有 merge 的 run 留著（#517）。沒有這個檔，Phase 5c 一律不 merge、不 push。
 
@@ -1275,7 +1275,7 @@ fi
 
 ```
 if [ from-scratch mode ]:
-    Skill(skill="issue-driven-dev:idd-issue", args="<arg from /idd-all> --target $GITHUB_REPO --cwd $CWD")   # unattended: + the directive line below
+    Skill(skill="issue-driven-dev:idd-issue", args="<arg from /idd-all> --target $GITHUB_REPO --cwd $CWD$EVIDENCE_ARG")   # unattended: + the directive line below
     # idd-issue 會 post issue 並 print 出 number → capture 它
     N = parse from idd-issue output
     # then run Step 0.7 (record the run) — it needs the issue number
@@ -1299,7 +1299,8 @@ elif [ from-issue mode ]:
 ```bash
 # >>> diagnosis-resume
 # Shell state that was lost makes this a usage error (exit 2): neither a skipped diagnosis nor a second one
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/diagnosis-resume.py" check --repo "${GITHUB_REPO:-}" --issue "${N:-}" --cwd "${CWD:-}"; RESUME=$?
+EV=$(jq -r '.evidence // empty' "${CWD:-}/.claude/.idd/state/idd-all-run-${N:-}.json" 2>/dev/null)   # #625: the flag of this run, when it had one
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/diagnosis-resume.py" check --repo "${GITHUB_REPO:-}" --issue "${N:-}" --cwd "${CWD:-}" ${EV:+--evidence} ${EV:+"$EV"}; RESUME=$?
 # The files of the issue lie in the directory they were downloaded to: a new clone or cloud container has none of them
 if [ "$RESUME" = 0 ]; then
   for STEP in check verify; do
@@ -1338,7 +1339,7 @@ echo "→ Phase 2: diagnosis-resume exited $RESUME"
 要診斷時，idd-all 必須把 `--cwd "$CWD"` 傳給 idd-diagnose,否則 sub-skill 會在 Claude Code session 的 default cwd 跑(可能是錯的 repo):
 
 ```
-Skill(skill="issue-driven-dev:idd-diagnose", args="#$N --cwd $CWD")   # unattended: + the directive line above
+Skill(skill="issue-driven-dev:idd-diagnose", args="#$N --cwd $CWD$EVIDENCE_ARG")   # unattended: + the directive line above
 ```
 
 **`idd-diagnose` 沒有貼出新的 Diagnosis 時整個 run 也停（#397、#422）**：它回來之後跑這一段，不論它印了什麼：
@@ -2234,7 +2235,7 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/keep-commits.sh" --cwd "$CWD" --issue "$N" -
 
 **Follow-up findings**(設計決策 #4:auto-create issues):
 
-每個 P3/follow-up finding → 呼叫 `Skill(skill="issue-driven-dev:idd-issue", args="<title> --target $GITHUB_REPO --cwd $CWD")` 建新 issue(兩個都帶,理由見 Phase 1,#420),body 引用本次 verify report 原文。新 issue target main(不是當前 branch)。
+每個 P3/follow-up finding → 呼叫 `Skill(skill="issue-driven-dev:idd-issue", args="<title> --target $GITHUB_REPO --cwd $CWD$EVIDENCE_ARG")` 建新 issue(兩個都帶,理由見 Phase 1,#420),body 引用本次 verify report 原文。新 issue target main(不是當前 branch)。
 
 **雲端 session（#778）**：follow-up issue 不自己開。attended：把每一張的標題與本文給人看，他說好才開；unattended：不開，Phase 6 的 `Follow-ups:` 逐條列出（標題與報告裡的列號），寫明沒有開。
 
@@ -2792,7 +2793,7 @@ merge 與 push 的欄位取自 `$CWD/.claude/.idd/state/idd-all-result-$N.json`�
 Done:
   ${only what happened, e.g. "opened PR #${PR}" or "merged PR #${PR} into ${DEFAULT} as ${MERGE_SHA}"}
 Stopped: ${guardrail or stop point} — ${reason, verbatim}
-Next: ${one line for the human, e.g. "review PR #${PR}; after merging it run /idd-close #${N}" or "run /idd-close #${N}"}
+Next: ${one line for the human, e.g. "review PR #${PR}; after merging it run /idd-close #${N}${EVIDENCE_ARG}" or "run /idd-close #${N}${EVIDENCE_ARG}"}
 Undo:                                                   (only when something was merged or pushed — same steps as above)
 ```
 
@@ -2818,7 +2819,7 @@ PR mode：
   Verify:       gate ${VERIFY_STATE} — awaiting human acceptance (re-opened confirmation loop per --review)
   Follow-ups:   ${FOLLOWUP_ISSUE_LIST or "(none)"}
 
-Next: review PR ${PR_URL}, merge after acceptance, then run /idd-close #${N}
+Next: review PR ${PR_URL}, merge after acceptance, then run /idd-close #${N}${EVIDENCE_ARG}
 ```
 
 `${VERIFY_STATE}` 是 Phase 5 寫進 PR body 的同一個 gate 狀態（`clean`、`not_clean` 或 `unparseable`），兩處說法一致。
@@ -2836,7 +2837,7 @@ direct-commit mode：
   Verify:       verify-gated ${VERIFY_STATE} — awaiting human acceptance (re-opened confirmation loop per --review)
   Follow-ups:   ${FOLLOWUP_ISSUE_LIST or "(none)"}
 
-Next: review last ${COMMIT_COUNT} commits (git log -${COMMIT_COUNT}), then run /idd-close #${N}
+Next: review last ${COMMIT_COUNT} commits (git log -${COMMIT_COUNT}), then run /idd-close #${N}${EVIDENCE_ARG}
 ```
 
 **Not sent（#483）**：清理之前印出 `. "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh" && list_not_sent "$CWD"` 的每一行（無人值守時因為要先問人而沒送出的貼文，`references/unattended-contract.md`〈Not sent〉）；沒有就不印。

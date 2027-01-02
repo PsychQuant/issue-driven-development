@@ -724,7 +724,7 @@ def cmd_evidence(a):
     if not asked:
         return
     write(data, fenced("SOURCES", "\n\n".join(parts)) + "\n")
-    write(rule, reviewrules.SOURCES.format(reference=os.path.abspath(reviewrules.EVIDENCE), data=data) + "\n")
+    write(rule, reviewrules.SOURCES.format(issues=", ".join(asked), reference=os.path.abspath(reviewrules.EVIDENCE), data=data) + "\n")
     print(f"→ {', '.join(asked)} asks for a source behind every statement: {len(found)} pointer(s), "
           f"{sum(x['result'] == 'broken' for x in found)} of them broken; rules_sources.md goes to the seat requirements alone")
 
@@ -1632,7 +1632,7 @@ def main(argv):
     add("save", dir=req, role={"required": True, "choices": ROLES}, file={}, transcript={}, append={"action": "store_true"})
     add("history", dir=req, repo=req, issues=req, base=req, head=req, cwd={})
     add("rules", dir=req, profile=req, spec_form={}, cwd={})
-    add("evidence", dir=req, repo=req, issues=req, evidence={}, cwd={})
+    add("evidence", dir=req, repo=req, issues=req, evidence={"choices": evidencemode.MODES}, cwd={})   # refused also when no issue is named
     add("probe", codex_call=req, dir={}, model={}, max_time={"type": int, "default": codexprobe.SECONDS})
     add("codex-prompt", dir=req)
     add("show-text", dir=req, cwd={}, base=req, head=req)
