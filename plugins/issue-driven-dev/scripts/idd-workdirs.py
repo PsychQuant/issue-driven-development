@@ -10,7 +10,8 @@ Usage:
 
 Lists, for the repository that holds <dir>:
   - every linked worktree (`git worktree list` but the main folder), whatever its name and wherever it is;
-  - every standalone clone directly under `<main folder>/.claude/worktrees/` (clone-<N>, rest-<N>, other names).
+  - every standalone clone directly under `<main folder>/.claude/worktrees/` (clone-<N>, rest-<N>, other names), and
+    the clone of an issue that `idd-clone.py create --dir` put somewhere else (#880).
 
 One line per folder, tab-separated, in this order (closed list):
   kind      worktree | clone | rest | other-clone

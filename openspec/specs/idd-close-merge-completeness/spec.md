@@ -13,10 +13,10 @@ How `idd-close` Step 1.55 finds the branch heads whose content must have landed 
 | result | when | what the step prints |
 | --- | --- | --- |
 | found | at least one merged pull request matches | nothing of its own; the helper's result decides |
-| none | the list was read and no pull request matches, and no local `idd/<N>-*` branch exists | one `note: Step 1.55 skipped — no merged PR / feature branch for #N …` line |
+| none | the list was read and no pull request matches, and no local `idd/<N>` or `idd/<N>-*` branch exists | one `note: Step 1.55 skipped — no merged PR / feature branch for #N …` line |
 | failed | the issue's creation time cannot be read, `gh pr list` fails, or its output is not JSON the filter can read | one `note: Step 1.55 could not look up the merged pull requests for #N …; close continues` line, and never the `no merged PR` line |
 
-A failed lookup SHALL NOT stop the close. When the lookup failed and a local `idd/<N>-*` branch exists, that branch SHALL still be checked. The bash block of the step SHALL be marked in the skill and SHALL be executed as written by a suite, under bash and zsh.
+A failed lookup SHALL NOT stop the close. When no pull request matches or the lookup failed, and there are local `idd/<N>` or `idd/<N>-*` branches, every one of them SHALL be checked, not only the first: `idd/<N>` sorts first, and `idd-worktree.sh` makes an empty one when gh is not available. The step SHALL name them when there are several, and SHALL name the branch whose commits did not land. The bash block of the step SHALL be marked in the skill and SHALL be executed as written by a suite, under bash and zsh.
 
 #### Scenario: a merged pull request exists
 
@@ -39,6 +39,18 @@ A failed lookup SHALL NOT stop the close. When the lookup failed and a local `id
 | `gh pr list` exits 1 | no | `could not look up the merged pull requests for #353` |
 | text that is not JSON | no | `could not look up the merged pull requests for #353` |
 | the issue's creation time cannot be read | no | `could not look up the merged pull requests for #353` |
+
+#### Scenario: the local branch has no slug
+
+- **GIVEN** no merged pull request mentions issue 778, and the clone has a local branch `idd/778` (its title has no ASCII letter or digit) and one of another issue, `idd/7780-z`
+- **WHEN** the step runs for 778
+- **THEN** `check-merge-completeness.sh` is called with the branch `idd/778`, and the step does not say that there is no feature branch
+
+#### Scenario: an empty local branch beside one with work
+
+- **GIVEN** no merged pull request mentions issue 778, and the clone has `idd/778` without a commit of its own and `idd/778-z` with a commit that never landed
+- **WHEN** the step runs for 778
+- **THEN** both are checked, and the step reports the commit of `idd/778-z` as not landed
 
 <!-- @trace
 source: idd-375-merge-lookup-runs
@@ -292,3 +304,26 @@ code:
 tests:
   - plugins/issue-driven-dev/scripts/tests/close-merge-lookup/test.sh
 -->
+
+---
+### Requirement: A head commit the clone does not have is fetched from refs/pull
+
+Before `idd-close` Step 1.55 hands the head commit of a merged pull request to `scripts/check-merge-completeness.sh`, it SHALL look whether the clone has that commit, and when it does not, SHALL fetch `refs/pull/<number of the pull request>/head` from `origin`. It SHALL do so only for a pull request of the repository `origin` is: a candidate of the issue's repository is not fetched when `scripts/origin-repo.py` answers `other`, because the pull request of the same number in `origin` is another one. A candidate found in the repository `origin` names is always origin's own.
+
+The fetch SHALL make no branch and no tag, SHALL NOT read the step's standard input (the list of candidates), and SHALL NOT be made for a commit the clone has. When it fails, or does not bring the commit, the step SHALL print the could-not-verify note as before and the close SHALL continue. `check-merge-completeness.sh` itself fetches nothing.
+
+#### Scenario: the issue is closed in another clone
+
+- **GIVEN** a pull request that was merged by squash and whose branch was deleted, and a clone that never had the branch
+- **WHEN** Step 1.55 runs in that clone
+- **THEN** the head commit is fetched from `refs/pull/<N>/head` and checked
+
+##### Example: a head commit the clone does not have
+
+| candidates, none of whose heads the clone has | origin | fetched | the step prints |
+| --- | --- | --- | --- |
+| #410, with a commit that never landed | has `refs/pull/410/head` | that ref | the warning naming PR #410; the refs of the clone are the same as before |
+| #400 (landed) and #410 (never landed) | has both refs | both | the warning naming PR #410 only |
+| the same two, a second time in the same clone | has both refs | nothing | the same warning |
+| #411 | has no such ref | nothing arrives | `skipped for PR #411 … could not verify`, `close continues` |
+| #400 of `x/issues`, and `o/r#410` | is `o/r`, not `x/issues` | `refs/pull/410/head` only | the warning naming PR o/r#410; `skipped for PR #400` |

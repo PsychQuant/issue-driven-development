@@ -25,7 +25,7 @@
 # issue that is closed already is left as it is, reason included, as `gh issue close` leaves it.
 #
 #   idd_cloud_issue_branches DIR N    in a cloud session, print `branch:<name> <commit>` (the name without characters that
-#                                     are not plain text) for every branch idd/N-* that origin has,
+#                                     are not plain text) for every branch idd/N or idd/N-* origin has,
 #                                     and fetch those commits: a new clone lists no branch but its own, and a branch
 #                                     whose run stopped is on origin only. Exit 1 when origin did not answer.
 #   idd_cloud_may_change_state        in a cloud session, exit 1 with the reason when nobody attends it or it has a security
@@ -65,7 +65,7 @@ idd_cloud_list_reaches() {
 idd_cloud_issue_branches() {
   local refs sha ref
   idd_is_cloud_session || return 0
-  refs=$(git -C "$1" ls-remote origin "refs/heads/idd/$2-*" 2>/dev/null) || return 1
+  refs=$(git -C "$1" ls-remote origin "refs/heads/idd/$2" "refs/heads/idd/$2-*" 2>/dev/null) || return 1
   [ -n "$refs" ] || return 0
   while read -r sha ref; do
     idd_cloud_fetch_commit "$1" "$sha"

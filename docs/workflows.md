@@ -130,18 +130,21 @@ idd-issue → idd-all #N
 - **Use case**：積壓清倉（本 repo 2026-07 focused drain 即此 path 實例）
 - **Touchpoints**：2 + 決策檢查點（decision-heavy issue 停在 diagnosed 等拍板）
 - **Risk**：middle — unattended 段沿用 P-auto 系列 risk；排序保證同資源不交錯
+- **同一批檔案**：開始前比對各 issue 已經貼出的 Diagnosis（沒診斷過的不比對），重疊的組建議改走 P-cluster-pr（#374）；PR path 有人在場時由使用者選，其他情況只回報
 
 #### P-cluster-pr — N issues 共 1 PR
 
 ```
 [各 issue 各自 idd-diagnose]
 ↓
-idd-all #N #M #K --pr
+idd-implement #N #M #K --pr
+↓
+idd-verify #N #M #K
 ```
 
 - **Use case**:同根 N issues 同 cluster 處理,1 PR review surface
 - **Mode**:Attended/Hybrid
-- **觸發點數**:1(+ per-issue close after merge)
+- **觸發點數**:2(+ per-issue close after merge)
 - **Assumptions**:N issues 同根 / 同 cluster 主題;每 issue 已 diagnose
 - **Risks**:cluster PR 內某 issue verify FAIL 影響整個 PR;close 階段需 per-issue closing summary
 - **Cross-link**:`references/batch-and-cluster.md`
@@ -414,7 +417,7 @@ idd-edit comment:NNN --append --body "..."
 
 - **Use case**:cron-scheduled ETL / housekeeping — 排程跑**指名的** issue
 - **Mode**:Unattended
-- **Risks**:**極高** — 同 P-loop-autopilot。**不要省略 issue 號**:不帶 issue 的 `/idd-all` 是 rest mode(#478),會把 repo 裡每一張可以跑的 open issue 逐張跑完(預設走 PR path),verify 乾淨的每一張都 merge 並 close,不設張數上限;排程下也沒有人看它開始前印出的清單。要排程跑整個 backlog 是可以的,但那是另一個決定:先用唯讀的 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rest-queue.py" list --repo <owner/repo>` 看會跑哪些、照什麼順序,再決定要不要排程。手動下一次 `/idd-all` 不是預覽:它印出清單後不等確認就開始跑,verify 乾淨的會 merge 並結案;帶 `--review` 也不是唯讀,每一張照樣 implement、push、開 PR。
+- **Risks**:**極高** — 同 P-loop-autopilot。**不要省略 issue 號**:不帶 issue 的 `/idd-all` 是 rest mode(#478),會先接手這個帳號自己開、可以接手的 open PR(審、修、合併,#940),再把 repo 裡每一張可以跑的 open issue 逐張跑完(預設走 PR path),verify 乾淨的每一張都 merge 並 close,不設張數上限;排程下也沒有人看它開始前印出的清單。要排程跑整個 backlog 是可以的,但那是另一個決定:先用唯讀的 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rest-queue.py" list --repo <owner/repo>` 看會跑哪些 issue、照什麼順序(它不列 PR),再決定要不要排程。手動下一次 `/idd-all` 不是預覽:它印出清單後不等確認就開始跑,verify 乾淨的會 merge 並結案;帶 `--review` 也不是唯讀,每一張照樣 implement、push、開 PR。
 
 #### P-cron-list-triage
 
@@ -578,7 +581,7 @@ Q1: 是 single issue 還是 multi issues?
 
 ### A4. P-cluster-pr 把不同根的 issue 強塞
 
-> `idd-all #100 #200 #300 --pr`(三個無關 issues)
+> `idd-implement #100 #200 #300 --pr`(三個無關 issues)
 
 **Wrong**:cluster PR 預期 issues 共享 review surface(同根問題、同檔案範圍)。不同根 → reviewer cognitive load 爆表;應分 3 個 P-atomic。
 

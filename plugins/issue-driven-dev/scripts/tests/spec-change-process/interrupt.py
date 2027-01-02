@@ -38,10 +38,26 @@ try:
 except subprocess.TimeoutExpired:
     os.killpg(run.pid, signal.SIGKILL)
     sys.exit("the command did not end")
-try:
-    os.kill(int(number), 0)
-    spectra = "still runs"
-except ProcessLookupError:
-    spectra = "has ended"
+
+
+def runs(pid):
+    """Whether the process still runs. One that has ended and was not reaped yet (state Z) does not."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    try:
+        with open(f"/proc/{pid}/stat") as file:
+            return file.read().rpartition(")")[2].split()[0] not in "ZX"
+    except (FileNotFoundError, ProcessLookupError):   # it has gone meanwhile, or there is no /proc (macOS)
+        return not os.path.isdir("/proc/self")
+
+
+# The command kills Spectra and then ends without waiting for it, so the system may still be ending that process (#744).
+# Spectra by itself goes on for a minute.
+limit = time.monotonic() + 20
+while runs(int(number)) and time.monotonic() < limit:
+    time.sleep(0.02)
+spectra = "still runs" if runs(int(number)) else "has ended"
 ended = f"exit {run.returncode}" if run.returncode >= 0 else f"ended by signal {-run.returncode}"
 print(f"{ended}, stdout [{output}], spectra {spectra}")

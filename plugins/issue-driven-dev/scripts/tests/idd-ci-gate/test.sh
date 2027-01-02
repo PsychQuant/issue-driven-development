@@ -31,6 +31,7 @@ notrun() { [ -e "$MARK" ] && bad "$1: the command ran" || ok; rm -f "$MARK"; }
 
 # Local mode is the default
 repo; run; expect "no config" 3 not-configured
+# spectra-scenario: local-ci-gate / Remote mode selected
 repo; cfg '{"ci":{"mode":"remote","command":"touch \"$MARK\""}}'; run; expect "remote" 10 remote; notrun "remote"
 repo; cfg '{"ci":{"mode":"cloud"}}'; run; expect "bad mode" 4 error
 repo; cfg '{"ci":{"command":"true"}}'; run; expect "mode absent is local" 0 pass
@@ -325,6 +326,7 @@ repo; cfg '{"ci":{"command":"true"}}'; run 0000000000000000000000000000000000000
 repo; cfg '{"ci":{"command":"true"}}'; run --upload-pack=x; expect "option-shaped commit" 4 error
 
 # Exit codes
+# spec-example: local-ci-gate / results
 repo; cfg '{"ci":{"command":"sleep 5","timeout_seconds":1}}'; run; expect "timeout" 2 timeout
 if git -C "$R" worktree list | grep -q idd-ci-gate; then bad "worktree left after timeout"; else ok; fi
 repo; cfg '{"ci":{"command":"true","timeout_seconds":"abc"}}'; run; expect "bad timeout" 4 error
@@ -332,6 +334,29 @@ repo; cfg '{"ci":{"command":"true","timeout_seconds":0}}'; run; expect "zero tim
 repo; cfg '{"ci":{"command":"true","timeout_seconds":true}}'; run; expect "bool timeout" 4 error
 repo; rm -f "$W/child"; cfg "{\"ci\":{\"command\":\"(sleep 3; touch $W/child) & sleep 30\",\"timeout_seconds\":1}}"; run; expect "timeout with child" 2 timeout
 /bin/sleep 3; [ -e "$W/child" ] && bad "background child survived" || ok
+
+# spectra-scenario: local-ci-gate / The check cannot be stopped when its time is up / a check that cannot be stopped
+unstoppable() { # how no-signal.py lets the signals fail — the check goes on for 60 seconds; its time is up after one
+  local bin="$W/nosignal-$1" pid t0 took
+  mkdir -p "$bin"; printf '#!/bin/sh\nshift\nexec "%s" -I "%s" %s "$@"\n' "$(command -v python3)" "$HERE/no-signal.py" "$1" > "$bin/python3"
+  python3 -c 'import os,sys; os.chmod(sys.argv[1],0o755)' "$bin/python3"
+  repo; cfg "{\"ci\":{\"command\":\"echo \$\$ > $W/unstoppable$n.pid; exec sleep 60\",\"timeout_seconds\":1}}"
+  t0=$(date +%s); OUT=$(PATH="$bin:$PATH" bash "$GATE" run --commit "$SHA" --cwd "$R" 2>"$W/err"); RC=$?; took=$(( $(date +%s) - t0 ))
+  expect "$1: a check that cannot be stopped" 2 timeout
+  [ "$took" -lt 40 ] && ok || bad "$1: the gate waited $took s for a check it cannot stop; its limit is 1 s and the extra time at most 10 s"
+  pid=$(cat "$W/unstoppable$n.pid" 2>/dev/null)
+  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && ok || bad "$1: fixture: the check does not run any more"
+  grep -qF "process group $(field PGID) was not stopped" "$W/err" && ok || bad "$1: the message does not say that the check was not stopped: $(cat "$W/err")"
+  if git -C "$R" worktree list | grep -q idd-ci-gate; then bad "$1: worktree left behind"; else ok; fi
+  [ -z "$pid" ] || kill -9 "$pid" 2>/dev/null
+}
+unstoppable refused
+unstoppable lost
+# a check that was stopped, and one that ended by itself, get no such sentence
+repo; cfg '{"ci":{"command":"sleep 30","timeout_seconds":1}}'; run; expect "a check that is stopped" 2 timeout
+grep -q 'was not stopped' "$W/err" && bad "a check that was stopped is reported as not stopped" || ok
+repo; cfg '{"ci":{"command":"true"}}'; OUT=$(PATH="$W/nosignal-refused:$PATH" bash "$GATE" run --commit "$SHA" --cwd "$R" 2>"$W/err"); RC=$?; expect "a check that ended by itself, signals refused" 0 pass
+grep -q 'was not stopped' "$W/err" && bad "a check that ended by itself is reported as not stopped" || ok
 
 # spec-example: local-ci-gate / disposition at the gate's start
 # A shell without job control starts a background job with SIGINT and SIGQUIT ignored, and an ignored signal is
@@ -417,6 +442,21 @@ repo; status; expect "status: nothing set" 3 not-configured
 grep -q 'set ci.command' "$W/err" && ok || bad "status: not-configured has no message"
 [ -z "$(field COMMAND_SHA256)" ] && ok || bad "status: a hash without a command"
 repo; cfg '{"ci":{"mode":"remote"}}'; status; expect "status: remote" 10 remote
+# spec-example: local-ci-gate / the gate asked for local mode
+# spectra-scenario: local-ci-gate / The remote checks of a commit never started / the gate asked for local mode
+local_mode() { OUT=$(bash "$GATE" "$@" --cwd "$R" --mode local 2>"$W/err"); RC=$?; }   # #888
+repo; cfg '{"ci":{"mode":"remote","command":"touch \"$MARK\""}}'; local_mode status; expect "--mode local, status under remote" 0 configured; notrun "--mode local, status"
+[ -n "$(field COMMAND_SHA256)" ] && [ -z "$(printf '%s\n' "$OUT" | grep REMOTE_WAIT)" ] && ok || bad "--mode local, status under remote: $OUT"
+local_mode run --commit "$SHA"; expect "--mode local, run under remote" 0 pass; [ -e "$MARK" ] && ok || bad "--mode local: the command did not run"; rm -f "$MARK"
+run; expect "without --mode the mode is still remote" 10 remote; notrun "without --mode"
+repo; cfg '{"ci":{"mode":"remote","command":"false"}}'; local_mode run --commit "$SHA"; expect "--mode local, a failing command" 1 fail
+repo; cfg '{"ci":{"mode":"remote"}}'; local_mode status; expect "--mode local, status without a command" 3 not-configured
+grep -q 'set ci.command' "$W/err" && ! grep -q 'use remote CI' "$W/err" && ok || bad "--mode local: the way out is the remote CI that did not run: $(cat "$W/err")"
+local_mode run --commit "$SHA"; expect "--mode local, run without a command" 3 not-configured
+repo; printf '' > "$R/.gitignore"; cfg '{"ci":{"mode":"remote","command":"touch \"$MARK\""}}'; ci cfg; local_mode run --commit "$SHA"; expect "--mode local, a tracked config" 4 error; notrun "--mode local, a tracked config"
+repo; cfg '{"ci":{"mode":"cloud","command":"true"}}'; local_mode run --commit "$SHA"; expect "--mode local, a mode that is not known" 4 error
+repo; cfg "$MARKCMD"; for m in remote ''; do OUT=$(bash "$GATE" run --commit "$SHA" --cwd "$R" --mode "$m" 2>"$W/err"); RC=$?; expect "--mode '$m'" 4 error; notrun "--mode '$m'"; done
+repo; cfg '{"ci":{"mode":"remote"}}'; status   # the case below reads this answer
 # spec-example: local-ci-gate / the wait for remote checks in status
 wait_line() { printf '%s\n' "$OUT" | grep '^REMOTE_WAIT_SECONDS='; }
 [ "$(wait_line)" = REMOTE_WAIT_SECONDS=3600 ] && ok || bad "status: remote does not name the default wait (#811): $(wait_line)"

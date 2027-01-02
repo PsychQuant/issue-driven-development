@@ -1,5 +1,6 @@
 ---
 name: idd-find
+user-invocable: false
 description: |
   對 open+closed 全語料做語意查找：「之前是不是處理過類似的問題？」
   GitHub search relevance 排序 + IDD phase / PR overlay。surfacing-only（read-only）。
