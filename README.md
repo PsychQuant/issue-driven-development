@@ -63,14 +63,16 @@ claude --plugin-dir issue-driven-development/plugins/issue-driven-dev
 
 使用者裝到哪一個版本，由 `.claude-plugin/marketplace.json` 的 `source` 決定（#998）。合併到 `main` 的改動，要等發版才會到使用者手上。
 
-在本機的 `main` 上跑 `/harness-devtools:plugin-deploy <plugin>`（`harness-devtools` 3.5.0 以上）。它改好版本與 `source.ref`，檢查過之後，把 commit 與 tag 一次推出去。下面幾件事它不會替這個 repo 做：
+用 `/harness-devtools:plugin-deploy`（`harness-devtools` 3.5.0 以上），在本機、更新到最新的 `main` 上做：
 
-- **之前**：把這個檔案裡那個 plugin 的版本改好並 commit，不用推，它會一起推出去。它自己只 commit plugin 的資料夾與 `marketplace.json`。
-- **發 `issue-driven-dev` 之前**：跑 `bash plugins/issue-driven-dev/scripts/release-idd-binary.sh check`。結束碼是 1 時，先照那支程式開頭的步驟發布執行檔。
-- **發 `issue-driven-dev` 時**：它會停在 `PUBLISH: unchecked`，因為執行檔有自己的版本號，和 plugin 不同。上一項的結束碼是 0，就是確認過了，加 `--release-checked` 重跑。
-- **之後**：跑 `python3 scripts/marketplace-pins.py check`，見下面的第 3 步。
+1. 發 `issue-driven-dev` 時，先跑 `bash plugins/issue-driven-dev/scripts/release-idd-binary.sh check`。結束碼是 1 時，先照那支程式開頭的步驟發布執行檔。要在第 2 步之前做：`main` 上有還沒推的 commit 時，執行檔發不出去。
+2. 把那個 plugin 的 `CHANGELOG.md` 的 `[Unreleased]` 改成這一版的版本與日期，把它的 README 與這個檔案裡的版本也改好，commit，不用推。
+3. 跑 `/harness-devtools:plugin-deploy <plugin>`。它改 `plugin.json`、`marketplace.json` 的版本與 `source.ref`，檢查過之後，把上一步的 commit、發版的 commit 與 tag 一次推出去。發 `issue-driven-dev` 時有兩點不同：
+   - 它的說明要 plugin 用執行檔那個 release 的版本號。這裡不用：執行檔有自己的版本號（tag 是 `idd-bin-v<版本>`）。
+   - 它讀不出 plugin 要用哪一版執行檔，所以停在 `PUBLISH: unchecked` 問你。第 1 步確認過了，加 `--release-checked` 重跑。
+4. 跑 `python3 scripts/marketplace-pins.py check`，見「手動發布」的第 3 步。
 
-`/harness-devtools:plugin-update` 不推 tag，升版號時會停下來請你改用 `plugin-deploy`。
+不要用 `/harness-devtools:plugin-update` 發版：它預設不推 tag，遇到要升版號的情況就停下來。
 
 ### 手動發布
 
