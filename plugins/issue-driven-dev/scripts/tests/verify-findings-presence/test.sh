@@ -38,20 +38,10 @@ require "the findings-presence snippet was found in idd-verify" test -s "$TMP/sn
 assert_output_grep "the snippet tests each path with [ -s ]" '[ -s "$VERIFY_DIR/$name.md" ]' "$TMP/snippet.sh"
 refute_output_grep "the snippet has no glob" '*' "$TMP/snippet.sh"
 
-# --- it names the same files Step 2.5a expects, plus codex.md ---------------
-EXPECTED=$(awk '
-  /^EXPECTED_FILES=\(/ { on = 1; next }
-  on && /^\)/ { exit }
-  on { gsub(/[" ]/, ""); sub(/^\$VERIFY_DIR\//, ""); print }
-' "$SKILL")
-require "Step 2.5a's EXPECTED_FILES list was found" test -n "$EXPECTED"
-while IFS= read -r f; do
-  [ -n "$f" ] || continue
-  assert_output_grep "the snippet checks $f (Step 2.5a expects it)" " ${f%.md}" "$TMP/snippet.sh"
-done <<EOF
-$EXPECTED
-EOF
-assert_output_grep "the snippet checks codex.md" " codex;" "$TMP/snippet.sh"
+# --- Step 2.5a's check, the first bash block below its heading -------------
+awk '/^#### 2\.5a/ { at = 1 } at && /^```$/ { exit } on { print } at && /^```bash$/ { on = 1 }' "$SKILL" > "$TMP/no-report.sh"
+require "Step 2.5a's check was found" test -s "$TMP/no-report.sh"
+refute_output_grep "… and it has no glob" '*' "$TMP/no-report.sh"
 
 # --- the skill no longer teaches the glob as the check ----------------------
 # The glob may appear once, in the sentence that says not to write it.
@@ -66,8 +56,19 @@ refute_grep "wait_for_claude_agents does not tell the model to ls the glob" 'ls 
 # --- run it ------------------------------------------------------------------
 LENSES="findings_requirements findings_logic findings_security findings_regression findings_devils-advocate"
 
-run_in() { # shell dir -> stdout in $TMP/out, stderr in $TMP/err, sets RC
-  VERIFY_DIR="$2" "$1" "$TMP/snippet.sh" > "$TMP/out" 2> "$TMP/err"; RC=$?
+run_in() { # shell dir [snippet] -> stdout in $TMP/out, stderr in $TMP/err, sets RC
+  VERIFY_DIR="$2" CLAUDE_PLUGIN_ROOT="$PLUGIN" "$1" "$TMP/${3:-snippet}.sh" > "$TMP/out" 2> "$TMP/err"; RC=$?
+}
+
+# Both checks name the files of the seats this round has, one line each: the five of a full round, or the ones
+# `verify-round.py shape` chose for a small-fix round (#578). Only the first one looks for codex.md.
+both_name() { # shell, label, dir, the findings files
+  local sh="$1" label="$1 / $2" d="$3" want="$4"
+  run_in "$sh" "$d" no-report
+  assert_eq "$label: Step 2.5a names each seat without a report" "$want" "$(sed 's|^NO REPORT  .*/||; s|\.md$||' "$TMP/out" | tr '\n' ' ' | sed 's/ $//')"
+  assert_eq "$label: … and says nothing on stderr" "" "$(cat "$TMP/err")"
+  run_in "$sh" "$d"
+  assert_eq "$label: the snippet names the same, and codex.md" "$want codex" "$(sed -n 's|^MISSING  \(.*\)\.md$|\1|p' "$TMP/out" | tr '\n' ' ' | sed 's/ $//')"
 }
 
 scenarios() { # shell
@@ -89,6 +90,10 @@ scenarios() { # shell
   run_in "$sh" "$d"
   assert_eq "$sh / nothing yet: exit 0" "0" "$RC"
   assert_eq "$sh / nothing yet: all six reported missing" "6" "$(grep -c '^MISSING  ' "$TMP/out")"
+
+  both_name "$sh" "a full round" "$d" "$LENSES"
+  mkdir -p "$TMP/$sh-small"; echo '{"seats": ["fix-check", "requirements", "devils-advocate"]}' > "$TMP/$sh-small/scope.json"
+  both_name "$sh" "a round after a small fix" "$TMP/$sh-small" "findings_fix-check findings_requirements findings_devils-advocate"
 
   # 3. Four lenses done, DA not spawned yet, one lens file created but empty.
   d="$TMP/$sh-partial"; mkdir -p "$d"
