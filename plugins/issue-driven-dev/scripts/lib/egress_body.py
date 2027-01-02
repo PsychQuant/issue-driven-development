@@ -63,7 +63,8 @@ RESERVED_TLDS = ("example", "test", "invalid", "localhost")
 # escaped line end of a log, and curl's `=@`. ASCII classes: a path directly after a Chinese word counts.
 # `[/]`: no line here looks like a home path to the scan of the added lines (lib/cloud-session.sh).
 ACCOUNT = r"([A-Za-z0-9_][A-Za-z0-9_.-]*)"
-LINUX_HOME = re.compile(r"(?:(?<=file://)|(?<=-[IL])|(?<=\\[nrt])|(?<==@)|(?<![A-Za-z0-9_.~$}/)\]%@#]))(/home[/])" + ACCOUNT)
+LINUX_HOME = re.compile(r"(?:(?<=file://)|(?<=-[IL])|(?<=\\[nrt])|(?<==@)|(?<![A-Za-z0-9_.~$}/)\]%@#]))"
+                        r"(/home[/])" + ACCOUNT)
 WINDOWS_HOME = re.compile(r"(?i)(?<![A-Za-z0-9])([A-Z]:)\\+(Users)\\+" + ACCOUNT)   # `\\+`: JSON doubles the backslash
 # accounts of a CI service, a container image or the system, which name nobody: a closed list (rules/privacy-scrubbing.md)
 SHARED_ACCOUNTS = ("user", "runner", "vsts", "circleci", "travis", "gitlab-runner", "jenkins", "vscode", "codespace",

@@ -143,7 +143,7 @@ things and **only** these:
    at ENFORCE that an address or a path may be posted (block-with-diff above), pass
    it as `--email-attested <a,b>`, a path as the message names it, up to the
    account name. A cloud session keeps its own privacy line
-   (exit 16) and this item does not run there. It does not find every
+   (exit 16, without the Windows form) and this item does not run there. It does not find every
    identifier (no UUIDs, no names, no home directory in another place): the
    self-review still comes first.
 

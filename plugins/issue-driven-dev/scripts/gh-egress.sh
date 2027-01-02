@@ -642,12 +642,12 @@ if idd_is_cloud_session; then
 fi
 
 # 5. email addresses and Message-ID headers (#355) and home paths of Linux and Windows (#953), local sessions only. A
-#    cloud session already scans addresses and home paths with its own line above (exit 16, released by --shown): this
-#    net does not run there, so that path is unchanged. Shape matching in lib/egress_body.py (`identifiers`), with a
-#    closed list of addresses and one of accounts that name nobody. LEVEL-DEPENDENT: at `enforce` (a repository the
-#    user cannot write to) a finding refuses with exit 10; at `warn` and `light` the text is sent and one warning names
-#    the findings. --email-attested <a,b> names what the person confirmed. Not a detector of every identifier: the
-#    self-review still comes first.
+#    cloud session already scans addresses and home paths (without the Windows form) with its own line above (exit 16,
+#    released by --shown): this net does not run there, so that path is unchanged. Shape matching in lib/egress_body.py
+#    (`identifiers`), with a closed list of addresses and one of accounts that name nobody. LEVEL-DEPENDENT: at
+#    `enforce` (a repository the user cannot write to) a finding refuses with exit 10; at `warn` and `light` the text is
+#    sent and one warning names the findings. --email-attested <a,b> names what the person confirmed. Not a detector of
+#    every identifier: the self-review still comes first.
 if ! idd_is_cloud_session && [ -n "$SCAN" ]; then
   _ID_HITS="$(printf '%s' "$SCAN" | python3 -I "$SCRIPT_DIR/lib/egress_body.py" identifiers "$EMAIL_ATTESTED")"; _ID_RC=$?
   case "$_ID_RC" in
