@@ -26,6 +26,7 @@ PLAN_RE = re.compile(r"^## Implementation Plan \(fix round", re.MULTILINE)
 LEFT_RE = re.compile(r"^Not fixed ?: ?row #?([0-9A-Za-z]+) ?[,:] ?(\S.*)$")   # **Not fixed**: row 4, <why>, as drawn (#894)
 STRUCK = ("del", "s", "strike")
 DECISION_RE = re.compile(r"^\s*<!-- idd:comment type=decision\b")
+NOT_SHOWN_RE = re.compile(r"[|`\r\n]")   # what a path in a table cannot hold
 CLASS_WORD_RE = re.compile(r"^\W*(?:blocking|in-scope|follow-?up|rejected|needs? decision)", re.IGNORECASE)
 
 
@@ -227,9 +228,10 @@ def parts(where):
     return re.fullmatch(r"(.*?)(:[0-9]+)?", where, re.DOTALL).groups("")
 
 
-def locate(cwd, rows, places, base, head, last):
+def locate(top, cwd, rows, places, base, head, last):
     """The places of this round's rows to fix. `places`: {row: {"at": "path", "path:line" or "none", "kind": "…"}}. The path may
-    be written as `./a` or from the root of the disk; it is kept as git names it (#981)."""
+    be written in any way `name_of` knows, and is kept as git names it (#981)."""
+    here = {n: n for n in (".", *names_at(top, head, "-t").values())}   # a path of the coordinator: nothing in it is levelled
     out, bad = [], []
     for r in to_fix(rows):
         p = places.get(r["row"])
@@ -244,15 +246,14 @@ def locate(cwd, rows, places, base, head, last):
                        "not starting with an Action)")
             continue
         path, line = parts(at)
-        path = os.path.relpath(os.path.join(cwd, path), cwd)
         try:
-            if re.search(r"[|`\r\n]", at):
+            if NOT_SHOWN_RE.search(at):
                 raise Stop("the path holds a character a table cannot show")
-            # with `./`: git reads a path that starts with `:` as something else than a name
-            if at != "none" and not git(cwd, "ls-tree", "-r", "--name-only", head, "--", "./" + path):
+            where = at if at == "none" else name_of(here, top, cwd, path)
+            if not where:
                 raise Stop("no such file at the reviewed commit; a file that is missing is `\"at\": \"none\"`")
-            out.append({"row": r["row"], "where": path + line, "kind": kind,
-                        "from": NO_LINE if at == "none" else came_from(cwd, path + line, base, head, last)})
+            out.append({"row": r["row"], "where": where + line, "kind": kind,
+                        "from": NO_LINE if at == "none" else came_from(top, where + line, base, head, last)})
         except Stop as exc:
             bad.append(f"{name}: {at} could not be found at the reviewed commit ({exc})")
     if bad:
@@ -264,23 +265,37 @@ def path_of(place):
     return parts(place["where"])[0]
 
 
-def names_at(cwd, commit):
+def names_at(top, commit, *trees):
     """{a path as a report gives it back: the path} of every file of `commit`; each path also stands for itself. A report shows
-    a path in a code span, so GitHub changes nothing in it: only what `norm` levels is lost when it is read."""
-    names = [entry.partition("\t")[2] for entry in git(cwd, "ls-tree", "-r", "-z", commit).split("\0") if entry]
+    a path in a code span, so GitHub changes nothing in it: only what `norm` levels is lost when it is read. A name that no
+    report can show is left out. `trees`: "-t" adds the folders."""
+    names = [entry.partition("\t")[2] for entry in git(top, "ls-tree", "-r", *trees, "-z", commit).split("\0") if entry]
+    names = [n for n in names if not NOT_SHOWN_RE.search(n)]
     return {**{rendered.norm(n): n for n in names}, **{n: n for n in names}}
 
 
-def with_gone(cwd, rounds, head):
+def name_of(names, top, cwd, path):
+    """What `path` is in `names`, or None: the one rule for a path of the coordinator and for one of an earlier report (#981).
+    First the name git has, from the top of the repository `top`, as a diff and a report write it; then the place on the disk,
+    from `top` or from the folder `cwd`. Links on the way to its folder are followed, the file itself is not: to git a link is
+    a file with a name of its own."""
+    found = [os.path.normpath(path)]
+    for start in (top, cwd):
+        folder, file = os.path.split(os.path.join(start, path))
+        found.append(os.path.relpath(os.path.join(os.path.realpath(folder), file), top))
+    return next((names[n] for n in found if n in names), None)
+
+
+def with_gone(top, cwd, rounds, head):
     """The places of every earlier round, each with the path git names at the head of that round, and with `gone`: that file is
     not at the head of the next round. A path that names no file there (reports had no code spans before #981, and GitHub drew
     `__init__.py` in bold) stays as it was read, and it is not gone."""
-    files, out = [names_at(cwd, h) for h in [r["head"] for r in rounds] + [head]], []
+    files, out = [names_at(top, h) for h in [r["head"] for r in rounds] + [head]], []
     for r, here, later in zip(rounds, files, files[1:]):
         out.append([])
         for p in r["places"]:
             read, line = parts(p["where"])
-            path = here.get(read) or here.get(read.strip(), read)
+            path = name_of(here, top, cwd, read) or name_of(here, top, cwd, read.strip()) or read
             out[-1].append(dict(p, where=path + line, gone=path in here and later.get(path) != path))
     return out
 
@@ -307,7 +322,7 @@ def convergence(rounds):
         if same:   # the fewest files: a defect that is still in its own file did not move to another one
             *paths, kind = min(same, key=lambda found: (len(set(found[:3])), found))
             files = ", then ".join(f"`./{path}`" for path, _ in itertools.groupby(paths))
-            return "going round", f"{kind} in {files} in each of the last three rounds"
+            return "going round", f"`{kind}` in {files} in each of the last three rounds"
     return "no loop seen", ""
 
 
@@ -333,9 +348,10 @@ def section(cwd, history, rows, places, base, head):
     span: GitHub draws everything else as Markdown, and `__init__.py` would come back as another name (#981)."""
     rounds = history.get("rounds") or []
     last = rounds[-1] if rounds else None
-    own = locate(cwd, rows, places, base, head, last["head"] if last else None)
-    every = with_gone(cwd, rounds, head) + [own]
-    out = [TITLE, "", size_line(cwd, base, head, last), "", "| " + " | ".join(COLUMNS) + " |", "|" + "---|" * len(COLUMNS)]
+    top = os.path.realpath(git(cwd, "rev-parse", "--show-toplevel"))   # in a subfolder, git lists and counts only what is in it
+    own = locate(top, cwd, rows, places, base, head, last["head"] if last else None)
+    every = with_gone(top, cwd, rounds, head) + [own]
+    out = [TITLE, "", size_line(top, base, head, last), "", "| " + " | ".join(COLUMNS) + " |", "|" + "---|" * len(COLUMNS)]
     for k, found in enumerate(every, 1):
         held = to_fix(rounds[k - 1]["rows"]) if k <= len(rounds) else own
         out += [f"| {k} | {p['row']} | {p['where'] if p['where'] == 'none' else '`./' + p['where'] + '`'} | `{p['kind']}` | {p['from']} |"

@@ -327,6 +327,8 @@ for rounds, want in [
     ([[p("a:1", "q", E)], [p("a:1", "q", E, gone=True)], [p("b:1", "s", F), p("z:2", "w", E)]], "no loop seen"),
     ([[p("a:1", "q", E, gone=True)], [p("b:1", "q", F)], []], "no loop seen"),
     ([[p("none", "q", v.NO_LINE, gone=True)], [p("a:1", "q", F), p("z:1", "y", E)], [p("a:1", "q", F), p("z:1", "x", E)]], "no loop seen"),
+    # to a new file and back to an old line of the first one, both still there: the three ways to follow a defect are the limit
+    ([[p("a:1", "q", E)], [p("b:1", "q", F), p("z:1", "y", E)], [p("a:1", "q", E)]], "no loop seen"),
     # three defects that have nothing to do with each other, all named `date`
     ([[p("parse:1", "date", E)], [p("summary:1", "date", E)], [p("batch:1", "date", E)]], "no loop seen"),
     ([[p("parse:1", "date", E)], [p("summary:1", "date", F), p("z:1", "y", E)], [p("batch:1", "date", F), p("z:2", "w", E)]], "going round"),
@@ -334,7 +336,7 @@ for rounds, want in [
     assert v.convergence(rounds)[0] == want, (rounds, v.convergence(rounds))
 # the file held all three rounds, and the last fix wrote the same kind in another one too: the defect did not move
 why = v.convergence([[p("c:1", "q", E)], [p("c:1", "q", E)], [p("b:1", "q", F), p("c:1", "q", E)]])[1]
-assert why == "q in `./c` in each of the last three rounds", why
+assert why == "`q` in `./c` in each of the last three rounds", why
 text = "a\n\n### Scope Check\nnone\n"
 assert v.without_section(text) == text
 assert v.without_section("a\n\n" + v.TITLE + "\n\nx\n\n### Next\ny\n") == "a\n\n### Next\ny\n"
@@ -356,6 +358,7 @@ mine() { # places.json
   printf '%s' "$1" > "$D/places.json"; check_here; }
 mine '{}'; assert_exit "a row to fix without a place: not posted" 1 "$RC"; assert_grep "… and it says what to write" 'row 1 has no place' "$ERR"
 mine '{"1": {"at": "nofile.sh:1", "kind": "quoting"}}'; assert_exit "a file that is not there" 1 "$RC"
+mine '{"1": {"at": "ａ.sh:4", "kind": "quoting"}}'; assert_exit "… nor is one whose name only reads the same" 1 "$RC"
 mine '{"1": {"at": "a.sh:99", "kind": "quoting"}}'; assert_exit "a line that is not there" 1 "$RC"
 mine '{"1": {"at": "a.sh:4", "kind": "Blocking thing"}}'; assert_exit "a kind the gate would read as a finding" 1 "$RC"
 # spectra-scenario: idd-verify / Two fixes in a row bring the next finding / a report GitHub did not render still names its places
@@ -370,6 +373,9 @@ assert_grep "the rounds before it are listed from their reports" '| 2 | 1 | `./a
 assert_grep "the size of the change, and that it grew" "Size of the change: 1 files, +3 -0 (last round: +2 -0; it grew" "$M"
 assert_grep "the rounds go round" "Convergence: going round (" "$M"
 assert_grep "… and the gate hands on why" '"loop": "what held the last two rounds' "$OUT"
+mkdir "$G/sub"; G="$G/sub" check_here
+assert_output_grep "from a subfolder, the place as git names it: the same line" '| 3 | 1 | `./a.sh:4` | `Quoting` | the last fix |' "$D/master.md"
+assert_output_grep "… and the size of the whole change" "Size of the change: 1 files, +3 -0 (last round: +2 -0; it grew" "$D/master.md"
 check_here; assert_eq "checked again: one section" 1 "$(grep -c '^### Rounds so far' "$D/master.md")"
 mine '{"1": {"at": "a.sh:1", "kind": "quoting"}}'
 assert_output_grep "a line of the base is said to be older than this change" '| `./a.sh:1` | `quoting` | before this change |' "$D/master.md"
@@ -405,19 +411,25 @@ moved() { # name, the file of rounds 1 and 2, what the fix after round 2 does, t
   assert_exit "$1: posted" 0 "$RC"; assert_eq "… and the line" "$6" "$(grep '^Convergence:' "$D/master.md")"; }
 REWRITE='git rm -q guard.py; echo "let day = 1" > Guard.swift'
 moved "deleted, and written again in another language" guard.py "$REWRITE" Guard.swift:1 "day missing" \
-  'Convergence: going round (day missing in `./guard.py`, then `./Guard.swift` in each of the last three rounds)'
+  'Convergence: going round (`day missing` in `./guard.py`, then `./Guard.swift` in each of the last three rounds)'
 assert_grep "… and the gate hands on why" '"loop": "day missing in ./guard.py, then ./Guard.swift in each' "$OUT"
 moved "renamed, the line as it was" guard.py 'git mv guard.py days.py' days.py:2 "day missing" \
-  'Convergence: going round (day missing in `./guard.py`, then `./days.py` in each of the last three rounds)'
+  'Convergence: going round (`day missing` in `./guard.py`, then `./days.py` in each of the last three rounds)'
 assert_output_grep "… which an earlier part of the change wrote" '| 3 | 1 | `./days.py:2` | `day missing` | an earlier part of this change |' "$D/master.md"
 moved "deleted, but another kind of defect in the new file" guard.py "$REWRITE" Guard.swift:1 "no help text" "Convergence: no loop seen"
 moved "still there, and the same kind on an old line of another file" guard.py 'echo x > new.txt' other.sh:2 "day missing" "Convergence: no loop seen"
 moved "deleted with nothing in its place, and the same kind on an old line of another file" guard.py 'git rm -q guard.py' other.sh:2 "day missing" \
-  'Convergence: going round (day missing in `./guard.py`, then `./other.sh` in each of the last three rounds)'
+  'Convergence: going round (`day missing` in `./guard.py`, then `./other.sh` in each of the last three rounds)'
 # what counts is whether the file was gone when round 2 was reviewed, not whether it is by now
 moved "deleted only after round 2, which was in the other file already" guard.py 'git rm -q guard.py' other.sh:2 "day missing" "Convergence: no loop seen" other.sh:2
 PLAIN=1 moved "reports posted before the places were code spans" guard.py 'git mv guard.py days.py' days.py:2 "day missing" \
-  'Convergence: going round (day missing in `./guard.py`, then `./days.py` in each of the last three rounds)'
+  'Convergence: going round (`day missing` in `./guard.py`, then `./days.py` in each of the last three rounds)'
+for a in "./guard.py" "$R/guard.py"; do
+  PLAIN=1 moved "… which give the path as it was written then, ${a%guard.py}" "$a" 'git mv guard.py days.py' days.py:2 "day missing" \
+    'Convergence: going round (`day missing` in `./guard.py`, then `./days.py` in each of the last three rounds)'; done
+moved "a file that is a link itself has a name of its own" guard.py 'ln -s guard.py alias.py' "$R/alias.py:1" "day missing" \
+  'Convergence: going round (`day missing` in `./guard.py`, then `./alias.py` in each of the last three rounds)'
+for a in pkg .; do moved "a folder is a place as well: $a" guard.py 'echo x > new.txt' "$a" "day missing" "Convergence: no loop seen"; done
 # GitHub drew __init__ in bold there, so the path read back is that of no file: it is not gone for that
 PLAIN=1 moved "… with a path GitHub drew in another way" pkg/__init__.py 'echo x > new.txt' other.sh:2 "day missing" "Convergence: no loop seen"
 moved "… and a path git refuses does not hold the round" ../guard.py 'echo x > new.txt' other.sh:2 "day missing" "Convergence: no loop seen"
