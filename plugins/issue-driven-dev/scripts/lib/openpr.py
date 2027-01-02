@@ -202,6 +202,22 @@ def check_talk(repo, number, me, opened, since, known, comments, meta):
 # ── did its CI fail ────────────────────────────────────────────────────────
 
 CI_RECORD = "## Local CI:"   # how the record of the CI gate begins (idd-ci-gate.sh write_record); it names the commit in full
+CI_FIELD_RE = re.compile(r"^- \*\*(Commit|Platform)\*\*: `?([A-Za-z0-9_.-]+)`?\s*$")
+
+
+def ci_record(body):
+    """(result, commit, platform) of a comment that is a record of the CI gate, or None. A record from before #919 names no
+    platform: "". Only the lines before the output it can quote are read, and a field given twice makes it no record."""
+    if not opening_line(body).startswith(CI_RECORD):
+        return None
+    fields = {}
+    for text in body.split("```")[0].splitlines():
+        found = CI_FIELD_RE.match(text)
+        if found and found.group(1) in fields:
+            return None
+        if found:
+            fields[found.group(1)] = found.group(2)
+    return opening_line(body)[len(CI_RECORD):].strip(), fields.get("Commit", ""), fields.get("Platform", "")
 
 
 def check_ci(number, n, sha, comments, places, result=None):
@@ -212,7 +228,8 @@ def check_ci(number, n, sha, comments, places, result=None):
       as one that failed, or names none and says that only a person may ask for another try (`rerun`); what the CI gate
       stored for this commit
       `result`, a result of the close stage that is not in its file any more
-      the newest trusted comment on the issue that is the CI gate's record and names this commit, when it is no pass
+      the newest trusted comment on the issue that is the CI gate's record and names this commit, when it is no pass. Of
+      records that name their platform (#919) the newest of each: a pass on one platform says nothing about another
 
     One that is there and cannot be read holds it back too."""
     def failed(what):
@@ -236,9 +253,12 @@ def check_ci(number, n, sha, comments, places, result=None):
                 failed("as the result of an earlier run says")
     if asks(result):
         failed("as the result of an earlier close stage says")
-    rule, newest = commentauthor.Rule(operator_login), None
+    rule, newest = commentauthor.Rule(operator_login), {}
     for c in comments:
         if opening_line(c.get("body")).startswith(CI_RECORD) and sha in c["body"] and rule.counts(c):
-            newest = opening_line(c["body"])[len(CI_RECORD):].strip()
-    if newest not in (None, "pass"):
-        failed(f"{' '.join(newest.split())[:40]}, as its record on the issue says")
+            on = (ci_record(c["body"]) or ("", "", ""))[2]
+            newest = {k: v for k, v in newest.items() if on and k not in ("", on)}   # one without a platform stands for all before it
+            newest[on] = opening_line(c["body"])[len(CI_RECORD):].strip()
+    for said in newest.values():
+        if said != "pass":
+            failed(f"{' '.join(said.split())[:40]}, as its record on the issue says")

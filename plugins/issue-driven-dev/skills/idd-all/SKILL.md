@@ -189,6 +189,7 @@ if [ "$(gh api "repos/$GITHUB_REPO" --jq .permissions.push 2>/dev/null)" = true 
 能不能接手由 `rest-queue.py` 判斷，不由模型判斷。全部成立才接手，封閉列舉，不得依性質相似類推：
 
 - repo 的設定沒有把合併留給人（`.claude/.idd/repo.json`，#460）：`auto_merge` 是 `false` 或讀不出來時，一個都不接手，否則每次都白跑一輪 verify。
+- repo 要求的平台裡，這台機器以外的都在 PR 目前的 commit 上通過了，或指定的 check 正在跑（同一個檔的 `platforms`，#919）。
 - run 走 PR path；PR 的 branch 在這個 repo（不是 fork），要合併進預設 branch，也沒有別的 open PR 疊在它的 branch 上。
 - 不是 draft，是執行的這個帳號開的。別的帳號開的由人處理，有寫入權也一樣：close stage 本來就不合併別人開的 PR，這裡不放寬。
 - 沒有請任何人或 team review，沒有 assign 給別人，也沒有任何 label（不論誰加的）。
@@ -1253,7 +1254,7 @@ fi
        [ ! -e "$CWD/.claude/.idd/state/idd-all-run-$N.json" ] || { echo "Stopped: Step 0.7: the record of an earlier run of #$N is still at $CWD and could not be removed: this run does not go on with its flags"; exit 3; }; }
 ```
 
-`init` 最後印出的 `→ Repository setting:` 那一行原樣給使用者看（#460）：它說 `origin` 的預設 branch 上，這個 repo 有沒有把合併留給人（`.claude/.idd/repo.json`，見 [`config-protocol.md`](../../references/config-protocol.md)）。把合併留給人、或設定讀不出來，都不擋工作：run 照常做到 verified，能不能合併由 close stage 自己再讀。
+`init` 最後印出的 `→ Repository setting:` 那一行原樣給使用者看（#460）：它說 `origin` 的預設 branch 上，這個 repo 有沒有把合併留給人（`.claude/.idd/repo.json`，見 [`config-protocol.md`](../../references/config-protocol.md)）。把合併留給人、或設定讀不出來，都不擋工作：run 照常做到 verified，能不能合併由 close stage 自己再讀。repo 要求多個平台都通過時（#919），它再印一行 `→ Platforms:`，同樣原樣給使用者看。
 
 `init` 印出的 `run_id:` 那一行記下來：Phase 4 的每一次 gate 與 `next` 都要帶它（#618），另一個 `/idd-all` 中途換掉這張 issue 的紀錄時才認得出來。
 
@@ -2419,6 +2420,11 @@ elif [ "$PATH_AXIS" = "PR" ]; then
   elif [ "$RUN_REVIEW" != no ]; then WAITS=" A person looks first: ${REVIEW_WHY:-this run carries --review}."; else WAITS=""; fi
   case "$VERIFY_LINE" in *"it never merges or closes"*|*"${REVIEW_WHY:-this run carries --review}"*) ;; *) VERIFY_LINE="${VERIFY_LINE}${WAITS}" ;; esac
   # <<< waits-mark
+  # >>> platform-lines
+  # #919: when the repository asks for a pass on several platforms, the text says which ones are still missing; else nothing
+  PLATFORM_LINES=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/platform-evidence.py" --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" --sha "$HEAD_SHA" --default "$DEFAULT_BRANCH") || PLATFORM_LINES=""
+  [ -z "$PLATFORM_LINES" ] || VERIFY_LINE="$VERIFY_LINE"$'\n\n'"$PLATFORM_LINES"
+  # <<< platform-lines
 
   # #892: 三個 {...} 由模型填。heredoc 的結尾字加了引號，shell 不展開內容：反引號、$ 與引號照原樣寫，不跳脫。
   # 內容不得有一行剛好是 IDD_PR_TEXT。這三個 heredoc 不放進 $( )：bash 3.2 會把那裡面的單引號當成引號的開頭。
@@ -2571,12 +2577,13 @@ verify 乾淨（有停止模式時：`next` 對最後一輪回 stop 並 merge，
 
 **所有檢查與 merge／push 都在 `scripts/close-stage.py run` 這一個 process 裡**。檢查不能放在 skill 的 bash 區塊：每個區塊是一次獨立的 tool call，一個區塊判了 `Stopped` 再 `exit 0`，擋不住下一個區塊的 `gh pr merge`（#383 r2 #12，#392 verify r1 #9）；shell 變數也不跨呼叫存活。helper 需要的值從 Step 0.7 寫下的 run-state 檔與 GitHub 讀，不從模型的記憶讀。
 
-**不 merge、不 close 的情況**——封閉列舉，只有這十種，不得依性質相似類推：
+**不 merge、不 close 的情況**——封閉列舉，只有這十一種，不得依性質相似類推：
 
 | 情況 | 誰擋 | 結果 |
 |---|---|---|
 | 帶 `--review`，或在 Claude Code 雲端 session 裡（#416：`init` 一律記成帶 `--review`，`run`、`confirm-close`、`delete-branch` 在雲端也各自拒絕） | helper（讀 run-state） | `Stopped: --review …`；Phase 6 用「awaiting human acceptance」措辭 |
 | repo 的設定把合併留給人，或讀不出來（`origin` 的預設 branch 上的 `.claude/.idd/repo.json`，`auto_merge` 是 `false`；#460） | helper（開始時與 merge 或 push 之前各讀一次） | `Stopped: repository setting — …`；PR 照開，不是 draft，direct-commit 的 commit 留在本機。由人合併或推送，再 `/idd-close`。沒有強制合併的旗標，`--accept-report` 也不能越過它 |
+| repo 要求的平台還沒有都通過（同一個檔的 `platforms`；#919） | helper（CI 之後，從 issue 上的 CI 紀錄與指定的遠端 check 讀，只認這個 PR 目前的 commit） | `Stopped: guardrail 2 (platforms) — waiting for <平台> …`；PR 照開，正文列出每個平台。在那個平台的機器上跑 `/idd-all #N`，或只跑閘門並貼紀錄（[`config-protocol.md`](../../references/config-protocol.md)〈`platforms`〉），再跑一次 close stage。不要在這台機器上重複跑：等的是別台機器 |
 | `--in-chain` | helper（讀 run-state） | cluster PR 由 `/idd-all-chain` 處理 |
 | Step 0.6 把 PR mode 降成 direct-commit（沒裝 ralph-loop） | helper（run-state 的 requested path 與 path 不同） | 停在 verified：使用者要的是 PR review，不是直接推上預設 branch |
 | `type=meeting` | helper（重讀最新受信任 Diagnosis） | meeting 不 merge、不 push；正常不會到這裡（Phase 2 直接到 Phase 6） |
@@ -2586,7 +2593,7 @@ verify 乾淨（有停止模式時：`next` 對最後一輪回 stop 並 merge，
 | Phase 4 留下 `STOP_REASON` | helper 的 guardrail 1 再判一次 gate（有停止模式時再問一次判定表） | `Stopped: guardrail 1 (verify gate) …` 或 `Stopped: guardrail 1 (stop mode <mode>) …` |
 | Phase 4 或 Phase 5 已 abort | — | 照 abort 職責處理（見 Failure Modes） |
 
-即使模型漏看上表直接呼叫 helper，前九種也會被 helper 自己擋下。
+即使模型漏看上表直接呼叫 helper，前十種也會被 helper 自己擋下。
 
 #### 5c.1 跑 helper
 

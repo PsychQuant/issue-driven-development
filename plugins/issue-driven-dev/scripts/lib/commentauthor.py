@@ -13,6 +13,8 @@ A reader chooses whether case 2 applies to it (closed list; a reader that is not
 
   the Diagnosis (lib/diagnosis.py: the actionability gate, rest mode, the close stage)     cases 1 and 2
   the record of the CI gate for a commit (lib/openpr.py: rest mode, the close stage)        cases 1 and 2
+  the same record as the evidence for one platform (lib/platforms.py, #919), which also asks that the
+      account can write: a member or a collaborator may only be able to read                cases 1 and 2
   the Decision that approves a merge (`close-stage.py run --accept-report`, which also asks that it be
       the account of a person, not of a GitHub App, #890)                                  cases 1 and 2
   `spec-change.py plan` and `ic` called with `--authors writers-or-operator`

@@ -172,7 +172,9 @@ involved; workflows.py decides whether a push to the default branch publishes;
 rendered.py reads GitHub's rendering of a comment, shared with verify-gate.py;
 openpr.py holds the rules for a pull request that was open before the rest run (#940);
 reposettings.py reads the settings of the repository from the default branch of origin (#460): init prints what they say,
-and run merges and pushes nothing when they leave that to a person or cannot be used.
+and run merges and pushes nothing when they leave that to a person or cannot be used;
+platforms.py says on which of the platforms the repository asks for the commit passed (#919): run merges and pushes nothing
+while one is missing (rerun anytime, and `platforms_waiting` names them).
 """
 
 import contextlib
@@ -197,6 +199,7 @@ import commentauthor  # noqa: E402  scripts/lib/commentauthor.py — whose comme
 import codexprobe  # noqa: E402  scripts/lib/codexprobe.py — can the cross-model seat run? (#629)
 import quotaseat  # noqa: E402  scripts/lib/quotaseat.py — the record of a round that lacks only that seat (#890)
 import reposettings  # noqa: E402  scripts/lib/reposettings.py — does the repository leave merges to a person? (#460)
+import platforms  # noqa: E402  scripts/lib/platforms.py — on which platforms did the commit pass? (#919)
 import workflows  # noqa: E402  scripts/lib/workflows.py — does a push to the default branch publish?
 import rendered  # noqa: E402  scripts/lib/rendered.py
 import branchname  # noqa: E402  scripts/lib/branchname.py — is this a branch of the issue? (#935)
@@ -788,6 +791,9 @@ def cmd_init_and_say(argv):
     if rc == 0:
         cwd = os.path.realpath(raw_flag(argv, "--cwd"))
         print(reposettings.line(*reposettings.auto_merge_now(cwd, raw_flag(argv, "--default")), cwd))
+        needed = reposettings.platform_line(cwd, raw_flag(argv, "--default"))
+        if needed:
+            print(needed)
     return rc
 
 
@@ -2462,6 +2468,42 @@ def check_repo_setting(cwd, default, tip=None, doing="merging"):
                    f"{'merges' if doing == 'merging' else 'pushes'}")
 
 
+def wait_for_platforms(cwd, repo, n, default, base, sha, timeout, grace):
+    """Wait while a check named for a platform is still running and nothing else is missing (#919): a check of the pull request
+    the run just opened takes its time, and one that has not appeared is waited for during `grace`. Decides nothing."""
+    needed, start = reposettings.platforms(cwd, base, default), now()
+    if not any(check for _, check in needed):
+        return
+    limit, checks = remote_wait(cwd, timeout), dict(needed)
+    while True:
+        left = platforms.open_ones(platforms.states(repo, sha, needed, issue_comments(repo, n)))
+        going = [s for s in left if s[1] == platforms.GOING]
+        absent = [s for s in left if s not in going and checks[s[0]] and s[1] == platforms.WAITING and now() - start < grace]
+        if not left or len(going) + len(absent) < len(left) or now() - start >= limit:
+            return
+        time.sleep(20 * SLEEP)
+
+
+def check_platforms(cwd, repo, n, default, tip, sha, comments, partial):
+    """Stop unless `sha` passed on every platform the file of the repository asks for in `tip` (#919). Returns what it asks for."""
+    needed = reposettings.platforms(cwd, tip, default)
+    try:
+        left = platforms.open_ones(platforms.states(repo, sha, needed, comments))
+    except Stop as exc:
+        partial["rerun"] = "anytime"
+        raise Stop(f"guardrail 2 (platforms) — {exc}")
+    if left:
+        partial.update(rerun="anytime", platforms_waiting=[s[0] for s in left])
+        raise Stop(f"guardrail 2 (platforms) — {platforms.reason(left, sha, n)}")
+    return needed
+
+
+def check_platforms_same(cwd, default, needed):
+    """Right before the merge or the push, after check_repo_setting fetched origin: the file asks for no other platforms."""
+    if reposettings.platforms(cwd, f"refs/remotes/origin/{default}", default) != needed:
+        raise Stop("guardrail 2 (platforms) — the platforms the repository asks for changed while the close stage ran; run it again")
+
+
 def pr_base(cwd, repo, default, sha):
     """Fetch the default branch and check what a merge onto its tip would do; return the tip.
 
@@ -2785,6 +2827,7 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False, a
             return "pass", local_instead(cwd, repo, sha, st, text, idle), idle
         return "remote", text, []
     local, ci, instead = ci_step(cwd, n, st, sha, retry, partial, ci_check)
+    wait_for_platforms(cwd, repo, n, default, base, sha, timeout, grace)
 
     refs = gh_json(["pr", "view", str(pr["number"]), "--repo", repo, "--json", "closingIssuesReferences"],
                    "the PR's closing references").get("closingIssuesReferences") or []
@@ -2828,6 +2871,7 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False, a
         check_taken_over(st, cwd, repo, n, took, base, sha, comments)
         check_no_ci_failure(st, cwd, n, took, sha, comments, None, partial)
     check_pr_people(repo, pr["number"], me)
+    needed = check_platforms(cwd, repo, n, default, base, sha, comments, partial)
     remote, again_first = {}, ""
     if local == "pass":
         failed, pending, changed, idle = remote_checks_once(repo, pr["number"], sha, seen())
@@ -2851,6 +2895,7 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False, a
     held = guard() if guard else None   # the token of the rest run, read again under its lock (#478)
     try:
         check_repo_setting(cwd, default)   # after the wait for that lock, which can be long
+        check_platforms_same(cwd, default, needed)
         partial.update({"pr": pr["number"], "pr_url": pr.get("url"), "verified_sha": sha, "reviewed_base": base,
                         "verify_url": gate.get("verify_url"), "ci": ci, "local_ci": local,
                         "low_in_scope": gate.get("low_in_scope") or 0, "default": default, **remote,
@@ -2977,6 +3022,7 @@ def run_direct(st, cwd, repo, n, partial, guard=None, retry=False):
     check_others(session_login(), since, comments, issue_meta(repo, n))
     if st.get("rest_root") not in (None, "none"):   # the Diagnosis can have changed meanwhile too, as in run_pr (#673, #583)
         check_premise(comments)
+    needed = check_platforms(cwd, repo, n, default, base, head, comments, partial)
     # Everything below names `head`, never HEAD: another session can move HEAD
     # or switch the branch while the checks run (#392 verify r2 #1).
     commits, foreign, trapped = scan_commits(cwd, base, head, n)
@@ -2994,6 +3040,7 @@ def run_direct(st, cwd, repo, n, partial, guard=None, retry=False):
     held = guard(act="push", doing="pushing") if guard else None   # the token of the rest run, read again under its lock (#583)
     try:
         check_repo_setting(cwd, default, doing="pushing")   # and so can this one; after the wait for that lock, which can be long
+        check_platforms_same(cwd, default, needed)
         partial.update({"verified_sha": head, "push_attempted": True, "push_from": base, "push_to": head, "count": len(commits),
                         "reviewed_base": base, "verify_url": gate.get("verify_url"), "default": default, "local_ci": local,
                         "low_in_scope": gate.get("low_in_scope") or 0})   # what a push found from it reports (earlier_push)
