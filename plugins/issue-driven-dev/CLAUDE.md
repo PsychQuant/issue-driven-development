@@ -115,7 +115,7 @@ idd config / state / attachments 統一搬到 `.claude/.idd/`:
       └── issue-NNN/     # 新功能
 ```
 
-**Backward compat**:walk-up 同時找新舊路徑,新路徑優先;偵測到 legacy 印 migration hint。Migration 命令見 [`references/config-protocol.md`](references/config-protocol.md#migration)。
+**Backward compat**:walk-up 同時找新舊路徑,新路徑優先;偵測到 legacy 印 migration hint(git 追蹤的舊檔除外,#960)。Migration 命令見 [`references/config-protocol.md`](references/config-protocol.md#migration)。
 
 ## Tagging Collaborators（v2.32.0+）
 

@@ -36,6 +36,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   implementation, and which `git rebase --onto` takes the first issue's commits out after the merge; before that rebase
   there is no verify, no push and no pull request. `/idd-all` points there and, as before, stacks no branch itself.
   Change `idd-907-stacked-issue-docs`.
+- **`/idd-config` runs in a Claude Code cloud session (#960).** `init` read the repository through GraphQL, which is blocked
+  there, and took the person's own repository for someone else's: it would have written `"pr_policy": "never"`. Its
+  detection now goes over REST and answers as locally. When the repository cannot be read, or GitHub names no permission,
+  `init` says so and writes nothing. Before it writes it says whether the file will be there in the next container, which
+  path can be committed and which fields should not be (`ci`, `verify_forbidden`, `project_tests.test_command`,
+  `collaborators[].email`), and in a fork that it stays off branches that go upstream; when the target is `origin` and
+  nothing else is to be set, it makes no file. `validate` says of a repository that is not attached to the session that it
+  was not checked, which is no warning.
+  `show` and `which` name the target when `origin` is the git proxy of the session: `find-idd-config.sh` reads such an address
+  as the repository of github.com, for every skill that asks it. `show`, `which` and `validate` also say where the target
+  comes from, a legacy `.md` included (`find-idd-config.sh repo --source`). A configuration at the old path that git tracks
+  now stays there: no hint to migrate it, `migrate-idd-config.sh` leaves it alone, and the CI gate says to copy it by
+  hand when it holds a command. Two things were wrong locally too: `init` printed the whole URL of an `origin` that ends
+  in `/`, credential included, and now stops without printing it when no `OWNER/REPO` can be read; and the block that writes the
+  file for someone else's repository, run by itself, wrote an empty target. Otherwise local answers and the file are as
+  before. Change `idd-960-config-in-a-cloud-session`.
+- **`/idd-reorganize` runs in a Claude Code cloud session, and its list says what it could not read (#959).** Step 2 is
+  one command now, the same in both places: `scripts/reorganize-downstream.py list` reads the comments, the issues and
+  pull requests that refer to the issue (its sub-issues and what it blocks too), the commits, the branches `idd/N-*` and
+  the Spectra changes. Commits and changes are read on every branch, `idd/cluster-*` and any other name included, and a
+  commit that only GitHub's timeline still names is listed as well. The references come from what GitHub recorded in the
+  timeline instead of a search, so an issue whose text only looks alike is no longer listed, nor a number that stands only
+  inside a code span; branches were not listed at all before. In a cloud session the history of a shallow clone is
+  completed first, and origin is asked for all its branches; a local session does not ask and says so. A source that
+  cannot be read is named with the reason, never shown as empty: the command exits 3, the step stops to ask, and without a
+  person it ends there. A shallow clone counts as not read in a local session too, and so does the clone of another
+  repository. The Re-baseline comment now leaves through `gh-egress.sh`, and only after a check that it has a line for
+  every source that was not read; the command prints those lines. The cloud reference no longer says that `gh api
+  search/…` is blocked. Change `idd-959-reorganize-in-a-cloud-session`.
+- **`/idd-comment` and `/idd-edit` run in a Claude Code cloud session (#958, with #961).** They are called the same way
+  and need no preparation: the packages of the comment check are installed when they are missing, and when that fails
+  nothing is posted. The privacy level is read over REST, so an own public repository is `warn` there and no longer
+  `enforce`; what cannot be read still is. An `@` name is checked against the people an issue can be assigned to; that
+  list has no names, so a person gives the login. In a session that shows its texts first (#778), a comment and an edit
+  can now be sent after the person saw the whole text: `idd-edit-helper.py prepare` prints `SHOWN=` and `apply` takes
+  `--shown`; what is refused is refused before anything is archived. `restore` and the recovery by hand ask that hold as
+  well, and restore nothing when nobody attends the session. A correction is made in place, as before, and says ahead of the write that its archive goes away with the
+  container; the text from before is then in GitHub's edit history. Nobody there to answer means that an edit that has to
+  be asked about is not written. Attachments are listed with size and SHA-256 and not uploaded there; when the list
+  for an issue body is held back, `attach-upload.py` keeps the text, says where, and takes `--shown`. The reopen of `/idd-close`
+  goes through `/idd-comment` in the cloud too, so the Current Status is updated. Local sessions behave as before.
+  Change `idd-958-comment-and-edit-in-a-cloud-session`.
 - **An issue whose work is on the branch of another issue says so, and `/idd-all` names the command to run first (#755).**
   When the solution is to finish and merge the branch of #M, `idd-diagnose` writes `工作在 #M 的分支上` in the Diagnosis and
   `idd-update` puts it into `### Blocking` of the body. `/idd-all #N` stopped there before too; it now adds that

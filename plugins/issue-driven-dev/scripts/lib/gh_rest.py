@@ -40,6 +40,7 @@ import urllib.parse
 
 sys.dont_write_bytecode = True   # run from the plugin's own directory: leave no __pycache__ there
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import cloudsession  # noqa: E402
 import ghread  # noqa: E402  the one process runner of the GitHub helpers (run_cmd)
 
 PAGE = 100
@@ -100,6 +101,16 @@ def parse_repo_url(url):
     if len(parts) != 2 or not _HOST.fullmatch(m["h"]) or not all(_name_ok(p) for p in parts):
         return None
     return _host(m["h"]), "/".join(parts), not re.match(r"(https?|git)://", url)
+
+
+def parse_origin_url(url):
+    """parse_repo_url for the URL of `origin`. In a cloud session the address of its git proxy (127.0.0.1 or localhost,
+    .../OWNER/REPO) stands for github.com, as in idd_cloud_origin_check (#779, #960)."""
+    if cloudsession.is_cloud():
+        m = re.fullmatch(r"https?://(?:[^/@]*@)?(?:127\.0\.0\.1|localhost)(?::[0-9]+)?/(?:[^?#]*/)?([^/?#]+/[^/?#]+?)(?:\.git)?/?", url, re.I)
+        if m:
+            return parse_repo_url("https://github.com/" + m.group(1))
+    return parse_repo_url(url)
 
 
 def split_repo(spec):
