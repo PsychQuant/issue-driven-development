@@ -915,28 +915,31 @@ def pinned_run(fd, cmd, **extra_env):
     return proc.returncode, proc.stdout.decode("utf-8", "surrogateescape"), proc.stderr.decode("utf-8", "surrogateescape")
 
 
-def in_pinned(fd, args):
+def in_pinned(fd, args, **extra_env):
     """git for the clone in the folder that `fd` holds open (its git directory and working tree named, as git_in)."""
-    return pinned_run(fd, [*GIT, "--git-dir", ".git", "--work-tree", "."] + args)
+    return pinned_run(fd, [*GIT, "--git-dir", ".git", "--work-tree", "."] + args, **extra_env)
 
 
 NET_WAITS = (10, 60)   # seconds before the second and before the third try of a git command that reads the network (#984)
 
 
 def git_words(err, limit):
-    """What git printed, on one line, without the user and password of a URL: git names the URL of a submodule whole."""
+    """What git printed, on one line, without the user and password of a URL: git names the URL of a submodule whole. A
+    password written with a / breaks the URL, and git prints it all the same: everything up to the last @ of the word goes."""
+    err = re.sub(r"://\S*@", "://", err)
     return one_line(no_userinfo(err) if "://" in err else err, limit)
 
 
 def tried(run, what, again=lambda: True):
     """(exit code, stderr, " in N tries" when there was more than one) of a git command that reads the network, run up to
     three times. What git says does not decide it: the words for a broken connection are too many to list. Not tried
-    again: a git that a signal ended, and a command that `again` says cannot begin again. One line says why `next` waits;
-    it is not the reason line of an exit, which the skill copies."""
+    again: a git that a signal ended, or a program below it (git then exits with a code above 128), and a command that
+    `again` says cannot begin again. One line says why `next` waits; it is not the reason line of an exit, which the skill
+    copies."""
     rc, _, err = run()
     tries = 1
     for wait in NET_WAITS:
-        if rc <= 0 or not again():
+        if rc <= 0 or rc > 128 or not again():
             break
         print(f"→ {what} failed ({git_words(err, 120) or 'git exited ' + str(rc)}): trying again in {wait} seconds", file=sys.stderr)
         time.sleep(0 if TEST else wait)
@@ -945,36 +948,41 @@ def tried(run, what, again=lambda: True):
     return rc, err, f" in {tries} tries" if tries > 1 else ""
 
 
-def borrow_submodules(cwd, tfd):
+def borrow_submodules(cwd, tfd, sub):
     """Make the submodules of the clone whose repository the one at `cwd` holds from the objects there, which git copies
-    in (--dissociate): only what is missing comes from the network (#984). Nothing here decides the outcome: the plain
-    command that follows fetches what is not made. So a failure only ends the borrowing: it can be the connection, or a
-    copy git cannot use (one that lacks objects); git takes no shallow one. Without --init, git leaves out what the
-    configuration turns off, as the plain command does."""
+    in (--dissociate): only what is missing comes from the network (#984). False when that failed: it can be the
+    connection, or a copy git cannot use (one that lacks objects); git takes no shallow one. It ends the borrowing and
+    decides nothing else: the caller checks out what is not made. Without --init, git leaves out what the configuration
+    turns off, as the caller's command does. `sub` runs git submodule in the clone."""
     there = lambda path: in_folder(tfd, path)
     lent = submodules.lent(lambda *args: run_cmd([*GIT, "-C", cwd, *args])[:2], lambda *args: in_pinned(tfd, list(args))[:2])
     lent = [(name, path, held) for name, path, _, held in lent
             if not there(f".git/modules/{name}") and not os.path.exists(os.path.join(held, "shallow"))]
-    if not lent or pinned_run(tfd, [*GIT, "submodule", "--quiet", "init"])[0] != 0:
-        return
+    if lent and sub("init")[0] != 0:
+        return False
     for name, path, held in lent:
-        rc = pinned_run(tfd, [*GIT, "-c", "core.hooksPath=/dev/null", "submodule", "--quiet", "update", "--reference", held,
-                              "--dissociate", "--", path], GIT_TERMINAL_PROMPT="0")[0]
+        rc = sub("update", "--reference", held, "--dissociate", "--", path)[0]
         if there(f".git/modules/{name}/objects/info/alternates"):   # ended before the objects were copied in
-            pinned_run(tfd, ["rm", "-rf", "--", f".git/modules/{name}", path])
+            pinned_run(tfd, ["rm", "-rf", "--", f".git/modules/{name}"])
         if rc != 0:
-            return
+            return False
+    return True
 
 
-def forget_empty(tfd):
-    """Let the next `git submodule update` check out the submodules that were cloned and hold no files yet: git clones all
-    submodules of a level before it checks the first one out, and takes one that an earlier command left so for up to date
-    (it compares commits only). Without its .git file git checks it out as a new one; its repository stays (#984)."""
-    _, out, _ = pinned_run(tfd, [*GIT, "submodule", "--quiet", "foreach", "--recursive",
-                                 'test -e "$(git rev-parse --git-path index)" || printf "%s\\0" "$displaypath"'])
-    left = [path + "/.git" for path in out.split("\0") if path]
-    if left:
-        pinned_run(tfd, ["rm", "-f", "--", *left])
+def checkout_submodules(cwd, tfd):
+    """One try to check out the submodules of the clone, at any depth: (exit code, stdout, stderr) of the git command that
+    ended it. After a failure, of an earlier try or of the borrowing, the working trees are emptied (deinit) and git
+    checks every submodule out as a new one, from the repositories that are there. Going on with them instead would hide
+    files that are missing: git moves HEAD also when it could not write a file, and clones all submodules of a level before
+    it checks the first one out, and a later update compares commits only and takes both for done (#984)."""
+    def sub(*args):   # no password prompt, no hook (#842)
+        return in_pinned(tfd, ["-c", "core.hooksPath=/dev/null", "submodule", "--quiet", *args], GIT_TERMINAL_PROMPT="0")
+    left = in_folder(tfd, ".git/modules")   # by an earlier try
+    if not borrow_submodules(cwd, tfd, sub) or left:
+        got = sub("deinit", "--force", "--all")
+        if got[0] != 0:
+            return got
+    return sub("update", "--init", "--recursive")
 
 
 FOLDER = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
@@ -1004,9 +1012,14 @@ def clone_into(cwd, top, st, flight, tfd, todo):
     git reports for its origin."""
     n, url = flight["issue"], st["origin"]
     test_sleep("BEFORE_CLONE")
-    rc, err, tries = tried(lambda: pinned_run(tfd, [*GIT, "clone", "--quiet", "--reference-if-able", top, "--dissociate",
-                                                    "--branch", st["default"], "--", url, "."]),
-                           f"the clone of #{n}", lambda: not os.listdir(tfd))   # git empties the folder when its clone fails
+
+    def clone():
+        if in_folder(tfd, ".git"):   # the repository is there; a file could not be checked out, which a filter (Git LFS) may fetch
+            return in_pinned(tfd, ["checkout", "--quiet", "--force"])
+        return pinned_run(tfd, [*GIT, "clone", "--quiet", "--reference-if-able", top, "--dissociate", "--branch", st["default"],
+                                "--", url, "."])
+    rc, err, tries = tried(clone, f"the clone of #{n}",   # git empties the folder when it could not get the repository
+                           lambda: in_folder(tfd, ".git") or not os.listdir(tfd))
     if rc != 0:
         raise GitFailed(f"could not make the directory of #{n}{tries} (git clone)", git_words(err, 200) or "git exited " + str(rc), todo)
     try:
@@ -1021,13 +1034,8 @@ def clone_into(cwd, top, st, flight, tfd, todo):
             os.stat(".gitmodules", dir_fd=tfd, follow_symlinks=False)
         except FileNotFoundError:
             pass
-        else:   # #842: without its submodules the directory does not build; no password prompt, no hook
-            def checkout():
-                borrow_submodules(cwd, tfd)
-                forget_empty(tfd)
-                return pinned_run(tfd, [*GIT, "-c", "core.hooksPath=/dev/null", "submodule", "--quiet", "update", "--init",
-                                        "--recursive"], GIT_TERMINAL_PROMPT="0")
-            rc, err, tries = tried(checkout, f"the checkout of the submodules of #{n}")   # those that are there are kept
+        else:   # #842: without its submodules the directory does not build
+            rc, err, tries = tried(lambda: checkout_submodules(cwd, tfd), f"the checkout of the submodules of #{n}")
             if rc != 0:
                 raise GitFailed(f"could not check out the submodules in the directory of #{n}{tries}",
                                 git_words(err, 300) or "git exited " + str(rc), todo)
