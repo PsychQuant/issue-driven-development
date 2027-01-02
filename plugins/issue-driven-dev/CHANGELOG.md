@@ -155,6 +155,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the text of a run with `--review` or of a cloud session now says so whatever its verify found, and so do the texts older
   versions wrote. When only findings to fix are left, the text now says that a later rest run may go on.
   `check-existing-work.sh` has `--pr-limit` and names its own limits apart from reads that failed (`limits`). A rest run that began before the update goes on as it began. Change `idd-940-rest-open-prs-first`.
+- **`/idd-all --pr N` goes on with a pull request that is already open (#996).** When N is an open pull request and not an
+  issue, `/idd-all --pr N` (or `#N`, or the address of the pull request) takes it over. It reads the one issue the pull
+  request is for, checks out its branch, whatever that is called, resolves a conflict with the default branch there without
+  rewriting history, runs the verify loop, and merges and closes the issue when every check of the close stage passes. The
+  text and the title of the pull request stay; only the result of the verify is added. It has to be opened by this account,
+  with commits of this account or of its cloud sessions; a comment, a review or a label stops it, a draft is not merged, and a
+  pull request that names several issues is refused for now. `--pr` with an issue number means what it meant before. A
+  branch without a name of the issue is kept after the merge. How it goes: `references/pr-takeover.md`. Change
+  `idd-996-take-over-an-open-pull-request`.
 - **`/idd-all` started in a linked worktree says how to go on, and the clone can be put where you want it (#880).** The run
   still stops at the spec preflight there, before anything is made, but it now prints the `idd-clone.py create` command for
   the issue, ready to run, where the clone goes, and how to start again with `--cwd`. The clone brings the main folder's

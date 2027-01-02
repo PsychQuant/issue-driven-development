@@ -5,7 +5,7 @@ description: |
   不帶 issue（或只寫 rest）時逐張跑 repo 裡每一張可以跑的 open issue，整個 run 走同一條 path：先接手這個帳號自己開、可以接手的 open PR（審、修、合併，#940），再做 issue；需要人的、已經有別的 PR 或 branch 的不跑，每張在一次 run 裡只試一次、結束時一份總報告（#478）。
   Use when: 想一次跑完整條 IDD pipeline、信任 6-AI verify 會抓錯、希望交出去就不用管（verify 乾淨就跑到 closed，沒過就停在 verified 回報原因）；HITL 模式則用於 solo repo 想被 sub-skill 諮詢的情境。
   防止的失敗：手動跑 5 個 idd-* skill 太繁瑣、忘記中間某一步、orchestration 一致性。
-argument-hint: "[#NNN | 'issue description' | rest] [--pr | --no-pr] [--review] [--stop <mode>] [--keep-branch] [--accept-no-cross-model] [--cwd /path/to/clone] (empty 或 rest = 逐張跑每一張可以跑的 open issue; --no-pr 觸發 HITL direct-commit + attended; --review 停在 verified、不 merge 也不 close; --stop early、exhaustive-blocking 或 exhaustive-all = verify 迴圈修到哪裡停; --keep-branch 合併後保留這次 run 的 branch)"
+argument-hint: "[#NNN | --pr <open PR number> | 'issue description' | rest] [--pr | --no-pr] [--review] [--stop <mode>] [--keep-branch] [--accept-no-cross-model] [--cwd /path/to/clone] (empty 或 rest = 逐張跑每一張可以跑的 open issue; --pr 後面是 open PR 的編號時接手那個 PR; --no-pr 觸發 HITL direct-commit + attended; --review 停在 verified、不 merge 也不 close; --stop early、exhaustive-blocking 或 exhaustive-all = verify 迴圈修到哪裡停; --keep-branch 合併後保留這次 run 的 branch)"
 allowed-tools:
   - Bash(gh:*)
   - Bash(git:*)
@@ -462,6 +462,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rest-queue.py" args -- <ARGS>
 | `/idd-all rest #19`、`/idd-all --in-chain`（沒有 issue 號）、不認得的 `--` 旗標、`--cwd` 沒有給路徑、空的引數、單獨的 `last` | refuse | 拒絕並說明原因。不帶 issue 會開始一個無人值守的 run，所以打錯的旗標不會被當成沒看到。`last` 是這個模式最早被提出時用的字，現在的寫法是不帶引數或 `rest`；它不會被當成新 issue 的標題 |
 | `/idd-all #19` | from-issue | 從 #19 目前的階段接續:診斷還成立就不重新診斷(Phase 2,#350),已有的 branch 接著用(Step 0.5.1);然後照常跑到驗證與結案。mode 由 Phase 0.5 解析 |
 | `/idd-all #19 --pr` | from-issue, force PR | 強制 (PR, unattended) — v2.40.0 既有行為,/loop friendly |
+| `/idd-all --pr 34`，34 是 open PR（`#34`、`#34 --pr`、PR 的網址也一樣） | take over a PR | 接手那個 PR：在它的 branch 上解衝突、驗證、修，通過就合併並結案（Step 0.4，#996）。34 是 issue 時意思和上一列相同 |
 | `/idd-all #19 --no-pr` | from-issue, force HITL | 強制 (direct-commit, attended) — user 在 keyboard,sub-skill 自然問問題 |
 | `/idd-all #19 --cwd /path/to/clone` | from-issue cross-repo | 在指定 local clone 跑(不依賴 session cwd);可與 `--pr/--no-pr` 並用 |
 | `/idd-all #19 --accept-no-cross-model` | from-issue | Codex 額度用完時不問，這次不含跨模型那一席照跑，不會自動合併（#629）。無人值守的 run 不帶也這樣做 |
@@ -692,7 +693,8 @@ fi
 
 #### Step 0.4: Resolve Issue Number
 
-- **from-issue mode**(`/idd-all #19`): 確認 issue #19 存在且 OPEN(`gh api "repos/$GITHUB_REPO/issues/19" --jq 'if .pull_request then "pull request" else .state end'`，印 `open`、`closed` 或 `pull request`：REST 的 `issues/N` 也回 PR); 不是 `open`，或讀不到 → abort。是 PR 時告訴使用者：驗證它用 `/idd-verify --pr 19`
+- **from-issue mode**(`/idd-all #19`): 確認 issue #19 存在且 OPEN(`gh api "repos/$GITHUB_REPO/issues/19" --jq 'if .pull_request then "pull request" else .state end'`，印 `open`、`closed` 或 `pull request`：REST 的 `issues/N` 也回 PR); 不是 `open`，或讀不到 → abort。是 PR 時由下面的 `take-over` 區塊決定能不能接手
+- **編號可能是 PR（#996）**：呼叫指名編號時（rest mode 與 from-scratch 不跑；批次在拆開之前跑一次），位置檢查通過之後跑下面的 `take-over` 區塊。它印 `→ Take over: PR #P for #N on <branch>` 時，這次 run 接手那個 PR：從這裡起每一步的 `N` 都是那一行的 issue 號，不是 PR 號，並照 [`references/pr-takeover.md`](../../references/pr-takeover.md) 做。印 `Stopped:` 就停下，把那一行告訴使用者。`N`、`TAKE_PR`、`RESUME_BRANCH` 在 shell 遺失時從 `→ Take over:` 那一行取回
 - **from-scratch mode**: skip 到 Phase 1 跑 idd-issue
 - **rest mode**: 不在這裡決定 issue 號；每一張由 `rest-queue.py next` 交出（`## Rest mode`），交出後照 from-issue mode 確認它存在且 OPEN
 - **開工前檢查（已有 PR／branch 在處理這張 issue？）**: 見 Step 0.5.1。它需要先知道 interaction 軸，所以排在 mode 解析之後、建 branch 之前
@@ -704,6 +706,23 @@ fi
 ISSUE_ARG=(); [ -z "${N:-}" ] || ISSUE_ARG=(--issue "$N")   # from-scratch: the issue is not known yet, and place refuses any folder a live rest run made
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" place --cwd "$CWD" "${ISSUE_ARG[@]}" --rest-token "${TOKEN:-none}"; rc=$?
 [ "$rc" = 0 ] || { echo "Step 0.4: close-stage.py place exited $rc — end this invocation: nothing of this run is written here (no marker, no reset, no record)"; exit "$rc"; }
+```
+
+```bash
+# >>> take-over
+# #996: issues and pull requests share their numbers; scripts/pr-takeover.py says which one this is, and whether the run may
+# go on with the pull request. <ARGS>: the words of the call, each in single quotes, as in Step 0.1
+TO=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/pr-takeover.py" --repo "$GITHUB_REPO" --cwd "$CWD" -- <ARGS>)
+to() { printf '%s' "$TO" | jq -r "${1}" 2>/dev/null; }
+case "$(to .status)" in
+  issue) ;;
+  take) N=$(to .issue); TAKE_PR=$(to .pr); RESUME_BRANCH=$(to .branch); PR_FLAG="--pr"
+    echo "→ Take over: PR #$TAKE_PR for #$N on $RESUME_BRANCH"
+    to '"→ It is \(if .draft then "a draft (the close stage merges none)" else "ready for review" end); conflict with the default branch: \(if .conflict == null then "not known yet" else .conflict end)", (.notes[] | "→ " + .)' ;;
+  refuse) echo "Stopped: Step 0.4: $(to '.why + " — " + .next')"; exit 1 ;;
+  *) echo "Stopped: Step 0.4: what the call names could not be read: $(to .why)"; exit 1 ;;
+esac
+# <<< take-over
 ```
 
 **Tracker（#357）**：tracker（`--bundle-mode` 的 Epic、north-star roadmap）不走這條 pipeline，帶 `--in-chain` 時也一樣。知道 issue 號之後、Step 0.5 之前跑下面這一段；它不是以 0 結束時，處置與這張 issue 不是 open 時相同，把它印的那一行告訴使用者。判定只在 `scripts/tracker-check.py`，這裡不自己看 label 或正文。
@@ -919,7 +938,7 @@ fi
 在**建任何 branch 之前**，問「這張 issue 是否已有 PR 或 branch 在處理」。rest mode 下 `resume` 與 `blocked` 都不照下表處置：不接手、不提問、不寫 Action items，記為 existing work，見 `## Rest mode` 流程第 4 步；`next` 為了 open PR 交出的那一張（印出 `pr`，#940）不查這一次，照同一步的〈接手 open PR 的那一張〉。查詢只有一個實作：`scripts/check-existing-work.sh`（契約見 [`references/pr-issue-matching.md`](../../references/pr-issue-matching.md)，行為見 spec `idd-existing-work-lookup`）；本 skill **不得**自帶 PR 比對。from-scratch mode（還沒有 issue）與 `--in-chain`（`/idd-all-chain` 的 Phase 0.4 已對每個 root 做過）跳過。批次（`/idd-all #a #b #c`）逐張各跑一次，一張被停下不影響其他張。
 
 ```bash
-if [ -z "$IN_CHAIN" ] && [ -n "${N:-}" ]; then
+if [ -z "$IN_CHAIN" ] && [ -n "${N:-}" ] && [ -z "${TAKE_PR:-}" ]; then   # a takeover (#996): Step 0.4 asked already, without its own pull request
   EW_JSON=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/check-existing-work.sh" --cwd "$CWD" "$GITHUB_REPO" "$N") || EW_JSON='{}'
   # 跑不出結果也要講出來 —— 「不知道」不得讀成「沒有」。fallback 必須是 `{}` 不是空字串：jq 收到空輸入什麼都不印，
   # `// "unknown"` 根本不會執行，verdict 會變成空字串，處置表裡沒有這一列
@@ -937,7 +956,7 @@ fi
 | `resume` | 在該 PR／branch 上繼續：設 `RESUME_BRANCH` 為證據裡自家的 `idd/N` 或 `idd/N-*` branch（`"local": true` 的那種只在這個 clone 裡：先前的 run 在 push 之前停下），下面的 branch setup 改為 checkout 它，不再從預設 branch 開新的。證據裡 `idd/N` 與 `idd/N-` 兩個都有時不挑：不設 `RESUME_BRANCH`，branch setup 會停下並說明（#935） |
 | `blocked` | **attended**：用 **AskUserQuestion** 問三選一 —— (a) 接著在該 PR 上做、(b) 用 `idd-verify #N --pr P` 驗證它、(c) 忽略（在 issue body 加一行 `### Existing work: ignored #P by maintainer`）。選 (c) 才繼續往下；選 (a)(b) 不建 branch。**unattended**：**不**開始這張，印出 outcome，並把一行記進 `EXISTING_WORK_ITEMS`（Phase 6 會放進 `## Action items (require human review)`），然後結束這一張（批次繼續下一張） |
 
-blocked 的 outcome 文字：E1 與 E7 → `existing PR #P`；E3 → `already merged in PR #P -> /idd-close #N`。Action items 的一行：`- #N: existing PR #P declares it — not started; review it (/idd-verify #N --pr P) or run /idd-all #N interactively`（E7 把 `declares it` 寫成 `is named in its Current Status`；E3：`- #N: already merged in PR #P — run /idd-close #N`）。
+blocked 的 outcome 文字：E1 與 E7 → `existing PR #P`（告訴使用者：`/idd-all --pr P` 可以接手它，#996）；E3 → `already merged in PR #P -> /idd-close #N`。Action items 的一行：`- #N: existing PR #P declares it — not started; review it (/idd-verify #N --pr P) or run /idd-all #N interactively`（E7 把 `declares it` 寫成 `is named in its Current Status`；E3：`- #N: already merged in PR #P — run /idd-close #N`）。
 
 **清掉上一次 run 的狀態（#392）**：existing-work check 放行之後（`clear`、`unknown`、`resume`，或 attended 選了 (c)），先跑 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" reset --cwd "$CWD" --issue "$N"`（rest mode 另帶 `--rest-token "$TOKEN"`），刪掉這張 issue 上一次 run 留下的 run-state 與結果檔。它以 4 結束時，不論 rest mode 或指名 issue 的 run，這一次的呼叫就此結束、什麼都沒刪：這個資料夾是一個還沒結束的 rest run 替這一張建的，這一張是拿著那個 run 的 session 的（rest mode 照 `## Rest mode` 的「整個 run 停下」最後一列；指名 issue 時把它印的那一行告訴使用者）。排在這裡有兩個理由：之後 Step 0.7 若因 N 遺失而中止，close stage 讀不到上一次 run 的旗標（verify r3 #17、r5 #36）；同一個 clone 裡另一個還在等 CI 的 run 已經被上面的檢查擋下，不會被這裡清掉狀態（r4 #47）。from-scratch 在 Phase 1 建出 issue 之後跑。
 
@@ -951,7 +970,7 @@ abort() { printf 'ABORT: %s\n' "$*" >&2; exit 1; }
 # PATH_AXIS is shell state: lost, this block would make no branch and say nothing, and the commits would land on the default branch
 case "${PATH_AXIS:-}" in PR|direct-commit) ;; *) abort "PATH_AXIS is '${PATH_AXIS:-}' — take it from the line '→ Path:' of Step 0.5 and run this block again" ;; esac
 if [ "$PATH_AXIS" = "PR" ]; then
-  N="19"  # 從 args 或 idd-issue 結果取得
+  N="19"  # 從 args、idd-issue 結果，或 Step 0.4 的 → Take over 那一行取得
   # from scratch the issue has its number only now: ask for the folder again (#842; the answer is the same otherwise)
   if [ -z "${IN_CHAIN:-}" ] && [ -z "${REST_ROOT:-}" ]; then
     CLAIMED=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/claim-tree.sh" --cwd "$CWD" --issue "${N:-}" --session-of "$PPID") \
@@ -992,7 +1011,7 @@ if [ "$PATH_AXIS" = "PR" ]; then
   # its exit code decides and never its output: that text would become the branch name.
   DEFAULT=$(gh api "repos/$GITHUB_REPO" --jq .default_branch) && [ -n "$DEFAULT" ] \
     || abort "Could not read the default branch of $GITHUB_REPO (gh's reason is above)."
-  case "$CURRENT" in "idd/$N"|"idd/$N-"*)   # an earlier run of this issue stopped here: its branch keeps its commits (#842)
+  case "$CURRENT" in "idd/$N"|"idd/$N-"*|"${RESUME_BRANCH:-idd/$N}")   # an earlier run of this issue stopped here: its branch keeps its commits (#842)
     git -C "$CWD" checkout -q --no-overwrite-ignore "$DEFAULT" || abort "Could not leave $CURRENT for $DEFAULT (git's reason is above)."
     CURRENT="$DEFAULT" ;;
   esac
@@ -1005,6 +1024,9 @@ if [ "$PATH_AXIS" = "PR" ]; then
   TITLE=$(gh api "repos/$GITHUB_REPO/issues/$N" --jq .title) || abort "Could not read the title of #$N (gh's reason is above)."
   # #366: resume — 證據裡自家的 idd/N、idd/N-* branch 取代新 branch 名
   BRANCH="${RESUME_BRANCH:-}"
+  # #996: the folder can be a clone made since Step 0.4, which does not know the branch of the pull request yet (braces: zsh reads $X:r as a modifier)
+  [ -z "${TAKE_PR:-}" ] || { [ -n "$BRANCH" ] && git -C "$CWD" fetch -q origin "+refs/heads/${BRANCH}:refs/remotes/origin/${BRANCH}"; } \
+    || abort "Could not fetch the branch of PR #$TAKE_PR ('$BRANCH'; take it from the line '→ Take over:' of Step 0.4)."
   # #935: the one place that makes the name, with the rule close-stage.py checks. A title without a-z or 0-9 gives idd/N;
   # it was idd/N- before, and a run that stopped there, here or on origin, goes on with its commits. Both have some: it stops
   [ -n "$BRANCH" ] || BRANCH=$(printf '%s\n' "$TITLE" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/lib/branchname.py" pick "$N" "$CWD" "$DEFAULT") || abort "No branch to work on for #$N (the reason is above). Nothing was lost."
@@ -1213,7 +1235,7 @@ run_init() {
     --path "$PATH_AXIS" --requested-path "$REQUESTED_PATH" --interaction "$INTERACTION" \
     --branch "$BRANCH" --default "$DEFAULT_BRANCH" --review "$REVIEW_YN" --in-chain "$IN_CHAIN_YN" \
     --stop "$STOP_MODE" --merged-branch "$MERGED_BRANCH" --rest-root "$REST_ROOT_OR_NONE" --rest-token "$REST_TOKEN_OR_NONE" \
-    ${PROBE_CALL:+--codex-call} ${PROBE_CALL:+"$PROBE_CALL"}
+    ${PROBE_CALL:+--codex-call} ${PROBE_CALL:+"$PROBE_CALL"} ${TAKE_PR:+--take-pr} ${TAKE_PR:+"$TAKE_PR"}
 }
 # >>> start-probe
 # #629 (Step 0.66): the seat is probed by init and its answer is written into the run state. Not in a cloud session, which
@@ -1246,6 +1268,7 @@ fi
 # for a directory a rest run that has not ended holds (r17 #9); a run that names the issue goes on after any other code,
 # with no run state: the reset below removes what may be removed, and when a record is still there this run stops (#668)
 [ "$rc" = 0 ] || [ "$REST_ROOT_OR_NONE" = none ] || { echo "Step 0.7: init exited $rc in rest mode — this issue does not go on: record it as stopped with the line init printed (## Rest mode, step 5)"; exit "$rc"; }
+[ "$rc" = 0 ] || [ -z "${TAKE_PR:-}" ] || { echo "Stopped: Step 0.7: this run goes on with PR #$TAKE_PR, and that could not be recorded (init exited $rc, its reason is above): nothing is run"; exit 3; }   # #996
 [ "$rc" = 0 ] || { echo "⚠ Step 0.7: the run state was not recorded — the run continues, and the close stage will stop at verified (it merges only with a run state)"
        python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" reset --cwd "$CWD" --issue "$N" ${REST_TOKEN_ARG[@]+"${REST_TOKEN_ARG[@]}"}; [ $? != 4 ] || { echo "Step 0.7: reset exited 4 — this directory belongs to a rest run that has not ended: end this invocation (no record, no stop, no report)"; exit 4; }   # a failed init leaves no run state
        [ ! -e "$CWD/.claude/.idd/state/idd-all-run-$N.json" ] || { echo "Stopped: Step 0.7: the record of an earlier run of #$N is still at $CWD and could not be removed: this run does not go on with its flags"; exit 3; }; }
@@ -1542,6 +1565,8 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/ci-preflight.sh" --stage implement --interac
 這張表與 Phase 4.5 對同樣結束碼的處置相同，只是提前到實作之前：會在 Phase 4.5 停下的 run，在這裡就停，不花 implement 與 verify。停在這裡時 Diagnosis 已經貼出，branch 上沒有這次 run 的 commit；雲端 session 不會停在這裡（沒有指令時由遠端 CI 決定）。rest mode 下這是那一張停下，記在那一張，下一張照跑。
 
 ### Phase 3a: Simple/Plan Path — idd-implement
+
+**接手 PR 的 run（#996）**：實作已經在那個 PR 裡，Phase 3a 與 3b 都跳過（〈接回實際工作的目錄與 branch〉也是），從 Phase 4 開始。
 
 依 Phase 0.5 的 `(PATH_AXIS, INTERACTION)` 條件組 invocation args。**Args 構造遵守「two axes derived from one source」原則**(見 spec `idd-pr-hitl-modes`「Attended interaction permits sub-skill questions」requirement):
 
@@ -1952,10 +1977,10 @@ fi
 
 ```bash
 DEFAULT_BRANCH=$(gh api "repos/$GITHUB_REPO" --jq .default_branch) && [ -n "$DEFAULT_BRANCH" ] \
-  && bash "${CLAUDE_PLUGIN_ROOT}/scripts/catch-up.sh" --cwd "$CWD" --issue "$N" --default "$DEFAULT_BRANCH"; echo "→ catch-up exited $?"
+  && bash "${CLAUDE_PLUGIN_ROOT}/scripts/catch-up.sh" --cwd "$CWD" --issue "$N" --default "$DEFAULT_BRANCH" ${TAKE_PR:+--keep-conflict} ${TAKE_PR:+yes}; echo "→ catch-up exited $?"
 ```
 
-`merged`：下面多了 `→ Changelog: …`（#897：期間發布了新版，分支的條目落進已發布的版本段落）時，先把它點名的條目移回 `[Unreleased]` 並 commit（訊息帶 `(#N)`），條目本來就屬於那個版本時不動；它寫出一段行號（`lines a-b`）時，裡面也可能有分支只改過字的舊條目，那些留在原處。然後對新的 HEAD 跑一次 CI 閘門（`bash "${CLAUDE_PLUGIN_ROOT}/scripts/idd-ci-gate.sh" run --commit <HEAD> --cwd "$CWD"`），沒過（結束碼 1）就先修再 verify，其他結束碼照常往下，由 Phase 4.5 處理。`current`、`skipped`：照常 verify。`conflict`：照常 verify、開 PR，那一行寫進報告（close stage 不會合併落後的 branch）。以 4 結束才停下：合併做到一半、收不回來。其他結束碼照常 verify。
+`merged`：下面多了 `→ Changelog: …`（#897：期間發布了新版，分支的條目落進已發布的版本段落）時，先把它點名的條目移回 `[Unreleased]` 並 commit（訊息帶 `(#N)`），條目本來就屬於那個版本時不動；它寫出一段行號（`lines a-b`）時，裡面也可能有分支只改過字的舊條目，那些留在原處。然後對新的 HEAD 跑一次 CI 閘門（`bash "${CLAUDE_PLUGIN_ROOT}/scripts/idd-ci-gate.sh" run --commit <HEAD> --cwd "$CWD"`），沒過（結束碼 1）就先修再 verify，其他結束碼照常往下，由 Phase 4.5 處理。`current`、`skipped`：照常 verify。`conflict`：照常 verify、開 PR，那一行寫進報告（close stage 不會合併落後的 branch）。`conflict-kept`（只有接手 PR 的 run，#996）：合併留在做到一半的狀態，照 [`references/pr-takeover.md`](../../references/pr-takeover.md)〈解衝突〉解完並 commit，或收回，才能往下。以 4 結束才停下：合併做到一半、收不回來。其他結束碼照常 verify。
 
 Args 構造同樣依 `INTERACTION` 軸條件化(Task 4.3, Requirement: "Attended interaction permits sub-skill questions"):
 
@@ -1968,8 +1993,9 @@ Args 構造同樣依 `INTERACTION` 軸條件化(Task 4.3, Requirement: "Attended
 # sub-run does not review the root's and the other spawns' commits on the cluster branch (r3 #4).
 RUN_STATE="$CWD/.claude/.idd/state/idd-all-run-$N.json"
 . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/cloud-session.sh"
-# a cloud run (#416) never merges either, but its range is pinned too: verify's auto-detection asks GitHub search
-if idd_is_cloud_session || [ "$(jq -r 'if (.review or .in_chain) then "no" else "yes" end' "$RUN_STATE" 2>/dev/null)" = yes ]; then
+# a cloud run (#416) never merges either, but its range is pinned too: verify's auto-detection asks GitHub search. So is that
+# of a run that took a pull request over (#996): the detection would find that one, and its report would be a comment there
+if [ -n "${TAKE_PR:-}" ] || idd_is_cloud_session || [ "$(jq -r 'if (.review or .in_chain) then "no" else "yes" end' "$RUN_STATE" 2>/dev/null)" = yes ]; then
   VERIFY_ARGS="#$N --cwd $CWD --branch $(git -C "$CWD" branch --show-current)"
 else
   VERIFY_ARGS="#$N --cwd $CWD"
@@ -2299,7 +2325,9 @@ elif [ "$PATH_AXIS" = "PR" ]; then
   # ### Type —— issue 作者在 implement 之後把本文改成 meeting,不能讓這裡跳過 push(r4 #35)。
   case "$N" in ''|*[!0-9]*) echo "FATAL: Phase 5: issue number is not numeric: $N — not pushing" >&2; exit 1 ;; esac   # r5 #12
   # BRANCH is shell state too. Empty, or the default branch, it would push the commits past the pull request
-  case "${BRANCH:-}" in "idd/$N"|"idd/$N-"*) ;; *) abort "Phase 5: BRANCH is '${BRANCH:-}', not a branch of #$N — nothing was pushed. Take it from the line '→ Branch:' of Step 0.5 and run this block again" ;; esac
+  case "${BRANCH:-}" in "idd/$N"|"idd/$N-"*) ;;   # another name: only that of the pull request the run took over (#996)
+    *) python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" own-branch --cwd "${CWD:-}" --issue "$N" --branch "${BRANCH:-}" > /dev/null 2>&1 \
+      || abort "Phase 5: BRANCH is '${BRANCH:-}', not a branch of #$N — nothing was pushed. Take it from the line '→ Branch:' of Step 0.5 and run this block again" ;; esac
   . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/actionability.sh" || { echo "FATAL: Phase 5: actionability helper missing — not pushing" >&2; keep; exit 1; }
   # 遺失的 shell 狀態不是暫時性的 fetch 失敗，分開講（r6 #14）；push 之前讀不到 type 一律 fail-closed（r2）
   [ -n "${GITHUB_REPO:-}" ] || { echo "FATAL: Phase 5: GITHUB_REPO is empty (shell state lost) — not pushing" >&2; keep; exit 1; }
@@ -2317,7 +2345,11 @@ elif [ "$PATH_AXIS" = "PR" ]; then
   # under the lock of the run (the token, the hand-out and its binding, origin, the issue's branch). Rest mode is the run
   # that has the token of a rest run; a run that names an issue in a folder a rest run left pushes as any other (r16 #10).
   if [ -n "${TOKEN:-}${REST_ROOT:-}" ]; then P5_REST=yes; else P5_REST=no; fi
+  # #996: the number of the pull request the run took over, which is pushed to only while it is open and as it was; empty otherwise
+  TAKEN=""
   if [ "$P5_REST" = no ]; then
+    TAKEN=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" taken-pr --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" --branch "$BRANCH") \
+      || { keep; abort "Phase 5: the pull request this run took over is not as it was (the reason is above) — it is not changed, and no other one is opened"; }
     # a folder a rest run made: a run that has not ended still holds it, and this session has no token of it — the
     # place check says so (exit 4: end this invocation), before anything is pushed
     case "$CWD" in */.claude/worktrees/rest-[0-9]*)
@@ -2385,7 +2417,7 @@ elif [ "$PATH_AXIS" = "PR" ]; then
     STOP_WHY=$(printf '%s' "$NEXT_OUT" | jq -r '.reason // "no reason given"' 2>/dev/null || echo "no reason given")
     VERIFY_BOX="[ ]"; VERIFY_LINE="Verify gate: clean, but stop mode ${STOP_MODE_RUN} stops without a merge: ${STOP_WHY} (see the latest verify report on issue #${N}). /idd-all will not merge this PR; a person decides."
   elif idd_is_cloud_session; then   # #416: a person merges, and only Claude verified
-    VERIFY_BOX="[x]"; VERIFY_LINE="Verify gate clean — ready to merge → after merge, run /idd-close to finalize this issue. This run was made in a Claude Code cloud session: it never merges or closes, and its verify is Claude-only (the Codex leg did not run)."
+    VERIFY_BOX="[x]"; VERIFY_LINE="Verify gate clean — ready to merge → after merge, run /idd-close to finalize this issue. This run was made in a Claude Code cloud session: it never merges or closes, and its verify is Claude-only (the Codex leg did not run). Or have it verified again, merged and closed: /idd-all --pr with the number of this pull request, from a local session."
   elif [ "$RUN_REVIEW" != no ]; then   # --review, or the run state cannot be read: a person merges
     VERIFY_BOX="[x]"; VERIFY_LINE="Verify gate clean — ready to merge → after merge, run /idd-close to finalize this issue (this run carries --review: no automatic merge)."
   else
@@ -2460,13 +2492,20 @@ EOF
   # #940: in rest mode the open PR can be one an earlier run or a person wrote: its text stays, and only the section between
   # the two markers, which this step writes, says what this run found. Without such a pair (a marker lost, or none yet) the
   # whole text stays and the section comes after it. (A run that names its issue writes the text above, as before.)
-  if [ "$P5_REST" = yes ] && [ -n "$PR_URL" ]; then
+  # So does a run that took a pull request over (#996), which keeps the title as well and never opens one.
+  VERIFY_BY=rest
+  if [ -n "${TAKEN:-}" ]; then
+    VERIFY_BY="--pr $TAKEN"
+    [ "${PR_URL##*/}" = "$TAKEN" ] || abort "Phase 5: the open pull request of $BRANCH is '${PR_URL:-none}', not PR #$TAKEN that this run took over — no PR opened or changed"
+    PR_TITLE=$(printf '%s' "$PR_LIST" | jq -r --arg u "$PR_URL" '.[] | select(.html_url == $u) | .title') || abort "Phase 5: the title of $PR_URL could not be read — no PR changed"
+  fi
+  if { [ "$P5_REST" = yes ] || [ -n "${TAKEN:-}" ]; } && [ -n "$PR_URL" ]; then
     PR_OLD=$(printf '%s' "$PR_LIST" | jq -r --arg u "$PR_URL" '.[] | select(.html_url == $u) | .body // ""') || abort "Phase 5: the text of $PR_URL could not be read — no PR changed"
-    PR_BODY=$(printf '%s\n' "$PR_OLD" | tr -d '\r' | REST_VERIFY_LINE="$VERIFY_LINE" awk '
+    PR_BODY=$(printf '%s\n' "$PR_OLD" | tr -d '\r' | REST_VERIFY_LINE="$VERIFY_LINE" VERIFY_BY="$VERIFY_BY" awk '
       { line[NR] = $(0) }
       $(0) == "<!-- idd-all:rest-verify -->" { begun = NR }
       $(0) == "<!-- /idd-all:rest-verify -->" && begun { from = begun; to = NR; begun = 0 }
-      function section() { print "<!-- idd-all:rest-verify -->\n## Verification (/idd-all rest)\n" ENVIRON["REST_VERIFY_LINE"] "\n<!-- /idd-all:rest-verify -->" }
+      function section() { print "<!-- idd-all:rest-verify -->\n## Verification (/idd-all " ENVIRON["VERIFY_BY"] ")\n" ENVIRON["REST_VERIFY_LINE"] "\n<!-- /idd-all:rest-verify -->" }
       END {
         for (i = 1; i <= NR; i++) { if (i == from) section(); if (!from || i < from || i > to) print line[i] }
         if (!from) { print ""; section() }
@@ -2672,7 +2711,7 @@ esac
 
 結果寫進結果檔的 `branch_cleanup`（`remote` 是 `deleted`、`absent`、`kept` 或 `unknown`，`local` 是 `deleted`、`absent` 或 `kept`，`kept` 與 `unknown` 附原因，另有 `now_on`、`default_updated`、還原指令 `restore`，以及 git 設定裡那條 branch 的段落沒刪成時的 `config_section`），Phase 6 從那裡讀。還原指令要在這次 run 的 clone 裡執行：推回遠端那一句推的是 commit，這個 clone 有它。**它的結束碼不改變這次 run 的結果**：結果檔的 `status` 仍是 `merged`，merge 與結案照 5c.1 到 5c.3 的結果回報；branch 沒刪成只是 `Done:` 裡的一行。以 3 結束（沒有可處理的對象）時，Phase 6 寫 branch 沒有刪與 JSON 裡的 `reason`。兩條 branch 處理完、結果卻寫不回結果檔時（紀錄在這段時間被換掉、讀不回來，或檔案寫不進去），印出的那一行多一個 `result_file`，結束碼仍是 0：Phase 6 改用印出的那一行。
 
-帶 `--keep-branch`、或 config 設 `merged_branch: keep` 的 run，`delete-branch` 印 `"status": "kept"`，什麼都不刪。
+帶 `--keep-branch`、或 config 設 `merged_branch: keep` 的 run，以及接手了 PR 而它的 branch 不是 `idd/N` 或 `idd/N-…` 的 run（#996），`delete-branch` 印 `"status": "kept"`，什麼都不刪。
 
 同一次 run 再呼叫一次（例如中斷後續跑到這一步）時，前一次已經刪掉的那一邊不再處理，紀錄維持 `deleted`，`restore` 也保留它的指令；這段時間有人重新建了同名的 branch，那一條不動。前一次保留的那一邊照常再檢查一次。前一次記為 `deleting` 的那一邊（那次在刪除與寫入結果之間結束），以及前一次記為 `unknown` 的遠端：已經不在就記 `deleted`、還原指令保留；還在就照常處理；這一次讀不到遠端，或 PR、`origin` 沒有通過檢查時，遠端那一邊記 `unknown`（後者不去問 `origin`），不記 `kept`。
 
@@ -2738,7 +2777,7 @@ Phase 2 走 meeting 列的 run 不印 Run report 樣板——那些樣板宣稱�
 
 #### Run report（PR 與 direct-commit 共用，#392）
 
-回報寫實際發生的事，不寫預估；要短——人只需要知道做了什麼、哪裡可能要他處理、怎麼復原。
+回報寫實際發生的事，不寫預估；要短——人只需要知道做了什麼、哪裡可能要他處理、怎麼復原。接手 PR 的 run（#996）第一行之後先寫結束狀態，三選一：[`references/pr-takeover.md`](../../references/pr-takeover.md)〈結束狀態〉。
 
 merge（或 push）並 close 都完成時：
 

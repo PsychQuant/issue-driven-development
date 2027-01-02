@@ -13,7 +13,7 @@ Subcommands
   init  --cwd C --repo O/R --issue N --path PR|direct-commit --requested-path PR|direct-commit
         --interaction attended|unattended --branch B --default D --review yes|no --in-chain yes|no
         --stop none|early|exhaustive-blocking|exhaustive-all --merged-branch delete|keep
-        --rest-root R|none --rest-token K|none
+        --rest-root R|none --rest-token K|none [--take-pr P]
         Step 0.7: record the run's flags in C/.claude/.idd/state/idd-all-run-N.json, with the stop mode
         (#595), an empty round record, and whether the run deletes its branch after the merge (#644).
         For an issue of a rest run, R is the directory the run was started in and K its token: C must be
@@ -22,8 +22,22 @@ Subcommands
         N (compared as a folder, however it is spelt), init writes nothing there without the token of that
         run, with R none as well, and exits 4 before any usage error. On the PR path of a rest run B must be a
         branch of issue N, by the rule push goes by (64 otherwise, #935).
-        Every value is required: a value lost between tool calls is a usage
+        --take-pr P (#996; on the PR path, for no rest run and no chain): the run goes on with the open pull request P, which a
+        person named. It is looked at again (lib/takepr.py): it may still be taken over, it is for issue N, C is on its branch
+        B, and B here holds its commit. P, B and that commit are then in the run state, and B counts as a branch of the run
+        (own-branch). Anything else exits 3 and writes nothing.
+        Every other value is required: a value lost between tool calls is a usage
         error (64), never a silent "no" (#392 verify r2 #3).
+  own-branch --cwd C --issue N --branch B
+        Only reads (#996): is B the branch of the run of issue N at C? Exit 0 for a name of the issue (lib/branchname.py) and for
+        the branch of the pull request the run took over, whose number is printed; 1 otherwise, and always for the default
+        branch the run recorded; 64 usage. Without a run state, or with one that cannot be read, the names alone decide.
+        keep-commits.sh, publish-gate.sh, catch-up.sh and Phase 5 ask here about a branch that has no name of the issue.
+  taken-pr --cwd C --repo O/R --issue N --branch B
+        Before the push of Phase 5 (#996): nothing to say for a run that took no pull request over (exit 0, nothing printed, GitHub
+        is not asked). Otherwise the pull request has to be there as it was: open, from B, nobody objected to it on the pull
+        request (lib/takepr.py), and its branch on origin and not ahead of C. Its number is printed, exit 0; else exit 3 with
+        the reason: nothing is pushed, and no other pull request is opened.
   gate  --cwd C --repo O/R --issue N --sha SHA [--base SHA] [--run-id ID]
         Read the newest verify report this account posted on the issue since
         the run began, as GitHub renders it (body_html), and judge it with
@@ -169,7 +183,8 @@ Modules (scripts/lib/): ghread.py reads GitHub and git and fails closed;
 intent.py decides whether the intent was confirmed and whether anyone else got
 involved; workflows.py decides whether a push to the default branch publishes;
 rendered.py reads GitHub's rendering of a comment, shared with verify-gate.py;
-openpr.py holds the rules for a pull request that was open before the rest run (#940).
+openpr.py holds the rules for a pull request that was open before the rest run (#940);
+takepr.py holds those for one that a person named (#996).
 """
 
 import contextlib
@@ -190,6 +205,7 @@ sys.path.insert(0, os.path.join(HERE, "lib"))
 import cloudsession  # noqa: E402  scripts/lib/cloudsession.py — is this a Claude Code cloud session? (#416)
 import reststate  # noqa: E402  scripts/lib/reststate.py — what the state of a rest run is
 import openpr  # noqa: E402  scripts/lib/openpr.py — the open pull request a rest run goes on with (#940)
+import takepr  # noqa: E402  scripts/lib/takepr.py — the open pull request a person named, and whose branch is a run's (#996)
 import commentauthor  # noqa: E402  scripts/lib/commentauthor.py — whose comment counts (#840)
 import codexprobe  # noqa: E402  scripts/lib/codexprobe.py — can the cross-model seat run? (#629)
 import quotaseat  # noqa: E402  scripts/lib/quotaseat.py — the record of a round that lacks only that seat (#890)
@@ -656,7 +672,7 @@ def cmd_rest_review(argv):
 def cmd_init(argv):
     keys = ["--cwd", "--repo", "--issue", "--path", "--requested-path", "--interaction", "--branch",
             "--default", "--review", "--in-chain", "--stop", "--merged-branch", "--rest-root", "--rest-token"]
-    a = parse(argv, {k: "value" for k in keys + ["--codex-call"]})   # --codex-call: optional (#629)
+    a = parse(argv, {k: "value" for k in keys + ["--codex-call", "--take-pr"]})   # the last two: optional (#629, #996)
     cwd0, issue0 = raw_flag(argv, "--cwd"), raw_flag(argv, "--issue")
     if cwd0 and os.path.isdir(cwd0) and re.match(r"^[0-9]+$", issue0 or ""):
         # The place first (#478): in the directory that a rest run made for this issue nothing is written without the
@@ -695,6 +711,9 @@ def cmd_init(argv):
         return usage("--stop must be none, " + ", ".join(MODES))
     if a["--merged-branch"] not in MERGED_BRANCH:
         return usage("--merged-branch must be delete or keep")
+    if "--take-pr" in a and not (re.match(r"^[1-9][0-9]*$", a["--take-pr"])
+                                 and (a["--path"], a["--in-chain"], a["--rest-root"]) == ("PR", "no", "none")):
+        return usage("--take-pr is the number of the pull request that a person named, on the PR path, in no chain and in no rest run")
     cwd = os.path.realpath(a["--cwd"])
     n = int(a["--issue"])
     root = a["--rest-root"]
@@ -818,6 +837,26 @@ def earlier_result_stays(cwd, n, token):
     return ""
 
 
+def named_pr(a, cwd):
+    """The pull request of init --take-pr (#996) as the run state keeps it, or Stop: what pr-takeover.py found before the branch was
+    checked out still holds, and the run is where it has to be."""
+    branch, default, me = a["--branch"], a["--default"], session_login()
+    took = {"pr": int(a["--take-pr"]), "branch": branch}
+    if branch == default:
+        raise Stop(f"{branch} is the default branch: no run takes it over")
+    view = takepr.still_open(a["--repo"], took, default, me)
+    head = view["head"]["sha"]
+    here = git(cwd, "branch", "--show-current")
+    if here != branch:
+        raise Stop(f"{cwd} is on {here or 'no branch'}, not on {branch}, the branch of PR #{took['pr']}")
+    if not SHA_RE.match(head) or run_cmd([GIT, "-C", cwd, "merge-base", "--is-ancestor", head, "HEAD"])[0] != 0:
+        raise Stop(f"{branch} in {cwd} does not hold {head[:7]}, the head of PR #{took['pr']}")
+    n = takepr.issue_of(view, takepr.messages(cwd, f"{default_tip(cwd, default)}..{head}"))
+    if n != int(a["--issue"]):
+        raise Stop(f"PR #{took['pr']} is for #{n}, not for #{a['--issue']}")
+    return dict(took, head=head)
+
+
 def write_record(a, cwd, root):
     """Write the run of the issue that init records, and remove the result of an earlier close stage. A result that
     may not be removed — one that may record a merge (pending, unreadable), or a merge answered to another session —
@@ -847,6 +886,8 @@ def write_record(a, cwd, root):
         # #659: where the local CI gate leaves its result for this run to accept (ci_guardrail). Chosen here, not passed in.
         "ci_results": os.path.dirname(spath),
     }
+    if "--take-pr" in a:
+        state["take_pr"] = named_pr(a, cwd)
     # #629: the cross-model seat is probed once, before the run does anything. A used-up quota holds for the whole run:
     # the run goes on to the pull request, and no automatic merge follows, also when a later round has the seat again.
     if a.get("--codex-call"):
@@ -1054,13 +1095,19 @@ def still_there(cwd, repo, flight, branch, default):
     if branch != flight["branch"]:
         raise Stop(f"#{flight['issue']} was handed out for PR #{flight['pr']} from {flight['branch']}, not from {branch}")
     view = as_handed_out(repo, flight["issue"], flight, default, session_login())
+    return view, [f"--force-with-lease=refs/heads/{branch}:{tip_there(cwd, branch, flight['pr'])}"]
+
+
+def tip_there(cwd, branch, number):
+    """The commit that the branch of pull request `number` is at on origin; Stop when it is gone there, or when the branch here
+    does not contain that commit."""
     ref = f"refs/heads/{branch}"
     tip = next((line.split("\t")[0] for line in git(cwd, "ls-remote", "origin", ref).splitlines() if line.endswith("\t" + ref)), "")
     if not SHA_RE.match(tip):
-        raise Stop(f"{branch} is not on origin any more: someone deleted the branch of PR #{flight['pr']}")
+        raise Stop(f"{branch} is not on origin any more: someone deleted the branch of PR #{number}")
     if run_cmd([GIT, "-C", cwd, "merge-base", "--is-ancestor", tip, ref])[0] != 0:
-        raise Stop(f"{branch} on origin has commits that this directory does not have ({tip[:7]}): someone else pushed to PR #{flight['pr']}")
-    return view, [f"--force-with-lease={ref}:{tip}"]
+        raise Stop(f"{branch} on origin has commits that this directory does not have ({tip[:7]}): someone else pushed to PR #{number}")
+    return tip
 
 
 def as_handed_out(repo, n, took, default, me, comments=None):
@@ -1072,6 +1119,49 @@ def as_handed_out(repo, n, took, default, me, comments=None):
     openpr.check_talk(repo, took["pr"], me, parse_iso(took["opened"]), parse_iso(took["since"]), took["diagnosis"],
                       issue_comments(repo, n) if comments is None else comments, issue_meta(repo, n))
     return view
+
+
+def cmd_own_branch(argv):
+    """own-branch --cwd C --issue N --branch B: 0 when B is the branch of the run of issue N at C (takepr.own_branch), with the
+    number of the pull request on stdout when the run took it over from B; 1 when it is not."""
+    a = parse(argv, {"--cwd": "value", "--issue": "value", "--branch": "value"})
+    if a is None or len(a) != 3 or not os.path.isdir(a["--cwd"]) or not re.match(r"^[1-9][0-9]*$", a["--issue"]):
+        return usage("own-branch needs --cwd <dir> --issue <digits> --branch <name>")
+    n = int(a["--issue"])
+    own, number = takepr.own_branch(the_record(os.path.realpath(a["--cwd"]), n), n, a["--branch"])
+    if number:
+        print(number)
+    return 0 if own else 1
+
+
+def cmd_taken_pr(argv):
+    """taken-pr --cwd C --repo O/R --issue N --branch B: the number of the pull request that the run took over, when it and its
+    branch are there as they were; nothing for a run that took none over. 3 when a push may not follow."""
+    a = parse(argv, {"--cwd": "value", "--repo": "value", "--issue": "value", "--branch": "value"})
+    if a is None or not common_ok(a) or not a.get("--branch"):
+        return usage("taken-pr needs --cwd <dir> --repo owner/repo --issue <digits> --branch <name>")
+    cwd, n = os.path.realpath(a["--cwd"]), int(a["--issue"])
+    try:
+        kind, st = reststate.read(state_path(cwd, n))
+        if kind == "none":
+            return 0
+        if kind != "ok" or not isinstance(st, dict):
+            raise Stop("the run state cannot be read, so it is not known whether this run took a pull request over")
+        took = takepr.recorded(st)
+        if not took:
+            return 0
+        if a["--branch"] != took["branch"]:
+            raise Stop(f"this run took over PR #{took['pr']} from {took['branch']}, not from {a['--branch']}")
+        check_origin(cwd, a["--repo"])
+        me = session_login()
+        takepr.still_open(a["--repo"], took, st.get("default"), me)
+        takepr.check_people(a["--repo"], took["pr"], me)
+        tip_there(cwd, took["branch"], took["pr"])
+    except Stop as exc:
+        print(f"close-stage: {exc} — not pushing", file=sys.stderr)
+        return 3
+    print(took["pr"])
+    return 0
 
 
 def refreshed(repo, url, body_file):
@@ -2054,7 +2144,11 @@ def load_state(cwd, repo, n):
 
 def check_origin(cwd, repo):
     """Every fetch and push URL of origin must be github.com/<repo> (ghread.origin_mismatch, the one check of both
-    helpers)."""
+    helpers). In a cloud session, where a run that takes a pull request over asks (#996), origin is the git proxy of the
+    session: the check is then that of the publish gate."""
+    if cloudsession.is_cloud():
+        takepr.check_cloud_origin(cwd, repo)
+        return
     urls = git(cwd, "remote", "get-url", "--all", "origin").splitlines() \
         + git(cwd, "remote", "get-url", "--push", "--all", "origin").splitlines()
     bad = origin_mismatch(urls, repo)
@@ -2646,8 +2740,12 @@ def rest_recheck(cwd, n, root, token, act="merge", doing="merging"):
 
 
 def taken_over(st, cwd, n):
-    """The attempt of an issue that a rest run handed out for its open pull request (#940); None for any other issue. Stop
-    when the rest run cannot be read: whether there is such a pull request is then not known."""
+    """The open pull request that this run goes on with: the attempt of an issue that a rest run handed out for it (#940), or the
+    one a person named (#996, `named`); None for any other issue. Stop when the rest run cannot be read: whether there is such
+    a pull request is then not known."""
+    named = takepr.recorded(st)
+    if named:
+        return dict(named, named=True)
     if st.get("rest_root") in (None, "none"):
         return None
     word, rest = by_record(cwd, int(n), st["rest_root"])
@@ -2660,23 +2758,33 @@ def taken_over(st, cwd, n):
 def check_taken_over(st, cwd, repo, n, took, base, sha, comments):
     """The rules by which next handed the open pull request out (lib/openpr.py), asked again when the stage begins and right
     before the merge: it was opened before this run, so what a person did to it or said since counts from then on, not
-    from the start of the run."""
+    from the start of the run. For one that a person named the rules of lib/takepr.py, without a draft; what was said on
+    the issue before the run was there when the person named it, and check_others looks at what came since."""
     asked = st.get("pr_check") if isinstance(st.get("pr_check"), dict) else {}
     if asked.get("status") == "ask":
         raise Stop(f"PR #{took['pr']} was open before this run, and pr-check asks a person: {asked.get('reason')}")
     me, default = session_login(), st["default"]
-    view = as_handed_out(repo, n, took, default, me, comments)
+    if took.get("named"):
+        view = takepr.still_open(repo, took, default, me, draft=False)
+        openpr.check_people(repo, took["pr"], me)
+        found = takepr.issue_of(view, takepr.messages(cwd, f"{base}..{sha}"))
+        if found != int(n):
+            raise Stop(f"PR #{took['pr']} is for #{found} now, not for #{n}")
+    else:
+        view = as_handed_out(repo, n, took, default, me, comments)
     why = pr_check(cwd, default, view["title"], view["body"] or "")
     if why:
         raise Stop(f"PR #{took['pr']} was open before this run, and a person is asked first: {why}")
-    openpr.check_accounts(repo, took["pr"], git(cwd, "rev-list", f"{base}..{sha}").split(), me)
+    openpr.check_accounts(repo, took["pr"], git(cwd, "rev-list", f"{base}..{sha}").split(), me,
+                          also=takepr.ACCOUNTS if took.get("named") else ())
 
 
 def check_no_ci_failure(st, cwd, n, took, sha, comments, earlier, partial):
     """Guardrail 2 for a pull request that was open before the run: a head commit that failed it before is not run again
     (openpr.check_ci, #517). `earlier`: the result an earlier close stage of this run left, which this call removed."""
     try:
-        openpr.check_ci(took["pr"], n, sha, comments, [state_dir(cwd), state_dir(st["rest_root"])], earlier)
+        places = [state_dir(cwd)] + ([] if took.get("named") else [state_dir(st["rest_root"])])
+        openpr.check_ci(took["pr"], n, sha, comments, places, earlier)
     except Unread:   # a read of GitHub that failed says nothing about the commit
         raise
     except Stop as why:
@@ -2684,11 +2792,11 @@ def check_no_ci_failure(st, cwd, n, took, sha, comments, earlier, partial):
         raise Stop(f"guardrail 2 (CI) — {why}")
 
 
-def refused_before(cwd, repo, default, sha, n, title, body):
+def refused_before(cwd, repo, default, sha, n, title, body, merges=True):
     """'' when nothing that can be seen now would make the close stage refuse to merge `sha`, a commit of an open pull
     request, for issue n; otherwise the first reason (#940). rest-queue.py next asks before a verify is spent; `cwd` is a
     repository that has the commit and origin's default branch. The checks are those of run_pr and pr-check. Unread when
-    git or GitHub gives no answer."""
+    git or GitHub gives no answer. `merges`: no for a cloud session, which never merges and cannot ask about a merge queue (#996)."""
     try:
         tip = default_tip(cwd, default)
         base = git(cwd, "merge-base", tip, sha)
@@ -2709,7 +2817,8 @@ def refused_before(cwd, repo, default, sha, n, title, body):
     if owners or asks(title, body):
         return owners or asks(title, body)
     try:
-        check_merge_queue(repo, default)
+        if merges:
+            check_merge_queue(repo, default)
     except Unread:
         raise
     except Stop as why:
@@ -2723,9 +2832,10 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False, a
                    "--json", "number,headRefName,baseRefName,headRefOid,title,url,isCrossRepository"], "the open PRs")
     prs = [p for p in prs if p.get("headRefName") == st["branch"] and p.get("baseRefName") == default
            and p.get("isCrossRepository") is False]
-    took = taken_over(st, cwd, n)   # the open pull request this issue was handed out for (#940), or None
+    took = taken_over(st, cwd, n)   # the open pull request this issue was handed out for (#940), or that a person named (#996), or None
     if took and (st["branch"] != took["branch"] or [p.get("number") for p in prs] != [took["pr"]]):
-        raise Stop(f"#{n} was handed out for the open PR #{took['pr']} from {took['branch']} into {default}, and that is not the one "
+        whose = "this run took over" if took.get("named") else f"#{n} was handed out for the open"
+        raise Stop(f"{whose} PR #{took['pr']} from {took['branch']} into {default}, and that is not the one "
                    f"open pull request there now ({', '.join('#' + str(p.get('number')) for p in prs) or 'none'}) — not merging another one")
     if len(prs) != 1:
         asked = st.get("pr_check") if isinstance(st.get("pr_check"), dict) else {}   # #484: why the run opened none
@@ -2741,7 +2851,8 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False, a
     if took:
         comments = issue_comments(repo, n)
         check_taken_over(st, cwd, repo, n, took, base, sha, comments)
-        check_no_ci_failure(st, cwd, n, took, sha, comments, earlier, partial)
+        if not (retry and took.get("named")):   # --retry yes is a person's word that it may run again, here as for any named issue
+            check_no_ci_failure(st, cwd, n, took, sha, comments, earlier, partial)
 
     rc, gate = judge_report(repo, n, sha, base, since)
     merge_gate(st, rc, gate, sha, accept)
@@ -2800,7 +2911,8 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False, a
         check_premise(comments)
     if took:
         check_taken_over(st, cwd, repo, n, took, base, sha, comments)
-        check_no_ci_failure(st, cwd, n, took, sha, comments, None, partial)
+        if not (retry and took.get("named")):
+            check_no_ci_failure(st, cwd, n, took, sha, comments, None, partial)
     check_pr_people(repo, pr["number"], me)
     remote, again_first = {}, ""
     if local == "pass":
@@ -3675,6 +3787,11 @@ def cmd_delete_branch(argv):
                               "reason": "the run keeps its branch (--keep-branch, or merged_branch: keep in the config)"},
                              ensure_ascii=False))
             return 0
+        if takepr.recorded(st) and not branchname.is_own(n, branch):   # #996
+            print(json.dumps({"status": "kept", "branch": branch,
+                              "reason": f"PR #{pr} was taken over, and its branch is not named after #{n}: other work may go on there"},
+                             ensure_ascii=False))
+            return 0
     except Stop as exc:
         print(json.dumps({"status": "skipped", "reason": str(exc)}, ensure_ascii=False))
         return 3
@@ -3865,6 +3982,7 @@ def cmd_pr_check(argv):
 
 HANDLERS = {"rest-review": cmd_rest_review, "init": cmd_init, "reset": cmd_reset, "gate": cmd_gate, "next": cmd_next,
             "place": cmd_place, "push": cmd_push, "handover": cmd_handover,
+            "own-branch": cmd_own_branch, "taken-pr": cmd_taken_pr,
             "pr-check": cmd_pr_check, "delete-branch": cmd_delete_branch,
             "run": cmd_run, "approval-line": cmd_approval_line, "settle-merge": cmd_settle, "confirm-close": cmd_confirm}
 # The commands that take the token of a rest run (closed list): init with a rest root; run for an issue whose record

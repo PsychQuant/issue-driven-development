@@ -43,7 +43,9 @@ done
 idd_is_cloud_session || { echo "publish-gate.sh: a cloud session only (CLAUDE_CODE_REMOTE=true)" >&2; exit 64; }
 stop() { printf '⚠ NOT published: %s\n' "$2"; exit "$1"; }
 case "$N" in ''|*[!0-9]*) stop 64 "the issue number is '$N'" ;; esac
-case "$BRANCH" in "idd/$N"|"idd/$N-"*) ;; *) stop 64 "'$BRANCH' is not a branch of #$N (idd/$N-…)" ;; esac
+# another name is the run's when the run took over the open pull request of that branch (#996)
+case "$BRANCH" in "idd/$N"|"idd/$N-"*) ;;
+  *) python3 "$HERE/close-stage.py" own-branch --cwd "$CWD" --issue "$N" --branch "$BRANCH" > /dev/null 2>&1 || stop 64 "'$BRANCH' is not a branch of #$N (idd/$N-…)" ;; esac
 case "$REPO" in */*) ;; *) stop 64 "--repo must be OWNER/NAME" ;; esac
 printf '%s' "$SHA" | grep -qE '^[0-9a-f]{40}$' || stop 64 "--sha must be a full commit id"
 [ -z "$APPROVED" ] || printf '%s' "$APPROVED" | grep -qE '^[0-9a-f]{40}$' || stop 64 "--person-approved must be the full commit id the person was shown"

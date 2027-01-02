@@ -10,6 +10,7 @@ three. Every function returns nothing when nothing holds the pull request back, 
 
 Nobody named this pull request, so every doubt leaves it for a person. What cannot be told apart: this account's own edits
 of the text of the issue and of the pull request, and a comment of this account in the form of one the skills write.
+A pull request that a person did name (#996) goes by the same rules, but for the few that lib/takepr.py relaxes.
 """
 
 import os
@@ -90,9 +91,11 @@ def read(repo, number):
     return view
 
 
-def check_open(view, branch, default, me):
+def check_open(view, branch, default, me, let=()):
     """It is still open, from `branch` of this repository into `default`, by this account, not a draft; nobody was asked for a
-    review, nobody else is assigned, it has no label (whoever put it there), and neither its title nor its text waits for a person."""
+    review, nobody else is assigned, it has no label (whoever put it there), and neither its title nor its text waits for a person.
+    `let`: what does not hold back a pull request that a person named (#996, lib/takepr.py; closed list): "text", the words of its
+    text that leave the merge to a person, and "draft"."""
     pr = f"PR #{view['number']}"
     if view["state"] != "open":
         raise Stop(f"{pr} is not open any more: someone closed or merged it — a closed pull request is not opened again")
@@ -101,7 +104,7 @@ def check_open(view, branch, default, me):
         raise Stop(f"{pr} does not come from {branch} of this repository any more")
     if view["base"]["ref"] != default:
         raise Stop(f"{pr} goes into {view['base']['ref']}, not into {default}")
-    if view["draft"]:
+    if view["draft"] and "draft" not in let:
         raise Stop(f"{pr} is a draft")
     author = (view["user"] or {}).get("login")
     if author != me:
@@ -113,23 +116,25 @@ def check_open(view, branch, default, me):
     if others:
         raise Stop(f"{pr} is assigned to {', '.join(others)}")
     if view["labels"]:
-        raise Stop(f"{pr} has a label ({', '.join(x['name'] for x in view['labels'])}): a rest run merges none that has one")
-    why = title_waits(view["title"]) or waits(view["body"])
+        raise Stop(f"{pr} has a label ({', '.join(x['name'] for x in view['labels'])}): "
+                   f"a {'run that takes a pull request over' if let else 'rest run'} merges none that has one")
+    why = title_waits(view["title"]) or ("" if "text" in let else waits(view["body"]))
     if why:
         raise Stop(f"{pr}: {why}")
 
 
-def check_accounts(repo, number, commits, me):
+def check_accounts(repo, number, commits, me, also=()):
     """Every commit of `commits` (full ids: what a merge would bring in) is by this account, as GitHub tells it: its author,
     and its committer, or GitHub itself for a commit made on the web site. One that GitHub knows no account for, or does
-    not list for the pull request, counts as another person's."""
+    not list for the pull request, counts as another person's. `also`: accounts that count as this one (lib/takepr.py)."""
+    mine = (me, *also)
     known = {c.get("sha"): c for c in gh_paginated(
         f"repos/{repo}/pulls/{number}/commits?per_page=100",
         "[.[] | {sha, author: .author.login, committer: .committer.login}]", f"the commits of PR #{number}") if isinstance(c, dict)}
     for sha in commits:
         who = known.get(sha) or {}
-        if who.get("author") != me or who.get("committer") not in (me, "web-flow"):
-            other = next((x for x in (who.get("author"), who.get("committer")) if x not in (me, "web-flow", None)), None)
+        if who.get("author") not in mine or who.get("committer") not in (*mine, "web-flow"):
+            other = next((x for x in (who.get("author"), who.get("committer")) if x not in (*mine, "web-flow", None)), None)
             raise Stop(f"commit {sha[:7]} of PR #{number} is by {other}, not by this account" if other else
                        f"GitHub does not say which account made commit {sha[:7]} of PR #{number}")
 
@@ -167,10 +172,10 @@ def on_request(body):
     return (body or "").lstrip("\ufeff \t\r\n").startswith("<!-- idd:comment type=") or opening_line(body).startswith("## Diagnosis")
 
 
-def check_people(repo, number, me):
+def check_people(repo, number, me, draft=False):
     """Nobody touched the pull request (intent.check_pr_people), and no bot asked for changes in a review of it: what else a
-    bot does there says nothing about whether a person is needed."""
-    intent.check_pr_people(repo, number, me, bots_ask=True)
+    bot does there says nothing about whether a person is needed. `draft`: one that is a draft is looked at as well (#996)."""
+    intent.check_pr_people(repo, number, me, bots_ask=True, draft=draft)
 
 
 def window(comments, opened):

@@ -124,7 +124,7 @@ changes, so one more GET; `edit` refuses a pull request. A login GitHub does not
 |---|---|---|
 | 0.1 | `rest-queue.py args` | no GitHub call; refuses rest mode and `--in-chain` |
 | 0.3 | `gh auth status`, then `gh api user` | REST after the first fails |
-| 0.4 | issue state; `close-stage.py place` | `GET issues/N`; none |
+| 0.4 | `pr-takeover.py` when the call names a number (#996); issue state; `close-stage.py place` | `GET issues/N`, and only for a pull request `GET user`, `GET repos/R`, `GET pulls/N` with its commits and reviews, its comments and events, and the reads of its issue as in 0.5.1 (`init` in 0.7 and `taken-pr` in 5 ask part of it again); `GET issues/N`; none |
 | 0.5 | the cloud rule comes before the fork and permission probes; then `cloud-start` (#778): push access, origin, the authors | `GET repos/R`, `git remote get-url`, `GET issues/N`, `GET issues/N/comments` |
 | 0.5.1 | `check-existing-work.sh`; `close-stage.py reset` | `gh-rest.sh pr-list`, `repo-view`, `issue-view`, `GET issues/N/events`; none |
 | 0.5 branch | default branch, issue title | `GET repos/R`, `GET issues/N` |

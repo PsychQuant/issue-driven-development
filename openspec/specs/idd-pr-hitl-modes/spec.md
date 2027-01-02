@@ -13,7 +13,7 @@ Defines how an IDD orchestrator skill (`idd-all`, `idd-all-chain`) resolves two 
 Resolution precedence (first match wins):
 
 1. `--in-chain` flag → `(direct-commit, unattended)` — chain context tuple introduced for `/idd-all-chain` recursive invocations
-2. `--pr` flag → `(PR, unattended)`
+2. `--pr` flag → `(PR, unattended)`; so does a number of the call that is an open pull request the run takes over (capability `idd-all-pr-takeover`), with or without the flag
 3. `--no-pr` flag → `(direct-commit, attended)`; in a Claude Code cloud session (capability `cloud-session-runtime`) it does not count, the cloud rule below applies, and the notice says that it was overridden
 4. Fork detected (`gh repo view --json isFork` returns true) → `(PR, unattended)` regardless of config
 5. `pr_policy: always` → `(PR, unattended)`
@@ -350,6 +350,8 @@ code:
 
 In PR mode, `idd-all` SHALL run the existing-work check for each issue before Phase 0.5 creates the `idd/<N>-<slug>` feature branch. A blocked verdict SHALL leave the working tree and the branch list unchanged. Direct-commit mode SHALL run the same check at the same point in its flow, before it changes anything.
 
+For a pull request that a person named (capability `idd-all-pr-takeover`) the check is made earlier, in Step 0.4: `scripts/pr-takeover.py` runs it without that pull request and its branch, and refuses the takeover when anything else is found. Phase 0.5 SHALL NOT run it again for such a run: the pull request itself would be its answer. The `blocked` answer of every other run SHALL say that `/idd-all --pr <P>` can take the pull request over.
+
 #### Scenario: Blocked issue in PR mode
 
 - **GIVEN** `idd-all` runs in PR mode on an issue whose verdict is `blocked`
@@ -362,6 +364,17 @@ In PR mode, `idd-all` SHALL run the existing-work check for each issue before Ph
 - **GIVEN** an issue whose verdict is `clear`
 - **WHEN** the check completes
 - **THEN** Phase 0.5 SHALL proceed as before
+
+#### Scenario: a named pull request is not other work on its issue
+
+- **WHEN** a run takes over the pull request that a person named
+- **THEN** the check has been made in Step 0.4 without that pull request, and Step 0.5.1 does not ask again
+
+##### Example: for the pull request, and for its issue
+
+- **GIVEN** the open pull request 34 from `batch/x`, which declares #7
+- **WHEN** the blocks of `idd-all` up to Step 0.5.1 run once for `--pr 34` and once for `#7`
+- **THEN** for `--pr 34` Step 0.5.1 says nothing and the run goes on, and for `#7` it prints `verdict=blocked`, as before
 
 ---
 ### Requirement: Clean verify leads to merge and close
@@ -1538,7 +1551,7 @@ After `close-stage.py run` merged the pull request of a run, and after the `/idd
 
 A run deletes its merged branch unless it was told to keep it. `idd-all` SHALL take `keep` from the flag `--keep-branch`, or else from the field `merged_branch` of the resolved IDD config (the first IDD config file found walking up from the clone; a config file further up, the user's own included, is not read), whose values are `delete` and `keep`: an absent field is `delete`, and any other value is `keep` with a warning that names the value. A config file that is not exactly one JSON object (an empty file, a file with only whitespace, several JSON values, a value that is not an object, text that is not JSON) is `keep` with a warning too: only no config file, or one object without the field, is `delete`. The flag takes precedence over the config. An argument that begins with `--keep` and is not exactly `--keep-branch` SHALL stop `idd-all` before Phase 1 with a message that names `--keep-branch`, so that a mistyped flag does not end in a deletion. The parsing block SHALL stop by itself, with exit status 64: it SHALL NOT rely on a function defined outside the block. `close-stage.py init` SHALL require `--merged-branch delete|keep` and SHALL write the value to the run-state record as `merged_branch`; without it, or with another value, `init` SHALL fail with a usage error and write no record.
 
-`delete-branch` SHALL print one JSON line and SHALL act only on the result record that `close-stage.py run` wrote. It SHALL exit 3 with `"status": "skipped"` and a reason, and delete nothing, when: there is no result record; its status is not `merged`; the run-state record cannot be read, names another repository or issue, has no `merged_branch` field, or has one whose value is neither `delete` nor `keep` (the reason names that value); the result record does not carry the `run_id` of the run-state record (a record of another run, or one written by an older close stage); the path in the run-state record is not `PR`; the branch the run-state record names is the default branch, is not a plain branch name, or is a name `git check-ref-format --branch` rejects; the default branch it names is not a plain branch name or is a name `git check-ref-format --branch` rejects; or the result record does not name the pull request and the verified commit. An error `delete-branch` did not expect, raised before either branch was touched, ends the same way, with the error in the reason. When the run-state record holds `keep`, it SHALL exit 0 with `"status": "kept"` and delete nothing.
+`delete-branch` SHALL print one JSON line and SHALL act only on the result record that `close-stage.py run` wrote. It SHALL exit 3 with `"status": "skipped"` and a reason, and delete nothing, when: there is no result record; its status is not `merged`; the run-state record cannot be read, names another repository or issue, has no `merged_branch` field, or has one whose value is neither `delete` nor `keep` (the reason names that value); the result record does not carry the `run_id` of the run-state record (a record of another run, or one written by an older close stage); the path in the run-state record is not `PR`; the branch the run-state record names is the default branch, is not a plain branch name, or is a name `git check-ref-format --branch` rejects; the default branch it names is not a plain branch name or is a name `git check-ref-format --branch` rejects; or the result record does not name the pull request and the verified commit. An error `delete-branch` did not expect, raised before either branch was touched, ends the same way, with the error in the reason. When the run-state record holds `keep`, it SHALL exit 0 with `"status": "kept"` and delete nothing. It SHALL do the same, with the reason, when the run took a pull request over (capability `idd-all-pr-takeover`) and its branch is not named after the issue: other work may go on there.
 
 Otherwise it SHALL read again the pull request the result record names, and SHALL keep both branches, giving the reason, unless the pull request is `MERGED`, is not from a fork, its head branch is the branch of the run-state record, and its head commit is the verified commit of the result record. A pull request that cannot be read counts as not passing. It SHALL keep both branches as well, and fetch nothing, when a fetch URL or a push URL of the clone's `origin` is not `github.com/<repo>`; the reason it gives SHALL NOT carry the user and password part of a URL, nor the user part of an SCP-like address (`user@host:path`). The same holds for the reason `close-stage.py run` gives when it stops on `origin`. Every check that guards a deletion SHALL run in the same process as that deletion.
 
@@ -1606,7 +1619,7 @@ The run's branch is `idd/7-x`, its pull request is 9, and the result record has 
 | the same | at the head commit; `git push origin --delete` exits non-zero and the remote cannot be read afterwards | at the head commit | `unknown`, and `restore` has the push | `deleted` |
 | the same | at the head commit, and a commit is pushed to it while the open pull requests are listed | at the head commit | `kept`, and the reason names the new commit | `deleted` |
 | the same | at the head commit, and the clone's `origin` names another repository | at the head commit, checked out in the clone | `kept` | `kept`, the clone stays on `idd/7-x`, and git is not asked to fetch |
-| the same | at the head commit, and the clone's `origin` is `https://user:SECRET@example.test/o/r.git` or `ftp://user:SECRET@example.test/o/r.git`, or `https://user:p@SECRET@example.test/o/r.git` (a password that holds an `@`), or `SECRET@example.test:o/r.git` | at the head commit | `kept`, and the reason does not hold `SECRET` | `kept` |
+| the same | at the head commit, and the clone's `origin` is `https://<who>@example.test/o/r.git` or `ftp://<who>@example.test/o/r.git` with `user:SECRET` for `<who>`, or the first with `user:p@SECRET` (a password that holds an `@`), or `<who>@example.test:o/r.git` with `SECRET` for `<who>` | at the head commit | `kept`, and the reason does not hold `SECRET` | `kept` |
 | the same | cannot be read | at the head commit | `kept` | `deleted` |
 | the same | at the head commit | at the head commit, checked out in the clone, and the local default branch has a commit `origin` lacks while `origin`'s default branch has the squash commit (the two have diverged) | `deleted` | `deleted`, and `default_updated` is `false` |
 | the same | at the head commit | at the head commit, checked out in the clone, and the local default branch holds `origin/<default>` and one commit more | `deleted` | `deleted`, and `default_updated` is `true` |
@@ -1987,7 +2000,9 @@ tests:
 
 Before each verify round of a PR-path run, `idd-all` SHALL run `scripts/catch-up.sh`. When the branch of the issue is behind origin's default branch, the helper SHALL merge the commit it just fetched for that branch (not the remote-tracking branch, which a narrower refspec leaves old) with a merge commit whose subject ends with `(#N)`; it SHALL NOT rewrite a commit. After a merge `idd-all` SHALL run the CI gate on the new head before the round, and SHALL repair a failure first. A `--in-chain` run and a direct-commit run SHALL NOT do this.
 
-The helper SHALL leave the branch as it was, say why in one line, and exit 0 when the merge conflicts, when tracked files have uncommitted changes, when a file that is not tracked stands where the default branch tracks one or needs a folder for one, when the branch is not one of the issue, or when git could not fetch or merge. The round SHALL go on then. Only a failed merge that could not be taken back SHALL stop the run (exit 4).
+The helper SHALL leave the branch as it was, say why in one line, and exit 0 when the merge conflicts, when tracked files have uncommitted changes, when a file that is not tracked stands where the default branch tracks one or needs a folder for one, when the branch is not one of the run (requirement "The branch name of an issue is made and judged in one place"), or when git could not fetch or merge. The round SHALL go on then. Only a failed merge that could not be taken back SHALL stop the run (exit 4).
+
+With `--keep-conflict yes`, which `idd-all` gives only for a pull request it took over (capability `idd-all-pr-takeover`), a merge that conflicts SHALL stay half made instead: the helper says `conflict-kept`, names the files and exits 0, and the conflict is resolved or taken back before the round.
 
 #### Scenario: another pull request landed during the run
 
@@ -2021,7 +2036,7 @@ tests:
 ---
 ### Requirement: The branch setup starts over from the branch of the same issue
 
-When the folder of a PR-path run is clean and on `idd/<N>` or `idd/<N>-…` of the issue the run is for, the branch setup SHALL return to the default branch by itself, without writing over a file git ignores, and go on; the branch SHALL keep its commits. On any other branch than the default one it SHALL stop, as before.
+When the folder of a PR-path run is clean and on `idd/<N>` or `idd/<N>-…` of the issue the run is for, the branch setup SHALL return to the default branch by itself, without writing over a file git ignores, and go on; the branch SHALL keep its commits. So it SHALL on the branch of a pull request the run takes over (capability `idd-all-pr-takeover`), whatever that is called. On any other branch than the default one it SHALL stop, as before.
 
 #### Scenario: the same issue is run again in its clone
 
@@ -3138,6 +3153,8 @@ The branch name of an issue SHALL be made by `scripts/lib/branchname.py` from th
 
 The same module SHALL say whether a name is a branch of issue `N` that may be pushed: `idd/<N>`, or `idd/<N>-` followed by ASCII letters, digits, `.`, `_` and `-`, without `..` and not ending in `.` or `.lock`. `close-stage.py` asks it (capability `idd-all-rest`). Every step that looks for the branch of an issue by its name SHALL read `idd/<N>` as well as `idd/<N>-…`.
 
+A run can have a branch without such a name: that of a pull request it took over (capability `idd-all-pr-takeover`). Only the run state says so, and `close-stage.py own-branch --cwd <clone> --issue <N> --branch <B>` SHALL be the one that answers: yes (exit 0) for a name of the issue, and for the branch the run state of the issue records as taken over, whose pull request it then prints; no (exit 1) for every other branch, and for the default branch the run state names, whatever else holds. Without a run state, or with one that cannot be read, the names alone decide. `keep-commits.sh`, `publish-gate.sh`, `catch-up.sh` and Phase 5 of `idd-all` SHALL ask it about a branch that has no name of the issue, and SHALL go on refusing one that is not the run's, in the words they had.
+
 Before this requirement a title without a slug gave the branch `idd/<N>-`. The program SHALL NOT make that name any more, and the name SHALL still count as a branch of the issue, so that a run that is on it reaches its push without a branch or a run state being renamed.
 
 `idd-all`, when the existing-work check named no branch, and `idd-implement` run directly SHALL ask `branchname.py pick` which branch the run works on, so that both judge alike. For a title with a slug it is the name made from it, and git is not asked. For a title without one, `pick` SHALL first ask origin for its default branch, `idd/<N>` and `idd/<N>-` and fetch those that are there; a branch has commits of its own when it, in the clone or on origin, has a commit that origin's default branch does not have; and the answer has only these three forms:
@@ -3187,6 +3204,25 @@ The title of #19 is `修正匯出時的錯誤`.
 | nothing; `idd/19-` was deleted on origin, and the clone still has its tracking ref | `idd/19`, from origin's default branch |
 | `idd/19-` and `idd/19`, each with a commit of its own | none: the run stops, names both, and both stay as they are |
 | the same, and the existing-work check named `idd/19` | `idd/19`, with the commit |
+
+#### Scenario: which branch is a run's
+
+- **WHEN** a script that pushes or merges on the branch of a run is given a branch that has no name of the issue
+- **THEN** it goes on only when the run state of that issue records the branch as the one of a pull request it took over
+
+##### Example: with and without the record of a takeover
+
+| the run state of #7 | `idd/7`, `idd/7-x` | `batch/x` | `batch/y`, `idd/70-x`, `main` |
+| --- | --- | --- | --- |
+| none, or one that cannot be read | yes | no | no |
+| a run on `batch/x` that took nothing over | yes | no | no |
+| a run that took pull request 34 over from `batch/x` | yes | yes, and 34 is printed | no |
+| the same, asked for #8 | no | no | no |
+| `batch/x` is the default branch in it | yes | no | no |
+
+- **GIVEN** the run state of the row
+- **WHEN** `keep-commits.sh --check yes`, `publish-gate.sh`, `catch-up.sh` and Phase 5 are given `batch/x`
+- **THEN** they go on where the table says yes, and otherwise refuse it with the message they had
 
 ---
 ### Requirement: A stop in a linked worktree says how to go on

@@ -73,12 +73,13 @@ fi
 if [ -z "$BRANCH" ]; then
   BRANCH="$(git -C "$CWD" for-each-ref --format='%(refname:short)' "refs/heads/idd/$N" "refs/heads/idd/$N-*")"
 fi
-# the naming rule of check-existing-work.sh; it also keeps the default branch out
+# the naming rule of check-existing-work.sh; it also keeps the default branch out. Another name is the run's when the run took
+# over the open pull request of that branch (#996): close-stage.py own-branch reads it from the run state
 case "$BRANCH" in
   '') echo "→ No branch of #$N in this clone: no commits to keep."; exit 0 ;;
   *$'\n'*) lost 2 "#$N has more than one branch here ($(printf '%s' "$BRANCH" | tr '\n' ' ')); name one with --branch" ;;
   "idd/$N"|"idd/$N-"*) ;;
-  *) lost 2 "'$BRANCH' is not a branch of #$N (idd/$N-…)" ;;
+  *) python3 "$HERE/close-stage.py" own-branch --cwd "$CWD" --issue "$N" --branch "$BRANCH" > /dev/null 2>&1 || lost 2 "'$BRANCH' is not a branch of #$N (idd/$N-…)" ;;
 esac
 git -C "$CWD" show-ref --verify --quiet "refs/heads/$BRANCH" || lost 2 "there is no local branch '$BRANCH'"
 
