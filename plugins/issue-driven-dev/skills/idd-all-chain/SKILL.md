@@ -639,6 +639,8 @@ echo "════════════════════════�
 
 ### Phase 3: Open cluster PR
 
+區塊在 push 之前印出 `hooks:` 開頭的一行時，那一行列的 git hook 在主資料夾會跑、在這裡不會跑：Phase 4 的報告照抄它，不寫「push 之前的檢查已過」。會跑 `pre-push` 的 repo，這次 push 可能比一次工具呼叫的時間上限還久：用 `run_in_background` 執行這個區塊，等它完成的通知（#997）。
+
 ```bash
 # #384: a chain of meetings only made no commit: there is nothing to push, and no pull request to open
 if [ "$(git -C "$CWD" rev-list --count "$DEFAULT..$CLUSTER_BRANCH")" = 0 ]; then
@@ -652,6 +654,8 @@ fi
 # The privacy level of the pull request's title and body (rules/privacy-scrubbing.md), filled in before the push (#832, #414)
 SCRUB_LEVEL='<SCRUB>'
 python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" scrub="$SCRUB_LEVEL" || exit 1
+# #997: one line when the main folder runs a git hook that does not run here (git itself says nothing); never stops the push
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-clone.py" hooks --cwd "$CWD"
 # Push cluster branch
 git -C "$CWD" push -u origin "$CLUSTER_BRANCH"
 

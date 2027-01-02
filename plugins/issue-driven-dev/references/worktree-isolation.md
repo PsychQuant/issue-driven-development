@@ -203,6 +203,7 @@ Case A 落地時會用的 harness primitive：**`Agent(isolation:"worktree")`** 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-clone.py" create <N> --repo-root <dir> [--dir <位置>]   # stdout 最後一行是 clone 的路徑
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-clone.py" in-clone --cwd <dir> [--issue <N>]   # 0：在這種 clone 裡（印主資料夾）；1：不是。帶 --issue：<dir> 要正是 #N 的 clone
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-clone.py" hooks --cwd <dir>              # push 之前：主資料夾會跑、這裡不會跑的 git hook，一行；沒有就不印（#997）
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-clone.py" list --repo-root <dir>         # 每個 clone 一行（#836）
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-clone.py" cleanup <N> --repo-root <dir>  # 都在 origin 上才刪；stdout：removed／kept／absent 加路徑
 ```
@@ -211,7 +212,7 @@ clone 的位置與內容：
 
 - 位置是主資料夾的 `.claude/worktrees/clone-<N>/`（`<dir>` 是 linked worktree 時，取它的主工作樹）。它有自己的 `.git` 目錄，`git worktree list` 不會列出它。`--dir` 可以換位置，見 § 指定 clone 的位置。
 - 它在 origin 的預設 branch 上，內容是 origin 現在有的。主資料夾還沒 push 的 commit 不在裡面；clone 裡的 commit 也只會經由 origin（push、PR）回到主資料夾。
-- `user.name`、`user.email` 沿用主資料夾的值。clone 自己的 exclude 檔加上 `.claude/.idd/state/`、`.claude/worktrees/`、`.claude/.idd/tree-lock*`、`.claude/.idd/local.json`。
+- `user.name`、`user.email` 沿用主資料夾的值；`core.hooksPath` 在符合條件時也是，見下面的 **git hook**。clone 自己的 exclude 檔加上 `.claude/.idd/state/`、`.claude/worktrees/`、`.claude/.idd/tree-lock*`、`.claude/.idd/local.json`。
 - git 目錄裡有一個 mark（`idd-clone-mark`），記 issue 號與主資料夾，`--dir` 建的還記位置；`in-clone` 讀的就是它。
 - submodule（含巢狀的）在交出資料夾之前取出來，不提示密碼；取不出來就以 3 結束、不留 clone（#842）。
 - 同一張 issue 再呼叫一次會沿用同一個資料夾，裡面的東西不動。別的 checkout 建的 clone 不沿用，即使 origin 相同，以 `4` 結束（#880）。
@@ -229,6 +230,24 @@ clone 的位置與內容：
 沒有複製過去時，`attachments_mode` 仍然算數：`attach-upload.py` 自己去讀主資料夾同一個位置的設定（#420），子目錄裡的設定也是。
 
 helper 在 stderr 印一行說明結果，開頭只有四種：`config: copied`（後面列出檔案設了哪些最上層欄位，不印任何值）、`config: none`（主資料夾沒有這個檔）、`config: not copied`（附原因）、`config: kept`（沿用的 clone 已經有檔，不覆寫；舊版 helper 寫的只有 `ci` 的檔也一樣，要換成整份就先刪掉 clone 裡那個檔再跑一次 `create`）。
+
+**git hook（#997）**。`git clone` 不複製主資料夾的 `core.hooksPath`（它記在 `.git/config`），也不複製 `.git/hooks` 裡的檔；沒有 hook 時 git 不印任何東西，所以少了 `pre-push` 的 push 看起來和檢查全過一樣。`create` 建新的 clone 時，下面四項都成立才把 `core.hooksPath` 照主資料夾的寫法設進 clone。這是封閉列舉，不得依性質相似類推；任何一項不成立就不設。
+
+1. 主資料夾有這個設定，而 clone 自己還沒有同一個值（全域設定本來就到得了 clone）。
+2. 值是工作樹裡某個資料夾的相對路徑：不是工作樹的最上層，不以 `/` 或 `~` 開頭，沒有 `..`，不在 `.git` 裡。
+3. 主資料夾的那個資料夾裡，沒有 git 沒追蹤的檔，被忽略的也算。舊版 husky 的 `.husky` 有被追蹤，但 hook 會讀一個被忽略的 `.husky/_/husky.sh`：只帶設定過去，clone 裡的每次 commit 都會失敗。
+4. clone 裡的那個資料夾有 git 追蹤的檔，路上沒有 symlink。
+
+`create` 在 stderr 印一行，開頭只有五種：`hooks: carried`（設了；主資料夾有、clone 裡沒有的 hook 另外列出）、`hooks: none`（主資料夾不跑任何 hook）、`hooks: same`（不必設，clone 本來就跑一樣的 hook，例如全域設定或 `init.templateDir` 給的）、`hooks: not run in the clone`（列出 hook、主資料夾從哪裡跑它、為什麼沒帶）、`hooks: kept`（沿用的 clone，跑一樣的 hook）。`.git/hooks` 裡的檔不複製，只說出來。沿用既有的 clone 時不改它的設定；這次更新以前建的 clone 要用主資料夾的 hook，就自己在裡面設一次 `git config core.hooksPath <值>`。
+
+`hooks --cwd <dir>` 在 push 之前問同一件事，也適用 rest mode 的資料夾與 linked worktree：主資料夾會跑的 hook 在 `<dir>` 不會跑，就在 stdout 印一行；分不出來也印一行；其餘不印。它只提示，結束碼是 0（用法錯誤是 2）。`/idd-all` Phase 5、`idd-implement` Step 5.5、`/idd-all-chain` Phase 3 都在 push 之前呼叫它，回報照抄那一行。算不算「會跑」，看的是 git 讀 hook 的那個資料夾裡有沒有同名的可執行檔，而且是同一個 hook（兩邊的設定相同，或檔案內容相同）。git 新版本從設定檔讀的 hook（`hook.<名稱>.command`）不看。
+
+帶過去之後要知道的事：
+
+- clone 裡跑的是目前 branch 自己的 hook 檔，與主資料夾現在的行為相同。需要 `node_modules` 這類沒有被追蹤的檔的 hook，在 clone 裡會失敗並印出自己的訊息。
+- `pre-push` 在每一次 push 都跑，不只在 Phase 5：推 tag（手動 `/idd-verify` 的 verified tag）與刪遠端 branch（合併之後的 `delete-branch`）也是 push，各再跑一次。
+- rest mode 的資料夾不帶 hook（`user.name` 與 `user.email` 以外都不帶），只有提示。
+- `cleanup` 自己下的 git 指令不跑 clone 的 hook。
 
 **`routing-stats.jsonl` 在這種 clone 裡不寫。** `idd-verify` Step 5d 與 `idd-close` Step 4.5 先問 `in-clone`；是的話不呼叫 `idd-route`，印一行 `routing outcome not recorded: this run is in a standalone clone`，verify 報告也寫這一句。這個檔在有些 repo 是被追蹤的，寫進 clone 會弄髒受審的工作樹，不 commit 又會跟著 clone 消失。rest mode 的資料夾沒有這個 mark，照舊（#584）。
 
@@ -275,7 +294,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-clone.py" create <N> --repo-root <wor
 
 `idd-clone.py list` 每個 clone 一行，tab 分隔：`#<N>`、路徑、branch、`changes=<有改動的>+<未追蹤的>`、`unpushed=<沒有任何 remote-tracking ref 走得到的 commit 數，依上次 fetch>`、備註（detached、stash 數）。它只讀，不 fetch。連同 linked worktree 與 rest mode 的資料夾一起看，用 § 列出所有工作資料夾 的 `idd-workdirs.py list`。
 
-**fixtures**：`scripts/tests/idd-clone/test.sh`、`scripts/tests/idd-clone-cleanup/test.sh`。
+**fixtures**：`scripts/tests/idd-clone/test.sh`、`scripts/tests/idd-clone-cleanup/test.sh`、`scripts/tests/idd-clone-hooks/test.sh`。
 
 ## Cluster branch（`/idd-all-chain`）在哪裡隔離（#850）
 
