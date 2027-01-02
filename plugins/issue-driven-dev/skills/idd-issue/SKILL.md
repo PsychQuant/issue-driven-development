@@ -539,7 +539,7 @@ echo "  3) 全部存好後告訴我「ok」，skill 會接手 Step 4"
 
 1. **Fetch**：以 reference 的 single-discussion query 讀 title / body / url / author / category / `answerChosenAt` / node `id`（回文用）
 2. **已答警示**：`answerChosenAt != null` → 印 warning「此 discussion 已有選定答案（可能已解決）」但**不擋**（人已顯式指名，人判斷）
-3. **Seed 草稿 body**：在 `## Problem` 之前插入 `## Provenance` 段（摘要之後，和其他各節一起收合）— Discussion URL + author + category + **opening post 的 verbatim blockquote**；title 預設沿用 discussion title（Step 2 可改）。**引用由指令產生，不逐行手打（#372）**：照 reference「引用由指令產生」一節，把 opening post 過 `sed -e 's/^/> /' -e 's/^> $/>/'` 寫進 `$DISC_QUOTE_FILE`。opening post 是第三方文字，漏掉一行的 `>` 就可能讓 gate 讀不到這張 issue 自己的 `### Blocking`
+3. **Seed 草稿 body**：加上 `## Provenance` 段，放在正文最後、收合的 `</details>` 之後（#352）— Discussion URL + author + category + **opening post 的 verbatim blockquote**；title 預設沿用 discussion title（Step 2 可改）。**引用由指令產生，不逐行手打（#372）**：照 reference「引用由指令產生」一節，把 opening post 過 `sed -e 's/^/> /' -e 's/^> $/>/'` 寫進 `$DISC_QUOTE_FILE`。opening post 是第三方文字，漏掉一行的 `>` 就可能讓 gate 讀不到這張 issue 自己的 `### Blocking`
 4. **正常 pipeline**：其餘照 Step 2 起流程走（type / priority / privacy gate / gh-egress）— seeding 不繞過任何既有 gate
 5. **Back-reference 回文（建案成功後）**：draft 回文 `Filed as <issue-url> — follow-up there.`，**draft-and-confirm**：
    - **attended**：AskUserQuestion 確認 → 才跑 reference 的 `addDiscussionComment` mutation
@@ -796,17 +796,14 @@ printf '%s\n' "$NUMBER"   # the one line on stdout: bundle mode takes the number
 
 建立失敗就停在這裡，Step 5 回報失敗原因（gh-egress 已把 gh 的訊息或拒絕原因印在上面）；之後的 Step 3.5～4.6 都需要一個真的 issue 號（#412）。
 
-**`--from-discussion`（#372）**：`## Provenance` 裡的原文引用**不重打**，接 Step 1.7 產生的檔案。shell 變數不會留到下一次工具呼叫：先把 `DISC_QUOTE_FILE` 設回 Step 1.7 印出的路徑，與下面的區塊放在同一次呼叫裡。讀不到檔案就不建立 issue；再驗檔案每一行仍以 `>` 開頭，然後組 body。引用要逐字照抄，所以裡面有 HTML 時不刪也不改，`## Provenance` 整節放到收合下面：別人寫的 `</details>` 在收合裡會提早結束它（#352）。這一段取代上面組 body 的區塊，後面在同一次呼叫裡接上面的建立區塊（URL 擷取與號碼檢查照舊，#412）：
+**`--from-discussion`（#372）**：`## Provenance` 裡的原文引用**不重打**，接 Step 1.7 產生的檔案。shell 變數不會留到下一次工具呼叫：先把 `DISC_QUOTE_FILE` 設回 Step 1.7 印出的路徑，與下面的區塊放在同一次呼叫裡。讀不到檔案就不建立 issue；再驗檔案每一行仍以 `>` 開頭，然後組 body。引用要逐字照抄，所以 `## Provenance` 整節放在收合下面，不管裡面有什麼：別人寫的 `</details>` 在收合裡會提早結束它（#352）。這一段取代上面組 body 的區塊，後面在同一次呼叫裡接上面的建立區塊（URL 擷取與號碼檢查照舊，#412）：
 
 ```bash
 [ -r "${DISC_QUOTE_FILE:-}" ] || { echo "✗ no provenance quote file (DISC_QUOTE_FILE='${DISC_QUOTE_FILE:-}') — give the path Step 1.7 printed, or make the quote again; not filing" >&2; exit 1; }
 if grep -qv '^>' "$DISC_QUOTE_FILE"; then echo "✗ provenance quote has a line without the leading > — not filing" >&2; exit 1; fi
 # PROVENANCE_SOURCE_LINE = reference 格式裡以「> Source:」開頭的那一行
-# the label line is part of the quote (no blank line after it), so /idd-edit --correct protects the post (#410)
-provenance() { printf '## Provenance\n\n%s\n\n> **原文（opening post，逐字）**：\n' "$PROVENANCE_SOURCE_LINE"; cat "$DISC_QUOTE_FILE"; }
-# checked with the line above the post: what is code when it stands alone can be a tag below that line
-if provenance | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/lib/summary_fold.py" html; then QUOTE_HTML=0; else QUOTE_HTML=$?; fi   # 0 沒有 HTML，1 有
-case "$QUOTE_HTML" in 0|1) ;; *) echo "✗ cannot tell whether the provenance quote has HTML (the reason is above) — not filing" >&2; exit 1 ;; esac
+# the label line of the quote has no blank line after it, so /idd-edit --correct protects the post (#410)
+# one command on each line: bash 5.2 and 5.3 lose the `;` of `{ a; b; }` below a here-document in $( ), and with it the quote
 BODY="$(
   cat <<'EOF'
 ## 摘要
@@ -819,15 +816,14 @@ BODY="$(
 <details>
 <summary>原文與細節</summary>
 
-EOF
-  [ "$QUOTE_HTML" = 1 ] || { provenance; printf '\n'; }
-  cat <<'EOF'
 ## Problem
 {其餘段落照上面的模板}
 
 </details>
+
 EOF
-  [ "$QUOTE_HTML" = 0 ] || { printf '\n'; provenance; }
+  printf '## Provenance\n\n%s\n\n> **原文（opening post，逐字）**：\n' "$PROVENANCE_SOURCE_LINE"
+  cat "$DISC_QUOTE_FILE"
 )"
 ```
 

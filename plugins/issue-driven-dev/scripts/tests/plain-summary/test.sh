@@ -71,31 +71,25 @@ assert_output_grep "issue body: the verbatim quote is in it" '> **Original text*
 printf '> the first line\n>\n> - [ ] a box\n' > "$W/quote"
 bash_after "$SK/idd-issue/SKILL.md" '**`--from-discussion`（#372）**' 'PROVENANCE_SOURCE_LINE' > "$W/b.sh"
 disc() { # quote file → the body, its exit status
-  CLAUDE_PLUGIN_ROOT="${ROOT:-$PLUGIN}" DISC_QUOTE_FILE="$1" PROVENANCE_SOURCE_LINE='> Source: a discussion' bash -c "$(cat "$W/b.sh")"$'\nprintf "%s\\n" "$BODY"' 2> "$W/err"
+  DISC_QUOTE_FILE="$1" PROVENANCE_SOURCE_LINE='> Source: a discussion' bash -c "$(cat "$W/b.sh")"$'\nprintf "%s\\n" "$BODY"' 2> "$W/err"
 }
 disc "$W/quote" > "$W/disc.md"
 shape '## 摘要' "$W/disc.md"
 has "issue from a discussion: nothing above the summary" first "## 摘要"
 has "issue from a discussion: the same labels" labels "問題 要的結果 怎麼算完成 要你做的事"
 has "issue from a discussion: the fold" fold "原文與細節"
-has "issue from a discussion: the quotation is in the fold, above the other sections" within "##_Provenance ##_Problem"
-has "issue from a discussion: nothing below the fold" below ""
-assert_eq "issue from a discussion: every line of the quotation, in order" 1 "$(python3 -c 'import sys; print(int(open(sys.argv[1]).read() in open(sys.argv[2]).read()))' "$W/quote" "$W/disc.md")"
-
-# a post with HTML is copied all the same, and it cannot end the fold: it stands below it (PR #1012, round 1)
-# spectra-scenario: plain-summary / A discussion whose post holds HTML / where the quotation goes
+has "issue from a discussion: the other sections are in the fold" within "##_Problem"
+# the text of somebody else cannot end the fold, whatever it holds: it stands below it (PR #1012, rounds 1 and 2)
+# spectra-scenario: plain-summary / An issue from a discussion / where the quotation goes
+has "issue from a discussion: the quotation stands below the fold" below "##_Provenance"
+FRAME="$(python3 -c 'import sys; body, post = (open(p, encoding="utf-8").read() for p in sys.argv[1:]); assert body.endswith(post); sys.stdout.write(body[:-len(post)] + "|")' "$W/disc.md" "$W/quote")"
 n=0
-for post in $'> a\n> </details>\n>\n> ## Problem\n> b' $'> <details>\n> <summary>log</summary>\n>\n> x' '> a <b>word</b>' $'> <!--\n> x' $'>     </details>\n>\n> x'; do
-  n=$((n + 1)); printf '%s\n' "$post" > "$W/html$n"; disc "$W/html$n" > "$W/html.md"
-  assert_eq "a post with HTML ($n): the fold is whole and has the other sections, the quotation stands below it" \
-    "## Problem|</details>|## Provenance|$(tail -n 1 "$W/html$n")" "$(sed -n '/^## Problem/p;/^<\/details>$/p;/^## Provenance/p' "$W/html.md" | paste -sd '|' -)|$(tail -n 1 "$W/html.md")"
-  assert_eq "… word for word" 1 "$(python3 -c 'import sys; print(int(open(sys.argv[1]).read() in open(sys.argv[2]).read()))' "$W/html$n" "$W/html.md")"
+for post in '> write `</details>` below it' $'> a\n> </details>\n>\n> ## Problem\n> b' $'> <details>\n> <summary>log</summary>\n>\n> x' $'> <!--\n> x' $'>     </details>\n>\n> x' \
+  $'> - - - - - - - - - - - - </details>\n>\n> ## Problem' '> >>>>>>>>>>>>>>>>>>> </details>' $'> <source "\n> `x>\n> y </details>`\n>\n> ## Problem'; do
+  n=$((n + 1)); printf '%s\n' "$post" > "$W/post$n"
+  assert_eq "another post ($n): the same text above it, and the post word for word" "${FRAME%|}$post" "$(disc "$W/post$n")"
 done
-printf '> write `</details>` below it\n' > "$W/code"; disc "$W/code" > "$W/html.md"; shape '## 摘要' "$W/html.md"
-has "a post that names a tag in code: in the fold" within "##_Provenance ##_Problem"
-ROOT="$W/nowhere" disc "$W/quote" > "$W/html.md"; rc=$?
-assert_eq "a post that cannot be checked: nothing is filed" "1|" "$rc|$(cat "$W/html.md")"
-assert_output_grep "… and it says so" "not filing" "$W/err"
+printf '> no line end' > "$W/post"; assert_eq "a quote file without a line end at its end: the same" "${FRAME%|}> no line end" "$(disc "$W/post")"
 
 md_after "$SK/idd-diagnose/SKILL.md" '### Step 3: 輸出 Diagnosis Report' > "$W/diag.md"
 shape '### 摘要' "$W/diag.md"
@@ -203,8 +197,8 @@ assert_grep "D13 idd-diagnose Step 3.8 does it for the table nobody was asked ab
 
 echo "E. random texts, through what the skills run (references/spec-wrapper.md step 7)"
 awk '/^(FOLD_END|RESIDUE_CONTENT)=\$\(printf/ { on = 1 } on { print; if ($0 !~ /\\[[:space:]]*$/) on = 0 }' "$SK/idd-close/SKILL.md" > "$W/residue.sh"
-for mode in put residue quote; do
-  OUT=$(python3 "$HERE/random_folds.py" "$mode" --plugin "$PLUGIN" --script "$([ "$mode" = quote ] && echo "$W/b.sh" || echo "$W/residue.sh")" 2>&1); rc=$?
+for mode in put residue; do
+  OUT=$(python3 "$HERE/random_folds.py" "$mode" --plugin "$PLUGIN" --script "$W/residue.sh" 2>&1); rc=$?
   assert_eq "E $mode: ${OUT%%$'\n'*}" "0" "$rc$([ "$rc" = 0 ] || printf '\n%s' "$OUT")"
 done
 

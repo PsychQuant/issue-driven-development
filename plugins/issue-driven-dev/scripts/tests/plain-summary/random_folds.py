@@ -1,26 +1,22 @@
 #!/usr/bin/env python3
 """random_folds.py — random texts with a fold, through what the skills run (#352, PR #1012 round 1; references/spec-wrapper.md step 7).
 
-    python3 random_folds.py put|residue|quote --plugin DIR [--script FILE] [--cases N] [--seed N]
+    python3 random_folds.py put|residue --plugin DIR [--script FILE] [--cases N] [--seed N]
 
 put      summary_fold.py put, as idd-diagnose Step 3.4 calls it: the block is the last thing in the fold, and every other line
          stays as it was
 residue  FILE has the two statements of idd-close Step 3.6: every item below `### Residue` is read and nothing behind the fold,
          with the fold and without it
-quote    FILE is the block of idd-issue --from-discussion: the other sections stay in the fold for a browser, which closes a
-         <details> at any </details> the page holds, and the quotation is there word for word
 
 The texts are built from parts whose reading is known (a tag in a code block, in a code span, in a comment; a <details> of its
 own), so the expected result comes from the building and not from the parser that is tested. Exit 0, or 1 with the seed, the
 number of the case and its text.
 """
 import argparse
-import html.parser
 import os
 import random
 import subprocess
 import sys
-import tempfile
 
 TAGS = ("</details>", "<details>", "<DETAILS>", "<details><summary>x</summary>", "</DETAILS>", "text")
 
@@ -112,57 +108,9 @@ def residue(rng, args):
     return text, want, got
 
 
-class Page(html.parser.HTMLParser):
-    """The headings of a page outside a quotation and in how many <details> each stands, as a browser builds it: a closing
-    tag ends the last element of its name."""
-    def __init__(self):
-        super().__init__()
-        self.open, self.heads = [], []
-
-    def handle_starttag(self, tag, attrs):
-        if tag not in ("br", "hr", "img", "input"):
-            self.open.append(tag)
-
-    def handle_data(self, data):
-        if self.open[-1:] == ["h2"] and "blockquote" not in self.open:
-            self.heads.append(data + (" in %d" % self.open.count("details")))
-
-    def handle_endtag(self, tag):
-        if tag in self.open:
-            del self.open[len(self.open) - 1 - self.open[::-1].index(tag):]
-
-
-def quote(rng, args):
-    from markdown_it import MarkdownIt
-    kind = rng.choice(("none", "first", "html", "html", "html"))
-    lines = parts(rng, "post", 1, 3)[0]
-    if kind == "first":   # the line "opening post" stands right above it, so this is no code block
-        lines = ["    </details>", ""] + [line for line in lines if "<" not in line]
-    elif kind == "html":
-        lines = []
-        for _ in range(rng.randint(1, 3)):
-            lines += rng.choice((["x"], ["a </details> b"], ["</details>", "", "## Problem"], ["<details>", "<summary>s</summary>", "", "x"],
-                                 ["a <b>b</b> c"], ["- y", "", "  </details>"])) + [""]
-        lines += [rng.choice(("</details>", "<div>", "a </details> b"))]
-    else:   # no HTML at all: a <details> of its own and a comment are some
-        while any(line.lstrip(" ->").startswith(("<details", "<DETAILS")) or "<!--" in line for line in lines):
-            lines = parts(rng, "post", 1, 3)[0]
-    post = "".join(("> " + line).rstrip() + "\n" for line in lines)
-    with tempfile.NamedTemporaryFile("w", suffix=".md", encoding="utf-8") as f:
-        f.write(post)
-        f.flush()
-        got = run(["bash", "-c", open(args.script, encoding="utf-8").read() + '\nprintf "%s\\n" "$BODY"'], "", DISC_QUOTE_FILE=f.name,
-                  PROVENANCE_SOURCE_LINE="> Source: a discussion", CLAUDE_PLUGIN_ROOT=args.plugin)
-    page = Page()
-    page.feed(MarkdownIt("commonmark").enable("table").render(got))
-    have = "%s; the quotation word for word: %s" % (", ".join(page.heads), post in got)
-    want = "摘要 in 0, %s; the quotation word for word: True" % ("Provenance in 1, Problem in 1" if kind == "none" else "Problem in 1, Provenance in 0")
-    return post, want, have + ("" if have == want else "\n\n" + got)
-
-
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=("put", "residue", "quote"))
+    parser.add_argument("mode", choices=("put", "residue"))
     parser.add_argument("--plugin", required=True)
     parser.add_argument("--script")
     parser.add_argument("--cases", type=int, default=60)

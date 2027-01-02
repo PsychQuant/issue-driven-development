@@ -32,13 +32,13 @@ issue 正文、Diagnosis 與 verify 報告越寫越長，人讀不到重點。�
 - `<details>` 與 `<summary>…</summary>` 各自一行，兩行之間不空行，`<summary>` 裡不放別的標籤。`</summary>` 之後、`</details>` 之前與之後各空一行。少了 `</summary>` 之後的空行，GitHub 不會把下一行當成 markdown，標題就不見了。
 - 找收合的程式只有一支：`scripts/lib/current_status_splice.py` 的 `folds`，用釘版的 Markdown parser，所以程式碼裡的標籤不算。`</details>` 之前少了空行它照樣認得；其他地方不同就不認得，`idd-update` 也就不更新 Current Status。
 - issue 正文的收合區塊裡不再放 `<details>` 或其他 HTML：那樣 `idd-update` 不會更新 Current Status。Diagnosis 與 verify 報告可以放，每個 `<details>` 都要有自己的 `</details>`。
-- 逐字引用的原文優先於上一條：原文有 HTML 時一個字都不改，改放在 `</details>` 下面，自成一節。`/idd-issue --from-discussion` 組正文之前用 `scripts/lib/summary_fold.py html` 檢查；別人寫的 `</details>` 留在收合裡會提早結束它。那張 issue 的 Current Status 照舊要人處理，因為它上方有 HTML。
+- 討論串貼文的引用（`/idd-issue --from-discussion` 的 `## Provenance`）一律放在 `</details>` 下面，不管裡面有什麼：那是別人寫的字，裡面的 `</details>` 會提早結束收合。其他逐字引用的原文有 HTML 時也放在那裡，自成一節。引用一個字都不改，所以優先於上一條；有 HTML 的那張 issue，Current Status 照舊要人處理。
 
 ## 哪些留在收合外面
 
 | | 收合之前 | 收合之後 |
 |---|---|---|
-| issue 正文 | `> Tracking primary` 與 `> Blocked by`（在摘要之前） | 之後才加的都接在這裡：附件、`### Clarity Surface`、`### Linked-Context Siblings Filed`、`## Current Status` |
+| issue 正文 | `> Tracking primary` 與 `> Blocked by`（在摘要之前） | 討論串貼文的 `## Provenance`；之後才加的都接在這裡：附件、`### Clarity Surface`、`### Linked-Context Siblings Filed`、`## Current Status` |
 | Diagnosis | 診斷完成的註解（標題下一行，由 script 寫） | `### Sister Concerns Filed`、`### Recommended Agent`、`### Proposed Corrections` |
 | verify 報告 | Engine、Aggregate、Reviewed、覆蓋率：gate 讀不到收合裡的判定行 | `### Process Gaps`、`### Proposed Corrections`，以及程式接上的 `### Rounds so far` |
 

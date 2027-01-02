@@ -78,7 +78,7 @@ run36 "$TMP/r-control" '' "$MUTANT" >/dev/null
 assert_eq "control: without the guard an empty number tags idd--baseline" "idd--baseline" "$(remote_tags "$TMP/r-control")"
 
 # ── Step 3.A: capture the URL, check the number, stop when the issue was not created ──
-FR="$TMP/root"; mkdir -p "$FR/scripts"; ln -s "$PLUGIN/scripts/lib" "$FR/scripts/lib"
+FR="$TMP/root"; mkdir -p "$FR/scripts"
 cat > "$FR/scripts/gh-egress.sh" <<'STUB'
 #!/usr/bin/env bash
 while [ $# -gt 0 ]; do case "$1" in --body) printf '%s' "$2" > "${SENT_BODY:-/dev/null}"; shift 2 ;; *) shift ;; esac; done
@@ -151,8 +151,8 @@ OUT="$(rundisc ok)"; RC=$?
 assert_exit "--from-discussion, created: continues" 0 "$RC"
 assert_grep "--from-discussion, created: NUMBER is the new issue's number" "NUMBER=[77]" "$OUT"
 assert_grep "--from-discussion, created: NEW_ISSUE_NUMBER is set" "NEW=[77]" "$OUT"
-assert_eq "--from-discussion: the body sent starts with the summary, then the provenance, in the fold (#352)" "## 摘要|<details>|## Provenance" \
-  "$(grep -E '^(## |<details>)' "$SENT_BODY" | head -n 3 | paste -sd '|' -)"
+assert_eq "--from-discussion: the body sent starts with the summary, and the provenance stands below the fold (#352)" "## 摘要|<details>|## Problem|</details>|## Provenance" \
+  "$(grep -E '^(## |</?details>)' "$SENT_BODY" | paste -sd '|' -)"
 assert_grep "--from-discussion: the body sent holds the quote file verbatim" "> opening post line 2" "$(cat "$SENT_BODY")"
 for mode in fail refused; do
   OUT="$(rundisc "$mode")"; RC=$?
