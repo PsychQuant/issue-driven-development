@@ -97,11 +97,13 @@ awk '/^      GATE_ORIGIN=/ { on = 1 } on { print } on && /^      fi$/ { exit }' 
 require "the detection of the Stage 4.5 gate is found" grep -q 'viewerPermission' "$TMP/gate.sh"; printf '%s\n' 'echo "third=$IS_THIRD_PARTY"' >> "$TMP/gate.sh"
 
 NOTICE="push-permission probe unavailable"
-say() { # file clone [VAR=value…] → the last line of stdout; stderr goes to $TMP/err, the calls of gh to $GH_LOG
+say() { # file clone [VAR=value…] → the last line of stdout; all of it is in $TMP/out, stderr in $TMP/err, the calls of gh in $GH_LOG
   local f="$1" c="$2"; shift 2; : > "$GH_LOG"
-  (cd "$TMP/$c" && env "$@" "$sh" "$TMP/$f.sh" 2> "$TMP/err") | tail -1
+  (cd "$TMP/$c" && env "$@" "$sh" "$TMP/$f.sh" > "$TMP/out" 2> "$TMP/err"); tail -1 "$TMP/out"
 }
-noticed() { if [ ! -s "$TMP/err" ]; then echo quiet; elif grep -q "$NOTICE" "$TMP/err"; then echo notice; else echo "stderr: $(cat "$TMP/err")"; fi; }
+noticed() { # quiet, notice (that one line and no other), or what stderr holds
+  case "$(grep -c '' "$TMP/err") $(grep -c "$NOTICE" "$TMP/err")" in "0 0") echo quiet ;; "1 1") echo notice ;; *) echo "stderr: $(cat "$TMP/err")" ;; esac
+}
 
 echo "── which kind of clone it is ──"
 # spectra-scenario: third-party-target / The kind of clone decides which question comes / whose clone it is
@@ -138,21 +140,27 @@ for sh in $(printf '%s' "$SHELLS"); do L="${sh#"$TMP"/sh/}"; for f in issue conf
 done; done
 
 echo "── what the two skills write down for the question and the configuration ──"
-etp() { awk -v want="| **$1" '/^\*\*E-TP\. / { on = 1 } /^\*\*E1\. / { exit } on && index($0, want) == 1' "$IS" | cut -d'|' -f"$2"; }   # choice, column
 awk '/^elif \[ "\$IS_THIRD_PARTY" = "true" \]/ { on = 1 } /^else/ { on = 0 } on' "$TMP/init.raw" > "$TMP/etp-config"
-assert_eq "idd-issue names the three targets of someone else's clone" "Upstream 自己的 tracking repo Local-only" \
-  "$(awk '/^\*\*E-TP\. / { on = 1 } /^\*\*E1\. / { exit } on && /^\| \*\*/ { split($0, t, /[*][*]/); printf "%s%s", sep, t[2]; sep = " " }' "$IS")"
+assert_eq "idd-issue names three choices in someone else's clone: the target of each, what is written, the warning upstream, and what does not work without one" \
+'| **Upstream**（原作者 `$ORIGIN`） | origin | config `github_repo=$ORIGIN`；⚠ **警示:issue 在原作者公開 repo 上人人可見** |
+| **自己的 tracking repo** | 使用者給的 `--target you/repo`（**不自動建**;缺則問） | config `github_repo=<該 repo>` |
+| **Local-only** | — | 不開 GitHub issue;提示 GitHub-backed idd-* 暫不可用 |' \
+  "$(awk '/^\*\*E-TP\. / { on = 1 } /^\*\*E1\. / { exit } on && /^\| \*\*/' "$IS")"
 assert_eq "idd-config names the same three" "Upstream Your own tracking repo Local-only" \
   "$(awk '/^      "/ { split($0, t, "\""); sub(/ (\(|—).*/, "", t[2]); printf "%s%s", sep, t[2]; sep = " " }' "$TMP/etp-config")"
-assert_grep "idd-issue warns that everybody can see an issue upstream" '人人可見' "$(etp Upstream 4)"
-assert_output_grep "idd-config warns of it too" '"Upstream ($ORIGIN) — ⚠ public, visible to the author"' "$TMP/etp-config"
-assert_grep "idd-issue: the tracking repository is the user's to name" '**不自動建**' "$(etp 自己的 3)"
-assert_output_grep "idd-config: the same" '"Your own tracking repo (enter owner/repo) — not auto-created"' "$TMP/etp-config"
+assert_output_grep "idd-config warns that everybody can see an issue upstream" '"Upstream ($ORIGIN) — ⚠ public, visible to the author"' "$TMP/etp-config"
+assert_output_grep "idd-config: the tracking repository is the user's to name" '"Your own tracking repo (enter owner/repo) — not auto-created"' "$TMP/etp-config"
 assert_eq "neither skill makes the tracking repository" "" "$(grep -n 'gh repo create' "$IS" "$CF")"
-assert_eq "idd-issue: Local-only has no target, and the user is told what does not work" " — | 不開 GitHub issue;提示 GitHub-backed idd-* 暫不可用 " "$(etp Local-only 3-4)"
 assert_eq "idd-config: the target of each choice, none for Local-only" 'Upstream="$ORIGIN" Your tracking repo="<entered owner/repo>" Local-only=""' \
   "$(sed -nE 's/^    "([^"]+)": *TARGET=("[^"]*").*/\1=\2/p' "$TMP/etp-config" | tr '\n' ' ' | sed 's/ $//')"
 assert_grep "...and the user is told what does not work" 'GitHub-backed idd-* 暫不可用' "$(grep '"Local-only":' "$TMP/etp-config")"
+# a question in someone else's clone, and none in the user's own repository: there the target is origin
+behind() { awk -v k="**$1. " 'index($0, k) == 1' "$IS" | sed 's/^.* → //'; }   # case → what its heading says to do
+assert_eq "idd-issue asks in someone else's clone" '**強制使用 `AskUserQuestion` 呈現三選項**：' "$(behind E-TP)"
+assert_eq "...and not in the user's own repository" '直接用 origin,**寫 config（同既有）**,不需要詢問。與既有行為相同。' "$(behind E1)"
+assert_eq "idd-config asks in someone else's clone" 1 "$(grep -c '^  AskUserQuestion($' "$TMP/etp-config")"
+assert_eq "...and not in the user's own repository" '  TARGET="$ORIGIN"' \
+  "$(awk '/^# 解析順序/ { on = 1 } on && /^fi$/ { exit } own && !/^  #/ { print } on && /^else$/ { own = 1 }' "$TMP/init.raw")"
 assert_eq "idd-issue: the configuration of someone else's clone holds pr_policy never" '"pr_policy": "never"' \
   "$(awk '/^\*\*E-TP（third-party clone）額外寫入/ { on = 1 } on && /^1\. / { print; exit }' "$IS" | grep -oE '"pr_policy": "[a-z]+"')"
 assert_grep "...and stands at the new path" '`$PWD/.claude/.idd/local.json`' "$(grep '^無論 E1/E2/E-TP 選了什麼' "$IS")"
@@ -187,7 +195,9 @@ for sh in $(printf '%s' "$SHELLS"); do L="${sh#"$TMP"/sh/}"
   assert_eq "[$L] ...and this block prints no notice"      "quiet"    "$(noticed)"
   assert_eq "[$L] the permission is empty"                 "$LOCAL"   "$(run_all them/up absent '' S_PERM=)"
   assert_eq "[$L] the user's own repository"               "$DEFAULT" "$(run_all me/own absent '' S_PERM=ADMIN)"
-  assert_eq "[$L] an organization, write access"           "$DEFAULT" "$(run_all org/x absent '' S_PERM=WRITE)"
+  for p in WRITE MAINTAIN; do
+    assert_eq "[$L] an organization, $p"                   "$DEFAULT" "$(run_all org/x absent '' S_PERM=$p)"
+  done
   assert_eq "[$L] no connection for the login"             "$DEFAULT" "$(run_all them/up absent '' S_PERM=READ S_LOGIN=offline)"
   assert_eq "[$L] an HTTP error for the login"             "$LOCAL"   "$(run_all them/up absent '' S_PERM=READ S_LOGIN=refused)"
   assert_eq "[$L] ...in the user's own repository"         "$DEFAULT" "$(run_all me/own absent '' S_PERM=ADMIN S_LOGIN=refused)"
@@ -197,6 +207,7 @@ for sh in $(printf '%s' "$SHELLS"); do L="${sh#"$TMP"/sh/}"
   assert_eq "[$L] --no-pr wins"            'direct-commit|attended|flag=--no-pr'     "$(run_all them/up absent --no-pr S_PERM=READ)"
   assert_eq "[$L] a fork comes first"      'PR|unattended|fork detected (override pr_policy=absent)' "$(run_all org/up absent '' S_FORK=true S_PERM=READ)"
   assert_eq "[$L] gh repo view failed: taken for a fork"   'PR|unattended|fork detected (override pr_policy=absent)' "$(run_all them/up absent '' S_VIEW=down)"
+  assert_eq "[$L] ...and it says so, and what to do"       2 "$(grep -cE '^⚠ Could not query fork status|^  Defaulting to PR mode for safety. Pass --no-pr' "$TMP/out")"
   assert_eq "[$L] ...as before in a Claude Code cloud session" 'PR|unattended|cloud session (#416)' "$(run_all them/up absent '' S_PERM=READ CLAUDE_CODE_REMOTE=true)"
 done
 
@@ -222,6 +233,10 @@ for sh in $(printf '%s' "$SHELLS"); do L="${sh#"$TMP"/sh/}"; for f in excl-confi
   mkdir -p "$R/pkg/a"; (cd "$R/pkg/a" && TARGET=me/track "$sh" "$TMP/files.sh" && "$sh" "$TMP/$f.sh") > /dev/null 2>&1
   assert_eq "[$L] $f: below the top of the clone git lists it: the patterns count from the top" "?? pkg/a/.claude/.idd/local.json" "$(git -C "$R" status --porcelain -uall)"
 done; done
+R="$TMP/tracked"; git_fixture_init "$R"; mkdir -p "$R/.claude/.idd"; echo '{}' > "$R/.claude/.idd/local.json"
+git -C "$R" add -A; git -C "$R" commit -qm x
+(cd "$R" && TARGET=me/track bash "$TMP/files.sh" && bash "$TMP/excl-config.sh") > /dev/null 2>&1
+assert_eq "a configuration file that the clone tracks is changed: the exclude file does not count for it" " M .claude/.idd/local.json" "$(git -C "$R" status --porcelain)"
 assert_eq "both skills write the same block" "" "$(diff "$TMP/excl-config.sh" "$TMP/excl-issue.sh")"
 
 echo "── what the documents say ──"
@@ -242,6 +257,11 @@ $PLUGIN/CLAUDE.md|4. Config 缺省|the order of decisions
 $PLUGIN/CLAUDE.md|\`scripts/rest-queue.py\` 把每張 open issue|the path of a rest run
 $PLUGIN/references/usecase-routing.md|**11** |the unattended run
 $PLUGIN/references/usecase-routing.md|**27** |the path of a rest run
+$PLUGIN/references/usecase-routing.md|> - **bulk-solve = |the path of a rest run
+$PLUGIN/references/parallel-orchestration.md|**Rest mode** (|the path of a rest run
+$AL|整個 run 走同一條 path（#583）|the path of a rest run
+$AL|整個 run 走同一條 path（預設 PR|the path of a rest run, in the usage
+$AL|> - **attended 是依 path 推出來的**|which runs are attended
 $REPO/docs/commands.md|**Rest mode (#478)**|the path of a rest run
 LINES
 for d in "$PLUGIN/references/pr-flow.md" "$REPO/docs/commands.md"; do

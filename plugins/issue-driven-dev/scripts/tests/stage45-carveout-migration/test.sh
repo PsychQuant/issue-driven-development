@@ -61,23 +61,29 @@ refute  "fresh: bare .claude/ line removed"      grep -qxF ".claude/" "$G"
 # The branch does not look whether it worked: it ends with add-exception in every row, also where the run log is
 # still ignored. Those rows are limits of today, not wishes.
 seen() { if git -C "$R" check-ignore -q "$1"; then echo ignored; else echo seen; fi; }
-neighbours() { # file, its text, a skill before, the run log afterwards
+neighbours() { # file, its text, a skill before, a file of a .claude/ below a folder before, the run log afterwards
   R="$(mk)" || exit 1; printf '%s\n' "$2" > "$R/$1"
   local what="$1: $(printf '%s' "$2" | tail -1)"
-  assert_eq "$what: the run log is ignored, a skill is $3" "ignored $3" "$(seen .claude/.idd/issue-runs/x.jsonl) $(seen .claude/skills/new/SKILL.md)"
+  assert_eq "$what: the run log is ignored, a skill is $3, a file in pkg/a/.claude/ $4" "ignored $3 $4" \
+    "$(seen .claude/.idd/issue-runs/x.jsonl) $(seen .claude/skills/new/SKILL.md) $(seen pkg/a/.claude/settings.local.json)"
   apply_stage45_carveout "$R/.gitignore"; RC=$?
-  assert_eq "$what: afterwards the run log is $4, the skill ignored; the branch ends with add-exception" "$4 ignored 0" \
-    "$(seen .claude/.idd/issue-runs/x.jsonl) $(seen .claude/skills/new/SKILL.md) $RC"
+  assert_eq "$what: afterwards the run log is $5, the skill ignored, the file in pkg/a/.claude/ seen; the branch ends with add-exception" "$5 ignored seen 0" \
+    "$(seen .claude/.idd/issue-runs/x.jsonl) $(seen .claude/skills/new/SKILL.md) $(seen pkg/a/.claude/settings.local.json) $RC"
   assert_eq "$what: no line for the whole folder is left in .gitignore" "" "$(grep -xE '\.claude/?' "$R/.gitignore")"
 }
 # spectra-scenario: git-ignore-block-writer-helper / The run log is ignored in the user's own repository / the run log and its neighbours
-neighbours .gitignore        '.claude/'      ignored seen
-neighbours .gitignore        '.claude'       ignored seen
-neighbours .git/info/exclude '.claude/'      ignored seen
-neighbours .gitignore        '.claude/.idd/' seen    seen
-neighbours .gitignore        '*.jsonl'       seen    ignored
-neighbours .gitignore        '.claude/**'    ignored ignored
-neighbours .gitignore        "$(sed -n '/^# >>>/,/^# <<</p' "$G"; echo '.claude/.idd/')" ignored ignored   # behind the block of Test 1
+neighbours .gitignore        '.claude/'      ignored ignored seen
+neighbours .gitignore        '.claude'       ignored ignored seen
+neighbours .git/info/exclude '.claude/'      ignored ignored seen
+neighbours .gitignore        '.claude/.idd/' seen    seen    seen
+neighbours .gitignore        '*.jsonl'       seen    seen    ignored
+neighbours .gitignore        '.claude/**'    ignored seen    ignored
+neighbours .gitignore        "$(sed -n '/^# >>>/,/^# <<</p' "$G"; echo '.claude/.idd/')" ignored seen ignored   # behind the block of Test 1
+# below the top of the repository the branch writes the .gitignore of that folder, and the one at the top stays
+R="$(mk)" || exit 1; printf '.claude/\n' > "$R/.gitignore"; mkdir -p "$R/pkg/a"
+apply_stage45_carveout "$R/pkg/a/.gitignore"; RC=$?
+assert_eq "in pkg/a: the run log there is seen; the .gitignore at the top is as it was, the one of pkg/a holds the block" "seen 0 .claude/ 1" \
+  "$(seen pkg/a/.claude/.idd/issue-runs/x.jsonl) $RC $(cat "$R/.gitignore") $(grep -cF "$NEW_SENTINEL" "$R/pkg/a/.gitignore")"
 
 # --- Test 2: MIGRATION — pre-#192 OLD-format block stripped, no duplicate ------
 # spectra-scenario: git-ignore-block-writer-helper / A block from before the helper / the older block is replaced once

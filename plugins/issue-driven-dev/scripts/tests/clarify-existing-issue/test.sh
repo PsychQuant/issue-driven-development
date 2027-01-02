@@ -33,11 +33,13 @@ chmod +x "$W/bin/gh"
 export SENT="$W/sent" GH_LOG="$W/gh.log" IDD_GH_BIN="$W/bin/gh"
 
 step() { awk -v h="$1" 'index($0, h) == 1 { on = 1 } on && /^```bash/ { f = 1; next } f && /^```/ { exit } f' "$SKILL"; }
+# How a scan puts the block behind the body stands in the text of Step 6, not in a block: it is read from there too.
 { step '### Step 3: Read issue body'
-  echo 'NEW_BODY="$BODY"$'"'\\n\\n'"'"$CLARITY_BLOCK"'   # a scan, as Step 6 says
+  sed -n 's/.*scan mode 用 `\(NEW_BODY=[^`]*\)`.*/\1/p' "$SKILL"
   step '### Step 6: PATCH body'; } > "$W/scan.sh"
 step '### Step 5a: Scan mode' > "$W/library.sh"; echo 'printf "%s\n" "$LIBRARY_CONTENT"' >> "$W/library.sh"
 require "Step 3 and Step 6 are found" bash -c 'grep -q "gh issue view" "$1" && grep -q "gh-egress.sh\" edit" "$1"' _ "$W/scan.sh"
+assert_eq "...and how a scan makes the new body, once" 1 "$(grep -c '^NEW_BODY=' "$W/scan.sh")"
 require "the library block of Step 5a is found" grep -q 'terminology-canonical.md' "$W/library.sh"
 
 run() { # block, NAME=value… → RC; stdout in $W/out, stderr in $W/err, the body written in $SENT
