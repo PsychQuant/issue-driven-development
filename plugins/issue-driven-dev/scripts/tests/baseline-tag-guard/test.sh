@@ -78,7 +78,7 @@ run36 "$TMP/r-control" '' "$MUTANT" >/dev/null
 assert_eq "control: without the guard an empty number tags idd--baseline" "idd--baseline" "$(remote_tags "$TMP/r-control")"
 
 # ── Step 3.A: capture the URL, check the number, stop when the issue was not created ──
-FR="$TMP/root"; mkdir -p "$FR/scripts"
+FR="$TMP/root"; mkdir -p "$FR/scripts"; ln -s "$PLUGIN/scripts/lib" "$FR/scripts/lib"
 cat > "$FR/scripts/gh-egress.sh" <<'STUB'
 #!/usr/bin/env bash
 while [ $# -gt 0 ]; do case "$1" in --body) printf '%s' "$2" > "${SENT_BODY:-/dev/null}"; shift 2 ;; *) shift ;; esac; done

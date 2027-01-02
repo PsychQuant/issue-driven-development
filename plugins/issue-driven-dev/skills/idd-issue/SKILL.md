@@ -695,7 +695,7 @@ Type 對應的 label 名稱是封閉列舉，只有這五列，不得依性質�
 
 兩段放在同一次 Bash 呼叫裡跑：先組 body，再建立。shell 變數不會留到下一次工具呼叫（#414）。
 
-正文最上面是 3 到 5 行的白話摘要，原本的各節不刪不改，放在下面的 `<details>` 裡（#352）。寫法照 [`references/plain-summary.md`](../../references/plain-summary.md)：收合的那幾行與空行照抄，裡面不再放其他 HTML，否則 `idd-update` 不會更新 Current Status。group、bundle 的 child 與 multi-finding 建立的 issue 也一樣；之後加進正文的東西（附件、Clarity Surface、註腳）接在 `</details>` 之後，中間空一行。
+正文最上面是 3 到 5 行的白話摘要，原本的各節不刪不改，放在下面的 `<details>` 裡（#352）。寫法照 [`references/plain-summary.md`](../../references/plain-summary.md)：收合的那幾行與空行照抄，裡面不再放其他 HTML，否則 `idd-update` 不會更新 Current Status；要逐字引用的原文有 HTML 時不改它，那一段引用放到 `</details>` 下面，自成一節 `## Original text`。group、bundle 的 child 與 multi-finding 建立的 issue 也一樣；之後加進正文的東西（附件、Clarity Surface、註腳）接在 `</details>` 之後，中間空一行。
 
 ```bash
 BODY="$(cat <<'EOF'
@@ -796,12 +796,16 @@ printf '%s\n' "$NUMBER"   # the one line on stdout: bundle mode takes the number
 
 建立失敗就停在這裡，Step 5 回報失敗原因（gh-egress 已把 gh 的訊息或拒絕原因印在上面）；之後的 Step 3.5～4.6 都需要一個真的 issue 號（#412）。
 
-**`--from-discussion`（#372）**：`## Provenance` 裡的原文引用**不重打**，接 Step 1.7 產生的檔案。shell 變數不會留到下一次工具呼叫：先把 `DISC_QUOTE_FILE` 設回 Step 1.7 印出的路徑，與下面的區塊放在同一次呼叫裡。讀不到檔案就不建立 issue；再驗檔案每一行仍以 `>` 開頭，然後組 body。這一段取代上面組 body 的區塊，後面在同一次呼叫裡接上面的建立區塊（URL 擷取與號碼檢查照舊，#412）：
+**`--from-discussion`（#372）**：`## Provenance` 裡的原文引用**不重打**，接 Step 1.7 產生的檔案。shell 變數不會留到下一次工具呼叫：先把 `DISC_QUOTE_FILE` 設回 Step 1.7 印出的路徑，與下面的區塊放在同一次呼叫裡。讀不到檔案就不建立 issue；再驗檔案每一行仍以 `>` 開頭，然後組 body。引用要逐字照抄，所以裡面有 HTML 時不刪也不改，`## Provenance` 整節放到收合下面：別人寫的 `</details>` 在收合裡會提早結束它（#352）。這一段取代上面組 body 的區塊，後面在同一次呼叫裡接上面的建立區塊（URL 擷取與號碼檢查照舊，#412）：
 
 ```bash
 [ -r "${DISC_QUOTE_FILE:-}" ] || { echo "✗ no provenance quote file (DISC_QUOTE_FILE='${DISC_QUOTE_FILE:-}') — give the path Step 1.7 printed, or make the quote again; not filing" >&2; exit 1; }
 if grep -qv '^>' "$DISC_QUOTE_FILE"; then echo "✗ provenance quote has a line without the leading > — not filing" >&2; exit 1; fi
+if python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/lib/summary_fold.py" html < "$DISC_QUOTE_FILE"; then QUOTE_HTML=0; else QUOTE_HTML=$?; fi   # 0 沒有 HTML，1 有
+case "$QUOTE_HTML" in 0|1) ;; *) echo "✗ cannot tell whether the provenance quote has HTML (the reason is above) — not filing" >&2; exit 1 ;; esac
 # PROVENANCE_SOURCE_LINE = reference 格式裡以「> Source:」開頭的那一行
+# the label line is part of the quote (no blank line after it), so /idd-edit --correct protects the post (#410)
+provenance() { printf '## Provenance\n\n%s\n\n> **原文（opening post，逐字）**：\n' "$PROVENANCE_SOURCE_LINE"; cat "$DISC_QUOTE_FILE"; }
 BODY="$(
   cat <<'EOF'
 ## 摘要
@@ -815,16 +819,14 @@ BODY="$(
 <summary>原文與細節</summary>
 
 EOF
-  # the label line is part of the quote (no blank line after it), so /idd-edit --correct protects the post (#410)
-  printf '## Provenance\n\n%s\n\n> **原文（opening post，逐字）**：\n' "$PROVENANCE_SOURCE_LINE"
-  cat "$DISC_QUOTE_FILE"
-  printf '\n'
+  [ "$QUOTE_HTML" = 1 ] || { provenance; printf '\n'; }
   cat <<'EOF'
 ## Problem
 {其餘段落照上面的模板}
 
 </details>
 EOF
+  [ "$QUOTE_HTML" = 0 ] || { printf '\n'; provenance; }
 )"
 ```
 
