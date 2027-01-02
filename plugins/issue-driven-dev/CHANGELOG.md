@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`/idd-release`: what the next version holds, and a person decides whether it goes out (#1004).** For a repository that
+  publishes its own plugins with `.claude-plugin/marketplace.json`. It lists every merge since the installed version with
+  its pull request and issues, and what does not fit: no changelog entry, an entry under a version that is out already, an
+  issue that is still open, usage that stops working and is not marked as such, CI that has not passed. It suggests the
+  lowest version number that fits and says why. Nothing is changed before you choose to publish. Then it writes the
+  changelog section and the README versions, and `/harness-devtools:plugin-deploy` (3.5.0 or later) does the rest; at the
+  end the plugin is installed once into an empty configuration and compared. Publishing needs your own computer, because a
+  cloud session cannot push a tag. Without a person, `/idd-release` prints the check and ends. The facts come from the new
+  `scripts/release-scope.py`. Change `idd-1004-idd-release`.
 - **`/idd-all #N` on an issue that is half done goes on from its diagnosis and does not make it again (#350).** It keeps
   the newest Diagnosis when an author who counts wrote it, `idd-diagnose` finished it, and since then the issue body has
   not changed, its type is still the one the labels and the body give, and the issue was neither closed with a summary nor
@@ -305,7 +314,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   says that `/idd-implement` would apply it. The new `scripts/leftover-change.py` shows and discards.
   `idd-tree-lock.sh mine` says whether the lock is the caller's own, so that a run which ends early gives back what it
   took and nothing else. Change `idd-497-open-change-choice`.
-- **Four commands are left to type: `/idd-issue`, `/idd-all`, `/idd-list` and `/idd-close` (#457).** The other 15 skills
+- **BREAKING: five commands are left to type, `/idd-issue`, `/idd-all`, `/idd-list`, `/idd-close` (#457) and the new
+  `/idd-release` (#1004).** The other 15 skills
   have `user-invocable: false`: they are not in the `/` menu and typing `/idd-diagnose #42` no longer runs it. Claude and
   the other skills call them as before, and `/loop` can. Say what you want ("just diagnose #42"), or put the command
   in a sentence ("please run /idd-verify #42"); the README has examples. Nothing asks you to run `/idd-update` any more:
