@@ -1057,12 +1057,14 @@ git -C "$T" worktree add -q "$S/linked" -b side 2> /dev/null; T="$S/linked"; run
 next_allowed; rc=$?
 assert_eq "objects of a submodule (started in a linked worktree): nothing is fetched" "0|5|" "$rc|$(jget next < "$S/out")|$(sent)"
 for kind in shallow partial; do   # git refuses a shallow copy, and cannot finish with one that lacks objects: no connection broke, so no wait
-  new "subs-$kind" 5 9; sub_repo one; with_subs one; subs_at_start
+  # a shallow one is passed over, and the next one is borrowed; the other kind shows only when git fails, and that ends the borrowing
+  from="one.git"; [ "$kind" = shallow ] || from="one.git two.git"
+  new "subs-$kind" 5 9; sub_repo one; sub_repo two; with_subs one two; subs_at_start
   git -C "$S/one.git" config uploadpack.allowFilter true; rm -rf "$T/.git/modules/lib/one" "$T/lib/one"
   git clone -q $([ "$kind" = shallow ] && echo --depth=1 || echo --filter=blob:none) --separate-git-dir "$T/.git/modules/lib/one" "file://$S/one.git" "$T/lib/one"
   next_allowed; rc=$?
-  assert_eq "objects of a submodule (the started repository's copy is $kind): the submodule is fetched, at the first try" "0|5|one.git||one" \
-    "$rc|$(jget next < "$S/out")|$(sent)|$(waits)|$(cat "$(dir_of 5)/lib/one/one.txt" 2> /dev/null)"
+  assert_eq "objects of a submodule (the started repository's copy is $kind): the submodule is fetched, at the first try" "0|5|$from||one two " \
+    "$rc|$(jget next < "$S/out")|$(sent)|$(waits)|$(cd "$(dir_of 5)/lib" && cat one/one.txt two/two.txt 2> /dev/null | tr '\n' ' ')"
   assert_eq "objects of a submodule (the started repository's copy is $kind): the directory needs nothing of that repository afterwards" "" "$(own_objects)"
 done
 new subs-half 5 9; sub_repo one; sub_repo two; with_subs one two; subs_at_start
@@ -1071,6 +1073,11 @@ assert_eq "objects of a submodule (git was ended before it had copied them in): 
   "$rc|$(jget next < "$S/out")|$(cd "$(dir_of 5)/lib" && cat one/one.txt two/two.txt 2> /dev/null | tr '\n' ' ')|$(sent)"
 assert_eq "objects of a submodule (git was ended before it had copied them in): it does not go on to borrow the next one" "1" "$(tries)"
 assert_eq "objects of a submodule (git was ended before it had copied them in): the directory needs nothing of that repository afterwards" "" "$(own_objects)"
+new subs-unpushed 5 9; sub_repo one; with_subs one; subs_at_start
+printf 'only here\n' > "$T/lib/one/one.txt"; git -C "$T/lib/one" commit -q -am "only here"; git -C "$T" commit -q -am "records it"; git -C "$T" push -q origin main 2> /dev/null
+next_allowed; rc=$?
+assert_eq "objects of a submodule (its repository was never given the commit): no directory is made from the copy here" "3|" "$rc|$(cat "$S/out")"
+assert_output_grep "objects of a submodule (its repository was never given the commit): the reason names the submodules" "could not check out the submodules in the directory of #5" "$S/err"
 # which copies are used: the name comes from the commit, and must lead to a repository below the modules folder
 mkdir -p "$S/common/modules/in/objects" "$S/common/modules/empty" "$S/common/out/objects"; ln -s "$S/common/out" "$S/common/modules/link"
 assert_eq "which copies are lent: one below the modules folder that holds objects, for a submodule the commit records" "in lib/in|" "$(python3 -B - "$PLUGIN/scripts/lib" "$S/common" <<'LENT_PY'
