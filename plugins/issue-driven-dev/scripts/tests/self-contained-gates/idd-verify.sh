@@ -18,9 +18,12 @@ require "V2 the block was found" block "$VF" 'tracker-check.py" check'
 as_written V2 "tracker-check"
 issue() { gh_answers "api repos/o/r/issues/$1 -H Accept: application/vnd.github.full+json" "{\"number\":$1,\"title\":\"t\",\"body\":\"$2\",\"body_html\":\"<h2>$2</h2>\",\"labels\":[{\"name\":\"$3\"}]}"; }
 issue 42 "Problem" bug; issue 7 "Children" epic
-vf "s|'<N …>'|'42'|"; assert_eq "V2 an ordinary issue → goes on, and says so" "0|tracker-check: #42 is not a tracker" "$RC|$OUT"
-vf "s|'<N …>'|'42 7'|"; assert_exit "V2 a tracker among the issues → stops" 1 "$RC"; assert_grep "V2 … before a reviewer starts" "Verify stopped: tracker-check exited 3 — no reviewer was started" "$OUT"
-vf "s|'<N …>'|'9'|"; assert_exit "V2 an issue that cannot be read → stops" 1 "$RC"
+vf "s|'<N … or none>'|'42'|"; assert_eq "V2 an ordinary issue → goes on, and says so" "0|tracker-check: #42 is not a tracker" "$RC|$OUT"
+vf "s|'<N … or none>'|'42 7'|"; assert_exit "V2 a tracker among the issues → stops" 1 "$RC"; assert_grep "V2 … before a reviewer starts" "Verify stopped: tracker-check exited 3 — no reviewer was started" "$OUT"
+vf "s|'<N … or none>'|'9'|"; assert_exit "V2 an issue that cannot be read → stops" 1 "$RC"
+# spec: idd-verify, "A review without an issue SHALL get its reviewers" (--pr, --file, --dir, --branch, --commits, --since alone)
+vf "s|'<N … or none>'|'none'|"; assert_eq "V2 no issue was named → nothing to check, goes on" "0|tracker-check: no issue was named, nothing to check" "$RC|$OUT"
+vf "s|'<N … or none>'|''|"; assert_true "V2 an empty value is not \"no issue\" → stops (exit $RC)" "[ $RC -ne 0 ]"
 
 echo "idd-verify Step 0.7: the pull request belongs to the issue ($sh)"
 require "V3 the block was found" block "$VF" 'correspondence broken'

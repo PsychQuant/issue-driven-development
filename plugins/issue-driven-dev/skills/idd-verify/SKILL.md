@@ -864,7 +864,7 @@ TaskCreate(name="triage_followup_issues", description="Step 5b (#753): 對每一
 #### REFD_ISSUES —— 每一種 input mode 都要有值（#315 round 12）
 
 ```bash
-# The issues the caller named, separated by blanks; none when there was no issue (only --pr, --file or --dir)
+# The issues the caller named, separated by blanks; none when no issue was named
 NUMBER='<N … or none>'
 if [ "$NUMBER" = none ]; then NUMBER=""; else NUMBER=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issues="$NUMBER") || exit 1; fi
 # 這個變數被三個地方消費（external-writes 收集器、pointer loop、routing record）。
@@ -885,11 +885,12 @@ if [ -n "$REFD_ISSUES" ]; then echo "REFD_ISSUES=$(printf '%s' "$REFD_ISSUES" | 
 else echo "REFD_ISSUES= (no issue was named; with --pr, Step 0.7 reads them from the pull request)"; fi
 ```
 
-**Tracker（#357）**：使用者指名的 issue 是 tracker（`--bundle-mode` 的 Epic、north-star roadmap）時不驗證，在這裡停下，把下面這一段印的那一行告訴使用者。判定只在 `scripts/tracker-check.py`。只給 `--pr` 而沒有指名 issue 時不跑這一段。
+**Tracker（#357）**：使用者指名的 issue 是 tracker（`--bundle-mode` 的 Epic、north-star roadmap）時不驗證，在這裡停下，把下面這一段印的那一行告訴使用者。判定只在 `scripts/tracker-check.py`。沒有指名 issue 時（只給 `--pr`、`--file`、`--dir`、`--branch`、`--commits` 或 `--since`）`NUMBER` 填 `none`：沒有東西要查，審查照常往下走。
 
 ```bash
 # exit 0 = not a tracker. 3 = a tracker. 1 = could not be read. Both stop. $(…): zsh does not split an unquoted variable.
-NUMBER='<N …>'; GITHUB_REPO='<OWNER/REPO>'
+NUMBER='<N … or none>'; GITHUB_REPO='<OWNER/REPO>'
+if [ "$NUMBER" = none ]; then echo "tracker-check: no issue was named, nothing to check"; exit 0; fi
 LIST=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issues="$NUMBER" repo="$GITHUB_REPO") || exit 1
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/tracker-check.py" check --repo "$GITHUB_REPO" $(printf '%s' "$LIST") || { echo "Verify stopped: tracker-check exited $? — no reviewer was started"; exit 1; }
 ```
