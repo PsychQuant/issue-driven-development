@@ -82,8 +82,8 @@ assert_eq "the same block again changes no byte" "$BEFORE" "$(cksum < "$EXC")"
 write "another block" .more/
 assert_eq "another marker gets a block of its own behind it" \
   "$(printf '# top\n*.log\n'; block_of "$MARKER" .new/; block_of "another block" .more/)" "$(cat "$EXC")"
-{ printf '# top\n'; block_of "$MARKER" .new/; printf '*.log'; } > "$EXC"; write "$MARKER" .new/
-assert_eq "a block that is up to date stays where it is" "$(printf '# top\n'; block_of "$MARKER" .new/; printf '*.log')" "$(cat "$EXC")"
+{ printf '# top\n'; block_of "$MARKER" .new/; printf '*.log'; } > "$EXC"; BEFORE="$(cksum < "$EXC")"; write "$MARKER" .new/
+assert_eq "a block that is up to date stays where it is, and the last line gets no newline" "$BEFORE" "$(cksum < "$EXC")"
 printf '*.log' > "$EXC"; write "$MARKER" .new/
 assert_eq "a last line without its newline is not joined with the block" "$(printf '*.log\n'; block_of "$MARKER" .new/)" "$(cat "$EXC")"
 

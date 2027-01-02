@@ -55,7 +55,8 @@ for sh in $SHELLS; do
   assert_eq "[$sh] an issue that exists: the block goes behind its body" "0|the body
 
 ### Clarity Surface" "$RC|$(sent)"
-  assert_eq "[$sh] ...and only the body was asked for, not whether the issue is open" "issue view 5 --repo o/r --json body --jq .body" "$(head -1 "$GH_LOG")"
+  assert_eq "[$sh] ...and only the body was asked for, not whether the issue is open" "issue view 5 --repo o/r --json body --jq .body" "$(grep '^issue ' "$GH_LOG")"
+  refute_output_grep "[$sh] ...in no other way either" "issues/5" "$GH_LOG"
   run scan NUMBER=6 CLARITY_BLOCK='### Clarity Surface'
   assert_eq "[$sh] an issue that cannot be read: stop, and nothing is written" "1|(nothing written)" "$RC|$(sent)"
   assert_output_grep "[$sh] ...and it names the issue and the repository" "ABORT: Cannot read issue #6 from o/r" "$W/err"
@@ -67,7 +68,7 @@ for sh in $SHELLS; do
   assert_eq "[$sh] the next run reads what was added" "0|first second" "$RC|$(tr '\n' ' ' < "$W/out" | sed 's/ $//')"
   rm "$LIB"; run library
   assert_eq "[$sh] without the library the run stops" "1|" "$RC|$(cat "$W/out")"
-  assert_output_grep "[$sh] ...and says which file is missing" "ABORT: Terminology library missing" "$W/err"
+  assert_output_grep "[$sh] ...and says which file is missing" "ABORT: Terminology library missing: $LIB" "$W/err"
 done
 assert_eq "no step of the skill makes an issue" "" "$(grep -nE 'issue create|gh-egress\.sh"? create' "$SKILL")"
 
