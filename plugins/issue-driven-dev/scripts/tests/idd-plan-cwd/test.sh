@@ -56,7 +56,7 @@ assert_grep "idd-plan: Step 6 forwards --cwd to idd-implement" 'args="#NNN --cwd
 
 # ── idd-all: both rows that dispatch to idd-plan ────────────────────────────
 ROW_M=$(grep -F '| `TYPE=meeting` · `VEXIT=0` |' "$ALL")
-ROW_P=$(grep -F '| `0` · `0` · `Plan` |' "$ALL")
+ROW_P=$(grep -F '| `0` · `Plan` |' "$ALL")
 assert_eq   "idd-all: one meeting dispatch row" 1 "$(printf '%s\n' "$ROW_M" | grep -c .)"
 assert_eq   "idd-all: one Plan dispatch row"    1 "$(printf '%s\n' "$ROW_P" | grep -c .)"
 assert_grep "idd-all: Phase 3m calls idd-plan with --cwd" 'Phase 3m: `/idd-plan #$N --cwd $CWD`' "$ROW_M"

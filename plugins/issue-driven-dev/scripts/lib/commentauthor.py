@@ -12,10 +12,14 @@ cases, and nothing else about a comment makes it count:
 A reader chooses whether case 2 applies to it (closed list; a reader that is not named here reads writers only):
 
   the Diagnosis (lib/diagnosis.py: the actionability gate, rest mode, the close stage)     cases 1 and 2
+  the record of the CI gate for a commit (lib/openpr.py: rest mode, the close stage)        cases 1 and 2
+  the Decision that approves a merge (`close-stage.py run --accept-report`, which also asks that it be
+      the account of a person, not of a GitHub App, #890)                                  cases 1 and 2
   `spec-change.py plan` and `ic` called with `--authors writers-or-operator`
       (idd-implement and the spec contract for the plan, idd-verify for the Implementation Complete)   cases 1 and 2
   `spec-change.py ic` as the close gate calls it (idd-close Step 1.57)                      case 1
-  `meeting-deliverable.py` (the meeting gate of idd-close)                                  case 1
+  `meeting-deliverable.py` (the meeting gate of idd-close, and idd-plan's look for a
+      Meeting Plan that is there already)                                                   case 1
 
 The two close gates keep case 1: closing needs write access, so the account that closes is a writer and case 2
 would add nothing there, and a gate that guards a close is not widened without a need.

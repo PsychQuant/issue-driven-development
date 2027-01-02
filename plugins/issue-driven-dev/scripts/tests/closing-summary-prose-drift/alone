@@ -1,0 +1,1 @@
+It puts .md files into the plugin's root for a moment, which a suite that scans the plugin would read (#466).

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# take-branch.sh — the name idd/<N>-<slug> is taken: which branch does this run of /idd-all work on? (#391)
+# take-branch.sh — the name idd/<N>-<slug> (or idd/<N>) is taken: which branch does this run of /idd-all work on? (#391)
 #
 # Usage: take-branch.sh --cwd <clone> --repo <owner/repo> --branch <name> --default <branch>
 #
@@ -46,11 +46,11 @@ REMOTE=$(tip "refs/remotes/origin/$BRANCH") || REMOTE=""
 [ -n "$LOCAL$REMOTE" ] || stop "there is no branch $BRANCH, here or on origin"
 
 new_branch() { # why
-  local n=2
-  while [ -n "$(tip "refs/heads/$BRANCH-$n")$(tip "refs/remotes/origin/$BRANCH-$n")" ]; do n=$((n + 1)); done
-  g checkout -q --no-overwrite-ignore --no-track -b "$BRANCH-$n" "$BASE" >&2 || stop "could not make $BRANCH-$n from $BASE ($MOVE)"
-  say "$BRANCH $1 → left as it is; a new branch $BRANCH-$n from $BASE"
-  printf '%s\n' "$BRANCH-$n"; exit 0
+  local n=2 stem="${BRANCH%-}"   # idd/<N>-, the name a title without a slug had before #935, gives idd/<N>-2
+  while [ -n "$(tip "refs/heads/$stem-$n")$(tip "refs/remotes/origin/$stem-$n")" ]; do n=$((n + 1)); done
+  g checkout -q --no-overwrite-ignore --no-track -b "$stem-$n" "$BASE" >&2 || stop "could not make $stem-$n from $BASE ($MOVE)"
+  say "$BRANCH $1 → left as it is; a new branch $stem-$n from $BASE"
+  printf '%s\n' "$stem-$n"; exit 0
 }
 
 if [ -n "$LOCAL" ] && [ -z "$REMOTE" ] && g merge-base --is-ancestor "$LOCAL" "$BASE"; then

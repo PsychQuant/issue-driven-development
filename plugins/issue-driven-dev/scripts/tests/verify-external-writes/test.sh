@@ -418,39 +418,29 @@ assert_grep "...and an absent record still reads UNKNOWN there too" \
 refute_grep "no unqualified 'both backends' claim survives" \
   '兩個 backend 都給' "$MD"
 
-# Every manual-fan-out lens prompt must carry it. Counting prompts is still
-# useful — but as a FLOOR (all five), never as an equality against however many
-# happen to be annotated.
-# Count the block PER PROMPT, not globally. The previous form compared a global
-# count against the prompt count — and the global count included the
-# CONTEXT_BLOCK occurrence, so with 5 prompts and 6 occurrences, DELETING one
-# prompt's block still left 5 >= 5 and the test passed. Replacing last round's
-# broken equality with a floor swapped one mutable shape for another.
-# The prompts now carry the PATH, not the text. That is the fix for a defect this
-# very assertion could not see: it required the literal `${EW_BLOCK}` placeholder,
-# and a placeholder in an Agent prompt is substituted by the executing model —
-# or is not, in which case the reviewer reads the four characters `${EW`. Either
-# way the assertion was green. Requiring the path means requiring something the
-# reviewer can act on with its own tool, which is also how the diff is passed.
-MISSING_PROMPTS=$(printf '%s\n' "$MD" | awk '
-  /Diff path: \$VERIFY_DIR\/diff\.patch/ { n++; armed = 1; found[n] = 0; next }
-  armed && /VERIFY_DIR\/ew-block\.md/ { found[n] = 1; armed = 0 }
-  armed && /OUTPUT \(mandatory\)/ { armed = 0 }
-  END { for (i = 1; i <= n; i++) if (!found[i]) miss++; print (miss ? miss : 0) }')
-PROMPTS=$(printf '%s\n' "$MD" | grep -c 'Diff path: \$VERIFY_DIR/diff\.patch')
-require "there are at least five manual lens prompts (guards a vacuous zero)" \
-  bash -c '[ "$0" -ge 5 ]' "$PROMPTS"
-assert_eq "every manual lens prompt is given the block PATH, counted per prompt" "0" "$MISSING_PROMPTS"
-# ...and each one says what to do when the file is not there. Without this the
-# reviewers fail open: a missing file reads as "nothing was written outside the
-# diff", which is the same false-negative direction as everything else in this
-# work.
-UNKNOWN_MISSING=$(printf '%s\n' "$MD" | awk '
-  /Diff path: \$VERIFY_DIR\/diff\.patch/ { n++; armed = 1; found[n] = 0; next }
-  armed && /do NOT treat it as/ { found[n] = 1; armed = 0 }
-  armed && /OUTPUT \(mandatory\)/ { armed = 0 }
-  END { for (i = 1; i <= n; i++) if (!found[i]) miss++; print (miss ? miss : 0) }')
-assert_eq "...and each prompt says a missing file means UNKNOWN, not none" "0" "$UNKNOWN_MISSING"
+# Every prompt of the manual fan-out must carry it. They were five templates that the executing model filled, and two
+# rounds of assertions counted the templates: a literal `${EW_BLOCK}` left unfilled kept them green. They are now built by
+# verify-round.py lens-prompt from the staged file, by the code that builds the codex prompt (#887), so what is checked is
+# what a reviewer reads: suite verify-round builds the five and compares this part with the codex prompt, byte for byte.
+assert_grep "the prompts of the manual lenses are built by the program" 'verify-round.py" lens-prompt --dir "$VERIFY_DIR"' "$MD"
+refute_grep "...and no template is left that names the block by hand" 'External-writes context: $VERIFY_DIR/ew-block.md' "$MD"
+# The six are built here from a round's directory, for a review of files, which needs no commits: the staged block is in
+# each of them, and without the file no lens prompt is written, so a missing file does not read as "nothing was written".
+ROUND=$(mktemp -d "${TMPDIR:-/tmp}/ew-round-XXXXXX") || exit 1
+SIX() { # → how many of the five prompt files of this round hold the block, and whether the codex prompt does
+  local r n=0; rm -f "$ROUND"/prompt_*.md
+  for r in requirements logic security regression devils-advocate; do
+    python3 "$PLUGIN/scripts/verify-round.py" lens-prompt --dir "$ROUND" --role "$r" --profile prose --cwd "$ROUND" --no-range > /dev/null 2>&1
+    echo "NO FINDINGS" > "$ROUND/findings_$r.md"
+    ! grep -q STAGED-BLOCK-MARK "$ROUND/prompt_$r.md" 2>/dev/null || n=$((n + 1))
+  done
+  python3 "$PLUGIN/scripts/verify-round.py" codex-prompt --dir "$ROUND" > /dev/null 2>&1; echo "$n $(grep -c STAGED-BLOCK-MARK "$ROUND/codex-prompt.md")"; }
+echo "=== FILE: a.md ===" > "$ROUND/diff.patch"; echo "SPEC CONTEXT: not used under the prose profile." > "$ROUND/spec-block.md"
+python3 "$PLUGIN/scripts/verify-round.py" context --dir "$ROUND" --issues "" > /dev/null; python3 "$PLUGIN/scripts/verify-round.py" rules --dir "$ROUND" --profile prose --cwd "$ROUND" > /dev/null 2>&1
+echo STAGED-BLOCK-MARK > "$ROUND/ew-block.md"; assert_eq "...and the staged block is in the prompts of all six seats" "5 1" "$(SIX)"
+rm "$ROUND/ew-block.md"; assert_eq "...a block that is not there: no prompt for the five" "0 0" "$(SIX)"
+assert_true "...not one of them is written" "! ls '$ROUND'/prompt_*.md > /dev/null 2>&1"
+rm -rf "$ROUND"
 # The codex prompt holds CONTENT rather than a path, so a file that cannot be read must be said to be missing.
 assert_output_grep "the codex prompt says so when the block is unreadable" \
   'UNAVAILABLE: {missing} could not be read' "$PLUGIN/scripts/verify-round.py"
