@@ -176,6 +176,10 @@ block() { fill "$1"; bash "$WORK/run.sh" 2>/dev/null; }
 export CLAUDE_PLUGIN_ROOT="$PLUGIN"
 for b in ask1.sh ask2.sh ask3.sh ask4.sh ask5.sh; do bash "$WORK/$b" >/dev/null 2>&1; assert_exit "$b with the placeholders left in: stops" 1 $?; done
 repo blocks; change "$R/openspec/changes/idd-7-x"
+block ask1.sh >/dev/null; TAKEN='<yes|no>'; fill ask5.sh; ERR=$(bash "$WORK/run.sh" 2>&1 >/dev/null); RC=$?; TAKEN=yes
+assert_eq "ask5.sh with only LOCK_TAKEN left in: stops and says so, instead of keeping the lock without a word (#443)" \
+  "1|LOCK_TAKEN" "$RC|$(printf '%s' "$ERR" | grep -o LOCK_TAKEN | head -1)"
+rm -f "$R/.claude/.idd/tree-lock"
 assert_eq "the first block takes the tree lock" "→ tree lock: taken|me" "$(block ask1.sh)|$(sed -n 's/^holder=//p' "$R/.claude/.idd/tree-lock" 2>/dev/null)"
 assert_eq "… and says when it was there before" "→ tree lock: held (it was there before)" "$(block ask1.sh)"
 OUT=$(block ask3.sh); assert_eq "the third block shows" "ok|yes" "$(f .status)|$([ -s "$(f .out)" ] && echo yes)"

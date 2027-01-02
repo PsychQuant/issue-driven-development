@@ -346,6 +346,9 @@ record_of() { # run|result|gate JSON (@SHA@: the head of #77) [working tree] →
 bot_review() { # state → a bot reviewed #77 with that state, and commented on it
   printf '{"reviews":{"totalCount":1,"nodes":[{"author":{"login":"rev","__typename":"Bot"},"state":"%s"}]},"comments":{"totalCount":1,"nodes":[{"author":{"login":"rev","__typename":"Bot"}}]}}' "$1" > "$G/pr-people-77.json"
 }
+given_clone() { # issue → a clone of it at $S/given, as a session that may not write into $T makes one (#880)
+  python3 "$PLUGIN/scripts/idd-clone.py" create "$1" --repo-root "$T" --dir "$S/given" > /dev/null 2> "$S/given.err" || cat "$S/given.err" >&2
+}
 set_pr() { # number key=JSON… → those fields of that open pull request replaced in prs-open.json
   python3 - "$G/prs-open.json" "$@" <<'PY'
 import json, sys

@@ -42,7 +42,8 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import gh_rest  # noqa: E402  (split_repo: which repository a URL names)
 import mainworktree  # noqa: E402  (#865)
 
-GIT_ENV_DROPPED = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_PREFIX")
+GIT_ENV_DROPPED = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_PREFIX",
+                   "GIT_CONFIG")   # the last: rest-queue.py asks this module, and starts nothing with it (#667)
 WORKTREES = (".claude", "worktrees")
 PR_LIMIT = 1000   # pull requests asked for in the one list; a list that holds this many may have been cut
 PR_ORDER = ("OPEN", "MERGED", "CLOSED")
@@ -212,6 +213,67 @@ def look(path, standalone=False):
 
 
 CLONE_MARK = "idd-clone-mark"   # in the git directory of a clone idd-clone.py made (its MARK_NAME)
+REST_MARK = "idd-rest-mark"     # the same for the clone rest-queue.py makes for an issue (lib/reststate.py MARK_NAME)
+
+
+def one_origin(one, two):
+    """Whether origin names the same repository in both folders: by host and name, else by the address as it is written, a
+    path by the folder it leads to."""
+    said = []
+    for folder in (one, two):
+        rc, url, _ = git(folder, "remote", "get-url", "origin")
+        if rc != 0 or not url:
+            return False
+        host, name, over_ssh = gh_rest.parse_repo_url(url) or ("", "", False)
+        said.append(((gh_rest._ssh_host(host) if over_ssh else host).lower(), name.lower()) if name
+                    else url if "://" in url else os.path.realpath(os.path.join(folder, url)))
+    return said[0] == said[1]
+
+
+def made_from(cwd):
+    """(top, main): the top of the working tree that holds `cwd`, and the main folder it was made from: for a linked
+    worktree the main working tree, for a clone with one of the two marks above its `root`, for a submodule of either
+    the same submodule there, when it is checked out. None when it is none of these (a main folder, a worktree of a
+    bare repository, no repository). Raises NoMain when it is one and its main folder is not there or cannot be told
+    (#420, #880). The `root` of a mark counts only when it is the top of a git working tree with the origin of the clone:
+    any folder can stand where the main one was before it moved away."""
+    rc, top, _ = git(cwd, "rev-parse", "--show-toplevel")
+    if rc != 0 or not top:
+        return None
+    try:
+        main = mainworktree.find(cwd, git)
+    except mainworktree.NoMain:
+        if git(cwd, "config", "--type=bool", "--get", "core.bare")[1] == "true":
+            return None
+        raise
+    if os.path.realpath(main) != os.path.realpath(top):
+        return top, main
+    rc, gitdir, _ = git(cwd, "rev-parse", "--absolute-git-dir")
+    if rc != 0:
+        raise mainworktree.NoMain(f"git names no git directory for {top}")
+    for name in (CLONE_MARK, REST_MARK):
+        path = os.path.join(gitdir, name)
+        if not os.path.lexists(path):
+            continue
+        try:
+            with open(path, encoding="utf-8") as fh:
+                root = json.load(fh)["root"]
+            there = os.path.isabs(root) and os.path.isdir(root)
+        except (OSError, ValueError, KeyError, TypeError):
+            raise mainworktree.NoMain(f"the mark {path}, which names the main folder of this clone, cannot be read")
+        if not there:
+            raise mainworktree.NoMain(f"{root}, the main folder of the clone {top}, is not there")
+        rc, own, _ = git(root, "rev-parse", "--show-toplevel")
+        if rc != 0 or os.path.realpath(own) != os.path.realpath(root) or not one_origin(root, top):
+            raise mainworktree.NoMain(f"{root}, where the main folder of the clone {top} was, is no working tree of its origin now")
+        return top, root
+    rc, outer, _ = git(cwd, "rev-parse", "--show-superproject-working-tree")
+    step = made_from(outer) if rc == 0 and outer else None
+    if step:
+        there = os.path.join(step[1], os.path.relpath(os.path.realpath(top), os.path.realpath(step[0])))
+        if os.path.lexists(os.path.join(there, ".git")):
+            return top, there
+    return None
 
 
 def looks_bare(path):

@@ -104,11 +104,11 @@ changes, so one more GET; `edit` refuses a pull request. A login GitHub does not
 - **Without a local CI command the remote CI decides.** A new container has no `.claude/.idd/local.json`, so
   `idd-ci-gate.sh` answers 3 (not configured). In a cloud session that counts as remote mode: the run pushes and opens the
   pull request, and the report says that no local CI ran. A gate that fails, times out or cannot run still stops it.
-- **The spec stage needs the `spectra` CLI (#480).** In a repository you can write to, every issue stops at the spec
-  preflight where `spectra` is missing, with the contract's message: after the diagnosis, before anything is
-  implemented. Step 0.35 warns about it at the start. The desktop app that installs the command exists for macOS and Windows, so a Linux container does not
-  have it unless your setup script provides it. Spectra's npm package (`@kaochenlong/spxa`) runs on Linux and names the
-  command `spxa`, which IDD calls when `spectra` is absent (#742): an attended run offers to install it once, and the
+- **The spec stage needs the `spectra` CLI (#480).** In a repository you can write to, Step 0.35 warns when `spectra` is
+  missing, and the spec preflight of Step 0.5 stops the run before anything is made, unless a person attends and npm can
+  install the command, or the issue may be a meeting (#646). The desktop app that installs the command exists for macOS
+  and Windows, so a Linux container does not have it unless your setup script provides it. Spectra's npm package
+  (`@kaochenlong/spxa`) runs on Linux and names the command `spxa`, which IDD calls when `spectra` is absent (#742): an attended run offers to install it once, and the
   setup script below can install it ahead (Node.js 22.14 or newer). A clone you cannot write to needs no Spectra.
 - **What it checks before it posts or pushes (#778).** The rules are in `skills/idd-all/SKILL.md`, section
   〈雲端 session：先看清單〉; the decisions are made where text and commits leave the container. `gh-egress.sh` scans the
@@ -156,7 +156,7 @@ is a call of its own, made by a person after the pull request is merged.
   branch as origin has it now; nothing is checked out.
 - **Not seen is not "none".** When the history cannot be completed, Steps 1, 1.55 and 1.6 say that they did not check. The
   head of a squash-merged pull request is on no branch of a new clone; Step 1.55 fetches it by its commit, and
-  asks origin for branches `idd/N-*` that an earlier run left there.
+  asks origin for the branches `idd/N` and `idd/N-*` that an earlier run left there.
 - **The session's hold counts (#778).** A `security` hold stops the close at the start; with `show-first`, or a match of the
   privacy line, the person sees the whole text and it is sent with `--shown`. Step 6.3 reports a stale document and commits
   nothing.
