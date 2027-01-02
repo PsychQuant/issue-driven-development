@@ -170,6 +170,8 @@ for d in "$M/plugin/tool" "$M/plugin-mcp/tool" "$R/sh-cli"; do
   same "${d#"$W"/}, the prompt is switched off" "$(before "$d" 7; printf %s "$OUT")" "$(before "$d" 7; printf %s "${OUT%%|*}")" "$d" 7 IDD_DISTRIBUTION_SYNC_PROMPT=false
 done
 assert_grep "… the comment says who switched it off" "- **Choice**: prompt skipped (IDD_DISTRIBUTION_SYNC_PROMPT=false, per IC_R011-style rollback)" "$SENT"
+sync "$W" A=1 -- detect --repo-root "$R/sh-mcp" --cwd "$H" --issue 7
+assert_eq "--repo-root names another repository than the one the command runs in, and no --github-repo" "0|mcp|mcp" "$RC|$(field type)|$(field detected)"
 same "no distribution: the switch changes nothing" "n/a||" "$NOT" "$R/plain" 7 IDD_DISTRIBUTION_SYNC_PROMPT=false
 
 echo "B. after the question"
