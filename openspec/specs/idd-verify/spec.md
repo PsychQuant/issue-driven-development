@@ -172,7 +172,7 @@ code:
 ---
 ### Requirement: Codex channel is fully dependency-resolved
 
-`idd-verify`'s codex channel SHALL contain no vendored executable and no model pin: the `codex-call` executable SHALL resolve from the `parallel-ai-agents` plugin that `plugin-dirs.py locate` finds (a declared directory first, then the plugin cache; gated `MIN_PAI` ≥ 2.19.0 — the `codexModel`/`codexEffort` contract floor), and model / effort / max-time governance SHALL resolve per `codex-pro`'s profile contract (gated `MIN_CODEX_PRO` ≥ 0.7.0): `references/defaults.json` as the base layer overlaid, field by field, by the global then project `profile.yaml`. The project layer is `.codex-pro/profile.yaml` exactly in the directory given with `--cwd`; no folder above it is looked at, so a subfolder, a linked worktree without the file and the clone of a rest run have no such layer. One function (`scripts/lib/codexprofile.py`) SHALL do that resolution for the seat and for every probe of it: `idd-verify` SHALL take the three values from `scripts/verify-round.py codex-profile --cwd <project>` and SHALL NOT parse the files itself. A field that a layer leaves empty or null, in any spelling of YAML, is not set there. A value that is not one plain word (one that begins with `-`, or holds a blank), a `max_time` above 3600 seconds (nothing else ends the call of the seat), a file that is there and cannot be read, and a `profile.yaml` that holds a form the function does not read (a flow map, a quoted name, a value on the next line, another spelling of a name, text without any known name at the start of a line) SHALL be refused with the reason, and the layer below SHALL NOT stand in for it.
+`idd-verify`'s codex channel SHALL contain no vendored executable and no model pin: the `codex-call` executable SHALL resolve from the `parallel-ai-agents` plugin that `plugin-dirs.py locate` finds (a declared directory first, then the plugin cache; gated `MIN_PAI` ≥ 2.19.0 — the `codexModel`/`codexEffort` contract floor), and model / effort / max-time governance SHALL resolve per `codex-pro`'s profile contract (gated `MIN_CODEX_PRO` ≥ 0.7.0): `references/defaults.json` as the base layer overlaid, field by field, by the global then project `profile.yaml`. The project layer is `.codex-pro/profile.yaml` exactly in the directory given with `--cwd`; no folder above it is looked at, so a subfolder, a linked worktree without the file and the clone of a rest run have no such layer. One function (`scripts/lib/codexprofile.py`) SHALL do that resolution for the seat and for every probe of it: `idd-verify` SHALL take the three values from `scripts/verify-round.py codex-profile --cwd <project>` and SHALL NOT parse the files itself. A field that a layer leaves empty or null, in any spelling of YAML, is not set there. A value that is not one plain word (one that begins with `-`, or holds a blank), a `max_time` above 3600 seconds (nothing else ends the call of the seat), a file that is there and cannot be read, and a `profile.yaml` that holds a form the function does not read (a flow map, a quoted name, a value on the next line, another spelling of a name, a line at the left edge that is no `name: value`, text without any known name at the start of a line) SHALL be refused with the reason, and the layer below SHALL NOT stand in for it.
 
 The file of the project can come with the commit under review and so choose the seat that reviews it. `codex-profile` SHALL therefore say for each value which layer set it, and the backend description in the Engine line of the report SHALL name the model and the effort of the seat and, when the file of the project set one of them, which one and whether git tracks that file. Resolved values SHALL be passed explicitly — as `codexModel` / `codexEffort` Workflow args on the canonical tier and as explicit `--model` / `--effort` flags on manual-fan-out invocations. A `codex-pro` that is missing, too old or of unknown version, or a `defaults.json` that is missing, unreadable, lacks a value that no profile sets or holds one that is refused, SHALL fail fast with a one-step install instruction and SHALL NOT silently fall back to any hardcoded model.
 
@@ -474,7 +474,7 @@ tests:
 ---
 ### Requirement: The cross-model seat gets everything in one message
 
-`codex-call` has no file tool, so everything the cross-model seat needs SHALL be in the one prompt file `scripts/verify-round.py codex-prompt` assembles: the requirements of the issues, the record of writes outside the diff, the spec context and the diff, the text of others in each between one pair of markers and no more, with a token generated for this run, an occurrence of the token inside the text neutralised. Every sentence IDD writes to a reviewer, what the markers mean and how to read what is between them included, SHALL be outside every pair. A file whose data the step that wrote it has already marked goes in as it stands; one whose text before the first marker is not word for word that of the step, or that has a marker of another name, a marker that is not closed or text of others after a marker, SHALL be marked as a whole. The prompt SHALL NOT ask for a file to be read. A part that cannot be read SHALL be named as unavailable and unknown. The instructions given on the command line SHALL be fixed text: no title, body or other text of an issue is in the command. Both backends send this file. A prompt too large to send is not split or summarised: the call fails and the seat is `not completed`.
+`codex-call` has no file tool, so everything the cross-model seat needs SHALL be in the one prompt file `scripts/verify-round.py codex-prompt` assembles: the requirements of the issues, the record of writes outside the diff, the spec context and the diff, the text of others in each between one pair of markers and no more, with a token generated for this run, an occurrence of the token inside the text neutralised. Every sentence IDD writes to a reviewer, what the markers mean and how to read what is between them included, SHALL be outside every pair. A file whose data the step that wrote it has already marked goes in as it stands; one whose text before the first marker is not word for word that of the step, or that has a marker of another name, a marker that is not closed or text of others after a marker, SHALL be marked as a whole. The prompt SHALL NOT ask for a file to be read. A part that cannot be read SHALL be named as unavailable and unknown, and a changed file whose content the diff does not show as requirement "A changed file whose content the diff does not show is shown or named" says. A diff that is not all UTF-8 SHALL go in all the same, as requirement "A program writes the prompt of each Claude seat" says. The instructions given on the command line SHALL be fixed text: no title, body or other text of an issue is in the command. Both backends send this file. A prompt too large to send is not split or summarised: the call fails and the seat is `not completed`.
 
 #### Scenario: Shell syntax in an issue body
 
@@ -508,19 +508,6 @@ tests:
 | one sentence of IDD and no data (no issue, a profile without the spec checks) | as it stands, without markers |
 | no marker, a marker that is not closed, of another name or a fixed word, other words before it (also after the first words of the step), text after it | marked as a whole |
 | a record of external writes that found nothing | the state between the markers, how to read it before them |
-
-<!-- @trace
-source: idd-349-codex-prompt
-updated: 2026-12-20
-code:
-  - plugins/issue-driven-dev/scripts/idd-edit-helper.py
-  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-edit/SKILL.md
-  - plugins/issue-driven-dev/references/config-protocol.md
-tests:
-  - plugins/issue-driven-dev/scripts/tests/auto-tag/test.sh
-  - plugins/issue-driven-dev/scripts/tests/edit-run/test.sh
--->
 
 ---
 ### Requirement: Reviewers read the requirements apart from the workflow status
@@ -1090,6 +1077,7 @@ On 10 the round SHALL NOT start unnoticed. With `--accept-no-cross-model` the se
 | the profile of the project says `--output`, or two words | that the model in that file cannot be passed on |
 | a profile is not UTF-8, longer than 65536 bytes, a folder or a pipe | that file; a pipe is not waited for |
 | a profile has `{model: mine}`, `"model": mine`, or `model:` with the value on the next line | that line of that file |
+| a profile has `model = mine`, `model` with a full-width colon, or a list that belongs to no name | that line of that file |
 | a profile has `max-time:` or `Model:` | that line, and how the name is written |
 | a profile has every name indented, or only names that are not known | that file, and the names that are |
 
@@ -1218,7 +1206,9 @@ On the manual fan-out the prompt of each of the five Claude seats (the four lens
 
 The file SHALL hold, before any data: the number of its lines and that all of them are read, what the seat is and does, its review rules, the one folder for its probes, and that the report is returned as text with the closing `FINDING` lines; then the checkout, the two commits under review and whether the head is checked out there, and the path of the diff. The devil's advocate SHALL also get the path of the report of every lens. The requirements, the list of earlier rounds, the record of writes outside the diff and the spec checks SHALL be put in by the same code as in the cross-model prompt, so that their text is the same for all six seats; the files kept as attachments of the issues in the checkout under review and in its main working tree SHALL be listed by path; two of one name whose contents differ SHALL both be listed, with the sentence that they differ, and one the diff adds or changes SHALL stand in a list of its own, with the sentence that it is part of the change and no requirement, and SHALL NOT take the place of another one of its name. Text of others (an issue, a comment, a spec, the name of an attachment) SHALL stand only between two markers with a token of the run; a file the prompt names by its path (the diff, a report, an attachment) SHALL be said to be data. The commits SHALL be those `verify-round.py history` was given, which it records in `history.json`; a review of files, which has none, SHALL say `--no-range`. The skill SHALL take them from what is reviewed: for a pull request the start is the merge base with the branch the pull request names as its base, and for `--branch` the head is the head of that branch, whatever is checked out.
 
-An input that is missing, empty or unreadable, or that does not go with the others, SHALL stop the program with exit 2 and the name of what is wrong. The diff goes with the commits when both change the same files and each file has the same content before and after; when the two commits are one, the diff is compared with the working tree. The spec checks go with them when they were run for these two commits. The requirements go with the round when they hold the issue it was made for; `context` SHALL refuse numbers without that issue. When the program stops, no prompt for the seat is left, one of an earlier call included, and the skill SHALL dispatch no reviewer. Nothing SHALL be left out of a prompt without a word. Earlier rounds that could not be read from GitHub do not stop it: the prompt says that there is no list.
+An input that is missing, empty or unreadable, or that does not go with the others, SHALL stop the program with exit 2 and the name of what is wrong. The diff goes with the commits when both change the same files and each file has the same content before and after; when the two commits are one, the diff is compared with the working tree. The spec checks go with them when they were run for these two commits. The requirements go with the round when they hold the issue it was made for; `context` SHALL refuse numbers without that issue. When the program stops, no prompt for the seat is left, one of an earlier call included, and the skill SHALL dispatch no reviewer. The bytes of the diff are those of the files, which need not be UTF-8: they SHALL NOT stop a prompt, each byte that does not read stands as U+FFFD, and the cross-model prompt SHALL say so outside the markers. A diff that cannot be read and one that is empty SHALL have a reason each. Nothing SHALL be left out of a prompt without a word. Earlier rounds that could not be read from GitHub do not stop it: the prompt says that there is no list.
+
+A review without an issue SHALL get its reviewers: the skill SHALL write the record of external writes with the state `(none recorded.)` when the round was made for no issue, there is no pull request, and the list of issues reached the shell and is empty. In any other case an empty list or none SHALL stop the round before the record is written.
 
 A report counts for the diff and the commits its seat's prompt was built for. When a prompt is built for another diff or other commits, the report of that seat SHALL be moved aside in the round's directory, not deleted; the prompt of the devil's advocate SHALL NOT be built while the prompt of a lens is of another diff or other commits than the round. A seat that cannot read its prompt file SHALL answer only `PROMPT NOT READ`; `save` SHALL refuse that text, and the seat counts as one without a report. The coordinator SHALL recover a missing report of a lens before it builds the prompt of the devil's advocate.
 
@@ -1264,6 +1254,39 @@ Under a built-in profile other than `code` the program SHALL take the text of th
 | the devil's advocate, and the diff was taken again after the prompt of a lens was built | exit 2 |
 | the earlier rounds could not be read from GitHub | a prompt that says so |
 | the round's directory is gone | exit 4 |
+
+#### Scenario: The change has a line that is not UTF-8
+
+- **GIVEN** a change of a Big5 text, whose bytes git writes into `diff.patch` as they are
+- **WHEN** the prompts of the six seats are built
+- **THEN** each of them is there, and no reviewer is missing for it
+
+##### Example: what a prompt does with the bytes of the diff
+
+| `diff.patch` | A prompt of a Claude seat | The cross-model prompt |
+| --- | --- | --- |
+| UTF-8 | names the file | the text |
+| one line that is not UTF-8 | names the file | the text, U+FFFD for each byte that does not read, and a sentence that says so |
+| the same, without a file of the change | exit 2, that file is named | — |
+| a document under `--no-range`, then the same with one other byte that is not UTF-8 | names the file; the report on the first is moved aside | — |
+| not there | exit 2, it could not be read | exit 2 |
+| empty | exit 2, it is empty | a prompt that says so |
+
+#### Scenario: A review without an issue
+
+- **GIVEN** `/idd-verify` called without an issue and without a pull request
+- **WHEN** the steps before the reviewers have run
+- **THEN** the record of external writes says that nothing is recorded, and the four lenses get their prompts
+
+##### Example: which record of external writes a round gets
+
+| The round | `REFD_ISSUES` | Pull request | Result |
+| --- | --- | --- | --- |
+| made for no issue | empty | none | a record with `(none recorded.)` |
+| made for no issue | did not reach the shell | none | refused, no record |
+| made for no issue | empty | 9 | refused, no record |
+| made for no issue | `7 8`, those the pull request names | 9 | a record of both |
+| made for issue 7 | empty | none | refused, no record |
 
 #### Scenario: The diff and the commits are of two changes
 
@@ -1345,3 +1368,56 @@ Before anything else `check` SHALL remove the record of the same commit and the 
 | the probe ran without `--dir`, or the last one said available | none, and the reason is printed |
 | the seat was declined | none, and nothing is printed |
 | the checkout has no state folder | none, and nothing is made there |
+
+---
+### Requirement: The diff-freshness gate reads the reviewed source again
+
+Before the findings of a review of commits are merged, `idd-verify` SHALL read the head of what was reviewed again and compare it with `FROZEN_SHA`, the head that was recorded when the diff was taken: for a pull request its head on GitHub, for `--branch` the head of that branch, and only for a review of the local checkout (`--commits`, `--since`, a change that is not committed) `HEAD`. When they differ, the findings SHALL NOT be merged, and the block SHALL end with a non-zero exit. The block SHALL carry every value it reads as a single-quoted value: the source, `FROZEN_SHA`, the number of the pull request, its repository, and the branch. It SHALL end with a non-zero exit and say that nothing was compared when the source is anything but `pr`, `branch` or `local`, when `FROZEN_SHA` is no commit, or when the head of the source could not be read: `HEAD` never stands in for a source that was not named, and a head that could not be read is not one that moved.
+
+A value that a later step needs SHALL be printed by the step that found it, since the later step runs in another shell. For a pull request that is, with the two commits, what was checked out before; the step that restores it SHALL carry it as a single-quoted value and SHALL fail when it was not filled in.
+
+#### Scenario: The source did not reach the gate
+
+- **GIVEN** a review of a pull request whose head is checked out, and a commit pushed to it while the reviewers read
+- **WHEN** the gate runs with the placeholder of its source left as written
+- **THEN** it ends with a non-zero exit and says that nothing was compared, and does not compare `HEAD` with itself
+
+##### Example: what the freshness gate compares
+
+| Source | `FROZEN_SHA` | What it is compared with | Result |
+| --- | --- | --- | --- |
+| `branch` | the head of the branch, another branch is checked out | the head of that branch | goes on |
+| `branch` | an earlier head | the head of that branch | refused, a non-zero exit |
+| `branch` | any; the branch is gone or its name was not filled in | nothing | a non-zero exit |
+| `pr` | the head of the pull request, another commit is checked out | the head on GitHub | goes on |
+| `pr` | the commit that is checked out; the pull request got another one | the head on GitHub | refused, a non-zero exit |
+| `pr` | any; the head cannot be read, or the pull request or its repository was not filled in | nothing | a non-zero exit |
+| `local` | `HEAD` | `HEAD` | goes on |
+| not filled in, empty, or `commits` | any | nothing | a non-zero exit |
+| `branch` | not filled in or empty | nothing | a non-zero exit |
+
+---
+### Requirement: A changed file whose content the diff does not show is shown or named
+
+git prints only `Binary files … differ` for a file it takes for a binary one, and one NUL byte or an attribute that comes with the change is enough for that. A reviewer SHALL NOT take such a file for reviewed without having read it. This holds for a diff from git and for one from `gh pr diff`.
+
+Before the prompts are built, the skill SHALL run `scripts/verify-round.py show-text` with the two commits under review. For each such file it SHALL ask git for the lines (`--text --no-textconv`) and put them into `diff.patch` in place of that part when they are text: at most one byte in a hundred is a control character other than tab, line feed, form feed, carriage return, backspace and escape. What it puts in SHALL be at most 200,000 bytes for one diff; a file that does not fit stays as it was. A NUL byte SHALL stand as `␀` in the diff. When git cannot say, `show-text` SHALL exit 3 and leave the diff as it was, and the round goes on. The diffs the skill takes with git SHALL be taken with `--no-textconv`.
+
+`codex-prompt` and `lens-prompt` SHALL name, outside the diff and between markers of their own, each changed file whose content the diff still does not hold: one for which it has only that line, an encoded patch, or a pointer of git-lfs. They SHALL tell the Claude seats to open it, and the cross-model seat, which cannot, that it is not reviewed; the cross-model prompt SHALL NOT say then that everything is in it. A file a seat did not read SHALL be recorded as UNKNOWN, with the line `FINDING INFO: not reviewed: <path>`. The rules of every seat under the `code` profile SHALL say the same, so that the seats of the workflow engine get it too. A review of files without commits names none.
+
+#### Scenario: git shows a changed script as a binary file
+
+- **GIVEN** a change whose own attributes make git print `Binary files … differ` for a shell script it changes, and which also changes a picture
+- **WHEN** `show-text` has run and the prompts are built
+- **THEN** the lines of the script are in the diff, and each prompt names the picture as content that is not shown
+
+##### Example: which content a prompt shows or names
+
+| The changed file, for which the diff has only `Binary files … differ` | After `show-text` | In the prompts |
+| --- | --- | --- |
+| a script the attributes of the change turn off the diff for; changed, added, or renamed and changed | its lines are in the diff | not named |
+| a text with one NUL byte | its lines are in the diff, `␀` for the byte | not named |
+| a picture, or a text in UTF-16 | as it was | named |
+| a script whose lines are more than 200,000 bytes | as it was | named |
+| none: the diff has the pointer of git-lfs | as it was | named |
+| any of them, when `show-text` did not run or exited 3 | as it was | named |

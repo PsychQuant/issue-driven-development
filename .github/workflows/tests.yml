@@ -45,13 +45,23 @@ jobs:
       - name: Run spectra-archive-post-ic tests
         if: matrix.shard == 1
         run: bash .claude/scripts/tests/spectra-archive-post-ic/test.sh
+  # What a new user installs (#998): every plugin of marketplace.json at a released version. The suite marketplace-pins
+  # tests the program without the network; this job runs it on the real file and asks GitHub for the tag or the commit.
+  marketplace-pins:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Every plugin installs a released version
+        run: python3 scripts/marketplace-pins.py check
   bash32:
     # macOS ships bash 3.2 as /bin/bash, and the plugin's scripts run with it on a Mac without another bash. The job
     # above has bash 5 only. These suites broke under 3.2 once (#532, #785), and the last two run the gate script, which
     # is new shell code that every routing skill calls (#370); they run here with bash 3.2 first on PATH,
-    # so that every nested `bash` is 3.2 as well.
-    runs-on: macos-latest
-    timeout-minutes: 40
+    # so that every nested `bash` is 3.2 as well. Intel: pull requests waited for hours for an Apple silicon runner, and
+    # GitHub cancelled their jobs (#972). 60 minutes: close-stage alone takes 28 there.
+    runs-on: macos-26-intel
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -65,11 +75,21 @@ jobs:
           export PATH="$RUNNER_TEMP/bash32:$PATH"
           bash --version | head -1
           bash -c '[ "${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}" = 3.2 ]' || { echo "the bash on PATH is not 3.2"; exit 1; }
+          # Three lanes at the same time: one after the other they took 59 of the 60 minutes on an Intel runner. A lane
+          # says when a suite is over, and the output follows suite by suite at the end; a suite without a result has failed.
+          suites=(close-stage rest-queue actionability-gate spec-wrapper-contract gate-live-path bundle-epic-create reply-calibrate-header actionability-gate-script idd-list-groups)
+          out="$RUNNER_TEMP/bash32-out"; mkdir -p "$out"
+          lane() {
+            for s in "$@"; do
+              if bash "plugins/issue-driven-dev/scripts/tests/$s/test.sh" > "$out/$s.log" 2>&1; then touch "$out/$s.ok"; fi
+              echo "$s is over"
+            done
+          }
+          lane "${suites[0]}" & lane "${suites[1]}" & lane "${suites[@]:2}" & wait
           rc=0
-          for s in actionability-gate spec-wrapper-contract gate-live-path close-stage rest-queue bundle-epic-create reply-calibrate-header actionability-gate-script idd-list-groups; do
-            echo "::group::$s"
-            bash "plugins/issue-driven-dev/scripts/tests/$s/test.sh" || { echo "::error::$s failed under bash 3.2"; rc=1; }
-            echo "::endgroup::"
+          for s in "${suites[@]}"; do
+            echo "::group::$s"; cat "$out/$s.log"; echo "::endgroup::"
+            [ -e "$out/$s.ok" ] || { echo "::error::$s failed under bash 3.2"; rc=1; }
           done
           exit "$rc"
   # The Swift package (#896): built and tested on Linux and on macOS, apart from the suites so that it does not slow
@@ -148,7 +168,7 @@ jobs:
           "$IDD_TEST_BIN" version
           bash plugins/issue-driven-dev/scripts/run-all-tests.sh
   swift-macos:
-    runs-on: macos-26
+    runs-on: macos-26-intel   # see bash32 (#972)
     timeout-minutes: 30
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer

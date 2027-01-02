@@ -64,9 +64,14 @@ Claude plugin commands are the canonical install and dependency-management surfa
 Examples:
 
 ```bash
+claude plugin marketplace add anthropics/claude-plugins-official
+claude plugin marketplace add PsychQuant/parallel-ai-agents
+claude plugin marketplace add PsychQuant/codex-pro
 claude plugin marketplace add PsychQuant/issue-driven-development
 claude plugin install issue-driven-dev@issue-driven-development
 ```
+
+All four marketplaces are needed: the plugin does not load while one of its dependencies is missing.
 
 Detection helpers may inspect Claude plugin cache paths only where the relevant skill documents that trust model.
 

@@ -52,7 +52,7 @@
 
 探測解析不到 model 時照樣問一次，不帶 `--model`：自己有預設 model 的 `codex-call` 仍答得出額度。那一行先寫 `no model could be resolved (<原因>), asked without one:`，再寫答案；結束碼的意思不變。要求 `--model` 的 `codex-call` 會拒絕，答案是 11，原因就在那一行裡。解析得到而答案是 11 時，那一行先寫 `asked with the model <model> (<來自哪一層>):`：Codex 不認得的 model 會被拒絕，額度用完也就看不出來。這些字都放在答案前面，行尾不變。
 
-解析不到的情況：codex-pro 沒有安裝、太舊或讀不出版本；檔案讀不出來、不是一般檔案、超過 64 KB、不是 UTF-8 或 JSON；沒有一層寫 model；最高的那一層寫的不是一個 model 名稱的樣子（例如以 `-` 開頭或含空白）；`profile.yaml` 用了這支程式不讀的寫法。`profile.yaml` 只讀行首的 `名稱: 值`，值可以加引號與註解；空的值、`~`、`null`、`Null`、`NULL` 是沒有設定。大括號的寫法、加引號的名稱、寫到下一行的值、`max-time` 或 `Model` 這類別的拼法、有內容卻沒有一個認得的名稱（例如全部縮排），都拒絕並寫明是哪一行或哪一個檔案。最後這兩種不會退回下面那一層。`defaults.json` 的任何問題都附安裝指令。
+解析不到的情況：codex-pro 沒有安裝、太舊或讀不出版本；檔案讀不出來、不是一般檔案、超過 64 KB、不是 UTF-8 或 JSON；沒有一層寫 model；最高的那一層寫的不是一個 model 名稱的樣子（例如以 `-` 開頭或含空白）；`profile.yaml` 用了這支程式不讀的寫法。`profile.yaml` 只讀行首的 `名稱: 值`，值可以加引號與註解；空的值、`~`、`null`、`Null`、`NULL` 是沒有設定。大括號的寫法、加引號的名稱、寫到下一行的值、`max-time` 或 `Model` 這類別的拼法、頂格卻不是 `名稱: 值` 的一行（例如 `model = x`，或寫成全形冒號）、有內容卻沒有一個認得的名稱（例如全部縮排），都拒絕並寫明是哪一行或哪一個檔案。最後這兩種不會退回下面那一層。`defaults.json` 的任何問題都附安裝指令。
 
 額度用完時，等幾分鐘沒有用，而少了這一席的每一輪都不會自動合併。所以在花掉一輪之前先說：
 
@@ -102,6 +102,11 @@ manual fan-out 的五份 prompt 由 `lens-prompt --role <席位>` 從這一輪�
 - **diff 只給路徑**：這五席有檔案工具，diff 可以很大。讀檔工具會把長的檔分頁，所以第一行寫明總行數，任務、規則與交報告的格式都排在資料前面。
 - **受審的 commit 不用再打一次**：`history` 把 `--base` 與 `--head` 記在 `history.json`。`lens-prompt` 確認兩個 commit 都在 `--cwd` 的 checkout 裡，並寫明 head 是不是目前 checkout 的那一個。沒有 commit 的審查（`--file`、`--dir`）要明說 `--no-range`。
 - **diff 與 commit 要是同一個改動**：`lens-prompt` 把 `diff.patch` 與 `git diff <base> <head>` 比對：改到的檔相同，每個檔改動前後的內容也相同（比 `index` 行的 blob，所以只多一個 commit、改的是同一個檔也看得出來）。改名、引號、前綴的寫法不影響。兩個 commit 相同時是還沒 commit 的改動，與工作樹比；沒有被追蹤的新檔可以在 diff 裡。對不上時列出是哪些檔。常見的原因：re-freeze 只重取了 diff；`--branch` 指的不是目前 checkout 的 branch 而 `FROZEN_SHA` 取了 `HEAD`；疊在別的 PR 上的 PR，起點卻從預設 branch 算。
+- **不是 UTF-8 的內容**：git 把檔案的位元組原樣寫進 `diff.patch`，所以改到 Big5 之類的檔時 diff 不全是 UTF-8。這不會讓一輪停下（#887）：比對與 `codex-prompt.md` 裡，讀不懂的位元組以 U+FFFD 代替，`codex-prompt.md` 在標記外面說明這件事；Claude 席位讀的是原檔。`diff.patch` 讀不到與是空的，停下時各說各的。
+- **diff 沒有寫出內容的檔**：git 判斷一個檔是 binary 時只印一行 `Binary files … differ`。檔裡有一個 NUL byte、或 PR 自己的 `.gitattributes` 這樣設定，文字檔也會變成這樣；`gh pr diff` 也一樣（#887）。兩道處理：
+  - `show-text` 在 `history` 之前跑，三種來源的 diff 都適用。它問 git 那個檔的內容（`--text --no-textconv`），是文字就換掉那一行。控制字元超過百分之一（圖片、壓縮檔、UTF-16）不算文字；一份 diff 總共最多補 200,000 bytes，超過的檔不補。NUL byte 寫成 `␀`，因為讀檔工具可能因為一個 NUL 拒讀整份 diff。它失敗時（結束碼 3）不改 `diff.patch`，照常往下。
+  - 還是沒有內容的檔（包括 `GIT binary patch` 與 git-lfs 的 pointer），`lens-prompt` 與 `codex-prompt` 在 `NOT SHOWN` 逐一點名，檔名在標記裡。Claude 席位要自己打開；跨模型那一席打不開。沒有讀到的檔記為 UNKNOWN，並以 `FINDING INFO: not reviewed: <path>` 回報。同一條規則也在 `rules` 裡，所以 workflow 引擎的 lens 也收到。
+- **沒有 issue 的審查**：這一輪的目錄不是為某張 issue 建的、沒有 PR、`REFD_ISSUES` 傳到了那個 shell 而且是空的，三者都成立時 `ew-block.md` 寫 `(none recorded.)`，照常派席；其他的空清單照舊停下。
 - **附件**：列出每張 issue 的 `.claude/.idd/attachments/issue-<N>/` 裡磁碟上有的檔。linked worktree 裡沒有未追蹤的檔，所以主工作目錄也找；同名而內容相同的只列一次，內容不同時兩份都列並說明。受審的改動自己帶進來的檔（或把那個資料夾換成 link）不是需求：另外列一段，不會取代主工作目錄裡同名的那一份。
 - **少了什麼就停，不漏掉**：diff、需求、diff 外的寫入、規格對照、規則是空的或讀不到；commit 不明、不在 checkout 裡，或與 diff 不是同一個改動；這一輪是為某張 issue 建的而 `context.md` 沒有它（`context` 自己也會拒絕）；`history.json` 記著之前的輪而 `settled.md` 不見；規則與 `settled.md` 對不上（`rules` 在 `history` 之前跑）；`spec-block.md` 是別的 profile 或別的 commit 的；Devil's Advocate 要讀的報告少一份。以 2 結束，說明少了哪一項，舊的那一份 prompt 也刪掉，不會被誤派。跨模型那一席照舊寫 `UNAVAILABLE`：引擎也用它的 prompt，那條路不經過 `lens-prompt`。
 - 之前各輪讀不到（`history` 以 3 結束）時照常產生，prompt 寫明這次沒有清單。
@@ -115,6 +120,7 @@ manual fan-out 的五份 prompt 由 `lens-prompt --role <席位>` 從這一輪�
 - `codex-call` 那一端沒有檔案工具。`codex-prompt` 把需求、diff 外的寫入、規格對照、diff 組成一份檔案，每一部分的資料各用一個隨機產生的標記包住，只包一層，內文出現的標記會被換掉；讀不到的部分寫 `UNAVAILABLE`。`context.md`、`settled.md`、`ew-block.md`、`spec-block.md` 由寫它的那一步包好，`codex-prompt` 認得就原樣放進去：再包一層，IDD 自己寫的說明就落在外層標記之內，被回報成注入（#872）。認法從嚴：第一個標記之前與那一步寫的字完全相同、標記是那一步的名稱、每一對都有關上、標記之後沒有 IDD 以外的字；有一項不符就在這裡再包一層。怎麼讀標記裡的內容，一律寫在標記之外。提示太大時不切分、不摘要，`codex-call` 失敗就記為沒有完成。
 - `codex-seat` 產生一支程式，代替 `codex-call` 執行，原樣轉交引數、輸出與結束碼，並記下呼叫怎麼結束。引擎只給 diff 的路徑，這支程式換成完整的那一份，兩個 backend 的輸入相同。
 - 狀態只有三種：`completed`（結束碼 0 而且有文字）、`not completed`（其他所有結果，包括沒有紀錄）、`not run`（`seat --skipped`）。它說的是呼叫有沒有完成，不是審得好不好；兩個 backend 都把 codex 的原文留在 `codex.md`，提示檔要求它以 `FINDING` 行或 `NO FINDINGS` 結尾；回「無法審查」而沒有這種行時，`severity not checked` 會擋下自動合併，不論引擎的陣列怎麼說。
+- 引擎用一筆 INFO finding 說這一席沒有結果，title 有兩種（#966，`scripts/lib/quotaseat.py`）：`cross-model pass incomplete` 是 `codex-call` 回報了失敗，原因在 body；`cross-model agent did not complete` 是驅動 `codex-call` 的 agent 自己沒跑完（出錯或被略過）。報告任何地方出現任一種，`verify-gate.py` 就回 `process_gaps`，`Round check:` 寫 `completed` 時也一樣。額度用完只用第一種；有第二種的報告，`only_quota_gap` 是 false，不留〈只差這一席的紀錄〉。
 
 ## 貼出前的檢查（#489、#537、#643）
 

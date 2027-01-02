@@ -112,6 +112,8 @@ EOF
 PASS_LINE="**PASS** — 0 blocking, 0 follow-up"
 SEATLESS="without the cross-model seat (its quota was used up)"   # #890: how a decision, and a report, name that one gap
 ONLY_GAP="codex: cross-model pass incomplete — its quota is used up"
+SEAT_WAY="a person may decide to merge without that seat, and the close stage then merges (references/close-stage-rerun.md, #890)"
+SINCE_DIAGNOSIS="on 2026-01-02, after the earliest Diagnosis still on the issue was posted (2026-01-01)"   # #350: when a comment was deleted
 LEFT="**FAIL** — 0 blocking, 1 in-scope fix"   # #607: a PASS with an incomplete coverage line is unparseable to the gate
 base_of() { git -C "$C" merge-base origin/main "$1"; }
 
@@ -570,7 +572,7 @@ run_stage; stop_case "the issue text edited by someone else after the run starte
 pr_scenario deleted-after; echo '{"data":{"repository":{"issue":{"state":"OPEN","author":{"login":"me"},"editor":null,"userContentEdits":{"nodes":[]},"timelineItems":{"totalCount":5,"filteredCount":1,"nodes":[{"__typename":"CommentDeletedEvent","createdAt":"2099-01-01T00:00:00Z","deletedCommentAuthor":{"login":"stranger"}}]}}}}}' > "$S/gh/authors.json"
 run_stage; stop_case "a comment deleted after the run started (r4 #4)" "was deleted after the run started"
 pr_scenario deleted-before; echo '{"data":{"repository":{"issue":{"state":"OPEN","author":{"login":"me"},"editor":null,"userContentEdits":{"nodes":[]},"timelineItems":{"totalCount":5,"filteredCount":1,"nodes":[{"__typename":"CommentDeletedEvent","createdAt":"2020-01-01T00:00:00Z","deletedCommentAuthor":{"login":"stranger"}}]}}}}}' > "$S/gh/authors.json"
-run_stage; merged_case "a comment deleted before the run started"
+run_stage; merged_case "a comment deleted before the run started, and before its Diagnosis"
 pr_people() { # partial PR JSON, merged over the defaults (author me, nothing else)
   python3 - "$S/gh/pr-people.json" "$1" <<'EOF'
 import json, sys
@@ -621,6 +623,47 @@ pr_scenario issue-labelled; issue_meta_json '{"timelineItems":{"totalCount":5,"f
 stop_case "a label added to the issue by a teammate (r5 #6)" "labelled the issue"
 pr_scenario issue-many; issue_meta_json '{"timelineItems":{"totalCount":154,"filteredCount":150,"nodes":[{"__typename":"LabeledEvent","createdAt":"2099-01-01T00:00:00Z","actor":{"login":"me","__typename":"User"}}]}}'; run_stage
 stop_case "more issue events than one read returns, all after the run began (r5 #2)" "more entries than one read returns"
+# spec-example: idd-pr-hitl-modes / a comment deleted before the run began
+# spectra-scenario: idd-pr-hitl-modes / An outsider deletes a comment before the run begins / a comment deleted before the run began
+# #350: a run can go by a Diagnosis older than itself. The one of the fixture is of 2026-01-01.
+old_diagnosis() { # login association → a Diagnosis of 2025-12-01 in front of the one of the fixture
+  python3 - "$S/gh/comments.json" "$1" "$2" <<'EOF'
+import json, sys
+p, login, assoc = sys.argv[1:4]; cs = json.load(open(p)); t = "2025-12-01T00:00:00Z"
+json.dump([dict(cs[0], id=70, node_id="IC_70", user={"login": login, "type": "User"}, author_association=assoc, created_at=t, updated_at=t)] + cs, open(p, "w"))
+EOF
+}
+issue_events() { # count ["type login time[;type login time…]"] → the newest events of the issue, and how many there are
+  issue_meta_json "$(python3 - "$@" <<'EOF'
+import json, sys
+nodes = []
+for row in sys.argv[2].split(";") if len(sys.argv) > 2 else []:
+    kind, who, at = row.split()
+    who = None if who == "-" else {"login": who}
+    nodes.append({"__typename": kind, "createdAt": at, **({"deletedCommentAuthor": who} if kind == "CommentDeletedEvent" else {"actor": dict(who, __typename="User")})})
+print(json.dumps({"timelineItems": {"totalCount": 200, "filteredCount": int(sys.argv[1]), "nodes": nodes}}))
+EOF
+)"
+}
+pr_scenario deleted-since-diagnosis; issue_events 1 "CommentDeletedEvent stranger 2026-01-02T00:00:00Z"; run_stage; stop_case "a comment deleted between the Diagnosis and the run" "a comment by stranger was deleted $SINCE_DIAGNOSIS"
+pr_scenario deleted-since-unknown; issue_events 1 "CommentDeletedEvent - 2026-01-02T00:00:00Z"; run_stage; stop_case "… by an account GitHub does not name" "a comment by an unknown account was deleted $SINCE_DIAGNOSIS"
+pr_scenario deleted-since-own; issue_events 1 "CommentDeletedEvent me 2026-01-02T00:00:00Z"; run_stage; merged_case "… one of this account"
+pr_scenario labelled-since-diagnosis; issue_events 1 "LabeledEvent teammate 2026-01-02T00:00:00Z"; run_stage; merged_case "a label a teammate added between the Diagnosis and the run"
+pr_scenario deleted-then-diagnosed; add_comment me diag-simple -1800; issue_events 1 "CommentDeletedEvent stranger 2026-01-02T00:00:00Z"; run_stage; stop_case "a comment deleted between two Diagnoses, both before the run" "a comment by stranger was deleted $SINCE_DIAGNOSIS"
+pr_scenario deleted-then-rediagnosed; add_comment me diag-simple 0; issue_events 1 "CommentDeletedEvent stranger 2026-01-02T00:00:00Z"; run_stage; stop_case "… the second Diagnosis is one of this run" "a comment by stranger was deleted $SINCE_DIAGNOSIS"
+pr_scenario deleted-before-both; add_comment me diag-simple 0; issue_events 1 "CommentDeletedEvent stranger 2025-12-31T00:00:00Z"; run_stage; merged_case "a comment deleted before the earliest Diagnosis"
+pr_scenario deleted-after-teammates; old_diagnosis teammate MEMBER; issue_events 1 "CommentDeletedEvent stranger 2025-12-20T00:00:00Z"; run_stage; stop_case "the earliest Diagnosis is one of a teammate" "was deleted on 2025-12-20, after the earliest Diagnosis still on the issue was posted (2025-12-01)"
+pr_scenario deleted-in-the-wait; issue_events 1 "CommentDeletedEvent stranger 2026-01-02T00:00:00Z"; mv "$S/gh/authors.json" "$S/later.json"; printf 'cp "%s" "%s"\n' "$S/later.json" "$S/gh/authors.json" > "$S/gh/on-checks.sh"; run_stage
+stop_case "such a deletion that GitHub shows only right before the merge" "a comment by stranger was deleted $SINCE_DIAGNOSIS"
+pr_scenario events-since-diagnosis; issue_events 150 "CommentDeletedEvent me 2026-01-02T00:00:00Z;CommentDeletedEvent me 2099-01-01T00:00:00Z"; run_stage; stop_case "more deleted comments than one read returns, the oldest read is newer than the Diagnosis" "more entries than one read returns"
+pr_scenario events-before-diagnosis; issue_events 150 "CommentDeletedEvent me 2025-12-31T00:00:00Z;CommentDeletedEvent me 2099-01-01T00:00:00Z"; run_stage; merged_case "… and the oldest read is older than the Diagnosis"
+# A long timeline: its events since the Diagnosis do not hide the deleted comments, which are then read alone.
+long_timeline() { mv "$S/gh/authors.json" "$S/gh/deletions.json"; issue_events 150 "LabeledEvent me 2026-01-02T00:00:00Z"; }   # what issue_events wrote becomes the answer about deleted comments
+pr_scenario events-long; issue_events 0; long_timeline; run_stage; merged_case "150 events since the Diagnosis, and no comment was deleted"
+pr_scenario events-long-deleted; issue_events 1 "CommentDeletedEvent stranger 2026-01-02T00:00:00Z"; long_timeline; run_stage; stop_case "… and one was, which the newest events hide" "a comment by stranger was deleted $SINCE_DIAGNOSIS"
+pr_scenario events-long-unread; issue_events 0; long_timeline; echo '{"data":{"repository":{"issue":null}}}' > "$S/gh/deletions.json"; run_stage; stop_case "… and the deleted comments cannot be read" "could not read the issue's deleted comments"
+# spec-example: idd-pr-hitl-modes / timeline answers and the result
+# spectra-scenario: idd-pr-hitl-modes / A PR whose only timeline entries are its commits / timeline answers and the result
 # 2026-11-10: GitHub's totalCount counts every timeline entry (commits, comments); the entries that match the filter are
 # counted by filteredCount. The first two answers were recorded from a sandbox PR and its issue.
 pr_scenario real-pr-timeline; cp "$FX/real-pr-one-commit.json" "$S/gh/pr-people.json"; run_stage
@@ -873,10 +916,34 @@ a job with another check run|not-acquired|||j["check_run_url"] = "https://api.gi
 the job is no object|not-acquired|||j = [j]
 an annotation without text|not-acquired|||a[0]["message"] = None
 EOF
+# spec-example: idd-pr-hitl-modes / GitHub does not answer about a check
+# spectra-scenario: idd-pr-hitl-modes / GitHub does not answer about a job that did not start / GitHub does not answer about a check
+# A read that fails says nothing about the commit: the stage stops, records no failure of it, and can run again by itself.
+not_recorded() { # name reason-substring
+  stop_case "$1" "$2"
+  assert_eq "$1: the local gate does not run, nothing is recorded, the stage can run again" "0 anytime []" "$(local_runs) $(printf '%s' "$OUT" | field rerun) $(state_val 'st.get("ci_failures") or []')"
+}
 pr_scenario doubt-no-annotations; job_answer not-acquired bash32 51; rm "$S/gh/annotations-51.json"; checks 1 1 bash32:cancel:51; local_gate 0 0; run_stage
-stop_case "annotations that cannot be read" "failed: bash32"; assert_eq "annotations that cannot be read: no fallback" 0 "$(local_runs)"
+not_recorded "annotations that cannot be read" "not known: bash32 (whether its job started cannot be read: gh: Not Found (HTTP 404))"
+while IFS='|' read -r code said hint <&3; do
+  pr_scenario "unread-$code-${said//[^A-Za-z]/-}"; job_answer not-acquired bash32 51; rm "$S/gh/job-51.json"; echo "gh: $said (HTTP $code)" > "$S/gh/job-51.err"; checks 1 1 bash32:cancel:51; local_gate 0 0; run_stage
+  not_recorded "GitHub answers $code ($said)" "not known: bash32 (whether its job started cannot be read: gh: $said (HTTP $code))"
+  assert_eq "GitHub answers $code ($said): whether the reason sends the person to the token" "$hint" "$(printf '%s' "$OUT" | field reason | grep -c "check that the token of gh may read Actions and Checks")"
+done 3<<'EOF'
+403|Resource not accessible by integration|1
+404|Not Found|1
+403|API rate limit exceeded for user ID 1.|0
+502|Server Error|0
+EOF
 pr_scenario doubt-no-job; job_answer not-acquired bash32 51; rm "$S/gh/job-51.json"; checks 1 1 bash32:cancel:51; local_gate 0 0; run_stage
-stop_case "a job that cannot be read" "failed: bash32"
+not_recorded "a job that cannot be read" "not known: bash32 (whether its job started cannot be read: gh: Not Found (HTTP 404))"
+job_answer not-acquired bash32 51; rm -f "$S/gh/checks.count"; retry_stage; merged_status "a job that could not be read, and says at the next try that it never started: no word of a person is needed"
+pr_scenario unread-and-failed; job_answer not-acquired bash32 51; rm "$S/gh/job-51.json"; job_answer ran-and-failed suites 52; checks 1 1 bash32:cancel:51 suites:fail:52; local_gate 0 0; run_stage
+stop_case "one job cannot be read, and one check failed" "failed: suites; not known: bash32 (whether its job started cannot be read: gh: Not Found (HTTP 404))"
+assert_eq "one job cannot be read, and one check failed: only the failure is recorded" "person ['failed: suites']" "$(printf '%s' "$OUT" | field rerun) $(state_val '[c["result"] for c in st["ci_failures"]]')"
+pr_scenario unread-local-mode; ci_gate 0; job_answer not-acquired bash32 51; rm "$S/gh/job-51.json"; checks 1 1 bash32:cancel:51; run_stage
+merged_status "local mode: a job that cannot be read"
+assert_eq "local mode: it is listed, and not as failed" "['bash32 (whether its job started cannot be read: gh: Not Found (HTTP 404))']" "$(printf '%s' "$OUT" | field remote_ci_failed)"
 pr_scenario doubt-short; echo '[{"name": "test", "bucket": "fail", "event": "pull_request", "startedAt": "2026-12-23T00:00:00Z", "completedAt": "2026-12-23T00:00:02Z", "link": "https://example.test/x"}]' > "$S/gh/checks-1.json"; local_gate 0 0; run_stage
 stop_case "a check that took two seconds, and no job to look at" "failed: test"
 for link in "https://github.com/x/y/actions/runs/601/job/51" "https://github.com/o/r/actions/runs/601/job/51?x" "https://github.com/o/r/runs/51" "https://example.test/o/r/actions/runs/601/job/51"; do
@@ -907,10 +974,11 @@ an earlier run was cancelled by a person|bash32:cancelled:42||failed: bash32 (an
 an earlier run timed out|bash32:timed_out:44||failed: bash32 (an earlier run of it ended with timed_out)
 an earlier run ended without a conclusion|bash32::44||failed: bash32 (an earlier run of it ended with None)
 an earlier run whose link names the job of another run|bash32:cancelled:48||failed: bash32 (an earlier run of it ended with cancelled)
-an earlier run whose job cannot be read|bash32:failure:49||failed: bash32 (an earlier run of it ended with failure)
 a check that is skipped now failed before|deploy:failure:43|deploy:skipping:52|failed: deploy (an earlier run of it ended with failure); did not start: bash32
 a check that is not listed any more failed|deploy:failure:43||failed: deploy (an earlier run of it ended with failure); did not start: bash32
 EOF
+pr_scenario hidden-unread; job_answer not-acquired bash32 51; checks 1 1 bash32:cancel:51; earlier bash32:failure:49; local_gate 0 0; run_stage
+not_recorded "an earlier run whose job cannot be read" "not known: bash32 (its earlier runs cannot be read: gh: Not Found (HTTP 404))"
 pr_scenario hidden-none; job_answer not-acquired bash32 51; job_answer not-acquired bash32 41; job_answer ran-and-failed suites 42; again suites 52; checks 1 1 bash32:cancel:51 suites:pass:52
 earlier bash32:cancelled:41 bash32:success:43 bash32:skipped:44 bash32:neutral:45 suites:failure:42; local_gate 0 0; run_stage
 merged_status "earlier runs that never started or passed, and a failed check that passed when it was run again"
@@ -947,6 +1015,7 @@ while IFS='|' read -r what before setup want <&3; do
   pr_scenario "twin-${what//[^a-z]/-}"; job_answer not-acquired bash32 51; again build 52 success 1; again build 42 failure 1; again build 43 failure 1
   wf_run 52 9; wf_run 43 8; checks 1 1 bash32:cancel:51 build:pass:52; earlier $before; local_gate 0 0; eval "$setup"; run_stage
   if [ "$want" = merged ]; then merged_status "$what"; assert_eq "$what: only bash32 did not start" 0 "$(printf '%s' "$OUT" | field ci | grep -c build)"; continue; fi
+  if [ "$want" = unread ]; then not_recorded "$what" "not known: bash32 (its earlier runs cannot be read: "; continue; fi
   stop_case "$what" "$want"
   assert_eq "$what: no fallback" 0 "$(local_runs)"
 done 3<<'EOF'
@@ -964,11 +1033,11 @@ two failed in the older run, and the newer one has one|build:failure:43 build:fa
 it failed in another workflow with the same name|build:failure:43|wf_run 43 8 71|failed: build (another run
 it failed in a run for another event|build:failure:43|wf_run 43 8 70 push|failed: build (another run
 it failed in a run for another branch|build:failure:43|wf_run 43 8 70 pull_request other|failed: build (another run
-the other workflow run cannot be read|build:failure:43|rm "$S/gh/run-603.json"|failed: build (another run
+the other workflow run cannot be read|build:failure:43|rm "$S/gh/run-603.json"|unread
 the workflow run says nothing of its workflow|build:failure:43|echo '{"id": 603}' > "$S/gh/run-603.json"; echo '{"id": 602}' > "$S/gh/run-602.json"|failed: build (another run
 the workflow run is of another commit|build:failure:43|sed -i.bak "s/$SHA/0/" "$S/gh/run-603.json"|failed: build (another run
-the job that failed cannot be read|build:failure:42|again build 52; rm "$S/gh/job-42.json"|failed: build (another run
-the job that passed cannot be read|build:failure:42|rm "$S/gh/job-52.json"|failed: build (another run
+the job that failed cannot be read|build:failure:42|again build 52; rm "$S/gh/job-42.json"|unread
+the job that passed cannot be read|build:failure:42|rm "$S/gh/job-52.json"|unread
 the job that passed has no attempt|build:failure:42|job_answer ran-and-failed build 52 success "" 'del j["run_attempt"]'|failed: build (another run
 the job that passed has another name|build:failure:42|job_answer ran-and-failed other 52 success "" 'j["run_attempt"] = 2'|failed: build (another run
 the job that failed is of another repository|build:failure:42|again build 52; echo 'pages[-1]["check_runs"][-1]["details_url"] = "https://github.com/x/y/actions/runs/602/job/42"' > "$S/gh/check-runs.py"|failed: build (another run
@@ -987,8 +1056,7 @@ assert_eq "it passed in a later attempt: it is not named" 0 "$(printf '%s' "$OUT
 while IFS='|' read -r what change <&3; do
   pr_scenario "history-${what//[^a-z]/-}"; job_answer not-acquired bash32 51; checks 1 1 bash32:cancel:51 suites:pass:52; earlier suites:success:44; local_gate 0 0
   if [ "$change" = rc ]; then echo 1 > "$S/gh/check-runs.rc"; else echo "$change" > "$S/gh/check-runs.py"; fi; run_stage
-  stop_case "the list of check runs: $what" "failed: bash32 (its earlier runs cannot be read)"
-  assert_eq "the list of check runs: $what: no fallback" 0 "$(local_runs)"
+  not_recorded "the list of check runs: $what" "not known: bash32 (its earlier runs cannot be read: "
 done 3<<'EOF'
 gh fails after the first page|rc
 fewer runs than its count|pages.pop()
@@ -1000,6 +1068,8 @@ a run of another commit|pages[1]["check_runs"][0]["head_sha"] = "0" * 40
 a run without a name|pages[1]["check_runs"][0]["name"] = None
 one run twice|pages[1]["check_runs"] = pages[0]["check_runs"][:1]
 EOF
+pr_scenario history-once; job_answer not-acquired bash32 51; checks 1 1 bash32:cancel:51 suites:pass:52; local_gate 0 0; echo 1 > "$S/gh/check-runs.rc"; run_stage
+rm "$S/gh/check-runs.rc"; rm -f "$S/gh/checks.count"; retry_stage; merged_status "the list of check runs could not be read once, and shows no failure at the next try"
 pr_scenario hidden-going; job_answer not-acquired bash32 51; checks 1 1 bash32:cancel:51; earlier bash32::42:in_progress; local_gate 0 0; run_stage
 stop_case "an earlier run of the check has not ended" "still waiting after 0 minute(s): pending: bash32; did not start: bash32"
 assert_eq "an earlier run has not ended: no failure is recorded" "anytime []" "$(printf '%s' "$OUT" | field rerun) $(state_val 'st.get("ci_failures") or []')"
@@ -1017,7 +1087,7 @@ seen_scenario() { # name result of the recorded failure
   python3 -c 'import json,sys; p=sys.argv[1]; st=json.load(open(p)); st["ci_failures"]=[{"sha": sys.argv[2], "result": sys.argv[3], "at": st["created_at"]}]; json.dump(st, open(p,"w"))' "$C/.claude/.idd/state/idd-all-run-7.json" "$SHA" "$2"
   run_stage; retry_stage --retry yes   # the first call judges the report and stops: this commit failed already
 }
-for result in "failed: bash32" "failed: a, bash32, b" "failed: bash32 (its earlier runs cannot be read)"; do
+for result in "failed: bash32" "failed: a, bash32, b" "failed: bash32 (an earlier run of it ended with failure)"; do
   seen_scenario "seen-${result//[^a-z0-9]/-}" "$result"; stop_case "recorded before: $result" "failed: bash32 (an earlier run of it ended with a failure that this run recorded)"
   assert_eq "recorded before: $result: no fallback" 0 "$(local_runs)"
 done
@@ -1181,6 +1251,7 @@ cs = json.load(open(sys.argv[1]))
 if sys.argv[2] == "high": cs[-1]["body_html"] = cs[-1]["body_html"].replace("<td>LOW</td>", "<td>HIGH</td>")
 if sys.argv[2] == "gaps": cs[-1]["body_html"] += "<h3>Process Gaps</h3><ul><li>logic reviewer timed out</li></ul>"
 if sys.argv[2] == "codex": cs[-1]["body_html"] = cs[-1]["body_html"].replace("<td>x</td>", "<td>cross-model pass incomplete</td>")
+if sys.argv[2] == "agent": cs[-1]["body_html"] = cs[-1]["body_html"].replace("<td>x</td>", "<td>cross-model agent did not complete</td>")
 json.dump(cs, open(sys.argv[1], "w"))
 EOF
 }
@@ -1189,6 +1260,8 @@ stop_case "a HIGH finding filed as Follow-up (r6 #1)" "serious finding"
 pr_scenario gaps; serious_report "$PASS_LINE" "" gaps; run_stage; stop_case "a Process Gaps section (r6 #1)" "degraded"
 pr_scenario nocodex; serious_report "**PASS** — 0 blocking, 0 in-scope fix, 1 follow-up" "Follow-up:x" codex; run_stage
 stop_case "a missing cross-model pass (r6 #8)" "degraded"
+pr_scenario noagent; serious_report "**PASS** — 0 blocking, 0 in-scope fix, 1 follow-up" "Follow-up:x" agent; run_stage
+stop_case "the agent of the cross-model seat did not get to its end (#966)" "degraded"
 # spec-example: idd-pr-hitl-modes / what the close stage does with the Round check line
 round_report() { rm -f "$S/gh/comments.json"; ROUND_CHECK="$1" verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE"; run_stage; }
 pr_scenario round-covered; round_report "Round check: cross-model completed; severity 1 / 1 covered"; merged_case "the cross-model seat completed and the severities were compared"
@@ -1357,12 +1430,19 @@ EOF
 seat_file() { ls "$C/.claude/.idd/state/verify-quota-seat-$SHA"-*.json; }   # the record: one in these scenarios
 approval_line() { LINE=$(IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" approval-line --repo $REPO --issue $N --report "$REP" "$@" 2>"$S/err"); RC=$?; }
 set_aside() { printf '%s' "$OUT" | python3 -c 'import json,sys; d=json.load(sys.stdin)["merged_by_decision"]; print(len(d["set_aside"]), d["set_aside"][0], "|", d["without_cross_model"])'; }
+no_seat_way() { assert_eq "$1: the way to merge without the seat is not named" 0 "$(printf '%s' "$OUT" | field reason | grep -c "may decide to merge without that seat")"; }
+# spec-example: idd-pr-hitl-modes / which stop names the way to merge without the seat
+# spectra-scenario: idd-pr-hitl-modes / The stop names the decision / which stop names the way to merge without the seat
 seat_case seat-clean LOW "$PASS_LINE" ""; retry_stage; stop_case "no cross-model seat, and nobody decided" "degraded"
+assert_grep "no cross-model seat, and nobody decided: the reason names the way" "$SEAT_WAY" "$(printf '%s' "$OUT" | field reason)"
 accept_run "$REP" LOW; merged_status "a clean round without the cross-model seat, by a decision that says so"
 assert_eq "the result names that one gap, with the answer of the probe" "1 the missing cross-model seat (its quota was used up) | cross-model probe: the quota is used up; it resets at 2026-12-26 09:00+0800" "$(set_aside)"
 assert_output_grep "the squash message says so" "No cross-model reviewer took part in that verify: its quota was used up." "$S/gh/calls.log"
 assert_output_grep "… and names the rule" "Rules set aside: the missing cross-model seat (its quota was used up)." "$S/gh/calls.log"
-QUOTA=1 seat_case seat-quota-run LOW "$PASS_LINE" ""; accept_run; merged_status "… also when the quota was used up as the run started"
+QUOTA=1 seat_case seat-quota-run LOW "$PASS_LINE" ""; retry_stage; stop_case "the quota was used up as the run started, and nobody decided" "$SEAT_WAY"
+accept_run; merged_status "… also when the quota was used up as the run started"
+QUOTA=1 REVIEWERS="4 / 6" seat_case seat-quota-more LOW "$PASS_LINE" ""; retry_stage; stop_case "… and a Claude seat is missing too" "does not merge by itself"; no_seat_way "a Claude seat is missing too"
+seat_case seat-mode LOW "$PASS_LINE" "" exhaustive-all; retry_stage; stop_case "no cross-model seat, with a stop mode" "$SEAT_WAY"
 seat_case seat-third-round LOW "$PASS_LINE" ""; change_run 'a = d["attempts"]; d["attempts"] = [dict(a[0], sha="0" * 40), dict(a[0], sha="1" * 40)] + a'
 retry_stage; stop_case "a third round, nobody decided" "degraded"; accept_run; merged_status "the third round is the clean one"
 assert_eq "… and the limit of two rounds is the other rule set aside" 2 "$(set_aside | cut -d' ' -f1)"
@@ -1380,8 +1460,24 @@ GAPS="$ONLY_GAP|security: Agent failed → coordinator fallback" seat_case seat-
 GAPS="$ONLY_GAP; security: coordinator fallback" seat_case seat-one-item LOW "$PASS_LINE" ""; accept_run; stop_case "… named in the same item" "shows another gap"
 seat_case seat-tail LOW "$PASS_LINE" ""; seat_reads "reviewers completed" "reviewers completed (logic failed twice; the coordinator reviewed it)"; accept_run; stop_case "… only words after the count say so" "shows another gap"
 seat_case seat-engine LOW "$PASS_LINE" ""; seat_reads "5 / 6 reviewers" "logic: Agent failed, coordinator fallback<br>5 / 6 reviewers"; accept_run; stop_case "… only a line below Engine says so" "shows another gap"
+seat_case seat-agent LOW "$PASS_LINE" ""; seat_reads "5 / 6 reviewers" "codex: cross-model agent did not complete<br>5 / 6 reviewers"; accept_run; stop_case "the agent of the seat did not get to its end: no used-up quota (#966)" "shows another gap"
 REVIEWERS="4 / 6" seat_case seat-four LOW "$PASS_LINE" ""; accept_run; stop_case "… only the reviewers line says so" "shows another gap"
 WHY="declined by the user" seat_case seat-declined LOW "$PASS_LINE" ""; accept_run; stop_case "the seat was declined, its quota was not used up" "does not say that this seat is missing for its quota"
+GAPS="$ONLY_GAP|security: Agent failed" seat_case seat-way-other LOW "$PASS_LINE" ""; retry_stage; stop_case "two gaps, and nobody decided" "degraded"; no_seat_way "two gaps"
+QUOTA=1 seat_case seat-way-rejected LOW "**PASS** — 0 blocking, 1 rejected" "Rejected:b"; retry_stage; stop_case "a Rejected finding, and nobody decided" "does not merge by itself"; no_seat_way "a Rejected finding"
+QUOTA=1 seat_case seat-way-high HIGH "**FAIL** — 1 blocking" "Blocking:b"; retry_stage; stop_case "a serious finding, and nobody decided" "does not merge by itself"; no_seat_way "a serious finding"
+QUOTA=1 seat_case seat-way-medium MEDIUM "**FAIL** — 1 blocking" "Blocking:b"; retry_stage; stop_case "a MEDIUM Blocking finding is left, and nobody decided" "does not merge by itself"; no_seat_way "a MEDIUM Blocking finding is left"
+QUOTA=1 seat_case seat-way-scope MEDIUM "**PASS** — 0 blocking, 1 in-scope fix" "In-scope fix:b"; retry_stage; stop_case "a MEDIUM In-scope fix finding is left, and nobody decided" "does not merge by itself"; no_seat_way "a MEDIUM In-scope fix finding is left"
+QUOTA=1 COVER="1 / 2" seat_case seat-way-coverage LOW "$LEFT" "In-scope fix:b"; retry_stage; stop_case "the coverage is not complete, and nobody decided" "does not merge by itself"; no_seat_way "the coverage is not complete"
+QUOTA=1 SEVERITY="not checked (no FINDING line from logic)" seat_case seat-way-severity LOW "$PASS_LINE" ""; retry_stage; stop_case "the severities were not compared, and nobody decided" "does not merge by itself"; no_seat_way "the severities were not compared"
+QUOTA=1 seat_case seat-way-low LOW "**PASS** — 0 blocking, 1 in-scope fix" "In-scope fix:b"; retry_stage; stop_case "a LOW In-scope fix finding, which no merge of a run without a stop mode waits for" "$SEAT_WAY"
+QUOTA=1 seat_case seat-way-mode-low LOW "**PASS** — 0 blocking, 1 in-scope fix" "In-scope fix:b" exhaustive-all; retry_stage; stop_case "the same with a stop mode" "does not merge by itself"; no_seat_way "a LOW In-scope fix finding with a stop mode"
+seat_case seat-way-runs LOW "$PASS_LINE" ""
+assert_eq "the way is named for a run that can take it only: PR, direct-commit, an issue of a rest run" "yes no no" "$(python3 -c '
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("close_stage", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+runs = {"path": "PR", "rest_root": None}, {"path": "direct-commit", "rest_root": None}, {"path": "PR", "rest_root": "/r"}
+print(*("yes" if m.seat_way(st, {"only_quota_gap": True, "max_severity": "LOW", "status": "clean", "coverage_complete": True, "severity_checked": True}) else "no" for st in runs))' "$CS")"
 seat_case seat-rejected LOW "**PASS** — 0 blocking, 1 rejected" "Rejected:b"; accept_run; stop_case "a Rejected finding still stops it" "Rejected"
 seat_case seat-high HIGH "**PASS** — 0 blocking, 1 follow-up" "Follow-up:b"; accept_run; stop_case "a serious Follow-up still stops it" "above MEDIUM"
 SEVERITY="not checked (no FINDING line from logic)" seat_case seat-severity LOW "$PASS_LINE" ""; accept_run; stop_case "severities that were not compared still stop it" "were not compared"

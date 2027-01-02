@@ -291,6 +291,27 @@ round "no line" "" null null False
 round "two lines" "$C completed; severity 0 / 0 covered|$C completed; severity 0 / 0 covered" null null False
 round "a line in other words" "$C ok; severity fine" null null False
 
+# #966: a cross-model seat without a result is a row of the findings, under one of two titles: codex-call failed, or the
+# agent that drives it did not get to its end. Either is a degraded verify, also when nothing else in the report says so.
+# spectra-scenario: idd-pr-hitl-modes / A row says that the cross-model seat has no result / the title of the row and the result
+titled() { # name finding process_gaps — a report that is complete but for an INFO row of codex
+  python3 - "$FX/clean-empty.html" "$2" > "$TMP_HTML" <<'PY'
+import sys
+html, at = open(sys.argv[1], encoding="utf-8").read(), "</thead>"
+assert at in html and "6 / 6 reviewers completed" in html and "0 follow-up" in html
+print(html.replace("0 follow-up", "1 follow-up").replace(at, at + f"<tbody><tr><td>1</td><td>INFO</td><td>{sys.argv[2]}</td><td>codex</td><td>Follow-up</td></tr></tbody>"))
+PY
+  LAST_OUT=$(python3 "$GATE" --html-file "$TMP_HTML" 2>/dev/null)
+  assert_eq "$1" "clean $3" "$(for f in status process_gaps; do printf '%s' "$LAST_OUT" | json_field $f; done | tr '\n' ' ' | sed 's/ $//')"
+}
+titled "codex-call reported a failure" "cross-model pass incomplete — HTTP 503" True
+titled "the agent that drives codex-call did not get to its end" "cross-model agent did not complete — it was skipped" True
+# the first line of the body as parallel-ai-agents writes it (ensemble-workflow.js): it names the other title too
+AGENT_SAYS='cross-model agent did not complete — this is not a codex-call failure report (that would be the codex lens'"'"'s own "cross-model pass incomplete" finding with codex-call'"'"'s reason)'
+titled "… with the body that names the other title" "$AGENT_SAYS" True
+titled "… in other letters, over two lines" "<strong>Cross-Model agent</strong><br>did not complete" True
+titled "another finding of that seat" "the cross-model prompt is complete" False
+
 # #890: whether the missing cross-model seat, for its quota, is the only gap a report shows. GitHub draws the heading and
 # the list as in these pieces (`GET …/issues/877/comments`, comment 7974971708).
 # spectra-scenario: idd-pr-hitl-modes / The cross-model seat is missing because its quota was used up / which report lacks only that seat
@@ -312,6 +333,13 @@ only "only that seat" True "5 / 6" "$Q" "$(gaps "Process Gaps" "$(list "$GAP")")
 assert_eq "… the report is degraded all the same" True "$(printf '%s' "$LAST_OUT" | json_field process_gaps)"
 only "… with the time of the reset" True "5 / 6" "$Q" "$(gaps "Process Gaps (if any)" "$(list "$GAP; it resets at 2026-12-26 09:00+0800")")"
 only "… without one" True "5 / 6" "$Q" "$(gaps "Process Gaps" "$(list "$GAP; the answer gives no reset time")")"
+# GitHub's other form of a heading: the `<h3>` in a div with its anchor
+box() { printf '<div class="markdown-heading" dir="auto"><h3 class="heading-element" dir="auto">%s</h3><a id="user-content-x" class="anchor" href="#x"><svg><path d="M7"></path></svg></a></div>\n' "$1"; }
+only "a heading in the div GitHub puts around one" True "5 / 6" "$Q" "$(box "Process Gaps")$(list "$GAP")$(box "Rounds so far")<p>x</p>"
+only "… with a second item" False "5 / 6" "$Q" "$(box "Process Gaps")$(list "$GAP" "logic: Agent failed")"
+only "a div that holds more than its heading is no heading: above it" False "5 / 6" "$Q" "$(gaps "Process Gaps" "$(list "$GAP")")<div>logic: no answer<h3>More</h3></div>"
+only "… below it" False "5 / 6" "$Q" "$(gaps "Process Gaps" "$(list "$GAP")")<div><h3>More</h3><p>logic: no answer</p></div>"
+only "… the section itself" False "5 / 6" "$Q" "<div><h3>Process Gaps</h3><p>logic: no answer</p></div>$(list "$GAP")"
 only "a full round" False "6 / 6" "$C completed; severity 0 / 0 covered" ""
 only "no section" False "5 / 6" "$Q" ""
 only "a second item" False "5 / 6" "$Q" "$(gaps "Process Gaps" "$(list "$GAP" "logic: Agent failed")")"
@@ -343,6 +371,10 @@ done
 only "… in a code block" False "5 / 6" "$Q" "<pre><code>logic: coordinator fallback</code></pre>$ONE"
 only "… in a details block" False "5 / 6" "$Q" "<details><summary>x</summary><p>logic: coordinator fallback</p></details>$ONE"
 AFTER="<br>understanding in full; the fallback path of the parser" only "words that only look like it" True "5 / 6" "$Q" "$ONE"
+# #966: an agent that did not get to its end is no used-up quota
+only "the agent's title in the place of the item" False "5 / 6" "$Q" "$(gaps "Process Gaps" "$(list "codex: cross-model agent did not complete — its quota is used up")")"
+AFTER="<br>codex: cross-model agent did not complete" only "the agent's title elsewhere in the report" False "5 / 6" "$Q" "$ONE"
+AFTER="<br>codex: $AGENT_SAYS" only "… with the body that names the title of a used-up quota" False "5 / 6" "$Q" "$ONE"
 only "two Round check lines" False "5 / 6" "$Q</p><p>$Q" "$(gaps "Process Gaps" "$(list "$GAP")")"
 
 print_summary

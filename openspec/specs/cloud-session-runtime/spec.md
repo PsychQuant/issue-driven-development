@@ -315,7 +315,7 @@ In a cloud session `rest-queue.py args` SHALL answer `refuse`, with the reason a
 ---
 ### Requirement: A lost answer stops a cloud run
 
-A bash block of `idd-all` SHALL stop, and not go on with a guess, when the shell state it depends on was lost or GitHub did not answer: Step 0.5 without the path, the default branch or the issue title, Step 0.6 without the mode or without the default branch it would return to, Phase 3a without the mode, Step 5.5 of `idd-implement` without an answer to whether its caller opens the pull request, and Phase 5 without the path, a branch of the issue, the default branch or the login of the session. Step 0.5 SHALL print the branch it made or took. In a cloud session Phase 5 SHALL refuse the path `direct-commit`. Names that come from the repository SHALL enter a request encoded and a `jq` program as values. In a cloud session Step 0.6 SHALL NOT degrade an unattended run without the ralph-loop plugin to direct-commit: it removes the branch it made and stops, with the install command. Where Spectra's command (`spectra` or `spxa`) is missing, the spec preflight SHALL give its usual answer, `install-spectra`: an unattended run stops there, and an attended run may install `spxa` with npm as the spec contract states. In a cloud session with write access Step 0.35 SHALL say so beforehand, as a warning.
+A bash block of `idd-all` SHALL stop, and not go on with a guess, when the shell state it depends on was lost or GitHub did not answer: Step 0.5 without the path, the default branch or the issue title, Step 0.6 without the mode or without the default branch it would return to, Phase 3a without the mode, Step 5.5 of `idd-implement` without an answer to whether its caller opens the pull request, and Phase 5 without the path, a branch of the issue, the default branch or the login of the session. Step 0.5 SHALL print the branch it made or took. In a cloud session Phase 5 SHALL refuse the path `direct-commit`. Names that come from the repository SHALL enter a request encoded and a `jq` program as values. In a cloud session Step 0.6 SHALL NOT degrade an unattended run without the ralph-loop plugin to direct-commit: it removes the branch it made and stops, with the install command. In a cloud session and in a local one, when the branch of the run has a commit that is not on origin's default branch, or the commits cannot be counted, Step 0.6 SHALL NOT leave that branch, delete it or degrade: it stops on it and asks for the plugin to be installed. Where Spectra's command (`spectra` or `spxa`) is missing, the spec preflight SHALL give its usual answer, `install-spectra`: an unattended run stops there, and an attended run may install `spxa` with npm as the spec contract states. In a cloud session with write access Step 0.35 SHALL say so beforehand, as a warning.
 
 #### Scenario: GitHub answers with an error
 
@@ -330,6 +330,8 @@ A bash block of `idd-all` SHALL stop, and not go on with a guess, when the shell
 | Step 0.6, cloud | the ralph-loop plugin | stops; back on the default branch, the empty branch removed |
 | Step 0.6, local | the ralph-loop plugin | degrades to `(direct-commit, attended)` |
 | Step 0.6 | the ralph-loop plugin, and the default branch cannot be read | stops; does not degrade |
+| Step 0.6, cloud or local | the ralph-loop plugin, on a branch with a commit of its own (`resume`, `take-branch.sh`) | stops; still on the branch, with its commits |
+| Step 0.6, cloud or local | the ralph-loop plugin, and how many commits the branch has | stops; still on the branch |
 | Step 0.6 | the path | stops |
 | Step 0.6 | the ralph-loop plugin, and the name of the issue's branch while it is checked out | stops; does not degrade |
 | Step 0.5, making the branch | the path | stops; no branch is made and the block does not end with 0 |
@@ -359,19 +361,18 @@ A bash block of `idd-all` SHALL stop, and not go on with a guess, when the shell
 
 
 <!-- @trace
-source: idd-646-spec-preflight-early
-updated: 2026-12-20
+source: idd-350-integration-findings-e
+updated: 2026-12-25
 code:
-  - plugins/issue-driven-dev/scripts/idd-ci-gate.sh
-  - plugins/issue-driven-dev/scripts/spec-preflight-early.sh
   - plugins/issue-driven-dev/skills/idd-all/SKILL.md
   - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
-  - plugins/issue-driven-dev/references/config-protocol.md
+  - plugins/issue-driven-dev/scripts/diagnosis-resume.py
+  - plugins/issue-driven-dev/references/chain-flow.md
 tests:
-  - plugins/issue-driven-dev/scripts/tests/idd-ci-gate/test.sh
+  - plugins/issue-driven-dev/scripts/tests/checkout-keeps-ignored/test.sh
+  - plugins/issue-driven-dev/scripts/tests/run-route/test.sh
   - plugins/issue-driven-dev/scripts/tests/cloud-session/test.sh
-  - plugins/issue-driven-dev/scripts/tests/spec-preflight-early/test.sh
-  - plugins/issue-driven-dev/scripts/tests/claim-tree/test.sh
+  - plugins/issue-driven-dev/scripts/tests/diagnosis-resume/test.sh
 -->
 
 ---

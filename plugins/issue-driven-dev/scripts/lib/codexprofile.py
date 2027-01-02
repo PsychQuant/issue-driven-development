@@ -17,7 +17,7 @@ import stat
 from ghread import GIT, Stop, run_cmd
 
 MIN_CODEX_PRO = "0.7.0"   # the first version with defaults.json and the profile contract (codex-pro#7)
-INSTALL = "claude plugin install codex-pro@codex-pro"
+INSTALL = "claude plugin marketplace add PsychQuant/codex-pro && claude plugin install codex-pro@codex-pro"
 FIELDS = {   # what may go into the arguments of codex-call: a file of the project writes it, so never a flag or a blank
     "model": re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}"),
     "effort": re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,31}"),
@@ -27,7 +27,8 @@ MAX_TIME = 3600   # one hour, six times what defaults.json has: codexprobe ends 
 SIZE_MAX = 65536
 USER, PROJECT = "~/.codex-pro/profile.yaml", ".codex-pro/profile.yaml of the project"
 LINE_RE = re.compile(r"(" + "|".join(FIELDS) + r")[ \t]*:[ \t]*(.*)")
-OTHER_RE = re.compile(r"([^\s#\"'{\[?-][^:]*?)[ \t]*:(?:[ \t].*)?")   # a name of somebody else at the start of a line
+COLON_RE = re.compile(r":(?=[ \t]|\Z)")   # what ends a name in YAML
+COMMENT_RE = re.compile(r"(?:^|[ \t])#")
 NOTHING_RE = re.compile(r"[ \t]*(?:#.*)?|(?:---|\.\.\.)[ \t]*(?:#.*)?|%.*")   # a blank line, a comment, the marks of a document
 VALUE_RE = re.compile(r"\"([^\"]*)\"[ \t]*(?:#.*)?|'([^']*)'[ \t]*(?:#.*)?")
 
@@ -64,28 +65,37 @@ def small_file(path, name):
         raise NoProfile(f"{name} is not UTF-8")
 
 
+def other_name(line):
+    """The name that a line at the left edge gives to a value, when it is not one of ours, or None."""
+    line = COMMENT_RE.split(line)[0]
+    m = COLON_RE.search(line)
+    return line[:m.start()].rstrip() if m and line[0] not in " \t\"'{[?-" else None
+
+
 def flat(text, name):
     """The fields of a flat profile.yaml: `name: value` at the start of a line, with quotes and a comment as YAML has them.
-    A field without a value is not set. YAML has more ways to write the same; NoProfile for one that this does not read, or
-    the layer below would run and nobody would know."""
-    out, held, own = {}, False, False   # held: the file has text; own: the line before was a field of ours
+    A field without a value is not set. YAML has more ways to write the same; NoProfile for one that this does not read, and
+    for a line at the left edge that is no `name: value` (`model = x`, a full-width colon), or the layer below would run and
+    nobody would know."""
+    out, held, own, others = {}, False, False, False   # held: the file has text; own, others: whose value goes on here
     for n, line in enumerate(re.split(r"\r\n|\r|\n", text), 1):
         if NOTHING_RE.fullmatch(line):
             continue
         held = True
         m = LINE_RE.fullmatch(line)
         if not m:
-            other = OTHER_RE.fullmatch(line)
-            like = other and next((f for f in FIELDS if re.sub(r"[-_ \t]", "", other.group(1)).lower() == f.replace("_", "")), None)
+            other = other_name(line)
+            like = other and next((f for f in FIELDS if "".join(c for c in other if c.isalnum()).lower() == f.replace("_", "")), None)
             if like:
                 raise NoProfile(f"line {n} of {name} is not read: the name is written {like}")
-            if line[0] in "\"'{?" or line.startswith("---") or own and not other:
+            # without a name it is a line of a block, or the list or the closing bracket of somebody else's value
+            if not other and (own or line[0] not in " \t" and not (others and line[0] in "-]}") or line.startswith("---")):
                 raise NoProfile(f"line {n} of {name} is not read: a field is `name: value` at the start of a line")
-            own = False
+            own, others = False, others or bool(other)
             continue
-        own = True
+        own, others = True, False
         quoted = VALUE_RE.fullmatch(m.group(2).strip())
-        value = next(g for g in quoted.groups() if g is not None) if quoted else re.split(r"(?:^|[ \t])#", m.group(2))[0].strip()
+        value = next(g for g in quoted.groups() if g is not None) if quoted else COMMENT_RE.split(m.group(2))[0].strip()
         out[m.group(1)] = "" if not quoted and value in ("~", "null", "Null", "NULL") else value
     if held and not out:
         raise NoProfile(f"{name} holds text and names none of {', '.join(FIELDS)} at the start of a line")

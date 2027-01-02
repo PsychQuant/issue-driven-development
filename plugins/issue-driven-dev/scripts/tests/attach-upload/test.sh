@@ -481,4 +481,123 @@ fresh; : > "$GH_STATE/release"; run --repo o/r --issue 7 --scrub-level warn --cw
 assert_eq "m10 a configuration above the repository is not used" "0|uploaded" "$RC|$(cut -f1 "$OUT")"
 assert_grep "m11 ...and stderr says so" "is not used" "$(cat "$ERR")"
 
+echo "── (o) the block goes above Current Status, where the next idd-update keeps it (#420, #350) ──"
+# spec-example: issue-attachments / where the block goes in the body
+update() { IDD_NEW_STATUS=$'---\n\n## Current Status\n\n**Phase**: '"$1" python3 "$HERE/../../lib/current_status_splice.py"; }
+body_with_status() { printf '## Problem\n\ntext\n' | update diagnosed > "$GH_STATE/body"; }
+count() { patched_body | grep -c -- "$1"; }
+place() { patched_body | grep -n -e '^## Problem' -e '^<!-- idd:att' -e '^<!-- /idd:att' -e '^## Current Status' | cut -d: -f2- | cut -c1-24 | tr '\n' '|'; }
+for lvl in warn enforce; do
+  case "$lvl" in warn) M1="idd:attachments-local"; what="kept here" ;; *) M1="idd:attachments-not-uploaded"; what="not uploaded" ;; esac
+  ORDER="## Problem|$(printf '<!-- %s -->' "$M1" | cut -c1-24)|$(printf '<!-- /%s -->' "$M1" | cut -c1-24)|## Current Status|"
+  work "$LOCAL_CFG"; fresh; body_with_status; cp "$GH_STATE/body" "$GH_STATE/before"
+  run --repo o/r --issue 7 --scrub-level "$lvl" --cwd "$R" --file "$SHOT" --desc shot
+  assert_eq "o1 [$what] above Current Status" "0|$ORDER" "$RC|$(place)"
+  assert_eq "o2 [$what] ...which is as it was, its seal included" "$(sed -n '/^---$/,$p' "$GH_STATE/before")" "$(patched_body | sed -n '/^---$/,$p')"
+  patched_body | update implemented > "$GH_STATE/next"
+  assert_eq "o3 [$what] ...and the next idd-update keeps the row" "1" "$(grep -c '^| `issue_7_shot.png`' "$GH_STATE/next")"
+  # one an earlier version left below moves up; the row it has stays
+  { cat "$GH_STATE/before"; echo; patched_body | sed -n "/^<!-- $M1/,/^<!-- .$M1/p"; } > "$GH_STATE/body"
+  run --repo o/r --issue 7 --scrub-level "$lvl" --cwd "$R" --file "$SRC/年會議程.pdf" --desc agenda
+  assert_eq "o4 [$what] a block below Current Status moves above it" "0|$ORDER" "$RC|$(place)"
+  assert_eq "o5 [$what] ...Current Status is as it was" "$(sed -n '/^---$/,$p' "$GH_STATE/before")" "$(patched_body | sed -n '/^---$/,$p')"
+done
+work "$LOCAL_CFG"; fresh; body_with_status; run --repo o/r --issue 7 --scrub-level warn --cwd "$R" --file "$SHOT" --desc shot
+patched_body > "$GH_STATE/body"; run --repo o/r --issue 7 --scrub-level warn --cwd "$R" --file "$SRC/年會議程.pdf" --desc agenda
+assert_eq "o6 a second call: one block with both rows, above" "1 2 ## Problem|<!-- idd:attachments-loc|<!-- /idd:attachments-lo|## Current Status|" "$(count '^### Local') $(count '^| `issue_7_') $(place)"
+fresh; body_with_status; sed 's/$/\r/' "$GH_STATE/body" > "$GH_STATE/b"; cp "$GH_STATE/b" "$GH_STATE/body"; run --repo o/r --issue 7 --scrub-level warn --cwd "$R" --file "$SHOT" --desc shot
+assert_eq "o7 a body with CRLF" "## Problem|<!-- idd:attachments-loc|<!-- /idd:attachments-lo|## Current Status|" "$(place | tr -d '\r')"
+
+# spec-example: issue-attachments / which python3 finds the place in the body
+python3 -m venv --without-pip "$ROOT/venv" || exit 1
+require "a python3 without the Markdown parser, first on PATH" bash -c '! "$1" -I -c "import markdown_it" 2>/dev/null' _ "$ROOT/venv/bin/python3"
+BARE=$'## Problem\n\ntext\n'
+for where in "no Current Status" "a Current Status"; do
+  work; fresh; : > "$GH_STATE/release"; case "$where" in no*) printf '%s' "$BARE" > "$GH_STATE/body"; ORDER="## Problem|<!-- idd:attachments-not|<!-- /idd:attachments-no|" ;; *) body_with_status; ORDER="## Problem|<!-- idd:attachments-not|<!-- /idd:attachments-no|## Current Status|" ;; esac
+  (PATH="$ROOT/venv/bin:$PATH"; cd "$CLONE" && python3 -I "$SCRIPT" --repo o/r --issue 7 --scrub-level enforce --cwd "$R" --file "$SHOT" --desc shot) > "$OUT" 2> "$ERR"; RC=$?
+  assert_eq "o8 the first python3 has no Markdown parser, a body with $where: the files are listed" "0|$ORDER" "$RC|$(place)"
+done
+NOPY="$ROOT/nopy"; mkdir "$NOPY"; for d in $(printf '%s' "$PATH" | tr ':' ' '); do for f in "$d"/*; do n="$(basename "$f")"; case "$n" in python*) ;; *) [ -e "$NOPY/$n" ] || ln -s "$f" "$NOPY/$n" ;; esac; done; done
+printf '%s' "$BARE" > "$GH_STATE/body"; body_with_status; rm -f "$GH_STATE/patch.json"
+(PATH="$ROOT/venv/bin:$NOPY"; cd "$CLONE" && python3 -I "$SCRIPT" --repo o/r --issue 7 --scrub-level enforce --cwd "$R" --file "$SHOT" --desc shot) > "$OUT" 2> "$ERR"; RC=$?
+assert_eq "o9 no python3 on PATH has it: exit 1" 1 "$RC"; assert_grep "o9b ...and that is said" "no python3 on PATH has markdown-it-py" "$(cat "$ERR")"
+
+echo "── (n) a folder made from the main one: the setting of the main folder (#420, #880) ──"
+# spec-example: issue-attachments / the setting of the main folder counts in a folder made from it
+O="$(git_fixture_mktemp)" || exit 1; O="$O/o.git"; git_fixture_init "$O" --bare -b main || exit 1
+main_with() { # [configuration] [its file] -> M, a main folder with a commit; the origin is a folder until `named`
+  work; M="$R"; mkdir -p "$M/pkg/x"; echo x > "$M/pkg/x/a.txt"
+  git -C "$M" config user.email dev@example.test; git -C "$M" config user.name Dev
+  git -C "$M" add pkg; git -C "$M" commit -qm seed; git -C "$M" remote set-url origin "$O"; git -C "$M" push -qf origin main || exit 1
+  if [ -n "${1:-}" ]; then mkdir -p "$M/$(dirname "${2:-.claude/.idd/local.json}")"; printf '%s\n' "$1" > "$M/${2:-.claude/.idd/local.json}"; fi
+  fresh; : > "$GH_STATE/release"; export GH_PRIVATE=true
+}
+at_github() { for d in "$M" "$R"; do git -C "$d" remote set-url origin https://github.com/o/r.git || exit 1; done; }
+a_worktree() { R="$(git_fixture_mktemp)" || exit 1; R="$R/wt"; git -C "$M" worktree add -q -b "lane$N" "$R" main && at_github || exit 1; }
+a_clone() { R="$(git_fixture_mktemp)" || exit 1; R="$R/c"; python3 "$HERE/../../idd-clone.py" create 7 --repo-root "$M" --dir "$R" >/dev/null 2>"$ERR" && at_github || exit 1; CFG="$(grep '^config:' "$ERR" | cut -c1-19)"; }
+give() { run --repo o/r --issue 7 --scrub-level warn --cwd "$R${1:-}" --file "$SHOT" --desc shot; }   # [folder below R]
+is_kept() { assert_eq "$1: kept, not uploaded" "0|local${TAB}issue_7_shot.png|0" "$RC|$(cut -f1,2 "$OUT")|$(release_calls)"; }
+is_sent() { assert_eq "$1: uploaded" "0|uploaded${TAB}issue_7_shot.png" "$RC|$(cut -f1,2 "$OUT")"; }
+is_stop() { assert_eq "$1: exit 2, gh is not called" "2|" "$RC|$(cat "$GH_LOG")"; }
+SUBCFG=pkg/x/.claude/.idd/local.json; MODE_WORD=attachments_mode
+main_with "$LOCAL_CFG"; a_worktree; give; is_kept "n1 a linked worktree outside the main folder"
+assert_grep "n1b ...stderr says whose setting it is" "in the main folder, at $M" "$(cat "$ERR")"
+assert_eq "n1c ...the file is in the worktree" "second" "$(cat "$R/$D/issue_7_shot.png" 2>/dev/null)"
+main_with "$LOCAL_CFG" "$OLDJ"; a_clone; give
+assert_eq "n2 the clone did not get the older file" "config: none" "$(printf %s "$CFG" | cut -c1-12)"; is_kept "n2b a clone outside the main folder"
+main_with "$LOCAL_CFG"; python3 -c 'import os,sys; os.chmod(sys.argv[1], 0o775)' "$M/.claude"; a_clone; give
+assert_eq "n3 the clone did not get a file others can write" "config: not copied" "$(printf %s "$CFG" | cut -c1-18)"; is_kept "n3b such a clone"
+main_with "$LOCAL_CFG" "$SUBCFG"; printf '{"github_repo": "o/r"}\n' > "$M/$OLDJ"; a_worktree; give /pkg/x; is_kept "n4 a configuration in a subfolder, a worktree"
+fresh; : > "$GH_STATE/release"; give; is_sent "n4b ...it does not count at the top"
+main_with "$LOCAL_CFG" "$SUBCFG"; mkdir -p "$M/.claude/.idd"; printf '{"github_repo": "o/r", "attachments_mode": "release"}\n' > "$M/.claude/.idd/local.json"; a_clone; give /pkg/x
+assert_eq "n5 the clone got the one at the top" "config: copied" "$(printf %s "$CFG" | cut -c1-14)"; is_kept "n5b ...and the one in the subfolder counts"
+git -C "$R" config user.email dev@example.test; W="$(git_fixture_mktemp)" || exit 1; W="$W/w"; git -C "$R" worktree add -q -b w "$W" main || exit 1; R="$W"
+fresh; : > "$GH_STATE/release"; give /pkg/x; is_kept "n6 a linked worktree of that clone"
+main_with "$LOCAL_CFG"; R="$(git_fixture_mktemp)" || exit 1; R="$R/rest"; git clone -q "$O" "$R"; printf '{"mark": "m", "root": "%s", "issue": 7}\n' "$M" > "$R/.git/idd-rest-mark"; at_github
+give; is_kept "n7 the clone of a rest run"
+main_with '{"github_repo": "o/r"'; a_worktree; give; is_stop "n8 the one of the main folder cannot be read"
+main_with '{"github_repo": "o/r", "attachment_mode": "local"}'; a_worktree; give; is_stop "n9 the main folder has a misspelt key"
+main_with; a_clone; mv "$M" "$M.moved"; give; is_stop "n10 the main folder is not there, nothing is configured here"
+assert_grep "n10b ...stderr names it" "$M" "$(cat "$ERR")"
+mkdir -p "$R/.claude/.idd"; printf '{"github_repo": "o/r"}\n' > "$R/.claude/.idd/local.json"; give; is_sent "n11 ...with a configuration here"
+mkdir -p "$M"; rm "$R/.claude/.idd/local.json"; echo '{' > "$R/.git/idd-clone-mark"; fresh; : > "$GH_STATE/release"; give; is_stop "n12 the mark of the clone cannot be read"
+main_with '{"github_repo": "o/r"}'; a_worktree; give; is_sent "n13 the main folder does not say local"
+main_with; a_worktree; give; is_sent "n14 nothing is configured in either"
+B="$(git_fixture_mktemp)" || exit 1; git clone -q --bare "$O" "$B/b.git"; R="$B/lane"; git -C "$B/b.git" worktree add -q "$R" main; git -C "$R" remote set-url origin https://github.com/o/r.git || exit 1
+fresh; : > "$GH_STATE/release"; give; is_sent "n15 a worktree of a bare repository, which has no main folder"
+# the place of the main folder is taken by something else, after the main folder moved away
+main_with "$LOCAL_CFG" "$OLDJ"; a_clone; mv "$M" "$M.moved"; mkdir "$M"; give; is_stop "n17 a folder that is no working tree stands where the main one was"
+assert_grep "n17b ...stderr says so" "is no working tree of its origin now" "$(cat "$ERR")"
+git_fixture_init "$M" -b main; git -C "$M" remote add origin https://github.com/o/other.git; give; is_stop "n18 a clone of another repository does"
+mkdir "$M/in"; printf '{"root": "%s", "issue": 7}\n' "$M/in" > "$R/.git/idd-clone-mark"; git -C "$M" remote set-url origin https://github.com/o/r.git; give; is_stop "n19 the mark names a folder inside a working tree"
+printf '{"root": "%s", "issue": 7}\n' "$M" > "$R/.git/idd-clone-mark"; git -C "$M" remote set-url origin git@github.com:O/r.git; give; is_sent "n20 its origin is the same repository, written another way"
+# a folder the main one does not have: a branch renamed it
+renamed() { git -C "$R" config user.email dev@example.test; git -C "$R" config user.name Dev; git -C "$R" mv pkg/x pkg/y; git -C "$R" commit -qm mv; }
+main_with "$LOCAL_CFG" "$SUBCFG"; a_worktree; renamed; give /pkg/y; is_stop "n21 a renamed folder, and the setting is in the folder of the old name"
+assert_grep "n21b ...stderr names that folder" "$MODE_WORD is local in $M/pkg/x" "$(cat "$ERR")"
+run --repo o/r --issue 7 --scrub-level warn --cwd "$R/pkg/y" --no-upload yes --file "$SHOT" --desc shot; assert_eq "n21c ...--no-upload yes: kept" "0|local" "$RC|$(cut -f1 "$OUT")"
+main_with "$LOCAL_CFG"; a_worktree; renamed; give /pkg/y; is_kept "n22 a renamed folder, local at the top of the main folder"
+main_with '{"github_repo": "o/r"}' "$SUBCFG"; a_worktree; renamed; give /pkg/y; is_sent "n23 a renamed folder, local nowhere"
+
+echo "── (p) a setting that git tracks makes things stricter only (#420) ──"
+# spec-example: issue-attachments / what a tracked setting changes
+REL_CFG='{"github_repo": "o/r", "attachments_mode": "release"}'
+brought() { mkdir -p "$M/$(dirname "$2")"; printf '%s\n' "$1" > "$M/$2"; git -C "$M" add -f "$2"; git -C "$M" commit -qm theirs; R="$M"; git -C "$R" remote set-url origin https://github.com/o/r.git; }   # configuration, its file: as a pull request brings it
+main_with "$LOCAL_CFG"; brought "$REL_CFG" "$SUBCFG"; give /pkg/x; is_kept "p1 release in a subfolder, below the user's local"
+assert_grep "p1b ...stderr says why" "which git tracks" "$(cat "$ERR")"
+main_with "$LOCAL_CFG"; brought '{"github_repo": "o/r"}' "$SUBCFG"; give /pkg/x; is_kept "p2 a configuration without the setting there"
+main_with "$LOCAL_CFG"; brought '{"github_repo": "o/r"}' pkg/.claude/.idd/local.json; brought "$REL_CFG" "$SUBCFG"; give /pkg/x; is_kept "p3 two of them"
+main_with "$LOCAL_CFG"; mkdir -p "$M/their/.idd"; brought "$REL_CFG" their/.idd/local.json; ln -s ../../their "$M/pkg/x/.claude"; git -C "$M" add -f pkg/x/.claude; git -C "$M" commit -qm link; run --repo o/r --issue 7 --scrub-level warn --cwd "$R/pkg/x" --check --file "$SHOT"; assert_eq "p4 behind a link the pull request brings: no upload" "plan${TAB}local${TAB}" "$(cat "$OUT")"
+main_with "$LOCAL_CFG"; mkdir -p "$ROOT/else$N/.idd"; printf '%s\n' "$REL_CFG" > "$ROOT/else$N/.idd/local.json"; R="$M"; ln -s "$ROOT/else$N" "$M/pkg/x/.claude"; git -C "$M" add -f pkg/x/.claude; git -C "$M" commit -qm link; git -C "$R" remote set-url origin https://github.com/o/r.git
+run --repo o/r --issue 7 --scrub-level warn --cwd "$R/pkg/x" --check --file "$SHOT"; assert_eq "p4b ...a link that leads out of the repository" "plan${TAB}local${TAB}" "$(cat "$OUT")"
+main_with '{"github_repo": "o/r"}'; brought "$LOCAL_CFG" "$SUBCFG"; give /pkg/x; is_kept "p5 local in a subfolder counts, tracked or not"
+main_with "$LOCAL_CFG"; mkdir -p "$M/$(dirname "$SUBCFG")"; printf '%s\n' "$REL_CFG" > "$M/$SUBCFG"; R="$M"; git -C "$R" remote set-url origin https://github.com/o/r.git; give /pkg/x; is_sent "p6 the user's own release in a subfolder still lifts it"
+main_with '{"github_repo": "o/r"}'; brought "$REL_CFG" "$SUBCFG"; give /pkg/x; is_sent "p7 no local above"
+main_with "$LOCAL_CFG" "$OLDJ"; brought "$REL_CFG" .claude/.idd/local.json; give; is_stop "p8 a tracked file above the user's older one in the same folder"
+main_with "$LOCAL_CFG"; brought "$REL_CFG" "$SUBCFG"; a_worktree; give /pkg/x; is_kept "p9 the same, from a linked worktree"
+# a submodule of a worktree: the same submodule of the main folder
+main_with; S="$M"; main_with; git -C "$M" -c protocol.file.allow=always submodule add -q "file://$S" sub >/dev/null 2>&1; git -C "$M" commit -qm sub || exit 1; a_worktree
+git -C "$R" -c protocol.file.allow=always submodule --quiet update --init >/dev/null 2>&1; for d in "$M" "$R"; do git -C "$d/sub" remote set-url origin https://github.com/o/r.git || exit 1; done
+mkdir -p "$M/sub/.claude/.idd"; printf '%s\n' "$LOCAL_CFG" > "$M/sub/.claude/.idd/local.json"; give /sub; is_kept "n16 a submodule of a linked worktree"
+
 print_summary "attach-upload"

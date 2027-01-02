@@ -218,7 +218,7 @@ PAI_CODEX_CALL="${PAI_DIR}/bin/codex-call"   # 取代舊 vendored copy（diverge
 CODEX_PROFILE=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" codex-profile --cwd "${CWD:-$PWD}")
 若它的結束碼不是 0:
     abort（fail-fast，無 soft fallback —— 靜默跑錯 model 比失敗糟，#205 判準），把它在 stderr 寫的原因印出來；缺的是 codex-pro 時
-    它也印安裝指令：claude plugin install codex-pro@codex-pro
+    它也印安裝指令：claude plugin marketplace add PsychQuant/codex-pro && claude plugin install codex-pro@codex-pro
 CODEX_MODEL=$(printf '%s' "$CODEX_PROFILE" | jq -r '.model'); CODEX_EFFORT=$(printf '%s' "$CODEX_PROFILE" | jq -r '.effort')
 CODEX_MAX_TIME=$(printf '%s' "$CODEX_PROFILE" | jq -r '.max_time'); CODEX_DESC=$(printf '%s' "$CODEX_PROFILE" | jq -r '.seat')
 # （Tier 2 manual fan-out 消費 $PAI_CODEX_CALL 與治理三值；pai 連 cache 都缺席時 codex leg 無 executable →
@@ -398,8 +398,13 @@ EW_OK=1
 #
 # A narrowing that produces no evidence of having narrowed is the same failure
 # this whole collector exists to prevent, one level up.
-: "${REFD_ISSUES:?REFD_ISSUES must be resolved by Step 0.5 (every input mode) and Step 0.7 (PR override) BEFORE the external-writes collector runs — a defaulted list scans the wrong set and says nothing about it}"
-if [ -z "${REFD_ISSUES// /}" ]; then
+#
+# One empty list IS resolved: a review without an issue (#887). Its round was made for none, it has no pull request, and
+# REFD_ISSUES reached this shell, empty. The loop runs zero times and the block says 「(none recorded.)」.
+EW_NEED="${PR:-}${REFD_ISSUES-unset}"
+case "${VERIFY_DIR##*/}" in idd-verify-none-*) ;; *) EW_NEED=yes ;; esac
+[ -z "$EW_NEED" ] || : "${REFD_ISSUES:?REFD_ISSUES must be resolved by Step 0.5 (every input mode) and Step 0.7 (PR override) BEFORE the external-writes collector runs — a defaulted list scans the wrong set and says nothing about it}"
+if [ -n "$EW_NEED" ] && [ -z "${REFD_ISSUES// /}" ]; then
   echo "✗ EW_LIST_EMPTY: the resolved issue list is empty — refusing to report an empty blast radius for a set that was never established" >&2
   exit 1
 fi
@@ -655,6 +660,8 @@ ${SPEC_BLOCK}"
 # settled.md 是資料（之前各輪的 finding 怎麼處理、Decision）；rules_<席位>.md 是 IDD 自己寫的規則，走 prompt、不放進資料檔。
 # 規則裡也有 reviewer 不能跑的指令（#893）：固定的一條，加上使用者自己那份設定檔的 verify_forbidden；那一欄讀不懂、或寫在被 git 追蹤的檔裡時 rules 停下，不派 reviewer
 # 沒有 git 範圍的 profile 不跑 history；它以 3 結束（讀不到）時照常往下，報告會寫明沒有查。$PR 只有 PR mode 有
+# show-text（#887）：git 只印「Binary files … differ」而內容是文字的檔，把內容補進 diff.patch；補不了的由兩種 prompt 點名
+[ -z "${BASE_SHA:-}" ] || python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" show-text --dir "$VERIFY_DIR" --cwd "${CWD:-$PWD}" --base "$BASE_SHA" --head "$FROZEN_SHA"
 [ -z "${BASE_SHA:-}" ] || python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" history --dir "$VERIFY_DIR" --repo "$GITHUB_REPO" --issues "$REFD_ISSUES ${PR:-}" --base "$BASE_SHA" --head "$FROZEN_SHA" --cwd "${CWD:-$PWD}"
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" rules --dir "$VERIFY_DIR" --profile "${VERIFY_PROFILE:-code}" ${SPEC_FORM:+--spec-form} ${SPEC_FORM:+"$SPEC_FORM"} --cwd "${CWD:-$PWD}" || exit 1
 [ ! -s "$VERIFY_DIR/settled.md" ] || CONTEXT_BLOCK="${CONTEXT_BLOCK}
@@ -739,7 +746,7 @@ PAI_ENGINE="${PAI_DIR}/workflows/ensemble-workflow.js"
 否則:
     印 fail-fast 安裝指引（#219 — vendored fork 已刪除，per deep-integration-over-hardcode「不留平行複本」；成熟條件見 #207 Residue 對照）:
       "⚠ canonical pai-ensemble unavailable（$PAI_WHY（缺席、過舊、宣告的目錄讀不到版本） / workflows/ensemble-workflow.js 缺檔 / workflow primitive 不可用 / 引擎複製不了或 Workflow 拒絕那個 scriptPath（#472）——印出是哪一項，不籠統）"
-      "  Install (one step): claude plugin install parallel-ai-agents@psychquant-claude-plugins"
+      "  Install (one step): claude plugin marketplace add PsychQuant/parallel-ai-agents && claude plugin install parallel-ai-agents@parallel-ai-agents"
       "  Falling back to manual fan-out（品質等價：同 4 lens + DA + Codex，較慢）"
     findings = Step 2 manual fan-out
     BACKEND_DESC="manual fan-out (4 lens Agents + sequenced DA, model: ${AGENT_MODEL}) + Codex (${CODEX_DESC}, run_in_background)"
@@ -754,6 +761,15 @@ PAI_ENGINE="${PAI_DIR}/workflows/ensemble-workflow.js"
 三條路產出**相同 findings contract**（見 `references/idd-verify-findings-schema.json`：severity / file / title / body / lens；merge 取最高），所以 Step 3 merge 之後（posting / triage / verify-fix）**backend-agnostic**。
 
 **Codex（D3）**：包進 workflow 當 Bash agent，透過 **pai 的 `codex-call` HTTP wrapper**（#264 依賴化：`$PAI_CODEX_CALL`，由 args thread 絕對路徑進來；pai canonical 契約欄位 = `codexCallPath`，model/effort 由 `codexModel`/`codexEffort` args 傳入 codex-pro 治理值）—— 直打 chatgpt codex backend，**非** `codex exec` subprocess，故無 stdin/stdout pipe 互鎖 hang；`--max-time` 是硬 HTTP timeout（codex CLI 不一定守；`codex-profile` 不收超過 3600 秒的值，#971）。runtime 依賴從 `codex` CLI 換成 `swift` 在 PATH。codex-call 失敗（swift 缺 / HTTP 5xx / auth refresh / timeout）→ 回 fail-closed INFO finding「cross-model pass incomplete」不靜默丟（對應 spec「bounded lifetime」requirement）；**刻意不 fallback `codex exec`**（會重引 hang 路徑）。
+
+**跨模型那一席沒有結果時，引擎回傳的 INFO finding 有兩種 title（#966）**：
+
+| title | 意思 |
+|---|---|
+| `cross-model pass incomplete` | `codex-call` 回報了失敗，原因在 body |
+| `cross-model agent did not complete` | 驅動 `codex-call` 的 agent 自己沒跑完（出錯或被略過） |
+
+兩種都照原文 render 成一列，title 不改寫；gate 讀到任一種就當成降級，`/idd-all` 不自動 merge。`Round check:` 寫 `completed` 時也照列：agent 可能在 `codex-call` 交出回答之後才出錯。額度用完只用第一種（Step 2b）；第二種不是額度用完，不能照 #890 決定合併。
 
 **Interaction 軸（D5）**：workflow 跑背景 = 本質 unattended（no mid-run input），對齊 `idd-pr-hitl-modes` 的 interaction 軸——verify core 內零 user input，所有 gates/triage/verify-fix 在 core 前/後（skill 端）。
 
@@ -787,7 +803,7 @@ TaskCreate(name="spawn_sequenced_da", description="#130: 4 份 lens 報告都存
 TaskCreate(name="wait_for_claude_agents", description="#504: 每個 reviewer 完成的通知到了，就把它回傳的文字原樣存檔：verify-round.py save --dir $VERIFY_DIR --role <role>。交出報告的判準是「有回傳的文字」，不是 reviewer 寫了檔。之後用下方鐵律的 findings-presence 迴圈核對（每個路徑各自 [ -s ]，不用 findings_*.md glob，#328；DA 在 sequenced spawn 後另計）;缺者進 Step 2.5 Recovery Protocol")
 TaskCreate(name="recovery_protocol", description="Step 2.5 (#52, #504): 沒有回傳報告的 reviewer → 重派一次，指向同一個 prompt_<role>.md;第二次仍沒有 → coordinator self-review for that role + 在 master report 標 process gap")
 TaskCreate(name="wait_for_codex", description="等 Codex 背景任務完成,讀 $VERIFY_DIR/codex.md")
-TaskCreate(name="freshness_gate", description="Step 2.9 (#228): merge/aggregate 前比對 FROZEN_SHA vs 當前 HEAD（PR mode: PR head oid）— 不一致 → 拒絕 aggregate,要求 re-freeze + 補審 delta round;一致才放行 merge")
+TaskCreate(name="freshness_gate", description="Step 2.9 (#228): merge/aggregate 前比對 FROZEN_SHA 與受審來源現在的 head（PR 比它在 GitHub 的 head，--branch 比那條 branch 的 head，其餘比 HEAD）— 不一致 → 拒絕 aggregate,要求 re-freeze + 補審 delta round;一致才放行 merge")
 TaskCreate(name="merge_findings", description="合併 6 個來源 findings 去重,severity 取最高")
 TaskCreate(name="propose_corrections", description="Step 3.5 (#351): findings 證明 issue body / 既有 comment 已發表的敘述有錯 → master report 加 ### Proposed Corrections（目標、段落、錯在哪、/idd-edit ... --correct 指令）；attended 報告貼出後逐項 AskUserQuestion，unattended 只列不做；絕不自己 PATCH 目標或寫歸檔")
 TaskCreate(name="check_report", description="Step 4 (#489, #537, #632, #643): verify-round.py sources → 寫 rows.json → verify-round.py check；結束碼 0（或 3）才貼")
@@ -896,7 +912,7 @@ while IFS= read -r r; do case "$(git remote get-url "$r" 2>/dev/null)" in *[:/]"
 PR_BASE=$(gh pr view "$PR" --repo "$GITHUB_REPO" --json baseRefName -q .baseRefName) && [ -n "$PR_BASE" ] && git fetch -q "$PR_REMOTE" "refs/heads/$PR_BASE" \
   && PR_BASE_TIP=$(git rev-parse FETCH_HEAD) || { echo "The base branch of PR #$PR was not fetched (the reason is above) — abort"; exit 1; }
 git fetch -q "$PR_REMOTE" "pull/$PR/head" && git checkout -q --no-overwrite-ignore --detach FETCH_HEAD || { echo "The head of PR #$PR was not checked out (git's reason is above) — abort"; exit 1; }
-BASE_SHA=$(git merge-base "$PR_BASE_TIP" HEAD); FROZEN_SHA=$(git rev-parse HEAD); echo "BASE_SHA=$BASE_SHA FROZEN_SHA=$FROZEN_SHA"
+BASE_SHA=$(git merge-base "$PR_BASE_TIP" HEAD); FROZEN_SHA=$(git rev-parse HEAD); echo "BASE_SHA=$BASE_SHA FROZEN_SHA=$FROZEN_SHA ORIGINAL_BRANCH=$ORIGINAL_BRANCH"
 ```
 
 ### Step 0.7: PR ↔ issue 對應強制（PR mode only，v2.37.0+）
@@ -1066,11 +1082,11 @@ gh pr diff $PR --repo $GITHUB_REPO > "$VERIFY_DIR/diff.patch"
 
 ```bash
 # >>> frozen-diff
-git -C "${CWD:-$PWD}" diff --no-ext-diff --no-color --submodule=short --ignore-submodules=none "$BASE_SHA" "$FROZEN_SHA" > "$VERIFY_DIR/diff.patch"
+git -C "${CWD:-$PWD}" diff --no-ext-diff --no-textconv --no-color --submodule=short --ignore-submodules=none "$BASE_SHA" "$FROZEN_SHA" > "$VERIFY_DIR/diff.patch"
 # <<< frozen-diff
 ```
 
-uncommitted 是工作樹對 `HEAD` 的全部改動（已經 `git add` 的也算）：`git -C "${CWD:-$PWD}" diff --no-ext-diff --no-color --submodule=short HEAD > "$VERIFY_DIR/diff.patch"`。
+uncommitted 是工作樹對 `HEAD` 的全部改動（已經 `git add` 的也算）：`git -C "${CWD:-$PWD}" diff --no-ext-diff --no-textconv --no-color --submodule=short HEAD > "$VERIFY_DIR/diff.patch"`。
 
 ```bash
 # 取 issue（每個 ref'd issue 都要抓；$(…) 是為了 zsh：它不切開沒加引號的變數）
@@ -1247,19 +1263,25 @@ Merge / aggregate **之前**，驗證 ensemble 審的 snapshot 仍是出貨的 s
 
 ```bash
 # >>> freshness-gate
-# FROZEN_SHA 在 get_diff_and_issue 凍結 diff 時記錄；這裡從同一個來源再讀一次（Step 1 的表）
+# 換成這次的值，保留單引號：--commits、--since、uncommitted 都寫 local；FROZEN_SHA 是凍結 diff 時記的。從同一個來源再讀一次（Step 1 的表）
+INPUT_SOURCE='<pr|branch|local>'; FROZEN_SHA='<FROZEN_SHA>'
+PR='<PR>'; GITHUB_REPO='<OWNER/REPO>'; BRANCH='<BRANCH>'   # pr 要前兩個，branch 要最後一個；用不到的留著不換
+stop() { echo "✗ Diff-freshness gate: ${1} — nothing was compared, do not aggregate" >&2; exit 1; }
+case "$FROZEN_SHA" in ''|*[!0-9a-f]*) stop "FROZEN_SHA is not a commit: '$FROZEN_SHA'" ;; esac
 case "$INPUT_SOURCE" in
   pr) CURRENT_SHA=$(gh pr view "$PR" --repo "$GITHUB_REPO" --json headRefOid -q .headRefOid) ;;
   branch) CURRENT_SHA=$(git rev-parse --verify "$BRANCH^{commit}") ;;   # 不是 HEAD：checkout 的可能是別的 branch（#887）
-  *) CURRENT_SHA=$(git rev-parse HEAD) ;;
+  local) CURRENT_SHA=$(git rev-parse HEAD) ;;
+  *) stop "INPUT_SOURCE is '$INPUT_SOURCE', not pr, branch or local" ;;
 esac
+case "$CURRENT_SHA" in ''|*[!0-9a-f]*) stop "the head of the $INPUT_SOURCE under review could not be read" ;; esac
 
 if [ "$CURRENT_SHA" != "$FROZEN_SHA" ]; then
-  echo "✗ Diff-freshness gate: HEAD 已從 ${FROZEN_SHA:0:7} 移到 ${CURRENT_SHA:0:7} — ensemble verdicts 描述的是舊 snapshot。"
+  echo "✗ Diff-freshness gate: 受審的 head 已從 ${FROZEN_SHA:0:7} 移到 ${CURRENT_SHA:0:7} — ensemble verdicts 描述的是舊 snapshot。"
   echo "  拒絕 aggregate。補救：re-freeze + 對 delta 補審一輪（R2 round）：照順序重做 get_diff_and_issue（diff、BASE_SHA、FROZEN_SHA）、"
   echo "  規格對照（spec-block.md）、verify-round.py history、rules、五席的 lens-prompt（codex-prompt 也重做），再重派，"
   echo "  或 revert mid-review commits 後重比對。不得把 stale verdicts 轉貼到未審的 HEAD。"
-  # abort aggregate — findings 保留為 R1 素材,不作最終 verdict
+  exit 1   # abort aggregate — findings 保留為 R1 素材,不作最終 verdict
 fi
 # <<< freshness-gate
 ```
@@ -1396,7 +1418,8 @@ wait
 Step 4 完成後 restore：
 
 ```bash
-git checkout -q --no-overwrite-ignore "$ORIGINAL_BRANCH"   # Step 0.5 記住的
+ORIGINAL_BRANCH='<ORIGINAL_BRANCH>'   # Step 0.5 印出的；保留單引號
+git checkout -q --no-overwrite-ignore "$ORIGINAL_BRANCH"
 ```
 
 格式（本地 / branch mode）：
@@ -1435,7 +1458,7 @@ X / Y requirements addressed
 - `### 要求覆蓋率` 的 `X / Y requirements addressed` 一定要寫；判定 PASS 時 X 必須等於 Y（沒滿足的要求是 Blocking finding，不是 PASS），少了這一行 gate 判讀不出來。
 - Severity 是 CRITICAL、HIGH、P0 或 P1 的意見歸成 `Follow-up` 時，`/idd-all` 不會越過它自動 merge：嚴重的意見歸為範圍外，要由人同意（#392 verify r5 #4）。
 - `### Engine` 下恰好一行 `R / T reviewers completed`：T 是這一輪派出的 reviewer 數（每個 lens、Devil's Advocate、cross-model 各算一個），R 是交出結果的數，數字取自引擎回報的完成數，不是預設值。判定 PASS 的報告少了這一行，gate 讀不出來；R 小於 T 就是 verify 降級跑，`/idd-all` 不自動 merge（#392 verify r7）。
-- reviewer 沒交出結果、由 coordinator 代審時，照 Step 2.5 寫 `### Process Gaps`；報告裡任何地方出現 `Process Gaps` 這兩個字（不分大小寫），`/idd-all` 就不自動 merge（verify 降級跑，r5 #22）。沒有降級就不要寫這一節，也不要寫「Process Gaps：無」。
+- reviewer 沒交出結果、由 coordinator 代審時，照 Step 2.5 寫 `### Process Gaps`；報告裡任何地方出現 `Process Gaps`、`cross-model pass incomplete` 或 `cross-model agent did not complete`（後兩個是跨模型那一席沒有結果的 title，#966；都不分大小寫），`/idd-all` 就不自動 merge（verify 降級跑，r5 #22）。沒有降級就不要寫這一節，也不要寫「Process Gaps：無」。
 - 判定與分類只出現在判定行與 Findings 表。**其他行、標題、粗體標籤都不要以這些字開頭**：`PASS`、`FAIL`、`PASSED`、`FAILED`、`CONDITIONAL`、`Verdict:`（或「判定：」「結論：」）、`Blocking`、`In-scope fix`、`Follow-up`、`Rejected`、`Needs decision`（複數、前面加 emoji、包在斜體裡都一樣）；報告的標題（`## Verify: #N`）裡也不要寫 PASS 或 FAIL。gate 會把這種行讀成第二個判定或表格外的 finding，整份報告讀不出來（#392 verify r7）。句子中間提到這些字沒有關係，例如「第 1 輪的 2 項 Blocking 都已修」。
 - 有 `Severity` 欄的表一定要有 `Action` 欄（而且是最後一欄）；其他用途的表不要用 `Severity` 當欄名。
 - 判定 PASS 而 In-scope fix 只剩 LOW、INFO 或 P3 時，`/idd-all` 照樣 merge，並把那些列合成一張 follow-up issue（#392，2026-11-10 的決定）；Severity 欄寫了兩個嚴重度時，以較嚴重的那個為準。

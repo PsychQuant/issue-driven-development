@@ -9,6 +9,7 @@ Files read (all optional unless the call needs them):
   comment-editor.json   GraphQL answer for the last editor of a comment (default: me)
   perm-<login>.json     collaborator permission of <login> (default: admin)
   authors.json          GraphQL issue state/author/editor/userContentEdits/timelineItems (default: OPEN, author me, nothing else)
+  deletions.json        the answer when only the deleted comments of the issue are asked for (default: authors.json)
   pr-people.json        GraphQL PR author/isDraft/reviewDecision/reviews/comments/edits/timeline (default: author me, none)
                         Like GitHub, a GraphQL answer holds only the fields the query asked for: `filteredCount` is
                         removed from an answer when the query does not name it (the 2026-11 bug compared totalCount,
@@ -29,7 +30,7 @@ Files read (all optional unless the call needs them):
   checks-<k>.json       `gh pr checks` answers in order (k = 1, 2, ...); the last repeats.
                         A missing checks-1.json means "no checks reported".
   checks.rc             exit code for gh pr checks (0 or 8)
-  job-<id>.json         `gh api repos/o/r/actions/jobs/<id>`, and annotations-<id>.json the annotations of its check run
+  job-<id>.json         `gh api repos/o/r/actions/jobs/<id>`, (job-<id>.err: what gh prints instead), and annotations-<id>.json the annotations of its check run
                         (#888), and run-<id>.json `gh api repos/o/r/actions/runs/<id>`; without the file gh fails with a 404
   earlier-runs.json     check runs of the head that `gh pr checks` no longer shows (#888). `gh api …/commits/<sha>/check-runs`
                         answers with those of the last `gh pr checks` answer that link to a job, and, only when it asks for
@@ -104,6 +105,8 @@ if argv[:2] == ["api", "graphql"]:
         print(read("comment-editor.json", '{"data":{"node":{"editor":{"login":"me"}}}}')); sys.exit(0)
     if "node(id" in q:
         print(read("minimized.json", '{"data":{"node":{"isMinimized":false}}}')); sys.exit(0)
+    if "COMMENT_DELETED_EVENT]" in query and read("deletions.json") is not None:   # the deleted comments alone (#350)
+        print(answer(read("deletions.json"))); sys.exit(0)
     print(answer(read("authors.json", '{"data":{"repository":{"issue":{"state":"OPEN","author":{"login":"me"},"editor":null,'
                '"userContentEdits":{"totalCount":0,"nodes":[]},'
                '"timelineItems":{"totalCount":3,"filteredCount":0,"nodes":[]}}}}}'))); sys.exit(0)
@@ -159,8 +162,8 @@ if argv[0] == "api" and "/rules/branches/" in argv[1]:   # like gh: the first pa
 job = re.match(r"^repos/o/r/(?:actions/(job|run)s/(\d+)$|check-runs/(\d+)/annotations\?per_page=100$)", argv[1]) if argv[0] == "api" else None
 if job:
     text = read(f"{job.group(1)}-{job.group(2)}.json" if job.group(1) else f"annotations-{job.group(3)}.json")
-    if text is None:
-        sys.stderr.write("gh: Not Found (HTTP 404)\n"); sys.exit(1)
+    if text is None:   # job-<id>.err: what gh says in its place
+        sys.stderr.write(read(f"job-{job.group(2)}.err", "gh: Not Found (HTTP 404)\n")); sys.exit(1)
     if "--jq" not in argv:
         print(text); sys.exit(0)
     out = subprocess.run(["jq", "-c", argv[argv.index("--jq") + 1]], input=text, capture_output=True, text=True)

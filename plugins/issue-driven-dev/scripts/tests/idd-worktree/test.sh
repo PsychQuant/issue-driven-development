@@ -443,6 +443,10 @@ printf 'edit' >> "$RL/.claude/worktrees/idd-91/seed.txt"
 ERR="$("$SCRIPT" cleanup 91 --repo-root "$RL" 2>&1)"; RC=$?
 assert_exit "kept file in a dirty worktree: exit 5 as before" 5 "$RC"
 assert_grep "...which speaks of --force, so it names the file as well" "$ATT/photo.jpg" "$ERR"
+mkdir -p "$RL/.claude/worktrees/idd-91/build"; git clone -q "$RL" "$RL/.claude/worktrees/idd-91/build/x"; printf x > "$RL/.claude/worktrees/idd-91/build/x/new.txt"
+ERR="$("$SCRIPT" cleanup 91 --repo-root "$RL" 2>&1)"; RC=$?
+assert_exit "kept file beside another repository (#880): exit 7" 7 "$RC"
+assert_grep "...which speaks of --force, so it names the file as well" "$ATT/photo.jpg" "$ERR"
 "$SCRIPT" cleanup 91 --force --repo-root "$RL" >/dev/null 2>&1; RC=$?
 assert_eq "kept file, --force: removed" "0|gone" "$RC|$([ -e "$RL/.claude/worktrees/idd-91" ] && echo there || echo gone)"
 rm "$RL/.claude/worktrees/idd-92/pkg/$ATT/photo.jpg"; "$SCRIPT" cleanup 92 --repo-root "$RL" >/dev/null 2>&1; RC=$?

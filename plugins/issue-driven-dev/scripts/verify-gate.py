@@ -70,8 +70,12 @@ What it reads (idd-verify Step 4 / Step 5a):
 - reported, not judged (close-stage.py stops on them): `high_follow_up`, the
   Follow-up rows whose Severity is CRITICAL, HIGH, P0 or P1 (a reviewer's
   serious finding filed as out of scope), and `process_gaps`: the words
-  `process gaps` or `cross-model pass incomplete` anywhere in the visible text,
-  in any case, or a reviewers line with X below Y (a degraded verify).
+  `process gaps`, or one of the two titles of a cross-model seat without a
+  result, anywhere in the visible text, in any case, or a reviewers line with
+  X below Y (a degraded verify). The titles (#966, scripts/lib/quotaseat.py):
+  `cross-model pass incomplete`, codex-call reported a failure, and
+  `cross-model agent did not complete`, the agent that drives codex-call did
+  not get to its end (an error, or it was skipped).
 - the line verify-round.py writes before the report is posted (#632, #537):
   `Round check: cross-model <state>; severity <N / N covered | not checked>`.
   `cross_model` is its state, and any state but `completed` is a degraded
@@ -299,6 +303,15 @@ def texts(node):
             yield from texts(c)
 
 
+def heading_alone(node):
+    """A heading, also in GitHub's div around one. A div that holds more than its heading is none: what else a person reads
+    in it would be passed over."""
+    if isinstance(node, str) or rendered.heading_level(node) is None:
+        return False
+    head = node if node.tag in rendered.HEADINGS else next(c for c in node.children if not isinstance(c, str))
+    return rendered.norm(rendered.text_of(node)) == rendered.norm(rendered.text_of(head))
+
+
 def quota_gap_only(root, lines, round_lines):
     """Whether the one gap of the report is the cross-model seat whose quota was used up (#890). All of it holds: the Round
     check line says so; the one line that counts reviewers is `R / T reviewers completed` and nothing else, with R one less than
@@ -315,12 +328,12 @@ def quota_gap_only(root, lines, round_lines):
     if sum("process gaps" in t.lower() for t in lines) != 1:
         return False
     top = [c for c in root.children if not isinstance(c, str) or c.strip()]
-    at = [k for k, c in enumerate(top) if not isinstance(c, str) and c.tag in rendered.HEADINGS
+    at = [k for k, c in enumerate(top) if heading_alone(c)
           and rendered.norm(rendered.text_of(c)).lower() in ("process gaps", "process gaps (if any)")]
     if len(at) != 1:
         return False
     below = top[at[0] + 1:]
-    end = next((k for k, c in enumerate(below) if not isinstance(c, str) and c.tag in rendered.HEADINGS), len(below))
+    end = next((k for k, c in enumerate(below) if heading_alone(c)), len(below))
     if end != 1 or isinstance(below[0], str) or below[0].tag != "ul":
         return False
     items = [c for c in rendered.walk(below[0]) if c.tag == "li"]
@@ -407,7 +420,7 @@ def judge(html, expect_sha=None, expect_base=None):
     visible = " ".join(all_lines).lower()
     gaps = "process gaps" in visible
     # The default backend writes a missing cross-model pass as a row, not a section (r6 #8, #21).
-    gaps = gaps or "cross-model pass incomplete" in visible
+    gaps = gaps or quotaseat.names_missing_seat(visible)
     # The report states how many reviewers completed; fewer than all is a degraded verify (r7 #14).
     reviewers = [m for m in (REVIEWERS_RE.match(t) for t in all_lines) if m]
     if any(int(m.group(1)) < int(m.group(2)) for m in reviewers):

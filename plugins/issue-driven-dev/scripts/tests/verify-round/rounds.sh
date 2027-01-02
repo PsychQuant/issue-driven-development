@@ -546,6 +546,7 @@ resolved "quotes, comments, CRLF, a byte order mark" "$DEF" '\0357\0273\0277mode
 resolved "a field that is empty or null is not set" "$DEF" 'model:\neffort: null\nmax_time: ~\n' 'model: # none\n' "base-1 xhigh 600" "d d d"
 resolved "every spelling of null" "$DEF" 'model: Null\neffort: NULL # none\nmax_time: null\n' - "base-1 xhigh 600" "d d d"
 resolved "a field of a block, and other fields" "$DEF" '%YAML 1.2\n--- # mine\nother:\n  model: x\n- y\neffort: low\n  # a comment\n\nmodel_note: y\n...\n' - "base-1 low 600" "d u d"
+resolved "names of somebody else in other forms" "$DEF" - 'a:b: c\nlist:\n- model: x\nmap: {\n}\ntext: |\n  model = x\neffort: low\n' "base-1 low 600" "d p d"
 resolved "a file of comments" "$DEF" - '# model: x\n\n---\n' "base-1 xhigh 600" "d d d"
 resolved "a time limit that is a whole number with a point" '{"model": "base-1", "effort": "xhigh", "max_time": 600.0}' - - "base-1 xhigh 600" "d d d"
 resolved "… and in a profile" "$DEF" 'max_time: 90.0\n' - "base-1 xhigh 90" "d d u"
@@ -568,6 +569,9 @@ unresolved "a flow map after the start of the document" "$DEF" - '--- {model: mi
 unresolved "a quoted name" "$DEF" - 'effort: low\n"model": mine\n' "line 2 of .codex-pro/profile.yaml of the project $OTHER"
 unresolved "a value on the next line" "$DEF" 'model:\n  mine\n' - "line 2 of ~/.codex-pro/profile.yaml $OTHER"
 unresolved "a value that goes on in a list" "$DEF" 'model: \n- mine\n' - "line 2 of ~/.codex-pro/profile.yaml $OTHER"
+unresolved "a full-width colon, above a field that reads" "$DEF" - 'model\0357\0274\0232mine\neffort: low\n' "line 1 of .codex-pro/profile.yaml of the project $OTHER"
+unresolved "an equals sign" "$DEF" 'model = mine # x: y\n\neffort: low\n' - "line 1 of ~/.codex-pro/profile.yaml $OTHER"
+unresolved "a list at the top" "$DEF" - '- model: mine\neffort: low\n' "line 1 of .codex-pro/profile.yaml of the project $OTHER"
 unresolved "every name indented" "$DEF" - '  model: mine\n  effort: low\n' ".codex-pro/profile.yaml of the project holds text and names none of model, effort, max_time at the start of a line"
 unresolved "only names that are not known" "$DEF" 'other:\n  model: x\nmodel_note: y\n' - "~/.codex-pro/profile.yaml holds text and names none of model, effort, max_time"
 unresolved "another spelling of max_time" "$DEF" - 'effort: low\nmax-time: 5\n' "line 2 of .codex-pro/profile.yaml of the project is not read: the name is written max_time"
@@ -581,12 +585,15 @@ unresolved "a profile that is too long" "$DEF" - "$(printf '#%.0s' $(seq 1 70000
 layers "$DEF" - -; mkdir "$PROJ/.codex-pro/profile.yaml"; cp_vr codex-profile; assert_exit "a folder of that name" 2 "$RC"; assert_grep "… is no profile" "is not a file" "$ERR"
 rmdir "$PROJ/.codex-pro/profile.yaml"; mkfifo "$PROJ/.codex-pro/profile.yaml"
 assert_eq "a pipe of that name is not waited for" "2" "$(HOME="$CP" IDD_PLUGIN_DIRS="" python3 -c 'import subprocess,sys; print(subprocess.run([sys.executable]+sys.argv[1:], timeout=60, stderr=subprocess.DEVNULL).returncode)' "$VR" codex-profile --cwd "$PROJ" 2>/dev/null)"
+# a commit can bring this file, and init reads it before the run does anything
+layers "$DEF" - "$(printf 'a%60000sb' '')\nmodel: mine\n"
+assert_eq "a long line is read in no time" "2" "$(HOME="$CP" IDD_PLUGIN_DIRS="" python3 -c 'import subprocess,sys; print(subprocess.run([sys.executable]+sys.argv[1:], timeout=3, stderr=subprocess.DEVNULL).returncode)' "$VR" codex-profile --cwd "$PROJ" 2>/dev/null)"
 layers "$DEF" 'effort: --x\n' -; cp_vr probe --codex-call "$W/bin/strict-call"; assert_exit "a value the probe does not need does not stop it" 10 "$RC"
 cp_vr codex-profile; assert_exit "… but the seat needs it" 2 "$RC"; refute_grep "… and a codex-pro that is there is not to be installed" "claude plugin install" "$ERR"
 assert_eq "… the time limit is not above an hour" "2 verify-round: codex-pro governance unavailable: the max_time in .codex-pro/profile.yaml of the project is above 3600 seconds, and nothing else ends the call of the seat" "$(layers "$DEF" - 'max_time: 3601\n'; cp_vr codex-profile; echo "$RC $ERR")"
 for bad in 600.5 0 -5 1e3 0600; do layers "$DEF" - "max_time: $bad\n"; cp_vr codex-profile; assert_exit "a time limit of $bad is refused" 2 "$RC"; assert_grep "… with the reason" "the max_time in .codex-pro/profile.yaml of the project is not a value" "$ERR"; done
 # every failure of defaults.json is one of the installed codex-pro
-install_said() { cp_vr codex-profile; assert_exit "$1" 2 "$RC"; assert_grep "… and it says how to install codex-pro" "claude plugin install codex-pro@codex-pro" "$ERR"; }
+install_said() { cp_vr codex-profile; assert_exit "$1" 2 "$RC"; assert_grep "… and it says how to install codex-pro" "claude plugin marketplace add PsychQuant/codex-pro && claude plugin install codex-pro@codex-pro" "$ERR"; }
 layers - - -; install_said "defaults.json is missing"
 mkdir "$GOV/defaults.json"; install_said "defaults.json is a folder"; rmdir "$GOV/defaults.json"
 layers '{"model": \0377}' - -; install_said "defaults.json is not UTF-8"
@@ -618,7 +625,7 @@ cp_vr probe --codex-call "$W/bin/refuses"; assert_eq "a refused model can hide a
 cp_vr probe --codex-call "$W/bin/refuses" --model given; assert_eq "… a model that was given has no layer" "cross-model probe: asked with the model given: cannot tell (exit 1, HTTP 400); the seat is dispatched as usual" "$OUT"
 cp_vr probe --codex-call "$W/bin/strict-call" --model given; assert_eq "a model that is given is the one" "given" "$(cat "$CALL_LOG.model")"
 cp_vr probe --codex-call "$W/bin/strict-call" --model ""; assert_eq "a value that was lost on the way is resolved again" "base-1" "$(cat "$CALL_LOG.model")"
-CP="$W/bare"; cp_vr codex-profile; assert_exit "codex-pro is not installed" 2 "$RC"; assert_grep "… and it says how to" "claude plugin install codex-pro@codex-pro" "$ERR"
+CP="$W/bare"; cp_vr codex-profile; assert_exit "codex-pro is not installed" 2 "$RC"; assert_grep "… and it says how to" "claude plugin marketplace add PsychQuant/codex-pro && claude plugin install codex-pro@codex-pro" "$ERR"
 printf 'error: HTTP 429: {"type":"usage_limit_reached"}\n' > "$W/said"; export SAYS_FILE="$W/said" PROBE_RC=1
 cp_vr probe --codex-call "$W/bin/probe-call"; assert_exit "… a codex-call with a model of its own still tells that the quota is used up" 10 "$RC"
 assert_eq "… and the line says that none was named" "cross-model probe: no model could be resolved (codex-pro is not installed), asked without one: the quota is used up; the answer gives no reset time" "$OUT"

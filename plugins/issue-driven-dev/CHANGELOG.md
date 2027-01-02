@@ -20,42 +20,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   directory (a new clone, a new cloud container) are fetched first. On any doubt the issue is
   diagnosed again, once also for a Diagnosis from before this version. The newest trusted comment says which phase the
   issue is in, not the Phase field of the body. Every check after the diagnosis runs as before, and so does `/idd-all`
-  without an issue number. A new comment, title or commit does not lead to a new diagnosis: for that, run `/idd-diagnose #N`.
-  Change `idd-350-idd-all-resume`.
+  without an issue number; only the look for a deleted comment begins earlier, at the
+  earliest Diagnosis that is still on the issue, so a comment of another account that was deleted since then leaves the
+  merge to a person, also when the issue was diagnosed again after it: a new diagnosis reads the earlier ones. The reason
+  gives both dates. A new comment, title or commit does not lead to a new diagnosis: for that, run `/idd-diagnose #N`.
+  A run that goes on with a branch that has commits does not leave it when ralph-loop is not installed: it stops there and
+  asks for the plugin. A Spectra change the branch already has is not proposed a second time, and the open rows of the
+  newest Verify are repaired first; what a later Diagnosis or a maintainer's later decision asks for beyond it is made too.
+  When `idd-diagnose` is called and posts no new Diagnosis, the run ends instead of going on from the old one. When it
+  cannot be read which Diagnosis is the newest, the run says that, and does not diagnose before it is known. Changes
+  `idd-350-idd-all-resume`, `idd-350-integration-findings-b`, `idd-350-integration-findings-e`,
+  `idd-890-integration-findings-h` and `idd-891-integration-findings-h`.
 - **How to go on with an issue that needs a pull request which is verified but cannot be merged yet is written down
   (#907).** `references/pr-flow.md` says how to start its branch at that of the first issue, that the work stops after the
   implementation, and which `git rebase --onto` takes the first issue's commits out after the merge; before that rebase
   there is no verify, no push and no pull request. `/idd-all` points there and, as before, stacks no branch itself.
   Change `idd-907-stacked-issue-docs`.
-- **`/idd-close` runs in a Claude Code cloud session (#779).** It was the one step of the flow that still needed a local
-  session after `/idd-all` had run in the cloud. It is called the same way and needs no preparation: a session that a
-  person attends installs the pinned packages of the comment check when they are missing and completes a shallow history
-  before the first gate. The blocks of the skill are the same text in both places; `scripts/lib/cloud-gh.sh` answers their
-  `gh` porcelain over REST in a cloud session and changes nothing locally. A session nobody attends stops before anything
-  is posted. History that cannot be read is reported as not checked, not as "no commit". The distribution sync is left
-  for a local session, with its commands in the closing summary. Step 4 now fails when the issue did not close after the
-  summary was posted. `/idd-all` in the cloud still ends at verified. Changes `idd-779-idd-close-cloud` and `idd-779-fix1`.
-- **A place for the programs of the plugin that move to Swift, and nothing that uses it yet (#896).** `swift/` is one
-  package that makes one executable, `idd`; it has only `idd version`. `scripts/idd` starts the version that
-  `swift/release.txt` names: from the cache, by a download whose SHA-256 is the recorded one, or by a build on the
-  machine with Swift 6.1 or later, when the sources are those of that version; otherwise it exits 69 and says what to
-  do. The text layer `IDDText` splits lines, compares strings and matches patterns as Python does and refuses the
-  patterns for which it could not, with the sources of PCRE2 10.50 in the package. `scripts/port-parity.sh` runs an old
-  and a new program on the same cases and names what differs. `scripts/release-idd-binary.sh` builds, signs, tries and
-  publishes the executables; run its `check` before a release of the plugin. Change `idd-896-swift-skeleton`.
 - **An issue whose work is on the branch of another issue says so, and `/idd-all` names the command to run first (#755).**
   When the solution is to finish and merge the branch of #M, `idd-diagnose` writes `工作在 #M 的分支上` in the Diagnosis and
   `idd-update` puts it into `### Blocking` of the body. `/idd-all #N` stopped there before too; it now adds that
   `/idd-all #M` comes first and that #N is looked at again afterwards. The check that every commit names the issue is as
   strict as before, so a branch with commits of several issues still stops at verified. Change
   `idd-755-work-on-another-branch`.
-- **`idd spec-change`, the Swift version of `scripts/spec-change.py`, which nothing calls yet (#744).** It has all 14
-  subcommands, with the same stdout, stderr, exit codes and files; where the Python version ends with a traceback, this one
-  prints its last line. Ctrl-C during `init` puts `.claude/settings.json` back, as there. The spec lists every difference. Skills, hooks and scripts still run the Python version. With
-  `IDD_TEST_BIN=<path of an idd executable>` the suites of `spec-change` run the Swift version with the same assertions,
-  `run-all-tests.sh` runs only those suites, and CI does so on every pull request. The new target `IDDSystem` has what
-  the next programs need: another program with a limit, files, paths and JSON as in Python, and the rule for comment
-  authors. Change `idd-744-spec-change-swift`.
 - **`verify_forbidden` in the configuration: what a reviewer of `idd-verify` must not run (#893).** A repository whose tests
   reach a person's data, a service in use or an API that costs money had no place to say so, and a reviewer ran them. Each
   entry is now copied into the rules in the prompt of the five seats that can run commands, on both backends, between two
@@ -81,7 +67,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `PROMPT NOT READ`, which is no report. `context` refuses issue numbers without the issue the round was made for. `history`
   records the commits in `history.json`, a review of files says `--no-range`, and the built-in profiles `prose` and
   `academic` work the same way; a profile of the configuration says how many lenses it has (`--lenses`). The workflow engine
-  and the cross-model prompt are as before. Change `idd-887-lens-prompt`.
+  and the cross-model prompt are as before. A changed file that is not UTF-8 does not stop the round, and a review without an
+  issue gets its reviewers. The check that the reviewed head did not move meanwhile stops when it was not told what was
+  reviewed or cannot read its head; it compared the checkout with itself. Where git shows a changed text file only as
+  `Binary files … differ`, its lines are put into the diff, up to 200,000 bytes a round. The prompt of each seat names the files
+  whose content is still not shown, such as pictures; one that nobody read is reported as not reviewed. Changes
+  `idd-887-lens-prompt`, `idd-887-integration-findings-d`, `idd-887-integration-findings-h`.
 - **`/idd-all` says when a merge of the default branch put the issue's changelog entry below a released version (#897).**
   When a new version is released while a branch is open, git merges the entry of the branch into the section of that
   version, without a conflict. After such a merge `catch-up.sh` prints one more line, `→ Changelog: <path> line <n> is
@@ -109,8 +100,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   several times (only the last one counted before), and it reaches the rows of a second scan. Unattended runs, also those
   with `--cwd` on another clone, and issues in a repository you cannot write to, are as before. The refusal now gives a row
   the number that `--status` takes, counted over the whole issue body. An agent that runs `/idd-diagnose` for somebody else has to set the
-  unattended signal; otherwise nobody answers and it stops (`references/unattended-contract.md`). Change
-  `idd-422-ask-unanswered-rows`.
+  unattended signal; otherwise nobody answers and it stops (`references/unattended-contract.md`). Every stop of
+  `/idd-diagnose` without a Diagnosis now ends with a line `Diagnose stopped: …`, on which `/idd-all` ends its run of the
+  issue and does not go on from an older Diagnosis. Changes `idd-422-ask-unanswered-rows` and
+  `idd-422-integration-findings-f`.
 - **Attachments can stay on your machine instead of being uploaded (#420).** With `"attachments_mode": "local"` in the
   configuration, or `--no-upload` for one `/idd-issue` or `/idd-comment`, the files are copied to
   `.claude/.idd/attachments/issue-<N>/`, git ignores them (two lines in `.gitignore` when they are needed, and always in
@@ -120,16 +113,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   written where nothing reads it (a misspelt key, a configuration file of lower rank). The setting is the one of the clone the
   issue belongs to: `/idd-issue` takes `--cwd` for it, and `/idd-all` passes it on. **From a folder that is no clone of the
   issue's repository and whose configuration does not name it, attachments are no longer uploaded without asking**: that
-  repository may say `local`. The
+  repository may say `local`. In a linked worktree, and in a clone IDD made, `local` in the main folder's configuration counts
+  as well: such a folder often has no configuration of its own. When the main folder has something else in its place, or does
+  not have the folder and says `local` in another one, nothing is uploaded and the script stops. A configuration file that git
+  tracks cannot lift the `local` of a folder above it: a pull request can bring one. The table stands above `## Current Status` in the issue body,
+  where `/idd-update` keeps it. The
   figures of `idd-implement` follow the setting too. The files are neither copied nor uploaded, only listed, without write
   access and when the working tree is of another repository than the issue. Only a working tree that has the files can read
   them, and nothing backs them up; `idd-worktree.sh cleanup`, which `/idd-close` calls, therefore leaves a worktree in place
-  that holds attachments git does not track (exit 8). Change `idd-420-local-attachments`.
+  that holds attachments git does not track (exit 8), and `idd-clone.py cleanup` a clone, also when they are in a
+  subfolder. Changes `idd-420-local-attachments`, `idd-420-integration-findings-c` and
+  `idd-887-integration-findings-h`.
 - **A remote check that GitHub never started no longer counts as a failed one (#888).** With `ci.mode: remote`, a job
   that got no runner, or that GitHub did not start for a billing reason, stopped `/idd-all` as if CI were red. The close
   stage now asks GitHub: a job without any step whose annotation says that it was not started did not run, and
-  everything else, also what cannot be read, counts as failed. `gh pr checks` lists only the newest run of each check,
-  so the stage then reads every check run of the commit: a check that failed before and was run again without being
+  everything else counts as failed. When GitHub does not answer that, the stage stops, records no failure of the commit and
+  can run again; the reason says what GitHub answered, and for a 403 or 404 that the token of `gh` has to be able to read
+  Actions and Checks. `gh pr checks` lists only the newest run of each check, so the stage then reads every check run of the commit: a check that failed before and was run again without being
   started counts as failed, and so does one that is skipped now and failed before. A job that failed and shares its name
   with one that passed counts as failed too, unless GitHub shows that the pass is the same job run again. When every
   check that did not pass never started, nothing is recorded against the commit. With a `ci.command` the local CI gate
@@ -139,7 +139,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   gate ran, the stage does not merge, also when that job passed, and can run again. Without a `ci.command` the run stops
   with the reason, the command that runs the jobs again, and how to set it. A check that really failed stops the run as
   before. In local mode `remote_ci_failed` says which entries did not start. `idd-ci-gate.sh` takes `--mode local` for
-  this. The run does not run a job again by itself. Change `idd-888-checks-that-did-not-run`.
+  this. The run does not run a job again by itself. Changes `idd-888-checks-that-did-not-run` and
+  `idd-890-integration-findings-h`.
 - **`/idd-all rest` handles the open pull requests first and the issues afterwards (#940).** On the PR path the run takes
   over the open pull requests it may, one at a time: opened by this account, with commits of this account only, from a branch
   `idd/N…` of this repository into the default branch, for exactly one open issue, not a draft, without a label, a requested
@@ -175,7 +176,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   only when no other reviewer is missing. On doubt there is none: after a round of the workflow engine, whose answer does
   not say which seats completed; when the cross-model seat was sent at all; and when the report or a reviewer's text
   reads as if the coordinator had stood in for a seat. An unattended run and a cloud session cannot decide it. The
-  result, the squash message and the closing summary say that no cross-model reviewer took part. A round verified before
+  result, the squash message and the closing summary say that no cross-model reviewer took part. A run that stops for that
+  one gap names this way in its reason. A round verified before
   this version has no such record. **Stricter than before, for every `--accept-report`**: the Decision comment has to be
   by the account of a person that may write to the repository, or that the run uses; one by a GitHub App was accepted
   until now. Change
@@ -260,18 +262,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **The quota probe at the start of `/idd-all` names the model, as the probe of every verify round does (#971).** It gave
-  `codex-call` no `--model`. A `codex-call` that requires one refuses such a call before it sends anything, so a used-up
-  quota was read as `cannot tell` and the run could merge by itself once the quota was back. The model, the effort and the
-  time limit now come from one program, `verify-round.py codex-profile` (`scripts/lib/codexprofile.py`): `defaults.json` of
-  codex-pro, then `~/.codex-pro/profile.yaml`, then `.codex-pro/profile.yaml` of the project, exactly at `--cwd`. Until now
-  `idd-verify` had the session read these files each time. The program prints the layer of each value, and the Engine line of
-  the report names the model and the effort of the seat, and says so when the file of the project set them, because that
-  file can come with the commit under review. A value that is not one plain word, a `max_time` above 3600 seconds and a
-  `profile.yaml` in a form that is not read (a flow map, a quoted name, `max-time`, every name indented) are refused, and no
-  lower layer stands in for them. When no model can be resolved the probe still asks once, without one, and its line says
-  why; `idd-verify` stops there, as before. When a probe cannot tell, its line names the model it asked with. The probe of `/idd-all-chain` now has its command written down and names the model too. `codex-call` no longer gets
-  `GIT_CONFIG` from the caller of a probe. Change `idd-971-quota-probe-names-the-model`.
 - **An issue of a rest run that takes longer than 24 hours can be merged (#911).** Nothing writes the state of a rest
   run while one issue is in flight, and after 24 hours the close stage no longer found the run: `rest-review` printed
   `unreadable`, and the issue stopped at verified although the session still held the run. For an issue whose record
@@ -320,19 +310,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   recommendation fell back to the static rubric. `scripts/route-candidates.py` now reads the names from the repo's stats
   file and the global one, one for each version family; a new model needs no edit. `/idd-route:recommend` uses the same
   script. Change `idd-950-route-candidates-from-records`.
-- **`idd-close` no longer takes "the existing tests did not have to change" for a claim of test work (#874).** An issue
-  that changed only text was merged by `/idd-all` and then left open. `scripts/test-claims.py` now decides which ticked
-  items claim test work: an item that says only that the existing tests ran, passed or did not change is no claim, a
-  command or a path in backticks is one only when the item says that something there was added or changed, and
-  everything else with a test word is. A named test file that was only run gives no warning any more, and an item that
-  claims test work is now also checked for the other files it names. A run of the existing tests is written in the
-  `**Tests**:` line of the Implementation Complete, not as a ticked item. Changes `idd-874-test-claims` and
-  `idd-874-fix1`.
-- **A declared `no behaviour change` is reviewed with its definition (#876).** The reviewers were told only that any
-  behaviour change is HIGH, so an issue that changed nothing but a test got HIGH findings about the test. Their rules now
-  quote what counts as behaviour and the four exemptions from `references/spec-wrapper.md`, the one place they are
-  written, and say that the code of an application or a library counts too and that tests alone are reviewed as tests. When the text cannot be read, no rules are written. Change
-  `idd-876-exemption-definition`.
 - **`/idd-all` no longer asks for a clean working tree or makes a branch for an issue that is already diagnosed as a
   meeting (#662).** In PR mode it stopped at uncommitted changes, or on another branch, before it had read the type. It
   now reads the latest trusted Diagnosis first and leaves the tree and its branch alone when that says meeting, to the end
@@ -340,12 +317,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   run says something else, or cannot be read, the run stops before the implementation, because it has no branch.
   The report of a meeting run that stopped at diagnosed says that `/idd-all #N --no-pr` writes the Meeting Plan. An
   attachment manifest that the diagnosis wrote stays uncommitted in the working tree. Change `idd-662-meeting-no-branch`.
-- **A correction made in a linked worktree of a submodule keeps its earlier version (#875).** `/idd-edit --correct` found
-  the main working tree only when the common git directory is named `.git`; in a submodule it kept the replaced text in
-  the linked worktree, where `git worktree remove` deletes it without a word. It now asks `scripts/lib/mainworktree.py`,
-  and corrects nothing when that has no answer (a worktree of a bare repository, for one). `restore` also finds what
-  earlier versions left in a linked worktree, and leaves out what is there but is not its own. Known limit: in a
-  submodule inside a linked worktree of the superproject the text is kept in that checkout. Change `idd-875-archive-main-working-tree`.
 - **`/idd-all` no longer stops at the configuration file the CI gate told you to write (#904).** In a repository that does
   not ignore `.claude/.idd/`, writing `ci.command` into `.claude/.idd/local.json` made the next PR-mode run stop at "PR
   mode needs a clean working tree". That check, and the warning after a meeting run that foretells it, now leave out an
@@ -368,12 +339,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   list before the tree-lock, the branch and any comment, prints every verdict, and starts nothing when one issue is
   withheld, is a meeting or cannot be read. `/idd-plan` takes one issue and `/idd-all` runs its issues one after the other,
   each with its own gate; they are unchanged. Change `idd-340-gate-every-cluster-issue`.
-- **A probe of the cross-model seat that runs out of time no longer stops the run (#877).** When `codex-call` ended by
-  itself in the moment its time was up, macOS refused the signal that ends it and `close-stage.py init` failed with
-  `PermissionError`, so `/idd-all` stopped before it had begun; `verify-round.py probe` failed the same way. The answer is
-  now "cannot tell", as for every probe without an answer in time, and a call that cannot be ended is waited for five more
-  seconds at most. A folder of the probe that cannot be removed is no error either; it is left. Changes
-  `idd-877-codexprobe-killpg`, `idd-877-fix1` and `idd-877-fix2`.
 - **The cross-model seat no longer reports IDD's own sentences as an injected instruction (#872).** `verify-round.py
   codex-prompt` put a second pair of markers around files that already had one, so the explanation of the inner pair was
   data of the outer one. A file that is as the step that writes it leaves it, word for word up to its first marker, is now
@@ -486,13 +451,117 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   remote, and `auto_tag.enabled: false` was read as true. It now ends there in both cases, and also when the verdict was not
   filled in. `/idd-all-chain`, whose runs fix Blocking findings only, goes on past an issue that is left with In-scope fixes
   and no Blocking finding; the cluster pull request says that the issue is left open, and the final report names the rows
-  (`verify-gate.py` lists them in `in_scope_rows`). Change `idd-891-verdict-open-fix`.
+  (`verify-gate.py` lists them in `in_scope_rows`). When one of the open rows is a security vulnerability, a row that waits
+  for a decision included, or when that was not ruled out for a commit the gate does not call clean, its root counts as
+  failed and the chain pushes nothing and opens no pull request; the report says how to go on. An issue counts as verified
+  in a chain only when the gate says so for the commit at `HEAD`, not by the Phase field alone. Changes
+  `idd-891-verdict-open-fix`, `idd-350-integration-findings-e` and `idd-891-integration-findings-h`.
+- **`/idd-close` offers a sync only for the plugins an issue touched, also when the marketplace installs them from tags
+  (#998).** `marketplace-members.py` read the directory of a plugin from path entries alone (#574), so in such a
+  repository every close offered every plugin. A `git-subdir` entry of the repository itself now counts with its `path`.
+  The skills that it names have their present prefix, `harness-devtools:`. Change `idd-998-touched-plugin`.
+- **The verify gate knows both titles of a cross-model seat without a result (#966).** The workflow engine reports such a
+  seat as `cross-model pass incomplete` when `codex-call` failed, and as `cross-model agent did not complete` when the agent
+  that drives it did not get to its end. `verify-gate.py` looked for the first only: a report with the second in its table, a
+  full reviewers line and `Round check: cross-model completed` was no degraded verify, and `/idd-all` merged it. Both titles
+  now set `process_gaps`. The second is never read as a used-up quota, so a decision cannot merge such a round without the
+  seat (#890). `idd-verify` and `references/verify-round.md` say what each title means. Change `idd-966-second-seat-title`.
+- **The quota probe at the start of `/idd-all` names the model, as the probe of every verify round does (#971).** It gave
+  `codex-call` no `--model`. A `codex-call` that requires one refuses such a call before it sends anything, so a used-up
+  quota was read as `cannot tell` and the run could merge by itself once the quota was back. The model, the effort and the
+  time limit now come from one program, `verify-round.py codex-profile` (`scripts/lib/codexprofile.py`): `defaults.json` of
+  codex-pro, then `~/.codex-pro/profile.yaml`, then `.codex-pro/profile.yaml` of the project, exactly at `--cwd`. Until now
+  `idd-verify` had the session read these files each time. The program prints the layer of each value, and the Engine line of
+  the report names the model and the effort of the seat, and says so when the file of the project set them, because that
+  file can come with the commit under review. A value that is not one plain word, a `max_time` above 3600 seconds and a
+  `profile.yaml` in a form that is not read (a flow map, a quoted name, `max-time`, `model = x`, every name indented) are
+  refused, and no lower layer stands in for them. When no model can be resolved the probe still asks once, without one, and
+  its line says why; `idd-verify` stops there, as before. When a probe cannot tell, its line names the model it asked with.
+  The probe of `/idd-all-chain` now has its command written down and names the model too. `codex-call` no longer gets
+  `GIT_CONFIG` from the caller of a probe. Change `idd-971-quota-probe-names-the-model`.
+
+## [7.2.0] - 2027-01-02
+
+`/idd-close` runs in a cloud session, and the marketplace installs released versions only; no breaking change.
+
+### Added
+
+- **`/idd-close` runs in a Claude Code cloud session (#779).** It was the one step of the flow that still needed a local
+  session after `/idd-all` had run in the cloud. It is called the same way and needs no preparation: a session that a
+  person attends installs the pinned packages of the comment check when they are missing and completes a shallow history
+  before the first gate. The blocks of the skill are the same text in both places; `scripts/lib/cloud-gh.sh` answers their
+  `gh` porcelain over REST in a cloud session and changes nothing locally. A session nobody attends stops before anything
+  is posted. History that cannot be read is reported as not checked, not as "no commit". The distribution sync is left
+  for a local session, with its commands in the closing summary. Step 4 now fails when the issue did not close after the
+  summary was posted. `/idd-all` in the cloud still ends at verified. Changes `idd-779-idd-close-cloud` and `idd-779-fix1`.
+- **A place for the programs of the plugin that move to Swift, and nothing that uses it yet (#896).** `swift/` is one
+  package that makes one executable, `idd`; it has only `idd version`. `scripts/idd` starts the version that
+  `swift/release.txt` names: from the cache, by a download whose SHA-256 is the recorded one, or by a build on the
+  machine with Swift 6.1 or later, when the sources are those of that version; otherwise it exits 69 and says what to
+  do. The text layer `IDDText` splits lines, compares strings and matches patterns as Python does and refuses the
+  patterns for which it could not, with the sources of PCRE2 10.50 in the package. `scripts/port-parity.sh` runs an old
+  and a new program on the same cases and names what differs. `scripts/release-idd-binary.sh` builds, signs, tries and
+  publishes the executables; run its `check` before a release of the plugin. Change `idd-896-swift-skeleton`.
+- **`idd spec-change`, the Swift version of `scripts/spec-change.py`, which nothing calls yet (#744).** It has all 14
+  subcommands, with the same stdout, stderr, exit codes and files; where the Python version ends with a traceback, this one
+  prints its last line. Ctrl-C during `init` puts `.claude/settings.json` back, as there. The spec lists every difference. Skills, hooks and scripts still run the Python version. With
+  `IDD_TEST_BIN=<path of an idd executable>` the suites of `spec-change` run the Swift version with the same assertions,
+  `run-all-tests.sh` runs only those suites, and CI does so on every pull request. The new target `IDDSystem` has what
+  the next programs need: another program with a limit, files, paths and JSON as in Python, and the rule for comment
+  authors. Change `idd-744-spec-change-swift`.
+
+### Fixed
+
+- **`idd-close` no longer takes "the existing tests did not have to change" for a claim of test work (#874).** An issue
+  that changed only text was merged by `/idd-all` and then left open. `scripts/test-claims.py` now decides which ticked
+  items claim test work: an item that says only that the existing tests ran, passed or did not change is no claim, a
+  command or a path in backticks is one only when the item says that something there was added or changed, and
+  everything else with a test word is. A named test file that was only run gives no warning any more, and an item that
+  claims test work is now also checked for the other files it names. A run of the existing tests is written in the
+  `**Tests**:` line of the Implementation Complete, not as a ticked item. Changes `idd-874-test-claims` and
+  `idd-874-fix1`.
+- **A declared `no behaviour change` is reviewed with its definition (#876).** The reviewers were told only that any
+  behaviour change is HIGH, so an issue that changed nothing but a test got HIGH findings about the test. Their rules now
+  quote what counts as behaviour and the four exemptions from `references/spec-wrapper.md`, the one place they are
+  written, and say that the code of an application or a library counts too and that tests alone are reviewed as tests. When the text cannot be read, no rules are written. Change
+  `idd-876-exemption-definition`.
+- **A correction made in a linked worktree of a submodule keeps its earlier version (#875).** `/idd-edit --correct` found
+  the main working tree only when the common git directory is named `.git`; in a submodule it kept the replaced text in
+  the linked worktree, where `git worktree remove` deletes it without a word. It now asks `scripts/lib/mainworktree.py`,
+  and corrects nothing when that has no answer (a worktree of a bare repository, for one). `restore` also finds what
+  earlier versions left in a linked worktree, and leaves out what is there but is not its own. Known limit: in a
+  submodule inside a linked worktree of the superproject the text is kept in that checkout. Change `idd-875-archive-main-working-tree`.
+- **A probe of the cross-model seat that runs out of time no longer stops the run (#877).** When `codex-call` ended by
+  itself in the moment its time was up, macOS refused the signal that ends it and `close-stage.py init` failed with
+  `PermissionError`, so `/idd-all` stopped before it had begun; `verify-round.py probe` failed the same way. The answer is
+  now "cannot tell", as for every probe without an answer in time, and a call that cannot be ended is waited for five more
+  seconds at most. A folder of the probe that cannot be removed is no error either; it is left. Changes
+  `idd-877-codexprobe-killpg`, `idd-877-fix1` and `idd-877-fix2`.
 - **The two READMEs list what the basic flow needs (#951).** The root README said that the core has no dependencies. Its
   two install commands left the plugin unable to load, because the three plugins it depends on are in three other
   marketplaces, and `gh-egress.sh` sent nothing until its Markdown parser was installed. Both READMEs now give the same
   commands, with all four marketplaces and the parser, and say what to do when pip refuses. Requirements names Spectra's
   command, `git`, `jq`, Python 3.10 and, for the cross-model seat of `idd-verify`, the Codex login and Swift.
   The plugin README no longer calls `/idd-close` both available and not ported in a cloud session (#779).
+- **The suite `spec-wrapper-contract` passes on a machine with a relocatable Python (#963).** It copied the `python3`
+  executable into a folder of its own, where a Python of python-build-standalone or uv does not find its library, and
+  five checks failed for that reason alone. It links the executable now.
+- **The install commands in skills and references work (#967).** When `parallel-ai-agents` was missing, `/idd-verify`
+  printed an install command with a marketplace that does not have it. That command and the one for `codex-pro` now add
+  the right marketplace first, and `references/claude-code-tools.md` lists all four. A test compares the install commands
+  in the text with `plugin.json`. The cloud reference says that `/idd-all` stops for a missing Spectra at the start, not
+  after the diagnosis. Change `idd-967-install-commands`.
+- **The `spec-change-process` suite passes when `PYTHONUNBUFFERED` is set (#968).** Python then reports a closed reader
+  with another exit code, and one assertion failed. Tests only.
+- **A new installation gets the released version, not `main` (#998).** The marketplace named both plugins by a path, so
+  whoever installed `issue-driven-dev` 7.1.0 got what the default branch held that day, and a merged pull request was
+  with new users before anyone had decided to release it. The entries now name the release tag, and for `idd-route`
+  0.2.1, which has no tag, its commit. Merged changes reach users with the next release. `scripts/marketplace-pins.py
+  check` asks GitHub whether the entry names the release tag, or for a version without a tag the commit that set it, and
+  whether that is on the default branch with the version the marketplace says; CI runs it. Who installed a later state
+  of `main` under 7.1.0 gets this version with the next update. Who added a local clone as the marketplace no longer runs
+  the files of the clone: `claude --plugin-dir` does that. README says how to try `main` and how to release: the commit
+  and its tag are pushed together. Changes `idd-998-pin-install-source`, `idd-998-fix1`, `idd-998-fix2`.
 
 ## [7.1.0] - 2026-12-23
 

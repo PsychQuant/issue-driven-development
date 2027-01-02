@@ -115,6 +115,13 @@ for s in TERM:143 INT:130; do
   home; old; manifest 0.3.0 "$SUM"
   assert_eq "${s%:*}: ends at once with ${s#*:}, and leaves neither a temporary file nor the download" "${s#*:} .idd-route.version idd-route" "$(interrupted "SIG${s%:*}")"
 done
+# Each command of the function that downloads starts half a second late here, so the signal comes when curl runs and the
+# wrapper has not noted its process number yet.
+echo 'set -T; trap '"'"'[ "${FUNCNAME[0]:-}" != fetch ] || sleep 0.5'"'"' DEBUG' > "$W/late.sh"
+for s in TERM:143 INT:130; do
+  home; old; manifest 0.3.0 "$SUM"
+  assert_eq "${s%:*} just after the download was started: the same" "${s#*:} .idd-route.version idd-route" "$(BASH_ENV="$W/late.sh" interrupted "SIG${s%:*}")"
+done
 
 echo "idd-route-wrapper: no recorded SHA-256"
 home; manifest 0.3.0; run

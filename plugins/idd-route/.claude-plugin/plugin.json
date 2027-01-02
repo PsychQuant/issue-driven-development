@@ -9,6 +9,7 @@
   "binaries": {
     "idd-route": {
       "version": "0.3.0",
+      "sha256": "956eaea75160ea93bd704395edf718c28adb778f0625814fa7bcdc3cffa51a1f",
       "source": "PsychQuant/idd-route-swift"
     }
   },
