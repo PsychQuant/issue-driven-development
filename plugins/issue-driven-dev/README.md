@@ -191,7 +191,7 @@ Resolution priority (highest first):
 2. **Fork detection** (`gh repo view --json isFork`) → forced PR path (forks have no upstream push permission)
 3. `pr_policy` config field: `"always"` / `"never"` / `"ask"` (default `"ask"`)
 
-`idd-close` adds a Step 1.5 **PR Gate Check** that refuses to close an issue when its PR is unmerged. `idd-all` (orchestrator) explicitly enforces `--pr`.
+`idd-close` adds a Step 1.5 **PR Gate Check** that refuses to close an issue when its PR is unmerged. `idd-all` (orchestrator) follows the same order, but asks nobody when `pr_policy` is absent: it takes the PR path, or commits directly when GitHub does not show that you may write to the repository (#192).
 
 Full contract in `references/pr-flow.md` (in-plugin).
 

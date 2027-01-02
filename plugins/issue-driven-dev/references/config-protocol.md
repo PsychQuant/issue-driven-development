@@ -472,7 +472,7 @@ Controls whether `idd-implement` opens a PR or commits directly.
 
 **Override priority** (highest first): `--pr` / `--no-pr` flag > fork detection > `pr_policy` config > `ask` default.
 
-`idd-all` follows the same field, but when it is absent nobody is asked: the run takes the PR path, or commits directly when you may not write to the repository (#192). Full path contract: [pr-flow.md](pr-flow.md).
+`idd-all` follows the same field, but when it is absent nobody is asked: the run takes the PR path, or commits directly when GitHub does not show that you may write to the repository (#192). Full path contract: [pr-flow.md](pr-flow.md).
 
 ### `ci` field (#465)
 
