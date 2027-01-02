@@ -125,8 +125,8 @@ file) and exits with a fixed code. A usage error prints to stderr and exits 64.
   archive-settle --cwd <dir> --change <name> --issue <N>                        (#557, #617, #664, #678, #913, #915)
       After `spectra archive <name>`, before its commit: do the main specs hold what the change said? mismatch,
       with nothing written, when the text of a `##` section of a delta, or of the main spec at HEAD, is not in the
-      main spec, when an added or modified requirement is not there with the text of the delta, or a rename or a
-      removal did not happen. Otherwise: a main spec that this change left without any requirement is removed
+      main spec, when an added or modified requirement is not there with the text of the delta, when a rename or a
+      removal did not happen, or when a code fence in the main spec never closes. Otherwise: a main spec that this change left without any requirement is removed
       (with its directory when that is empty; a `.gitkeep` keeps an empty specs/), and the trace blocks of this
       change keep only files changed by the commits that name the issue and are not on the remote's default
       branch (tracked files when no commit names it; the issue's own files, those git still tracks, when none of the
@@ -534,6 +534,13 @@ def fence_step(line, fence):
     if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= fence[1] and not m.group(2).strip():
         return None, True
     return fence, False
+
+
+def fence_after(text, fence=None):
+    """The fence that is open at the end of a text, or None."""
+    for line in lines_of(text):
+        fence, _ = fence_step(line, fence)
+    return fence
 
 
 def requirements(text, strict=False):
@@ -1348,7 +1355,10 @@ H2_RE = re.compile(r"^ {0,3}##[ \t]+(.*?)[ \t]*$")
 DELTA_OP_RE = re.compile(r"^(ADDED|MODIFIED|REMOVED|RENAMED) Requirements$", re.IGNORECASE)
 RENAME_LINE_RE = re.compile(r"^\s*(?:[-*]\s+)?(FROM|TO):\s*(.*?)\s*$")
 NOT_APPLIED_RE = re.compile(r"declares \d+ \w+ operation\(s\) but \d+ applied")
-TRACE_RE = re.compile(r"<!-- @trace\n(.*?)\n-->", re.DOTALL)
+# A trace block: its first line, lines that are neither a code fence, a heading nor another first line and do not end a
+# comment, and its end. So a text that only shows how a block begins is none (#912, #913).
+TRACE_RE = re.compile(r"(?m)^<!-- @trace\n"
+                      r"((?:(?![^\S\n]*(?:`{3}|~{3})| {0,3}#{1,6} |<!-- @trace\r?\n|.*-->)[^\r\n]*\r?\n)*)-->")
 
 
 def sections(text):
@@ -1419,7 +1429,7 @@ class Delta:
 
 def plain_text(lines):
     """Lines as compared between a delta and a main spec: without trace comments, separators and blank lines."""
-    text = re.sub(r"<!-- @trace\n.*?-->", "", "\n".join(lines), flags=re.DOTALL)
+    text = TRACE_RE.sub("", "\n".join(lines))
     return [x.rstrip() for x in lines_of(text) if x.strip() and not THEMATIC_RE.match(x)]
 
 
@@ -1535,6 +1545,8 @@ def spec_mismatches(cap, delta, main, head):
                 out.append(f"{cap}: the requirement `{name}` ({op}) does not have the text of the change")
     out += [f"{cap}: the requirement `{n}` (REMOVED) is still in the main spec"
             for n in delta.names["REMOVED"] if n in have and n not in delta.names["ADDED"]]
+    if fence_after(main or "") is not None:   # a trace block at its end would stand in the fence (#913)
+        out.append(f"{cap}: a code fence in the main spec never closes")
     return out
 
 
@@ -1580,7 +1592,7 @@ def retrace(text, name, mine, tracked, files):
     dropped = set()
 
     def one(m):
-        lines = m.group(1).split("\n")
+        lines = m.group(1).split("\n")[:-1]
         if f"source: {name}" not in lines:
             return m.group(0)
         paths = [l[4:] for l in lines if l.startswith("  - ")]
@@ -1596,19 +1608,23 @@ def retrace(text, name, mine, tracked, files):
     return TRACE_RE.sub(one, text), dropped
 
 
-NOT_LISTED_RE = re.compile("-->|[\n\r\ud800-\udfff]")   # a path that would end the comment or its line, or is not UTF-8
+NOT_LISTED_RE = re.compile("--!?>|[\n\r\ud800-\udfff]")   # a path that would end the comment or its line, or is not UTF-8
 
 
-def trace_blocks(lines):
-    """[(the `source:` line, or the whole block when it has none, the block)] of the trace blocks among lines outside code
-    fences, in their order."""
-    found = [m.group(0) for m in TRACE_RE.finditer("\n".join(lines))]
+def trace_blocks(text):
+    """[(the `source:` line, or the whole block when it has none, the block)] of the trace blocks of a requirement that
+    stand outside code fences, in their order."""
+    found, fence, at = [], None, 0
+    for m in TRACE_RE.finditer(text):
+        fence, at = fence_after(text[at:m.start()], fence), m.start()
+        if fence is None:
+            found.append(m.group(0))
     return [(next((l for l in b.split("\n") if l.startswith("source: ")), b), b) for b in found]
 
 
-def put_traces(text, blocks, source):
-    """The text with blocks ({requirement: [trace block]}) put in: in front of the block with this `source:` line when the
-    requirement has one, else behind its last line. Every other byte stays."""
+def put_traces(text, blocks):
+    """The text with blocks ({requirement: ([trace block], the block of this change or "")}) put in: in front of the block
+    of this change when the requirement has one, else behind its last line. Every other byte stays."""
     parts = re.split(r"(\r\n|\r|\n)", text)
     lines, ends = parts[::2], parts[1::2] + [""]
     at, name, fence = {}, None, None   # requirement → (a line of it, whether the blocks go in front of that line)
@@ -1619,13 +1635,14 @@ def put_traces(text, blocks, source):
         if not fenced and re.match(r"^ {0,3}#{1,3} ", line):
             m = REQ_RE.match(line)
             name = m.group(1) if m and m.group(1) not in at else None   # of two with one name the first counts
-        if name is None or at.get(name, (0, False))[1]:
+        if name not in blocks or at.get(name, (0, False))[1]:
             continue
-        if not fenced and line == "<!-- @trace" and lines[i + 1:i + 2] == [source]:
+        mine = blocks[name][1]
+        if mine and not fenced and "\n".join(lines[i:i + mine.count("\n") + 1]).startswith(mine):
             at[name] = (i, True)
         elif line.strip() and not THEMATIC_RE.match(line):
             at[name] = (i, False)
-    for name, new in blocks.items():
+    for name, (new, _) in blocks.items():
         i, in_front = at[name]
         lines[i] = "\n\n\n".join(new + [lines[i]] if in_front else [lines[i]] + new)
     return "".join(a + b for a, b in zip(lines, ends))
@@ -1643,17 +1660,17 @@ def settle_traces(text, head, delta, name, day, files):
     changed = [n if n in now else new_of[n] for op in ("ADDED", "MODIFIED") for n in delta.names[op]]
     written, missing = {}, []
     for n in dict.fromkeys(changed + list(old_of)):
-        was, has, new = old_of.get(n, n), trace_blocks(now[n][1]), []
+        was, has, new = old_of.get(n, n), trace_blocks(now[n][0]), []
         if n not in delta.names["ADDED"] and was in before:
-            new = [b for s, b in trace_blocks(before[was][1]) if s != source and s not in dict(has)]
+            new = [b for s, b in trace_blocks(before[was][0]) if s != source and s not in dict(has)]
         mine = [b for s, b in has if s == source]
         if n in changed and files and not mine:
             new.append(own)
         elif n in changed and not files and not any("\n  - " in b for b in mine):
             missing.append(n)
         if new:
-            written[n] = new
-    return put_traces(text, written, source), list(written), missing
+            written[n] = new, next(iter(mine), "")
+    return put_traces(text, written), list(written), missing
 
 
 VECTOR_LINE_RE = re.compile(rb"\.vector-search\.db\*\s*$")

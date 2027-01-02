@@ -13,6 +13,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "spec-stage"))
+import random_specs
+
 CASES, EMPTY = map(Path, sys.argv[1:])
 MARKER = "<!-- idd:comment type=implementation-complete -->\n"
 SPEC = """## Purpose
@@ -194,8 +198,19 @@ case("archive-settle-traces", *settled, commits=[("a", {"openspec/specs/cap/spec
      files={archive + "specs/cap/spec.md": three, "openspec/specs/cap/spec.md": f"{after}\n---\n{beta}"})
 case("archive-settle-no-commit", *settled, commits=[start, ("b", {"a.py": "1"})], files={
     archive + "specs/cap/spec.md": settle, "openspec/specs/cap/spec.md": SPEC + "\n" + TRACE + "\n"})
+# an added requirement whose code fence never closes
+open_end = f"{beta}\n```\n{TRACE}\n"
+case("archive-settle-open-fence", *settled, commits=[start, ("b (#7)", {"a.py": "1"})], files={
+    archive + "specs/cap/spec.md": f"## ADDED Requirements\n\n{open_end}", "openspec/specs/cap/spec.md": f"{SPEC}\n---\n{open_end}"})
 case("archive-settle-mismatch", *settled, commits=[start], files={archive + "specs/cap/spec.md": delta})
 case("archive-settle-none", *settled, commits=[start])
+
+# specs made at random, with texts that only begin a trace block (#912, #913)
+for seed in (1, 2, 3):
+    old, new = random_specs.links(seed)
+    case(f"links-random-{seed}", *links, commits=[("a", old), ("b", new)])
+    old, new = random_specs.settle(seed)
+    case(f"archive-settle-random-{seed}", *settled, commits=[("a (#7)", old)], files=new)
 
 # init and preflight
 made = (

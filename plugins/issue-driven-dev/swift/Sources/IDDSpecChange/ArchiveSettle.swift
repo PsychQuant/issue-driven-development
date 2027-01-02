@@ -111,7 +111,8 @@ struct ArchiveSettle {
 
     /// Can a path stand in a trace block? Not when it would end the comment or its line, or is not UTF-8.
     private static func canBeListed(_ path: Str) -> Bool {
-        !path.contains("-->") && !path.units.contains { $0 == 0x0A || $0 == 0x0D || 0xD800...0xDFFF ~= $0 }
+        !path.contains("-->") && !path.contains("--!>")
+            && !path.units.contains { $0 == 0x0A || $0 == 0x0D || 0xD800...0xDFFF ~= $0 }
     }
 
     /// The text with this change's trace blocks naming only files of the issue, and the paths taken out. `files` are what
@@ -120,7 +121,7 @@ struct ArchiveSettle {
         let titles: Set<Str> = ["code:", "tests:"]
         var dropped: Set<Str> = []
         let new = try Patterns.trace.replace(in: text) { match in
-            let lines = match[1].split("\n")
+            let lines = Array(match[1].split("\n").dropLast())
             if !lines.contains("source: \(name)") { return match[0] }
             let paths = lines.filter { $0.hasPrefix("  - ") }.map { $0.from(4) }
             let out = paths.filter { !(own ?? tracked).contains($0) }
@@ -138,17 +139,22 @@ struct ArchiveSettle {
         return (new, dropped)
     }
 
-    /// The trace blocks among lines outside code fences, in their order, each with its `source:` line, or with the whole
-    /// block when it has none
-    private func traceBlocks(_ lines: [Str]) throws -> [(source: Str, block: Str)] {
-        try Patterns.trace.matches(in: lines.joined("\n")).map { match in
-            (match[0].split("\n").first { $0.hasPrefix("source: ") } ?? match[0], match[0])
+    /// The trace blocks of a requirement that stand outside code fences, in their order, each with its `source:` line, or
+    /// with the whole block when it has none
+    private func traceBlocks(_ text: Str) throws -> [(source: Str, block: Str)] {
+        var fence: Markdown.Fence?
+        var end = 0
+        return try Patterns.trace.matches(in: text).compactMap { match in
+            fence = try Markdown.fence(after: text[end..<match.range.lowerBound], fence)
+            end = match.range.lowerBound
+            if fence != nil { return nil }
+            return (match[0].split("\n").first { $0.hasPrefix("source: ") } ?? match[0], match[0])
         }
     }
 
-    /// The text with trace blocks, given by requirement, put in: in front of the block with this `source:` line when the
+    /// The text with trace blocks, given by requirement, put in: in front of its block of this change (`own`) when the
     /// requirement has one, else behind its last line. Every other byte stays.
-    private func putTraces(_ text: Str, _ blocks: Ordered<[Str]>, _ source: Str) throws -> Str {
+    private func putTraces(_ text: Str, _ blocks: Ordered<(new: [Str], own: Str?)>) throws -> Str {
         let parts = try Patterns.lineEnd.splitKeeping(text)
         let marked = try Markdown.marked(text).lines
         // for each requirement a line of it, and whether the blocks go in front of that line
@@ -159,15 +165,15 @@ struct ArchiveSettle {
                 open = try Patterns.requirement.matchAtStart(line)?[1]
                 if let name = open, places[name] != nil { open = nil }  // of two with one name the first counts
             }
-            guard let name = open, places[name]?.inFront != true else { continue }
-            if !isFenced, line == "<!-- @trace", at + 1 < marked.count, marked[at + 1].line == source {
+            guard let name = open, let (_, own) = blocks[name], places[name]?.inFront != true else { continue }
+            if !isFenced, let own, marked[at...].prefix(own.count(of: "\n") + 1).map(\.line).joined("\n").hasPrefix(own) {
                 places[name] = (at, true)
             } else if try !line.strip().isEmpty && Patterns.thematic.matchAtStart(line) == nil {
                 places[name] = (at, false)
             }
         }
         var lines = parts.map(\.part)
-        for (name, new) in blocks.entries {
+        for (name, (new, _)) in blocks.entries {
             let (at, inFront) = places[name]!
             lines[at] = (inFront ? new + [lines[at]] : [lines[at]] + new).joined("\n\n\n")
         }
@@ -190,14 +196,14 @@ struct ArchiveSettle {
         let newNames = Dictionary(delta.renames.map { ($0.old, $0.new) }) { $1 }
         let oldNames = Dictionary(delta.renames.map { ($0.new, $0.old) }) { $1 }
         let changed = (delta.added + delta.modified).map { now.contains($0) ? $0 : newNames[$0]! }
-        var written = Ordered<[Str]>()
+        var written = Ordered<(new: [Str], own: Str?)>()
         var missing: [Str] = []
         var seen: Set<Str> = []
         for requirement in changed + delta.renames.map(\.new) where seen.insert(requirement).inserted {
-            let has = try traceBlocks(now[requirement]!.plain)
+            let has = try traceBlocks(now[requirement]!.block)
             var new: [Str] = []
             if !delta.added.contains(requirement), let was = before[oldNames[requirement] ?? requirement] {
-                new = try traceBlocks(was.plain)
+                new = try traceBlocks(was.block)
                     .filter { block in block.source != source && !has.contains { $0.source == block.source } }.map(\.block)
             }
             let mine = has.filter { $0.source == source }
@@ -206,9 +212,9 @@ struct ArchiveSettle {
             } else if changed.contains(requirement), files.isEmpty, !mine.contains(where: { $0.block.contains("\n  - ") }) {
                 missing.append(requirement)
             }
-            if !new.isEmpty { written.set(requirement, new) }
+            if !new.isEmpty { written.set(requirement, (new, mine.first?.block)) }
         }
-        return (try putTraces(text, written, source), written.keys, missing)
+        return (try putTraces(text, written), written.keys, missing)
     }
 
     /// Spectra's archive takes its own `<dir>/.vector-search.db*` line out of .gitignore (#789). Puts the file back when
@@ -281,6 +287,9 @@ extension Delta {
         }
         for name in removed where have.contains(name) && !added.contains(name) {
             out.append("\(capability): the requirement `\(name)` (REMOVED) is still in the main spec")
+        }
+        if try Markdown.fence(after: main) != nil {  // a trace block at its end would stand in the fence (#913)
+            out.append("\(capability): a code fence in the main spec never closes")
         }
         return out
     }

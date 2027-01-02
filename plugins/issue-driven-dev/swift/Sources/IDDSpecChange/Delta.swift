@@ -87,7 +87,7 @@ struct Delta {
 
     /// Lines as compared between a delta and a main spec: without trace comments, separators and blank lines
     static func compared(_ lines: [Str]) throws -> [Str] {
-        let text = try Patterns.traceComment.replace(in: lines.joined("\n")) { _ in .empty }
+        let text = try Patterns.trace.replace(in: lines.joined("\n")) { _ in .empty }
         return try Markdown.lines(text).filter { try !$0.strip().isEmpty && Patterns.thematic.matchAtStart($0) == nil }
             .map { $0.stripEnd() }
     }

@@ -204,7 +204,9 @@ FORMS = (
 )
 TRACES = (
     "a\n<!-- @trace\nsource: x\ncode:\n  - a.py\n-->\nb", "<!-- @trace\n\n-->", "<!-- @trace\n-->", "<!-- @trace\nx-->\n-->",
-    "<!-- @trace\r\nx\r\n-->", "<!-- @trace\na\n--><!-- @trace\nb\n-->", "<!-- @trace\na",
+    "<!-- @trace\r\nx\r\n-->", "<!-- @trace\na\n--><!-- @trace\nb\n-->", "<!-- @trace\na", "<!-- @trace\na\r\n--> b",
+    "<!-- @trace\na\n\n<!-- @trace\nb\n-->", "```\n<!-- @trace\n```\na\n-->", "<!-- @trace\n\u3000~~~~\n-->", "<!-- @trace\n``\n-->",
+    "<!-- @trace\n   ## a\n-->", "<!-- @trace\n    # a\n#b\n-->", "<!-- @trace\na\rb\n-->", " <!-- @trace\na\n-->", "<!-- @trace\n -->\n-->",
 )
 REFERENCES = (
     "fix (#14)", "#142", "x#14", "\u00e9#14", "-#14", "o/r#14", "O/R#14", "a/o/r#14", "o/r#14\u0661", "#14\n#14", "\u212a/r#14", "k/r#14",
@@ -237,7 +239,8 @@ SPEC_CHANGE = [
     )),
     ("search", r"declares \d+ \w+ operation\(s\) but \d+ applied", "x: declares 2 MODIFIED operation(s) but 1 applied."),
     ("search", r"declares \d+ \w+ operation\(s\) but \d+ applied", "declares two MODIFIED operation(s) but 1 applied"),
-    *(("finditer", p, t) for t in TRACES for p in (r"(?s)<!-- @trace\n(.*?)\n-->", r"(?s)<!-- @trace\n.*?-->")),
+    *(("finditer", r"(?m)^<!-- @trace\n((?:(?![^\S\n]*(?:`{3}|~{3})| {0,3}#{1,6} |<!-- @trace\r?\n|.*-->)[^\r\n]*\r?\n)*)-->", t)
+      for t in TRACES),
     # An issue in a commit message, with and without the name of the repository
     *(("finditer", p, t) for t in REFERENCES for p in (
         r"(?i)(?:(?<![A-Za-z0-9_/-])#14(?![0-9]))",
