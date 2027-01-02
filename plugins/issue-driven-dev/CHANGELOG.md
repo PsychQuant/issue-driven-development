@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the default branch, for instance because a merge there is a release. `/idd-all` then does all its work, opens the pull
   request and stops at verified; a direct-commit run keeps its commits in the clone. The file is read from the default
   branch of `origin`, so it holds on every machine and for everyone, and a branch cannot change it for its own merge: once
-  when the run is recorded, which prints one line, when the close stage begins, and right before the merge or the push. No
+  when the run is recorded, which prints one line, after the verify gate, and right before the merge or the push. No
   file and no such field change nothing. A file that cannot be used, a misspelled field included, or an `origin` that
   cannot be read means no merge, with the reason. `/idd-all rest` takes no open pull request over in such a repository and
   leaves each issue at verified. `/idd-config repo` shows the setting and writes it; the first `git add` needs `-f` where

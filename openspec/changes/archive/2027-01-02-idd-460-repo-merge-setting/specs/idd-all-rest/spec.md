@@ -2,7 +2,7 @@
 
 ### Requirement: A rest run follows the merge setting of the repository
 
-`rest-queue.py start` SHALL print one line with what the repository says about merging (capability `idd-pr-hitl-modes`, requirement "A repository can leave every merge to a person"), read from `origin` in the repository of the existing-work check, so that the repository the run was started in is not fetched. When the repository leaves merges to a person or its setting cannot be read, `start` SHALL begin the run all the same, SHALL NOT say that a clean issue is merged, and SHALL name every open pull request as left for a person with that reason. `next` SHALL then take no open pull request over and SHALL hand the issues out as always; each of them stops at verified in its close stage, and the next one is handed out. The setting SHALL NOT change the review flag of the run. `next` SHALL read the setting again, at most once in a call, before it takes a pull request over.
+`rest-queue.py start` SHALL print one line with what the repository says about merging (capability `idd-pr-hitl-modes`, requirement "A repository can leave every merge to a person"), read from `origin` in the repository of the existing-work check, so that the repository the run was started in is not fetched. When the repository leaves merges to a person or its setting cannot be read, `start` SHALL begin the run all the same, SHALL NOT say that a clean issue is merged, and SHALL name every open pull request as left for a person with that reason. `next` SHALL then take no open pull request over and SHALL hand the issues out as always; each of them stops at verified in its close stage, and the next one is handed out. The setting SHALL NOT change the review flag of the run. `next` SHALL read the setting again, at most once in a call, before it takes a pull request over. What it leaves for a person because of the setting alone SHALL be judged again when the run is taken over with `start --take-over`: the setting is no property of the pull request, and it can have been corrected.
 
 #### Scenario: a rest run in a repository that leaves merges to a person
 
@@ -16,6 +16,7 @@
 | --- | --- | --- |
 | `{"auto_merge": false}` before `start` | left for a person, with the setting as the reason | #9 |
 | a broken file after `start` | to take over | #9 |
+| a broken file after `start`, corrected before `start --take-over` | to take over, by the second `start` | #5 with #77, by the next `next` |
 
 ## MODIFIED Requirements
 

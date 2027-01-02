@@ -681,11 +681,11 @@ This is another file than the configuration above. `.claude/.idd/local.json` bel
 | no file, or no such field | merges (or pushes) and closes, as without the file |
 | `true` | the same |
 | `false` | stops at verified: a person merges the pull request, or pushes the commits of a direct-commit run, and runs `/idd-close #N` |
-| anything else, a field of another name, a field given twice, broken JSON, a symbolic link, or `origin` cannot be read | stops at verified and says why |
+| anything else, a field of another name, a field given twice, broken JSON, a symbolic link, a `.claude` or `.claude/.idd` that is a link or a submodule, or `origin` cannot be read | stops at verified and says why |
 
 **When to set it.** When reaching the default branch is a release: a plugin marketplace that serves that branch, GitHub Pages from a branch, a Vercel or Netlify integration, a release command the close stage does not know. The close stage recognizes only workflows that publish on a push; it does not guess the others. To look at one run before it merges, use `--review`.
 
-**Where it is read.** From the default branch of `origin`, fetched at that moment: when the run is recorded (one line, `→ Repository setting: …`), when the close stage begins, and right before the merge or the push. Neither the working tree nor the branch of the run counts, so a pull request cannot change the rule for its own merge.
+**Where it is read.** From the default branch of `origin`, fetched at that moment: when the run is recorded (one line, `→ Repository setting: …`), in the close stage after the verify gate accepted the round, and right before the merge or the push. Neither the working tree nor the branch of the run counts, so a pull request cannot change the rule for its own merge.
 
 **Ignored paths.** Many repositories ignore `.claude/`, and a third-party clone ignores `.claude/.idd/`. That does not matter for reading, nor after the file is tracked. The first `git add` needs `-f`, and `git status` does not remind you. `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/repo-settings.py" set auto_merge false --cwd <clone>` writes the file and says what is left to do; `show --cwd <clone>` prints what `origin` says.
 
