@@ -563,6 +563,8 @@ The devil's advocate reads the four reports, so 2.5b and 2.5c for a missing lens
 
 **In a cloud session**: cloud sessions run `/idd-all` itself, from the plugin the setup script installs; it ends at `verified` with a pull request, and asks first only for the conditions it lists (#416, #778).
 
+**Wherever it stops (#903)**: on the PR path it leaves a draft pull request with a receipt: where and why it stopped, and who is needed. After a security or privacy finding it opens nothing and says so. See [`run-receipt.md`](../plugins/issue-driven-dev/references/run-receipt.md).
+
 **Syntax**: `/idd-all [#N | 'issue description' | rest] [--pr | --no-pr] [--review] [--stop <mode>] [--keep-branch] [--accept-no-cross-model] [--cwd ...]`
 
 **Options**:
