@@ -392,7 +392,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`idd-all-chain`, `idd-close`, `idd-issue`, `idd-verify`). The two SessionStart hooks together still print at most five
   lines; for that, two lines of the commit rules became one. In `idd-implement` a code block that shows other code blocks
   ended too early, which hid Step 5.2 and Step 5.5 behind it; it has a longer fence now, and a test reads the code blocks
-  of every skill. Changes `idd-905-rules-of-long-skills-after-compaction` and `idd-905-fix1`.
+  of every skill. Changes `idd-905-rules-of-long-skills-after-compaction`, `idd-905-fix1` and `idd-905-fix2`.
 - **A follow-up issue is filed also when the repository lacks the labels `confidence:confirmed` and `priority:P3`
   (#881).** The filing command that five skills follow (`references/ic-r011-checkpoint.md` section 1.2) and the one for a
   residue in `idd-close` always passed both, and a label that does not exist refuses the whole create; GitHub's default
