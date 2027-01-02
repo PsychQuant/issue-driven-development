@@ -57,7 +57,7 @@ idd_cloud_interaction() {
 #   idd_cloud_shown_sum FILE...            the digest --shown names: sha256 of the files joined by NUL (see below)
 #   idd_cloud_released SUBJECT [DIR]       whether an approval of this exact commit or digest counts, as far as the question
 #                                          list goes (#918): exit 0 when the run of this session has a person's consent for
-#                                          SUBJECT, or no run goes on here; 1 and the reason on stderr otherwise, also when
+#                                          SUBJECT (also after its end), or no run goes on here and none asked about it; 1 and the reason on stderr otherwise, also when
 #                                          that cannot be told. It only refuses: idd_cloud_interaction must say attended too
 #   idd_cloud_hold_clear [security]        remove a show-first hold; with `security`, any hold (only when the person says so)
 #
@@ -187,11 +187,11 @@ idd_cloud_released() { # subject [dir]
   python3 -I "$_IDD_CLOUD_LIB/../run-questions.py" released --subject "$1" > /dev/null 2>&1; rc=$?
   case "$rc" in
     0) return 0 ;;
-    4) # no list: then no run either, unless the marker of one is here (a run whose list could not be written)
+    4) # no list that asked about it: then no run either, unless the marker of one is here (a run whose list could not be written)
        ( . "$_IDD_CLOUD_LIB/unattended-state.sh" && ! is_unattended_for "${2:-$PWD}" ) 2> /dev/null && return 0
        echo "→ a run is going on here without a question list: an approval does not count (#918)" >&2 ;;
-    1) echo "→ the question list of this run has no consent for $1: record the question (run-questions.py ask --subject) and the person's answer first (#918)" >&2 ;;
-    *) echo "→ the question list of this session cannot be read: an approval does not count (#918)" >&2 ;;
+    1) echo "→ the question list has no consent for $1 (every question about it needs a yes): record the question (run-questions.py ask --subject) and the person's answer first (#918)" >&2 ;;
+    *) echo "→ the question list of this session cannot be read, or could not be written: an approval does not count (#918); when that run is over, run-questions.py end" >&2 ;;
   esac
   return 1
 }

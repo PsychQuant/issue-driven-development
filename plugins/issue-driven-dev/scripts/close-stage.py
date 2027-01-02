@@ -831,12 +831,14 @@ def earlier_result_stays(cwd, n, token):
 
 def question_list(path):
     """What the run record keeps of the question list at the path (#918): where it is and the id of its run. A list that is
-    not there, cannot be read or has ended is recorded without a run, and question_guard then stops the close stage."""
+    not there, cannot be read, has ended or is another session's is recorded without a run, and question_guard then stops the close stage."""
     if path in ("none", "unavailable"):
         return None
     try:
         data = runquestions.load(path)
-        why = "nothing is there" if data is None else "its run has ended" if data["ended_at"] is not None else ""
+        why = ("nothing is there" if data is None else
+               "it is the list of another session" if data["session"] != os.environ.get("CLAUDE_CODE_SESSION_ID") else
+               "" if runquestions.active(data, now()) else "its run has ended, or nobody wrote to it for a day")
     except runquestions.Unreadable as exc:
         why = str(exc)
     if why:
