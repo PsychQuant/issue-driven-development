@@ -11,7 +11,7 @@ Before the first prompt of a round is written, `scripts/verify-round.py shape` S
 5. The base is that of the last full round.
 6. There is no merge commit since the head of that round.
 7. Since that head at most 150 lines changed, without `openspec/changes`, and at most a third of the lines of the whole change; git counts the lines of every file among them, and not only documents of archived changes changed.
-8. In the report of that round and of every later one there is no CRITICAL or P0 row, and no row to fix (Blocking, or In-scope fix above LOW) that names the security lens as its source, or none.
+8. In the report of that round and of every later one there is no CRITICAL or P0 row, and no row to fix (Blocking, or In-scope fix above LOW) that names the security lens as a source or names no source.
 9. The last report says `Convergence: first round` or `Convergence: no loop seen`.
 10. The titles and bodies of the issues, without `## Current Status`, are the text the last full round read, and no decision was posted after its report.
 
