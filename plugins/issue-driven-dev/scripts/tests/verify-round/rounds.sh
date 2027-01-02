@@ -185,7 +185,7 @@ refute_output_grep "… and no section about earlier rounds" "EARLIER ROUNDS" "$
 echo "verify-round: the earlier rounds"
 G="$(git_fixture_mktemp)" || exit 1; git_fixture_init "$G"
 ci() { git -C "$G" add -A; git -C "$G" commit -q -m "$1"; git -C "$G" rev-parse HEAD; }
-printf 'old\n' > "$G/a.sh"; S0=$(ci base)
+printf 'old\n' > "$G/a.sh"; mkdir "$G/（d）"; echo old > "$G/（d）/b.sh"; S0=$(ci base)
 printf 'old\none\n' > "$G/a.sh"; S1=$(ci "feat: one")
 printf 'old\none\ntwo\n' > "$G/a.sh"; S2=$(ci "fix: quoting")
 printf 'old\none\ntwo\nthree\n' > "$G/a.sh"; S3=$(ci "fix: again")
@@ -307,7 +307,7 @@ assert_file_absent "… without a list" "$D/settled.md"; U="$D"
 
 echo "verify-round: the section about the rounds"
 python3 - "$PLUGIN/scripts/lib" <<'PY'
-import sys; sys.path.insert(0, sys.argv[1]); import verifyhistory as v
+import os, sys, tempfile; sys.path.insert(0, sys.argv[1]); import verifyhistory as v
 def p(where, kind, src, gone=False): return {"row": "1", "where": where, "kind": kind, "from": src, "gone": gone}
 F, E = v.LAST_FIX, v.THIS_CHANGE
 # spectra-scenario: idd-verify / Two fixes in a row bring the next finding / when the rounds go round in circles
@@ -337,11 +337,19 @@ for rounds, want in [
 # the file held all three rounds, and the last fix wrote the same kind in another one too: the defect did not move
 why = v.convergence([[p("c:1", "q", E)], [p("c:1", "q", E)], [p("b:1", "q", F), p("c:1", "q", E)]])[1]
 assert why == "`q` in `./c` in each of the last three rounds", why
+# which file a path means, in the folder `app`; the checkout has a link `lib` to `src`, where the commit has a folder
+top = os.path.realpath(tempfile.mkdtemp())
+for d in ("app", "src"): os.mkdir(f"{top}/{d}")
+os.symlink("src", f"{top}/lib"); os.symlink("g.py", f"{top}/src/link.py")
+names = {n: n for n in ("x", "app/x", "app/y", "app/lib/h.py", "lib/g.py", "src/g.py", "src/h.py", "src/link.py")}
+for path, want in [("x", "x"), ("./x", "x"), ("../x", "x"), ("y", "app/y"), (f"{top}/app/x", "app/x"), ("lib/g.py", "lib/g.py"), (f"{top}/lib/g.py", "src/g.py"),
+                   ("lib/h.py", "src/h.py"), ("../src/link.py", "src/link.py"), ("src", None), ("../../x", None), (f"{top}x", None)]:
+    assert v.name_of(names, top, f"{top}/app", path) == want, (path, v.name_of(names, top, f"{top}/app", path))
 text = "a\n\n### Scope Check\nnone\n"
 assert v.without_section(text) == text
 assert v.without_section("a\n\n" + v.TITLE + "\n\nx\n\n### Next\ny\n") == "a\n\n### Next\ny\n"
 PY
-assert_exit "the two signs of a loop, and what is none" 0 $?
+assert_exit "the two signs of a loop, and what is none; the file a path means" 0 $?
 new_round
 for r in requirements logic security regression devils-advocate; do echo "NO FINDINGS" > "$D/findings_$r.md"; done
 echo "NO FINDINGS" > "$D/codex.md"; vr seat --dir "$D" --exit-code 0 --output "$D/codex.md"; echo '{}' > "$D/rows.json"
@@ -358,7 +366,8 @@ mine() { # places.json
   printf '%s' "$1" > "$D/places.json"; check_here; }
 mine '{}'; assert_exit "a row to fix without a place: not posted" 1 "$RC"; assert_grep "… and it says what to write" 'row 1 has no place' "$ERR"
 mine '{"1": {"at": "nofile.sh:1", "kind": "quoting"}}'; assert_exit "a file that is not there" 1 "$RC"
-mine '{"1": {"at": "ａ.sh:4", "kind": "quoting"}}'; assert_exit "… nor is one whose name only reads the same" 1 "$RC"
+mine '{"1": {"at": "(d)/b.sh:1", "kind": "quoting"}}'; assert_exit "… nor is one whose name only reads the same" 1 "$RC"
+for a in "（d）" .; do mine "{\"1\": {\"at\": \"$a\", \"kind\": \"quoting\"}}"; assert_exit "a folder is a place too: $a" 0 "$RC"; done
 mine '{"1": {"at": "a.sh:99", "kind": "quoting"}}'; assert_exit "a line that is not there" 1 "$RC"
 mine '{"1": {"at": "a.sh:4", "kind": "Blocking thing"}}'; assert_exit "a kind the gate would read as a finding" 1 "$RC"
 # spectra-scenario: idd-verify / Two fixes in a row bring the next finding / a report GitHub did not render still names its places
@@ -427,9 +436,6 @@ PLAIN=1 moved "reports posted before the places were code spans" guard.py 'git m
 for a in "./guard.py" "$R/guard.py"; do
   PLAIN=1 moved "… which give the path as it was written then, ${a%guard.py}" "$a" 'git mv guard.py days.py' days.py:2 "day missing" \
     'Convergence: going round (`day missing` in `./guard.py`, then `./days.py` in each of the last three rounds)'; done
-moved "a file that is a link itself has a name of its own" guard.py 'ln -s guard.py alias.py' "$R/alias.py:1" "day missing" \
-  'Convergence: going round (`day missing` in `./guard.py`, then `./alias.py` in each of the last three rounds)'
-for a in pkg .; do moved "a folder is a place as well: $a" guard.py 'echo x > new.txt' "$a" "day missing" "Convergence: no loop seen"; done
 # GitHub drew __init__ in bold there, so the path read back is that of no file: it is not gone for that
 PLAIN=1 moved "… with a path GitHub drew in another way" pkg/__init__.py 'echo x > new.txt' other.sh:2 "day missing" "Convergence: no loop seen"
 moved "… and a path git refuses does not hold the round" ../guard.py 'echo x > new.txt' other.sh:2 "day missing" "Convergence: no loop seen"

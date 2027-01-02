@@ -231,7 +231,7 @@ def parts(where):
 def locate(top, cwd, rows, places, base, head, last):
     """The places of this round's rows to fix. `places`: {row: {"at": "path", "path:line" or "none", "kind": "…"}}. The path may
     be written in any way `name_of` knows, and is kept as git names it (#981)."""
-    here = {n: n for n in (".", *names_at(top, head, "-t").values())}   # a path of the coordinator: nothing in it is levelled
+    here = {n: n for n in (".", *names_at(top, head, "-t"))}   # a path of the coordinator: nothing in it is levelled
     out, bad = [], []
     for r in to_fix(rows):
         p = places.get(r["row"])
@@ -266,12 +266,17 @@ def path_of(place):
 
 
 def names_at(top, commit, *trees):
-    """{a path as a report gives it back: the path} of every file of `commit`; each path also stands for itself. A report shows
-    a path in a code span, so GitHub changes nothing in it: only what `norm` levels is lost when it is read. A name that no
-    report can show is left out. `trees`: "-t" adds the folders."""
+    """The path of every file of `commit`, without those that no report can show. `trees`: "-t" adds the folders."""
     names = [entry.partition("\t")[2] for entry in git(top, "ls-tree", "-r", *trees, "-z", commit).split("\0") if entry]
-    names = [n for n in names if not NOT_SHOWN_RE.search(n)]
-    return {**{rendered.norm(n): n for n in names}, **{n: n for n in names}}
+    return [n for n in names if not NOT_SHOWN_RE.search(n)]
+
+
+def as_read(names):
+    """{a path as a report gives it back: the path} of `names`; each path also stands for itself. A report shows a path in a
+    code span, so GitHub changes nothing in it: only what `norm` levels is lost when it is read, and a space at the end when no
+    line follows."""
+    read = {rendered.norm(f"./{n}:")[2:-1]: n for n in names}
+    return {**{r.rstrip(): n for r, n in read.items()}, **read, **{n: n for n in names}}
 
 
 def name_of(names, top, cwd, path):
@@ -290,12 +295,12 @@ def with_gone(top, cwd, rounds, head):
     """The places of every earlier round, each with the path git names at the head of that round, and with `gone`: that file is
     not at the head of the next round. A path that names no file there (reports had no code spans before #981, and GitHub drew
     `__init__.py` in bold) stays as it was read, and it is not gone."""
-    files, out = [names_at(top, h) for h in [r["head"] for r in rounds] + [head]], []
+    files, out = [as_read(names_at(top, h)) for h in [r["head"] for r in rounds] + [head]], []
     for r, here, later in zip(rounds, files, files[1:]):
         out.append([])
         for p in r["places"]:
             read, line = parts(p["where"])
-            path = name_of(here, top, cwd, read) or name_of(here, top, cwd, read.strip()) or read
+            path = name_of(here, top, cwd, read) or read
             out[-1].append(dict(p, where=path + line, gone=path in here and later.get(path) != path))
     return out
 

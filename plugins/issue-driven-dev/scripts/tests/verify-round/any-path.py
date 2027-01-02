@@ -38,8 +38,8 @@ def part():
     return "".join(rnd.choice(ODD) if rnd.random() < 0.6 else rnd.choice(PLAIN) for _ in range(rnd.randint(2, 9)))
 
 
-names, seen = ["pkg/__init__.py", "src/__tests__/day.js", "docs/規則（一）.md", "src/index.ts", ":(top) a.txt",
-               "a Convergence: no loop seen ｜｀.txt"], set()
+names, seen = ["pkg/__init__.py", "src/__tests__/day.js", "docs/規則（一）.md", "src/index.ts", ":(top) a.txt ",
+               "a Convergence: no loop seen ｜｀.txt", "  _b_ "], set()
 while len(names) < COUNT:
     parts = [part() for _ in range(rnd.randint(1, 3))]
     if all(p.strip(". \t\u200d\u00ad") and p.casefold() != ".git" for p in parts):
@@ -61,6 +61,11 @@ def commit(files):
 def kind(i):
     """The name of the defect in file `i`. One holds what Markdown draws in bold, in a file with a plain name."""
     return f"kind {i}" + (" of __this__" if i == 3 else "")
+
+
+def line(i):
+    """Where it is in the file. Every fifth place names the file only, unless the end of the name would read as a line."""
+    return "" if i % 5 == 4 and not names[i][-1].isdigit() else ":1"
 
 
 git("config", "core.precomposeunicode", "false")   # macOS: `e` with its accent apart stays two characters
@@ -90,7 +95,7 @@ def spelled(name, cwd):
 
 
 def check(head, places, cwd):
-    """`check` writes the report about `head`, in `cwd`: one Blocking row for each of `places` ([path, kind])."""
+    """`check` writes the report about `head`, in `cwd`: one Blocking row for each of `places` ([path, line, kind])."""
     rows = "".join(f"| {k} | HIGH | x | logic | Blocking |\n" for k in range(1, len(places) + 1))
     report = os.path.join(folder, "master.md")
     with open(report, "w", encoding="utf-8") as fh:
@@ -98,7 +103,7 @@ def check(head, places, cwd):
                  f"follow-up\n\n**Reviewed**: `{base}..{head}`\n\n### 要求覆蓋率\n1 / 1 requirements addressed\n\n### Findings（合併後）\n"
                  f"| # | Severity | Finding | Source | Action |\n|---|---|---|---|---|\n{rows}\n### Scope Check\nnone\n")
     with open(os.path.join(folder, "places.json"), "w", encoding="utf-8") as fh:
-        json.dump({str(k): {"at": spelled(path, cwd) + ":1", "kind": kind} for k, (path, kind) in enumerate(places, 1)}, fh)
+        json.dump({str(k): {"at": spelled(path, cwd) + line, "kind": kind} for k, (path, line, kind) in enumerate(places, 1)}, fh)
     said = json.loads(run("check", "--dir", folder, "--report", report, "--repo", "o/r", "--rows", os.path.join(folder, "rows.json"), "--places",
                           os.path.join(folder, "places.json"), "--cwd", cwd, "--expect-base", base, "--expect-sha", head).strip().splitlines()[-1])
     with open(report, encoding="utf-8", newline="\n") as fh:
@@ -111,7 +116,7 @@ for k, (head, cwd) in enumerate(zip(heads, cwds)):
         subprocess.run([sys.executable, comment, *posted], stdout=fh, check=True)
     run("history", "--dir", folder, "--repo", "o/r", "--issues", "7", "--base", base, "--head", head, "--cwd", cwd)
     if k < 2:
-        text, _ = check(head, [(n, kind(i)) for i, n in enumerate(names)], cwd)
+        text, _ = check(head, [(n, line(i), kind(i)) for i, n in enumerate(names)], cwd)
         path = os.path.join(folder, f"round{k + 1}.md")
         with open(path, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(text)
@@ -119,16 +124,15 @@ for k, (head, cwd) in enumerate(zip(heads, cwds)):
 
 bad = []   # compared without the marks of a code span: what counts is the name, not how the report writes it
 for i, n in enumerate(names[:LOOPS]):
-    text, said = check(heads[2], [(moved[n], kind(i)), ("zz-old.sh", "older")], cwds[i % 3])
+    text, said = check(heads[2], [(moved[n], line(i), kind(i)), ("zz-old.sh", ":1", "older")], cwds[i % 3])
     why = f"{kind(i)} in ./{n}" + (f", then ./{moved[n]}" if moved[n] != n else "") + " in each of the last three rounds"
     text = text.replace("`", "")
     if f"\nConvergence: going round ({why})\n" not in text:
         bad.append(f"{n!r} → {moved[n]!r}: {text[text.rindex('Convergence:'):].strip()}")
     elif levelled(said.get("loop") or "") != levelled(why):   # as GitHub shows it: that is what the next fix is told
         bad.append(f"{n!r}: the gate does not hand on why: {said.get('loop')!r}")
-for k in (1, 2):
-    bad += [f"{n!r} is not in the table of round 3 as it is, for round {k}" for i, n in enumerate(names)
-            if f"| {k} | {i + 1} | ./{n}:1 | {kind(i)} |" not in text]
+    bad += [f"{m!r} is not in the table of round 3 as it is, for round {k}, in {cwds[i % 3]}" for k in (1, 2) for j, m in enumerate(names)
+            if f"| {k} | {j + 1} | ./{m}{line(j)} | {kind(j)} |" not in text]
 if bad:
     sys.exit(f"any-path.py: seed {SEED}, {len(bad)} did not hold:\n" + "\n".join(bad))
 print(f"{len(names)} names")
