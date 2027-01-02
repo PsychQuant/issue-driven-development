@@ -18,7 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`/idd-all` without an issue number leaves an issue alone while an issue it depends on is open (#1000).** It reads
   GitHub's own dependencies and the line `> Blocked by #M` that `/idd-issue --blocked-by` writes, and the list and the
   report name what each issue waits for, also when two wait for each other. When the prerequisite is closed, the same run
-  goes on with the issue; one that was closed as not planned no longer holds it back, and the report says so. When the
+  goes on with the issue, or with its open pull request; one that was closed as not planned no longer holds it back, and
+  the report says so. One that was closed as a duplicate still does, until the dependency points at the other issue. The
+  line may carry a reason (`> Blocked by #M — reason`). When the
   dependencies cannot be read, or the line names no issue that can be told, the issue is not run and the report says that.
   They are read again before the implementation, and before an open pull request of an issue is taken over. One more
   request for each 100 open issues, and one or more for an issue that has dependencies. Change
@@ -234,8 +236,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **A "show it to me first" in a cloud session stays until the session ends (#995).** The next `/idd-all #N` cleared every
   such hold at its start, also one the person had asked for or the environment requires. Those two now count for the whole
-  session, and the run prints the reason; the other five count for the issue they were found in, as the next issue needs
-  them gone. A security finding stops the whole session as before. Change `idd-995-rest-reads`.
+  session, and the run prints the reason; the other five count for the issue they were found in, also when it is run
+  again, and are cleared when another issue begins. A security finding stops the whole session as before. Change `idd-995-rest-reads`.
 - **A probe of the cross-model seat says when its call could not be ended (#885).** When the time of the probe was up and
   the system refused the signal, `codex-call` went on until its own limit, and the line was that of any other timeout. The
   line of `verify-round.py probe` and `close-stage.py init` now also says `the call (pid N) could not be ended`. The answer
