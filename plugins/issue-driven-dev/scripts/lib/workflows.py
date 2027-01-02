@@ -249,11 +249,14 @@ def _places(workflow, by_path, read):
         def place(m, what, readable=True):
             line = body.count("\n", 0, m.start(1) if m.lastindex else m.start()) + 1
             lines = found.setdefault((path, " ".join(what.split())), ([], path, readable))[0]
-            lines += [line] if line not in lines else []
+            if line not in lines:
+                lines.append(line)
 
         def follow(m, name, text_of):
+            if name == workflow:
+                return      # it runs, whoever names it
             if name in named_by:
-                named_by[name] += [path] if name != workflow else []    # the workflow runs, whoever names it
+                named_by[name].append(path)
             elif text_of is not None and depth == MAX_DEPTH:
                 place(m, "calls nested too deep to read", readable=False)
             elif text_of is not None:
@@ -316,12 +319,12 @@ def publishes(trees, default, named=(), changed=()):
         text += "" if key in places else f", only on {default}"
         files = p.files | (gone[key].files if key in gone else set())
         touched = _touched(workflow, file, files, changed, new_read) if p.readable else ""
-        off = p.readable and not touched
-        if workflow in named and not off:
-            text += " (named in not_publishing, " + (f"but the change touches {touched})" if touched else
-                                                     "which does not cover what cannot be read)")
-        would_help = would_help or off and workflow not in named
-        (excused if off and workflow in named else counted).setdefault(workflow, []).append(text)
+        still = ("which does not cover what cannot be read" if not p.readable else
+                 f"but the change touches {touched}" if touched else "")
+        if workflow in named and still:
+            text += f" (named in not_publishing, {still})"
+        would_help = would_help or not (still or workflow in named)
+        (excused if workflow in named and not still else counted).setdefault(workflow, []).append(text)
     return *({w: "; ".join(texts) for w, texts in x.items()} for x in (counted, excused)), would_help
 
 
