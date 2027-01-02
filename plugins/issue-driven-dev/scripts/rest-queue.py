@@ -4,6 +4,7 @@
   rest-queue.py args   -- <the arguments /idd-all was called with>
   rest-queue.py list   --repo O/R [--json]
   rest-queue.py start  --cwd C --repo O/R --path PR|direct-commit [--requested-path P] --review yes|no [--take-over]
+                       [--codeowners-agreed]
   rest-queue.py next   --cwd C --repo O/R --token K
   rest-queue.py where  --cwd C --repo O/R --token K
   rest-queue.py here   --cwd D --repo O/R --issue N --token K
@@ -33,6 +34,11 @@ start   begins a run and prints the list and the token of the run. A run whose l
         CI gate has no configuration for this repository (idd-ci-gate.sh status, #856); and it writes the state only after its whole output was written, so that a token nobody got never counts.
         The open pull requests are read here too (#940): it prints which of them the run takes over before any issue, and why
         a person is needed for each of the others. A list that cannot be read begins no run.
+        On the PR path it says when the default branch has a CODEOWNERS file (#982), since an issue that changes a file with
+        an owner then stops before its pull request; it holds nothing back. --codeowners-agreed records for this run that a
+        person agreed that those owners are asked for a review; only a person's own answer in the conversation is one. A run
+        that is resumed keeps it. It answers no other reason of pr-check, and the run merges no pull request that changes a
+        file with an owner. Given to a run that has begun, it brings the open pull requests back that only an owner held back.
 next    hands out the open pull requests first (#940), each as the one issue it declares, with "pr" and "resume_branch" beside
         "next": those of this account, from a branch idd/N or idd/N-… of this repository into the default branch, that
         nothing holds back (sorted_out, held_back and lib/openpr.py: closed lists; every other one is kept for the report
@@ -120,11 +126,13 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(HERE, "lib"))
 import branchname  # noqa: E402  which branch names are an issue's own, as the push asks it (#935)
+import codeowners  # noqa: E402  where a CODEOWNERS file can be (#982)
 import intent  # noqa: E402  open clarity rows, the close stage's reading
 import openpr  # noqa: E402  which open pull request a rest run goes on with (#940), shared with the close stage
 import issuerefs  # noqa: E402  the one definition of "this text references issue N" (#368)
@@ -1322,7 +1330,7 @@ def bare_allowed():
             os.environ["GIT_CONFIG_COUNT"] = count
 
 
-def held_back(cwd, top, repo, where, p, n, me, default):
+def held_back(cwd, top, repo, where, p, n, me, default, agreed=False):
     """(why a person is needed for the pull request, None), or ('', what the attempt keeps of it) when this run may take it
     over now. Stop (Unread among them) when what decides it cannot be read. The judgements are the close stage's own
     (lib/intent.py, lib/openpr.py, close-stage.py), asked before a verify is spent on a pull request that it would refuse."""
@@ -1352,7 +1360,7 @@ def held_back(cwd, top, repo, where, p, n, me, default):
         head = line_of(run_cmd([*GIT, "-C", where, "rev-parse", "-q", "--verify", f"refs/remotes/origin/{p['headRefName']}^{{commit}}"])[1])
         if head != p["headRefOid"] or view["head"]["sha"] != head:   # the fetch just now, the list and the one read say one commit
             return "its branch was moved or deleted while it was looked at: someone may be working on it", None
-        why = close_stage().refused_before(where, repo, default, head, n, view["title"], view["body"] or "")
+        why = close_stage().refused_before(where, repo, default, head, n, view["title"], view["body"] or "", agreed)
         if why:
             return why, None
         commits = git(where, ["rev-list", f"refs/remotes/origin/{default}..{head}"], "could not list its commits",
@@ -1410,7 +1418,7 @@ def next_pr(cwd, top, repo, st, lst):
             why = f"this run attempted #{n} already, for another pull request"
         if not why:
             where = where or check_repo(cwd, st["origin"])
-            why, kept = held_back(cwd, top, repo, where, p, n, me, st["default"])
+            why, kept = held_back(cwd, top, repo, where, p, n, me, st["default"], reststate.owners_agreed(st))
         if not why:
             return p, n, kept
         one = {"number": p["number"], "reason": one_line(why, REASON_MAX), "updated": p["updatedAt"], "head": p["headRefOid"]}
@@ -1418,6 +1426,20 @@ def next_pr(cwd, top, repo, st, lst):
         save_state(cwd, st)
         print(f"→ PR #{one['number']} is left for a person: {one['reason']}", file=sys.stderr)
     return None
+
+
+def owners_agreed_now(st):
+    """A person agreed, for a run that had begun without it, that owners are asked (#982): the pull requests next left for a
+    person because of an owner are judged anew. An issue that was recorded as existing work because of such a pull request
+    is no attempt any more: its pull request is what it is handed out for."""
+    if st.get("prs") is None:
+        return
+    back = {x["number"] for x in st["prs"]["left"] if codeowners.for_an_owner(x["reason"])}
+    if not back:
+        return
+    st["prs"] = {"done": False, "left": [x for x in st["prs"]["left"] if x["number"] not in back]}
+    st["attempts"] = [x for x in st["attempts"] if x.get("dir") or x.get("pr") or not x["reason"].startswith(EXISTING_WORK)
+                      or not back & {int(n) for n in re.findall(r"#(\d+)", x["reason"])}]
 
 
 def pr_lines(st, repo, lst):
@@ -1567,9 +1589,10 @@ def cmd_list(argv):
 
 
 def cmd_start(argv):
-    a = common(argv, {"--cwd", "--repo", "--path", "--requested-path", "--review"}, ["--cwd", "--repo", "--path", "--review"], {"--take-over"})
+    a = common(argv, {"--cwd", "--repo", "--path", "--requested-path", "--review"}, ["--cwd", "--repo", "--path", "--review"],
+               {"--take-over", "--codeowners-agreed"})
     if a is None or a["--review"] not in ("yes", "no"):
-        return usage("start --cwd C --repo O/R --path PR|direct-commit [--requested-path P] --review yes|no [--take-over]")
+        return usage("start --cwd C --repo O/R --path PR|direct-commit [--requested-path P] --review yes|no [--take-over] [--codeowners-agreed]")
     cwd, repo, path, review = a["--cwd"], a["--repo"], a["--path"], a["--review"] == "yes"
     # the steps of an issue's pipeline would use them, whichever directory they run in (kind 2 of the spec's closed list);
     # every one that is set is named in one answer, so that the user unsets them once (#674)
@@ -1588,6 +1611,8 @@ def cmd_start(argv):
                    "branch, give the command with --no-pr (in place of --pr when the command has it) and the other flags kept")
     if path == "direct-commit" and "--requested-path" not in a:   # said, not assumed: a lost value looks the same here
         return usage("start --path direct-commit takes --requested-path too: the path of the line '→ requested path:'")
+    if path == "direct-commit" and a.get("--codeowners-agreed"):
+        return usage("start --codeowners-agreed is for the PR path: the direct-commit path opens no pull request, so no owner is asked")
     top = ensure_top(cwd)   # before anything is written, the state folder included
     log = os.environ.get("IDD_STOP_LOG")
     if log and not os.path.isabs(log):   # the close stage of each issue resolves it in the directory of the issue
@@ -1645,6 +1670,10 @@ def cmd_start(argv):
         st = {"version": STATE_VERSION, "repo": repo, "path": path, "default": default, "origin": origin_url(top, repo),
               "review": review, "started_at": iso(now()), "updated_at": "", "attempts": [], "stop": None,
               "prs": {"done": False, "left": []}}   # the open pull requests come before the issues (#940)
+    if a.get("--codeowners-agreed"):
+        if not reststate.owners_agreed(st):
+            owners_agreed_now(st)
+        st["codeowners_agreed"] = iso(now())
     pulls = pr_lines(st, repo, lst)
     token = secrets.token_hex(12)   # printed once, below; the state keeps only its digest
     st["token_digest"] = reststate.digest(token)
@@ -1685,7 +1714,7 @@ def cmd_start(argv):
     mine = {x["issue"] for x in st["attempts"] if x.get("dir")}   # the directories of this run are not existing work
     commits, compared = idd_commits(cwd, st["default"])
     out.append("\n".join(list_lines(lst, attempted, branches, {n: p for n, p in kept_dirs(top).items() if n not in mine}, commits)))
-    out += pulls
+    out += pulls + owners_lines(st)
     if not compared:
         out.append(f"the commits of the local idd/ branches were not looked at: this repository has no {one_line(st['default'], 60)} to compare them with")
     out.append("a candidate with a pull request or a branch on GitHub is not run either: it is recorded as existing work when its turn comes"
@@ -1696,6 +1725,33 @@ def cmd_start(argv):
               "does not count")
     save_state(cwd, st)   # a resumed run too: starting is activity, and the 24 hours count from the last one
     return 0
+
+
+def owners_lines(st):
+    """What start says of a CODEOWNERS file on the default branch (#982), on the PR path alone: it holds nothing back. Which
+    issue changes a file with an owner is known once it is implemented; pr-check looks at the paths then."""
+    if st["path"] != "PR":
+        return []
+    if reststate.owners_agreed(st):
+        return ["CODEOWNERS: a person agreed that the owners of changed files are asked for a review in this run; it merges no pull "
+                "request that changes such a file: the owner does, and its issue stops at verified"]
+    found, unread = None, ""
+    for path in codeowners.PLACES:   # GitHub uses the first
+        try:
+            gh_json(["api", f"repos/{st['repo']}/contents/{path}?ref={urllib.parse.quote(st['default'], safe='')}"], path)
+            found = path
+            break
+        except Unread as exc:
+            if "(HTTP 404)" not in str(exc):
+                unread = one_line(exc, 200)
+                break
+    if unread:
+        return [f"CODEOWNERS: it was not read whether the default branch has one ({unread}); each pull request is checked before it is opened"]
+    if not found:
+        return []
+    return [f"CODEOWNERS: the default branch has {found}. An issue that changes a file with an owner (this account alone does not "
+            "count) stops before its pull request, because opening it asks that person for a review; the others go on. When a "
+            "person agrees to that for the whole run, give start again with the same flags, --take-over and --codeowners-agreed"]
 
 
 def state_written_within(cwd, seconds):

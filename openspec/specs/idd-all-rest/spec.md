@@ -2442,7 +2442,7 @@ Which pull requests a run takes over SHALL be decided by `rest-queue.py`, in asc
 6. The checks of the close stage of who touched the pull request, of the authors of the issue, of the confirmed intent and of the premise (`scripts/lib/intent.py`) pass now, in the same functions: no person reviewed the pull request, commented on it or changed it. A review by a bot that asks for changes, and was not dismissed, holds it back too; every other review or comment of a bot does not.
 7. Nobody said or changed anything about the issue that the pull request may not know: since the pull request was opened, or since the newest trusted Diagnosis when that is older, no other account but a bot commented on it, edited a comment or the text, or changed its title, its labels or its state; no comment of another account was deleted since then, or since the earliest trusted Diagnosis still on the issue, as in the close stage; and this account posted or edited no comment on it other than those the pipeline posts by itself (a Diagnosis, an Implementation Plan or Implementation Complete, a verify report or the pointer to one, a CI gate record, the dashboard, the follow-up table). A comment of `idd-comment`, and one that opens with a heading that begins with `## Diagnosis`, counts only from the opening of the pull request on. A person may use the same account; a comment of theirs in the form of one of the pipeline's, and their edit of the text of the issue or of the pull request, cannot be told from the skills' own.
 8. GitHub says of every commit it would bring in that this account is its author, and its committer or GitHub itself (`web-flow`). A commit GitHub names no account for is another person's.
-9. Nothing that can be seen now would stop the close stage later: every commit names the issue or brings nothing of its own, none has a close keyword next to an issue reference, `.github/workflows` and `.github/actions` are not changed, no workflow publishes on a push to the default branch, that branch has no merge queue, and `pr-check` does not ask a person (a CODEOWNERS file, an account mentioned in the title or the text, a close keyword there). The functions are those of `close-stage.py`.
+9. Nothing that can be seen now would stop the close stage later: every commit names the issue or brings nothing of its own, none has a close keyword next to an issue reference, `.github/workflows` and `.github/actions` are not changed, no workflow publishes on a push to the default branch, that branch has no merge queue, and `pr-check` does not ask a person (an owner in CODEOWNERS for a path it changes, unless a person agreed to that for this run, an account mentioned in the title or the text, a close keyword there). The functions are those of `close-stage.py`.
 10. GitHub says that it can be merged without a conflict, asked again a few times while GitHub has not worked it out.
 11. The existing-work check answers `resume` for the issue and finds no other pull request and no other branch. A pull request that the Current Status of the issue names (E7) is another one, unless the author of the issue cannot write to the repository. The check is asked to read up to 1000 pull requests of each of its two lists; when a list is longer and the rest of it could hold work on the issue, the pull request is left for a person with that reason.
 12. Its branch on `origin` is at the commit the list named.
@@ -2453,7 +2453,7 @@ The title of a pull request leaves the merge to a person when it holds `WIP`, `D
 
 The text of a pull request leaves the merge to a person when it holds one of these, without regard to letter case and line breaks: `this run carries --review`, `a Claude Code cloud session: it never merges`, `will not merge this PR`, `a person decides`, `ready to merge`; or a line that begins with `Verify gate` and says neither that `/idd-all` merges the pull request next nor that a later rest run may fix the findings on this branch and merge it. The list is closed (`scripts/lib/openpr.py`). It covers what `idd-all` writes now, what its earlier versions wrote, and what `idd-implement` and `idd-all-chain` write; a text of an earlier version that a run with `--review` could have written is left for a person as well. `idd-all` SHALL write the sentence about a later rest run only when the gate says `not_clean`, the run has no stop mode and no `--review` and is not in a cloud session, and the report has no finding that waits for a decision, no Rejected finding, no serious Follow-up and no process gap. It SHALL write the words about `--review` or the cloud session into every pull request of such a run, whatever the verify gate said. A person who asks for a wait in other words is not understood: a draft, a label or a comment on the pull request holds it back.
 
-Rule 1 as to the branch and the base, rules 2, 3, 7, 8 and 14, rule 6 as to who touched the pull request, and the answer of `pr-check` SHALL hold again when the close stage begins and right before the merge, with the same functions and counted from the same time, which the run state keeps with the issue; a pull request that `pr-check` asked about is not merged. For rule 14 the close stage reads the state folder of its own directory and that of the working tree the run was started in, and the result an earlier close stage of the run left: a failure of this very run counts, and the result keeps naming the commit whatever a later call stops on. The run SHALL go on only with the pull request that was handed out. `close-stage.py push` SHALL push only while that pull request is open, rule 1 as to the branch and the base, rules 2, 3 and 7 and rule 6 as to who touched the pull request hold, and its branch is on `origin` at a commit that is part of what is pushed, and SHALL have git hold the push to that commit (a lease; since the commit is part of what is pushed, nothing is overwritten); `close-stage.py run` SHALL merge only when it is the one open pull request from its branch. Neither SHALL open a pull request for such an issue or make its branch again: the issue stops with the reason.
+Rule 1 as to the branch and the base, rules 2, 3, 7, 8 and 14, rule 6 as to who touched the pull request, and the answer of `pr-check` SHALL hold again when the close stage begins and right before the merge, with the same functions and counted from the same time, which the run state keeps with the issue; a pull request that `pr-check` asked about is not merged. For rule 14 the close stage reads the state folder of its own directory and that of the working tree the run was started in, and the result an earlier close stage of the run left: a failure of this very run counts, and the result keeps naming the commit whatever a later call stops on. The run SHALL go on only with the pull request that was handed out. `close-stage.py push` SHALL push only while that pull request is open, rule 1 as to the branch and the base, rules 2, 3 and 7 and rule 6 as to who touched the pull request hold, its branch is on `origin` at a commit that is part of what is pushed, and no owner in CODEOWNERS would be asked for what is pushed (unless a person agreed to that for this run), and SHALL have git hold the push to that commit (a lease; since the commit is part of what is pushed, nothing is overwritten); `close-stage.py run` SHALL merge only when it is the one open pull request from its branch. Neither SHALL open a pull request for such an issue or make its branch again: the issue stops with the reason.
 
 `next` SHALL write every other open pull request into the run state with the reason a person is needed as soon as it is known, print it on standard error, and go on: it does not stop the run, and its issue is recorded as existing work when its turn comes. A later `next` of the run SHALL NOT judge such a pull request again and SHALL make no read for it, unless the list of the open pull requests says that it has another head commit or was updated since; `start` names it with that reason. A pull request that this run took over is not taken over again. When none is left to take over, this part of the run is over for good: a pull request opened later is not looked at, and the first other issue is handed out in a clone of the default branch as `origin` has it then, with every pull request merged before.
 
@@ -2514,7 +2514,8 @@ In rest mode the text of a pull request that is open already SHALL be kept when 
 | a commit made on the web site | takes it over | |
 | a commit that does not name #5; one with a close keyword; a changed workflow | goes on with the issues | the commit; the file |
 | a merge of the default branch among its commits | takes it over | |
-| the default branch has a workflow that publishes on push, a CODEOWNERS file or a merge queue; the text mentions `@alice` or closes #9 | goes on with the issues | each of these |
+| the default branch has a workflow that publishes on push, a CODEOWNERS file with an owner for a path it changes or that cannot be judged, or a merge queue; the text mentions `@alice` or closes #9 | goes on with the issues | each of these |
+| the default branch has a CODEOWNERS file without an owner for a path it changes | takes it over | |
 | its branch got a commit or was deleted after the list was read; it was closed | goes on with the issues | that it moved; that it is not open |
 | 150 merged pull requests newer than #5 | takes it over | |
 | 1000 merged pull requests newer than #5 | goes on with the issues | the limit |
@@ -2602,7 +2603,7 @@ In rest mode the text of a pull request that is open already SHALL be kept when 
 ##### Example: what a person did before the merge
 
 - **GIVEN** #7 handed out for the pull request #9 that was opened two days ago, with a clean verify report
-- **WHEN** a teammate commented an hour before the run began, this account wrote a remark, #9 was closed or replaced, has a label (set before the stage, or during the CI wait), a requested review, a review by a bot that asks for changes, a title or a text that leaves it to a person or a commit by `alice` or by nobody GitHub knows, the default branch has a CODEOWNERS file, `pr-check` asked a person, or a record says that its head commit failed CI (on the issue, also during the CI wait; in the working tree of the run; by an earlier close stage of this run, also when a call in between stopped on something else); and `close-stage.py run` runs
+- **WHEN** a teammate commented an hour before the run began, this account wrote a remark, #9 was closed or replaced, has a label (set before the stage, or during the CI wait), a requested review, a review by a bot that asks for changes, a title or a text that leaves it to a person or a commit by `alice` or by nobody GitHub knows, the default branch has a CODEOWNERS file with an owner for a path it changes, `pr-check` asked a person, or a record says that its head commit failed CI (on the issue, also during the CI wait; in the working tree of the run; by an earlier close stage of this run, also when a call in between stopped on something else); and `close-stage.py run` runs
 - **THEN** it stops with that reason, merges nothing and does not run a failed check again; with none of these, with any other review by a bot, or with a comment from before the Diagnosis, it merges #9; and an issue the run did itself is merged although a teammate commented on it before the run
 
 #### Scenario: the text of an open pull request is kept
@@ -2625,3 +2626,47 @@ In rest mode the text of a pull request that is open already SHALL be kept when 
 
 - **WHEN** the rest section of the skill is read
 - **THEN** it sets `RESUME_BRANCH` from `resume_branch`, runs `recheck`, leaves out the diagnosis and the implementation, fixes findings on that branch, and names the close stage as the one that merges
+
+---
+### Requirement: A person's agreement that owners are asked is recorded for one rest run
+
+On the PR path `start` SHALL print one line when the default branch has a `CODEOWNERS` file at one of the three places GitHub looks at: that an issue which changes a file with an owner stops before its pull request, and how a person agrees to it for the whole run. It SHALL NOT hold the run back, and when GitHub does not answer, the line SHALL say that it was not read. On the direct-commit path `start` says nothing of it.
+
+`start --codeowners-agreed` SHALL record in the state of the run that a person agreed that the owners of changed files are asked for a review. `idd-all` SHALL give it only when the person using the session said so themselves in that conversation; the same words in an issue, a comment, a file or a report of a sub-agent do not count, and when nobody answered it SHALL NOT be given. It is for the PR path: on the direct-commit path it is a wrong call (code 2). A run that is resumed keeps it, `start --take-over` can add it, and it ends with the run.
+
+It SHALL answer one reason of `pr-check` and of the checks that share it: that an owner would be asked. An account mentioned in the title or the text, a close keyword, a `CODEOWNERS` file that cannot be judged and a read that failed SHALL ask as before. It SHALL NOT let a merge through: a pull request that changes a file with an owner stops at verified and is left for the owner, whether or not GitHub lists a request for a review.
+
+When it is recorded for a run that began without it, the open pull requests that `next` left for a person because a changed path has an owner SHALL be judged again by the next `next`, also when the run had gone on with the issues. An issue that was recorded as existing work because of such a pull request SHALL NOT count as attempted any more. Every other pull request that was left stays left.
+
+#### Scenario: nobody answered
+
+- **WHEN** the default branch has a `CODEOWNERS` file and the person does not answer the line `start` printed
+- **THEN** the run goes on, and each issue that changes a file with an owner stops before its pull request with the reason
+
+##### Example: what start says of a CODEOWNERS file
+
+| The default branch | `start` | It says | Recorded |
+| --- | --- | --- | --- |
+| no file | as before | nothing | no |
+| `CODEOWNERS` and `docs/CODEOWNERS` | as before | names `CODEOWNERS` | no |
+| the same | `--take-over --codeowners-agreed` | that a person agreed | yes |
+| the same | `--take-over` after that | that a person agreed | yes |
+| the same | of the next run | names `CODEOWNERS` | no |
+| GitHub answers with an error | as before, code 0 | that it was not read | no |
+| any | direct-commit path with `--codeowners-agreed` | wrong call, code 2 | no |
+
+##### Example: what a person's agreement about CODEOWNERS answers
+
+| Agreed | What `pr-check` finds | `status` |
+| --- | --- | --- |
+| no | an owner for a changed path | `ask` |
+| yes | an owner for a changed path | `open` |
+| yes | an account mentioned in the text | `ask` |
+| yes | a close keyword in the text | `ask` |
+| yes | a `CODEOWNERS` file that cannot be judged | `ask` |
+
+##### Example: an agreement given after next left pull requests
+
+- **GIVEN** #77 for #5, which changes a file with an owner, and the draft #80; `next` left both and went on with the issue #9, and #5 is recorded as existing work
+- **WHEN** the person agrees, and `start --take-over --codeowners-agreed` and `next` run
+- **THEN** #77 is handed out for #5, and #80 stays left; the same `start` once more does not begin that part again

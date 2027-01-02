@@ -442,6 +442,19 @@ step 'PRC_DIR='; assert_grep "… again: its pull request is found" "reusing htt
 echo user > "$CLOUD_GH/fail"; step 'PRC_DIR='; rm "$CLOUD_GH/fail"
 assert_exit "Phase 5 when GET user fails: stops" 1 "$RC"; assert_eq "… and opens no second pull request" 1 "$(st 'len(d["pulls"])')"
 
+# #982: a run that names its issue, on a person's own machine, goes on with its open pull request and changed a file with an owner
+new ownerpush; git checkout -q -b idd/7-x; git commit -q --allow-empty -m "fix: x (#7)"; tuple PR unattended idd/7-x; step 'PRC_DIR='; assert_eq "the pull request is open" "0 1" "$RC $(st 'len(d["pulls"])')"
+git checkout -q main; echo '/f.txt @someone' > CODEOWNERS; git add CODEOWNERS; git commit -q -m owners; git push -q origin main 2>/dev/null; git checkout -q idd/7-x; echo more >> f.txt; git commit -q -am "fix: y (#7)"; WAS=$(git rev-parse origin/idd/7-x)
+step 'PRC_DIR='; assert_eq "nobody agreed: stops, and nothing is pushed" "1 $WAS" "$RC $(git ls-remote origin refs/heads/idd/7-x | cut -f1)"
+assert_grep "… and says what to ask a person" "site pr-check --subject pr-push-$(git rev-parse HEAD)" "$OUT"
+step 'PRC_DIR=' 'PRC_ASK_OK=yes'; assert_eq "a variable of the shell is not the word of a person: nothing is pushed (#918)" "1 $WAS" "$RC $(git ls-remote origin refs/heads/idd/7-x | cut -f1)"
+owneranswer() { python3 -I "$PLUGIN/scripts/run-questions.py" "$@" > /dev/null; }
+owneranswer begin --repo o/r; printf 'Push it? An owner may be asked for a review.\n' | owneranswer ask --site pr-check --issue 7 --subject "pr-push-$(git rev-parse HEAD)"
+step 'PRC_DIR='; assert_eq "asked and no answer yet: nothing is pushed" "1 $WAS" "$RC $(git ls-remote origin refs/heads/idd/7-x | cut -f1)"
+echo "yes, push it" | owneranswer answer --id q1 --redo no --consent yes; step 'PRC_DIR='; owneranswer end
+assert_eq "the person agreed: pushed" "0 $(git rev-parse HEAD)" "$RC $(git ls-remote origin refs/heads/idd/7-x | cut -f1)"
+assert_grep "… and the text of the pull request is refreshed" "reusing https://github.com/o/r/pull/77 (body refreshed)" "$OUT"
+
 # a local branch of a run that stopped before its push (check-existing-work.sh answers resume)
 new resume; git checkout -q -b idd/7-earlier; git commit -q --allow-empty -m "fix: half (#7)"; H=$(git rev-parse HEAD); git checkout -q main
 tuple PR attended ""; step 'EW_JSON='; assert_eq "Step 0.5.1: a branch that is only in this clone → resume" resume "$(var EW_VERDICT)"
@@ -955,6 +968,7 @@ idd_cloud_hold_clear security
 # spec-example: cloud-session-runtime / pr-check asks before the push
 new ask; git checkout -q -b idd/7-x; git commit -q --allow-empty -m "fix: x (#7)"; mkdir -p .github; echo '* @someone' > .github/CODEOWNERS
 git add .github; git commit -q -m "chore: owners (#7)"; git push -q origin HEAD:main 2>/dev/null; git fetch -q origin
+echo more >> f.txt; git commit -q -am "fix: y (#7)"   # a path with an owner (#982)
 tuple PR unattended idd/7-x; step 'PRC_DIR=' 'export CLAUDE_CODE_REMOTE=true'
 assert_eq "pr-check asks (CODEOWNERS), unattended: nothing pushed, no pull request" "1 none 0" "$RC $(onorigin) $(st 'len(d["pulls"])')"
 assert_grep "… saying so" "nothing was pushed and no PR opened" "$OUT"

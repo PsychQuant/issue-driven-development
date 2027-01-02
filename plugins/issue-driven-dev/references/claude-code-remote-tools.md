@@ -136,7 +136,7 @@ changes, so one more GET; `edit` refuses a pull request. A login GitHub does not
 | 4 | type guard; `idd-verify`; `close-stage.py gate`, `next` | `GET issues/N/comments`; mapping above; `GET user`, `GET issues/N/comments` (whether the report is hidden is its `minimized` field); none |
 | 4.5 | repository facts; `idd-ci-gate.sh`; the record | `GET repos/R`; none; `gh-egress.sh comment` |
 | any stop before 5 pushes | `keep-commits.sh` → `publish-gate.sh` | `GET repos/R`, `GET user`; `git ls-remote` and `git fetch` of the default branch, `git push SHA:refs/heads/B` |
-| 5 | type guard, default branch; `rest-review`, `gate`, `next`, `pr-check`; `publish-gate.sh` (the push, #778); the pull request | `GET issues/N/comments`, `GET repos/R`; git; as in 4, `pr-check` uses git only; `GET user`, `GET pulls?head=`, `POST pulls` or `PATCH pulls/P` |
+| 5 | type guard, default branch; `rest-review`, `gate`, `next`, `pr-check`; `publish-gate.sh` (the push, #778); the pull request | `GET issues/N/comments`, `GET repos/R`; git; as in 4, `pr-check` uses git, and `GET user` when the default branch has a CODEOWNERS file; `GET user`, `GET pulls?head=`, `POST pulls` or `PATCH pulls/P` |
 | 5c | not entered; `run`, `confirm-close`, `delete-branch` refuse | none |
 | 6 | deferred records | `GET issues/N`, `GET issues/N/comments` |
 
