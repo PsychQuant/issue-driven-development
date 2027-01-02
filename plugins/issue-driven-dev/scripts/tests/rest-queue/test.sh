@@ -48,7 +48,7 @@ kept_again() { # label key=JSON (or '') pull request → after that field of #71
   assert_eq "kept: $1" "$3" "$(run next 2> /dev/null | jget pr)"; cp "$S/prs-before.json" "$G/prs-open.json"; rm -rf "$(dir_of 7)" "$(dir_of 9)"
 }
 setting_of() { # exit code of repo-settings.py, RUN_REVIEW → RUN_REVIEW|REVIEW_WHY after the block
-  bash -c 'python3() { return '"$1"'; }; CLAUDE_PLUGIN_ROOT=/p; CWD=/c; DEFAULT_BRANCH=main; RUN_REVIEW=$1; eval "$2"; printf "%s|%s" "$RUN_REVIEW" "${REVIEW_WHY:-}"' _ "$2" "$SETTING_SH"
+  bash -c 'python3() { return '"$1"'; }; sleep() { :; }; CLAUDE_PLUGIN_ROOT=/p; CWD=/c; DEFAULT_BRANCH=main; RUN_REVIEW=$1; eval "$2"; printf "%s|%s" "$RUN_REVIEW" "${REVIEW_WHY:-}"' _ "$2" "$SETTING_SH"
 }
 last3() { tail -3 "$1" | tr '\n' '|' | sed 's/|$//'; }
 recheck_premise() { # ISSUE spec of #5 → the exit code of recheck, and its reason line in $S/err
@@ -3068,6 +3068,11 @@ pr_case setting-later; open_pr 77 idd/5-x 5; run start --path PR --review no > "
 assert_output_grep "setting, none: start says so" "→ Repository setting: there is no .claude/.idd/repo.json on origin/main" "$S/start.out"
 repo_setting '{"auto_merge": '
 assert_eq "setting, added after start and not valid: next takes no pull request over" "9|<missing>" "$(nextf next pr)"
+# the setting is no property of the pull request: once it is corrected, a resumed run takes the pull request over
+repo_setting '{"auto_merge": true}'; run record --issue 9 --reason x > /dev/null 2>&1
+run start --path PR --review no --take-over > "$S/start.out" 2>&1
+assert_output_grep "setting, corrected: start of the resumed run has the pull request to take over" "finds a reason not to (1): PR #77 (#5)" "$S/start.out"
+assert_eq "setting, corrected: and next hands it out" "5|77" "$(nextf next pr)"
 
 # ── block: the-pull-requests-left-for-a-person (rows) ──
 # spectra-scenario: idd-all-rest / a pull request a person has to look at / what holds a pull request back
@@ -3319,6 +3324,7 @@ done
 SETTING_SH=$(skill_part repo-setting)
 assert_eq "the block about the setting: a run may merge" "no|" "$(setting_of 0 no)"
 assert_eq "the block about the setting: a person merges" "yes|a setting of this repository leaves every merge to a person" "$(setting_of 3 no)"
+assert_eq "the block about the setting: one failed read is tried again before the text says so for good" "no|" "$(setting_of '$((CALLS++ == 0))' no)"
 assert_eq "the block about the setting: it cannot be read" "yes|the setting of this repository for merges cannot be read" "$(setting_of 1 no)"
 assert_eq "the block about the setting: --review keeps its own words" "yes|" "$(setting_of 3 yes)"
 # the texts of the versions before this change, word for word (idd-all at 6e97ade, idd-all before #392), and those other skills write today

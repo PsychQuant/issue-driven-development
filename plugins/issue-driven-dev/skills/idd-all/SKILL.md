@@ -2378,8 +2378,13 @@ elif [ "$PATH_AXIS" = "PR" ]; then
   # >>> repo-setting
   # #460: the repository can leave every merge to a person; the gate above is asked as for any run that can merge
   if [ "$RUN_REVIEW" = no ]; then
-    python3 "${CLAUDE_PLUGIN_ROOT}/scripts/repo-settings.py" show --cwd "$CWD" --default "$DEFAULT_BRANCH"
-    case "$?" in
+    SETTING_RC=0
+    python3 "${CLAUDE_PLUGIN_ROOT}/scripts/repo-settings.py" show --cwd "$CWD" --default "$DEFAULT_BRANCH" || SETTING_RC=$?
+    if [ "$SETTING_RC" != 0 ] && [ "$SETTING_RC" != 3 ]; then   # the words below leave the PR to a person for good: one failed fetch is tried again
+      sleep 5; SETTING_RC=0
+      python3 "${CLAUDE_PLUGIN_ROOT}/scripts/repo-settings.py" show --cwd "$CWD" --default "$DEFAULT_BRANCH" || SETTING_RC=$?
+    fi
+    case "$SETTING_RC" in
       0) ;;
       3) RUN_REVIEW=yes; REVIEW_WHY="a setting of this repository leaves every merge to a person" ;;
       *) RUN_REVIEW=yes; REVIEW_WHY="the setting of this repository for merges cannot be read" ;;

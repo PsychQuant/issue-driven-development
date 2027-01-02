@@ -1396,6 +1396,18 @@ def left_before(st, p):
                  and x.get("updated") == p["updatedAt"] and x.get("head") == p["headRefOid"]), "")
 
 
+def forget_setting(st):
+    """A start that takes the run over: the setting of the repository (#460) says nothing about a pull request, and it can have
+    been corrected since. What was left for it alone is judged once more, and so is its issue, which next recorded as existing
+    work for that pull request and made no directory for."""
+    prs = st.get("prs") or {}
+    again = {x["setting"]: x["number"] for x in prs.get("left", []) if x.get("setting")}   # issue → its pull request
+    if again:
+        prs.update(done=False, left=[x for x in prs["left"] if not x.get("setting")])
+        st["attempts"] = [x for x in st["attempts"] if x["issue"] not in again or x.get("made") or x.get("pr")
+                          or not str(x.get("reason")).startswith("existing work: ")]
+
+
 def merges_held(cwd, st):
     """(the word and the reason of reposettings.auto_merge for the default branch of origin now; why no run merges here, or '') (#460). Read in
     the repository of the existing-work check (check_repo): the one the run was started in is not fetched. Unread when
@@ -1417,19 +1429,21 @@ def next_pr(cwd, top, repo, st, lst):
     there = {p["number"] for p in prs} - done   # one that is not open any more is nothing to list
     st["prs"]["left"] = [x for x in st["prs"]["left"] if x["number"] in there]
     for p, n, why in sorted_out(st, prs, lst, me):
+        by_setting = False
         if p["number"] in done or left_before(st, p):   # this run had it already: the report says what became of it
             continue
         if not why and n in attempted:
             why = f"this run attempted #{n} already, for another pull request"
         if not why:   # before anything is read of it: its verify would end at a close stage that merges nothing (#460)
             held = merges_held(cwd, st)[2] if held is None else held
-            why = held
+            why, by_setting = held, bool(held)
         if not why:
             where = where or check_repo(cwd, st["origin"])
             why, kept = held_back(cwd, top, repo, where, p, n, me, st["default"])
         if not why:
             return p, n, kept
-        one = {"number": p["number"], "reason": one_line(why, REASON_MAX), "updated": p["updatedAt"], "head": p["headRefOid"]}
+        one = {"number": p["number"], "reason": one_line(why, REASON_MAX), "updated": p["updatedAt"], "head": p["headRefOid"],
+               **({"setting": n} if by_setting else {})}   # its issue: forget_setting
         st["prs"]["left"] = sorted([x for x in st["prs"]["left"] if x["number"] != one["number"]] + [one], key=lambda x: x["number"])
         save_state(cwd, st)
         print(f"→ PR #{one['number']} is left for a person: {one['reason']}", file=sys.stderr)
@@ -1651,6 +1665,7 @@ def cmd_start(argv):
                        + (f"; a close stage that is already running for #{flight['issue']} is not stopped by it (it read the flag "
                           "when it started)" if flight else ""))
         st["review"] = st["review"] or review
+        forget_setting(st)
     else:
         default = gh_json(["repo", "view", repo, "--json", "defaultBranchRef"],
                           f"the default branch of {repo}").get("defaultBranchRef") or {}
