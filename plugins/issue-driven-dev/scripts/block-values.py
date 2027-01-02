@@ -46,7 +46,7 @@ ISSUE_RE = re.compile(r"[1-9][0-9]{0,9}")
 REPO_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,38}/[A-Za-z0-9._-]{1,100}")
 SHA_RE = re.compile(r"[0-9a-f]{40}")
 # in a path: a block that prints it would print a line of its own making
-CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
+CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 # what git refuses anywhere in a branch name, and what it refuses in one part of it (between two `/`)
 BRANCH_BAD_RE = re.compile(r"[\x00-\x20\x7f~^:?*\[\\]|\.\.|@\{|\.$|^-|^(?:@|HEAD)$")
 BRANCH_PART_BAD_RE = re.compile(r"^$|^\.|\.lock$")
