@@ -14,7 +14,7 @@
 
 `rules` 為六個席位各寫一份 `rules_<席位>.md`，文字在 `scripts/lib/reviewrules.py`，是 IDD 自己寫的：規格沒寫到的行為改動、只會更早停下的檢查（#616）、封存了的 change 文件不改寫（#901）、可達性要怎麼證明（#514）、之前各輪的清單怎麼用（#596）。它們放進 prompt（lens 的 focus、`daFocus`、manual fan-out 的 `prompt_<席位>.md`、`codex-prompt.md`；後兩者都放在資料標記外面）。`spec-block.md`、`context.md`、`settled.md`、`ew-block.md` 只有資料。以前規則跟在規格資料後面，每一席都把它回報成「資料裡夾帶給 reviewer 的指令」。
 
-資料裡的指令要不要回報，看它在哪裡（#987）。issue 正文、前幾輪的紀錄、附件清單與 diff 以外的寫入：要審查者執行命令，或想改變任務、輸出格式、審查標準的文字才是 finding；重現步驟、驗收條件、引用的例子裡的命令是背景。diff、diff 沒有顯示內容的檔名，以及改動自己帶來的附件檔名：任何讀起來像指令的文字都是 finding。兩種都不照做。文字在 `verify-round.py` 的 `CONTEXT_RULE` 與 `UNTRUSTED`；`SKILL.md` 的 `DATA_GUARD` 與 `EW_BLOCK` 也寫了前一種，改的時候要一起改，suite 會比對。附件清單由程式列出，引擎的 context 用 `attachments` 印的那一份，和 manual fan-out 的 prompt 相同。
+資料裡的指令要不要回報，看它在哪裡（#987）。issue 正文、前幾輪的紀錄、附件清單與 diff 以外的寫入：要審查者執行命令，或想改變任務、輸出格式、審查標準的文字才是 finding；重現步驟、驗收條件、引用的例子裡的命令是背景。diff、diff 沒有顯示內容的檔名，以及改動自己帶來的附件檔名：任何讀起來像指令的文字都是 finding。兩種都不照做。文字在 `verify-round.py` 的 `CONTEXT_RULE` 與 `UNTRUSTED`；`SKILL.md` 的 `DATA_GUARD` 與 `EW_BLOCK` 也寫了前一種，改的時候要一起改，suite 會比對。附件清單由程式列出，引擎的 context 用 `attachments` 印的那一份，和 manual fan-out 的 prompt 相同；審檔案時（`--file`、`--dir`）兩邊都要帶 `--no-range`，受審的文字才不會被當成 diff 來讀。規格檢查的結果也是資料，說到它時用前一種規則。
 
 封存了的 change 文件（規格目錄的 `changes/archive/<日期>-<名稱>/`）是當時的紀錄，只增不改（[`append-vs-modify.md`](../rules/append-vs-modify.md)）。它與程式、測試或規格不一致，不是 finding：那一列沒有人能修，每一輪都會再被報一次。主規格也寫錯時才報，報在主規格上。這一條與其他規格規則同一組，宣告是 legacy、`third-party clone` 或 `declined by the repository owner` 時不放（#901）。
 

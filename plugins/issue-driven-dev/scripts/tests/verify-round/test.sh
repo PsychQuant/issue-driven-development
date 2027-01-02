@@ -394,8 +394,8 @@ assert_eq "context.md: a command in a reproduction step and in an acceptance cri
 vr codex-prompt --dir "$D"; assert_eq "the cross-model prompt: the issue, the earlier rounds and the external writes alike; the diff as before" \
   "REPROMARK: context; SETTLEDMARK: context; EWMARK: context; DIFFMARK: diff" "$(told codex-prompt.md REPROMARK SETTLEDMARK EWMARK DIFFMARK)"
 marks; assert_eq "… and the rule stands before the marks, not inside" "ISSUE SETTLED EXTERNAL_WRITES SPEC_DATA DIFF"$'\n' "$OUT"$'\n'
-printf 'EWMARK without its marks\n' > "$D/ew-block.md"; vr codex-prompt --dir "$D"
-assert_eq "a file the program has to mark itself: the same rule" "EWMARK: context" "$(told codex-prompt.md EWMARK)"
+for f in ew-block:EWMARK spec-block:SPECMARK; do printf '%s without its marks\n' "${f#*:}" > "$D/${f%:*}.md"; done; vr codex-prompt --dir "$D"
+assert_eq "a file the program has to mark itself, also that of the spec checks: the same rule" "EWMARK: context; SPECMARK: context" "$(told codex-prompt.md EWMARK SPECMARK)"
 SKILLMD="$PLUGIN/skills/idd-verify/SKILL.md"
 assert_eq "the two texts of the skill say it in the same words" "DATA_GUARD: context; EW_BLOCK: context" "$(python3 "$W/told.py" "$SKILLMD")"
 awk '/^DATA_GUARD=/{f=1} f && /^Report as a finding/{sub(/^Report as a finding/, "Report")} /^CONTEXT_BLOCK=/{f=0} {print}' "$SKILLMD" > "$W/changed.md"

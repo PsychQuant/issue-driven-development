@@ -15,7 +15,8 @@ The round's files live in one directory. Every value arrives as an argument: a B
                                      same issue and the same inputs whose engine run did not finish, or why there is none
                                      (#417). The round it names is taken over: no other session is given it
   context --dir D [--issues "N M"]   context.md: the requirements of each issue, without its workflow status (#561)
-  attachments --dir D --cwd C        the list of their attachments, as `lens-prompt` gives it: for the workflow engine (#987)
+  attachments --dir D --cwd C [--no-range]
+                                     the list of their attachments, as `lens-prompt` gives it: for the workflow engine (#987)
   save --dir D --role R (--file F | --transcript F) [--append]
                                      a reviewer's returned text as findings_<R>.md (#504)
   history --dir D --repo O/R --issues "N M" --base S --head S [--cwd C]
@@ -1126,7 +1127,7 @@ def attachments_part(d, cwd, changed):
 
 def cmd_attachments(a):
     d = round_dir(a.dir)
-    files, _ = diff_files(read_diff(d)[0])
+    files, _ = (set(), None) if a.no_range else diff_files(read_diff(d)[0])   # files under review bring no attachment
     if files is None:
         raise Fail(2, "diff.patch does not read as a diff of git, so what the change brings is not known; no list was made")
     print("\n\n".join(attachments_part(d, os.path.abspath(a.cwd), {name for _, name in files})))
@@ -1687,7 +1688,7 @@ def main(argv):
     add("partial", dir=req, stopped={})
     add("resumable", dir=req)
     add("context", dir=req, issues={"default": ""})
-    add("attachments", dir=req, cwd=req)
+    add("attachments", dir=req, cwd=req, no_range={"action": "store_true"})
     add("save", dir=req, role={"required": True, "choices": ROLES}, file={}, transcript={}, append={"action": "store_true"})
     add("history", dir=req, repo=req, issues=req, base=req, head=req, cwd={})
     add("rules", dir=req, profile=req, spec_form={}, cwd={})

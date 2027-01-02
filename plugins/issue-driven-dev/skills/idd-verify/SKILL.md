@@ -241,7 +241,7 @@ CONTEXT_BLOCK="${DATA_GUARD}
 $(cat "$VERIFY_DIR/context.md" || echo "(REQUIREMENTS UNAVAILABLE — the file could not be read. Report every requirement as UNKNOWN, not as addressed.)")"
 CONTEXT_BLOCK="${CONTEXT_BLOCK}
 
-$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" attachments --dir "$VERIFY_DIR" --cwd "${CWD:-$PWD}" || echo "(ATTACHMENTS UNAVAILABLE — the list could not be made. Report what depends on an attachment as UNKNOWN.)")"
+$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" attachments --dir "$VERIFY_DIR" --cwd "${CWD:-$PWD}" $([ -n "${BASE_SHA:-}" ] || echo --no-range) || echo "(ATTACHMENTS UNAVAILABLE — the list could not be made. Report what depends on an attachment as UNKNOWN.)")"
 
 # ── diff 之外的寫入（#315）──
 # verify 的 scope 是 diff，但 implement 階段的 sister sweep / cross-reference note
