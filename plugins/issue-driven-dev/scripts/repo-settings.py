@@ -56,6 +56,10 @@ def write(cwd, name, value):
             at = os.path.join(at, part)
             if os.path.islink(at):
                 raise Stop(f"{at} is a symbolic link: git would not track the file there")
+            if os.path.lexists(os.path.join(at, ".git")):
+                raise Stop(f"{at} is a repository of its own: git would not track the file there")
+            if git(top, "ls-files", "-s", "--", os.path.relpath(at, top)).startswith("160000 "):
+                raise Stop(f"{at} is a submodule: git would not track the file there")
         fields = {}
         if os.path.exists(path):
             with open(path, encoding="utf-8", errors="replace") as fh:

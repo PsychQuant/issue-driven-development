@@ -12,7 +12,8 @@ The file can only make a run stricter, and it names no command. So it is read st
   no file, or a field that is not there        as if there were no setting
   not JSON, no object, a field given twice, a  nothing in the file is used, and the answer is "unreadable": nobody can
   field of another name, a value of the wrong  tell what the repository asked for
-  kind, no regular file, git or origin failing
+  kind, no regular file, a parent that is a
+  link or a submodule, git or origin failing
 
 A further setting is one entry of FIELDS and one function beside auto_merge that turns what read returns into its answer.
 """
@@ -72,14 +73,20 @@ def fetch(cwd, default):
 
 
 def read(cwd, commit):
-    """The fields of the file in `commit`, or None when the commit has no such file. Bad when it cannot be used."""
-    rc, out, err = run_cmd([GIT, "-C", cwd, "ls-tree", "-z", "--full-tree", commit, "--", PATH])
-    if rc != 0:
-        raise Bad(f"git could not look for it ({first_line(err)[:200] or 'exit ' + str(rc)})")
-    entry = out.split("\0")[0]
-    if not entry:
-        return None
-    mode, _, blob = entry.split("\t")[0].split(" ")
+    """The fields of the file in `commit`, or None when the commit has no such file. Bad when it cannot be used. Each parent
+    is looked up first: below a link or a submodule git lists nothing, which is not the same as no file."""
+    parts = PATH.split("/")
+    for depth in range(1, len(parts) + 1):
+        at = "/".join(parts[:depth])
+        rc, out, err = run_cmd([GIT, "-C", cwd, "ls-tree", "-z", "--full-tree", commit, "--", at])
+        if rc != 0:
+            raise Bad(f"git could not look for it ({first_line(err)[:200] or 'exit ' + str(rc)})")
+        entry = out.split("\0")[0]
+        if not entry:
+            return None
+        mode, kind, blob = entry.split("\t")[0].split(" ")
+        if depth < len(parts) and kind != "tree":
+            raise Bad(f"{at} is not a folder there but a {'submodule' if kind == 'commit' else 'link' if mode == '120000' else 'file'}")
     if mode not in ("100644", "100755"):
         raise Bad("it is not a regular file")
     rc, out, err = run_cmd([GIT, "-C", cwd, "cat-file", "blob", blob])

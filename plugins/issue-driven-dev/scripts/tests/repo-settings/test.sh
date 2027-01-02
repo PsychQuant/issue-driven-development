@@ -43,6 +43,22 @@ git -C "$WORK/w" rm -q --cached "$F"; rm "$WORK/w/$F"; ln -s no-such-file "$WORK
 git -C "$WORK/w" add "$F"; git -C "$WORK/w" commit -q -m link; git -C "$WORK/w" push -q origin trunk
 show; assert_exit "a symbolic link: not readable" 1 "$RC"; assert_output_grep "a symbolic link: said" "not a regular file" "$WORK/out"
 
+# a parent that is no folder in the commit: the file cannot be there as the repository meant it, so nobody can tell
+parent() { # path kind → that parent on origin as a symbolic link or a submodule
+  rm -rf "$WORK/w"; git clone -q "$WORK/o.git" "$WORK/w"; git -C "$WORK/w" rm -rq --ignore-unmatch .claude; rm -rf "$WORK/w/.claude"
+  mkdir -p "$(dirname "$WORK/w/$1")"
+  case "$2" in
+    link) mkdir -p "$WORK/w/other/.idd"; printf '{"auto_merge": false}' > "$WORK/w/other/repo.json"; ln -s "$([ "$1" = .claude ] && echo other || echo ../other)" "$WORK/w/$1"; git -C "$WORK/w" add . ;;
+    submodule) git -C "$WORK/w" update-index --add --cacheinfo "160000,$(git -C "$WORK/w" rev-parse HEAD),$1" ;;
+  esac
+  git -C "$WORK/w" commit -q -m "$2"; git -C "$WORK/w" push -q origin trunk; show
+}
+for at in .claude .claude/.idd; do for kind in link submodule; do
+  parent "$at" "$kind"; assert_exit "$at is a $kind: not readable" 1 "$RC"; assert_output_grep "$at is a $kind: said" "$at is not a folder there" "$WORK/out"
+done; done
+git -C "$WORK/w" rm -rq --cached .claude; git -C "$WORK/w" commit -q -m none; git -C "$WORK/w" push -q origin trunk
+show; assert_exit "no .claude there: a run may merge" 0 "$RC"
+
 put '{"auto_merge": false}'
 mkdir -p "$C/.claude/.idd" "$C/sub"; printf '{"auto_merge": true}' > "$C/$F"; git -C "$C" checkout -q -b idd/1-x; git -C "$C" add "$F"; git -C "$C" commit -q -m own
 show; assert_exit "the file of the branch and of the working tree does not count" 3 "$RC"
@@ -71,6 +87,14 @@ assert_eq "set: and it is as it was" '{"auto_merge": tru' "$(cat "$C/$F")"
 rm -rf "$C/.claude"; mkdir "$WORK/else"; ln -s "$WORK/else" "$C/.claude"
 python3 "$RS" set auto_merge false --cwd "$C" > "$WORK/out" 2>&1; assert_exit "set: a symbolic link on the way is refused" 1 "$?"
 assert_eq "set: nothing was written behind it" "" "$(ls -A "$WORK/else")"
+# set where git add could not take the file: a submodule on the way, or a repository of its own there
+rm "$C/.claude"; git_fixture_init "$C/.claude" -b main
+python3 "$RS" set auto_merge false --cwd "$C" > "$WORK/out" 2>&1; assert_exit "set: a repository of its own on the way is refused" 1 "$?"
+assert_output_grep "set: a repository of its own on the way: said" ".claude is a repository of its own" "$WORK/out"
+assert_eq "set: and nothing was written into it" ".git" "$(ls -A "$C/.claude")"
+rm -rf "$C/.claude"; git -C "$C" rm -rq --cached .claude; git -C "$C" update-index --add --cacheinfo "160000,$(git -C "$C" rev-parse HEAD),.claude"
+mkdir "$C/.claude"; python3 "$RS" set auto_merge false --cwd "$C" > "$WORK/out" 2>&1; assert_exit "set: a submodule that is not checked out is refused" 1 "$?"
+assert_output_grep "set: a submodule that is not checked out: said" ".claude is a submodule" "$WORK/out"
 python3 "$RS" set auto_merge maybe --cwd "$C" > /dev/null 2>&1; assert_exit "set: another value is a wrong call" 64 "$?"
 
 print_summary "repo-settings"
