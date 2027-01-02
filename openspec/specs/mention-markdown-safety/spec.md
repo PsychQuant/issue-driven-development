@@ -101,7 +101,6 @@ code:
   - plugins/issue-driven-dev/scripts/gh-egress.sh
   - plugins/issue-driven-dev/references/external-agent-delegation.md
   - plugins/issue-driven-dev/scripts/lib/mention_scan_text.py
-  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
   - plugins/issue-driven-dev/skills/idd-all/SKILL.md
   - plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md
   - plugins/issue-driven-dev/skills/idd-verify/SKILL.md

@@ -313,7 +313,6 @@ code:
   - plugins/issue-driven-dev/scripts/run-route.sh
   - plugins/issue-driven-dev/references/chain-flow.md
   - plugins/issue-driven-dev/skills/idd-all/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
 tests:
   - plugins/issue-driven-dev/scripts/tests/run-route/test.sh
 -->

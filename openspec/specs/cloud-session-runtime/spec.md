@@ -142,7 +142,7 @@ tests:
 ---
 ### Requirement: Scripts read GitHub with one REST helper
 
-`check-existing-work.sh`, `check-diagnosis-readiness.sh`, `check-closed-without-summary.sh`, `process-attachments.sh` and `idd-worktree.sh` SHALL read issues, pull requests and repositories through `scripts/lib/gh-rest.sh`, and through `gh api` for what it does not offer. The close stage and rest mode keep `scripts/lib/ghread.py`, whose process runner the helper uses. The helper SHALL only read. It SHALL return the field names and shapes of `gh … --json`, SHALL read every page up to `--limit`, SHALL give every comment for `comments`, SHALL leave pull requests out of issue lists, SHALL refuse a pull request in `issue-view` unless `--allow-pr` is given, which `check-closed-without-summary.sh --issue` does so that a merged one keeps its answer (state `MERGED`, exit 2), SHALL name the repository's host to `gh` by the rule of the requirement "Issue writes pass the gates and leave over REST", SHALL read the comments of several issues side by side, at most eight at a time, and SHALL exit 2 for a wrong call, 1 when GitHub could not be read, with a `hint:` line when the cloud session has no access to the repository.
+`check-existing-work.sh`, `check-closed-without-summary.sh`, `process-attachments.sh` and `idd-worktree.sh` SHALL read issues, pull requests and repositories through `scripts/lib/gh-rest.sh`, and through `gh api` for what it does not offer. The close stage and rest mode keep `scripts/lib/ghread.py`, whose process runner the helper uses. The helper SHALL only read. It SHALL return the field names and shapes of `gh … --json`, SHALL read every page up to `--limit`, SHALL give every comment for `comments`, SHALL leave pull requests out of issue lists, SHALL refuse a pull request in `issue-view` unless `--allow-pr` is given, which `check-closed-without-summary.sh --issue` does so that a merged one keeps its answer (state `MERGED`, exit 2), SHALL name the repository's host to `gh` by the rule of the requirement "Issue writes pass the gates and leave over REST", SHALL read the comments of several issues side by side, at most eight at a time, and SHALL exit 2 for a wrong call, 1 when GitHub could not be read, with a `hint:` line when the cloud session has no access to the repository.
 
 #### Scenario: a repository that is not attached to the session
 
@@ -176,7 +176,7 @@ Every GitHub call that `/idd-all #N` makes in a cloud session from its own bash 
 ##### Example: every script of the path answers over REST
 
 - **GIVEN** a cloud session and a `gh` that answers REST and refuses porcelain, GraphQL and search with GitHub's 403
-- **WHEN** the existing-work, readiness, attachment, summary, worktree and CI scripts, `gh-egress.sh` with `create`, `comment` and `edit`, and `close-stage.py` with `init`, `place`, `gate`, `next`, `rest-review` and `pr-check` run for an issue
+- **WHEN** the existing-work, attachment, summary, worktree and CI scripts, `gh-egress.sh` with `create`, `comment` and `edit`, and `close-stage.py` with `init`, `place`, `gate`, `next`, `rest-review` and `pr-check` run for an issue
 - **THEN** each gives its usual answer, and none of their calls was refused
 
 ##### Example: a hidden verify report does not read clean
@@ -365,7 +365,6 @@ source: idd-350-integration-findings-e
 updated: 2026-12-25
 code:
   - plugins/issue-driven-dev/skills/idd-all/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
   - plugins/issue-driven-dev/scripts/diagnosis-resume.py
   - plugins/issue-driven-dev/references/chain-flow.md
 tests:

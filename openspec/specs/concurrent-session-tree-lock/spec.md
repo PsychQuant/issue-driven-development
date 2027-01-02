@@ -322,7 +322,6 @@ code:
   - plugins/issue-driven-dev/skills/idd-close/SKILL.md
   - plugins/issue-driven-dev/skills/idd-all/SKILL.md
   - plugins/issue-driven-dev/references/working-tree-writers.md
-  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
 tests:
   - plugins/issue-driven-dev/scripts/tests/cloud-session/test.sh
   - plugins/issue-driven-dev/scripts/tests/claim-tree/test.sh
@@ -370,7 +369,6 @@ code:
   - plugins/issue-driven-dev/skills/idd-close/SKILL.md
   - plugins/issue-driven-dev/skills/idd-all/SKILL.md
   - plugins/issue-driven-dev/references/working-tree-writers.md
-  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
 tests:
   - plugins/issue-driven-dev/scripts/tests/cloud-session/test.sh
   - plugins/issue-driven-dev/scripts/tests/claim-tree/test.sh

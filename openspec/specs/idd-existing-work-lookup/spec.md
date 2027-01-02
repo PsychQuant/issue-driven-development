@@ -239,7 +239,7 @@ The limit is 100 for each list; a caller MAY give another one from 100 to 10000 
 #### Scenario: The helper produces no output
 
 - **GIVEN** the helper exits non-zero without printing anything
-- **WHEN** `idd-all`, `idd-all-chain`, `idd-implement` or `idd-diagnose` runs its existing-work step for issue 5
+- **WHEN** `idd-all`, `idd-implement` or `idd-diagnose` runs its existing-work step for issue 5
 - **THEN** it SHALL print `verdict=unknown` for 5
 
 ##### Example: the merged list at its limit is bounded by the issue's creation time
@@ -280,7 +280,7 @@ Issue 9 was created at 2026-10-01T00:00:00Z and has no evidence unless the row s
 ---
 ### Requirement: Starting skills SHALL act on a blocked verdict
 
-`idd-all`, `idd-all-chain` and `idd-implement` SHALL call the helper before they start work on an issue. On `blocked`, an attended run SHALL ask the user to choose between continuing on that PR, verifying that PR with `idd-verify #N --pr P`, and ignoring it, and SHALL record an ignore as one line in the issue body. An unattended run SHALL NOT start work on that issue, SHALL continue with the rest of the batch, and SHALL add one line for the issue to the Phase 6 section `## Action items (require human review)`, with the outcome `existing PR #P` or, for E3, `already merged in PR #P -> /idd-close #N`. On `resume` the run SHALL continue on that PR or branch. `idd-implement` SHALL skip its own call when its caller passes `--existing-work-checked`.
+`idd-all` and `idd-implement` SHALL call the helper before they start work on an issue; the chain of `idd-all` SHALL call it for each child of an epic (capability `idd-all-chain`) and leave out a child whose verdict is not `clear`. On `blocked`, an attended run SHALL ask the user to choose between continuing on that PR, verifying that PR with `idd-verify #N --pr P`, and ignoring it, and SHALL record an ignore as one line in the issue body. An unattended run SHALL NOT start work on that issue, SHALL continue with the rest of the batch, and SHALL add one line for the issue to the Phase 6 section `## Action items (require human review)`, with the outcome `existing PR #P` or, for E3, `already merged in PR #P -> /idd-close #N`. On `resume` the run SHALL continue on that PR or branch. `idd-implement` SHALL skip its own call when its caller passes `--existing-work-checked`.
 
 In rest mode (capability `idd-all-rest`, an `/idd-all` without an issue) `idd-all` still calls the helper before it starts work on an issue. What differs is what it does with `resume` and with `blocked`: it starts no work on the issue, asks no question and writes no Action item. It records the issue as existing work, with the outcome and the next step for a person, and the report of the rest run lists it. The issues a rest run hands out for an open pull request it takes over (capability `idd-all-rest`, requirement "Open pull requests are handled before the issues") are the exception: `rest-queue.py next` asks the helper about them, and takes the pull request over only when the verdict is `resume` and the evidence names nothing but that pull request and its branch.
 
@@ -469,7 +469,6 @@ code:
   - plugins/issue-driven-dev/scripts/lib/issuerefs.py
   - plugins/issue-driven-dev/scripts/issue-last.py
   - plugins/issue-driven-dev/scripts/lib/heading_keep.py
-  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
   - plugins/issue-driven-dev/references/issue-last.md
   - plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md
   - plugins/issue-driven-dev/references/milestone-first-tracking.md
@@ -496,7 +495,7 @@ tests:
 ---
 ### Requirement: A commit lookup for an issue SHALL use the bounded pattern
 
-A step that looks for the commits that reference issue N SHALL run `git log -E --grep` with the pattern that `scripts/issue-ref.py N` prints, which is `scripts/lib/issuerefs.py`'s rule for `#N` as a POSIX extended expression: nothing of A-Z, a-z, 0-9, `_`, `/` or `-` right before `#`, and no digit right after N, on any line of the message. `scripts/issue-ref.py` SHALL refuse anything that is not an issue number (1 to 9 digits, no leading zero) with exit 2 and nothing on stdout, and a step SHALL NOT run the lookup when the pattern could not be built, since an empty `--grep` matches every commit. The steps are this closed list: `idd-update` Step 3, `idd-close` Step 1 and Step 1.6 (with `scripts/close-final-state.py`, which reads its pattern as an extended expression), `idd-issue` Step 4.8, `idd-verify` Step 0.5, the report of `idd-all-chain`, `idd-report`, `idd-reorganize`, and `scripts/marketplace-members.py`, which takes the same pattern from the module. No lookup is exempt. The check of `idd-verify` that a PR refs the issue SHALL compare whole lines of the PR's `#N` list. When `idd-verify` is given no input it SHALL NOT turn a count of matches into a range: `scripts/issue-ref.py --range --base <default branch> N` SHALL print `HEAD~K..HEAD` only when the commits of that range are exactly the K commits that reference `#N`, SHALL print nothing (exit 0) when no commit references it, and SHALL exit 3 with nothing on stdout when they are not the last commits of HEAD; `idd-verify` SHALL then stop and ask for `--commits`, `--since` or `--branch`.
+A step that looks for the commits that reference issue N SHALL run `git log -E --grep` with the pattern that `scripts/issue-ref.py N` prints, which is `scripts/lib/issuerefs.py`'s rule for `#N` as a POSIX extended expression: nothing of A-Z, a-z, 0-9, `_`, `/` or `-` right before `#`, and no digit right after N, on any line of the message. `scripts/issue-ref.py` SHALL refuse anything that is not an issue number (1 to 9 digits, no leading zero) with exit 2 and nothing on stdout, and a step SHALL NOT run the lookup when the pattern could not be built, since an empty `--grep` matches every commit. The steps are this closed list: `idd-update` Step 3, `idd-close` Step 1 and Step 1.6 (with `scripts/close-final-state.py`, which reads its pattern as an extended expression), `idd-issue` Step 4.8, `idd-verify` Step 0.5, `idd-report`, `idd-reorganize`, and `scripts/marketplace-members.py`, which takes the same pattern from the module. No lookup is exempt. The check of `idd-verify` that a PR refs the issue SHALL compare whole lines of the PR's `#N` list. When `idd-verify` is given no input it SHALL NOT turn a count of matches into a range: `scripts/issue-ref.py --range --base <default branch> N` SHALL print `HEAD~K..HEAD` only when the commits of that range are exactly the K commits that reference `#N`, SHALL print nothing (exit 0) when no commit references it, and SHALL exit 3 with nothing on stdout when they are not the last commits of HEAD; `idd-verify` SHALL then stop and ask for `--commits`, `--since` or `--branch`.
 
 #### Scenario: Another issue's commit came last
 
@@ -538,7 +537,6 @@ code:
   - plugins/issue-driven-dev/scripts/target-place.py
   - plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md
   - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
   - plugins/issue-driven-dev/references/milestone-first-tracking.md
   - plugins/issue-driven-dev/references/issue-last.md
   - plugins/issue-driven-dev/references/north-star-tracker.md

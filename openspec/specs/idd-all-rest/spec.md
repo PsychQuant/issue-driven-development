@@ -10,7 +10,7 @@
 
 `scripts/rest-queue.py args -- <argv>` SHALL classify an `/idd-all` invocation as `rest`, `other` or `refuse` and print one JSON line with the key `mode` (and `reason` for `refuse`). It SHALL exit 0 for `rest` and `other`, and 1 for `refuse`.
 
-Flags are `--pr`, `--no-pr`, `--review`, `--in-chain`, `--keep-branch` (#644), `--accept-no-cross-model` (#629), `--cwd <path>`, `--cwd=<path>`, `--stop <mode>` and `--stop=<mode>` (#595). The value of `--cwd` and of `--stop` is never a positional argument, whatever it looks like; whether a `--stop` value is a mode is decided by Step 0.2 of `idd-all`, not here. Every other argument that does not begin with `--` is a positional argument. A flag the single-issue pipeline reads SHALL be a flag here as well: the classification runs first, and a flag it refuses never reaches the step that reads it. The classification is this closed list, first match wins:
+Flags are `--pr`, `--no-pr`, `--review`, `--in-chain`, `--no-chain` (#457), `--keep-branch` (#644), `--accept-no-cross-model` (#629), `--cwd <path>`, `--cwd=<path>`, `--stop <mode>` and `--stop=<mode>` (#595). The value of `--cwd` and of `--stop` is never a positional argument, whatever it looks like; whether a `--stop` value is a mode is decided by Step 0.2 of `idd-all`, not here. Every other argument that does not begin with `--` is a positional argument. A flag the single-issue pipeline reads SHALL be a flag here as well: the classification runs first, and a flag it refuses never reaches the step that reads it. The classification is this closed list, first match wins:
 
 1. An argument that begins with `--` and is not a flag, `--cwd` or `--stop` without a value, or a positional argument that is empty or holds only white space → `refuse`.
 2. Two or more positional arguments of which at least one is exactly `rest` → `refuse`.
@@ -48,6 +48,8 @@ Flags are `--pr`, `--no-pr`, `--review`, `--in-chain`, `--keep-branch` (#644), `
 | `#12 rest` | refuse | order does not matter |
 | `--in-chain` | refuse | chain-internal flag without an issue |
 | `rest --in-chain` | refuse | chain-internal flag without an issue |
+| `rest --no-chain` | rest | rest mode never chains; the flag changes nothing |
+| `#12 --no-chain` | other | one issue, without its chain |
 | `--reveiw` | refuse | unknown flag |
 | `--cwd` | refuse | flag without its value |
 | an empty argument | refuse | nothing to classify |
@@ -223,7 +225,6 @@ code:
   - plugins/issue-driven-dev/references/bundle-flags.md
   - plugins/issue-driven-dev/skills/idd-all/SKILL.md
   - plugins/issue-driven-dev/scripts/rest-queue.py
-  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
   - plugins/issue-driven-dev/skills/idd-list/SKILL.md
   - plugins/issue-driven-dev/scripts/lib/tracker.py
   - plugins/issue-driven-dev/references/north-star-tracker.md
@@ -2586,7 +2587,7 @@ In rest mode the text of a pull request that is open already SHALL be kept when 
 
 ##### Example: every text Phase 5 can write
 
-- **GIVEN** the step of Phase 5 that writes the line about the verify gate, and the lines of its earlier versions, of `idd-implement` and of `idd-all-chain`
+- **GIVEN** the step of Phase 5 that writes the line about the verify gate, and the lines of its earlier versions, and of `idd-implement`
 - **WHEN** the step runs for each state of the gate, the stop mode, the review flag and the cloud session, and the rule reads each line in a pull request
 - **THEN** only the lines that say the pull request is merged next, and the one for findings that are left to fix, are read as not waiting; every line of a run with `--review`, with a review flag that cannot be read or in a cloud session, and every line that says a person decides or that it is ready to merge, is read as waiting
 

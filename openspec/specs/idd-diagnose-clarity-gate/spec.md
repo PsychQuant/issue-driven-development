@@ -2,9 +2,9 @@
 
 ## Purpose
 
-Define the `/idd-diagnose` Step 0.5 Clarity Surface PR Gate — the hard-refuse gate that enforces the third IDD quality axis (terminology / semantic accuracy) before diagnosis proceeds to Layer V vagueness scoring + complexity routing. The gate scans the target issue body for a `### Clarity Surface` annotation block (per `/idd-clarify` skill output schema) and REFUSES diagnosis when unresolved rows exist, mirroring the PR Gate Check precedent in `/idd-close` Step 1.5 and fail-fast discipline in `/idd-all-chain` #119.
+Define the `/idd-diagnose` Step 0.5 Clarity Surface PR Gate — the hard-refuse gate that enforces the third IDD quality axis (terminology / semantic accuracy) before diagnosis proceeds to Layer V vagueness scoring + complexity routing. The gate scans the target issue body for a `### Clarity Surface` annotation block (per `/idd-clarify` skill output schema) and REFUSES diagnosis when unresolved rows exist, mirroring the PR Gate Check precedent in `/idd-close` Step 1.5 and the fail-fast discipline of #119.
 
-v2.74.0+ #137 extends the gate with **reason-pattern accept**: `deferred` rows whose `reason` field matches the registry-cited literal `unattended-auto-Step-4.6-deferred` (from `plugins/issue-driven-dev/rules/append-vs-modify.md` § Reason pattern registry) are treated as PROCEED-with-warn instead of REFUSE, enabling unattended chains (`/loop`, `/idd-all` PR mode, `/idd-all-chain`) to continue without silent break. Non-matched `deferred` rows (legacy clarify-failed cases, manual defer with no reason or different reason) preserve the original REFUSE behavior for backward compatibility.
+v2.74.0+ #137 extends the gate with **reason-pattern accept**: `deferred` rows whose `reason` field matches the registry-cited literal `unattended-auto-Step-4.6-deferred` (from `plugins/issue-driven-dev/rules/append-vs-modify.md` § Reason pattern registry) are treated as PROCEED-with-warn instead of REFUSE, enabling unattended chains (`/loop`, `/idd-all` PR mode, the issues of its chain) to continue without silent break. Non-matched `deferred` rows (legacy clarify-failed cases, manual defer with no reason or different reason) preserve the original REFUSE behavior for backward compatibility.
 
 Sourced from #135 (initial hard-refuse baseline) + #137 (reason-pattern accept + legacy backward-compat preservation).
 
@@ -198,12 +198,10 @@ code:
   - plugins/issue-driven-dev/references/project-tests.md
   - plugins/issue-driven-dev/references/config-protocol.md
   - plugins/issue-driven-dev/references/worktree-isolation.md
-  - plugins/issue-driven-dev/scripts/check-diagnosis-readiness.sh
   - plugins/issue-driven-dev/scripts/lib/ghread.py
 tests:
   - plugins/issue-driven-dev/scripts/tests/project-test/test.sh
   - plugins/issue-driven-dev/scripts/tests/idd-clone/test.sh
-  - plugins/issue-driven-dev/scripts/tests/check-diagnosis-readiness/test.sh
   - plugins/issue-driven-dev/scripts/tests/latest-diagnosis/test.sh
   - plugins/issue-driven-dev/scripts/tests/clarity-gate/test.sh
 -->

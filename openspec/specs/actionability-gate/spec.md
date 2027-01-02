@@ -355,7 +355,7 @@ The `### Blocking` section SHALL be read as a list: the section is non-empty whe
 
 A comment SHALL count as a Diagnosis only when one of its lines is the heading `## Diagnosis`: at most three leading blanks, then exactly `## Diagnosis`, then nothing but blanks, or one note in parentheses (half-width or full-width) followed by nothing but blanks. The note SHALL be closed; it may hold pairs of parentheses of its own, one level deep. A heading that continues with another word, before or after the note, a colon or a hyphen is a different heading and SHALL NOT make the comment a Diagnosis.
 
-The rule SHALL have one definition, `scripts/lib/diagnosis.py`. Every reader of the latest Diagnosis SHALL use it: the actionability gate that `idd-list`, `idd-all`, `idd-implement` and `idd-plan` ask (`scripts/actionability-gate.sh`), the type reads of `idd-all` and `idd-close` (all of these through `scripts/latest-diagnosis.py`), the close stage and rest mode (`scripts/lib/ghread.py`, through `diagnosis.latest`), and `scripts/check-diagnosis-readiness.sh`, which takes only the heading rule from it and does not look at the author. No skill SHALL carry its own prefix match on the heading.
+The rule SHALL have one definition, `scripts/lib/diagnosis.py`. Every reader of the latest Diagnosis SHALL use it: the actionability gate that `idd-list`, `idd-all`, `idd-implement` and `idd-plan` ask (`scripts/actionability-gate.sh`), the type reads of `idd-all` and `idd-close` (all of these through `scripts/latest-diagnosis.py`) and the close stage and rest mode (`scripts/lib/ghread.py`, through `diagnosis.latest`). No skill SHALL carry its own prefix match on the heading.
 
 `scripts/latest-diagnosis.py` SHALL read the comment pages from stdin, print the body of the newest trusted Diagnosis or nothing, and exit 0 in both cases. It SHALL exit 3 when stdin is not a sequence of arrays of comment objects, and a caller SHALL treat a non-zero exit as a Diagnosis that could not be read, never as an issue without a Diagnosis. A caller SHALL capture the fetch of the pages apart from the selection and treat a failed fetch the same way: in one pipe it ends with exit 0 and an empty or an older Diagnosis.
 
@@ -390,7 +390,6 @@ The rule SHALL have one definition, `scripts/lib/diagnosis.py`. Every reader of 
 source: idd-458-fix1
 updated: 2026-12-19
 code:
-  - plugins/issue-driven-dev/scripts/check-diagnosis-readiness.sh
   - plugins/issue-driven-dev/scripts/lib/diagnosis.py
   - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
   - plugins/issue-driven-dev/scripts/project-test.py
@@ -406,7 +405,6 @@ tests:
   - plugins/issue-driven-dev/scripts/tests/latest-diagnosis/test.sh
   - plugins/issue-driven-dev/scripts/tests/idd-clone/test.sh
   - plugins/issue-driven-dev/scripts/tests/project-test/test.sh
-  - plugins/issue-driven-dev/scripts/tests/check-diagnosis-readiness/test.sh
 -->
 
 ---
@@ -538,7 +536,7 @@ The shared implementation SHALL provide the Diagnosis type that consumers pass t
 ---
 ### Requirement: A Diagnosis heading inside a code block is text
 
-A line inside a fenced code block SHALL NOT make a comment a Diagnosis, whatever it says. A fence SHALL be read as CommonMark defines it: opened by at most three leading blanks and at least three backticks (with no further backtick on the line) or tildes, closed by a line that holds only the same character, at least as many of them; a fence that is never closed runs to the end of the comment. The rule belongs to the one definition in `scripts/lib/diagnosis.py`, so it holds for every reader of a Diagnosis, `scripts/check-diagnosis-readiness.sh` included. The heading still need not be the first line of the comment.
+A line inside a fenced code block SHALL NOT make a comment a Diagnosis, whatever it says. A fence SHALL be read as CommonMark defines it: opened by at most three leading blanks and at least three backticks (with no further backtick on the line) or tildes, closed by a line that holds only the same character, at least as many of them; a fence that is never closed runs to the end of the comment. The rule belongs to the one definition in `scripts/lib/diagnosis.py`, so it holds for every reader of a Diagnosis. The heading still need not be the first line of the comment.
 
 #### Scenario: A maintainer shows how a Diagnosis is written
 
@@ -561,10 +559,8 @@ source: idd-819-heading-in-a-code-block
 updated: 2026-12-20
 code:
   - plugins/issue-driven-dev/scripts/lib/diagnosis.py
-  - plugins/issue-driven-dev/scripts/check-diagnosis-readiness.sh
   - plugins/issue-driven-dev/CHANGELOG.md
 tests:
-  - plugins/issue-driven-dev/scripts/tests/check-diagnosis-readiness/test.sh
   - plugins/issue-driven-dev/scripts/tests/latest-diagnosis/test.sh
 -->
 
@@ -631,7 +627,6 @@ code:
   - plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md
   - plugins/issue-driven-dev/CHANGELOG.md
   - plugins/issue-driven-dev/skills/idd-close/SKILL.md
-  - plugins/issue-driven-dev/scripts/issue-body.py
   - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
   - plugins/issue-driven-dev/scripts/idd-edit-helper.py
 tests:
@@ -639,7 +634,6 @@ tests:
   - plugins/issue-driven-dev/scripts/tests/close-semantic-final-state/test.sh
   - plugins/issue-driven-dev/scripts/tests/prepend-note-placement/check.py
   - plugins/issue-driven-dev/scripts/tests/manifest-append-callers/test.sh
-  - plugins/issue-driven-dev/scripts/tests/issue-body/test.sh
   - plugins/issue-driven-dev/scripts/tests/residue-prepend-note/test.sh
   - plugins/issue-driven-dev/scripts/tests/stage45-carveout-migration/test.sh
   - plugins/issue-driven-dev/scripts/tests/prepend-note-placement/test.sh

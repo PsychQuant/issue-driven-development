@@ -78,7 +78,6 @@ After the word `Diagnosis`, the heading Step 3.6 of `idd-close` looks for SHALL 
 source: idd-814-fix1
 updated: 2026-12-20
 code:
-  - plugins/issue-driven-dev/scripts/issue-body.py
   - plugins/issue-driven-dev/scripts/lib/diagnosis.py
   - plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md
   - plugins/issue-driven-dev/skills/idd-close/SKILL.md
@@ -86,7 +85,6 @@ code:
   - plugins/issue-driven-dev/scripts/idd-edit-helper.py
   - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
 tests:
-  - plugins/issue-driven-dev/scripts/tests/issue-body/test.sh
   - plugins/issue-driven-dev/scripts/tests/stage45-carveout-migration/test.sh
   - plugins/issue-driven-dev/scripts/tests/manifest-append-callers/test.sh
   - plugins/issue-driven-dev/scripts/tests/close-semantic-final-state/test.sh

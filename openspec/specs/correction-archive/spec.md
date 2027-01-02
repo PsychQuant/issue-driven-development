@@ -525,7 +525,6 @@ code:
   - plugins/issue-driven-dev/hooks/archive-read-guard.py
   - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
   - plugins/issue-driven-dev/skills/idd-all/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
 tests:
   - plugins/issue-driven-dev/scripts/tests/correction-archive/test.sh
 -->

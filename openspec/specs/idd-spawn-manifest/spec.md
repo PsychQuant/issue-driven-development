@@ -2,56 +2,56 @@
 
 ## Purpose
 
-Defines the **spawn manifest** — the machine-readable, append-only, atomically-written (temp-file-rename) file at a fixed path with a versioned schema that records each *auto-emergent* spawned issue under chain context. Governs: the fixed-path + schema-version contract, the one-append-only-entry-per-spawn rule, atomic-write durability, and the requirement that all four IC_R011 sub-skill sites (`idd-diagnose` / `idd-plan` / `idd-implement` / `idd-verify`) write it conformantly — supplying the `root_id` / traversal / eligibility-flag fields that `idd-all-chain` reads to drive and bound its traversal.
+Defines the **spawn manifest** — the machine-readable, append-only, atomically-written (temp-file-rename) file at a fixed path with a versioned schema that records each *auto-emergent* spawned issue under chain context. Governs: the fixed-path + schema-version contract, the one-append-only-entry-per-spawn rule, atomic-write durability, and the requirement that all four IC_R011 sub-skill sites (`idd-diagnose` / `idd-plan` / `idd-implement` / `idd-verify`) write it conformantly — supplying the `root_id` / traversal / eligibility-flag fields that the chain of `idd-all` (`scripts/chain-queue.py`, capability `idd-all-chain`) reads.
 
 ## Requirements
 
 ### Requirement: Spawn manifest file SHALL exist at a fixed path with a versioned schema
 
-When `/idd-all-chain` is active in a session, the chain shell MUST initialize a JSON file at `.claude/.idd/state/chain-spawned-issues.json` (relative to the target repo root) with this top-level shape:
+When the chain of an `/idd-all` run is on, `chain-queue.py start` MUST make a JSON file at `.claude/.idd/state/chain-spawned-issues.json` (relative to the target repo root) with this top-level shape:
 
 ```json
 {
   "schema_version": 2,
   "session_id": "<uuid>",
   "root_issues": [<integer>, ...],
-  "traversal": "dfs" | "bfs",
+  "traversal": "dfs",
+  "in_flight": <integer>,
   "spawned": []
 }
 ```
 
 The `schema_version` field MUST be `2` for the v2 contract. Future schema breaking changes MUST increment this integer; sub-skills reading the file MUST refuse to write entries when `schema_version` does not match the value they were built against (`EXPECTED_SCHEMA_VERSION=2` for the v2 cohort).
 
-The `session_id` field MUST be a UUID generated when the chain shell creates the file; sub-skills MUST NOT modify `session_id` after initialization.
+The `session_id` field MUST be a UUID generated when the file is made; sub-skills MUST NOT modify `session_id` after initialization.
 
-The `root_issues` field MUST be a non-empty array of integer issue numbers (each `> 0`) corresponding to the root issues passed to `/idd-all-chain`. For single-root invocations the array contains exactly one element. The ordering of `root_issues` SHALL match the order of `#NNN` tokens parsed from the invocation (positional left-to-right). The v1 singular `root_issue: <integer>` field is removed in v2.
+The `root_issues` field MUST be an array with exactly one element: the issue `/idd-all` was started on. The v1 singular `root_issue: <integer>` field is removed in v2.
 
-The `traversal` field MUST be either `"dfs"` (default when `--bfs` flag is absent) or `"bfs"` (when `--bfs` flag is present at invocation time).
+The `traversal` field MUST be `"dfs"`.
+
+The `in_flight` field MUST be the issue the chain runs now; it is the root until the first derived issue begins. `chain-queue.py next` writes it.
+
+The file MUST be deleted when the chain has ended, and by the clean-up of its root: an issue filed later does not join. With the chain off there MUST be no file.
 
 The `spawned` field MUST be an array of spawn entries (initially empty).
 
-The v1 schema (with singular `root_issue: <integer>` field, no `traversal` field, and spawn entries lacking `root_id`) is no longer supported. Manifests written with `schema_version=1` SHALL cause the helper script and chain shell to refuse to operate (fail-fast with a clear migration hint pointing to v2 documentation).
+The v1 schema (with singular `root_issue: <integer>` field, no `traversal` field, and spawn entries lacking `root_id`) is no longer supported. Manifests written with `schema_version=1` SHALL cause the helper script and `chain-queue.py` to refuse to operate (fail-fast with a clear migration hint pointing to v2 documentation).
 
-#### Scenario: chain shell initializes multi-root v2 manifest
+#### Scenario: a run with a chain makes the manifest
 
-- **WHEN** user invokes `/idd-all-chain #44 #45 #50`
-- **THEN** before any sub-skill runs, the chain shell creates `.claude/.idd/state/chain-spawned-issues.json` with `schema_version=2`, a fresh UUID for `session_id`, `root_issues=[44,45,50]`, `traversal="dfs"`, and `spawned=[]`
-
-#### Scenario: chain shell initializes single-root v2 manifest
-
-- **WHEN** user invokes `/idd-all-chain #28`
-- **THEN** the manifest is created with `schema_version=2`, `root_issues=[28]`, `traversal="dfs"`, and `spawned=[]`
+- **WHEN** `/idd-all #28` starts and its chain is on
+- **THEN** before any sub-skill runs, the manifest exists with `schema_version=2`, a fresh UUID for `session_id`, `root_issues=[28]`, `traversal="dfs"`, `in_flight=28` and `spawned=[]`
 - **AND** the singular `root_issue` field is absent (v1 field removed)
 
-#### Scenario: chain shell records BFS traversal in v2 manifest
+#### Scenario: a run without a chain makes none
 
-- **WHEN** user invokes `/idd-all-chain #44 #45 --bfs`
-- **THEN** the manifest records `traversal="bfs"` (not `"dfs"`)
+- **WHEN** `/idd-all #28 --no-chain` starts
+- **THEN** there is no manifest, and the sub-skills file their issues as outside a chain
 
 #### Scenario: v1 manifest on disk causes fail-fast
 
 - **GIVEN** an existing v1 manifest at `.claude/.idd/state/chain-spawned-issues.json` with `schema_version=1` and singular `root_issue` field
-- **WHEN** the chain shell or any sub-skill attempts to read or append to the manifest
+- **WHEN** the chain or any sub-skill attempts to read or append to the manifest
 - **THEN** the operation fails with exit status indicating schema mismatch
 - **AND** the error output contains the expected schema_version (`2`) and the actual schema_version observed (`1`)
 - **AND** the error output suggests deleting or migrating the v1 manifest before re-running the chain
@@ -70,7 +70,6 @@ code:
   - plugins/issue-driven-dev/references/spawn-manifest.md
   - plugins/issue-driven-dev/skills/idd-plan/SKILL.md
   - plugins/issue-driven-dev/references/usecase-routing.md
-  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
   - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
   - plugins/issue-driven-dev/scripts/manifest-append.sh
   - plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md
@@ -101,23 +100,22 @@ Required field semantics:
 - `spawned_by`: One of `"idd-implement"`, `"idd-verify"`, `"idd-plan"`, `"idd-diagnose"`.
 - `spawn_step`: A human-readable identifier matching the sub-skill's spawn step (e.g. `"Step 5.7 sister bug sweep"`, `"Phase 4 follow-up findings triage"`).
 - `spawn_kind`: One of the five enumerated values; sub-skills MUST classify their spawn type.
-- `same_file_as_root`: True only if the spawn references the same source files as the **specific root** issue this spawn descends from (not any root in the chain).
-- `same_skill_as_root`: True only if the spawn references the same skill / module as the **specific root** this spawn descends from.
-- `root_id`: The integer issue number of the root that owns this spawn's subtree. MUST be one of the values present in the manifest's top-level `root_issues` array. For top-level root issues themselves (depth 0), `root_id` equals the issue's own number. This field is new in v2.
+- `same_file_as_root`: True only if the spawn references the same source files as the root. It is recorded for the reader and does not decide whether the issue joins.
+- `same_skill_as_root`: True only if the spawn references the same skill / module as the root; recorded for the reader, as above.
+- `root_id`: The integer issue number of the root, the one value of `root_issues`. This field is new in v2.
 - `filed_at`: ISO-8601 UTC timestamp of when the GitHub issue was created.
 - `title`: The spawned issue's title (raw, no formatting).
 
 Entries MUST be append-only — sub-skills MUST NOT modify or remove existing entries.
 
-When a sub-skill runs under chain context, the `root_id` value MUST be derived by tracing the spawn's parent chain back to its originating root. The sub-skill MAY read the manifest to locate the parent's existing entry and inherit `root_id`, or MAY compute it from the chain shell's working environment when the chain shell explicitly passes the current `root_id` as an environment variable or argument.
+A sub-skill SHALL pass the number of the issue it works on. `scripts/manifest-append.sh` SHALL record an entry of the issue in flight under the root, and SHALL exit 2 for a number that is neither the root nor the issue in flight. Nothing is read from the environment: a variable does not live from one Bash call to the next.
 
-#### Scenario: spawn entry records correct root_id under multi-root chain
+#### Scenario: an issue the chain runs files another one
 
-- **GIVEN** the manifest has `root_issues=[44, 45, 50]`
-- **AND** root #44 has spawned #X (depth 1, root_id=44)
-- **AND** `idd-implement` Step 5.7 while processing #X spawns sister-bug #Y
-- **WHEN** Step 5.7 appends the manifest entry for #Y
-- **THEN** the entry has `root_id=44` (inherited from #X's parent chain)
+- **GIVEN** the manifest has `root_issues=[28]` and `in_flight=34`
+- **AND** `idd-implement` Step 5.7 while it works on #34 files the sister bug #41
+- **WHEN** it appends the entry for #41 with #34 as the ninth argument
+- **THEN** the entry has `root_id=28`
 
 #### Scenario: spawn entry under single-root chain has root_id equal to the lone root
 
@@ -140,7 +138,6 @@ code:
   - plugins/issue-driven-dev/references/spawn-manifest.md
   - plugins/issue-driven-dev/skills/idd-plan/SKILL.md
   - plugins/issue-driven-dev/references/usecase-routing.md
-  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
   - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
   - plugins/issue-driven-dev/scripts/manifest-append.sh
   - plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md
@@ -167,8 +164,8 @@ The helper script `manifest-append.sh` SHALL accept exactly nine positional argu
 #### Scenario: sub-skill in v2 chain context writes both manifest and audit trail with nine arguments
 
 - **GIVEN** the manifest file exists with `schema_version=2`
-- **WHEN** `idd-verify` Phase 4 follow-up triage files issue #41 while processing a spawn whose root_id is 44
-- **THEN** the sub-skill invokes `manifest-append.sh` with nine positional arguments including `root_id=44` as the ninth
+- **WHEN** `idd-verify` Phase 4 follow-up triage files issue #41 while working on #44, the root
+- **THEN** the sub-skill invokes `manifest-append.sh` with nine positional arguments including `44` as the ninth
 - **AND** the manifest gains a new entry for #41 with `root_id=44`
 - **AND** the existing audit trail comment is also posted (both writes succeed)
 
@@ -200,7 +197,6 @@ code:
   - plugins/issue-driven-dev/references/spawn-manifest.md
   - plugins/issue-driven-dev/skills/idd-plan/SKILL.md
   - plugins/issue-driven-dev/references/usecase-routing.md
-  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
   - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
   - plugins/issue-driven-dev/scripts/manifest-append.sh
   - plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md
@@ -245,7 +241,6 @@ code:
   - .agents/skills/spectra-discuss/SKILL.md
   - .claude-plugin/marketplace.json
   - .agents/skills/spectra-drift/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
   - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
   - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
   - plugins/issue-driven-dev/skills/idd-all/SKILL.md
@@ -260,9 +255,9 @@ code:
 ---
 ### Requirement: Only the four spawning skills write the manifest
 
-The values of `spawned_by` (`idd-implement`, `idd-verify`, `idd-plan`, `idd-diagnose`) and of `spawn_kind` (`sister-bug`, `follow-up-finding`, `tangential`, `sister-concern`, `upstream-tracking`) are closed lists; no value SHALL be added to either by similarity. `scripts/manifest-append.sh` SHALL exit 2 for any other value before it reads the manifest. A skill that calls the script SHALL pass its own name as `spawned_by` and SHALL NOT hide the script's exit code 2.
+The values of `spawned_by` (`idd-implement`, `idd-verify`, `idd-plan`, `idd-diagnose`) and of `spawn_kind` (`sister-bug`, `follow-up-finding`, `tangential`, `sister-concern`, `upstream-tracking`) are closed lists; no value SHALL be added to either by similarity. `scripts/manifest-append.sh` SHALL exit 2 for any other value before it reads the manifest. `idd-all` Phase 4 files the follow-up issues of a verify report and passes `idd-verify`. Every other skill that calls the script SHALL pass its own name as `spawned_by`. None SHALL hide the script's exit code 2.
 
-`idd-close` SHALL NOT call `scripts/manifest-append.sh`. The follow-up issues its Step 3.6 files for a Diagnosis's residue are opened when an issue is closed; a chain stops at verified and does not close, so no chain run is left to read such an entry.
+`idd-close` SHALL NOT call `scripts/manifest-append.sh`. The follow-up issues its Step 3.6 files for a Diagnosis's residue are opened when an issue is closed; the issues of a chain are closed after the merge, when the branch they were solved on is gone.
 
 #### Scenario: a residue follow-up is filed at close
 
@@ -340,7 +335,6 @@ The block of `idd-diagnose` SHALL pass the kind the step chose, `sister-concern`
 source: idd-814-fix1
 updated: 2026-12-20
 code:
-  - plugins/issue-driven-dev/scripts/issue-body.py
   - plugins/issue-driven-dev/scripts/lib/diagnosis.py
   - plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md
   - plugins/issue-driven-dev/skills/idd-close/SKILL.md
@@ -348,7 +342,6 @@ code:
   - plugins/issue-driven-dev/scripts/idd-edit-helper.py
   - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
 tests:
-  - plugins/issue-driven-dev/scripts/tests/issue-body/test.sh
   - plugins/issue-driven-dev/scripts/tests/stage45-carveout-migration/test.sh
   - plugins/issue-driven-dev/scripts/tests/manifest-append-callers/test.sh
   - plugins/issue-driven-dev/scripts/tests/close-semantic-final-state/test.sh

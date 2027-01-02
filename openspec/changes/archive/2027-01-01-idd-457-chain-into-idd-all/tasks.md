@@ -1,0 +1,11 @@
+## 1. 測試
+
+- [x] 1.1 `chain` suite：佇列、上限、開關、epic、sub-run、outcome、合併；驗證：改動之前沒有 `chain-queue.py`，全部失敗
+- [x] 1.2 `skill-arg-parsing`、`run-route`、`close-stage`、`rest-queue` 的列改成新的行為；驗證：改動之前失敗
+
+## 2. 實作
+
+- [x] 2.1 [after: 1.1] requirement「A run of idd-all solves the issues it derives, in one pull request」、「The chain has two hard limits」、「A run chains unless something turns the chain off」、「An epic is solved through its children」：`chain-queue.py`、`lib/chainstate.py`；驗證：`chain` suite
+- [x] 2.2 [after: 1.1] requirement「The pull request of a chain is merged when every issue in it passes」與「An issue that does not pass stops the merge, and a failed one the queue」：`close-stage.py`、`chain-outcome.sh`、`keep-commits.sh`；驗證：`chain` 與 `close-stage` suite
+- [x] 2.3 [after: 2.1] `idd-all` 的 Step 0.1、0.4、0.5、0.7、Phase 4、4.2、5、5c、6；驗證：`chain`、`skill-arg-parsing`、`cross-block-vars` suite
+- [x] 2.4 [after: 2.3] 移除 skill `idd-all-chain` 與只有它用的 helper；references、README、`usecase-routing.md`、`docs/commands.md`、`docs/workflows.md` 改成一致；驗證：`chain` suite 的 `text` 一組、`doc-sync-sweep`、`spec-path-refs`
