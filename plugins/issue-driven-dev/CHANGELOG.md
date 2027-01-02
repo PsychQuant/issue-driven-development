@@ -530,6 +530,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reason then says that 327 was not counted. `idd-update` keeps the line when it rebuilds the block. When the issue's
   author cannot write to the repository the pull request is shown, in the reason too, and decides nothing, since anyone
   can open an issue. `idd-close` is unchanged. Change `idd-871-pr-in-current-status`.
+- **The last check before a post also knows the home directories of Linux and Windows (#953).** In a local session only
+  the macOS form `/Users/<name>` was found; `/home/<name>` and `C:\Users\<name>` went out. In a repository the user
+  cannot write to (level `enforce`) they are now refused with exit 10; at `warn` and `light` the text is sent and one
+  warning names them, as for an email address. The Windows form is found with slashes in place of backslashes too;
+  `C:/Users/<name>` holds the macOS form, which is refused at every level as before and which no flag releases.
+  Accounts of CI services, container images and the system, such as `runner` or `vscode` (a closed list in
+  `rules/privacy-scrubbing.md`), do not count, nor does a `/home` directly after the host of a web address or below a
+  folder of the project; a web route written alone, one in a query, or a `/home` below a folder whose name ends outside
+  ASCII, such as a Chinese one, does. A path the user confirmed goes out with `--email-attested`. A cloud session keeps
+  its own check. Changes `idd-953-home-paths`, `idd-953-fix1` and `idd-953-fix2`.
 - **A verify report is not corrected in place any more (#538).** `/idd-comment --type errata` on a report the run had
   posted itself edited it, and the verify gate reads only a report nobody edited: one corrected sentence turned a clean
   report into `unparseable` and cost a whole round of verify. `/idd-edit --correct` now refuses a comment that opens with

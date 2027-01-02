@@ -85,7 +85,7 @@ When no `python3` loads the pinned parser the wrapper SHALL refuse with exit 12,
 | the same interpreter twice, without the parser | exit 12; listed once |
 | one that loads the parser and whose scan fails, then a good one | exit 12; the first is named; nothing dispatched |
 | one without the parser, no other; no attestation given | exit 13 (the attestation refusal comes first) |
-| one without the parser, no other; a home path in the body | exit 10 (the privacy net still answers) |
+| one without the parser, no other; a macOS home path in the body | exit 10 (the privacy net still answers) |
 
 <!-- @trace
 source: idd-580-scan-interpreter
