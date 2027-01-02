@@ -29,6 +29,7 @@ python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/evidence.py" mode --repo "$GITHUB_REPO
 - 沒有輸出、以 0 結束：`credible`。本檔其餘的部分都不適用，照原本的流程做。
 - 印出 `→ evidence mode: sourced (…)`：照下面做。
 - 以 2 結束：值不是那兩個之一，訊息寫出兩個正確的值。以 3 結束：標籤或設定讀不到。兩種都停下並回報，不當成 `credible`。
+- linked worktree 與 IDD 建的 clone 也問主資料夾的設定，任一邊寫 `sourced` 就算。問不出主資料夾在哪裡時不停：當成那裡沒有設定，並在 stderr 說一行。
 
 ## 五種來源（封閉列舉，不得依性質相似類推第六種）
 

@@ -58,7 +58,7 @@ issue #625 指定了四個地方的順序、五種來源、四個 skill 各做�
 
 `evidence_mode` 打錯、放錯位置、或寫在舊的 `.md` 設定檔裡，都以 2 結束並說出兩個合法的值。安靜地當成 `credible` 的話，使用者會以為有檢查而其實沒有。這一項只在使用者自己寫了那個欄位時才會發生，所以沒有選的人不受影響。
 
-linked worktree 與 IDD 自己建的 clone 也問主資料夾，任一邊寫 `sourced` 就算：工作副本沒有設定檔時不該變寬鬆。
+linked worktree 與 IDD 自己建的 clone 也問主資料夾，任一邊寫 `sourced` 就算：工作副本沒有設定檔時不該變寬鬆。問不出主資料夾在哪裡時不停，當成那裡沒有設定，在 stderr 說一行：較舊的 rest 模式建的 clone 就是這樣，而且多半是沒有選的 issue。選了 `sourced` 的 issue 還有標籤。
 
 ## Implementation Contract
 

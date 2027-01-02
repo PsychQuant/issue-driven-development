@@ -72,7 +72,7 @@ chmod +x "$W/gh"; export IDD_GH_BIN="$W/gh"
 ev() { OUT=$(python3 -I "$EV" "$@" 2>"$W/err" </dev/null); RC=$?; ERR=$(cat "$W/err"); }
 fresh() { rm -f "$W/on-issue" "$W/in-repo" "$W/down" "$W/denied" "$W/calls"; : > "$W/calls"; }
 repo() { # [the text of .claude/.idd/local.json] → $R, a repository without an origin
-  R=$(git_fixture_mktemp) || exit 1; git init -q "$R"
+  R=$(git_fixture_mktemp) || exit 1; git_fixture_init "$R"
   if [ $# -gt 0 ]; then mkdir -p "$R/.claude/.idd"; printf '%s' "$1" > "$R/.claude/.idd/local.json"; fi; }
 mode() { ev mode --repo o/r --issue 7 --cwd "$R" "$@"; }
 says() { # name, the place → the mode is sourced, from that place
@@ -133,6 +133,17 @@ says "a21 a worktree can ask for it alone" config
 repo "$SRC"; mkdir "$R/sub"; O="$R"; repo; M="$R"; R="$O/sub"
 GIT_DIR="$M/.git" mode; says "a23 a GIT_DIR of the caller that names another repository does not count" config
 ev mode --issue 7; assert_exit "a22 an issue without its repository is a wrong call" 2 "$RC"
+# spectra-scenario: evidence-modes / The main folder cannot be told / The mark of an older rest run
+untold() { # name → credible, and one line that says why the main folder was not asked
+  assert_eq "$1: exit 0, nothing on stdout" "0|" "$RC|$OUT"
+  assert_eq "$1: one line says so" "1 1" "$(grep -c '' "$W/err") $(grep -c 'evidence_mode of the main folder is not known' "$W/err")"; }
+for conf in '' '{"github_repo": "o/r"}' "$CRED"; do
+  fresh; repo ${conf:+"$conf"}; printf '{"mark": "m"}' > "$R/.git/idd-rest-mark"; mode; untold "a24 a clone whose mark names no main folder, configuration '$conf'"; done
+fresh; repo; printf '{"mark": "m", "root": "%s"}' "$W/gone" > "$R/.git/idd-rest-mark"; mode; untold "a24 a clone whose main folder is gone"
+repo "$SRC"; printf '{"mark": "m"}' > "$R/.git/idd-rest-mark"; mode; says "a24 … and its own configuration still counts" config
+assert_eq "a24 … without the line" "" "$ERR"
+git -C "$R" commit -q --allow-empty -m one; git -C "$R" worktree add -q "$R/w" 2>/dev/null; R="$R/w"; mode
+says "a25 a linked worktree of such a clone takes the setting of the clone" config
 
 echo "B. label"
 # spectra-scenario: evidence-modes / The label is made before the issue / The repository has no such label

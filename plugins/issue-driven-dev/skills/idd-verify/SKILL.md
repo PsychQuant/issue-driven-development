@@ -730,7 +730,7 @@ PAI_ENGINE="${PAI_DIR}/workflows/ensemble-workflow.js"
     findings = Workflow(scriptPath="$PAI_ENGINE_COPY",
                         args={profile: 'custom',
                               customLenses: [
-                                {key: 'requirements', focus: "whether the diff covers every requirement of the ref'd issue(s); flag uncovered or mis-covered requirements." + $RULES_REQUIREMENTS + $PROBE_NOTE + $RULES_SOURCES},   # $RULES_SOURCES：有 rules_sources.md 時是一個空行加上它的全文，沒有就是空的（#625）
+                                {key: 'requirements', focus: "whether the diff covers every requirement of the ref'd issue(s); flag uncovered or mis-covered requirements." + $RULES_SOURCES + $RULES_REQUIREMENTS + $PROBE_NOTE},   # $RULES_SOURCES：有 rules_sources.md 時是一個空行加上它的全文，沒有就是空的（#625）
                                 {key: 'logic',        focus: 'logic correctness, edge cases, null/empty handling, off-by-one, and error paths.' + $RULES_LOGIC + $PROBE_NOTE},
                                 {key: 'security',     focus: 'injection, authz/authn, hardcoded secrets, unsafe input handling, path traversal.' + $RULES_SECURITY + $PROBE_NOTE},
                                 {key: 'regression',   focus: 'scope creep, side effects on existing behavior, and unrelated changes.' + $RULES_REGRESSION + $PROBE_NOTE}],

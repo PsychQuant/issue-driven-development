@@ -10,7 +10,7 @@ An issue can ask that every factual statement carries a source a reader can open
 
 Any other value SHALL be refused with exit 2, and the message SHALL name both valid values. A setting nothing reads SHALL be refused as well: a misspelt key, the key anywhere but at the top or in an entry of `candidates`, and the key in the legacy `.md`. When the labels or the configuration cannot be read, the program SHALL exit 3; a skill that gets 2 or 3 SHALL stop and SHALL NOT go on as `credible`.
 
-A linked worktree, and a clone that IDD made, SHALL ask the folder it was made from as well, and `sourced` in the configuration of either SHALL count.
+A linked worktree, and a clone that IDD made, SHALL ask the folder it was made from as well, and `sourced` in the configuration of either SHALL count. When that folder cannot be told or is not there, its setting SHALL be taken as not set, one line on stderr SHALL say so unless another place asks for `sourced`, and the run SHALL go on.
 
 `scripts/evidence.py mode` SHALL print nothing for `credible` and one line with the mode and its place for `sourced`.
 
@@ -89,6 +89,19 @@ A linked worktree, and a clone that IDD made, SHALL ask the folder it was made f
 | `sourced` | no configuration | `sourced` |
 | `sourced` | `credible` | `sourced` |
 | `credible` | `sourced` | `sourced` |
+
+#### Scenario: The main folder cannot be told
+
+- **WHEN** a clone that IDD made does not say where its main folder is, or that folder is gone
+- **THEN** the run is not stopped for it
+
+##### Example: The mark of an older rest run
+
+| Configuration of the clone | Result |
+| --- | --- |
+| none, or without the field | exit 0, nothing on stdout, one line on stderr |
+| `credible` | exit 0, nothing on stdout, one line on stderr |
+| `sourced` | `→ evidence mode: sourced (config)`, and no such line; the same in a linked worktree of that clone |
 
 ---
 ### Requirement: An issue that asks for sources carries the label
@@ -362,7 +375,7 @@ The close stage of `/idd-all` merges before the issue is closed, so `close-stage
 ---
 ### Requirement: An issue that asks for nothing is handled as before
 
-In `credible`, which is the default, no program of IDD SHALL print, write or record anything because of this capability, apart from the line about another label that begins with `evidence:`, and no step of a skill SHALL do anything else than before. A label of the issue and a table in its body without the mode SHALL have no effect on what is merged or closed.
+In `credible`, which is the default, no program of IDD SHALL print, write or record anything because of this capability, apart from the line about another label that begins with `evidence:` and the line about a main folder that cannot be told, and no step of a skill SHALL do anything else than before. A label of the issue and a table in its body without the mode SHALL have no effect on what is merged or closed.
 
 #### Scenario: The gate is silent in credible
 

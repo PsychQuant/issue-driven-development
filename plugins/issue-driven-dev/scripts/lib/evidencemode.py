@@ -84,8 +84,8 @@ def own_env():
 
 
 def mode_in(cwd, repo):
-    """(evidence_mode of the configuration in effect in `cwd`, whether there is a configuration). The entry of the
-    repository in candidates wins over the top."""
+    """evidence_mode of the configuration in effect in `cwd`, or None. The entry of the repository in candidates wins over
+    the top."""
     p = subprocess.run(["bash", os.path.join(os.path.dirname(LIB), "find-idd-config.sh"), "path", "--cwd", cwd],
                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=own_env())
     said = p.stderr.decode("utf-8", "replace")
@@ -100,7 +100,7 @@ def mode_in(cwd, repo):
         if named:
             raise Refused(2, f"{KEY} is not read from {old}: write it in .claude/.idd/local.json, as {' or '.join(MODES)}")
     if p.returncode == 1:
-        return None, False
+        return None
     path = p.stdout.decode("utf-8", "surrogateescape").rstrip("\n")
     try:
         with open(path, encoding="utf-8-sig") as fh:
@@ -112,21 +112,23 @@ def mode_in(cwd, repo):
         wanted = "/".join(repo.lower().split("/")[-2:])
         entry = next((c for c in conf.get("candidates") or [] if KEY in c
                       and "/".join(str(c.get("github_repo", "")).lower().split("/")[-2:]) == wanted), conf)
-        return (valid(entry[KEY], f"{KEY} in {path}") if KEY in entry else None), True
+        return valid(entry[KEY], f"{KEY} in {path}") if KEY in entry else None
     except (OSError, ValueError, AttributeError, TypeError) as exc:
         raise Refused(3, f"the IDD configuration {path} could not be read ({type(exc).__name__})")
 
 
 def config_mode(cwd, repo):
     """evidence_mode of the configuration, or None. The main folder a worktree or a clone of ours was made from is asked
-    as well (#420), and `sourced` in either of the two counts: a branch can bring a configuration of its own."""
-    mode, found = mode_in(cwd, repo)
-    named = [mode]
+    as well (#420), and `sourced` in either of the two counts: a branch can bring a configuration of its own. A main folder
+    that cannot be told (the clone of an older rest run, a folder that moved) is no reason to stop a run that asks for
+    nothing: it is like another machine, where the label of the issue names the mode."""
+    named = [mode_in(cwd, repo)]
     try:
-        named += [mode_in(place, repo)[0] for place, _ in script("attach-upload").main_places(cwd)]
+        for place, _ in script("attach-upload").main_places(cwd):
+            named.append(mode_in(place, repo))
     except mainworktree.NoMain as why:
-        if not found:
-            raise Refused(3, f"no IDD configuration was found here, and the one of the main folder could not be asked for {KEY}: {why}")
+        if "sourced" not in named:
+            print(f"ℹ evidence: {KEY} of the main folder is not known, and is taken as not set: {why}", file=sys.stderr)
     return next((m for m in reversed(MODES) if m in named), None)
 
 

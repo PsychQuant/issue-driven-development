@@ -471,7 +471,7 @@ Whether an issue needs a source behind every factual statement. Read by `scripts
 | `credible` (default) | A statement counts when it is credible. Nothing differs from a configuration without the field. |
 | `sourced` | `idd-issue` and `idd-diagnose` write a source behind each factual statement and list the ones without one, `idd-verify` opens every source, and nothing is merged or closed while one is missing. |
 
-`--evidence credible|sourced` and the label `evidence:sourced` on the issue come before this field. Any other value stops the command, and so does a setting nothing reads (a misspelt key, the key anywhere but at the top or in an entry of `candidates`, or in the legacy `.md`): a typo must not turn the check off. In a linked worktree, and in a clone that `idd-clone.py` or a rest run made, the main folder is asked as well, and `sourced` in either of the two counts. The kinds of source, the table and what each skill does: [`evidence-modes.md`](evidence-modes.md).
+`--evidence credible|sourced` and the label `evidence:sourced` on the issue come before this field. Any other value stops the command, and so does a setting nothing reads (a misspelt key, the key anywhere but at the top or in an entry of `candidates`, or in the legacy `.md`): a typo must not turn the check off. In a linked worktree, and in a clone that `idd-clone.py` or a rest run made, the main folder is asked as well, and `sourced` in either of the two counts; when it cannot be told where that folder is, one line on stderr says so and the field counts as not set there. The kinds of source, the table and what each skill does: [`evidence-modes.md`](evidence-modes.md).
 
 ### `pr_policy` field
 
