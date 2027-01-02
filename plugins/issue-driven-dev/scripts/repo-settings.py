@@ -3,7 +3,7 @@
 
   repo-settings.py show --cwd C [--default BRANCH]
       Read .claude/.idd/repo.json from the default branch of origin (fetched now; BRANCH, or the one origin names) and print
-      one line: what it says about merging. Exit 0 a run may merge, 3 a person merges, 1 it cannot be read (no run merges).
+      one line: what it says about merging (and a second one when it asks for platforms, #919). Exit 0 a run may merge, 3 a person merges, 1 it cannot be read (no run merges).
   repo-settings.py set auto_merge true|false --cwd C
       Write the field into the file at the top of the working tree at C, keep its other fields, and print what is left to
       do: the file counts only when it is on the default branch of origin. It commits nothing and pushes nothing.
@@ -39,11 +39,15 @@ def default_of(cwd):
 
 def show(cwd, default):
     try:
-        word, why = reposettings.auto_merge_now(cwd, default or default_of(cwd))
+        default = default or default_of(cwd)
+        word, why = reposettings.auto_merge_now(cwd, default)
         top = git(cwd, "rev-parse", "--show-toplevel")
     except Stop as exc:
         word, why, top = reposettings.UNREADABLE, f"{reposettings.PATH} cannot be read: {exc}", cwd
     print(reposettings.line(word, why, top))
+    needed = reposettings.platform_line(cwd, default) if default else ""
+    if needed and word != reposettings.UNREADABLE:
+        print(needed)
     return {reposettings.MERGE: 0, reposettings.HOLD: 3, reposettings.UNREADABLE: 1}[word]
 
 

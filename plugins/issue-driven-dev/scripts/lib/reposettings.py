@@ -22,7 +22,8 @@ import json
 import os
 import re
 
-from ghread import GIT, Unread, first_line, run_cmd
+import platformname
+from ghread import GIT, Stop, Unread, first_line, run_cmd
 
 PATH = ".claude/.idd/repo.json"
 REF = "refs/remotes/origin/"
@@ -31,6 +32,7 @@ REF = "refs/remotes/origin/"
 # makes the file unreadable for it: it would otherwise go on without a rule the repository set.
 FIELDS = {
     "auto_merge": lambda v: "" if isinstance(v, bool) else "is not true or false",
+    "platforms": platformname.wrong,   # #919
 }
 
 
@@ -95,7 +97,7 @@ def read(cwd, commit):
     return parse(out)
 
 
-# ── the one setting there is ───────────────────────────────────────────────
+# ── who merges ─────────────────────────────────────────────────────────────
 
 MERGE, HOLD, UNREADABLE = "merge", "hold", "unreadable"
 
@@ -121,6 +123,25 @@ def auto_merge_now(cwd, default):
         return auto_merge(cwd, fetch(cwd, default), default)
     except Unread as why:
         return UNREADABLE, f"{PATH} on origin/{default} cannot be read: {why}"
+
+
+def platforms(cwd, commit, default):
+    """[(name, its check or "")] of the platforms a commit must have passed on before a run merges it (#919), as `commit` of the
+    default branch says; [] without the field. lib/platforms.py says which ones it passed on. Stop when the file cannot be used."""
+    try:
+        return platformname.listed((read(cwd, commit) or {}).get("platforms") or [])
+    except Bad as why:
+        raise Stop(f"{PATH} on origin/{default} cannot be used: {why}")
+
+
+def platform_line(cwd, default):
+    """The line about them for a run to print, by the default branch of origin as it was fetched last; "" when there is
+    nothing to say, and when the file cannot be used: `line` says that."""
+    try:
+        needed = platforms(cwd, f"{REF}{default}", default)
+    except Stop:
+        return ""
+    return f"→ Platforms: a run merges a commit only after it passed on {' and '.join(name for name, _ in needed)} ({PATH})" if needed else ""
 
 
 def line(word, why, cwd=None):

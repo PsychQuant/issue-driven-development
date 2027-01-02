@@ -128,20 +128,24 @@ def repo_roots(cwd):
                     'repository (git clone), set ci.command there, and run the gate in it')
 
 
-def load_configsource():
-    """lib/configsource.py, the check this gate shares with project-test.py and idd-clone.py (#841). The gate's
-    Python comes from stdin under -I, which keeps the script's directory out of the import path, so the module is
-    loaded by its file name beside this script. Without it nothing is checked, so nothing runs."""
+def load_lib(name, what):
+    """lib/<name>.py beside this script (load_configsource says why by its file name)."""
     import importlib.util
-    path = os.path.join(SELF_DIR, 'lib', 'configsource.py') if SELF_DIR else ''
+    path = os.path.join(SELF_DIR, 'lib', f'{name}.py') if SELF_DIR else ''
     try:
-        spec = importlib.util.spec_from_file_location('configsource', path)
+        spec = importlib.util.spec_from_file_location(name, path)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         return module
     except Exception as e:
-        finish('error', f'cannot load the config check that belongs to this gate (lib/configsource.py beside the script): '
-                        f'{type(e).__name__}')
+        finish('error', f'cannot load {what} that belongs to this gate (lib/{name}.py beside the script): {type(e).__name__}')
+
+
+def load_configsource():
+    """lib/configsource.py, the check this gate shares with project-test.py and idd-clone.py (#841). The gate's
+    Python comes from stdin under -I, which keeps the script's directory out of the import path, so the module is
+    loaded by its file name beside this script. Without it nothing is checked, so nothing runs."""
+    return load_lib('configsource', 'the config check')
 
 
 def check_config(root):
@@ -504,11 +508,11 @@ def left_out(top, prefix, optional, found):
             found.append((shown, why_left_out(top, path, head, links[path])))
 
 
-def write_record(path, result, sha, command, started, ended, code, checkout, log_path, post_tail):
+def write_record(path, result, sha, platform, command, started, ended, code, checkout, log_path, post_tail):
     """What may reach an issue or PR. The command appears only as a hash, and output only on request (ci.post_output_tail),
     because both can hold secrets and this file is meant to be posted."""
     digest = hashlib.sha256(command.encode('utf-8')).hexdigest()[:12]
-    lines = [f'## Local CI: {result}', '', f'- **Commit**: `{sha}`',
+    lines = [f'## Local CI: {result}', '', f'- **Commit**: `{sha}`', f'- **Platform**: {platform}',
              f'- **Command**: sha256 `{digest}` (from local config)', f'- **Started**: {started}', f'- **Ended**: {ended}',
              f'- **Exit code**: {exit_text(code)}']
     if IGNORED_AT_START:
@@ -602,7 +606,7 @@ def drop_old_results(where, keep):
             pass
 
 
-def store_result(cwd, sha, command, result, started_utc, ended_utc, run_ids):
+def store_result(cwd, sha, platform, command, result, started_utc, ended_utc, run_ids):
     """#659: the answer for this commit and command, left where the close stage keeps the run state of this clone
     (<work tree>/.claude/.idd/state), so that it need not run the same check on the same commit again. Written only
     into a directory that is already there, is a real directory of this user and is reached through no link (the
@@ -619,7 +623,7 @@ def store_result(cwd, sha, command, result, started_utc, ended_utc, run_ids):
             return
         body = json.dumps({'commit': sha, 'command_sha256': hashlib.sha256(command.encode('utf-8')).hexdigest(),
                            'result': result, 'started_utc': started_utc, 'ended_utc': ended_utc,
-                           'run_ids': run_ids}) + '\n'
+                           'run_ids': run_ids, 'platform': platform}) + '\n'
         fd, tmp = tempfile.mkstemp(prefix='.idd-ci-gate-', dir=current)
         try:
             with os.fdopen(fd, 'w', encoding='utf-8') as f:
@@ -695,6 +699,7 @@ def main(argv):
         # #588: what a run would do, read by the same code a run uses, with nothing run and nothing written
         print(f'COMMAND_SHA256={hashlib.sha256(command.encode("utf-8")).hexdigest()}')
         finish('configured')
+    platform = load_lib('platformname', 'the names of the platforms').here()   # #919: a pass holds for the platform it ran on
     with open(config, 'rb') as f:
         config_before = hashlib.sha256(f.read()).digest()
 
@@ -736,7 +741,7 @@ def main(argv):
         code = run_command(command, checkout, log_path, timeout)
         ended_utc = utc()
         result = 'timeout' if code is None else ('pass' if code == 0 else 'fail')
-        write_record(record, result, sha, command, started, now(), code, checkout, log_path, post_tail)
+        write_record(record, result, sha, platform, command, started, now(), code, checkout, log_path, post_tail)
         print(f'RECORD={record}\nLOG={log_path}')
     finally:
         for s in (signal.SIGTERM, signal.SIGHUP):      # a second signal must not cut the clean-up short
@@ -757,7 +762,7 @@ def main(argv):
         changed = True
     if changed:
         finish('error', f'{config} changed during the run; check it before trusting this or later results')
-    store_result(cwd, sha, command, result, started_utc, ended_utc, run_ids)
+    store_result(cwd, sha, platform, command, result, started_utc, ended_utc, run_ids)
     finish(result)
 
 

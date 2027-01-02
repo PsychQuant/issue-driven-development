@@ -402,6 +402,8 @@ grep -q 'ended by signal SIGKILL' "$(field RECORD)" && ok || bad "record lacks t
 # Records hold no output and no command by default
 repo; cfg '{"ci":{"command":"printf secret-; printf output"}}'; run; expect "pass record" 0 pass
 REC=$(field RECORD); grep -q "$SHA" "$REC" && ok || bad "record lacks commit"
+HERE_NOW=$(python3 -c 'import sys; print({"darwin": "macos"}.get(sys.platform, sys.platform))')   # #919
+grep -qx -- "- \*\*Platform\*\*: $HERE_NOW" "$REC" && ok || bad "record lacks the platform: $(cat "$REC")"
 grep -q 'secret-output' "$REC" && bad "pass record has output" || ok
 grep -q 'secret-output' "$(field LOG)" && ok || bad "log lacks output"
 grep -Eq '[0-9]T[0-9:]+[+-][0-9]{2}:[0-9]{2}' "$REC" && ok || bad "record times lack offset"
@@ -477,6 +479,7 @@ stored() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get(s
 runstate() { printf '{"run_id":"%s"}' "$1" > "$R/.claude/.idd/state/idd-all-run-7.json"; }   # what close-stage.py init leaves, as far as the gate reads it
 repo; cfg '{"ci":{"command":"true"}}'; mkdir -p "$R/.claude/.idd/state"; runstate run-aaaa; run; expect "stored: pass" 0 pass
 [ "$(stored result)" = pass ] && [ "$(stored commit)" = "$SHA" ] && ok || bad "stored pass: result=$(stored result) commit=$(stored commit)"
+[ "$(stored platform)" = "$HERE_NOW" ] && ok || bad "stored platform is $(stored platform)"
 status; [ -n "$(field COMMAND_SHA256)" ] && [ "$(stored command_sha256)" = "$(field COMMAND_SHA256)" ] && ok || bad "stored hash is not the one status prints"
 stored ended_utc | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$' && ok || bad "stored end time: $(stored ended_utc)"
 [ -z "$(git -C "$R" status --porcelain)" ] && ok || bad "the stored result shows in git status"
