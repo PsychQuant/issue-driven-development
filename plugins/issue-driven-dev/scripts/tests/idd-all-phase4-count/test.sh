@@ -242,25 +242,33 @@ assert_grep "--review with a stop mode fixes them" "exhaustive-all review=True c
 assert_grep "--review without one does not" "none review=True chain=False: loop=False" "$OUT"
 assert_grep "a sub-run of a chain does not" "exhaustive-all review=False chain=True: loop=False" "$OUT"
 
-# a finding left when the mode stops: the check the merge had now also covers the run whose pull request a person merges
+# a finding left when the mode stops: a merge and a pull request both make it public, whoever merges (#886, #1032). The
+# whole branch for a run with a stop mode is run here, so the exits in front of the check are covered too
 # spectra-scenario: idd-pr-hitl-modes / A stop mode decides how deep a --review run fixes / a security finding left when the mode stops
-left() { python3 - "$SKILL" "$@" <<'PY'
-import re, sys, textwrap, types
-path, merge, review, chain, action = sys.argv[1:]
-m = re.search(r"^[ \t]*# >>> phase4-left-security\n(.*?)^[ \t]*# <<< phase4-left-security\n", open(path, encoding="utf-8").read(), re.S | re.M)
+left() { # merge review chain action [the gate could not read the report: unparseable | nothing was recorded: no-state] → what the run does
+  python3 - "$SKILL" "$@" <<'PY'
+import re, sys
+path, merge, review, chain, action, unread = (sys.argv[1:] + [""])[:6]
+m = re.search(r"^    if STOP_MODE is not None:\n.*?^        break  .*Phase 5c merges only when next answered merge\n", open(path, encoding="utf-8").read(), re.S | re.M)
 if not m:
-    sys.exit("no phase4-left-security block")
+    sys.exit("no branch for a run with a stop mode")
 class Abort(Exception):
     pass
+class Answer(dict):
+    __getattr__ = dict.get
 def abort_with_message(msg):
     raise Abort(msg)
+def fix(rows, spec_first=None):
+    raise SystemExit("fixes")
 rows = [{"action": action, "security": True}, {"action": "In-scope fix", "security": False}]
-env = {"nxt": types.SimpleNamespace(merge=merge == "yes"), "REVIEW_FLAG": "--review" if review == "yes" else "", "IN_CHAIN": "1" if chain == "yes" else "",
+env = {"gate": Answer(status="unparseable" if unread == "unparseable" else "not_clean", reason="the gate's reason"),
+       "nxt": Answer(merge=merge == "yes", decision="stop", mode=None if unread == "no-state" else "early", reason="next's reason"),
+       "STOP_MODE": "early", "STOP_REASON": None, "FIX_IN_SCOPE": True, "REVIEW_FLAG": "--review" if review == "yes" else "", "IN_CHAIN": "1" if chain == "yes" else "",
        "report_rows": lambda action: [r for r in rows if r["action"] == action], "is_security_vulnerability": lambda r: r["security"],
-       "abort_with_message": abort_with_message}
+       "abort_with_message": abort_with_message, "attempt_auto_fix": fix, "file_one_follow_up_issue": lambda rows: None}
 try:
-    exec(textwrap.dedent(m.group(1)), env)
-    print("goes on")
+    exec("while True:\n" + m.group(0), env)
+    print("goes on" + (f", {env['STOP_REASON']}" if unread else ""))
 except Abort:
     print("no push")
 PY
@@ -271,9 +279,56 @@ done <<'ROWS'
 no|yes|no|In-scope fix|no push
 no|yes|no|Blocking|no push
 yes|no|no|In-scope fix|no push
+no|no|no|In-scope fix|no push
+no|no|no|Blocking|no push
+no|no|no|Follow-up|goes on
 no|yes|no|Follow-up|goes on
 no|no|yes|In-scope fix|goes on
 no|yes|yes|In-scope fix|goes on
+ROWS
+while IFS='|' read -r unread review chain action want; do
+  assert_eq "the mode stops ($unread, --review $review, --in-chain $chain), a security finding left as $action: $want" "$want" "$(left no "$review" "$chain" "$action" "$unread" 2>&1)"
+done <<'ROWS'
+unparseable|no|no|In-scope fix|no push
+unparseable|yes|no|Blocking|no push
+unparseable|no|no|Follow-up|goes on, stop mode early: the gate's reason
+unparseable|no|yes|Blocking|goes on, stop mode early: the gate's reason
+no-state|no|no|Blocking|no push
+no-state|no|no|Follow-up|goes on, stop mode early: next's reason
+ROWS
+
+# a row that needs a decision stops the run as well, and its pull request is opened (#676)
+# spectra-scenario: idd-pr-hitl-modes / Verify finds that the change is wider than the Decision / a security finding beside a row that needs a decision
+decision() { # stop mode, or none · --in-chain yes or no · the Action of the security finding → what the run does
+  python3 - "$SKILL" "$@" <<'PY'
+import re, sys
+path, mode, chain, action = sys.argv[1:]
+m = re.search(r"^    # >>> phase4-needs-decision\n(.*?)^    # <<< phase4-needs-decision\n", open(path, encoding="utf-8").read(), re.S | re.M)
+if not m:
+    sys.exit("no phase4-needs-decision block")
+class Abort(Exception):
+    pass
+def abort_with_message(msg):
+    raise Abort(msg)
+env = {"nxt": {"needs_decision": 1, "reason": "next's reason"}, "STOP_MODE": None if mode == "none" else mode, "IN_CHAIN": "1" if chain == "yes" else "",
+       "report_rows": lambda action, wanted=action: [{}] if action == wanted else [], "is_security_vulnerability": lambda r: True,
+       "abort_with_message": abort_with_message}
+try:
+    exec("while True:\n" + m.group(1), env)
+    print("goes on")
+except Abort:
+    print("no push")
+PY
+}
+while IFS='|' read -r mode chain action want; do
+  assert_eq "a row needs a decision (stop mode $mode, --in-chain $chain), a security finding as $action: $want" "$want" "$(decision "$mode" "$chain" "$action" 2>&1)"
+done <<'ROWS'
+none|no|Blocking|no push
+none|no|Needs decision|no push
+none|no|In-scope fix|goes on
+early|no|In-scope fix|no push
+early|no|Follow-up|goes on
+early|yes|In-scope fix|goes on
 ROWS
 
 # what Phase 5 writes for a clean gate: a mode that ends in a merge by a person is a --review run (or a cloud run) first

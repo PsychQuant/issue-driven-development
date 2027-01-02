@@ -2078,7 +2078,10 @@ while True:
     # >>> phase4-needs-decision
     # #676: a finding only a maintainer can settle: no fix pass, Phase 5 opens the PR, Phase 5c does not merge
     if nxt.get("needs_decision"):
-        if any(is_security_vulnerability(r) for r in report_rows(action="Blocking") + report_rows(action="Needs decision")):
+        rows = report_rows(action="Blocking") + report_rows(action="Needs decision")
+        if STOP_MODE is not None and not IN_CHAIN:   # the mode would have taken these too: see phase4-left-security (#1032)
+            rows += report_rows(action="In-scope fix")
+        if any(is_security_vulnerability(r) for r in rows):
             abort_with_message("a finding is a security vulnerability; manual intervention needed")
         STOP_REASON = nxt["reason"]
         break
@@ -2087,10 +2090,8 @@ while True:
     if STOP_MODE is not None:
         # With a stop mode (#595), attended and unattended alike: next decides, the model only fixes.
         # A round that is not recorded never fixes (verify r1 #4): an unparseable gate, or no run state, stops here.
-        if gate.status == "unparseable" or nxt.mode is None:
-            STOP_REASON = f"stop mode {STOP_MODE}: {gate.reason if gate.status == 'unparseable' else nxt.reason}"
-            break
-        if nxt.decision == "fix":
+        NOT_RECORDED = gate.status == "unparseable" or nxt.mode is None
+        if nxt.decision == "fix" and not NOT_RECORDED:
             rows = report_rows(action="Blocking") + (report_rows(action="In-scope fix") if FIX_IN_SCOPE else [])
             if any(is_security_vulnerability(r) for r in rows):
                 abort_with_message("a finding to fix is a security vulnerability; manual intervention needed")
@@ -2100,8 +2101,13 @@ while True:
         # What the mode leaves behind goes public: in the merge, or in the pull request that a --review run hands to a
         # person as awaiting acceptance (#886). A sub-run of a chain pushes nothing here.
         LEFT = report_rows(action="Blocking") + report_rows(action="In-scope fix")
-        if (nxt.merge or (REVIEW_FLAG and not IN_CHAIN)) and any(is_security_vulnerability(r) for r in LEFT):
+        # So does the pull request of every other run that stops here, whatever flags it has (#1032). When the gate could
+        # not read the report, read its rows yourself.
+        if (nxt.merge or not IN_CHAIN) and any(is_security_vulnerability(r) for r in LEFT):
             abort_with_message("a finding left when the stop mode stopped is a security vulnerability; manual intervention needed")
+        if NOT_RECORDED:
+            STOP_REASON = f"stop mode {STOP_MODE}: {gate.reason if gate.status == 'unparseable' else nxt.reason}"
+            break
         # <<< phase4-left-security
         if nxt.merge and report_rows(action="In-scope fix"):
             # Stop with a merge and findings left: do NOT change the branch (the commit that merges is the one this
