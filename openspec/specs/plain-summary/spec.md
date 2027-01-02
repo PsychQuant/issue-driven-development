@@ -69,7 +69,7 @@ tests:
 
 The fold SHALL be written as `<details>` and `<summary>name</summary>` on two lines, a blank line after them, and a blank line before and after `</details>`. Its name SHALL be one of the three above, or in English `Original text and details`, `Full diagnosis`, `Review details`. The fold of an issue body SHALL hold no other HTML.
 
-The function `folds` in `scripts/lib/current_status_splice.py` SHALL be the one reader of the fold. It takes the structure from the Markdown parser the plugin pins, so a tag in a code block or a code span is text, and a closing tag ends the `<details>` opened last. A fold without a blank line above its `</details>` SHALL be read all the same, since GitHub ends it there too. When the `python3` that runs `scripts/lib/summary_fold.py` or `scripts/clarity-rows.py` lacks that parser, the first `python3` on PATH that has it SHALL read the fold; when none has, they SHALL print no text and say what is missing.
+The function `folds` in `scripts/lib/current_status_splice.py` SHALL be the one reader of the fold. It takes the structure from the Markdown parser the plugin pins, so a tag in a code block or a code span is text, and a closing tag ends the `<details>` opened last. A fold without a blank line above its `</details>` SHALL be read all the same, since GitHub ends it there too. When the `python3` that runs `scripts/lib/summary_fold.py` or `scripts/clarity-rows.py` lacks that parser or has another version of it, the first `python3` on PATH that loads the pinned one SHALL read the fold; when none does, they SHALL print no text and say what is missing.
 
 The quotation of a discussion post SHALL stand below the fold, under a heading of its own and word for word, whatever it holds: below the fold the text of somebody else cannot end it. A quotation of another source that holds HTML stands there too; it is not changed for the rule that the fold holds no other HTML. `idd-update` treats such a body like every other one with HTML above Current Status.
 
@@ -94,8 +94,8 @@ The block that `idd-diagnose` Step 3.4 adds to a Diagnosis after it was posted S
 | has no blank line above the `</details>` of the fold | above it |
 | has no fold, or a `<details>` with another name | at the end |
 | shows the fold in a code block only, or never closes it | at the end |
-| has the fold, and the first `python3` on PATH has no parser for Markdown while a later one has | above the `</details>` of the fold |
-| has the fold, and no `python3` on PATH has the parser | nowhere: exit 4, and nothing is printed |
+| has the fold, and the first `python3` on PATH has no parser for Markdown, or another version of it, while a later one has the pinned one | above the `</details>` of the fold |
+| has the fold, and no `python3` on PATH has the parser | nowhere: the step stops and says what is missing, and the comment is as it was |
 
 #### Scenario: An issue from a discussion
 
@@ -128,23 +128,16 @@ The block that `idd-diagnose` Step 3.4 adds to a Diagnosis after it was posted S
 | another one in the fold | the new text | yes |
 
 <!-- @trace
-source: idd-352-fix2
+source: idd-352-fix3
 updated: 2027-01-02
 code:
-  - plugins/issue-driven-dev/references/plain-summary.md
-  - plugins/issue-driven-dev/references/discussions-intake.md
-  - plugins/issue-driven-dev/scripts/lib/current_status_splice.py
+  - plugins/issue-driven-dev/scripts/lib/parser_python.py
   - plugins/issue-driven-dev/scripts/lib/summary_fold.py
-  - plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-edit/SKILL.md
+  - plugins/issue-driven-dev/scripts/idd-edit-helper.py
+  - plugins/issue-driven-dev/references/plain-summary.md
   - plugins/issue-driven-dev/CHANGELOG.md
 tests:
   - plugins/issue-driven-dev/scripts/tests/plain-summary/test.sh
-  - plugins/issue-driven-dev/scripts/tests/plain-summary/random_folds.py
-  - plugins/issue-driven-dev/scripts/tests/baseline-tag-guard/test.sh
-  - plugins/issue-driven-dev/scripts/tests/gh-egress-rollout/test.sh
-  - plugins/issue-driven-dev/scripts/tests/in-place-correction/test.sh
 -->
 
 ---

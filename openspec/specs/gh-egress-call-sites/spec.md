@@ -43,31 +43,20 @@ The four writes below SHALL be dispatched by `scripts/gh-egress.sh` with `--scru
 
 | Block | Read | Wrapper | Exit | Result |
 | --- | --- | --- | --- | --- |
-| `idd-diagnose` Step 3.4 E | the comment | 0 | 0 | the comment keeps its text and gains the audit |
+| `idd-diagnose` Step 3.4 E | the comment | 0 | 0 | the comment keeps its text and gains the audit; with a deferred record in it, a summary asks a person to look at it (capability `plain-summary`) |
 | `idd-diagnose` Step 3.4 E | the comment | 10 | 10 | stderr names the status; no scratch file is left |
 | `idd-all-chain` Step 0.4 | an empty body | 0 | 0 | the body is the audit block |
 | `idd-all-chain` Step 0.4 | gh fails | not called | 0 | stderr: `proceed-anyway audit not written` |
 | `idd-all-chain` Step 0.4 | an empty body | 11 | 0 | stderr: `proceed-anyway audit not written (gh-egress exit 11)` |
 
-
 <!-- @trace
-source: idd-427-audit-read-and-write-status
-updated: 2026-12-19
+source: idd-352-fix3
+updated: 2027-01-02
 code:
-  - plugins/issue-driven-dev/rules/process-attachments.md
-  - plugins/issue-driven-dev/scripts/followup-ledger.py
   - plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md
   - plugins/issue-driven-dev/CHANGELOG.md
-  - plugins/issue-driven-dev/references/followup-ledger.md
-  - plugins/issue-driven-dev/scripts/attach-upload.py
-  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
-  - plugins/issue-driven-dev/scripts/process-attachments.sh
-  - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
 tests:
-  - plugins/issue-driven-dev/scripts/tests/followup-ledger/test.sh
   - plugins/issue-driven-dev/scripts/tests/gh-egress-rollout/test.sh
-  - plugins/issue-driven-dev/scripts/tests/attach-upload/test.sh
-  - plugins/issue-driven-dev/scripts/tests/process-attachments/test.sh
 -->
 
 ---
@@ -370,33 +359,30 @@ A step that reads an issue body or a comment, adds a block and writes the whole 
 | `idd-issue` `--parent` handler | an empty body | 0 | the body gets the entry of the child |
 | `idd-issue` `--blocked-by` handler, Layer 2 | gh fails | 0 | nothing is written; stderr names the child; the native dependency is still tried |
 | `idd-issue` `--blocked-by` handler, Layer 2 | the child, edited after it was created | 0 | the edit stays, the blockquote lines come before it |
-| `idd-issue` Step 4.6, after a failed `/idd-clarify` | the body | 0 | the body keeps its text and gains the placeholder |
+| `idd-issue` Step 4.6, after a failed `/idd-clarify` | the body | 0 | the body keeps its text and gains the placeholder, and a summary asks for the answer (capability `idd-clarify`) |
 | `idd-issue` Step 4.6, after a failed `/idd-clarify` | gh fails | 0 | nothing is written; stderr says so, and Step 4.7 follows |
 
 <!-- @trace
-source: idd-833-blocked-by-reads-the-child
-updated: 2026-12-20
+source: idd-352-fix3
+updated: 2027-01-02
 code:
-  - plugins/issue-driven-dev/scripts/lib/attachment_links.py
-  - plugins/issue-driven-dev/scripts/find-idd-config.sh
-  - plugins/issue-driven-dev/scripts/process-attachments.sh
   - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
+  - plugins/issue-driven-dev/CHANGELOG.md
 tests:
+  - plugins/issue-driven-dev/scripts/tests/gh-egress-rollout/test.sh
   - plugins/issue-driven-dev/scripts/tests/blocked-by-handler/test.sh
-  - plugins/issue-driven-dev/scripts/tests/process-attachments/test.sh
-  - plugins/issue-driven-dev/scripts/tests/find-idd-config/test.sh
 -->
 
 ---
 ### Requirement: An issue body is not changed on its way through a skill
 
-A block of a skill that reads an issue body, changes one place in it and writes the whole body back SHALL give the same result in bash and in zsh, and every byte outside that place SHALL be the byte that was read, except line breaks at the end of the body. `idd-all-chain` (the proceed-anyway audit) SHALL compose the new body with `scripts/issue-body.py`, and `idd-clarify --status` with `scripts/clarity-rows.py`. No block in a skill, a reference or a rule SHALL pass a variable into a pipe through `echo`: the `echo` of zsh reads backslash sequences in its argument. What `gh` prints on stderr SHALL NOT become part of a body that is written back.
+A block of a skill that reads an issue body, changes one place in it and writes the whole body back SHALL give the same result in bash and in zsh, and every byte outside that place SHALL be the byte that was read, except line breaks at the end of the body. `idd-all-chain` (the proceed-anyway audit) SHALL compose the new body with `scripts/issue-body.py`, and `idd-clarify --status` with `scripts/clarity-rows.py`. In a body with a summary, the item that says what a person has to do belongs to the place that `idd-clarify --status` changes (capability `idd-clarify`, requirement "The summary of an issue body follows its Clarity rows"). No block in a skill, a reference or a rule SHALL pass a variable into a pipe through `echo`: the `echo` of zsh reads backslash sequences in its argument. What `gh` prints on stderr SHALL NOT become part of a body that is written back.
 
 `clarity-rows.py apply` SHALL exit 3 when the body has no `### Clarity Surface` block and 4 when the row does not exist, and SHALL print no body in either case; the skill then writes nothing.
 
 #### Scenario: A body with LaTeX in it
 
-- **GIVEN** an issue body that holds `$\nu \equiv \theta$` and `$a \cdot b$`, a Clarity Surface table and a Current Status
+- **GIVEN** an issue body without a summary that holds `$\nu \equiv \theta$` and `$a \cdot b$`, a Clarity Surface table and a Current Status
 - **WHEN** the audit block of `idd-all-chain`, or Steps 3, 5b and 6 of `idd-clarify --status resolved=1,…`, run in zsh
 - **THEN** the body that is sent differs from the body that was read only in the audit block, or only in the Status cell of row 1
 
@@ -406,34 +392,20 @@ A block of a skill that reads an issue body, changes one place in it and writes 
 | --- | --- |
 | `idd-all-chain` audit | the body that was read, with the audit block above its first `---` |
 | `idd-clarify --status`, row 1, a reason with `\cdot`, `\nu` and a bar | one cell changed; the bar is written `\|` |
+| `idd-clarify --status`, row 2, the last one without an answer, in a body with a summary | that cell and the item of the summary changed, nothing else |
 | `idd-clarify --status`, row 9 of 2 | exit 1, nothing sent, stderr names `rows 1..2` |
 | `idd-clarify --status`, the read fails | exit 1, nothing sent |
 | `idd-diagnose` Step 0.5, unattended, the table stands after a `\cdot` | refused with `SURFACED=2` |
 
 <!-- @trace
-source: idd-802-body-bytes
-updated: 2026-12-20
+source: idd-352-fix3
+updated: 2027-01-02
 code:
-  - plugins/issue-driven-dev/CHANGELOG.md
-  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-config/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-comment/SKILL.md
-  - plugins/issue-driven-dev/references/agent-routing.md
-  - plugins/issue-driven-dev/scripts/issue-body.py
-  - plugins/issue-driven-dev/references/pr-flow.md
-  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
+  - plugins/issue-driven-dev/scripts/clarity-rows.py
   - plugins/issue-driven-dev/skills/idd-clarify/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
-  - plugins/issue-driven-dev/references/cross-repo-cwd.md
-  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
-  - plugins/issue-driven-dev/references/external-agent-delegation.md
+  - plugins/issue-driven-dev/CHANGELOG.md
 tests:
-  - plugins/issue-driven-dev/scripts/tests/branch-slug/test.sh
   - plugins/issue-driven-dev/scripts/tests/issue-body/test.sh
-  - plugins/issue-driven-dev/scripts/tests/clarity-block-and-row/test.sh
-  - plugins/issue-driven-dev/scripts/tests/gh-egress-rollout/test.sh
-  - plugins/issue-driven-dev/scripts/tests/discussion-metadata/test.sh
 -->
 
 ---

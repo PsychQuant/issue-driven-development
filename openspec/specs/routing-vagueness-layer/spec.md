@@ -266,7 +266,7 @@ code:
 ---
 ### Requirement: Audit trail SHALL be appended to Diagnosis comment
 
-The skill SHALL PATCH the just-posted Diagnosis comment to append a `### Vagueness Pre-check` section regardless of whether Layer V triggered, recording: (a) V1 and V4 scores with one-sentence reasoning each, (b) whether Layer V triggered, (c) the user's choice and resulting routing effect. When Layer V did not trigger (both axes ≤ 3), the section SHALL still be present and SHALL show the scores plus the explicit note `not triggered`.
+The skill SHALL PATCH the just-posted Diagnosis comment to append a `### Vagueness Pre-check` section regardless of whether Layer V triggered, recording: (a) V1 and V4 scores with one-sentence reasoning each, (b) whether Layer V triggered, (c) the user's choice and resulting routing effect. When Layer V did not trigger (both axes ≤ 3), the section SHALL still be present and SHALL show the scores plus the explicit note `not triggered`. In a Diagnosis with the fold of capability `plain-summary` the section SHALL be the last one in that fold, in one without it the last one of the comment. When no `python3` on PATH has the Markdown parser the comment stays as it is, and the step says so (capability `mention-markdown-safety`).
 
 #### Scenario: Triggered case includes user choice
 
@@ -278,30 +278,22 @@ The skill SHALL PATCH the just-posted Diagnosis comment to append a `### Vaguene
 - **WHEN** V1 = 2 and V4 = 3 (neither above threshold)
 - **THEN** the Diagnosis comment is PATCHed to include a `### Vagueness Pre-check` section with both scores, reasoning, and `triggered: no — both axes ≤ 3`
 
+##### Example: what the section says
+
+| V1, V4 | The section holds |
+| --- | --- |
+| 5, 4, and the choice `clarify now` | both scores with their reasons, `Triggered: yes (max=5)`, the choice, its effect |
+| 2, 3 | both scores with their reasons, `Triggered: no — both axes ≤ 3` |
 
 <!-- @trace
-source: add-vagueness-layer-routing
-updated: 2026-05-04
+source: idd-352-fix3
+updated: 2027-01-02
 code:
-  - .spectra.yaml
-  - .agents/skills/spectra-apply/SKILL.md
-  - .agents/skills/spectra-archive/SKILL.md
-  - plugins/issue-driven-dev/.claude-plugin/plugin.json
   - plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md
-  - plugins/issue-driven-dev/MANIFESTO.md
-  - .agents/skills/spectra-audit/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
-  - .agents/skills/spectra-discuss/SKILL.md
-  - .agents/skills/spectra-commit/SKILL.md
-  - .agents/skills/spectra-propose/SKILL.md
-  - .agents/skills/spectra-ingest/SKILL.md
-  - .agents/skills/spectra-debug/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
   - plugins/issue-driven-dev/CHANGELOG.md
-  - .agents/skills/spectra-ask/SKILL.md
-  - plugins/issue-driven-dev/rules/sdd-integration.md
-  - CLAUDE.md
-  - AGENTS.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/gh-egress-rollout/test.sh
+  - plugins/issue-driven-dev/scripts/tests/plain-summary/test.sh
 -->
 
 ---
