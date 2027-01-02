@@ -53,8 +53,9 @@ for t in /idd-all idd-all /issue-driven-dev:idd-all issue-driven-dev:idd-all; do
 done
 printf '{"type":"user","message":{"role":"user","content":[{"type":"text","text":"<command-name>/idd-close</command-name>\\n<command-message>idd-close</command-message>"}]}}\n' > "$W/t"
 run "$W/t"; assert_eq "...also in a list of texts, the name first" idd-close "$(names)"
-{ called idd-list; printf 'not json "Skill"\n{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Sk'; } > "$W/t"
-run "$W/t"; assert_eq "a line it cannot read is left out, the others count" idd-list "$(names)"
+deep() { python3 -I -c 'print("""{"type":"user","text":"<command-name>","deep":""" + "[" * 100000 + "]" * 100000 + "}")'; }
+{ printf 'not json "Skill"\n'; deep; called idd-list; deep; printf 'not json "Skill"\n{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Sk'; } > "$W/t"
+run "$W/t"; assert_eq "lines it cannot read, before and after: they are left out, the others count" idd-list "$(names)"
 
 echo "silent"
 called idd-all > "$W/used"
@@ -70,6 +71,10 @@ for s in startup resume clear fork ''; do run "$W/used" "$s"; [ -n "$s" ] || raw
 run "$W/t"; silent "a text that only mentions a skill, and a skill that a subagent used"
 
 echo "never fails"
+if [ -c /dev/full ]; then   # not on macOS
+  printf '{"source":"compact","transcript_path":"%s"}' "$W/used" | python3 -I "$HOOK" > /dev/full 2> "$W/err"; RC=$?
+  assert_eq "the line cannot be written: exit 0" "0|" "$RC|$(cat "$W/err")"
+fi
 ln -s "$W/used" "$W/link"; run "$W/link"; silent "the transcript is a symlink"
 mkfifo "$W/fifo"; exec 8<>"$W/fifo"; cat "$W/used" >&8; run "$W/fifo"; exec 8>&-; silent "...a pipe, also with text in it"
 run "$W"; silent "...a folder"
@@ -104,12 +109,13 @@ assert_output_grep "no line is lost where the two parts meet" "meet: idd-verify,
 echo "wired"
 WIRED=$(python3 -I - "$PLUGIN/hooks/hooks.json" <<'PY'
 import json, sys
-want = {"type": "command", "command": 'python3 "${CLAUDE_PLUGIN_ROOT}/hooks/compact-skill-note.py"', "timeout": 5}
+want = {"type": "command", "command": 'python3 -I "${CLAUDE_PLUGIN_ROOT}/hooks/compact-skill-note.py"', "timeout": 5}
 hooks = json.load(open(sys.argv[1]))["hooks"]
-print([(event, e.get("matcher")) for event, entries in hooks.items() for e in entries for h in e.get("hooks", []) if h == want])
+print([(event, e.get("matcher"), h == want) for event, entries in hooks.items() for e in entries for h in e.get("hooks", [])
+       if "compact-skill-note" in json.dumps(h)])
 PY
 )
-assert_eq "hooks.json runs it on SessionStart after a compaction, and nowhere else" "[('SessionStart', 'compact')]" "$WIRED"
+assert_eq "hooks.json runs it on SessionStart after a compaction, and nowhere else" "[('SessionStart', 'compact', True)]" "$WIRED"
 
 print_summary "compact-skill-note (#905)"
 exit $?

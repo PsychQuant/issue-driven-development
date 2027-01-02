@@ -69,7 +69,7 @@ def used(path):
             continue
         try:
             d = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):                  # RecursionError: nested very deep
             continue
         for name in started(d) if isinstance(d, dict) else []:
             skill = known.get(name) if isinstance(name, str) else None
@@ -87,7 +87,7 @@ def main():
         note = ("IDD（#905）：context 剛壓縮過，只留下每份 skill 的開頭，較早用的可能整份不見。這個 session 用過的 IDD skill："
                 "%s。不要憑摘要的記憶做：做每一步之前，先讀那一節。`%s` 印目錄，後面加上標題的開頭（用引號包起來）就印那一節；"
                 "別的 skill 換掉最後的名稱。\n" % ("、".join(skills), command))
-        sys.stdout.buffer.write(note.encode("utf-8"))
+        os.write(1, note.encode("utf-8"))                      # no buffer that would fail again when Python ends
 
 
 if __name__ == "__main__":

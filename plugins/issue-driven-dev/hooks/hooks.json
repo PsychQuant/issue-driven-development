@@ -9,7 +9,7 @@
       {
         "matcher": "compact",
         "hooks": [
-          { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/compact-skill-note.py\"", "timeout": 5 }
+          { "type": "command", "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/hooks/compact-skill-note.py\"", "timeout": 5 }
         ]
       }
     ],

@@ -48,7 +48,7 @@ ok = (
     and every[0]["hooks"][0].get("command")
         == '"${CLAUDE_PLUGIN_ROOT}/hooks/session-start-commit-rule.sh"'
     and compact[0]["hooks"][0].get("command")
-        == 'python3 "${CLAUDE_PLUGIN_ROOT}/hooks/compact-skill-note.py"'
+        == 'python3 -I "${CLAUDE_PLUGIN_ROOT}/hooks/compact-skill-note.py"'
 )
 print("yes" if ok else "no")
 PYEOF
