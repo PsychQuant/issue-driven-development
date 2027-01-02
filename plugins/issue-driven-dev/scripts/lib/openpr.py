@@ -20,7 +20,7 @@ import commentauthor
 import diagnosis
 import intent
 import reststate
-from ghread import Stop, Unread, gh_json, gh_paginated, in_window, operator_login, ts
+from ghread import Stop, Unread, gh_json, gh_paginated, in_window, operator_login
 
 # ── what its text says ─────────────────────────────────────────────────────
 
@@ -176,14 +176,8 @@ def check_people(repo, number, me):
 def window(comments, opened):
     """(since, id) — from when on what is said about the issue counts as new to the pull request opened at `opened` (seconds):
     its newest trusted Diagnosis when that is older than the pull request (`id` is that comment), else the pull request."""
-    rule, newest = commentauthor.Rule(operator_login), None
-    for c in comments:
-        if diagnosis.is_diagnosis(c.get("body")) and rule.counts(c):
-            newest = c
-    at = ts(newest.get("created_at")) if newest else 0
-    if newest and not at:
-        raise Unread("could not read when the Diagnosis was posted")
-    return (at, newest.get("id")) if newest and at <= opened else (opened, None)
+    found = intent.newest_diagnosis(comments, operator_login)
+    return found if found and found[0] <= opened else (opened, None)
 
 
 def check_talk(repo, number, me, opened, since, known, comments, meta):

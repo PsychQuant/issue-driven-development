@@ -48,7 +48,7 @@ idd-diagnose (in issue-driven-dev) ─→ ~/bin/idd-route recommend ...
                                             └─→ stdout JSON {recommended, confidence, ...}
 ```
 
-The `issue-driven-dev` skills invoke the binary at `~/bin/idd-route` directly (NOT via `${CLAUDE_PLUGIN_ROOT}/../idd-route/bin/...`) — decouples plugin path layout from skill code; idd-route binary can also be installed via `cli-tools:cli-install` for non-IDD users.
+The `issue-driven-dev` skills invoke the binary at `~/bin/idd-route` directly (NOT via `${CLAUDE_PLUGIN_ROOT}/../idd-route/bin/...`) — decouples plugin path layout from skill code; idd-route binary can also be installed via `harness-devtools:cli-install` for non-IDD users.
 
 ## Three-tier config injection
 

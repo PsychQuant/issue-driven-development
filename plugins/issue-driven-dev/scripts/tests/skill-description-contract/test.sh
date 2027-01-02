@@ -163,6 +163,9 @@ assert_output_grep "E6 idd-all: it synchronises before the action items" 'Action
 for n in idd-diagnose idd-comment; do
   refute_output_grep "E6 $n: no manual equivalent" '手動執行 `/idd-update' "$SKILLS_DIR/$n/SKILL.md"
 done
+# a text that a skill prints for a person holds no command line that calls idd-update (the Spectra hand-off of idd-diagnose did)
+assert_eq "E6 no skill or reference prints /idd-update for a person to run" "" \
+  "$(grep -rnE '^[> ]*/idd-update #' "$SKILLS_DIR" "$PLUGIN_ROOT/references" | cut -c1-160)"
 refute_output_grep "E6 idd-list: no line sends a person to idd-update" '先跑 `/idd-update' "$L"
 MEETING=$(grep -F '| `TYPE=meeting` · `VEXIT=0` |' "$SKILLS_DIR/idd-plan/SKILL.md")
 assert_grep "E6 idd-plan: a meeting is synchronised before a plan is written" '先同步再決定' "$MEETING"

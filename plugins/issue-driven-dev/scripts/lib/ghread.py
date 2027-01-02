@@ -131,6 +131,19 @@ def run_cmd(cmd, cwd=None, stdin=None):
     return proc.returncode, proc.stdout, proc.stderr
 
 
+def why_unread(exc):
+    """What GitHub, or this file, said when a read failed, in one short line: the part of an Unread or Stop after what was
+    read (`gh: Not Found (HTTP 404)`)."""
+    text = str(exc)
+    return " ".join((text.split(": ", 1)[1] if text.startswith("could not read ") and ": " in text else text).split())[:300]
+
+
+def refused(why):
+    """Whether a reason of why_unread is GitHub refusing this account (403, or 404 for what it may not see): asking again
+    does not help until the token may read it. A 403 for a rate limit is none."""
+    return bool(re.search(r"\(HTTP 40[34]\)", why)) and "rate limit" not in why.lower()
+
+
 def gh_json(args, what):
     rc, out, err = run_cmd([GH] + args)
     if rc != 0:
@@ -358,23 +371,21 @@ def never_started(repo, sha, check):
     and in every doubt (#888, #900). All of these must hold (a closed list): the check comes from a workflow run (a commit status has no
     event) and links to a job of this repository; that job is the check's (its name, this commit, the run of the link,
     completed, the conclusion the check shows); it has no step at all; and an annotation of its check run says that it was
-    not started. How long it took is no evidence. What cannot be read counts as a check that failed."""
+    not started. How long it took is no evidence. Raises Stop when GitHub did not give the job or its annotations: that is
+    neither of the two."""
     link = JOB_LINK_RE.fullmatch(str(check.get("link") or ""))
     if not link or not check.get("event") or link.group(1).lower() != repo.lower():
         return None
     run, job_id = link.group(2), link.group(3)
-    try:
-        job = gh_json(["api", f"repos/{repo}/actions/jobs/{job_id}"], f"the job {job_id}")
-        if not isinstance(job, dict) or job.get("steps") != [] \
-                or [job.get(k) for k in ("name", "head_sha", "status")] != [check.get("name"), sha, "completed"] \
-                or [str(job.get(k)) for k in ("id", "run_id")] != [job_id, run] \
-                or job.get("conclusion") != JOB_CONCLUSION.get(check.get("bucket")) \
-                or not str(job.get("check_run_url")).endswith(f"/check-runs/{job_id}"):
-            return None
-        said = gh_paginated(f"repos/{repo}/check-runs/{job_id}/annotations?per_page=100", "map(.message)",
-                            f"the annotations of the job {job_id}")
-    except Stop:
+    job = gh_json(["api", f"repos/{repo}/actions/jobs/{job_id}"], f"the job {job_id}")
+    if not isinstance(job, dict) or job.get("steps") != [] \
+            or [job.get(k) for k in ("name", "head_sha", "status")] != [check.get("name"), sha, "completed"] \
+            or [str(job.get(k)) for k in ("id", "run_id")] != [job_id, run] \
+            or job.get("conclusion") != JOB_CONCLUSION.get(check.get("bucket")) \
+            or not str(job.get("check_run_url")).endswith(f"/check-runs/{job_id}"):
         return None
+    said = gh_paginated(f"repos/{repo}/check-runs/{job_id}/annotations?per_page=100", "map(.message)",
+                        f"the annotations of the job {job_id}")
     for message in said:
         found = NOT_STARTED_RE.match(message) if isinstance(message, str) else None
         if found:
@@ -430,12 +441,15 @@ def not_cleared(repo, sha, runs, known):
     and `gh pr checks` then lists one of them. So a pass clears another run only when it is shown to be of the same job run
     again. These count: every job of the name in the newest attempt of a workflow run passed, they are at least as many as
     in the attempt of the run to clear, and that newest attempt is a later one of the same workflow run, or is of a newer
-    run of the same workflow, event and branch. What cannot be read clears nothing."""
+    run of the same workflow, event and branch. An answer that says less clears nothing; Unread is raised when GitHub gave
+    none."""
     ended_badly = [r for r in runs if r.get("status") == "completed" and r.get("conclusion") not in FOUND_NOTHING]
     if not ended_badly:
         return set()
     try:
         place = {r["id"]: job_attempt(repo, sha, r, known) for r in runs}
+    except Unread:
+        raise
     except Stop:
         return {r["id"] for r in ended_badly}
     jobs = {}   # workflow run → attempt → how the jobs of the name ended
@@ -451,6 +465,8 @@ def not_cleared(repo, sha, runs, known):
         try:
             return any(workflow_place(repo, sha, r, known)[0] == workflow_place(repo, sha, run_id, known)[0]
                        and workflow_place(repo, sha, r, known)[1] > workflow_place(repo, sha, run_id, known)[1] for r in others)
+        except Unread:
+            raise
         except Stop:
             return False
     return {r["id"] for r in ended_badly if not cleared(*place[r["id"]])}
@@ -464,7 +480,7 @@ def earlier_failures(repo, sha, passed, running, jobs, known):
     ({name: how it ended} for the names with a run that ended in any way but FOUND_NOTHING and is not one that GitHub
     never started, the names with a run that has not ended, and [name, what GitHub says, workflow run, job] of the runs
     of names in `passed` that GitHub never started). `jobs`: ids of jobs of this commit; an answer without one
-    of them is not whole. Raises Stop when the list cannot be read whole."""
+    of them is not whole. Raises Stop when the list, or what GitHub says of a run on it, cannot be read whole."""
     what = f"every check run of {sha[:7]}"
     answer = gh_paginated(f"repos/{repo}/commits/{sha}/check-runs?filter=all&per_page=100", RUNS_JQ, what)
     totals, runs = [x for x in answer if not isinstance(x, dict)], [x for x in answer if isinstance(x, dict)]

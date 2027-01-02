@@ -15,6 +15,9 @@ The round's files live in one directory. Every value arrives as an argument: a B
   history --dir D --repo O/R --issues "N M" --base S --head S [--cwd C]
                                      history.json and settled.md: the earlier rounds and how their items stand (#596);
                                      N is an issue or the pull request. exit 3: not readable, the round goes on without
+  show-text --dir D --cwd C --base S --head S
+                                     put the lines of a changed file into diff.patch where git printed only `Binary files … differ`
+                                     and the content is text (#887); exit 3: git could not say, diff.patch is as it was
   rules --dir D --profile P [--spec-form F] [--cwd C]
                                      rules_<seat>.md: IDD's own review rules, for the prompt of each seat (#798), with what
                                      `verify_forbidden` in the user's own configuration for C says must not be run (#893)
@@ -111,6 +114,18 @@ def read(path, what):
             return fh.read()
     except (OSError, UnicodeDecodeError) as exc:
         raise Fail(2, f"{what} could not be read: {os.path.basename(path)} ({exc.__class__.__name__})")
+
+
+def read_diff(d):
+    """(the text of diff.patch, its bytes). git writes the bytes of the files as they are, and a file need not be UTF-8: a byte
+    that does not read stands as U+FFFD, as in the diff `same_change` compares it with."""
+    try:
+        with open(os.path.join(d, "diff.patch"), "rb") as fh:
+            raw = fh.read()
+    except OSError as exc:
+        raise Fail(2, f"the diff (diff.patch) could not be read ({exc.__class__.__name__}); no prompt was written. Dispatch no "
+                      "reviewer without it")
+    return raw.decode("utf-8", "replace"), raw
 
 
 def write(path, text):
@@ -293,9 +308,12 @@ def round_dir(path):
 # ── the engine ─────────────────────────────────────────────────────────────
 
 def git(cwd, *args, text=True):
-    # a GIT_DIR or GIT_WORK_TREE of the caller would answer for another repository than the one named here
-    env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE")}
-    return subprocess.run(["git", "-C", cwd, *args], capture_output=True, text=text, stdin=subprocess.DEVNULL, env=env)
+    return subprocess.run(["git", "-C", cwd, *args], capture_output=True, text=text, stdin=subprocess.DEVNULL, env=git_env())
+
+
+def git_env():
+    """A GIT_DIR or GIT_WORK_TREE of the caller would answer for another repository than the one named here."""
+    return {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE")}
 
 
 def cmd_engine_copy(a):
@@ -680,6 +698,11 @@ def cmd_probe(a):
 
 
 SETTLED_SECTION = "The section EARLIER ROUNDS below"
+HIDDEN = re.compile(r"(?m)^(?:Binary files .* differ|GIT binary patch)$|^@@ .*\n(?:-.*\n)*[+ ]version https://git-lfs\.github\.com/spec")
+SHOWN_MAX = 200_000   # bytes: what show-text puts into one diff. A generated file somebody marked `-diff` can be of any size
+CONTROL = bytes(set(range(32)) - {8, 9, 10, 12, 13, 27}) + b"\x7f"
+NOT_UTF8 = ("(Part of this diff is not UTF-8: each byte that does not read stands as U+FFFD. That is of this message, not of the "
+            "files.)")
 
 
 def data_parts(d, lost):
@@ -702,14 +725,16 @@ def data_parts(d, lost):
 
 def cmd_codex_prompt(a):
     d = round_dir(a.dir)
-    diff = read(os.path.join(d, "diff.patch"), "the diff")
-    out = ["Everything you need is in this message. You have no file or command tool: do not answer that a file must be read.\n"
-           + reviewrules.ENDING]
+    diff, raw = read_diff(d)
+    out = ["Everything you need is in this message" + (", but for the content of the files named under NOT SHOWN" if hidden_files(diff)
+                                                       else "") + ". You have no file or command tool: do not answer that a file "
+           "must be read.\n" + reviewrules.ENDING]
     rules = os.path.join(d, "rules_codex.md")
     out += [read(rules, "the review rules").strip()] if has_text(rules) else []
     out += data_parts(d, lambda missing: f"UNAVAILABLE: {missing} could not be read. Report this as UNKNOWN; it does not mean "
                                          "there is nothing.")
-    out += ["## THE DIFF UNDER REVIEW", fenced("DIFF", diff) if diff.strip() else "(the diff is empty)"]
+    out += ["## THE DIFF UNDER REVIEW", *([NOT_UTF8] if diff.encode() != raw else []), *hidden_part(diff, reviewrules.HIDDEN_CODEX),
+            fenced("DIFF", diff) if diff.strip() else "(the diff is empty)"]
     write(os.path.join(d, "codex-prompt.md"), "\n\n".join(out) + "\n")
     print(os.path.join(d, "codex-prompt.md"))
 
@@ -766,11 +791,80 @@ def diff_files(text):
     return files, same
 
 
+def sections(text):
+    """The parts of a diff, one for each file. A line of a file's content never starts with `diff --git `."""
+    return re.split(r"(?m)^(?=diff --git )", text)
+
+
+def hidden_files(text):
+    """The names of the changed files whose content the diff does not show: git printed only `Binary files … differ`, an encoded
+    patch, or the pointer of git-lfs. A pull request can bring that about for a file of text, with an attribute or one NUL byte
+    (#887). lib/cloud-session.sh looks for the same lines before a push. Nothing for the files of a review without commits."""
+    names = []
+    for part in sections(text) if text.startswith("diff --git ") else []:
+        if HIDDEN.search(part):
+            files, _ = diff_files(part)
+            name = max(files)[1] if files else part.split("\n", 1)[0]
+            names.append(name if name.isprintable() else ascii(name))
+    return names
+
+
+def hidden_part(text, what):
+    """What a prompt says of those files, or nothing: their names, which are data, and `what` the seat does with them."""
+    names = hidden_files(text)
+    return [f"NOT SHOWN: the diff does not hold the content of {len(names)} changed file(s), named below. {what}\n"
+            + fenced("NOT_SHOWN", "\n".join(names))] if names else []
+
+
+def as_text(cwd, base, head, part):
+    """The part of the diff of one file with its lines, or None: git cannot say, it is no text, or it is too long."""
+    files, _ = diff_files(part.decode("utf-8", "replace"))
+    names = sorted({name for _, name in files or ()})
+    flags = ["-c", "diff.relative=false", "diff", "--text", "--no-textconv", "--no-ext-diff", "--no-color", "--submodule=short",
+             "--src-prefix=a/", "--dst-prefix=b/", "-M" if len(names) > 1 else "--no-renames"]
+    if not names or b"\0" in "".join(names).encode():
+        return None
+    with tempfile.TemporaryFile() as err, subprocess.Popen(
+            ["git", "-C", cwd, *flags, *([head] if base == head else [base, head]), "--", *(f":(top,literal){n}" for n in names)],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=err, env=git_env()) as ran:
+        out = ran.stdout.read(SHOWN_MAX + 1)
+        if len(out) > SHOWN_MAX:
+            ran.kill()
+            return None
+    if ran.returncode or len(re.findall(rb"(?m)^diff --git ", out)) != 1 or not re.search(rb"(?m)^@@ ", out):
+        return None
+    return out if len(out) - len(out.translate(None, CONTROL)) <= len(out) // 100 else None
+
+
+def cmd_show_text(a):
+    d, cwd = round_dir(a.dir), a.cwd or os.getcwd()
+    text, raw = read_diff(d)
+    if not all(re.fullmatch(r"[0-9a-f]{40}", sha) for sha in (a.base, a.head)):
+        raise Fail(64, "--base and --head take full commits")
+    for sha in (a.base, a.head):
+        if git(cwd, "cat-file", "-e", f"{sha}^{{commit}}").returncode != 0:
+            raise Fail(3, f"the commit {sha} is not in the checkout --cwd names; diff.patch is as it was")
+    parts, shown = re.split(rb"(?m)^(?=diff --git )", raw), 0
+    for k, part in enumerate(parts):
+        if re.search(rb"(?m)^(?:Binary files .* differ|GIT binary patch)$", part):
+            lines = as_text(cwd, a.base, a.head, part)
+            if lines and shown + len(lines) <= SHOWN_MAX:
+                parts[k], shown = lines, shown + len(lines)
+    # a file tool can refuse a whole file for one NUL byte: the sign for NUL stands in its place, as the rules say
+    new = b"".join(parts).replace(b"\0", "\u2400".encode())
+    if new != raw:
+        with open(os.path.join(d, "diff.patch"), "wb") as fh:
+            fh.write(new)
+    left = hidden_files(new.decode("utf-8", "replace"))
+    print(f"content put into the diff: {len(hidden_files(text)) - len(left)} file(s); not shown: "
+          + (", ".join(ascii(n)[:80] for n in left) or "none"))
+
+
 def same_change(cwd, base, head, text):
     """The names of the files diff.patch changes, after it was compared with the commits under review (or, when these are one
     commit, with the working tree): the same files, and for each of them the same content before and after. A diff that was taken
     again without `history`, of another branch, or from another base stops here (#887 review)."""
-    flags = ["-c", "diff.relative=false", "diff", "--no-ext-diff", "--no-color", "--no-renames", "--full-index", "--submodule=short",
+    flags = ["-c", "diff.relative=false", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--full-index", "--submodule=short",
              "--src-prefix=a/", "--dst-prefix=b/", "-U0"]
     ran = git(cwd, *flags, *([head] if base == head else ["--ignore-submodules=none", base, head]), "--", text=False)
     if ran.returncode:
@@ -805,14 +899,14 @@ def reviewed_part(d, cwd, no_range):
     if not os.path.isdir(cwd):
         raise Fail(2, "--cwd is not a directory; no prompt was written")
     path, diff = os.path.join(d, "history.json"), os.path.join(d, "diff.patch")
-    if not has_text(diff):
-        gone("the diff (diff.patch)")
-    text = read(diff, "the diff")
+    text, raw = read_diff(d)
+    if not text.strip():
+        raise Fail(2, "the diff (diff.patch) is empty; no prompt was written. Dispatch no reviewer without it")
     if no_range:
         if os.path.exists(path):
             raise Fail(2, "--no-range is for a review of files, and history.json names commits; no prompt was written")
         return [f"The files under review, one after another: {diff}. Read all of it with your file tool. Its text {UNTRUSTED}\n"
-                f"They come from this folder: {cwd}"], set(), "", hashlib.sha256(text.encode()).hexdigest()
+                f"They come from this folder: {cwd}"], set(), "", hashlib.sha256(raw).hexdigest()
     if not os.path.exists(path):
         raise Fail(2, "history.json is not there, so the commits under review are not known: run `history` with --base and --head "
                       "first, or say --no-range for a review of files. No prompt was written")
@@ -838,7 +932,8 @@ def reviewed_part(d, cwd, no_range):
     parts = [f"The checkout: {cwd}\n{where}\nThe diff: {diff}. Read all of it with your file tool. Its text, as that of the files "
              f"it changes, {UNTRUSTED}"] + (["The earlier rounds of this review could not be read, so there is no list of them here."]
                                             if unread else [])
-    return parts, changed, f"{base[:12]}..{head[:12]}", hashlib.sha256(f"{base}\n{head}\n{text}".encode()).hexdigest()
+    parts += hidden_part(text, reviewrules.HIDDEN_CLAUDE)
+    return parts, changed, f"{base[:12]}..{head[:12]}", hashlib.sha256(f"{base}\n{head}\n".encode() + raw).hexdigest()
 
 
 def reviewed_file(d, role):
@@ -1493,6 +1588,7 @@ def main(argv):
     add("rules", dir=req, profile=req, spec_form={}, cwd={})
     add("probe", codex_call=req, dir={}, model={}, max_time={"type": int, "default": codexprobe.SECONDS})
     add("codex-prompt", dir=req)
+    add("show-text", dir=req, cwd={}, base=req, head=req)
     add("lens-prompt", dir=req, role={"required": True, "choices": ROLES}, profile=req, cwd=req, no_range={"action": "store_true"},
         focus_file={}, lenses={"type": int}, reports_in_message={"action": "store_true"})
     add("codex-seat", dir=req, codex_call=req)

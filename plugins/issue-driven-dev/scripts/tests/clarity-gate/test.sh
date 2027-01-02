@@ -341,6 +341,7 @@ if [ "$G_SAFE" = 1 ]; then
   step "$TMP/body-open"
   assert_exit "G6 a row with Status open → the step stops" 1 "$RC"
   assert_grep "G7 … with the reader's verdict line" "clarity #42: VERDICT=refuse" "$OUT"
+  assert_grep "G7b … and the last line is the one /idd-all ends its run on (#422)" "Diagnose stopped: clarity — #42 " "$(printf '%s\n' "$OUT" | tail -n 1)"
   printf '%s\n' "$H4" "| a | x | ? | resolved @ 2026-09-08T09:00:00Z |" > "$TMP/body-ok"
   step "$TMP/body-ok"
   assert_exit "G8 all rows resolved → the step goes on" 0 "$RC"

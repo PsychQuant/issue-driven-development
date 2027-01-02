@@ -19,6 +19,7 @@
 # Stdout: JSON
 #   {"repo":..., "truncated":bool, "errors":[...], "limits":[...],
 #    "issues":{"<N>":{"verdict":"blocked|resume|unknown|clear","reason":...,"evidence":[{"kind":"E1",...}]}}}
+# "errors" names every read that failed, also one of a single issue whose verdict other evidence decides.
 # "limits" (#940) names those of "errors" that are a limit of this check (a list that is longer than what is read) and
 # not a read that failed: reading again changes nothing about them.
 # Exit: 0 a result was produced (including `unknown` verdicts) · 1 no result could be produced · 2 usage error
@@ -201,6 +202,7 @@ if merged_cut:
         errors.append("merged PR list was not ordered newest-created first; the issue's creation time cannot bound it")
         limits.append(errors[-1])
 merged_cut_matters = False
+unread_of_issue = []   # reads that failed for one issue: they go into errors after the loop, and decide nothing about another issue
 
 
 def merged_cut_covers(created):
@@ -404,6 +406,7 @@ for n in issues:
         if trusted is None:
             issue_errs.append(f"the author of issue #{n} could not be read; what its body names "
                               f"({', '.join('PR #%d' % p['number'] for p in named)}) was not counted")
+            unread_of_issue.append(issue_errs[-1])
         for p in named:
             ev.append({"kind": "E7", "ref": f"PR #{p['number']}", "pr": p["number"], "head": p["headRefName"],
                        "url": p.get("url"), "own": own(p["headRefName"], n), "trusted": bool(trusted)})
@@ -424,6 +427,7 @@ for n in issues:
             except issueprs.Unread as exc:
                 unread = f"{which} pull requests of origin ({name}) could not be read: {issueprs.shown(exc, 160)}"
                 issue_errs.append(unread)
+                unread_of_issue.append(unread)
         for p in mine.get("open", ()):
             e = {"kind": "E1" if p["declared"] else "E2", "ref": f"PR {name}#{p['number']}", "pr": p["number"], "head": p["head"],
                  "url": p["url"], "repo": name}
@@ -461,6 +465,7 @@ for n in issues:
         reason = "; ".join(x for x in [reason] + shown_only + passed_by if x)
     out[str(n)] = {"verdict": verdict, "reason": reason, "evidence": ev}
 
+errors += dict.fromkeys(unread_of_issue)
 if merged_cut_matters:
     errors.append(MERGED_LIMIT)
     limits.append(MERGED_LIMIT)

@@ -403,6 +403,7 @@ cmd_cleanup() {
       err "note: $wt_dir is left in place: it holds git repositories whose commits or files may be nowhere else:"
       printf '%s\n' "$inner" | while IFS= read -r line; do err "    $line"; done
       err "  a clone of an issue goes first, with: idd-clone.py cleanup <its issue> (when that does not find it because the folder was moved: idd-clone.py create <its issue> --dir <its path>, then cleanup). When nothing in it is to be kept: $PROG cleanup $N --force"
+      [ -z "$kept" ] || say_attachments "$kept"
       return 7
     fi
   fi

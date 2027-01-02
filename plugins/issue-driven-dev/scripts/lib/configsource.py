@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""configsource.py — may a command be taken from this repository's own .claude/.idd/local.json? (#841)
+"""configsource.py — is this repository's own .claude/.idd/local.json the user's own untracked file? (#841)
 
-Text from that file is handed to a shell by more than one reader: `ci.command` by idd-ci-gate.sh, and
-`project_tests.test_command` by project-test.py. idd-clone.py copies the file into the clone of a second session,
-where those readers find it. All three ask this module, so a condition added here reaches every one of them.
+Four readers ask this module before they act on that file, so a condition added here reaches every one of them:
+idd-ci-gate.sh hands `ci.command` to a shell; project-test.py hands `project_tests.test_command` to one; verify-round.py
+puts `verify_forbidden` into the rules of the reviewers (#893); and lib/configcopy.py copies the file into a clone that
+idd-clone.py or rest-queue.py makes, where the others find it.
 
     check(root, uid, run_git) -> the path of <root>/.claude/.idd/local.json
         raises Refused when a condition below does not hold.
@@ -31,8 +32,9 @@ The tracked check is asked from `root`, never from the config's directory: git d
 where it runs, so a bare repository planted beside the file would answer "untracked". Names are compared casefolded
 and normalized, because a case-insensitive filesystem serves LOCAL.JSON as local.json.
 
-Which root is asked, and what the reader does with a refusal (the gate exits 4, project-test.py exits 6,
-idd-clone.py copies nothing), stays with the reader.
+Which root is asked, and what the reader does with a refusal, stays with the reader: the gate exits 4; project-test.py
+exits 6; verify-round.py exits 2 when the refused file holds `verify_forbidden`, and passes over one that does not;
+idd-clone.py copies nothing, and rest-queue.py hands out no issue.
 
 As a program, for the suite: configsource.py check --root <dir> [--owner-uid <N>]
     prints `ok` (exit 0) or `<code> <where>` (exit 1); usage is exit 2. --owner-uid replaces the current user's id.
