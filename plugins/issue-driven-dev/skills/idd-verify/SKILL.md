@@ -1417,6 +1417,12 @@ git checkout -q --no-overwrite-ignore "$ORIGINAL_BRANCH"
 ```markdown
 ## Verify: #NNN
 
+### 摘要
+
+- **結果**：{可以合併，或還不能合併；要求做到幾項}
+- **還要修的**：{沒有就寫「沒有」}
+- **要你做的事**：{沒有就寫「沒有」}
+
 ### Engine
 ${BACKEND_DESC}, model: ${DISPATCH_MODEL}   <!-- 由解析鏈 BACKEND_DESC + 雙路徑抽取的 DISPATCH_MODEL 組成（#207）；canonical 例：pai-ensemble 2.19.0 (canonical #207) — 4 IDD lenses + DA + Codex (gpt-5.x), model: opus；Tier 2 manual 的 DESC 自含 model -->
 R / T reviewers completed   <!-- T＝這一輪派出的 reviewer 數（lens、DA、cross-model 都算），R＝交出結果的數；#392 -->
@@ -1429,6 +1435,9 @@ R / T reviewers completed   <!-- T＝這一輪派出的 reviewer 數（lens、DA
 ### 要求覆蓋率
 X / Y requirements addressed
 
+<details>
+<summary>審查細節</summary>
+
 ### Findings（合併後）
 <!-- 沒有 finding 時這張表照留，只有表頭與分隔列 -->
 
@@ -1439,11 +1448,14 @@ X / Y requirements addressed
 
 ### Scope Check
 {有沒有超出 issue 範圍的改動}
+
+</details>
 ```
 
 **這兩份樣板是 `/idd-all` 自動 merge 的輸入（#392）**，`scripts/verify-gate.py` 照它讀；Step 4 貼出報告時就要符合，不是 Step 5a 才補：
 
 - gate 讀的是 GitHub 把這則 comment 渲染出來的 HTML，不是 markdown 原文：GitHub 畫成表格的東西 gate 都會讀到（包括收在 `<details>` 裡的表格），GitHub 不顯示的（HTML 註解）gate 也看不到。`<details>` 可以用，例如 Step 3.5 Proposed Corrections 的替換內容。
+- `### 摘要` 是給人看的 3 到 5 行，寫法與標籤照 [`references/plain-summary.md`](../../references/plain-summary.md)（#352）。gate 也讀這幾行：標籤與行首不用「結論」「判定」或下面那條列的字，任何地方都不寫 `Process Gaps` 或 `cross-model pass incomplete`。`### Process Gaps` 與 `### Proposed Corrections` 寫在 `</details>` 之後（涵蓋好幾張 issue 時，後者照 Step 3.5 放進各張 issue 自己的那一節）。
 - 恰好一行判定，以 `**PASS**` 或 `**FAIL**` 開頭，自成一段（不在引用、清單或 `<details>` 裡），寫出筆數：`N blocking, M in-scope fix, K follow-up`，有 `Rejected` 的列時再加 `, R rejected`，有 `Needs decision` 的列時再加 `, D needs decision`，與 Findings 表一致；其他行不要用粗體大寫英文字開頭。
 - 0 Blocking 而有一列以上嚴重度高於 LOW（不是 LOW、INFO 或 P3）的 `In-scope fix` 時，判定寫 `FAIL`：這一輪還有要修的，不是「驗過的版本」（Step 4.5 只在 PASS 打 tag，#891）。寫成 `PASS` 的報告 `verify-round.py check` 不讓它貼。
 - `### 要求覆蓋率` 的 `X / Y requirements addressed` 一定要寫；判定 PASS 時 X 必須等於 Y（沒滿足的要求是 Blocking finding，不是 PASS），少了這一行 gate 判讀不出來。
@@ -1465,6 +1477,12 @@ X / Y requirements addressed
 ```markdown
 ## Verify Report — PR #PPP
 
+### 摘要
+
+- **結果**：{可以合併，或還不能合併；要求做到幾項}
+- **還要修的**：{沒有就寫「沒有」}
+- **要你做的事**：{沒有就寫「沒有」}
+
 ### Engine
 ${BACKEND_DESC}, model: ${DISPATCH_MODEL}   <!-- 同 local/branch mode 的組成規則（#207） -->
 R / T reviewers completed
@@ -1478,6 +1496,9 @@ R / T reviewers completed
 PR refs: #98, #105
 Verified scope: #98, #105
 X / Y requirements addressed   <!-- 全部 issue 合計，自成一行 -->
+
+<details>
+<summary>審查細節</summary>
 
 ---
 
@@ -1500,6 +1521,8 @@ X / Y requirements addressed   <!-- 全部 issue 合計，自成一行 -->
 | # | Severity | Finding | Source | Action |
 |---|----------|---------|--------|--------|
 | 2 | P3 | ... | agents:security | Follow-up |
+
+</details>
 ```
 
 ### Step 4.5: Verified auto-tag（review snapshot，v2.94.0+，#85）

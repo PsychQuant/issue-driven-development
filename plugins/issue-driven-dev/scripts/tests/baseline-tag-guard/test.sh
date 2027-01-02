@@ -151,7 +151,8 @@ OUT="$(rundisc ok)"; RC=$?
 assert_exit "--from-discussion, created: continues" 0 "$RC"
 assert_grep "--from-discussion, created: NUMBER is the new issue's number" "NUMBER=[77]" "$OUT"
 assert_grep "--from-discussion, created: NEW_ISSUE_NUMBER is set" "NEW=[77]" "$OUT"
-assert_grep "--from-discussion: the body sent starts with the provenance" "## Provenance" "$(head -1 "$SENT_BODY")"
+assert_eq "--from-discussion: the body sent starts with the summary, then the provenance, in the fold (#352)" "## 摘要|<details>|## Provenance" \
+  "$(grep -E '^(## |<details>)' "$SENT_BODY" | head -n 3 | paste -sd '|' -)"
 assert_grep "--from-discussion: the body sent holds the quote file verbatim" "> opening post line 2" "$(cat "$SENT_BODY")"
 for mode in fail refused; do
   OUT="$(rundisc "$mode")"; RC=$?

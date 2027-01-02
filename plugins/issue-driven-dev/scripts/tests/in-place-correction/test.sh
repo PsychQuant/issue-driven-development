@@ -1066,6 +1066,16 @@ compose_m 'a tag of the list whose quotes do not pair still counts' 6 "$BODY_M" 
 compose_m 'a "<!--" in a quoted value opens no comment: <details …> is found, left open' 6 "$BODY_M" '## A' "$(printf '<div>\n<details title="a <!-- b" open>\nx\n</div>\n\n<!-- c -->')"
 compose_m '... in one block with a later comment' 6 "$BODY_M" '## A' "$(printf '<div>\n<details title="a <!-- b" open>\n<!-- c -->\n</div>')"
 compose_m 'a tag inside a comment over two lines is still none' 0 "$BODY_M" '## A' "$(printf '<div>\n<!-- <details>\n<s> -->\n</div>')"
+# #352: the summary of an issue body holds the two lines that open the fold, the last section in the fold the one that closes it
+# spectra-scenario: plain-summary / A section next to the fold is corrected / which replacement is written
+FOLD_M="$(printf '## 摘要\n\n- **問題**：wrong\n\n<details>\n<summary>原文與細節</summary>\n\n## Problem\nkeep\n\n## Impact\nwrong\n\n</details>')"
+TOP_M="$(printf -- '- **問題**：right\n\n<details>\n<summary>原文與細節</summary>')"
+compose_m 'the summary, its two lines of the fold kept' 0 "$FOLD_M" '## 摘要' "$TOP_M"
+assert_output_grep "... they stand in the new body" '<summary>原文與細節</summary>' "$WORK/m$m.out"
+compose_m 'the summary without them' 6 "$FOLD_M" '## 摘要' '- **問題**：right'
+compose_m 'the last section in the fold, its </details> kept' 0 "$FOLD_M" '## Impact' "$(printf 'right\n\n</details>')"
+compose_m 'the last section in the fold without it' 6 "$FOLD_M" '## Impact' 'right'
+compose_m 'another section in the fold' 0 "$FOLD_M" '## Problem' 'right'
 # two quotations with the same text, one of them folded
 TWO="$(printf '## A\n\n<details>\n\n%s\n\n</details>\n\nwrong\n\n%s\n\n## B\nx' "$QUOTE" "$QUOTE")"
 printf '%s\n' "$TWO" >"$WORK/m-two.md"

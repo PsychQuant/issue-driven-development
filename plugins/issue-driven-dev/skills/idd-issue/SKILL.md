@@ -539,7 +539,7 @@ echo "  3) 全部存好後告訴我「ok」，skill 會接手 Step 4"
 
 1. **Fetch**：以 reference 的 single-discussion query 讀 title / body / url / author / category / `answerChosenAt` / node `id`（回文用）
 2. **已答警示**：`answerChosenAt != null` → 印 warning「此 discussion 已有選定答案（可能已解決）」但**不擋**（人已顯式指名，人判斷）
-3. **Seed 草稿 body**：開頭插入 `## Provenance` 段 — Discussion URL + author + category + **opening post 的 verbatim blockquote**；title 預設沿用 discussion title（Step 2 可改）。**引用由指令產生，不逐行手打（#372）**：照 reference「引用由指令產生」一節，把 opening post 過 `sed -e 's/^/> /' -e 's/^> $/>/'` 寫進 `$DISC_QUOTE_FILE`。opening post 是第三方文字，漏掉一行的 `>` 就可能讓 gate 讀不到這張 issue 自己的 `### Blocking`
+3. **Seed 草稿 body**：在 `## Problem` 之前插入 `## Provenance` 段（摘要之後，和其他各節一起收合）— Discussion URL + author + category + **opening post 的 verbatim blockquote**；title 預設沿用 discussion title（Step 2 可改）。**引用由指令產生，不逐行手打（#372）**：照 reference「引用由指令產生」一節，把 opening post 過 `sed -e 's/^/> /' -e 's/^> $/>/'` 寫進 `$DISC_QUOTE_FILE`。opening post 是第三方文字，漏掉一行的 `>` 就可能讓 gate 讀不到這張 issue 自己的 `### Blocking`
 4. **正常 pipeline**：其餘照 Step 2 起流程走（type / priority / privacy gate / gh-egress）— seeding 不繞過任何既有 gate
 5. **Back-reference 回文（建案成功後）**：draft 回文 `Filed as <issue-url> — follow-up there.`，**draft-and-confirm**：
    - **attended**：AskUserQuestion 確認 → 才跑 reference 的 `addDiscussionComment` mutation
@@ -695,8 +695,20 @@ Type 對應的 label 名稱是封閉列舉，只有這五列，不得依性質�
 
 兩段放在同一次 Bash 呼叫裡跑：先組 body，再建立。shell 變數不會留到下一次工具呼叫（#414）。
 
+正文最上面是 3 到 5 行的白話摘要，原本的各節不刪不改，放在下面的 `<details>` 裡（#352）。寫法照 [`references/plain-summary.md`](../../references/plain-summary.md)：收合的那幾行與空行照抄，裡面不再放其他 HTML，否則 `idd-update` 不會更新 Current Status。group、bundle 的 child 與 multi-finding 建立的 issue 也一樣；之後加進正文的東西（附件、Clarity Surface、註腳）接在 `</details>` 之後，中間空一行。
+
 ```bash
 BODY="$(cat <<'EOF'
+## 摘要
+
+- **問題**：{白話一兩句}
+- **要的結果**：{做完之後會怎樣}
+- **怎麼算完成**：{來源沒有說就不寫這一行}
+- **要你做的事**：{沒有就寫「沒有」}
+
+<details>
+<summary>原文與細節</summary>
+
 ## Problem
 
 > **Original text**:
@@ -716,6 +728,8 @@ BODY="$(cat <<'EOF'
 
 ## Impact
 ...
+
+</details>
 EOF
 )"
 ```
@@ -789,6 +803,18 @@ printf '%s\n' "$NUMBER"   # the one line on stdout: bundle mode takes the number
 if grep -qv '^>' "$DISC_QUOTE_FILE"; then echo "✗ provenance quote has a line without the leading > — not filing" >&2; exit 1; fi
 # PROVENANCE_SOURCE_LINE = reference 格式裡以「> Source:」開頭的那一行
 BODY="$(
+  cat <<'EOF'
+## 摘要
+
+- **問題**：{白話一兩句}
+- **要的結果**：{做完之後會怎樣}
+- **怎麼算完成**：{來源沒有說就不寫這一行}
+- **要你做的事**：{沒有就寫「沒有」}
+
+<details>
+<summary>原文與細節</summary>
+
+EOF
   # the label line is part of the quote (no blank line after it), so /idd-edit --correct protects the post (#410)
   printf '## Provenance\n\n%s\n\n> **原文（opening post，逐字）**：\n' "$PROVENANCE_SOURCE_LINE"
   cat "$DISC_QUOTE_FILE"
@@ -796,6 +822,8 @@ BODY="$(
   cat <<'EOF'
 ## Problem
 {其餘段落照上面的模板}
+
+</details>
 EOF
 )"
 ```

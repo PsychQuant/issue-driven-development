@@ -330,6 +330,33 @@ only "bare text after the list" False "5 / 6" "$Q" "$(gaps "Process Gaps" "$(lis
 only "a second section" False "5 / 6" "$Q" "$(gaps "Process Gaps" "$(list "$GAP")")$(gaps "Process Gaps" "$(list "logic: Agent failed")")"
 only "a line about them elsewhere" False "5 / 6" "$Q" "$(gaps "Process Gaps" "$(list "$GAP")")<h3>More</h3><p>Process Gaps: logic</p>"
 only "a section in a details block" False "5 / 6" "$Q" "<details><summary>x</summary>$(gaps "Process Gaps" "$(list "$GAP")")</details>"
+# #352: a report opens with a summary, and everything below the coverage line is in one fold. GitHub draws both as in the
+# pieces below (`GET …/issues/352/comments`, comment 8295891170); the rest of each text is the rendering of a fixture.
+# spectra-scenario: plain-summary / A verify report with a summary and a fold / what the gate reads
+styled() { # name fixture label-of-the-first-line heading-the-fold-starts-at "status blocking in_scope follow_up process_gaps" [words in the summary]
+  python3 - "$FX/$2.html" "$3" "$4" "${6:-}" > "$TMP_HTML" <<'PY'
+import sys
+html, label, start, words = open(sys.argv[1], encoding="utf-8").read(), *sys.argv[2:]
+top, at = "</h2>\n", '<h3 dir="auto">%s' % start
+assert html.count(top) == 1 and html.count(at) == 1
+head, rest = html.split(top)
+items = [(label, "可以合併，或還不能合併。" + words), ("還要修的", "沒有。"), ("要你做的事", "沒有。")]
+summary = '<h3 dir="auto">摘要</h3>\n<ul dir="auto">\n' + "".join("<li><strong>%s</strong>：%s</li>\n" % i for i in items) + "</ul>\n"
+print(head + top + summary + rest.replace(at, "<details>\n<summary>審查細節</summary>\n" + at) + "</details>")
+PY
+  LAST_OUT=$(python3 "$GATE" --html-file "$TMP_HTML" 2>/dev/null)
+  assert_eq "$1" "$5" "$(for f in status blocking in_scope follow_up process_gaps; do printf '%s' "$LAST_OUT" | json_field $f; done | tr '\n' ' ' | sed 's/ $//')"
+}
+styled "a PASS report in the new form" followup-only 結果 Findings "clean 0 0 2 False"
+styled "a FAIL report in the new form" blocking 結果 Findings "not_clean 1 0 1 False"
+styled "a FAIL report with In-scope fix rows" inscope 結果 Findings "not_clean 0 2 0 False"
+styled "a summary that calls its first line a verdict" followup-only 結論 Findings "unparseable null null null null"
+reason_has "... the reason is the second verdict" "verdict"
+styled "the verdict line in the fold" followup-only 結果 Aggregate "unparseable null null null null"
+styled "a summary that names Process Gaps: degraded, also without that section" followup-only 結果 Findings "clean 0 0 2 True" " 見 Process Gaps。"
+# spectra-scenario: plain-summary / A verify report with a summary and a fold / where Process Gaps stands
+only "the section right after a details block" True "5 / 6" "$Q" "<details><summary>x</summary><h3>Findings</h3><p>y</p></details>$(gaps "Process Gaps" "$(list "$GAP")")<h3>Rounds so far</h3><p>x</p>"
+only "a details block right after the section" False "5 / 6" "$Q" "$(gaps "Process Gaps" "$(list "$GAP")")<details><summary>x</summary><h3>Findings</h3><p>y</p></details>"
 only "another seat" False "5 / 6" "$Q" "$(gaps "Process Gaps" "$(list "logic: Agent failed")")"
 only "two reviewers short" False "4 / 6" "$Q" "$(gaps "Process Gaps" "$(list "$GAP")")"
 only "no reviewer short" False "6 / 6" "$Q" "$(gaps "Process Gaps" "$(list "$GAP")")"

@@ -299,6 +299,8 @@ verify 報告不用 `--correct`，你自己貼的也一樣（#538）：verify ga
 
 **改不到的地方（已知限制，2026-10-17 使用者決定，只限 issue 正文）**：正文裡不屬於任何標題的文字 —— 最後一條 `---` 之下（例如 IC_R011 的 `**Source**` 註腳）、或第一個標題之前 —— `--section` 搆不到，正文也沒有整則範圍。comment 裡的這類文字用 `--scope whole-comment` 改得到。這類錯誤用 `/idd-comment --type correction` 追加更正。
 
+**有摘要與收合的內文（#352）**：改「摘要」那一節或收合裡的最後一節時，新文字要原樣保留該節裡的 `<details>`、`<summary>`、`</details>` 那幾行，否則 `compose-correction` 以 6 拒絕，什麼都不寫。改了收合裡的內容，就再看一次摘要還對不對，不對就一起改（[`references/plain-summary.md`](../../references/plain-summary.md)）。
+
 ## 鐵律
 
 - **原 body 必 backup**：`--append`/`--replace`/`--prepend-note` 由 prepare 存到使用者暫存目錄下的 `idd-edit-backup/comment-<id>-<unix time>.md`（`issue:<N> --append` 是 `issue-<N>-body-<unix time>.md`）（Step 2 印出 `BACKUP=`，run 結束後保留 7 天，之後的 run 順手刪掉更舊的，#378）；`--correct` 在 apply 時歸檔到 correction archive（永久、不進 git、AI 讀不到）；它的工作副本在使用者暫存目錄的 `idd-correct-*`，由 apply／discard／finish 刪除，未完成的一天後由下一次 prepare 清掉

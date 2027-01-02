@@ -403,10 +403,20 @@ python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" || ex
 
 ### Step 3: 輸出 Diagnosis Report
 
-產生 diagnosis report 並 **comment 到 issue 底下**（預設行為）：
+產生 diagnosis report 並 **comment 到 issue 底下**（預設行為）。最上面是 3 到 5 行的白話摘要，其餘各節不刪不改，放在 `<details>` 裡；寫法照 [`references/plain-summary.md`](../../references/plain-summary.md)（#352）：
 
 ```markdown
 ## Diagnosis
+
+### 摘要
+
+- **原因**：{白話一兩句；feature、refactor、docs 與 meeting 的標籤改寫「現況」}
+- **做法**：{要怎麼改，會分成幾步}
+- **風險**：{可能出錯的地方；沒有就寫「沒有」}
+- **要你做的事**：{沒有就寫「沒有」}
+
+<details>
+<summary>完整診斷</summary>
 
 ### Type
 {bug / feature / refactor / docs / meeting}
@@ -446,6 +456,8 @@ python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" || ex
 
 ### Residue
 {Foresay §4.6 — issue 意圖中*無法 operationalize* 的部分（它的 purpose / horizon）。明確標記，不靜默丟棄。無殘留則寫 (none)}
+
+</details>
 ```
 
 ```bash
@@ -587,7 +599,7 @@ python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/target-place.py" sweep --repo '<owner/
 
 #### E. Audit trail PATCH(無論是否 trigger 都要寫)
 
-把 Step 3.4 結果 append 到剛 post 的 Diagnosis comment:
+把 Step 3.4 結果加進剛 post 的 Diagnosis comment。`diagnosis_fold.py` 把它放在「完整診斷」那個收合的最後一節；沒有收合的舊 Diagnosis 接在最後（#352）:
 
 ```bash
 COMMENT_ID=<剛 post 的 comment id>
@@ -616,7 +628,8 @@ else
 "
 fi
 
-NEW_BODY="${CURRENT_BODY}${AUDIT_BLOCK}"
+NEW_BODY=$(printf '%s' "$CURRENT_BODY" | IDD_BLOCK="$AUDIT_BLOCK" python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/lib/diagnosis_fold.py") \
+  || { echo "✗ audit 沒有寫進 Diagnosis comment：沒有組出新的內容（原因見上），留言沒有動" >&2; exit 1; }
 # （#483）comment 的改寫也經 gh-egress.sh（edit-comment 只收 --body-file）；$SCRUB_LEVEL 同貼 Diagnosis 的那一次。
 # 留言原本就有的 @login 貼出時驗證過，照樣列入
 PATCH_BODY=$(mktemp "${TMPDIR:-/tmp}/idd-diagnose-patch-XXXXXX") && printf '%s' "$CURRENT_BODY" > "$PATCH_BODY" \
@@ -636,7 +649,7 @@ PATCH_RC=$?; rm -f "${PATCH_BODY:-}"
 [Layer V: V1=$V1 V4=$V4, clarify-default skipped under unattended mode, defaulting to proceed]
 ```
 
-**結構化 deferred record（#120）**：unattended 下若 Layer V **有觸發**（`max(V1,V4) ≥ 4`），除上面 audit 行外，**必須**在 Diagnosis comment 的 Vagueness Pre-check audit block 之後 append 一段結構化記錄。reason literal 引自 [Reason pattern registry](../../rules/append-vs-modify.md#reason-pattern-registry)（strict literal `unattended-auto-Step-3.4-layerV-deferred`，dot-escaped regex `unattended-auto-Step-3\.4-layerV-deferred`）:
+**結構化 deferred record（#120）**：unattended 下若 Layer V **有觸發**（`max(V1,V4) ≥ 4`），除上面 audit 行外，**必須**在 Diagnosis comment 的 Vagueness Pre-check audit block 之後 append 一段結構化記錄（接在 E 的 `$AUDIT_BLOCK` 後面，同一次寫進去）。reason literal 引自 [Reason pattern registry](../../rules/append-vs-modify.md#reason-pattern-registry)（strict literal `unattended-auto-Step-3.4-layerV-deferred`，dot-escaped regex `unattended-auto-Step-3\.4-layerV-deferred`）:
 
 ```markdown
 #### Layer V Deferred Record
