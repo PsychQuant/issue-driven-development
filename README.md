@@ -46,7 +46,7 @@ claude --plugin-dir issue-driven-development/plugins/issue-driven-dev
 - **`gh`**（已登入 GitHub；建立附件的 release 需要 2.19.0 以上）、`git`、`jq`、`python3` 3.10 以上，以及 bash 3.2 以上
 - **三個 plugin**：`superpowers`、`parallel-ai-agents`、`codex-pro`，照上面的指令安裝時會自動裝好
 - **Markdown parser**：issue、留言與 PR 的文字都經過 `gh-egress.sh`，它用 [`scripts/requirements-egress.txt`](./plugins/issue-driven-dev/scripts/requirements-egress.txt) 釘住的版本檢查 `@` 提及。沒裝或版本不同時拒絕送出（結束碼 12），訊息會列出試過哪些 `python3`
-- **Spectra 的指令**（桌面版的 `spectra`，或 npm 套件的 `spxa`）：會改變行為的 issue 要留下規格改動。兩個都沒有時，有人在場的 run 在 npm 裝得起來的機器上會問要不要安裝，其他情況停下並說明原因。先裝好：`npm install -g @kaochenlong/spxa@latest`（需要 Node.js 22.14 以上；安裝即表示接受 Spectra 的授權）。宣告 `no behaviour change` 的 issue、你沒有寫入權的 repo，以及 IDD 設定寫了 `"spec": "none"` 的 repo，不需要它
+- **Spectra 的指令**（桌面版的 `spectra`，或 npm 套件的 `spxa`）：會改變行為的 issue 要留下規格改動。兩個都沒有時，有人在場的 run 在 npm 裝得起來的機器上會問要不要安裝，其他情況停下並說明原因。先裝好：`npm install -g @kaochenlong/spxa@latest`（需要 Node.js 22.14 以上；安裝即表示接受 Spectra 的授權）。宣告 `no behaviour change` 的 issue、你沒有寫入權的 repo，以及 IDD 設定寫了 `"spec": "none"` 的 repo，不需要它。IDD 一天最多檢查一次有沒有新版並自動更新，`IDD_SKIP_SPECTRA_UPDATE=1` 可以關掉
 - **[OpenAI Codex CLI](https://github.com/openai/codex) 與 ChatGPT Pro**：`/idd-verify` 的跨模型審查要用。先跑 `codex login`；這一席的程式還需要 `/usr/bin/swift`（macOS 裝 Xcode Command Line Tools）。少了它們，報告會寫這一席沒有完成。雲端 session 不跑這一席
 
 用純文字描述開 issue 不需要其他 plugin。

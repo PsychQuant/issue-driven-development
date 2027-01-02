@@ -217,6 +217,9 @@ SPXA_LICENCE = "https://github.com/kaochenlong/spectra-app/blob/main/npm/spxa/na
 NOT_OPTIONAL = "; the spec change is not optional in a repository you can write to"
 DESKTOP_HINT = ("; on macOS the desktop app is the other way: `brew install --cask spectra-app` "
                 "(https://github.com/kaochenlong/spectra-app), then link its command onto PATH")
+CLOUD_HINT = ('. This is a Claude Code cloud session, and an install made in it is gone with it. If you accept the licence '
+              'for your own cloud sessions, put that command into the setup script of your cloud environment (section '
+              '"Spectra\'s command" of references/claude-code-remote-tools.md in the plugin)')   # #747: IDD never does it for anybody
 NODE_MIN = (22, 14)
 GIT_TIMEOUT = 600   # seconds for one git command (#558): a tree with millions of paths must not hold an unattended run
 
@@ -982,6 +985,20 @@ def node_version():
     return tuple(int(x) for x in m.groups()) if p.returncode == 0 and m else None
 
 
+def use_lib():
+    """Put scripts/lib on the path of imports. Only the calls that need it do so."""
+    lib = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib")
+    if lib not in sys.path:
+        sys.path.insert(0, lib)
+    sys.dont_write_bytecode = True
+
+
+def in_cloud_session():
+    use_lib()
+    import cloudsession
+    return cloudsession.is_cloud()
+
+
 def spectra_command(plat, appdir):
     """The name of Spectra's command to call, or {message, install} when there is none to call (#742).
     The causes are checked in the order of requirement "A missing Spectra command names its cause"."""
@@ -1021,7 +1038,7 @@ def spectra_command(plat, appdir):
     return {"install": "npm", "message": f"install Spectra: its command is not on PATH. In an attended run IDD asks "
             f"once and then runs `{NPM_INSTALL}`; installing it accepts Spectra's licence ({SPXA_LICENCE}). An "
             "unattended run does not install it: run that command yourself and run the wrapper again" + desktop
-            + NOT_OPTIONAL}
+            + (CLOUD_HINT if in_cloud_session() else "") + NOT_OPTIONAL}
 
 
 SPECTRA_SKILLS = ("propose", "apply", "verify")   # Spectra's own names, without the prefix `spectra-`
@@ -1235,10 +1252,7 @@ def author_rule(a):
     mode = a.get("--authors", AUTHORS[0])
     if mode not in AUTHORS:
         raise Usage("--authors must be " + " or ".join(AUTHORS))
-    lib = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib")
-    if lib not in sys.path:
-        sys.path.insert(0, lib)
-    sys.dont_write_bytecode = True
+    use_lib()
     import commentauthor
     return commentauthor.Rule(commentauthor.gh_login if mode == AUTHORS[1] else None), mode
 

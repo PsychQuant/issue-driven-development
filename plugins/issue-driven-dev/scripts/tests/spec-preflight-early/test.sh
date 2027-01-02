@@ -8,7 +8,7 @@ PLUGIN="$(cd "$HERE/../../.." && pwd)"
 . "$HERE/../../lib/git-fixture-helpers.sh"
 git_fixture_setup; trap 'git_fixture_cleanup' EXIT
 W=$(git_fixture_mktemp) || exit 1
-unset CLAUDE_CODE_REMOTE CLAUDE_CODE_SESSION_ATTENDED
+unset CLAUDE_CODE_REMOTE CLAUDE_CODE_SESSION_ATTENDED IDD_SKIP_SPECTRA_UPDATE
 S="$PLUGIN/scripts/spec-preflight-early.sh"
 
 # gh: the permission, the comments and the body of an issue, from files of the scenario
@@ -80,7 +80,7 @@ DIAG_B='## Diagnosis
 ### Type
 bug
 '
-# spec-example: idd-pr-hitl-modes / what the spec preflight of Phase 0 does
+# spectra-scenario: idd-pr-hitl-modes / a repository without a spec directory / what the spec preflight of Phase 0 does
 new true yes; ask "$PATH_SP" unattended;         row "a spec directory" 0 "ready — go on"
 new false;    ask "$PATH_SP" unattended;         row "no write access" 0 "third-party"
 new unread;   ask "$PATH_SP" unattended;         row "the permission cannot be read" 0 "not known yet"
@@ -104,10 +104,19 @@ says install-spectra 1 npm
 ask "$PATH_SP" unattended 5;                     row "no Spectra, unattended" 3 "install-spectra — stop"
 ask "$PATH_SP" attended 5;                       row "no Spectra, npm can install it, attended" 0 "install-spectra — go on"
 says install-spectra 1 ""
-ask "$PATH_SP" attended 5;                       row "Spectra does not work and npm is no remedy, attended" 3 "install-spectra — stop here"
+ask "$PATH_SP" attended 5;                       row "no Spectra, and npm is no remedy, attended" 3 "install-spectra — stop here"
 says later 0 -; ask "$PATH_SP" unattended 5;     row "a status this script does not know" 0 "not known yet"
 real; new true yes; issue 5 "a bug"
 ask "$PATH_NO" unattended 5;                     row "the real preflight, no Spectra, unattended" 3 "install-spectra — stop"
+# #747: the run updates a command that prints no skill text before the implementation. This one is in no folder of npm, so the
+# update leaves it alone: Phase 0 does not look, and goes on
+mkdir -p "$W/old"; printf '#!/bin/sh\nexit 1\n' > "$W/old/spxa"; python3 -c 'import os,sys; os.chmod(sys.argv[1], 0o755)' "$W/old/spxa"
+for who in unattended attended; do
+  ask "$W/old:$PATH_NO" "$who" 5;                row "the real preflight, a command that is too old, $who" 0 "install-spectra — go on; the run updates the command before the implementation"
+  assert_grep "… with the message of the preflight" "update Spectra: " "$OUT"; assert_eq "… in one line" 1 "$(printf '%s\n' "$OUT" | wc -l | tr -d ' ')"
+  export IDD_SKIP_SPECTRA_UPDATE=1; ask "$W/old:$PATH_NO" "$who" 5; unset IDD_SKIP_SPECTRA_UPDATE
+  row "… and updates are turned off, $who" 3 "install-spectra — stop"
+done
 git -C "$R" worktree add -q "$R.linked" -b side; R="$R.linked"
 ask "$PATH_SP" unattended 5;                     row "a linked worktree" 3 "linked-worktree — stop"
 assert_true "… it made nothing" "[ -z \"\$(git -C '$R' status --porcelain)\" ] && [ ! -e '${R%.linked}/.claude' ]"

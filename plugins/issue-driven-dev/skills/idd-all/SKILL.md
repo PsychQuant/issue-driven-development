@@ -1662,6 +1662,8 @@ if [ "$PF_STATUS:$PF_RC" = install-spectra:1 ] && [ "$(printf '%s\n' "$PF" | jq 
 fi
 ```
 
+這個 tier 一定寫規格：回 `ready`、`init-openspec`，或 `message` 以 `update Spectra:` 開頭的 `install-spectra` 時，照下表做之前先照契約第 1 步的「保持 Spectra 最新」跑一次（#747）；那一段說要重跑 preflight 時，重跑上面的區塊，用新的 status 查下表。
+
 | `status` | 做什麼 |
 |---|---|
 | `ready` | 往下走 Step 3b.0.5 |

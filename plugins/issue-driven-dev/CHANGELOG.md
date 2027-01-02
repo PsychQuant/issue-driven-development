@@ -45,6 +45,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   implementation, and which `git rebase --onto` takes the first issue's commits out after the merge; before that rebase
   there is no verify, no push and no pull request. `/idd-all` points there and, as before, stacks no branch itself.
   Change `idd-907-stacked-issue-docs`.
+- **Spectra is kept up to date (#747).** Before a run writes a spec, and at most once a day, IDD looks whether the copy
+  of Spectra it uses has a newer version. An `spxa` in npm's global folder is updated within the same major version, in
+  an unattended run too; the new version is tried beside the old one and replaces it only when it runs. The desktop app
+  is updated when Homebrew installed it and it is not open; a copy is made first, and put back when the new one does not
+  run. So a run goes on with the old version when an update fails. In the other cases the run says that a newer version
+  is out, also when a new `spxa` comes with other licence terms: IDD accepts none for you. An `spxa` you agreed to
+  install with 7.2.0 or earlier, when the question did not say that updates follow, is updated too; the line the run
+  prints then says how to go back. `IDD_SKIP_SPECTRA_UPDATE=1` turns all of it off. `/idd-all` no longer stops in Phase
+  0 for a command that is too old: the run updates it before the implementation, and stops there when no update helps (a
+  copy IDD leaves alone, no newer version it can take, or a check made earlier that day). When the desktop app is
+  installed but the npm command is the one in use, the run says so and how to change it. When the command is missing in
+  a cloud session, where an install does not last, the message says that whoever accepts the licence puts it into the
+  setup script of their own environment, and the new section "Spectra's command" of
+  `references/claude-code-remote-tools.md` says how. Changes `idd-747-spectra-current`, `idd-747-fix1` and
+  `idd-747-fix2`.
 - **`/idd-config` runs in a Claude Code cloud session (#960).** `init` read the repository through GraphQL, which is blocked
   there, and took the person's own repository for someone else's: it would have written `"pr_policy": "never"`. Its
   detection now goes over REST and answers as locally. When the repository cannot be read, or GitHub names no permission,
