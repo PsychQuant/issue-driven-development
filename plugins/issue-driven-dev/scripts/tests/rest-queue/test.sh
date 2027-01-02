@@ -2352,7 +2352,7 @@ python3 -c 'import json,sys; sys.path.insert(0,sys.argv[3]); import reststate; j
 run start --path PR --review no --take-over > /dev/null 2>&1
 BLOCK07=$(awk '/^#### Step 0.7:/{f=1} f&&/^```bash/{g=1; next} g&&/^```/{exit} g' "$SKILL")
 OUT=$(cd "$D" && env FAKE_GH_DIR="$G" CLAUDE_PLUGIN_ROOT="$PLUGIN" N=5 CWD="$D" GITHUB_REPO="$REPO" \
-  PATH_AXIS=PR REQUESTED_PATH=PR INTERACTION=unattended BRANCH=idd/5-x REVIEW_YN=no IN_CHAIN_YN=no STOP_MODE=none MERGED_BRANCH=delete REST_ROOT="$T" TOKEN="$(run_token)" \
+  PATH_AXIS=PR REQUESTED_PATH=PR INTERACTION=unattended BRANCH=idd/5-x REVIEW_YN=no IN_CHAIN_YN=no STOP_MODE=none MERGED_BRANCH=delete EVIDENCE=none REST_ROOT="$T" TOKEN="$(run_token)" \
   bash -c "$BLOCK07" 2>&1); rc=$?
 assert_eq "after a take-over the block of Step 0.7 settles the merge and hands its close to this session: exits 10, closes true" "10|true" "$rc|$(printf '%s\n' "$OUT" | sed -n 's/^Step 0.7 settle-merge (exit 0): //p' | jget closes)"
 echo CLOSED > "$G/state-5"   # /idd-close has run: the session that took over confirms the close with the result it was given

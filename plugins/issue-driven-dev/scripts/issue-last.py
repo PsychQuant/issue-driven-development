@@ -44,7 +44,7 @@ REF_RE = re.compile(r"^#?([1-9][0-9]*)$")
 MARKER_RE = re.compile(r"^<!-- idd:last v=1 sources=(conversation|[1-9][0-9]*(?:,[1-9][0-9]*)*) -->$")
 FENCE_RE = re.compile(r"^\s{0,3}(```|~~~)")
 # The flags `last` takes, with a value each (closed list). Every other flag is refused by name.
-VALUED = ("--target", "--mention", "--cwd")
+VALUED = ("--target", "--mention", "--cwd", "--evidence")
 # Flags of /idd-issue that take a value and cannot be combined with `last`: their value is not a positional argument.
 OTHER_VALUED = ("--bundle-mode", "--parent", "--blocked-by", "--from-discussion", "--type")
 NOT_YET = {"--open": "`--open` (every open issue of the repository) is not available: name the issues, `/idd-issue last #N #M`",

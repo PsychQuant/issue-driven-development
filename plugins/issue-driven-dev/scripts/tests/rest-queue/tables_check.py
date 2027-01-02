@@ -56,7 +56,8 @@ ARG_ROWS = [
     (["--stop"], "refuse"),
     (["#12", "--stop", "--review"], "refuse"),
     (["#12", "--evidence", "sourced"], "other"),
-    (["--evidence=credible"], "rest"),
+    (["--evidence=credible"], "refuse"),
+    (["rest", "--evidence", "sourced"], "refuse"),
     (["#12", "--evidence", "soruced"], "refuse"),
     (["--evidence=Sourced"], "refuse"),
     (["--evidence"], "refuse"),
@@ -86,6 +87,7 @@ def args_oracle(positionals, flags, unknown):
 
 
 check("args: a misspelt --evidence names both values", True, all(v in rq.classify_args(["--evidence", "soruced"])[1] for v in ("credible", "sourced")))
+check("args: the reason for a rest run with --evidence names the two places that hold for it", True, all(v in rq.classify_args(["--evidence=sourced"])[1] for v in ("evidence:sourced", "evidence_mode")))
 check("args: the reason for last names rest", True, "rest" in rq.classify_args(["last"])[1])
 WORDS = ["rest", "#12", "some text", "last", ""]
 FLAGS = ["--pr", "--no-pr", "--review", "--in-chain", "--keep-branch", "--cwd", "--stop"]

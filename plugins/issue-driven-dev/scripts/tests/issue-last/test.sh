@@ -57,6 +57,8 @@ args_row 0 last  "[61,77,103]" "the word and three issues"                   las
 args_row 0 last  "[61,77]"     "numbers without the hash, repeated, unsorted" last 77 61 '#77'
 args_row 0 last  "[5]"         "with --target and its value"                 last '#5' --target o/r
 args_row 0 last  "[5]"         "the flag before the word"                    --target=o/r last '#5'
+args_row 0 last  "[12]"        "with an evidence mode, which Step 2.7 reads"  last '#12' --evidence sourced
+args_row 0 last  "[]"          "… in one word with its value"                last --evidence=sourced
 args_row 0 other "[]"          "a description"                               "the login page is slow"
 args_row 0 other "[]"          "a description that starts with the word"     last login is slow
 args_row 0 other "[]"          "the word in one quoted description"          "last login is slow"
@@ -72,6 +74,7 @@ args_row 1 refuse "[]"         "--multi-finding cannot be combined"          las
 args_row 1 refuse "[]"         "--from-discussion cannot be combined"        last --from-discussion=https://example.test/d/1
 args_row 1 refuse "[]"         "an unknown flag"                             last '#5' --opne
 args_row 1 refuse "[]"         "--target without a value"                    last --target
+args_row 1 refuse "[]"         "--evidence without a value"                  last --evidence
 il args -- last --open
 assert_grep "args: the refusal of --open says what to do" "name the issues" "$(jget reason)"
 il args last

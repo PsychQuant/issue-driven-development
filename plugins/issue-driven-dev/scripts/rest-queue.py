@@ -282,6 +282,9 @@ def classify_args(argv):
     if not positionals or positionals == ["rest"]:
         if in_chain:
             return "refuse", "--in-chain is for a call that names an issue"
+        if any(arg.split("=", 1)[0] == "--evidence" for arg in argv):   # no record of a rest run holds it, so it would be lost
+            return "refuse", (f"--evidence is for a call that names its issue: for a rest run set the label {evidencemode.LABEL} on "
+                              f"the issues, or {evidencemode.KEY} in the configuration")
         return "rest", ""
     if positionals == ["last"]:   # the word the request for this mode first used; never the title of a new issue
         return "refuse", "`last` is not a mode: to run every open issue that is ready, call /idd-all with no argument or with `rest`"

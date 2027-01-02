@@ -9,7 +9,7 @@
 | `/idd-issue last` | 目前對話裡剛才談的那個主題，包含還沒立案的疑問 |
 | `/idd-issue last #N #M …` | 目標 repo 裡指名的那幾張 issue |
 
-`last` 可以帶的旗標也是封閉列舉：`--target`、`--mention`、`--cwd`。`--open`（盤點全部 open issue）與 `--draft`（本機預覽）沒有做；其他旗標（`--bundle-mode`、`--parent`、`--blocked-by`、`--multi-finding`、`--from-discussion` 等）不能與 `last` 併用。這些都由 `issue-last.py args` 拒絕，並說明原因。
+`last` 可以帶的旗標也是封閉列舉：`--target`、`--mention`、`--cwd`、`--evidence`。`--open`（盤點全部 open issue）與 `--draft`（本機預覽）沒有做；其他旗標（`--bundle-mode`、`--parent`、`--blocked-by`、`--multi-finding`、`--from-discussion` 等）不能與 `last` 併用。這些都由 `issue-last.py args` 拒絕，並說明原因。
 
 `last` 是 `idd-issue` 的引數，不是新的 skill。第一個位置引數恰好是 `last`、其餘位置引數都是 issue 號時才是這個模式；`/idd-issue last login is slow` 仍是一段描述，照一般流程開 issue。
 
@@ -34,6 +34,8 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/issue-last.py" args -- <ARGS>
 ### 2. 決定目標 repo 與隱私等級
 
 照 `idd-issue` 的 Step 0.5（target 解析）與 Step 0.6（隱私檢查的等級），與一般流程相同。`#N` 指的是目標 repo 的 issue。
+
+接著照 `idd-issue` 的 Step 2.7 決定證據模式（#625），在寫任何東西之前。是 `sourced` 時，這張 issue 也貼上 `evidence:sourced`（[`evidence-modes.md`](evidence-modes.md)〈標籤〉），之後的診斷與結案才知道它要求來源。正文的段落不變：要帶來源的是 `## Expected` 與 `## Actual`，討論用的 issue 沒有這兩段。
 
 ### 3. 取材
 

@@ -103,7 +103,7 @@ Fork 有兩種相反的使用情境：
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/issue-last.py" args -- <ARGS>
 ```
 
-`mode` 是 `other`：照下面的一般流程，行為不變。`refuse`：把 `reason` 告訴使用者，停下。`last`：改照 [`references/issue-last.md`](../../references/issue-last.md)（取材、段落、查重、檢查都在那裡與 `scripts/issue-last.py`）；它沿用 Step 0.5、0.6、2.6 與 3.A，不進 multi-finding、Step 3.B、4.5、4.7。
+`mode` 是 `other`：照下面的一般流程，行為不變。`refuse`：把 `reason` 告訴使用者，停下。`last`：改照 [`references/issue-last.md`](../../references/issue-last.md)（取材、段落、查重、檢查都在那裡與 `scripts/issue-last.py`）；它沿用 Step 0.5、0.6、2.6、2.7 與 3.A，不進 multi-finding、Step 3.B、4.5、4.7。
 
 ### Step 0: Bootstrap Stage Task List（強制)
 
@@ -152,7 +152,7 @@ TaskCreate(name="report_and_stop", description="回報 issue number/URL(group �
 - **不**進入 fork detection / candidates 選單
 - 使用者在指令裡用文字點名 target（「開到 `owner/repo`」）視同 `--target owner/repo`（#363）
 
-**`--cwd /path/to/clone`（#420）** 只決定一件事：Step 4 的 `CWD`，也就是附件照哪個 clone 的 `attachments_mode` 處理、只存本機的附件放在哪個工作樹。它不換 target（那是 `--target`），其他步驟也不因此換資料夾。沒有帶就是 session 所在的資料夾。路徑不是資料夾就停下，不改用 session 的資料夾。`/idd-all` 呼叫時一定會帶。
+**`--cwd /path/to/clone`（#420）** 決定從哪個 clone 讀兩個設定：Step 4 的 `attachments_mode`（附件怎麼處理，以及只存本機的附件放在哪個工作樹），與 Step 2.7 的 `evidence_mode`（#625）。它不換 target（那是 `--target`），其他步驟也不因此換資料夾。沒有帶就是 session 所在的資料夾。路徑不是資料夾就停下，不改用 session 的資料夾。`/idd-all` 呼叫時一定會帶。
 
 #### Step 0.5.B — Cascading config(walk up from cwd)
 
