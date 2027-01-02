@@ -47,9 +47,10 @@ Two rules hold in every run (verify round 1 of #595):
   severity CRITICAL, HIGH, P0 or P1 (`high_in_scope`; the close stage checks it too).
 
 A round whose report says the rounds go round in circles (`loop`, the `Convergence:` line of the report, #782) is fixed
-once more and in another way: the fix answer carries `spec_first`, the defect class is written as a requirement with a
-check before the code is changed. When the run had such a pass and a later round still says so, the answer is stop
-without a merge. The line changes nothing about a stop, and never turns one into a fix.
+once more and in another way: the fix answer carries `spec_first`, the rule itself is looked at first (#981), and the
+defect class is written as a requirement with a check before the code is changed. When the run had such a pass and a
+later round still says so, the answer is stop without a merge. The line changes nothing about a stop, and never turns
+one into a fix.
 """
 
 MODES = ("early", "exhaustive-blocking", "exhaustive-all")
@@ -186,9 +187,11 @@ def spec_first(st, ans):
         return ans
     if any(isinstance(f, dict) and f.get("spec_first") and f.get("report_id") != key["report_id"] for f in st.get("fix_answers") or []):
         return dict(ans, decision="stop", merge=False, reason=f"the rounds still go round in circles ({loop}) after the fix "
-                    "that wrote the defect class as a requirement; a person decides how to go on")
-    return dict(ans, spec_first=True, reason=f"{ans['reason']}; the rounds go round in circles ({loop}): write the defect "
-                "class as a requirement with a check first")
+                    "that wrote the defect class as a requirement; the rule itself may have to change, and a person decides "
+                    "how to go on")
+    return dict(ans, spec_first=True, reason=f"{ans['reason']}; the rounds go round in circles ({loop}): first see whether a "
+                "simpler rule makes the special cases needless, then write the defect class as a requirement with a check, and "
+                "only then change the code")
 
 
 def decide(st):
