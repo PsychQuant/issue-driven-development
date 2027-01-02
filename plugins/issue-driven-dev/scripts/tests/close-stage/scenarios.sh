@@ -4345,7 +4345,7 @@ asked unread null "could not read whose review PR #9 waits for"
 rest_scenario owned; codeowners_on_main '* @alice'; on_main_again; owners_agreed; rest_stage
 stop_case "rest: a person agreed, and no request is there yet: the merge is left to the owner" "PR #9 is left for the owner"
 rest_scenario owned-elsewhere; codeowners_on_main '/docs/ @alice'; on_main_again; rest_stage; merged_case "rest: no changed path has an owner"
-pr_scenario owned-named; codeowners_on_main '* @alice'; on_main_again; run_stage; stop_case "named: a changed path has an owner, and no request is there" "PR #9 is left for the owner"
+S=; pr_scenario owned-named; codeowners_on_main '* @alice'; on_main_again; run_stage; stop_case "named: a changed path has an owner, and no request is there" "PR #9 is left for the owner"   # not at the start of the line: a block would begin there
 rest_scenario asked-rest; owners_agreed; review_asked '[{"asCodeOwner":true,"requestedReviewer":{"__typename":"User","login":"alice"}}]'; rest_stage
 stop_case "rest: a person agreed that owners are asked, and one was: the merge is left to a person" "PR #9 waits for a review by alice"
 # spec-example: idd-all-rest / what a person's agreement about CODEOWNERS answers
