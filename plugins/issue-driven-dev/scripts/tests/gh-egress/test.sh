@@ -61,6 +61,7 @@ case "${2:-}" in
                  echo "gh: Label does not exist (HTTP 404)" >&2; echo '{"message":"Label does not exist"}'; exit 1 ;;
 esac
 case " $* " in *" --silent "*) exit 0 ;; esac
+[ -z "${FAKE_GH_NOT_DRAFT:-}" ] || { echo "not a draft: $here"; exit 0; }
 echo "$here"
 case " $* " in *assignees*) echo "${FAKE_GH_ASSIGNED-[\"me-login\"]}" ;; esac
 STUBEOF
@@ -1168,7 +1169,14 @@ pr_refused "pr-create without --title" 14 pr-create --repo o/r --base main --hea
 pr_refused "pr-create without a body" 14 pr-create --repo o/r --title T --base main --head b "${ATT[@]}"
 pr_refused "pr-create with a positional" 14 "${PRA[@]}" 7 --body "clean" "${ATT[@]}"
 pr_refused "pr-create with a flag it does not take (--label)" 14 "${PRA[@]}" --label bug --body "clean" "${ATT[@]}"
-pr_refused "pr-create with --draft" 14 "${PRA[@]}" --draft --body "clean" "${ATT[@]}"
+pr_refused "pr-create with --draft=false" 14 "${PRA[@]}" --draft=false --body "clean" "${ATT[@]}"
+pr_refused "pr-create --draft: a home path in the body" 10 "${PRA[@]}" --draft --body "log at /Users/alice/x.sh" "${ATT[@]}"
+# #903 (after #990): a draft is one POST that says so, and only an answer that says so too is a success
+calls_reset; OUT="$(bash "$SCRIPT" "${PRA[@]}" --draft --body "a clean body" "${ATT[@]}" 2>/dev/null)"; RC=$?
+assert_eq "pr-create --draft: one POST, with draft true" '0 1 {"base": "main", "body": "a clean body", "draft": true, "head": "idd/5-x", "title": "A title (#5)"}' "$RC $(ncalls) $(payload 1)"
+assert_grep "… that reads the draft mark of the answer" ".draft == true" "$(call_n 1)"
+calls_reset; OUT="$(FAKE_GH_NOT_DRAFT=1 bash "$SCRIPT" "${PRA[@]}" --draft --body "a clean body" "${ATT[@]}" 2>/dev/null)"; RC=$?
+assert_eq "an answer that is no draft: a failure, no URL, no second POST" "1 1 " "$RC $(ncalls) $OUT"
 pr_refused "pr-create with two bodies" 14 "${PRA[@]}" --body "a long decoy body text" --body "another" "${ATT[@]}"
 # --base and --head take the next token as their value, as the transport does: what follows is still scanned
 for pre in --base -B --head -H; do

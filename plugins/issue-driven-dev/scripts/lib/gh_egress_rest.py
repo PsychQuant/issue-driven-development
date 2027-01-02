@@ -15,6 +15,7 @@ sessions block; REST works everywhere, so this is the transport in every environ
                 gh api repos/R/issues/N -X PATCH --input - --jq .html_url            stdin {"title","body","milestone"}
                 (no PATCH fields: the URL of the first read is printed)
   pr-create     gh api repos/R/pulls -X POST --input - --jq .html_url                stdin {"title","body","head","base"}
+                with --draft: "draft":true too, and the URL only when GitHub's answer says that it is a draft (#903)
   pr-edit       gh api repos/R/pulls/N -X PATCH --input - --jq .html_url             stdin {"title","body"} (#832)
 
 Every call carries `--hostname` when the host is known: from HOST/OWNER/REPO, a URL, GH_REPO or the git remote. A bare
@@ -75,7 +76,7 @@ VALUE_FLAGS = {
                 "--body-file": "body_file", "-F": "body_file"},
 }
 BOOL_FLAGS = {"edit": {"--remove-milestone": "remove_milestone", "--allow-heading-loss": "allow_heading_loss"},
-              "edit-comment": {"--allow-heading-loss": "allow_heading_loss"}}
+              "edit-comment": {"--allow-heading-loss": "allow_heading_loss"}, "pr-create": {"--draft": "draft"}}
 LIST_KEYS = {"label", "assignee", "add_label", "remove_label", "add_assignee", "remove_assignee"}
 
 
@@ -154,6 +155,7 @@ URL = re.compile(r"https?://[^/\s]+/([^/\s]+/[^/\s]+)/(?:issues|pull)/\S+")
 # what is at a path: its address, and whether it is a pull request
 WHERE = '.html_url + (if .pull_request then " pull" else "" end)'
 WRITE = ["--input", "-", "--jq", ".html_url"]
+WRITE_DRAFT = ["--input", "-", "--jq", 'if .draft == true then .html_url else "not a draft: " + .html_url end']
 ASSIGNED = "([.assignees[]?.login] | tojson)"
 
 
@@ -410,7 +412,8 @@ def edit(opts, pos):
 
 
 def pr_create(opts, pos):
-    """Open a pull request (#832): title, body, head and base, and nothing else."""
+    """Open a pull request (#832): title, body, head and base, and nothing else. With --draft (#903, after #990) the one
+    request asks for a draft, and an answer that does not say so is a failure: no second request, no ordinary one instead."""
     if pos:
         raise Refuse(f"`pr-create` takes no positional arguments; got: {' '.join(pos)}")
     for key in ("title", "base", "head"):
@@ -421,8 +424,10 @@ def pr_create(opts, pos):
     if body is None:   # a body lost upstream must not open a pull request without one
         raise Refuse("`pr-create` needs --body or --body-file")
     to.settle()
-    return to.run("/pulls", ["-X", "POST"] + WRITE,
-                  {"title": opts["title"], "body": body, "head": opts["head"], "base": opts["base"]})
+    draft = opts.get("draft", False)
+    return to.run("/pulls", ["-X", "POST"] + (WRITE_DRAFT if draft else WRITE),
+                  {"title": opts["title"], "body": body, "head": opts["head"], "base": opts["base"],
+                   **({"draft": True} if draft else {})})
 
 
 def pr_edit(opts, pos):
