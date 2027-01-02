@@ -2887,7 +2887,7 @@ At the start of Phase 2, `/idd-all #N` SHALL run `scripts/diagnosis-resume.py ch
 1. the newest Diagnosis by an author who counts (capability `actionability-gate`, one rule decides which comment is the Diagnosis) carries exactly one stamp, `<!-- idd:diagnosed-body sha256=… -->`, outside any code block;
 2. it is of a meeting, or its Complexity names a tier;
 3. its `### Type` is the one `idd-diagnose` would write from the labels and the body as they are now (`issue-labels.py type-signals`; a `meeting` of the body only when the author of the issue is `OWNER`, `MEMBER` or `COLLABORATOR`; without any signal, any type but `meeting`), and the labels are not of two types;
-4. the digest of the stamp is the one of the issue body as it is now, without its `## Current Status` block and without the heading and the table of `### Unsourced claims` (capability `evidence-modes`), whose rows IDD itself adds and settles, but with the mark that says that something else than `idd-update` changed an earlier one (capability `append-vs-modify-discipline`); for a body `idd-update` does not write, all of it but that table is compared;
+4. the digest of the stamp is the one of the issue body as it is now, without its `## Current Status` block, but with the mark that says that something else than `idd-update` changed an earlier one (capability `append-vs-modify-discipline`); for a body `idd-update` does not write, all of it is compared. For an issue that asks for sources (capability `evidence-modes`; the flag of the run counts) the heading and the table of `### Unsourced claims` are left out as well, when they are exactly as IDD writes them, since IDD itself adds and settles its rows; and the digest holds that mode, so that a Diagnosis made in the other mode does not hold. For every other issue nothing is left out, and that table counts like any other text;
 5. the `## Current Status` block, when there is one, agrees with its seal (same capability);
 6. `clarity-gate.py` does not refuse the body;
 7. no Closing Summary by an author who counts stands in the comment of the Diagnosis or in a later one, as a heading of any level outside a code block, a quote or a list, and whatever comments follow it;
@@ -2902,7 +2902,7 @@ When it exits 0 the check SHALL print, in this order: how many days old the Diag
 
 After the check exits 0, and before Phase 3, the block SHALL make sure that the files of the issue are in the directory of the run: `process-attachments.sh` `check` and `verify`, and `download` when either answers 1. When one of them answers anything else than 0 in the end, the issue SHALL be diagnosed again. The last line of the block gives the exit code that counts; without a last line that gives 0, the issue SHALL be diagnosed again. Phase 3 SHALL take up the findings of the printed Verify first.
 
-Every check after the diagnosis SHALL run whether the diagnosis was made in this run or not: the actionability gate, the guard of a run without a branch (capability `meeting-issue-type`), and in a cloud session the check of the premise, which reads the score the Diagnosis gave when it was made, whatever its age. The check SHALL read GitHub through REST only and SHALL write nothing.
+Every check after the diagnosis SHALL run whether the diagnosis was made in this run or not: the actionability gate, the guard of a run without a branch (capability `meeting-issue-type`), and in a cloud session the check of the premise, which reads the score the Diagnosis gave when it was made, whatever its age. The check SHALL read GitHub through REST only and SHALL write nothing. When the author of the issue cannot write to the repository and that table was left out, it SHALL say that the author can change the table.
 
 #### Scenario: a second run on an issue that was diagnosed
 
@@ -2941,11 +2941,16 @@ Every check after the diagnosis SHALL run whether the diagnosis was made in this
 
 ##### Example: rows of the table of claims without a source
 
-| After the digest was taken | Phase 2 |
-| --- | --- |
-| `idd-diagnose` added the table with a row, and made its comment | goes on from it |
-| a row was added and one was settled, and `idd-update` ran after that | goes on from it |
-| a sentence was added below the table | diagnoses again |
+| The issue | After the digest was taken | Phase 2 |
+| --- | --- | --- |
+| asks for sources | `idd-diagnose` added the table with a row, and made its comment | goes on from it |
+| asks for sources | a row was added and one was settled, and `idd-update` ran after that | goes on from it |
+| asks for sources, its author cannot write | a row was added | goes on from it, and says that the author can change the table |
+| asks for sources | a sentence was added below the table, or a word behind its heading, or a fifth cell in a row | diagnoses again |
+| asks for nothing | the table was added | diagnoses again, as for any other text |
+| asked for nothing | the label `evidence:sourced` was set, or the run has `--evidence sourced` | diagnoses again |
+| asked for sources | the label was taken off | diagnoses again |
+| has a configuration with the key `evidence_modes` | nothing | diagnoses again |
 
 ##### Example: the diagnosis itself
 

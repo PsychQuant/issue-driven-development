@@ -14,7 +14,7 @@ Flags are `--pr`, `--no-pr`, `--review`, `--in-chain`, `--keep-branch` (#644), `
 
 1. An argument that begins with `--` and is not a flag, `--cwd`, `--stop` or `--evidence` without a value, another value of `--evidence` than the two, or a positional argument that is empty or holds only white space → `refuse`.
 2. Two or more positional arguments of which at least one is exactly `rest` → `refuse`.
-3. No positional argument, or exactly one positional argument that is exactly `rest`: `refuse` when `--in-chain` is present, otherwise `rest`.
+3. No positional argument, or exactly one positional argument that is exactly `rest`: `refuse` when `--in-chain` or `--evidence` is present, otherwise `rest`. Nothing a rest run records holds `--evidence`, so it would be lost at the first issue: the reason names what holds for such a run, the label `evidence:sourced` and the field `evidence_mode`.
 4. Exactly one positional argument that is exactly `last` → `refuse`, with a reason that names `rest`. `last` is the word the request for this mode first used; it is not a mode and SHALL NOT be read as the description of a new issue.
 5. Anything else → `other`.
 
@@ -69,7 +69,8 @@ Flags are `--pr`, `--no-pr`, `--review`, `--in-chain`, `--keep-branch` (#644), `
 | `--stop` | refuse | flag without its value |
 | `#12 --stop --review` | refuse | `--stop` is followed by a flag, not by a value |
 | `#12 --evidence sourced` | other | one issue with an evidence mode |
-| `--evidence=credible` | rest | flags only |
+| `--evidence=credible` | refuse | a rest run does not record the flag; the reason names the label and the field |
+| `rest --evidence sourced` | refuse | the same with the reserved word |
 | `#12 --evidence soruced` | refuse | neither of the two values; the reason names both |
 | `--evidence=Sourced` | refuse | the values are written in lower case |
 | `--evidence` | refuse | flag without its value |
