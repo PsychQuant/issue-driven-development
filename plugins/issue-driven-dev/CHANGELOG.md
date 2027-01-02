@@ -326,6 +326,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   D4, without an example. It stays: the same trees are also a history in which the set-back was really lost (a first
   pull request edited by hand, then a squash that drops it without a conflict), and two fixtures pin both. No behaviour
   changes.
+- **A pull request runs its bash 3.2 suites on Linux and no longer waits for a macOS runner for them (#965).** The CI job
+  `bash32` took a macOS runner for every commit of a pull request and was its slowest check. It now runs the same nine
+  suites on Linux, with the bash 3.2.57 of the official image, pinned by its digest. After a merge to `main` it runs them
+  on Linux and on macOS, so what only Apple's bash or the BSD `sed`, `awk` and `grep` show is seen after the merge, not
+  before. The job `swift-macos` still needs a macOS runner on a pull request, and `bash32-full.yml` stays as it was.
+  Nothing changes in the plugin itself.
 - **A stop mode now also decides how deep a `/idd-all --review` run fixes (#886).** Such a run fixed Blocking findings
   only, even with `--stop exhaustive-all`, so "fix everything, but a person merges" could not be set. With a stop mode,
   from `--stop` or from `verify_stop.mode` in the config, a `--review` run now fixes In-scope fix findings too and stops
