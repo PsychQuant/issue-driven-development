@@ -12,7 +12,7 @@ script before they make anything, and stop when the answer is not "no". The rule
         1  an issue could not be read (the reason is on stderr); the caller stops, as for 3
         2  usage error; nothing was read from GitHub
       For a tracker the line also counts its children: the task-list entries of its body that start with an
-      issue number (`- [ ] #12`), outside code blocks. When every child is closed it says the tracker can be closed.
+      issue number (`- [ ] #12`), outside code blocks and HTML comments. When every child is closed it says the tracker can be closed.
 
   tracker-check.py children --repo OWNER/REPO N
       The open children of tracker N, one number per line, in the order its body lists them (what the chain queues
@@ -48,11 +48,32 @@ class Usage(Exception):
     pass
 
 
+def uncommented(line, inside):
+    """(the line without its HTML comments, whether a comment goes on in the next line). `<!--` in a code span is text."""
+    out = ""
+    while line:
+        if inside:
+            end = line.find("-->")
+            if end < 0:
+                return out, True
+            line, inside = line[end + 3:], False
+            continue
+        m = re.search(r"(`+)(?!`).*?(?<!`)\1(?!`)|<!--", line)
+        if not m:
+            return out + line, False
+        out += line[:m.end()] if m.group(1) else line[:m.start()]
+        line, inside = line[m.end():], not m.group(1)
+    return out, inside
+
+
 def children_of(body):
-    """The issue numbers of the task-list entries that start with one, in order, without repeats; code blocks are
-    skipped (a fence runs to its closer, or to the end of the body)."""
-    out, fence = [], ""
+    """The issue numbers of the task-list entries that start with one, in order, without repeats. Only what a reader of the
+    issue sees counts: code blocks are skipped (a fence runs to its closer, or to the end of the body), and so are HTML
+    comments (#457; one that is not closed runs to the end of the body)."""
+    out, fence, hidden = [], "", False
     for line in (body or "").splitlines():
+        if not fence:
+            line, hidden = uncommented(line, hidden)
         mark = FENCE_RE.match(line)
         if mark:
             fence = "" if fence == mark.group(1) else (fence or mark.group(1))

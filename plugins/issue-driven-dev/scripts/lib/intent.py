@@ -13,7 +13,7 @@ import clarity
 import commentauthor
 import diagnosis
 import rendered
-from ghread import (Stop, TRUSTED, Unread, can_write, comment_editor, connection, entry_count, first_line, gh_json, html_root,
+from ghread import (Stop, TRUSTED, Unread, can_write, comment_editor, connection, entry_count, first_line, gh_json, html_root, issue_comments,
                     in_window, iso, latest_diagnosis, run_cmd, ts)
 
 SCRIPTS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -167,6 +167,35 @@ def check_issue_authors(repo, meta):
     for role, login in (("author", author), ("last editor", editor)):
         if login and not can_write(repo, login):
             raise Stop(f"the issue's {role} {login} has no write access — a person reviews and merges this one")
+
+
+def outsider(repo, n, commenters=True):
+    """Why the text of issue n is not taken without a person, or '' (#457): its author, the last editor of its body and, with
+    `commenters`, everybody who commented have to be able to write. It is the rule by which rest mode leaves an issue out
+    (class outsider, scripts/rest-queue.py); bots are exempt among the commenters. What cannot be read is a reason too."""
+    def writes(login):
+        try:
+            return can_write(repo, login)
+        except Stop as exc:
+            if "HTTP 404" in str(exc):   # not a collaborator GitHub knows
+                return False
+            raise
+    try:
+        meta = issue_meta(repo, n)
+        author, editor = ((meta.get(k) or {}).get("login") for k in ("author", "editor"))
+        if not author or (not editor and body_was_edited(meta)):
+            return f"GitHub does not name its {'last editor' if author else 'author'}"
+        who = [("author", author), ("last editor", editor)]
+        if commenters:
+            who += [("commenter", c.get("login") or "") for c in issue_comments(repo, n) if c.get("type") != "Bot"]
+        for role, login in who:
+            if role == "commenter" and not login:
+                return "GitHub does not name an account that commented on it"
+            if login and not writes(login):
+                return f"its {role} {login} has no write access"
+    except Stop as exc:
+        return f"who wrote it could not be read: {exc}"
+    return ""
 
 
 def trusted_diagnoses(comments, operator):
