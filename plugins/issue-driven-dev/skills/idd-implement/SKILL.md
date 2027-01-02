@@ -757,7 +757,7 @@ Refs #${NUMBER}
 ## Checklist
 - [x] Diagnose
 - [x] Implement (${COMMIT_COUNT} commits)
-- [ ] Verify (run /idd-verify #${NUMBER})
+- [ ] Verify #${NUMBER} (run /idd-verify)
 - [x] **Verify-gated**: post-verify PASS = ready to merge → after merge, run /idd-close to finalize this issue (manual gate + closing summary; no auto-close trailer)
 
 ---
